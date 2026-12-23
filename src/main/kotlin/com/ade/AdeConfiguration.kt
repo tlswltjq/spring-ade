@@ -39,12 +39,14 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun gitHubConnection(properties: AdeProperties): GitHubConnection =
-        GitHubConnection(properties.github.apiUrl, properties.github.gitUrl, properties.github.token?.ifBlank { null })
+        with(properties.github) {
+            GitHubConnection(apiUrl, gitUrl, requireNotNull(token?.ifBlank { null }) { "ade.github.token을 적어야 합니다. $WITHOUT_WORKER" })
+        }
 
     @Bean
     @ConditionalOnWorker
     fun workspaceRoot(properties: AdeProperties): WorkspaceRoot =
-        WorkspaceRoot(requireNotNull(properties.workspace) { "worker를 켜려면 ade.workspace.root를 적어야 합니다." }.root)
+        WorkspaceRoot(requireNotNull(properties.workspace) { "ade.workspace.root를 적어야 합니다. $WITHOUT_WORKER" }.root)
 
     @Bean
     @ConditionalOnWorker
@@ -53,5 +55,9 @@ class AdeConfiguration {
     }
 
     private fun agent(properties: AdeProperties): AdeProperties.Agent =
-        requireNotNull(properties.agent) { "worker를 켜려면 ade.agent를 적어야 합니다." }
+        requireNotNull(properties.agent) { "ade.agent를 적어야 합니다. $WITHOUT_WORKER" }
+
+    companion object {
+        private const val WITHOUT_WORKER = "작업을 접수만 하려면 ade.worker.enabled를 false로 둡니다."
+    }
 }

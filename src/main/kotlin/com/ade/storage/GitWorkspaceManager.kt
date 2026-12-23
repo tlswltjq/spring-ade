@@ -1,6 +1,8 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.AgentCredential
+import com.ade.domain.ChangeRejectedException
 import com.ade.domain.GitHubConnection
 import com.ade.domain.Task
 import com.ade.domain.TaskPreparationException
@@ -11,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Duration
+import java.util.Base64
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -24,10 +27,11 @@ import org.springframework.util.FileSystemUtils
 @ConditionalOnWorker
 class GitWorkspaceManager(
     private val gitHubConnection: GitHubConnection,
+    private val agentCredential: AgentCredential,
     workspaceRoot: WorkspaceRoot,
 ) : WorkspaceManager {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
-    private val git = CommandLine("git", Duration.ofMinutes(10))
+    private val git = CommandLine("git", Duration.ofMinutes(10), gitEnvironment(gitHubConnection))
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
     override fun prepare(task: Task): Workspace {
@@ -67,10 +71,32 @@ class GitWorkspaceManager(
         gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")
     }
 
+    override fun push(task: Task, message: String): Boolean {
+        // 검증 명령이 바꾼 파일도 들어가게 다시 찾는다.
+        val files: List<String> = changedFiles(task)
+        if (files.isEmpty()) return false
+        // 폴더가 나오는 것은 그 안에 .git이 있을 때뿐이다. 그대로 넣으면 파일은 빠지고 빈 submodule이 된다.
+        if (files.any { it.endsWith("/") }) {
+            throw ChangeRejectedException("agent가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
+        }
+        // git add와 git commit은 쓰지 않는다. submodule 안을 보러 들어가거나, 이 컴퓨터의 hook과 서명 설정을 따른다.
+        gitInWorktree(task, "update-index", "-z", "--add", "--remove", "--stdin", input = files.joinToString("") { "$it\u0000" })
+        val diff: String = gitInWorktree(task, "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD")
+        if (diff.isEmpty()) return false
+        // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
+        if (diff.contains(agentCredential.value)) {
+            throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
+        }
+        val tree: String = gitInWorktree(task, "write-tree").trim()
+        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
+        git.run(clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "$commit:refs/heads/${task.branchName}")
+        return true
+    }
+
     // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
-    private fun gitInWorktree(task: Task, vararg arguments: String): String {
+    private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String {
         val gitDirectory: Path = clonePath(task).resolve(".git/worktrees").resolve(task.id.value)
-        return git.run(worktreePath(task), "--git-dir=$gitDirectory", "--work-tree=${worktreePath(task)}", *arguments)
+        return git.run(worktreePath(task), "--git-dir=$gitDirectory", "--work-tree=${worktreePath(task)}", *arguments, input = input)
     }
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
@@ -119,4 +145,21 @@ class GitWorkspaceManager(
     private fun agentGitPath(task: Task): Path = root.resolve("git").resolve(task.id.value)
 
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
+
+    companion object {
+        // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
+        private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=ade@localhost")
+
+        // GitHub token을 git에 넘긴다. 인자나 파일에 적지 않는다. 이 컴퓨터에 저장된 다른 로그인으로 대신하지도 않는다.
+        private fun gitEnvironment(connection: GitHubConnection): Map<String, String> {
+            val login: String = Base64.getEncoder().encodeToString("x-access-token:${connection.token}".toByteArray())
+            return mapOf(
+                "GIT_CONFIG_COUNT" to "2",
+                "GIT_CONFIG_KEY_0" to "http.${connection.gitUrl}/.extraHeader",
+                "GIT_CONFIG_VALUE_0" to "Authorization: Basic $login",
+                "GIT_CONFIG_KEY_1" to "credential.helper",
+                "GIT_CONFIG_VALUE_1" to "",
+            )
+        }
+    }
 }

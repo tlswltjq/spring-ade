@@ -2,7 +2,7 @@
 
 AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 agent를 실행하는 worker는 있지만, PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
+지금은 작업을 접수해 PR을 여는 데까지 된다. 가짜 agent와 가짜 GitHub로 확인했고, 실제 계정과 저장소로 끝까지 실행하는 확인([#7](https://github.com/tlswltjq/spring-ade/issues/7))은 아직 하지 않았다.
 
 ## 정한 것
 
@@ -27,6 +27,8 @@ SPRING_DATASOURCE_PASSWORD=<비밀번호> \
 
 DB 접속 정보처럼 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둘 수도 있다. 이 파일은 commit하지 않는다.
 
+agent를 실행하려면 아래의 [worker](#worker) 설정과 [실행할 환경](#agent를-실행할-환경)도 필요하다. 준비되지 않았으면 서버가 뜨지 않는다. 작업을 접수하고 조회하기만 하려면 `ade.worker.enabled`를 `false`로 둔다.
+
 작업을 맡길 저장소는 `ade-local.yml`에 적는다. 여기에 없는 저장소의 작업은 받지 않는다. `base-branch`는 작업 branch를 따고 PR을 보낼 branch다.
 
 ```yaml
@@ -43,8 +45,8 @@ ade:
 ```yaml
 ade:
   worker:
-    enabled: true     # 기본은 false. #6이 끝나기 전에 켜면 서버가 뜨지 않는다.
-    interval: 1s      # 기다리는 작업이 없을 때 쉬는 시간
+    enabled: true     # 기본값이다. false면 접수와 조회만 한다.
+    interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
   agent:
     name: kotlin-backend
     model: <모델 이름>
@@ -63,7 +65,7 @@ ade:
     time-limit: 30m           # 한 번 실행하는 시간의 상한. 기본값이다.
     budget-usd: 5             # 한 번 실행하는 추정 비용의 상한. 기본값이다.
   github:
-    token: <token>            # 이슈를 읽는 데 쓴다. 없으면 공개 저장소만, 한 시간에 60번까지 읽는다.
+    token: <token>            # 이슈를 읽고, clone과 push를 하고, PR을 여는 데 쓴다.
   workspace:
     root: /data/ade           # 대상 저장소의 clone과 작업 공간을 두는 폴더. 기본은 홈 폴더의 .ade다.
 ```
@@ -77,7 +79,16 @@ agent를 실행하기 전에 서버가 두 가지를 준비한다.
 - **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나, push하지 못했거나, 서버가 도중에 멈췄으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
-비공개 저장소는 이 컴퓨터의 git이 묻지 않고 clone할 수 있어야 한다.
+GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인은 쓰지 않는다. agent에는 넘기지 않는다.
+
+agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
+
+- 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push하고(`PUSHED`), `base-branch`로 PR을 연다(`PR_OPENED`). 바뀐 파일이 없으면 `NO_CHANGES`다. 이유는 마지막 시도의 `finalResponse`에 있다.
+- PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
+- 바뀐 파일에 agent의 token이 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
+- PR의 주소를 받지 못했으면 `PUSHED`로 둔다. 서버를 시작할 때와 1분마다 작업의 branch로 연 PR을 GitHub에서 찾아, 있으면 `PR_OPENED`로 끝낸다. push하고 5분이 지났는데도 없으면 `FAILED`다. GitHub에 닿지 않으면 다음에 다시 찾는다.
+
+서버를 멈췄다 켤 때 알아 둘 것이 있다.
 
 - 서버를 시작할 때 `RUNNING`으로 남은 작업은 `FAILED`, 그 시도는 `INTERRUPTED`로 끝낸다. 자동으로 이어 가지 않는다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 끝낸다.
@@ -140,7 +151,7 @@ ade:
 
 - 대상 저장소가 아니라 이 서버의 설정에 둔다. 저장소에 두면 agent가 자기를 검증하는 명령을 고칠 수 있다.
 - agent와 같은 image와 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
-- `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`).
+- `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`). `&&`로 이은 명령은 앞쪽이 실패해도 멈추지 않으므로 줄을 나눠 적는다.
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
 - 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
@@ -201,4 +212,4 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ```
 
-token을 쓰는 테스트는 없다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.

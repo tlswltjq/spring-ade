@@ -8,14 +8,10 @@ import com.ade.domain.IssueComment
 import com.ade.domain.IssueReader
 import com.ade.domain.TaskPreparationException
 import com.fasterxml.jackson.annotation.JsonProperty
-import java.net.http.HttpClient
-import java.time.Duration
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.core.ParameterizedTypeReference
-import org.springframework.http.HttpHeaders
-import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 
@@ -25,21 +21,7 @@ import org.springframework.web.client.RestClient
 class HttpIssueReader(
     gitHubConnection: GitHubConnection,
 ) : IssueReader {
-    private val restClient: RestClient = RestClient.builder()
-        .baseUrl(gitHubConnection.apiUrl)
-        .requestFactory(
-            // redirect는 따라가지 않는다. 다른 저장소로 옮겨진 이슈는 글쓴이와 저장소의 관계가 달라진다.
-            JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build(),
-            ).apply { setReadTimeout(TIMEOUT) },
-        )
-        .defaultHeader(HttpHeaders.ACCEPT, "application/vnd.github+json")
-        .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
-        .apply { builder ->
-            gitHubConnection.token?.let { builder.defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $it") }
-        }
-        .build()
-
+    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     override fun find(repo: String, number: Int): Issue? = try {
@@ -103,7 +85,6 @@ class HttpIssueReader(
     private class UserJson(val login: String)
 
     companion object {
-        private val TIMEOUT: Duration = Duration.ofSeconds(30)
         private const val PAGE_SIZE = 100
     }
 }

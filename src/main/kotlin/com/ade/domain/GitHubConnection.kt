@@ -5,6 +5,6 @@ class GitHubConnection(
     val apiUrl: String,
     // 저장소를 clone하는 주소의 앞부분. 뒤에 "/owner/name.git"을 붙인다.
     val gitUrl: String,
-    // 없으면 로그인하지 않고 읽는다. 공개 저장소만 읽을 수 있고 한 시간에 60번까지다.
-    val token: String?,
+    // 이슈를 읽고, clone과 push를 하고, PR을 여는 데 쓴다. agent에는 넘기지 않는다.
+    val token: String,
 )

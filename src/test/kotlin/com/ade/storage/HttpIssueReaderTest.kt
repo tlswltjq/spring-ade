@@ -24,6 +24,8 @@ class HttpIssueReaderTest {
     private val authorizations: MutableList<String?> = mutableListOf()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
+    private val reader = HttpIssueReader(GitHubConnection("http://127.0.0.1:${server.address.port}", gitUrl = "", token = "secret"))
+
     @BeforeEach
     fun start() {
         server.createContext("/") { exchange ->
@@ -48,7 +50,7 @@ class HttpIssueReaderTest {
         responses["$COMMENTS&page=1"] = 200 to (1..100).joinToString(",", "[", "]") { comment("댓글 $it", "\"NONE\"") }
         responses["$COMMENTS&page=2"] = 200 to "[${comment("마지막", "\"MEMBER\"")}]"
 
-        val issue: Issue = reader("secret").find("octo/sample", 12)!!
+        val issue: Issue = reader.find("octo/sample", 12)!!
 
         assertEquals("제목", issue.title)
         assertEquals("", issue.body)
@@ -62,18 +64,17 @@ class HttpIssueReaderTest {
     }
 
     @Test
-    @DisplayName("없거나 지워졌거나 옮겨진 이슈는 null이고, 그 밖의 오류는 예외다. token이 없으면 보내지 않는다")
+    @DisplayName("없거나 지워졌거나 옮겨진 이슈는 null이고, 그 밖의 오류는 예외다.")
     fun distinguishesMissingFromError() {
-        assertNull(reader(null).find("octo/sample", 1))
+        assertNull(reader.find("octo/sample", 1))
         listOf(301, 410).forEach { status ->
             responses["/repos/octo/sample/issues/2"] = status to "{}"
-            assertNull(reader(null).find("octo/sample", 2))
+            assertNull(reader.find("octo/sample", 2))
         }
         listOf(401, 403, 500).forEach { status ->
             responses["/repos/octo/sample/issues/3"] = status to "{}"
-            assertThrows(TaskPreparationException::class.java) { reader(null).find("octo/sample", 3) }
+            assertThrows(TaskPreparationException::class.java) { reader.find("octo/sample", 3) }
         }
-        assertEquals(setOf<String?>(null), authorizations.toSet())
     }
 
     @Test
@@ -89,7 +90,7 @@ class HttpIssueReaderTest {
         val worker: Thread = thread {
             thrown = runCatching {
                 try {
-                    reader(null).find("octo/slow", 1)
+                    reader.find("octo/slow", 1)
                 } catch (e: Exception) {
                     rethrowIfInterrupted(e)
                 }
@@ -103,9 +104,6 @@ class HttpIssueReaderTest {
 
         assertInstanceOf(InterruptedException::class.java, thrown)
     }
-
-    private fun reader(token: String?): HttpIssueReader =
-        HttpIssueReader(GitHubConnection("http://127.0.0.1:${server.address.port}", gitUrl = "", token = token))
 
     private fun comment(body: String, association: String): String =
         """{"body":"$body","user":null,"author_association":$association,"created_at":"2026-12-24T00:00:00Z"}"""

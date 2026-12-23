@@ -1,0 +1,83 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import org.springframework.stereotype.Component
+
+// PR의 제목과 본문을 쓴다. 본문은 저장된 시도에서 만들어, 서버를 다시 켠 뒤에도 같은 내용을 쓸 수 있다.
+@Component
+@ConditionalOnWorker
+class PullRequestWriter {
+    // commit 메시지로도 쓴다.
+    fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
+
+    // checks는 통과한 검증이다.
+    fun body(history: TaskHistory, checks: List<CheckRun>): String {
+        val task: Task = history.task
+        val attempt: AttemptRecord = history.attempts.last()
+        return buildString {
+            append("이슈 #${task.issueNumber}")
+            if (task.scope != null) append("의 `${task.scope}` 범위")
+            appendLine("를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.\n")
+
+            appendLine("## 검증\n")
+            if (checks.isEmpty()) {
+                appendLine("서버가 실행한 검증이 없다. 바뀐 폴더에 맞는 검증 명령이 설정에 없다.\n")
+            } else {
+                appendLine("서버가 실행해 모두 통과했다.\n")
+                checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
+                appendLine()
+            }
+
+            appendLine("## 실행\n")
+            appendLine("- 작업: `${task.id.value}`")
+            appendLine("- agent: ${attempt.agentName} (`${attempt.model}`)")
+            appendUsage(attempt.usage)
+            appendLine()
+
+            // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
+            appendLine("## agent의 마지막 응답\n")
+            append(quote(attempt.finalResponse))
+        }
+    }
+
+    private fun StringBuilder.appendUsage(usage: AgentUsage?) {
+        if (usage == null) {
+            appendLine("- token: 읽지 못했다")
+            return
+        }
+        usage.models.forEach {
+            appendLine("- token(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, cache 읽기 ${it.cacheReadTokens}, cache 쓰기 ${it.cacheWriteTokens}")
+        }
+        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 token은 더 많을 수 있다")
+    }
+
+    private fun quote(response: String?): String {
+        if (response.isNullOrBlank()) return "(없음)"
+        val safe: String = SPECIAL.replace(response) { match ->
+            when {
+                match.groups["keyword"] != null -> ""
+                match.value == "@" -> "@$ZERO_WIDTH_SPACE"
+                else -> match.value
+            }
+        }
+        return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH) + "\n\n(길어서 뒤를 잘랐다)"
+    }
+
+    companion object {
+        // PR 본문은 65536자까지다.
+        private const val MAX_RESPONSE_LENGTH = 50_000
+
+        // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
+        private const val ZERO_WIDTH_SPACE = '\u200B'
+
+        // agent의 응답에서 GitHub가 특별히 다루는 것. code는 GitHub도 글자 그대로 두므로 먼저 찾아 건너뛴다.
+        // keyword는 이슈 번호 앞에서 이슈를 닫는 단어다. 예: "Fixes #12", "closes: owner/name#12", "**Resolved** https://github.com/owner/name/issues/12"
+        private val SPECIAL = Regex(
+            """```[\s\S]*?(?:```|\z)|`[^`\n]+`""" +
+                """|(?<keyword>(?<![A-Za-z0-9])(?:(?<mark>\*\*|__|\*|_)KEYWORD:?\k<mark>:?|KEYWORD:?)\s*(?=[*_\[(<]*(?:(?:[\w.-]+/[\w.-]+)?#|GH-|https?://github\.com/[\w.-]+/[\w.-]+/issues/)\d))"""
+                    .replace("KEYWORD", "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)") +
+                """|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+}

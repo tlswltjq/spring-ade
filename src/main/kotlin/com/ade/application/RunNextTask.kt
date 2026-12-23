@@ -26,7 +26,7 @@ class RunNextTask(
         val result: AgentResult = attemptRunner.run(claimed)
         if (result.outcome == AgentOutcome.SUCCEEDED) {
             val passed: List<CheckRun> = changeVerifier.verify(claimed) ?: return true
-            taskDeliverer.deliver(claimed.task, result.finalResponse, passed)
+            taskDeliverer.deliver(claimed.task, passed)
         }
         return true
     }

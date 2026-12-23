@@ -62,6 +62,9 @@ class TaskRepository(
     // 가장 오래 기다린 작업을 잠그고 읽는다. 없으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
     fun lockNextQueued(): Task? = taskJpaRepository.lockNextQueued()?.toDomain()
 
+    // push했지만 PR의 주소가 없는 작업.
+    fun findPushed(): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(TaskStatus.PUSHED.name).map { it.toDomain() }
+
     // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니면 바꾸지 않고 false다.
     fun update(task: Task, from: TaskStatus): Boolean = taskJpaRepository.updateStatus(
         id = task.id.value,

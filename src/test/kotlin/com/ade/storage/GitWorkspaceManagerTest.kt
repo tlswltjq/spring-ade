@@ -1,5 +1,7 @@
 package com.ade.storage
 
+import com.ade.domain.AgentCredential
+import com.ade.domain.ChangeRejectedException
 import com.ade.domain.GitHubConnection
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -7,10 +9,14 @@ import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -32,7 +38,8 @@ class GitWorkspaceManagerTest(
     private val origin: Path = temp.resolve("remote/octo/sample.git")
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
     private val manager = GitWorkspaceManager(
-        GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = null),
+        GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = "unused"),
+        AgentCredential("agent-secret"),
         WorkspaceRoot(temp.resolve("ade")),
     )
 
@@ -137,6 +144,79 @@ class GitWorkspaceManagerTest(
         assertFalse(directory.resolve("build").exists())
         assertTrue(directory.resolve("auth/src/new.txt").exists())
         assertFalse(marker.exists())
+    }
+
+    @Test
+    @DisplayName("바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 이 컴퓨터의 hook과 사용자 정보는 쓰지 않는다")
+    fun pushesChanges() {
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        assertFalse(manager.push(task, "바꾼 것이 없다"))
+        assertEquals("", git.run(origin, "branch", "--list", task.branchName))
+
+        val marker: Path = temp.resolve("ran")
+        listOf("pre-commit", "post-commit", "pre-push").forEach {
+            val hook: Path = clone.resolve(".git/hooks/$it")
+            hook.writeText("#!/bin/sh\ntouch $marker\n")
+            hook.toFile().setExecutable(true)
+        }
+        Files.delete(directory.resolve("file.txt"))
+        Files.createDirectories(directory.resolve("src"))
+        directory.resolve("src/new file.txt").writeText("새 파일")
+        // 특별한 뜻이 있는 이름도 그대로 넣는다.
+        directory.resolve(":(top)*").writeText("a")
+        directory.resolve(".git").writeText("gitdir: /nowhere")
+
+        assertTrue(manager.push(task, "이슈 #1 작업"))
+
+        assertEquals("이슈 #1 작업|spring-ade|spring-ade", git.run(origin, "log", "-1", "--format=%s|%an|%cn", task.branchName).trim())
+        assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
+        assertEquals(
+            setOf(":(top)*", "src/new file.txt"),
+            git.run(origin, "ls-tree", "-r", "-z", "--name-only", task.branchName).split('\u0000').filter { it.isNotEmpty() }.toSet(),
+        )
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    @DisplayName("GitHub token으로 로그인하고, 거절당해도 이 컴퓨터에 저장된 다른 로그인으로 다시 하지 않는다")
+    fun logsInWithToken() {
+        val logins: MutableList<String?> = CopyOnWriteArrayList()
+        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            logins += exchange.requestHeaders.getFirst("Authorization")
+            exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"GitHub\"")
+            exchange.sendResponseHeaders(401, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val gitHub = GitHubConnection(apiUrl = "", gitUrl = "http://127.0.0.1:${server.address.port}", token = "github-token")
+            assertThrows(TaskPreparationException::class.java) {
+                GitWorkspaceManager(gitHub, AgentCredential("agent-secret"), WorkspaceRoot(temp.resolve("other"))).prepare(task("tsk_1"))
+            }
+        } finally {
+            server.stop(0)
+        }
+
+        val login: String = Base64.getEncoder().encodeToString("x-access-token:github-token".toByteArray())
+        assertEquals(setOf<String?>("Basic $login"), logins.toSet())
+    }
+
+    @Test
+    @DisplayName("agent의 token이 들었거나 다른 git 저장소가 들었으면 push하지 않는다")
+    fun rejectsUnsafeChanges() {
+        val leaked: Task = task("tsk_1")
+        manager.prepare(leaked).directory.resolve("config.bin").writeText("\u0000key=agent-secret")
+        val nested: Task = task("tsk_2")
+        val inner: Path = Files.createDirectories(manager.prepare(nested).directory.resolve("inner"))
+        git.run(inner, "init", "--quiet")
+        inner.resolve("a.txt").writeText("a")
+
+        listOf(leaked, nested).forEach {
+            assertThrows(ChangeRejectedException::class.java) { manager.push(it, "메시지") }
+            assertEquals("", git.run(origin, "branch", "--list", it.branchName))
+        }
     }
 
     @Test

@@ -14,7 +14,7 @@ class InterruptedTaskFinisher(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val clock: Clock,
 ) {
-    // 끝낸 작업의 수를 돌려준다. PUSHED는 건드리지 않는다. PR이 이미 열렸을 수 있어 GitHub를 보고 정한다(#6).
+    // 끝낸 작업의 수를 돌려준다. PUSHED는 건드리지 않는다. PR이 이미 열렸을 수 있어 GitHub를 보고 정한다(PushedTaskSettler).
     @Transactional
     fun finish(): Int {
         val now: Instant = Instant.now(clock)

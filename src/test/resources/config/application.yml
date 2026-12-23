@@ -9,6 +9,11 @@ ade:
           run: ./gradlew unitTest
         - paths: [gateway]
           run: ./gradlew test
+  # worker가 필요한 테스트만 켠다.
+  worker:
+    enabled: false
+  github:
+    token: test-github-token
   agent:
     name: kotlin-backend
     model: some-model

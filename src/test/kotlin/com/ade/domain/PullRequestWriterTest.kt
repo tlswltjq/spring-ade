@@ -1,0 +1,92 @@
+package com.ade.domain
+
+import java.math.BigDecimal
+import java.time.Duration
+import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+class PullRequestWriterTest {
+    private val writer = PullRequestWriter()
+
+    @Test
+    @DisplayName("이슈 번호, 검증, 모델과 token, agent의 마지막 응답을 적는다")
+    fun writesBody() {
+        val usage = AgentUsage(listOf(ModelUsage("big", 200, 40, 60, 14, BigDecimal.ONE), ModelUsage("small", 10, 2, 0, 0, null)), complete = false)
+        val task: Task = task(scope = "auth")
+
+        assertEquals("이슈 #12 작업 (auth)", writer.title(task))
+        assertEquals(
+            """
+            이슈 #12의 `auth` 범위를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.
+
+            ## 검증
+
+            서버가 실행해 모두 통과했다.
+
+            - `auth`에서 `./gradlew unitTest`
+
+            ## 실행
+
+            - 작업: `tsk_1`
+            - agent: backend (`big`)
+            - token(`big`): 입력 200, 출력 40, cache 읽기 60, cache 쓰기 14
+            - token(`small`): 입력 10, 출력 2, cache 읽기 0, cache 쓰기 0
+            - 일부 값이 빠져 실제 token은 더 많을 수 있다
+
+            ## agent의 마지막 응답
+
+            고쳤다
+            """.trimIndent(),
+            writer.body(history(task, "고쳤다", usage), listOf(CheckRun("auth", "./gradlew unitTest", Duration.ofMinutes(1)))),
+        )
+    }
+
+    @Test
+    @DisplayName("검증이나 token, 응답이 없으면 없다고 적는다")
+    fun writesMissing() {
+        val body: String = writer.body(history(task(), null, usage = null), emptyList())
+
+        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "token: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+    }
+
+    @Test
+    @DisplayName("이슈를 닫는 단어를 이슈 번호 앞에서 지운다. 나머지 글과 code는 그대로 둔다")
+    fun removesClosingKeywords() {
+        mapOf(
+            "Fixes #12" to "#12",
+            "이 변경은 closes: #12, resolved octo/sample#3을 처리한다" to "이 변경은 #12, octo/sample#3을 처리한다",
+            "**Fixes** #12\nCLOSE **#12**" to "#12\n**#12**",
+            "**Fixes:** GH-12" to "GH-12",
+            "Fix https://github.com/octo/sample/issues/12" to "https://github.com/octo/sample/issues/12",
+            "fixed [#12](https://example.com)" to "[#12](https://example.com)",
+            "Fixes the bug in #12, prefix #12, 12 fixes" to "Fixes the bug in #12, prefix #12, 12 fixes",
+            "`fixes #12`\n```\ncloses #12\n```" to "`fixes #12`\n```\ncloses #12\n```",
+        ).forEach { (response, expected) -> assertEquals(expected, quoted(response)) }
+    }
+
+    @Test
+    @DisplayName("annotation의 이름이 GitHub 사용자를 부르지 않게 한다. 너무 길면 자른다")
+    fun neutralizesMentionsAndCuts() {
+        assertEquals("@\u200BService와 `@Transactional`, a@b.com", quoted("@Service와 `@Transactional`, a@b.com"))
+        assertTrue(quoted("가".repeat(70_000)).length < 60_000)
+    }
+
+    private fun quoted(response: String): String =
+        writer.body(history(task(), response, usage = null), emptyList()).substringAfter("## agent의 마지막 응답\n\n")
+
+    private fun task(scope: String? = null) =
+        Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "main", TaskStatus.PUSHED, null, null, Instant.EPOCH, Instant.EPOCH)
+
+    private fun history(task: Task, response: String?, usage: AgentUsage?) = TaskHistory(
+        task,
+        listOf(
+            AttemptRecord(
+                AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", AgentExecutor.CLAUDE_CLI, "big", "r", BillingType.API_KEY,
+                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(),
+            ),
+        ),
+    )
+}
