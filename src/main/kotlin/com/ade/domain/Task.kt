@@ -22,6 +22,9 @@ class Task(
     val createdAt: Instant,
     val updatedAt: Instant,
 ) {
+    // 서버가 이 작업의 변경을 commit하고 push하는 branch.
+    val branchName: String = "ade/task-${id.value}"
+
     // 상태만 옮긴 새 값. 옮겨도 되는지는 TaskMover가 확인한다.
     fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant): Task = Task(
         id = id,

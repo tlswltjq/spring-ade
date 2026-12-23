@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.domain.AgentExecutor
 import com.ade.domain.BillingType
+import java.nio.file.Path
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 // 설정 ade.* 를 읽는다. 이 컴퓨터에서만 쓰는 값이라 ade-local.yml에 둔다.
@@ -11,6 +12,9 @@ class AdeProperties(
     val repositories: List<Repository> = emptyList(),
     // 작업을 맡을 에이전트. worker를 켤 때(ade.worker.enabled=true) 필요하다.
     val agent: Agent? = null,
+    val github: GitHub = GitHub(),
+    // worker를 켤 때 필요하다. 기본값은 application.yml에 있다.
+    val workspace: Workspace? = null,
 ) {
     class Repository(
         // GitHub의 "owner/name". 대소문자까지 이 값과 같아야 한다.
@@ -26,5 +30,16 @@ class AdeProperties(
         // 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
         val resource: String,
         val billing: BillingType,
+    )
+
+    class GitHub(
+        val apiUrl: String = "https://api.github.com",
+        val gitUrl: String = "https://github.com",
+        val token: String? = null,
+    )
+
+    class Workspace(
+        // 대상 저장소의 clone과 작업 공간을 두는 폴더.
+        val root: Path,
     )
 }

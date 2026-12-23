@@ -1,0 +1,119 @@
+package com.ade.storage
+
+import com.ade.domain.GitHubConnection
+import com.ade.domain.Task
+import com.ade.domain.TaskId
+import com.ade.domain.TaskPreparationException
+import com.ade.domain.TaskStatus
+import com.ade.domain.Workspace
+import com.ade.domain.WorkspaceRoot
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+// 임시 폴더의 git 저장소를 GitHub 대신 쓴다.
+class GitWorkspaceManagerTest(
+    @param:TempDir private val temp: Path,
+) {
+    private val git = GitCommand()
+    private val origin: Path = temp.resolve("remote/octo/sample.git")
+    private val clone: Path = temp.resolve("ade/repos/octo/sample")
+    private val manager = GitWorkspaceManager(
+        GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = null),
+        WorkspaceRoot(temp.resolve("ade")),
+    )
+
+    @BeforeEach
+    fun createOrigin() {
+        Files.createDirectories(origin)
+        git.run(origin, "init", "--initial-branch=main")
+        commit("main의 내용")
+        git.run(origin, "checkout", "-b", "develop")
+        commit("develop의 내용")
+    }
+
+    @Test
+    @DisplayName("기준 branch의 최신 commit에서 작업의 branch를 따고, 파일이 있는 작업 공간을 만든다")
+    fun preparesFromLatestBase() {
+        val first: Workspace = manager.prepare(task("tsk_1"))
+        assertEquals("develop의 내용", first.directory.resolve("file.txt").readText())
+        assertEquals("ade/task-tsk_1", first.branch)
+        assertEquals("ade/task-tsk_1", git.run(first.directory, "branch", "--show-current").trim())
+
+        commit("그 뒤에 바뀐 내용")
+        val second: Workspace = manager.prepare(task("tsk_2"))
+
+        assertEquals("그 뒤에 바뀐 내용", second.directory.resolve("file.txt").readText())
+        // 먼저 만든 작업 공간은 그대로다.
+        assertEquals("develop의 내용", first.directory.resolve("file.txt").readText())
+    }
+
+    @Test
+    @DisplayName("같은 작업을 다시 준비하면 남은 것을 치우고 새로 만든다. .git이 망가져 있어도 된다")
+    fun preparesAgain() {
+        val first: Workspace = manager.prepare(task("tsk_1"))
+        first.directory.resolve("file.txt").writeText("하다 만 내용")
+        first.directory.resolve("new.txt").writeText("새 파일")
+        first.directory.resolve(".git").writeText("gitdir: /nowhere")
+
+        val second: Workspace = manager.prepare(task("tsk_1"))
+
+        assertEquals("develop의 내용", second.directory.resolve("file.txt").readText())
+        assertFalse(second.directory.resolve("new.txt").exists())
+        assertEquals("", git.run(second.directory, "status", "--porcelain"))
+    }
+
+    @Test
+    @DisplayName("지우면 폴더와 branch, worktree 기록이 없어진다. link가 가리키는 파일은 지우지 않는다. 두 번 지워도 된다")
+    fun removes() {
+        val outside: Path = Files.createDirectories(temp.resolve("outside")).resolve("keep.txt").apply { writeText("남을 파일") }
+        val workspace: Workspace = manager.prepare(task("tsk_1"))
+        Files.createSymbolicLink(workspace.directory.resolve("link"), outside.parent)
+
+        manager.remove(task("tsk_1"))
+        manager.remove(task("tsk_1"))
+
+        assertFalse(workspace.directory.exists())
+        assertTrue(outside.exists())
+        assertEquals("", git.run(clone, "branch", "--list", "ade/*"))
+        assertEquals(1, git.run(clone, "worktree", "list").trim().lines().size)
+    }
+
+    @Test
+    @DisplayName("반쯤 받다 만 clone이 남아 있어도 새로 받는다")
+    fun recoversFromPartialClone() {
+        Files.createDirectories(temp.resolve("ade/repos/octo/sample.partial")).resolve("junk").writeText("junk")
+
+        assertTrue(manager.prepare(task("tsk_1")).directory.exists())
+    }
+
+    @Test
+    @DisplayName("기준 branch나 저장소가 없으면 이유를 담아 거절한다. 이유에 경로를 넣지 않는다")
+    fun rejectsMissingBase() {
+        listOf(task("tsk_1", base = "gone"), task("tsk_2", repo = "octo/gone")).forEach { task ->
+            val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task) }
+            assertEquals("저장소에서 기준 branch(${task.baseBranch})를 받지 못했습니다.", e.reason)
+        }
+    }
+
+    private fun commit(content: String) {
+        origin.resolve("file.txt").writeText(content)
+        git.run(origin, "add", "-A")
+        git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", content)
+    }
+
+    private fun task(id: String, repo: String = "octo/sample", base: String = "develop"): Task = Task(
+        TaskId(id), repo, 1, null, null, base, TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH,
+    )
+}

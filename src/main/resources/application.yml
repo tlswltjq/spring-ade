@@ -40,3 +40,8 @@ management:
       exposure:
         # 기동 확인용 health만 연다.
         include: health
+
+ade:
+  workspace:
+    # 대상 저장소의 clone과 작업 공간을 두는 폴더. 저장소 하나의 clone과 실행 중인 작업의 파일이 들어갈 자리가 필요하다.
+    root: ${user.home}/.ade

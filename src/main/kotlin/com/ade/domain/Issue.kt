@@ -1,0 +1,37 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// GitHub 이슈와 그 댓글.
+class Issue(
+    val number: Int,
+    val title: String,
+    val body: String,
+    val author: IssueAuthor,
+    val comments: List<IssueComment>,
+)
+
+class IssueComment(
+    val body: String,
+    val author: IssueAuthor,
+    val createdAt: Instant,
+)
+
+class IssueAuthor(
+    val login: String,
+    // GitHub의 author_association. 저장소와 글쓴이의 관계다.
+    val association: String,
+) {
+    // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람의 글만 agent에 넘긴다.
+    val trusted: Boolean = association in TRUSTED
+
+    companion object {
+        private val TRUSTED: Set<String> = setOf("OWNER", "MEMBER", "COLLABORATOR")
+    }
+}
+
+// GitHub 이슈를 읽는다. 구현은 storage에 둔다.
+interface IssueReader {
+    // 이슈가 없거나 읽을 권한이 없으면 null이다. 댓글은 쓴 차례대로다.
+    fun find(repo: String, number: Int): Issue?
+}

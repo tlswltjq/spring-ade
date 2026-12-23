@@ -1,8 +1,10 @@
 package com.ade
 
 import com.ade.domain.AgentProfile
+import com.ade.domain.GitHubConnection
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
+import com.ade.domain.WorkspaceRoot
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -21,4 +23,14 @@ class AdeConfiguration {
         val agent: AdeProperties.Agent = requireNotNull(properties.agent) { "worker를 켜려면 ade.agent를 적어야 합니다." }
         return AgentProfile(agent.name, agent.executor, agent.model, agent.resource, agent.billing)
     }
+
+    @Bean
+    @ConditionalOnWorker
+    fun gitHubConnection(properties: AdeProperties): GitHubConnection =
+        GitHubConnection(properties.github.apiUrl, properties.github.gitUrl, properties.github.token?.ifBlank { null })
+
+    @Bean
+    @ConditionalOnWorker
+    fun workspaceRoot(properties: AdeProperties): WorkspaceRoot =
+        WorkspaceRoot(requireNotNull(properties.workspace) { "worker를 켜려면 ade.workspace.root를 적어야 합니다." }.root)
 }

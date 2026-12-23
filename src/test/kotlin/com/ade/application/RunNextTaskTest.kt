@@ -2,6 +2,8 @@ package com.ade.application
 
 import com.ade.FakeAgentRunner
 import com.ade.FakeChangePublisher
+import com.ade.FakeIssueReader
+import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentOutcome
@@ -39,6 +41,8 @@ class RunNextTaskTest(
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val changePublisher: FakeChangePublisher,
+    @param:Autowired private val issueReader: FakeIssueReader,
+    @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -50,6 +54,8 @@ class RunNextTaskTest(
         jdbcClient.sql("delete from task").update()
         agentRunner.reset()
         changePublisher.reset()
+        issueReader.association = "OWNER"
+        workspaceManager.remaining.clear()
     }
 
     @Test
@@ -110,6 +116,20 @@ class RunNextTaskTest(
         // 예외 메시지는 남기지 않는다.
         assertEquals("FAILED|agent를 실행하지 못했습니다.|-", task("tsk_3"))
         assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
+    }
+
+    @Test
+    @DisplayName("맡을 수 없는 이슈면 agent를 실행하지 않고 이유를 남긴다")
+    fun recordsPreparationFailure() {
+        insertTask("tsk_1")
+        issueReader.association = "NONE"
+
+        assertTrue(runNextTask.execute())
+
+        assertEquals(emptyList<String>(), agentRunner.ran)
+        assertEquals("FAILED|이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.|-", task("tsk_1"))
+        assertEquals("1|FAILED|이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.|-", attempt("tsk_1"))
     }
 
     @Test
@@ -130,6 +150,8 @@ class RunNextTaskTest(
         assertEquals("NO_CHANGES|-|-", task("tsk_1"))
         assertEquals("FAILED|변경을 push하지 못했습니다.|-", task("tsk_2"))
         assertEquals("PUSHED|-|-", task("tsk_3"))
+        // push하지 못한 작업은 agent가 고친 파일이 작업 공간에만 있어 남겨 둔다.
+        assertEquals(setOf("tsk_2"), workspaceManager.remaining)
         // agent는 셋 다 성공했다.
         assertEquals(3, jdbcClient.sql("select count(*) from task_attempt where status = 'SUCCEEDED'").query(Int::class.java).single())
     }
