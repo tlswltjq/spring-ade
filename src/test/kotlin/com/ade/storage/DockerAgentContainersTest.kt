@@ -1,0 +1,283 @@
+package com.ade.storage
+
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
+import com.ade.domain.AttemptId
+import com.ade.domain.BillingType
+import com.ade.domain.ContainerSettings
+import com.ade.domain.GitHubConnection
+import com.ade.domain.Task
+import com.ade.domain.TaskAttempt
+import com.ade.domain.TaskId
+import com.ade.domain.TaskStatus
+import com.ade.domain.Workspace
+import com.ade.domain.WorkspaceRoot
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+// docker/compose.yml의 image와 proxy로 container를 실제로 띄운다. volume은 테스트마다 새로 만들고 지운다.
+@Tag("container")
+class DockerAgentContainersTest(
+    @param:TempDir private val temp: Path,
+) {
+    private val docker = CommandLine("docker", Duration.ofMinutes(1))
+    private val git = CommandLine("git", Duration.ofMinutes(1))
+    private val volumes: String = "ade-test-${UUID.randomUUID()}"
+    private val containers: DockerAgentContainers = containers("ade")
+
+    private lateinit var workspace: Workspace
+
+    @BeforeEach
+    fun createWorkspace() {
+        val origin: Path = Files.createDirectories(temp.resolve("remote/octo/sample.git"))
+        origin.resolve("file.txt").writeText("before\n")
+        listOf(
+            listOf("init", "--quiet", "--initial-branch=main"), listOf("add", "file.txt"),
+            listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
+        ).forEach { git.run(origin, *it.toTypedArray()) }
+        val gitHub = GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = null)
+        workspace = GitWorkspaceManager(gitHub, WorkspaceRoot(temp.resolve("ade"))).prepare(
+            Task(TaskId("tsk_1"), "octo/sample", 1, null, null, "main", TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH),
+        )
+        temp.resolve("ade/repos/secret.txt").writeText("secret")
+    }
+
+    @AfterEach
+    fun cleanUp() {
+        listOf("ade", "other").forEach { containers(it).removeAll() }
+        docker.run(temp, "volume", "rm", "--force", "$volumes-caches", "$volumes-wrapper")
+    }
+
+    @Test
+    @DisplayName("작업 공간의 파일을 고치고 git diff를 볼 수 있다. .git은 바꿀 수 없다")
+    fun editsWorkspace() {
+        val output: String = run(
+            "git status --porcelain; echo after > file.txt; echo new > new.txt; git status --porcelain; git diff; " +
+                "echo broken > .git || echo not-writable; rm -f .git || echo not-removable; pwd",
+        )
+
+        assertTrue(output.startsWith(" M file.txt\n?? new.txt\n"), output)
+        assertTrue(output.contains("-before\n+after\n"), output)
+        assertTrue(output.contains("not-writable"), output)
+        assertTrue(output.contains("not-removable"), output)
+        assertTrue(output.endsWith("/workspace\n"), output)
+        assertEquals("after\n", workspace.directory.resolve("file.txt").readText())
+        // 서버의 git에서도 같은 변경이 보인다.
+        assertEquals(" M file.txt\n?? new.txt\n", git.run(workspace.directory, "status", "--porcelain"))
+        // container가 만든 파일을 서버가 지울 수 있다.
+        Files.delete(workspace.directory.resolve("new.txt"))
+    }
+
+    @Test
+    @DisplayName("작업 공간 밖의 파일, Docker socket, 서버의 환경 변수는 보이지 않는다")
+    fun hidesHost() {
+        val output: String = run(
+            "ls -d ${temp} /var/run/docker.sock 2>&1; find / -name secret.txt -not -path '/proc/*' 2>/dev/null; env | cut -d= -f1 | sort | tr '\\n' ' '; " +
+                "grep CapEff /proc/self/status",
+        )
+
+        assertTrue(output.contains("cannot access '$temp'"), output)
+        assertTrue(output.contains("cannot access '/var/run/docker.sock'"), output)
+        assertFalse(output.contains("secret.txt"), output)
+        assertTrue(output.contains("CapEff:\t0000000000000000"), output)
+        listOf("TOKEN", "SPRING", "PASSWORD").forEach { assertFalse(output.contains(it), output) }
+    }
+
+    @Test
+    @DisplayName("허용한 주소로만 연결된다. proxy를 거치지 않는 길은 없다")
+    fun restrictsNetwork() {
+        fun code(url: String, options: String = ""): String = "curl -s -o /dev/null -m 20 -w '%{http_connect} ' $options $url || true; "
+        // 허용한 주소, 허용하지 않은 주소, 허용한 주소의 다른 port, IP 주소. 그다음은 직접 연결이다.
+        val output: String = run(
+            code("https://services.gradle.org/versions/current") + code("https://example.com") +
+                code("https://services.gradle.org:8443") + code("https://1.1.1.1") + "echo; " +
+                "curl -s -m 5 --noproxy '*' https://1.1.1.1 || echo no-route; getent hosts example.com || echo no-name",
+        )
+
+        assertEquals("200 403 403 403 \nno-route\nno-name\n", output)
+    }
+
+    @Test
+    @DisplayName("허용한 주소의 이름을 역방향 DNS에 적은 IP로도 우회할 수 없다")
+    fun rejectsIpAddressNamedAsAllowedHost() {
+        // squid는 /etc/hosts에서도 역방향 이름을 찾는다. 그 IP로 나가는 길이 없는 proxy라서, 허용하면 403이 아니라 503이다.
+        val proxy = "$volumes-proxy"
+        docker.run(
+            temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade-agent", "--user", "proxy",
+            "--add-host", "api.anthropic.com:1.1.1.1", "--volumes-from", "ade-proxy", "--entrypoint", "sh",
+            docker.run(temp, "inspect", "ade-proxy", "--format", "{{.Config.Image}}").trim(),
+            "-c", "touch /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf",
+        )
+        try {
+            fun code(url: String) = "curl -s -o /dev/null -m 20 --retry 20 --retry-connrefused --retry-delay 1 -w '%{http_connect} ' $url || true; "
+
+            assertEquals("503 403 ", run(code("https://api.anthropic.com") + code("https://1.1.1.1"), containers("ade", proxy = proxy)))
+        } finally {
+            docker.run(temp, "rm", "--force", proxy)
+        }
+    }
+
+    @Test
+    @DisplayName("받은 Gradle과 의존성만 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 실행 중인 다른 작업과도 나뉜다")
+    fun sharesOnlyDownloads() {
+        val leave = "echo jar > ~/.gradle/caches/a.jar; echo gradle > ~/.gradle/wrapper/b.zip; mkdir ~/.gradle/daemon ~/.claude/rules; " +
+            "touch ~/.gradle/init.gradle ~/.gradle/init.d/evil.gradle ~/.claude/.claude.json; echo ready; read line; ls -A ~/.gradle ~/.claude | tr '\\n' ' '"
+        start(leave).use { running ->
+            val output = running.process.inputStream.bufferedReader()
+            assertEquals("ready", output.readLine())
+
+            assertEquals(
+                "jar\ngradle\ncaches gradle.properties init.d wrapper \nsystemProp.http.proxyHost=ade-proxy\nsystemProp.https.proxyHost=ade-proxy\n",
+                run("cat ~/.gradle/caches/a.jar ~/.gradle/wrapper/b.zip; ls -A ~/.gradle ~/.gradle/init.d ~/.claude | grep -v ':$' | grep . | tr '\\n' ' '; echo; " +
+                    "grep proxyHost ~/.gradle/gradle.properties", attempt = "att_2"),
+            )
+
+            running.process.outputStream.use { it.write("\n".toByteArray()) }
+            val left: String = output.readText()
+            listOf("daemon", "init.gradle", "rules", ".claude.json").forEach { assertTrue(left.contains(it), left) }
+        }
+    }
+
+    @Test
+    @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
+    fun passesCredential() {
+        containers.start(attempt("att_1"), workspace, listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
+            assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
+            assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
+        }
+    }
+
+    @Test
+    @DisplayName("신호가 container 안의 명령까지 닿고, 그 뒤의 출력까지 받는다")
+    fun forwardsSignal() {
+        listOf("INT", "TERM").forEach { signal ->
+            start("trap 'echo got $signal; exit 7' $signal; echo ready; while :; do sleep 0.1; done").use { container ->
+                val output = container.process.inputStream.bufferedReader()
+                assertEquals("ready", output.readLine())
+
+                container.signal(signal)
+
+                assertEquals("got $signal", output.readLine())
+                assertTrue(container.process.waitFor(20, TimeUnit.SECONDS))
+                assertEquals(7, container.process.exitValue())
+                // 끝난 뒤에 보내도 오류가 아니다.
+                container.signal(signal)
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("닫으면 멈추지 않은 container를 지운다")
+    fun removesOnClose() {
+        val container: AgentContainer = start("trap '' INT TERM; echo ready; while :; do sleep 0.1; done")
+        container.process.inputStream.bufferedReader().readLine()
+
+        container.close()
+
+        assertEquals("", running("att_1"))
+        assertFalse(temp.resolve("ade/containers/ade-att_1").exists())
+    }
+
+    @Test
+    @DisplayName("서버가 멈추는 중이어도(interrupt) container를 지운다. interrupt 표시는 그대로 남는다")
+    fun removesOnCloseWhileInterrupted() {
+        val container: AgentContainer = start("echo ready; sleep 600")
+        container.process.inputStream.bufferedReader().readLine()
+
+        Thread.currentThread().interrupt()
+        container.close()
+
+        assertTrue(Thread.interrupted())
+        assertEquals("", running("att_1"))
+    }
+
+    @Test
+    @DisplayName("docker 명령이 먼저 죽었어도 닫으면 container를 지운다")
+    fun removesOnCloseAfterClientDied() {
+        val container: AgentContainer = start("echo ready; sleep 600")
+        container.process.inputStream.bufferedReader().readLine()
+        container.process.destroyForcibly().waitFor()
+        assertTrue(running("att_1").isNotBlank())
+
+        container.close()
+
+        assertEquals("", running("att_1"))
+    }
+
+    @Test
+    @DisplayName("시작하자마자 보낸 신호도 닿는다")
+    fun signalsRightAfterStart() {
+        start("sleep 600").use { container ->
+            container.signal("KILL")
+
+            assertTrue(container.process.waitFor(20, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    @DisplayName("서버가 갑자기 죽었다가 다시 켜지면 그 서버의 container만 지운다")
+    fun removesOnlyOwnContainers() {
+        val other: DockerAgentContainers = containers("other")
+        listOf(containers to "att_1", other to "att_2").forEach { (owner, attempt) ->
+            val container: AgentContainer = start("echo ready; sleep 600", owner, attempt)
+            container.process.inputStream.bufferedReader().readLine()
+            // 서버가 죽으면 docker 명령도 함께 끝날 수 있다. container는 남는다.
+            container.process.destroyForcibly().waitFor()
+        }
+
+        // 같은 폴더를 쓰는 새 서버.
+        assertEquals(1, containers("ade").removeAll())
+
+        assertEquals("", running("att_1"))
+        assertTrue(running("att_2").isNotBlank())
+    }
+
+    @Test
+    @DisplayName("image가 없거나, network가 밖으로 열려 있거나, proxy가 돌지 않으면 거절한다")
+    fun verifiesEnvironment() {
+        containers.verifyEnvironment()
+
+        assertThrows(IllegalStateException::class.java) { containers("ade", image = "ade-no-such-image").verifyEnvironment() }
+        assertThrows(IllegalStateException::class.java) { containers("ade", network = "bridge").verifyEnvironment() }
+        assertThrows(IllegalStateException::class.java) { containers("ade", proxy = "ade-stopped-proxy").verifyEnvironment() }
+    }
+
+    private fun run(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): String = start("exec 2>&1; $script", owner, attempt).use { container ->
+        container.process.outputStream.close()
+        val output: String = container.process.inputStream.bufferedReader().readText()
+        container.process.waitFor()
+        output + container.process.errorStream.bufferedReader().readText()
+    }
+
+    private fun start(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): AgentContainer =
+        owner.start(attempt(attempt), workspace, listOf("bash", "-c", script))
+
+    private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
+
+    private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
+        ContainerSettings(image, network, proxy, 3128, volumes, "1g", mavenCentralMirror = null),
+        WorkspaceRoot(temp.resolve(root)),
+    )
+
+    private fun attempt(id: String) = TaskAttempt(
+        AttemptId(id), TaskId("tsk_1"), 1,
+        AgentProfile("agent", AgentExecutor.CLAUDE_CLI, "model", "resource", BillingType.API_KEY), Instant.EPOCH,
+    )
+}

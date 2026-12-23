@@ -1,0 +1,42 @@
+# agent를 실행하는 데 필요한 image, network, proxy. 서버는 이 이름들을 쓴다(설정 ade.container).
+#   docker compose -f docker/compose.yml build agent
+#   docker compose -f docker/compose.yml up -d
+name: ade
+
+services:
+  proxy:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    container_name: ade-proxy
+    restart: unless-stopped
+    user: proxy
+    cap_drop: [ALL]
+    environment:
+      # 더 허용할 주소. 빈칸으로 나눈다. 예: 의존성 저장소의 mirror
+      ADE_EXTRA_ALLOWED_HOSTS: ${ADE_EXTRA_ALLOWED_HOSTS:-}
+    entrypoint:
+      - sh
+      - -c
+      - printf '%s\n' $$ADE_EXTRA_ALLOWED_HOSTS > /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf
+    volumes:
+      - ./proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./proxy/allowed-hosts.txt:/etc/squid/allowed-hosts.txt:ro
+    networks:
+      - agent
+      - outside
+
+  # 띄우지 않고 image만 만든다. container는 서버가 실행 시도마다 띄운다.
+  agent:
+    image: ade-agent
+    build: ./agent
+    profiles: [build]
+    network_mode: none
+
+networks:
+  # 밖으로 나가는 길이 없는 network. agent의 container는 여기에만 연결한다.
+  agent:
+    name: ade-agent
+    internal: true
+    driver_opts:
+      # internal만으로는 이 컴퓨터에서 도는 서버(DB 등)에 연결된다. 그 길도 없앤다. Docker 28부터 된다.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  outside:

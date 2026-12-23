@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AgentContainers
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -18,7 +19,7 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
 
-// worker를 켠 서버를 agent, git, GitHub 없이 띄운다. 테스트마다 할 일을 바꿔 끼운다.
+// worker를 켠 서버를 agent, git, Docker, GitHub 없이 띄운다. 테스트마다 할 일을 바꿔 끼운다.
 @TestConfiguration(proxyBeanMethods = false)
 class FakeWorkerConfiguration {
     @Bean
@@ -34,6 +35,14 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeWorkspaceManager(): FakeWorkspaceManager = FakeWorkspaceManager()
+
+    @Bean
+    @Primary
+    fun fakeAgentContainers(): AgentContainers = object : AgentContainers {
+        override fun verifyEnvironment() {}
+
+        override fun removeAll(): Int = 0
+    }
 }
 
 class FakeAgentRunner : AgentRunner {
@@ -98,7 +107,7 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun prepare(task: Task): Workspace {
         remaining += task.id.value
-        return Workspace(Path.of("/workspaces", task.id.value), task.branchName)
+        return Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
     }
 
     override fun remove(task: Task) {

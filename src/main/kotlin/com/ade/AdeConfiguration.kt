@@ -1,6 +1,8 @@
 package com.ade
 
+import com.ade.domain.AgentCredential
 import com.ade.domain.AgentProfile
+import com.ade.domain.ContainerSettings
 import com.ade.domain.GitHubConnection
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
@@ -19,10 +21,12 @@ class AdeConfiguration {
 
     @Bean
     @ConditionalOnWorker
-    fun agentProfile(properties: AdeProperties): AgentProfile {
-        val agent: AdeProperties.Agent = requireNotNull(properties.agent) { "worker를 켜려면 ade.agent를 적어야 합니다." }
-        return AgentProfile(agent.name, agent.executor, agent.model, agent.resource, agent.billing)
-    }
+    fun agentProfile(properties: AdeProperties): AgentProfile =
+        with(agent(properties)) { AgentProfile(name, executor, model, resource, billing) }
+
+    @Bean
+    @ConditionalOnWorker
+    fun agentCredential(properties: AdeProperties): AgentCredential = AgentCredential(agent(properties).credential)
 
     @Bean
     @ConditionalOnWorker
@@ -33,4 +37,13 @@ class AdeConfiguration {
     @ConditionalOnWorker
     fun workspaceRoot(properties: AdeProperties): WorkspaceRoot =
         WorkspaceRoot(requireNotNull(properties.workspace) { "worker를 켜려면 ade.workspace.root를 적어야 합니다." }.root)
+
+    @Bean
+    @ConditionalOnWorker
+    fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
+        ContainerSettings(image, network, proxyHost, proxyPort, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
+    }
+
+    private fun agent(properties: AdeProperties): AdeProperties.Agent =
+        requireNotNull(properties.agent) { "worker를 켜려면 ade.agent를 적어야 합니다." }
 }

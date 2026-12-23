@@ -26,3 +26,21 @@ jobs:
           cache: gradle
       - name: 빌드와 테스트
         run: ./gradlew build --no-daemon
+
+  container:
+    # agent의 image를 만들고 container를 실제로 띄워, 격리가 되는지 본다.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: image와 proxy 준비
+        run: |
+          docker compose -f docker/compose.yml build agent
+          docker compose -f docker/compose.yml up -d
+      - name: container 테스트
+        run: ./gradlew containerTest --no-daemon

@@ -16,7 +16,7 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 agent에 로그인된 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
+JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
 
 ```
 SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
@@ -48,8 +48,9 @@ ade:
   agent:
     name: kotlin-backend
     model: <모델 이름>
-    resource: claude-main     # 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
+    resource: claude-main     # 실행에 쓰는 계정에 붙인 이름
     billing: subscription     # subscription 또는 api-key
+    credential: <token>       # 구독이면 아래의 setup-token, api-key면 API key
   github:
     token: <token>            # 이슈를 읽는 데 쓴다. 없으면 공개 저장소만, 한 시간에 60번까지 읽는다.
   workspace:
@@ -65,6 +66,43 @@ agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
 - 서버를 시작할 때 `RUNNING`으로 남은 작업은 `FAILED`, 그 시도는 `INTERRUPTED`로 끝낸다. 자동으로 이어 가지 않는다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 끝낸다.
+
+## agent를 실행할 환경
+
+agent는 실행 시도마다 새로 띄운 Docker container 안에서만 돈다. Docker 28 이상이 필요하다. worker를 켜기 전에 한 번 준비한다. 준비되지 않았으면 서버가 뜨지 않는다.
+
+```
+docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code가 든 image
+docker compose -f docker/compose.yml up -d         # agent의 network와 허용한 주소만 이어 주는 proxy
+```
+
+구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`의 `ade.agent.credential`에 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
+
+```
+docker run --rm -it ade-agent claude setup-token
+```
+
+container에서 보이는 것과 할 수 있는 것은 이렇다.
+
+- **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
+- **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
+- **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라진다.
+- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
+- 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
+- 서버를 시작할 때, 지난번에 이 서버가 띄운 container가 남아 있으면 지운다.
+
+Maven Central 대신 mirror를 쓰려면 주소를 설정하고, proxy가 그 주소를 허용하게 다시 띄운다.
+
+```yaml
+ade:
+  container:
+    maven-central-mirror: https://mirror.example.com/maven2/
+    memory: 4g     # container 하나의 memory 상한
+```
+
+```
+ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d
+```
 
 ## API
 
@@ -100,6 +138,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 ## 테스트
 
 ```
-./gradlew test       # 전부. DB 테스트가 MySQL을 Docker 컨테이너로 띄운다.
-./gradlew unitTest   # Docker가 없는 곳에서. DB 테스트(@Tag("db"))를 뺀다.
+./gradlew test            # container 테스트를 뺀 전부. DB 테스트가 MySQL을 Docker 컨테이너로 띄운다.
+./gradlew unitTest        # Docker가 없는 곳에서. DB 테스트(@Tag("db"))도 뺀다.
+./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ```
