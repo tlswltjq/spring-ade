@@ -54,8 +54,9 @@ class TaskRepository(
     fun find(id: TaskId): Task? = taskJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
     // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
-    fun findActive(repo: String, issueNumber: Int, scope: String?): Task? = taskJpaRepository
-        .findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)?.toDomain()
+    fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
+        taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
+            ?.toDomain()
 
     private fun TaskEntity.toDomain(): Task = Task(
         id = TaskId(taskId),
@@ -72,7 +73,7 @@ class TaskRepository(
     )
 
     companion object {
-        // 범위가 없는 작업(이슈 전체)을 table에 저장하는 값.
+        // 범위가 없는 작업(이슈 전체)의 scope column 값.
         private const val WHOLE_ISSUE = ""
 
         // V1__create_task.sql의 column active가 1이 되는 상태와 같아야 한다.

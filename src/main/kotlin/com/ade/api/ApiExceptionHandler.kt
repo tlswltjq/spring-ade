@@ -1,8 +1,8 @@
 package com.ade.api
 
 import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.DifferentInstructionException
 import com.ade.domain.RepositoryNotAllowedException
-import com.ade.domain.TaskInstructionConflictException
 import com.ade.domain.TaskNotFoundException
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -35,9 +35,8 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(ActiveTaskExistsException::class)
     fun taskSubmitConflict(e: ActiveTaskExistsException): ResponseEntity<Any> = respond(ErrorCode.TASK_SUBMIT_CONFLICT)
 
-    @ExceptionHandler(TaskInstructionConflictException::class)
-    fun taskInstructionConflict(e: TaskInstructionConflictException): ResponseEntity<Any> =
-        respond(ErrorCode.TASK_INSTRUCTION_CONFLICT)
+    @ExceptionHandler(DifferentInstructionException::class)
+    fun differentInstruction(e: DifferentInstructionException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_INSTRUCTION)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

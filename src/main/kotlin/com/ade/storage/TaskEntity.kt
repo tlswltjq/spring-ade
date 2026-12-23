@@ -22,7 +22,7 @@ class TaskEntity(
     @Column(name = "issue_number", nullable = false)
     val issueNumber: Int,
 
-    // 빈 문자열이면 이슈 전체다. 유일 제약에 쓰여 null을 두지 않는다(V2__add_task_scope.sql).
+    // 이슈 전체면 빈 문자열이다. null은 유일 제약에서 서로 겹치지 않아 쓰지 않는다.
     @Column(name = "scope", nullable = false, length = 50)
     val scope: String,
 

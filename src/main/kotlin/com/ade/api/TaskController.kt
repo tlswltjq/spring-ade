@@ -21,14 +21,19 @@ class TaskController(
     private val getTask: GetTask,
 ) {
     // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
+    // 그 작업의 지시가 다르면 409다.
     @PostMapping("/tasks")
     fun submit(@RequestBody request: TaskRequest): ResponseEntity<TaskResponse> {
         val repo: String = request.repo?.takeIf { REPO.matches(it) } ?: throw InvalidTaskRequestException()
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
-        // 둘 다 적지 않아도 된다. 적었으면 형식이 맞아야 한다.
-        val scope: String? = request.scope?.also { if (!SCOPE.matches(it)) throw InvalidTaskRequestException() }
-        val instruction: String? = request.instruction?.also {
-            if (it.isBlank() || it.length > MAX_INSTRUCTION_LENGTH) throw InvalidTaskRequestException()
+
+        val scope: String? = request.scope
+        if (scope != null && !SCOPE.matches(scope)) {
+            throw InvalidTaskRequestException()
+        }
+        val instruction: String? = request.instruction
+        if (instruction != null && (instruction.isBlank() || instruction.length > MAX_INSTRUCTION_LENGTH)) {
+            throw InvalidTaskRequestException()
         }
 
         val submission: Submission = submitTask.execute(repo, issue, scope, instruction)
@@ -50,7 +55,7 @@ class TaskController(
         // 길이는 table의 scope column(50자)에 맞춘다.
         private val SCOPE = Regex("[a-z0-9-]{1,50}")
 
-        // table의 instruction column(4000자)에 맞춘다.
+        // table의 instruction column에 맞춘다.
         private const val MAX_INSTRUCTION_LENGTH = 4000
     }
 }
@@ -58,7 +63,7 @@ class TaskController(
 class TaskRequest(
     val repo: String?,
     val issue: Int?,
-    // 이슈에서 맡길 범위의 짧은 이름. 없으면 이슈 전체다.
+    // 범위의 짧은 이름. 없으면 이슈 전체다.
     val scope: String?,
     // agent에 이슈 내용과 함께 넘길 지시.
     val instruction: String?,
