@@ -54,6 +54,8 @@ dependencies {
     // 테스트에서 MySQL을 Docker 컨테이너로 띄운다.
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:testcontainers-mysql")
+    // 레이어 참조 규칙 검사. Spring Boot BOM 밖이라 버전을 직접 적는다.
+    testImplementation("com.tngtech.archunit:archunit:1.4.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
