@@ -147,6 +147,21 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`)만 있으면 새 작업을 만든다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
+조회하면 작업에 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도가 있다.
+
+```json
+"usage": {
+  "complete": true,
+  "models": [{"model": "…", "inputTokens": 200, "outputTokens": 40, "cacheReadTokens": 60, "cacheWriteTokens": 14, "estimatedCostUsd": 0.0125}]
+},
+"quotas": [{"window": "five_hour", "firstUtilization": 0.41, "lastUtilization": 0.43, "status": "allowed", "resetsAt": "2026-01-01T05:00:00Z"}]
+```
+
+- `estimatedCostUsd`는 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
+- `complete`가 `false`면 실행이 도중에 끊겼거나 값이 빠져 일부만 셌다. 실제로는 더 썼을 수 있다.
+- 실행 중이거나, 실행하기 전에 실패했거나, 실행 중에 서버가 멈춘 시도는 `usage`가 `null`이다.
+- `quotas`는 구독으로 실행할 때 나온다. 이번 실행에서 처음과 마지막에 읽은 사용률이고, 1이면 다 쓴 것이다. 읽지 못한 값은 `null`이다.
+
 ## 코드 규칙
 
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.

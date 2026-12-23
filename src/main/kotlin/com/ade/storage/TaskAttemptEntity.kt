@@ -1,8 +1,12 @@
 package com.ade.storage
 
+import jakarta.persistence.CollectionTable
 import jakarta.persistence.Column
+import jakarta.persistence.ElementCollection
 import jakarta.persistence.Entity
 import jakarta.persistence.Id
+import jakarta.persistence.JoinColumn
+import jakarta.persistence.OrderBy
 import jakarta.persistence.Table
 import java.time.Instant
 
@@ -60,4 +64,18 @@ class TaskAttemptEntity(
 
     @Column(name = "final_response", columnDefinition = "mediumtext")
     var finalResponse: String?,
-)
+
+    // 사용량을 끝까지 셌는지. 사용량을 읽지 못했으면 없다.
+    @Column(name = "usage_complete")
+    var usageComplete: Boolean?,
+) {
+    @ElementCollection
+    @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])
+    @OrderBy("model")
+    val usages: MutableList<TaskAttemptUsage> = mutableListOf()
+
+    @ElementCollection
+    @CollectionTable(name = "task_attempt_quota", joinColumns = [JoinColumn(name = "attempt_id")])
+    @OrderBy("window")
+    val quotas: MutableList<TaskAttemptQuota> = mutableListOf()
+}

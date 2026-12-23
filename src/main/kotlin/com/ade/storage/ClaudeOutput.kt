@@ -29,9 +29,9 @@ class ClaudeOutput(
     val quotas: List<QuotaUsage>
         get() = quotaByWindow.values.toList()
 
-    // 끝까지 실행했으면 result의 값을, 도중에 끊겼으면 그때까지 온 메시지의 값을 더해 돌려준다.
+    // result에 모델별 값이 있으면 그것을, 없으면 그때까지 온 메시지의 값을 더해 돌려준다. 실행이 도중에 끊기면 result가 없다.
     val usage: AgentUsage
-        get() = result?.usage?.let { AgentUsage(it, complete = true) } ?: AgentUsage(sumMessages(), complete = false)
+        get() = result?.usage?.takeIf { it.models.isNotEmpty() || messages.isEmpty() } ?: AgentUsage(sumMessages(), complete = false)
 
     fun accept(line: String) {
         val event: JsonNode = try {
@@ -57,10 +57,10 @@ class ClaudeOutput(
         val model: String = message.text("model")?.takeUnless { it.startsWith("<") } ?: return
         messages[id] = ModelUsage(
             model = model,
-            inputTokens = usage.path("input_tokens").asLong(0),
-            outputTokens = usage.path("output_tokens").asLong(0),
-            cacheReadTokens = usage.path("cache_read_input_tokens").asLong(0),
-            cacheWriteTokens = usage.path("cache_creation_input_tokens").asLong(0),
+            inputTokens = usage.count("input_tokens") ?: 0,
+            outputTokens = usage.count("output_tokens") ?: 0,
+            cacheReadTokens = usage.count("cache_read_input_tokens") ?: 0,
+            cacheWriteTokens = usage.count("cache_creation_input_tokens") ?: 0,
             estimatedCostUsd = null,
         )
     }
@@ -88,7 +88,7 @@ class ClaudeOutput(
                 firstUtilization = previous?.firstUtilization ?: utilization,
                 lastUtilization = utilization ?: previous?.lastUtilization,
                 status = value.text("status") ?: previous?.status,
-                resetsAt = value.path("resetsAt").takeIf { it.isNumber }?.let { Instant.ofEpochSecond(it.asLong()) } ?: previous?.resetsAt,
+                resetsAt = value.count("resetsAt")?.takeIf { it <= MAX_EPOCH_SECOND }?.let { Instant.ofEpochSecond(it) } ?: previous?.resetsAt,
             )
         }
     }
@@ -105,23 +105,33 @@ class ClaudeOutput(
             deniedTools = event.path("permission_denials").values().map {
                 "${it.text("tool_name")}: ${it.path("tool_input").text("command") ?: it.path("tool_input").toString().take(MAX_LOGGED_LENGTH)}"
             },
-            usage = event.path("modelUsage").properties().map { (model, usage) ->
-                ModelUsage(
-                    model = model,
-                    inputTokens = usage.path("inputTokens").asLong(0),
-                    outputTokens = usage.path("outputTokens").asLong(0),
-                    cacheReadTokens = usage.path("cacheReadInputTokens").asLong(0),
-                    cacheWriteTokens = usage.path("cacheCreationInputTokens").asLong(0),
-                    estimatedCostUsd = usage.path("costUSD").takeIf { it.isNumber }?.decimalValue(),
-                )
-            }.takeIf { event.path("modelUsage").isObject },
+            usage = event.path("modelUsage").takeIf { it.isObject }?.let { readUsage(it) },
         )
     }
+
+    private fun readUsage(byModel: JsonNode): AgentUsage {
+        // 빠진 token 수는 0으로 두고, 일부만 셌다고 표시한다.
+        val complete: Boolean = byModel.values().all { usage -> TOKEN_FIELDS.all { usage.count(it) != null } }
+        val models: List<ModelUsage> = byModel.properties().map { (model, usage) ->
+            val (input, output, cacheRead, cacheWrite) = TOKEN_FIELDS.map { usage.count(it) ?: 0 }
+            ModelUsage(model, input, output, cacheRead, cacheWrite, usage.path("costUSD").takeIf { it.isNumber }?.decimalValue())
+        }
+        return AgentUsage(models, complete)
+    }
+
+    // 0 이상의 정수. 없거나 다른 값이면 null이다.
+    private fun JsonNode.count(name: String): Long? = path(name).takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()?.takeIf { it >= 0 }
 
     private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()
 
     companion object {
         private const val MAX_LOGGED_LENGTH = 300
+
+        // 9999년의 끝. DB가 저장할 수 있는 마지막 시각이다. 초가 아닌 밀리초로 오면 넘는다.
+        private const val MAX_EPOCH_SECOND = 253_402_300_799
+
+        // modelUsage의 이름. 입력, 출력, cache 읽기, cache 쓰기 순서다.
+        private val TOKEN_FIELDS = listOf("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
     }
 }
 
@@ -134,6 +144,6 @@ class ClaudeResult(
     val text: String?,
     val limitExceeded: Boolean,
     val deniedTools: List<String>,
-    // 모델마다의 사용량. 출력에 없으면 null이다.
-    val usage: List<ModelUsage>?,
+    // 출력에 없으면 null이다.
+    val usage: AgentUsage?,
 )

@@ -96,7 +96,7 @@ class RealClaudeTest(
         assertFalse(workspace.directory.resolve("mcp-ran").exists())
         assertEquals("2.1.357", result.cliVersion)
         assertTrue(result.image!!.startsWith("ade-agent@sha256:"), result.image)
-        val usage = result.usage.models.single()
+        val usage = result.usage!!.models.single()
         assertEquals("claude-sonnet-5-6 200/40", "${usage.model} ${usage.inputTokens}/${usage.outputTokens}")
         assertTrue(usage.estimatedCostUsd!!.signum() > 0)
         assertEquals(listOf("five_hour 0.42 allowed", "seven_day 0.17 allowed"), result.quotas.map { "${it.window} ${it.lastUtilization} ${it.status}" })
@@ -135,8 +135,8 @@ class RealClaudeTest(
     fun reportsTimeoutAndLimit() {
         val slow: AgentResult = run("fake-api: run sleep 60", timeLimit = Duration.ofSeconds(8))
         assertEquals(AgentOutcome.TIMED_OUT, slow.outcome)
-        assertTrue(slow.usage.complete)
-        assertEquals(100, slow.usage.models.single().inputTokens)
+        assertTrue(slow.usage!!.complete)
+        assertEquals(100, slow.usage!!.models.single().inputTokens)
 
         val limited: AgentResult = run("fake-api: limit")
         assertEquals(AgentOutcome.LIMIT_EXCEEDED, limited.outcome, limited.failureReason)

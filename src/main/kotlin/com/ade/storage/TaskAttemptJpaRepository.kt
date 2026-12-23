@@ -9,6 +9,8 @@ interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
     @Query("select coalesce(max(a.attemptNumber), 0) from TaskAttemptEntity a where a.taskId = :taskId")
     fun findLastNumber(taskId: String): Int
 
+    fun findByTaskIdOrderByAttemptNumber(taskId: String): List<TaskAttemptEntity>
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         "update TaskAttemptEntity a set a.status = :status, a.failureReason = :failureReason, a.finishedAt = :finishedAt " +

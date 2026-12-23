@@ -6,10 +6,19 @@ import com.ade.FakeIssueReader
 import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AgentCredential
+import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
 import com.ade.domain.ClaimedTask
+import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
+import com.ade.domain.Workspace
+import com.ade.storage.ClaudeCliAgentRunner
+import com.ade.storage.FakeClaudeLauncher
+import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
@@ -23,12 +32,14 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.json.JsonMapper
 
 // 작업을 꺼내 끝까지 실행하는 흐름. agent와 GitHub는 가짜다.
 // 첫 회차가 늦게 오도록 해 두고(initial-delay) 테스트가 직접 실행한다.
@@ -50,7 +61,13 @@ class RunNextTaskTest(
     fun clean() {
         // delete로 지우지 않는다. 지운 행의 흔적이 index에 잠시 남아, 같은 id의 시도를 다시 넣는 트랜잭션이
         // 옆 자리까지 잠그고 다른 작업의 시도를 기다리게 한다. 실제로는 id가 겹치지 않고 시도를 지우지 않는다.
-        jdbcClient.sql("truncate table task_attempt").update()
+        // 외래 키가 가리키는 table은 비어 있어도 truncate하지 못해, 같은 연결에서 그 검사를 잠시 끈다.
+        transactionTemplate.executeWithoutResult {
+            listOf(
+                "set foreign_key_checks = 0", "truncate table task_attempt_usage", "truncate table task_attempt_quota",
+                "truncate table task_attempt", "set foreign_key_checks = 1",
+            ).forEach { jdbcClient.sql(it).update() }
+        }
         jdbcClient.sql("delete from task").update()
         agentRunner.reset()
         changePublisher.reset()
@@ -121,6 +138,53 @@ class RunNextTaskTest(
         assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
         assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_4"))
         assertEquals(emptySet<String>(), workspaceManager.remaining)
+    }
+
+    @Test
+    @DisplayName("쓴 token은 모델별로, 한도는 종류별로 저장한다. 도중에 끊기거나 값이 빠진 시도에는 불완전하다고 표시한다. 저장할 수 없는 값은 비워 둔다")
+    fun recordsUsageAndQuota(@TempDir workspace: Path) {
+        val scenarios = listOf("success", "stuck", "odd-output", "out-of-range")
+        scenarios.forEachIndexed { index, scenario ->
+            insertTask("tsk_$scenario", issue = index + 1, waitedSeconds = 10 - index)
+        }
+        val claude = ClaudeCliAgentRunner(FakeClaudeLauncher(), AgentCredential("secret-token"), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
+        agentRunner.behavior = { job ->
+            val scenario: String = job.attempt.taskId.value.removePrefix("tsk_")
+            val agent: AgentProfile = with(job.attempt.agent) {
+                AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
+            }
+            val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, startedAt) }
+            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), "fake-claude: $scenario"))
+        }
+
+        repeat(4) { runNextTask.execute() }
+
+        assertEquals(listOf("PR_OPENED", "FAILED", "PR_OPENED", "PR_OPENED"), scenarios.map { task("tsk_$it").substringBefore("|") })
+        assertEquals(
+            listOf(
+                "success|1|small-model|10|2|0|0|0.002500", "success|1|some-model|200|40|60|14|0.012500",
+                "stuck|0|some-model|200|2|60|14|-", "odd-output|0|some-model|0|0|0|0|-",
+                "out-of-range|0|some-model|7|0|0|0|-",
+            ),
+            rows(
+                "select concat_ws('|', substr(a.task_id, 5), a.usage_complete, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, " +
+                    "u.cache_write_tokens, ifnull(u.estimated_cost_usd, '-')) from task_attempt_usage u join task_attempt a on a.id = u.attempt_id " +
+                    "join task t on t.id = a.task_id order by t.issue_number, u.model",
+            ),
+        )
+        assertEquals(
+            listOf(
+                "success|five_hour|0.410000|0.430000|allowed|2026-12-23 22:56:18.000000", "success|seven_day|0.170000|0.170000|allowed|2026-12-28 14:02:58.000000",
+                "stuck|five_hour|0.410000|0.410000|allowed|2026-12-23 22:56:18.000000", "stuck|seven_day|0.170000|0.170000|allowed|2026-12-28 14:02:58.000000",
+                "odd-output|five_hour|-|-|allowed|2026-12-23 22:56:18.000000",
+                "out-of-range|five_hour|-|-|-|-",
+            ),
+            rows(
+                "select concat_ws('|', substr(a.task_id, 5), q.quota_window, ifnull(q.first_utilization, '-'), ifnull(q.last_utilization, '-'), " +
+                    "ifnull(q.status, '-'), ifnull(q.resets_at, '-')) from task_attempt_quota q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
+                    "order by t.issue_number, q.quota_window",
+            ),
+        )
     }
 
     @Test
@@ -265,6 +329,8 @@ class RunNextTaskTest(
                 "billing, started_at) values (?, ?, ?, ?, 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6))",
         ).params(id, taskId, number, status).update()
     }
+
+    private fun rows(sql: String): List<String> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull()
 
     private fun task(id: String): String = jdbcClient
         .sql("select concat_ws('|', status, ifnull(failure_reason, '-'), ifnull(pr_url, '-')) from task where id = ?")

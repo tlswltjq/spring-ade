@@ -24,6 +24,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 // 실제 포트에 서버를 띄우고 HTTP로 두드린다. 메서드 이름은 ASCII로 둔다(AdeApplicationTest와 같은 이유).
 @Tag("db")
@@ -38,7 +39,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        jdbcClient.sql("delete from task").update()
+        listOf("task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -62,7 +63,49 @@ class TaskApiTest(
 
         val found: HttpResponse<String> = get("/tasks/$id")
         assertEquals(200, found.statusCode())
-        assertEquals(body, json.readTree(found.body()))
+        assertEquals(withAttempts(body), json.readTree(found.body()))
+    }
+
+    @Test
+    @DisplayName("조회하면 시도를 번호 순서로 돌려준다. 시도마다 모델별 token과 한도가 있고, 모르는 값은 null이다")
+    fun returnsAttempts() {
+        val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        jdbcClient.sql(
+            """
+            insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, image,
+                cli_version, session_id, started_at, finished_at, failure_reason, final_response, usage_complete) values
+                ('att_2', :id, 2, 'RUNNING', 'kotlin', 'CLAUDE_CLI', 'm1', 'main', 'API_KEY', null, null, null, '2026-01-01 00:01:00', null, null, null, null),
+                ('att_1', :id, 1, 'TIMED_OUT', 'kotlin', 'CLAUDE_CLI', 'm1', 'main', 'SUBSCRIPTION', 'ade-agent', '1.2.3', 's1',
+                    '2026-01-01 00:00:00', '2026-01-01 00:00:30', '시간 초과', '응답', false)
+            """,
+        ).param("id", id).update()
+        jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm2', 5, 6, 7, 8, null), ('att_1', 'm1', 1, 2, 3, 4, 0.0125)").update()
+        jdbcClient.sql(
+            "insert into task_attempt_quota values ('att_1', 'seven_day', null, null, null, null), " +
+                "('att_1', 'five_hour', 0.41, 0.43, 'allowed', '2026-01-01 05:00:00')",
+        ).update()
+
+        val attempts: JsonNode = json.readTree(get("/tasks/$id").body()).get("attempts")
+
+        assertEquals(
+            json.readTree(
+                """
+                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","model":"m1","resource":"main","billing":"SUBSCRIPTION",
+                  "image":"ade-agent","cliVersion":"1.2.3","sessionId":"s1","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:30Z",
+                  "failureReason":"시간 초과","finalResponse":"응답",
+                  "usage":{"complete":false,"models":[
+                    {"model":"m1","inputTokens":1,"outputTokens":2,"cacheReadTokens":3,"cacheWriteTokens":4,"estimatedCostUsd":0.012500},
+                    {"model":"m2","inputTokens":5,"outputTokens":6,"cacheReadTokens":7,"cacheWriteTokens":8,"estimatedCostUsd":null}]},
+                  "quotas":[
+                    {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
+                    {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}]},
+                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","model":"m1","resource":"main","billing":"API_KEY",
+                  "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
+                  "failureReason":null,"finalResponse":null,"usage":null,"quotas":[]}]
+                """,
+            ),
+            attempts,
+        )
     }
 
     @Test
@@ -116,7 +159,7 @@ class TaskApiTest(
         val body: JsonNode = json.readTree(auth.body())
         assertEquals("auth", body.get("scope").asString())
         assertEquals("auth만 고친다.", body.get("instruction").asString())
-        assertEquals(body, json.readTree(get("/tasks/${body.get("id").asString()}").body()))
+        assertEquals(withAttempts(body), json.readTree(get("/tasks/${body.get("id").asString()}").body()))
         assertEquals(3, jdbcClient.sql("select count(*) from task where status = 'QUEUED'").query(Int::class.java).single())
     }
 
@@ -229,6 +272,9 @@ class TaskApiTest(
             .build(),
         HttpResponse.BodyHandlers.ofString(),
     )
+
+    // 조회의 응답은 접수의 응답에 시도를 더한 것이다.
+    private fun withAttempts(body: JsonNode): JsonNode = (body.deepCopy() as ObjectNode).apply { putArray("attempts") }
 
     private fun get(path: String): HttpResponse<String> = http.send(
         HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET().build(),
