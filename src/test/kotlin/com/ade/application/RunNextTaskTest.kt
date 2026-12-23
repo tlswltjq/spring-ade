@@ -44,7 +44,9 @@ class RunNextTaskTest(
 ) {
     @BeforeEach
     fun clean() {
-        jdbcClient.sql("delete from task_attempt").update()
+        // delete로 지우지 않는다. 지운 행의 흔적이 index에 잠시 남아, 같은 id의 시도를 다시 넣는 트랜잭션이
+        // 옆 자리까지 잠그고 다른 작업의 시도를 기다리게 한다. 실제로는 id가 겹치지 않고 시도를 지우지 않는다.
+        jdbcClient.sql("truncate table task_attempt").update()
         jdbcClient.sql("delete from task").update()
         agentRunner.reset()
         changePublisher.reset()
