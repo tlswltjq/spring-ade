@@ -6,14 +6,14 @@ import com.ade.domain.TargetRepository
 import com.ade.domain.TaskSubmitter
 import org.springframework.stereotype.Service
 
-// 기능: 작업 접수. 저장소와 이슈 번호를 받아 작업을 queue에 넣는다.
+// 기능: 작업 접수. 저장소, 이슈 번호, 범위와 지시를 받아 작업을 queue에 넣는다.
 @Service
 class SubmitTask(
     private val targetRepositories: TargetRepositories,
     private val taskSubmitter: TaskSubmitter,
 ) {
-    fun execute(repo: String, issueNumber: Int): Submission {
+    fun execute(repo: String, issueNumber: Int, scope: String?, instruction: String?): Submission {
         val repository: TargetRepository = targetRepositories.get(repo)
-        return taskSubmitter.submit(repository, issueNumber)
+        return taskSubmitter.submit(repository, issueNumber, scope, instruction)
     }
 }

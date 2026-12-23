@@ -20,13 +20,18 @@ class TaskController(
     private val submitTask: SubmitTask,
     private val getTask: GetTask,
 ) {
-    // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소와 이슈에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
+    // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
     @PostMapping("/tasks")
     fun submit(@RequestBody request: TaskRequest): ResponseEntity<TaskResponse> {
         val repo: String = request.repo?.takeIf { REPO.matches(it) } ?: throw InvalidTaskRequestException()
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
+        // 둘 다 적지 않아도 된다. 적었으면 형식이 맞아야 한다.
+        val scope: String? = request.scope?.also { if (!SCOPE.matches(it)) throw InvalidTaskRequestException() }
+        val instruction: String? = request.instruction?.also {
+            if (it.isBlank() || it.length > MAX_INSTRUCTION_LENGTH) throw InvalidTaskRequestException()
+        }
 
-        val submission: Submission = submitTask.execute(repo, issue)
+        val submission: Submission = submitTask.execute(repo, issue, scope, instruction)
 
         val body: TaskResponse = TaskResponse.from(submission.task)
         if (!submission.created) {
@@ -41,18 +46,30 @@ class TaskController(
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
         private val REPO = Regex("(?=.{3,200}$)[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+
+        // 길이는 table의 scope column(50자)에 맞춘다.
+        private val SCOPE = Regex("[a-z0-9-]{1,50}")
+
+        // table의 instruction column(4000자)에 맞춘다.
+        private const val MAX_INSTRUCTION_LENGTH = 4000
     }
 }
 
 class TaskRequest(
     val repo: String?,
     val issue: Int?,
+    // 이슈에서 맡길 범위의 짧은 이름. 없으면 이슈 전체다.
+    val scope: String?,
+    // agent에 이슈 내용과 함께 넘길 지시.
+    val instruction: String?,
 )
 
 class TaskResponse(
     val id: String,
     val repo: String,
     val issue: Int,
+    val scope: String?,
+    val instruction: String?,
     val baseBranch: String,
     val status: String,
     val failureReason: String?,
@@ -65,6 +82,8 @@ class TaskResponse(
             id = task.id.value,
             repo = task.repo,
             issue = task.issueNumber,
+            scope = task.scope,
+            instruction = task.instruction,
             baseBranch = task.baseBranch,
             status = task.status.name,
             failureReason = task.failureReason,

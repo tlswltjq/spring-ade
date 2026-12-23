@@ -1,17 +1,17 @@
 # spring-ade
 
-AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, 별도 worktree에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
+AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 이슈의 일을 작업으로 받아, 별도 worktree에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다. 작업 하나는 PR을 최대 하나 만든다.
 
 지금은 작업을 접수하고 조회하는 데까지 된다. 접수한 작업을 실행하는 worker는 아직 없다.
 
 ## 정한 것
 
-결정과 이유는 [#1](https://github.com/tlswltjq/spring-ade/issues/1)에 있다.
+결정과 이유는 [#1](https://github.com/tlswltjq/spring-ade/issues/1)에, 단계와 순서는 [milestone](https://github.com/tlswltjq/spring-ade/milestones)에 있다.
 
 - Spring Boot 서버 하나와 MySQL 8.4다. queue는 DB table로 만든다.
-- 첫 목표는 `POST /tasks`에 저장소와 이슈 번호를 넣으면 PR이 열리고 token이 기록되는 것이다.
+- 첫 목표는 `POST /tasks`에 저장소, 이슈 번호, 범위를 넣으면 PR이 열리고 token이 기록되는 것이다.
 - 첫 agent는 Claude Code(`claude -p`)다. agent는 worktree의 파일만 고치고, commit, push, PR 생성은 서버가 한다.
-- agent에는 worktree 안의 파일 수정과 정해 둔 명령만 허용한다.
+- agent는 Docker container 안에서 실행하고, worktree 안의 파일 수정과 정해 둔 명령만 허용한다.
 - 서버가 실행 중에 죽은 작업은 재시작 때 `FAILED`로 표시한다. 자동 복구는 다음 단계에서 정한다.
 
 ## 실행
@@ -41,11 +41,14 @@ ade:
 ```
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
   -d '{"repo":"owner/name","issue":12}'
+curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
+  -d '{"repo":"owner/name","issue":12,"scope":"auth","instruction":"auth 모듈만 고친다."}'
 curl localhost:8080/tasks/<id>
 ```
 
-- 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소와 이슈에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
-- 끝난 작업(`PR_OPENED`, `FAILED`)만 있으면 새 작업을 만든다.
+- 이슈 하나를 PR 여럿으로 나눌 때는 범위를 나눠 작업을 여러 개 맡긴다. `scope`는 범위의 짧은 이름이고, 적지 않으면 이슈 전체다. `instruction`은 이슈 내용과 함께 agent에 넘길 지시다. 범위가 서로 겹치는지는 서버가 확인하지 않는다.
+- 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, 범위에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다. 그 작업의 `instruction`이 다르면 409다.
+- 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`)만 있으면 새 작업을 만든다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
 ## 코드 규칙
