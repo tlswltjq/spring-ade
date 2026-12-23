@@ -1,6 +1,6 @@
 package com.ade.domain
 
-// agent를 실행하는 container의 준비와 정리. 구현은 storage에 둔다. container를 띄우는 것은 AgentRunner의 구현이 한다(#5).
+// agent를 실행하는 container의 준비와 정리. 구현은 storage에 둔다. container를 띄우는 것은 AgentRunner의 구현이 한다.
 interface AgentContainers {
     // image와 network, 그 안의 proxy가 있는지 확인한다. 없거나 network가 밖으로 열려 있으면 IllegalStateException이다.
     fun verifyEnvironment()

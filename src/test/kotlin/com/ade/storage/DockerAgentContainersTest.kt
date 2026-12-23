@@ -5,13 +5,11 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
 import com.ade.domain.ContainerSettings
-import com.ade.domain.GitHubConnection
-import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
-import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -46,16 +44,7 @@ class DockerAgentContainersTest(
 
     @BeforeEach
     fun createWorkspace() {
-        val origin: Path = Files.createDirectories(temp.resolve("remote/octo/sample.git"))
-        origin.resolve("file.txt").writeText("before\n")
-        listOf(
-            listOf("init", "--quiet", "--initial-branch=main"), listOf("add", "file.txt"),
-            listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
-        ).forEach { git.run(origin, *it.toTypedArray()) }
-        val gitHub = GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = null)
-        workspace = GitWorkspaceManager(gitHub, WorkspaceRoot(temp.resolve("ade"))).prepare(
-            Task(TaskId("tsk_1"), "octo/sample", 1, null, null, "main", TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH),
-        )
+        workspace = createTestWorkspace(temp, mapOf("file.txt" to "before\n"))
         temp.resolve("ade/repos/secret.txt").writeText("secret")
     }
 
@@ -278,6 +267,6 @@ class DockerAgentContainersTest(
 
     private fun attempt(id: String) = TaskAttempt(
         AttemptId(id), TaskId("tsk_1"), 1,
-        AgentProfile("agent", AgentExecutor.CLAUDE_CLI, "model", "resource", BillingType.API_KEY), Instant.EPOCH,
+        AgentProfile("agent", AgentExecutor.CLAUDE_CLI, "model", "resource", BillingType.API_KEY, null, listOf("Edit"), Duration.ofMinutes(1), BigDecimal.ONE), Instant.EPOCH,
     )
 }

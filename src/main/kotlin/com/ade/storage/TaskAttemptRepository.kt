@@ -48,6 +48,7 @@ class TaskAttemptRepository(
         val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
         check(entity.status == AttemptStatus.RUNNING.name) { "이미 끝난 시도입니다: ${id.value}" }
         entity.status = result.outcome.attemptStatus.name
+        entity.image = result.image
         entity.cliVersion = result.cliVersion
         entity.sessionId = result.sessionId
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)

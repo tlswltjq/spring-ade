@@ -24,6 +24,8 @@ enum class AttemptStatus {
     FAILED,
     // 시간 상한을 넘겨 멈췄다.
     TIMED_OUT,
+    // 실행에 쓴 계정의 사용 한도에 걸렸다.
+    LIMIT_EXCEEDED,
     // 실행 중에 서버가 멈췄다.
     INTERRUPTED,
 }

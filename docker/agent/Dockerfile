@@ -1,6 +1,6 @@
 # agent가 도는 환경. 실행 시도마다 이 image로 container를 새로 띄운다.
 FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS claude
-# 버전을 올릴 때는 출력 형식과 구독 로그인이 그대로인지 확인한다(#5).
+# 버전을 올릴 때는 RealClaudeTest로 인자와 출력 형식을, 실제 token으로 구독 인증을 확인한다.
 RUN npm install -g @anthropic-ai/claude-code@2.1.357
 
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d

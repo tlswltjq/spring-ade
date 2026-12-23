@@ -1,7 +1,11 @@
 package com.ade.domain
 
+import java.math.BigDecimal
+import java.time.Instant
+
 // agent를 한 번 실행하고 결과를 돌려준다. 끝날 때까지 기다린다.
-// DB, 작업의 상태, GitHub를 모른다. 구현은 storage에 둔다(#5).
+// DB, 작업의 상태, GitHub를 모른다. 구현은 storage에 둔다.
+// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을 던진다.
 interface AgentRunner {
     fun run(job: AgentJob): AgentResult
 }
@@ -21,6 +25,41 @@ class AgentResult(
     val failureReason: String? = null,
     val sessionId: String? = null,
     val cliVersion: String? = null,
+    // 실행한 Docker image. 이름과 id다.
+    val image: String? = null,
+    // 허용 목록에 없어 거절된 도구 호출. 예: Bash: curl https://example.com
+    val deniedTools: List<String> = emptyList(),
+    val usage: AgentUsage = AgentUsage(emptyList(), complete = false),
+    val quotas: List<QuotaUsage> = emptyList(),
+)
+
+// 한 번 실행하며 쓴 token.
+class AgentUsage(
+    val models: List<ModelUsage>,
+    // false면 실행이 도중에 끊겨 일부만 셌다. 실제로는 더 썼을 수 있다.
+    val complete: Boolean,
+)
+
+class ModelUsage(
+    val model: String,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val cacheReadTokens: Long,
+    val cacheWriteTokens: Long,
+    // CLI가 가격표로 계산한 추정이다. 모르면 없다.
+    val estimatedCostUsd: BigDecimal?,
+)
+
+// 실행에 쓴 계정의 한도. 한도 종류마다 하나다. 모르는 값은 없다.
+class QuotaUsage(
+    // 예: five_hour, seven_day.
+    val window: String,
+    // 이번 실행에서 처음 읽은 사용률과 마지막에 읽은 사용률. 1이면 다 썼다.
+    val firstUtilization: BigDecimal?,
+    val lastUtilization: BigDecimal?,
+    // 마지막에 읽은 상태. 예: allowed, rejected.
+    val status: String?,
+    val resetsAt: Instant?,
 )
 
 // 실행이 끝난 모양. attemptStatus는 시도에 남길 상태다.
@@ -28,4 +67,5 @@ enum class AgentOutcome(val attemptStatus: AttemptStatus) {
     SUCCEEDED(AttemptStatus.SUCCEEDED),
     FAILED(AttemptStatus.FAILED),
     TIMED_OUT(AttemptStatus.TIMED_OUT),
+    LIMIT_EXCEEDED(AttemptStatus.LIMIT_EXCEEDED),
 }

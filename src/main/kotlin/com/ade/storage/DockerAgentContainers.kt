@@ -22,7 +22,7 @@ import org.springframework.util.FileSystemUtils
 class DockerAgentContainers(
     private val settings: ContainerSettings,
     workspaceRoot: WorkspaceRoot,
-) : AgentContainers {
+) : AgentContainers, AgentLauncher {
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val root: Path by lazy { Files.createDirectories(workspaceRoot.path.toAbsolutePath().normalize()) }
     private val serverId: String by lazy { readOrCreateServerId() }
@@ -42,14 +42,15 @@ class DockerAgentContainers(
     }
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
-    // environment는 이 container에만 넣는 환경 변수다. 인증 정보처럼 다른 process에 보이면 안 되는 값도 여기에 넣는다.
-    fun start(
+    override fun start(
         attempt: TaskAttempt,
         workspace: Workspace,
         command: List<String>,
-        environment: Map<String, String> = emptyMap(),
+        environment: Map<String, String>,
     ): AgentContainer {
         val name = "ade-${attempt.id.value}"
+        // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
+        val imageId: String = docker.run(root, "image", "inspect", settings.image, "--format", "{{.Id}}").trim()
         val files: Path = writeFiles(name, workspace)
         val arguments: List<String> = buildList {
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
@@ -81,14 +82,14 @@ class DockerAgentContainers(
             // 이름만 적으면 docker가 자기 환경 변수에서 값을 읽는다. 값은 명령의 인자로 남지 않는다.
             environment.keys.forEach { addAll(listOf("--env", it)) }
 
-            add(settings.image)
+            add(imageId)
             addAll(command)
         }
         val process: Process = ProcessBuilder(listOf("docker") + arguments)
             .directory(root.toFile())
             .apply { environment().putAll(environment) }
             .start()
-        return AgentContainer(name, process, docker, files)
+        return AgentContainer(name, "${settings.image}@$imageId", process, docker, files)
     }
 
     override fun removeAll(): Int {
@@ -171,12 +172,12 @@ class DockerAgentContainers(
 // 돌고 있는 container 하나. 다 쓰면 닫는다. 닫으면 멈추지 않은 container도 지운다.
 class AgentContainer(
     private val name: String,
-    val process: Process,
+    override val image: String,
+    override val process: Process,
     private val docker: CommandLine,
     private val files: Path,
-) : AutoCloseable {
-    // 신호를 container 안의 명령에 보낸다. 예: INT, TERM. 이미 끝났으면 아무것도 하지 않는다.
-    fun signal(signal: String) {
+) : RunningAgent {
+    override fun signal(signal: String) {
         // 막 시작해서 container가 아직 없으면 생길 때까지 다시 보낸다.
         retry(until = { !process.isAlive }) { docker.run(files, "kill", "--signal", signal, name) }
     }

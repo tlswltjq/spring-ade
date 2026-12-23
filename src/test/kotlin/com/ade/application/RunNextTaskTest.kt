@@ -65,7 +65,7 @@ class RunNextTaskTest(
         var during: String? = null
         agentRunner.behavior = {
             during = task("tsk_1") + " / " + attempt("tsk_1")
-            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다", sessionId = "session-1", cliVersion = "1.2.3")
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다", sessionId = "session-1", cliVersion = "1.2.3", image = "ade-agent@sha256:1")
         }
 
         assertTrue(runNextTask.execute())
@@ -74,9 +74,9 @@ class RunNextTaskTest(
         assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task("tsk_1"))
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
         assertEquals(
-            "kotlin-backend|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|1.2.3|session-1|1",
+            "kotlin-backend|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
             jdbcClient.sql(
-                "select concat_ws('|', agent_name, executor, model, resource_name, billing, cli_version, session_id, " +
+                "select concat_ws('|', agent_name, executor, model, resource_name, billing, image, cli_version, session_id, " +
                     "finished_at >= started_at) from task_attempt",
             ).query(String::class.java).single(),
         )
@@ -96,17 +96,20 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("agent가 실패하거나 시간을 넘기거나 예외를 던지면 시도와 작업에 이유를 남기고 끝낸다")
+    @DisplayName("agent가 실패하거나 시간을 넘기거나 한도에 걸리거나 예외를 던지면 시도와 작업에 이유를 남기고 끝낸다")
     fun recordsFailure() {
         insertTask("tsk_1", issue = 1, waitedSeconds = 3)
         insertTask("tsk_2", issue = 2, waitedSeconds = 2)
         insertTask("tsk_3", issue = 3, waitedSeconds = 1)
+        insertTask("tsk_4", issue = 4, waitedSeconds = 0)
 
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "가".repeat(1500)) }
         runNextTask.execute()
         agentRunner.behavior = { AgentResult(AgentOutcome.TIMED_OUT, failureReason = "시간 초과") }
         runNextTask.execute()
         agentRunner.behavior = { throw IllegalStateException("/home/user/secret") }
+        runNextTask.execute()
+        agentRunner.behavior = { AgentResult(AgentOutcome.LIMIT_EXCEEDED, failureReason = "한도") }
         runNextTask.execute()
 
         assertEquals("FAILED|${"가".repeat(1000)}|-", task("tsk_1"))
@@ -116,6 +119,7 @@ class RunNextTaskTest(
         // 예외 메시지는 남기지 않는다.
         assertEquals("FAILED|agent를 실행하지 못했습니다.|-", task("tsk_3"))
         assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
+        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_4"))
         assertEquals(emptySet<String>(), workspaceManager.remaining)
     }
 

@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Primary
 @TestConfiguration(proxyBeanMethods = false)
 class FakeWorkerConfiguration {
     @Bean
+    @Primary
     fun agentRunner(): FakeAgentRunner = FakeAgentRunner()
 
     @Bean
