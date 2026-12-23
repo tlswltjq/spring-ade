@@ -1,0 +1,52 @@
+package com.ade.domain
+
+import java.time.Duration
+
+// agent가 고친 것을 서버가 확인하는 명령. 저장소의 설정(ade.repositories)에서 만든다.
+class Check(
+    // 저장소 안의 폴더. 이 가운데 파일이 바뀐 폴더에서만 실행한다. "."은 저장소 전체다.
+    val paths: List<String>,
+    // 그 폴더 안에서 실행하는 shell 명령. exit code가 0이면 통과다.
+    val command: String,
+    // 한 번 실행하는 시간의 상한.
+    val timeLimit: Duration,
+) {
+    init {
+        require(paths.isNotEmpty()) { "ade.repositories의 checks에 paths가 없습니다." }
+        require(paths.all { it == ROOT || PATH.matches(it) }) { "checks의 paths는 저장소 안의 폴더여야 합니다(예: auth, services/order): $paths" }
+        require(command.isNotBlank()) { "ade.repositories의 checks에 run이 비어 있습니다." }
+        require(timeLimit.isPositive) { "checks의 time-limit은 0보다 커야 합니다." }
+    }
+
+    // changedFiles에 맞는 실행. 폴더마다 하나다.
+    fun runsFor(changedFiles: List<String>): List<CheckRun> = paths
+        .filter { path -> path == ROOT || changedFiles.any { it.startsWith("$path/") } }
+        .map { CheckRun(it, command, timeLimit) }
+
+    companion object {
+        const val ROOT = "."
+
+        // "/"로 시작하거나 끝나지 않고, "."이나 ".."인 마디가 없다.
+        private val PATH = Regex("""(?!\.{1,2}(/|$))[^/]+(/(?!\.{1,2}(/|$))[^/]+)*""")
+    }
+}
+
+// 폴더 하나에서 명령을 한 번 실행하는 것.
+class CheckRun(
+    val directory: String,
+    val command: String,
+    val timeLimit: Duration,
+)
+
+class CheckResult(
+    val passed: Boolean,
+    // 통과하지 못한 이유. 예: exit 1
+    val reason: String? = null,
+    // 출력의 끝부분.
+    val output: String = "",
+)
+
+// 명령을 실행한다. 구현은 storage에 둔다. agent와 같은 제한으로 새 container를 띄우고, 인증 정보는 넣지 않는다.
+interface CheckRunner {
+    fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult
+}

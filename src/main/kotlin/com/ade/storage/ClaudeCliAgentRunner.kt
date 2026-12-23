@@ -35,7 +35,7 @@ class ClaudeCliAgentRunner(
         val output = ClaudeOutput(jsonMapper)
         val errors = ArrayDeque<String>()
 
-        val running: RunningAgent = launcher.start(job.attempt, job.workspace, command(agent, sessionId), environment(agent))
+        val running: RunningAgent = launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(agent))
         val process: Process = running.process
         // 출력을 읽지 않으면 pipe가 차서 agent가 멈춘다. 입력과 출력을 따로 다룬다.
         val readers: List<Thread> = listOf(

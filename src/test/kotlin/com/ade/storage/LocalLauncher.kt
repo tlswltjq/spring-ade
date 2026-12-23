@@ -6,26 +6,24 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
-// container 없이, 작업 공간에서 가짜 claude(src/test/resources/fake-claude)를 바로 실행한다. bash가 필요하다.
-class FakeClaudeLauncher : AgentLauncher {
+// container 없이, 작업 공간에서 명령을 바로 실행한다. claude는 가짜(src/test/resources/fake-claude)로 바꾼다. bash가 필요하다.
+class LocalLauncher : AgentLauncher {
     // 띄운 차례대로다.
     val started: MutableList<Started> = CopyOnWriteArrayList()
 
-    override fun start(attempt: TaskAttempt, workspace: Workspace, command: List<String>, environment: Map<String, String>): RunningAgent {
-        check(command.first() == "claude")
-        val process: Process = ProcessBuilder(listOf("bash", SCRIPT.path) + command.drop(1))
+    override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent {
+        val local: List<String> = if (command.first() == "claude") listOf("bash", SCRIPT.path) + command.drop(1) else command
+        val process: Process = ProcessBuilder(local)
             .directory(workspace.directory.toFile())
             .apply { environment().putAll(environment) }
             .start()
         started += Started(command, environment, process)
-        return LocalAgent(process)
+        return LocalAgent(image, process)
     }
 
     class Started(val command: List<String>, val environment: Map<String, String>, val process: Process)
 
-    private class LocalAgent(override val process: Process) : RunningAgent {
-        override val image: String = "fake-claude"
-
+    private class LocalAgent(override val image: String, override val process: Process) : RunningAgent {
         override fun signal(signal: String) {
             ProcessBuilder("kill", "-$signal", process.pid().toString()).start().waitFor(10, TimeUnit.SECONDS)
         }
@@ -36,6 +34,6 @@ class FakeClaudeLauncher : AgentLauncher {
     }
 
     companion object {
-        private val SCRIPT = File(checkNotNull(FakeClaudeLauncher::class.java.getResource("/fake-claude/claude")).toURI())
+        private val SCRIPT = File(checkNotNull(LocalLauncher::class.java.getResource("/fake-claude/claude")).toURI())
     }
 }

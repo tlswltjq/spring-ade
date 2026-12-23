@@ -24,6 +24,17 @@ class AdeProperties(
         val name: String,
         // 작업 branch를 따고 PR을 보낼 기준 branch. 저장소의 기본 branch와 다를 수 있어 반드시 적는다.
         val baseBranch: String,
+        // agent와 검증을 실행할 image. 없으면 ade.container.image다.
+        val image: String? = null,
+        val checks: List<Check> = emptyList(),
+    )
+
+    class Check(
+        // 저장소 안의 폴더. 저장소 전체면 "."이다.
+        val paths: List<String>,
+        // 바뀐 폴더 안에서 실행할 명령.
+        val run: String,
+        val timeLimit: Duration = Duration.ofMinutes(15),
     )
 
     class Agent(

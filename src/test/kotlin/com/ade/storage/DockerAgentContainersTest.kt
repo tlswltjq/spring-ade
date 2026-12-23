@@ -5,6 +5,8 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
 import com.ade.domain.ContainerSettings
+import com.ade.domain.TargetRepositories
+import com.ade.domain.TargetRepository
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import com.ade.domain.Workspace
@@ -147,7 +149,7 @@ class DockerAgentContainersTest(
     @Test
     @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
     fun passesCredential() {
-        containers.start(attempt("att_1"), workspace, listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
+        containers.start(attempt("att_1"), workspace, "ade-agent", listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
             assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
             assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
         }
@@ -256,12 +258,14 @@ class DockerAgentContainersTest(
     }
 
     private fun start(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): AgentContainer =
-        owner.start(attempt(attempt), workspace, listOf("bash", "-c", script))
+        owner.start(attempt(attempt), workspace, "ade-agent", listOf("bash", "-c", script))
 
     private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
 
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
-        ContainerSettings(image, network, proxy, 3128, volumes, "1g", mavenCentralMirror = null),
+        ContainerSettings(network, proxy, 3128, volumes, "1g", mavenCentralMirror = null),
+        // image는 저장소마다 다를 수 있다. 하나라도 없으면 worker를 켜지 못한다.
+        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", it, checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),
     )
 

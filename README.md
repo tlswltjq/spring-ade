@@ -16,7 +16,7 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
+JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
 
 ```
 SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
@@ -119,6 +119,30 @@ ade:
 ```
 ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d
 ```
+
+## 검증
+
+agent가 끝나면 서버가 정해 둔 명령을 직접 실행한다. agent가 테스트를 통과했다고 적은 말은 믿지 않는다. 하나라도 실패하면 commit과 push 없이 `FAILED`로 끝나고, 실패한 명령과 출력의 끝부분이 `failureReason`에 남는다.
+
+```yaml
+ade:
+  repositories:
+    - name: owner/name
+      base-branch: main
+      image: ade-agent:jdk21       # agent와 검증을 실행할 image. 없으면 ade.container.image(ade-agent)다.
+      checks:
+        - paths: [auth, order]     # 이 가운데 파일이 바뀐 폴더에서만 실행한다. 저장소 전체면 ["."]다.
+          run: ./gradlew unitTest  # 그 폴더 안에서 실행한다.
+        - paths: [gateway]
+          run: ./gradlew test
+          time-limit: 15m          # 한 번 실행하는 시간의 상한. 기본값이다.
+```
+
+- 대상 저장소가 아니라 이 서버의 설정에 둔다. 저장소에 두면 agent가 자기를 검증하는 명령을 고칠 수 있다.
+- agent와 같은 image와 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
+- 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
+- Docker나 DB가 필요한 테스트는 container 안에서 돌지 않는다. PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
+- 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다.
 
 ## API
 

@@ -11,7 +11,6 @@ interface AgentContainers {
 
 // container를 띄우는 설정. ade.container에서 만든다(AdeConfiguration).
 class ContainerSettings(
-    val image: String,
     // agent의 container만 연결하는 Docker network. 밖으로 나가는 길이 없어야 한다.
     val network: String,
     // 허용한 주소로만 이어 주는 proxy. container의 이름과 port다.

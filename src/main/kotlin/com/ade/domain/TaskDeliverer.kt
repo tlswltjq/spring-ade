@@ -15,7 +15,7 @@ class TaskDeliverer(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun deliver(task: Task, agentResponse: String?) {
+    fun deliver(task: Task, agentResponse: String?, checks: List<CheckRun>) {
         val hasChanges: Boolean = try {
             changePublisher.push(task)
         } catch (e: Exception) {
@@ -28,14 +28,14 @@ class TaskDeliverer(
         if (!hasChanges) {
             taskMover.move(task, TaskStatus.NO_CHANGES)
         } else {
-            openPullRequest(taskMover.move(task, TaskStatus.PUSHED), agentResponse)
+            openPullRequest(taskMover.move(task, TaskStatus.PUSHED), agentResponse, checks)
         }
         workspaceCleaner.clean(task)
     }
 
-    private fun openPullRequest(pushed: Task, agentResponse: String?) {
+    private fun openPullRequest(pushed: Task, agentResponse: String?, checks: List<CheckRun>) {
         val prUrl: String = try {
-            changePublisher.openPullRequest(pushed, agentResponse)
+            changePublisher.openPullRequest(pushed, agentResponse, checks)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 응답만 받지 못했고 PR은 열렸을 수 있다. PUSHED로 두고 GitHub에서 찾아 정한다(#6).

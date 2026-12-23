@@ -16,6 +16,12 @@ interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     fun prepare(task: Task): Workspace
 
+    // 만들어 둔 작업 공간을 돌려준다.
+    fun get(task: Task): Workspace
+
+    // 시작한 뒤 바뀐 파일의 경로. 만들거나 지운 파일도 든다. 저장소의 .gitignore가 빼는 파일은 들지 않는다.
+    fun changedFiles(task: Task): List<String>
+
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)
 }
