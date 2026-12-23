@@ -67,7 +67,7 @@ class PromptWriterTest {
         issue(
             12,
             """
-            이슈#1, (#2), octo/sample#3, https://github.com/octo/sample/issues/4, https://github.com/octo/sample/pull/5#discussion_r99
+            이슈#1/#2, octo/sample#3-#7, https://github.com/octo/sample/issues/4, https://github.com/octo/sample/pull/5#discussion_r99
             다시 #1, 자기 자신 #12, 없는 이슈 #6
             다른 저장소: other/repo#21, https://github.com/other/repo/issues/22, https://github.com/octo/sample-two/issues/23
             이슈가 아님: &#24; #25abc abc#26 page#27
@@ -77,7 +77,7 @@ class PromptWriterTest {
 
         val prompt: String = promptWriter.write(task())
 
-        assertEquals(listOf(12, 1, 2, 3, 4, 5, 6), read)
+        assertEquals(listOf(12, 1, 2, 3, 7, 4, 5, 6), read)
         (1..5).forEach { assertTrue(prompt.contains("## 이슈 #$it\n")) }
     }
 

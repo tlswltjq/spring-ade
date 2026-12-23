@@ -6,10 +6,13 @@ import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComment
 import com.ade.domain.IssueReader
+import com.ade.domain.TaskPreparationException
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.net.http.HttpClient
 import java.time.Duration
 import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.HttpHeaders
 import org.springframework.http.client.JdkClientHttpRequestFactory
@@ -37,7 +40,16 @@ class HttpIssueReader(
         }
         .build()
 
-    override fun find(repo: String, number: Int): Issue? {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    override fun find(repo: String, number: Int): Issue? = try {
+        read(repo, number)
+    } catch (e: RuntimeException) {
+        log.error("GitHub 이슈를 읽지 못했다: repo={}, issue={}", repo, number, e)
+        throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. token과 호출 한도를 확인해 주세요.")
+    }
+
+    private fun read(repo: String, number: Int): Issue? {
         val issue: IssueJson = get("/repos/$repo/issues/$number", object : ParameterizedTypeReference<IssueJson>() {})
             ?: return null
         return Issue(
@@ -67,7 +79,7 @@ class HttpIssueReader(
             when (val status: Int = response.statusCode.value()) {
                 200 -> response.bodyTo(type)
                 301, 404, 410 -> null
-                else -> error("GitHub 이슈를 읽지 못했다: status=$status, path=$path")
+                else -> error("status=$status, path=$path")
             }
         }
 

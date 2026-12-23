@@ -2,11 +2,16 @@ package com.ade.storage
 
 import com.ade.domain.GitHubConnection
 import com.ade.domain.Issue
+import com.ade.domain.TaskPreparationException
+import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
@@ -66,9 +71,37 @@ class HttpIssueReaderTest {
         }
         listOf(401, 403, 500).forEach { status ->
             responses["/repos/octo/sample/issues/3"] = status to "{}"
-            assertThrows(RuntimeException::class.java) { reader(null).find("octo/sample", 3) }
+            assertThrows(TaskPreparationException::class.java) { reader(null).find("octo/sample", 3) }
         }
         assertEquals(setOf<String?>(null), authorizations.toSet())
+    }
+
+    @Test
+    @DisplayName("응답을 기다리는 중에 서버가 멈추면 읽기 실패가 아니라 InterruptedException으로 넘어간다")
+    fun keepsInterruption() {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.createContext("/repos/octo/slow") {
+            arrived.countDown()
+            release.await()
+        }
+        var thrown: Throwable? = null
+        val worker: Thread = thread {
+            thrown = runCatching {
+                try {
+                    reader(null).find("octo/slow", 1)
+                } catch (e: Exception) {
+                    rethrowIfInterrupted(e)
+                }
+            }.exceptionOrNull()
+        }
+        arrived.await()
+
+        worker.interrupt()
+        worker.join(10_000)
+        release.countDown()
+
+        assertInstanceOf(InterruptedException::class.java, thrown)
     }
 
     private fun reader(token: String?): HttpIssueReader =

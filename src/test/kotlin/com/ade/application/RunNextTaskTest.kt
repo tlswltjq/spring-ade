@@ -133,6 +133,22 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("서버가 멈추는 중에 난 예외는 실패로 적지 않는다. RUNNING으로 두어 다음에 시작할 때 서버 중단으로 끝낸다")
+    fun leavesRunningWhenInterrupted() {
+        insertTask("tsk_1")
+        agentRunner.behavior = {
+            // HTTP client처럼 표시만 남기고 다른 예외를 던진다.
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("I/O error")
+        }
+
+        assertThrows(InterruptedException::class.java) { runNextTask.execute() }
+
+        assertEquals("RUNNING|-|-", task("tsk_1"))
+        assertEquals("1|RUNNING|-|-", attempt("tsk_1"))
+    }
+
+    @Test
     @DisplayName("바뀐 파일이 없으면 NO_CHANGES, push하지 못하면 FAILED, PR을 열지 못하면 PUSHED로 둔다")
     fun recordsDelivery() {
         insertTask("tsk_1", issue = 1, waitedSeconds = 3)

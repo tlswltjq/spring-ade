@@ -35,6 +35,8 @@ class GitWorkspaceManager(
             if (!Files.exists(clone)) {
                 clone(task.repo, clone)
             }
+            // 지워진 branch의 기록을 먼저 없앤다. release가 남아 있으면 release/1.0을 받지 못한다.
+            git.run(clone, "remote", "prune", "origin")
             git.run(clone, "fetch", "--no-tags", "origin", "+refs/heads/${task.baseBranch}:$base")
         } catch (e: IllegalStateException) {
             log.error("저장소를 받지 못했다: task={}", task.id.value, e)

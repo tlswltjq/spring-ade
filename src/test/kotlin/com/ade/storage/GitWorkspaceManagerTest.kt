@@ -91,6 +91,17 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("지워진 branch와 이름이 겹치는 기준 branch도 받는다")
+    fun fetchesBaseReplacingDeletedBranch() {
+        git.run(origin, "branch", "release")
+        manager.prepare(task("tsk_1"))
+        git.run(origin, "branch", "-D", "release")
+        git.run(origin, "branch", "release/1.0")
+
+        assertTrue(manager.prepare(task("tsk_2", base = "release/1.0")).directory.exists())
+    }
+
+    @Test
     @DisplayName("반쯤 받다 만 clone이 남아 있어도 새로 받는다")
     fun recoversFromPartialClone() {
         Files.createDirectories(temp.resolve("ade/repos/octo/sample.partial")).resolve("junk").writeText("junk")

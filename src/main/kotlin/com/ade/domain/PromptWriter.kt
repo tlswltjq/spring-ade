@@ -60,12 +60,12 @@ class PromptWriter(
         }
     }
 
-    // 본문이 가리키는 같은 저장소의 이슈. "#12", "owner/name#12", 이슈나 PR의 주소를 찾는다.
+    // 본문이 가리키는 같은 저장소의 이슈. "#12", "#12/#13", "owner/name#12", 이슈나 PR의 주소를 찾는다.
     // 번호가 아닌 "#1"도 섞일 수 있다. 없는 번호는 읽을 때 빠진다.
     private fun referencedNumbers(repo: String, issue: Issue): List<Int> {
         val name: String = Regex.escape(repo)
         val pattern = Regex(
-            """(?<![\w/#&.-])(?:$name)?#(\d{1,9})(?!\w)|https://github\.com/$name/(?:issues|pull)/(\d{1,9})(?!\w)""",
+            """(?:(?<![\w/#&.-])|(?<=#\d{1,9}[/-]))(?:$name)?#(\d{1,9})(?!\w)|https://github\.com/$name/(?:issues|pull)/(\d{1,9})(?!\w)""",
             RegexOption.IGNORE_CASE,
         )
         return pattern.findAll(issue.body)

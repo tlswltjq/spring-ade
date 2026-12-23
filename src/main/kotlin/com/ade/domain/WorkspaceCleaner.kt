@@ -16,9 +16,8 @@ class WorkspaceCleaner(
     fun clean(task: Task) {
         try {
             workspaceManager.remove(task)
-        } catch (e: InterruptedException) {
-            throw e
         } catch (e: Exception) {
+            rethrowIfInterrupted(e)
             log.warn("작업 공간을 지우지 못했다: task={}", task.id.value, e)
         }
     }
