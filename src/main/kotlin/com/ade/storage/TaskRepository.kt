@@ -1,0 +1,75 @@
+package com.ade.storage
+
+import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.Task
+import com.ade.domain.TaskId
+import com.ade.domain.TaskStatus
+import jakarta.persistence.EntityManager
+import org.hibernate.exception.ConstraintViolationException
+import org.springframework.data.repository.findByIdOrNull
+import org.springframework.stereotype.Repository
+import org.springframework.transaction.support.TransactionTemplate
+
+// Data Access 레이어. 작업의 저장소다. table task를 읽고 쓴다.
+// domain 값(Task)을 받고 돌려준다. Entity와 JPA repository는 이 패키지 밖에서 쓰지 않는다.
+@Repository
+class TaskRepository(
+    private val taskJpaRepository: TaskJpaRepository,
+    private val entityManager: EntityManager,
+    private val transactionTemplate: TransactionTemplate,
+) {
+    // 새 작업을 저장한다. 같은 저장소와 이슈에 진행 중인 작업이 있으면 ActiveTaskExistsException이다.
+    fun append(task: Task) {
+        val entity = TaskEntity(
+            taskId = task.id.value,
+            repo = task.repo,
+            issueNumber = task.issueNumber,
+            baseBranch = task.baseBranch,
+            status = task.status.name,
+            failureReason = task.failureReason,
+            prUrl = task.prUrl,
+            createdAt = task.createdAt,
+            updatedAt = task.updatedAt,
+        )
+        try {
+            // 저장 하나가 트랜잭션이다. 유일 제약 위반을 여기서 알아채려고 그 안에서 바로 DB에 보낸다(flush).
+            // 새 행이라 persist로 넣는다. save는 id가 있는 Entity를 기존 행으로 보고 먼저 조회한다(merge).
+            transactionTemplate.executeWithoutResult {
+                entityManager.persist(entity)
+                entityManager.flush()
+            }
+        } catch (e: RuntimeException) {
+            // 트랜잭션이 rollback된 뒤다. 진행 중인 작업과 겹쳤다는 위반만 바꾸고 나머지는 그대로 던진다.
+            val violated: String = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName.orEmpty()
+            if (violated.contains(TaskEntity.UNIQUE_ACTIVE_CONSTRAINT)) {
+                throw ActiveTaskExistsException()
+            }
+            throw e
+        }
+    }
+
+    fun find(id: TaskId): Task? = taskJpaRepository.findByIdOrNull(id.value)?.toDomain()
+
+    // 그 저장소와 이슈의 진행 중인 작업. 없으면 null이다.
+    fun findActive(repo: String, issueNumber: Int): Task? =
+        taskJpaRepository.findByRepoAndIssueNumberAndStatusIn(repo, issueNumber, ACTIVE_STATUSES)?.toDomain()
+
+    private fun TaskEntity.toDomain(): Task = Task(
+        id = TaskId(taskId),
+        repo = repo,
+        issueNumber = issueNumber,
+        baseBranch = baseBranch,
+        status = TaskStatus.valueOf(status),
+        failureReason = failureReason,
+        prUrl = prUrl,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+    companion object {
+        // V1__create_task.sql의 column active가 1이 되는 상태와 같아야 한다.
+        private val ACTIVE_STATUSES: List<String> =
+            listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED).map { it.name }
+    }
+}

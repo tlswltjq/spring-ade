@@ -2,7 +2,7 @@
 
 AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, 별도 worktree에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 뼈대만 있다. 서버가 뜨고 `/actuator/health`에 답한다.
+지금은 작업을 접수하고 조회하는 데까지 된다. 접수한 작업을 실행하는 worker는 아직 없다.
 
 ## 정한 것
 
@@ -26,6 +26,31 @@ SPRING_DATASOURCE_PASSWORD=<비밀번호> \
 ```
 
 DB 접속 정보처럼 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둘 수도 있다. 이 파일은 commit하지 않는다.
+
+작업을 맡길 저장소는 `ade-local.yml`에 적는다. 여기에 없는 저장소의 작업은 받지 않는다. `base-branch`는 작업 branch를 따고 PR을 보낼 branch다.
+
+```yaml
+ade:
+  repositories:
+    - name: owner/name
+      base-branch: main
+```
+
+## API
+
+```
+curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
+  -d '{"repo":"owner/name","issue":12}'
+curl localhost:8080/tasks/<id>
+```
+
+- 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소와 이슈에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
+- 끝난 작업(`PR_OPENED`, `FAILED`)만 있으면 새 작업을 만든다.
+- 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
+
+## 코드 규칙
+
+레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.
 
 ## 테스트
 

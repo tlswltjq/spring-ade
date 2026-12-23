@@ -1,0 +1,75 @@
+package com.ade.api
+
+import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.RepositoryNotAllowedException
+import com.ade.domain.TaskNotFoundException
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.context.request.WebRequest
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
+
+// 모든 오류를 같은 모양(RFC 9457 Problem Details, application/problem+json)으로 돌려준다.
+// 응답에는 ErrorCode의 고정 문구만 싣는다. 입력값, 예외 메시지, 경로는 싣지 않는다.
+// ResponseEntityExceptionHandler를 상속해 Spring 내장 오류(깨진 JSON, 없는 경로 등)도 여기를 거치게 한다.
+@RestControllerAdvice
+class ApiExceptionHandler : ResponseEntityExceptionHandler() {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    @ExceptionHandler(InvalidTaskRequestException::class)
+    fun invalidTaskRequest(e: InvalidTaskRequestException): ResponseEntity<Any> = respond(ErrorCode.INVALID_TASK_REQUEST)
+
+    @ExceptionHandler(RepositoryNotAllowedException::class)
+    fun repositoryNotAllowed(e: RepositoryNotAllowedException): ResponseEntity<Any> = respond(ErrorCode.REPOSITORY_NOT_ALLOWED)
+
+    @ExceptionHandler(TaskNotFoundException::class)
+    fun taskNotFound(e: TaskNotFoundException): ResponseEntity<Any> = respond(ErrorCode.TASK_NOT_FOUND)
+
+    @ExceptionHandler(ActiveTaskExistsException::class)
+    fun taskSubmitConflict(e: ActiveTaskExistsException): ResponseEntity<Any> = respond(ErrorCode.TASK_SUBMIT_CONFLICT)
+
+    // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
+    @ExceptionHandler(Exception::class)
+    fun unexpected(e: Exception): ResponseEntity<Any> {
+        log.error("처리하지 못한 예외", e)
+        return respond(ErrorCode.INTERNAL_ERROR)
+    }
+
+    // Spring 내장 오류는 모두 여기로 모인다. Spring이 만든 본문은 요청 값이나 파라미터 이름을 담을 수 있어 버리고,
+    // 상태 코드만 살려 고정 문구로 다시 만든다.
+    override fun handleExceptionInternal(
+        ex: Exception,
+        body: Any?,
+        headers: HttpHeaders,
+        statusCode: HttpStatusCode,
+        request: WebRequest,
+    ): ResponseEntity<Any>? {
+        if (statusCode.is5xxServerError) {
+            log.error("처리하지 못한 예외", ex)
+            return respond(ErrorCode.INTERNAL_ERROR, headers = headers)
+        }
+        return respond(ErrorCode.REQUEST_REJECTED, statusCode, headers)
+    }
+
+    private fun respond(
+        errorCode: ErrorCode,
+        status: HttpStatusCode = errorCode.status,
+        headers: HttpHeaders = HttpHeaders.EMPTY,
+    ): ResponseEntity<Any> = ResponseEntity.status(status)
+        .headers(headers)
+        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        .body(
+            ProblemResponse(
+                title = HttpStatus.resolve(status.value())?.reasonPhrase ?: "Error",
+                status = status.value(),
+                detail = errorCode.detail,
+                code = errorCode.code,
+            ),
+        )
+}

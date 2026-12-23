@@ -1,0 +1,5 @@
+# 테스트에서만 쓰는 설정. main의 application.yml에 더해진다.
+ade:
+  repositories:
+    - name: octo/sample
+      base-branch: develop
