@@ -67,12 +67,14 @@ class TaskAttemptRepository(
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
         entity.finishedAt = finishedAt
-        entity.usageComplete = result.usage?.complete
-        result.usage?.models?.forEach { usage ->
-            TaskAttemptUsage.from(usage)?.let { entity.usages += it } ?: log.warn("모델 이름이 너무 길어 사용량을 저장하지 않는다: attempt={} {}", id.value, usage.model)
+        result.usage?.let { usage ->
+            usage.models.mapNotNullTo(entity.usages) { TaskAttemptUsage.from(it) }
+            // 모델 이름이 너무 길어 빠진 것이 있으면 일부만 센 것이다.
+            entity.usageComplete = usage.complete && entity.usages.size == usage.models.size
         }
-        result.quotas.forEach { quota ->
-            TaskAttemptQuota.from(quota)?.let { entity.quotas += it } ?: log.warn("한도 이름이 너무 길어 저장하지 않는다: attempt={} {}", id.value, quota.window)
+        result.quotas.mapNotNullTo(entity.quotas) { TaskAttemptQuota.from(it) }
+        if (entity.usages.size != (result.usage?.models?.size ?: 0) || entity.quotas.size != result.quotas.size) {
+            log.warn("이름이 너무 긴 모델이나 한도를 빼고 저장한다: attempt={}", id.value)
         }
         entityManager.flush()
     }

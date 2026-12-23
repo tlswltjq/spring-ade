@@ -118,8 +118,8 @@ case "${scenario:-success}" in
     out-of-range)
         init
         long="$(printf 'x%.0s' {1..101})"
-        echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":1000,"resetsAt":1798066578000,"status":"'"$long"'"},"'"$long"'":{"utilization":0.1}}}}'
-        echo '{"type":"result","subtype":"success","is_error":false,"result":"끝","modelUsage":{"'"$model"'":{"inputTokens":7,"costUSD":1e9},"'"$long"'":{"inputTokens":1}}}'
+        echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":999.9999999,"resetsAt":1798066578000,"status":"'"$long"'"},"'"$long"'":{"utilization":0.1}}}}'
+        echo '{"type":"result","subtype":"success","is_error":false,"result":"끝","modelUsage":{"'"$model"'":{"inputTokens":7,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1e9},"'"$long"'":{"inputTokens":1,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}'
         ;;
     # 받은 prompt를 그대로 돌려준다.
     echo)
