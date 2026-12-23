@@ -1,0 +1,116 @@
+package com.ade.storage
+
+import com.ade.domain.GitHubConnection
+import com.ade.domain.Issue
+import com.ade.domain.TaskPreparationException
+import com.ade.domain.rethrowIfInterrupted
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+// GitHub 대신 이 컴퓨터에 띄운 HTTP 서버를 부른다.
+class HttpIssueReaderTest {
+    private val responses: MutableMap<String, Pair<Int, String>> = mutableMapOf()
+    private val authorizations: MutableList<String?> = mutableListOf()
+    private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+    @BeforeEach
+    fun start() {
+        server.createContext("/") { exchange ->
+            authorizations += exchange.requestHeaders.getFirst("Authorization")
+            val (status: Int, body: String) = responses[exchange.requestURI.toString()] ?: (404 to "{}")
+            exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            exchange.responseHeaders.add("Location", "/repos/other/repo/issues/1")
+            exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(body.toByteArray()) }
+        }
+        server.start()
+    }
+
+    @AfterEach
+    fun stop() = server.stop(0)
+
+    @Test
+    @DisplayName("이슈와 댓글을 읽는다. 댓글은 100개씩 끝까지 읽는다")
+    fun readsIssueWithAllComments() {
+        responses["/repos/octo/sample/issues/12"] =
+            200 to """{"number":12,"title":"제목","body":null,"user":{"login":"octo","id":1},"author_association":"OWNER","labels":[]}"""
+        responses["$COMMENTS&page=1"] = 200 to (1..100).joinToString(",", "[", "]") { comment("댓글 $it", "\"NONE\"") }
+        responses["$COMMENTS&page=2"] = 200 to "[${comment("마지막", "\"MEMBER\"")}]"
+
+        val issue: Issue = reader("secret").find("octo/sample", 12)!!
+
+        assertEquals("제목", issue.title)
+        assertEquals("", issue.body)
+        assertEquals("octo", issue.author.login)
+        assertEquals(101, issue.comments.size)
+        assertEquals("댓글 1", issue.comments.first().body)
+        assertEquals("ghost", issue.comments.last().author.login)
+        assertEquals(true, issue.comments.last().author.trusted)
+        assertEquals(Instant.parse("2026-12-24T00:00:00Z"), issue.comments.last().createdAt)
+        assertEquals(setOf<String?>("Bearer secret"), authorizations.toSet())
+    }
+
+    @Test
+    @DisplayName("없거나 지워졌거나 옮겨진 이슈는 null이고, 그 밖의 오류는 예외다. token이 없으면 보내지 않는다")
+    fun distinguishesMissingFromError() {
+        assertNull(reader(null).find("octo/sample", 1))
+        listOf(301, 410).forEach { status ->
+            responses["/repos/octo/sample/issues/2"] = status to "{}"
+            assertNull(reader(null).find("octo/sample", 2))
+        }
+        listOf(401, 403, 500).forEach { status ->
+            responses["/repos/octo/sample/issues/3"] = status to "{}"
+            assertThrows(TaskPreparationException::class.java) { reader(null).find("octo/sample", 3) }
+        }
+        assertEquals(setOf<String?>(null), authorizations.toSet())
+    }
+
+    @Test
+    @DisplayName("응답을 기다리는 중에 서버가 멈추면 읽기 실패가 아니라 InterruptedException으로 넘어간다")
+    fun keepsInterruption() {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.createContext("/repos/octo/slow") {
+            arrived.countDown()
+            release.await()
+        }
+        var thrown: Throwable? = null
+        val worker: Thread = thread {
+            thrown = runCatching {
+                try {
+                    reader(null).find("octo/slow", 1)
+                } catch (e: Exception) {
+                    rethrowIfInterrupted(e)
+                }
+            }.exceptionOrNull()
+        }
+        arrived.await()
+
+        worker.interrupt()
+        worker.join(10_000)
+        release.countDown()
+
+        assertInstanceOf(InterruptedException::class.java, thrown)
+    }
+
+    private fun reader(token: String?): HttpIssueReader =
+        HttpIssueReader(GitHubConnection("http://127.0.0.1:${server.address.port}", gitUrl = "", token = token))
+
+    private fun comment(body: String, association: String): String =
+        """{"body":"$body","user":null,"author_association":$association,"created_at":"2026-12-24T00:00:00Z"}"""
+
+    companion object {
+        private const val COMMENTS = "/repos/octo/sample/issues/12/comments?per_page=100"
+    }
+}

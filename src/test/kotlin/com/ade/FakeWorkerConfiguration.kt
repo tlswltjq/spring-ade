@@ -1,16 +1,24 @@
 package com.ade
 
+import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.ChangePublisher
+import com.ade.domain.Issue
+import com.ade.domain.IssueAuthor
+import com.ade.domain.IssueReader
 import com.ade.domain.Task
-import com.ade.domain.TaskAttempt
+import com.ade.domain.Workspace
+import com.ade.domain.WorkspaceManager
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
 
-// worker를 켠 서버를 agent와 GitHub 없이 띄운다. 테스트마다 할 일을 바꿔 끼운다.
+// worker를 켠 서버를 agent, git, GitHub 없이 띄운다. 테스트마다 할 일을 바꿔 끼운다.
 @TestConfiguration(proxyBeanMethods = false)
 class FakeWorkerConfiguration {
     @Bean
@@ -18,6 +26,14 @@ class FakeWorkerConfiguration {
 
     @Bean
     fun changePublisher(): FakeChangePublisher = FakeChangePublisher()
+
+    @Bean
+    @Primary
+    fun fakeIssueReader(): FakeIssueReader = FakeIssueReader()
+
+    @Bean
+    @Primary
+    fun fakeWorkspaceManager(): FakeWorkspaceManager = FakeWorkspaceManager()
 }
 
 class FakeAgentRunner : AgentRunner {
@@ -25,7 +41,7 @@ class FakeAgentRunner : AgentRunner {
     val ran: MutableList<String> = CopyOnWriteArrayList()
 
     @Volatile
-    lateinit var behavior: (Task) -> AgentResult
+    lateinit var behavior: (AgentJob) -> AgentResult
 
     init {
         reset()
@@ -36,9 +52,9 @@ class FakeAgentRunner : AgentRunner {
         behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다", sessionId = "session-1", cliVersion = "1.2.3") }
     }
 
-    override fun run(task: Task, attempt: TaskAttempt): AgentResult {
-        ran += task.id.value
-        return behavior(task)
+    override fun run(job: AgentJob): AgentResult {
+        ran += job.attempt.taskId.value
+        return behavior(job)
     }
 }
 
@@ -64,5 +80,28 @@ class FakeChangePublisher : ChangePublisher {
 
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
+    }
+}
+
+class FakeIssueReader : IssueReader {
+    // 이슈를 쓴 사람과 저장소의 관계.
+    @Volatile
+    var association: String = "OWNER"
+
+    override fun find(repo: String, number: Int): Issue =
+        Issue(number, "제목", "본문", IssueAuthor("octo", association), comments = emptyList())
+}
+
+class FakeWorkspaceManager : WorkspaceManager {
+    // 작업 공간이 남아 있는 작업의 id.
+    val remaining: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    override fun prepare(task: Task): Workspace {
+        remaining += task.id.value
+        return Workspace(Path.of("/workspaces", task.id.value), task.branchName)
+    }
+
+    override fun remove(task: Task) {
+        remaining -= task.id.value
     }
 }

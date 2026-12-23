@@ -12,6 +12,9 @@ class ActiveTaskExistsException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 지시(instruction)가 다르다. 새 지시를 조용히 버리지 않으려고 거절한다.
 class DifferentInstructionException : RuntimeException()
 
+// agent를 실행할 준비를 하지 못했다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
+class TaskPreparationException(val reason: String) : RuntimeException(reason)
+
 // 허용하지 않는 상태로 옮기려 했거나, 그사이 다른 곳에서 상태가 바뀌었다. 코드의 잘못이라 API 오류 코드를 두지 않는다.
 class IllegalTaskTransitionException(id: TaskId, from: TaskStatus, to: TaskStatus) :
     RuntimeException("작업의 상태를 옮길 수 없습니다: ${id.value} $from -> $to")

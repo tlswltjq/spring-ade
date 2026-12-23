@@ -2,7 +2,7 @@
 
 AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 상태를 옮기는 worker는 있지만, agent를 실행하는 코드([#5](https://github.com/tlswltjq/spring-ade/issues/5))와 PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
+지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 작업 공간과 prompt를 준비하는 worker는 있지만, agent를 실행하는 코드([#5](https://github.com/tlswltjq/spring-ade/issues/5))와 PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
 
 ## 정한 것
 
@@ -50,7 +50,18 @@ ade:
     model: <모델 이름>
     resource: claude-main     # 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
     billing: subscription     # subscription 또는 api-key
+  github:
+    token: <token>            # 이슈를 읽는 데 쓴다. 없으면 공개 저장소만, 한 시간에 60번까지 읽는다.
+  workspace:
+    root: /data/ade           # 대상 저장소의 clone과 작업 공간을 두는 폴더. 기본은 홈 폴더의 .ade다.
 ```
+
+agent를 실행하기 전에 서버가 두 가지를 준비한다.
+
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. push하지 못했거나 서버가 도중에 멈췄으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다.
+- **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
+
+비공개 저장소는 이 컴퓨터의 git이 묻지 않고 clone할 수 있어야 한다.
 
 - 서버를 시작할 때 `RUNNING`으로 남은 작업은 `FAILED`, 그 시도는 `INTERRUPTED`로 끝낸다. 자동으로 이어 가지 않는다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 끝낸다.

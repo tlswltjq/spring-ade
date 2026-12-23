@@ -1,0 +1,105 @@
+package com.ade.domain
+
+import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+class PromptWriterTest {
+    private val issues: MutableMap<Int, Issue> = mutableMapOf()
+    private val read: MutableList<Int> = mutableListOf()
+    private val promptWriter = PromptWriter(object : IssueReader {
+        override fun find(repo: String, number: Int): Issue? {
+            assertEquals("octo/sample", repo)
+            read += number
+            return issues[number]
+        }
+    })
+
+    @Test
+    @DisplayName("이슈의 제목과 본문, 댓글, 범위와 지시를 넣는다")
+    fun writesIssueAndOrder() {
+        issue(12, "로그인을 고친다\n자세한 설명", comments = listOf(comment("추가 설명", "MEMBER")))
+
+        val prompt: String = promptWriter.write(task(scope = "auth", instruction = "auth 모듈만 고친다."))
+
+        listOf("제목 12", "로그인을 고친다\n자세한 설명", "추가 설명", "`auth` 범위만", "auth 모듈만 고친다.", "`AGENTS.md`와 `CLAUDE.md`", "develop").forEach {
+            assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
+        }
+    }
+
+    @Test
+    @DisplayName("범위와 지시가 없으면 그 제목도 넣지 않는다")
+    fun omitsEmptySections() {
+        issue(12, "본문")
+
+        val prompt: String = promptWriter.write(task())
+
+        assertFalse(prompt.contains("# 범위"))
+        assertFalse(prompt.contains("# 지시"))
+        assertFalse(prompt.contains("# 참고"))
+    }
+
+    @Test
+    @DisplayName("저장소에 권한이 없는 사람의 댓글과 이슈는 넣지 않는다")
+    fun excludesOutsiders() {
+        issue(
+            12, "#3과 #4를 본다",
+            comments = listOf("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR").map { comment("외부인 $it", it) } + comment("협업자의 댓글", "COLLABORATOR"),
+        )
+        issue(3, "외부인이 쓴 이슈", association = "NONE", comments = listOf(comment("그 이슈의 댓글", "OWNER")))
+        issue(4, "주인이 쓴 이슈", comments = listOf(comment("외부인 댓글", "NONE")))
+
+        val prompt: String = promptWriter.write(task())
+
+        assertFalse(prompt.contains("외부인"), prompt)
+        assertFalse(prompt.contains("그 이슈의 댓글"), prompt)
+        assertTrue(prompt.contains("협업자의 댓글"))
+        assertTrue(prompt.contains("주인이 쓴 이슈"))
+    }
+
+    @Test
+    @DisplayName("본문이 가리키는 같은 저장소의 이슈를 한 단계만 읽는다")
+    fun followsReferencesOneLevel() {
+        issue(
+            12,
+            """
+            이슈#1/#2, octo/sample#3-#7, https://github.com/octo/sample/issues/4, https://github.com/octo/sample/pull/5#discussion_r99
+            다시 #1, 자기 자신 #12, 없는 이슈 #6
+            다른 저장소: other/repo#21, https://github.com/other/repo/issues/22, https://github.com/octo/sample-two/issues/23
+            이슈가 아님: &#24; #25abc abc#26 page#27
+            """.trimIndent(),
+        )
+        (1..5).forEach { issue(it, "본문 $it, 더 깊은 이슈 #30") }
+
+        val prompt: String = promptWriter.write(task())
+
+        assertEquals(listOf(12, 1, 2, 3, 7, 4, 5, 6), read)
+        (1..5).forEach { assertTrue(prompt.contains("## 이슈 #$it\n")) }
+    }
+
+    @Test
+    @DisplayName("이슈가 없거나 외부인이 썼으면 이유를 담아 거절한다")
+    fun rejectsIssue() {
+        val missing: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { promptWriter.write(task()) }
+        assertTrue(missing.reason.startsWith("이슈를 찾지 못했습니다."))
+
+        issue(12, "본문", association = "NONE")
+        val outsider: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { promptWriter.write(task()) }
+        assertTrue(outsider.reason.startsWith("이슈를 쓴 사람이"))
+    }
+
+    private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {
+        issues[number] = Issue(number, "제목 $number", body, IssueAuthor("octo", association), comments)
+    }
+
+    private fun comment(body: String, association: String): IssueComment =
+        IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
+
+    private fun task(scope: String? = null, instruction: String? = null): Task = Task(
+        TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "develop", TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH,
+    )
+}

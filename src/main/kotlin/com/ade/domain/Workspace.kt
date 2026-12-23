@@ -1,0 +1,22 @@
+package com.ade.domain
+
+import java.nio.file.Path
+
+// 작업 하나가 쓰는 작업 공간. agent는 이 폴더의 파일만 고친다.
+class Workspace(
+    val directory: Path,
+    // 이 폴더에 checkout된 branch.
+    val branch: String,
+)
+
+// 작업 공간을 만들고 지운다. 구현은 storage에 둔다.
+interface WorkspaceManager {
+    // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
+    fun prepare(task: Task): Workspace
+
+    // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
+    fun remove(task: Task)
+}
+
+// 작업 공간을 모아 두는 폴더. 설정 ade.workspace.root에서 만든다(AdeConfiguration).
+class WorkspaceRoot(val path: Path)
