@@ -49,6 +49,8 @@ class ClaudeOutput(
     }
 
     private fun readMessage(message: JsonNode) {
+        // result 뒤에 agent가 다시 일하기 시작했다. 앞의 result는 끝난 결과가 아니다.
+        result = null
         val id: String = message.text("id") ?: return
         val usage: JsonNode = message.path("usage")
         // CLI가 스스로 만든 메시지(예: 로그인하지 않았다는 안내)의 model은 <synthetic>이다.
@@ -98,7 +100,8 @@ class ClaudeOutput(
             isError = event.path("is_error").asBoolean(true),
             subtype = event.text("subtype"),
             text = event.text("result") ?: errors.ifBlank { null },
-            limitExceeded = event.path("api_error_status").asInt(0) == TOO_MANY_REQUESTS || event.text("api_error") == "usage_limit_reached",
+            // HTTP 429만 보지 않는다. 계정의 한도가 아니라 잠깐의 요청 제한일 때도 429다.
+            limitExceeded = event.text("api_error") == "usage_limit_reached",
             deniedTools = event.path("permission_denials").values().map {
                 "${it.text("tool_name")}: ${it.path("tool_input").text("command") ?: it.path("tool_input").toString().take(MAX_LOGGED_LENGTH)}"
             },
@@ -118,7 +121,6 @@ class ClaudeOutput(
     private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()
 
     companion object {
-        private const val TOO_MANY_REQUESTS = 429
         private const val MAX_LOGGED_LENGTH = 300
     }
 }

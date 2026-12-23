@@ -70,10 +70,10 @@ class ClaudeCliAgentRunnerTest(
             started.command,
         )
         UUID.fromString(result.sessionId)
-        assertEquals(mapOf("CLAUDE_CODE_OAUTH_TOKEN" to TOKEN), started.environment)
+        assertEquals(mapOf("CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1"), started.environment)
 
         run("success", billing = BillingType.API_KEY)
-        assertEquals(mapOf("ANTHROPIC_API_KEY" to TOKEN), launcher.started.last().environment)
+        assertEquals(TOKEN, launcher.started.last().environment["ANTHROPIC_API_KEY"])
     }
 
     @Test
@@ -129,6 +129,8 @@ class ClaudeCliAgentRunnerTest(
         assertEquals(AgentOutcome.LIMIT_EXCEEDED, result.outcome)
         assertEquals("사용 한도에 걸렸습니다: You've hit your 5-hour limit", result.failureReason)
         assertEquals("rejected 2026-12-23T22:56:18Z", result.quotas.first().let { "${it.status} ${it.resetsAt}" })
+        // 잠깐의 요청 제한은 계정의 한도가 아니다.
+        assertEquals(AgentOutcome.FAILED, run("too-many-requests").outcome)
     }
 
     @Test
@@ -162,6 +164,16 @@ class ClaudeCliAgentRunnerTest(
 
         assertEquals("FAILED agent가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals(listOf("some-model 100/1/30/7 null"), usage(result))
+        assertFalse(result.usage.complete)
+    }
+
+    @Test
+    @DisplayName("성공한 result 뒤에 다시 일하다가 죽으면 실패다")
+    fun failsWhenAgentDiesAfterResult() {
+        val result: AgentResult = run("dies-after-result")
+
+        assertEquals(AgentOutcome.FAILED, result.outcome)
+        assertNull(result.finalResponse)
         assertFalse(result.usage.complete)
     }
 

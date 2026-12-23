@@ -69,6 +69,19 @@ case "${scenario:-success}" in
         result success true ',"result":"You'"'"'ve hit your 5-hour limit","api_error_status":429,"api_error":"usage_limit_reached"'
         exit 1
         ;;
+    # 계정의 한도가 아니라 잠깐의 요청 제한이다.
+    too-many-requests)
+        begin
+        result success true ',"result":"요청이 너무 많다","api_error_status":429'
+        exit 1
+        ;;
+    # 성공한 result를 낸 뒤 다시 일하다가 죽는다.
+    dies-after-result)
+        begin
+        result success false ',"result":"먼저 끝낸 것"'
+        message msg_2
+        kill -KILL $$
+        ;;
     # 응답이 없다. SIGINT를 받으면 그때까지의 사용량을 남기고 끝난다. exit code는 0이다.
     slow)
         trap 'result error_during_execution true ",\"errors\":[\"interrupted\"]"; exit 0' INT

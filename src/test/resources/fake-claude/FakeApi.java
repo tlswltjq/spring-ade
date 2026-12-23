@@ -10,8 +10,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // 가짜 모델 API. 실제 claude를 token 없이 시험할 때 container 안에서 `java FakeApi.java`로 띄운다.
-// prompt에 "run: <명령>"이 있으면 Bash 도구로 그 명령을 시키고, 도구의 결과를 받으면 그대로 마지막 응답으로 돌려준다.
-// prompt에 "limit"이 있으면 사용 한도에 걸렸다고 답한다.
+// prompt에 "fake-api: run <명령>"이 있으면 Bash 도구로 그 명령을 시키고, 도구의 결과를 받으면 그대로 마지막 응답으로 돌려준다.
+// "fake-api: run-background <명령>"이면 background로 시킨다.
+// prompt에 "fake-api: limit"이 있으면 사용 한도에 걸렸다고 답한다.
 public class FakeApi {
     static final long RESETS = Instant.now().getEpochSecond() + 7200;
 
@@ -46,13 +47,14 @@ public class FakeApi {
 
         String model = find(request, "\"model\":\"([^\"]*)\"");
         String toolResult = find(request, "\"type\":\"tool_result\",\"content\":\"((?:[^\"\\\\]|\\\\.)*)\"");
-        String command = find(request, "fake-api: run ((?:[^\"\\\\]|\\\\[^n])*)");
+        String command = find(request, "fake-api: run(?:-background)? ((?:[^\"\\\\]|\\\\[^n])*)");
+        String background = request.contains("fake-api: run-background") ? ",\\\"run_in_background\\\":true" : "";
         boolean useTool = toolResult == null && command != null;
         String block = useTool
             ? "{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Bash\",\"input\":{}}"
             : "{\"type\":\"text\",\"text\":\"\"}";
         String delta = useTool
-            ? "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"" + command + "\\\"}\"}"
+            ? "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"" + command + "\\\"" + background + "}\"}"
             : "{\"type\":\"text_delta\",\"text\":\"" + (toolResult == null ? "done" : toolResult) + "\"}";
         send(exchange, 200, "text/event-stream",
             event("message_start", "\"message\":{\"id\":\"msg_" + (useTool ? 1 : 2) + "\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + model

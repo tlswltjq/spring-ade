@@ -84,10 +84,14 @@ class ClaudeCliAgentRunner(
         addAll(listOf("--model", agent.model, "--max-budget-usd", agent.budgetUsd.toPlainString(), "--session-id", sessionId))
     }
 
-    private fun environment(agent: AgentProfile): Map<String, String> = when (agent.billing) {
-        BillingType.SUBSCRIPTION -> mapOf("CLAUDE_CODE_OAUTH_TOKEN" to credential.value)
-        BillingType.API_KEY -> mapOf("ANTHROPIC_API_KEY" to credential.value)
-    }
+    private fun environment(agent: AgentProfile): Map<String, String> = mapOf(
+        when (agent.billing) {
+            BillingType.SUBSCRIPTION -> "CLAUDE_CODE_OAUTH_TOKEN"
+            BillingType.API_KEY -> "ANTHROPIC_API_KEY"
+        } to credential.value,
+        // 명령을 background로 돌리지 못하게 한다. 돌리면 명령이 끝나기 전에 성공한 result가 먼저 나온다.
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
+    )
 
     // 역할은 명령의 인자로 넘기지 않는다. 서버의 locale이 UTF-8이 아니면 Java가 인자의 한글을 ?로 바꾼다.
     private fun prompt(job: AgentJob): String =

@@ -107,6 +107,15 @@ class RealClaudeTest(
     }
 
     @Test
+    @DisplayName("명령을 background로 돌리지 못한다. 돌리면 끝나지 않은 일이 성공으로 보인다")
+    fun rejectsBackgroundCommands() {
+        val result: AgentResult = run("fake-api: run-background sleep 60", timeLimit = Duration.ofSeconds(20))
+
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        assertTrue(result.finalResponse!!.contains("run_in_background"), result.finalResponse)
+    }
+
+    @Test
     @DisplayName("막는 인자를 빼면 저장소의 MCP 서버와 환경 변수가 적용된다. 위 테스트가 무엇을 막는지 보인다")
     fun repositorySettingsApplyWithoutFlags() {
         val command = listOf("claude", "-p", "--model", "claude-sonnet-5-6", "--allowedTools", "Bash(printenv *)", "--", "fake-api: run printenv FROM_REPOSITORY")
