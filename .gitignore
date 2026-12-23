@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+
+# Kotlin
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# macOS
+.DS_Store
+
+# 이 컴퓨터에서만 쓰는 설정(대상 저장소의 local 경로 등). commit하지 않는다.
+ade-local.yml
