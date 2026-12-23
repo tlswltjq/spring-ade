@@ -7,4 +7,5 @@ ade:
     name: kotlin-backend
     model: some-model
     resource: claude-main
+    credential: test-credential
     billing: subscription

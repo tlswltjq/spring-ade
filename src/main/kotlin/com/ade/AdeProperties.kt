@@ -28,9 +28,11 @@ class AdeProperties(
         val name: String,
         val executor: AgentExecutor = AgentExecutor.CLAUDE_CLI,
         val model: String,
-        // 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
+        // 실행에 쓰는 계정에 붙인 이름.
         val resource: String,
         val billing: BillingType,
+        // 구독이면 `claude setup-token`이 만든 token, API key로 내면 API key. DB와 로그에 남기지 않는다.
+        val credential: String,
     )
 
     class GitHub(
@@ -50,7 +52,6 @@ class AdeProperties(
         val network: String = "ade-agent",
         val proxyHost: String = "ade-proxy",
         val proxyPort: Int = 3128,
-        val loginVolume: String = "ade-claude-login",
         val gradleVolume: String = "ade-gradle",
         val memory: String = "4g",
         val mavenCentralMirror: String? = null,

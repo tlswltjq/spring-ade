@@ -16,7 +16,7 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 agent에 로그인된 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
+JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
 
 ```
 SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
@@ -48,8 +48,9 @@ ade:
   agent:
     name: kotlin-backend
     model: <모델 이름>
-    resource: claude-main     # 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
+    resource: claude-main     # 실행에 쓰는 계정에 붙인 이름
     billing: subscription     # subscription 또는 api-key
+    credential: <token>       # 구독이면 아래의 setup-token, api-key면 API key
   github:
     token: <token>            # 이슈를 읽는 데 쓴다. 없으면 공개 저장소만, 한 시간에 60번까지 읽는다.
   workspace:
@@ -75,19 +76,19 @@ docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code가
 docker compose -f docker/compose.yml up -d         # agent의 network와 허용한 주소만 이어 주는 proxy
 ```
 
-실행에 쓸 계정으로 로그인한다. 로그인 정보는 Docker volume `ade-claude-login`에만 남는다. 화면에 나온 주소를 browser에서 열고, 받은 code를 붙여 넣는다. Windows에서는 `--user`를 뺀다.
+구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`의 `ade.agent.credential`에 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
 
 ```
-docker run --rm -it --user "$(id -u):$(id -g)" \
-  --mount type=volume,src=ade-claude-login,dst=/home/agent/.claude \
-  ade-agent claude auth login
+docker run --rm -it ade-agent claude setup-token
 ```
 
 container에서 보이는 것과 할 수 있는 것은 이렇다.
 
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
-- **작업 사이에 남는 것**: 로그인 정보와 Gradle cache는 volume에 남아 다음 작업이 함께 쓴다. agent는 이 둘을 읽고 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
+- **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라진다.
+- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
+- 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
 - 서버를 시작할 때, 지난번에 이 서버가 띄운 container가 남아 있으면 지운다.
 
 Maven Central 대신 mirror를 쓰려면 주소를 설정하고, proxy가 그 주소를 허용하게 다시 띄운다.

@@ -1,6 +1,5 @@
-# 모델 API와 로그인 갱신
+# 모델 API
 api.anthropic.com
-platform.claude.com
 # Gradle 배포. services.gradle.org가 GitHub의 release 파일로 넘긴다.
 services.gradle.org
 downloads.gradle.org

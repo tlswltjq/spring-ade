@@ -42,7 +42,13 @@ class DockerAgentContainers(
     }
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
-    fun start(attempt: TaskAttempt, workspace: Workspace, command: List<String>): AgentContainer {
+    // environment는 이 container에만 넣는 환경 변수다. 인증 정보처럼 다른 process에 보이면 안 되는 값도 여기에 넣는다.
+    fun start(
+        attempt: TaskAttempt,
+        workspace: Workspace,
+        command: List<String>,
+        environment: Map<String, String> = emptyMap(),
+    ): AgentContainer {
         val name = "ade-${attempt.id.value}"
         val files: Path = writeFiles(name, workspace)
         val arguments: List<String> = buildList {
@@ -62,20 +68,26 @@ class DockerAgentContainers(
             addAll(bind(files.resolve("git-link"), "/workspace/.git", readOnly = true))
             addAll(bind(workspace.gitDirectory, "/git", readOnly = true))
             addAll(bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
-            addAll(listOf("--mount", "type=volume,src=${settings.loginVolume},dst=$HOME/.claude"))
-            addAll(listOf("--mount", "type=volume,src=${settings.gradleVolume},dst=$HOME/.gradle"))
-            // 앞선 작업이 volume에 남긴 다른 설정은 image의 entrypoint가 지운다.
+            // 받은 파일만 다음 작업과 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라져서, 남긴 설정이 다음 작업에 적용되지 않는다.
+            listOf("caches", "wrapper").forEach {
+                addAll(listOf("--mount", "type=volume,src=${settings.gradleVolume}-$it,dst=$HOME/.gradle/$it"))
+            }
             addAll(bind(files.resolve("gradle.properties"), "$HOME/.gradle/gradle.properties", readOnly = true))
             addAll(bind(files.resolve("init.d"), "$HOME/.gradle/init.d", readOnly = true))
 
             val proxy = "http://${settings.proxyHost}:${settings.proxyPort}"
             listOf("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy").forEach { addAll(listOf("--env", "$it=$proxy")) }
             listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1")) }
+            // 이름만 적으면 docker가 자기 환경 변수에서 값을 읽는다. 값은 명령의 인자로 남지 않는다.
+            environment.keys.forEach { addAll(listOf("--env", it)) }
 
             add(settings.image)
             addAll(command)
         }
-        val process: Process = ProcessBuilder(listOf("docker") + arguments).directory(root.toFile()).start()
+        val process: Process = ProcessBuilder(listOf("docker") + arguments)
+            .directory(root.toFile())
+            .apply { environment().putAll(environment) }
+            .start()
         return AgentContainer(name, process, docker, files)
     }
 
@@ -170,6 +182,16 @@ class AgentContainer(
     }
 
     override fun close() {
+        // 서버가 멈추는 중이면 thread에 interrupt 표시가 있어 기다리는 일이 모두 실패한다. 지우는 동안만 내려 둔다.
+        val interrupted: Boolean = Thread.interrupted()
+        try {
+            remove()
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun remove() {
         // docker 명령(process)이 먼저 죽어도 container는 계속 돈다. process의 상태와 상관없이 container를 지운다.
         process.destroyForcibly().waitFor()
         // Docker가 끝난 container를 스스로 지우는 중이면 실패할 수 있다. 없어졌으면 된 것이다.

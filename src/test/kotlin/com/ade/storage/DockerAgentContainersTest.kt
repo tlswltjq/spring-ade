@@ -62,7 +62,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", "$volumes-login", "$volumes-gradle")
+        docker.run(temp, "volume", "rm", "--force", "$volumes-caches", "$volumes-wrapper")
     }
 
     @Test
@@ -104,7 +104,7 @@ class DockerAgentContainersTest(
     @DisplayName("허용한 주소로만 연결된다. proxy를 거치지 않는 길은 없다")
     fun restrictsNetwork() {
         fun code(url: String, options: String = ""): String = "curl -s -o /dev/null -m 20 -w '%{http_connect} ' $options $url || true; "
-        // 허용한 주소, 허용하지 않은 주소, 허용한 주소의 다른 port, IP 주소, 직접 연결.
+        // 허용한 주소, 허용하지 않은 주소, 허용한 주소의 다른 port, IP 주소. 그다음은 직접 연결이다.
         val output: String = run(
             code("https://services.gradle.org/versions/current") + code("https://example.com") +
                 code("https://services.gradle.org:8443") + code("https://1.1.1.1") + "echo; " +
@@ -115,14 +115,53 @@ class DockerAgentContainersTest(
     }
 
     @Test
-    @DisplayName("앞선 작업이 volume에 남긴 설정은 다음 작업에 적용되지 않는다. 로그인 정보와 받은 파일은 남는다")
-    fun masksSharedSettings() {
-        run("echo login > ~/.claude/.credentials.json; echo x > ~/.gradle/init.d/evil.gradle; echo x > ~/.gradle/gradle.properties; " +
-            "mkdir ~/.gradle/caches ~/.claude/rules; echo jar > ~/.gradle/caches/a.jar; echo x > ~/.claude/rules/a.md; touch ~/.claude/settings.json ~/.claude/CLAUDE.md ~/.gradle/init.gradle; true")
+    @DisplayName("허용한 주소의 이름을 역방향 DNS에 적은 IP로도 우회할 수 없다")
+    fun rejectsIpAddressNamedAsAllowedHost() {
+        // squid는 /etc/hosts에서도 역방향 이름을 찾는다. 그 IP로 나가는 길이 없는 proxy라서, 허용하면 403이 아니라 503이다.
+        val proxy = "$volumes-proxy"
+        docker.run(
+            temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade-agent", "--user", "proxy",
+            "--add-host", "api.anthropic.com:1.1.1.1", "--volumes-from", "ade-proxy", "--entrypoint", "sh",
+            docker.run(temp, "inspect", "ade-proxy", "--format", "{{.Config.Image}}").trim(),
+            "-c", "touch /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf",
+        )
+        try {
+            fun code(url: String) = "curl -s -o /dev/null -m 20 --retry 20 --retry-connrefused --retry-delay 1 -w '%{http_connect} ' $url || true; "
 
-        val output: String = run("cat ~/.claude/.credentials.json ~/.gradle/caches/a.jar; ls -A ~/.claude ~/.gradle/init.d; ls -A ~/.gradle | tr '\\n' ' '; echo; grep proxyHost ~/.gradle/gradle.properties")
+            assertEquals("503 403 ", run(code("https://api.anthropic.com") + code("https://1.1.1.1"), containers("ade", proxy = proxy)))
+        } finally {
+            docker.run(temp, "rm", "--force", proxy)
+        }
+    }
 
-        assertEquals("login\njar\n/home/agent/.claude:\n.credentials.json\n\n/home/agent/.gradle/init.d:\ncaches gradle.properties init.d \nsystemProp.http.proxyHost=ade-proxy\nsystemProp.https.proxyHost=ade-proxy\n", output)
+    @Test
+    @DisplayName("받은 Gradle과 의존성만 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 실행 중인 다른 작업과도 나뉜다")
+    fun sharesOnlyDownloads() {
+        val leave = "echo jar > ~/.gradle/caches/a.jar; echo gradle > ~/.gradle/wrapper/b.zip; mkdir ~/.gradle/daemon ~/.claude/rules; " +
+            "touch ~/.gradle/init.gradle ~/.gradle/init.d/evil.gradle ~/.claude/.claude.json; echo ready; read line; ls -A ~/.gradle ~/.claude | tr '\\n' ' '"
+        start(leave).use { running ->
+            val output = running.process.inputStream.bufferedReader()
+            assertEquals("ready", output.readLine())
+
+            assertEquals(
+                "jar\ngradle\ncaches gradle.properties init.d wrapper \nsystemProp.http.proxyHost=ade-proxy\nsystemProp.https.proxyHost=ade-proxy\n",
+                run("cat ~/.gradle/caches/a.jar ~/.gradle/wrapper/b.zip; ls -A ~/.gradle ~/.gradle/init.d ~/.claude | grep -v ':$' | grep . | tr '\\n' ' '; echo; " +
+                    "grep proxyHost ~/.gradle/gradle.properties", attempt = "att_2"),
+            )
+
+            running.process.outputStream.use { it.write("\n".toByteArray()) }
+            val left: String = output.readText()
+            listOf("daemon", "init.gradle", "rules", ".claude.json").forEach { assertTrue(left.contains(it), left) }
+        }
+    }
+
+    @Test
+    @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
+    fun passesCredential() {
+        containers.start(attempt("att_1"), workspace, listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
+            assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
+            assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
+        }
     }
 
     @Test
@@ -154,6 +193,19 @@ class DockerAgentContainersTest(
 
         assertEquals("", running("att_1"))
         assertFalse(temp.resolve("ade/containers/ade-att_1").exists())
+    }
+
+    @Test
+    @DisplayName("서버가 멈추는 중이어도(interrupt) container를 지운다. interrupt 표시는 그대로 남는다")
+    fun removesOnCloseWhileInterrupted() {
+        val container: AgentContainer = start("echo ready; sleep 600")
+        container.process.inputStream.bufferedReader().readLine()
+
+        Thread.currentThread().interrupt()
+        container.close()
+
+        assertTrue(Thread.interrupted())
+        assertEquals("", running("att_1"))
     }
 
     @Test
@@ -207,7 +259,7 @@ class DockerAgentContainersTest(
         assertThrows(IllegalStateException::class.java) { containers("ade", proxy = "ade-stopped-proxy").verifyEnvironment() }
     }
 
-    private fun run(script: String): String = start("exec 2>&1; $script").use { container ->
+    private fun run(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): String = start("exec 2>&1; $script", owner, attempt).use { container ->
         container.process.outputStream.close()
         val output: String = container.process.inputStream.bufferedReader().readText()
         container.process.waitFor()
@@ -220,7 +272,7 @@ class DockerAgentContainersTest(
     private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
 
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
-        ContainerSettings(image, network, proxy, 3128, "$volumes-login", "$volumes-gradle", "1g", mavenCentralMirror = null),
+        ContainerSettings(image, network, proxy, 3128, volumes, "1g", mavenCentralMirror = null),
         WorkspaceRoot(temp.resolve(root)),
     )
 
