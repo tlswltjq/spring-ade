@@ -1,0 +1,31 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 저장된 시도. 실행 중이면 끝나야 알 수 있는 값이 없다.
+class AttemptRecord(
+    val id: AttemptId,
+    val number: Int,
+    val status: AttemptStatus,
+    val agentName: String,
+    val executor: AgentExecutor,
+    val model: String,
+    val resourceName: String,
+    val billing: BillingType,
+    val image: String?,
+    val cliVersion: String?,
+    val sessionId: String?,
+    val startedAt: Instant,
+    val finishedAt: Instant?,
+    val failureReason: String?,
+    val finalResponse: String?,
+    // 읽지 못했으면 없다. 예: 실행 중이거나, 실행 중에 서버가 멈췄다.
+    val usage: AgentUsage?,
+    val quotas: List<QuotaUsage>,
+)
+
+// 작업과 그 작업의 시도들. 시도는 번호 순서다.
+class TaskHistory(
+    val task: Task,
+    val attempts: List<AttemptRecord>,
+)

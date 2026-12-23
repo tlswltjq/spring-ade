@@ -48,7 +48,7 @@ class ClaudeCliAgentRunnerTest(
         assertEquals("2.1.357", result.cliVersion)
         assertEquals("fake-claude", result.image)
         assertEquals(listOf("some-model 200/40/60/14 0.0125", "small-model 10/2/0/0 0.0025"), usage(result))
-        assertTrue(result.usage.complete)
+        assertTrue(result.usage!!.complete)
         assertEquals(
             listOf("five_hour 0.41->0.43 allowed 2026-12-23T22:56:18Z", "seven_day 0.17->0.17 allowed 2026-12-28T14:02:58Z"),
             result.quotas.map { "${it.window} ${it.firstUtilization}->${it.lastUtilization} ${it.status} ${it.resetsAt}" },
@@ -117,7 +117,7 @@ class ClaudeCliAgentRunnerTest(
         assertEquals("FAILED 금액 상한 5달러를 넘겨 멈췄습니다.", "${budget.outcome} ${budget.failureReason}")
         listOf(error, budget).forEach {
             assertNull(it.finalResponse)
-            assertEquals(2, it.usage.models.size)
+            assertEquals(2, it.usage!!.models.size)
         }
     }
 
@@ -140,8 +140,8 @@ class ClaudeCliAgentRunnerTest(
 
         assertEquals(AgentOutcome.TIMED_OUT, result.outcome)
         assertEquals(0, launcher.started.single().process.exitValue())
-        assertTrue(result.usage.complete)
-        assertEquals(2, result.usage.models.size)
+        assertTrue(result.usage!!.complete)
+        assertEquals(2, result.usage!!.models.size)
     }
 
     @Test
@@ -153,7 +153,7 @@ class ClaudeCliAgentRunnerTest(
         assertFalse(launcher.started.single().process.isAlive)
         // msg_1이 두 줄로 나뉘어 왔다. 한 번만 센다.
         assertEquals(listOf("some-model 200/2/60/14 null"), usage(result))
-        assertFalse(result.usage.complete)
+        assertFalse(result.usage!!.complete)
         assertEquals(2, result.quotas.size)
     }
 
@@ -164,7 +164,7 @@ class ClaudeCliAgentRunnerTest(
 
         assertEquals("FAILED agent가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals(listOf("some-model 100/1/30/7 null"), usage(result))
-        assertFalse(result.usage.complete)
+        assertFalse(result.usage!!.complete)
     }
 
     @Test
@@ -174,7 +174,7 @@ class ClaudeCliAgentRunnerTest(
 
         assertEquals(AgentOutcome.FAILED, result.outcome)
         assertNull(result.finalResponse)
-        assertFalse(result.usage.complete)
+        assertFalse(result.usage!!.complete)
     }
 
     @Test
@@ -185,7 +185,7 @@ class ClaudeCliAgentRunnerTest(
         assertEquals("SUCCEEDED 끝", "${result.outcome} ${result.finalResponse}")
         assertNull(result.cliVersion)
         assertEquals(listOf("some-model 0/0/0/0 null"), usage(result))
-        assertFalse(result.usage.complete)
+        assertFalse(result.usage!!.complete)
         assertEquals("five_hour null null allowed", result.quotas.single().let { "${it.window} ${it.firstUtilization} ${it.lastUtilization} ${it.status}" })
     }
 
@@ -210,7 +210,7 @@ class ClaudeCliAgentRunnerTest(
         assertFalse(launcher.started.single().process.isAlive)
     }
 
-    private fun usage(result: AgentResult): List<String> = result.usage.models.map {
+    private fun usage(result: AgentResult): List<String> = result.usage!!.models.map {
         "${it.model} ${it.inputTokens}/${it.outputTokens}/${it.cacheReadTokens}/${it.cacheWriteTokens} ${it.estimatedCostUsd}"
     }
 

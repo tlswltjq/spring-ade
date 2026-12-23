@@ -29,7 +29,8 @@ class AgentResult(
     val image: String? = null,
     // 허용 목록에 없어 거절된 도구 호출. 예: Bash: curl https://example.com
     val deniedTools: List<String> = emptyList(),
-    val usage: AgentUsage = AgentUsage(emptyList(), complete = false),
+    // 실행하지 못했으면 없다.
+    val usage: AgentUsage? = null,
     val quotas: List<QuotaUsage> = emptyList(),
 )
 

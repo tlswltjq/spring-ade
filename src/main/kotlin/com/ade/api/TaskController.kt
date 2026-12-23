@@ -46,7 +46,7 @@ class TaskController(
     }
 
     @GetMapping("/tasks/{id}")
-    fun get(@PathVariable id: String): TaskResponse = TaskResponse.from(getTask.execute(TaskId(id)))
+    fun get(@PathVariable id: String): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id)))
 
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.

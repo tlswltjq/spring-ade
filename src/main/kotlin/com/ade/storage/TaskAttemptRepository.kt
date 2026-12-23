@@ -1,8 +1,12 @@
 package com.ade.storage
 
+import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentUsage
 import com.ade.domain.AttemptId
+import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
+import com.ade.domain.BillingType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
@@ -35,6 +39,7 @@ class TaskAttemptRepository(
                 finishedAt = null,
                 failureReason = null,
                 finalResponse = null,
+                usageComplete = null,
             ),
         )
         entityManager.flush()
@@ -42,6 +47,10 @@ class TaskAttemptRepository(
 
     // 그 작업의 마지막 시도 번호. 시도가 없으면 0이다.
     fun lastNumber(taskId: TaskId): Int = taskAttemptJpaRepository.findLastNumber(taskId.value)
+
+    // 그 작업의 시도. 번호 순서다.
+    fun findAll(taskId: TaskId): List<AttemptRecord> =
+        taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value).map { toRecord(it) }
 
     // 실행 결과를 저장한다.
     fun finish(id: AttemptId, result: AgentResult, finishedAt: Instant) {
@@ -54,10 +63,33 @@ class TaskAttemptRepository(
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
         entity.finishedAt = finishedAt
+        entity.usageComplete = result.usage?.complete
+        result.usage?.models?.mapTo(entity.usages) { TaskAttemptUsage.from(it) }
+        result.quotas.mapTo(entity.quotas) { TaskAttemptQuota.from(it) }
         entityManager.flush()
     }
 
     // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다.
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
+
+    private fun toRecord(entity: TaskAttemptEntity) = AttemptRecord(
+        id = AttemptId(entity.attemptId),
+        number = entity.attemptNumber,
+        status = AttemptStatus.valueOf(entity.status),
+        agentName = entity.agentName,
+        executor = AgentExecutor.valueOf(entity.executor),
+        model = entity.model,
+        resourceName = entity.resourceName,
+        billing = BillingType.valueOf(entity.billing),
+        image = entity.image,
+        cliVersion = entity.cliVersion,
+        sessionId = entity.sessionId,
+        startedAt = entity.startedAt,
+        finishedAt = entity.finishedAt,
+        failureReason = entity.failureReason,
+        finalResponse = entity.finalResponse,
+        usage = entity.usageComplete?.let { complete -> AgentUsage(entity.usages.map { it.toUsage() }, complete) },
+        quotas = entity.quotas.map { it.toQuota() },
+    )
 }

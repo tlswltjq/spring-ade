@@ -1,0 +1,96 @@
+package com.ade.api
+
+import com.ade.domain.AttemptRecord
+import com.ade.domain.ModelUsage
+import com.ade.domain.QuotaUsage
+import com.ade.domain.TaskHistory
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import java.math.BigDecimal
+import java.time.Instant
+
+// 작업 하나와 그 시도들. 작업의 값은 TaskResponse와 같은 자리에 싣는다.
+class TaskDetailResponse(
+    @get:JsonUnwrapped
+    val task: TaskResponse,
+    val attempts: List<AttemptResponse>,
+) {
+    companion object {
+        fun from(history: TaskHistory) = TaskDetailResponse(TaskResponse.from(history.task), history.attempts.map { AttemptResponse.from(it) })
+    }
+}
+
+class AttemptResponse(
+    val id: String,
+    val number: Int,
+    val status: String,
+    val agent: String,
+    val model: String,
+    val resource: String,
+    val billing: String,
+    val image: String?,
+    val cliVersion: String?,
+    val sessionId: String?,
+    val startedAt: Instant,
+    val finishedAt: Instant?,
+    val failureReason: String?,
+    // agent의 마지막 응답.
+    val finalResponse: String?,
+    // 읽지 못했으면 null이다.
+    val usage: UsageResponse?,
+    val quotas: List<QuotaResponse>,
+) {
+    companion object {
+        fun from(attempt: AttemptRecord) = AttemptResponse(
+            id = attempt.id.value,
+            number = attempt.number,
+            status = attempt.status.name,
+            agent = attempt.agentName,
+            model = attempt.model,
+            resource = attempt.resourceName,
+            billing = attempt.billing.name,
+            image = attempt.image,
+            cliVersion = attempt.cliVersion,
+            sessionId = attempt.sessionId,
+            startedAt = attempt.startedAt,
+            finishedAt = attempt.finishedAt,
+            failureReason = attempt.failureReason,
+            finalResponse = attempt.finalResponse,
+            usage = attempt.usage?.let { usage -> UsageResponse(usage.complete, usage.models.map { ModelUsageResponse.from(it) }) },
+            quotas = attempt.quotas.map { QuotaResponse.from(it) },
+        )
+    }
+}
+
+class UsageResponse(
+    // false면 실행이 도중에 끊겨 일부만 셌다. 실제로는 더 썼을 수 있다.
+    val complete: Boolean,
+    val models: List<ModelUsageResponse>,
+)
+
+class ModelUsageResponse(
+    val model: String,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val cacheReadTokens: Long,
+    val cacheWriteTokens: Long,
+    // 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
+    val estimatedCostUsd: BigDecimal?,
+) {
+    companion object {
+        fun from(usage: ModelUsage) = with(usage) {
+            ModelUsageResponse(model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estimatedCostUsd)
+        }
+    }
+}
+
+class QuotaResponse(
+    val window: String,
+    val firstUtilization: BigDecimal?,
+    val lastUtilization: BigDecimal?,
+    val status: String?,
+    val resetsAt: Instant?,
+) {
+    companion object {
+        fun from(quota: QuotaUsage) = with(quota) { QuotaResponse(window, firstUtilization, lastUtilization, status, resetsAt) }
+    }
+}
