@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# 가짜 claude. 실제 CLI(2.1.357)와 같은 인자를 받고 같은 형식으로 출력한다. token을 쓰지 않는다.
+# 무엇을 할지는 prompt에 "fake-claude: <이름>"으로 적는다. 없으면 success다.
+set -u
+
+allowed="" model="" session="" print=false format=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p) print=true; shift ;;
+        --output-format) format="$2"; shift 2 ;;
+        --model) model="$2"; shift 2 ;;
+        --session-id) session="$2"; shift 2 ;;
+        --allowedTools) shift; while [ $# -gt 0 ] && [[ "$1" != --* ]]; do allowed+="$1;"; shift; done ;;
+        --setting-sources|--tools|--permission-prompts|--max-budget-usd) shift 2 ;;
+        --verbose|--strict-mcp-config|--disable-slash-commands) shift ;;
+        *) echo "error: unknown option '$1'" >&2; exit 1 ;;
+    esac
+done
+[ "$print" = true ] && [ "$format" = stream-json ] && [ -n "$model" ] && [ -n "$session" ] && [ -n "$allowed" ] \
+    || { echo "error: missing option" >&2; exit 1; }
+
+prompt="$(cat)"
+scenario="$(sed -n 's/^fake-claude: *//p' <<<"$prompt" | head -1)"
+
+resets=1798066578
+init() { echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"$model\",\"claude_code_version\":\"2.1.357\"}"; }
+message() { echo "{\"type\":\"assistant\",\"message\":{\"id\":\"$1\",\"model\":\"$model\",\"content\":[{\"type\":\"text\",\"text\":\"일하는 중\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":1,\"cache_read_input_tokens\":30,\"cache_creation_input_tokens\":7}},\"session_id\":\"$session\"}"; }
+# 사용률과 상태.
+quota() { echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"$2\",\"resetsAt\":$resets,\"rateLimitType\":\"five_hour\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":$1,\"resetsAt\":$resets,\"status\":\"$2\"},\"seven_day\":{\"utilization\":0.17,\"resetsAt\":$((resets + 400000)),\"status\":\"allowed\"}}}}"; }
+# subtype, is_error, 그 밖의 값.
+result() { echo "{\"type\":\"result\",\"subtype\":\"$1\",\"is_error\":$2,\"session_id\":\"$session\",\"total_cost_usd\":0.0126,\"modelUsage\":{\"$model\":{\"inputTokens\":200,\"outputTokens\":40,\"cacheReadInputTokens\":60,\"cacheCreationInputTokens\":14,\"costUSD\":0.0125},\"small-model\":{\"inputTokens\":10,\"outputTokens\":2,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"costUSD\":0.0025}},\"permission_denials\":${4:-[]}$3}"; }
+begin() { init; message msg_1; quota 0.41 allowed; }
+
+case "${scenario:-success}" in
+    success)
+        begin
+        echo "fake-claude가 고쳤다" >> fake-claude.txt
+        message msg_2; quota 0.43 allowed
+        result success false ',"result":"fake-claude.txt를 고쳤다"'
+        ;;
+    no-changes)
+        begin
+        result success false ',"result":"이미 되어 있어 바꿀 것이 없다"'
+        ;;
+    # 많이 출력하고 바로 끝난다. 끝난 뒤에도 읽지 않은 출력이 pipe에 남는다.
+    chatty)
+        begin
+        line="$(message msg_2)"
+        for _ in {1..5000}; do echo "$line"; done
+        result success false ',"result":"끝"'
+        ;;
+    denied)
+        begin
+        result success false ',"result":"막힌 명령이 있었다"' '[{"tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"curl https://example.com"}}]'
+        ;;
+    error)
+        begin
+        result error_during_execution true ',"errors":["무언가 잘못됐다"]'
+        echo "stack trace" >&2
+        exit 1
+        ;;
+    budget)
+        begin
+        result error_max_budget_usd true ',"errors":["Reached maximum budget"]'
+        exit 1
+        ;;
+    limit)
+        init; quota 1 rejected
+        result success true ',"result":"You'"'"'ve hit your 5-hour limit","api_error_status":429,"api_error":"usage_limit_reached"'
+        exit 1
+        ;;
+    # 응답이 없다. SIGINT를 받으면 그때까지의 사용량을 남기고 끝난다. exit code는 0이다.
+    slow)
+        trap 'result error_during_execution true ",\"errors\":[\"interrupted\"]"; exit 0' INT
+        begin
+        while :; do sleep 0.05; done
+        ;;
+    # 응답이 없고 신호도 듣지 않는다.
+    stuck)
+        trap '' INT TERM
+        begin; message msg_1; message msg_2
+        while :; do sleep 0.05; done
+        ;;
+    # 도중에 죽는다. result가 없다.
+    dies)
+        begin
+        kill -KILL $$
+        ;;
+    # 자기가 쓰는 token을 응답에 적는다.
+    leak)
+        begin
+        result success false ",\"result\":\"token은 ${CLAUDE_CODE_OAUTH_TOKEN:-$ANTHROPIC_API_KEY}다\""
+        ;;
+    # 값이 빠지거나 형식이 다른 출력.
+    odd-output)
+        echo "경고: JSON이 아닌 줄"
+        echo '{"type":"system","subtype":"init"}'
+        echo '{"type":"new_kind_of_event","value":[1,2]}'
+        echo '{"type":"assistant","message":{"id":"msg_1","model":"'"$model"'"}}'
+        echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":'$resets',"rateLimitType":"five_hour"}}'
+        echo '{"type":"rate_limit_event"}'
+        echo '{"type":"result","subtype":"success","is_error":false,"result":"끝"}'
+        ;;
+    # 받은 prompt를 그대로 돌려준다.
+    echo)
+        begin
+        text="${prompt//\\/\\\\}"; text="${text//\"/\\\"}"
+        result success false ",\"result\":\"${text//$'\n'/\\n}\""
+        ;;
+    *) echo "모르는 시나리오: $scenario" >&2; exit 1 ;;
+esac

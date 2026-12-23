@@ -2,7 +2,7 @@
 
 AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 작업 공간과 prompt를 준비하는 worker는 있지만, agent를 실행하는 코드([#5](https://github.com/tlswltjq/spring-ade/issues/5))와 PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
+지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 agent를 실행하는 worker는 있지만, PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
 
 ## 정한 것
 
@@ -43,7 +43,7 @@ ade:
 ```yaml
 ade:
   worker:
-    enabled: true     # 기본은 false. #5와 #6이 끝나기 전에 켜면 서버가 뜨지 않는다.
+    enabled: true     # 기본은 false. #6이 끝나기 전에 켜면 서버가 뜨지 않는다.
     interval: 1s      # 기다리는 작업이 없을 때 쉬는 시간
   agent:
     name: kotlin-backend
@@ -51,11 +51,26 @@ ade:
     resource: claude-main     # 실행에 쓰는 계정에 붙인 이름
     billing: subscription     # subscription 또는 api-key
     credential: <token>       # 구독이면 아래의 setup-token, api-key면 API key
+    role: |                   # 맡기는 역할. prompt의 맨 앞에 넣는다. 없어도 된다.
+      Kotlin과 Spring으로 서버를 만드는 개발자다.
+    allowed-tools:            # 쓸 수 있는 도구. 적은 것만 허용한다. 아래는 기본값이다.
+      - Read
+      - Edit
+      - Write
+      - Bash(./gradlew *)
+      - Bash(git status *)
+      - Bash(git diff *)
+    time-limit: 30m           # 한 번 실행하는 시간의 상한. 기본값이다.
+    budget-usd: 5             # 한 번 실행하는 추정 비용의 상한. 기본값이다.
   github:
     token: <token>            # 이슈를 읽는 데 쓴다. 없으면 공개 저장소만, 한 시간에 60번까지 읽는다.
   workspace:
     root: /data/ade           # 대상 저장소의 clone과 작업 공간을 두는 폴더. 기본은 홈 폴더의 .ade다.
 ```
+
+- `allowed-tools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
+- 비용은 Claude Code가 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
+- 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 계정의 사용 한도에 걸리면 `LIMIT_EXCEEDED`다. 둘 다 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다.
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
@@ -88,6 +103,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
 - **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
+- 대상 저장소에 든 Claude Code의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
 - 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
 - 서버를 시작할 때, 지난번에 이 서버가 띄운 container가 남아 있으면 지운다.
 
@@ -142,3 +158,5 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 ./gradlew unitTest        # Docker가 없는 곳에서. DB 테스트(@Tag("db"))도 뺀다.
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ```
+
+token을 쓰는 테스트는 없다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.

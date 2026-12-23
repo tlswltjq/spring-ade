@@ -1,0 +1,137 @@
+package com.ade.storage
+
+import com.ade.domain.AgentUsage
+import com.ade.domain.ModelUsage
+import com.ade.domain.QuotaUsage
+import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+
+// `claude -p --output-format stream-json`의 출력을 한 줄씩 읽어 필요한 값만 모은다. 한 줄이 JSON 하나다.
+// 모르는 종류와 빠진 값은 넘어간다. CLI의 버전에 따라 달라질 수 있고, 그것 때문에 작업이 실패하면 안 된다.
+class ClaudeOutput(
+    private val jsonMapper: JsonMapper,
+) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    var cliVersion: String? = null
+        private set
+    var result: ClaudeResult? = null
+        private set
+
+    // 메시지의 id마다 마지막에 읽은 사용량. 메시지 하나가 여러 줄로 나뉘어 오고, 줄마다 같은 사용량이 붙는다.
+    private val messages: MutableMap<String, ModelUsage> = linkedMapOf()
+    private val quotaByWindow: MutableMap<String, QuotaUsage> = linkedMapOf()
+
+    val quotas: List<QuotaUsage>
+        get() = quotaByWindow.values.toList()
+
+    // 끝까지 실행했으면 result의 값을, 도중에 끊겼으면 그때까지 온 메시지의 값을 더해 돌려준다.
+    val usage: AgentUsage
+        get() = result?.usage?.let { AgentUsage(it, complete = true) } ?: AgentUsage(sumMessages(), complete = false)
+
+    fun accept(line: String) {
+        val event: JsonNode = try {
+            jsonMapper.readTree(line)
+        } catch (e: JacksonException) {
+            log.warn("claude의 출력이 JSON이 아니다: {}", line.take(MAX_LOGGED_LENGTH))
+            return
+        }
+        when (event.path("type").asString("")) {
+            "system" -> if (event.path("subtype").asString("") == "init") cliVersion = event.text("claude_code_version")
+            "assistant" -> readMessage(event.path("message"))
+            "rate_limit_event" -> readQuotas(event.path("rate_limit_info"))
+            "result" -> result = readResult(event)
+        }
+    }
+
+    private fun readMessage(message: JsonNode) {
+        val id: String = message.text("id") ?: return
+        val usage: JsonNode = message.path("usage")
+        // CLI가 스스로 만든 메시지(예: 로그인하지 않았다는 안내)의 model은 <synthetic>이다.
+        val model: String = message.text("model")?.takeUnless { it.startsWith("<") } ?: return
+        messages[id] = ModelUsage(
+            model = model,
+            inputTokens = usage.path("input_tokens").asLong(0),
+            outputTokens = usage.path("output_tokens").asLong(0),
+            cacheReadTokens = usage.path("cache_read_input_tokens").asLong(0),
+            cacheWriteTokens = usage.path("cache_creation_input_tokens").asLong(0),
+            estimatedCostUsd = null,
+        )
+    }
+
+    private fun sumMessages(): List<ModelUsage> = messages.values.groupBy { it.model }.map { (model, usages) ->
+        ModelUsage(
+            model = model,
+            inputTokens = usages.sumOf { it.inputTokens },
+            outputTokens = usages.sumOf { it.outputTokens },
+            cacheReadTokens = usages.sumOf { it.cacheReadTokens },
+            cacheWriteTokens = usages.sumOf { it.cacheWriteTokens },
+            estimatedCostUsd = null,
+        )
+    }
+
+    private fun readQuotas(info: JsonNode) {
+        // 한도마다의 값(unifiedWindows)은 공개된 형식에 없다. 없으면 대표 한도 하나만 읽는다.
+        val windows: Map<String, JsonNode> = info.path("unifiedWindows").properties().associate { it.key to it.value }
+            .ifEmpty { info.text("rateLimitType")?.let { mapOf(it to info) } ?: emptyMap() }
+        windows.forEach { (window, value) ->
+            val utilization = value.path("utilization").takeIf { it.isNumber }?.decimalValue()
+            val previous: QuotaUsage? = quotaByWindow[window]
+            quotaByWindow[window] = QuotaUsage(
+                window = window,
+                firstUtilization = previous?.firstUtilization ?: utilization,
+                lastUtilization = utilization ?: previous?.lastUtilization,
+                status = value.text("status") ?: previous?.status,
+                resetsAt = value.path("resetsAt").takeIf { it.isNumber }?.let { Instant.ofEpochSecond(it.asLong()) } ?: previous?.resetsAt,
+            )
+        }
+    }
+
+    private fun readResult(event: JsonNode): ClaudeResult {
+        val errors: String = event.path("errors").joinToString("\n") { it.asString("") }
+        return ClaudeResult(
+            // 값이 없으면 성공으로 보지 않는다.
+            isError = event.path("is_error").asBoolean(true),
+            subtype = event.text("subtype"),
+            text = event.text("result") ?: errors.ifBlank { null },
+            limitExceeded = event.path("api_error_status").asInt(0) == TOO_MANY_REQUESTS || event.text("api_error") == "usage_limit_reached",
+            deniedTools = event.path("permission_denials").values().map {
+                "${it.text("tool_name")}: ${it.path("tool_input").text("command") ?: it.path("tool_input").toString().take(MAX_LOGGED_LENGTH)}"
+            },
+            usage = event.path("modelUsage").properties().map { (model, usage) ->
+                ModelUsage(
+                    model = model,
+                    inputTokens = usage.path("inputTokens").asLong(0),
+                    outputTokens = usage.path("outputTokens").asLong(0),
+                    cacheReadTokens = usage.path("cacheReadInputTokens").asLong(0),
+                    cacheWriteTokens = usage.path("cacheCreationInputTokens").asLong(0),
+                    estimatedCostUsd = usage.path("costUSD").takeIf { it.isNumber }?.decimalValue(),
+                )
+            }.takeIf { event.path("modelUsage").isObject },
+        )
+    }
+
+    private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()
+
+    companion object {
+        private const val TOO_MANY_REQUESTS = 429
+        private const val MAX_LOGGED_LENGTH = 300
+    }
+}
+
+// 마지막 줄(type이 result). 실행이 끝까지 가야 나온다. SIGTERM이나 강제 종료로 끝나면 없다.
+class ClaudeResult(
+    // 성공은 이 값으로 판단한다. 한도에 걸리면 subtype이 success인데 이 값이 true로 온다.
+    val isError: Boolean,
+    val subtype: String?,
+    // 마지막 응답이나 오류의 설명.
+    val text: String?,
+    val limitExceeded: Boolean,
+    val deniedTools: List<String>,
+    // 모델마다의 사용량. 출력에 없으면 null이다.
+    val usage: List<ModelUsage>?,
+)

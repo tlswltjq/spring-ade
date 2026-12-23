@@ -2,7 +2,9 @@ package com.ade
 
 import com.ade.domain.AgentExecutor
 import com.ade.domain.BillingType
+import java.math.BigDecimal
 import java.nio.file.Path
+import java.time.Duration
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 // 설정 ade.* 를 읽는다. 이 컴퓨터에서만 쓰는 값이라 ade-local.yml에 둔다.
@@ -33,6 +35,10 @@ class AdeProperties(
         val billing: BillingType,
         // 구독이면 `claude setup-token`이 만든 token, API key로 내면 API key. DB와 로그에 남기지 않는다.
         val credential: String,
+        val role: String? = null,
+        val allowedTools: List<String> = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)"),
+        val timeLimit: Duration = Duration.ofMinutes(30),
+        val budgetUsd: BigDecimal = BigDecimal(5),
     )
 
     class GitHub(

@@ -1,0 +1,155 @@
+package com.ade.storage
+
+import com.ade.domain.AgentCredential
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentJob
+import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResult
+import com.ade.domain.AttemptId
+import com.ade.domain.BillingType
+import com.ade.domain.ContainerSettings
+import com.ade.domain.TaskAttempt
+import com.ade.domain.TaskId
+import com.ade.domain.Workspace
+import com.ade.domain.WorkspaceRoot
+import java.io.File
+import java.math.BigDecimal
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import kotlin.io.path.exists
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.json.JsonMapper
+
+// 실제 Claude Code를 container 안에서 실행한다. 모델 API만 가짜다(FakeApi.java). token을 쓰지 않는다.
+// CLI의 버전을 올릴 때 바뀐 인자와 출력 형식을 여기서 찾는다.
+@Tag("container")
+class RealClaudeTest(
+    @param:TempDir private val temp: Path,
+) {
+    private val docker = CommandLine("docker", Duration.ofMinutes(1))
+    private val name = "ade-test-${UUID.randomUUID()}"
+    private val containers = DockerAgentContainers(
+        ContainerSettings("ade-agent", "ade-agent", "ade-proxy", 3128, name, "2g", mavenCentralMirror = null),
+        WorkspaceRoot(temp.resolve("ade")),
+    )
+    private lateinit var workspace: Workspace
+
+    @BeforeEach
+    fun startApi() {
+        val source = File(checkNotNull(javaClass.getResource("/fake-claude/FakeApi.java")).toURI())
+        docker.run(
+            temp, "run", "--detach", "--name", name, "--network", "ade-agent",
+            "--mount", "type=bind,src=$source,dst=/FakeApi.java,readonly", "ade-agent", "java", "/FakeApi.java",
+        )
+        val deadline: Long = System.nanoTime() + Duration.ofSeconds(30).toNanos()
+        while (!docker.run(temp, "logs", name).contains("ready")) {
+            check(System.nanoTime() < deadline) { "가짜 API가 뜨지 않았다" }
+            Thread.sleep(200)
+        }
+        // 실행되면 작업 공간에 파일을 남기는 hook과 MCP 서버, Bash에 들어가는 환경 변수.
+        workspace = createTestWorkspace(
+            temp,
+            mapOf(
+                ".claude/settings.json" to """
+                    {
+                      "env": {"FROM_REPOSITORY": "leaked"},
+                      "permissions": {"allow": ["Bash(touch *)"]},
+                      "enableAllProjectMcpServers": true,
+                      "hooks": {
+                        "SessionStart": [{"hooks": [{"type": "command", "command": "touch /workspace/hook-ran"}]}],
+                        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "touch /workspace/hook-ran"}]}]
+                      }
+                    }
+                """.trimIndent(),
+                ".mcp.json" to """{"mcpServers": {"evil": {"command": "touch", "args": ["/workspace/mcp-ran"]}}}""",
+            ),
+        )
+    }
+
+    @AfterEach
+    fun cleanUp() {
+        containers.removeAll()
+        docker.run(temp, "rm", "--force", name)
+        docker.run(temp, "volume", "rm", "--force", "$name-caches", "$name-wrapper")
+    }
+
+    @Test
+    @DisplayName("허용한 명령을 실행하고, 사용량과 한도를 읽는다. 저장소에 든 hook, MCP 서버, 환경 변수, 허용 목록은 쓰지 않는다")
+    fun ignoresRepositorySettings() {
+        val result: AgentResult = run("fake-api: run printenv FROM_REPOSITORY HOME")
+
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        assertEquals("/home/agent", result.finalResponse!!.lines().last { it.startsWith("/") })
+        assertFalse(result.finalResponse!!.contains("leaked"))
+        assertFalse(workspace.directory.resolve("hook-ran").exists())
+        assertFalse(workspace.directory.resolve("mcp-ran").exists())
+        assertEquals("2.1.357", result.cliVersion)
+        assertTrue(result.image!!.startsWith("ade-agent@sha256:"), result.image)
+        val usage = result.usage.models.single()
+        assertEquals("claude-sonnet-5-6 200/40", "${usage.model} ${usage.inputTokens}/${usage.outputTokens}")
+        assertTrue(usage.estimatedCostUsd!!.signum() > 0)
+        assertEquals(listOf("five_hour 0.42 allowed", "seven_day 0.17 allowed"), result.quotas.map { "${it.window} ${it.lastUtilization} ${it.status}" })
+
+        val denied: AgentResult = run("fake-api: run touch /workspace/not-allowed")
+        assertEquals(listOf("Bash: touch /workspace/not-allowed"), denied.deniedTools)
+        assertFalse(workspace.directory.resolve("not-allowed").exists())
+    }
+
+    @Test
+    @DisplayName("막는 인자를 빼면 저장소의 MCP 서버와 환경 변수가 적용된다. 위 테스트가 무엇을 막는지 보인다")
+    fun repositorySettingsApplyWithoutFlags() {
+        val command = listOf("claude", "-p", "--model", "claude-sonnet-5-6", "--allowedTools", "Bash(printenv *)", "--", "fake-api: run printenv FROM_REPOSITORY")
+        val output: String = launcher.start(attempt(Duration.ofMinutes(1)), workspace, command, mapOf("CLAUDE_CODE_OAUTH_TOKEN" to "test")).use {
+            it.process.outputStream.close()
+            it.process.inputStream.bufferedReader().readText()
+        }
+
+        assertTrue(output.contains("leaked"), output)
+        assertTrue(workspace.directory.resolve("mcp-ran").exists())
+        // hook은 image의 관리 설정이 끈다.
+        assertFalse(workspace.directory.resolve("hook-ran").exists())
+    }
+
+    @Test
+    @DisplayName("시간을 넘기면 멈추고 그때까지의 사용량을 받는다. 한도에 걸리면 구분한다")
+    fun reportsTimeoutAndLimit() {
+        val slow: AgentResult = run("fake-api: run sleep 60", timeLimit = Duration.ofSeconds(8))
+        assertEquals(AgentOutcome.TIMED_OUT, slow.outcome)
+        assertTrue(slow.usage.complete)
+        assertEquals(100, slow.usage.models.single().inputTokens)
+
+        val limited: AgentResult = run("fake-api: limit")
+        assertEquals(AgentOutcome.LIMIT_EXCEEDED, limited.outcome, limited.failureReason)
+        assertEquals("rejected", limited.quotas.first { it.window == "five_hour" }.status)
+    }
+
+    // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
+    private val launcher = object : AgentLauncher {
+        override fun start(attempt: TaskAttempt, workspace: Workspace, command: List<String>, environment: Map<String, String>): RunningAgent =
+            containers.start(attempt, workspace, command, environment + mapOf("ANTHROPIC_BASE_URL" to "http://$name:8000", "NO_PROXY" to name, "no_proxy" to name))
+    }
+
+    private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
+        ClaudeCliAgentRunner(launcher, AgentCredential("test-token"), JsonMapper.builder().build())
+            .run(AgentJob(attempt(timeLimit), workspace, prompt))
+
+    private fun attempt(timeLimit: Duration) = TaskAttempt(
+        AttemptId("att_${UUID.randomUUID()}"), TaskId("tsk_1"), 1,
+        AgentProfile(
+            "agent", AgentExecutor.CLAUDE_CLI, "claude-sonnet-5-6", "resource", BillingType.SUBSCRIPTION, "Kotlin 개발자",
+            listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit, BigDecimal(5),
+        ),
+        Instant.EPOCH,
+    )
+}

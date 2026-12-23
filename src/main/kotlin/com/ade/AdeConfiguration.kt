@@ -22,7 +22,9 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun agentProfile(properties: AdeProperties): AgentProfile =
-        with(agent(properties)) { AgentProfile(name, executor, model, resource, billing) }
+        with(agent(properties)) {
+            AgentProfile(name, executor, model, resource, billing, role?.ifBlank { null }, allowedTools, timeLimit, budgetUsd)
+        }
 
     @Bean
     @ConditionalOnWorker

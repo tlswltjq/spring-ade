@@ -39,7 +39,7 @@ class TaskAttemptEntity(
     @Column(name = "billing", nullable = false, length = 20)
     val billing: String,
 
-    // Docker image. container를 만드는 #12에서 채운다.
+    // 실행한 Docker image. container를 띄우지 못했으면 없다.
     @Column(name = "image", length = 300)
     var image: String?,
 
