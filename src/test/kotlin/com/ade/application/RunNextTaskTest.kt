@@ -224,8 +224,7 @@ class RunNextTaskTest(
     @Test
     @DisplayName("agent가 끝나면 바뀐 폴더에 맞는 검증만 실행한다. 맞는 것이 없으면 검증 없이 PR을 연다")
     fun runsMatchingChecks() {
-        insertTask("tsk_1", issue = 1, waitedSeconds = 2)
-        insertTask("tsk_2", issue = 2, waitedSeconds = 1)
+        listOf("tsk_1", "tsk_2", "tsk_3").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 3 - index) }
 
         workspaceManager.changedFiles = listOf("auth/src/A.kt", "auth/src/B.kt", "gateway/C.kt", "authentication/D.kt", "README.md")
         runNextTask.execute()
@@ -238,7 +237,13 @@ class RunNextTaskTest(
         runNextTask.execute()
         assertEquals(emptyList<String>(), checkRunner.ran + changePublisher.checks)
 
-        listOf("tsk_1", "tsk_2").forEach { assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task(it)) }
+        // agent가 폴더째 지워 실행하지 않은 것은 통과한 검증에 넣지 않는다.
+        workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
+        checkRunner.behavior = { if (it.directory == "auth") null else CheckResult(passed = true) }
+        runNextTask.execute()
+        assertEquals(listOf("gateway: ./gradlew test"), changePublisher.checks)
+
+        listOf("tsk_1", "tsk_2", "tsk_3").forEach { assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task(it)) }
     }
 
     @Test
@@ -258,7 +263,8 @@ class RunNextTaskTest(
         // agent는 성공했다. 실패한 뒤의 검증은 실행하지 않는다.
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
         assertEquals(2, checkRunner.ran.size)
-        assertEquals(emptySet<String>(), workspaceManager.remaining)
+        // agent가 고친 파일이 거기에만 있다.
+        assertEquals(setOf("tsk_1", "tsk_2"), workspaceManager.remaining)
     }
 
     @Test

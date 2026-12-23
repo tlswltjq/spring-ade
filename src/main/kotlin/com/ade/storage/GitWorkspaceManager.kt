@@ -62,6 +62,11 @@ class GitWorkspaceManager(
             // "XY 경로". XY는 바뀐 종류다.
             .map { it.drop(3) }
 
+    override fun removeIgnoredFiles(task: Task) {
+        // -ff는 그 안에 다른 git 저장소가 있어도 지운다.
+        gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")
+    }
+
     // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
     private fun gitInWorktree(task: Task, vararg arguments: String): String {
         val gitDirectory: Path = clonePath(task).resolve(".git/worktrees").resolve(task.id.value)

@@ -8,6 +8,8 @@ import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import java.io.IOException
 import java.io.Reader
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import org.springframework.stereotype.Component
@@ -18,10 +20,13 @@ import org.springframework.stereotype.Component
 class ContainerCheckRunner(
     private val launcher: AgentLauncher,
 ) : CheckRunner {
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult {
+    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult? {
+        // link를 따라가지 않는다. 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.
+        if (Files.notExists(workspace.directory.resolve(check.directory), LinkOption.NOFOLLOW_LINKS)) return null
+
         // 표준 오류를 표준 출력에 합친다. process의 표준 오류에는 docker 명령의 오류만 남는다.
-        // 폴더째 지웠으면 확인할 것이 없다.
-        val script = "exec 2>&1\n[ -d \"$1\" ] || exit 0\ncd \"$1\" || exit 1\n${check.command}"
+        // 여러 줄이나 pipe로 적은 명령은 하나만 실패해도 멈추고 실패로 끝낸다.
+        val script = "exec 2>&1\nset -eo pipefail\ncd \"$1\"\n${check.command}"
         val running: RunningAgent = launcher.start(attempt, workspace, image, listOf("bash", "-c", script, "check", check.directory))
         val process: Process = running.process
         val output = Tail(process.inputReader())

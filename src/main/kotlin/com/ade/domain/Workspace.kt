@@ -19,8 +19,12 @@ interface WorkspaceManager {
     // 만들어 둔 작업 공간을 돌려준다.
     fun get(task: Task): Workspace
 
-    // 시작한 뒤 바뀐 파일의 경로. 만들거나 지운 파일도 든다. 저장소의 .gitignore가 빼는 파일은 들지 않는다.
+    // 시작한 뒤 바뀐 파일의 경로. 만들거나 지운 파일도 든다. 저장소의 .gitignore가 빼는 파일과 submodule의 변경은 들지 않는다.
+    // push할 때도 이 파일만 commit한다.
     fun changedFiles(task: Task): List<String>
+
+    // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
+    fun removeIgnoredFiles(task: Task)
 
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)

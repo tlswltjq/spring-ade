@@ -48,5 +48,6 @@ class CheckResult(
 
 // 명령을 실행한다. 구현은 storage에 둔다. agent와 같은 제한으로 새 container를 띄우고, 인증 정보는 넣지 않는다.
 interface CheckRunner {
-    fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult
+    // agent가 그 폴더를 지웠으면 실행하지 않고 null이다.
+    fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult?
 }

@@ -134,6 +134,8 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun changedFiles(task: Task): List<String> = changedFiles
 
+    override fun removeIgnoredFiles(task: Task) {}
+
     override fun remove(task: Task) {
         remaining -= task.id.value
     }
@@ -144,7 +146,7 @@ class FakeCheckRunner : CheckRunner {
     val ran: MutableList<String> = CopyOnWriteArrayList()
 
     @Volatile
-    lateinit var behavior: (CheckRun) -> CheckResult
+    lateinit var behavior: (CheckRun) -> CheckResult?
 
     init {
         reset()
@@ -155,7 +157,7 @@ class FakeCheckRunner : CheckRunner {
         behavior = { CheckResult(passed = true) }
     }
 
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult {
+    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult? {
         ran += "$image ${check.directory}: ${check.command}"
         return behavior(check)
     }

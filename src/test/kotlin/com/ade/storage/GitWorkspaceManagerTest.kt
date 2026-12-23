@@ -98,7 +98,7 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
-    @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 뺀다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
+    @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
     fun findsChangedFiles() {
         listOf("old name.txt", "gone/a.txt").forEach {
             Files.createDirectories(origin.resolve(it).parent)
@@ -123,7 +123,7 @@ class GitWorkspaceManagerTest(
             Files.createDirectories(directory.resolve(it).parent)
             directory.resolve(it).writeText("new")
         }
-        // git status가 submodule 안에서 실행되면 이 명령이 돈다.
+        // git이 submodule 안에서 실행되면 이 명령이 돈다.
         val marker: Path = temp.resolve("ran")
         git.run(directory.resolve("module"), "init", "--quiet")
         git.run(directory.resolve("module"), "config", "core.fsmonitor", "touch $marker; false")
@@ -133,6 +133,9 @@ class GitWorkspaceManagerTest(
             setOf("file.txt", "old name.txt", "new name.txt", "gone/a.txt", "auth/src/new.txt"),
             manager.changedFiles(task).toSet(),
         )
+        manager.removeIgnoredFiles(task)
+        assertFalse(directory.resolve("build").exists())
+        assertTrue(directory.resolve("auth/src/new.txt").exists())
         assertFalse(marker.exists())
     }
 

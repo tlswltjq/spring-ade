@@ -16,6 +16,7 @@ import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -28,6 +29,7 @@ class ContainerCheckRunnerTest(
 ) {
     private val launcher = LocalLauncher()
     private val runner = ContainerCheckRunner(launcher)
+    private val workspace = Workspace(directory, "branch", directory)
 
     @Test
     @DisplayName("그 폴더 안에서 실행하고, exit code로 통과를 정한다. 인증 정보를 넘기지 않는다")
@@ -44,15 +46,27 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
-    @DisplayName("폴더째 지웠으면 명령을 실행하지 않는다")
-    fun skipsDeletedDirectory() {
-        assertTrue(run("exit 1", "gone").passed)
+    @DisplayName("여러 줄이나 pipe로 적은 명령은 하나만 실패해도 실패다")
+    fun failsWhenAnyCommandFails() {
+        assertFalse(run("false\necho ok").passed)
+        assertFalse(run("false | cat\necho ok").passed)
+        assertTrue(run("echo a\necho b | cat").passed)
+    }
+
+    @Test
+    @DisplayName("폴더가 없으면 실행하지 않고, 폴더가 다른 것으로 바뀌었으면 실패다")
+    fun distinguishesDeletedFromReplaced() {
+        Files.writeString(directory.resolve("file"), "")
+        Files.createSymbolicLink(directory.resolve("link"), Path.of("nowhere"))
+
+        assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun("gone", "true", Duration.ofSeconds(30))))
+        listOf("file", "link").forEach { assertFalse(run("true", it).passed, it) }
     }
 
     @Test
     @DisplayName("출력이 많아도 끝부분만 남긴다")
     fun keepsTail() {
-        val result: CheckResult = run("yes 0123456789 | head -c 3000000; echo end; exit 1")
+        val result: CheckResult = run("head -c 3000000 /dev/zero | tr '\\0' x; echo end; exit 1")
 
         assertTrue(result.output.length <= 4000)
         assertTrue(result.output.endsWith("end"), result.output.takeLast(50))
@@ -74,14 +88,14 @@ class ContainerCheckRunnerTest(
         assertThrows(IllegalStateException::class.java) { run("exit 125") }
     }
 
-    private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30)): CheckResult = runner.run(
-        TaskAttempt(
+    private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30)): CheckResult =
+        checkNotNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(path, command, timeLimit)))
+
+    companion object {
+        private val ATTEMPT = TaskAttempt(
             AttemptId("att_1"), TaskId("tsk_1"), 1,
             AgentProfile("a", AgentExecutor.CLAUDE_CLI, "m", "r", BillingType.API_KEY, null, listOf("Edit"), Duration.ofMinutes(1), BigDecimal.ONE),
             Instant.EPOCH,
-        ),
-        Workspace(directory, "branch", directory),
-        "some-image",
-        CheckRun(path, command, timeLimit),
-    )
+        )
+    }
 }
