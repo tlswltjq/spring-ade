@@ -22,6 +22,13 @@ class TaskEntity(
     @Column(name = "issue_number", nullable = false)
     val issueNumber: Int,
 
+    // 이슈 전체면 빈 문자열이다. null은 유일 제약에서 서로 겹치지 않아 쓰지 않는다.
+    @Column(name = "scope", nullable = false, length = 50)
+    val scope: String,
+
+    @Column(name = "instruction", length = 4000)
+    val instruction: String?,
+
     @Column(name = "base_branch", nullable = false, length = 200)
     val baseBranch: String,
 
@@ -41,7 +48,7 @@ class TaskEntity(
     var updatedAt: Instant,
 ) {
     companion object {
-        // V1__create_task.sql의 유일 제약 이름. 제약 위반이 진행 중인 작업과의 겹침인지 알아보는 데 쓴다.
+        // V2__add_task_scope.sql의 유일 제약 이름. 제약 위반이 진행 중인 작업과의 겹침인지 알아보는 데 쓴다.
         const val UNIQUE_ACTIVE_CONSTRAINT = "uq_task_active"
     }
 }
