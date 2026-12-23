@@ -1,0 +1,63 @@
+package com.ade.storage
+
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import java.time.Instant
+
+// DB가 계산하는 column active는 여기에 두지 않는다. 유일 제약에만 쓰이고 앱은 읽지 않는다.
+@Entity
+@Table(name = "task_attempt")
+class TaskAttemptEntity(
+    // 앱이 만든 값을 그대로 쓴다. 새 행은 TaskAttemptRepository가 EntityManager.persist로 넣는다(TaskEntity와 같은 이유).
+    @Id
+    @Column(name = "id", nullable = false, length = 36)
+    val attemptId: String,
+
+    @Column(name = "task_id", nullable = false, length = 36)
+    val taskId: String,
+
+    @Column(name = "attempt_number", nullable = false)
+    val attemptNumber: Int,
+
+    @Column(name = "status", nullable = false, length = 20)
+    var status: String,
+
+    @Column(name = "agent_name", nullable = false, length = 100)
+    val agentName: String,
+
+    @Column(name = "executor", nullable = false, length = 30)
+    val executor: String,
+
+    @Column(name = "model", nullable = false, length = 100)
+    val model: String,
+
+    @Column(name = "resource_name", nullable = false, length = 100)
+    val resourceName: String,
+
+    @Column(name = "billing", nullable = false, length = 20)
+    val billing: String,
+
+    // Docker image. container를 만드는 #12에서 채운다.
+    @Column(name = "image", length = 300)
+    var image: String?,
+
+    @Column(name = "cli_version", length = 50)
+    var cliVersion: String?,
+
+    @Column(name = "session_id", length = 100)
+    var sessionId: String?,
+
+    @Column(name = "started_at", nullable = false)
+    val startedAt: Instant,
+
+    @Column(name = "finished_at")
+    var finishedAt: Instant?,
+
+    @Column(name = "failure_reason", length = 1000)
+    var failureReason: String?,
+
+    @Column(name = "final_response", columnDefinition = "mediumtext")
+    var finalResponse: String?,
+)

@@ -5,6 +5,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
 import jakarta.persistence.EntityManager
+import java.time.Instant
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
@@ -57,6 +58,22 @@ class TaskRepository(
     fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
         taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
             ?.toDomain()
+
+    // 가장 오래 기다린 작업을 잠그고 읽는다. 없으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
+    fun lockNextQueued(): Task? = taskJpaRepository.lockNextQueued()?.toDomain()
+
+    // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니면 바꾸지 않고 false다.
+    fun update(task: Task, from: TaskStatus): Boolean = taskJpaRepository.updateStatus(
+        id = task.id.value,
+        from = from.name,
+        status = task.status.name,
+        failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
+        prUrl = task.prUrl,
+        updatedAt = task.updatedAt,
+    ) == 1
+
+    // RUNNING인 작업을 모두 FAILED로 끝내고 그 수를 돌려준다.
+    fun failRunning(failureReason: String, updatedAt: Instant): Int = taskJpaRepository.failRunning(failureReason, updatedAt)
 
     private fun TaskEntity.toDomain(): Task = Task(
         id = TaskId(taskId),

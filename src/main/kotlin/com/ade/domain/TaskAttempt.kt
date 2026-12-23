@@ -1,0 +1,35 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 실행 시도. 작업을 위해 agent를 한 번 실행한 것이다.
+class TaskAttempt(
+    val id: AttemptId,
+    val taskId: TaskId,
+    // 그 작업의 몇 번째 시도인지. 1부터 센다.
+    val number: Int,
+    // 시작할 때의 설정값이다. 이후 설정이 바뀌어도 이 시도는 그대로다.
+    val agent: AgentProfile,
+    val startedAt: Instant,
+)
+
+// 시도의 id. "att_" + 16진수 32자.
+@JvmInline
+value class AttemptId(val value: String)
+
+enum class AttemptStatus {
+    RUNNING,
+    // agent가 정상으로 끝났다. 바꿀 것이 없었던 경우도 여기에 든다.
+    SUCCEEDED,
+    FAILED,
+    // 시간 상한을 넘겨 멈췄다.
+    TIMED_OUT,
+    // 실행 중에 서버가 멈췄다.
+    INTERRUPTED,
+}
+
+// 꺼낸 작업과 그 작업을 위해 만든 시도.
+class ClaimedTask(
+    val task: Task,
+    val attempt: TaskAttempt,
+)

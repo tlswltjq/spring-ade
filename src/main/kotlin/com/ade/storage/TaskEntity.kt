@@ -50,5 +50,8 @@ class TaskEntity(
     companion object {
         // V2__add_task_scope.sql의 유일 제약 이름. 제약 위반이 진행 중인 작업과의 겹침인지 알아보는 데 쓴다.
         const val UNIQUE_ACTIVE_CONSTRAINT = "uq_task_active"
+
+        // failure_reason column의 길이. 넘는 이유는 잘라서 저장한다.
+        const val MAX_FAILURE_REASON_LENGTH = 1000
     }
 }

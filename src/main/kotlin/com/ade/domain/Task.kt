@@ -21,7 +21,22 @@ class Task(
     val prUrl: String?,
     val createdAt: Instant,
     val updatedAt: Instant,
-)
+) {
+    // 상태만 옮긴 새 값. 옮겨도 되는지는 TaskMover가 확인한다.
+    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant): Task = Task(
+        id = id,
+        repo = repo,
+        issueNumber = issueNumber,
+        scope = scope,
+        instruction = instruction,
+        baseBranch = baseBranch,
+        status = status,
+        failureReason = failureReason,
+        prUrl = prUrl,
+        createdAt = createdAt,
+        updatedAt = now,
+    )
+}
 
 // 작업의 id. "tsk_" + 16진수 32자.
 @JvmInline
@@ -41,6 +56,14 @@ enum class TaskStatus {
     NO_CHANGES,
     // 실패했다. 끝난 상태다.
     FAILED,
+    ;
+
+    fun canMoveTo(next: TaskStatus): Boolean = when (this) {
+        QUEUED -> next == RUNNING || next == FAILED
+        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED
+        PUSHED -> next == PR_OPENED || next == FAILED
+        PR_OPENED, NO_CHANGES, FAILED -> false
+    }
 }
 
 // 작업 접수의 결과. created가 false면 이미 진행 중이던 작업이다.

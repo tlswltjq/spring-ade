@@ -2,7 +2,7 @@
 
 AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 작업을 접수하고 조회하는 데까지 된다. 접수한 작업을 실행하는 worker는 아직 없다.
+지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 상태를 옮기는 worker는 있지만, agent를 실행하는 코드([#5](https://github.com/tlswltjq/spring-ade/issues/5))와 PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
 
 ## 정한 것
 
@@ -35,6 +35,25 @@ ade:
     - name: owner/name
       base-branch: main
 ```
+
+## worker
+
+기다리는 작업을 오래된 것부터 하나씩 꺼내 실행한다. 동시에 실행하는 작업은 하나다. agent를 한 번 실행할 때마다 table `task_attempt`에 한 행이 남는다.
+
+```yaml
+ade:
+  worker:
+    enabled: true     # 기본은 false. #5와 #6이 끝나기 전에 켜면 서버가 뜨지 않는다.
+    interval: 1s      # 기다리는 작업이 없을 때 쉬는 시간
+  agent:
+    name: kotlin-backend
+    model: <모델 이름>
+    resource: claude-main     # 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
+    billing: subscription     # subscription 또는 api-key
+```
+
+- 서버를 시작할 때 `RUNNING`으로 남은 작업은 `FAILED`, 그 시도는 `INTERRUPTED`로 끝낸다. 자동으로 이어 가지 않는다.
+- DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 끝낸다.
 
 ## API
 
