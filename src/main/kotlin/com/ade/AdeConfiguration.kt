@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.domain.AgentCredential
 import com.ade.domain.AgentProfile
+import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.GitHubConnection
 import com.ade.domain.TargetRepositories
@@ -17,7 +18,12 @@ import org.springframework.context.annotation.Configuration
 class AdeConfiguration {
     @Bean
     fun targetRepositories(properties: AdeProperties): TargetRepositories =
-        TargetRepositories(properties.repositories.map { TargetRepository(it.name, it.baseBranch) })
+        TargetRepositories(
+            properties.repositories.map { repository ->
+                val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit) }
+                TargetRepository(repository.name, repository.baseBranch, repository.image ?: properties.container.image, checks)
+            },
+        )
 
     @Bean
     @ConditionalOnWorker
@@ -43,7 +49,7 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
-        ContainerSettings(image, network, proxyHost, proxyPort, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
+        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
     }
 
     private fun agent(properties: AdeProperties): AdeProperties.Agent =

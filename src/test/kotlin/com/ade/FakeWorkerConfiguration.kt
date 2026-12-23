@@ -6,10 +6,14 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.ChangePublisher
+import com.ade.domain.CheckResult
+import com.ade.domain.CheckRun
+import com.ade.domain.CheckRunner
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueReader
 import com.ade.domain.Task
+import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import java.nio.file.Path
@@ -36,6 +40,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeWorkspaceManager(): FakeWorkspaceManager = FakeWorkspaceManager()
+
+    @Bean
+    @Primary
+    fun fakeCheckRunner(): FakeCheckRunner = FakeCheckRunner()
 
     @Bean
     @Primary
@@ -69,6 +77,9 @@ class FakeAgentRunner : AgentRunner {
 }
 
 class FakeChangePublisher : ChangePublisher {
+    // PR을 열 때 넘겨받은 검증. "폴더: 명령"이다.
+    val checks: MutableList<String> = CopyOnWriteArrayList()
+
     @Volatile
     lateinit var push: () -> Boolean
 
@@ -82,11 +93,15 @@ class FakeChangePublisher : ChangePublisher {
     fun reset() {
         push = { true }
         open = { PR_URL }
+        checks.clear()
     }
 
     override fun push(task: Task): Boolean = push.invoke()
 
-    override fun openPullRequest(task: Task, agentResponse: String?): String = open.invoke()
+    override fun openPullRequest(task: Task, agentResponse: String?, checks: List<CheckRun>): String {
+        this.checks += checks.map { "${it.directory}: ${it.command}" }
+        return open.invoke()
+    }
 
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
@@ -106,12 +121,44 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 작업 공간이 남아 있는 작업의 id.
     val remaining: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    // agent가 바꾼 파일.
+    @Volatile
+    var changedFiles: List<String> = emptyList()
+
     override fun prepare(task: Task): Workspace {
         remaining += task.id.value
-        return Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
+        return get(task)
     }
+
+    override fun get(task: Task) = Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
+
+    override fun changedFiles(task: Task): List<String> = changedFiles
+
+    override fun removeIgnoredFiles(task: Task) {}
 
     override fun remove(task: Task) {
         remaining -= task.id.value
+    }
+}
+
+class FakeCheckRunner : CheckRunner {
+    // 실행한 검증. "image 폴더: 명령"이다.
+    val ran: MutableList<String> = CopyOnWriteArrayList()
+
+    @Volatile
+    lateinit var behavior: (CheckRun) -> CheckResult?
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        ran.clear()
+        behavior = { CheckResult(passed = true) }
+    }
+
+    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult? {
+        ran += "$image ${check.directory}: ${check.command}"
+        return behavior(check)
     }
 }

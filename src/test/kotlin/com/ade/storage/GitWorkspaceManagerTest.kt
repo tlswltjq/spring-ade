@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.util.FileSystemUtils
 
 // 임시 폴더의 git 저장소를 GitHub 대신 쓴다.
 class GitWorkspaceManagerTest(
@@ -94,6 +95,48 @@ class GitWorkspaceManagerTest(
         assertEquals("develop의 내용", second.directory.resolve("file.txt").readText())
         assertFalse(second.directory.resolve("new.txt").exists())
         assertEquals("", git.run(second.directory, "status", "--porcelain"))
+    }
+
+    @Test
+    @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
+    fun findsChangedFiles() {
+        listOf("old name.txt", "gone/a.txt").forEach {
+            Files.createDirectories(origin.resolve(it).parent)
+            origin.resolve(it).writeText(it)
+        }
+        origin.resolve(".gitignore").writeText("build/\n")
+        // 이미 commit된 저장소를 submodule로 넣는다.
+        val module: Path = Files.createDirectories(origin.resolve("module"))
+        git.run(module, "init", "--quiet")
+        module.resolve("m.txt").writeText("m")
+        git.run(module, "add", "-A")
+        git.run(module, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "m")
+        commit("submodule을 넣는다")
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        assertEquals(emptyList<String>(), manager.changedFiles(task))
+
+        directory.resolve("file.txt").writeText("고친 내용")
+        Files.move(directory.resolve("old name.txt"), directory.resolve("new name.txt"))
+        FileSystemUtils.deleteRecursively(directory.resolve("gone"))
+        listOf("build/out.txt", "auth/src/new.txt").forEach {
+            Files.createDirectories(directory.resolve(it).parent)
+            directory.resolve(it).writeText("new")
+        }
+        // git이 submodule 안에서 실행되면 이 명령이 돈다.
+        val marker: Path = temp.resolve("ran")
+        git.run(directory.resolve("module"), "init", "--quiet")
+        git.run(directory.resolve("module"), "config", "core.fsmonitor", "touch $marker; false")
+        directory.resolve(".git").writeText("gitdir: /nowhere")
+
+        assertEquals(
+            setOf("file.txt", "old name.txt", "new name.txt", "gone/a.txt", "auth/src/new.txt"),
+            manager.changedFiles(task).toSet(),
+        )
+        manager.removeIgnoredFiles(task)
+        assertFalse(directory.resolve("build").exists())
+        assertTrue(directory.resolve("auth/src/new.txt").exists())
+        assertFalse(marker.exists())
     }
 
     @Test

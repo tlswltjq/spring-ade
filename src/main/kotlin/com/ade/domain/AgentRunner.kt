@@ -14,6 +14,8 @@ interface AgentRunner {
 class AgentJob(
     val attempt: TaskAttempt,
     val workspace: Workspace,
+    // 실행할 Docker image.
+    val image: String,
     val prompt: String,
 )
 

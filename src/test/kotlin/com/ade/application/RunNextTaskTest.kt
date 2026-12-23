@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.FakeAgentRunner
 import com.ade.FakeChangePublisher
+import com.ade.FakeCheckRunner
 import com.ade.FakeIssueReader
 import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
@@ -11,12 +12,13 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
+import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
-import com.ade.storage.FakeClaudeLauncher
+import com.ade.storage.LocalLauncher
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -53,6 +55,7 @@ class RunNextTaskTest(
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val changePublisher: FakeChangePublisher,
     @param:Autowired private val issueReader: FakeIssueReader,
+    @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
@@ -72,7 +75,9 @@ class RunNextTaskTest(
         agentRunner.reset()
         changePublisher.reset()
         issueReader.association = "OWNER"
+        checkRunner.reset()
         workspaceManager.remaining.clear()
+        workspaceManager.changedFiles = listOf("auth/build.gradle.kts")
     }
 
     @Test
@@ -147,14 +152,14 @@ class RunNextTaskTest(
         scenarios.forEachIndexed { index, scenario ->
             insertTask("tsk_$scenario", issue = index + 1, waitedSeconds = 10 - index)
         }
-        val claude = ClaudeCliAgentRunner(FakeClaudeLauncher(), AgentCredential("secret-token"), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
+        val claude = ClaudeCliAgentRunner(LocalLauncher(), AgentCredential("secret-token"), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
         agentRunner.behavior = { job ->
             val scenario: String = job.attempt.taskId.value.removePrefix("tsk_")
             val agent: AgentProfile = with(job.attempt.agent) {
                 AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
             }
             val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, startedAt) }
-            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), "fake-claude: $scenario"))
+            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario"))
         }
 
         repeat(4) { runNextTask.execute() }
@@ -214,6 +219,52 @@ class RunNextTaskTest(
 
         assertEquals("RUNNING|-|-", task("tsk_1"))
         assertEquals("1|RUNNING|-|-", attempt("tsk_1"))
+    }
+
+    @Test
+    @DisplayName("agent가 끝나면 바뀐 폴더에 맞는 검증만 실행한다. 맞는 것이 없으면 검증 없이 PR을 연다")
+    fun runsMatchingChecks() {
+        listOf("tsk_1", "tsk_2", "tsk_3").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 3 - index) }
+
+        workspaceManager.changedFiles = listOf("auth/src/A.kt", "auth/src/B.kt", "gateway/C.kt", "authentication/D.kt", "README.md")
+        runNextTask.execute()
+        assertEquals(listOf("sample-image auth: ./gradlew unitTest", "sample-image gateway: ./gradlew test"), checkRunner.ran)
+        assertEquals(listOf("auth: ./gradlew unitTest", "gateway: ./gradlew test"), changePublisher.checks)
+
+        checkRunner.reset()
+        changePublisher.reset()
+        workspaceManager.changedFiles = listOf("README.md")
+        runNextTask.execute()
+        assertEquals(emptyList<String>(), checkRunner.ran + changePublisher.checks)
+
+        // agent가 폴더째 지워 실행하지 않은 것은 통과한 검증에 넣지 않는다.
+        workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
+        checkRunner.behavior = { if (it.directory == "auth") null else CheckResult(passed = true) }
+        runNextTask.execute()
+        assertEquals(listOf("gateway: ./gradlew test"), changePublisher.checks)
+
+        listOf("tsk_1", "tsk_2", "tsk_3").forEach { assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task(it)) }
+    }
+
+    @Test
+    @DisplayName("검증이 하나라도 실패하면 push하지 않고 FAILED로 끝낸다. 출력의 끝부분을 남긴다")
+    fun failsWhenCheckFails() {
+        listOf("tsk_1", "tsk_2").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 2 - index) }
+        workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
+        changePublisher.push = { throw AssertionError("push하면 안 된다") }
+
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "앞" + "뒤".repeat(700)) }
+        runNextTask.execute()
+        checkRunner.behavior = { throw IllegalStateException("/home/user/secret") }
+        runNextTask.execute()
+
+        assertEquals("FAILED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n${"뒤".repeat(700)}|-", task("tsk_1"))
+        assertEquals("FAILED|검증을 실행하지 못했습니다.|-", task("tsk_2"))
+        // agent는 성공했다. 실패한 뒤의 검증은 실행하지 않는다.
+        assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
+        assertEquals(2, checkRunner.ran.size)
+        // agent가 고친 파일이 거기에만 있다.
+        assertEquals(setOf("tsk_1", "tsk_2"), workspaceManager.remaining)
     }
 
     @Test

@@ -33,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper
 class ClaudeCliAgentRunnerTest(
     @param:TempDir private val directory: Path,
 ) {
-    private val launcher = FakeClaudeLauncher()
+    private val launcher = LocalLauncher()
     private val runner = ClaudeCliAgentRunner(launcher, AgentCredential(TOKEN), JsonMapper.builder().build(), grace = Duration.ofMillis(500))
 
     @Test
@@ -46,7 +46,7 @@ class ClaudeCliAgentRunnerTest(
         assertNull(result.failureReason)
         assertTrue(directory.resolve("fake-claude.txt").exists())
         assertEquals("2.1.357", result.cliVersion)
-        assertEquals("fake-claude", result.image)
+        assertEquals("some-image", result.image)
         assertEquals(listOf("some-model 200/40/60/14 0.0125", "small-model 10/2/0/0 0.0025"), usage(result))
         assertTrue(result.usage!!.complete)
         assertEquals(
@@ -60,7 +60,7 @@ class ClaudeCliAgentRunnerTest(
     fun passesArguments() {
         val result: AgentResult = run("success")
 
-        val started: FakeClaudeLauncher.Started = launcher.started.single()
+        val started: LocalLauncher.Started = launcher.started.single()
         assertEquals(
             listOf(
                 "claude", "-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "user", "--strict-mcp-config",
@@ -229,6 +229,7 @@ class ClaudeCliAgentRunnerTest(
             AgentJob(
                 TaskAttempt(AttemptId("att_1"), TaskId("tsk_1"), 1, agent, Instant.EPOCH),
                 Workspace(directory, "ade/task-tsk_1", directory),
+                "some-image",
                 "fake-claude: $scenario$more",
             ),
         )

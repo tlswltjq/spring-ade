@@ -49,11 +49,32 @@ class GitWorkspaceManager(
         val directory: Path = worktreePath(task)
         Files.createDirectories(directory.parent)
         git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), base)
-        return Workspace(directory, task.branchName, createAgentGit(task, clone, directory))
+        createAgentGit(task, clone, directory)
+        return get(task)
+    }
+
+    override fun get(task: Task): Workspace = Workspace(worktreePath(task), task.branchName, agentGitPath(task))
+
+    override fun changedFiles(task: Task): List<String> =
+        // submodule 안은 보지 않는다. 그 안의 .git은 agent가 바꿨을 수 있고, 거기서 git이 실행되면 agent가 적은 명령이 서버에서 돈다.
+        gitInWorktree(task, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
+            .split('\u0000').filter { it.isNotEmpty() }
+            // "XY 경로". XY는 바뀐 종류다.
+            .map { it.drop(3) }
+
+    override fun removeIgnoredFiles(task: Task) {
+        // -ff는 그 안에 다른 git 저장소가 있어도 지운다.
+        gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")
+    }
+
+    // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
+    private fun gitInWorktree(task: Task, vararg arguments: String): String {
+        val gitDirectory: Path = clonePath(task).resolve(".git/worktrees").resolve(task.id.value)
+        return git.run(worktreePath(task), "--git-dir=$gitDirectory", "--work-tree=${worktreePath(task)}", *arguments)
     }
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
-    private fun createAgentGit(task: Task, clone: Path, worktree: Path): Path {
+    private fun createAgentGit(task: Task, clone: Path, worktree: Path) {
         val directory: Path = Files.createDirectories(agentGitPath(task))
         val branch = "refs/heads/${task.branchName}"
         val inWorktree: Array<String> = arrayOf("--git-dir=$directory", "--work-tree=$worktree")
@@ -65,7 +86,6 @@ class GitWorkspaceManager(
         git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)
         // 파일은 그대로 두고 index만 채운다.
         git.run(worktree, *inWorktree, "reset", "--quiet", "--mixed")
-        return directory
     }
 
     // agent가 worktree의 .git을 바꿨을 수 있어 그 안에서 git을 실행하지 않는다. 폴더를 지우고 clone 쪽의 기록을 정리한다.

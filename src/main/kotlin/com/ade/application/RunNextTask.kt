@@ -4,6 +4,8 @@ import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AttemptRunner
+import com.ade.domain.ChangeVerifier
+import com.ade.domain.CheckRun
 import com.ade.domain.ClaimedTask
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskDeliverer
@@ -16,13 +18,15 @@ import org.springframework.stereotype.Service
 class RunNextTask(
     private val taskClaimer: TaskClaimer,
     private val attemptRunner: AttemptRunner,
+    private val changeVerifier: ChangeVerifier,
     private val taskDeliverer: TaskDeliverer,
 ) {
     fun execute(): Boolean {
         val claimed: ClaimedTask = taskClaimer.claim() ?: return false
         val result: AgentResult = attemptRunner.run(claimed)
         if (result.outcome == AgentOutcome.SUCCEEDED) {
-            taskDeliverer.deliver(claimed.task, result.finalResponse)
+            val passed: List<CheckRun> = changeVerifier.verify(claimed) ?: return true
+            taskDeliverer.deliver(claimed.task, result.finalResponse, passed)
         }
         return true
     }

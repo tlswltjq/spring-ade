@@ -3,6 +3,12 @@ ade:
   repositories:
     - name: octo/sample
       base-branch: develop
+      image: sample-image
+      checks:
+        - paths: [auth, order]
+          run: ./gradlew unitTest
+        - paths: [gateway]
+          run: ./gradlew test
   agent:
     name: kotlin-backend
     model: some-model

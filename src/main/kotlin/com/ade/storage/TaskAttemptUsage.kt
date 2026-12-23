@@ -5,6 +5,7 @@ import com.ade.domain.QuotaUsage
 import jakarta.persistence.Column
 import jakarta.persistence.Embeddable
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 
 // 시도가 쓴 token. 모델마다 한 행이다. table task_attempt_usage. TaskAttemptEntity와 함께 저장한다.
@@ -39,7 +40,7 @@ class TaskAttemptUsage(
             if (model.length > 100) return null
             TaskAttemptUsage(
                 model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
-                estimatedCostUsd?.takeIf { it.signum() >= 0 && it < MAX_COST },
+                estimatedCostUsd?.setScale(6, RoundingMode.HALF_UP)?.takeIf { it.signum() >= 0 && it < MAX_COST },
             )
         }
     }
@@ -74,6 +75,7 @@ class TaskAttemptQuota(
             TaskAttemptQuota(window, storable(firstUtilization), storable(lastUtilization), status?.takeIf { it.length <= 50 }, resetsAt)
         }
 
-        private fun storable(utilization: BigDecimal?): BigDecimal? = utilization?.takeIf { it.signum() >= 0 && it < MAX_UTILIZATION }
+        private fun storable(utilization: BigDecimal?): BigDecimal? = 
+            utilization?.setScale(6, RoundingMode.HALF_UP)?.takeIf { it.signum() >= 0 && it < MAX_UTILIZATION }
     }
 }

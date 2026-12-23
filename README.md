@@ -16,7 +16,7 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다.
+JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
 
 ```
 SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
@@ -74,7 +74,7 @@ ade:
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
-- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. push하지 못했거나 서버가 도중에 멈췄으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다.
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나, push하지 못했거나, 서버가 도중에 멈췄으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
 비공개 저장소는 이 컴퓨터의 git이 묻지 않고 clone할 수 있어야 한다.
@@ -119,6 +119,33 @@ ade:
 ```
 ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d
 ```
+
+## 검증
+
+agent가 끝나면 서버가 정해 둔 명령을 직접 실행한다. agent가 테스트를 통과했다고 적은 말은 믿지 않는다. 하나라도 실패하면 commit과 push 없이 `FAILED`로 끝나고, 실패한 명령과 출력의 끝부분이 `failureReason`에 남는다.
+
+```yaml
+ade:
+  repositories:
+    - name: owner/name
+      base-branch: main
+      image: ade-agent:jdk21       # agent와 검증을 실행할 image. 없으면 ade.container.image(ade-agent)다.
+      checks:
+        - paths: [auth, order]     # 이 가운데 파일이 바뀐 폴더에서만 실행한다. 저장소 전체면 ["."]다.
+          run: ./gradlew unitTest  # 그 폴더 안에서 실행한다.
+        - paths: [gateway]
+          run: ./gradlew test
+          time-limit: 15m          # 한 번 실행하는 시간의 상한. 기본값이다.
+```
+
+- 대상 저장소가 아니라 이 서버의 설정에 둔다. 저장소에 두면 agent가 자기를 검증하는 명령을 고칠 수 있다.
+- agent와 같은 image와 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
+- `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`).
+- commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
+- agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
+- 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
+- Docker나 DB가 필요한 테스트는 container 안에서 돌지 않는다. PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
+- 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다.
 
 ## API
 

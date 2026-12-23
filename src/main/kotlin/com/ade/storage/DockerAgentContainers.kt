@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentContainers
 import com.ade.domain.ContainerSettings
+import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
@@ -21,6 +22,7 @@ import org.springframework.util.FileSystemUtils
 @ConditionalOnWorker
 class DockerAgentContainers(
     private val settings: ContainerSettings,
+    private val targetRepositories: TargetRepositories,
     workspaceRoot: WorkspaceRoot,
 ) : AgentContainers, AgentLauncher {
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
@@ -29,7 +31,7 @@ class DockerAgentContainers(
 
     override fun verifyEnvironment() {
         try {
-            docker.run(root, "image", "inspect", settings.image)
+            targetRepositories.images.forEach { docker.run(root, "image", "inspect", it) }
             val network: String = docker.run(
                 root, "network", "inspect", settings.network,
                 "--format", "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}{{range .Containers}} {{.Name}}{{end}}",
@@ -45,12 +47,13 @@ class DockerAgentContainers(
     override fun start(
         attempt: TaskAttempt,
         workspace: Workspace,
+        image: String,
         command: List<String>,
         environment: Map<String, String>,
     ): AgentContainer {
         val name = "ade-${attempt.id.value}"
         // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
-        val imageId: String = docker.run(root, "image", "inspect", settings.image, "--format", "{{.Id}}").trim()
+        val imageId: String = docker.run(root, "image", "inspect", image, "--format", "{{.Id}}").trim()
         val files: Path = writeFiles(name, workspace)
         val arguments: List<String> = buildList {
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
@@ -89,7 +92,7 @@ class DockerAgentContainers(
             .directory(root.toFile())
             .apply { environment().putAll(environment) }
             .start()
-        return AgentContainer(name, "${settings.image}@$imageId", process, docker, files)
+        return AgentContainer(name, "$image@$imageId", process, docker, files)
     }
 
     override fun removeAll(): Int {
