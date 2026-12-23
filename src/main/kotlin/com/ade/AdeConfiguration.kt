@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AgentProfile
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -13,4 +14,11 @@ class AdeConfiguration {
     @Bean
     fun targetRepositories(properties: AdeProperties): TargetRepositories =
         TargetRepositories(properties.repositories.map { TargetRepository(it.name, it.baseBranch) })
+
+    @Bean
+    @ConditionalOnWorker
+    fun agentProfile(properties: AdeProperties): AgentProfile {
+        val agent: AdeProperties.Agent = requireNotNull(properties.agent) { "worker를 켜려면 ade.agent를 적어야 합니다." }
+        return AgentProfile(agent.name, agent.executor, agent.model, agent.resource, agent.billing)
+    }
 }

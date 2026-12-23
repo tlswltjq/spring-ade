@@ -1,0 +1,237 @@
+package com.ade.application
+
+import com.ade.FakeAgentRunner
+import com.ade.FakeChangePublisher
+import com.ade.FakeWorkerConfiguration
+import com.ade.MySqlTestConfiguration
+import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentResult
+import com.ade.domain.ClaimedTask
+import com.ade.domain.TaskClaimer
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
+
+// 작업을 꺼내 끝까지 실행하는 흐름. agent와 GitHub는 가짜다.
+// 첫 회차가 늦게 오도록 해 두고(initial-delay) 테스트가 직접 실행한다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
+@SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+class RunNextTaskTest(
+    @param:Autowired private val runNextTask: RunNextTask,
+    @param:Autowired private val finishInterruptedTasks: FinishInterruptedTasks,
+    @param:Autowired private val taskClaimer: TaskClaimer,
+    @param:Autowired private val agentRunner: FakeAgentRunner,
+    @param:Autowired private val changePublisher: FakeChangePublisher,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    @BeforeEach
+    fun clean() {
+        // delete로 지우지 않는다. 지운 행의 흔적이 index에 잠시 남아, 같은 id의 시도를 다시 넣는 트랜잭션이
+        // 옆 자리까지 잠그고 다른 작업의 시도를 기다리게 한다. 실제로는 id가 겹치지 않고 시도를 지우지 않는다.
+        jdbcClient.sql("truncate table task_attempt").update()
+        jdbcClient.sql("delete from task").update()
+        agentRunner.reset()
+        changePublisher.reset()
+    }
+
+    @Test
+    @DisplayName("작업을 꺼내 PR까지 열고, 무엇으로 실행했는지 시도에 남긴다")
+    fun runsTaskToPullRequest() {
+        insertTask("tsk_1")
+        var during: String? = null
+        agentRunner.behavior = {
+            during = task("tsk_1") + " / " + attempt("tsk_1")
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+
+        assertTrue(runNextTask.execute())
+
+        assertEquals("RUNNING|-|- / 1|RUNNING|-|-", during)
+        assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task("tsk_1"))
+        assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
+        assertEquals(
+            "kotlin-backend|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|1.2.3|session-1|1",
+            jdbcClient.sql(
+                "select concat_ws('|', agent_name, executor, model, resource_name, billing, cli_version, session_id, " +
+                    "finished_at >= started_at) from task_attempt",
+            ).query(String::class.java).single(),
+        )
+        assertFalse(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("오래 기다린 작업부터 꺼낸다")
+    fun runsOldestFirst() {
+        insertTask("tsk_a", issue = 1, waitedSeconds = 10)
+        insertTask("tsk_b", issue = 2, waitedSeconds = 30)
+        insertTask("tsk_c", issue = 3, waitedSeconds = 20)
+
+        repeat(3) { runNextTask.execute() }
+
+        assertEquals(listOf("tsk_b", "tsk_c", "tsk_a"), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("agent가 실패하거나 시간을 넘기거나 예외를 던지면 시도와 작업에 이유를 남기고 끝낸다")
+    fun recordsFailure() {
+        insertTask("tsk_1", issue = 1, waitedSeconds = 3)
+        insertTask("tsk_2", issue = 2, waitedSeconds = 2)
+        insertTask("tsk_3", issue = 3, waitedSeconds = 1)
+
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "가".repeat(1500)) }
+        runNextTask.execute()
+        agentRunner.behavior = { AgentResult(AgentOutcome.TIMED_OUT, failureReason = "시간 초과") }
+        runNextTask.execute()
+        agentRunner.behavior = { throw IllegalStateException("/home/user/secret") }
+        runNextTask.execute()
+
+        assertEquals("FAILED|${"가".repeat(1000)}|-", task("tsk_1"))
+        assertEquals("1|FAILED|${"가".repeat(1000)}|-", attempt("tsk_1"))
+        assertEquals("FAILED|시간 초과|-", task("tsk_2"))
+        assertEquals("1|TIMED_OUT|시간 초과|-", attempt("tsk_2"))
+        // 예외 메시지는 남기지 않는다.
+        assertEquals("FAILED|agent를 실행하지 못했습니다.|-", task("tsk_3"))
+        assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
+    }
+
+    @Test
+    @DisplayName("바뀐 파일이 없으면 NO_CHANGES, push하지 못하면 FAILED, PR을 열지 못하면 PUSHED로 둔다")
+    fun recordsDelivery() {
+        insertTask("tsk_1", issue = 1, waitedSeconds = 3)
+        insertTask("tsk_2", issue = 2, waitedSeconds = 2)
+        insertTask("tsk_3", issue = 3, waitedSeconds = 1)
+
+        changePublisher.push = { false }
+        runNextTask.execute()
+        changePublisher.push = { throw IllegalStateException("push") }
+        runNextTask.execute()
+        changePublisher.push = { true }
+        changePublisher.open = { throw IllegalStateException("open") }
+        runNextTask.execute()
+
+        assertEquals("NO_CHANGES|-|-", task("tsk_1"))
+        assertEquals("FAILED|변경을 push하지 못했습니다.|-", task("tsk_2"))
+        assertEquals("PUSHED|-|-", task("tsk_3"))
+        // agent는 셋 다 성공했다.
+        assertEquals(3, jdbcClient.sql("select count(*) from task_attempt where status = 'SUCCEEDED'").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("worker 둘이 동시에 꺼내도 작업마다 한 번만 실행된다")
+    fun runsEachTaskOnceWithTwoWorkers() {
+        val ids: List<String> = (1..20).map { "tsk_$it" }
+        ids.forEachIndexed { index, id -> insertTask(id, issue = index + 1) }
+        val barrier = CyclicBarrier(2)
+        val pool: ExecutorService = Executors.newFixedThreadPool(2)
+        try {
+            val ran: List<Int> = (1..2).map {
+                pool.submit(Callable {
+                    barrier.await()
+                    var count = 0
+                    while (runNextTask.execute()) count++
+                    count
+                })
+            }.map { it.get() }
+
+            assertEquals(20, ran.sum())
+            assertEquals(ids.toSet(), agentRunner.ran.toSet())
+            assertEquals(20, agentRunner.ran.size)
+            assertEquals(20, jdbcClient.sql("select count(*) from task_attempt").query(Int::class.java).single())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    @DisplayName("다른 worker가 꺼내는 중인 작업은 기다리지 않고 다음 작업을 꺼낸다")
+    fun skipsTaskBeingClaimed() {
+        insertTask("tsk_1", issue = 1, waitedSeconds = 2)
+        insertTask("tsk_2", issue = 2, waitedSeconds = 1)
+        val pool: ExecutorService = Executors.newSingleThreadExecutor()
+        try {
+            transactionTemplate.executeWithoutResult {
+                val first: ClaimedTask? = taskClaimer.claim()
+                // 첫 트랜잭션이 끝나지 않은 동안 다른 연결이 꺼낸다.
+                val second: ClaimedTask? = pool.submit(Callable { taskClaimer.claim() }).get()
+
+                assertEquals("tsk_1", first?.task?.id?.value)
+                assertEquals("tsk_2", second?.task?.id?.value)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    @DisplayName("한 작업에 RUNNING 시도를 둘 넣을 수 없다")
+    fun rejectsSecondRunningAttempt() {
+        insertTask("tsk_1")
+        assertNotNull(taskClaimer.claim())
+
+        assertThrows(DuplicateKeyException::class.java) { insertAttempt("att_2", "tsk_1", number = 2, status = "RUNNING") }
+        insertAttempt("att_3", "tsk_1", number = 3, status = "FAILED")
+    }
+
+    @Test
+    @DisplayName("서버 중단을 처리하면 RUNNING만 끝내고, 이미 성공한 시도와 나머지 작업은 그대로 둔다")
+    fun finishesOnlyRunning() {
+        insertTask("tsk_running", issue = 1, status = "RUNNING")
+        insertAttempt("att_1", "tsk_running", number = 1, status = "RUNNING")
+        insertTask("tsk_agent_done", issue = 2, status = "RUNNING")
+        insertAttempt("att_2", "tsk_agent_done", number = 1, status = "SUCCEEDED")
+        insertTask("tsk_pushed", issue = 3, status = "PUSHED")
+        insertTask("tsk_queued", issue = 4)
+
+        assertEquals(2, finishInterruptedTasks.execute())
+
+        assertEquals("FAILED|실행 중에 서버가 멈췄습니다.|-", task("tsk_running"))
+        assertEquals("1|INTERRUPTED|실행 중에 서버가 멈췄습니다.|-", attempt("tsk_running"))
+        assertEquals("FAILED|실행 중에 서버가 멈췄습니다.|-", task("tsk_agent_done"))
+        assertEquals("1|SUCCEEDED|-|-", attempt("tsk_agent_done"))
+        assertEquals("PUSHED|-|-", task("tsk_pushed"))
+        assertEquals("QUEUED|-|-", task("tsk_queued"))
+    }
+
+    private fun insertTask(id: String, issue: Int = 1, waitedSeconds: Int = 0, status: String = "QUEUED") {
+        jdbcClient.sql(
+            "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                "(?, 'octo/sample', ?, 'develop', ?, utc_timestamp(6) - interval ? second, utc_timestamp(6))",
+        ).params(id, issue, status, waitedSeconds).update()
+    }
+
+    private fun insertAttempt(id: String, taskId: String, number: Int, status: String) {
+        jdbcClient.sql(
+            "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, " +
+                "billing, started_at) values (?, ?, ?, ?, 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6))",
+        ).params(id, taskId, number, status).update()
+    }
+
+    private fun task(id: String): String = jdbcClient
+        .sql("select concat_ws('|', status, ifnull(failure_reason, '-'), ifnull(pr_url, '-')) from task where id = ?")
+        .param(id).query(String::class.java).single()
+
+    private fun attempt(taskId: String): String = jdbcClient
+        .sql(
+            "select concat_ws('|', attempt_number, status, ifnull(failure_reason, '-'), ifnull(final_response, '-')) " +
+                "from task_attempt where task_id = ?",
+        )
+        .param(taskId).query(String::class.java).single()
+}

@@ -5,6 +5,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
 import jakarta.persistence.EntityManager
+import java.time.Instant
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
@@ -18,12 +19,14 @@ class TaskRepository(
     private val entityManager: EntityManager,
     private val transactionTemplate: TransactionTemplate,
 ) {
-    // 새 작업을 저장한다. 같은 저장소와 이슈에 진행 중인 작업이 있으면 ActiveTaskExistsException이다.
+    // 새 작업을 저장한다. 같은 저장소, 이슈, 범위에 진행 중인 작업이 있으면 ActiveTaskExistsException이다.
     fun append(task: Task) {
         val entity = TaskEntity(
             taskId = task.id.value,
             repo = task.repo,
             issueNumber = task.issueNumber,
+            scope = task.scope ?: WHOLE_ISSUE,
+            instruction = task.instruction,
             baseBranch = task.baseBranch,
             status = task.status.name,
             failureReason = task.failureReason,
@@ -51,14 +54,33 @@ class TaskRepository(
 
     fun find(id: TaskId): Task? = taskJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
-    // 그 저장소와 이슈의 진행 중인 작업. 없으면 null이다.
-    fun findActive(repo: String, issueNumber: Int): Task? =
-        taskJpaRepository.findByRepoAndIssueNumberAndStatusIn(repo, issueNumber, ACTIVE_STATUSES)?.toDomain()
+    // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
+    fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
+        taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
+            ?.toDomain()
+
+    // 가장 오래 기다린 작업을 잠그고 읽는다. 없으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
+    fun lockNextQueued(): Task? = taskJpaRepository.lockNextQueued()?.toDomain()
+
+    // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니면 바꾸지 않고 false다.
+    fun update(task: Task, from: TaskStatus): Boolean = taskJpaRepository.updateStatus(
+        id = task.id.value,
+        from = from.name,
+        status = task.status.name,
+        failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
+        prUrl = task.prUrl,
+        updatedAt = task.updatedAt,
+    ) == 1
+
+    // RUNNING인 작업을 모두 FAILED로 끝내고 그 수를 돌려준다.
+    fun failRunning(failureReason: String, updatedAt: Instant): Int = taskJpaRepository.failRunning(failureReason, updatedAt)
 
     private fun TaskEntity.toDomain(): Task = Task(
         id = TaskId(taskId),
         repo = repo,
         issueNumber = issueNumber,
+        scope = scope.takeIf { it != WHOLE_ISSUE },
+        instruction = instruction,
         baseBranch = baseBranch,
         status = TaskStatus.valueOf(status),
         failureReason = failureReason,
@@ -68,6 +90,9 @@ class TaskRepository(
     )
 
     companion object {
+        // 범위가 없는 작업(이슈 전체)의 scope column 값.
+        private const val WHOLE_ISSUE = ""
+
         // V1__create_task.sql의 column active가 1이 되는 상태와 같아야 한다.
         private val ACTIVE_STATUSES: List<String> =
             listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED).map { it.name }

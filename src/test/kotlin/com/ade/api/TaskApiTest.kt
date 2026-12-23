@@ -53,6 +53,8 @@ class TaskApiTest(
         assertEquals("/tasks/$id", response.headers().firstValue("Location").orElse(null))
         assertEquals("octo/sample", body.get("repo").asString())
         assertEquals(535, body.get("issue").asInt())
+        assertTrue(body.get("scope").isNull)
+        assertTrue(body.get("instruction").isNull)
         assertEquals("develop", body.get("baseBranch").asString())
         assertEquals("QUEUED", body.get("status").asString())
         assertTrue(body.get("failureReason").isNull)
@@ -78,7 +80,7 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("끝난 작업(FAILED, PR_OPENED)만 있는 이슈는 새 작업으로 접수된다")
+    @DisplayName("끝난 작업(FAILED, PR_OPENED, NO_CHANGES)만 있는 이슈는 새 작업으로 접수된다")
     fun submitsNewTaskAfterFinished() {
         val first: JsonNode = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body())
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = 'x'").update()
@@ -89,7 +91,10 @@ class TaskApiTest(
         jdbcClient.sql("update task set status = 'PR_OPENED' where status = 'QUEUED'").update()
 
         assertEquals(201, post("""{"repo":"octo/sample","issue":1}""").statusCode())
-        assertEquals(3, count())
+        jdbcClient.sql("update task set status = 'NO_CHANGES' where status = 'QUEUED'").update()
+
+        assertEquals(201, post("""{"repo":"octo/sample","issue":1}""").statusCode())
+        assertEquals(4, count())
     }
 
     @Test
@@ -101,7 +106,47 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("같은 이슈를 동시에 접수해도 작업은 하나이고 모두 그 작업을 받는다")
+    @DisplayName("같은 이슈라도 scope가 다르면 함께 QUEUED가 되고, scope와 instruction을 그대로 돌려준다")
+    fun submitsScopesSeparately() {
+        val whole: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1}""")
+        val auth: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"auth만 고친다."}""")
+        val store: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"store"}""")
+
+        assertEquals(listOf(201, 201, 201), listOf(whole, auth, store).map { it.statusCode() })
+        val body: JsonNode = json.readTree(auth.body())
+        assertEquals("auth", body.get("scope").asString())
+        assertEquals("auth만 고친다.", body.get("instruction").asString())
+        assertEquals(body, json.readTree(get("/tasks/${body.get("id").asString()}").body()))
+        assertEquals(3, jdbcClient.sql("select count(*) from task where status = 'QUEUED'").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("같은 scope가 진행 중일 때 instruction이 같으면 200, 다르면 409 ADE-005다")
+    fun rejectsDifferentInstruction() {
+        val first: JsonNode = json.readTree(post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"가"}""").body())
+
+        val same: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"가"}""")
+        assertEquals(200, same.statusCode())
+        assertEquals(first.get("id"), json.readTree(same.body()).get("id"))
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"나"}"""), 409, "ADE-005")
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"scope":"auth"}"""), 409, "ADE-005")
+        assertEquals(1, count())
+    }
+
+    @Test
+    @DisplayName("scope 50자와 instruction 4000자까지 받는다")
+    fun acceptsLongestScopeAndInstruction() {
+        val scope: String = "a".repeat(50)
+        val instruction: String = "가".repeat(4000)
+
+        val response: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"$scope","instruction":"$instruction"}""")
+
+        assertEquals(201, response.statusCode())
+        assertEquals(instruction, json.readTree(response.body()).get("instruction").asString())
+    }
+
+    @Test
+    @DisplayName("같은 scope를 동시에 접수해도 작업은 하나이고 모두 그 작업을 받는다")
     fun createsOneTaskForConcurrentSubmits() {
         val threads = 8
         val pool: ExecutorService = Executors.newFixedThreadPool(threads)
@@ -110,7 +155,7 @@ class TaskApiTest(
             val futures: List<Future<HttpResponse<String>>> = (1..threads).map {
                 pool.submit(Callable {
                     barrier.await()
-                    post("""{"repo":"octo/sample","issue":7}""")
+                    post("""{"repo":"octo/sample","issue":7,"scope":"auth"}""")
                 })
             }
             val responses: List<HttpResponse<String>> = futures.map { it.get() }
@@ -136,7 +181,7 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("repo나 issue가 올바르지 않으면 400 ADE-001이다")
+    @DisplayName("repo, issue, scope, instruction이 올바르지 않으면 400 ADE-001이다")
     fun rejectsInvalidRequest() {
         val bodies: List<String> = listOf(
             """{"issue":1}""",
@@ -145,6 +190,11 @@ class TaskApiTest(
             """{"repo":"octo/sample/x","issue":1}""",
             """{"repo":"octo/sample","issue":0}""",
             """{"repo":"octo/sample","issue":-3}""",
+            """{"repo":"octo/sample","issue":1,"scope":""}""",
+            """{"repo":"octo/sample","issue":1,"scope":"Auth"}""",
+            """{"repo":"octo/sample","issue":1,"scope":"${"a".repeat(51)}"}""",
+            """{"repo":"octo/sample","issue":1,"instruction":" "}""",
+            """{"repo":"octo/sample","issue":1,"instruction":"${"가".repeat(4001)}"}""",
         )
         for (body: String in bodies) {
             assertProblem(post(body), 400, "ADE-001")

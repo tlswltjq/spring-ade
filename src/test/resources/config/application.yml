@@ -3,3 +3,8 @@ ade:
   repositories:
     - name: octo/sample
       base-branch: develop
+  agent:
+    name: kotlin-backend
+    model: some-model
+    resource: claude-main
+    billing: subscription

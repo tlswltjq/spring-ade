@@ -1,0 +1,50 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import com.ade.storage.TaskAttemptRepository
+import java.time.Clock
+import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
+
+// 시도 하나를 실행하고 결과를 저장한다. 성공하지 못했으면 작업도 FAILED로 끝낸다.
+@Component
+@ConditionalOnWorker
+class AttemptRunner(
+    private val agentRunner: AgentRunner,
+    private val taskAttemptRepository: TaskAttemptRepository,
+    private val taskMover: TaskMover,
+    private val transactionTemplate: TransactionTemplate,
+    private val clock: Clock,
+) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    // 실행은 오래 걸린다. 트랜잭션은 끝난 뒤 저장할 때만 연다.
+    fun run(claimed: ClaimedTask): AgentResult {
+        val result: AgentResult = runAgent(claimed)
+        transactionTemplate.executeWithoutResult {
+            taskAttemptRepository.finish(claimed.attempt.id, result, Instant.now(clock))
+            if (result.outcome != AgentOutcome.SUCCEEDED) {
+                taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
+            }
+        }
+        return result
+    }
+
+    private fun runAgent(claimed: ClaimedTask): AgentResult = try {
+        agentRunner.run(claimed.task, claimed.attempt)
+    } catch (e: InterruptedException) {
+        // 서버가 멈추는 중이다. RUNNING으로 두면 다음에 시작할 때 서버 중단으로 표시한다(InterruptedTaskFinisher).
+        throw e
+    } catch (e: Exception) {
+        // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
+        log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
+        AgentResult(AgentOutcome.FAILED, failureReason = "agent를 실행하지 못했습니다.")
+    }
+
+    companion object {
+        private const val NO_REASON = "agent가 이유를 남기지 않고 실패했습니다."
+    }
+}

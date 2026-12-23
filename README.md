@@ -1,18 +1,18 @@
 # spring-ade
 
-AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, 별도 worktree에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
+AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
 
-지금은 작업을 접수하고 조회하는 데까지 된다. 접수한 작업을 실행하는 worker는 아직 없다.
+지금은 작업을 접수하고 조회하는 데까지 된다. 작업을 꺼내 상태를 옮기는 worker는 있지만, agent를 실행하는 코드([#5](https://github.com/tlswltjq/spring-ade/issues/5))와 PR을 여는 코드([#6](https://github.com/tlswltjq/spring-ade/issues/6))가 아직 없어 꺼 두었다.
 
 ## 정한 것
 
-결정과 이유는 [#1](https://github.com/tlswltjq/spring-ade/issues/1)에 있다.
+결정과 이유, 바뀐 것은 [#1](https://github.com/tlswltjq/spring-ade/issues/1)과 그 댓글에 있다.
 
 - Spring Boot 서버 하나와 MySQL 8.4다. queue는 DB table로 만든다.
 - 첫 목표는 `POST /tasks`에 저장소와 이슈 번호를 넣으면 PR이 열리고 token이 기록되는 것이다.
-- 첫 agent는 Claude Code(`claude -p`)다. agent는 worktree의 파일만 고치고, commit, push, PR 생성은 서버가 한다.
-- agent에는 worktree 안의 파일 수정과 정해 둔 명령만 허용한다.
-- 서버가 실행 중에 죽은 작업은 재시작 때 `FAILED`로 표시한다. 자동 복구는 다음 단계에서 정한다.
+- 작업 하나는 PR을 최대 하나 만든다. 이슈 하나에 작업이 여럿 붙을 수 있다.
+- 첫 agent는 Claude Code(`claude -p`)다. Docker container 안에서 실행한다. agent는 파일만 고치고, commit, push, PR 생성은 서버가 한다.
+- agent에는 작업 공간 안의 파일 수정과 정해 둔 명령만 허용한다.
 
 ## 실행
 
@@ -36,6 +36,25 @@ ade:
       base-branch: main
 ```
 
+## worker
+
+기다리는 작업을 오래된 것부터 하나씩 꺼내 실행한다. 동시에 실행하는 작업은 하나다. agent를 한 번 실행할 때마다 table `task_attempt`에 한 행이 남는다.
+
+```yaml
+ade:
+  worker:
+    enabled: true     # 기본은 false. #5와 #6이 끝나기 전에 켜면 서버가 뜨지 않는다.
+    interval: 1s      # 기다리는 작업이 없을 때 쉬는 시간
+  agent:
+    name: kotlin-backend
+    model: <모델 이름>
+    resource: claude-main     # 실행에 쓰는 로그인에 붙인 이름. 로그인 정보는 적지 않는다.
+    billing: subscription     # subscription 또는 api-key
+```
+
+- 서버를 시작할 때 `RUNNING`으로 남은 작업은 `FAILED`, 그 시도는 `INTERRUPTED`로 끝낸다. 자동으로 이어 가지 않는다.
+- DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 끝낸다.
+
 ## API
 
 ```
@@ -44,8 +63,23 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
 curl localhost:8080/tasks/<id>
 ```
 
-- 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소와 이슈에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
-- 끝난 작업(`PR_OPENED`, `FAILED`)만 있으면 새 작업을 만든다.
+작업 하나는 PR을 최대 하나 만든다. 이슈 하나를 PR 여럿으로 나누려면 범위를 나눠 작업을 여러 개 맡긴다.
+
+```
+curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
+  "repo": "owner/name", "issue": 12,
+  "scope": "auth",
+  "instruction": "auth 모듈만 고친다. 다른 모듈은 건드리지 않는다."
+}'
+```
+
+- `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
+- `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
+- 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
+
+- 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
+- 진행 중인 작업과 `instruction`이 다르면 409다. 새 지시를 조용히 버리지 않는다.
+- 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`)만 있으면 새 작업을 만든다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
 ## 코드 규칙
