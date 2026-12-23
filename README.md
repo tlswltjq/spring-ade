@@ -32,15 +32,15 @@ DB 접속 정보처럼 이 컴퓨터에서만 쓰는 설정은 실행 위치의 
 ```yaml
 ade:
   repositories:
-    - name: tlswltjq/esd-platform
-      base-branch: rebuild
+    - name: owner/name
+      base-branch: main
 ```
 
 ## API
 
 ```
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
-  -d '{"repo":"tlswltjq/esd-platform","issue":531}'
+  -d '{"repo":"owner/name","issue":12}'
 curl localhost:8080/tasks/<id>
 ```
 
