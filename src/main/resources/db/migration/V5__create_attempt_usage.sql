@@ -1,6 +1,6 @@
--- 시도 하나가 쓴 token과 한도. 값은 CLI의 출력에서 읽는다. 읽지 못한 값은 null이고, 추측해서 채우지 않는다.
+-- 시도 하나가 쓴 token과 한도. 값은 CLI의 출력에서 읽는다. 비용과 한도를 읽지 못했으면 null이다. 추측해서 채우지 않는다.
 alter table task_attempt
-    -- 사용량을 끝까지 셌으면 1, 실행이 도중에 끊겨 일부만 셌으면 0이다. 사용량을 읽지 못했으면 null이다.
+    -- 사용량을 끝까지 셌으면 1, 실행이 도중에 끊겼거나 값이 빠져 일부만 셌으면 0이다. 빠진 token 수는 0으로 센다. 사용량을 읽지 못했으면 null이다.
     add column usage_complete boolean after final_response;
 
 -- 시도와 모델마다 한 행.

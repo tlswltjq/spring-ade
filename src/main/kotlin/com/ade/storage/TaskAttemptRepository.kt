@@ -11,6 +11,8 @@ import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
 import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Repository
 
 // Data Access 레이어. 실행 시도의 저장소다. table task_attempt를 읽고 쓴다.
@@ -20,6 +22,8 @@ class TaskAttemptRepository(
     private val taskAttemptJpaRepository: TaskAttemptJpaRepository,
     private val entityManager: EntityManager,
 ) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     fun append(attempt: TaskAttempt) {
         entityManager.persist(
             TaskAttemptEntity(
@@ -57,15 +61,19 @@ class TaskAttemptRepository(
         val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
         check(entity.status == AttemptStatus.RUNNING.name) { "이미 끝난 시도입니다: ${id.value}" }
         entity.status = result.outcome.attemptStatus.name
-        entity.image = result.image
-        entity.cliVersion = result.cliVersion
+        entity.image = result.image?.take(300)
+        entity.cliVersion = result.cliVersion?.take(50)
         entity.sessionId = result.sessionId
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
         entity.finishedAt = finishedAt
         entity.usageComplete = result.usage?.complete
-        result.usage?.models?.mapTo(entity.usages) { TaskAttemptUsage.from(it) }
-        result.quotas.mapTo(entity.quotas) { TaskAttemptQuota.from(it) }
+        result.usage?.models?.forEach { usage ->
+            TaskAttemptUsage.from(usage)?.let { entity.usages += it } ?: log.warn("모델 이름이 너무 길어 사용량을 저장하지 않는다: attempt={} {}", id.value, usage.model)
+        }
+        result.quotas.forEach { quota ->
+            TaskAttemptQuota.from(quota)?.let { entity.quotas += it } ?: log.warn("한도 이름이 너무 길어 저장하지 않는다: attempt={} {}", id.value, quota.window)
+        }
         entityManager.flush()
     }
 

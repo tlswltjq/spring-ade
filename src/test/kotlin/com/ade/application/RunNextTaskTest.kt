@@ -141,28 +141,30 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("쓴 token은 모델별로, 한도는 종류별로 저장한다. 도중에 끊긴 시도에는 불완전하다고 표시하고, 빠진 값은 비워 둔다")
+    @DisplayName("쓴 token은 모델별로, 한도는 종류별로 저장한다. 도중에 끊기거나 값이 빠진 시도에는 불완전하다고 표시한다. 저장할 수 없는 값은 비워 둔다")
     fun recordsUsageAndQuota(@TempDir workspace: Path) {
-        val scenarios = listOf("success", "stuck", "odd-output")
+        val scenarios = listOf("success", "stuck", "odd-output", "out-of-range")
         scenarios.forEachIndexed { index, scenario ->
             insertTask("tsk_$scenario", issue = index + 1, waitedSeconds = 10 - index)
         }
         val claude = ClaudeCliAgentRunner(FakeClaudeLauncher(), AgentCredential("secret-token"), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
         agentRunner.behavior = { job ->
+            val scenario: String = job.attempt.taskId.value.removePrefix("tsk_")
             val agent: AgentProfile = with(job.attempt.agent) {
-                AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(1), budgetUsd)
+                AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
             }
             val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, startedAt) }
-            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), "fake-claude: ${job.attempt.taskId.value.removePrefix("tsk_")}"))
+            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), "fake-claude: $scenario"))
         }
 
-        repeat(3) { runNextTask.execute() }
+        repeat(4) { runNextTask.execute() }
 
-        assertEquals(listOf("PR_OPENED", "FAILED", "PR_OPENED"), scenarios.map { task("tsk_$it").substringBefore("|") })
+        assertEquals(listOf("PR_OPENED", "FAILED", "PR_OPENED", "PR_OPENED"), scenarios.map { task("tsk_$it").substringBefore("|") })
         assertEquals(
             listOf(
                 "success|1|small-model|10|2|0|0|0.002500", "success|1|some-model|200|40|60|14|0.012500",
                 "stuck|0|some-model|200|2|60|14|-", "odd-output|0|some-model|0|0|0|0|-",
+                "out-of-range|0|some-model|7|0|0|0|-",
             ),
             rows(
                 "select concat_ws('|', substr(a.task_id, 5), a.usage_complete, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, " +
@@ -175,10 +177,11 @@ class RunNextTaskTest(
                 "success|five_hour|0.410000|0.430000|allowed|2026-12-23 22:56:18.000000", "success|seven_day|0.170000|0.170000|allowed|2026-12-28 14:02:58.000000",
                 "stuck|five_hour|0.410000|0.410000|allowed|2026-12-23 22:56:18.000000", "stuck|seven_day|0.170000|0.170000|allowed|2026-12-28 14:02:58.000000",
                 "odd-output|five_hour|-|-|allowed|2026-12-23 22:56:18.000000",
+                "out-of-range|five_hour|-|-|-|-",
             ),
             rows(
-                "select concat_ws('|', substr(a.task_id, 5), q.quota_window, ifnull(q.first_utilization, '-'), ifnull(q.last_utilization, '-'), q.status, " +
-                    "q.resets_at) from task_attempt_quota q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
+                "select concat_ws('|', substr(a.task_id, 5), q.quota_window, ifnull(q.first_utilization, '-'), ifnull(q.last_utilization, '-'), " +
+                    "ifnull(q.status, '-'), ifnull(q.resets_at, '-')) from task_attempt_quota q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
                     "order by t.issue_number, q.quota_window",
             ),
         )

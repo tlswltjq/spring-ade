@@ -37,7 +37,7 @@ class AgentResult(
 // 한 번 실행하며 쓴 token.
 class AgentUsage(
     val models: List<ModelUsage>,
-    // false면 실행이 도중에 끊겨 일부만 셌다. 실제로는 더 썼을 수 있다.
+    // false면 실행이 도중에 끊겼거나 값이 빠져 일부만 셌다. 실제로는 더 썼을 수 있다.
     val complete: Boolean,
 )
 

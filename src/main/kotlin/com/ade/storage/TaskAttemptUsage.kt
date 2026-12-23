@@ -31,8 +31,16 @@ class TaskAttemptUsage(
     fun toUsage() = ModelUsage(model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estimatedCostUsd)
 
     companion object {
-        fun from(usage: ModelUsage) = with(usage) {
-            TaskAttemptUsage(model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estimatedCostUsd)
+        private val MAX_COST = BigDecimal(1_000_000)
+
+        // CLI가 보낸 값이 column에 들어가지 않으면 비워 둔다. 이름이 들어가지 않으면 null이다.
+        // 저장에 실패하면 끝난 작업의 결과까지 남지 않는다.
+        fun from(usage: ModelUsage): TaskAttemptUsage? = with(usage) {
+            if (model.length > 100) return null
+            TaskAttemptUsage(
+                model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
+                estimatedCostUsd?.takeIf { it.signum() >= 0 && it < MAX_COST },
+            )
         }
     }
 }
@@ -58,6 +66,14 @@ class TaskAttemptQuota(
     fun toQuota() = QuotaUsage(window, firstUtilization, lastUtilization, status, resetsAt)
 
     companion object {
-        fun from(quota: QuotaUsage) = with(quota) { TaskAttemptQuota(window, firstUtilization, lastUtilization, status, resetsAt) }
+        private val MAX_UTILIZATION = BigDecimal(1000)
+
+        // 들어가지 않는 값은 TaskAttemptUsage와 같게 다룬다.
+        fun from(quota: QuotaUsage): TaskAttemptQuota? = with(quota) {
+            if (window.length > 50) return null
+            TaskAttemptQuota(window, storable(firstUtilization), storable(lastUtilization), status?.takeIf { it.length <= 50 }, resetsAt)
+        }
+
+        private fun storable(utilization: BigDecimal?): BigDecimal? = utilization?.takeIf { it.signum() >= 0 && it < MAX_UTILIZATION }
     }
 }
