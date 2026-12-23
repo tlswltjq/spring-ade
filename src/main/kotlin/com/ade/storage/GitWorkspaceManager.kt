@@ -10,6 +10,7 @@ import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -18,6 +19,7 @@ import org.springframework.util.FileSystemUtils
 // 저장소마다 clone 하나를 두고, 작업마다 worktree를 만든다.
 //   <root>/repos/<owner>/<name>   서버만 쓰는 clone. 처음 쓸 때 받는다.
 //   <root>/tasks/<작업 id>        작업의 worktree
+//   <root>/git/<작업 id>          agent에게 보여 줄 git 저장소
 @Component
 @ConditionalOnWorker
 class GitWorkspaceManager(
@@ -25,7 +27,7 @@ class GitWorkspaceManager(
     workspaceRoot: WorkspaceRoot,
 ) : WorkspaceManager {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
-    private val git = GitCommand()
+    private val git = CommandLine("git", Duration.ofMinutes(10))
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
     override fun prepare(task: Task): Workspace {
@@ -47,13 +49,30 @@ class GitWorkspaceManager(
         val directory: Path = worktreePath(task)
         Files.createDirectories(directory.parent)
         git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), base)
-        return Workspace(directory, task.branchName)
+        return Workspace(directory, task.branchName, createAgentGit(task, clone, directory))
+    }
+
+    // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
+    private fun createAgentGit(task: Task, clone: Path, worktree: Path): Path {
+        val directory: Path = Files.createDirectories(agentGitPath(task))
+        val branch = "refs/heads/${task.branchName}"
+        val inWorktree: Array<String> = arrayOf("--git-dir=$directory", "--work-tree=$worktree")
+        git.run(worktree, *inWorktree, "init", "--quiet")
+        // init이 적는 이 컴퓨터의 경로는 container 안에 없다. 지우면 .git이 있는 폴더를 작업 공간으로 본다.
+        git.run(worktree, *inWorktree, "config", "--unset", "core.worktree")
+        git.run(worktree, *inWorktree, "config", "core.autocrlf", "false")
+        git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$branch:$branch")
+        git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)
+        // 파일은 그대로 두고 index만 채운다.
+        git.run(worktree, *inWorktree, "reset", "--quiet", "--mixed")
+        return directory
     }
 
     // agent가 worktree의 .git을 바꿨을 수 있어 그 안에서 git을 실행하지 않는다. 폴더를 지우고 clone 쪽의 기록을 정리한다.
     override fun remove(task: Task) {
         // symbolic link는 따라가지 않고 link만 지운다.
         FileSystemUtils.deleteRecursively(worktreePath(task))
+        FileSystemUtils.deleteRecursively(agentGitPath(task))
         val clone: Path = clonePath(task)
         if (!Files.exists(clone)) return
         git.run(clone, "worktree", "prune")
@@ -76,6 +95,8 @@ class GitWorkspaceManager(
     }
 
     private fun clonePath(task: Task): Path = root.resolve("repos").resolve(task.repo)
+
+    private fun agentGitPath(task: Task): Path = root.resolve("git").resolve(task.id.value)
 
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
 }

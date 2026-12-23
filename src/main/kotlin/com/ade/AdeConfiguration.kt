@@ -1,6 +1,7 @@
 package com.ade
 
 import com.ade.domain.AgentProfile
+import com.ade.domain.ContainerSettings
 import com.ade.domain.GitHubConnection
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
@@ -33,4 +34,10 @@ class AdeConfiguration {
     @ConditionalOnWorker
     fun workspaceRoot(properties: AdeProperties): WorkspaceRoot =
         WorkspaceRoot(requireNotNull(properties.workspace) { "worker를 켜려면 ade.workspace.root를 적어야 합니다." }.root)
+
+    @Bean
+    @ConditionalOnWorker
+    fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
+        ContainerSettings(image, network, proxyHost, proxyPort, loginVolume, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
+    }
 }

@@ -7,6 +7,8 @@ class Workspace(
     val directory: Path,
     // 이 폴더에 checkout된 branch.
     val branch: String,
+    // agent에게 보여 줄 git 저장소. 시작한 commit 하나만 들어 있다. 서버의 clone과 이어져 있지 않다.
+    val gitDirectory: Path,
 )
 
 // 작업 공간을 만들고 지운다. 구현은 storage에 둔다.

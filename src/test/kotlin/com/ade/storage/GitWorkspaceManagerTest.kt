@@ -9,6 +9,7 @@ import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -26,7 +27,7 @@ import org.junit.jupiter.api.io.TempDir
 class GitWorkspaceManagerTest(
     @param:TempDir private val temp: Path,
 ) {
-    private val git = GitCommand()
+    private val git = CommandLine("git", Duration.ofMinutes(1))
     private val origin: Path = temp.resolve("remote/octo/sample.git")
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
     private val manager = GitWorkspaceManager(
@@ -60,6 +61,27 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("agent에게 보여 줄 git 저장소에는 시작한 commit만 있고, 고친 파일이 diff에 나온다")
+    fun createsSeparateGitForAgent() {
+        commit("하나 더")
+        manager.prepare(task("tsk_other"))
+        val workspace: Workspace = manager.prepare(task("tsk_1"))
+        fun agentGit(vararg arguments: String): String =
+            git.run(workspace.directory, "--git-dir=${workspace.gitDirectory}", "--work-tree=${workspace.directory}", *arguments)
+
+        assertEquals("", agentGit("status", "--porcelain"))
+        workspace.directory.resolve("file.txt").writeText("고친 내용")
+        assertEquals(" M file.txt\n", agentGit("status", "--porcelain"))
+        assertTrue(agentGit("diff").contains("+고친 내용"))
+        assertEquals("ade/task-tsk_1", agentGit("branch", "--show-current").trim())
+        assertEquals("ade/task-tsk_1", agentGit("for-each-ref", "--format=%(refname:short)").trim())
+        assertEquals("1", agentGit("rev-list", "--count", "--all").trim())
+        assertEquals("", agentGit("remote"))
+        // 이 컴퓨터의 경로가 남으면 container 안에서 git이 되지 않는다.
+        assertFalse(workspace.gitDirectory.resolve("config").readText().contains(temp.toString()))
+    }
+
+    @Test
     @DisplayName("같은 작업을 다시 준비하면 남은 것을 치우고 새로 만든다. .git이 망가져 있어도 된다")
     fun preparesAgain() {
         val first: Workspace = manager.prepare(task("tsk_1"))
@@ -85,6 +107,7 @@ class GitWorkspaceManagerTest(
         manager.remove(task("tsk_1"))
 
         assertFalse(workspace.directory.exists())
+        assertFalse(workspace.gitDirectory.exists())
         assertTrue(outside.exists())
         assertEquals("", git.run(clone, "branch", "--list", "ade/*"))
         assertEquals(1, git.run(clone, "worktree", "list").trim().lines().size)

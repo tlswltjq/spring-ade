@@ -60,7 +60,6 @@ dependencies {
 }
 
 tasks.withType<Test> {
-    useJUnitPlatform()
     // 테스트 클래스마다 몇 개가 돌았는지 로그에 남긴다. CI 로그만 보고 DB 테스트가 실제로 돌았는지 알 수 있다.
     addTestListener(object : TestListener {
         override fun beforeSuite(suite: TestDescriptor) {}
@@ -77,6 +76,13 @@ tasks.withType<Test> {
     })
 }
 
+tasks.test {
+    useJUnitPlatform {
+        // container 테스트는 image와 network를 먼저 만들어야 한다. containerTest로 따로 돌린다.
+        excludeTags("container")
+    }
+}
+
 // Docker가 없는 곳에서 돌리는 테스트. DB가 필요한 테스트(@Tag("db"))만 뺀다. CI는 test로 전부 돌린다.
 tasks.register<Test>("unitTest") {
     description = "DB가 필요 없는 테스트만 실행한다."
@@ -84,6 +90,19 @@ tasks.register<Test>("unitTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform {
-        excludeTags("db")
+        excludeTags("db", "container")
     }
+}
+
+// agent의 container를 실제로 띄우는 테스트. docker/compose.yml의 image와 proxy를 먼저 준비한다(README).
+tasks.register<Test>("containerTest") {
+    description = "agent의 container를 띄우는 테스트만 실행한다."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("container")
+    }
+    // image나 network가 바뀐 것을 Gradle은 모른다. 항상 다시 돌린다.
+    outputs.upToDateWhen { false }
 }

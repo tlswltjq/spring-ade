@@ -15,6 +15,7 @@ class AdeProperties(
     val github: GitHub = GitHub(),
     // worker를 켤 때 필요하다. 기본값은 application.yml에 있다.
     val workspace: Workspace? = null,
+    val container: Container = Container(),
 ) {
     class Repository(
         // GitHub의 "owner/name". 대소문자까지 이 값과 같아야 한다.
@@ -41,5 +42,17 @@ class AdeProperties(
     class Workspace(
         // 대상 저장소의 clone과 작업 공간을 두는 폴더.
         val root: Path,
+    )
+
+    // 기본값은 docker/compose.yml의 이름과 같다.
+    class Container(
+        val image: String = "ade-agent",
+        val network: String = "ade-agent",
+        val proxyHost: String = "ade-proxy",
+        val proxyPort: Int = 3128,
+        val loginVolume: String = "ade-claude-login",
+        val gradleVolume: String = "ade-gradle",
+        val memory: String = "4g",
+        val mavenCentralMirror: String? = null,
     )
 }
