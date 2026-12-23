@@ -32,9 +32,10 @@ class DockerAgentContainers(
             docker.run(root, "image", "inspect", settings.image)
             val network: String = docker.run(
                 root, "network", "inspect", settings.network,
-                "--format", "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}",
-            )
-            check(network.trim() == "true isolated") { "network ${settings.network}가 밖으로 열려 있다: $network" }
+                "--format", "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}{{range .Containers}} {{.Name}}{{end}}",
+            ).trim()
+            check(network.startsWith("true isolated")) { "network ${settings.network}가 밖으로 열려 있다: $network" }
+            check(settings.proxyHost in network.split(" ")) { "${settings.proxyHost}가 network ${settings.network}에서 돌고 있지 않다" }
         } catch (e: IllegalStateException) {
             throw IllegalStateException("agent를 실행할 환경이 없습니다. README의 \"agent를 실행할 환경\"을 따라 준비해 주세요.", e)
         }
@@ -55,7 +56,7 @@ class DockerAgentContainers(
             addAll(listOf("--network", settings.network))
             addAll(listOf("--cap-drop", "ALL", "--security-opt", "no-new-privileges"))
             addAll(listOf("--memory", settings.memory, "--pids-limit", "4096"))
-            userId()?.let { addAll(listOf("--user", it)) }
+            userId(workspace)?.let { addAll(listOf("--user", it)) }
 
             addAll(bind(workspace.directory, "/workspace"))
             addAll(bind(files.resolve("git-link"), "/workspace/.git", readOnly = true))
@@ -63,9 +64,7 @@ class DockerAgentContainers(
             addAll(bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
             addAll(listOf("--mount", "type=volume,src=${settings.loginVolume},dst=$HOME/.claude"))
             addAll(listOf("--mount", "type=volume,src=${settings.gradleVolume},dst=$HOME/.gradle"))
-            // 앞선 작업이 volume에 남긴 설정이 다음 작업에 적용되지 않게 서버가 만든 것으로 가린다.
-            addAll(bind(files.resolve("claude-settings.json"), "$HOME/.claude/settings.json", readOnly = true))
-            addAll(bind(files.resolve("CLAUDE.md"), "$HOME/.claude/CLAUDE.md", readOnly = true))
+            // 앞선 작업이 volume에 남긴 다른 설정은 image의 entrypoint가 지운다.
             addAll(bind(files.resolve("gradle.properties"), "$HOME/.gradle/gradle.properties", readOnly = true))
             addAll(bind(files.resolve("init.d"), "$HOME/.gradle/init.d", readOnly = true))
 
@@ -97,12 +96,10 @@ class DockerAgentContainers(
         files.resolve("git-link").writeText("gitdir: /git\n")
         // 사용자의 번호만 있고 이름이 없으면 Java가 홈 폴더를 찾지 못한다.
         files.resolve("passwd").writeText(
-            userId()?.takeIf { it != "0:0" }
+            userId(workspace)?.takeIf { it != "0:0" }
                 ?.let { "root:x:0:0:root:/root:/bin/bash\nagent:x:$it::$HOME:/bin/bash\n" }
                 ?: "root:x:0:0:root:$HOME:/bin/bash\n",
         )
-        files.resolve("claude-settings.json").writeText("{}\n")
-        files.resolve("CLAUDE.md").writeText("")
         // Java는 HTTPS_PROXY 환경 변수를 읽지 않는다.
         files.resolve("gradle.properties").writeText(
             listOf("http", "https").joinToString("") {
@@ -134,9 +131,9 @@ class DockerAgentContainers(
 
     // 작업 공간의 주인과 같은 사용자로 실행해야 파일을 고칠 수 있고, 만든 파일을 서버가 지울 수 있다.
     // Windows에는 번호가 없다. Docker Desktop이 권한을 맞춰 주므로 image의 사용자를 그대로 쓴다.
-    private fun userId(): String? {
+    private fun userId(workspace: Workspace): String? {
         if ("unix" !in root.fileSystem.supportedFileAttributeViews()) return null
-        val owner: Map<String, Any> = Files.readAttributes(root, "unix:uid,gid")
+        val owner: Map<String, Any> = Files.readAttributes(workspace.directory, "unix:uid,gid")
         return "${owner["uid"]}:${owner["gid"]}"
     }
 
@@ -168,25 +165,36 @@ class AgentContainer(
 ) : AutoCloseable {
     // 신호를 container 안의 명령에 보낸다. 예: INT, TERM. 이미 끝났으면 아무것도 하지 않는다.
     fun signal(signal: String) {
-        if (process.isAlive) {
-            runCatchingFinished { docker.run(files, "kill", "--signal", signal, name) }
-        }
+        // 막 시작해서 container가 아직 없으면 생길 때까지 다시 보낸다.
+        retry(until = { !process.isAlive }) { docker.run(files, "kill", "--signal", signal, name) }
     }
 
     override fun close() {
-        if (process.isAlive) {
-            runCatchingFinished { docker.run(files, "rm", "--force", name) }
-            process.destroy()
+        // docker 명령(process)이 먼저 죽어도 container는 계속 돈다. process의 상태와 상관없이 container를 지운다.
+        process.destroyForcibly().waitFor()
+        // Docker가 끝난 container를 스스로 지우는 중이면 실패할 수 있다. 없어졌으면 된 것이다.
+        retry(until = { docker.run(files, "ps", "--all", "--quiet", "--filter", "name=^$name$").isBlank() }) {
+            docker.run(files, "rm", "--force", name)
         }
         FileSystemUtils.deleteRecursively(files)
     }
 
-    // 확인한 직후에 끝난 container면 docker가 실패한다. 아직 살아 있을 때만 문제다.
-    private fun runCatchingFinished(action: () -> Unit) {
-        try {
-            action()
-        } catch (e: IllegalStateException) {
-            if (process.isAlive) throw e
+    // 실패하면 잠시 뒤 다시 한다. until이 참이면 더 할 필요가 없다. 끝내 안 되면 마지막 예외를 던진다.
+    private fun retry(until: () -> Boolean, action: () -> Unit) {
+        repeat(RETRIES) { attempt ->
+            try {
+                action()
+                return
+            } catch (e: IllegalStateException) {
+                if (until()) return
+                if (attempt == RETRIES - 1) throw e
+                Thread.sleep(RETRY_DELAY)
+            }
         }
+    }
+
+    companion object {
+        private const val RETRIES = 30
+        private val RETRY_DELAY: Duration = Duration.ofMillis(200)
     }
 }

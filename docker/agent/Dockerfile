@@ -10,6 +10,7 @@ RUN apt-get update \
 # npm package에 든 실행 파일은 혼자 돈다. Node.js는 넣지 않는다.
 COPY --from=claude /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
 COPY managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/ade-entrypoint
 
 # 서버를 실행한 사용자의 번호로 돌아서(DockerAgentContainers) 어떤 번호든 홈 폴더에 쓸 수 있어야 한다.
 # volume은 처음 연결할 때 이 권한을 물려받는다.
@@ -26,3 +27,4 @@ ENV LANG=C.UTF-8 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 WORKDIR /workspace
 RUN claude --version
+ENTRYPOINT ["ade-entrypoint"]
