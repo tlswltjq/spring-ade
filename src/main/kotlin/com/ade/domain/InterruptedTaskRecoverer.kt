@@ -15,13 +15,14 @@ class InterruptedTaskRecoverer(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val policy: RecoveryPolicy,
+    private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
     // 서버를 켤 때 부른다. RUNNING인 것은 모두 서버가 멈출 때 끊긴 것이다.
     @Transactional
     fun recover(): Recovery {
         taskAttemptRepository.finishRunning(AttemptStatus.INTERRUPTED, "실행 중에 서버가 멈췄습니다.", Instant.now(clock))
-        return Recovery.of(taskRepository.find(TaskStatus.RUNNING).map { requeue(it) })
+        return Recovery.of(taskRepository.find(TaskStatus.RUNNING).map { requeue(it) }).also { runMetrics.recovered(RecoveryMoment.STARTUP, it) }
     }
 
     // 부르는 쪽이 연 트랜잭션 안에서 부른다.
@@ -31,7 +32,8 @@ class InterruptedTaskRecoverer(
             .takeLastWhile { it.status == AttemptStatus.INTERRUPTED || it.status == AttemptStatus.RUNNING }.size
         // 이 작업이 서버를 멈추게 한 것일 수 있다. 끝없이 되풀이하지 않는다.
         return if (interruptions >= policy.maxInterruptions) {
-            taskMover.move(task, TaskStatus.FAILED, failureReason = "agent를 실행하는 중에 연달아 ${policy.maxInterruptions}번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다.")
+            val reason = "agent를 실행하는 중에 연달아 ${policy.maxInterruptions}번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다."
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.INTERRUPTED, reason))
         } else {
             taskMover.move(task, TaskStatus.QUEUED)
         }

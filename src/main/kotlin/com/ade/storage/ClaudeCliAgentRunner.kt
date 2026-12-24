@@ -125,7 +125,7 @@ class ClaudeCliAgentRunner(
             !finished -> AgentOutcome.TIMED_OUT to "시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
             result == null -> AgentOutcome.FAILED to "agent가 결과를 남기지 않고 끝났습니다."
             result.limitExceeded -> AgentOutcome.LIMIT_EXCEEDED to "사용 한도에 걸렸습니다: ${result.text}"
-            result.subtype == "error_max_budget_usd" -> AgentOutcome.FAILED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
+            result.subtype == "error_max_budget_usd" -> AgentOutcome.BUDGET_EXCEEDED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
             else -> AgentOutcome.FAILED to "agent가 오류로 끝났습니다: ${result.text ?: result.subtype}"
         }
         return AgentResult(

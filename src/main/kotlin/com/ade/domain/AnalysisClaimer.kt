@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
@@ -17,6 +18,7 @@ class AnalysisClaimer(
     private val targetRepositories: TargetRepositories,
     private val agentReader: AgentReader,
     private val resourceReserver: ResourceReserver,
+    private val runMetrics: RunMetrics,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -56,6 +58,7 @@ class AnalysisClaimer(
         }
         val assignment = AgentAssignment(agent, reservation)
         analysisRepository.start(queued.id, assignment, now)
-        return ClaimedAnalysis(queued, repository, assignment)
+        runMetrics.started(RunKind.ANALYSIS, Duration.between(queued.createdAt, now))
+        return ClaimedAnalysis(queued, repository, assignment, now)
     }
 }

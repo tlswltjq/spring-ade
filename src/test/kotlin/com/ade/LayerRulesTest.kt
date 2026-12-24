@@ -158,6 +158,14 @@ class LayerRulesTest {
     }
 
     @Test
+    @DisplayName("Micrometer는 storage에서만 쓴다 (지표의 이름과 형식은 RunMetrics의 구현만 안다)")
+    fun metricsLibraryStaysInDataAccess() {
+        noClasses().that().resideOutsideOfPackage(STORAGE)
+            .should().dependOnClassesThat().resideInAPackage("io.micrometer..")
+            .check(classes)
+    }
+
+    @Test
     @DisplayName("Business는 TransactionTemplate을 쓰지 않는다 (트랜잭션은 execute의 @Transactional이나 단계를 맡은 Implement가 연다)")
     fun businessDoesNotUseTransactionTemplate() {
         noClasses().that(BUSINESS)

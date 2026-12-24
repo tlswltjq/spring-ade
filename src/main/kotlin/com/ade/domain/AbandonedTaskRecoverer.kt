@@ -19,6 +19,7 @@ class AbandonedTaskRecoverer(
     private val interruptedTaskRecoverer: InterruptedTaskRecoverer,
     private val workspaceCleaner: WorkspaceCleaner,
     private val cancelSignals: CancelSignals,
+    private val runMetrics: RunMetrics,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -36,7 +37,8 @@ class AbandonedTaskRecoverer(
                     opened = cancelSignals.open(id)
                     // agent가 끝난 시도의 작업 공간은 다시 맡겼을 때 쓴다.
                     agentEnded = taskAttemptRepository.findAll(id).last().status != AttemptStatus.RUNNING
-                    finish(task, agentEnded)
+                    // 다음 작업을 정리하다 오류가 나도 이것은 세어지게 하나씩 센다.
+                    finish(task, agentEnded).also { runMetrics.recovered(RecoveryMoment.RUNNING, Recovery.of(listOf(it))) }
                 }
             } ?: return null
             // 같은 저장소의 받기나 push가 끝나기를 기다릴 수 있어, 작업을 잠근 채로 지우지 않는다.
@@ -55,7 +57,8 @@ class AbandonedTaskRecoverer(
     private fun finish(task: Task, agentEnded: Boolean): Task {
         if (agentEnded) {
             // agent는 끝났고 그 뒤의 단계를 저장하지 못했다. 같은 오류를 되풀이하지 않도록 사람에게 맡긴다.
-            return taskMover.move(task, TaskStatus.FAILED, failureReason = "agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다.")
+            val reason = "agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다."
+            return taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESULT_NOT_SAVED, reason))
         }
         taskAttemptRepository.finishRunning(task.id, AttemptStatus.INTERRUPTED, "실행의 끝을 저장하지 못했습니다.", Instant.now(clock))
         return interruptedTaskRecoverer.requeue(task)
