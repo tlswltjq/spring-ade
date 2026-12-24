@@ -90,7 +90,7 @@ class ResourceReserverTest(
         assertEquals("anthropic-key|에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다.", last())
         register(SelectionMode.AUTOMATIC)
         assertNotNull(taskClaimer.claim())
-        assertEquals("claude-main|배분 규칙으로 골랐습니다. 구독이고, 한도의 초기화나 마지막 날을 모릅니다.", last())
+        assertEquals("claude-main|배분 규칙으로 골랐습니다. 구독이고, 언제 초기화될지 몰라 먼저 씁니다.", last())
     }
 
     @Test
