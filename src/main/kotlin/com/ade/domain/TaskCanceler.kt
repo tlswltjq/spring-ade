@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.TaskAttemptRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
@@ -11,6 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class TaskCanceler(
     private val taskReader: TaskReader,
     private val taskRepository: TaskRepository,
+    private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val cancelSignals: CancelSignals,
     private val transactionTemplate: TransactionTemplate,
@@ -34,9 +36,17 @@ class TaskCanceler(
         signal?.send()
         // 신호는 끝난 상태를 저장한 뒤에 닫힌다. 열린 신호가 없는데 아직 RUNNING이면 멈출 worker가 없다(DB 오류로 끝을 저장하지 못했다).
         if (cancelSignals.find(id) == null) {
-            transactionTemplate.executeWithoutResult { taskRepository.finishCancel(id, Instant.now(clock)) }
+            finishAbandoned(id)
         }
         return taskReader.read(id)
+    }
+
+    // 시도도 RUNNING으로 남아 있을 수 있다. 함께 끝내지 않으면 다시 맡겼을 때 새 시도를 만들지 못한다.
+    private fun finishAbandoned(id: TaskId) = transactionTemplate.executeWithoutResult {
+        val now: Instant = Instant.now(clock)
+        if (taskRepository.finishCancel(id, now)) {
+            taskAttemptRepository.finishRunning(id, AttemptStatus.CANCELED, "실행의 끝을 저장하지 못한 작업을 취소했습니다.", now)
+        }
     }
 
     // 실행 중인 작업의 취소를 이제부터 받지 않는다. 이미 받았으면 false다.

@@ -97,6 +97,16 @@ class TaskAttemptRepository(
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
 
+    // 그 작업의 RUNNING인 시도를 끝낸다. 없으면 아무것도 하지 않는다.
+    fun finishRunning(taskId: TaskId, status: AttemptStatus, failureReason: String, finishedAt: Instant) {
+        val running: TaskAttemptEntity = taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value)
+            .firstOrNull { it.status == AttemptStatus.RUNNING.name } ?: return
+        running.status = status.name
+        running.failureReason = failureReason
+        running.finishedAt = finishedAt
+        entityManager.flush()
+    }
+
     private fun toRecord(entity: TaskAttemptEntity) = AttemptRecord(
         id = AttemptId(entity.attemptId),
         number = entity.attemptNumber,

@@ -21,6 +21,7 @@ import com.ade.domain.Recovery
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
+import com.ade.domain.TaskStatus
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
@@ -504,6 +505,32 @@ class RunNextTaskTest(
         runNextTask.execute()
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_stopped"))
         assertEquals(2, attempts("tsk_stopped").size)
+    }
+
+    @Test
+    @DisplayName("DB 오류로 끝을 저장하지 못해 RUNNING으로 남은 작업을 취소하고 다시 맡기면, 새 시도로 실행하고 다음 작업도 실행한다")
+    fun cancelsTaskLeftRunning() {
+        insertTask("tsk_1", issue = 1, waitedSeconds = 2)
+        insertTask("tsk_2", issue = 2, waitedSeconds = 1)
+        agentRunner.behavior = {
+            jdbcClient.sql("rename table task_attempt_usage to task_attempt_usage_moved").update()
+            AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(listOf(ModelUsage("m", 1, 2, 3, 4, null)), complete = true))
+        }
+        try {
+            assertThrows(Exception::class.java) { runNextTask.execute() }
+        } finally {
+            jdbcClient.sql("rename table task_attempt_usage_moved to task_attempt_usage").update()
+        }
+        assertEquals("RUNNING|-|-", task("tsk_1"))
+        agentRunner.reset()
+
+        assertEquals(TaskStatus.CANCELED, cancelTask.execute(TaskId("tsk_1")).status)
+        assertEquals("1|CANCELED|실행의 끝을 저장하지 못한 작업을 취소했습니다.|-", attempt("tsk_1"))
+        retryTask.execute(TaskId("tsk_1"))
+        repeat(2) { runNextTask.execute() }
+
+        listOf("tsk_1", "tsk_2").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
+        assertEquals(2, attempts("tsk_1").size)
     }
 
     @Test
