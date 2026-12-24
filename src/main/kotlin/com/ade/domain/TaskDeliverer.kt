@@ -40,7 +40,7 @@ class TaskDeliverer(
             return
         }
         val moved: Task = taskMover.move(task, if (hasChanges) TaskStatus.PUSHED else TaskStatus.NO_CHANGES)
-        // 결과는 GitHub에 있다. PR이 거절돼 FAILED가 된 뒤에 지우면, 지우다 멈춘 작업 공간을 다시 맡길 때 쓰게 된다.
+        // 결과는 GitHub에 있다. PR이 거절돼 FAILED가 된 뒤에 지우다 멈추면, 서버를 다시 켤 때 다시 쓸 결과로 보고 지우지 않는다.
         workspaceCleaner.clean(moved)
         if (hasChanges) pullRequestOpener.open(moved)
     }
