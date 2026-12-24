@@ -13,6 +13,7 @@ import com.ade.domain.Proposal
 import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.Instant
+import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -31,6 +32,9 @@ class AnalysisRepository(
                 .params(analysis.id.value, analysis.repo, analysis.issueNumber, analysis.agentName, analysis.status.name, analysis.createdAt.toDateTime()).update()
         } catch (e: DuplicateKeyException) {
             throw if (e.message.orEmpty().contains("uq_analysis_active")) ActiveAnalysisExistsException() else e
+        } catch (e: CannotAcquireLockException) {
+            // 같은 이슈의 분석이 끝나는 순간과 겹치면 유일 제약을 확인하다가 deadlock이 날 수 있다.
+            throw ActiveAnalysisExistsException()
         }
     }
 

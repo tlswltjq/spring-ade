@@ -8,7 +8,7 @@ import com.ade.domain.ClaimedAnalysis
 import com.ade.domain.IssueAnalyzer
 import org.springframework.stereotype.Service
 
-// 기능: 기다리는 분석을 하나 꺼내 끝까지 실행한다. 그 전에 끊긴 분석을 끝낸다. 한 번에 thread 하나만 부른다.
+// 기능: 기다리는 분석을 하나 꺼내 끝까지 실행한다. 그 전에 끝을 저장하지 못한 분석을 끝낸다. 한 번에 thread 하나만 부른다.
 // 트랜잭션을 열지 않는다. 모델의 답을 오래 기다려, 단계를 맡은 Implement가 저장할 때만 연다.
 @Service
 @ConditionalOnWorker

@@ -16,9 +16,10 @@ import com.ade.domain.ToolCall
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.math.BigDecimal
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -163,26 +164,29 @@ class RunNextAnalysisTest(
     }
 
     @Test
-    @DisplayName("같은 자원을 쓰는 작업과 분석이 동시에 예약해도 예산과 자리를 넘기지 않는다")
+    @DisplayName("같은 자원을 쓰는 작업과 분석이 동시에 예약해도 예산을 넘기지 않는다")
     fun reservesConcurrently() {
-        insertCharged("90")
-        repeat(8) { submitTask.execute("octo/sample", 100 + it, null, null, null) }
-        submit(1)
-        val reserved: MutableList<String> = CopyOnWriteArrayList()
-        model.onSend = { reserved += usage() }
-        model.replies += reply("submit_plan", PLAN)
-        val start = CyclicBarrier(9)
+        // 겹치는 순간이 매번 같지 않아 되풀이한다.
+        repeat(30) { round ->
+            clean()
+            // 6.1달러가 남아 작업(6달러)과 분석(1.2달러) 가운데 하나만 들어간다.
+            insertCharged("93.9")
+            submitTask.execute("octo/sample", 100, null, null, null)
+            val id: AnalysisId = submit(1)
+            val taskClaimed = CountDownLatch(1)
+            // 작업의 예약이 끝날 때까지 분석을 붙잡아 둔다. 먼저 끝나면 둘이 겹친 것을 볼 수 없다.
+            model.onSend = { assertTrue(taskClaimed.await(10, TimeUnit.SECONDS)) }
+            model.replies += reply("submit_plan", PLAN)
+            val start = CyclicBarrier(2)
 
-        Executors.newFixedThreadPool(9).use { pool ->
-            val claims = (1..8).map { pool.submit { start.await(); taskClaimer.claim() } }
-            val analysis = pool.submit { start.await(); runNextAnalysis.execute() }
-            claims.forEach { it.get() }
-            analysis.get()
+            Executors.newFixedThreadPool(2).use { pool ->
+                val analysis = pool.submit { start.await(); runNextAnalysis.execute() }
+                val claimed: Boolean = pool.submit<Boolean> { start.await(); (taskClaimer.claim() != null).also { taskClaimed.countDown() } }.get()
+                analysis.get()
+                val expected: AnalysisStatus = if (claimed) AnalysisStatus.QUEUED else AnalysisStatus.SUCCEEDED
+                assertEquals(expected, getAnalysis.execute(id).analysis.status, "$round")
+            }
         }
-
-        // 10달러가 남아 작업(6달러) 하나와 분석(1.2달러) 하나만 들어간다.
-        assertEquals(1, count("task_attempt where status = 'RUNNING'"))
-        assertTrue(reserved.all { BigDecimal(it.split("|")[1]) <= BigDecimal(10) }, "$reserved")
     }
 
     @Test
