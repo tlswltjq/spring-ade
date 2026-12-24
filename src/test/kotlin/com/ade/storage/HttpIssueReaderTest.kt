@@ -64,6 +64,20 @@ class HttpIssueReaderTest {
     }
 
     @Test
+    @DisplayName("저장소에 권한이 없는 사람이 쓴 이슈면 댓글을 받지 않는다")
+    fun skipsCommentsOfUntrustedIssue() {
+        responses["/repos/octo/sample/issues/12"] =
+            200 to """{"number":12,"title":"제목","body":"본문","user":{"login":"someone","id":2},"author_association":"NONE"}"""
+        responses["$COMMENTS&page=1"] = 200 to "[${comment("댓글", "\"MEMBER\"")}]"
+
+        val issue: Issue = reader.find("octo/sample", 12)!!
+
+        assertEquals(false, issue.author.trusted)
+        assertEquals(0, issue.comments.size)
+        assertEquals(1, authorizations.size)
+    }
+
+    @Test
     @DisplayName("없거나 지워졌거나 옮겨진 이슈는 null이고, 그 밖의 오류는 예외다.")
     fun distinguishesMissingFromError() {
         assertNull(reader.find("octo/sample", 1))

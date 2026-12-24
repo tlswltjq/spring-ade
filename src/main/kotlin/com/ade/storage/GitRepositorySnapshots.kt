@@ -7,6 +7,7 @@ import com.ade.domain.LineMatch
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.RepositorySnapshots
+import com.ade.domain.SearchTimeoutException
 import com.ade.domain.TargetRepository
 import com.ade.domain.pathProblem
 import java.time.Duration
@@ -43,11 +44,15 @@ class GitRepositorySnapshots(
     override fun search(snapshot: RepositorySnapshot, directory: String, text: String, limit: Int): Limited<LineMatch> {
         val tree: String = requireTree(snapshot, directory)
         // 이 컴퓨터의 설정이 색이나 열 번호를 넣거나 submodule 안까지 보게 하지 않는다. 1로 끝나면 찾은 것이 없는 것이다.
-        val output: CommandOutput = git.runBounded(
-            clones.path(snapshot.repo),
-            "grep", "--no-color", "--no-column", "--no-recurse-submodules", "--full-name", "-F", "-I", "-n", "-z", "-f", "-", tree,
-            input = "$text\n", maxBytes = MAX_SEARCH_BYTES, successCodes = setOf(0, 1),
-        )
+        val output: CommandOutput = try {
+            git.runBounded(
+                clones.path(snapshot.repo),
+                "grep", "--no-color", "--no-column", "--no-recurse-submodules", "--full-name", "-F", "-I", "-n", "-z", "-f", "-", tree,
+                input = "$text\n", maxBytes = MAX_SEARCH_BYTES, successCodes = setOf(0, 1),
+            )
+        } catch (e: CommandTimeoutException) {
+            throw SearchTimeoutException(e)
+        }
         // git grep은 읽지 못한 파일이 있어도 건너뛰고 정상으로 끝난다.
         check(output.errors.lines().none { it.startsWith("error: ") }) { "git grep: ${output.errors}" }
         val matches: List<LineMatch> = matches(output.text, tree, directory).take(limit + 1).toList()

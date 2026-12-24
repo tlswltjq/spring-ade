@@ -105,7 +105,8 @@ class AnalysisTools(
                 EntryType.SUBMODULE -> "${it.path} (submodule이라 읽을 수 없다)"
             }
         }
-        return page(if (entries.cut) lines + "(파일이 너무 많아 여기까지만 셌다. directory를 좁힌다.)" else lines, startLine)
+        // git에는 아주 긴 경로도 넣을 수 있다.
+        return page((if (entries.cut) lines + "(파일이 너무 많아 여기까지만 셌다. directory를 좁힌다.)" else lines).map { shorten(it) }, startLine)
     }
 
     private fun readFile(arguments: Arguments, snapshot: RepositorySnapshot): String {
@@ -129,11 +130,19 @@ class AnalysisTools(
             // git은 줄마다 다른 글자로 보고 어느 하나라도 든 줄을 찾는다.
             text.any { it.isISOControl() && it != '\t' } -> reject("text에는 줄바꿈이나 제어 문자를 쓸 수 없다. 한 줄에 있는 글자만 찾는다.")
         }
-        val matches: Limited<LineMatch> = snapshots.search(snapshot, directory(arguments, snapshot), text, MAX_MATCHES)
+        val directory: String = directory(arguments, snapshot)
+        val matches: Limited<LineMatch> = try {
+            snapshots.search(snapshot, directory, text, MAX_MATCHES)
+        } catch (_: SearchTimeoutException) {
+            reject("찾는 데 너무 오래 걸려 멈췄다. directory를 좁혀 다시 찾는다.")
+        }
         if (matches.items.isEmpty()) return "(찾은 것이 없다.)"
+        // git은 앞부분에 NUL이 없으면 글자 파일로 본다. 그 뒤에 든 NUL은 바꾼다.
+        val lines: List<String> = matches.items.map { shorten("${it.path}:${it.line}: ${around(it.text, text)}").replace('\u0000', '\uFFFD') }
+        val shown: List<String> = takeWithinLength(lines)
         return buildString {
-            matches.items.forEach { appendLine("${it.path}:${it.line}: ${around(it.text, text)}") }
-            if (matches.cut) append("(더 있지만 여기까지만 보여 준다. directory를 좁히거나 text를 길게 해서 다시 찾는다.)")
+            shown.forEach { appendLine(it) }
+            if (matches.cut || shown.size < lines.size) append("(더 있지만 여기까지만 보여 준다. directory를 좁히거나 text를 길게 해서 다시 찾는다.)")
         }.trimEnd('\n')
     }
 
@@ -196,14 +205,18 @@ class AnalysisTools(
     private fun page(lines: List<String>, startLine: Int): String {
         if (lines.isEmpty()) return "(아무것도 없다.)"
         if (startLine > lines.size) reject("전체가 ${lines.size}줄이다. start_line을 줄인다.")
-        var length = 0
-        val shown: List<String> = lines.drop(startLine - 1).take(MAX_LINES).takeWhile {
-            length += it.length + 1
-            length <= MAX_LENGTH
-        }
+        val shown: List<String> = takeWithinLength(lines.drop(startLine - 1).take(MAX_LINES))
         val lastLine: Int = startLine - 1 + shown.size
         val text: String = shown.joinToString("\n")
         return if (lastLine == lines.size) text else "$text\n(전체 ${lines.size}줄 가운데 ${lastLine}줄까지다. 이어 보려면 start_line을 ${lastLine + 1}로 해서 다시 부른다.)"
+    }
+
+    private fun takeWithinLength(lines: List<String>): List<String> {
+        var length = 0
+        return lines.takeWhile {
+            length += it.length + 1
+            length <= MAX_LENGTH
+        }
     }
 
     // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽만 남으면 모델의 API가 요청을 거절한다.
@@ -223,7 +236,11 @@ class AnalysisTools(
 
     // 도구의 인자. 없거나 null이면 null이고, 종류가 다르면 거절한다.
     private class Arguments(private val json: JsonNode) {
-        fun string(name: String): String? = value(name)?.let { if (it.isString) it.stringValue() else reject("${name}에는 문자열을 넣는다.") }
+        fun string(name: String): String? = value(name)?.let {
+            if (!it.isString) reject("${name}에는 문자열을 넣는다.")
+            if (!isWellFormed(it.stringValue())) reject("${name}에 깨진 글자가 있다.")
+            it.stringValue()
+        }
 
         fun boolean(name: String): Boolean? = value(name)?.let { if (it.isBoolean) it.booleanValue() else reject("${name}에는 true나 false를 넣는다.") }
 

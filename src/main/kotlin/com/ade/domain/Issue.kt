@@ -43,6 +43,6 @@ class IssueAuthor(
 // GitHub 이슈를 읽는다. 구현은 storage에 둔다.
 interface IssueReader {
     // 이슈가 없거나 읽을 권한이 없으면 null이다. GitHub에 닿지 않는 것처럼 확인하지 못했으면 TaskPreparationException이다.
-    // 댓글은 쓴 차례대로다.
+    // 댓글은 쓴 차례대로다. 이슈를 쓴 사람이 저장소에 권한이 없으면 댓글은 읽지 않는다.
     fun find(repo: String, number: Int): Issue?
 }
