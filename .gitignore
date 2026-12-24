@@ -15,3 +15,5 @@ build/
 
 # 이 컴퓨터에서만 쓰는 설정(대상 저장소의 local 경로 등). commit하지 않는다.
 ade-local.yml
+# docker/compose.yml에 넣는 값(DB의 port 등).
+docker/.env
