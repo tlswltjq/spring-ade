@@ -24,18 +24,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 
 // Spring AI가 실제로 보내는 요청과 답을 읽는 것을 가짜 API로 확인한다.
 class SpringAiConversationsTest {
     private val api = FakeAnthropic()
-    private val conversations = SpringAiConversations(AnthropicConnection(api.url), ResourceCredentials(mapOf("resource" to "api-key")))
+    private val conversations = SpringAiConversations(
+        AnthropicConnection(api.url, retryDelays = listOf(Duration.ofMillis(1), Duration.ofMillis(1))),
+        ResourceCredentials(mapOf("resource" to "api-key")), JsonMapper.builder().build(),
+    )
 
     @AfterEach
     fun stop() = api.close()
 
     private fun open(): ModelConversation {
         val tool = ToolSpec("read_file", "파일을 읽는다", """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}""")
-        return conversations.open(ConversationSetup(testResource(ResourceType.ANTHROPIC_API_KEY), "claude-opus-5-6", "지시", "이슈", listOf(tool)))
+        return conversations.open(ConversationSetup(testResource(ResourceType.ANTHROPIC_API_KEY), "claude-opus-5-6", "지시", "이슈", listOf(tool), maxOutputTokens = 1000))
     }
 
     @Test
@@ -76,7 +80,7 @@ class SpringAiConversationsTest {
     }
 
     @Test
-    @DisplayName("답이 끝난 모양을 구분한다. 내용이 없는 답이면 쓴 token을 모른다고 본다")
+    @DisplayName("답이 끝난 모양을 구분한다. 내용이 없는 답이어도 끝난 이유와 쓴 token을 읽는다")
     fun readsEndings() {
         val text = mapOf("type" to "text", "text" to "글")
         val endings: Map<String, ReplyEnding> = mapOf(
@@ -86,8 +90,12 @@ class SpringAiConversationsTest {
             api.behavior = { message(stopReason, text) }
             assertEquals(ending, open().use { it.send(emptyList(), TIMEOUT) }.ending, stopReason)
         }
-        api.behavior = { message("refusal") }
-        assertNull(open().use { it.send(emptyList(), TIMEOUT) }.usage)
+        mapOf("refusal" to ReplyEnding.REFUSED, "end_turn" to ReplyEnding.FINISHED).forEach { (stopReason, ending) ->
+            api.behavior = { message(stopReason) }
+            val reply: ModelReply = open().use { it.send(emptyList(), TIMEOUT) }
+            assertEquals(ending, reply.ending)
+            with(checkNotNull(reply.usage)) { assertEquals(listOf(100L, 10L, 1000L, 200L), listOf(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)) }
+        }
     }
 
     @Test
@@ -103,6 +111,32 @@ class SpringAiConversationsTest {
         }
         api.close()
         assertTrue(assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }.mayHaveUsedTokens)
+    }
+
+    @Test
+    @DisplayName("API가 바쁘다고 답하면 다시 부른다. 답 없이 끊기면 token을 썼을 수 있으므로 다시 부르지 않는다")
+    fun retriesAnsweredFailuresOnly() {
+        val busy = ArrayDeque(listOf(529, 429))
+        api.behavior = { busy.removeFirstOrNull()?.let { status -> failure(status, "error") } ?: message("end_turn", mapOf("type" to "text", "text" to "끝")) }
+        assertEquals(ReplyEnding.FINISHED, open().use { it.send(emptyList(), TIMEOUT) }.ending)
+        assertEquals(3, api.requests.size)
+
+        api.requests.clear()
+        api.behavior = { failure(400, "error") }
+        assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }
+        assertEquals(1, api.requests.size)
+
+        // 요청을 다 받은 뒤에 연결을 끊는다.
+        api.requests.clear()
+        api.behavior = { error("끊는다") }
+        assertTrue(assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }.mayHaveUsedTokens)
+        assertEquals(1, api.requests.size)
+    }
+
+    @Test
+    @DisplayName("주소가 비었거나 틀리면 서버가 뜨지 않는다")
+    fun rejectsWrongUrl() {
+        listOf("", "api.anthropic.com", "https://", "ftp://host").forEach { assertThrows(IllegalArgumentException::class.java, { AnthropicConnection(it) }, it) }
     }
 
     @Test

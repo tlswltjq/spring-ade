@@ -20,7 +20,7 @@ class PlanReader(
         {
           "type": "object",
           "properties": {
-            "summary": {"type": "string", "description": "이슈를 어떻게 이해했고 왜 이렇게 나눴는지. 바꿀 것이 없으면 그 이유. ${MAX_TEXT_LENGTH}자까지다."},
+            "summary": {"type": "string", "description": "이슈를 어떻게 이해했고 왜 이렇게 나눴는지. 바꿀 것이 없으면 그 이유. ${MAX_SUMMARY_LENGTH}자까지다."},
             "proposals": {
               "type": "array",
               "description": "맡길 작업. 먼저 해야 하는 것부터 적는다. ${MAX_PROPOSALS}개까지다. 바꿀 것이 없으면 비운다.",
@@ -28,8 +28,8 @@ class PlanReader(
                 "type": "object",
                 "properties": {
                   "scope": {"type": "string", "description": "작업의 범위를 나타내는 짧은 이름. 영문 소문자, 숫자, -로 50자까지다. 제안마다 다르게 적는다. 이슈 전체를 작업 하나로 맡길 때만 뺀다."},
-                  "instruction": {"type": "string", "description": "coding agent에 이슈의 내용과 함께 넘길 지시. 무엇을 바꾸고 무엇을 건드리지 않는지, 무엇으로 확인하는지 적는다. ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다."},
-                  "reason": {"type": "string", "description": "이것을 작업 하나로 묶은 이유. ${MAX_TEXT_LENGTH}자까지다."},
+                  "instruction": {"type": "string", "description": "coding agent에 이슈의 내용과 함께 넘길 지시. 무엇을 바꾸고 무엇을 건드리지 않는지, 무엇으로 확인하는지 적는다. ${MAX_INSTRUCTION_LENGTH}자까지다."},
+                  "reason": {"type": "string", "description": "이것을 작업 하나로 묶은 이유. ${MAX_REASON_LENGTH}자까지다."},
                   "evidence_files": {"type": "array", "items": {"type": "string"}, "description": "근거가 된 파일의 경로. 저장소에 있는 파일만 1개부터 ${MAX_FILES}개까지 적는다."}
                 },
                 "required": ["instruction", "reason", "evidence_files"],
@@ -51,7 +51,7 @@ class PlanReader(
             throw PlanRejectedException(listOf("인자가 올바른 JSON이 아니다."))
         }
         val problems: MutableList<String> = mutableListOf()
-        val summary: String = text(json, "summary", MAX_TEXT_LENGTH, "", problems)
+        val summary: String = text(json, "summary", MAX_SUMMARY_LENGTH, "", problems)
         val items: JsonNode? = json.get("proposals")
         when {
             items == null || !items.isArray -> problems += "proposals에는 배열을 넣는다."
@@ -81,8 +81,8 @@ class PlanReader(
         }
         return Proposal(
             scope = scope?.takeIf { it.isString }?.stringValue(),
-            instruction = text(json, "instruction", TaskOrder.MAX_INSTRUCTION_LENGTH, prefix, problems),
-            reason = text(json, "reason", MAX_TEXT_LENGTH, prefix, problems),
+            instruction = text(json, "instruction", MAX_INSTRUCTION_LENGTH, prefix, problems),
+            reason = text(json, "reason", MAX_REASON_LENGTH, prefix, problems),
             evidenceFiles = paths,
         )
     }
@@ -100,8 +100,10 @@ class PlanReader(
         private const val MAX_PROPOSALS = 10
         private const val MAX_FILES = 20
 
-        // summary와 reason의 길이. DB의 column에 맞춘다.
-        const val MAX_TEXT_LENGTH = 2000
+        // 제안을 모두 채워도 답 한 번의 길이(IssueAnalyzer)에 들어가야 한다. 작업의 지시(TaskOrder)보다 짧다.
+        private const val MAX_SUMMARY_LENGTH = 1000
+        private const val MAX_INSTRUCTION_LENGTH = 1000
+        private const val MAX_REASON_LENGTH = 500
     }
 }
 

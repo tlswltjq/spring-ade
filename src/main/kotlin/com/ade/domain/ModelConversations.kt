@@ -16,11 +16,13 @@ class ConversationSetup(
     // 첫 메시지.
     val message: String,
     val tools: List<ToolSpec>,
+    // 답 한 번의 길이. 모델이 생각하는 데 쓰는 token도 든다.
+    val maxOutputTokens: Int,
 )
 
 // 대화 하나. 지금까지 주고받은 것을 모두 들고 있다가, 부를 때마다 함께 보낸다.
 interface ModelConversation : AutoCloseable {
-    // 모델을 한 번 부른다. 앞의 답에 도구 호출이 있었으면 그 결과를 하나도 빠짐없이 넣는다. 처음 부를 때는 비운다.
+    // 모델을 한 번 부른다. API가 오류로 답해 다시 부르는 것까지 한 번으로 친다. 앞의 답에 도구 호출이 있었으면 그 결과를 하나도 빠짐없이 넣는다. 처음 부를 때는 비운다.
     // 답을 받지 못하면 ModelCallException이다. timeout을 넘겨도 그렇다. 서버가 멈추는 중이면 InterruptedException이다.
     fun send(results: List<ToolResult>, timeout: Duration): ModelReply
 
