@@ -31,8 +31,6 @@ enum class AgentRejection {
     RESOURCE_NOT_SUPPORTED,
     // 자원의 예산이 한 번 실행할 때 예약하는 금액보다 작다.
     RESOURCE_BUDGET_TOO_SMALL,
-    // 아직 만들지 않은 자원 선택 방식이다.
-    SELECTION_NOT_SUPPORTED,
 }
 
 // FAILED나 CANCELED가 아닌 작업은 다시 맡길 수 없다.

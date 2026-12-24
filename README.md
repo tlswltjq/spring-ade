@@ -110,12 +110,15 @@ curl localhost:8080/agents                  # 에이전트마다 마지막 버�
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`과 `resources`는 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 `CLAUDE_CLI` 하나이고, 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다. 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
 - 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
-- 자원을 고르는 방식(`selection`)은 아직 `FIXED`(적은 자원 하나만 쓴다)만 된다.
+- `selection`은 자원을 고르는 방식이다. 적지 않으면 `FIXED`다. 왜 그 자원을 골랐는지는 시도의 `resourceReason`에 남는다.
+  - `FIXED`: `resources`에 적은 하나만 쓴다.
+  - `ORDERED`: `resources`에 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다.
+  - `AUTOMATIC`: `resources`를 적지 않는다. 실행기가 쓸 수 있는 자원 가운데 구독을 API key보다 먼저 쓴다. 그 안에서는 한도의 초기화나 `last-day`가 가까운 것부터 쓴다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
 - 비용은 Claude Code가 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
@@ -131,6 +134,7 @@ ade:
       type: claude-subscription   # claude-subscription, anthropic-api-key, openai-api-key
       credential: <token>         # 구독이면 아래의 setup-token, API key면 그 key
       last-day: 2027-01-31        # 쓸 수 있는 마지막 날. 없어도 된다.
+      max-utilization: 0.9        # 마지막으로 읽은 사용률이 이보다 크면 초기화될 때까지 새로 시작하지 않는다. 기본값이다.
     - name: anthropic-key
       type: anthropic-api-key
       credential: <key>
@@ -140,7 +144,8 @@ ade:
 
 - 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다. `openai-api-key`는 등록만 된다. 이것을 쓰는 실행기는 아직 없다.
 - 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
-- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없으면 작업은 `QUEUED`로 기다린다.
+- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 쓸 수 있는 자원이 하나도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
+- 사용률은 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
 - 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
 - `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도를 본다.
 

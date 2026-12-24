@@ -15,10 +15,13 @@ class AgentResource(
     val expiresAt: Instant?,
     // 이 자원으로 쓸 수 있는 추정 비용의 합. API key에만 있다.
     val budgetUsd: BigDecimal?,
+    // 마지막으로 읽은 사용률이 이보다 크면, 그 한도가 초기화될 때까지 새로 시작하지 않는다. 1이면 다 쓴 것이다.
+    val maxUtilization: Double = DEFAULT_MAX_UTILIZATION,
 ) {
     init {
         require(name.isNotBlank() && name.length <= 100) { "ade.resources의 name은 1자부터 100자까지입니다." }
         require(concurrency > 0) { "자원 ${name}의 concurrency는 0보다 커야 합니다." }
+        require(maxUtilization > 0 && maxUtilization <= 1) { "자원 ${name}의 max-utilization은 0보다 크고 1보다 크지 않아야 합니다." }
         when (type.billing) {
             // 구독의 한도는 사람 한 명이 쓰는 것을 기준으로 정해져 있다.
             BillingType.SUBSCRIPTION -> {
@@ -41,6 +44,8 @@ class AgentResource(
     fun affords(agent: AgentProfile): Boolean = budgetUsd == null || checkNotNull(reservationFor(agent)) <= budgetUsd
 
     companion object {
+        const val DEFAULT_MAX_UTILIZATION = 0.9
+
         private val RESERVATION_RATIO = BigDecimal("1.2")
 
         // DB의 금액 column과 같다.
@@ -114,17 +119,4 @@ class ResourceUsage(
     val reservedUsd: BigDecimal,
     // 끝난 시도가 쓴 것으로 적은 금액의 합.
     val chargedUsd: BigDecimal,
-)
-
-// 마지막으로 읽은 한도.
-class LastQuota(
-    val quota: QuotaUsage,
-    // 읽은 시도가 끝난 시각.
-    val readAt: Instant,
-)
-
-class ResourceState(
-    val resource: AgentResource,
-    val usage: ResourceUsage,
-    val quotas: List<LastQuota>,
 )
