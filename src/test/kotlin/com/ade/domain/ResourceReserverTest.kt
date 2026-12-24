@@ -8,6 +8,9 @@ import com.ade.application.RecoverInterruptedTasks
 import com.ade.application.RegisterAgent
 import com.ade.application.RunNextTask
 import com.ade.testAgent
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
@@ -78,7 +81,8 @@ class ResourceReserverTest(
         assertEquals("anthropic-key|에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다. $busy", last())
         register(SelectionMode.AUTOMATIC)
         assertNotNull(taskClaimer.claim())
-        assertEquals("anthropic-key|배분 규칙으로 골랐습니다. $busy", last())
+        val end: Instant = LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()
+        assertEquals("anthropic-key|배분 규칙으로 골랐습니다. 쓸 수 있는 구독이 없어 API key를 쓰고, 한도의 초기화나 마지막 날이 $end(UTC)로 가장 가깝습니다. $busy", last())
 
         jdbcClient.sql("update task_attempt set status = 'FAILED' where resource_name = 'claude-main'").update()
         register(SelectionMode.ORDERED, "anthropic-key", "claude-main")
@@ -86,7 +90,7 @@ class ResourceReserverTest(
         assertEquals("anthropic-key|에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다.", last())
         register(SelectionMode.AUTOMATIC)
         assertNotNull(taskClaimer.claim())
-        assertEquals("claude-main|배분 규칙으로 골랐습니다.", last())
+        assertEquals("claude-main|배분 규칙으로 골랐습니다. 구독이고, 한도의 초기화나 마지막 날을 모릅니다.", last())
     }
 
     @Test

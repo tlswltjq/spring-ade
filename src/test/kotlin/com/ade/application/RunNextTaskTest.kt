@@ -25,6 +25,7 @@ import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskStatus
+import com.ade.domain.UnavailableReason
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
@@ -73,6 +74,7 @@ class RunNextTaskTest(
     @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val taskClaimer: TaskClaimer,
+    @param:Autowired private val getTask: GetTask,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -476,6 +478,25 @@ class RunNextTaskTest(
 
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
         assertEquals(listOf("tsk_1"), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 작업이 기다리면, 작업 공간이 남아 있을 때는 이어 가고 지워졌으면 자원을 기다린다고 알린다")
+    fun tellsWaitWhenWorkspaceIsGone() {
+        listOf("tsk_kept", "tsk_gone").forEachIndexed { index, id ->
+            insertTask(id, issue = index + 1)
+            insertAttempt("att_$index", id, number = 1, status = "SUCCEEDED")
+        }
+        insertTask("tsk_running", issue = 3, status = "RUNNING")
+        insertAttempt("att_9", "tsk_running", number = 1, status = "RUNNING")
+        jdbcClient.sql("update task_attempt set resource_name = 'claude-main'").update()
+        workspaceManager.remaining += "tsk_kept"
+
+        assertNull(getTask.execute(TaskId("tsk_kept")).wait)
+        assertEquals(UnavailableReason.CONCURRENCY, getTask.execute(TaskId("tsk_gone")).wait?.resources?.single()?.reason)
+
+        assertEquals("tsk_kept", taskClaimer.claim()?.task?.id?.value)
+        assertNull(taskClaimer.claim())
     }
 
     @Test
