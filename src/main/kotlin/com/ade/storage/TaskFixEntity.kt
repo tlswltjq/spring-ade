@@ -33,8 +33,8 @@ class TaskFixEntity(
     @Column(name = "request_author", length = 100)
     val requestAuthor: String?,
 
-    @Column(name = "requested_at")
-    val requestedAt: Instant?,
+    @Column(name = "request_remarks", columnDefinition = "mediumtext")
+    val requestRemarks: String?,
 
     @Column(name = "request_text", columnDefinition = "mediumtext")
     val requestText: String?,

@@ -112,7 +112,7 @@ class PromptWriterTest {
     @DisplayName("댓글로 시킨 것을 할 때는 댓글이 할 일이고 이슈는 배경이다")
     fun writesReviewRequest() {
         issue(12, "로그인을 고친다")
-        val request = FixCause.ReviewRequest("https://github.com/octo/sample/pull/1#issuecomment-1", "octo", Instant.EPOCH, "## PR의 댓글: octo\n\n/ade 이름을 바꾼다")
+        val request = FixCause.ReviewRequest("https://github.com/octo/sample/pull/1#issuecomment-1", "octo", listOf("url"), "## PR의 댓글: octo\n\n/ade 이름을 바꾼다")
 
         val prompt: String = promptWriter.write(task(), TaskFix(TaskId("tsk_1"), 1, "c1", request, Instant.EPOCH, result = null, finishedAt = null))
 

@@ -6,20 +6,22 @@ alter table task_fix
     -- CI일 때만 있다.
     modify column failed_jobs varchar(1000),
     modify column failure_log mediumtext,
-    -- REVIEW일 때만 있다. 시킨 댓글의 주소와 쓴 사람, 쓴 때. 한꺼번에 여럿을 시켰으면 마지막 것이다.
+    -- REVIEW일 때만 있다. 시킨 댓글의 주소와 쓴 사람. 한꺼번에 여럿을 시켰으면 마지막 것이다.
     add column request_url varchar(500) after failure_log,
     add column request_author varchar(100) after request_url,
-    add column requested_at datetime(6) after request_author,
-    -- 시킨 댓글과 그 앞뒤의 댓글. agent에 넘긴다.
-    add column request_text mediumtext after requested_at,
+    -- 이번에 처음 넘긴 글의 주소. 한 줄에 하나다. 여기에 있는 것을 다시 시킨 것으로 보지 않는다.
+    add column request_remarks mediumtext after request_author,
+    -- agent에 넘기는 대화.
+    add column request_text mediumtext after request_remarks,
     add column ci_commit varchar(64) generated always as (if(kind = 'CI', head_commit, null)) virtual,
+    add column active_request_url varchar(500) generated always as (if(result = 'DROPPED', null, request_url)) virtual,
     -- 같은 commit의 CI 실패를 두 번 고치지 않는다.
     add constraint uq_task_fix_ci_commit unique (task_id, ci_commit),
-    -- 같은 댓글을 같은 commit에서 두 번 하지 않는다. 고치는 사이에 commit이 더해져 그만두었으면 새 commit에서 다시 한다.
-    add constraint uq_task_fix_request unique (task_id, request_url, head_commit),
+    -- 같은 댓글을 두 번 하지 않는다. 고치는 사이에 commit이 더해져 그만둔 것은 다시 한다.
+    add constraint uq_task_fix_request unique (task_id, active_request_url),
     add constraint ck_task_fix_kind check (
         (kind = 'CI' and failed_jobs is not null and failure_log is not null and request_url is null) or
-        (kind = 'REVIEW' and failed_jobs is null and request_url is not null and request_author is not null and requested_at is not null and request_text is not null)
+        (kind = 'REVIEW' and failed_jobs is null and request_url is not null and request_author is not null and request_remarks is not null and request_text is not null)
     );
 alter table task_fix alter column kind drop default;
 

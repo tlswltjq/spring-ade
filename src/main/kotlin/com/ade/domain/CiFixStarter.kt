@@ -26,10 +26,6 @@ class CiFixStarter(
 
         val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repo, failedCommit)
         if (jobs.isEmpty()) return
-        fixStarter.start(task, failedCommit, FixCause.CiFailure(jobs.joinToString { it.name }, describe(jobs)))
-    }
-
-    private fun describe(jobs: List<FailedJob>): String = jobs.joinToString("\n\n") { job ->
-        "[${job.name}${job.step?.let { " / $it" }.orEmpty()}]\n${job.log}"
+        fixStarter.start(task, failedCommit, FixCause.CiFailure.of(jobs))
     }
 }

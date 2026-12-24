@@ -93,7 +93,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 | class | 찾는 것 |
 | --- | --- |
-| `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 지난번에 시킨 뒤의 글을 모아 하나로 한다 |
+| `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 아직 넘기지 않은 글을 모아 하나로 한다 |
 | `CiFixStarter` | 마지막 commit의 CI 실패. 로그의 끝부분을 읽는다 |
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
@@ -104,7 +104,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 같은 일을 두 번 하지 않게 하는 것은 셋이다.
 
-- `task_fix`의 유일 제약이 같은 commit의 CI 실패를, 그리고 같은 commit에서 같은 댓글을 한 번만 받는다.
+- `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 댓글은 다시 받는다.
 - `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다.
 - PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `pull_request_comment`에 적고, `PullRequestCommenter`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
 

@@ -187,9 +187,12 @@ class TaskMigrationTest(
             assertThrows(DuplicateKeyException::class.java) {
                 jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 2, 'CI', 'c1', 'build', 'log', '2026-01-01')").update()
             }
-            val request = "insert into task_fix (task_id, fix_number, kind, head_commit, request_url, request_author, requested_at, request_text, created_at) values ('tsk_1', ?, 'REVIEW', 'c1', 'url', 'octo', '2026-01-01', '/ade', '2026-01-01')"
+            val request = "insert into task_fix (task_id, fix_number, kind, head_commit, request_url, request_author, request_remarks, request_text, created_at) values ('tsk_1', ?, 'REVIEW', 'c1', 'url', 'octo', 'url', '/ade', '2026-01-01')"
             jdbcClient.sql(request).param(2).update()
             assertThrows(DuplicateKeyException::class.java) { jdbcClient.sql(request).param(3).update() }
+            // 그만둔 것은 같은 commit에서도 다시 할 수 있다.
+            jdbcClient.sql("update task_fix set result = 'DROPPED', finished_at = '2026-01-02' where fix_number = 2").update()
+            jdbcClient.sql(request).param(3).update()
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

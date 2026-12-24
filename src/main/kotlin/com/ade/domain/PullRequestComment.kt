@@ -18,5 +18,6 @@ class PullRequestComment(
 
     companion object {
         const val MARK = "<!-- ade:"
+        val MARK_LINE = Regex("^<!-- ade:.*-->")
     }
 }

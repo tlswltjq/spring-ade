@@ -51,9 +51,10 @@ class PullRequestTracker(
         val now: PullRequestSnapshot = pullRequests.read(task.repo, known.number)
         if (now.state != PullRequestState.OPEN || now.headCommit != known.headCommit) save(known, now, task.repo)
         if (now.state != PullRequestState.OPEN) return
+        val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
-        if (reviewFixStarter.start(task, now)) return
-        trackCi(task, now.headCommit, known.ciStatus.takeIf { now.headCommit == known.headCommit })
+        if (reviewFixStarter.start(task, now, ciStatus)) return
+        trackCi(task, now.headCommit, ciStatus)
     }
 
     private fun save(known: PullRequest, now: PullRequestSnapshot, repo: String) {

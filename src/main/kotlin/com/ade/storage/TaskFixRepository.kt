@@ -27,7 +27,7 @@ class TaskFixRepository(
                 failureLog = failure?.log,
                 requestUrl = request?.url,
                 requestAuthor = request?.author,
-                requestedAt = request?.requestedAt,
+                requestRemarks = request?.remarks?.joinToString("\n"),
                 requestText = request?.text,
                 createdAt = fix.createdAt,
                 result = fix.result?.name,
@@ -50,7 +50,7 @@ class TaskFixRepository(
     // kind마다 채우는 column이 다르다. table의 ck_task_fix_kind가 지킨다.
     private fun TaskFixEntity.cause(): FixCause = when (FixKind.valueOf(kind)) {
         FixKind.CI -> FixCause.CiFailure(checkNotNull(failedJobs), checkNotNull(failureLog))
-        FixKind.REVIEW -> FixCause.ReviewRequest(checkNotNull(requestUrl), checkNotNull(requestAuthor), checkNotNull(requestedAt), checkNotNull(requestText))
+        FixKind.REVIEW -> FixCause.ReviewRequest(checkNotNull(requestUrl), checkNotNull(requestAuthor), checkNotNull(requestRemarks).lines(), checkNotNull(requestText))
     }
 
     private fun TaskFixEntity.toDomain() =

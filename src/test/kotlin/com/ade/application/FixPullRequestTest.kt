@@ -379,6 +379,62 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("물어본 것에 답한 뒤 이어서 시키면, 앞의 대화와 서버의 답을 배경으로 넘긴다")
+    fun passesEarlierConversation() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 고칠 방법이 있어?", minute = 1)
+        workspaceManager.push = { false }
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "1. 지운다 2. 옮긴다") }
+        fix()
+        trackPullRequests.execute()
+        write(comments.written.single(), minute = 2)
+
+        write("/ade 두 번째로 해 줘", minute = 3)
+        touch()
+        trackPullRequests.execute()
+
+        val request: FixCause.ReviewRequest = detail().fixes.last().cause as FixCause.ReviewRequest
+        val (earlier: String, fresh: String) = request.text.split("## 새 글")
+        assertTrue("고칠 방법이 있어?" in earlier && "서버가 단 답" in earlier && "2. 옮긴다" in earlier && "<!--" !in earlier, request.text)
+        assertTrue("두 번째로 해 줘" in fresh && "고칠 방법" !in fresh, request.text)
+        assertEquals(listOf("url-3"), request.remarks)
+    }
+
+    @Test
+    @DisplayName("먼저 쓴 글이 늦게 보여도 놓치지 않는다")
+    fun findsRemarksSeenLate() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 나중에 쓴 것", minute = 5)
+        fix()
+        write("/ade 먼저 쓴 것", minute = 4)
+        touch()
+        fix()
+
+        assertEquals("PR_OPENED 2 [url-5, url-4]", "${state()} ${detail().fixes.map { (it.cause as FixCause.ReviewRequest).url }}")
+    }
+
+    @Test
+    @DisplayName("CI 실패를 고치지 못한 뒤에는 /ade만 적어도 실패한 로그를 넘겨 다시 한다. 로그를 읽지 못해도 시킨 말이 있으면 한다")
+    fun passesFailedCiWithRequest() {
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        fix()
+        assertEquals("FAILED 1", state())
+        checkRunner.reset()
+
+        write("/ade", minute = 1)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 2 REVIEW", "${state()} ${detail().fixes.last().cause.kind}")
+        assertTrue("LoginTest 실패" in (detail().fixes.last().cause as FixCause.ReviewRequest).text)
+
+        ciRuns.failedJobs = emptyList()
+        write("/ade CI를 고쳐 줘", minute = 2)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 3", state())
+    }
+
+    @Test
     @DisplayName("시킨 뒤에 CI가 실패하면 횟수를 처음부터 다시 센다")
     fun countsCiFixesAgainAfterRequest() {
         repeat(2) {
@@ -411,6 +467,7 @@ class FixPullRequestTest(
     // 쓴 때는 분으로 적는다. 주소도 그것으로 만든다.
     private fun write(body: String, minute: Long, association: String = "OWNER", line: RemarkedLine? = null) {
         comments.remarks += Remark("url-$minute", IssueAuthor("octo", association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), line)
+        comments.remarks.sortBy { it.writtenAt }
     }
 
     // PR에 무언가 바뀌었다.

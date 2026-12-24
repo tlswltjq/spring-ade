@@ -97,7 +97,7 @@ class PullRequestWriterTest {
     @DisplayName("고치기가 어떻게 끝났는지 쓴다. 이유는 code block에 넣고, agent의 응답은 PR 본문처럼 다듬는다")
     fun writesFixReport() {
         val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
-        val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", Instant.EPOCH, "/ade 고친다"))
+        val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
 
         assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))

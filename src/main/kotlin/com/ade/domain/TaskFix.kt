@@ -25,14 +25,22 @@ sealed class FixCause(
         val jobs: String,
         // 실패한 job의 로그 끝부분.
         val log: String,
-    ) : FixCause(FixKind.CI)
+    ) : FixCause(FixKind.CI) {
+        companion object {
+            fun of(jobs: List<FailedJob>) = CiFailure(
+                jobs = jobs.joinToString { it.name },
+                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log}" },
+            )
+        }
+    }
 
-    // 한꺼번에 여럿을 시켰으면 주소와 쓴 사람, 때는 마지막 것이다.
+    // 한꺼번에 여럿을 시켰으면 주소와 쓴 사람은 마지막 것이다.
     class ReviewRequest(
         val url: String,
         val author: String,
-        val requestedAt: Instant,
-        // 시킨 댓글과 그 앞뒤의 댓글.
+        // 이번에 처음 넘기는 글의 주소.
+        val remarks: List<String>,
+        // agent에 넘길 대화.
         val text: String,
     ) : FixCause(FixKind.REVIEW)
 }
