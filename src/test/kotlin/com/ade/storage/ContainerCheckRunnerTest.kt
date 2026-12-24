@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
 import com.ade.testAttempt
 import java.nio.file.Files
@@ -28,7 +29,7 @@ class ContainerCheckRunnerTest(
     }
 
     private val launcher = LocalLauncher()
-    private val runner = ContainerCheckRunner(launcher)
+    private val runner = ContainerCheckRunner(launcher, ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")))
     private val workspace = Workspace(directory, "branch", directory)
 
     @Test
@@ -77,6 +78,14 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
+    @DisplayName("agent가 파일에 적은 인증 정보가 출력에 나와도 가린다")
+    fun masksCredentials() {
+        Files.writeString(directory.resolve("leak.txt"), "token은 agent-secret이다")
+
+        assertEquals("token은 ***이다", run("cat leak.txt; exit 1").output)
+    }
+
+    @Test
     @DisplayName("시간을 넘기면 끝내고 실패로 본다. 그때까지의 출력을 남긴다")
     fun stopsOnTimeout() {
         val result: CheckResult = run("echo started; while :; do sleep 0.05; done", timeLimit = Duration.ofSeconds(1))
@@ -96,6 +105,16 @@ class ContainerCheckRunnerTest(
 
         assertEquals("false 취소했습니다.", "${result.passed} ${result.reason}")
         assertFalse(launcher.started.single().process.isAlive)
+    }
+
+    @Test
+    @DisplayName("신호를 받고 끝난 뒤 곧 서버가 멈추면(interrupt) 검증의 실패가 아니다. 멈추지 않으면 실패다")
+    fun tellsStoppedServerFromFailure() {
+        val worker: Thread = Thread.currentThread()
+        CompletableFuture.delayedExecutor(300, TimeUnit.MILLISECONDS).execute(worker::interrupt)
+
+        assertThrows(InterruptedException::class.java) { run("exit 143") }
+        assertEquals("false exit 143", run("exit 143").let { "${it.passed} ${it.reason}" })
     }
 
     @Test

@@ -125,6 +125,9 @@ class ResourceCredentials(
 
     val all: Collection<String> get() = byName.values
 
+    // 저장하거나 보여 줄 글에 섞인 인증 정보를 가린다.
+    fun mask(text: String): String = all.fold(text) { masked, credential -> masked.replace(credential, "***") }
+
     fun get(resource: AgentResource): String = byName.getValue(resource.name)
 }
 

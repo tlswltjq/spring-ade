@@ -1,7 +1,6 @@
 package com.ade.storage
 
 import com.ade.domain.AgentJob
-import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
@@ -11,11 +10,8 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.rethrowIfInterrupted
 import java.time.Duration
 import java.util.concurrent.TimeUnit
-import org.slf4j.Logger
-import org.slf4j.LoggerFactory
 import tools.jackson.databind.json.JsonMapper
 
 // Codex의 CLI(codex app-server)로 일을 하나 시킨다. 표준 입력과 출력으로 JSON을 주고받는다(CodexSession).
@@ -29,8 +25,6 @@ class CodexCliAgentRunner(
     // 멈추라고 하고 기다리는 시간.
     private val grace: Duration = Duration.ofSeconds(20),
 ) : AgentRunner {
-    private val log: Logger = LoggerFactory.getLogger(javaClass)
-
     override fun run(job: AgentJob): AgentResult {
         val agent: AgentProfile = job.assignment.agent.profile
         val resource: AgentResource = job.assignment.reservation.resource
@@ -39,12 +33,7 @@ class CodexCliAgentRunner(
         val price: ModelPrice = modelPrices.find(agent.model)
             ?: return AgentResult(AgentOutcome.FAILED, failureReason = "모델 ${agent.model}의 가격이 설정(ade.model-prices)에 없습니다.", agentStarted = false)
 
-        val running: RunningAgent = try {
-            launcher.start(job.attempt, job.workspace, job.image, COMMAND, environment(agent, credential))
-        } catch (e: Exception) {
-            rethrowIfInterrupted(e)
-            throw AgentNotStartedException(e)
-        }
+        val running: RunningAgent = launcher.start(job, COMMAND, environment(agent, credential))
         // 사람이 취소했거나, 세션이 더 실행하면 안 된다고 보았을 때 온다.
         val stop = CancelSignal()
         job.cancel.received.thenRun(stop::send)
@@ -61,17 +50,7 @@ class CodexCliAgentRunner(
         }
         streams.join()
 
-        val result: AgentResult = toResult(job, session, finished, running.image)
-        if (result.deniedTools.isNotEmpty()) {
-            log.warn("허용하지 않은 도구를 거절했다: attempt={} {}", job.attempt.id.value, result.deniedTools)
-        }
-        if (result.outcome != AgentOutcome.SUCCEEDED) {
-            log.warn(
-                "agent가 성공하지 못했다: attempt={} outcome={} exit={} {}\n{}",
-                job.attempt.id.value, result.outcome, running.process.exitValue(), result.failureReason, streams.errors,
-            )
-        }
-        return result
+        return toResult(job, session, finished, running.image).also { streams.logProblems(job, it, running.process.exitValue()) }
     }
 
     private fun environment(agent: AgentProfile, credential: String): Map<String, String> = mapOf(

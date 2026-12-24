@@ -6,6 +6,7 @@ import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
 import com.ade.domain.TaskAttempt
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
 import java.io.IOException
 import java.io.Reader
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Component
 @ConditionalOnWorker
 class ContainerCheckRunner(
     private val launcher: AgentLauncher,
+    private val credentials: ResourceCredentials,
 ) : CheckRunner {
     override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
         // link를 따라가지 않는다. 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.
@@ -30,27 +32,30 @@ class ContainerCheckRunner(
         val script = "exec 2>&1\nset -eo pipefail\ncd \"$1\"\n${check.command}"
         val running: RunningAgent = launcher.start(attempt, workspace, image, listOf("bash", "-c", script, "check", check.directory))
         val process: Process = running.process
-        val output = Tail(process.inputReader())
-        val errors = Tail(process.errorReader())
+        // 정하지 않으면 이 컴퓨터의 locale로 읽어 한글이 깨질 수 있다.
+        val outputTail = Tail(process.inputReader(Charsets.UTF_8))
+        val errors = Tail(process.errorReader(Charsets.UTF_8))
 
         val finished: Boolean = running.use {
             process.outputStream.close()
             running.waitFor(check.timeLimit, cancel).also {
                 // 닫으면 아직 읽지 않은 출력이 사라진다.
-                if (it) listOf(output, errors).forEach { tail -> tail.join(READ_LIMIT) }
+                if (it) listOf(outputTail, errors).forEach { tail -> tail.join(READ_LIMIT) }
                 // 막 띄웠으면 container가 아직 없을 수 있다. 신호는 생길 때까지 기다렸다 보내므로, 닫은 뒤에 생겨 남는 일이 없다.
                 if (!it) running.signal("KILL")
             }
         }
-        listOf(output, errors).forEach { it.join() }
+        listOf(outputTail, errors).forEach { it.join() }
+        // agent가 자기 token을 파일에 적었으면 검증이 그것을 출력할 수 있다. 출력은 실패 이유로 DB에 남는다.
+        val output: String = credentials.mask(outputTail.text())
 
-        if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output.text())
+        if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output)
         if (!finished) {
-            return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output.text())
+            return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output)
         }
         val exitCode: Int = process.exitValue()
         check(exitCode != DOCKER_FAILED) { "container를 띄우지 못했다: ${errors.text()}" }
-        return CheckResult(passed = exitCode == 0, reason = "exit $exitCode".takeIf { exitCode != 0 }, output = output.text())
+        return CheckResult(passed = exitCode == 0, reason = "exit $exitCode".takeIf { exitCode != 0 }, output = output)
     }
 
     // git은 빈 폴더를 모른다. 파일이 하나도 없으면 commit에도 없는 폴더다.

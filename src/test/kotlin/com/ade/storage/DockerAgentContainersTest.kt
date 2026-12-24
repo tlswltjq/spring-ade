@@ -4,6 +4,7 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ContainerSettings
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
@@ -13,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -198,6 +200,22 @@ class DockerAgentContainersTest(
     }
 
     @Test
+    @DisplayName("지우는 사이에 서버가 멈춰도(interrupt) 끝까지 지운다")
+    fun removesWhenInterruptedDuringClose() {
+        val worker: Thread = Thread.currentThread()
+        listOf(1L, 10L, 30L).forEach { delay ->
+            val container: AgentContainer = start("echo ready; sleep 600")
+            container.process.inputStream.bufferedReader().readLine()
+            CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS).execute(worker::interrupt)
+
+            container.close()
+
+            assertTrue(Thread.interrupted())
+            assertEquals("", running("att_1"))
+        }
+    }
+
+    @Test
     @DisplayName("docker 명령이 먼저 죽었어도 닫으면 container를 지운다")
     fun removesOnCloseAfterClientDied() {
         val container: AgentContainer = start("echo ready; sleep 600")
@@ -244,7 +262,7 @@ class DockerAgentContainersTest(
         repeat(3) {
             val cancel = CancelSignal().apply { send() }
 
-            val result: CheckResult? = ContainerCheckRunner(containers)
+            val result: CheckResult? = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
                 .run(attempt("att_1"), workspace, "ade-agent", CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
 
             assertEquals("취소했습니다.", result?.reason)

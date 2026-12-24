@@ -34,9 +34,16 @@ interface RunningAgent : AutoCloseable {
         } catch (e: TimeoutException) {
             // 시간이 다 됐다.
         }
-        return !process.isAlive
+        if (process.isAlive) return false
+        // 서버를 Ctrl+C로 멈추면 막 띄우던 docker 명령도 신호를 받고 끝난다. 곧 interrupt가 오므로 기다려 본다. 오지 않으면 명령이 스스로 이렇게 끝난 것이다.
+        if (process.exitValue() in SIGNALED) Thread.sleep(STOP_WAIT)
+        return true
     }
 
     // 신호를 명령에 보낸다. 예: INT, TERM. 이미 끝났으면 아무것도 하지 않는다.
     fun signal(signal: String)
+
+    companion object {
+        private val STOP_WAIT: Duration = Duration.ofSeconds(1)
+    }
 }

@@ -14,8 +14,9 @@ class WorkspaceCleaner(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // 서버를 시작할 때 부른다. 작업을 끝낸 뒤 작업 공간을 지우기 전에 서버가 멈췄으면 남는다.
-    fun cleanFinished() {
+    // 서버를 시작할 때, 끊긴 작업을 다시 기다리게 한 뒤에 부른다. 작업 공간을 지우기 전에 서버가 멈췄으면 남는다.
+    // agent가 끝났고 아직 push하지 않은 것만 남긴다. 이어 가거나 사람이 볼 수 있다.
+    fun cleanUnused() {
         for (id: TaskId in workspaceManager.findAll()) {
             val history: TaskHistory = try {
                 taskReader.readHistory(id)
@@ -23,10 +24,8 @@ class WorkspaceCleaner(
                 // 이 서버가 만든 것이 아니다.
                 continue
             }
-            val resultIsUsed: Boolean = history.task.status == TaskStatus.PR_OPENED || history.task.status == TaskStatus.NO_CHANGES
-            val hasNoResult: Boolean = history.task.status in setOf(TaskStatus.FAILED, TaskStatus.CANCELED) &&
-                history.attempts.lastOrNull()?.status != AttemptStatus.SUCCEEDED
-            if (resultIsUsed || hasNoResult) clean(history.task)
+            val isDelivered: Boolean = history.task.status in setOf(TaskStatus.PUSHED, TaskStatus.PR_OPENED, TaskStatus.NO_CHANGES)
+            if (isDelivered || history.attempts.lastOrNull()?.status != AttemptStatus.SUCCEEDED) clean(history.task)
         }
     }
 

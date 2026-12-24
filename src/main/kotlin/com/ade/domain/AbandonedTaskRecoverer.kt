@@ -42,7 +42,7 @@ class AbandonedTaskRecoverer(
                 }
             } ?: return null
             // 같은 저장소의 받기나 push가 끝나기를 기다릴 수 있어, 작업을 잠근 채로 지우지 않는다.
-            if (!agentEnded && moved.status != TaskStatus.QUEUED) workspaceCleaner.clean(moved)
+            if (!agentEnded) workspaceCleaner.clean(moved)
             return moved
         } finally {
             opened?.let { cancelSignals.close(id, it) }

@@ -44,6 +44,8 @@ case "${scenario:-success}" in
         end completed
         ;;
     echo) message "$prompt"; end completed ;;
+    # 쓴 token을 알려 주지 않고 끝났다.
+    no-tokens) message "마쳤다"; end completed ;;
     leak) message "key는 ${CODEX_API_KEY}다"; end completed ;;
     denied)
         hook exec-1 blocked '{"kind":"feedback","text":"허용하지 않은 도구입니다. 허용한 것: Edit.\nBash: curl https://example.com"}'

@@ -1,6 +1,10 @@
 package com.ade.storage
 
 import com.ade.domain.AgentJob
+import com.ade.domain.AgentNotStartedException
+import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentResult
+import com.ade.domain.rethrowIfInterrupted
 import java.io.IOException
 import java.time.Duration
 import org.slf4j.Logger
@@ -25,9 +29,6 @@ class AgentStreams(
         },
     )
 
-    // 표준 오류의 마지막 몇 줄. 다 읽은 뒤에 부른다.
-    val errors: String get() = errorLines.joinToString("\n")
-
     // 다 읽을 때까지 기다린다.
     fun join() = readers.forEach { it.join() }
 
@@ -42,6 +43,19 @@ class AgentStreams(
         }
     }
 
+    // 거절한 도구와 실패를 로그에 남긴다. 표준 오류의 마지막 몇 줄은 여기에만 남는다. 다 읽은 뒤에 부른다.
+    fun logProblems(job: AgentJob, result: AgentResult, exitCode: Int) {
+        if (result.deniedTools.isNotEmpty()) {
+            log.warn("허용하지 않은 도구를 거절했다: attempt={} {}", job.attempt.id.value, result.deniedTools)
+        }
+        if (result.outcome != AgentOutcome.SUCCEEDED) {
+            log.warn(
+                "agent가 성공하지 못했다: attempt={} outcome={} exit={} {}\n{}",
+                job.attempt.id.value, result.outcome, exitCode, result.failureReason, errorLines.joinToString("\n"),
+            )
+        }
+    }
+
     private fun mask(line: String): String = line.replace(credential, "***")
 
     companion object {
@@ -52,3 +66,10 @@ class AgentStreams(
 // 역할은 명령의 인자로 넘기지 않는다. 서버의 locale이 UTF-8이 아니면 Java가 인자의 한글을 ?로 바꾼다.
 fun promptWithRole(job: AgentJob): String =
     job.assignment.agent.profile.role?.let { "# 역할\n\n$it\n\n${job.prompt}" } ?: job.prompt
+
+fun AgentLauncher.start(job: AgentJob, command: List<String>, environment: Map<String, String>): RunningAgent = try {
+    start(job.attempt, job.workspace, job.image, command, environment)
+} catch (e: Exception) {
+    rethrowIfInterrupted(e)
+    throw AgentNotStartedException(e)
+}
