@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -196,6 +197,22 @@ class DockerAgentContainersTest(
 
         assertTrue(Thread.interrupted())
         assertEquals("", running("att_1"))
+    }
+
+    @Test
+    @DisplayName("지우는 사이에 서버가 멈춰도(interrupt) 끝까지 지운다")
+    fun removesWhenInterruptedDuringClose() {
+        val worker: Thread = Thread.currentThread()
+        listOf(1L, 10L, 30L).forEach { delay ->
+            val container: AgentContainer = start("echo ready; sleep 600")
+            container.process.inputStream.bufferedReader().readLine()
+            CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS).execute(worker::interrupt)
+
+            container.close()
+
+            assertTrue(Thread.interrupted())
+            assertEquals("", running("att_1"))
+        }
     }
 
     @Test

@@ -242,10 +242,17 @@ class AgentContainer(
     override fun close() {
         if (closed) return
         closed = true
-        // 서버가 멈추는 중이면 thread에 interrupt 표시가 있어 기다리는 일이 모두 실패한다. 지우는 동안만 내려 둔다.
-        val interrupted: Boolean = Thread.interrupted()
+        // 서버가 멈추는 중이면 interrupt가 이미 왔거나 지우는 사이에 온다. 남기면 agent가 token을 계속 쓰므로, 표시를 내려 두고 끝까지 지운다.
+        var interrupted: Boolean = Thread.interrupted()
         try {
-            remove()
+            while (true) {
+                try {
+                    remove()
+                    break
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                }
+            }
         } finally {
             onRemoved()
             if (interrupted) Thread.currentThread().interrupt()

@@ -83,12 +83,13 @@ class CommandLine(
 
     companion object {
         private const val SIZE_CHECK_NANOS = 100_000_000L
-        // SIGINT와 SIGTERM으로 끝난 명령의 exit code.
-        private val SIGNALED = setOf(130, 143)
         private const val MAX_ERROR_BYTES = 1024 * 1024
         private val SUBCOMMAND = Regex("[a-z][a-z-]*")
     }
 }
+
+// SIGINT와 SIGTERM으로 끝난 명령의 exit code.
+val SIGNALED: Set<Int> = setOf(130, 143)
 
 class CommandTimeoutException(message: String) : IllegalStateException(message)
 

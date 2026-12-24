@@ -108,6 +108,16 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
+    @DisplayName("신호를 받고 끝난 뒤 곧 서버가 멈추면(interrupt) 검증의 실패가 아니다. 멈추지 않으면 실패다")
+    fun tellsStoppedServerFromFailure() {
+        val worker: Thread = Thread.currentThread()
+        CompletableFuture.delayedExecutor(300, TimeUnit.MILLISECONDS).execute(worker::interrupt)
+
+        assertThrows(InterruptedException::class.java) { run("exit 143") }
+        assertEquals("false exit 143", run("exit 143").let { "${it.passed} ${it.reason}" })
+    }
+
+    @Test
     @DisplayName("container를 띄우지 못하면 검증의 실패와 구분한다")
     fun failsWhenContainerDoesNotStart() {
         assertThrows(IllegalStateException::class.java) { run("exit 125") }
