@@ -30,8 +30,10 @@ class ResourceChooser {
         val resource: AgentResource = state.resource
         if (!resource.lasts(now, agent.timeLimit)) return UnavailableResource(resource, UnavailableReason.LAST_DAY)
         if (!state.affords(agent)) return UnavailableResource(resource, UnavailableReason.BUDGET)
-        val pausedUntil: Instant? = state.quotas.filter { it.exceeds(resource.maxUtilization) }.maxOfOrNull { it.expectedReset }
-        if (pausedUntil != null && pausedUntil > now) return UnavailableResource(resource, UnavailableReason.QUOTA, pausedUntil)
+        val limited: Boolean = state.lastLimit != null && state.lastLimit.expectedReset > now
+        val pausedUntil: Instant? = (state.quotas.filter { it.exceeds(resource.maxUtilization) }.map { it.expectedReset } + listOfNotNull(state.lastLimit?.expectedReset))
+            .maxOrNull()?.takeIf { it > now }
+        if (pausedUntil != null) return UnavailableResource(resource, if (limited) UnavailableReason.LIMIT else UnavailableReason.QUOTA, pausedUntil)
         if (state.usage.running >= resource.concurrency) return UnavailableResource(resource, UnavailableReason.CONCURRENCY)
         return null
     }
@@ -58,6 +60,7 @@ enum class UnavailableReason(
     CONCURRENCY("동시에 실행할 수 있는 만큼 실행 중입니다"),
     BUDGET("남은 예산이 한 번 실행할 만큼 안 됩니다"),
     LAST_DAY("마지막 날이 끝나기 전에 시간 상한까지 실행할 수 없습니다"),
+    LIMIT("사용 한도에 걸려 초기화를 기다립니다"),
     QUOTA("한도를 거의 다 써 초기화를 기다립니다"),
 }
 
@@ -66,6 +69,8 @@ class ResourceState(
     val resource: AgentResource,
     val usage: ResourceUsage,
     val quotas: List<LastQuota>,
+    // 마지막으로 사용 한도에 걸린 것. 걸린 적이 없으면 없다.
+    val lastLimit: LastLimit? = null,
 ) {
     // 남은 예산으로 그 에이전트를 한 번 실행할 수 있는지. 예산이 없는 자원이면 늘 그렇다.
     fun affords(agent: AgentProfile): Boolean {
@@ -87,8 +92,18 @@ class LastQuota(
     val expectedReset: Instant get() = quota.resetsAt ?: readAt.plus(UNKNOWN_RESET)
 
     fun exceeds(maxUtilization: Double): Boolean = (quota.lastUtilization?.toDouble() ?: 0.0) > maxUtilization
-
-    companion object {
-        private val UNKNOWN_RESET: Duration = Duration.ofHours(1)
-    }
 }
+
+// 자원의 사용 한도에 걸린 시도.
+class LastLimit(
+    // 그 시도가 끝난 시각.
+    val hitAt: Instant,
+    // 걸린 한도의 초기화 시각. 읽지 못했으면 없다.
+    private val resetsAt: Instant?,
+) {
+    // 초기화될 시각. 읽지 못했거나 이미 지난 값이면 한 시간 뒤로 본다. 걸린 자원으로 곧바로 다시 실행하기를 되풀이하지 않는다.
+    val expectedReset: Instant get() = resetsAt?.takeIf { it > hitAt } ?: hitAt.plus(UNKNOWN_RESET)
+}
+
+// 초기화 시각을 모를 때 기다리는 시간.
+private val UNKNOWN_RESET: Duration = Duration.ofHours(1)

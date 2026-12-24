@@ -17,22 +17,28 @@ import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
 import com.ade.domain.ModelUsage
+import com.ade.domain.QuotaUsage
 import com.ade.domain.Recovery
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.ResourceSelection
+import com.ade.domain.SelectionMode
 import com.ade.domain.Task
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskStatus
 import com.ade.domain.UnavailableReason
+import com.ade.domain.UnavailableResource
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
+import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CyclicBarrier
@@ -73,8 +79,8 @@ class RunNextTaskTest(
     @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
     @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val registerAgent: RegisterAgent,
-    @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val getTask: GetTask,
+    @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -189,20 +195,17 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("agent가 실패하거나 시간을 넘기거나 한도에 걸리거나 예외를 던지면 시도와 작업에 이유를 남기고 끝낸다")
+    @DisplayName("agent가 실패하거나 시간을 넘기거나 예외를 던지면 시도와 작업에 이유를 남기고 끝낸다")
     fun recordsFailure() {
         insertTask("tsk_1", issue = 1, waitedSeconds = 3)
         insertTask("tsk_2", issue = 2, waitedSeconds = 2)
         insertTask("tsk_3", issue = 3, waitedSeconds = 1)
-        insertTask("tsk_4", issue = 4, waitedSeconds = 0)
 
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "가".repeat(1500)) }
         runNextTask.execute()
         agentRunner.behavior = { AgentResult(AgentOutcome.TIMED_OUT, failureReason = "시간 초과") }
         runNextTask.execute()
         agentRunner.behavior = { throw IllegalStateException("/home/user/secret") }
-        runNextTask.execute()
-        agentRunner.behavior = { AgentResult(AgentOutcome.LIMIT_EXCEEDED, failureReason = "한도") }
         runNextTask.execute()
 
         assertEquals("FAILED|${"가".repeat(1000)}|-", task("tsk_1"))
@@ -212,9 +215,82 @@ class RunNextTaskTest(
         // 예외 메시지는 남기지 않는다.
         assertEquals("FAILED|agent를 실행하지 못했습니다.|-", task("tsk_3"))
         assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
-        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_4"))
         assertEquals(emptySet<String>(), workspaceManager.remaining)
     }
+
+    @Test
+    @DisplayName("한도에 걸린 작업은 다시 맡기지 않아도 다른 자원에서 처음부터 실행한다")
+    fun movesToAnotherResourceAfterLimit() {
+        registerAgent.execute(testAgent(name = "ordered", selection = ResourceSelection(SelectionMode.ORDERED, listOf("claude-main", "anthropic-key"))))
+        insertTask("tsk_1")
+        jdbcClient.sql("update task set agent_name = 'ordered'").update()
+        agentRunner.behavior = { limited(resetsAt = Instant.now().plusSeconds(3600)) }
+
+        runNextTask.execute()
+
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_1"))
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
+
+        agentRunner.reset()
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("claude-main", "anthropic-key"), rows("select resource_name from task_attempt order by attempt_number"))
+    }
+
+    @Test
+    @DisplayName("다른 자원이 없으면 초기화될 때까지 기다렸다가 실행한다. 시각을 모르면 한 시간이다. 그동안 다른 자원을 쓰는 뒤의 작업은 먼저 실행한다")
+    fun waitsForResetAfterLimit() {
+        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        for (resetsAt: Instant? in listOf(Instant.now().plusSeconds(7200), null)) {
+            val id = "tsk_$resetsAt".take(36)
+            insertTask(id, waitedSeconds = 1)
+            agentRunner.behavior = { limited(resetsAt) }
+            runNextTask.execute()
+            agentRunner.reset()
+
+            assertFalse(runNextTask.execute())
+            val waiting: UnavailableResource = getTask.execute(TaskId(id)).wait!!.resources.single()
+            assertEquals("claude-main LIMIT", "${waiting.resource.name} ${waiting.reason}")
+            assertEquals(if (resetsAt == null) 60L else 120L, Duration.between(Instant.now(), waiting.until).plusSeconds(30).toMinutes())
+            insertTask("tsk_later", issue = 2)
+            jdbcClient.sql("update task set agent_name = 'api' where id = 'tsk_later'").update()
+            runNextTask.execute()
+            assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_later"))
+            assertEquals("QUEUED|-|-", task(id))
+
+            // 두 시간이 지났다.
+            jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 2 hour").update()
+            jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 2 hour").update()
+            runNextTask.execute()
+            assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(id))
+            clean()
+            registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        }
+    }
+
+    @Test
+    @DisplayName("취소를 받은 작업이 한도에 걸리면 다시 기다리지 않고 CANCELED로 끝낸다")
+    fun cancelsWhenLimitIsHit() {
+        insertTask("tsk_1")
+        agentRunner.behavior = {
+            cancelTask.execute(TaskId("tsk_1"))
+            limited(resetsAt = null)
+        }
+
+        runNextTask.execute()
+
+        assertEquals("CANCELED|-|-", task("tsk_1"))
+        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_1"))
+        assertFalse(runNextTask.execute())
+    }
+
+    private fun limited(resetsAt: Instant?) = AgentResult(
+        AgentOutcome.LIMIT_EXCEEDED,
+        failureReason = "한도",
+        quotas = listOf(QuotaUsage("five_hour", BigDecimal("0.5"), BigDecimal.ONE, "rejected", resetsAt), QuotaUsage("seven_day", null, BigDecimal("0.3"), "allowed", null)),
+    )
 
     @Test
     @DisplayName("쓴 token은 모델별로, 한도는 종류별로 저장한다. 도중에 끊기거나 값이 빠진 시도에는 불완전하다고 표시한다. 저장할 수 없는 값은 비워 둔다")
