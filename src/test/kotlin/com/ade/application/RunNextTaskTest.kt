@@ -431,7 +431,7 @@ class RunNextTaskTest(
         // 한도에 복사해 둔 자원과 끝난 시각은 시도의 것과 같다.
         assertEquals(
             emptyList<String>(),
-            rows("select a.id from task_attempt_quota q join task_attempt a on a.id = q.attempt_id where (q.resource_name, q.finished_at) <> (a.resource_name, a.finished_at)"),
+            rows("select a.id from task_attempt_quota q join task_attempt a on a.id = q.attempt_id where not (q.resource_name <=> a.resource_name and q.finished_at <=> a.finished_at)"),
         )
     }
 
