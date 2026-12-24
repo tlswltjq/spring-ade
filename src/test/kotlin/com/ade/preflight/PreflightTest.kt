@@ -7,7 +7,9 @@ import java.io.PrintStream
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createFile
+import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -74,6 +76,35 @@ class PreflightTest(
     }
 
     @Test
+    @DisplayName("주의할 것이 있어도 함께 쓸 수 없는 것을 찾는다")
+    fun findsConflictsBesideWarnings() {
+        val unchecked = AdeProperties.Repository("octo/sample", "main")
+        val found: List<String> = check(
+            AdeProperties(listOf(unchecked, unchecked), listOf(resource), "agent", gitHub, workspace, worker = AdeProperties.Worker(maxInterruptions = 0)),
+        )
+
+        assertEquals(listOf("WARN", "WARN", "FAIL", "FAIL"), found.map { it.substringBefore(" ") }, found.toString())
+        assertTrue(found[2].contains("같은 저장소가 두 번"), found[2])
+    }
+
+    @Test
+    @DisplayName("깨진 설정 파일로 실행해도 화면에 그 내용이 나오지 않는다")
+    fun printsNothingFromBrokenFile() {
+        temp.resolve("ade-local.yml").writeText("ade:\n  github:\n    token: [github_pat_DUMMY\n  resources: x\n")
+        val output: Path = temp.resolve("output.txt")
+
+        // 로그 설정까지 실제와 같게, 그 폴더에서 별도의 process로 실행한다.
+        val process: Process = ProcessBuilder(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Dstdout.encoding=UTF-8", "-cp", System.getProperty("java.class.path"), "com.ade.preflight.PreflightKt",
+        ).directory(temp.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start()
+        assertTrue(process.waitFor(1, TimeUnit.MINUTES))
+
+        assertEquals(1, process.exitValue())
+        assertTrue(output.readText().contains("ade-local.yml을 읽지 못했습니다"), output.readText())
+        assertFalse(output.readText().contains("DUMMY"), output.readText())
+    }
+
+    @Test
     @DisplayName("설정 파일을 다른 사용자가 읽을 수 있으면 알린다")
     fun warnsAboutOpenFile() {
         temp.resolve("ade-local.yml").createFile().setPosixFilePermissions(PosixFilePermissions.fromString("rw-r--r--"))
@@ -103,7 +134,9 @@ class PreflightTest(
 
         assertEquals(null, settings.problem)
         assertEquals(3, settings.properties.worker.concurrency)
-        assertTrue(settings.properties.workspace!!.root.endsWith(".ade"))
+        // 실행 위치의 ade-local.yml에 적지 않을 값으로 본다.
+        assertEquals("spring-ade", settings.environment.getProperty("spring.application.name"))
+        assertTrue(settings.properties.workspace != null)
     }
 
     @Test
@@ -138,6 +171,35 @@ class PreflightTest(
 
         assertEquals(emptyList<String>(), failures(good, "UTF-8"))
         assertEquals(listOf("파일 이름의 문자 집합이 UTF-8이 아닙니다", "작업 폴더에 쓸 수 없습니다"), failures(bad, "ANSI_X3.4-1968"))
+    }
+
+    @Test
+    @DisplayName("오래된 git을 가려내고, docker가 받는 memory의 표기를 읽는다")
+    fun readsVersionsAndSizes() {
+        assertEquals(
+            listOf(false, true, true, true, false),
+            listOf("git version 2.30.9", "git version 2.31.0", "git version 2.43.0", "git version 3.0.1", "?").map { MachineCheck.isSupportedGit(it) },
+        )
+        assertEquals(
+            listOf(4L shl 30, 3L shl 29, 6L shl 30, 512L shl 20, 100L, null),
+            listOf("4g", "1.5g", "6GB", "512m", "100", "많이").map { DockerCheck.bytes(it) },
+        )
+    }
+
+    @Test
+    @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
+    fun distrustsMissingValues() {
+        val good = mapOf("claude" to "2.1", "git" to "?? created.txt", "cache" to "ok", "allowed" to "200", "denied" to "403 403", "direct" to "closed", "host" to "closed", "socket" to "none")
+        fun failures(values: Map<String, String>): List<String> {
+            temp.resolve("created.txt").writeText("from container\n")
+            return ProbeResult("ade-agent", values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
+        }
+
+        assertEquals(emptyList<String>(), failures(good))
+        good.keys.forEach { assertEquals(1, failures(good - it).size, it) }
+        assertTrue(failures(good + ("socket" to "exists")).single().endsWith("열려 있는 것: Docker socket"))
+        assertTrue(failures(good + ("denied" to "403 503")).single().contains("격리되지 않습니다"))
+        assertTrue(failures(good + ("denied" to "403 000")).single().contains("확인하지 못했습니다"))
     }
 
     private fun check(properties: AdeProperties): List<String> {

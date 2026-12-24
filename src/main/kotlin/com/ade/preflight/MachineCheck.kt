@@ -22,9 +22,7 @@ class MachineCheck(
         } catch (e: IOException) {
             return fail("git을 실행하지 못했습니다.", fix)
         }
-        val (major: Int, minor: Int) = Regex("(\\d+)\\.(\\d+)").find(output)?.destructured?.let { (a, b) -> a.toInt() to b.toInt() } ?: (0 to 0)
-        // 서버는 token을 환경 변수 GIT_CONFIG_COUNT로 넘긴다. 그보다 오래된 git은 이것을 모른 채 token 없이 연결한다.
-        return if (major > 2 || (major == 2 && minor >= 31)) ok(output) else fail("git이 너무 오래됐습니다: $output", fix)
+        return if (isSupportedGit(output)) ok(output) else fail("git이 너무 오래됐습니다: $output", fix)
     }
 
     private fun encoding(): Finding =
@@ -59,6 +57,12 @@ class MachineCheck(
     }
 
     companion object {
+        // 서버는 token을 환경 변수 GIT_CONFIG_COUNT로 넘긴다. 2.31보다 오래된 git은 이것을 모른 채 token 없이 연결한다.
+        fun isSupportedGit(version: String): Boolean {
+            val (major: Int, minor: Int) = Regex("(\\d+)\\.(\\d+)").find(version)?.destructured?.let { (a, b) -> a.toInt() to b.toInt() } ?: return false
+            return major > 2 || (major == 2 && minor >= 31)
+        }
+
         private const val GB = 1024L * 1024 * 1024
         private const val FREE_GB = 10
         private val WINDOWS_DRIVE = Regex("^/mnt/[a-z](/|$)")

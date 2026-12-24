@@ -44,8 +44,7 @@ class SettingsCheck(
                 else -> null
             }
         }
-        // 하나씩은 맞지만 함께 있으면 안 되는 것.
-        return each.ifEmpty { listOfNotNull(problemOf { targetRepositories(properties) }?.let { fail(it, fix) }) }
+        return each + together(each, problemOf { targetRepositories(properties) }, fix)
     }
 
     private fun resources(): List<Finding> {
@@ -55,14 +54,18 @@ class SettingsCheck(
             val alone = AdeProperties(resources = listOf(resource))
             listOfNotNull(problemOf { agentResources(alone) }, problemOf { resourceCredentials(alone) })
         }.map { fail(it, fix) }
-        return each.ifEmpty { listOfNotNull(problemOf { agentResources(properties) }?.let { fail(it, fix) }) }
+        return each + together(each, problemOf { agentResources(properties) }, fix)
     }
+
+    // 하나씩은 맞지만 함께 있으면 안 되는 것. 하나씩에서 실패한 것이 있으면 같은 말을 되풀이하게 되므로 그것부터 고친다.
+    private fun together(each: List<Finding>, problem: String?, fix: String): List<Finding> =
+        if (problem == null || each.any { it.level == Level.FAIL }) emptyList() else listOf(fail(problem, fix))
 
     private fun gitHub(): List<Finding> =
         listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
 
     private fun others(): List<Finding> = listOfNotNull(
-        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) },
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
     ).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (properties.defaultAgent.isNullOrBlank()) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()

@@ -1,16 +1,22 @@
 package com.ade.preflight
 
+import ch.qos.logback.classic.LoggerContext
 import com.ade.AdeProperties
 import com.ade.ClockConfiguration
 import java.io.PrintStream
 import java.nio.file.Path
 import java.time.Clock
 import kotlin.system.exitProcess
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import ch.qos.logback.classic.Level as LogLevel
 
 // 서버를 켜기 전에 설정과 이 컴퓨터, 계정의 권한을 확인한다: ./gradlew preflight
 // 서버와 같은 설정을 읽지만 서버를 띄우지 않는다. 처음 문제에서 멈추지 않고 모두 보여 준다.
 // 돈이 들거나 흔적이 남는 요청은 보내지 않는다(#66의 5번).
 fun main() {
+    // library의 로그에는 설정 파일의 내용이나 요청의 header가 섞일 수 있다. 화면에는 report가 적는 것만 남긴다.
+    (LoggerFactory.getILoggerFactory() as LoggerContext).getLogger(Logger.ROOT_LOGGER_NAME).level = LogLevel.OFF
     val directory: Path = Path.of("").toAbsolutePath()
     val settings: Settings = Settings.load(directory)
     val clock: Clock = ClockConfiguration().clock()
@@ -22,7 +28,9 @@ fun main() {
         "GitHub" to { GitHubCheck(settings, clock).run() },
         "자원" to { ResourceCheck(settings, clock).run() },
     )
-    exitProcess(if (report(sections, settings.secrets, System.out)) 0 else 1)
+    // 설정을 읽지 못했으면 나머지는 모두 빈 설정으로 보게 되어 뜻이 없다.
+    val meaningful = if (settings.problem == null) sections else sections.take(1)
+    exitProcess(if (report(meaningful, settings.secrets, System.out)) 0 else 1)
 }
 
 // 항목마다 점검하고 바로 적는다. 실패가 없으면 true다.

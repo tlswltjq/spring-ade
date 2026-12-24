@@ -3,13 +3,11 @@ package com.ade.preflight
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import java.nio.file.Path
-import org.springframework.boot.Banner
-import org.springframework.boot.WebApplicationType
-import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor
 import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.Binder
-import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
+import org.springframework.core.env.SimpleCommandLinePropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.yaml.snakeyaml.error.MarkedYAMLException
 
@@ -30,10 +28,11 @@ class Settings(
 
         // 서버와 같은 순서로 application.yml, ade-local.yml, 환경 변수를 읽는다. bean은 만들지 않는다. arguments는 테스트가 설정을 더할 때 쓴다.
         fun load(directory: Path, vararg arguments: String): Settings {
-            val environment: ConfigurableEnvironment = try {
-                SpringApplicationBuilder(EmptyConfiguration::class.java)
-                    .web(WebApplicationType.NONE).bannerMode(Banner.Mode.OFF).logStartupInfo(false)
-                    .run("--logging.level.root=off", *arguments).use { it.environment }
+            // SpringApplication으로 읽으면 실패했을 때 그 줄의 내용을 로그에 적는다.
+            val environment = StandardEnvironment()
+            environment.propertySources.addFirst(SimpleCommandLinePropertySource(*arguments))
+            try {
+                ConfigDataEnvironmentPostProcessor.applyTo(environment)
             } catch (e: Exception) {
                 return Settings(StandardEnvironment(), AdeProperties(), unreadable(e, directory))
             }
@@ -54,8 +53,6 @@ class Settings(
 
         const val LOCAL_SETTINGS = "ade-local.yml"
     }
-
-    private class EmptyConfiguration
 }
 
 // 서버가 뜰 때와 같은 코드로 설정값을 만들어 보고, 거절하면 그 이유를 돌려준다.

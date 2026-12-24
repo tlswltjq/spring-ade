@@ -37,7 +37,10 @@ class ResourceCheck(
             ResourceType.ANTHROPIC_API_KEY ->
                 if (resource.credential.startsWith("sk-ant-oat")) fail("$name: API key가 아니라 구독의 setup-token으로 보입니다.", "type을 claude-subscription으로 바꾸고 budget-usd를 지웁니다.")
                 else apiKey(name, settings.properties.anthropic.apiUrl, mapOf("x-api-key" to resource.credential, "anthropic-version" to "2023-06-01"))
-            ResourceType.OPENAI_API_KEY -> apiKey(name, openAiUrl, mapOf("Authorization" to "Bearer ${resource.credential}"))
+            ResourceType.OPENAI_API_KEY ->
+                // 다른 회사로 보내지 않는다.
+                if (resource.credential.startsWith("sk-ant-")) fail("$name: OpenAI의 key가 아니라 Anthropic의 것으로 보입니다.", "OpenAI의 API key를 적거나 type을 고칩니다.")
+                else apiKey(name, openAiUrl, mapOf("Authorization" to "Bearer ${resource.credential}"))
         }
     }
 

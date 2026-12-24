@@ -4,7 +4,6 @@ import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import com.ade.domain.GitHubConnection
 import com.ade.domain.WorkspaceRoot
-import com.ade.storage.CommandLine
 import com.ade.storage.GitClones
 import com.ade.storage.gitHubRestClient
 import java.nio.file.Files
@@ -100,11 +99,12 @@ class GitHubCheck(
 
         // GitHub는 push를 시작하는 첫 요청에서 권한을 본다. --dry-run은 그 답만 받고 아무것도 보내지 않는다.
         private fun push(clones: GitClones, directory: Path): Finding? {
-            val git = CommandLine("git", Duration.ofSeconds(30))
-            git.run(directory, "init", "--quiet")
-            git.run(directory, "-c", "user.name=ade", "-c", "user.email=ade@localhost", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "preflight")
+            // 서버처럼 이 컴퓨터의 hook과 서명 설정을 타지 않게 commit을 만든다.
+            clones.git.run(directory, "init", "--quiet")
+            val tree: String = clones.git.run(directory, "hash-object", "-w", "-t", "tree", "--stdin").trim()
+            val commit: String = clones.git.run(directory, "-c", "user.name=ade", "-c", "user.email=ade@localhost", "commit-tree", tree, "-m", "preflight").trim()
             return try {
-                clones.runRemoteIn(directory, name, "push", "--dry-run", "--quiet", clones.url(name), "HEAD:refs/heads/$NO_BRANCH")
+                clones.runRemoteIn(directory, name, "push", "--dry-run", "--quiet", clones.url(name), "$commit:refs/heads/$NO_BRANCH")
                 null
             } catch (e: IllegalStateException) {
                 fail("${name}에 push할 수 없습니다: ${e.message}", "token에 Contents 쓰기(Read and write) 권한을 줍니다.")

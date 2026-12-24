@@ -157,11 +157,12 @@ class AccountCheckTest(
             listOf(
                 resource("subscription", ResourceType.CLAUDE_SUBSCRIPTION, "sk-ant-api03-a"),
                 resource("key", ResourceType.ANTHROPIC_API_KEY, "sk-ant-oat01-b"),
+                resource("openai", ResourceType.OPENAI_API_KEY, "sk-ant-oat01-c"),
                 AdeProperties.Resource("unknown", ResourceType.CLAUDE_SUBSCRIPTION, "abc", lastDay = LocalDate.parse("2027-01-08")),
             ),
         )
 
-        assertEquals(listOf(Level.FAIL, Level.FAIL, Level.WARN, Level.WARN), found.map { it.level })
+        assertEquals(listOf(Level.FAIL, Level.FAIL, Level.FAIL, Level.WARN, Level.WARN), found.map { it.level })
         assertTrue(found.last().message.contains("last-day"))
         assertEquals(emptyList<String>(), requests)
     }
