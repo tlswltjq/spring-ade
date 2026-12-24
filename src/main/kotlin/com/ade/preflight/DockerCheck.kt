@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.ResourceType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
@@ -16,7 +17,7 @@ import java.time.Duration
 class DockerCheck(
     private val settings: Settings,
     // 테스트가 바꾼다.
-    private val targets: ProbeTargets = ProbeTargets(),
+    private val targets: ProbeTargets = ProbeTargets(clis = clis(settings.properties.resources)),
 ) {
     private val properties: AdeProperties = settings.properties
     private val docker = CommandLine("docker", Duration.ofSeconds(30))
@@ -83,6 +84,15 @@ class DockerCheck(
     companion object {
         private const val ENGINE = 28
         private const val INSTALL = "Docker Desktop을 켭니다. WSL이면 Docker Desktop의 Settings > Resources > WSL integration에서 이 배포판을 켭니다. Linux면 sudo systemctl start docker입니다."
+
+        // 적어 둔 자원으로 돌릴 수 있는 CLI. 적은 자원이 없으면 Claude Code를 본다.
+        fun clis(resources: List<AdeProperties.Resource>): List<AgentCli> =
+            resources.map {
+                when (it.type) {
+                    ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY -> AgentCli.CLAUDE
+                    ResourceType.OPENAI_API_KEY -> AgentCli.CODEX
+                }
+            }.distinct().ifEmpty { listOf(AgentCli.CLAUDE) }
 
         // docker run --memory가 받는 값. 예: 4g, 1.5g, 6gb, 512m
         fun bytes(memory: String): Long? {

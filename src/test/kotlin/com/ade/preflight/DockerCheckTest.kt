@@ -41,10 +41,10 @@ class DockerCheckTest(
         // 이 점검이 만들지 않은 것은 지우지 않는다.
         Files.createDirectories(temp.resolve("ade/containers/other"))
 
-        val found: List<Finding> = check()
+        val found: List<Finding> = check(targets = ProbeTargets(listOf(AgentCli.CLAUDE, AgentCli.CODEX)))
 
         assertEquals(emptyList<String>(), found.filter { it.level != Level.OK }.map { it.message })
-        assertTrue(found.any { it.message.contains("Claude Code 2.") }, found.map { it.message }.toString())
+        listOf("Claude Code 2.", "Codex 0.", "(https://api.anthropic.com)", "(https://api.openai.com)").forEach { text -> assertTrue(found.any { it.message.contains(text) }, found.map { it.message }.toString()) }
         assertEquals("", docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-preflight-"))
         assertEquals(listOf("other"), temp.resolve("ade/containers").listDirectoryEntries().map { it.name })
     }
@@ -61,11 +61,11 @@ class DockerCheckTest(
     @Test
     @DisplayName("막혀야 할 주소가 열려 있거나 열려야 할 주소가 막혀 있으면 실패한다")
     fun findsWrongRoutes() {
-        val targets = ProbeTargets(allowed = "https://example.com", denied = listOf("https://1.1.1.1", "https://services.gradle.org"))
+        val targets = ProbeTargets(listOf(AgentCli.CLAUDE.copy(url = "https://example.com")), denied = listOf("https://1.1.1.1", "https://services.gradle.org"))
 
         val found: List<String> = failures(targets = targets)
 
-        assertEquals(listOf("proxy가 모델 API를 막고 있습니다.", "agent의 container가 격리되지 않습니다. 열려 있는 것: 허용하지 않은 주소(proxy의 응답: 403 200)"), found)
+        assertEquals(listOf("proxy가 모델 API(https://example.com)를 막고 있습니다.", "agent의 container가 격리되지 않습니다. 열려 있는 것: 허용하지 않은 주소(proxy의 응답: 403 200)"), found)
     }
 
     @Test
