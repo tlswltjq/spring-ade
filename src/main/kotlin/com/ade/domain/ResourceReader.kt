@@ -11,6 +11,10 @@ class ResourceReader(
 ) {
     fun readAll(): List<ResourceState> = agentResources.all.map { read(it) }
 
-    fun read(resource: AgentResource) =
-        ResourceState(resource, resourceRepository.readUsage(resource.name), resourceRepository.findLastQuotas(resource.name))
+    fun read(resource: AgentResource) = ResourceState(
+        resource,
+        resourceRepository.readUsage(resource.name),
+        resourceRepository.findLastQuotas(resource.name),
+        resourceRepository.findLastLimit(resource.name),
+    )
 }

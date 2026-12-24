@@ -11,6 +11,8 @@ import com.ade.testAgent
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -45,9 +47,15 @@ class ConcurrentWorkerTest {
 
                 // 함께 실행된 수의 최댓값.
                 val running = Peaks()
+                // 느린 컴퓨터에서도 겹치도록, 처음 셋은 함께 실행될 때까지 기다린다.
+                val together = CountDownLatch(3)
                 agentRunner.behavior = { job ->
                     val resource: String = job.assignment.reservation.resource.name
-                    running.during("all", resource) { Thread.sleep(50) }
+                    running.during("all", resource) {
+                        together.countDown()
+                        together.await(10, TimeUnit.SECONDS)
+                        Thread.sleep(20)
+                    }
                     // 쓴 양을 모르면 예약한 금액이 빠져, 작업을 다 하기 전에 예산이 떨어진다.
                     AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(emptyList(), complete = true))
                 }

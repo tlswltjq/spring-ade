@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝낸다.
+// 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
 @Component
 @ConditionalOnWorker
 class AttemptRunner(
@@ -28,9 +28,12 @@ class AttemptRunner(
         val result: AgentResult = runAgent(claimed, assignment)
         transactionTemplate.executeWithoutResult {
             taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
-            if (result.outcome != AgentOutcome.SUCCEEDED) {
-                // 취소를 받았으면 CANCELED가 된다.
-                taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
+            // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
+            when (result.outcome) {
+                AgentOutcome.SUCCEEDED -> {}
+                // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
+                AgentOutcome.LIMIT_EXCEEDED -> taskMover.move(claimed.task, TaskStatus.QUEUED)
+                else -> taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
             }
         }
         if (result.outcome != AgentOutcome.SUCCEEDED) {

@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.LastLimit
 import com.ade.domain.LastQuota
 import com.ade.domain.QuotaUsage
 import com.ade.domain.ResourceUsage
@@ -57,4 +58,15 @@ class ResourceRepository(
             readAt = checkNotNull(row.instant("finished_at")),
         )
     }.list()
+
+    // 사용 한도에 걸린 마지막 시도. 거절됐다고 온 한도의 초기화 시각을 쓰고, 그런 것이 없으면 다 쓴 한도의 것을 쓴다.
+    fun findLastLimit(name: String): LastLimit? = jdbcClient.sql(
+        """
+        select a.finished_at,
+               coalesce(max(if(q.status = 'rejected', q.resets_at, null)), max(if(q.last_utilization >= 1, q.resets_at, null))) as resets_at
+          from task_attempt a left join task_attempt_quota q on q.attempt_id = a.id
+         where a.resource_name = ? and a.status = 'LIMIT_EXCEEDED'
+         group by a.id, a.finished_at order by a.finished_at desc, a.id limit 1
+        """,
+    ).param(name).query { row, _ -> LastLimit(checkNotNull(row.instant("finished_at")), row.instant("resets_at")) }.optional().orElse(null)
 }

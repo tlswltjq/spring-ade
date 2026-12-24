@@ -53,7 +53,7 @@ value class TaskId(val value: String)
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
 // 기다리거나 실행 중일 때 사람이 멈추면 CANCELED다.
-// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED나 CANCELED에서 QUEUED로 돌아가 다시 기다린다.
+// 실행 중에 서버가 멈췄거나 사용 한도에 걸렸으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED나 CANCELED에서 QUEUED로 돌아가 다시 기다린다.
 enum class TaskStatus {
     // 접수됐고 worker가 꺼내기를 기다린다.
     QUEUED,

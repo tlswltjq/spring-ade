@@ -33,7 +33,7 @@ class ResourceReserver(
             SelectionMode.FIXED -> "에이전트에 적은 자원입니다."
             SelectionMode.ORDERED -> "에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다."
             SelectionMode.AUTOMATIC -> {
-                val nextLoss: String = chosen.nextLoss(now)?.let { "한도의 초기화나 마지막 날이 $it(UTC)로 가장 가깝습니다" } ?: "한도의 초기화나 마지막 날을 모릅니다"
+                val nextLoss: String = chosen.nextLoss(now)?.let { "한도의 초기화나 마지막 날 가운데 이른 것이 ${it}입니다" } ?: "한도의 초기화나 마지막 날을 모릅니다"
                 "배분 규칙으로 골랐습니다. ${if (chosen.resource.type.billing == BillingType.SUBSCRIPTION) "구독이고" else "쓸 수 있는 구독이 없어 API key를 쓰고"}, $nextLoss."
             }
         }

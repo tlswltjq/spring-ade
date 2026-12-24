@@ -76,6 +76,14 @@ case "${scenario:-success}" in
         result success true ',"result":"You'"'"'ve hit your 5-hour limit","api_error_status":429,"api_error":"usage_limit_reached"'
         exit 1
         ;;
+    # 모델 하나에만 걸린 한도. 대표 한도로만 온다. 추가 사용량은 한도로 세지 않는다.
+    limit-of-model)
+        init
+        windows='"unifiedWindows":{"five_hour":{"utilization":0.4,"resetsAt":'$resets',"status":"allowed"},"overage":{"utilization":1,"resetsAt":'$((resets + 2000000))',"status":"rejected"}}'
+        echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":'$((resets + 400000))',"rateLimitType":"seven_day_opus",'"$windows"'}}'
+        result success true ',"result":"You'"'"'ve hit your Opus limit","api_error_status":429,"api_error":"usage_limit_reached"'
+        exit 1
+        ;;
     # 계정의 한도가 아니라 잠깐의 요청 제한이다.
     too-many-requests)
         begin

@@ -60,7 +60,8 @@ ade:
     root: /data/ade           # 대상 저장소의 clone과 작업 공간을 두는 폴더. 기본은 홈 폴더의 .ade다.
 ```
 
-- 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 계정의 사용 한도에 걸리면 `LIMIT_EXCEEDED`다. 둘 다 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다. 사람이 [다시 맡길 수 있다](#api).
+- 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다. 사람이 [다시 맡길 수 있다](#api). `budgetUsd`를 넘겨 멈춘 것도 같다.
+- 계정의 사용 한도에 걸리면 시도는 `LIMIT_EXCEEDED`로 끝나고 작업은 `QUEUED`로 돌아간다. 다시 맡기지 않아도 다른 자원으로 가거나 [초기화를 기다려](#자원) 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. 기다리지 않으려면 취소한다.
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
@@ -154,9 +155,10 @@ ade:
 - 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다. `openai-api-key`는 등록만 된다. 이것을 쓰는 실행기는 아직 없다.
 - 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
 - 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 쓸 수 있는 자원이 하나도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
+- 사용 한도에 걸린 자원은 초기화 시각까지 쓰지 않는다. 시각을 읽지 못했으면 한 시간 뒤에 다시 쓰고, 또 걸리면 다시 한 시간을 기다린다. 횟수는 제한하지 않는다.
 - 사용률은 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
 - 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
-- `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도를 본다.
+- `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도, 마지막으로 한도에 걸린 때를 본다.
 
 ## agent를 실행할 환경
 
@@ -301,6 +303,7 @@ curl localhost:8080/analyses/<id>
 ./gradlew unitTest        # Docker가 없는 곳에서. DB 테스트(@Tag("db"))도 뺀다.
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
+./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
 ```
 
 token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.
