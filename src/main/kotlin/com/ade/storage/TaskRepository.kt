@@ -7,6 +7,7 @@ import com.ade.domain.TaskStatus
 import jakarta.persistence.EntityManager
 import java.time.Instant
 import org.hibernate.exception.ConstraintViolationException
+import org.hibernate.exception.LockAcquisitionException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.support.TransactionTemplate
@@ -36,6 +37,15 @@ class TaskRepository(
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
         )
+        try {
+            insert(entity)
+        } catch (e: RuntimeException) {
+            // 같은 범위의 작업이 끝나거나 되돌려지는 순간과 겹치면 유일 제약을 확인하다가 deadlock이 날 수 있다. 겹친 것과 같이 다룬다.
+            throw if (generateSequence<Throwable>(e) { it.cause }.any { it is LockAcquisitionException }) ActiveTaskExistsException() else e
+        }
+    }
+
+    private fun insert(entity: TaskEntity) {
         rejectingOverlap {
             // 저장 하나가 트랜잭션이다. 유일 제약 위반을 여기서 알아채려고 그 안에서 바로 DB에 보낸다(flush).
             // 새 행이라 persist로 넣는다. save는 id가 있는 Entity를 기존 행으로 보고 먼저 조회한다(merge).

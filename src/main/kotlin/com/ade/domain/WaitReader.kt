@@ -5,7 +5,7 @@ import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
-// 기다리는 작업이 무엇을 기다리는지 읽는다. 저장해 둔 것이 아니라 지금 고른다면 어떻게 될지를 본다.
+// 기다리는 작업이나 분석이 무엇을 기다리는지 읽는다. 저장해 둔 것이 아니라 지금 고른다면 어떻게 될지를 본다.
 @Component
 class WaitReader(
     private val agentReader: AgentReader,
@@ -22,10 +22,18 @@ class WaitReader(
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
         if (history.attempts.lastOrNull()?.isReusable == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
         val agent: AgentProfile = agentReader.findFor(history.task)?.profile ?: return TaskWait(agentRegistered = false, emptyList())
+        return find(agent)
+    }
+
+    // 기다리는 분석이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다. 분석은 등록된 에이전트로만 접수한다.
+    fun find(analysis: Analysis): TaskWait? =
+        if (analysis.status == AnalysisStatus.QUEUED) find(agentReader.readForAnalysis(analysis.agentName).profile) else null
+
+    private fun find(agent: AgentProfile): TaskWait? {
         val candidates: List<AgentResource> = try {
             agentResources.candidates(agent)
         } catch (e: AgentRejectedException) {
-            // 꺼낼 때 FAILED로 끝난다(TaskClaimer).
+            // 꺼낼 때 FAILED로 끝난다(TaskClaimer, AnalysisClaimer).
             return null
         }
         val choice: ResourceChoice = resourceChooser.choose(agent, candidates.map { resourceReader.read(it) }, Instant.now(clock))
@@ -33,7 +41,7 @@ class WaitReader(
     }
 }
 
-// 작업이 실행되지 못하고 기다리는 이유.
+// 작업이나 분석이 실행되지 못하고 기다리는 이유.
 class TaskWait(
     // 맡을 에이전트가 등록되어 있는지. 기본 에이전트가 맡을 작업인데 아직 등록하지 않았거나 실행기가 작업을 맡지 않으면 false다.
     val agentRegistered: Boolean,

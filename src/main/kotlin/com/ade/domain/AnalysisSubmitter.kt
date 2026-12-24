@@ -22,6 +22,7 @@ class AnalysisSubmitter(
                 issueNumber = issueNumber,
                 agentName = agentName,
                 status = AnalysisStatus.QUEUED,
+                cancelRequested = false,
                 createdAt = Instant.now(clock),
             )
             try {
