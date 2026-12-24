@@ -29,6 +29,7 @@ class PullRequestRepository(
                 openedAt = pullRequest.openedAt,
                 endedAt = pullRequest.endedAt,
                 checkedAt = null,
+                commentsReadAt = null,
             ),
         )
         entityManager.flush()
@@ -40,12 +41,20 @@ class PullRequestRepository(
     fun findOpen(limit: Int): List<PullRequest> =
         pullRequestJpaRepository.findByStateOrderByCheckedAt(PullRequestState.OPEN.name, Limit.of(limit)).map { it.toDomain() }
 
-    // CI 실패를 고치려고 기다리는데 PR은 이미 끝난 작업.
+    // 고치려고 기다리는데 PR은 이미 끝난 작업.
     fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }
 
     // GitHub에서 읽으려 한 때를 적는다.
     fun markChecked(id: TaskId, checkedAt: Instant) {
         pullRequestJpaRepository.findById(id.value).orElseThrow().checkedAt = checkedAt
+        entityManager.flush()
+    }
+
+    // 댓글을 읽고 할 것이 없음을 마지막으로 확인한 때. 아직 없으면 null이다.
+    fun findCommentsReadAt(id: TaskId): Instant? = pullRequestJpaRepository.findByIdOrNull(id.value)?.commentsReadAt
+
+    fun markCommentsRead(id: TaskId, readAt: Instant) {
+        pullRequestJpaRepository.findById(id.value).orElseThrow().commentsReadAt = readAt
         entityManager.flush()
     }
 

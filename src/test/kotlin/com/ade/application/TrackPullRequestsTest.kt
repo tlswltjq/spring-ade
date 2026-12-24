@@ -34,7 +34,7 @@ class TrackPullRequestsTest(
 ) {
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request_comment", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
@@ -54,7 +54,7 @@ class TrackPullRequestsTest(
 
         // commit을 더한 뒤 병합했다. 서버는 병합한 뒤에야 보았다. 걸린 시간은 GitHub가 알려 준 때로 잰다.
         pullRequests.personCommits = 2
-        pullRequests.read = { PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z")) }
+        pullRequests.read = { PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z"), updatedAt = FakePullRequests.OPENED_AT) }
         val before: Double = mergedHours()
         trackPullRequests.execute()
         assertEquals("1|MERGED|${"b".repeat(40)}|2|2026-01-01 03:00:00", pullRequest("tsk_1"))
@@ -73,7 +73,7 @@ class TrackPullRequestsTest(
         pullRequests.read = { number ->
             read += number
             check(number != 1) { "GitHub" }
-            PullRequestSnapshot(PullRequestState.OPEN, "b".repeat(40), FakePullRequests.OPENED_AT, endedAt = null)
+            PullRequestSnapshot(PullRequestState.OPEN, "b".repeat(40), FakePullRequests.OPENED_AT, endedAt = null, updatedAt = FakePullRequests.OPENED_AT)
         }
 
         trackPullRequests.execute()

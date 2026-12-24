@@ -39,4 +39,6 @@ class PullRequestSnapshot(
     val openedAt: Instant,
     // 열려 있으면 없다.
     val endedAt: Instant?,
+    // PR이 마지막으로 바뀐 때. 댓글이 달려도 바뀐다.
+    val updatedAt: Instant,
 )

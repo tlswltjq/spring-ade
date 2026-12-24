@@ -4,12 +4,14 @@ import com.ade.MySqlTestConfiguration
 import javax.sql.DataSource
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 
 // 행이 있는 table에 다음 migration이 적용되는지 본다. DB를 비우고 다시 만들며, 끝나면 최신 상태로 돌려놓는다.
@@ -164,6 +166,30 @@ class TaskMigrationTest(
                 listOf("tsk_1|12|OPEN|2026-01-02"),
                 jdbcClient.sql("select concat_ws('|', task_id, pr_number, state, date(opened_at)) from pull_request").query(String::class.java).list(),
             )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V19 전에 고친 CI 실패는 그대로 남고, 같은 commit을 다시 고치지 못한다. 댓글로 시킨 것은 같은 commit에도 적는다")
+    fun keepsCiFixesFromBeforeV19() {
+        flyway("latest").clean()
+        try {
+            flyway("18").migrate()
+            jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").update()
+            jdbcClient.sql("insert into task_fix (task_id, fix_number, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 1, 'c1', 'build', 'log', '2026-01-01')").update()
+
+            flyway("latest").migrate()
+
+            assertEquals("CI c1", jdbcClient.sql("select concat(kind, ' ', ci_commit) from task_fix").query(String::class.java).single())
+            assertThrows(DuplicateKeyException::class.java) {
+                jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 2, 'CI', 'c1', 'build', 'log', '2026-01-01')").update()
+            }
+            val request = "insert into task_fix (task_id, fix_number, kind, head_commit, request_url, request_author, requested_at, request_text, created_at) values ('tsk_1', ?, 'REVIEW', 'c1', 'url', 'octo', '2026-01-01', '/ade', '2026-01-01')"
+            jdbcClient.sql(request).param(2).update()
+            assertThrows(DuplicateKeyException::class.java) { jdbcClient.sql(request).param(3).update() }
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

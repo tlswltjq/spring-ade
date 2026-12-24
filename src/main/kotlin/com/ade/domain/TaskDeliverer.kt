@@ -37,7 +37,7 @@ class TaskDeliverer(
                 workspaceManager.push(task, pullRequestWriter.title(task))
             } else {
                 fixGuard.requireOpen(task)
-                workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id)), fix)
+                workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
             }
         } catch (e: FixDroppedException) {
             log.info("고친 것을 push하지 않는다: task={}, {}", task.id.value, e.reason)

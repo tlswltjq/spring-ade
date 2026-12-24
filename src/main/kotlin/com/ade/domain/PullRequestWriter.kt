@@ -1,19 +1,35 @@
 package com.ade.domain
 
-import com.ade.ConditionalOnWorker
 import org.springframework.stereotype.Component
 
 // PR의 제목과 본문을 쓴다. 본문은 저장된 시도에서 만들어, 서버를 다시 켠 뒤에도 같은 내용을 쓸 수 있다.
 @Component
-@ConditionalOnWorker
 class PullRequestWriter {
     // commit 메시지로도 쓴다.
     fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
 
-    // CI 실패를 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다.
-    fun fixMessage(history: TaskHistory): String {
+    // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다.
+    fun fixMessage(history: TaskHistory, fix: TaskFix): String {
         val response: String = quote(history.attempts.last().finalResponse)
-        return "CI 실패를 고친다 (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+        val subject: String = when (fix.cause) {
+            is FixCause.CiFailure -> "CI 실패를 고친다"
+            is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
+        }
+        return "$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+    }
+
+    // 고치기가 끝난 뒤 PR에 다는 댓글.
+    fun fixReport(fix: TaskFix, result: FixResult, response: String?): String {
+        val changed: String = if (result == FixResult.PUSHED) "고쳐서 commit을 하나 더했다" else "보았고, 파일은 고치지 않았다"
+        return "${describe(fix)} $changed.\n\n${quote(response)}"
+    }
+
+    fun fixFailure(fix: TaskFix, reason: String?): String =
+        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
+
+    private fun describe(fix: TaskFix): String = when (val cause: FixCause = fix.cause) {
+        is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
+        is FixCause.ReviewRequest -> "[댓글](${cause.url})로 시킨 것을"
     }
 
     fun body(history: TaskHistory): String {

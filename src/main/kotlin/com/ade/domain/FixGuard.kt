@@ -3,7 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import org.springframework.stereotype.Component
 
-// CI 실패를 고칠 PR이 아직 열려 있는지 GitHub에서 확인한다. 1분마다 읽어 둔 것(PullRequestTracker)은 늦을 수 있다.
+// 고칠 PR이 아직 열려 있는지 GitHub에서 확인한다. 1분마다 읽어 둔 것(PullRequestTracker)은 늦을 수 있다.
 @Component
 @ConditionalOnWorker
 class FixGuard(

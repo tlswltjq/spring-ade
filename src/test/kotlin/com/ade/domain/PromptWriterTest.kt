@@ -99,13 +99,25 @@ class PromptWriterTest {
 
         val prompt: String = promptWriter.write(
             task(scope = "auth"),
-            TaskFix(TaskId("tsk_1"), 1, "c1", "build, lint", "[build / 테스트]\n```\nLoginTest 실패", Instant.EPOCH, result = null, finishedAt = null),
+            TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build, lint", "[build / 테스트]\n```\nLoginTest 실패"), Instant.EPOCH, result = null, finishedAt = null),
         )
 
         listOf("# 할 일: 실패한 CI 고치기", "(build, lint)", "git diff pr-base HEAD", "\n````\n[build / 테스트]\n```\nLoginTest 실패\n````\n", "# 배경: 이 PR이 맡은 이슈 #12", "`auth` 범위만", "로그인을 고친다").forEach {
             assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
         }
         assertFalse(prompt.contains("# 할 일: 이슈"))
+    }
+
+    @Test
+    @DisplayName("댓글로 시킨 것을 할 때는 댓글이 할 일이고 이슈는 배경이다")
+    fun writesReviewRequest() {
+        issue(12, "로그인을 고친다")
+        val request = FixCause.ReviewRequest("https://github.com/octo/sample/pull/1#issuecomment-1", "octo", Instant.EPOCH, "## PR의 댓글: octo\n\n/ade 이름을 바꾼다")
+
+        val prompt: String = promptWriter.write(task(), TaskFix(TaskId("tsk_1"), 1, "c1", request, Instant.EPOCH, result = null, finishedAt = null))
+
+        listOf("# 할 일: PR의 댓글로 시킨 것", "git diff pr-base HEAD", "/ade 이름을 바꾼다", "# 배경: 이 PR이 맡은 이슈 #12").forEach { assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt") }
+        assertFalse(prompt.contains("CI"))
     }
 
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {

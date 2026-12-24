@@ -3,7 +3,7 @@ package com.ade.domain
 import com.ade.storage.TaskFixRepository
 import org.springframework.stereotype.Component
 
-// CI 실패를 고친 기록을 읽는다.
+// PR을 고친 기록을 읽는다.
 @Component
 class TaskFixReader(
     private val taskFixRepository: TaskFixRepository,

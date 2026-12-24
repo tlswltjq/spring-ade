@@ -21,7 +21,7 @@ interface RunMetrics {
     fun pullRequestEnded(state: PullRequestState, took: Duration, helped: Boolean)
 
     // CI 실패를 고치는 일이 끝났다. 고치지 못한 것은 taskEnded가 센다.
-    fun fixFinished(result: FixResult)
+    fun fixFinished(kind: FixKind, result: FixResult)
 
     // 끊긴 작업을 정리했다.
     fun recovered(moment: RecoveryMoment, recovery: Recovery)

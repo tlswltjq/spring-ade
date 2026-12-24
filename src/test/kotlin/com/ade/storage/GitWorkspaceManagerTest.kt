@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubConnection
 import com.ade.domain.ResourceCredentials
@@ -309,7 +310,7 @@ class GitWorkspaceManagerTest(
     }
 
     private fun fixOf(task: Task) =
-        TaskFix(task.id, 1, git.run(origin, "rev-parse", task.branchName).trim(), "build", "log", Instant.EPOCH, result = null, finishedAt = null)
+        TaskFix(task.id, 1, git.run(origin, "rev-parse", task.branchName).trim(), FixCause.CiFailure("build", "log"), Instant.EPOCH, result = null, finishedAt = null)
 
     private fun commitTo(branch: String, file: String, content: String) {
         git.run(origin, "checkout", "--quiet", branch)

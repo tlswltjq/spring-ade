@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했으면 고치기를 시작한다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
+// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나 사람이 댓글로 시켰으면 고치기를 시작한다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
 @Component
 @ConditionalOnWorker
 class PullRequestTracker(
@@ -18,7 +18,8 @@ class PullRequestTracker(
     private val pullRequests: PullRequests,
     private val ciRuns: CiRuns,
     private val taskReader: TaskReader,
-    private val fixStarter: FixStarter,
+    private val ciFixStarter: CiFixStarter,
+    private val reviewFixStarter: ReviewFixStarter,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
@@ -49,7 +50,10 @@ class PullRequestTracker(
         val task: Task = taskReader.read(known.taskId)
         val now: PullRequestSnapshot = pullRequests.read(task.repo, known.number)
         if (now.state != PullRequestState.OPEN || now.headCommit != known.headCommit) save(known, now, task.repo)
-        if (now.state == PullRequestState.OPEN) trackCi(task, now.headCommit, known.ciStatus.takeIf { now.headCommit == known.headCommit })
+        if (now.state != PullRequestState.OPEN) return
+        // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
+        if (reviewFixStarter.start(task, now)) return
+        trackCi(task, now.headCommit, known.ciStatus.takeIf { now.headCommit == known.headCommit })
     }
 
     private fun save(known: PullRequest, now: PullRequestSnapshot, repo: String) {
@@ -65,7 +69,7 @@ class PullRequestTracker(
     private fun trackCi(task: Task, headCommit: String, known: CiStatus?) {
         val status: CiStatus? = ciRuns.readStatus(task.repo, headCommit)
         if (status != known) transactionTemplate.executeWithoutResult { pullRequestRepository.updateCi(task.id, status) }
-        if (status == CiStatus.FAILED) fixStarter.start(task, headCommit)
+        if (status == CiStatus.FAILED) ciFixStarter.start(task, headCommit)
     }
 
     // 고치기를 기다리는 사이에 PR이 끝났다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
@@ -79,7 +83,7 @@ class PullRequestTracker(
     }
 
     companion object {
-        // 한 번에 읽는 수. 1분마다 읽으면 GitHub의 요청 한도(한 시간에 5,000번)를 넘지 않는다. PR마다 많아야 서너 번 부른다.
+        // 한 번에 읽는 수. 1분마다 읽으면 GitHub의 요청 한도(한 시간에 5,000번)를 넘지 않는다. PR마다 두세 번 부르고, 댓글이 바뀌었을 때만 세 번쯤 더 부른다.
         private const val BATCH = 20
     }
 }

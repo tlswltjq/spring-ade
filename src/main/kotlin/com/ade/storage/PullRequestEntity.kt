@@ -37,4 +37,7 @@ class PullRequestEntity(
 
     @Column(name = "checked_at")
     var checkedAt: Instant?,
+
+    @Column(name = "comments_read_at")
+    var commentsReadAt: Instant?,
 )

@@ -18,11 +18,26 @@ class TaskFixEntity(
     @Column(name = "head_commit", nullable = false, length = 64)
     val headCommit: String,
 
-    @Column(name = "failed_jobs", nullable = false, length = 1000)
-    val failedJobs: String,
+    @Column(name = "kind", nullable = false, length = 20)
+    val kind: String,
 
-    @Column(name = "failure_log", nullable = false, columnDefinition = "mediumtext")
-    val failureLog: String,
+    @Column(name = "failed_jobs", length = 1000)
+    val failedJobs: String?,
+
+    @Column(name = "failure_log", columnDefinition = "mediumtext")
+    val failureLog: String?,
+
+    @Column(name = "request_url", length = 500)
+    val requestUrl: String?,
+
+    @Column(name = "request_author", length = 100)
+    val requestAuthor: String?,
+
+    @Column(name = "requested_at")
+    val requestedAt: Instant?,
+
+    @Column(name = "request_text", columnDefinition = "mediumtext")
+    val requestText: String?,
 
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant,
