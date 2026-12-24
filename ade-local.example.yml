@@ -1,6 +1,6 @@
 # 이 컴퓨터에서만 쓰는 설정의 예시. 복사한 뒤 "채운다"라고 적은 곳에 값을 넣는다. ade-local.yml은 commit되지 않는다.
 #   cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml
-# 채운 뒤 ./gradlew preflight로 확인한다. 설정마다의 뜻은 README에 있다.
+# 채운 뒤 ./gradlew preflight로 확인한다. 순서는 docs/running.md에, 설정마다의 뜻은 README에 있다.
 
 spring:
   datasource:
@@ -37,5 +37,5 @@ ade:
 #      # 이 key로 쓸 수 있는 추정 비용의 합(달러).
 #      budget-usd: 10
 
-  # 에이전트를 적지 않은 작업을 맡을 에이전트. 서버를 켠 뒤 이 이름으로 등록한다(README의 "에이전트").
+  # 에이전트를 적지 않은 작업을 맡을 에이전트. 서버를 켠 뒤 이 이름으로 등록한다(docs/running.md).
   default-agent: kotlin-backend
