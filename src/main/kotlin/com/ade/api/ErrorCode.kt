@@ -45,6 +45,8 @@ enum class ErrorCode(
     DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝난 뒤 다시 맡겨 주세요."),
     // 접수하는 동안 같은 이슈의 다른 분석이 연달아 끝났다. 다시 요청하면 된다.
     ANALYSIS_SUBMIT_CONFLICT("ADE-023", HttpStatus.CONFLICT, "같은 이슈의 분석 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
+    PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
+    PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 버렸거나 다른 내용으로 맡긴 제안입니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),

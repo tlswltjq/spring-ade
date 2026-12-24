@@ -1,10 +1,13 @@
 package com.ade.api
 
+import com.ade.application.AcceptProposal
+import com.ade.application.DiscardProposal
 import com.ade.application.GetAnalysis
 import com.ade.application.SubmitAnalysis
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisSubmission
+import com.ade.domain.ProposalRecord
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Instant
@@ -20,6 +23,8 @@ import org.springframework.web.bind.annotation.RestController
 class AnalysisController(
     private val submitAnalysis: SubmitAnalysis,
     private val getAnalysis: GetAnalysis,
+    private val acceptProposal: AcceptProposal,
+    private val discardProposal: DiscardProposal,
 ) {
     // 분석을 접수한다. 새로 만들었으면 201, 같은 이슈의 분석이 진행 중이라 그것을 돌려주면 200이다. 그 분석의 에이전트가 다르면 409다.
     @PostMapping("/analyses")
@@ -37,12 +42,34 @@ class AnalysisController(
 
     @GetMapping("/analyses/{id}")
     fun get(@PathVariable id: String): AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+
+    // 제안을 작업으로 맡긴다. 답은 POST /tasks와 같다. 같은 요청을 다시 보내면 200과 그 작업이고, 이미 다르게 정한 제안이면 409다.
+    @PostMapping("/analyses/{id}/proposals/{number}/accept")
+    fun accept(@PathVariable id: String, @PathVariable number: Int, @RequestBody(required = false) request: AcceptRequest?): ResponseEntity<TaskResponse> {
+        TaskController.validate(request?.scope, request?.instruction)
+        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent))
+    }
+
+    // 맡기지 않을 제안을 버린다. 이미 버렸으면 그대로 200이고, 이미 맡겼으면 409다.
+    @PostMapping("/analyses/{id}/proposals/{number}/discard")
+    fun discard(@PathVariable id: String, @PathVariable number: Int): AnalysisResponse {
+        discardProposal.execute(AnalysisId(id), number)
+        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+    }
 }
 
 class AnalysisRequest(
     val repo: String?,
     val issue: Int?,
     // 실행기가 SPRING_AI인 에이전트의 이름.
+    val agent: String?,
+)
+
+// 적지 않은 scope와 instruction은 제안의 것을 그대로 쓴다.
+class AcceptRequest(
+    val scope: String?,
+    val instruction: String?,
+    // 작업을 맡을 에이전트의 이름. 없으면 기본 에이전트다.
     val agent: String?,
 )
 
@@ -81,7 +108,7 @@ class AnalysisResponse(
             agent = record.analysis.agentName,
             status = record.analysis.status.name,
             summary = record.summary,
-            proposals = record.proposals.mapIndexed { index, it -> ProposalResponse(index + 1, it.scope, it.instruction, it.reason, it.evidenceFiles) },
+            proposals = record.proposals.map { ProposalResponse.from(it) },
             failureReason = record.failureReason,
             commit = record.commit,
             agentVersion = record.agentVersion,
@@ -106,7 +133,18 @@ class ProposalResponse(
     val instruction: String,
     val reason: String,
     val evidenceFiles: List<String>,
-)
+    // ACCEPTED(그대로 맡겼다), EDITED(고쳐서 맡겼다), DISCARDED(버렸다). 아직 정하지 않았으면 null이다.
+    val decision: String?,
+    // 맡겨서 만들어진 작업.
+    val taskId: String?,
+    val decidedAt: Instant?,
+) {
+    companion object {
+        fun from(record: ProposalRecord) = with(record.proposal) {
+            ProposalResponse(record.number, scope, instruction, reason, evidenceFiles, record.decision?.type?.name, record.decision?.taskId?.value, record.decision?.decidedAt)
+        }
+    }
+}
 
 // 요청 본문의 값이 올바르지 않다.
 class InvalidAnalysisRequestException : RuntimeException()

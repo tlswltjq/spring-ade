@@ -292,6 +292,19 @@ curl localhost:8080/analyses/<id>
 - 시간과 금액의 상한은 에이전트에, 모델 호출 수(40번)와 도구 호출 수(150번)의 상한은 설정 `ade.analysis`에 있다. 하나라도 닿으면 `FAILED`이고 `failureReason`에 남는다. 다음 호출이 예약한 금액(상한의 1.2배)을 넘길 수 있으면 미리 멈춘다.
 - 분석하는 중에 서버가 멈추면 `INTERRUPTED`로 끝난다. 쓴 양을 알 수 없어 예약한 금액을 모두 예산에서 뺀다. 저절로 다시 실행하지 않으므로 필요하면 새로 맡긴다.
 
+제안은 사람이 고른 것만 작업이 된다. 번호는 `proposals`의 `number`다.
+
+```
+curl -X POST localhost:8080/analyses/<id>/proposals/1/accept
+curl -X POST localhost:8080/analyses/<id>/proposals/2/accept -H 'Content-Type: application/json' \
+  -d '{"scope":"login","instruction":"로그인만 고친다","agent":"kotlin-backend"}'
+curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
+```
+
+- `scope`와 `instruction`은 고칠 때만 적는다. `agent`가 없으면 기본 에이전트가 맡는다. 답과 그 뒤의 일은 `POST /tasks`와 같다.
+- 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
+- 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
+
 ## 코드 규칙
 
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.

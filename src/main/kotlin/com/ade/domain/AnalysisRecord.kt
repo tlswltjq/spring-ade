@@ -48,9 +48,34 @@ class AnalysisRecord(
     // 예산에서 뺀 금액.
     val chargedUsd: BigDecimal?,
     val finishedAt: Instant?,
-    // 번호는 1부터고, 목록의 순서와 같다.
-    val proposals: List<Proposal>,
+    // 번호 순서다.
+    val proposals: List<ProposalRecord>,
 )
+
+// 저장한 제안.
+class ProposalRecord(
+    // 1부터 센다.
+    val number: Int,
+    val proposal: Proposal,
+    // 사람이 아직 정하지 않았으면 null이다.
+    val decision: ProposalDecision?,
+)
+
+// 사람이 제안을 어떻게 했는지. 한번 정하면 바꾸지 않는다.
+class ProposalDecision(
+    val type: ProposalDecisionType,
+    // 맡겨서 만들어진 작업. 버렸으면 없다.
+    val taskId: TaskId?,
+    val decidedAt: Instant,
+)
+
+enum class ProposalDecisionType {
+    // 그대로 맡겼다.
+    ACCEPTED,
+    // 범위나 지시를 고쳐서 맡겼다.
+    EDITED,
+    DISCARDED,
+}
 
 // 꺼내서 RUNNING으로 바꾼 분석.
 class ClaimedAnalysis(
@@ -67,6 +92,12 @@ class AnalysisSubmission(
 
 // 그 id의 분석이 없다.
 class AnalysisNotFoundException : RuntimeException()
+
+// 그 분석에 그 번호의 제안이 없다.
+class ProposalNotFoundException : RuntimeException()
+
+// 이미 다르게 정한 제안이다. 새로 정한 것을 조용히 버리지 않으려고 거절한다.
+class ProposalAlreadyDecidedException : RuntimeException()
 
 // 같은 이슈의 분석이 이미 진행 중이다. 저장소(AnalysisRepository)가 유일 제약 위반을 이 예외로 바꾼다.
 class ActiveAnalysisExistsException : RuntimeException()
