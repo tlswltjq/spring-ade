@@ -33,6 +33,10 @@ class TaskAttemptEntity(
     @Column(name = "agent_name", nullable = false, length = 100)
     val agentName: String,
 
+    // 에이전트를 설정 파일에 적던 때의 시도면 없다.
+    @Column(name = "agent_version")
+    val agentVersion: Int?,
+
     @Column(name = "executor", nullable = false, length = 30)
     val executor: String,
 

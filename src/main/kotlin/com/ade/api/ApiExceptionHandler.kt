@@ -1,7 +1,12 @@
 package com.ade.api
 
 import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.AgentNotFoundException
+import com.ade.domain.AgentNotRegisteredException
+import com.ade.domain.AgentRejectedException
+import com.ade.domain.AgentRejection
 import com.ade.domain.AnotherTaskActiveException
+import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
@@ -49,6 +54,28 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(TaskNotCancelableException::class)
     fun taskNotCancelable(e: TaskNotCancelableException): ResponseEntity<Any> = respond(ErrorCode.TASK_NOT_CANCELABLE)
+
+    @ExceptionHandler(InvalidAgentRequestException::class)
+    fun invalidAgentRequest(e: InvalidAgentRequestException): ResponseEntity<Any> = respond(ErrorCode.INVALID_AGENT_REQUEST)
+
+    @ExceptionHandler(AgentNotFoundException::class)
+    fun agentNotFound(e: AgentNotFoundException): ResponseEntity<Any> = respond(ErrorCode.AGENT_NOT_FOUND)
+
+    @ExceptionHandler(AgentNotRegisteredException::class)
+    fun agentNotRegistered(e: AgentNotRegisteredException): ResponseEntity<Any> = respond(ErrorCode.AGENT_NOT_REGISTERED)
+
+    @ExceptionHandler(DifferentAgentException::class)
+    fun differentAgent(e: DifferentAgentException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_AGENT)
+
+    @ExceptionHandler(AgentRejectedException::class)
+    fun agentRejected(e: AgentRejectedException): ResponseEntity<Any> = respond(
+        when (e.rejection) {
+            AgentRejection.RESOURCE_NOT_REGISTERED -> ErrorCode.RESOURCE_NOT_REGISTERED
+            AgentRejection.RESOURCE_NOT_SUPPORTED -> ErrorCode.RESOURCE_NOT_SUPPORTED
+            AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> ErrorCode.RESOURCE_BUDGET_TOO_SMALL
+            AgentRejection.SELECTION_NOT_SUPPORTED -> ErrorCode.SELECTION_NOT_SUPPORTED
+        },
+    )
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

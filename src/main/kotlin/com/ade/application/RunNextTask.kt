@@ -33,7 +33,7 @@ class RunNextTask(
 
     private fun run(claimed: ClaimedTask) {
         // 서버가 멈췄다 켜졌으면 agent는 이미 끝났을 수 있다. 그 뒤의 단계는 다시 해도 결과가 같다.
-        val agentSucceeded: Boolean = claimed.agentFinished || attemptRunner.run(claimed).outcome == AgentOutcome.SUCCEEDED
+        val agentSucceeded: Boolean = claimed.assignment?.let { attemptRunner.run(claimed, it).outcome == AgentOutcome.SUCCEEDED } ?: true
         if (agentSucceeded && changeVerifier.verify(claimed)) {
             taskDeliverer.deliver(claimed)
         }

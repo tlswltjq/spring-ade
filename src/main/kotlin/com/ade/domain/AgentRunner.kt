@@ -13,6 +13,7 @@ interface AgentRunner {
 // agent에 맡길 일. 서버가 준비를 마친 상태다(TaskPreparer).
 class AgentJob(
     val attempt: TaskAttempt,
+    val assignment: AgentAssignment,
     val workspace: Workspace,
     // 실행할 Docker image.
     val image: String,

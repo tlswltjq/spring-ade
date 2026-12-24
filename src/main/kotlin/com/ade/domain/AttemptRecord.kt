@@ -8,6 +8,8 @@ class AttemptRecord(
     val number: Int,
     val status: AttemptStatus,
     val agentName: String,
+    // 에이전트를 설정 파일에 적던 때의 시도면 없다.
+    val agentVersion: Int?,
     val executor: AgentExecutor,
     val model: String,
     val resourceName: String,

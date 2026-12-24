@@ -1,6 +1,5 @@
 package com.ade
 
-import com.ade.domain.AgentExecutor
 import com.ade.domain.ResourceType
 import java.math.BigDecimal
 import java.nio.file.Path
@@ -15,8 +14,8 @@ class AdeProperties(
     val repositories: List<Repository> = emptyList(),
     // agent를 실행할 때 쓰는 구독과 API key.
     val resources: List<Resource> = emptyList(),
-    // 작업을 맡을 에이전트. worker를 끄지 않으면 필요하다.
-    val agent: Agent? = null,
+    // 에이전트를 적지 않은 작업을 맡을 에이전트의 이름. 에이전트는 API로 등록한다.
+    val defaultAgent: String? = null,
     val github: GitHub = GitHub(),
     // worker를 끄지 않으면 필요하다. 기본값은 application.yml에 있다.
     val workspace: Workspace? = null,
@@ -56,18 +55,6 @@ class AdeProperties(
         val lastDay: LocalDate? = null,
         // API key에만 적는다.
         val budgetUsd: BigDecimal? = null,
-    )
-
-    class Agent(
-        val name: String,
-        val executor: AgentExecutor = AgentExecutor.CLAUDE_CLI,
-        val model: String,
-        // 실행에 쓰는 자원의 name.
-        val resource: String,
-        val role: String? = null,
-        val allowedTools: List<String> = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)"),
-        val timeLimit: Duration = Duration.ofMinutes(30),
-        val budgetUsd: BigDecimal = BigDecimal(5),
     )
 
     class GitHub(

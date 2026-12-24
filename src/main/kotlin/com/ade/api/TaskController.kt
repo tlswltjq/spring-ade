@@ -25,7 +25,7 @@ class TaskController(
     private val cancelTask: CancelTask,
 ) {
     // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
-    // 그 작업의 지시가 다르면 409다.
+    // 그 작업의 지시나 에이전트가 다르면 409다.
     @PostMapping("/tasks")
     fun submit(@RequestBody request: TaskRequest): ResponseEntity<TaskResponse> {
         val repo: String = request.repo?.takeIf { REPO.matches(it) } ?: throw InvalidTaskRequestException()
@@ -40,7 +40,7 @@ class TaskController(
             throw InvalidTaskRequestException()
         }
 
-        val submission: Submission = submitTask.execute(repo, issue, scope, instruction)
+        val submission: Submission = submitTask.execute(repo, issue, scope, instruction, request.agent)
 
         val body: TaskResponse = TaskResponse.from(submission.task)
         if (!submission.created) {
@@ -82,6 +82,8 @@ class TaskRequest(
     val scope: String?,
     // agent에 이슈 내용과 함께 넘길 지시.
     val instruction: String?,
+    // 맡을 에이전트의 이름. 없으면 기본 에이전트다.
+    val agent: String?,
 )
 
 class TaskResponse(
@@ -90,6 +92,7 @@ class TaskResponse(
     val issue: Int,
     val scope: String?,
     val instruction: String?,
+    val agent: String?,
     val baseBranch: String,
     val status: String,
     // 취소를 받아 멈추는 중이다.
@@ -106,6 +109,7 @@ class TaskResponse(
             issue = task.issueNumber,
             scope = task.scope,
             instruction = task.instruction,
+            agent = task.agentName,
             baseBranch = task.baseBranch,
             status = task.status.name,
             cancelRequested = task.cancelRequested,

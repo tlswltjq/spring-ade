@@ -24,10 +24,10 @@ class AttemptRunner(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 실행은 오래 걸린다. 트랜잭션은 끝난 뒤 저장할 때만 연다.
-    fun run(claimed: ClaimedTask): AgentResult {
-        val result: AgentResult = runAgent(claimed)
+    fun run(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
+        val result: AgentResult = runAgent(claimed, assignment)
         transactionTemplate.executeWithoutResult {
-            taskAttemptRepository.finish(claimed.attempt.id, result, claimed.attempt.reservation.charge(result), Instant.now(clock))
+            taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
             if (result.outcome != AgentOutcome.SUCCEEDED) {
                 // 취소를 받았으면 CANCELED가 된다.
                 taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
@@ -39,10 +39,10 @@ class AttemptRunner(
         return result
     }
 
-    private fun runAgent(claimed: ClaimedTask): AgentResult {
+    private fun runAgent(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         var agentStarted = false
         return try {
-            val job: AgentJob = taskPreparer.prepare(claimed)
+            val job: AgentJob = taskPreparer.prepare(claimed, assignment)
             if (claimed.cancel.isReceived) {
                 AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)
             } else {

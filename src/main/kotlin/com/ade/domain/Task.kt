@@ -12,6 +12,8 @@ class Task(
     val scope: String?,
     // agent에 이슈 내용과 함께 넘길 지시.
     val instruction: String?,
+    // 맡을 에이전트의 이름. 버전은 실행할 때의 마지막 것이다. 없으면 에이전트를 고를 수 없던 때에 접수한 작업이고, 기본 에이전트가 맡는다.
+    val agentName: String?,
     // 작업 branch를 따고 PR을 보낼 기준 branch. 접수할 때의 설정값이다. 이후 설정이 바뀌어도 이 작업은 그대로 간다.
     val baseBranch: String,
     val status: TaskStatus,
@@ -34,6 +36,7 @@ class Task(
         issueNumber = issueNumber,
         scope = scope,
         instruction = instruction,
+        agentName = agentName,
         baseBranch = baseBranch,
         status = status,
         cancelRequested = false,
@@ -89,4 +92,5 @@ class TaskOrder(
     val issueNumber: Int,
     val scope: String?,
     val instruction: String?,
+    val agentName: String,
 )

@@ -8,11 +8,14 @@ class TaskAttempt(
     val taskId: TaskId,
     // 그 작업의 몇 번째 시도인지. 1부터 센다.
     val number: Int,
-    // 시작할 때의 설정값이다. 이후 설정이 바뀌어도 이 시도는 그대로다.
-    val agent: AgentProfile,
+    val startedAt: Instant,
+)
+
+// 시도를 맡은 에이전트와 자원. 시작할 때 정하고, 이후 에이전트를 고쳐도 이 시도는 그대로다.
+class AgentAssignment(
+    val agent: RegisteredAgent,
     // 실행에 쓰는 자원과 예약한 금액.
     val reservation: Reservation,
-    val startedAt: Instant,
 )
 
 // 시도의 id. "att_" + 16진수 32자.
@@ -38,8 +41,8 @@ enum class AttemptStatus {
 class ClaimedTask(
     val task: Task,
     val attempt: TaskAttempt,
-    // true면 이 시도의 agent는 이미 끝났고 고친 파일이 작업 공간에 있다. 검증부터 이어서 한다.
-    val agentFinished: Boolean,
+    // 없으면 이 시도의 agent는 이미 끝났고 고친 파일이 작업 공간에 있다. 검증부터 이어서 한다.
+    val assignment: AgentAssignment?,
     // 사람이 취소하면 온다.
     val cancel: CancelSignal,
 )

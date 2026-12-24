@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -44,6 +45,15 @@ class EndToEndTest(
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json: JsonMapper = JsonMapper.builder().build()
+
+    @BeforeEach
+    fun registerAgent() {
+        val agent: JsonNode = send(
+            HttpRequest.newBuilder(uri("/agents/kotlin-backend")).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("""{"model":"some-model","resources":["claude-main"]}""")),
+        )
+        assertEquals(1, agent["version"].asInt(), agent.toString())
+    }
 
     @Test
     @DisplayName("작업을 접수하면 agent가 고친 것을 검증하고 push해 PR을 열고, 쓴 token을 기록한다")

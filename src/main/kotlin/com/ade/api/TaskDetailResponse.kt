@@ -24,6 +24,8 @@ class AttemptResponse(
     val number: Int,
     val status: String,
     val agent: String,
+    // 에이전트를 설정 파일에 적던 때의 시도면 null이다.
+    val agentVersion: Int?,
     val model: String,
     val resource: String,
     val billing: String,
@@ -47,6 +49,7 @@ class AttemptResponse(
             number = attempt.number,
             status = attempt.status.name,
             agent = attempt.agentName,
+            agentVersion = attempt.agentVersion,
             model = attempt.model,
             resource = attempt.resourceName,
             billing = attempt.billing.name,

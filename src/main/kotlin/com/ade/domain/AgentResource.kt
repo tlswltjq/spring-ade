@@ -37,6 +37,9 @@ class AgentResource(
     fun reservationFor(agent: AgentProfile): BigDecimal? =
         budgetUsd?.let { (agent.budgetUsd * RESERVATION_RATIO).setScale(USD_SCALE, RoundingMode.UP) }
 
+    // 아무것도 쓰지 않았을 때 그 에이전트를 한 번은 실행할 수 있는지.
+    fun affords(agent: AgentProfile): Boolean = budgetUsd == null || checkNotNull(reservationFor(agent)) <= budgetUsd
+
     companion object {
         private val RESERVATION_RATIO = BigDecimal("1.2")
 
@@ -75,19 +78,18 @@ class AgentResources(
         }
     }
 
-    // 그 에이전트가 쓸 자원. 쓸 수 없는 자원이면 이유를 담아 IllegalArgumentException을 던진다.
-    fun get(agent: AgentProfile): AgentResource {
-        val resource: AgentResource = requireNotNull(all.find { it.name == agent.resourceName }) {
-            "에이전트 ${agent.name}의 자원 ${agent.resourceName}이 ade.resources에 없습니다."
+    // 그 에이전트가 쓸 수 있는 자원. 고르는 차례대로다. 하나라도 쓸 수 없으면 AgentRejectedException이다.
+    fun candidates(agent: AgentProfile): List<AgentResource> {
+        if (agent.selection.mode == SelectionMode.AUTOMATIC) {
+            return all.filter { it.type in agent.executor.resourceTypes && it.affords(agent) }
+                .ifEmpty { throw AgentRejectedException(AgentRejection.RESOURCE_NOT_REGISTERED) }
         }
-        require(resource.type in agent.executor.resourceTypes) {
-            "에이전트 ${agent.name}의 실행기 ${agent.executor}는 자원 ${resource.name}(${resource.type})을 쓸 수 없습니다."
+        return agent.selection.resources.map { name ->
+            val resource: AgentResource = all.find { it.name == name } ?: throw AgentRejectedException(AgentRejection.RESOURCE_NOT_REGISTERED)
+            if (resource.type !in agent.executor.resourceTypes) throw AgentRejectedException(AgentRejection.RESOURCE_NOT_SUPPORTED)
+            if (!resource.affords(agent)) throw AgentRejectedException(AgentRejection.RESOURCE_BUDGET_TOO_SMALL)
+            resource
         }
-        val reservation: BigDecimal? = resource.reservationFor(agent)
-        require(reservation == null || reservation <= resource.budgetUsd) {
-            "자원 ${resource.name}의 budget-usd가 에이전트 ${agent.name}을 한 번 실행할 때 예약하는 금액(${reservation?.stripTrailingZeros()?.toPlainString()})보다 작습니다."
-        }
-        return resource
     }
 }
 

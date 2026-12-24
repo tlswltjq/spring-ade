@@ -29,6 +29,9 @@ class TaskEntity(
     @Column(name = "instruction", length = 4000)
     val instruction: String?,
 
+    @Column(name = "agent_name", length = 50)
+    val agentName: String?,
+
     @Column(name = "base_branch", nullable = false, length = 200)
     val baseBranch: String,
 

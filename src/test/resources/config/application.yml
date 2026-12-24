@@ -24,7 +24,8 @@ ade:
       concurrency: 5
       budget-usd: 100
       last-day: 2100-12-31
-  agent:
-    name: kotlin-backend
-    model: some-model
-    resource: claude-main
+    - name: openai-key
+      type: openai-api-key
+      credential: test-openai-key
+      budget-usd: 100
+  default-agent: kotlin-backend
