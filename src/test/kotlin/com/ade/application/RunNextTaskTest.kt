@@ -276,7 +276,7 @@ class RunNextTaskTest(
 
         // 한 시간이 지났다.
         jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 1 hour").update()
-        jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 1 hour").update()
+        jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 1 hour, finished_at = finished_at - interval 1 hour").update()
         assertNull(getTask.execute(TaskId("tsk_3")).wait)
         assertEquals("claude", taskClaimer.claim()!!.assignment!!.agent.profile.name)
     }
@@ -427,6 +427,11 @@ class RunNextTaskTest(
                     "ifnull(q.status, '-'), ifnull(q.resets_at, '-')) from task_attempt_quota q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
                     "order by t.issue_number, q.quota_window",
             ),
+        )
+        // 한도에 복사해 둔 자원과 끝난 시각은 시도의 것과 같다.
+        assertEquals(
+            emptyList<String>(),
+            rows("select a.id from task_attempt_quota q join task_attempt a on a.id = q.attempt_id where (q.resource_name, q.finished_at) <> (a.resource_name, a.finished_at)"),
         )
     }
 

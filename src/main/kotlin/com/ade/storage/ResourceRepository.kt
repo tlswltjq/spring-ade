@@ -27,16 +27,17 @@ class ResourceRepository(
     }
 
     // 끝난 시도는 계속 쌓이므로 실행 중인 것과 쓴 금액이 있는 것만 읽는다. 구독으로 실행한 시도에는 쓴 금액이 없다.
+    // index를 MySQL이 고르게 두면 ix_task_attempt_resource를 골라 그 자원의 시도를 모두 읽을 때가 있다(끝난 시도 20,000개에서 확인).
     fun readUsage(name: String): ResourceUsage = jdbcClient.sql(
         """
         select sum(running) as running, coalesce(sum(reserved_usd), 0) as reserved_usd, coalesce(sum(charged_usd), 0) as charged_usd
           from (select count(*) as running, sum(reserved_usd) as reserved_usd, null as charged_usd from task_attempt where resource_name = :name and status = 'RUNNING'
                 union all
-                select 0, null, sum(charged_usd) from task_attempt where resource_name = :name and charged_usd is not null
+                select 0, null, sum(charged_usd) from task_attempt force index (ix_task_attempt_charged) where resource_name = :name and charged_usd is not null
                 union all
                 select count(*), sum(reserved_usd), null from analysis where resource_name = :name and status = 'RUNNING'
                 union all
-                select 0, null, sum(charged_usd) from analysis where resource_name = :name and charged_usd is not null) used
+                select 0, null, sum(charged_usd) from analysis force index (ix_analysis_charged) where resource_name = :name and charged_usd is not null) used
         """,
     ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
 
