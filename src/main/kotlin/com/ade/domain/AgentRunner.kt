@@ -54,7 +54,7 @@ class ModelUsage(
     val outputTokens: Long,
     val cacheReadTokens: Long,
     val cacheWriteTokens: Long,
-    // CLI가 가격표로 계산한 추정이다. 모르면 없다.
+    // CLI나 서버가 가격표로 계산한 추정이다. 모르면 없다.
     val estimatedCostUsd: BigDecimal?,
 )
 

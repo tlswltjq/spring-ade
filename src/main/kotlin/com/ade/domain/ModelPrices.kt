@@ -15,7 +15,7 @@ class ModelPrice(
     val input: BigDecimal,
     val output: BigDecimal,
     val cacheRead: BigDecimal,
-    // 5분 동안 남는 cache에 쓰는 가격.
+    // 가장 짧게 남는 cache에 쓰는 가격. Claude는 5분, OpenAI는 30분이다.
     val cacheWrite: BigDecimal,
 ) {
     init {

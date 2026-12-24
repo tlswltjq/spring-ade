@@ -1,5 +1,6 @@
 # 모델 API
 api.anthropic.com
+api.openai.com
 # Gradle 배포. services.gradle.org가 GitHub의 release 파일로 넘긴다.
 services.gradle.org
 downloads.gradle.org

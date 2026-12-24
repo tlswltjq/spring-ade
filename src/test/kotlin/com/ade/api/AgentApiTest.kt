@@ -158,6 +158,35 @@ class AgentApiTest(
     }
 
     @Test
+    @DisplayName("CODEX_CLI는 hook이 알아듣는 표기의 도구, 가격이 있는 모델, OpenAI의 API key만 받는다. 작업을 맡을 수 있다")
+    fun registersCodexAgent() {
+        fun body(tools: String, model: String = "gpt-6.2-sol", resource: String = "openai-key") =
+            """{"executor":"CODEX_CLI","model":"$model","resources":["$resource"],"allowedTools":[$tools]}"""
+        listOf(
+            body("\"WebFetch\"") to "422 ADE-016",
+            body("\"Edit(src/**)\"") to "422 ADE-016",
+            body("\"Bash(npm run test:*)\"") to "422 ADE-016",
+            body("\"Bash(git * main)\"") to "422 ADE-016",
+            body("\"Bash(*)\"") to "422 ADE-016",
+            body("\"Bash(cat 'a b')\"") to "422 ADE-016",
+            body("\"Edit\"", model = "no-price") to "422 ADE-017",
+            body("\"Edit\"", resource = "claude-main") to "422 ADE-014",
+        ).forEach { (body, expected) ->
+            val response: HttpResponse<String> = send("codex", body)
+            assertEquals(expected, "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}", body)
+        }
+        assertEquals("[]", get("/agents").body())
+
+        // 적지 않았을 때의 도구는 CLAUDE_CLI와 같다.
+        val defaults: JsonNode = put("codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"]}""")
+        assertEquals("""["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)"]""", defaults["allowedTools"].toString())
+        put("codex", body("\"Bash\",\"Bash(./gradlew -p auth test)\""))
+
+        assertEquals(201, submit("""{"repo":"octo/sample","issue":1,"agent":"codex"}""").statusCode())
+        assertThrows(AgentNotSuitableException::class.java) { agentReader.readForAnalysis("codex") }
+    }
+
+    @Test
     @DisplayName("이미 등록한 이름의 실행기는 어느 쪽으로도 바꿀 수 없고, 버전도 늘지 않는다")
     fun rejectsChangingExecutor() {
         put("backend", CODER)

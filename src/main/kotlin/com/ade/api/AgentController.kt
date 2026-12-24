@@ -67,7 +67,7 @@ class AgentRequest(
     }
 
     companion object {
-        // 도구를 정해 두지 않은 실행기(CLAUDE_CLI)의 기본값.
+        // 도구를 정해 두지 않은 실행기(CLAUDE_CLI, CODEX_CLI)의 기본값.
         private val DEFAULT_TOOLS = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)")
         private val DEFAULT_TIME_LIMIT: Duration = Duration.ofMinutes(30)
         private val DEFAULT_BUDGET = BigDecimal(5)

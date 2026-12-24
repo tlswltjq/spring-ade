@@ -45,8 +45,10 @@ ade:
   workspace:
     # 대상 저장소의 clone과 작업 공간을 두는 폴더. 저장소 하나의 clone과 실행 중인 작업의 파일이 들어갈 자리가 필요하다.
     root: ${user.home}/.ade
-  # 분석에 쓰는 모델의 token 100만 개당 가격(달러). 2026-12-24에 https://platform.claude.com/docs/en/about-claude/pricing 에서 확인했다.
-  # 다른 모델은 ade-local.yml에 더한다. 회사가 가격을 바꾸면 여기도 고쳐야 예산이 맞는다.
+  # 비용을 서버가 계산하는 실행기(SPRING_AI, CODEX_CLI)에 쓰는 모델의 token 100만 개당 가격(달러). 2026-12-24에 확인했다.
+  # Claude: https://platform.claude.com/docs/en/about-claude/pricing
+  # OpenAI: https://developers.openai.com/api/docs/pricing (입력이 token 272,000개까지일 때의 가격이고, cache 쓰기는 30분이다)
+  # 이름에 점이 있으면 "[이름]"으로 적는다. 다른 모델은 ade-local.yml에 더한다. 회사가 가격을 바꾸면 여기도 고쳐야 예산이 맞는다.
   model-prices:
     claude-opus-5-6:
       input: 4
@@ -58,3 +60,13 @@ ade:
       output: 10
       cache-read: 0.10
       cache-write: 2.50
+    "[gpt-6.2-sol]":
+      input: 2
+      output: 10
+      cache-read: 0.10
+      cache-write: 2.50
+    "[gpt-6.1-terra]":
+      input: 1
+      output: 5
+      cache-read: 0.05
+      cache-write: 1.25

@@ -28,7 +28,8 @@ fun testAgent(
     budgetUsd: BigDecimal = BigDecimal(5),
     name: String = "kotlin-backend",
     selection: ResourceSelection = ResourceSelection(SelectionMode.FIXED, listOf(resource)),
-) = AgentProfile(name, AgentExecutor.CLAUDE_CLI, model, role, allowedTools, selection, timeLimit, budgetUsd)
+    executor: AgentExecutor = AgentExecutor.CLAUDE_CLI,
+) = AgentProfile(name, executor, model, role, allowedTools, selection, timeLimit, budgetUsd)
 
 // 분석을 맡는 에이전트. 가격이 정해진 모델이어야 등록된다(ade.model-prices).
 fun testAnalyst(name: String = "analyst", budgetUsd: BigDecimal = BigDecimal(1)) = AgentProfile(

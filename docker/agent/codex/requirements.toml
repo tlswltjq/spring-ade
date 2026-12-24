@@ -1,0 +1,21 @@
+# 사용자의 설정이나 대상 저장소가 바꿀 수 없는 Codex의 관리 설정. /etc/codex에 넣는다.
+allow_managed_hooks_only = true
+
+[features]
+hooks = true
+
+# MCP 서버를 하나도 허용하지 않는다.
+[mcp_servers]
+
+[hooks]
+managed_dir = "/etc/codex/hooks"
+
+# 도구를 쓰기 전마다 부른다. 허용 목록에 없으면 막는다. Codex는 hook이 2가 아닌 값으로 끝나거나 시간을 넘기면 막지 않으므로,
+# 오류는 모두 2로 바꾼다. 그래도 실패한 것은 서버가 보고 실행을 멈춘다(CodexSession).
+[[hooks.PreToolUse]]
+matcher = "*"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/opt/java/openjdk/bin/java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -cp /etc/codex/hooks AllowTools || exit 2"
+timeout = 60

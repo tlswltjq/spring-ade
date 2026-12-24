@@ -21,7 +21,7 @@ class AgentNotFoundException : RuntimeException()
 // 작업을 맡길 에이전트가 등록되어 있지 않다.
 class AgentNotRegisteredException : RuntimeException()
 
-// 그 일을 맡지 않는 실행기의 에이전트다. 작업은 CLAUDE_CLI, 분석은 SPRING_AI만 맡는다.
+// 그 일을 맡지 않는 실행기의 에이전트다. 작업은 CLAUDE_CLI와 CODEX_CLI, 분석은 SPRING_AI만 맡는다.
 class AgentNotSuitableException : RuntimeException()
 
 // 등록할 수 없는 에이전트다.

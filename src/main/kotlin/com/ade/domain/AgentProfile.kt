@@ -12,7 +12,7 @@ data class AgentProfile(
     val model: String,
     // agent에 맡기는 역할. prompt의 맨 앞에 넣는다. 없으면 넣지 않는다.
     val role: String?,
-    // 묻지 않고 쓰게 할 도구. 여기에 없는 것은 거절한다. CLAUDE_CLI면 Claude Code의 표기다. 예: Edit, Bash(./gradlew *).
+    // 묻지 않고 쓰게 할 도구. 여기에 없는 것은 거절한다. CLAUDE_CLI와 CODEX_CLI면 Claude Code의 표기다. 예: Edit, Bash(./gradlew *).
     val allowedTools: List<String>,
     // 실행에 쓸 자원을 고르는 방식.
     val selection: ResourceSelection,
@@ -49,15 +49,41 @@ data class AgentProfile(
 
 // 에이전트를 실행하는 프로그램과, 그 프로그램에 쓸 수 있는 자원의 종류와 도구.
 enum class AgentExecutor(
+    val work: AgentWork,
     val resourceTypes: Set<ResourceType>,
+    // 프로그램이 비용을 알려 주지 않아 서버가 모델의 가격으로 계산하는지.
+    val pricedByServer: Boolean,
     // 허용할 수 있는 도구의 이름 전부. 서버가 정해 두지 않았으면 없다.
-    val tools: List<String>?,
+    val tools: List<String>? = null,
 ) {
-    // Claude Code CLI(claude -p). 코드를 고치는 작업을 맡는다.
-    CLAUDE_CLI(setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), tools = null),
+    // Claude Code CLI(claude -p).
+    CLAUDE_CLI(AgentWork.TASK, setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), pricedByServer = false),
 
-    // 서버가 Spring AI로 모델을 부른다. 이슈를 읽기만 하는 분석을 맡는다(IssueAnalyzer).
-    SPRING_AI(setOf(ResourceType.ANTHROPIC_API_KEY), AnalysisToolNames.ALL),
+    // Codex CLI(codex app-server).
+    CODEX_CLI(AgentWork.TASK, setOf(ResourceType.OPENAI_API_KEY), pricedByServer = true),
+
+    // 서버가 Spring AI로 모델을 부른다(IssueAnalyzer).
+    SPRING_AI(AgentWork.ANALYSIS, setOf(ResourceType.ANTHROPIC_API_KEY), pricedByServer = true, AnalysisToolNames.ALL),
+    ;
+
+    fun supports(tool: String): Boolean = when (this) {
+        CLAUDE_CLI -> true
+        // container의 hook(docker/agent/codex/AllowTools.java)이 알아듣는 것. 명령은 빈칸 하나로 나눈 낱말이고, "*"는 끝에만 둔다.
+        CODEX_CLI -> CODEX_TOOL.matches(tool)
+        SPRING_AI -> tool in AnalysisToolNames.ALL
+    }
+
+    companion object {
+        private val CODEX_TOOL = Regex("Read|Edit|Write|Bash|Bash\\([^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+( [^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+)*( \\*)?\\)")
+    }
+}
+
+// 에이전트가 맡는 일.
+enum class AgentWork {
+    // 코드를 고쳐 PR을 여는 작업.
+    TASK,
+    // 이슈를 읽기만 하는 분석.
+    ANALYSIS,
 }
 
 // 자원(AgentResource)을 고르는 방식과 후보의 이름.

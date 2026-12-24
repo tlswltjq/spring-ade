@@ -17,9 +17,9 @@ class AgentRegistrar(
     // 마지막 버전과 내용이 같으면 그 버전을 돌려준다. 같은 요청을 다시 보내도 버전이 늘지 않는다.
     @Transactional
     fun register(profile: AgentProfile): RegisteredAgent {
-        if (profile.executor.tools?.containsAll(profile.allowedTools) == false) throw AgentRejectedException(AgentRejection.TOOL_NOT_SUPPORTED)
-        // Claude Code는 비용을 스스로 계산하지만, 분석은 서버가 가격표로 계산한다. 가격이 없으면 금액 상한을 지킬 수 없다.
-        if (profile.executor == AgentExecutor.SPRING_AI && modelPrices.find(profile.model) == null) {
+        if (!profile.allowedTools.all { profile.executor.supports(it) }) throw AgentRejectedException(AgentRejection.TOOL_NOT_SUPPORTED)
+        // 가격이 없으면 금액 상한을 지킬 수 없다.
+        if (profile.executor.pricedByServer && modelPrices.find(profile.model) == null) {
             throw AgentRejectedException(AgentRejection.MODEL_PRICE_NOT_REGISTERED)
         }
         agentResources.candidates(profile)
