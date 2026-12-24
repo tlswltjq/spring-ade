@@ -60,7 +60,9 @@ class MicrometerRunMetrics(
         listOf(true, false).forEach { search(it) }
         agentResources.all.forEach { resource ->
             AgentOutcome.entries.forEach { duration(RunKind.TASK, resource.name, it) }
-            if (resource.type in AgentExecutor.SPRING_AI.resourceTypes) listOf(AgentOutcome.SUCCEEDED, AgentOutcome.FAILED).forEach { duration(RunKind.ANALYSIS, resource.name, it) }
+            if (resource.type in AgentExecutor.SPRING_AI.resourceTypes) {
+                listOf(AgentOutcome.SUCCEEDED, AgentOutcome.FAILED, AgentOutcome.CANCELED).forEach { duration(RunKind.ANALYSIS, resource.name, it) }
+            }
         }
         listOf(TaskStatus.PR_OPENED, TaskStatus.NO_CHANGES, TaskStatus.CANCELED).forEach { ended(it, null) }
         FailureCause.entries.forEach { ended(TaskStatus.FAILED, it) }

@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 
 // 이슈 하나를 분석한다. 모델을 부르고, 모델이 고른 도구를 실행해 결과를 돌려주기를 제안이 나올 때까지 되풀이한다.
-// 모델 호출 수, 도구 호출 수, 시간, 금액 가운데 하나라도 상한에 닿으면 멈춘다.
+// 모델 호출 수, 도구 호출 수, 시간, 금액 가운데 하나라도 상한에 닿거나 취소를 받으면 멈춘다.
 @Component
 @ConditionalOnWorker
 class IssueAnalyzer(
@@ -28,7 +28,7 @@ class IssueAnalyzer(
     // 실패해도 그때까지 쓴 것을 돌려준다. 서버가 멈추는 중일 때만 InterruptedException을 던진다.
     fun analyze(job: AnalysisJob): AnalysisResult {
         val agent: AgentProfile = job.assignment.agent.profile
-        val progress = Progress(agent, reservedUsd = job.assignment.reservation.usd ?: agent.budgetUsd, deadline = Instant.now(clock).plus(agent.timeLimit))
+        val progress = Progress(job, agent, reservedUsd = job.assignment.reservation.usd ?: agent.budgetUsd, deadline = Instant.now(clock).plus(agent.timeLimit))
         return try {
             progress.result(plan = run(job, agent, progress))
         } catch (e: AnalysisStoppedException) {
@@ -90,6 +90,7 @@ class IssueAnalyzer(
             progress.countToolCalls(reply.toolCalls.size)
             newLength = 0
             results = reply.toolCalls.map { call ->
+                progress.checkCanceled()
                 progress.remaining()
                 val text: String = rejections[call] ?: execute(call, setup.tools, snapshot)
                 // 한꺼번에 많이 읽으면 다음에 부르는 한 번이 남은 금액을 크게 넘긴다.
@@ -104,7 +105,7 @@ class IssueAnalyzer(
         if (offered.any { it.name == call.name }) tools.execute(call, snapshot) else "오류: 그런 도구는 없다. 쓸 수 있는 도구는 ${offered.joinToString { it.name }}다."
 
     // 분석하면서 쓴 것을 세고, 상한에 닿으면 멈춘다.
-    private inner class Progress(private val agent: AgentProfile, private val reservedUsd: BigDecimal, private val deadline: Instant) {
+    private inner class Progress(private val job: AnalysisJob, private val agent: AgentProfile, private val reservedUsd: BigDecimal, private val deadline: Instant) {
         var commit: String? = null
         private val price: ModelPrice? = prices.find(agent.model)
         private var modelCalls = 0
@@ -115,6 +116,7 @@ class IssueAnalyzer(
 
         // 남은 시간을 넘겨 모델을 부르고, 쓴 token을 더한다. newLength는 새로 보내는 글자 수다.
         fun call(newLength: Int, send: (Duration) -> ModelReply): ModelReply {
+            checkCanceled()
             if (price == null) stop("모델 ${agent.model}의 가격이 설정(ade.model-prices)에 없습니다.")
             if (modelCalls == limits.modelCalls) stop("모델 호출 상한 ${limits.modelCalls}번에 닿아 멈췄습니다.")
             checkReservation(newLength, price)
@@ -155,6 +157,10 @@ class IssueAnalyzer(
                 cacheWriteTokens = (before?.cacheWriteTokens ?: 0) + more.cacheWriteTokens,
                 estimatedCostUsd = (before?.estimatedCostUsd ?: BigDecimal.ZERO) + price.costOf(more),
             )
+        }
+
+        fun checkCanceled() {
+            if (job.canceled()) stop("취소를 받아 멈췄습니다.")
         }
 
         fun checkBudget() {

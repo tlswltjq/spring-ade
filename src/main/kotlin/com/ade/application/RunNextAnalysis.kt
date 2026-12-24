@@ -4,6 +4,7 @@ import com.ade.ConditionalOnWorker
 import com.ade.domain.AnalysisClaimer
 import com.ade.domain.AnalysisFinisher
 import com.ade.domain.AnalysisJob
+import com.ade.domain.AnalysisReader
 import com.ade.domain.ClaimedAnalysis
 import com.ade.domain.IssueAnalyzer
 import org.springframework.stereotype.Service
@@ -16,13 +17,15 @@ class RunNextAnalysis(
     private val analysisClaimer: AnalysisClaimer,
     private val issueAnalyzer: IssueAnalyzer,
     private val analysisFinisher: AnalysisFinisher,
+    private val analysisReader: AnalysisReader,
 ) {
     // 끊긴 것으로 끝낸 분석의 수를 돌려준다.
     fun execute(): Int {
         val interrupted: Int = analysisFinisher.finishInterrupted()
         val claimed: ClaimedAnalysis = analysisClaimer.claim() ?: return interrupted
         // 서버가 멈추는 중이면 InterruptedException이다. RUNNING으로 두면 다음에 켰을 때 끝낸다.
-        analysisFinisher.finish(claimed, issueAnalyzer.analyze(AnalysisJob(claimed.repository, claimed.analysis.issueNumber, claimed.assignment)))
+        val job = AnalysisJob(claimed.repository, claimed.analysis.issueNumber, claimed.assignment, canceled = { analysisReader.isCancelRequested(claimed.analysis.id) })
+        analysisFinisher.finish(claimed, issueAnalyzer.analyze(job))
         return interrupted
     }
 }

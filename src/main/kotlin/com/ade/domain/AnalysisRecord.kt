@@ -17,6 +17,8 @@ enum class AnalysisStatus {
     FAILED,
     // 실행 중에 서버가 멈췄다.
     INTERRUPTED,
+    // 사람이 멈췄다.
+    CANCELED,
 }
 
 // 접수한 분석 하나.
@@ -26,6 +28,8 @@ class Analysis(
     val issueNumber: Int,
     val agentName: String,
     val status: AnalysisStatus,
+    // 취소를 받아 멈추는 중이다. RUNNING일 때만 true일 수 있다.
+    val cancelRequested: Boolean,
     val createdAt: Instant,
 )
 
@@ -77,6 +81,12 @@ enum class ProposalDecisionType {
     DISCARDED,
 }
 
+class AnalysisDetail(
+    val record: AnalysisRecord,
+    // 기다리는 분석이 지금 실행될 수 없는 이유. 차례만 기다리면 없다.
+    val wait: TaskWait?,
+)
+
 // 꺼내서 RUNNING으로 바꾼 분석.
 class ClaimedAnalysis(
     val analysis: Analysis,
@@ -93,6 +103,9 @@ class AnalysisSubmission(
 
 // 그 id의 분석이 없다.
 class AnalysisNotFoundException : RuntimeException()
+
+// 이미 끝난 분석은 취소할 수 없다.
+class AnalysisNotCancelableException : RuntimeException()
 
 // 그 분석에 그 번호의 제안이 없다.
 class ProposalNotFoundException : RuntimeException()
