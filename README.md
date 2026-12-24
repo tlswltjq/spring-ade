@@ -322,7 +322,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
    done
    ```
 4. 제안을 맡기려면 실행기가 `CLAUDE_CLI`인 에이전트도 하나 등록하고, `ade.default-agent`나 맡길 때의 `agent`에 적는다. 자원은 1번의 것을 써도 된다.
-5. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 맡긴 분석이 모두 끝난 뒤에 `ade.worker.enabled`를 끄고 다시 띄운 뒤에 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
+5. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 맡긴 분석이 모두 끝나면 `ade.worker.enabled`를 끄고 다시 띄워서 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
 6. `GET /analyses/summary`를 읽는다. 실제 청구액은 API key를 만든 곳에서 확인한다.
 
 ## 코드 규칙
