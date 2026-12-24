@@ -1,10 +1,10 @@
 package com.ade
 
-import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
+import com.ade.domain.DefaultAgent
 import com.ade.domain.GitHubConnection
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
@@ -45,11 +45,7 @@ class AdeConfiguration {
         ResourceCredentials(properties.resources.associate { it.name to it.credential })
 
     @Bean
-    @ConditionalOnWorker
-    fun agentProfile(properties: AdeProperties, agentResources: AgentResources): AgentProfile =
-        with(requireNotNull(properties.agent) { "ade.agent를 적어야 합니다. $WITHOUT_WORKER" }) {
-            AgentProfile(name, executor, model, resource, role?.ifBlank { null }, allowedTools, timeLimit, budgetUsd)
-        }.also { agentResources.get(it) }
+    fun defaultAgent(properties: AdeProperties): DefaultAgent = DefaultAgent(properties.defaultAgent?.ifBlank { null })
 
     @Bean
     @ConditionalOnWorker

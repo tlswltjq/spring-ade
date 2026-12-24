@@ -1,6 +1,9 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResource
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.AttemptId
@@ -28,18 +31,21 @@ class TaskAttemptRepository(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun append(attempt: TaskAttempt) {
+    fun append(attempt: TaskAttempt, assignment: AgentAssignment) {
+        val agent: AgentProfile = assignment.agent.profile
+        val resource: AgentResource = assignment.reservation.resource
         entityManager.persist(
             TaskAttemptEntity(
                 attemptId = attempt.id.value,
                 taskId = attempt.taskId.value,
                 attemptNumber = attempt.number,
                 status = AttemptStatus.RUNNING.name,
-                agentName = attempt.agent.name,
-                executor = attempt.agent.executor.name,
-                model = attempt.agent.model,
-                resourceName = attempt.reservation.resource.name,
-                billing = attempt.reservation.resource.type.billing.name,
+                agentName = agent.name,
+                agentVersion = assignment.agent.version,
+                executor = agent.executor.name,
+                model = agent.model,
+                resourceName = resource.name,
+                billing = resource.type.billing.name,
                 image = null,
                 cliVersion = null,
                 sessionId = null,
@@ -48,7 +54,7 @@ class TaskAttemptRepository(
                 failureReason = null,
                 finalResponse = null,
                 usageComplete = null,
-                reservedUsd = attempt.reservation.usd,
+                reservedUsd = assignment.reservation.usd,
             ),
         )
         entityManager.flush()
@@ -125,6 +131,7 @@ class TaskAttemptRepository(
         number = entity.attemptNumber,
         status = AttemptStatus.valueOf(entity.status),
         agentName = entity.agentName,
+        agentVersion = entity.agentVersion,
         executor = AgentExecutor.valueOf(entity.executor),
         model = entity.model,
         resourceName = entity.resourceName,

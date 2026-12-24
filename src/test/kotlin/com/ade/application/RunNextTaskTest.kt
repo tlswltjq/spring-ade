@@ -7,9 +7,9 @@ import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
-import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.ChangeRejectedException
@@ -17,9 +17,9 @@ import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
 import com.ade.domain.ModelUsage
 import com.ade.domain.Recovery
+import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
-import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotCancelableException
@@ -28,6 +28,7 @@ import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
 import com.ade.storage.TaskRepository
+import com.ade.testAgent
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -64,6 +65,7 @@ class RunNextTaskTest(
     @param:Autowired private val prepareWorker: PrepareWorker,
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val cancelTask: CancelTask,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
@@ -86,6 +88,7 @@ class RunNextTaskTest(
             ).forEach { jdbcClient.sql(it).update() }
         }
         jdbcClient.sql("delete from task").update()
+        registerAgent.execute(testAgent(resource = "claude-main"))
         agentRunner.reset()
         pullRequests.reset()
         issueReader.association = "OWNER"
@@ -111,13 +114,55 @@ class RunNextTaskTest(
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
         assertTrue(pullRequests.bodies.single().endsWith("고쳤다"))
         assertEquals(
-            "kotlin-backend|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
+            "kotlin-backend|1|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
             jdbcClient.sql(
-                "select concat_ws('|', agent_name, executor, model, resource_name, billing, image, cli_version, session_id, " +
+                "select concat_ws('|', agent_name, agent_version, executor, model, resource_name, billing, image, cli_version, session_id, " +
                     "finished_at >= started_at) from task_attempt",
             ).query(String::class.java).single(),
         )
         assertFalse(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("작업에 적은 에이전트의 마지막 버전으로 실행하고, 시도에 버전을 남긴다. 실행할 수 없는 에이전트면 FAILED로 끝내고 다음 작업을 한다")
+    fun runsWithAgentOfTask() {
+        registerAgent.execute(testAgent(name = "other", model = "first", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "gone", resource = "claude-main"))
+        // 등록한 뒤에 자원의 설정이 빠졌다.
+        jdbcClient.sql("""update agent_version set resources = '["removed"]' where agent_name = 'gone'""").update()
+        listOf("other", "gone", "other").forEachIndexed { index, agent ->
+            insertTask("tsk_$index", issue = index + 1, waitedSeconds = 10 - index)
+            jdbcClient.sql("update task set agent_name = ? where id = ?").params(agent, "tsk_$index").update()
+        }
+
+        val models: MutableList<String> = mutableListOf()
+        agentRunner.behavior = {
+            models += it.assignment.agent.profile.model
+            AgentResult(AgentOutcome.SUCCEEDED)
+        }
+        runNextTask.execute()
+        val second: Int = registerAgent.execute(testAgent(name = "other", model = "second-${System.nanoTime()}", resource = "claude-main")).version
+        repeat(2) { runNextTask.execute() }
+
+        assertEquals("first", models.first())
+        assertEquals(2, models.size)
+        assertTrue(models.last().startsWith("second-"))
+        assertEquals(listOf("tsk_0|other|${second - 1}", "tsk_2|other|$second"), rows("select concat_ws('|', task_id, agent_name, agent_version) from task_attempt order by task_id"))
+        assertEquals("FAILED|에이전트 gone이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_1"))
+    }
+
+    @Test
+    @DisplayName("에이전트를 고를 수 없던 때에 접수한 작업은 기본 에이전트를 등록할 때까지 기다린다")
+    fun waitsForDefaultAgent() {
+        listOf("agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        insertTask("tsk_1")
+
+        assertFalse(runNextTask.execute())
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
     }
 
     @Test
@@ -170,11 +215,11 @@ class RunNextTaskTest(
         val claude = ClaudeCliAgentRunner(LocalLauncher(), ResourceCredentials(mapOf("claude-main" to "secret-token")), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
         agentRunner.behavior = { job ->
             val scenario: String = job.attempt.taskId.value.removePrefix("tsk_")
-            val agent: AgentProfile = with(job.attempt.agent) {
-                AgentProfile(name, executor, model, resourceName, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
+            val assignment = with(job.assignment) {
+                val timeLimit: Duration = Duration.ofSeconds(if (scenario == "stuck") 1 else 60)
+                AgentAssignment(RegisteredAgent(agent.version, agent.profile.copy(timeLimit = timeLimit), agent.registeredAt), reservation)
             }
-            val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, reservation, startedAt) }
-            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario", job.cancel))
+            claude.run(AgentJob(job.attempt, assignment, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario", job.cancel))
         }
 
         repeat(4) { runNextTask.execute() }

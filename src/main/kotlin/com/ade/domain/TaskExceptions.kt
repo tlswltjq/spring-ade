@@ -12,6 +12,29 @@ class ActiveTaskExistsException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 지시(instruction)가 다르다. 새 지시를 조용히 버리지 않으려고 거절한다.
 class DifferentInstructionException : RuntimeException()
 
+// 같은 저장소, 이슈, 범위에 진행 중인 작업을 다른 에이전트가 맡고 있다. 새로 고른 에이전트를 조용히 버리지 않으려고 거절한다.
+class DifferentAgentException : RuntimeException()
+
+// 그 이름의 에이전트가 없다.
+class AgentNotFoundException : RuntimeException()
+
+// 작업을 맡길 에이전트가 등록되어 있지 않다.
+class AgentNotRegisteredException : RuntimeException()
+
+// 등록할 수 없는 에이전트다.
+class AgentRejectedException(val rejection: AgentRejection) : RuntimeException(rejection.name)
+
+enum class AgentRejection {
+    // 설정(ade.resources)에 없는 자원을 적었거나, 고를 수 있는 자원이 하나도 없다.
+    RESOURCE_NOT_REGISTERED,
+    // 실행기가 쓸 수 없는 종류의 자원이다.
+    RESOURCE_NOT_SUPPORTED,
+    // 자원의 예산이 한 번 실행할 때 예약하는 금액보다 작다.
+    RESOURCE_BUDGET_TOO_SMALL,
+    // 아직 만들지 않은 자원 선택 방식이다.
+    SELECTION_NOT_SUPPORTED,
+}
+
 // FAILED나 CANCELED가 아닌 작업은 다시 맡길 수 없다.
 class TaskNotRetryableException : RuntimeException()
 

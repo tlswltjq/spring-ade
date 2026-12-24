@@ -5,7 +5,9 @@ import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RecoverInterruptedTasks
+import com.ade.application.RegisterAgent
 import com.ade.application.RunNextTask
+import com.ade.testAgent
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
@@ -24,12 +26,13 @@ import org.springframework.jdbc.core.simple.JdbcClient
 // 자원 anthropic-key는 동시에 5개, 예산은 100달러다. 한 번 실행할 때 6달러를 예약한다(상한 5달러의 1.2배).
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
-@SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.agent.resource=anthropic-key"])
+@SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
 class ResourceReserverTest(
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
     @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -38,6 +41,7 @@ class ResourceReserverTest(
     fun clean() {
         listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
+        registerAgent.execute(testAgent(resource = "anthropic-key"))
     }
 
     @Test

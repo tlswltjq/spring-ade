@@ -29,7 +29,7 @@ class PullRequestWriter {
 
             appendLine("## 실행\n")
             appendLine("- 작업: `${task.id.value}`")
-            appendLine("- agent: ${attempt.agentName} (`${attempt.model}`)")
+            appendLine("- agent: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
             appendUsage(attempt.usage)
             appendLine()
 

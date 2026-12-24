@@ -1,0 +1,108 @@
+package com.ade.api
+
+import com.ade.application.GetAgentVersions
+import com.ade.application.GetAgents
+import com.ade.application.RegisterAgent
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
+import com.ade.domain.RegisteredAgent
+import com.ade.domain.ResourceSelection
+import com.ade.domain.SelectionMode
+import java.math.BigDecimal
+import java.time.Duration
+import java.time.Instant
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RestController
+
+@RestController
+class AgentController(
+    private val registerAgent: RegisterAgent,
+    private val getAgents: GetAgents,
+    private val getAgentVersions: GetAgentVersions,
+) {
+    // 등록하거나 고치고, 마지막 버전을 돌려준다. 본문에 적지 않은 값은 앞의 버전에서 가져오지 않고 기본값이 된다.
+    @PutMapping("/agents/{name}")
+    fun register(@PathVariable name: String, @RequestBody request: AgentRequest): AgentResponse =
+        AgentResponse.from(registerAgent.execute(request.toProfile(name)))
+
+    @GetMapping("/agents")
+    fun getAll(): List<AgentResponse> = getAgents.execute().map { AgentResponse.from(it) }
+
+    // 모든 버전. 새 것부터다.
+    @GetMapping("/agents/{name}")
+    fun getVersions(@PathVariable name: String): List<AgentResponse> = getAgentVersions.execute(name).map { AgentResponse.from(it) }
+}
+
+class AgentRequest(
+    val executor: AgentExecutor?,
+    val model: String?,
+    val role: String?,
+    val allowedTools: List<String>?,
+    val selection: SelectionMode?,
+    // 자원의 이름.
+    val resources: List<String>?,
+    val timeLimitMinutes: Long?,
+    val budgetUsd: BigDecimal?,
+) {
+    fun toProfile(name: String): AgentProfile = try {
+        AgentProfile(
+            name = name,
+            executor = executor ?: AgentExecutor.CLAUDE_CLI,
+            model = requireNotNull(model),
+            role = role,
+            allowedTools = allowedTools ?: DEFAULT_TOOLS,
+            selection = ResourceSelection(selection ?: SelectionMode.FIXED, resources.orEmpty()),
+            timeLimit = timeLimitMinutes?.let { Duration.ofMinutes(it) } ?: DEFAULT_TIME_LIMIT,
+            budgetUsd = budgetUsd ?: DEFAULT_BUDGET,
+        )
+    } catch (e: IllegalArgumentException) {
+        throw InvalidAgentRequestException()
+    } catch (e: ArithmeticException) {
+        // Duration이 담을 수 없는 시간이다.
+        throw InvalidAgentRequestException()
+    }
+
+    companion object {
+        private val DEFAULT_TOOLS = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)")
+        private val DEFAULT_TIME_LIMIT: Duration = Duration.ofMinutes(30)
+        private val DEFAULT_BUDGET = BigDecimal(5)
+    }
+}
+
+class AgentResponse(
+    val name: String,
+    val version: Int,
+    val executor: String,
+    val model: String,
+    val role: String?,
+    val allowedTools: List<String>,
+    val selection: String,
+    val resources: List<String>,
+    val timeLimitMinutes: Long,
+    val budgetUsd: BigDecimal,
+    val registeredAt: Instant,
+) {
+    companion object {
+        fun from(agent: RegisteredAgent) = with(agent.profile) {
+            AgentResponse(
+                name = name,
+                version = agent.version,
+                executor = executor.name,
+                model = model,
+                role = role,
+                allowedTools = allowedTools,
+                selection = selection.mode.name,
+                resources = selection.resources,
+                timeLimitMinutes = timeLimit.toMinutes(),
+                budgetUsd = budgetUsd,
+                registeredAt = agent.registeredAt,
+            )
+        }
+    }
+}
+
+// 요청 본문이나 이름의 값이 올바르지 않다.
+class InvalidAgentRequestException : RuntimeException()

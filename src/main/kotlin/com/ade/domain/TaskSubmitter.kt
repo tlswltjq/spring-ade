@@ -7,10 +7,11 @@ import java.util.UUID
 import org.springframework.stereotype.Component
 
 // 작업을 접수한다. 같은 저장소, 이슈, 범위에 진행 중인 작업이 있으면 새로 만들지 않고 그 작업을 돌려준다.
-// 그 작업의 지시가 다르면 DifferentInstructionException이다.
+// 그 작업의 지시가 다르면 DifferentInstructionException, 에이전트가 다르면 DifferentAgentException이다.
 @Component
 class TaskSubmitter(
     private val taskRepository: TaskRepository,
+    private val agentReader: AgentReader,
     private val clock: Clock,
 ) {
     // 트랜잭션을 열지 않는다. 저장이 유일 제약으로 실패하면 그 트랜잭션은 끝나고, 진행 중인 작업을 새로 읽어야 한다.
@@ -26,6 +27,7 @@ class TaskSubmitter(
                     issueNumber = order.issueNumber,
                     scope = order.scope,
                     instruction = order.instruction,
+                    agentName = order.agentName,
                     baseBranch = order.repository.baseBranch,
                     status = TaskStatus.QUEUED,
                     cancelRequested = false,
@@ -41,6 +43,9 @@ class TaskSubmitter(
                 if (active != null) {
                     if (active.instruction != order.instruction) {
                         throw DifferentInstructionException()
+                    }
+                    if (agentReader.nameOf(active) != order.agentName) {
+                        throw DifferentAgentException()
                     }
                     return Submission(active, created = false)
                 }

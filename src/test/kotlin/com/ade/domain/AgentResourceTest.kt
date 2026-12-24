@@ -31,15 +31,39 @@ class AgentResourceTest {
     }
 
     @Test
-    @DisplayName("에이전트는 등록했고, 실행기에 맞고, 한 번 실행할 예산이 있는 자원만 쓴다")
-    fun findsResourceOfAgent() {
+    @DisplayName("에이전트의 자원은 등록했고, 실행기에 맞고, 한 번 실행할 예산이 있어야 한다. 순서면 하나라도 맞지 않으면 거절한다")
+    fun findsCandidates() {
         val resources = AgentResources(
-            listOf(testResource(name = "claude"), resource(ResourceType.ANTHROPIC_API_KEY, budget = "5.9"), testResource(ResourceType.OPENAI_API_KEY, "openai")),
+            listOf(
+                testResource(name = "claude"), testResource(ResourceType.ANTHROPIC_API_KEY, "key"),
+                AgentResource("small", ResourceType.ANTHROPIC_API_KEY, 1, null, BigDecimal("5.9")), testResource(ResourceType.OPENAI_API_KEY, "openai"),
+            ),
         )
+        fun candidates(mode: SelectionMode, vararg names: String): List<String> =
+            resources.candidates(testAgent(selection = ResourceSelection(mode, names.toList()))).map { it.name }
+        fun rejection(mode: SelectionMode, vararg names: String): AgentRejection =
+            assertThrows(AgentRejectedException::class.java) { candidates(mode, *names) }.rejection
 
-        assertEquals("claude", resources.get(testAgent(resource = "claude")).name)
-        listOf("none", "resource", "openai").forEach { name ->
-            assertThrows(IllegalArgumentException::class.java, { resources.get(testAgent(resource = name)) }, name)
+        assertEquals(listOf("claude"), candidates(SelectionMode.FIXED, "claude"))
+        assertEquals(listOf("key", "claude"), candidates(SelectionMode.ORDERED, "key", "claude"))
+        assertEquals(listOf("claude", "key"), candidates(SelectionMode.AUTOMATIC))
+        assertEquals(AgentRejection.RESOURCE_NOT_REGISTERED, rejection(SelectionMode.FIXED, "none"))
+        assertEquals(AgentRejection.RESOURCE_BUDGET_TOO_SMALL, rejection(SelectionMode.ORDERED, "claude", "small"))
+        assertEquals(AgentRejection.RESOURCE_NOT_SUPPORTED, rejection(SelectionMode.ORDERED, "claude", "openai"))
+    }
+
+    @Test
+    @DisplayName("실행기마다 정한 종류의 자원만 받는다")
+    fun rejectsEveryUnsupportedType() {
+        val supported = mapOf(AgentExecutor.CLAUDE_CLI to setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY))
+        for (executor: AgentExecutor in AgentExecutor.entries) {
+            for (type: ResourceType in ResourceType.entries) {
+                val resources = AgentResources(listOf(testResource(type)))
+                val agent: AgentProfile = testAgent().copy(executor = executor)
+                val accepted: Boolean = runCatching { resources.candidates(agent) }
+                    .onFailure { assertEquals(AgentRejection.RESOURCE_NOT_SUPPORTED, (it as AgentRejectedException).rejection) }.isSuccess
+                assertEquals(type in supported.getValue(executor), accepted, "$executor $type")
+            }
         }
     }
 

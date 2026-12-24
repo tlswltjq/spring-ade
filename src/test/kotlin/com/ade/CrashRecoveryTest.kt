@@ -89,6 +89,7 @@ class CrashRecoveryTest(
         // schema는 죽이기 전에 만들어 둔다. MySQL은 하다 만 migration을 되돌리지 못해, 그때 죽으면 사람이 고쳐야 한다.
         start()
         waitUntilUp()
+        registerAgent()
         kill(withChildren = true)
         repeat(kills) { round ->
             start()
@@ -186,6 +187,12 @@ class CrashRecoveryTest(
         assertEquals(201, post("/tasks", """{"repo":"octo/sample","issue":$issue}""").statusCode())
     }
 
+    private fun registerAgent() {
+        val request = HttpRequest.newBuilder(uri("/agents/crash")).header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString("""{"model":"some-model","resources":["crash"]}""")).build()
+        assertEquals(200, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode())
+    }
+
     private fun cancelRunning() {
         val id: String = rows("select id from task where status = 'RUNNING'").firstOrNull()?.single() ?: return
         // push를 시작했거나 끝났으면 409다.
@@ -205,9 +212,7 @@ class CrashRecoveryTest(
             "ade.workspace.root" to "$ade",
             "ade.container.image" to name,
             "ade.container.gradle-volume" to name,
-            "ade.agent.name" to "crash",
-            "ade.agent.model" to "some-model",
-            "ade.agent.resource" to "crash",
+            "ade.default-agent" to "crash",
             "ade.resources[0].name" to "crash",
             "ade.resources[0].type" to "claude-subscription",
             "ade.resources[0].credential" to "crash-test-credential",

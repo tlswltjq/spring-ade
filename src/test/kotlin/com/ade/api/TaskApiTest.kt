@@ -1,8 +1,10 @@
 package com.ade.api
 
 import com.ade.MySqlTestConfiguration
+import com.ade.application.RegisterAgent
 import com.ade.domain.CancelSignals
 import com.ade.domain.TaskId
+import com.ade.testAgent
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -38,6 +40,7 @@ class TaskApiTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val cancelSignals: CancelSignals,
+    @param:Autowired private val registerAgent: RegisterAgent,
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json = ObjectMapper()
@@ -45,6 +48,7 @@ class TaskApiTest(
     @BeforeEach
     fun clean() {
         listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
     }
 
     @Test
@@ -61,6 +65,7 @@ class TaskApiTest(
         assertEquals(535, body.get("issue").asInt())
         assertTrue(body.get("scope").isNull)
         assertTrue(body.get("instruction").isNull)
+        assertEquals("kotlin-backend", body.get("agent").asString())
         assertEquals("develop", body.get("baseBranch").asString())
         assertEquals("QUEUED", body.get("status").asString())
         assertTrue(body.get("failureReason").isNull)
@@ -97,7 +102,7 @@ class TaskApiTest(
         assertEquals(
             json.readTree(
                 """
-                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","model":"m1","resource":"main","billing":"SUBSCRIPTION",
+                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","billing":"SUBSCRIPTION",
                   "image":"ade-agent","cliVersion":"1.2.3","sessionId":"s1","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:30Z",
                   "failureReason":"시간 초과","finalResponse":"응답",
                   "usage":{"complete":false,"models":[
@@ -107,7 +112,7 @@ class TaskApiTest(
                     {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
                     {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}],
                   "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}]},
-                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","model":"m1","resource":"main","billing":"API_KEY",
+                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","billing":"API_KEY",
                   "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
                   "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[]}]
                 """,
@@ -146,7 +151,9 @@ class TaskApiTest(
                     {"window":"seven_day","utilization":0.400000,"status":"allowed","resetsAt":null,"readAt":"2026-01-01T00:00:00Z"}]},
                  {"name":"anthropic-key","type":"ANTHROPIC_API_KEY","concurrency":5,"running":1,
                   "expiresAt":"${LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()}",
-                  "budget":{"totalUsd":100,"reservedUsd":6.000000,"usedUsd":1.500000,"remainingUsd":92.500000},"quotas":[]}]
+                  "budget":{"totalUsd":100,"reservedUsd":6.000000,"usedUsd":1.500000,"remainingUsd":92.500000},"quotas":[]},
+                 {"name":"openai-key","type":"OPENAI_API_KEY","concurrency":1,"running":0,"expiresAt":null,
+                  "budget":{"totalUsd":100,"reservedUsd":0.0,"usedUsd":0.0,"remainingUsd":100.0},"quotas":[]}]
                 """,
             ),
             json.readTree(response.body()),
@@ -218,6 +225,22 @@ class TaskApiTest(
         assertEquals(first.get("id"), json.readTree(same.body()).get("id"))
         assertProblem(post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"나"}"""), 409, "ADE-005")
         assertProblem(post("""{"repo":"octo/sample","issue":1,"scope":"auth"}"""), 409, "ADE-005")
+        assertEquals(1, count())
+    }
+
+    @Test
+    @DisplayName("맡을 에이전트를 고를 수 있다. 진행 중인 작업과 에이전트가 다르면 409 ADE-012, 등록하지 않은 에이전트면 422 ADE-011이다")
+    fun choosesAgent() {
+        val first: JsonNode = json.readTree(post("""{"repo":"octo/sample","issue":1,"agent":"other"}""").body())
+        assertEquals("other", first.get("agent").asString())
+
+        assertEquals(first, json.readTree(post("""{"repo":"octo/sample","issue":1,"agent":"other"}""").body()))
+        assertProblem(post("""{"repo":"octo/sample","issue":1}"""), 409, "ADE-012")
+        assertProblem(post("""{"repo":"octo/sample","issue":2,"agent":"none"}"""), 422, "ADE-011")
+        // 에이전트를 고를 수 없던 때에 접수한 작업은 기본 에이전트가 맡는다.
+        jdbcClient.sql("update task set agent_name = null").update()
+        assertEquals(200, post("""{"repo":"octo/sample","issue":1,"agent":"kotlin-backend"}""").statusCode())
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"agent":"other"}"""), 409, "ADE-012")
         assertEquals(1, count())
     }
 

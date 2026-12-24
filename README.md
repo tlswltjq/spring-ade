@@ -52,29 +52,13 @@ ade:
     - name: claude-main
       type: claude-subscription
       credential: <token>
-  agent:
-    name: kotlin-backend
-    model: <모델 이름>
-    resource: claude-main     # 실행에 쓰는 자원의 name
-    role: |                   # 맡기는 역할. prompt의 맨 앞에 넣는다. 없어도 된다.
-      Kotlin과 Spring으로 서버를 만드는 개발자다.
-    allowed-tools:            # 쓸 수 있는 도구. 적은 것만 허용한다. 아래는 기본값이다.
-      - Read
-      - Edit
-      - Write
-      - Bash(./gradlew *)
-      - Bash(git status *)
-      - Bash(git diff *)
-    time-limit: 30m           # 한 번 실행하는 시간의 상한. 기본값이다.
-    budget-usd: 5             # 한 번 실행하는 추정 비용의 상한. 기본값이다.
+  default-agent: kotlin-backend   # 작업에 에이전트를 적지 않았을 때 맡을 에이전트. 아래의 "에이전트"
   github:
     token: <token>            # 이슈를 읽고, clone과 push를 하고, PR을 여는 데 쓴다.
   workspace:
     root: /data/ade           # 대상 저장소의 clone과 작업 공간을 두는 폴더. 기본은 홈 폴더의 .ade다.
 ```
 
-- `allowed-tools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
-- 비용은 Claude Code가 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
 - 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 계정의 사용 한도에 걸리면 `LIMIT_EXCEEDED`다. 둘 다 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다. 사람이 [다시 맡길 수 있다](#api).
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
@@ -104,9 +88,36 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다.
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
-- 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. `budget-usd`를 넘지는 않는다.
+- 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. 에이전트의 `budgetUsd`를 넘지는 않는다.
 - 새 버전을 처음 켜면 DB의 schema를 바꾼다. 이때 강제로 끝내면 MySQL이 하다 만 변경을 되돌리지 못해 서버가 다시 뜨지 않을 수 있다. DB를 사람이 고쳐야 한다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 다시 실행한다.
+
+## 에이전트
+
+역할, 실행기, 모델, 도구, 자원, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다.
+
+```
+curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/json' -d '{
+  "model": "<모델 이름>",
+  "resources": ["claude-main"],
+  "role": "Kotlin과 Spring으로 서버를 만드는 개발자다.",
+  "allowedTools": ["Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)"],
+  "timeLimitMinutes": 30,
+  "budgetUsd": 5
+}'
+curl localhost:8080/agents                  # 에이전트마다 마지막 버전
+curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
+```
+
+- `model`과 `resources`는 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
+- 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
+- 실행기(`executor`)는 `CLAUDE_CLI` 하나이고, 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다. 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
+- 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
+- 자원을 고르는 방식(`selection`)은 아직 `FIXED`(적은 자원 하나만 쓴다)만 된다.
+- 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
+- `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
+- 비용은 Claude Code가 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
 
 ## 자원
 
@@ -127,8 +138,8 @@ ade:
 ```
 
 - 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다. `openai-api-key`는 등록만 된다. 이것을 쓰는 실행기는 아직 없다.
-- 실행하기 전에 자리와 예산을 예약한다. API key는 `ade.agent.budget-usd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
-- 자리나 예산이 없거나, `last-day`가 끝나기 전에 `time-limit`까지 실행할 수 없으면 작업은 `QUEUED`로 기다린다.
+- 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
+- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없으면 작업은 `QUEUED`로 기다린다.
 - 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
 - `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도를 본다.
 
@@ -220,10 +231,11 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
+- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않으면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
-- 진행 중인 작업과 `instruction`이 다르면 409다. 새 지시를 조용히 버리지 않는다.
+- 진행 중인 작업과 `instruction`이나 `agent`가 다르면 409다. 새 지시나 새로 고른 에이전트를 조용히 버리지 않는다.
 - 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`, `CANCELED`)만 있으면 새 작업을 만든다.
 - `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
 - `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.

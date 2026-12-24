@@ -10,6 +10,7 @@ import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.testAgent
+import com.ade.testAssignment
 import com.ade.testAttempt
 import com.ade.testResource
 import java.nio.file.Path
@@ -83,7 +84,7 @@ class ClaudeCliAgentRunnerTest(
             override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
-        val job = AgentJob(testAttempt(), Workspace(directory, "branch", directory), "some-image", "prompt", CancelSignal())
+        val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), "some-image", "prompt", CancelSignal())
         assertThrows(AgentNotStartedException::class.java) {
             ClaudeCliAgentRunner(failing, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build()).run(job)
         }
@@ -258,7 +259,8 @@ class ClaudeCliAgentRunnerTest(
         val agent = testAgent(role = role, allowedTools = listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit = timeLimit)
         return runner.run(
             AgentJob(
-                testAttempt(agent = agent, resource = testResource(resource)),
+                testAttempt(),
+                testAssignment(agent, testResource(resource)),
                 Workspace(directory, "ade/task-tsk_1", directory),
                 "some-image",
                 "fake-claude: $scenario$more",

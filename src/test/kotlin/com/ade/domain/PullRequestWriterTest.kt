@@ -30,7 +30,7 @@ class PullRequestWriterTest {
             ## 실행
 
             - 작업: `tsk_1`
-            - agent: backend (`big`)
+            - agent: backend 버전 2 (`big`)
             - token(`big`): 입력 200, 출력 40, cache 읽기 60, cache 쓰기 14
             - token(`small`): 입력 10, 출력 2, cache 읽기 0, cache 쓰기 0
             - 일부 값이 빠져 실제 token은 더 많을 수 있다
@@ -82,13 +82,13 @@ class PullRequestWriterTest {
         writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
 
     private fun task(scope: String? = null) =
-        Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
+        Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 
     private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList()) = TaskHistory(
         task,
         listOf(
             AttemptRecord(
-                AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", AgentExecutor.CLAUDE_CLI, "big", "r", BillingType.API_KEY,
+                AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", BillingType.API_KEY,
                 null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = false,
             ),
         ),

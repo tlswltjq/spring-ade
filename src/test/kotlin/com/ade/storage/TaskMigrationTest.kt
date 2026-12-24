@@ -77,7 +77,7 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V9 전에 API key로 쓴 금액도 예산에서 뺀다")
+    @DisplayName("V9 전에 API key로 쓴 금액도 예산에서 뺀다. V10 전의 작업과 시도에는 등록한 에이전트가 없다")
     fun chargesUsageBeforeV9() {
         flyway("latest").clean()
         try {
@@ -99,6 +99,14 @@ class TaskMigrationTest(
             assertEquals(
                 listOf("att_1|0.750000", "att_2|-", "att_3|-"),
                 jdbcClient.sql("select concat_ws('|', id, ifnull(charged_usd, '-')) from task_attempt order by id").query(String::class.java).list(),
+            )
+
+            flyway("10").migrate()
+
+            assertEquals(
+                3,
+                jdbcClient.sql("select count(*) from task_attempt a join task t on t.id = a.task_id where a.agent_version is null and t.agent_name is null")
+                    .query(Int::class.java).single(),
             )
         } finally {
             flyway("latest").clean()

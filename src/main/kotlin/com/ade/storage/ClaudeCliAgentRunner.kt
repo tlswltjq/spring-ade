@@ -33,8 +33,8 @@ class ClaudeCliAgentRunner(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     override fun run(job: AgentJob): AgentResult {
-        val agent: AgentProfile = job.attempt.agent
-        val resource: AgentResource = job.attempt.reservation.resource
+        val agent: AgentProfile = job.assignment.agent.profile
+        val resource: AgentResource = job.assignment.reservation.resource
         val credential: String = credentials.get(resource)
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper)
@@ -106,7 +106,7 @@ class ClaudeCliAgentRunner(
 
     // 역할은 명령의 인자로 넘기지 않는다. 서버의 locale이 UTF-8이 아니면 Java가 인자의 한글을 ?로 바꾼다.
     private fun prompt(job: AgentJob): String =
-        job.attempt.agent.role?.let { "# 역할\n\n$it\n\n${job.prompt}" } ?: job.prompt
+        job.assignment.agent.profile.role?.let { "# 역할\n\n$it\n\n${job.prompt}" } ?: job.prompt
 
     // SIGINT를 받으면 claude가 그때까지의 사용량을 담은 result를 남기고 끝난다. SIGTERM이면 남기지 않는다.
     // 둘 다 듣지 않으면 false다. 닫을 때 강제로 끝난다.
@@ -116,7 +116,7 @@ class ClaudeCliAgentRunner(
     }
 
     private fun toResult(job: AgentJob, output: ClaudeOutput, finished: Boolean, sessionId: String, image: String): AgentResult {
-        val agent: AgentProfile = job.attempt.agent
+        val agent: AgentProfile = job.assignment.agent.profile
         val result: ClaudeResult? = output.result
         val (outcome: AgentOutcome, reason: String?) = when {
             // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다.

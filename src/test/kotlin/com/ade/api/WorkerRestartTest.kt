@@ -3,6 +3,8 @@ package com.ade.api
 import com.ade.AdeApplication
 import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
+import com.ade.application.RegisterAgent
+import com.ade.testAgent
 import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,7 +30,7 @@ class WorkerRestartTest {
             mysql.start()
             val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
             // worker를 끈 서버가 table을 만들고 꺼진다. 실행하다 멈춘 흔적은 직접 넣는다.
-            start(mysql).close()
+            start(mysql).use { it.getBean(RegisterAgent::class.java).execute(testAgent(resource = "claude-main")) }
             jdbcClient.sql(
                 """
                 insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values

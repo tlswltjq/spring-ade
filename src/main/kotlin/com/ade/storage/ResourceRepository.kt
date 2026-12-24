@@ -3,10 +3,7 @@ package com.ade.storage
 import com.ade.domain.LastQuota
 import com.ade.domain.QuotaUsage
 import com.ade.domain.ResourceUsage
-import java.sql.ResultSet
 import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
@@ -18,7 +15,7 @@ class ResourceRepository(
     // 이미 있으면 그대로 둔다.
     fun register(name: String, createdAt: Instant) {
         jdbcClient.sql("insert into resource (name, created_at) values (?, ?) on duplicate key update name = resource.name")
-            .params(name, LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC)).update()
+            .params(name, createdAt.toDateTime()).update()
     }
 
     // 트랜잭션이 끝날 때까지 그 자원의 행을 잠근다.
@@ -58,6 +55,4 @@ class ResourceRepository(
             readAt = checkNotNull(row.instant("finished_at")),
         )
     }.list()
-
-    private fun ResultSet.instant(column: String): Instant? = getObject(column, LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)
 }

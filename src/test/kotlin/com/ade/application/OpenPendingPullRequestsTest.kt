@@ -5,6 +5,7 @@ import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.PullRequestRejectedException
+import com.ade.testAgent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -23,6 +24,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
 class OpenPendingPullRequestsTest(
     @param:Autowired private val openPendingPullRequests: OpenPendingPullRequests,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
@@ -32,6 +34,7 @@ class OpenPendingPullRequestsTest(
     fun clean() {
         listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
+        registerAgent.execute(testAgent(resource = "claude-main"))
     }
 
     @Test
