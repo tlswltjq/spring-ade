@@ -13,6 +13,10 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.writeText
 
+// clone을 따로 쓰는 작업 공간 관리자.
+fun GitWorkspaceManager(gitHub: GitHubConnection, credentials: ResourceCredentials, root: WorkspaceRoot): GitWorkspaceManager =
+    GitWorkspaceManager(GitClones(gitHub, root), credentials, root)
+
 // 파일 몇 개가 든 저장소를 만들고 그 작업 공간을 준비한다. 서버의 폴더는 <temp>/ade다.
 fun createTestWorkspace(temp: Path, files: Map<String, String>): Workspace {
     val git = CommandLine("git", Duration.ofMinutes(1))
