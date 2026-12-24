@@ -47,6 +47,7 @@ class LoadData(
 
     // 1부터 count까지.
     private fun numbers(count: Int): String {
+        require(count <= 100_000) { "100,000개까지만 넣을 수 있습니다: $count" }
         val digits = "(select 0 as d union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9)"
         return "select n from (select a.d + b.d * 10 + c.d * 100 + d.d * 1000 + e.d * 10000 + 1 as n from $digits a, $digits b, $digits c, $digits d, $digits e) every where n <= $count order by n"
     }
