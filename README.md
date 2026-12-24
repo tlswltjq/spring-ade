@@ -16,16 +16,18 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
+JDK 21, Docker 28 이상, git이 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
 
 ```
-SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
-SPRING_DATASOURCE_USERNAME=<사용자> \
-SPRING_DATASOURCE_PASSWORD=<비밀번호> \
+docker compose -f docker/compose.yml build agent       # agent가 도는 image
+docker compose -f docker/compose.yml up -d --wait      # MySQL 8.4와 proxy
+cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소와 token을 채운다
 ./gradlew bootRun
 ```
 
-DB 접속 정보처럼 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둘 수도 있다. 이 파일은 commit하지 않는다.
+- 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`).
+- MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `ADE_DB_PORT`로 바꾸고 `ade-local.yml`의 주소도 고친다. `docker compose down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
+- 직접 설치한 MySQL 8.4를 쓰려면 proxy만 띄우고(`up -d --wait proxy`), `ade-local.yml`에 그 접속 정보를 적는다.
 
 agent를 실행하려면 아래의 [worker](#worker) 설정과 [실행할 환경](#agent를-실행할-환경)도 필요하다. 준비되지 않았으면 서버가 뜨지 않는다. 작업을 접수하고 조회하기만 하려면 `ade.worker.enabled`를 `false`로 둔다.
 
@@ -166,7 +168,7 @@ agent는 실행 시도마다 새로 띄운 Docker container 안에서만 돈다.
 
 ```
 docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code가 든 image
-docker compose -f docker/compose.yml up -d         # agent의 network와 허용한 주소만 이어 주는 proxy
+docker compose -f docker/compose.yml up -d --wait  # agent의 network와 허용한 주소만 이어 주는 proxy. MySQL도 함께 뜬다.
 ```
 
 구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`에 자원의 `credential`로 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
@@ -195,7 +197,7 @@ ade:
 ```
 
 ```
-ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d
+ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d --wait
 ```
 
 ## 검증
