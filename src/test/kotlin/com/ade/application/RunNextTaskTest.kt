@@ -325,7 +325,7 @@ class RunNextTaskTest(
 
             // 두 시간이 지났다.
             jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 2 hour").update()
-            jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 2 hour").update()
+            jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 2 hour, finished_at = finished_at - interval 2 hour").update()
             runNextTask.execute()
             assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(id))
             clean()
@@ -357,6 +357,7 @@ class RunNextTaskTest(
             repeat(60) { round ->
                 val id = "tsk_$round"
                 jdbcClient.sql("update task_attempt set finished_at = '2026-01-01 00:00:00'").update()
+                jdbcClient.sql("update task_attempt_quota set finished_at = '2026-01-01 00:00:00'").update()
                 insertTask(id, issue = round + 1)
                 val canceled = CompletableFuture<TaskStatus>()
                 agentRunner.behavior = {

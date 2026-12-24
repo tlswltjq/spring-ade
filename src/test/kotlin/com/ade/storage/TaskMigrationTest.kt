@@ -114,6 +114,38 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V16은 앞서 읽은 한도에 시도의 자원과 끝난 시각을 옮겨 적는다")
+    fun copiesAttemptToQuotaInV16() {
+        flyway("latest").clean()
+        try {
+            flyway("13").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', utc_timestamp(6), utc_timestamp(6))",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, finished_at) values " +
+                    "('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r1', 'SUBSCRIPTION', '2026-01-01', '2026-01-02'), " +
+                    "('att_2', 'tsk_1', 2, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r2', 'SUBSCRIPTION', '2026-01-03', '2026-01-04')",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt_quota values ('att_1', 'five_hour', 0.1, 0.2, null, null), ('att_1', 'seven_day', 0.1, 0.2, null, null), ('att_2', 'five_hour', 0.1, 0.2, null, null)",
+            ).update()
+
+            flyway("16").migrate()
+
+            assertEquals(
+                listOf("att_1|five_hour|r1|2026-01-02", "att_1|seven_day|r1|2026-01-02", "att_2|five_hour|r2|2026-01-04"),
+                jdbcClient.sql("select concat_ws('|', attempt_id, quota_window, resource_name, date(finished_at)) from task_attempt_quota order by attempt_id, quota_window")
+                    .query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }

@@ -31,7 +31,7 @@ class LoadData(
         execute("insert into task_attempt_usage select id, model, 1000, 1000, 100000, 1000, 0.5 from task_attempt")
         listOf("five_hour" to 5, "seven_day" to 168).forEach { (window, hours) ->
             execute(
-                "insert into task_attempt_quota select id, '$window', 0.1, 0.2, 'allowed', finished_at + interval $hours hour from task_attempt where resource_name = '${LoadRun.SUBSCRIPTION}'",
+                "insert into task_attempt_quota select id, '$window', 0.1, 0.2, 'allowed', finished_at + interval $hours hour, resource_name, finished_at from task_attempt where resource_name = '${LoadRun.SUBSCRIPTION}'",
             )
         }
         // 기다리는 작업은 절반씩 맡는다. 오래 기다린 것부터 번갈아 있다.

@@ -8,9 +8,14 @@ import org.springframework.data.jpa.repository.Query
 interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
     fun findByTaskIdOrderByAttemptNumber(taskId: String): List<TaskAttemptEntity>
 
+    // 기다리는 작업부터 읽는다(straight_join). 순서를 MySQL에 맡기면 쌓인 시도를 모두 훑을 때가 있다.
     @Query(
-        "select a.taskId from TaskAttemptEntity a, TaskEntity t where t.taskId = a.taskId and t.status = 'QUEUED' and a.status = 'SUCCEEDED' " +
-            "and a.rejected = false and a.attemptNumber = (select max(b.attemptNumber) from TaskAttemptEntity b where b.taskId = a.taskId)",
+        """
+        select straight_join a.task_id from task t join task_attempt a on a.task_id = t.id
+         where t.status = 'QUEUED' and a.status = 'SUCCEEDED' and a.rejected = false
+           and a.attempt_number = (select max(b.attempt_number) from task_attempt b where b.task_id = t.id)
+        """,
+        nativeQuery = true,
     )
     fun findResumableTaskIds(): List<String>
 
