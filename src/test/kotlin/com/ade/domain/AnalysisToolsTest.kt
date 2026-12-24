@@ -118,8 +118,9 @@ class AnalysisToolsTest {
 
         val found: String = call("search_text", """{"text": "needle"}""")
         assertTrue(found.length < 30_200 && found.contains("여기까지만"), "${found.length}")
-        val listed: String = call("list_files", """{"recursive": true}""")
-        assertTrue(listed.length < 30_200 && Regex("start_line을 (\\d+)로").find(listed)!!.groupValues[1].toInt() > 1, "${listed.length}")
+        // 첫 줄은 README.md다. 긴 경로인 줄에서 시작해도 다음 줄로 넘어간다.
+        val listed: String = call("list_files", """{"recursive": true, "start_line": 2}""")
+        assertTrue(listed.length < 30_200 && Regex("start_line을 (\\d+)로").find(listed)!!.groupValues[1].toInt() > 2, "${listed.length}")
     }
 
     @Test

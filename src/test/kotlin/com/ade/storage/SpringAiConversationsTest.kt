@@ -131,6 +131,16 @@ class SpringAiConversationsTest {
         api.behavior = { error("끊는다") }
         assertTrue(assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }.mayHaveUsedTokens)
         assertEquals(1, api.requests.size)
+
+        // 이미 쓰던 연결이 끊기면 HTTP client가 새 연결로 다시 보내려 한다.
+        api.requests.clear()
+        api.behavior = { if (it["messages"].size() == 1) message("tool_use", toolUse("t1", "read_file", mapOf("path" to "가.kt"))) else error("끊는다") }
+        open().use { conversation ->
+            val first: ModelReply = conversation.send(emptyList(), TIMEOUT)
+            val results: List<ToolResult> = first.toolCalls.map { ToolResult(it, "내용") }
+            assertTrue(assertThrows(ModelCallException::class.java) { conversation.send(results, TIMEOUT) }.mayHaveUsedTokens)
+        }
+        assertEquals(2, api.requests.size)
     }
 
     @Test

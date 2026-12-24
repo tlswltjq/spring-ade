@@ -23,7 +23,11 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import okhttp3.Interceptor
+import okhttp3.MediaType
+import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import org.springframework.ai.anthropic.AnthropicCacheOptions
 import org.springframework.ai.anthropic.AnthropicCacheStrategy
 import org.springframework.ai.anthropic.AnthropicChatModel
@@ -60,7 +64,7 @@ class SpringAiConversations(
             .apiKey(credentials.get(setup.resource))
             .model(setup.model)
             .maxTokens(setup.maxOutputTokens)
-            // SDK가 스스로 다시 부르면 답 없이 끊긴 요청이 있었는지 알 수 없다.
+            // SDK가 스스로 다시 부르면 답 없이 끊긴 요청이 있었는지 알 수 없다. 그 아래의 HTTP client가 다시 보내는 것은 SendOnce가 막는다.
             .maxRetries(0)
             .toolCallbacks(setup.tools.map { OfferedTool(it) })
             // 부를 때마다 앞의 대화를 모두 다시 보낸다. 앞부분은 싼 cache에서 읽게 한다.
@@ -68,7 +72,7 @@ class SpringAiConversations(
             .build()
         val emptyAnswers = EmptyAnswers(json)
         val chatModel: AnthropicChatModel = AnthropicChatModel.builder().options(options)
-            .httpClientBuilderCustomizer { it.interceptor(emptyAnswers) }.build()
+            .httpClientBuilderCustomizer { it.interceptor(SendOnce()).interceptor(emptyAnswers) }.build()
         return SpringAiConversation(chatModel, emptyAnswers, options, connection.retryDelays, setup)
     }
 }
@@ -126,7 +130,7 @@ private class SpringAiConversation(
             try {
                 return chatModel.call(prompt)
             } catch (e: AnthropicServiceException) {
-                if (e.statusCode() != 429 && e.statusCode() < 500) throw e
+                if (e.statusCode() !in RETRYABLE && e.statusCode() < 500) throw e
             }
             Thread.sleep(delay)
         }
@@ -151,6 +155,29 @@ private class SpringAiConversation(
     override fun close() {
         chatModel.anthropicClient.close()
         chatModel.anthropicClientAsync.close()
+    }
+
+    companion object {
+        // 500 아래에서 다시 부를 것. 요청이 늦게 도착했거나(408) 한도에 걸렸다(429).
+        private val RETRYABLE: Set<Int> = setOf(408, 429)
+    }
+}
+
+// OkHttp는 요청을 다 보낸 뒤에 연결이 끊겨도 새 연결로 다시 보낸다. 한 번만 보낼 수 있는 본문이라고 알려 막는다.
+private class SendOnce : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request: Request = chain.request()
+        val body: RequestBody = request.body ?: return chain.proceed(request)
+        val once = object : RequestBody() {
+            override fun contentType(): MediaType? = body.contentType()
+
+            override fun contentLength(): Long = body.contentLength()
+
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+
+            override fun isOneShot(): Boolean = true
+        }
+        return chain.proceed(request.newBuilder().method(request.method, once).build())
     }
 }
 
