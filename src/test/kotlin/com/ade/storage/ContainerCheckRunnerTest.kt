@@ -4,6 +4,7 @@ import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
+import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.TaskAttempt
@@ -14,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -66,7 +69,7 @@ class ContainerCheckRunnerTest(
         Files.createDirectories(directory.resolve("empty/src"))
 
         listOf("gone", "empty").forEach {
-            assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30))), it)
+            assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
         }
         listOf("file", "link").forEach { assertFalse(run("true", it).passed, it) }
     }
@@ -91,13 +94,25 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
+    @DisplayName("취소하면 시간 상한을 기다리지 않고 끝낸다")
+    fun stopsWhenCanceled() {
+        val cancel = CancelSignal()
+        CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS).execute(cancel::send)
+
+        val result: CheckResult = run("echo started; while :; do sleep 0.05; done", cancel = cancel)
+
+        assertEquals("false 취소했습니다.", "${result.passed} ${result.reason}")
+        assertFalse(launcher.started.single().process.isAlive)
+    }
+
+    @Test
     @DisplayName("container를 띄우지 못하면 검증의 실패와 구분한다")
     fun failsWhenContainerDoesNotStart() {
         assertThrows(IllegalStateException::class.java) { run("exit 125") }
     }
 
-    private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30)): CheckResult =
-        checkNotNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(path, command, timeLimit)))
+    private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30), cancel: CancelSignal = CancelSignal()): CheckResult =
+        checkNotNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(path, command, timeLimit), cancel))
 
     companion object {
         private val ATTEMPT = TaskAttempt(

@@ -82,7 +82,7 @@ class PullRequestWriterTest {
         writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
 
     private fun task(scope: String? = null) =
-        Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "main", TaskStatus.PUSHED, null, null, Instant.EPOCH, Instant.EPOCH)
+        Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 
     private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList()) = TaskHistory(
         task,

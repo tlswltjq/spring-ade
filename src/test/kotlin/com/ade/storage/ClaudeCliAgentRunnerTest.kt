@@ -8,6 +8,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
+import com.ade.domain.CancelSignal
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import com.ade.domain.Workspace
@@ -210,6 +211,23 @@ class ClaudeCliAgentRunnerTest(
         assertFalse(launcher.started.single().process.isAlive)
     }
 
+    @Test
+    @DisplayName("취소하면 시간 상한을 기다리지 않고 멈추고, 그때까지의 사용량을 담는다. 그 전에 끝났으면 성공이다")
+    fun stopsWhenCanceled() {
+        fun runAndCancel(scenario: String): AgentResult {
+            val cancel = CancelSignal()
+            // 가짜 claude가 신호를 받을 준비를 할 때까지 기다린다.
+            CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS).execute(cancel::send)
+            return run(scenario, cancel = cancel)
+        }
+
+        val canceled: AgentResult = runAndCancel("slow")
+        assertEquals("CANCELED 사람이 취소해 멈췄습니다.", "${canceled.outcome} ${canceled.failureReason}")
+        assertEquals(true, canceled.usage?.complete)
+        assertFalse(launcher.started.single().process.isAlive)
+        assertEquals("SUCCEEDED 마쳤다", runAndCancel("finishes-late").let { "${it.outcome} ${it.finalResponse}" })
+    }
+
     private fun usage(result: AgentResult): List<String> = result.usage!!.models.map {
         "${it.model} ${it.inputTokens}/${it.outputTokens}/${it.cacheReadTokens}/${it.cacheWriteTokens} ${it.estimatedCostUsd}"
     }
@@ -220,6 +238,7 @@ class ClaudeCliAgentRunnerTest(
         role: String? = null,
         billing: BillingType = BillingType.SUBSCRIPTION,
         timeLimit: Duration = Duration.ofSeconds(30),
+        cancel: CancelSignal = CancelSignal(),
     ): AgentResult {
         val agent = AgentProfile(
             "agent", AgentExecutor.CLAUDE_CLI, "some-model", "resource", billing, role,
@@ -231,6 +250,7 @@ class ClaudeCliAgentRunnerTest(
                 Workspace(directory, "ade/task-tsk_1", directory),
                 "some-image",
                 "fake-claude: $scenario$more",
+                cancel,
             ),
         )
     }

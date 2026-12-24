@@ -24,7 +24,7 @@ class ClaudeCliAgentRunner(
     private val launcher: AgentLauncher,
     private val credential: AgentCredential,
     private val jsonMapper: JsonMapper,
-    // 시간을 넘긴 agent에 멈추라는 신호를 보내고 기다리는 시간.
+    // 시간을 넘겼거나 취소한 agent에 멈추라는 신호를 보내고 기다리는 시간.
     private val grace: Duration = Duration.ofSeconds(20),
 ) : AgentRunner {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -47,18 +47,19 @@ class ClaudeCliAgentRunner(
                 }
             },
         )
-        val finishedInTime: Boolean = running.use {
+        // 시간 안에 스스로 끝났는지.
+        val finished: Boolean = running.use {
             read("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(prompt(job)) } }
-            val finished: Boolean = process.waitFor(agent.timeLimit.toMillis(), TimeUnit.MILLISECONDS)
+            val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
             // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
-            if (finished || stop(running)) {
+            if (exited || stop(running)) {
                 readers.forEach { it.join(grace) }
             }
-            finished
+            exited
         }
         readers.forEach { it.join() }
 
-        val result: AgentResult = toResult(agent, output, finishedInTime, sessionId, running.image)
+        val result: AgentResult = toResult(job, output, finished, sessionId, running.image)
         if (result.deniedTools.isNotEmpty()) {
             log.warn("허용하지 않은 도구를 거절했다: attempt={} {}", job.attempt.id.value, result.deniedTools)
         }
@@ -104,12 +105,14 @@ class ClaudeCliAgentRunner(
         running.process.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS)
     }
 
-    private fun toResult(agent: AgentProfile, output: ClaudeOutput, finishedInTime: Boolean, sessionId: String, image: String): AgentResult {
+    private fun toResult(job: AgentJob, output: ClaudeOutput, finished: Boolean, sessionId: String, image: String): AgentResult {
+        val agent: AgentProfile = job.attempt.agent
         val result: ClaudeResult? = output.result
         val (outcome: AgentOutcome, reason: String?) = when {
             // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다.
             result != null && !result.isError -> AgentOutcome.SUCCEEDED to null
-            !finishedInTime -> AgentOutcome.TIMED_OUT to "시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
+            !finished && job.cancel.isReceived -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
+            !finished -> AgentOutcome.TIMED_OUT to "시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
             result == null -> AgentOutcome.FAILED to "agent가 결과를 남기지 않고 끝났습니다."
             result.limitExceeded -> AgentOutcome.LIMIT_EXCEEDED to "사용 한도에 걸렸습니다: ${result.text}"
             result.subtype == "error_max_budget_usd" -> AgentOutcome.FAILED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."

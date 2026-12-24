@@ -62,5 +62,5 @@ class HttpPullRequestsTest {
     }
 
     private fun task(id: String) =
-        Task(TaskId(id), "octo/sample", 12, null, null, "develop", TaskStatus.PUSHED, null, null, Instant.EPOCH, Instant.EPOCH)
+        Task(TaskId(id), "octo/sample", 12, null, null, "develop", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 }

@@ -83,19 +83,40 @@ class EndToEndTest(
         assertEquals("", git.run(origin, "branch", "--list", "ade/task-${task["id"].asString()}"))
     }
 
+    @Test
+    @DisplayName("실행 중에 취소하면 agent를 멈추고, push하지 않고, 그때까지 쓴 token을 남긴다")
+    fun cancelsRunningAgent() {
+        gitHub.issues[14] = "할 일\n\nfake-claude: slow"
+        val id: String = submit(issue = 14)["id"].asString()
+        waitFor(id) { it["attempts"].size() == 1 }
+        // agent가 뜨고 첫 출력을 낼 때까지 기다린다.
+        Thread.sleep(1000)
+
+        send(HttpRequest.newBuilder(uri("/tasks/$id/cancel")).POST(HttpRequest.BodyPublishers.noBody()))
+        val task: JsonNode = waitFor(id, ENDED)
+
+        assertEquals("CANCELED CANCELED", "${task["status"].asString()} ${task["attempts"][0]["status"].asString()}", task.toString())
+        assertTrue(task["attempts"][0]["usage"]["complete"].asBoolean(), task.toString())
+        assertEquals("", git.run(origin, "branch", "--list", "ade/task-$id"))
+        assertFalse(root.resolve("ade/tasks/$id").exists())
+    }
+
     // 접수하고 끝난 상태가 될 때까지 조회한다.
-    private fun runToEnd(issue: Int): JsonNode {
-        var task: JsonNode = send(
-            HttpRequest.newBuilder(uri("/tasks")).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("""{"repo":"octo/sample","issue":$issue}""")),
-        )
+    private fun runToEnd(issue: Int): JsonNode = waitFor(submit(issue)["id"].asString(), ENDED)
+
+    private fun submit(issue: Int): JsonNode = send(
+        HttpRequest.newBuilder(uri("/tasks")).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("""{"repo":"octo/sample","issue":$issue}""")),
+    )
+
+    private fun waitFor(id: String, condition: (JsonNode) -> Boolean): JsonNode {
         val deadline: Instant = Instant.now().plus(Duration.ofSeconds(30))
-        while (task["status"].asString() in listOf("QUEUED", "RUNNING", "PUSHED")) {
-            assertTrue(Instant.now().isBefore(deadline), "작업이 끝나지 않았다: $task")
+        while (true) {
+            val task: JsonNode = send(HttpRequest.newBuilder(uri("/tasks/$id")))
+            if (condition(task)) return task
+            assertTrue(Instant.now().isBefore(deadline), "기다린 상태가 되지 않았다: $task")
             Thread.sleep(50)
-            task = send(HttpRequest.newBuilder(uri("/tasks/${task["id"].asString()}")))
         }
-        return task
     }
 
     private fun send(request: HttpRequest.Builder): JsonNode =
@@ -119,6 +140,8 @@ class EndToEndTest(
     }
 
     companion object {
+        private val ENDED: (JsonNode) -> Boolean = { it["status"].asString() !in listOf("QUEUED", "RUNNING", "PUSHED") }
+
         private val git = CommandLine("git", Duration.ofMinutes(1))
         private val root: Path = Files.createTempDirectory("ade-end-to-end")
         private val origin: Path = root.resolve("remote/octo/sample.git")

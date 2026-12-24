@@ -19,6 +19,7 @@ class TaskClaimer(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val workspaceManager: WorkspaceManager,
+    private val cancelSignals: CancelSignals,
     private val agentProfile: AgentProfile,
     private val clock: Clock,
 ) {
@@ -28,10 +29,11 @@ class TaskClaimer(
     fun claim(): ClaimedTask? {
         val queued: Task = taskRepository.lockNextQueued() ?: return null
         val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
+        val cancel: CancelSignal = cancelSignals.open(task.id)
         val last: AttemptRecord? = taskAttemptRepository.findAll(task.id).lastOrNull()
         if (last?.status == AttemptStatus.SUCCEEDED && !last.rejected && workspaceManager.exists(task)) {
             // agent는 다시 실행하지 않으므로 지금의 설정을 담아도 된다.
-            return ClaimedTask(task, TaskAttempt(last.id, task.id, last.number, agentProfile, last.startedAt), agentFinished = true)
+            return ClaimedTask(task, TaskAttempt(last.id, task.id, last.number, agentProfile, last.startedAt), agentFinished = true, cancel)
         }
         val attempt = TaskAttempt(
             id = AttemptId("att_" + UUID.randomUUID().toString().replace("-", "")),
@@ -41,6 +43,6 @@ class TaskClaimer(
             startedAt = Instant.now(clock),
         )
         taskAttemptRepository.append(attempt)
-        return ClaimedTask(task, attempt, agentFinished = false)
+        return ClaimedTask(task, attempt, agentFinished = false, cancel)
     }
 }

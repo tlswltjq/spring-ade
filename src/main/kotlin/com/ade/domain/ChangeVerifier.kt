@@ -22,7 +22,7 @@ class ChangeVerifier(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 모두 통과하면 통과한 검증을 시도에 저장하고 true다. 바뀐 폴더에 맞는 것이 없으면 통과한 것으로 보고 빈 목록을 저장한다.
-    // 하나라도 통과하지 못하면 작업을 FAILED로 끝내고 false다. 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
+    // 하나라도 통과하지 못하면 작업을 FAILED로, 취소를 받았으면 CANCELED로 끝내고 false다. 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
     fun verify(claimed: ClaimedTask): Boolean {
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
@@ -34,7 +34,7 @@ class ChangeVerifier(
             if (runs.isNotEmpty()) workspaceManager.removeIgnoredFiles(task)
 
             runs.firstNotNullOfOrNull { run ->
-                val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run)
+                val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run, claimed.cancel)
                 log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
                 if (result?.passed == false) failure(run, result) else null
@@ -43,6 +43,11 @@ class ChangeVerifier(
             rethrowIfInterrupted(e)
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
             taskMover.move(task, TaskStatus.FAILED, failureReason = "검증을 실행하지 못했습니다.")
+            return false
+        }
+        // 멈춘 검증은 agent의 결과가 잘못된 것이 아니다. 다시 맡기면 검증부터 한다.
+        if (claimed.cancel.isReceived) {
+            taskMover.move(task, TaskStatus.CANCELED)
             return false
         }
         if (failure != null) {

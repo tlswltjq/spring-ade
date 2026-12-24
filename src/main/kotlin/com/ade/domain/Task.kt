@@ -15,6 +15,8 @@ class Task(
     // 작업 branch를 따고 PR을 보낼 기준 branch. 접수할 때의 설정값이다. 이후 설정이 바뀌어도 이 작업은 그대로 간다.
     val baseBranch: String,
     val status: TaskStatus,
+    // 취소를 받아 멈추는 중이다. RUNNING일 때만 true일 수 있다.
+    val cancelRequested: Boolean,
     // FAILED일 때의 이유. 그 밖에는 없다.
     val failureReason: String?,
     // PR_OPENED일 때의 PR 주소. 그 밖에는 없다.
@@ -34,6 +36,7 @@ class Task(
         instruction = instruction,
         baseBranch = baseBranch,
         status = status,
+        cancelRequested = false,
         failureReason = failureReason,
         prUrl = prUrl,
         createdAt = createdAt,
@@ -46,7 +49,8 @@ class Task(
 value class TaskId(val value: String)
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
-// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED -> QUEUED로 돌아가 다시 기다린다.
+// 기다리거나 실행 중일 때 사람이 멈추면 CANCELED다.
+// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED나 CANCELED에서 QUEUED로 돌아가 다시 기다린다.
 enum class TaskStatus {
     // 접수됐고 worker가 꺼내기를 기다린다.
     QUEUED,
@@ -60,13 +64,15 @@ enum class TaskStatus {
     NO_CHANGES,
     // 실패했다. 끝난 상태다. 사람이 다시 맡길 수 있다.
     FAILED,
+    // 사람이 멈췄다. 끝난 상태다. 사람이 다시 맡길 수 있다.
+    CANCELED,
     ;
 
     fun canMoveTo(next: TaskStatus): Boolean = when (this) {
-        QUEUED -> next == RUNNING || next == FAILED
-        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED
+        QUEUED -> next == RUNNING || next == FAILED || next == CANCELED
+        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED
         PUSHED -> next == PR_OPENED || next == FAILED
-        FAILED -> next == QUEUED
+        FAILED, CANCELED -> next == QUEUED
         PR_OPENED, NO_CHANGES -> false
     }
 }

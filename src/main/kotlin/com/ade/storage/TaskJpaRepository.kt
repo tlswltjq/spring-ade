@@ -23,11 +23,26 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
 
     fun findByStatusOrderByCreatedAt(status: String): List<TaskEntity>
 
-    // DB의 상태가 from일 때만 바꾸고, 바꾼 행의 수를 돌려준다.
+    // DB의 상태가 from이고 취소를 받지 않았을 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "update TaskEntity t set t.status = :status, t.failureReason = :failureReason, t.prUrl = :prUrl, " +
-            "t.updatedAt = :updatedAt where t.taskId = :id and t.status = :from",
+        "update TaskEntity t set t.status = :status, t.cancelState = 'AVAILABLE', t.failureReason = :failureReason, t.prUrl = :prUrl, " +
+            "t.updatedAt = :updatedAt where t.taskId = :id and t.status = :from and t.cancelState <> 'REQUESTED'",
     )
     fun updateStatus(id: String, from: String, status: String, failureReason: String?, prUrl: String?, updatedAt: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.cancelState = 'REQUESTED', t.updatedAt = :updatedAt where t.taskId = :id and t.status = 'RUNNING' and t.cancelState <> 'CLOSED'")
+    fun requestCancel(id: String, updatedAt: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.cancelState = 'CLOSED' where t.taskId = :id and t.status = 'RUNNING' and t.cancelState = 'AVAILABLE'")
+    fun closeCancel(id: String): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update TaskEntity t set t.status = 'CANCELED', t.cancelState = 'AVAILABLE', t.updatedAt = :updatedAt " +
+            "where t.taskId = :id and t.status = 'RUNNING' and t.cancelState = 'REQUESTED'",
+    )
+    fun finishCancel(id: String, updatedAt: Instant): Int
 }

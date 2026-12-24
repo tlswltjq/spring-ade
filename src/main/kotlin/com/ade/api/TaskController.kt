@@ -1,5 +1,6 @@
 package com.ade.api
 
+import com.ade.application.CancelTask
 import com.ade.application.GetTask
 import com.ade.application.RetryTask
 import com.ade.application.SubmitTask
@@ -21,6 +22,7 @@ class TaskController(
     private val submitTask: SubmitTask,
     private val getTask: GetTask,
     private val retryTask: RetryTask,
+    private val cancelTask: CancelTask,
 ) {
     // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
     // 그 작업의 지시가 다르면 409다.
@@ -50,9 +52,16 @@ class TaskController(
     @GetMapping("/tasks/{id}")
     fun get(@PathVariable id: String): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id)))
 
-    // 실패한 작업을 다시 기다리게 한다.
+    // 실패했거나 취소한 작업을 다시 기다리게 한다.
     @PostMapping("/tasks/{id}/retry")
     fun retry(@PathVariable id: String): TaskResponse = TaskResponse.from(retryTask.execute(TaskId(id)))
+
+    // 기다리는 작업이면 바로 CANCELED가 되고 200이다. 실행 중이면 취소를 받아 두고 202다. 곧 멈추고 CANCELED가 된다.
+    @PostMapping("/tasks/{id}/cancel")
+    fun cancel(@PathVariable id: String): ResponseEntity<TaskResponse> {
+        val task: Task = cancelTask.execute(TaskId(id))
+        return ResponseEntity.status(if (task.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(TaskResponse.from(task))
+    }
 
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
@@ -83,6 +92,8 @@ class TaskResponse(
     val instruction: String?,
     val baseBranch: String,
     val status: String,
+    // 취소를 받아 멈추는 중이다.
+    val cancelRequested: Boolean,
     val failureReason: String?,
     val prUrl: String?,
     val createdAt: Instant,
@@ -97,6 +108,7 @@ class TaskResponse(
             instruction = task.instruction,
             baseBranch = task.baseBranch,
             status = task.status.name,
+            cancelRequested = task.cancelRequested,
             failureReason = task.failureReason,
             prUrl = task.prUrl,
             createdAt = task.createdAt,

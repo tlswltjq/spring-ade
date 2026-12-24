@@ -5,6 +5,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
+import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
@@ -118,8 +119,14 @@ class FakeIssueReader : IssueReader {
     @Volatile
     var association: String = "OWNER"
 
-    override fun find(repo: String, number: Int): Issue =
-        Issue(number, "제목", "본문", IssueAuthor("octo", association), comments = emptyList())
+    // 이슈를 읽을 때 함께 할 일.
+    @Volatile
+    var onFind: () -> Unit = {}
+
+    override fun find(repo: String, number: Int): Issue {
+        onFind()
+        return Issue(number, "제목", "본문", IssueAuthor("octo", association), comments = emptyList())
+    }
 }
 
 class FakeWorkspaceManager : WorkspaceManager {
@@ -181,7 +188,7 @@ class FakeCheckRunner : CheckRunner {
         behavior = { CheckResult(passed = true) }
     }
 
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult? {
+    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
         ran += "$image ${check.directory}: ${check.command}"
         return behavior(check)
     }

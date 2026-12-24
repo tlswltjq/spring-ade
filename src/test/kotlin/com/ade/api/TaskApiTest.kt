@@ -1,6 +1,8 @@
 package com.ade.api
 
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.CancelSignals
+import com.ade.domain.TaskId
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -33,6 +35,7 @@ import tools.jackson.databind.node.ObjectNode
 class TaskApiTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val cancelSignals: CancelSignals,
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json = ObjectMapper()
@@ -259,6 +262,38 @@ class TaskApiTest(
         assertProblem(post("", "/tasks/tsk_none/retry"), 404, "ADE-003")
         jdbcClient.sql("update task set status = 'FAILED', repo = 'octo/removed' where id = ?").param(first).update()
         assertProblem(post("", "/tasks/$first/retry"), 422, "ADE-002")
+    }
+
+    @Test
+    @DisplayName("기다리는 작업을 취소하면 200과 CANCELED, 실행 중이면 202와 취소를 받은 작업을 돌려준다. push를 시작했거나 끝났으면 409 ADE-008이다")
+    fun cancels() {
+        val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        fun cancel(): String = post("", "/tasks/$id/cancel").let {
+            val body: JsonNode = json.readTree(it.body())
+            "${it.statusCode()} ${body.get("status").asString()} ${body.get("cancelRequested").asBoolean()}"
+        }
+
+        assertEquals("200 CANCELED false", cancel())
+        assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
+        assertEquals(200, post("", "/tasks/$id/retry").statusCode())
+
+        // 실행하는 worker가 없으면 바로 끝낸다.
+        jdbcClient.sql("update task set status = 'RUNNING'").update()
+        assertEquals("200 CANCELED false", cancel())
+
+        jdbcClient.sql("update task set status = 'RUNNING'").update()
+        cancelSignals.open(TaskId(id))
+        // 두 번 눌러도 된다.
+        repeat(2) { assertEquals("202 RUNNING true", cancel()) }
+
+        jdbcClient.sql("update task set cancel_state = 'CLOSED'").update()
+        assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
+        for (status: String in listOf("PUSHED", "PR_OPENED", "NO_CHANGES", "FAILED")) {
+            jdbcClient.sql("update task set status = ?, cancel_state = 'AVAILABLE'").param(status).update()
+            assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
+        }
+        cancelSignals.close(TaskId(id))
+        assertProblem(post("", "/tasks/tsk_none/cancel"), 404, "ADE-003")
     }
 
     @Test

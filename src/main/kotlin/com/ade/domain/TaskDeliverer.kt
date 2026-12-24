@@ -15,12 +15,18 @@ class TaskDeliverer(
     private val taskMover: TaskMover,
     private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
+    private val taskCanceler: TaskCanceler,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // push하지 못하면 작업 공간을 지우지 않는다. agent가 고친 파일이 거기에만 있다.
     fun deliver(claimed: ClaimedTask) {
         val task: Task = claimed.task
+        // 여기서부터는 취소를 받지 않는다. push한 뒤에는 PR을 닫으면 된다.
+        if (!taskCanceler.close(task)) {
+            taskMover.move(task, TaskStatus.CANCELED)
+            return
+        }
         val hasChanges: Boolean = try {
             workspaceManager.push(task, pullRequestWriter.title(task))
         } catch (e: ChangeRejectedException) {

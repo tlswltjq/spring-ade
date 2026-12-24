@@ -4,6 +4,7 @@ import com.ade.domain.ActiveTaskExistsException
 import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.RepositoryNotAllowedException
+import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
 import org.slf4j.Logger
@@ -45,6 +46,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(AnotherTaskActiveException::class)
     fun anotherTaskActive(e: AnotherTaskActiveException): ResponseEntity<Any> = respond(ErrorCode.ANOTHER_TASK_ACTIVE)
+
+    @ExceptionHandler(TaskNotCancelableException::class)
+    fun taskNotCancelable(e: TaskNotCancelableException): ResponseEntity<Any> = respond(ErrorCode.TASK_NOT_CANCELABLE)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

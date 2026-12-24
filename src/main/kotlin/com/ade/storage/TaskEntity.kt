@@ -35,6 +35,10 @@ class TaskEntity(
     @Column(name = "status", nullable = false, length = 20)
     var status: String,
 
+    // AVAILABLE, REQUESTED, CLOSED. 뜻은 V8__add_cancel.sql에 있다. TaskJpaRepository의 조건부 update로만 바꾼다.
+    @Column(name = "cancel_state", nullable = false, length = 20)
+    val cancelState: String,
+
     @Column(name = "failure_reason", length = 1000)
     var failureReason: String?,
 

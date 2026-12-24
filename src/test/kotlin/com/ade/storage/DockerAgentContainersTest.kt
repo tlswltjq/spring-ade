@@ -4,6 +4,9 @@ import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
+import com.ade.domain.CancelSignal
+import com.ade.domain.CheckResult
+import com.ade.domain.CheckRun
 import com.ade.domain.ContainerSettings
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
@@ -238,6 +241,20 @@ class DockerAgentContainersTest(
 
         assertEquals("", running("att_1"))
         assertTrue(running("att_2").isNotBlank())
+    }
+
+    @Test
+    @DisplayName("검증을 시작하자마자 취소해도 container가 남지 않는다")
+    fun leavesNothingWhenCheckIsCanceledRightAway() {
+        repeat(3) {
+            val cancel = CancelSignal().apply { send() }
+
+            val result: CheckResult? = ContainerCheckRunner(containers)
+                .run(attempt("att_1"), workspace, "ade-agent", CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
+
+            assertEquals("취소했습니다.", result?.reason)
+            assertEquals("", running("att_1"))
+        }
     }
 
     @Test

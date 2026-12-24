@@ -2,7 +2,7 @@ package com.ade.domain
 
 import org.springframework.stereotype.Component
 
-// 실패한 작업을 다시 기다리게 한다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지된다. 어디부터 할지는 꺼낼 때 정한다(TaskClaimer).
+// 실패했거나 취소한 작업을 다시 기다리게 한다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지된다. 어디부터 할지는 꺼낼 때 정한다(TaskClaimer).
 @Component
 class TaskRetrier(
     private val taskReader: TaskReader,
@@ -13,7 +13,7 @@ class TaskRetrier(
     fun retry(id: TaskId): Task {
         val task: Task = taskReader.read(id)
         // 실행 중인 작업도 QUEUED로 옮길 수 있다(InterruptedTaskRecoverer). 그래서 여기서 따로 막는다.
-        if (task.status != TaskStatus.FAILED) throw TaskNotRetryableException()
+        if (task.status != TaskStatus.FAILED && task.status != TaskStatus.CANCELED) throw TaskNotRetryableException()
         // 접수한 뒤 설정에서 뺀 저장소일 수 있다.
         targetRepositories.get(task.repo)
         try {

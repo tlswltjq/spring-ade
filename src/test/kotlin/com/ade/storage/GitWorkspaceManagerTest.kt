@@ -378,7 +378,7 @@ class GitWorkspaceManagerTest(
     }
 
     private fun task(id: String, repo: String = "octo/sample", base: String = "develop"): Task = Task(
-        TaskId(id), repo, 1, null, null, base, TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH,
+        TaskId(id), repo, 1, null, null, base, TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,
     )
 
     companion object {

@@ -77,7 +77,7 @@ ade:
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
-- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나 push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 서버가 연달아 멈춰 `FAILED`가 된 작업의 것도 남는다. 필요 없으면 폴더를 지운다.
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하거나 취소되면 지운다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. 취소를 받고 멈추기 전에 서버가 꺼진 작업의 것도 남는다. agent가 고친 파일이 거기에만 있기 때문이다. 서버가 연달아 멈춰 `FAILED`가 된 작업의 것도 남는다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
 GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 다시 맡기면 agent를 새로 실행한다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
@@ -97,6 +97,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 | agent를 실행하는 중 | 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. |
 | agent가 끝난 뒤, push를 저장하기 전 | agent를 다시 실행하지 않고 검증부터 한다. 작업 공간이 지워졌으면 새 시도로 실행한다. |
 | push한 뒤, PR의 주소를 저장하기 전 | PR을 찾고, 없으면 연다. |
+| 취소를 받고, 멈추기 전 | 이어 가지 않고 `CANCELED`로 끝낸다. |
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
 - 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. `budget-usd`를 넘지는 않는다.
@@ -173,6 +174,7 @@ ade:
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
   -d '{"repo":"owner/name","issue":12}'
 curl localhost:8080/tasks/<id>
+curl -X POST localhost:8080/tasks/<id>/cancel
 curl -X POST localhost:8080/tasks/<id>/retry
 ```
 
@@ -192,9 +194,10 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
 - 진행 중인 작업과 `instruction`이 다르면 409다. 새 지시를 조용히 버리지 않는다.
-- 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`)만 있으면 새 작업을 만든다.
-- `retry`는 `FAILED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나 GitHub에 닿지 않아 push하지 못했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
-- `FAILED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
+- 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`, `CANCELED`)만 있으면 새 작업을 만든다.
+- `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
+- `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
+- `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
 조회하면 작업에 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.

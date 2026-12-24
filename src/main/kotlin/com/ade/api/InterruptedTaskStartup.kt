@@ -18,8 +18,11 @@ class InterruptedTaskStartup(
 
     override fun afterSingletonsInstantiated() {
         val recovery: Recovery = recoverInterruptedTasks.execute()
-        if (recovery.resumed + recovery.failed > 0) {
-            log.warn("서버가 멈출 때 실행 중이던 작업: 이어 갈 것 {}건, 여러 번 끊겨 FAILED로 끝낸 것 {}건", recovery.resumed, recovery.failed)
+        if (recovery.resumed + recovery.failed + recovery.canceled > 0) {
+            log.warn(
+                "서버가 멈출 때 실행 중이던 작업: 이어 갈 것 {}건, 여러 번 끊겨 FAILED로 끝낸 것 {}건, 취소를 받아 둔 것 {}건",
+                recovery.resumed, recovery.failed, recovery.canceled,
+            )
         }
     }
 }

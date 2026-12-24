@@ -5,7 +5,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskRetrier
 import org.springframework.stereotype.Service
 
-// 기능: 실패한 작업을 다시 맡긴다.
+// 기능: 실패했거나 취소한 작업을 다시 맡긴다.
 @Service
 class RetryTask(
     private val taskRetrier: TaskRetrier,

@@ -8,6 +8,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
 import com.ade.domain.AttemptId
 import com.ade.domain.BillingType
+import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerSettings
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
@@ -153,7 +154,7 @@ class RealClaudeTest(
 
     private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
         ClaudeCliAgentRunner(launcher, AgentCredential("test-token"), JsonMapper.builder().build())
-            .run(AgentJob(attempt(timeLimit), workspace, "ade-agent", prompt))
+            .run(AgentJob(attempt(timeLimit), workspace, "ade-agent", prompt, CancelSignal()))
 
     private fun attempt(timeLimit: Duration) = TaskAttempt(
         AttemptId("att_${UUID.randomUUID()}"), TaskId("tsk_1"), 1,
