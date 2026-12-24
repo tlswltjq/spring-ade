@@ -20,6 +20,9 @@ interface RunMetrics {
     // PR이 병합됐거나 닫혔다. took은 연 때부터 잰 시간이고, helped는 사람이 commit을 더했는지다.
     fun pullRequestEnded(state: PullRequestState, took: Duration, helped: Boolean)
 
+    // CI 실패를 고치는 일이 끝났다. 고치지 못한 것은 taskEnded가 센다.
+    fun fixFinished(result: FixResult)
+
     // 끊긴 작업을 정리했다.
     fun recovered(moment: RecoveryMoment, recovery: Recovery)
 

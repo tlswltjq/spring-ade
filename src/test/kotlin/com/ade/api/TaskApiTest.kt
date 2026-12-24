@@ -48,7 +48,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
         listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
     }
 
@@ -103,7 +103,7 @@ class TaskApiTest(
         assertEquals(
             json.readTree(
                 """
-                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"SUBSCRIPTION",
+                [{"id":"att_1","number":1,"fixNumber":0,"status":"TIMED_OUT","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"SUBSCRIPTION",
                   "image":"ade-agent","cliVersion":"1.2.3","sessionId":"s1","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:30Z",
                   "failureReason":"시간 초과","finalResponse":"응답",
                   "usage":{"complete":false,"models":[
@@ -113,7 +113,7 @@ class TaskApiTest(
                     {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
                     {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}],
                   "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}]},
-                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"API_KEY",
+                 {"id":"att_2","number":2,"fixNumber":0,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"API_KEY",
                   "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
                   "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[]}]
                 """,
@@ -451,6 +451,7 @@ class TaskApiTest(
     private fun withAttempts(body: JsonNode): JsonNode = (body.deepCopy() as ObjectNode).apply {
         putNull("waiting")
         putNull("pullRequest")
+        putArray("fixes")
         putArray("attempts")
     }
 

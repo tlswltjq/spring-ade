@@ -9,8 +9,11 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
+import com.ade.domain.CiRuns
+import com.ade.domain.CiStatus
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
+import com.ade.domain.FailedJob
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueReader
@@ -28,6 +31,7 @@ import com.ade.domain.RepositorySnapshots
 import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
+import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
 import com.ade.domain.ToolResult
 import com.ade.domain.Workspace
@@ -52,6 +56,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakePullRequests(): FakePullRequests = FakePullRequests()
+
+    @Bean
+    @Primary
+    fun fakeCiRuns(): FakeCiRuns = FakeCiRuns()
 
     @Bean
     @Primary
@@ -155,6 +163,28 @@ class FakePullRequests : PullRequests {
     }
 }
 
+class FakeCiRuns : CiRuns {
+    // commit마다 CI의 상태.
+    @Volatile
+    lateinit var status: (String) -> CiStatus?
+
+    @Volatile
+    lateinit var failedJobs: List<FailedJob>
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        status = { null }
+        failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
+    }
+
+    override fun readStatus(repo: String, commit: String): CiStatus? = status(commit)
+
+    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = failedJobs
+}
+
 class FakeIssueReader : IssueReader {
     // 이슈를 쓴 사람과 저장소의 관계.
     @Volatile
@@ -181,6 +211,9 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     lateinit var push: () -> Boolean
 
+    // 고치기로 만든 작업 공간이 시작한 commit.
+    val startedFrom: MutableList<String> = CopyOnWriteArrayList()
+
     @Volatile
     lateinit var onRemove: () -> Unit
 
@@ -190,14 +223,16 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     fun reset() {
         remaining.clear()
+        startedFrom.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
         onRemove = {}
     }
 
-    override fun push(task: Task, message: String): Boolean = push.invoke()
+    override fun push(task: Task, message: String, fix: TaskFix?): Boolean = push.invoke()
 
-    override fun prepare(task: Task): Workspace {
+    override fun prepare(task: Task, fix: TaskFix?): Workspace {
+        fix?.let { startedFrom += it.headCommit }
         remaining += task.id.value
         return get(task)
     }

@@ -31,6 +31,17 @@ class FakeGitHub : AutoCloseable {
     @Volatile
     var commits: List<Pair<String, Int>> = emptyList()
 
+    // commit마다 CI의 결과(conclusion). null이면 아직 돌고 있다.
+    @Volatile
+    var ciOf: (String) -> String? = { "success" }
+
+    // 실패한 job의 로그.
+    @Volatile
+    var ciLog: String = ""
+
+    // 로그를 둔 다른 서버가 받은 Authorization header.
+    val logAuthorizations: MutableSet<String?> = CopyOnWriteArraySet()
+
     // 받은 Authorization header.
     val authorizations: MutableSet<String?> = CopyOnWriteArraySet()
 
@@ -81,6 +92,37 @@ class FakeGitHub : AutoCloseable {
                     exchange.answer(200, found.map { mapOf("html_url" to "$PR_URL/${it.index + 1}") })
                 }
             }
+        }
+        // 실행의 번호는 commit이다. 실행마다 job이 하나다.
+        server.createContext("/repos/octo/sample/actions/") { exchange ->
+            authorizations += exchange.requestHeaders.getFirst("Authorization")
+            val path: String = exchange.requestURI.path.substringAfter("/actions/")
+            when {
+                path == "runs" -> {
+                    val commit: String = exchange.requestURI.query.substringAfter("head_sha=").substringBefore("&")
+                    val conclusion: String? = ciOf(commit)
+                    val run: Map<String, Any?> = mapOf(
+                        "id" to 1, "workflow_id" to 1, "run_number" to 1, "event" to "pull_request",
+                        "status" to if (conclusion == null) "in_progress" else "completed", "conclusion" to conclusion,
+                    )
+                    exchange.answer(200, mapOf("workflow_runs" to listOf(run)))
+                }
+                path.endsWith("/jobs") -> {
+                    val step: Map<String, String> = mapOf("name" to "테스트", "conclusion" to "failure")
+                    exchange.answer(200, mapOf("jobs" to listOf(mapOf("id" to 7, "name" to "build", "conclusion" to "failure", "steps" to listOf(step)))))
+                }
+                else -> {
+                    exchange.responseHeaders.add("Location", "$url/logs/7?signature=a%2Fb")
+                    exchange.sendResponseHeaders(302, -1)
+                    exchange.close()
+                }
+            }
+        }
+        server.createContext("/logs/") { exchange ->
+            logAuthorizations += exchange.requestHeaders.getFirst("Authorization")
+            val bytes: ByteArray = ciLog.toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.rawQuery == "signature=a%2Fb") 200 else 403, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
         }
         // 요청 하나가 기다려도 다른 요청에 답한다.
         server.executor = Executors.newVirtualThreadPerTaskExecutor()

@@ -24,7 +24,7 @@ import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 
-// 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기.
+// 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기, CI의 로그 읽기.
 // GitHub에 아무것도 만들지 않는다.
 class GitHubCheck(
     private val settings: Settings,
@@ -68,7 +68,7 @@ class GitHubCheck(
                 else -> fail("$name 을 볼 수 없습니다(${answer.status}).", "이름이 맞는지, token을 만들 때 이 저장소를 골랐는지 확인합니다.")
             }
             if (problem != null) return listOf(problem)
-            val found: List<Finding> = listOfNotNull(issues()) + git() + listOfNotNull(pullRequests(), expiry(answer))
+            val found: List<Finding> = listOfNotNull(issues()) + git() + listOfNotNull(pullRequests(), ciLogs(), expiry(answer))
             return if (found.any { it.level == Level.FAIL }) found else listOf(ok("$name: 이슈 읽기, ${repository.baseBranch} 받기, push, PR 열기를 할 수 있습니다.")) + found
         }
 
@@ -120,6 +120,19 @@ class GitHubCheck(
             else fail("${name}에 PR을 열 권한이 없습니다(${answer.status}).", "token에 Pull requests 쓰기(Read and write) 권한을 줍니다.")
         }
 
+        // 마지막으로 끝난 CI에서 실제로 돈 job 하나의 로그를 요청한다. 권한이 있으면 로그의 주소를 준다(302). 주소는 열지 않는다.
+        // 없어도 작업은 PR까지 간다. CI 실패를 고치지 못할 뿐이라 FAIL로 보지 않는다.
+        private fun ciLogs(): Finding? {
+            val denied: Finding = warn("${name}의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다.", "token에 Actions 읽기 권한을 줍니다.")
+            val unknown: Finding = skipped("${name}에서 끝난 GitHub Actions를 찾지 못해 CI 로그를 읽을 수 있는지 확인하지 못했습니다.")
+            val runs: Answer = get("/repos/$name/actions/runs?status=completed&per_page=1")
+            if (runs.status == 403) return denied
+            val run: Long = runs.body?.path("workflow_runs")?.firstOrNull()?.path("id")?.asLong() ?: return unknown
+            val job: Long = get("/repos/$name/actions/runs/$run/jobs").body?.path("jobs")
+                ?.firstOrNull { it.path("conclusion").asString("") in setOf("success", "failure") }?.path("id")?.asLong() ?: return unknown
+            return if (get("/repos/$name/actions/jobs/$job/logs").status == 403) denied else null
+        }
+
         private fun expiry(answer: Answer): Finding? {
             val expiresAt: Instant = answer.headers.getFirst("github-authentication-token-expiration")?.let(::parse) ?: return null
             val message = "GitHub token은 ${LocalDate.ofInstant(expiresAt, ZoneId.systemDefault())}까지 쓸 수 있습니다."
@@ -135,7 +148,7 @@ class GitHubCheck(
 
     companion object {
         private const val CREATE_TOKEN =
-            "https://github.com/settings/personal-access-tokens/new 에서 대상 저장소만 고르고 Issues 읽기, Contents 쓰기, Pull requests 쓰기를 준 token을 만들어 ade.github.token에 적습니다."
+            "https://github.com/settings/personal-access-tokens/new 에서 대상 저장소만 고르고 Issues와 Actions 읽기, Contents와 Pull requests 쓰기를 준 token을 만들어 ade.github.token에 적습니다."
         private val NO_BRANCH = "ade/preflight-${UUID.randomUUID()}"
 
         // 예: 2027-01-20 03:12:45 UTC. 시간대는 "+0900"으로도 온다. 모양이 바뀌면 남은 날을 보여 주지 않는다.

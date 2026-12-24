@@ -14,7 +14,9 @@ class Workspace(
 // 작업 공간을 만들고, 바뀐 것을 내보내고, 지운다. 구현은 storage에 둔다.
 interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
-    fun prepare(task: Task): Workspace
+    // fix가 있으면 기준 branch가 아니라 PR의 마지막 commit에서 시작한다. 그것이 고치려던 commit이 아니면 FixDroppedException이다.
+    // 이때 agent에게 보여 줄 git 저장소에는 PR이 갈라져 나온 commit도 branch PULL_REQUEST_BASE로 들어 있다.
+    fun prepare(task: Task, fix: TaskFix? = null): Workspace
 
     // 작업 공간이 남아 있는 작업.
     fun findAll(): List<TaskId>
@@ -34,13 +36,18 @@ interface WorkspaceManager {
 
     // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 이미 push한 것이 있으면 대신한다. 바뀐 파일이 없으면 아무것도 하지 않고 false다.
     // 내보내면 안 되는 것이 들어 있으면 ChangeRejectedException이다.
-    fun push(task: Task, message: String): Boolean
+    // fix가 있으면 대신하지 않고 PR의 마지막 commit 뒤에 더한다. 그사이 다른 commit이 더해졌으면 아무것도 바꾸지 않고 FixDroppedException이다.
+    fun push(task: Task, message: String, fix: TaskFix? = null): Boolean
 
     // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다. 두면 다음 git이 실패한다.
     fun cleanUp()
 
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)
+
+    companion object {
+        const val PULL_REQUEST_BASE = "pr-base"
+    }
 }
 
 // 작업 공간을 모아 두는 폴더. 설정 ade.workspace.root에서 만든다(AdeConfiguration).

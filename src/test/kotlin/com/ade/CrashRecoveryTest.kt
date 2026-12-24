@@ -61,6 +61,8 @@ class CrashRecoveryTest(
     private var startedAt: Instant = Instant.EPOCH
     private var issues = 0
     private val canceled: MutableSet<String> = mutableSetOf()
+    // 사람이 commit을 더한 PR의 branch와 그 commit.
+    private val personCommits: MutableMap<String, String> = mutableMapOf()
 
     @AfterEach
     fun cleanUp() {
@@ -74,7 +76,7 @@ class CrashRecoveryTest(
     }
 
     @Test
-    @DisplayName("서버를 임의의 순간에 강제로 끝내고 다시 켜도, 작업마다 PR이 하나 열리고 남는 것이 없다")
+    @DisplayName("서버를 임의의 순간에 강제로 끝내고 다시 켜도, 작업마다 PR이 하나 열리고, CI 실패마다 고친 commit이 하나만 더해지고, 남는 것이 없다")
     fun finishesEveryTaskOnce() {
         createImage()
         createOrigin()
@@ -83,6 +85,17 @@ class CrashRecoveryTest(
         gitHub.afterOpen = {
             if (Random.nextInt(4) == 0) Thread.sleep(Random.nextLong(3000))
             Random.nextInt(5) != 0
+        }
+
+        // agent가 한 번 고친 commit은 CI가 실패하고, 두 번 고친 commit은 통과한다. 가끔은 CI가 늦게 끝난다.
+        gitHub.headOf = { git.run(origin, "rev-parse", it).trim() }
+        gitHub.ciLog = "LoginTest 실패\n##[error]Process completed with exit code 1."
+        gitHub.ciOf = { commit ->
+            when {
+                Random.nextInt(4) == 0 -> null
+                git.run(origin, "show", "$commit:fake-claude.txt").trim().lines().size == 1 -> "failure"
+                else -> "success"
+            }
         }
 
         // 모델은 파일을 하나 읽고 제안 둘을 낸다. 늦게 답하기도 한다.
@@ -117,6 +130,7 @@ class CrashRecoveryTest(
                         cut = null
                     }
                     Thread.sleep(20)
+                    if (Random.nextInt(100) == 0) commitAsPerson()
                 }
                 if (Random.nextInt(10) == 0) cancelRunning()
             }
@@ -129,7 +143,7 @@ class CrashRecoveryTest(
 
         start()
         waitUntilUp()
-        waitUntil(Duration.ofMinutes(5), "작업이나 분석이 모두 끝나지 않았다") { active("task") + active("analysis") == 0 }
+        waitUntil(Duration.ofMinutes(5), "작업이나 분석이 모두 끝나지 않았거나 CI를 고치지 않은 PR이 있다") { active("task") + active("analysis") == 0 && unsettled() == 0 }
         report(stages, recoveries.sorted())
         verify()
         verifyAnalyses()
@@ -170,20 +184,26 @@ class CrashRecoveryTest(
         val tasks: List<List<String>> = rows("select concat_ws('|', id, status, ifnull(pr_url, '-'), ifnull(failure_reason, '-')) from task order by created_at")
         for ((id: String, status: String, prUrl: String, reason: String) in tasks) {
             val opened: List<Int> = gitHub.pullRequests.indices.filter { gitHub.pullRequests[it]["head"].asString() == "ade/task-$id" }
+            val branch = "ade/task-$id"
             if (id in canceled) {
-                assertEquals("CANCELED 0", "$status ${opened.size}", id)
+                // CI 실패를 고치다가 취소했으면 PR은 남는다.
+                assertEquals("CANCELED ${if (prUrl == "-") 0 else 1}", "$status ${opened.size}", id)
                 continue
             }
             assertEquals("PR_OPENED - 1", "$status $reason ${opened.size}", id)
             assertEquals("${FakeGitHub.PR_URL}/${opened.single() + 1}", prUrl)
-            // 끊긴 agent가 하다 만 파일이 섞이지 않았다. 기준 branch 위에 commit 하나만 있다.
-            assertEquals("fake-claude가 고쳤다", git.run(origin, "show", "ade/task-$id:fake-claude.txt").trim())
-            assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$id^"))
+            // 끊긴 agent가 하다 만 파일이 섞이지 않았다. 기준 branch 위에 서버의 commit이 둘 있다. 처음 것과 CI 실패를 고친 것이다.
+            assertEquals(List(2) { "fake-claude가 고쳤다" }, git.run(origin, "show", "$branch:fake-claude.txt").trim().lines(), id)
+            assertEquals("2", git.run(origin, "rev-list", "--count", "--author=ade@localhost", "develop..$branch").trim(), id)
+            // 사람의 commit은 그대로 있다.
+            val person: String? = personCommits[branch]
+            if (person != null) git.run(origin, "merge-base", "--is-ancestor", person, branch)
+            assertEquals(if (person == null) "2" else "3", git.run(origin, "rev-list", "--count", "develop..$branch").trim(), id)
         }
         // agent가 끝난 작업에 agent를 다시 실행하지 않았다.
-        assertEquals(emptyList<List<String>>(), rows("select task_id from task_attempt where status = 'SUCCEEDED' group by task_id having count(*) > 1"))
+        assertEquals(emptyList<List<String>>(), rows("select task_id from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
         // agent가 끝난 뒤에 취소한 작업의 것만 남는다. 다시 맡기면 쓴다.
-        val usable: Set<String> = rows("select t.id from task t join task_attempt a on a.task_id = t.id where t.status = 'CANCELED' and a.status = 'SUCCEEDED'")
+        val usable: Set<String> = rows("select t.id from task t join task_attempt a on a.task_id = t.id where t.status = 'CANCELED' and a.status = 'SUCCEEDED' and a.fix_number = t.fix_number")
             .map { it.single() }.toSet()
         // 서버는 끝난 상태를 저장한 뒤에 지운다.
         waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") {
@@ -204,7 +224,8 @@ class CrashRecoveryTest(
     }
 
     private fun report(stages: Map<String, Int>, recoveries: List<Long>) {
-        println("강제 종료 ${kills}번, 작업 ${rows("select id from task").size}개(취소 ${canceled.size}개), PR ${gitHub.pullRequests.size}개, agent 실행 ${rows("select id from task_attempt").size}번")
+        println("강제 종료 ${kills}번, 작업 ${rows("select id from task").size}개(취소 ${canceled.size}개), PR ${gitHub.pullRequests.size}개, agent 실행 ${rows("select id from task_attempt").size}번, 사람의 commit ${personCommits.size}개")
+        println("CI 실패를 고친 결과: ${rows("select ifnull(result, '취소') from task_fix").groupingBy { it.single() }.eachCount()}")
         stages.forEach { (stage, count) -> println("  $stage: ${count}번") }
         println(
             "서버를 켜고 끊긴 작업을 다시 시작하기까지(${recoveries.size}번): " +
@@ -216,9 +237,9 @@ class CrashRecoveryTest(
 
     // 서버가 죽을 때 하던 작업 가운데 가장 오래된 것.
     private fun findCut(): Cut? = rows(
-        "select concat_ws('|', t.id, t.status, t.cancel_state, ifnull((select a.status from task_attempt a where a.task_id = t.id " +
+        "select concat_ws('|', t.id, t.status, t.cancel_state, if(t.fix_number = 0, '-', 'CI 실패를 고치다가 '), ifnull((select a.status from task_attempt a where a.task_id = t.id " +
             "order by a.attempt_number desc limit 1), '-')) from task t where t.status in ('RUNNING', 'PUSHED') order by t.status desc, t.created_at",
-    ).firstOrNull()?.let { (id, status, cancel, attempt) ->
+    ).firstOrNull()?.let { (id, status, cancel, fixing, attempt) ->
         val stage: String = when {
             cancel == "REQUESTED" -> "취소하는 중"
             status == "PUSHED" -> "PR을 여는 중"
@@ -226,7 +247,7 @@ class CrashRecoveryTest(
             attempt == "SUCCEEDED" -> "검증하는 중"
             else -> "agent를 준비하거나 실행하는 중"
         }
-        Cut(id, stage)
+        Cut(id, fixing.removePrefix("-") + stage)
     }
 
     // 다시 켠 서버가 그 작업을 꺼냈거나 끝냈다.
@@ -235,6 +256,25 @@ class CrashRecoveryTest(
         .params(cut.id, LocalDateTime.ofInstant(startedAt, ZoneOffset.UTC)).query(Int::class.java).single() == 1
 
     private fun active(table: String): Int = rows("select id from $table where active = 1").size
+
+    // CI 결과를 아직 모르거나, 실패했는데 고치지 않은 PR의 수. 고치다가 취소한 것은 뺀다.
+    private fun unsettled(): Int = rows("select task_id from pull_request p join task t on t.id = p.task_id where t.status <> 'CANCELED' and ifnull(p.ci_status, '-') <> 'PASSED'").size
+
+    // PR마다 한 번, 사람이 다른 파일을 고친 commit을 더한다. 그사이 서버가 push했으면 git이 거절한다.
+    private fun commitAsPerson() {
+        val branch: String = gitHub.pullRequests.map { it["head"].asString() }.filter { it !in personCommits }.randomOrNull() ?: return
+        val head: String = git.run(origin, "rev-parse", branch).trim()
+        val blob: String = git.run(origin, "hash-object", "-w", "--stdin", input = "사람이 고쳤다").trim()
+        val entries: String = git.run(origin, "ls-tree", head) + "100644 blob $blob\tperson.txt\n"
+        val tree: String = git.run(origin, "mktree", input = entries).trim()
+        val commit: String = git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit-tree", tree, "-p", head, "-m", "사람의 commit").trim()
+        try {
+            git.run(origin, "update-ref", "refs/heads/$branch", commit, head)
+            personCommits[branch] = commit
+        } catch (e: IllegalStateException) {
+            println("서버가 먼저 push했다: $branch")
+        }
+    }
 
     private fun submitAnalysis() {
         val issue: Int = ++issues
@@ -268,6 +308,7 @@ class CrashRecoveryTest(
             "spring.datasource.username" to mysql.username,
             "spring.datasource.password" to mysql.password,
             "ade.worker.interval" to "50ms",
+            "ade.worker.pull-request-interval" to "200ms",
             "ade.worker.concurrency" to "$WORKERS",
             // 이 테스트는 같은 작업을 몇 번이든 끊는다.
             "ade.worker.max-interruptions" to "1000000",

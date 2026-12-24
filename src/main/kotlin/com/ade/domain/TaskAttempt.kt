@@ -9,6 +9,8 @@ class TaskAttempt(
     // 그 작업의 몇 번째 시도인지. 1부터 센다.
     val number: Int,
     val startedAt: Instant,
+    // 무슨 일을 하는 시도인지. 뜻은 Task.fixNumber와 같다.
+    val fixNumber: Int = 0,
 )
 
 // 시도를 맡은 에이전트와 자원. 시작할 때 정하고, 이후 에이전트를 고쳐도 이 시도는 그대로다.

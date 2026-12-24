@@ -20,7 +20,7 @@ class WaitReader(
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
-        if (history.attempts.lastOrNull()?.isReusable == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
+        if (history.attempts.lastOrNull()?.isReusableFor(history.task) == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
         val agents: List<RegisteredAgent> = agentReader.findAllFor(history.task).ifEmpty { return TaskWait(agentRegistered = false, emptyList()) }
         return find(agents)
     }
@@ -57,4 +57,6 @@ class TaskDetail(
     val wait: TaskWait?,
     // 아직 열지 않았으면 없다.
     val pullRequest: PullRequest?,
+    // CI 실패를 고친 기록. 번호 순서다.
+    val fixes: List<TaskFix>,
 )

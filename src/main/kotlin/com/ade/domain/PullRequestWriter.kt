@@ -10,6 +10,12 @@ class PullRequestWriter {
     // commit 메시지로도 쓴다.
     fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
 
+    // CI 실패를 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다.
+    fun fixMessage(history: TaskHistory): String {
+        val response: String = quote(history.attempts.last().finalResponse)
+        return "CI 실패를 고친다 (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+    }
+
     fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
@@ -66,6 +72,7 @@ class PullRequestWriter {
     companion object {
         // PR 본문은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+        private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'

@@ -36,6 +36,7 @@ class TaskRepository(
             prUrl = task.prUrl,
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
+            fixNumber = task.fixNumber,
         )
         try {
             insert(entity)
@@ -81,6 +82,7 @@ class TaskRepository(
             status = task.status.name,
             failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
             prUrl = task.prUrl,
+            fixNumber = task.fixNumber,
             updatedAt = task.updatedAt,
         ) == 1
     }
@@ -117,6 +119,7 @@ class TaskRepository(
         prUrl = prUrl,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        fixNumber = fixNumber,
     )
 
     companion object {

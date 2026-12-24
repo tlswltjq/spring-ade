@@ -5,6 +5,7 @@ import com.ade.domain.ModelUsage
 import com.ade.domain.PullRequest
 import com.ade.domain.QuotaUsage
 import com.ade.domain.TaskDetail
+import com.ade.domain.TaskFix
 import com.ade.domain.TaskWait
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import java.math.BigDecimal
@@ -18,6 +19,8 @@ class TaskDetailResponse(
     val waiting: WaitResponse?,
     // 아직 PR을 열지 않았으면 null이다.
     val pullRequest: PullRequestResponse?,
+    // CI 실패를 고친 기록.
+    val fixes: List<FixResponse>,
     val attempts: List<AttemptResponse>,
 ) {
     companion object {
@@ -25,6 +28,7 @@ class TaskDetailResponse(
             TaskResponse.from(detail.history.task),
             detail.wait?.let { WaitResponse.from(it) },
             detail.pullRequest?.let { PullRequestResponse.from(it) },
+            detail.fixes.map { FixResponse.from(it) },
             detail.history.attempts.map { AttemptResponse.from(it) },
         )
     }
@@ -36,6 +40,8 @@ class PullRequestResponse(
     val state: String,
     // 아직 읽지 않았으면 null이다.
     val headCommit: String?,
+    // 마지막 commit의 CI. 아직 없으면 null이다.
+    val ciStatus: String?,
     // 서버가 만들지 않은 commit의 수.
     val personCommits: Int,
     val openedAt: Instant,
@@ -43,13 +49,30 @@ class PullRequestResponse(
     val endedAt: Instant?,
 ) {
     companion object {
-        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, personCommits, openedAt, endedAt) }
+        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, ciStatus?.name, personCommits, openedAt, endedAt) }
+    }
+}
+
+class FixResponse(
+    val number: Int,
+    // CI가 실패한 commit.
+    val headCommit: String,
+    val failedJobs: String,
+    val createdAt: Instant,
+    // 아직 끝나지 않았거나 작업이 FAILED나 CANCELED로 끝났으면 null이다.
+    val result: String?,
+    val finishedAt: Instant?,
+) {
+    companion object {
+        fun from(fix: TaskFix) = with(fix) { FixResponse(number, headCommit, failedJobs, createdAt, result?.name, finishedAt) }
     }
 }
 
 class AttemptResponse(
     val id: String,
     val number: Int,
+    // 0이면 이슈를 맡은 첫 일, 아니면 그 번호의 fixes를 한 시도다.
+    val fixNumber: Int,
     val status: String,
     val agent: String,
     // 에이전트를 설정 파일에 적던 때의 시도면 null이다.
@@ -77,6 +100,7 @@ class AttemptResponse(
         fun from(attempt: AttemptRecord) = AttemptResponse(
             id = attempt.id.value,
             number = attempt.number,
+            fixNumber = attempt.fixNumber,
             status = attempt.status.name,
             agent = attempt.agentName,
             agentVersion = attempt.agentVersion,

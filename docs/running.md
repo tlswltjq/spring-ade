@@ -71,7 +71,7 @@ Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-key
 - Resource owner: 저장소의 주인을 고른다. 조직의 저장소면 조직의 관리자가 승인해야 쓸 수 있을 때가 있다
 - Expiration: 끝나는 날을 정한다. 지나면 새로 만들어 바꿔 적는다
 - Repository access: Only select repositories에서 작업을 맡길 저장소만 고른다
-- Repository permissions: Issues는 Read-only, Contents와 Pull requests는 Read and write
+- Repository permissions: Issues와 Actions는 Read-only, Contents와 Pull requests는 Read and write
 - 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
 나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. `checks`에는 Docker 없이 도는 테스트만 적는다([검증](../README.md#검증)).
@@ -129,6 +129,7 @@ curl localhost:8080/tasks/tsk_...
 ```
 
 - `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`다.
+- PR의 CI(GitHub Actions)가 실패하면 서버가 같은 PR에서 두 번까지 고친다. 그동안 작업은 다시 `QUEUED`, `RUNNING`이 된다. 무엇을 고쳤는지는 `fixes`에 있다([CI 실패](../README.md#ci-실패)).
 - `QUEUED`에서 멈춰 있으면 `waiting`에 이유가 있다.
 - `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/tsk_.../retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
 - 멈추려면 `curl -X POST localhost:8080/tasks/tsk_.../cancel`이다.

@@ -80,6 +80,17 @@ class PullRequestWriterTest {
         listOf("", "a").forEach { assertTrue(isWellFormed(quoted(it + "😀".repeat(30_000)))) }
     }
 
+    @Test
+    @DisplayName("고친 commit의 메시지에 agent의 응답을 넣되, 병합할 때 이슈를 닫는 단어는 지운다")
+    fun writesFixMessage() {
+        fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null))
+
+        assertEquals("CI 실패를 고친다 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
+        assertEquals("CI 실패를 고친다 (이슈 #12)\n\n(없음)", message(null))
+        assertTrue(message("😀".repeat(30_000)).length < 6_000)
+        assertTrue(isWellFormed(message("a" + "😀".repeat(30_000))))
+    }
+
     private fun quoted(response: String): String =
         writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
 

@@ -1,0 +1,111 @@
+package com.ade.storage
+
+import com.ade.ConditionalOnWorker
+import com.ade.domain.CiRuns
+import com.ade.domain.CiStatus
+import com.ade.domain.FailedJob
+import com.ade.domain.GitHubConnection
+import com.ade.domain.ResourceCredentials
+import com.fasterxml.jackson.annotation.JsonProperty
+import java.io.InputStream
+import java.net.URI
+import org.springframework.core.ParameterizedTypeReference
+import org.springframework.stereotype.Component
+import org.springframework.web.client.RestClient
+
+// GitHub Actions의 결과와 로그를 REST API로 읽는다. 로그를 읽으려면 token에 Actions 읽기 권한이 있어야 한다.
+@Component
+@ConditionalOnWorker
+class HttpCiRuns(
+    gitHubConnection: GitHubConnection,
+    private val credentials: ResourceCredentials,
+) : CiRuns {
+    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
+    private val logClient: RestClient = anonymousRestClient()
+
+    override fun readStatus(repo: String, commit: String): CiStatus? {
+        val runs: List<RunJson> = findRuns(repo, commit)
+        return when {
+            runs.isEmpty() -> null
+            runs.any { it.status != "completed" } -> CiStatus.RUNNING
+            runs.any { it.conclusion in FAILURES } -> CiStatus.FAILED
+            runs.all { it.conclusion in SUCCESSES } -> CiStatus.PASSED
+            else -> CiStatus.STOPPED
+        }
+    }
+
+    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = findRuns(repo, commit).filter { it.conclusion in FAILURES }
+        .flatMap { run -> get("/repos/$repo/actions/runs/${run.id}/jobs?filter=latest&per_page=100", object : ParameterizedTypeReference<JobsJson>() {}).jobs }
+        .filter { it.conclusion in FAILURES }
+        .take(MAX_JOBS)
+        .map { job -> FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id)) }
+
+    // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
+    private fun findRuns(repo: String, commit: String): List<RunJson> =
+        get("/repos/$repo/actions/runs?head_sha=$commit&per_page=100", object : ParameterizedTypeReference<RunsJson>() {}).runs
+            .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
+
+    // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
+    private fun readLog(repo: String, jobId: Long): String {
+        val address: URI = restClient.get().uri("/repos/$repo/actions/jobs/$jobId/logs").exchange { _, response ->
+            check(response.statusCode.value() == 302) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+            checkNotNull(response.headers.location) { "로그의 주소가 없다" }
+        }
+        val log: String = logClient.get().uri(address).exchange { _, response ->
+            check(response.statusCode.value() == 200) { "로그를 받지 못했다: status=${response.statusCode}" }
+            tail(response.body)
+        }
+        return credentials.mask(log)
+    }
+
+    // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다.
+    private fun tail(body: InputStream): String {
+        val lines = ArrayDeque<String>()
+        var untilError: List<String>? = null
+        body.bufferedReader().forEachLine { raw ->
+            val line: String = raw.replace(NOISE, "").take(MAX_LINE_LENGTH)
+            lines += line
+            if (lines.size > MAX_LINES) lines.removeFirst()
+            if (line.startsWith(ERROR)) untilError = lines.toList()
+        }
+        return (untilError ?: lines).joinToString("\n").takeLast(MAX_LOG_LENGTH).dropWhile { it.isLowSurrogate() }
+    }
+
+    private fun <T : Any> get(path: String, type: ParameterizedTypeReference<T>): T = restClient.get().uri(path).exchange { _, response ->
+        check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+        checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
+    }
+
+    private class RunsJson(@param:JsonProperty("workflow_runs") val runs: List<RunJson>)
+
+    private class RunJson(
+        val id: Long,
+        @param:JsonProperty("workflow_id") val workflowId: Long,
+        @param:JsonProperty("run_number") val runNumber: Long,
+        val event: String,
+        val status: String?,
+        // 끝나지 않았으면 없다.
+        val conclusion: String?,
+    )
+
+    private class JobsJson(val jobs: List<JobJson>)
+
+    private class JobJson(val id: Long, val name: String, val conclusion: String?, val steps: List<StepJson>?)
+
+    private class StepJson(val name: String, val conclusion: String?)
+
+    companion object {
+        private val FAILURES: Set<String?> = setOf("failure", "timed_out")
+        private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
+
+        // 줄 앞의 시각과 색을 바꾸는 글자.
+        private val NOISE = Regex("""^\uFEFF?\d{4}-\d{2}-\d{2}T[\d:.]+Z |\u001B\[[\d;]*[A-Za-z]""")
+        private const val ERROR = "##[error]"
+
+        // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
+        private const val MAX_JOBS = 5
+        private const val MAX_LINES = 300
+        private const val MAX_LINE_LENGTH = 1000
+        private const val MAX_LOG_LENGTH = 20_000
+    }
+}

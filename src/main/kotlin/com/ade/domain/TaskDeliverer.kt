@@ -16,6 +16,10 @@ class TaskDeliverer(
     private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
     private val taskCanceler: TaskCanceler,
+    private val taskReader: TaskReader,
+    private val taskFixReader: TaskFixReader,
+    private val fixGuard: FixGuard,
+    private val fixFinisher: FixFinisher,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -27,8 +31,18 @@ class TaskDeliverer(
             taskMover.move(task, TaskStatus.CANCELED)
             return
         }
+        val fix: TaskFix? = taskFixReader.findCurrent(task)
         val hasChanges: Boolean = try {
-            workspaceManager.push(task, pullRequestWriter.title(task))
+            if (fix == null) {
+                workspaceManager.push(task, pullRequestWriter.title(task))
+            } else {
+                fixGuard.requireOpen(task)
+                workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id)), fix)
+            }
+        } catch (e: FixDroppedException) {
+            log.info("고친 것을 push하지 않는다: task={}, {}", task.id.value, e.reason)
+            workspaceCleaner.clean(fixFinisher.finish(task, FixResult.DROPPED))
+            return
         } catch (e: ChangeRejectedException) {
             log.warn("push하면 안 되는 것이 들어 있다: task={}", task.id.value, e)
             attemptRejecter.reject(claimed.task, TaskFailure(FailureCause.PUSH_REJECTED, e.reason))
@@ -37,6 +51,11 @@ class TaskDeliverer(
             rethrowIfInterrupted(e)
             log.error("변경을 push하지 못했다: task={}", task.id.value, e)
             taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 push하지 못했습니다."))
+            return
+        }
+        if (fix != null) {
+            // PR은 이미 열려 있다.
+            workspaceCleaner.clean(fixFinisher.finish(task, if (hasChanges) FixResult.PUSHED else FixResult.NO_CHANGES))
             return
         }
         val moved: Task = taskMover.move(task, if (hasChanges) TaskStatus.PUSHED else TaskStatus.NO_CHANGES)
