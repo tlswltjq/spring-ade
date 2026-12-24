@@ -73,7 +73,6 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             AgentRejection.RESOURCE_NOT_REGISTERED -> ErrorCode.RESOURCE_NOT_REGISTERED
             AgentRejection.RESOURCE_NOT_SUPPORTED -> ErrorCode.RESOURCE_NOT_SUPPORTED
             AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> ErrorCode.RESOURCE_BUDGET_TOO_SMALL
-            AgentRejection.SELECTION_NOT_SUPPORTED -> ErrorCode.SELECTION_NOT_SUPPORTED
         },
     )
 

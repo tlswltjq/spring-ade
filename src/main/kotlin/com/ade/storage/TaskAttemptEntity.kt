@@ -46,6 +46,10 @@ class TaskAttemptEntity(
     @Column(name = "resource_name", nullable = false, length = 100)
     val resourceName: String,
 
+    // 그 자원을 고른 이유. 이유를 남기기 전의 시도면 없다.
+    @Column(name = "resource_reason", length = 1000)
+    val resourceReason: String?,
+
     @Column(name = "billing", nullable = false, length = 20)
     val billing: String,
 
