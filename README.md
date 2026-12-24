@@ -22,8 +22,11 @@ JDK 21, Docker 28 이상, git이 필요하다. 서버는 본인 컴퓨터에서 
 docker compose -f docker/compose.yml build agent       # agent가 도는 image
 docker compose -f docker/compose.yml up -d --wait      # MySQL 8.4와 proxy
 cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소와 token을 채운다
+./gradlew preflight                                    # 빠지거나 잘못된 것을 모두 찾는다
 ./gradlew bootRun
 ```
+
+- `preflight`는 서버와 같은 설정을 읽고 설정, 이 컴퓨터, DB, Docker, GitHub 권한, API key를 확인한다. 문제마다 고치는 방법을 적고, 하나라도 실패하면 exit 1이다. agent의 container를 하나 띄워 격리와 파일 권한도 본다. 돈이 드는 요청은 보내지 않고 GitHub에 아무것도 만들지 않는다. 구독의 token은 모양만 본다. 서버를 켠 채로 실행해도 된다.
 
 - 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`).
 - MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 고친다. `docker compose -f docker/compose.yml down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
@@ -358,7 +361,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 
 ## 코드 규칙
 
-레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.
+레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다. `preflight`는 서버와 따로 도는 점검 프로그램이라 레이어에 들지 않는다. 서버는 이 패키지를 참조하지 않는다.
 
 ## 테스트
 

@@ -1,0 +1,150 @@
+package com.ade.preflight
+
+import com.ade.AdeConfiguration
+import com.ade.AdeProperties
+import com.ade.domain.GitHubConnection
+import com.ade.domain.WorkspaceRoot
+import com.ade.storage.GitClones
+import com.ade.storage.gitHubRestClient
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.UUID
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.util.FileSystemUtils
+import org.springframework.web.client.ResourceAccessException
+import org.springframework.web.client.RestClient
+import tools.jackson.databind.JsonNode
+
+// 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기.
+// GitHub에 아무것도 만들지 않는다.
+class GitHubCheck(
+    private val settings: Settings,
+    private val clock: Clock,
+) {
+    fun run(): List<Finding> {
+        val connection: GitHubConnection = try {
+            AdeConfiguration().gitHubConnection(settings.properties)
+        } catch (e: IllegalArgumentException) {
+            return listOf(skipped("쓸 수 있는 token이 없습니다."))
+        }
+        if (settings.repositories.isEmpty()) return listOf(skipped("확인할 저장소가 없습니다."))
+        val kind: List<Finding> =
+            if (connection.token.startsWith("github_pat_")) emptyList()
+            else listOf(warn("fine-grained token이 아닌 것 같습니다. 고르지 않은 저장소까지 고칠 수 있습니다.", CREATE_TOKEN))
+        return try {
+            kind + settings.repositories.flatMap { Repository(connection, it).findings() }
+        } catch (e: ResourceAccessException) {
+            // 설명에 요청의 주소만 있다.
+            kind + fail("GitHub에 연결하지 못했습니다: ${e.message}", "인터넷 연결을 확인하고 다시 실행합니다.")
+        }
+    }
+
+    private inner class Repository(private val connection: GitHubConnection, private val repository: AdeProperties.Repository) {
+        private val name: String = repository.name
+        private val client: RestClient = gitHubRestClient(connection)
+
+        fun findings(): List<Finding> {
+            val answer: Answer = get("/repos/$name")
+            val problem: Finding? = when (answer.status) {
+                200 -> {
+                    val actual: String = answer.body?.path("full_name")?.asString("").orEmpty()
+                    when {
+                        actual != name -> fail("저장소의 이름이 다릅니다: $name", "GitHub에 적힌 대로 ${actual}로 고칩니다. 대소문자까지 같아야 합니다.")
+                        answer.body?.path("archived")?.asBoolean(false) == true -> fail("$name 은 보관된(archived) 저장소라 고칠 수 없습니다.", "GitHub에서 보관을 풀거나 다른 저장소를 적습니다.")
+                        else -> null
+                    }
+                }
+                301 -> fail("$name 의 이름이 바뀌었거나 옮겨졌습니다.", "GitHub에서 지금의 이름을 확인해 고칩니다.")
+                401 -> fail("GitHub가 token을 거절했습니다. 기한이 지났거나 잘못 복사했습니다.", CREATE_TOKEN)
+                else -> fail("$name 을 볼 수 없습니다(${answer.status}).", "이름이 맞는지, token을 만들 때 이 저장소를 골랐는지 확인합니다.")
+            }
+            if (problem != null) return listOf(problem)
+            val found: List<Finding> = listOfNotNull(issues()) + git() + listOfNotNull(pullRequests(), expiry(answer))
+            return if (found.any { it.level == Level.FAIL }) found else listOf(ok("$name: 이슈 읽기, ${repository.baseBranch} 받기, push, PR 열기를 할 수 있습니다.")) + found
+        }
+
+        private fun issues(): Finding? = when (val status: Int = get("/repos/$name/issues?per_page=1").status) {
+            200 -> null
+            410 -> fail("${name}에서 이슈를 쓰지 않습니다.", "GitHub의 저장소 설정에서 Issues를 켭니다.")
+            else -> fail("${name}의 이슈를 읽을 수 없습니다($status).", "token에 Issues 읽기 권한을 줍니다.")
+        }
+
+        // 서버가 쓰는 것과 같은 git과 설정으로 연결한다.
+        private fun git(): List<Finding> {
+            val directory: Path = Files.createTempDirectory("ade-preflight")
+            try {
+                val clones = GitClones(connection, WorkspaceRoot(directory))
+                val branch: String = repository.baseBranch
+                try {
+                    if (clones.runRemoteIn(directory, name, "ls-remote", clones.url(name), "refs/heads/$branch").isBlank()) {
+                        return listOf(fail("${name}에 $branch branch가 없습니다.", "ade-local.yml의 base-branch를 고칩니다."))
+                    }
+                } catch (e: IllegalStateException) {
+                    return listOf(fail("git으로 $name 에 연결하지 못했습니다: ${e.message}", "token에 Contents 권한이 있는지 확인합니다."))
+                }
+                return listOfNotNull(push(clones, directory))
+            } finally {
+                FileSystemUtils.deleteRecursively(directory)
+            }
+        }
+
+        // GitHub는 push를 시작하는 첫 요청에서 권한을 본다. --dry-run은 그 답만 받고 아무것도 보내지 않는다.
+        private fun push(clones: GitClones, directory: Path): Finding? {
+            // 서버처럼 이 컴퓨터의 hook과 서명 설정을 타지 않게 commit을 만든다.
+            clones.git.run(directory, "init", "--quiet")
+            val tree: String = clones.git.run(directory, "hash-object", "-w", "-t", "tree", "--stdin").trim()
+            val commit: String = clones.git.run(directory, "-c", "user.name=ade", "-c", "user.email=ade@localhost", "commit-tree", tree, "-m", "preflight").trim()
+            return try {
+                clones.runRemoteIn(directory, name, "push", "--dry-run", "--quiet", clones.url(name), "$commit:refs/heads/$NO_BRANCH")
+                null
+            } catch (e: IllegalStateException) {
+                fail("${name}에 push할 수 없습니다: ${e.message}", "token에 Contents 쓰기(Read and write) 권한을 줍니다.")
+            }
+        }
+
+        // 없는 branch로 요청한다. 권한이 있으면 GitHub가 branch를 찾지 못해 422로, 없으면 403으로 거절한다.
+        private fun pullRequests(): Finding? {
+            val answer: Answer = client.post().uri("/repos/$name/pulls").contentType(MediaType.APPLICATION_JSON)
+                .body(mapOf("title" to "ade preflight", "head" to NO_BRANCH, "base" to repository.baseBranch))
+                .exchange { _, response -> Answer(response.statusCode.value(), response.headers, null) }
+            return if (answer.status == 422) null
+            else fail("${name}에 PR을 열 권한이 없습니다(${answer.status}).", "token에 Pull requests 쓰기(Read and write) 권한을 줍니다.")
+        }
+
+        private fun expiry(answer: Answer): Finding? {
+            val expiresAt: Instant = answer.headers.getFirst("github-authentication-token-expiration")?.let(::parse) ?: return null
+            val message = "GitHub token은 ${LocalDate.ofInstant(expiresAt, ZoneId.systemDefault())}까지 쓸 수 있습니다."
+            return if (expiresAt.isBefore(clock.instant().plus(Duration.ofDays(7)))) warn(message, CREATE_TOKEN) else ok(message)
+        }
+
+        private fun get(path: String): Answer = client.get().uri(path).exchange { _, response ->
+            Answer(response.statusCode.value(), response.headers, if (response.statusCode.value() == 200) response.bodyTo(JsonNode::class.java) else null)
+        }
+    }
+
+    private class Answer(val status: Int, val headers: HttpHeaders, val body: JsonNode?)
+
+    companion object {
+        private const val CREATE_TOKEN =
+            "https://github.com/settings/personal-access-tokens/new 에서 대상 저장소만 고르고 Issues 읽기, Contents 쓰기, Pull requests 쓰기를 준 token을 만들어 ade.github.token에 적습니다."
+        private val NO_BRANCH = "ade/preflight-${UUID.randomUUID()}"
+
+        // 예: 2027-01-20 03:12:45 UTC. 시간대는 "+0900"으로도 온다. 모양이 바뀌면 남은 날을 보여 주지 않는다.
+        private fun parse(value: String): Instant? = listOf("yyyy-MM-dd HH:mm:ss z", "yyyy-MM-dd HH:mm:ss Z").firstNotNullOfOrNull {
+            try {
+                ZonedDateTime.parse(value, DateTimeFormatter.ofPattern(it)).toInstant()
+            } catch (e: DateTimeParseException) {
+                null
+            }
+        }
+    }
+}

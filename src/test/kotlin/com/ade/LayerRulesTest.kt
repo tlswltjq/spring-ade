@@ -150,6 +150,14 @@ class LayerRulesTest {
     }
 
     @Test
+    @DisplayName("서버는 점검 프로그램(preflight)을 참조하지 않는다")
+    fun serverDoesNotUsePreflight() {
+        noClasses().that().resideOutsideOfPackage(PREFLIGHT)
+            .should().dependOnClassesThat().resideInAPackage(PREFLIGHT)
+            .check(classes)
+    }
+
+    @Test
     @DisplayName("Micrometer는 storage에서만 쓴다 (지표의 이름과 형식은 RunMetrics의 구현만 안다)")
     fun metricsLibraryStaysInDataAccess() {
         noClasses().that().resideOutsideOfPackage(STORAGE)
@@ -195,6 +203,7 @@ class LayerRulesTest {
         private const val APPLICATION = "com.ade.application.."
         private const val DOMAIN = "com.ade.domain.."
         private const val STORAGE = "com.ade.storage.."
+        private const val PREFLIGHT = "com.ade.preflight.."
 
         private val BUSINESS: DescribedPredicate<JavaClass> =
             resideInAPackage(APPLICATION).`as`("Business(application 패키지)")

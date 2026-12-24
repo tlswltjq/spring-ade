@@ -1,0 +1,57 @@
+package com.ade.preflight
+
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.SQLException
+import java.util.Properties
+
+// 서버와 같은 접속 정보로 DB에 접속해 본다. 읽기만 한다.
+class DatabaseCheck(
+    private val settings: Settings,
+) {
+    fun run(): List<Finding> {
+        val environment = settings.environment
+        val url: String = environment.getProperty("spring.datasource.url")?.ifBlank { null }
+            ?: return listOf(fail("DB의 주소가 없습니다.", "ade-local.example.yml의 spring.datasource를 ade-local.yml에 옮겨 적습니다."))
+        val login = Properties().apply {
+            environment.getProperty("spring.datasource.username")?.let { setProperty("user", it) }
+            environment.getProperty("spring.datasource.password")?.let { setProperty("password", it) }
+            setProperty("connectTimeout", "5000")
+            setProperty("socketTimeout", "10000")
+        }
+        return try {
+            DriverManager.getConnection(url, login).use { inspect(it) }
+        } catch (e: SQLException) {
+            listOf(unreachable(e))
+        }
+    }
+
+    private fun unreachable(e: SQLException): Finding = when (e.sqlState?.take(2)) {
+        "28" -> fail("DB가 로그인을 거절했습니다.", "ade-local.yml의 spring.datasource.username과 password를 확인합니다.")
+        "42" -> fail("DB에 접속했지만 그 이름의 database를 쓸 수 없습니다.", "ade-local.yml의 spring.datasource.url 끝에 적은 이름을 확인합니다.")
+        "08" -> fail("DB에 연결되지 않습니다.", "docker compose -f docker/compose.yml up -d --wait를 실행하고, 주소와 port가 맞는지 확인합니다.")
+        else -> fail("DB에 접속하지 못했습니다: ${e.message}", "ade-local.yml의 spring.datasource를 확인합니다.")
+    }
+
+    private fun inspect(connection: Connection): List<Finding> {
+        val version: String = connection.metaData.databaseProductVersion
+        return listOf(
+            if (version.startsWith("8.4.")) ok("MySQL $version") else warn("MySQL 8.4가 아닙니다: $version. 다른 버전에서는 확인하지 않았습니다.", "docker/compose.yml의 MySQL을 씁니다."),
+        ) + listOfNotNull(defaultAgent(connection))
+    }
+
+    private fun defaultAgent(connection: Connection): Finding? {
+        val name: String = settings.properties.defaultAgent?.ifBlank { null } ?: return null
+        val registered: Boolean = try {
+            connection.prepareStatement("select 1 from agent where name = ?").use { statement ->
+                statement.setString(1, name)
+                statement.executeQuery().use { it.next() }
+            }
+        } catch (e: SQLException) {
+            // 서버를 아직 한 번도 켜지 않아 table이 없다.
+            false
+        }
+        return if (registered) ok("기본 에이전트가 등록되어 있습니다: $name")
+        else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", "서버를 켠 뒤 README의 \"에이전트\"를 따라 등록합니다.")
+    }
+}

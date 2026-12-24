@@ -33,17 +33,30 @@ class DockerAgentContainers(
     private val serverId: String by lazy { readOrCreateServerId() }
 
     override fun verifyEnvironment() {
-        try {
-            targetRepositories.images.forEach { docker.run(root, "image", "inspect", it) }
-            val network: String = docker.run(
-                root, "network", "inspect", settings.network,
-                "--format", "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}{{range .Containers}} {{.Name}}{{end}}",
-            ).trim()
-            check(network.startsWith("true isolated")) { "network ${settings.network}가 밖으로 열려 있다: $network" }
-            check(settings.proxyHost in network.split(" ")) { "${settings.proxyHost}가 network ${settings.network}에서 돌고 있지 않다" }
-        } catch (e: IllegalStateException) {
-            throw IllegalStateException("agent를 실행할 환경이 없습니다. README의 \"agent를 실행할 환경\"을 따라 준비해 주세요.", e)
+        val problems: List<String> = environmentProblems()
+        check(problems.isEmpty()) {
+            "agent를 실행할 환경이 없습니다. README의 \"agent를 실행할 환경\"을 따라 준비해 주세요.\n" + problems.joinToString("\n") { "- $it" }
         }
+    }
+
+    // 빠졌거나 잘못된 것 전부. 준비됐으면 비어 있다.
+    fun environmentProblems(): List<String> = buildList {
+        for (image: String in targetRepositories.images) {
+            inspect("image", image, "{{.Id}}").onFailure { add("image ${image}를 찾지 못했다: ${it.message}") }
+        }
+        val format = "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}{{range .Containers}} {{.Name}}{{end}}"
+        inspect("network", settings.network, format)
+            .onSuccess { network ->
+                if (!network.startsWith("true isolated")) add("network ${settings.network}가 밖으로 열려 있다: $network")
+                if (settings.proxyHost !in network.split(" ")) add("${settings.proxyHost}가 network ${settings.network}에서 돌고 있지 않다")
+            }
+            .onFailure { add("network ${settings.network}를 찾지 못했다: ${it.message}") }
+    }
+
+    private fun inspect(type: String, name: String, format: String): Result<String> = try {
+        Result.success(docker.run(root, type, "inspect", name, "--format", format).trim())
+    } catch (e: IllegalStateException) {
+        Result.failure(e)
     }
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
