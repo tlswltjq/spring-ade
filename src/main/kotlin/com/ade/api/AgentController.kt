@@ -46,6 +46,8 @@ class AgentRequest(
     val resources: List<String>?,
     val timeLimitMinutes: Long?,
     val budgetUsd: BigDecimal?,
+    // 자원을 지금 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름.
+    val fallback: String?,
 ) {
     fun toProfile(name: String): AgentProfile = try {
         val executor: AgentExecutor = executor ?: AgentExecutor.CLAUDE_CLI
@@ -58,6 +60,7 @@ class AgentRequest(
             selection = ResourceSelection(selection ?: SelectionMode.FIXED, resources.orEmpty()),
             timeLimit = timeLimitMinutes?.let { Duration.ofMinutes(it) } ?: DEFAULT_TIME_LIMIT,
             budgetUsd = budgetUsd ?: DEFAULT_BUDGET,
+            fallback = fallback,
         )
     } catch (e: IllegalArgumentException) {
         throw InvalidAgentRequestException()
@@ -85,6 +88,7 @@ class AgentResponse(
     val resources: List<String>,
     val timeLimitMinutes: Long,
     val budgetUsd: BigDecimal,
+    val fallback: String?,
     val registeredAt: Instant,
 ) {
     companion object {
@@ -100,6 +104,7 @@ class AgentResponse(
                 resources = selection.resources,
                 timeLimitMinutes = timeLimit.toMinutes(),
                 budgetUsd = budgetUsd,
+                fallback = fallback,
                 registeredAt = agent.registeredAt,
             )
         }

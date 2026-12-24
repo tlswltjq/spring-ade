@@ -20,9 +20,12 @@ data class AgentProfile(
     val timeLimit: Duration,
     // 한 번 실행하는 추정 비용의 상한. 구독이면 실제 청구액이 아니라 가격표로 계산한 값이다.
     val budgetUsd: BigDecimal,
+    // 자원을 지금 하나도 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름. 없으면 기다린다.
+    val fallback: String? = null,
 ) {
     init {
         require(NAME.matches(name)) { "에이전트의 이름이 올바르지 않습니다." }
+        require(fallback == null || NAME.matches(fallback)) { "이어 맡을 에이전트의 이름이 올바르지 않습니다." }
         // 모델과 도구는 명령의 인자가 된다. "-"로 시작하는 값이 option으로 읽히지 않게 한다.
         require(MODEL.matches(model)) { "모델의 이름이 올바르지 않습니다." }
         require(role == null || (role.isNotBlank() && role.length <= MAX_ROLE_LENGTH)) { "역할이 비어 있거나 너무 깁니다." }

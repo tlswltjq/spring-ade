@@ -8,6 +8,7 @@ import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentAssignment
+import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -240,6 +241,65 @@ class RunNextTaskTest(
 
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
         assertEquals(listOf("claude-main", "anthropic-key"), rows("select resource_name from task_attempt order by attempt_number"))
+    }
+
+    @Test
+    @DisplayName("쓸 자원이 하나도 없으면 다음 에이전트(fallback)가 처음부터 이어 맡고, 한도가 풀리면 다음 작업은 다시 원래 에이전트가 맡는다")
+    fun handsOverToFallback() {
+        registerAgent.execute(testAgent(name = "codex", model = "gpt-6.2-sol", resource = "openai-key", executor = AgentExecutor.CODEX_CLI))
+        registerAgent.execute(testAgent(name = "claude", resource = "claude-main", fallback = "codex"))
+        listOf("tsk_1", "tsk_2", "tsk_3").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
+        jdbcClient.sql("update task set agent_name = 'claude'").update()
+        agentRunner.behavior = { limited(resetsAt = Instant.now().plusSeconds(3600)) }
+        runNextTask.execute()
+        agentRunner.reset()
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(
+            listOf("claude 1 CLAUDE_CLI claude-main", "codex 1 CODEX_CLI openai-key"),
+            rows("select concat_ws(' ', agent_name, agent_version, executor, resource_name) from task_attempt order by attempt_number"),
+        )
+        assertEquals(
+            "앞의 에이전트가 실행할 수 없어 이어 맡았습니다. claude(claude-main: 사용 한도에 걸려 초기화를 기다립니다). 에이전트에 적은 자원입니다.",
+            rows("select resource_reason from task_attempt where attempt_number = 2").single(),
+        )
+
+        // 다음 에이전트의 자리도 찼다. 기다리는 이유는 둘 다 보여 준다.
+        assertEquals("codex", taskClaimer.claim()!!.assignment!!.agent.profile.name)
+        assertNull(taskClaimer.claim())
+        assertEquals(
+            listOf("claude-main LIMIT", "openai-key CONCURRENCY"),
+            getTask.execute(TaskId("tsk_3")).wait!!.resources.map { "${it.resource.name} ${it.reason}" },
+        )
+
+        // 한 시간이 지났다.
+        jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 1 hour").update()
+        jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 1 hour").update()
+        assertNull(getTask.execute(TaskId("tsk_3")).wait)
+        assertEquals("claude", taskClaimer.claim()!!.assignment!!.agent.profile.name)
+    }
+
+    @Test
+    @DisplayName("자원의 설정이 바뀌어 실행할 수 없는 에이전트는 건너뛰고 다음 에이전트가 맡는다. 둘 다 그러면 FAILED로 끝낸다. 돌고 도는 연결이 있어도 멈추지 않는다")
+    fun skipsBrokenAgent() {
+        registerAgent.execute(testAgent(name = "second", resource = "anthropic-key"))
+        registerAgent.execute(testAgent(name = "first", resource = "claude-main", fallback = "second"))
+        fun breakAgent(name: String) = jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = ?").param(name).update()
+        jdbcClient.sql("update agent_version set fallback = 'first' where agent_name = 'second'").update()
+        listOf("tsk_1", "tsk_2").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
+        jdbcClient.sql("update task set agent_name = 'first'").update()
+
+        breakAgent("first")
+        runNextTask.execute()
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("second anthropic-key"), rows("select concat_ws(' ', agent_name, resource_name) from task_attempt"))
+
+        breakAgent("second")
+        runNextTask.execute()
+        assertEquals("FAILED|에이전트 first, second이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_2"))
+        jdbcClient.sql("update agent_version set fallback = null").update()
     }
 
     @Test

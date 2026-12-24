@@ -40,6 +40,8 @@ enum class AgentRejection {
     MODEL_PRICE_NOT_REGISTERED,
     // 이미 등록한 이름의 실행기를 바꾸려 했다.
     EXECUTOR_CHANGED,
+    // fallback이 등록되어 있지 않거나, 작업을 맡지 않거나, 돌고 도는 연결이 된다.
+    FALLBACK_NOT_SUITABLE,
 }
 
 // FAILED나 CANCELED가 아닌 작업은 다시 맡길 수 없다.

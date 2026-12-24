@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class AgentRegistrar(
     private val agentRepository: AgentRepository,
+    private val agentReader: AgentReader,
     private val agentResources: AgentResources,
     private val modelPrices: ModelPrices,
     private val clock: Clock,
@@ -25,7 +26,10 @@ class AgentRegistrar(
         agentResources.candidates(profile)
 
         val now: Instant = Instant.now(clock)
-        agentRepository.lock(profile.name, now)
+        // 처음 읽은 때의 상태를 끝까지 보므로, 읽기 전에 잠근다. fallback도 함께 잠가야 서로를 적는 두 요청이 상대를 기다리다 멈추지 않는다.
+        // 없던 이름이면 행이 생기지만, 아래에서 거절하면 되돌아간다.
+        listOfNotNull(profile.name, profile.fallback).distinct().sorted().forEach { agentRepository.lock(it, now) }
+        profile.fallback?.let { checkFallback(profile, it) }
         val latest: RegisteredAgent? = agentRepository.findLatest(profile.name)
         // 맡긴 작업은 이름으로 마지막 버전을 쓴다. 실행기가 바뀌면 기다리던 작업을 실행할 수 없다.
         if (latest != null && latest.profile.executor != profile.executor) throw AgentRejectedException(AgentRejection.EXECUTOR_CHANGED)
@@ -33,5 +37,12 @@ class AgentRegistrar(
         val agent = RegisteredAgent((latest?.version ?: 0) + 1, profile, now)
         agentRepository.append(agent)
         return agent
+    }
+
+    private fun checkFallback(profile: AgentProfile, fallback: String) {
+        val chain: List<RegisteredAgent> = agentReader.findChain(fallback)
+        if (profile.executor.work != AgentWork.TASK || chain.isEmpty() || (listOf(fallback) + chain.map { it.profile.name }).any { it == profile.name }) {
+            throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
+        }
     }
 }

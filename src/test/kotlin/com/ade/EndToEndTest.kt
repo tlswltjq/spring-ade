@@ -24,12 +24,14 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.util.FileSystemUtils
@@ -43,6 +45,7 @@ import tools.jackson.databind.json.JsonMapper
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class EndToEndTest(
     @param:LocalServerPort private val port: Int,
+    @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json: JsonMapper = JsonMapper.builder().build()
@@ -94,6 +97,26 @@ class EndToEndTest(
         val attempt: JsonNode = task["attempts"][0]
         assertEquals("openai-key codex", "${attempt["resource"].asString()} ${attempt["agent"].asString()}", task.toString())
         assertEquals("gpt-6.2-sol 160 0.000778", attempt["usage"]["models"].single().let { "${it["model"].asString()} ${it["inputTokens"]} ${it["estimatedCostUsd"].decimalValue().stripTrailingZeros().toPlainString()}" })
+    }
+
+    @Test
+    @DisplayName("Claude의 한도에 걸린 작업을 Codex 에이전트가 처음부터 이어 맡아 PR까지 연다")
+    fun handsOverToCodex() {
+        gitHub.issues[17] = "할 일\n\nfake-claude: limit\nfake-codex: success"
+        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"],"allowedTools":["Read","Edit"]}""")
+        put("/agents/claude", """{"model":"some-model","resources":["claude-main"],"fallback":"codex"}""")
+
+        val id: String = post("/tasks", """{"repo":"octo/sample","issue":17,"agent":"claude"}""")["id"].asString()
+        val task: JsonNode = waitFor("/tasks/$id", ENDED)
+        // 다른 테스트가 claude-main을 쓸 수 있게, 한도에 걸린 것을 지난 일로 만든다.
+        jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 1 day where task_id = ? and status = 'LIMIT_EXCEEDED'").param(id).update()
+
+        assertEquals("PR_OPENED claude", "${task["status"].asString()} ${task["agent"].asString()}", task.toString())
+        assertEquals(
+            listOf("claude claude-main LIMIT_EXCEEDED", "codex openai-key SUCCEEDED"),
+            task["attempts"].values().map { "${it["agent"].asString()} ${it["resource"].asString()} ${it["status"].asString()}" },
+        )
+        assertEquals("fake-codex.txt", git.run(origin, "diff", "--name-only", "develop", "ade/task-$id").trim())
     }
 
     @Test

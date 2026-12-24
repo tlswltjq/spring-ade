@@ -97,7 +97,7 @@ class CodexCliAgentRunner(
             // 멈추라고 하는 사이에 일을 마쳤으면 성공이다.
             end?.succeeded == true -> AgentOutcome.SUCCEEDED to null
             job.cancel.isReceived && !finished -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
-            session.violation == CodexViolation.OVER_BUDGET -> AgentOutcome.FAILED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
+            session.violation == CodexViolation.OVER_BUDGET -> AgentOutcome.BUDGET_EXCEEDED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
             session.violation == CodexViolation.REQUEST_REJECTED -> AgentOutcome.FAILED to "모델 API가 요청을 거절했습니다: ${session.refusal}"
             !finished -> AgentOutcome.TIMED_OUT to "시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
             end == null -> AgentOutcome.FAILED to "agent가 결과를 남기지 않고 끝났습니다."

@@ -83,6 +83,20 @@ class AgentResources(
         }
     }
 
+    // 에이전트마다 쓸 수 있는 자원. 자원의 설정이 맞지 않는 에이전트는 빠진다. 모두 그러면 AgentRejectedException이다. agents는 비어 있지 않아야 한다.
+    fun candidatesOfEach(agents: List<RegisteredAgent>): Map<RegisteredAgent, List<AgentResource>> {
+        var rejected: AgentRejectedException? = null
+        val found: MutableMap<RegisteredAgent, List<AgentResource>> = linkedMapOf()
+        for (agent: RegisteredAgent in agents) {
+            try {
+                found[agent] = candidates(agent.profile)
+            } catch (e: AgentRejectedException) {
+                rejected = rejected ?: e
+            }
+        }
+        return found.ifEmpty { throw checkNotNull(rejected) }
+    }
+
     // 그 에이전트가 쓸 수 있는 자원. 고르는 차례대로다. 하나라도 쓸 수 없으면 AgentRejectedException이다.
     fun candidates(agent: AgentProfile): List<AgentResource> {
         if (agent.selection.mode == SelectionMode.AUTOMATIC) {

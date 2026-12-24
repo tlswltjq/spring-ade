@@ -121,7 +121,7 @@ class CodexCliAgentRunnerTest(
     fun stopsOverBudget() {
         val result: AgentResult = run("expensive")
 
-        assertEquals("FAILED 금액 상한 5달러를 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}")
+        assertEquals("BUDGET_EXCEEDED 금액 상한 5달러를 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals("gpt-6.2-sol 2500100/1/0/0 5.00021", usage(result))
         assertFalse(result.usage!!.complete)
     }

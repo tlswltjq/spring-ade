@@ -48,6 +48,7 @@ enum class ErrorCode(
     PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
     PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 버렸거나 다른 내용으로 맡긴 제안입니다."),
     ANALYSIS_NOT_CANCELABLE("ADE-026", HttpStatus.CONFLICT, "이미 끝난 분석은 취소할 수 없습니다."),
+    FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
