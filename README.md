@@ -407,6 +407,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
 ./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
+./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
 
 token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.
