@@ -103,7 +103,7 @@ class TaskApiTest(
         assertEquals(
             json.readTree(
                 """
-                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","billing":"SUBSCRIPTION",
+                [{"id":"att_1","number":1,"status":"TIMED_OUT","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"SUBSCRIPTION",
                   "image":"ade-agent","cliVersion":"1.2.3","sessionId":"s1","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:30Z",
                   "failureReason":"시간 초과","finalResponse":"응답",
                   "usage":{"complete":false,"models":[
@@ -113,13 +113,37 @@ class TaskApiTest(
                     {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
                     {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}],
                   "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}]},
-                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","billing":"API_KEY",
+                 {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"API_KEY",
                   "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
                   "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[]}]
                 """,
             ),
             attempts,
         )
+    }
+
+    @Test
+    @DisplayName("기다리는 작업이 지금 실행될 수 없으면 자원마다 이유와 다시 쓸 수 있는 시각을 돌려준다. 실행할 수 있거나 기다리는 작업이 아니면 null이다")
+    fun returnsWhatTaskWaitsFor() {
+        fun waiting(id: String): String = json.readTree(get("/tasks/$id").body()).get("waiting").toString()
+        val first: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        val second: String = json.readTree(post("""{"repo":"octo/sample","issue":2}""").body()).get("id").asString()
+        assertEquals("null", waiting(first))
+
+        jdbcClient.sql("update task set status = 'RUNNING' where id = ?").param(first).update()
+        jdbcClient.sql(
+            "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) " +
+                "values ('att_1', ?, 1, 'RUNNING', 'a', 'CLAUDE_CLI', 'm', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6))",
+        ).param(first).update()
+        assertEquals("null", waiting(first))
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}]}""", waiting(second))
+
+        jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
+        jdbcClient.sql("insert into task_attempt_quota values ('att_1', 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00')").update()
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}]}""", waiting(second))
+        // 앞의 작업은 agent가 이미 끝나 자원이 필요 없다.
+        jdbcClient.sql("update task set status = 'QUEUED'").update()
+        assertEquals("null", waiting(first))
     }
 
     @Test
@@ -420,7 +444,10 @@ class TaskApiTest(
     )
 
     // 조회의 응답은 접수의 응답에 시도를 더한 것이다.
-    private fun withAttempts(body: JsonNode): JsonNode = (body.deepCopy() as ObjectNode).apply { putArray("attempts") }
+    private fun withAttempts(body: JsonNode): JsonNode = (body.deepCopy() as ObjectNode).apply {
+        putNull("waiting")
+        putArray("attempts")
+    }
 
     private fun get(path: String): HttpResponse<String> = http.send(
         HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET().build(),

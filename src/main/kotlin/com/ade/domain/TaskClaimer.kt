@@ -22,7 +22,6 @@ class TaskClaimer(
     private val workspaceManager: WorkspaceManager,
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
-    private val agentResources: AgentResources,
     private val resourceReserver: ResourceReserver,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
@@ -89,15 +88,14 @@ class TaskClaimer(
         }
         // 접수할 때 등록된 에이전트만 받으므로, 없는 것은 에이전트를 고를 수 없던 때에 접수한 작업뿐이다. 기본 에이전트를 등록할 때까지 기다린다.
         val agent: RegisteredAgent = agentReader.findFor(queued) ?: return Claim.NoResource
-        val resource: AgentResource = try {
-            agentResources.candidates(agent.profile).first()
+        val reservation: Reservation = try {
+            resourceReserver.reserve(agent.profile) ?: return Claim.NoResource
         } catch (e: AgentRejectedException) {
             // 에이전트를 등록한 뒤에 자원의 설정이 바뀌었다. 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
             val reason = "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요."
             taskMover.move(queued, TaskStatus.FAILED, failureReason = reason)
             return Claim.Skipped
         }
-        val reservation: Reservation = resourceReserver.reserve(resource, agent.profile) ?: return Claim.NoResource
         val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
         val attempt = TaskAttempt(
             id = AttemptId("att_" + UUID.randomUUID().toString().replace("-", "")),
