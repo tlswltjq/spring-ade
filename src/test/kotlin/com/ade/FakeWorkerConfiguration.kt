@@ -9,15 +9,23 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
+import com.ade.domain.EntryType
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueReader
+import com.ade.domain.Limited
+import com.ade.domain.LineMatch
 import com.ade.domain.PullRequests
+import com.ade.domain.RepositoryEntry
+import com.ade.domain.RepositorySnapshot
+import com.ade.domain.RepositorySnapshots
+import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
+import com.ade.domain.pathProblem
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,6 +51,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeWorkspaceManager(): FakeWorkspaceManager = FakeWorkspaceManager()
+
+    @Bean
+    @Primary
+    fun fakeRepositorySnapshots(): FakeRepositorySnapshots = FakeRepositorySnapshots()
 
     @Bean
     @Primary
@@ -177,6 +189,71 @@ class FakeWorkspaceManager : WorkspaceManager {
     override fun remove(task: Task) {
         onRemove()
         remaining -= task.id.value
+    }
+}
+
+// commit이 하나뿐인 저장소. 보통의 파일과 폴더만 있다.
+class FakeRepositorySnapshots : RepositorySnapshots {
+    // 경로마다 파일의 내용.
+    val files: MutableMap<String, String> = ConcurrentHashMap()
+
+    // commit을 받을 때 함께 할 일.
+    @Volatile
+    lateinit var onTake: () -> Unit
+
+    // 찾을 때 함께 할 일.
+    @Volatile
+    lateinit var onSearch: () -> Unit
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        files.clear()
+        files["README.md"] = "# sample\n"
+        onTake = {}
+        onSearch = {}
+    }
+
+    override fun take(repository: TargetRepository): RepositorySnapshot {
+        onTake()
+        return RepositorySnapshot(repository.name, COMMIT)
+    }
+
+    override fun find(snapshot: RepositorySnapshot, path: String): RepositoryEntry? = when {
+        pathProblem(path) != null -> null
+        path in files -> file(path)
+        files.keys.any { it.startsWith("$path/") } -> RepositoryEntry(path, EntryType.DIRECTORY, size = 0)
+        else -> null
+    }
+
+    override fun list(snapshot: RepositorySnapshot, directory: String, recursive: Boolean): Limited<RepositoryEntry> {
+        val entries: List<RepositoryEntry> = under(directory).map { path ->
+            val end: Int = if (recursive) -1 else path.indexOf('/', prefix(directory).length)
+            if (end < 0) file(path) else RepositoryEntry(path.take(end), EntryType.DIRECTORY, size = 0)
+        }
+        return Limited(entries.distinctBy { it.path }, cut = false)
+    }
+
+    override fun read(snapshot: RepositorySnapshot, path: String): String = files.getValue(path)
+
+    override fun search(snapshot: RepositorySnapshot, directory: String, text: String, limit: Int): Limited<LineMatch> {
+        onSearch()
+        val matches: List<LineMatch> = under(directory).flatMap { path ->
+            files.getValue(path).lines().mapIndexed { index, line -> LineMatch(path, index + 1, line) }.filter { text in it.text }
+        }
+        return Limited(matches.take(limit), cut = matches.size > limit)
+    }
+
+    private fun file(path: String) = RepositoryEntry(path, EntryType.FILE, files.getValue(path).toByteArray().size.toLong())
+
+    private fun under(directory: String): List<String> = files.keys.filter { it.startsWith(prefix(directory)) }.sorted()
+
+    private fun prefix(directory: String): String = if (directory.isEmpty()) "" else "$directory/"
+
+    companion object {
+        val COMMIT: String = "c".repeat(40)
     }
 }
 

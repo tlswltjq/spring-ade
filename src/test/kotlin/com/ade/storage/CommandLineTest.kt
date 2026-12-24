@@ -2,6 +2,7 @@ package com.ade.storage
 
 import java.nio.file.Path
 import java.time.Duration
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,12 +15,23 @@ class CommandLineTest {
     @DisplayName("시간을 넘기면 멈추고, 실패하면 오류 출력을 담은 예외를 던진다")
     fun stopsAndFails(@TempDir temp: Path) {
         assertTimeoutPreemptively(Duration.ofSeconds(10)) {
-            val slow: IllegalStateException = assertThrows(IllegalStateException::class.java) {
+            val slow: CommandTimeoutException = assertThrows(CommandTimeoutException::class.java) {
                 CommandLine("sleep", Duration.ofMillis(300)).run(temp, "30")
             }
             assertTrue(slow.message!!.contains("안에 끝나지 않았다"))
         }
         val failed: IllegalStateException = assertThrows(IllegalStateException::class.java) { CommandLine("git", Duration.ofSeconds(10)).run(temp, "status") }
         assertTrue(failed.message!!.contains("not a git repository"))
+    }
+
+    @Test
+    @DisplayName("출력이 상한을 넘으면 끝나지 않는 명령도 멈추고 앞부분만 돌려준다")
+    fun stopsAtOutputLimit(@TempDir temp: Path) {
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+            val output: CommandOutput = CommandLine("yes", Duration.ofMinutes(1)).runBounded(temp, "가", maxBytes = 100)
+            assertTrue(output.cut)
+            assertTrue(output.text.length in 1..100)
+        }
+        assertFalse(CommandLine("echo", Duration.ofMinutes(1)).runBounded(temp, "a", maxBytes = 100).cut)
     }
 }

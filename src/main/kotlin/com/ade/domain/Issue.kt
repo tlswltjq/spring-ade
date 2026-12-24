@@ -9,7 +9,17 @@ class Issue(
     val body: String,
     val author: IssueAuthor,
     val comments: List<IssueComment>,
-)
+) {
+    // agent와 모델에 보여 줄 글. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
+    fun trustedText(): String = buildString {
+        appendLine("제목: $title\n")
+        appendLine("${body.ifBlank { "(본문 없음)" }}\n")
+        comments.filter { it.author.trusted }.forEach {
+            appendLine("--- 댓글: ${it.author.login}, ${it.createdAt}\n")
+            appendLine("${it.body}\n")
+        }
+    }
+}
 
 class IssueComment(
     val body: String,
@@ -33,6 +43,6 @@ class IssueAuthor(
 // GitHub 이슈를 읽는다. 구현은 storage에 둔다.
 interface IssueReader {
     // 이슈가 없거나 읽을 권한이 없으면 null이다. GitHub에 닿지 않는 것처럼 확인하지 못했으면 TaskPreparationException이다.
-    // 댓글은 쓴 차례대로다.
+    // 댓글은 쓴 차례대로다. 이슈를 쓴 사람이 저장소에 권한이 없으면 댓글은 읽지 않는다.
     fun find(repo: String, number: Int): Issue?
 }
