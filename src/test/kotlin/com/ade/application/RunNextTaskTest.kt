@@ -90,6 +90,9 @@ class RunNextTaskTest(
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
+    // 다른 테스트가 같은 DB에 먼저 등록했으면 1이 아니다.
+    private var agentVersion = 0
+
     @BeforeEach
     fun clean() {
         // 꺼내기만 하고 끝까지 실행하지 않은 테스트가 신호를 열어 둔다. 같은 id의 작업을 다시 넣기 전에 닫는다.
@@ -105,7 +108,7 @@ class RunNextTaskTest(
             ).forEach { jdbcClient.sql(it).update() }
         }
         jdbcClient.sql("delete from task").update()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        agentVersion = registerAgent.execute(testAgent(resource = "claude-main")).version
         agentRunner.reset()
         pullRequests.reset()
         issueReader.association = "OWNER"
@@ -131,7 +134,7 @@ class RunNextTaskTest(
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
         assertTrue(pullRequests.bodies.single().endsWith("고쳤다"))
         assertEquals(
-            "kotlin-backend|1|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
+            "kotlin-backend|$agentVersion|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
             jdbcClient.sql(
                 "select concat_ws('|', agent_name, agent_version, executor, model, resource_name, billing, image, cli_version, session_id, " +
                     "finished_at >= started_at) from task_attempt",
@@ -284,6 +287,33 @@ class RunNextTaskTest(
         assertEquals("CANCELED|-|-", task("tsk_1"))
         assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_1"))
         assertFalse(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("한도에 걸려 끝나는 순간에 취소해도 CANCELED가 되고, 기다리는 작업으로 남지 않는다")
+    fun cancelsWhileLimitIsSaved() {
+        val pool: ExecutorService = Executors.newSingleThreadExecutor()
+        try {
+            repeat(60) { round ->
+                val id = "tsk_$round"
+                jdbcClient.sql("update task_attempt set finished_at = '2026-01-01 00:00:00'").update()
+                insertTask(id, issue = round + 1)
+                val canceled = CompletableFuture<TaskStatus>()
+                agentRunner.behavior = {
+                    pool.submit {
+                        LockSupport.parkNanos(round * 200_000L)
+                        runCatching { cancelTask.execute(TaskId(id)).status }.onSuccess(canceled::complete).onFailure(canceled::completeExceptionally)
+                    }
+                    limited(resetsAt = null)
+                }
+                runNextTask.execute()
+
+                assertTrue(canceled.get() in setOf(TaskStatus.CANCELED, TaskStatus.RUNNING), "round $round")
+                assertEquals("CANCELED|-|-", task(id), "round $round")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun limited(resetsAt: Instant?) = AgentResult(

@@ -30,7 +30,11 @@ class TaskCanceler(
         val signal: CancelSignal? = cancelSignals.find(id)
         // 저장이 끝난 뒤에 신호를 보낸다. 신호를 받은 worker가 작업을 끝낼 때 DB에 취소가 있어야 CANCELED가 된다.
         val requested: Boolean = checkNotNull(transactionTemplate.execute { taskRepository.requestCancel(id, Instant.now(clock)) })
-        if (!requested) throw TaskNotCancelableException()
+        if (!requested) {
+            // 그사이 한도에 걸려 다시 기다리게 됐으면 기다리는 작업으로 취소한다.
+            if (taskReader.read(id).status == TaskStatus.QUEUED) return cancel(id)
+            throw TaskNotCancelableException()
+        }
         // 신호가 없는데 RUNNING이면 멈출 worker가 없다(DB 오류로 끝을 저장하지 못했다). 버려진 작업을 정리할 때 CANCELED로 끝난다(AbandonedTaskRecoverer).
         signal?.send()
         return taskReader.read(id)
