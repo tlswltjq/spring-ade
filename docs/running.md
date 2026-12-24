@@ -148,7 +148,7 @@ docker compose -f docker/compose.yml up -d --wait
 
 ```
 docker compose -f docker/compose.yml down -v
-docker volume rm ade-gradle-caches ade-gradle-wrapper
+docker volume rm $(docker volume ls -q -f name=^ade-gradle)
 docker image rm ade-agent
 rm -rf ~/.ade ade-local.yml
 ```
