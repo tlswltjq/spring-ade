@@ -28,14 +28,14 @@ class AgentRepository(
         val profile: AgentProfile = agent.profile
         jdbcClient.sql(
             """
-            insert into agent_version (agent_name, version, executor, model, role, allowed_tools, selection, resources, time_limit_seconds, budget_usd, created_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            insert into agent_version (agent_name, version, executor, model, role, allowed_tools, selection, resources, fallback, time_limit_seconds, budget_usd, created_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             listOf(
                 profile.name, agent.version, profile.executor.name, profile.model, profile.role, json.writeValueAsString(profile.allowedTools),
-                profile.selection.mode.name, json.writeValueAsString(profile.selection.resources), profile.timeLimit.toSeconds(), profile.budgetUsd,
-                agent.registeredAt.toDateTime(),
+                profile.selection.mode.name, json.writeValueAsString(profile.selection.resources), profile.fallback, profile.timeLimit.toSeconds(),
+                profile.budgetUsd, agent.registeredAt.toDateTime(),
             ),
         ).update()
     }
@@ -66,6 +66,7 @@ class AgentRepository(
             selection = ResourceSelection(SelectionMode.valueOf(row.getString("selection")), row.strings("resources")),
             timeLimit = Duration.ofSeconds(row.getLong("time_limit_seconds")),
             budgetUsd = row.getBigDecimal("budget_usd"),
+            fallback = row.getString("fallback"),
         ),
         registeredAt = checkNotNull(row.instant("created_at")),
     )

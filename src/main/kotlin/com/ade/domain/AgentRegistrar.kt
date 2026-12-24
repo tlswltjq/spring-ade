@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class AgentRegistrar(
     private val agentRepository: AgentRepository,
+    private val agentReader: AgentReader,
     private val agentResources: AgentResources,
     private val modelPrices: ModelPrices,
     private val clock: Clock,
@@ -23,6 +24,7 @@ class AgentRegistrar(
             throw AgentRejectedException(AgentRejection.MODEL_PRICE_NOT_REGISTERED)
         }
         agentResources.candidates(profile)
+        profile.fallback?.let { checkFallback(profile, it) }
 
         val now: Instant = Instant.now(clock)
         agentRepository.lock(profile.name, now)
@@ -33,5 +35,12 @@ class AgentRegistrar(
         val agent = RegisteredAgent((latest?.version ?: 0) + 1, profile, now)
         agentRepository.append(agent)
         return agent
+    }
+
+    private fun checkFallback(profile: AgentProfile, fallback: String) {
+        val chain: List<RegisteredAgent> = agentReader.findChain(fallback)
+        if (profile.executor.work != AgentWork.TASK || chain.isEmpty() || (listOf(fallback) + chain.map { it.profile.name }).any { it == profile.name }) {
+            throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
+        }
     }
 }

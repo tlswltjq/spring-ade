@@ -125,6 +125,11 @@ curl -X PUT localhost:8080/agents/codex-backend -H 'Content-Type: application/js
   "model": "gpt-6.2-sol",
   "resources": ["openai-key"]
 }'
+curl -X PUT localhost:8080/agents/claude-then-codex -H 'Content-Type: application/json' -d '{
+  "model": "<모델 이름>",
+  "resources": ["claude-main"],
+  "fallback": "codex-backend"
+}'
 curl localhost:8080/agents                  # 에이전트마다 마지막 버전
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
@@ -143,7 +148,11 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
   - `FIXED`: `resources`에 적은 하나만 쓴다.
   - `ORDERED`: `resources`에 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다.
   - `AUTOMATIC`: `resources`를 적지 않는다. 실행기가 쓸 수 있는 자원 가운데 구독을 API key보다 먼저 쓴다. 그 안에서는 한도의 초기화나 `last-day`가 가까운 것부터 쓴다.
-- 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
+- `fallback`에는 다른 에이전트의 이름을 적는다. 자원을 지금 하나도 쓸 수 없으면(한도, 예산, 마지막 날, 자리) 기다리지 않고 그 에이전트가 작업을 처음부터 실행한다. 예를 들어 구독으로 Claude를 쓰다가 한도에 걸리면 Codex가 이어 맡는다. 거기에도 없으면 그 에이전트의 `fallback`을 본다.
+  - 작업을 꺼낼 때마다 맡긴 에이전트부터 다시 본다. 한도가 풀리면 원래 에이전트로 돌아온다. 실제로 실행한 에이전트와 이유는 시도의 `agent`, `resourceReason`에 남는다.
+  - 구독에 다른 작업이 돌고 있어 자리가 없을 때도 넘어간다. API key에 돈을 쓰기보다 기다리는 것이 나으면 적지 않는다.
+  - 먼저 등록한, 작업을 맡는 에이전트만 적을 수 있다. 따라가면 자기에게 돌아오는 연결은 422다.
+- 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `fallback`이 맡고, 없으면 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
 - 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
 
@@ -185,7 +194,7 @@ ade:
 
 - 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다.
 - 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. 금액 상한을 넘긴 것은 모델의 답을 받은 뒤에야 알기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다, Codex를 도중에 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
-- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 쓸 수 있는 자원이 하나도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
+- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 쓸 수 있는 자원이 하나도 없고 `fallback`도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
 - 사용 한도에 걸린 자원은 초기화 시각까지 쓰지 않는다. 시각을 읽지 못했으면 한 시간 뒤에 다시 쓰고, 또 걸리면 다시 한 시간을 기다린다. 횟수는 제한하지 않는다.
 - OpenAI의 API key는 잔액이 없거나 지출 상한에 닿은 것을 한도에 걸린 것으로 본다. 잠깐의 요청 제한은 Codex가 몇 분 동안 다시 시도하고, 그래도 안 되면 `FAILED`다.
 - 사용률은 구독으로 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.

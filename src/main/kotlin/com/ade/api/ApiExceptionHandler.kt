@@ -86,6 +86,7 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             AgentRejection.TOOL_NOT_SUPPORTED -> ErrorCode.TOOL_NOT_SUPPORTED
             AgentRejection.MODEL_PRICE_NOT_REGISTERED -> ErrorCode.MODEL_PRICE_NOT_REGISTERED
             AgentRejection.EXECUTOR_CHANGED -> ErrorCode.EXECUTOR_CHANGED
+            AgentRejection.FALLBACK_NOT_SUITABLE -> ErrorCode.FALLBACK_NOT_SUITABLE
         },
     )
 

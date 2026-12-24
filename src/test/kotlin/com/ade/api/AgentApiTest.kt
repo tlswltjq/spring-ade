@@ -55,7 +55,7 @@ class AgentApiTest(
                 """
                 {"name":"backend","version":1,"executor":"CLAUDE_CLI","model":"m1","role":null,
                  "allowedTools":["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)"],
-                 "selection":"FIXED","resources":["claude-main"],"timeLimitMinutes":30,"budgetUsd":5}
+                 "selection":"FIXED","resources":["claude-main"],"timeLimitMinutes":30,"budgetUsd":5,"fallback":null}
                 """,
             ),
             withoutTime(first),
@@ -132,7 +132,7 @@ class AgentApiTest(
                 """
                 {"name":"analyst","version":1,"executor":"SPRING_AI","model":"claude-opus-5-6","role":null,
                  "allowedTools":["list_files","read_file","search_text","read_issue"],
-                 "selection":"FIXED","resources":["anthropic-key"],"timeLimitMinutes":30,"budgetUsd":1}
+                 "selection":"FIXED","resources":["anthropic-key"],"timeLimitMinutes":30,"budgetUsd":1,"fallback":null}
                 """,
             ),
             withoutTime(put("analyst", ANALYST)),
@@ -184,6 +184,22 @@ class AgentApiTest(
 
         assertEquals(201, submit("""{"repo":"octo/sample","issue":1,"agent":"codex"}""").statusCode())
         assertThrows(AgentNotSuitableException::class.java) { agentReader.readForAnalysis("codex") }
+    }
+
+    @Test
+    @DisplayName("fallback에는 등록한, 작업을 맡는 다른 에이전트만 적는다. 돌고 도는 연결은 거절한다")
+    fun registersFallback() {
+        fun coder(fallback: String) = """{"model":"m1","resources":["claude-main"],"fallback":"$fallback"}"""
+        put("analyst", ANALYST)
+        put("c", CODER)
+
+        assertEquals("c", put("b", coder("c"))["fallback"].asString())
+        assertEquals("1 b", put("a", coder("b")).let { "${it["version"]} ${it["fallback"].asString()}" })
+        assertEquals("2 null", put("b", CODER).let { "${it["version"]} ${it["fallback"]}" })
+        put("b", coder("c"))
+        listOf("none", "analyst", "c", "b", "a").forEach { assertProblem(send("c", coder(it)), 422, "ADE-030") }
+        assertProblem(send("analyst", ANALYST.dropLast(1) + ""","fallback":"c"}"""), 422, "ADE-030")
+        assertEquals("1", json.readTree(get("/agents/c").body()).single()["version"].toString())
     }
 
     @Test

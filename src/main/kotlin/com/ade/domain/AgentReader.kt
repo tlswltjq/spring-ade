@@ -25,10 +25,21 @@ class AgentReader(
     // 그 작업을 맡을 에이전트의 이름. 기본 에이전트를 설정하지 않았으면 없을 수 있다.
     fun nameOf(task: Task): String? = task.agentName ?: defaultAgent.name
 
-    // 그 작업을 맡을 에이전트의 마지막 버전. 등록되어 있지 않으면 null이다.
-    // 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 null이다.
-    fun findFor(task: Task): RegisteredAgent? =
-        nameOf(task)?.let { agentRepository.findLatest(it) }?.takeIf { it.profile.executor.work == AgentWork.TASK }
+    // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
+    // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.
+    fun findAllFor(task: Task): List<RegisteredAgent> = nameOf(task)?.let { findChain(it) }.orEmpty()
+
+    // 그 이름부터 fallback을 따라간다. 등록할 때 막지만, 동시에 등록하면 돌고 도는 연결이 생길 수 있다. 본 이름이 다시 나오면 멈춘다.
+    fun findChain(name: String): List<RegisteredAgent> {
+        val chain: MutableMap<String, RegisteredAgent> = linkedMapOf()
+        var next: String? = name
+        while (next != null && next !in chain) {
+            val agent: RegisteredAgent = agentRepository.findLatest(next)?.takeIf { it.profile.executor.work == AgentWork.TASK } ?: break
+            chain[next] = agent
+            next = agent.profile.fallback
+        }
+        return chain.values.toList()
+    }
 
     private fun readFor(work: AgentWork, name: String): RegisteredAgent {
         val agent: RegisteredAgent = agentRepository.findLatest(name) ?: throw AgentNotRegisteredException()

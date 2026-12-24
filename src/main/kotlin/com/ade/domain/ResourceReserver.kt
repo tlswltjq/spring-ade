@@ -15,17 +15,34 @@ class ResourceReserver(
     private val resourceChooser: ResourceChooser,
     private val clock: Clock,
 ) {
-    // 지금 쓸 수 있는 자원이 없으면 null이다. 에이전트를 등록한 뒤에 자원의 설정이 바뀌어 맞지 않으면 AgentRejectedException이다.
+    // 앞의 에이전트부터 보고, 지금 쓸 수 있는 자원이 있는 첫 에이전트에 예약한다. 하나도 없으면 null이다.
+    // 에이전트를 등록한 뒤에 자원의 설정이 바뀌어 맞지 않으면 건너뛴다. 모두 그러면 AgentRejectedException이다.
     // 부르는 쪽의 트랜잭션에서 자원을 잠근다. 같은 트랜잭션에서 시도나 분석을 저장해야 예약이 된다. 그 전에 끝난 예약을 보려면 READ COMMITTED여야 한다.
-    fun reserve(agent: AgentProfile): Reservation? {
-        val candidates: List<AgentResource> = agentResources.candidates(agent)
+    fun reserve(agents: List<RegisteredAgent>): AgentAssignment? {
+        val candidates: Map<RegisteredAgent, List<AgentResource>> = agentResources.candidatesOfEach(agents)
         // 고르는 동안 상태가 바뀌지 않게 후보를 모두 잠근다. 에이전트마다 순서가 달라도 서로 기다리다 멈추지 않게 이름 순서로 잠근다.
-        candidates.map { it.name }.sorted().forEach { resourceRepository.lock(it) }
-        val states: List<ResourceState> = candidates.map { resourceReader.read(it) }
+        candidates.values.flatten().map { it.name }.distinct().sorted().forEach { resourceRepository.lock(it) }
         val now: Instant = Instant.now(clock)
-        val choice: ResourceChoice = resourceChooser.choose(agent, states, now)
-        val chosen: ResourceState = states.find { it.resource === choice.resource } ?: return null
-        return Reservation(chosen.resource, chosen.resource.reservationFor(agent), describe(agent.selection.mode, chosen, choice.unavailable, now))
+        // 앞의 에이전트가 실행할 수 없는 이유.
+        val skipped: MutableList<String> = mutableListOf()
+        for (agent: RegisteredAgent in agents) {
+            val profile: AgentProfile = agent.profile
+            val states: List<ResourceState>? = candidates[agent]?.map { resourceReader.read(it) }
+            if (states == null) {
+                skipped += "${profile.name}(자원의 설정이 바뀌어 실행할 수 없습니다)"
+                continue
+            }
+            val choice: ResourceChoice = resourceChooser.choose(profile, states, now)
+            val chosen: ResourceState? = states.find { it.resource === choice.resource }
+            if (chosen == null) {
+                skipped += "${profile.name}(${choice.unavailable.joinToString(", ") { "${it.resource.name}: ${it.reason.description}" }})"
+                continue
+            }
+            val handover: List<String> = if (skipped.isEmpty()) emptyList() else listOf("앞의 에이전트가 실행할 수 없어 이어 맡았습니다. ${skipped.joinToString(", ")}.")
+            val reason: String = (handover + describe(profile.selection.mode, chosen, choice.unavailable, now)).joinToString(" ")
+            return AgentAssignment(agent, Reservation(chosen.resource, chosen.resource.reservationFor(profile), reason))
+        }
+        return null
     }
 
     private fun describe(mode: SelectionMode, chosen: ResourceState, unavailable: List<UnavailableResource>, now: Instant): String {

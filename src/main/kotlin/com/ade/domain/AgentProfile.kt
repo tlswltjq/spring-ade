@@ -20,6 +20,8 @@ data class AgentProfile(
     val timeLimit: Duration,
     // 한 번 실행하는 추정 비용의 상한. 구독이면 실제 청구액이 아니라 가격표로 계산한 값이다.
     val budgetUsd: BigDecimal,
+    // 자원을 지금 하나도 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름. 없으면 기다린다.
+    val fallback: String? = null,
 ) {
     init {
         require(NAME.matches(name)) { "에이전트의 이름이 올바르지 않습니다." }
