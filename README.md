@@ -26,7 +26,7 @@ cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소�
 ```
 
 - 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`).
-- MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `ADE_DB_PORT`로 바꾸고 `ade-local.yml`의 주소도 고친다. `docker compose down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
+- MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 고친다. `docker compose -f docker/compose.yml down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
 - 직접 설치한 MySQL 8.4를 쓰려면 proxy만 띄우고(`up -d --wait proxy`), `ade-local.yml`에 그 접속 정보를 적는다.
 
 agent를 실행하려면 아래의 [worker](#worker) 설정과 [실행할 환경](#agent를-실행할-환경)도 필요하다. 준비되지 않았으면 서버가 뜨지 않는다. 작업을 접수하고 조회하기만 하려면 `ade.worker.enabled`를 `false`로 둔다.
@@ -197,8 +197,11 @@ ade:
 ```
 
 ```
-ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d --wait
+echo 'ADE_EXTRA_ALLOWED_HOSTS=mirror.example.com' >> docker/.env
+docker compose -f docker/compose.yml up -d --wait
 ```
+
+`docker/.env`는 commit하지 않는다. compose가 띄울 때마다 읽으므로 한 번만 적으면 된다.
 
 ## 검증
 
