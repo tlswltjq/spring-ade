@@ -25,7 +25,7 @@ class AbandonedTaskRecoverer(
 ) {
     fun recover(): Recovery = Recovery.of(
         taskRepository.find(TaskStatus.RUNNING).mapNotNull { recover(it.id) },
-    ).also { runMetrics.recovered(RecoveryMoment.RUNNING, it) }
+    )
 
     // worker처럼 신호를 열고 맡는다. 정리한 작업을 바로 다시 맡겨도 작업 공간을 지울 때까지 꺼내지 않는다.
     private fun recover(id: TaskId): Task? {
@@ -37,7 +37,8 @@ class AbandonedTaskRecoverer(
                     opened = cancelSignals.open(id)
                     // agent가 끝난 시도의 작업 공간은 다시 맡겼을 때 쓴다.
                     agentEnded = taskAttemptRepository.findAll(id).last().status != AttemptStatus.RUNNING
-                    finish(task, agentEnded)
+                    // 다음 작업을 정리하다 오류가 나도 이것은 세어지게 하나씩 센다.
+                    finish(task, agentEnded).also { runMetrics.recovered(RecoveryMoment.RUNNING, Recovery.of(listOf(it))) }
                 }
             } ?: return null
             // 같은 저장소의 받기나 push가 끝나기를 기다릴 수 있어, 작업을 잠근 채로 지우지 않는다.
