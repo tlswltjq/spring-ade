@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.storage.AnalysisRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class AnalysisFinisher(
     private val analysisRepository: AnalysisRepository,
+    private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
     @Transactional
@@ -23,8 +25,16 @@ class AnalysisFinisher(
         }
         // 모델을 부르지 않았으면 아무것도 쓰지 않은 것이다.
         val charged = claimed.assignment.reservation.charge(result.usage, started = result.usage != null)
-        analysisRepository.finish(claimed.analysis.id, status, result, charged, Instant.now(clock))
+        val finishedAt: Instant = Instant.now(clock)
+        analysisRepository.finish(claimed.analysis.id, status, result, charged, finishedAt)
         if (status == AnalysisStatus.SUCCEEDED) result.plan?.let { analysisRepository.appendProposals(claimed.analysis.id, it.proposals) }
+        val outcome: AgentOutcome = when (status) {
+            AnalysisStatus.SUCCEEDED -> AgentOutcome.SUCCEEDED
+            AnalysisStatus.CANCELED -> AgentOutcome.CANCELED
+            else -> AgentOutcome.FAILED
+        }
+        val took: Duration = Duration.between(claimed.startedAt, finishedAt)
+        runMetrics.finished(FinishedRun(RunKind.ANALYSIS, claimed.assignment.reservation.resource, outcome, took, result.usage))
     }
 
     // RUNNING으로 남은 분석을 INTERRUPTED로, 취소를 받은 것은 CANCELED로 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.

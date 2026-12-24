@@ -131,7 +131,7 @@ class ClaudeCliAgentRunnerTest(
         val budget: AgentResult = run("budget")
 
         assertEquals("FAILED agent가 오류로 끝났습니다: 무언가 잘못됐다", "${error.outcome} ${error.failureReason}")
-        assertEquals("FAILED 금액 상한 5달러를 넘겨 멈췄습니다.", "${budget.outcome} ${budget.failureReason}")
+        assertEquals("BUDGET_EXCEEDED 금액 상한 5달러를 넘겨 멈췄습니다.", "${budget.outcome} ${budget.failureReason}")
         listOf(error, budget).forEach {
             assertNull(it.finalResponse)
             assertEquals(2, it.usage!!.models.size)

@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.TaskAttemptRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -18,6 +19,7 @@ class AttemptRunner(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val workspaceCleaner: WorkspaceCleaner,
+    private val runMetrics: RunMetrics,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -27,13 +29,16 @@ class AttemptRunner(
     fun run(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         val result: AgentResult = runAgent(claimed, assignment)
         transactionTemplate.executeWithoutResult {
-            taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
+            val finishedAt: Instant = Instant.now(clock)
+            taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), finishedAt)
+            val took: Duration = Duration.between(claimed.attempt.startedAt, finishedAt)
+            runMetrics.finished(FinishedRun(RunKind.TASK, assignment.reservation.resource, result.outcome, took, result.usage))
             // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
             when (result.outcome) {
                 AgentOutcome.SUCCEEDED -> {}
                 // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
                 AgentOutcome.LIMIT_EXCEEDED -> taskMover.move(claimed.task, TaskStatus.QUEUED)
-                else -> taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
+                else -> taskMover.move(claimed.task, TaskStatus.FAILED, TaskFailure(causeOf(result), result.failureReason ?: NO_REASON))
             }
         }
         if (result.outcome != AgentOutcome.SUCCEEDED) {
@@ -60,6 +65,13 @@ class AttemptRunner(
             val reason: String = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다."
             AgentResult(AgentOutcome.FAILED, failureReason = reason, agentStarted = agentStarted && e !is AgentNotStartedException)
         }
+    }
+
+    private fun causeOf(result: AgentResult): FailureCause = when {
+        result.outcome == AgentOutcome.TIMED_OUT -> FailureCause.TIME_LIMIT
+        result.outcome == AgentOutcome.BUDGET_EXCEEDED -> FailureCause.BUDGET
+        !result.agentStarted -> FailureCause.PREPARATION
+        else -> FailureCause.AGENT
     }
 
     companion object {

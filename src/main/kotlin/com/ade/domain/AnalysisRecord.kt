@@ -92,6 +92,7 @@ class ClaimedAnalysis(
     val analysis: Analysis,
     val repository: TargetRepository,
     val assignment: AgentAssignment,
+    val startedAt: Instant,
 )
 
 class AnalysisSubmission(

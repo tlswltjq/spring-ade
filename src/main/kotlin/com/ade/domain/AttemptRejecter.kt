@@ -13,8 +13,8 @@ class AttemptRejecter(
 ) {
     // 버리는 결과는 언제나 마지막 시도의 것이다.
     @Transactional
-    fun reject(task: Task, reason: String) {
-        taskAttemptRepository.reject(taskAttemptRepository.findAll(task.id).last().id, reason)
-        taskMover.move(task, TaskStatus.FAILED, failureReason = reason)
+    fun reject(task: Task, failure: TaskFailure) {
+        taskAttemptRepository.reject(taskAttemptRepository.findAll(task.id).last().id, failure.reason)
+        taskMover.move(task, TaskStatus.FAILED, failure)
     }
 }
