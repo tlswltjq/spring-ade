@@ -130,7 +130,7 @@ class GitClones(
         private const val LOCK_WAITS = 100
         private const val LOCK_WAIT_MILLIS = 100L
 
-        // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다.
+        // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다. push가 왜 거절됐는지 문장으로 구분하므로(GitWorkspaceManager) 언어를 영어로 고정한다.
         private fun gitEnvironment(connection: GitHubConnection): Map<String, String> {
             val login: String = Base64.getEncoder().encodeToString("x-access-token:${connection.token}".toByteArray())
             val settings: List<Pair<String, String>> = listOf(
@@ -143,7 +143,7 @@ class GitClones(
                 "core.fsmonitor" to "false",
             )
             return settings.flatMapIndexed { index, (key, value) -> listOf("GIT_CONFIG_KEY_$index" to key, "GIT_CONFIG_VALUE_$index" to value) }
-                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}")
+                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}") + ("LC_ALL" to "C")
         }
     }
 }

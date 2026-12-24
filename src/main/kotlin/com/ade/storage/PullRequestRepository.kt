@@ -40,6 +40,9 @@ class PullRequestRepository(
     fun findOpen(limit: Int): List<PullRequest> =
         pullRequestJpaRepository.findByStateOrderByCheckedAt(PullRequestState.OPEN.name, Limit.of(limit)).map { it.toDomain() }
 
+    // CI 실패를 고치려고 기다리는데 PR은 이미 끝난 작업.
+    fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }
+
     // GitHub에서 읽으려 한 때를 적는다.
     fun markChecked(id: TaskId, checkedAt: Instant) {
         pullRequestJpaRepository.findById(id.value).orElseThrow().checkedAt = checkedAt

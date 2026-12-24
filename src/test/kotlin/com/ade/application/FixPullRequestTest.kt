@@ -161,6 +161,35 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("고치는 사이에 PR이 끝난 것을 알았고, 그 작업이 사용 한도로 다시 기다리면 바로 그만둔다")
+    fun dropsFixQueuedAgain() {
+        trackPullRequests.execute()
+        agentRunner.behavior = {
+            pullRequests.read = { snapshot(PullRequestState.MERGED) }
+            trackPullRequests.execute()
+            AgentResult(AgentOutcome.LIMIT_EXCEEDED)
+        }
+        runNextTask.execute()
+        assertEquals("QUEUED 1", state())
+
+        trackPullRequests.execute()
+
+        assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
+    }
+
+    @Test
+    @DisplayName("CI가 통과한 뒤 같은 commit에서 다른 workflow가 실패해도 고친다")
+    fun fixesFailureAfterPass() {
+        ciRuns.status = { CiStatus.PASSED }
+        trackPullRequests.execute()
+        assertEquals(CiStatus.PASSED, detail().pullRequest?.ciStatus)
+
+        ciRuns.status = { CiStatus.FAILED }
+        trackPullRequests.execute()
+        assertEquals("QUEUED 1", state())
+    }
+
+    @Test
     @DisplayName("고치는 사이에 사람이 commit을 더했거나 PR이 끝났으면 push한 것으로 적지 않고 작업 공간을 지운다")
     fun dropsFixWhenMoved() {
         workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }

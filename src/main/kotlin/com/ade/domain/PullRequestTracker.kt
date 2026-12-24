@@ -20,6 +20,7 @@ class PullRequestTracker(
     private val taskReader: TaskReader,
     private val fixStarter: FixStarter,
     private val fixFinisher: FixFinisher,
+    private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -27,15 +28,20 @@ class PullRequestTracker(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 본 지 오래된 것부터 본다.
-    fun track() = pullRequestRepository.findOpen(BATCH).forEach {
+    fun track() {
+        pullRequestRepository.findOpen(BATCH).forEach { trackSafely(it) }
+        dropFixesOfEnded()
+    }
+
+    private fun trackSafely(known: PullRequest) {
         // 읽지 못해도 맨 뒤로 보낸다. 없어진 저장소의 PR이 다른 PR을 막지 않는다.
-        transactionTemplate.executeWithoutResult { _ -> pullRequestRepository.markChecked(it.taskId, Instant.now(clock)) }
+        transactionTemplate.executeWithoutResult { _ -> pullRequestRepository.markChecked(known.taskId, Instant.now(clock)) }
         try {
-            track(it)
+            track(known)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
-            log.warn("PR을 읽지 못했다. 나중에 다시 한다: task={}, pr={}, {}", it.taskId.value, it.number, e.toString())
+            log.warn("PR을 읽지 못했다. 나중에 다시 한다: task={}, pr={}, {}", known.taskId.value, known.number, e.toString())
         }
     }
 
@@ -43,11 +49,7 @@ class PullRequestTracker(
         val task: Task = taskReader.read(known.taskId)
         val now: PullRequestSnapshot = pullRequests.read(task.repo, known.number)
         if (now.state != PullRequestState.OPEN || now.headCommit != known.headCommit) save(known, now, task.repo)
-        if (now.state == PullRequestState.OPEN) {
-            trackCi(task, now.headCommit, known.ciStatus.takeIf { now.headCommit == known.headCommit })
-        } else if (task.status == TaskStatus.QUEUED) {
-            dropFix(task)
-        }
+        if (now.state == PullRequestState.OPEN) trackCi(task, now.headCommit, known.ciStatus.takeIf { now.headCommit == known.headCommit })
     }
 
     private fun save(known: PullRequest, now: PullRequestSnapshot, repo: String) {
@@ -59,19 +61,20 @@ class PullRequestTracker(
     }
 
     // 지금의 마지막 commit만 본다. 앞의 commit에서 늦게 끝난 CI에는 움직이지 않는다.
+    // 통과한 뒤에도 본다. 같은 commit에서 다른 workflow가 나중에 돌기도 한다.
     private fun trackCi(task: Task, headCommit: String, known: CiStatus?) {
-        if (known == CiStatus.PASSED) return
         val status: CiStatus? = ciRuns.readStatus(task.repo, headCommit)
         if (status != known) transactionTemplate.executeWithoutResult { pullRequestRepository.updateCi(task.id, status) }
         if (status == CiStatus.FAILED) fixStarter.start(task, headCommit)
     }
 
     // 고치기를 기다리는 사이에 PR이 끝났다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
-    private fun dropFix(task: Task) {
+    // 끝난 것을 알아챈 때만이 아니라 늘 찾는다. 그때 실행 중이던 작업이 한도에 걸려 다시 기다릴 수 있다.
+    private fun dropFixesOfEnded() = pullRequestRepository.findEndedInQueue().forEach {
         try {
-            fixFinisher.finish(task, FixResult.DROPPED)
+            workspaceCleaner.clean(fixFinisher.finish(taskReader.read(it), FixResult.DROPPED))
         } catch (e: IllegalTaskTransitionException) {
-            log.info("그사이 worker가 꺼냈다: task={}", task.id.value)
+            log.info("그사이 worker가 꺼냈다: task={}", it.value)
         }
     }
 

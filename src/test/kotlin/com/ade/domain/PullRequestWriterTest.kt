@@ -87,6 +87,8 @@ class PullRequestWriterTest {
 
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\n(없음)", message(null))
+        // 이 표시가 commit 메시지에 있으면 GitHub가 CI를 돌리지 않는다.
+        assertEquals("CI 실패를 고친다 (이슈 #12)\n\n[\u200Bskip ci]를 뺐다. s\u200Bkip-checks: true", message("[skip ci]를 뺐다. skip-checks: true"))
         assertTrue(message("😀".repeat(30_000)).length < 6_000)
         assertTrue(isWellFormed(message("a" + "😀".repeat(30_000))))
     }

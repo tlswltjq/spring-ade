@@ -6,6 +6,7 @@ import com.ade.domain.GitHubConnection
 import com.ade.domain.ResourceCredentials
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.net.URI
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -33,6 +34,8 @@ class HttpCiRunsTest {
         assertEquals(CiStatus.RUNNING, status(run(1, conclusion = "failure"), run(2, conclusion = null)))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "failure"), run(2, conclusion = "cancelled")))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "timed_out")))
+        assertEquals(CiStatus.FAILED, status(run(1, conclusion = "failure"), run(2, conclusion = null, status = "waiting")))
+        assertEquals(CiStatus.STOPPED, status(run(1, conclusion = "success"), run(2, conclusion = null, status = "waiting")))
         listOf("cancelled", "action_required", "startup_failure").forEach { assertEquals(CiStatus.STOPPED, status(run(1, conclusion = it), run(2, conclusion = "success")), it) }
     }
 
@@ -81,8 +84,31 @@ class HttpCiRunsTest {
         assertThrows(IllegalStateException::class.java) { denied.findFailedJobs("octo/sample", "c1") }
     }
 
-    private fun run(workflow: Int, conclusion: String?, number: Int = 1, event: String = "pull_request"): String {
-        val status: String = if (conclusion == null) "queued" else "completed"
+    @Test
+    @DisplayName("실패한 job이 100개 뒤에 있어도 찾고, 로그가 없는 job이 있어도 나머지로 고친다")
+    fun findsEveryFailedJob() {
+        fun jobs(vararg conclusions: Pair<Int, String>): String = conclusions.joinToString(",", """{"jobs":[""", "]}") { (id, conclusion) -> """{"id":$id,"name":"job $id","conclusion":"$conclusion"}""" }
+        val connection: GitHubConnection = serve { address ->
+            when {
+                address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
+                address.path.endsWith("/jobs") && "&page=1" in address.query -> 200 to jobs(*Array(100) { it + 1 to "success" })
+                address.path.endsWith("/jobs") -> 200 to jobs(101 to "failure", 102 to "success", 103 to "failure")
+                else -> (if ("101" in address.path) 404 else 410) to "{}"
+            }
+        }
+
+        val jobs: List<FailedJob> = HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1")
+
+        assertEquals(listOf("job 101 (로그가 없다)", "job 103 (로그가 없다)"), jobs.map { "${it.name} ${it.log}" })
+    }
+
+    private fun run(
+        workflow: Int,
+        conclusion: String?,
+        number: Int = 1,
+        event: String = "pull_request",
+        status: String = if (conclusion == null) "queued" else "completed",
+    ): String {
         return """{"id":$number,"workflow_id":$workflow,"run_number":$number,"event":"$event","status":"$status","conclusion":${conclusion?.let { "\"$it\"" }}}"""
     }
 
@@ -90,10 +116,13 @@ class HttpCiRunsTest {
         HttpCiRuns(serve(200, """{"total_count":${runs.size},"workflow_runs":[${runs.joinToString(",")}]}"""), ResourceCredentials(emptyMap())).readStatus("octo/sample", "c1")
 
     // 어떤 요청에도 이렇게 답한다.
-    private fun serve(status: Int, body: String): GitHubConnection {
+    private fun serve(status: Int, body: String): GitHubConnection = serve { status to body }
+
+    private fun serve(answer: (URI) -> Pair<Int, String>): GitHubConnection {
         server?.stop(0)
         val started: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { server = it }
         started.createContext("/") { exchange ->
+            val (status: Int, body: String) = answer(exchange.requestURI)
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
