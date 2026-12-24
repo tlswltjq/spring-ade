@@ -12,11 +12,13 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
+import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
 import com.ade.domain.Recovery
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
+import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
@@ -52,6 +54,7 @@ import tools.jackson.databind.json.JsonMapper
 class RunNextTaskTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -262,7 +265,8 @@ class RunNextTaskTest(
         assertEquals("FAILED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n${"뒤".repeat(700)}|-", task("tsk_1"))
         assertEquals("FAILED|검증을 실행하지 못했습니다.|-", task("tsk_2"))
         // agent는 성공했다. 실패한 뒤의 검증은 실행하지 않는다.
-        assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
+        assertTrue(attempt("tsk_1").startsWith("1|SUCCEEDED|검증에 실패했습니다."))
+        assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_2"))
         assertEquals(2, checkRunner.ran.size)
         // agent가 고친 파일이 거기에만 있다.
         assertEquals(setOf("tsk_1", "tsk_2"), workspaceManager.remaining)
@@ -406,6 +410,60 @@ class RunNextTaskTest(
 
         assertEquals("FAILED|agent를 실행하는 중에 서버가 연달아 3번 멈췄습니다.|-", task("tsk_1"))
         assertEquals("QUEUED|-|-", task("tsk_2"))
+    }
+
+    @Test
+    @DisplayName("실패한 작업을 다시 맡기면 새 시도로 실행한다. 앞의 시도는 그대로 남고 PR은 하나다")
+    fun retriesFailedTask() {
+        insertTask("tsk_agent", issue = 1, waitedSeconds = 3)
+        insertTask("tsk_check", issue = 2, waitedSeconds = 2)
+        insertTask("tsk_rejected", issue = 3, waitedSeconds = 1)
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "실패", finalResponse = "처음") }
+        runNextTask.execute()
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "처음") }
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        workspaceManager.push = { throw ChangeRejectedException("token") }
+        runNextTask.execute()
+        assertEquals("FAILED|token|-", task("tsk_rejected"))
+
+        val ids = listOf("tsk_agent", "tsk_check", "tsk_rejected")
+        ids.forEach { assertEquals("QUEUED", retryTask.execute(TaskId(it)).status.name) }
+        assertEquals("QUEUED|-|-", task("tsk_agent"))
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "다시") }
+        workspaceManager.push = { true }
+        repeat(3) { runNextTask.execute() }
+
+        ids.forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
+        assertEquals(ids + ids, agentRunner.ran)
+        assertEquals(listOf("1|FAILED|실패|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_agent"))
+        // 버린 이유는 시도에 남는다.
+        assertEquals(listOf("1|SUCCEEDED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_check"))
+        assertEquals(listOf("1|SUCCEEDED|token|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_rejected"))
+        assertEquals(3, pullRequests.bodies.size)
+    }
+
+    @Test
+    @DisplayName("검증을 실행하지 못했거나 push하지 못한 작업을 다시 맡기면 agent를 다시 실행하지 않고 남은 결과로 이어 간다")
+    fun retriesWithoutAgentWhenResultIsUsable() {
+        insertTask("tsk_check", issue = 1, waitedSeconds = 2)
+        insertTask("tsk_push", issue = 2, waitedSeconds = 1)
+        checkRunner.behavior = { throw IllegalStateException("Docker") }
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        workspaceManager.push = { throw IllegalStateException("GitHub") }
+        runNextTask.execute()
+        workspaceManager.push = { true }
+
+        listOf("tsk_check", "tsk_push").forEach { retryTask.execute(TaskId(it)) }
+        repeat(2) { runNextTask.execute() }
+
+        listOf("tsk_check", "tsk_push").forEach {
+            assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it))
+            assertEquals(listOf("1|SUCCEEDED|-|고쳤다"), attempts(it))
+        }
+        assertEquals(listOf("tsk_check", "tsk_push"), agentRunner.ran)
     }
 
     private fun insertTask(id: String, issue: Int = 1, waitedSeconds: Int = 0, status: String = "QUEUED") {

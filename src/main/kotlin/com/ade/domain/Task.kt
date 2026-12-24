@@ -46,7 +46,7 @@ class Task(
 value class TaskId(val value: String)
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
-// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로 돌아가 다시 기다린다.
+// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED -> QUEUED로 돌아가 다시 기다린다.
 enum class TaskStatus {
     // 접수됐고 worker가 꺼내기를 기다린다.
     QUEUED,
@@ -58,7 +58,7 @@ enum class TaskStatus {
     PR_OPENED,
     // agent가 정상으로 끝났고 바꿀 것이 없었다. PR은 없다. 끝난 상태다.
     NO_CHANGES,
-    // 실패했다. 끝난 상태다.
+    // 실패했다. 끝난 상태다. 사람이 다시 맡길 수 있다.
     FAILED,
     ;
 
@@ -66,7 +66,8 @@ enum class TaskStatus {
         QUEUED -> next == RUNNING || next == FAILED
         RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED
         PUSHED -> next == PR_OPENED || next == FAILED
-        PR_OPENED, NO_CHANGES, FAILED -> false
+        FAILED -> next == QUEUED
+        PR_OPENED, NO_CHANGES -> false
     }
 }
 

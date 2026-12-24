@@ -1,0 +1,14 @@
+package com.ade.application
+
+import com.ade.domain.Task
+import com.ade.domain.TaskId
+import com.ade.domain.TaskRetrier
+import org.springframework.stereotype.Service
+
+// 기능: 실패한 작업을 다시 맡긴다.
+@Service
+class RetryTask(
+    private val taskRetrier: TaskRetrier,
+) {
+    fun execute(id: TaskId): Task = taskRetrier.retry(id)
+}

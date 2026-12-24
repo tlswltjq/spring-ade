@@ -15,6 +15,7 @@ class PullRequestOpener(
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
     private val taskMover: TaskMover,
+    private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -32,7 +33,7 @@ class PullRequestOpener(
             findOrOpen(pushed)
         } catch (e: PullRequestRejectedException) {
             log.error("GitHub가 PR을 거절했다: task={}", pushed.id.value, e)
-            taskMover.move(pushed, TaskStatus.FAILED, failureReason = "GitHub가 PR을 거절했습니다(${e.reason}). 변경은 branch ${pushed.branchName}에 push되어 있습니다.")
+            attemptRejecter.reject(pushed, "GitHub가 PR을 거절했습니다(${e.reason}). 변경은 branch ${pushed.branchName}에 push되어 있습니다.")
             return
         } catch (e: Exception) {
             rethrowIfInterrupted(e)

@@ -24,6 +24,8 @@ class AttemptRecord(
     val quotas: List<QuotaUsage>,
     // 서버가 실행해 통과한 검증. 실행한 순서다.
     val checks: List<PassedCheck>,
+    // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과는 다시 쓰지 않는다.
+    val rejected: Boolean,
 )
 
 // 작업과 그 작업의 시도들. 시도는 번호 순서다.

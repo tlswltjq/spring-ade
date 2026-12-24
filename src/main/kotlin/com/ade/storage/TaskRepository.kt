@@ -33,21 +33,13 @@ class TaskRepository(
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
         )
-        try {
+        rejectingOverlap {
             // 저장 하나가 트랜잭션이다. 유일 제약 위반을 여기서 알아채려고 그 안에서 바로 DB에 보낸다(flush).
             // 새 행이라 persist로 넣는다. save는 id가 있는 Entity를 기존 행으로 보고 먼저 조회한다(merge).
             transactionTemplate.executeWithoutResult {
                 entityManager.persist(entity)
                 entityManager.flush()
             }
-        } catch (e: RuntimeException) {
-            // 트랜잭션이 rollback된 뒤다. 진행 중인 작업과 겹쳤다는 위반만 바꾸고 나머지는 그대로 던진다.
-            val violated: String = generateSequence<Throwable>(e) { it.cause }
-                .filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName.orEmpty()
-            if (violated.contains(TaskEntity.UNIQUE_ACTIVE_CONSTRAINT)) {
-                throw ActiveTaskExistsException()
-            }
-            throw e
         }
     }
 
@@ -65,14 +57,26 @@ class TaskRepository(
     fun find(status: TaskStatus): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(status.name).map { it.toDomain() }
 
     // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니면 바꾸지 않고 false다.
-    fun update(task: Task, from: TaskStatus): Boolean = taskJpaRepository.updateStatus(
-        id = task.id.value,
-        from = from.name,
-        status = task.status.name,
-        failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
-        prUrl = task.prUrl,
-        updatedAt = task.updatedAt,
-    ) == 1
+    // 끝난 작업을 다시 진행 중으로 바꾸려는데 그사이 같은 범위의 작업이 생겼으면 ActiveTaskExistsException이다.
+    fun update(task: Task, from: TaskStatus): Boolean = rejectingOverlap {
+        taskJpaRepository.updateStatus(
+            id = task.id.value,
+            from = from.name,
+            status = task.status.name,
+            failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
+            prUrl = task.prUrl,
+            updatedAt = task.updatedAt,
+        ) == 1
+    }
+
+    // 진행 중인 작업과 겹쳤다는 유일 제약 위반만 바꾸고 나머지는 그대로 던진다.
+    private fun <T> rejectingOverlap(write: () -> T): T = try {
+        write()
+    } catch (e: RuntimeException) {
+        val violated: String = generateSequence<Throwable>(e) { it.cause }
+            .filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName.orEmpty()
+        throw if (violated.contains(TaskEntity.UNIQUE_ACTIVE_CONSTRAINT)) ActiveTaskExistsException() else e
+    }
 
     private fun TaskEntity.toDomain(): Task = Task(
         id = TaskId(taskId),

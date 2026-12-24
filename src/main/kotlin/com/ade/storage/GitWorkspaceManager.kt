@@ -106,7 +106,14 @@ class GitWorkspaceManager(
         // 이 branch는 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
         val tree: String = gitInWorktree(task, "write-tree").trim()
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
-        gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
+        try {
+            gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
+        } catch (e: IllegalStateException) {
+            // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
+            val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
+            if (REMOTE_FAILURE.containsMatchIn(refused)) throw e
+            throw ChangeRejectedException("GitHub가 push를 거절했습니다(${refused.take(300)}).")
+        }
         return true
     }
 
@@ -208,6 +215,17 @@ class GitWorkspaceManager(
     companion object {
         private const val LOCK_WAITS = 100
         private const val LOCK_WAIT_MILLIS = 100L
+
+        // 예: ! [remote rejected] 1a2b3c -> ade/task-… (pre-receive hook declined)
+        private val REMOTE_REJECTED = Regex("""\[remote rejected] .* \((.+)\)""")
+
+        // 내용과 상관없이 원격 저장소가 branch를 바꾸지 못했다. 나중에 다시 push하면 될 수 있다.
+        // 같은 lock도 원격의 git 버전에 따라 다르게 적힌다(2.43은 "failed to update ref", 2.56은 "reference already exists").
+        private val REMOTE_FAILURE = Regex(
+            "failed to update ref|cannot lock ref|failed to lock|transaction failed to start|reference already exists|" +
+                "reference does not exist|incorrect old value provided|internal server error",
+            RegexOption.IGNORE_CASE,
+        )
 
         // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
         private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=ade@localhost")

@@ -69,6 +69,9 @@ class TaskAttemptEntity(
     // 사용량을 끝까지 셌는지. 사용량을 읽지 못했으면 없다.
     @Column(name = "usage_complete")
     var usageComplete: Boolean?,
+
+    @Column(name = "rejected", nullable = false)
+    var rejected: Boolean = false,
 ) {
     @ElementCollection
     @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])

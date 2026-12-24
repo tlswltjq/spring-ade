@@ -16,6 +16,7 @@ class ChangeVerifier(
     private val checkRunner: CheckRunner,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
+    private val attemptRejecter: AttemptRejecter,
     private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -41,10 +42,11 @@ class ChangeVerifier(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
-            "검증을 실행하지 못했습니다."
+            taskMover.move(task, TaskStatus.FAILED, failureReason = "검증을 실행하지 못했습니다.")
+            return false
         }
         if (failure != null) {
-            taskMover.move(task, TaskStatus.FAILED, failureReason = failure)
+            attemptRejecter.reject(claimed.task, failure)
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }

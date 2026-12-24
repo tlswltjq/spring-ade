@@ -216,6 +216,52 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("실패한 작업을 다시 맡기면 200과 QUEUED가 된 같은 작업을 돌려준다. 동시에 여러 번 와도 한 번만 된다")
+    fun retriesFailedTaskOnce() {
+        val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패'").update()
+        val threads = 8
+        val pool: ExecutorService = Executors.newFixedThreadPool(threads)
+        try {
+            val barrier = CyclicBarrier(threads)
+            val responses: List<HttpResponse<String>> = (1..threads).map {
+                pool.submit(Callable {
+                    barrier.await()
+                    post("", "/tasks/$id/retry")
+                })
+            }.map { it.get() }
+
+            val (retried: List<HttpResponse<String>>, rejected: List<HttpResponse<String>>) = responses.partition { it.statusCode() == 200 }
+            val body: JsonNode = json.readTree(retried.single().body())
+            assertEquals("$id QUEUED true", "${body.get("id").asString()} ${body.get("status").asString()} ${body.get("failureReason").isNull}")
+            rejected.forEach { assertProblem(it, 409, "ADE-006") }
+            assertEquals(1, count())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    @DisplayName("실패하지 않은 작업은 409 ADE-006, 같은 범위에 진행 중인 작업이 있으면 409 ADE-007, 없는 작업은 404, 설정에서 뺀 저장소는 422다")
+    fun rejectsRetry() {
+        fun submit(): String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        val first: String = submit()
+        for (status: String in listOf("QUEUED", "RUNNING", "PUSHED", "PR_OPENED", "NO_CHANGES")) {
+            jdbcClient.sql("update task set status = ?").param(status).update()
+            assertProblem(post("", "/tasks/$first/retry"), 409, "ADE-006")
+        }
+
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패'").update()
+        submit()
+        assertProblem(post("", "/tasks/$first/retry"), 409, "ADE-007")
+        assertEquals("FAILED 실패", jdbcClient.sql("select concat(status, ' ', failure_reason) from task where id = ?").param(first).query(String::class.java).single())
+
+        assertProblem(post("", "/tasks/tsk_none/retry"), 404, "ADE-003")
+        jdbcClient.sql("update task set status = 'FAILED', repo = 'octo/removed' where id = ?").param(first).update()
+        assertProblem(post("", "/tasks/$first/retry"), 422, "ADE-002")
+    }
+
+    @Test
     @DisplayName("설정에 없는 저장소는 422 ADE-002로 거절하고 저장하지 않는다")
     fun rejectsRepositoryNotAllowed() {
         // 대소문자가 다른 이름도 설정에 없는 저장소다.
@@ -268,8 +314,8 @@ class TaskApiTest(
 
     private fun count(): Int = jdbcClient.sql("select count(*) from task").query(Int::class.java).single()
 
-    private fun post(body: String): HttpResponse<String> = http.send(
-        HttpRequest.newBuilder(URI("http://127.0.0.1:$port/tasks"))
+    private fun post(body: String, path: String = "/tasks"): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build(),
