@@ -12,8 +12,11 @@ class ActiveTaskExistsException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 지시(instruction)가 다르다. 새 지시를 조용히 버리지 않으려고 거절한다.
 class DifferentInstructionException : RuntimeException()
 
-// FAILED가 아닌 작업은 다시 맡길 수 없다.
+// FAILED나 CANCELED가 아닌 작업은 다시 맡길 수 없다.
 class TaskNotRetryableException : RuntimeException()
+
+// push를 시작했거나 이미 끝난 작업은 취소할 수 없다.
+class TaskNotCancelableException : RuntimeException()
 
 // 다시 맡기려는 작업과 같은 저장소, 이슈, 범위에 다른 작업이 진행 중이다.
 class AnotherTaskActiveException : RuntimeException()

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class TaskStatusTest {
     @Test
-    @DisplayName("정한 전이만 허용한다. 끝난 상태에서는 FAILED만 다시 QUEUED로 옮긴다")
+    @DisplayName("정한 전이만 허용한다. 끝난 상태에서는 FAILED와 CANCELED만 다시 QUEUED로 옮긴다")
     fun allowsOnlyDefinedTransitions() {
         val allowed: Set<Pair<TaskStatus, TaskStatus>> = TaskStatus.entries
             .flatMap { from -> TaskStatus.entries.map { to -> from to to } }
@@ -23,7 +23,10 @@ class TaskStatusTest {
                 TaskStatus.RUNNING to TaskStatus.QUEUED,
                 TaskStatus.PUSHED to TaskStatus.PR_OPENED,
                 TaskStatus.PUSHED to TaskStatus.FAILED,
+                TaskStatus.QUEUED to TaskStatus.CANCELED,
+                TaskStatus.RUNNING to TaskStatus.CANCELED,
                 TaskStatus.FAILED to TaskStatus.QUEUED,
+                TaskStatus.CANCELED to TaskStatus.QUEUED,
             ),
             allowed,
         )

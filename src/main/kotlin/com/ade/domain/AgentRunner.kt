@@ -17,6 +17,8 @@ class AgentJob(
     // 실행할 Docker image.
     val image: String,
     val prompt: String,
+    // 오면 agent를 멈춘다.
+    val cancel: CancelSignal,
 )
 
 class AgentResult(
@@ -71,4 +73,5 @@ enum class AgentOutcome(val attemptStatus: AttemptStatus) {
     FAILED(AttemptStatus.FAILED),
     TIMED_OUT(AttemptStatus.TIMED_OUT),
     LIMIT_EXCEEDED(AttemptStatus.LIMIT_EXCEEDED),
+    CANCELED(AttemptStatus.CANCELED),
 }

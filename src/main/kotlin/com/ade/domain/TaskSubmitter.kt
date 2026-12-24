@@ -28,6 +28,7 @@ class TaskSubmitter(
                     instruction = order.instruction,
                     baseBranch = order.repository.baseBranch,
                     status = TaskStatus.QUEUED,
+                    cancelRequested = false,
                     failureReason = null,
                     prUrl = null,
                     createdAt = now,

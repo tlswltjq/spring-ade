@@ -5,6 +5,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
 import jakarta.persistence.EntityManager
+import java.time.Instant
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
@@ -28,6 +29,7 @@ class TaskRepository(
             instruction = task.instruction,
             baseBranch = task.baseBranch,
             status = task.status.name,
+            cancelState = "AVAILABLE",
             failureReason = task.failureReason,
             prUrl = task.prUrl,
             createdAt = task.createdAt,
@@ -56,7 +58,7 @@ class TaskRepository(
     // 그 상태인 작업. 오래된 것부터다.
     fun find(status: TaskStatus): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(status.name).map { it.toDomain() }
 
-    // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니면 바꾸지 않고 false다.
+    // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니거나 취소를 받았으면 바꾸지 않고 false다.
     // 끝난 작업을 다시 진행 중으로 바꾸려는데 그사이 같은 범위의 작업이 생겼으면 ActiveTaskExistsException이다.
     fun update(task: Task, from: TaskStatus): Boolean = rejectingOverlap {
         taskJpaRepository.updateStatus(
@@ -68,6 +70,15 @@ class TaskRepository(
             updatedAt = task.updatedAt,
         ) == 1
     }
+
+    // RUNNING인 작업의 취소를 받는다. RUNNING이 아니거나 이미 취소를 막았으면 false다.
+    fun requestCancel(id: TaskId, updatedAt: Instant): Boolean = taskJpaRepository.requestCancel(id.value, updatedAt) == 1
+
+    // RUNNING인 작업의 취소를 이제부터 받지 않는다. 이미 받았으면 false다.
+    fun closeCancel(id: TaskId): Boolean = taskJpaRepository.closeCancel(id.value) == 1
+
+    // 취소를 받은 작업을 CANCELED로 끝낸다. 받지 않았으면 false다.
+    fun finishCancel(id: TaskId, updatedAt: Instant): Boolean = taskJpaRepository.finishCancel(id.value, updatedAt) == 1
 
     // 진행 중인 작업과 겹쳤다는 유일 제약 위반만 바꾸고 나머지는 그대로 던진다.
     private fun <T> rejectingOverlap(write: () -> T): T = try {
@@ -86,6 +97,7 @@ class TaskRepository(
         instruction = instruction,
         baseBranch = baseBranch,
         status = TaskStatus.valueOf(status),
+        cancelRequested = cancelState == "REQUESTED",
         failureReason = failureReason,
         prUrl = prUrl,
         createdAt = createdAt,

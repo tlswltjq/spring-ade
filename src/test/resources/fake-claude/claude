@@ -88,6 +88,12 @@ case "${scenario:-success}" in
         begin
         while :; do sleep 0.05; done
         ;;
+    # SIGINT를 받는 사이에 일을 마친다.
+    finishes-late)
+        trap 'result success false ",\"result\":\"마쳤다\""; exit 0' INT
+        begin
+        while :; do sleep 0.05; done
+        ;;
     # 응답이 없고 신호도 듣지 않는다.
     stuck)
         trap '' INT TERM

@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
@@ -12,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 import org.springframework.stereotype.Component
 
 // 검증 명령을 agent와 같은 image와 제한의 새 container에서 실행한다. agent의 인증 정보는 넘기지 않는다.
@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component
 class ContainerCheckRunner(
     private val launcher: AgentLauncher,
 ) : CheckRunner {
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun): CheckResult? {
+    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
         // link를 따라가지 않는다. 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.
         if (isGone(workspace.directory.resolve(check.directory))) return null
 
@@ -35,13 +35,16 @@ class ContainerCheckRunner(
 
         val finished: Boolean = running.use {
             process.outputStream.close()
-            process.waitFor(check.timeLimit.toMillis(), TimeUnit.MILLISECONDS).also {
+            running.waitFor(check.timeLimit, cancel).also {
                 // 닫으면 아직 읽지 않은 출력이 사라진다.
                 if (it) listOf(output, errors).forEach { tail -> tail.join(READ_LIMIT) }
+                // 막 띄웠으면 container가 아직 없을 수 있다. 신호는 생길 때까지 기다렸다 보내므로, 닫은 뒤에 생겨 남는 일이 없다.
+                if (!it) running.signal("KILL")
             }
         }
         listOf(output, errors).forEach { it.join() }
 
+        if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output.text())
         if (!finished) {
             return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output.text())
         }

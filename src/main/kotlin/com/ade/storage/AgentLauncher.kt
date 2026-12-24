@@ -1,7 +1,12 @@
 package com.ade.storage
 
+import com.ade.domain.CancelSignal
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 // agent의 명령과 검증 명령을 띄운다. 서버는 container 안에서 띄운다(DockerAgentContainers).
 interface AgentLauncher {
@@ -20,6 +25,16 @@ interface RunningAgent : AutoCloseable {
     // 실제로 띄운 image. 이름과 id다.
     val image: String
     val process: Process
+
+    // 명령이 끝나거나, 취소가 오거나, 시간이 다 될 때까지 기다린다. 명령이 끝났으면 true다.
+    fun waitFor(limit: Duration, cancel: CancelSignal): Boolean {
+        try {
+            CompletableFuture.anyOf(process.onExit(), cancel.received).get(limit.toMillis(), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            // 시간이 다 됐다.
+        }
+        return !process.isAlive
+    }
 
     // 신호를 명령에 보낸다. 예: INT, TERM. 이미 끝났으면 아무것도 하지 않는다.
     fun signal(signal: String)

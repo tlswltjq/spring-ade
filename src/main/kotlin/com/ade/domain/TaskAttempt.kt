@@ -26,6 +26,8 @@ enum class AttemptStatus {
     TIMED_OUT,
     // 실행에 쓴 계정의 사용 한도에 걸렸다.
     LIMIT_EXCEEDED,
+    // 사람이 취소해 멈췄다.
+    CANCELED,
     // 실행 중에 서버가 멈췄다.
     INTERRUPTED,
 }
@@ -36,4 +38,6 @@ class ClaimedTask(
     val attempt: TaskAttempt,
     // true면 이 시도의 agent는 이미 끝났고 고친 파일이 작업 공간에 있다. 검증부터 이어서 한다.
     val agentFinished: Boolean,
+    // 사람이 취소하면 온다.
+    val cancel: CancelSignal,
 )

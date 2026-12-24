@@ -100,6 +100,6 @@ class PromptWriterTest {
         IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
 
     private fun task(scope: String? = null, instruction: String? = null): Task = Task(
-        TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "develop", TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH,
+        TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "develop", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,
     )
 }

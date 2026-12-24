@@ -12,13 +12,16 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentUsage
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
+import com.ade.domain.ModelUsage
 import com.ade.domain.Recovery
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
+import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
@@ -28,6 +31,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.LockSupport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -55,6 +59,7 @@ class RunNextTaskTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -79,6 +84,7 @@ class RunNextTaskTest(
         agentRunner.reset()
         pullRequests.reset()
         issueReader.association = "OWNER"
+        issueReader.onFind = {}
         checkRunner.reset()
         workspaceManager.reset()
     }
@@ -163,7 +169,7 @@ class RunNextTaskTest(
                 AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
             }
             val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, startedAt) }
-            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario"))
+            claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario", job.cancel))
         }
 
         repeat(4) { runNextTask.execute() }
@@ -464,6 +470,117 @@ class RunNextTaskTest(
             assertEquals(listOf("1|SUCCEEDED|-|고쳤다"), attempts(it))
         }
         assertEquals(listOf("tsk_check", "tsk_push"), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("agent를 준비하거나 실행하는 중에 취소하면, agent가 어떻게 끝났든 작업은 CANCELED다. 다시 맡기면 새 시도로 실행한다")
+    fun cancelsWhileAgentRuns() {
+        val ids = listOf("tsk_prepare", "tsk_stopped", "tsk_failed")
+        ids.forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 3 - index) }
+
+        issueReader.onFind = { cancelTask.execute(TaskId("tsk_prepare")) }
+        runNextTask.execute()
+        issueReader.onFind = {}
+        assertEquals(emptyList<String>(), agentRunner.ran)
+
+        for (outcome: AgentOutcome in listOf(AgentOutcome.CANCELED, AgentOutcome.FAILED)) {
+            agentRunner.behavior = { job ->
+                assertTrue(cancelTask.execute(job.attempt.taskId).cancelRequested)
+                assertTrue(job.cancel.isReceived)
+                AgentResult(outcome, failureReason = "멈췄다", usage = AgentUsage(listOf(ModelUsage("m", 1, 2, 3, 4, null)), complete = true))
+            }
+            runNextTask.execute()
+        }
+
+        ids.forEach { assertEquals("CANCELED|-|-", task(it)) }
+        assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt("tsk_prepare"))
+        assertEquals("1|CANCELED|멈췄다|-", attempt("tsk_stopped"))
+        assertEquals("1|FAILED|멈췄다|-", attempt("tsk_failed"))
+        assertEquals(2, jdbcClient.sql("select count(*) from task_attempt_usage").query(Int::class.java).single())
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
+
+        agentRunner.reset()
+        retryTask.execute(TaskId("tsk_stopped"))
+        runNextTask.execute()
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_stopped"))
+        assertEquals(2, attempts("tsk_stopped").size)
+    }
+
+    @Test
+    @DisplayName("검증하는 중에 취소하면 push하지 않는다. 다시 맡기면 agent를 다시 실행하지 않고 검증부터 한다")
+    fun cancelsWhileChecking() {
+        insertTask("tsk_1")
+        workspaceManager.push = { throw AssertionError("push하면 안 된다") }
+        // 취소와 겹쳐 검증이 통과하기도, 멈추기도 한다.
+        for (passed: Boolean in listOf(true, false)) {
+            checkRunner.behavior = {
+                cancelTask.execute(TaskId("tsk_1"))
+                CheckResult(passed, reason = "취소")
+            }
+            runNextTask.execute()
+            assertEquals("CANCELED|-|-", task("tsk_1"))
+            retryTask.execute(TaskId("tsk_1"))
+        }
+
+        checkRunner.reset()
+        workspaceManager.push = { true }
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
+        assertEquals(1, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("push를 시작한 뒤에는 취소를 받지 않고 PR까지 연다")
+    fun rejectsCancelAfterPushStarts() {
+        insertTask("tsk_1")
+        workspaceManager.push = {
+            assertThrows(TaskNotCancelableException::class.java) { cancelTask.execute(TaskId("tsk_1")) }
+            true
+        }
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+    }
+
+    @Test
+    @DisplayName("취소가 어느 순간에 와도, 받았으면 CANCELED이고 받지 않았으면 PR이 열린다")
+    fun decidesOneOutcomeWhenCancelRaces() {
+        val pool: ExecutorService = Executors.newSingleThreadExecutor()
+        try {
+            val accepted: List<Boolean> = (1..60).map { round ->
+                insertTask("tsk_$round", issue = round)
+                val canceled = pool.submit(Callable {
+                    LockSupport.parkNanos(round * 500_000L)
+                    runCatching { cancelTask.execute(TaskId("tsk_$round")) }
+                        .onFailure { assertEquals(TaskNotCancelableException::class.java, it.javaClass) }.isSuccess
+                })
+                runNextTask.execute()
+
+                canceled.get().also { assertEquals(if (it) "CANCELED|-|-" else "PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_$round"), "round $round") }
+            }
+            assertEquals(setOf(true, false), accepted.toSet())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    @DisplayName("취소를 받은 뒤 멈추기 전에 서버가 꺼졌으면, 다시 켤 때 이어 가지 않고 CANCELED로 끝낸다")
+    fun finishesCancelAfterRestart() {
+        listOf("RUNNING", "SUCCEEDED").forEachIndexed { index, status ->
+            insertTask("tsk_$status", issue = index + 1, status = "RUNNING")
+            insertAttempt("att_$status", "tsk_$status", number = 1, status = status)
+        }
+        jdbcClient.sql("update task set cancel_state = 'REQUESTED'").update()
+
+        val recovery: Recovery = recoverInterruptedTasks.execute()
+
+        assertEquals("0 0 2", "${recovery.resumed} ${recovery.failed} ${recovery.canceled}")
+        listOf("RUNNING", "SUCCEEDED").forEach { assertEquals("CANCELED|-|-", task("tsk_$it")) }
+        assertFalse(runNextTask.execute())
     }
 
     private fun insertTask(id: String, issue: Int = 1, waitedSeconds: Int = 0, status: String = "QUEUED") {

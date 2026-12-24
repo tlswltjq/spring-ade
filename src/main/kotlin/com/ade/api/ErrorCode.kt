@@ -18,9 +18,10 @@ enum class ErrorCode(
     TASK_SUBMIT_CONFLICT("ADE-004", HttpStatus.CONFLICT, "같은 이슈의 작업 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
     // 같은 범위의 작업이 다른 지시로 진행 중이다.
     DIFFERENT_INSTRUCTION("ADE-005", HttpStatus.CONFLICT, "같은 범위의 작업이 다른 지시로 진행 중입니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
-    TASK_NOT_RETRYABLE("ADE-006", HttpStatus.CONFLICT, "실패한 작업만 다시 맡길 수 있습니다."),
+    TASK_NOT_RETRYABLE("ADE-006", HttpStatus.CONFLICT, "실패했거나 취소한 작업만 다시 맡길 수 있습니다."),
     // 다시 맡기려는 작업과 같은 범위에 새로 접수한 작업이 있다.
     ANOTHER_TASK_ACTIVE("ADE-007", HttpStatus.CONFLICT, "같은 범위의 다른 작업이 진행 중입니다."),
+    TASK_NOT_CANCELABLE("ADE-008", HttpStatus.CONFLICT, "push를 시작했거나 이미 끝난 작업은 취소할 수 없습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),

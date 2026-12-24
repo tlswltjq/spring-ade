@@ -24,9 +24,14 @@ class InterruptedTaskRecoverer(
             taskAttemptRepository.findAll(task.id).takeLastWhile { it.status == AttemptStatus.INTERRUPTED }.size >= policy.maxInterruptions
         }
         // 이 작업이 서버를 멈추게 한 것일 수 있다. 끝없이 되풀이하지 않는다.
-        exhausted.forEach { taskMover.move(it, TaskStatus.FAILED, failureReason = "agent를 실행하는 중에 서버가 연달아 ${policy.maxInterruptions}번 멈췄습니다.") }
-        resumable.forEach { taskMover.move(it, TaskStatus.QUEUED) }
-        return Recovery(resumed = resumable.size, failed = exhausted.size)
+        val failed: List<Task> = exhausted.map { taskMover.move(it, TaskStatus.FAILED, failureReason = "agent를 실행하는 중에 서버가 연달아 ${policy.maxInterruptions}번 멈췄습니다.") }
+        val moved: List<Task> = failed + resumable.map { taskMover.move(it, TaskStatus.QUEUED) }
+        // 멈추기 전에 취소를 받은 작업은 어느 쪽이든 CANCELED가 된다.
+        return Recovery(
+            resumed = moved.count { it.status == TaskStatus.QUEUED },
+            failed = moved.count { it.status == TaskStatus.FAILED },
+            canceled = moved.count { it.status == TaskStatus.CANCELED },
+        )
     }
 }
 
@@ -45,4 +50,6 @@ class Recovery(
     val resumed: Int,
     // 너무 여러 번 끊겨 FAILED로 끝낸 작업의 수.
     val failed: Int,
+    // 멈추기 전에 취소를 받아 CANCELED로 끝낸 작업의 수.
+    val canceled: Int,
 )
