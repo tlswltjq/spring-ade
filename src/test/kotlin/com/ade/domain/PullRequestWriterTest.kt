@@ -88,7 +88,7 @@ class PullRequestWriterTest {
         task,
         listOf(
             AttemptRecord(
-                AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", BillingType.API_KEY,
+                AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", "이유", BillingType.API_KEY,
                 null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = false,
             ),
         ),
