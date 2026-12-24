@@ -19,6 +19,8 @@ import com.ade.domain.LineMatch
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositorySnapshot
@@ -114,6 +116,13 @@ class FakePullRequests : PullRequests {
     @Volatile
     lateinit var open: (Task) -> String
 
+    // PR의 번호로 지금의 PR을 돌려준다.
+    @Volatile
+    lateinit var read: (Int) -> PullRequestSnapshot
+
+    @Volatile
+    var personCommits = 0
+
     init {
         reset()
     }
@@ -121,6 +130,8 @@ class FakePullRequests : PullRequests {
     fun reset() {
         find = { null }
         open = { PR_URL }
+        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, endedAt = null) }
+        personCommits = 0
         bodies.clear()
     }
 
@@ -131,8 +142,13 @@ class FakePullRequests : PullRequests {
         return open.invoke(task)
     }
 
+    override fun read(repo: String, number: Int): PullRequestSnapshot = read.invoke(number)
+
+    override fun countPersonCommits(repo: String, number: Int): Int = personCommits
+
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
+        val HEAD: String = "a".repeat(40)
         private val CHECK = Regex("- `(.+)`에서 `(.+)`")
     }
 }

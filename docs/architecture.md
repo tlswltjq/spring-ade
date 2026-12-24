@@ -38,6 +38,7 @@ flowchart LR
 | 작업(task) | PR 하나로 끝낼 일 | `task` |
 | 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check` |
 | 에이전트(agent) | 역할, 실행기, 모델, 도구, 자원, 상한을 묶은 등록 정보. 고치면 새 버전이 생긴다 | `agent`, `agent_version` |
+| PR | 작업이 GitHub에 연 PR과 그 뒤의 일(병합, 닫힘, 사람의 commit). GitHub에서 읽어 적는다 | `pull_request` |
 | 자원(resource) | agent가 쓰는 구독이나 API key. 값은 설정에 있고 DB에는 이름만 있다 | `resource` |
 | 분석(analysis) | 이슈를 읽고 작업으로 나눈 제안을 내는 일 | `analysis`, `analysis_proposal` |
 
@@ -79,6 +80,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기 | 1분마다 |
+| 열린 PR이 어떻게 됐는지 읽기(`PullRequestTracker`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
 
@@ -125,6 +127,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | `RUNNING`인 시도와 분석이 곧 자원의 예약이다 ([PR 44](https://github.com/tlswltjq/spring-ade/pull/44)) | 예약을 따로 두면 시도가 끝났는데 자리가 돌아오지 않는 일이 생긴다 | 자리를 세는 별도의 값 |
 | agent는 파일만 고친다. commit, push, PR은 서버가 한다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 어디까지 했는지 서버가 안다. agent에 GitHub 권한을 주지 않는다 | agent가 PR까지 여는 것 |
 | branch 이름에 작업 id를 쓰고, PR을 열기 전에 같은 branch의 PR을 찾는다 | push한 뒤 어디서 멈춰도 PR이 둘 생기지 않는다 | |
+| PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |

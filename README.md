@@ -83,6 +83,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
 - 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
 - GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
+- PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지 적는다. `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
 서버가 멈췄다 켜지면 실행하던 작업을 이어 간다. 어디까지 했는지는 DB와 작업 공간을 보고 정한다.
@@ -304,7 +305,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
-조회하면 작업에 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.
+조회하면 작업에 연 PR의 지금 상태(`pullRequest`)와 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.
 
 ```json
 "usage": {
@@ -384,6 +385,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 | `ade_tasks_pushed` | | push했고 PR은 아직 없는 작업의 수. 계속 0이 아니면 GitHub에 닿지 않는 것이다. |
 | `ade_runs_seconds` | `kind`, `resource`, `outcome` | 끝난 시도와 분석이 걸린 시간과 결과. 시도는 작업 공간의 준비까지 잰다. 끊긴 것과 시작하기 전에 끝난 분석(취소, 바뀐 설정)은 들지 않는다. |
 | `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. |
+| `ade_pull_requests_seconds` | `state`, `helped` | PR이 병합되거나(`MERGED`) 닫힐(`CLOSED`) 때까지 걸린 시간과 수. `helped`는 사람이 commit을 더했는지다. |
 | `ade_runs_interrupted_total` | `kind` | 지금까지 끊긴 시도와 분석의 수. DB에서 세어 서버를 다시 켜도 이어진다. |
 | `ade_startup_recovered` | `result` | 이번에 서버를 켤 때 정리한 끊긴 작업의 수. 다시 기다리게 했거나(`requeued`), `FAILED`나 `CANCELED`로 끝냈다. |
 | `ade_tasks_abandoned_total` | `result` | 서버가 도는 중에, 끝을 저장하지 못해 정리한 작업의 수 |

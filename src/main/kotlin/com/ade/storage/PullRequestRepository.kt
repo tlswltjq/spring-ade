@@ -1,0 +1,58 @@
+package com.ade.storage
+
+import com.ade.domain.PullRequest
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
+import com.ade.domain.TaskId
+import jakarta.persistence.EntityManager
+import java.time.Instant
+import org.springframework.data.domain.Limit
+import org.springframework.data.repository.findByIdOrNull
+import org.springframework.stereotype.Repository
+
+// Data Access 레이어. 작업이 연 PR의 저장소다. table pull_request를 읽고 쓴다. 쓰는 것은 부르는 쪽이 연 트랜잭션 안에서 한다.
+@Repository
+class PullRequestRepository(
+    private val pullRequestJpaRepository: PullRequestJpaRepository,
+    private val entityManager: EntityManager,
+) {
+    fun append(pullRequest: PullRequest) {
+        entityManager.persist(
+            PullRequestEntity(
+                taskId = pullRequest.taskId.value,
+                prNumber = pullRequest.number,
+                state = pullRequest.state.name,
+                headCommit = pullRequest.headCommit,
+                personCommits = pullRequest.personCommits,
+                openedAt = pullRequest.openedAt,
+                endedAt = pullRequest.endedAt,
+                checkedAt = null,
+            ),
+        )
+        entityManager.flush()
+    }
+
+    fun find(id: TaskId): PullRequest? = pullRequestJpaRepository.findByIdOrNull(id.value)?.toDomain()
+
+    // 열린 PR. 읽은 지 오래된 것부터 limit개까지다.
+    fun findOpen(limit: Int): List<PullRequest> =
+        pullRequestJpaRepository.findByStateOrderByCheckedAt(PullRequestState.OPEN.name, Limit.of(limit)).map { it.toDomain() }
+
+    // GitHub에서 읽으려 한 때를 적는다.
+    fun markChecked(id: TaskId, checkedAt: Instant) {
+        pullRequestJpaRepository.findById(id.value).orElseThrow().checkedAt = checkedAt
+        entityManager.flush()
+    }
+
+    fun update(id: TaskId, snapshot: PullRequestSnapshot, personCommits: Int) {
+        val entity: PullRequestEntity = pullRequestJpaRepository.findById(id.value).orElseThrow()
+        entity.state = snapshot.state.name
+        entity.headCommit = snapshot.headCommit
+        entity.personCommits = personCommits
+        entity.endedAt = snapshot.endedAt
+        entityManager.flush()
+    }
+
+    private fun PullRequestEntity.toDomain() =
+        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, personCommits, openedAt, endedAt)
+}

@@ -3,16 +3,19 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.GitHubConnection
 import com.ade.domain.PullRequestRejectedException
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
 import com.ade.domain.Task
 import com.fasterxml.jackson.annotation.JsonProperty
+import java.time.Instant
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 
-// GitHub REST API로 PR을 찾고 연다.
+// GitHub REST API로 PR을 찾고, 열고, 읽는다.
 @Component
 @ConditionalOnWorker
 class HttpPullRequests(
@@ -38,6 +41,28 @@ class HttpPullRequests(
         }
         .htmlUrl
 
+    override fun read(repo: String, number: Int): PullRequestSnapshot {
+        val found: PullRequestDetailJson = restClient.get().uri("/repos/$repo/pulls/$number")
+            .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<PullRequestDetailJson>() {}) }
+        val state: PullRequestState = when {
+            found.mergedAt != null -> PullRequestState.MERGED
+            found.closedAt != null -> PullRequestState.CLOSED
+            else -> PullRequestState.OPEN
+        }
+        return PullRequestSnapshot(state, found.head.sha, found.mergedAt ?: found.closedAt)
+    }
+
+    // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
+    override fun countPersonCommits(repo: String, number: Int): Int {
+        val commits: MutableList<CommitJson> = mutableListOf()
+        do {
+            val page: List<CommitJson> = restClient.get().uri("/repos/$repo/pulls/$number/commits?per_page=$PAGE_SIZE&page=${commits.size / PAGE_SIZE + 1}")
+                .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<CommitJson>>() {}) }
+            commits += page
+        } while (page.size == PAGE_SIZE)
+        return commits.count { it.parents.size < 2 && it.commit.author?.email != SERVER_EMAIL }
+    }
+
     // 예: {"message":"Validation Failed","errors":[{"message":"No commits between main and ade/task-…"}]}
     // 값이 잘못됐으면 message 없이 {"field":"base","code":"invalid"}처럼 온다.
     private fun reason(error: JsonNode?): String {
@@ -57,4 +82,22 @@ class HttpPullRequests(
     private class NewPullRequestJson(val title: String, val head: String, val base: String, val body: String)
 
     private class PullRequestJson(@param:JsonProperty("html_url") val htmlUrl: String)
+
+    private class PullRequestDetailJson(
+        val head: HeadJson,
+        @param:JsonProperty("merged_at") val mergedAt: Instant?,
+        @param:JsonProperty("closed_at") val closedAt: Instant?,
+    )
+
+    private class HeadJson(val sha: String)
+
+    private class CommitJson(val commit: CommitDetailJson, val parents: List<HeadJson>)
+
+    private class CommitDetailJson(val author: AuthorJson?)
+
+    private class AuthorJson(val email: String?)
+
+    companion object {
+        private const val PAGE_SIZE = 100
+    }
 }

@@ -53,6 +53,7 @@ class EndToEndTest(
     @BeforeEach
     fun registerAgent() {
         gitHub.pullRequests.clear()
+        gitHub.changes.clear()
         val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
     }
@@ -81,6 +82,11 @@ class EndToEndTest(
         assertEquals("fake-claude.txt", git.run(origin, "diff", "--name-only", "develop", branch).trim())
         assertFalse(root.resolve("ade/tasks/${task["id"].asString()}").exists())
         assertEquals(setOf<String?>("Bearer ${FakeGitHub.TOKEN}"), gitHub.authorizations)
+
+        // 사람이 병합하면 서버가 알아챈다.
+        gitHub.changes[1] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
+        val merged: JsonNode = waitFor("/tasks/${task["id"].asString()}") { it["pullRequest"]["state"].asString() == "MERGED" }
+        assertEquals("1 2100-01-01T00:00:00Z", "${merged["pullRequest"]["number"]} ${merged["pullRequest"]["endedAt"].asString()}")
     }
 
     @Test
@@ -243,6 +249,7 @@ class EndToEndTest(
             mapOf(
                 "ade.worker.enabled" to "true",
                 "ade.worker.interval" to "50ms",
+                "ade.worker.pull-request-interval" to "100ms",
                 "ade.workspace.root" to root.resolve("ade").toString(),
                 "ade.anthropic.api-url" to anthropic.url,
                 "ade.github.api-url" to gitHub.url,

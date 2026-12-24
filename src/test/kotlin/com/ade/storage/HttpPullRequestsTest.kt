@@ -1,6 +1,8 @@
 package com.ade.storage
 
 import com.ade.domain.PullRequestRejectedException
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
@@ -59,6 +61,33 @@ class HttpPullRequestsTest {
 
         gitHub.errors = listOf(mapOf("resource" to "PullRequest", "field" to "base", "code" to "invalid"))
         assertEquals("base invalid", rejection())
+    }
+
+    @Test
+    @DisplayName("열려 있는지, 병합했는지, 병합하지 않고 닫았는지를 끝난 때와 함께 읽는다")
+    fun readsState() {
+        pullRequests.open(task("tsk_1"), "제목", "본문")
+        gitHub.headOf = { "head of $it" }
+        fun read(vararg changes: Pair<String, String>): String {
+            gitHub.changes[1] = changes.toMap()
+            val found: PullRequestSnapshot = pullRequests.read("octo/sample", 1)
+            return "${found.state} ${found.headCommit} ${found.endedAt}"
+        }
+
+        assertEquals("OPEN head of ade/task-tsk_1 null", read())
+        // 병합한 PR에는 닫은 때도 함께 온다.
+        assertEquals("MERGED head of ade/task-tsk_1 2026-01-01T00:00:00Z", read("merged_at" to "2026-01-01T00:00:00Z", "closed_at" to "2026-01-01T00:00:01Z"))
+        assertEquals("CLOSED head of ade/task-tsk_1 2026-01-02T00:00:00Z", read("closed_at" to "2026-01-02T00:00:00Z"))
+        assertThrows(IllegalStateException::class.java) { pullRequests.read("octo/sample", 2) }
+    }
+
+    @Test
+    @DisplayName("서버의 commit과 기준 branch를 합친 commit을 빼고 센다. 100개가 넘으면 이어서 읽는다")
+    fun countsPersonCommits() {
+        assertEquals(0, pullRequests.countPersonCommits("octo/sample", 1))
+
+        gitHub.commits = listOf(SERVER_EMAIL to 1, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
+        assertEquals(120, pullRequests.countPersonCommits("octo/sample", 1))
     }
 
     private fun task(id: String) =

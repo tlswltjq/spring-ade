@@ -1,0 +1,105 @@
+package com.ade.application
+
+import com.ade.FakePullRequests
+import com.ade.FakeWorkerConfiguration
+import com.ade.MySqlTestConfiguration
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
+import com.ade.testAgent
+import io.micrometer.core.instrument.MeterRegistry
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+
+// 연 PR이 어떻게 됐는지 기록하는 흐름. GitHub는 가짜다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
+@SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+class TrackPullRequestsTest(
+    @param:Autowired private val trackPullRequests: TrackPullRequests,
+    @param:Autowired private val runNextTask: RunNextTask,
+    @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val registry: MeterRegistry,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    @BeforeEach
+    fun clean() {
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        pullRequests.reset()
+        registerAgent.execute(testAgent(resource = "claude-main"))
+    }
+
+    @Test
+    @DisplayName("연 PR을 따라가다가 사람이 commit을 더하고 병합하면 기록하고, 그 뒤에는 읽지 않는다")
+    fun followsUntilMerged() {
+        jdbcClient.sql(
+            "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                "('tsk_1', 'octo/sample', 1, 'develop', 'QUEUED', utc_timestamp(6), utc_timestamp(6))",
+        ).update()
+        runNextTask.execute()
+        assertEquals("1|OPEN|-|0|-", pullRequest("tsk_1"))
+
+        trackPullRequests.execute()
+        assertEquals("1|OPEN|${FakePullRequests.HEAD}|0|-", pullRequest("tsk_1"))
+
+        // commit을 더한 뒤 병합했다. 서버는 병합한 뒤에야 보았다.
+        jdbcClient.sql("update pull_request set opened_at = '2026-01-01 00:00:00'").update()
+        pullRequests.personCommits = 2
+        pullRequests.read = { PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), Instant.parse("2026-01-01T03:00:00Z")) }
+        val before: Double = mergedHours()
+        trackPullRequests.execute()
+        assertEquals("1|MERGED|${"b".repeat(40)}|2|2026-01-01 03:00:00", pullRequest("tsk_1"))
+        assertEquals(3.0, mergedHours() - before)
+
+        pullRequests.read = { error("끝난 PR을 읽었다") }
+        trackPullRequests.execute()
+        assertEquals(3.0, mergedHours() - before)
+    }
+
+    @Test
+    @DisplayName("PR 하나를 읽지 못해도 나머지를 읽고, 다음에는 오래 보지 못한 것부터 읽는다")
+    fun survivesUnreadablePullRequest() {
+        repeat(25) { insertOpen(it + 1) }
+        val read: MutableList<Int> = mutableListOf()
+        pullRequests.read = { number ->
+            read += number
+            check(number != 1) { "GitHub" }
+            PullRequestSnapshot(PullRequestState.OPEN, "b".repeat(40), endedAt = null)
+        }
+
+        trackPullRequests.execute()
+        assertEquals(20, read.size)
+        trackPullRequests.execute()
+
+        // 한 번에 20개까지다. 두 번이면 모두 한 번은 보았다.
+        assertEquals((1..25).toSet(), read.toSet())
+        assertEquals((1..25).toSet() - read.take(20).toSet(), read.drop(20).take(5).toSet())
+        assertEquals(listOf("tsk_1"), jdbcClient.sql("select task_id from pull_request where head_commit is null").query(String::class.java).list())
+    }
+
+    private fun insertOpen(number: Int) {
+        jdbcClient.sql(
+            "insert into task (id, repo, issue_number, base_branch, status, pr_url, created_at, updated_at) values " +
+                "(?, 'octo/sample', ?, 'develop', 'PR_OPENED', ?, utc_timestamp(6), utc_timestamp(6))",
+        ).params("tsk_$number", number, "https://github.com/octo/sample/pull/$number").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, ?, 'OPEN', 0, utc_timestamp(6))")
+            .params("tsk_$number", number).update()
+    }
+
+    private fun pullRequest(id: String): String = jdbcClient
+        .sql("select concat_ws('|', pr_number, state, ifnull(head_commit, '-'), person_commits, ifnull(date_format(ended_at, '%Y-%m-%d %H:%i:%s'), '-')) from pull_request where task_id = ?")
+        .param(id).query(String::class.java).single()
+
+    private fun mergedHours(): Double =
+        registry.get("ade.pull.requests").tags("state", "MERGED", "helped", "true").timer().totalTime(TimeUnit.SECONDS) / Duration.ofHours(1).seconds
+}

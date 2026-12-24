@@ -55,4 +55,6 @@ class TaskWait(
 class TaskDetail(
     val history: TaskHistory,
     val wait: TaskWait?,
+    // 아직 열지 않았으면 없다.
+    val pullRequest: PullRequest?,
 )

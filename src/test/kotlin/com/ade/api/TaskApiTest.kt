@@ -48,7 +48,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task").forEach { jdbcClient.sql("delete from $it").update() }
         listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
     }
 
@@ -450,6 +450,7 @@ class TaskApiTest(
     // 조회의 응답은 접수의 응답에 시도를 더한 것이다.
     private fun withAttempts(body: JsonNode): JsonNode = (body.deepCopy() as ObjectNode).apply {
         putNull("waiting")
+        putNull("pullRequest")
         putArray("attempts")
     }
 

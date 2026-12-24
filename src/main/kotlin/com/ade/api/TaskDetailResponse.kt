@@ -2,6 +2,7 @@ package com.ade.api
 
 import com.ade.domain.AttemptRecord
 import com.ade.domain.ModelUsage
+import com.ade.domain.PullRequest
 import com.ade.domain.QuotaUsage
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskWait
@@ -15,10 +16,34 @@ class TaskDetailResponse(
     val task: TaskResponse,
     // 기다리는 작업이 지금 실행될 수 없는 이유. 차례만 기다리거나 기다리는 작업이 아니면 null이다.
     val waiting: WaitResponse?,
+    // 아직 PR을 열지 않았으면 null이다.
+    val pullRequest: PullRequestResponse?,
     val attempts: List<AttemptResponse>,
 ) {
     companion object {
-        fun from(detail: TaskDetail) = TaskDetailResponse(TaskResponse.from(detail.history.task), detail.wait?.let { WaitResponse.from(it) }, detail.history.attempts.map { AttemptResponse.from(it) })
+        fun from(detail: TaskDetail) = TaskDetailResponse(
+            TaskResponse.from(detail.history.task),
+            detail.wait?.let { WaitResponse.from(it) },
+            detail.pullRequest?.let { PullRequestResponse.from(it) },
+            detail.history.attempts.map { AttemptResponse.from(it) },
+        )
+    }
+}
+
+// 서버가 1분마다 GitHub에서 읽은 것이다.
+class PullRequestResponse(
+    val number: Int,
+    val state: String,
+    // 아직 읽지 않았으면 null이다.
+    val headCommit: String?,
+    // 서버가 만들지 않은 commit의 수.
+    val personCommits: Int,
+    val openedAt: Instant,
+    // 병합했거나 닫은 때.
+    val endedAt: Instant?,
+) {
+    companion object {
+        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, personCommits, openedAt, endedAt) }
     }
 }
 

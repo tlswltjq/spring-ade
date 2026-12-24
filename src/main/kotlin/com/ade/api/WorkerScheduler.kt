@@ -5,6 +5,7 @@ import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RunNextAnalysis
 import com.ade.application.RunNextTask
+import com.ade.application.TrackPullRequests
 import com.ade.domain.Recovery
 import java.time.Duration
 import org.slf4j.Logger
@@ -31,6 +32,7 @@ class WorkerScheduler(
     private val runNextTask: RunNextTask,
     private val runNextAnalysis: RunNextAnalysis,
     private val openPendingPullRequests: OpenPendingPullRequests,
+    private val trackPullRequests: TrackPullRequests,
     private val recoverAbandonedTasks: RecoverAbandonedTasks,
     private val scheduler: ThreadPoolTaskScheduler,
     @param:Value("\${ade.worker.concurrency:1}") private val concurrency: Int,
@@ -84,6 +86,17 @@ class WorkerScheduler(
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
             log.error("남은 PR을 여는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "\${ade.worker.pull-request-interval:1m}")
+    fun trackPullRequests() {
+        try {
+            trackPullRequests.execute()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (e: Exception) {
+            log.error("PR이 어떻게 됐는지 읽는 중 예상하지 못한 오류", e)
         }
     }
 

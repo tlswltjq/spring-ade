@@ -17,6 +17,9 @@ interface RunMetrics {
     // 작업이 끝난 상태가 됐다. failure는 FAILED일 때만 있다.
     fun taskEnded(status: TaskStatus, failure: FailureCause?)
 
+    // PR이 병합됐거나 닫혔다. took은 연 때부터 잰 시간이고, helped는 사람이 commit을 더했는지다.
+    fun pullRequestEnded(state: PullRequestState, took: Duration, helped: Boolean)
+
     // 끊긴 작업을 정리했다.
     fun recovered(moment: RecoveryMoment, recovery: Recovery)
 
