@@ -1,9 +1,9 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.AgentCredential
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.GitHubConnection
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
@@ -35,7 +35,7 @@ import org.springframework.util.FileSystemUtils
 @ConditionalOnWorker
 class GitWorkspaceManager(
     private val gitHubConnection: GitHubConnection,
-    private val agentCredential: AgentCredential,
+    private val credentials: ResourceCredentials,
     workspaceRoot: WorkspaceRoot,
 ) : WorkspaceManager {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -107,7 +107,7 @@ class GitWorkspaceManager(
         val diff: String = gitInWorktree(task, "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD")
         if (diff.isEmpty()) return false
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
-        if (diff.contains(agentCredential.value)) {
+        if (credentials.all.any { diff.contains(it) }) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
         // 이 branch는 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").

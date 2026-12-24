@@ -5,7 +5,7 @@ import java.time.Instant
 
 // agent를 한 번 실행하고 결과를 돌려준다. 끝날 때까지 기다린다.
 // DB, 작업의 상태, GitHub를 모른다. 구현은 storage에 둔다.
-// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을 던진다.
+// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을, agent를 띄우지 못했으면 AgentNotStartedException을 던진다.
 interface AgentRunner {
     fun run(job: AgentJob): AgentResult
 }
@@ -36,6 +36,8 @@ class AgentResult(
     // 실행하지 못했으면 없다.
     val usage: AgentUsage? = null,
     val quotas: List<QuotaUsage> = emptyList(),
+    // false면 agent가 일을 시작하지 않아 token을 쓰지 않은 것이 확실하다.
+    val agentStarted: Boolean = true,
 )
 
 // 한 번 실행하며 쓴 token.

@@ -1,20 +1,13 @@
 package com.ade.storage
 
-import com.ade.domain.AgentExecutor
-import com.ade.domain.AgentProfile
-import com.ade.domain.AttemptId
-import com.ade.domain.BillingType
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
-import com.ade.domain.TaskAttempt
-import com.ade.domain.TaskId
 import com.ade.domain.Workspace
-import java.math.BigDecimal
+import com.ade.testAttempt
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -69,7 +62,7 @@ class ContainerCheckRunnerTest(
         Files.createDirectories(directory.resolve("empty/src"))
 
         listOf("gone", "empty").forEach {
-            assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
+            assertNull(runner.run(testAttempt(), workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
         }
         listOf("file", "link").forEach { assertFalse(run("true", it).passed, it) }
     }
@@ -112,13 +105,5 @@ class ContainerCheckRunnerTest(
     }
 
     private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30), cancel: CancelSignal = CancelSignal()): CheckResult =
-        checkNotNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(path, command, timeLimit), cancel))
-
-    companion object {
-        private val ATTEMPT = TaskAttempt(
-            AttemptId("att_1"), TaskId("tsk_1"), 1,
-            AgentProfile("a", AgentExecutor.CLAUDE_CLI, "m", "r", BillingType.API_KEY, null, listOf("Edit"), Duration.ofMinutes(1), BigDecimal.ONE),
-            Instant.EPOCH,
-        )
-    }
+        checkNotNull(runner.run(testAttempt(), workspace, "some-image", CheckRun(path, command, timeLimit), cancel))
 }

@@ -140,5 +140,9 @@ case "${scenario:-success}" in
         text="${prompt//\\/\\\\}"; text="${text//\"/\\\"}"
         result success false ",\"result\":\"${text//$'\n'/\\n}\""
         ;;
+    not-started)
+        # 첫 줄도 내지 못했다.
+        echo "error: 시작하지 못했다" >&2; exit 1
+        ;;
     *) echo "모르는 시나리오: $scenario" >&2; exit 1 ;;
 esac

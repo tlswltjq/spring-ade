@@ -27,7 +27,7 @@ class AttemptRunner(
     fun run(claimed: ClaimedTask): AgentResult {
         val result: AgentResult = runAgent(claimed)
         transactionTemplate.executeWithoutResult {
-            taskAttemptRepository.finish(claimed.attempt.id, result, Instant.now(clock))
+            taskAttemptRepository.finish(claimed.attempt.id, result, claimed.attempt.reservation.charge(result), Instant.now(clock))
             if (result.outcome != AgentOutcome.SUCCEEDED) {
                 // 취소를 받았으면 CANCELED가 된다.
                 taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = result.failureReason ?: NO_REASON)
@@ -39,19 +39,24 @@ class AttemptRunner(
         return result
     }
 
-    private fun runAgent(claimed: ClaimedTask): AgentResult = try {
-        val job: AgentJob = taskPreparer.prepare(claimed)
-        if (claimed.cancel.isReceived) {
-            AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.")
-        } else {
-            agentRunner.run(job)
+    private fun runAgent(claimed: ClaimedTask): AgentResult {
+        var agentStarted = false
+        return try {
+            val job: AgentJob = taskPreparer.prepare(claimed)
+            if (claimed.cancel.isReceived) {
+                AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)
+            } else {
+                agentStarted = true
+                agentRunner.run(job)
+            }
+        } catch (e: Exception) {
+            // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
+            rethrowIfInterrupted(e)
+            // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
+            log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
+            val reason: String = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다."
+            AgentResult(AgentOutcome.FAILED, failureReason = reason, agentStarted = agentStarted && e !is AgentNotStartedException)
         }
-    } catch (e: Exception) {
-        // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
-        rethrowIfInterrupted(e)
-        // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
-        log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
-        AgentResult(AgentOutcome.FAILED, failureReason = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다.")
     }
 
     companion object {

@@ -4,10 +4,9 @@ import com.ade.FakeAgentRunner
 import com.ade.FakeCheckRunner
 import com.ade.FakeIssueReader
 import com.ade.FakePullRequests
-import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
+import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
-import com.ade.domain.AgentCredential
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
@@ -18,14 +17,17 @@ import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
 import com.ade.domain.ModelUsage
 import com.ade.domain.Recovery
+import com.ade.domain.ResourceCredentials
+import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
-import com.ade.domain.TaskStatus
 import com.ade.domain.TaskNotCancelableException
+import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
+import com.ade.storage.TaskRepository
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -63,6 +65,7 @@ class RunNextTaskTest(
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
+    @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val issueReader: FakeIssueReader,
@@ -164,13 +167,13 @@ class RunNextTaskTest(
         scenarios.forEachIndexed { index, scenario ->
             insertTask("tsk_$scenario", issue = index + 1, waitedSeconds = 10 - index)
         }
-        val claude = ClaudeCliAgentRunner(LocalLauncher(), AgentCredential("secret-token"), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
+        val claude = ClaudeCliAgentRunner(LocalLauncher(), ResourceCredentials(mapOf("claude-main" to "secret-token")), JsonMapper.builder().build(), grace = Duration.ofMillis(200))
         agentRunner.behavior = { job ->
             val scenario: String = job.attempt.taskId.value.removePrefix("tsk_")
             val agent: AgentProfile = with(job.attempt.agent) {
-                AgentProfile(name, executor, model, resourceName, billing, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
+                AgentProfile(name, executor, model, resourceName, role, allowedTools, Duration.ofSeconds(if (scenario == "stuck") 1 else 60), budgetUsd)
             }
-            val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, startedAt) }
+            val attempt = with(job.attempt) { TaskAttempt(id, taskId, number, agent, reservation, startedAt) }
             claude.run(AgentJob(attempt, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario", job.cancel))
         }
 
@@ -338,11 +341,11 @@ class RunNextTaskTest(
         val pool: ExecutorService = Executors.newSingleThreadExecutor()
         try {
             transactionTemplate.executeWithoutResult {
-                val first: ClaimedTask? = taskClaimer.claim()
-                // 첫 트랜잭션이 끝나지 않은 동안 다른 연결이 꺼낸다.
+                // 첫 트랜잭션이 작업을 잠그고 끝나지 않은 동안 다른 연결이 꺼낸다.
+                val first: Task? = taskRepository.lockNextQueued()
                 val second: ClaimedTask? = pool.submit(Callable { taskClaimer.claim() }).get()
 
-                assertEquals("tsk_1", first?.task?.id?.value)
+                assertEquals("tsk_1", first?.id?.value)
                 assertEquals("tsk_2", second?.task?.id?.value)
             }
         } finally {
@@ -416,7 +419,7 @@ class RunNextTaskTest(
 
         recoverInterruptedTasks.execute()
 
-        assertEquals("FAILED|agent를 실행하는 중에 서버가 연달아 3번 멈췄습니다.|-", task("tsk_1"))
+        assertEquals("FAILED|agent를 실행하는 중에 연달아 3번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다.|-", task("tsk_1"))
         assertEquals("QUEUED|-|-", task("tsk_2"))
     }
 

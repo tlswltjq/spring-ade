@@ -1,25 +1,20 @@
 package com.ade.storage
 
-import com.ade.domain.AgentCredential
-import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
-import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
-import com.ade.domain.AttemptId
-import com.ade.domain.BillingType
 import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerSettings
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
-import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import com.ade.testAgent
+import com.ade.testAttempt
 import java.io.File
-import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 import kotlin.io.path.exists
 import org.junit.jupiter.api.AfterEach
@@ -153,15 +148,11 @@ class RealClaudeTest(
     }
 
     private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
-        ClaudeCliAgentRunner(launcher, AgentCredential("test-token"), JsonMapper.builder().build())
+        ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-token")), JsonMapper.builder().build())
             .run(AgentJob(attempt(timeLimit), workspace, "ade-agent", prompt, CancelSignal()))
 
-    private fun attempt(timeLimit: Duration) = TaskAttempt(
-        AttemptId("att_${UUID.randomUUID()}"), TaskId("tsk_1"), 1,
-        AgentProfile(
-            "agent", AgentExecutor.CLAUDE_CLI, "claude-sonnet-5-6", "resource", BillingType.SUBSCRIPTION, "Kotlin 개발자",
-            listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit, BigDecimal(5),
-        ),
-        Instant.EPOCH,
+    private fun attempt(timeLimit: Duration) = testAttempt(
+        id = "att_${UUID.randomUUID()}",
+        agent = testAgent("claude-sonnet-5-6", role = "Kotlin 개발자", allowedTools = listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit = timeLimit),
     )
 }

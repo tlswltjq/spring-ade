@@ -10,6 +10,8 @@ class TaskAttempt(
     val number: Int,
     // 시작할 때의 설정값이다. 이후 설정이 바뀌어도 이 시도는 그대로다.
     val agent: AgentProfile,
+    // 실행에 쓰는 자원과 예약한 금액.
+    val reservation: Reservation,
     val startedAt: Instant,
 )
 

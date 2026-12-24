@@ -9,6 +9,7 @@ import jakarta.persistence.JoinColumn
 import jakarta.persistence.OrderBy
 import jakarta.persistence.OrderColumn
 import jakarta.persistence.Table
+import java.math.BigDecimal
 import java.time.Instant
 
 // DB가 계산하는 column active는 여기에 두지 않는다. 유일 제약에만 쓰이고 앱은 읽지 않는다.
@@ -69,6 +70,13 @@ class TaskAttemptEntity(
     // 사용량을 끝까지 셌는지. 사용량을 읽지 못했으면 없다.
     @Column(name = "usage_complete")
     var usageComplete: Boolean?,
+
+    // 예산이 있는 자원이면 시작할 때 예약한 금액과, 끝난 뒤 예산에서 뺀 금액.
+    @Column(name = "reserved_usd", precision = 12, scale = 6)
+    val reservedUsd: BigDecimal?,
+
+    @Column(name = "charged_usd", precision = 12, scale = 6)
+    var chargedUsd: BigDecimal? = null,
 
     @Column(name = "rejected", nullable = false)
     var rejected: Boolean = false,

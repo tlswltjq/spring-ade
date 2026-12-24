@@ -1,21 +1,19 @@
 package com.ade.storage
 
-import com.ade.domain.AgentCredential
-import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
+import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
-import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
-import com.ade.domain.AttemptId
-import com.ade.domain.BillingType
 import com.ade.domain.CancelSignal
+import com.ade.domain.ResourceCredentials
+import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
-import com.ade.domain.TaskId
 import com.ade.domain.Workspace
-import java.math.BigDecimal
+import com.ade.testAgent
+import com.ade.testAttempt
+import com.ade.testResource
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -24,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -35,7 +34,7 @@ class ClaudeCliAgentRunnerTest(
     @param:TempDir private val directory: Path,
 ) {
     private val launcher = LocalLauncher()
-    private val runner = ClaudeCliAgentRunner(launcher, AgentCredential(TOKEN), JsonMapper.builder().build(), grace = Duration.ofMillis(500))
+    private val runner = ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build(), grace = Duration.ofMillis(500))
 
     @Test
     @DisplayName("성공하면 마지막 응답과 모델별 사용량, 한도의 처음 값과 마지막 값을 돌려준다")
@@ -73,8 +72,24 @@ class ClaudeCliAgentRunnerTest(
         UUID.fromString(result.sessionId)
         assertEquals(mapOf("CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1"), started.environment)
 
-        run("success", billing = BillingType.API_KEY)
+        run("success", resource = ResourceType.ANTHROPIC_API_KEY)
         assertEquals(TOKEN, launcher.started.last().environment["ANTHROPIC_API_KEY"])
+    }
+
+    @Test
+    @DisplayName("띄우지 못했으면 AgentNotStartedException이다. 띄웠지만 claude가 첫 줄을 내지 못했으면 시작하지 않은 것으로 돌려준다")
+    fun tellsWhenAgentDidNotStart() {
+        val failing = object : AgentLauncher {
+            override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
+                throw IllegalStateException("image가 없다")
+        }
+        val job = AgentJob(testAttempt(), Workspace(directory, "branch", directory), "some-image", "prompt", CancelSignal())
+        assertThrows(AgentNotStartedException::class.java) {
+            ClaudeCliAgentRunner(failing, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build()).run(job)
+        }
+
+        assertFalse(run("not-started").agentStarted)
+        assertTrue(run("success").agentStarted)
     }
 
     @Test
@@ -236,17 +251,14 @@ class ClaudeCliAgentRunnerTest(
         scenario: String,
         more: String = "",
         role: String? = null,
-        billing: BillingType = BillingType.SUBSCRIPTION,
+        resource: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION,
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
     ): AgentResult {
-        val agent = AgentProfile(
-            "agent", AgentExecutor.CLAUDE_CLI, "some-model", "resource", billing, role,
-            listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit, BigDecimal(5),
-        )
+        val agent = testAgent(role = role, allowedTools = listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit = timeLimit)
         return runner.run(
             AgentJob(
-                TaskAttempt(AttemptId("att_1"), TaskId("tsk_1"), 1, agent, Instant.EPOCH),
+                testAttempt(agent = agent, resource = testResource(resource)),
                 Workspace(directory, "ade/task-tsk_1", directory),
                 "some-image",
                 "fake-claude: $scenario$more",

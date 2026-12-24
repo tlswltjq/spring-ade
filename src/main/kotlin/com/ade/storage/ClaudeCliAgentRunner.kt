@@ -1,13 +1,16 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.AgentCredential
 import com.ade.domain.AgentJob
+import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResource
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.BillingType
+import com.ade.domain.ResourceCredentials
+import com.ade.domain.rethrowIfInterrupted
 import java.io.IOException
 import java.time.Duration
 import java.util.UUID
@@ -22,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper
 @ConditionalOnWorker
 class ClaudeCliAgentRunner(
     private val launcher: AgentLauncher,
-    private val credential: AgentCredential,
+    private val credentials: ResourceCredentials,
     private val jsonMapper: JsonMapper,
     // 시간을 넘겼거나 취소한 agent에 멈추라는 신호를 보내고 기다리는 시간.
     private val grace: Duration = Duration.ofSeconds(20),
@@ -31,18 +34,25 @@ class ClaudeCliAgentRunner(
 
     override fun run(job: AgentJob): AgentResult {
         val agent: AgentProfile = job.attempt.agent
+        val resource: AgentResource = job.attempt.reservation.resource
+        val credential: String = credentials.get(resource)
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper)
         val errors = ArrayDeque<String>()
 
-        val running: RunningAgent = launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(agent))
+        val running: RunningAgent = try {
+            launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(resource, credential))
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            throw AgentNotStartedException(e)
+        }
         val process: Process = running.process
         // 출력을 읽지 않으면 pipe가 차서 agent가 멈춘다. 입력과 출력을 따로 다룬다.
         val readers: List<Thread> = listOf(
-            read("claude-output") { process.inputStream.bufferedReader().forEachLine { output.accept(mask(it)) } },
+            read("claude-output") { process.inputStream.bufferedReader().forEachLine { output.accept(mask(it, credential)) } },
             read("claude-errors") {
                 process.errorStream.bufferedReader().forEachLine {
-                    errors.addLast(mask(it))
+                    errors.addLast(mask(it, credential))
                     if (errors.size > MAX_ERROR_LINES) errors.removeFirst()
                 }
             },
@@ -85,11 +95,11 @@ class ClaudeCliAgentRunner(
         addAll(listOf("--model", agent.model, "--max-budget-usd", agent.budgetUsd.toPlainString(), "--session-id", sessionId))
     }
 
-    private fun environment(agent: AgentProfile): Map<String, String> = mapOf(
-        when (agent.billing) {
+    private fun environment(resource: AgentResource, credential: String): Map<String, String> = mapOf(
+        when (resource.type.billing) {
             BillingType.SUBSCRIPTION -> "CLAUDE_CODE_OAUTH_TOKEN"
             BillingType.API_KEY -> "ANTHROPIC_API_KEY"
-        } to credential.value,
+        } to credential,
         // 명령을 background로 돌리지 못하게 한다. 돌리면 명령이 끝나기 전에 성공한 result가 먼저 나온다.
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
     )
@@ -128,11 +138,12 @@ class ClaudeCliAgentRunner(
             deniedTools = result?.deniedTools ?: emptyList(),
             usage = output.usage,
             quotas = output.quotas,
+            agentStarted = output.started,
         )
     }
 
     // agent는 자기가 쓰는 token을 읽을 수 있다. 응답은 공개된 PR의 본문이 되므로, 섞여 나와도 남기지 않는다.
-    private fun mask(line: String): String = line.replace(credential.value, "***")
+    private fun mask(line: String, credential: String): String = line.replace(credential, "***")
 
     private fun read(name: String, action: () -> Unit): Thread = Thread.ofVirtual().name(name).start {
         try {

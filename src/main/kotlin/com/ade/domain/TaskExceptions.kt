@@ -24,6 +24,9 @@ class AnotherTaskActiveException : RuntimeException()
 // agent를 실행할 준비를 하지 못했다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
 class TaskPreparationException(val reason: String) : RuntimeException(reason)
 
+// agent를 띄우지 못했다. 예: Docker가 꺼졌다. token을 쓰지 않은 것이 확실할 때만 던진다.
+class AgentNotStartedException(cause: Exception) : RuntimeException(cause)
+
 // agent가 고친 것을 PR로 내보낼 수 없다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
 class ChangeRejectedException(val reason: String) : RuntimeException(reason)
 

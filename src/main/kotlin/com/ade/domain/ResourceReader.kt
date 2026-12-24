@@ -1,0 +1,15 @@
+package com.ade.domain
+
+import com.ade.storage.ResourceRepository
+import org.springframework.stereotype.Component
+
+// 등록한 자원마다 쓴 양과 마지막으로 읽은 한도를 읽는다.
+@Component
+class ResourceReader(
+    private val agentResources: AgentResources,
+    private val resourceRepository: ResourceRepository,
+) {
+    fun readAll(): List<ResourceState> = agentResources.all.map {
+        ResourceState(it, resourceRepository.readUsage(it.name), resourceRepository.findLastQuotas(it.name))
+    }
+}

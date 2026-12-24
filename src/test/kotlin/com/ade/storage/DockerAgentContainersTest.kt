@@ -1,24 +1,17 @@
 package com.ade.storage
 
-import com.ade.domain.AgentExecutor
-import com.ade.domain.AgentProfile
-import com.ade.domain.AttemptId
-import com.ade.domain.BillingType
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ContainerSettings
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
-import com.ade.domain.TaskAttempt
-import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
-import java.math.BigDecimal
+import com.ade.testAttempt
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
@@ -299,8 +292,5 @@ class DockerAgentContainersTest(
         WorkspaceRoot(temp.resolve(root)),
     )
 
-    private fun attempt(id: String) = TaskAttempt(
-        AttemptId(id), TaskId("tsk_$id"), 1,
-        AgentProfile("agent", AgentExecutor.CLAUDE_CLI, "model", "resource", BillingType.API_KEY, null, listOf("Edit"), Duration.ofMinutes(1), BigDecimal.ONE), Instant.EPOCH,
-    )
+    private fun attempt(id: String) = testAttempt(id, "tsk_$id")
 }

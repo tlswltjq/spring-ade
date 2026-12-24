@@ -2,7 +2,9 @@ package com.ade.api
 
 import com.ade.ConditionalOnWorker
 import com.ade.application.OpenPendingPullRequests
+import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RunNextTask
+import com.ade.domain.Recovery
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Configuration
@@ -18,6 +20,7 @@ import org.springframework.scheduling.annotation.Scheduled
 class WorkerScheduler(
     private val runNextTask: RunNextTask,
     private val openPendingPullRequests: OpenPendingPullRequests,
+    private val recoverAbandonedTasks: RecoverAbandonedTasks,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -42,6 +45,18 @@ class WorkerScheduler(
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
             log.error("남은 PR을 여는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "1m")
+    fun recoverAbandoned() {
+        try {
+            val recovery: Recovery = recoverAbandonedTasks.execute()
+            if (!recovery.isEmpty) {
+                log.warn("실행의 끝을 저장하지 못한 작업: 다시 할 것 {}건, FAILED로 끝낸 것 {}건, 취소를 받아 둔 것 {}건", recovery.resumed, recovery.failed, recovery.canceled)
+            }
+        } catch (e: Exception) {
+            log.error("끝을 저장하지 못한 작업을 정리하는 중 예상하지 못한 오류", e)
         }
     }
 }

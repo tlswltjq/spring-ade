@@ -1,14 +1,17 @@
 package com.ade
 
-import com.ade.domain.AgentCredential
 import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResource
+import com.ade.domain.AgentResources
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.GitHubConnection
 import com.ade.domain.RecoveryPolicy
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
+import java.time.ZoneId
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -30,15 +33,23 @@ class AdeConfiguration {
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions)
 
     @Bean
-    @ConditionalOnWorker
-    fun agentProfile(properties: AdeProperties): AgentProfile =
-        with(agent(properties)) {
-            AgentProfile(name, executor, model, resource, billing, role?.ifBlank { null }, allowedTools, timeLimit, budgetUsd)
-        }
+    fun agentResources(properties: AdeProperties): AgentResources =
+        AgentResources(
+            properties.resources.map {
+                AgentResource(it.name, it.type, it.concurrency, it.lastDay?.plusDays(1)?.atStartOfDay(ZoneId.systemDefault())?.toInstant(), it.budgetUsd)
+            },
+        )
+
+    @Bean
+    fun resourceCredentials(properties: AdeProperties): ResourceCredentials =
+        ResourceCredentials(properties.resources.associate { it.name to it.credential })
 
     @Bean
     @ConditionalOnWorker
-    fun agentCredential(properties: AdeProperties): AgentCredential = AgentCredential(agent(properties).credential)
+    fun agentProfile(properties: AdeProperties, agentResources: AgentResources): AgentProfile =
+        with(requireNotNull(properties.agent) { "ade.agent를 적어야 합니다. $WITHOUT_WORKER" }) {
+            AgentProfile(name, executor, model, resource, role?.ifBlank { null }, allowedTools, timeLimit, budgetUsd)
+        }.also { agentResources.get(it) }
 
     @Bean
     @ConditionalOnWorker
@@ -57,9 +68,6 @@ class AdeConfiguration {
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
         ContainerSettings(network, proxyHost, proxyPort, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
     }
-
-    private fun agent(properties: AdeProperties): AdeProperties.Agent =
-        requireNotNull(properties.agent) { "ade.agent를 적어야 합니다. $WITHOUT_WORKER" }
 
     companion object {
         private const val WITHOUT_WORKER = "작업을 접수만 하려면 ade.worker.enabled를 false로 둡니다."
