@@ -19,10 +19,21 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import org.springframework.util.FileSystemUtils
 
-// container에서 연결해 볼 곳. 기본값이 실제로 확인하는 것이다.
+// container 안에서 도는 CLI와, 그 CLI가 부르는 모델 API. proxy가 허용해야 한다.
+data class AgentCli(
+    val command: String,
+    val title: String,
+    val url: String,
+) {
+    companion object {
+        val CLAUDE = AgentCli("claude", "Claude Code", "https://api.anthropic.com")
+        val CODEX = AgentCli("codex", "Codex", "https://api.openai.com")
+    }
+}
+
+// container에서 확인할 CLI와 연결해 볼 곳. 기본값이 실제로 확인하는 것이다.
 class ProbeTargets(
-    // proxy가 허용해야 하는 주소.
-    val allowed: String = "https://api.anthropic.com",
+    val clis: List<AgentCli> = listOf(AgentCli.CLAUDE),
     // proxy가 막아야 하는 주소.
     val denied: List<String> = listOf("https://example.com", "https://1.1.1.1"),
     // proxy 없이 연결되면 안 되는 곳. "주소 port"다.
@@ -43,9 +54,10 @@ class ContainerProbe(
         val directory: Path = Files.createDirectories(root.resolve("containers").resolve(id))
         try {
             val workspace: Workspace = workspace(directory)
-            val command: List<String> = listOf("bash", "-c", SCRIPT, "preflight", targets.allowed, "$databasePort", targets.direct) + targets.denied
+            val clis: String = targets.clis.joinToString(" ") { "${it.command}|${it.url}" }
+            val command: List<String> = listOf("bash", "-c", SCRIPT, "preflight", clis, "$databasePort", targets.direct) + targets.denied
             val values: Map<String, String> = containers.start(TaskAttempt(AttemptId(id), TaskId(id), 1, Instant.EPOCH), workspace, image, command).use { read(it) }
-            return ProbeResult(image, values, workspace.directory).findings()
+            return ProbeResult(image, targets.clis, values, workspace.directory).findings()
         } catch (e: IllegalStateException) {
             return listOf(fail("$image 로 container를 띄우지 못했습니다: ${e.message}", PREPARE))
         } finally {
@@ -75,17 +87,16 @@ class ContainerProbe(
     }
 
     companion object {
-        // 인자는 허용할 주소, 이 컴퓨터의 DB port, proxy 없이 연결해 볼 곳, 막아야 하는 주소들이다. 한 줄에 "이름=값" 하나를 적는다.
+        // 인자는 CLI와 그 CLI가 부르는 주소, 이 컴퓨터의 DB port, proxy 없이 연결해 볼 곳, 막아야 하는 주소들이다. 한 줄에 "이름=값" 하나를 적는다.
         private val SCRIPT = $$"""
             code() { curl -s -o /dev/null -m 20 -w '%{http_connect}' "$1"; }
             open() { timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
-            allowed=$1 port=$2 direct=$3; shift 3
-            echo "claude=$(claude --version 2>/dev/null)"
+            clis=$1 port=$2 direct=$3; shift 3
+            for cli in $clis; do echo "version.${cli%%|*}=$("${cli%%|*}" --version 2>/dev/null)"; echo "allowed.${cli%%|*}=$(code "${cli#*|}")"; done
             echo "from container" > created.txt
             echo "git=$(git status --porcelain 2>&1 | head -1)"
             f=.ade-preflight-$$
             touch ~/.gradle/caches/$f ~/.gradle/wrapper/$f 2>/dev/null && rm ~/.gradle/caches/$f ~/.gradle/wrapper/$f && echo cache=ok
-            echo "allowed=$(code "$allowed")"
             denied=; for url in "$@"; do denied+="$(code "$url") "; done; echo "denied=$denied"
             open $direct && echo direct=open || echo direct=closed
             host=closed; for name in host.docker.internal gateway.docker.internal 172.17.0.1; do open $name $port && host=$name:$port; done; echo "host=$host"
@@ -97,16 +108,18 @@ class ContainerProbe(
 // container가 적은 값과 작업 공간에 남긴 파일을 풀이한다. 적지 않은 값은 확인하지 못한 것이므로 통과로 보지 않는다.
 class ProbeResult(
     private val image: String,
+    private val clis: List<AgentCli>,
     private val values: Map<String, String>,
     private val directory: Path,
 ) {
-    fun findings(): List<Finding> = listOfNotNull(
-        if (values["claude"].isNullOrBlank()) fail("image ${image}에 Claude Code가 없습니다.", "ade-agent를 FROM으로 하는 image를 만듭니다.") else ok("image $image: Claude Code ${values["claude"]}"),
-        files(),
-        volumes(),
-        allowed(),
-        isolation(),
-    )
+    fun findings(): List<Finding> =
+        clis.map { installed(it) } + listOfNotNull(files(), volumes()) + clis.map { allowed(it) } + isolation()
+
+    private fun installed(cli: AgentCli): Finding {
+        val version: String = values["version.${cli.command}"].orEmpty()
+        return if (version.isBlank()) fail("image ${image}에 ${cli.title}가 없습니다.", "docker compose -f docker/compose.yml build agent로 image를 다시 만듭니다. 따로 만든 image면 새 ade-agent를 FROM으로 해서 다시 만듭니다.")
+        else ok("image $image: ${cli.title} ${version.removePrefix("codex-cli ")}")
+    }
 
     private fun files(): Finding {
         val created: Path = directory.resolve("created.txt")
@@ -126,11 +139,12 @@ class ProbeResult(
         if (values["cache"] == "ok") null
         else fail("container가 Gradle의 volume에 쓸 수 없습니다.", "docker volume ls로 ade.container.gradle-volume의 이름(기본은 ade-gradle)으로 시작하는 volume을 찾아 지웁니다. 받은 의존성만 들어 있습니다.")
 
-    private fun allowed(): Finding = when (val code: String = values["allowed"].orEmpty()) {
-        "200" -> ok("agent가 모델 API에 연결할 수 있습니다.")
-        "403" -> fail("proxy가 모델 API를 막고 있습니다.", "docker/proxy/allowed-hosts.txt를 되돌리고 docker compose -f docker/compose.yml restart proxy를 실행합니다.")
+    private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.command}"].orEmpty()) {
+        "200" -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")
+        // 파일은 맞는데 새 버전으로 올린 뒤 proxy를 다시 띄우지 않았을 때도 403이다.
+        "403" -> fail("proxy가 모델 API(${cli.url})를 막고 있습니다.", "docker/proxy/allowed-hosts.txt를 되돌리고 docker compose -f docker/compose.yml restart proxy를 실행합니다.")
         NO_ANSWER -> fail("proxy가 답하지 않습니다.", "ade.container의 proxy-host와 proxy-port를 확인하고 docker logs ade-proxy를 봅니다.")
-        else -> fail("agent가 모델 API에 연결하지 못했습니다(proxy의 응답: $code).", "이 컴퓨터의 인터넷 연결을 확인하고 docker logs ade-proxy를 봅니다. 회사의 network라면 밖으로 나가는 연결이 막혀 있을 수 있습니다.")
+        else -> fail("agent가 모델 API(${cli.url})에 연결하지 못했습니다(proxy의 응답: $code).", "이 컴퓨터의 인터넷 연결을 확인하고 docker logs ade-proxy를 봅니다. 회사의 network라면 밖으로 나가는 연결이 막혀 있을 수 있습니다.")
     }
 
     // 하나라도 열려 있으면 agent를 띄우면 안 된다.

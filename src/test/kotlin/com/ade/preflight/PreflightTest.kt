@@ -194,10 +194,10 @@ class PreflightTest(
     @Test
     @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
     fun distrustsMissingValues() {
-        val good = mapOf("claude" to "2.1", "git" to "?? created.txt", "cache" to "ok", "allowed" to "200", "denied" to "403 403", "direct" to "closed", "host" to "closed", "socket" to "none")
+        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200", "allowed.codex" to "200", "denied" to "403 403", "direct" to "closed", "host" to "closed", "socket" to "none")
         fun failures(values: Map<String, String>): List<String> {
             temp.resolve("created.txt").writeText("from container\n")
-            return ProbeResult("ade-agent", values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
+            return ProbeResult("ade-agent", listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
         }
 
         assertEquals(emptyList<String>(), failures(good))
@@ -205,6 +205,17 @@ class PreflightTest(
         assertTrue(failures(good + ("socket" to "exists")).single().endsWith("열려 있는 것: Docker socket"))
         assertTrue(failures(good + ("denied" to "403 503")).single().contains("격리되지 않습니다"))
         assertTrue(failures(good + ("denied" to "403 000")).single().contains("확인하지 못했습니다"))
+    }
+
+    @Test
+    @DisplayName("적어 둔 자원으로 돌릴 수 있는 CLI만 확인한다")
+    fun choosesClisFromResources() {
+        fun clis(vararg types: ResourceType): List<AgentCli> = DockerCheck.clis(types.map { AdeProperties.Resource("name", it, "secret") })
+
+        assertEquals(listOf(AgentCli.CLAUDE), clis())
+        assertEquals(listOf(AgentCli.CLAUDE), clis(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY))
+        assertEquals(listOf(AgentCli.CODEX), clis(ResourceType.OPENAI_API_KEY))
+        assertEquals(listOf(AgentCli.CLAUDE, AgentCli.CODEX), clis(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.OPENAI_API_KEY))
     }
 
     private fun check(properties: AdeProperties): List<String> {

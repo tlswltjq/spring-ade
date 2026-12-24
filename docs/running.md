@@ -2,7 +2,7 @@
 
 내 컴퓨터에서 서버를 켜고, 내 구독으로 첫 작업을 맡겨 PR을 받기까지의 순서다. 설정마다의 뜻은 [README](../README.md)에 있다.
 
-필요한 것은 Claude의 유료 구독이나 Anthropic API key, 작업을 맡길 GitHub 저장소, memory 16GB 정도의 컴퓨터다. 디스크는 10GB 이상 비워 둔다.
+필요한 것은 Claude의 유료 구독이나 API key(Anthropic 또는 OpenAI), 작업을 맡길 GitHub 저장소, memory 16GB 정도의 컴퓨터다. 디스크는 10GB 이상 비워 둔다.
 
 > 지금까지 Linux에서만 실행했다. Windows와 macOS의 Docker Desktop에서는 아직 실행해 보지 않았다. 다르게 동작하면 4번의 `preflight`가 알려 준다. Docker 항목에서 실패하면 작업을 맡기지 않는다.
 
@@ -62,6 +62,8 @@ docker run --rm -it ade-agent claude setup-token
 
 구독 대신 API key를 쓰려면 예시에서 막아 둔 `anthropic-api-key`를 풀고 `claude-subscription`을 지운다. key는 [Claude Console](https://platform.claude.com/settings/keys)에서 만든다. 쓴 만큼 돈이 나간다. `budget-usd`는 이 자원에 쓸 수 있는 돈이고, 에이전트의 `budgetUsd`(한 번 실행에 쓸 돈, 기본 5)의 1.2배보다 작으면 에이전트를 등록할 수 없다. 작게 시작하려면 `budget-usd`를 3으로 적고, 5번에서 `"budgetUsd": 1`을 함께 보낸다.
 
+Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-keys)를 `type: openai-api-key`로 적는다. 자원의 모양은 [자원](../README.md#자원)에 있다. ChatGPT 구독으로는 실행하지 않는다.
+
 **GitHub**
 
 [새 fine-grained token](https://github.com/settings/personal-access-tokens/new)을 만든다.
@@ -108,7 +110,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 }'
 ```
 
-`resources`는 `ade-local.yml`에 적은 자원의 `name`이다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 API key가 있어야 한다.
+`resources`는 `ade-local.yml`에 적은 자원의 `name`이다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 Anthropic의 API key가 있어야 한다.
 
 ## 6. 첫 작업을 맡긴다
 
@@ -144,10 +146,11 @@ curl localhost:8080/tasks/tsk_...
 git pull
 docker compose -f docker/compose.yml build agent
 docker compose -f docker/compose.yml up -d --wait
+docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목록을 다시 읽는다
 ./gradlew preflight && ./gradlew bootRun
 ```
 
-- 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
+- 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token, API key는 각 사이트에서 폐기한다.
 
 ```
 docker compose -f docker/compose.yml down -v
