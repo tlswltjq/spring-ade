@@ -1,7 +1,6 @@
 package com.ade.domain
 
 import java.math.BigDecimal
-import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -40,14 +39,14 @@ class PullRequestWriterTest {
 
             고쳤다
             """.trimIndent(),
-            writer.body(history(task, "고쳤다", usage), listOf(CheckRun("auth", "./gradlew unitTest", Duration.ofMinutes(1)))),
+            writer.body(history(task, "고쳤다", usage, listOf(PassedCheck("auth", "./gradlew unitTest")))),
         )
     }
 
     @Test
     @DisplayName("검증이나 token, 응답이 없으면 없다고 적는다")
     fun writesMissing() {
-        val body: String = writer.body(history(task(), null, usage = null), emptyList())
+        val body: String = writer.body(history(task(), null, usage = null))
 
         listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "token: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
@@ -80,17 +79,17 @@ class PullRequestWriterTest {
     }
 
     private fun quoted(response: String): String =
-        writer.body(history(task(), response, usage = null), emptyList()).substringAfter("## agent의 마지막 응답\n\n")
+        writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
 
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "main", TaskStatus.PUSHED, null, null, Instant.EPOCH, Instant.EPOCH)
 
-    private fun history(task: Task, response: String?, usage: AgentUsage?) = TaskHistory(
+    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList()) = TaskHistory(
         task,
         listOf(
             AttemptRecord(
                 AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", AgentExecutor.CLAUDE_CLI, "big", "r", BillingType.API_KEY,
-                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(),
+                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks,
             ),
         ),
     )

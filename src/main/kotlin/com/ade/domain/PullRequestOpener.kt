@@ -1,0 +1,54 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import com.ade.storage.TaskRepository
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Component
+
+// push한 작업(PUSHED)의 PR을 연다. 필요한 것은 모두 DB와 GitHub에 있어, 서버가 멈췄다 켜진 뒤에도 같은 일을 다시 할 수 있다.
+@Component
+@ConditionalOnWorker
+class PullRequestOpener(
+    private val taskRepository: TaskRepository,
+    private val taskReader: TaskReader,
+    private val pullRequests: PullRequests,
+    private val pullRequestWriter: PullRequestWriter,
+    private val taskMover: TaskMover,
+    private val workspaceCleaner: WorkspaceCleaner,
+) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    // PR을 여는 중에 서버가 멈췄거나 GitHub에 닿지 않아 남은 작업을 모두 처리한다.
+    // 작업을 실행하는 thread에서 부른다. 그래서 여기서 찾은 PUSHED는 지금 PR을 여는 중인 작업이 아니다.
+    fun openPending() = taskRepository.find(TaskStatus.PUSHED).forEach {
+        open(it)
+        workspaceCleaner.clean(it)
+    }
+
+    // GitHub에 닿지 않으면 PUSHED로 두고 다음에 다시 한다.
+    fun open(pushed: Task) {
+        val prUrl: String = try {
+            findOrOpen(pushed)
+        } catch (e: PullRequestRejectedException) {
+            log.error("GitHub가 PR을 거절했다: task={}", pushed.id.value, e)
+            taskMover.move(pushed, TaskStatus.FAILED, failureReason = "GitHub가 PR을 거절했습니다(${e.reason}). 변경은 branch ${pushed.branchName}에 push되어 있습니다.")
+            return
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.error("PR을 열지 못했다. 나중에 다시 한다: task={}", pushed.id.value, e)
+            return
+        }
+        taskMover.move(pushed, TaskStatus.PR_OPENED, prUrl = prUrl)
+    }
+
+    private fun findOrOpen(task: Task): String {
+        pullRequests.find(task)?.let { return it }
+        try {
+            return pullRequests.open(task, pullRequestWriter.title(task), pullRequestWriter.body(taskReader.readHistory(task.id)))
+        } catch (e: PullRequestRejectedException) {
+            // 응답을 받지 못한 앞의 요청이 방금 처리됐을 수 있다. GitHub는 같은 branch의 열린 PR을 둘 만들지 않는다.
+            return pullRequests.find(task) ?: throw e
+        }
+    }
+}

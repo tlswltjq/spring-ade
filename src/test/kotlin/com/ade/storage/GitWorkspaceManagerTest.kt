@@ -186,6 +186,25 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("이미 push한 작업을 다시 push하면 앞의 commit을 대신한다. 서버가 push한 뒤 저장하기 전에 멈췄을 때다")
+    fun pushesAgain() {
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        directory.resolve("file.txt").writeText("고친 내용")
+        directory.resolve("new.txt").writeText("새 파일")
+        manager.push(task, "처음")
+        assertTrue(manager.exists(task))
+
+        Files.delete(directory.resolve("new.txt"))
+        assertTrue(manager.push(task, "다시"))
+
+        assertEquals("다시", git.run(origin, "log", "-1", "--format=%s", task.branchName).trim())
+        assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
+        assertEquals("고친 내용", git.run(origin, "show", "${task.branchName}:file.txt"))
+        assertEquals("file.txt", git.run(origin, "ls-tree", "-r", "--name-only", task.branchName).trim())
+    }
+
+    @Test
     @DisplayName("UTF-8이 아닌 파일과, 폴더를 바꿔 만든 link도 push한다")
     fun pushesBinaryAndReplacedDirectory() {
         Files.createDirectories(origin.resolve("dir"))
@@ -285,11 +304,38 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
-    @DisplayName("반쯤 받다 만 clone이 남아 있어도 새로 받는다")
-    fun recoversFromPartialClone() {
-        Files.createDirectories(temp.resolve("ade/repos/octo/sample.partial")).resolve("junk").writeText("junk")
+    @DisplayName("서버가 멈출 때 git이 남긴 lock과 받다 만 clone을 치운다. 두면 다음 git이 실패한다")
+    fun cleansUpAfterCrash() {
+        manager.cleanUp()
+        val task: Task = task("tsk_1")
+        val workspace: Workspace = manager.prepare(task)
+        workspace.directory.resolve("file.txt").writeText("고친 내용")
+        val partial: Path = Files.createDirectories(temp.resolve("ade/partial/clone1")).resolve("junk").apply { writeText("junk") }
+        val locks: List<Path> = listOf("worktrees/tsk_1/index.lock", "packed-refs.lock", "refs/remotes/origin/develop.lock")
+            .map { clone.resolve(".git/$it").apply { writeText("") } }
+        assertThrows(IllegalStateException::class.java) { manager.push(task, "메시지") }
 
-        assertTrue(manager.prepare(task("tsk_1")).directory.exists())
+        manager.cleanUp()
+
+        assertEquals(emptyList<Path>(), (locks + partial).filter { it.exists() })
+        assertTrue(manager.push(task, "메시지"))
+        assertTrue(manager.prepare(task("tsk_2")).directory.exists())
+    }
+
+    @Test
+    @DisplayName("git이 작업 공간을 만들다 죽었어도 다시 만든다")
+    fun preparesAfterKilledWorktreeAdd() {
+        val task: Task = task("tsk_1")
+        val locked: Path = clone.resolve(".git/worktrees/tsk_1/locked")
+        listOf({ manager.cleanUp() }, {}).forEach { restart ->
+            manager.prepare(task)
+            locked.writeText("initializing")
+
+            restart()
+
+            assertTrue(manager.prepare(task).directory.exists())
+            assertFalse(locked.exists())
+        }
     }
 
     @Test

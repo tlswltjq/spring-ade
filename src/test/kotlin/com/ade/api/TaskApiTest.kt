@@ -39,7 +39,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -85,6 +85,8 @@ class TaskApiTest(
                 "('att_1', 'five_hour', 0.41, 0.43, 'allowed', '2026-01-01 05:00:00')",
         ).update()
 
+        jdbcClient.sql("insert into task_attempt_check values ('att_1', 1, 'gateway', './gradlew test'), ('att_1', 0, 'auth', './gradlew unitTest')").update()
+
         val attempts: JsonNode = json.readTree(get("/tasks/$id").body()).get("attempts")
 
         assertEquals(
@@ -98,10 +100,11 @@ class TaskApiTest(
                     {"model":"m2","inputTokens":5,"outputTokens":6,"cacheReadTokens":7,"cacheWriteTokens":8,"estimatedCostUsd":null}]},
                   "quotas":[
                     {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
-                    {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}]},
+                    {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}],
+                  "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}]},
                  {"id":"att_2","number":2,"status":"RUNNING","agent":"kotlin","model":"m1","resource":"main","billing":"API_KEY",
                   "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
-                  "failureReason":null,"finalResponse":null,"usage":null,"quotas":[]}]
+                  "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[]}]
                 """,
             ),
             attempts,

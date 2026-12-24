@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
@@ -37,11 +38,27 @@ class HttpPullRequestsTest {
     @Test
     @DisplayName("GitHub가 거절하면 PR이 없는 것으로 보지 않고 예외를 던진다")
     fun failsOnError() {
-        listOf(301, 401, 403, 404, 422, 500).forEach { status ->
+        listOf(301, 401, 403, 404, 500).forEach { status ->
             gitHub.failure = status
             assertThrows(IllegalStateException::class.java, { pullRequests.find(task("tsk_1")) }, "$status")
             assertThrows(IllegalStateException::class.java, { pullRequests.open(task("tsk_1"), "제목", "본문") }, "$status")
         }
+    }
+
+    @Test
+    @DisplayName("다시 해도 같은 거절(422)이면 GitHub가 알려 준 이유를 담는다")
+    fun failsWithReasonWhenRejected() {
+        fun rejection(): String =
+            assertThrows(PullRequestRejectedException::class.java) { pullRequests.open(task("tsk_1"), "제목", "본문") }.reason
+
+        pullRequests.open(task("tsk_1"), "제목", "본문")
+        assertEquals("A pull request already exists for octo:ade/task-tsk_1.", rejection())
+
+        gitHub.failure = 422
+        assertEquals("거절", rejection())
+
+        gitHub.errors = listOf(mapOf("resource" to "PullRequest", "field" to "base", "code" to "invalid"))
+        assertEquals("base invalid", rejection())
     }
 
     private fun task(id: String) =

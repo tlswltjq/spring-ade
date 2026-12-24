@@ -24,6 +24,10 @@ class FakeGitHub : AutoCloseable {
     @Volatile
     var failure: Int? = null
 
+    // failure로 답할 때 함께 넣는 errors.
+    @Volatile
+    var errors: List<Map<String, String>> = emptyList()
+
     private val json: JsonMapper = JsonMapper.builder().build()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -43,10 +47,17 @@ class FakeGitHub : AutoCloseable {
         server.createContext("/repos/octo/sample/pulls") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             when {
-                failure != null -> exchange.answer(failure!!, mapOf("message" to "거절"))
+                failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
                 exchange.requestMethod == "POST" -> {
-                    pullRequests.add(json.readTree(exchange.requestBody))
-                    exchange.answer(201, mapOf("html_url" to "$PR_URL/${pullRequests.size}"))
+                    val request: JsonNode = json.readTree(exchange.requestBody)
+                    val head: String = request["head"].asString()
+                    if (pullRequests.any { it["head"].asString() == head }) {
+                        val error = mapOf("resource" to "PullRequest", "code" to "custom", "message" to "A pull request already exists for octo:$head.")
+                        exchange.answer(422, mapOf("message" to "Validation Failed", "errors" to listOf(error)))
+                    } else {
+                        pullRequests.add(request)
+                        exchange.answer(201, mapOf("html_url" to "$PR_URL/${pullRequests.size}"))
+                    }
                 }
                 else -> {
                     val query: Map<String, String> = exchange.requestURI.rawQuery.split("&")

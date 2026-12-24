@@ -10,8 +10,7 @@ class PullRequestWriter {
     // commit 메시지로도 쓴다.
     fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
 
-    // checks는 통과한 검증이다.
-    fun body(history: TaskHistory, checks: List<CheckRun>): String {
+    fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
         return buildString {
@@ -20,11 +19,11 @@ class PullRequestWriter {
             appendLine("를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.\n")
 
             appendLine("## 검증\n")
-            if (checks.isEmpty()) {
+            if (attempt.checks.isEmpty()) {
                 appendLine("서버가 실행한 검증이 없다. 바뀐 폴더에 맞는 검증 명령이 설정에 없다.\n")
             } else {
                 appendLine("서버가 실행해 모두 통과했다.\n")
-                checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
+                attempt.checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
                 appendLine()
             }
 

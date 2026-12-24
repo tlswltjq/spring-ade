@@ -38,6 +38,12 @@ class CheckRun(
     val timeLimit: Duration,
 )
 
+// 통과한 검증.
+class PassedCheck(
+    val directory: String,
+    val command: String,
+)
+
 class CheckResult(
     val passed: Boolean,
     // 통과하지 못한 이유. 예: exit 1

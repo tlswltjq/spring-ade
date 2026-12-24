@@ -22,6 +22,8 @@ class AttemptRecord(
     // 읽지 못했으면 없다. 예: 실행 중이거나, 실행 중에 서버가 멈췄다.
     val usage: AgentUsage?,
     val quotas: List<QuotaUsage>,
+    // 서버가 실행해 통과한 검증. 실행한 순서다.
+    val checks: List<PassedCheck>,
 )
 
 // 작업과 그 작업의 시도들. 시도는 번호 순서다.

@@ -18,7 +18,13 @@ class AdeProperties(
     // worker를 끄지 않으면 필요하다. 기본값은 application.yml에 있다.
     val workspace: Workspace? = null,
     val container: Container = Container(),
+    val worker: Worker = Worker(),
 ) {
+    // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
+    class Worker(
+        val maxInterruptions: Int = 3,
+    )
+
     class Repository(
         // GitHub의 "owner/name". 대소문자까지 이 값과 같아야 한다.
         val name: String,

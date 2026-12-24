@@ -75,7 +75,7 @@ class TaskAttemptQuota(
             TaskAttemptQuota(window, storable(firstUtilization), storable(lastUtilization), status?.takeIf { it.length <= 50 }, resetsAt)
         }
 
-        private fun storable(utilization: BigDecimal?): BigDecimal? = 
+        private fun storable(utilization: BigDecimal?): BigDecimal? =
             utilization?.setScale(6, RoundingMode.HALF_UP)?.takeIf { it.signum() >= 0 && it < MAX_UTILIZATION }
     }
 }

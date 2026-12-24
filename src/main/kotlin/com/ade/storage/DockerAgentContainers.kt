@@ -51,6 +51,8 @@ class DockerAgentContainers(
         command: List<String>,
         environment: Map<String, String>,
     ): AgentContainer {
+        // 서버가 강제로 끝날 때 뜨던 container는 서버를 다시 켠 뒤에 나타날 수 있다. 같은 작업을 이어 갈 때 다시 지운다.
+        removeLabeled("ade.task=${attempt.taskId.value}")
         val name = "ade-${attempt.id.value}"
         // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
         val imageId: String = docker.run(root, "image", "inspect", image, "--format", "{{.Id}}").trim()
@@ -96,13 +98,22 @@ class DockerAgentContainers(
     }
 
     override fun removeAll(): Int {
-        val ids: List<String> = docker.run(root, "ps", "--all", "--quiet", "--filter", "label=$SERVER_LABEL=$serverId")
-            .lines().filter { it.isNotBlank() }
-        if (ids.isNotEmpty()) {
-            docker.run(root, "rm", "--force", *ids.toTypedArray())
-        }
+        val removed: Int = removeLabeled("$SERVER_LABEL=$serverId")
         FileSystemUtils.deleteRecursively(root.resolve("containers"))
-        return ids.size
+        return removed
+    }
+
+    // 이 서버가 띄운 container 가운데 그 label이 붙은 것을 지우고 그 수를 돌려준다.
+    private fun removeLabeled(label: String): Int {
+        fun find(): List<String> = docker
+            .run(root, "ps", "--all", "--quiet", "--filter", "label=$SERVER_LABEL=$serverId", "--filter", "label=$label")
+            .lines().filter { it.isNotBlank() }
+        val found: List<String> = find()
+        // Docker가 끝난 container를 스스로 지우는 중이면 실패할 수 있다. 없어졌으면 된 것이다.
+        if (found.isNotEmpty()) {
+            retry(until = { find().isEmpty() }) { docker.run(root, "rm", "--force", *found.toTypedArray()) }
+        }
+        return found.size
     }
 
     // container에 읽기만 하도록 연결할 파일을 만든다.
@@ -204,23 +215,21 @@ class AgentContainer(
         }
         FileSystemUtils.deleteRecursively(files)
     }
+}
 
-    // 실패하면 잠시 뒤 다시 한다. until이 참이면 더 할 필요가 없다. 끝내 안 되면 마지막 예외를 던진다.
-    private fun retry(until: () -> Boolean, action: () -> Unit) {
-        repeat(RETRIES) { attempt ->
-            try {
-                action()
-                return
-            } catch (e: IllegalStateException) {
-                if (until()) return
-                if (attempt == RETRIES - 1) throw e
-                Thread.sleep(RETRY_DELAY)
-            }
+private const val RETRIES = 30
+private val RETRY_DELAY: Duration = Duration.ofMillis(200)
+
+// 실패하면 잠시 뒤 다시 한다. until이 참이면 더 할 필요가 없다. 끝내 안 되면 마지막 예외를 던진다.
+private fun retry(until: () -> Boolean, action: () -> Unit) {
+    repeat(RETRIES) { attempt ->
+        try {
+            action()
+            return
+        } catch (e: IllegalStateException) {
+            if (until()) return
+            if (attempt == RETRIES - 1) throw e
+            Thread.sleep(RETRY_DELAY)
         }
-    }
-
-    companion object {
-        private const val RETRIES = 30
-        private val RETRY_DELAY: Duration = Duration.ofMillis(200)
     }
 }

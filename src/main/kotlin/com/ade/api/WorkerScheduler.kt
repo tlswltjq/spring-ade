@@ -1,8 +1,8 @@
 package com.ade.api
 
 import com.ade.ConditionalOnWorker
+import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RunNextTask
-import com.ade.application.SettlePushedTasks
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Configuration
@@ -11,13 +11,13 @@ import org.springframework.scheduling.annotation.Scheduled
 
 // Presentation 레이어. HTTP 요청 대신 시간이 Business를 호출한다.
 // 기다리는 작업을 하나씩 꺼내 실행하고, 그때마다 ade.worker.interval만큼 쉰다.
-// scheduler thread가 하나라 이 서버에서 동시에 실행하는 작업은 하나다. PR을 찾는 일도 작업과 작업 사이에만 한다.
+// scheduler thread가 하나라 이 서버에서 동시에 실행하는 작업은 하나다. 남은 PR을 여는 일도 작업과 작업 사이에만 한다.
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @ConditionalOnWorker
 class WorkerScheduler(
     private val runNextTask: RunNextTask,
-    private val settlePushedTasks: SettlePushedTasks,
+    private val openPendingPullRequests: OpenPendingPullRequests,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -35,13 +35,13 @@ class WorkerScheduler(
     }
 
     @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "1m")
-    fun settle() {
+    fun openPullRequests() {
         try {
-            settlePushedTasks.execute()
+            openPendingPullRequests.execute()
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
-            log.error("push한 작업을 정리하는 중 예상하지 못한 오류", e)
+            log.error("남은 PR을 여는 중 예상하지 못한 오류", e)
         }
     }
 }

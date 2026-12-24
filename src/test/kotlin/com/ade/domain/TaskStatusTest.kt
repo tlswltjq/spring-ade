@@ -20,6 +20,7 @@ class TaskStatusTest {
                 TaskStatus.RUNNING to TaskStatus.PUSHED,
                 TaskStatus.RUNNING to TaskStatus.NO_CHANGES,
                 TaskStatus.RUNNING to TaskStatus.FAILED,
+                TaskStatus.RUNNING to TaskStatus.QUEUED,
                 TaskStatus.PUSHED to TaskStatus.PR_OPENED,
                 TaskStatus.PUSHED to TaskStatus.FAILED,
             ),
