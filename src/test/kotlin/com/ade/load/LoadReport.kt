@@ -44,7 +44,7 @@ fun main(args: Array<String>) {
         val results: List<LoadResult> = sizes.map { size -> LoadRun(mysql, size).run().also { println(it.row()) } }
         results.forEach {
             println("\n### 끝난 시도 ${it.size.history}개, 기다리는 작업 ${it.size.queue}개에서 DB가 가장 오래 일한 query\n")
-            println("| 모두 더한 시간 | 횟수 | 평균 | 읽은 행(평균) | query |\n|---|---|---|---|---|")
+            println("| 모두 더한 시간 | 횟수 | 평균 | query |\n|---|---|---|---|")
             it.statements.forEach(::println)
         }
     }
@@ -154,7 +154,7 @@ class LoadRun(
 
     private fun findSlowStatements(): List<String> = connect("root").sql(
         """
-        select concat('| ', round(sum_timer_wait / 1e9), 'ms | ', count_star, ' | ', round(avg_timer_wait / 1e9, 1), 'ms | ', round(sum_rows_examined / count_star), ' | `', left(replace(digest_text, '`', ''), 230), '` |')
+        select concat('| ', round(sum_timer_wait / 1e9), 'ms | ', count_star, ' | ', round(avg_timer_wait / 1e9, 1), 'ms | `', left(replace(digest_text, '`', ''), 230), '` |')
           from performance_schema.events_statements_summary_by_digest where schema_name = 'test' order by sum_timer_wait desc limit 6
         """,
     ).query(String::class.java).list().filterNotNull()

@@ -4,6 +4,7 @@ import com.ade.domain.RunMetrics
 import com.ade.storage.MicrometerRunMetrics
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.ceil
 import kotlin.time.TimedValue
 import kotlin.time.measureTimedValue
 import kotlin.time.toJavaDuration
@@ -24,7 +25,7 @@ class Timings(
     override fun toString(): String {
         val sorted: List<Duration> = times.sorted()
         if (sorted.isEmpty()) return "-"
-        return listOf(sorted[sorted.size / 2], sorted[(sorted.size * 95) / 100], sorted.last()).joinToString(" / ") { "%.0f".format(it.toNanos() / 1e6) }
+        return listOf(sorted[sorted.size / 2], sorted[ceil(sorted.size * 0.95).toInt() - 1], sorted.last()).joinToString(" / ") { "%.0f".format(it.toNanos() / 1e6) }
     }
 }
 
