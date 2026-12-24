@@ -15,7 +15,7 @@ WSL2의 Ubuntu 안에서 실행한다. PowerShell에서 바로 실행하는 것�
 1. PowerShell을 관리자로 열어 `wsl --install -d Ubuntu-24.04`를 실행하고, 컴퓨터를 다시 켠다. 이미 WSL을 쓰면 `wsl --update`를 먼저 실행한다.
 2. 시작 메뉴에서 Ubuntu를 열어 Linux의 사용자 이름과 비밀번호를 만든다. PowerShell의 `wsl -l -v`에서 Ubuntu-24.04의 VERSION이 2인지 본다. 1이면 `wsl --set-version Ubuntu-24.04 2`를 실행한다.
 3. [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)을 설치하고 켠다. Settings > Resources > WSL integration에서 Ubuntu-24.04를 켠다. Ubuntu 안에 Docker를 따로 설치하지 않는다.
-4. Ubuntu 창에서 아래를 실행한다. 이제부터 나오는 명령은 모두 이 창에서 실행한다.
+4. 열려 있던 Ubuntu 창을 닫고 새로 열어 아래를 실행한다. 이제부터 나오는 명령은 모두 이 창에서 실행한다.
 
 ```
 sudo apt update && sudo apt install -y openjdk-21-jdk-headless git curl
@@ -118,22 +118,25 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 
 ```
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"repo":"owner/name","issue":12}'
-curl localhost:8080/tasks/1
 ```
 
-주소의 `1`은 작업의 번호다. 맡길 때 받은 응답의 `id`로 바꾼다.
+응답에 `tsk_`로 시작하는 `id`가 있다. 아래의 `tsk_...`에 그 값을 넣어 상태를 본다.
+
+```
+curl localhost:8080/tasks/tsk_...
+```
 
 - `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`다.
 - `QUEUED`에서 멈춰 있으면 `waiting`에 이유가 있다.
-- `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/1/retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
-- 멈추려면 `curl -X POST localhost:8080/tasks/1/cancel`이다.
+- `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/tsk_.../retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
+- 멈추려면 `curl -X POST localhost:8080/tasks/tsk_.../cancel`이다.
 - 쓴 token은 `attempts`의 `usage`에, 구독의 남은 한도는 `curl localhost:8080/resources`에 있다.
 
 첫 작업에서는 대상 저장소의 의존성을 처음부터 받아 오래 걸린다. 다음부터는 받아 둔 것을 쓴다.
 
 ## 7. 끄고 다시 켠다
 
-- 서버는 `Ctrl+C`로 끈다. 실행하던 작업은 다시 켤 때 이어 간다. agent를 실행하는 중이었으면 처음부터 다시 하므로, 되도록 `curl localhost:8080/resources`의 `running`이 0일 때 끈다. 같은 작업이 도는 중에 세 번 끊기면 그 작업은 `FAILED`가 된다.
+- 서버는 `Ctrl+C`로 끈다. 실행하던 작업은 다시 켤 때 이어 간다. agent를 실행하는 중이었으면 처음부터 다시 하므로, 되도록 `curl localhost:8080/resources`의 `running`이 0일 때 끈다. 같은 작업의 agent가 도는 중에 연달아 세 번 끊기면 그 작업은 `FAILED`가 된다.
 - 컴퓨터를 다시 켜면 Docker를 켜고 `./gradlew bootRun`만 하면 된다. MySQL과 proxy는 Docker와 함께 뜬다. 컴퓨터가 절전에 들어가면 작업도 멈춘다.
 - 새 버전으로 올릴 때는 서버를 끄고 아래를 실행한다. 작업의 기록은 남는다.
 
@@ -144,7 +147,7 @@ docker compose -f docker/compose.yml up -d --wait
 ./gradlew preflight && ./gradlew bootRun
 ```
 
-- 다 지우려면 서버를 끄고 아래를 실행한다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
+- 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
 
 ```
 docker compose -f docker/compose.yml down -v
