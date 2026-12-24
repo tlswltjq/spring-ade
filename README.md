@@ -306,6 +306,24 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 - 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
 - 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
 
+### 평가
+
+`GET /analyses/summary`는 끝난 분석을 에이전트의 버전마다 모은다. 끝난 모양마다의 분석 수, 사람이 그대로 맡기고 고치고 버린 제안의 수, token과 추정 비용, 평균 비용과 시간이 있다. `role`이나 `model`을 바꿔 다시 등록하면 버전이 올라가므로 전과 비교할 수 있다. `unknownUsage`가 0이 아니면 쓴 양을 다 알지 못하는 분석이 있어 비용이 실제보다 적다.
+
+실제 모델로 평가하는 순서다. Claude를 API key로 부르므로 돈이 든다.
+
+1. 설정에 `anthropic-api-key` [자원](#자원)을 적는다. `budget-usd`가 전체의 상한이다. 분석마다 에이전트의 `budgetUsd`의 1.2배를 예약하므로, 1달러짜리 에이전트로 이슈 10개를 맡기면 추정 비용이 많아도 12달러쯤이다.
+2. 대상 저장소를 `ade.repositories`에 적고, 이슈와 코드를 읽을 수 있는 `ade.github.token`을 적는다. `ade.worker.enabled`를 켜고 서버를 띄운다. 분석만 할 때도 worker를 켜려면 [agent의 image와 proxy](#agent를-실행할-환경)가 있어야 한다.
+3. `issue-analyst`를 [등록](#에이전트)하고 이슈를 맡긴다. 하나씩 실행한다. 처음에는 하나만 맡겨 `SUCCEEDED`가 되는지와 비용을 본다.
+   ```
+   for issue in 12 15 18; do
+     curl -X POST localhost:8080/analyses -H 'Content-Type: application/json' \
+       -d "{\"repo\":\"owner/name\",\"issue\":$issue,\"agent\":\"issue-analyst\"}"
+   done
+   ```
+4. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 `ade.worker.enabled`를 끄고 다시 띄운 뒤에 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
+5. `GET /analyses/summary`를 읽는다. 실제 청구액은 API key를 만든 곳에서 확인한다.
+
 ## 코드 규칙
 
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.
