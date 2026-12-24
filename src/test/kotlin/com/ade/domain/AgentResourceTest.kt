@@ -81,7 +81,7 @@ class AgentResourceTest {
     @Test
     @DisplayName("쓴 양을 끝까지 알면 그 금액을, 모르면 적어도 예약한 금액을 예산에서 뺀다. 시작하지 않았으면 빼지 않는다")
     fun charges() {
-        val reservation = Reservation(testResource(ResourceType.ANTHROPIC_API_KEY), testResource(ResourceType.ANTHROPIC_API_KEY).reservationFor(testAgent()))
+        val reservation = Reservation(testResource(ResourceType.ANTHROPIC_API_KEY), testResource(ResourceType.ANTHROPIC_API_KEY).reservationFor(testAgent()), "이유")
         assertEquals(BigDecimal("6.000000"), reservation.usd)
 
         fun charge(vararg costs: String?, complete: Boolean = true): String =
@@ -93,7 +93,7 @@ class AgentResourceTest {
         assertEquals("7", charge("7", complete = false))
         assertEquals(BigDecimal("6.000000"), reservation.charge(result(usage = null)))
         assertEquals(BigDecimal.ZERO, reservation.charge(AgentResult(AgentOutcome.FAILED, agentStarted = false)))
-        assertNull(Reservation(testResource(), usd = null).charge(result(usage = null)))
+        assertNull(Reservation(testResource(), usd = null, reason = "이유").charge(result(usage = null)))
     }
 
     private fun result(usage: AgentUsage?) = AgentResult(AgentOutcome.SUCCEEDED, usage = usage)

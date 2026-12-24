@@ -201,6 +201,10 @@ class FakeRepositorySnapshots : RepositorySnapshots {
     @Volatile
     lateinit var onTake: () -> Unit
 
+    // 찾을 때 함께 할 일.
+    @Volatile
+    lateinit var onSearch: () -> Unit
+
     init {
         reset()
     }
@@ -209,6 +213,7 @@ class FakeRepositorySnapshots : RepositorySnapshots {
         files.clear()
         files["README.md"] = "# sample\n"
         onTake = {}
+        onSearch = {}
     }
 
     override fun take(repository: TargetRepository): RepositorySnapshot {
@@ -234,6 +239,7 @@ class FakeRepositorySnapshots : RepositorySnapshots {
     override fun read(snapshot: RepositorySnapshot, path: String): String = files.getValue(path)
 
     override fun search(snapshot: RepositorySnapshot, directory: String, text: String, limit: Int): Limited<LineMatch> {
+        onSearch()
         val matches: List<LineMatch> = under(directory).flatMap { path ->
             files.getValue(path).lines().mapIndexed { index, line -> LineMatch(path, index + 1, line) }.filter { text in it.text }
         }

@@ -3,7 +3,8 @@ package com.ade.api
 import com.ade.domain.AttemptRecord
 import com.ade.domain.ModelUsage
 import com.ade.domain.QuotaUsage
-import com.ade.domain.TaskHistory
+import com.ade.domain.TaskDetail
+import com.ade.domain.TaskWait
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import java.math.BigDecimal
 import java.time.Instant
@@ -12,10 +13,12 @@ import java.time.Instant
 class TaskDetailResponse(
     @get:JsonUnwrapped
     val task: TaskResponse,
+    // 기다리는 작업이 지금 실행될 수 없는 이유. 차례만 기다리거나 기다리는 작업이 아니면 null이다.
+    val waiting: WaitResponse?,
     val attempts: List<AttemptResponse>,
 ) {
     companion object {
-        fun from(history: TaskHistory) = TaskDetailResponse(TaskResponse.from(history.task), history.attempts.map { AttemptResponse.from(it) })
+        fun from(detail: TaskDetail) = TaskDetailResponse(TaskResponse.from(detail.history.task), detail.wait?.let { WaitResponse.from(it) }, detail.history.attempts.map { AttemptResponse.from(it) })
     }
 }
 
@@ -28,6 +31,8 @@ class AttemptResponse(
     val agentVersion: Int?,
     val model: String,
     val resource: String,
+    // 그 자원을 고른 이유.
+    val resourceReason: String?,
     val billing: String,
     val image: String?,
     val cliVersion: String?,
@@ -52,6 +57,7 @@ class AttemptResponse(
             agentVersion = attempt.agentVersion,
             model = attempt.model,
             resource = attempt.resourceName,
+            resourceReason = attempt.resourceReason,
             billing = attempt.billing.name,
             image = attempt.image,
             cliVersion = attempt.cliVersion,
@@ -66,6 +72,25 @@ class AttemptResponse(
         )
     }
 }
+
+class WaitResponse(
+    // false면 맡을 에이전트를 등록할 때까지 기다린다.
+    val agentRegistered: Boolean,
+    // 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
+    val resources: List<UnavailableResourceResponse>,
+) {
+    companion object {
+        fun from(wait: TaskWait) =
+            WaitResponse(wait.agentRegistered, wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) })
+    }
+}
+
+class UnavailableResourceResponse(
+    val name: String,
+    val reason: String,
+    // 다시 쓸 수 있을 것으로 보는 시각. 알 수 없으면 null이다.
+    val until: Instant?,
+)
 
 class CheckResponse(
     val directory: String,

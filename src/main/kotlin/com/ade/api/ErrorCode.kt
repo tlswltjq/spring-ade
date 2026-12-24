@@ -33,7 +33,6 @@ enum class ErrorCode(
     RESOURCE_NOT_REGISTERED("ADE-013", HttpStatus.UNPROCESSABLE_CONTENT, "등록하지 않은 자원이 있거나, 실행기에 맞는 자원이 하나도 없습니다."),
     RESOURCE_NOT_SUPPORTED("ADE-014", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 종류의 자원이 있습니다."),
     RESOURCE_BUDGET_TOO_SMALL("ADE-015", HttpStatus.UNPROCESSABLE_CONTENT, "자원의 예산이 한 번 실행할 때 예약하는 금액(budgetUsd의 1.2배)보다 작습니다."),
-    SELECTION_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "아직 FIXED만 쓸 수 있습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),

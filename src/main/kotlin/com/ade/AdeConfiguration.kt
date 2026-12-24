@@ -15,6 +15,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
+import java.time.Instant
 import java.time.ZoneId
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer
@@ -49,7 +50,8 @@ class AdeConfiguration {
     fun agentResources(properties: AdeProperties): AgentResources =
         AgentResources(
             properties.resources.map {
-                AgentResource(it.name, it.type, it.concurrency, it.lastDay?.plusDays(1)?.atStartOfDay(ZoneId.systemDefault())?.toInstant(), it.budgetUsd)
+                val expiresAt: Instant? = it.lastDay?.plusDays(1)?.atStartOfDay(ZoneId.systemDefault())?.toInstant()
+                AgentResource(it.name, it.type, it.concurrency, expiresAt, it.budgetUsd, it.maxUtilization)
             },
         )
 

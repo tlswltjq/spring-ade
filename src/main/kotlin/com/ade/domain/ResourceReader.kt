@@ -9,7 +9,8 @@ class ResourceReader(
     private val agentResources: AgentResources,
     private val resourceRepository: ResourceRepository,
 ) {
-    fun readAll(): List<ResourceState> = agentResources.all.map {
-        ResourceState(it, resourceRepository.readUsage(it.name), resourceRepository.findLastQuotas(it.name))
-    }
+    fun readAll(): List<ResourceState> = agentResources.all.map { read(it) }
+
+    fun read(resource: AgentResource) =
+        ResourceState(resource, resourceRepository.readUsage(resource.name), resourceRepository.findLastQuotas(resource.name))
 }

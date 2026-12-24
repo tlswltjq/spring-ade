@@ -16,8 +16,6 @@ class AgentRegistrar(
     // 마지막 버전과 내용이 같으면 그 버전을 돌려준다. 같은 요청을 다시 보내도 버전이 늘지 않는다.
     @Transactional
     fun register(profile: AgentProfile): RegisteredAgent {
-        // 자원 여럿 가운데 고르는 것은 아직 없다(#40).
-        if (profile.selection.mode != SelectionMode.FIXED) throw AgentRejectedException(AgentRejection.SELECTION_NOT_SUPPORTED)
         agentResources.candidates(profile)
 
         val now: Instant = Instant.now(clock)

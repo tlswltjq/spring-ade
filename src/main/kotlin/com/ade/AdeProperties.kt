@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AgentResource
 import com.ade.domain.ResourceType
 import java.math.BigDecimal
 import java.nio.file.Path
@@ -61,6 +62,8 @@ class AdeProperties(
         val lastDay: LocalDate? = null,
         // API key에만 적는다.
         val budgetUsd: BigDecimal? = null,
+        // 마지막으로 읽은 사용률이 이보다 크면 초기화될 때까지 새로 시작하지 않는다.
+        val maxUtilization: Double = AgentResource.DEFAULT_MAX_UTILIZATION,
     )
 
     class GitHub(

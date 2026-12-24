@@ -35,4 +35,4 @@ fun testResource(type: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION, name: St
 fun testAttempt(id: String = "att_1", taskId: String = "tsk_1") = TaskAttempt(AttemptId(id), TaskId(taskId), 1, Instant.EPOCH)
 
 fun testAssignment(agent: AgentProfile = testAgent(), resource: AgentResource = testResource()) =
-    AgentAssignment(RegisteredAgent(1, agent, Instant.EPOCH), Reservation(resource, resource.reservationFor(agent)))
+    AgentAssignment(RegisteredAgent(1, agent, Instant.EPOCH), Reservation(resource, resource.reservationFor(agent), "이유"))

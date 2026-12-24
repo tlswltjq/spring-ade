@@ -8,10 +8,15 @@ import com.ade.application.RecoverInterruptedTasks
 import com.ade.application.RegisterAgent
 import com.ade.application.RunNextTask
 import com.ade.testAgent
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -57,6 +62,49 @@ class ResourceReserverTest(
 
         assertEquals("5|30.000000|0.000000", usage())
         assertEquals("QUEUED 95, RUNNING 5", tasks())
+    }
+
+    @Test
+    @DisplayName("세 방식이 각각 정한 자원에서 실행하고, 시도에 이유를 남긴다")
+    fun choosesByMode() {
+        fun register(mode: SelectionMode, vararg resources: String) = registerAgent.execute(testAgent(selection = ResourceSelection(mode, resources.toList())))
+        fun last(): String = jdbcClient.sql("select concat(resource_name, '|', resource_reason) from task_attempt order by started_at desc limit 1").query(String::class.java).single()
+        val busy = "claude-main: 동시에 실행할 수 있는 만큼 실행 중입니다."
+        insertTasks(6)
+
+        register(SelectionMode.FIXED, "claude-main")
+        assertNotNull(taskClaimer.claim())
+        assertEquals("claude-main|에이전트에 적은 자원입니다.", last())
+        assertNull(taskClaimer.claim())
+        register(SelectionMode.ORDERED, "claude-main", "anthropic-key")
+        assertNotNull(taskClaimer.claim())
+        assertEquals("anthropic-key|에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다. $busy", last())
+        register(SelectionMode.AUTOMATIC)
+        assertNotNull(taskClaimer.claim())
+        val end: Instant = LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()
+        assertEquals("anthropic-key|배분 규칙으로 골랐습니다. 쓸 수 있는 구독이 없어 API key를 쓰고, 한도의 초기화나 마지막 날이 $end(UTC)로 가장 가깝습니다. $busy", last())
+
+        jdbcClient.sql("update task_attempt set status = 'FAILED' where resource_name = 'claude-main'").update()
+        register(SelectionMode.ORDERED, "anthropic-key", "claude-main")
+        assertNotNull(taskClaimer.claim())
+        assertEquals("anthropic-key|에이전트에 적은 차례에서 쓸 수 있는 첫 자원입니다.", last())
+        register(SelectionMode.AUTOMATIC)
+        assertNotNull(taskClaimer.claim())
+        assertEquals("claude-main|배분 규칙으로 골랐습니다. 구독이고, 한도의 초기화나 마지막 날을 모릅니다.", last())
+    }
+
+    @Test
+    @DisplayName("서로 다른 순서로 자원을 보는 에이전트가 동시에 예약해도 모두 끝나고, 어느 자원도 동시 실행 수를 넘기지 않는다")
+    fun keepsConcurrencyOverResources() {
+        registerAgent.execute(testAgent(name = "a", selection = ResourceSelection(SelectionMode.ORDERED, listOf("claude-main", "anthropic-key"))))
+        registerAgent.execute(testAgent(name = "b", selection = ResourceSelection(SelectionMode.ORDERED, listOf("anthropic-key", "claude-main"))))
+        insertTasks(100)
+        jdbcClient.sql("update task set agent_name = if(issue_number % 2 = 0, 'a', 'b')").update()
+
+        assertEquals(6, claimConcurrently(100))
+
+        assertEquals("anthropic-key 5, claude-main 1", jdbcClient.sql("select concat(resource_name, ' ', count(*)) from task_attempt group by resource_name order by resource_name")
+            .query(String::class.java).list().joinToString())
     }
 
     @Test
