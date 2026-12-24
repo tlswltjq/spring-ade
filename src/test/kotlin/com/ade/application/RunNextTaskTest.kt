@@ -112,6 +112,7 @@ class RunNextTaskTest(
                 "truncate table task_attempt_check", "truncate table task_attempt", "set foreign_key_checks = 1",
             ).forEach { jdbcClient.sql(it).update() }
         }
+        jdbcClient.sql("delete from pull_request").update()
         jdbcClient.sql("delete from task").update()
         agentVersion = registerAgent.execute(testAgent(resource = "claude-main")).version
         agentRunner.reset()

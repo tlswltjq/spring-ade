@@ -38,12 +38,12 @@ class AdeConfiguration {
     @Bean
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions)
 
-    // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
+    // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
     @Bean
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + 4 }
+        return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + 5 }
     }
 
     @Bean

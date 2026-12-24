@@ -15,6 +15,9 @@ import kotlin.io.path.name
 import org.springframework.stereotype.Component
 import org.springframework.util.FileSystemUtils
 
+// 서버가 만든 commit의 글쓴이. PR에서 사람이 더한 commit과 구분하는 데도 쓴다(HttpPullRequests).
+const val SERVER_EMAIL = "ade@localhost"
+
 // 저장소의 clone(GitClones)에서 작업마다 worktree를 만든다.
 //   <root>/tasks/<작업 id>        작업의 worktree
 //   <root>/git/<작업 id>          agent에게 보여 줄 git 저장소
@@ -161,6 +164,6 @@ class GitWorkspaceManager(
         )
 
         // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
-        private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=ade@localhost")
+        private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=$SERVER_EMAIL")
     }
 }

@@ -6,6 +6,7 @@ import com.ade.domain.AgentResources
 import com.ade.domain.FailureCause
 import com.ade.domain.FinishedRun
 import com.ade.domain.LastQuota
+import com.ade.domain.PullRequestState
 import com.ade.domain.QueueState
 import com.ade.domain.Recovery
 import com.ade.domain.RecoveryMoment
@@ -66,6 +67,7 @@ class MicrometerRunMetrics(
         }
         listOf(TaskStatus.PR_OPENED, TaskStatus.NO_CHANGES, TaskStatus.CANCELED).forEach { ended(it, null) }
         FailureCause.entries.forEach { ended(TaskStatus.FAILED, it) }
+        listOf(PullRequestState.MERGED, PullRequestState.CLOSED).forEach { state -> listOf(true, false).forEach { pullRequest(state, it) } }
         results(Recovery(0, 0, 0)).keys.forEach { abandoned(it) }
     }
 
@@ -83,6 +85,9 @@ class MicrometerRunMetrics(
     }
 
     override fun taskEnded(status: TaskStatus, failure: FailureCause?) = afterCommit { ended(status, failure).increment() }
+
+    override fun pullRequestEnded(state: PullRequestState, took: Duration, helped: Boolean) =
+        afterCommit { pullRequest(state, helped).record(maxOf(took, Duration.ZERO)) }
 
     override fun recovered(moment: RecoveryMoment, recovery: Recovery) = afterCommit {
         when (moment) {
@@ -136,6 +141,9 @@ class MicrometerRunMetrics(
         .serviceLevelObjectives(*RUNS).register(registry)
 
     private fun ended(status: TaskStatus, failure: FailureCause?) = registry.counter("ade.tasks.ended", "status", status.name, "cause", failure?.name ?: "NONE")
+
+    private fun pullRequest(state: PullRequestState, helped: Boolean): Timer = Timer.builder("ade.pull.requests")
+        .tags("state", state.name, "helped", "$helped").description("연 PR이 병합되거나 닫힐 때까지 걸린 시간").serviceLevelObjectives(*WAITS).register(registry)
 
     private fun abandoned(result: String) = registry.counter("ade.tasks.abandoned", "result", result)
 

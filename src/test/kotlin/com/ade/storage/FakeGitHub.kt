@@ -20,6 +20,17 @@ class FakeGitHub : AutoCloseable {
     // 받은 PR 생성 요청.
     val pullRequests: MutableList<JsonNode> = CopyOnWriteArrayList()
 
+    // PR의 번호마다 바뀐 값. 없으면 열려 있다. 예: "merged_at" to "2026-01-01T00:00:00Z"
+    val changes: MutableMap<Int, Map<String, String>> = ConcurrentHashMap()
+
+    // branch의 마지막 commit.
+    @Volatile
+    var headOf: (String) -> String = { "0".repeat(40) }
+
+    // PR의 commit마다 글쓴이의 email과 부모의 수.
+    @Volatile
+    var commits: List<Pair<String, Int>> = emptyList()
+
     // 받은 Authorization header.
     val authorizations: MutableSet<String?> = CopyOnWriteArraySet()
 
@@ -60,6 +71,8 @@ class FakeGitHub : AutoCloseable {
             when {
                 failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
                 exchange.requestMethod == "POST" -> open(exchange)
+                exchange.requestURI.path.endsWith("/commits") -> commits(exchange)
+                exchange.requestURI.path.substringAfterLast('/').toIntOrNull() != null -> read(exchange)
                 else -> {
                     val query: Map<String, String> = exchange.requestURI.rawQuery.split("&")
                         .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) }
@@ -72,6 +85,24 @@ class FakeGitHub : AutoCloseable {
         // 요청 하나가 기다려도 다른 요청에 답한다.
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.start()
+    }
+
+    private fun read(exchange: HttpExchange) {
+        val number: Int = exchange.requestURI.path.substringAfterLast('/').toInt()
+        val branch: String = pullRequests.getOrNull(number - 1)?.get("head")?.asString() ?: return exchange.answer(404, mapOf("message" to "Not Found"))
+        val change: Map<String, String> = changes[number].orEmpty()
+        exchange.answer(
+            200,
+            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to "2026-01-01T00:00:00Z",
+                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
+        )
+    }
+
+    private fun commits(exchange: HttpExchange) {
+        val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
+        val found: List<Map<String, Any>> = commits.drop((page - 1) * 100).take(100)
+            .map { (email, parents) -> mapOf("commit" to mapOf("author" to mapOf("email" to email)), "parents" to List(parents) { mapOf("sha" to "1") }) }
+        exchange.answer(200, found)
     }
 
     private fun open(exchange: HttpExchange) {

@@ -146,6 +146,30 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V17 전에 연 PR도 따라간다")
+    fun followsPullRequestsOpenedBeforeV17() {
+        flyway("latest").clean()
+        try {
+            flyway("16").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, pr_url, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', 'https://github.com/octo/sample/pull/12', '2026-01-01', '2026-01-02'), " +
+                    "('tsk_2', 'octo/sample', 2, 'develop', 'FAILED', null, '2026-01-01', '2026-01-02')",
+            ).update()
+
+            flyway("17").migrate()
+
+            assertEquals(
+                listOf("tsk_1|12|OPEN|2026-01-02"),
+                jdbcClient.sql("select concat_ws('|', task_id, pr_number, state, date(opened_at)) from pull_request").query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }
