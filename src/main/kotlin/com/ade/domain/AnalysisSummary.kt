@@ -13,9 +13,9 @@ class AnalysisSummary(
     // 사람이 어떻게 했는지에 따른 제안 수. 아직 정하지 않은 것은 undecided다.
     val decisions: Map<ProposalDecisionType, Int>,
     val undecided: Int,
-    // 읽은 만큼 더한 것. 쓴 양을 모르는 분석이 있으면(unknownUsage) 실제는 더 많다.
+    // 읽은 만큼 더한 것. 쓴 양을 모르는 분석이 있으면(unknownUsage) 실제는 더 많을 수 있다.
     val usage: ModelUsage,
-    // 모델을 불렀지만 쓴 양을 다 알지 못하는 분석의 수.
+    // 모델을 불렀을 수 있지만 쓴 양을 다 알지 못하는 분석의 수.
     val unknownUsage: Int,
     // 쓴 양을 다 아는 분석 하나의 평균. 그런 분석이 없으면 없다.
     val averageCostUsd: BigDecimal?,

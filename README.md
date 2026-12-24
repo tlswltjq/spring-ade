@@ -308,12 +308,12 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 
 ### 평가
 
-`GET /analyses/summary`는 끝난 분석을 에이전트의 버전마다 모은다. 끝난 모양마다의 분석 수, 사람이 그대로 맡기고 고치고 버린 제안의 수, token과 추정 비용, 평균 비용과 시간이 있다. `role`이나 `model`을 바꿔 다시 등록하면 버전이 올라가므로 전과 비교할 수 있다. `unknownUsage`가 0이 아니면 쓴 양을 다 알지 못하는 분석이 있어 비용이 실제보다 적다.
+`GET /analyses/summary`는 끝난 분석을 에이전트의 버전마다 모은다. 끝난 모양마다의 분석 수, 사람이 그대로 맡기고 고치고 버린 제안의 수, token과 추정 비용, 평균 비용과 시간이 있다. `role`이나 `model`을 바꿔 다시 등록하면 버전이 올라가므로 전과 비교할 수 있다. `unknownUsage`가 0이 아니면 쓴 양을 다 알지 못하는 분석이 있어 비용이 실제보다 적을 수 있다.
 
 실제 모델로 평가하는 순서다. Claude를 API key로 부르므로 돈이 든다.
 
-1. 설정에 `anthropic-api-key` [자원](#자원)을 적는다. `budget-usd`가 전체의 상한이다. 분석마다 에이전트의 `budgetUsd`의 1.2배를 예약하므로, 1달러짜리 에이전트로 이슈 10개를 맡기면 추정 비용이 많아도 12달러쯤이다.
-2. 대상 저장소를 `ade.repositories`에 적고, 이슈와 코드를 읽을 수 있는 `ade.github.token`을 적는다. `ade.worker.enabled`를 켜고 서버를 띄운다. 분석만 할 때도 worker를 켜려면 [agent의 image와 proxy](#agent를-실행할-환경)가 있어야 한다.
+1. 설정에 `anthropic-api-key` [자원](#자원)을 적는다. `budget-usd`가 전체의 상한이다. 분석마다 에이전트의 `budgetUsd`의 1.2배를 예약하므로, 1달러짜리 에이전트로 이슈 10개를 맡기면 분석의 추정 비용은 많아도 12달러쯤이다. 맡긴 제안을 작업으로 실행하는 비용은 따로다.
+2. 대상 저장소를 `ade.repositories`에 적고, 이슈와 코드를 읽을 수 있는 `ade.github.token`을 적는다. 작업까지 돌리려면 코드와 PR의 쓰기 권한도 있어야 한다. `ade.worker.enabled`를 켜고 서버를 띄운다. 분석만 할 때도 worker를 켜려면 [agent의 image와 proxy](#agent를-실행할-환경)가 있어야 한다.
 3. `issue-analyst`를 [등록](#에이전트)하고 이슈를 맡긴다. 하나씩 실행한다. 처음에는 하나만 맡겨 `SUCCEEDED`가 되는지와 비용을 본다.
    ```
    for issue in 12 15 18; do
@@ -321,8 +321,9 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
        -d "{\"repo\":\"owner/name\",\"issue\":$issue,\"agent\":\"issue-analyst\"}"
    done
    ```
-4. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 `ade.worker.enabled`를 끄고 다시 띄운 뒤에 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
-5. `GET /analyses/summary`를 읽는다. 실제 청구액은 API key를 만든 곳에서 확인한다.
+4. 제안을 맡기려면 실행기가 `CLAUDE_CLI`인 에이전트도 하나 등록하고, `ade.default-agent`나 맡길 때의 `agent`에 적는다. 자원은 1번의 것을 써도 된다.
+5. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 맡긴 분석이 모두 끝난 뒤에 `ade.worker.enabled`를 끄고 다시 띄운 뒤에 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
+6. `GET /analyses/summary`를 읽는다. 실제 청구액은 API key를 만든 곳에서 확인한다.
 
 ## 코드 규칙
 

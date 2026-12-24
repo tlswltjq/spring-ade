@@ -17,7 +17,7 @@ class AnalysisSummaryResponse(
     val cacheReadTokens: Long,
     val cacheWriteTokens: Long,
     val estimatedCostUsd: BigDecimal?,
-    // 쓴 양을 다 알지 못하는 분석의 수. 0이 아니면 위의 token과 비용은 실제보다 적다.
+    // 쓴 양을 다 알지 못하는 분석의 수. 0이 아니면 위의 token과 비용은 실제보다 적을 수 있다.
     val unknownUsage: Int,
     // 쓴 양을 다 아는 분석 하나의 평균.
     val averageCostUsd: BigDecimal?,
