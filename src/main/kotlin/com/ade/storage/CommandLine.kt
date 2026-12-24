@@ -5,7 +5,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
-// 금방 끝나는 명령(git, docker)을 한 번 실행하고 표준 출력을 돌려준다. 실패하거나 시간을 넘기면 IllegalStateException이다.
+// 금방 끝나는 명령(git, docker)을 한 번 실행하고 표준 출력을 돌려준다. 실패하면 IllegalStateException, 시간을 넘기면 CommandTimeoutException이다.
 class CommandLine(
     private val program: String,
     private val timeout: Duration,
@@ -54,7 +54,7 @@ class CommandLine(
             }
             // git은 하위 명령 앞에 option이 온다. 하위 명령은 소문자와 "-"로만 되어 있다.
             val name = "$program ${arguments.firstOrNull { SUBCOMMAND.matches(it) }.orEmpty()}"
-            check(finished) { "$name: ${timeout.toSeconds()}초 안에 끝나지 않았다" }
+            if (!finished) throw CommandTimeoutException("$name: ${timeout.toSeconds()}초 안에 끝나지 않았다")
             if (Files.size(output) > maxBytes) return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = true)
             check(process.exitValue() in successCodes) { "$name: exit ${process.exitValue()}\n${read(errors, MAX_ERROR_BYTES)}" }
             return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = false)
@@ -85,6 +85,8 @@ class CommandLine(
         private val SUBCOMMAND = Regex("[a-z][a-z-]*")
     }
 }
+
+class CommandTimeoutException(message: String) : IllegalStateException(message)
 
 // 명령의 표준 출력(text)과 오류 출력(errors). cut이면 표준 출력이 상한에서 잘렸다. 마지막 글자나 줄이 온전하지 않을 수 있다.
 class CommandOutput(val text: String, val errors: String, val cut: Boolean)

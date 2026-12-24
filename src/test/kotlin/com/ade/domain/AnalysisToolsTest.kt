@@ -53,6 +53,7 @@ class AnalysisToolsTest {
             "list_files" to """{"recursive": "yes"}""", "list_files" to """{"directory": "none"}""",
             "search_text" to "{}", "search_text" to """{"text": ""}""", "search_text" to """{"text": "a\nb"}""", "search_text" to """{"text": "a\u0000"}""",
             "search_text" to """{"text": "${"a".repeat(201)}"}""",
+            "search_text" to """{"text": "\ud83d"}""", "read_file" to """{"path": "\ud83d/x"}""", "list_files" to """{"directory": "src/\ud83d/a"}""",
             "read_issue" to """{"number": -1}""", "read_issue" to """{"number": "1"}""", "read_issue" to "{}",
             "write_file" to """{"path": "README.md"}""",
         ).forEach { (name, arguments) ->
@@ -107,6 +108,30 @@ class AnalysisToolsTest {
         assertTrue(first.last().contains("start_line을 1001로"))
         val second: List<String> = call("list_files", """{"directory": "dir", "start_line": 1001}""").lines()
         assertEquals((1001..1500).map { "dir/$it.txt" }, second)
+    }
+
+    @Test
+    @DisplayName("경로가 아주 길어도 목록과 찾은 결과는 글자 수의 상한을 넘지 않는다")
+    fun boundsLongPaths() {
+        val name: String = "d".repeat(40_000)
+        (1..100).forEach { snapshots.files["$name/$it.txt"] = "needle" }
+
+        val found: String = call("search_text", """{"text": "needle"}""")
+        assertTrue(found.length < 30_200 && found.contains("여기까지만"), "${found.length}")
+        // 첫 줄은 README.md다. 긴 경로인 줄에서 시작해도 다음 줄로 넘어간다.
+        val listed: String = call("list_files", """{"recursive": true, "start_line": 2}""")
+        assertTrue(listed.length < 30_200 && Regex("start_line을 (\\d+)로").find(listed)!!.groupValues[1].toInt() > 2, "${listed.length}")
+    }
+
+    @Test
+    @DisplayName("글자 파일로 본 파일에 NUL이 들어 있으면 바꾸고, 찾는 데 오래 걸리면 범위를 좁히라고 한다")
+    fun handlesOddSearches() {
+        snapshots.files["odd.txt"] = "needle\u0000"
+        assertEquals("odd.txt:1: needle\uFFFD", call("search_text", """{"text": "needle"}"""))
+
+        snapshots.onSearch = { throw SearchTimeoutException(IllegalStateException("git grep: 60초 안에 끝나지 않았다")) }
+        val slow: String = call("search_text", """{"text": "needle"}""")
+        assertTrue(slow.startsWith("오류: ") && slow.contains("좁혀") && !slow.contains("git"), slow)
     }
 
     @Test

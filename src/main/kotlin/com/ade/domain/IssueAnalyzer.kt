@@ -28,7 +28,7 @@ class IssueAnalyzer(
     // 실패해도 그때까지 쓴 것을 돌려준다. 서버가 멈추는 중일 때만 InterruptedException을 던진다.
     fun analyze(job: AnalysisJob): AnalysisResult {
         val agent: AgentProfile = job.assignment.agent.profile
-        val progress = Progress(agent, deadline = Instant.now(clock).plus(agent.timeLimit))
+        val progress = Progress(agent, reservedUsd = job.assignment.reservation.usd ?: agent.budgetUsd, deadline = Instant.now(clock).plus(agent.timeLimit))
         return try {
             progress.result(plan = run(job, agent, progress))
         } catch (e: AnalysisStoppedException) {
@@ -59,14 +59,17 @@ class IssueAnalyzer(
             instructions = instructions(job.repository, agent),
             message = "# 이슈 #${issue.number}\n\n${issue.trustedText()}",
             tools = tools.specs.filter { it.name in agent.allowedTools } + planReader.spec,
+            maxOutputTokens = MAX_OUTPUT_TOKENS,
         )
-        return conversations.open(setup).use { converse(it, setup.tools, snapshot, progress) }
+        return conversations.open(setup).use { converse(it, setup, snapshot, progress) }
     }
 
-    private fun converse(conversation: ModelConversation, offered: List<ToolSpec>, snapshot: RepositorySnapshot, progress: Progress): Plan {
+    private fun converse(conversation: ModelConversation, setup: ConversationSetup, snapshot: RepositorySnapshot, progress: Progress): Plan {
         var results: List<ToolResult> = emptyList()
+        // 다음에 부를 때 새로 보낼 글자 수.
+        var newLength: Int = setup.instructions.length + setup.message.length + setup.tools.sumOf { it.description.length + it.inputSchema.length }
         while (true) {
-            val reply: ModelReply = progress.call { conversation.send(results, it) }
+            val reply: ModelReply = progress.call(newLength) { conversation.send(results, it) }
             when (reply.ending) {
                 ReplyEnding.TOOL_CALLS -> {}
                 ReplyEnding.FINISHED -> stop("모델이 제안을 내지 않고 끝냈습니다.")
@@ -85,9 +88,13 @@ class IssueAnalyzer(
             }
             progress.checkBudget()
             progress.countToolCalls(reply.toolCalls.size)
+            newLength = 0
             results = reply.toolCalls.map { call ->
                 progress.remaining()
-                ToolResult(call, rejections[call] ?: execute(call, offered, snapshot))
+                val text: String = rejections[call] ?: execute(call, setup.tools, snapshot)
+                // 한꺼번에 많이 읽으면 다음에 부르는 한 번이 남은 금액을 크게 넘긴다.
+                val fits: Boolean = newLength + text.length <= MAX_RESULTS_LENGTH
+                ToolResult(call, if (fits) text else "오류: 한 번에 돌려줄 수 있는 ${MAX_RESULTS_LENGTH}자를 넘었다. 도구를 조금씩 나눠 부른다.").also { newLength += it.text.length }
             }
         }
     }
@@ -97,18 +104,20 @@ class IssueAnalyzer(
         if (offered.any { it.name == call.name }) tools.execute(call, snapshot) else "오류: 그런 도구는 없다. 쓸 수 있는 도구는 ${offered.joinToString { it.name }}다."
 
     // 분석하면서 쓴 것을 세고, 상한에 닿으면 멈춘다.
-    private inner class Progress(private val agent: AgentProfile, private val deadline: Instant) {
+    private inner class Progress(private val agent: AgentProfile, private val reservedUsd: BigDecimal, private val deadline: Instant) {
         var commit: String? = null
         private val price: ModelPrice? = prices.find(agent.model)
         private var modelCalls = 0
         private var toolCalls = 0
         private var usage: ModelUsage? = null
         private var complete = true
+        private var last: ModelUsage? = null
 
-        // 남은 시간을 넘겨 모델을 부르고, 쓴 token을 더한다.
-        fun call(send: (Duration) -> ModelReply): ModelReply {
+        // 남은 시간을 넘겨 모델을 부르고, 쓴 token을 더한다. newLength는 새로 보내는 글자 수다.
+        fun call(newLength: Int, send: (Duration) -> ModelReply): ModelReply {
             if (price == null) stop("모델 ${agent.model}의 가격이 설정(ade.model-prices)에 없습니다.")
             if (modelCalls == limits.modelCalls) stop("모델 호출 상한 ${limits.modelCalls}번에 닿아 멈췄습니다.")
+            checkReservation(newLength, price)
             val timeout: Duration = remaining()
             modelCalls++
             val reply: ModelReply = try {
@@ -125,7 +134,18 @@ class IssueAnalyzer(
             return reply
         }
 
+        // 금액은 모델을 부른 뒤에야 안다. 많이 들 때를 어림해, 예약한 금액을 넘길 수 있으면 부르지 않는다.
+        // 앞의 대화는 cache에서 읽고, 글자 하나는 token 하나이고, 답은 끝까지 채운다고 본다.
+        private fun checkReservation(newLength: Int, price: ModelPrice) {
+            val before: Long = last?.run { inputTokens + cacheReadTokens + cacheWriteTokens } ?: 0
+            val next = ModelUsage(agent.model, 0, MAX_OUTPUT_TOKENS.toLong(), before, (last?.outputTokens ?: 0) + newLength, null)
+            if ((usage?.estimatedCostUsd ?: BigDecimal.ZERO) + price.costOf(next) > reservedUsd) {
+                stop("금액 상한 ${agent.budgetUsd.toPlainString()}달러로는 모델을 더 부를 수 없어 멈췄습니다.")
+            }
+        }
+
         private fun add(more: ModelUsage, price: ModelPrice) {
+            last = more
             val before: ModelUsage? = usage
             usage = ModelUsage(
                 model = agent.model,
@@ -137,7 +157,6 @@ class IssueAnalyzer(
             )
         }
 
-        // 금액은 모델을 부른 뒤에야 안다. 그래서 상한을 한 번만큼 넘길 수 있다.
         fun checkBudget() {
             val spent: BigDecimal = usage?.estimatedCostUsd ?: return
             if (spent >= agent.budgetUsd) stop("금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다.")
@@ -187,6 +206,11 @@ class IssueAnalyzer(
     private class AnalysisStoppedException(val reason: String) : RuntimeException(reason)
 
     companion object {
+        private const val MAX_OUTPUT_TOKENS = 16_000
+
+        // 한 답에서 부른 도구의 결과를 합친 길이. 도구 하나의 결과(AnalysisTools)보다 길어서 적어도 하나는 돌려준다.
+        private const val MAX_RESULTS_LENGTH = 60_000
+
         private fun stop(reason: String): Nothing = throw AnalysisStoppedException(reason)
     }
 }

@@ -34,12 +34,14 @@ class HttpIssueReader(
     private fun read(repo: String, number: Int): Issue? {
         val issue: IssueJson = get("/repos/$repo/issues/$number", object : ParameterizedTypeReference<IssueJson>() {})
             ?: return null
+        val author: IssueAuthor = author(issue.user, issue.authorAssociation)
         return Issue(
             number = number,
             title = issue.title,
             body = issue.body.orEmpty(),
-            author = author(issue.user, issue.authorAssociation),
-            comments = comments(repo, number),
+            author = author,
+            // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
+            comments = if (author.trusted) comments(repo, number) else emptyList(),
         )
     }
 

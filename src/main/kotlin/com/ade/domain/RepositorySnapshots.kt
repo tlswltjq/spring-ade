@@ -21,9 +21,11 @@ interface RepositorySnapshots {
     // 파일의 내용. UTF-8이 아닌 byte는 다른 글자로 바꾼다. 크기는 부르는 쪽이 먼저 확인한다.
     fun read(snapshot: RepositorySnapshot, path: String): String
 
-    // 폴더 안에서 text가 그대로 든 줄을 찾는다. 대소문자를 구분하고, binary 파일은 건너뛴다.
+    // 폴더 안에서 text가 그대로 든 줄을 찾는다. 대소문자를 구분하고, binary 파일은 건너뛴다. 오래 걸리면 SearchTimeoutException이다.
     fun search(snapshot: RepositorySnapshot, directory: String, text: String, limit: Int): Limited<LineMatch>
 }
+
+class SearchTimeoutException(cause: Throwable) : RuntimeException(cause)
 
 class RepositoryEntry(
     val path: String,
@@ -46,6 +48,7 @@ fun pathProblem(path: String): String? {
         path.isEmpty() -> "경로가 비어 있다."
         path.length > MAX_PATH_LENGTH -> "경로가 너무 길다."
         path.any { it.isISOControl() } -> "경로에 제어 문자를 쓸 수 없다."
+        !isWellFormed(path) -> "경로에 깨진 글자가 있다."
         '\\' in path -> "경로는 \\가 아니라 /로 나눈다."
         path.startsWith("/") -> "절대 경로는 쓸 수 없다. 저장소의 맨 위에서 시작하는 경로를 쓴다."
         segments.any { it == "." || it == ".." } -> "경로에 .이나 ..을 쓸 수 없다. 저장소의 맨 위에서 시작하는 경로를 쓴다."
@@ -53,5 +56,8 @@ fun pathProblem(path: String): String? {
         else -> null
     }
 }
+
+// 짝이 없는 surrogate가 있으면 false다. JSON에는 넣을 수 있지만 UTF-8로는 쓸 수 없다.
+fun isWellFormed(text: String): Boolean = Charsets.UTF_8.newEncoder().canEncode(text)
 
 private const val MAX_PATH_LENGTH = 1000

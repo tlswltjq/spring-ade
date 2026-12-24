@@ -27,6 +27,7 @@ class IssueAnalyzerTest {
     private val snapshots = FakeRepositorySnapshots()
     private val model = FakeModel()
     private val clock = TestClock()
+    private var price = ModelPrice(BigDecimal(1_000_000), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
     private var agent: AgentProfile = testAgent(allowedTools = listOf("list_files", "read_file"), budgetUsd = BigDecimal(1000))
 
     @BeforeEach
@@ -35,7 +36,6 @@ class IssueAnalyzerTest {
     }
 
     private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150): AnalysisResult {
-        val price = ModelPrice(BigDecimal(1_000_000), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
         val analyzer = IssueAnalyzer(
             issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
             ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls), clock,
@@ -74,7 +74,7 @@ class IssueAnalyzerTest {
                 "submit_plan",
                 """{"summary":"나눈다","proposals":[
                     {"scope":"A B","instruction":" ","reason":"이유","evidence_files":["src/A.kt","../secret"]},
-                    {"instruction":"${"가".repeat(4001)}","reason":"이유","evidence_files":[]}]}""",
+                    {"instruction":"${"가".repeat(1001)}","reason":"이유","evidence_files":[]}]}""",
             ),
         )
         model.replies += reply(call("submit_plan", PLAN))
@@ -82,7 +82,7 @@ class IssueAnalyzerTest {
         assertEquals(1, analyze().plan?.proposals?.size)
 
         val problems: String = model.received[1].single().text
-        listOf("1번 제안: scope는", "1번 제안: instruction이 비어", "없는 파일이다: ../secret", "2번 제안: instruction이 너무 길다(4001자)", "2번 제안: evidence_files", "모두 scope를")
+        listOf("1번 제안: scope는", "1번 제안: instruction이 비어", "없는 파일이다: ../secret", "2번 제안: instruction이 너무 길다(1001자)", "2번 제안: evidence_files", "모두 scope를")
             .forEach { assertTrue(it in problems, "$it\n$problems") }
     }
 
@@ -111,6 +111,36 @@ class IssueAnalyzerTest {
             assertEquals(3, it.modelCalls)
         }
         assertEquals(listOf(60L, 35L, 10L), model.timeouts.takeLast(3).map { it.toSeconds() })
+    }
+
+    @Test
+    @DisplayName("한 번 더 부르면 예약한 금액을 넘길 수 있으면 부르지 않는다")
+    fun staysWithinReservation() {
+        // 답을 끝까지 채우면 16,000 token이다. 두 번 부르면 예약(6달러)을 넘긴다.
+        price = ModelPrice(BigDecimal.ONE, BigDecimal(250), BigDecimal.ONE, BigDecimal.ONE)
+        agent = agent.copy(budgetUsd = BigDecimal(5))
+        model.endless = { ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 1, 12_000, 0, 0, null)) }
+
+        analyze().let {
+            assertEquals("금액 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", it.failureReason)
+            assertEquals(1, it.modelCalls)
+        }
+        // 처음 보내는 글만으로도 넘길 수 있으면 한 번도 부르지 않는다.
+        price = ModelPrice(BigDecimal.ONE, BigDecimal(1000), BigDecimal.ONE, BigDecimal.ONE)
+        assertEquals(0, analyze().modelCalls)
+    }
+
+    @Test
+    @DisplayName("한 답에서 많이 읽으면 합친 길이의 상한까지만 돌려준다")
+    fun boundsResults() {
+        snapshots.files["long.txt"] = "가".repeat(1900).plus("\n").repeat(14)
+        model.replies += reply(*Array(4) { call("read_file", """{"path":"long.txt"}""") })
+        model.replies += reply(call("submit_plan", PLAN))
+
+        analyze()
+
+        assertEquals(listOf(false, false, true, true), model.received[1].map { it.text.startsWith("오류: ") })
+        assertTrue(model.received[1].sumOf { it.text.length } < 61_000)
     }
 
     @Test
