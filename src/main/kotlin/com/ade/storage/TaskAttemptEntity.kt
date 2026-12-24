@@ -7,6 +7,7 @@ import jakarta.persistence.Entity
 import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
 import jakarta.persistence.OrderBy
+import jakarta.persistence.OrderColumn
 import jakarta.persistence.Table
 import java.time.Instant
 
@@ -78,4 +79,9 @@ class TaskAttemptEntity(
     @CollectionTable(name = "task_attempt_quota", joinColumns = [JoinColumn(name = "attempt_id")])
     @OrderBy("window")
     val quotas: MutableList<TaskAttemptQuota> = mutableListOf()
+
+    @ElementCollection
+    @CollectionTable(name = "task_attempt_check", joinColumns = [JoinColumn(name = "attempt_id")])
+    @OrderColumn(name = "check_order")
+    val checks: MutableList<TaskAttemptCheck> = mutableListOf()
 }

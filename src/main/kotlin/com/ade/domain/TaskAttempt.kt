@@ -30,8 +30,10 @@ enum class AttemptStatus {
     INTERRUPTED,
 }
 
-// 꺼낸 작업과 그 작업을 위해 만든 시도.
+// 꺼낸 작업과 그 작업의 시도.
 class ClaimedTask(
     val task: Task,
     val attempt: TaskAttempt,
+    // true면 이 시도의 agent는 이미 끝났고 고친 파일이 작업 공간에 있다. 그 뒤에 서버가 멈췄다. 검증부터 이어서 한다.
+    val agentFinished: Boolean,
 )

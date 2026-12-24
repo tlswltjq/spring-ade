@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.GitHubConnection
+import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequests
 import com.ade.domain.Task
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -9,6 +10,7 @@ import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
+import tools.jackson.databind.JsonNode
 
 // GitHub REST API로 PR을 찾고 연다.
 @Component
@@ -30,8 +32,17 @@ class HttpPullRequests(
         .uri("/repos/${task.repo}/pulls")
         .contentType(MediaType.APPLICATION_JSON)
         .body(NewPullRequestJson(title, head = task.branchName, base = task.baseBranch, body = body))
-        .exchange { _, response -> response.read(201, object : ParameterizedTypeReference<PullRequestJson>() {}) }
+        .exchange { _, response ->
+            if (response.statusCode.value() == 422) throw PullRequestRejectedException(reason(response.bodyTo(JsonNode::class.java)))
+            response.read(201, object : ParameterizedTypeReference<PullRequestJson>() {})
+        }
         .htmlUrl
+
+    // 예: {"message":"Validation Failed","errors":[{"message":"No commits between main and ade/task-…"}]}
+    private fun reason(error: JsonNode?): String {
+        val details: List<String> = error?.path("errors")?.values().orEmpty().map { it.path("message").asString("") }.filter { it.isNotBlank() }
+        return details.ifEmpty { listOf(error?.path("message")?.asString("").orEmpty()) }.joinToString(", ").take(300)
+    }
 
     private fun <T : Any> RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse.read(expected: Int, type: ParameterizedTypeReference<T>): T {
         // GitHub는 거절한 이유를 본문에 적는다.

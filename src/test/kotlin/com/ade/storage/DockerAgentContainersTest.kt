@@ -241,6 +241,19 @@ class DockerAgentContainersTest(
     }
 
     @Test
+    @DisplayName("같은 작업의 container가 남아 있으면 지우고 띄운다. 죽은 서버가 부탁한 container가 늦게 떴을 때다")
+    fun removesLateContainerOfSameTask() {
+        listOf("att_1", "att_2").forEach { start("echo ready; sleep 600", attempt = it).process.inputStream.bufferedReader().readLine() }
+        val late: String = running("att_1")
+
+        start("echo ready; sleep 600").process.inputStream.bufferedReader().readLine()
+
+        assertFalse(running("att_1").isBlank() || running("att_1") == late)
+        // 다른 작업의 것은 그대로다.
+        assertTrue(running("att_2").isNotBlank())
+    }
+
+    @Test
     @DisplayName("image가 없거나, network가 밖으로 열려 있거나, proxy가 돌지 않으면 거절한다")
     fun verifiesEnvironment() {
         containers.verifyEnvironment()
@@ -270,7 +283,7 @@ class DockerAgentContainersTest(
     )
 
     private fun attempt(id: String) = TaskAttempt(
-        AttemptId(id), TaskId("tsk_1"), 1,
+        AttemptId(id), TaskId("tsk_$id"), 1,
         AgentProfile("agent", AgentExecutor.CLAUDE_CLI, "model", "resource", BillingType.API_KEY, null, listOf("Edit"), Duration.ofMinutes(1), BigDecimal.ONE), Instant.EPOCH,
     )
 }

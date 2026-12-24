@@ -46,10 +46,11 @@ class Task(
 value class TaskId(val value: String)
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
+// 실행 중에 서버가 멈췄으면 RUNNING -> QUEUED로 돌아가 다시 기다린다.
 enum class TaskStatus {
     // 접수됐고 worker가 꺼내기를 기다린다.
     QUEUED,
-    // agent가 실행 중이다.
+    // worker가 맡아 agent를 실행하거나, 검증하거나, push하고 있다.
     RUNNING,
     // 변경을 push했고 PR은 아직 없다.
     PUSHED,
@@ -63,7 +64,7 @@ enum class TaskStatus {
 
     fun canMoveTo(next: TaskStatus): Boolean = when (this) {
         QUEUED -> next == RUNNING || next == FAILED
-        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED
+        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED
         PUSHED -> next == PR_OPENED || next == FAILED
         PR_OPENED, NO_CHANGES, FAILED -> false
     }

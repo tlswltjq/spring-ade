@@ -16,6 +16,9 @@ interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     fun prepare(task: Task): Workspace
 
+    // 만들어 둔 작업 공간이 남아 있는지. 서버를 멈춘 사이에 지워졌을 수 있다.
+    fun exists(task: Task): Boolean
+
     // 만들어 둔 작업 공간을 돌려준다.
     fun get(task: Task): Workspace
 
@@ -26,9 +29,12 @@ interface WorkspaceManager {
     // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
     fun removeIgnoredFiles(task: Task)
 
-    // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 바뀐 파일이 없으면 아무것도 하지 않고 false다.
+    // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 이미 push한 것이 있으면 대신한다. 바뀐 파일이 없으면 아무것도 하지 않고 false다.
     // 내보내면 안 되는 것이 들어 있으면 ChangeRejectedException이다.
     fun push(task: Task, message: String): Boolean
+
+    // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다. 두면 다음 git이 실패한다.
+    fun cleanUp()
 
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)

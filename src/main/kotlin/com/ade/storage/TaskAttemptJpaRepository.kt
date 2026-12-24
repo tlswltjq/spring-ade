@@ -6,9 +6,6 @@ import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 
 interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
-    @Query("select coalesce(max(a.attemptNumber), 0) from TaskAttemptEntity a where a.taskId = :taskId")
-    fun findLastNumber(taskId: String): Int
-
     fun findByTaskIdOrderByAttemptNumber(taskId: String): List<TaskAttemptEntity>
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)

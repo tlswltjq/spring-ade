@@ -9,9 +9,13 @@ import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.WorkspaceRoot
+import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.util.Base64
 import org.slf4j.Logger
@@ -21,6 +25,7 @@ import org.springframework.util.FileSystemUtils
 
 // 저장소마다 clone 하나를 두고, 작업마다 worktree를 만든다.
 //   <root>/repos/<owner>/<name>   서버만 쓰는 clone. 처음 쓸 때 받는다.
+//   <root>/partial                받는 중인 clone
 //   <root>/tasks/<작업 id>        작업의 worktree
 //   <root>/git/<작업 id>          agent에게 보여 줄 git 저장소
 @Component
@@ -33,6 +38,7 @@ class GitWorkspaceManager(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
     private val git = CommandLine("git", Duration.ofMinutes(10), gitEnvironment(gitHubConnection))
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
+    private val partialRoot: Path = root.resolve("partial")
 
     override fun prepare(task: Task): Workspace {
         val clone: Path = clonePath(task)
@@ -56,6 +62,9 @@ class GitWorkspaceManager(
         createAgentGit(task, clone, directory)
         return get(task)
     }
+
+    override fun exists(task: Task): Boolean =
+        Files.isDirectory(worktreePath(task)) && Files.isDirectory(gitDirectory(task))
 
     override fun get(task: Task): Workspace = Workspace(worktreePath(task), task.branchName, agentGitPath(task))
 
@@ -94,16 +103,16 @@ class GitWorkspaceManager(
         if (diff.contains(agentCredential.value)) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
+        // 이 branch는 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
         val tree: String = gitInWorktree(task, "write-tree").trim()
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
-        gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "$commit:refs/heads/${task.branchName}")
+        gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
         return true
     }
 
     // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
     private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String {
-        val gitDirectory: Path = clonePath(task).resolve(".git/worktrees").resolve(task.id.value)
-        return git.run(worktreePath(task), "--git-dir=$gitDirectory", "--work-tree=${worktreePath(task)}", *arguments, input = input)
+        return git.run(worktreePath(task), "--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}", *arguments, input = input)
     }
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
@@ -121,6 +130,35 @@ class GitWorkspaceManager(
         git.run(worktree, *inWorktree, "reset", "--quiet", "--mixed")
     }
 
+    override fun cleanUp() {
+        FileSystemUtils.deleteRecursively(partialRoot)
+        // 서버만 강제로 끝나면 git은 하던 일을 마저 하고 lock을 지운다. 잠시 기다려도 남아 있으면 git도 함께 끝난 것이다.
+        var waits = 0
+        while (locks().isNotEmpty() && waits++ < LOCK_WAITS) Thread.sleep(LOCK_WAIT_MILLIS)
+        locks().forEach {
+            log.warn("git이 남긴 lock을 지운다: {}", it)
+            Files.deleteIfExists(it)
+        }
+    }
+
+    // clone에는 .git만 있다(--no-checkout). 작업 공간의 index를 잠그는 lock도 그 안에 있다.
+    private fun locks(): List<Path> {
+        val locks: MutableList<Path> = mutableListOf()
+        val visitor = object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (file.fileName.toString().endsWith(".lock")) locks.add(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            // 보는 사이에 git이 지웠다.
+            override fun visitFileFailed(file: Path, e: IOException): FileVisitResult = FileVisitResult.CONTINUE
+
+            override fun postVisitDirectory(directory: Path, e: IOException?): FileVisitResult = FileVisitResult.CONTINUE
+        }
+        Files.walkFileTree(root.resolve("repos"), visitor)
+        return locks
+    }
+
     // agent가 worktree의 .git을 바꿨을 수 있어 그 안에서 git을 실행하지 않는다. 폴더를 지우고 clone 쪽의 기록을 정리한다.
     override fun remove(task: Task) {
         // symbolic link는 따라가지 않고 link만 지운다.
@@ -136,8 +174,8 @@ class GitWorkspaceManager(
 
     // 받다가 서버가 꺼지면 반쯤 받은 폴더가 남는다. 다 받은 뒤에 제자리로 옮겨, 있으면 온전한 clone이게 한다.
     private fun clone(repo: String, target: Path) {
-        val partial: Path = target.resolveSibling("${target.fileName}.partial")
-        FileSystemUtils.deleteRecursively(partial)
+        // 지난번 서버의 git이 아직 받는 중일 수 있어 폴더를 함께 쓰지 않는다.
+        val partial: Path = Files.createTempDirectory(Files.createDirectories(partialRoot), "clone")
         Files.createDirectories(target.parent)
         // 줄바꿈을 바꾸지 않는다. Windows의 git은 CRLF로 바꾸기도 하는데, agent는 Linux container에서 실행된다.
         gitRemote(repo, target.parent, "clone", "--no-checkout", "--config", "core.autocrlf=false", url(repo), partial.toString())
@@ -153,11 +191,16 @@ class GitWorkspaceManager(
 
     private fun clonePath(task: Task): Path = root.resolve("repos").resolve(task.repo)
 
+    private fun gitDirectory(task: Task): Path = clonePath(task).resolve(".git/worktrees").resolve(task.id.value)
+
     private fun agentGitPath(task: Task): Path = root.resolve("git").resolve(task.id.value)
 
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
 
     companion object {
+        private const val LOCK_WAITS = 100
+        private const val LOCK_WAIT_MILLIS = 100L
+
         // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
         private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=ade@localhost")
 

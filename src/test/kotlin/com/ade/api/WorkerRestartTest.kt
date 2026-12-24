@@ -22,8 +22,8 @@ import org.testcontainers.mysql.MySQLContainer
 @Tag("db")
 class WorkerRestartTest {
     @Test
-    @DisplayName("RUNNING으로 남은 작업은 다시 켤 때 FAILED가 되고, PUSHED는 PR을 찾아 PR_OPENED가 되고, 기다리던 작업은 worker가 꺼내 실행한다")
-    fun finishesInterruptedTaskAndRunsQueued() {
+    @DisplayName("RUNNING으로 남은 작업과 PUSHED로 남은 작업, 기다리던 작업을 모두 PR까지 끝낸다")
+    fun finishesAllAfterRestart() {
         MySQLContainer("mysql:8.4").use { mysql ->
             mysql.start()
             val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
@@ -44,13 +44,12 @@ class WorkerRestartTest {
 
             start(mysql, "ade.worker.enabled=true", "ade.worker.interval=50ms").use {
                 val deadline: Instant = Instant.now().plus(Duration.ofSeconds(20))
-                while (listOf("tsk_2", "tsk_3").any { status("task", it, jdbcClient) != "PR_OPENED" }) {
-                    assertTrue(Instant.now().isBefore(deadline), "worker가 기다리던 작업이나 push한 작업을 끝내지 않았다")
+                while (listOf("tsk_1", "tsk_2", "tsk_3").any { status("task", it, jdbcClient) != "PR_OPENED" }) {
+                    assertTrue(Instant.now().isBefore(deadline), "worker가 작업을 모두 끝내지 않았다")
                     Thread.sleep(50)
                 }
             }
 
-            assertEquals("FAILED", status("task", "tsk_1", jdbcClient))
             assertEquals("INTERRUPTED", status("task_attempt", "att_1", jdbcClient))
         }
     }

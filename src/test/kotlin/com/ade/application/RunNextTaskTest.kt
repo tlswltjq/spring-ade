@@ -14,6 +14,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResult
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
+import com.ade.domain.Recovery
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskClaimer
 import com.ade.domain.Workspace
@@ -50,7 +51,7 @@ import tools.jackson.databind.json.JsonMapper
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
 class RunNextTaskTest(
     @param:Autowired private val runNextTask: RunNextTask,
-    @param:Autowired private val finishInterruptedTasks: FinishInterruptedTasks,
+    @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -68,7 +69,7 @@ class RunNextTaskTest(
         transactionTemplate.executeWithoutResult {
             listOf(
                 "set foreign_key_checks = 0", "truncate table task_attempt_usage", "truncate table task_attempt_quota",
-                "truncate table task_attempt", "set foreign_key_checks = 1",
+                "truncate table task_attempt_check", "truncate table task_attempt", "set foreign_key_checks = 1",
             ).forEach { jdbcClient.sql(it).update() }
         }
         jdbcClient.sql("delete from task").update()
@@ -206,7 +207,7 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("서버가 멈추는 중에 난 예외는 실패로 적지 않는다. RUNNING으로 두어 다음에 시작할 때 서버 중단으로 끝낸다")
+    @DisplayName("서버가 멈추는 중에 난 예외는 실패로 적지 않는다. RUNNING으로 두어 다음에 시작할 때 다시 기다리게 한다")
     fun leavesRunningWhenInterrupted() {
         insertTask("tsk_1")
         agentRunner.behavior = {
@@ -348,23 +349,63 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("서버 중단을 처리하면 RUNNING만 끝내고, 이미 성공한 시도와 나머지 작업은 그대로 둔다")
-    fun finishesOnlyRunning() {
+    @DisplayName("agent를 실행하다 서버가 멈췄으면 새 시도로 처음부터 실행한다. RUNNING이 아닌 작업은 그대로 둔다")
+    fun restartsInterruptedAgent() {
         insertTask("tsk_running", issue = 1, status = "RUNNING")
         insertAttempt("att_1", "tsk_running", number = 1, status = "RUNNING")
-        insertTask("tsk_agent_done", issue = 2, status = "RUNNING")
-        insertAttempt("att_2", "tsk_agent_done", number = 1, status = "SUCCEEDED")
-        insertTask("tsk_pushed", issue = 3, status = "PUSHED")
-        insertTask("tsk_queued", issue = 4)
+        listOf("QUEUED", "PUSHED", "FAILED", "NO_CHANGES").forEachIndexed { index, status -> insertTask("tsk_$status", issue = index + 2, status = status) }
+        // 하다 만 작업 공간이 남아 있어도 이어서 쓰지 않는다.
+        workspaceManager.remaining += "tsk_running"
 
-        assertEquals(2, finishInterruptedTasks.execute())
+        val recovery: Recovery = recoverInterruptedTasks.execute()
 
-        assertEquals("FAILED|실행 중에 서버가 멈췄습니다.|-", task("tsk_running"))
-        assertEquals("1|INTERRUPTED|실행 중에 서버가 멈췄습니다.|-", attempt("tsk_running"))
-        assertEquals("FAILED|실행 중에 서버가 멈췄습니다.|-", task("tsk_agent_done"))
-        assertEquals("1|SUCCEEDED|-|-", attempt("tsk_agent_done"))
-        assertEquals("PUSHED|-|-", task("tsk_pushed"))
-        assertEquals("QUEUED|-|-", task("tsk_queued"))
+        assertEquals("1 0", "${recovery.resumed} ${recovery.failed}")
+        assertEquals("QUEUED|-|-", task("tsk_running"))
+        listOf("QUEUED", "PUSHED", "FAILED", "NO_CHANGES").forEach { assertEquals("$it|-|-", task("tsk_$it")) }
+        jdbcClient.sql("delete from task where id = 'tsk_QUEUED'").update()
+
+        runNextTask.execute()
+
+        assertEquals(listOf("tsk_running"), agentRunner.ran)
+        assertEquals(listOf("1|INTERRUPTED|실행 중에 서버가 멈췄습니다.|-", "2|SUCCEEDED|-|고쳤다"), attempts("tsk_running"))
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_running"))
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 뒤에 서버가 멈췄으면 agent를 다시 실행하지 않고 검증부터 한다. 작업 공간이 없어졌으면 새 시도로 실행한다")
+    fun resumesFromVerification() {
+        listOf("tsk_kept", "tsk_lost").forEachIndexed { index, id ->
+            insertTask(id, issue = index + 1, waitedSeconds = 2 - index, status = "RUNNING")
+            insertAttempt("att_$id", id, number = 1, status = "SUCCEEDED")
+        }
+        workspaceManager.remaining += "tsk_kept"
+        recoverInterruptedTasks.execute()
+
+        runNextTask.execute()
+        assertEquals(emptyList<String>(), agentRunner.ran)
+        assertEquals(listOf("sample-image auth: ./gradlew unitTest"), checkRunner.ran)
+        assertEquals(listOf("1|SUCCEEDED|-|-"), attempts("tsk_kept"))
+
+        runNextTask.execute()
+        assertEquals(listOf("tsk_lost"), agentRunner.ran)
+        assertEquals(listOf("1|SUCCEEDED|-|-", "2|SUCCEEDED|-|고쳤다"), attempts("tsk_lost"))
+
+        listOf("tsk_kept", "tsk_lost").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
+    }
+
+    @Test
+    @DisplayName("agent를 실행하는 중에 서버가 연달아 세 번 멈추면 FAILED로 끝낸다. 그 사이에 다르게 끝난 시도가 있으면 거기서부터 다시 센다")
+    fun stopsAfterRepeatedInterruptions() {
+        listOf("tsk_1" to "INTERRUPTED", "tsk_2" to "FAILED").forEachIndexed { index, (id, second) ->
+            insertTask(id, issue = index + 1, status = "RUNNING")
+            listOf("INTERRUPTED", second, "INTERRUPTED", "RUNNING").drop(if (index == 0) 1 else 0)
+                .forEachIndexed { order, status -> insertAttempt("att_${index}_$order", id, number = order + 1, status = status) }
+        }
+
+        recoverInterruptedTasks.execute()
+
+        assertEquals("FAILED|agent를 실행하는 중에 서버가 연달아 3번 멈췄습니다.|-", task("tsk_1"))
+        assertEquals("QUEUED|-|-", task("tsk_2"))
     }
 
     private fun insertTask(id: String, issue: Int = 1, waitedSeconds: Int = 0, status: String = "QUEUED") {
@@ -387,10 +428,12 @@ class RunNextTaskTest(
         .sql("select concat_ws('|', status, ifnull(failure_reason, '-'), ifnull(pr_url, '-')) from task where id = ?")
         .param(id).query(String::class.java).single()
 
-    private fun attempt(taskId: String): String = jdbcClient
+    private fun attempt(taskId: String): String = attempts(taskId).single()
+
+    private fun attempts(taskId: String): List<String> = jdbcClient
         .sql(
             "select concat_ws('|', attempt_number, status, ifnull(failure_reason, '-'), ifnull(final_response, '-')) " +
-                "from task_attempt where task_id = ?",
+                "from task_attempt where task_id = ? order by attempt_number",
         )
-        .param(taskId).query(String::class.java).single()
+        .param(taskId).query(String::class.java).list().filterNotNull()
 }

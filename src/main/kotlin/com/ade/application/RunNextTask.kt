@@ -2,10 +2,8 @@ package com.ade.application
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentOutcome
-import com.ade.domain.AgentResult
 import com.ade.domain.AttemptRunner
 import com.ade.domain.ChangeVerifier
-import com.ade.domain.CheckRun
 import com.ade.domain.ClaimedTask
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskDeliverer
@@ -23,10 +21,10 @@ class RunNextTask(
 ) {
     fun execute(): Boolean {
         val claimed: ClaimedTask = taskClaimer.claim() ?: return false
-        val result: AgentResult = attemptRunner.run(claimed)
-        if (result.outcome == AgentOutcome.SUCCEEDED) {
-            val passed: List<CheckRun> = changeVerifier.verify(claimed) ?: return true
-            taskDeliverer.deliver(claimed.task, passed)
+        // 서버가 멈췄다 켜졌으면 agent는 이미 끝났을 수 있다. 그 뒤의 단계는 다시 해도 결과가 같다.
+        val agentSucceeded: Boolean = claimed.agentFinished || attemptRunner.run(claimed).outcome == AgentOutcome.SUCCEEDED
+        if (agentSucceeded && changeVerifier.verify(claimed)) {
+            taskDeliverer.deliver(claimed.task)
         }
         return true
     }

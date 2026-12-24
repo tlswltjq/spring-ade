@@ -7,6 +7,7 @@ import com.ade.domain.AttemptId
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.BillingType
+import com.ade.domain.PassedCheck
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
@@ -49,9 +50,6 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
-    // 그 작업의 마지막 시도 번호. 시도가 없으면 0이다.
-    fun lastNumber(taskId: TaskId): Int = taskAttemptJpaRepository.findLastNumber(taskId.value)
-
     // 그 작업의 시도. 번호 순서다.
     fun findAll(taskId: TaskId): List<AttemptRecord> =
         taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value).map { toRecord(it) }
@@ -79,6 +77,14 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
+    // 통과한 검증을 저장한다. 다시 검증했으면 앞의 것을 대신한다.
+    fun saveChecks(id: AttemptId, checks: List<PassedCheck>) {
+        val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
+        entity.checks.clear()
+        checks.mapTo(entity.checks) { TaskAttemptCheck(it.directory, it.command) }
+        entityManager.flush()
+    }
+
     // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다.
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
@@ -101,5 +107,6 @@ class TaskAttemptRepository(
         finalResponse = entity.finalResponse,
         usage = entity.usageComplete?.let { complete -> AgentUsage(entity.usages.map { it.toUsage() }, complete) },
         quotas = entity.quotas.map { it.toQuota() },
+        checks = entity.checks.map { it.toPassedCheck() },
     )
 }

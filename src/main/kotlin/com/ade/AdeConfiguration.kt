@@ -5,6 +5,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.GitHubConnection
+import com.ade.domain.RecoveryPolicy
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
@@ -24,6 +25,9 @@ class AdeConfiguration {
                 TargetRepository(repository.name, repository.baseBranch, repository.image ?: properties.container.image, checks)
             },
         )
+
+    @Bean
+    fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions)
 
     @Bean
     @ConditionalOnWorker

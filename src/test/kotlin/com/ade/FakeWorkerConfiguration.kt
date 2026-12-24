@@ -150,6 +150,10 @@ class FakeWorkspaceManager : WorkspaceManager {
         return get(task)
     }
 
+    override fun exists(task: Task): Boolean = task.id.value in remaining
+
+    override fun cleanUp() {}
+
     override fun get(task: Task) = Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
 
     override fun changedFiles(task: Task): List<String> = changedFiles

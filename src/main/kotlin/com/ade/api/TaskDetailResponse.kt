@@ -38,6 +38,8 @@ class AttemptResponse(
     // 읽지 못했으면 null이다.
     val usage: UsageResponse?,
     val quotas: List<QuotaResponse>,
+    // 서버가 실행해 통과한 검증.
+    val checks: List<CheckResponse>,
 ) {
     companion object {
         fun from(attempt: AttemptRecord) = AttemptResponse(
@@ -57,9 +59,15 @@ class AttemptResponse(
             finalResponse = attempt.finalResponse,
             usage = attempt.usage?.let { usage -> UsageResponse(usage.complete, usage.models.map { ModelUsageResponse.from(it) }) },
             quotas = attempt.quotas.map { QuotaResponse.from(it) },
+            checks = attempt.checks.map { CheckResponse(it.directory, it.command) },
         )
     }
 }
+
+class CheckResponse(
+    val directory: String,
+    val command: String,
+)
 
 class UsageResponse(
     // false면 실행이 도중에 끊겨 일부만 셌다. 실제로는 더 썼을 수 있다.

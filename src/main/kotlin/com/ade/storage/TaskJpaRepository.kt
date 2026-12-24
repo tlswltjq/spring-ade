@@ -30,11 +30,4 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
             "t.updatedAt = :updatedAt where t.taskId = :id and t.status = :from",
     )
     fun updateStatus(id: String, from: String, status: String, failureReason: String?, prUrl: String?, updatedAt: Instant): Int
-
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(
-        "update TaskEntity t set t.status = 'FAILED', t.failureReason = :failureReason, t.updatedAt = :updatedAt " +
-            "where t.status = 'RUNNING'",
-    )
-    fun failRunning(failureReason: String, updatedAt: Instant): Int
 }

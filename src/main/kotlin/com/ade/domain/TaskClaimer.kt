@@ -11,12 +11,14 @@ import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 // 가장 오래 기다린 작업을 하나 꺼내 RUNNING으로 바꾸고 실행 시도를 만든다. 기다리는 작업이 없으면 null이다.
+// 지난번에 agent가 끝난 뒤 서버가 멈춘 작업이면 새 시도를 만들지 않고 그 시도를 이어 간다.
 @Component
 @ConditionalOnWorker
 class TaskClaimer(
     private val taskRepository: TaskRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
+    private val workspaceManager: WorkspaceManager,
     private val agentProfile: AgentProfile,
     private val clock: Clock,
 ) {
@@ -26,14 +28,19 @@ class TaskClaimer(
     fun claim(): ClaimedTask? {
         val queued: Task = taskRepository.lockNextQueued() ?: return null
         val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
+        val last: AttemptRecord? = taskAttemptRepository.findAll(task.id).lastOrNull()
+        if (last?.status == AttemptStatus.SUCCEEDED && workspaceManager.exists(task)) {
+            // agent는 다시 실행하지 않으므로 지금의 설정을 담아도 된다.
+            return ClaimedTask(task, TaskAttempt(last.id, task.id, last.number, agentProfile, last.startedAt), agentFinished = true)
+        }
         val attempt = TaskAttempt(
             id = AttemptId("att_" + UUID.randomUUID().toString().replace("-", "")),
             taskId = task.id,
-            number = taskAttemptRepository.lastNumber(task.id) + 1,
+            number = (last?.number ?: 0) + 1,
             agent = agentProfile,
             startedAt = Instant.now(clock),
         )
         taskAttemptRepository.append(attempt)
-        return ClaimedTask(task, attempt)
+        return ClaimedTask(task, attempt, agentFinished = false)
     }
 }
