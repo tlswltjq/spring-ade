@@ -71,13 +71,13 @@ class HttpPullRequestsTest {
         fun read(vararg changes: Pair<String, String>): String {
             gitHub.changes[1] = changes.toMap()
             val found: PullRequestSnapshot = pullRequests.read("octo/sample", 1)
-            return "${found.state} ${found.headCommit} ${found.endedAt}"
+            return "${found.state} ${found.headCommit} ${found.endedAt} from ${found.openedAt}"
         }
 
-        assertEquals("OPEN head of ade/task-tsk_1 null", read())
+        assertEquals("OPEN head of ade/task-tsk_1 null from 2026-01-01T00:00:00Z", read())
         // 병합한 PR에는 닫은 때도 함께 온다.
-        assertEquals("MERGED head of ade/task-tsk_1 2026-01-01T00:00:00Z", read("merged_at" to "2026-01-01T00:00:00Z", "closed_at" to "2026-01-01T00:00:01Z"))
-        assertEquals("CLOSED head of ade/task-tsk_1 2026-01-02T00:00:00Z", read("closed_at" to "2026-01-02T00:00:00Z"))
+        assertEquals("MERGED head of ade/task-tsk_1 2026-01-01T00:00:00Z from 2026-01-01T00:00:00Z", read("merged_at" to "2026-01-01T00:00:00Z", "closed_at" to "2026-01-01T00:00:01Z"))
+        assertEquals("CLOSED head of ade/task-tsk_1 2026-01-02T00:00:00Z from 2026-01-01T00:00:00Z", read("closed_at" to "2026-01-02T00:00:00Z"))
         assertThrows(IllegalStateException::class.java) { pullRequests.read("octo/sample", 2) }
     }
 

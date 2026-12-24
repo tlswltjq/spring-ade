@@ -11,6 +11,7 @@ class PullRequest(
     val headCommit: String?,
     // 서버가 만들지 않은 commit의 수. 기준 branch를 합친 것은 세지 않는다.
     val personCommits: Int,
+    // 아직 읽지 않았으면 서버가 PR을 열거나 찾은 때다. 읽으면 GitHub가 알려 준 때로 바꾼다.
     val openedAt: Instant,
     // 병합했거나 닫은 때. 열려 있으면 없다.
     val endedAt: Instant?,
@@ -33,6 +34,7 @@ enum class PullRequestState {
 class PullRequestSnapshot(
     val state: PullRequestState,
     val headCommit: String,
+    val openedAt: Instant,
     // 열려 있으면 없다.
     val endedAt: Instant?,
 )

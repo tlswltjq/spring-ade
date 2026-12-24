@@ -35,6 +35,7 @@ import com.ade.domain.WorkspaceManager
 import com.ade.domain.pathProblem
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.springframework.boot.test.context.TestConfiguration
@@ -130,7 +131,7 @@ class FakePullRequests : PullRequests {
     fun reset() {
         find = { null }
         open = { PR_URL }
-        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, endedAt = null) }
+        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null) }
         personCommits = 0
         bodies.clear()
     }
@@ -149,6 +150,7 @@ class FakePullRequests : PullRequests {
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
         val HEAD: String = "a".repeat(40)
+        val OPENED_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
         private val CHECK = Regex("- `(.+)`에서 `(.+)`")
     }
 }

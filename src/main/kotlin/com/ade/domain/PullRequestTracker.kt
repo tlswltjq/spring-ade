@@ -31,7 +31,8 @@ class PullRequestTracker(
             track(it)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
-            log.warn("PR을 읽지 못했다. 나중에 다시 한다: task={}", it.taskId.value, e)
+            // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
+            log.warn("PR을 읽지 못했다. 나중에 다시 한다: task={}, pr={}, {}", it.taskId.value, it.number, e.toString())
         }
     }
 
@@ -42,7 +43,7 @@ class PullRequestTracker(
         val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repo, known.number)
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, personCommits)
-            if (now.endedAt != null) runMetrics.pullRequestEnded(now.state, Duration.between(known.openedAt, now.endedAt), personCommits > 0)
+            if (now.endedAt != null) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
         }
     }
 

@@ -27,7 +27,7 @@ class PullRequestEntity(
     var personCommits: Int,
 
     @Column(name = "opened_at", nullable = false)
-    val openedAt: Instant,
+    var openedAt: Instant,
 
     @Column(name = "ended_at")
     var endedAt: Instant?,

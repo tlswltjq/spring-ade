@@ -20,6 +20,6 @@ create table pull_request (
     key ix_pull_request_check (state, checked_at)
 ) engine = InnoDB default charset = utf8mb4 collate = utf8mb4_0900_bin;
 
--- 이미 연 PR도 따라간다. 연 때는 적어 두지 않아, PR_OPENED가 된 때를 쓴다.
+-- 이미 연 PR도 따라간다. 연 때는 GitHub에서 읽을 때까지 PR_OPENED가 된 때로 둔다.
 insert into pull_request (task_id, pr_number, state, person_commits, opened_at)
 select id, substring_index(pr_url, '/', -1), 'OPEN', 0, updated_at from task where status = 'PR_OPENED' and pr_url regexp '/[0-9]{1,9}$';

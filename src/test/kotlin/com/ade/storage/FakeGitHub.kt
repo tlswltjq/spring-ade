@@ -93,7 +93,8 @@ class FakeGitHub : AutoCloseable {
         val change: Map<String, String> = changes[number].orEmpty()
         exchange.answer(
             200,
-            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
+            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to "2026-01-01T00:00:00Z",
+                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
         )
     }
 

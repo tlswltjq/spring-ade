@@ -49,6 +49,7 @@ class PullRequestRepository(
         entity.state = snapshot.state.name
         entity.headCommit = snapshot.headCommit
         entity.personCommits = personCommits
+        entity.openedAt = snapshot.openedAt
         entity.endedAt = snapshot.endedAt
         entityManager.flush()
     }
