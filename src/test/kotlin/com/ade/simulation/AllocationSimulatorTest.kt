@@ -14,7 +14,7 @@ class AllocationSimulatorTest {
     @DisplayName("같은 작업 목록이면 결과가 같고, 어느 방식이든 동시 실행 수와 예산을 넘기지 않는다")
     fun repeatsWithinLimits() {
         for (mode: SelectionMode in listOf(SelectionMode.AUTOMATIC, SelectionMode.ORDERED)) {
-            val results: List<SimulationResult> = List(2) { AllocationScenario.run(mode, AllocationScenario.RESOURCES.reversed(), AllocationScenario.jobs({ 50 }, seed = 1)) }
+            val results: List<SimulationResult> = List(2) { AllocationScenario.run(mode, AllocationScenario.RESOURCES.reversed(), AllocationScenario.jobs({ 50 }, seed = 1), workers = 5) }
 
             val (first, second) = results.map { "${it.finished} ${it.limitHits} ${it.lostQuota} ${it.spentUsd} ${it.medianWaitMinutes}" }
             assertEquals(first, second)

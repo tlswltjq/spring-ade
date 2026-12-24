@@ -53,6 +53,7 @@ class AllocationSimulator(
             finished = finished,
             limitHits = limitHits,
             lostQuota = resources.sumOf { it.lostQuota },
+            remainingQuota = resources.sumOf { it.remainingQuota },
             spentUsd = resources.sumOf { it.spentUsd },
             medianWaitMinutes = jobs.map { waits[it] ?: (duration.toMinutes() - it.arrivesAt) }.sorted()[jobs.size / 2],
             overbooked = overbooked,
@@ -134,6 +135,8 @@ class SimulationResult(
     val limitHits: Int,
     // 초기화되거나 기간이 끝날 때 남아 있던 7일 한도의 합. 1이면 구독 하나의 한 주 치다.
     val lostQuota: Double,
+    // 실험이 끝날 때 아직 초기화되지 않고 남아 있던 7일 한도의 합. 이만큼은 사라진 것도 쓴 것도 아니다.
+    val remainingQuota: Double,
     val spentUsd: BigDecimal,
     // 끝내지 못한 작업은 실험이 끝날 때까지 기다린 것으로 센다.
     val medianWaitMinutes: Long,
@@ -154,6 +157,7 @@ private class ResourceRun(simulated: SimulatedResource) {
 
     var lostQuota = 0.0
         private set
+    val remainingQuota: Double get() = windows.lastOrNull()?.takeUnless { expired }?.let { 1 - it.used } ?: 0.0
     var spentUsd: BigDecimal = BigDecimal.ZERO
         private set
     var lastQuotas: List<LastQuota> = emptyList()
