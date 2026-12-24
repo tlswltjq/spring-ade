@@ -27,6 +27,8 @@ class ResourceResponse(
     val budget: BudgetResponse?,
     // 마지막으로 읽은 한도. 읽은 적이 없으면 비어 있다.
     val quotas: List<LastQuotaResponse>,
+    // 마지막으로 사용 한도에 걸린 것. 걸린 적이 없으면 null이다.
+    val lastLimit: LastLimitResponse?,
 ) {
     companion object {
         fun from(state: ResourceState) = with(state) {
@@ -40,6 +42,7 @@ class ResourceResponse(
                     BudgetResponse(total, usage.reservedUsd, usage.chargedUsd, total - usage.reservedUsd - usage.chargedUsd)
                 },
                 quotas = quotas.map { LastQuotaResponse.from(it) },
+                lastLimit = lastLimit?.let { LastLimitResponse(it.hitAt, it.expectedReset) },
             )
         }
     }
@@ -53,6 +56,12 @@ class BudgetResponse(
     val usedUsd: BigDecimal,
     // 실제로 쓴 것이 예약보다 많았으면 음수일 수 있다.
     val remainingUsd: BigDecimal,
+)
+
+class LastLimitResponse(
+    val hitAt: Instant,
+    // 이때부터 다시 쓴다. 초기화 시각을 읽지 못했으면 걸린 때부터 한 시간 뒤다.
+    val pausedUntil: Instant,
 )
 
 class LastQuotaResponse(

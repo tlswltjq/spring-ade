@@ -64,6 +64,22 @@ class ResourceChooserTest {
         assertEquals("a", chooseWith(quota(1.0, hours(1)), maxUtilization = 1.0))
     }
 
+    @Test
+    @DisplayName("한도에 걸린 자원은 초기화될 때까지 쓰지 않는다. 초기화 시각을 모르거나 이미 지난 값이면 걸리고 한 시간 뒤까지다")
+    fun waitsForLimitReset() {
+        fun chooseWith(hitAt: Instant, resetsAt: Instant?, vararg quotas: LastQuota): String =
+            choose(SelectionMode.FIXED, state("a", lastLimit = LastLimit(hitAt, resetsAt), quotas = quotas.toList()))
+
+        assertEquals("- a:LIMIT:${hours(3)}", chooseWith(hours(-1), hours(3)))
+        assertEquals("a", chooseWith(hours(-5), now))
+        assertEquals("- a:LIMIT:${hours(1)}", chooseWith(now, null))
+        assertEquals("- a:LIMIT:${hours(1)}", chooseWith(now, hours(-2)))
+        assertEquals("a", chooseWith(hours(-1), null))
+        // 다른 한도가 더 늦게 초기화되면 그때까지다.
+        assertEquals("- a:LIMIT:${hours(9)}", chooseWith(now, hours(3), quota(0.95, hours(9)), quota(0.5, hours(20))))
+        assertEquals("- a:QUOTA:${hours(9)}", chooseWith(hours(-5), now, quota(0.95, hours(9))))
+    }
+
     // 고른 자원과, 그보다 먼저 보았지만 쓸 수 없던 자원.
     private fun choose(mode: SelectionMode, vararg candidates: ResourceState): String {
         val names: List<String> = if (mode == SelectionMode.AUTOMATIC) emptyList() else candidates.map { it.resource.name }
@@ -79,10 +95,12 @@ class ResourceChooserTest {
         running: Int = 0,
         quotas: List<LastQuota> = emptyList(),
         maxUtilization: Double = 0.9,
+        lastLimit: LastLimit? = null,
     ) = ResourceState(
         AgentResource(name, type, 1, expiresAt, BigDecimal(100).takeIf { type.billing == BillingType.API_KEY }, maxUtilization),
         ResourceUsage(running, BigDecimal.ZERO, spent.toBigDecimal()),
         quotas,
+        lastLimit,
     )
 
     private fun quota(utilization: Double?, resetsAt: Instant?, readAt: Instant = now) =

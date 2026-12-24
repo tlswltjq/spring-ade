@@ -146,6 +146,10 @@ class ClaudeCliAgentRunnerTest(
         assertEquals(AgentOutcome.LIMIT_EXCEEDED, result.outcome)
         assertEquals("사용 한도에 걸렸습니다: You've hit your 5-hour limit", result.failureReason)
         assertEquals("rejected 2026-12-23T22:56:18Z", result.quotas.first().let { "${it.status} ${it.resetsAt}" })
+        assertEquals(
+            setOf("five_hour allowed 2026-12-23T22:56:18Z", "seven_day_opus rejected 2026-12-28T14:02:58Z"),
+            run("limit-of-model").quotas.map { "${it.window} ${it.status} ${it.resetsAt}" }.toSet(),
+        )
         // 잠깐의 요청 제한은 계정의 한도가 아니다.
         assertEquals(AgentOutcome.FAILED, run("too-many-requests").outcome)
     }

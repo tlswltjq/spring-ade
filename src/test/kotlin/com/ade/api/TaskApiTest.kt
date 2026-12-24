@@ -147,7 +147,7 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("자원마다 실행 중인 수, 남은 예산, 마지막으로 읽은 한도를 돌려준다. 인증 정보는 없다")
+    @DisplayName("자원마다 실행 중인 수, 남은 예산, 마지막으로 읽은 한도와 한도에 걸린 때를 돌려준다. 인증 정보는 없다")
     fun returnsResources() {
         post("""{"repo":"octo/sample","issue":1}""")
         fun insert(number: Int, status: String, resource: String, finishedAt: String?, reservedUsd: String?, chargedUsd: String?) = jdbcClient.sql(
@@ -159,10 +159,11 @@ class TaskApiTest(
         insert(1, "SUCCEEDED", "anthropic-key", "2026-01-01 00:00:00", "6", "1.5")
         insert(2, "RUNNING", "anthropic-key", null, "6", null)
         insert(3, "SUCCEEDED", "claude-main", "2026-01-01 00:00:00", null, null)
-        insert(4, "SUCCEEDED", "claude-main", "2026-01-02 00:00:00", null, null)
+        insert(4, "LIMIT_EXCEEDED", "claude-main", "2026-01-02 00:00:00", null, null)
         jdbcClient.sql(
             "insert into task_attempt_quota values ('att_3', 'five_hour', 0.1, 0.2, 'allowed', '2026-01-01 05:00:00'), " +
-                "('att_3', 'seven_day', 0.3, 0.4, 'allowed', null), ('att_4', 'five_hour', 0.5, 0.6, 'allowed', '2026-01-02 05:00:00')",
+                "('att_3', 'seven_day', 0.3, 0.4, 'allowed', null), ('att_4', 'five_hour', 0.5, 0.6, 'allowed', '2026-01-02 05:00:00'), " +
+                "('att_4', 'seven_day_opus', 0.9, 0.9, 'rejected', '2026-01-02 06:00:00')",
         ).update()
 
         val response: HttpResponse<String> = get("/resources")
@@ -173,12 +174,14 @@ class TaskApiTest(
                 """
                 [{"name":"claude-main","type":"CLAUDE_SUBSCRIPTION","concurrency":1,"running":0,"expiresAt":null,"budget":null,"quotas":[
                     {"window":"five_hour","utilization":0.600000,"status":"allowed","resetsAt":"2026-01-02T05:00:00Z","readAt":"2026-01-02T00:00:00Z"},
-                    {"window":"seven_day","utilization":0.400000,"status":"allowed","resetsAt":null,"readAt":"2026-01-01T00:00:00Z"}]},
+                    {"window":"seven_day","utilization":0.400000,"status":"allowed","resetsAt":null,"readAt":"2026-01-01T00:00:00Z"},
+                    {"window":"seven_day_opus","utilization":0.900000,"status":"rejected","resetsAt":"2026-01-02T06:00:00Z","readAt":"2026-01-02T00:00:00Z"}],
+                  "lastLimit":{"hitAt":"2026-01-02T00:00:00Z","pausedUntil":"2026-01-02T06:00:00Z"}},
                  {"name":"anthropic-key","type":"ANTHROPIC_API_KEY","concurrency":5,"running":1,
                   "expiresAt":"${LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()}",
-                  "budget":{"totalUsd":100,"reservedUsd":6.000000,"usedUsd":1.500000,"remainingUsd":92.500000},"quotas":[]},
+                  "budget":{"totalUsd":100,"reservedUsd":6.000000,"usedUsd":1.500000,"remainingUsd":92.500000},"quotas":[],"lastLimit":null},
                  {"name":"openai-key","type":"OPENAI_API_KEY","concurrency":1,"running":0,"expiresAt":null,
-                  "budget":{"totalUsd":100,"reservedUsd":0.0,"usedUsd":0.0,"remainingUsd":100.0},"quotas":[]}]
+                  "budget":{"totalUsd":100,"reservedUsd":0.0,"usedUsd":0.0,"remainingUsd":100.0},"quotas":[],"lastLimit":null}]
                 """,
             ),
             json.readTree(response.body()),

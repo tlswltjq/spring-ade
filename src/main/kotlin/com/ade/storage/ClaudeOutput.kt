@@ -81,10 +81,11 @@ class ClaudeOutput(
     }
 
     private fun readQuotas(info: JsonNode) {
-        // 한도마다의 값(unifiedWindows)은 공개된 형식에 없다. 없으면 대표 한도 하나만 읽는다.
-        val windows: Map<String, JsonNode> = info.path("unifiedWindows").properties().associate { it.key to it.value }
-            .ifEmpty { info.text("rateLimitType")?.let { mapOf(it to info) } ?: emptyMap() }
-        windows.forEach { (window, value) ->
+        // 한도마다의 값(unifiedWindows)은 공개된 형식에 없고, 모델 하나에만 걸린 한도(예: seven_day_opus)는 거기에 없이 대표 한도로만 온다. 둘 다 읽는다.
+        val representative: Map<String, JsonNode> = info.text("rateLimitType")?.let { mapOf(it to info) } ?: emptyMap()
+        val windows: Map<String, JsonNode> = representative + info.path("unifiedWindows").properties().associate { it.key to it.value }
+        // 추가 사용량은 따로 돈을 내는 것이라 구독의 한도가 아니다. 구독의 한도보다 훨씬 늦게 초기화된다.
+        windows.filterKeys { it != "overage" }.forEach { (window, value) ->
             val utilization = value.path("utilization").takeIf { it.isNumber }?.decimalValue()
             val previous: QuotaUsage? = quotaByWindow[window]
             quotaByWindow[window] = QuotaUsage(

@@ -82,7 +82,7 @@ class ResourceReserverTest(
         register(SelectionMode.AUTOMATIC)
         assertNotNull(taskClaimer.claim())
         val end: Instant = LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()
-        assertEquals("anthropic-key|배분 규칙으로 골랐습니다. 쓸 수 있는 구독이 없어 API key를 쓰고, 한도의 초기화나 마지막 날이 $end(UTC)로 가장 가깝습니다. $busy", last())
+        assertEquals("anthropic-key|배분 규칙으로 골랐습니다. 쓸 수 있는 구독이 없어 API key를 쓰고, 한도의 초기화나 마지막 날 가운데 이른 것이 ${end}입니다. $busy", last())
 
         jdbcClient.sql("update task_attempt set status = 'FAILED' where resource_name = 'claude-main'").update()
         register(SelectionMode.ORDERED, "anthropic-key", "claude-main")
