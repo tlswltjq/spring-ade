@@ -45,7 +45,7 @@ class WorkerRestartTest {
             ).update()
             jdbcClient.sql(
                 "insert into analysis (id, repo, issue_number, agent_name, status, created_at, reserved_usd) " +
-                    "values ('ana_1', 'octo/sample', 1, 'a', 'RUNNING', utc_timestamp(6), 1.2)",
+                    "values ('ana_1', 'octo/sample', 1, 'kotlin-backend', 'RUNNING', utc_timestamp(6), 1.2)",
             ).update()
             // worker를 끈 채로 다시 켜도 끊긴 분석을 끝낸다.
             start(mysql).close()
