@@ -12,12 +12,15 @@ class ResourceChooserTest {
     private val now: Instant = Instant.parse("2026-01-10T00:00:00Z")
 
     @Test
-    @DisplayName("고정과 순서는 적은 차례대로 쓸 수 있는 첫 자원을, 맡김은 구독 가운데 한도나 기간이 먼저 끝날 것을 고르고 구독이 없으면 API key를 고른다")
+    @DisplayName("고정과 순서는 적은 차례대로 쓸 수 있는 첫 자원을, 맡김은 구독 가운데 초기화 시각을 모르는 것, 한도나 기간이 먼저 끝날 것의 차례로 고르고 구독이 없으면 API key를 고른다")
     fun choosesByMode() {
         val key: ResourceState = state("key", ResourceType.ANTHROPIC_API_KEY)
         val plain: ResourceState = state("plain")
-        val expiring: ResourceState = state("expiring", expiresAt = hours(48))
+        val unused: ResourceState = state("unused", expiresAt = hours(48))
+        val expiring: ResourceState = state("expiring", expiresAt = hours(48), quotas = listOf(quota(0.5, hours(100))))
         val resetting: ResourceState = state("resetting", quotas = listOf(quota(0.5, hours(100)), quota(0.1, hours(3))))
+        // 방금 써서 5시간 한도가 곧 초기화된다.
+        val justUsed: ResourceState = state("just-used", quotas = listOf(quota(0.5, hours(100)), quota(0.1, hours(1), window = "five_hour")))
         // 이미 지난 초기화 시각은 보지 않는다.
         val reset: ResourceState = state("reset", quotas = listOf(quota(0.5, hours(-1))))
         val busy: ResourceState = state("busy", running = 1)
@@ -26,9 +29,11 @@ class ResourceChooserTest {
         assertEquals("- busy:CONCURRENCY", choose(SelectionMode.FIXED, busy))
         assertEquals("key", choose(SelectionMode.ORDERED, key, resetting))
         assertEquals("key busy:CONCURRENCY", choose(SelectionMode.ORDERED, busy, key, plain))
-        assertEquals("resetting", choose(SelectionMode.AUTOMATIC, key, plain, expiring, resetting))
-        assertEquals("expiring", choose(SelectionMode.AUTOMATIC, key, reset, plain, expiring))
-        // 알 수 있는 시각이 없으면 설정에 적은 순서다.
+        assertEquals("resetting", choose(SelectionMode.AUTOMATIC, key, expiring, resetting))
+        assertEquals("expiring", choose(SelectionMode.AUTOMATIC, key, justUsed, expiring))
+        // 한 번 써야 초기화 시각을 안다. 그런 것끼리는 기간이 먼저 끝날 것, 설정에 적은 것의 순서다.
+        assertEquals("plain", choose(SelectionMode.AUTOMATIC, key, resetting, plain))
+        assertEquals("unused", choose(SelectionMode.AUTOMATIC, key, plain, unused, resetting))
         assertEquals("reset", choose(SelectionMode.AUTOMATIC, key, reset, plain))
         assertEquals("key busy:CONCURRENCY", choose(SelectionMode.AUTOMATIC, key, busy))
         // API key끼리도 기간이 먼저 끝날 것부터 쓴다.
@@ -103,8 +108,8 @@ class ResourceChooserTest {
         lastLimit,
     )
 
-    private fun quota(utilization: Double?, resetsAt: Instant?, readAt: Instant = now) =
-        LastQuota(QuotaUsage("window", utilization?.toBigDecimal(), utilization?.toBigDecimal(), "allowed", resetsAt), readAt)
+    private fun quota(utilization: Double?, resetsAt: Instant?, readAt: Instant = now, window: String = "seven_day") =
+        LastQuota(QuotaUsage(window, utilization?.toBigDecimal(), utilization?.toBigDecimal(), "allowed", resetsAt), readAt)
 
     private fun hours(count: Long): Instant = now.plus(Duration.ofHours(count))
 }
