@@ -6,6 +6,9 @@ import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.measureTimedValue
+import kotlin.time.toJavaDuration
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -23,6 +26,7 @@ class TaskClaimer(
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
     private val resourceReserver: ResourceReserver,
+    private val runMetrics: RunMetrics,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -31,6 +35,12 @@ class TaskClaimer(
 
     // 지금 실행할 수 있는 작업이 없으면 null이다.
     fun claim(): ClaimedTask? {
+        val (claimed: ClaimedTask?, took: Duration) = measureTimedValue { findClaimable() }
+        runMetrics.searched(took.toJavaDuration(), found = claimed != null)
+        return claimed
+    }
+
+    private fun findClaimable(): ClaimedTask? {
         // 이어 갈 수 있는 작업은 자원이 없어도 꺼낸다.
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
@@ -93,7 +103,7 @@ class TaskClaimer(
         } catch (e: AgentRejectedException) {
             // 에이전트를 등록한 뒤에 자원의 설정이 바뀌었다. 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
             val reason = "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요."
-            taskMover.move(queued, TaskStatus.FAILED, failureReason = reason)
+            taskMover.move(queued, TaskStatus.FAILED, TaskFailure(FailureCause.RESOURCE_SETTING, reason))
             return Claim.Skipped
         }
         val task: Task = taskMover.move(queued, TaskStatus.RUNNING)

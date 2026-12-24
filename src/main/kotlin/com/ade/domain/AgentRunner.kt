@@ -75,6 +75,8 @@ enum class AgentOutcome(val attemptStatus: AttemptStatus) {
     SUCCEEDED(AttemptStatus.SUCCEEDED),
     FAILED(AttemptStatus.FAILED),
     TIMED_OUT(AttemptStatus.TIMED_OUT),
+    // 에이전트의 금액 상한을 넘겨 멈췄다.
+    BUDGET_EXCEEDED(AttemptStatus.FAILED),
     LIMIT_EXCEEDED(AttemptStatus.LIMIT_EXCEEDED),
     CANCELED(AttemptStatus.CANCELED),
 }

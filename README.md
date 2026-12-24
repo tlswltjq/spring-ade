@@ -305,6 +305,32 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 - 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
 - 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
 
+## 지표
+
+`GET /actuator/prometheus`로 [Prometheus](https://prometheus.io/docs/introduction/overview/)가 읽는 형식의 숫자를 내보낸다. 모으고 그리는 서버는 이 저장소에 없다. 다른 요청처럼 `127.0.0.1`에서만 받는다.
+
+| 이름 | label | 뜻 |
+| --- | --- | --- |
+| `ade_queue_size` | `kind` | 기다리는 작업(`task`)과 분석(`analysis`)의 수 |
+| `ade_queue_longest_wait_seconds` | `kind` | 가장 오래 기다린 것이 기다린 시간. 작업이 다시 기다리게 되면 그때부터 잰다. |
+| `ade_queue_wait_seconds` | `kind` | 꺼낼 때까지 기다린 시간의 분포 |
+| `ade_queue_search_seconds` | `found` | worker가 실행할 작업을 한 번 찾는 데 걸린 시간. 찾지 못했으면 `found`가 `false`다. |
+| `ade_running` | `kind` | 실행 중인 작업과 분석의 수 |
+| `ade_tasks_pushed` | | push했고 PR은 아직 없는 작업의 수. 계속 0이 아니면 GitHub에 닿지 않는 것이다. |
+| `ade_runs_seconds` | `kind`, `resource`, `outcome` | 끝난 시도와 분석이 걸린 시간과 결과. 시도는 작업 공간의 준비까지 잰다. 끊긴 것은 들지 않는다. |
+| `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. |
+| `ade_runs_interrupted_total` | `kind` | 지금까지 끊긴 시도와 분석의 수. DB에서 세어 서버를 다시 켜도 이어진다. |
+| `ade_startup_recovered` | `result` | 이번에 서버를 켤 때 정리한 끊긴 작업의 수. 다시 기다리게 했거나(`requeued`), `FAILED`나 `CANCELED`로 끝냈다. |
+| `ade_tasks_abandoned_total` | `result` | 서버가 도는 중에, 끝을 저장하지 못해 정리한 작업의 수 |
+| `ade_tokens_total` | `resource`, `model`, `type` | 쓴 token의 수 |
+| `ade_resource_running`, `ade_resource_slots` | `resource` | 자원으로 실행 중인 수와 동시에 실행할 수 있는 수 |
+| `ade_resource_budget_usd`, `ade_resource_charged_usd`, `ade_resource_reserved_usd` | `resource` | 예산, 예산에서 뺀 금액, 실행 중인 것이 예약한 금액. API key에만 있다. |
+| `ade_resource_utilization` | `resource`, `window` | 마지막으로 읽은 한도의 사용률. 초기화 시각이 지난 것은 나오지 않는다. |
+
+- 기다리는 수와 자원의 상태는 15초마다(`ade.metrics.interval`) DB에서 읽는다. DB에 닿지 않으면 그 값들이 사라진다. 나머지는 일어날 때 세고, 서버를 다시 켜면 0부터 센다.
+- 실패의 수는 `increase(ade_tasks_ended_total{status="FAILED"}[1d])`처럼 본다.
+- HTTP 요청(`http_server_requests_seconds`), DB 연결(`hikaricp_connections`), JVM의 지표도 함께 나온다.
+
 ## 코드 규칙
 
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.

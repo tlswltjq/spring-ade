@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.storage.TaskRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -11,20 +12,31 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class TaskMover(
     private val taskRepository: TaskRepository,
+    private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
     @Transactional
-    fun move(task: Task, to: TaskStatus, failureReason: String? = null, prUrl: String? = null): Task {
+    fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null): Task {
         if (!task.status.canMoveTo(to)) {
             throw IllegalTaskTransitionException(task.id, task.status, to)
         }
-        val moved: Task = task.movedTo(to, failureReason, prUrl, Instant.now(clock))
+        val moved: Task = task.movedTo(to, failure?.reason, prUrl, Instant.now(clock))
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
-        if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) return moved
+        if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {
+            count(task, moved, failure)
+            return moved
+        }
         if (running && taskRepository.finishCancel(task.id, moved.updatedAt)) {
-            return task.movedTo(TaskStatus.CANCELED, null, null, moved.updatedAt)
+            return task.movedTo(TaskStatus.CANCELED, null, null, moved.updatedAt).also { count(task, it, failure = null) }
         }
         throw IllegalTaskTransitionException(task.id, task.status, to)
+    }
+
+    private fun count(from: Task, moved: Task, failure: TaskFailure?) = when (moved.status) {
+        // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다.
+        TaskStatus.RUNNING -> runMetrics.started(RunKind.TASK, Duration.between(from.updatedAt, moved.updatedAt))
+        TaskStatus.PR_OPENED, TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
+        TaskStatus.QUEUED, TaskStatus.PUSHED -> {}
     }
 }
