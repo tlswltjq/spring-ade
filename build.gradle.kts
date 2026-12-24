@@ -125,3 +125,13 @@ tasks.register<Test>("crashTest") {
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }
+
+// 자원을 고르는 배분 규칙을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이라 agent도 DB도 쓰지 않는다.
+tasks.register<JavaExec>("allocationReport") {
+    description = "배분 규칙을 선착순과 비교한다."
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.ade.simulation.AllocationReportKt"
+    // 표가 한글이다.
+    systemProperty("stdout.encoding", "UTF-8")
+}
