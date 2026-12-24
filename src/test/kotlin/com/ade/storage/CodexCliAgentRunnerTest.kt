@@ -151,6 +151,9 @@ class CodexCliAgentRunnerTest(
         val disconnected: AgentResult = run("disconnected")
         assertEquals("gpt-6.2-sol 63/1/30/7 0.000157", usage(disconnected))
         assertFalse(disconnected.usage!!.complete)
+
+        // 다시 불러 성공해도 끊긴 호출이 쓴 것은 모른다.
+        assertEquals("SUCCEEDED false", run("reconnects").let { "${it.outcome} ${it.usage!!.complete}" })
     }
 
     @Test

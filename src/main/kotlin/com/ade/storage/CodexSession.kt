@@ -33,6 +33,9 @@ class CodexSession(
     private val checkedTools: MutableSet<String> = mutableSetOf()
     private var tokens: JsonNode? = null
 
+    // 응답을 받던 중에 끊겨 다시 부른 적이 있는지. 끊긴 호출의 token은 codex가 알려 주지 않는다.
+    private var disconnected: Boolean = false
+
     @Volatile
     private var turnId: String? = null
 
@@ -62,7 +65,8 @@ class CodexSession(
     val usage: AgentUsage
         get() = AgentUsage(
             listOfNotNull(tokens?.let { usageOf(it) }),
-            complete = violation == CodexViolation.REQUEST_REJECTED || end?.let { it.succeeded || it.limitExceeded || it.rejected } == true,
+            complete = !disconnected &&
+                (violation == CodexViolation.REQUEST_REJECTED || end?.let { it.succeeded || it.limitExceeded || it.rejected } == true),
         )
 
     fun open() = request(INITIALIZE, "initialize", mapOf("clientInfo" to mapOf("name" to "ade", "version" to "1")))
@@ -145,10 +149,13 @@ class CodexSession(
         if (item.text("type") in TOOLS && item.text("id") !in checkedTools) violate(CodexViolation.UNCHECKED_TOOL)
     }
 
-    // codex는 key가 틀린 것도 몇 분 동안 다시 시도한다. 다시 해도 같을 것이면 바로 멈춘다.
+    // codex가 다시 시도하면서 알려 주는 오류. key가 틀린 것도 몇 분 동안 다시 시도하므로, 다시 해도 같을 것이면 바로 멈춘다.
     private fun readError(params: JsonNode) {
+        if (!params.path("willRetry").asBoolean(false)) return
         val error: JsonNode = params.path("error")
-        if (!params.path("willRetry").asBoolean(false) || httpStatus(error) !in REJECTIONS) return
+        val status: Int? = httpStatus(error)
+        if (status == null) disconnected = true
+        if (status !in REJECTIONS) return
         refusal = error.text("additionalDetails") ?: error.text("message")
         violate(CodexViolation.REQUEST_REJECTED)
     }

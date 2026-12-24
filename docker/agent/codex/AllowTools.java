@@ -11,16 +11,17 @@ import java.util.regex.Pattern;
 //   Read                읽기만 하는 명령. Codex에는 파일을 읽는 도구가 따로 없어 cat, rg 같은 명령으로 읽는다.
 //   Bash(./gradlew *)   그렇게 시작하는 명령. 끝의 " *"가 없으면 똑같은 명령만이다.
 //   Bash                모든 명령.
+// 모델은 shell을 bash와 sh(dash) 가운데서 고를 수 있고, hook은 무엇을 골랐는지 모른다. 둘이 똑같이 읽는 것만 허용한다.
 // shell을 다 해석하지 않는다. 뜻이 분명하지 않은 것(치환, 파일로 보내기, background 등)은 거절한다.
 public class AllowTools {
-    // 어떤 인자를 주어도 파일을 고치거나 다른 명령을 실행하지 않는 명령.
+    // 어떤 인자를 주어도 파일을 고치거나 다른 명령을 실행하지 않는 명령. printf는 -v와 %n으로 PATH를 바꿀 수 있어 뺀다.
     private static final Set<String> READ_ONLY = Set.of(
         "cat", "head", "tail", "wc", "nl", "ls", "pwd", "cd", "grep", "stat", "cut", "tr", "echo", "true", "basename", "dirname", "realpath");
     private static final Set<String> FIND_ACTIONS = Set.of(
         "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls");
     private static final Pattern SED_PRINT = Pattern.compile("(\\d+|\\$)(,(\\d+|\\$))?p(;(\\d+|\\$)(,(\\d+|\\$))?p)*");
-    // 출력을 버리거나 합치는 것만 허용한다.
-    private static final Pattern HARMLESS_REDIRECT = Pattern.compile("(2>&1|[12&]?> ?/dev/null)(?=[\\s;|&]|$)");
+    // 출력을 버리거나 합치는 것만 허용한다. "&>"는 dash에서 background로 돌리고 다음 명령을 실행하는 것이라 뺀다.
+    private static final Pattern HARMLESS_REDIRECT = Pattern.compile("(2>&1|[12]?> ?/dev/null)(?=[\\s;|&]|$)");
 
     public static void main(String[] args) {
         try {
@@ -84,8 +85,6 @@ public class AllowTools {
             // 결과를 쓸 파일을 받지 못하게 한다.
             case "sort" -> arguments.stream().allMatch(it -> !it.startsWith("-") || it.matches("-[bdfghiMnRrsuVz]+|-[kt].*"));
             case "uniq" -> arguments.stream().allMatch(it -> it.matches("-[cdiu]+"));
-            // -v는 변수를 바꾼다. PATH를 바꾸면 뒤의 명령이 다른 것이 된다.
-            case "printf" -> !arguments.isEmpty() && !arguments.getFirst().startsWith("-");
             default -> READ_ONLY.contains(words.getFirst());
         };
     }

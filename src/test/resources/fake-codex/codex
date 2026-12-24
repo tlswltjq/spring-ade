@@ -63,6 +63,11 @@ case "${scenario:-success}" in
         notify error '"error":{"message":"Reconnecting... 2/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":401}},"additionalDetails":"unexpected status 401"},"willRetry":true'
         interrupted
         ;;
+    # 응답을 받다가 끊겨 다시 불렀다.
+    reconnects)
+        notify error '"error":{"message":"Reconnecting... 1/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}},"additionalDetails":"stream closed"},"willRetry":true'
+        tokens 100 30 7 1; message "마쳤다"; end completed
+        ;;
     disconnected) tokens 100 30 7 1; fail "stream disconnected" '{"responseStreamDisconnected":{"httpStatusCode":null}}' ;;
     slow) tokens 100 30 7 1; interrupted ;;
     # 멈추라는 요청은 듣지 않고 SIGTERM은 듣는다.
