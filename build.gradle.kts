@@ -155,3 +155,14 @@ tasks.register<JavaExec>("allocationReport") {
     // 표가 한글이다.
     systemProperty("stdout.encoding", "UTF-8")
 }
+
+// 가짜 agent로 부하를 걸고 서버가 얼마나 느려지는지 표로 출력한다. Docker로 MySQL을 띄운다. 컴퓨터마다 숫자가 달라 CI에서는 돌리지 않는다.
+//   ./gradlew loadReport -Psizes=20000x1000
+tasks.register<JavaExec>("loadReport") {
+    description = "가짜 agent로 부하를 걸어 서버의 한계를 잰다."
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.ade.load.LoadReportKt"
+    args(listOfNotNull(providers.gradleProperty("sizes").orNull))
+    systemProperty("stdout.encoding", "UTF-8")
+}
