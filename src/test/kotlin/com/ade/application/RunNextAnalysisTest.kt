@@ -5,6 +5,7 @@ import com.ade.FakeRepositorySnapshots
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AnalysisId
+import com.ade.domain.AnalysisNotCancelableException
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.ModelCallException
@@ -226,7 +227,7 @@ class RunNextAnalysisTest(
                 jdbcClient.sql("select name from resource where name = 'anthropic-key' for update").query(String::class.java).single()
                 (if (taskFirst) listOf(claimTask, analyze) else listOf(analyze, claimTask)).forEach { start ->
                     running += pool.submit<Boolean>(start)
-                    waitForLockWaits(running.size)
+                    waitForLockWaits(running.size, "select name from resource%for update")
                 }
             }
             running.forEach { it.get() }
@@ -236,11 +237,47 @@ class RunNextAnalysisTest(
         assertEquals(if (taskFirst) 1 else 0, count("task_attempt where status = 'RUNNING'"))
     }
 
-    // 자원의 행을 기다리는 연결이 그만큼 될 때까지 기다린다.
-    private fun waitForLockWaits(expected: Int) {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    @DisplayName("취소와 끝내기가 겹치면 먼저 잠근 쪽을 따른다. 받은 취소는 CANCELED로 끝나고, 끝난 뒤의 취소는 거절한다")
+    fun cancelsAtTheEnd(cancelFirst: Boolean) {
+        val id: AnalysisId = submit(1)
+        val asked = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        model.onSend = { asked.countDown(); assertTrue(answered.await(10, TimeUnit.SECONDS)) }
+        model.replies += reply("submit_plan", PLAN)
+        val waits: Array<String> = arrayOf("update analysis set status = 'CANCELED'%", "select cancel_requested from analysis%for update")
+
+        Executors.newFixedThreadPool(2).use { pool ->
+            val running: Future<Int> = pool.submit<Int> { runNextAnalysis.execute() }
+            assertTrue(asked.await(10, TimeUnit.SECONDS))
+            lateinit var cancel: Future<Boolean>
+            // 분석의 행을 잠가 두고, 둘이 정해 둔 순서로 그 앞에서 기다릴 때 푼다.
+            transactionTemplate.executeWithoutResult {
+                jdbcClient.sql("select id from analysis where id = ? for update").param(id.value).query(String::class.java).single()
+                val startCancel: () -> Unit = {
+                    cancel = pool.submit<Boolean> { try { cancelAnalysis.execute(id); true } catch (_: AnalysisNotCancelableException) { false } }
+                }
+                (if (cancelFirst) listOf(startCancel, answered::countDown) else listOf(answered::countDown, startCancel)).forEachIndexed { index, start ->
+                    start()
+                    waitForLockWaits(index + 1, *waits)
+                }
+            }
+            running.get()
+            assertEquals(cancelFirst, cancel.get())
+        }
+
+        assertEquals(if (cancelFirst) "CANCELED 0" else "SUCCEEDED 2", with(getAnalysis.execute(id).record) { "${analysis.status} ${proposals.size}" })
+    }
+
+    // 이 모양의 문장으로 잠금을 기다리는 연결이 그만큼 될 때까지 기다린다.
+    private fun waitForLockWaits(expected: Int, vararg statements: String) {
         val deadline: Instant = Instant.now().plusSeconds(10)
-        while (count("information_schema.processlist where id <> connection_id() and info like 'select name from resource%for update'") < expected) {
-            assertTrue(Instant.now().isBefore(deadline), "자원의 행을 기다리지 않는다")
+        fun waiting(): Int = statements.sumOf {
+            jdbcClient.sql("select count(*) from information_schema.processlist where id <> connection_id() and info like ?").param(it).query(Int::class.java).single()
+        }
+        while (waiting() < expected) {
+            assertTrue(Instant.now().isBefore(deadline), "잠금을 기다리지 않는다")
             Thread.sleep(20)
         }
     }
