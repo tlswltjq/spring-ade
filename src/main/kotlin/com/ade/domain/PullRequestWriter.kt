@@ -53,8 +53,14 @@ class PullRequestWriter {
 
     private fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"
-        val safe: String = MENTION_OR_CODE.replace(CLOSING_KEYWORDS.replace(response, "")) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
+        val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(response)) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
         return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH) + "\n\n(길어서 뒤를 잘랐다)"
+    }
+
+    // 단어를 지우면 그 앞의 단어가 새로 이슈 번호 앞에 올 수 있다. 예: "fix: closes #12". 더 지울 것이 없을 때까지 한다.
+    private tailrec fun removeClosingKeywords(text: String): String {
+        val removed: String = CLOSING_KEYWORD.replace(text, "")
+        return if (removed == text) text else removeClosingKeywords(removed)
     }
 
     companion object {
@@ -64,18 +70,18 @@ class PullRequestWriter {
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'
 
-        // 이슈 번호 앞에서 이슈를 닫는 단어. 잇달아 나오면 함께 지운다. 예: "Fixes #12", "fix: closes owner/name#12", "**Resolved** https://github.com/owner/name/issues/12"
+        // 이슈 번호 앞에서 이슈를 닫는 단어. 예: "Fixes #12", "closes: owner/name#12", "**Resolved** https://github.com/owner/name/issues/12"
         // code 안에 있어도 지운다. GitHub가 code로 보는 곳을 정확히 가려내기 어렵고, 지워도 잃는 것이 없다.
-        private val CLOSING_KEYWORDS = Regex(
-            """(?:(?<![A-Za-z0-9])(?:(?<mark>\*\*|__|\*|_)KEYWORD:?\k<mark>:?|KEYWORD:?)\s*)+"""
+        private val CLOSING_KEYWORD = Regex(
+            """(?<![A-Za-z0-9])(?:(?<mark>\*\*|__|\*|_)KEYWORD:?\k<mark>:?|KEYWORD:?)\s*"""
                 .replace("KEYWORD", "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)") +
                 """(?=[*_\[(<]*(?:(?:[\w.-]+/[\w.-]+)?#|GH-|https?://github\.com/[\w.-]+/[\w.-]+/issues/)\d)""",
             RegexOption.IGNORE_CASE,
         )
 
-        // code는 GitHub도 사용자를 부르지 않고 글자 그대로 두므로 먼저 찾아 건너뛴다.
+        // code는 GitHub도 사용자를 부르지 않고 글자 그대로 두므로 먼저 찾아 건너뛴다. 여는 줄에 backtick이 더 있으면 code block이 아니다.
         private val MENTION_OR_CODE = Regex(
-            """^ {0,3}```[\s\S]*?(?:^ {0,3}```|\z)|`[^`\n]+`|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])""",
+            """^ {0,3}```[^`\n]*$[\s\S]*?(?:^ {0,3}```|\z)|`[^`\n]+`|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])""",
             RegexOption.MULTILINE,
         )
     }

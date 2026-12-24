@@ -64,6 +64,7 @@ class PullRequestWriterTest {
             "fixed [#12](https://example.com)" to "[#12](https://example.com)",
             "Fixes the bug in #12, prefix #12, 12 fixes" to "Fixes the bug in #12, prefix #12, 12 fixes",
             "fix: closes #12, fix: **fixes** #13" to "#12, #13",
+            "fix: **closes #12**, fix: (closes #13)" to "**#12**, (#13)",
             "fence는 ``` 로 연다.\n\nFixes #12" to "fence는 ``` 로 연다.\n\n#12",
             "```\nval s = \"```\"\n```\ncloses #12" to "```\nval s = \"```\"\n```\n#12",
         ).forEach { (response, expected) -> assertEquals(expected, quoted(response)) }
@@ -74,6 +75,7 @@ class PullRequestWriterTest {
     fun neutralizesMentionsAndCuts() {
         assertEquals("@\u200BService와 `@Transactional`, a@b.com", quoted("@Service와 `@Transactional`, a@b.com"))
         assertEquals("```\n@Test \"```\"\n```\n@\u200BTest", quoted("```\n@Test \"```\"\n```\n@Test"))
+        assertEquals("```a``` x\n@\u200BService", quoted("```a``` x\n@Service"))
         assertTrue(quoted("가".repeat(70_000)).length < 60_000)
     }
 
