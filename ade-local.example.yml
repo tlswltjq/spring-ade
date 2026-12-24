@@ -1,6 +1,6 @@
 # 이 컴퓨터에서만 쓰는 설정의 예시. 복사한 뒤 "채운다"라고 적은 곳에 값을 넣는다. ade-local.yml은 commit되지 않는다.
 #   cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml
-# 설정마다의 뜻은 README에 있다.
+# 채운 뒤 ./gradlew preflight로 확인한다. 설정마다의 뜻은 README에 있다.
 
 spring:
   datasource:

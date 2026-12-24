@@ -103,7 +103,10 @@ class ResourceCredentials(
     private val byName: Map<String, String>,
 ) {
     init {
-        byName.forEach { (name, value) -> require(value.isNotBlank()) { "자원 ${name}의 credential이 비어 있습니다." } }
+        byName.forEach { (name, value) ->
+            require(value.isNotBlank()) { "자원 ${name}의 credential이 비어 있습니다." }
+            require(isHeaderValue(value)) { "자원 ${name}의 credential에 빈칸, 줄바꿈이나 쓸 수 없는 글자가 있습니다." }
+        }
     }
 
     val all: Collection<String> get() = byName.values
