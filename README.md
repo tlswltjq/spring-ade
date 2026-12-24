@@ -79,14 +79,15 @@ agent를 실행하기 전에 서버가 두 가지를 준비한다.
 - **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나, push하지 못했거나, 서버가 도중에 멈췄으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
-GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인은 쓰지 않는다. agent에는 넘기지 않는다.
+GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
 
 agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 
 - 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push하고(`PUSHED`), `base-branch`로 PR을 연다(`PR_OPENED`). 바뀐 파일이 없으면 `NO_CHANGES`다. 이유는 마지막 시도의 `finalResponse`에 있다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
 - 바뀐 파일에 agent의 token이 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
-- PR의 주소를 받지 못했으면 `PUSHED`로 둔다. 서버를 시작할 때와 1분마다 작업의 branch로 연 PR을 GitHub에서 찾아, 있으면 `PR_OPENED`로 끝낸다. push하고 5분이 지났는데도 없으면 `FAILED`다. GitHub에 닿지 않으면 다음에 다시 찾는다.
+- PR의 주소를 받지 못했으면 `PUSHED`로 둔다. 서버를 시작할 때와 1분마다 작업의 branch로 연 PR을 GitHub에서 찾아, 있으면 `PR_OPENED`로 끝낸다. push하고 5분이 지났는데도 없으면 `FAILED`다. GitHub에 닿지 않으면 다음에 다시 찾는다. 다른 작업이 실행 중이면 그 작업이 끝난 뒤에 찾는다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
+- Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
 서버를 멈췄다 켤 때 알아 둘 것이 있다.
 

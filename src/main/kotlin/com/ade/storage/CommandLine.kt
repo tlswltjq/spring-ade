@@ -38,15 +38,22 @@ class CommandLine(
                 // 서버가 멈추거나 시간을 넘기면 남기지 않는다. 이미 끝났으면 아무 일도 없다.
                 process.destroy()
             }
-            // git은 하위 명령 앞에 option이 온다.
-            val name = "$program ${arguments.firstOrNull { !it.startsWith("-") }.orEmpty()}"
+            // git은 하위 명령 앞에 option이 온다. 하위 명령은 소문자와 "-"로만 되어 있다.
+            val name = "$program ${arguments.firstOrNull { SUBCOMMAND.matches(it) }.orEmpty()}"
             check(finished) { "$name: ${timeout.toSeconds()}초 안에 끝나지 않았다" }
-            check(process.exitValue() == 0) { "$name: exit ${process.exitValue()}\n${Files.readString(errors)}" }
-            return Files.readString(output)
+            check(process.exitValue() == 0) { "$name: exit ${process.exitValue()}\n${read(errors)}" }
+            return read(output)
         } finally {
             Files.deleteIfExists(inputFile)
             Files.deleteIfExists(output)
             Files.deleteIfExists(errors)
         }
+    }
+
+    // UTF-8이 아닌 byte는 다른 글자로 바꿔 읽는다. Files.readString은 예외를 던진다. git diff에는 이미지의 내용도 나온다.
+    private fun read(file: Path): String = String(Files.readAllBytes(file), Charsets.UTF_8)
+
+    companion object {
+        private val SUBCOMMAND = Regex("[a-z][a-z-]*")
     }
 }

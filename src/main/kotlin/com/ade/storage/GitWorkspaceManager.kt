@@ -42,8 +42,8 @@ class GitWorkspaceManager(
                 clone(task.repo, clone)
             }
             // 지워진 branch의 기록을 먼저 없앤다. release가 남아 있으면 release/1.0을 받지 못한다.
-            git.run(clone, "remote", "prune", "origin")
-            git.run(clone, "fetch", "--no-tags", "origin", "+refs/heads/${task.baseBranch}:$base")
+            gitRemote(task.repo, clone, "remote", "prune", "origin")
+            gitRemote(task.repo, clone, "fetch", "--no-tags", "origin", "+refs/heads/${task.baseBranch}:$base")
         } catch (e: IllegalStateException) {
             log.error("저장소를 받지 못했다: task={}", task.id.value, e)
             throw TaskPreparationException("저장소에서 기준 branch(${task.baseBranch})를 받지 못했습니다.")
@@ -59,12 +59,16 @@ class GitWorkspaceManager(
 
     override fun get(task: Task): Workspace = Workspace(worktreePath(task), task.branchName, agentGitPath(task))
 
-    override fun changedFiles(task: Task): List<String> =
+    override fun changedFiles(task: Task): List<String> = changes(task).map { it.path }
+
+    private class Change(val path: String, val deleted: Boolean)
+
+    private fun changes(task: Task): List<Change> =
         // submodule 안은 보지 않는다. 그 안의 .git은 agent가 바꿨을 수 있고, 거기서 git이 실행되면 agent가 적은 명령이 서버에서 돈다.
         gitInWorktree(task, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
             .split('\u0000').filter { it.isNotEmpty() }
-            // "XY 경로". XY는 바뀐 종류다.
-            .map { it.drop(3) }
+            // "XY 경로". XY는 바뀐 종류고 D가 지운 것이다.
+            .map { Change(path = it.drop(3), deleted = 'D' in it.take(2)) }
 
     override fun removeIgnoredFiles(task: Task) {
         // -ff는 그 안에 다른 git 저장소가 있어도 지운다.
@@ -73,14 +77,17 @@ class GitWorkspaceManager(
 
     override fun push(task: Task, message: String): Boolean {
         // 검증 명령이 바꾼 파일도 들어가게 다시 찾는다.
-        val files: List<String> = changedFiles(task)
-        if (files.isEmpty()) return false
+        val changes: List<Change> = changes(task)
+        if (changes.isEmpty()) return false
         // 폴더가 나오는 것은 그 안에 .git이 있을 때뿐이다. 그대로 넣으면 파일은 빠지고 빈 submodule이 된다.
-        if (files.any { it.endsWith("/") }) {
+        if (changes.any { it.path.endsWith("/") }) {
             throw ChangeRejectedException("agent가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
         }
-        // git add와 git commit은 쓰지 않는다. submodule 안을 보러 들어가거나, 이 컴퓨터의 hook과 서명 설정을 따른다.
-        gitInWorktree(task, "update-index", "-z", "--add", "--remove", "--stdin", input = files.joinToString("") { "$it\u0000" })
+        // git add와 git commit은 쓰지 않는다. submodule 안을 보러 들어가거나, 이 컴퓨터의 서명 설정을 따른다.
+        // 지운 것을 먼저 뺀다. 폴더를 지우고 같은 이름의 link를 만들었으면 그 아래의 파일이 없어야 link를 넣을 수 있다.
+        val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
+        gitInWorktree(task, "update-index", "-z", "--force-remove", "--stdin", input = deleted.joinToString("") { "${it.path}\u0000" })
+        gitInWorktree(task, "update-index", "-z", "--add", "--stdin", input = written.joinToString("") { "${it.path}\u0000" })
         val diff: String = gitInWorktree(task, "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD")
         if (diff.isEmpty()) return false
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
@@ -89,7 +96,7 @@ class GitWorkspaceManager(
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
-        git.run(clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "$commit:refs/heads/${task.branchName}")
+        gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "$commit:refs/heads/${task.branchName}")
         return true
     }
 
@@ -133,12 +140,16 @@ class GitWorkspaceManager(
         FileSystemUtils.deleteRecursively(partial)
         Files.createDirectories(target.parent)
         // 줄바꿈을 바꾸지 않는다. Windows의 git은 CRLF로 바꾸기도 하는데, agent는 Linux container에서 실행된다.
-        git.run(
-            target.parent, "clone", "--no-checkout", "--config", "core.autocrlf=false",
-            "${gitHubConnection.gitUrl}/$repo.git", partial.toString(),
-        )
+        gitRemote(repo, target.parent, "clone", "--no-checkout", "--config", "core.autocrlf=false", url(repo), partial.toString())
         Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE)
     }
+
+    // GitHub에 연결하는 명령. 이 컴퓨터의 설정(url.*.insteadOf)이 주소를 SSH로 바꾸면 GitHub token 대신 SSH key를 쓰게 된다.
+    // 가장 길게 맞는 것이 이기므로, 저장소의 주소 전체를 자기 자신으로 바꾸게 해 둔다.
+    private fun gitRemote(repo: String, directory: Path, vararg arguments: String): String =
+        git.run(directory, "-c", "url.${url(repo)}.insteadOf=${url(repo)}", "-c", "url.${url(repo)}.pushInsteadOf=${url(repo)}", *arguments)
+
+    private fun url(repo: String): String = "${gitHubConnection.gitUrl}/$repo.git"
 
     private fun clonePath(task: Task): Path = root.resolve("repos").resolve(task.repo)
 
@@ -150,16 +161,20 @@ class GitWorkspaceManager(
         // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
         private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=ade@localhost")
 
-        // GitHub token을 git에 넘긴다. 인자나 파일에 적지 않는다. 이 컴퓨터에 저장된 다른 로그인으로 대신하지도 않는다.
+        // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다.
         private fun gitEnvironment(connection: GitHubConnection): Map<String, String> {
             val login: String = Base64.getEncoder().encodeToString("x-access-token:${connection.token}".toByteArray())
-            return mapOf(
-                "GIT_CONFIG_COUNT" to "2",
-                "GIT_CONFIG_KEY_0" to "http.${connection.gitUrl}/.extraHeader",
-                "GIT_CONFIG_VALUE_0" to "Authorization: Basic $login",
-                "GIT_CONFIG_KEY_1" to "credential.helper",
-                "GIT_CONFIG_VALUE_1" to "",
+            val settings: List<Pair<String, String>> = listOf(
+                // GitHub token. 인자나 파일에 적지 않는다.
+                "http.${connection.gitUrl}/.extraHeader" to "Authorization: Basic $login",
+                // 이 컴퓨터에 저장된 다른 로그인으로 대신하지 않는다.
+                "credential.helper" to "",
+                // hook을 실행하지 않는다. 경로가 상대 경로면 agent가 만든 파일이 서버에서 실행된다.
+                "core.hooksPath" to "/dev/null",
+                "core.fsmonitor" to "false",
             )
+            return settings.flatMapIndexed { index, (key, value) -> listOf("GIT_CONFIG_KEY_$index" to key, "GIT_CONFIG_VALUE_$index" to value) }
+                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}")
         }
     }
 }

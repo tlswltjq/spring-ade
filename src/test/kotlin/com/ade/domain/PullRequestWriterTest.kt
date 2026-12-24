@@ -53,7 +53,7 @@ class PullRequestWriterTest {
     }
 
     @Test
-    @DisplayName("이슈를 닫는 단어를 이슈 번호 앞에서 지운다. 나머지 글과 code는 그대로 둔다")
+    @DisplayName("이슈를 닫는 단어를 이슈 번호 앞에서 지운다. 나머지 글은 그대로 둔다")
     fun removesClosingKeywords() {
         mapOf(
             "Fixes #12" to "#12",
@@ -63,7 +63,9 @@ class PullRequestWriterTest {
             "Fix https://github.com/octo/sample/issues/12" to "https://github.com/octo/sample/issues/12",
             "fixed [#12](https://example.com)" to "[#12](https://example.com)",
             "Fixes the bug in #12, prefix #12, 12 fixes" to "Fixes the bug in #12, prefix #12, 12 fixes",
-            "`fixes #12`\n```\ncloses #12\n```" to "`fixes #12`\n```\ncloses #12\n```",
+            "fix: closes #12, fix: **fixes** #13" to "#12, #13",
+            "fence는 ``` 로 연다.\n\nFixes #12" to "fence는 ``` 로 연다.\n\n#12",
+            "```\nval s = \"```\"\n```\ncloses #12" to "```\nval s = \"```\"\n```\n#12",
         ).forEach { (response, expected) -> assertEquals(expected, quoted(response)) }
     }
 
@@ -71,6 +73,7 @@ class PullRequestWriterTest {
     @DisplayName("annotation의 이름이 GitHub 사용자를 부르지 않게 한다. 너무 길면 자른다")
     fun neutralizesMentionsAndCuts() {
         assertEquals("@\u200BService와 `@Transactional`, a@b.com", quoted("@Service와 `@Transactional`, a@b.com"))
+        assertEquals("```\n@Test \"```\"\n```\n@\u200BTest", quoted("```\n@Test \"```\"\n```\n@Test"))
         assertTrue(quoted("가".repeat(70_000)).length < 60_000)
     }
 
