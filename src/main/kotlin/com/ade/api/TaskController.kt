@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.application.GetTask
+import com.ade.application.RetryTask
 import com.ade.application.SubmitTask
 import com.ade.domain.Submission
 import com.ade.domain.Task
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController
 class TaskController(
     private val submitTask: SubmitTask,
     private val getTask: GetTask,
+    private val retryTask: RetryTask,
 ) {
     // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
     // 그 작업의 지시가 다르면 409다.
@@ -47,6 +49,10 @@ class TaskController(
 
     @GetMapping("/tasks/{id}")
     fun get(@PathVariable id: String): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id)))
+
+    // 실패한 작업을 다시 기다리게 한다.
+    @PostMapping("/tasks/{id}/retry")
+    fun retry(@PathVariable id: String): TaskResponse = TaskResponse.from(retryTask.execute(TaskId(id)))
 
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.

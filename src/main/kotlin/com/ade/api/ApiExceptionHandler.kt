@@ -1,9 +1,11 @@
 package com.ade.api
 
 import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotFoundException
+import com.ade.domain.TaskNotRetryableException
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
@@ -37,6 +39,12 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(DifferentInstructionException::class)
     fun differentInstruction(e: DifferentInstructionException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_INSTRUCTION)
+
+    @ExceptionHandler(TaskNotRetryableException::class)
+    fun taskNotRetryable(e: TaskNotRetryableException): ResponseEntity<Any> = respond(ErrorCode.TASK_NOT_RETRYABLE)
+
+    @ExceptionHandler(AnotherTaskActiveException::class)
+    fun anotherTaskActive(e: AnotherTaskActiveException): ResponseEntity<Any> = respond(ErrorCode.ANOTHER_TASK_ACTIVE)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

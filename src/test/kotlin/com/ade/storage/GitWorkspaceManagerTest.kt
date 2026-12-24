@@ -276,6 +276,23 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("GitHub가 내용을 보고 거절한 push와 연결하지 못한 push를 구분한다")
+    fun distinguishesRefusedPush() {
+        val task: Task = task("tsk_1")
+        manager.prepare(task).directory.resolve("new.txt").writeText("new")
+        val hook: Path = origin.resolve(".git/hooks/pre-receive")
+        Files.createDirectories(hook.parent)
+        hook.writeText("#!/bin/sh\nexit 1\n")
+        hook.toFile().setExecutable(true)
+
+        val refused: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "message") }
+        assertEquals("GitHub가 push를 거절했습니다(pre-receive hook declined).", refused.reason)
+
+        Files.move(origin, origin.resolveSibling("moved.git"))
+        assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+    }
+
+    @Test
     @DisplayName("지우면 폴더와 branch, worktree 기록이 없어진다. link가 가리키는 파일은 지우지 않는다. 두 번 지워도 된다")
     fun removes() {
         val outside: Path = Files.createDirectories(temp.resolve("outside")).resolve("keep.txt").apply { writeText("남을 파일") }

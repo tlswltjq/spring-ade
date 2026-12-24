@@ -85,6 +85,14 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
+    // 이 시도의 결과를 다시 쓰지 않게 표시하고 이유를 남긴다. 작업에 적은 이유는 다시 맡기면 지워진다.
+    fun reject(id: AttemptId, reason: String) {
+        val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
+        entity.rejected = true
+        entity.failureReason = reason.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
+        entityManager.flush()
+    }
+
     // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다.
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
@@ -108,5 +116,6 @@ class TaskAttemptRepository(
         usage = entity.usageComplete?.let { complete -> AgentUsage(entity.usages.map { it.toUsage() }, complete) },
         quotas = entity.quotas.map { it.toQuota() },
         checks = entity.checks.map { it.toPassedCheck() },
+        rejected = entity.rejected,
     )
 }

@@ -12,6 +12,12 @@ class ActiveTaskExistsException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 지시(instruction)가 다르다. 새 지시를 조용히 버리지 않으려고 거절한다.
 class DifferentInstructionException : RuntimeException()
 
+// FAILED가 아닌 작업은 다시 맡길 수 없다.
+class TaskNotRetryableException : RuntimeException()
+
+// 다시 맡기려는 작업과 같은 저장소, 이슈, 범위에 다른 작업이 진행 중이다.
+class AnotherTaskActiveException : RuntimeException()
+
 // agent를 실행할 준비를 하지 못했다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
 class TaskPreparationException(val reason: String) : RuntimeException(reason)
 

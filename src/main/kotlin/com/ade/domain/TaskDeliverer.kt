@@ -13,18 +13,24 @@ class TaskDeliverer(
     private val pullRequestWriter: PullRequestWriter,
     private val pullRequestOpener: PullRequestOpener,
     private val taskMover: TaskMover,
+    private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun deliver(task: Task) {
+    // push하지 못하면 작업 공간을 지우지 않는다. agent가 고친 파일이 거기에만 있다.
+    fun deliver(claimed: ClaimedTask) {
+        val task: Task = claimed.task
         val hasChanges: Boolean = try {
             workspaceManager.push(task, pullRequestWriter.title(task))
+        } catch (e: ChangeRejectedException) {
+            log.warn("push하면 안 되는 것이 들어 있다: task={}", task.id.value, e)
+            attemptRejecter.reject(claimed, e.reason)
+            return
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
-            // 작업 공간을 지우지 않는다. agent가 고친 파일이 거기에만 있다.
             log.error("변경을 push하지 못했다: task={}", task.id.value, e)
-            taskMover.move(task, TaskStatus.FAILED, failureReason = (e as? ChangeRejectedException)?.reason ?: "변경을 push하지 못했습니다.")
+            taskMover.move(task, TaskStatus.FAILED, failureReason = "변경을 push하지 못했습니다.")
             return
         }
         if (!hasChanges) {

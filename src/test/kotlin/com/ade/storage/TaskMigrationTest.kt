@@ -46,6 +46,36 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V7 전에 실패한 작업의 결과는 다시 쓰지 않는다")
+    fun rejectsResultsOfTasksFailedBeforeV7() {
+        flyway("latest").clean()
+        try {
+            flyway("6").migrate()
+            jdbcClient.sql(
+                """
+                insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values
+                    ('tsk_1', 'octo/sample', 1, 'develop', 'FAILED', utc_timestamp(6), utc_timestamp(6)),
+                    ('tsk_2', 'octo/sample', 2, 'develop', 'RUNNING', utc_timestamp(6), utc_timestamp(6))
+                """,
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) " +
+                    "select concat('att_', id), id, 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6) from task",
+            ).update()
+
+            flyway("7").migrate()
+
+            assertEquals(
+                listOf("tsk_1|1", "tsk_2|0"),
+                jdbcClient.sql("select concat_ws('|', task_id, rejected) from task_attempt order by task_id").query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }
