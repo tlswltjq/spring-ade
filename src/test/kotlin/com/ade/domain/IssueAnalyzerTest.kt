@@ -1,0 +1,237 @@
+package com.ade.domain
+
+import com.ade.FakeIssueReader
+import com.ade.FakeRepositorySnapshots
+import com.ade.testAgent
+import com.ade.testAssignment
+import com.ade.testResource
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.json.JsonMapper
+
+// 가짜 모델로 반복과 상한을 확인한다. 가격은 입력 token 하나에 1달러다.
+class IssueAnalyzerTest {
+    private val json: JsonMapper = JsonMapper.builder().build()
+    private val issueReader = FakeIssueReader()
+    private val snapshots = FakeRepositorySnapshots()
+    private val model = FakeModel()
+    private val clock = TestClock()
+    private var price = ModelPrice(BigDecimal(1_000_000), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
+    private var agent: AgentProfile = testAgent(allowedTools = listOf("list_files", "read_file"), budgetUsd = BigDecimal(1000))
+
+    @BeforeEach
+    fun createFiles() {
+        snapshots.files["src/A.kt"] = "class A"
+    }
+
+    private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150): AnalysisResult {
+        val analyzer = IssueAnalyzer(
+            issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
+            ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls), clock,
+        )
+        val repository = TargetRepository("octo/sample", "develop", "image", emptyList())
+        return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY))))
+    }
+
+    @Test
+    @DisplayName("도구의 결과를 돌려주다가 제안을 받으면 끝낸다. 읽은 commit과 쓴 것을 모두 남긴다")
+    fun returnsPlan() {
+        model.replies += reply(call("read_file", """{"path":"src/A.kt"}"""), call("read_file", """{"path":"../secret"}"""))
+        model.replies += reply(call("submit_plan", PLAN))
+
+        val result: AnalysisResult = analyze()
+
+        assertNull(result.failureReason)
+        with(checkNotNull(result.plan)) {
+            assertEquals("나눈다", summary)
+            assertEquals("a|A를 고친다|작다|[src/A.kt]", proposals.single().run { "$scope|$instruction|$reason|$evidenceFiles" })
+        }
+        assertEquals(listOf(true, false), model.received[1].map { "class A" in it.text })
+        assertTrue(model.received[1][1].text.startsWith("오류: "))
+        assertEquals("2 2 ${FakeRepositorySnapshots.COMMIT}", "${result.modelCalls} ${result.toolCalls} ${result.commit}")
+        assertEquals("2 2.000000 true", result.usage.run { "${this!!.models.single().inputTokens} ${models.single().estimatedCostUsd} $complete" })
+        assertEquals(listOf("list_files", "read_file", "submit_plan"), model.setup.tools.map { it.name })
+        assertTrue("octo/sample" in model.setup.instructions && "제목" in model.setup.message)
+        assertTrue(model.closed)
+    }
+
+    @Test
+    @DisplayName("틀린 제안은 이유를 모두 돌려주고 다시 내게 한다")
+    fun rejectsWrongPlan() {
+        model.replies += reply(
+            call(
+                "submit_plan",
+                """{"summary":"나눈다","proposals":[
+                    {"scope":"A B","instruction":" ","reason":"이유","evidence_files":["src/A.kt","../secret"]},
+                    {"instruction":"${"가".repeat(1001)}","reason":"이유","evidence_files":[]}]}""",
+            ),
+        )
+        model.replies += reply(call("submit_plan", PLAN))
+
+        assertEquals(1, analyze().plan?.proposals?.size)
+
+        val problems: String = model.received[1].single().text
+        listOf("1번 제안: scope는", "1번 제안: instruction이 비어", "없는 파일이다: ../secret", "2번 제안: instruction이 너무 길다(1001자)", "2번 제안: evidence_files", "모두 scope를")
+            .forEach { assertTrue(it in problems, "$it\n$problems") }
+    }
+
+    @Test
+    @DisplayName("같은 도구를 끝없이 부르는 모델은 어느 상한에든 닿으면 멈추고, 그때까지 쓴 것을 남긴다")
+    fun stopsAtLimits() {
+        model.endless = { reply(call("list_files", "{}")) }
+
+        analyze(modelCalls = 3).let {
+            assertEquals("모델 호출 상한 3번에 닿아 멈췄습니다.", it.failureReason)
+            assertEquals("3 3 3", "${it.modelCalls} ${it.toolCalls} ${it.usage?.models?.single()?.inputTokens}")
+        }
+        analyze(toolCalls = 2).let {
+            assertEquals("도구 호출 상한 2번에 닿아 멈췄습니다.", it.failureReason)
+            assertEquals("3 2", "${it.modelCalls} ${it.toolCalls}")
+        }
+        agent = agent.copy(budgetUsd = BigDecimal("4.5"))
+        analyze().let {
+            assertEquals("금액 상한 4.5달러를 넘겨 멈췄습니다.", it.failureReason)
+            assertEquals(5, it.modelCalls)
+        }
+        agent = agent.copy(budgetUsd = BigDecimal(1000), timeLimit = Duration.ofSeconds(60))
+        model.onSend = { clock.now += Duration.ofSeconds(25) }
+        analyze().let {
+            assertEquals("시간 상한(60초)을 넘겨 멈췄습니다.", it.failureReason)
+            assertEquals(3, it.modelCalls)
+        }
+        assertEquals(listOf(60L, 35L, 10L), model.timeouts.takeLast(3).map { it.toSeconds() })
+    }
+
+    @Test
+    @DisplayName("한 번 더 부르면 예약한 금액을 넘길 수 있으면 부르지 않는다")
+    fun staysWithinReservation() {
+        // 답을 끝까지 채우면 16,000 token이다. 두 번 부르면 예약(6달러)을 넘긴다.
+        price = ModelPrice(BigDecimal.ONE, BigDecimal(250), BigDecimal.ONE, BigDecimal.ONE)
+        agent = agent.copy(budgetUsd = BigDecimal(5))
+        model.endless = { ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 1, 12_000, 0, 0, null)) }
+
+        analyze().let {
+            assertEquals("금액 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", it.failureReason)
+            assertEquals(1, it.modelCalls)
+        }
+        // 처음 보내는 글만으로도 넘길 수 있으면 한 번도 부르지 않는다.
+        price = ModelPrice(BigDecimal.ONE, BigDecimal(1000), BigDecimal.ONE, BigDecimal.ONE)
+        assertEquals(0, analyze().modelCalls)
+    }
+
+    @Test
+    @DisplayName("한 답에서 많이 읽으면 합친 길이의 상한까지만 돌려준다")
+    fun boundsResults() {
+        snapshots.files["long.txt"] = "가".repeat(1900).plus("\n").repeat(14)
+        model.replies += reply(*Array(4) { call("read_file", """{"path":"long.txt"}""") })
+        model.replies += reply(call("submit_plan", PLAN))
+
+        analyze()
+
+        assertEquals(listOf(false, false, true, true), model.received[1].map { it.text.startsWith("오류: ") })
+        assertTrue(model.received[1].sumOf { it.text.length } < 61_000)
+    }
+
+    @Test
+    @DisplayName("답을 받지 못하거나 쓸 수 없는 답이면 이유를 남긴다. 쓴 양을 모르면 complete가 false다")
+    fun failsWithReason() {
+        val failures: Map<ReplyEnding, String> = mapOf(
+            ReplyEnding.FINISHED to "제안을 내지 않고", ReplyEnding.TRUNCATED to "잘렸습니다", ReplyEnding.REFUSED to "안전 규칙", ReplyEnding.OTHER to "끝내지 못했습니다",
+        )
+        failures.forEach { (ending, reason) ->
+            // 끝난 이유가 도구 호출이 아니면 제안이 들어 있어도 쓰지 않는다.
+            model.replies += ModelReply(ending, listOf(call("submit_plan", PLAN)), usage())
+            analyze().let {
+                assertTrue(reason in it.failureReason!!, it.failureReason)
+                assertEquals(true, it.usage?.complete)
+            }
+        }
+        listOf(true, false).forEach { mayHaveUsed ->
+            model.endless = { throw ModelCallException("이유", mayHaveUsed, RuntimeException()) }
+            analyze().let {
+                assertEquals("이유", it.failureReason)
+                assertEquals(!mayHaveUsed, it.usage?.complete)
+            }
+        }
+        // 이유를 모르는 오류의 메시지는 보여 주지 않는다.
+        model.endless = { error("/secret/path") }
+        assertEquals("이슈를 분석하는 중에 오류가 났습니다.", analyze().failureReason)
+        model.endless = { throw InterruptedException() }
+        assertThrows(InterruptedException::class.java) { analyze() }
+    }
+
+    @Test
+    @DisplayName("맡을 수 없는 이슈나 가격을 모르는 모델이면 모델을 부르지 않는다")
+    fun failsBeforeModelCall() {
+        agent = agent.copy(model = "unknown")
+        analyze().let {
+            assertTrue("ade.model-prices" in it.failureReason!!)
+            assertNull(it.usage)
+        }
+        issueReader.association = "NONE"
+        analyze().let {
+            assertTrue("협업자가 아닙니다" in it.failureReason!!)
+            assertNull(it.commit)
+            assertNull(it.usage)
+        }
+        assertEquals(0, model.received.size)
+    }
+
+    private fun call(name: String, arguments: String) = ToolCall("call", name, arguments)
+
+    private fun reply(vararg calls: ToolCall) = ModelReply(ReplyEnding.TOOL_CALLS, calls.toList(), usage())
+
+    private fun usage() = ModelUsage("some-model", 1, 0, 0, 0, null)
+
+    // 정해 둔 답을 차례로 돌려주고, 다 쓰면 endless를 돌려준다.
+    private class FakeModel : ModelConversations {
+        val replies = ArrayDeque<ModelReply>()
+        var endless: () -> ModelReply = { error("답이 없다") }
+        var onSend: () -> Unit = {}
+        val received: MutableList<List<ToolResult>> = mutableListOf()
+        val timeouts: MutableList<Duration> = mutableListOf()
+        lateinit var setup: ConversationSetup
+        var closed = false
+
+        override fun open(setup: ConversationSetup): ModelConversation {
+            this.setup = setup
+            return object : ModelConversation {
+                override fun send(results: List<ToolResult>, timeout: Duration): ModelReply {
+                    received += results
+                    timeouts += timeout
+                    onSend()
+                    return replies.removeFirstOrNull() ?: endless()
+                }
+
+                override fun close() {
+                    closed = true
+                }
+            }
+        }
+    }
+
+    private class TestClock : Clock() {
+        var now: Instant = Instant.EPOCH
+
+        override fun instant(): Instant = now
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+    }
+
+    companion object {
+        private const val PLAN = """{"summary":"나눈다","proposals":[{"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["src/A.kt"]}]}"""
+    }
+}

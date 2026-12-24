@@ -142,6 +142,14 @@ class LayerRulesTest {
     }
 
     @Test
+    @DisplayName("Spring AI와 Anthropic SDK는 storage에서만 쓴다 (모델을 부르는 library가 바뀌어도 분석의 규칙은 그대로 둔다)")
+    fun modelLibraryStaysInDataAccess() {
+        noClasses().that().resideOutsideOfPackage(STORAGE)
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework.ai..", "com.anthropic..")
+            .check(classes)
+    }
+
+    @Test
     @DisplayName("Business는 TransactionTemplate을 쓰지 않는다 (트랜잭션은 execute의 @Transactional이나 단계를 맡은 Implement가 연다)")
     fun businessDoesNotUseTransactionTemplate() {
         noClasses().that(BUSINESS)
