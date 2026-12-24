@@ -10,6 +10,10 @@ import com.ade.domain.AnalysisResult
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.ModelUsage
 import com.ade.domain.Proposal
+import com.ade.domain.ProposalDecision
+import com.ade.domain.ProposalDecisionType
+import com.ade.domain.ProposalRecord
+import com.ade.domain.TaskId
 import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.Instant
@@ -48,7 +52,7 @@ class AnalysisRepository(
 
     // 분석과 그 제안.
     fun findRecord(id: AnalysisId): AnalysisRecord? {
-        val proposals: List<Proposal> = jdbcClient.sql("select * from analysis_proposal where analysis_id = ? order by proposal_number").param(id.value)
+        val proposals: List<ProposalRecord> = jdbcClient.sql("select * from analysis_proposal where analysis_id = ? order by proposal_number").param(id.value)
             .query { row, _ -> toProposal(row) }.list()
         return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, proposals) }.optional().orElse(null)
     }
@@ -107,6 +111,11 @@ class AnalysisRepository(
             .params(listOf(id.value, index + 1, proposal.scope, proposal.instruction, proposal.reason, json.writeValueAsString(proposal.evidenceFiles))).update()
     }
 
+    // 제안을 어떻게 했는지 적는다. 이미 적었으면 바꾸지 않고 false다.
+    fun decide(id: AnalysisId, number: Int, decision: ProposalDecision): Boolean =
+        jdbcClient.sql("update analysis_proposal set decision = ?, task_id = ?, decided_at = ? where analysis_id = ? and proposal_number = ? and decision is null")
+            .params(listOf(decision.type.name, decision.taskId?.value, decision.decidedAt.toDateTime(), id.value, number)).update() == 1
+
     // RUNNING인 분석을 모두 INTERRUPTED로 끝내고 그 수를 돌려준다. 예약한 금액을 모두 쓴 것으로 적는다.
     fun interruptRunning(failureReason: String, finishedAt: Instant): Int =
         jdbcClient.sql("update analysis set status = 'INTERRUPTED', failure_reason = ?, charged_usd = reserved_usd, finished_at = ? where status = 'RUNNING'")
@@ -121,7 +130,7 @@ class AnalysisRepository(
         createdAt = checkNotNull(row.instant("created_at")),
     )
 
-    private fun toRecord(row: ResultSet, proposals: List<Proposal>): AnalysisRecord {
+    private fun toRecord(row: ResultSet, proposals: List<ProposalRecord>): AnalysisRecord {
         val model: String? = row.getString("model")
         return AnalysisRecord(
             analysis = toAnalysis(row),
@@ -151,11 +160,17 @@ class AnalysisRepository(
         )
     }
 
-    private fun toProposal(row: ResultSet) = Proposal(
-        scope = row.getString("scope"),
-        instruction = row.getString("instruction"),
-        reason = row.getString("reason"),
-        evidenceFiles = json.readValue(row.getString("evidence_files"), Array<String>::class.java).toList(),
+    private fun toProposal(row: ResultSet) = ProposalRecord(
+        number = row.getInt("proposal_number"),
+        proposal = Proposal(
+            scope = row.getString("scope"),
+            instruction = row.getString("instruction"),
+            reason = row.getString("reason"),
+            evidenceFiles = json.readValue(row.getString("evidence_files"), Array<String>::class.java).toList(),
+        ),
+        decision = row.getString("decision")?.let {
+            ProposalDecision(ProposalDecisionType.valueOf(it), row.getString("task_id")?.let(::TaskId), checkNotNull(row.instant("decided_at")))
+        },
     )
 
     private fun ResultSet.int(column: String): Int? = getInt(column).takeUnless { wasNull() }

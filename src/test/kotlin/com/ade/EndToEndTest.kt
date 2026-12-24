@@ -3,6 +3,7 @@ package com.ade
 import com.ade.domain.AgentContainers
 import com.ade.storage.AgentLauncher
 import com.ade.storage.CommandLine
+import com.ade.storage.FakeAnthropic
 import com.ade.storage.FakeGitHub
 import com.ade.storage.LocalLauncher
 import java.net.URI
@@ -35,8 +36,8 @@ import org.springframework.util.FileSystemUtils
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-// 접수부터 PR까지 서버의 코드를 그대로 쓴다. 바꾼 것은 넷이다.
-// claude는 가짜 script, container는 바로 실행, GitHub API는 이 컴퓨터의 HTTP 서버, 대상 저장소는 임시 폴더의 git 저장소다.
+// 접수부터 PR까지 서버의 코드를 그대로 쓴다. 바꾼 것은 다섯이다.
+// claude는 가짜 script, container는 바로 실행, GitHub API와 Anthropic API는 이 컴퓨터의 HTTP 서버, 대상 저장소는 임시 폴더의 git 저장소다.
 @Tag("db")
 @Import(MySqlTestConfiguration::class, EndToEndTest.LocalAgentConfiguration::class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -48,10 +49,8 @@ class EndToEndTest(
 
     @BeforeEach
     fun registerAgent() {
-        val agent: JsonNode = send(
-            HttpRequest.newBuilder(uri("/agents/kotlin-backend")).header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString("""{"model":"some-model","resources":["claude-main"]}""")),
-        )
+        gitHub.pullRequests.clear()
+        val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
     }
 
@@ -98,12 +97,12 @@ class EndToEndTest(
     fun cancelsRunningAgent() {
         gitHub.issues[14] = "할 일\n\nfake-claude: slow"
         val id: String = submit(issue = 14)["id"].asString()
-        waitFor(id) { it["attempts"].size() == 1 }
+        waitFor("/tasks/$id") { it["attempts"].size() == 1 }
         // agent가 뜨고 첫 출력을 낼 때까지 기다린다.
         Thread.sleep(1000)
 
         send(HttpRequest.newBuilder(uri("/tasks/$id/cancel")).POST(HttpRequest.BodyPublishers.noBody()))
-        val task: JsonNode = waitFor(id, ENDED)
+        val task: JsonNode = waitFor("/tasks/$id", ENDED)
 
         assertEquals("CANCELED CANCELED", "${task["status"].asString()} ${task["attempts"][0]["status"].asString()}", task.toString())
         assertTrue(task["attempts"][0]["usage"]["complete"].asBoolean(), task.toString())
@@ -111,20 +110,47 @@ class EndToEndTest(
         assertFalse(root.resolve("ade/tasks/$id").exists())
     }
 
+    @Test
+    @DisplayName("이슈를 분석해 받은 제안을 맡기면 PR까지 열린다. 버린 제안은 작업이 되지 않는다")
+    fun opensPullRequestFromAnalysis() {
+        gitHub.issues[15] = "나눌 일\n\nfake-claude: success"
+        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}""")
+        // README.md를 읽고 제안 둘을 낸다.
+        anthropic.behavior = { request ->
+            val first: Boolean = request["messages"].size() == 1
+            FakeAnthropic.message("tool_use", if (first) FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md")) else FakeAnthropic.toolUse("t2", "submit_plan", PLAN))
+        }
+
+        val id: String = post("/analyses", """{"repo":"octo/sample","issue":15,"agent":"analyst"}""")["id"].asString()
+        val analysis: JsonNode = waitFor("/analyses/$id", ENDED)
+        assertEquals("SUCCEEDED 2", "${analysis["status"].asString()} ${analysis["proposals"].size()}", analysis.toString())
+        val accepted: JsonNode = post("/analyses/$id/proposals/1/accept", "{}")
+        post("/analyses/$id/proposals/2/discard", "{}")
+        val task: JsonNode = waitFor("/tasks/${accepted["id"].asString()}", ENDED)
+
+        assertEquals("PR_OPENED docs 설명을 고친다", "${task["status"].asString()} ${task["scope"].asString()} ${task["instruction"].asString()}", task.toString())
+        assertEquals(1, gitHub.pullRequests.count { it["head"].asString() == "ade/task-${task["id"].asString()}" })
+        val decided: JsonNode = send(HttpRequest.newBuilder(uri("/analyses/$id")))["proposals"]
+        assertEquals(listOf("ACCEPTED ${task["id"].asString()}", "DISCARDED null"), decided.values().map { "${it["decision"].asString()} ${it["taskId"].takeUnless { id -> id.isNull }?.asString()}" })
+    }
+
     // 접수하고 끝난 상태가 될 때까지 조회한다.
-    private fun runToEnd(issue: Int): JsonNode = waitFor(submit(issue)["id"].asString(), ENDED)
+    private fun runToEnd(issue: Int): JsonNode = waitFor("/tasks/${submit(issue)["id"].asString()}", ENDED)
 
-    private fun submit(issue: Int): JsonNode = send(
-        HttpRequest.newBuilder(uri("/tasks")).header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString("""{"repo":"octo/sample","issue":$issue}""")),
-    )
+    private fun submit(issue: Int): JsonNode = post("/tasks", """{"repo":"octo/sample","issue":$issue}""")
 
-    private fun waitFor(id: String, condition: (JsonNode) -> Boolean): JsonNode {
+    private fun post(path: String, body: String): JsonNode =
+        send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)))
+
+    private fun put(path: String, body: String): JsonNode =
+        send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body)))
+
+    private fun waitFor(path: String, condition: (JsonNode) -> Boolean): JsonNode {
         val deadline: Instant = Instant.now().plus(Duration.ofSeconds(30))
         while (true) {
-            val task: JsonNode = send(HttpRequest.newBuilder(uri("/tasks/$id")))
-            if (condition(task)) return task
-            assertTrue(Instant.now().isBefore(deadline), "기다린 상태가 되지 않았다: $task")
+            val found: JsonNode = send(HttpRequest.newBuilder(uri(path)))
+            if (condition(found)) return found
+            assertTrue(Instant.now().isBefore(deadline), "기다린 상태가 되지 않았다: $found")
             Thread.sleep(50)
         }
     }
@@ -156,6 +182,14 @@ class EndToEndTest(
         private val root: Path = Files.createTempDirectory("ade-end-to-end")
         private val origin: Path = root.resolve("remote/octo/sample.git")
         private val gitHub = FakeGitHub()
+        private val anthropic = FakeAnthropic()
+
+        private val PLAN: Map<String, Any> = mapOf(
+            "summary" to "둘로 나눈다",
+            "proposals" to listOf("docs" to "설명을 고친다", "build" to "build를 고친다").map { (scope, instruction) ->
+                mapOf("scope" to scope, "instruction" to instruction, "reason" to "따로 볼 수 있다", "evidence_files" to listOf("README.md"))
+            },
+        )
 
         @JvmStatic
         @DynamicPropertySource
@@ -170,6 +204,7 @@ class EndToEndTest(
                 "ade.worker.enabled" to "true",
                 "ade.worker.interval" to "50ms",
                 "ade.workspace.root" to root.resolve("ade").toString(),
+                "ade.anthropic.api-url" to anthropic.url,
                 "ade.github.api-url" to gitHub.url,
                 "ade.github.git-url" to root.resolve("remote").toUri().toString().trimEnd('/'),
                 "ade.github.token" to FakeGitHub.TOKEN,
@@ -184,6 +219,7 @@ class EndToEndTest(
         @AfterAll
         fun stop() {
             gitHub.close()
+            anthropic.close()
             FileSystemUtils.deleteRecursively(root)
         }
     }

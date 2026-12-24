@@ -12,6 +12,8 @@ import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
+import com.ade.domain.ProposalAlreadyDecidedException
+import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
@@ -97,6 +99,12 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(ActiveAnalysisExistsException::class)
     fun analysisSubmitConflict(e: ActiveAnalysisExistsException): ResponseEntity<Any> = respond(ErrorCode.ANALYSIS_SUBMIT_CONFLICT)
+
+    @ExceptionHandler(ProposalNotFoundException::class)
+    fun proposalNotFound(e: ProposalNotFoundException): ResponseEntity<Any> = respond(ErrorCode.PROPOSAL_NOT_FOUND)
+
+    @ExceptionHandler(ProposalAlreadyDecidedException::class)
+    fun proposalAlreadyDecided(e: ProposalAlreadyDecidedException): ResponseEntity<Any> = respond(ErrorCode.PROPOSAL_ALREADY_DECIDED)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

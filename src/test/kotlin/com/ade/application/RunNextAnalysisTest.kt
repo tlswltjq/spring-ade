@@ -74,7 +74,7 @@ class RunNextAnalysisTest(
         with(getAnalysis.execute(id)) {
             assertEquals("SUCCEEDED|나눈다|null|2|1", "${analysis.status}|$summary|$failureReason|$modelCalls|$toolCalls")
             assertEquals("claude-opus-5-6|anthropic-key|${FakeRepositorySnapshots.COMMIT}", "$model|$resourceName|$commit")
-            assertEquals(listOf("a|A를 고친다|작다|[README.md]", "b|B를 고친다|따로다|[README.md]"), proposals.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}" })
+            assertEquals(listOf("a|A를 고친다|작다|[README.md]", "b|B를 고친다|따로다|[README.md]"), proposals.map { it.proposal }.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}" })
             // 한 번에 입력 1만, 출력 1천 token이다.
             assertEquals("20000 2000 0.120000 true", usage!!.run { "${models.single().inputTokens} ${models.single().outputTokens} ${models.single().estimatedCostUsd} $complete" })
             assertEquals(BigDecimal("0.120000"), chargedUsd)
@@ -131,7 +131,7 @@ class RunNextAnalysisTest(
     fun savesResultAtOnce() {
         val id: AnalysisId = submit(1)
         // 두 번째 제안의 자리에 이미 다른 행이 있어, 상태와 첫 제안을 저장한 뒤에 실패한다.
-        jdbcClient.sql("insert into analysis_proposal values (?, 2, null, '앞의 것', '이유', '[]')").param(id.value).update()
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 2, null, '앞의 것', '이유', '[]')").param(id.value).update()
         model.replies += reply("submit_plan", PLAN)
 
         assertThrows(RuntimeException::class.java) { runNextAnalysis.execute() }

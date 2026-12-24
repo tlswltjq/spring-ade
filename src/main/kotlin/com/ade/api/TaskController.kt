@@ -32,22 +32,8 @@ class TaskController(
         val repo: String = request.repo?.takeIf { REPO.matches(it) } ?: throw InvalidTaskRequestException()
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
 
-        val scope: String? = request.scope
-        if (scope != null && !TaskOrder.SCOPE.matches(scope)) {
-            throw InvalidTaskRequestException()
-        }
-        val instruction: String? = request.instruction
-        if (instruction != null && (instruction.isBlank() || instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH)) {
-            throw InvalidTaskRequestException()
-        }
-
-        val submission: Submission = submitTask.execute(repo, issue, scope, instruction, request.agent)
-
-        val body: TaskResponse = TaskResponse.from(submission.task)
-        if (!submission.created) {
-            return ResponseEntity.ok(body)
-        }
-        return ResponseEntity.status(HttpStatus.CREATED).location(URI("/tasks/${body.id}")).body(body)
+        validate(request.scope, request.instruction)
+        return respond(submitTask.execute(repo, issue, request.scope, request.instruction, request.agent))
     }
 
     @GetMapping("/tasks/{id}")
@@ -67,6 +53,25 @@ class TaskController(
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
         val REPO = Regex("(?=.{3,200}$)[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+
+        // 적지 않은 것(null)은 보지 않는다.
+        fun validate(scope: String?, instruction: String?) {
+            if (scope != null && !TaskOrder.SCOPE.matches(scope)) {
+                throw InvalidTaskRequestException()
+            }
+            if (instruction != null && (instruction.isBlank() || instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH)) {
+                throw InvalidTaskRequestException()
+            }
+        }
+
+        // 새로 만들었으면 201, 이미 있던 작업이면 200이다.
+        fun respond(submission: Submission): ResponseEntity<TaskResponse> {
+            val body: TaskResponse = TaskResponse.from(submission.task)
+            if (!submission.created) {
+                return ResponseEntity.ok(body)
+            }
+            return ResponseEntity.status(HttpStatus.CREATED).location(URI("/tasks/${body.id}")).body(body)
+        }
     }
 }
 
