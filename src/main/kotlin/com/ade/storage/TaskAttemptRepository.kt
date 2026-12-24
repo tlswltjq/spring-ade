@@ -55,6 +55,7 @@ class TaskAttemptRepository(
                 finalResponse = null,
                 usageComplete = null,
                 reservedUsd = assignment.reservation.usd,
+                fixNumber = attempt.fixNumber,
             ),
         )
         entityManager.flush()
@@ -64,7 +65,7 @@ class TaskAttemptRepository(
     fun findAll(taskId: TaskId): List<AttemptRecord> =
         taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value).map { toRecord(it) }
 
-    // 기다리는 작업 가운데 마지막 시도의 결과를 다시 쓸 수 있는 것(AttemptRecord.isReusable).
+    // 기다리는 작업 가운데 마지막 시도의 결과를 다시 쓸 수 있는 것(AttemptRecord.isReusableFor).
     fun findResumable(): Set<TaskId> = taskAttemptJpaRepository.findResumableTaskIds().map { TaskId(it) }.toSet()
 
     // 실행 결과와 예산에서 뺄 금액을 저장한다.
@@ -144,5 +145,6 @@ class TaskAttemptRepository(
         quotas = entity.quotas.map { it.toQuota() },
         checks = entity.checks.map { it.toPassedCheck() },
         rejected = entity.rejected,
+        fixNumber = entity.fixNumber,
     )
 }

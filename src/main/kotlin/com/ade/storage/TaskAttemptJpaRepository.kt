@@ -12,7 +12,7 @@ interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
     @Query(
         """
         select straight_join a.task_id from task t join task_attempt a on a.task_id = t.id
-         where t.status = 'QUEUED' and a.status = 'SUCCEEDED' and a.rejected = false
+         where t.status = 'QUEUED' and a.status = 'SUCCEEDED' and a.rejected = false and a.fix_number = t.fix_number
            and a.attempt_number = (select max(b.attempt_number) from task_attempt b where b.task_id = t.id)
         """,
         nativeQuery = true,

@@ -39,6 +39,7 @@ flowchart LR
 | 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check` |
 | 에이전트(agent) | 역할, 실행기, 모델, 도구, 자원, 상한을 묶은 등록 정보. 고치면 새 버전이 생긴다 | `agent`, `agent_version` |
 | PR | 작업이 GitHub에 연 PR과 그 뒤의 일(병합, 닫힘, 사람의 commit). GitHub에서 읽어 적는다 | `pull_request` |
+| 고치기(fix) | CI가 실패한 PR에 commit을 더하는 일. 실패한 commit마다 하나다. 작업의 `fix_number`가 0이 아니면 고치는 중이거나 고친 적이 있다 | `task_fix` |
 | 자원(resource) | agent가 쓰는 구독이나 API key. 값은 설정에 있고 DB에는 이름만 있다 | `resource` |
 | 분석(analysis) | 이슈를 읽고 작업으로 나눈 제안을 내는 일 | `analysis`, `analysis_proposal` |
 
@@ -50,6 +51,8 @@ stateDiagram-v2
     QUEUED --> RUNNING: 자원을 예약하고 꺼낸다
     RUNNING --> PUSHED: 검증을 통과하고 push했다
     PUSHED --> PR_OPENED
+    PR_OPENED --> QUEUED: CI가 실패했다
+    RUNNING --> PR_OPENED: 고친 commit을 push했거나 고칠 것이 없었다
     RUNNING --> NO_CHANGES: 바꿀 것이 없었다
     RUNNING --> QUEUED: 사용 한도, 서버가 멈춤
     RUNNING --> FAILED
@@ -59,7 +62,7 @@ stateDiagram-v2
     CANCELED --> QUEUED: retry
 ```
 
-`QUEUED`와 `PUSHED`에서 바로 `FAILED`가 되기도 한다. 자원의 설정이 바뀌어 실행할 수 없거나, GitHub가 PR을 거절했을 때다. 허용하는 전이는 `TaskStatus.canMoveTo`에 있다.
+고치기를 기다리는 사이에 PR이 끝나면 `QUEUED`에서 `PR_OPENED`로 돌아간다. `QUEUED`와 `PUSHED`에서 바로 `FAILED`가 되기도 한다. 자원의 설정이 바뀌어 실행할 수 없거나, GitHub가 PR을 거절했을 때다. 허용하는 전이는 `TaskStatus.canMoveTo`에 있다.
 
 `RunNextTask`가 아래를 차례로 부른다. 이 파일부터 읽으면 된다.
 
@@ -80,9 +83,19 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기 | 1분마다 |
-| 열린 PR이 어떻게 됐는지 읽기(`PullRequestTracker`) | 1분마다 |
+| 열린 PR과 그 CI를 읽고, CI가 실패했으면 고치기 시작(`PullRequestTracker`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
+
+### CI가 실패하면
+
+`PullRequestTracker`가 PR의 마지막 commit의 CI가 실패한 것을 보면 `FixStarter`가 로그를 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
+
+- `TaskPreparer`가 기준 branch가 아니라 PR의 마지막 commit에서 작업 공간을 만들고, prompt에 실패한 로그를 넣는다.
+- `TaskDeliverer`가 PR이 아직 열려 있는지 보고(`FixGuard`) push한 뒤 바로 `PR_OPENED`로 간다. `PUSHED`를 거치지 않는다.
+- PR이 끝났거나 branch가 바뀌었으면 `FixDroppedException`으로 그만두고 `PR_OPENED`로 돌아간다. 실패가 아니다.
+
+두 번 고치지 않게 하는 것은 둘이다. `task_fix`의 유일 제약이 같은 commit의 실패를 한 번만 받고, `GitWorkspaceManager`의 `--force-with-lease`가 실패한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다.
 
 ### 서버가 멈추면
 
@@ -128,6 +141,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | agent는 파일만 고친다. commit, push, PR은 서버가 한다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 어디까지 했는지 서버가 안다. agent에 GitHub 권한을 주지 않는다 | agent가 PR까지 여는 것 |
 | branch 이름에 작업 id를 쓰고, PR을 열기 전에 같은 branch의 PR을 찾는다 | push한 뒤 어디서 멈춰도 PR이 둘 생기지 않는다 | |
 | PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
+| CI 실패는 새 작업이 아니라 PR을 연 작업이 다시 고친다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
@@ -179,7 +193,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
 | --- | --- | --- | --- |
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
-| 자동으로 다시 하는 것은 서버가 멈춘 것과 사용 한도뿐이다. 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
+| 자동으로 다시 하는 것은 서버가 멈춘 것, 사용 한도, PR의 CI 실패뿐이다. PR을 열기 전의 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
+| PR 하나에서 CI 실패를 2번까지 스스로 고친다. 고치지 못한 이유를 PR에 댓글로 남기지는 않는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. 다른 CI 서비스를 보려면 `CiRuns`의 구현을 더한다 | 낮다 |
 | 바뀐 폴더에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
 | 서버의 API에 로그인이 없다. 이 컴퓨터에서만 접속된다 | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 지금도 이 컴퓨터의 browser로 연 악성 page까지 막지는 못한다 | `api` | 중간 |
@@ -212,6 +227,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 모두 가짜 agent, 가짜 모델 API, 가짜 GitHub로 확인했다. 실제 계정으로는 한 번도 돌리지 않았다([#7](https://github.com/tlswltjq/spring-ade/issues/7)). 처음 돌릴 때 틀릴 수 있는 것은 이렇다.
 
+- Actions의 로그가 실제로 읽히는지, 로그의 끝 300줄에 실패한 이유가 들어 있는지(`HttpCiRuns`)
 - 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
 - 배분 규칙이 실제 한도에서도 나은지. 실험의 숫자는 가정이다

@@ -32,6 +32,8 @@ class AdeProperties(
         val maxInterruptions: Int = 3,
         // 이 서버가 함께 실행하는 작업의 수.
         val concurrency: Int = 1,
+        // PR 하나에서 CI 실패를 스스로 고치는 횟수. 0이면 고치지 않는다.
+        val maxFixes: Int = 2,
     )
 
     class Repository(
@@ -69,7 +71,7 @@ class AdeProperties(
     class GitHub(
         val apiUrl: String = "https://api.github.com",
         val gitUrl: String = "https://github.com",
-        // 이슈 읽기, 코드 쓰기, PR 쓰기 권한이 필요하다. worker를 끄지 않으면 적는다.
+        // 이슈 읽기, 코드 쓰기, PR 쓰기, Actions 읽기 권한이 필요하다. worker를 끄지 않으면 적는다.
         val token: String? = null,
     )
 

@@ -2,11 +2,14 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.FixDroppedException
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
+import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
+import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_BASE
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,16 +34,26 @@ class GitWorkspaceManager(
     private val git: CommandLine = clones.git
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
-    override fun prepare(task: Task): Workspace = clones.locking(task.repo) {
+    override fun prepare(task: Task, fix: TaskFix?): Workspace = clones.locking(task.repo) {
         val base: String = clones.fetch(task.repo, task.baseBranch)
         val clone: Path = clones.path(task.repo)
+        val start: String = if (fix == null) base else fetchPullRequest(task, fix)
         remove(task)
         val directory: Path = worktreePath(task)
         Files.createDirectories(directory.parent)
-        git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), base)
-        createAgentGit(task, clone, directory)
+        git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+        createAgentGit(task, clone, directory, pullRequestBase = fix?.let { git.run(clone, "merge-base", base, start).trim() })
         get(task)
     }
+
+    // PR의 branch를 받고 마지막 commit을 돌려준다.
+    private fun fetchPullRequest(task: Task, fix: TaskFix): String {
+        if (readHead(task) != fix.headCommit) throw FixDroppedException(MOVED)
+        return fix.headCommit
+    }
+
+    private fun readHead(task: Task): String =
+        git.run(clones.path(task.repo), "rev-parse", clones.fetch(task.repo, task.branchName, label = "PR의 branch")).trim()
 
     // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
     override fun findAll(): List<TaskId> = listOf("tasks", "git").map { root.resolve(it) }.filter { Files.isDirectory(it) }
@@ -67,7 +80,7 @@ class GitWorkspaceManager(
         gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")
     }
 
-    override fun push(task: Task, message: String): Boolean {
+    override fun push(task: Task, message: String, fix: TaskFix?): Boolean {
         // 검증 명령이 바꾼 파일도 들어가게 다시 찾는다.
         val changes: List<Change> = changes(task)
         if (changes.isEmpty()) return false
@@ -86,14 +99,19 @@ class GitWorkspaceManager(
         if (credentials.all.any { diff.contains(it) }) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
-        // 이 branch는 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
         val tree: String = gitInWorktree(task, "write-tree").trim()
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
+        val branch = "refs/heads/${task.branchName}"
+        // PR을 열기 전에는 이 branch를 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
+        // PR을 연 뒤에는 사람도 commit을 더한다. 원격의 branch가 고치려던 commit 그대로일 때만 바꾼다.
+        val target: Array<String> = if (fix == null) arrayOf("origin", "+$commit:$branch") else arrayOf("--force-with-lease=$branch:${fix.headCommit}", "origin", "$commit:$branch")
         try {
-            clones.locking(task.repo) {
-                clones.runRemote(task.repo, "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
-            }
+            clones.locking(task.repo) { clones.runRemote(task.repo, "push", "--quiet", "--no-verify", "--recurse-submodules=no", *target) }
         } catch (e: IllegalStateException) {
+            if (fix != null && STALE.containsMatchIn(e.message.orEmpty())) {
+                if (isPushed(task, fix)) return true
+                throw FixDroppedException(MOVED)
+            }
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
             val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
             if (REMOTE_FAILURE.containsMatchIn(refused)) throw e
@@ -102,13 +120,19 @@ class GitWorkspaceManager(
         return true
     }
 
+    // push한 뒤 저장하기 전에 서버가 멈췄으면 이미 있다. 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
+    // 그 뒤에 사람이 또 더했으면 알아보지 못한다. 그래도 더 push하지 않는다.
+    private fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
+        git.run(clones.path(task.repo), "show", "--no-patch", "--format=%P %ae", readHead(task)).trim() == "${fix.headCommit} $SERVER_EMAIL"
+    }
+
     // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
     private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String {
         return git.run(worktreePath(task), "--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}", *arguments, input = input)
     }
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
-    private fun createAgentGit(task: Task, clone: Path, worktree: Path) {
+    private fun createAgentGit(task: Task, clone: Path, worktree: Path, pullRequestBase: String?) {
         val directory: Path = Files.createDirectories(agentGitPath(task))
         val branch = "refs/heads/${task.branchName}"
         val inWorktree: Array<String> = arrayOf("--git-dir=$directory", "--work-tree=$worktree")
@@ -117,6 +141,13 @@ class GitWorkspaceManager(
         git.run(worktree, *inWorktree, "config", "--unset", "core.worktree")
         git.run(worktree, *inWorktree, "config", "core.autocrlf", "false")
         git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$branch:$branch")
+        // PR이 바꾼 것을 볼 수 있게, 갈라져 나온 commit도 하나 넣는다.
+        if (pullRequestBase != null) {
+            val shared = "refs/ade/bases/${task.id.value}"
+            git.run(clone, "update-ref", shared, pullRequestBase)
+            git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
+            git.run(clone, "update-ref", "-d", shared)
+        }
         git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)
         // 파일은 그대로 두고 index만 채운다.
         git.run(worktree, *inWorktree, "reset", "--quiet", "--mixed")
@@ -152,6 +183,11 @@ class GitWorkspaceManager(
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
 
     companion object {
+        private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
+
+        // 예: ! [rejected] 1a2b3c -> ade/task-… (stale info)
+        private val STALE = Regex("""\[rejected] .* \(stale info\)""")
+
         // 예: ! [remote rejected] 1a2b3c -> ade/task-… (pre-receive hook declined)
         private val REMOTE_REJECTED = Regex("""\[remote rejected] .* \((.+)\)""")
 

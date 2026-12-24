@@ -10,6 +10,12 @@ class PullRequestWriter {
     // commit 메시지로도 쓴다.
     fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
 
+    // CI 실패를 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다.
+    fun fixMessage(history: TaskHistory): String {
+        val response: String = quote(history.attempts.last().finalResponse)
+        return "CI 실패를 고친다 (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+    }
+
     fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
@@ -52,10 +58,13 @@ class PullRequestWriter {
 
     private fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"
-        val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(response)) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
+        val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
         // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
         return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
     }
+
+    // commit 메시지에 있으면 GitHub가 CI를 돌리지 않는 표시를 풀어 둔다. PR 본문도 병합할 때 commit 메시지가 될 수 있다.
+    private fun allowCi(text: String): String = SKIP_CI.replace(text) { "${it.value.first()}$ZERO_WIDTH_SPACE${it.value.drop(1)}" }
 
     // 단어를 지우면 그 앞의 단어가 새로 이슈 번호 앞에 올 수 있다. 예: "fix: closes #12". 더 지울 것이 없을 때까지 한다.
     private tailrec fun removeClosingKeywords(text: String): String {
@@ -66,9 +75,12 @@ class PullRequestWriter {
     companion object {
         // PR 본문은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+        private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'
+
+        private val SKIP_CI = Regex("""\[(?:skip ci|ci skip|no ci|skip actions|actions skip)]|skip-checks:\s*true""", RegexOption.IGNORE_CASE)
 
         // 이슈 번호 앞에서 이슈를 닫는 단어. 예: "Fixes #12", "closes: owner/name#12", "**Resolved** https://github.com/owner/name/issues/12"
         // code 안에 있어도 지운다. GitHub가 code로 보는 곳을 정확히 가려내기 어렵고, 지워도 잃는 것이 없다.

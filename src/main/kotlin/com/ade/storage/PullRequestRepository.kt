@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.CiStatus
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -23,6 +24,7 @@ class PullRequestRepository(
                 prNumber = pullRequest.number,
                 state = pullRequest.state.name,
                 headCommit = pullRequest.headCommit,
+                ciStatus = pullRequest.ciStatus?.name,
                 personCommits = pullRequest.personCommits,
                 openedAt = pullRequest.openedAt,
                 endedAt = pullRequest.endedAt,
@@ -38,15 +40,20 @@ class PullRequestRepository(
     fun findOpen(limit: Int): List<PullRequest> =
         pullRequestJpaRepository.findByStateOrderByCheckedAt(PullRequestState.OPEN.name, Limit.of(limit)).map { it.toDomain() }
 
+    // CI 실패를 고치려고 기다리는데 PR은 이미 끝난 작업.
+    fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }
+
     // GitHub에서 읽으려 한 때를 적는다.
     fun markChecked(id: TaskId, checkedAt: Instant) {
         pullRequestJpaRepository.findById(id.value).orElseThrow().checkedAt = checkedAt
         entityManager.flush()
     }
 
+    // 마지막 commit이 바뀌었으면 앞의 commit의 CI는 지운다.
     fun update(id: TaskId, snapshot: PullRequestSnapshot, personCommits: Int) {
         val entity: PullRequestEntity = pullRequestJpaRepository.findById(id.value).orElseThrow()
         entity.state = snapshot.state.name
+        if (entity.headCommit != snapshot.headCommit) entity.ciStatus = null
         entity.headCommit = snapshot.headCommit
         entity.personCommits = personCommits
         entity.openedAt = snapshot.openedAt
@@ -54,6 +61,11 @@ class PullRequestRepository(
         entityManager.flush()
     }
 
+    fun updateCi(id: TaskId, status: CiStatus?) {
+        pullRequestJpaRepository.findById(id.value).orElseThrow().ciStatus = status?.name
+        entityManager.flush()
+    }
+
     private fun PullRequestEntity.toDomain() =
-        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, personCommits, openedAt, endedAt)
+        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, personCommits, openedAt, endedAt)
 }

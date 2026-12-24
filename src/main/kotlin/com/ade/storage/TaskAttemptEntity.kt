@@ -88,6 +88,9 @@ class TaskAttemptEntity(
 
     @Column(name = "rejected", nullable = false)
     var rejected: Boolean = false,
+
+    @Column(name = "fix_number", nullable = false)
+    val fixNumber: Int = 0,
 ) {
     @ElementCollection
     @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])

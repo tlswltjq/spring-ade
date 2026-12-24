@@ -34,7 +34,7 @@ class TrackPullRequestsTest(
 ) {
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
     }

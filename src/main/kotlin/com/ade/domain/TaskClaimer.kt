@@ -90,9 +90,9 @@ class TaskClaimer(
 
     private fun claim(queued: Task, openSignal: () -> CancelSignal): Claim {
         val last: AttemptRecord? = taskAttemptRepository.findAll(queued.id).lastOrNull()
-        if (last?.isReusable == true && workspaceManager.exists(queued)) {
+        if (last?.isReusableFor(queued) == true && workspaceManager.exists(queued)) {
             // agent는 다시 실행하지 않으므로 에이전트를 고르거나 자원을 예약하지 않는다.
-            val finished = TaskAttempt(last.id, queued.id, last.number, last.startedAt)
+            val finished = TaskAttempt(last.id, queued.id, last.number, last.startedAt, last.fixNumber)
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
             return Claim.Claimed(ClaimedTask(task, finished, assignment = null, openSignal()))
         }
@@ -112,6 +112,7 @@ class TaskClaimer(
             taskId = task.id,
             number = (last?.number ?: 0) + 1,
             startedAt = Instant.now(clock),
+            fixNumber = task.fixNumber,
         )
         val cancel: CancelSignal = openSignal()
         taskAttemptRepository.append(attempt, assignment)

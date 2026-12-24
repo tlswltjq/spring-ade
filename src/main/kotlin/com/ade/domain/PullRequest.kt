@@ -9,6 +9,8 @@ class PullRequest(
     val state: PullRequestState,
     // PR의 마지막 commit. 아직 읽지 않았으면 없다.
     val headCommit: String?,
+    // 마지막 commit의 CI. 아직 없으면 null이다.
+    val ciStatus: CiStatus?,
     // 서버가 만들지 않은 commit의 수. 기준 branch를 합친 것은 세지 않는다.
     val personCommits: Int,
     // 아직 읽지 않았으면 서버가 PR을 열거나 찾은 때다. 읽으면 GitHub가 알려 준 때로 바꾼다.
@@ -19,7 +21,7 @@ class PullRequest(
     companion object {
         // PR의 주소는 번호로 끝난다. 예: https://github.com/owner/name/pull/12
         fun opened(taskId: TaskId, url: String, openedAt: Instant) =
-            PullRequest(taskId, url.substringAfterLast('/').toInt(), PullRequestState.OPEN, headCommit = null, personCommits = 0, openedAt, endedAt = null)
+            PullRequest(taskId, url.substringAfterLast('/').toInt(), PullRequestState.OPEN, headCommit = null, ciStatus = null, personCommits = 0, openedAt, endedAt = null)
     }
 }
 

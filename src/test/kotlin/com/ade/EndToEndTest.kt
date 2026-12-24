@@ -54,6 +54,8 @@ class EndToEndTest(
     fun registerAgent() {
         gitHub.pullRequests.clear()
         gitHub.changes.clear()
+        gitHub.headOf = { git.run(origin, "rev-parse", it).trim() }
+        gitHub.ciOf = { "success" }
         val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
     }
@@ -87,6 +89,29 @@ class EndToEndTest(
         gitHub.changes[1] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
         val merged: JsonNode = waitFor("/tasks/${task["id"].asString()}") { it["pullRequest"]["state"].asString() == "MERGED" }
         assertEquals("1 2100-01-01T00:00:00Z", "${merged["pullRequest"]["number"]} ${merged["pullRequest"]["endedAt"].asString()}")
+    }
+
+    @Test
+    @DisplayName("PR의 CI가 실패하면 로그를 agent에 넘겨 고치고, 같은 PR에 commit을 하나 더한다")
+    fun fixesFailedCi() {
+        gitHub.issues[18] = "할 일\n\nfake-claude: success"
+        gitHub.ciLog = "LoginTest 실패\n##[error]Process completed with exit code 1."
+        // 처음 push한 commit만 실패한다.
+        gitHub.ciOf = { commit -> if (git.run(origin, "rev-list", "--count", "develop..$commit").trim() == "1") "failure" else "success" }
+
+        val id: String = submit(issue = 18)["id"].asString()
+        val task: JsonNode = waitFor("/tasks/$id") { it["pullRequest"]["ciStatus"]?.asString() == "PASSED" }
+
+        assertEquals("PR_OPENED", task["status"].asString(), task.toString())
+        assertEquals("build PUSHED", task["fixes"].single().let { "${it["failedJobs"].asString()} ${it["result"].asString()}" })
+        assertEquals(1, gitHub.pullRequests.size)
+        assertEquals(
+            listOf("CI 실패를 고친다 (이슈 #18)|spring-ade", "이슈 #18 작업|spring-ade"),
+            git.run(origin, "log", "--format=%s|%an", "develop..ade/task-$id").trim().lines(),
+        )
+        assertEquals("0", task["pullRequest"]["personCommits"].toString())
+        assertEquals(setOf<String?>(null), gitHub.logAuthorizations)
+        assertFalse(root.resolve("ade/tasks/$id").exists())
     }
 
     @Test

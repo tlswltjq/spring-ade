@@ -23,6 +23,9 @@ class PullRequestEntity(
     @Column(name = "head_commit", length = 64)
     var headCommit: String?,
 
+    @Column(name = "ci_status", length = 20)
+    var ciStatus: String?,
+
     @Column(name = "person_commits", nullable = false)
     var personCommits: Int,
 

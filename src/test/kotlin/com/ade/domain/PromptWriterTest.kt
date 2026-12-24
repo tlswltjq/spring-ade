@@ -92,6 +92,22 @@ class PromptWriterTest {
         assertTrue(outsider.reason.startsWith("이슈를 쓴 사람이"))
     }
 
+    @Test
+    @DisplayName("CI 실패를 고칠 때는 실패한 로그가 할 일이고 이슈는 배경이다. 로그의 backtick이 code block을 닫지 않는다")
+    fun writesFailedCi() {
+        issue(12, "로그인을 고친다")
+
+        val prompt: String = promptWriter.write(
+            task(scope = "auth"),
+            TaskFix(TaskId("tsk_1"), 1, "c1", "build, lint", "[build / 테스트]\n```\nLoginTest 실패", Instant.EPOCH, result = null, finishedAt = null),
+        )
+
+        listOf("# 할 일: 실패한 CI 고치기", "(build, lint)", "git diff pr-base HEAD", "\n````\n[build / 테스트]\n```\nLoginTest 실패\n````\n", "# 배경: 이 PR이 맡은 이슈 #12", "`auth` 범위만", "로그인을 고친다").forEach {
+            assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
+        }
+        assertFalse(prompt.contains("# 할 일: 이슈"))
+    }
+
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {
         issues[number] = Issue(number, "제목 $number", body, IssueAuthor("octo", association), comments)
     }

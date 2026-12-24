@@ -21,16 +21,18 @@ class Task(
     val cancelRequested: Boolean,
     // FAILED일 때의 이유. 그 밖에는 없다.
     val failureReason: String?,
-    // PR_OPENED일 때의 PR 주소. 그 밖에는 없다.
+    // 연 PR의 주소. 아직 열지 않았으면 없다.
     val prUrl: String?,
     val createdAt: Instant,
     val updatedAt: Instant,
+    // 지금 하는(또는 마지막으로 한) 일. 0이면 이슈를 맡은 첫 일이고, 아니면 CI 실패를 고치는 몇 번째 일(TaskFix)인지다.
+    val fixNumber: Int = 0,
 ) {
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.
     val branchName: String = "ade/task-${id.value}"
 
     // 상태만 옮긴 새 값. 옮겨도 되는지는 TaskMover가 확인한다.
-    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant): Task = Task(
+    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant, fixNumber: Int = this.fixNumber): Task = Task(
         id = id,
         repo = repo,
         issueNumber = issueNumber,
@@ -41,9 +43,10 @@ class Task(
         status = status,
         cancelRequested = false,
         failureReason = failureReason,
-        prUrl = prUrl,
+        prUrl = prUrl ?: this.prUrl,
         createdAt = createdAt,
         updatedAt = now,
+        fixNumber = fixNumber,
     )
 }
 
@@ -54,6 +57,7 @@ value class TaskId(val value: String)
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
 // 기다리거나 실행 중일 때 사람이 멈추면 CANCELED다.
 // 실행 중에 서버가 멈췄거나 사용 한도에 걸렸으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED나 CANCELED에서 QUEUED로 돌아가 다시 기다린다.
+// PR의 CI가 실패하면 PR_OPENED -> QUEUED로 돌아가 고치고, 끝나면 PUSHED를 거치지 않고 PR_OPENED가 된다. 고칠 필요가 없어졌으면 QUEUED에서 바로 돌아간다.
 enum class TaskStatus {
     // 접수됐고 worker가 꺼내기를 기다린다.
     QUEUED,
@@ -61,7 +65,7 @@ enum class TaskStatus {
     RUNNING,
     // 변경을 push했고 PR은 아직 없다.
     PUSHED,
-    // PR이 열렸다. 끝난 상태다.
+    // PR이 열렸다. 끝난 상태지만, CI가 실패하면 서버가 다시 기다리게 한다(FixStarter).
     PR_OPENED,
     // agent가 정상으로 끝났고 바꿀 것이 없었다. PR은 없다. 끝난 상태다.
     NO_CHANGES,
@@ -72,11 +76,11 @@ enum class TaskStatus {
     ;
 
     fun canMoveTo(next: TaskStatus): Boolean = when (this) {
-        QUEUED -> next == RUNNING || next == FAILED || next == CANCELED
-        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED
+        QUEUED -> next == RUNNING || next == FAILED || next == CANCELED || next == PR_OPENED
+        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED || next == PR_OPENED
         PUSHED -> next == PR_OPENED || next == FAILED
-        FAILED, CANCELED -> next == QUEUED
-        PR_OPENED, NO_CHANGES -> false
+        FAILED, CANCELED, PR_OPENED -> next == QUEUED
+        NO_CHANGES -> false
     }
 }
 

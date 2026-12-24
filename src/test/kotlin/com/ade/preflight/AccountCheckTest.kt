@@ -52,6 +52,9 @@ class AccountCheckTest(
         answers["GET /repos/octo/sample"] = 200 to """{"full_name":"octo/sample","archived":false}"""
         answers["GET /repos/octo/sample/issues"] = 200 to "[]"
         answers["POST /repos/octo/sample/pulls"] = 422 to "{}"
+        answers["GET /repos/octo/sample/actions/runs"] = 200 to """{"workflow_runs":[{"id":7}]}"""
+        answers["GET /repos/octo/sample/actions/runs/7/jobs"] = 200 to """{"jobs":[{"id":8,"conclusion":"skipped"},{"id":9,"conclusion":"success"}]}"""
+        answers["GET /repos/octo/sample/actions/jobs/9/logs"] = 302 to ""
 
         val git = CommandLine("git", Duration.ofMinutes(1))
         val origin: Path = Files.createDirectories(temp.resolve("remote/octo/sample.git"))
@@ -85,6 +88,20 @@ class AccountCheckTest(
             listOf("FAIL octo/sample의 이슈를 읽을 수 없습니다(403).", "FAIL octo/sample에 develop branch가 없습니다.", "FAIL octo/sample에 PR을 열 권한이 없습니다(403)."),
             gitHub(baseBranch = "develop"),
         )
+    }
+
+    @Test
+    @DisplayName("CI의 로그를 읽을 권한이 없으면 알리고, 끝난 CI가 없으면 확인하지 못했다고 적는다")
+    fun checksCiLogs() {
+        val denied = "WARN octo/sample의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다."
+        answers["GET /repos/octo/sample/actions/jobs/9/logs"] = 403 to "{}"
+        assertEquals(denied, gitHub().last())
+
+        answers["GET /repos/octo/sample/actions/runs"] = 200 to """{"workflow_runs":[]}"""
+        assertEquals("SKIPPED octo/sample에서 끝난 GitHub Actions를 찾지 못해 CI 로그를 읽을 수 있는지 확인하지 못했습니다.", gitHub().last())
+
+        answers["GET /repos/octo/sample/actions/runs"] = 403 to "{}"
+        assertEquals(denied, gitHub().last())
     }
 
     @Test

@@ -1,9 +1,11 @@
 package com.ade.storage
 
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubConnection
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
+import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
@@ -226,6 +228,95 @@ class GitWorkspaceManagerTest(
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
         assertEquals("고친 내용", git.run(origin, "show", "${task.branchName}:file.txt"))
         assertEquals("file.txt", git.run(origin, "ls-tree", "-r", "--name-only", task.branchName).trim())
+    }
+
+    @Test
+    @DisplayName("CI 실패를 고칠 때는 PR의 마지막 commit에서 시작해 그 뒤에 commit을 더한다. agent는 PR이 바꾼 것을 볼 수 있다")
+    fun addsCommitToPullRequest() {
+        val task: Task = openPullRequest()
+        // 사람이 PR에 commit을 더했고, 기준 branch도 앞서갔다.
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        commit("develop이 앞서갔다")
+        val fix: TaskFix = fixOf(task)
+
+        val workspace: Workspace = manager.prepare(task, fix)
+
+        assertEquals("PR", workspace.directory.resolve("file.txt").readText())
+        assertEquals("사람의 commit", workspace.directory.resolve("person.txt").readText())
+        fun agentGit(vararg arguments: String): String = git.run(workspace.directory, "--git-dir=${workspace.gitDirectory}", "--work-tree=${workspace.directory}", *arguments).trim()
+        assertEquals("file.txt\nperson.txt", agentGit("diff", "--name-only", "pr-base", "HEAD"))
+        assertEquals("", agentGit("status", "--porcelain"))
+
+        workspace.directory.resolve("file.txt").writeText("고쳤다")
+        assertTrue(manager.push(task, "CI를 고친다", fix))
+
+        assertEquals(fix.headCommit, git.run(origin, "rev-parse", "${task.branchName}^").trim())
+        assertEquals("CI를 고친다", git.run(origin, "log", "-1", "--format=%s", task.branchName).trim())
+        assertEquals("file.txt", git.run(origin, "diff", "--name-only", fix.headCommit, task.branchName).trim())
+        assertEquals("", git.run(clone, "for-each-ref", "refs/ade").trim())
+    }
+
+    @Test
+    @DisplayName("고친 commit을 push한 뒤 저장하기 전에 서버가 멈췄으면, 다시 push해도 commit이 늘지 않는다")
+    fun pushesFixOnce() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        manager.push(task, "처음", fix)
+        val pushed: String = git.run(origin, "rev-parse", task.branchName)
+
+        assertTrue(manager.push(task, "다시", fix))
+        assertEquals(pushed, git.run(origin, "rev-parse", task.branchName))
+
+        // 작업 공간까지 없어졌으면 처음부터 하지 않고 그만둔다.
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
+    }
+
+    @Test
+    @DisplayName("고치는 사이에 사람이 commit을 더했으면 push하지 않는다. 사람의 commit이 남는다")
+    fun keepsCommitOfPerson() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        val before: String = git.run(origin, "rev-parse", task.branchName)
+
+        assertThrows(FixDroppedException::class.java) { manager.push(task, "CI를 고친다", fix) }
+
+        assertEquals(before, git.run(origin, "rev-parse", task.branchName))
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
+    }
+
+    @Test
+    @DisplayName("PR의 branch가 없어졌으면 그 이유로 실패한다")
+    fun rejectsMissingPullRequestBranch() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        git.run(origin, "branch", "-D", task.branchName)
+
+        val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task, fix) }
+
+        assertEquals("저장소에서 PR의 branch(${task.branchName})를 받지 못했습니다.", e.reason)
+    }
+
+    // PR을 연 작업. file.txt를 고쳤다.
+    private fun openPullRequest(): Task {
+        val task: Task = task("tsk_1")
+        manager.prepare(task).directory.resolve("file.txt").writeText("PR")
+        manager.push(task, "이슈를 고친다")
+        manager.remove(task)
+        return task
+    }
+
+    private fun fixOf(task: Task) =
+        TaskFix(task.id, 1, git.run(origin, "rev-parse", task.branchName).trim(), "build", "log", Instant.EPOCH, result = null, finishedAt = null)
+
+    private fun commitTo(branch: String, file: String, content: String) {
+        git.run(origin, "checkout", "--quiet", branch)
+        origin.resolve(file).writeText(content)
+        git.run(origin, "add", "-A")
+        git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", content)
+        git.run(origin, "checkout", "--quiet", "develop")
     }
 
     @Test

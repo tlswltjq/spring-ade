@@ -52,21 +52,21 @@ class GitClones(
         }
     }
 
-    // 기준 branch의 최신 commit을 받고, 그 commit을 가리키는 ref를 돌려준다. clone이 없으면 먼저 받는다.
-    fun fetch(repo: String, baseBranch: String): String = locking(repo) {
-        val base = "refs/remotes/origin/$baseBranch"
+    // branch의 최신 commit을 받고, 그 commit을 가리키는 ref를 돌려준다. clone이 없으면 먼저 받는다.
+    fun fetch(repo: String, branch: String, label: String = "기준 branch"): String = locking(repo) {
+        val fetched = "refs/remotes/origin/$branch"
         try {
             if (!Files.exists(path(repo))) {
                 clone(repo)
             }
             // 지워진 branch의 기록을 먼저 없앤다. release가 남아 있으면 release/1.0을 받지 못한다.
             runRemote(repo, "remote", "prune", "origin")
-            runRemote(repo, "fetch", "--no-tags", "origin", "+refs/heads/$baseBranch:$base")
+            runRemote(repo, "fetch", "--no-tags", "origin", "+refs/heads/$branch:$fetched")
         } catch (e: IllegalStateException) {
-            log.error("저장소를 받지 못했다: repo={}, branch={}", repo, baseBranch, e)
-            throw TaskPreparationException("저장소에서 기준 branch($baseBranch)를 받지 못했습니다.")
+            log.error("저장소를 받지 못했다: repo={}, branch={}", repo, branch, e)
+            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.")
         }
-        base
+        fetched
     }
 
     // clone에서 GitHub에 연결하는 명령을 실행한다.
@@ -130,7 +130,7 @@ class GitClones(
         private const val LOCK_WAITS = 100
         private const val LOCK_WAIT_MILLIS = 100L
 
-        // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다.
+        // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다. push가 왜 거절됐는지 문장으로 구분하므로(GitWorkspaceManager) 언어를 영어로 고정한다.
         private fun gitEnvironment(connection: GitHubConnection): Map<String, String> {
             val login: String = Base64.getEncoder().encodeToString("x-access-token:${connection.token}".toByteArray())
             val settings: List<Pair<String, String>> = listOf(
@@ -143,7 +143,7 @@ class GitClones(
                 "core.fsmonitor" to "false",
             )
             return settings.flatMapIndexed { index, (key, value) -> listOf("GIT_CONFIG_KEY_$index" to key, "GIT_CONFIG_VALUE_$index" to value) }
-                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}")
+                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}") + ("LC_ALL" to "C")
         }
     }
 }

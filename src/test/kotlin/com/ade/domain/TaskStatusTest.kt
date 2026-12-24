@@ -27,6 +27,10 @@ class TaskStatusTest {
                 TaskStatus.RUNNING to TaskStatus.CANCELED,
                 TaskStatus.FAILED to TaskStatus.QUEUED,
                 TaskStatus.CANCELED to TaskStatus.QUEUED,
+                // PR의 CI 실패를 고친다.
+                TaskStatus.PR_OPENED to TaskStatus.QUEUED,
+                TaskStatus.RUNNING to TaskStatus.PR_OPENED,
+                TaskStatus.QUEUED to TaskStatus.PR_OPENED,
             ),
             allowed,
         )

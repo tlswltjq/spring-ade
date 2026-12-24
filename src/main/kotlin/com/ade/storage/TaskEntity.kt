@@ -53,6 +53,9 @@ class TaskEntity(
 
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant,
+
+    @Column(name = "fix_number", nullable = false)
+    var fixNumber: Int,
 ) {
     companion object {
         // V2__add_task_scope.sql의 유일 제약 이름. 제약 위반이 진행 중인 작업과의 겹침인지 알아보는 데 쓴다.
