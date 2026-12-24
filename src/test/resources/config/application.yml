@@ -14,9 +14,17 @@ ade:
     enabled: false
   github:
     token: test-github-token
+  resources:
+    - name: claude-main
+      type: claude-subscription
+      credential: test-credential
+    - name: anthropic-key
+      type: anthropic-api-key
+      credential: test-api-key
+      concurrency: 5
+      budget-usd: 100
+      last-day: 2100-12-31
   agent:
     name: kotlin-backend
     model: some-model
     resource: claude-main
-    credential: test-credential
-    billing: subscription

@@ -48,12 +48,14 @@ ade:
     enabled: true     # 기본값이다. false면 접수와 조회만 한다.
     interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
     max-interruptions: 3     # agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 FAILED로 끝낸다. 기본값이다.
+  resources:                  # 아래의 "자원"
+    - name: claude-main
+      type: claude-subscription
+      credential: <token>
   agent:
     name: kotlin-backend
     model: <모델 이름>
-    resource: claude-main     # 실행에 쓰는 계정에 붙인 이름
-    billing: subscription     # subscription 또는 api-key
-    credential: <token>       # 구독이면 아래의 setup-token, api-key면 API key
+    resource: claude-main     # 실행에 쓰는 자원의 name
     role: |                   # 맡기는 역할. prompt의 맨 앞에 넣는다. 없어도 된다.
       Kotlin과 Spring으로 서버를 만드는 개발자다.
     allowed-tools:            # 쓸 수 있는 도구. 적은 것만 허용한다. 아래는 기본값이다.
@@ -86,7 +88,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 
 - 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push하고(`PUSHED`), `base-branch`로 PR을 연다(`PR_OPENED`). 바뀐 파일이 없으면 `NO_CHANGES`다. 이유는 마지막 시도의 `finalResponse`에 있다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
-- 바뀐 파일에 agent의 token이 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
+- 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
 - GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 다른 작업이 실행 중이면 그 작업이 끝난 뒤에 한다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
@@ -104,6 +106,30 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - 새 버전을 처음 켜면 DB의 schema를 바꾼다. 이때 강제로 끝내면 MySQL이 하다 만 변경을 되돌리지 못해 서버가 다시 뜨지 않을 수 있다. DB를 사람이 고쳐야 한다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 다시 실행한다.
 
+## 자원
+
+agent를 실행할 때 쓰는 구독과 API key를 등록한다. 맞지 않게 적으면 서버가 뜨지 않는다.
+
+```yaml
+ade:
+  resources:
+    - name: claude-main
+      type: claude-subscription   # claude-subscription, anthropic-api-key, openai-api-key
+      credential: <token>         # 구독이면 아래의 setup-token, API key면 그 key
+      last-day: 2027-01-31        # 쓸 수 있는 마지막 날. 없어도 된다.
+    - name: anthropic-key
+      type: anthropic-api-key
+      credential: <key>
+      concurrency: 2              # 이 자원으로 동시에 실행할 수 있는 수. 기본은 1이다.
+      budget-usd: 20              # 이 자원으로 쓸 수 있는 추정 비용의 합. API key에만 적는다.
+```
+
+- 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다. `openai-api-key`는 등록만 된다. 이것을 쓰는 실행기는 아직 없다.
+- 실행하기 전에 자리와 예산을 예약한다. API key는 `ade.agent.budget-usd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다.
+- 자리나 예산이 없거나, `last-day`가 끝나기 전에 `time-limit`까지 실행할 수 없으면 작업은 `QUEUED`로 기다린다.
+- 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
+- `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도를 본다.
+
 ## agent를 실행할 환경
 
 agent는 실행 시도마다 새로 띄운 Docker container 안에서만 돈다. Docker 28 이상이 필요하다. worker를 켜기 전에 한 번 준비한다. 준비되지 않았으면 서버가 뜨지 않는다.
@@ -113,7 +139,7 @@ docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code가
 docker compose -f docker/compose.yml up -d         # agent의 network와 허용한 주소만 이어 주는 proxy
 ```
 
-구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`의 `ade.agent.credential`에 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
+구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`에 자원의 `credential`로 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
 
 ```
 docker run --rm -it ade-agent claude setup-token
@@ -177,6 +203,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' \
 curl localhost:8080/tasks/<id>
 curl -X POST localhost:8080/tasks/<id>/cancel
 curl -X POST localhost:8080/tasks/<id>/retry
+curl localhost:8080/resources
 ```
 
 작업 하나는 PR을 최대 하나 만든다. 이슈 하나를 PR 여럿으로 나누려면 범위를 나눠 작업을 여러 개 맡긴다.

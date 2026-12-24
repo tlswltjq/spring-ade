@@ -11,6 +11,8 @@ import com.ade.domain.PassedCheck
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -35,8 +37,8 @@ class TaskAttemptRepository(
                 agentName = attempt.agent.name,
                 executor = attempt.agent.executor.name,
                 model = attempt.agent.model,
-                resourceName = attempt.agent.resourceName,
-                billing = attempt.agent.billing.name,
+                resourceName = attempt.reservation.resource.name,
+                billing = attempt.reservation.resource.type.billing.name,
                 image = null,
                 cliVersion = null,
                 sessionId = null,
@@ -45,6 +47,7 @@ class TaskAttemptRepository(
                 failureReason = null,
                 finalResponse = null,
                 usageComplete = null,
+                reservedUsd = attempt.reservation.usd,
             ),
         )
         entityManager.flush()
@@ -54,8 +57,8 @@ class TaskAttemptRepository(
     fun findAll(taskId: TaskId): List<AttemptRecord> =
         taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value).map { toRecord(it) }
 
-    // 실행 결과를 저장한다.
-    fun finish(id: AttemptId, result: AgentResult, finishedAt: Instant) {
+    // 실행 결과와 예산에서 뺄 금액을 저장한다.
+    fun finish(id: AttemptId, result: AgentResult, chargedUsd: BigDecimal?, finishedAt: Instant) {
         val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
         check(entity.status == AttemptStatus.RUNNING.name) { "이미 끝난 시도입니다: ${id.value}" }
         entity.status = result.outcome.attemptStatus.name
@@ -65,6 +68,7 @@ class TaskAttemptRepository(
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
         entity.finishedAt = finishedAt
+        entity.chargedUsd = chargedUsd?.setScale(6, RoundingMode.UP)
         result.usage?.let { usage ->
             usage.models.mapNotNullTo(entity.usages) { TaskAttemptUsage.from(it) }
             // 모델 이름이 너무 길어 빠진 것이 있으면 일부만 센 것이다.
@@ -93,17 +97,18 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
-    // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다.
+    // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
 
-    // 그 작업의 RUNNING인 시도를 끝낸다. 없으면 아무것도 하지 않는다.
+    // 그 작업의 RUNNING인 시도를 끝낸다. 없으면 아무것도 하지 않는다. 금액은 위와 같다.
     fun finishRunning(taskId: TaskId, status: AttemptStatus, failureReason: String, finishedAt: Instant) {
         val running: TaskAttemptEntity = taskAttemptJpaRepository.findByTaskIdOrderByAttemptNumber(taskId.value)
             .firstOrNull { it.status == AttemptStatus.RUNNING.name } ?: return
         running.status = status.name
         running.failureReason = failureReason
         running.finishedAt = finishedAt
+        running.chargedUsd = running.reservedUsd
         entityManager.flush()
     }
 

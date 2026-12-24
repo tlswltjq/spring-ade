@@ -76,6 +76,36 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V9 전에 API key로 쓴 금액도 예산에서 뺀다")
+    fun chargesUsageBeforeV9() {
+        flyway("latest").clean()
+        try {
+            flyway("8").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', utc_timestamp(6), utc_timestamp(6))",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) values " +
+                    "('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6)), " +
+                    "('att_2', 'tsk_1', 2, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', utc_timestamp(6)), " +
+                    "('att_3', 'tsk_1', 3, 'INTERRUPTED', 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6))",
+            ).update()
+            jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1, 1, 0, 0, 0.5), ('att_1', 'm2', 1, 1, 0, 0, 0.25), ('att_2', 'm1', 1, 1, 0, 0, 9)").update()
+
+            flyway("9").migrate()
+
+            assertEquals(
+                listOf("att_1|0.750000", "att_2|-", "att_3|-"),
+                jdbcClient.sql("select concat_ws('|', id, ifnull(charged_usd, '-')) from task_attempt order by id").query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }

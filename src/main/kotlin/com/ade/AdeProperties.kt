@@ -1,10 +1,11 @@
 package com.ade
 
 import com.ade.domain.AgentExecutor
-import com.ade.domain.BillingType
+import com.ade.domain.ResourceType
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Duration
+import java.time.LocalDate
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 // 설정 ade.* 를 읽는다. 이 컴퓨터에서만 쓰는 값이라 ade-local.yml에 둔다.
@@ -12,6 +13,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 class AdeProperties(
     // 작업을 맡길 수 있는 저장소의 목록. 여기에 없는 저장소의 작업은 받지 않는다.
     val repositories: List<Repository> = emptyList(),
+    // agent를 실행할 때 쓰는 구독과 API key.
+    val resources: List<Resource> = emptyList(),
     // 작업을 맡을 에이전트. worker를 끄지 않으면 필요하다.
     val agent: Agent? = null,
     val github: GitHub = GitHub(),
@@ -43,15 +46,24 @@ class AdeProperties(
         val timeLimit: Duration = Duration.ofMinutes(15),
     )
 
+    class Resource(
+        val name: String,
+        val type: ResourceType,
+        // 구독이면 `claude setup-token`이 만든 token, API key면 그 key. DB와 로그에 남기지 않는다.
+        val credential: String,
+        val concurrency: Int = 1,
+        // 쓸 수 있는 마지막 날. 서버의 시간대로 그날이 끝날 때까지 쓴다.
+        val lastDay: LocalDate? = null,
+        // API key에만 적는다.
+        val budgetUsd: BigDecimal? = null,
+    )
+
     class Agent(
         val name: String,
         val executor: AgentExecutor = AgentExecutor.CLAUDE_CLI,
         val model: String,
-        // 실행에 쓰는 계정에 붙인 이름.
+        // 실행에 쓰는 자원의 name.
         val resource: String,
-        val billing: BillingType,
-        // 구독이면 `claude setup-token`이 만든 token, API key로 내면 API key. DB와 로그에 남기지 않는다.
-        val credential: String,
         val role: String? = null,
         val allowedTools: List<String> = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)"),
         val timeLimit: Duration = Duration.ofMinutes(30),

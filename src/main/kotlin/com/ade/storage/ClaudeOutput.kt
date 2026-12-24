@@ -17,6 +17,9 @@ class ClaudeOutput(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
+    // claude가 시작했는지. 모델을 부르기 전에 첫 줄(system)을 낸다.
+    var started: Boolean = false
+        private set
     var cliVersion: String? = null
         private set
     var result: ClaudeResult? = null
@@ -40,6 +43,7 @@ class ClaudeOutput(
             log.warn("claude의 출력이 JSON이 아니다: {}", line.take(MAX_LOGGED_LENGTH))
             return
         }
+        started = true
         when (event.path("type").asString("")) {
             "system" -> if (event.path("subtype").asString("") == "init") cliVersion = event.text("claude_code_version")
             "assistant" -> readMessage(event.path("message"))

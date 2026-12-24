@@ -36,6 +36,8 @@ class AgentResult(
     // 실행하지 못했으면 없다.
     val usage: AgentUsage? = null,
     val quotas: List<QuotaUsage> = emptyList(),
+    // false면 agent가 일을 시작하지 않아 token을 쓰지 않은 것이 확실하다.
+    val agentStarted: Boolean = true,
 )
 
 // 한 번 실행하며 쓴 token.

@@ -10,7 +10,7 @@ interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "update TaskAttemptEntity a set a.status = :status, a.failureReason = :failureReason, a.finishedAt = :finishedAt " +
+        "update TaskAttemptEntity a set a.status = :status, a.failureReason = :failureReason, a.finishedAt = :finishedAt, a.chargedUsd = a.reservedUsd " +
             "where a.status = 'RUNNING'",
     )
     fun updateRunning(status: String, failureReason: String, finishedAt: Instant): Int

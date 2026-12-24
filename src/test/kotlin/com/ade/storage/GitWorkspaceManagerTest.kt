@@ -1,8 +1,8 @@
 package com.ade.storage
 
-import com.ade.domain.AgentCredential
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.GitHubConnection
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
@@ -40,7 +40,7 @@ class GitWorkspaceManagerTest(
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
     private val manager = GitWorkspaceManager(
         GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = "unused"),
-        AgentCredential("agent-secret"),
+        ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")),
         WorkspaceRoot(temp.resolve("ade")),
     )
 
@@ -248,7 +248,7 @@ class GitWorkspaceManagerTest(
             git.run(clone, "config", "remote.origin.url", "${gitHub.gitUrl}/octo/sample.git")
             git.run(clone, "config", "credential.helper", "!touch $marker; echo username=other; echo password=other; :")
             assertThrows(TaskPreparationException::class.java) {
-                GitWorkspaceManager(gitHub, AgentCredential("agent-secret"), WorkspaceRoot(temp.resolve("ade"))).prepare(task("tsk_2"))
+                GitWorkspaceManager(gitHub, ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")), WorkspaceRoot(temp.resolve("ade"))).prepare(task("tsk_2"))
             }
         } finally {
             server.stop(0)
