@@ -276,7 +276,7 @@ class RunNextTaskTest(
 
         // 한 시간이 지났다.
         jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 1 hour").update()
-        jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 1 hour").update()
+        jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 1 hour, finished_at = finished_at - interval 1 hour").update()
         assertNull(getTask.execute(TaskId("tsk_3")).wait)
         assertEquals("claude", taskClaimer.claim()!!.assignment!!.agent.profile.name)
     }
@@ -325,7 +325,7 @@ class RunNextTaskTest(
 
             // 두 시간이 지났다.
             jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 2 hour").update()
-            jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 2 hour").update()
+            jdbcClient.sql("update task_attempt_quota set resets_at = resets_at - interval 2 hour, finished_at = finished_at - interval 2 hour").update()
             runNextTask.execute()
             assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(id))
             clean()
@@ -357,6 +357,7 @@ class RunNextTaskTest(
             repeat(60) { round ->
                 val id = "tsk_$round"
                 jdbcClient.sql("update task_attempt set finished_at = '2026-01-01 00:00:00'").update()
+                jdbcClient.sql("update task_attempt_quota set finished_at = '2026-01-01 00:00:00'").update()
                 insertTask(id, issue = round + 1)
                 val canceled = CompletableFuture<TaskStatus>()
                 agentRunner.behavior = {
@@ -426,6 +427,11 @@ class RunNextTaskTest(
                     "ifnull(q.status, '-'), ifnull(q.resets_at, '-')) from task_attempt_quota q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
                     "order by t.issue_number, q.quota_window",
             ),
+        )
+        // 한도에 복사해 둔 자원과 끝난 시각은 시도의 것과 같다.
+        assertEquals(
+            emptyList<String>(),
+            rows("select a.id from task_attempt_quota q join task_attempt a on a.id = q.attempt_id where not (q.resource_name <=> a.resource_name and q.finished_at <=> a.finished_at)"),
         )
     }
 

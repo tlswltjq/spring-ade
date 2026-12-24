@@ -110,6 +110,7 @@ class EndToEndTest(
         val task: JsonNode = waitFor("/tasks/$id", ENDED)
         // 다른 테스트가 claude-main을 쓸 수 있게, 한도에 걸린 것을 지난 일로 만든다.
         jdbcClient.sql("update task_attempt set finished_at = finished_at - interval 1 day where task_id = ? and status = 'LIMIT_EXCEEDED'").param(id).update()
+        jdbcClient.sql("update task_attempt_quota q join task_attempt a on a.id = q.attempt_id set q.finished_at = a.finished_at where a.task_id = ?").param(id).update()
 
         assertEquals("PR_OPENED claude", "${task["status"].asString()} ${task["agent"].asString()}", task.toString())
         assertEquals(

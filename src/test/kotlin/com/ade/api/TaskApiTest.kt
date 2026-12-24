@@ -92,8 +92,8 @@ class TaskApiTest(
         ).param("id", id).update()
         jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm2', 5, 6, 7, 8, null), ('att_1', 'm1', 1, 2, 3, 4, 0.0125)").update()
         jdbcClient.sql(
-            "insert into task_attempt_quota values ('att_1', 'seven_day', null, null, null, null), " +
-                "('att_1', 'five_hour', 0.41, 0.43, 'allowed', '2026-01-01 05:00:00')",
+            "insert into task_attempt_quota values ('att_1', 'seven_day', null, null, null, null, 'main', '2026-01-01 00:00:30'), " +
+                "('att_1', 'five_hour', 0.41, 0.43, 'allowed', '2026-01-01 05:00:00', 'main', '2026-01-01 00:00:30')",
         ).update()
 
         jdbcClient.sql("insert into task_attempt_check values ('att_1', 1, 'gateway', './gradlew test'), ('att_1', 0, 'auth', './gradlew unitTest')").update()
@@ -139,7 +139,7 @@ class TaskApiTest(
         assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}]}""", waiting(second))
 
         jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
-        jdbcClient.sql("insert into task_attempt_quota values ('att_1', 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00')").update()
+        jdbcClient.sql("insert into task_attempt_quota select id, 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00', resource_name, finished_at from task_attempt").update()
         assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}]}""", waiting(second))
         // 앞의 작업은 agent가 이미 끝나 자원이 필요 없다.
         jdbcClient.sql("update task set status = 'QUEUED'").update()
@@ -161,9 +161,10 @@ class TaskApiTest(
         insert(3, "SUCCEEDED", "claude-main", "2026-01-01 00:00:00", null, null)
         insert(4, "LIMIT_EXCEEDED", "claude-main", "2026-01-02 00:00:00", null, null)
         jdbcClient.sql(
-            "insert into task_attempt_quota values ('att_3', 'five_hour', 0.1, 0.2, 'allowed', '2026-01-01 05:00:00'), " +
-                "('att_3', 'seven_day', 0.3, 0.4, 'allowed', null), ('att_4', 'five_hour', 0.5, 0.6, 'allowed', '2026-01-02 05:00:00'), " +
-                "('att_4', 'seven_day_opus', 0.9, 0.9, 'rejected', '2026-01-02 06:00:00')",
+            "insert into task_attempt_quota values ('att_3', 'five_hour', 0.1, 0.2, 'allowed', '2026-01-01 05:00:00', 'claude-main', '2026-01-01 00:00:00'), " +
+                "('att_3', 'seven_day', 0.3, 0.4, 'allowed', null, 'claude-main', '2026-01-01 00:00:00'), " +
+                "('att_4', 'five_hour', 0.5, 0.6, 'allowed', '2026-01-02 05:00:00', 'claude-main', '2026-01-02 00:00:00'), " +
+                "('att_4', 'seven_day_opus', 0.9, 0.9, 'rejected', '2026-01-02 06:00:00', 'claude-main', '2026-01-02 00:00:00')",
         ).update()
 
         val response: HttpResponse<String> = get("/resources")
