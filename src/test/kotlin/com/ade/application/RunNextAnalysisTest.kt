@@ -16,9 +16,10 @@ import com.ade.domain.ToolCall
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.math.BigDecimal
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,10 +31,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 // 접수한 분석을 가짜 모델로 끝까지 실행한다. 분석 하나는 1.2달러를 예약한다(상한 1달러). 자원 anthropic-key의 예산은 100달러다.
 @Tag("db")
@@ -49,6 +53,7 @@ class RunNextAnalysisTest(
     @param:Autowired private val model: FakeModelConversations,
     @param:Autowired private val snapshots: FakeRepositorySnapshots,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
     @BeforeEach
     @AfterEach
@@ -163,29 +168,44 @@ class RunNextAnalysisTest(
         assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).analysis.status)
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
     @DisplayName("같은 자원을 쓰는 작업과 분석이 동시에 예약해도 예산을 넘기지 않는다")
-    fun reservesConcurrently() {
-        // 겹치는 순간이 매번 같지 않아 되풀이한다.
-        repeat(30) { round ->
-            clean()
-            // 6.1달러가 남아 작업(6달러)과 분석(1.2달러) 가운데 하나만 들어간다.
-            insertCharged("93.9")
-            submitTask.execute("octo/sample", 100, null, null, null)
-            val id: AnalysisId = submit(1)
-            val taskClaimed = CountDownLatch(1)
-            // 작업의 예약이 끝날 때까지 분석을 붙잡아 둔다. 먼저 끝나면 둘이 겹친 것을 볼 수 없다.
-            model.onSend = { assertTrue(taskClaimed.await(10, TimeUnit.SECONDS)) }
-            model.replies += reply("submit_plan", PLAN)
-            val start = CyclicBarrier(2)
+    fun reservesConcurrently(taskFirst: Boolean) {
+        // 6.1달러가 남아 작업(6달러)과 분석(1.2달러) 가운데 하나만 들어간다.
+        insertCharged("93.9")
+        submitTask.execute("octo/sample", 100, null, null, null)
+        val id: AnalysisId = submit(1)
+        val taskClaimed = CountDownLatch(1)
+        // 작업의 예약이 끝날 때까지 분석을 붙잡아 둔다. 먼저 끝나면 둘이 겹친 것을 볼 수 없다.
+        model.onSend = { assertTrue(taskClaimed.await(10, TimeUnit.SECONDS)) }
+        model.replies += reply("submit_plan", PLAN)
+        val claimTask: () -> Boolean = { (taskClaimer.claim() != null).also { taskClaimed.countDown() } }
+        val analyze: () -> Boolean = { runNextAnalysis.execute(); true }
 
-            Executors.newFixedThreadPool(2).use { pool ->
-                val analysis = pool.submit { start.await(); runNextAnalysis.execute() }
-                val claimed: Boolean = pool.submit<Boolean> { start.await(); (taskClaimer.claim() != null).also { taskClaimed.countDown() } }.get()
-                analysis.get()
-                val expected: AnalysisStatus = if (claimed) AnalysisStatus.QUEUED else AnalysisStatus.SUCCEEDED
-                assertEquals(expected, getAnalysis.execute(id).analysis.status, "$round")
+        Executors.newFixedThreadPool(2).use { pool ->
+            val running: MutableList<Future<Boolean>> = mutableListOf()
+            // 자원의 행을 잠가 두고, 둘이 정해 둔 순서로 그 앞에서 기다릴 때 푼다. 뒤의 것이 앞의 예약을 보는지 확인한다.
+            transactionTemplate.executeWithoutResult {
+                jdbcClient.sql("select name from resource where name = 'anthropic-key' for update").query(String::class.java).single()
+                (if (taskFirst) listOf(claimTask, analyze) else listOf(analyze, claimTask)).forEach { start ->
+                    running += pool.submit<Boolean>(start)
+                    waitForLockWaits(running.size)
+                }
             }
+            running.forEach { it.get() }
+        }
+
+        assertEquals(if (taskFirst) AnalysisStatus.QUEUED else AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).analysis.status)
+        assertEquals(if (taskFirst) 1 else 0, count("task_attempt where status = 'RUNNING'"))
+    }
+
+    // 자원의 행을 기다리는 연결이 그만큼 될 때까지 기다린다.
+    private fun waitForLockWaits(expected: Int) {
+        val deadline: Instant = Instant.now().plusSeconds(10)
+        while (count("information_schema.processlist where id <> connection_id() and info like 'select name from resource%for update'") < expected) {
+            assertTrue(Instant.now().isBefore(deadline), "자원의 행을 기다리지 않는다")
+            Thread.sleep(20)
         }
     }
 
