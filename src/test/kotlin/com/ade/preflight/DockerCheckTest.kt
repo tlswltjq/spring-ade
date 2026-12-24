@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeProperties
 import com.ade.domain.ContainerSettings
+import com.ade.domain.ResourceType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.CommandLine
@@ -41,7 +42,11 @@ class DockerCheckTest(
         // 이 점검이 만들지 않은 것은 지우지 않는다.
         Files.createDirectories(temp.resolve("ade/containers/other"))
 
-        val found: List<Finding> = check(targets = ProbeTargets(listOf(AgentCli.CLAUDE, AgentCli.CODEX)))
+        // 자원마다 그 CLI를 확인하는지도 본다.
+        val resources: List<AdeProperties.Resource> = listOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.OPENAI_API_KEY).map { AdeProperties.Resource("$it", it, "secret") }
+        val properties = AdeProperties(workspace = AdeProperties.Workspace(temp.resolve("ade")), container = container(), resources = resources)
+
+        val found: List<Finding> = DockerCheck(Settings(MockEnvironment(), properties)).run()
 
         assertEquals(emptyList<String>(), found.filter { it.level != Level.OK }.map { it.message })
         listOf("Claude Code 2.", "Codex 0.", "(https://api.anthropic.com)", "(https://api.openai.com)").forEach { text -> assertTrue(found.any { it.message.contains(text) }, found.map { it.message }.toString()) }
@@ -86,14 +91,11 @@ class DockerCheckTest(
         assertTrue(found.contains("proxy가 답하지 않습니다."), found.toString())
     }
 
-    private fun failures(container: AdeProperties.Container = container(), targets: ProbeTargets = ProbeTargets()): List<String> =
-        check(container, targets).filter { it.level == Level.FAIL }.map { it.message }
-
-    private fun check(container: AdeProperties.Container = container(), targets: ProbeTargets = ProbeTargets()): List<Finding> {
+    private fun failures(container: AdeProperties.Container = container(), targets: ProbeTargets = ProbeTargets()): List<String> {
         val properties = AdeProperties(
             repositories = listOf(AdeProperties.Repository("octo/sample", "main")), workspace = AdeProperties.Workspace(temp.resolve("ade")), container = container,
         )
-        return DockerCheck(Settings(MockEnvironment(), properties), targets).run()
+        return DockerCheck(Settings(MockEnvironment(), properties), targets).run().filter { it.level == Level.FAIL }.map { it.message }
     }
 
     private fun container() = AdeProperties.Container(gradleVolume = volume, memory = "1g")

@@ -110,7 +110,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 }'
 ```
 
-`resources`는 `ade-local.yml`에 적은 자원의 `name`이다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 API key가 있어야 한다.
+`resources`는 `ade-local.yml`에 적은 자원의 `name`이다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 Anthropic의 API key가 있어야 한다.
 
 ## 6. 첫 작업을 맡긴다
 
@@ -150,7 +150,7 @@ docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목�
 ./gradlew preflight && ./gradlew bootRun
 ```
 
-- 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
+- 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token, API key는 각 사이트에서 폐기한다.
 
 ```
 docker compose -f docker/compose.yml down -v
