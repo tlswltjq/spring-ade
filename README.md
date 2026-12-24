@@ -398,6 +398,8 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 
 ## 코드 규칙
 
+코드를 고치기 전에 [구조](docs/architecture.md)를 본다. 작업 하나의 흐름, 주요 결정과 이유, 자주 고칠 곳이 적혀 있다.
+
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다. `preflight`는 서버와 따로 도는 점검 프로그램이라 레이어에 들지 않는다. 서버는 이 패키지를 참조하지 않는다.
 
 ## 테스트
