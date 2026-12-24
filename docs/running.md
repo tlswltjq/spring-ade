@@ -12,18 +12,19 @@
 
 WSL2의 Ubuntu 안에서 실행한다. PowerShell에서 바로 실행하는 것은 확인하지 않았다.
 
-1. PowerShell을 관리자로 열어 `wsl --install -d Ubuntu-24.04`를 실행하고, 컴퓨터를 다시 켠다. 이미 WSL을 쓰면 `wsl --update`로 올린다.
-2. [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)을 설치하고 켠다. Settings > Resources > WSL integration에서 Ubuntu-24.04를 켠다. Ubuntu 안에 Docker를 따로 설치하지 않는다.
-3. 시작 메뉴에서 Ubuntu를 열고 아래를 실행한다. 이제부터 나오는 명령은 모두 이 창에서 실행한다.
+1. PowerShell을 관리자로 열어 `wsl --install -d Ubuntu-24.04`를 실행하고, 컴퓨터를 다시 켠다. 이미 WSL을 쓰면 `wsl --update`를 먼저 실행한다.
+2. 시작 메뉴에서 Ubuntu를 열어 Linux의 사용자 이름과 비밀번호를 만든다. PowerShell의 `wsl -l -v`에서 Ubuntu-24.04의 VERSION이 2인지 본다. 1이면 `wsl --set-version Ubuntu-24.04 2`를 실행한다.
+3. [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)을 설치하고 켠다. Settings > Resources > WSL integration에서 Ubuntu-24.04를 켠다. Ubuntu 안에 Docker를 따로 설치하지 않는다.
+4. Ubuntu 창에서 아래를 실행한다. 이제부터 나오는 명령은 모두 이 창에서 실행한다.
 
 ```
 sudo apt update && sudo apt install -y openjdk-21-jdk-headless git curl
 docker version   # Server가 28 이상이면 된다
 ```
 
-저장소는 반드시 Ubuntu의 홈 폴더(`~`)에 받는다. `/mnt/c` 아래는 느리고, 파일의 권한과 줄바꿈이 달라 실패한다. Windows에서 받아 둔 폴더를 옮겨 쓰지 말고 새로 받는다.
+저장소는 반드시 Ubuntu의 홈 폴더(`~`)에 받는다. `/mnt/c` 아래는 느리고, 파일의 권한이 달라 실패할 수 있다. Windows에서 받아 둔 폴더를 옮겨 쓰지 말고 새로 받는다.
 
-WSL은 컴퓨터 memory의 절반을 쓴다. `preflight`가 모자란다고 하면 Windows의 `%UserProfile%\.wslconfig`에 아래처럼 적고 PowerShell에서 `wsl --shutdown`을 한 뒤 다시 연다.
+WSL은 컴퓨터 memory의 절반을 쓴다. `preflight`가 모자란다고 하면 Windows의 `%UserProfile%\.wslconfig`에 아래처럼 적고 PowerShell에서 `wsl --shutdown`을 한 뒤 Docker Desktop과 Ubuntu를 다시 켠다.
 
 ```
 [wsl2]
@@ -47,6 +48,8 @@ docker compose -f docker/compose.yml up -d --wait
 cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml
 ```
 
+설정은 `nano ade-local.yml`로 고친다. `Ctrl+O`, `Enter`로 저장하고 `Ctrl+X`로 닫는다.
+
 ## 3. token 두 개를 만들어 `ade-local.yml`에 적는다
 
 **Claude 구독**
@@ -57,15 +60,17 @@ docker run --rm -it ade-agent claude setup-token
 
 나온 주소를 browser에서 열어 로그인한다. browser에 코드가 나오면 terminal에 붙여 넣는다. 그러면 terminal에 `sk-ant-oat`로 시작하는 token이 나온다. 1년 동안 쓸 수 있고, 어디에도 저장되지 않으므로 바로 옮겨 적는다. `ade.resources`의 `credential`에 적는다. 창이 좁으면 token이 두 줄로 나오는데, 줄바꿈 없이 한 줄로 적는다.
 
-구독 대신 API key를 쓰려면 예시에서 막아 둔 `anthropic-api-key`를 풀고 `claude-subscription`을 지운다. key는 [Claude Console](https://platform.claude.com/settings/keys)에서 만든다. 쓴 만큼 돈이 나가므로 `budget-usd`를 작게 시작한다.
+구독 대신 API key를 쓰려면 예시에서 막아 둔 `anthropic-api-key`를 풀고 `claude-subscription`을 지운다. key는 [Claude Console](https://platform.claude.com/settings/keys)에서 만든다. 쓴 만큼 돈이 나간다. `budget-usd`는 이 자원에 쓸 수 있는 돈이고, 에이전트의 `budgetUsd`(한 번 실행에 쓸 돈, 기본 5)의 1.2배보다 작으면 에이전트를 등록할 수 없다. 작게 시작하려면 `budget-usd`를 3으로 적고, 5번에서 `"budgetUsd": 1`을 함께 보낸다.
 
 **GitHub**
 
 [새 fine-grained token](https://github.com/settings/personal-access-tokens/new)을 만든다.
 
+- Resource owner: 저장소의 주인을 고른다. 조직의 저장소면 조직의 관리자가 승인해야 쓸 수 있을 때가 있다
+- Expiration: 끝나는 날을 정한다. 지나면 새로 만들어 바꿔 적는다
 - Repository access: Only select repositories에서 작업을 맡길 저장소만 고른다
 - Repository permissions: Issues는 Read-only, Contents와 Pull requests는 Read and write
-- 나머지 권한은 주지 않는다
+- 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
 나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. `checks`에는 Docker 없이 도는 테스트만 적는다([검증](../README.md#검증)).
 
@@ -84,6 +89,8 @@ read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN
 docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN ade-agent claude -p "OK라고만 답해"
 unset CLAUDE_CODE_OAUTH_TOKEN
 ```
+
+`OK`가 나오면 된다. 로그인하라는 말이나 `401`이 나오면 3번으로 돌아가 token을 다시 만든다.
 
 ## 5. 서버를 켜고 에이전트를 등록한다
 
@@ -111,20 +118,22 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 
 ```
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"repo":"owner/name","issue":12}'
-curl localhost:8080/tasks/<id>
+curl localhost:8080/tasks/1
 ```
+
+주소의 `1`은 작업의 번호다. 맡길 때 받은 응답의 `id`로 바꾼다.
 
 - `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`다.
 - `QUEUED`에서 멈춰 있으면 `waiting`에 이유가 있다.
-- `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/<id>/retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
-- 멈추려면 `curl -X POST localhost:8080/tasks/<id>/cancel`이다.
+- `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/1/retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
+- 멈추려면 `curl -X POST localhost:8080/tasks/1/cancel`이다.
 - 쓴 token은 `attempts`의 `usage`에, 구독의 남은 한도는 `curl localhost:8080/resources`에 있다.
 
 첫 작업에서는 대상 저장소의 의존성을 처음부터 받아 오래 걸린다. 다음부터는 받아 둔 것을 쓴다.
 
 ## 7. 끄고 다시 켠다
 
-- 서버는 `Ctrl+C`로 끈다. 실행하던 작업은 다시 켤 때 이어 간다. agent를 실행하는 중이었으면 처음부터 다시 하므로, 되도록 `curl localhost:8080/resources`의 `running`이 0일 때 끈다.
+- 서버는 `Ctrl+C`로 끈다. 실행하던 작업은 다시 켤 때 이어 간다. agent를 실행하는 중이었으면 처음부터 다시 하므로, 되도록 `curl localhost:8080/resources`의 `running`이 0일 때 끈다. 같은 작업이 도는 중에 세 번 끊기면 그 작업은 `FAILED`가 된다.
 - 컴퓨터를 다시 켜면 Docker를 켜고 `./gradlew bootRun`만 하면 된다. MySQL과 proxy는 Docker와 함께 뜬다. 컴퓨터가 절전에 들어가면 작업도 멈춘다.
 - 새 버전으로 올릴 때는 서버를 끄고 아래를 실행한다. 작업의 기록은 남는다.
 
@@ -135,14 +144,22 @@ docker compose -f docker/compose.yml up -d --wait
 ./gradlew preflight && ./gradlew bootRun
 ```
 
-- 다 지우려면 서버를 끄고 `docker compose -f docker/compose.yml down -v`를 실행하고 `~/.ade`를 지운다. 작업의 기록과 아직 push하지 않은 결과가 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
+- 다 지우려면 서버를 끄고 아래를 실행한다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token은 각 사이트에서 폐기한다.
+
+```
+docker compose -f docker/compose.yml down -v
+docker volume rm ade-gradle-caches ade-gradle-wrapper
+docker image rm ade-agent
+rm -rf ~/.ade ade-local.yml
+```
 
 ## 자주 나는 문제
 
 | 보이는 것 | 할 일 |
 | --- | --- |
-| `./gradlew: cannot execute: required file not found` | Windows의 git으로 받아 줄바꿈이 바뀌었다. Ubuntu 안에서 `git clone`으로 새로 받는다. |
+| `./gradlew: cannot execute: required file not found` | 예전에 Windows의 git으로 받은 폴더라 줄바꿈이 바뀌었다. Ubuntu 안에서 `git clone`으로 새로 받는다. |
 | `port is already allocated` | 3307을 다른 프로그램이 쓴다. `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 바꾼다. |
+| `Port 8080 was already in use` | `SERVER_PORT=8081 ./gradlew bootRun`으로 켜고, `curl`의 주소도 `8081`로 바꾼다. |
 | 의존성을 받다가 `403` | agent와 검증은 허용한 주소에만 연결된다. `docker logs ade-proxy`에서 막힌 주소를 보고, 믿을 수 있으면 `docker/.env`의 `ADE_EXTRA_ALLOWED_HOSTS`에 더한 뒤 `up -d --wait`를 다시 한다. |
 | 검증이 `exit 137`로 끝남 | memory가 모자라다. `ade.container.memory`나 WSL의 memory를 늘린다. |
 | PR이 열리지 않고 `LIMIT_EXCEEDED` | 구독의 한도를 다 썼다. 초기화되면 저절로 다시 실행한다. |
