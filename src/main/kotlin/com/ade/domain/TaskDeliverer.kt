@@ -25,7 +25,7 @@ class TaskDeliverer(
             workspaceManager.push(task, pullRequestWriter.title(task))
         } catch (e: ChangeRejectedException) {
             log.warn("push하면 안 되는 것이 들어 있다: task={}", task.id.value, e)
-            attemptRejecter.reject(claimed, e.reason)
+            attemptRejecter.reject(claimed.task, e.reason)
             return
         } catch (e: Exception) {
             rethrowIfInterrupted(e)

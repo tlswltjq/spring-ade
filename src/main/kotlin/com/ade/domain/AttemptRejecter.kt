@@ -11,9 +11,10 @@ class AttemptRejecter(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
 ) {
+    // 버리는 결과는 언제나 마지막 시도의 것이다.
     @Transactional
-    fun reject(claimed: ClaimedTask, reason: String) {
-        taskAttemptRepository.reject(claimed.attempt.id, reason)
-        taskMover.move(claimed.task, TaskStatus.FAILED, failureReason = reason)
+    fun reject(task: Task, reason: String) {
+        taskAttemptRepository.reject(taskAttemptRepository.findAll(task.id).last().id, reason)
+        taskMover.move(task, TaskStatus.FAILED, failureReason = reason)
     }
 }

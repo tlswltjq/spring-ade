@@ -276,7 +276,7 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
-    @DisplayName("GitHub가 내용을 보고 거절한 push와 연결하지 못한 push를 구분한다")
+    @DisplayName("GitHub가 내용을 보고 거절한 push와 다시 하면 될 수 있는 push를 구분한다")
     fun distinguishesRefusedPush() {
         val task: Task = task("tsk_1")
         manager.prepare(task).directory.resolve("new.txt").writeText("new")
@@ -287,6 +287,13 @@ class GitWorkspaceManagerTest(
 
         val refused: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "message") }
         assertEquals("GitHub가 push를 거절했습니다(pre-receive hook declined).", refused.reason)
+
+        // 원격 저장소가 잠깐 branch를 바꾸지 못했다.
+        Files.delete(hook)
+        val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
+        Files.createDirectories(lock.parent)
+        lock.writeText("")
+        assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
 
         Files.move(origin, origin.resolveSibling("moved.git"))
         assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }

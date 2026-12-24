@@ -46,7 +46,7 @@ class ChangeVerifier(
             return false
         }
         if (failure != null) {
-            attemptRejecter.reject(claimed, failure)
+            attemptRejecter.reject(claimed.task, failure)
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }

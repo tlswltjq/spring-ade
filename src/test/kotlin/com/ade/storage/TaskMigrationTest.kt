@@ -54,9 +54,9 @@ class TaskMigrationTest(
             flyway("6").migrate()
             jdbcClient.sql(
                 """
-                insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values
-                    ('tsk_1', 'octo/sample', 1, 'develop', 'FAILED', utc_timestamp(6), utc_timestamp(6)),
-                    ('tsk_2', 'octo/sample', 2, 'develop', 'RUNNING', utc_timestamp(6), utc_timestamp(6))
+                insert into task (id, repo, issue_number, base_branch, status, failure_reason, created_at, updated_at) values
+                    ('tsk_1', 'octo/sample', 1, 'develop', 'FAILED', 'token', utc_timestamp(6), utc_timestamp(6)),
+                    ('tsk_2', 'octo/sample', 2, 'develop', 'RUNNING', null, utc_timestamp(6), utc_timestamp(6))
                 """,
             ).update()
             jdbcClient.sql(
@@ -67,8 +67,8 @@ class TaskMigrationTest(
             flyway("7").migrate()
 
             assertEquals(
-                listOf("tsk_1|1", "tsk_2|0"),
-                jdbcClient.sql("select concat_ws('|', task_id, rejected) from task_attempt order by task_id").query(String::class.java).list(),
+                listOf("tsk_1|1|token", "tsk_2|0|-"),
+                jdbcClient.sql("select concat_ws('|', task_id, rejected, ifnull(failure_reason, '-')) from task_attempt order by task_id").query(String::class.java).list(),
             )
         } finally {
             flyway("latest").clean()
