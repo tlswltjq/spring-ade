@@ -14,14 +14,20 @@ class AnalysisFinisher(
 ) {
     @Transactional
     fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) {
+        // 이 뒤로는 취소를 받지 못한다. 이미 받았으면 제안을 냈어도 CANCELED다.
+        val canceled: Boolean = checkNotNull(analysisRepository.lockRunning(claimed.analysis.id)) { "실행 중인 분석이 아닙니다: ${claimed.analysis.id.value}" }
+        val status: AnalysisStatus = when {
+            canceled -> AnalysisStatus.CANCELED
+            result.plan == null -> AnalysisStatus.FAILED
+            else -> AnalysisStatus.SUCCEEDED
+        }
         // 모델을 부르지 않았으면 아무것도 쓰지 않은 것이다.
         val charged = claimed.assignment.reservation.charge(result.usage, started = result.usage != null)
-        val saved: Boolean = analysisRepository.finish(claimed.analysis.id, result, charged, Instant.now(clock))
-        check(saved) { "실행 중인 분석이 아닙니다: ${claimed.analysis.id.value}" }
-        result.plan?.let { analysisRepository.appendProposals(claimed.analysis.id, it.proposals) }
+        analysisRepository.finish(claimed.analysis.id, status, result, charged, Instant.now(clock))
+        if (status == AnalysisStatus.SUCCEEDED) result.plan?.let { analysisRepository.appendProposals(claimed.analysis.id, it.proposals) }
     }
 
-    // RUNNING으로 남은 분석을 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.
+    // RUNNING으로 남은 분석을 INTERRUPTED로, 취소를 받은 것은 CANCELED로 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.
     // 분석을 실행하는 thread는 하나다. 서버를 켤 때나 그 thread가 새로 꺼내기 전에 부르면, RUNNING인 것은 서버가 멈췄거나 끝을 저장하지 못한 것이다.
     @Transactional
     fun finishInterrupted(): Int = analysisRepository.interruptRunning("분석하는 중에 서버가 멈췄거나 결과를 저장하지 못했습니다.", Instant.now(clock))
