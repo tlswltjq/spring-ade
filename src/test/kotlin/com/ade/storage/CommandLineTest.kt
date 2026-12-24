@@ -28,7 +28,7 @@ class CommandLineTest {
     @DisplayName("밖에서 온 신호로 끝난 명령은 실패가 아니라 끊긴 것이다")
     fun tellsInterruptedFromFailed(@TempDir temp: Path) {
         // terminal의 Ctrl+C와 Gradle은 서버가 띄운 명령에도 신호를 보낸다.
-        listOf(130, 143).forEach {
+        listOf(129, 130, 143).forEach {
             assertThrows(InterruptedException::class.java) { CommandLine("bash", Duration.ofSeconds(10)).run(temp, "-c", "exit $it") }
         }
     }

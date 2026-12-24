@@ -136,7 +136,7 @@ class CrashRecoveryTest(
     }
 
     @Test
-    @DisplayName("Ctrl+C나 SIGTERM으로 멈추면 바로 agent를 지우고 끝난다. 실행하던 작업은 실패가 아니고, 다시 켜면 이어 간다")
+    @DisplayName("Ctrl+C나 SIGTERM으로 멈추거나 terminal을 닫으면 바로 agent를 지우고 끝난다. 실행하던 작업은 실패가 아니고, 다시 켜면 이어 간다")
     fun stopsAgentsAndResumes() {
         createImage()
         createOrigin()
@@ -144,13 +144,15 @@ class CrashRecoveryTest(
         waitUntilUp()
         registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
         repeat(WORKERS) { submit("slow") }
-        // terminal의 Ctrl+C와 Gradle은 서버가 띄운 docker 명령에도 신호를 보낸다. kill은 서버에만 보낸다.
-        for ((round: Int, withChildren: Boolean) in listOf(true, false).withIndex()) {
+        // terminal과 Gradle은 서버가 띄운 docker 명령에도 신호를 보낸다. kill은 서버에만 보낸다.
+        val stops: List<Pair<String, Boolean>> = listOf("TERM" to true, "HUP" to true, "TERM" to false)
+        for ((round: Int, stop: Pair<String, Boolean>) in stops.withIndex()) {
             waitUntil(Duration.ofMinutes(1), "agent가 뜨지 않았다") { runningAgents() == WORKERS }
 
             val process: Process = checkNotNull(server)
-            if (withChildren) process.descendants().toList().forEach { it.destroy() }
-            process.destroy()
+            val (signal: String, withChildren: Boolean) = stop
+            val targets: List<ProcessHandle> = (if (withChildren) process.descendants().toList() else emptyList()) + process.toHandle()
+            ProcessBuilder(listOf("kill", "-$signal") + targets.map { "${it.pid()}" }).start().waitFor()
 
             assertTrue(process.waitFor(20, TimeUnit.SECONDS)) { "서버가 끝나지 않았다. ${log.path}" }
             assertEquals(emptyList<String>(), containers())
@@ -158,7 +160,7 @@ class CrashRecoveryTest(
             start()
             waitUntilUp()
         }
-        waitUntil(Duration.ofMinutes(1), "작업을 이어 가지 않았다") { rows("select id from task_attempt where status = 'RUNNING' and attempt_number = 3").size == WORKERS }
+        waitUntil(Duration.ofMinutes(1), "작업을 이어 가지 않았다") { rows("select id from task_attempt where status = 'RUNNING' and attempt_number = ${stops.size + 1}").size == WORKERS }
     }
 
     // agent가 도는 container의 수.

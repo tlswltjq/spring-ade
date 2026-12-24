@@ -88,8 +88,8 @@ class CommandLine(
     }
 }
 
-// SIGINT와 SIGTERM으로 끝난 명령의 exit code.
-val SIGNALED: Set<Int> = setOf(130, 143)
+// 서버를 멈추는 신호로 끝난 명령의 exit code. SIGHUP(terminal을 닫았다), SIGINT, SIGTERM이다.
+val SIGNALED: Set<Int> = setOf(129, 130, 143)
 
 class CommandTimeoutException(message: String) : IllegalStateException(message)
 
