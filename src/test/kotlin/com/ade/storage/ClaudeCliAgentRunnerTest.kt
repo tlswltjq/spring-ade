@@ -1,11 +1,13 @@
 package com.ade.storage
 
 import com.ade.domain.AgentJob
+import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.CancelSignal
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
+import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.testAgent
 import com.ade.testAttempt
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -71,6 +74,22 @@ class ClaudeCliAgentRunnerTest(
 
         run("success", resource = ResourceType.ANTHROPIC_API_KEY)
         assertEquals(TOKEN, launcher.started.last().environment["ANTHROPIC_API_KEY"])
+    }
+
+    @Test
+    @DisplayName("띄우지 못했으면 AgentNotStartedException이다. 띄웠지만 claude가 첫 줄을 내지 못했으면 시작하지 않은 것으로 돌려준다")
+    fun tellsWhenAgentDidNotStart() {
+        val failing = object : AgentLauncher {
+            override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
+                throw IllegalStateException("image가 없다")
+        }
+        val job = AgentJob(testAttempt(), Workspace(directory, "branch", directory), "some-image", "prompt", CancelSignal())
+        assertThrows(AgentNotStartedException::class.java) {
+            ClaudeCliAgentRunner(failing, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build()).run(job)
+        }
+
+        assertFalse(run("not-started").agentStarted)
+        assertTrue(run("success").agentStarted)
     }
 
     @Test

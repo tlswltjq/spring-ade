@@ -55,7 +55,7 @@ class AttemptRunner(
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
             log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
             val reason: String = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다."
-            AgentResult(AgentOutcome.FAILED, failureReason = reason, agentStarted = agentStarted)
+            AgentResult(AgentOutcome.FAILED, failureReason = reason, agentStarted = agentStarted && e !is AgentNotStartedException)
         }
     }
 

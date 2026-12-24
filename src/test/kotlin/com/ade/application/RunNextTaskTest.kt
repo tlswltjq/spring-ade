@@ -419,7 +419,7 @@ class RunNextTaskTest(
 
         recoverInterruptedTasks.execute()
 
-        assertEquals("FAILED|agent를 실행하는 중에 서버가 연달아 3번 멈췄습니다.|-", task("tsk_1"))
+        assertEquals("FAILED|agent를 실행하는 중에 연달아 3번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다.|-", task("tsk_1"))
         assertEquals("QUEUED|-|-", task("tsk_2"))
     }
 

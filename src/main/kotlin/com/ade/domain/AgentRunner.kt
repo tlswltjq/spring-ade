@@ -5,7 +5,7 @@ import java.time.Instant
 
 // agent를 한 번 실행하고 결과를 돌려준다. 끝날 때까지 기다린다.
 // DB, 작업의 상태, GitHub를 모른다. 구현은 storage에 둔다.
-// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을 던진다.
+// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을, agent를 띄우지 못했으면 AgentNotStartedException을 던진다.
 interface AgentRunner {
     fun run(job: AgentJob): AgentResult
 }

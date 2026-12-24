@@ -3,12 +3,14 @@ package com.ade.domain
 import com.ade.FakeAgentRunner
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
+import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RecoverInterruptedTasks
 import com.ade.application.RunNextTask
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -27,6 +29,7 @@ class ResourceReserverTest(
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -90,6 +93,43 @@ class ResourceReserverTest(
 
         assertEquals("0|0.000000|30.000000", usage())
         assertEquals("QUEUED 5", tasks())
+    }
+
+    @Test
+    @DisplayName("DB 오류로 끝을 저장하지 못한 시도는 정리하고 자리를 돌려준다. 실행 중인 시도는 그대로 둔다")
+    fun returnsSlotOfAbandonedAttempt() {
+        insertTasks(1)
+        agentRunner.behavior = {
+            assertTrue(recoverAbandonedTasks.execute().isEmpty)
+            jdbcClient.sql("rename table task_attempt_usage to task_attempt_usage_moved").update()
+            AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(listOf(ModelUsage("m", 1, 1, 0, 0, null)), complete = true))
+        }
+        try {
+            assertThrows(Exception::class.java) { runNextTask.execute() }
+        } finally {
+            jdbcClient.sql("rename table task_attempt_usage_moved to task_attempt_usage").update()
+        }
+        assertEquals("1|6.000000|0.000000", usage())
+
+        assertEquals(1, recoverAbandonedTasks.execute().resumed)
+
+        assertEquals("0|0.000000|6.000000", usage())
+        assertEquals("QUEUED 1", tasks())
+        assertTrue(recoverAbandonedTasks.execute().isEmpty)
+    }
+
+    @Test
+    @DisplayName("agent를 띄우지 못했으면 예산에서 빼지 않는다. 띄운 뒤의 오류는 예약한 만큼 뺀다")
+    fun chargesNothingWhenAgentDidNotStart() {
+        insertTasks(2)
+        agentRunner.behavior = { throw AgentNotStartedException(IllegalStateException("Docker가 꺼졌다")) }
+        runNextTask.execute()
+        assertEquals("0|0.000000|0.000000", usage())
+
+        agentRunner.behavior = { throw IllegalStateException("읽다가 끊겼다") }
+        runNextTask.execute()
+        assertEquals("0|0.000000|6.000000", usage())
+        assertEquals("FAILED 2", tasks())
     }
 
     // 동시에 꺼내 보고, 꺼낸 수를 돌려준다.

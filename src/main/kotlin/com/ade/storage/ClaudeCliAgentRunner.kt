@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentJob
+import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
@@ -9,6 +10,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.BillingType
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.rethrowIfInterrupted
 import java.io.IOException
 import java.time.Duration
 import java.util.UUID
@@ -38,7 +40,12 @@ class ClaudeCliAgentRunner(
         val output = ClaudeOutput(jsonMapper)
         val errors = ArrayDeque<String>()
 
-        val running: RunningAgent = launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(resource, credential))
+        val running: RunningAgent = try {
+            launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(resource, credential))
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            throw AgentNotStartedException(e)
+        }
         val process: Process = running.process
         // 출력을 읽지 않으면 pipe가 차서 agent가 멈춘다. 입력과 출력을 따로 다룬다.
         val readers: List<Thread> = listOf(

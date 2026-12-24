@@ -8,6 +8,7 @@ import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.BillingType
 import com.ade.domain.PassedCheck
+import com.ade.domain.RunningAttempt
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
@@ -100,6 +101,13 @@ class TaskAttemptRepository(
     // RUNNING인 시도를 모두 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.
     fun finishRunning(status: AttemptStatus, failureReason: String, finishedAt: Instant): Int =
         taskAttemptJpaRepository.updateRunning(status.name, failureReason, finishedAt)
+
+    fun findRunning(): List<RunningAttempt> =
+        taskAttemptJpaRepository.findByStatus(AttemptStatus.RUNNING.name).map { RunningAttempt(AttemptId(it.attemptId), TaskId(it.taskId)) }
+
+    // 그 시도가 아직 RUNNING이면 INTERRUPTED로 끝내고 true다. 금액은 위와 같다.
+    fun interrupt(id: AttemptId, failureReason: String, finishedAt: Instant): Boolean =
+        taskAttemptJpaRepository.interrupt(id.value, failureReason, finishedAt) == 1
 
     // 그 작업의 RUNNING인 시도를 끝낸다. 없으면 아무것도 하지 않는다. 금액은 위와 같다.
     fun finishRunning(taskId: TaskId, status: AttemptStatus, failureReason: String, finishedAt: Instant) {

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeoutException
 
 // agent의 명령과 검증 명령을 띄운다. 서버는 container 안에서 띄운다(DockerAgentContainers).
 interface AgentLauncher {
+    // 예외를 던졌으면 명령을 띄우지 않은 것이다.
     // environment는 이 명령에만 넣는 환경 변수다. 인증 정보도 여기에 넣는다. 다른 process에 보이지 않게 넘긴다.
     fun start(
         attempt: TaskAttempt,
