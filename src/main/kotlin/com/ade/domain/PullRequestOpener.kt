@@ -23,8 +23,9 @@ class PullRequestOpener(
     // PR을 여는 중에 서버가 멈췄거나 GitHub에 닿지 않아 남은 작업을 모두 처리한다.
     // 작업을 실행하는 thread에서 부른다. 그래서 여기서 찾은 PUSHED는 지금 PR을 여는 중인 작업이 아니다.
     fun openPending() = taskRepository.find(TaskStatus.PUSHED).forEach {
-        open(it)
+        // push한 뒤 지우기 전에 서버가 멈췄으면 남아 있다. 지운 뒤에 연다(TaskDeliverer와 같은 순서).
         workspaceCleaner.clean(it)
+        open(it)
     }
 
     // GitHub에 닿지 않으면 PUSHED로 두고 다음에 다시 한다.

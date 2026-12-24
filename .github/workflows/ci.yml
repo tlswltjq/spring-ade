@@ -44,3 +44,5 @@ jobs:
           docker compose -f docker/compose.yml up -d
       - name: container 테스트
         run: ./gradlew containerTest --no-daemon
+      - name: 서버를 강제로 끝내고 다시 켜는 테스트
+        run: ./gradlew crashTest -Pkills=10 --no-daemon

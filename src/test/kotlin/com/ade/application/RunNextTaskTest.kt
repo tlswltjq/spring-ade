@@ -59,6 +59,7 @@ import tools.jackson.databind.json.JsonMapper
 class RunNextTaskTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val prepareWorker: PrepareWorker,
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
@@ -608,6 +609,24 @@ class RunNextTaskTest(
         assertEquals("0 0 2", "${recovery.resumed} ${recovery.failed} ${recovery.canceled}")
         listOf("RUNNING", "SUCCEEDED").forEach { assertEquals("CANCELED|-|-", task("tsk_$it")) }
         assertFalse(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("worker를 켤 때, 끝난 작업의 작업 공간 가운데 다시 쓸 결과가 없는 것을 지운다")
+    fun removesWorkspacesOfFinishedTasks() {
+        // 작업의 상태와 마지막 시도의 상태.
+        val finished = listOf("PR_OPENED" to "SUCCEEDED", "NO_CHANGES" to "SUCCEEDED", "FAILED" to "TIMED_OUT", "FAILED" to "INTERRUPTED", "CANCELED" to "CANCELED")
+        val usable = listOf("QUEUED" to "SUCCEEDED", "FAILED" to "SUCCEEDED", "CANCELED" to "SUCCEEDED")
+        (finished + usable).forEachIndexed { index, (status, attempt) ->
+            insertTask("tsk_$status$attempt", issue = index + 1, status = status)
+            insertAttempt("att_$index", "tsk_$status$attempt", number = 1, status = attempt)
+            workspaceManager.remaining += "tsk_$status$attempt"
+        }
+        workspaceManager.remaining += "tsk_unknown"
+
+        prepareWorker.execute()
+
+        assertEquals(usable.map { (status, attempt) -> "tsk_$status$attempt" }.toSet() + "tsk_unknown", workspaceManager.remaining)
     }
 
     private fun insertTask(id: String, issue: Int = 1, waitedSeconds: Int = 0, status: String = "QUEUED") {

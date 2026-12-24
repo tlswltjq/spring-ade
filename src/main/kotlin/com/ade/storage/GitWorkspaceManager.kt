@@ -5,6 +5,7 @@ import com.ade.domain.AgentCredential
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.GitHubConnection
 import com.ade.domain.Task
+import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
@@ -18,6 +19,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.util.Base64
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -62,6 +65,10 @@ class GitWorkspaceManager(
         createAgentGit(task, clone, directory)
         return get(task)
     }
+
+    // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
+    override fun findAll(): List<TaskId> = listOf("tasks", "git").map { root.resolve(it) }.filter { Files.isDirectory(it) }
+        .flatMap { it.listDirectoryEntries() }.map { TaskId(it.name) }.distinct()
 
     override fun exists(task: Task): Boolean =
         Files.isDirectory(worktreePath(task)) && Files.isDirectory(gitDirectory(task))
@@ -176,9 +183,13 @@ class GitWorkspaceManager(
     override fun remove(task: Task) {
         // symbolic link는 따라가지 않고 link만 지운다.
         FileSystemUtils.deleteRecursively(worktreePath(task))
+        if (Files.exists(clonePath(task))) removeRecord(task)
+        // 마지막에 지운다. 도중에 서버가 멈춰도 덜 지운 것을 알 수 있다(findAll).
         FileSystemUtils.deleteRecursively(agentGitPath(task))
+    }
+
+    private fun removeRecord(task: Task) {
         val clone: Path = clonePath(task)
-        if (!Files.exists(clone)) return
         // git이 worktree를 만들다 죽었으면 남는다. 두면 prune이 이 기록을 건너뛴다.
         Files.deleteIfExists(gitDirectory(task).resolve("locked"))
         git.run(clone, "worktree", "prune")
