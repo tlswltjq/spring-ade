@@ -89,6 +89,10 @@ class ProposalApiTest(
         val chosen: JsonNode = json.readTree(post("2/accept", """{"agent":"other"}""").body())
 
         assertEquals(listOf("EDITED|${edited["id"].asString()}", "ACCEPTED|${chosen["id"].asString()}"), decisions())
+        // 맡긴 것과 고친 것을 따로 모은다.
+        jdbcClient.sql("update analysis set agent_version = 1, model = 'm', started_at = created_at, finished_at = created_at").update()
+        val summary: JsonNode = json.readTree(http.send(HttpRequest.newBuilder(uri("/analyses/summary")).build(), HttpResponse.BodyHandlers.ofString()).body())
+        assertEquals("""{"accepted":1,"edited":1,"discarded":0,"undecided":0}""", summary[0]["proposals"].toString())
         assertEquals("auth 인증을 고친다", analysis()["proposals"][0].let { "${it["scope"].asString()} ${it["instruction"].asString()}" })
     }
 

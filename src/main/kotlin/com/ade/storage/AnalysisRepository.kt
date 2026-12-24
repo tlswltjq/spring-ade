@@ -8,6 +8,7 @@ import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisResult
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.AnalysisSummary
 import com.ade.domain.ModelUsage
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalDecision
@@ -15,8 +16,11 @@ import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
 import com.ade.domain.TaskId
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.sql.ResultSet
+import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -145,6 +149,52 @@ class AnalysisRepository(
          where status = 'RUNNING'
         """,
     ).params(failureReason, finishedAt.toDateTime()).update()
+
+    // 시작한 뒤에 끝난 분석을 에이전트의 버전마다 모은다.
+    fun findSummaries(): List<AnalysisSummary> = jdbcClient.sql(
+        """
+        select a.agent_name, a.agent_version, a.model,
+               sum(a.status = 'SUCCEEDED') as succeeded, sum(a.status = 'FAILED') as failed,
+               sum(a.status = 'INTERRUPTED') as interrupted, sum(a.status = 'CANCELED') as canceled,
+               coalesce(sum(p.accepted), 0) as accepted, coalesce(sum(p.edited), 0) as edited,
+               coalesce(sum(p.discarded), 0) as discarded, coalesce(sum(p.undecided), 0) as undecided,
+               coalesce(sum(a.input_tokens), 0) as input_tokens, coalesce(sum(a.output_tokens), 0) as output_tokens,
+               coalesce(sum(a.cache_read_tokens), 0) as cache_read_tokens, coalesce(sum(a.cache_write_tokens), 0) as cache_write_tokens,
+               coalesce(sum(a.estimated_cost_usd), 0) as estimated_cost_usd,
+               sum(coalesce(a.usage_complete, false) = false and a.charged_usd > 0) as unknown_usage,
+               avg(if(a.usage_complete, a.estimated_cost_usd, null)) as average_cost_usd,
+               avg(if(a.status = 'SUCCEEDED', timestampdiff(microsecond, a.started_at, a.finished_at), null)) as average_micros
+          from analysis a
+          left join (select analysis_id, sum(decision <=> 'ACCEPTED') as accepted, sum(decision <=> 'EDITED') as edited,
+                            sum(decision <=> 'DISCARDED') as discarded, sum(decision is null) as undecided
+                       from analysis_proposal group by analysis_id) p on p.analysis_id = a.id
+         where a.started_at is not null and a.finished_at is not null
+         group by a.agent_name, a.agent_version, a.model
+         order by a.agent_name, a.agent_version desc
+        """,
+    ).query { row, _ -> toSummary(row) }.list()
+
+    private fun toSummary(row: ResultSet) = AnalysisSummary(
+        agentName = row.getString("agent_name"),
+        agentVersion = row.getInt("agent_version"),
+        model = row.getString("model"),
+        analyses = mapOf(
+            AnalysisStatus.SUCCEEDED to row.getInt("succeeded"), AnalysisStatus.FAILED to row.getInt("failed"),
+            AnalysisStatus.INTERRUPTED to row.getInt("interrupted"), AnalysisStatus.CANCELED to row.getInt("canceled"),
+        ),
+        decisions = mapOf(
+            ProposalDecisionType.ACCEPTED to row.getInt("accepted"), ProposalDecisionType.EDITED to row.getInt("edited"),
+            ProposalDecisionType.DISCARDED to row.getInt("discarded"),
+        ),
+        undecided = row.getInt("undecided"),
+        usage = ModelUsage(
+            row.getString("model"), row.getLong("input_tokens"), row.getLong("output_tokens"), row.getLong("cache_read_tokens"), row.getLong("cache_write_tokens"),
+            row.getBigDecimal("estimated_cost_usd"),
+        ),
+        unknownUsage = row.getInt("unknown_usage"),
+        averageCostUsd = row.getBigDecimal("average_cost_usd")?.setScale(6, RoundingMode.HALF_UP),
+        averageDuration = row.getBigDecimal("average_micros")?.let { Duration.of(it.toLong(), ChronoUnit.MICROS) },
+    )
 
     private fun toAnalysis(row: ResultSet) = Analysis(
         id = AnalysisId(row.getString("id")),

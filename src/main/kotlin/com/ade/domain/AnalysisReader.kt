@@ -10,6 +10,9 @@ class AnalysisReader(
 ) {
     fun read(id: AnalysisId): AnalysisRecord = analysisRepository.findRecord(id) ?: throw AnalysisNotFoundException()
 
+    // 에이전트의 이름 순서로, 한 에이전트에서는 새 버전부터다.
+    fun readSummaries(): List<AnalysisSummary> = analysisRepository.findSummaries()
+
     // 실행 중에 취소를 받았는지.
     fun isCancelRequested(id: AnalysisId): Boolean = analysisRepository.isCancelRequested(id)
 }
