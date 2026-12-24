@@ -7,7 +7,7 @@ import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
-// Data Access 레이어. 자원의 이름은 table resource에 있고, 쓴 양은 시도(task_attempt)에서 계산한다.
+// Data Access 레이어. 자원의 이름은 table resource에 있고, 쓴 양은 시도(task_attempt)와 분석(analysis)에서 계산한다.
 @Repository
 class ResourceRepository(
     private val jdbcClient: JdbcClient,
@@ -30,9 +30,11 @@ class ResourceRepository(
         select coalesce(sum(status = 'RUNNING'), 0) as running,
                coalesce(sum(if(status = 'RUNNING', reserved_usd, 0)), 0) as reserved_usd,
                coalesce(sum(charged_usd), 0) as charged_usd
-          from task_attempt where resource_name = ?
+          from (select status, reserved_usd, charged_usd from task_attempt where resource_name = :name
+                union all
+                select status, reserved_usd, charged_usd from analysis where resource_name = :name) used
         """,
-    ).param(name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
+    ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
 
     // 한도의 종류마다 가장 나중에 끝난 시도에서 읽은 값.
     fun findLastQuotas(name: String): List<LastQuota> = jdbcClient.sql(

@@ -121,7 +121,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 둘이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
   - `CLAUDE_CLI`: 코드를 고치는 작업을 맡는다. 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다.
-  - `SPRING_AI`: 이슈를 읽기만 하는 분석을 맡는다. 분석을 맡기는 API는 아직 없다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. 도구나 가격이 맞지 않으면 422다.
+  - `SPRING_AI`: 이슈를 읽기만 하는 [분석](#분석)을 맡는다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. 도구나 가격이 맞지 않으면 422다.
 - 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
 - 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
 - `selection`은 자원을 고르는 방식이다. 적지 않으면 `FIXED`다. 왜 그 자원을 골랐는지는 시도의 `resourceReason`에 남는다.
@@ -273,6 +273,23 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 실행 중이거나, 실행하기 전에 실패했거나, 실행 중에 서버가 멈춘 시도는 `usage`가 `null`이다.
 - `quotas`는 구독으로 실행할 때 나온다. 이번 실행에서 처음과 마지막에 읽은 사용률이고, 1이면 다 쓴 것이다. 읽지 못한 값은 `null`이다.
 
+## 분석
+
+이슈 하나를 모델이 읽고 작업으로 나눈 제안을 낸다. 코드를 고치거나 작업을 만들지 않는다. 실행기가 `SPRING_AI`인 [에이전트](#에이전트)가 맡는다.
+
+```
+curl -X POST localhost:8080/analyses -H 'Content-Type: application/json' \
+  -d '{"repo":"owner/name","issue":12,"agent":"issue-analyst"}'
+curl localhost:8080/analyses/<id>
+```
+
+- 접수하면 201과 `QUEUED` 분석을 돌려준다. 같은 이슈의 분석이 진행 중(`QUEUED`, `RUNNING`)이면 새로 만들지 않고 200과 그 분석을 돌려준다. 그 분석의 에이전트가 다르면 409다.
+- 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다.
+- 모델은 저장소의 기준 branch와 같은 저장소의 이슈를 읽기만 한다. 이슈는 저장소에 권한이 있는 사람이 쓴 글만 본다.
+- 끝나면 `SUCCEEDED`이고 `summary`와 `proposals`가 있다. 제안마다 `scope`, `instruction`, 묶은 이유(`reason`), 근거로 읽은 파일(`evidenceFiles`)이 있다. 바꿀 것이 없다고 보았으면 `proposals`가 비어 있고 `summary`에 이유가 있다.
+- 시간과 금액의 상한은 에이전트에, 모델 호출 수(40번)와 도구 호출 수(150번)의 상한은 설정 `ade.analysis`에 있다. 하나라도 닿으면 `FAILED`이고 `failureReason`에 남는다. 다음 호출이 예약한 금액(상한의 1.2배)을 넘길 수 있으면 미리 멈춘다.
+- 분석하는 중에 서버가 멈추면 `INTERRUPTED`로 끝난다. 쓴 양을 알 수 없어 예약한 금액을 모두 예산에서 뺀다. 저절로 다시 실행하지 않으므로 필요하면 새로 맡긴다.
+
 ## 코드 규칙
 
 레이어는 `api`(Presentation), `application`(Business, 기능 하나에 class 하나, 공개 메서드는 `execute`), `domain`(Implement와 값, 예외), `storage`(Data Access)다. 위에서 아래로만, 건너뛰지 않고 참조한다. `LayerRulesTest`가 검사한다.
@@ -286,4 +303,4 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 ./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
 ```
 
-token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고 남는 container와 작업 공간이 없는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.

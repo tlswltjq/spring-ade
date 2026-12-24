@@ -3,6 +3,7 @@ package com.ade.api
 import com.ade.ConditionalOnWorker
 import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
+import com.ade.application.RunNextAnalysis
 import com.ade.application.RunNextTask
 import com.ade.domain.Recovery
 import java.time.Duration
@@ -18,12 +19,14 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar
 
 // Presentation 레이어. HTTP 요청 대신 시간이 Business를 호출한다.
 // ade.worker.concurrency만큼의 worker가 저마다 기다리는 작업을 하나씩 꺼내 끝까지 실행하고, 그때마다 ade.worker.interval만큼 쉰다.
+// 분석은 하나씩, 작업과 다른 thread에서 실행한다. 작업이 자리를 모두 써도 기다리지 않는다.
 // 남은 일을 정리하는 것은 다른 thread에서 돈다(AdeConfiguration.schedulerThreads).
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @ConditionalOnWorker
 class WorkerScheduler(
     private val runNextTask: RunNextTask,
+    private val runNextAnalysis: RunNextAnalysis,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val recoverAbandonedTasks: RecoverAbandonedTasks,
     @param:Value("\${ade.worker.concurrency:1}") private val concurrency: Int,
@@ -33,8 +36,11 @@ class WorkerScheduler(
 ) : SchedulingConfigurer {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    override fun configureTasks(registrar: ScheduledTaskRegistrar) =
+    override fun configureTasks(registrar: ScheduledTaskRegistrar) {
         repeat(concurrency) { registrar.addFixedDelayTask(FixedDelayTask(::run, interval, initialDelay)) }
+        // 하나만 둔다. RUNNING으로 남은 분석을 끊긴 것으로 보기 때문이다(RunNextAnalysis).
+        registrar.addFixedDelayTask(FixedDelayTask(::analyze, interval, initialDelay))
+    }
 
     private fun run() {
         try {
@@ -44,6 +50,18 @@ class WorkerScheduler(
         } catch (e: Exception) {
             // 다음 회차에 다시 꺼낸다.
             log.error("작업을 실행하는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    private fun analyze() {
+        try {
+            val interrupted: Int = runNextAnalysis.execute()
+            if (interrupted > 0) log.warn("서버가 멈췄거나 결과를 저장하지 못한 분석을 INTERRUPTED로 끝냈다: {}건", interrupted)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (e: Exception) {
+            // 꺼낸 분석이 있으면 다음 회차에 INTERRUPTED로 끝낸다.
+            log.error("분석을 실행하는 중 예상하지 못한 오류", e)
         }
     }
 

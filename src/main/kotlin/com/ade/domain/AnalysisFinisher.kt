@@ -1,0 +1,30 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import com.ade.storage.AnalysisRepository
+import java.time.Clock
+import java.time.Instant
+import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Transactional
+
+// 분석을 끝낸다. 상태, 쓴 것, 제안을 한 트랜잭션에 저장한다. 제안 없이 끝난 분석이나 끝나지 않은 분석의 제안은 생기지 않는다.
+@Component
+@ConditionalOnWorker
+class AnalysisFinisher(
+    private val analysisRepository: AnalysisRepository,
+    private val clock: Clock,
+) {
+    @Transactional
+    fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) {
+        // 모델을 부르지 않았으면 아무것도 쓰지 않은 것이다.
+        val charged = claimed.assignment.reservation.charge(result.usage, started = result.usage != null)
+        val saved: Boolean = analysisRepository.finish(claimed.analysis.id, result, charged, Instant.now(clock))
+        check(saved) { "실행 중인 분석이 아닙니다: ${claimed.analysis.id.value}" }
+        result.plan?.let { analysisRepository.appendProposals(claimed.analysis.id, it.proposals) }
+    }
+
+    // RUNNING으로 남은 분석을 끝내고 그 수를 돌려준다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 적는다.
+    // 분석을 실행하는 thread는 하나다. 그 thread가 새로 꺼내기 전에 부르면, RUNNING인 것은 서버가 멈췄거나 끝을 저장하지 못한 것이다.
+    @Transactional
+    fun finishInterrupted(): Int = analysisRepository.interruptRunning("분석하는 중에 서버가 멈췄거나 결과를 저장하지 못했습니다.", Instant.now(clock))
+}

@@ -4,6 +4,7 @@ import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
+import com.ade.domain.AnalysisToolNames
 import com.ade.domain.AttemptId
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.Reservation
@@ -28,6 +29,12 @@ fun testAgent(
     name: String = "kotlin-backend",
     selection: ResourceSelection = ResourceSelection(SelectionMode.FIXED, listOf(resource)),
 ) = AgentProfile(name, AgentExecutor.CLAUDE_CLI, model, role, allowedTools, selection, timeLimit, budgetUsd)
+
+// 분석을 맡는 에이전트. 가격이 정해진 모델이어야 등록된다(ade.model-prices).
+fun testAnalyst(name: String = "analyst", budgetUsd: BigDecimal = BigDecimal(1)) = AgentProfile(
+    name, AgentExecutor.SPRING_AI, "claude-opus-5-6", role = null, AnalysisToolNames.ALL,
+    ResourceSelection(SelectionMode.FIXED, listOf("anthropic-key")), Duration.ofMinutes(1), budgetUsd,
+)
 
 fun testResource(type: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION, name: String = "resource") =
     AgentResource(name, type, concurrency = 1, expiresAt = null, budgetUsd = if (type == ResourceType.CLAUDE_SUBSCRIPTION) null else BigDecimal(100))

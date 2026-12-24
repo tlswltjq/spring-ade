@@ -9,12 +9,16 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
+import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueReader
 import com.ade.domain.Limited
 import com.ade.domain.LineMatch
+import com.ade.domain.ModelConversation
+import com.ade.domain.ModelConversations
+import com.ade.domain.ModelReply
 import com.ade.domain.PullRequests
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositorySnapshot
@@ -23,10 +27,12 @@ import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
+import com.ade.domain.ToolResult
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.pathProblem
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.springframework.boot.test.context.TestConfiguration
@@ -55,6 +61,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeRepositorySnapshots(): FakeRepositorySnapshots = FakeRepositorySnapshots()
+
+    @Bean
+    @Primary
+    fun fakeModelConversations(): FakeModelConversations = FakeModelConversations()
 
     @Bean
     @Primary
@@ -254,6 +264,54 @@ class FakeRepositorySnapshots : RepositorySnapshots {
 
     companion object {
         val COMMIT: String = "c".repeat(40)
+    }
+}
+
+// 정해 둔 답을 차례로 돌려주고, 다 쓰면 endless를 돌려준다. 대화를 닫았으면 closed다.
+class FakeModelConversations : ModelConversations {
+    val replies = ArrayDeque<ModelReply>()
+    val received: MutableList<List<ToolResult>> = CopyOnWriteArrayList()
+    val timeouts: MutableList<Duration> = CopyOnWriteArrayList()
+
+    @Volatile
+    lateinit var endless: () -> ModelReply
+
+    @Volatile
+    lateinit var onSend: () -> Unit
+
+    @Volatile
+    lateinit var setup: ConversationSetup
+
+    @Volatile
+    var closed = false
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        replies.clear()
+        received.clear()
+        timeouts.clear()
+        endless = { error("답이 없다") }
+        onSend = {}
+        closed = false
+    }
+
+    override fun open(setup: ConversationSetup): ModelConversation {
+        this.setup = setup
+        return object : ModelConversation {
+            override fun send(results: List<ToolResult>, timeout: Duration): ModelReply {
+                received += results
+                timeouts += timeout
+                onSend()
+                return replies.removeFirstOrNull() ?: endless()
+            }
+
+            override fun close() {
+                closed = true
+            }
+        }
     }
 }
 

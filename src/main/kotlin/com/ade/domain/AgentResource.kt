@@ -113,10 +113,10 @@ class ResourceCredentials(
 
 // 자원 하나를 지금까지 얼마나 썼는지.
 class ResourceUsage(
-    // 실행 중인 시도의 수.
+    // 실행 중인 시도와 분석의 수.
     val running: Int,
-    // 실행 중인 시도가 예약한 금액의 합.
+    // 실행 중인 시도와 분석이 예약한 금액의 합.
     val reservedUsd: BigDecimal,
-    // 끝난 시도가 쓴 것으로 적은 금액의 합.
+    // 끝난 시도와 분석이 쓴 것으로 적은 금액의 합.
     val chargedUsd: BigDecimal,
 )

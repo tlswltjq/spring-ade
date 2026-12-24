@@ -1,0 +1,239 @@
+package com.ade.application
+
+import com.ade.FakeModelConversations
+import com.ade.FakeRepositorySnapshots
+import com.ade.FakeWorkerConfiguration
+import com.ade.MySqlTestConfiguration
+import com.ade.domain.AnalysisId
+import com.ade.domain.AnalysisRecord
+import com.ade.domain.AnalysisStatus
+import com.ade.domain.ModelCallException
+import com.ade.domain.ModelReply
+import com.ade.domain.ModelUsage
+import com.ade.domain.ReplyEnding
+import com.ade.domain.TaskClaimer
+import com.ade.domain.ToolCall
+import com.ade.testAgent
+import com.ade.testAnalyst
+import java.math.BigDecimal
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+
+// 접수한 분석을 가짜 모델로 끝까지 실행한다. 분석 하나는 1.2달러를 예약한다(상한 1달러). 자원 anthropic-key의 예산은 100달러다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
+@SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+class RunNextAnalysisTest(
+    @param:Autowired private val submitAnalysis: SubmitAnalysis,
+    @param:Autowired private val getAnalysis: GetAnalysis,
+    @param:Autowired private val runNextAnalysis: RunNextAnalysis,
+    @param:Autowired private val submitTask: SubmitTask,
+    @param:Autowired private val taskClaimer: TaskClaimer,
+    @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val model: FakeModelConversations,
+    @param:Autowired private val snapshots: FakeRepositorySnapshots,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    @BeforeEach
+    @AfterEach
+    fun clean() {
+        listOf("analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task")
+            .forEach { jdbcClient.sql("delete from $it").update() }
+        model.reset()
+        snapshots.reset()
+        registerAgent.execute(testAnalyst())
+        registerAgent.execute(testAgent(resource = "anthropic-key"))
+    }
+
+    @Test
+    @DisplayName("분석을 실행해 제안과 쓴 것을 남기고, 쓴 만큼만 예산에서 뺀다")
+    fun savesPlan() {
+        val id: AnalysisId = submit(1)
+        model.onSend = { assertEquals("1|1.200000|0.000000", usage()) }
+        model.replies += reply("read_file", """{"path":"README.md"}""")
+        model.replies += reply("submit_plan", PLAN)
+
+        assertEquals(0, runNextAnalysis.execute())
+
+        with(getAnalysis.execute(id)) {
+            assertEquals("SUCCEEDED|나눈다|null|2|1", "${analysis.status}|$summary|$failureReason|$modelCalls|$toolCalls")
+            assertEquals("claude-opus-5-6|anthropic-key|${FakeRepositorySnapshots.COMMIT}", "$model|$resourceName|$commit")
+            assertEquals(listOf("a|A를 고친다|작다|[README.md]", "b|B를 고친다|따로다|[README.md]"), proposals.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}" })
+            // 한 번에 입력 1만, 출력 1천 token이다.
+            assertEquals("20000 2000 0.120000 true", usage!!.run { "${models.single().inputTokens} ${models.single().outputTokens} ${models.single().estimatedCostUsd} $complete" })
+            assertEquals(BigDecimal("0.120000"), chargedUsd)
+            assertNotNull(finishedAt)
+        }
+        assertEquals("0|0.000000|0.120000", usage())
+        assertEquals(0, count("task"))
+    }
+
+    @Test
+    @DisplayName("바꿀 것이 없다는 결과도 성공이다. 실패하면 이유를 남기고, 쓴 양을 모르면 예약한 금액을 모두 뺀다")
+    fun savesOtherEndings() {
+        val empty: AnalysisId = submit(1)
+        model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","proposals":[]}""")
+        runNextAnalysis.execute()
+        with(getAnalysis.execute(empty)) { assertEquals("SUCCEEDED 이미 되어 있다 0", "${analysis.status} $summary ${proposals.size}") }
+
+        // 요청은 갔는데 답을 받지 못했다.
+        val lost: AnalysisId = submit(2)
+        model.endless = { throw ModelCallException("답을 받지 못했습니다.", mayHaveUsedTokens = true, RuntimeException()) }
+        runNextAnalysis.execute()
+        with(getAnalysis.execute(lost)) {
+            assertEquals("FAILED 답을 받지 못했습니다. false 0 1.200000", "${analysis.status} $failureReason ${usage?.complete} ${usage?.models?.size} $chargedUsd")
+        }
+
+        // 모델을 부르기 전에 실패했다.
+        val early: AnalysisId = submit(3)
+        snapshots.onTake = { error("clone 실패") }
+        runNextAnalysis.execute()
+        with(getAnalysis.execute(early)) { assertEquals("FAILED null 0.000000", "${analysis.status} $usage $chargedUsd") }
+    }
+
+    @Test
+    @DisplayName("실행 중에 서버가 멈춘 분석은 다음에 INTERRUPTED로 끝내고, 다시 실행하지 않는다. 예약한 금액을 모두 뺀다")
+    fun finishesInterrupted() {
+        val id: AnalysisId = submit(1)
+        model.endless = { throw InterruptedException() }
+        assertThrows(InterruptedException::class.java) { runNextAnalysis.execute() }
+        assertEquals(AnalysisStatus.RUNNING, getAnalysis.execute(id).analysis.status)
+
+        assertEquals(1, runNextAnalysis.execute())
+
+        with(getAnalysis.execute(id)) {
+            assertEquals(AnalysisStatus.INTERRUPTED, analysis.status)
+            assertTrue("서버가 멈췄거나" in failureReason!!)
+            assertEquals(BigDecimal("1.200000"), chargedUsd)
+        }
+        assertEquals(1, model.received.size)
+        assertEquals(0, runNextAnalysis.execute())
+    }
+
+    @Test
+    @DisplayName("결과를 저장하지 못하면 제안도 남지 않고, 다음에 INTERRUPTED로 끝낸다")
+    fun savesResultAtOnce() {
+        val id: AnalysisId = submit(1)
+        // 두 번째 제안의 자리에 이미 다른 행이 있어, 상태와 첫 제안을 저장한 뒤에 실패한다.
+        jdbcClient.sql("insert into analysis_proposal values (?, 2, null, '앞의 것', '이유', '[]')").param(id.value).update()
+        model.replies += reply("submit_plan", PLAN)
+
+        assertThrows(RuntimeException::class.java) { runNextAnalysis.execute() }
+
+        assertEquals(1, count("analysis_proposal"))
+        assertEquals(1, runNextAnalysis.execute())
+        assertEquals(AnalysisStatus.INTERRUPTED, getAnalysis.execute(id).analysis.status)
+    }
+
+    @Test
+    @DisplayName("작업과 분석이 같은 자원의 예산을 함께 쓴다. 모자라면 기다리고, 돌아오면 실행한다")
+    fun sharesBudgetWithTasks() {
+        // 6달러가 남는다. 작업 하나(6달러)를 시작하면 분석을 시작할 수 없다.
+        insertCharged("94")
+        submitTask.execute("octo/sample", 9, null, null, null)
+        val id: AnalysisId = submit(1)
+        assertNotNull(taskClaimer.claim())
+
+        runNextAnalysis.execute()
+        assertEquals(AnalysisStatus.QUEUED, getAnalysis.execute(id).analysis.status)
+        assertEquals(0, model.received.size)
+
+        jdbcClient.sql("update task_attempt set status = 'FAILED', charged_usd = 0 where status = 'RUNNING'").update()
+        jdbcClient.sql("update task set status = 'FAILED'").update()
+        submitTask.execute("octo/sample", 10, null, null, null)
+        model.onSend = { assertNull(taskClaimer.claim(), "분석이 예약한 만큼 모자라 작업이 기다린다") }
+        model.replies += reply("submit_plan", PLAN)
+        runNextAnalysis.execute()
+        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).analysis.status)
+    }
+
+    @Test
+    @DisplayName("같은 자원을 쓰는 작업과 분석이 동시에 예약해도 예산과 자리를 넘기지 않는다")
+    fun reservesConcurrently() {
+        insertCharged("90")
+        repeat(8) { submitTask.execute("octo/sample", 100 + it, null, null, null) }
+        submit(1)
+        val reserved: MutableList<String> = CopyOnWriteArrayList()
+        model.onSend = { reserved += usage() }
+        model.replies += reply("submit_plan", PLAN)
+        val start = CyclicBarrier(9)
+
+        Executors.newFixedThreadPool(9).use { pool ->
+            val claims = (1..8).map { pool.submit { start.await(); taskClaimer.claim() } }
+            val analysis = pool.submit { start.await(); runNextAnalysis.execute() }
+            claims.forEach { it.get() }
+            analysis.get()
+        }
+
+        // 10달러가 남아 작업(6달러) 하나와 분석(1.2달러) 하나만 들어간다.
+        assertEquals(1, count("task_attempt where status = 'RUNNING'"))
+        assertTrue(reserved.all { BigDecimal(it.split("|")[1]) <= BigDecimal(10) }, "$reserved")
+    }
+
+    @Test
+    @DisplayName("저장소가 설정에서 빠졌거나 자원의 설정이 맞지 않으면 실행하지 않고 이유를 남긴다. 뒤의 분석은 실행한다")
+    fun rejectsUnrunnable() {
+        val gone: AnalysisId = submit(1)
+        val broken: AnalysisId = submit(2)
+        val fine: AnalysisId = submit(3)
+        jdbcClient.sql("update analysis set repo = 'octo/gone' where id = ?").param(gone.value).update()
+        registerAgent.execute(testAnalyst(name = "broken"))
+        jdbcClient.sql("update agent_version set resources = '[\"none\"]' where agent_name = 'broken'").update()
+        jdbcClient.sql("update analysis set agent_name = 'broken' where id = ?").param(broken.value).update()
+        model.replies += reply("submit_plan", PLAN)
+
+        runNextAnalysis.execute()
+
+        assertTrue("ade.repositories" in failure(getAnalysis.execute(gone)))
+        assertTrue("ade.resources" in failure(getAnalysis.execute(broken)))
+        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(fine).analysis.status)
+    }
+
+    private fun failure(record: AnalysisRecord): String {
+        assertEquals(AnalysisStatus.FAILED, record.analysis.status)
+        return record.failureReason!!
+    }
+
+    private fun submit(issue: Int): AnalysisId = submitAnalysis.execute("octo/sample", issue, "analyst").analysis.id
+
+    private fun reply(tool: String, arguments: String) =
+        ModelReply(ReplyEnding.TOOL_CALLS, listOf(ToolCall("call", tool, arguments)), ModelUsage("claude-opus-5-6", 10_000, 1000, 0, 0, null))
+
+    // "실행 중|예약한 금액|쓴 금액"
+    private fun usage(): String = jdbcClient.sql(
+        """
+        select concat_ws('|', coalesce(sum(status = 'RUNNING'), 0), coalesce(sum(if(status = 'RUNNING', reserved_usd, 0)), 0), coalesce(sum(charged_usd), 0))
+          from (select status, reserved_usd, charged_usd from analysis union all select status, reserved_usd, charged_usd from task_attempt) used
+        """,
+    ).query(String::class.java).single()
+
+    private fun insertCharged(usd: String) {
+        jdbcClient.sql(
+            "insert into analysis (id, repo, issue_number, agent_name, status, created_at, resource_name, charged_usd) " +
+                "values ('ana_old', 'octo/sample', 999, 'analyst', 'SUCCEEDED', utc_timestamp(6), 'anthropic-key', $usd)",
+        ).update()
+    }
+
+    private fun count(from: String): Int = jdbcClient.sql("select count(*) from $from").query(Int::class.java).single()
+
+    companion object {
+        private const val PLAN = """{"summary":"나눈다","proposals":[
+            {"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["README.md"]},
+            {"scope":"b","instruction":"B를 고친다","reason":"따로다","evidence_files":["README.md"]}]}"""
+    }
+}

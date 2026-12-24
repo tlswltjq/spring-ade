@@ -1,13 +1,16 @@
 package com.ade.api
 
+import com.ade.domain.ActiveAnalysisExistsException
 import com.ade.domain.ActiveTaskExistsException
 import com.ade.domain.AgentNotFoundException
 import com.ade.domain.AgentNotRegisteredException
 import com.ade.domain.AgentNotSuitableException
 import com.ade.domain.AgentRejectedException
 import com.ade.domain.AgentRejection
+import com.ade.domain.AnalysisNotFoundException
 import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentAgentException
+import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
@@ -82,6 +85,18 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             AgentRejection.EXECUTOR_CHANGED -> ErrorCode.EXECUTOR_CHANGED
         },
     )
+
+    @ExceptionHandler(InvalidAnalysisRequestException::class)
+    fun invalidAnalysisRequest(e: InvalidAnalysisRequestException): ResponseEntity<Any> = respond(ErrorCode.INVALID_ANALYSIS_REQUEST)
+
+    @ExceptionHandler(AnalysisNotFoundException::class)
+    fun analysisNotFound(e: AnalysisNotFoundException): ResponseEntity<Any> = respond(ErrorCode.ANALYSIS_NOT_FOUND)
+
+    @ExceptionHandler(DifferentAnalysisAgentException::class)
+    fun differentAnalysisAgent(e: DifferentAnalysisAgentException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_ANALYSIS_AGENT)
+
+    @ExceptionHandler(ActiveAnalysisExistsException::class)
+    fun analysisSubmitConflict(e: ActiveAnalysisExistsException): ResponseEntity<Any> = respond(ErrorCode.ANALYSIS_SUBMIT_CONFLICT)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

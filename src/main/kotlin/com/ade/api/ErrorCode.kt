@@ -13,7 +13,7 @@ enum class ErrorCode(
     // repo, issue, scope, instruction 가운데 모양이나 길이가 올바르지 않은 것이 있다.
     INVALID_TASK_REQUEST("ADE-001", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지여야 합니다."),
     // 설정(ade.repositories)에 없는 저장소다.
-    REPOSITORY_NOT_ALLOWED("ADE-002", HttpStatus.UNPROCESSABLE_CONTENT, "작업을 맡길 수 있는 저장소가 아닙니다."),
+    REPOSITORY_NOT_ALLOWED("ADE-002", HttpStatus.UNPROCESSABLE_CONTENT, "작업이나 분석을 맡길 수 있는 저장소가 아닙니다."),
     TASK_NOT_FOUND("ADE-003", HttpStatus.NOT_FOUND, "작업이 없습니다."),
     // 접수하는 동안 같은 범위의 다른 작업이 연달아 끝났다. 다시 요청하면 된다.
     TASK_SUBMIT_CONFLICT("ADE-004", HttpStatus.CONFLICT, "같은 이슈의 작업 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
@@ -27,7 +27,7 @@ enum class ErrorCode(
     INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, timeLimitMinutes는 1440까지, budgetUsd는 1000까지 소수점 아래 두 자리로 적고, selection이 FIXED면 resources에 자원을 하나만 적어야 합니다."),
     AGENT_NOT_FOUND("ADE-010", HttpStatus.NOT_FOUND, "에이전트가 없습니다."),
     // 작업에 적은 에이전트나 설정(ade.default-agent)의 기본 에이전트가 등록되어 있지 않다.
-    AGENT_NOT_REGISTERED("ADE-011", HttpStatus.UNPROCESSABLE_CONTENT, "작업을 맡을 에이전트가 등록되어 있지 않습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
+    AGENT_NOT_REGISTERED("ADE-011", HttpStatus.UNPROCESSABLE_CONTENT, "맡을 에이전트가 등록되어 있지 않습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
     // 같은 범위의 작업을 다른 에이전트가 맡고 있다.
     DIFFERENT_AGENT("ADE-012", HttpStatus.CONFLICT, "같은 범위의 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
     // 설정(ade.resources)에 없는 자원을 적었다.
@@ -40,6 +40,11 @@ enum class ErrorCode(
     EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
     // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
     AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
+    INVALID_ANALYSIS_REQUEST("ADE-020", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수여야 하고, agent는 반드시 적어야 합니다."),
+    ANALYSIS_NOT_FOUND("ADE-021", HttpStatus.NOT_FOUND, "분석이 없습니다."),
+    DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝난 뒤 다시 맡겨 주세요."),
+    // 접수하는 동안 같은 이슈의 다른 분석이 연달아 끝났다. 다시 요청하면 된다.
+    ANALYSIS_SUBMIT_CONFLICT("ADE-023", HttpStatus.CONFLICT, "같은 이슈의 분석 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
