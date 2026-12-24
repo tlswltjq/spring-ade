@@ -84,7 +84,7 @@ class TaskAttemptRepository(
             // 모델 이름이 너무 길어 빠진 것이 있으면 일부만 센 것이다.
             entity.usageComplete = usage.complete && entity.usages.size == usage.models.size
         }
-        result.quotas.mapNotNullTo(entity.quotas) { TaskAttemptQuota.from(it) }
+        result.quotas.mapNotNullTo(entity.quotas) { TaskAttemptQuota.from(it, entity.resourceName, finishedAt) }
         if (entity.usages.size != (result.usage?.models?.size ?: 0) || entity.quotas.size != result.quotas.size) {
             log.warn("이름이 너무 긴 모델이나 한도를 빼고 저장한다: attempt={}", id.value)
         }

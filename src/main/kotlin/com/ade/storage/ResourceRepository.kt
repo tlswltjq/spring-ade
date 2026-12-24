@@ -26,27 +26,32 @@ class ResourceRepository(
         }
     }
 
+    // 끝난 시도는 계속 쌓이므로 실행 중인 것과 쓴 금액이 있는 것만 읽는다. 구독으로 실행한 시도에는 쓴 금액이 없다.
+    // index를 MySQL이 고르게 두면 ix_task_attempt_resource를 골라 그 자원의 시도를 모두 읽을 때가 있다(끝난 시도 20,000개에서 확인).
     fun readUsage(name: String): ResourceUsage = jdbcClient.sql(
         """
-        select coalesce(sum(status = 'RUNNING'), 0) as running,
-               coalesce(sum(if(status = 'RUNNING', reserved_usd, 0)), 0) as reserved_usd,
-               coalesce(sum(charged_usd), 0) as charged_usd
-          from (select status, reserved_usd, charged_usd from task_attempt where resource_name = :name
+        select sum(running) as running, coalesce(sum(reserved_usd), 0) as reserved_usd, coalesce(sum(charged_usd), 0) as charged_usd
+          from (select count(*) as running, sum(reserved_usd) as reserved_usd, null as charged_usd from task_attempt where resource_name = :name and status = 'RUNNING'
                 union all
-                select status, reserved_usd, charged_usd from analysis where resource_name = :name) used
+                select 0, null, sum(charged_usd) from task_attempt force index (ix_task_attempt_charged) where resource_name = :name and charged_usd is not null
+                union all
+                select count(*), sum(reserved_usd), null from analysis where resource_name = :name and status = 'RUNNING'
+                union all
+                select 0, null, sum(charged_usd) from analysis force index (ix_analysis_charged) where resource_name = :name and charged_usd is not null) used
         """,
     ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
 
-    // 한도의 종류마다 가장 나중에 끝난 시도에서 읽은 값.
+    // 한도의 종류마다 가장 나중에 끝난 시도에서 읽은 값. group by에 자원의 이름이 있어야 MySQL이 index에서 종류마다 마지막 하나만 읽는다.
     fun findLastQuotas(name: String): List<LastQuota> = jdbcClient.sql(
         """
         select * from (
-            select q.*, a.finished_at, row_number() over (partition by q.quota_window order by a.finished_at desc, a.id) as recency
-              from task_attempt_quota q join task_attempt a on a.id = q.attempt_id
-             where a.resource_name = ? and a.finished_at is not null
+            select q.*, row_number() over (partition by quota_window order by attempt_id) as recency
+              from task_attempt_quota q
+              join (select resource_name, quota_window, max(finished_at) as finished_at from task_attempt_quota where resource_name = :name group by resource_name, quota_window) last
+                using (resource_name, quota_window, finished_at)
         ) read_quota where recency = 1 order by quota_window
         """,
-    ).param(name).query { row, _ ->
+    ).param("name", name).query { row, _ ->
         LastQuota(
             QuotaUsage(
                 window = row.getString("quota_window"),

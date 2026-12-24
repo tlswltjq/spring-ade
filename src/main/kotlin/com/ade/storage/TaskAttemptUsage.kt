@@ -63,6 +63,13 @@ class TaskAttemptQuota(
 
     @Column(name = "resets_at")
     val resetsAt: Instant?,
+
+    // 시도의 값과 같다. 자원마다 마지막으로 읽은 한도를 빨리 찾는 데 쓴다(ResourceRepository).
+    @Column(name = "resource_name", nullable = false, length = 100)
+    val resourceName: String,
+
+    @Column(name = "finished_at", nullable = false)
+    val finishedAt: Instant,
 ) {
     fun toQuota() = QuotaUsage(window, firstUtilization, lastUtilization, status, resetsAt)
 
@@ -70,9 +77,9 @@ class TaskAttemptQuota(
         private val MAX_UTILIZATION = BigDecimal(1000)
 
         // 들어가지 않는 값은 TaskAttemptUsage와 같게 다룬다.
-        fun from(quota: QuotaUsage): TaskAttemptQuota? = with(quota) {
+        fun from(quota: QuotaUsage, resourceName: String, finishedAt: Instant): TaskAttemptQuota? = with(quota) {
             if (window.length > 50) return null
-            TaskAttemptQuota(window, storable(firstUtilization), storable(lastUtilization), status?.takeIf { it.length <= 50 }, resetsAt)
+            TaskAttemptQuota(window, storable(firstUtilization), storable(lastUtilization), status?.takeIf { it.length <= 50 }, resetsAt, resourceName, finishedAt)
         }
 
         private fun storable(utilization: BigDecimal?): BigDecimal? =
