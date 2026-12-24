@@ -20,8 +20,9 @@ class ResourceChooser {
     private fun sort(mode: SelectionMode, candidates: List<ResourceState>, now: Instant): List<ResourceState> = when (mode) {
         SelectionMode.FIXED, SelectionMode.ORDERED -> candidates
         // 구독은 이미 낸 돈이고, 쓰지 못한 한도는 초기화되거나 기간이 끝나면 사라진다. 먼저 사라질 것부터 쓴다. 같으면 설정에 적은 순서다.
+        // 언제 초기화될지 모르는 구독은 한 번 써야 알 수 있어 가장 먼저 쓴다.
         SelectionMode.AUTOMATIC -> candidates.sortedWith(
-            compareBy<ResourceState> { it.resource.type.billing != BillingType.SUBSCRIPTION }.thenBy(nullsLast()) { it.nextLoss(now) },
+            compareBy<ResourceState> { it.resource.type.billing != BillingType.SUBSCRIPTION }.thenBy { !it.needsFirstUse(now) }.thenBy(nullsLast()) { it.nextLoss(now) },
         )
     }
 
@@ -79,7 +80,17 @@ class ResourceState(
     }
 
     // 남은 한도가 처음으로 사라지는 시각. 한도가 초기화되거나 쓸 수 있는 기간이 끝날 때다. 모르면 없다.
-    fun nextLoss(now: Instant): Instant? = (quotas.mapNotNull { it.quota.resetsAt } + listOfNotNull(resource.expiresAt)).filter { it > now }.minOrNull()
+    fun nextLoss(now: Instant): Instant? = (resets(now) + listOfNotNull(resource.expiresAt).filter { it > now }).minOrNull()
+
+    // 한도가 언제 초기화될지 모르는 구독인지. 아직 쓰지 않았거나, 초기화된 뒤로 쓰지 않았다.
+    fun needsFirstUse(now: Instant): Boolean = resource.type.billing == BillingType.SUBSCRIPTION && resets(now).isEmpty()
+
+    // 방금 쓴 구독은 5시간 한도의 초기화가 늘 가장 가깝다. 그것까지 보면 쓰던 구독만 계속 뽑혀, 7일 한도가 곧 사라질 구독을 놓친다.
+    private fun resets(now: Instant): List<Instant> = quotas.filter { it.quota.window != FIVE_HOURS }.mapNotNull { it.quota.resetsAt }.filter { it > now }
+
+    companion object {
+        private const val FIVE_HOURS = "five_hour"
+    }
 }
 
 // 마지막으로 읽은 한도.
