@@ -1,0 +1,36 @@
+package com.ade.domain
+
+// 작업이 FAILED로 끝난 까닭.
+class TaskFailure(
+    val cause: FailureCause,
+    // 사람이 읽을 이유. 작업의 failureReason이 된다.
+    val reason: String,
+)
+
+// 실패의 종류. 지표에서 실패를 나눠 세는 데 쓴다. DB에는 저장하지 않는다.
+enum class FailureCause {
+    // 에이전트를 등록한 뒤에 자원의 설정이 바뀌어 실행할 수 없다.
+    RESOURCE_SETTING,
+    // 이슈나 저장소를 읽지 못했거나 agent를 띄우지 못했다.
+    PREPARATION,
+    // agent가 오류로 끝났다.
+    AGENT,
+    // 시간 상한을 넘겼다.
+    TIME_LIMIT,
+    // 금액 상한을 넘겼다.
+    BUDGET,
+    // 검증을 통과하지 못했다.
+    CHECK_FAILED,
+    // 검증을 실행하지 못했다.
+    CHECK_NOT_RUN,
+    // push하면 안 되는 것이 들었거나 GitHub가 push를 거절했다.
+    PUSH_REJECTED,
+    // push하지 못했다.
+    PUSH_FAILED,
+    // GitHub가 PR을 거절했다.
+    PULL_REQUEST_REJECTED,
+    // 연달아 여러 번 끊겼다.
+    INTERRUPTED,
+    // agent가 끝난 뒤의 결과를 저장하지 못했다.
+    RESULT_NOT_SAVED,
+}

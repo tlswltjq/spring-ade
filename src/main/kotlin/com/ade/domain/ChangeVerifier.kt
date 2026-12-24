@@ -42,7 +42,7 @@ class ChangeVerifier(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
-            taskMover.move(task, TaskStatus.FAILED, failureReason = "검증을 실행하지 못했습니다.")
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.CHECK_NOT_RUN, "검증을 실행하지 못했습니다."))
             return false
         }
         // 멈춘 검증은 agent의 결과가 잘못된 것이 아니다. 다시 맡기면 검증부터 한다.
@@ -51,7 +51,7 @@ class ChangeVerifier(
             return false
         }
         if (failure != null) {
-            attemptRejecter.reject(claimed.task, failure)
+            attemptRejecter.reject(claimed.task, TaskFailure(FailureCause.CHECK_FAILED, failure))
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }

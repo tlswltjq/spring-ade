@@ -38,8 +38,8 @@ management:
   endpoints:
     web:
       exposure:
-        # 기동 확인용 health만 연다.
-        include: health
+        # 기동 확인용 health와 지표(README의 "지표")만 연다.
+        include: health,prometheus
 
 ade:
   workspace:
