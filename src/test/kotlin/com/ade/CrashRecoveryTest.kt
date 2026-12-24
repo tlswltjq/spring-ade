@@ -64,7 +64,7 @@ class CrashRecoveryTest(
     fun cleanUp() {
         server?.destroyForcibly()?.waitFor()
         containers().forEach { docker.run(root, "rm", "--force", it) }
-        docker.run(root, "volume", "rm", "--force", "$name-caches", "$name-wrapper")
+        docker.run(root, "volume", "rm", "--force", *listOf(name, "$name-2", "$name-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
         docker.run(root, "image", "rm", "--force", name)
         gitHub.close()
         mysql.stop()
@@ -98,7 +98,7 @@ class CrashRecoveryTest(
                 Thread.sleep(Random.nextLong(3000))
             } else {
                 waitUntilUp()
-                if (active() < 3) submit()
+                while (active() < 5) submit()
                 val deadline: Instant = Instant.now().plusMillis(Random.nextLong(5000))
                 while (Instant.now().isBefore(deadline)) {
                     if (cut?.let { isResumed(it) } == true) {
@@ -159,10 +159,10 @@ class CrashRecoveryTest(
 
     private class Cut(val id: String, val stage: String)
 
-    // 서버가 죽을 때 하던 작업. 한 번에 하나만 실행한다.
+    // 서버가 죽을 때 하던 작업 가운데 가장 오래된 것.
     private fun findCut(): Cut? = rows(
         "select concat_ws('|', t.id, t.status, t.cancel_state, ifnull((select a.status from task_attempt a where a.task_id = t.id " +
-            "order by a.attempt_number desc limit 1), '-')) from task t where t.status in ('RUNNING', 'PUSHED') order by t.status desc",
+            "order by a.attempt_number desc limit 1), '-')) from task t where t.status in ('RUNNING', 'PUSHED') order by t.status desc, t.created_at",
     ).firstOrNull()?.let { (id, status, cancel, attempt) ->
         val stage: String = when {
             cancel == "REQUESTED" -> "취소하는 중"
@@ -207,6 +207,7 @@ class CrashRecoveryTest(
             "spring.datasource.username" to mysql.username,
             "spring.datasource.password" to mysql.password,
             "ade.worker.interval" to "50ms",
+            "ade.worker.concurrency" to "$WORKERS",
             // 이 테스트는 같은 작업을 몇 번이든 끊는다.
             "ade.worker.max-interruptions" to "1000000",
             "ade.workspace.root" to "$ade",
@@ -214,7 +215,10 @@ class CrashRecoveryTest(
             "ade.container.gradle-volume" to name,
             "ade.default-agent" to "crash",
             "ade.resources[0].name" to "crash",
-            "ade.resources[0].type" to "claude-subscription",
+            "ade.resources[0].type" to "anthropic-api-key",
+            "ade.resources[0].concurrency" to "$WORKERS",
+            // 끊긴 시도마다 예약한 금액이 빠진다.
+            "ade.resources[0].budget-usd" to "1000000",
             "ade.resources[0].credential" to "crash-test-credential",
             "ade.github.api-url" to gitHub.url,
             "ade.github.git-url" to root.resolve("remote").toUri().toString().trimEnd('/'),
@@ -290,5 +294,10 @@ class CrashRecoveryTest(
             listOf("init", "--quiet", "--initial-branch=develop"), listOf("add", "."),
             listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
         ).forEach { git.run(origin, *it.toTypedArray()) }
+    }
+
+    companion object {
+        // 함께 실행하는 작업의 수.
+        private const val WORKERS = 3
     }
 }

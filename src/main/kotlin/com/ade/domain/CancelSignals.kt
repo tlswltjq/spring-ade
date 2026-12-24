@@ -10,12 +10,14 @@ class CancelSignals {
     private val signals = ConcurrentHashMap<TaskId, CancelSignal>()
 
     // 작업이 RUNNING으로 보이기 전에 연다. 그래야 RUNNING을 보고 온 취소가 신호를 놓치지 않는다.
+    // 신호가 열려 있으면 이 서버의 worker 하나가 그 작업을 맡고 있다. 그동안 다른 worker는 그 작업을 꺼내거나 정리하지 않는다.
     fun open(id: TaskId): CancelSignal = CancelSignal().also { signals[id] = it }
 
     fun find(id: TaskId): CancelSignal? = signals[id]
 
-    fun close(id: TaskId) {
-        signals.remove(id)
+    // 자기가 연 신호만 닫는다.
+    fun close(id: TaskId, signal: CancelSignal) {
+        signals.remove(id, signal)
     }
 }
 

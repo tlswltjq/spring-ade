@@ -19,6 +19,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.slf4j.Logger
@@ -43,7 +45,10 @@ class GitWorkspaceManager(
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
     private val partialRoot: Path = root.resolve("partial")
 
-    override fun prepare(task: Task): Workspace {
+    // 저장소마다 하나. 같은 clone의 branch와 worktree를 함께 고치면 git이 서로의 lock에 걸려 실패한다.
+    private val cloneLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    override fun prepare(task: Task): Workspace = lockingClone(task) {
         val clone: Path = clonePath(task)
         val base = "refs/remotes/origin/${task.baseBranch}"
         try {
@@ -63,7 +68,18 @@ class GitWorkspaceManager(
         Files.createDirectories(directory.parent)
         git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), base)
         createAgentGit(task, clone, directory)
-        return get(task)
+        get(task)
+    }
+
+    // 서버가 멈추는 중이면 기다리지 않고 InterruptedException을 던진다.
+    private fun <T> lockingClone(task: Task, action: () -> T): T {
+        val lock: ReentrantLock = cloneLocks.computeIfAbsent(task.repo) { ReentrantLock() }
+        lock.lockInterruptibly()
+        try {
+            return action()
+        } finally {
+            lock.unlock()
+        }
     }
 
     // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
@@ -114,7 +130,9 @@ class GitWorkspaceManager(
         val tree: String = gitInWorktree(task, "write-tree").trim()
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
         try {
-            gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
+            lockingClone(task) {
+                gitRemote(task.repo, clonePath(task), "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/${task.branchName}")
+            }
         } catch (e: IllegalStateException) {
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
             val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
@@ -183,7 +201,7 @@ class GitWorkspaceManager(
     override fun remove(task: Task) {
         // symbolic link는 따라가지 않고 link만 지운다.
         FileSystemUtils.deleteRecursively(worktreePath(task))
-        if (Files.exists(clonePath(task))) removeRecord(task)
+        lockingClone(task) { if (Files.exists(clonePath(task))) removeRecord(task) }
         // 마지막에 지운다. 도중에 서버가 멈춰도 덜 지운 것을 알 수 있다(findAll).
         FileSystemUtils.deleteRecursively(agentGitPath(task))
     }

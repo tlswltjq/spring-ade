@@ -40,12 +40,13 @@ ade:
 
 ## worker
 
-기다리는 작업을 오래된 것부터 하나씩 꺼내 실행한다. 동시에 실행하는 작업은 하나다. agent를 한 번 실행할 때마다 table `task_attempt`에 한 행이 남는다.
+기다리는 작업을 오래된 것부터 꺼내 실행한다. `concurrency`만큼 함께 실행한다. 쓸 자원의 자리나 예산이 없는 작업은 기다리게 두고, 실행할 수 있는 뒤의 작업을 먼저 꺼낸다. agent를 한 번 실행할 때마다 table `task_attempt`에 한 행이 남는다.
 
 ```yaml
 ade:
   worker:
     enabled: true     # 기본값이다. false면 접수와 조회만 한다.
+    concurrency: 1    # 이 서버가 함께 실행하는 작업의 수. 기본값이다. 자원마다의 동시 실행 수도 넘지 않는다.
     interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
     max-interruptions: 3     # agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 FAILED로 끝낸다. 기본값이다.
   resources:                  # 아래의 "자원"
@@ -73,7 +74,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push하고(`PUSHED`), `base-branch`로 PR을 연다(`PR_OPENED`). 바뀐 파일이 없으면 `NO_CHANGES`다. 이유는 마지막 시도의 `finalResponse`에 있다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
 - 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
-- GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 다른 작업이 실행 중이면 그 작업이 끝난 뒤에 한다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
+- GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
 서버가 멈췄다 켜지면 실행하던 작업을 이어 간다. 어디까지 했는지는 DB와 작업 공간을 보고 정한다.
@@ -85,7 +86,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 | push한 뒤, PR의 주소를 저장하기 전 | PR을 찾고, 없으면 연다. |
 | 취소를 받고, 멈추기 전 | 이어 가지 않고 `CANCELED`로 끝낸다. |
 
-agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다.
+agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다.
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
 - 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. 에이전트의 `budgetUsd`를 넘지는 않는다.
@@ -162,7 +163,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
-- **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라진다.
+- **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
 - 대상 저장소에 든 Claude Code의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
 - 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
@@ -174,7 +175,7 @@ Maven Central 대신 mirror를 쓰려면 주소를 설정하고, proxy가 그 �
 ade:
   container:
     maven-central-mirror: https://mirror.example.com/maven2/
-    memory: 4g     # container 하나의 memory 상한
+    memory: 4g     # container 하나의 memory 상한. 함께 실행하는 수만큼 쓸 수 있다.
 ```
 
 ```

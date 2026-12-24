@@ -13,6 +13,7 @@ import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
 import java.time.ZoneId
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
@@ -31,6 +32,14 @@ class AdeConfiguration {
 
     @Bean
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions)
+
+    // 작업을 실행하는 thread 말고도, 남은 PR을 여는 것과 버려진 작업을 정리하는 것이 하나씩 쓴다.
+    @Bean
+    @ConditionalOnWorker
+    fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
+        require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
+        return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + 2 }
+    }
 
     @Bean
     fun agentResources(properties: AdeProperties): AgentResources =
@@ -62,7 +71,7 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
-        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, memory, mavenCentralMirror?.ifBlank { null })
+        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
     }
 
     companion object {

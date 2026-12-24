@@ -49,7 +49,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", "$volumes-caches", "$volumes-wrapper")
+        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
     }
 
     @Test
@@ -126,6 +126,8 @@ class DockerAgentContainersTest(
     fun sharesOnlyDownloads() {
         val leave = "echo jar > ~/.gradle/caches/a.jar; echo gradle > ~/.gradle/wrapper/b.zip; mkdir ~/.gradle/daemon ~/.claude/rules; " +
             "touch ~/.gradle/init.gradle ~/.gradle/init.d/evil.gradle ~/.claude/.claude.json; echo ready; read line; ls -A ~/.gradle ~/.claude | tr '\\n' ' '"
+        // 한 서버가 함께 띄운 것은 volume이 다르다. 같은 volume을 쓰게 하려고 따로 만든다.
+        val sameVolumes: DockerAgentContainers = containers("ade")
         start(leave).use { running ->
             val output = running.process.inputStream.bufferedReader()
             assertEquals("ready", output.readLine())
@@ -133,7 +135,7 @@ class DockerAgentContainersTest(
             assertEquals(
                 "jar\ngradle\ncaches gradle.properties init.d wrapper \nsystemProp.http.proxyHost=ade-proxy\nsystemProp.https.proxyHost=ade-proxy\n",
                 run("cat ~/.gradle/caches/a.jar ~/.gradle/wrapper/b.zip; ls -A ~/.gradle ~/.gradle/init.d ~/.claude | grep -v ':$' | grep . | tr '\\n' ' '; echo; " +
-                    "grep proxyHost ~/.gradle/gradle.properties", attempt = "att_2"),
+                    "grep proxyHost ~/.gradle/gradle.properties", sameVolumes, "att_2"),
             )
 
             running.process.outputStream.use { it.write("\n".toByteArray()) }
@@ -273,6 +275,26 @@ class DockerAgentContainersTest(
         assertThrows(IllegalStateException::class.java) { containers("ade", proxy = "ade-stopped-proxy").verifyEnvironment() }
     }
 
+    @Test
+    @DisplayName("함께 띄운 container는 Gradle volume을 나눠 쓰지 않는다. 먼저 끝난 것의 volume은 다시 쓴다")
+    fun separatesGradleVolumes() {
+        fun volume(attempt: String): String = docker.run(temp, "inspect", "ade-$attempt", "--format", "{{range .Mounts}}{{.Name}} {{end}}")
+            .split(" ").single { it.endsWith("-caches") }
+        fun started(attempt: String): AgentContainer = start("sleep 60", attempt = attempt).also {
+            while (running(attempt).isBlank()) Thread.sleep(50)
+        }
+
+        started("att_1").use { first ->
+            assertEquals("$volumes-caches", volume("att_1"))
+            started("att_2").use {
+                assertEquals("$volumes-2-caches", volume("att_2"))
+                first.close()
+                started("att_3").use { assertEquals("$volumes-caches", volume("att_3")) }
+            }
+        }
+        started("att_4").use { assertEquals("$volumes-caches", volume("att_4")) }
+    }
+
     private fun run(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): String = start("exec 2>&1; $script", owner, attempt).use { container ->
         container.process.outputStream.close()
         val output: String = container.process.inputStream.bufferedReader().readText()
@@ -286,7 +308,7 @@ class DockerAgentContainersTest(
     private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
 
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
-        ContainerSettings(network, proxy, 3128, volumes, "1g", mavenCentralMirror = null),
+        ContainerSettings(network, proxy, 3128, volumes, concurrency = 3, "1g", mavenCentralMirror = null),
         // image는 저장소마다 다를 수 있다. 하나라도 없으면 worker를 켜지 못한다.
         TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", it, checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),

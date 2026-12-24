@@ -1,7 +1,7 @@
 package com.ade.application
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.InterruptedTaskRecoverer
+import com.ade.domain.AbandonedTaskRecoverer
 import com.ade.domain.Recovery
 import org.springframework.stereotype.Service
 
@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service
 @Service
 @ConditionalOnWorker
 class RecoverAbandonedTasks(
-    private val interruptedTaskRecoverer: InterruptedTaskRecoverer,
+    private val abandonedTaskRecoverer: AbandonedTaskRecoverer,
 ) {
-    fun execute(): Recovery = interruptedTaskRecoverer.recoverAbandoned()
+    fun execute(): Recovery = abandonedTaskRecoverer.recover()
 }

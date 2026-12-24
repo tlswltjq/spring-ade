@@ -2,6 +2,7 @@ package com.ade.api
 
 import com.ade.MySqlTestConfiguration
 import com.ade.application.RegisterAgent
+import com.ade.domain.CancelSignal
 import com.ade.domain.CancelSignals
 import com.ade.domain.TaskId
 import com.ade.testAgent
@@ -344,7 +345,7 @@ class TaskApiTest(
         assertEquals("200 CANCELED false", cancel())
 
         jdbcClient.sql("update task set status = 'RUNNING'").update()
-        cancelSignals.open(TaskId(id))
+        val signal: CancelSignal = cancelSignals.open(TaskId(id))
         // 두 번 눌러도 된다.
         repeat(2) { assertEquals("202 RUNNING true", cancel()) }
 
@@ -354,7 +355,7 @@ class TaskApiTest(
             jdbcClient.sql("update task set status = ?, cancel_state = 'AVAILABLE'").param(status).update()
             assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
         }
-        cancelSignals.close(TaskId(id))
+        cancelSignals.close(TaskId(id), signal)
         assertProblem(post("", "/tasks/tsk_none/cancel"), 404, "ADE-003")
     }
 

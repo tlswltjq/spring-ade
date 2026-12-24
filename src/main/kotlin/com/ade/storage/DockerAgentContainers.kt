@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.PriorityBlockingQueue
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -27,6 +28,8 @@ class DockerAgentContainers(
 ) : AgentContainers, AgentLauncher {
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val root: Path by lazy { Files.createDirectories(workspaceRoot.path.toAbsolutePath().normalize()) }
+    // 쓰고 있지 않은 Gradle volume의 번호. Gradle은 container 여럿이 cache 하나를 함께 쓰는 것을 지원하지 않는다.
+    private val freeVolumes = PriorityBlockingQueue((0 until settings.concurrency).toList())
     private val serverId: String by lazy { readOrCreateServerId() }
 
     override fun verifyEnvironment() {
@@ -57,6 +60,28 @@ class DockerAgentContainers(
         // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
         val imageId: String = docker.run(root, "image", "inspect", image, "--format", "{{.Id}}").trim()
         val files: Path = writeFiles(name, workspace)
+        // worker마다 container를 하나씩 띄우므로 남는 것이 있다. 작은 번호부터 써서 받아 둔 것을 다시 쓴다.
+        val volume: Int = checkNotNull(freeVolumes.poll()) { "함께 띄울 수 있는 container의 수를 넘었습니다." }
+        try {
+            val process: Process = run(attempt, workspace, imageId, command, environment, name, files, volume)
+            return AgentContainer(name, "$image@$imageId", process, docker, files, onRemoved = { freeVolumes.add(volume) })
+        } catch (e: Exception) {
+            freeVolumes.add(volume)
+            throw e
+        }
+    }
+
+    private fun run(
+        attempt: TaskAttempt,
+        workspace: Workspace,
+        imageId: String,
+        command: List<String>,
+        environment: Map<String, String>,
+        name: String,
+        files: Path,
+        volume: Int,
+    ): Process {
+        val gradleVolume: String = settings.gradleVolume + if (volume == 0) "" else "-${volume + 1}"
         val arguments: List<String> = buildList {
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
             // 신호를 agent까지 넘기고, agent가 띄운 process를 거둔다.
@@ -76,7 +101,7 @@ class DockerAgentContainers(
             addAll(bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
             // 받은 파일만 다음 작업과 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라져서, 남긴 설정이 다음 작업에 적용되지 않는다.
             listOf("caches", "wrapper").forEach {
-                addAll(listOf("--mount", "type=volume,src=${settings.gradleVolume}-$it,dst=$HOME/.gradle/$it"))
+                addAll(listOf("--mount", "type=volume,src=$gradleVolume-$it,dst=$HOME/.gradle/$it"))
             }
             addAll(bind(files.resolve("gradle.properties"), "$HOME/.gradle/gradle.properties", readOnly = true))
             addAll(bind(files.resolve("init.d"), "$HOME/.gradle/init.d", readOnly = true))
@@ -90,11 +115,10 @@ class DockerAgentContainers(
             add(imageId)
             addAll(command)
         }
-        val process: Process = ProcessBuilder(listOf("docker") + arguments)
+        return ProcessBuilder(listOf("docker") + arguments)
             .directory(root.toFile())
             .apply { environment().putAll(environment) }
             .start()
-        return AgentContainer(name, "$image@$imageId", process, docker, files)
     }
 
     override fun removeAll(): Int {
@@ -190,18 +214,25 @@ class AgentContainer(
     override val process: Process,
     private val docker: CommandLine,
     private val files: Path,
+    // container를 지운 뒤에 부른다.
+    private val onRemoved: () -> Unit,
 ) : RunningAgent {
+    private var closed = false
+
     override fun signal(signal: String) {
         // 막 시작해서 container가 아직 없으면 생길 때까지 다시 보낸다.
         retry(until = { !process.isAlive }) { docker.run(files, "kill", "--signal", signal, name) }
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
         // 서버가 멈추는 중이면 thread에 interrupt 표시가 있어 기다리는 일이 모두 실패한다. 지우는 동안만 내려 둔다.
         val interrupted: Boolean = Thread.interrupted()
         try {
             remove()
         } finally {
+            onRemoved()
             if (interrupted) Thread.currentThread().interrupt()
         }
     }

@@ -28,7 +28,10 @@ class AttemptRecord(
     val checks: List<PassedCheck>,
     // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과는 다시 쓰지 않는다.
     val rejected: Boolean,
-)
+) {
+    // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다.
+    val isReusable: Boolean get() = status == AttemptStatus.SUCCEEDED && !rejected
+}
 
 // 작업과 그 작업의 시도들. 시도는 번호 순서다.
 class TaskHistory(

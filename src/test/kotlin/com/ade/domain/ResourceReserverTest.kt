@@ -32,6 +32,7 @@ class ResourceReserverTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
     @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
+    @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val jdbcClient: JdbcClient,
@@ -39,6 +40,9 @@ class ResourceReserverTest(
     @BeforeEach
     @AfterEach
     fun clean() {
+        // 꺼내기만 하고 끝까지 실행하지 않은 테스트가 신호를 열어 둔다. 같은 id의 작업을 다시 넣기 전에 닫는다.
+        jdbcClient.sql("select id from task").query(String::class.java).list().filterNotNull().map { TaskId(it) }
+            .forEach { id -> cancelSignals.find(id)?.let { cancelSignals.close(id, it) } }
         listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         registerAgent.execute(testAgent(resource = "anthropic-key"))

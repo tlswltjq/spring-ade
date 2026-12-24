@@ -17,12 +17,13 @@ class PullRequestOpener(
     private val taskMover: TaskMover,
     private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
+    private val cancelSignals: CancelSignals,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // PR을 여는 중에 서버가 멈췄거나 GitHub에 닿지 않아 남은 작업을 모두 처리한다.
-    // 작업을 실행하는 thread에서 부른다. 그래서 여기서 찾은 PUSHED는 지금 PR을 여는 중인 작업이 아니다.
-    fun openPending() = taskRepository.find(TaskStatus.PUSHED).forEach {
+    // 신호가 열려 있으면 그 작업을 맡은 worker가 지금 PR을 여는 중이다. 신호를 본 뒤에 상태를 다시 읽어, 그사이 다 연 작업도 건너뛴다.
+    fun openPending() = taskRepository.find(TaskStatus.PUSHED).filter { cancelSignals.find(it.id) == null && taskReader.read(it.id).status == TaskStatus.PUSHED }.forEach {
         // push한 뒤 지우기 전에 서버가 멈췄으면 남아 있다. 지운 뒤에 연다(TaskDeliverer와 같은 순서).
         workspaceCleaner.clean(it)
         open(it)

@@ -16,8 +16,10 @@ class ContainerSettings(
     // 허용한 주소로만 이어 주는 proxy. container의 이름과 port다.
     val proxyHost: String,
     val proxyPort: Int,
-    // 받은 Gradle과 의존성을 남겨 두는 volume의 이름. 뒤에 -caches와 -wrapper를 붙여 둘을 만든다.
+    // 받은 Gradle과 의존성을 남겨 두는 volume의 이름. 뒤에 -caches와 -wrapper를 붙여 둘을 만든다. 둘째 container부터는 번호도 붙인다.
     val gradleVolume: String,
+    // 함께 띄우는 container의 수.
+    val concurrency: Int,
     // docker run --memory의 값.
     val memory: String,
     // Maven Central 대신 쓸 주소. 없으면 바꾸지 않는다.

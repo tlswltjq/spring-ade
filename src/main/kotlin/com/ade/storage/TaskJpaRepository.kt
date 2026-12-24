@@ -14,12 +14,12 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
         statuses: Collection<String>,
     ): TaskEntity?
 
-    // 가장 오래 기다린 작업을 잠그고 읽는다. 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛴다(skip locked).
-    @Query(
-        "select * from task where status = 'QUEUED' order by created_at, id limit 1 for update skip locked",
-        nativeQuery = true,
-    )
-    fun lockNextQueued(): TaskEntity?
+    // 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛴다(skip locked).
+    @Query("select * from task where id = :id and status = 'QUEUED' for update skip locked", nativeQuery = true)
+    fun lockQueued(id: String): TaskEntity?
+
+    @Query("select * from task where id = :id for update", nativeQuery = true)
+    fun lock(id: String): TaskEntity?
 
     fun findByStatusOrderByCreatedAt(status: String): List<TaskEntity>
 

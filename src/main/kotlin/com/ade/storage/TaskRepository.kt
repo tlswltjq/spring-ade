@@ -53,8 +53,11 @@ class TaskRepository(
         taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
             ?.toDomain()
 
-    // 가장 오래 기다린 작업을 잠그고 읽는다. 없으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
-    fun lockNextQueued(): Task? = taskJpaRepository.lockNextQueued()?.toDomain()
+    // 그 작업이 QUEUED면 잠그고 읽는다. 아니거나 다른 트랜잭션이 잠갔으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
+    fun lockQueued(id: TaskId): Task? = taskJpaRepository.lockQueued(id.value)?.toDomain()
+
+    // 다른 트랜잭션이 끝나기를 기다려 그 작업을 잠그고, 지금의 값을 읽는다.
+    fun lock(id: TaskId): Task? = taskJpaRepository.lock(id.value)?.toDomain()
 
     // 그 상태인 작업. 오래된 것부터다.
     fun find(status: TaskStatus): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(status.name).map { it.toDomain() }
