@@ -1,0 +1,215 @@
+# 구조
+
+코드를 읽거나 고치기 전에 보는 문서다. 쓰는 방법과 설정값은 [README](../README.md)에, 처음 켜는 순서는 [running.md](running.md)에 있다. 결정의 자세한 이유는 링크한 이슈에 있다.
+
+- [한눈에](#한눈에)
+- [작업 하나가 PR이 되기까지](#작업-하나가-pr이-되기까지)
+- [이슈 분석](#이슈-분석)
+- [코드의 배치](#코드의-배치)
+- [주요 결정과 이유](#주요-결정과-이유)
+- [고칠 때 지켜야 할 것](#고칠-때-지켜야-할-것)
+- [자주 고칠 곳](#자주-고칠-곳)
+- [Claude가 대신 정한 것](#claude가-대신-정한-것)
+- [아직 모르는 것](#아직-모르는-것)
+
+## 한눈에
+
+agent를 똑똑하게 만드는 것이 아니라, 오래 걸리고 자주 실패하는 agent의 실행을 끝까지 책임지는 서버다.
+
+```mermaid
+flowchart LR
+    user([사람]) -->|POST /tasks| server
+    subgraph pc [이 컴퓨터]
+        server[Spring Boot 서버 하나] <--> db[(MySQL: 기다리는 작업, 시도, 자원)]
+        server -->|시도마다 새로| agent[agent container]
+        server -->|검증마다 새로| check[검증 container]
+        agent --> proxy[proxy: 허용한 주소만]
+        check --> proxy
+    end
+    proxy --> model[모델 API, Maven 저장소]
+    server -->|이슈 분석| model
+    server -->|이슈 읽기, push, PR| github[GitHub]
+```
+
+말은 이렇게 쓴다.
+
+| 말 | 뜻 | table |
+| --- | --- | --- |
+| 작업(task) | PR 하나로 끝낼 일 | `task` |
+| 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check` |
+| 에이전트(agent) | 역할, 실행기, 모델, 도구, 자원, 상한을 묶은 등록 정보. 고치면 새 버전이 생긴다 | `agent`, `agent_version` |
+| 자원(resource) | agent가 쓰는 구독이나 API key. 값은 설정에 있고 DB에는 이름만 있다 | `resource` |
+| 분석(analysis) | 이슈를 읽고 작업으로 나눈 제안을 내는 일 | `analysis`, `analysis_proposal` |
+
+## 작업 하나가 PR이 되기까지
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED: 접수
+    QUEUED --> RUNNING: 자원을 예약하고 꺼낸다
+    RUNNING --> PUSHED: 검증을 통과하고 push했다
+    PUSHED --> PR_OPENED
+    RUNNING --> NO_CHANGES: 바꿀 것이 없었다
+    RUNNING --> QUEUED: 사용 한도, 서버가 멈춤
+    RUNNING --> FAILED
+    QUEUED --> CANCELED
+    RUNNING --> CANCELED
+    FAILED --> QUEUED: retry
+    CANCELED --> QUEUED: retry
+```
+
+`QUEUED`와 `PUSHED`에서 바로 `FAILED`가 되기도 한다. 자원의 설정이 바뀌어 실행할 수 없거나, GitHub가 PR을 거절했을 때다. 허용하는 전이는 `TaskStatus.canMoveTo`에 있다.
+
+`RunNextTask`가 아래를 차례로 부른다. 이 파일부터 읽으면 된다.
+
+| 순서 | class | 하는 일 |
+| --- | --- | --- |
+| 1 | `TaskClaimer` | 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
+| | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
+| 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
+| 3 | `ChangeVerifier` | 바뀐 폴더에 맞는 검증 명령을 새 container에서 실행한다 |
+| 4 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
+
+agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
+
+정해진 때에 도는 일은 `WorkerScheduler`에 있다(지표만 `MetricsScheduler`). 저마다 다른 thread를 쓴다.
+
+| 일 | 때 |
+| --- | --- |
+| 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
+| 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
+| `PUSHED`로 남은 작업의 PR 열기 | 1분마다 |
+| 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
+| 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
+
+### 서버가 멈추면
+
+어디까지 했는지는 memory가 아니라 DB와 작업 공간에 있다. 그래서 강제로 꺼도 이어 간다.
+
+- 켤 때 `InterruptedTaskRecoverer`가 `RUNNING`으로 남은 작업을 `QUEUED`로 돌린다. 어디부터 이을지는 꺼낼 때 `TaskClaimer`가 마지막 시도를 보고 정한다. 마지막 시도에서 agent가 성공했고, 그 결과를 버리지 않았고(검증 실패 등), 작업 공간이 남아 있으면 agent를 다시 실행하지 않고 검증부터 한다.
+- Ctrl+C나 `SIGTERM`이면 `WorkerScheduler.stop`이 일을 바로 끊고, container를 지운 뒤 끝난다. 다시 켠 뒤의 복구는 강제로 껐을 때와 같은 코드다.
+- `CrashRecoveryTest`가 진짜 서버를 임의의 순간에 죽이고 다시 켜면서 확인한다. `./gradlew test`에는 들지 않으므로, 이 부분을 고치면 `./gradlew crashTest`를 돌린다.
+
+### 취소하면
+
+`POST /tasks/<id>/cancel`은 DB에 취소를 적고(`task.cancel_state`), 돌고 있는 worker에 신호를 보낸다(`CancelSignals`). 정하는 것은 DB다. 신호는 빨리 멈추는 데만 쓴다. 신호를 놓쳐도 작업은 `CANCELED`로 끝난다(`TaskMover`).
+
+## 이슈 분석
+
+`RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
+
+1. `AnalysisClaimer`가 작업과 같은 방법으로 자원을 예약한다.
+2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
+3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일을 확인한다. 틀리면 이유를 돌려주고 다시 내게 한다.
+4. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다.
+
+## 코드의 배치
+
+| 폴더 | 맡은 것 |
+| --- | --- |
+| `api` | HTTP 요청과 정해진 시간을 받아 기능을 부른다. 오류를 응답으로 바꾼다(`ErrorCode`, `ApiExceptionHandler`) |
+| `application` | 기능 하나에 class 하나. 공개 메서드는 `execute`뿐이다. 무엇을 어떤 순서로 하는지만 적는다 |
+| `domain` | 단계마다의 규칙과 값, 바깥을 부르는 interface |
+| `storage` | DB, Docker, git, GitHub, 모델 API. DB는 `domain`이 Repository class를 바로 쓰고, 나머지는 `domain`에 있는 interface의 구현이다 |
+| `preflight` | 서버를 켜기 전에 따로 돌리는 점검. 서버는 이 폴더를 참조하지 않는다 |
+
+위에서 아래로만, 건너뛰지 않고 참조한다. `api`는 `application`만 부른다. 값과 예외(`Task`, `AgentProfile` 등)는 `domain`에 있고 어디서나 쓴다. `LayerRulesTest`가 어긴 것을 찾는다. 설정은 `AdeProperties`가 읽고, `AdeConfiguration`이 `domain`의 값으로 바꾼다.
+
+저장소의 나머지는 이렇다. `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
+
+## 주요 결정과 이유
+
+| 결정 | 이유 | 버린 것 |
+| --- | --- | --- |
+| 서버 하나와 MySQL. 기다리는 줄도 table이다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 작업의 상태와 줄이 한 트랜잭션에서 바뀐다. 둘이 어긋날 일이 없다 | Kafka, 실행 서버 분리. 필요해질 때 한다 |
+| `RUNNING`인 시도와 분석이 곧 자원의 예약이다 ([PR 44](https://github.com/tlswltjq/spring-ade/pull/44)) | 예약을 따로 두면 시도가 끝났는데 자리가 돌아오지 않는 일이 생긴다 | 자리를 세는 별도의 값 |
+| agent는 파일만 고친다. commit, push, PR은 서버가 한다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 어디까지 했는지 서버가 안다. agent에 GitHub 권한을 주지 않는다 | agent가 PR까지 여는 것 |
+| branch 이름에 작업 id를 쓰고, PR을 열기 전에 같은 branch의 PR을 찾는다 | push한 뒤 어디서 멈춰도 PR이 둘 생기지 않는다 | |
+| 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
+| 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
+| CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
+| Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
+| 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
+| 쓴 양을 모르면 예약한 금액을 모두 뺀다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 예산을 넘기는 것보다 덜 쓰는 것이 낫다 | 모르면 0으로 세기 |
+
+## 고칠 때 지켜야 할 것
+
+테스트가 잡지 못할 수도 있는 것만 적는다.
+
+- **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
+- **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
+- **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
+- **오래 걸리는 일은 트랜잭션 밖에서 한다.** agent 실행, git, GitHub가 그렇다.
+- **`Exception`을 잡으면 먼저 `rethrowIfInterrupted`를 부른다.** 서버가 멈추는 중이라는 뜻일 수 있다. 실패로 저장하면 다시 켰을 때 이어 가지 않는다.
+- **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
+- **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
+- **이미 적용한 migration은 고치지 않는다.** 새 번호의 파일을 더한다.
+
+## 자주 고칠 곳
+
+| 하고 싶은 것 | 고칠 곳 | 함께 볼 것 |
+| --- | --- | --- |
+| 저장소, 검증 명령, 자원 | `ade-local.yml` | 고친 뒤 `./gradlew preflight`를 돌리고 서버를 다시 켠다 |
+| 함께 실행하는 수 | `ade-local.yml`의 `ade.worker.concurrency`와 API key 자원의 `concurrency` | 둘 다 올려야 한다. 구독은 늘 하나다. memory는 `ade.container.memory`만큼씩 더 든다 |
+| 모델, 역할, 도구, 시간과 금액의 상한 | `PUT /agents/<이름>` | 적지 않은 값은 앞의 버전이 아니라 기본값이 된다. 바꾸지 않을 값도 모두 다시 적는다 |
+| agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
+| PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
+| 모델의 가격 | `application.yml`의 `ade.model-prices` | 가격이 틀리면 예산도 틀린다. Claude Code는 스스로 계산하므로 해당하지 않는다 |
+| 어떤 구독부터 쓸지 | `ResourceChooser` | 고른 이유의 문장은 `ResourceReserver.describe`에 있다. `./gradlew allocationReport`로 앞뒤를 비교한다 |
+| 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |
+| Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
+| agent가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다 |
+| 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
+| 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
+| 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ApiExceptionHandler`에 이어 준다. 잊으면 500이 된다 |
+
+## Claude가 대신 정한 것
+
+아래는 사용자가 하나씩 고른 것이 아니다. 맡긴 범위에서 Claude가 정했고 언제든 바꿀 수 있다. 바꾸면 해당 이슈에 새 댓글로 남긴다.
+
+직접 고른 것은 이렇다. [#1](https://github.com/tlswltjq/spring-ade/issues/1)의 여섯 가지, agent를 container에서 실행하는 것, 작업 하나에 PR 하나, 네 단계로 나눈 순서, CLI를 직접 실행하는 것이다. 이 가운데 #1의 6번(서버가 멈춘 작업은 실패로 표시만 한다)은 2단계([#27](https://github.com/tlswltjq/spring-ade/issues/27))에서 이어 가는 것으로 바뀌었다.
+
+### 먼저 다시 볼 만한 것
+
+돈, 안전, 쓰는 느낌에 바로 영향을 준다.
+
+| 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
+| --- | --- | --- | --- |
+| 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
+| 자동으로 다시 하는 것은 서버가 멈춘 것과 사용 한도뿐이다. 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
+| 바뀐 폴더에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
+| 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
+| 서버의 API에 로그인이 없다. 이 컴퓨터에서만 접속된다 | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 지금도 이 컴퓨터의 browser로 연 악성 page까지 막지는 못한다 | `api` | 중간 |
+| 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
+
+### 자원과 실행기
+
+| 정한 것 | 이유 | 바꿀 곳 |
+| --- | --- | --- |
+| Codex를 넣었고, OpenAI API key로만 쓴다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. OpenAI가 자동화에는 API key를 권하고, 공개 저장소에서 ChatGPT 로그인을 쓰지 말라고 한다 | `ResourceType`, `CodexCliAgentRunner` |
+| 구독은 회사마다 하나, 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
+| `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 에이전트 안에서 자원을 고르는 규칙과 같다 | `ResourceReserver` |
+| `AUTOMATIC`은 구독을 API key보다 먼저, 그 가운데 언제 초기화될지 모르는 것, 먼저 사라질 한도의 차례로 쓴다. 5시간 한도는 보지 않는다. 지금은 구독을 하나만 등록할 수 있어 구독끼리의 차례는 아직 쓰이지 않는다 ([#57](https://github.com/tlswltjq/spring-ade/issues/57)) | 가정한 값으로 돌린 실험에서 버리는 한도가 대부분의 경우 줄었다 | `ResourceChooser` |
+| API key는 상한의 1.2배를 예약한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 상한은 넘긴 뒤에야 멈춘다 | `AgentResource.kt` |
+| 한도의 초기화 시각을 모르면 한 시간 뒤에 다시 써 본다 | 걸린 구독으로 되풀이해 실행하지 않는다 | `ResourceChooser` |
+
+### 복구와 분석, 지표
+
+| 정한 것 | 이유 | 바꿀 곳 |
+| --- | --- | --- |
+| 연달아 3번 끊긴 작업은 `FAILED`로 끝낸다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | 그 작업이 서버를 멈추게 한 것일 수 있다 | `ade.worker.max-interruptions` |
+| 끊긴 agent는 대화를 잇지 않고 처음부터 한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | 끊긴 순간의 파일과 대화가 어긋날 수 있다 | `TaskClaimer`, `TaskPreparer` |
+| DB 하나에 서버 하나다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | `RUNNING`으로 남은 것을 모두 끊긴 것으로 볼 수 있어 단순하다 | `InterruptedTaskRecoverer`. 바꾸는 비용이 크다 |
+| 분석은 한 번에 하나, 끊기면 다시 하지 않는다. 모델 호출 40번, 도구 호출 150번까지다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 몇 분이면 끝나고 기다리는 사람이 있다 | `ade.analysis`, `AnalysisFinisher` |
+| 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
+| PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
+| 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |
+
+## 아직 모르는 것
+
+모두 가짜 agent, 가짜 모델 API, 가짜 GitHub로 확인했다. 실제 계정으로는 한 번도 돌리지 않았다([#7](https://github.com/tlswltjq/spring-ade/issues/7)). 처음 돌릴 때 틀릴 수 있는 것은 이렇다.
+
+- 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
+- `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
+- 배분 규칙이 실제 한도에서도 나은지. 실험의 숫자는 가정이다
+- Windows와 macOS의 Docker Desktop에서 network 격리가 Linux와 같은지. 켜기 전에 `./gradlew preflight`로 확인한다
