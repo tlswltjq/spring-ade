@@ -106,14 +106,23 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
   "timeLimitMinutes": 30,
   "budgetUsd": 5
 }'
+curl -X PUT localhost:8080/agents/issue-analyst -H 'Content-Type: application/json' -d '{
+  "executor": "SPRING_AI",
+  "model": "claude-opus-5-6",
+  "resources": ["anthropic-key"],
+  "budgetUsd": 1
+}'
 curl localhost:8080/agents                  # 에이전트마다 마지막 버전
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
-- 실행기(`executor`)는 `CLAUDE_CLI` 하나이고, 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다. 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
+- 실행기(`executor`)는 둘이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
+  - `CLAUDE_CLI`: 코드를 고치는 작업을 맡는다. 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다.
+  - `SPRING_AI`: 이슈를 읽기만 하는 분석을 맡는다. 분석을 맡기는 API는 아직 없다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. 도구나 가격이 맞지 않으면 422다.
+- 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
 - 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
 - `selection`은 자원을 고르는 방식이다. 적지 않으면 `FIXED`다. 왜 그 자원을 골랐는지는 시도의 `resourceReason`에 남는다.
   - `FIXED`: `resources`에 적은 하나만 쓴다.
@@ -237,7 +246,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
-- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않으면 422다.
+- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않거나 실행기가 `CLAUDE_CLI`가 아니면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.

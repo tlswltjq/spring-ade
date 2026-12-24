@@ -1,6 +1,10 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.AnalysisToolNames.LIST_FILES
+import com.ade.domain.AnalysisToolNames.READ_FILE
+import com.ade.domain.AnalysisToolNames.READ_ISSUE
+import com.ade.domain.AnalysisToolNames.SEARCH_TEXT
 import org.springframework.stereotype.Component
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -237,11 +241,6 @@ class AnalysisTools(
     private class ToolRejectedException(message: String) : RuntimeException(message)
 
     companion object {
-        private const val LIST_FILES = "list_files"
-        private const val READ_FILE = "read_file"
-        private const val SEARCH_TEXT = "search_text"
-        private const val READ_ISSUE = "read_issue"
-
         // 한 번에 돌려주는 줄과 글자의 상한. 한 줄의 상한보다 전체의 상한이 커서 적어도 한 줄은 나온다.
         private const val MAX_LINES = 1000
         private const val MAX_LENGTH = 30_000

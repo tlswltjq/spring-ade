@@ -1,5 +1,15 @@
 package com.ade.domain
 
+// 이슈를 분석하는 모델이 쓸 수 있는 도구의 이름. 에이전트를 등록할 때도 보므로, 도구를 실행하는 AnalysisTools와 따로 둔다.
+object AnalysisToolNames {
+    const val LIST_FILES = "list_files"
+    const val READ_FILE = "read_file"
+    const val SEARCH_TEXT = "search_text"
+    const val READ_ISSUE = "read_issue"
+
+    val ALL: List<String> = listOf(LIST_FILES, READ_FILE, SEARCH_TEXT, READ_ISSUE)
+}
+
 // 이슈 하나를 읽고 작업으로 나누는 일.
 class AnalysisJob(
     val repository: TargetRepository,

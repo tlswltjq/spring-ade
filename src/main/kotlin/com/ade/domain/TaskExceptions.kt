@@ -21,6 +21,9 @@ class AgentNotFoundException : RuntimeException()
 // 작업을 맡길 에이전트가 등록되어 있지 않다.
 class AgentNotRegisteredException : RuntimeException()
 
+// 그 일을 맡지 않는 실행기의 에이전트다. 작업은 CLAUDE_CLI, 분석은 SPRING_AI만 맡는다.
+class AgentNotSuitableException : RuntimeException()
+
 // 등록할 수 없는 에이전트다.
 class AgentRejectedException(val rejection: AgentRejection) : RuntimeException(rejection.name)
 
@@ -31,6 +34,12 @@ enum class AgentRejection {
     RESOURCE_NOT_SUPPORTED,
     // 자원의 예산이 한 번 실행할 때 예약하는 금액보다 작다.
     RESOURCE_BUDGET_TOO_SMALL,
+    // 실행기에 없는 도구를 적었다.
+    TOOL_NOT_SUPPORTED,
+    // 서버가 비용을 계산하는 실행기인데, 모델의 가격이 설정(ade.model-prices)에 없다.
+    MODEL_PRICE_NOT_REGISTERED,
+    // 이미 등록한 이름의 실행기를 바꾸려 했다.
+    EXECUTOR_CHANGED,
 }
 
 // FAILED나 CANCELED가 아닌 작업은 다시 맡길 수 없다.

@@ -3,6 +3,7 @@ package com.ade.api
 import com.ade.domain.ActiveTaskExistsException
 import com.ade.domain.AgentNotFoundException
 import com.ade.domain.AgentNotRegisteredException
+import com.ade.domain.AgentNotSuitableException
 import com.ade.domain.AgentRejectedException
 import com.ade.domain.AgentRejection
 import com.ade.domain.AnotherTaskActiveException
@@ -64,6 +65,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(AgentNotRegisteredException::class)
     fun agentNotRegistered(e: AgentNotRegisteredException): ResponseEntity<Any> = respond(ErrorCode.AGENT_NOT_REGISTERED)
 
+    @ExceptionHandler(AgentNotSuitableException::class)
+    fun agentNotSuitable(e: AgentNotSuitableException): ResponseEntity<Any> = respond(ErrorCode.AGENT_NOT_SUITABLE)
+
     @ExceptionHandler(DifferentAgentException::class)
     fun differentAgent(e: DifferentAgentException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_AGENT)
 
@@ -73,6 +77,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             AgentRejection.RESOURCE_NOT_REGISTERED -> ErrorCode.RESOURCE_NOT_REGISTERED
             AgentRejection.RESOURCE_NOT_SUPPORTED -> ErrorCode.RESOURCE_NOT_SUPPORTED
             AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> ErrorCode.RESOURCE_BUDGET_TOO_SMALL
+            AgentRejection.TOOL_NOT_SUPPORTED -> ErrorCode.TOOL_NOT_SUPPORTED
+            AgentRejection.MODEL_PRICE_NOT_REGISTERED -> ErrorCode.MODEL_PRICE_NOT_REGISTERED
+            AgentRejection.EXECUTOR_CHANGED -> ErrorCode.EXECUTOR_CHANGED
         },
     )
 

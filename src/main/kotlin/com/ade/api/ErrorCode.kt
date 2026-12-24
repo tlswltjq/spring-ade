@@ -1,5 +1,6 @@
 package com.ade.api
 
+import com.ade.domain.AnalysisToolNames
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -33,6 +34,12 @@ enum class ErrorCode(
     RESOURCE_NOT_REGISTERED("ADE-013", HttpStatus.UNPROCESSABLE_CONTENT, "등록하지 않은 자원이 있거나, 실행기에 맞는 자원이 하나도 없습니다."),
     RESOURCE_NOT_SUPPORTED("ADE-014", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 종류의 자원이 있습니다."),
     RESOURCE_BUDGET_TOO_SMALL("ADE-015", HttpStatus.UNPROCESSABLE_CONTENT, "자원의 예산이 한 번 실행할 때 예약하는 금액(budgetUsd의 1.2배)보다 작습니다."),
+    TOOL_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "실행기에 없는 도구가 있습니다. SPRING_AI의 allowedTools에는 ${AnalysisToolNames.ALL.joinToString()}만 적을 수 있습니다."),
+    // SPRING_AI는 서버가 가격표로 비용을 계산한다.
+    MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 금액 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
+    EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
+    // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
+    AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
