@@ -55,7 +55,10 @@ class AgentResourceTest {
     @Test
     @DisplayName("실행기마다 정한 종류의 자원만 받는다")
     fun rejectsEveryUnsupportedType() {
-        val supported = mapOf(AgentExecutor.CLAUDE_CLI to setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY))
+        val supported = mapOf(
+            AgentExecutor.CLAUDE_CLI to setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY),
+            AgentExecutor.SPRING_AI to setOf(ResourceType.ANTHROPIC_API_KEY),
+        )
         for (executor: AgentExecutor in AgentExecutor.entries) {
             for (type: ResourceType in ResourceType.entries) {
                 val resources = AgentResources(listOf(testResource(type)))

@@ -43,6 +43,13 @@ class WorkerRestartTest {
                 "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, " +
                     "billing, started_at) values ('att_1', 'tsk_1', 1, 'RUNNING', 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6))",
             ).update()
+            jdbcClient.sql(
+                "insert into analysis (id, repo, issue_number, agent_name, status, created_at, reserved_usd) " +
+                    "values ('ana_1', 'octo/sample', 1, 'kotlin-backend', 'RUNNING', utc_timestamp(6), 1.2)",
+            ).update()
+            // worker를 끈 채로 다시 켜도 끊긴 분석을 끝낸다.
+            start(mysql).close()
+            assertEquals("INTERRUPTED", status("analysis", "ana_1", jdbcClient))
 
             start(mysql, "ade.worker.enabled=true", "ade.worker.interval=50ms").use {
                 val deadline: Instant = Instant.now().plus(Duration.ofSeconds(20))

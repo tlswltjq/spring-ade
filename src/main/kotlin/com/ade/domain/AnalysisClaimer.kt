@@ -1,0 +1,61 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import com.ade.storage.AnalysisRepository
+import java.time.Clock
+import java.time.Instant
+import org.springframework.stereotype.Component
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+
+// 기다리는 분석을 하나 꺼내 RUNNING으로 바꾸고 자원을 예약한다. 오래 기다린 것부터 보고, 지금 쓸 자원이 없는 분석은 건너뛴다.
+@Component
+@ConditionalOnWorker
+class AnalysisClaimer(
+    private val analysisRepository: AnalysisRepository,
+    private val targetRepositories: TargetRepositories,
+    private val agentReader: AgentReader,
+    private val resourceReserver: ResourceReserver,
+    private val clock: Clock,
+    transactionManager: PlatformTransactionManager,
+) {
+    // 자원을 잠근 뒤에, 그 전에 끝난 예약을 보아야 한다(TaskClaimer와 같다).
+    private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
+
+    // 지금 실행할 수 있는 분석이 없으면 null이다.
+    fun claim(): ClaimedAnalysis? {
+        // 자원이 없는 에이전트. 같은 에이전트의 뒤의 분석은 보지 않는다.
+        val waiting: MutableSet<String> = mutableSetOf()
+        for (queued: Analysis in analysisRepository.find(AnalysisStatus.QUEUED)) {
+            if (queued.agentName in waiting) continue
+            transactionTemplate.execute { tryClaim(queued, waiting) }?.let { return it }
+        }
+        return null
+    }
+
+    // 상태를 바꾸는 것이 곧 예약이다. 이미 꺼냈거나 실행할 수 없으면 null이다.
+    private fun tryClaim(queued: Analysis, waiting: MutableSet<String>): ClaimedAnalysis? {
+        if (!analysisRepository.lockQueued(queued.id)) return null
+        val now: Instant = Instant.now(clock)
+        val repository: TargetRepository = targetRepositories.find(queued.repo) ?: run {
+            analysisRepository.reject(queued.id, "분석할 저장소가 설정(ade.repositories)에서 빠졌습니다.", now)
+            return null
+        }
+        val agent: RegisteredAgent = agentReader.readForAnalysis(queued.agentName)
+        val reservation: Reservation? = try {
+            resourceReserver.reserve(agent.profile)
+        } catch (e: AgentRejectedException) {
+            // 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
+            analysisRepository.reject(queued.id, "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.", now)
+            return null
+        }
+        if (reservation == null) {
+            waiting += queued.agentName
+            return null
+        }
+        val assignment = AgentAssignment(agent, reservation)
+        analysisRepository.start(queued.id, assignment, now)
+        return ClaimedAnalysis(queued, repository, assignment)
+    }
+}

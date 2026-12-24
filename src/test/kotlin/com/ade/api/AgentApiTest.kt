@@ -1,13 +1,19 @@
 package com.ade.api
 
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AgentNotRegisteredException
+import com.ade.domain.AgentNotSuitableException
+import com.ade.domain.AgentReader
+import com.ade.domain.RegisteredAgent
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -28,11 +34,14 @@ import tools.jackson.databind.node.ObjectNode
 class AgentApiTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val agentReader: AgentReader,
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json = ObjectMapper()
 
+    // 같은 DB를 쓰는 다른 테스트가 기본 에이전트를 CLAUDE_CLI로 등록할 수 있게, 끝난 뒤에도 지운다.
     @BeforeEach
+    @AfterEach
     fun clean() {
         listOf("task_attempt", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
@@ -115,6 +124,81 @@ class AgentApiTest(
         assertEquals("[]", get("/agents").body())
     }
 
+    @Test
+    @DisplayName("이슈를 분석하는 에이전트(SPRING_AI)는 도구를 적지 않으면 읽기 도구 전부를 쓴다. 일부만 적을 수도 있다")
+    fun registersAnalysisAgent() {
+        assertEquals(
+            json.readTree(
+                """
+                {"name":"analyst","version":1,"executor":"SPRING_AI","model":"claude-opus-5-6","role":null,
+                 "allowedTools":["list_files","read_file","search_text","read_issue"],
+                 "selection":"FIXED","resources":["anthropic-key"],"timeLimitMinutes":30,"budgetUsd":1}
+                """,
+            ),
+            withoutTime(put("analyst", ANALYST)),
+        )
+        val narrowed: JsonNode = put("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","selection":"AUTOMATIC","allowedTools":["read_file"]}""")
+        assertEquals("2 [\"read_file\"]", "${narrowed["version"]} ${narrowed["allowedTools"]}")
+    }
+
+    @Test
+    @DisplayName("SPRING_AI는 읽기 도구, 가격이 있는 모델, API key만 받는다. 어기면 이유에 맞는 코드로 거절하고 저장하지 않는다")
+    fun rejectsAnalysisAgent() {
+        listOf(
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":["read_file","Edit"]}""" to "422 ADE-016",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":["read_file(*)"]}""" to "422 ADE-016",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":[]}""" to "400 ADE-009",
+            """{"executor":"SPRING_AI","model":"no-price","resources":["anthropic-key"]}""" to "422 ADE-017",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["claude-main"]}""" to "422 ADE-014",
+        ).forEach { (body, expected) ->
+            val response: HttpResponse<String> = send("analyst", body)
+            assertEquals(expected, "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}", body)
+        }
+        assertEquals("[]", get("/agents").body())
+    }
+
+    @Test
+    @DisplayName("이미 등록한 이름의 실행기는 어느 쪽으로도 바꿀 수 없고, 버전도 늘지 않는다")
+    fun rejectsChangingExecutor() {
+        put("backend", CODER)
+        put("analyst", ANALYST)
+
+        assertProblem(send("backend", ANALYST), 409, "ADE-018")
+        assertProblem(send("analyst", CODER), 409, "ADE-018")
+        assertEquals(
+            listOf("analyst 1 SPRING_AI", "backend 1 CLAUDE_CLI"),
+            json.readTree(get("/agents").body()).toList().map { "${it["name"].asString()} ${it["version"]} ${it["executor"].asString()}" },
+        )
+    }
+
+    @Test
+    @DisplayName("작업은 SPRING_AI 에이전트에 맡길 수 없다. 기본 에이전트가 SPRING_AI여도 거절하고, 에이전트를 적지 않은 옛 작업은 기다리게 둔다")
+    fun rejectsTaskForAnalysisAgent() {
+        put("backend", CODER)
+        put("kotlin-backend", ANALYST)
+
+        assertProblem(submit("""{"repo":"octo/sample","issue":1,"agent":"kotlin-backend"}"""), 422, "ADE-019")
+        assertProblem(submit("""{"repo":"octo/sample","issue":1}"""), 422, "ADE-019")
+        assertEquals(0, jdbcClient.sql("select count(*) from task").query(Int::class.java).single())
+
+        val id: String = json.readTree(submit("""{"repo":"octo/sample","issue":1,"agent":"backend"}""").body())["id"].asString()
+        jdbcClient.sql("update task set agent_name = null").update()
+        assertEquals("""{"agentRegistered":false,"resources":[]}""", json.readTree(get("/tasks/$id").body())["waiting"].toString())
+    }
+
+    @Test
+    @DisplayName("분석을 맡을 에이전트는 SPRING_AI의 마지막 버전이다. 등록하지 않았거나 CLAUDE_CLI면 예외다")
+    fun findsAnalysisAgent() {
+        put("backend", CODER)
+        put("analyst", ANALYST)
+        put("analyst", """{"executor":"SPRING_AI","model":"claude-sonnet-5-6","resources":["anthropic-key"]}""")
+
+        val agent: RegisteredAgent = agentReader.readForAnalysis("analyst")
+        assertEquals("2 claude-sonnet-5-6", "${agent.version} ${agent.profile.model}")
+        assertThrows(AgentNotRegisteredException::class.java) { agentReader.readForAnalysis("none") }
+        assertThrows(AgentNotSuitableException::class.java) { agentReader.readForAnalysis("backend") }
+    }
+
     private fun withoutTime(agent: JsonNode): JsonNode = (agent.deepCopy() as ObjectNode).apply { remove("registeredAt") }
 
     private fun put(name: String, body: String): JsonNode = send(name, body).let {
@@ -128,10 +212,21 @@ class AgentApiTest(
         HttpResponse.BodyHandlers.ofString(),
     )
 
+    private fun submit(body: String): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI("http://127.0.0.1:$port/tasks")).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
     private fun get(path: String): HttpResponse<String> =
         http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).build(), HttpResponse.BodyHandlers.ofString())
 
     private fun assertProblem(response: HttpResponse<String>, status: Int, code: String) {
         assertEquals("$status $code", "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}")
+    }
+
+    companion object {
+        private const val CODER = """{"model":"m1","resources":["claude-main"]}"""
+        private const val ANALYST = """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}"""
     }
 }

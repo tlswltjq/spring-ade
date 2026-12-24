@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.FakeIssueReader
+import com.ade.FakeModelConversations
 import com.ade.FakeRepositorySnapshots
 import com.ade.testAgent
 import com.ade.testAssignment
@@ -25,7 +26,7 @@ class IssueAnalyzerTest {
     private val json: JsonMapper = JsonMapper.builder().build()
     private val issueReader = FakeIssueReader()
     private val snapshots = FakeRepositorySnapshots()
-    private val model = FakeModel()
+    private val model = FakeModelConversations()
     private val clock = TestClock()
     private var price = ModelPrice(BigDecimal(1_000_000), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
     private var agent: AgentProfile = testAgent(allowedTools = listOf("list_files", "read_file"), budgetUsd = BigDecimal(1000))
@@ -193,33 +194,6 @@ class IssueAnalyzerTest {
     private fun reply(vararg calls: ToolCall) = ModelReply(ReplyEnding.TOOL_CALLS, calls.toList(), usage())
 
     private fun usage() = ModelUsage("some-model", 1, 0, 0, 0, null)
-
-    // 정해 둔 답을 차례로 돌려주고, 다 쓰면 endless를 돌려준다.
-    private class FakeModel : ModelConversations {
-        val replies = ArrayDeque<ModelReply>()
-        var endless: () -> ModelReply = { error("답이 없다") }
-        var onSend: () -> Unit = {}
-        val received: MutableList<List<ToolResult>> = mutableListOf()
-        val timeouts: MutableList<Duration> = mutableListOf()
-        lateinit var setup: ConversationSetup
-        var closed = false
-
-        override fun open(setup: ConversationSetup): ModelConversation {
-            this.setup = setup
-            return object : ModelConversation {
-                override fun send(results: List<ToolResult>, timeout: Duration): ModelReply {
-                    received += results
-                    timeouts += timeout
-                    onSend()
-                    return replies.removeFirstOrNull() ?: endless()
-                }
-
-                override fun close() {
-                    closed = true
-                }
-            }
-        }
-    }
 
     private class TestClock : Clock() {
         var now: Instant = Instant.EPOCH

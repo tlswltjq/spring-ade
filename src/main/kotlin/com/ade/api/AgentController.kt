@@ -48,12 +48,13 @@ class AgentRequest(
     val budgetUsd: BigDecimal?,
 ) {
     fun toProfile(name: String): AgentProfile = try {
+        val executor: AgentExecutor = executor ?: AgentExecutor.CLAUDE_CLI
         AgentProfile(
             name = name,
-            executor = executor ?: AgentExecutor.CLAUDE_CLI,
+            executor = executor,
             model = requireNotNull(model),
             role = role,
-            allowedTools = allowedTools ?: DEFAULT_TOOLS,
+            allowedTools = allowedTools ?: executor.tools ?: DEFAULT_TOOLS,
             selection = ResourceSelection(selection ?: SelectionMode.FIXED, resources.orEmpty()),
             timeLimit = timeLimitMinutes?.let { Duration.ofMinutes(it) } ?: DEFAULT_TIME_LIMIT,
             budgetUsd = budgetUsd ?: DEFAULT_BUDGET,
@@ -66,6 +67,7 @@ class AgentRequest(
     }
 
     companion object {
+        // 도구를 정해 두지 않은 실행기(CLAUDE_CLI)의 기본값.
         private val DEFAULT_TOOLS = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)")
         private val DEFAULT_TIME_LIMIT: Duration = Duration.ofMinutes(30)
         private val DEFAULT_BUDGET = BigDecimal(5)

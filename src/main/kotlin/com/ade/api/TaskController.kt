@@ -66,7 +66,7 @@ class TaskController(
 
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
-        private val REPO = Regex("(?=.{3,200}$)[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+        val REPO = Regex("(?=.{3,200}$)[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
     }
 }
 

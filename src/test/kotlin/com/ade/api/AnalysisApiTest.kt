@@ -1,0 +1,133 @@
+package com.ade.api
+
+import com.ade.MySqlTestConfiguration
+import com.ade.application.RegisterAgent
+import com.ade.testAgent
+import com.ade.testAnalyst
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
+
+// 접수와 조회만 본다. 실행은 RunNextAnalysisTest가 본다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class AnalysisApiTest(
+    @param:LocalServerPort private val port: Int,
+    @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val registerAgent: RegisterAgent,
+) {
+    private val http: HttpClient = HttpClient.newHttpClient()
+    private val json = ObjectMapper()
+
+    @BeforeEach
+    @AfterEach
+    fun clean() {
+        listOf("analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        registerAgent.execute(testAnalyst())
+        registerAgent.execute(testAnalyst(name = "other-analyst"))
+        registerAgent.execute(testAgent(resource = "claude-main"))
+    }
+
+    @Test
+    @DisplayName("접수하면 201과 QUEUED 분석을 돌려주고, 진행 중이면 200과 같은 분석이다. 끝났으면 새로 만든다")
+    fun submitsAnalysis() {
+        val response: HttpResponse<String> = post(REQUEST)
+        assertEquals(201, response.statusCode(), response.body())
+        val body: JsonNode = json.readTree(response.body())
+        val id: String = body["id"].asString()
+        assertEquals("/analyses/$id", response.headers().firstValue("Location").orElse(null))
+        assertEquals("octo/sample 7 analyst QUEUED", "${body["repo"].asString()} ${body["issue"].asInt()} ${body["agent"].asString()} ${body["status"].asString()}")
+        assertEquals(0, body["proposals"].size())
+        assertEquals(body, json.readTree(get(id).body()))
+
+        assertEquals("200 $id", post(REQUEST).let { "${it.statusCode()} ${json.readTree(it.body())["id"].asString()}" })
+        assertProblem(post("""{"repo":"octo/sample","issue":7,"agent":"other-analyst"}"""), 409, "ADE-022")
+
+        jdbcClient.sql("update analysis set status = 'FAILED'").update()
+        assertEquals(201, post(REQUEST).statusCode())
+    }
+
+    @Test
+    @DisplayName("같은 이슈의 분석을 동시에 여러 번 맡겨도 하나만 생긴다")
+    fun submitsOnce() {
+        val start = CyclicBarrier(20)
+        val answers: List<String> = Executors.newFixedThreadPool(20).use { pool ->
+            (1..20).map { pool.submit<String> { start.await(); post(REQUEST).let { "${it.statusCode()} ${json.readTree(it.body())["id"].asString()}" } } }.map { it.get() }
+        }
+
+        assertEquals(1, answers.map { it.substringAfter(' ') }.toSet().size)
+        assertEquals(1, answers.count { it.startsWith("201") })
+        assertEquals(1, jdbcClient.sql("select count(*) from analysis").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("끝난 분석을 조회하면 제안을 번호 순서로, 쓴 것과 함께 돌려준다")
+    fun returnsResult() {
+        val id: String = json.readTree(post(REQUEST).body())["id"].asString()
+        jdbcClient.sql(
+            """
+            update analysis set status = 'SUCCEEDED', agent_version = 1, model = 'm1', resource_name = 'anthropic-key', resource_reason = '이유', reserved_usd = 1.2,
+                   started_at = '2026-01-01 00:00:00', commit_id = 'abc', summary = '나눈다', model_calls = 2, tool_calls = 3, usage_complete = true,
+                   input_tokens = 1, output_tokens = 2, cache_read_tokens = 3, cache_write_tokens = 4, estimated_cost_usd = 0.5, charged_usd = 0.5, finished_at = '2026-01-01 00:01:00'
+            """,
+        ).update()
+        jdbcClient.sql("insert into analysis_proposal values (?, 2, null, '둘째', '이유 2', '[]'), (?, 1, 'auth', '첫째', '이유 1', '[\"a.kt\"]')").params(id, id).update()
+
+        val expected = """
+            {"id":"$id","repo":"octo/sample","issue":7,"agent":"analyst","status":"SUCCEEDED","summary":"나눈다",
+             "proposals":[{"number":1,"scope":"auth","instruction":"첫째","reason":"이유 1","evidenceFiles":["a.kt"]},
+                          {"number":2,"scope":null,"instruction":"둘째","reason":"이유 2","evidenceFiles":[]}],
+             "failureReason":null,"commit":"abc","agentVersion":1,"model":"m1","resource":"anthropic-key","resourceReason":"이유","modelCalls":2,"toolCalls":3,
+             "usage":{"complete":true,"models":[{"model":"m1","inputTokens":1,"outputTokens":2,"cacheReadTokens":3,"cacheWriteTokens":4,"estimatedCostUsd":0.500000}]},
+             "chargedUsd":0.500000,"startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:01:00Z"}
+        """
+        val found = json.readTree(get(id).body()) as ObjectNode
+        found.remove("createdAt")
+        assertEquals(json.readTree(expected), found)
+    }
+
+    @Test
+    @DisplayName("맡길 수 없으면 이유를 구분한다")
+    fun rejectsWrongRequests() {
+        listOf(
+            """{"issue":1,"agent":"analyst"}""", """{"repo":"none","issue":1,"agent":"analyst"}""", """{"repo":"octo/sample","issue":0,"agent":"analyst"}""", """{"repo":"octo/sample","issue":1}""",
+        ).forEach { assertProblem(post(it), 400, "ADE-020") }
+        assertProblem(post("""{"repo":"octo/none","issue":1,"agent":"analyst"}"""), 422, "ADE-002")
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"agent":"none"}"""), 422, "ADE-011")
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"agent":"kotlin-backend"}"""), 422, "ADE-019")
+        assertProblem(get("ana_none"), 404, "ADE-021")
+    }
+
+    private fun post(body: String): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI("http://127.0.0.1:$port/analyses")).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
+    private fun get(id: String): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/analyses/$id")).build(), HttpResponse.BodyHandlers.ofString())
+
+    private fun assertProblem(response: HttpResponse<String>, status: Int, code: String) =
+        assertEquals("$status $code", "${response.statusCode()} ${json.readTree(response.body())["code"]?.asString()}")
+
+    companion object {
+        private const val REQUEST = """{"repo":"octo/sample","issue":7,"agent":"analyst"}"""
+    }
+}

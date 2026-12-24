@@ -35,7 +35,7 @@ class WaitReader(
 
 // 작업이 실행되지 못하고 기다리는 이유.
 class TaskWait(
-    // 맡을 에이전트가 등록되어 있는지. 기본 에이전트가 맡을 작업인데 아직 등록하지 않았으면 false다.
+    // 맡을 에이전트가 등록되어 있는지. 기본 에이전트가 맡을 작업인데 아직 등록하지 않았거나 실행기가 작업을 맡지 않으면 false다.
     val agentRegistered: Boolean,
     // 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResource>,

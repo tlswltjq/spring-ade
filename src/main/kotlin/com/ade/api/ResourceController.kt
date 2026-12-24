@@ -20,7 +20,7 @@ class ResourceResponse(
     val name: String,
     val type: String,
     val concurrency: Int,
-    // 지금 실행 중인 시도의 수.
+    // 지금 실행 중인 시도와 분석의 수.
     val running: Int,
     val expiresAt: Instant?,
     // 구독이면 null이다.
@@ -51,7 +51,7 @@ class ResourceResponse(
 // 모두 추정이다. 실제 청구액은 API key를 만든 곳에서 본다.
 class BudgetResponse(
     val totalUsd: BigDecimal,
-    // 실행 중인 시도가 잡아 둔 금액.
+    // 실행 중인 시도와 분석이 잡아 둔 금액.
     val reservedUsd: BigDecimal,
     val usedUsd: BigDecimal,
     // 실제로 쓴 것이 예약보다 많았으면 음수일 수 있다.

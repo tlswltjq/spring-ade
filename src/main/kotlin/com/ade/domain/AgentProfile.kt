@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
 
-// 작업을 맡을 에이전트의 내용. 맞지 않는 값이면 IllegalArgumentException이다. 자원이 등록되어 있는지는 AgentResources가 본다.
+// 작업을 맡을 에이전트의 내용. 맞지 않는 값이면 IllegalArgumentException이다. 자원이 등록되어 있는지는 AgentResources가, 실행기에 맞는지는 AgentRegistrar가 본다.
 data class AgentProfile(
     val name: String,
     val executor: AgentExecutor,
@@ -12,7 +12,7 @@ data class AgentProfile(
     val model: String,
     // agent에 맡기는 역할. prompt의 맨 앞에 넣는다. 없으면 넣지 않는다.
     val role: String?,
-    // 묻지 않고 쓰게 할 도구. Claude Code의 표기다. 예: Edit, Bash(./gradlew *). 여기에 없는 것은 거절한다.
+    // 묻지 않고 쓰게 할 도구. 여기에 없는 것은 거절한다. CLAUDE_CLI면 Claude Code의 표기다. 예: Edit, Bash(./gradlew *).
     val allowedTools: List<String>,
     // 실행에 쓸 자원을 고르는 방식.
     val selection: ResourceSelection,
@@ -47,12 +47,17 @@ data class AgentProfile(
     }
 }
 
-// 에이전트를 실행하는 프로그램과, 그 프로그램에 쓸 수 있는 자원의 종류.
+// 에이전트를 실행하는 프로그램과, 그 프로그램에 쓸 수 있는 자원의 종류와 도구.
 enum class AgentExecutor(
     val resourceTypes: Set<ResourceType>,
+    // 허용할 수 있는 도구의 이름 전부. 서버가 정해 두지 않았으면 없다.
+    val tools: List<String>?,
 ) {
-    // Claude Code CLI(claude -p).
-    CLAUDE_CLI(setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY)),
+    // Claude Code CLI(claude -p). 코드를 고치는 작업을 맡는다.
+    CLAUDE_CLI(setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), tools = null),
+
+    // 서버가 Spring AI로 모델을 부른다. 이슈를 읽기만 하는 분석을 맡는다(IssueAnalyzer).
+    SPRING_AI(setOf(ResourceType.ANTHROPIC_API_KEY), AnalysisToolNames.ALL),
 }
 
 // 자원(AgentResource)을 고르는 방식과 후보의 이름.

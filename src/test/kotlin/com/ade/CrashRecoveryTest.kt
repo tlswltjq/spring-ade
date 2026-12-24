@@ -1,6 +1,7 @@
 package com.ade
 
 import com.ade.storage.CommandLine
+import com.ade.storage.FakeAnthropic
 import com.ade.storage.FakeGitHub
 import java.io.File
 import java.io.IOException
@@ -36,7 +37,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.mysql.MySQLContainer
 
 // 서버 process를 임의의 순간에 강제로 끝내고(SIGKILL) 다시 켜기를 되풀이한다. 서버, git, container, MySQL은 진짜다.
-// 가짜는 claude(ade-agent image에 가짜 script를 넣는다)와 GitHub API(이 테스트가 답한다), 대상 저장소(임시 폴더)다.
+// 가짜는 claude(ade-agent image에 가짜 script를 넣는다)와 GitHub API와 Anthropic API(이 테스트가 답한다), 대상 저장소(임시 폴더)다.
 @Tag("crash")
 class CrashRecoveryTest(
     // 서버가 실패했을 때 볼 수 있게 남긴다.
@@ -50,6 +51,7 @@ class CrashRecoveryTest(
     private val ade: Path = Files.createDirectories(root.resolve("ade"))
     private val log: File = root.resolve("server.log").toFile()
     private val gitHub = FakeGitHub()
+    private val anthropic = FakeAnthropic()
     private val mysql: MySQLContainer = MySQLContainer("mysql:8.4").apply { start() }
     private val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
     private val http: HttpClient = HttpClient.newHttpClient()
@@ -67,6 +69,7 @@ class CrashRecoveryTest(
         docker.run(root, "volume", "rm", "--force", *listOf(name, "$name-2", "$name-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
         docker.run(root, "image", "rm", "--force", name)
         gitHub.close()
+        anthropic.close()
         mysql.stop()
     }
 
@@ -82,6 +85,12 @@ class CrashRecoveryTest(
             Random.nextInt(5) != 0
         }
 
+        // 모델은 파일을 하나 읽고 제안 둘을 낸다. 늦게 답하기도 한다.
+        anthropic.behavior = { request ->
+            Thread.sleep(Random.nextLong(700))
+            FakeAnthropic.message("tool_use", if (request["messages"].size() == 1) READ else SUBMIT)
+        }
+
         val stages = sortedMapOf<String, Int>()
         val recoveries: MutableList<Long> = mutableListOf()
         // 지난번에 끊긴 작업과 그 상태.
@@ -89,7 +98,8 @@ class CrashRecoveryTest(
         // schema는 죽이기 전에 만들어 둔다. MySQL은 하다 만 migration을 되돌리지 못해, 그때 죽으면 사람이 고쳐야 한다.
         start()
         waitUntilUp()
-        registerAgent()
+        registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
+        registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
         kill(withChildren = true)
         repeat(kills) { round ->
             start()
@@ -98,7 +108,8 @@ class CrashRecoveryTest(
                 Thread.sleep(Random.nextLong(3000))
             } else {
                 waitUntilUp()
-                while (active() < 5) submit()
+                while (active("task") < 5) submit()
+                while (active("analysis") < 2) submitAnalysis()
                 val deadline: Instant = Instant.now().plusMillis(Random.nextLong(5000))
                 while (Instant.now().isBefore(deadline)) {
                     if (cut?.let { isResumed(it) } == true) {
@@ -118,9 +129,10 @@ class CrashRecoveryTest(
 
         start()
         waitUntilUp()
-        waitUntil(Duration.ofMinutes(5), "작업이 모두 끝나지 않았다") { active() == 0 }
+        waitUntil(Duration.ofMinutes(5), "작업이나 분석이 모두 끝나지 않았다") { active("task") + active("analysis") == 0 }
         report(stages, recoveries.sorted())
         verify()
+        verifyAnalyses()
     }
 
     private fun verify() {
@@ -146,6 +158,18 @@ class CrashRecoveryTest(
         waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") {
             containers().isEmpty() && (files("tasks") + files("git")).toSet() == usable && files("partial").isEmpty()
         }
+    }
+
+    // 끊긴 분석은 INTERRUPTED로 끝나고, 제안은 성공한 분석에만 한 번 저장된다.
+    private fun verifyAnalyses() {
+        val analyses: List<List<String>> = rows(
+            "select concat_ws('|', a.status, (select count(*) from analysis_proposal p where p.analysis_id = a.id), " +
+                "case when a.charged_usd is null then '모름' when a.charged_usd = a.reserved_usd then '전부' else '쓴 만큼' end) from analysis a",
+        )
+        println("분석 ${analyses.size}개: ${analyses.groupingBy { it.first() }.eachCount()}")
+        assertEquals(emptySet<List<String>>(), analyses.toSet() - setOf(listOf("SUCCEEDED", "2", "쓴 만큼"), listOf("INTERRUPTED", "0", "전부")))
+        // 마지막에는 끝까지 실행했다.
+        assertTrue(analyses.any { it.first() == "SUCCEEDED" })
     }
 
     private fun report(stages: Map<String, Int>, recoveries: List<Long>) {
@@ -179,7 +203,13 @@ class CrashRecoveryTest(
         .sql("select count(*) from task where id = ? and updated_at > ? and status not in ('QUEUED', 'PUSHED')")
         .params(cut.id, LocalDateTime.ofInstant(startedAt, ZoneOffset.UTC)).query(Int::class.java).single() == 1
 
-    private fun active(): Int = rows("select id from task where active = 1").size
+    private fun active(table: String): Int = rows("select id from $table where active = 1").size
+
+    private fun submitAnalysis() {
+        val issue: Int = ++issues
+        gitHub.issues[issue] = "나눌 일"
+        assertEquals(201, post("/analyses", """{"repo":"octo/sample","issue":$issue,"agent":"analyst"}""").statusCode())
+    }
 
     private fun submit() {
         val issue: Int = ++issues
@@ -187,9 +217,9 @@ class CrashRecoveryTest(
         assertEquals(201, post("/tasks", """{"repo":"octo/sample","issue":$issue}""").statusCode())
     }
 
-    private fun registerAgent() {
-        val request = HttpRequest.newBuilder(uri("/agents/crash")).header("Content-Type", "application/json")
-            .PUT(HttpRequest.BodyPublishers.ofString("""{"model":"some-model","resources":["crash"]}""")).build()
+    private fun registerAgent(name: String, body: String) {
+        val request = HttpRequest.newBuilder(uri("/agents/$name")).header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(body)).build()
         assertEquals(200, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode())
     }
 
@@ -216,10 +246,12 @@ class CrashRecoveryTest(
             "ade.default-agent" to "crash",
             "ade.resources[0].name" to "crash",
             "ade.resources[0].type" to "anthropic-api-key",
-            "ade.resources[0].concurrency" to "$WORKERS",
+            // 작업 모두와 분석 하나.
+            "ade.resources[0].concurrency" to "${WORKERS + 1}",
             // 끊긴 시도마다 예약한 금액이 빠진다.
             "ade.resources[0].budget-usd" to "1000000",
             "ade.resources[0].credential" to "crash-test-credential",
+            "ade.anthropic.api-url" to anthropic.url,
             "ade.github.api-url" to gitHub.url,
             "ade.github.git-url" to root.resolve("remote").toUri().toString().trimEnd('/'),
             "ade.github.token" to FakeGitHub.TOKEN,
@@ -299,5 +331,14 @@ class CrashRecoveryTest(
     companion object {
         // 함께 실행하는 작업의 수.
         private const val WORKERS = 3
+
+        private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
+        private val SUBMIT: Map<String, Any> = FakeAnthropic.toolUse(
+            "t2", "submit_plan",
+            mapOf(
+                "summary" to "나눈다",
+                "proposals" to listOf("a", "b").map { mapOf("scope" to it, "instruction" to "고친다", "reason" to "작다", "evidence_files" to listOf("README.md")) },
+            ),
+        )
     }
 }

@@ -1,0 +1,162 @@
+package com.ade.storage
+
+import com.ade.domain.ActiveAnalysisExistsException
+import com.ade.domain.AgentAssignment
+import com.ade.domain.AgentUsage
+import com.ade.domain.Analysis
+import com.ade.domain.AnalysisId
+import com.ade.domain.AnalysisRecord
+import com.ade.domain.AnalysisResult
+import com.ade.domain.AnalysisStatus
+import com.ade.domain.ModelUsage
+import com.ade.domain.Proposal
+import java.math.BigDecimal
+import java.sql.ResultSet
+import java.time.Instant
+import org.springframework.dao.CannotAcquireLockException
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+import tools.jackson.databind.json.JsonMapper
+
+// Data Access 레이어. 분석과 제안의 저장소다. table analysis와 analysis_proposal을 읽고 쓴다.
+@Repository
+class AnalysisRepository(
+    private val jdbcClient: JdbcClient,
+    private val json: JsonMapper,
+) {
+    // 새 분석을 저장한다. 같은 이슈의 분석이 진행 중이면 ActiveAnalysisExistsException이다.
+    fun append(analysis: Analysis) {
+        try {
+            jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values (?, ?, ?, ?, ?, ?)")
+                .params(analysis.id.value, analysis.repo, analysis.issueNumber, analysis.agentName, analysis.status.name, analysis.createdAt.toDateTime()).update()
+        } catch (e: DuplicateKeyException) {
+            throw if (e.message.orEmpty().contains("uq_analysis_active")) ActiveAnalysisExistsException() else e
+        } catch (e: CannotAcquireLockException) {
+            // 같은 이슈의 분석이 끝나는 순간과 겹치면 유일 제약을 확인하다가 deadlock이 날 수 있다.
+            throw ActiveAnalysisExistsException()
+        }
+    }
+
+    fun findActive(repo: String, issueNumber: Int): Analysis? =
+        jdbcClient.sql("select * from analysis where repo = ? and issue_number = ? and active = 1").params(repo, issueNumber)
+            .query { row, _ -> toAnalysis(row) }.optional().orElse(null)
+
+    // 그 상태인 분석. 오래된 것부터다.
+    fun find(status: AnalysisStatus): List<Analysis> =
+        jdbcClient.sql("select * from analysis where status = ? order by created_at, id").param(status.name).query { row, _ -> toAnalysis(row) }.list()
+
+    // 분석과 그 제안.
+    fun findRecord(id: AnalysisId): AnalysisRecord? {
+        val proposals: List<Proposal> = jdbcClient.sql("select * from analysis_proposal where analysis_id = ? order by proposal_number").param(id.value)
+            .query { row, _ -> toProposal(row) }.list()
+        return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, proposals) }.optional().orElse(null)
+    }
+
+    // 그 분석이 QUEUED면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
+    fun lockQueued(id: AnalysisId): Boolean =
+        jdbcClient.sql("select id from analysis where id = ? and status = 'QUEUED' for update").param(id.value).query(String::class.java).optional().isPresent
+
+    // QUEUED인 분석을 RUNNING으로 바꾸고, 시작할 때 정한 것을 적는다.
+    fun start(id: AnalysisId, assignment: AgentAssignment, startedAt: Instant) {
+        val started: Int = jdbcClient.sql(
+            """
+            update analysis set status = 'RUNNING', agent_version = ?, model = ?, resource_name = ?, resource_reason = ?, reserved_usd = ?, started_at = ?
+             where id = ? and status = 'QUEUED'
+            """,
+        ).params(
+            listOf(
+                assignment.agent.version, assignment.agent.profile.model, assignment.reservation.resource.name, assignment.reservation.reason.take(1000),
+                assignment.reservation.usd, startedAt.toDateTime(), id.value,
+            ),
+        ).update()
+        check(started == 1) { "기다리는 분석이 아닙니다: ${id.value}" }
+    }
+
+    // 실행할 수 없는 QUEUED인 분석을 FAILED로 끝낸다.
+    fun reject(id: AnalysisId, failureReason: String, finishedAt: Instant) {
+        jdbcClient.sql("update analysis set status = 'FAILED', failure_reason = ?, finished_at = ? where id = ? and status = 'QUEUED'")
+            .params(failureReason.take(1000), finishedAt.toDateTime(), id.value).update()
+    }
+
+    // RUNNING인 분석의 결과를 저장한다. RUNNING이 아니면 바꾸지 않고 false다.
+    fun finish(id: AnalysisId, result: AnalysisResult, chargedUsd: BigDecimal?, finishedAt: Instant): Boolean {
+        // 분석은 모델을 하나만 쓴다.
+        val usage: ModelUsage? = result.usage?.models?.singleOrNull()
+        return jdbcClient.sql(
+            """
+            update analysis set status = :status, commit_id = :commit, summary = :summary, failure_reason = :failureReason, model_calls = :modelCalls, tool_calls = :toolCalls,
+                   usage_complete = :complete, input_tokens = :input, output_tokens = :output, cache_read_tokens = :cacheRead, cache_write_tokens = :cacheWrite,
+                   estimated_cost_usd = :cost, charged_usd = :charged, finished_at = :finishedAt
+             where id = :id and status = 'RUNNING'
+            """,
+        ).params(
+            mapOf(
+                "status" to (if (result.plan == null) AnalysisStatus.FAILED else AnalysisStatus.SUCCEEDED).name,
+                "commit" to result.commit, "summary" to result.plan?.summary, "failureReason" to result.failureReason?.take(1000),
+                "modelCalls" to result.modelCalls, "toolCalls" to result.toolCalls, "complete" to result.usage?.complete,
+                "input" to usage?.inputTokens, "output" to usage?.outputTokens, "cacheRead" to usage?.cacheReadTokens, "cacheWrite" to usage?.cacheWriteTokens,
+                "cost" to usage?.estimatedCostUsd, "charged" to chargedUsd, "finishedAt" to finishedAt.toDateTime(), "id" to id.value,
+            ),
+        ).update() == 1
+    }
+
+    // 순서대로 1번부터 번호를 붙인다.
+    fun appendProposals(id: AnalysisId, proposals: List<Proposal>) = proposals.forEachIndexed { index, proposal ->
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, ?, ?, ?, ?, ?)")
+            .params(listOf(id.value, index + 1, proposal.scope, proposal.instruction, proposal.reason, json.writeValueAsString(proposal.evidenceFiles))).update()
+    }
+
+    // RUNNING인 분석을 모두 INTERRUPTED로 끝내고 그 수를 돌려준다. 예약한 금액을 모두 쓴 것으로 적는다.
+    fun interruptRunning(failureReason: String, finishedAt: Instant): Int =
+        jdbcClient.sql("update analysis set status = 'INTERRUPTED', failure_reason = ?, charged_usd = reserved_usd, finished_at = ? where status = 'RUNNING'")
+            .params(failureReason, finishedAt.toDateTime()).update()
+
+    private fun toAnalysis(row: ResultSet) = Analysis(
+        id = AnalysisId(row.getString("id")),
+        repo = row.getString("repo"),
+        issueNumber = row.getInt("issue_number"),
+        agentName = row.getString("agent_name"),
+        status = AnalysisStatus.valueOf(row.getString("status")),
+        createdAt = checkNotNull(row.instant("created_at")),
+    )
+
+    private fun toRecord(row: ResultSet, proposals: List<Proposal>): AnalysisRecord {
+        val model: String? = row.getString("model")
+        return AnalysisRecord(
+            analysis = toAnalysis(row),
+            agentVersion = row.int("agent_version"),
+            model = model,
+            resourceName = row.getString("resource_name"),
+            resourceReason = row.getString("resource_reason"),
+            startedAt = row.instant("started_at"),
+            commit = row.getString("commit_id"),
+            summary = row.getString("summary"),
+            failureReason = row.getString("failure_reason"),
+            modelCalls = row.int("model_calls"),
+            toolCalls = row.int("tool_calls"),
+            usage = row.getBoolean("usage_complete").takeUnless { row.wasNull() }?.let { complete ->
+                // 부르기는 했지만 답을 하나도 받지 못했으면 token이 비어 있다.
+                val usage: ModelUsage? = row.getLong("input_tokens").takeUnless { row.wasNull() }?.let {
+                    ModelUsage(
+                        checkNotNull(model), it, row.getLong("output_tokens"), row.getLong("cache_read_tokens"), row.getLong("cache_write_tokens"),
+                        row.getBigDecimal("estimated_cost_usd"),
+                    )
+                }
+                AgentUsage(listOfNotNull(usage), complete)
+            },
+            chargedUsd = row.getBigDecimal("charged_usd"),
+            finishedAt = row.instant("finished_at"),
+            proposals = proposals,
+        )
+    }
+
+    private fun toProposal(row: ResultSet) = Proposal(
+        scope = row.getString("scope"),
+        instruction = row.getString("instruction"),
+        reason = row.getString("reason"),
+        evidenceFiles = json.readValue(row.getString("evidence_files"), Array<String>::class.java).toList(),
+    )
+
+    private fun ResultSet.int(column: String): Int? = getInt(column).takeUnless { wasNull() }
+}
