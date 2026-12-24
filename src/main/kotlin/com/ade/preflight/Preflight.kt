@@ -28,9 +28,7 @@ fun main() {
         "GitHub" to { GitHubCheck(settings, clock).run() },
         "자원" to { ResourceCheck(settings, clock).run() },
     )
-    // 설정을 읽지 못했으면 나머지는 모두 빈 설정으로 보게 되어 뜻이 없다.
-    val meaningful = if (settings.problem == null) sections else sections.take(1)
-    exitProcess(if (report(meaningful, settings.secrets, System.out)) 0 else 1)
+    exitProcess(if (report(if (settings.isLoaded) sections else sections.take(1), settings.secrets, System.out)) 0 else 1)
 }
 
 // 항목마다 점검하고 바로 적는다. 실패가 없으면 true다.

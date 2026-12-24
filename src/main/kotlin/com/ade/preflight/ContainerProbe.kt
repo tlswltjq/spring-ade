@@ -38,11 +38,9 @@ class ContainerProbe(
     private val targets: ProbeTargets,
 ) {
     fun run(image: String): List<Finding> {
-        // 지난번 점검이 도중에 끊겼으면 남아 있다. 서버가 쓰는 tasks와 git에는 만들지 않는다.
-        val parent: Path = root.resolve("preflight")
-        FileSystemUtils.deleteRecursively(parent)
         val id = "preflight-${UUID.randomUUID()}"
-        val directory: Path = Files.createDirectories(parent.resolve(id))
+        // 점검이 도중에 끊겨 남아도, 서버가 시작할 때 이 폴더를 비운다(DockerAgentContainers.removeAll).
+        val directory: Path = Files.createDirectories(root.resolve("containers").resolve(id))
         try {
             val workspace: Workspace = workspace(directory)
             val command: List<String> = listOf("bash", "-c", SCRIPT, "preflight", targets.allowed, "$databasePort", targets.direct) + targets.denied
@@ -52,7 +50,7 @@ class ContainerProbe(
             return listOf(fail("$image 로 container를 띄우지 못했습니다: ${e.message}", PREPARE))
         } finally {
             try {
-                FileSystemUtils.deleteRecursively(parent)
+                FileSystemUtils.deleteRecursively(directory)
             } catch (e: IOException) {
                 // 지우지 못한 것은 ProbeResult가 파일 권한의 문제로 알린다.
             }

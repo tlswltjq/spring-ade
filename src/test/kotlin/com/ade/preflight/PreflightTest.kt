@@ -124,12 +124,17 @@ class PreflightTest(
         val misplaced: Settings = load("ade:\n  resources:\n    - name: a\n      type: secret-1\n      credential: x\n")
         assertTrue(misplaced.problem!!.message.contains("ade.resources[0].type"), misplaced.problem!!.message)
 
-        listOf(broken, misplaced).forEach { assertFalse(it.problem!!.message.contains("secret"), it.problem!!.message) }
+        val circular: Settings = load("spring:\n  datasource:\n    password: \"\${spring.datasource.password}secret-1\"\n")
+        assertFalse(circular.isLoaded)
+
+        listOf(broken, misplaced, circular).forEach { assertFalse(it.problem!!.message.contains("secret"), it.problem!!.message) }
     }
 
     @Test
-    @DisplayName("서버와 같은 기본값을 읽는다")
+    @DisplayName("서버와 같은 기본값을 읽고, 다른 표기로 적은 이름도 찾는다")
     fun loadsServerSettings() {
+        assertEquals("root", load("spring:\n  datasource:\n    user-name: root\n").environment.getProperty("spring.datasource.username"))
+
         val settings: Settings = load("ade:\n  worker:\n    concurrency: 3\n")
 
         assertEquals(null, settings.problem)

@@ -6,6 +6,7 @@ import java.nio.file.Path
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor
 import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.core.env.Environment
 import org.springframework.core.env.SimpleCommandLinePropertySource
 import org.springframework.core.env.StandardEnvironment
@@ -16,6 +17,8 @@ class Settings(
     val environment: Environment,
     val properties: AdeProperties,
     val problem: Finding? = null,
+    // 파일을 읽지 못했으면 false다. 나머지 점검은 모두 빈 설정을 보게 되어 뜻이 없다.
+    val isLoaded: Boolean = true,
 ) {
     val secrets: List<String> = properties.secrets + listOfNotNull(environment.getProperty("spring.datasource.password")?.takeIf { it.length >= MIN_SECRET })
 
@@ -33,14 +36,19 @@ class Settings(
             environment.propertySources.addFirst(SimpleCommandLinePropertySource(*arguments))
             try {
                 ConfigDataEnvironmentPostProcessor.applyTo(environment)
+                // user-name처럼 다른 표기로 적은 것도 서버처럼 찾는다.
+                ConfigurationPropertySources.attach(environment)
             } catch (e: Exception) {
-                return Settings(StandardEnvironment(), AdeProperties(), unreadable(e, directory))
+                return Settings(StandardEnvironment(), AdeProperties(), unreadable(e, directory), isLoaded = false)
             }
             return try {
                 Settings(environment, Binder.get(environment).bindOrCreate("ade", AdeProperties::class.java))
             } catch (e: BindException) {
                 // 원인의 설명에는 적은 값이 들어 있다. 자리를 잘못 적은 token일 수 있어 설정의 이름만 보여 준다.
                 Settings(environment, AdeProperties(), fail("설정 ${e.name}을 읽지 못했습니다. 빠졌거나 모양이 맞지 않습니다.", "README와 ade-local.example.yml에서 그 설정을 찾아 맞춥니다."))
+            } catch (e: IllegalArgumentException) {
+                // 설명에 적은 값이 들어 있다.
+                Settings(StandardEnvironment(), AdeProperties(), fail("설정에 적은 \${...}를 풀지 못했습니다.", "가리키는 이름이 있는지, 자기 자신을 가리키지 않는지 확인합니다."), isLoaded = false)
             }
         }
 

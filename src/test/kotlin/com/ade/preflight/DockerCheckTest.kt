@@ -11,10 +11,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
-import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -38,16 +38,15 @@ class DockerCheckTest(
     @Test
     @DisplayName("준비된 환경은 통과하고, 띄운 container와 만든 파일을 남기지 않는다")
     fun acceptsPreparedEnvironment() {
-        // 도중에 끊긴 점검이 남긴 것.
-        Files.createDirectories(temp.resolve("ade/preflight/preflight-old/work"))
+        // 이 점검이 만들지 않은 것은 지우지 않는다.
+        Files.createDirectories(temp.resolve("ade/containers/other"))
 
         val found: List<Finding> = check()
 
         assertEquals(emptyList<String>(), found.filter { it.level != Level.OK }.map { it.message })
         assertTrue(found.any { it.message.contains("Claude Code 2.") }, found.map { it.message }.toString())
         assertEquals("", docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-preflight-"))
-        assertFalse(temp.resolve("ade/preflight").exists())
-        Files.list(temp.resolve("ade/containers")).use { assertEquals(0, it.count()) }
+        assertEquals(listOf("other"), temp.resolve("ade/containers").listDirectoryEntries().map { it.name })
     }
 
     @Test

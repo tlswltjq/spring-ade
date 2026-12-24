@@ -29,8 +29,9 @@ class SettingsCheck(
     }
 
     private fun worker(): List<Finding> =
-        if (settings.environment.getProperty("ade.worker.enabled", Boolean::class.java, true)) emptyList()
-        else listOf(warn("ade.worker.enabled가 false입니다. 작업을 접수만 하고 실행하지 않습니다. 아래는 실행할 때를 기준으로 봅니다.", "실행하려면 그 줄을 지웁니다."))
+        // 서버는 true가 아니면 모두 끈 것으로 본다(ConditionalOnWorker).
+        if (settings.environment.getProperty("ade.worker.enabled", "true").equals("true", ignoreCase = true)) emptyList()
+        else listOf(warn("worker가 꺼져 있습니다(ade.worker.enabled). 작업을 접수만 하고 실행하지 않습니다. 아래는 실행할 때를 기준으로 봅니다.", "실행하려면 그 줄을 지웁니다."))
 
     private fun repositories(): List<Finding> {
         val fix = "ade-local.yml의 ade.repositories를 고칩니다."
