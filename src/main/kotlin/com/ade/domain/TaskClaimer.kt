@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
-// 가장 오래 기다린 작업을 하나 꺼내 RUNNING으로 바꾸고, 자원을 예약해 실행 시도를 만든다. 기다리는 작업이나 쓸 수 있는 자원이 없으면 null이다.
+// 가장 오래 기다린 작업을 하나 꺼내 RUNNING으로 바꾸고, 자원을 예약해 실행 시도를 만든다. 기다리는 작업이나 쓸 수 있는 자원, 맡을 에이전트가 없으면 null이다.
 // 지난번에 agent가 끝난 뒤 서버가 멈췄거나 push하지 못한 작업이면 새 시도를 만들지 않고 그 시도를 이어 간다.
 @Component
 @ConditionalOnWorker
@@ -37,7 +37,8 @@ class TaskClaimer(
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
             return ClaimedTask(task, finished, assignment = null, cancelSignals.open(task.id))
         }
-        val agent: RegisteredAgent = agentReader.findFor(queued) ?: return fail(queued, "맡을 에이전트가 등록되어 있지 않습니다.")
+        // 접수할 때 등록된 에이전트만 받으므로, 없는 것은 에이전트를 고를 수 없던 때에 접수한 작업뿐이다. 기본 에이전트를 등록할 때까지 기다린다.
+        val agent: RegisteredAgent = agentReader.findFor(queued) ?: return null
         // 에이전트를 등록한 뒤에 자원의 설정이 바뀌었을 수 있다.
         val resource: AgentResource = try {
             agentResources.candidates(agent.profile).first()

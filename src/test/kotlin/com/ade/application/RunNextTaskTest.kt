@@ -152,6 +152,20 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("에이전트를 고를 수 없던 때에 접수한 작업은 기본 에이전트를 등록할 때까지 기다린다")
+    fun waitsForDefaultAgent() {
+        listOf("agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        insertTask("tsk_1")
+
+        assertFalse(runNextTask.execute())
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+    }
+
+    @Test
     @DisplayName("오래 기다린 작업부터 꺼낸다")
     fun runsOldestFirst() {
         insertTask("tsk_a", issue = 1, waitedSeconds = 10)

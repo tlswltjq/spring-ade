@@ -23,7 +23,7 @@ enum class ErrorCode(
     ANOTHER_TASK_ACTIVE("ADE-007", HttpStatus.CONFLICT, "같은 범위의 다른 작업이 진행 중입니다."),
     TASK_NOT_CANCELABLE("ADE-008", HttpStatus.CONFLICT, "push를 시작했거나 이미 끝난 작업은 취소할 수 없습니다."),
     // 에이전트의 값 가운데 모양이나 길이, 자원의 수가 올바르지 않은 것이 있다.
-    INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, selection이 FIXED면 resources에 자원을 하나만 적어야 합니다."),
+    INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, timeLimitMinutes는 1440까지, budgetUsd는 1000까지 소수점 아래 두 자리로 적고, selection이 FIXED면 resources에 자원을 하나만 적어야 합니다."),
     AGENT_NOT_FOUND("ADE-010", HttpStatus.NOT_FOUND, "에이전트가 없습니다."),
     // 작업에 적은 에이전트나 설정(ade.default-agent)의 기본 에이전트가 등록되어 있지 않다.
     AGENT_NOT_REGISTERED("ADE-011", HttpStatus.UNPROCESSABLE_CONTENT, "작업을 맡을 에이전트가 등록되어 있지 않습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),

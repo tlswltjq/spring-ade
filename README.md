@@ -109,10 +109,11 @@ curl localhost:8080/agents                  # 에이전트마다 마지막 버�
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`과 `resources`는 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다.
+- `model`과 `resources`는 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 위의 값이 기본값이다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 `CLAUDE_CLI` 하나이고, 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다. 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
+- 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
 - 자원을 고르는 방식(`selection`)은 아직 `FIXED`(적은 자원 하나만 쓴다)만 된다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
