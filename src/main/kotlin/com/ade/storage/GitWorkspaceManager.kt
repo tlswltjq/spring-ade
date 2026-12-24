@@ -131,7 +131,12 @@ class GitWorkspaceManager(
     }
 
     override fun cleanUp() {
-        FileSystemUtils.deleteRecursively(partialRoot)
+        try {
+            FileSystemUtils.deleteRecursively(partialRoot)
+        } catch (e: IOException) {
+            // 지난번 서버의 git이 아직 받는 중이다. 새 clone은 다른 폴더에 받으므로 남아도 된다. 다음에 시작할 때 지운다.
+            log.warn("받다 만 clone을 지우지 못했다", e)
+        }
         // 서버만 강제로 끝나면 git은 하던 일을 마저 하고 lock을 지운다. 잠시 기다려도 남아 있으면 git도 함께 끝난 것이다.
         var waits = 0
         while (locks().isNotEmpty() && waits++ < LOCK_WAITS) Thread.sleep(LOCK_WAIT_MILLIS)
@@ -146,7 +151,8 @@ class GitWorkspaceManager(
         val locks: MutableList<Path> = mutableListOf()
         val visitor = object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
-                if (file.fileName.toString().endsWith(".lock")) locks.add(file)
+                // locked는 worktree를 만드는 동안 git이 두는 파일이다.
+                if (file.fileName.toString().endsWith(".lock") || (file.endsWith("locked") && file.parent.parent.endsWith(".git/worktrees"))) locks.add(file)
                 return FileVisitResult.CONTINUE
             }
 
@@ -166,6 +172,8 @@ class GitWorkspaceManager(
         FileSystemUtils.deleteRecursively(agentGitPath(task))
         val clone: Path = clonePath(task)
         if (!Files.exists(clone)) return
+        // git이 worktree를 만들다 죽었으면 남는다. 두면 prune이 이 기록을 건너뛴다.
+        Files.deleteIfExists(gitDirectory(task).resolve("locked"))
         git.run(clone, "worktree", "prune")
         if (git.run(clone, "branch", "--list", task.branchName).isNotBlank()) {
             git.run(clone, "branch", "-D", task.branchName)

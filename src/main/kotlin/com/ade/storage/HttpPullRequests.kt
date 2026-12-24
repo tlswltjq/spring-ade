@@ -39,8 +39,12 @@ class HttpPullRequests(
         .htmlUrl
 
     // 예: {"message":"Validation Failed","errors":[{"message":"No commits between main and ade/task-…"}]}
+    // 값이 잘못됐으면 message 없이 {"field":"base","code":"invalid"}처럼 온다.
     private fun reason(error: JsonNode?): String {
-        val details: List<String> = error?.path("errors")?.values().orEmpty().map { it.path("message").asString("") }.filter { it.isNotBlank() }
+        fun text(node: JsonNode, name: String): String = node.path(name).asString("")
+        val details: List<String> = error?.path("errors")?.values().orEmpty()
+            .map { text(it, "message").ifBlank { "${text(it, "field")} ${text(it, "code")}".trim() } }
+            .filter { it.isNotBlank() }
         return details.ifEmpty { listOf(error?.path("message")?.asString("").orEmpty()) }.joinToString(", ").take(300)
     }
 

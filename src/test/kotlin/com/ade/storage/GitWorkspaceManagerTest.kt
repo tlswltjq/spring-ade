@@ -323,6 +323,22 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("git이 작업 공간을 만들다 죽었어도 다시 만든다")
+    fun preparesAfterKilledWorktreeAdd() {
+        val task: Task = task("tsk_1")
+        val locked: Path = clone.resolve(".git/worktrees/tsk_1/locked")
+        listOf({ manager.cleanUp() }, {}).forEach { restart ->
+            manager.prepare(task)
+            locked.writeText("initializing")
+
+            restart()
+
+            assertTrue(manager.prepare(task).directory.exists())
+            assertFalse(locked.exists())
+        }
+    }
+
+    @Test
     @DisplayName("기준 branch나 저장소가 없으면 이유를 담아 거절한다. 이유에 경로를 넣지 않는다")
     fun rejectsMissingBase() {
         listOf(task("tsk_1", base = "gone"), task("tsk_2", repo = "octo/gone")).forEach { task ->

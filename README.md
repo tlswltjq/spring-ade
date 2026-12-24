@@ -77,7 +77,7 @@ ade:
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
-- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나 push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 필요 없으면 폴더를 지운다.
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하면 지운다. 검증을 통과하지 못했거나 push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 서버가 연달아 멈춰 `FAILED`가 된 작업의 것도 남는다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
 GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.

@@ -56,6 +56,9 @@ class HttpPullRequestsTest {
 
         gitHub.failure = 422
         assertEquals("거절", rejection())
+
+        gitHub.errors = listOf(mapOf("resource" to "PullRequest", "field" to "base", "code" to "invalid"))
+        assertEquals("base invalid", rejection())
     }
 
     private fun task(id: String) =
