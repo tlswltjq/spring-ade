@@ -111,6 +111,11 @@ class AnalysisRepository(
             .params(listOf(id.value, index + 1, proposal.scope, proposal.instruction, proposal.reason, json.writeValueAsString(proposal.evidenceFiles))).update()
     }
 
+    // 어떻게 할지 아직 정하지 않은 제안이면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
+    fun lockUndecided(id: AnalysisId, number: Int): Boolean =
+        jdbcClient.sql("select decision is null from analysis_proposal where analysis_id = ? and proposal_number = ? for update")
+            .params(id.value, number).query(Boolean::class.java).single()
+
     // 제안을 어떻게 했는지 적는다. 이미 적었으면 바꾸지 않고 false다.
     fun decide(id: AnalysisId, number: Int, decision: ProposalDecision): Boolean =
         jdbcClient.sql("update analysis_proposal set decision = ?, task_id = ?, decided_at = ? where analysis_id = ? and proposal_number = ? and decision is null")

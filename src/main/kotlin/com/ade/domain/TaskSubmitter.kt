@@ -16,9 +16,9 @@ class TaskSubmitter(
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
-    // alongside는 작업과 한 트랜잭션에 저장할 것이다. 여기서 예외가 나면 작업도 저장하지 않는다. 진행 중이던 작업을 돌려줄 때도 부른다.
+    // before와 after는 작업의 저장과 한 트랜잭션에서, 그 앞과 뒤에 할 일이다. 여기서 예외가 나면 작업도 저장하지 않는다. 진행 중이던 작업을 돌려줄 때도 부른다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패하면 그 트랜잭션은 끝나고, 진행 중인 작업을 새로 읽어야 한다.
-    fun submit(order: TaskOrder, alongside: (Task) -> Unit = {}): Submission {
+    fun submit(order: TaskOrder, before: () -> Unit = {}, after: (Task) -> Unit = {}): Submission {
         // 먼저 넣어 보고, 겹치면 진행 중인 작업을 읽는다. 동시에 온 요청은 유일 제약이 하나만 통과시킨다.
         // 겹쳤는데 읽을 때는 없을 수 있다(그 사이에 그 작업이 끝났다). 그때는 한 번 더 넣어 본다.
         repeat(2) {
@@ -40,8 +40,9 @@ class TaskSubmitter(
                     updatedAt = now,
                 )
                 transactionTemplate.executeWithoutResult {
+                    before()
                     taskRepository.append(task)
-                    alongside(task)
+                    after(task)
                 }
                 return Submission(task, created = true)
             } catch (e: ActiveTaskExistsException) {
@@ -53,7 +54,10 @@ class TaskSubmitter(
                     if (agentReader.nameOf(active) != order.agentName) {
                         throw DifferentAgentException()
                     }
-                    transactionTemplate.executeWithoutResult { alongside(active) }
+                    transactionTemplate.executeWithoutResult {
+                        before()
+                        after(active)
+                    }
                     return Submission(active, created = false)
                 }
             }

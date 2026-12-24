@@ -69,6 +69,12 @@ class ProposalApiTest(
         jdbcClient.sql("update task set status = 'FAILED'").update()
         assertEquals("200 $id", answer(post("1/accept", """{"scope":"auth","agent":"kotlin-backend"}""")))
 
+        // 설정이 바뀌어 그 저장소와 에이전트로는 새로 맡길 수 없게 되어도 같다.
+        jdbcClient.sql("update analysis set repo = 'octo/gone'").update()
+        jdbcClient.sql("update task set agent_name = 'other'").update()
+        assertEquals("200 $id", answer(post("1/accept")))
+        jdbcClient.sql("update task set agent_name = 'kotlin-backend'").update()
+
         listOf("""{"scope":"other"}""", """{"instruction":"다르게 고친다"}""", """{"agent":"other"}""").forEach { assertEquals("409 ADE-025", answer(post("1/accept", it))) }
         assertEquals("409 ADE-025", answer(post("1/discard")))
         assertEquals(listOf("ACCEPTED|$id", "null|null"), decisions())
@@ -109,6 +115,24 @@ class ProposalApiTest(
         assertEquals(1, different.count { it.startsWith("201") }, "$different")
         assertEquals(19, different.count { it == "409 ADE-025" }, "$different")
         assertEquals(2, taskCount())
+    }
+
+    @Test
+    @DisplayName("버리기와 맡기기, 겹치는 범위로 고쳐 맡기기가 섞여도 하나만 정해지고, 나머지는 200이나 409다")
+    fun decidesOnce() {
+        // deadlock은 매번 나지 않아 되풀이한다.
+        repeat(20) { round ->
+            saveAnalysis()
+            val answers: List<String> = atOnce {
+                when {
+                    it == 1 -> post("1/discard")
+                    round % 2 == 0 -> post("1/accept")
+                    else -> post("1/accept", """{"scope":"part-${it % 3}"}""")
+                }
+            }
+            assertEquals(emptyList<String>(), answers.map { it.substringBefore(' ') }.filterNot { it in listOf("200", "201", "409") }, "$round")
+            assertEquals(decisions().count { "|tsk_" in it }, taskCount(), "$round")
+        }
     }
 
     @Test

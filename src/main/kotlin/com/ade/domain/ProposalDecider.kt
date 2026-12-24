@@ -23,18 +23,24 @@ class ProposalDecider(
     fun accept(id: AnalysisId, number: Int, scope: String?, instruction: String?, agentName: String?): Submission {
         val analysis: Analysis = analysisReader.read(id).analysis
         val found: ProposalRecord = find(id, number)
-        val order = TaskOrder(
-            targetRepositories.get(analysis.repo), analysis.issueNumber, scope ?: found.proposal.scope, instruction ?: found.proposal.instruction, agentReader.resolveName(agentName),
-        )
-        found.decision?.let { return acceptedBefore(it, order) }
+        val chosenScope: String? = scope ?: found.proposal.scope
+        val chosenInstruction: String = instruction ?: found.proposal.instruction
+        // 그 뒤에 설정이 바뀌었어도 앞의 결과를 돌려준다. 저장소와 에이전트를 확인하기 전에 본다.
+        found.decision?.let { return acceptedBefore(it, chosenScope, chosenInstruction, agentName) }
 
-        val same: Boolean = order.scope == found.proposal.scope && order.instruction == found.proposal.instruction
+        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName))
+        val same: Boolean = chosenScope == found.proposal.scope && chosenInstruction == found.proposal.instruction
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED
         return try {
-            taskSubmitter.submit(order) { task -> decide(id, number, ProposalDecision(type, task.id, Instant.now(clock))) }
+            taskSubmitter.submit(
+                order,
+                // 작업을 넣기 전에 제안을 잠근다. 넣은 뒤에 이미 정해진 것을 알고 되돌리면, 같은 범위에 넣으려던 다른 요청들이 deadlock에 걸린다.
+                before = { if (!analysisRepository.lockUndecided(id, number)) throw ProposalAlreadyDecidedException() },
+                after = { task -> decide(id, number, ProposalDecision(type, task.id, Instant.now(clock))) },
+            )
         } catch (_: ProposalAlreadyDecidedException) {
-            // 읽은 뒤에 다른 요청이 먼저 정했다. 새로 넣은 작업은 되돌려졌다.
-            acceptedBefore(checkNotNull(find(id, number).decision), order)
+            // 읽은 뒤에 다른 요청이 먼저 정했다.
+            acceptedBefore(checkNotNull(find(id, number).decision), chosenScope, chosenInstruction, agentName)
         }
     }
 
@@ -54,10 +60,10 @@ class ProposalDecider(
         if (!analysisRepository.decide(id, number, decision)) throw ProposalAlreadyDecidedException()
     }
 
-    // 작업이 이미 끝났어도 새로 만들지 않는다.
-    private fun acceptedBefore(decision: ProposalDecision, order: TaskOrder): Submission {
+    // 작업이 이미 끝났어도 새로 만들지 않는다. 에이전트는 적었을 때만 비교한다. 기본 에이전트는 그사이 바뀌었을 수 있다.
+    private fun acceptedBefore(decision: ProposalDecision, scope: String?, instruction: String, agentName: String?): Submission {
         val task: Task = decision.taskId?.let { taskRepository.find(it) } ?: throw ProposalAlreadyDecidedException()
-        if (task.scope != order.scope || task.instruction != order.instruction || agentReader.nameOf(task) != order.agentName) throw ProposalAlreadyDecidedException()
+        if (task.scope != scope || task.instruction != instruction || (agentName != null && agentReader.nameOf(task) != agentName)) throw ProposalAlreadyDecidedException()
         return Submission(task, created = false)
     }
 }
