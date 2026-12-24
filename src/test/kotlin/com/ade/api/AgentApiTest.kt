@@ -80,16 +80,37 @@ class AgentApiTest(
     @Test
     @DisplayName("동시에 고쳐도 버전이 겹치거나 빠지지 않는다")
     fun numbersConcurrentVersions() {
-        val barrier = CyclicBarrier(10)
-        val versions: List<Int> = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            (1..10).map {
-                executor.submit<Int> {
+        put("other", CODER)
+        listOf("backend" to "", "with-fallback" to ""","fallback":"other"""").forEach { (name, fallback) ->
+            val versions: List<Int> = together((1..10).map { """{"model":"m$it","resources":["claude-main"]$fallback}""" }) { put(name, it)["version"].asInt() }
+            assertEquals((1..10).toList(), versions.sorted(), name)
+        }
+    }
+
+    @Test
+    @DisplayName("두 에이전트가 동시에 서로를 fallback으로 적으면 하나만 된다")
+    fun rejectsMutualFallback() {
+        repeat(20) { round ->
+            clean()
+            listOf("a", "b").forEach { put(it, CODER) }
+            val statuses: List<Int> = together(listOf("a" to "b", "b" to "a")) { (name, fallback) ->
+                send(name, """{"model":"m1","resources":["claude-main"],"fallback":"$fallback"}""").statusCode()
+            }
+            assertEquals(listOf(200, 422), statuses.sorted(), "round $round")
+        }
+    }
+
+    // 한 번에 보내고 모두 끝나기를 기다린다.
+    private fun <T, R> together(inputs: List<T>, action: (T) -> R): List<R> {
+        val barrier = CyclicBarrier(inputs.size)
+        return Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            inputs.map { input ->
+                executor.submit<R> {
                     barrier.await()
-                    put("backend", """{"model":"m$it","resources":["claude-main"]}""")["version"].asInt()
+                    action(input)
                 }
             }.map { it.get() }
         }
-        assertEquals((1..10).toList(), versions.sorted())
     }
 
     @Test
@@ -198,6 +219,7 @@ class AgentApiTest(
         assertEquals("2 null", put("b", CODER).let { "${it["version"]} ${it["fallback"]}" })
         put("b", coder("c"))
         listOf("none", "analyst", "c", "b", "a").forEach { assertProblem(send("c", coder(it)), 422, "ADE-030") }
+        assertProblem(send("c", coder("None!")), 400, "ADE-009")
         assertProblem(send("analyst", ANALYST.dropLast(1) + ""","fallback":"c"}"""), 422, "ADE-030")
         assertEquals("1", json.readTree(get("/agents/c").body()).single()["version"].toString())
     }

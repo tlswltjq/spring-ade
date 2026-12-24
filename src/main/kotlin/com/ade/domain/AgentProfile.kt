@@ -25,6 +25,7 @@ data class AgentProfile(
 ) {
     init {
         require(NAME.matches(name)) { "에이전트의 이름이 올바르지 않습니다." }
+        require(fallback == null || NAME.matches(fallback)) { "이어 맡을 에이전트의 이름이 올바르지 않습니다." }
         // 모델과 도구는 명령의 인자가 된다. "-"로 시작하는 값이 option으로 읽히지 않게 한다.
         require(MODEL.matches(model)) { "모델의 이름이 올바르지 않습니다." }
         require(role == null || (role.isNotBlank() && role.length <= MAX_ROLE_LENGTH)) { "역할이 비어 있거나 너무 깁니다." }
