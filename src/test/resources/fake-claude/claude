@@ -38,6 +38,13 @@ case "${scenario:-success}" in
         message msg_2; quota 0.43 allowed
         result success false ',"result":"fake-claude.txt를 고쳤다"'
         ;;
+    # success와 같지만 2초까지 걸린다.
+    works)
+        begin
+        sleep "$((RANDOM % 2)).$((RANDOM % 10))"
+        echo "fake-claude가 고쳤다" >> fake-claude.txt
+        result success false ',"result":"fake-claude.txt를 고쳤다"'
+        ;;
     no-changes)
         begin
         result success false ',"result":"이미 되어 있어 바꿀 것이 없다"'

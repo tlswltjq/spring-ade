@@ -5,20 +5,23 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
 // 이 컴퓨터에 띄운 가짜 GitHub REST API. 저장소 octo/sample의 이슈를 돌려주고, PR을 기억한다.
 class FakeGitHub : AutoCloseable {
     // 이슈 번호와 본문. 글쓴이는 저장소의 소유자다.
-    val issues: MutableMap<Int, String> = mutableMapOf()
+    val issues: MutableMap<Int, String> = ConcurrentHashMap()
 
     // 받은 PR 생성 요청.
     val pullRequests: MutableList<JsonNode> = CopyOnWriteArrayList()
 
     // 받은 Authorization header.
-    val authorizations: MutableSet<String?> = mutableSetOf()
+    val authorizations: MutableSet<String?> = CopyOnWriteArraySet()
 
     // 이 값이 있으면 PR 요청에 이 상태로 답한다.
     @Volatile
@@ -27,6 +30,14 @@ class FakeGitHub : AutoCloseable {
     // failure로 답할 때 함께 넣는 errors.
     @Volatile
     var errors: List<Map<String, String>> = emptyList()
+
+    // PR을 만들기 전에 할 일. 예: 기다린다.
+    @Volatile
+    var beforeOpen: () -> Unit = {}
+
+    // PR을 만든 뒤에 할 일. false면 답하지 않고 연결을 끊는다.
+    @Volatile
+    var afterOpen: () -> Boolean = { true }
 
     private val json: JsonMapper = JsonMapper.builder().build()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -48,17 +59,7 @@ class FakeGitHub : AutoCloseable {
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             when {
                 failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
-                exchange.requestMethod == "POST" -> {
-                    val request: JsonNode = json.readTree(exchange.requestBody)
-                    val head: String = request["head"].asString()
-                    if (pullRequests.any { it["head"].asString() == head }) {
-                        val error = mapOf("resource" to "PullRequest", "code" to "custom", "message" to "A pull request already exists for octo:$head.")
-                        exchange.answer(422, mapOf("message" to "Validation Failed", "errors" to listOf(error)))
-                    } else {
-                        pullRequests.add(request)
-                        exchange.answer(201, mapOf("html_url" to "$PR_URL/${pullRequests.size}"))
-                    }
-                }
+                exchange.requestMethod == "POST" -> open(exchange)
                 else -> {
                     val query: Map<String, String> = exchange.requestURI.rawQuery.split("&")
                         .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) }
@@ -68,7 +69,26 @@ class FakeGitHub : AutoCloseable {
                 }
             }
         }
+        // 요청 하나가 기다려도 다른 요청에 답한다.
+        server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.start()
+    }
+
+    private fun open(exchange: HttpExchange) {
+        val request: JsonNode = json.readTree(exchange.requestBody)
+        beforeOpen()
+        val head: String = request["head"].asString()
+        // 만들었으면 PR의 번호.
+        val number: Int? = synchronized(pullRequests) {
+            if (pullRequests.any { it["head"].asString() == head }) null else pullRequests.apply { add(request) }.size
+        }
+        if (!afterOpen()) return exchange.close()
+        if (number == null) {
+            val error = mapOf("resource" to "PullRequest", "code" to "custom", "message" to "A pull request already exists for octo:$head.")
+            exchange.answer(422, mapOf("message" to "Validation Failed", "errors" to listOf(error)))
+        } else {
+            exchange.answer(201, mapOf("html_url" to "$PR_URL/$number"))
+        }
     }
 
     fun connection(gitUrl: String = ""): GitHubConnection = GitHubConnection(url, gitUrl, TOKEN)

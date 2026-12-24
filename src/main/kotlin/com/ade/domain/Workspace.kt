@@ -16,6 +16,9 @@ interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     fun prepare(task: Task): Workspace
 
+    // 작업 공간이 남아 있는 작업.
+    fun findAll(): List<TaskId>
+
     // 만들어 둔 작업 공간이 남아 있는지. 서버를 멈춘 사이에 지워졌을 수 있다.
     fun exists(task: Task): Boolean
 

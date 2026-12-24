@@ -77,7 +77,7 @@ ade:
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
-- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하거나 취소되면 지운다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. 취소를 받고 멈추기 전에 서버가 꺼진 작업의 것도 남는다. agent가 고친 파일이 거기에만 있기 때문이다. 서버가 연달아 멈춰 `FAILED`가 된 작업의 것도 남는다. 필요 없으면 폴더를 지운다.
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하거나 취소되면 지운다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 지우기 전에 서버가 멈췄으면 다시 켤 때 지운다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
 GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues 읽기, Contents 쓰기, Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 다시 맡기면 agent를 새로 실행한다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
@@ -101,6 +101,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
 - 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. `budget-usd`를 넘지는 않는다.
+- 새 버전을 처음 켜면 DB의 schema를 바꾼다. 이때 강제로 끝내면 MySQL이 하다 만 변경을 되돌리지 못해 서버가 다시 뜨지 않을 수 있다. DB를 사람이 고쳐야 한다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 다시 실행한다.
 
 ## agent를 실행할 환경
@@ -226,6 +227,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 ./gradlew test            # container 테스트를 뺀 전부. DB 테스트가 MySQL을 Docker 컨테이너로 띄운다.
 ./gradlew unitTest        # Docker가 없는 곳에서. DB 테스트(@Tag("db"))도 뺀다.
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
+./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
 ```
 
-token을 쓰는 테스트는 없다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고 남는 container와 작업 공간이 없는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.

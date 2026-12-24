@@ -79,7 +79,7 @@ tasks.withType<Test> {
 tasks.test {
     useJUnitPlatform {
         // container 테스트는 image와 network를 먼저 만들어야 한다. containerTest로 따로 돌린다.
-        excludeTags("container")
+        excludeTags("container", "crash")
     }
 }
 
@@ -90,7 +90,7 @@ tasks.register<Test>("unitTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform {
-        excludeTags("db", "container")
+        excludeTags("db", "container", "crash")
     }
 }
 
@@ -104,5 +104,24 @@ tasks.register<Test>("containerTest") {
         includeTags("container")
     }
     // image나 network가 바뀐 것을 Gradle은 모른다. 항상 다시 돌린다.
+    outputs.upToDateWhen { false }
+}
+
+// 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이하는 테스트. 준비할 것은 containerTest와 같다.
+//   ./gradlew crashTest -Pkills=100
+tasks.register<Test>("crashTest") {
+    description = "서버를 강제로 끝내고 다시 켜며 작업이 이어지는지 본다."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("crash")
+    }
+    systemProperty("ade.crash.kills", providers.gradleProperty("kills").getOrElse("5"))
+    // 테스트 코드가 섞이지 않은 서버를 띄운다.
+    val server: FileCollection = sourceSets.main.get().runtimeClasspath
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dade.crash.server=${server.asPath}") })
+    // 결과의 숫자를 화면에 보여 준다.
+    testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }

@@ -1,10 +1,12 @@
 package com.ade.application
 
 import com.ade.FakePullRequests
+import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.PullRequestRejectedException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -23,6 +25,7 @@ class OpenPendingPullRequestsTest(
     @param:Autowired private val openPendingPullRequests: OpenPendingPullRequests,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     @BeforeEach
@@ -74,6 +77,23 @@ class OpenPendingPullRequestsTest(
 
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
         assertEquals(1, pullRequests.bodies.size)
+    }
+
+    @Test
+    @DisplayName("작업 공간은 PR을 열기 전에 지운다. PR이 거절돼도 덜 지운 것을 다시 쓰지 않는다")
+    fun cleansWorkspaceBeforeOpening() {
+        insert("tsk_new", 1, "QUEUED")
+        insert("tsk_pending", 2, "PUSHED")
+        workspaceManager.remaining += "tsk_pending"
+        pullRequests.open = {
+            assertFalse(workspaceManager.exists(it))
+            throw PullRequestRejectedException("No commits")
+        }
+
+        runNextTask.execute()
+        openPendingPullRequests.execute()
+
+        listOf("tsk_new", "tsk_pending").forEach { assertTrue(task(it).startsWith("FAILED|GitHub가 PR을 거절했습니다"), task(it)) }
     }
 
     @Test

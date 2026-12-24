@@ -306,8 +306,12 @@ class GitWorkspaceManagerTest(
         val workspace: Workspace = manager.prepare(task("tsk_1"))
         Files.createSymbolicLink(workspace.directory.resolve("link"), outside.parent)
 
+        assertEquals(listOf(TaskId("tsk_1")), manager.findAll())
+
         manager.remove(task("tsk_1"))
         manager.remove(task("tsk_1"))
+
+        assertEquals(emptyList<TaskId>(), manager.findAll())
 
         assertFalse(workspace.directory.exists())
         assertFalse(workspace.gitDirectory.exists())

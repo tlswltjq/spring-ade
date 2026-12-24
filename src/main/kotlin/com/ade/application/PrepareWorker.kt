@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentContainers
+import com.ade.domain.WorkspaceCleaner
 import com.ade.domain.WorkspaceManager
 import org.springframework.stereotype.Service
 
@@ -11,10 +12,13 @@ import org.springframework.stereotype.Service
 class PrepareWorker(
     private val agentContainers: AgentContainers,
     private val workspaceManager: WorkspaceManager,
+    private val workspaceCleaner: WorkspaceCleaner,
 ) {
     fun execute(): Int {
         agentContainers.verifyEnvironment()
         workspaceManager.cleanUp()
-        return agentContainers.removeAll()
+        val removed: Int = agentContainers.removeAll()
+        workspaceCleaner.cleanFinished()
+        return removed
     }
 }

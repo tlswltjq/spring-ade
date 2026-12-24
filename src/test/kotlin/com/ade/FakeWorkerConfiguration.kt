@@ -15,6 +15,7 @@ import com.ade.domain.IssueReader
 import com.ade.domain.PullRequests
 import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
+import com.ade.domain.TaskId
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import java.nio.file.Path
@@ -156,6 +157,8 @@ class FakeWorkspaceManager : WorkspaceManager {
         remaining += task.id.value
         return get(task)
     }
+
+    override fun findAll(): List<TaskId> = remaining.map { TaskId(it) }
 
     override fun exists(task: Task): Boolean = task.id.value in remaining
 
