@@ -141,6 +141,9 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     lateinit var push: () -> Boolean
 
+    @Volatile
+    lateinit var onRemove: () -> Unit
+
     init {
         reset()
     }
@@ -149,6 +152,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         remaining.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
+        onRemove = {}
     }
 
     override fun push(task: Task, message: String): Boolean = push.invoke()
@@ -171,6 +175,7 @@ class FakeWorkspaceManager : WorkspaceManager {
     override fun removeIgnoredFiles(task: Task) {}
 
     override fun remove(task: Task) {
+        onRemove()
         remaining -= task.id.value
     }
 }

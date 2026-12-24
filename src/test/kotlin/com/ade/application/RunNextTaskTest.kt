@@ -33,6 +33,7 @@ import com.ade.testAgent
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -440,6 +441,23 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("작업을 꺼내다가 저장하지 못하면 기다리는 작업으로 남고, 다음에 다시 꺼낸다")
+    fun claimsAgainAfterFailedClaim() {
+        insertTask("tsk_1")
+        jdbcClient.sql("alter table task_attempt add constraint ck_test check (attempt_number < 0)").update()
+        try {
+            assertThrows(Exception::class.java) { runNextTask.execute() }
+        } finally {
+            jdbcClient.sql("alter table task_attempt drop check ck_test").update()
+        }
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+    }
+
+    @Test
     @DisplayName("agent가 끝난 뒤 검증의 결과를 저장하지 못한 작업은 FAILED로 끝내고, 다시 맡기면 검증부터 한다")
     fun recoversTaskAbandonedAfterAgent() {
         insertTask("tsk_1")
@@ -635,9 +653,18 @@ class RunNextTaskTest(
         assertEquals("RUNNING|-|-", task("tsk_1"))
         agentRunner.reset()
 
-        assertEquals(TaskStatus.CANCELED, cancelTask.execute(TaskId("tsk_1")).status)
-        assertEquals("1|CANCELED|실행의 끝을 저장하지 못한 작업을 취소했습니다.|-", attempt("tsk_1"))
+        assertEquals(TaskStatus.RUNNING, cancelTask.execute(TaskId("tsk_1")).status)
+        // 다른 연결에서 보아도 끝나 있을 때 지운다. 지우는 동안에는 다시 맡겨도 꺼내지 않게 신호가 열려 있다.
+        var seenWhileRemoving = ""
+        workspaceManager.onRemove = {
+            seenWhileRemoving = CompletableFuture.supplyAsync { "${task("tsk_1")} ${cancelSignals.find(TaskId("tsk_1")) != null}" }.get()
+        }
+        assertEquals(1, recoverAbandonedTasks.execute().canceled)
+        assertEquals("CANCELED|-|- true", seenWhileRemoving)
+        assertFalse("tsk_1" in workspaceManager.remaining)
+        assertEquals("1|INTERRUPTED|실행의 끝을 저장하지 못했습니다.|-", attempt("tsk_1"))
         retryTask.execute(TaskId("tsk_1"))
+        workspaceManager.onRemove = {}
         repeat(2) { runNextTask.execute() }
 
         listOf("tsk_1", "tsk_2").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }

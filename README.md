@@ -86,7 +86,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 | push한 뒤, PR의 주소를 저장하기 전 | PR을 찾고, 없으면 연다. |
 | 취소를 받고, 멈추기 전 | 이어 가지 않고 `CANCELED`로 끝낸다. |
 
-agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다.
+agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다. 그사이 취소를 받았으면 `CANCELED`로 끝낸다.
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
 - 서버를 강제로 끝내면 실행 중이던 agent의 container는 서버를 다시 켤 때까지 남아 token을 쓴다. 에이전트의 `budgetUsd`를 넘지는 않는다.
@@ -166,7 +166,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 - **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
 - 대상 저장소에 든 Claude Code의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
-- 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
+- 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. 함께 실행하는 container의 volume에는 이름 뒤에 `-2`처럼 번호가 붙으므로, 번호만 다른 이름은 쓰지 않는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
 - 서버를 시작할 때, 지난번에 이 서버가 띄운 container가 남아 있으면 지운다.
 
 Maven Central 대신 mirror를 쓰려면 주소를 설정하고, proxy가 그 주소를 허용하게 다시 띄운다.

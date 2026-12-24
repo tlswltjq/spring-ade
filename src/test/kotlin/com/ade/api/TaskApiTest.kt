@@ -340,14 +340,14 @@ class TaskApiTest(
         assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
         assertEquals(200, post("", "/tasks/$id/retry").statusCode())
 
-        // 실행하는 worker가 없으면 바로 끝낸다.
-        jdbcClient.sql("update task set status = 'RUNNING'").update()
-        assertEquals("200 CANCELED false", cancel())
-
         jdbcClient.sql("update task set status = 'RUNNING'").update()
         val signal: CancelSignal = cancelSignals.open(TaskId(id))
         // 두 번 눌러도 된다.
         repeat(2) { assertEquals("202 RUNNING true", cancel()) }
+        assertTrue(signal.isReceived)
+        // 맡은 worker가 없어도 취소를 받아 둔다. worker가 버려진 작업을 정리할 때 끝난다.
+        cancelSignals.close(TaskId(id), signal)
+        assertEquals("202 RUNNING true", cancel())
 
         jdbcClient.sql("update task set cancel_state = 'CLOSED'").update()
         assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
@@ -355,7 +355,6 @@ class TaskApiTest(
             jdbcClient.sql("update task set status = ?, cancel_state = 'AVAILABLE'").param(status).update()
             assertProblem(post("", "/tasks/$id/cancel"), 409, "ADE-008")
         }
-        cancelSignals.close(TaskId(id), signal)
         assertProblem(post("", "/tasks/tsk_none/cancel"), 404, "ADE-003")
     }
 
