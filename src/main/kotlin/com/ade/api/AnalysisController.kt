@@ -4,6 +4,7 @@ import com.ade.application.AcceptProposal
 import com.ade.application.CancelAnalysis
 import com.ade.application.DiscardProposal
 import com.ade.application.GetAnalysis
+import com.ade.application.GetAnalysisSummaries
 import com.ade.application.SubmitAnalysis
 import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisId
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController
 class AnalysisController(
     private val submitAnalysis: SubmitAnalysis,
     private val getAnalysis: GetAnalysis,
+    private val getAnalysisSummaries: GetAnalysisSummaries,
     private val cancelAnalysis: CancelAnalysis,
     private val acceptProposal: AcceptProposal,
     private val discardProposal: DiscardProposal,
@@ -44,6 +46,10 @@ class AnalysisController(
 
     @GetMapping("/analyses/{id}")
     fun get(@PathVariable id: String): AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+
+    // 끝난 분석을 에이전트의 버전마다 모은다. 분석의 id는 "ana_"로 시작해 이 경로와 겹치지 않는다.
+    @GetMapping("/analyses/summary")
+    fun getSummaries(): List<AnalysisSummaryResponse> = getAnalysisSummaries.execute().map { AnalysisSummaryResponse.from(it) }
 
     // 기다리는 분석이면 바로 CANCELED가 되고 200이다. 실행 중이면 취소를 받아 두고 202다. 보낸 모델 호출의 답을 받으면 멈추고 CANCELED가 된다.
     @PostMapping("/analyses/{id}/cancel")
