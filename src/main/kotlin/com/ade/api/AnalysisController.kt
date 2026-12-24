@@ -1,11 +1,13 @@
 package com.ade.api
 
 import com.ade.application.AcceptProposal
+import com.ade.application.CancelAnalysis
 import com.ade.application.DiscardProposal
 import com.ade.application.GetAnalysis
+import com.ade.application.GetAnalysisSummaries
 import com.ade.application.SubmitAnalysis
+import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisId
-import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisSubmission
 import com.ade.domain.ProposalRecord
 import java.math.BigDecimal
@@ -23,6 +25,8 @@ import org.springframework.web.bind.annotation.RestController
 class AnalysisController(
     private val submitAnalysis: SubmitAnalysis,
     private val getAnalysis: GetAnalysis,
+    private val getAnalysisSummaries: GetAnalysisSummaries,
+    private val cancelAnalysis: CancelAnalysis,
     private val acceptProposal: AcceptProposal,
     private val discardProposal: DiscardProposal,
 ) {
@@ -42,6 +46,18 @@ class AnalysisController(
 
     @GetMapping("/analyses/{id}")
     fun get(@PathVariable id: String): AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+
+    // 끝난 분석을 에이전트의 버전마다 모은다. 분석의 id는 "ana_"로 시작해 이 경로와 겹치지 않는다.
+    @GetMapping("/analyses/summary")
+    fun getSummaries(): List<AnalysisSummaryResponse> = getAnalysisSummaries.execute().map { AnalysisSummaryResponse.from(it) }
+
+    // 기다리는 분석이면 바로 CANCELED가 되고 200이다. 실행 중이면 취소를 받아 두고 202다. 보낸 모델 호출의 답을 받으면 멈추고 CANCELED가 된다.
+    @PostMapping("/analyses/{id}/cancel")
+    fun cancel(@PathVariable id: String): ResponseEntity<AnalysisResponse> {
+        cancelAnalysis.execute(AnalysisId(id))
+        val detail: AnalysisDetail = getAnalysis.execute(AnalysisId(id))
+        return ResponseEntity.status(if (detail.record.analysis.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(AnalysisResponse.from(detail))
+    }
 
     // 제안을 작업으로 맡긴다. 답은 POST /tasks와 같다. 같은 요청을 다시 보내면 200과 그 작업이고, 이미 다르게 정한 제안이면 409다.
     @PostMapping("/analyses/{id}/proposals/{number}/accept")
@@ -80,6 +96,10 @@ class AnalysisResponse(
     val issue: Int,
     val agent: String,
     val status: String,
+    // 취소를 받아 멈추는 중이다.
+    val cancelRequested: Boolean,
+    // 기다리는 분석이 지금 실행될 수 없는 이유. 차례만 기다리거나 기다리는 분석이 아니면 null이다.
+    val waiting: WaitResponse?,
     // 이슈를 어떻게 이해했고 왜 이렇게 나눴는지. 바꿀 것이 없다고 보았으면 proposals가 비어 있고 여기에 이유가 있다.
     val summary: String?,
     val proposals: List<ProposalResponse>,
@@ -101,28 +121,32 @@ class AnalysisResponse(
     val finishedAt: Instant?,
 ) {
     companion object {
-        fun from(record: AnalysisRecord) = AnalysisResponse(
-            id = record.analysis.id.value,
-            repo = record.analysis.repo,
-            issue = record.analysis.issueNumber,
-            agent = record.analysis.agentName,
-            status = record.analysis.status.name,
-            summary = record.summary,
-            proposals = record.proposals.map { ProposalResponse.from(it) },
-            failureReason = record.failureReason,
-            commit = record.commit,
-            agentVersion = record.agentVersion,
-            model = record.model,
-            resource = record.resourceName,
-            resourceReason = record.resourceReason,
-            modelCalls = record.modelCalls,
-            toolCalls = record.toolCalls,
-            usage = record.usage?.let { usage -> UsageResponse(usage.complete, usage.models.map { ModelUsageResponse.from(it) }) },
-            chargedUsd = record.chargedUsd,
-            createdAt = record.analysis.createdAt,
-            startedAt = record.startedAt,
-            finishedAt = record.finishedAt,
-        )
+        fun from(detail: AnalysisDetail): AnalysisResponse = with(detail) {
+            AnalysisResponse(
+                id = record.analysis.id.value,
+                repo = record.analysis.repo,
+                issue = record.analysis.issueNumber,
+                agent = record.analysis.agentName,
+                status = record.analysis.status.name,
+                cancelRequested = record.analysis.cancelRequested,
+                waiting = wait?.let { WaitResponse.from(it) },
+                summary = record.summary,
+                proposals = record.proposals.map { ProposalResponse.from(it) },
+                failureReason = record.failureReason,
+                commit = record.commit,
+                agentVersion = record.agentVersion,
+                model = record.model,
+                resource = record.resourceName,
+                resourceReason = record.resourceReason,
+                modelCalls = record.modelCalls,
+                toolCalls = record.toolCalls,
+                usage = record.usage?.let { usage -> UsageResponse(usage.complete, usage.models.map { ModelUsageResponse.from(it) }) },
+                chargedUsd = record.chargedUsd,
+                createdAt = record.analysis.createdAt,
+                startedAt = record.startedAt,
+                finishedAt = record.finishedAt,
+            )
+        }
     }
 }
 

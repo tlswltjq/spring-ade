@@ -56,7 +56,7 @@ class WorkerScheduler(
     private fun analyze() {
         try {
             val interrupted: Int = runNextAnalysis.execute()
-            if (interrupted > 0) log.warn("결과를 저장하지 못한 분석을 INTERRUPTED로 끝냈다: {}건", interrupted)
+            if (interrupted > 0) log.warn("결과를 저장하지 못한 분석을 끝냈다: {}건", interrupted)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (e: Exception) {

@@ -16,6 +16,6 @@ class InterruptedAnalysisStartup(
 
     override fun afterSingletonsInstantiated() {
         val interrupted: Int = finishInterruptedAnalyses.execute()
-        if (interrupted > 0) log.warn("서버가 멈출 때 실행 중이던 분석을 INTERRUPTED로 끝냈다: {}건", interrupted)
+        if (interrupted > 0) log.warn("서버가 멈출 때 실행 중이던 분석을 끝냈다: {}건", interrupted)
     }
 }

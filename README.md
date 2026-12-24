@@ -294,11 +294,12 @@ curl localhost:8080/analyses/<id>
 ```
 
 - 접수하면 201과 `QUEUED` 분석을 돌려준다. 같은 이슈의 분석이 진행 중(`QUEUED`, `RUNNING`)이면 새로 만들지 않고 200과 그 분석을 돌려준다. 그 분석의 에이전트가 다르면 409다.
-- 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다. 예산은 저절로 돌아오지 않으므로, `GET /resources`에서 남은 금액이 상한의 1.2배보다 적으면 `budget-usd`를 올려야 실행된다.
+- 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다. 예산은 저절로 돌아오지 않으므로, 남은 금액이 상한의 1.2배보다 적으면 `budget-usd`를 올려야 실행된다. 지금 쓸 수 없는 이유는 작업과 같이 `waiting`에서 본다. 차례만 기다리면 `null`이다.
 - 모델은 저장소의 기준 branch와 같은 저장소의 이슈를 읽기만 한다. 이슈는 저장소에 권한이 있는 사람이 쓴 글만 본다.
 - 끝나면 `SUCCEEDED`이고 `summary`와 `proposals`가 있다. 제안마다 `scope`, `instruction`, 묶은 이유(`reason`), 근거로 읽은 파일(`evidenceFiles`)이 있다. 바꿀 것이 없다고 보았으면 `proposals`가 비어 있고 `summary`에 이유가 있다.
 - 시간과 금액의 상한은 에이전트에, 모델 호출 수(40번)와 도구 호출 수(150번)의 상한은 설정 `ade.analysis`에 있다. 하나라도 닿으면 `FAILED`이고 `failureReason`에 남는다. 다음 호출이 예약한 금액(상한의 1.2배)을 넘길 수 있으면 미리 멈춘다.
 - 분석하는 중에 서버가 멈추면 `INTERRUPTED`로 끝난다. 쓴 양을 알 수 없어 예약한 금액을 모두 예산에서 뺀다. 저절로 다시 실행하지 않으므로 필요하면 새로 맡긴다.
+- `POST /analyses/<id>/cancel`로 취소한다. 기다리던 분석은 바로 `CANCELED`가 되고 200이다. 실행 중이면 202로 받아 두고, 이미 보낸 모델 호출의 답을 받은 뒤에 멈춘다. 답을 기다리지 않고 끊으면 쓴 token을 알 수 없기 때문이다. 취소를 받은 뒤에 나온 제안은 저장하지 않는다. 그사이 서버가 멈췄어도 `INTERRUPTED`가 아니라 `CANCELED`로 끝나고, 이때는 예약한 금액을 모두 뺀다. 이미 끝난 분석이면 409다.
 
 제안은 사람이 고른 것만 작업이 된다. 번호는 `proposals`의 `number`다.
 
@@ -312,6 +313,25 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 - `scope`와 `instruction`은 고칠 때만 적는다. `agent`가 없으면 기본 에이전트가 맡는다. 답과 그 뒤의 일은 `POST /tasks`와 같다.
 - 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
 - 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
+
+### 평가
+
+`GET /analyses/summary`는 끝난 분석을 에이전트의 버전마다 모은다. 끝난 모양마다의 분석 수, 사람이 그대로 맡기고 고치고 버린 제안의 수, token과 추정 비용, 평균 비용과 시간이 있다. `role`이나 `model`을 바꿔 다시 등록하면 버전이 올라가므로 전과 비교할 수 있다. `unknownUsage`가 0이 아니면 쓴 양을 다 알지 못하는 분석이 있어 비용이 실제보다 적을 수 있다.
+
+실제 모델로 평가하는 순서다. Claude를 API key로 부르므로 돈이 든다.
+
+1. 설정에 `anthropic-api-key` [자원](#자원)을 적는다. `budget-usd`가 전체의 상한이다. 분석마다 에이전트의 `budgetUsd`의 1.2배를 예약하므로, 1달러짜리 에이전트로 이슈 10개를 맡기면 분석의 추정 비용은 많아도 12달러쯤이다. 맡긴 제안을 작업으로 실행하는 비용은 따로다.
+2. 대상 저장소를 `ade.repositories`에 적고, 이슈와 코드를 읽을 수 있는 `ade.github.token`을 적는다. 작업까지 돌리려면 코드와 PR의 쓰기 권한도 있어야 한다. `ade.worker.enabled`를 켜고 서버를 띄운다. 분석만 할 때도 worker를 켜려면 [agent의 image와 proxy](#agent를-실행할-환경)가 있어야 한다.
+3. `issue-analyst`를 [등록](#에이전트)하고 이슈를 맡긴다. 하나씩 실행한다. 처음에는 하나만 맡겨 `SUCCEEDED`가 되는지와 비용을 본다.
+   ```
+   for issue in 12 15 18; do
+     curl -X POST localhost:8080/analyses -H 'Content-Type: application/json' \
+       -d "{\"repo\":\"owner/name\",\"issue\":$issue,\"agent\":\"issue-analyst\"}"
+   done
+   ```
+4. 제안을 맡기려면 실행기가 `CLAUDE_CLI`인 에이전트도 하나 등록하고, `ade.default-agent`나 맡길 때의 `agent`에 적는다. 자원은 1번의 것을 써도 된다.
+5. 제안마다 맡기거나 고치거나 버린다. 맡긴 제안은 바로 작업으로 실행된다. 작업까지 돌리지 않으려면 맡긴 분석이 모두 끝나면 `ade.worker.enabled`를 끄고 다시 띄워서 고르고, 만들어진 작업은 `POST /tasks/<id>/cancel`로 취소한다. 제안에 남은 결정은 그대로다.
+6. `GET /analyses/summary`를 읽는다. 실제 청구액은 API key를 만든 곳에서 확인한다.
 
 ## 코드 규칙
 
