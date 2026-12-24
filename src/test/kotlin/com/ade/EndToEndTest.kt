@@ -37,7 +37,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
 // 접수부터 PR까지 서버의 코드를 그대로 쓴다. 바꾼 것은 다섯이다.
-// claude는 가짜 script, container는 바로 실행, GitHub API와 Anthropic API는 이 컴퓨터의 HTTP 서버, 대상 저장소는 임시 폴더의 git 저장소다.
+// claude와 codex는 가짜 script, container는 바로 실행, GitHub API와 Anthropic API는 이 컴퓨터의 HTTP 서버, 대상 저장소는 임시 폴더의 git 저장소다.
 @Tag("db")
 @Import(MySqlTestConfiguration::class, EndToEndTest.LocalAgentConfiguration::class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -68,7 +68,7 @@ class EndToEndTest(
         val pullRequest: JsonNode = gitHub.pullRequests.single()
         assertEquals("$branch -> develop", "${pullRequest["head"].asString()} -> ${pullRequest["base"].asString()}")
         val body: String = pullRequest["body"].asString()
-        listOf("이슈 #12", "- `.`에서 `test -s fake-claude.txt`", "입력 200, 출력 40", "fake-claude.txt를 고쳤다").forEach {
+        listOf("이슈 #12", "- `.`에서 `ls fake-*.txt`", "입력 200, 출력 40", "fake-claude.txt를 고쳤다").forEach {
             assertTrue(it in body, "$it\n$body")
         }
 
@@ -78,6 +78,22 @@ class EndToEndTest(
         assertEquals("fake-claude.txt", git.run(origin, "diff", "--name-only", "develop", branch).trim())
         assertFalse(root.resolve("ade/tasks/${task["id"].asString()}").exists())
         assertEquals(setOf<String?>("Bearer ${FakeGitHub.TOKEN}"), gitHub.authorizations)
+    }
+
+    @Test
+    @DisplayName("Codex 에이전트에 맡겨도 PR까지 열린다. 비용은 서버가 가격표로 계산해 남긴다")
+    fun opensPullRequestWithCodex() {
+        gitHub.issues[16] = "할 일\n\nfake-codex: success"
+        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"],"allowedTools":["Read","Edit"]}""")
+
+        val id: String = post("/tasks", """{"repo":"octo/sample","issue":16,"agent":"codex"}""")["id"].asString()
+        val task: JsonNode = waitFor("/tasks/$id", ENDED)
+
+        assertEquals("PR_OPENED", task["status"].asString(), task.toString())
+        assertEquals("fake-codex.txt", git.run(origin, "diff", "--name-only", "develop", "ade/task-$id").trim())
+        val attempt: JsonNode = task["attempts"][0]
+        assertEquals("openai-key codex", "${attempt["resource"].asString()} ${attempt["agent"].asString()}", task.toString())
+        assertEquals("gpt-6.2-sol 160 0.000778", attempt["usage"]["models"].single().let { "${it["model"].asString()} ${it["inputTokens"]} ${it["estimatedCostUsd"].decimalValue().stripTrailingZeros().toPlainString()}" })
     }
 
     @Test
@@ -211,7 +227,7 @@ class EndToEndTest(
                 "ade.repositories[0].name" to "octo/sample",
                 "ade.repositories[0].base-branch" to "develop",
                 "ade.repositories[0].checks[0].paths[0]" to ".",
-                "ade.repositories[0].checks[0].run" to "test -s fake-claude.txt",
+                "ade.repositories[0].checks[0].run" to "ls fake-*.txt",
             ).forEach { (name, value) -> registry.add(name) { value } }
         }
 

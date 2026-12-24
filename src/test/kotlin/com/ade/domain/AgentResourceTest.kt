@@ -57,6 +57,7 @@ class AgentResourceTest {
     fun rejectsEveryUnsupportedType() {
         val supported = mapOf(
             AgentExecutor.CLAUDE_CLI to setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY),
+            AgentExecutor.CODEX_CLI to setOf(ResourceType.OPENAI_API_KEY),
             AgentExecutor.SPRING_AI to setOf(ResourceType.ANTHROPIC_API_KEY),
         )
         for (executor: AgentExecutor in AgentExecutor.entries) {

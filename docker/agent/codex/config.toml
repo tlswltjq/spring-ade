@@ -1,0 +1,64 @@
+# Codex의 설정. /etc/codex에 넣는다. 모델과 prompt는 서버가 실행할 때마다 넘긴다(CodexCliAgentRunner).
+model_provider = "ade"
+# 물어볼 사람이 없다. 명령은 requirements.toml의 hook이 막는다.
+approval_policy = "never"
+# Codex의 sandbox는 권한을 뺀 container 안에서 켜지지 않는다. 경계는 container와 proxy다.
+sandbox_mode = "danger-full-access"
+allow_login_shell = false
+web_search = "disabled"
+check_for_update_on_startup = false
+# 한 번에 넣는 입력이 token 272,000개를 넘으면 OpenAI의 가격이 두 배가 된다. ade.model-prices는 그 아래의 가격이라, 넘기 전에 줄인다.
+model_auto_compact_token_limit = 240000
+
+[model_providers.ade]
+name = "OpenAI API"
+base_url = "https://api.openai.com/v1"
+env_key = "CODEX_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+# 잠깐의 요청 제한(429)을 기다린다. 간격은 갈수록 길어진다.
+stream_max_retries = 10
+
+# 대상 저장소의 .codex/config.toml(MCP 서버, 환경 변수, hook)을 쓰지 않는다. 적지 않으면 app-server가 폴더를 믿고 적용한다.
+[projects."/workspace"]
+trust_level = "untrusted"
+
+# agent가 실행하는 명령에는 key를 넘기지 않는다.
+[shell_environment_policy]
+exclude = ["CODEX_API_KEY"]
+
+[agents]
+enabled = false
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[history]
+persistence = "none"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+
+[features]
+apps = false
+browser_use = false
+computer_use = false
+defer_async_user_messaging = false
+goals = false
+image_generation = false
+in_app_browser = false
+memories = false
+multi_agent_v2 = false
+plugins = false
+remote_plugin = false
+skill_mcp_dependency_install = false
+sleep_tool = false
+statsig_gates = false
+tool_suggest = false
+view_image = false

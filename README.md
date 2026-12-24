@@ -11,7 +11,7 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 - Spring Boot 서버 하나와 MySQL 8.4다. queue는 DB table로 만든다.
 - 첫 목표는 `POST /tasks`에 저장소와 이슈 번호를 넣으면 PR이 열리고 token이 기록되는 것이다.
 - 작업 하나는 PR을 최대 하나 만든다. 이슈 하나에 작업이 여럿 붙을 수 있다.
-- 첫 agent는 Claude Code(`claude -p`)다. Docker container 안에서 실행한다. agent는 파일만 고치고, commit, push, PR 생성은 서버가 한다.
+- agent는 Claude Code(`claude -p`)나 Codex(`codex app-server`)다. Docker container 안에서 실행한다. agent는 파일만 고치고, commit, push, PR 생성은 서버가 한다.
 - agent에는 작업 공간 안의 파일 수정과 정해 둔 명령만 허용한다.
 
 ## 실행
@@ -120,6 +120,11 @@ curl -X PUT localhost:8080/agents/issue-analyst -H 'Content-Type: application/js
   "resources": ["anthropic-key"],
   "budgetUsd": 1
 }'
+curl -X PUT localhost:8080/agents/codex-backend -H 'Content-Type: application/json' -d '{
+  "executor": "CODEX_CLI",
+  "model": "gpt-6.2-sol",
+  "resources": ["openai-key"]
+}'
 curl localhost:8080/agents                  # 에이전트마다 마지막 버전
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
@@ -127,9 +132,11 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 - `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
-- 실행기(`executor`)는 둘이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
+- 실행기(`executor`)는 셋이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
   - `CLAUDE_CLI`: 코드를 고치는 작업을 맡는다. 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다.
-  - `SPRING_AI`: 이슈를 읽기만 하는 [분석](#분석)을 맡는다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. 도구나 가격이 맞지 않으면 422다.
+  - `CODEX_CLI`: 코드를 고치는 작업을 맡는다. `openai-api-key`만 쓸 수 있다. ChatGPT 구독으로는 실행하지 않는다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. `allowedTools`에는 [아래의 표기](#codex의-도구)만 적을 수 있다.
+  - `SPRING_AI`: 이슈를 읽기만 하는 [분석](#분석)을 맡는다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. `CODEX_CLI`처럼 모델의 가격이 있어야 한다.
+  - 도구나 가격이 맞지 않으면 422다.
 - 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
 - 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
 - `selection`은 자원을 고르는 방식이다. 적지 않으면 `FIXED`다. 왜 그 자원을 골랐는지는 시도의 `resourceReason`에 남는다.
@@ -138,7 +145,20 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
   - `AUTOMATIC`: `resources`를 적지 않는다. 실행기가 쓸 수 있는 자원 가운데 구독을 API key보다 먼저 쓴다. 그 안에서는 한도의 초기화나 `last-day`가 가까운 것부터 쓴다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
-- 비용은 Claude Code가 가격표로 계산한 추정이다. 구독으로 실행하면 실제 청구액이 아니다.
+- 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
+
+### Codex의 도구
+
+Codex에는 도구마다 허용하는 설정이 없다. image에 든 hook([`AllowTools.java`](docker/agent/codex/AllowTools.java))이 도구를 쓰기 전마다 `allowedTools`와 맞춰 보고 막는다.
+
+- `Edit`나 `Write`: 파일을 고치고, 만들고, 지운다. Codex에서는 도구 하나(`apply_patch`)라 나누지 못한다.
+- `Read`: 읽기만 하는 명령(`cat`, `rg`, `grep`, `ls`, `sed -n '1,80p'` 등). Codex에는 파일을 읽는 도구가 따로 없다. 없으면 파일을 거의 읽지 못한다.
+- `Bash(./gradlew *)`: 그렇게 시작하는 명령. `*`는 끝에만 둔다. 끝에 없으면 똑같은 명령만이다. `Bash`는 모든 명령이다.
+- `&&`, `;`, `|`로 이은 명령은 하나씩 모두 허용해야 실행한다. 파일로 보내기(`>`), `$(...)`, 변수, background처럼 hook이 뜻을 분명히 알 수 없는 것은 거절한다. 그런 명령이 필요하면 `Bash`를 적는다.
+- Codex는 hook이 실패하면 막지 않고 그대로 실행한다. 서버가 그것을 보면 실행을 멈추고 시도를 `FAILED`로 끝낸다. 이미 실행한 명령은 되돌리지 못한다. 그래서 container가 마지막 경계다.
+- `Edit`와 `Bash(git status *)` 같은 git 명령을 함께 허용하면, git의 설정 파일을 만들어 다른 명령을 실행하게 할 수 있다. 명령을 정말로 막으려면 git도 뺀다.
+- 오래 걸리는 명령의 끝을 기다리지 않고 Codex가 일을 마치면, 그 명령은 도중에 끝난다. 시도는 성공으로 남고, 결과는 서버의 [검증](#검증)이 본다.
+- 인터넷 검색과 하위 agent는 껐다.
 
 ## 자원
 
@@ -157,13 +177,18 @@ ade:
       credential: <key>
       concurrency: 2              # 이 자원으로 동시에 실행할 수 있는 수. 기본은 1이다.
       budget-usd: 20              # 이 자원으로 쓸 수 있는 추정 비용의 합. API key에만 적는다.
+    - name: openai-key
+      type: openai-api-key
+      credential: <key>
+      budget-usd: 20
 ```
 
-- 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다. `openai-api-key`는 등록만 된다. 이것을 쓰는 실행기는 아직 없다.
-- 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. Claude Code는 금액 상한을 넘긴 뒤에 멈추기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
+- 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다.
+- 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. 금액 상한을 넘긴 것은 모델의 답을 받은 뒤에야 알기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 멈췄다, Codex를 도중에 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
 - 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 쓸 수 있는 자원이 하나도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
 - 사용 한도에 걸린 자원은 초기화 시각까지 쓰지 않는다. 시각을 읽지 못했으면 한 시간 뒤에 다시 쓰고, 또 걸리면 다시 한 시간을 기다린다. 횟수는 제한하지 않는다.
-- 사용률은 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
+- OpenAI의 API key는 잔액이 없거나 지출 상한에 닿은 것을 한도에 걸린 것으로 본다. 잠깐의 요청 제한은 Codex가 몇 분 동안 다시 시도하고, 그래도 안 되면 `FAILED`다.
+- 사용률은 구독으로 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
 - 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
 - `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도, 마지막으로 한도에 걸린 때를 본다.
 
@@ -172,7 +197,7 @@ ade:
 agent는 실행 시도마다 새로 띄운 Docker container 안에서만 돈다. Docker 28 이상이 필요하다. worker를 켜기 전에 한 번 준비한다. 준비되지 않았으면 서버가 뜨지 않는다.
 
 ```
-docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code가 든 image
+docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code, Codex가 든 image
 docker compose -f docker/compose.yml up -d --wait  # agent의 network와 허용한 주소만 이어 주는 proxy. MySQL도 함께 뜬다.
 ```
 
@@ -188,7 +213,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
 - **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업이 쓸 Gradle 파일을 바꿀 수 있다. 믿는 저장소의 작업만 맡긴다.
-- 대상 저장소에 든 Claude Code의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
+- 대상 저장소에 든 Claude Code와 Codex의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
 - 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. 함께 실행하는 container의 volume에는 이름 뒤에 `-2`처럼 번호가 붙으므로, 번호만 다른 이름은 쓰지 않는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
 - 서버를 시작할 때, 지난번에 이 서버가 띄운 container가 남아 있으면 지운다.
 
@@ -258,7 +283,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
-- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않거나 실행기가 `CLAUDE_CLI`가 아니면 422다.
+- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않거나 실행기가 `SPRING_AI`면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
@@ -375,4 +400,4 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
 ```
 
-token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 `claude`(`src/test/resources/fake-claude/claude`)로, 실제 Claude Code의 인자와 출력 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.

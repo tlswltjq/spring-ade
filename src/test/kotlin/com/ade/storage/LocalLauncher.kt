@@ -6,13 +6,13 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
-// container 없이, 작업 공간에서 명령을 바로 실행한다. claude는 가짜(src/test/resources/fake-claude)로 바꾼다. bash가 필요하다.
+// container 없이, 작업 공간에서 명령을 바로 실행한다. claude와 codex는 가짜(src/test/resources/fake-claude, fake-codex)로 바꾼다. bash가 필요하다.
 class LocalLauncher : AgentLauncher {
     // 띄운 차례대로다.
     val started: MutableList<Started> = CopyOnWriteArrayList()
 
     override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent {
-        val local: List<String> = if (command.first() == "claude") listOf("bash", SCRIPT.path) + command.drop(1) else command
+        val local: List<String> = SCRIPTS[command.first()]?.let { listOf("bash", it.path) + command.drop(1) } ?: command
         val process: Process = ProcessBuilder(local)
             .directory(workspace.directory.toFile())
             .apply { environment().putAll(environment) }
@@ -34,6 +34,7 @@ class LocalLauncher : AgentLauncher {
     }
 
     companion object {
-        private val SCRIPT = File(checkNotNull(LocalLauncher::class.java.getResource("/fake-claude/claude")).toURI())
+        private val SCRIPTS: Map<String, File> = listOf("claude", "codex")
+            .associateWith { File(checkNotNull(LocalLauncher::class.java.getResource("/fake-$it/$it")).toURI()) }
     }
 }

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# 가짜 codex. 실제 CLI(0.180.0)의 `codex app-server`와 같은 순서와 형식으로 주고받는다. token을 쓰지 않는다.
+# 무엇을 할지는 prompt에 "fake-codex: <이름>"으로 적는다. 없으면 success다.
+set -u
+
+[ "$#" -eq 1 ] && [ "$1" = app-server ] || { echo "error: unexpected argument '$*'" >&2; exit 2; }
+[ -n "${CODEX_API_KEY:-}" ] && [ -n "${ADE_ALLOWED_TOOLS:-}" ] || { echo "error: missing environment variable" >&2; exit 1; }
+
+# 요청을 하나 받는다. 기대한 것이 아니면 끝난다.
+receive() {
+    IFS= read -r line || exit 0
+    [[ "$line" == *"\"method\":\"$1\""* ]] || { echo "error: expected $1, got $line" >&2; exit 1; }
+}
+notify() { echo "{\"method\":\"$1\",\"params\":{\"threadId\":\"thread_1\",\"turnId\":\"turn_1\",$2}}"; }
+# 도구 호출의 id, 상태, 적은 글.
+hook() { notify hook/completed "\"run\":{\"id\":\"pre-tool-use:0:/etc/codex/hooks:$1\",\"eventName\":\"preToolUse\",\"status\":\"$2\",\"entries\":[${3:-}]}"; }
+tool() { notify item/started "\"item\":{\"type\":\"${2:-commandExecution}\",\"id\":\"$1\",\"command\":\"/bin/bash -c ls\",\"status\":\"inProgress\"}"; }
+message() { notify item/completed "\"item\":{\"type\":\"agentMessage\",\"id\":\"msg_$RANDOM\",\"text\":\"$1\"}"; }
+# 그때까지 쓴 token 전부. 입력(cache를 포함), cache에서 읽은 것, cache에 쓴 것, 출력.
+tokens() { notify thread/tokenUsage/updated "\"tokenUsage\":{\"total\":{\"totalTokens\":$(($1 + $4)),\"inputTokens\":$1,\"cachedInputTokens\":$2,\"cacheWriteInputTokens\":$3,\"outputTokens\":$4,\"reasoningOutputTokens\":1},\"last\":{}}"; }
+end() { notify turn/completed "\"turn\":{\"id\":\"turn_1\",\"items\":[],\"status\":\"$1\",\"error\":${2:-null}}"; }
+fail() { end failed "{\"message\":\"$1\",\"codexErrorInfo\":$2,\"additionalDetails\":null}"; }
+# 멈추라는 요청을 기다린다.
+interrupted() { receive turn/interrupt; echo '{"id":4,"result":{}}'; end interrupted; }
+
+receive initialize
+echo '{"id":1,"result":{"userAgent":"ade/0.180.0 (Ubuntu 26.4.0; x86_64) dumb (ade; 1)","codexHome":"/home/agent/.codex"}}'
+receive initialized
+receive thread/start
+[[ "$line" == *'"model":"gpt-6.2-sol"'* ]] || { echo '{"id":2,"error":{"code":-32600,"message":"모르는 모델이다"}}'; cat > /dev/null; exit 0; }
+echo '{"id":2,"result":{"thread":{"id":"thread_1"},"model":"gpt-6.2-sol"}}'
+receive turn/start
+prompt="$(sed 's/.*"type":"text","text":"\(.*\)"}\].*/\1/' <<<"$line")"
+scenario="$(sed -n 's/.*fake-codex: *\([a-z-]*\).*/\1/p' <<<"$prompt")"
+echo '{"id":3,"result":{"turn":{"id":"turn_1","status":"inProgress"}}}'
+notify turn/started '"turn":{"id":"turn_1"}'
+
+case "${scenario:-success}" in
+    success)
+        hook exec-1 completed; tool exec-1; tokens 100 30 7 1
+        echo "fake-codex가 고쳤다" >> fake-codex.txt
+        hook exec-2 completed; tool exec-2 fileChange; tokens 260 80 20 40
+        message "고치는 중"; message "fake-codex.txt를 고쳤다"
+        end completed
+        ;;
+    echo) message "$prompt"; end completed ;;
+    leak) message "key는 ${CODEX_API_KEY}다"; end completed ;;
+    denied)
+        hook exec-1 blocked '{"kind":"feedback","text":"허용하지 않은 도구입니다. 허용한 것: Edit.\nBash: curl https://example.com"}'
+        tokens 100 30 7 1; message "못 했다"; end completed
+        ;;
+    # hook이 오류로 끝났다. codex는 그대로 실행한다.
+    hook-failed) hook exec-1 failed; tool exec-1; tokens 100 30 7 1; interrupted ;;
+    # hook 없이 실행했다. 멈추기 전에 끝난다.
+    unchecked) tool exec-1; tokens 100 30 7 1; message "마쳤다"; end completed ;;
+    expensive) tokens 100 0 0 1; tokens 2500100 0 0 1; interrupted ;;
+    limit) tokens 100 30 7 1; fail "You exceeded your current quota" '"usageLimitExceeded"' ;;
+    too-many-requests) tokens 100 30 7 1; fail "too many requests" '{"responseTooManyFailedAttempts":{"httpStatusCode":429}}' ;;
+    unauthorized) fail "Incorrect API key" '{"httpConnectionFailed":{"httpStatusCode":401}}' ;;
+    # 다시 시도하면서 알려 준다.
+    wrong-key)
+        notify error '"error":{"message":"Reconnecting... 1/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":429}},"additionalDetails":"slow down"},"willRetry":true'
+        notify error '"error":{"message":"Reconnecting... 2/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":401}},"additionalDetails":"unexpected status 401"},"willRetry":true'
+        interrupted
+        ;;
+    # 응답을 받다가 끊겨 다시 불렀다.
+    reconnects)
+        notify error '"error":{"message":"Reconnecting... 1/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}},"additionalDetails":"stream closed"},"willRetry":true'
+        tokens 100 30 7 1; message "마쳤다"; end completed
+        ;;
+    disconnected) tokens 100 30 7 1; fail "stream disconnected" '{"responseStreamDisconnected":{"httpStatusCode":null}}' ;;
+    slow) tokens 100 30 7 1; interrupted ;;
+    # 멈추라는 요청은 듣지 않고 SIGTERM은 듣는다.
+    deaf) tokens 100 30 7 1; trap 'exit 143' TERM; while true; do sleep 0.1; done ;;
+    stuck) tokens 100 30 7 1; trap '' TERM; while true; do sleep 0.1; done ;;
+    # 멈추라고 하는 사이에 끝났다.
+    finishes-late) tokens 100 30 7 1; receive turn/interrupt; message "마쳤다"; end completed; echo '{"id":4,"error":{"code":-32600,"message":"no active turn"}}' ;;
+    dies) tokens 100 30 7 1; echo "panicked" >&2; exit 101 ;;
+    # 답을 기다리는 물음이다. 답하지 않으면 넘어가지 않는다.
+    asks)
+        echo '{"id":"q1","method":"item/commandExecution/requestApproval","params":{"itemId":"exec-1"}}'
+        IFS= read -r line
+        [[ "$line" == *'"id":"q1"'*'"error"'* ]] && message "거절됐다"
+        end completed
+        ;;
+    odd-output)
+        echo "JSON이 아니다"
+        echo '[]'
+        echo '{"method":"turn/unknown","params":null}'
+        echo '{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":5,"cachedInputTokens":9}}}}'
+        message "끝"; end completed
+        ;;
+    *) echo "error: 모르는 이름: $scenario" >&2; exit 1 ;;
+esac
+
+# 입력이 닫히면 끝난다.
+cat > /dev/null
