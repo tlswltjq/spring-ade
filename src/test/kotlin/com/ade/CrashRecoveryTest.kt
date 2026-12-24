@@ -135,6 +135,35 @@ class CrashRecoveryTest(
         verifyAnalyses()
     }
 
+    @Test
+    @DisplayName("Ctrl+C나 SIGTERM으로 멈추면 바로 agent를 지우고 끝난다. 실행하던 작업은 실패가 아니고, 다시 켜면 이어 간다")
+    fun stopsAgentsAndResumes() {
+        createImage()
+        createOrigin()
+        start()
+        waitUntilUp()
+        registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
+        repeat(WORKERS) { submit("slow") }
+        // terminal의 Ctrl+C와 Gradle은 서버가 띄운 docker 명령에도 신호를 보낸다. kill은 서버에만 보낸다.
+        for ((round: Int, withChildren: Boolean) in listOf(true, false).withIndex()) {
+            waitUntil(Duration.ofMinutes(1), "agent가 뜨지 않았다") { runningAgents() == WORKERS }
+
+            val process: Process = checkNotNull(server)
+            if (withChildren) process.descendants().toList().forEach { it.destroy() }
+            process.destroy()
+
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS)) { "서버가 끝나지 않았다. ${log.path}" }
+            assertEquals(emptyList<String>(), containers())
+            assertEquals(List(WORKERS) { listOf("RUNNING", "-", "${round + 1}") }, rows("select concat_ws('|', status, ifnull(failure_reason, '-'), (select count(*) from task_attempt a where a.task_id = t.id)) from task t"))
+            start()
+            waitUntilUp()
+        }
+        waitUntil(Duration.ofMinutes(1), "작업을 이어 가지 않았다") { rows("select id from task_attempt where status = 'RUNNING' and attempt_number = 3").size == WORKERS }
+    }
+
+    // agent가 도는 container의 수.
+    private fun runningAgents(): Int = containers().count { "claude" in docker.run(root, "top", it) }
+
     private fun verify() {
         val tasks: List<List<String>> = rows("select concat_ws('|', id, status, ifnull(pr_url, '-'), ifnull(failure_reason, '-')) from task order by created_at")
         for ((id: String, status: String, prUrl: String, reason: String) in tasks) {
@@ -211,9 +240,9 @@ class CrashRecoveryTest(
         assertEquals(201, post("/analyses", """{"repo":"octo/sample","issue":$issue,"agent":"analyst"}""").statusCode())
     }
 
-    private fun submit() {
+    private fun submit(scenario: String = "works") {
         val issue: Int = ++issues
-        gitHub.issues[issue] = "할 일\n\nfake-claude: works"
+        gitHub.issues[issue] = "할 일\n\nfake-claude: $scenario"
         assertEquals(201, post("/tasks", """{"repo":"octo/sample","issue":$issue}""").statusCode())
     }
 

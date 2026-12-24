@@ -6,6 +6,7 @@ import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 // 금방 끝나는 명령(git, docker)을 한 번 실행하고 표준 출력을 돌려준다. 실패하면 IllegalStateException, 시간을 넘기면 CommandTimeoutException이다.
+// 밖에서 온 신호로 끝났으면 InterruptedException이다. 서버를 Ctrl+C로 멈추면 서버가 띄운 명령도 신호를 받는다. 실패로 저장하지 않고, 다시 켰을 때 이어 간다.
 class CommandLine(
     private val program: String,
     private val timeout: Duration,
@@ -56,6 +57,7 @@ class CommandLine(
             val name = "$program ${arguments.firstOrNull { SUBCOMMAND.matches(it) }.orEmpty()}"
             if (!finished) throw CommandTimeoutException("$name: ${timeout.toSeconds()}초 안에 끝나지 않았다")
             if (Files.size(output) > maxBytes) return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = true)
+            if (process.exitValue() in SIGNALED) throw InterruptedException("$name: 신호를 받고 끝났다")
             check(process.exitValue() in successCodes) { "$name: exit ${process.exitValue()}\n${read(errors, MAX_ERROR_BYTES)}" }
             return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = false)
         } finally {
@@ -81,6 +83,8 @@ class CommandLine(
 
     companion object {
         private const val SIZE_CHECK_NANOS = 100_000_000L
+        // SIGINT와 SIGTERM으로 끝난 명령의 exit code.
+        private val SIGNALED = setOf(130, 143)
         private const val MAX_ERROR_BYTES = 1024 * 1024
         private val SUBCOMMAND = Regex("[a-z][a-z-]*")
     }

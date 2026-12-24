@@ -4,6 +4,7 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ContainerSettings
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
@@ -244,7 +245,7 @@ class DockerAgentContainersTest(
         repeat(3) {
             val cancel = CancelSignal().apply { send() }
 
-            val result: CheckResult? = ContainerCheckRunner(containers)
+            val result: CheckResult? = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
                 .run(attempt("att_1"), workspace, "ade-agent", CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
 
             assertEquals("취소했습니다.", result?.reason)

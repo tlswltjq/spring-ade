@@ -99,6 +99,8 @@ class DockerAgentContainers(
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
             // 신호를 agent까지 넘기고, agent가 띄운 process를 거둔다.
             add("--init")
+            // 서버를 Ctrl+C로 멈추면 docker 명령도 신호를 받는다. container에 넘기면 agent가 끝나, 서버가 agent의 실패로 저장한다. 멈추는 것은 서버만 한다(AgentContainer.signal).
+            add("--sig-proxy=false")
             addAll(listOf("--label", "$SERVER_LABEL=$serverId"))
             addAll(listOf("--label", "ade.task=${attempt.taskId.value}", "--label", "ade.attempt=${attempt.id.value}"))
             // 출력은 서버가 읽는다. Docker에 따로 남기지 않는다.

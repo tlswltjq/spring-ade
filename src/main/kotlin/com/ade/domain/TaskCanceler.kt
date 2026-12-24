@@ -25,17 +25,20 @@ class TaskCanceler(
                 // 그사이 worker가 꺼냈다. 실행 중인 작업으로 취소한다.
             }
         }
-        // 신호는 RUNNING이 보이기 전에 열린다. 저장하기 전에 찾아 둔다.
-        // 나중에 찾으면 그사이 끝나고 다시 맡겨진 다음 실행을 멈출 수 있다.
-        val signal: CancelSignal? = cancelSignals.find(id)
-        // 저장이 끝난 뒤에 신호를 보낸다. 신호를 받은 worker가 작업을 끝낼 때 DB에 취소가 있어야 CANCELED가 된다.
-        val requested: Boolean = checkNotNull(transactionTemplate.execute { taskRepository.requestCancel(id, Instant.now(clock)) })
+        var signal: CancelSignal? = null
+        val requested: Boolean = checkNotNull(
+            transactionTemplate.execute {
+                // 취소를 저장하면 커밋할 때까지 작업의 행이 잠긴다. 그동안 실행이 끝나거나 바뀌지 않으므로, 이때 찾은 것이 취소한 그 실행의 신호다.
+                taskRepository.requestCancel(id, Instant.now(clock)).also { if (it) signal = cancelSignals.find(id) }
+            },
+        )
         if (!requested) {
             // 그사이 한도에 걸려 다시 기다리게 됐으면 기다리는 작업으로 취소한다.
             if (taskReader.read(id).status == TaskStatus.QUEUED) return cancel(id)
             throw TaskNotCancelableException()
         }
         // 신호가 없는데 RUNNING이면 멈출 worker가 없다(DB 오류로 끝을 저장하지 못했다). 버려진 작업을 정리할 때 CANCELED로 끝난다(AbandonedTaskRecoverer).
+        // 저장이 끝난 뒤에 보낸다. 신호를 받은 worker가 작업을 끝낼 때 DB에 취소가 있어야 CANCELED가 된다.
         signal?.send()
         return taskReader.read(id)
     }

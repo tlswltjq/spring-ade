@@ -76,6 +76,8 @@ class PullRequestWriterTest {
         assertEquals("```\n@Test \"```\"\n```\n@\u200BTest", quoted("```\n@Test \"```\"\n```\n@Test"))
         assertEquals("```a``` x\n@\u200BService", quoted("```a``` x\n@Service"))
         assertTrue(quoted("가".repeat(70_000)).length < 60_000)
+        // 글자 하나의 가운데를 자르면 GitHub에 보낼 수 없는 글이 된다.
+        listOf("", "a").forEach { assertTrue(isWellFormed(quoted(it + "😀".repeat(30_000)))) }
     }
 
     private fun quoted(response: String): String =

@@ -154,6 +154,8 @@ class CodexCliAgentRunnerTest(
 
         // 다시 불러 성공해도 끊긴 호출이 쓴 것은 모른다.
         assertEquals("SUCCEEDED false", run("reconnects").let { "${it.outcome} ${it.usage!!.complete}" })
+        // 성공했으면 모델을 불렀다. token을 알려 주지 않았거나 값이 빠졌으면 0이 아니라 모르는 것이다.
+        listOf("no-tokens", "odd-output").forEach { assertEquals("SUCCEEDED false", run(it).let { result -> "${result.outcome} ${result.usage!!.complete}" }, it) }
     }
 
     @Test

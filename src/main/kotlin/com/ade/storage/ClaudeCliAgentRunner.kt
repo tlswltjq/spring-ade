@@ -1,7 +1,6 @@
 package com.ade.storage
 
 import com.ade.domain.AgentJob
-import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
@@ -9,12 +8,9 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.BillingType
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.rethrowIfInterrupted
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import org.slf4j.Logger
-import org.slf4j.LoggerFactory
 import tools.jackson.databind.json.JsonMapper
 
 // Claude Code의 CLI(claude -p)를 한 번 실행한다. prompt는 표준 입력으로 넣고 결과는 표준 출력에서 읽는다.
@@ -25,8 +21,6 @@ class ClaudeCliAgentRunner(
     // 시간을 넘겼거나 취소한 agent에 멈추라는 신호를 보내고 기다리는 시간.
     private val grace: Duration = Duration.ofSeconds(20),
 ) : AgentRunner {
-    private val log: Logger = LoggerFactory.getLogger(javaClass)
-
     override fun run(job: AgentJob): AgentResult {
         val agent: AgentProfile = job.assignment.agent.profile
         val resource: AgentResource = job.assignment.reservation.resource
@@ -34,12 +28,7 @@ class ClaudeCliAgentRunner(
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper)
 
-        val running: RunningAgent = try {
-            launcher.start(job.attempt, job.workspace, job.image, command(agent, sessionId), environment(resource, credential))
-        } catch (e: Exception) {
-            rethrowIfInterrupted(e)
-            throw AgentNotStartedException(e)
-        }
+        val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(resource, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credential, output::accept)
         // 시간 안에 스스로 끝났는지.
@@ -54,17 +43,7 @@ class ClaudeCliAgentRunner(
         }
         streams.join()
 
-        val result: AgentResult = toResult(job, output, finished, sessionId, running.image)
-        if (result.deniedTools.isNotEmpty()) {
-            log.warn("허용하지 않은 도구를 거절했다: attempt={} {}", job.attempt.id.value, result.deniedTools)
-        }
-        if (result.outcome != AgentOutcome.SUCCEEDED) {
-            log.warn(
-                "agent가 성공하지 못했다: attempt={} outcome={} exit={} {}\n{}",
-                job.attempt.id.value, result.outcome, process.exitValue(), result.failureReason, streams.errors,
-            )
-        }
-        return result
+        return toResult(job, output, finished, sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
     }
 
     private fun command(agent: AgentProfile, sessionId: String): List<String> = buildList {

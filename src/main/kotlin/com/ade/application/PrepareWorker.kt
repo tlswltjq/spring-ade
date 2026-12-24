@@ -21,7 +21,7 @@ class PrepareWorker(
         resourceRegistrar.register()
         workspaceManager.cleanUp()
         val removed: Int = agentContainers.removeAll()
-        workspaceCleaner.cleanFinished()
+        workspaceCleaner.cleanUnused()
         return removed
     }
 }

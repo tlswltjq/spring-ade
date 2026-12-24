@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
 import com.ade.testAttempt
 import java.nio.file.Files
@@ -28,7 +29,7 @@ class ContainerCheckRunnerTest(
     }
 
     private val launcher = LocalLauncher()
-    private val runner = ContainerCheckRunner(launcher)
+    private val runner = ContainerCheckRunner(launcher, ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")))
     private val workspace = Workspace(directory, "branch", directory)
 
     @Test
@@ -74,6 +75,14 @@ class ContainerCheckRunnerTest(
 
         assertTrue(result.output.length <= 4000)
         assertTrue(result.output.endsWith("end"), result.output.takeLast(50))
+    }
+
+    @Test
+    @DisplayName("agent가 파일에 적은 인증 정보가 출력에 나와도 가린다")
+    fun masksCredentials() {
+        Files.writeString(directory.resolve("leak.txt"), "token은 agent-secret이다")
+
+        assertEquals("token은 ***이다", run("cat leak.txt; exit 1").output)
     }
 
     @Test

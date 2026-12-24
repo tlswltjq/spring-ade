@@ -11,9 +11,12 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.ContextClosedEvent
+import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.scheduling.annotation.SchedulingConfigurer
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import org.springframework.scheduling.config.FixedDelayTask
 import org.springframework.scheduling.config.ScheduledTaskRegistrar
 
@@ -29,6 +32,7 @@ class WorkerScheduler(
     private val runNextAnalysis: RunNextAnalysis,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val recoverAbandonedTasks: RecoverAbandonedTasks,
+    private val scheduler: ThreadPoolTaskScheduler,
     @param:Value("\${ade.worker.concurrency:1}") private val concurrency: Int,
     @param:Value("\${ade.worker.interval:1s}") private val interval: Duration,
     // 테스트가 첫 회차를 미룰 때 쓴다.
@@ -40,6 +44,13 @@ class WorkerScheduler(
         repeat(concurrency) { registrar.addFixedDelayTask(FixedDelayTask(::run, interval, initialDelay)) }
         // 하나만 둔다. RUNNING으로 남은 분석을 끊긴 것으로 보기 때문이다(RunNextAnalysis).
         registrar.addFixedDelayTask(FixedDelayTask(::analyze, interval, initialDelay))
+    }
+
+    // 서버가 멈추기 시작하면 하던 일을 바로 끊는다(interrupt). 그대로 두면 Spring이 30초를 기다리고 그동안 agent가 token을 쓴다.
+    // Spring은 끊긴 일이 container를 지우고 끝날 때까지 30초까지 기다린다. 끊긴 작업은 다시 켰을 때 이어 간다(InterruptedTaskStartup).
+    @EventListener(ContextClosedEvent::class)
+    fun stop() {
+        scheduler.scheduledThreadPoolExecutor.shutdownNow()
     }
 
     private fun run() {

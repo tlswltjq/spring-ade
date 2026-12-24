@@ -53,7 +53,8 @@ class PullRequestWriter {
     private fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"
         val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(response)) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
-        return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH) + "\n\n(길어서 뒤를 잘랐다)"
+        // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
+        return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
     }
 
     // 단어를 지우면 그 앞의 단어가 새로 이슈 번호 앞에 올 수 있다. 예: "fix: closes #12". 더 지울 것이 없을 때까지 한다.

@@ -13,6 +13,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
+import com.ade.domain.CancelSignal
 import com.ade.domain.CancelSignals
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
@@ -42,9 +43,12 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -865,6 +869,51 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("끝을 저장하지 못한 작업을 다시 기다리게 할 때 작업 공간을 지운다. 기다리다 취소하면 지울 사람이 없다")
+    fun removesWorkspaceOfAbandonedTask() {
+        insertTask("tsk_1", status = "RUNNING")
+        insertAttempt("att_1", "tsk_1", number = 1, status = "RUNNING")
+        workspaceManager.remaining += "tsk_1"
+
+        assertEquals(1, recoverAbandonedTasks.execute().resumed)
+
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
+    }
+
+    @Test
+    @DisplayName("취소를 저장하기를 기다리는 사이에 다음 실행이 시작했으면 그 실행을 멈춘다")
+    fun cancelsRunThatIsRunningWhenSaved() {
+        val id = TaskId("tsk_1")
+        insertTask(id.value, status = "RUNNING")
+        val previous: CancelSignal = cancelSignals.open(id)
+        val locked = CountDownLatch(1)
+        val next: CancelSignal = Executors.newSingleThreadExecutor().use { executor ->
+            val canceled: Future<*> = checkNotNull(
+                transactionTemplate.execute {
+                    taskRepository.lock(id)
+                    val canceled: Future<*> = executor.submit {
+                        locked.countDown()
+                        cancelTask.execute(id)
+                    }
+                    locked.await()
+                    // 취소가 이 잠금을 기다릴 때까지 둔다.
+                    Thread.sleep(500)
+                    // 앞의 실행이 한도에 걸려 끝나고, 다른 worker가 다시 꺼냈다.
+                    cancelSignals.close(id, previous)
+                    cancelSignals.open(id)
+                    canceled
+                },
+            )
+            canceled.get(10, TimeUnit.SECONDS)
+            checkNotNull(cancelSignals.find(id))
+        }
+
+        assertFalse(previous.isReceived)
+        assertTrue(next.isReceived)
+    }
+
+    @Test
     @DisplayName("검증하는 중에 취소하면 push하지 않는다. 다시 맡기면 agent를 다시 실행하지 않고 검증부터 한다")
     fun cancelsWhileChecking() {
         insertTask("tsk_1")
@@ -942,12 +991,13 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("worker를 켤 때, 끝난 작업의 작업 공간 가운데 다시 쓸 결과가 없는 것을 지운다")
+    @DisplayName("worker를 켤 때, 다시 쓸 결과가 없는 작업 공간을 지운다")
     fun removesWorkspacesOfFinishedTasks() {
         // 작업의 상태와 마지막 시도의 상태.
         val finished = listOf("PR_OPENED" to "SUCCEEDED", "NO_CHANGES" to "SUCCEEDED", "FAILED" to "TIMED_OUT", "FAILED" to "INTERRUPTED", "CANCELED" to "CANCELED")
+        val unusable = listOf("QUEUED" to "INTERRUPTED", "PUSHED" to "SUCCEEDED")
         val usable = listOf("QUEUED" to "SUCCEEDED", "FAILED" to "SUCCEEDED", "CANCELED" to "SUCCEEDED")
-        (finished + usable).forEachIndexed { index, (status, attempt) ->
+        (finished + unusable + usable).forEachIndexed { index, (status, attempt) ->
             insertTask("tsk_$status$attempt", issue = index + 1, status = status)
             insertAttempt("att_$index", "tsk_$status$attempt", number = 1, status = attempt)
             workspaceManager.remaining += "tsk_$status$attempt"

@@ -62,12 +62,15 @@ class CodexSession(
     val deniedTools: List<String> get() = denied
 
     // 모델을 부르는 중에 멈췄거나 연결이 끊겼으면 그 호출의 token은 알 수 없다. API가 거절한 요청은 token을 쓰지 않는다.
+    // 성공했는데 token을 알려 주지 않았으면 쓰지 않은 것이 아니라 모르는 것이다.
     val usage: AgentUsage
         get() = AgentUsage(
             listOfNotNull(tokens?.let { usageOf(it) }),
             complete = !disconnected &&
-                (violation == CodexViolation.REQUEST_REJECTED || end?.let { it.succeeded || it.limitExceeded || it.rejected } == true),
+                (violation == CodexViolation.REQUEST_REJECTED || end?.let { (it.succeeded && hasTokens) || it.limitExceeded || it.rejected } == true),
         )
+
+    private val hasTokens: Boolean get() = listOf("inputTokens", "outputTokens").all { tokens?.path(it)?.isIntegralNumber == true }
 
     fun open() = request(INITIALIZE, "initialize", mapOf("clientInfo" to mapOf("name" to "ade", "version" to "1")))
 
