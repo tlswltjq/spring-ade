@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.exists
@@ -51,6 +53,28 @@ class GitWorkspaceManagerTest(
         commit("main의 내용")
         git.run(origin, "checkout", "-b", "develop")
         commit("develop의 내용")
+    }
+
+    @Test
+    @DisplayName("같은 저장소의 작업 여럿이 함께 받고, push하고, 지워도 서로 실패하지 않는다")
+    fun worksConcurrentlyOnOneClone() {
+        val barrier = CyclicBarrier(8)
+        Executors.newFixedThreadPool(8).use { executor ->
+            (1..8).map { number ->
+                executor.submit {
+                    val task: Task = task("tsk_$number")
+                    barrier.await()
+                    repeat(3) { round ->
+                        manager.prepare(task).directory.resolve("file.txt").writeText("$number $round")
+                        assertTrue(manager.push(task, "commit"))
+                        manager.remove(task)
+                    }
+                }
+            }.forEach { it.get() }
+        }
+
+        (1..8).forEach { assertEquals("$it 2", git.run(origin, "show", "ade/task-tsk_$it:file.txt")) }
+        assertEquals(emptyList<TaskId>(), manager.findAll())
     }
 
     @Test

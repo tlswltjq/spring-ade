@@ -1,10 +1,13 @@
 package com.ade.application
 
 import com.ade.FakePullRequests
-import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
+import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.CancelSignal
+import com.ade.domain.CancelSignals
 import com.ade.domain.PullRequestRejectedException
+import com.ade.domain.TaskId
 import com.ade.testAgent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -25,6 +28,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 class OpenPendingPullRequestsTest(
     @param:Autowired private val openPendingPullRequests: OpenPendingPullRequests,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
@@ -36,6 +40,22 @@ class OpenPendingPullRequestsTest(
         pullRequests.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
+
+    @Test
+    @DisplayName("다른 worker가 지금 PR을 여는 작업은 건드리지 않는다")
+    fun skipsTaskBeingOpened() {
+        insert("tsk_1", 1, "PUSHED")
+        val signal: CancelSignal = cancelSignals.open(TaskId("tsk_1"))
+
+        openPendingPullRequests.execute()
+        assertEquals("PUSHED", status("tsk_1"))
+
+        cancelSignals.close(TaskId("tsk_1"), signal)
+        openPendingPullRequests.execute()
+        assertEquals("PR_OPENED", status("tsk_1"))
+    }
+
+    private fun status(id: String): String = jdbcClient.sql("select status from task where id = ?").param(id).query(String::class.java).single()
 
     @Test
     @DisplayName("PR이 있으면 그 주소를 쓰고, 없으면 저장해 둔 검증과 응답으로 연다. GitHub가 거절하면 FAILED, 닿지 않으면 그대로 두고 나머지를 계속한다")

@@ -26,7 +26,7 @@ class RunNextTask(
         try {
             run(claimed)
         } finally {
-            cancelSignals.close(claimed.task.id)
+            cancelSignals.close(claimed.task.id, claimed.cancel)
         }
         return true
     }

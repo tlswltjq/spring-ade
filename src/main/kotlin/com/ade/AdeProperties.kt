@@ -25,6 +25,8 @@ class AdeProperties(
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
         val maxInterruptions: Int = 3,
+        // 이 서버가 함께 실행하는 작업의 수.
+        val concurrency: Int = 1,
     )
 
     class Repository(

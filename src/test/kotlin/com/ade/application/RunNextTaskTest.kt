@@ -12,6 +12,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
+import com.ade.domain.CancelSignals
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
@@ -32,6 +33,7 @@ import com.ade.testAgent
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -39,6 +41,8 @@ import java.util.concurrent.locks.LockSupport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -65,6 +69,8 @@ class RunNextTaskTest(
     @param:Autowired private val prepareWorker: PrepareWorker,
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val cancelTask: CancelTask,
+    @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
+    @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val taskRepository: TaskRepository,
@@ -78,6 +84,9 @@ class RunNextTaskTest(
 ) {
     @BeforeEach
     fun clean() {
+        // 꺼내기만 하고 끝까지 실행하지 않은 테스트가 신호를 열어 둔다. 같은 id의 작업을 다시 넣기 전에 닫는다.
+        jdbcClient.sql("select id from task").query(String::class.java).list().filterNotNull().map { TaskId(it) }
+            .forEach { id -> cancelSignals.find(id)?.let { cancelSignals.close(id, it) } }
         // delete로 지우지 않는다. 지운 행의 흔적이 index에 잠시 남아, 같은 id의 시도를 다시 넣는 트랜잭션이
         // 옆 자리까지 잠그고 다른 작업의 시도를 기다리게 한다. 실제로는 id가 겹치지 않고 시도를 지우지 않는다.
         // 외래 키가 가리키는 table은 비어 있어도 truncate하지 못해, 같은 연결에서 그 검사를 잠시 끈다.
@@ -387,7 +396,7 @@ class RunNextTaskTest(
         try {
             transactionTemplate.executeWithoutResult {
                 // 첫 트랜잭션이 작업을 잠그고 끝나지 않은 동안 다른 연결이 꺼낸다.
-                val first: Task? = taskRepository.lockNextQueued()
+                val first: Task? = taskRepository.lockQueued(TaskId("tsk_1"))
                 val second: ClaimedTask? = pool.submit(Callable { taskClaimer.claim() }).get()
 
                 assertEquals("tsk_1", first?.id?.value)
@@ -396,6 +405,77 @@ class RunNextTaskTest(
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    @DisplayName("자원이 없는 에이전트의 작업은 기다리게 두고 뒤의 작업을 먼저 꺼낸다. agent가 이미 끝난 작업은 자원이 없어도 꺼낸다")
+    fun skipsTaskWithoutResource() {
+        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        listOf("tsk_1", "tsk_2", "tsk_3", "tsk_4").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
+        jdbcClient.sql("update task set agent_name = 'api' where id = 'tsk_3'").update()
+        insertAttempt("att_4", "tsk_4", number = 1, status = "SUCCEEDED")
+        workspaceManager.remaining += "tsk_4"
+
+        // claude-main의 자리는 하나다.
+        assertEquals(listOf("tsk_1", "tsk_3", "tsk_4", null), List(4) { taskClaimer.claim()?.task?.id?.value })
+        assertEquals("QUEUED|-|-", task("tsk_2"))
+    }
+
+    @Test
+    @DisplayName("앞의 실행이 아직 끝나지 않은 작업은 다시 맡겨도 그 실행이 끝난 뒤에 꺼낸다")
+    fun waitsForPreviousRunOfTask() {
+        insertTask("tsk_1")
+        val previous: ClaimedTask = checkNotNull(taskClaimer.claim())
+        // 앞의 worker가 실패를 저장하고 작업 공간을 지우는 사이에 사람이 다시 맡겼다.
+        jdbcClient.sql("update task_attempt set status = 'FAILED'").update()
+        jdbcClient.sql("update task set status = 'QUEUED'").update()
+
+        assertNull(taskClaimer.claim())
+
+        cancelSignals.close(TaskId("tsk_1"), previous.cancel)
+        val next: ClaimedTask = checkNotNull(taskClaimer.claim())
+        assertEquals(2, next.attempt.number)
+        // 늦게 닫아도 다음 실행의 신호는 그대로다.
+        cancelSignals.close(TaskId("tsk_1"), previous.cancel)
+        assertSame(next.cancel, cancelSignals.find(TaskId("tsk_1")))
+    }
+
+    @Test
+    @DisplayName("작업을 꺼내다가 저장하지 못하면 기다리는 작업으로 남고, 다음에 다시 꺼낸다")
+    fun claimsAgainAfterFailedClaim() {
+        insertTask("tsk_1")
+        jdbcClient.sql("alter table task_attempt add constraint ck_test check (attempt_number < 0)").update()
+        try {
+            assertThrows(Exception::class.java) { runNextTask.execute() }
+        } finally {
+            jdbcClient.sql("alter table task_attempt drop check ck_test").update()
+        }
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 뒤 검증의 결과를 저장하지 못한 작업은 FAILED로 끝내고, 다시 맡기면 검증부터 한다")
+    fun recoversTaskAbandonedAfterAgent() {
+        insertTask("tsk_1")
+        jdbcClient.sql("rename table task_attempt_check to task_attempt_check_moved").update()
+        try {
+            assertThrows(Exception::class.java) { runNextTask.execute() }
+        } finally {
+            jdbcClient.sql("rename table task_attempt_check_moved to task_attempt_check").update()
+        }
+        assertEquals("RUNNING|-|-", task("tsk_1"))
+
+        assertEquals(1, recoverAbandonedTasks.execute().failed)
+        assertEquals("FAILED|agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다.|-", task("tsk_1"))
+        retryTask.execute(TaskId("tsk_1"))
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("tsk_1"), agentRunner.ran)
     }
 
     @Test
@@ -573,9 +653,18 @@ class RunNextTaskTest(
         assertEquals("RUNNING|-|-", task("tsk_1"))
         agentRunner.reset()
 
-        assertEquals(TaskStatus.CANCELED, cancelTask.execute(TaskId("tsk_1")).status)
-        assertEquals("1|CANCELED|실행의 끝을 저장하지 못한 작업을 취소했습니다.|-", attempt("tsk_1"))
+        assertEquals(TaskStatus.RUNNING, cancelTask.execute(TaskId("tsk_1")).status)
+        // 다른 연결에서 보아도 끝나 있을 때 지운다. 지우는 동안에는 다시 맡겨도 꺼내지 않게 신호가 열려 있다.
+        var seenWhileRemoving = ""
+        workspaceManager.onRemove = {
+            seenWhileRemoving = CompletableFuture.supplyAsync { "${task("tsk_1")} ${cancelSignals.find(TaskId("tsk_1")) != null}" }.get()
+        }
+        assertEquals(1, recoverAbandonedTasks.execute().canceled)
+        assertEquals("CANCELED|-|- true", seenWhileRemoving)
+        assertFalse("tsk_1" in workspaceManager.remaining)
+        assertEquals("1|INTERRUPTED|실행의 끝을 저장하지 못했습니다.|-", attempt("tsk_1"))
         retryTask.execute(TaskId("tsk_1"))
+        workspaceManager.onRemove = {}
         repeat(2) { runNextTask.execute() }
 
         listOf("tsk_1", "tsk_2").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }

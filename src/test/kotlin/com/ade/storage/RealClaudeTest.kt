@@ -38,7 +38,7 @@ class RealClaudeTest(
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val name = "ade-test-${UUID.randomUUID()}"
     private val containers = DockerAgentContainers(
-        ContainerSettings("ade-agent", "ade-proxy", 3128, name, "2g", mavenCentralMirror = null),
+        ContainerSettings("ade-agent", "ade-proxy", 3128, name, concurrency = 1, "2g", mavenCentralMirror = null),
         TargetRepositories(emptyList()),
         WorkspaceRoot(temp.resolve("ade")),
     )

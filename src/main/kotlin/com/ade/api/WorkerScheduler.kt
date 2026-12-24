@@ -5,15 +5,20 @@ import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RunNextTask
 import com.ade.domain.Recovery
+import java.time.Duration
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.scheduling.annotation.SchedulingConfigurer
+import org.springframework.scheduling.config.FixedDelayTask
+import org.springframework.scheduling.config.ScheduledTaskRegistrar
 
 // Presentation 레이어. HTTP 요청 대신 시간이 Business를 호출한다.
-// 기다리는 작업을 하나씩 꺼내 실행하고, 그때마다 ade.worker.interval만큼 쉰다.
-// scheduler thread가 하나라 이 서버에서 동시에 실행하는 작업은 하나다. 남은 PR을 여는 일도 작업과 작업 사이에만 한다.
+// ade.worker.concurrency만큼의 worker가 저마다 기다리는 작업을 하나씩 꺼내 끝까지 실행하고, 그때마다 ade.worker.interval만큼 쉰다.
+// 남은 일을 정리하는 것은 다른 thread에서 돈다(AdeConfiguration.schedulerThreads).
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @ConditionalOnWorker
@@ -21,12 +26,17 @@ class WorkerScheduler(
     private val runNextTask: RunNextTask,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val recoverAbandonedTasks: RecoverAbandonedTasks,
-) {
+    @param:Value("\${ade.worker.concurrency:1}") private val concurrency: Int,
+    @param:Value("\${ade.worker.interval:1s}") private val interval: Duration,
+    // 테스트가 첫 회차를 미룰 때 쓴다.
+    @param:Value("\${ade.worker.initial-delay:0s}") private val initialDelay: Duration,
+) : SchedulingConfigurer {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // initial-delay는 테스트가 첫 회차를 미룰 때 쓴다.
-    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "\${ade.worker.interval:1s}")
-    fun run() {
+    override fun configureTasks(registrar: ScheduledTaskRegistrar) =
+        repeat(concurrency) { registrar.addFixedDelayTask(FixedDelayTask(::run, interval, initialDelay)) }
+
+    private fun run() {
         try {
             runNextTask.execute()
         } catch (e: InterruptedException) {
