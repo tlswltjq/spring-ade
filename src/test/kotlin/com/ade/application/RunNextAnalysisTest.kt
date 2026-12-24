@@ -5,6 +5,7 @@ import com.ade.FakeRepositorySnapshots
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AnalysisId
+import com.ade.domain.AnalysisNotCancelableException
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.ModelCallException
@@ -47,6 +48,7 @@ class RunNextAnalysisTest(
     @param:Autowired private val submitAnalysis: SubmitAnalysis,
     @param:Autowired private val getAnalysis: GetAnalysis,
     @param:Autowired private val runNextAnalysis: RunNextAnalysis,
+    @param:Autowired private val cancelAnalysis: CancelAnalysis,
     @param:Autowired private val submitTask: SubmitTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val registerAgent: RegisterAgent,
@@ -76,7 +78,7 @@ class RunNextAnalysisTest(
 
         assertEquals(0, runNextAnalysis.execute())
 
-        with(getAnalysis.execute(id)) {
+        with(getAnalysis.execute(id).record) {
             assertEquals("SUCCEEDED|나눈다|null|2|1", "${analysis.status}|$summary|$failureReason|$modelCalls|$toolCalls")
             assertEquals("claude-opus-5-6|anthropic-key|${FakeRepositorySnapshots.COMMIT}", "$model|$resourceName|$commit")
             assertEquals(listOf("a|A를 고친다|작다|[README.md]", "b|B를 고친다|따로다|[README.md]"), proposals.map { it.proposal }.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}" })
@@ -95,13 +97,13 @@ class RunNextAnalysisTest(
         val empty: AnalysisId = submit(1)
         model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","proposals":[]}""")
         runNextAnalysis.execute()
-        with(getAnalysis.execute(empty)) { assertEquals("SUCCEEDED 이미 되어 있다 0", "${analysis.status} $summary ${proposals.size}") }
+        with(getAnalysis.execute(empty).record) { assertEquals("SUCCEEDED 이미 되어 있다 0", "${analysis.status} $summary ${proposals.size}") }
 
         // 요청은 갔는데 답을 받지 못했다.
         val lost: AnalysisId = submit(2)
         model.endless = { throw ModelCallException("답을 받지 못했습니다.", mayHaveUsedTokens = true, RuntimeException()) }
         runNextAnalysis.execute()
-        with(getAnalysis.execute(lost)) {
+        with(getAnalysis.execute(lost).record) {
             assertEquals("FAILED 답을 받지 못했습니다. false 0 1.200000", "${analysis.status} $failureReason ${usage?.complete} ${usage?.models?.size} $chargedUsd")
         }
 
@@ -109,7 +111,7 @@ class RunNextAnalysisTest(
         val early: AnalysisId = submit(3)
         snapshots.onTake = { error("clone 실패") }
         runNextAnalysis.execute()
-        with(getAnalysis.execute(early)) { assertEquals("FAILED null 0.000000", "${analysis.status} $usage $chargedUsd") }
+        with(getAnalysis.execute(early).record) { assertEquals("FAILED null 0.000000", "${analysis.status} $usage $chargedUsd") }
     }
 
     @Test
@@ -118,11 +120,11 @@ class RunNextAnalysisTest(
         val id: AnalysisId = submit(1)
         model.endless = { throw InterruptedException() }
         assertThrows(InterruptedException::class.java) { runNextAnalysis.execute() }
-        assertEquals(AnalysisStatus.RUNNING, getAnalysis.execute(id).analysis.status)
+        assertEquals(AnalysisStatus.RUNNING, getAnalysis.execute(id).record.analysis.status)
 
         assertEquals(1, runNextAnalysis.execute())
 
-        with(getAnalysis.execute(id)) {
+        with(getAnalysis.execute(id).record) {
             assertEquals(AnalysisStatus.INTERRUPTED, analysis.status)
             assertTrue("서버가 멈췄거나" in failureReason!!)
             assertEquals(BigDecimal("1.200000"), chargedUsd)
@@ -130,6 +132,41 @@ class RunNextAnalysisTest(
         assertEquals(1, model.received.size)
         assertEquals(0, runNextAnalysis.execute())
     }
+
+    @Test
+    @DisplayName("실행 중에 취소하면 모델을 더 부르지 않고 CANCELED로 끝낸다. 그때까지 쓴 만큼만 뺀다")
+    fun stopsWhenCanceled() {
+        val id: AnalysisId = submit(1)
+        model.onSend = { cancelAnalysis.execute(id) }
+        model.replies += reply("read_file", """{"path":"README.md"}""")
+        model.replies += reply("submit_plan", PLAN)
+
+        runNextAnalysis.execute()
+
+        assertEquals("CANCELED null null 1 1 0.060000 0", canceled(id))
+        assertEquals(1, model.received.size)
+        assertEquals("0|0.000000|0.060000", usage())
+    }
+
+    @Test
+    @DisplayName("취소를 받은 뒤에 나온 제안은 저장하지 않는다. 그사이 서버가 멈췄어도 CANCELED로 끝낸다")
+    fun keepsCancelPromise() {
+        val planned: AnalysisId = submit(1)
+        model.onSend = { cancelAnalysis.execute(planned) }
+        model.replies += reply("submit_plan", PLAN)
+        runNextAnalysis.execute()
+        assertEquals("CANCELED null null 1 0 0.060000 0", canceled(planned))
+
+        val stopped: AnalysisId = submit(2)
+        model.onSend = { cancelAnalysis.execute(stopped) }
+        model.endless = { throw InterruptedException() }
+        assertThrows(InterruptedException::class.java) { runNextAnalysis.execute() }
+        assertEquals(1, runNextAnalysis.execute())
+        assertEquals("CANCELED null null null null 1.200000 0", canceled(stopped))
+    }
+
+    private fun canceled(id: AnalysisId): String =
+        with(getAnalysis.execute(id).record) { "${analysis.status} $summary $failureReason $modelCalls $toolCalls $chargedUsd ${proposals.size}" }
 
     @Test
     @DisplayName("결과를 저장하지 못하면 제안도 남지 않고, 다음에 INTERRUPTED로 끝낸다")
@@ -143,7 +180,7 @@ class RunNextAnalysisTest(
 
         assertEquals(1, count("analysis_proposal"))
         assertEquals(1, runNextAnalysis.execute())
-        assertEquals(AnalysisStatus.INTERRUPTED, getAnalysis.execute(id).analysis.status)
+        assertEquals(AnalysisStatus.INTERRUPTED, getAnalysis.execute(id).record.analysis.status)
     }
 
     @Test
@@ -156,7 +193,7 @@ class RunNextAnalysisTest(
         assertNotNull(taskClaimer.claim())
 
         runNextAnalysis.execute()
-        assertEquals(AnalysisStatus.QUEUED, getAnalysis.execute(id).analysis.status)
+        assertEquals(AnalysisStatus.QUEUED, getAnalysis.execute(id).record.analysis.status)
         assertEquals(0, model.received.size)
 
         jdbcClient.sql("update task_attempt set status = 'FAILED', charged_usd = 0 where status = 'RUNNING'").update()
@@ -165,7 +202,7 @@ class RunNextAnalysisTest(
         model.onSend = { assertNull(taskClaimer.claim(), "분석이 예약한 만큼 모자라 작업이 기다린다") }
         model.replies += reply("submit_plan", PLAN)
         runNextAnalysis.execute()
-        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).analysis.status)
+        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).record.analysis.status)
     }
 
     @ParameterizedTest
@@ -190,21 +227,57 @@ class RunNextAnalysisTest(
                 jdbcClient.sql("select name from resource where name = 'anthropic-key' for update").query(String::class.java).single()
                 (if (taskFirst) listOf(claimTask, analyze) else listOf(analyze, claimTask)).forEach { start ->
                     running += pool.submit<Boolean>(start)
-                    waitForLockWaits(running.size)
+                    waitForLockWaits(running.size, "select name from resource%for update")
                 }
             }
             running.forEach { it.get() }
         }
 
-        assertEquals(if (taskFirst) AnalysisStatus.QUEUED else AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).analysis.status)
+        assertEquals(if (taskFirst) AnalysisStatus.QUEUED else AnalysisStatus.SUCCEEDED, getAnalysis.execute(id).record.analysis.status)
         assertEquals(if (taskFirst) 1 else 0, count("task_attempt where status = 'RUNNING'"))
     }
 
-    // 자원의 행을 기다리는 연결이 그만큼 될 때까지 기다린다.
-    private fun waitForLockWaits(expected: Int) {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    @DisplayName("취소와 끝내기가 겹치면 먼저 잠근 쪽을 따른다. 받은 취소는 CANCELED로 끝나고, 끝난 뒤의 취소는 거절한다")
+    fun cancelsAtTheEnd(cancelFirst: Boolean) {
+        val id: AnalysisId = submit(1)
+        val asked = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        model.onSend = { asked.countDown(); assertTrue(answered.await(10, TimeUnit.SECONDS)) }
+        model.replies += reply("submit_plan", PLAN)
+        val waits: Array<String> = arrayOf("update analysis set status = 'CANCELED'%", "select cancel_requested from analysis%for update")
+
+        Executors.newFixedThreadPool(2).use { pool ->
+            val running: Future<Int> = pool.submit<Int> { runNextAnalysis.execute() }
+            assertTrue(asked.await(10, TimeUnit.SECONDS))
+            lateinit var cancel: Future<Boolean>
+            // 분석의 행을 잠가 두고, 둘이 정해 둔 순서로 그 앞에서 기다릴 때 푼다.
+            transactionTemplate.executeWithoutResult {
+                jdbcClient.sql("select id from analysis where id = ? for update").param(id.value).query(String::class.java).single()
+                val startCancel: () -> Unit = {
+                    cancel = pool.submit<Boolean> { try { cancelAnalysis.execute(id); true } catch (_: AnalysisNotCancelableException) { false } }
+                }
+                (if (cancelFirst) listOf(startCancel, answered::countDown) else listOf(answered::countDown, startCancel)).forEachIndexed { index, start ->
+                    start()
+                    waitForLockWaits(index + 1, *waits)
+                }
+            }
+            running.get()
+            assertEquals(cancelFirst, cancel.get())
+        }
+
+        assertEquals(if (cancelFirst) "CANCELED 0" else "SUCCEEDED 2", with(getAnalysis.execute(id).record) { "${analysis.status} ${proposals.size}" })
+    }
+
+    // 이 모양의 문장으로 잠금을 기다리는 연결이 그만큼 될 때까지 기다린다.
+    private fun waitForLockWaits(expected: Int, vararg statements: String) {
         val deadline: Instant = Instant.now().plusSeconds(10)
-        while (count("information_schema.processlist where id <> connection_id() and info like 'select name from resource%for update'") < expected) {
-            assertTrue(Instant.now().isBefore(deadline), "자원의 행을 기다리지 않는다")
+        fun waiting(): Int = statements.sumOf {
+            jdbcClient.sql("select count(*) from information_schema.processlist where id <> connection_id() and info like ?").param(it).query(Int::class.java).single()
+        }
+        while (waiting() < expected) {
+            assertTrue(Instant.now().isBefore(deadline), "잠금을 기다리지 않는다")
             Thread.sleep(20)
         }
     }
@@ -223,9 +296,9 @@ class RunNextAnalysisTest(
 
         runNextAnalysis.execute()
 
-        assertTrue("ade.repositories" in failure(getAnalysis.execute(gone)))
-        assertTrue("ade.resources" in failure(getAnalysis.execute(broken)))
-        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(fine).analysis.status)
+        assertTrue("ade.repositories" in failure(getAnalysis.execute(gone).record))
+        assertTrue("ade.resources" in failure(getAnalysis.execute(broken).record))
+        assertEquals(AnalysisStatus.SUCCEEDED, getAnalysis.execute(fine).record.analysis.status)
     }
 
     private fun failure(record: AnalysisRecord): String {

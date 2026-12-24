@@ -1,0 +1,4 @@
+# Windows의 git은 받을 때 줄바꿈을 CRLF로 바꾸기도 한다. 그러면 gradlew와 container에서 쓰는 파일이 Linux에서 실행되지 않는다.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -92,7 +92,7 @@ class AnalysisApiTest(
         jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 2, null, '둘째', '이유 2', '[]'), (?, 1, 'auth', '첫째', '이유 1', '[\"a.kt\"]')").params(id, id).update()
 
         val expected = """
-            {"id":"$id","repo":"octo/sample","issue":7,"agent":"analyst","status":"SUCCEEDED","summary":"나눈다",
+            {"id":"$id","repo":"octo/sample","issue":7,"agent":"analyst","status":"SUCCEEDED","cancelRequested":false,"waiting":null,"summary":"나눈다",
              "proposals":[{"number":1,"scope":"auth","instruction":"첫째","reason":"이유 1","evidenceFiles":["a.kt"],"decision":null,"taskId":null,"decidedAt":null},
                           {"number":2,"scope":null,"instruction":"둘째","reason":"이유 2","evidenceFiles":[],"decision":null,"taskId":null,"decidedAt":null}],
              "failureReason":null,"commit":"abc","agentVersion":1,"model":"m1","resource":"anthropic-key","resourceReason":"이유","modelCalls":2,"toolCalls":3,
@@ -102,6 +102,38 @@ class AnalysisApiTest(
         val found = json.readTree(get(id).body()) as ObjectNode
         found.remove("createdAt")
         assertEquals(json.readTree(expected), found)
+    }
+
+    @Test
+    @DisplayName("기다리는 이유를 자원마다 보여 준다. 차례만 기다리면 없다")
+    fun showsWhyWaiting() {
+        val id: String = json.readTree(post(REQUEST).body())["id"].asString()
+        assertEquals("null", json.readTree(get(id).body())["waiting"].toString())
+
+        // 예산 100달러 가운데 1달러가 남아 1.2달러를 예약할 수 없다.
+        jdbcClient.sql(
+            "insert into analysis (id, repo, issue_number, agent_name, status, created_at, resource_name, charged_usd) " +
+                "values ('ana_old', 'octo/sample', 999, 'analyst', 'SUCCEEDED', utc_timestamp(6), 'anthropic-key', 99)",
+        ).update()
+        val expected = """{"agentRegistered":true,"resources":[{"name":"anthropic-key","reason":"BUDGET","until":null}]}"""
+        assertEquals(expected, json.readTree(get(id).body())["waiting"].toString())
+    }
+
+    @Test
+    @DisplayName("기다리는 분석은 바로 취소하고, 실행 중이면 취소를 받아 둔다. 끝난 분석은 취소할 수 없다")
+    fun cancelsAnalysis() {
+        fun answer(response: HttpResponse<String>): String =
+            json.readTree(response.body()).let { "${response.statusCode()} ${it["status"].asString()} ${it["cancelRequested"]} ${it["finishedAt"]?.isNull == false}" }
+
+        val waiting: String = json.readTree(post(REQUEST).body())["id"].asString()
+        assertEquals("200 CANCELED false true", answer(cancel(waiting)))
+        assertProblem(cancel(waiting), 409, "ADE-026")
+        assertProblem(cancel("ana_none"), 404, "ADE-021")
+
+        // 취소했으므로 다른 에이전트로 맡길 수 있다.
+        val running: String = json.readTree(post("""{"repo":"octo/sample","issue":7,"agent":"other-analyst"}""").body())["id"].asString()
+        jdbcClient.sql("update analysis set status = 'RUNNING' where id = ?").param(running).update()
+        repeat(2) { assertEquals("202 RUNNING true false", answer(cancel(running))) }
     }
 
     @Test
@@ -120,6 +152,9 @@ class AnalysisApiTest(
         HttpRequest.newBuilder(URI("http://127.0.0.1:$port/analyses")).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
         HttpResponse.BodyHandlers.ofString(),
     )
+
+    private fun cancel(id: String): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/analyses/$id/cancel")).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())
 
     private fun get(id: String): HttpResponse<String> =
         http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/analyses/$id")).build(), HttpResponse.BodyHandlers.ofString())

@@ -16,16 +16,18 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 ## 실행
 
-JDK 21과 MySQL 8.4가 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
+JDK 21, Docker 28 이상, git이 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
 
 ```
-SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/ade \
-SPRING_DATASOURCE_USERNAME=<사용자> \
-SPRING_DATASOURCE_PASSWORD=<비밀번호> \
+docker compose -f docker/compose.yml build agent       # agent가 도는 image
+docker compose -f docker/compose.yml up -d --wait      # MySQL 8.4와 proxy
+cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소와 token을 채운다
 ./gradlew bootRun
 ```
 
-DB 접속 정보처럼 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둘 수도 있다. 이 파일은 commit하지 않는다.
+- 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`).
+- MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 고친다. `docker compose -f docker/compose.yml down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
+- 직접 설치한 MySQL 8.4를 쓰려면 proxy만 띄우고(`up -d --wait proxy`), `ade-local.yml`에 그 접속 정보를 적는다.
 
 agent를 실행하려면 아래의 [worker](#worker) 설정과 [실행할 환경](#agent를-실행할-환경)도 필요하다. 준비되지 않았으면 서버가 뜨지 않는다. 작업을 접수하고 조회하기만 하려면 `ade.worker.enabled`를 `false`로 둔다.
 
@@ -189,7 +191,7 @@ agent는 실행 시도마다 새로 띄운 Docker container 안에서만 돈다.
 
 ```
 docker compose -f docker/compose.yml build agent   # JDK 21, git, Claude Code, Codex가 든 image
-docker compose -f docker/compose.yml up -d         # agent의 network와 허용한 주소만 이어 주는 proxy
+docker compose -f docker/compose.yml up -d --wait  # agent의 network와 허용한 주소만 이어 주는 proxy. MySQL도 함께 뜬다.
 ```
 
 구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`에 자원의 `credential`로 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
@@ -218,8 +220,11 @@ ade:
 ```
 
 ```
-ADE_EXTRA_ALLOWED_HOSTS="mirror.example.com" docker compose -f docker/compose.yml up -d
+echo 'ADE_EXTRA_ALLOWED_HOSTS=mirror.example.com' >> docker/.env
+docker compose -f docker/compose.yml up -d --wait
 ```
+
+`docker/.env`는 commit하지 않는다. compose가 띄울 때마다 읽으므로 한 번만 적으면 된다.
 
 ## 검증
 
@@ -309,11 +314,12 @@ curl localhost:8080/analyses/<id>
 ```
 
 - 접수하면 201과 `QUEUED` 분석을 돌려준다. 같은 이슈의 분석이 진행 중(`QUEUED`, `RUNNING`)이면 새로 만들지 않고 200과 그 분석을 돌려준다. 그 분석의 에이전트가 다르면 409다.
-- 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다. 예산은 저절로 돌아오지 않으므로, `GET /resources`에서 남은 금액이 상한의 1.2배보다 적으면 `budget-usd`를 올려야 실행된다.
+- 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다. 예산은 저절로 돌아오지 않으므로, 남은 금액이 상한의 1.2배보다 적으면 `budget-usd`를 올려야 실행된다. 지금 쓸 수 없는 이유는 작업과 같이 `waiting`에서 본다. 차례만 기다리면 `null`이다.
 - 모델은 저장소의 기준 branch와 같은 저장소의 이슈를 읽기만 한다. 이슈는 저장소에 권한이 있는 사람이 쓴 글만 본다.
 - 끝나면 `SUCCEEDED`이고 `summary`와 `proposals`가 있다. 제안마다 `scope`, `instruction`, 묶은 이유(`reason`), 근거로 읽은 파일(`evidenceFiles`)이 있다. 바꿀 것이 없다고 보았으면 `proposals`가 비어 있고 `summary`에 이유가 있다.
 - 시간과 금액의 상한은 에이전트에, 모델 호출 수(40번)와 도구 호출 수(150번)의 상한은 설정 `ade.analysis`에 있다. 하나라도 닿으면 `FAILED`이고 `failureReason`에 남는다. 다음 호출이 예약한 금액(상한의 1.2배)을 넘길 수 있으면 미리 멈춘다.
 - 분석하는 중에 서버가 멈추면 `INTERRUPTED`로 끝난다. 쓴 양을 알 수 없어 예약한 금액을 모두 예산에서 뺀다. 저절로 다시 실행하지 않으므로 필요하면 새로 맡긴다.
+- `POST /analyses/<id>/cancel`로 취소한다. 기다리던 분석은 바로 `CANCELED`가 되고 200이다. 실행 중이면 202로 받아 두고, 이미 보낸 모델 호출의 답을 받은 뒤에 멈춘다. 답을 기다리지 않고 끊으면 쓴 token을 알 수 없기 때문이다. 취소를 받은 뒤에 나온 제안은 저장하지 않는다. 그사이 서버가 멈췄어도 `INTERRUPTED`가 아니라 `CANCELED`로 끝나고, 이때는 예약한 금액을 모두 뺀다. 이미 끝난 분석이면 409다.
 
 제안은 사람이 고른 것만 작업이 된다. 번호는 `proposals`의 `number`다.
 

@@ -7,6 +7,7 @@ import com.ade.domain.AgentNotRegisteredException
 import com.ade.domain.AgentNotSuitableException
 import com.ade.domain.AgentRejectedException
 import com.ade.domain.AgentRejection
+import com.ade.domain.AnalysisNotCancelableException
 import com.ade.domain.AnalysisNotFoundException
 import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentAgentException
@@ -99,6 +100,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(ActiveAnalysisExistsException::class)
     fun analysisSubmitConflict(e: ActiveAnalysisExistsException): ResponseEntity<Any> = respond(ErrorCode.ANALYSIS_SUBMIT_CONFLICT)
+
+    @ExceptionHandler(AnalysisNotCancelableException::class)
+    fun analysisNotCancelable(e: AnalysisNotCancelableException): ResponseEntity<Any> = respond(ErrorCode.ANALYSIS_NOT_CANCELABLE)
 
     @ExceptionHandler(ProposalNotFoundException::class)
     fun proposalNotFound(e: ProposalNotFoundException): ResponseEntity<Any> = respond(ErrorCode.PROPOSAL_NOT_FOUND)

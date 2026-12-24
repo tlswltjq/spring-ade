@@ -15,6 +15,8 @@ class AnalysisJob(
     val repository: TargetRepository,
     val issueNumber: Int,
     val assignment: AgentAssignment,
+    // 취소를 받았는지. 모델을 부르거나 도구를 실행하기 전마다 본다.
+    val canceled: () -> Boolean = { false },
 )
 
 class AnalysisResult(

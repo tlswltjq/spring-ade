@@ -42,11 +42,12 @@ enum class ErrorCode(
     AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
     INVALID_ANALYSIS_REQUEST("ADE-020", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수여야 하고, agent는 반드시 적어야 합니다."),
     ANALYSIS_NOT_FOUND("ADE-021", HttpStatus.NOT_FOUND, "분석이 없습니다."),
-    DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝난 뒤 다시 맡겨 주세요."),
+    DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝나거나 취소한 뒤 다시 맡겨 주세요."),
     // 접수하는 동안 같은 이슈의 다른 분석이 연달아 끝났다. 다시 요청하면 된다.
     ANALYSIS_SUBMIT_CONFLICT("ADE-023", HttpStatus.CONFLICT, "같은 이슈의 분석 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
     PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
     PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 버렸거나 다른 내용으로 맡긴 제안입니다."),
+    ANALYSIS_NOT_CANCELABLE("ADE-026", HttpStatus.CONFLICT, "이미 끝난 분석은 취소할 수 없습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
