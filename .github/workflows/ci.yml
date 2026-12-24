@@ -41,7 +41,7 @@ jobs:
       - name: image와 proxy 준비
         run: |
           docker compose -f docker/compose.yml build agent
-          docker compose -f docker/compose.yml up -d
+          docker compose -f docker/compose.yml up -d --wait
       - name: container 테스트
         run: ./gradlew containerTest --no-daemon
       - name: 서버를 강제로 끝내고 다시 켜는 테스트
