@@ -2,10 +2,14 @@ package com.ade
 
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
+import com.ade.domain.AnalysisLimits
+import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgent
 import com.ade.domain.GitHubConnection
+import com.ade.domain.ModelPrice
+import com.ade.domain.ModelPrices
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
@@ -52,6 +56,16 @@ class AdeConfiguration {
     @Bean
     fun resourceCredentials(properties: AdeProperties): ResourceCredentials =
         ResourceCredentials(properties.resources.associate { it.name to it.credential })
+
+    @Bean
+    fun modelPrices(properties: AdeProperties): ModelPrices =
+        ModelPrices(properties.modelPrices.mapValues { (_, price) -> ModelPrice(price.input, price.output, price.cacheRead, price.cacheWrite) })
+
+    @Bean
+    fun analysisLimits(properties: AdeProperties): AnalysisLimits = AnalysisLimits(properties.analysis.maxModelCalls, properties.analysis.maxToolCalls)
+
+    @Bean
+    fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)
 
     @Bean
     fun defaultAgent(properties: AdeProperties): DefaultAgent = DefaultAgent(properties.defaultAgent?.ifBlank { null })

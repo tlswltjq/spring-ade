@@ -7,6 +7,7 @@ import com.ade.application.SubmitTask
 import com.ade.domain.Submission
 import com.ade.domain.Task
 import com.ade.domain.TaskId
+import com.ade.domain.TaskOrder
 import java.net.URI
 import java.time.Instant
 import org.springframework.http.HttpStatus
@@ -32,11 +33,11 @@ class TaskController(
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
 
         val scope: String? = request.scope
-        if (scope != null && !SCOPE.matches(scope)) {
+        if (scope != null && !TaskOrder.SCOPE.matches(scope)) {
             throw InvalidTaskRequestException()
         }
         val instruction: String? = request.instruction
-        if (instruction != null && (instruction.isBlank() || instruction.length > MAX_INSTRUCTION_LENGTH)) {
+        if (instruction != null && (instruction.isBlank() || instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH)) {
             throw InvalidTaskRequestException()
         }
 
@@ -66,12 +67,6 @@ class TaskController(
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
         private val REPO = Regex("(?=.{3,200}$)[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
-
-        // 길이는 table의 scope column(50자)에 맞춘다.
-        private val SCOPE = Regex("[a-z0-9-]{1,50}")
-
-        // table의 instruction column에 맞춘다.
-        private const val MAX_INSTRUCTION_LENGTH = 4000
     }
 }
 

@@ -93,4 +93,10 @@ class TaskOrder(
     val scope: String?,
     val instruction: String?,
     val agentName: String,
-)
+) {
+    companion object {
+        // 길이는 table의 column에 맞춘다.
+        val SCOPE = Regex("[a-z0-9-]{1,50}")
+        const val MAX_INSTRUCTION_LENGTH = 4000
+    }
+}

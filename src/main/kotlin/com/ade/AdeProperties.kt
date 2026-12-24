@@ -21,6 +21,10 @@ class AdeProperties(
     val workspace: Workspace? = null,
     val container: Container = Container(),
     val worker: Worker = Worker(),
+    val analysis: Analysis = Analysis(),
+    val anthropic: Anthropic = Anthropic(),
+    // 모델의 이름과 가격. API는 금액을 알려 주지 않아 여기의 값으로 계산한다.
+    val modelPrices: Map<String, Price> = emptyMap(),
 ) {
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
@@ -80,5 +84,23 @@ class AdeProperties(
         val gradleVolume: String = "ade-gradle",
         val memory: String = "4g",
         val mavenCentralMirror: String? = null,
+    )
+
+    // 분석 하나의 상한. 시간과 금액의 상한은 에이전트에 있다.
+    class Analysis(
+        val maxModelCalls: Int = 40,
+        val maxToolCalls: Int = 150,
+    )
+
+    class Anthropic(
+        val apiUrl: String = "https://api.anthropic.com",
+    )
+
+    // token 100만 개의 가격(달러).
+    class Price(
+        val input: BigDecimal,
+        val output: BigDecimal,
+        val cacheRead: BigDecimal,
+        val cacheWrite: BigDecimal,
     )
 }
