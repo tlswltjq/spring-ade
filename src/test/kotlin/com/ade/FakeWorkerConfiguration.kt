@@ -5,13 +5,13 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
-import com.ade.domain.ChangePublisher
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueReader
+import com.ade.domain.PullRequests
 import com.ade.domain.Task
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
@@ -31,7 +31,8 @@ class FakeWorkerConfiguration {
     fun agentRunner(): FakeAgentRunner = FakeAgentRunner()
 
     @Bean
-    fun changePublisher(): FakeChangePublisher = FakeChangePublisher()
+    @Primary
+    fun fakePullRequests(): FakePullRequests = FakePullRequests()
 
     @Bean
     @Primary
@@ -76,35 +77,39 @@ class FakeAgentRunner : AgentRunner {
     }
 }
 
-class FakeChangePublisher : ChangePublisher {
-    // PR을 열 때 넘겨받은 검증. "폴더: 명령"이다.
-    val checks: MutableList<String> = CopyOnWriteArrayList()
+class FakePullRequests : PullRequests {
+    // 연 PR의 본문.
+    val bodies: MutableList<String> = CopyOnWriteArrayList()
+
+    // 본문에 적힌 검증. "폴더: 명령"이다.
+    val checks: List<String> get() = bodies.flatMap { CHECK.findAll(it).map { check -> "${check.groupValues[1]}: ${check.groupValues[2]}" } }
 
     @Volatile
-    lateinit var push: () -> Boolean
+    lateinit var find: (Task) -> String?
 
     @Volatile
-    lateinit var open: () -> String
+    lateinit var open: (Task) -> String
 
     init {
         reset()
     }
 
     fun reset() {
-        push = { true }
+        find = { null }
         open = { PR_URL }
-        checks.clear()
+        bodies.clear()
     }
 
-    override fun push(task: Task): Boolean = push.invoke()
+    override fun find(task: Task): String? = find.invoke(task)
 
-    override fun openPullRequest(task: Task, agentResponse: String?, checks: List<CheckRun>): String {
-        this.checks += checks.map { "${it.directory}: ${it.command}" }
-        return open.invoke()
+    override fun open(task: Task, title: String, body: String): String {
+        bodies += body
+        return open.invoke(task)
     }
 
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
+        private val CHECK = Regex("- `(.+)`에서 `(.+)`")
     }
 }
 
@@ -124,6 +129,21 @@ class FakeWorkspaceManager : WorkspaceManager {
     // agent가 바꾼 파일.
     @Volatile
     var changedFiles: List<String> = emptyList()
+
+    @Volatile
+    lateinit var push: () -> Boolean
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        remaining.clear()
+        changedFiles = listOf("auth/build.gradle.kts")
+        push = { true }
+    }
+
+    override fun push(task: Task, message: String): Boolean = push.invoke()
 
     override fun prepare(task: Task): Workspace {
         remaining += task.id.value

@@ -27,6 +27,10 @@ import org.junit.jupiter.api.io.TempDir
 class ContainerCheckRunnerTest(
     @param:TempDir private val directory: Path,
 ) {
+    init {
+        Files.createFile(directory.resolve("README.md"))
+    }
+
     private val launcher = LocalLauncher()
     private val runner = ContainerCheckRunner(launcher)
     private val workspace = Workspace(directory, "branch", directory)
@@ -34,7 +38,7 @@ class ContainerCheckRunnerTest(
     @Test
     @DisplayName("그 폴더 안에서 실행하고, exit code로 통과를 정한다. 인증 정보를 넘기지 않는다")
     fun runsInDirectory() {
-        Files.createDirectories(directory.resolve("my module"))
+        Files.createFile(Files.createDirectories(directory.resolve("my module")).resolve("a.txt"))
 
         val passed: CheckResult = run("pwd; echo error >&2", "my module")
         val failed: CheckResult = run("echo failed test; exit 3", "my module")
@@ -54,12 +58,16 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
-    @DisplayName("폴더가 없으면 실행하지 않고, 폴더가 다른 것으로 바뀌었으면 실패다")
+    @DisplayName("폴더에 파일이 없으면 실행하지 않고, 폴더가 다른 것으로 바뀌었으면 실패다")
     fun distinguishesDeletedFromReplaced() {
         Files.writeString(directory.resolve("file"), "")
         Files.createSymbolicLink(directory.resolve("link"), Path.of("nowhere"))
 
-        assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun("gone", "true", Duration.ofSeconds(30))))
+        Files.createDirectories(directory.resolve("empty/src"))
+
+        listOf("gone", "empty").forEach {
+            assertNull(runner.run(ATTEMPT, workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30))), it)
+        }
         listOf("file", "link").forEach { assertFalse(run("true", it).passed, it) }
     }
 

@@ -21,6 +21,8 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     )
     fun lockNextQueued(): TaskEntity?
 
+    fun findByStatusOrderByCreatedAt(status: String): List<TaskEntity>
+
     // DB의 상태가 from일 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

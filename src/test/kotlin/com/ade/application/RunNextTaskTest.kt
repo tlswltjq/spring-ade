@@ -1,9 +1,9 @@
 package com.ade.application
 
 import com.ade.FakeAgentRunner
-import com.ade.FakeChangePublisher
 import com.ade.FakeCheckRunner
 import com.ade.FakeIssueReader
+import com.ade.FakePullRequests
 import com.ade.FakeWorkspaceManager
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
@@ -53,7 +53,7 @@ class RunNextTaskTest(
     @param:Autowired private val finishInterruptedTasks: FinishInterruptedTasks,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val agentRunner: FakeAgentRunner,
-    @param:Autowired private val changePublisher: FakeChangePublisher,
+    @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val issueReader: FakeIssueReader,
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
@@ -73,11 +73,10 @@ class RunNextTaskTest(
         }
         jdbcClient.sql("delete from task").update()
         agentRunner.reset()
-        changePublisher.reset()
+        pullRequests.reset()
         issueReader.association = "OWNER"
         checkRunner.reset()
-        workspaceManager.remaining.clear()
-        workspaceManager.changedFiles = listOf("auth/build.gradle.kts")
+        workspaceManager.reset()
     }
 
     @Test
@@ -93,8 +92,9 @@ class RunNextTaskTest(
         assertTrue(runNextTask.execute())
 
         assertEquals("RUNNING|-|- / 1|RUNNING|-|-", during)
-        assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task("tsk_1"))
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_1"))
+        assertTrue(pullRequests.bodies.single().endsWith("고쳤다"))
         assertEquals(
             "kotlin-backend|CLAUDE_CLI|some-model|claude-main|SUBSCRIPTION|ade-agent@sha256:1|1.2.3|session-1|1",
             jdbcClient.sql(
@@ -229,21 +229,21 @@ class RunNextTaskTest(
         workspaceManager.changedFiles = listOf("auth/src/A.kt", "auth/src/B.kt", "gateway/C.kt", "authentication/D.kt", "README.md")
         runNextTask.execute()
         assertEquals(listOf("sample-image auth: ./gradlew unitTest", "sample-image gateway: ./gradlew test"), checkRunner.ran)
-        assertEquals(listOf("auth: ./gradlew unitTest", "gateway: ./gradlew test"), changePublisher.checks)
+        assertEquals(listOf("auth: ./gradlew unitTest", "gateway: ./gradlew test"), pullRequests.checks)
 
         checkRunner.reset()
-        changePublisher.reset()
+        pullRequests.reset()
         workspaceManager.changedFiles = listOf("README.md")
         runNextTask.execute()
-        assertEquals(emptyList<String>(), checkRunner.ran + changePublisher.checks)
+        assertEquals(emptyList<String>(), checkRunner.ran + pullRequests.checks)
 
         // agent가 폴더째 지워 실행하지 않은 것은 통과한 검증에 넣지 않는다.
         workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
         checkRunner.behavior = { if (it.directory == "auth") null else CheckResult(passed = true) }
         runNextTask.execute()
-        assertEquals(listOf("gateway: ./gradlew test"), changePublisher.checks)
+        assertEquals(listOf("gateway: ./gradlew test"), pullRequests.checks)
 
-        listOf("tsk_1", "tsk_2", "tsk_3").forEach { assertEquals("PR_OPENED|-|${FakeChangePublisher.PR_URL}", task(it)) }
+        listOf("tsk_1", "tsk_2", "tsk_3").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
     }
 
     @Test
@@ -251,7 +251,7 @@ class RunNextTaskTest(
     fun failsWhenCheckFails() {
         listOf("tsk_1", "tsk_2").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 2 - index) }
         workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
-        changePublisher.push = { throw AssertionError("push하면 안 된다") }
+        workspaceManager.push = { throw AssertionError("push하면 안 된다") }
 
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "앞" + "뒤".repeat(700)) }
         runNextTask.execute()
@@ -274,12 +274,12 @@ class RunNextTaskTest(
         insertTask("tsk_2", issue = 2, waitedSeconds = 2)
         insertTask("tsk_3", issue = 3, waitedSeconds = 1)
 
-        changePublisher.push = { false }
+        workspaceManager.push = { false }
         runNextTask.execute()
-        changePublisher.push = { throw IllegalStateException("push") }
+        workspaceManager.push = { throw IllegalStateException("push") }
         runNextTask.execute()
-        changePublisher.push = { true }
-        changePublisher.open = { throw IllegalStateException("open") }
+        workspaceManager.push = { true }
+        pullRequests.open = { throw IllegalStateException("open") }
         runNextTask.execute()
 
         assertEquals("NO_CHANGES|-|-", task("tsk_1"))

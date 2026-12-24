@@ -11,7 +11,7 @@ class Workspace(
     val gitDirectory: Path,
 )
 
-// 작업 공간을 만들고 지운다. 구현은 storage에 둔다.
+// 작업 공간을 만들고, 바뀐 것을 내보내고, 지운다. 구현은 storage에 둔다.
 interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     fun prepare(task: Task): Workspace
@@ -25,6 +25,10 @@ interface WorkspaceManager {
 
     // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
     fun removeIgnoredFiles(task: Task)
+
+    // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 바뀐 파일이 없으면 아무것도 하지 않고 false다.
+    // 내보내면 안 되는 것이 들어 있으면 ChangeRejectedException이다.
+    fun push(task: Task, message: String): Boolean
 
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)

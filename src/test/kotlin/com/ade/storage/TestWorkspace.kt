@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentCredential
 import com.ade.domain.GitHubConnection
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -25,8 +26,8 @@ fun createTestWorkspace(temp: Path, files: Map<String, String>): Workspace {
         listOf("init", "--quiet", "--initial-branch=main"), listOf("add", "."),
         listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
     ).forEach { git.run(origin, *it.toTypedArray()) }
-    val gitHub = GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = null)
-    return GitWorkspaceManager(gitHub, WorkspaceRoot(temp.resolve("ade"))).prepare(
+    val gitHub = GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = "unused")
+    return GitWorkspaceManager(gitHub, AgentCredential("unused-credential"), WorkspaceRoot(temp.resolve("ade"))).prepare(
         Task(TaskId("tsk_1"), "octo/sample", 1, null, null, "main", TaskStatus.RUNNING, null, null, Instant.EPOCH, Instant.EPOCH),
     )
 }

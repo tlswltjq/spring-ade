@@ -12,10 +12,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 class AdeProperties(
     // 작업을 맡길 수 있는 저장소의 목록. 여기에 없는 저장소의 작업은 받지 않는다.
     val repositories: List<Repository> = emptyList(),
-    // 작업을 맡을 에이전트. worker를 켤 때(ade.worker.enabled=true) 필요하다.
+    // 작업을 맡을 에이전트. worker를 끄지 않으면 필요하다.
     val agent: Agent? = null,
     val github: GitHub = GitHub(),
-    // worker를 켤 때 필요하다. 기본값은 application.yml에 있다.
+    // worker를 끄지 않으면 필요하다. 기본값은 application.yml에 있다.
     val workspace: Workspace? = null,
     val container: Container = Container(),
 ) {
@@ -55,6 +55,7 @@ class AdeProperties(
     class GitHub(
         val apiUrl: String = "https://api.github.com",
         val gitUrl: String = "https://github.com",
+        // 이슈 읽기, 코드 쓰기, PR 쓰기 권한이 필요하다. worker를 끄지 않으면 적는다.
         val token: String? = null,
     )
 
