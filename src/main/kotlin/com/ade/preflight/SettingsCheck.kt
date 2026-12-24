@@ -1,0 +1,73 @@
+package com.ade.preflight
+
+import com.ade.AdeProperties
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import kotlin.io.path.exists
+
+// ade-local.yml에 적은 것이 서버가 받는 모양인지 본다. 서버는 처음 것에서 멈추지만 여기서는 모두 모은다.
+class SettingsCheck(
+    private val settings: Settings,
+    private val directory: Path,
+) {
+    private val properties: AdeProperties = settings.properties
+
+    fun run(): List<Finding> {
+        if (settings.problem != null) return listOf(settings.problem)
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others()
+        return findings.ifEmpty { listOf(ok("저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
+    }
+
+    private fun file(): List<Finding> {
+        val file: Path = directory.resolve(Settings.LOCAL_SETTINGS)
+        if (!file.exists()) return listOf(warn("$file 파일이 없습니다.", "cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml"))
+        if ("posix" !in file.fileSystem.supportedFileAttributeViews()) return emptyList()
+        val permissions: Set<PosixFilePermission> = Files.getPosixFilePermissions(file)
+        val open: Boolean = permissions.any { it == PosixFilePermission.GROUP_READ || it == PosixFilePermission.OTHERS_READ }
+        return if (open) listOf(warn("token이 든 $file 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다.", "chmod 600 ade-local.yml")) else emptyList()
+    }
+
+    private fun worker(): List<Finding> =
+        if (settings.environment.getProperty("ade.worker.enabled", Boolean::class.java, true)) emptyList()
+        else listOf(warn("ade.worker.enabled가 false입니다. 작업을 접수만 하고 실행하지 않습니다. 아래는 실행할 때를 기준으로 봅니다.", "실행하려면 그 줄을 지웁니다."))
+
+    private fun repositories(): List<Finding> {
+        val fix = "ade-local.yml의 ade.repositories를 고칩니다."
+        if (properties.repositories.isEmpty()) return listOf(fail("작업을 맡길 저장소가 없습니다.", fix))
+        val each: List<Finding> = properties.repositories.mapNotNull { repository ->
+            val problem: String? = problemOf { targetRepositories(AdeProperties(repositories = listOf(repository))) }
+            when {
+                problem != null -> fail(problem, fix)
+                !NAME.matches(repository.name) -> fail("저장소의 이름이 owner/name 모양이 아닙니다: ${repository.name}", fix)
+                repository.checks.isEmpty() -> warn("${repository.name}에 checks가 없습니다. 검증 없이 PR을 엽니다.", "README의 \"검증\"을 보고 그 저장소의 테스트 명령을 적습니다.")
+                else -> null
+            }
+        }
+        // 하나씩은 맞지만 함께 있으면 안 되는 것.
+        return each.ifEmpty { listOfNotNull(problemOf { targetRepositories(properties) }?.let { fail(it, fix) }) }
+    }
+
+    private fun resources(): List<Finding> {
+        val fix = "ade-local.yml의 ade.resources를 고칩니다."
+        if (properties.resources.isEmpty()) return listOf(fail("agent를 실행할 구독이나 API key가 없습니다.", fix))
+        val each: List<Finding> = properties.resources.flatMap { resource ->
+            val alone = AdeProperties(resources = listOf(resource))
+            listOfNotNull(problemOf { agentResources(alone) }, problemOf { resourceCredentials(alone) })
+        }.map { fail(it, fix) }
+        return each.ifEmpty { listOfNotNull(problemOf { agentResources(properties) }?.let { fail(it, fix) }) }
+    }
+
+    private fun gitHub(): List<Finding> =
+        listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+
+    private fun others(): List<Finding> = listOfNotNull(
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) },
+        problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
+    ).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
+        if (properties.defaultAgent.isNullOrBlank()) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()
+
+    companion object {
+        private val NAME = Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+    }
+}

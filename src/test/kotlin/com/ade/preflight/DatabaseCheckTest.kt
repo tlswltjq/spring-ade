@@ -1,0 +1,44 @@
+package com.ade.preflight
+
+import com.ade.AdeProperties
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.mock.env.MockEnvironment
+import org.testcontainers.mysql.MySQLContainer
+
+@Tag("db")
+class DatabaseCheckTest {
+    @Test
+    @DisplayName("접속되지 않는 이유를 구분하고, 기본 에이전트를 등록했는지 본다")
+    fun checksDatabase() {
+        assertEquals(listOf("FAIL DB의 주소가 없습니다."), check(null, null, null))
+        assertEquals(listOf("FAIL DB에 연결되지 않습니다."), check("jdbc:mysql://127.0.0.1:1/ade", "ade", "ade"))
+
+        MySQLContainer("mysql:8.4").use { mysql ->
+            mysql.start()
+            fun check(password: String = mysql.password, url: String = mysql.jdbcUrl) = check(url, mysql.username, password)
+
+            assertEquals("WARN 기본 에이전트가 아직 등록되지 않았습니다: kotlin-backend. 등록할 때까지 작업이 접수되지 않습니다.", check().last())
+            assertEquals(listOf("FAIL DB가 로그인을 거절했습니다."), check(password = "wrong"))
+            assertEquals(listOf("FAIL DB에 접속했지만 그 이름의 database를 쓸 수 없습니다."), check(url = mysql.jdbcUrl.replace(mysql.databaseName, "other")))
+
+            mysql.createConnection("").use { connection ->
+                connection.createStatement().use {
+                    it.execute("create table agent (name varchar(50) not null)")
+                    it.execute("insert into agent values ('kotlin-backend')")
+                }
+            }
+            val found: List<String> = check()
+            assertEquals("OK MySQL 8.4", found.first().take("OK MySQL 8.4".length))
+            assertEquals("OK 기본 에이전트가 등록되어 있습니다: kotlin-backend", found.last())
+        }
+    }
+
+    private fun check(url: String?, username: String?, password: String?): List<String> {
+        val environment = MockEnvironment()
+        listOf("url" to url, "username" to username, "password" to password).forEach { (name, value) -> value?.let { environment.setProperty("spring.datasource.$name", it) } }
+        return DatabaseCheck(Settings(environment, AdeProperties(defaultAgent = "kotlin-backend"))).run().map { "${it.level} ${it.message}" }
+    }
+}

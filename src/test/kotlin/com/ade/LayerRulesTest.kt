@@ -150,6 +150,14 @@ class LayerRulesTest {
     }
 
     @Test
+    @DisplayName("서버는 점검 프로그램(preflight)을 참조하지 않는다")
+    fun serverDoesNotUsePreflight() {
+        noClasses().that().resideOutsideOfPackage(PREFLIGHT)
+            .should().dependOnClassesThat().resideInAPackage(PREFLIGHT)
+            .check(classes)
+    }
+
+    @Test
     @DisplayName("Business는 TransactionTemplate을 쓰지 않는다 (트랜잭션은 execute의 @Transactional이나 단계를 맡은 Implement가 연다)")
     fun businessDoesNotUseTransactionTemplate() {
         noClasses().that(BUSINESS)
@@ -187,6 +195,7 @@ class LayerRulesTest {
         private const val APPLICATION = "com.ade.application.."
         private const val DOMAIN = "com.ade.domain.."
         private const val STORAGE = "com.ade.storage.."
+        private const val PREFLIGHT = "com.ade.preflight.."
 
         private val BUSINESS: DescribedPredicate<JavaClass> =
             resideInAPackage(APPLICATION).`as`("Business(application 패키지)")

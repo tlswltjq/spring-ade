@@ -80,6 +80,20 @@ tasks.withType<Test> {
     })
 }
 
+// main이 둘이다(서버와 preflight). 서버를 실행하고 jar로 묶을 때 쓸 것을 정한다.
+springBoot {
+    mainClass = "com.ade.AdeApplicationKt"
+}
+
+// 서버를 켜기 전에 설정과 이 컴퓨터, 계정의 권한을 확인한다. bootRun과 같은 폴더에서 같은 설정을 읽는다.
+tasks.register<JavaExec>("preflight") {
+    description = "서버를 켜기 전에 빠진 token이나 Docker의 문제를 찾는다."
+    group = "application"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "com.ade.preflight.PreflightKt"
+    systemProperty("stdout.encoding", "UTF-8")
+}
+
 tasks.test {
     useJUnitPlatform {
         // container 테스트는 image와 network를 먼저 만들어야 한다. containerTest로 따로 돌린다.

@@ -1,0 +1,74 @@
+package com.ade.preflight
+
+import com.ade.AdeProperties
+import com.ade.storage.CommandLine
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.mock.env.MockEnvironment
+
+// docker/compose.yml의 image와 proxy로 점검의 container를 실제로 띄운다.
+@Tag("container")
+class DockerCheckTest(
+    @param:TempDir private val temp: Path,
+) {
+    private val docker = CommandLine("docker", Duration.ofMinutes(1))
+    private val volume = "ade-test-${UUID.randomUUID()}"
+
+    @AfterEach
+    fun cleanUp() {
+        docker.run(temp, "volume", "rm", "--force", "$volume-caches", "$volume-wrapper")
+    }
+
+    @Test
+    @DisplayName("준비된 환경은 통과하고, 띄운 container와 만든 파일을 남기지 않는다")
+    fun acceptsPreparedEnvironment() {
+        val found: List<Finding> = check()
+
+        assertEquals(emptyList<String>(), found.filter { it.level != Level.OK }.map { it.message })
+        assertTrue(found.any { it.message.contains("Claude Code 2.") }, found.map { it.message }.toString())
+        assertEquals("", docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-preflight-"))
+        listOf("preflight", "containers").forEach { directory ->
+            Files.list(temp.resolve("ade").resolve(directory)).use { assertEquals(0, it.count(), directory) }
+        }
+    }
+
+    @Test
+    @DisplayName("없는 image, 열린 network, 돌지 않는 proxy를 한꺼번에 알린다")
+    fun findsEveryMissingPart() {
+        val found: List<String> = failures(AdeProperties.Container(image = "ade-no-such-image", network = "bridge", proxyHost = "ade-no-such-proxy", gradleVolume = volume))
+
+        assertEquals(3, found.size, found.toString())
+        listOf("ade-no-such-image", "밖으로 열려 있다", "돌고 있지 않다").forEachIndexed { index, text -> assertTrue(found[index].contains(text), found[index]) }
+    }
+
+    @Test
+    @DisplayName("막혀야 할 주소가 열려 있거나 열려야 할 주소가 막혀 있으면 실패한다")
+    fun findsWrongRoutes() {
+        val urls = DockerCheck.ProbeUrls(allowed = "https://example.com", denied = listOf("https://1.1.1.1", "https://services.gradle.org"))
+
+        val found: List<String> = failures(urls = urls)
+
+        assertEquals(listOf("proxy가 모델 API를 막고 있습니다.", "agent의 container가 격리되지 않습니다. 열려 있는 것: 허용하지 않은 주소(proxy의 응답: 403 200)"), found)
+    }
+
+    private fun failures(container: AdeProperties.Container = container(), urls: DockerCheck.ProbeUrls = DockerCheck.ProbeUrls()): List<String> =
+        check(container, urls).filter { it.level == Level.FAIL }.map { it.message }
+
+    private fun check(container: AdeProperties.Container = container(), urls: DockerCheck.ProbeUrls = DockerCheck.ProbeUrls()): List<Finding> {
+        val properties = AdeProperties(
+            repositories = listOf(AdeProperties.Repository("octo/sample", "main")), workspace = AdeProperties.Workspace(temp.resolve("ade")), container = container,
+        )
+        return DockerCheck(Settings(MockEnvironment(), properties), urls).run()
+    }
+
+    private fun container() = AdeProperties.Container(gradleVolume = volume, memory = "1g")
+}

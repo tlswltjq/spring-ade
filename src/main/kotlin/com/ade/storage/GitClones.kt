@@ -121,10 +121,10 @@ class GitClones(
 
     // 이 컴퓨터의 설정(url.*.insteadOf)이 주소를 SSH로 바꾸면 GitHub token 대신 SSH key를 쓰게 된다.
     // 가장 길게 맞는 것이 이기므로, 저장소의 주소 전체를 자기 자신으로 바꾸게 해 둔다.
-    private fun runRemoteIn(directory: Path, repo: String, vararg arguments: String): String =
+    fun runRemoteIn(directory: Path, repo: String, vararg arguments: String): String =
         git.run(directory, "-c", "url.${url(repo)}.insteadOf=${url(repo)}", "-c", "url.${url(repo)}.pushInsteadOf=${url(repo)}", *arguments)
 
-    private fun url(repo: String): String = "${gitHubConnection.gitUrl}/$repo.git"
+    fun url(repo: String): String = "${gitHubConnection.gitUrl}/$repo.git"
 
     companion object {
         private const val LOCK_WAITS = 100
