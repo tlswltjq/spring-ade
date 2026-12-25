@@ -7,15 +7,18 @@ import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "pull_request_comment")
-class PullRequestCommentEntity(
-    // 새 행은 PullRequestCommentRepository가 EntityManager.persist로 넣는다(TaskEntity와 같은 이유).
+@Table(name = "reply")
+class ReplyEntity(
+    // 새 행은 ReplyRepository가 EntityManager.persist로 넣는다(TaskEntity와 같은 이유).
     @Id
     @Column(name = "id", nullable = false, length = 36)
-    val commentId: String,
+    val replyId: String,
 
-    @Column(name = "task_id", nullable = false, length = 36)
-    val taskId: String,
+    @Column(name = "repo", nullable = false, length = 200)
+    val repo: String,
+
+    @Column(name = "issue_number", nullable = false)
+    val issueNumber: Int,
 
     @Column(name = "body", nullable = false, columnDefinition = "mediumtext")
     val body: String,

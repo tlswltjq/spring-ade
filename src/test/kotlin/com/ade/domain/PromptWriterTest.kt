@@ -32,6 +32,18 @@ class PromptWriterTest {
     }
 
     @Test
+    @DisplayName("앞서 서버에 시킨 말은 다른 댓글과 구분해 적는다")
+    fun marksOldRequests() {
+        issue(12, "본문", comments = listOf(comment("/ade API도 바꾼다", "OWNER"), comment("이렇게 하면 어때", "OWNER")))
+
+        val prompt: String = promptWriter.write(task(instruction = "화면만 고친다"))
+
+        assertTrue(Regex("--- 서버에 시킨 말: .*\n\n/ade API도 바꾼다").containsMatchIn(prompt), prompt)
+        assertTrue(Regex("--- 댓글: .*\n\n이렇게 하면 어때").containsMatchIn(prompt), prompt)
+        assertTrue("이번에 할 것은 \"지시\"에 있으므로" in prompt)
+    }
+
+    @Test
     @DisplayName("범위와 지시가 없으면 그 제목도 넣지 않는다")
     fun omitsEmptySections() {
         issue(12, "본문")

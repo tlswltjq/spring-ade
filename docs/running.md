@@ -71,7 +71,7 @@ Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-key
 - Resource owner: 저장소의 주인을 고른다. 조직의 저장소면 조직의 관리자가 승인해야 쓸 수 있을 때가 있다
 - Expiration: 끝나는 날을 정한다. 지나면 새로 만들어 바꿔 적는다
 - Repository access: Only select repositories에서 작업을 맡길 저장소만 고른다
-- Repository permissions: Issues와 Actions는 Read-only, Contents와 Pull requests는 Read and write
+- Repository permissions: Actions는 Read-only, Issues와 Contents와 Pull requests는 Read and write
 - 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
 나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. `checks`에는 Docker 없이 도는 테스트만 적는다([검증](../README.md#검증)).
@@ -121,6 +121,8 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 ```
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"repo":"owner/name","issue":12}'
 ```
+
+이슈에 `/ade`라고 댓글을 써도 된다([이슈에 댓글로 맡기기](../README.md#이슈에-댓글로-맡기기)).
 
 응답에 `tsk_`로 시작하는 `id`가 있다. 아래의 `tsk_...`에 그 값을 넣어 상태를 본다.
 

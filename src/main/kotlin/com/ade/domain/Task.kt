@@ -78,6 +78,9 @@ enum class TaskStatus {
     CANCELED,
     ;
 
+    // 사람이나 서버가 다시 맡기지 않는 한 더 하지 않는다.
+    val isEnded: Boolean get() = this == PR_OPENED || this == NO_CHANGES || this == FAILED || this == CANCELED
+
     fun canMoveTo(next: TaskStatus): Boolean = when (this) {
         QUEUED -> next == RUNNING || next == FAILED || next == CANCELED || next == PR_OPENED
         RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED || next == PR_OPENED

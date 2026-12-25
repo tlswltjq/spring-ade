@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional
 class TaskMover(
     private val taskRepository: TaskRepository,
     private val fixReporter: FixReporter,
+    private val issueReporter: IssueReporter,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
@@ -35,14 +36,19 @@ class TaskMover(
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {
             count(task, moved, failure)
-            // PR을 보는 사람은 서버의 API를 보지 않는다.
-            if (to == TaskStatus.FAILED && moved.fixNumber > 0) fixReporter.failed(moved)
+            report(moved)
             return moved
         }
         if (running && taskRepository.finishCancel(task.id, moved.updatedAt)) {
-            return task.movedTo(TaskStatus.CANCELED, null, null, moved.updatedAt).also { count(task, it, failure = null) }
+            return task.movedTo(TaskStatus.CANCELED, null, null, moved.updatedAt).also { count(task, it, failure = null) }.also { report(it) }
         }
         throw IllegalTaskTransitionException(task.id, task.status, to)
+    }
+
+    // GitHub에서 시킨 사람은 서버의 API를 보지 않는다. PR을 고친 것의 다른 결과는 FixFinisher가 알린다.
+    private fun report(moved: Task) {
+        if (moved.fixNumber == 0 && moved.status.isEnded) issueReporter.ended(moved)
+        if (moved.fixNumber > 0 && moved.status == TaskStatus.FAILED) fixReporter.failed(moved)
     }
 
     // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다. 앞의 작업을 기다린 시간은 넣지 않는다.
@@ -57,5 +63,8 @@ class TaskMover(
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
         TaskStatus.QUEUED, TaskStatus.PUSHED -> {}
+    }
+
+    companion object {
     }
 }

@@ -133,6 +133,25 @@ class EndToEndTest(
     }
 
     @Test
+    @DisplayName("이슈에 댓글로 맡기면 맡았다고 답하고, PR을 열면 그 주소로 답한다. 바꿀 것이 없었으면 이유로 답한다")
+    fun takesIssueComments() {
+        waitUntil("서버가 저장소를 아직 보지 않았다") { jdbcClient.sql("select count(*) from issue_watch").query(Int::class.java).single() == 1 }
+        gitHub.issues[24] = "할 일\n\nfake-claude: success"
+        gitHub.issues[25] = "할 일\n\nfake-claude: no-changes"
+        gitHub.comment(24, "/ade 이름을 줄인다")
+        gitHub.comment(25, "/ade")
+
+        waitUntil("답이 달리지 않았다") { listOf(24, 25).all { gitHub.comments.getValue(it).size == 3 } }
+
+        val id: String = jdbcClient.sql("select id from task where issue_number = 24").query(String::class.java).single().orEmpty()
+        assertEquals("PR_OPENED 이름을 줄인다", get("/tasks/$id").let { "${it["status"].asString()} ${it["instruction"].asString()}" })
+        val (accepted: String, opened: String) = gitHub.comments.getValue(24).drop(1)
+        assertTrue("맡았다" in accepted && id in accepted, accepted)
+        assertTrue(FakeGitHub.PR_URL in opened, opened)
+        assertTrue("이미 되어 있어 바꿀 것이 없다" in gitHub.comments.getValue(25).last(), gitHub.comments.toString())
+    }
+
+    @Test
     @DisplayName("이어서 맡긴 작업은 앞의 PR이 병합될 때마다, 병합된 기준 branch에서 차례로 시작한다")
     fun runsTasksInOrder() {
         val ids: MutableList<String> = mutableListOf()
@@ -262,6 +281,14 @@ class EndToEndTest(
             val found: JsonNode = send(HttpRequest.newBuilder(uri(path)))
             if (condition(found)) return found
             assertTrue(Instant.now().isBefore(deadline), "기다린 상태가 되지 않았다: $found")
+            Thread.sleep(50)
+        }
+    }
+
+    private fun waitUntil(message: String, condition: () -> Boolean) {
+        val deadline: Instant = Instant.now().plus(Duration.ofSeconds(30))
+        while (!condition()) {
+            assertTrue(Instant.now().isBefore(deadline), message)
             Thread.sleep(50)
         }
     }

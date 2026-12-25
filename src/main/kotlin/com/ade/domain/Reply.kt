@@ -1,12 +1,16 @@
 package com.ade.domain
 
 import java.time.Instant
+import java.util.UUID
 
-// 서버가 PR에 다는 댓글.
-class PullRequestComment(
+// 서버가 이슈나 PR에 다는 댓글.
+class Reply(
     // "cmt_" + 16진수 32자.
     val id: String,
-    val taskId: TaskId,
+    // GitHub의 "owner/name".
+    val repo: String,
+    // 이슈나 PR의 번호. GitHub는 둘에 번호를 이어 매긴다.
+    val number: Int,
     val body: String,
     val createdAt: Instant,
 ) {
@@ -17,6 +21,8 @@ class PullRequestComment(
     val markedBody: String = "$mark\n$body"
 
     companion object {
+        fun of(repo: String, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repo, number, body, now)
+
         const val MARK = "<!-- ade:"
         val MARK_LINE = Regex("^<!-- ade:.*-->")
     }

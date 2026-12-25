@@ -112,7 +112,7 @@ class RunNextTaskTest(
                 "truncate table task_attempt_check", "truncate table task_attempt", "set foreign_key_checks = 1",
             ).forEach { jdbcClient.sql(it).update() }
         }
-        listOf("pull_request_comment", "pull_request", "task_fix").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_request", "reply", "pull_request", "task_fix").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("delete from task").update()
         agentVersion = registerAgent.execute(testAgent(resource = "claude-main")).version
         agentRunner.reset()
@@ -994,12 +994,20 @@ class RunNextTaskTest(
     @Test
     @DisplayName("취소가 어느 순간에 와도, 받았으면 CANCELED이고 받지 않았으면 PR이 열린다")
     fun decidesOneOutcomeWhenCancelRaces() {
+        // 취소하는 순간을 작업 하나가 걸리는 시간의 두 배까지 고르게 나눈다. 컴퓨터가 바빠도 끝나기 전과 끝난 뒤를 모두 지난다.
+        var took = 0L
+        repeat(5) { index ->
+            insertTask("tsk_warm$index", issue = 100 + index)
+            val started: Long = System.nanoTime()
+            runNextTask.execute()
+            took = System.nanoTime() - started
+        }
         val pool: ExecutorService = Executors.newSingleThreadExecutor()
         try {
             val accepted: List<Boolean> = (1..60).map { round ->
                 insertTask("tsk_$round", issue = round)
                 val canceled = pool.submit(Callable {
-                    LockSupport.parkNanos(round * 500_000L)
+                    LockSupport.parkNanos(round * took / 30)
                     runCatching { cancelTask.execute(TaskId("tsk_$round")) }
                         .onFailure { assertEquals(TaskNotCancelableException::class.java, it.javaClass) }.isSuccess
                 })

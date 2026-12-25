@@ -64,6 +64,9 @@ class CrashRecoveryTest(
     private val canceled: MutableSet<String> = mutableSetOf()
     // 사람이 commit을 더한 PR의 branch와 그 commit.
     private val personCommits: MutableMap<String, String> = mutableMapOf()
+    // 댓글로 맡긴 이슈의 번호.
+    private val commented: MutableSet<Int> = mutableSetOf()
+
     // 댓글로 시킨 PR의 번호.
     private val requested: MutableSet<Int> = mutableSetOf()
 
@@ -122,6 +125,7 @@ class CrashRecoveryTest(
         waitUntilUp()
         registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
         registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
+        waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { rows("select repo from issue_watch").size == 1 }
         kill(withChildren = true)
         repeat(kills) { round ->
             start()
@@ -132,6 +136,7 @@ class CrashRecoveryTest(
                 waitUntilUp()
                 while (active("task") < 5) submit()
                 while (active("analysis") < 2) submitAnalysis()
+                submitByComment()
                 val deadline: Instant = Instant.now().plusMillis(Random.nextLong(5000))
                 while (Instant.now().isBefore(deadline)) {
                     if (cut?.let { isResumed(it) } == true) {
@@ -192,6 +197,12 @@ class CrashRecoveryTest(
 
     private fun verify() {
         val tasks: List<List<String>> = rows("select concat_ws('|', id, status, ifnull(pr_url, '-'), ifnull(failure_reason, '-')) from task order by created_at")
+        for (issue: Int in commented) {
+            assertEquals(1, rows("select id from task where issue_number = $issue").size, "$issue")
+            // 맡았다는 것과 어떻게 끝났는지.
+            assertEquals(3, gitHub.comments.getValue(issue).size, "${gitHub.comments[issue]}")
+        }
+        println("댓글로 맡긴 이슈: ${commented.size}개")
         for ((id: String, status: String, prUrl: String, reason: String) in tasks) {
             val opened: List<Int> = gitHub.pullRequests.indices.filter { gitHub.pullRequests[it]["head"].asString() == "ade/task-$id" }
             val branch = "ade/task-$id"
@@ -281,8 +292,16 @@ class CrashRecoveryTest(
         gitHub.comment(index + 1, "/ade 한 줄 더 고친다")
     }
 
-    // 아직 할 일이 남은 PR과 달지 않은 댓글의 수. CI 결과를 모르거나, 실패했거나, 시킨 것을 아직 하지 않았다. 고치다가 취소한 것은 뺀다.
-    private fun unsettled(): Int = requested.count { !isAnswered(it) } + rows("select id from pull_request_comment where sent_at is null").size + rows("select task_id from pull_request p join task t on t.id = p.task_id where t.status <> 'CANCELED' and ifnull(p.ci_status, '-') <> 'PASSED'").size
+    // 이슈에 댓글로 맡긴다.
+    private fun submitByComment() {
+        val issue: Int = ++issues
+        gitHub.issues[issue] = "할 일\n\nfake-claude: works"
+        gitHub.comment(issue, "/ade")
+        commented += issue
+    }
+
+    // 아직 할 일이 남은 PR과 접수하지 않은 댓글, 달지 않은 댓글의 수. CI 결과를 모르거나, 실패했거나, 시킨 것을 아직 하지 않았다. 고치다가 취소한 것은 뺀다.
+    private fun unsettled(): Int = requested.count { !isAnswered(it) } + (commented.size - rows("select comment_url from issue_request").size) + rows("select id from reply where sent_at is null").size + rows("select task_id from pull_request p join task t on t.id = p.task_id where t.status <> 'CANCELED' and ifnull(p.ci_status, '-') <> 'PASSED'").size
 
     private fun isAnswered(number: Int): Boolean =
         gitHub.pullRequests[number - 1]["head"].asString().removePrefix("ade/task-") in canceled || gitHub.comments[number].orEmpty().size > 1

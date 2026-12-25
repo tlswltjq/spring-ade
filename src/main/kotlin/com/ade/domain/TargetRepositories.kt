@@ -10,6 +10,8 @@ class TargetRepositories(
         require(byName.size == repositories.size) { "ade.repositories에 같은 저장소가 두 번 있습니다." }
     }
 
+    val all: List<TargetRepository> = repositories.toList()
+
     // 모든 저장소의 image.
     val images: Set<String> = repositories.map { it.image }.toSet()
 
