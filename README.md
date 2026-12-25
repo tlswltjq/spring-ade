@@ -18,6 +18,8 @@ AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하
 
 처음이면 [처음 켜는 순서](docs/running.md)를 따라 한다. Windows PC에서 준비하는 것부터 token을 만들고 첫 작업을 맡기기까지 적혀 있다.
 
+늘 켜 두는 Ubuntu 서버가 있으면 [서버에 설치해 두기](docs/running.md#서버에-설치해-두기)의 두 명령으로 끝난다.
+
 JDK 21, Docker 28 이상, git이 필요하다. 서버는 본인 컴퓨터에서 실행하고, `127.0.0.1`에서만 요청을 받는다. Linux에서는 locale이 UTF-8이어야 한다(예: `LANG=C.UTF-8`). 아니면 Java가 한글이 든 파일 이름을 다루지 못한다.
 
 ```
