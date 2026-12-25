@@ -1,10 +1,13 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
+import com.ade.UnknownSettings
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.exists
+import org.springframework.boot.convert.DurationStyle
+import org.springframework.format.datetime.standard.DurationFormatterUtils
 
 // ade-local.yml에 적은 것이 서버가 받는 모양인지 본다. 서버는 처음 것에서 멈추지만 여기서는 모두 모은다.
 class SettingsCheck(
@@ -15,7 +18,7 @@ class SettingsCheck(
 
     fun run(): List<Finding> {
         if (settings.problem != null) return listOf(settings.problem)
-        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others()
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others() + unknown()
         return findings.ifEmpty { listOf(ok("저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
     }
 
@@ -66,12 +69,26 @@ class SettingsCheck(
         listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
 
     private fun others(): List<Finding> = listOfNotNull(
-        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) },
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
-    ).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
+    ).plus(INTERVALS.filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (properties.defaultAgent.isNullOrBlank()) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()
 
+    // 적지 않았으면 기본값을 쓴다. 이 설정들은 AdeProperties에 없고, 서버가 읽는 방법이 달라 받는 모양도 다르다. 1m30s는 @Scheduled로 읽는 것만 받는다.
+    private fun isPositiveInterval(name: String): Boolean {
+        val text: String = settings.environment.getProperty(name) ?: return true
+        return try {
+            text.isNotBlank() && (if (name == WORKER_INTERVAL) DurationStyle.detectAndParse(text) else DurationFormatterUtils.detectAndParse(text)).isPositive
+        } catch (e: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun unknown(): List<Finding> = UnknownSettings.find(settings.environment).map { fail("모르는 설정입니다: $it", "이름의 오타와 들여쓰기를 확인합니다. 쓰지 않는 설정이면 지웁니다.") }
+
     companion object {
+        private const val WORKER_INTERVAL = "ade.worker.interval"
+        private val INTERVALS = listOf(WORKER_INTERVAL, "ade.worker.pull-request-interval", "ade.metrics.interval")
         private val NAME = Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
     }
 }
