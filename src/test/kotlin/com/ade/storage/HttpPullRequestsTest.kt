@@ -2,7 +2,6 @@ package com.ade.storage
 
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
-import com.ade.domain.PullRequestState
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus

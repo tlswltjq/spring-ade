@@ -10,7 +10,7 @@ import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 CI 실패를 고친 기록 조회.
+// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록 조회.
 @Service
 class GetTask(
     private val taskReader: TaskReader,

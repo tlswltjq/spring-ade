@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
-// CI 실패를 고칠 필요가 없어졌으면 agent를 실행하지 않고 PR_OPENED로 되돌린다.
+// 연 PR을 고칠 필요가 없어졌으면 agent를 실행하지 않고 PR_OPENED로 되돌린다.
 @Component
 @ConditionalOnWorker
 class AttemptRunner(

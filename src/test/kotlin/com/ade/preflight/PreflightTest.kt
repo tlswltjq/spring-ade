@@ -118,16 +118,16 @@ class PreflightTest(
     @DisplayName("설정 파일을 읽지 못한 이유에 적은 값을 보여 주지 않는다")
     fun hidesValuesOfBrokenFile() {
         val broken: Settings = load("ade:\n  github:\n    token: secret-1\n   resources: [secret-2\n")
-        assertTrue(broken.problem!!.message.contains("4번째 줄"), broken.problem!!.message)
+        assertTrue(broken.problem!!.message.contains("4번째 줄"), broken.problem.message)
 
         // token을 다른 자리에 적었다.
         val misplaced: Settings = load("ade:\n  resources:\n    - name: a\n      type: secret-1\n      credential: x\n")
-        assertTrue(misplaced.problem!!.message.contains("ade.resources[0].type"), misplaced.problem!!.message)
+        assertTrue(misplaced.problem!!.message.contains("ade.resources[0].type"), misplaced.problem.message)
 
         val circular: Settings = load("spring:\n  datasource:\n    password: \"\${spring.datasource.password}secret-1\"\n")
         assertFalse(circular.isLoaded)
 
-        listOf(broken, misplaced, circular).forEach { assertFalse(it.problem!!.message.contains("secret"), it.problem!!.message) }
+        listOf(broken, misplaced, circular).forEach { assertFalse(it.problem!!.message.contains("secret"), it.problem.message) }
     }
 
     @Test
