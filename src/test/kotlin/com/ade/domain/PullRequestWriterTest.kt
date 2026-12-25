@@ -102,6 +102,7 @@ class PullRequestWriterTest {
         assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
+        assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
         assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review))
     }
 

@@ -162,7 +162,7 @@ class ClaudeCliAgentRunnerTest(
         assertEquals(AgentOutcome.TIMED_OUT, result.outcome)
         assertEquals(0, launcher.started.single().process.exitValue())
         assertTrue(result.usage!!.complete)
-        assertEquals(2, result.usage!!.models.size)
+        assertEquals(2, result.usage.models.size)
     }
 
     @Test

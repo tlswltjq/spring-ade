@@ -74,6 +74,6 @@ class TaskDetail(
     val wait: TaskWait?,
     // 아직 열지 않았으면 없다.
     val pullRequest: PullRequest?,
-    // CI 실패를 고친 기록. 번호 순서다.
+    // 연 PR을 고친 기록. 번호 순서다.
     val fixes: List<TaskFix>,
 )

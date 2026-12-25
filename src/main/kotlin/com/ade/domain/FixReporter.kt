@@ -24,10 +24,15 @@ class FixReporter(
         append(task, pullRequestWriter.fixReport(fix, result, taskAttemptRepository.findAll(task.id).last().finalResponse))
     }
 
-    fun failed(task: Task) {
-        val fix: TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
-        append(task, pullRequestWriter.fixFailure(fix, task.failureReason))
+    fun failed(task: Task) = append(task, pullRequestWriter.fixFailure(currentFix(task), task.failureReason))
+
+    // 취소한 사람과 댓글로 시킨 사람은 다를 수 있다. CI 실패는 시킨 사람이 없어 답하지 않는다.
+    fun canceled(task: Task) {
+        val fix: TaskFix = currentFix(task)
+        if (fix.cause is FixCause.ReviewRequest) append(task, pullRequestWriter.fixCancellation(fix))
     }
+
+    private fun currentFix(task: Task): TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
 
     private fun append(task: Task, body: String) =
         replyRepository.append(Reply.of(task.repo, checkNotNull(pullRequestRepository.find(task.id)).number, body, Instant.now(clock)))

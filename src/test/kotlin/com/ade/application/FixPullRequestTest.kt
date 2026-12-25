@@ -265,6 +265,32 @@ class FixPullRequestTest(
         track()
 
         assertEquals("CANCELED 1 null", "${state()} ${detail().fixes.single().result}")
+        // 아무도 시키지 않은 일이라 알릴 사람이 없다.
+        assertEquals(emptyList<String>(), comments.written)
+    }
+
+    @Test
+    @DisplayName("댓글로 시킨 것을 취소하면, 기다리던 것이든 실행 중이던 것이든 시킨 사람에게 PR에서 알린다")
+    fun reportsCanceledRequest() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 이름을 줄여 줘", minute = 1)
+        track()
+        cancelTask.execute(TaskId("tsk_1"))
+        track()
+        assertEquals("CANCELED 1", state())
+        assertTrue(comments.written.single().let { "[댓글](url-1)로 시킨 것을 취소했다" in it }, comments.written.toString())
+
+        write("/ade 다시 해 줘", minute = 2)
+        touch()
+        agentRunner.behavior = {
+            cancelTask.execute(TaskId("tsk_1"))
+            AgentResult(AgentOutcome.CANCELED)
+        }
+        fix()
+        track()
+        assertEquals("CANCELED 2", state())
+        assertTrue("[댓글](url-2)로 시킨 것을 취소했다" in comments.written.last(), comments.written.toString())
+        assertEquals(2, comments.written.size)
     }
 
     @Test

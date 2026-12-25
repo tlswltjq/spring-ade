@@ -109,7 +109,7 @@ class RealCodexTest(
         assertTrue(result.image!!.startsWith("ade-agent@sha256:"), result.image)
         val usage = result.usage!!.models.single()
         assertEquals("gpt-6.2-sol 126/40/60/14", "${usage.model} ${usage.inputTokens}/${usage.outputTokens}/${usage.cacheReadTokens}/${usage.cacheWriteTokens}")
-        assertTrue(result.usage!!.complete)
+        assertTrue(result.usage.complete)
     }
 
     @Test
@@ -149,7 +149,7 @@ class RealCodexTest(
         val unauthorized: AgentResult = run("fake-api: unauthorized")
         assertEquals(AgentOutcome.FAILED, unauthorized.outcome, unauthorized.failureReason)
 
-        listOf(limited, unauthorized).forEach { assertTrue(it.usage!!.complete && it.usage!!.models.sumOf { model -> model.inputTokens } == 0L) }
+        listOf(limited, unauthorized).forEach { assertTrue(it.usage!!.complete && it.usage.models.sumOf { model -> model.inputTokens } == 0L) }
     }
 
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.

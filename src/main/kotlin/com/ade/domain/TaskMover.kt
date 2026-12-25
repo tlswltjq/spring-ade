@@ -45,10 +45,13 @@ class TaskMover(
         throw IllegalTaskTransitionException(task.id, task.status, to)
     }
 
-    // GitHub에서 시킨 사람은 서버의 API를 보지 않는다. PR을 고친 것의 다른 결과는 FixFinisher가 알린다.
+    // GitHub에서 시킨 사람은 서버의 API를 보지 않는다. PR을 고쳐 PR_OPENED로 돌아온 것은 FixFinisher가 알린다.
     private fun report(moved: Task) {
-        if (moved.fixNumber == 0 && moved.status.isEnded) issueReporter.ended(moved)
-        if (moved.fixNumber > 0 && moved.status == TaskStatus.FAILED) fixReporter.failed(moved)
+        when {
+            moved.fixNumber == 0 -> if (moved.status.isEnded) issueReporter.ended(moved)
+            moved.status == TaskStatus.FAILED -> fixReporter.failed(moved)
+            moved.status == TaskStatus.CANCELED -> fixReporter.canceled(moved)
+        }
     }
 
     // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다. 앞의 작업을 기다린 시간은 넣지 않는다.
@@ -63,8 +66,5 @@ class TaskMover(
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
         TaskStatus.QUEUED, TaskStatus.PUSHED -> {}
-    }
-
-    companion object {
     }
 }

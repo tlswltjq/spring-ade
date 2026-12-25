@@ -27,6 +27,8 @@ class PullRequestWriter {
     fun fixFailure(fix: TaskFix, reason: String?): String =
         "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
 
+    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
+
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
     fun taskAccepted(task: Task): String = "맡았다. 끝나면 여기에 답한다. (작업 `${task.id.value}`)"
 

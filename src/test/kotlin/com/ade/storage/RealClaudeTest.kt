@@ -90,7 +90,7 @@ class RealClaudeTest(
 
         assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
         assertEquals("/home/agent", result.finalResponse!!.lines().last { it.startsWith("/") })
-        assertFalse(result.finalResponse!!.contains("leaked"))
+        assertFalse(result.finalResponse.contains("leaked"))
         assertFalse(workspace.directory.resolve("hook-ran").exists())
         assertFalse(workspace.directory.resolve("mcp-ran").exists())
         assertEquals("2.1.357", result.cliVersion)
@@ -135,7 +135,7 @@ class RealClaudeTest(
         val slow: AgentResult = run("fake-api: run sleep 60", timeLimit = Duration.ofSeconds(8))
         assertEquals(AgentOutcome.TIMED_OUT, slow.outcome)
         assertTrue(slow.usage!!.complete)
-        assertEquals(100, slow.usage!!.models.single().inputTokens)
+        assertEquals(100, slow.usage.models.single().inputTokens)
 
         val limited: AgentResult = run("fake-api: limit")
         assertEquals(AgentOutcome.LIMIT_EXCEEDED, limited.outcome, limited.failureReason)
