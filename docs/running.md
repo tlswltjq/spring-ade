@@ -166,7 +166,7 @@ rm -rf ~/.ade ade-local.yml
 
 ## 서버에 설치해 두기
 
-늘 켜 두는 Ubuntu 24.04 서버(x86이나 ARM)면 위의 1~7번을 두 명령으로 한다. memory 12GB, 디스크 50GB를 기준으로 삼았다.
+늘 켜 두는 Ubuntu 24.04 서버(x86이나 ARM)면 위의 1~7번을 두 명령으로 한다. OCI에 서버부터 만들려면 [browser만으로 OCI에 켜기](oci.md)를 따른다. memory 12GB, 디스크 50GB를 기준으로 삼았다.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/tlswltjq/spring-ade/main/deploy/install.sh | sudo bash
