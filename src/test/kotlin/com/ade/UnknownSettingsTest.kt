@@ -29,7 +29,7 @@ class UnknownSettingsTest {
     @DisplayName("AdeProperties를 거치지 않고 읽는 설정과 다른 표기로 적은 이름은 받는다")
     fun acceptsKnownNames() {
         context.withPropertyValues(
-            "ade.worker.interval=2s", "ade.worker.initial-delay=1h", "ade.worker.pullRequestInterval=5m", "ade.metrics.interval=1m",
+            "ade.worker.interval=2s", "ade.worker.initial-delay=1h", "ade.worker.pullRequestInterval=5m", "ade.metrics.interval=1m", "ade.metrics=",
             "ade.worker.maxFixes=0", "ade.model-prices[gpt-9.9].input=1", "ade.model-prices[gpt-9.9].output=1", "ade.model-prices[gpt-9.9].cache-read=1", "ade.model-prices[gpt-9.9].cache-write=1",
         ).run { assertNull(it.startupFailure) }
     }
@@ -46,6 +46,11 @@ class UnknownSettingsTest {
         }
 
         assertEquals(emptyList<String>(), find())
+        assertEquals(emptyList<String>(), UnknownSettings.find(StandardEnvironment().apply {
+            propertySources.addFirst(file)
+            // 파일의 목록을 비웠다.
+            propertySources.addFirst(MapPropertySource("arguments", mapOf("ade.repositories" to "")))
+        }))
         assertEquals(listOf("ade.repositories[0].imge"), find("ade.repositories[0].imge" to "x"))
     }
 }

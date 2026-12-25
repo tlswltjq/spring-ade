@@ -104,6 +104,13 @@ class PreflightTest(
             ),
             found.takeLast(4),
         )
+
+        // 값을 비우면 기본값이 되지 않는다. 서버가 시간으로 읽지 못한다. 1m30s는 worker.interval만 받지 않는다.
+        val others: Settings = load("ade:\n  worker:\n    interval: 1m30s\n    pull-request-interval: 1m30s\n  metrics:\n    interval:\n")
+        assertEquals(
+            listOf("ade.worker.interval이 0보다 큰 시간이 아닙니다.", "ade.metrics.interval이 0보다 큰 시간이 아닙니다."),
+            SettingsCheck(others, temp).run().map { it.message }.filter { "interval" in it },
+        )
     }
 
     @Test

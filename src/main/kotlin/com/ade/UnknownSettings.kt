@@ -30,20 +30,23 @@ class UnknownSettings(
             "ade.worker.enabled", "ade.worker.interval", "ade.worker.initial-delay", "ade.worker.pull-request-interval", "ade.metrics.interval",
         ).map { ConfigurationPropertyName.of(it) }.toSet()
 
-        // 이름만 돌려준다. 값은 자리를 잘못 적은 token일 수 있다. 환경 변수는 보지 않는다. ade.* 와 상관없는 ADE_* 도 있다.
+        // 이름만 돌려준다. 값은 자리를 잘못 적은 token일 수 있다. 환경 변수와 system property는 보지 않는다. ade.* 와 상관없는 ADE_* 도 있다.
         fun find(environment: Environment): List<String> = try {
             Binder.get(environment).bind("ade", Bindable.of(AdeProperties::class.java), NoUnboundElementsBindHandler(BindHandler.DEFAULT, UnboundElementsSourceFilter()))
             emptyList()
         } catch (e: BindException) {
             // 값의 모양이 틀린 것은 AdeProperties를 만들 때 알린다.
             (e.cause as? UnboundConfigurationPropertiesException)?.unboundProperties.orEmpty().map { it.name }
-                .filter { it !in READ_DIRECTLY && !isReplaced(it, environment) }.map { it.toString() }
+                .filter { name -> READ_DIRECTLY.none { it == name || name.isAncestorOf(it) } }.filter { !isReplaced(it, environment) }.map { it.toString() }
         }
 
-        // 목록을 여러 곳에 적으면 앞서는 곳의 것만 쓴다. 쓰지 않는 목록의 나머지는 오타가 아니다. 예: 파일에 적은 저장소를 명령의 인자로 바꿨다.
+        // 목록을 여러 곳에 적으면 앞서는 곳의 것만 쓴다. 쓰지 않는 목록의 나머지는 오타가 아니다. 예: 파일에 적은 저장소를 명령의 인자로 바꾸거나 비웠다.
         private fun isReplaced(name: ConfigurationPropertyName, environment: Environment): Boolean {
             val index: Int = (0 until name.numberOfElements).firstOrNull { name.isNumericIndex(it) } ?: return false
-            val used: ConfigurationPropertySource? = ConfigurationPropertySources.get(environment).firstOrNull { it.containsDescendantOf(name.chop(index)) == ConfigurationPropertyState.PRESENT }
+            val list: ConfigurationPropertyName = name.chop(index)
+            val used: ConfigurationPropertySource? = ConfigurationPropertySources.get(environment).firstOrNull {
+                it.getConfigurationProperty(list) != null || it.containsDescendantOf(list) == ConfigurationPropertyState.PRESENT
+            }
             return used?.getConfigurationProperty(name) == null
         }
     }
