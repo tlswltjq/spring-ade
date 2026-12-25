@@ -135,6 +135,9 @@ class PriorProposalUndecidedException : RuntimeException()
 // 답하지 않은 질문이 있어 제안을 맡길 수 없다.
 class QuestionsUnansweredException : RuntimeException()
 
+// 댓글로 맡긴 지시나 질문의 답을 붙인 지시가 작업의 지시로 적을 수 있는 길이를 넘는다.
+class InstructionTooLongException : RuntimeException()
+
 // 그 분석에 그 번호의 질문이나 선택지가 없다.
 class QuestionNotFoundException : RuntimeException()
 

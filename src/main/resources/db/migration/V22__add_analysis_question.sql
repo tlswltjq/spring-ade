@@ -19,7 +19,3 @@ create table analysis_question (
 -- 이 제안보다 먼저 병합되어야 하는 제안의 번호. 언제나 자기보다 앞의 번호다. 없으면 null이다.
 alter table analysis_proposal
     add column after_number int after evidence_files;
-
--- 사람이 적은 지시(4000자까지) 뒤에 질문과 답이 붙는다.
-alter table task
-    modify column instruction varchar(7000);

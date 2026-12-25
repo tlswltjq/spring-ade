@@ -185,9 +185,10 @@ class ProposalApiTest(
         val task: JsonNode = json.readTree(post("1/accept").body())
         assertEquals("인증을 고친다$answers", task["instruction"].asString())
         assertEquals("200 ${task["id"].asString()}", answer(post("1/accept")))
-        // 가장 긴 지시에도 붙는다.
-        val long: String = "가".repeat(4000)
-        assertEquals(long + answers, json.readTree(post("2/accept", """{"instruction":"$long"}""").body())["instruction"].asString())
+        // 답을 바꾸려고 지시를 고쳤으면 고친 지시가 앞선다. 답을 붙인 길이도 작업의 지시로 적을 수 있는 길이까지다.
+        assertEquals("400 ADE-038", answer(post("2/accept", """{"instruction":"${"가".repeat(3950)}"}""")))
+        val edited: String = json.readTree(post("2/accept", """{"instruction":"다르게 한다"}""").body())["instruction"].asString()
+        assertEquals("다르게 한다\n\n사람이 앞서 정한 것. 위의 지시와 다르면 위의 지시를 따른다:" + answers.substringAfter("정한 것:"), edited)
         assertEquals(listOf("ACCEPTED", "EDITED"), decisions().map { it.substringBefore('|') })
     }
 
@@ -224,6 +225,18 @@ class ProposalApiTest(
         post("1/discard")
 
         assertTrue(json.readTree(post("2/accept").body())["after"].isNull)
+    }
+
+    @Test
+    @DisplayName("기다릴 작업을 직접 적으면 제안의 순서 대신 그것을 기다린다")
+    fun replacesOrder() {
+        jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
+        val again: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"auth-again"}""").body())["id"].asString()
+
+        val task: JsonNode = json.readTree(post("2/accept", """{"after":"$again"}""").body())
+        assertEquals(again, task["after"].asString())
+        assertEquals(listOf("200", "409"), listOf(again, "tsk_other").map { post("2/accept", """{"after":"$it"}""").statusCode().toString() })
+        assertEquals("ACCEPTED", decisions()[1].substringBefore('|'))
     }
 
     private fun ask(number: Int) =

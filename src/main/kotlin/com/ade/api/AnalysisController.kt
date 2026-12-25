@@ -12,6 +12,7 @@ import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisSubmission
 import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
+import com.ade.domain.TaskId
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Instant
@@ -76,7 +77,7 @@ class AnalysisController(
     @PostMapping("/analyses/{id}/proposals/{number}/accept")
     fun accept(@PathVariable id: String, @PathVariable number: Int, @RequestBody(required = false) request: AcceptRequest?): ResponseEntity<TaskResponse> {
         TaskController.validate(request?.scope, request?.instruction)
-        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent))
+        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let(::TaskId)))
     }
 
     // 맡기지 않을 제안을 버린다. 이미 버렸으면 그대로 200이고, 이미 맡겼으면 409다.
@@ -113,6 +114,8 @@ class AcceptRequest(
     val instruction: String?,
     // 작업을 맡을 에이전트의 이름. 없으면 기본 에이전트다.
     val agent: String?,
+    // 제안의 순서 대신 기다릴 작업의 id. 앞의 제안을 다른 작업으로 다시 맡겼을 때 적는다.
+    val after: String?,
 )
 
 // 아직 정해지지 않은 값은 null이다.

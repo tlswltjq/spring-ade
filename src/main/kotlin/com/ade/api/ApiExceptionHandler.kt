@@ -14,6 +14,7 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.InstructionTooLongException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
@@ -137,6 +138,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(PriorProposalUndecidedException::class)
     fun priorProposalUndecided(e: PriorProposalUndecidedException): ResponseEntity<Any> = respond(ErrorCode.PRIOR_PROPOSAL_UNDECIDED)
+
+    @ExceptionHandler(InstructionTooLongException::class)
+    fun instructionTooLong(e: InstructionTooLongException): ResponseEntity<Any> = respond(ErrorCode.INSTRUCTION_TOO_LONG)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

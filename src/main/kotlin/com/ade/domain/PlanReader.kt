@@ -144,14 +144,14 @@ class PlanReader(
 
     companion object {
         private const val MAX_PROPOSALS = 8
-        private const val MAX_FILES = 20
+        private const val MAX_FILES = 10
         private const val MAX_QUESTIONS = 3
         private const val MAX_OPTIONS = 4
 
-        // 제안을 모두 채워도 답 한 번의 길이(IssueAnalyzer)에 들어가야 한다. 작업의 지시(TaskOrder)보다 짧다.
+        // 질문과 제안을 모두 채워도(14,100자) 파일의 경로까지 답 한 번의 길이(IssueAnalyzer의 MAX_OUTPUT_TOKENS)에 들어가야 한다. 작업의 지시(TaskOrder)보다 짧다.
         private const val MAX_SUMMARY_LENGTH = 1000
         private const val MAX_INSTRUCTION_LENGTH = 1000
-        private const val MAX_REASON_LENGTH = 500
+        private const val MAX_REASON_LENGTH = 300
         private const val MAX_QUESTION_LENGTH = 200
         private const val MAX_OPTION_LENGTH = 100
         private const val MAX_QUESTION_REASON_LENGTH = 300

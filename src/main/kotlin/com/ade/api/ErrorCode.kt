@@ -56,7 +56,8 @@ enum class ErrorCode(
     QUESTION_ALREADY_ANSWERED("ADE-035", HttpStatus.CONFLICT, "이미 다르게 답한 질문입니다. 답을 바꾸려면 제안을 맡길 때 instruction에 적거나 새로 분석해 주세요."),
     QUESTIONS_UNANSWERED("ADE-036", HttpStatus.CONFLICT, "답하지 않은 질문이 있습니다. questions에 모두 답한 뒤 맡겨 주세요."),
     // 제안의 after를 따라간 제안이 아직 정해지지 않았다.
-    PRIOR_PROPOSAL_UNDECIDED("ADE-037", HttpStatus.CONFLICT, "먼저 할 제안(after)을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버려 주세요."),
+    PRIOR_PROPOSAL_UNDECIDED("ADE-037", HttpStatus.CONFLICT, "먼저 할 제안(after)을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버리거나, after에 기다릴 작업의 id를 적어 주세요."),
+    INSTRUCTION_TOO_LONG("ADE-038", HttpStatus.BAD_REQUEST, "질문과 답을 붙이면 instruction이 4000자를 넘습니다. instruction을 줄여 주세요."),
     FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
