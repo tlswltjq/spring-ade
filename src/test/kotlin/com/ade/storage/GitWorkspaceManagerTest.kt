@@ -13,6 +13,7 @@ import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import com.sun.net.httpserver.HttpServer
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,6 +23,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -184,7 +186,7 @@ class GitWorkspaceManagerTest(
 
         val marker: Path = temp.resolve("ran")
         listOf("pre-commit", "post-commit", "pre-push").forEach {
-            val hook: Path = clone.resolve(".git/hooks/$it")
+            val hook: Path = clone.resolve(".git/hooks/$it").createParentDirectories()
             hook.writeText("#!/bin/sh\ntouch $marker\n")
             hook.toFile().setExecutable(true)
         }
@@ -412,6 +414,59 @@ class GitWorkspaceManagerTest(
             assertThrows(ChangeRejectedException::class.java) { manager.push(it, "메시지") }
             assertEquals("", git.run(origin, "branch", "--list", it.branchName))
         }
+    }
+
+    @Test
+    @DisplayName("이 컴퓨터의 git이 무시하거나 바꿔 넣게 해 둔 파일도 agent가 만든 그대로 push한다")
+    fun ignoresOnlyWhatRepositoryIgnores() {
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        // git의 template에서 온 것이 있으면 그것도 따르게 된다.
+        assertFalse(clone.resolve(".git/info").exists())
+        val ignored: Path = temp.resolve("ignored").apply { writeText("*.local\n") }
+        git.run(clone, "config", "core.excludesFile", ignored.toString())
+        git.run(clone, "config", "core.attributesFile", temp.resolve("attributes").apply { writeText("*.local text\n") }.toString())
+        directory.resolve("settings.local").writeText("새 파일\r\n")
+
+        assertEquals(listOf("settings.local"), manager.changedFiles(task))
+        manager.removeIgnoredFiles(task)
+        assertTrue(manager.push(task, "메시지"))
+        assertEquals("새 파일\r\n", git.run(origin, "show", "${task.branchName}:settings.local"))
+    }
+
+    @Test
+    @DisplayName("너무 큰 파일이 들었으면 memory를 다 쓰지 않고, push하지 않는 이유를 알린다")
+    fun rejectsHugeChanges() {
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        fun write(name: String, megabytes: Long) = RandomAccessFile(directory.resolve(name).toFile(), "rw").use { it.setLength(megabytes * 1024 * 1024) }
+        fun assertRejected() {
+            val e: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "메시지") }
+            assertTrue(e.reason.contains("너무 큽니다"), e.reason)
+            assertEquals("", git.run(origin, "branch", "--list", task.branchName))
+        }
+
+        // 하나씩은 GitHub가 받는 크기다.
+        write("one.bin", 60)
+        write("two.bin", 60)
+        assertRejected()
+        // 예: 죽은 process가 남긴 heap dump. 이만큼 크면 git이 diff를 만들지 못한다.
+        write("java_pid1.hprof", 2048)
+        assertRejected()
+    }
+
+    @Test
+    @DisplayName("큰 파일을 지운 것은 push한다")
+    fun pushesHugeDeletion() {
+        val names: List<String> = listOf("one.bin", "two.bin")
+        names.forEach { name -> RandomAccessFile(origin.resolve(name).toFile(), "rw").use { it.setLength(60L * 1024 * 1024) } }
+        commit("큰 파일")
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        names.forEach { Files.delete(directory.resolve(it)) }
+
+        assertTrue(manager.push(task, "메시지"))
+        assertFalse(git.run(origin, "ls-tree", "--name-only", task.branchName).contains("one.bin"))
     }
 
     @Test

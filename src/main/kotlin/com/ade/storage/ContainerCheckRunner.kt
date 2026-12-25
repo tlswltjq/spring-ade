@@ -24,8 +24,7 @@ class ContainerCheckRunner(
     private val credentials: ResourceCredentials,
 ) : CheckRunner {
     override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
-        // link를 따라가지 않는다. 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.
-        if (isGone(workspace.directory.resolve(check.directory))) return null
+        if (isGone(workspace, check.directory)) return null
 
         // 표준 오류를 표준 출력에 합친다. process의 표준 오류에는 docker 명령의 오류만 남는다.
         // 여러 줄이나 pipe로 적은 명령은 하나만 실패해도 멈추고 실패로 끝낸다.
@@ -58,10 +57,14 @@ class ContainerCheckRunner(
         return CheckResult(passed = exitCode == 0, reason = "exit $exitCode".takeIf { exitCode != 0 }, output = output)
     }
 
-    // git은 빈 폴더를 모른다. 파일이 하나도 없으면 commit에도 없는 폴더다.
-    private fun isGone(directory: Path): Boolean = when {
-        Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) -> Files.walk(directory).use { paths -> paths.allMatch { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) } }
-        else -> Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)
+    // link를 따라가지 않는다. 그 폴더나 위의 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.
+    private fun isGone(workspace: Workspace, directory: String): Boolean {
+        // 작업 공간에서 그 폴더까지 차례대로 내려간다.
+        val directories: List<Path> = Path.of(directory).runningFold(workspace.directory) { parent, name -> parent.resolve(name) }
+        val missing: Path? = directories.firstOrNull { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+        if (missing != null) return Files.notExists(missing, LinkOption.NOFOLLOW_LINKS)
+        // git은 빈 폴더를 모른다. 파일이 하나도 없으면 commit에도 없는 폴더다.
+        return Files.walk(directories.last()).use { paths -> paths.allMatch { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) } }
     }
 
     // 끝부분만 남기며 끝까지 읽는다.
