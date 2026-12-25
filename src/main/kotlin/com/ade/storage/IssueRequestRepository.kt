@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AnalysisId
 import com.ade.domain.IssueWatch
 import com.ade.domain.TaskId
 import java.time.Instant
@@ -23,10 +24,10 @@ class IssueRequestRepository(
         jdbcClient.sql("update issue_watch set read_until = ? where repo = ?").params(readUntil.toDateTime(), repo).update()
     }
 
-    // 맡지 못했으면 taskId가 없다.
-    fun append(commentUrl: String, taskId: TaskId?, createdAt: Instant) {
-        jdbcClient.sql("insert into issue_request (comment_url, task_id, created_at) values (:url, :task, :createdAt)")
-            .param("url", commentUrl).param("task", taskId?.value).param("createdAt", createdAt.toDateTime()).update()
+    // 작업을 맡겼으면 taskId, 분석을 맡겼으면 analysisId가 있다. 맡지 못했으면 둘 다 없다.
+    fun append(commentUrl: String, createdAt: Instant, taskId: TaskId? = null, analysisId: AnalysisId? = null) {
+        jdbcClient.sql("insert into issue_request (comment_url, task_id, analysis_id, created_at) values (:url, :task, :analysis, :createdAt)")
+            .param("url", commentUrl).param("task", taskId?.value).param("analysis", analysisId?.value).param("createdAt", createdAt.toDateTime()).update()
     }
 
     fun exists(commentUrl: String): Boolean =
@@ -35,4 +36,8 @@ class IssueRequestRepository(
     // 댓글로 맡긴 작업인지. 작업을 끝내는 트랜잭션이 먼저 시작했어도 그사이 저장한 것이 보이게 잠그며 읽는다.
     fun exists(taskId: TaskId): Boolean =
         jdbcClient.sql("select comment_url from issue_request where task_id = ? limit 1 for share").param(taskId.value).query(String::class.java).optional().isPresent
+
+    // 댓글로 맡긴 분석인지. 위와 같이 잠그며 읽는다.
+    fun exists(analysisId: AnalysisId): Boolean =
+        jdbcClient.sql("select comment_url from issue_request where analysis_id = ? limit 1 for share").param(analysisId.value).query(String::class.java).optional().isPresent
 }

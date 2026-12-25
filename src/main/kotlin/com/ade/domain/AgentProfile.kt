@@ -121,7 +121,10 @@ class RegisteredAgent(
     val registeredAt: Instant,
 )
 
-// 에이전트를 적지 않은 작업을 맡을 에이전트. 설정 ade.default-agent에서 만든다(AdeConfiguration).
-class DefaultAgent(
-    val name: String?,
+// 에이전트를 적지 않은 일을 맡을 에이전트의 이름. 설정하지 않았으면 없고, 등록되어 있지 않을 수 있다. AdeConfiguration에서 만든다.
+class DefaultAgents(
+    // 작업. API로 에이전트를 적지 않고 맡겼거나 이슈의 댓글로 맡긴 것이다. 설정 ade.default-agent다.
+    val task: String?,
+    // 이슈의 댓글로 시작한 분석. 설정 ade.default-analyst다.
+    val analysis: String?,
 )

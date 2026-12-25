@@ -17,6 +17,7 @@ class AnalysisClaimer(
     private val analysisRepository: AnalysisRepository,
     private val targetRepositories: TargetRepositories,
     private val agentReader: AgentReader,
+    private val issueReporter: IssueReporter,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
@@ -41,7 +42,7 @@ class AnalysisClaimer(
         if (!analysisRepository.lockQueued(queued.id)) return null
         val now: Instant = Instant.now(clock)
         val repository: TargetRepository = targetRepositories.find(queued.repo) ?: run {
-            analysisRepository.reject(queued.id, "분석할 저장소가 설정(ade.repositories)에서 빠졌습니다.", now)
+            reject(queued.id, "분석할 저장소가 설정(ade.repositories)에서 빠졌습니다.", now)
             return null
         }
         val agent: RegisteredAgent = agentReader.readForAnalysis(queued.agentName)
@@ -49,7 +50,7 @@ class AnalysisClaimer(
             resourceReserver.reserve(listOf(agent))
         } catch (e: AgentRejectedException) {
             // 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
-            analysisRepository.reject(queued.id, "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.", now)
+            reject(queued.id, "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.", now)
             return null
         }
         if (assignment == null) {
@@ -59,5 +60,10 @@ class AnalysisClaimer(
         analysisRepository.start(queued.id, assignment, now)
         runMetrics.started(RunKind.ANALYSIS, Duration.between(queued.createdAt, now))
         return ClaimedAnalysis(queued, repository, assignment, now)
+    }
+
+    private fun reject(id: AnalysisId, reason: String, now: Instant) {
+        analysisRepository.reject(id, reason, now)
+        issueReporter.ended(id)
     }
 }

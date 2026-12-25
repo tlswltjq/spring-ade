@@ -5,15 +5,18 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 분석을 접수한다. 같은 이슈의 분석이 진행 중이면 새로 만들지 않고 그것을 돌려준다. 그 분석의 에이전트가 다르면 DifferentAnalysisAgentException이다.
 @Component
 class AnalysisSubmitter(
     private val analysisRepository: AnalysisRepository,
     private val clock: Clock,
+    private val transactionTemplate: TransactionTemplate,
 ) {
-    // 트랜잭션을 열지 않는다. 저장이 유일 제약으로 실패한 뒤에 진행 중인 분석을 새로 읽어야 한다(TaskSubmitter와 같다).
-    fun submit(repository: TargetRepository, issueNumber: Int, agentName: String): AnalysisSubmission {
+    // after는 분석의 저장과 한 트랜잭션에서 그 뒤에 할 일이다. 여기서 예외가 나면 분석도 저장하지 않는다. 진행 중이던 분석을 돌려줄 때도 부른다.
+    // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패한 뒤에 진행 중인 분석을 새로 읽어야 한다(TaskSubmitter와 같다).
+    fun submit(repository: TargetRepository, issueNumber: Int, agentName: String, after: (AnalysisSubmission) -> Unit = {}): AnalysisSubmission {
         // 겹쳤는데 읽을 때는 없을 수 있다(그 사이에 끝났다). 그때는 한 번 더 넣어 본다.
         repeat(2) {
             val analysis = Analysis(
@@ -26,13 +29,20 @@ class AnalysisSubmitter(
                 createdAt = Instant.now(clock),
             )
             try {
-                analysisRepository.append(analysis)
-                return AnalysisSubmission(analysis, created = true)
+                val submission = AnalysisSubmission(analysis, created = true)
+                transactionTemplate.executeWithoutResult {
+                    analysisRepository.append(analysis)
+                    after(submission)
+                }
+                return submission
             } catch (e: ActiveAnalysisExistsException) {
                 val active: Analysis? = analysisRepository.findActive(repository.name, issueNumber)
                 if (active != null) {
                     if (active.agentName != agentName) throw DifferentAnalysisAgentException()
-                    return AnalysisSubmission(active, created = false)
+                    val submission = AnalysisSubmission(active, created = false)
+                    // 읽은 뒤에 끝났을 수 있다. 잠그고 다시 보아, 끝난 분석에 잇지 않는다.
+                    val joined: Boolean = transactionTemplate.execute { analysisRepository.lockActive(active.id).also { if (it) after(submission) } }
+                    if (joined) return submission
                 }
             }
         }

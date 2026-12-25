@@ -10,7 +10,7 @@
   </nav>
 
   <p class="empty" th:if="${page.analyses.isEmpty() and page.undecidedOnly}">고를 제안이 남은 분석이 없습니다.</p>
-  <p class="empty" th:if="${page.analyses.isEmpty() and !page.undecidedOnly}">여기에 보여 줄 분석이 없습니다. 이슈 분석은 API(<code>POST /analyses</code>)로 맡깁니다. 방법은 README의 "분석"에 있습니다.</p>
+  <p class="empty" th:if="${page.analyses.isEmpty() and !page.undecidedOnly}">여기에 보여 줄 분석이 없습니다. 이슈에 <code>/ade 분석</code>이라고 댓글을 쓰면 시작합니다. 준비할 것은 README의 "분석"에 있습니다.</p>
   <table class="tasks" th:unless="${page.analyses.isEmpty()}">
     <thead>
     <tr><th scope="col">상태</th><th scope="col">이슈</th><th scope="col">에이전트</th><th scope="col">맡긴 때</th></tr>

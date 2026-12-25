@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component
 class IssueReporter(
     private val issueRequestRepository: IssueRequestRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
+    private val analysisReader: AnalysisReader,
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
     private val clock: Clock,
@@ -23,6 +24,16 @@ class IssueReporter(
     // API로 맡긴 작업이면 하지 않는다.
     fun ended(task: Task) {
         if (issueRequestRepository.exists(task.id)) append(task.repo, task.issueNumber, pullRequestWriter.taskReport(task, taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse))
+    }
+
+    // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.
+    fun accepted(submission: AnalysisSubmission) = with(submission.analysis) { append(repo, issueNumber, pullRequestWriter.analysisAccepted(submission)) }
+
+    // 상태와 제안을 저장한 뒤에 부른다. API로 맡긴 분석이면 하지 않는다.
+    fun ended(id: AnalysisId) {
+        if (!issueRequestRepository.exists(id)) return
+        val record: AnalysisRecord = analysisReader.read(id)
+        append(record.analysis.repo, record.analysis.issueNumber, pullRequestWriter.analysisReport(record))
     }
 
     private fun append(repo: String, number: Int, body: String) = replyRepository.append(Reply.of(repo, number, body, Instant.now(clock)))

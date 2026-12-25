@@ -6,7 +6,7 @@ import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
-import com.ade.domain.DefaultAgent
+import com.ade.domain.DefaultAgents
 import com.ade.domain.FixPolicy
 import com.ade.domain.GitHubConnection
 import com.ade.domain.ModelPrice
@@ -74,7 +74,7 @@ class AdeConfiguration {
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)
 
     @Bean
-    fun defaultAgent(properties: AdeProperties): DefaultAgent = DefaultAgent(properties.defaultAgent?.ifBlank { null })
+    fun defaultAgents(properties: AdeProperties): DefaultAgents = DefaultAgents(properties.defaultAgent?.ifBlank { null }, properties.defaultAnalyst?.ifBlank { null })
 
     @Bean
     @ConditionalOnWorker

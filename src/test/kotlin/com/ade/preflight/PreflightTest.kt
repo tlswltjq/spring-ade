@@ -31,7 +31,7 @@ class PreflightTest(
     @Test
     @DisplayName("맞게 적었으면 통과한다")
     fun acceptsSettings() {
-        assertEquals(listOf("OK 저장소 1개, 자원 1개"), check(AdeProperties(listOf(repository), listOf(resource), "agent", gitHub, workspace)))
+        assertEquals(listOf("OK 저장소 1개, 자원 1개"), check(AdeProperties(listOf(repository), listOf(resource), defaultAgent = "agent", github = gitHub, workspace = workspace)))
     }
 
     @Test
@@ -69,7 +69,7 @@ class PreflightTest(
     @DisplayName("하나씩은 맞지만 함께 쓸 수 없는 것도 찾는다")
     fun findsConflicts() {
         val found: List<String> = check(
-            AdeProperties(listOf(repository, repository), listOf(resource, AdeProperties.Resource("second", ResourceType.CLAUDE_SUBSCRIPTION, "token")), "agent", gitHub, workspace),
+            AdeProperties(listOf(repository, repository), listOf(resource, AdeProperties.Resource("second", ResourceType.CLAUDE_SUBSCRIPTION, "token")), defaultAgent = "agent", github = gitHub, workspace = workspace),
         )
 
         assertEquals(listOf("FAIL ade.repositories에 같은 저장소가 두 번 있습니다.", "FAIL 같은 회사의 구독은 하나만 등록할 수 있습니다: claude-main, second"), found)
@@ -80,7 +80,7 @@ class PreflightTest(
     fun findsConflictsBesideWarnings() {
         val unchecked = AdeProperties.Repository("octo/sample", "main")
         val found: List<String> = check(
-            AdeProperties(listOf(unchecked, unchecked), listOf(resource), "agent", gitHub, workspace, worker = AdeProperties.Worker(maxInterruptions = 0)),
+            AdeProperties(listOf(unchecked, unchecked), listOf(resource), defaultAgent = "agent", github = gitHub, workspace = workspace, worker = AdeProperties.Worker(maxInterruptions = 0)),
         )
 
         assertEquals(listOf("WARN", "WARN", "FAIL", "FAIL"), found.map { it.substringBefore(" ") }, found.toString())

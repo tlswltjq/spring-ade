@@ -4,6 +4,7 @@ import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentWork
+import com.ade.domain.DefaultAgents
 import com.ade.domain.LastQuota
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
@@ -15,27 +16,37 @@ import java.math.RoundingMode
 // 에이전트와 자원의 화면에 보여 줄 것. 자원의 인증 정보는 여기까지 오지 않는다(ResourceCredentials).
 class AgentListPage(
     val agents: List<AgentRow>,
-    // 기본 에이전트가 작업을 맡을 수 없으면 그 이유.
-    val warning: String?,
+    // 이슈의 댓글로 시킨 일을 맡을 수 없으면 그 이유.
+    val warnings: List<String>,
     val resources: List<ResourceRow>,
 ) {
     companion object {
-        fun of(agents: List<RegisteredAgent>, defaultName: String?, resources: List<ResourceState>, times: Times) = AgentListPage(
-            agents = agents.map { AgentRow.of(it, defaultName, times) },
-            warning = when {
-                defaultName == null -> "기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
-                agents.none { it.profile.name == defaultName } -> "기본 에이전트($defaultName)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
-                agents.any { it.profile.name == defaultName && it.profile.executor.work != AgentWork.TASK } -> "기본 에이전트($defaultName)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
-                else -> null
-            },
+        fun of(agents: List<RegisteredAgent>, defaults: DefaultAgents, resources: List<ResourceState>, times: Times) = AgentListPage(
+            agents = agents.map { AgentRow.of(it, defaults, times) },
+            warnings = listOfNotNull(taskWarning(agents, defaults.task), analysisWarning(agents, defaults.analysis)),
             resources = resources.map { ResourceRow.of(it, agents.map { agent -> agent.profile }, times) },
         )
+
+        private fun taskWarning(agents: List<RegisteredAgent>, name: String?): String? {
+            if (name == null) return "기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
+            val agent: AgentProfile = agents.find { it.profile.name == name }?.profile ?: return "기본 에이전트($name)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
+            return if (agent.executor.work == AgentWork.TASK) null else "기본 에이전트($name)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
+        }
+
+        private fun analysisWarning(agents: List<RegisteredAgent>, name: String?): String? {
+            // 분석하는 에이전트가 하나도 없으면 분석을 쓰지 않는 것이다.
+            if (name == null) return if (agents.none { it.profile.executor.work == AgentWork.ANALYSIS }) null
+            else "이슈의 /ade 분석 댓글을 맡을 에이전트가 정해져 있지 않습니다. ade-local.yml의 ade.default-analyst에 이름을 적고 서버를 다시 켭니다."
+            val agent: AgentProfile = agents.find { it.profile.name == name }?.profile ?: return "분석을 맡을 에이전트($name)를 아직 등록하지 않아 이슈의 /ade 분석 댓글을 맡을 수 없습니다."
+            return if (agent.executor.work == AgentWork.ANALYSIS) null else "분석을 맡을 에이전트($name)가 작업을 맡는 것이라 이슈의 /ade 분석 댓글을 맡을 수 없습니다."
+        }
     }
 }
 
 class AgentRow(
     val name: String,
-    val isDefault: Boolean,
+    // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: 기본 에이전트
+    val duty: String?,
     val version: Int,
     val executor: String,
     val model: String,
@@ -48,10 +59,14 @@ class AgentRow(
     val registered: Moment,
 ) {
     companion object {
-        fun of(agent: RegisteredAgent, defaultName: String?, times: Times) = with(agent.profile) {
+        fun of(agent: RegisteredAgent, defaults: DefaultAgents, times: Times) = with(agent.profile) {
             AgentRow(
                 name = name,
-                isDefault = name == defaultName,
+                duty = when (name) {
+                    defaults.task -> "기본 에이전트"
+                    defaults.analysis -> "기본 분석 에이전트"
+                    else -> null
+                },
                 version = agent.version,
                 executor = executor.label,
                 model = model,

@@ -12,13 +12,14 @@ import org.springframework.transaction.annotation.Transactional
 class AnalysisCanceler(
     private val analysisReader: AnalysisReader,
     private val analysisRepository: AnalysisRepository,
+    private val issueReporter: IssueReporter,
     private val clock: Clock,
 ) {
     @Transactional
     fun cancel(id: AnalysisId) {
         analysisReader.read(id)
         // 상태는 QUEUED, RUNNING, 끝의 차례로만 바뀐다. 이 차례로 보면 그사이 worker가 꺼내도 놓치지 않는다.
-        if (analysisRepository.cancelQueued(id, Instant.now(clock))) return
+        if (analysisRepository.cancelQueued(id, Instant.now(clock))) return issueReporter.ended(id)
         val requested: Boolean = analysisRepository.lockRunning(id) ?: throw AnalysisNotCancelableException()
         if (!requested) analysisRepository.requestCancel(id)
     }
