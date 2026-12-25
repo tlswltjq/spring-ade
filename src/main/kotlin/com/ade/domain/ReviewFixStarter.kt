@@ -89,7 +89,7 @@ class ReviewFixStarter(
         appendLine("### $place: ${remark.author.login}, ${remark.writtenAt}\n")
         // 댓글을 단 줄은 맨 끝이다.
         if (remark.line != null) appendLine("${fenced(remark.line.diff.lines().takeLast(MAX_DIFF_LINES).joinToString("\n"))}\n")
-        appendLine(remark.body.replace(PullRequestComment.MARK_LINE, "").trim())
+        appendLine(remark.body.replace(Reply.MARK_LINE, "").trim())
     }
 
     companion object {

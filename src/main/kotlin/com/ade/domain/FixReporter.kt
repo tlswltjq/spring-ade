@@ -1,19 +1,20 @@
 package com.ade.domain
 
-import com.ade.storage.PullRequestCommentRepository
+import com.ade.storage.PullRequestRepository
+import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
 import com.ade.storage.TaskFixRepository
 import java.time.Clock
 import java.time.Instant
-import java.util.UUID
 import org.springframework.stereotype.Component
 
-// 고치기가 어떻게 끝났는지 PR에 달 댓글을 적어 둔다. 작업의 상태를 바꾸는 트랜잭션 안에서 부른다. 다는 것은 PullRequestCommenter가 한다.
+// 고치기가 어떻게 끝났는지 PR에 달 댓글을 적어 둔다. 작업의 상태를 바꾸는 트랜잭션 안에서 부른다. 다는 것은 ReplySender가 한다.
 @Component
 class FixReporter(
     private val taskFixRepository: TaskFixRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
-    private val pullRequestCommentRepository: PullRequestCommentRepository,
+    private val pullRequestRepository: PullRequestRepository,
+    private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
     private val clock: Clock,
 ) {
@@ -29,5 +30,5 @@ class FixReporter(
     }
 
     private fun append(task: Task, body: String) =
-        pullRequestCommentRepository.append(PullRequestComment("cmt_${UUID.randomUUID().toString().replace("-", "")}", task.id, body, Instant.now(clock)))
+        replyRepository.append(Reply.of(task.repo, checkNotNull(pullRequestRepository.find(task.id)).number, body, Instant.now(clock)))
 }

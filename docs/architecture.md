@@ -28,7 +28,7 @@ flowchart LR
     end
     proxy --> model[모델 API, Maven 저장소]
     server -->|이슈 분석| model
-    server -->|이슈 읽기, push, PR| github[GitHub]
+    server -->|이슈와 댓글 읽기, 답하기, push, PR| github[GitHub]
 ```
 
 말은 이렇게 쓴다.
@@ -85,9 +85,15 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기 | 1분마다 |
-| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작(`PullRequestTracker`), 적어 둔 댓글 달기(`PullRequestCommenter`) | 1분마다 |
+| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작(`PullRequestTracker`) | 1분마다 |
+| 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
+| 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
+
+### 이슈에 댓글로 맡길 때
+
+`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가 상태를 바꾸면서 `IssueReporter`로 적는다.
 
 ### PR을 연 뒤에 고칠 때
 
@@ -108,7 +114,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 - `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 댓글은 다시 받는다.
 - `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다.
-- PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `pull_request_comment`에 적고, `PullRequestCommenter`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
+- PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `reply`에 적고, `ReplySender`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
 
 ### 서버가 멈추면
 
@@ -221,6 +227,14 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
 | 앞의 작업은 하나만 적는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 여럿을 기다리려면 한 줄로 이으면 된다 | `Task.after`, `TaskSql` |
 | 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer` |
+
+### 이슈의 댓글
+
+| 정한 것 | 이유 | 바꿀 곳 |
+| --- | --- | --- |
+| 이슈 전체를 기본 에이전트에 맡기는 것만 댓글로 한다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
+| 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다 | `issue_watch` |
+| webhook을 받지 않고 1분마다 읽는다 | 서버가 밖에서 접속되지 않는다 | `WorkerScheduler` |
 
 ### 자원과 실행기
 

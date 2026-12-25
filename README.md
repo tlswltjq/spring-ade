@@ -75,7 +75,7 @@ agent를 실행하기 전에 서버가 두 가지를 준비한다.
 - **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하거나 취소되면 지운다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 지우기 전에 서버가 멈췄으면 다시 켤 때 지운다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
-GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Issues와 Actions 읽기, Contents와 Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 다시 맡기면 agent를 새로 실행한다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
+GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Actions 읽기, Issues와 Contents와 Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 다시 맡기면 agent를 새로 실행한다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
 
 agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 
@@ -85,6 +85,22 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
 - PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지, CI가 통과했는지 적는다. CI가 실패했거나 사람이 댓글로 시켰으면 [고친다](#pr을-연-뒤에-고치기). `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다. 저장소의 이름이 바뀌거나 없어졌으면 `OPEN`으로 남아 1분마다 읽지 못했다는 로그가 나온다. 그만 읽게 하려면 table `pull_request`에서 `state`를 `CLOSED`로, `ended_at`을 지금으로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
+
+### 이슈에 댓글로 맡기기
+
+등록한 저장소의 이슈에 `/ade`로 시작하는 댓글을 쓰면 API를 부르지 않고 맡길 수 있다.
+
+```
+/ade 로그인 화면만 고치고, API는 건드리지 않는다
+```
+
+- 뒤에 적은 말이 `instruction`이 된다. `/ade`만 써도 된다. 이슈 전체를 기본 에이전트(`default-agent`)가 맡는다. 범위나 에이전트, 순서를 고르려면 [API](#api)로 맡긴다.
+- 저장소의 소유자, 조직 구성원, 협업자의 댓글만 본다. 이슈도 그런 사람이 쓴 것이어야 한다.
+- 맡았다는 것과 어떻게 끝났는지(PR의 주소, 실패한 이유 등)를 이슈에 댓글로 단다. API로 맡긴 작업에는 달지 않는다. 실패한 이유에는 검증 출력의 끝부분이 들어갈 수 있다.
+- 이 이슈를 다른 지시로 맡은 작업이 진행 중이면 맡지 않고 그렇게 답한다. 이미 PR을 연 이슈에 다시 쓰면 새 작업이 되어 PR이 하나 더 열린다. 연 PR을 고치려면 그 PR에 댓글을 쓴다.
+- 댓글 하나는 한 번만 한다. 이미 맡은 댓글을 고쳐 써도 다시 하지 않는다.
+- 1분마다(`ade.worker.pull-request-interval`) 읽는다. 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다. 그 뒤로 서버가 꺼져 있던 사이의 댓글은 켠 뒤에 본다.
+- 답하려면 token에 Issues 쓰기 권한이 있어야 한다. 읽기만 있으면 작업은 하고 답은 달지 못한다.
 
 ### PR을 연 뒤에 고치기
 

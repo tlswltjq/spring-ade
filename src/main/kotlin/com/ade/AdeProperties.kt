@@ -71,7 +71,7 @@ class AdeProperties(
     class GitHub(
         val apiUrl: String = "https://api.github.com",
         val gitUrl: String = "https://github.com",
-        // 이슈 읽기, 코드 쓰기, PR 쓰기, Actions 읽기 권한이 필요하다. worker를 끄지 않으면 적는다.
+        // 이슈 쓰기, 코드 쓰기, PR 쓰기, Actions 읽기 권한이 필요하다. worker를 끄지 않으면 적는다.
         val token: String? = null,
     )
 

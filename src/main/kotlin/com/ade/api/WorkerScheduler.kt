@@ -5,6 +5,8 @@ import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RunNextAnalysis
 import com.ade.application.RunNextTask
+import com.ade.application.SendReplies
+import com.ade.application.SubmitIssueRequests
 import com.ade.application.TrackPullRequests
 import com.ade.domain.Recovery
 import java.time.Duration
@@ -33,6 +35,8 @@ class WorkerScheduler(
     private val runNextAnalysis: RunNextAnalysis,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val trackPullRequests: TrackPullRequests,
+    private val submitIssueRequests: SubmitIssueRequests,
+    private val sendReplies: SendReplies,
     private val recoverAbandonedTasks: RecoverAbandonedTasks,
     private val scheduler: ThreadPoolTaskScheduler,
     @param:Value("\${ade.worker.concurrency:1}") private val concurrency: Int,
@@ -97,6 +101,28 @@ class WorkerScheduler(
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
             log.error("PR이 어떻게 됐는지 읽는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "\${ade.worker.pull-request-interval:1m}")
+    fun submitIssueRequests() {
+        try {
+            submitIssueRequests.execute()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (e: Exception) {
+            log.error("이슈에 댓글로 맡긴 것을 접수하는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "\${ade.worker.pull-request-interval:1m}")
+    fun sendReplies() {
+        try {
+            sendReplies.execute()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (e: Exception) {
+            log.error("댓글로 답하는 중 예상하지 못한 오류", e)
         }
     }
 

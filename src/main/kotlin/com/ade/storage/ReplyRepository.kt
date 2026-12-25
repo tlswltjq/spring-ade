@@ -1,0 +1,27 @@
+package com.ade.storage
+
+import com.ade.domain.Reply
+import jakarta.persistence.EntityManager
+import java.time.Instant
+import org.springframework.stereotype.Repository
+
+// Data Access 레이어. 서버가 이슈나 PR에 달 댓글의 저장소다. table reply를 읽고 쓴다. 쓰는 것은 부르는 쪽이 연 트랜잭션 안에서 한다.
+@Repository
+class ReplyRepository(
+    private val replyJpaRepository: ReplyJpaRepository,
+    private val entityManager: EntityManager,
+) {
+    fun append(reply: Reply) {
+        entityManager.persist(ReplyEntity(reply.id, reply.repo, reply.number, reply.body, reply.createdAt, sentAt = null))
+        entityManager.flush()
+    }
+
+    // since 뒤에 적었고 아직 달지 않은 것. 적은 차례대로다.
+    fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findBySentAtIsNullAndCreatedAtAfterOrderByCreatedAt(since)
+        .map { Reply(it.replyId, it.repo, it.issueNumber, it.body, it.createdAt) }
+
+    fun markSent(id: String, sentAt: Instant) {
+        replyJpaRepository.findById(id).orElseThrow().sentAt = sentAt
+        entityManager.flush()
+    }
+}

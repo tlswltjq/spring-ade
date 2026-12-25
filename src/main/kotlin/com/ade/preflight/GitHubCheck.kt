@@ -24,7 +24,7 @@ import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 
-// 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기, CI의 로그 읽기.
+// 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기, 이슈에 답하기, CI의 로그 읽기.
 // GitHub에 아무것도 만들지 않는다.
 class GitHubCheck(
     private val settings: Settings,
@@ -68,7 +68,7 @@ class GitHubCheck(
                 else -> fail("$name 을 볼 수 없습니다(${answer.status}).", "이름이 맞는지, token을 만들 때 이 저장소를 골랐는지 확인합니다.")
             }
             if (problem != null) return listOf(problem)
-            val found: List<Finding> = listOfNotNull(issues()) + git() + listOfNotNull(pullRequests(), ciLogs(), expiry(answer))
+            val found: List<Finding> = listOfNotNull(issues()) + git() + listOfNotNull(pullRequests(), replies(), ciLogs(), expiry(answer))
             return if (found.any { it.level == Level.FAIL }) found else listOf(ok("$name: 이슈 읽기, ${repository.baseBranch} 받기, push, PR 열기를 할 수 있습니다.")) + found
         }
 
@@ -120,6 +120,14 @@ class GitHubCheck(
             else fail("${name}에 PR을 열 권한이 없습니다(${answer.status}).", "token에 Pull requests 쓰기(Read and write) 권한을 줍니다.")
         }
 
+        // 제목이 없는 이슈를 만들려고 한다. 권한이 있으면 제목이 없다고 거절하고(422), 없으면 그 전에 거절한다.
+        // 없어도 이슈의 댓글로 맡길 수 있다. 답을 달지 못할 뿐이라 FAIL로 보지 않는다.
+        private fun replies(): Finding? {
+            val status: Int = client.post().uri("/repos/$name/issues").contentType(MediaType.APPLICATION_JSON).body(emptyMap<String, String>()).exchange { _, response -> response.statusCode.value() }
+            return if (status == 422) null
+            else warn("${name}의 이슈에 댓글을 달 권한이 없습니다($status). 이슈의 댓글로 맡기면 답을 받지 못합니다.", "token에 Issues 쓰기(Read and write) 권한을 줍니다.")
+        }
+
         // 마지막으로 끝난 CI에서 실제로 돈 job 하나의 로그를 요청한다. 권한이 있으면 로그의 주소를 준다(302). 주소는 열지 않는다.
         // 없어도 작업은 PR까지 간다. CI 실패를 고치지 못할 뿐이라 FAIL로 보지 않는다.
         private fun ciLogs(): Finding? {
@@ -148,7 +156,7 @@ class GitHubCheck(
 
     companion object {
         private const val CREATE_TOKEN =
-            "https://github.com/settings/personal-access-tokens/new 에서 대상 저장소만 고르고 Issues와 Actions 읽기, Contents와 Pull requests 쓰기를 준 token을 만들어 ade.github.token에 적습니다."
+            "https://github.com/settings/personal-access-tokens/new 에서 대상 저장소만 고르고 Actions 읽기, Issues와 Contents와 Pull requests 쓰기를 준 token을 만들어 ade.github.token에 적습니다."
         private val NO_BRANCH = "ade/preflight-${UUID.randomUUID()}"
 
         // 예: 2027-01-20 03:12:45 UTC. 시간대는 "+0900"으로도 온다. 모양이 바뀌면 남은 날을 보여 주지 않는다.

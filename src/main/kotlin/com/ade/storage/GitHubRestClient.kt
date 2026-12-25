@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.domain.GitHubConnection
 import java.net.http.HttpClient
 import java.time.Duration
+import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.HttpHeaders
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
@@ -24,3 +25,19 @@ fun anonymousRestClient(): RestClient = RestClient.builder().requestFactory(requ
 // redirect는 따라가지 않는다. 다른 저장소로 옮겨진 이슈는 글쓴이와 저장소의 관계가 달라진다.
 private fun requestFactory() =
     JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()).apply { setReadTimeout(TIMEOUT) }
+
+// 목록을 끝까지 읽는다. path에 다른 조건이 있으면 "?"부터 적는다.
+fun <T : Any> RestClient.getAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T> {
+    val found: MutableList<T> = mutableListOf()
+    val separator: String = if ('?' in path) "&" else "?"
+    do {
+        val page: List<T> = get().uri("$path${separator}per_page=$PAGE_SIZE&page=${found.size / PAGE_SIZE + 1}").exchange { _, response ->
+            check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+            checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
+        }
+        found += page
+    } while (page.size == PAGE_SIZE)
+    return found
+}
+
+private const val PAGE_SIZE = 100

@@ -7,9 +7,6 @@ import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -17,20 +14,16 @@ import org.junit.jupiter.api.Test
 class HttpPullRequestCommentsTest {
     // 주소마다 돌려줄 목록. 없으면 빈 목록이다.
     private val answers: MutableMap<String, List<String>> = ConcurrentHashMap()
-    private var written = ""
-    private var writeStatus = 201
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val comments = HttpPullRequestComments(GitHubConnection("http://127.0.0.1:${server.address.port}", "", "token"))
 
     @BeforeEach
     fun start() {
         server.createContext("/") { exchange ->
-            val isWrite: Boolean = exchange.requestMethod == "POST"
-            if (isWrite) written = "${exchange.requestURI} ${exchange.requestBody.readAllBytes().decodeToString()}"
-            val page: Int = exchange.requestURI.query?.substringAfter("&page=")?.toInt() ?: 1
-            val body: String = if (isWrite) "{}" else answers[exchange.requestURI.path].orEmpty().drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
+            val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
+            val body: String = answers[exchange.requestURI.path].orEmpty().drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
             exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(if (isWrite) writeStatus else 200, body.toByteArray().size.toLong())
+            exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
         server.start()
@@ -57,20 +50,6 @@ class HttpPullRequestCommentsTest {
             found.map { "${it.url} ${it.writtenAt.toString().substring(11, 16)} ${it.line?.let { line -> "${line.path}:${line.number}" }}" },
         )
         assertEquals("ghost false", found[3].author.let { "${it.login} ${it.trusted}" })
-    }
-
-    @Test
-    @DisplayName("100개가 넘는 댓글에서도 표시를 찾고, 이슈의 댓글로 단다. 거절하면 예외다")
-    fun writes() {
-        answers["/repos/octo/sample/issues/3/comments"] = List(100) { comment("c$it", "글", "00:01") } + comment("last", "<!-- ade:cmt_1 -->\n답", "00:02")
-        assertTrue(comments.contains("octo/sample", 3, "<!-- ade:cmt_1 -->"))
-        assertFalse(comments.contains("octo/sample", 3, "<!-- ade:cmt_2 -->"))
-
-        comments.write("octo/sample", 3, "답")
-        assertEquals("""/repos/octo/sample/issues/3/comments {"body":"답"}""", written)
-
-        writeStatus = 403
-        assertThrows(IllegalStateException::class.java) { comments.write("octo/sample", 3, "답") }
     }
 
     private fun comment(url: String, body: String, time: String): String =

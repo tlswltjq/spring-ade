@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
@@ -65,6 +66,9 @@ class FakeGitHub : AutoCloseable {
     // PR의 번호마다 달린 댓글. 글쓴이는 저장소의 소유자다. 실제 GitHub와 달리 이슈와 PR의 번호가 겹칠 수 있다.
     val comments: MutableMap<Int, List<String>> = ConcurrentHashMap()
 
+    // 댓글마다 쓴 때.
+    private val times: MutableMap<String, Instant> = ConcurrentHashMap()
+
     // 댓글을 단 뒤에 할 일. false면 답하지 않고 연결을 끊는다.
     @Volatile
     var afterComment: () -> Boolean = { true }
@@ -78,6 +82,7 @@ class FakeGitHub : AutoCloseable {
         server.createContext("/repos/octo/sample/issues/") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             val path: String = exchange.requestURI.path.substringAfter("/issues/")
+            if (path == "comments") return@createContext postedComments(exchange)
             val body: String? = issues[path.substringBefore("/").toInt()]
             when {
                 path.endsWith("/comments") -> comments(exchange, path.substringBefore("/").toInt())
@@ -149,21 +154,39 @@ class FakeGitHub : AutoCloseable {
         )
     }
 
+    // GitHub의 시각은 초 단위다.
     fun comment(number: Int, body: String) {
-        comments.merge(number, listOf(body), List<String>::plus)
+        comments.compute(number) { _, before ->
+            times["$number-${before.orEmpty().size}"] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            before.orEmpty() + body
+        }
     }
 
-    // 쓴 때는 차례대로 1초씩 늘어난다.
+    // 이슈와 PR의 댓글 모두. 쓴 뒤에 고치지 않은 것으로 본다.
+    private fun postedComments(exchange: HttpExchange) {
+        val query: Map<String, String> = exchange.requestURI.query.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
+        val since: Instant = Instant.parse(query.getValue("since"))
+        val found: List<Map<String, Any>> = comments.keys.flatMap { describe(it) }.filter { !Instant.parse(it.getValue("updated_at").toString()).isBefore(since) }.sortedBy { it.getValue("updated_at").toString() }
+        exchange.answer(200, found.drop((query.getValue("page").toInt() - 1) * 100).take(100))
+    }
+
+    private fun describe(number: Int): List<Map<String, Any>> = comments[number].orEmpty().mapIndexed { index, body ->
+        val url: String = (if (number in issues) ISSUE_URL else PR_URL) + "/$number#issuecomment-$index"
+        val writtenAt = "${Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index + 1L)}"
+        // 이슈의 댓글은 쓴 때가 맞아야 한다. 서버가 처음 보기 전의 것인지 가린다.
+        val time: String = times["$number-$index"]?.takeIf { number in issues }?.toString() ?: writtenAt
+        mapOf("html_url" to url, "issue_url" to "https://api.github.com/repos/octo/sample/issues/$number", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER",
+            "created_at" to time, "updated_at" to time)
+    }
+
+    // PR의 댓글을 쓴 때는 차례대로 1초씩 늘어난다.
     private fun comments(exchange: HttpExchange, number: Int) {
         if (exchange.requestMethod == "POST") {
             comment(number, json.readTree(exchange.requestBody)["body"].asString())
             return if (afterComment()) exchange.answer(201, emptyMap<String, Any>()) else exchange.close()
         }
         val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
-        val found: List<Map<String, Any>> = comments[number].orEmpty().mapIndexed { index, body ->
-            mapOf("html_url" to "$PR_URL/$number#issuecomment-$index", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER",
-                "created_at" to "${Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index + 1L)}")
-        }
+        val found: List<Map<String, Any>> = describe(number)
         exchange.answer(200, found.drop((page - 1) * 100).take(100))
     }
 
@@ -204,6 +227,7 @@ class FakeGitHub : AutoCloseable {
 
     companion object {
         const val TOKEN = "github-token"
+        const val ISSUE_URL = "https://github.com/octo/sample/issues"
         const val PR_URL = "https://github.com/octo/sample/pull"
     }
 }

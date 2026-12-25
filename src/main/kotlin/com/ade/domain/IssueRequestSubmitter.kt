@@ -1,0 +1,109 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnWorker
+import com.ade.storage.IssueRequestRepository
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
+
+// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로 접수한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
+@Component
+@ConditionalOnWorker
+class IssueRequestSubmitter(
+    private val targetRepositories: TargetRepositories,
+    private val issueComments: IssueComments,
+    private val issueRequestRepository: IssueRequestRepository,
+    private val agentReader: AgentReader,
+    private val taskSubmitter: TaskSubmitter,
+    private val issueReporter: IssueReporter,
+    private val transactionTemplate: TransactionTemplate,
+    private val clock: Clock,
+) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    fun submitAll() = targetRepositories.all.forEach {
+        try {
+            submitAll(it)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
+            log.warn("이슈의 댓글을 읽지 못했다. 나중에 다시 한다: repo={}, {}", it.name, e.toString())
+        }
+    }
+
+    private fun submitAll(repository: TargetRepository) {
+        val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
+            // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다. GitHub의 시각은 초 단위다.
+            ?: return transactionTemplate.executeWithoutResult { issueRequestRepository.startWatch(repository.name, Instant.now(clock).truncatedTo(ChronoUnit.SECONDS)) }
+        val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
+        // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
+        val results: List<Boolean> = comments.filter { isNewRequest(it, watch) }.map { submitSafely(repository, it) }
+        val last: Instant? = comments.maxOfOrNull { it.updatedAt }
+        if (false !in results && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
+    }
+
+    private fun isNewRequest(comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
+        !comment.isPullRequest && isRequest && author.trusted && !isFromServer && !writtenAt.isBefore(watch.startedAt) && !issueRequestRepository.exists(url)
+    }
+
+    private fun submitSafely(repository: TargetRepository, comment: PostedComment): Boolean = try {
+        submit(repository, comment)
+        true
+    } catch (e: Exception) {
+        rethrowIfInterrupted(e)
+        log.warn("댓글로 맡긴 것을 접수하지 못했다. 나중에 다시 한다: {}, {}", comment.remark.url, e.toString())
+        false
+    }
+
+    // 접수한 것과 댓글을 처리한 것, 답을 한 트랜잭션에서 적는다. 그사이 서버가 멈춰도 두 번 접수하지 않는다.
+    private fun submit(repository: TargetRepository, comment: PostedComment) {
+        val refusal: String = try {
+            val instruction: String? = comment.remark.text.ifEmpty { null }
+            if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
+            val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(null), after = null)
+            taskSubmitter.submit(order, after = { task ->
+                issueRequestRepository.append(comment.remark.url, task.id, Instant.now(clock))
+                issueReporter.accepted(task)
+            })
+            return
+        } catch (_: InstructionTooLongException) {
+            "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
+        } catch (_: DifferentInstructionException) {
+            ANOTHER_ACTIVE
+        } catch (_: DifferentAgentException) {
+            ANOTHER_ACTIVE
+        } catch (_: DifferentPriorTaskException) {
+            ANOTHER_ACTIVE
+        } catch (_: AgentNotRegisteredException) {
+            NO_AGENT
+        } catch (_: AgentNotSuitableException) {
+            NO_AGENT
+        }
+        transactionTemplate.executeWithoutResult {
+            issueRequestRepository.append(comment.remark.url, taskId = null, Instant.now(clock))
+            issueReporter.refused(repository.name, comment, refusal)
+        }
+    }
+
+    private class InstructionTooLongException : RuntimeException()
+
+    companion object {
+        // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
+        private val OVERLAP: Duration = Duration.ofMinutes(1)
+
+        private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
+        private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
+    }
+}
+
+// 저장소의 이슈의 댓글을 언제부터, 어디까지 읽었는지.
+class IssueWatch(
+    // 이보다 먼저 쓴 댓글에는 움직이지 않는다.
+    val startedAt: Instant,
+    val readUntil: Instant,
+)

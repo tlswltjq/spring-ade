@@ -16,12 +16,14 @@ import com.ade.domain.EntryType
 import com.ade.domain.FailedJob
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
+import com.ade.domain.IssueComments
 import com.ade.domain.IssueReader
 import com.ade.domain.Limited
 import com.ade.domain.LineMatch
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
+import com.ade.domain.PostedComment
 import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -170,11 +172,18 @@ class FakePullRequests : PullRequests {
     }
 }
 
-class FakePullRequestComments : PullRequestComments {
+// 이슈의 댓글과 답도 맡는다.
+class FakePullRequestComments : PullRequestComments, IssueComments {
     val remarks: MutableList<Remark> = CopyOnWriteArrayList()
 
     // 서버가 단 댓글.
     val written: MutableList<String> = CopyOnWriteArrayList()
+
+    // 저장소의 이슈와 PR에 달린 댓글.
+    val posted: MutableList<PostedComment> = CopyOnWriteArrayList()
+
+    // 저장소의 댓글을 읽을 때마다 물어본 때.
+    val asked: MutableList<Instant> = CopyOnWriteArrayList()
 
     // 댓글을 모두 읽은 횟수.
     val reads = AtomicInteger()
@@ -189,12 +198,19 @@ class FakePullRequestComments : PullRequestComments {
 
     fun reset() {
         remarks.clear()
+        posted.clear()
+        asked.clear()
         written.clear()
         reads.set(0)
         afterWrite = {}
     }
 
     override fun findAll(repo: String, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
+
+    override fun findSince(repo: String, since: Instant): List<PostedComment> {
+        asked += since
+        return posted.filter { !it.updatedAt.isBefore(since) }.sortedBy { it.updatedAt }
+    }
 
     override fun contains(repo: String, number: Int, mark: String): Boolean = written.any { mark in it }
 

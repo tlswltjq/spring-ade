@@ -27,6 +27,20 @@ class PullRequestWriter {
     fun fixFailure(fix: TaskFix, reason: String?): String =
         "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
 
+    // 이슈의 댓글로 맡긴 일에 답하는 댓글.
+    fun taskAccepted(task: Task): String = "맡았다. 끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+
+    fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
+
+    // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.
+    fun taskReport(task: Task, response: String?): String = when (task.status) {
+        TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
+        TaskStatus.NO_CHANGES -> "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
+        TaskStatus.CANCELED -> "작업을 취소했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
+        TaskStatus.FAILED -> "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
+        TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
+    }
+
     private fun describe(fix: TaskFix): String = when (val cause: FixCause = fix.cause) {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> "[댓글](${cause.url})로 시킨 것을"

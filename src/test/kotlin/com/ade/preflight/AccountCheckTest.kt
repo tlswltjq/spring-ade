@@ -52,6 +52,7 @@ class AccountCheckTest(
         answers["GET /repos/octo/sample"] = 200 to """{"full_name":"octo/sample","archived":false}"""
         answers["GET /repos/octo/sample/issues"] = 200 to "[]"
         answers["POST /repos/octo/sample/pulls"] = 422 to "{}"
+        answers["POST /repos/octo/sample/issues"] = 422 to "{}"
         answers["GET /repos/octo/sample/actions/runs"] = 200 to """{"workflow_runs":[{"id":7}]}"""
         answers["GET /repos/octo/sample/actions/runs/7/jobs"] = 200 to """{"jobs":[{"id":8,"conclusion":"skipped"},{"id":9,"conclusion":"success"}]}"""
         answers["GET /repos/octo/sample/actions/jobs/9/logs"] = 302 to ""
@@ -83,9 +84,13 @@ class AccountCheckTest(
     fun findsMissingPermissions() {
         answers["GET /repos/octo/sample/issues"] = 403 to "{}"
         answers["POST /repos/octo/sample/pulls"] = 403 to "{}"
+        answers["POST /repos/octo/sample/issues"] = 403 to "{}"
 
         assertEquals(
-            listOf("FAIL octo/sample의 이슈를 읽을 수 없습니다(403).", "FAIL octo/sample에 develop branch가 없습니다.", "FAIL octo/sample에 PR을 열 권한이 없습니다(403)."),
+            listOf(
+                "FAIL octo/sample의 이슈를 읽을 수 없습니다(403).", "FAIL octo/sample에 develop branch가 없습니다.", "FAIL octo/sample에 PR을 열 권한이 없습니다(403).",
+                "WARN octo/sample의 이슈에 댓글을 달 권한이 없습니다(403). 이슈의 댓글로 맡기면 답을 받지 못합니다.",
+            ),
             gitHub(baseBranch = "develop"),
         )
     }

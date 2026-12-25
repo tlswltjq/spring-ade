@@ -63,7 +63,7 @@ class RunMetricsTest(
 
     @BeforeEach
     fun clean() {
-        listOf("analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request_comment", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "anthropic-key"))
         registerAgent.execute(testAnalyst())
         agentRunner.reset()
