@@ -100,6 +100,7 @@ class MicrometerRunMetricsTest {
     private fun state(waiting: Int = 0, interrupted: Long = 0, quotas: List<LastQuota> = emptyList()) = RunState(
         mapOf(RunKind.TASK to QueueState(waiting, Duration.ZERO, running = 0, interrupted)),
         pushed = 0,
+        blocked = 0,
         listOf(ResourceState(resource, ResourceUsage(0, BigDecimal.ZERO, BigDecimal.ZERO), quotas)),
     )
 

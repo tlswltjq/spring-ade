@@ -45,7 +45,7 @@ class SubmitDeadlockTest(
     fun submitsTasks() = assertOneCreated(
         "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_0', 'octo/sample', 1, 'develop', 'QUEUED', utc_timestamp(6), utc_timestamp(6))",
         waiting = "insert into task %",
-    ) { submitTask.execute("octo/sample", 1, null, null, null).run { "$created ${task.id.value}" } }
+    ) { submitTask.execute("octo/sample", 1, null, null, null, null).run { "$created ${task.id.value}" } }
 
     @Test
     @DisplayName("분석의 접수도 같다")

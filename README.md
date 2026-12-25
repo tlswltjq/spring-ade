@@ -344,10 +344,19 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
 - `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않거나 실행기가 `SPRING_AI`면 422다.
+- `after`: 먼저 끝나야 할 작업의 id. 그 작업의 PR이 병합되면 그때의 기준 branch에서 시작한다. 이미 있는 작업만 적을 수 있고, 저장소나 기준 branch가 다르거나 이슈와 `scope`가 같으면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 
+여러 작업을 이어서 하려면 앞의 작업의 id를 `after`에 적어 미리 맡겨 둔다. 사람은 PR을 병합하기만 하면 된다.
+
+- 앞의 작업이 바꿀 것이 없어 `NO_CHANGES`로 끝나도 다음 작업을 시작한다.
+- 앞의 작업이 실패하거나 취소되면 기다린다. 앞의 작업을 `retry`해 PR이 병합되면 이어 간다. PR을 병합하지 않고 닫아도 기다린다. PR을 다시 열어 병합하거나, 뒤의 작업을 취소하고 새로 맡긴다.
+- 기다리는 동안 `waiting`의 `after`에 앞의 작업과 그 PR의 상태가 보인다. 병합은 1분 안에 알아챈다.
+
+접수와 취소, 다시 맡기기는 이렇게 답한다.
+
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
-- 진행 중인 작업과 `instruction`이나 `agent`가 다르면 409다. 새 지시나 새로 고른 에이전트를 조용히 버리지 않는다.
+- 진행 중인 작업과 `instruction`이나 `agent`, `after`가 다르면 409다. 새 지시나 새로 고른 에이전트, 순서를 조용히 버리지 않는다.
 - 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`, `CANCELED`)만 있으면 새 작업을 만든다.
 - `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
 - `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(PR을 고치던 작업이면 그때 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
@@ -431,6 +440,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 | `ade_queue_wait_seconds` | `kind` | 꺼낼 때까지 기다린 시간의 분포 |
 | `ade_queue_search_seconds` | `found` | worker가 실행할 작업을 한 번 찾는 데 걸린 시간. 찾지 못했으면 `found`가 `false`다. |
 | `ade_running` | `kind` | 실행 중인 작업과 분석의 수 |
+| `ade_tasks_blocked` | | 앞의 작업이 병합되기를 기다리는 작업의 수. `ade_queue_size`에는 들지 않고, 기다린 시간은 앞의 작업이 끝난 때부터 잰다. |
 | `ade_tasks_pushed` | | push했고 PR은 아직 없는 작업의 수. 계속 0이 아니면 GitHub에 닿지 않는 것이다. |
 | `ade_runs_seconds` | `kind`, `resource`, `outcome` | 끝난 시도와 분석이 걸린 시간과 결과. 시도는 작업 공간의 준비까지 잰다. 끊긴 것과 시작하기 전에 끝난 분석(취소, 바뀐 설정)은 들지 않는다. |
 | `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. |

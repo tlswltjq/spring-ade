@@ -28,7 +28,7 @@ class ProposalDecider(
         // 그 뒤에 설정이 바뀌었어도 앞의 결과를 돌려준다. 저장소와 에이전트를 확인하기 전에 본다.
         found.decision?.let { return acceptedBefore(it, chosenScope, chosenInstruction, agentName) }
 
-        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName))
+        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName), after = null)
         val same: Boolean = chosenScope == found.proposal.scope && chosenInstruction == found.proposal.instruction
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED
         return try {

@@ -13,23 +13,29 @@ class RunStateRepository(
     private val jdbcClient: JdbcClient,
 ) {
     fun readQueue(kind: RunKind, now: Instant): QueueState {
-        // 작업은 다시 기다리게 될 수 있다. 상태를 바꾼 때부터 센다.
-        val (queue: String, waitingSince: String, runs: String) = when (kind) {
-            RunKind.TASK -> Triple("task", "updated_at", "task_attempt")
-            RunKind.ANALYSIS -> Triple("analysis", "created_at", "analysis")
+        val (queue: String, runs: String) = when (kind) {
+            RunKind.TASK -> "task" to "task_attempt"
+            RunKind.ANALYSIS -> "analysis" to "analysis"
+        }
+        val waiting: String = when (kind) {
+            RunKind.TASK -> "select count(*) as size, min(${TaskSql.READY_SINCE}) as since from ${TaskSql.WAITING} and ${TaskSql.READY}"
+            RunKind.ANALYSIS -> "select count(*) as size, min(created_at) as since from analysis where status = 'QUEUED'"
         }
         return jdbcClient.sql(
             """
-            select (select count(*) from $queue where status = 'QUEUED') as waiting,
-                   (select min($waitingSince) from $queue where status = 'QUEUED') as waiting_since,
+            select waiting.size as waiting, waiting.since as waiting_since,
                    (select count(*) from $queue where status = 'RUNNING') as running,
                    (select count(*) from $runs where status = 'INTERRUPTED') as interrupted
+              from ($waiting) waiting
             """,
         ).query { row, _ ->
             val longestWait: Duration = row.instant("waiting_since")?.let { Duration.between(it, now) } ?: Duration.ZERO
             QueueState(row.getInt("waiting"), maxOf(longestWait, Duration.ZERO), row.getInt("running"), row.getLong("interrupted"))
         }.single()
     }
+
+    // 먼저 끝나야 할 작업을 기다리는 작업의 수.
+    fun countBlocked(): Int = jdbcClient.sql("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.READY}").query(Int::class.java).single()
 
     fun countPushed(): Int = jdbcClient.sql("select count(*) from task where status = 'PUSHED'").query(Int::class.java).single()
 }

@@ -58,6 +58,8 @@ class RunState(
     val queues: Map<RunKind, QueueState>,
     // push했고 PR은 아직 없는 작업의 수.
     val pushed: Int,
+    // 먼저 끝나야 할 작업을 기다리는 작업의 수. queues의 기다리는 수에는 들지 않는다.
+    val blocked: Int,
     val resources: List<ResourceState>,
 )
 

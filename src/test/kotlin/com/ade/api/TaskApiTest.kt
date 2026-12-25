@@ -136,14 +136,49 @@ class TaskApiTest(
                 "values ('att_1', ?, 1, 'RUNNING', 'a', 'CLAUDE_CLI', 'm', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6))",
         ).param(first).update()
         assertEquals("null", waiting(first))
-        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}]}""", waiting(second))
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}],"after":null}""", waiting(second))
 
         jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
         jdbcClient.sql("insert into task_attempt_quota select id, 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00', resource_name, finished_at from task_attempt").update()
-        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}]}""", waiting(second))
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}],"after":null}""", waiting(second))
         // 앞의 작업은 agent가 이미 끝나 자원이 필요 없다.
         jdbcClient.sql("update task set status = 'QUEUED'").update()
         assertEquals("null", waiting(first))
+    }
+
+    @Test
+    @DisplayName("after를 적으면 그 작업이 끝날 때까지 무엇을 기다리는지 돌려준다. 그 작업의 PR이 병합되면 기다리지 않는다")
+    fun waitsForPriorTask() {
+        fun waiting(id: String): JsonNode = json.readTree(get("/tasks/$id").body()).get("waiting")
+        val first: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        val body = """{"repo":"octo/sample","issue":2,"after":"$first"}"""
+        val second: JsonNode = json.readTree(post(body).body())
+        val id: String = second.get("id").asString()
+
+        assertEquals(first, second.get("after").asString())
+        assertEquals("""{"agentRegistered":true,"resources":[],"after":{"id":"$first","status":"QUEUED","pullRequestState":null,"prUrl":null}}""", waiting(id).toString())
+        assertEquals(200, post(body).statusCode())
+        assertProblem(post("""{"repo":"octo/sample","issue":2}"""), 409, "ADE-032")
+
+        jdbcClient.sql("update task set status = 'PR_OPENED', pr_url = 'https://github.com/octo/sample/pull/3' where id = ?").param(first).update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (?, 3, 'CLOSED', 0, utc_timestamp(6), utc_timestamp(6))").param(first).update()
+        assertEquals("PR_OPENED CLOSED", waiting(id).get("after").let { "${it.get("status").asString()} ${it.get("pullRequestState").asString()}" })
+        jdbcClient.sql("update pull_request set state = 'MERGED'").update()
+        assertTrue(waiting(id).isNull)
+    }
+
+    @Test
+    @DisplayName("없는 작업이나 저장소, 기준 branch가 다른 작업, 이슈와 범위가 같은 작업을 after에 적으면 422다")
+    fun rejectsPriorTask() {
+        val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        fun submitAfter(issue: Int, after: String): HttpResponse<String> = post("""{"repo":"octo/sample","issue":$issue,"after":"$after"}""")
+        jdbcClient.sql("update task set repo = 'octo/sample', base_branch = 'main'").update()
+        assertProblem(submitAfter(2, id), 422, "ADE-031")
+        jdbcClient.sql("update task set base_branch = 'develop', status = 'PR_OPENED'").update()
+        assertProblem(submitAfter(1, id), 422, "ADE-031")
+        assertEquals(201, submitAfter(2, id).statusCode())
+        jdbcClient.sql("update task set repo = 'octo/other'").update()
+        listOf(id, "tsk_none", "").forEach { assertProblem(submitAfter(3, it), 422, "ADE-031") }
     }
 
     @Test

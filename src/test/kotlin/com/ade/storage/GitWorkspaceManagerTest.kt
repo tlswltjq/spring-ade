@@ -289,6 +289,29 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("push를 받는 바로 그 사이에 사람이 commit을 더해도 그만둔다. branch가 그대로인데 원격 저장소가 바꾸지 못했으면 실패다")
+    fun keepsCommitOfPersonDuringPush() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        val person: String = git.run(origin, "rev-parse", task.branchName).trim()
+        git.run(origin, "update-ref", "refs/heads/${task.branchName}", fix.headCommit)
+
+        val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
+        lock.writeText("")
+        assertThrows(IllegalStateException::class.java) { manager.push(task, "CI를 고친다", fix) }
+        Files.delete(lock)
+
+        // 원격 저장소가 앞의 commit을 확인한 뒤, 바꾸기 전에 사람의 commit이 들어간다.
+        val hook: Path = Files.createDirectories(origin.resolve(".git/hooks")).resolve("update")
+        hook.writeText("#!/bin/sh\ngit update-ref \"$1\" $person\n")
+        hook.toFile().setExecutable(true)
+        assertThrows(FixDroppedException::class.java) { manager.push(task, "CI를 고친다", fix) }
+        assertEquals(person, git.run(origin, "rev-parse", task.branchName).trim())
+    }
+
+    @Test
     @DisplayName("PR의 branch가 없어졌으면 그 이유로 실패한다")
     fun rejectsMissingPullRequestBranch() {
         val task: Task = openPullRequest()

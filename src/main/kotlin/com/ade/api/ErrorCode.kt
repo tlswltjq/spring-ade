@@ -48,6 +48,9 @@ enum class ErrorCode(
     PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
     PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 버렸거나 다른 내용으로 맡긴 제안입니다."),
     ANALYSIS_NOT_CANCELABLE("ADE-026", HttpStatus.CONFLICT, "이미 끝난 분석은 취소할 수 없습니다."),
+    PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업이 없거나, 저장소나 기준 branch가 다르거나, 이슈와 scope가 같습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
+    // 같은 범위의 작업이 다른 작업을 기다리거나, 기다리는 작업 없이 진행 중이다.
+    DIFFERENT_PRIOR_TASK("ADE-032", HttpStatus.CONFLICT, "같은 범위의 작업이 다른 순서(after)로 진행 중입니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
     FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.

@@ -29,6 +29,7 @@ class TaskRepository(
             scope = task.scope ?: WHOLE_ISSUE,
             instruction = task.instruction,
             agentName = task.agentName,
+            afterTaskId = task.after?.value,
             baseBranch = task.baseBranch,
             status = task.status.name,
             cancelState = "AVAILABLE",
@@ -73,6 +74,15 @@ class TaskRepository(
     // 그 상태인 작업. 오래된 것부터다.
     fun find(status: TaskStatus): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(status.name).map { it.toDomain() }
 
+    // 기다리는 작업 가운데 먼저 끝나야 할 작업이 끝난 것. 오래된 것부터다.
+    fun findReady(): List<Task> = taskJpaRepository.findReady().map { it.toDomain() }
+
+    // 기다리는 작업인데 먼저 끝나야 할 작업이 아직 끝나지 않았는지.
+    fun isBlocked(id: TaskId): Boolean = taskJpaRepository.countBlocked(id.value) > 0
+
+    // PR이 병합되거나 닫힌 때. PR이 없으면 상태가 마지막으로 바뀐 때다. PR이 열려 있을 때도 그렇다.
+    fun findEndedAt(id: TaskId): Instant? = taskJpaRepository.findEndedAt(id.value)
+
     // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니거나 취소를 받았으면 바꾸지 않고 false다.
     // 끝난 작업을 다시 진행 중으로 바꾸려는데 그사이 같은 범위의 작업이 생겼으면 ActiveTaskExistsException이다.
     fun update(task: Task, from: TaskStatus): Boolean = rejectingOverlap {
@@ -112,6 +122,7 @@ class TaskRepository(
         scope = scope.takeIf { it != WHOLE_ISSUE },
         instruction = instruction,
         agentName = agentName,
+        after = afterTaskId?.let { TaskId(it) },
         baseBranch = baseBranch,
         status = TaskStatus.valueOf(status),
         cancelRequested = cancelState == "REQUESTED",

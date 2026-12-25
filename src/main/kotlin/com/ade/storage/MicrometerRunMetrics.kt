@@ -45,6 +45,7 @@ class MicrometerRunMetrics(
     private val waiting: MultiGauge = gauge("ade.queue.size", "기다리는 것의 수")
     private val longestWait: MultiGauge = gauge("ade.queue.longest.wait", "가장 오래 기다린 것이 기다린 시간", "seconds")
     private val running: MultiGauge = gauge("ade.running", "실행 중인 것의 수")
+    private val blocked: MultiGauge = gauge("ade.tasks.blocked", "먼저 끝나야 할 작업을 기다리는 작업의 수")
     private val pushed: MultiGauge = gauge("ade.tasks.pushed", "push했고 PR은 아직 없는 작업의 수")
     private val resourceRunning: MultiGauge = gauge("ade.resource.running", "자원으로 실행 중인 시도와 분석의 수")
     private val resourceSlots: MultiGauge = gauge("ade.resource.slots", "자원으로 동시에 실행할 수 있는 수")
@@ -107,6 +108,7 @@ class MicrometerRunMetrics(
         waiting.show(queues.map { (kind, queue) -> row(queue.waiting, "kind", label(kind)) })
         longestWait.show(queues.map { (kind, queue) -> row(queue.longestWait.toMillis() / 1000.0, "kind", label(kind)) })
         running.show(queues.map { (kind, queue) -> row(queue.running, "kind", label(kind)) })
+        blocked.show(listOfNotNull(state?.let { row(it.blocked) }))
         pushed.show(listOfNotNull(state?.let { row(it.pushed) }))
         queues.forEach { (kind, queue) -> showInterrupted(kind, queue.interrupted) }
 

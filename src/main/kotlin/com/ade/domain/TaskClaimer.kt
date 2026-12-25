@@ -14,7 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
-// 기다리는 작업을 하나 꺼내 RUNNING으로 바꾸고, 자원을 예약해 실행 시도를 만든다. 오래 기다린 것부터 보고, 지금 실행할 수 없는 작업은 건너뛴다.
+// 기다리는 작업을 하나 꺼내 RUNNING으로 바꾸고, 자원을 예약해 실행 시도를 만든다. 오래 기다린 것부터 보고, 먼저 끝나야 할 작업이 남았거나 지금 실행할 수 없는 작업은 건너뛴다.
 // 지난번에 agent가 끝난 뒤 서버가 멈췄거나 push하지 못한 작업이면 새 시도를 만들지 않고 그 시도를 이어 간다.
 @Component
 @ConditionalOnWorker
@@ -45,7 +45,7 @@ class TaskClaimer(
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
         val waiting: MutableSet<String?> = mutableSetOf()
-        for (task: Task in taskRepository.find(TaskStatus.QUEUED)) {
+        for (task: Task in taskRepository.findReady()) {
             if (task.agentName in waiting && task.id !in resumable) continue
             when (val claim: Claim = tryClaim(task.id)) {
                 is Claim.Claimed -> return claim.task

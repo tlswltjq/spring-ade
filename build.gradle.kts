@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 plugins {
     // Kotlin 버전은 Spring Boot 4.2.1이 관리하는 버전(kotlin.version)과 맞춘다.
     kotlin("jvm") version "2.4.21"
@@ -143,6 +145,8 @@ tasks.register<Test>("crashTest") {
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dade.crash.server=${server.asPath}") })
     // 결과의 숫자를 화면에 보여 준다.
     testLogging.showStandardStreams = true
+    // CI에서 실패하면 무엇이 어긋났는지 로그에 남는다.
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
     outputs.upToDateWhen { false }
 }
 

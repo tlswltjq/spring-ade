@@ -147,12 +147,26 @@ class WaitResponse(
     val agentRegistered: Boolean,
     // 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResourceResponse>,
+    // 먼저 끝나야 하는 작업. 다 끝났거나 없으면 null이다.
+    val after: PriorTaskResponse?,
 ) {
     companion object {
         fun from(wait: TaskWait) =
-            WaitResponse(wait.agentRegistered, wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) })
+            WaitResponse(
+                wait.agentRegistered,
+                wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) },
+                wait.after?.let { PriorTaskResponse(it.task.id.value, it.task.status.name, it.pullRequestState?.name, it.task.prUrl) },
+            )
     }
 }
+
+class PriorTaskResponse(
+    val id: String,
+    val status: String,
+    // 아직 열지 않았으면 null이다. CLOSED면 병합되지 않고 닫혀, 저절로는 풀리지 않는다.
+    val pullRequestState: String?,
+    val prUrl: String?,
+)
 
 class UnavailableResourceResponse(
     val name: String,

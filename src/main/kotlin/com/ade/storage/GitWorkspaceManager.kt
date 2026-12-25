@@ -108,9 +108,11 @@ class GitWorkspaceManager(
         try {
             clones.locking(task.repo) { clones.runRemote(task.repo, "push", "--quiet", "--no-verify", "--recurse-submodules=no", *target) }
         } catch (e: IllegalStateException) {
-            if (fix != null && STALE.containsMatchIn(e.message.orEmpty())) {
+            val stale: Boolean = STALE.containsMatchIn(e.message.orEmpty())
+            // push를 받는 바로 그 사이에 사람이 commit을 더했으면 원격 저장소가 branch를 바꾸지 못했다고만 한다. 지금의 branch를 다시 본다.
+            if (fix != null && (stale || REMOTE_FAILURE.containsMatchIn(e.message.orEmpty()))) {
                 if (isPushed(task, fix)) return true
-                throw FixDroppedException(MOVED)
+                if (stale || clones.locking(task.repo) { readHead(task) } != fix.headCommit) throw FixDroppedException(MOVED)
             }
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
             val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
