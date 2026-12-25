@@ -24,8 +24,8 @@ class AgentRegistrar(
             throw AgentRejectedException(AgentRejection.MODEL_PRICE_NOT_REGISTERED)
         }
         agentResources.candidates(profile)
-        // 없는 이름을 잠그면 행을 만들었다가 되돌린다. 이런 요청이 겹치면 deadlock이 난다. 에이전트는 지우지 않으므로 잠그기 전에 보아도 된다.
-        if (profile.fallback != null && agentReader.findChain(profile.fallback).isEmpty()) throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
+        // 잠근 뒤에 거절하면 만든 행을 되돌린다. 이런 요청이 겹치면 deadlock이 난다. 에이전트는 지우지도, 실행기를 바꾸지도 않으므로 잠그기 전에 보아도 된다.
+        if (profile.fallback != null && (profile.executor.work != AgentWork.TASK || agentReader.findChain(profile.fallback).isEmpty())) throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
         return checkNotNull(transactionTemplate.execute { append(profile) })
     }
 
@@ -46,7 +46,7 @@ class AgentRegistrar(
 
     private fun checkFallback(profile: AgentProfile, fallback: String) {
         val chain: List<RegisteredAgent> = agentReader.findChain(fallback)
-        if (profile.executor.work != AgentWork.TASK || chain.isEmpty() || (listOf(fallback) + chain.map { it.profile.name }).any { it == profile.name }) {
+        if ((listOf(fallback) + chain.map { it.profile.name }).any { it == profile.name }) {
             throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
         }
     }

@@ -400,7 +400,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
 - `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(PR을 고치던 작업이면 그때 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
 - `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
-- 본문에 모르는 이름이 있으면 400이다. 이름을 잘못 적은 지시를 조용히 버리지 않는다.
+- 본문에 모르는 이름이 있으면 400이다. 이름을 잘못 적은 지시를 조용히 버리지 않는다. `retry`와 `cancel`은 본문을 읽지 않는다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
 조회하면 작업에 연 PR의 지금 상태(`pullRequest`), [PR을 고친 일](#pr을-연-뒤에-고치기)(`fixes`)과 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.

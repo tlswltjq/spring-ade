@@ -101,11 +101,15 @@ class AgentApiTest(
     }
 
     @Test
-    @DisplayName("없는 에이전트를 fallback으로 적은 요청이 겹쳐도 모두 같은 이유로 거절한다")
-    fun rejectsUnknownFallbackTogether() {
+    @DisplayName("쓸 수 없는 fallback을 적은 요청이 겹쳐도 모두 같은 이유로 거절한다")
+    fun rejectsUnsuitableFallbackTogether() {
+        put("other", CODER)
         repeat(10) { round ->
-            val statuses: List<Int> = together((1..10).toList()) { send("a", """{"model":"m$it","resources":["claude-main"],"fallback":"none"}""").statusCode() }
-            assertEquals(setOf(422), statuses.toSet(), "round $round")
+            // 등록하지 않은 이름, 그리고 작업을 맡지 않는 실행기에 적은 이름
+            listOf("""{"model":"m1","resources":["claude-main"],"fallback":"none"}""", ANALYST.dropLast(1) + ""","fallback":"other"}""").forEach { body ->
+                val statuses: List<Int> = together((1..10).toList()) { send("a", body).statusCode() }
+                assertEquals(setOf(422), statuses.toSet(), "round $round, $body")
+            }
         }
     }
 
