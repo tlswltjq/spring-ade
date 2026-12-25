@@ -60,7 +60,7 @@ class RunNextAnalysisTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
+        listOf("analysis_question", "analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         model.reset()
         snapshots.reset()
@@ -81,7 +81,8 @@ class RunNextAnalysisTest(
         with(getAnalysis.execute(id).record) {
             assertEquals("SUCCEEDED|나눈다|null|2|1", "${analysis.status}|$summary|$failureReason|$modelCalls|$toolCalls")
             assertEquals("claude-opus-5-6|anthropic-key|${FakeRepositorySnapshots.COMMIT}", "$model|$resourceName|$commit")
-            assertEquals(listOf("a|A를 고친다|작다|[README.md]", "b|B를 고친다|따로다|[README.md]"), proposals.map { it.proposal }.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}" })
+            assertEquals(listOf("a|A를 고친다|작다|[README.md]|null", "b|B를 고친다|따로다|[README.md]|1"), proposals.map { it.proposal }.map { "${it.scope}|${it.instruction}|${it.reason}|${it.evidenceFiles}|${it.after}" })
+            assertEquals("1 무엇으로 할까 [가, 나] 2 쉽다 null", questions.single().run { "$number ${question.text} ${question.options} ${question.recommended} ${question.reason} $answer" })
             // 한 번에 입력 1만, 출력 1천 token이다.
             assertEquals("20000 2000 0.120000 true", usage!!.run { "${models.single().inputTokens} ${models.single().outputTokens} ${models.single().estimatedCostUsd} $complete" })
             assertEquals(BigDecimal("0.120000"), chargedUsd)
@@ -95,7 +96,7 @@ class RunNextAnalysisTest(
     @DisplayName("바꿀 것이 없다는 결과도 성공이다. 실패하면 이유를 남기고, 쓴 양을 모르면 예약한 금액을 모두 뺀다")
     fun savesOtherEndings() {
         val empty: AnalysisId = submit(1)
-        model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","proposals":[]}""")
+        model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","questions":[],"proposals":[]}""")
         runNextAnalysis.execute()
         with(getAnalysis.execute(empty).record) { assertEquals("SUCCEEDED 이미 되어 있다 0", "${analysis.status} $summary ${proposals.size}") }
 
@@ -329,8 +330,8 @@ class RunNextAnalysisTest(
     private fun count(from: String): Int = jdbcClient.sql("select count(*) from $from").query(Int::class.java).single()
 
     companion object {
-        private const val PLAN = """{"summary":"나눈다","proposals":[
+        private const val PLAN = """{"summary":"나눈다","questions":[{"question":"무엇으로 할까","options":["가","나"],"recommended":2,"reason":"쉽다"}],"proposals":[
             {"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["README.md"]},
-            {"scope":"b","instruction":"B를 고친다","reason":"따로다","evidence_files":["README.md"]}]}"""
+            {"scope":"b","instruction":"B를 고친다","reason":"따로다","evidence_files":["README.md"],"after":1}]}"""
     }
 }

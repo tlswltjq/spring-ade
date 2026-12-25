@@ -21,15 +21,18 @@ class ProposalDecider(
     // scope나 instruction이 null이면 제안의 것을 그대로 쓴다. agentName이 null이면 기본 에이전트다.
     // 트랜잭션을 열지 않는다. 작업의 저장과 제안에 적는 것을 TaskSubmitter가 한 트랜잭션으로 묶는다.
     fun accept(id: AnalysisId, number: Int, scope: String?, instruction: String?, agentName: String?): Submission {
-        val analysis: Analysis = analysisReader.read(id).analysis
-        val found: ProposalRecord = find(id, number)
+        val record: AnalysisRecord = analysisReader.read(id)
+        val analysis: Analysis = record.analysis
+        val found: ProposalRecord = record.find(number)
         val chosenScope: String? = scope ?: found.proposal.scope
-        val chosenInstruction: String = instruction ?: found.proposal.instruction
+        val chosenInstruction: String = withAnswers(instruction ?: found.proposal.instruction, record.questions)
         // 그 뒤에 설정이 바뀌었어도 앞의 결과를 돌려준다. 저장소와 에이전트를 확인하기 전에 본다.
         found.decision?.let { return acceptedBefore(it, chosenScope, chosenInstruction, agentName) }
+        // 답은 한번 정하면 바뀌지 않아, 잠그지 않고 읽어도 된다.
+        if (record.questions.any { it.answer == null }) throw QuestionsUnansweredException()
 
-        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName), after = null)
-        val same: Boolean = chosenScope == found.proposal.scope && chosenInstruction == found.proposal.instruction
+        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName), findPriorTask(record, found))
+        val same: Boolean = chosenScope == found.proposal.scope && (instruction == null || instruction == found.proposal.instruction)
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED
         return try {
             taskSubmitter.submit(
@@ -40,21 +43,34 @@ class ProposalDecider(
             )
         } catch (_: ProposalAlreadyDecidedException) {
             // 읽은 뒤에 다른 요청이 먼저 정했다.
-            acceptedBefore(checkNotNull(find(id, number).decision), chosenScope, chosenInstruction, agentName)
+            acceptedBefore(checkNotNull(analysisReader.read(id).find(number).decision), chosenScope, chosenInstruction, agentName)
         }
     }
 
     fun discard(id: AnalysisId, number: Int) {
-        find(id, number)
+        analysisReader.read(id).find(number)
         try {
             decide(id, number, ProposalDecision(ProposalDecisionType.DISCARDED, taskId = null, Instant.now(clock)))
         } catch (e: ProposalAlreadyDecidedException) {
-            if (find(id, number).decision?.type != ProposalDecisionType.DISCARDED) throw e
+            if (analysisReader.read(id).find(number).decision?.type != ProposalDecisionType.DISCARDED) throw e
         }
     }
 
-    private fun find(id: AnalysisId, number: Int): ProposalRecord =
-        analysisReader.read(id).proposals.find { it.number == number } ?: throw ProposalNotFoundException()
+    private fun AnalysisRecord.find(number: Int): ProposalRecord = proposals.find { it.number == number } ?: throw ProposalNotFoundException()
+
+    // 먼저 할 제안을 맡겨서 만들어진 작업. 그 제안을 버렸으면, 그것이 기다리려던 제안을 기다린다. 남은 것이 없으면 null이다.
+    // 정한 것은 바뀌지 않아, 잠그지 않고 읽어도 된다.
+    private fun findPriorTask(record: AnalysisRecord, proposal: ProposalRecord): TaskId? {
+        val prior: ProposalRecord = proposal.proposal.after?.let { record.find(it) } ?: return null
+        val decision: ProposalDecision = prior.decision ?: throw PriorProposalUndecidedException()
+        return if (decision.type == ProposalDecisionType.DISCARDED) findPriorTask(record, prior) else decision.taskId
+    }
+
+    private fun withAnswers(instruction: String, questions: List<QuestionRecord>): String {
+        if (questions.isEmpty()) return instruction
+        val answers: String = questions.joinToString("\n") { "- ${it.question.text}\n  답: ${it.answer?.text}" }
+        return "$instruction\n\n사람이 정한 것:\n$answers"
+    }
 
     private fun decide(id: AnalysisId, number: Int, decision: ProposalDecision) {
         if (!analysisRepository.decide(id, number, decision)) throw ProposalAlreadyDecidedException()

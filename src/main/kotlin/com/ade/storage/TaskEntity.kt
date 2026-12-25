@@ -26,7 +26,7 @@ class TaskEntity(
     @Column(name = "scope", nullable = false, length = 50)
     val scope: String,
 
-    @Column(name = "instruction", length = 4000)
+    @Column(name = "instruction", length = 7000)
     val instruction: String?,
 
     @Column(name = "agent_name", length = 50)

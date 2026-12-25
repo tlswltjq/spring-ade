@@ -9,11 +9,15 @@ import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisResult
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.AnalysisSummary
+import com.ade.domain.Answer
 import com.ade.domain.ModelUsage
+import com.ade.domain.Plan
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalDecision
 import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
+import com.ade.domain.Question
+import com.ade.domain.QuestionRecord
 import com.ade.domain.TaskId
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -54,11 +58,13 @@ class AnalysisRepository(
     fun find(status: AnalysisStatus): List<Analysis> =
         jdbcClient.sql("select * from analysis where status = ? order by created_at, id").param(status.name).query { row, _ -> toAnalysis(row) }.list()
 
-    // 분석과 그 제안.
+    // 분석과 그 질문, 제안.
     fun findRecord(id: AnalysisId): AnalysisRecord? {
         val proposals: List<ProposalRecord> = jdbcClient.sql("select * from analysis_proposal where analysis_id = ? order by proposal_number").param(id.value)
             .query { row, _ -> toProposal(row) }.list()
-        return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, proposals) }.optional().orElse(null)
+        val questions: List<QuestionRecord> = jdbcClient.sql("select * from analysis_question where analysis_id = ? order by question_number").param(id.value)
+            .query { row, _ -> toQuestion(row) }.list()
+        return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, questions, proposals) }.optional().orElse(null)
     }
 
     // 그 분석이 QUEUED면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
@@ -127,10 +133,21 @@ class AnalysisRepository(
     }
 
     // 순서대로 1번부터 번호를 붙인다.
-    fun appendProposals(id: AnalysisId, proposals: List<Proposal>) = proposals.forEachIndexed { index, proposal ->
-        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, ?, ?, ?, ?, ?)")
-            .params(listOf(id.value, index + 1, proposal.scope, proposal.instruction, proposal.reason, json.writeValueAsString(proposal.evidenceFiles))).update()
+    fun appendPlan(id: AnalysisId, plan: Plan) {
+        plan.questions.forEachIndexed { index, question ->
+            jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values (?, ?, ?, ?, ?, ?)")
+                .params(listOf(id.value, index + 1, question.text, json.writeValueAsString(question.options), question.recommended, question.reason)).update()
+        }
+        plan.proposals.forEachIndexed { index, proposal ->
+            jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files, after_number) values (?, ?, ?, ?, ?, ?, ?)")
+                .params(listOf(id.value, index + 1, proposal.scope, proposal.instruction, proposal.reason, json.writeValueAsString(proposal.evidenceFiles), proposal.after)).update()
+        }
     }
+
+    // 질문의 답을 적는다. 이미 적었으면 바꾸지 않고 false다.
+    fun answer(id: AnalysisId, number: Int, answer: Answer): Boolean =
+        jdbcClient.sql("update analysis_question set answer = ?, answered_at = ? where analysis_id = ? and question_number = ? and answer is null")
+            .params(answer.text, answer.answeredAt.toDateTime(), id.value, number).update() == 1
 
     // 어떻게 할지 아직 정하지 않은 제안이면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
     fun lockUndecided(id: AnalysisId, number: Int): Boolean =
@@ -206,7 +223,7 @@ class AnalysisRepository(
         createdAt = checkNotNull(row.instant("created_at")),
     )
 
-    private fun toRecord(row: ResultSet, proposals: List<ProposalRecord>): AnalysisRecord {
+    private fun toRecord(row: ResultSet, questions: List<QuestionRecord>, proposals: List<ProposalRecord>): AnalysisRecord {
         val model: String? = row.getString("model")
         return AnalysisRecord(
             analysis = toAnalysis(row),
@@ -232,9 +249,18 @@ class AnalysisRepository(
             },
             chargedUsd = row.getBigDecimal("charged_usd"),
             finishedAt = row.instant("finished_at"),
+            questions = questions,
             proposals = proposals,
         )
     }
+
+    private fun toQuestion(row: ResultSet) = QuestionRecord(
+        number = row.getInt("question_number"),
+        question = Question(row.getString("question"), strings(row.getString("options")), row.getInt("recommended"), row.getString("reason")),
+        answer = row.getString("answer")?.let { Answer(it, checkNotNull(row.instant("answered_at"))) },
+    )
+
+    private fun strings(array: String): List<String> = json.readValue(array, Array<String>::class.java).toList()
 
     private fun toProposal(row: ResultSet) = ProposalRecord(
         number = row.getInt("proposal_number"),
@@ -242,7 +268,8 @@ class AnalysisRepository(
             scope = row.getString("scope"),
             instruction = row.getString("instruction"),
             reason = row.getString("reason"),
-            evidenceFiles = json.readValue(row.getString("evidence_files"), Array<String>::class.java).toList(),
+            evidenceFiles = strings(row.getString("evidence_files")),
+            after = row.int("after_number"),
         ),
         decision = row.getString("decision")?.let {
             ProposalDecision(ProposalDecisionType.valueOf(it), row.getString("task_id")?.let(::TaskId), checkNotNull(row.instant("decided_at")))

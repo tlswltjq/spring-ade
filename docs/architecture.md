@@ -41,7 +41,7 @@ flowchart LR
 | PR | 작업이 GitHub에 연 PR과 그 뒤의 일(병합, 닫힘, 사람의 commit). GitHub에서 읽어 적는다 | `pull_request` |
 | 고치기(fix) | 이미 연 PR에 commit을 더하는 일. CI가 실패했거나 사람이 댓글로 시켰을 때 한다. 작업의 `fix_number`가 0이 아니면 고치는 중이거나 고친 적이 있다 | `task_fix` |
 | 자원(resource) | agent가 쓰는 구독이나 API key. 값은 설정에 있고 DB에는 이름만 있다 | `resource` |
-| 분석(analysis) | 이슈를 읽고 작업으로 나눈 제안을 내는 일 | `analysis`, `analysis_proposal` |
+| 분석(analysis) | 이슈를 읽고 작업으로 나눈 제안을 내는 일 | `analysis`, `analysis_question`, `analysis_proposal` |
 
 ## 작업 하나가 PR이 되기까지
 
@@ -134,8 +134,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 1. `AnalysisClaimer`가 작업과 같은 방법으로 자원을 예약한다.
 2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
-3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일을 확인한다. 틀리면 이유를 돌려주고 다시 내게 한다.
-4. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다.
+3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일, 제안의 순서를 확인한다. 사람이 정할 것(질문)도 함께 낸다. 틀리면 이유를 돌려주고 다시 내게 한다.
+4. 사람이 질문에 답한다(`QuestionAnswerer`).
+5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다.
 
 ## 코드의 배치
 
@@ -255,6 +256,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 끊긴 agent는 대화를 잇지 않고 처음부터 한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | 끊긴 순간의 파일과 대화가 어긋날 수 있다 | `TaskClaimer`, `TaskPreparer` |
 | DB 하나에 서버 하나다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | `RUNNING`으로 남은 것을 모두 끊긴 것으로 볼 수 있어 단순하다 | `InterruptedTaskRecoverer`. 바꾸는 비용이 크다 |
 | 분석은 한 번에 하나, 끊기면 다시 하지 않는다. 모델 호출 40번, 도구 호출 150번까지다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 몇 분이면 끝나고 기다리는 사람이 있다 | `ade.analysis`, `AnalysisFinisher` |
+| 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
 | PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
 | 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |

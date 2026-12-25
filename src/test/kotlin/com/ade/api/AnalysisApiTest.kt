@@ -41,7 +41,7 @@ class AnalysisApiTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAnalyst())
         registerAgent.execute(testAnalyst(name = "other-analyst"))
         registerAgent.execute(testAgent(resource = "claude-main"))
@@ -90,12 +90,14 @@ class AnalysisApiTest(
                    input_tokens = 1, output_tokens = 2, cache_read_tokens = 3, cache_write_tokens = 4, estimated_cost_usd = 0.5, charged_usd = 0.5, finished_at = '2026-01-01 00:01:00'
             """,
         ).update()
-        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 2, null, '둘째', '이유 2', '[]'), (?, 1, 'auth', '첫째', '이유 1', '[\"a.kt\"]')").params(id, id).update()
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files, after_number) values (?, 2, null, '둘째', '이유 2', '[]', 1), (?, 1, 'auth', '첫째', '이유 1', '[\"a.kt\"]', null)").params(id, id).update()
+        jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values (?, 1, '무엇으로 할까', '[\"가\",\"나\"]', 2, '쉽다')").param(id).update()
 
         val expected = """
             {"id":"$id","repo":"octo/sample","issue":7,"agent":"analyst","status":"SUCCEEDED","cancelRequested":false,"waiting":null,"summary":"나눈다",
-             "proposals":[{"number":1,"scope":"auth","instruction":"첫째","reason":"이유 1","evidenceFiles":["a.kt"],"decision":null,"taskId":null,"decidedAt":null},
-                          {"number":2,"scope":null,"instruction":"둘째","reason":"이유 2","evidenceFiles":[],"decision":null,"taskId":null,"decidedAt":null}],
+             "questions":[{"number":1,"question":"무엇으로 할까","options":["가","나"],"recommended":2,"reason":"쉽다","answer":null,"answeredAt":null}],
+             "proposals":[{"number":1,"scope":"auth","instruction":"첫째","reason":"이유 1","evidenceFiles":["a.kt"],"after":null,"decision":null,"taskId":null,"decidedAt":null},
+                          {"number":2,"scope":null,"instruction":"둘째","reason":"이유 2","evidenceFiles":[],"after":1,"decision":null,"taskId":null,"decidedAt":null}],
              "failureReason":null,"commit":"abc","agentVersion":1,"model":"m1","resource":"anthropic-key","resourceReason":"이유","modelCalls":2,"toolCalls":3,
              "usage":{"complete":true,"models":[{"model":"m1","inputTokens":1,"outputTokens":2,"cacheReadTokens":3,"cacheWriteTokens":4,"estimatedCostUsd":0.500000}]},
              "chargedUsd":0.500000,"startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:01:00Z"}

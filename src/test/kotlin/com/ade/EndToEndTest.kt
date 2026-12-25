@@ -161,13 +161,7 @@ class EndToEndTest(
             ids += post("/tasks", """{"repo":"octo/sample","issue":$issue$after}""")["id"].asString()
         }
 
-        ids.forEachIndexed { index, id ->
-            val task: JsonNode = waitFor("/tasks/$id") { it["pullRequest"]["number"] != null }
-            assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$id^"))
-            ids.drop(index + 1).forEach { assertEquals("QUEUED 0", get("/tasks/$it").let { later -> "${later["status"].asString()} ${later["attempts"].size()}" }) }
-            git.run(origin, "update-ref", "refs/heads/develop", "ade/task-$id")
-            gitHub.changes[task["pullRequest"]["number"].asInt()] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
-        }
+        mergeInOrder(ids)
         assertEquals(3, gitHub.pullRequests.size)
     }
 
@@ -262,6 +256,32 @@ class EndToEndTest(
         assertEquals(listOf("ACCEPTED ${task["id"].asString()}", "DISCARDED null"), decided.values().map { "${it["decision"].asString()} ${it["taskId"].takeUnless { id -> id.isNull }?.asString()}" })
     }
 
+    @Test
+    @DisplayName("분석이 물은 것에 답하고 제안 셋을 맡기면, 답이 agent에 전해지고 앞의 PR이 병합될 때마다 차례로 시작한다")
+    fun runsProposalsInOrder() {
+        gitHub.issues[26] = "차례로 할 일\n\nfake-claude: prompt"
+        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}""")
+        anthropic.behavior = { FakeAnthropic.message("tool_use", FakeAnthropic.toolUse("t1", "submit_plan", ORDERED_PLAN)) }
+
+        val id: String = post("/analyses", """{"repo":"octo/sample","issue":26,"agent":"analyst"}""")["id"].asString()
+        val question: JsonNode = waitFor("/analyses/$id", ENDED)["questions"].single()
+        assertEquals("주소를 무엇으로 할까 1", "${question["question"].asString()} ${question["recommended"]}")
+        post("/analyses/$id/questions/1/answer", """{"option":2}""")
+        val ids: List<String> = (1..3).map { post("/analyses/$id/proposals/$it/accept", "{}")["id"].asString() }
+
+        mergeInOrder(ids) { assertTrue("- 주소를 무엇으로 할까\n  답: /files" in git.run(origin, "show", "ade/task-$it:fake-claude.txt")) }
+    }
+
+    // 앞의 것부터 PR이 열리기를 기다려 병합한다. 그때까지 뒤의 작업은 시작하지 않아야 한다.
+    private fun mergeInOrder(ids: List<String>, check: (String) -> Unit = {}) = ids.forEachIndexed { index, id ->
+        val task: JsonNode = waitFor("/tasks/$id") { it["pullRequest"]["number"] != null }
+        assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$id^"))
+        check(id)
+        ids.drop(index + 1).forEach { assertEquals("QUEUED 0", get("/tasks/$it").let { later -> "${later["status"].asString()} ${later["attempts"].size()}" }) }
+        git.run(origin, "update-ref", "refs/heads/develop", "ade/task-$id")
+        gitHub.changes[task["pullRequest"]["number"].asInt()] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
+    }
+
     // 접수하고 끝난 상태가 될 때까지 조회한다.
     private fun runToEnd(issue: Int): JsonNode = waitFor("/tasks/${submit(issue)["id"].asString()}", ENDED)
 
@@ -324,8 +344,18 @@ class EndToEndTest(
 
         private val PLAN: Map<String, Any> = mapOf(
             "summary" to "둘로 나눈다",
+            "questions" to emptyList<Any>(),
             "proposals" to listOf("docs" to "설명을 고친다", "build" to "build를 고친다").map { (scope, instruction) ->
                 mapOf("scope" to scope, "instruction" to instruction, "reason" to "따로 볼 수 있다", "evidence_files" to listOf("README.md"))
+            },
+        )
+
+        // 앞의 것이 병합되어야 다음 것을 하는 작업 셋과 질문 하나.
+        private val ORDERED_PLAN: Map<String, Any> = mapOf(
+            "summary" to "차례로 셋이다",
+            "questions" to listOf(mapOf("question" to "주소를 무엇으로 할까", "options" to listOf("/downloads", "/files"), "recommended" to 1, "reason" to "이름이 같다")),
+            "proposals" to listOf("table", "api", "web").mapIndexed { index, scope ->
+                mapOf("scope" to scope, "instruction" to "$scope 고치기", "reason" to "차례가 있다", "evidence_files" to listOf("README.md")) + if (index > 0) mapOf("after" to index) else emptyMap()
             },
         )
 

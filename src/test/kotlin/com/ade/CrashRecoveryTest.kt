@@ -457,6 +457,7 @@ class CrashRecoveryTest(
             "t2", "submit_plan",
             mapOf(
                 "summary" to "나눈다",
+                "questions" to emptyList<Any>(),
                 "proposals" to listOf("a", "b").map { mapOf("scope" to it, "instruction" to "고친다", "reason" to "작다", "evidence_files" to listOf("README.md")) },
             ),
         )
