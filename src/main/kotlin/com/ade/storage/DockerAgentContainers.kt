@@ -273,9 +273,13 @@ class AgentContainer(
 private const val RETRIES = 30
 private val RETRY_DELAY: Duration = Duration.ofMillis(200)
 
+// Docker가 답하지 않으면 한 번에 1분씩 기다린다. 그동안 worker가 다른 작업을 하지 못하므로 이 시간이 지나면 그만둔다.
+private val RETRY_LIMIT: Duration = Duration.ofMinutes(3)
+
 // 실패하면 잠시 뒤 다시 한다. until이 참이면 더 할 필요가 없다. 끝내 안 되면 마지막 예외를 던진다.
 // Docker에 닿지 않으면 until도 실패한다. 아직 모르는 것이므로 다시 한다.
 private fun retry(until: () -> Boolean, action: () -> Unit) {
+    val startedAt: Long = System.nanoTime()
     repeat(RETRIES) { attempt ->
         try {
             action()
@@ -287,7 +291,7 @@ private fun retry(until: () -> Boolean, action: () -> Unit) {
                 false
             }
             if (done) return
-            if (attempt == RETRIES - 1) throw e
+            if (attempt == RETRIES - 1 || System.nanoTime() - startedAt > RETRY_LIMIT.toNanos()) throw e
             Thread.sleep(RETRY_DELAY)
         }
     }

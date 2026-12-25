@@ -144,9 +144,10 @@ class GitClones(
                 // 이 컴퓨터에서만 무시하거나 바꿔 넣게 해 둔 파일을 따르지 않는다. agent가 만든 파일이 PR에서 빠지거나 다르게 들어간다.
                 "core.excludesFile" to "/dev/null",
                 "core.attributesFile" to "/dev/null",
+                "init.templateDir" to "",
             )
             return settings.flatMapIndexed { index, (key, value) -> listOf("GIT_CONFIG_KEY_$index" to key, "GIT_CONFIG_VALUE_$index" to value) }
-                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}") + ("LC_ALL" to "C")
+                .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}") + ("GIT_ATTR_NOSYSTEM" to "1") + ("LC_ALL" to "C")
         }
     }
 }

@@ -12,7 +12,9 @@ import com.ade.domain.WorkspaceManager
 import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_BASE
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.springframework.stereotype.Component
@@ -88,16 +90,19 @@ class GitWorkspaceManager(
         if (changes.any { it.path.endsWith("/") }) {
             throw ChangeRejectedException("agent가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
         }
+        val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
+        // git은 1GB쯤부터 diff를 만들지 못하고 실패하며, 그 전에도 memory를 크게 쓴다. 넣기 전에 본다.
+        if (written.any { fileSize(task, it) > MAX_CHANGE_BYTES }) throw ChangeRejectedException(TOO_BIG)
         // git add와 git commit은 쓰지 않는다. submodule 안을 보러 들어가거나, 이 컴퓨터의 서명 설정을 따른다.
         // 지운 것을 먼저 뺀다. 폴더를 지우고 같은 이름의 link를 만들었으면 그 아래의 파일이 없어야 link를 넣을 수 있다.
-        val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
         gitInWorktree(task, "update-index", "-z", "--force-remove", "--stdin", input = deleted.joinToString("") { "${it.path}\u0000" })
         gitInWorktree(task, "update-index", "-z", "--add", "--stdin", input = written.joinToString("") { "${it.path}\u0000" })
+        // 지운 파일의 내용은 push하지 않으므로 읽지 않는다.
         val diff: CommandOutput = git.runBounded(
-            worktreePath(task), *inWorktree(task), "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD", maxBytes = MAX_DIFF_BYTES,
+            worktreePath(task), *inWorktree(task), "diff-index", "--cached", "--patch", "--irreversible-delete", "--text", "--no-ext-diff", "--no-textconv", "HEAD", maxBytes = MAX_CHANGE_BYTES,
         )
         // 다 읽지 않으면 token이 들었는지 알 수 없다.
-        if (diff.cut) throw ChangeRejectedException("바뀐 내용이 너무 큽니다(${MAX_DIFF_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요.")
+        if (diff.cut) throw ChangeRejectedException(TOO_BIG)
         if (diff.text.isEmpty()) return false
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
         if (credentials.all.any { diff.text.contains(it) }) {
@@ -131,6 +136,10 @@ class GitWorkspaceManager(
     private fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
         git.run(clones.path(task.repo), "show", "--no-patch", "--format=%P %ae", readHead(task)).trim() == "${fix.headCommit} $SERVER_EMAIL"
     }
+
+    // link면 가리키는 파일이 아니라 link의 크기다.
+    private fun fileSize(task: Task, change: Change): Long =
+        Files.readAttributes(worktreePath(task).resolve(change.path), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).size()
 
     private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String =
         git.run(worktreePath(task), *inWorktree(task), *arguments, input = input)
@@ -190,8 +199,9 @@ class GitWorkspaceManager(
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
 
     companion object {
-        // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 전체를 그만큼으로 막는다.
-        private const val MAX_DIFF_BYTES = 100 * 1024 * 1024
+        // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 바뀐 내용 전체도 그만큼으로 막는다.
+        private const val MAX_CHANGE_BYTES = 100 * 1024 * 1024
+        private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 

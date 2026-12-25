@@ -222,7 +222,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
 | 서버의 API와 화면에 로그인이 없다. 이 컴퓨터에서만 접속된다. 다른 사이트의 화면에서 온 요청은 막는다 ([#103](https://github.com/tlswltjq/spring-ade/issues/103)) | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 이 컴퓨터에서 도는 다른 프로그램은 지금도 막지 못한다 | `LocalRequestFilter` | 중간 |
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
-| 바뀐 내용이 100MB를 넘으면 push하지 않고 실패로 끝낸다 ([#111](https://github.com/tlswltjq/spring-ade/issues/111)) | 큰 파일을 다루는 저장소를 맡길 때. 그만큼 memory를 더 쓴다 | `GitWorkspaceManager.MAX_DIFF_BYTES` | 낮다 |
+| 바뀐 내용이 100MB를 넘으면 push하지 않고 실패로 끝낸다 ([#111](https://github.com/tlswltjq/spring-ade/issues/111)) | 큰 파일을 다루는 저장소를 맡길 때. 살피는 동안 그 크기의 여섯 배까지 memory를 쓴다 | `GitWorkspaceManager.MAX_CHANGE_BYTES` | 낮다 |
 
 ### 작업의 순서
 
