@@ -14,7 +14,7 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
-import com.ade.domain.PriorTaskNotFoundException
+import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.RepositoryNotAllowedException
@@ -79,8 +79,8 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(DifferentAgentException::class)
     fun differentAgent(e: DifferentAgentException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_AGENT)
 
-    @ExceptionHandler(PriorTaskNotFoundException::class)
-    fun priorTaskNotFound(e: PriorTaskNotFoundException): ResponseEntity<Any> = respond(ErrorCode.PRIOR_TASK_NOT_FOUND)
+    @ExceptionHandler(PriorTaskRejectedException::class)
+    fun priorTaskRejected(e: PriorTaskRejectedException): ResponseEntity<Any> = respond(ErrorCode.PRIOR_TASK_REJECTED)
 
     @ExceptionHandler(DifferentPriorTaskException::class)
     fun differentPriorTask(e: DifferentPriorTaskException): ResponseEntity<Any> = respond(ErrorCode.DIFFERENT_PRIOR_TASK)

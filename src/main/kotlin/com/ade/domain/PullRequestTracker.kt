@@ -30,7 +30,7 @@ class PullRequestTracker(
 
     // 본 지 오래된 것부터 본다.
     fun track() {
-        pullRequestRepository.findOpen(BATCH).forEach { trackSafely(it) }
+        pullRequestRepository.findToTrack(BATCH).forEach { trackSafely(it) }
         dropFixesOfEnded()
     }
 
@@ -49,7 +49,7 @@ class PullRequestTracker(
     private fun track(known: PullRequest) {
         val task: Task = taskReader.read(known.taskId)
         val now: PullRequestSnapshot = pullRequests.read(task.repo, known.number)
-        if (now.state != PullRequestState.OPEN || now.headCommit != known.headCommit) save(known, now, task.repo)
+        if (now.state != known.state || now.headCommit != known.headCommit) save(known, now, task.repo)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
@@ -61,7 +61,7 @@ class PullRequestTracker(
         val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repo, known.number)
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, personCommits)
-            if (now.endedAt != null) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
+            if (now.endedAt != null && now.state != known.state) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
         }
     }
 

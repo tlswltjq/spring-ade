@@ -168,12 +168,17 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("없는 작업이나 다른 저장소의 작업을 after에 적으면 422다")
-    fun rejectsUnknownPriorTask() {
+    @DisplayName("없는 작업이나 저장소, 기준 branch가 다른 작업, 이슈와 범위가 같은 작업을 after에 적으면 422다")
+    fun rejectsPriorTask() {
         val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        fun submitAfter(issue: Int, after: String): HttpResponse<String> = post("""{"repo":"octo/sample","issue":$issue,"after":"$after"}""")
+        jdbcClient.sql("update task set repo = 'octo/sample', base_branch = 'main'").update()
+        assertProblem(submitAfter(2, id), 422, "ADE-031")
+        jdbcClient.sql("update task set base_branch = 'develop', status = 'PR_OPENED'").update()
+        assertProblem(submitAfter(1, id), 422, "ADE-031")
+        assertEquals(201, submitAfter(2, id).statusCode())
         jdbcClient.sql("update task set repo = 'octo/other'").update()
-
-        listOf(id, "tsk_none", "").forEach { assertProblem(post("""{"repo":"octo/sample","issue":2,"after":"$it"}"""), 422, "ADE-031") }
+        listOf(id, "tsk_none", "").forEach { assertProblem(submitAfter(3, it), 422, "ADE-031") }
     }
 
     @Test

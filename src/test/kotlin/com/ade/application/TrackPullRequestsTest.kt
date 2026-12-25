@@ -11,6 +11,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -66,6 +67,38 @@ class TrackPullRequestsTest(
     }
 
     @Test
+    @DisplayName("닫힌 PR은 그 병합을 기다리는 작업이 있을 때만 다시 읽는다. 다시 열어 병합하면 기다리던 작업을 시작할 수 있다")
+    fun followsClosedPullRequestWhileAnotherTaskWaits() {
+        listOf(1, 2).forEach { insertOpen(it) }
+        jdbcClient.sql("update pull_request set state = 'CLOSED', head_commit = ?, ended_at = '2026-01-01 03:00:00'").param("b".repeat(40)).update()
+        jdbcClient.sql("update task set status = 'QUEUED', pr_url = null, after_task_id = 'tsk_1' where id = 'tsk_2'").update()
+        jdbcClient.sql("delete from pull_request where task_id = 'tsk_2'").update()
+        insertOpen(3)
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = '2026-01-01 03:00:00' where task_id = 'tsk_3'").update()
+        val read: MutableList<Int> = mutableListOf()
+        fun answer(state: PullRequestState, endedAt: Instant?) {
+            pullRequests.read = { number ->
+                read += number
+                PullRequestSnapshot(state, "b".repeat(40), FakePullRequests.OPENED_AT, endedAt, updatedAt = FakePullRequests.OPENED_AT)
+            }
+        }
+        val before: Long = ended("CLOSED")
+
+        answer(PullRequestState.CLOSED, Instant.parse("2026-01-01T03:00:00Z"))
+        repeat(2) { trackPullRequests.execute() }
+        assertEquals(before, ended("CLOSED"))
+        answer(PullRequestState.OPEN, endedAt = null)
+        trackPullRequests.execute()
+        assertEquals("1|OPEN|${"b".repeat(40)}|0|-", pullRequest("tsk_1"))
+        answer(PullRequestState.MERGED, Instant.parse("2026-01-01T04:00:00Z"))
+        repeat(2) { trackPullRequests.execute() }
+
+        assertEquals("1|MERGED|${"b".repeat(40)}|0|2026-01-01 04:00:00", pullRequest("tsk_1"))
+        assertEquals(List(4) { 1 }, read)
+        assertTrue(runNextTask.execute())
+    }
+
+    @Test
     @DisplayName("PR 하나를 읽지 못해도 나머지를 읽고, 다음에는 오래 보지 못한 것부터 읽는다")
     fun survivesUnreadablePullRequest() {
         repeat(25) { insertOpen(it + 1) }
@@ -98,6 +131,8 @@ class TrackPullRequestsTest(
     private fun pullRequest(id: String): String = jdbcClient
         .sql("select concat_ws('|', pr_number, state, ifnull(head_commit, '-'), person_commits, ifnull(date_format(ended_at, '%Y-%m-%d %H:%i:%s'), '-')) from pull_request where task_id = ?")
         .param(id).query(String::class.java).single()
+
+    private fun ended(state: String): Long = registry.find("ade.pull.requests").tags("state", state).timers().sumOf { it.count() }
 
     private fun mergedHours(): Double =
         registry.get("ade.pull.requests").tags("state", "MERGED", "helped", "true").timer().totalTime(TimeUnit.SECONDS) / Duration.ofHours(1).seconds

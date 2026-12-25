@@ -37,9 +37,9 @@ class PullRequestRepository(
 
     fun find(id: TaskId): PullRequest? = pullRequestJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
-    // 열린 PR. 읽은 지 오래된 것부터 limit개까지다.
-    fun findOpen(limit: Int): List<PullRequest> =
-        pullRequestJpaRepository.findByStateOrderByCheckedAt(PullRequestState.OPEN.name, Limit.of(limit)).map { it.toDomain() }
+    // 열린 PR과, 닫혔지만 그 병합을 기다리는 작업이 있는 PR. 읽은 지 오래된 것부터 limit개까지다.
+    fun findToTrack(limit: Int): List<PullRequest> =
+        pullRequestJpaRepository.findToTrack(Limit.of(limit)).map { it.toDomain() }
 
     // 고치려고 기다리는데 PR은 이미 끝난 작업.
     fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }
