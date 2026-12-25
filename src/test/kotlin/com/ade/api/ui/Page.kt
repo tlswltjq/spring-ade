@@ -14,7 +14,7 @@ class Page(
 
     // tag를 떼고 빈칸을 하나로 줄인 것. 표의 한 줄(tr)처럼 따로 보이는 것은 줄을 바꾼다.
     val lines: List<String> = HtmlUtils.htmlUnescape(
-        html.substringAfter("<main>").substringBefore("</main>").replace(Regex("\\s+"), " ").replace(Regex("</(tr|li|h1|h2|h3|pre|p|div|nav|dl|summary|details)>"), "\n").replace(Regex("<[^>]*>"), " "),
+        html.substringAfter("<main").substringAfter(">").substringBefore("</main>").replace(Regex("\\s+"), " ").replace(Regex("</(tr|li|h1|h2|h3|pre|p|div|nav|dl|summary|details)>"), "\n").replace(Regex("<[^>]*>"), " "),
     ).lines().map { it.trim().replace(Regex(" +"), " ") }.filter { it.isNotEmpty() }
 
     val text: String = lines.joinToString("\n")

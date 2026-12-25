@@ -9,6 +9,9 @@ class AgentReader(
     private val agentRepository: AgentRepository,
     private val defaultAgent: DefaultAgent,
 ) {
+    // 에이전트를 적지 않은 작업과 이슈의 댓글로 맡긴 작업을 맡을 에이전트의 이름. 설정하지 않았으면 없고, 등록되어 있지 않을 수 있다.
+    val defaultName: String? get() = defaultAgent.name
+
     // 에이전트마다 마지막 버전. 이름 순서다.
     fun readAll(): List<RegisteredAgent> = agentRepository.findAllLatest()
 

@@ -20,6 +20,8 @@ class Times(
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
     }
 
+    fun isAhead(at: Instant): Boolean = at > now
+
     // 시작한 때부터 끝난 때까지. 아직 끝나지 않았으면 지금까지다.
     fun took(startedAt: Instant, finishedAt: Instant?): String {
         val duration: Duration = Duration.between(startedAt, finishedAt ?: now)
