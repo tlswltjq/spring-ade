@@ -15,6 +15,12 @@ class DifferentInstructionException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업을 다른 에이전트가 맡고 있다. 새로 고른 에이전트를 조용히 버리지 않으려고 거절한다.
 class DifferentAgentException : RuntimeException()
 
+// 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 먼저 끝나야 할 작업(after)이 다르다. 새로 적은 순서를 조용히 버리지 않으려고 거절한다.
+class DifferentPriorTaskException : RuntimeException()
+
+// 먼저 끝나야 할 작업이 없거나 다른 저장소의 것이다.
+class PriorTaskNotFoundException : RuntimeException()
+
 // 그 이름의 에이전트가 없다.
 class AgentNotFoundException : RuntimeException()
 

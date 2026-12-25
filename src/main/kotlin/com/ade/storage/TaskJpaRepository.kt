@@ -23,6 +23,15 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
 
     fun findByStatusOrderByCreatedAt(status: String): List<TaskEntity>
 
+    @Query("select t.* from ${TaskSql.WAITING} and ${TaskSql.READY} order by t.created_at", nativeQuery = true)
+    fun findReady(): List<TaskEntity>
+
+    @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.READY} and t.id = :id", nativeQuery = true)
+    fun countBlocked(id: String): Int
+
+    @Query("select coalesce(p.endedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId = :id")
+    fun findEndedAt(id: String): Instant?
+
     // DB의 상태가 from이고 취소를 받지 않았을 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

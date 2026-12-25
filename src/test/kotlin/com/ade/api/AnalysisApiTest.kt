@@ -116,7 +116,7 @@ class AnalysisApiTest(
             "insert into analysis (id, repo, issue_number, agent_name, status, created_at, resource_name, charged_usd) " +
                 "values ('ana_old', 'octo/sample', 999, 'analyst', 'SUCCEEDED', utc_timestamp(6), 'anthropic-key', 99)",
         ).update()
-        val expected = """{"agentRegistered":true,"resources":[{"name":"anthropic-key","reason":"BUDGET","until":null}]}"""
+        val expected = """{"agentRegistered":true,"resources":[{"name":"anthropic-key","reason":"BUDGET","until":null}],"after":null}"""
         assertEquals(expected, json.readTree(get(id).body())["waiting"].toString())
     }
 

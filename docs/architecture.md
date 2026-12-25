@@ -68,11 +68,13 @@ stateDiagram-v2
 
 | 순서 | class | 하는 일 |
 | --- | --- | --- |
-| 1 | `TaskClaimer` | 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
+| 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
 | 3 | `ChangeVerifier` | 바뀐 폴더에 맞는 검증 명령을 새 container에서 실행한다 |
 | 4 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
+
+앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 그 작업이 `NO_CHANGES`거나 연 PR이 `MERGED`면 끝난 것이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
 agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
 
@@ -211,6 +213,14 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
 | 서버의 API에 로그인이 없다. 이 컴퓨터에서만 접속된다 | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 지금도 이 컴퓨터의 browser로 연 악성 page까지 막지는 못한다 | `api` | 중간 |
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
+
+### 작업의 순서
+
+| 정한 것 | 이유 | 바꿀 곳 |
+| --- | --- | --- |
+| 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
+| 앞의 작업은 하나만 적는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 여럿을 기다리려면 한 줄로 이으면 된다 | `Task.after`, `TaskSql` |
+| 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer` |
 
 ### 자원과 실행기
 

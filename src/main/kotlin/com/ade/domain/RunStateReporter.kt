@@ -28,6 +28,6 @@ class RunStateReporter(
 
     private fun read(): RunState {
         val now: Instant = Instant.now(clock)
-        return RunState(RunKind.entries.associateWith { runStateRepository.readQueue(it, now) }, runStateRepository.countPushed(), resourceReader.readAll())
+        return RunState(RunKind.entries.associateWith { runStateRepository.readQueue(it, now) }, runStateRepository.countPushed(), runStateRepository.countBlocked(), resourceReader.readAll())
     }
 }

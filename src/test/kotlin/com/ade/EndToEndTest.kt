@@ -133,6 +133,26 @@ class EndToEndTest(
     }
 
     @Test
+    @DisplayName("이어서 맡긴 작업은 앞의 PR이 병합될 때마다, 병합된 기준 branch에서 차례로 시작한다")
+    fun runsTasksInOrder() {
+        val ids: MutableList<String> = mutableListOf()
+        (21..23).forEach { issue ->
+            gitHub.issues[issue] = "할 일\n\nfake-claude: success"
+            val after: String = ids.lastOrNull()?.let { ""","after":"$it"""" }.orEmpty()
+            ids += post("/tasks", """{"repo":"octo/sample","issue":$issue$after}""")["id"].asString()
+        }
+
+        ids.forEachIndexed { index, id ->
+            val task: JsonNode = waitFor("/tasks/$id") { it["pullRequest"]["number"] != null }
+            assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$id^"))
+            ids.drop(index + 1).forEach { assertEquals("QUEUED 0", get("/tasks/$it").let { later -> "${later["status"].asString()} ${later["attempts"].size()}" }) }
+            git.run(origin, "update-ref", "refs/heads/develop", "ade/task-$id")
+            gitHub.changes[task["pullRequest"]["number"].asInt()] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
+        }
+        assertEquals(3, gitHub.pullRequests.size)
+    }
+
+    @Test
     @DisplayName("Codex 에이전트에 맡겨도 PR까지 열린다. 비용은 서버가 가격표로 계산해 남긴다")
     fun opensPullRequestWithCodex() {
         gitHub.issues[16] = "할 일\n\nfake-codex: success"
@@ -230,6 +250,8 @@ class EndToEndTest(
 
     private fun post(path: String, body: String): JsonNode =
         send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)))
+
+    private fun get(path: String): JsonNode = send(HttpRequest.newBuilder(uri(path)))
 
     private fun put(path: String, body: String): JsonNode =
         send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body)))

@@ -658,6 +658,44 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("앞의 작업이 끝나야 할 작업은 꺼내지 않고 다음 작업을 한다. 앞의 작업이 실패하면 기다리고, 다시 맡겨 PR이 병합되면 시작한다")
+    fun startsAfterPriorTaskIsMerged() {
+        insertTask("tsk_first", issue = 1, waitedSeconds = 1)
+        insertTask("tsk_second", issue = 2, waitedSeconds = 3)
+        insertTask("tsk_other", issue = 3)
+        jdbcClient.sql("update task set after_task_id = 'tsk_first' where id = 'tsk_second'").update()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "실패") }
+        assertTrue(runNextTask.execute())
+        agentRunner.reset()
+        assertTrue(runNextTask.execute())
+        assertEquals(listOf("tsk_other"), agentRunner.ran)
+        assertFalse(runNextTask.execute())
+
+        retryTask.execute(TaskId("tsk_first"))
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_first"))
+        assertFalse(runNextTask.execute())
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = utc_timestamp(6) where task_id = 'tsk_first'").update()
+        assertFalse(runNextTask.execute())
+        assertEquals("QUEUED|-|-", task("tsk_second"))
+
+        jdbcClient.sql("update pull_request set state = 'MERGED' where task_id = 'tsk_first'").update()
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_second"))
+    }
+
+    @Test
+    @DisplayName("앞의 작업이 바꿀 것이 없어 끝났으면 다음 작업을 시작한다")
+    fun startsAfterPriorTaskWithoutChanges() {
+        insertTask("tsk_first", issue = 1, status = "NO_CHANGES")
+        insertTask("tsk_second", issue = 2)
+        jdbcClient.sql("update task set after_task_id = 'tsk_first' where id = 'tsk_second'").update()
+
+        assertTrue(runNextTask.execute())
+        assertEquals(listOf("tsk_second"), agentRunner.ran)
+    }
+
+    @Test
     @DisplayName("agent가 끝난 작업이 기다리면, 작업 공간이 남아 있을 때는 이어 가고 지워졌으면 자원을 기다린다고 알린다")
     fun tellsWaitWhenWorkspaceIsGone() {
         listOf("tsk_kept", "tsk_gone").forEachIndexed { index, id ->

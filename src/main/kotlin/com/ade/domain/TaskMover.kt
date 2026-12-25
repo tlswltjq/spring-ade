@@ -45,9 +45,14 @@ class TaskMover(
         throw IllegalTaskTransitionException(task.id, task.status, to)
     }
 
+    // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다. 앞의 작업을 기다린 시간은 넣지 않는다.
+    private fun waited(task: Task, now: Instant): Duration {
+        val priorEndedAt: Instant = task.after?.let { taskRepository.findEndedAt(it) } ?: task.updatedAt
+        return maxOf(Duration.between(maxOf(task.updatedAt, priorEndedAt), now), Duration.ZERO)
+    }
+
     private fun count(from: Task, moved: Task, failure: TaskFailure?) = when (moved.status) {
-        // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다.
-        TaskStatus.RUNNING -> runMetrics.started(RunKind.TASK, Duration.between(from.updatedAt, moved.updatedAt))
+        TaskStatus.RUNNING -> runMetrics.started(RunKind.TASK, waited(from, moved.updatedAt))
         // PR을 고치고 돌아온 것은 세지 않는다. PR을 열 때 세었다.
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)

@@ -1,5 +1,7 @@
 package com.ade.domain
 
+import com.ade.storage.PullRequestRepository
+import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
@@ -9,6 +11,8 @@ import org.springframework.stereotype.Component
 @Component
 class WaitReader(
     private val agentReader: AgentReader,
+    private val taskRepository: TaskRepository,
+    private val pullRequestRepository: PullRequestRepository,
     private val agentResources: AgentResources,
     private val resourceReader: ResourceReader,
     private val resourceChooser: ResourceChooser,
@@ -19,6 +23,11 @@ class WaitReader(
     // 기다리는 작업이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다.
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
+        if (taskRepository.isBlocked(history.task.id)) {
+            val prior: Task? = history.task.after?.let { taskRepository.find(it) }
+            val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
+            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) })
+        }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
         if (history.attempts.lastOrNull()?.isReusableFor(history.task) == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
         val agents: List<RegisteredAgent> = agentReader.findAllFor(history.task).ifEmpty { return TaskWait(agentRegistered = false, emptyList()) }
@@ -50,6 +59,14 @@ class TaskWait(
     val agentRegistered: Boolean,
     // 맡을 에이전트와 이어 맡을 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResource>,
+    // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 이것이 있으면 자원은 아직 보지 않는다.
+    val after: PriorTask? = null,
+)
+
+// 먼저 끝나야 할 작업과, 그 작업이 연 PR의 상태. 아직 열지 않았으면 없다.
+class PriorTask(
+    val task: Task,
+    val pullRequestState: PullRequestState?,
 )
 
 class TaskDetail(

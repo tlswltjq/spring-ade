@@ -27,6 +27,8 @@ class Task(
     val updatedAt: Instant,
     // 지금 하는(또는 마지막으로 한) 일. 0이면 이슈를 맡은 첫 일이고, 아니면 CI 실패를 고치는 몇 번째 일(TaskFix)인지다.
     val fixNumber: Int = 0,
+    // 먼저 끝나야 할 작업. 그 작업의 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 없으면 바로 꺼낼 수 있다.
+    val after: TaskId? = null,
 ) {
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.
     val branchName: String = "ade/task-${id.value}"
@@ -47,6 +49,7 @@ class Task(
         createdAt = createdAt,
         updatedAt = now,
         fixNumber = fixNumber,
+        after = after,
     )
 }
 
@@ -97,6 +100,7 @@ class TaskOrder(
     val scope: String?,
     val instruction: String?,
     val agentName: String,
+    val after: TaskId?,
 ) {
     companion object {
         // 길이는 table의 column에 맞춘다.

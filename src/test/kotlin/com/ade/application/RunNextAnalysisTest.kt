@@ -188,7 +188,7 @@ class RunNextAnalysisTest(
     fun sharesBudgetWithTasks() {
         // 6달러가 남는다. 작업 하나(6달러)를 시작하면 분석을 시작할 수 없다.
         insertCharged("94")
-        submitTask.execute("octo/sample", 9, null, null, null)
+        submitTask.execute("octo/sample", 9, null, null, null, null)
         val id: AnalysisId = submit(1)
         assertNotNull(taskClaimer.claim())
 
@@ -198,7 +198,7 @@ class RunNextAnalysisTest(
 
         jdbcClient.sql("update task_attempt set status = 'FAILED', charged_usd = 0 where status = 'RUNNING'").update()
         jdbcClient.sql("update task set status = 'FAILED'").update()
-        submitTask.execute("octo/sample", 10, null, null, null)
+        submitTask.execute("octo/sample", 10, null, null, null, null)
         model.onSend = { assertNull(taskClaimer.claim(), "분석이 예약한 만큼 모자라 작업이 기다린다") }
         model.replies += reply("submit_plan", PLAN)
         runNextAnalysis.execute()
@@ -211,7 +211,7 @@ class RunNextAnalysisTest(
     fun reservesConcurrently(taskFirst: Boolean) {
         // 6.1달러가 남아 작업(6달러)과 분석(1.2달러) 가운데 하나만 들어간다.
         insertCharged("93.9")
-        submitTask.execute("octo/sample", 100, null, null, null)
+        submitTask.execute("octo/sample", 100, null, null, null, null)
         val id: AnalysisId = submit(1)
         val taskClaimed = CountDownLatch(1)
         // 작업의 예약이 끝날 때까지 분석을 붙잡아 둔다. 먼저 끝나면 둘이 겹친 것을 볼 수 없다.

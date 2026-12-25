@@ -12,6 +12,7 @@ import com.ade.domain.AgentUsage
 import com.ade.domain.CheckResult
 import com.ade.domain.ModelUsage
 import com.ade.domain.QuotaUsage
+import com.ade.domain.TaskId
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.math.BigDecimal
@@ -170,6 +171,25 @@ class RunMetricsTest(
     }
 
     @Test
+    @DisplayName("앞의 작업을 기다리는 작업은 따로 세고, 기다린 시간은 앞의 작업이 끝난 때부터 잰다")
+    fun exportsBlocked() {
+        val first: TaskId = submit(1).task.id
+        submitTask.execute("octo/sample", 2, null, null, null, first)
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 9 hour").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 3, 'OPEN', 0, utc_timestamp(6))").param(first.value).update()
+        jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(first.value).update()
+        reportRunState.execute()
+        assertEquals("1.0 0.0 0.0", "${read("ade_tasks_blocked")} ${read("ade_queue_size", "task")} ${read("ade_queue_longest_wait_seconds", "task")}")
+
+        jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6) - interval 1 hour").update()
+        reportRunState.execute()
+        assertEquals("0.0 1.0", "${read("ade_tasks_blocked")} ${read("ade_queue_size", "task")}")
+        assertEquals(3600.0, read("ade_queue_longest_wait_seconds", "task"), 60.0)
+        runNextTask.execute()
+        assertEquals(3600.0, increase("ade_queue_wait_seconds_sum", "task"), 60.0)
+    }
+
+    @Test
     @DisplayName("끝을 저장하지 못해 정리한 작업을 센다. 상태를 읽지 못하면 앞의 값을 내보내지 않는다")
     fun exportsAbandonedAndUnknown() {
         submit(1)
@@ -194,7 +214,7 @@ class RunMetricsTest(
         assertEquals(1.0, read("ade_queue_size", "task"))
     }
 
-    private fun submit(issue: Int) = submitTask.execute("octo/sample", issue, null, null, null)
+    private fun submit(issue: Int) = submitTask.execute("octo/sample", issue, null, null, null, null)
 
     private fun read(name: String, vararg labels: String): Double = valueOf(scrape(), name, *labels)
 
