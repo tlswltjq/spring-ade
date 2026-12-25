@@ -39,8 +39,8 @@ fun main(args: Array<String>) {
         LoadRun(mysql, LoadSize(history = 100, queue = 200)).run()
         println("작업 ${LoadRun.WORKERS}개를 함께 실행한다. agent는 ${LoadRun.AGENT_TIME.toMillis()}ms 만에 끝난다. 시간은 중앙값 / p95 / 최대(ms)다.")
         println()
-        println("| 끝난 시도 | 기다리는 작업 | 꺼내기 | 꺼낼 것이 없을 때 | 접수 | 조회 | 자원 조회 | 지표 읽기 | 끝낸 작업(1초) | HTTP 오류 |")
-        println("|---|---|---|---|---|---|---|---|---|---|")
+        println("| 끝난 시도 | 기다리는 작업 | 꺼내기 | 꺼낼 것이 없을 때 | 접수 | 조회 | 현황 화면 | 자원 조회 | 지표 읽기 | 끝낸 작업(1초) | HTTP 오류 |")
+        println("|---|---|---|---|---|---|---|---|---|---|---|")
         val results: List<LoadResult> = sizes.map { size -> LoadRun(mysql, size).run().also { println(it.row()) } }
         results.forEach {
             println("\n### 끝난 시도 ${it.size.history}개, 기다리는 작업 ${it.size.queue}개에서 DB가 가장 오래 일한 query\n")
@@ -107,6 +107,7 @@ class LoadRun(
 
         val submit = Timings()
         val read = Timings()
+        val board = Timings()
         val resources = Timings()
         val report = Timings()
         var errors = 0
@@ -119,6 +120,7 @@ class LoadRun(
                 if (submit.time { send(submitted) } != 201) errors++
                 if (read.time { send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/tasks/${ids[index % ids.size]}"))) } != 200) errors++
                 if (index % 10 == 0) {
+                    if (board.time { send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/tasks"))) } != 200) errors++
                     resources.time { context.getBean(GetResources::class.java).execute() }
                     report.time { context.getBean(ReportRunState::class.java).execute() }
                 }
@@ -134,7 +136,7 @@ class LoadRun(
         Thread.sleep(1_000)
         search.clear()
         Thread.sleep(5_000)
-        return LoadResult(size, listOf(found, search.notFound(), submit, read, resources, report), finished, errors, statements)
+        return LoadResult(size, listOf(found, search.notFound(), submit, read, board, resources, report), finished, errors, statements)
     }
 
     // 한꺼번에 바꾸면 worker의 트랜잭션과 서로 잠가 deadlock이 난다. 하나씩 바꾼다.

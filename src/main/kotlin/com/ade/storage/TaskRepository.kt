@@ -60,6 +60,9 @@ class TaskRepository(
 
     fun find(id: TaskId): Task? = taskJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
+    // 순서는 정해져 있지 않다.
+    fun findAll(ids: List<TaskId>): List<Task> = taskJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
+
     // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
     fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
         taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)

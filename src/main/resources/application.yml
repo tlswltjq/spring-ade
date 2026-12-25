@@ -24,6 +24,13 @@ spring:
       # Hibernate가 시각을 JDBC로 넘길 때 쓰는 time zone. driver의 connectionTimeZone과 같게 둔다.
       hibernate.jdbc.time_zone: UTC
 
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # 화면의 CSS와 JavaScript는 browser가 매번 바뀌었는지 묻게 한다. 새 버전으로 올린 뒤에 옛 파일이 남지 않는다.
+          no-cache: true
+
 server:
   # 이 서버는 요청을 받으면 이 컴퓨터에서 agent를 실행한다. 인증이 없으므로 같은 컴퓨터에서만 접속할 수 있게 한다.
   address: 127.0.0.1

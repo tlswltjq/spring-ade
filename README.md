@@ -336,6 +336,28 @@ ade:
 - Docker나 DB가 필요한 테스트는 container 안에서 돌지 않는다. PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
 - 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다.
 
+## 화면
+
+서버를 켜고 이 컴퓨터의 browser로 <http://localhost:8080>을 연다. 로그인은 없다. 서버를 켠 컴퓨터에서만 열린다.
+
+- **작업**(`/ui/tasks`): 저장소마다 할 일이 몇 개인지와 작업의 목록. 작업의 상태가 마지막으로 바뀐 것부터다. PR이 병합되거나 닫힌 때는 보지 않는다. 저장소와 상태로 거르고, 5초마다 스스로 새로 고친다.
+- 작업을 맡기고 PR을 검토하는 것은 GitHub에서 한다([이슈에 댓글로 맡기기](#이슈에-댓글로-맡기기)).
+
+상태는 사람이 볼 일로 묶어 API의 `status`와 다르다.
+
+| 화면 | 뜻 |
+| --- | --- |
+| 대기 | `QUEUED` |
+| 실행 중 | `RUNNING`, `PUSHED` |
+| 검토할 PR | `PR_OPENED`이고 PR이 열려 있다. |
+| 실패 | `FAILED` |
+| 끝남 | PR이 병합됐거나 닫혔다. 또는 `NO_CHANGES`, `CANCELED`다. |
+
+이 컴퓨터의 browser로 연 다른 사이트가 이 서버를 몰래 쓰지 못하게, 화면과 API가 함께 두 가지를 거절한다(403, `ADE-040`).
+
+- 주소의 이름이 `localhost`, `127.0.0.1`, `[::1]`이 아닌 요청. 앞에 다른 이름의 proxy를 두면 열리지 않는다.
+- 다른 사이트의 화면에서 보낸, 무엇을 바꾸는 요청. `curl` 같은 명령은 그대로 된다.
+
 ## API
 
 ```
@@ -460,7 +482,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 
 ## 지표
 
-`GET /actuator/prometheus`로 [Prometheus](https://prometheus.io/docs/introduction/overview/)가 읽는 형식의 숫자를 내보낸다. 모으고 그리는 서버는 이 저장소에 없다. 다른 요청처럼 `127.0.0.1`에서만 받는다.
+`GET /actuator/prometheus`로 [Prometheus](https://prometheus.io/docs/introduction/overview/)가 읽는 형식의 숫자를 내보낸다. 모으고 그리는 서버는 이 저장소에 없다. 다른 요청처럼 이 컴퓨터에서 `localhost`나 `127.0.0.1`로 온 것만 받는다. container에서 `host.docker.internal`로 부르면 403이다([화면](#화면)).
 
 | 이름 | label | 뜻 |
 | --- | --- | --- |

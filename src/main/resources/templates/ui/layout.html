@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- 모든 화면이 함께 쓰는 틀. 화면마다 title과 main을 넘긴다. live가 true면 refresh.js가 main을 5초마다 새로 고친다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title, live, main)">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title th:text="|${title} · ADE|">ADE</title>
+  <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/style.css">
+  <script th:if="${live}" src="/ui/refresh.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/ui/tasks">ADE</a>
+  <nav><a href="/ui/tasks">작업</a></nav>
+  <span id="refresh-status" class="muted" role="status"></span>
+</header>
+<main th:replace="${main}"></main>
+</body>
+</html>
