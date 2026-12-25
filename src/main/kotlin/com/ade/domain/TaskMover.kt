@@ -12,16 +12,17 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class TaskMover(
     private val taskRepository: TaskRepository,
+    private val fixReporter: FixReporter,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
     @Transactional
     fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null): Task = move(task, to, failure, prUrl, task.fixNumber)
 
-    // PR을 연 작업을, CI 실패를 고치는 일로 다시 기다리게 한다.
+    // PR을 연 작업을, 그 PR을 고치는 일로 다시 기다리게 한다. 고치지 못했거나 취소한 작업도 다시 시작할 수 있다.
     @Transactional
     fun startFix(task: Task, fixNumber: Int): Task {
-        check(task.status == TaskStatus.PR_OPENED && fixNumber == task.fixNumber + 1) { "고치기를 시작할 수 없는 작업입니다: ${task.id.value}" }
+        check(task.prUrl != null && fixNumber == task.fixNumber + 1) { "고치기를 시작할 수 없는 작업입니다: ${task.id.value}" }
         return move(task, TaskStatus.QUEUED, failure = null, prUrl = null, fixNumber)
     }
 
@@ -34,6 +35,8 @@ class TaskMover(
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {
             count(task, moved, failure)
+            // PR을 보는 사람은 서버의 API를 보지 않는다.
+            if (to == TaskStatus.FAILED && moved.fixNumber > 0) fixReporter.failed(moved)
             return moved
         }
         if (running && taskRepository.finishCancel(task.id, moved.updatedAt)) {
@@ -45,7 +48,7 @@ class TaskMover(
     private fun count(from: Task, moved: Task, failure: TaskFailure?) = when (moved.status) {
         // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다.
         TaskStatus.RUNNING -> runMetrics.started(RunKind.TASK, Duration.between(from.updatedAt, moved.updatedAt))
-        // CI 실패를 고치고 돌아온 것은 세지 않는다. PR을 열 때 세었다.
+        // PR을 고치고 돌아온 것은 세지 않는다. PR을 열 때 세었다.
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
         TaskStatus.QUEUED, TaskStatus.PUSHED -> {}

@@ -83,7 +83,7 @@ class PullRequestWriterTest {
     @Test
     @DisplayName("고친 commit의 메시지에 agent의 응답을 넣되, 병합할 때 이슈를 닫는 단어는 지운다")
     fun writesFixMessage() {
-        fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null))
+        fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null), fix(FixCause.CiFailure("build", "log")))
 
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\n(없음)", message(null))
@@ -92,6 +92,20 @@ class PullRequestWriterTest {
         assertTrue(message("😀".repeat(30_000)).length < 6_000)
         assertTrue(isWellFormed(message("a" + "😀".repeat(30_000))))
     }
+
+    @Test
+    @DisplayName("고치기가 어떻게 끝났는지 쓴다. 이유는 code block에 넣고, agent의 응답은 PR 본문처럼 다듬는다")
+    fun writesFixReport() {
+        val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
+        val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
+
+        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
+        assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
+        assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
+        assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review))
+    }
+
+    private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
 
     private fun quoted(response: String): String =
         writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")

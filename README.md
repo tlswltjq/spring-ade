@@ -83,35 +83,53 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
 - 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
 - GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
-- PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지, CI가 통과했는지 적는다. CI가 실패했으면 [고친다](#ci-실패). `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다. 저장소의 이름이 바뀌거나 없어졌으면 `OPEN`으로 남아 1분마다 읽지 못했다는 로그가 나온다. 그만 읽게 하려면 table `pull_request`에서 `state`를 `CLOSED`로, `ended_at`을 지금으로 바꾼다.
+- PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지, CI가 통과했는지 적는다. CI가 실패했거나 사람이 댓글로 시켰으면 [고친다](#pr을-연-뒤에-고치기). `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다. 저장소의 이름이 바뀌거나 없어졌으면 `OPEN`으로 남아 1분마다 읽지 못했다는 로그가 나온다. 그만 읽게 하려면 table `pull_request`에서 `state`를 `CLOSED`로, `ended_at`을 지금으로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
-### CI 실패
+### PR을 연 뒤에 고치기
 
-PR의 CI가 실패하면 사람이 맡기지 않아도 같은 작업이 같은 PR에서 고친다. GitHub Actions만 본다.
+PR의 CI가 실패하거나 사람이 PR에 댓글로 시키면, 같은 작업이 같은 PR에서 고친다.
+
+- 작업이 `QUEUED`로 돌아가 처음 맡길 때와 같은 에이전트로 다시 실행한다. 자원을 기다리는 것, 검증, 취소, 서버가 멈춘 뒤의 복구도 같다. token도 한 번 더 쓴다.
+- agent는 기준 branch가 아니라 PR의 마지막 commit에서 시작한다. 사람이 더한 commit도 들어 있다.
+- 고친 것은 commit 하나로 더한다. PR의 마지막 commit이 그대로일 때만 push하므로 그사이 사람이 더한 commit을 덮어쓰지 않는다.
+
+**CI 실패.** 사람이 맡기지 않아도 고친다. GitHub Actions만 본다.
 
 ```yaml
 ade:
   worker:
-    max-fixes: 2   # PR 하나에서 스스로 고치는 횟수. 기본값이다. 0이면 고치지 않는다.
+    max-fixes: 2   # PR 하나에서 CI 실패를 스스로 고치는 횟수. 기본값이다. 0이면 고치지 않는다.
 ```
 
 - PR의 마지막 commit에서 돈 실행이 모두 끝났고 실패하거나 시간을 넘긴 것이 있을 때 시작한다. 취소됐거나 승인을 기다리는 실행만 있으면 코드의 문제가 아니라 건드리지 않는다. 앞의 commit에서 늦게 끝난 실패도 보지 않는다.
-- 작업이 `PR_OPENED`에서 `QUEUED`로 돌아가 처음 맡길 때와 같은 에이전트로 다시 실행한다. 자원을 기다리는 것, 검증, 취소, 서버가 멈춘 뒤의 복구도 같다. token도 한 번 더 쓴다.
-- agent는 기준 branch가 아니라 PR의 마지막 commit에서 시작한다. 사람이 더한 commit도 들어 있다. 실패한 job(5개까지)의 로그 끝부분을 함께 넘긴다.
-- 고친 것은 commit 하나로 더한다. PR의 마지막 commit이 그대로일 때만 push하므로 그사이 사람이 더한 commit을 덮어쓰지 않는다.
-- 같은 commit의 실패는 한 번만 고친다. 사람이 CI를 다시 돌려 또 실패해도 마찬가지다. `max-fixes`번 고쳐도 실패하면 사람을 기다린다.
+- 실패한 job(5개까지)의 로그 끝부분을 agent에 넘긴다.
+- 같은 commit의 실패는 한 번만 고친다. 사람이 CI를 다시 돌려 또 실패해도 마찬가지다. `max-fixes`번 고쳐도 실패하면 사람을 기다린다. 댓글로 시키면 그 뒤부터 다시 센다.
 
-`GET /tasks/<id>`의 `fixes`에 고친 commit과 job, 결과가 있다. 그 일을 한 시도는 `attempts`의 `fixNumber`가 같다. 처음 맡긴 일은 0이다.
+**댓글.** `/ade`로 시작하는 글을 쓰면 그 일을 한다. PR의 댓글, review를 제출하며 쓰는 글, 줄에 다는 댓글 모두 된다.
+
+```
+/ade 이름을 줄이고, 테스트를 하나 더해 줘
+```
+
+- 줄마다 댓글을 달고 review를 `/ade 반영해 줘`로 제출하면 줄에 단 댓글까지 한 번에 한다. 지난번에 시킨 뒤로 쓴 글과, 배경으로 그 전의 대화를 agent에 넘긴다. CI가 실패한 채면 그 로그도 넘긴다. `/ade`만 적었는데 새로 쓴 글도 실패한 CI도 없으면 시작하지 않는다.
+- 저장소의 소유자, 조직 구성원, 협업자의 글만 본다. 공개 저장소에는 누구나 글을 쓸 수 있다.
+- 물어보아도 된다. 고칠 것이 없으면 답만 단다.
+- 같은 댓글은 한 번만 한다. 이미 넘긴 댓글을 고쳐 써도 다시 하지 않으므로 새로 쓴다. 실행하는 사이에 시킨 것은 끝난 뒤에 모아서 한다.
+- `FAILED`나 `CANCELED`로 끝난 작업도 PR이 열려 있으면 새로 시켜 다시 시작할 수 있다.
+
+끝나면 어떻게 했는지 PR에 댓글로 단다. CI 실패를 고친 것은 commit만 더하고, 고치지 않았거나 고치지 못했을 때만 댓글을 단다. 고치지 못한 이유에는 검증 출력의 끝부분이 들어갈 수 있다. GitHub에 닿지 않으면 하루 동안 1분마다 다시 한다.
+
+`GET /tasks/<id>`의 `fixes`에 무엇 때문에(`kind`가 `CI`나 `REVIEW`), 어느 commit에서 시작해 고쳤는지와 결과가 있다. 그 일을 한 시도는 `attempts`의 `fixNumber`가 같다. 처음 맡긴 일은 0이다.
 
 | `result` | 뜻 |
 | --- | --- |
 | `PUSHED` | 고친 commit을 더했다. |
-| `NO_CHANGES` | agent가 고칠 것이 없다고 보았다. 이유는 그 시도의 `finalResponse`에만 있고 PR에는 적지 않는다. |
-| `DROPPED` | 그사이 PR이 끝났거나 사람이 commit을 더해 그만두었다. 새 commit의 CI가 또 실패하면 다시 고친다. 이것도 횟수에 센다. |
+| `NO_CHANGES` | agent가 고칠 것이 없다고 보았다. 이유는 PR의 댓글과 그 시도의 `finalResponse`에 있다. |
+| `DROPPED` | 그사이 PR이 끝났거나 사람이 commit을 더해 그만두었다. 댓글로 시킨 것은 새 commit에서 다시 하고, CI 실패는 새 commit에서 또 실패하면 고친다. CI 실패는 이것도 횟수에 센다. |
 | `null` | 고치는 중이거나, 작업이 `FAILED`나 `CANCELED`로 끝났다. |
 
-검증 실패, agent의 오류, 시간과 금액의 상한은 처음 맡겼을 때처럼 `FAILED`다. PR은 열린 채로 있고, `retry`하면 그 CI 실패를 다시 고친다.
+검증 실패, agent의 오류, 시간과 금액의 상한은 처음 맡겼을 때처럼 `FAILED`다. PR은 열린 채로 있고, `retry`하면 그 일을 다시 한다.
 
 ### 서버가 멈추면
 
@@ -122,7 +140,8 @@ ade:
 | agent를 실행하는 중 | 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. |
 | agent가 끝난 뒤, push를 저장하기 전 | agent를 다시 실행하지 않고 검증부터 한다. 작업 공간이 지워졌으면 새 시도로 실행한다. |
 | push한 뒤, PR의 주소를 저장하기 전 | PR을 찾고, 없으면 연다. |
-| CI 실패를 고친 commit을 push한 뒤, 저장하기 전 | PR의 마지막 commit이 그 commit인지 보고, 맞으면 다시 push하지 않는다. |
+| PR을 고친 commit을 push한 뒤, 저장하기 전 | PR의 마지막 commit이 그 commit인지 보고, 맞으면 다시 push하지 않는다. |
+| PR에 댓글을 단 뒤, 저장하기 전 | 댓글에 넣은 보이지 않는 표시를 찾고, 없을 때만 단다. |
 | 취소를 받고, 멈추기 전 | 이어 가지 않고 `CANCELED`로 끝낸다. |
 
 agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다. 그사이 취소를 받았으면 `CANCELED`로 끝낸다.
@@ -331,11 +350,11 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 진행 중인 작업과 `instruction`이나 `agent`가 다르면 409다. 새 지시나 새로 고른 에이전트를 조용히 버리지 않는다.
 - 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`, `CANCELED`)만 있으면 새 작업을 만든다.
 - `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
-- `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(CI 실패를 고치던 작업이면 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
+- `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(PR을 고치던 작업이면 그때 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
 - `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
-조회하면 작업에 연 PR의 지금 상태(`pullRequest`), [CI 실패를 고친 일](#ci-실패)(`fixes`)과 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.
+조회하면 작업에 연 PR의 지금 상태(`pullRequest`), [PR을 고친 일](#pr을-연-뒤에-고치기)(`fixes`)과 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.
 
 ```json
 "usage": {
@@ -416,7 +435,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 | `ade_runs_seconds` | `kind`, `resource`, `outcome` | 끝난 시도와 분석이 걸린 시간과 결과. 시도는 작업 공간의 준비까지 잰다. 끊긴 것과 시작하기 전에 끝난 분석(취소, 바뀐 설정)은 들지 않는다. |
 | `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. |
 | `ade_pull_requests_seconds` | `state`, `helped` | PR이 병합되거나(`MERGED`) 닫힐(`CLOSED`) 때까지 걸린 시간과 수. `helped`는 사람이 commit을 더했는지다. |
-| `ade_fixes_total` | `result` | CI 실패를 고치는 일이 끝난 수. `FAILED`나 `CANCELED`로 끝난 것은 `ade_tasks_ended_total`에만 있다. |
+| `ade_fixes_total` | `kind`, `result` | PR을 고치는 일이 끝난 수. CI 실패(`CI`)와 댓글로 시킨 것(`REVIEW`)을 나눈다. `FAILED`나 `CANCELED`로 끝난 것은 `ade_tasks_ended_total`에만 있다. |
 | `ade_runs_interrupted_total` | `kind` | 지금까지 끊긴 시도와 분석의 수. DB에서 세어 서버를 다시 켜도 이어진다. |
 | `ade_startup_recovered` | `result` | 이번에 서버를 켤 때 정리한 끊긴 작업의 수. 다시 기다리게 했거나(`requeued`), `FAILED`나 `CANCELED`로 끝냈다. |
 | `ade_tasks_abandoned_total` | `result` | 서버가 도는 중에, 끝을 저장하지 못해 정리한 작업의 수 |
@@ -446,4 +465,4 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
 
-token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패마다 commit이 하나만 더해지고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지도 본다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지도 본다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.

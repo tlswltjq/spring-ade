@@ -22,9 +22,11 @@ import com.ade.domain.LineMatch
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
+import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
+import com.ade.domain.Remark
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.RepositorySnapshots
@@ -42,6 +44,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
@@ -60,6 +63,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeCiRuns(): FakeCiRuns = FakeCiRuns()
+
+    @Bean
+    @Primary
+    fun fakePullRequestComments(): FakePullRequestComments = FakePullRequestComments()
 
     @Bean
     @Primary
@@ -139,7 +146,7 @@ class FakePullRequests : PullRequests {
     fun reset() {
         find = { null }
         open = { PR_URL }
-        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null) }
+        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null, updatedAt = OPENED_AT) }
         personCommits = 0
         bodies.clear()
     }
@@ -160,6 +167,40 @@ class FakePullRequests : PullRequests {
         val HEAD: String = "a".repeat(40)
         val OPENED_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
         private val CHECK = Regex("- `(.+)`에서 `(.+)`")
+    }
+}
+
+class FakePullRequestComments : PullRequestComments {
+    val remarks: MutableList<Remark> = CopyOnWriteArrayList()
+
+    // 서버가 단 댓글.
+    val written: MutableList<String> = CopyOnWriteArrayList()
+
+    // 댓글을 모두 읽은 횟수.
+    val reads = AtomicInteger()
+
+    // 댓글을 단 뒤에 할 일.
+    @Volatile
+    lateinit var afterWrite: () -> Unit
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        remarks.clear()
+        written.clear()
+        reads.set(0)
+        afterWrite = {}
+    }
+
+    override fun findAll(repo: String, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
+
+    override fun contains(repo: String, number: Int, mark: String): Boolean = written.any { mark in it }
+
+    override fun write(repo: String, number: Int, body: String) {
+        written += body
+        afterWrite()
     }
 }
 

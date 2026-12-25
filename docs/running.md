@@ -129,7 +129,7 @@ curl localhost:8080/tasks/tsk_...
 ```
 
 - `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`다.
-- PR의 CI(GitHub Actions)가 실패하면 서버가 같은 PR에서 두 번까지 고친다. 그동안 작업은 다시 `QUEUED`, `RUNNING`이 된다. 무엇을 고쳤는지는 `fixes`에 있다([CI 실패](../README.md#ci-실패)).
+- PR의 CI(GitHub Actions)가 실패하면 서버가 같은 PR에서 두 번까지 고친다. 바꾸고 싶은 것이 있으면 PR에 `/ade 이름을 줄여 줘`처럼 댓글로 시킨다. 그동안 작업은 다시 `QUEUED`, `RUNNING`이 된다([PR을 연 뒤에 고치기](../README.md#pr을-연-뒤에-고치기)).
 - `QUEUED`에서 멈춰 있으면 `waiting`에 이유가 있다.
 - `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/tsk_.../retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
 - 멈추려면 `curl -X POST localhost:8080/tasks/tsk_.../cancel`이다.

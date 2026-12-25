@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component
 class PromptWriter(
     private val issueReader: IssueReader,
 ) {
-    // fix가 있으면 이슈의 일이 아니라 실패한 CI를 고치는 일을 시킨다. 이슈는 배경으로 넣는다.
+    // fix가 있으면 이슈의 일이 아니라 이미 연 PR을 고치는 일을 시킨다. 이슈는 배경으로 넣는다.
     fun write(task: Task, fix: TaskFix? = null): String {
         val issue: Issue = issueReader.find(task.repo, task.issueNumber)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
@@ -22,7 +22,11 @@ class PromptWriter(
 
         return buildString {
             appendLine(rules(task))
-            if (fix != null) appendFix(fix)
+            when (val cause: FixCause? = fix?.cause) {
+                null -> {}
+                is FixCause.CiFailure -> appendCiFailure(cause)
+                is FixCause.ReviewRequest -> appendReviewRequest(cause)
+            }
             if (task.scope != null) {
                 appendLine("# 범위\n\n이 작업은 이슈 가운데 `${task.scope}` 범위만 맡는다. 나머지는 다른 작업이 한다.\n")
             }
@@ -53,14 +57,12 @@ class PromptWriter(
 
         """.trimIndent()
 
-    private fun StringBuilder.appendFix(fix: TaskFix) {
-        // 로그 안의 backtick이 code block을 닫지 않게 더 길게 두른다.
-        val fence: String = "`".repeat(maxOf(3, (Regex("`+").findAll(fix.failureLog).maxOfOrNull { it.value.length } ?: 0) + 1))
+    private fun StringBuilder.appendCiFailure(failure: FixCause.CiFailure) {
         appendLine(
             """
             # 할 일: 실패한 CI 고치기
 
-            아래 이슈를 맡은 PR이 이미 열려 있고, 지금 폴더에는 그 PR의 마지막 commit이 있다. 이 commit의 CI가 실패했다(${fix.failedJobs}).
+            아래 이슈를 맡은 PR이 이미 열려 있고, 지금 폴더에는 그 PR의 마지막 commit이 있다. 이 commit의 CI가 실패했다(${failure.jobs}).
 
             - PR이 지금까지 바꾼 것은 `git diff ${WorkspaceManager.PULL_REQUEST_BASE} HEAD`로 본다.
             - 실패한 원인을 찾아 그것만 고친다. 이슈의 일을 처음부터 다시 하지 않는다.
@@ -71,7 +73,25 @@ class PromptWriter(
 
             """.trimIndent(),
         )
-        appendLine("$fence\n${fix.failureLog}\n$fence\n")
+        appendLine("${fenced(failure.log)}\n")
+    }
+
+    private fun StringBuilder.appendReviewRequest(request: FixCause.ReviewRequest) {
+        appendLine(
+            """
+            # 할 일: PR의 댓글로 시킨 것
+
+            아래 이슈를 맡은 PR이 이미 열려 있고, 지금 폴더에는 그 PR의 마지막 commit이 있다. 사람이 PR을 보고 댓글로 시킨 것을 한다.
+
+            - PR이 지금까지 바꾼 것은 `git diff ${WorkspaceManager.PULL_REQUEST_BASE} HEAD`로 본다.
+            - 새 글 가운데 `/ade`로 시작하는 것이 시킨 것이다. 나머지는 그 앞뒤의 대화다. 줄에 단 댓글은 그 줄을 두고 한 말이다.
+            - 시킨 것만 고친다. 이슈의 일을 처음부터 다시 하지 않는다. 이미 되어 있는 것은 다시 하지 않는다.
+            - 물어본 것이면 파일을 고치지 않고 답만 적는다.
+            - 마지막 응답은 PR에 댓글로 달린다. 시킨 것마다 어떻게 했는지 적는다.
+
+            """.trimIndent(),
+        )
+        appendLine("${request.text}\n")
     }
 
     // 본문이 가리키는 같은 저장소의 이슈. "#12", "#12/#13", "owner/name#12", 이슈나 PR의 주소를 찾는다.

@@ -2,27 +2,58 @@ package com.ade.domain
 
 import java.time.Instant
 
-// CI가 실패한 PR을 고치는 일. 새 작업을 만들지 않고 PR을 연 작업이 다시 한다.
+// 이미 연 PR을 고치는 일. CI가 실패했거나 사람이 댓글로 시켰을 때 한다. 새 작업을 만들지 않고 PR을 연 작업이 다시 한다.
 class TaskFix(
     val taskId: TaskId,
     // 이 작업의 몇 번째 고치기인지. 1부터 센다.
     val number: Int,
-    // CI가 실패한 commit. PR의 마지막 commit이 이것일 때만 고친다.
+    // 고치기 시작한 commit. CI 실패면 실패한 commit이다. PR의 마지막 commit이 이것일 때만 고친다.
     val headCommit: String,
-    // 실패한 job의 이름. 여럿이면 쉼표로 잇는다.
-    val failedJobs: String,
-    // 실패한 job의 로그 끝부분.
-    val failureLog: String,
+    val cause: FixCause,
     val createdAt: Instant,
     // 아직 끝나지 않았거나, 작업이 FAILED나 CANCELED로 끝났으면 없다.
     val result: FixResult?,
     val finishedAt: Instant?,
 )
 
+// 왜 고치는지.
+sealed class FixCause(
+    val kind: FixKind,
+) {
+    class CiFailure(
+        // 실패한 job의 이름. 여럿이면 쉼표로 잇는다.
+        val jobs: String,
+        // 실패한 job의 로그 끝부분.
+        val log: String,
+    ) : FixCause(FixKind.CI) {
+        companion object {
+            fun of(jobs: List<FailedJob>) = CiFailure(
+                jobs = jobs.joinToString { it.name },
+                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log}" },
+            )
+        }
+    }
+
+    // 한꺼번에 여럿을 시켰으면 주소와 쓴 사람은 마지막 것이다.
+    class ReviewRequest(
+        val url: String,
+        val author: String,
+        // 이번에 처음 넘기는 글의 주소.
+        val remarks: List<String>,
+        // agent에 넘길 대화.
+        val text: String,
+    ) : FixCause(FixKind.REVIEW)
+}
+
+enum class FixKind {
+    CI,
+    REVIEW,
+}
+
 enum class FixResult {
     // 고친 commit을 PR에 더했다.
     PUSHED,
-    // agent가 고칠 것이 없다고 보았다. 예: 가끔 실패하는 테스트였다.
+    // agent가 고칠 것이 없다고 보았다. 예: 가끔 실패하는 테스트였다. 댓글로 물어본 것에 답만 했다.
     NO_CHANGES,
     // 고치기 전에 PR이 끝났거나, 사람이 commit을 더했다.
     DROPPED,
@@ -30,7 +61,7 @@ enum class FixResult {
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).
 class FixPolicy(
-    // PR 하나에서 CI 실패를 스스로 고치는 횟수. 그 뒤에는 사람을 기다린다. 0이면 고치지 않는다.
+    // PR 하나에서 CI 실패를 스스로 고치는 횟수. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 다 쓰면 사람을 기다린다. 0이면 고치지 않는다.
     val maxFixes: Int,
 ) {
     init {

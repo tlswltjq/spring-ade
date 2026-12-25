@@ -52,8 +52,11 @@ class EndToEndTest(
 
     @BeforeEach
     fun registerAgent() {
+        // 앞의 테스트가 연 PR을 더 따라가지 않게 한다. PR의 번호가 1부터 다시 시작한다.
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = utc_timestamp(6) where state = 'OPEN'").update()
         gitHub.pullRequests.clear()
         gitHub.changes.clear()
+        gitHub.comments.clear()
         gitHub.headOf = { git.run(origin, "rev-parse", it).trim() }
         gitHub.ciOf = { "success" }
         val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
@@ -112,6 +115,21 @@ class EndToEndTest(
         assertEquals("0", task["pullRequest"]["personCommits"].toString())
         assertEquals(setOf<String?>(null), gitHub.logAuthorizations)
         assertFalse(root.resolve("ade/tasks/$id").exists())
+    }
+
+    @Test
+    @DisplayName("PR에 댓글로 시키면 같은 PR에 commit을 하나 더하고 댓글로 답한다")
+    fun fixesReviewRequest() {
+        gitHub.issues[19] = "할 일\n\nfake-claude: success"
+        val id: String = submit(issue = 19)["id"].asString()
+        val number: Int = waitFor("/tasks/$id") { it["pullRequest"]["number"] != null }["pullRequest"]["number"].asInt()
+
+        gitHub.comment(number, "/ade 이름을 바꿔 줘")
+        val task: JsonNode = waitFor("/tasks/$id") { it["fixes"].any { fix -> fix["result"].asString("") == "PUSHED" } && gitHub.comments[number]?.size == 2 }
+
+        assertEquals("REVIEW ${FakeGitHub.PR_URL}/$number#issuecomment-0 octo", task["fixes"].single().let { "${it["kind"].asString()} ${it["requestUrl"].asString()} ${it["requestedBy"].asString()}" })
+        assertEquals(listOf("댓글로 시킨 것을 고친다 (이슈 #19)", "이슈 #19 작업"), git.run(origin, "log", "--format=%s", "develop..ade/task-$id").trim().lines())
+        assertTrue("fake-claude.txt를 고쳤다" in gitHub.comments.getValue(number).last(), gitHub.comments.toString())
     }
 
     @Test

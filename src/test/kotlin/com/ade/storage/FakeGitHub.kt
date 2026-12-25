@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
@@ -61,6 +62,13 @@ class FakeGitHub : AutoCloseable {
     @Volatile
     var afterOpen: () -> Boolean = { true }
 
+    // PR의 번호마다 달린 댓글. 글쓴이는 저장소의 소유자다. 실제 GitHub와 달리 이슈와 PR의 번호가 겹칠 수 있다.
+    val comments: MutableMap<Int, List<String>> = ConcurrentHashMap()
+
+    // 댓글을 단 뒤에 할 일. false면 답하지 않고 연결을 끊는다.
+    @Volatile
+    var afterComment: () -> Boolean = { true }
+
     private val json: JsonMapper = JsonMapper.builder().build()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -72,8 +80,8 @@ class FakeGitHub : AutoCloseable {
             val path: String = exchange.requestURI.path.substringAfter("/issues/")
             val body: String? = issues[path.substringBefore("/").toInt()]
             when {
+                path.endsWith("/comments") -> comments(exchange, path.substringBefore("/").toInt())
                 body == null -> exchange.answer(404, mapOf("message" to "Not Found"))
-                path.endsWith("/comments") -> exchange.answer(200, emptyList<Any>())
                 else -> exchange.answer(200, mapOf("title" to "제목", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER"))
             }
         }
@@ -83,6 +91,7 @@ class FakeGitHub : AutoCloseable {
                 failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
                 exchange.requestMethod == "POST" -> open(exchange)
                 exchange.requestURI.path.endsWith("/commits") -> commits(exchange)
+                exchange.requestURI.path.endsWith("/reviews") || exchange.requestURI.path.endsWith("/comments") -> exchange.answer(200, emptyList<Any>())
                 exchange.requestURI.path.substringAfterLast('/').toIntOrNull() != null -> read(exchange)
                 else -> {
                     val query: Map<String, String> = exchange.requestURI.rawQuery.split("&")
@@ -135,9 +144,27 @@ class FakeGitHub : AutoCloseable {
         val change: Map<String, String> = changes[number].orEmpty()
         exchange.answer(
             200,
-            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to "2026-01-01T00:00:00Z",
+            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to "2026-01-01T00:00:00Z", "updated_at" to "${Instant.now()}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
         )
+    }
+
+    fun comment(number: Int, body: String) {
+        comments.merge(number, listOf(body), List<String>::plus)
+    }
+
+    // 쓴 때는 차례대로 1초씩 늘어난다.
+    private fun comments(exchange: HttpExchange, number: Int) {
+        if (exchange.requestMethod == "POST") {
+            comment(number, json.readTree(exchange.requestBody)["body"].asString())
+            return if (afterComment()) exchange.answer(201, emptyMap<String, Any>()) else exchange.close()
+        }
+        val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
+        val found: List<Map<String, Any>> = comments[number].orEmpty().mapIndexed { index, body ->
+            mapOf("html_url" to "$PR_URL/$number#issuecomment-$index", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER",
+                "created_at" to "${Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index + 1L)}")
+        }
+        exchange.answer(200, found.drop((page - 1) * 100).take(100))
     }
 
     private fun commits(exchange: HttpExchange) {

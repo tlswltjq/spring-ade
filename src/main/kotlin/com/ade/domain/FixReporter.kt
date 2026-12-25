@@ -1,0 +1,33 @@
+package com.ade.domain
+
+import com.ade.storage.PullRequestCommentRepository
+import com.ade.storage.TaskAttemptRepository
+import com.ade.storage.TaskFixRepository
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
+import org.springframework.stereotype.Component
+
+// 고치기가 어떻게 끝났는지 PR에 달 댓글을 적어 둔다. 작업의 상태를 바꾸는 트랜잭션 안에서 부른다. 다는 것은 PullRequestCommenter가 한다.
+@Component
+class FixReporter(
+    private val taskFixRepository: TaskFixRepository,
+    private val taskAttemptRepository: TaskAttemptRepository,
+    private val pullRequestCommentRepository: PullRequestCommentRepository,
+    private val pullRequestWriter: PullRequestWriter,
+    private val clock: Clock,
+) {
+    // 고친 것은 사람이 시켰을 때만 답한다. CI 실패를 고친 것은 commit에 있다. 그만둔 것은 PR이 끝났거나 새 commit에서 다시 하므로 답하지 않는다.
+    fun finished(task: Task, fix: TaskFix, result: FixResult) {
+        if (result == FixResult.DROPPED || (result == FixResult.PUSHED && fix.cause is FixCause.CiFailure)) return
+        append(task, pullRequestWriter.fixReport(fix, result, taskAttemptRepository.findAll(task.id).last().finalResponse))
+    }
+
+    fun failed(task: Task) {
+        val fix: TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
+        append(task, pullRequestWriter.fixFailure(fix, task.failureReason))
+    }
+
+    private fun append(task: Task, body: String) =
+        pullRequestCommentRepository.append(PullRequestComment("cmt_${UUID.randomUUID().toString().replace("-", "")}", task.id, body, Instant.now(clock)))
+}

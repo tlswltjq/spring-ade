@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.domain.AttemptRecord
+import com.ade.domain.FixCause
 import com.ade.domain.ModelUsage
 import com.ade.domain.PullRequest
 import com.ade.domain.QuotaUsage
@@ -19,7 +20,7 @@ class TaskDetailResponse(
     val waiting: WaitResponse?,
     // 아직 PR을 열지 않았으면 null이다.
     val pullRequest: PullRequestResponse?,
-    // CI 실패를 고친 기록.
+    // 연 PR을 고친 기록.
     val fixes: List<FixResponse>,
     val attempts: List<AttemptResponse>,
 ) {
@@ -55,16 +56,35 @@ class PullRequestResponse(
 
 class FixResponse(
     val number: Int,
-    // CI가 실패한 commit.
+    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW다.
+    val kind: String,
+    // 고치기 시작한 commit.
     val headCommit: String,
-    val failedJobs: String,
+    // CI일 때만 있다.
+    val failedJobs: String?,
+    // 시킨 댓글의 주소와 쓴 사람. REVIEW일 때만 있다.
+    val requestUrl: String?,
+    val requestedBy: String?,
     val createdAt: Instant,
     // 아직 끝나지 않았거나 작업이 FAILED나 CANCELED로 끝났으면 null이다.
     val result: String?,
     val finishedAt: Instant?,
 ) {
     companion object {
-        fun from(fix: TaskFix) = with(fix) { FixResponse(number, headCommit, failedJobs, createdAt, result?.name, finishedAt) }
+        fun from(fix: TaskFix): FixResponse {
+            val request: FixCause.ReviewRequest? = fix.cause as? FixCause.ReviewRequest
+            return FixResponse(
+                number = fix.number,
+                kind = fix.cause.kind.name,
+                headCommit = fix.headCommit,
+                failedJobs = (fix.cause as? FixCause.CiFailure)?.jobs,
+                requestUrl = request?.url,
+                requestedBy = request?.author,
+                createdAt = fix.createdAt,
+                result = fix.result?.name,
+                finishedAt = fix.finishedAt,
+            )
+        }
     }
 }
 

@@ -6,11 +6,12 @@ import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 
-// CI 실패를 고치는 일을 끝내고 작업을 PR_OPENED로 되돌린다. 고치지 못한 작업은 다른 실패처럼 FAILED로 끝난다.
+// PR을 고치는 일을 끝내고 작업을 PR_OPENED로 되돌린다. 고치지 못한 작업은 다른 실패처럼 FAILED로 끝난다.
 @Component
 class FixFinisher(
     private val taskFixRepository: TaskFixRepository,
     private val taskMover: TaskMover,
+    private val fixReporter: FixReporter,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
@@ -20,7 +21,9 @@ class FixFinisher(
         val moved: Task = taskMover.move(task, TaskStatus.PR_OPENED)
         if (moved.status == TaskStatus.PR_OPENED) {
             taskFixRepository.finish(task.id, task.fixNumber, result, Instant.now(clock))
-            runMetrics.fixFinished(result)
+            val fix: TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
+            fixReporter.finished(moved, fix, result)
+            runMetrics.fixFinished(fix.cause.kind, result)
         }
         return moved
     }

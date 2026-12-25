@@ -38,7 +38,7 @@ class SubmitDeadlockTest(
     }
 
     @AfterEach
-    fun clean() = listOf("analysis_proposal", "analysis", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("analysis_proposal", "analysis", "pull_request_comment", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("작업의 접수가 deadlock으로 끊기면 다시 넣어 보고, 먼저 들어간 작업을 돌려준다")

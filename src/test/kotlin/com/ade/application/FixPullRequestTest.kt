@@ -3,6 +3,7 @@ package com.ade.application
 import com.ade.FakeAgentRunner
 import com.ade.FakeCheckRunner
 import com.ade.FakeCiRuns
+import com.ade.FakePullRequestComments
 import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
@@ -11,9 +12,13 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
+import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
+import com.ade.domain.IssueAuthor
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
+import com.ade.domain.Remark
+import com.ade.domain.RemarkedLine
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotRetryableException
@@ -48,6 +53,7 @@ class FixPullRequestTest(
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val ciRuns: FakeCiRuns,
     @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val registry: MeterRegistry,
     @param:Autowired private val jdbcClient: JdbcClient,
@@ -55,14 +61,18 @@ class FixPullRequestTest(
     // PR의 마지막 commit.
     private var head = "c1"
 
+    // PR이 마지막으로 바뀐 때.
+    private var updatedAt: Instant = FakePullRequests.OPENED_AT
+
     @BeforeEach
     fun openPullRequest() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request_comment", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         checkRunner.reset()
         ciRuns.reset()
         workspaceManager.reset()
         pullRequests.reset()
+        comments.reset()
         pullRequests.read = { snapshot(PullRequestState.OPEN) }
         registerAgent.execute(testAgent(resource = "claude-main"))
         insertTask("tsk_1", issue = 1)
@@ -89,10 +99,14 @@ class FixPullRequestTest(
         val detail: TaskDetail = detail()
         assertEquals("PR_OPENED 1", state())
         assertEquals(FakePullRequests.PR_URL, detail.history.task.prUrl)
-        assertEquals(listOf("1 c1 build PUSHED"), detail.fixes.map { "${it.number} ${it.headCommit} ${it.failedJobs} ${it.result}" })
+        assertEquals(listOf("1 c1 build PUSHED"), detail.fixes.map { "${it.number} ${it.headCommit} ${(it.cause as FixCause.CiFailure).jobs} ${it.result}" })
         assertEquals(listOf(0, 1), detail.history.attempts.map { it.fixNumber })
         assertEquals(listOf("c1"), workspaceManager.startedFrom)
         assertTrue("LoginTest 실패" in prompt, prompt)
+        // 고친 것은 commit에 있다. 댓글은 달지 않는다.
+        ciRuns.status = { null }
+        trackPullRequests.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
         // PR을 새로 열지 않고, PR을 연 것으로 다시 세지도 않는다.
         assertEquals(1, pullRequests.bodies.size)
         assertEquals("0.0 1.0", "${ended("PR_OPENED") - opened} ${fixes("PUSHED") - pushed}")
@@ -130,6 +144,9 @@ class FixPullRequestTest(
 
         assertEquals("PR_OPENED 1", state())
         assertEquals("NO_CHANGES", detail().fixes.single().result?.name)
+        // 이유를 PR에서 볼 수 있게 한다.
+        trackPullRequests.execute()
+        assertTrue("CI 실패(build)를 보았고, 파일은 고치지 않았다." in comments.written.single(), comments.written.toString())
 
         ciRuns.status = { CiStatus.PASSED }
         trackPullRequests.execute()
@@ -262,7 +279,203 @@ class FixPullRequestTest(
         assertEquals("QUEUED 1", state())
     }
 
-    // CI의 실패를 알아채고 끝까지 실행한다.
+    @Test
+    @DisplayName("댓글로 시키면 PR의 마지막 commit에서 고치고, 줄에 단 댓글까지 agent에 넘기고, PR에 답을 하나 단다")
+    fun fixesReviewRequest() {
+        ciRuns.status = { CiStatus.PASSED }
+        val pushed: Double = fixes("PUSHED", "REVIEW")
+        write("이름이 길다", minute = 1, line = RemarkedLine("auth/Login.kt", 12, "@@ -1 +1 @@\n+val veryLongName = 1"))
+        write("다른 사람의 말", minute = 2, association = "NONE")
+        write("/ade 이름을 줄여 줘", minute = 3)
+
+        trackPullRequests.execute()
+        assertEquals("QUEUED 1", state())
+        var prompt = ""
+        agentRunner.behavior = {
+            prompt = it.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "이름을 줄였다")
+        }
+        runNextTask.execute()
+        trackPullRequests.execute()
+
+        val request: FixCause.ReviewRequest = detail().fixes.single().cause as FixCause.ReviewRequest
+        assertEquals("PR_OPENED 1 PUSHED url-3 octo", "${state()} ${detail().fixes.single().result} ${request.url} ${request.author}")
+        assertEquals(listOf("c1"), workspaceManager.startedFrom)
+        listOf("`auth/Login.kt` 12번째 줄에 단 댓글", "+val veryLongName = 1", "이름이 길다", "/ade 이름을 줄여 줘").forEach { assertTrue(it in prompt, prompt) }
+        assertFalse("다른 사람의 말" in prompt)
+        assertTrue(comments.written.single().let { it.startsWith("<!-- ade:cmt_") && "[댓글](url-3)로 시킨 것을 고쳐서" in it && "이름을 줄였다" in it }, comments.written.toString())
+        assertEquals(1.0, fixes("PUSHED", "REVIEW") - pushed)
+
+        // 같은 댓글을 다시 하지 않고, 답도 다시 달지 않는다.
+        head = "c2"
+        touch()
+        trackPullRequests.execute()
+        assertEquals("PR_OPENED 1 1", "${state()} ${comments.written.size}")
+    }
+
+    @Test
+    @DisplayName("권한이 없는 사람이 시킨 것, 시키지 않은 댓글, 서버가 단 댓글, 아무 말이 없는 /ade에는 움직이지 않는다")
+    fun ignoresOtherRemarks() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 지워 줘", minute = 1, association = "NONE")
+        write("/ade", minute = 3)
+        trackPullRequests.execute()
+        assertEquals("PR_OPENED 0", state())
+
+        write("/adequate 하다. 나중에 /ade로 시키자", minute = 4)
+        write("<!-- ade:cmt_1 -->\n/ade 고친다", minute = 5)
+        touch()
+        trackPullRequests.execute()
+        assertEquals("PR_OPENED 0", state())
+    }
+
+    @Test
+    @DisplayName("PR이 바뀌지 않았으면 댓글을 다시 읽지 않는다")
+    fun readsCommentsOnlyWhenChanged() {
+        ciRuns.status = { CiStatus.PASSED }
+        repeat(3) { trackPullRequests.execute() }
+        assertEquals(1, comments.reads.get())
+
+        touch()
+        trackPullRequests.execute()
+        assertEquals(2, comments.reads.get())
+    }
+
+    @Test
+    @DisplayName("고치는 사이에 commit이 더해져 그만두었으면 새 commit에서 다시 한다. 답은 끝났을 때만 단다")
+    fun repeatsDroppedRequest() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 고친다", minute = 1)
+        workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }
+        fix()
+        assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
+
+        head = "c2"
+        workspaceManager.push = { true }
+        fix()
+        trackPullRequests.execute()
+
+        assertEquals("PR_OPENED 2 [DROPPED, PUSHED] [c1, c2] 1", "${state()} ${detail().fixes.map { it.result }} ${workspaceManager.startedFrom} ${comments.written.size}")
+    }
+
+    @Test
+    @DisplayName("고치지 못하면 PR에 이유를 단다. 새로 시키면 앞에 시킨 말까지 넘겨 다시 한다")
+    fun startsAgainAfterFailure() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 이름을 줄여 줘", minute = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        fix()
+        trackPullRequests.execute()
+        assertEquals("FAILED 1", state())
+        assertTrue(comments.written.single().let { "고치지 못했다" in it && "exit 1" in it }, comments.written.toString())
+
+        checkRunner.reset()
+        write("/ade 다시 해 줘", minute = 2)
+        touch()
+        fix()
+
+        assertEquals("PR_OPENED 2 PUSHED", "${state()} ${detail().fixes.last().result}")
+        assertTrue("이름을 줄여 줘" in (detail().fixes.last().cause as FixCause.ReviewRequest).text)
+    }
+
+    @Test
+    @DisplayName("물어본 것에 답한 뒤 이어서 시키면, 앞의 대화와 서버의 답을 배경으로 넘긴다")
+    fun passesEarlierConversation() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 고칠 방법이 있어?", minute = 1)
+        workspaceManager.push = { false }
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "1. 지운다 2. 옮긴다") }
+        fix()
+        trackPullRequests.execute()
+        write(comments.written.single(), minute = 2)
+
+        write("/ade 두 번째로 해 줘", minute = 3)
+        touch()
+        trackPullRequests.execute()
+
+        val request: FixCause.ReviewRequest = detail().fixes.last().cause as FixCause.ReviewRequest
+        val (earlier: String, fresh: String) = request.text.split("## 새 글")
+        assertTrue("고칠 방법이 있어?" in earlier && "서버가 단 답" in earlier && "2. 옮긴다" in earlier && "<!--" !in earlier, request.text)
+        assertTrue("두 번째로 해 줘" in fresh && "고칠 방법" !in fresh, request.text)
+        assertEquals(listOf("url-3"), request.remarks)
+    }
+
+    @Test
+    @DisplayName("먼저 쓴 글이 늦게 보여도 놓치지 않는다")
+    fun findsRemarksSeenLate() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade 나중에 쓴 것", minute = 5)
+        fix()
+        write("/ade 먼저 쓴 것", minute = 4)
+        touch()
+        fix()
+
+        assertEquals("PR_OPENED 2 [url-5, url-4]", "${state()} ${detail().fixes.map { (it.cause as FixCause.ReviewRequest).url }}")
+    }
+
+    @Test
+    @DisplayName("CI 실패를 고치지 못한 뒤에는 /ade만 적어도 실패한 로그를 넘겨 다시 한다. 로그를 읽지 못해도 시킨 말이 있으면 한다")
+    fun passesFailedCiWithRequest() {
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        fix()
+        assertEquals("FAILED 1", state())
+        checkRunner.reset()
+
+        write("/ade", minute = 1)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 2 REVIEW", "${state()} ${detail().fixes.last().cause.kind}")
+        assertTrue("LoginTest 실패" in (detail().fixes.last().cause as FixCause.ReviewRequest).text)
+
+        ciRuns.failedJobs = emptyList()
+        write("/ade CI를 고쳐 줘", minute = 2)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 3", state())
+    }
+
+    @Test
+    @DisplayName("시킨 뒤에 CI가 실패하면 횟수를 처음부터 다시 센다")
+    fun countsCiFixesAgainAfterRequest() {
+        repeat(2) {
+            fix()
+            head = "ci-$it"
+        }
+        trackPullRequests.execute()
+        assertEquals("PR_OPENED 2", state())
+
+        write("/ade 고친다", minute = 1)
+        touch()
+        fix()
+        head = "c9"
+        fix()
+        assertEquals("PR_OPENED 4 [CI, CI, REVIEW, CI]", "${state()} ${detail().fixes.map { it.cause.kind }}")
+    }
+
+    @Test
+    @DisplayName("댓글을 달고 저장하기 전에 멈췄거나 GitHub에 닿지 않았으면 다음에 다시 하되, 두 번 달지 않는다")
+    fun writesCommentOnce() {
+        workspaceManager.push = { false }
+        comments.afterWrite = { error("연결이 끊겼다") }
+        fix()
+        repeat(3) { trackPullRequests.execute() }
+
+        assertEquals(1, comments.written.size)
+        assertEquals(1, jdbcClient.sql("select count(*) from pull_request_comment where sent_at is not null").query(Int::class.java).single())
+    }
+
+    // 쓴 때는 분으로 적는다. 주소도 그것으로 만든다.
+    private fun write(body: String, minute: Long, association: String = "OWNER", line: RemarkedLine? = null) {
+        comments.remarks += Remark("url-$minute", IssueAuthor("octo", association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), line)
+        comments.remarks.sortBy { it.writtenAt }
+    }
+
+    // PR에 무언가 바뀌었다.
+    private fun touch() {
+        updatedAt = Instant.now().plusSeconds(3600)
+    }
+
+    // CI의 실패나 시킨 것을 알아채고 끝까지 실행한다.
     private fun fix() {
         trackPullRequests.execute()
         assertTrue(state().startsWith("QUEUED"), state())
@@ -270,7 +483,7 @@ class FixPullRequestTest(
     }
 
     private fun snapshot(state: PullRequestState) =
-        PullRequestSnapshot(state, head, FakePullRequests.OPENED_AT, endedAt = if (state == PullRequestState.OPEN) null else Instant.parse("2026-01-02T00:00:00Z"))
+        PullRequestSnapshot(state, head, FakePullRequests.OPENED_AT, endedAt = if (state == PullRequestState.OPEN) null else Instant.parse("2026-01-02T00:00:00Z"), updatedAt)
 
     private fun detail(id: String = "tsk_1"): TaskDetail = getTask.execute(TaskId(id))
 
@@ -279,7 +492,7 @@ class FixPullRequestTest(
 
     private fun ended(status: String): Double = registry.get("ade.tasks.ended").tags("status", status, "cause", "NONE").counter().count()
 
-    private fun fixes(result: String): Double = registry.get("ade.fixes").tags("result", result).counter().count()
+    private fun fixes(result: String, kind: String = "CI"): Double = registry.get("ade.fixes").tags("kind", kind, "result", result).counter().count()
 
     private fun insertTask(id: String, issue: Int) {
         jdbcClient.sql(

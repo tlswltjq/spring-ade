@@ -9,7 +9,7 @@ class LoadData(
     // 앞서 넣은 것을 지우고 새로 넣는다.
     fun insert(size: LoadSize) {
         execute("set foreign_key_checks = 0")
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_fix", "task").forEach { execute("truncate table $it") }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request_comment", "pull_request", "task_fix", "task").forEach { execute("truncate table $it") }
         execute("set foreign_key_checks = 1")
         execute(
             """
