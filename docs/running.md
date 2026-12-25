@@ -174,7 +174,7 @@ sudo ade setup
 ```
 
 - 첫 줄은 Docker, JDK, agent의 image, DB와 proxy, 서버를 준비한다. 10분쯤 걸린다. 끊기면 다시 실행한다. 이미 있는 Docker는 28 이상이면 그대로 쓴다.
-- 둘째 줄은 저장소와 token 두 개를 묻고, 점검하고, 서버를 켜고, 에이전트를 등록한다. token을 만드는 방법은 [3번](#3-token-두-개를-만들어-ade-localyml에-적는다)과 같고, 물을 때 주소와 권한을 알려 준다. Claude 구독만 묻는다. API key만 있으면 `setup` 대신 예시를 복사해(`sudo -u ade cp ade-local.example.yml ade-local.yml`, `sudo chmod 600 ade-local.yml`) `sudo ade edit`로 채우고, `sudo ade check`, `sudo ade start`를 한 뒤 [5번](#5-서버를-켜고-에이전트를-등록한다)의 `curl`로 에이전트를 등록한다.
+- 둘째 줄은 저장소와 token 두 개를 묻고, 점검하고, 서버를 켜고, 에이전트를 등록한다. token을 만드는 방법은 [3번](#3-token-두-개를-만들어-ade-localyml에-적는다)과 같고, 물을 때 주소와 권한을 알려 준다. Claude 구독만 묻는다. API key만 있으면 `setup` 대신 예시를 복사해(`sudo install -m 600 -o ade -g ade /home/ade/spring-ade/ade-local.example.yml /home/ade/spring-ade/ade-local.yml`) `sudo ade edit`로 채우고, `sudo ade check`, `sudo ade start`를 한 뒤 [5번](#5-서버를-켜고-에이전트를-등록한다)의 `curl`로 에이전트를 등록한다.
 - 서버를 다시 켜면 ADE도 켜진다. 사용자 `ade`로 돌고, 설정은 `/home/ade/spring-ade/ade-local.yml`에 있다.
 - ADE는 서버 안에서만 접속된다. 로그인이 없으므로 8080을 밖에 열거나 reverse proxy를 붙이지 않는다. 일을 맡기고 결과를 보는 것은 GitHub에서 하고, 화면은 서버 안에서 `sudo ade ui`로 본다.
 

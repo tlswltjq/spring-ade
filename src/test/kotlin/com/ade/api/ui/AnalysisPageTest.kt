@@ -124,6 +124,8 @@ class AnalysisPageTest(
         assertTrue("제안 1의 PR이 병합된 뒤에 시작합니다." in page.lines)
         assertTrue("제안 1부터 맡기거나 버려야 맡길 수 있습니다." in page.lines)
         assertEquals(listOf("proposal-1-accept", "proposal-1-discard", "proposal-2-discard"), buttons(page))
+        // 서버에서는 글자 browser(w3m)로 본다. form 속성을 몰라, 버튼이 form 안에 있어야 눌린다.
+        assertTrue("proposal-1-accept" in page.html.substringAfter("proposals/1/accept").substringBefore("</form>"))
         assertTrue("<option value=\"kotlin-backend\" selected=\"selected\">kotlin-backend (기본)</option>" in page.html)
         // 분석을 맡는 에이전트는 작업을 맡지 못한다.
         assertFalse("<option value=\"analyst\"" in page.html)

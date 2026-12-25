@@ -83,26 +83,27 @@
       </th:block>
       <th:block th:if="${proposal.decision == null}">
         <p class="blocked" th:if="${proposal.blocked != null}" th:text="${proposal.blocked}">위의 질문에 모두 답하면 맡길 수 있습니다.</p>
-        <form method="post" class="fields" data-permanent th:if="${proposal.blocked == null}" th:attr="data-unsent=${proposal.editing} ? 'true'" th:id="|proposal-${proposal.number}-form|" th:action="@{/ui/analyses/{id}/proposals/{number}/accept(id=${analysis.id},number=${proposal.number})}">
-          <div>
-            <label th:for="|proposal-${proposal.number}-agent|">맡을 에이전트</label>
-            <select th:id="|proposal-${proposal.number}-agent|" name="agent" required><option th:each="choice : ${proposal.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
-          </div>
-          <details th:id="|proposal-${proposal.number}-edit|" th:open="${proposal.editing}">
-            <summary th:id="|proposal-${proposal.number}-edit-summary|">고쳐서 맡기기</summary>
+        <div class="decide">
+          <form method="post" class="fields" data-permanent th:if="${proposal.blocked == null}" th:attr="data-unsent=${proposal.editing} ? 'true'" th:action="@{/ui/analyses/{id}/proposals/{number}/accept(id=${analysis.id},number=${proposal.number})}">
             <div>
-              <label th:for="|proposal-${proposal.number}-scope|">범위</label>
-              <input th:id="|proposal-${proposal.number}-scope|" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" th:value="${proposal.form.scope}" th:attr="aria-describedby=|proposal-${proposal.number}-scope-hint|">
-              <p class="hint" th:id="|proposal-${proposal.number}-scope-hint|">영문 소문자, 숫자, -로 50자까지. 같은 이슈의 작업을 서로 구분하는 이름입니다.</p>
+              <label th:for="|proposal-${proposal.number}-agent|">맡을 에이전트</label>
+              <select th:id="|proposal-${proposal.number}-agent|" name="agent" required><option th:each="choice : ${proposal.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
             </div>
-            <div>
-              <label th:for="|proposal-${proposal.number}-text|">지시</label>
-              <textarea th:id="|proposal-${proposal.number}-text|" name="instruction" rows="8" maxlength="4000" th:text="${proposal.form.instruction}"></textarea>
-            </div>
-          </details>
-        </form>
-        <div class="actions">
-          <button class="primary" th:if="${proposal.blocked == null}" th:id="|proposal-${proposal.number}-accept|" th:form="|proposal-${proposal.number}-form|" data-edited="고친 대로 맡기기" th:attr="aria-describedby=|proposal-${proposal.number}-title|" th:text="${proposal.edited} ? '고친 대로 맡기기' : '맡기기'">맡기기</button>
+            <details th:id="|proposal-${proposal.number}-edit|" th:open="${proposal.editing}">
+              <summary th:id="|proposal-${proposal.number}-edit-summary|">고쳐서 맡기기</summary>
+              <div>
+                <label th:for="|proposal-${proposal.number}-scope|">범위</label>
+                <input th:id="|proposal-${proposal.number}-scope|" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" th:value="${proposal.form.scope}" th:attr="aria-describedby=|proposal-${proposal.number}-scope-hint|">
+                <p class="hint" th:id="|proposal-${proposal.number}-scope-hint|">영문 소문자, 숫자, -로 50자까지. 같은 이슈의 작업을 서로 구분하는 이름입니다.</p>
+              </div>
+              <div>
+                <label th:for="|proposal-${proposal.number}-text|">지시</label>
+                <textarea th:id="|proposal-${proposal.number}-text|" name="instruction" rows="8" maxlength="4000" th:text="${proposal.form.instruction}"></textarea>
+              </div>
+            </details>
+            <!--/* 버튼은 form 안에 둔다. 서버에서 화면을 보는 글자 browser(w3m)는 form 속성을 모른다. */-->
+            <div class="actions"><button class="primary" th:id="|proposal-${proposal.number}-accept|" data-edited="고친 대로 맡기기" th:attr="aria-describedby=|proposal-${proposal.number}-title|" th:text="${proposal.edited} ? '고친 대로 맡기기' : '맡기기'">맡기기</button></div>
+          </form>
           <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">버리기</button></form>
         </div>
       </th:block>

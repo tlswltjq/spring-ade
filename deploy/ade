@@ -85,7 +85,8 @@ write_config() {
     ask_secret "GitHub token" '^github_pat_[A-Za-z0-9_]{20,}$'
     github=$answer
 
-    [[ ! -f $CONFIG ]] || mv "$CONFIG" "$CONFIG.bak"
+    # .bak이 있으면 그것이 마지막으로 켜졌던 설정이다. 지금 것은 켜지지 않았으므로 덮어쓰지 않는다.
+    [[ ! -f $CONFIG || -f $CONFIG.bak ]] || mv "$CONFIG" "$CONFIG.bak"
     # 쓰는 동안에도 다른 사용자가 읽지 못한다.
     (umask 077 && cat > "$CONFIG.new" <<EOF
 # sudo ade setup이 만들었다. 설정마다의 뜻은 README에 있다. 고친 뒤에 sudo ade check, sudo ade restart를 한다.
@@ -139,6 +140,8 @@ start() {
     if systemctl "$1" ade; then
         for _ in {1..90}; do
             if healthy; then
+                # 이 설정으로 켜졌다. 옛 token이 든 파일을 남겨 두지 않는다.
+                rm -f "$CONFIG.bak"
                 echo "서버가 켜졌습니다."
                 return
             fi
@@ -169,8 +172,6 @@ setup() {
     check || fail "위의 것을 고친 뒤 sudo ade setup을 다시 실행합니다. 설정은 남아 있습니다. 설정만 고치려면 sudo ade edit입니다."
     confirm_interrupt
     start restart
-    # 옛 token이 든 파일을 남겨 두지 않는다.
-    rm -f "$CONFIG.bak"
     register_agent
     echo
     echo "이제 서버에 들어오지 않아도 됩니다. 맡길 이슈에 /ade 라고 댓글을 쓰면 1분 안에 시작하고, 결과를 댓글로 답합니다."

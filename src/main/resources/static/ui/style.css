@@ -186,7 +186,14 @@ h1 + .alert { margin: 0 0 24px; }
 .box .fields details { margin-bottom: 16px; }
 .box .fields summary { cursor: pointer; }
 .box .fields details > div { margin-top: 12px; }
-.box > .actions, .box + .actions { margin: 16px 0 0; }
+.box + .actions { margin: 16px 0 0; }
+/* 버리기는 맡기기와 같은 줄의 오른쪽 끝에 둔다. form 둘을 한 칸에 겹치므로 맡기는 칸이 좁아지지 않는다. */
+.decide { display: grid; }
+.blocked + .decide { margin-top: 16px; }
+.decide > form { grid-area: 1 / 1; min-width: 0; }
+.decide > form + form { place-self: end; }
+.decide > form:only-child { justify-self: start; }
+.box .decide .fields > .actions { max-width: none; margin-bottom: 0; }
 .blocked { padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); }
 .option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
 .option input[type="text"] { flex: 1 1 16em; min-width: 0; font: inherit; color: var(--text); background: var(--surface); padding: 6px 12px; border: 1px solid var(--muted); border-radius: 6px; }
