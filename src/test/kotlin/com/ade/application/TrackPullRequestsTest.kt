@@ -5,6 +5,7 @@ import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
+import com.ade.storage.PullRequestRepository
 import com.ade.testAgent
 import io.micrometer.core.instrument.MeterRegistry
 import java.time.Duration
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 // 연 PR이 어떻게 됐는지 기록하는 흐름. GitHub는 가짜다.
 @Tag("db")
@@ -32,6 +34,8 @@ class TrackPullRequestsTest(
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val registry: MeterRegistry,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val pullRequestRepository: PullRequestRepository,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
     @BeforeEach
     fun clean() {
@@ -118,6 +122,35 @@ class TrackPullRequestsTest(
         assertEquals((1..25).toSet() - read.take(20).toSet(), read.drop(20).take(5).toSet())
         assertEquals(listOf("tsk_1"), jdbcClient.sql("select task_id from pull_request where head_commit is null").query(String::class.java).list())
     }
+
+    @Test
+    @DisplayName("읽을 PR을 고를 때, 닫힌 PR마다 기다리는 작업을 모두 훑지 않는다")
+    fun findsWithoutScanningQueueForEachClosed() {
+        val numbers = "with recursive numbers as (select 1 as n union all select n + 1 from numbers where n < 500)"
+        listOf("'PR_OPENED', null" to "tsk_", "'QUEUED', if(n = 500, 'tsk_1', null)" to "tsk_later_").forEach { (values, prefix) ->
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, scope, base_branch, status, after_task_id, created_at, updated_at) $numbers " +
+                    "select concat('$prefix', n), 'octo/sample', n, '$prefix', 'develop', $values, utc_timestamp(6), utc_timestamp(6) from numbers",
+            ).update()
+        }
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) select id, issue_number, 'CLOSED', 0, updated_at, updated_at from task where status = 'PR_OPENED'").update()
+        jdbcClient.sql("analyze table task, pull_request").query().listOfRows()
+
+        // 읽은 행의 수는 연결마다 센다. 한 트랜잭션은 한 연결을 쓴다.
+        val (found: List<String>, rows: Long) = checkNotNull(
+            transactionTemplate.execute {
+                val before: Long = readRows()
+                pullRequestRepository.findToTrack(20).map { it.taskId.value } to readRows() - before
+            },
+        )
+
+        assertEquals(listOf("tsk_1"), found)
+        // 닫힌 PR 500개와 기다리는 작업 500개를 한 번씩 읽으면 몇 천이고, PR마다 훑으면 25만이다.
+        assertTrue(rows < 10_000, "읽은 행: $rows")
+    }
+
+    private fun readRows(): Long =
+        jdbcClient.sql("show session status like 'Handler_read%'").query { row, _ -> row.getLong("Value") }.list().sum()
 
     private fun insertOpen(number: Int) {
         jdbcClient.sql(

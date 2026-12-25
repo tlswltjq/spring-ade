@@ -219,9 +219,7 @@ class EndToEndTest(
     fun cancelsRunningAgent() {
         gitHub.issues[14] = "할 일\n\nfake-claude: slow"
         val id: String = submit(issue = 14)["id"].asString()
-        waitFor("/tasks/$id") { it["attempts"].size() == 1 }
-        // agent가 뜨고 첫 출력을 낼 때까지 기다린다.
-        Thread.sleep(1000)
+        waitUntil("agent가 뜨지 않았다") { root.resolve("ade/tasks/$id/fake-claude.started").exists() }
 
         send(HttpRequest.newBuilder(uri("/tasks/$id/cancel")).POST(HttpRequest.BodyPublishers.noBody()))
         val task: JsonNode = waitFor("/tasks/$id", ENDED)

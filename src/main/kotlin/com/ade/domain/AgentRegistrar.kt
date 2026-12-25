@@ -4,7 +4,7 @@ import com.ade.storage.AgentRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 
 // 에이전트를 등록하거나 고친다. 등록할 수 없으면 AgentRejectedException이다.
 @Component
@@ -13,10 +13,10 @@ class AgentRegistrar(
     private val agentReader: AgentReader,
     private val agentResources: AgentResources,
     private val modelPrices: ModelPrices,
+    private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     // 마지막 버전과 내용이 같으면 그 버전을 돌려준다. 같은 요청을 다시 보내도 버전이 늘지 않는다.
-    @Transactional
     fun register(profile: AgentProfile): RegisteredAgent {
         if (!profile.allowedTools.all { profile.executor.supports(it) }) throw AgentRejectedException(AgentRejection.TOOL_NOT_SUPPORTED)
         // 가격이 없으면 금액 상한을 지킬 수 없다.
@@ -24,7 +24,12 @@ class AgentRegistrar(
             throw AgentRejectedException(AgentRejection.MODEL_PRICE_NOT_REGISTERED)
         }
         agentResources.candidates(profile)
+        // 없는 이름을 잠그면 행을 만들었다가 되돌린다. 이런 요청이 겹치면 deadlock이 난다. 에이전트는 지우지 않으므로 잠그기 전에 보아도 된다.
+        if (profile.fallback != null && agentReader.findChain(profile.fallback).isEmpty()) throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
+        return checkNotNull(transactionTemplate.execute { append(profile) })
+    }
 
+    private fun append(profile: AgentProfile): RegisteredAgent {
         val now: Instant = Instant.now(clock)
         // 처음 읽은 때의 상태를 끝까지 보므로, 읽기 전에 잠근다. fallback도 함께 잠가야 서로를 적는 두 요청이 상대를 기다리다 멈추지 않는다.
         // 없던 이름이면 행이 생기지만, 아래에서 거절하면 되돌아간다.

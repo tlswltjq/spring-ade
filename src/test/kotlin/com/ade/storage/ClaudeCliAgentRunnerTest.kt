@@ -18,6 +18,8 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -237,7 +239,11 @@ class ClaudeCliAgentRunnerTest(
         fun runAndCancel(scenario: String): AgentResult {
             val cancel = CancelSignal()
             // 가짜 claude가 신호를 받을 준비를 할 때까지 기다린다.
-            CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS).execute(cancel::send)
+            val started: Path = directory.resolve("fake-claude.started").apply { deleteIfExists() }
+            thread(isDaemon = true) {
+                while (!started.exists()) Thread.sleep(10)
+                cancel.send()
+            }
             return run(scenario, cancel = cancel)
         }
 

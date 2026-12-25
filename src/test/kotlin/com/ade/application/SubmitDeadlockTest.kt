@@ -1,11 +1,14 @@
 package com.ade.application
 
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AnotherTaskActiveException
+import com.ade.domain.TaskId
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -25,6 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @SpringBootTest
 class SubmitDeadlockTest(
     @param:Autowired private val submitTask: SubmitTask,
+    @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val submitAnalysis: SubmitAnalysis,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val jdbcClient: JdbcClient,
@@ -54,22 +58,48 @@ class SubmitDeadlockTest(
         waiting = "insert into analysis %",
     ) { submitAnalysis.execute("octo/sample", 1, "analyst").run { "$created ${analysis.id.value}" } }
 
-    private fun assertOneCreated(insert: String, waiting: String, submit: () -> String) {
-        val answers: List<String> = Executors.newFixedThreadPool(4).use { pool ->
-            val submitted: MutableList<Future<String>> = mutableListOf()
-            transactionTemplate.executeWithoutResult { transaction ->
-                jdbcClient.sql(insert).update()
-                repeat(4) { submitted += pool.submit<String>(submit) }
-                val deadline: Instant = Instant.now().plusSeconds(10)
-                while (jdbcClient.sql("select count(*) from information_schema.processlist where id <> connection_id() and info like ?").param(waiting).query(Int::class.java).single() < 4) {
-                    assertTrue(Instant.now().isBefore(deadline), "접수가 앞의 행을 기다리지 않는다")
-                    Thread.sleep(20)
-                }
-                transaction.setRollbackOnly()
+    @Test
+    @DisplayName("다시 맡기기가 deadlock으로 끊기면 다른 작업이 진행 중인 것으로 거절한다")
+    fun retriesTasks() {
+        (1..4).forEach { jdbcClient.sql(INSERT_TASK).params("tsk_$it", "FAILED").update() }
+        val next = AtomicInteger()
+
+        val answers: List<String> = collide({ jdbcClient.sql(INSERT_TASK).params("tsk_0", "QUEUED").update() }, waiting = "update task %") {
+            val id = TaskId("tsk_${next.incrementAndGet()}")
+            try {
+                retryTask.execute(id).status.name
+            } catch (e: AnotherTaskActiveException) {
+                "거절"
             }
-            submitted.map { it.get() }
         }
+
+        assertEquals(mapOf("QUEUED" to 1, "거절" to 3), answers.groupingBy { it }.eachCount())
+    }
+
+    private fun assertOneCreated(insert: String, waiting: String, submit: () -> String) {
+        val answers: List<String> = collide({ jdbcClient.sql(insert).update() }, waiting, submit)
         assertEquals(1, answers.count { it.startsWith("true") }, "$answers")
         assertEquals(1, answers.map { it.substringAfter(' ') }.toSet().size, "$answers")
+    }
+
+    // 앞의 행을 넣은 채로 action 넷이 모두 기다리게 한 뒤, 그 행을 되돌린다.
+    private fun collide(insert: () -> Unit, waiting: String, action: () -> String): List<String> = Executors.newFixedThreadPool(4).use { pool ->
+        val submitted: MutableList<Future<String>> = mutableListOf()
+        transactionTemplate.executeWithoutResult { transaction ->
+            insert()
+            repeat(4) { submitted += pool.submit<String>(action) }
+            val deadline: Instant = Instant.now().plusSeconds(10)
+            while (jdbcClient.sql("select count(*) from information_schema.processlist where id <> connection_id() and info like ?").param(waiting).query(Int::class.java).single() < 4) {
+                assertTrue(Instant.now().isBefore(deadline), "앞의 행을 기다리지 않는다")
+                Thread.sleep(20)
+            }
+            transaction.setRollbackOnly()
+        }
+        submitted.map { it.get() }
+    }
+
+    companion object {
+        private const val INSERT_TASK =
+            "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', 1, 'develop', ?, utc_timestamp(6), utc_timestamp(6))"
     }
 }

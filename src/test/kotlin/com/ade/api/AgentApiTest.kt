@@ -100,6 +100,15 @@ class AgentApiTest(
         }
     }
 
+    @Test
+    @DisplayName("없는 에이전트를 fallback으로 적은 요청이 겹쳐도 모두 같은 이유로 거절한다")
+    fun rejectsUnknownFallbackTogether() {
+        repeat(10) { round ->
+            val statuses: List<Int> = together((1..10).toList()) { send("a", """{"model":"m$it","resources":["claude-main"],"fallback":"none"}""").statusCode() }
+            assertEquals(setOf(422), statuses.toSet(), "round $round")
+        }
+    }
+
     // 한 번에 보내고 모두 끝나기를 기다린다.
     private fun <T, R> together(inputs: List<T>, action: (T) -> R): List<R> {
         val barrier = CyclicBarrier(inputs.size)

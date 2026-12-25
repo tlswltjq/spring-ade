@@ -39,12 +39,7 @@ class TaskRepository(
             updatedAt = task.updatedAt,
             fixNumber = task.fixNumber,
         )
-        try {
-            insert(entity)
-        } catch (e: RuntimeException) {
-            // 같은 범위의 작업이 끝나거나 되돌려지는 순간과 겹치면 유일 제약을 확인하다가 deadlock이 날 수 있다. 겹친 것과 같이 다룬다.
-            throw if (generateSequence<Throwable>(e) { it.cause }.any { it is LockAcquisitionException }) ActiveTaskExistsException() else e
-        }
+        rejectingDeadlock { insert(entity) }
     }
 
     private fun insert(entity: TaskEntity) {
@@ -88,7 +83,9 @@ class TaskRepository(
 
     // 상태와 그에 딸린 값을 저장한다. DB의 상태가 from이 아니거나 취소를 받았으면 바꾸지 않고 false다.
     // 끝난 작업을 다시 진행 중으로 바꾸려는데 그사이 같은 범위의 작업이 생겼으면 ActiveTaskExistsException이다.
-    fun update(task: Task, from: TaskStatus): Boolean = rejectingOverlap {
+    fun update(task: Task, from: TaskStatus): Boolean = if (from.isEnded) rejectingDeadlock { updateStatus(task, from) } else updateStatus(task, from)
+
+    private fun updateStatus(task: Task, from: TaskStatus): Boolean = rejectingOverlap {
         taskJpaRepository.updateStatus(
             id = task.id.value,
             from = from.name,
@@ -116,6 +113,13 @@ class TaskRepository(
         val violated: String = generateSequence<Throwable>(e) { it.cause }
             .filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName.orEmpty()
         throw if (violated.contains(TaskEntity.UNIQUE_ACTIVE_CONSTRAINT)) ActiveTaskExistsException() else e
+    }
+
+    // 진행 중인 작업을 새로 만들 때, 같은 범위의 작업이 끝나거나 되돌려지는 순간과 겹치면 유일 제약을 확인하다가 deadlock이 날 수 있다. 겹친 것과 같이 다룬다.
+    private fun <T> rejectingDeadlock(write: () -> T): T = try {
+        write()
+    } catch (e: RuntimeException) {
+        throw if (generateSequence<Throwable>(e) { it.cause }.any { it is LockAcquisitionException }) ActiveTaskExistsException() else e
     }
 
     private fun TaskEntity.toDomain(): Task = Task(
