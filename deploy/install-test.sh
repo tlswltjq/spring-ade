@@ -35,6 +35,16 @@ listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')
 [[ $(runuser -u ade -- w3m -dump http://localhost:8080/ui/tasks) == *작업* ]] || fail "화면이 나오지 않는다"
 [[ $(stat -c '%a %U' "$DIR/ade-local.yml") == "600 ade" ]] || fail "설정 파일의 권한이 다르다"
 
+# setup에서 token을 두 번 잘못 넣어도, 켜져 있던 설정은 .bak에 남는다. 전에 남은 .bak이 있어도 그렇다. 가짜 token이라 점검에서 걸린다.
+good=$(sha256sum < "$DIR/ade-local.yml")
+install -m 600 -o ade -g ade /dev/null "$DIR/ade-local.yml.bak"
+for _ in 1 2; do
+    ! printf '%s\n' y owner/name main './gradlew test' n "sk-ant-oat$(printf 'x%.0s' {1..20})" '' "github_pat_$(printf 'x%.0s' {1..20})" '' n | ade setup \
+        || fail "가짜 token으로 setup이 끝났다"
+done
+[[ $(sha256sum < "$DIR/ade-local.yml.bak") == "$good" ]] || fail "켜져 있던 설정이 사라졌다"
+mv "$DIR/ade-local.yml.bak" "$DIR/ade-local.yml"
+
 # Docker가 다시 켜지면 서버도 DB를 기다렸다가 다시 켜진다. 컴퓨터를 다시 켤 때와 같은 순서다.
 before=$(systemctl show -p MainPID --value ade)
 systemctl restart docker

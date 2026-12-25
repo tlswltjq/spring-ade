@@ -57,6 +57,14 @@ yes_no() {
     [[ $reply == [yY]* ]]
 }
 
+# 돌고 있는 서버가 지금의 설정으로 켜졌는지. 서버를 켠 뒤에 고친 설정이면 아니다.
+in_use() {
+    local started
+    systemctl is-active --quiet ade || return 1
+    started=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value ade)
+    (( $(stat -c %Y "$CONFIG") <= ${started#@} ))
+}
+
 write_config() {
     local repo branch check claude github answer
     echo "작업을 맡길 GitHub 저장소를 적습니다. 대소문자까지 같아야 합니다."
@@ -85,7 +93,10 @@ write_config() {
     ask_secret "GitHub token" '^github_pat_[A-Za-z0-9_]{20,}$'
     github=$answer
 
-    [[ ! -f $CONFIG ]] || mv "$CONFIG" "$CONFIG.bak"
+    # 앞의 setup이 점검에서 걸렸으면 쓰던 설정은 이미 .bak에 있다. 켜 본 적 없는 지금 것으로 덮어쓰지 않는다.
+    if [[ -f $CONFIG ]] && { [[ ! -f $CONFIG.bak ]] || in_use; }; then
+        mv "$CONFIG" "$CONFIG.bak"
+    fi
     # 쓰는 동안에도 다른 사용자가 읽지 못한다.
     (umask 077 && cat > "$CONFIG.new" <<EOF
 # sudo ade setup이 만들었다. 설정마다의 뜻은 README에 있다. 고친 뒤에 sudo ade check, sudo ade restart를 한다.
@@ -161,7 +172,7 @@ register_agent() {
 }
 
 setup() {
-    if [[ ! -f $CONFIG ]] || yes_no "이미 설정이 있습니다. 처음부터 다시 적을까요? 지금 것은 새 설정으로 켜질 때까지 ade-local.yml.bak에 둡니다"; then
+    if [[ ! -f $CONFIG ]] || yes_no "이미 설정이 있습니다. 처음부터 다시 적을까요? 쓰던 것은 새 설정으로 켜질 때까지 ade-local.yml.bak에 둡니다"; then
         write_config
         echo
         try_claude
