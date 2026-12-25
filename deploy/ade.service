@@ -18,7 +18,8 @@ WorkingDirectory=/home/ade/spring-ade
 Environment=LANG=C.UTF-8
 # 컴퓨터를 켠 직후에는 DB가 아직 준비되지 않았다.
 ExecStartPre=/usr/bin/docker compose -f docker/compose.yml up -d --wait
-ExecStart=/usr/bin/java -jar /home/ade/server.jar
+# 이 서버의 기본 Java가 21이 아닐 수 있어 install.sh가 경로를 채운다.
+ExecStart=@JAVA_HOME@/bin/java -jar /home/ade/server.jar
 TimeoutStartSec=300
 # 멈추라는 신호를 서버에만 보낸다. 서버가 container를 지우고 끝난다. 서버가 띄운 docker와 git에도 보내면 실패로 보일 수 있다.
 KillMode=mixed

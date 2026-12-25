@@ -26,7 +26,11 @@ main() {
     local packages=(ca-certificates curl git jq nano openjdk-21-jdk-headless w3m)
     # 이미 있는 Docker는 건드리지 않는다. Docker의 package와 Ubuntu의 package는 함께 설치되지 않는다.
     command -v docker > /dev/null || packages+=(docker.io docker-buildx docker-compose-v2)
-    apt update
+    # apt update는 다른 apt가 목록을 받고 있으면 기다리지 않고 실패한다.
+    for _ in {1..60}; do
+        apt update && break
+        sleep 10
+    done
     apt install --no-install-recommends "${packages[@]}"
     systemctl enable --now docker
     local version
@@ -55,11 +59,13 @@ main() {
     docker image prune -f --filter label=com.docker.compose.project=ade
 
     step "서버"
+    # 옛 버전의 jar가 남아 있으면 어느 것인지 알 수 없다.
+    as_ade rm -rf build/libs
     as_ade ./gradlew --no-daemon --console=plain bootJar
     # 돌고 있는 서버의 jar를 덮어쓰면 그 서버가 오류를 낸다. 새 파일로 바꿔 끼운다.
     as_ade cp build/libs/spring-ade-*.jar "$HOME_DIR/server.jar.new"
     mv "$HOME_DIR/server.jar.new" "$HOME_DIR/server.jar"
-    install -m 644 deploy/ade.service /etc/systemd/system/ade.service
+    sed "s#@JAVA_HOME@#/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)#" deploy/ade.service > /etc/systemd/system/ade.service
     install -m 755 deploy/ade /usr/local/bin/ade
     systemctl daemon-reload
     systemctl enable ade

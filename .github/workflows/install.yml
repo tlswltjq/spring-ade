@@ -3,7 +3,7 @@ name: 서버에 설치
 # 새 Ubuntu 서버에 설치하는 script(deploy)를 ARM에서 그대로 돌린다. 오래 걸려서 관계있는 것이 바뀔 때만 한다.
 on:
   pull_request:
-    paths: [deploy/**, docker/**, .github/workflows/install.yml]
+    paths: [deploy/**, docker/**, build.gradle.kts, gradle/**, .github/workflows/install.yml]
   workflow_dispatch:
 
 permissions:
@@ -54,6 +54,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           sudo systemctl stop ade
+          # 테스트 하나는 container가 이 컴퓨터의 port에 닿는 것을 알아채는지 본다. 위의 규칙이 그 길을 먼저 막는다.
+          sudo iptables -D INPUT -j REJECT --reject-with icmp-host-prohibited
           sudo chmod 666 /var/run/docker.sock
           ./gradlew containerTest --no-daemon
       - name: 실패했을 때의 로그

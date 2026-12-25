@@ -79,6 +79,7 @@ write_config() {
 
     echo
     echo "GitHub token을 만듭니다: https://github.com/settings/personal-access-tokens/new"
+    echo "  Resource owner는 ${repo%%/*}, Expiration은 token을 쓸 마지막 날입니다. 지나면 새로 만들어 바꿔 적습니다."
     echo "  Repository access는 Only select repositories에서 $repo 하나만 고릅니다."
     echo "  Repository permissions는 Actions를 Read-only, Contents와 Issues와 Pull requests를 Read and write로 둡니다."
     ask_secret "GitHub token" '^github_pat_[A-Za-z0-9_]{20,}$'
@@ -160,13 +161,16 @@ register_agent() {
 }
 
 setup() {
-    if [[ ! -f $CONFIG ]] || yes_no "이미 설정이 있습니다. 처음부터 다시 적을까요? 지금 것은 ade-local.yml.bak으로 남습니다"; then
+    if [[ ! -f $CONFIG ]] || yes_no "이미 설정이 있습니다. 처음부터 다시 적을까요? 지금 것은 새 설정으로 켜질 때까지 ade-local.yml.bak에 둡니다"; then
         write_config
         echo
         try_claude
     fi
     check || fail "위의 것을 고친 뒤 sudo ade setup을 다시 실행합니다. 설정은 남아 있습니다. 설정만 고치려면 sudo ade edit입니다."
+    confirm_interrupt
     start restart
+    # 옛 token이 든 파일을 남겨 두지 않는다.
+    rm -f "$CONFIG.bak"
     register_agent
     echo
     echo "이제 서버에 들어오지 않아도 됩니다. 맡길 이슈에 /ade 라고 댓글을 쓰면 1분 안에 시작하고, 결과를 댓글로 답합니다."
@@ -174,12 +178,14 @@ setup() {
 
 running() { curl -fsS -m 5 "$URL/resources" 2> /dev/null | jq '[.[].running] | add // 0' 2> /dev/null || echo 0; }
 
-update() {
+confirm_interrupt() {
     local count
     count=$(running)
-    if (( count > 0 )); then
-        yes_no "agent가 ${count}개 돌고 있습니다. 서버를 다시 켜면 그 작업은 처음부터 다시 하고 token도 다시 씁니다. 계속할까요?" || exit 1
-    fi
+    (( count == 0 )) || yes_no "agent가 ${count}개 돌고 있습니다. 지금 끊으면 그 작업은 처음부터 다시 하고 token도 다시 씁니다. 계속할까요?" || exit 1
+}
+
+update() {
+    confirm_interrupt
     as_ade git pull --ff-only
     # 방금 받은 새 script로 설치한다.
     exec bash deploy/install.sh
@@ -209,7 +215,8 @@ case $1 in
     ui) as_ade w3m "$URL/ui/tasks" ;;
     logs) journalctl -u ade -n 100 -f ;;
     edit) as_ade nano ade-local.yml ;;
-    start | restart) start "$1" ;;
-    stop) systemctl stop ade ;;
+    start) start start ;;
+    restart) confirm_interrupt; start restart ;;
+    stop) confirm_interrupt; systemctl stop ade ;;
     update) update ;;
 esac
