@@ -13,7 +13,7 @@ health() {
     fail "서버가 답하지 않는다: $1"
 }
 
-[[ ${CI:-} == true || $* == --overwrite ]] || fail "CI가 아니다"
+[[ $* == --overwrite ]] || fail "설정을 덮어써도 되는 서버면 --overwrite를 붙인다"
 [[ $(systemctl is-active ade) != active ]] || fail "설정이 없는데 서버가 켜졌다"
 
 # GitHub 대신 아무것도 듣지 않는 port를 준다.

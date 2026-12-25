@@ -39,17 +39,19 @@ jobs:
       - name: 설치
         run: curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/deploy/install.sh" | sudo -E bash
       - name: 설치한 서버 확인
-        run: sudo bash deploy/install-test.sh
+        run: sudo bash deploy/install-test.sh --overwrite
       - name: 다시 설치하면 새 버전으로 올린다
         run: |
           sudo ade update
           curl -fsS localhost:8080/actuator/health
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !cancelled() }}
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
       - name: container 테스트
+        if: ${{ !cancelled() }}
         run: |
           sudo systemctl stop ade
           sudo chmod 666 /var/run/docker.sock
