@@ -1,0 +1,32 @@
+# deploy/install.sh가 /etc/systemd/system에 넣는다.
+[Unit]
+Description=spring-ade
+# Docker가 다시 켜지면 서버도 다시 켜서, 끊긴 작업을 이어 간다.
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# sudo ade setup을 하기 전에는 켜지 않는다.
+ConditionPathExists=/home/ade/spring-ade/ade-local.yml
+# 설정이 틀려 뜨지 못하는 서버를 끝없이 다시 켜지 않는다.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=ade
+WorkingDirectory=/home/ade/spring-ade
+# Java가 한글이 든 파일 이름을 다루는 데 필요하다.
+Environment=LANG=C.UTF-8
+# 컴퓨터를 켠 직후에는 DB가 아직 준비되지 않았다.
+ExecStartPre=/usr/bin/docker compose -f docker/compose.yml up -d --wait
+ExecStart=/usr/bin/java -jar /home/ade/server.jar
+TimeoutStartSec=300
+# 멈추라는 신호를 서버에만 보낸다. 서버가 container를 지우고 끝난다. 서버가 띄운 docker와 git에도 보내면 실패로 보일 수 있다.
+KillMode=mixed
+TimeoutStopSec=60
+# Java는 SIGTERM을 받고 잘 끝나도 143을 낸다.
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
