@@ -189,7 +189,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | --- | --- | --- |
 | 저장소, 검증 명령, 자원 | `ade-local.yml` | 고친 뒤 `./gradlew preflight`를 돌리고 서버를 다시 켠다 |
 | 함께 실행하는 수 | `ade-local.yml`의 `ade.worker.concurrency`와 API key 자원의 `concurrency` | 둘 다 올려야 한다. 구독은 늘 하나다. memory는 `ade.container.memory`만큼씩 더 든다 |
-| 모델, 역할, 도구, 시간과 금액의 상한 | `PUT /agents/<이름>` | 적지 않은 값은 앞의 버전이 아니라 기본값이 된다. 바꾸지 않을 값도 모두 다시 적는다 |
+| 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
 | agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
 | 모델의 가격 | `application.yml`의 `ade.model-prices` | 가격이 틀리면 예산도 틀린다. Claude Code는 스스로 계산하므로 해당하지 않는다 |

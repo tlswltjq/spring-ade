@@ -10,7 +10,7 @@ import java.time.format.DateTimeFormatter
 class Times(
     clock: Clock,
 ) {
-    private val now: Instant = Instant.now(clock)
+    val now: Instant = Instant.now(clock)
 
     // 예: 3분 전, 2시간 뒤. 1분이 안 되면 방금이나 곧이고, 하루가 넘으면 날로 센다.
     fun moment(at: Instant): Moment {
@@ -19,6 +19,11 @@ class Times(
         val text: String = if (distance < Duration.ofMinutes(1)) (if (past) "방금" else "곧") else "${rough(distance)} ${if (past) "전" else "뒤"}"
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
     }
+
+    fun isAhead(at: Instant): Boolean = at > now
+
+    // 예: 2027-01-31
+    fun date(at: Instant): String = at.atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
     // 시작한 때부터 끝난 때까지. 아직 끝나지 않았으면 지금까지다.
     fun took(startedAt: Instant, finishedAt: Instant?): String {

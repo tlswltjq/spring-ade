@@ -54,7 +54,7 @@ class AgentRequest(
         AgentProfile(
             name = name,
             executor = executor,
-            model = requireNotNull(model),
+            model = requireNotNull(model) { "모델을 적지 않았습니다." },
             role = role,
             allowedTools = allowedTools ?: executor.tools ?: DEFAULT_TOOLS,
             selection = ResourceSelection(selection ?: SelectionMode.FIXED, resources.orEmpty()),
@@ -63,10 +63,10 @@ class AgentRequest(
             fallback = fallback,
         )
     } catch (e: IllegalArgumentException) {
-        throw InvalidAgentRequestException()
+        throw InvalidAgentRequestException(e.message)
     } catch (e: ArithmeticException) {
         // Duration이 담을 수 없는 시간이다.
-        throw InvalidAgentRequestException()
+        throw InvalidAgentRequestException("시간 상한이 올바르지 않습니다.")
     }
 
     companion object {
@@ -112,4 +112,5 @@ class AgentResponse(
 }
 
 // 요청 본문이나 이름의 값이 올바르지 않다.
-class InvalidAgentRequestException : RuntimeException()
+// message는 무엇이 틀렸는지다. 화면에 그대로 보여 준다.
+class InvalidAgentRequestException(message: String?) : RuntimeException(message)

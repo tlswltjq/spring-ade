@@ -31,10 +31,7 @@ class ResourceChooser {
         val resource: AgentResource = state.resource
         if (!resource.lasts(now, agent.timeLimit)) return UnavailableResource(resource, UnavailableReason.LAST_DAY)
         if (!state.affords(agent)) return UnavailableResource(resource, UnavailableReason.BUDGET)
-        val limited: Boolean = state.lastLimit != null && state.lastLimit.expectedReset > now
-        val pausedUntil: Instant? = (state.quotas.filter { it.exceeds(resource.maxUtilization) }.map { it.expectedReset } + listOfNotNull(state.lastLimit?.expectedReset))
-            .maxOrNull()?.takeIf { it > now }
-        if (pausedUntil != null) return UnavailableResource(resource, if (limited) UnavailableReason.LIMIT else UnavailableReason.QUOTA, pausedUntil)
+        state.findPause(now)?.let { return it }
         if (state.usage.running >= resource.concurrency) return UnavailableResource(resource, UnavailableReason.CONCURRENCY)
         return null
     }
@@ -77,6 +74,14 @@ class ResourceState(
     fun affords(agent: AgentProfile): Boolean {
         val budget = resource.budgetUsd ?: return true
         return usage.reservedUsd + usage.chargedUsd + checkNotNull(resource.reservationFor(agent)) <= budget
+    }
+
+    // 한도 때문에 쉬는 중이면 그 이유와 다시 쓸 때. 기간이나 예산은 보지 않는다.
+    fun findPause(now: Instant): UnavailableResource? {
+        val limited: Boolean = lastLimit != null && lastLimit.expectedReset > now
+        val until: Instant = (quotas.filter { it.exceeds(resource.maxUtilization) }.map { it.expectedReset } + listOfNotNull(lastLimit?.expectedReset))
+            .maxOrNull()?.takeIf { it > now } ?: return null
+        return UnavailableResource(resource, if (limited) UnavailableReason.LIMIT else UnavailableReason.QUOTA, until)
     }
 
     // 남은 한도가 처음으로 사라지는 시각. 한도가 초기화되거나 쓸 수 있는 기간이 끝날 때다. 모르면 없다.
