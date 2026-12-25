@@ -1,0 +1,37 @@
+package com.ade.api.ui
+
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+// 화면에 보여 줄 시각. 화면을 그리는 때를 기준으로 하고, 보는 사람이 같은 컴퓨터에 있으므로 이 컴퓨터의 time zone을 쓴다.
+class Times(
+    clock: Clock,
+) {
+    private val now: Instant = Instant.now(clock)
+
+    // 예: 3분 전, 2시간 뒤. 하루가 넘으면 날로 센다.
+    fun moment(at: Instant): Moment {
+        val distance: Duration = Duration.between(at, now).abs()
+        val text: String = if (distance < Duration.ofMinutes(1)) "방금" else "${rough(distance)} ${if (at <= now) "전" else "뒤"}"
+        return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
+    }
+
+    companion object {
+        private val FULL: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+        private fun rough(duration: Duration): String = when {
+            duration < Duration.ofHours(1) -> "${duration.toMinutes()}분"
+            duration < Duration.ofDays(1) -> "${duration.toHours()}시간"
+            else -> "${duration.toDays()}일"
+        }
+    }
+}
+
+// full은 마우스를 올리면 보인다.
+class Moment(
+    val text: String,
+    val full: String,
+)

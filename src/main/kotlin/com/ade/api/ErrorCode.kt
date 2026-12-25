@@ -60,6 +60,9 @@ enum class ErrorCode(
     INSTRUCTION_TOO_LONG("ADE-038", HttpStatus.BAD_REQUEST, "질문과 답을 붙이면 instruction이 4000자를 넘습니다. instruction을 줄여 주세요."),
     FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
+    // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
+    FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 

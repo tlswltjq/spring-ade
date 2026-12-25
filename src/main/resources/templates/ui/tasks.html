@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('작업', true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.TaskListPage"*/-->
+<main>
+  <h1>작업</h1>
+
+  <section aria-label="저장소">
+    <p class="empty" th:if="${page.repos.isEmpty()}">등록한 저장소가 없습니다. <code>ade-local.yml</code>의 <code>ade.repositories</code>에 적습니다.</p>
+    <ul class="repos">
+      <li th:each="repo : ${page.repos}" th:classappend="${repo.selected} ? 'selected'">
+        <a class="name" th:id="|repo-${repo.name}|" th:href="${repo.href}" th:text="${repo.name}">owner/name</a>
+        <ul class="counts">
+          <li th:each="cell : ${repo.cells}">
+            <a th:id="|repo-${repo.name}-${cell.label}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|">
+              <span class="label" th:text="${cell.label}">대기</span> <strong th:text="${cell.count}">0</strong>
+            </a>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="list-title">
+    <div class="list-head">
+      <h2 id="list-title" th:text="${page.repo ?: '모든 저장소'}">모든 저장소</h2>
+      <a id="all-repos" th:if="${page.repo != null}" href="/ui/tasks">모든 저장소 보기</a>
+    </div>
+    <nav class="tabs" aria-label="상태로 거르기">
+      <a th:each="tab : ${page.stages}" th:id="|stage-${tab.label}|" th:href="${tab.href}" th:attr="aria-current=${tab.selected} ? 'true'">
+        <span th:text="${tab.label}">전체</span> <span class="count" th:text="${tab.count}">0</span>
+      </a>
+    </nav>
+
+    <p class="empty" th:if="${page.tasks.isEmpty()}">여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 <code>/ade</code> 댓글을 쓰면 맡길 수 있습니다.</p>
+    <table class="tasks" th:unless="${page.tasks.isEmpty()}">
+      <thead>
+      <tr><th scope="col">상태</th><th scope="col">작업</th><th scope="col">PR</th><th scope="col">에이전트</th><th scope="col">바뀐 때</th></tr>
+      </thead>
+      <tbody>
+      <tr th:each="task : ${page.tasks}">
+        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기</span></td>
+        <td class="what">
+          <a class="issue" th:id="${task.id}" th:href="|https://github.com/${task.repo}/issues/${task.issue}|" target="_blank" rel="noreferrer"><span class="repo" th:if="${page.repo == null}" th:text="${task.repo}">owner/name</span> <span th:text="|#${task.issue}|">#12</span></a>
+          <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
+          <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
+          <span class="line note" th:if="${task.note != null}" th:text="${task.note}">취소하는 중</span>
+        </td>
+        <td class="pr" th:classappend="${task.pullRequest == null} ? 'none'">
+          <th:block th:if="${task.pullRequest != null}">
+            <a th:id="|${task.id}-pr|" th:href="${task.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|PR ${task.pullRequest.number}|">PR 1</a>
+            <span class="badge small" th:if="${task.pullRequest.ci != null}" th:classappend="|tone-${task.pullRequest.ci.tone}|" th:text="${task.pullRequest.ci.label}">CI 통과</span>
+          </th:block>
+        </td>
+        <td class="agent" th:text="${task.agent ?: '기본 에이전트'}">backend</td>
+        <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
+      </tr>
+      </tbody>
+    </table>
+    <nav class="pages" aria-label="쪽" th:if="${page.previousHref != null or page.nextHref != null}">
+      <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+      <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
+    </nav>
+  </section>
+</main>
+</body>
+</html>

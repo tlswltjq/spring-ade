@@ -142,6 +142,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 | 폴더 | 맡은 것 |
 | --- | --- |
+| `api/ui` | 현황 화면. controller가 `application`의 값을 화면의 글(`TaskListPage` 등)로 바꾸고, `src/main/resources/templates/ui`의 HTML이 그린다. CSS와 JavaScript는 `static/ui`에 있다 |
 | `api` | HTTP 요청과 정해진 시간을 받아 기능을 부른다. 오류를 응답으로 바꾼다(`ErrorCode`, `ApiExceptionHandler`) |
 | `application` | 기능 하나에 class 하나. 공개 메서드는 `execute`뿐이다. 무엇을 어떤 순서로 하는지만 적는다 |
 | `domain` | 단계마다의 규칙과 값, 바깥을 부르는 interface |
@@ -198,6 +199,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | agent가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
+| 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 `LocalRequestFilter`의 정책이 막는다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ApiExceptionHandler`에 이어 준다. 잊으면 500이 된다 |
 
 ## Claude가 대신 정한 것
@@ -218,7 +220,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 저장소에 권한이 있는 사람이 `/ade`로 시작하는 글을 쓰면 횟수의 상한 없이 agent를 실행한다. 받았다는 표시는 하지 않고 끝나면 댓글로 답한다 ([#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 다른 말로 시키고 싶거나, 함께 쓰는 사람이 많아 token이 걱정될 때 | `Remark`, `ReviewFixStarter` | 낮다 |
 | 바뀐 폴더에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
-| 서버의 API에 로그인이 없다. 이 컴퓨터에서만 접속된다 | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 지금도 이 컴퓨터의 browser로 연 악성 page까지 막지는 못한다 | `api` | 중간 |
+| 서버의 API와 화면에 로그인이 없다. 이 컴퓨터에서만 접속된다. 다른 사이트의 화면에서 온 요청은 막는다 ([#103](https://github.com/tlswltjq/spring-ade/issues/103)) | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 이 컴퓨터에서 도는 다른 프로그램은 지금도 막지 못한다 | `LocalRequestFilter` | 중간 |
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
 
 ### 작업의 순서
@@ -228,6 +230,16 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
 | 앞의 작업은 하나만 적는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 여럿을 기다리려면 한 줄로 이으면 된다 | `Task.after`, `TaskSql` |
 | 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer` |
+
+### 화면
+
+로그인을 뺀 것과 세 화면은 사용자가 정했다. 나머지는 [#103](https://github.com/tlswltjq/spring-ade/issues/103)에 있다.
+
+| 정한 것 | 이유 | 바꿀 곳 |
+| --- | --- | --- |
+| 서버가 HTML을 그린다(Thymeleaf). 화면을 위한 별도의 build가 없다 | 만들고 관리할 것이 적다 | `api/ui`, `templates/ui` |
+| 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
+| 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다 | 한 사람이 보는 화면이라 얻는 것이 적다 | `refresh.js` |
 
 ### 이슈의 댓글
 

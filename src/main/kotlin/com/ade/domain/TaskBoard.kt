@@ -1,0 +1,69 @@
+package com.ade.domain
+
+// 사람이 볼 일로 묶은 작업의 단계. 작업의 상태(TaskStatus)와 PR의 상태를 함께 본다. DB에서 찾는 조건(TaskBoardRepository)과 같아야 한다.
+enum class TaskStage {
+    // 실행되기를 기다린다. PR을 고치려고 기다리는 것도 든다.
+    WAITING,
+    // 실행하거나 검증하거나 push하고 있다.
+    RUNNING,
+    // PR이 열려 있다. 사람이 검토할 차례다.
+    REVIEW,
+    // 실패했다. 사람이 다시 맡기거나 그만둘 차례다.
+    FAILED,
+    // PR이 병합됐거나 닫혔거나, 바꿀 것이 없었거나, 취소했다.
+    ENDED,
+    ;
+
+    companion object {
+        fun of(status: TaskStatus, pullRequest: PullRequestState?): TaskStage = when (status) {
+            TaskStatus.QUEUED -> WAITING
+            TaskStatus.RUNNING, TaskStatus.PUSHED -> RUNNING
+            TaskStatus.PR_OPENED -> if (pullRequest == PullRequestState.OPEN) REVIEW else ENDED
+            TaskStatus.FAILED -> FAILED
+            TaskStatus.NO_CHANGES, TaskStatus.CANCELED -> ENDED
+        }
+    }
+}
+
+// 저장소마다 그 단계인 작업의 수. 하나도 없는 것은 나오지 않는다.
+class StageCount(
+    val repo: String,
+    val stage: TaskStage,
+    val count: Int,
+)
+
+// 목록에 보여 줄 작업 하나.
+class TaskSummary(
+    val task: Task,
+    // 아직 열지 않았으면 없다.
+    val pullRequest: PullRequest?,
+    // 먼저 끝나야 할 작업을 기다린다. 기다리는 작업일 때만 true일 수 있다.
+    val blocked: Boolean,
+) {
+    val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
+}
+
+// 목록에서 볼 것. 없는 조건은 거르지 않는다.
+class TaskFilter(
+    val repo: String?,
+    val stage: TaskStage?,
+    // 0부터 센다.
+    val page: Int,
+) {
+    init {
+        require(page >= 0) { "page는 0 이상이어야 합니다." }
+    }
+}
+
+class TaskBoard(
+    // 등록한 저장소와, 등록에서 뺐지만 작업이 남은 저장소. 이름 순서다.
+    val repos: List<String>,
+    // 거르지 않고 센 것이다.
+    val counts: List<StageCount>,
+    // 조건에 맞는 작업의 한 쪽. 마지막으로 바뀐 것부터다.
+    val tasks: List<TaskSummary>,
+) {
+    companion object {
+        const val PAGE_SIZE = 50
+    }
+}
