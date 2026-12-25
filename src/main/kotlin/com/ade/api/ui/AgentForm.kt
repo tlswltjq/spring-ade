@@ -7,6 +7,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.SelectionMode
+import java.math.BigDecimal
 
 // 화면에 적은 에이전트의 값. 거절됐을 때 그대로 다시 보여 주려고 적은 글을 그대로 둔다. 적지 않은 것은 빈 글이다.
 class AgentForm(
@@ -26,23 +27,19 @@ class AgentForm(
     fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback)
 
     // 비운 것은 API에서 적지 않은 것과 같다. 기본값과 값의 규칙은 AgentRequest와 AgentProfile에 있다.
-    fun toRequest(): AgentRequest = try {
-        AgentRequest(
-            executor = written(executor)?.let { AgentExecutor.valueOf(it) },
-            model = written(model),
-            // browser는 줄바꿈을 CRLF로 보낸다.
-            role = written(role)?.replace("\r\n", "\n"),
-            allowedTools = lines(allowedTools),
-            selection = written(selection)?.let { SelectionMode.valueOf(it) },
-            resources = lines(resources),
-            timeLimitMinutes = written(timeLimitMinutes)?.toLong(),
-            budgetUsd = written(budgetUsd)?.toBigDecimal(),
-            fallback = written(fallback),
-        )
-    } catch (e: IllegalArgumentException) {
-        // 숫자가 아니거나 없는 선택지다. NumberFormatException도 여기에 든다.
-        throw InvalidAgentRequestException()
-    }
+    // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다.
+    fun toRequest(current: AgentProfile?): AgentRequest = AgentRequest(
+        executor = written(executor)?.let { value -> AgentExecutor.entries.find { it.name == value } ?: throw InvalidAgentRequestException("실행기가 올바르지 않습니다.") },
+        model = written(model),
+        role = if (current != null && normalize(role) == normalize(current.role)) current.role else normalize(role),
+        allowedTools = lines(allowedTools),
+        selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원을 고르는 방식이 올바르지 않습니다.") },
+        resources = lines(resources),
+        // browser의 숫자 칸은 30.0이나 3e1도 보낸다.
+        timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("시간 상한은 분 단위의 정수로 적습니다.") },
+        budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("금액 상한은 숫자로 적습니다.") },
+        fallback = written(fallback),
+    )
 
     companion object {
         fun empty() = AgentForm(executor = AgentExecutor.CLAUDE_CLI.name, selection = SelectionMode.FIXED.name)
@@ -63,6 +60,11 @@ class AgentForm(
         }
 
         private fun written(value: String): String? = value.trim().ifEmpty { null }
+
+        private fun numberOf(value: String): BigDecimal? = value.toBigDecimalOrNull()
+
+        // browser는 줄바꿈을 CRLF로 바꿔 보내고 맨 앞의 줄바꿈은 버린다.
+        private fun normalize(role: String?): String? = role?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()?.ifEmpty { null }
 
         private fun lines(value: String): List<String>? = value.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { null }
     }

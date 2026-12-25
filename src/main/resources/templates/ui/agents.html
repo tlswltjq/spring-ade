@@ -33,7 +33,7 @@
     <ul class="cards" th:unless="${page.resources.isEmpty()}">
       <li th:each="resource : ${page.resources}">
         <div class="card-head"><h3 th:text="${resource.name}">claude-main</h3> <span class="muted" th:text="${resource.type}">Claude 구독</span></div>
-        <p class="badge tone-critical wrap" th:if="${resource.paused != null}"><span>사용 한도에 걸려 쉬는 중. <time th:title="${resource.paused.full}" th:text="${resource.paused.adverb}">2시간 뒤에</time> 다시 씁니다.</span></p>
+        <p class="badge tone-critical wrap" th:if="${resource.stopped != null}"><span th:text="${resource.stopped}">사용 한도에 걸려 초기화를 기다립니다. 2시간 뒤에 다시 봅니다.</span></p>
         <div class="meter" th:each="meter : ${resource.meters}" th:classappend="${meter.full} ? 'full'">
           <div class="meter-head"><span th:text="${meter.label}">5시간 한도</span> <strong th:text="${meter.value}">31% 씀</strong></div>
           <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="1"/><rect class="fill" th:attr="width=${meter.percent}" width="31" height="1"/></svg>
@@ -42,7 +42,7 @@
         <p class="line" th:if="${resource.unread}">한도는 이 구독으로 한 번 실행한 뒤에 알 수 있습니다.</p>
         <dl class="facts">
           <div><dt>실행 중</dt><dd th:text="|${resource.running} / ${resource.concurrency}|">0 / 1</dd></div>
-          <div th:if="${resource.expires != null}"><dt>쓰는 기간</dt><dd><time th:title="${resource.expires.full}" th:text="|${resource.expires.text}까지|">38일 뒤까지</time></dd></div>
+          <div th:if="${resource.lastDay != null}"><dt>쓰는 기간</dt><dd th:text="|${resource.lastDay}까지|">2027-01-31까지</dd></div>
         </dl>
       </li>
     </ul>

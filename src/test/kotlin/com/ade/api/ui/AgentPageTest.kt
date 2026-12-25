@@ -75,22 +75,29 @@ class AgentPageTest(
         assertFalse("아직 등록하지 않아" in page.text)
 
         assertEquals("5시간 한도 31% 씀 / 2시간 뒤 초기화, 방금 읽음", meter(page, "5시간"))
-        assertEquals("7일 한도 99% 씀 / 90%를 넘어 쉬는 중, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))
-        assertEquals("예산 $100.00 $60.00 씀 / 실행 중인 일이 $5.00을 잡아 둠, $35.00 남음", meter(page, "예산 $100"))
+        assertEquals("7일 한도 99% 씀 / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))
+        assertEquals("예산 $100.00 $60.00 씀 / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음", meter(page, "예산 $100"))
         assertTrue("실행 중 1 / 5" in page.lines)
+        assertTrue("쓰는 기간 2100-12-31까지" in page.lines)
+        // 두 한도 가운데 늦게 초기화되는 것을 기다린다(ResourceChooser).
+        assertTrue("한도를 거의 다 써 초기화를 기다립니다. 2일 뒤에 다시 봅니다." in page.lines)
+
+        // 남은 예산이 35달러면 한 번에 상한의 1.2배인 36달러를 잡지 못한다.
+        registerAgent.execute(testAgent(name = "big", resource = "anthropic-key", budgetUsd = BigDecimal(30)))
+        assertEquals("예산 $100.00 $60.00 씀 / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음. 한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "예산 $100"))
         listOf("test-credential", "test-api-key").forEach { assertFalse(it in page.html) }
     }
 
     @Test
     @DisplayName("등록하면 비운 값은 API와 같은 기본값이 된다. 고치는 화면에는 지금의 값이 채워져 있고, 그대로 저장하면 버전이 늘지 않는다")
     fun registersAndEdits() {
-        assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "model" to " m1 ", "selection" to "FIXED", "resources" to "claude-main\r\n", "role" to "")))
+        assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "timeLimitMinutes" to "3e1", "model" to " m1 ", "selection" to "FIXED", "resources" to "claude-main\r\n", "role" to "")))
         val first: AgentProfile = getAgents.execute().single().profile
         assertEquals("backend m1 null 30 5 [claude-main] null 6", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
 
         registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
         val full = AgentProfile(
-            "backend", AgentExecutor.CLAUDE_CLI, "m2", "첫 줄\n<둘째> \"줄\"", listOf("Edit", "Bash(./gradlew *)"),
+            "backend", AgentExecutor.CLAUDE_CLI, "m2", "\n첫 줄\r\n<둘째> \"줄\"\n", listOf("Edit", "Bash(./gradlew *)"),
             ResourceSelection(SelectionMode.ORDERED, listOf("anthropic-key", "claude-main")), Duration.ofMinutes(7), BigDecimal("1.50"), "other",
         )
         registerAgent.execute(full)
@@ -112,9 +119,12 @@ class AgentPageTest(
         listOf(
             arrayOf("name" to "backend", "resources" to "claude-main") to "400 이미 있는 이름입니다.",
             arrayOf("name" to "new", "resources" to "none") to "422 등록하지 않은 자원",
-            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 올바르지 않은 값이",
-            arrayOf("name" to "New", "resources" to "claude-main") to "400 올바르지 않은 값이",
-            arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 올바르지 않은 값이",
+            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 시간 상한은 분 단위의 정수로 적습니다.",
+            arrayOf("name" to "New", "resources" to "claude-main") to "400 에이전트의 이름이 올바르지 않습니다.",
+            arrayOf("name" to "new", "resources" to "") to "400 고정이면 자원을 하나만 적습니다.",
+            arrayOf("name" to "new", "resources" to "claude-main", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
+            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(금액 상한의 1.2배)보다",
+            arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원을 고르는 방식이",
         ).forEach { (values, expected) ->
             val page: Page = post("/ui/agents/new", *values, *input.filter { (name, _) -> values.none { it.first == name } }.toTypedArray())
             assertTrue("${page.response.statusCode()} ${page.lines[2]}".startsWith(expected), "$expected != ${page.response.statusCode()} ${page.lines.take(4)}")
@@ -138,7 +148,7 @@ class AgentPageTest(
     // browser가 그 화면의 form으로 보낼 값.
     private fun fields(page: Page): Array<Pair<String, String>> {
         val inputs: Sequence<Pair<String, String>> = Regex("<input id=\"([A-Za-z]+)\"[^>]*>").findAll(page.html).map { it.groupValues[1] to it.value.substringAfter(" value=\"", "").substringBefore("\"") }
-        val areas: Sequence<Pair<String, String>> = Regex("<textarea id=\"([A-Za-z]+)\"[^>]*>([^<]*)</textarea>").findAll(page.html).map { it.groupValues[1] to it.groupValues[2].replace("\n", "\r\n") }
+        val areas: Sequence<Pair<String, String>> = Regex("<textarea id=\"([A-Za-z]+)\"[^>]*>([^<]*)</textarea>").findAll(page.html).map { it.groupValues[1] to HtmlUtils.htmlUnescape(it.groupValues[2]).replace(Regex("\r\n?|\n"), "\r\n") }
         val selects: Sequence<Pair<String, String>> = Regex("<select id=\"([A-Za-z]+)\".*?</select>", RegexOption.DOT_MATCHES_ALL).findAll(page.html)
             .map { it.groupValues[1] to Regex("<option value=\"([^\"]*)\" selected").find(it.value)?.groupValues?.get(1).orEmpty() }
         return (inputs + areas + selects).map { (name, value) -> name to HtmlUtils.htmlUnescape(value) }.toList().toTypedArray()

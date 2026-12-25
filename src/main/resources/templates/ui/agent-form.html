@@ -6,7 +6,7 @@
   <p class="crumb"><a href="/ui/agents">에이전트와 자원</a></p>
   <h1 th:text="${page.editing == null ? '에이전트 등록' : page.editing + ' 고치기'}">에이전트 등록</h1>
   <p class="alert" role="alert" th:if="${error != null}" th:text="${error}">이유</p>
-  <p class="muted" th:if="${page.editing != null}">저장하면 새 버전이 되고, 앞으로 시작하는 실행부터 씁니다. 앞의 버전은 남습니다.</p>
+  <p class="muted" th:if="${page.editing != null}">바꾼 것이 있으면 새 버전이 되고, 앞으로 시작하는 실행부터 씁니다. 앞의 버전은 남습니다.</p>
 
   <form method="post" class="fields" th:action="${page.action}">
     <div th:if="${page.editing == null}">
@@ -16,13 +16,13 @@
     </div>
     <div>
       <label for="executor">실행기</label>
-      <select id="executor" name="executor"><option th:each="choice : ${page.executors}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Claude Code</option></select>
-      <p class="hint">등록한 뒤에는 바꿀 수 없습니다.</p>
+      <select id="executor" name="executor" aria-describedby="executor-hint"><option th:each="choice : ${page.executors}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Claude Code</option></select>
+      <p id="executor-hint" class="hint">등록한 뒤에는 바꿀 수 없습니다.</p>
     </div>
     <div>
       <label for="model">모델</label>
       <input id="model" name="model" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="model-hint" th:value="${page.form.model}">
-      <p id="model-hint" class="hint">예: claude-opus-5-6. Codex와 이슈 분석은 설정에 가격이 있는 모델만 됩니다.</p>
+      <p id="model-hint" class="hint">예: claude-opus-5-6. 빈칸 없이 적습니다. Codex와 이슈 분석은 설정에 가격이 있는 모델만 됩니다.</p>
     </div>
     <div>
       <label for="role">역할</label>
@@ -36,7 +36,7 @@
     <div>
       <label for="resources">자원</label>
       <textarea id="resources" name="resources" rows="2" autocapitalize="none" spellcheck="false" aria-describedby="resources-hint" th:text="${page.form.resources}"></textarea>
-      <p id="resources-hint" class="hint">한 줄에 하나. <span th:if="${!page.resources.isEmpty()}" th:text="|등록한 자원: ${#strings.listJoin(page.resources, ', ')}|">등록한 자원: claude-main</span></p>
+      <p id="resources-hint" class="hint">한 줄에 하나. 맡김이면 비우고, 아니면 반드시 적습니다. <span th:if="${!page.resources.isEmpty()}" th:text="|등록한 자원: ${#strings.listJoin(page.resources, ', ')}|">등록한 자원: claude-main</span></p>
     </div>
     <div>
       <label for="fallback">자원을 쓸 수 없을 때 이어 맡을 에이전트</label>
@@ -58,7 +58,7 @@
     <div>
       <label for="allowedTools">허용할 도구</label>
       <textarea id="allowedTools" name="allowedTools" rows="6" class="code" autocapitalize="none" spellcheck="false" aria-describedby="tools-hint" th:text="${page.form.allowedTools}"></textarea>
-      <p id="tools-hint" class="hint">한 줄에 하나. 비우면 실행기의 기본값을 씁니다. 예: Edit, Bash(./gradlew *)</p>
+      <p id="tools-hint" class="hint">한 줄에 하나. 비우면 실행기의 기본값을 씁니다. 예: Edit, Bash(./gradlew *). 명령은 Bash( )로 감쌉니다.</p>
     </div>
     <div class="actions"><button class="primary" th:text="${page.editing == null ? '등록' : '저장'}">등록</button> <a href="/ui/agents">그만두기</a></div>
   </form>

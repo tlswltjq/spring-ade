@@ -1,6 +1,9 @@
 package com.ade.api.ui
 
 import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResource
+import com.ade.domain.AgentWork
 import com.ade.domain.LastQuota
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
@@ -12,7 +15,7 @@ import java.math.RoundingMode
 // 에이전트와 자원의 화면에 보여 줄 것. 자원의 인증 정보는 여기까지 오지 않는다(ResourceCredentials).
 class AgentListPage(
     val agents: List<AgentRow>,
-    // 기본 에이전트를 설정하지 않았거나 아직 등록하지 않았으면 그렇게 알린다.
+    // 기본 에이전트가 작업을 맡을 수 없으면 그 이유.
     val warning: String?,
     val resources: List<ResourceRow>,
 ) {
@@ -22,9 +25,10 @@ class AgentListPage(
             warning = when {
                 defaultName == null -> "기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
                 agents.none { it.profile.name == defaultName } -> "기본 에이전트($defaultName)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
+                agents.any { it.profile.name == defaultName && it.profile.executor.work != AgentWork.TASK } -> "기본 에이전트($defaultName)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
                 else -> null
             },
-            resources = resources.map { ResourceRow.of(it, times) },
+            resources = resources.map { ResourceRow.of(it, agents.map { agent -> agent.profile }, times) },
         )
     }
 }
@@ -70,27 +74,34 @@ class ResourceRow(
     val type: String,
     val running: Int,
     val concurrency: Int,
-    // 예: 38일 뒤. 끝나는 날이 없으면 없다.
-    val expires: Moment?,
-    // 사용 한도에 걸려 쉬는 중이면 다시 쓸 때.
-    val paused: Moment?,
+    // 쓸 수 있는 마지막 날. 끝나는 날이 없으면 없다.
+    val lastDay: String?,
+    // 지금 새로 시작하지 않는 이유. 시작할 수 있으면 없다.
+    val stopped: String?,
     val meters: List<Meter>,
     // 구독인데 아직 한 번도 실행하지 않아 한도를 모른다.
     val unread: Boolean,
 ) {
     companion object {
-        fun of(state: ResourceState, times: Times): ResourceRow = with(state.resource) {
+        fun of(state: ResourceState, agents: List<AgentProfile>, times: Times): ResourceRow = with(state.resource) {
             ResourceRow(
                 name = name,
                 type = type.label,
                 running = state.usage.running,
                 concurrency = concurrency,
-                expires = expiresAt?.let { times.moment(it) },
-                paused = state.lastLimit?.expectedReset?.takeIf { times.isAhead(it) }?.let { times.moment(it) },
-                meters = listOfNotNull(budgetUsd?.let { Meter.budget(it, state) }) + state.quotas.map { Meter.quota(it, maxUtilization, times) },
+                // expiresAt은 마지막 날의 다음 날 0시다.
+                lastDay = expiresAt?.let { times.date(it.minusSeconds(1)) },
+                stopped = when {
+                    expiresAt != null && !times.isAhead(expiresAt) -> "쓰는 기간이 끝나 쓰지 않습니다."
+                    else -> state.findPause(times.now)?.let { "${it.reason.description}. ${times.moment(checkNotNull(it.until)).adverb} 다시 봅니다." }
+                },
+                meters = listOfNotNull(budgetUsd?.let { Meter.budget(it, state, agents.filter { agent -> canChoose(agent) && !state.affords(agent) }) }) + state.quotas.map { Meter.quota(it, maxUtilization, times) },
                 unread = budgetUsd == null && state.quotas.isEmpty(),
             )
         }
+
+        private fun AgentResource.canChoose(agent: AgentProfile): Boolean =
+            type in agent.executor.resourceTypes && (agent.selection.mode == SelectionMode.AUTOMATIC || name in agent.selection.resources)
     }
 }
 
@@ -105,7 +116,8 @@ class Meter(
     val full: Boolean,
 ) {
     companion object {
-        fun budget(total: BigDecimal, state: ResourceState): Meter {
+        // blocked는 남은 예산으로 시작할 수 없는 에이전트다.
+        fun budget(total: BigDecimal, state: ResourceState, blocked: List<AgentProfile>): Meter {
             val used: BigDecimal = state.usage.chargedUsd + state.usage.reservedUsd
             val left: BigDecimal = total - used
             return Meter(
@@ -115,8 +127,9 @@ class Meter(
                 note = listOfNotNull(
                     state.usage.reservedUsd.takeIf { it.signum() > 0 }?.let { "실행 중인 일이 ${usd(it)}을 잡아 둠" },
                     if (left.signum() > 0) "${usd(left)} 남음" else "남은 예산 없음",
-                ).joinToString(", "),
-                full = left.signum() <= 0,
+                    blocked.takeIf { it.isNotEmpty() }?.let { "한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: ${it.joinToString { agent -> agent.name }}" },
+                ).joinToString(". "),
+                full = left.signum() <= 0 || blocked.isNotEmpty(),
             )
         }
 
@@ -124,15 +137,16 @@ class Meter(
             val used: BigDecimal? = last.quota.lastUtilization
             val read = "${times.moment(last.readAt).adverb} 읽음"
             // 읽은 뒤에 초기화됐으면 그 값은 옛것이다.
-            if (!times.isAhead(last.expectedReset)) return Meter(quotaName(last.quota.window), 0, "초기화됨", "$read. 다시 실행하면 새로 읽습니다", full = false)
-            val full: Boolean = last.exceeds(maxUtilization)
+            if (last.quota.resetsAt?.let { times.isAhead(it) } == false) return Meter(quotaName(last.quota.window), 0, "초기화됨", "$read. 다시 실행하면 새로 읽습니다", full = false)
+            // 언제 초기화되는지 모르면 한 시간 뒤에는 다시 써 본다(LastQuota).
+            val full: Boolean = last.exceeds(maxUtilization) && times.isAhead(last.expectedReset)
             return Meter(
                 label = quotaName(last.quota.window),
                 percent = used?.let { percentOf(it) } ?: 0,
                 value = used?.let { "${percent(it)} 씀" } ?: "읽지 못함",
                 note = listOfNotNull(
-                    "${percent(BigDecimal(maxUtilization))}를 넘어 쉬는 중".takeIf { full },
-                    last.quota.resetsAt?.let { "${times.moment(it).text} 초기화" },
+                    "${percent(BigDecimal(maxUtilization))}를 넘어 초기화를 기다림".takeIf { full },
+                    last.quota.resetsAt?.let { "${times.moment(it).text} 초기화" } ?: "초기화되는 때를 모름",
                     read,
                 ).joinToString(", "),
                 full = full,
@@ -159,9 +173,9 @@ val AgentExecutor.description: String
 
 val SelectionMode.label: String
     get() = when (this) {
-        SelectionMode.FIXED -> "아래에 적은 자원 하나만 쓴다"
-        SelectionMode.ORDERED -> "아래에 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다"
-        SelectionMode.AUTOMATIC -> "서버가 고른다. 자원은 적지 않는다"
+        SelectionMode.FIXED -> "고정: 적은 자원 하나만 쓴다"
+        SelectionMode.ORDERED -> "순서: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다"
+        SelectionMode.AUTOMATIC -> "맡김: 서버가 고른다. 자원은 적지 않는다"
     }
 
 val ResourceType.label: String
