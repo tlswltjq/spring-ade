@@ -32,13 +32,20 @@ class DatabaseCheckTest {
 
             mysql.createConnection("").use { connection ->
                 connection.createStatement().use {
-                    it.execute("create table agent (name varchar(50) not null)")
-                    it.execute("insert into agent values ('kotlin-backend'), ('issue-analyst')")
+                    it.execute("create table agent_version (agent_name varchar(50) not null, executor varchar(30) not null)")
+                    it.execute("insert into agent_version values ('kotlin-backend', 'CLAUDE_CLI'), ('issue-analyst', 'SPRING_AI')")
                 }
             }
             val found: List<String> = check()
             assertEquals("OK MySQL 8.4", found.first().take("OK MySQL 8.4".length))
             assertEquals(listOf("OK 기본 에이전트가 등록되어 있습니다: kotlin-backend", "OK 분석을 맡을 에이전트가 등록되어 있습니다: issue-analyst"), found.takeLast(2))
+            assertEquals(
+                listOf(
+                    "WARN 기본 에이전트가 이슈 분석을 맡는 것입니다: issue-analyst. 작업이 접수되지 않습니다.",
+                    "WARN 분석을 맡을 에이전트가 작업을 맡는 것입니다: kotlin-backend. 이슈의 댓글로 분석할 수 없습니다.",
+                ),
+                check(mysql.jdbcUrl, mysql.username, mysql.password, AdeProperties(defaultAgent = "issue-analyst", defaultAnalyst = "kotlin-backend")).takeLast(2),
+            )
 
             // 서버가 table을 고치다 멈췄다. Flyway가 이렇게 적어 두고, 서버를 켤 때마다 여기서 멈춘다.
             mysql.createConnection("").use { connection ->
@@ -53,9 +60,12 @@ class DatabaseCheckTest {
         }
     }
 
-    private fun check(url: String?, username: String?, password: String?): List<String> {
+    private fun check(
+        url: String?, username: String?, password: String?,
+        properties: AdeProperties = AdeProperties(defaultAgent = "kotlin-backend", defaultAnalyst = "issue-analyst"),
+    ): List<String> {
         val environment = MockEnvironment()
         listOf("url" to url, "username" to username, "password" to password).forEach { (name, value) -> value?.let { environment.setProperty("spring.datasource.$name", it) } }
-        return DatabaseCheck(Settings(environment, AdeProperties(defaultAgent = "kotlin-backend", defaultAnalyst = "issue-analyst"))).run().map { "${it.level} ${it.message}" }
+        return DatabaseCheck(Settings(environment, properties)).run().map { "${it.level} ${it.message}" }
     }
 }

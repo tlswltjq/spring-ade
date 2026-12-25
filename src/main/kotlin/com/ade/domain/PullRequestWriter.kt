@@ -134,7 +134,11 @@ class PullRequestWriter {
 
     private fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"
-        val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) { if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value }
+        val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) {
+            // 닫지 않은 code block은 GitHub가 글의 끝보다 먼저 끝낼 수 있다. 예: 목록 안에서 열었으면 그 항목이 끝날 때. 그 뒤의 글이 사용자를 부르지 않게 한다.
+            if (it.groups["open"] == null) if (it.value == "@") "@$ZERO_WIDTH_SPACE" else it.value
+            else MENTION.replace(it.value, "@$ZERO_WIDTH_SPACE")
+        }
         // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
         return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
     }
@@ -170,8 +174,10 @@ class PullRequestWriter {
         )
 
         // code는 GitHub도 사용자를 부르지 않고 글자 그대로 두므로 먼저 찾아 건너뛴다. 여는 줄에 backtick이 더 있으면 code block이 아니다.
+        private const val MENTION_PATTERN = "(?<![A-Za-z0-9])@(?=[A-Za-z0-9])"
+        private val MENTION = Regex(MENTION_PATTERN)
         private val MENTION_OR_CODE = Regex(
-            """^ {0,3}```[^`\n]*$[\s\S]*?(?:^ {0,3}```|\z)|`[^`\n]+`|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])""",
+            """^ {0,3}```[^`\n]*$[\s\S]*?(?:^ {0,3}```|(?<open>\z))|`[^`\n]+`|$MENTION_PATTERN""",
             RegexOption.MULTILINE,
         )
     }

@@ -74,6 +74,8 @@ class PullRequestWriterTest {
     fun neutralizesMentionsAndCuts() {
         assertEquals("@\u200BService와 `@Transactional`, a@b.com", quoted("@Service와 `@Transactional`, a@b.com"))
         assertEquals("```\n@Test \"```\"\n```\n@\u200BTest", quoted("```\n@Test \"```\"\n```\n@Test"))
+        // 목록 안에서 연 code block은 그 항목과 함께 끝난다. 닫지 않았으면 뒤의 글을 code로 보지 않는다.
+        assertEquals("1. 하나\n\n   ```\n   열기만 했다\n\n@\u200Bocto", quoted("1. 하나\n\n   ```\n   열기만 했다\n\n@octo"))
         assertEquals("```a``` x\n@\u200BService", quoted("```a``` x\n@Service"))
         assertTrue(quoted("가".repeat(70_000)).length < 60_000)
         // 글자 하나의 가운데를 자르면 GitHub에 보낼 수 없는 글이 된다.

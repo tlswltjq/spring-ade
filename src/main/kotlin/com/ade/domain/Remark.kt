@@ -19,14 +19,14 @@ class Remark(
     val text: String = body.replaceFirst(REQUEST, "").trim()
 
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
-    val requestsAnalysis: Boolean = isRequest && text.lineSequence().first().trim() == ANALYSIS
+    val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
 
     // 서버가 단 것. 서버의 token은 대개 사람의 것이라 글쓴이로는 구분하지 못한다.
     val isFromServer: Boolean = Reply.MARK in body
 
     companion object {
         private val REQUEST = Regex("""^\s*/ade(?=\s|$)""")
-        private const val ANALYSIS = "분석"
+        private val ANALYSIS_REQUEST = Regex("""/ade\s+분석\s*""")
 
         fun isRequest(body: String): Boolean = REQUEST.containsMatchIn(body)
     }

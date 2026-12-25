@@ -1,5 +1,7 @@
 package com.ade.preflight
 
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentWork
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
@@ -58,24 +60,32 @@ class DatabaseCheck(
 
     private fun defaultAgent(connection: Connection): Finding? {
         val name: String = settings.properties.defaultAgent?.ifBlank { null } ?: return null
-        return if (isRegistered(connection, name)) ok("기본 에이전트가 등록되어 있습니다: $name")
-        else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+        return when (workOf(connection, name)) {
+            AgentWork.TASK -> ok("기본 에이전트가 등록되어 있습니다: $name")
+            AgentWork.ANALYSIS -> warn("기본 에이전트가 이슈 분석을 맡는 것입니다: $name. 작업이 접수되지 않습니다.", "ade.default-agent에 실행기가 SPRING_AI가 아닌 에이전트를 적습니다.")
+            null -> warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+        }
     }
 
     private fun defaultAnalyst(connection: Connection): Finding? {
         val name: String = settings.properties.defaultAnalyst?.ifBlank { null } ?: return null
-        return if (isRegistered(connection, name)) ok("분석을 맡을 에이전트가 등록되어 있습니다: $name")
-        else warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
+        return when (workOf(connection, name)) {
+            AgentWork.ANALYSIS -> ok("분석을 맡을 에이전트가 등록되어 있습니다: $name")
+            AgentWork.TASK -> warn("분석을 맡을 에이전트가 작업을 맡는 것입니다: $name. 이슈의 댓글로 분석할 수 없습니다.", "ade.default-analyst에 실행기가 SPRING_AI인 에이전트를 적습니다.")
+            null -> warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
+        }
     }
 
-    private fun isRegistered(connection: Connection, name: String): Boolean = try {
-        connection.prepareStatement("select 1 from agent where name = ?").use { statement ->
+    // 그 에이전트가 맡는 일. 등록되어 있지 않으면 null이다.
+    private fun workOf(connection: Connection, name: String): AgentWork? = try {
+        // 실행기는 버전이 바뀌어도 같다.
+        connection.prepareStatement("select executor from agent_version where agent_name = ? limit 1").use { statement ->
             statement.setString(1, name)
-            statement.executeQuery().use { it.next() }
+            statement.executeQuery().use { if (it.next()) AgentExecutor.valueOf(it.getString(1)).work else null }
         }
     } catch (e: SQLException) {
         // 서버를 아직 한 번도 켜지 않아 table이 없다.
-        false
+        null
     }
 
     companion object {

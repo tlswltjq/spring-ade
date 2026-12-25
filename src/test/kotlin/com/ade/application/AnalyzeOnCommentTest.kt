@@ -30,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 // 이슈의 댓글로 분석을 시작하고 결과를 답하는 흐름. 모델과 GitHub는 가짜다. 기본 분석 에이전트는 analyst다.
 @Tag("db")
@@ -46,6 +47,7 @@ class AnalyzeOnCommentTest(
     @param:Autowired private val snapshots: FakeRepositorySnapshots,
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
     // 서버가 저장소를 처음 본 때.
     private val startedAt: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(3600)
@@ -193,17 +195,40 @@ class AnalyzeOnCommentTest(
     }
 
     @Test
+    @DisplayName("진행 중인 분석에 이으려는 순간에 그 분석이 끝나면 새로 분석한다")
+    fun analyzesAgainWhenActiveEnds() {
+        val first: AnalysisId = submitAnalysis.execute("octo/sample", 1, "analyst").analysis.id
+        post(1, "/ade 분석")
+        lateinit var submitting: Thread
+        // 그 분석의 행을 잠가, 읽은 뒤 이으려고 기다리게 한다. 그사이에 끝낸다.
+        transactionTemplate.executeWithoutResult {
+            jdbcClient.sql("select id from analysis where id = ? for update").param(first.value).query(String::class.java).single()
+            submitting = Thread.ofVirtual().start { submitIssueRequests.execute() }
+            val deadline: Instant = Instant.now().plusSeconds(10)
+            while (rows("select id from information_schema.processlist where id <> connection_id() and info like 'select id from analysis%active = 1 for update'").isEmpty()) {
+                assertTrue(Instant.now().isBefore(deadline), "앞의 분석을 기다리지 않는다")
+                Thread.sleep(20)
+            }
+            jdbcClient.sql("update analysis set status = 'CANCELED' where id = ?").param(first.value).update()
+        }
+        submitting.join()
+
+        assertEquals(listOf("1|analyst|CANCELED", "1|analyst|QUEUED"), analyses())
+        assertAnswers("이슈를 분석한다")
+    }
+
+    @Test
     @DisplayName("다른 에이전트가 분석하는 중이거나 분석을 맡을 에이전트가 없으면 맡지 않고 이유를 답한다")
     fun refuses() {
-        registerAgent.execute(testAnalyst(name = "other"))
-        submitAnalysis.execute("octo/sample", 1, "other")
+        registerAgent.execute(testAnalyst(name = "second-analyst"))
+        submitAnalysis.execute("octo/sample", 1, "second-analyst")
         post(1, "/ade 분석")
         submitIssueRequests.execute()
         listOf("delete from agent_version where agent_name = 'analyst'", "delete from agent where name = 'analyst'").forEach { jdbcClient.sql(it).update() }
         post(2, "/ade 분석")
         repeat(2) { submitIssueRequests.execute() }
 
-        assertEquals(listOf("1|other|QUEUED"), analyses())
+        assertEquals(listOf("1|second-analyst|QUEUED"), analyses())
         assertAnswers("다른 에이전트가 분석하는 중이다", "`ade.default-analyst`")
     }
 
@@ -227,8 +252,8 @@ class AnalyzeOnCommentTest(
     @DisplayName("첫 줄이 /ade 분석뿐일 때만 분석을 시킨 것이다")
     fun recognizesRequest() {
         fun requests(body: String): Boolean = Remark("url", IssueAuthor("octo", "OWNER"), body, startedAt).requestsAnalysis
-        listOf("/ade 분석", " /ade  분석 ", "/ade 분석\n로그인은 뺀다", "/ade\n분석").forEach { assertTrue(requests(it), it) }
-        listOf("/ade", "분석", "/ade 분석해 줘", "/ade 분석 화면", "/ade 고친다\n분석", "/ade분석").forEach { assertFalse(requests(it), it) }
+        listOf("/ade 분석", " /ade  분석 ", "/ade 분석\n로그인은 뺀다", "\n/ade 분석\r\n로그인은 뺀다").forEach { assertTrue(requests(it), it) }
+        listOf("/ade", "분석", "/ade 분석해 줘", "/ade 분석 화면", "/ade 고친다\n분석", "/ade\n분석", "/ade분석").forEach { assertFalse(requests(it), it) }
     }
 
     // 서버가 단 답을 차례대로 본다.
