@@ -105,3 +105,37 @@ td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top;
   .counts { grid-template-columns: repeat(2, 8.5em); }
   .tasks .what { width: 100%; order: -1; }
 }
+
+/* 작업 상세 */
+.crumb { margin: 0 0 4px; }
+.title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 24px; }
+.title h1 { margin: 0; }
+.title .scope { font-weight: 400; }
+.actions { display: flex; gap: 8px; margin-left: auto; }
+.actions form { margin: 0; }
+button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; cursor: pointer; }
+button:hover { border-color: var(--text); }
+button.primary { color: var(--surface); background: var(--text); border-color: var(--text); }
+.alert { padding: 12px 16px; background: var(--surface); border: 1px solid var(--critical); border-radius: 8px; }
+section > h2 { margin-bottom: 8px; }
+h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 16px 0 4px; }
+section p { margin: 0 0 8px; }
+/* agent와 명령의 출력은 길 수 있다. 줄을 바꾸고, 너무 길면 안에서 넘긴다. */
+pre { margin: 0; padding: 12px 16px; max-height: 480px; overflow: auto; white-space: pre-wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre.prose { font: inherit; }
+.facts { margin: 12px 0 0; }
+.facts > div { display: flex; gap: 16px; padding: 6px 0; }
+.facts dt { flex: 0 0 7em; color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; }
+.facts dd .badge { margin-left: 8px; }
+.attempt { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.attempt + .attempt { margin-top: 8px; }
+.attempt summary { padding: 12px 16px; cursor: pointer; }
+.attempt summary > * { margin-right: 12px; }
+.attempt .body { padding: 0 16px 16px; }
+.attempt .body > p:first-child { margin-top: 4px; }
+.attempt pre { background: var(--page); }
+.scroll { overflow-x: auto; }
+.usage { border: 0; font-variant-numeric: tabular-nums; }
+.usage th, .usage td { padding: 6px 16px 6px 0; white-space: nowrap; text-align: right; }
+.usage th:first-child, .usage td:first-child { text-align: left; }

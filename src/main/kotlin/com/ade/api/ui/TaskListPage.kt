@@ -1,8 +1,5 @@
 package com.ade.api.ui
 
-import com.ade.domain.CiStatus
-import com.ade.domain.PullRequest
-import com.ade.domain.PullRequestState
 import com.ade.domain.Task
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
@@ -42,7 +39,7 @@ class TaskListPage(
         }
 
         // page는 1부터 센다.
-        private fun href(repo: String?, stage: TaskStage?, page: Int = 1): String = UriComponentsBuilder.fromPath("/ui/tasks").apply {
+        fun href(repo: String?, stage: TaskStage?, page: Int = 1): String = UriComponentsBuilder.fromPath("/ui/tasks").apply {
             repo?.let { queryParam("repo", "{repo}") }
             stage?.let { queryParam("stage", it.name) }
             if (page > 1) queryParam("page", page)
@@ -97,7 +94,7 @@ class TaskRow(
                 scope = scope,
                 instruction = instruction?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 agent = agentName,
-                badge = Badge.of(this, summary.stage, summary.pullRequest),
+                badge = Badge.of(status, summary.pullRequest?.state),
                 note = noteOf(this, summary.blocked),
                 pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo) },
                 updated = times.moment(updatedAt),
@@ -113,58 +110,3 @@ class TaskRow(
         }
     }
 }
-
-// 상태를 한 낱말로 보여 준다. tone은 색이다(style.css). 색만으로 구분하지 않게 늘 글을 함께 둔다.
-class Badge(
-    val label: String,
-    val tone: String,
-) {
-    companion object {
-        fun of(task: Task, stage: TaskStage, pullRequest: PullRequest?): Badge = when {
-            stage != TaskStage.ENDED -> Badge(stage.label, stage.tone)
-            pullRequest?.state == PullRequestState.MERGED && task.status == TaskStatus.PR_OPENED -> Badge("병합됨", "good")
-            task.status == TaskStatus.PR_OPENED -> Badge("PR 닫힘", "plain")
-            task.status == TaskStatus.NO_CHANGES -> Badge("바꿀 것 없음", "plain")
-            else -> Badge("취소됨", "plain")
-        }
-    }
-}
-
-class PullRequestLink(
-    val number: Int,
-    val href: String,
-    // 열려 있는 PR의 CI. 아직 없으면 없다.
-    val ci: Badge?,
-) {
-    companion object {
-        fun of(pullRequest: PullRequest, repo: String) = PullRequestLink(
-            number = pullRequest.number,
-            href = "https://github.com/$repo/pull/${pullRequest.number}",
-            ci = pullRequest.ciStatus?.takeIf { pullRequest.state == PullRequestState.OPEN }?.let {
-                when (it) {
-                    CiStatus.RUNNING -> Badge("CI 도는 중", "running")
-                    CiStatus.PASSED -> Badge("CI 통과", "good")
-                    CiStatus.FAILED -> Badge("CI 실패", "critical")
-                    CiStatus.STOPPED -> Badge("CI 멈춤", "warning")
-                }
-            },
-        )
-    }
-}
-
-val TaskStage.label: String
-    get() = when (this) {
-        TaskStage.WAITING -> "대기"
-        TaskStage.RUNNING -> "실행 중"
-        TaskStage.REVIEW -> "검토할 PR"
-        TaskStage.FAILED -> "실패"
-        TaskStage.ENDED -> "끝남"
-    }
-
-val TaskStage.tone: String
-    get() = when (this) {
-        TaskStage.WAITING, TaskStage.ENDED -> "plain"
-        TaskStage.RUNNING -> "running"
-        TaskStage.REVIEW -> "warning"
-        TaskStage.FAILED -> "critical"
-    }

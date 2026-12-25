@@ -1,6 +1,32 @@
 package com.ade.api
 
+import com.ade.domain.ActiveAnalysisExistsException
+import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.AgentNotFoundException
+import com.ade.domain.AgentNotRegisteredException
+import com.ade.domain.AgentNotSuitableException
+import com.ade.domain.AgentRejectedException
+import com.ade.domain.AgentRejection
+import com.ade.domain.AnalysisNotCancelableException
+import com.ade.domain.AnalysisNotFoundException
 import com.ade.domain.AnalysisToolNames
+import com.ade.domain.AnotherTaskActiveException
+import com.ade.domain.DifferentAgentException
+import com.ade.domain.DifferentAnalysisAgentException
+import com.ade.domain.DifferentInstructionException
+import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.InstructionTooLongException
+import com.ade.domain.PriorProposalUndecidedException
+import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.ProposalAlreadyDecidedException
+import com.ade.domain.ProposalNotFoundException
+import com.ade.domain.QuestionAlreadyAnsweredException
+import com.ade.domain.QuestionNotFoundException
+import com.ade.domain.QuestionsUnansweredException
+import com.ade.domain.RepositoryNotAllowedException
+import com.ade.domain.TaskNotCancelableException
+import com.ade.domain.TaskNotFoundException
+import com.ade.domain.TaskNotRetryableException
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -68,4 +94,49 @@ enum class ErrorCode(
 
     // 예상하지 못한 오류. 원인은 응답에 싣지 않고 로그에만 남긴다.
     INTERNAL_ERROR("ADE-999", HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했습니다."),
+    ;
+
+    companion object {
+        // 기능이 거절한 이유에 맞는 코드. 예상하지 못한 예외면 null이다. API와 화면이 함께 쓴다.
+        fun of(e: Exception): ErrorCode? = when (e) {
+            is InvalidTaskRequestException -> INVALID_TASK_REQUEST
+            is RepositoryNotAllowedException -> REPOSITORY_NOT_ALLOWED
+            is TaskNotFoundException -> TASK_NOT_FOUND
+            is ActiveTaskExistsException -> TASK_SUBMIT_CONFLICT
+            is DifferentInstructionException -> DIFFERENT_INSTRUCTION
+            is TaskNotRetryableException -> TASK_NOT_RETRYABLE
+            is AnotherTaskActiveException -> ANOTHER_TASK_ACTIVE
+            is TaskNotCancelableException -> TASK_NOT_CANCELABLE
+            is InvalidAgentRequestException -> INVALID_AGENT_REQUEST
+            is AgentNotFoundException -> AGENT_NOT_FOUND
+            is AgentNotRegisteredException -> AGENT_NOT_REGISTERED
+            is AgentNotSuitableException -> AGENT_NOT_SUITABLE
+            is DifferentAgentException -> DIFFERENT_AGENT
+            is PriorTaskRejectedException -> PRIOR_TASK_REJECTED
+            is DifferentPriorTaskException -> DIFFERENT_PRIOR_TASK
+            is InvalidAnalysisRequestException -> INVALID_ANALYSIS_REQUEST
+            is AnalysisNotFoundException -> ANALYSIS_NOT_FOUND
+            is DifferentAnalysisAgentException -> DIFFERENT_ANALYSIS_AGENT
+            is ActiveAnalysisExistsException -> ANALYSIS_SUBMIT_CONFLICT
+            is AnalysisNotCancelableException -> ANALYSIS_NOT_CANCELABLE
+            is ProposalNotFoundException -> PROPOSAL_NOT_FOUND
+            is ProposalAlreadyDecidedException -> PROPOSAL_ALREADY_DECIDED
+            is InvalidAnswerException -> INVALID_ANSWER
+            is QuestionNotFoundException -> QUESTION_NOT_FOUND
+            is QuestionAlreadyAnsweredException -> QUESTION_ALREADY_ANSWERED
+            is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
+            is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
+            is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is AgentRejectedException -> when (e.rejection) {
+                AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
+                AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
+                AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> RESOURCE_BUDGET_TOO_SMALL
+                AgentRejection.TOOL_NOT_SUPPORTED -> TOOL_NOT_SUPPORTED
+                AgentRejection.MODEL_PRICE_NOT_REGISTERED -> MODEL_PRICE_NOT_REGISTERED
+                AgentRejection.EXECUTOR_CHANGED -> EXECUTOR_CHANGED
+                AgentRejection.FALLBACK_NOT_SUITABLE -> FALLBACK_NOT_SUITABLE
+            }
+            else -> null
+        }
+    }
 }

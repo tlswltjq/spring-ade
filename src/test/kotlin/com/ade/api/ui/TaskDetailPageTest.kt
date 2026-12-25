@@ -1,0 +1,161 @@
+package com.ade.api.ui
+
+import com.ade.MySqlTestConfiguration
+import com.ade.application.RegisterAgent
+import com.ade.testAgent
+import java.net.URI
+import java.net.http.HttpRequest
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+
+// 작업 상세 화면과, 거기서 취소하고 다시 맡기는 것.
+@Tag("db")
+@Import(MySqlTestConfiguration::class)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class TaskDetailPageTest(
+    @param:LocalServerPort private val port: Int,
+    @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val registerAgent: RegisterAgent,
+) {
+    private val client = PageClient(port)
+
+    @BeforeEach
+    @AfterEach
+    fun clean() {
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
+            .forEach { jdbcClient.sql("delete from $it").update() }
+        registerAgent.execute(testAgent(resource = "claude-main"))
+    }
+
+    @Test
+    @DisplayName("시도를 새 것부터 보여 주고, 쓴 token과 비용을 더한다. agent의 글에 든 HTML은 글자로만 보인다")
+    fun showsAttempts() {
+        insert("tsk_1", 1, "PR_OPENED")
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'PASSED', 2, utc_timestamp(6) - interval 3 hour)").update()
+        jdbcClient.sql(
+            "insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at, result, finished_at) values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6), 'PUSHED', utc_timestamp(6))",
+        ).update()
+        attempt("att_1", 1, "LIMIT_EXCEEDED", complete = false)
+        attempt("att_2", 2, "SUCCEEDED", finalResponse = "<script>alert(1)</script> & <b>끝</b>")
+        attempt("att_3", 3, "SUCCEEDED", fix = 1)
+        jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5), ('att_2', 'm1', 1, 2, 3, 4, 0.004), ('att_2', 'm2', 0, 0, 0, 0, null)").update()
+        jdbcClient.sql("insert into task_attempt_quota values ('att_2', 'five_hour', 0.41, 0.43, 'allowed', utc_timestamp(6) + interval 150 minute, 'claude-main', utc_timestamp(6))").update()
+        jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', './gradlew unitTest')").update()
+
+        val page: Page = client.get("/ui/tasks/tsk_1")
+
+        assertEquals(200, page.response.statusCode())
+        assertEquals("PR PR 7 열려 있음 CI 통과 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
+        assertEquals("쓴 token 1,010 , 추정 $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("쓴 token 1"))
+        assertEquals(
+            listOf("3번째 agent가 끝냄 CI 실패 고치기 (build) 1시간 전 , 1분", "2번째 agent가 끝냄 1시간 전 , 1분 , $0.01 미만", "1번째 사용 한도에 걸림 1시간 전 , 1분 , $1.50"),
+            page.lines.filter { "번째" in it },
+        )
+        assertTrue("<script>alert(1)</script> & <b>끝</b>" in page.text)
+        assertFalse("<script>alert" in page.html)
+        assertEquals("5시간 한도 41%에서 43%, 2시간 뒤 초기화", page.line("5시간"))
+        assertEquals("m2 0 0 0 0 모름", page.line("m2"))
+        assertEquals("auth: ./gradlew unitTest", page.line("auth"))
+        // 끝난 작업에는 버튼이 없다.
+        assertFalse("<button" in page.html)
+    }
+
+    @Test
+    @DisplayName("기다리는 이유를 보여 준다: 차례, 앞의 작업, 쓸 수 없는 자원, 등록하지 않은 에이전트")
+    fun showsWaits() {
+        insert("tsk_1", 1, "QUEUED")
+        assertEquals("차례를 기다립니다.", client.get("/ui/tasks/tsk_1").line("차례"))
+
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        val blocked: Page = client.get("/ui/tasks/tsk_2")
+        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기", blocked.line("앞의 작업"))
+        assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
+
+        // 구독은 한 번에 하나만 실행한다.
+        insert("tsk_3", 3, "RUNNING")
+        attempt("att_1", 1, "RUNNING", task = "tsk_3")
+        assertEquals("claude-main: 동시에 실행할 수 있는 만큼 실행 중입니다.", client.get("/ui/tasks/tsk_1").line("claude-main"))
+
+        registerAgent.execute(testAgent(resource = "claude-main", name = "other"))
+        assertFalse("기다리는 이유" in client.get("/ui/tasks/tsk_3").text)
+    }
+
+    @Test
+    @DisplayName("취소하고 다시 맡기면 그 작업의 화면으로 돌아온다. 할 수 있는 버튼만 보인다")
+    fun cancelsAndRetries() {
+        insert("tsk_1", 1, "QUEUED")
+        assertEquals(listOf("cancel"), buttons(client.get("/ui/tasks/tsk_1")))
+
+        assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/cancel"))
+        val canceled: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("#1 취소됨", "${canceled.line("#1")} ${canceled.lines[canceled.lines.indexOf("#1") + 1].substringBefore(" 다시")}")
+        assertEquals(listOf("retry"), buttons(canceled))
+
+        assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/retry"))
+        assertEquals("QUEUED", jdbcClient.sql("select status from task where id = 'tsk_1'").query(String::class.java).single())
+
+        // 실행 중이면 취소를 받아 두고, 받은 뒤에는 버튼이 없다.
+        insert("tsk_2", 2, "RUNNING")
+        assertEquals("302 /ui/tasks/tsk_2", post("/ui/tasks/tsk_2/cancel"))
+        val canceling: Page = client.get("/ui/tasks/tsk_2")
+        assertTrue("취소하는 중" in canceling.text)
+        assertEquals(emptyList<String>(), buttons(canceling))
+    }
+
+    @Test
+    @DisplayName("화면을 연 뒤에 상태가 바뀌어 할 수 없으면 이유를 보여 준다. 없는 작업은 404다")
+    fun explainsRejection() {
+        insert("tsk_1", 1, "FAILED", failureReason = "검증 실패\n자세한 출력")
+        insert("tsk_2", 1, "QUEUED")
+
+        assertEquals("302 /ui/tasks/tsk_1?error=ADE-008", post("/ui/tasks/tsk_1/cancel"))
+        assertEquals("302 /ui/tasks/tsk_1?error=ADE-007", post("/ui/tasks/tsk_1/retry"))
+        val page: Page = client.get("/ui/tasks/tsk_1?error=ADE-007")
+        assertEquals("같은 범위의 다른 작업이 진행 중입니다. 닫기", page.line("같은 범위"))
+        assertTrue("검증 실패\n자세한 출력" in page.html)
+        assertFalse("닫기" in client.get("/ui/tasks/tsk_1?error=x").text)
+
+        assertEquals("404", post("/ui/tasks/none/cancel"))
+        val missing: Page = client.get("/ui/tasks/none")
+        assertEquals("404 작업이 없습니다.", "${missing.response.statusCode()} ${missing.line("작업이")}")
+        assertEquals("405", client.get("/ui/tasks/tsk_1/cancel").response.statusCode().toString())
+    }
+
+    private fun buttons(page: Page): List<String> = Regex("<button id=\"([a-z]+)\"").findAll(page.html).map { it.groupValues[1] }.toList()
+
+    // 응답의 상태와, 옮겨 가라는 주소.
+    private fun post(path: String): String {
+        val page: Page = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).POST(HttpRequest.BodyPublishers.noBody()))
+        return listOfNotNull(page.response.statusCode().toString(), page.response.headers().firstValue("Location").orElse(null)).joinToString(" ")
+    }
+
+    private fun insert(id: String, issue: Int, status: String, after: String? = null, failureReason: String? = null) {
+        jdbcClient.sql(
+            "insert into task (id, repo, issue_number, scope, agent_name, after_task_id, base_branch, status, failure_reason, created_at, updated_at) " +
+                "values (:id, 'octo/sample', :issue, '', 'kotlin-backend', :after, 'develop', :status, :reason, utc_timestamp(6), utc_timestamp(6))",
+        ).param("id", id).param("issue", issue).param("after", after).param("status", status).param("reason", failureReason).update()
+    }
+
+    // 한 시간 전에 시작해 1분 동안 실행했다.
+    private fun attempt(id: String, number: Int, status: String, task: String = "tsk_1", fix: Int = 0, finalResponse: String? = null, complete: Boolean = true) {
+        jdbcClient.sql(
+            """
+            insert into task_attempt (id, task_id, attempt_number, fix_number, status, agent_name, executor, model, resource_name, billing, started_at, finished_at, final_response, usage_complete)
+            values (:id, :task, :number, :fix, :status, 'kotlin-backend', 'CLAUDE_CLI', 'm1', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6) - interval 60 minute,
+                    if(:status = 'RUNNING', null, utc_timestamp(6) - interval 59 minute), :response, :complete)
+            """,
+        ).param("id", id).param("task", task).param("number", number).param("fix", fix).param("status", status).param("response", finalResponse)
+            .param("complete", if (status == "RUNNING") null else complete).update()
+    }
+}

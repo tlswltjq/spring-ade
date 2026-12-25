@@ -19,6 +19,12 @@ class Times(
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
     }
 
+    // 시작한 때부터 끝난 때까지. 아직 끝나지 않았으면 지금까지다.
+    fun took(startedAt: Instant, finishedAt: Instant?): String {
+        val duration: Duration = Duration.between(startedAt, finishedAt ?: now)
+        return if (duration < Duration.ofMinutes(1)) "${maxOf(duration.toSeconds(), 0)}초" else rough(duration)
+    }
+
     companion object {
         private val FULL: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
@@ -34,4 +40,7 @@ class Times(
 class Moment(
     val text: String,
     val full: String,
-)
+) {
+    // 문장 안에서 쓴다. 예: 3분 전에, 방금.
+    val past: String get() = if (text.endsWith("전")) "${text}에" else text
+}

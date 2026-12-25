@@ -1,0 +1,235 @@
+package com.ade.api.ui
+
+import com.ade.domain.AttemptRecord
+import com.ade.domain.FixCause
+import com.ade.domain.FixResult
+import com.ade.domain.ModelUsage
+import com.ade.domain.PriorTask
+import com.ade.domain.PullRequest
+import com.ade.domain.QuotaUsage
+import com.ade.domain.Task
+import com.ade.domain.TaskDetail
+import com.ade.domain.TaskFix
+import com.ade.domain.TaskStatus
+import com.ade.domain.TaskWait
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+// 작업 상세 화면에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
+class TaskDetailPage(
+    val id: String,
+    val repo: String,
+    val repoHref: String,
+    val issue: Int,
+    val issueHref: String,
+    val scope: String?,
+    val badge: Badge,
+    // 취소를 받아 멈추는 중이다.
+    val canceling: Boolean,
+    val cancelable: Boolean,
+    val retryable: Boolean,
+    val failureReason: String?,
+    // 기다리는 작업일 때만 있다. 앞의 작업을 기다리면 waitsFor에, 아니면 이유가 waits에 있다.
+    val waits: List<String>,
+    val waitsFor: PriorTaskLink?,
+    val instruction: String?,
+    val agent: String?,
+    val baseBranch: String,
+    val submitted: Moment,
+    val updated: Moment,
+    val pullRequest: PullRequestDetail?,
+    // 모든 시도에서 쓴 것. 아직 쓴 것을 모르면 없다.
+    val total: UsageTotal?,
+    // 새 것부터다.
+    val attempts: List<AttemptDetail>,
+) {
+    companion object {
+        fun of(detail: TaskDetail, times: Times): TaskDetailPage = with(detail.history.task) {
+            TaskDetailPage(
+                id = id.value,
+                repo = repo,
+                repoHref = TaskListPage.href(repo, null),
+                issue = issueNumber,
+                issueHref = "https://github.com/$repo/issues/$issueNumber",
+                scope = scope,
+                badge = Badge.of(status, detail.pullRequest?.state),
+                canceling = cancelRequested,
+                cancelable = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested),
+                retryable = status == TaskStatus.FAILED || status == TaskStatus.CANCELED,
+                failureReason = failureReason,
+                waits = if (status == TaskStatus.QUEUED) waitsOf(detail.wait, times) else emptyList(),
+                waitsFor = detail.wait?.after?.let { PriorTaskLink.of(it) },
+                instruction = instruction,
+                agent = agentName,
+                baseBranch = baseBranch,
+                submitted = times.moment(createdAt),
+                updated = times.moment(updatedAt),
+                pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, this, times) },
+                total = UsageTotal.of(detail.history.attempts),
+                attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
+                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, latest = index == 0, times)
+                },
+            )
+        }
+
+        private fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
+            wait == null -> listOf("차례를 기다립니다.")
+            !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
+            else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).text}에 다시 봅니다." }.orEmpty()}" }
+        }
+    }
+}
+
+// 먼저 끝나야 할 작업.
+class PriorTaskLink(
+    val id: String,
+    val label: String,
+    val badge: Badge,
+) {
+    companion object {
+        fun of(prior: PriorTask) = with(prior.task) { PriorTaskLink(id.value, "#$issueNumber${scope?.let { " $it" }.orEmpty()}", Badge.of(status, prior.pullRequestState)) }
+    }
+}
+
+class PullRequestDetail(
+    val link: PullRequestLink,
+    val badge: Badge,
+    // 예: 2일 전에 열었습니다. 사람이 commit을 2개 더했습니다.
+    val summary: String,
+) {
+    companion object {
+        fun of(pullRequest: PullRequest, task: Task, times: Times) = PullRequestDetail(
+            link = PullRequestLink.of(pullRequest, task.repo),
+            badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("열려 있음", it.tone) else it },
+            summary = listOfNotNull(
+                "${times.moment(pullRequest.openedAt).past} 열었습니다.",
+                pullRequest.endedAt?.let { "${times.moment(it).past} 끝났습니다." },
+                pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
+            ).joinToString(" "),
+        )
+    }
+}
+
+class AttemptDetail(
+    val number: Int,
+    // 무엇을 하는 시도인지. 이슈를 맡은 첫 일이면 없다.
+    val fix: FixDetail?,
+    val badge: Badge,
+    // 처음부터 펼쳐 둔다.
+    val latest: Boolean,
+    val started: Moment,
+    val took: String,
+    // 예: kotlin-backend 2번 버전, claude-opus-5-6
+    val agent: String,
+    val resource: String,
+    val resourceReason: String?,
+    val failureReason: String?,
+    val finalResponse: String?,
+    val checks: List<String>,
+    val usage: UsageTotal?,
+    val models: List<ModelRow>,
+    val quotas: List<String>,
+) {
+    companion object {
+        fun of(attempt: AttemptRecord, fix: TaskFix?, latest: Boolean, times: Times) = with(attempt) {
+            AttemptDetail(
+                number = number,
+                fix = fix?.let { FixDetail.of(it) },
+                // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 작업의 실패한 이유에 있다.
+                badge = if (rejected) Badge("결과를 버림", "critical") else Badge.of(status),
+                latest = latest,
+                started = times.moment(startedAt),
+                took = times.took(startedAt, finishedAt),
+                agent = "$agentName${agentVersion?.let { " ${it}번 버전" }.orEmpty()}, $model",
+                resource = resourceName,
+                resourceReason = resourceReason,
+                failureReason = failureReason,
+                finalResponse = finalResponse,
+                checks = checks.map { "${it.directory}: ${it.command}" },
+                usage = UsageTotal.of(listOf(this)),
+                models = usage?.models.orEmpty().map { ModelRow.of(it) },
+                quotas = quotas.map { quotaOf(it, times) },
+            )
+        }
+
+        private fun quotaOf(quota: QuotaUsage, times: Times): String = with(quota) {
+            val used: String = listOfNotNull(firstUtilization, lastUtilization).map { percent(it) }.distinct().joinToString("에서 ").ifEmpty { "읽지 못함" }
+            "${quotaName(window)} $used${resetsAt?.let { ", ${times.moment(it).text} 초기화" }.orEmpty()}"
+        }
+    }
+}
+
+class FixDetail(
+    val label: String,
+    // 시킨 댓글의 주소. CI 실패면 없다.
+    val href: String?,
+    // 아직 끝나지 않았으면 없다.
+    val result: String?,
+) {
+    companion object {
+        fun of(fix: TaskFix): FixDetail {
+            val result: String? = when (fix.result) {
+                FixResult.PUSHED -> "고친 commit을 더함"
+                FixResult.NO_CHANGES -> "고칠 것 없음"
+                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해짐"
+                null -> null
+            }
+            return when (val cause: FixCause = fix.cause) {
+                is FixCause.CiFailure -> FixDetail("CI 실패 고치기 (${cause.jobs})", null, result)
+                is FixCause.ReviewRequest -> FixDetail("${cause.author}의 댓글에 대응", cause.url, result)
+            }
+        }
+    }
+}
+
+class UsageTotal(
+    val tokens: String,
+    // 모르는 모델이 있으면 아는 것만 더한다. 하나도 모르면 없다.
+    val cost: String?,
+    // 다 세지 못했다. 실제로는 더 썼을 수 있다.
+    val partial: Boolean,
+) {
+    companion object {
+        // 쓴 양을 아는 시도가 하나도 없으면 null이다.
+        fun of(attempts: List<AttemptRecord>): UsageTotal? {
+            val models: List<ModelUsage> = attempts.flatMap { it.usage?.models.orEmpty() }
+            if (models.isEmpty()) return null
+            return UsageTotal(
+                tokens = number(models.sumOf { it.inputTokens + it.outputTokens + it.cacheReadTokens + it.cacheWriteTokens }),
+                cost = models.mapNotNull { it.estimatedCostUsd }.takeIf { it.isNotEmpty() }?.let { costs -> usd(costs.reduce(BigDecimal::add)) },
+                // 실행 중인 시도는 끝나야 쓴 양을 안다. 자원을 쓰기 전에 끝난 시도도 있어 usage가 없는 것만으로는 덜 셌다고 하지 않는다.
+                partial = attempts.any { it.usage?.complete == false } || models.any { it.estimatedCostUsd == null },
+            )
+        }
+    }
+}
+
+class ModelRow(
+    val model: String,
+    val input: String,
+    val output: String,
+    val cacheRead: String,
+    val cacheWrite: String,
+    val cost: String,
+) {
+    companion object {
+        fun of(usage: ModelUsage) = with(usage) {
+            ModelRow(model, number(inputTokens), number(outputTokens), number(cacheReadTokens), number(cacheWriteTokens), estimatedCostUsd?.let { usd(it) } ?: "모름")
+        }
+    }
+}
+
+fun number(value: Long): String = "%,d".format(value)
+
+// 센트보다 작아도 0으로 보이지 않게 한다.
+fun usd(value: BigDecimal): String =
+    if (value.signum() > 0 && value < BigDecimal("0.01")) "\$0.01 미만" else "\$${"%,.2f".format(value.setScale(2, RoundingMode.HALF_UP))}"
+
+fun percent(value: BigDecimal): String = "${value.movePointRight(2).setScale(0, RoundingMode.HALF_UP)}%"
+
+// 한도의 종류. Claude Code가 알려 주는 이름이라 모르는 것이 올 수 있다.
+fun quotaName(window: String): String = when (window) {
+    "five_hour" -> "5시간 한도"
+    "seven_day" -> "7일 한도"
+    else -> window
+}

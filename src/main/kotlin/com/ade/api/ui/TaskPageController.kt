@@ -1,18 +1,29 @@
 package com.ade.api.ui
 
+import com.ade.api.ErrorCode
+import com.ade.application.CancelTask
+import com.ade.application.GetTask
 import com.ade.application.GetTaskBoard
+import com.ade.application.RetryTask
 import com.ade.domain.TaskFilter
+import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import java.time.Clock
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.servlet.mvc.support.RedirectAttributes
 
 // 작업의 화면. HTML은 templates/ui에 있다.
 @Controller
 class TaskPageController(
     private val getTaskBoard: GetTaskBoard,
+    private val getTask: GetTask,
+    private val cancelTask: CancelTask,
+    private val retryTask: RetryTask,
     private val clock: Clock,
 ) {
     @GetMapping("/", "/ui")
@@ -29,5 +40,31 @@ class TaskPageController(
         val filter = TaskFilter(repo?.ifBlank { null }, stage, maxOf(page, 1) - 1)
         model.addAttribute("page", TaskListPage.of(getTaskBoard.execute(filter), filter, Times(clock)))
         return "ui/tasks"
+    }
+
+    // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
+    @GetMapping("/ui/tasks/{id}")
+    fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
+        model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id)), Times(clock)))
+        model.addAttribute("error", ErrorCode.entries.find { it.code == error }?.detail)
+        return "ui/task"
+    }
+
+    @PostMapping("/ui/tasks/{id}/cancel")
+    fun cancel(@PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { cancelTask.execute(TaskId(id)) }
+
+    @PostMapping("/ui/tasks/{id}/retry")
+    fun retry(@PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { retryTask.execute(TaskId(id)) }
+
+    // 바꾼 뒤 그 작업의 화면으로 돌아간다. 화면을 연 뒤에 상태가 바뀌어 할 수 없게 됐으면 이유를 함께 보여 준다.
+    private fun change(redirect: RedirectAttributes, action: () -> Unit): String {
+        try {
+            action()
+        } catch (e: RuntimeException) {
+            val errorCode: ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.TASK_NOT_FOUND } ?: throw e
+            redirect.addAttribute("error", errorCode.code)
+        }
+        // {id}는 Spring이 이 요청의 주소에 있던 값으로 채운다.
+        return "redirect:/ui/tasks/{id}"
     }
 }

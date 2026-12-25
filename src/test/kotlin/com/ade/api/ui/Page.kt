@@ -14,10 +14,12 @@ class Page(
 
     // tag를 떼고 빈칸을 하나로 줄인 것. 표의 한 줄(tr)처럼 따로 보이는 것은 줄을 바꾼다.
     val lines: List<String> = HtmlUtils.htmlUnescape(
-        html.substringAfter("<main>").substringBefore("</main>").replace(Regex("\\s+"), " ").replace(Regex("</(tr|li|h1|h2|p|div|nav|dl|summary|details)>"), "\n").replace(Regex("<[^>]*>"), " "),
+        html.substringAfter("<main>").substringBefore("</main>").replace(Regex("\\s+"), " ").replace(Regex("</(tr|li|h1|h2|h3|pre|p|div|nav|dl|summary|details)>"), "\n").replace(Regex("<[^>]*>"), " "),
     ).lines().map { it.trim().replace(Regex(" +"), " ") }.filter { it.isNotEmpty() }
 
-    fun line(start: String): String = checkNotNull(lines.find { it.startsWith(start) }) { "\"$start\"로 시작하는 줄이 없습니다:\n${lines.joinToString("\n")}" }
+    val text: String = lines.joinToString("\n")
+
+    fun line(start: String): String = checkNotNull(lines.find { it.startsWith(start) }) { "\"$start\"로 시작하는 줄이 없습니다:\n$text" }
 
     // 그 id의 link가 가리키는 주소.
     fun href(id: String): String = HtmlUtils.htmlUnescape(checkNotNull(Regex("<a [^>]*id=\"${Regex.escape(id)}\"[^>]*>").find(html)) { "$id 링크가 없습니다." }.value.substringAfter("href=\"").substringBefore("\""))
