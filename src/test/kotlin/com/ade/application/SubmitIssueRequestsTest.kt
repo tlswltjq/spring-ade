@@ -11,7 +11,12 @@ import com.ade.domain.AgentResult
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
 import com.ade.domain.Remark
+import com.ade.domain.Submission
+import com.ade.domain.TargetRepository
+import com.ade.domain.Task
 import com.ade.domain.TaskId
+import com.ade.domain.TaskOrder
+import com.ade.domain.TaskSubmitter
 import com.ade.testAgent
 import java.time.Duration
 import java.time.Instant
@@ -35,6 +40,7 @@ class SubmitIssueRequestsTest(
     @param:Autowired private val submitIssueRequests: SubmitIssueRequests,
     @param:Autowired private val sendReplies: SendReplies,
     @param:Autowired private val submitTask: SubmitTask,
+    @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val runNextTask: RunNextTask,
@@ -58,6 +64,8 @@ class SubmitIssueRequestsTest(
         comments.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
         submitIssueRequests.execute()
+        // 이 컴퓨터의 시계가 아니라 GitHub의 시계로 적는다.
+        assertEquals("2026-01-02 03:04:05", rows("select date_format(started_at, '%Y-%m-%d %H:%i:%s') from issue_watch").single())
         jdbcClient.sql("update issue_watch set started_at = :at, read_until = :at").param("at", startedAt.toString().removeSuffix("Z")).update()
     }
 
@@ -126,6 +134,43 @@ class SubmitIssueRequestsTest(
         assertEquals(listOf("1|-|가|kotlin-backend|QUEUED"), tasks())
         assertEquals(3, comments.written.size)
         listOf("다른 지시로 맡은 작업이 진행 중", "맡았다", "4000자까지").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
+    }
+
+    @Test
+    @DisplayName("연 PR을 고치는 중이면 맡지 않고 그렇게 답한다. 고치기가 끝난 뒤에 쓰면 새 작업이다")
+    fun refusesDuringFix() {
+        post(1, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        runNextTask.execute()
+        jdbcClient.sql("update task set status = 'QUEUED', fix_number = 1").update()
+        post(1, "/ade", minute = 2)
+        submitIssueRequests.execute()
+        jdbcClient.sql("update task set status = 'PR_OPENED'").update()
+        post(1, "/ade", minute = 3)
+        repeat(2) { submitIssueRequests.execute() }
+
+        sendReplies.execute()
+
+        assertEquals(listOf("PR_OPENED", "QUEUED"), rows("select status from task order by created_at"))
+        assertEquals(4, comments.written.size, comments.written.toString())
+        assertTrue("고치는 중이다" in comments.written[2], comments.written[2])
+        assertTrue("맡았다" in comments.written[3], comments.written[3])
+    }
+
+    @Test
+    @DisplayName("진행 중인 작업에 이으려는 순간에 그 작업이 끝나면 새 작업을 만든다")
+    fun submitsAgainWhenActiveEnds() {
+        val order = TaskOrder(TargetRepository("octo/sample", "develop", image = "none", checks = emptyList()), 1, scope = null, instruction = null, "kotlin-backend", after = null)
+        val first: Task = taskSubmitter.submit(order).task
+        var calls = 0
+
+        val again: Submission = taskSubmitter.submit(order, before = {
+            // 두 번째는 앞의 작업을 읽은 뒤다. 다른 트랜잭션이 그 작업을 끝낸다.
+            if (++calls == 2) Thread.ofVirtual().start { jdbcClient.sql("update task set status = 'NO_CHANGES'").update() }.join()
+        })
+
+        assertEquals("true 3", "${again.created} $calls")
+        assertEquals(listOf("${first.id.value} NO_CHANGES", "${again.task.id.value} QUEUED"), rows("select concat(id, ' ', status) from task order by created_at"))
     }
 
     @Test

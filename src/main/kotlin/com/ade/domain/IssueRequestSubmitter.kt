@@ -5,7 +5,6 @@ import com.ade.storage.IssueRequestRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -38,13 +37,19 @@ class IssueRequestSubmitter(
 
     private fun submitAll(repository: TargetRepository) {
         val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
-            // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다. GitHub의 시각은 초 단위다.
-            ?: return transactionTemplate.executeWithoutResult { issueRequestRepository.startWatch(repository.name, Instant.now(clock).truncatedTo(ChronoUnit.SECONDS)) }
+            ?: return startWatch(repository)
         val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
         // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
         val results: List<Boolean> = comments.filter { isNewRequest(it, watch) }.map { submitSafely(repository, it) }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
         if (false !in results && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
+    }
+
+    // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다.
+    // 댓글을 쓴 때와 견주므로 GitHub의 시계로 적는다. 이 컴퓨터의 시계가 빠르면 그사이의 댓글을 놓친다.
+    private fun startWatch(repository: TargetRepository) {
+        val now: Instant = issueComments.currentTime(repository.name)
+        transactionTemplate.executeWithoutResult { issueRequestRepository.startWatch(repository.name, now) }
     }
 
     private fun isNewRequest(comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
@@ -67,12 +72,16 @@ class IssueRequestSubmitter(
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(null), after = null)
             taskSubmitter.submit(order, after = { task ->
+                // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
+                if (task.fixNumber > 0) throw FixInProgressException()
                 issueRequestRepository.append(comment.remark.url, task.id, Instant.now(clock))
                 issueReporter.accepted(task)
             })
             return
         } catch (_: InstructionTooLongException) {
             "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
+        } catch (_: FixInProgressException) {
+            FIXING
         } catch (_: DifferentInstructionException) {
             ANOTHER_ACTIVE
         } catch (_: DifferentAgentException) {
@@ -92,11 +101,14 @@ class IssueRequestSubmitter(
 
     private class InstructionTooLongException : RuntimeException()
 
+    private class FixInProgressException : RuntimeException()
+
     companion object {
         // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
         private val OVERLAP: Duration = Duration.ofMinutes(1)
 
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
+        private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
     }
 }

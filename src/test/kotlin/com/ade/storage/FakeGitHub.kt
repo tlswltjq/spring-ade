@@ -79,6 +79,9 @@ class FakeGitHub : AutoCloseable {
     val url: String = "http://127.0.0.1:${server.address.port}"
 
     init {
+        server.createContext("/repos/octo/sample") { exchange ->
+            if (exchange.requestURI.path == "/repos/octo/sample") exchange.answer(200, mapOf("full_name" to "octo/sample")) else exchange.answer(404, mapOf("message" to "Not Found"))
+        }
         server.createContext("/repos/octo/sample/issues/") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             val path: String = exchange.requestURI.path.substringAfter("/issues/")

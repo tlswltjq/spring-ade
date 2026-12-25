@@ -7,6 +7,7 @@ import com.ade.domain.IssueComments
 import com.ade.domain.PostedComment
 import com.ade.domain.Remark
 import com.fasterxml.jackson.annotation.JsonProperty
+import java.net.URI
 import java.time.Instant
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
@@ -22,12 +23,37 @@ class HttpIssueComments(
     private val restClient: RestClient = gitHubRestClient(gitHubConnection)
 
     // 저장소에 한 번만 묻는다. 이슈마다 묻지 않는다.
-    override fun findSince(repo: String, since: Instant): List<PostedComment> =
-        restClient.getAll("/repos/$repo/issues/comments?since=$since&sort=updated&direction=asc", LIST).map {
+    // 읽는 사이에 누가 앞의 댓글을 고치거나 지우면 뒤의 것이 한 칸씩 당겨져, 쪽 번호로 이어 읽으면 하나를 놓친다. 마지막으로 읽은 때부터 이어 읽는다.
+    override fun findSince(repo: String, since: Instant): List<PostedComment> {
+        val found: MutableMap<String, CommentJson> = linkedMapOf()
+        var from: Instant = since
+        var number = 1
+        do {
+            val page: List<CommentJson> = restClient.getPage("/repos/$repo/issues/comments?since=$from&sort=updated&direction=asc&", number, LIST)
+            // 그사이 고쳤으면 새것을 뒤에 둔다.
+            page.forEach {
+                found.remove(it.htmlUrl)
+                found[it.htmlUrl] = it
+            }
+            val last: Instant? = page.lastOrNull()?.updatedAt
+            // 한 쪽이 모두 같은 때의 것이면 쪽 번호로 넘어간다.
+            if (last != null && last.isAfter(from)) {
+                from = last
+                number = 1
+            } else {
+                number++
+            }
+        } while (page.size == PAGE_SIZE)
+        return found.values.map {
             val author = IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation)
-            // PR의 댓글도 issue_url은 이슈의 주소다. 사람이 보는 주소로 가른다.
-            PostedComment(it.issueUrl.substringAfterLast('/').toInt(), "/pull/" in it.htmlUrl, Remark(it.htmlUrl, author, it.body.orEmpty(), it.createdAt), it.updatedAt)
+            PostedComment(it.issueUrl.substringAfterLast('/').toInt(), it.isPullRequest, Remark(it.htmlUrl, author, it.body.orEmpty(), it.createdAt), it.updatedAt)
         }
+    }
+
+    override fun currentTime(repo: String): Instant = restClient.get().uri("/repos/$repo").exchange { _, response ->
+        check(response.statusCode.value() == 200) { "status=${response.statusCode}" }
+        Instant.ofEpochMilli(response.headers.date).also { check(it.isAfter(Instant.EPOCH)) { "응답에 시각이 없다" } }
+    }
 
     override fun contains(repo: String, number: Int, mark: String): Boolean = restClient.getAll("/repos/$repo/issues/$number/comments", LIST).any { mark in it.body.orEmpty() }
 
@@ -46,7 +72,10 @@ class HttpIssueComments(
         @param:JsonProperty("author_association") val authorAssociation: String,
         @param:JsonProperty("created_at") val createdAt: Instant,
         @param:JsonProperty("updated_at") val updatedAt: Instant,
-    )
+    ) {
+        // PR의 댓글도 issue_url은 이슈의 주소다. 사람이 보는 주소로 가른다. 저장소의 이름도 pull일 수 있어 그 다음 자리를 본다. 예: "/owner/name/pull/4"
+        val isPullRequest: Boolean get() = URI(htmlUrl).path.split('/')[3] == "pull"
+    }
 
     private class UserJson(val login: String)
 

@@ -93,7 +93,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 이슈에 댓글로 맡길 때
 
-`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가 상태를 바꾸면서 `IssueReporter`로 적는다.
+`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가 상태를 바꾸면서 `IssueReporter`로 적는다.
 
 ### PR을 연 뒤에 고칠 때
 

@@ -15,7 +15,12 @@ class Issue(
         appendLine("제목: $title\n")
         appendLine("${body.ifBlank { "(본문 없음)" }}\n")
         comments.filter { it.author.trusted }.forEach {
-            appendLine("--- ${if (Reply.MARK in it.body) "서버가 단 답" else "댓글"}: ${it.author.login}, ${it.createdAt}\n")
+            val kind: String = when {
+                Reply.MARK in it.body -> "서버가 단 답"
+                Remark.isRequest(it.body) -> "서버에 시킨 말"
+                else -> "댓글"
+            }
+            appendLine("--- $kind: ${it.author.login}, ${it.createdAt}\n")
             appendLine("${it.body.replace(Reply.MARK_LINE, "").trim()}\n")
         }
     }

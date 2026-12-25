@@ -13,7 +13,7 @@ class Remark(
     val line: RemarkedLine? = null,
 ) {
     // 서버에 시킨 것. "/ade"로 시작한다.
-    val isRequest: Boolean = REQUEST.containsMatchIn(body)
+    val isRequest: Boolean = isRequest(body)
 
     // 시킨 말. "/ade"만 적었으면 비어 있다.
     val text: String = body.replaceFirst(REQUEST, "").trim()
@@ -23,6 +23,8 @@ class Remark(
 
     companion object {
         private val REQUEST = Regex("""^\s*/ade(?=\s|$)""")
+
+        fun isRequest(body: String): Boolean = REQUEST.containsMatchIn(body)
     }
 }
 

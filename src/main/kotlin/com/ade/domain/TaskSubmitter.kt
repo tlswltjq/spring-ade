@@ -59,11 +59,12 @@ class TaskSubmitter(
                     if (active.after != order.after) {
                         throw DifferentPriorTaskException()
                     }
-                    transactionTemplate.executeWithoutResult {
+                    // 읽은 뒤에 끝났을 수 있다. 잠그고 다시 보아, 끝난 작업에 잇지 않는다.
+                    val joined: Task? = transactionTemplate.execute {
                         before()
-                        after(active)
+                        taskRepository.lock(active.id)?.takeUnless { it.status.isEnded }?.also(after)
                     }
-                    return Submission(active, created = false)
+                    if (joined != null) return Submission(joined, created = false)
                 }
             }
         }

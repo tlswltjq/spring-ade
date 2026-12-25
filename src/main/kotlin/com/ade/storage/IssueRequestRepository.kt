@@ -32,6 +32,7 @@ class IssueRequestRepository(
     fun exists(commentUrl: String): Boolean =
         jdbcClient.sql("select count(*) from issue_request where comment_url = ?").param(commentUrl).query(Int::class.java).single() > 0
 
-    // 댓글로 맡긴 작업인지.
-    fun exists(taskId: TaskId): Boolean = jdbcClient.sql("select count(*) from issue_request where task_id = ?").param(taskId.value).query(Int::class.java).single() > 0
+    // 댓글로 맡긴 작업인지. 작업을 끝내는 트랜잭션이 먼저 시작했어도 그사이 저장한 것이 보이게 잠그며 읽는다.
+    fun exists(taskId: TaskId): Boolean =
+        jdbcClient.sql("select comment_url from issue_request where task_id = ? limit 1 for share").param(taskId.value).query(String::class.java).optional().isPresent
 }

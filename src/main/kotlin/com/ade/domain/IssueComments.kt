@@ -16,6 +16,9 @@ interface IssueComments {
     // since나 그 뒤에 쓰거나 고친 저장소의 댓글 모두. 바뀐 차례대로다. review와 줄에 단 댓글은 없다.
     fun findSince(repo: String, since: Instant): List<PostedComment>
 
+    // GitHub의 시계로 지금. 초 단위다.
+    fun currentTime(repo: String): Instant
+
     // 이슈나 PR에 이 표시가 든 댓글이 있는지.
     fun contains(repo: String, number: Int, mark: String): Boolean
 

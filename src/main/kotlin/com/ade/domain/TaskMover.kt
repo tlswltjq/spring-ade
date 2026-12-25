@@ -47,7 +47,7 @@ class TaskMover(
 
     // GitHub에서 시킨 사람은 서버의 API를 보지 않는다. PR을 고친 것의 다른 결과는 FixFinisher가 알린다.
     private fun report(moved: Task) {
-        if (moved.fixNumber == 0 && moved.status in ENDED) issueReporter.ended(moved)
+        if (moved.fixNumber == 0 && moved.status.isEnded) issueReporter.ended(moved)
         if (moved.fixNumber > 0 && moved.status == TaskStatus.FAILED) fixReporter.failed(moved)
     }
 
@@ -66,6 +66,5 @@ class TaskMover(
     }
 
     companion object {
-        private val ENDED: Set<TaskStatus> = setOf(TaskStatus.PR_OPENED, TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED)
     }
 }

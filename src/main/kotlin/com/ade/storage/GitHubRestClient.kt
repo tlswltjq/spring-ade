@@ -31,13 +31,17 @@ fun <T : Any> RestClient.getAll(path: String, type: ParameterizedTypeReference<L
     val found: MutableList<T> = mutableListOf()
     val separator: String = if ('?' in path) "&" else "?"
     do {
-        val page: List<T> = get().uri("$path${separator}per_page=$PAGE_SIZE&page=${found.size / PAGE_SIZE + 1}").exchange { _, response ->
-            check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
-            checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
-        }
+        val page: List<T> = getPage("$path$separator", found.size / PAGE_SIZE + 1, type)
         found += page
     } while (page.size == PAGE_SIZE)
     return found
 }
 
-private const val PAGE_SIZE = 100
+// 목록의 한 쪽. 번호는 1부터다. path는 "?"나 "&"로 끝난다. PAGE_SIZE개보다 적으면 마지막 쪽이다.
+fun <T : Any> RestClient.getPage(path: String, number: Int, type: ParameterizedTypeReference<List<T>>): List<T> =
+    get().uri("${path}per_page=$PAGE_SIZE&page=$number").exchange { _, response ->
+        check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+        checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
+    }
+
+const val PAGE_SIZE = 100

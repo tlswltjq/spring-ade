@@ -212,6 +212,8 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         return posted.filter { !it.updatedAt.isBefore(since) }.sortedBy { it.updatedAt }
     }
 
+    override fun currentTime(repo: String): Instant = Instant.parse("2026-01-02T03:04:05Z")
+
     override fun contains(repo: String, number: Int, mark: String): Boolean = written.any { mark in it }
 
     override fun write(repo: String, number: Int, body: String) {

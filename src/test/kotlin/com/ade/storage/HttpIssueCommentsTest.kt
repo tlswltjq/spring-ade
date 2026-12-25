@@ -4,6 +4,7 @@ import com.ade.domain.GitHubConnection
 import com.ade.domain.PostedComment
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.jupiter.api.AfterEach
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test
 class HttpIssueCommentsTest {
     private var answers: List<String> = emptyList()
     private var writeStatus = 201
+    private var afterRead: () -> Unit = {}
     private val requests: MutableList<String> = CopyOnWriteArrayList()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val comments = HttpIssueComments(GitHubConnection("http://127.0.0.1:${server.address.port}", "", "token"))
@@ -27,10 +29,13 @@ class HttpIssueCommentsTest {
         server.createContext("/") { exchange ->
             val isWrite: Boolean = exchange.requestMethod == "POST"
             requests += "${exchange.requestURI} ${exchange.requestBody.readAllBytes().decodeToString()}".trim()
-            val page: Int = exchange.requestURI.query?.substringAfter("&page=")?.toInt() ?: 1
-            val body: String = if (isWrite) "{}" else answers.drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
+            val query: String = exchange.requestURI.query.orEmpty()
+            val page: Int = if ("page=" in query) query.substringAfter("&page=").toInt() else 1
+            val since: String = query.substringAfter("since=", "").substringBefore("&")
+            val body: String = if (isWrite) "{}" else answers.filter { it.substringAfter("updated_at\":\"").substringBefore('"') >= since }.drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(if (isWrite) writeStatus else 200, body.toByteArray().size.toLong())
+            if (!isWrite) afterRead()
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
         server.start()
@@ -48,7 +53,7 @@ class HttpIssueCommentsTest {
         val found: List<PostedComment> = comments.findSince("octo/sample", Instant.parse("2026-01-01T00:00:00Z"))
 
         assertEquals(
-            listOf(1, 2).map { "/repos/octo/sample/issues/comments?since=2026-01-01T00:00:00Z&sort=updated&direction=asc&per_page=100&page=$it" },
+            listOf("00:00" to 1, "02:00" to 1, "02:00" to 2).map { (since, page) -> "/repos/octo/sample/issues/comments?since=2026-01-01T00:${since}Z&sort=updated&direction=asc&per_page=100&page=$page" },
             requests,
         )
         assertEquals(101, found.size)
@@ -56,6 +61,33 @@ class HttpIssueCommentsTest {
             listOf("3 false octo true 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글", "4 true ghost false 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글"),
             found.takeLast(2).map { "${it.issueNumber} ${it.isPullRequest} ${it.remark.author.login} ${it.remark.author.trusted} ${it.remark.writtenAt} ${it.updatedAt} ${it.remark.body}" },
         )
+    }
+
+    @Test
+    @DisplayName("읽는 사이에 앞의 댓글을 고치거나 지워도 뒤의 댓글을 놓치지 않는다")
+    fun readsWhileListChanges() {
+        fun at(index: Int): String = Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index.toLong()).toString()
+        answers = List(250) { comment("https://github.com/octo/sample/issues/3#issuecomment-$it", number = 3, updatedAt = at(it)) }
+        // 첫 쪽을 준 뒤 하나를 지우고 하나를 고친다.
+        afterRead = {
+            afterRead = {}
+            answers = answers.drop(2) + comment("https://github.com/octo/sample/issues/3#issuecomment-1", number = 3, updatedAt = at(300))
+        }
+
+        val found: List<PostedComment> = comments.findSince("octo/sample", Instant.parse("2026-01-01T00:00:00Z"))
+
+        assertEquals(List(250) { it }.toSet(), found.map { it.remark.url.substringAfterLast('-').toInt() }.toSet())
+        assertEquals("250 ${at(300)}", "${found.size} ${found.last().updatedAt}")
+    }
+
+    @Test
+    @DisplayName("이름이 pull인 저장소에서도 이슈와 PR을 가르고, 시각은 GitHub의 것을 쓴다")
+    fun separatesByPath() {
+        answers = listOf("issues", "pull").map { comment("https://github.com/octo/pull/$it/3#issuecomment-1$it", number = 3) }
+        assertEquals(listOf(false, true), comments.findSince("octo/pull", Instant.EPOCH).map { it.isPullRequest })
+
+        val now: Instant = comments.currentTime("octo/pull")
+        assertTrue(Duration.between(now, Instant.now()).abs() < Duration.ofSeconds(5), "$now")
     }
 
     @Test
@@ -72,7 +104,7 @@ class HttpIssueCommentsTest {
         assertThrows(IllegalStateException::class.java) { comments.write("octo/sample", 3, "답") }
     }
 
-    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo"}""", association: String = "OWNER"): String =
+    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo"}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
         """{"html_url":"$url","issue_url":"https://api.github.com/repos/octo/sample/issues/$number","body":"$body","user":$user,"author_association":"$association",""" +
-            """"created_at":"2026-01-01T00:01:00Z","updated_at":"2026-01-01T00:02:00Z"}"""
+            """"created_at":"2026-01-01T00:01:00Z","updated_at":"$updatedAt"}"""
 }
