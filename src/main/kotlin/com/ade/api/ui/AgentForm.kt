@@ -31,7 +31,7 @@ class AgentForm(
     fun toRequest(current: AgentProfile?): AgentRequest = AgentRequest(
         executor = written(executor)?.let { value -> AgentExecutor.entries.find { it.name == value } ?: throw InvalidAgentRequestException("실행기가 올바르지 않습니다.") },
         model = written(model),
-        role = if (current != null && normalize(role) == normalize(current.role)) current.role else normalize(role),
+        role = if (current != null && fromTextarea(role) == fromTextarea(current.role)) current.role else fromTextarea(role),
         allowedTools = lines(allowedTools),
         selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원을 고르는 방식이 올바르지 않습니다.") },
         resources = lines(resources),
@@ -63,12 +63,13 @@ class AgentForm(
 
         private fun numberOf(value: String): BigDecimal? = value.toBigDecimalOrNull()
 
-        // browser는 줄바꿈을 CRLF로 바꿔 보내고 맨 앞의 줄바꿈은 버린다.
-        private fun normalize(role: String?): String? = role?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()?.ifEmpty { null }
-
         private fun lines(value: String): List<String>? = value.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { null }
     }
 }
+
+// 여러 줄을 적는 칸(textarea)의 글. 비웠으면 null이다. browser는 줄바꿈을 CRLF로 바꿔 보내고 맨 앞의 줄바꿈은 버린다.
+// 채워 둔 글을 고쳤는지 볼 때는 원래 글에도 똑같이 한 뒤에 비교한다.
+fun fromTextarea(value: String?): String? = value?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()?.ifEmpty { null }
 
 class AgentFormPage(
     val form: AgentForm,

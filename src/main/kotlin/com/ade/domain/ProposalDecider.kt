@@ -29,7 +29,7 @@ class ProposalDecider(
         // 그 뒤에 설정이 바뀌었어도 앞의 결과를 돌려준다. 저장소와 에이전트를 확인하기 전에 본다.
         found.decision?.let { return acceptedBefore(it, chosenScope, chosenInstruction, agentName, after) }
         // 답은 한번 정하면 바뀌지 않아, 잠그지 않고 읽어도 된다.
-        if (record.questions.any { it.answer == null }) throw QuestionsUnansweredException()
+        if (record.unanswered) throw QuestionsUnansweredException()
         if (chosenInstruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
 
         val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName), after ?: findPriorTask(record, found))
@@ -59,12 +59,10 @@ class ProposalDecider(
 
     private fun AnalysisRecord.find(number: Int): ProposalRecord = proposals.find { it.number == number } ?: throw ProposalNotFoundException()
 
-    // 먼저 할 제안을 맡겨서 만들어진 작업. 그 제안을 버렸으면, 그것이 기다리려던 제안을 기다린다. 남은 것이 없으면 null이다.
-    // 정한 것은 바뀌지 않아, 잠그지 않고 읽어도 된다.
+    // 먼저 할 제안을 맡겨서 만들어진 작업. 기다릴 것이 없으면 null이다. 정한 것은 바뀌지 않아, 잠그지 않고 읽어도 된다.
     private fun findPriorTask(record: AnalysisRecord, proposal: ProposalRecord): TaskId? {
-        val prior: ProposalRecord = proposal.proposal.after?.let { record.find(it) } ?: return null
-        val decision: ProposalDecision = prior.decision ?: throw PriorProposalUndecidedException()
-        return if (decision.type == ProposalDecisionType.DISCARDED) findPriorTask(record, prior) else decision.taskId
+        val prior: ProposalRecord = record.findPrior(proposal) ?: return null
+        return (prior.decision ?: throw PriorProposalUndecidedException()).taskId
     }
 
     // edited는 사람이 고친 지시다. 답을 바꾸고 싶으면 여기에 적으므로, 앞서 한 답보다 이것을 따르게 한다.

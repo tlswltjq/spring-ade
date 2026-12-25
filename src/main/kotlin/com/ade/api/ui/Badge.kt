@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import com.ade.domain.AnalysisStatus
 import com.ade.domain.AttemptStatus
 import com.ade.domain.CiStatus
 import com.ade.domain.PullRequest
@@ -32,6 +33,20 @@ class Badge(
             AttemptStatus.LIMIT_EXCEEDED -> Badge("사용 한도에 걸림", "warning")
             AttemptStatus.CANCELED -> Badge("취소됨", "plain")
             AttemptStatus.INTERRUPTED -> Badge("서버가 멈춤", "warning")
+        }
+
+        // proposals는 분석이 낸 제안의 수, undecided는 그 가운데 아직 정하지 않은 것이다.
+        fun of(status: AnalysisStatus, proposals: Int, undecided: Int): Badge = when (status) {
+            AnalysisStatus.QUEUED -> Badge("대기", "plain")
+            AnalysisStatus.RUNNING -> Badge("분석 중", "running")
+            AnalysisStatus.SUCCEEDED -> when {
+                undecided > 0 -> Badge("고를 제안", "warning")
+                proposals > 0 -> Badge("다 고름", "good")
+                else -> Badge("제안 없음", "plain")
+            }
+            AnalysisStatus.FAILED -> Badge("실패", "critical")
+            AnalysisStatus.INTERRUPTED -> Badge("서버가 멈춤", "warning")
+            AnalysisStatus.CANCELED -> Badge("취소됨", "plain")
         }
     }
 }
