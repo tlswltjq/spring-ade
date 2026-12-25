@@ -408,10 +408,22 @@ curl localhost:8080/analyses/<id>
 - 접수하면 201과 `QUEUED` 분석을 돌려준다. 같은 이슈의 분석이 진행 중(`QUEUED`, `RUNNING`)이면 새로 만들지 않고 200과 그 분석을 돌려준다. 그 분석의 에이전트가 다르면 409다.
 - 작업과 다른 thread에서 하나씩 실행한다. 자원의 자리와 예산은 작업과 함께 나눠 쓴다. 자리나 예산이 없으면 기다린다. 예산은 저절로 돌아오지 않으므로, 남은 금액이 상한의 1.2배보다 적으면 `budget-usd`를 올려야 실행된다. 지금 쓸 수 없는 이유는 작업과 같이 `waiting`에서 본다. 차례만 기다리면 `null`이다.
 - 모델은 저장소의 기준 branch와 같은 저장소의 이슈를 읽기만 한다. 이슈는 저장소에 권한이 있는 사람이 쓴 글만 본다.
-- 끝나면 `SUCCEEDED`이고 `summary`와 `proposals`가 있다. 제안마다 `scope`, `instruction`, 묶은 이유(`reason`), 근거로 읽은 파일(`evidenceFiles`)이 있다. 바꿀 것이 없다고 보았으면 `proposals`가 비어 있고 `summary`에 이유가 있다.
+- 끝나면 `SUCCEEDED`이고 `summary`와 `proposals`가 있다. 제안마다 `scope`, `instruction`, 묶은 이유(`reason`), 근거로 읽은 파일(`evidenceFiles`), 먼저 병합되어야 하는 제안의 번호(`after`)가 있다. 사람이 먼저 정해야 하는 것이 있으면 `questions`에 있다. 바꿀 것이 없다고 보았으면 `proposals`가 비어 있고 `summary`에 이유가 있다.
 - 시간과 금액의 상한은 에이전트에, 모델 호출 수(40번)와 도구 호출 수(150번)의 상한은 설정 `ade.analysis`에 있다. 하나라도 닿으면 `FAILED`이고 `failureReason`에 남는다. 다음 호출이 예약한 금액(상한의 1.2배)을 넘길 수 있으면 미리 멈춘다.
 - 분석하는 중에 서버가 멈추면 `INTERRUPTED`로 끝난다. 쓴 양을 알 수 없어 예약한 금액을 모두 예산에서 뺀다. 저절로 다시 실행하지 않으므로 필요하면 새로 맡긴다.
 - `POST /analyses/<id>/cancel`로 취소한다. 기다리던 분석은 바로 `CANCELED`가 되고 200이다. 실행 중이면 202로 받아 두고, 이미 보낸 모델 호출의 답을 받은 뒤에 멈춘다. 답을 기다리지 않고 끊으면 쓴 token을 알 수 없기 때문이다. 취소를 받은 뒤에 나온 제안은 저장하지 않는다. 그사이 서버가 멈췄어도 `INTERRUPTED`가 아니라 `CANCELED`로 끝나고, 이때는 예약한 금액을 모두 뺀다. 이미 끝난 분석이면 409다.
+
+`questions`가 있으면 먼저 답한다. 번호는 `questions`의 `number`다.
+
+```
+curl -X POST localhost:8080/analyses/<id>/questions/1/answer -H 'Content-Type: application/json' -d '{"option":1}'
+curl -X POST localhost:8080/analyses/<id>/questions/2/answer -H 'Content-Type: application/json' -d '{"text":"둘 다 아니고 이렇게 한다"}'
+```
+
+- 질문마다 선택지(`options`)와 추천(`recommended`, 1부터 센 번호), 이유(`reason`)가 있다. 선택지의 번호(`option`)나 다른 답(`text`, 500자까지) 가운데 하나만 적는다. 질문은 3개까지다.
+- 답은 그 분석의 제안을 맡길 때마다 지시 뒤에 질문과 함께 붙는다. 답하지 않은 질문이 하나라도 있으면 제안을 맡길 수 없고 409다. 버리는 것은 된다.
+- 한번 답하면 바꿀 수 없다. 같은 답을 다시 보내면 200이고, 다르게 답하면 409다. 바꾸려면 제안을 맡길 때 `instruction`에 적거나 새로 분석한다. 고친 `instruction`이 답과 다르면 agent는 `instruction`을 따른다. 질문과 답을 붙인 길이가 4000자를 넘으면 400이다.
+- 답에 따라 작업이 통째로 달라지면 모델은 제안 없이 질문만 낸다. 이때는 이슈에 답을 적고 새로 분석한다.
 
 제안은 사람이 고른 것만 작업이 된다. 번호는 `proposals`의 `number`다.
 
@@ -423,8 +435,9 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ```
 
 - `scope`와 `instruction`은 고칠 때만 적는다. `agent`가 없으면 기본 에이전트가 맡는다. 답과 그 뒤의 일은 `POST /tasks`와 같다.
+- 제안에 `after`가 있으면, 그 제안으로 만든 작업의 PR이 병합된 뒤에 시작한다([API](#api)의 `after`와 같다). 그래서 앞의 제안부터 맡긴다. 아직 정하지 않았으면 409다. 앞의 제안을 버렸으면 그것이 기다리려던 제안을 기다리고, 남은 것이 없으면 기다리지 않는다. 앞의 제안을 다른 작업으로 다시 맡겼으면, 맡길 때 `after`에 그 작업의 id를 적어 그것을 기다리게 한다.
 - 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
-- 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
+- 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`와 `after`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
 
 ### 평가
 

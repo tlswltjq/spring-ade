@@ -45,6 +45,12 @@ case "${scenario:-success}" in
         echo "fake-claude가 고쳤다" >> fake-claude.txt
         result success false ',"result":"fake-claude.txt를 고쳤다"'
         ;;
+    # success와 같지만 받은 prompt를 파일에 남긴다.
+    prompt)
+        begin
+        echo "$prompt" >> fake-claude.txt
+        result success false ',"result":"fake-claude.txt를 고쳤다"'
+        ;;
     no-changes)
         begin
         result success false ',"result":"이미 되어 있어 바꿀 것이 없다"'

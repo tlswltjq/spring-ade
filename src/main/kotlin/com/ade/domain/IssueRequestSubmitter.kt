@@ -99,8 +99,6 @@ class IssueRequestSubmitter(
         }
     }
 
-    private class InstructionTooLongException : RuntimeException()
-
     private class FixInProgressException : RuntimeException()
 
     companion object {

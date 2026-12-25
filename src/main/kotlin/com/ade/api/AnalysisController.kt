@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.application.AcceptProposal
+import com.ade.application.AnswerQuestion
 import com.ade.application.CancelAnalysis
 import com.ade.application.DiscardProposal
 import com.ade.application.GetAnalysis
@@ -10,6 +11,8 @@ import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisSubmission
 import com.ade.domain.ProposalRecord
+import com.ade.domain.QuestionRecord
+import com.ade.domain.TaskId
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Instant
@@ -29,6 +32,7 @@ class AnalysisController(
     private val cancelAnalysis: CancelAnalysis,
     private val acceptProposal: AcceptProposal,
     private val discardProposal: DiscardProposal,
+    private val answerQuestion: AnswerQuestion,
 ) {
     // 분석을 접수한다. 새로 만들었으면 201, 같은 이슈의 분석이 진행 중이라 그것을 돌려주면 200이다. 그 분석의 에이전트가 다르면 409다.
     @PostMapping("/analyses")
@@ -59,11 +63,21 @@ class AnalysisController(
         return ResponseEntity.status(if (detail.record.analysis.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(AnalysisResponse.from(detail))
     }
 
+    // 질문에 답한다. 같은 답을 다시 보내면 그대로 200이고, 이미 다르게 답했으면 409다.
+    @PostMapping("/analyses/{id}/questions/{number}/answer")
+    fun answer(@PathVariable id: String, @PathVariable number: Int, @RequestBody request: AnswerRequest): AnalysisResponse {
+        val text: String? = request.text?.trim()
+        if ((request.option == null) == (text == null) || text?.length?.let { it in 1..MAX_ANSWER_LENGTH } == false) throw InvalidAnswerException()
+        answerQuestion.execute(AnalysisId(id), number, request.option, text)
+        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+    }
+
     // 제안을 작업으로 맡긴다. 답은 POST /tasks와 같다. 같은 요청을 다시 보내면 200과 그 작업이고, 이미 다르게 정한 제안이면 409다.
+    // 답하지 않은 질문이 있거나, 먼저 할 제안을 아직 정하지 않았어도 409다.
     @PostMapping("/analyses/{id}/proposals/{number}/accept")
     fun accept(@PathVariable id: String, @PathVariable number: Int, @RequestBody(required = false) request: AcceptRequest?): ResponseEntity<TaskResponse> {
         TaskController.validate(request?.scope, request?.instruction)
-        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent))
+        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let(::TaskId)))
     }
 
     // 맡기지 않을 제안을 버린다. 이미 버렸으면 그대로 200이고, 이미 맡겼으면 409다.
@@ -71,6 +85,11 @@ class AnalysisController(
     fun discard(@PathVariable id: String, @PathVariable number: Int): AnalysisResponse {
         discardProposal.execute(AnalysisId(id), number)
         return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+    }
+
+    private companion object {
+        // table의 column에 맞춘다.
+        const val MAX_ANSWER_LENGTH = 500
     }
 }
 
@@ -81,12 +100,22 @@ class AnalysisRequest(
     val agent: String?,
 )
 
+// 둘 가운데 하나만 적는다.
+class AnswerRequest(
+    // 고른 선택지의 번호. 1부터 센다.
+    val option: Int?,
+    // 선택지에 없는 답.
+    val text: String?,
+)
+
 // 적지 않은 scope와 instruction은 제안의 것을 그대로 쓴다.
 class AcceptRequest(
     val scope: String?,
     val instruction: String?,
     // 작업을 맡을 에이전트의 이름. 없으면 기본 에이전트다.
     val agent: String?,
+    // 제안의 순서 대신 기다릴 작업의 id. 앞의 제안을 다른 작업으로 다시 맡겼을 때 적는다.
+    val after: String?,
 )
 
 // 아직 정해지지 않은 값은 null이다.
@@ -102,6 +131,8 @@ class AnalysisResponse(
     val waiting: WaitResponse?,
     // 이슈를 어떻게 이해했고 왜 이렇게 나눴는지. 바꿀 것이 없다고 보았으면 proposals가 비어 있고 여기에 이유가 있다.
     val summary: String?,
+    // 제안을 맡기기 전에 사람이 정할 것.
+    val questions: List<QuestionResponse>,
     val proposals: List<ProposalResponse>,
     val failureReason: String?,
     // 읽은 commit.
@@ -131,6 +162,7 @@ class AnalysisResponse(
                 cancelRequested = record.analysis.cancelRequested,
                 waiting = wait?.let { WaitResponse.from(it) },
                 summary = record.summary,
+                questions = record.questions.map { QuestionResponse.from(it) },
                 proposals = record.proposals.map { ProposalResponse.from(it) },
                 failureReason = record.failureReason,
                 commit = record.commit,
@@ -150,6 +182,24 @@ class AnalysisResponse(
     }
 }
 
+class QuestionResponse(
+    val number: Int,
+    val question: String,
+    val options: List<String>,
+    // 추천하는 선택지의 번호. 1부터 센다.
+    val recommended: Int,
+    val reason: String,
+    // 아직 답하지 않았으면 null이다.
+    val answer: String?,
+    val answeredAt: Instant?,
+) {
+    companion object {
+        fun from(record: QuestionRecord) = with(record.question) {
+            QuestionResponse(record.number, text, options, recommended, reason, record.answer?.text, record.answer?.answeredAt)
+        }
+    }
+}
+
 class ProposalResponse(
     val number: Int,
     // 이슈 전체를 작업 하나로 맡기자는 것이면 null이다.
@@ -157,6 +207,8 @@ class ProposalResponse(
     val instruction: String,
     val reason: String,
     val evidenceFiles: List<String>,
+    // 이 작업보다 먼저 병합되어야 하는 제안의 번호. 없으면 null이다.
+    val after: Int?,
     // ACCEPTED(그대로 맡겼다), EDITED(고쳐서 맡겼다), DISCARDED(버렸다). 아직 정하지 않았으면 null이다.
     val decision: String?,
     // 맡겨서 만들어진 작업.
@@ -165,10 +217,13 @@ class ProposalResponse(
 ) {
     companion object {
         fun from(record: ProposalRecord) = with(record.proposal) {
-            ProposalResponse(record.number, scope, instruction, reason, evidenceFiles, record.decision?.type?.name, record.decision?.taskId?.value, record.decision?.decidedAt)
+            ProposalResponse(record.number, scope, instruction, reason, evidenceFiles, after, record.decision?.type?.name, record.decision?.taskId?.value, record.decision?.decidedAt)
         }
     }
 }
 
 // 요청 본문의 값이 올바르지 않다.
 class InvalidAnalysisRequestException : RuntimeException()
+
+// 답이 비었거나 너무 길거나, 번호와 글을 함께 적었다.
+class InvalidAnswerException : RuntimeException()

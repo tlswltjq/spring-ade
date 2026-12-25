@@ -12,6 +12,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -50,7 +51,7 @@ class ProposalApiTest(
     }
 
     @AfterEach
-    fun clean() = listOf("analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("analysis_question", "analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("그대로 맡기면 작업을 만들고 제안에 적는다. 다시 맡기면 작업이 끝났어도 같은 작업이다")
@@ -163,6 +164,87 @@ class ProposalApiTest(
         assertEquals("422 ADE-019", answer(post("1/accept", """{"agent":"analyst"}""")))
         assertEquals(listOf("null|null", "null|null"), decisions())
     }
+
+    @Test
+    @DisplayName("질문에 모두 답해야 맡길 수 있고, 답은 지시 뒤에 붙는다. 답은 한 번만 정한다")
+    fun appliesAnswers() {
+        (1..2).forEach { ask(it) }
+        assertEquals("409 ADE-036", answer(post("1/accept")))
+        assertEquals("200", answerQuestion(1, """{"option":2}"""))
+        assertEquals("409 ADE-036", answer(post("1/accept")))
+        assertEquals("200", answerQuestion(2, """{"text":" 직접 적은 답 "}"""))
+
+        // 같은 답은 다시 보내도 된다.
+        assertEquals(listOf("200", "200"), listOf(answerQuestion(1, """{"text":"나"}"""), answerQuestion(2, """{"text":"직접 적은 답"}""")))
+        assertEquals("409 ADE-035", answerQuestion(1, """{"option":1}"""))
+        assertEquals(listOf("404 ADE-034", "404 ADE-034", "404 ADE-034"), listOf(answerQuestion(3, """{"option":1}"""), answerQuestion(1, """{"option":3}"""), answerQuestion(1, """{"option":0}""")))
+        listOf("{}", """{"option":1,"text":"가"}""", """{"text":" "}""", """{"text":"${"가".repeat(501)}"}""").forEach { assertEquals("400 ADE-033", answerQuestion(1, it)) }
+        assertEquals(listOf("나", "직접 적은 답"), analysis()["questions"].values().map { it["answer"].asString() })
+
+        val answers = "\n\n사람이 정한 것:\n- 질문 1\n  답: 나\n- 질문 2\n  답: 직접 적은 답"
+        val task: JsonNode = json.readTree(post("1/accept").body())
+        assertEquals("인증을 고친다$answers", task["instruction"].asString())
+        assertEquals("200 ${task["id"].asString()}", answer(post("1/accept")))
+        // 답을 바꾸려고 지시를 고쳤으면 고친 지시가 앞선다. 답을 붙인 길이도 작업의 지시로 적을 수 있는 길이까지다.
+        assertEquals("400 ADE-038", answer(post("2/accept", """{"instruction":"${"가".repeat(3950)}"}""")))
+        val edited: String = json.readTree(post("2/accept", """{"instruction":"다르게 한다"}""").body())["instruction"].asString()
+        assertEquals("다르게 한다\n\n사람이 앞서 정한 것. 위의 지시와 다르면 위의 지시를 따른다:" + answers.substringAfter("정한 것:"), edited)
+        assertEquals(listOf("ACCEPTED", "EDITED"), decisions().map { it.substringBefore('|') })
+    }
+
+    @Test
+    @DisplayName("같은 질문에 동시에 다르게 답해도 하나만 정해진다")
+    fun answersOnce() {
+        ask(1)
+        val start = CyclicBarrier(20)
+        val answers: List<String> = Executors.newFixedThreadPool(20).use { pool -> (1..20).map { pool.submit<String> { start.await(); answerQuestion(1, """{"text":"답 $it"}""") } }.map { it.get() } }
+        assertEquals(mapOf("200" to 1, "409 ADE-035" to 19), answers.groupingBy { it }.eachCount())
+    }
+
+    @Test
+    @DisplayName("먼저 할 제안을 맡겨야 다음 제안을 맡길 수 있고, 그 작업을 기다린다. 버렸으면 그 앞의 제안을 기다린다")
+    fun keepsOrder() {
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files, after_number) values ('ana_1', 3, 'web', '화면을 고친다', '이유', '[]', 2)").update()
+        jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
+
+        assertEquals("409 ADE-037", answer(post("3/accept")))
+        post("2/discard")
+        assertEquals("409 ADE-037", answer(post("3/accept")))
+        assertEquals(listOf("null|null", "DISCARDED|null", "null|null"), decisions())
+
+        val first: String = json.readTree(post("1/accept").body())["id"].asString()
+        val last: JsonNode = json.readTree(post("3/accept").body())
+        assertEquals(first, last["after"].asString())
+        assertEquals("200 ${last["id"].asString()}", answer(post("3/accept")))
+    }
+
+    @Test
+    @DisplayName("앞의 제안을 모두 버렸으면 기다리지 않는다")
+    fun skipsDiscarded() {
+        jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
+        post("1/discard")
+
+        assertTrue(json.readTree(post("2/accept").body())["after"].isNull)
+    }
+
+    @Test
+    @DisplayName("기다릴 작업을 직접 적으면 제안의 순서 대신 그것을 기다린다")
+    fun replacesOrder() {
+        jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
+        val again: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"auth-again"}""").body())["id"].asString()
+
+        val task: JsonNode = json.readTree(post("2/accept", """{"after":"$again"}""").body())
+        assertEquals(again, task["after"].asString())
+        assertEquals(listOf("200", "409"), listOf(again, "tsk_other").map { post("2/accept", """{"after":"$it"}""").statusCode().toString() })
+        assertEquals("ACCEPTED", decisions()[1].substringBefore('|'))
+    }
+
+    private fun ask(number: Int) =
+        jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values ('ana_1', ?, ?, '[\"가\",\"나\"]', 1, '이유')").params(number, "질문 $number").update()
+
+    // 상태 코드와, 거절했으면 오류 코드.
+    private fun answerQuestion(number: Int, body: String): String =
+        send("/analyses/ana_1/questions/$number/answer", body).let { "${it.statusCode()} ${json.readTree(it.body())["code"]?.asString().orEmpty()}".trim() }
 
     private fun atOnce(request: (Int) -> HttpResponse<String>): List<String> {
         val start = CyclicBarrier(20)

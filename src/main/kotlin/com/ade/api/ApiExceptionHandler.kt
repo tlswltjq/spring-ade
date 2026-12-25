@@ -14,9 +14,14 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.InstructionTooLongException
+import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
 import com.ade.domain.ProposalNotFoundException
+import com.ade.domain.QuestionAlreadyAnsweredException
+import com.ade.domain.QuestionNotFoundException
+import com.ade.domain.QuestionsUnansweredException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
@@ -118,6 +123,24 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(ProposalAlreadyDecidedException::class)
     fun proposalAlreadyDecided(e: ProposalAlreadyDecidedException): ResponseEntity<Any> = respond(ErrorCode.PROPOSAL_ALREADY_DECIDED)
+
+    @ExceptionHandler(InvalidAnswerException::class)
+    fun invalidAnswer(e: InvalidAnswerException): ResponseEntity<Any> = respond(ErrorCode.INVALID_ANSWER)
+
+    @ExceptionHandler(QuestionNotFoundException::class)
+    fun questionNotFound(e: QuestionNotFoundException): ResponseEntity<Any> = respond(ErrorCode.QUESTION_NOT_FOUND)
+
+    @ExceptionHandler(QuestionAlreadyAnsweredException::class)
+    fun questionAlreadyAnswered(e: QuestionAlreadyAnsweredException): ResponseEntity<Any> = respond(ErrorCode.QUESTION_ALREADY_ANSWERED)
+
+    @ExceptionHandler(QuestionsUnansweredException::class)
+    fun questionsUnanswered(e: QuestionsUnansweredException): ResponseEntity<Any> = respond(ErrorCode.QUESTIONS_UNANSWERED)
+
+    @ExceptionHandler(PriorProposalUndecidedException::class)
+    fun priorProposalUndecided(e: PriorProposalUndecidedException): ResponseEntity<Any> = respond(ErrorCode.PRIOR_PROPOSAL_UNDECIDED)
+
+    @ExceptionHandler(InstructionTooLongException::class)
+    fun instructionTooLong(e: InstructionTooLongException): ResponseEntity<Any> = respond(ErrorCode.INSTRUCTION_TOO_LONG)
 
     // 위에서 잡지 않은 모든 예외. 원인은 로그에만 남긴다.
     @ExceptionHandler(Exception::class)

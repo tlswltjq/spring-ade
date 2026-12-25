@@ -27,7 +27,7 @@ class AnalysisFinisher(
         val charged = claimed.assignment.reservation.charge(result.usage, started = result.usage != null)
         val finishedAt: Instant = Instant.now(clock)
         analysisRepository.finish(claimed.analysis.id, status, result, charged, finishedAt)
-        if (status == AnalysisStatus.SUCCEEDED) result.plan?.let { analysisRepository.appendProposals(claimed.analysis.id, it.proposals) }
+        if (status == AnalysisStatus.SUCCEEDED) result.plan?.let { analysisRepository.appendPlan(claimed.analysis.id, it) }
         val outcome: AgentOutcome = when (status) {
             AnalysisStatus.SUCCEEDED -> AgentOutcome.SUCCEEDED
             AnalysisStatus.CANCELED -> AgentOutcome.CANCELED

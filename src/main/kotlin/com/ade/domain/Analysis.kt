@@ -36,8 +36,20 @@ class AnalysisResult(
 class Plan(
     // 이슈를 어떻게 이해했고 왜 이렇게 나눴는지.
     val summary: String,
+    // 사람이 먼저 정해야 하는 것. 없으면 비어 있다.
+    val questions: List<Question>,
     // 바꿀 것이 없으면 비어 있다.
     val proposals: List<Proposal>,
+)
+
+// 이슈와 코드만으로는 정할 수 없어 사람에게 묻는 것.
+class Question(
+    val text: String,
+    val options: List<String>,
+    // 추천하는 선택지. 1부터 센다.
+    val recommended: Int,
+    // 추천하는 이유.
+    val reason: String,
 )
 
 // 작업 하나로 맡기자는 제안.
@@ -48,6 +60,8 @@ class Proposal(
     val reason: String,
     // 제안의 근거로 읽은 파일.
     val evidenceFiles: List<String>,
+    // 이 작업보다 먼저 병합되어야 하는 제안의 번호. 언제나 자기보다 앞의 번호라 서로를 기다리는 일이 없다. 기다릴 것이 없으면 null이다.
+    val after: Int?,
 )
 
 // 분석 하나에서 쓸 수 있는 양. 설정 ade.analysis에서 만든다(AdeConfiguration). 시간과 금액의 상한은 에이전트에 있다.

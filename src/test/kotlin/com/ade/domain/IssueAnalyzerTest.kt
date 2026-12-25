@@ -73,9 +73,11 @@ class IssueAnalyzerTest {
         model.replies += reply(
             call(
                 "submit_plan",
-                """{"summary":"나눈다","proposals":[
-                    {"scope":"A B","instruction":" ","reason":"이유","evidence_files":["src/A.kt","../secret"]},
-                    {"instruction":"${"가".repeat(1001)}","reason":"이유","evidence_files":[]}]}""",
+                """{"summary":"나눈다","questions":[
+                    {"question":"무엇으로 할까","options":["가"],"recommended":2,"reason":""},
+                    {"question":"언제 할까","options":["지금","지금"],"recommended":0,"reason":"이유"}],"proposals":[
+                    {"scope":"A B","instruction":" ","reason":"이유","evidence_files":["src/A.kt","../secret"],"after":1},
+                    {"after":3,"instruction":"${"가".repeat(1001)}","reason":"이유","evidence_files":[]}]}""",
             ),
         )
         model.replies += reply(call("submit_plan", PLAN))
@@ -83,8 +85,23 @@ class IssueAnalyzerTest {
         assertEquals(1, analyze().plan?.proposals?.size)
 
         val problems: String = model.received[1].single().text
-        listOf("1번 제안: scope는", "1번 제안: instruction이 비어", "없는 파일이다: ../secret", "2번 제안: instruction이 너무 길다(1001자)", "2번 제안: evidence_files", "모두 scope를")
+        listOf("1번 제안: scope는", "1번 제안: instruction이 비어", "없는 파일이다: ../secret", "2번 제안: instruction이 너무 길다(1001자)", "2번 제안: evidence_files", "모두 scope를",
+            "1번 질문: options는 2개부터", "1번 질문: recommended", "1번 질문: reason이 비어", "2번 질문: options가 겹친다", "2번 질문: recommended", "1번 제안: after", "2번 제안: after")
             .forEach { assertTrue(it in problems, "$it\n$problems") }
+    }
+
+    @Test
+    @DisplayName("사람이 정할 것과 작업의 순서를 함께 받는다. 질문을 빼먹으면 다시 내게 한다")
+    fun readsQuestionsAndOrder() {
+        val proposals = """[{"scope":"a","instruction":"A","reason":"이유","evidence_files":["src/A.kt"]},{"scope":"b","instruction":"B","reason":"이유","evidence_files":["src/A.kt"],"after":1}]"""
+        model.replies += reply(call("submit_plan", """{"summary":"나눈다","proposals":$proposals}"""))
+        model.replies += reply(call("submit_plan", """{"summary":"나눈다","questions":[{"question":"무엇으로 할까","options":["가","나"],"recommended":2,"reason":"쉽다"}],"proposals":$proposals}"""))
+
+        val plan: Plan = checkNotNull(analyze().plan)
+
+        assertTrue("questions에는 배열을" in model.received[1].single().text)
+        assertEquals("무엇으로 할까 [가, 나] 2 쉽다", plan.questions.single().run { "$text $options $recommended $reason" })
+        assertEquals(listOf(null, 1), plan.proposals.map { it.after })
     }
 
     @Test
@@ -206,6 +223,6 @@ class IssueAnalyzerTest {
     }
 
     companion object {
-        private const val PLAN = """{"summary":"나눈다","proposals":[{"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["src/A.kt"]}]}"""
+        private const val PLAN = """{"summary":"나눈다","questions":[],"proposals":[{"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["src/A.kt"]}]}"""
     }
 }

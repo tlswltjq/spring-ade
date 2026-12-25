@@ -53,7 +53,23 @@ class AnalysisRecord(
     val chargedUsd: BigDecimal?,
     val finishedAt: Instant?,
     // 번호 순서다.
+    val questions: List<QuestionRecord>,
+    // 번호 순서다.
     val proposals: List<ProposalRecord>,
+)
+
+// 저장한 질문.
+class QuestionRecord(
+    // 1부터 센다.
+    val number: Int,
+    val question: Question,
+    // 사람이 아직 답하지 않았으면 null이다. 한번 답하면 바꾸지 않는다.
+    val answer: Answer?,
+)
+
+class Answer(
+    val text: String,
+    val answeredAt: Instant,
 )
 
 // 저장한 제안.
@@ -112,6 +128,21 @@ class ProposalNotFoundException : RuntimeException()
 
 // 이미 다르게 정한 제안이다. 새로 정한 것을 조용히 버리지 않으려고 거절한다.
 class ProposalAlreadyDecidedException : RuntimeException()
+
+// 먼저 할 제안을 맡길지 버릴지 아직 정하지 않아, 무엇을 기다릴지 알 수 없다.
+class PriorProposalUndecidedException : RuntimeException()
+
+// 답하지 않은 질문이 있어 제안을 맡길 수 없다.
+class QuestionsUnansweredException : RuntimeException()
+
+// 댓글로 맡긴 지시나 질문의 답을 붙인 지시가 작업의 지시로 적을 수 있는 길이를 넘는다.
+class InstructionTooLongException : RuntimeException()
+
+// 그 분석에 그 번호의 질문이나 선택지가 없다.
+class QuestionNotFoundException : RuntimeException()
+
+// 이미 다르게 답한 질문이다.
+class QuestionAlreadyAnsweredException : RuntimeException()
 
 // 같은 이슈의 분석이 이미 진행 중이다. 저장소(AnalysisRepository)가 유일 제약 위반을 이 예외로 바꾼다.
 class ActiveAnalysisExistsException : RuntimeException()
