@@ -81,7 +81,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 
 - 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push하고(`PUSHED`), `base-branch`로 PR을 연다(`PR_OPENED`). 바뀐 파일이 없으면 `NO_CHANGES`다. 이유는 마지막 시도의 `finalResponse`에 있다.
 - PR 본문에는 이슈 번호, 통과한 검증, 모델과 token, agent의 마지막 응답이 들어간다. PR을 병합해도 이슈는 닫히지 않는다. 작업이 이슈의 일부만 처리했을 수 있어서다. agent의 응답에 있는 `Fixes #12` 같은 표현은 `#12`만 남긴다.
-- 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
+- 바뀐 파일에 등록한 자원의 token이나 key가 그대로 들어 있으면 push하지 않고 `FAILED`로 끝낸다. 다른 모양으로 바꿔 적은 것은 찾지 못한다. 바뀐 내용이 100MB를 넘어도 살필 수 없어 push하지 않는다.
 - GitHub에 닿지 않아 PR을 열지 못했으면 `PUSHED`로 두고, 서버를 시작할 때와 1분마다 다시 한다. 작업의 branch로 연 PR이 이미 있으면 새로 열지 않고 그 주소를 쓴다. GitHub가 거절하면(예: `base-branch`가 없어졌다) `FAILED`로 끝내고 이유를 남긴다. 저장소의 이름이 바뀌거나 없어졌으면 계속 `PUSHED`로 남으므로 table `task`에서 직접 `FAILED`로 바꾼다.
 - PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지, CI가 통과했는지 적는다. CI가 실패했거나 사람이 댓글로 시켰으면 [고친다](#pr을-연-뒤에-고치기). `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다. 다만 그 PR의 병합을 기다리는 작업([`after`](#api))이 있으면 닫힌 뒤에도 읽어, 다시 열어 병합한 것을 알아챈다. 저장소의 이름이 바뀌거나 없어졌으면 `OPEN`으로 남아 1분마다 읽지 못했다는 로그가 나온다. 그만 읽게 하려면 table `pull_request`에서 `state`를 `CLOSED`로, `ended_at`을 지금으로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.

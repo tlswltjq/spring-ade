@@ -93,10 +93,14 @@ class GitWorkspaceManager(
         val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
         gitInWorktree(task, "update-index", "-z", "--force-remove", "--stdin", input = deleted.joinToString("") { "${it.path}\u0000" })
         gitInWorktree(task, "update-index", "-z", "--add", "--stdin", input = written.joinToString("") { "${it.path}\u0000" })
-        val diff: String = gitInWorktree(task, "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD")
-        if (diff.isEmpty()) return false
+        val diff: CommandOutput = git.runBounded(
+            worktreePath(task), *inWorktree(task), "diff-index", "--cached", "--patch", "--text", "--no-ext-diff", "--no-textconv", "HEAD", maxBytes = MAX_DIFF_BYTES,
+        )
+        // 다 읽지 않으면 token이 들었는지 알 수 없다.
+        if (diff.cut) throw ChangeRejectedException("바뀐 내용이 너무 큽니다(${MAX_DIFF_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요.")
+        if (diff.text.isEmpty()) return false
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
-        if (credentials.all.any { diff.contains(it) }) {
+        if (credentials.all.any { diff.text.contains(it) }) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
@@ -128,10 +132,11 @@ class GitWorkspaceManager(
         git.run(clones.path(task.repo), "show", "--no-patch", "--format=%P %ae", readHead(task)).trim() == "${fix.headCommit} $SERVER_EMAIL"
     }
 
+    private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String =
+        git.run(worktreePath(task), *inWorktree(task), *arguments, input = input)
+
     // 작업 공간의 .git을 읽지 않고 서버가 아는 위치를 넘긴다. agent가 .git을 바꿨어도 상관없다.
-    private fun gitInWorktree(task: Task, vararg arguments: String, input: String = ""): String {
-        return git.run(worktreePath(task), "--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}", *arguments, input = input)
-    }
+    private fun inWorktree(task: Task): Array<String> = arrayOf("--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}")
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
     private fun createAgentGit(task: Task, clone: Path, worktree: Path, pullRequestBase: String?) {
@@ -185,6 +190,9 @@ class GitWorkspaceManager(
     private fun worktreePath(task: Task): Path = root.resolve("tasks").resolve(task.id.value)
 
     companion object {
+        // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 전체를 그만큼으로 막는다.
+        private const val MAX_DIFF_BYTES = 100 * 1024 * 1024
+
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 
         // 예: ! [rejected] 1a2b3c -> ade/task-… (stale info)

@@ -141,6 +141,9 @@ class GitClones(
                 // hook을 실행하지 않는다. 경로가 상대 경로면 agent가 만든 파일이 서버에서 실행된다.
                 "core.hooksPath" to "/dev/null",
                 "core.fsmonitor" to "false",
+                // 이 컴퓨터에서만 무시하거나 바꿔 넣게 해 둔 파일을 따르지 않는다. agent가 만든 파일이 PR에서 빠지거나 다르게 들어간다.
+                "core.excludesFile" to "/dev/null",
+                "core.attributesFile" to "/dev/null",
             )
             return settings.flatMapIndexed { index, (key, value) -> listOf("GIT_CONFIG_KEY_$index" to key, "GIT_CONFIG_VALUE_$index" to value) }
                 .toMap() + ("GIT_CONFIG_COUNT" to "${settings.size}") + ("LC_ALL" to "C")

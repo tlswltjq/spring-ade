@@ -13,6 +13,7 @@ import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import com.sun.net.httpserver.HttpServer
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -412,6 +413,35 @@ class GitWorkspaceManagerTest(
             assertThrows(ChangeRejectedException::class.java) { manager.push(it, "메시지") }
             assertEquals("", git.run(origin, "branch", "--list", it.branchName))
         }
+    }
+
+    @Test
+    @DisplayName("이 컴퓨터의 git이 무시하거나 바꿔 넣게 해 둔 파일도 agent가 만든 그대로 push한다")
+    fun ignoresOnlyWhatRepositoryIgnores() {
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        val ignored: Path = temp.resolve("ignored").apply { writeText("*.local\n") }
+        git.run(clone, "config", "core.excludesFile", ignored.toString())
+        git.run(clone, "config", "core.attributesFile", temp.resolve("attributes").apply { writeText("*.local text\n") }.toString())
+        directory.resolve("settings.local").writeText("새 파일\r\n")
+
+        assertEquals(listOf("settings.local"), manager.changedFiles(task))
+        manager.removeIgnoredFiles(task)
+        assertTrue(manager.push(task, "메시지"))
+        assertEquals("새 파일\r\n", git.run(origin, "show", "${task.branchName}:settings.local"))
+    }
+
+    @Test
+    @DisplayName("너무 큰 파일이 들었으면 memory를 다 쓰지 않고, push하지 않는 이유를 알린다")
+    fun rejectsHugeChanges() {
+        val task: Task = task("tsk_1")
+        // 예: 죽은 process가 남긴 heap dump
+        RandomAccessFile(manager.prepare(task).directory.resolve("java_pid1.hprof").toFile(), "rw").use { it.setLength(300L * 1024 * 1024) }
+
+        val e: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "메시지") }
+
+        assertTrue(e.reason.contains("너무 큽니다"), e.reason)
+        assertEquals("", git.run(origin, "branch", "--list", task.branchName))
     }
 
     @Test

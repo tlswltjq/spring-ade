@@ -65,7 +65,8 @@ class ContainerCheckRunnerTest(
         listOf("gone", "empty").forEach {
             assertNull(runner.run(testAttempt(), workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
         }
-        listOf("file", "link").forEach { assertFalse(run("true", it).passed, it) }
+        // 위의 폴더가 바뀌었어도 같다. 실행하지 않은 것으로 보면 검증 없이 PR이 열린다.
+        listOf("file", "link", "link/src", "file/src").forEach { assertFalse(run("true", it).passed, it) }
     }
 
     @Test

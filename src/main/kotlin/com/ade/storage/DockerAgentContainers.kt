@@ -274,13 +274,19 @@ private const val RETRIES = 30
 private val RETRY_DELAY: Duration = Duration.ofMillis(200)
 
 // 실패하면 잠시 뒤 다시 한다. until이 참이면 더 할 필요가 없다. 끝내 안 되면 마지막 예외를 던진다.
+// Docker에 닿지 않으면 until도 실패한다. 아직 모르는 것이므로 다시 한다.
 private fun retry(until: () -> Boolean, action: () -> Unit) {
     repeat(RETRIES) { attempt ->
         try {
             action()
             return
         } catch (e: IllegalStateException) {
-            if (until()) return
+            val done: Boolean = try {
+                until()
+            } catch (unknown: IllegalStateException) {
+                false
+            }
+            if (done) return
             if (attempt == RETRIES - 1) throw e
             Thread.sleep(RETRY_DELAY)
         }
