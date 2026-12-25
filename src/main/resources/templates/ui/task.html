@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${task.repo} #${task.issue}|, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="task" type="com.ade.api.ui.TaskDetailPage"*/-->
+<main>
+  <p class="crumb"><a id="repo" th:href="${task.repoHref}" th:text="${task.repo}">owner/name</a></p>
+  <div class="title">
+    <h1><span th:text="|#${task.issue}|">#12</span> <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span></h1>
+    <span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기</span>
+    <span class="muted" th:if="${task.canceling}">취소하는 중</span>
+    <div class="actions">
+      <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><button id="cancel">취소</button></form>
+      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><button id="retry" class="primary">다시 맡기기</button></form>
+    </div>
+  </div>
+
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/tasks/{id}(id=${task.id})}">닫기</a></p>
+
+  <section th:if="${task.failureReason != null}">
+    <h2>실패한 이유</h2>
+    <pre id="failure" th:text="${task.failureReason}">이유</pre>
+  </section>
+
+  <section th:if="${!task.waits.isEmpty() or task.waitsFor != null}">
+    <h2>기다리는 이유</h2>
+    <p th:if="${task.waitsFor != null}">앞의 작업 <a id="prior" th:href="@{/ui/tasks/{id}(id=${task.waitsFor.id})}" th:text="${task.waitsFor.label}">#11</a>의 PR이 병합되기를 기다립니다. 지금은 <span class="badge" th:classappend="|tone-${task.waitsFor.badge.tone}|" th:text="${task.waitsFor.badge.label}">실행 중</span></p>
+    <ul th:unless="${task.waits.isEmpty()}"><li th:each="wait : ${task.waits}" th:text="${wait}">차례를 기다립니다.</li></ul>
+  </section>
+
+  <section>
+    <h2>맡긴 일</h2>
+    <pre id="instruction" class="prose" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</pre>
+    <dl class="facts">
+      <div><dt>이슈</dt><dd><a id="issue" th:href="${task.issueHref}" target="_blank" rel="noreferrer" th:text="|#${task.issue}|">#12</a></dd></div>
+      <div th:if="${task.pullRequest != null}">
+        <dt>PR</dt>
+        <dd>
+          <a id="pull-request" th:href="${task.pullRequest.link.href}" target="_blank" rel="noreferrer" th:text="|PR ${task.pullRequest.link.number}|">PR 1</a>
+          <span class="badge" th:classappend="|tone-${task.pullRequest.badge.tone}|" th:text="${task.pullRequest.badge.label}">열려 있음</span>
+          <span class="badge" th:if="${task.pullRequest.link.ci != null}" th:classappend="|tone-${task.pullRequest.link.ci.tone}|" th:text="${task.pullRequest.link.ci.label}">CI 통과</span>
+          <span class="line" th:text="${task.pullRequest.summary}">2일 전 열었습니다.</span>
+        </dd>
+      </div>
+      <div th:if="${task.total != null}">
+        <dt>쓴 token</dt>
+        <dd><span th:text="${task.total.tokens}">0</span><span th:if="${task.total.cost != null}" th:text="|, 추정 ${task.total.cost}|">, 추정 $1</span> <span class="line" th:if="${task.total.note != null}" th:text="${task.total.note}">다 세지 못해 실제로는 더 썼을 수 있습니다.</span></dd>
+      </div>
+      <div><dt>에이전트</dt><dd th:text="${task.agent ?: '기본 에이전트'}">backend</dd></div>
+      <div><dt>기준 branch</dt><dd th:text="${task.baseBranch}">main</dd></div>
+      <div><dt>맡긴 때</dt><dd><time th:title="${task.submitted.full}" th:text="${task.submitted.text}">방금</time></dd></div>
+      <div><dt>바뀐 때</dt><dd><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></dd></div>
+    </dl>
+  </section>
+
+  <section th:unless="${task.fixes.isEmpty()}">
+    <h2>PR을 고친 기록</h2>
+    <ul>
+      <li th:each="fix : ${task.fixes}">
+        <span th:text="${fix.label}">CI 실패 고치기</span><th:block th:if="${fix.href != null}"> (<a th:id="|fix-${fix.number}-request|" th:href="${fix.href}" target="_blank" rel="noreferrer">시킨 댓글</a>)</th:block>.
+        <span th:text="|${fix.result},|">고친 commit을 더함,</span>
+        <time class="muted" th:title="${fix.created.full}" th:text="${fix.created.text}">방금</time>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>시도</h2>
+    <p class="empty" th:if="${task.attempts.isEmpty()}">아직 agent를 실행하지 않았습니다.</p>
+    <details class="attempt" th:each="attempt : ${task.attempts}" th:id="|attempt-${attempt.number}|" th:open="${attempt.latest}">
+      <summary th:id="|attempt-${attempt.number}-summary|">
+        <strong th:text="|${attempt.number}번째|">1번째</strong>
+        <span class="badge" th:classappend="|tone-${attempt.badge.tone}|" th:text="${attempt.badge.label}">실패</span>
+        <span th:if="${attempt.fix != null}" th:text="${attempt.fix}">CI 실패 고치기</span>
+        <span class="muted"><time th:title="${attempt.started.full}" th:text="${attempt.started.text}">방금</time>, <span th:text="${attempt.took}">3분</span><span th:if="${attempt.usage != null and attempt.usage.cost != null}" th:text="|, ${attempt.usage.cost}|">, $1</span></span>
+      </summary>
+      <div class="body">
+        <th:block th:if="${attempt.failureReason != null}"><h3>끝난 이유</h3><pre th:id="|attempt-${attempt.number}-failure|" th:text="${attempt.failureReason}">이유</pre></th:block>
+        <th:block th:if="${attempt.finalResponse != null}"><h3>agent의 마지막 응답</h3><pre th:id="|attempt-${attempt.number}-response|" class="prose" th:text="${attempt.finalResponse}">응답</pre></th:block>
+        <th:block th:unless="${attempt.checks.isEmpty()}"><h3>통과한 검증</h3><ul><li th:each="check : ${attempt.checks}"><code th:text="${check}">auth: ./gradlew unitTest</code></li></ul></th:block>
+        <th:block th:unless="${attempt.models.isEmpty()}">
+          <h3>쓴 token</h3>
+          <div th:id="|attempt-${attempt.number}-usage|" class="scroll">
+            <table class="usage">
+              <thead><tr><th scope="col">모델</th><th scope="col">입력</th><th scope="col">출력</th><th scope="col">cache 읽기</th><th scope="col">cache 쓰기</th><th scope="col">추정 비용</th></tr></thead>
+              <tbody>
+              <tr th:each="model : ${attempt.models}">
+                <td th:text="${model.model}">model</td><td th:text="${model.input}">0</td><td th:text="${model.output}">0</td><td th:text="${model.cacheRead}">0</td><td th:text="${model.cacheWrite}">0</td><td th:text="${model.cost}">0</td>
+              </tr>
+              </tbody>
+            </table>
+          </div>
+        </th:block>
+        <h3>실행한 곳</h3>
+        <ul>
+          <li th:text="${attempt.agent}">backend 1번 버전</li>
+          <li><span th:text="|자원 ${attempt.resource}.|">자원 claude-main.</span> <span th:if="${attempt.resourceReason != null}" th:text="${attempt.resourceReason}">고른 이유</span></li>
+          <li th:each="quota : ${attempt.quotas}" th:text="${quota}">5시간 한도 10%에서 20%</li>
+        </ul>
+      </div>
+    </details>
+  </section>
+</main>
+</body>
+</html>

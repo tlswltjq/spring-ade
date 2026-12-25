@@ -134,6 +134,7 @@ class TaskRepository(
         createdAt = createdAt,
         updatedAt = updatedAt,
         fixNumber = fixNumber,
+        cancelClosed = cancelState == "CLOSED",
     )
 
     companion object {

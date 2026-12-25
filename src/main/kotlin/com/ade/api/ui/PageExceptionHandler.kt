@@ -25,7 +25,8 @@ class PageExceptionHandler {
     fun badAddress(e: Exception, response: HttpServletResponse, model: Model): String = show(ErrorCode.REQUEST_REJECTED, response, model)
 
     @ExceptionHandler(Exception::class)
-    fun unexpected(e: Exception, response: HttpServletResponse, model: Model): String {
+    fun handle(e: Exception, response: HttpServletResponse, model: Model): String {
+        ErrorCode.of(e)?.let { return show(it, response, model) }
         // Spring이 상태 코드를 정해 둔 오류다. 예: 지원하지 않는 메서드, 빠진 값.
         if (e is ErrorResponse && e.statusCode.is4xxClientError) return show(ErrorCode.REQUEST_REJECTED, response, model, e.statusCode)
         log.error("화면을 그리다가 처리하지 못한 예외", e)

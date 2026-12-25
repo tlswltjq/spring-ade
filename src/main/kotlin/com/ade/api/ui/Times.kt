@@ -12,11 +12,18 @@ class Times(
 ) {
     private val now: Instant = Instant.now(clock)
 
-    // 예: 3분 전, 2시간 뒤. 하루가 넘으면 날로 센다.
+    // 예: 3분 전, 2시간 뒤. 1분이 안 되면 방금이나 곧이고, 하루가 넘으면 날로 센다.
     fun moment(at: Instant): Moment {
         val distance: Duration = Duration.between(at, now).abs()
-        val text: String = if (distance < Duration.ofMinutes(1)) "방금" else "${rough(distance)} ${if (at <= now) "전" else "뒤"}"
+        val past: Boolean = at <= now
+        val text: String = if (distance < Duration.ofMinutes(1)) (if (past) "방금" else "곧") else "${rough(distance)} ${if (past) "전" else "뒤"}"
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
+    }
+
+    // 시작한 때부터 끝난 때까지. 아직 끝나지 않았으면 지금까지다.
+    fun took(startedAt: Instant, finishedAt: Instant?): String {
+        val duration: Duration = Duration.between(startedAt, finishedAt ?: now)
+        return if (duration < Duration.ofMinutes(1)) "${maxOf(duration.toSeconds(), 0)}초" else rough(duration)
     }
 
     companion object {
@@ -34,4 +41,7 @@ class Times(
 class Moment(
     val text: String,
     val full: String,
-)
+) {
+    // 문장 안에서 쓴다. 예: 3분 전에, 2시간 뒤에, 방금, 곧.
+    val adverb: String get() = if (text.endsWith("전") || text.endsWith("뒤")) "${text}에" else text
+}

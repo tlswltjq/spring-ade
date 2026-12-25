@@ -41,7 +41,7 @@
       <tr th:each="task : ${page.tasks}">
         <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기</span></td>
         <td class="what">
-          <a class="issue" th:id="${task.id}" th:href="|https://github.com/${task.repo}/issues/${task.issue}|" target="_blank" rel="noreferrer"><span class="repo" th:if="${page.repo == null}" th:text="${task.repo}">owner/name</span> <span th:text="|#${task.issue}|">#12</span></a>
+          <a class="issue" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span class="repo" th:if="${page.repo == null}" th:text="${task.repo}">owner/name</span> <span th:text="|#${task.issue}|">#12</span></a>
           <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
           <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
           <span class="line note" th:if="${task.note != null}" th:text="${task.note}">취소하는 중</span>

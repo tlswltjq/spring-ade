@@ -29,7 +29,11 @@ class Task(
     val fixNumber: Int = 0,
     // 먼저 끝나야 할 작업. 그 작업의 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 없으면 바로 꺼낼 수 있다.
     val after: TaskId? = null,
+    // push를 시작해 더는 취소할 수 없다. RUNNING일 때만 true일 수 있다.
+    val cancelClosed: Boolean = false,
 ) {
+    val cancelable: Boolean get() = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
+
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.
     val branchName: String = "ade/task-${id.value}"
 
