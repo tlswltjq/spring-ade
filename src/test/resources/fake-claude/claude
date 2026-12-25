@@ -103,16 +103,18 @@ case "${scenario:-success}" in
         message msg_2
         kill -KILL $$
         ;;
-    # 응답이 없다. SIGINT를 받으면 그때까지의 사용량을 남기고 끝난다. exit code는 0이다.
+    # 응답이 없다. SIGINT를 받으면 그때까지의 사용량을 남기고 끝난다. exit code는 0이다. 신호를 받을 준비가 되면 파일(fake-claude.started)을 만든다.
     slow)
         trap 'result error_during_execution true ",\"errors\":[\"interrupted\"]"; exit 0' INT
         begin
+        touch fake-claude.started
         while :; do sleep 0.05; done
         ;;
     # SIGINT를 받는 사이에 일을 마친다.
     finishes-late)
         trap 'result success false ",\"result\":\"마쳤다\""; exit 0' INT
         begin
+        touch fake-claude.started
         while :; do sleep 0.05; done
         ;;
     # 응답이 없고 신호도 듣지 않는다.

@@ -100,6 +100,19 @@ class AgentApiTest(
         }
     }
 
+    @Test
+    @DisplayName("쓸 수 없는 fallback을 적은 요청이 겹쳐도 모두 같은 이유로 거절한다")
+    fun rejectsUnsuitableFallbackTogether() {
+        put("other", CODER)
+        repeat(10) { round ->
+            // 등록하지 않은 이름, 그리고 작업을 맡지 않는 실행기에 적은 이름
+            listOf("""{"model":"m1","resources":["claude-main"],"fallback":"none"}""", ANALYST.dropLast(1) + ""","fallback":"other"}""").forEach { body ->
+                val statuses: List<Int> = together((1..10).toList()) { send("a", body).statusCode() }
+                assertEquals(setOf(422), statuses.toSet(), "round $round, $body")
+            }
+        }
+    }
+
     // 한 번에 보내고 모두 끝나기를 기다린다.
     private fun <T, R> together(inputs: List<T>, action: (T) -> R): List<R> {
         val barrier = CyclicBarrier(inputs.size)

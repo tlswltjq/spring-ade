@@ -461,6 +461,13 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("본문에 모르는 이름이 있으면 400 ADE-900이고 작업을 만들지 않는다")
+    fun rejectsUnknownName() {
+        assertProblem(post("""{"repo":"octo/sample","issue":1,"instrution":"auth만 고친다."}"""), 400, "ADE-900")
+        assertEquals(0, count())
+    }
+
+    @Test
     @DisplayName("없는 작업을 조회하면 404 ADE-003이다")
     fun respondsNotFoundForUnknownTask() {
         assertProblem(get("/tasks/tsk_none"), 404, "ADE-003")

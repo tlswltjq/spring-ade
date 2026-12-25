@@ -224,6 +224,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
 | 바뀐 내용이 100MB를 넘으면 push하지 않고 실패로 끝낸다 ([#111](https://github.com/tlswltjq/spring-ade/issues/111)) | 큰 파일을 다루는 저장소를 맡길 때. 살피는 동안 그 크기의 여섯 배까지 memory를 쓴다 | `GitWorkspaceManager.MAX_CHANGE_BYTES` | 낮다 |
 | `ade` 아래에 모르는 이름이 있으면 서버가 뜨지 않는다 ([#112](https://github.com/tlswltjq/spring-ade/issues/112)) | 옛 버전의 설정 파일을 그대로 쓰고 싶을 때 | `UnknownSettings` | 낮다 |
+| 요청 본문에 모르는 이름이 있으면 400이다 ([#113](https://github.com/tlswltjq/spring-ade/issues/113)) | 새 버전에 맞춘 도구로 옛 서버를 부를 때 | `RequestBodies` | 낮다 |
 
 ### 작업의 순서
 
