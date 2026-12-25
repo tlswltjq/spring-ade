@@ -13,7 +13,7 @@
     </div>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/analyses/{id}(id=${analysis.id})}">닫기</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:if="${live}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}">닫기</a></p>
 
   <section th:if="${analysis.failureReason != null}">
     <h2>끝난 이유</h2>
@@ -36,7 +36,7 @@
     <h2>먼저 정할 것</h2>
     <p class="muted" th:if="${analysis.answerable}">답은 아래의 제안을 맡길 때 지시 뒤에 붙습니다. 한번 저장하면 바꿀 수 없습니다.</p>
     <p class="muted" th:if="${analysis.proposals.isEmpty()}">답에 따라 할 일이 달라져 제안을 내지 않았습니다. 이슈에 답을 적고 새로 분석합니다.</p>
-    <form method="post" th:action="@{/ui/analyses/{id}/answers(id=${analysis.id})}">
+    <form method="post" data-permanent th:attr="data-unsent=${analysis.unsentAnswers} ? 'true'" th:action="@{/ui/analyses/{id}/answers(id=${analysis.id})}">
       <fieldset class="box" th:each="question : ${analysis.questions}" th:id="|question-${question.number}|">
         <legend th:text="|${question.number}. ${question.text}|">1. 무엇으로 할까요?</legend>
         <th:block th:if="${question.answer != null}">
@@ -62,7 +62,7 @@
     <p class="muted" th:if="${analysis.undecided}">맡기면 작업이 되고 차례가 오면 바로 실행합니다. 한번 맡기거나 버리면 바꿀 수 없습니다.</p>
     <article class="box" th:each="proposal : ${analysis.proposals}" th:id="|proposal-${proposal.number}|">
       <div class="card-head">
-        <h3 th:text="|제안 ${proposal.number}|">제안 1</h3> <span class="scope" th:text="${proposal.scope ?: '이슈 전체'}">auth</span>
+        <h3 th:id="|proposal-${proposal.number}-title|" th:text="|제안 ${proposal.number}|">제안 1</h3> <span class="scope" th:text="${proposal.scope ?: '이슈 전체'}">auth</span>
         <span class="badge" th:if="${proposal.decision != null}" th:classappend="|tone-${proposal.decision.tone}|" th:text="${proposal.decision.label}">맡김</span>
         <time class="muted" th:if="${proposal.decided != null}" th:title="${proposal.decided.full}" th:text="${proposal.decided.text}">방금</time>
         <a th:if="${proposal.taskId != null}" th:id="|proposal-${proposal.number}-task|" th:href="@{/ui/tasks/{id}(id=${proposal.taskId})}">작업 보기</a>
@@ -76,9 +76,14 @@
         <ul><li th:each="file, each : ${proposal.files}"><a th:if="${file.href != null}" th:id="|proposal-${proposal.number}-file-${each.count}|" th:href="${file.href}" target="_blank" rel="noreferrer"><code th:text="${file.path}">src/main/App.kt</code></a><code th:if="${file.href == null}" th:text="${file.path}">src/main/App.kt</code></li></ul>
       </th:block>
 
+      <th:block th:if="${proposal.unsent != null}">
+        <h4>보내지 못한 내용</h4>
+        <p th:if="${!proposal.unsent.scope.isEmpty()}" th:text="|범위: ${proposal.unsent.scope}|">범위: auth</p>
+        <pre th:id="|proposal-${proposal.number}-unsent|" class="prose" th:text="${proposal.unsent.instruction}">고친 지시</pre>
+      </th:block>
       <th:block th:if="${proposal.decision == null}">
         <p class="blocked" th:if="${proposal.blocked != null}" th:text="${proposal.blocked}">위의 질문에 모두 답하면 맡길 수 있습니다.</p>
-        <form method="post" class="fields" th:if="${proposal.blocked == null}" th:id="|proposal-${proposal.number}-form|" th:action="@{/ui/analyses/{id}/proposals/{number}/accept(id=${analysis.id},number=${proposal.number})}">
+        <form method="post" class="fields" data-permanent th:if="${proposal.blocked == null}" th:attr="data-unsent=${proposal.editing} ? 'true'" th:id="|proposal-${proposal.number}-form|" th:action="@{/ui/analyses/{id}/proposals/{number}/accept(id=${analysis.id},number=${proposal.number})}">
           <div>
             <label th:for="|proposal-${proposal.number}-agent|">맡을 에이전트</label>
             <select th:id="|proposal-${proposal.number}-agent|" name="agent" required><option th:each="choice : ${proposal.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
@@ -97,8 +102,8 @@
           </details>
         </form>
         <div class="actions">
-          <button class="primary" th:if="${proposal.blocked == null}" th:id="|proposal-${proposal.number}-accept|" th:form="|proposal-${proposal.number}-form|" th:attr="aria-label=|제안 ${proposal.number} 맡기기|">맡기기</button>
-          <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-label=|제안 ${proposal.number} 버리기|">버리기</button></form>
+          <button class="primary" th:if="${proposal.blocked == null}" th:id="|proposal-${proposal.number}-accept|" th:form="|proposal-${proposal.number}-form|" data-edited="고친 대로 맡기기" th:attr="aria-describedby=|proposal-${proposal.number}-title|" th:text="${proposal.edited} ? '고친 대로 맡기기' : '맡기기'">맡기기</button>
+          <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">버리기</button></form>
         </div>
       </th:block>
     </article>

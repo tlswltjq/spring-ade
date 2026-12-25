@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.web.util.HtmlUtils
 
 // 이슈 분석의 목록과 상세 화면, 거기서 질문에 답하고 제안을 고르는 것.
 @Tag("db")
@@ -178,15 +179,24 @@ class AnalysisPageTest(
             assertTrue(instruction.trim() in page.text)
             assertTrue(Regex("<details id=\"proposal-1-edit\" open").containsMatchIn(page.html))
             assertFalse("refresh.js" in page.html)
+            assertFalse("보내지 못한 내용" in page.text)
+            assertTrue("고친 대로 맡기기" in page.lines.last { "맡기기" in it })
         }
-        assertEquals("409 먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다. 닫기", send("proposals/2/accept", "agent" to "other", "scope" to "b", "instruction" to "고친다").let { "${it.response.statusCode()} ${alert(it)}" })
+        assertEquals("409 먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다.", send("proposals/2/accept", "agent" to "other", "scope" to "b", "instruction" to "고친 지시").let {
+            // 맡길 수 없는 제안이라 칸이 없다. 고친 것은 따로 보여 준다.
+            assertTrue("보내지 못한 내용 범위: b\n고친 지시" in it.text, it.text)
+            "${it.response.statusCode()} ${alert(it)}"
+        })
         assertEquals(0, count("task"))
         assertEquals(2, count("analysis_proposal where decision is null"))
         assertTrue("refresh.js" in client.get("/ui/analyses/ana_1").html)
 
         // 화면을 연 뒤에 다른 곳에서 버렸다.
         post("proposals/1/discard")
-        assertEquals("409 이미 버렸거나 다른 내용으로 맡긴 제안입니다. 닫기", send("proposals/1/accept", "scope" to "a", "instruction" to "고친다").let { "${it.response.statusCode()} ${alert(it)}" })
+        assertEquals("409 이미 버렸거나 다른 내용으로 맡긴 제안입니다.", send("proposals/1/accept", "scope" to "a", "instruction" to "고친 지시").let {
+            assertTrue("보내지 못한 내용 범위: a\n고친 지시" in it.text, it.text)
+            "${it.response.statusCode()} ${alert(it)}"
+        })
         assertEquals(404, send("proposals/9/accept", "instruction" to "고친다").response.statusCode())
     }
 
@@ -200,11 +210,11 @@ class AnalysisPageTest(
         assertTrue("가 (추천)" in client.get("/ui/analyses/ana_1").text)
 
         listOf(
-            emptyList<Pair<String, String>>() to "400 답을 고르거나 적습니다. 닫기",
-            listOf("option-1" to "1", "option-2" to "other", "text-2" to " ") to "400 질문 2: 다른 답을 고르고 답을 적지 않았습니다. 닫기",
-            listOf("option-1" to "1", "option-2" to "2", "text-2" to "적은 답") to "400 질문 2: 선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다. 닫기",
-            listOf("option-1" to "1", "text-2" to "가".repeat(501)) to "400 질문 2: 답은 500자까지 적습니다. 닫기",
-            listOf("option-1" to "9") to "404 없는 선택지입니다. 다시 고릅니다. 닫기",
+            emptyList<Pair<String, String>>() to "400 답을 고르거나 적습니다.",
+            listOf("option-1" to "1", "option-2" to "other", "text-2" to " ") to "400 질문 2: 다른 답을 고르고 답을 적지 않았습니다.",
+            listOf("option-1" to "1", "option-2" to "2", "text-2" to "적은 답") to "400 질문 2: 선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다.",
+            listOf("option-1" to "1", "text-2" to "가".repeat(501)) to "400 질문 2: 답은 500자까지 적습니다.",
+            listOf("option-1" to "1", "option-2" to "9") to "400 질문 2: 없는 선택지입니다. 다시 고릅니다.",
         ).forEach { (fields, expected) ->
             val page: Page = send("answers", *fields.toTypedArray())
             assertEquals(expected, "${page.response.statusCode()} ${alert(page)}")
@@ -220,7 +230,7 @@ class AnalysisPageTest(
         assertTrue("option-2" in page.html)
 
         // 그사이 다른 곳에서 다르게 답한 질문은 조용히 버리지 않는다.
-        assertEquals("409 이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 맡깁니다. 닫기", send("answers", "option-1" to "1").let { "${it.response.statusCode()} ${alert(it)}" })
+        assertEquals("409 이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 맡깁니다.", send("answers", "option-1" to "1").let { "${it.response.statusCode()} ${alert(it)}" })
         assertEquals("302 /ui/analyses/ana_1", post("answers", "option-2" to "1"))
         assertEquals("302 /ui/analyses/ana_1#proposal-1", post("proposals/1/accept", "agent" to "other", "scope" to "", "instruction" to "고친다"))
         assertEquals("고친다\n\n사람이 정한 것:\n- 질문 1\n  답: 나\n- 질문 2\n  답: 가\n- 질문 3\n  답: <i>이렇게</i>", jdbcClient.sql("select instruction from task").query(String::class.java).single())
@@ -273,7 +283,7 @@ class AnalysisPageTest(
 
     private fun count(from: String): Int = jdbcClient.sql("select count(*) from $from").query(Int::class.java).single()
 
-    private fun alert(page: Page): String = page.line(page.lines[page.lines.indexOfFirst { it.endsWith("닫기") }])
+    private fun alert(page: Page): String = HtmlUtils.htmlUnescape(checkNotNull(Regex("<p class=\"alert\".*?</p>", RegexOption.DOT_MATCHES_ALL).find(page.html)) { "이유가 없습니다." }.value.replace(Regex("<[^>]*>"), " ").trim().replace(Regex(" +"), " "))
 
     private fun buttons(page: Page): List<String> = Regex("<button[^>]* id=\"([^\"]+)\"").findAll(page.html).map { it.groupValues[1] }.toList()
 

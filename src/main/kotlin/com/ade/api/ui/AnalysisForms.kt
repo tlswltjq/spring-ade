@@ -1,8 +1,10 @@
 package com.ade.api.ui
 
+import com.ade.api.AnalysisController
 import com.ade.api.InvalidTaskRequestException
 import com.ade.api.TaskController
 import com.ade.domain.Proposal
+import com.ade.domain.Question
 import com.ade.domain.QuestionRecord
 
 // 분석 화면에 적은 것. 거절됐을 때 그대로 다시 보여 준다. 보내지 않은 칸은 없다.
@@ -22,9 +24,11 @@ class AnswerForm(
     val isEmpty: Boolean get() = option.isEmpty() && text.isEmpty()
 
     // 보낼 수 없는 답이면 그 이유. 한번 답하면 바꿀 수 없으므로, 고른 것과 적은 것이 어긋나면 어느 쪽인지 짐작하지 않는다.
-    fun problem(): String? = when {
+    fun problem(question: Question): String? = when {
         option == OTHER && text.isEmpty() -> "다른 답을 고르고 답을 적지 않았습니다."
         option.isNotEmpty() && option != OTHER && text.isNotEmpty() -> "선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다."
+        text.length > AnalysisController.MAX_ANSWER_LENGTH -> "답은 ${AnalysisController.MAX_ANSWER_LENGTH}자까지 적습니다."
+        text.isEmpty() && option.toIntOrNull() !in 1..question.options.size -> "없는 선택지입니다. 다시 고릅니다."
         else -> null
     }
 
@@ -43,6 +47,9 @@ class ProposalForm(
     val scope: String = "",
     val instruction: String = "",
 ) {
+    // 보낼 수 있는 값인지와 상관없이, 제안과 다른지.
+    fun isEdited(proposal: Proposal): Boolean = scope.trim() != proposal.scope.orEmpty() || fromTextarea(instruction) != fromTextarea(proposal.instruction)
+
     // 고친 범위. 고치지 않았으면 null이다. 제안에 범위가 있으면 비울 수 없다. API에서 적지 않은 것과 구분되지 않아, 비운 것이 제안의 범위로 맡겨진다.
     fun editedScope(proposal: Proposal): String? {
         val written: String = scope.trim()

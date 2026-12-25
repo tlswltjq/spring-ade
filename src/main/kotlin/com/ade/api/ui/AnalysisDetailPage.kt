@@ -31,6 +31,8 @@ class AnalysisDetailPage(
     val questions: List<QuestionDetail>,
     // 답을 적을 칸을 보여 준다. 맡길 제안이 남지 않았으면 답을 쓸 곳이 없다.
     val answerable: Boolean,
+    // 거절되어 다시 보여 주는 답이 있다.
+    val unsentAnswers: Boolean,
     val proposals: List<ProposalDetail>,
     // 맡길지 버릴지 정할 것이 남았다.
     val undecided: Boolean,
@@ -67,6 +69,7 @@ class AnalysisDetailPage(
                 summary = summary,
                 questions = questions.map { QuestionDetail.of(it, input.answers[it.number], times) },
                 answerable = undecided > 0 && unanswered,
+                unsentAnswers = input.answers.isNotEmpty(),
                 proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, times) },
                 undecided = undecided > 0,
                 agent = listOfNotNull("${analysis.agentName}${agentVersion?.let { " ${it}번 버전" }.orEmpty()}", model).joinToString(),
@@ -123,7 +126,7 @@ class ProposalDetail(
     val instruction: String,
     val reason: String,
     val files: List<EvidenceFile>,
-    // 예: 제안 1의 PR이 병합된 뒤에 시작합니다.
+    // 예: 제안 1의 PR이 병합된 뒤에 시작합니다. 맡긴 뒤에는 없다. API로 다른 작업을 기다리게 했을 수 있고, 무엇을 기다리는지는 작업의 화면에 있다.
     val order: String?,
     // 어떻게 정했는지. 아직 정하지 않았으면 없다.
     val decision: Badge?,
@@ -135,18 +138,29 @@ class ProposalDetail(
     val form: ProposalForm,
     // 고치던 것이 있어 처음부터 펼쳐 둔다.
     val editing: Boolean,
+    // 칸에 채워 둔 것이 제안과 다르다.
+    val edited: Boolean,
+    // 거절됐는데 이제는 맡길 수 없어 칸에 다시 채워 줄 수 없는 것.
+    val unsent: ProposalForm?,
 ) {
     companion object {
         fun of(record: ProposalRecord, analysis: AnalysisRecord, agents: List<String>, defaultAgent: String?, form: ProposalForm?, times: Times): ProposalDetail = with(record.proposal) {
             val prior: ProposalRecord? = analysis.findPrior(record)
             val chosen: String = form?.agent ?: defaultAgent.orEmpty()
+            val blocked: String? = when {
+                record.decision != null -> null
+                analysis.unanswered -> "위의 질문에 모두 답하면 맡길 수 있습니다."
+                prior != null && prior.decision == null -> "제안 ${prior.number}부터 맡기거나 버려야 맡길 수 있습니다."
+                agents.isEmpty() -> "작업을 맡을 에이전트가 없습니다. \"에이전트와 자원\"에서 먼저 등록합니다."
+                else -> null
+            }
             ProposalDetail(
                 number = record.number,
                 scope = scope,
                 instruction = instruction,
                 reason = reason,
                 files = evidenceFiles.map { EvidenceFile.of(it, analysis) },
-                order = prior?.takeIf { record.decision?.type != ProposalDecisionType.DISCARDED }?.let { "제안 ${it.number}의 PR이 병합된 뒤에 시작합니다." },
+                order = prior?.takeIf { record.decision == null }?.let { "제안 ${it.number}의 PR이 병합된 뒤에 시작합니다." },
                 decision = when (record.decision?.type) {
                     ProposalDecisionType.ACCEPTED -> Badge("맡김", "good")
                     ProposalDecisionType.EDITED -> Badge("고쳐서 맡김", "good")
@@ -155,17 +169,13 @@ class ProposalDetail(
                 },
                 decided = record.decision?.let { times.moment(it.decidedAt) },
                 taskId = record.decision?.taskId?.value,
-                blocked = when {
-                    record.decision != null -> null
-                    analysis.unanswered -> "위의 질문에 모두 답하면 맡길 수 있습니다."
-                    prior != null && prior.decision == null -> "제안 ${prior.number}부터 맡기거나 버려야 맡길 수 있습니다."
-                    agents.isEmpty() -> "작업을 맡을 에이전트가 없습니다. \"에이전트와 자원\"에서 먼저 등록합니다."
-                    else -> null
-                },
+                blocked = blocked,
                 agents = (if (chosen in agents) emptyList() else listOf(Choice("", "고르기", true))) +
                     agents.map { Choice(it, if (it == defaultAgent) "$it (기본)" else it, it == chosen) },
                 form = form ?: ProposalForm.of(this, chosen),
                 editing = form != null,
+                edited = form?.isEdited(this) == true,
+                unsent = form?.takeIf { it.isEdited(this) && (record.decision != null || blocked != null) },
             )
         }
     }

@@ -1,6 +1,5 @@
 package com.ade.api.ui
 
-import com.ade.api.AnalysisController
 import com.ade.api.ErrorCode
 import com.ade.application.AcceptProposal
 import com.ade.application.AnswerQuestion
@@ -15,6 +14,7 @@ import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
+import com.ade.domain.QuestionRecord
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Clock
 import org.springframework.http.HttpStatus
@@ -61,18 +61,19 @@ class AnalysisPageController(
     fun discard(@PathVariable id: String, @PathVariable number: Int, redirect: RedirectAttributes): String = change(redirect) { discardProposal.execute(AnalysisId(id), number) }
 
     // 답을 고르거나 적은 질문만 저장한다. 하나라도 보낼 수 없는 답이면 아무것도 저장하지 않는다.
+    // 그사이 다른 곳에서 다르게 답한 질문이 있으면 거기서 멈추고, 앞의 질문에 한 답은 남는다. 다시 보여 주는 화면에 저장된 대로 나온다.
     @PostMapping("/ui/analyses/{id}/answers")
     fun answer(@PathVariable id: String, @RequestParam fields: Map<String, String>, response: HttpServletResponse, model: Model): String {
         // 화면을 연 뒤에 다른 곳에서 답한 질문도 본다. 다르게 답했으면 그렇다고 알려야 한다.
-        val answers: Map<Int, AnswerForm> = AnswerForm.read(getAnalysis.execute(AnalysisId(id)).record.questions, fields)
-        val problem: String? = if (answers.isEmpty()) "답을 고르거나 적습니다." else answers.firstNotNullOfOrNull { (number, form) ->
-            (form.problem() ?: "답은 ${AnalysisController.MAX_ANSWER_LENGTH}자까지 적습니다.".takeIf { form.text.length > AnalysisController.MAX_ANSWER_LENGTH })?.let { "질문 $number: $it" }
+        val questions: List<QuestionRecord> = getAnalysis.execute(AnalysisId(id)).record.questions
+        val answers: Map<Int, AnswerForm> = AnswerForm.read(questions, fields)
+        val problem: String? = if (answers.isEmpty()) "답을 고르거나 적습니다." else questions.firstNotNullOfOrNull { record ->
+            answers[record.number]?.problem(record.question)?.let { "질문 ${record.number}: $it" }
         }
         if (problem != null) return reject(id, problem, HttpStatus.BAD_REQUEST, AnalysisInput(answers = answers), response, model)
         return try {
             answers.forEach { (number, form) ->
-                // 선택지의 번호가 아닌 것은 화면에서 보낼 수 없다. 없는 선택지로 거절된다.
-                if (form.text.isEmpty()) answerQuestion.execute(AnalysisId(id), number, form.option.toIntOrNull() ?: 0, null) else answerQuestion.execute(AnalysisId(id), number, null, form.text)
+                if (form.text.isEmpty()) answerQuestion.execute(AnalysisId(id), number, form.option.toInt(), null) else answerQuestion.execute(AnalysisId(id), number, null, form.text)
             }
             "redirect:/ui/analyses/{id}"
         } catch (e: RuntimeException) {
@@ -133,7 +134,6 @@ class AnalysisPageController(
         ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "작업을 맡을 에이전트를 고릅니다."
         ErrorCode.QUESTIONS_UNANSWERED -> "답하지 않은 질문이 있습니다. 모두 답한 뒤 맡깁니다."
         ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 맡깁니다."
-        ErrorCode.QUESTION_NOT_FOUND -> "없는 선택지입니다. 다시 고릅니다."
         ErrorCode.PRIOR_PROPOSAL_UNDECIDED -> "먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다."
         ErrorCode.INSTRUCTION_TOO_LONG -> "질문과 답을 붙이면 지시가 4000자를 넘습니다. 지시를 줄입니다."
         else -> errorCode.detail
