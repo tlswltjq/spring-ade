@@ -10,6 +10,13 @@ class AnalysisReader(
 ) {
     fun read(id: AnalysisId): AnalysisRecord = analysisRepository.findRecord(id) ?: throw AnalysisNotFoundException()
 
+    // 분석의 목록 한 쪽. 새 것부터다.
+    fun readBoard(filter: AnalysisFilter): AnalysisBoard {
+        // 다음 쪽이 있는지 알려고 하나 더 읽는다.
+        val entries: List<AnalysisEntry> = analysisRepository.findEntries(filter.undecidedOnly, AnalysisBoard.PAGE_SIZE + 1, filter.page.toLong() * AnalysisBoard.PAGE_SIZE)
+        return AnalysisBoard(analysisRepository.countUndecided(), entries.take(AnalysisBoard.PAGE_SIZE), hasNext = entries.size > AnalysisBoard.PAGE_SIZE)
+    }
+
     // 에이전트의 이름 순서로, 한 에이전트에서는 새 버전부터다.
     fun readSummaries(): List<AnalysisSummary> = analysisRepository.findSummaries()
 

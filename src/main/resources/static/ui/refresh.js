@@ -6,7 +6,11 @@ let updatedAt = new Date();
 let running = false;
 
 // 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 맡기기"가 올 수 있다.
-const busy = () => !document.getSelection().isCollapsed || document.querySelector('main button:is(:hover, :focus, :active)') !== null;
+// 칸을 고르거나 고친 뒤에도 바꾸지 않는다. 적은 것이 사라진다(hasChanged는 form.js에 있다).
+const busy = () =>
+  !document.getSelection().isCollapsed ||
+  document.querySelector('main button:is(:hover, :focus, :active), main :is(input, textarea, select):focus') !== null ||
+  hasChanged(document.querySelector('main'));
 
 async function refresh() {
   // 앞의 것이 아직 오지 않았거나 보이지 않으면 쉰다.

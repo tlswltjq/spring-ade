@@ -75,13 +75,14 @@ class TaskDetailPage(
                 },
             )
         }
-
-        private fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
-            wait == null -> listOf("차례를 기다립니다.")
-            !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
-            else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
-        }
     }
+}
+
+// 기다리는 작업이나 분석이 지금 실행되지 않는 이유.
+fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
+    wait == null -> listOf("차례를 기다립니다.")
+    !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
+    else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
 }
 
 // 먼저 끝나야 할 작업.
@@ -207,15 +208,18 @@ class UsageTotal(
 ) {
     companion object {
         // 쓴 양을 아는 시도가 하나도 없으면 null이다.
-        fun of(attempts: List<AttemptRecord>): UsageTotal? {
-            val models: List<ModelUsage> = attempts.flatMap { it.usage?.models.orEmpty() }
+        fun of(attempts: List<AttemptRecord>): UsageTotal? =
+            of(attempts.flatMap { it.usage?.models.orEmpty() }, running = attempts.any { it.status == AttemptStatus.RUNNING }, complete = attempts.all { isCounted(it) })
+
+        // complete는 쓴 token을 다 셌는지다.
+        fun of(models: List<ModelUsage>, running: Boolean, complete: Boolean): UsageTotal? {
             if (models.isEmpty()) return null
             return UsageTotal(
                 tokens = number(models.sumOf { it.inputTokens + it.outputTokens + it.cacheReadTokens + it.cacheWriteTokens }),
                 cost = models.mapNotNull { it.estimatedCostUsd }.takeIf { it.isNotEmpty() }?.let { costs -> usd(costs.reduce(BigDecimal::add)) },
                 note = listOfNotNull(
-                    "실행 중인 시도는 끝난 뒤에 더합니다.".takeIf { attempts.any { it.status == AttemptStatus.RUNNING } },
-                    "다 세지 못해 실제로는 더 썼을 수 있습니다.".takeIf { attempts.any { !isCounted(it) } || models.any { it.estimatedCostUsd == null } },
+                    "실행 중인 시도는 끝난 뒤에 더합니다.".takeIf { running },
+                    "다 세지 못해 실제로는 더 썼을 수 있습니다.".takeIf { !complete || models.any { it.estimatedCostUsd == null } },
                 ).joinToString(" ").ifEmpty { null },
             )
         }

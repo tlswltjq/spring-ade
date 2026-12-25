@@ -87,8 +87,8 @@ class AnalysisController(
         return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
     }
 
-    private companion object {
-        // table의 column에 맞춘다.
+    companion object {
+        // 답의 길이. table의 column에 맞춘다.
         const val MAX_ANSWER_LENGTH = 500
     }
 }

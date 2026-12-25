@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('이슈 분석', true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.AnalysisListPage"*/-->
+<main>
+  <h1>이슈 분석</h1>
+  <nav class="tabs" aria-label="거르기">
+    <a id="all" href="/ui/analyses" th:attr="aria-current=${!page.undecidedOnly} ? 'true'">전체</a>
+    <a id="undecided" href="/ui/analyses?undecided=true" th:attr="aria-current=${page.undecidedOnly} ? 'true'">고를 제안 <span class="count" th:text="${page.undecided}">0</span></a>
+  </nav>
+
+  <p class="empty" th:if="${page.analyses.isEmpty() and page.undecidedOnly}">고를 제안이 남은 분석이 없습니다.</p>
+  <p class="empty" th:if="${page.analyses.isEmpty() and !page.undecidedOnly}">여기에 보여 줄 분석이 없습니다. 이슈 분석은 API(<code>POST /analyses</code>)로 맡깁니다. 방법은 README의 "분석"에 있습니다.</p>
+  <table class="tasks" th:unless="${page.analyses.isEmpty()}">
+    <thead>
+    <tr><th scope="col">상태</th><th scope="col">이슈</th><th scope="col">에이전트</th><th scope="col">맡긴 때</th></tr>
+    </thead>
+    <tbody>
+    <tr th:each="analysis : ${page.analyses}">
+      <td class="state"><span class="badge" th:classappend="|tone-${analysis.badge.tone}|" th:text="${analysis.badge.label}">고를 제안</span></td>
+      <td class="what">
+        <a class="issue" th:id="${analysis.id}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}"><span th:text="${analysis.repo}">owner/name</span> <span th:text="|#${analysis.issue}|">#12</span></a>
+        <span class="line" th:if="${analysis.line != null}" th:text="${analysis.line}">요약</span>
+        <span class="line note" th:if="${analysis.note != null}" th:text="${analysis.note}">제안 3개 가운데 2개가 남음</span>
+      </td>
+      <td class="agent" th:text="${analysis.agent}">analyst</td>
+      <td class="when"><time th:title="${analysis.submitted.full}" th:text="${analysis.submitted.text}">방금</time></td>
+    </tr>
+    </tbody>
+  </table>
+  <nav class="pages" aria-label="쪽" th:if="${page.previousHref != null or page.nextHref != null}">
+    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
+  </nav>
+</main>
+</body>
+</html>

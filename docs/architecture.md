@@ -135,7 +135,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 1. `AnalysisClaimer`가 작업과 같은 방법으로 자원을 예약한다.
 2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
 3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일, 제안의 순서를 확인한다. 사람이 정할 것(질문)도 함께 낸다. 틀리면 이유를 돌려주고 다시 내게 한다.
-4. 사람이 질문에 답한다(`QuestionAnswerer`).
+4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`).
 5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다.
 
 ## 코드의 배치
@@ -236,13 +236,15 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 화면
 
-로그인을 뺀 것과 세 화면은 사용자가 정했다. 나머지는 [#103](https://github.com/tlswltjq/spring-ade/issues/103)에 있다.
+로그인을 뺀 것과 처음의 세 화면(작업 현황, 작업 상세, 에이전트와 자원)은 사용자가 정했다. 나머지는 [#103](https://github.com/tlswltjq/spring-ade/issues/103)에, 이슈 분석의 화면은 [#122](https://github.com/tlswltjq/spring-ade/issues/122)에 있다.
 
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 서버가 HTML을 그린다(Thymeleaf). 화면을 위한 별도의 build가 없다 | 만들고 관리할 것이 적다 | `api/ui`, `templates/ui` |
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
-| 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다 | 한 사람이 보는 화면이라 얻는 것이 적다 | `refresh.js` |
+| 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
+| 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 만든다면 이슈의 댓글로 시작하는 쪽이 맞다 | `AnalysisPageController`, `IssueRequestSubmitter` |
+| 고치지 않은 범위와 지시는 넘기지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 그대로 맡긴 수와 고친 수로 분석을 평가한다. browser가 줄바꿈을 바꿔 보내므로 그냥 비교하면 모두 고친 것이 된다 | `ProposalForm` |
 
 ### 이슈의 댓글
 

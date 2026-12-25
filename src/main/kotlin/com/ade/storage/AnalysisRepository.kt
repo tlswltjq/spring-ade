@@ -4,6 +4,7 @@ import com.ade.domain.ActiveAnalysisExistsException
 import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentUsage
 import com.ade.domain.Analysis
+import com.ade.domain.AnalysisEntry
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisResult
@@ -66,6 +67,24 @@ class AnalysisRepository(
             .query { row, _ -> toQuestion(row) }.list()
         return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, questions, proposals) }.optional().orElse(null)
     }
+
+    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 아직 정하지 않은 제안이 있는 것만이다.
+    fun findEntries(undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
+        """
+        select a.*,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
+               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered
+          from (select id from analysis ${if (undecidedOnly) "where id in ($UNDECIDED)" else ""} order by created_at desc, id desc limit :size offset :offset) page
+          join analysis a on a.id = page.id
+         order by a.created_at desc, a.id desc
+        """,
+    ).param("size", size).param("offset", offset).query { row, _ ->
+        AnalysisEntry(toAnalysis(row), row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
+    }.list()
+
+    // 아직 정하지 않은 제안이 있는 분석의 수.
+    fun countUndecided(): Int = jdbcClient.sql("select count(distinct analysis_id) from ($UNDECIDED) undecided").query(Int::class.java).single()
 
     // 그 분석이 QUEUED면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
     fun lockQueued(id: AnalysisId): Boolean =
@@ -277,4 +296,8 @@ class AnalysisRepository(
     )
 
     private fun ResultSet.int(column: String): Int? = getInt(column).takeUnless { wasNull() }
+
+    companion object {
+        private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
+    }
 }

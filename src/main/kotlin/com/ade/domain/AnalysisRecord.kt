@@ -56,7 +56,17 @@ class AnalysisRecord(
     val questions: List<QuestionRecord>,
     // 번호 순서다.
     val proposals: List<ProposalRecord>,
-)
+) {
+    // 답하지 않은 질문이 하나라도 있으면 제안을 맡길 수 없다.
+    val unanswered: Boolean get() = questions.any { it.answer == null }
+
+    // 그 제안이 병합되기를 기다릴 제안. 버린 제안은 건너뛰고, 그것이 기다리려던 제안을 본다. 기다릴 것이 없으면 null이다.
+    fun findPrior(proposal: ProposalRecord): ProposalRecord? {
+        val number: Int = proposal.proposal.after ?: return null
+        val prior: ProposalRecord = proposals.single { it.number == number }
+        return if (prior.decision?.type == ProposalDecisionType.DISCARDED) findPrior(prior) else prior
+    }
+}
 
 // 저장한 질문.
 class QuestionRecord(
