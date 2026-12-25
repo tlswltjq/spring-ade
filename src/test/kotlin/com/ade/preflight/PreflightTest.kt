@@ -88,6 +88,36 @@ class PreflightTest(
     }
 
     @Test
+    @DisplayName("서버가 뜨지 못하는 worker의 설정을 모두 찾는다")
+    fun findsWorkerSettingsServerRejects() {
+        val settings: Settings = load("ade:\n  worker:\n    max-fixes: -1\n    interval: secret-1\n    pull-request-interval: 0s\n    initial-delay: 5s\n  metrics:\n    interval: 1분\n")
+
+        val found: List<String> = SettingsCheck(settings, temp).run().filter { it.level == Level.FAIL }.map { it.message }
+
+        // 앞의 것은 적지 않은 저장소와 자원, token이다.
+        assertEquals(
+            listOf(
+                "ade.worker.max-fixes는 0 이상이어야 합니다.",
+                "ade.worker.interval이 0보다 큰 시간이 아닙니다.",
+                "ade.worker.pull-request-interval이 0보다 큰 시간이 아닙니다.",
+                "ade.metrics.interval이 0보다 큰 시간이 아닙니다.",
+            ),
+            found.takeLast(4),
+        )
+    }
+
+    @Test
+    @DisplayName("서버가 읽지 않는 이름을 모두 알려 준다. 값은 보여 주지 않는다")
+    fun findsUnknownNames() {
+        val settings: Settings = load("ade:\n  worker:\n    interval: 1s\n    max-fixs: 0\n  github:\n    tokn: secret-1\n")
+
+        val found: List<String> = SettingsCheck(settings, temp).run().filter { it.level == Level.FAIL }.map { it.message }
+
+        assertEquals(listOf("모르는 설정입니다: ade.github.tokn", "모르는 설정입니다: ade.worker.max-fixs"), found.takeLast(2))
+        assertFalse(found.any { "secret-1" in it || "interval" in it }, found.toString())
+    }
+
+    @Test
     @DisplayName("깨진 설정 파일로 실행해도 화면에 그 내용이 나오지 않는다")
     fun printsNothingFromBrokenFile() {
         temp.resolve("ade-local.yml").writeText("ade:\n  github:\n    token: [github_pat_DUMMY\n  resources: x\n")

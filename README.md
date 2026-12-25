@@ -30,7 +30,7 @@ cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소�
 
 - `preflight`는 서버와 같은 설정을 읽고 설정, 이 컴퓨터, DB, Docker, GitHub 권한, API key를 확인한다. 문제마다 고치는 방법을 적고, 하나라도 실패하면 exit 1이다. agent의 container를 하나 띄워 격리와 파일 권한도 본다. 돈이 드는 요청은 보내지 않고 GitHub에 아무것도 만들지 않는다. 구독의 token은 모양만 본다. 서버를 켠 채로 실행해도 된다.
 
-- 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`).
+- 이 컴퓨터에서만 쓰는 설정은 실행 위치의 `ade-local.yml`에 둔다. 이 파일은 commit하지 않는다. [`ade-local.example.yml`](ade-local.example.yml)이 그 예시다. 환경 변수로 넣어도 된다(예: `SPRING_DATASOURCE_PASSWORD`). `ade` 아래에 서버가 읽지 않는 이름이 있으면 오타로 보고 서버가 뜨지 않는다. 환경 변수의 이름은 확인하지 않는다.
 - MySQL은 `127.0.0.1:3307`에서만 받고, 자료는 volume `ade_db`에 남는다. port가 겹치면 `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 고친다. `docker compose -f docker/compose.yml down`에 `-v`를 붙이면 작업의 기록이 모두 지워진다.
 - 직접 설치한 MySQL 8.4를 쓰려면 proxy만 띄우고(`up -d --wait proxy`), `ade-local.yml`에 그 접속 정보를 적는다.
 

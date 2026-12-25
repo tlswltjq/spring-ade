@@ -1,10 +1,14 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
+import com.ade.UnknownSettings
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.time.Duration
 import kotlin.io.path.exists
+import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Binder
 
 // ade-local.yml에 적은 것이 서버가 받는 모양인지 본다. 서버는 처음 것에서 멈추지만 여기서는 모두 모은다.
 class SettingsCheck(
@@ -15,7 +19,7 @@ class SettingsCheck(
 
     fun run(): List<Finding> {
         if (settings.problem != null) return listOf(settings.problem)
-        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others()
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others() + unknown()
         return findings.ifEmpty { listOf(ok("저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
     }
 
@@ -66,12 +70,22 @@ class SettingsCheck(
         listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
 
     private fun others(): List<Finding> = listOfNotNull(
-        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) },
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
-    ).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
+    ).plus(INTERVALS.filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (properties.defaultAgent.isNullOrBlank()) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()
 
+    // 적지 않았으면 기본값을 쓴다. 이 설정들은 AdeProperties에 없다(WorkerScheduler, MetricsScheduler).
+    private fun isPositiveInterval(name: String): Boolean = try {
+        Binder.get(settings.environment).bind(name, Duration::class.java).orElse(null)?.isPositive ?: true
+    } catch (e: BindException) {
+        false
+    }
+
+    private fun unknown(): List<Finding> = UnknownSettings.find(settings.environment).map { fail("모르는 설정입니다: $it", "이름의 오타와 들여쓰기를 확인합니다. 쓰지 않는 설정이면 지웁니다.") }
+
     companion object {
+        private val INTERVALS = listOf("ade.worker.interval", "ade.worker.pull-request-interval", "ade.metrics.interval")
         private val NAME = Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
     }
 }

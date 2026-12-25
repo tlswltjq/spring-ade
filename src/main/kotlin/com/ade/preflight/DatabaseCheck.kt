@@ -37,7 +37,23 @@ class DatabaseCheck(
         val version: String = connection.metaData.databaseProductVersion
         return listOf(
             if (version.startsWith("8.4.")) ok("MySQL $version") else warn("MySQL 8.4가 아닙니다: $version. 다른 버전에서는 확인하지 않았습니다.", "docker/compose.yml의 MySQL을 씁니다."),
-        ) + listOfNotNull(defaultAgent(connection))
+        ) + listOfNotNull(failedMigration(connection), defaultAgent(connection))
+    }
+
+    // 서버가 뜨면서 table을 고치다 실패하면 Flyway가 적어 두고, 사람이 고칠 때까지 다시 뜨지 않는다.
+    private fun failedMigration(connection: Connection): Finding? {
+        val version: String = try {
+            connection.createStatement().use { statement ->
+                statement.executeQuery("select version from flyway_schema_history where success = false").use { if (it.next()) it.getString(1) else return null }
+            }
+        } catch (e: SQLException) {
+            // 서버를 아직 한 번도 켜지 않아 table이 없다.
+            return null
+        }
+        return fail(
+            "DB의 table을 고치다 실패한 적이 있어 서버가 뜨지 않습니다: V$version",
+            "src/main/resources/db/migration의 V${version}이 바꾼 것 가운데 DB에 남은 것을 되돌리고, table flyway_schema_history에서 그 version의 행을 지웁니다.",
+        )
     }
 
     private fun defaultAgent(connection: Connection): Finding? {

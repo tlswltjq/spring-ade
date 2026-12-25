@@ -33,6 +33,17 @@ class DatabaseCheckTest {
             val found: List<String> = check()
             assertEquals("OK MySQL 8.4", found.first().take("OK MySQL 8.4".length))
             assertEquals("OK 기본 에이전트가 등록되어 있습니다: kotlin-backend", found.last())
+
+            // 서버가 table을 고치다 멈췄다. Flyway가 이렇게 적어 두고, 서버를 켤 때마다 여기서 멈춘다.
+            mysql.createConnection("").use { connection ->
+                connection.createStatement().use {
+                    it.execute("create table flyway_schema_history (installed_rank int primary key, version varchar(50), success boolean not null)")
+                    it.execute("insert into flyway_schema_history values (1, '1', true)")
+                    assertEquals(found, check())
+                    it.execute("insert into flyway_schema_history values (2, '2', false)")
+                }
+            }
+            assertEquals("FAIL DB의 table을 고치다 실패한 적이 있어 서버가 뜨지 않습니다: V2", check()[1])
         }
     }
 
