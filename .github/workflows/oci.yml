@@ -1,0 +1,32 @@
+name: OCI 설정 확인
+
+# OCI를 부르지 않고 확인할 수 있는 것만 본다. 서버 안의 설치는 install.yml이 확인한다.
+on:
+  pull_request:
+    paths: [deploy/**, .github/workflows/oci.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shell script
+        run: shellcheck --exclude=SC1091 deploy/ade deploy/*.sh deploy/oci/*.sh
+      - name: Terraform
+        working-directory: deploy/oci
+        run: |
+          # Resource Manager가 쓰는 버전은 1.5.7이다. 값을 확인하는 테스트는 1.7부터 된다.
+          for version in 1.5.7 1.9.8; do
+            curl -fsSLO "https://releases.hashicorp.com/terraform/$version/terraform_${version}_linux_amd64.zip"
+            curl -fsSL "https://releases.hashicorp.com/terraform/$version/terraform_${version}_SHA256SUMS" | sha256sum --check --ignore-missing
+            unzip -q -o "terraform_${version}_linux_amd64.zip" terraform -d "/tmp/$version"
+          done
+          /tmp/1.5.7/terraform init -input=false
+          /tmp/1.5.7/terraform validate
+          /tmp/1.9.8/terraform fmt -check
+          /tmp/1.9.8/terraform init -input=false
+          /tmp/1.9.8/terraform test
