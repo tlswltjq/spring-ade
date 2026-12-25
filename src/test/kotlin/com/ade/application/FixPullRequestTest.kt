@@ -38,7 +38,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 
-// CI가 실패한 PR을 스스로 고치는 흐름. agent, git, GitHub는 가짜다.
+// CI가 실패했거나 사람이 댓글로 시킨 PR을 고치는 흐름. agent, git, GitHub는 가짜다.
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
