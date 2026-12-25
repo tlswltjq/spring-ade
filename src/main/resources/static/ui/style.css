@@ -82,7 +82,7 @@ td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top;
 /* 상태는 색 점과 글로 함께 보여 준다. */
 .badge { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .badge.small { font-size: 13px; }
-.pr a { margin-right: 8px; }
+.pr a { margin-right: 8px; white-space: nowrap; }
 [class*="tone-"]::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
 .tone-plain { --tone: var(--muted); }
 .tone-running { --tone: var(--running); }

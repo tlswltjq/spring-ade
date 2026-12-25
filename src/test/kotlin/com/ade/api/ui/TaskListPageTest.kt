@@ -80,7 +80,9 @@ class TaskListPageTest(
         val failed: Page = client.get(repo.href("stage-실패"))
         assertEquals("실패 #2 기본 에이전트 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))
-        assertEquals(400, client.get("/ui/tasks?stage=none").also { it.line("화면을 열 수 없습니다") }.response.statusCode())
+        listOf("stage=none", "page=x", "repo=%FF").forEach {
+            assertEquals(400, client.get("/ui/tasks?$it").also { page -> page.line("화면을 열 수 없습니다") }.response.statusCode(), it)
+        }
     }
 
     @Test

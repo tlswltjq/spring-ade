@@ -35,7 +35,7 @@
     <p class="empty" th:if="${page.tasks.isEmpty()}">여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 <code>/ade</code> 댓글을 쓰면 맡길 수 있습니다.</p>
     <table class="tasks" th:unless="${page.tasks.isEmpty()}">
       <thead>
-      <tr><th scope="col">상태</th><th scope="col">작업</th><th scope="col">PR</th><th scope="col">에이전트</th><th scope="col">바뀐 때</th></tr>
+      <tr><th scope="col">상태</th><th scope="col">작업</th><th scope="col">PR</th><th scope="col">에이전트</th><th scope="col">작업이 바뀐 때</th></tr>
       </thead>
       <tbody>
       <tr th:each="task : ${page.tasks}">
