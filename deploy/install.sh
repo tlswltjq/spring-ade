@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# 새 Ubuntu 24.04 서버(x86이나 ARM)를 ADE를 켤 수 있는 상태로 만든다. 다시 실행하면 새 버전으로 올린다.
+#   curl -fsSL https://raw.githubusercontent.com/tlswltjq/spring-ade/main/deploy/install.sh | sudo bash
+# token은 다루지 않는다. 설치한 뒤에 sudo ade setup이 묻는다.
+set -euo pipefail
+
+REPO=${ADE_REPO:-https://github.com/tlswltjq/spring-ade.git}
+REF=${ADE_REF:-main}
+HOME_DIR=/home/ade
+DIR=$HOME_DIR/spring-ade
+
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+as_ade() { runuser -u ade -- env HOME="$HOME_DIR" LANG=C.UTF-8 "$@"; }
+# 서버를 처음 켠 직후에는 Ubuntu의 자동 업데이트가 apt를 잡고 있을 때가 있다.
+apt() { DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -o DPkg::Lock::Timeout=900 "$@"; }
+
+# 내려받다 끊긴 script가 반만 실행되지 않게 전부 읽은 뒤 맨 아래에서 부른다.
+main() {
+    [[ $EUID -eq 0 ]] || fail "root로 실행합니다: sudo bash"
+    . /etc/os-release
+    [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || fail "Ubuntu 24.04에서만 확인했습니다. 이 서버는 $PRETTY_NAME 입니다."
+    cd /
+
+    step "필요한 프로그램"
+    local packages=(ca-certificates curl git jq nano openjdk-21-jdk-headless w3m)
+    # 이미 있는 Docker는 건드리지 않는다. Docker의 package와 Ubuntu의 package는 함께 설치되지 않는다.
+    command -v docker > /dev/null || packages+=(docker.io docker-buildx docker-compose-v2)
+    # apt update는 다른 apt가 목록을 받고 있으면 기다리지 않고 실패한다.
+    for _ in {1..60}; do
+        apt update && break
+        sleep 10
+    done
+    apt install --no-install-recommends "${packages[@]}"
+    systemctl enable --now docker
+    local version
+    version=$(docker version --format '{{.Server.Version}}')
+    # 28보다 낮으면 agent의 network를 격리하지 못한다(docker/compose.yml).
+    (( ${version%%.*} >= 28 )) || fail "Docker 28 이상이 필요합니다. 지금은 $version 입니다."
+
+    step "사용자 ade와 저장소"
+    id ade > /dev/null 2>&1 || useradd --create-home --shell /bin/bash ade
+    chmod 750 "$HOME_DIR"
+    # Docker를 쓸 수 있으면 root와 다름없다. ade로 도는 것은 ADE의 서버뿐이다. agent는 container 안에서 돈다.
+    usermod -aG docker ade
+    if [[ -d $DIR ]]; then
+        as_ade git -C "$DIR" pull --ff-only
+    else
+        as_ade git clone --branch "$REF" "$REPO" "$DIR"
+    fi
+    cd "$DIR"
+
+    step "agent의 image, DB, proxy"
+    as_ade docker compose -f docker/compose.yml build agent
+    as_ade docker compose -f docker/compose.yml up -d --wait
+    # 허용한 주소의 목록은 proxy를 다시 켜야 읽는다.
+    as_ade docker compose -f docker/compose.yml restart proxy
+    # 새로 만들어 이름이 떨어진 옛 image를 지운다. 하나가 1GB를 넘는다.
+    docker image prune -f --filter label=com.docker.compose.project=ade
+
+    step "서버"
+    # 옛 버전의 jar가 남아 있으면 어느 것인지 알 수 없다.
+    as_ade rm -rf build/libs
+    as_ade ./gradlew --no-daemon --console=plain bootJar
+    # 돌고 있는 서버의 jar를 덮어쓰면 그 서버가 오류를 낸다. 새 파일로 바꿔 끼운다.
+    as_ade cp build/libs/spring-ade-*.jar "$HOME_DIR/server.jar.new"
+    mv "$HOME_DIR/server.jar.new" "$HOME_DIR/server.jar"
+    sed "s#@JAVA_HOME@#/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)#" deploy/ade.service > /etc/systemd/system/ade.service
+    install -m 755 deploy/ade /usr/local/bin/ade
+    systemctl daemon-reload
+    systemctl enable ade
+
+    if [[ -f ade-local.yml ]]; then
+        ade restart
+    else
+        step "설치했습니다. sudo ade setup으로 저장소와 token을 넣습니다."
+    fi
+}
+
+main "$@"
