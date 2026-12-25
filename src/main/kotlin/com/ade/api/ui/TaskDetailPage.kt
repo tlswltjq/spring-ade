@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.AttemptRecord
+import com.ade.domain.AttemptStatus
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.ModelUsage
@@ -40,6 +41,8 @@ class TaskDetailPage(
     val pullRequest: PullRequestDetail?,
     // 모든 시도에서 쓴 것. 아직 쓴 것을 모르면 없다.
     val total: UsageTotal?,
+    // 연 PR을 고친 일. 아직 시작하지 않은 것도 있다. 새 것부터다.
+    val fixes: List<FixDetail>,
     // 새 것부터다.
     val attempts: List<AttemptDetail>,
 ) {
@@ -54,7 +57,7 @@ class TaskDetailPage(
                 scope = scope,
                 badge = Badge.of(status, detail.pullRequest?.state),
                 canceling = cancelRequested,
-                cancelable = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested),
+                cancelable = cancelable,
                 retryable = status == TaskStatus.FAILED || status == TaskStatus.CANCELED,
                 failureReason = failureReason,
                 waits = if (status == TaskStatus.QUEUED) waitsOf(detail.wait, times) else emptyList(),
@@ -66,6 +69,7 @@ class TaskDetailPage(
                 updated = times.moment(updatedAt),
                 pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, this, times) },
                 total = UsageTotal.of(detail.history.attempts),
+                fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
                     AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, latest = index == 0, times)
                 },
@@ -75,7 +79,7 @@ class TaskDetailPage(
         private fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
             wait == null -> listOf("차례를 기다립니다.")
             !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
-            else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).text}에 다시 봅니다." }.orEmpty()}" }
+            else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
         }
     }
 }
@@ -102,8 +106,8 @@ class PullRequestDetail(
             link = PullRequestLink.of(pullRequest, task.repo),
             badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("열려 있음", it.tone) else it },
             summary = listOfNotNull(
-                "${times.moment(pullRequest.openedAt).past} 열었습니다.",
-                pullRequest.endedAt?.let { "${times.moment(it).past} 끝났습니다." },
+                "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
+                pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
                 pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
             ).joinToString(" "),
         )
@@ -112,8 +116,8 @@ class PullRequestDetail(
 
 class AttemptDetail(
     val number: Int,
-    // 무엇을 하는 시도인지. 이슈를 맡은 첫 일이면 없다.
-    val fix: FixDetail?,
+    // PR을 고치는 시도면 무엇을 고치는지. 이슈를 맡은 첫 일이면 없다.
+    val fix: String?,
     val badge: Badge,
     // 처음부터 펼쳐 둔다.
     val latest: Boolean,
@@ -134,7 +138,7 @@ class AttemptDetail(
         fun of(attempt: AttemptRecord, fix: TaskFix?, latest: Boolean, times: Times) = with(attempt) {
             AttemptDetail(
                 number = number,
-                fix = fix?.let { FixDetail.of(it) },
+                fix = fix?.cause?.label,
                 // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 작업의 실패한 이유에 있다.
                 badge = if (rejected) Badge("결과를 버림", "critical") else Badge.of(status),
                 latest = latest,
@@ -160,34 +164,46 @@ class AttemptDetail(
 }
 
 class FixDetail(
+    val number: Int,
     val label: String,
     // 시킨 댓글의 주소. CI 실패면 없다.
     val href: String?,
-    // 아직 끝나지 않았으면 없다.
-    val result: String?,
+    val result: String,
+    val created: Moment,
 ) {
     companion object {
-        fun of(fix: TaskFix): FixDetail {
-            val result: String? = when (fix.result) {
+        fun of(fix: TaskFix, task: Task, times: Times) = FixDetail(
+            number = fix.number,
+            label = fix.cause.label,
+            href = (fix.cause as? FixCause.ReviewRequest)?.url,
+            result = when (fix.result) {
                 FixResult.PUSHED -> "고친 commit을 더함"
                 FixResult.NO_CHANGES -> "고칠 것 없음"
                 FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해짐"
-                null -> null
-            }
-            return when (val cause: FixCause = fix.cause) {
-                is FixCause.CiFailure -> FixDetail("CI 실패 고치기 (${cause.jobs})", null, result)
-                is FixCause.ReviewRequest -> FixDetail("${cause.author}의 댓글에 대응", cause.url, result)
-            }
-        }
+                // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
+                null -> when {
+                    fix.number != task.fixNumber || task.status.isEnded -> "끝내지 못함"
+                    task.status == TaskStatus.QUEUED -> "차례를 기다림"
+                    else -> "고치는 중"
+                }
+            },
+            created = times.moment(fix.createdAt),
+        )
     }
 }
+
+private val FixCause.label: String
+    get() = when (this) {
+        is FixCause.CiFailure -> "CI 실패 고치기 ($jobs)"
+        is FixCause.ReviewRequest -> "${author}의 댓글에 대응"
+    }
 
 class UsageTotal(
     val tokens: String,
     // 모르는 모델이 있으면 아는 것만 더한다. 하나도 모르면 없다.
     val cost: String?,
-    // 다 세지 못했다. 실제로는 더 썼을 수 있다.
-    val partial: Boolean,
+    // 다 세지 못했으면 그 이유. 화면에 그대로 쓴다.
+    val note: String?,
 ) {
     companion object {
         // 쓴 양을 아는 시도가 하나도 없으면 null이다.
@@ -197,10 +213,15 @@ class UsageTotal(
             return UsageTotal(
                 tokens = number(models.sumOf { it.inputTokens + it.outputTokens + it.cacheReadTokens + it.cacheWriteTokens }),
                 cost = models.mapNotNull { it.estimatedCostUsd }.takeIf { it.isNotEmpty() }?.let { costs -> usd(costs.reduce(BigDecimal::add)) },
-                // 실행 중인 시도는 끝나야 쓴 양을 안다. 자원을 쓰기 전에 끝난 시도도 있어 usage가 없는 것만으로는 덜 셌다고 하지 않는다.
-                partial = attempts.any { it.usage?.complete == false } || models.any { it.estimatedCostUsd == null },
+                note = listOfNotNull(
+                    "실행 중인 시도는 끝난 뒤에 더합니다.".takeIf { attempts.any { it.status == AttemptStatus.RUNNING } },
+                    "다 세지 못해 실제로는 더 썼을 수 있습니다.".takeIf { attempts.any { !isCounted(it) } || models.any { it.estimatedCostUsd == null } },
+                ).joinToString(" ").ifEmpty { null },
             )
         }
+
+        // 자원을 쓰기 전에 끝난 시도도 있어, 쓴 양이 없는 것만으로는 덜 셌다고 하지 않는다. 서버가 멈춘 시도는 썼지만 알 수 없다.
+        private fun isCounted(attempt: AttemptRecord): Boolean = attempt.usage?.complete ?: (attempt.status != AttemptStatus.INTERRUPTED)
     }
 }
 

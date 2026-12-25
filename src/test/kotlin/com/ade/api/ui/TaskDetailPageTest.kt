@@ -48,7 +48,8 @@ class TaskDetailPageTest(
         ).update()
         attempt("att_1", 1, "LIMIT_EXCEEDED", complete = false)
         attempt("att_2", 2, "SUCCEEDED", finalResponse = "<script>alert(1)</script> & <b>끝</b>")
-        attempt("att_3", 3, "SUCCEEDED", fix = 1)
+        attempt("att_3", 3, "LIMIT_EXCEEDED", fix = 1)
+        attempt("att_4", 4, "SUCCEEDED", fix = 1)
         jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5), ('att_2', 'm1', 1, 2, 3, 4, 0.004), ('att_2', 'm2', 0, 0, 0, 0, null)").update()
         jdbcClient.sql("insert into task_attempt_quota values ('att_2', 'five_hour', 0.41, 0.43, 'allowed', utc_timestamp(6) + interval 150 minute, 'claude-main', utc_timestamp(6))").update()
         jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', './gradlew unitTest')").update()
@@ -59,9 +60,10 @@ class TaskDetailPageTest(
         assertEquals("PR PR 7 열려 있음 CI 통과 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
         assertEquals("쓴 token 1,010 , 추정 $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("쓴 token 1"))
         assertEquals(
-            listOf("3번째 agent가 끝냄 CI 실패 고치기 (build) 1시간 전 , 1분", "2번째 agent가 끝냄 1시간 전 , 1분 , $0.01 미만", "1번째 사용 한도에 걸림 1시간 전 , 1분 , $1.50"),
+            listOf("4번째 agent가 끝냄 CI 실패 고치기 (build) 1시간 전 , 1분", "3번째 사용 한도에 걸림 CI 실패 고치기 (build) 1시간 전 , 1분", "2번째 agent가 끝냄 1시간 전 , 1분 , $0.01 미만", "1번째 사용 한도에 걸림 1시간 전 , 1분 , $1.50"),
             page.lines.filter { "번째" in it },
         )
+        assertEquals(listOf("CI 실패 고치기 (build) . 고친 commit을 더함, 방금"), page.lines.filter { "고친 commit" in it })
         assertTrue("<script>alert(1)</script> & <b>끝</b>" in page.text)
         assertFalse("<script>alert" in page.html)
         assertEquals("5시간 한도 41%에서 43%, 2시간 뒤 초기화", page.line("5시간"))
@@ -69,6 +71,35 @@ class TaskDetailPageTest(
         assertEquals("auth: ./gradlew unitTest", page.line("auth"))
         // 끝난 작업에는 버튼이 없다.
         assertFalse("<button" in page.html)
+    }
+
+    @Test
+    @DisplayName("PR을 고칠 차례를 기다리면 아직 시도가 없어도 무엇을 고치는지 보여 준다")
+    fun showsWaitingFix() {
+        insert("tsk_1", 1, "QUEUED")
+        jdbcClient.sql("update task set fix_number = 2").update()
+        jdbcClient.sql(
+            "insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) " +
+                "values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6)), ('tsk_1', 2, 'CI', 'c2', 'test', 'log', utc_timestamp(6))",
+        ).update()
+
+        val fixes: List<String> = client.get("/ui/tasks/tsk_1").lines.filter { it.startsWith("CI 실패 고치기") }
+
+        assertEquals(listOf("CI 실패 고치기 (test) . 차례를 기다림, 방금", "CI 실패 고치기 (build) . 끝내지 못함, 방금"), fixes)
+    }
+
+    @Test
+    @DisplayName("쓴 양을 모르는 시도가 있으면 합계에 그렇게 적는다")
+    fun explainsUncountedUsage() {
+        insert("tsk_1", 1, "RUNNING")
+        attempt("att_1", 1, "SUCCEEDED")
+        jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5)").update()
+        assertEquals("쓴 token 1,000 , 추정 $1.50", client.get("/ui/tasks/tsk_1").line("쓴 token 1"))
+
+        attempt("att_2", 2, "INTERRUPTED")
+        jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
+        attempt("att_3", 3, "RUNNING")
+        assertEquals("쓴 token 1,000 , 추정 $1.50 실행 중인 시도는 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("쓴 token 1"))
     }
 
     @Test
@@ -111,6 +142,11 @@ class TaskDetailPageTest(
         val canceling: Page = client.get("/ui/tasks/tsk_2")
         assertTrue("취소하는 중" in canceling.text)
         assertEquals(emptyList<String>(), buttons(canceling))
+
+        // push를 시작했으면 취소할 수 없다.
+        insert("tsk_3", 3, "RUNNING")
+        jdbcClient.sql("update task set cancel_state = 'CLOSED' where id = 'tsk_3'").update()
+        assertEquals(emptyList<String>(), buttons(client.get("/ui/tasks/tsk_3")))
     }
 
     @Test

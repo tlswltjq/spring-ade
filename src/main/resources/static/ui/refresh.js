@@ -5,14 +5,19 @@ const status = document.getElementById('refresh-status');
 let updatedAt = new Date();
 let running = false;
 
+// 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 맡기기"가 올 수 있다.
+const busy = () => !document.getSelection().isCollapsed || document.querySelector('main button:is(:hover, :focus, :active)') !== null;
+
 async function refresh() {
-  // 앞의 것이 아직 오지 않았거나, 보이지 않거나, 글을 골라 복사하려는 중이면 쉰다.
-  if (running || document.hidden || !document.getSelection().isCollapsed) return;
+  // 앞의 것이 아직 오지 않았거나 보이지 않으면 쉰다.
+  if (running || document.hidden || busy()) return;
   running = true;
   try {
     const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT) });
     if (!response.ok) throw new Error(response.status);
     const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('main');
+    // 읽는 사이에 시작했을 수 있다. 다음 차례에 다시 읽는다.
+    if (busy()) return;
     replace(document.querySelector('main'), next);
     updatedAt = new Date();
     status.textContent = '';
@@ -24,14 +29,16 @@ async function refresh() {
 }
 
 function replace(current, next) {
-  if (current.innerHTML === next.innerHTML) return;
-  // 펼쳐 둔 것과 keyboard로 고른 자리를 그대로 둔다. 둘 다 id로 찾는다.
+  // 펼쳐 둔 것, 안에서 내려 읽던 자리, keyboard로 고른 자리를 그대로 둔다. 모두 id로 찾는다.
   for (const details of next.querySelectorAll('details[id]')) {
     const before = document.getElementById(details.id);
     if (before) details.open = before.open;
   }
+  if (current.innerHTML === next.innerHTML) return;
   const focused = document.activeElement?.id;
+  const scrolled = [...current.querySelectorAll('[id]')].filter(it => it.scrollTop || it.scrollLeft).map(it => [it.id, it.scrollTop, it.scrollLeft]);
   current.replaceWith(next);
+  for (const [id, top, left] of scrolled) document.getElementById(id)?.scrollTo(left, top);
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
 

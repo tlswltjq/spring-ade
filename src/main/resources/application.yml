@@ -23,6 +23,8 @@ spring:
     properties:
       # Hibernate가 시각을 JDBC로 넘길 때 쓰는 time zone. driver의 connectionTimeZone과 같게 둔다.
       hibernate.jdbc.time_zone: UTC
+      # 시도마다 딸린 것(token, 한도, 검증)을 시도 100개씩 한꺼번에 읽는다. 없으면 시도마다 query가 셋씩 는다.
+      hibernate.default_batch_fetch_size: 100
 
   web:
     resources:

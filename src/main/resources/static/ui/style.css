@@ -133,7 +133,6 @@ pre.prose { font: inherit; }
 .attempt summary { padding: 12px 16px; cursor: pointer; }
 .attempt summary > * { margin-right: 12px; }
 .attempt .body { padding: 0 16px 16px; }
-.attempt .body > p:first-child { margin-top: 4px; }
 .attempt pre { background: var(--page); }
 .scroll { overflow-x: auto; }
 .usage { border: 0; font-variant-numeric: tabular-nums; }
