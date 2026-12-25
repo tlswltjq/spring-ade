@@ -8,6 +8,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.ResourceSelection
 import com.ade.domain.SelectionMode
 import com.ade.testAgent
+import com.ade.testAnalyst
 import java.math.BigDecimal
 import java.net.URI
 import java.net.URLEncoder
@@ -72,7 +73,13 @@ class AgentPageTest(
         assertTrue("모델 some-model" in page.lines)
         assertTrue("버전 2 , 방금" in page.lines)
         assertTrue("자원 차례대로 claude-main, anthropic-key 쓸 수 없으면 kotlin-backend에 넘김" in page.lines, page.text)
-        assertFalse("아직 등록하지 않아" in page.text)
+        assertFalse("기본 에이전트(kotlin-backend)를 아직 등록하지 않아" in page.text)
+        assertTrue("분석을 맡을 에이전트(analyst)를 아직 등록하지 않아" in page.text)
+        registerAgent.execute(testAnalyst())
+        with(client.get("/ui/agents")) {
+            assertFalse("아직 등록하지 않아" in text)
+            assertTrue("analyst 기본 분석 에이전트 고치기" in text.replace('\n', ' '), text)
+        }
 
         assertEquals("5시간 한도 31% 씀 / 2시간 뒤 초기화, 방금 읽음", meter(page, "5시간"))
         assertEquals("7일 한도 99% 씀 / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))

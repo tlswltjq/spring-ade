@@ -20,19 +20,25 @@ class DatabaseCheckTest {
             mysql.start()
             fun check(password: String = mysql.password, url: String = mysql.jdbcUrl) = check(url, mysql.username, password)
 
-            assertEquals("WARN 기본 에이전트가 아직 등록되지 않았습니다: kotlin-backend. 등록할 때까지 작업이 접수되지 않습니다.", check().last())
+            assertEquals(
+                listOf(
+                    "WARN 기본 에이전트가 아직 등록되지 않았습니다: kotlin-backend. 등록할 때까지 작업이 접수되지 않습니다.",
+                    "WARN 분석을 맡을 에이전트가 아직 등록되지 않았습니다: issue-analyst. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.",
+                ),
+                check().takeLast(2),
+            )
             assertEquals(listOf("FAIL DB가 로그인을 거절했습니다."), check(password = "wrong"))
             assertEquals(listOf("FAIL DB에 접속했지만 그 이름의 database를 쓸 수 없습니다."), check(url = mysql.jdbcUrl.replace(mysql.databaseName, "other")))
 
             mysql.createConnection("").use { connection ->
                 connection.createStatement().use {
                     it.execute("create table agent (name varchar(50) not null)")
-                    it.execute("insert into agent values ('kotlin-backend')")
+                    it.execute("insert into agent values ('kotlin-backend'), ('issue-analyst')")
                 }
             }
             val found: List<String> = check()
             assertEquals("OK MySQL 8.4", found.first().take("OK MySQL 8.4".length))
-            assertEquals("OK 기본 에이전트가 등록되어 있습니다: kotlin-backend", found.last())
+            assertEquals(listOf("OK 기본 에이전트가 등록되어 있습니다: kotlin-backend", "OK 분석을 맡을 에이전트가 등록되어 있습니다: issue-analyst"), found.takeLast(2))
 
             // 서버가 table을 고치다 멈췄다. Flyway가 이렇게 적어 두고, 서버를 켤 때마다 여기서 멈춘다.
             mysql.createConnection("").use { connection ->
@@ -50,6 +56,6 @@ class DatabaseCheckTest {
     private fun check(url: String?, username: String?, password: String?): List<String> {
         val environment = MockEnvironment()
         listOf("url" to url, "username" to username, "password" to password).forEach { (name, value) -> value?.let { environment.setProperty("spring.datasource.$name", it) } }
-        return DatabaseCheck(Settings(environment, AdeProperties(defaultAgent = "kotlin-backend"))).run().map { "${it.level} ${it.message}" }
+        return DatabaseCheck(Settings(environment, AdeProperties(defaultAgent = "kotlin-backend", defaultAnalyst = "issue-analyst"))).run().map { "${it.level} ${it.message}" }
     }
 }

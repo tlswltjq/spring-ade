@@ -55,6 +55,10 @@ class AnalysisRepository(
         jdbcClient.sql("select * from analysis where repo = ? and issue_number = ? and active = 1").params(repo, issueNumber)
             .query { row, _ -> toAnalysis(row) }.optional().orElse(null)
 
+    // 그 분석이 아직 끝나지 않았으면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 끝났으면 false다.
+    fun lockActive(id: AnalysisId): Boolean =
+        jdbcClient.sql("select id from analysis where id = ? and active = 1 for update").param(id.value).query(String::class.java).optional().isPresent
+
     // 그 상태인 분석. 오래된 것부터다.
     fun find(status: AnalysisStatus): List<Analysis> =
         jdbcClient.sql("select * from analysis where status = ? order by created_at, id").param(status.name).query { row, _ -> toAnalysis(row) }.list()

@@ -29,3 +29,4 @@ ade:
       credential: test-openai-key
       budget-usd: 100
   default-agent: kotlin-backend
+  default-analyst: analyst

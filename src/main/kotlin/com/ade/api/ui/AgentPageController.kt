@@ -3,7 +3,7 @@ package com.ade.api.ui
 import com.ade.api.ErrorCode
 import com.ade.application.GetAgentVersions
 import com.ade.application.GetAgents
-import com.ade.application.GetDefaultAgentName
+import com.ade.application.GetDefaultAgents
 import com.ade.application.GetResources
 import com.ade.application.RegisterAgent
 import com.ade.domain.AgentProfile
@@ -21,14 +21,14 @@ import org.springframework.web.bind.annotation.PostMapping
 class AgentPageController(
     private val getAgents: GetAgents,
     private val getAgentVersions: GetAgentVersions,
-    private val getDefaultAgentName: GetDefaultAgentName,
+    private val getDefaultAgents: GetDefaultAgents,
     private val getResources: GetResources,
     private val registerAgent: RegisterAgent,
     private val clock: Clock,
 ) {
     @GetMapping("/ui/agents")
     fun list(model: Model): String {
-        model.addAttribute("page", AgentListPage.of(getAgents.execute(), getDefaultAgentName.execute(), getResources.execute(), Times(clock)))
+        model.addAttribute("page", AgentListPage.of(getAgents.execute(), getDefaultAgents.execute(), getResources.execute(), Times(clock)))
         return "ui/agents"
     }
 

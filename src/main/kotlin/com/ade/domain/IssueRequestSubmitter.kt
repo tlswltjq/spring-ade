@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로 접수한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
+// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
 class IssueRequestSubmitter(
@@ -19,6 +19,7 @@ class IssueRequestSubmitter(
     private val issueRequestRepository: IssueRequestRepository,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
+    private val analysisSubmitter: AnalysisSubmitter,
     private val issueReporter: IssueReporter,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -67,35 +68,57 @@ class IssueRequestSubmitter(
 
     // 접수한 것과 댓글을 처리한 것, 답을 한 트랜잭션에서 적는다. 그사이 서버가 멈춰도 두 번 접수하지 않는다.
     private fun submit(repository: TargetRepository, comment: PostedComment) {
-        val refusal: String = try {
+        val refusal: String = (if (comment.remark.requestsAnalysis) submitAnalysis(repository, comment) else submitTask(repository, comment)) ?: return
+        transactionTemplate.executeWithoutResult {
+            issueRequestRepository.append(comment.remark.url, Instant.now(clock))
+            issueReporter.refused(repository.name, comment, refusal)
+        }
+    }
+
+    // 맡지 못했으면 그 이유를 돌려준다.
+    private fun submitTask(repository: TargetRepository, comment: PostedComment): String? {
+        try {
             val instruction: String? = comment.remark.text.ifEmpty { null }
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(null), after = null)
             taskSubmitter.submit(order, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
-                issueRequestRepository.append(comment.remark.url, task.id, Instant.now(clock))
+                issueRequestRepository.append(comment.remark.url, Instant.now(clock), taskId = task.id)
                 issueReporter.accepted(task)
             })
-            return
+            return null
         } catch (_: InstructionTooLongException) {
-            "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
+            return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
         } catch (_: FixInProgressException) {
-            FIXING
+            return FIXING
         } catch (_: DifferentInstructionException) {
-            ANOTHER_ACTIVE
+            return ANOTHER_ACTIVE
         } catch (_: DifferentAgentException) {
-            ANOTHER_ACTIVE
+            return ANOTHER_ACTIVE
         } catch (_: DifferentPriorTaskException) {
-            ANOTHER_ACTIVE
+            return ANOTHER_ACTIVE
         } catch (_: AgentNotRegisteredException) {
-            NO_AGENT
+            return NO_AGENT
         } catch (_: AgentNotSuitableException) {
-            NO_AGENT
+            return NO_AGENT
         }
-        transactionTemplate.executeWithoutResult {
-            issueRequestRepository.append(comment.remark.url, taskId = null, Instant.now(clock))
-            issueReporter.refused(repository.name, comment, refusal)
+    }
+
+    // 맡지 못했으면 그 이유를 돌려준다. 댓글에 함께 적은 말은 넘기지 않는다. 분석은 시작할 때 이슈의 댓글을 모두 읽는다.
+    private fun submitAnalysis(repository: TargetRepository, comment: PostedComment): String? {
+        try {
+            analysisSubmitter.submit(repository, comment.issueNumber, agentReader.readDefaultForAnalysis().profile.name, after = { submission ->
+                issueRequestRepository.append(comment.remark.url, Instant.now(clock), analysisId = submission.analysis.id)
+                issueReporter.accepted(submission)
+            })
+            return null
+        } catch (_: DifferentAnalysisAgentException) {
+            return ANOTHER_ANALYST
+        } catch (_: AgentNotRegisteredException) {
+            return NO_ANALYST
+        } catch (_: AgentNotSuitableException) {
+            return NO_ANALYST
         }
     }
 
@@ -108,6 +131,8 @@ class IssueRequestSubmitter(
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
+        private const val ANOTHER_ANALYST = "이 이슈를 다른 에이전트가 분석하는 중이다. 끝난 뒤에 새로 시킨다."
+        private const val NO_ANALYST = "분석을 맡을 에이전트가 없다. 분석하는 에이전트를 등록하고, 서버의 설정 `ade.default-analyst`에 그 이름을 적은 뒤에 새로 시킨다."
     }
 }
 

@@ -4,7 +4,7 @@
 <!--/*@thymesVar id="page" type="com.ade.api.ui.AgentListPage"*/-->
 <main>
   <h1>에이전트와 자원</h1>
-  <p class="alert" th:if="${page.warning != null}" th:text="${page.warning}">기본 에이전트가 없습니다.</p>
+  <p class="alert" th:each="warning : ${page.warnings}" th:text="${warning}">기본 에이전트가 없습니다.</p>
 
   <section>
     <div class="list-head"><h2>에이전트</h2> <a id="new-agent" href="/ui/agents/new">새로 등록</a></div>
@@ -12,7 +12,7 @@
     <ul class="cards" th:unless="${page.agents.isEmpty()}">
       <li th:each="agent : ${page.agents}">
         <div class="card-head">
-          <h3 th:text="${agent.name}">backend</h3> <span class="muted" th:if="${agent.default}">기본 에이전트</span>
+          <h3 th:text="${agent.name}">backend</h3> <span class="muted" th:if="${agent.duty != null}" th:text="${agent.duty}">기본 에이전트</span>
           <a th:id="|edit-${agent.name}|" th:href="@{/ui/agents/{name}/edit(name=${agent.name})}" th:attr="aria-label=|${agent.name} 고치기|">고치기</a>
         </div>
         <p class="line" th:if="${agent.role != null}" th:text="${agent.role}">역할</p>

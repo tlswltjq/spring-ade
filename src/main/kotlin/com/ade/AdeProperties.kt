@@ -17,6 +17,8 @@ class AdeProperties(
     val resources: List<Resource> = emptyList(),
     // 에이전트를 적지 않은 작업을 맡을 에이전트의 이름. 에이전트는 API로 등록한다.
     val defaultAgent: String? = null,
+    // 이슈의 댓글로 시작한 분석을 맡을 에이전트의 이름. 없으면 댓글로는 분석하지 않는다.
+    val defaultAnalyst: String? = null,
     val github: GitHub = GitHub(),
     // worker를 끄지 않으면 필요하다. 기본값은 application.yml에 있다.
     val workspace: Workspace? = null,

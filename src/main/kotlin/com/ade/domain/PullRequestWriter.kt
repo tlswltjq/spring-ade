@@ -43,6 +43,50 @@ class PullRequestWriter {
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
+    fun analysisAccepted(submission: AnalysisSubmission): String {
+        val id: String = submission.analysis.id.value
+        return if (submission.created) "이슈를 분석한다. 끝나면 여기에 답한다. (분석 `$id`)"
+        else "이 이슈의 분석이 이미 진행 중이다. 끝나면 여기에 답한다. 그 분석이 시작된 뒤에 쓴 글은 읽지 않았을 수 있다. (분석 `$id`)"
+    }
+
+    fun analysisReport(record: AnalysisRecord): String = when (record.analysis.status) {
+        AnalysisStatus.SUCCEEDED -> analysisResult(record)
+        AnalysisStatus.CANCELED -> "분석을 취소했다. $ANALYZE_AGAIN"
+        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> "분석을 끝내지 못했다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: "이유를 알 수 없다")}"
+        AnalysisStatus.QUEUED, AnalysisStatus.RUNNING -> error("끝나지 않은 분석입니다: ${record.analysis.id.value}")
+    }
+
+    // 화면은 서버를 켠 컴퓨터에서만 열린다. 밖에서도 결과를 볼 수 있게 모두 적는다.
+    private fun analysisResult(record: AnalysisRecord): String = buildString {
+        val screen = "서버를 켠 컴퓨터의 화면 `/ui/analyses/${record.analysis.id.value}`"
+        appendLine(
+            when {
+                record.proposals.isNotEmpty() && record.questions.isNotEmpty() ->
+                    "분석을 마쳤다. 제안이 ${record.proposals.size}개, 먼저 정할 것이 ${record.questions.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 답하고 골라 맡긴다."
+                record.proposals.isNotEmpty() -> "분석을 마쳤다. 제안이 ${record.proposals.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 골라 맡긴다."
+                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓴다."
+                else -> "분석을 마쳤다. 맡길 작업이 없다고 보았다."
+            },
+        )
+        // 모델이 쓴 글은 하나로 이어 한 번에 다듬는다. 나눠서 하면 앞에서 닫지 않은 code block이 뒤의 글을 code로 만들거나, 뒤에서 닫힌다.
+        append("\n${quote(analysisText(record))}")
+    }
+
+    private fun analysisText(record: AnalysisRecord): String = buildString {
+        appendLine("${record.summary}\n")
+        record.questions.forEach {
+            val question: Question = it.question
+            appendLine("### 정할 것 ${it.number}\n\n${question.text}\n")
+            question.options.forEachIndexed { index, option -> appendLine("${index + 1}. $option${if (index + 1 == question.recommended) " (추천)" else ""}") }
+            appendLine("\n추천하는 이유: ${question.reason}\n")
+        }
+        record.proposals.forEach {
+            val proposal: Proposal = it.proposal
+            appendLine("### 제안 ${it.number}: ${proposal.scope?.let { scope -> "`$scope`" } ?: "이슈 전체"}\n\n${proposal.instruction}\n\n이렇게 묶은 이유: ${proposal.reason}\n")
+            if (proposal.after != null) appendLine("먼저 병합할 제안: ${proposal.after}번\n")
+        }
+    }.trim()
+
     private fun describe(fix: TaskFix): String = when (val cause: FixCause = fix.cause) {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> "[댓글](${cause.url})로 시킨 것을"
@@ -105,6 +149,8 @@ class PullRequestWriter {
     }
 
     companion object {
+        private const val ANALYZE_AGAIN = "다시 하려면 `/ade 분석`이라고 새로 쓴다."
+
         // PR 본문은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
         private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000

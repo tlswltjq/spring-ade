@@ -37,7 +37,7 @@ class DatabaseCheck(
         val version: String = connection.metaData.databaseProductVersion
         return listOf(
             if (version.startsWith("8.4.")) ok("MySQL $version") else warn("MySQL 8.4가 아닙니다: $version. 다른 버전에서는 확인하지 않았습니다.", "docker/compose.yml의 MySQL을 씁니다."),
-        ) + listOfNotNull(failedMigration(connection), defaultAgent(connection))
+        ) + listOfNotNull(failedMigration(connection), defaultAgent(connection), defaultAnalyst(connection))
     }
 
     // 서버가 뜨면서 table을 고치다 실패하면 Flyway가 적어 두고, 사람이 고칠 때까지 다시 뜨지 않는다.
@@ -58,16 +58,27 @@ class DatabaseCheck(
 
     private fun defaultAgent(connection: Connection): Finding? {
         val name: String = settings.properties.defaultAgent?.ifBlank { null } ?: return null
-        val registered: Boolean = try {
-            connection.prepareStatement("select 1 from agent where name = ?").use { statement ->
-                statement.setString(1, name)
-                statement.executeQuery().use { it.next() }
-            }
-        } catch (e: SQLException) {
-            // 서버를 아직 한 번도 켜지 않아 table이 없다.
-            false
+        return if (isRegistered(connection, name)) ok("기본 에이전트가 등록되어 있습니다: $name")
+        else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+    }
+
+    private fun defaultAnalyst(connection: Connection): Finding? {
+        val name: String = settings.properties.defaultAnalyst?.ifBlank { null } ?: return null
+        return if (isRegistered(connection, name)) ok("분석을 맡을 에이전트가 등록되어 있습니다: $name")
+        else warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
+    }
+
+    private fun isRegistered(connection: Connection, name: String): Boolean = try {
+        connection.prepareStatement("select 1 from agent where name = ?").use { statement ->
+            statement.setString(1, name)
+            statement.executeQuery().use { it.next() }
         }
-        return if (registered) ok("기본 에이전트가 등록되어 있습니다: $name")
-        else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", "서버를 켠 뒤 README의 \"에이전트\"를 따라 등록합니다.")
+    } catch (e: SQLException) {
+        // 서버를 아직 한 번도 켜지 않아 table이 없다.
+        false
+    }
+
+    companion object {
+        private const val REGISTER = "서버를 켠 뒤 README의 \"에이전트\"를 따라 등록합니다."
     }
 }
