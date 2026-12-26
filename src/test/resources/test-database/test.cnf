@@ -1,2 +1,4 @@
 [mysqld]
 lock_wait_timeout=88
+slow_query_log=1
+slow_query_log_file=/var/lib/mysql/slow.log

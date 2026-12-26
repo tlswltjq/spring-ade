@@ -281,6 +281,10 @@ public class TestDatabases {
         private static final Pattern UNSUPPORTED_ENVIRONMENT = Pattern.compile("MYSQL_(RANDOM_ROOT_PASSWORD|ONETIME_PASSWORD|.*_FILE)");
         // 자료를 처음 만들 때 정해져, 준비해 둔 자료로는 바꿀 수 없는 것.
         private static final Pattern FIXED_OPTION = Pattern.compile("[-\\s]*(loose[-_])?(lower[-_]case[-_]table[-_]names|innodb[-_](page[-_]size|data[-_]file[-_]path|undo[-_]directory|data[-_]home[-_]dir))\\b.*");
+        // 준비해 둔 자료와 같은 값은 적어도 된다.
+        private static final Pattern PREPARED_OPTION = Pattern.compile("[-\\s]*(lower[-_]case[-_]table[-_]names\\s*=\\s*0|innodb[-_]page[-_]size\\s*=\\s*16(384|[kK]))\\s*(#.*)?");
+        // 공식 image의 자료 폴더.
+        private static final String OFFICIAL_DATA = "/var/lib/mysql/";
         private static final Path CONFIGURATION_FILES = Path.of("etc/mysql/conf.d");
         private final Map<String, String> environment = new LinkedHashMap<>();
         private final List<String> options;
@@ -293,7 +297,8 @@ public class TestDatabases {
                 String[] pair = ((String) it).split("=", 2);
                 environment.put(pair[0], pair.length == 2 ? pair[1] : "");
             }
-            // 명령은 "mysqld --option=값"이나 option만이다. 공식 image와 같다.
+            // 공식 image는 빈 값을 없는 것으로 본다.
+            environment.values().removeIf(String::isEmpty);
             List<String> unknown = environment.keySet().stream().filter(UNSUPPORTED_ENVIRONMENT.asMatchPredicate()).toList();
             if (!unknown.isEmpty() || !environment.getOrDefault("MYSQL_ROOT_HOST", "%").equals("%")) {
                 throw new Rejected(501, ONLY_MYSQL + "지원하지 않는 환경 변수: " + (unknown.isEmpty() ? "MYSQL_ROOT_HOST" : String.join(", ", unknown)));
@@ -302,10 +307,11 @@ public class TestDatabases {
             if (environment.getOrDefault("MYSQL_ROOT_PASSWORD", "").isEmpty() && environment.getOrDefault("MYSQL_ALLOW_EMPTY_PASSWORD", "").isEmpty()) {
                 throw new Rejected(400, "MYSQL_ROOT_PASSWORD나 MYSQL_ALLOW_EMPTY_PASSWORD가 있어야 합니다.");
             }
+            // 명령은 "mysqld --option=값"이나 option만이다. 공식 image와 같다.
             List<String> command = list(at(request, "Cmd")).stream().map(it -> (String) it).toList();
-            // 공식 image의 자료 폴더를 적은 option은 이 DB의 폴더로 바꾼다.
+            // 자료 폴더를 적은 option은 이 DB의 폴더로 바꾼다.
             options = command.stream().skip(!command.isEmpty() && command.getFirst().equals("mysqld") ? 1 : 0)
-                .map(it -> it.replace("/var/lib/mysql/", directory.resolve("data") + "/")).toList();
+                .map(this::useOwnData).toList();
             if (!options.isEmpty() && !options.getFirst().startsWith("-") || !list(at(request, "Entrypoint")).isEmpty()) {
                 throw new Rejected(501, ONLY_MYSQL + "mysqld의 option이 아닌 명령: " + command);
             }
@@ -322,7 +328,11 @@ public class TestDatabases {
         }
 
         private static void requireStartOption(String option) {
-            if (FIXED_OPTION.matcher(option).matches()) throw new Rejected(501, ONLY_MYSQL + "DB를 처음 만들 때 정하는 설정은 바꿀 수 없습니다: " + option.strip());
+            if (FIXED_OPTION.matcher(option).matches() && !PREPARED_OPTION.matcher(option).matches()) throw new Rejected(501, ONLY_MYSQL + "DB를 처음 만들 때 정하는 설정은 바꿀 수 없습니다: " + option.strip());
+        }
+
+        private String useOwnData(String text) {
+            return text.replace(OFFICIAL_DATA, directory.resolve("data") + "/");
         }
 
         // 복사해 넣는 파일을 두는 곳. MySQL이 읽는 것은 etc/mysql/conf.d뿐이다.
@@ -351,7 +361,11 @@ public class TestDatabases {
                     if (!name.startsWith(CONFIGURATION_FILES)) {
                         throw new Rejected(501, ONLY_MYSQL + "/etc/mysql/conf.d 밖의 파일은 읽지 않습니다. SQL은 withInitScript로 실행합니다: /" + name);
                     }
-                    if (name.toString().endsWith(".cnf")) Files.readAllLines(file).forEach(MySql::requireStartOption);
+                    if (!name.toString().endsWith(".cnf")) continue;
+                    // 주석은 어떤 문자 집합으로도 적을 수 있다. byte를 그대로 둔다.
+                    String content = Files.readString(file, StandardCharsets.ISO_8859_1);
+                    content.lines().forEach(MySql::requireStartOption);
+                    if (content.contains(OFFICIAL_DATA)) Files.writeString(file, useOwnData(content), StandardCharsets.ISO_8859_1);
                 }
             }
         }
