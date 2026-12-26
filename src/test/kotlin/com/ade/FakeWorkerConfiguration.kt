@@ -292,6 +292,10 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 앞의 시도가 고친 것을 이어받은 작업의 id.
     val keptChanges: MutableList<String> = CopyOnWriteArrayList()
 
+    // 실패한 검증이 남긴 것을 치울 때 할 일. 남겨 둘 파일을 받는다.
+    @Volatile
+    var onDiscard: (List<String>) -> Unit = {}
+
     @Volatile
     lateinit var onRemove: () -> Unit
 
@@ -311,6 +315,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         push = { true }
         isPushed = false
         onRemove = {}
+        onDiscard = {}
     }
 
     override fun push(task: Task, message: String, fix: TaskFix?): Boolean = push.invoke()
@@ -334,7 +339,7 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun changedFiles(task: Task): List<String> = changedFiles
 
-    override fun discardChangesExcept(task: Task, files: List<String>) {}
+    override fun discardChangesExcept(task: Task, files: List<String>) = onDiscard(files)
 
     override fun removeIgnoredFiles(task: Task) {}
 

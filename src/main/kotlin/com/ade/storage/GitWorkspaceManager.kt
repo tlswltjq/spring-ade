@@ -87,18 +87,25 @@ class GitWorkspaceManager(
 
     override fun discardChangesExcept(task: Task, files: List<String>) {
         val kept: Set<String> = files.toSet()
+        // 남겨 둘 파일이 있는 폴더에 .git이 생기면 그 폴더 하나로만 나온다. .git만 지워 파일이 다시 나오게 한다.
+        changedFiles(task).filter { it.endsWith("/") && kept.any { file -> file.startsWith(it) } }.forEach { delete(worktreePath(task).resolve(it).resolve(".git")) }
         val discarded: List<String> = changedFiles(task).filter { it !in kept }
         if (discarded.isEmpty()) return
         val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
         val (changed: List<String>, added: List<String>) = discarded.partition { it in tracked }
-        // 폴더는 그 안에 .git이 있는 것이다. symbolic link는 따라가지 않고 link만 지운다.
-        added.forEach { FileSystemUtils.deleteRecursively(worktreePath(task).resolve(it)) }
+        // 폴더는 그 안에 .git이 있는 것이다.
+        added.forEach { delete(worktreePath(task).resolve(it)) }
         if (changed.isNotEmpty()) {
             gitInWorktree(
                 task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
                 "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
             )
         }
+    }
+
+    // symbolic link는 따라가지 않고 link만 지운다. container 안의 경로를 가리켜 여기에는 가리키는 것이 없는 link도 있다.
+    private fun delete(path: Path) {
+        if (Files.isSymbolicLink(path)) Files.delete(path) else FileSystemUtils.deleteRecursively(path)
     }
 
     override fun removeIgnoredFiles(task: Task) {

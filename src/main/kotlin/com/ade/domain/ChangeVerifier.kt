@@ -70,14 +70,23 @@ class ChangeVerifier(
             return false
         }
         if (failed != null) {
-            // 실패한 검증이 남긴 것을 다음 agent가 앞에서 고친 것으로 알지 않게 한다.
-            workspaceManager.discardChangesExcept(task, changedFiles)
+            discardLeftovers(task, changedFiles)
             val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
             failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output)
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }
         return true
+    }
+
+    // 실패한 검증이 남긴 것을 다음 agent가 앞에서 고친 것으로 알지 않게 한다. 치우지 못해도 무엇이 실패했는지는 남긴다.
+    private fun discardLeftovers(task: Task, changedFiles: List<String>) {
+        try {
+            workspaceManager.discardChangesExcept(task, changedFiles)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("실패한 검증이 남긴 파일을 치우지 못했다: task={}", task.id.value, e)
+        }
     }
 
     // 라이브러리를 받지 못해 실패했으면 DownloadUnavailableException이다. 고친 코드가 잘못됐는지는 아직 모른다.

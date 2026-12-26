@@ -539,9 +539,16 @@ class RunNextTaskTest(
         agentRunner.behavior = { job -> AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다").also { prompts += job.prompt } }
         val output: String = "LoginTest > 로그인한다 FAILED\n" + "테스트가 남긴 줄\n".repeat(200)
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = output) }
+        // 검증이 남긴 파일을 치우지 못해도 실패한 내용은 남긴다.
+        val kept: MutableList<List<String>> = mutableListOf()
+        workspaceManager.onDiscard = {
+            kept += it
+            error("지울 수 없다")
+        }
         runNextTask.execute()
         assertEquals("QUEUED|-|-", task("tsk_1"))
         assertFalse("지난번에 통과하지 못한 검증" in prompts.single())
+        assertEquals(listOf(workspaceManager.changedFiles), kept)
 
         runNextTask.execute()
         assertEquals("QUEUED|-|-", task("tsk_1"))

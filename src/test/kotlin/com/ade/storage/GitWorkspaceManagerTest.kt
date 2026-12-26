@@ -188,6 +188,7 @@ class GitWorkspaceManagerTest(
         val directory: Path = manager.prepare(task).directory
         directory.resolve("file.txt").writeText("고친 내용")
         directory.resolve("new.txt").writeText("새 파일")
+        Files.createDirectories(directory.resolve("module")).resolve("a.txt").writeText("새 폴더")
         val mine: List<String> = manager.changedFiles(task)
         manager.discardChangesExcept(task, mine)
         assertEquals(mine, manager.changedFiles(task))
@@ -201,11 +202,15 @@ class GitWorkspaceManagerTest(
         directory.resolve("hs_err_pid1.log").writeText("crash")
         git.run(Files.createDirectories(directory.resolve("inner")), "init", "--quiet")
         directory.resolve("inner/a.txt").writeText("a")
+        Files.createSymbolicLink(directory.resolve("latest.log"), Path.of("/nowhere/run1.log"))
+        // 고친 파일이 있는 폴더를 git 저장소로 만들었다.
+        git.run(directory.resolve("module"), "init", "--quiet")
 
         manager.discardChangesExcept(task, mine)
 
         assertEquals(mine, manager.changedFiles(task))
         assertEquals("고친 내용", directory.resolve("file.txt").readText())
+        assertEquals("새 폴더", directory.resolve("module/a.txt").readText())
         listOf("*.txt", "gone.txt", "sub/deep.txt").forEach { assertEquals("원래", directory.resolve(it).readText()) }
         assertEquals("남을 파일", outside.readText())
     }
