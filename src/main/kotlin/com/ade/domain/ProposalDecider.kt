@@ -32,7 +32,8 @@ class ProposalDecider(
         if (record.unanswered) throw QuestionsUnansweredException()
         if (chosenInstruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
 
-        val order = TaskOrder(targetRepositories.get(analysis.repo), analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(agentName), after ?: findPriorTask(record, found))
+        val repository: TargetRepository = targetRepositories.get(analysis.repo)
+        val order = TaskOrder(repository, analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(repository, agentName), after ?: findPriorTask(record, found))
         val same: Boolean = chosenScope == found.proposal.scope && (instruction == null || instruction == found.proposal.instruction)
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED
         return try {

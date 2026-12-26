@@ -47,6 +47,12 @@ class DatabaseCheckTest {
                 check(mysql.jdbcUrl, mysql.username, mysql.password, AdeProperties(defaultAgent = "issue-analyst", defaultAnalyst = "kotlin-backend")).takeLast(2),
             )
 
+            val repositories = listOf(AdeProperties.Repository("octo/web", "main", defaultAgent = "web"), AdeProperties.Repository("octo/api", "main"))
+            assertEquals(
+                listOf("WARN 기본 에이전트가 아직 등록되지 않았습니다: web. 등록할 때까지 작업이 접수되지 않습니다.", "OK 기본 에이전트가 등록되어 있습니다: kotlin-backend"),
+                check(mysql.jdbcUrl, mysql.username, mysql.password, AdeProperties(repositories, defaultAgent = "kotlin-backend")).takeLast(2),
+            )
+
             // 서버가 table을 고치다 멈췄다. Flyway가 이렇게 적어 두고, 서버를 켤 때마다 여기서 멈춘다.
             mysql.createConnection("").use { connection ->
                 connection.createStatement().use {

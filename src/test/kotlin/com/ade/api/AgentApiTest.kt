@@ -54,7 +54,7 @@ class AgentApiTest(
             json.readTree(
                 """
                 {"name":"backend","version":1,"executor":"CLAUDE_CLI","model":"m1","role":null,
-                 "allowedTools":["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)","Bash(rm *)","Bash(mv *)"],
+                 "allowedTools":[${DEFAULT_TOOLS.joinToString { "\"$it\"" }}],
                  "selection":"FIXED","resources":["claude-main"],"timeLimitMinutes":30,"budgetUsd":5,"fallback":null}
                 """,
             ),
@@ -213,7 +213,7 @@ class AgentApiTest(
 
         // 적지 않았을 때의 도구는 CLAUDE_CLI와 같다.
         val defaults: JsonNode = put("codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"]}""")
-        assertEquals("""["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)","Bash(rm *)","Bash(mv *)"]""", defaults["allowedTools"].toString())
+        assertEquals(DEFAULT_TOOLS, defaults["allowedTools"].toList().map { it.asString() })
         put("codex", body("\"Bash\",\"Bash(./gradlew -p auth test)\""))
 
         assertEquals(201, submit("""{"repo":"octo/sample","issue":1,"agent":"codex"}""").statusCode())
@@ -308,5 +308,7 @@ class AgentApiTest(
     companion object {
         private const val CODER = """{"model":"m1","resources":["claude-main"]}"""
         private const val ANALYST = """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}"""
+        private val DEFAULT_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
+            listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv").map { "Bash($it *)" }
     }
 }

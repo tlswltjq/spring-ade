@@ -121,7 +121,7 @@ class AnalysisPageController(
     private fun rejectionOf(e: RuntimeException): ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.ANALYSIS_NOT_FOUND && it != ErrorCode.PROPOSAL_NOT_FOUND } ?: throw e
 
     private fun show(id: String, error: String?, input: AnalysisInput, model: Model): String {
-        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id)), getAgents.execute(), getDefaultAgents.execute().task, input, gitHubSite, Times(clock)))
+        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id)), getAgents.execute(), getDefaultAgents.execute(), input, gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/analysis"
     }

@@ -87,7 +87,7 @@ class IssueRequestSubmitter(
         try {
             val instruction: String? = comment.remark.text.ifEmpty { null }
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
-            val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(null), after = null)
+            val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), after = null)
             taskSubmitter.submit(order, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()

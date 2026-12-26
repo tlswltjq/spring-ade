@@ -56,6 +56,8 @@ class AdeProperties(
         val setup: String? = null,
         // 라이브러리를 받을 주소. 적으면 모델 API와 이것에만 연결된다. 없으면 docker/proxy/allowed-hosts.txt의 것이다.
         val allowedHosts: List<String>? = null,
+        // 에이전트를 적지 않은 이 저장소의 작업을 맡을 에이전트. 없으면 ade.default-agent다.
+        val defaultAgent: String? = null,
         val checks: List<Check> = emptyList(),
     )
 

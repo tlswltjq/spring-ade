@@ -16,9 +16,9 @@ class AgentReader(
     // 한 에이전트의 모든 버전. 새 것부터다.
     fun readVersions(name: String): List<RegisteredAgent> = agentRepository.findVersions(name).ifEmpty { throw AgentNotFoundException() }
 
-    // 작업을 맡길 때 적은 이름. 적지 않았으면 기본 에이전트다. 등록되어 있지 않으면 AgentNotRegisteredException, 작업을 맡지 않는 실행기면 AgentNotSuitableException이다.
-    fun resolveName(requested: String?): String =
-        readFor(AgentWork.TASK, requested ?: defaults.task ?: throw AgentNotRegisteredException()).profile.name
+    // 작업을 맡길 때 적은 이름. 적지 않았으면 그 저장소의 기본 에이전트다. 등록되어 있지 않으면 AgentNotRegisteredException, 작업을 맡지 않는 실행기면 AgentNotSuitableException이다.
+    fun resolveName(repository: TargetRepository, requested: String?): String =
+        readFor(AgentWork.TASK, requested ?: defaults.taskFor(repository.name) ?: throw AgentNotRegisteredException()).profile.name
 
     // 분석을 맡을 에이전트의 마지막 버전. 등록되어 있지 않으면 AgentNotRegisteredException, 분석을 맡지 않는 실행기면 AgentNotSuitableException이다.
     fun readForAnalysis(name: String): RegisteredAgent = readFor(AgentWork.ANALYSIS, name)
@@ -27,7 +27,7 @@ class AgentReader(
     fun readDefaultForAnalysis(): RegisteredAgent = readForAnalysis(defaults.analysis ?: throw AgentNotRegisteredException())
 
     // 그 작업을 맡을 에이전트의 이름. 기본 에이전트를 설정하지 않았으면 없을 수 있다.
-    fun nameOf(task: Task): String? = task.agentName ?: defaults.task
+    fun nameOf(task: Task): String? = task.agentName ?: defaults.taskFor(task.repo)
 
     // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
     // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.

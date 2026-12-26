@@ -1,0 +1,40 @@
+package com.ade.api.ui
+
+import com.ade.domain.DefaultAgents
+import com.ade.domain.RegisteredAgent
+import com.ade.testAgent
+import java.time.Clock
+import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+class AgentListPageTest {
+    @Test
+    @DisplayName("저장소가 모두 같은 에이전트에 맡기면 저장소를 적지 않는다")
+    fun hidesRepositoriesOfSharedDefault() {
+        val page: AgentListPage = page(DefaultAgents("api", null, repositories = listOf("octo/api", "octo/web")), "api", "web")
+
+        assertEquals(listOf("api 기본 에이전트", "web null"), page.agents.map { "${it.name} ${it.duty}" })
+        assertEquals(emptyList<String>(), page.warnings)
+    }
+
+    @Test
+    @DisplayName("저장소마다 다르면 어느 저장소의 기본 에이전트인지, 무엇이 없는지 보여 준다")
+    fun showsRepositoriesOfEachDefault() {
+        val repositories: List<String> = listOf("octo/api", "octo/web", "octo/tool", "octo/admin")
+        val page: AgentListPage = page(DefaultAgents(null, null, mapOf("octo/web" to "web", "octo/admin" to "web", "octo/tool" to "tool"), repositories), "web")
+
+        assertEquals(listOf("web octo/web, octo/admin의 기본 에이전트"), page.agents.map { "${it.name} ${it.duty}" })
+        assertEquals(
+            listOf(
+                "octo/api의 기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다.",
+                "octo/tool의 기본 에이전트(tool)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다.",
+            ),
+            page.warnings,
+        )
+    }
+
+    private fun page(defaults: DefaultAgents, vararg names: String): AgentListPage =
+        AgentListPage.of(names.map { RegisteredAgent(1, testAgent(name = it), Instant.now()) }, defaults, emptyList(), Times(Clock.systemUTC()))
+}

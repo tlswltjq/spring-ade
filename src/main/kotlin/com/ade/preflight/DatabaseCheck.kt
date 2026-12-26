@@ -1,5 +1,6 @@
 package com.ade.preflight
 
+import com.ade.AdeConfiguration
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentWork
 import java.sql.Connection
@@ -39,7 +40,7 @@ class DatabaseCheck(
         val version: String = connection.metaData.databaseProductVersion
         return listOf(
             if (version.startsWith("8.4.")) ok("MySQL $version") else warn("MySQL 8.4가 아닙니다: $version. 다른 버전에서는 확인하지 않았습니다.", "docker/compose.yml의 MySQL을 씁니다."),
-        ) + listOfNotNull(failedMigration(connection), defaultAgent(connection), defaultAnalyst(connection))
+        ) + listOfNotNull(failedMigration(connection)) + defaultAgents(connection) + listOfNotNull(defaultAnalyst(connection))
     }
 
     // 서버가 뜨면서 table을 고치다 실패하면 Flyway가 적어 두고, 사람이 고칠 때까지 다시 뜨지 않는다.
@@ -58,14 +59,15 @@ class DatabaseCheck(
         )
     }
 
-    private fun defaultAgent(connection: Connection): Finding? {
-        val name: String = settings.properties.defaultAgent?.ifBlank { null } ?: return null
-        return when (workOf(connection, name)) {
-            AgentWork.TASK -> ok("기본 에이전트가 등록되어 있습니다: $name")
-            AgentWork.ANALYSIS -> warn("기본 에이전트가 이슈 분석을 맡는 것입니다: $name. 작업이 접수되지 않습니다.", "ade.default-agent에 실행기가 SPRING_AI가 아닌 에이전트를 적습니다.")
-            null -> warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+    // 저장소마다 적은 것까지 하나씩 본다.
+    private fun defaultAgents(connection: Connection): List<Finding> =
+        AdeConfiguration().defaultAgents(settings.properties).repositoriesByTaskAgent.keys.filterNotNull().map { name ->
+            when (workOf(connection, name)) {
+                AgentWork.TASK -> ok("기본 에이전트가 등록되어 있습니다: $name")
+                AgentWork.ANALYSIS -> warn("기본 에이전트가 이슈 분석을 맡는 것입니다: $name. 작업이 접수되지 않습니다.", "ade.default-agent에 실행기가 SPRING_AI가 아닌 에이전트를 적습니다.")
+                null -> warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+            }
         }
-    }
 
     private fun defaultAnalyst(connection: Connection): Finding? {
         val name: String = settings.properties.defaultAnalyst?.ifBlank { null } ?: return null

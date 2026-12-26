@@ -23,15 +23,19 @@ class AgentListPage(
     companion object {
         fun of(agents: List<RegisteredAgent>, defaults: DefaultAgents, resources: List<ResourceState>, times: Times) = AgentListPage(
             agents = agents.map { AgentRow.of(it, defaults, times) },
-            warnings = listOfNotNull(taskWarning(agents, defaults.task), analysisWarning(agents, defaults.analysis)),
+            warnings = defaults.repositoriesByTaskAgent.mapNotNull { (name, repositories) -> taskWarning(agents, name, whose(repositories, defaults)) } + listOfNotNull(analysisWarning(agents, defaults.analysis)),
             resources = resources.map { ResourceRow.of(it, agents.map { agent -> agent.profile }, times) },
         )
 
-        private fun taskWarning(agents: List<RegisteredAgent>, name: String?): String? {
-            if (name == null) return "기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
-            val agent: AgentProfile = agents.find { it.profile.name == name }?.profile ?: return "기본 에이전트($name)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
-            return if (agent.executor.work == AgentWork.TASK) null else "기본 에이전트($name)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
+        private fun taskWarning(agents: List<RegisteredAgent>, name: String?, whose: String): String? {
+            if (name == null) return "${whose}기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
+            val agent: AgentProfile = agents.find { it.profile.name == name }?.profile ?: return "${whose}기본 에이전트($name)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
+            return if (agent.executor.work == AgentWork.TASK) null else "${whose}기본 에이전트($name)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
         }
+
+        // 저장소마다 다르면 어느 저장소의 것인지 적는다. 예: "octo/web의 "
+        fun whose(repositories: List<String>, defaults: DefaultAgents): String =
+            if (defaults.repositoriesByTaskAgent.size == 1) "" else "${repositories.joinToString()}의 "
 
         private fun analysisWarning(agents: List<RegisteredAgent>, name: String?): String? {
             // 분석하는 에이전트가 하나도 없으면 분석을 쓰지 않는 것이다.
@@ -62,11 +66,8 @@ class AgentRow(
         fun of(agent: RegisteredAgent, defaults: DefaultAgents, times: Times) = with(agent.profile) {
             AgentRow(
                 name = name,
-                duty = when (name) {
-                    defaults.task -> "기본 에이전트"
-                    defaults.analysis -> "기본 분석 에이전트"
-                    else -> null
-                },
+                duty = defaults.repositoriesByTaskAgent[name]?.let { "${AgentListPage.whose(it, defaults)}기본 에이전트" }
+                    ?: if (name == defaults.analysis) "기본 분석 에이전트" else null,
                 version = agent.version,
                 executor = executor.label,
                 model = model,
