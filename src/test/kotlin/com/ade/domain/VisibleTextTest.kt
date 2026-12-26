@@ -27,6 +27,10 @@ class VisibleTextTest {
         listOf("````\n```\n````\n", "```\n```js\n```\n", "~~~\n```\n~~~\n", "홀로 있는 ` 하나 ").forEach { assertEquals(it, "$it<!-- 숨긴 지시 -->".visibleText()) }
         assertEquals("", "<!-- ```\n숨긴 지시\n``` -->".visibleText())
         assertEquals("- ```sh\n  a\n  ```\n\n뒤", "- ```sh\n  a\n  ```\n\n<!-- 숨긴 지시 -->뒤".visibleText())
+        // 표는 칸을 먼저 나누므로, 칸을 넘는 `는 code가 아니다. 칸을 넘는 주석도 주석이 아니다.
+        assertEquals("| a | b | c |\n|---|---|---|\n| ` |  | ` |", "| a | b | c |\n|---|---|---|\n| ` | <!-- 숨긴 지시 --> | ` |".visibleText())
+        "| a | b |\n|---|---|\n| x <!-- 보인다 | 보인다 --> |".let { assertEquals(it, it.visibleText()) }
+        assertEquals("글[^1]\n\n[^1]: 각주\n\n    ", "글[^1]\n\n[^1]: 각주\n\n    <!-- 숨긴 지시 -->".visibleText())
         assertEquals("\\`\\`", "\\`<!-- 숨긴 지시 -->\\`".visibleText())
     }
 
@@ -64,6 +68,8 @@ class VisibleTextTest {
 
         assertEquals("제목: 제목 <!-- 그대로 보인다 -->\n\n본문\n\n--- 댓글: octo, 1970-01-01T00:00:00Z\n\n댓글\n\n--- 서버가 단 답: octo, 1970-01-01T00:00:00Z\n\n답\n\n", issue.trustedText())
         assertEquals("고쳐 줘", Remark("url", owner, "/ade 고쳐 줘 <!-- 숨김 -->", Instant.EPOCH).text)
-        assertEquals("", Remark("url", owner, "/ade <!-- 숨김 -->", Instant.EPOCH).text)
+        // /ade를 먼저 떼면 남은 빈칸이나 code의 시작 때문에 다르게 해석된다.
+        listOf("/ade <!-- 숨김 -->", "/ade    <!-- 숨김 -->", "/ade\t<!-- 숨김 -->").forEach { assertEquals("", Remark("url", owner, it, Instant.EPOCH).text) }
+        assertEquals("```", Remark("url", owner, "/ade ```\n<!-- 숨김 -->", Instant.EPOCH).text)
     }
 }

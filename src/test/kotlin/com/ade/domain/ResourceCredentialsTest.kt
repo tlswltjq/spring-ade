@@ -26,6 +26,11 @@ class ResourceCredentialsTest {
             }
         }
         assertEquals("***", credentials.mask(hex(token)))
+        // xxd -p는 60자마다 줄을 바꾼다. 앞에 붙은 글의 길이에 따라 끊기는 곳이 달라진다.
+        (0..30).forEach { before ->
+            val left: String = credentials.mask(hex("x".repeat(before) + token).chunked(60).joinToString("\n"))
+            assertTrue(left.lines().drop(1).dropLast(1).all { "***" in it }, left)
+        }
         // 종류를 알리는 앞부분은 비밀이 아니다. 예시로 적은 것까지 가리지 않는다.
         assertEquals(hex("sk-ant-oat01-"), credentials.mask(hex("sk-ant-oat01-")))
     }

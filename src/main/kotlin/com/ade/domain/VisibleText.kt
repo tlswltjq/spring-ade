@@ -2,6 +2,8 @@ package com.ade.domain
 
 import java.util.regex.Matcher
 import java.util.regex.Pattern
+import org.commonmark.ext.footnotes.FootnotesExtension
+import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
@@ -11,7 +13,7 @@ import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
 // GitHub의 화면에 보이지 않는 HTML 주석과 글자를 뺀다. 남의 글을 옮겨 붙인 사람이 모르는 지시가 agent에 넘어가지 않게 한다.
-// 숨길 수 있는 곳을 모두 찾지는 못한다. 링크의 주소나 HTML의 속성에 적은 글은 남는다.
+// 숨길 수 있는 곳을 모두 찾지는 못한다. 링크의 주소, HTML의 속성, <?나 <!로 시작하는 다른 표시에 적은 글은 남는다.
 fun String.visibleText(): String {
     val comments = HiddenComments(this)
     PARSER.parse(this).accept(comments)
@@ -69,6 +71,10 @@ private class HiddenComments(
     }
 }
 
-private val PARSER: Parser = Parser.builder().includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
+private val PARSER: Parser = Parser.builder()
+    // 표의 칸과 각주는 GitHub가 따로 해석하는 곳이라, 없으면 code와 주석을 다르게 가른다.
+    .extensions(listOf(TablesExtension.create(), FootnotesExtension.create()))
+    .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
+    .build()
 
 private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E007F}]")

@@ -141,16 +141,15 @@ class ResourceCredentials(
         // 조각의 길이. 인증 정보의 앞부분은 종류마다 같으므로(sk-ant-oat01-), 그것만으로는 채울 수 없게 길게 잡는다.
         private const val PIECE = 24
 
-        // 16진수는 한 글자가 두 자리라, 같은 만큼을 담으려면 두 배가 필요하다.
-        private const val HEX_PIECE = PIECE * 2
-
         private fun traces(credential: String): List<String> {
             if (credential.length < PIECE) return listOf(credential)
             val hex: String = HexFormat.of().formatHex(credential.toByteArray())
-            return texts(credential).flatMap { withPieces(it, PIECE) } + listOf(hex, hex.uppercase()).flatMap { withPieces(it, HEX_PIECE) }
+            return texts(credential).flatMap { listOf(it) + pieces(it) } +
+                // 16진수의 첫 조각은 종류를 알리는 앞부분이 거의 다라 뺀다.
+                listOf(hex, hex.uppercase()).flatMap { listOf(it) + pieces(it).drop(1) }
         }
 
-        private fun withPieces(form: String, length: Int): List<String> = listOf(form) + form.chunked(length).filter { it.length == length }
+        private fun pieces(form: String): List<String> = form.chunked(PIECE).filter { it.length == PIECE }
 
         // 그대로 적은 것과 base64로 적은 것.
         private fun texts(credential: String): List<String> {
