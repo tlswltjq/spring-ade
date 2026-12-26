@@ -177,7 +177,7 @@ agent나 분석이 끝난 순간에 DB에 닿지 않으면 `outage-limit`까지 
 
 ### 백업에서 되살리면
 
-백업한 뒤의 일은 기록에 없다. 이미 했을 수 있어, 서버는 알 수 없는 일을 다시 하지 않는다. DB의 `restoration`에 되살린 때가 적혀 있을 때만 그렇다. `mysqldump`로 직접 되돌렸으면 서버를 켜기 전에 `insert into restoration (restored_at) values (utc_timestamp(6))`을 실행한다.
+백업한 뒤의 일은 기록에 없다. 이미 했을 수 있어, 서버는 알 수 없는 일을 다시 하지 않는다. DB의 `restoration`에 되살린 때가 적혀 있을 때만 그렇다. [`sudo ade restore`](docs/running.md#백업과-되살리기)가 적는다. `mysqldump`로 직접 되돌렸으면 서버를 켜기 전에 `insert into restoration (restored_at) values (utc_timestamp(6))`을 실행한다.
 
 - 기다리거나 실행 중이던 작업은 GitHub에서 그 작업의 PR을 찾아 잇는다. 없으면 `FAILED`로 끝낸다. 필요하면 `retry`한다.
 - 기다리거나 실행 중이던 분석은 끝낸다.

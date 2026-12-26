@@ -1,0 +1,11 @@
+# deploy/install.sh가 /etc/systemd/system에 넣는다.
+[Unit]
+Description=spring-ade 기록을 한 시간마다 백업
+
+[Timer]
+OnCalendar=hourly
+# 컴퓨터가 꺼져 있어 거른 것은 켠 뒤에 한 번 한다.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

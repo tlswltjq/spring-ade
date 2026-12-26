@@ -1,0 +1,10 @@
+# deploy/install.sh가 /etc/systemd/system에 넣는다. ade-backup.timer가 부른다.
+[Unit]
+Description=spring-ade 기록 백업
+After=docker.service
+# sudo ade setup을 하기 전에는 기록이 없다.
+ConditionPathExists=/home/ade/spring-ade/ade-local.yml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ade backup

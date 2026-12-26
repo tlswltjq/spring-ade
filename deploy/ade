@@ -8,6 +8,9 @@ CONFIG=$DIR/ade-local.yml
 URL=http://localhost:8080
 AGENT=kotlin-backend
 MODEL="claude-sonnet-5-6"
+BACKUPS=$HOME_DIR/backups
+# 되살리는 백업의 경로. 되살리다 멈추면 남는다. 그동안 DB에는 기록이 일부만 있어 서버를 켜거나 백업하지 않는다(ade.service도 이것을 본다).
+RESTORING=$BACKUPS/restoring
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 as_ade() { runuser -u ade -- env HOME="$HOME_DIR" LANG=C.UTF-8 "$@"; }
@@ -22,6 +25,8 @@ sudo ade logs      서버의 로그. Ctrl+C로 나온다
 sudo ade edit      설정(ade-local.yml)을 고친다. 고친 뒤에 restart를 한다
 sudo ade restart   서버를 다시 켠다. start와 stop도 있다
 sudo ade update    새 버전으로 올린다
+sudo ade backup    기록을 지금 백업한다. 한 시간마다 저절로도 한다
+sudo ade restore   마지막 백업으로 기록을 되돌린다. 뒤에 파일을 적으면 그 백업으로 한다
 EOF
 }
 
@@ -146,6 +151,7 @@ healthy() { curl -fsS -m 5 -o /dev/null "$URL/actuator/health" 2> /dev/null; }
 
 start() {
     [[ -f $CONFIG ]] || fail "아직 설정이 없습니다. sudo ade setup을 실행합니다."
+    [[ ! -f $RESTORING ]] || fail "기록을 되살리다 멈췄습니다. sudo ade restore를 끝까지 합니다."
     # 여러 번 실패해 멈춘 뒤에도 다시 켤 수 있게 한다.
     systemctl reset-failed ade 2> /dev/null || true
     if systemctl "$1" ade; then
@@ -196,6 +202,109 @@ confirm_interrupt() {
     (( count == 0 )) || yes_no "agent가 ${count}개 돌고 있습니다. 지금 끊으면 그 작업은 처음부터 다시 하고 token도 다시 씁니다. 계속할까요?" || exit 1
 }
 
+# DB의 client를 실행한다. 비밀번호는 정해진 값이다(docker/compose.yml).
+db() { docker compose -f docker/compose.yml exec -T -e MYSQL_PWD=ade db "$@"; }
+
+# 백업과 되살리기를 겹쳐 하지 않는다. 이 script가 끝나면 풀린다.
+lock_backups() {
+    install -d -m 700 -o ade -g ade "$BACKUPS"
+    exec 9> "$BACKUPS/lock"
+    flock -w 600 9 || fail "다른 백업이나 되살리기가 끝나지 않았습니다."
+    # 쓰다가 강제로 끝난 것.
+    rm -f "$BACKUPS"/*.partial
+}
+
+# 백업의 이름(ade-20261226T080000Z.sql.gz)에 있는 때를 이 서버의 시각으로 보여 준다.
+backup_time() {
+    [[ $(basename "$1") =~ ^ade-([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.sql\.gz$ ]] || { basename "$1"; return; }
+    date -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]} UTC" '+%F %T %Z'
+}
+
+backups() { [[ ! -d $BACKUPS ]] || find "$BACKUPS" -name 'ade-*Z.sql.gz' | sort; }
+last_backup() { backups | tail -n 1; }
+
+# 압축이 온전하고 끝까지 쓴 것인지 본다. mysqldump는 다 쓴 뒤에 마지막 줄을 적는다.
+is_complete() {
+    local last
+    last=$(gzip -dc "$1" 2> /dev/null | tail -n 1) && [[ $last == "-- Dump completed on "* ]]
+}
+
+# 새 백업의 경로는 backup에 넣는다. lock_backups를 먼저 부른다.
+write_backup() {
+    [[ ! -f $RESTORING ]] || fail "기록을 되살리다 멈춰 백업하지 않습니다. sudo ade restore를 끝까지 합니다."
+    # 남은 자리를 백업이 다 쓰면 DB까지 멈춘다.
+    (( $(df --output=avail -B1M "$BACKUPS" | tail -n 1) >= 1024 )) || fail "디스크가 1GB도 남지 않아 백업하지 않았습니다."
+    backup=$BACKUPS/ade-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+    trap "rm -f '$backup.partial'" EXIT
+    (umask 077 && db mysqldump --user=ade --single-transaction --no-tablespaces --max-allowed-packet=64M ade < /dev/null | gzip > "$backup.partial") \
+        || fail "DB를 백업하지 못했습니다."
+    is_complete "$backup.partial" || fail "DB를 끝까지 백업하지 못했습니다."
+    # token은 DB에 저장하지 않는다. 그래도 agent의 응답에 섞여 들어갔을 수 있어, 서버 밖으로 옮길 수 있는 파일에 남기지 않는다.
+    [[ -z $(tokens) || $(gzip -dc "$backup.partial" | grep -cF -f <(tokens)) == 0 ]] \
+        || fail "DB의 기록에 지금 쓰는 token이 들어 있어 백업하지 않았습니다. 그 token을 폐기하고 새것으로 바꾸면 다시 백업합니다."
+    mv "$backup.partial" "$backup" || fail "백업을 저장하지 못했습니다."
+}
+
+# 설정에 적은 token. 예시에 적어 둔 짧은 글은 뺀다.
+tokens() { [[ ! -f $CONFIG ]] || sed -nE "s/^[ -]*(credential|token): *['\"]?([^'\" ]{16,}).*/\2/p" "$CONFIG"; }
+
+# 마지막 24개와, 그보다 오래된 것은 하루에 하나씩 14일 치를 남긴다. 서버를 꺼 두었어도 지워지지 않게 지금의 시각이 아니라 개수로 센다.
+prune_backups() {
+    backups | sort -r | awk '{ day = substr($0, length($0) - 22, 8); first = !(day in seen); seen[day] = 1; days += first; if (NR > 24 && !(first && days <= 14)) print }' \
+        | while IFS= read -r file; do rm -f "$file"; done
+}
+
+backup() {
+    local backup
+    lock_backups
+    write_backup
+    prune_backups
+    echo "백업했습니다: $backup ($(du -h "$backup" | cut -f 1))"
+}
+
+restore() {
+    local file=$1 backup=
+    # 앞의 것이 멈췄으면 그 파일로 다시 한다. 마지막 백업은 그때 해 둔, 되돌리기 전의 것이다.
+    [[ -n $file || ! -f $RESTORING ]] || file=$(< "$RESTORING")
+    file=${file:-$(last_backup)}
+    [[ -n $file ]] || fail "백업이 없습니다."
+    [[ -f $file ]] || fail "파일이 없습니다: $file"
+    is_complete "$file" || fail "끝까지 쓴 백업이 아닙니다: $file"
+    # 되살렸다는 것을 적을 곳이 없으면 서버가 이미 끝낸 일을 다시 한다.
+    [[ $(gzip -dc "$file" | grep -c '^CREATE TABLE `restoration`') -eq 1 ]] || fail "ADE의 백업이 아니거나, 되살리기를 지원하기 전 버전의 백업입니다: $file"
+
+    echo "$(backup_time "$file")의 백업으로 기록을 되돌립니다: $file"
+    echo "  - 그 뒤의 기록은 사라집니다. 지금의 기록은 먼저 백업해 둡니다."
+    echo "  - 백업할 때 기다리거나 실행 중이던 작업은 다시 하지 않습니다. 그사이 연 PR이 있으면 잇고, 없으면 실패로 끝냅니다."
+    echo "  - 아직 push하지 않은 결과는 버립니다. GitHub의 이슈, PR, commit은 바꾸지 않습니다."
+    yes_no "계속할까요?" || exit 1
+
+    lock_backups
+    docker compose -f docker/compose.yml up -d --wait db || fail "DB가 뜨지 않습니다. docs/running.md의 '백업과 되살리기'를 봅니다."
+    systemctl stop ade
+    if [[ ! -f $RESTORING ]]; then
+        # 실패하면 묻고 계속할 수 있게 다른 shell에서 한다.
+        if [[ $(db mysql --user=ade -Ne "select count(*) from information_schema.tables where table_schema = 'ade'" < /dev/null) == 0 ]]; then
+            echo "지금은 기록이 없어 백업하지 않습니다."
+        elif backup=$(write_backup && echo "$backup"); then
+            echo "지금의 기록을 백업했습니다: $backup"
+        else
+            yes_no "지금의 기록을 백업하지 못했습니다. 되돌리면 다시 볼 수 없습니다. 그래도 계속할까요?" \
+                || fail "바꾼 것은 없습니다. 서버는 멈춰 있습니다. sudo ade start로 켭니다."
+        fi
+    fi
+    echo "$file" > "$RESTORING"
+    {
+        echo 'drop database if exists ade; create database ade; use ade;'
+        gzip -dc "$file"
+        # 이것을 보고 서버가 처음 켤 때, 백업에 남은 일을 다시 하지 않게 정리한다.
+        echo 'insert into restoration (restored_at) values (utc_timestamp(6));'
+    } | db mysql --user=ade --max-allowed-packet=64M || fail "되살리지 못했습니다. 서버는 멈춰 있습니다. 다시 하거나, 앞의 기록으로 돌아가려면 sudo ade restore <파일>을 합니다. 백업은 $BACKUPS 에 있습니다."
+    rm -f "$RESTORING"
+    echo "기록을 되살렸습니다."
+    if [[ -f $CONFIG ]]; then start start; else echo "sudo ade setup으로 저장소와 token을 넣으면 서버가 켜집니다."; fi
+}
+
 update() {
     confirm_interrupt
     as_ade git pull --ff-only
@@ -206,6 +315,14 @@ update() {
 status() {
     printf '서버: %s\n' "$(systemctl is-active ade || true)"
     df -h --output=avail / | awk 'NR == 2 { print "남은 디스크: " $1 }'
+    local last
+    last=$(last_backup)
+    if [[ -n $last ]]; then
+        printf '마지막 백업: %s (%s에 %s개, %s)\n' "$(backup_time "$last")" "$BACKUPS" "$(backups | wc -l)" "$(du -sh "$BACKUPS" | cut -f 1)"
+    else
+        echo "마지막 백업: 없음"
+    fi
+    ! systemctl is-failed --quiet ade-backup || echo "백업이 실패하고 있습니다. sudo journalctl -u ade-backup을 봅니다."
     if healthy; then
         curl -fsS -m 5 "$URL/resources" | jq .
     else
@@ -214,10 +331,12 @@ status() {
 }
 
 case ${1:-} in
-    setup | check | status | ui | logs | edit | start | stop | restart | update) ;;
+    setup | check | status | ui | logs | edit | start | stop | restart | update | backup | restore) ;;
     *) usage; exit 0 ;;
 esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+# 되살릴 파일은 지금 있는 폴더에서 찾는다.
+[[ $1 != restore || -z ${2:-} ]] || file=$(realpath "$2")
 cd "$DIR"
 
 case $1 in
@@ -231,4 +350,6 @@ case $1 in
     restart) confirm_interrupt; start restart ;;
     stop) confirm_interrupt; systemctl stop ade ;;
     update) update ;;
+    backup) backup ;;
+    restore) restore "${file:-}" ;;
 esac

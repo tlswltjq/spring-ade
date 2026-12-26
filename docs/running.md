@@ -186,9 +186,31 @@ sudo ade setup
 | 로그 | `sudo ade logs` |
 | 저장소를 더하거나 token을 바꾸기 | `sudo ade edit`로 고치고 `sudo ade check`, `sudo ade restart` |
 | 새 버전으로 올리기 | `sudo ade update` |
+| 기록을 백업하기, 되돌리기 | 저절로 한다. `sudo ade backup`, `sudo ade restore`([백업과 되살리기](#백업과-되살리기)) |
 | 끄기, 켜기 | `sudo ade stop`, `sudo ade start` |
 
-GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것과 container의 격리를 확인한다(`.github/workflows/install.yml`). 20.04는 Docker 28.1이 있던 OCI의 ARM 서버에서 한 번 확인했다. 실제 token으로는 아직 해 보지 않았다.
+### 백업과 되살리기
+
+작업의 기록(DB)을 한 시간마다 `/home/ade/backups`에 백업한다. 마지막 24개와, 그보다 오래된 것은 하루에 하나씩 14일 치를 남기고 지운다. 마지막으로 백업한 때와 실패는 `sudo ade status`에 나온다.
+
+- `sudo ade restore`는 마지막 백업으로, `sudo ade restore /home/ade/backups/ade-20261226T080000Z.sql.gz`는 그 백업으로 되돌린다. 이름의 시각은 UTC다. 지금의 기록을 먼저 백업하므로, 잘못 되돌렸으면 `sudo ade restore`를 한 번 더 한다.
+- 되돌린 서버는 백업한 뒤에 이미 한 일을 다시 하지 않는다. 무엇이 달라지는지는 [백업에서 되살리면](../README.md#백업에서-되살리면)에 있다.
+- token을 적은 `ade-local.yml`은 백업에 넣지 않는다. 기록에 지금 쓰는 token이 섞여 있으면 백업하지 않고 실패한다. 이슈의 글과 agent의 응답, 검증의 출력은 백업에 있다. 비공개 저장소면 백업도 남에게 보이지 않게 둔다.
+- 백업은 같은 디스크에 있다. 서버나 디스크를 잃으면 함께 사라진다. 가끔 내 컴퓨터로 옮겨 둔다: `ssh ubuntu@<주소> "sudo sh -c 'cat \$(ls /home/ade/backups/*.sql.gz | tail -n 1)'" > ade.sql.gz`
+
+새 서버로 옮기려면 옛 서버를 끄고(`sudo ade stop`, `sudo systemctl disable ade`), 새 서버에 설치한 뒤 옮긴 파일로 `sudo ade restore ade.sql.gz`, 그다음 `sudo ade setup`을 한다. 두 서버를 함께 켜면 같은 일을 둘이 한다.
+
+DB가 망가져 아예 뜨지 않으면 DB를 비우고 되살린다. 마지막 백업 뒤의 기록은 잃는다.
+
+```
+sudo ade stop
+cd /home/ade/spring-ade
+sudo docker compose -f docker/compose.yml rm -sf db
+sudo docker volume rm ade_db
+sudo ade restore
+```
+
+GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것, 백업하고 되살리는 것, container의 격리를 확인한다(`.github/workflows/install.yml`). 20.04는 Docker 28.1이 있던 OCI의 ARM 서버에서 한 번 확인했다. 실제 token으로는 아직 해 보지 않았다.
 
 ## 자주 나는 문제
 
