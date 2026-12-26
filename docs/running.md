@@ -45,7 +45,7 @@ Docker Desktop, JDK 21, git을 설치한다. Docker Desktop의 Settings > Resour
 
 ```
 cd ~ && git clone https://github.com/tlswltjq/spring-ade.git && cd spring-ade
-docker compose -f docker/compose.yml build agent
+docker compose -f docker/compose.yml build agent proxy
 docker compose -f docker/compose.yml up -d --wait
 cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml
 ```
@@ -149,7 +149,7 @@ curl localhost:8080/tasks/tsk_...
 
 ```
 git pull
-docker compose -f docker/compose.yml build agent
+docker compose -f docker/compose.yml build agent proxy
 docker compose -f docker/compose.yml up -d --wait
 docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목록을 다시 읽는다
 ./gradlew preflight && ./gradlew bootRun

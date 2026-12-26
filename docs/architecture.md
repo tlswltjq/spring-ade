@@ -174,6 +174,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
+| proxy는 TLS를 풀지 않고, 부탁한 주소와 TLS에서 대는 이름(SNI)을 둘 다 본다 | 허용한 주소의 여럿이 CDN에 있다. CDN은 같은 IP에서 TLS의 이름을 보고 다른 고객의 사이트로도 답한다 | TLS를 풀어 주소 전체를 보기. agent의 token과 대화가 proxy에도 보이고, 도구마다 인증서를 넣어야 한다 |
 | 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
 | DB 테스트는 container 안에서 `mysqld`를 process로 띄워 돌린다. Testcontainers에는 Docker처럼 답하는 작은 서버를 보여 준다 ([#134](https://github.com/tlswltjq/spring-ade/issues/134)) | 대상 저장소의 테스트를 고치지 않고, container에 권한을 하나도 더하지 않는다 | 이 컴퓨터의 Docker socket, Docker-in-Docker. agent가 쓴 코드에 root를 주게 된다 |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
@@ -208,7 +209,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |
 | Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
-| agent가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다 |
+| agent가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 `LocalRequestFilter`의 정책이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |

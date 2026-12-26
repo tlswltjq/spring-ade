@@ -75,6 +75,27 @@ class DockerCheckTest(
     }
 
     @Test
+    @DisplayName("proxy가 TLS에서 대는 이름을 보지 않으면 실패한다")
+    fun findsProxyFooledByName() {
+        val proxy = "$volume-proxy"
+        val blind = "sed 's/^ssl_bump terminate all/ssl_bump splice all/' /etc/squid/squid.conf > /tmp/blind.conf && touch /tmp/extra-allowed-hosts.txt && exec squid -N -f /tmp/blind.conf"
+        docker.run(temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade_outside", "--volumes-from", "ade-proxy", "--entrypoint", "sh", "ade-proxy", "-c", blind)
+        try {
+            docker.run(temp, "network", "connect", "ade-agent", proxy)
+            // 켜진 뒤의 첫 요청을 받아 둔다.
+            docker.run(temp, "exec", proxy, "bash", "-c", "for i in {1..50}; do healthy.sh 2> /dev/null && exit; sleep 0.2; done; exit 1")
+            val root: Path = Files.createDirectories(temp.resolve("ade"))
+            val containers = DockerAgentContainers(ContainerSettings("ade-agent", proxy, 3128, volume, concurrency = 1, "1g", mavenCentralMirror = null), TargetRepositories(emptyList()), WorkspaceRoot(root))
+
+            val found: List<String> = ContainerProbe(root, containers, 3306, ProbeTargets()).run("ade-agent").filter { it.level == Level.FAIL }.map { it.message }
+
+            assertEquals(listOf("agent의 container가 격리되지 않습니다. 열려 있는 것: 허용한 주소인 척한 다른 사이트"), found)
+        } finally {
+            docker.run(temp, "rm", "--force", proxy)
+        }
+    }
+
+    @Test
     @DisplayName("proxy 없이 나가는 길과 이 컴퓨터로 가는 길이 열려 있으면 알아본다")
     fun findsOpenNetwork() {
         // Docker의 기본 network는 밖으로도, 이 컴퓨터로도 열려 있다. 그 앞의 점검은 이런 network를 거절하므로 바로 띄운다.

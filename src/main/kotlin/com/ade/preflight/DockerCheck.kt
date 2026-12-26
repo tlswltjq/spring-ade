@@ -102,4 +102,4 @@ class DockerCheck(
     }
 }
 
-const val PREPARE = "docker compose -f docker/compose.yml build agent\ndocker compose -f docker/compose.yml up -d --wait\n따로 만든 image를 쓰면 그 image도 다시 만듭니다."
+const val PREPARE = "docker compose -f docker/compose.yml build agent proxy\ndocker compose -f docker/compose.yml up -d --wait\n따로 만든 image를 쓰면 그 image도 다시 만듭니다."
