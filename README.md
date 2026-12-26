@@ -59,6 +59,7 @@ ade:
     interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
     max-interruptions: 3     # agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 FAILED로 끝낸다. 기본값이다.
     outage-limit: 2h  # GitHub나 DB에 닿지 않을 때 기다리는 시간. 넘으면 하던 작업을 FAILED로 끝낸다. 기본값이다.
+    min-free-disk: 5GB  # 디스크에 이보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 기본값이다. 0B면 보지 않는다.
   resources:                  # 아래의 "자원"
     - name: claude-main
       type: claude-subscription
@@ -428,6 +429,8 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 앞의 작업이 바꿀 것이 없어 `NO_CHANGES`로 끝나도 다음 작업을 시작한다.
 - 앞의 작업이 실패하거나 취소되면 기다린다. 앞의 작업을 `retry`해 PR이 병합되면 이어 간다. PR을 병합하지 않고 닫아도 기다린다. PR을 다시 열어 병합하거나, 뒤의 작업을 취소하고 새로 맡긴다.
 - 기다리는 동안 `waiting`의 `after`에 앞의 작업과 그 PR의 상태가 보인다. 병합은 1분 안에 알아챈다.
+
+`waiting`의 `disk`가 있으면 디스크가 모자라 기다린다. 이미 실행하던 것은 끝까지 한다. `requiredMb`만큼 남으면 저절로 시작한다. 현황 화면과, 이슈의 댓글로 맡겼을 때의 답에도 나온다.
 
 `waiting`의 `restored`가 `true`면 [백업에서 되살린](#백업에서-되살리면) 작업이라, 이미 연 PR이 있는지 확인하기를 기다린다.
 

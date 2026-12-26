@@ -197,6 +197,17 @@ sudo ade setup
 - 고친 버전이 나오면 다시 `sudo ade update`를 한다.
 - `rollback`이 있는 버전으로 처음 올릴 때는 돌아갈 버전이 없다. 그다음부터 된다.
 
+### 디스크가 차면
+
+디스크에 5GB보다 적게 남으면(`ade.worker.min-free-disk`) 새 작업을 시작하지 않고 기다린다. 10GB보다 적게 남으면 `sudo ade status`가 무엇이 쓰는지 보여 준다. 자리가 나면 저절로 시작한다. ADE가 쓰는 것 가운데 지워도 다시 만들어지는 것은 아래와 같다.
+
+- image를 만들 때 남은 것: `sudo docker builder prune`. 다른 프로그램이 이 서버에서 image를 만들면 그것도 지워진다.
+- 받아 둔 Gradle과 의존성: 서버를 끄고 `sudo docker volume rm $(sudo docker volume ls -q -f name=^ade-gradle)`. 다음 작업이 처음부터 다시 받는다.
+
+`docker volume prune -a`는 쓰지 않는다. DB가 꺼져 있으면 기록이 든 volume `ade_db`까지 지운다. `docker system prune -a`는 agent의 image를 지워, `sudo ade update`를 해야 다시 만들어진다.
+
+작업 공간(`/home/ade/.ade/tasks/<작업 id>`)은 PR을 연 작업의 것은 서버가 지우고, 검증을 통과하지 못했거나 push하지 못한 작업의 것은 agent가 고친 파일이 거기에만 있어 남긴다. 그런 작업이 쌓였으면 화면에서 그 작업이 끝났는지 보고 폴더를 지운다. 고친 파일은 사라지고, `retry`하면 처음부터 다시 한다.
+
 ### 백업과 되살리기
 
 작업의 기록(DB)을 한 시간마다 `/home/ade/backups`에 백업한다. 마지막 24개와, 그보다 오래된 것은 하루에 하나씩 14일 치를 남기고 지운다. 마지막으로 백업한 때와 실패는 `sudo ade status`에 나온다.

@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import java.nio.file.Path
+import org.springframework.util.unit.DataSize
 
 // 작업 하나가 쓰는 작업 공간. agent는 이 폴더의 파일만 고친다.
 class Workspace(
@@ -50,6 +51,9 @@ interface WorkspaceManager {
 
     // DB에 없는 작업의 것까지 작업 공간을 모두 지운다. 작업 공간을 쓰는 것이 아무것도 없을 때만 부른다.
     fun removeAll()
+
+    // 작업 공간이 있는 디스크에 남은 자리.
+    fun freeSpace(): DataSize
 
     companion object {
         const val PULL_REQUEST_BASE = "pr-base"

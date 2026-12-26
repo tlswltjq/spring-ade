@@ -263,7 +263,7 @@ class AgentApiTest(
 
         val id: String = json.readTree(submit("""{"repo":"octo/sample","issue":1,"agent":"backend"}""").body())["id"].asString()
         jdbcClient.sql("update task set agent_name = null").update()
-        assertEquals("""{"agentRegistered":false,"resources":[],"after":null,"restored":false}""", json.readTree(get("/tasks/$id").body())["waiting"].toString())
+        assertEquals("""{"agentRegistered":false,"resources":[],"after":null,"restored":false,"disk":null}""", json.readTree(get("/tasks/$id").body())["waiting"].toString())
     }
 
     @Test

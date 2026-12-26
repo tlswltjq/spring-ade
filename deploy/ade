@@ -475,7 +475,13 @@ rollback() {
 
 status() {
     printf '서버: %s\n' "$(systemctl is-active ade || true)"
-    df -h --output=avail / | awk 'NR == 2 { print "남은 디스크: " $1 }'
+    df -h --output=avail "$HOME_DIR" | awk 'NR == 2 { print "남은 디스크: " $1 }'
+    # 서버가 새 작업을 멈추기 전에 알린다.
+    if (( $(df --output=avail -B1M "$HOME_DIR" | tail -n 1) < 10240 )); then
+        echo "디스크가 거의 찼습니다. 5GB(ade.worker.min-free-disk의 기본값)보다 적게 남으면 새 작업을 시작하지 않습니다. 쓰는 곳은 아래와 같습니다. 지우는 방법은 docs/running.md의 '디스크가 차면'에 있습니다."
+        du -sh "$HOME_DIR/.ade" "$BACKUPS" 2> /dev/null || true
+        docker system df || true
+    fi
     local last
     last=$(last_backup)
     if [[ -n $last ]]; then

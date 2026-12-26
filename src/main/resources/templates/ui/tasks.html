@@ -4,6 +4,7 @@
 <!--/*@thymesVar id="page" type="com.ade.api.ui.TaskListPage"*/-->
 <main>
   <h1>작업</h1>
+  <p class="alert" role="alert" th:if="${page.alert != null}" th:text="${page.alert}">디스크가 모자랍니다.</p>
 
   <section aria-label="저장소">
     <p class="empty" th:if="${page.repos.isEmpty()}">등록한 저장소가 없습니다. <code>ade-local.yml</code>의 <code>ade.repositories</code>에 적습니다.</p>

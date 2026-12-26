@@ -69,6 +69,8 @@ class RealServer(private val root: Path) : AutoCloseable {
             "ade.worker.concurrency" to "$WORKERS",
             // 같은 작업을 몇 번이든 끊는다.
             "ade.worker.max-interruptions" to "1000000",
+            // 테스트하는 컴퓨터의 디스크와 상관없이 돌린다.
+            "ade.worker.min-free-disk" to "0B",
             "ade.workspace.root" to "$ade",
             "ade.container.image" to name,
             "ade.container.gradle-volume" to name,

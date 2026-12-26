@@ -368,6 +368,7 @@ class EndToEndTest(
             ).forEach { git.run(origin, *it.toTypedArray()) }
             mapOf(
                 "ade.worker.enabled" to "true",
+                "ade.worker.min-free-disk" to "0B",
                 "ade.worker.interval" to "50ms",
                 "ade.worker.pull-request-interval" to "100ms",
                 "ade.workspace.root" to root.resolve("ade").toString(),

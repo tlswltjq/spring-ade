@@ -18,6 +18,7 @@ class AnalysisClaimer(
     private val targetRepositories: TargetRepositories,
     private val agentReader: AgentReader,
     private val issueReporter: IssueReporter,
+    private val diskGuard: DiskGuard,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
@@ -26,8 +27,9 @@ class AnalysisClaimer(
     // 자원을 잠근 뒤에, 그 전에 끝난 예약을 보아야 한다(TaskClaimer와 같다).
     private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 
-    // 지금 실행할 수 있는 분석이 없으면 null이다.
+    // 지금 실행할 수 있는 분석이 없거나 디스크가 모자라면 null이다.
     fun claim(): ClaimedAnalysis? {
+        if (diskGuard.findShortage() != null) return null
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 분석은 보지 않는다.
         val waiting: MutableSet<String> = mutableSetOf()
         for (queued: Analysis in analysisRepository.find(AnalysisStatus.QUEUED)) {

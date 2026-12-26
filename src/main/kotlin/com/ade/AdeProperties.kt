@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.LocalDate
 import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.util.unit.DataSize
 
 // 설정 ade.* 를 읽는다. 이 컴퓨터에서만 쓰는 값이라 ade-local.yml에 둔다.
 @ConfigurationProperties("ade")
@@ -38,6 +39,8 @@ class AdeProperties(
         val concurrency: Int = 1,
         // PR 하나에서 CI 실패를 스스로 고치는 횟수. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 0이면 고치지 않는다.
         val maxFixes: Int = 2,
+        // 디스크에 이보다 적게 남으면 새 작업을 시작하지 않는다. 0이면 보지 않는다.
+        val minFreeDisk: DataSize = DataSize.ofGigabytes(5),
     )
 
     class Repository(

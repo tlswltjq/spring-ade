@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
+import org.springframework.util.unit.DataSize
 
 // worker를 켠 서버를 agent, git, Docker, GitHub 없이 띄운다. 테스트마다 할 일을 바꿔 끼운다.
 @TestConfiguration(proxyBeanMethods = false)
@@ -280,11 +281,15 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     lateinit var onRemove: () -> Unit
 
+    @Volatile
+    var freeSpace: DataSize = DataSize.ofGigabytes(100)
+
     init {
         reset()
     }
 
     fun reset() {
+        freeSpace = DataSize.ofGigabytes(100)
         remaining.clear()
         startedFrom.clear()
         changedFiles = listOf("auth/build.gradle.kts")
@@ -321,6 +326,8 @@ class FakeWorkspaceManager : WorkspaceManager {
     }
 
     override fun removeAll() = remaining.clear()
+
+    override fun freeSpace(): DataSize = freeSpace
 }
 
 // commit이 하나뿐인 저장소. 보통의 파일과 폴더만 있다.

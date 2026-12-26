@@ -18,6 +18,8 @@ class TaskListPage(
     // 없으면 처음이거나 마지막 쪽이다.
     val previousHref: String?,
     val nextHref: String?,
+    // 모든 작업이 기다리는 이유. 없으면 저마다 다르다.
+    val alert: String?,
 ) {
     companion object {
         fun of(board: TaskBoard, filter: TaskFilter, times: Times): TaskListPage {
@@ -35,6 +37,7 @@ class TaskListPage(
                 tasks = board.tasks.map { TaskRow.of(it, times) },
                 previousHref = if (filter.page > 0) href(filter.repo, filter.stage, filter.page) else null,
                 nextHref = if ((filter.page + 1L) * TaskBoard.PAGE_SIZE < total) href(filter.repo, filter.stage, filter.page + 2) else null,
+                alert = board.diskShortage?.let { messageOf(it) },
             )
         }
 

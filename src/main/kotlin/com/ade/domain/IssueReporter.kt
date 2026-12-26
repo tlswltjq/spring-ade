@@ -5,6 +5,7 @@ import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
 import java.time.Clock
 import java.time.Instant
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
 // 이슈의 댓글로 맡긴 일을 맡았는지, 어떻게 끝났는지 이슈에 달 댓글을 적어 둔다. 맡거나 끝내는 트랜잭션 안에서 부른다. 다는 것은 ReplySender가 한다.
@@ -15,9 +16,11 @@ class IssueReporter(
     private val analysisReader: AnalysisReader,
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
+    // worker를 끈 서버에는 없다.
+    private val diskGuard: ObjectProvider<DiskGuard>,
     private val clock: Clock,
 ) {
-    fun accepted(task: Task) = append(task.repo, task.issueNumber, pullRequestWriter.taskAccepted(task))
+    fun accepted(task: Task) = append(task.repo, task.issueNumber, pullRequestWriter.taskAccepted(task, isDiskShort()))
 
     fun refused(repo: String, comment: PostedComment, reason: String) = append(repo, comment.issueNumber, pullRequestWriter.taskRefused(comment.remark.url, reason))
 
@@ -27,7 +30,7 @@ class IssueReporter(
     }
 
     // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.
-    fun accepted(submission: AnalysisSubmission) = with(submission.analysis) { append(repo, issueNumber, pullRequestWriter.analysisAccepted(submission)) }
+    fun accepted(submission: AnalysisSubmission) = with(submission.analysis) { append(repo, issueNumber, pullRequestWriter.analysisAccepted(submission, isDiskShort())) }
 
     // 상태와 제안을 저장한 뒤에 부른다. API로 맡긴 분석이면 하지 않는다.
     fun ended(id: AnalysisId) {
@@ -35,6 +38,8 @@ class IssueReporter(
         val record: AnalysisRecord = analysisReader.read(id)
         append(record.analysis.repo, record.analysis.issueNumber, pullRequestWriter.analysisReport(record))
     }
+
+    private fun isDiskShort(): Boolean = diskGuard.ifAvailable?.findShortage() != null
 
     private fun append(repo: String, number: Int, body: String) = replyRepository.append(Reply.of(repo, number, body, Instant.now(clock)))
 }
