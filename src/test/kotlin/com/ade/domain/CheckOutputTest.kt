@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
 // 게임 스토어의 테스트를 ade-agent image에서 돌려 얻은 출력을 줄여 쓴다(Gradle 9.9.3).
 class CheckOutputTest {
@@ -34,6 +35,28 @@ class CheckOutputTest {
     }
 
     @Test
+    @DisplayName("실패한 테스트가 많으면 이름부터 적고, 다 적지 못한 수를 센다")
+    fun listsNamesFirst() {
+        fun output(count: Int): String = (1..count).joinToString("\n") { "GatewayTest > ${it}번째 경로를 넘긴다 FAILED\n    org.opentest4j.AssertionFailedError at GatewayTest.kt:$it" } +
+            "\n" + "끝난 뒤의 log\n".repeat(20)
+
+        val five: String = CheckOutput(output(5)).summary(700)
+        (1..5).forEach { assertTrue("GatewayTest > ${it}번째 경로를 넘긴다 FAILED" in five, five) }
+        val many: String = CheckOutput(output(100)).summary(700)
+        assertTrue(Regex("외 \\d+개").containsMatchIn(many) && many.length <= 700, many)
+    }
+
+    @Test
+    @DisplayName("이유가 수천 줄이거나 한 줄이 아주 길어도 곧 끝난다")
+    @Timeout(10)
+    fun readsHostileOutput() {
+        val deep: String = "ATest > 끝없이 부른다 FAILED\n" + "    at A.call(A.kt:1)\n".repeat(10_000)
+        assertTrue(CheckOutput(deep).summary(700).startsWith("ATest > 끝없이 부른다 FAILED\n    at A.call(A.kt:1)\n…\n"))
+        assertTrue(CheckOutput("* Try:\n" + "> a\n".repeat(50_000)).summary(700).isEmpty())
+        assertFalse(CheckOutput("a" + " > ".repeat(66_000)).isDownloadFailure)
+    }
+
+    @Test
     @DisplayName("아는 문구가 없으면 끝부분을 그대로 남긴다")
     fun keepsTailOfOtherTools() {
         assertEquals("뒤".repeat(700), CheckOutput("앞" + "뒤".repeat(700)).summary(700))
@@ -59,6 +82,10 @@ class CheckOutputTest {
             "> Could not find org.example:missing:1.0.\n  Searched in the following locations:\n    - https://repo.maven.apache.org/maven2/org/example/missing/1.0/missing-1.0.pom",
             "ClientTest > 끊기면 다시 부른다 FAILED\n    java.net.SocketTimeoutException: Read timed out\n$TOO_MANY_REQUESTS",
             "java.net.SocketTimeoutException: Read timed out",
+            // 테스트하는 프로그램의 log에 같은 말이 있다.
+            "Could not GET 'x'\nRead timed out\n\n* What went wrong:\nExecution failed for task ':jacocoTestCoverageVerification'.\n> Rule violated",
+            // 다른 실패가 함께 있다.
+            "$TOO_MANY_REQUESTS\n\n* What went wrong:\nExecution failed for task ':compileJava'.\n> Compilation failed",
             FAILED_TEST,
         ).forEach { assertFalse(CheckOutput(it).isDownloadFailure, it) }
     }

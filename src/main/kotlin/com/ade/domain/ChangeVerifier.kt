@@ -83,10 +83,11 @@ class ChangeVerifier(
     }
 
     private fun describe(message: String, run: CheckRun, failed: CheckResult): String =
-        "$message ${run.directory}에서 ${run.command}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
+        "$message ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
 
     companion object {
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
+        private const val MAX_COMMAND_LENGTH = 150
     }
 }

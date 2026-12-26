@@ -124,7 +124,7 @@ class DownloadOutageTest(
         private val DOWNLOAD_FAILED = CheckResult(
             passed = false,
             reason = "exit 1",
-            output = "> Could not GET 'https://repo.maven.apache.org/maven2/a.pom'.\n  > Received status code 429 from server: Too Many Requests",
+            output = "* What went wrong:\n> Could not GET 'https://repo.maven.apache.org/maven2/a.pom'.\n  > Received status code 429 from server: Too Many Requests",
         )
     }
 }

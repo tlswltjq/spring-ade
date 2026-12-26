@@ -50,7 +50,7 @@ class InterruptedTaskRecoverer(
 class RecoveryPolicy(
     // agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 더 실행하지 않는다.
     val maxInterruptions: Int,
-    // GitHub나 DB에 이만큼 닿지 않으면 기다리지 않고 실패로 끝낸다.
+    // GitHub나 DB, 라이브러리를 받는 곳에 이만큼 닿지 않으면 기다리지 않고 실패로 끝낸다.
     val outageLimit: Duration,
 ) {
     init {

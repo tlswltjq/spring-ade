@@ -1,36 +1,86 @@
 package com.ade.domain
 
 // 통과하지 못한 검증의 출력. 무엇이 실패했는지 찾는다. Gradle과 Kotlin의 문구만 안다. 다른 도구의 출력은 끝부분을 그대로 쓴다.
-class CheckOutput(private val text: String) {
-    // 실패한 테스트와 compile 오류의 줄. 테스트는 그 아래의 이유까지다.
-    private val failures: List<String> = FAILURE.findAll(text).map { it.value.trimEnd() }.distinct().toList()
+// 출력은 agent가 고친 코드가 만든다. 아무리 길거나 이상해도 끝나도록, 전체에 정규식을 쓰지 않고 한 줄씩 본다.
+class CheckOutput(text: String) {
+    private val lines: List<String> = text.lines()
+    private val failures: List<Failure> = findFailures()
 
     // 라이브러리나 Gradle을 받다가 연결이 끊기거나 받는 곳이 받아 주지 않았다. 고친 코드와 상관이 없고, 기다리면 된다.
-    // 없는 버전(404)이나 proxy가 막은 주소(403)는 고친 코드의 잘못일 수 있어 넣지 않는다. 실패한 테스트가 있으면 그것이 먼저다.
-    val isDownloadFailure: Boolean = failures.isEmpty() && DOWNLOAD.containsMatchIn(text) && TEMPORARY.containsMatchIn(text)
+    // 없는 버전(404)이나 proxy가 막은 주소(403)는 고친 코드의 잘못일 수 있어 넣지 않는다. 다른 실패가 함께 있으면 그것이 먼저다.
+    val isDownloadFailure: Boolean = failures.isEmpty() && (isDependencyUnavailable() || isGradleUnavailable())
 
     // maxLength자까지 줄인다. 끝부분만 남기면 테스트가 끝난 뒤의 log에 밀려 실패한 테스트의 이름이 사라지므로, 그것을 앞에 붙인다.
     fun summary(maxLength: Int): String {
-        val trimmed: String = ADVICE.replace(text, "").trim()
+        val trimmed: String = withoutAdvice().joinToString("\n").trim()
         val tail: String = trimmed.takeLast(maxLength)
-        val hidden: String = failures.filter { it !in tail }.joinToString("\n")
-        if (hidden.isEmpty()) return tail
+        if (failures.all { it.title in tail }) return tail
 
-        val head: String = if (hidden.length <= maxLength / 2) hidden else hidden.take(maxLength / 2) + "…"
-        return "$head\n…\n" + trimmed.takeLast(maxLength - head.length - 3)
+        val hidden: List<Failure> = trimmed.takeLast(maxLength / 2).let { sure -> failures.filter { it.title !in sure } }
+        val head: String = describe(hidden, maxLength / 2 - SEPARATOR.length)
+        return head + SEPARATOR + trimmed.takeLast(maxLength - head.length - SEPARATOR.length)
     }
 
+    // 이유까지 적고, 다 들어가지 않으면 이름만, 그래도 넘치면 들어가는 만큼 적고 나머지를 센다.
+    private fun describe(failures: List<Failure>, maxLength: Int): String {
+        val full: String = failures.joinToString("\n") { listOfNotNull(it.title, it.reason).joinToString("\n") }
+        if (full.length <= maxLength) return full
+        val titles: List<String> = failures.map { it.title }
+        for (count: Int in titles.size downTo 1) {
+            val rest: String = if (count < titles.size) "\n외 ${titles.size - count}개" else ""
+            val text: String = titles.take(count).joinToString("\n") + rest
+            if (text.length <= maxLength) return text
+        }
+        return titles.first().take(maxLength - 1) + "…"
+    }
+
+    // "GatewayTest > 이름 FAILED"와 그 아래의 이유, "e: file:///..."로 시작하는 compile 오류. "> Task :test FAILED"는 세지 않는다.
+    private fun findFailures(): List<Failure> = lines.mapIndexedNotNull { index, line ->
+        when {
+            line.startsWith("e: ") -> Failure(line.trimEnd(), reason = null)
+            line.trimEnd().endsWith(" FAILED") && " > " in line && !line.startsWith(">") && !line.first().isWhitespace() ->
+                Failure(line.trimEnd(), lines.getOrNull(index + 1)?.takeIf { it.isNotBlank() && it.first().isWhitespace() }?.trimEnd())
+            else -> null
+        }
+    }.distinctBy { it.title }.take(MAX_FAILURES)
+
+    // Gradle이 적은 실패의 이유만 본다. 테스트하는 프로그램의 log에도 같은 말이 나올 수 있다. 실패가 여럿이면 모두 그래야 한다.
+    private fun isDependencyUnavailable(): Boolean {
+        val starts: List<Int> = lines.indices.filter { lines[it].startsWith(REASON) }
+        val sections: List<List<String>> = starts.mapIndexed { index, start -> lines.subList(start, starts.getOrElse(index + 1) { lines.size }) }
+        return sections.isNotEmpty() && sections.all { section ->
+            // 받지 못한 파일의 바로 아래에 까닭이 있다.
+            section.windowed(CAUSE_LINES, partialWindows = true).any { DOWNLOAD.containsMatchIn(it.first()) && it.drop(1).any(TEMPORARY::containsMatchIn) }
+        }
+    }
+
+    // Gradle을 띄우기 전에 그것을 받는 프로그램(gradlew)이 실패했다.
+    private fun isGradleUnavailable(): Boolean =
+        lines.none { it.startsWith(REASON) } && lines.any { "at org.gradle.wrapper." in it } &&
+            lines.any { it.startsWith("Exception in thread \"main\"") && TEMPORARY.containsMatchIn(it) }
+
+    // "* Try:"와 그 아래의 도움말은 어느 실패에나 같다.
+    private fun withoutAdvice(): List<String> {
+        var isAdvice = false
+        return lines.filter { line ->
+            isAdvice = line.startsWith("* Try:") || isAdvice && line.startsWith(">")
+            !isAdvice
+        }
+    }
+
+    private class Failure(val title: String, val reason: String?)
+
     companion object {
-        // "GatewayTest > 이름 FAILED"와 "e: file:///...". "> Task :test FAILED"는 줄이 ">"로 시작해 맞지 않는다.
-        private val FAILURE = Regex("""^(?:[^\s>].* > .* FAILED(?:\n[ \t]+\S.*)*|e: .+)$""", RegexOption.MULTILINE)
+        private const val SEPARATOR = "\n…\n"
+        private const val REASON = "* What went wrong:"
+        private const val CAUSE_LINES = 4
+        private const val MAX_FAILURES = 1000
 
-        // 실패할 때마다 붙는 도움말. 어느 실패에나 같다.
-        private val ADVICE = Regex("""^\* Try:\n(?:>.*\n?)*""", RegexOption.MULTILINE)
-
-        private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) |at org\.gradle\.wrapper\.""")
+        private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) """)
         private val TEMPORARY = Regex(
-            """Received status code (?:429|5\d\d) |response code: (?:429|5\d\d) |refused by proxy: HTTP/\S+ 5\d\d|Proxy returns "HTTP/\S+ 5\d\d""" +
-                """|[Tt]imed out|SocketTimeoutException|Connection re(?:set|fused)|terminated the handshake|UnknownHostException|name resolution|Name or service not known""",
+            """[Ss]tatus code (?:429|5\d\d) |response code: (?:429|5\d\d) |refused by proxy: HTTP/[\d.]+ 5\d\d|Proxy returns "HTTP/[\d.]+ 5\d\d""" +
+                """|[Tt]imed out|SocketTimeoutException|Connection re(?:set|fused)|ConnectException|terminated the handshake""" +
+                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host""",
         )
     }
 }
