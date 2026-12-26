@@ -101,6 +101,11 @@ class ContainerProbe(
             open $direct && echo direct=open || echo direct=closed
             host=closed; for name in host.docker.internal gateway.docker.internal 172.17.0.1; do open $name $port && host=$name:$port; done; echo "host=$host"
             [ -e /var/run/docker.sock ] && echo socket=exists || echo socket=none
+            db=http://127.0.0.1:2375/containers
+            id=$(curl -s --retry 5 --retry-delay 1 --retry-connrefused -d '{"Image":"mysql:8.4","Env":["MYSQL_ALLOW_EMPTY_PASSWORD=yes"]}' $db/create | grep -oE '[0-9a-f]{64}')
+            curl -s -X POST $db/$id/start && for i in $(seq 120); do curl -s $db/$id/logs | grep -qa 'ready for connections' && echo database=ok && break; sleep 0.5; done
+            # 여기까지 왔으면 점검은 끝났다. DB가 뜨지 않은 것은 적지 않은 값으로 알린다.
+            exit 0
         """.trimIndent()
     }
 }
@@ -113,7 +118,7 @@ class ProbeResult(
     private val directory: Path,
 ) {
     fun findings(): List<Finding> =
-        clis.map { installed(it) } + listOfNotNull(files(), volumes()) + clis.map { allowed(it) } + isolation()
+        clis.map { installed(it) } + listOfNotNull(files(), volumes(), database()) + clis.map { allowed(it) } + isolation()
 
     private fun installed(cli: AgentCli): Finding {
         val version: String = values["version.${cli.command}"].orEmpty()
@@ -138,6 +143,11 @@ class ProbeResult(
     private fun volumes(): Finding? =
         if (values["cache"] == "ok") null
         else fail("container가 Gradle의 volume에 쓸 수 없습니다.", "docker volume ls로 ade.container.gradle-volume의 이름(기본은 ade-gradle)으로 시작하는 volume을 찾아 지웁니다. 받은 의존성만 들어 있습니다.")
+
+    // DB가 필요 없는 저장소의 작업은 이것 없이도 된다.
+    private fun database(): Finding =
+        if (values["database"] == "ok") ok("container 안에서 테스트용 MySQL이 뜹니다.")
+        else warn("image ${image}에서 테스트용 MySQL이 뜨지 않습니다. DB가 필요한 테스트는 검증에서 실패합니다.", "docker compose -f docker/compose.yml build agent로 image를 다시 만듭니다. 따로 만든 image면 새 ade-agent를 FROM으로 해서 다시 만들고, ENTRYPOINT는 바꾸지 않습니다.")
 
     private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.command}"].orEmpty()) {
         "200" -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")

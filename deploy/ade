@@ -73,7 +73,7 @@ write_config() {
     repo=$answer
     ask "PR을 보낼 branch" '^[A-Za-z0-9_./-]+$' main
     branch=$answer
-    echo "PR을 열기 전에 서버가 실행할 검증입니다. Docker가 필요한 테스트는 여기서 돌지 않습니다."
+    echo "PR을 열기 전에 서버가 실행할 검증입니다. DB는 Testcontainers의 mysql:8.4만 됩니다."
     ask "검증 명령" '.' './gradlew test'
     check=$answer
 

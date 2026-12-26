@@ -14,6 +14,7 @@ import java.time.Duration
 import java.util.UUID
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.writeText
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -89,6 +90,26 @@ class DockerCheckTest(
 
         assertTrue(found.any { it.contains("proxy를 거치지 않는 인터넷, 이 컴퓨터의 DB($gateway") }, found.toString())
         assertTrue(found.contains("proxy가 답하지 않습니다."), found.toString())
+    }
+
+    @Test
+    @DisplayName("테스트용 MySQL이 뜨지 않는 image는 주의로 알린다. 격리는 그대로 확인한다")
+    fun warnsWithoutTestDatabase() {
+        val image = "ade-test-${UUID.randomUUID()}"
+        docker.run(Files.createDirectories(temp.resolve("image")).also { it.resolve("Dockerfile").writeText("FROM ade-agent\nENTRYPOINT []\n") }, "build", "--quiet", "--tag", image, ".")
+        try {
+            val containers = DockerAgentContainers(
+                ContainerSettings("ade-agent", "ade-proxy", 3128, volume, concurrency = 1, "1g", mavenCentralMirror = null), TargetRepositories(emptyList()), WorkspaceRoot(temp.resolve("ade")),
+            )
+            Files.createDirectories(temp.resolve("ade"))
+
+            val found: List<Finding> = ContainerProbe(temp.resolve("ade"), containers, 3306, ProbeTargets()).run(image)
+
+            assertTrue(found.single { it.level == Level.WARN }.message.contains("테스트용 MySQL이 뜨지 않습니다"), found.map { it.message }.toString())
+            assertTrue(found.any { it.level == Level.OK && it.message == "허용한 주소 말고는 연결되지 않습니다." }, found.map { it.message }.toString())
+        } finally {
+            docker.run(temp, "image", "rm", "--force", image)
+        }
     }
 
     private fun failures(container: AdeProperties.Container = container(), targets: ProbeTargets = ProbeTargets()): List<String> {

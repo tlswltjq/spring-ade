@@ -337,8 +337,20 @@ ade:
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
 - 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
-- Docker나 DB가 필요한 테스트는 container 안에서 돌지 않는다. PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
-- 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다.
+- DB가 필요한 테스트도 돈다. 테스트가 Testcontainers로 띄우는 `mysql:8.4`만 된다([테스트용 DB](#테스트용-db)). 다른 DB나 `docker` 명령이 필요한 테스트는 PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
+- 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다. `ENTRYPOINT`는 바꾸지 않는다. 테스트용 DB를 켜는 일을 한다.
+
+### 테스트용 DB
+
+대상 저장소의 테스트가 Testcontainers로 `mysql:8.4`를 띄우면, agent를 실행할 때도 검증할 때도 그대로 돈다. 테스트를 고치거나 설정을 더하지 않아도 된다.
+
+- container 안에 진짜 Docker는 없다. Docker처럼 답하는 작은 서버([`TestDatabases.java`](docker/agent/test-database/TestDatabases.java))가 같은 container 안에서 `mysqld`를 띄운다. container의 권한과 network는 그대로다.
+- MySQL은 공식 image의 것이고, 테스트가 띄울 때마다 새 DB다. 1초쯤 걸린다.
+- Testcontainers의 `MySQLContainer`로 띄운다. 계정과 database의 이름, `mysqld`의 option, `withConfigurationOverride`, `withInitScript`가 된다.
+- container 안에서 명령을 실행하는 것(`execInContainer`), Docker network, 재사용(`withReuse`), `docker compose`, DB를 처음 만들 때 정하는 설정(`lower_case_table_names`, `innodb_page_size`)을 기본값과 다르게 하는 것은 되지 않는다. 대부분 테스트의 오류에 이유가 나온다. `GenericContainer("mysql:8.4")`는 뜨기를 기다리는 방법이 맞지 않아 시간 초과로 실패한다.
+- Docker가 없으면 건너뛰게 한 테스트(`@Testcontainers(disabledWithoutDocker = true)`)도 이제 돈다. PostgreSQL처럼 여기서 띄울 수 없는 것을 쓰면 실패하므로, 그런 저장소는 `run`의 첫 줄에 `unset DOCKER_HOST`를 적어 전처럼 건너뛰게 한다.
+- memory는 하나에 300MB쯤 더 든다. Spring의 context가 여럿이면 그만큼 뜬다. 게임 스토어(`esd-platform`)에서는 한꺼번에 5개까지 떴고 `memory: 4g` 안에서 돌았다. 모자라면 테스트의 process가 죽으므로 `ade.container.memory`를 올린다.
+- 무엇을 거절했는지는 container 안의 `/tmp/ade-test-databases.log`에 있다. container와 함께 사라진다. agent가 `pkill java`처럼 모든 Java를 끝내면 이 서버도 끝나, 그 실행에서는 DB를 더 띄우지 못한다. 검증은 새 container라 상관없다.
 
 ## 화면
 
