@@ -68,6 +68,10 @@ class PromptWriter(
         return "$explanation\n${fenced(conflict.description)}\n"
     }
 
+    // 충돌을 agent가 풀 수 없을 때 붙인다. 시킨 사람이 답을 보고 직접 합친다.
+    fun writeLeftConflict(task: Task): String =
+        "# 충돌은 풀지 않는다\n\n이 PR은 기준 branch `${task.baseBranch}`와 충돌한다. submodule이 충돌해 서버가 합치지 못했고, 여기서는 풀 수 없다. 마지막 응답에 submodule이 충돌해 사람이 직접 합쳐야 한다고 적는다. 그 밖에 시킨 것이 있으면 한다.\n"
+
     private fun rules(task: Task): String {
         val repository: TargetRepository = targetRepositories.get(task.repo)
         return """

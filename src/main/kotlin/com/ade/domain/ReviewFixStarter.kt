@@ -47,8 +47,11 @@ class ReviewFixStarter(
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
-        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt, conflictedSince = if (conflicted) lastReadAt?.minus(READ_ANYWAY) ?: Instant.EPOCH else null) { failure }
+        val unseenSince: Instant = lastReadAt?.minus(READ_ANYWAY) ?: Instant.EPOCH
+        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt, conflictedSince = unseenSince.takeIf { conflicted }) { failure }
         if (request != null) return fixStarter.start(task, now.headCommit, request)
+        // 충돌하는지 GitHub가 아직 모른다. "/ade"만 적은 것을 할 것이 없다고 지나치지 않고 다음에 다시 본다.
+        if (now.conflicted == null && findRequest(remarks, fixes, restoredAt, conflictedSince = unseenSince) { null } != null) return false
         transactionTemplate.executeWithoutResult { pullRequestRepository.markCommentsRead(task.id, readAt) }
         return false
     }

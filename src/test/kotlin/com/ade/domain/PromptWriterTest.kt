@@ -166,6 +166,7 @@ class PromptWriterTest {
         val prompt: String = promptWriter.writeConflict(task(), MergeConflict("CONFLICT (content): Merge conflict in README.md", listOf("README.md")))
 
         listOf("# 함께 할 일: 기준 branch와의 충돌 풀기", "`git diff pr-base HEAD`", "branch `pr-head`", "\n```\nCONFLICT (content): Merge conflict in README.md\n```\n").forEach { assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt") }
+        assertTrue("submodule이 충돌해 사람이 직접 합쳐야 한다" in promptWriter.writeLeftConflict(task()))
     }
 
     @Test

@@ -47,6 +47,7 @@ class GitWorkspaceManager(
         val clone: Path = clones.path(task.repo)
         val base: String = git.run(clone, "rev-parse", "$baseBranch^{commit}").trim()
         val head: String? = fix?.let { fetchPullRequest(task, it) }
+        var leavesConflict = false
         if (keepChanges && exists(task) && isStartedFrom(task, base, head)) {
             // agent가 바꿨을 수 있어 새로 만든다.
             FileSystemUtils.deleteRecursively(agentGitPath(task))
@@ -56,10 +57,10 @@ class GitWorkspaceManager(
             // CI가 실패한 것은 충돌과 상관없이 고칠 수 있다. 기준 branch를 합치는 것은 사람이 시켰을 때만 한다.
             val merges: Boolean = fix?.cause is FixCause.ReviewRequest
             git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
-            if (merges) merge(task, base, checkNotNull(head))
+            if (merges) leavesConflict = !merge(task, base, checkNotNull(head))
         }
         createAgentGit(task, head, base)
-        get(task)
+        Workspace(worktreePath(task), task.branchName, agentGitPath(task), leavesConflict)
     }
 
     private fun isStartedFrom(task: Task, base: String, head: String?): Boolean =
@@ -67,17 +68,17 @@ class GitWorkspaceManager(
 
     // 기준 branch의 commit에 있는 작업 공간에 PR을 합친다. 충돌하지 않으면 PR의 마지막 commit으로 옮긴다.
     // 충돌하면 표시가 든 그대로를 commit으로 만들어 ref에 두고(Merge), 작업 공간은 기준 branch의 commit에 둔다. 그러면 바뀐 것이 새 기준 branch에서 본 PR의 변경이 된다.
+    // submodule이 충돌하면 합치지 않고 false다. 어느 commit을 가리킬지는 agent가 바꿀 수 없다.
     // agent가 아직 건드리지 않은 작업 공간이라 git add를 써도 된다.
-    private fun merge(task: Task, base: String, head: String) {
+    private fun merge(task: Task, base: String, head: String): Boolean {
         val merged: CommandOutput = git.runBounded(
             worktreePath(task), *inWorktree(task), *AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
             maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
         )
         val unmerged: List<IndexEntry> = readIndex(task, "--unmerged")
-        // submodule이 어느 commit을 가리킬지는 agent가 바꿀 수 없다. 이 충돌은 사람이 푼다.
         if (unmerged.isEmpty() || unmerged.any { it.isSubmodule }) {
             gitInWorktree(task, "reset", "--quiet", "--hard", head)
-            return
+            return unmerged.isEmpty()
         }
         gitInWorktree(task, "add", "--all")
         val conflicts: String = (merged.text.lines().filter { it.startsWith("CONFLICT") } + describeUnmarked(unmerged, readIndex(task))).joinToString("\n")
@@ -85,6 +86,7 @@ class GitWorkspaceManager(
         gitInWorktree(task, "update-ref", mergeRef(task), commit)
         // index는 합친 그대로 둔다. PR에 있는 파일이면 .gitignore가 빼는 것도 잃지 않는다.
         gitInWorktree(task, "merge", "--quit")
+        return true
     }
 
     private class IndexEntry(val path: String, val blob: String, val stage: Int, val isSubmodule: Boolean)
@@ -125,7 +127,7 @@ class GitWorkspaceManager(
     override fun findConflict(task: Task): MergeConflict? = findMerge(task)?.let { MergeConflict(it.conflicts, findUnresolved(task, it)) }
 
     // 닫는 표시에는 PR의 commit이 적혀 있어 다른 글과 섞이지 않는다. 파일을 옮겼을 수 있어 바뀐 파일을 모두 본다.
-    // 여는 표시와 가운데 줄은 문서에 원래 있을 수 있다. 합칠 때 표시가 든 파일에서, 양쪽에 있던 것보다 많을 때만 남은 것으로 본다.
+    // 여는 표시와 가운데 줄은 문서에 원래 있을 수 있다. 합칠 때 표시가 든 파일에서, git이 넣은 것을 뺀 수보다 많을 때만 남은 것으로 본다.
     private fun findUnresolved(task: Task, merge: Merge): List<String> {
         val marked: CommandOutput = git.runBounded(
             clones.path(task.repo), "grep", "--name-only", "-z", "-I", "-G", "-e", "^>>>>>>>* ${merge.head}", merge.commit, maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
@@ -136,21 +138,31 @@ class GitWorkspaceManager(
             val file: Path = worktreePath(task).resolve(path)
             // agent가 지웠거나 다른 것으로 바꿨으면 표시도 없다.
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return@filter false
-            var closed = false
-            val left: MutableMap<Regex, Int> = OPENING_MARKERS.associateWith { 0 }.toMutableMap()
-            Files.newBufferedReader(file, Charsets.ISO_8859_1).use { reader ->
-                reader.lineSequence().forEach { line ->
-                    if (closing.matchesAt(line, 0)) closed = true
-                    left.replaceAll { marker, count -> if (marker.matches(line)) count + 1 else count }
-                }
-            }
-            closed || (path in markedFiles && left.any { (marker, count) -> count > 0 && count > listOf(merge.base, merge.head).sumOf { countLines(task, it, path, marker) } })
+            // 너무 큰 파일은 한 줄로 되어 있을 수 있어 읽지 않는다. push할 때 막는다.
+            if (Files.size(file) > MAX_CHANGE_BYTES) return@filter false
+            val left: Markers = Files.newBufferedReader(file, Charsets.ISO_8859_1).use { Markers.of(it.lineSequence(), closing) }
+            if (left.closing > 0) return@filter true
+            if (path !in markedFiles) return@filter false
+            val start: Markers = git.runBounded(clones.path(task.repo), "cat-file", "blob", "${merge.commit}:$path", maxBytes = MAX_CHANGE_BYTES).text.let { Markers.of(it.lineSequence(), closing) }
+            // git은 충돌한 곳마다 세 가지를 하나씩 넣는다.
+            left.others.zip(start.others).any { (now, before) -> now > before - start.closing }
         }
     }
 
-    private fun countLines(task: Task, commit: String, path: String, line: Regex): Int =
-        // 그 commit에 없는 파일이면 128이다.
-        git.runBounded(clones.path(task.repo), "cat-file", "blob", "$commit:$path", maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 128)).text.lineSequence().count { line.matches(it) }
+    // 표시와 같은 줄의 수. others는 OPENING_MARKERS의 순서다.
+    private class Markers(val closing: Int, val others: List<Int>) {
+        companion object {
+            fun of(lines: Sequence<String>, closing: Regex): Markers {
+                var closed = 0
+                val others: MutableList<Int> = OPENING_MARKERS.map { 0 }.toMutableList()
+                lines.forEach { line ->
+                    if (closing.matchesAt(line, 0)) closed++
+                    OPENING_MARKERS.forEachIndexed { index, marker -> if (marker.matches(line)) others[index]++ }
+                }
+                return Markers(closed, others)
+            }
+        }
+    }
 
     // PR의 branch를 받고 마지막 commit을 돌려준다.
     private fun fetchPullRequest(task: Task, fix: TaskFix): String {
@@ -406,8 +418,8 @@ class GitWorkspaceManager(
         // 실패한 검증이 남긴 것을 치우는 횟수. 보통 한 번이면 된다.
         private const val MAX_DISCARDS = 20
 
-        // 여는 표시와 가운데 줄. 7은 git의 기본 길이다.
-        private val OPENING_MARKERS: List<Regex> = listOf(Regex("<{7,} HEAD"), Regex("={7}"))
+        // 여는 표시와 가운데 줄. 7은 git의 기본 길이다. 한쪽이 파일의 이름을 바꿨으면 그쪽의 경로가 붙는다.
+        private val OPENING_MARKERS: List<Regex> = listOf(Regex("<{7,} HEAD(:.*)?"), Regex("={7}"))
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 

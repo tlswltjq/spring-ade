@@ -72,7 +72,7 @@ class FixPullRequestTest(
     private var updatedAt: Instant = FakePullRequests.OPENED_AT
 
     // PR이 기준 branch와 충돌하는지.
-    private var conflicted = false
+    private var conflicted: Boolean? = false
 
     @BeforeEach
     fun openPullRequest() {
@@ -447,6 +447,24 @@ class FixPullRequestTest(
         assertEquals("PR_OPENED 0", state())
 
         writeNow("/ade")
+        track()
+        assertEquals("QUEUED 1", state())
+    }
+
+    @Test
+    @DisplayName("충돌하는지 GitHub가 아직 모르면 /ade만 적은 것을 지나치지 않고, 알게 된 뒤에 시작한다")
+    fun waitsUntilConflictIsKnown() {
+        ciRuns.status = { CiStatus.PASSED }
+        track()
+        // 앞의 고치기가 오래 걸려, 시킨 지 한참 뒤에 새 commit에서 처음 읽는다.
+        jdbcClient.sql("update pull_request set comments_read_at = comments_read_at - interval 1 hour").update()
+        comments.remarks += Remark("url-now", IssueAuthor("octo", "OWNER"), "/ade", Instant.now().minusSeconds(1800), line = null)
+        conflicted = null
+        touch()
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        conflicted = true
         track()
         assertEquals("QUEUED 1", state())
     }

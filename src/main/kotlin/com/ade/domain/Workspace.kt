@@ -10,6 +10,8 @@ class Workspace(
     val branch: String,
     // agent에게 보여 줄 git 저장소. 시작한 commit 하나만 들어 있다. 서버의 clone과 이어져 있지 않다.
     val gitDirectory: Path,
+    // PR이 기준 branch와 충돌하는데 submodule 때문에 합치지 못했다. 사람이 합쳐야 한다. 만든 직후(prepare)에만 안다.
+    val leavesConflict: Boolean = false,
 )
 
 // PR과 기준 branch의 충돌. 둘을 합친 작업 공간에서 agent가 푼다.

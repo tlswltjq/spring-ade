@@ -582,6 +582,8 @@ class GitWorkspaceManagerTest(
         fun unresolved(): Set<String> = checkNotNull(manager.findConflict(task)).unresolvedFiles.toSet()
         assertEquals(setOf("file.txt", "guide.md"), unresolved())
 
+        directory.resolve("guide.md").writeText("<<<<<<< HEAD\n=======\ndevelop\n=======\nPR\n")
+        assertEquals(setOf("file.txt", "guide.md"), unresolved())
         directory.resolve("guide.md").writeText("<<<<<<< HEAD\n=======\n둘 다\n")
         assertEquals(setOf("file.txt"), unresolved())
         Files.move(directory.resolve("file.txt"), directory.resolve("moved.txt"))
@@ -591,6 +593,23 @@ class GitWorkspaceManagerTest(
         assertEquals(setOf("file.txt"), unresolved())
         directory.resolve("file.txt").writeText("develop\nPR\n")
         assertEquals(emptySet<String>(), unresolved())
+    }
+
+    @Test
+    @DisplayName("PR이 이름을 바꾼 파일에서 충돌하면 여는 표시에 경로가 붙는다. 그것도 찾는다")
+    fun findsMarkerOfRenamedFile() {
+        commitTo("develop", "old.txt", (1..20).joinToString("\n"))
+        val task: Task = openPullRequest()
+        git.run(origin, "checkout", "--quiet", task.branchName)
+        git.run(origin, "mv", "old.txt", "new.txt")
+        commitTo(task.branchName, "new.txt", (1..19).joinToString("\n") + "\nPR")
+        commitTo("develop", "old.txt", (1..19).joinToString("\n") + "\ndevelop")
+        val file: Path = manager.prepare(task, reviewOf(task)).directory.resolve("new.txt")
+        assertTrue("<<<<<<< HEAD:old.txt" in file.readText(), file.readText())
+
+        file.writeText("<<<<<<< HEAD:old.txt\ndevelop\nPR\n")
+
+        assertEquals(listOf("new.txt"), manager.findConflict(task)?.unresolvedFiles)
     }
 
     @Test
@@ -640,8 +659,10 @@ class GitWorkspaceManagerTest(
         link("develop", "3".repeat(40))
         val fix: TaskFix = reviewOf(task)
 
-        val directory: Path = manager.prepare(task, fix).directory
+        val workspace: Workspace = manager.prepare(task, fix)
+        val directory: Path = workspace.directory
 
+        assertTrue(workspace.leavesConflict)
         assertEquals(null, manager.findConflict(task))
         directory.resolve("file.txt").writeText("고쳤다")
         assertTrue(manager.push(task, "고친다", fix))
@@ -657,6 +678,7 @@ class GitWorkspaceManagerTest(
         assertEquals("PR", review.directory.resolve("file.txt").readText())
         assertFalse(review.directory.resolve("other.txt").exists())
         assertEquals("", git.run(review.directory, "status", "--porcelain"))
+        assertFalse(review.leavesConflict)
         assertEquals(null, manager.findConflict(task))
 
         commit("develop이 앞서갔다")

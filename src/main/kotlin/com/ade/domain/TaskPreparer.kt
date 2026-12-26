@@ -28,7 +28,11 @@ class TaskPreparer(
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = checkFailure?.workspaceKept == true)
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
-        val fullPrompt: String = if (conflict == null) prompt else "$prompt\n${promptWriter.writeConflict(claimed.task, conflict)}"
+        val fullPrompt: String = when {
+            conflict != null -> "$prompt\n${promptWriter.writeConflict(claimed.task, conflict)}"
+            workspace.leavesConflict -> "$prompt\n${promptWriter.writeLeftConflict(claimed.task)}"
+            else -> prompt
+        }
         return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, fullPrompt, claimed.cancel)
     }
 }
