@@ -94,15 +94,21 @@ class FakeWorkerConfiguration {
 
     @Bean
     @Primary
-    fun fakeAgentContainers(): AgentContainers = object : AgentContainers {
-        override fun verifyEnvironment() {}
+    fun fakeAgentContainers(): FakeAgentContainers = FakeAgentContainers()
+}
 
-        override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) {}
+class FakeAgentContainers : AgentContainers {
+    // 저장소의 실행 환경을 준비할 때마다 부른다.
+    @Volatile
+    var onPrepare: () -> Unit = {}
 
-        override fun removeUnused() {}
+    override fun verifyEnvironment() {}
 
-        override fun removeAll(): Int = 0
-    }
+    override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) = onPrepare()
+
+    override fun removeUnused() {}
+
+    override fun removeAll(): Int = 0
 }
 
 class FakeAgentRunner : AgentRunner {

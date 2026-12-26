@@ -1,5 +1,6 @@
 package com.ade.application
 
+import com.ade.FakeAgentContainers
 import com.ade.FakeAgentRunner
 import com.ade.FakeCheckRunner
 import com.ade.FakeIssueReader
@@ -31,6 +32,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotCancelableException
+import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
 import com.ade.domain.UnavailableReason
 import com.ade.domain.UnavailableResource
@@ -93,6 +95,7 @@ class RunNextTaskTest(
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val issueReader: FakeIssueReader,
+    @param:Autowired private val agentContainers: FakeAgentContainers,
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
@@ -123,6 +126,7 @@ class RunNextTaskTest(
         pullRequests.reset()
         issueReader.association = "OWNER"
         issueReader.onFind = {}
+        agentContainers.onPrepare = {}
         checkRunner.reset()
         workspaceManager.reset()
     }
@@ -899,6 +903,26 @@ class RunNextTaskTest(
             assertEquals(listOf("1|SUCCEEDED|-|고쳤다"), attempts(it))
         }
         assertEquals(listOf("tsk_check", "tsk_push"), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 뒤 검증할 환경을 설치하지 못하면 그 이유로 끝내고, 설치하는 중에 취소하면 검증하지 않는다")
+    fun preparesEnvironmentBeforeChecks() {
+        val ids = listOf("tsk_broken", "tsk_canceled")
+        ids.forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 2 - index) }
+        agentRunner.behavior = {
+            val taskId: TaskId = it.attempt.taskId
+            agentContainers.onPrepare = { if (taskId.value == "tsk_broken") throw TaskPreparationException("설치하지 못했습니다.") else cancelTask.execute(taskId) }
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다")
+        }
+        ids.forEach { _ ->
+            agentContainers.onPrepare = {}
+            runNextTask.execute()
+        }
+
+        assertEquals("FAILED|검증을 실행하지 못했습니다. 설치하지 못했습니다.|-", task("tsk_broken"))
+        assertEquals("CANCELED|-|-", task("tsk_canceled"))
+        assertEquals(emptyList<String>(), checkRunner.ran)
     }
 
     @Test

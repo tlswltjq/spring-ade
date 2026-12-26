@@ -139,8 +139,9 @@ class DockerEnvironments(
             docker.run(root, "network", "create", "--internal", "--opt", "$GATEWAY_MODE=isolated", "--label", "$PROXY_LABEL=$serverId", network)
         }
         // image와 밖으로 나가는 network는 docker/compose.yml의 proxy와 같은 것을 쓴다.
-        val shared: List<String> = docker.inspect(root, "container", settings.proxyHost, "{{.Image}}{{range \$name, \$_ := .NetworkSettings.Networks}} {{\$name}}{{end}}").getOrThrow().split(" ")
-        val image: String = shared.first()
+        val shared: List<String> = docker.inspect(root, "container", settings.proxyHost, "{{.Config.Image}}{{range \$name, \$_ := .NetworkSettings.Networks}} {{\$name}}{{end}}").getOrThrow().split(" ")
+        // 다시 만들면 전의 image는 지워질 수 있어, 돌고 있는 container의 id가 아니라 이름으로 찾는다.
+        val image: String = docker.inspect(root, "image", shared.first(), "{{.Id}}").getOrThrow()
         val outside: String = checkNotNull(shared.drop(1).find { it != settings.network }) { "${settings.proxyHost}가 밖으로 나가는 network에 연결되어 있지 않다" }
         val isRunning: Boolean = docker.inspect(root, "container", proxy, "{{.State.Running}} {{.Image}}").getOrNull() == "true $image"
         if (!isRunning || docker.networkProblems(root, network, proxy).isNotEmpty()) {

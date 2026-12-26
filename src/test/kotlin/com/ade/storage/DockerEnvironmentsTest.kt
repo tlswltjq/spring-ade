@@ -15,6 +15,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -94,8 +95,9 @@ class DockerEnvironmentsTest(
         val runtime = AgentRuntime("ade-agent", "echo \$RANDOM > /opt/installed\nchmod 666 /opt/installed", setOf("registry.npmjs.org"))
 
         // 함께 시작한 작업들이 같은 것을 쓴다. 연결할 주소가 달라도 설치한 것은 하나다.
-        val images: List<String?> = listOf(runtime, runtime, runtime.copy(allowedHosts = null))
-            .map { CompletableFuture.supplyAsync { containers.findPlace(it)?.imageId } }.map { it.get() }
+        val images: List<String?> = Executors.newFixedThreadPool(3).use { workers ->
+            listOf(runtime, runtime, runtime.copy(allowedHosts = null)).map { workers.submit<String?> { containers.findPlace(it)?.imageId } }.map { it.get() }
+        }
         assertEquals(1, images.distinct().size, images.toString())
         val first: String = run(runtime, "cat /opt/installed; echo changed > /opt/installed; java -version 2>&1 | head -1 | cut -d. -f1")
         assertTrue(first.endsWith("openjdk version \"21\n"), first)
