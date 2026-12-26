@@ -241,8 +241,9 @@ class FaultInjectionTest(
         for (number: Int in gitHub.pullRequests.indices.map { it + 1 }) {
             val pushed: Int = real.rows("select fix_number from task_fix where task_id = '${taskOf(number)}' and result = 'PUSHED'").size
             val commits: Int = real.git.run(real.origin, "rev-list", "--count", "--author=ade@localhost", "develop..${branch(number)}").trim().toInt()
-            // push한 답을 받지 못한 사이에 PR이 끝나면, 다시 기다리던 고치기를 그만두면서 push한 것을 모를 수 있다.
-            assertTrue(commits == pushed + 1 || (number in ended && commits == pushed + 2)) { "${taskOf(number)}: commit $commits, 고침 $pushed" }
+            // push한 것을 저장하지 못해 다시 기다리는 사이에 PR이 끝나거나 취소하면, push한 것을 모르고 끝낼 수 있다.
+            val isUnknown: Boolean = number in ended || real.rows("select fix_number from task_fix where task_id = '${taskOf(number)}' and result is null").isNotEmpty()
+            assertTrue(commits == pushed + 1 || (isUnknown && commits == pushed + 2)) { "${taskOf(number)}: commit $commits, 고침 $pushed" }
         }
         val posted: List<String> = gitHub.comments.values.flatten().filter { it.startsWith("<!-- ade:") }.map { it.lines().first() }
         assertEquals(real.rows("select id from reply").map { "<!-- ade:${it.single()} -->" }.sorted(), posted.sorted())

@@ -279,6 +279,14 @@ class GitWorkspaceManagerTest(
         assertTrue(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", "${task.branchName}~1"))
 
+        // branch를 지웠으면 모른다. 저장소를 받지 못한 것은 모르는 것과 다르다.
+        git.run(origin, "branch", "-D", task.branchName)
+        assertFalse(manager.isPushed(task, fix))
+        Files.move(origin, origin.resolveSibling("moved.git"))
+        assertThrows(TaskPreparationException::class.java) { manager.isPushed(task, fix) }
+        Files.move(origin.resolveSibling("moved.git"), origin)
+        git.run(origin, "branch", task.branchName, pushed.trim())
+
         // 작업 공간까지 없어졌으면 처음부터 하지 않고 그만둔다.
         assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
     }
@@ -608,6 +616,7 @@ class GitWorkspaceManagerTest(
             "fatal: unable to access 'https://github.com/o/r.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
             "fatal: unable to access 'https://github.com/o/r.git/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
             "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com",
+            "fatal: unable to access 'https://github.com/o/r.git/': SSL connection timeout",
             "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF",
             "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\nfatal: the remote end hung up unexpectedly",
         ).forEach { assertTrue(isOutage(it), it) }

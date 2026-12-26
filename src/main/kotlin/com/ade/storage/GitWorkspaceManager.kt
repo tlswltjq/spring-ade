@@ -139,10 +139,9 @@ class GitWorkspaceManager(
     override fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
         val head: String = try {
             readHead(task)
-        } catch (e: GitHubUnavailableException) {
-            throw e
         } catch (e: TaskPreparationException) {
-            // PR을 병합하고 branch를 지웠다. 이제 알 수 없다.
+            // PR을 병합하고 branch를 지웠으면 이제 알 수 없다. 다른 까닭으로 받지 못했으면 push하지 않은 것으로 보지 않는다.
+            if (NO_BRANCH !in e.cause?.message.orEmpty()) throw e
             return@locking false
         }
         git.run(clones.path(task.repo), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it == "${fix.headCommit} $SERVER_EMAIL" }
@@ -215,6 +214,8 @@ class GitWorkspaceManager(
         private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
+
+        private const val NO_BRANCH = "couldn't find remote ref"
 
         // 예: ! [rejected] 1a2b3c -> ade/task-… (stale info)
         private val STALE = Regex("""\[rejected] .* \(stale info\)""")

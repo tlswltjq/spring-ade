@@ -66,7 +66,7 @@ class GitClones(
         } catch (e: IllegalStateException) {
             if (isOutage(e)) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             log.error("저장소를 받지 못했다: repo={}, branch={}", repo, branch, e)
-            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.")
+            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.", cause = e)
         }
         fetched
     }
@@ -137,7 +137,7 @@ class GitClones(
 
         private val OUTAGE = Regex(
             "returned error: (429|5\\d\\d)|HTTP (429|5\\d\\d)|Could not resolve host|Failed to connect|Couldn't connect|Connection (refused|reset|timed out)|" +
-                "Operation timed out|Empty reply from server|early EOF|unexpected disconnect|hung up unexpectedly|RPC failed|SSL_ERROR_SYSCALL|unexpected eof|" +
+                "Operation timed out|connection timeout|Timeout was reached|HTTP/2 stream .* not closed cleanly|Empty reply from server|early EOF|unexpected disconnect|hung up unexpectedly|RPC failed|SSL_ERROR_SYSCALL|unexpected eof|" +
                 // Ubuntu의 git은 OpenSSL이 아니라 GnuTLS를 쓴다.
                 "TLS connection was non-properly terminated|Error in the (pull|push) function",
             RegexOption.IGNORE_CASE,
