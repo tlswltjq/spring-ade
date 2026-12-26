@@ -3,26 +3,12 @@ package com.ade
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeAnthropic
 import com.ade.storage.FakeGitHub
-import java.io.File
-import java.io.IOException
-import java.net.ServerSocket
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
-import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.name
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.random.Random
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,9 +18,6 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.CleanupMode
 import org.junit.jupiter.api.io.TempDir
-import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.testcontainers.mysql.MySQLContainer
 
 // 서버 process를 임의의 순간에 강제로 끝내고(SIGKILL) 다시 켜기를 되풀이한다. 서버, git, container, MySQL은 진짜다.
 // 가짜는 claude(ade-agent image에 가짜 script를 넣는다)와 GitHub API와 Anthropic API(이 테스트가 답한다), 대상 저장소(임시 폴더)다.
@@ -44,21 +27,12 @@ class CrashRecoveryTest(
     @param:TempDir(cleanup = CleanupMode.ON_SUCCESS) private val root: Path,
 ) {
     private val kills: Int = System.getProperty("ade.crash.kills").toInt()
-    private val name: String = "ade-crash-${UUID.randomUUID()}"
-    private val docker = CommandLine("docker", Duration.ofMinutes(5))
-    private val git = CommandLine("git", Duration.ofMinutes(1))
-    private val origin: Path = Files.createDirectories(root.resolve("remote/octo/sample.git"))
-    private val ade: Path = Files.createDirectories(root.resolve("ade"))
-    private val log: File = root.resolve("server.log").toFile()
-    private val gitHub = FakeGitHub()
-    private val anthropic = FakeAnthropic()
-    private val mysql: MySQLContainer = MySQLContainer("mysql:8.4").apply { start() }
-    private val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
-    private val http: HttpClient = HttpClient.newHttpClient()
+    private val real = RealServer(root)
+    private val gitHub: FakeGitHub = real.gitHub
+    private val anthropic: FakeAnthropic = real.anthropic
+    private val git: CommandLine = real.git
+    private val origin: Path = real.origin
 
-    private var server: Process? = null
-    private var port = 0
-    private var startedAt: Instant = Instant.EPOCH
     // PR의 번호와 겹치지 않게 한다. 가짜 GitHub는 이슈와 PR의 댓글을 구분하지 않는다.
     private var issues = 10_000
     private val canceled: MutableSet<String> = mutableSetOf()
@@ -71,21 +45,11 @@ class CrashRecoveryTest(
     private val requested: MutableSet<Int> = mutableSetOf()
 
     @AfterEach
-    fun cleanUp() {
-        server?.destroyForcibly()?.waitFor()
-        containers().forEach { docker.run(root, "rm", "--force", it) }
-        docker.run(root, "volume", "rm", "--force", *listOf(name, "$name-2", "$name-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
-        docker.run(root, "image", "rm", "--force", name)
-        gitHub.close()
-        anthropic.close()
-        mysql.stop()
-    }
+    fun cleanUp() = real.close()
 
     @Test
     @DisplayName("서버를 임의의 순간에 강제로 끝내고 다시 켜도, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 고친 commit이 하나만 더해지고, 답이 하나만 달리고, 남는 것이 없다")
     fun finishesEveryTaskOnce() {
-        createImage()
-        createOrigin()
         // PR을 늦게 만들거나, 만들고도 늦게 답하거나, 답하지 않고 끊는다.
         gitHub.beforeOpen = { if (Random.nextInt(4) == 0) Thread.sleep(Random.nextLong(3000)) }
         gitHub.afterOpen = {
@@ -121,26 +85,26 @@ class CrashRecoveryTest(
         // 지난번에 끊긴 작업과 그 상태.
         var cut: Cut? = null
         // schema는 죽이기 전에 만들어 둔다. MySQL은 하다 만 migration을 되돌리지 못해, 그때 죽으면 사람이 고쳐야 한다.
-        start()
-        waitUntilUp()
-        registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
-        registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
-        waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { rows("select repo from issue_watch").size == 1 }
-        kill(withChildren = true)
+        real.start()
+        real.waitUntilUp()
+        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
+        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
+        real.waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { rows("select repo from issue_watch").size == 1 }
+        real.kill(withChildren = true)
         repeat(kills) { round ->
-            start()
+            real.start()
             // 가끔은 서버가 다 뜨기 전에 죽인다.
             if (Random.nextInt(10) == 0) {
                 Thread.sleep(Random.nextLong(3000))
             } else {
-                waitUntilUp()
+                real.waitUntilUp()
                 while (active("task") < 5) submit()
                 while (active("analysis") < 2) submitAnalysis()
                 submitByComment()
                 val deadline: Instant = Instant.now().plusMillis(Random.nextLong(5000))
                 while (Instant.now().isBefore(deadline)) {
                     if (cut?.let { isResumed(it) } == true) {
-                        recoveries += Duration.between(startedAt, Instant.now()).toMillis()
+                        recoveries += Duration.between(real.startedAt, Instant.now()).toMillis()
                         cut = null
                     }
                     Thread.sleep(20)
@@ -150,15 +114,15 @@ class CrashRecoveryTest(
                 if (Random.nextInt(10) == 0) cancelRunning()
             }
             // 서버만 죽이기도 하고, 서버가 띄운 git과 docker 명령까지 죽이기도 한다.
-            kill(withChildren = Random.nextBoolean())
+            real.kill(withChildren = Random.nextBoolean())
             cut = findCut()
             stages.merge(cut?.stage ?: "작업 없음", 1, Int::plus)
             println("${round + 1}/$kills: ${cut?.stage ?: "작업 없음"}")
         }
 
-        start()
-        waitUntilUp()
-        waitUntil(Duration.ofMinutes(5), "작업이나 분석이 모두 끝나지 않았거나 CI를 고치지 않은 PR이 있다") { active("task") + active("analysis") == 0 && unsettled() == 0 }
+        real.start()
+        real.waitUntilUp()
+        real.waitUntil(Duration.ofMinutes(5), "작업이나 분석이 모두 끝나지 않았거나 CI를 고치지 않은 PR이 있다") { active("task") + active("analysis") == 0 && unsettled() == 0 }
         report(stages, recoveries.sorted())
         verify()
         verifyAnalyses()
@@ -167,33 +131,28 @@ class CrashRecoveryTest(
     @Test
     @DisplayName("Ctrl+C나 SIGTERM으로 멈추거나 terminal을 닫으면 바로 agent를 지우고 끝난다. 실행하던 작업은 실패가 아니고, 다시 켜면 이어 간다")
     fun stopsAgentsAndResumes() {
-        createImage()
-        createOrigin()
-        start()
-        waitUntilUp()
-        registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
-        repeat(WORKERS) { submit("slow") }
+        real.start()
+        real.waitUntilUp()
+        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
+        repeat(RealServer.WORKERS) { submit("slow") }
         // terminal과 Gradle은 서버가 띄운 docker 명령에도 신호를 보낸다. kill은 서버에만 보낸다.
         val stops: List<Pair<String, Boolean>> = listOf("TERM" to true, "HUP" to true, "TERM" to false)
         for ((round: Int, stop: Pair<String, Boolean>) in stops.withIndex()) {
-            waitUntil(Duration.ofMinutes(1), "agent가 뜨지 않았다") { runningAgents() == WORKERS }
+            real.waitUntil(Duration.ofMinutes(1), "agent가 뜨지 않았다") { real.runningAgents() == RealServer.WORKERS }
 
-            val process: Process = checkNotNull(server)
+            val process: Process = checkNotNull(real.process)
             val (signal: String, withChildren: Boolean) = stop
             val targets: List<ProcessHandle> = (if (withChildren) process.descendants().toList() else emptyList()) + process.toHandle()
             ProcessBuilder(listOf("kill", "-$signal") + targets.map { "${it.pid()}" }).start().waitFor()
 
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS)) { "서버가 끝나지 않았다. ${log.path}" }
-            assertEquals(emptyList<String>(), containers())
-            assertEquals(List(WORKERS) { listOf("RUNNING", "-", "${round + 1}") }, rows("select concat_ws('|', status, ifnull(failure_reason, '-'), (select count(*) from task_attempt a where a.task_id = t.id)) from task t"))
-            start()
-            waitUntilUp()
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS)) { "서버가 끝나지 않았다. ${real.log.path}" }
+            assertEquals(emptyList<String>(), real.containers())
+            assertEquals(List(RealServer.WORKERS) { listOf("RUNNING", "-", "${round + 1}") }, rows("select concat_ws('|', status, ifnull(failure_reason, '-'), (select count(*) from task_attempt a where a.task_id = t.id)) from task t"))
+            real.start()
+            real.waitUntilUp()
         }
-        waitUntil(Duration.ofMinutes(1), "작업을 이어 가지 않았다") { rows("select id from task_attempt where status = 'RUNNING' and attempt_number = ${stops.size + 1}").size == WORKERS }
+        real.waitUntil(Duration.ofMinutes(1), "작업을 이어 가지 않았다") { rows("select id from task_attempt where status = 'RUNNING' and attempt_number = ${stops.size + 1}").size == RealServer.WORKERS }
     }
-
-    // agent가 도는 container의 수.
-    private fun runningAgents(): Int = containers().count { "claude" in docker.run(root, "top", it) }
 
     private fun verify() {
         val tasks: List<List<String>> = rows("select concat_ws('|', id, status, ifnull(pr_url, '-'), ifnull(failure_reason, '-')) from task order by created_at")
@@ -234,8 +193,8 @@ class CrashRecoveryTest(
         val usable: Set<String> = rows("select t.id from task t join task_attempt a on a.task_id = t.id where t.status = 'CANCELED' and a.status = 'SUCCEEDED' and a.fix_number = t.fix_number")
             .map { it.single() }.toSet()
         // 서버는 끝난 상태를 저장한 뒤에 지운다.
-        waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") {
-            containers().isEmpty() && (files("tasks") + files("git")).toSet() == usable && files("partial").isEmpty()
+        real.waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") {
+            real.containers().isEmpty() && (real.files("tasks") + real.files("git")).toSet() == usable && real.files("partial").isEmpty()
         }
     }
 
@@ -279,9 +238,9 @@ class CrashRecoveryTest(
     }
 
     // 다시 켠 서버가 그 작업을 꺼냈거나 끝냈다.
-    private fun isResumed(cut: Cut): Boolean = jdbcClient
+    private fun isResumed(cut: Cut): Boolean = real.jdbcClient
         .sql("select count(*) from task where id = ? and updated_at > ? and status not in ('QUEUED', 'PUSHED')")
-        .params(cut.id, LocalDateTime.ofInstant(startedAt, ZoneOffset.UTC)).query(Int::class.java).single() == 1
+        .params(cut.id, LocalDateTime.ofInstant(real.startedAt, ZoneOffset.UTC)).query(Int::class.java).single() == 1
 
     private fun active(table: String): Int = rows("select id from $table where active = 1").size
 
@@ -309,35 +268,19 @@ class CrashRecoveryTest(
     // PR마다 한 번, 사람이 다른 파일을 고친 commit을 더한다. 그사이 서버가 push했으면 git이 거절한다.
     private fun commitAsPerson() {
         val branch: String = gitHub.pullRequests.map { it["head"].asString() }.filter { it !in personCommits }.randomOrNull() ?: return
-        val head: String = git.run(origin, "rev-parse", branch).trim()
-        val blob: String = git.run(origin, "hash-object", "-w", "--stdin", input = "사람이 고쳤다").trim()
-        val entries: String = git.run(origin, "ls-tree", head) + "100644 blob $blob\tperson.txt\n"
-        val tree: String = git.run(origin, "mktree", input = entries).trim()
-        val commit: String = git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit-tree", tree, "-p", head, "-m", "사람의 commit").trim()
-        try {
-            git.run(origin, "update-ref", "refs/heads/$branch", commit, head)
-            personCommits[branch] = commit
-        } catch (e: IllegalStateException) {
-            println("서버가 먼저 push했다: $branch")
-        }
+        real.commitAsPerson(branch)?.let { personCommits[branch] = it }
     }
 
     private fun submitAnalysis() {
         val issue: Int = ++issues
         gitHub.issues[issue] = "나눌 일"
-        assertEquals(201, post("/analyses", """{"repo":"octo/sample","issue":$issue,"agent":"analyst"}""").statusCode())
+        assertEquals(201, real.post("/analyses", """{"repo":"octo/sample","issue":$issue,"agent":"analyst"}""").statusCode())
     }
 
     private fun submit(scenario: String = "works") {
         val issue: Int = ++issues
         gitHub.issues[issue] = "할 일\n\nfake-claude: $scenario"
-        assertEquals(201, post("/tasks", """{"repo":"octo/sample","issue":$issue}""").statusCode())
-    }
-
-    private fun registerAgent(name: String, body: String) {
-        val request = HttpRequest.newBuilder(uri("/agents/$name")).header("Content-Type", "application/json")
-            .PUT(HttpRequest.BodyPublishers.ofString(body)).build()
-        assertEquals(200, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode())
+        assertEquals(201, real.post("/tasks", """{"repo":"octo/sample","issue":$issue}""").statusCode())
     }
 
     private fun cancelRunning() {
@@ -345,113 +288,13 @@ class CrashRecoveryTest(
         val isRequested: (String) -> Boolean = { id -> requested.any { gitHub.pullRequests[it - 1]["head"].asString() == "ade/task-$id" } }
         val id: String = rows("select id from task where status = 'RUNNING'").map { it.single() }.firstOrNull { !isRequested(it) } ?: return
         // push를 시작했거나 끝났으면 409다.
-        if (post("/tasks/$id/cancel").statusCode() in 200..299) canceled += id
+        if (real.post("/tasks/$id/cancel").statusCode() in 200..299) canceled += id
     }
-
-    private fun start() {
-        port = ServerSocket(0).use { it.localPort }
-        val settings: Map<String, String> = mapOf(
-            "server.port" to "$port",
-            "spring.datasource.url" to mysql.jdbcUrl,
-            "spring.datasource.username" to mysql.username,
-            "spring.datasource.password" to mysql.password,
-            "ade.worker.interval" to "50ms",
-            "ade.worker.pull-request-interval" to "200ms",
-            "ade.worker.concurrency" to "$WORKERS",
-            // 이 테스트는 같은 작업을 몇 번이든 끊는다.
-            "ade.worker.max-interruptions" to "1000000",
-            "ade.workspace.root" to "$ade",
-            "ade.container.image" to name,
-            "ade.container.gradle-volume" to name,
-            "ade.default-agent" to "crash",
-            "ade.resources[0].name" to "crash",
-            "ade.resources[0].type" to "anthropic-api-key",
-            // 작업 모두와 분석 하나.
-            "ade.resources[0].concurrency" to "${WORKERS + 1}",
-            // 끊긴 시도마다 예약한 금액이 빠진다.
-            "ade.resources[0].budget-usd" to "1000000",
-            "ade.resources[0].credential" to "crash-test-credential",
-            "ade.anthropic.api-url" to anthropic.url,
-            "ade.github.api-url" to gitHub.url,
-            "ade.github.git-url" to root.resolve("remote").toUri().toString().trimEnd('/'),
-            "ade.github.token" to FakeGitHub.TOKEN,
-            "ade.repositories[0].name" to "octo/sample",
-            "ade.repositories[0].base-branch" to "develop",
-            "ade.repositories[0].checks[0].paths[0]" to ".",
-            "ade.repositories[0].checks[0].run" to "sleep 0.5; test -s fake-claude.txt",
-        )
-        startedAt = Instant.now()
-        server = ProcessBuilder(
-            listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-XX:TieredStopAtLevel=1", "-Xmx512m") +
-                listOf("-cp", System.getProperty("ade.crash.server"), "com.ade.AdeApplicationKt") + settings.map { (key, value) -> "--$key=$value" },
-        ).directory(root.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start()
-    }
-
-    private fun kill(withChildren: Boolean) {
-        val process: Process = checkNotNull(server)
-        val children: List<ProcessHandle> = if (withChildren) process.descendants().toList() else emptyList()
-        process.destroyForcibly()
-        children.forEach { it.destroyForcibly() }
-        assertTrue(process.waitFor(10, TimeUnit.SECONDS))
-        server = null
-    }
-
-    private fun waitUntilUp() = waitUntil(Duration.ofMinutes(1), "서버가 뜨지 않았다") {
-        check(checkNotNull(server).isAlive) { "서버가 시작하다 멈췄다. ${log.path}" }
-        try {
-            http.send(HttpRequest.newBuilder(uri("/actuator/health")).build(), HttpResponse.BodyHandlers.discarding()).statusCode() == 200
-        } catch (e: IOException) {
-            false
-        }
-    }
-
-    private fun waitUntil(limit: Duration, message: String, condition: () -> Boolean) {
-        val deadline: Instant = Instant.now().plus(limit)
-        while (!condition()) {
-            assertTrue(Instant.now().isBefore(deadline)) { "$message. ${log.path}" }
-            Thread.sleep(50)
-        }
-    }
-
-    private fun post(path: String, body: String = ""): HttpResponse<String> = http.send(
-        HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-        HttpResponse.BodyHandlers.ofString(),
-    )
-
-    private fun uri(path: String): URI = URI("http://127.0.0.1:$port$path")
 
     // 줄마다 "|"로 나눈 값.
-    private fun rows(sql: String): List<List<String>> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull().map { it.split("|") }
-
-    private fun containers(): List<String> {
-        val serverId: Path = ade.resolve("server-id")
-        if (!serverId.exists()) return emptyList()
-        return docker.run(root, "ps", "--all", "--quiet", "--filter", "label=ade.server=${serverId.readText()}").lines().filter { it.isNotBlank() }
-    }
-
-    private fun files(directory: String): List<String> =
-        ade.resolve(directory).takeIf { it.exists() }?.listDirectoryEntries().orEmpty().map { it.name }
-
-    private fun createImage() {
-        val context: Path = Files.createDirectories(root.resolve("image"))
-        val script = File(checkNotNull(javaClass.getResource("/fake-claude/claude")).toURI()).toPath()
-        Files.copy(script, context.resolve("claude"))
-        context.resolve("Dockerfile").writeText("FROM ade-agent\nCOPY --chmod=755 claude /usr/local/bin/claude\n")
-        docker.run(context, "build", "--quiet", "--tag", name, ".")
-    }
-
-    private fun createOrigin() {
-        origin.resolve("README.md").writeText("sample")
-        listOf(
-            listOf("init", "--quiet", "--initial-branch=develop"), listOf("add", "."),
-            listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
-        ).forEach { git.run(origin, *it.toTypedArray()) }
-    }
+    private fun rows(sql: String): List<List<String>> = real.rows(sql)
 
     companion object {
-        // 함께 실행하는 작업의 수.
-        private const val WORKERS = 3
-
         private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
         private val SUBMIT: Map<String, Any> = FakeAnthropic.toolUse(
             "t2", "submit_plan",

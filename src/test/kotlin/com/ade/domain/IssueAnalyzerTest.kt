@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.json.JsonMapper
 
 // 가짜 모델로 반복과 상한을 확인한다. 가격은 입력 token 하나에 1달러다.
@@ -39,7 +40,8 @@ class IssueAnalyzerTest {
     private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150): AnalysisResult {
         val analyzer = IssueAnalyzer(
             issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
-            ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls), clock,
+            ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls),
+            OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock,
         )
         val repository = TargetRepository("octo/sample", "develop", "image", emptyList())
         return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY))))

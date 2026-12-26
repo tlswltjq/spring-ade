@@ -3,10 +3,12 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.FixDroppedException
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
+import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_BASE
@@ -123,18 +125,26 @@ class GitWorkspaceManager(
                 if (isPushed(task, fix)) return true
                 if (stale || clones.locking(task.repo) { readHead(task) } != fix.headCommit) throw FixDroppedException(MOVED)
             }
+            val refused: String? = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1)
+            val isOutage: Boolean = if (refused == null) clones.isOutage(e) else REMOTE_FAILURE.containsMatchIn(refused)
+            if (isOutage) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
+            if (refused == null) throw e
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
-            val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
-            if (REMOTE_FAILURE.containsMatchIn(refused)) throw e
             throw ChangeRejectedException("GitHub가 push를 거절했습니다(${refused.take(300)}).")
         }
         return true
     }
 
-    // push한 뒤 저장하기 전에 서버가 멈췄으면 이미 있다. 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
-    // 그 뒤에 사람이 또 더했으면 알아보지 못한다. 그래도 더 push하지 않는다.
-    private fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
-        git.run(clones.path(task.repo), "show", "--no-patch", "--format=%P %ae", readHead(task)).trim() == "${fix.headCommit} $SERVER_EMAIL"
+    // 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
+    override fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
+        val head: String = try {
+            readHead(task)
+        } catch (e: TaskPreparationException) {
+            // PR을 병합하고 branch를 지웠으면 이제 알 수 없다. 다른 까닭으로 받지 못했으면 push하지 않은 것으로 보지 않는다.
+            if (NO_BRANCH !in e.cause?.message.orEmpty()) throw e
+            return@locking false
+        }
+        git.run(clones.path(task.repo), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it == "${fix.headCommit} $SERVER_EMAIL" }
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.
@@ -204,6 +214,8 @@ class GitWorkspaceManager(
         private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
+
+        private const val NO_BRANCH = "couldn't find remote ref"
 
         // 예: ! [rejected] 1a2b3c -> ade/task-… (stale info)
         private val STALE = Regex("""\[rejected] .* \(stale info\)""")

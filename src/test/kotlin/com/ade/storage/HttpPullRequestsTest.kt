@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.Task
@@ -39,11 +40,16 @@ class HttpPullRequestsTest {
     @Test
     @DisplayName("GitHub가 거절하면 PR이 없는 것으로 보지 않고 예외를 던진다")
     fun failsOnError() {
-        listOf(301, 401, 403, 404, 500).forEach { status ->
+        listOf(301, 401, 403, 404).forEach { status ->
             gitHub.failure = status
             assertThrows(IllegalStateException::class.java, { pullRequests.find(task("tsk_1")) }, "$status")
             assertThrows(IllegalStateException::class.java, { pullRequests.open(task("tsk_1"), "제목", "본문") }, "$status")
+            assertThrows(IllegalStateException::class.java, { pullRequests.read("octo/sample", 1) }, "$status")
         }
+        gitHub.failure = 500
+        assertThrows(GitHubUnavailableException::class.java) { pullRequests.find(task("tsk_1")) }
+        assertThrows(GitHubUnavailableException::class.java) { pullRequests.open(task("tsk_1"), "제목", "본문") }
+        assertThrows(GitHubUnavailableException::class.java) { pullRequests.read("octo/sample", 1) }
     }
 
     @Test

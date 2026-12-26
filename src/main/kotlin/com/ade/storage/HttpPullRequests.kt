@@ -42,8 +42,10 @@ class HttpPullRequests(
         .htmlUrl
 
     override fun read(repo: String, number: Int): PullRequestSnapshot {
-        val found: PullRequestDetailJson = restClient.get().uri("/repos/$repo/pulls/$number")
-            .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<PullRequestDetailJson>() {}) }
+        val found: PullRequestDetailJson = callGitHub {
+            restClient.get().uri("/repos/$repo/pulls/$number")
+                .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<PullRequestDetailJson>() {}) }
+        }
         val state: PullRequestState = when {
             found.mergedAt != null -> PullRequestState.MERGED
             found.closedAt != null -> PullRequestState.CLOSED
@@ -74,8 +76,7 @@ class HttpPullRequests(
     }
 
     private fun <T : Any> RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse.read(expected: Int, type: ParameterizedTypeReference<T>): T {
-        // GitHub는 거절한 이유를 본문에 적는다.
-        check(statusCode.value() == expected) { "status=$statusCode, body=${bodyTo(String::class.java)?.take(500)}" }
+        if (statusCode.value() != expected) throw failure()
         return checkNotNull(bodyTo(type)) { "응답이 비어 있다" }
     }
 

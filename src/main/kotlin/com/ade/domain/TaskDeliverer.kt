@@ -20,6 +20,7 @@ class TaskDeliverer(
     private val taskFixReader: TaskFixReader,
     private val fixGuard: FixGuard,
     private val fixFinisher: FixFinisher,
+    private val outageWaiter: OutageWaiter,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -33,11 +34,17 @@ class TaskDeliverer(
         }
         val fix: TaskFix? = taskFixReader.findCurrent(task)
         val hasChanges: Boolean = try {
-            if (fix == null) {
-                workspaceManager.push(task, pullRequestWriter.title(task))
-            } else {
-                fixGuard.requireOpen(task)
-                workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
+            // push는 두 번 해도 commit이 둘 생기지 않는다.
+            outageWaiter.run {
+                if (fix == null) {
+                    workspaceManager.push(task, pullRequestWriter.title(task))
+                } else if (workspaceManager.isPushed(task, fix)) {
+                    // 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
+                    true
+                } else {
+                    fixGuard.requireOpen(task)
+                    workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
+                }
             }
         } catch (e: FixDroppedException) {
             log.info("고친 것을 push하지 않는다: task={}, {}", task.id.value, e.reason)

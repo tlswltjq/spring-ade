@@ -1,11 +1,13 @@
 package com.ade.storage
 
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -21,6 +24,7 @@ import org.junit.jupiter.api.Test
 // GitHub 대신 이 컴퓨터에 띄운 HTTP 서버를 부른다.
 class HttpIssueReaderTest {
     private val responses: MutableMap<String, Pair<Int, String>> = mutableMapOf()
+    private var headers: Map<String, String> = emptyMap()
     private val authorizations: MutableList<String?> = mutableListOf()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -33,6 +37,7 @@ class HttpIssueReaderTest {
             val (status: Int, body: String) = responses[exchange.requestURI.toString()] ?: (404 to "{}")
             exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
             exchange.responseHeaders.add("Location", "/repos/other/repo/issues/1")
+            headers.forEach { (name, value) -> exchange.responseHeaders.set(name, value) }
             exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
@@ -85,10 +90,34 @@ class HttpIssueReaderTest {
             responses["/repos/octo/sample/issues/2"] = status to "{}"
             assertNull(reader.find("octo/sample", 2))
         }
-        listOf(401, 403, 500).forEach { status ->
+        listOf(401, 403).forEach { status ->
             responses["/repos/octo/sample/issues/3"] = status to "{}"
-            assertThrows(TaskPreparationException::class.java) { reader.find("octo/sample", 3) }
+            assertEquals(TaskPreparationException::class.java, assertThrows(TaskPreparationException::class.java) { reader.find("octo/sample", 3) }.javaClass)
         }
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않거나 호출 한도에 걸린 것은 기다리면 풀린다고 알린다. GitHub가 알려 준 만큼 기다리게 한다")
+    fun distinguishesOutage() {
+        fun retryAfter(status: Int, body: String = "{}", vararg extra: Pair<String, String>): Duration? {
+            responses["/repos/octo/sample/issues/3"] = status to body
+            headers = extra.toMap()
+            return assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }.retryAfter
+        }
+
+        assertNull(retryAfter(502))
+        assertNull(retryAfter(200, "<html>", "Content-Type" to "text/html"))
+        assertEquals(Duration.ofSeconds(7), retryAfter(403, "{}", "Retry-After" to "7"))
+        assertEquals(Duration.ofMinutes(1), retryAfter(429))
+        assertEquals(Duration.ofMinutes(1), retryAfter(403, """{"message":"You have exceeded a secondary rate limit."}"""))
+        val untilReset: Duration = checkNotNull(retryAfter(403, "{}", "X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to "${Instant.now().epochSecond + 600}"))
+        assertTrue(untilReset in Duration.ofSeconds(590)..Duration.ofSeconds(602), "$untilReset")
+        // 연결을 끊었거나 듣고 있지 않다.
+        server.removeContext("/")
+        server.createContext("/") { it.close() }
+        assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }
+        server.stop(0)
+        assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }
     }
 
     @Test

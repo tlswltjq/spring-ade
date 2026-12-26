@@ -1,12 +1,17 @@
 package com.ade.storage
 
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
+import java.io.IOException
 import java.net.http.HttpClient
 import java.time.Duration
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.HttpHeaders
 import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.util.StreamUtils
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
+import org.springframework.web.client.UnknownContentTypeException
 
 private val TIMEOUT: Duration = Duration.ofSeconds(30)
 
@@ -18,6 +23,43 @@ fun gitHubRestClient(connection: GitHubConnection): RestClient = RestClient.buil
     .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
     .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer ${connection.token}")
     .build()
+
+// GitHub를 부르는 일 하나. 답을 받지 못했으면 GitHubUnavailableException이다.
+fun <T> callGitHub(action: () -> T): T = try {
+    action()
+} catch (e: RestClientException) {
+    // GitHub 앞의 서버가 JSON 대신 HTML로 답할 때도 있다.
+    val isOutage: Boolean = e is UnknownContentTypeException || generateSequence<Throwable>(e) { it.cause }.any { it is IOException }
+    throw if (isOutage) GitHubUnavailableException(e.message.orEmpty(), cause = e) else e
+}
+
+// 기대하지 않은 답을 예외로 바꾼다. 기다리면 풀리는 것이면 GitHubUnavailableException, 아니면 IllegalStateException이다. GitHub는 거절한 이유를 본문에 적는다.
+// 호출 한도: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+fun RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse.failure(): RuntimeException {
+    val status: Int = statusCode.value()
+    val body: String = StreamUtils.copyToString(body, Charsets.UTF_8).take(500)
+    val detail = "status=$status, body=$body"
+    val retryAfter: Duration? = headers.getFirst(HttpHeaders.RETRY_AFTER)?.toLongOrNull()?.let { Duration.ofSeconds(it) }
+    val isLimited: Boolean = status == 429 || (status == 403 && (retryAfter != null || headers.getFirst(REMAINING) == "0" || "rate limit" in body))
+    return when {
+        isLimited -> GitHubUnavailableException(detail, retryAfter ?: untilReset(headers) ?: LIMIT_WAIT)
+        status >= 500 -> GitHubUnavailableException(detail, retryAfter)
+        else -> IllegalStateException(detail)
+    }
+}
+
+// 1시간의 호출 수를 다 썼으면 초기화되는 시각을 알려 준다. 이 컴퓨터의 시계가 틀렸을 수 있어 GitHub의 시각과 견준다.
+private fun untilReset(headers: HttpHeaders): Duration? {
+    val reset: Long = headers.getFirst(RESET)?.toLongOrNull()?.takeIf { headers.getFirst(REMAINING) == "0" } ?: return null
+    if (headers.date < 0) return null
+    return Duration.ofSeconds(maxOf(reset - headers.date / 1000, 0) + 1)
+}
+
+private const val REMAINING = "x-ratelimit-remaining"
+private const val RESET = "x-ratelimit-reset"
+
+// 얼마나 기다릴지 알려 주지 않으면 적어도 1분을 기다리라고 한다.
+private val LIMIT_WAIT: Duration = Duration.ofMinutes(1)
 
 // GitHub가 알려 준 다른 서버의 주소를 부르는 client. token을 넣지 않는다.
 fun anonymousRestClient(): RestClient = RestClient.builder().requestFactory(requestFactory()).build()

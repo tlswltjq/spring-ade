@@ -58,6 +58,7 @@ ade:
     concurrency: 1    # 이 서버가 함께 실행하는 작업의 수. 기본값이다. 자원마다의 동시 실행 수도 넘지 않는다.
     interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
     max-interruptions: 3     # agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 FAILED로 끝낸다. 기본값이다.
+    outage-limit: 2h  # GitHub나 DB에 닿지 않을 때 기다리는 시간. 넘으면 하던 작업을 FAILED로 끝낸다. 기본값이다.
   resources:                  # 아래의 "자원"
     - name: claude-main
       type: claude-subscription
@@ -72,6 +73,8 @@ ade:
 
 - 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다. 사람이 [다시 맡길 수 있다](#api). `budgetUsd`를 넘겨 멈춘 것도 같다.
 - 계정의 사용 한도에 걸리면 시도는 `LIMIT_EXCEEDED`로 끝나고 작업은 `QUEUED`로 돌아간다. 다시 맡기지 않아도 다른 자원으로 가거나 [초기화를 기다려](#자원) 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. 기다리지 않으려면 취소한다.
+
+- 이슈를 읽거나, 저장소를 받거나, push하다 GitHub에 닿지 않거나 호출 한도에 걸리면 작업을 실패로 끝내지 않고 기다렸다가 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. push를 시작한 뒤에는 취소를 받지 않는다. `outage-limit`이 넘으면 `FAILED`로 끝낸다. 권한이 없거나 저장소가 없는 것처럼 기다려도 같은 실패는 바로 끝낸다.
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
@@ -164,7 +167,7 @@ ade:
 | PR에 댓글을 단 뒤, 저장하기 전 | 댓글에 넣은 보이지 않는 표시를 찾고, 없을 때만 단다. |
 | 취소를 받고, 멈추기 전 | 이어 가지 않고 `CANCELED`로 끝낸다. |
 
-agent가 끝난 순간에 DB에 닿지 않아 결과를 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다. 그사이 취소를 받았으면 `CANCELED`로 끝낸다.
+agent나 분석이 끝난 순간에 DB에 닿지 않으면 `outage-limit`까지 기다렸다가 결과를 저장한다. 다른 오류로 저장하지 못했으면, 1분 안에 그 시도를 `INTERRUPTED`로 끝내고 새 시도로 실행한다. 아래의 횟수에 함께 센다. 검증이나 push의 결과를 저장하지 못했으면 1분 안에 검증부터 다시 한다. 한 시도에서 `max-interruptions`번 되풀이되면 `FAILED`로 끝낸다. 다시 맡기면 검증부터 한다. 그사이 취소를 받았으면 `CANCELED`로 끝낸다.
 
 - agent를 실행하는 중에 서버가 연달아 3번(`max-interruptions`) 멈춘 작업은 `FAILED`로 끝낸다. 그 작업이 서버를 멈추게 한 것일 수 있고, 처음부터 다시 할 때마다 token을 쓴다. 서버를 직접 껐다 켠 것도 센다. 다시 맡길 수 있지만, 그때 또 멈추면 바로 `FAILED`로 끝낸다.
 - Ctrl+C나 `SIGTERM`으로 서버를 멈추거나 terminal을 닫으면 하던 일을 바로 끊고 agent의 container를 지운 뒤 끝난다. 작업은 실패로 끝나지 않고, 다시 켜면 위의 표대로 이어 간다. 그때까지 쓴 token은 알 수 없어, 예산이 있는 자원에서는 예약한 금액을 뺀다.
@@ -564,8 +567,9 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew unitTest        # Docker가 없는 곳에서. DB 테스트(@Tag("db"))도 뺀다.
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
+./gradlew faultTest -Pseconds=600 -Pseed=7   # 켜 둔 서버에 DB와 GitHub의 장애를 겹쳐 일으킨다. 준비할 것은 containerTest와 같다.
 ./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
 ./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
 
-token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지도 본다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지도 본다. `faultTest`는 서버를 켜 둔 채로 DB와 GitHub를 끊거나, 늦추거나, 답을 잃게 하고, 가끔 서버도 끝낸다. 장애 때문에 실패한 작업이 없고, 끝난 agent를 다시 실행하지 않고, 위의 것들도 그대로인지 본다. `seed`는 장애의 순서만 정한다. 겹치는 때는 실행마다 다르다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.

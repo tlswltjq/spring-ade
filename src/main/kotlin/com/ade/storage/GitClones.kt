@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.WorkspaceRoot
 import java.io.IOException
@@ -63,11 +64,15 @@ class GitClones(
             runRemote(repo, "remote", "prune", "origin")
             runRemote(repo, "fetch", "--no-tags", "origin", "+refs/heads/$branch:$fetched")
         } catch (e: IllegalStateException) {
+            if (isOutage(e)) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             log.error("저장소를 받지 못했다: repo={}, branch={}", repo, branch, e)
-            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.")
+            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.", cause = e)
         }
         fetched
     }
+
+    // 실패한 까닭이 GitHub에 닿지 않은 것인지. 예: fatal: unable to access '…': The requested URL returned error: 502
+    fun isOutage(e: IllegalStateException): Boolean = e.message.orEmpty().let { OUTAGE.containsMatchIn(it) && !REFUSED.containsMatchIn(it) }
 
     // clone에서 GitHub에 연결하는 명령을 실행한다.
     fun runRemote(repo: String, vararg arguments: String): String = runRemoteIn(path(repo), repo, *arguments)
@@ -129,6 +134,17 @@ class GitClones(
     companion object {
         private const val LOCK_WAITS = 100
         private const val LOCK_WAIT_MILLIS = 100L
+
+        private val OUTAGE = Regex(
+            "returned error: (429|5\\d\\d)|HTTP (429|5\\d\\d)|Could not resolve host|Failed to connect|Couldn't connect|Connection (refused|reset|timed out)|" +
+                "Operation timed out|connection timeout|Timeout was reached|HTTP/2 stream .* not closed cleanly|Empty reply from server|early EOF|unexpected disconnect|hung up unexpectedly|RPC failed|SSL_ERROR_SYSCALL|unexpected eof|" +
+                // Ubuntu의 git은 OpenSSL이 아니라 GnuTLS를 쓴다.
+                "TLS connection was non-properly terminated|Error in the (pull|push) function",
+            RegexOption.IGNORE_CASE,
+        )
+
+        // GitHub가 답은 했다. 거절한 뒤에 연결을 끊어 위의 말도 함께 나온다. 예: 너무 큰 push는 413이다.
+        private val REFUSED = Regex("(returned error: |HTTP )4(?!29)\\d\\d")
 
         // 모든 git에 넣는 설정. 이 컴퓨터의 설정보다 앞선다. push가 왜 거절됐는지 문장으로 구분하므로(GitWorkspaceManager) 언어를 영어로 고정한다.
         private fun gitEnvironment(connection: GitHubConnection): Map<String, String> {

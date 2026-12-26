@@ -13,10 +13,14 @@ class AnalysisFinisher(
     private val analysisRepository: AnalysisRepository,
     private val issueReporter: IssueReporter,
     private val runMetrics: RunMetrics,
+    private val outageWaiter: OutageWaiter,
     private val clock: Clock,
 ) {
-    @Transactional
-    fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) {
+    // DB에 닿지 않으면 기다린다. 모델의 답은 아직 memory에만 있다.
+    fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) =
+        outageWaiter.save(isSaved = { analysisRepository.lockRunning(claimed.analysis.id) == null }) { save(claimed, result) }
+
+    private fun save(claimed: ClaimedAnalysis, result: AnalysisResult) {
         // 이 뒤로는 취소를 받지 못한다. 이미 받았으면 제안을 냈어도 CANCELED다.
         val canceled: Boolean = checkNotNull(analysisRepository.lockRunning(claimed.analysis.id)) { "실행 중인 분석이 아닙니다: ${claimed.analysis.id.value}" }
         val status: AnalysisStatus = when {

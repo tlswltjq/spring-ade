@@ -37,7 +37,7 @@ class AdeConfiguration {
         )
 
     @Bean
-    fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions)
+    fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions, properties.worker.outageLimit)
 
     @Bean
     fun fixPolicy(properties: AdeProperties): FixPolicy = FixPolicy(properties.worker.maxFixes)

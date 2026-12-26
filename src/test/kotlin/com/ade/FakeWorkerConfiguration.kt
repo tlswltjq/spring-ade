@@ -270,6 +270,10 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     lateinit var push: () -> Boolean
 
+    // 고친 commit이 이미 PR에 있는지.
+    @Volatile
+    var isPushed = false
+
     // 고치기로 만든 작업 공간이 시작한 commit.
     val startedFrom: MutableList<String> = CopyOnWriteArrayList()
 
@@ -285,10 +289,13 @@ class FakeWorkspaceManager : WorkspaceManager {
         startedFrom.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
+        isPushed = false
         onRemove = {}
     }
 
     override fun push(task: Task, message: String, fix: TaskFix?): Boolean = push.invoke()
+
+    override fun isPushed(task: Task, fix: TaskFix): Boolean = isPushed
 
     override fun prepare(task: Task, fix: TaskFix?): Workspace {
         fix?.let { startedFrom += it.headCommit }

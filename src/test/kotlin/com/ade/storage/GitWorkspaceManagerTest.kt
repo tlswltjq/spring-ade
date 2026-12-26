@@ -4,6 +4,7 @@ import com.ade.domain.ChangeRejectedException
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -19,10 +20,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -265,11 +266,26 @@ class GitWorkspaceManagerTest(
         val task: Task = openPullRequest()
         val fix: TaskFix = fixOf(task)
         manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        assertFalse(manager.isPushed(task, fix))
         manager.push(task, "처음", fix)
         val pushed: String = git.run(origin, "rev-parse", task.branchName)
 
         assertTrue(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", task.branchName))
+
+        // 그 뒤에 사람이 commit을 더했어도 이미 push한 것을 안다.
+        commitTo(task.branchName, "person.txt", "사람")
+        assertTrue(manager.isPushed(task, fix))
+        assertTrue(manager.push(task, "다시", fix))
+        assertEquals(pushed, git.run(origin, "rev-parse", "${task.branchName}~1"))
+
+        // branch를 지웠으면 모른다. 저장소를 받지 못한 것은 모르는 것과 다르다.
+        git.run(origin, "branch", "-D", task.branchName)
+        assertFalse(manager.isPushed(task, fix))
+        Files.move(origin, origin.resolveSibling("moved.git"))
+        assertThrows(TaskPreparationException::class.java) { manager.isPushed(task, fix) }
+        Files.move(origin.resolveSibling("moved.git"), origin)
+        git.run(origin, "branch", task.branchName, pushed.trim())
 
         // 작업 공간까지 없어졌으면 처음부터 하지 않고 그만둔다.
         assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
@@ -302,7 +318,7 @@ class GitWorkspaceManagerTest(
 
         val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
         lock.writeText("")
-        assertThrows(IllegalStateException::class.java) { manager.push(task, "CI를 고친다", fix) }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "CI를 고친다", fix) }
         Files.delete(lock)
 
         // 원격 저장소가 앞의 commit을 확인한 뒤, 바꾸기 전에 사람의 commit이 들어간다.
@@ -487,7 +503,7 @@ class GitWorkspaceManagerTest(
         val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
         Files.createDirectories(lock.parent)
         lock.writeText("")
-        assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
 
         Files.move(origin, origin.resolveSibling("moved.git"))
         assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
@@ -558,6 +574,57 @@ class GitWorkspaceManagerTest(
             assertTrue(manager.prepare(task).directory.exists())
             assertFalse(locked.exists())
         }
+    }
+
+    @Test
+    @DisplayName("GitHub가 잠시 답하지 못한 받기와 push는 기다리면 된다고 알리고, 거절한 것과 구분한다")
+    fun distinguishesOutage() {
+        var status = 502
+        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            if (status > 0) exchange.sendResponseHeaders(status, -1)
+            exchange.close()
+        }
+        server.start()
+        val task: Task = task("tsk_1")
+        manager.prepare(task).directory.resolve("new.txt").writeText("new")
+        git.run(clone, "config", "remote.origin.url", "http://127.0.0.1:${server.address.port}/octo/sample.git")
+
+        try {
+            // 0은 답하지 않고 끊는다.
+            for (outage: Int in listOf(502, 429, 0)) {
+                status = outage
+                assertThrows(GitHubUnavailableException::class.java, { manager.prepare(task("tsk_2")) }, "$outage")
+                assertThrows(GitHubUnavailableException::class.java, { manager.push(task, "message") }, "$outage")
+            }
+            status = 403
+            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { manager.prepare(task("tsk_2")) }.reason)
+            assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+        } finally {
+            server.stop(0)
+        }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
+    }
+
+    @Test
+    @DisplayName("git이 적은 오류의 문장으로, 기다리면 되는 실패를 가린다")
+    fun readsOutageFromMessage() {
+        val clones = GitClones(GitHubConnection(apiUrl = "", gitUrl = "", token = "token"), WorkspaceRoot(temp.resolve("ade")))
+        fun isOutage(message: String): Boolean = clones.isOutage(IllegalStateException("git push: exit 128\n$message"))
+
+        listOf(
+            "fatal: unable to access 'https://github.com/o/r.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://github.com/o/r.git/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com",
+            "fatal: unable to access 'https://github.com/o/r.git/': SSL connection timeout",
+            "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF",
+            "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\nfatal: the remote end hung up unexpectedly",
+        ).forEach { assertTrue(isOutage(it), it) }
+        listOf(
+            "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403",
+            "error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413\nfatal: the remote end hung up unexpectedly",
+            "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found",
+        ).forEach { assertFalse(isOutage(it), it) }
     }
 
     @Test

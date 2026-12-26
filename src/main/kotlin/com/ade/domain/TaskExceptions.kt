@@ -1,5 +1,7 @@
 package com.ade.domain
 
+import java.time.Duration
+
 // 설정(ade.repositories)에 없는 저장소다.
 class RepositoryNotAllowedException : RuntimeException()
 
@@ -60,7 +62,16 @@ class TaskNotCancelableException : RuntimeException()
 class AnotherTaskActiveException : RuntimeException()
 
 // agent를 실행할 준비를 하지 못했다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
-class TaskPreparationException(val reason: String) : RuntimeException(reason)
+open class TaskPreparationException(val reason: String, message: String = reason, cause: Exception? = null) : RuntimeException(message, cause)
+
+// GitHub에 닿지 않거나, GitHub가 잠시 답하지 못하거나, 호출 한도에 걸렸다. 기다렸다가 다시 하면 된다(OutageWaiter).
+class GitHubUnavailableException(
+    // 로그에만 남긴다.
+    detail: String,
+    // GitHub가 이만큼 기다리라고 했다.
+    val retryAfter: Duration? = null,
+    cause: Exception? = null,
+) : TaskPreparationException("GitHub에 닿지 않거나 호출 한도에 걸려 그만두었습니다. 다시 맡겨 주세요.", detail, cause)
 
 // agent를 띄우지 못했다. 예: Docker가 꺼졌다. token을 쓰지 않은 것이 확실할 때만 던진다.
 class AgentNotStartedException(cause: Exception) : RuntimeException(cause)
