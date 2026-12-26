@@ -71,7 +71,7 @@ stateDiagram-v2
 | 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
-| 3 | `ChangeVerifier` | 바뀐 폴더에 맞는 검증 명령을 새 container에서 실행한다 |
+| 3 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행한다 |
 | 4 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
 
 앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 그 작업이 `NO_CHANGES`거나 연 PR이 `MERGED`면 끝난 것이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
@@ -189,6 +189,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 언어는 저장소마다 적은 명령(`setup`)으로 설치한다. agent보다 먼저 따로 띄운 container에서 실행하고, 그 결과를 다음 작업이 쓴다 ([#152](https://github.com/tlswltjq/spring-ade/issues/152)) | 언어를 더할 때 ADE를 고치지 않아도 된다. agent의 container에는 root 권한과 밖으로 나가는 길이 없어 거기서는 설치할 수 없다 | 언어마다 image를 두기. 버전과 도구가 늘 때마다 image를 만들어야 한다. agent의 container에서 설치하기. 격리를 풀어야 하고, agent가 바꾼 도구를 다음 검증이 쓴다. 저장소의 파일에 적기. agent가 고칠 수 있다 |
 | 허용한 주소(`allowed-hosts`)가 다르면 network와 proxy도 따로 둔다 | 쓰지 않는 라이브러리 저장소까지 열지 않는다. npm registry에는 남의 계정으로 글을 올릴 수 있다 | proxy 하나에 모두 열기. port로 나누기는 다른 저장소의 port로 연결하는 것을 막지 못한다 |
 | 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다. 받아 둔 Gradle과 의존성도 agent와 나눈다 | agent와 volume을 함께 쓰기. 받는 것은 한 번 줄지만, agent가 바꾼 Gradle이 테스트를 통과한 것으로 만들 수 있다 |
+| 폴더 사이의 관계는 검증의 설정(`depends-on`)에 사람이 적는다 ([#163](https://github.com/tlswltjq/spring-ade/issues/163)) | 언어와 상관없이 되고, agent가 고칠 수 없다. 공통 library를 고치면 그것을 쓰는 서비스까지 PR 전에 검증한다 | Gradle의 `includeBuild`를 읽어 찾기. Gradle에만 되고, agent가 관계를 지우면 검증이 빠진다. 늘 모든 폴더를 검증하기. 폴더 하나만 고친 작업도 몇 배 오래 걸린다 |
 | DB 테스트는 container 안에서 `mysqld`를 process로 띄워 돌린다. Testcontainers에는 Docker처럼 답하는 작은 서버를 보여 준다 ([#134](https://github.com/tlswltjq/spring-ade/issues/134)) | 대상 저장소의 테스트를 고치지 않고, container에 권한을 하나도 더하지 않는다 | 이 컴퓨터의 Docker socket, Docker-in-Docker. agent가 쓴 코드에 root를 주게 된다 |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
@@ -247,7 +248,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |
 | PR 하나에서 CI 실패를 2번까지 스스로 고친다. 댓글로 시키면 다시 센다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. 다른 CI 서비스를 보려면 `CiRuns`의 구현을 더한다 | 낮다 |
 | 저장소에 권한이 있는 사람이 `/ade`로 시작하는 글을 쓰면 횟수의 상한 없이 agent를 실행한다. 받았다는 표시는 하지 않고 끝나면 댓글로 답한다 ([#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 다른 말로 시키고 싶거나, 함께 쓰는 사람이 많아 token이 걱정될 때 | `Remark`, `ReviewFixStarter` | 낮다 |
-| 바뀐 폴더에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
+| 바뀐 파일에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
 | 서버의 API와 화면에 로그인이 없다. 이 컴퓨터에서만 접속된다. 다른 사이트의 화면에서 온 요청은 막는다 ([#103](https://github.com/tlswltjq/spring-ade/issues/103)) | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 이 컴퓨터에서 도는 다른 프로그램은 지금도 막지 못한다 | `LocalRequestFilter` | 중간 |
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |

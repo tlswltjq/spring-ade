@@ -8,6 +8,7 @@ ade:
         - paths: [auth, order]
           run: ./gradlew unitTest
         - paths: [gateway]
+          depends-on: [libs/token]
           run: ./gradlew test
   # worker가 필요한 테스트만 켠다.
   worker:

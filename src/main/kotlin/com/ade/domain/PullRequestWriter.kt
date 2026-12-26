@@ -118,7 +118,7 @@ class PullRequestWriter {
 
             appendLine("## 검증\n")
             if (attempt.checks.isEmpty()) {
-                appendLine("서버가 실행한 검증이 없다. 바뀐 폴더에 맞는 검증 명령이 설정에 없다.\n")
+                appendLine("서버가 실행한 검증이 없다. 바뀐 파일에 맞는 검증 명령이 설정에 없다.\n")
             } else {
                 appendLine("서버가 실행해 모두 통과했다.\n")
                 attempt.checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }

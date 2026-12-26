@@ -35,7 +35,7 @@ class AdeConfiguration {
     fun targetRepositories(properties: AdeProperties): TargetRepositories =
         TargetRepositories(
             properties.repositories.map { repository ->
-                val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit) }
+                val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit, it.dependsOn) }
                 TargetRepository(repository.name, repository.baseBranch, runtimeOf(repository, properties.container), checks)
             },
         )
