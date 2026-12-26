@@ -1,8 +1,10 @@
 package com.ade.domain
 
 import com.ade.storage.IssueRequestRepository
+import com.ade.storage.PullRequestRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
+import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
@@ -12,6 +14,8 @@ import org.springframework.stereotype.Component
 @Component
 class IssueReporter(
     private val issueRequestRepository: IssueRequestRepository,
+    private val taskRepository: TaskRepository,
+    private val pullRequestRepository: PullRequestRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val analysisReader: AnalysisReader,
     private val replyRepository: ReplyRepository,
@@ -20,7 +24,11 @@ class IssueReporter(
     private val diskGuard: ObjectProvider<DiskGuard>,
     private val clock: Clock,
 ) {
-    fun accepted(task: Task) = append(task.repo, task.issueNumber, pullRequestWriter.taskAccepted(task, isDiskShort()))
+    // followers는 이 작업을 기다리도록 바꾼 작업들이다.
+    fun accepted(task: Task, followers: List<Task>) {
+        val prior: PriorTask? = task.after?.let { taskRepository.find(it) }?.let { PriorTask(it, pullRequestRepository.find(it.id)?.state) }
+        append(task.repo, task.issueNumber, pullRequestWriter.taskAccepted(task, prior, followers, isDiskShort()))
+    }
 
     fun refused(repo: String, comment: PostedComment, reason: String) = append(repo, comment.issueNumber, pullRequestWriter.taskRefused(comment.remark.url, reason))
 

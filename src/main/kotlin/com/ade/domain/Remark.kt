@@ -18,6 +18,12 @@ class Remark(
     // 시킨 말. "/ade"만 적었으면 비어 있다. 화면에 보이지 않는 글은 뺀다. 아무나 쓴 글까지 해석하지 않게, 볼 때 만든다.
     val text: String by lazy { body.visibleText().replaceFirst(REQUEST, "").trim() }
 
+    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"로 시작하면 있다. 이슈의 댓글에서만 쓴다.
+    val priorNumber: Int? by lazy { PRIOR.find(text)?.groupValues?.get(1)?.toInt() }
+
+    // 시킨 말에서 순서를 뺀 것.
+    val instruction: String by lazy { text.replaceFirst(PRIOR, "").trim() }
+
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
     val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
 
@@ -30,6 +36,9 @@ class Remark(
     companion object {
         private val REQUEST = Regex("""^\s*/ade(?=\s|$)""")
         private val ANALYSIS_REQUEST = Regex("""/ade\s+분석\s*""")
+
+        // int를 넘는 번호는 순서로 보지 않는다.
+        private val PRIOR = Regex("""^#(\d{1,9})\s*뒤에[,.:]?(?=\s|$)""")
 
         fun isRequest(body: String): Boolean = REQUEST.containsMatchIn(body)
     }

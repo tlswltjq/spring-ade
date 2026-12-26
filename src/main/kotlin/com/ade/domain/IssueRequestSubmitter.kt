@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
+// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"로 시작하면 그 작업이 끝난 뒤에 시작하게 한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
 class IssueRequestSubmitter(
@@ -21,6 +21,7 @@ class IssueRequestSubmitter(
     private val restorationRepository: RestorationRepository,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
+    private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
     private val issueReporter: IssueReporter,
     private val transactionTemplate: TransactionTemplate,
@@ -43,9 +44,14 @@ class IssueRequestSubmitter(
             ?: return startWatch(repository)
         val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
         // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
-        val results: List<Boolean> = comments.filter { isNewRequest(it, watch) }.map { submitSafely(repository, it) }
+        val failed: MutableSet<Int> = mutableSetOf()
+        comments.filter { isNewRequest(it, watch) }.forEach {
+            // 먼저 끝나야 할 이슈를 아직 접수하지 못했으면 이것도 미룬다. 기다릴 작업이 없다고 거절하지 않는다.
+            val postponed: Boolean = it.remark.priorNumber?.let { number -> number in failed } == true
+            if (postponed || !submitSafely(repository, it)) failed += it.issueNumber
+        }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
-        if (false !in results && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
+        if (failed.isEmpty() && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
     }
 
     // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다.
@@ -85,14 +91,15 @@ class IssueRequestSubmitter(
     // 맡지 못했으면 그 이유를 돌려준다.
     private fun submitTask(repository: TargetRepository, comment: PostedComment): String? {
         try {
-            val instruction: String? = comment.remark.text.ifEmpty { null }
+            val instruction: String? = comment.remark.instruction.ifEmpty { null }
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
-            val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), after = null)
+            val prior: TaskId? = comment.remark.priorNumber?.let { taskSequencer.choose(repository, comment.issueNumber, it) }
+            val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), prior)
             taskSubmitter.submit(order, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
                 issueRequestRepository.append(comment.remark.url, Instant.now(clock), taskId = task.id)
-                issueReporter.accepted(task)
+                issueReporter.accepted(task, followers = taskSequencer.follow(task))
             })
             return null
         } catch (_: InstructionTooLongException) {
@@ -104,12 +111,21 @@ class IssueRequestSubmitter(
         } catch (_: DifferentAgentException) {
             return ANOTHER_ACTIVE
         } catch (_: DifferentPriorTaskException) {
-            return ANOTHER_ACTIVE
+            return ANOTHER_ORDER
+        } catch (e: PriorTaskUnclearException) {
+            return refusalOf(e.problem, checkNotNull(comment.remark.priorNumber))
         } catch (_: AgentNotRegisteredException) {
             return NO_AGENT
         } catch (_: AgentNotSuitableException) {
             return NO_AGENT
         }
+    }
+
+    private fun refusalOf(problem: PriorTaskProblem, number: Int): String = when (problem) {
+        PriorTaskProblem.NOT_FOUND -> "먼저 끝나야 할 작업을 #${number}에서 찾지 못했다. 그 이슈에 먼저 시킨 뒤에 새로 쓴다."
+        PriorTaskProblem.AMBIGUOUS -> "#${number}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다."
+        PriorTaskProblem.SAME_ISSUE -> "#${number}의 작업은 이 이슈를 맡은 작업이라 기다리게 할 수 없다. 순서를 빼거나 다른 번호를 적어 새로 쓴다."
+        PriorTaskProblem.CIRCULAR -> "#${number}의 작업이 이 이슈의 작업을 기다리고 있어, 맡으면 서로를 기다리게 된다. 순서를 빼고 새로 쓴다."
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. 댓글에 함께 적은 말은 넘기지 않는다. 분석은 시작할 때 이슈의 댓글을 모두 읽는다.
@@ -136,6 +152,7 @@ class IssueRequestSubmitter(
         private val OVERLAP: Duration = Duration.ofMinutes(1)
 
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
+        private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
         private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."

@@ -198,6 +198,127 @@ class SubmitIssueRequestsTest(
         listOf("맡았다", "모델이 없다", "이미 되어 있다", "맡았다", "취소했다").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
     }
 
+    @Test
+    @DisplayName("순서를 적으면 그 이슈의 작업이 연 PR이 병합된 뒤에 시작한다. 함께 적은 말은 지시가 되고, 무엇을 기다리는지 답한다")
+    fun waitsForPrior() {
+        post(12, "/ade", minute = 1)
+        post(13, "/ade #12 뒤에 화면만 고친다", minute = 2)
+        submitIssueRequests.execute()
+        assertEquals(listOf("12|-|-|kotlin-backend|QUEUED", "13|-|화면만 고친다|kotlin-backend|QUEUED"), tasks())
+
+        repeat(2) { runNextTask.execute() }
+        assertEquals(listOf("12 PR_OPENED", "13 QUEUED"), statuses())
+        // PR의 번호로 적어도 그 PR을 연 작업을 기다린다.
+        post(14, "/ade\n#${rows("select pr_number from pull_request").single()} 뒤에", minute = 3)
+        submitIssueRequests.execute()
+        merge(12)
+        post(15, "/ade #12 뒤에", minute = 4)
+        submitIssueRequests.execute()
+        repeat(4) { runNextTask.execute() }
+
+        assertEquals(listOf("12 PR_OPENED", "13 PR_OPENED", "14 PR_OPENED", "15 PR_OPENED"), statuses())
+        assertEquals(listOf("13 12", "14 12", "15 12"), priors())
+        val replies: List<String> = replies("맡았다")
+        assertTrue("먼저" !in replies[0] && "병합된 뒤에" !in replies[0], replies[0])
+        assertTrue("#12의 작업이 연 PR이 병합된 뒤에 시작한다. 끝나면" in replies[1], replies[1])
+        assertTrue("#12의 작업이 연 PR이 병합된 뒤에 시작한다. ${FakePullRequests.PR_URL} 끝나면" in replies[2], replies[2])
+        assertTrue("#12의 작업은 이미 끝났다" in replies[3], replies[3])
+    }
+
+    @Test
+    @DisplayName("기다릴 작업이 없거나, 여럿이거나, 같은 이슈의 작업이면 바로 시작하지 않고 어떻게 적을지 답한다")
+    fun refusesUnclearPrior() {
+        post(1, "/ade #99 뒤에", minute = 1)
+        submitTask.execute("octo/sample", 2, "a", null, null, null)
+        submitTask.execute("octo/sample", 2, "b", null, null, null)
+        post(3, "/ade #2 뒤에", minute = 2)
+        submitTask.execute("octo/sample", 4, null, null, null, null)
+        post(4, "/ade #4 뒤에", minute = 3)
+        // 진행 중인 작업의 순서는 바꾸지 않는다.
+        jdbcClient.sql("update task set status = 'NO_CHANGES' where scope = 'a'").update()
+        post(4, "/ade #2 뒤에", minute = 4)
+        submitIssueRequests.execute()
+        val refusals: List<String> = replies("맡지 못했다")
+        assertEquals(3, refusals.size, refusals.toString())
+        listOf("찾지 못했다", "이 이슈를 맡은 작업이라", "다른 순서로 맡은").forEachIndexed { index, text -> assertTrue(text in refusals[index], refusals[index]) }
+        // b만 남아 하나로 정해졌다.
+        assertEquals(listOf("3 2"), priors())
+
+        jdbcClient.sql("update task set status = 'QUEUED' where scope = 'a'").update()
+        post(5, "/ade #2 뒤에", minute = 5)
+        submitIssueRequests.execute()
+        assertEquals(1, replies("PR의 번호를 적어").size)
+        assertEquals(listOf("3 2"), priors())
+    }
+
+    @Test
+    @DisplayName("앞의 작업이 멈춰 그 이슈에 다시 시키면, 기다리던 작업은 새 작업을 기다린다")
+    fun followsNewTask() {
+        post(1, "/ade", minute = 1)
+        post(2, "/ade #1 뒤에", minute = 2)
+        submitIssueRequests.execute()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 없다") }
+        runNextTask.execute()
+        // 멈춘 작업 뒤에도 맡긴다.
+        post(3, "/ade #1 뒤에", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals(listOf("1 FAILED", "2 QUEUED", "3 QUEUED"), statuses())
+        assertTrue("실패해 멈춰 있다" in replies("맡았다").last(), replies("맡았다").last())
+
+        // 2가 1을 기다리고 있어 서로를 기다리게 된다.
+        post(1, "/ade #2 뒤에", minute = 4)
+        submitIssueRequests.execute()
+        assertEquals(1, replies("서로를 기다리게 된다").size)
+        assertEquals(listOf("1 FAILED", "2 QUEUED", "3 QUEUED"), statuses())
+
+        agentRunner.reset()
+        post(1, "/ade", minute = 5)
+        submitIssueRequests.execute()
+        assertTrue("#2, #3의 작업도 이제 이 작업을 기다린다" in replies("맡았다").last(), replies("맡았다").last())
+        repeat(3) { runNextTask.execute() }
+        assertEquals(listOf("1 FAILED", "1 PR_OPENED", "2 QUEUED", "3 QUEUED"), statuses())
+        merge(1)
+        repeat(3) { runNextTask.execute() }
+        assertEquals(listOf("1 FAILED", "1 PR_OPENED", "2 PR_OPENED", "3 PR_OPENED"), statuses())
+    }
+
+    @Test
+    @DisplayName("PR이 닫힌 뒤에 다시 시켜도 새 작업을 기다린다. PR이 열려 있으면 그대로 그 PR을 기다린다")
+    fun followsOnlyStopped() {
+        post(1, "/ade", minute = 1)
+        post(2, "/ade #1 뒤에", minute = 2)
+        submitIssueRequests.execute()
+        runNextTask.execute()
+        val first: String = rows("select after_task_id from task where issue_number = 2").single()
+
+        post(1, "/ade 하나 더", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals(first, rows("select after_task_id from task where issue_number = 2").single())
+
+        jdbcClient.sql("update task set status = 'CANCELED' where instruction = '하나 더'").update()
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6)").update()
+        post(1, "/ade 새로", minute = 4)
+        submitIssueRequests.execute()
+        assertEquals("새로", rows("select p.instruction from task t join task p on p.id = t.after_task_id where t.issue_number = 2").single())
+    }
+
+    @Test
+    @DisplayName("앞의 이슈를 아직 접수하지 못했으면 거절하지 않고 함께 미룬다")
+    fun postponesWithPrior() {
+        post(1, "/ade", minute = 1)
+        post(2, "/ade #1 뒤에", minute = 2)
+        jdbcClient.sql("alter table task add constraint ck_test check (issue_number <> 1)").update()
+        try {
+            submitIssueRequests.execute()
+        } finally {
+            jdbcClient.sql("alter table task drop check ck_test").update()
+        }
+        assertEquals(emptyList<String>(), tasks())
+        submitIssueRequests.execute()
+        assertEquals(listOf("2 1"), priors())
+        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+    }
+
     // minute은 서버가 처음 본 뒤로 지난 시간이다.
     private fun post(issue: Int, body: String, minute: Long, updated: Long = minute, association: String = "OWNER", isPullRequest: Boolean = false) {
         val remark = Remark("url-${comments.posted.size}", IssueAuthor("octo", association), body, startedAt.plusSeconds(minute * 60))
@@ -205,6 +326,18 @@ class SubmitIssueRequestsTest(
     }
 
     private fun tasks(): List<String> = rows("select concat_ws('|', issue_number, if(scope = '', '-', scope), ifnull(instruction, '-'), agent_name, status) from task order by issue_number")
+
+    private fun statuses(): List<String> = rows("select concat(issue_number, ' ', status) from task order by issue_number, created_at")
+
+    // 이슈마다 기다리는 작업의 이슈.
+    private fun priors(): List<String> = rows("select concat(t.issue_number, ' ', p.issue_number) from task t join task p on p.id = t.after_task_id order by t.issue_number")
+
+    private fun merge(issue: Int) {
+        jdbcClient.sql("update pull_request p join task t on t.id = p.task_id set p.state = 'MERGED', p.ended_at = now(6) where t.issue_number = ?").param(issue).update()
+    }
+
+    // 그 글이 든 답. 쓴 차례대로다.
+    private fun replies(text: String): List<String> = rows("select body from reply order by created_at").filter { text in it }
 
     private fun rows(sql: String): List<String> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull()
 }

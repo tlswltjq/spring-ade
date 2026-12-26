@@ -31,7 +31,26 @@ class PullRequestWriter {
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
-    fun taskAccepted(task: Task, diskShort: Boolean): String = "맡았다. ${waiting(diskShort)}끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+    fun taskAccepted(task: Task, prior: PriorTask?, followers: List<Task>, diskShort: Boolean): String {
+        // 앞의 작업을 기다리는 동안에는 디스크가 모자란지 아직 상관없다.
+        val wait: String = prior?.let { waitingFor(it) }.orEmpty() + waiting(diskShort && prior?.isDone != false)
+        val moved: String = if (followers.isEmpty()) "" else "멈춘 앞의 작업을 기다리던 ${followers.map { "#${it.issueNumber}" }.distinct().joinToString(", ")}의 작업도 이제 이 작업을 기다린다. "
+        return "맡았다. $wait${moved}끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+    }
+
+    private fun waitingFor(prior: PriorTask): String {
+        val number = "#${prior.task.issueNumber}"
+        val closed: Boolean = prior.pullRequestState == PullRequestState.CLOSED
+        return when {
+            prior.isDone -> "먼저 끝나야 할 ${number}의 작업은 이미 끝났다. "
+            prior.isStopped -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다. 그런데 그 작업은 ${if (closed) "PR이 닫혀" else if (prior.task.status == TaskStatus.CANCELED) "취소되어" else "실패해"} 멈춰 있다. " + when {
+                prior.task.scope == null -> "${number}에 `/ade`로 시작하는 댓글을 새로 쓰면, 새로 맡은 작업을 대신 기다린다. "
+                closed -> "그 PR을 다시 열어 병합하면 시작한다. "
+                else -> "서버를 켠 컴퓨터의 화면 `/ui/tasks/${prior.task.id.value}`에서 다시 맡기면 이어진다. "
+            }
+            else -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다.${prior.task.prUrl?.let { " $it" }.orEmpty()} "
+        }
+    }
 
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
     private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""

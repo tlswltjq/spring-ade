@@ -23,6 +23,20 @@ class DifferentPriorTaskException : RuntimeException()
 // 먼저 끝나야 할 작업으로 적을 수 없는 작업이다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같다.
 class PriorTaskRejectedException : RuntimeException()
 
+// 댓글에 적은 번호로는 먼저 끝나야 할 작업을 정할 수 없다.
+class PriorTaskUnclearException(val problem: PriorTaskProblem) : RuntimeException(problem.name)
+
+enum class PriorTaskProblem {
+    // 그 이슈에 맡은 작업도, 그 번호의 PR을 연 작업도 없다.
+    NOT_FOUND,
+    // 끝나지 않은 작업이 둘 이상이다.
+    AMBIGUOUS,
+    // 맡기려는 이슈 자신이다.
+    SAME_ISSUE,
+    // 그 작업이 이 이슈를 기다리고 있다.
+    CIRCULAR,
+}
+
 // 그 이름의 에이전트가 없다.
 class AgentNotFoundException : RuntimeException()
 
