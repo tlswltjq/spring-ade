@@ -140,7 +140,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 서버는 켜져 있는데 밖이 끊긴 때다. worker가 작업을 쥔 채 `OutageWaiter`로 기다렸다가 다시 한다. 1초부터 1분까지 간격을 늘리고, GitHub가 기다리라고 한 시간은 지킨다.
 
 - 기다리는 곳은 agent를 준비할 때(`TaskPreparer`), push할 때(`TaskDeliverer`), 검증에 쓸 라이브러리를 받지 못했을 때(`ChangeVerifier`), 분석을 준비할 때(`IssueAnalyzer`), agent와 분석의 결과를 저장할 때(`AttemptRunner`, `AnalysisFinisher`)다. 결과를 저장하는 것은 커밋됐는데 답만 받지 못했을 수 있어, 다시 하기 전에 이미 저장됐는지 본다.
-- 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. Gradle plugin 자체를 받지 못한 것은 없는 plugin을 적은 것과 문구가 같아 가리지 못하고, 검증 실패로 끝난다. 받은 plugin은 volume에 남으므로 처음 설치했을 때와 plugin의 버전을 바꿨을 때만 그렇다.
+- 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle의 문구로, `PackageInstallOutput`이 npm, pnpm, yarn, corepack, pip, uv의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. Gradle plugin 자체를 받지 못한 것은 없는 plugin을 적은 것과 문구가 같아 가리지 못하고, 검증 실패로 끝난다. 받은 plugin은 volume에 남으므로 처음 설치했을 때와 plugin의 버전을 바꿨을 때만 그렇다.
 - 그 밖의 단계를 저장하지 못하면 `RUNNING`으로 남고, `AbandonedTaskRecoverer`가 1분마다 찾아 검증부터 다시 하게 한다.
 - PR 열기, PR과 댓글 읽기, 답 달기는 기다리지 않는다. 1분마다 다시 돈다.
 - `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
