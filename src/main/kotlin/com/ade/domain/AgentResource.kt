@@ -4,6 +4,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
+import java.util.HexFormat
 
 // agent를 실행할 때 쓰는 구독이나 API key 하나. 설정 ade.resources에서 만든다(AdeConfiguration). 인증 정보는 ResourceCredentials에 따로 둔다.
 class AgentResource(
@@ -123,12 +125,38 @@ class ResourceCredentials(
         }
     }
 
-    val all: Collection<String> get() = byName.values
+    // 글에서 찾을 것. 긴 것을 먼저 둔다. 앞에서부터 가리면 조각은 잘린 것에만 쓰인다.
+    private val traces: List<String> = byName.values.flatMap { traces(it) }.distinct().sortedByDescending { it.length }
 
-    // 저장하거나 보여 줄 글에 섞인 인증 정보를 가린다.
-    fun mask(text: String): String = all.fold(text) { masked, credential -> masked.replace(credential, "***") }
+    // 저장하거나 보여 줄 글에 섞인 인증 정보를 가린다. base64나 16진수로 바꿔 적은 것과, 줄을 바꾸거나 잘려 일부만 있는 것도 가린다.
+    // 실수로 섞이는 것을 막는다. agent가 숨기려고 다르게 바꾼 것까지 찾지는 못한다.
+    fun mask(text: String): String = traces.fold(text) { masked, trace -> masked.replace(trace, "***") }
+
+    // 가릴 것이 있는지.
+    fun isIn(text: String): Boolean = traces.any { it in text }
 
     fun get(resource: AgentResource): String = byName.getValue(resource.name)
+
+    companion object {
+        // 조각의 길이. 인증 정보의 앞부분은 종류마다 같으므로(sk-ant-oat01-), 그것만으로는 채울 수 없게 길게 잡는다.
+        private const val PIECE = 24
+
+        private fun traces(credential: String): List<String> {
+            if (credential.length < PIECE) return listOf(credential)
+            return forms(credential).flatMap { form -> listOf(form) + form.chunked(PIECE).filter { it.length == PIECE } }
+        }
+
+        private fun forms(credential: String): List<String> {
+            val bytes: ByteArray = credential.toByteArray()
+            // base64는 3 byte씩 바꾼다. 앞에 다른 글이 있으면("이름:token") 어디서 끊기는지가 달라지므로 셋을 모두 만든다. 앞뒤의 글자에 따라 달라지는 끝은 뺀다.
+            val base64: List<String> = (0..2).map { before ->
+                val encoded: String = Base64.getEncoder().withoutPadding().encodeToString(ByteArray(before) + bytes)
+                encoded.substring((before * 8 + 5) / 6, (before + bytes.size) * 8 / 6)
+            }
+            val hex: String = HexFormat.of().formatHex(bytes)
+            return listOf(credential) + base64 + base64.map { it.replace('+', '-').replace('/', '_') } + hex + hex.uppercase()
+        }
+    }
 }
 
 // 자원 하나를 지금까지 얼마나 썼는지.
