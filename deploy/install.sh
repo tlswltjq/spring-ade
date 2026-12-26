@@ -84,8 +84,10 @@ main() {
     mv "$HOME_DIR/server.jar.new" "$HOME_DIR/server.jar"
     sed "s#@JAVA_HOME@#/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)#" deploy/ade.service > /etc/systemd/system/ade.service
     install -m 755 deploy/ade /usr/local/bin/ade
+    install -m 644 deploy/ade-backup.service deploy/ade-backup.timer /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable ade
+    systemctl enable --now ade-backup.timer
 
     if [[ -f ade-local.yml ]]; then
         ade restart
