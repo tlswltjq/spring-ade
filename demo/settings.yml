@@ -1,0 +1,40 @@
+# 체험에만 쓰는 설정. 모두 가짜라 실제로 켤 때는 쓰지 않는다. 실제 설정의 예시는 ade-local.example.yml이다.
+spring:
+  datasource:
+    # 가짜 GitHub가 새로 뜨면 DB도 새로 만든다(start.sh).
+    url: jdbc:mysql://db:3306/ade_${ADE_DEMO_RUN}?createDatabaseIfNotExist=true
+    username: root
+    password: ade
+
+server:
+  # container 밖의 browser가 연결할 수 있어야 한다. 밖에서 받는 주소는 compose.yml이 127.0.0.1로 묶는다.
+  address: 0.0.0.0
+
+ade:
+  notice: 체험용 서버입니다. GitHub와 agent, token 사용량과 비용은 모두 가짜입니다. 가짜 GitHub는 ${ADE_DEMO_GITHUB} 에 있습니다.
+  repositories:
+    - name: octo/sample
+      base-branch: main
+      checks:
+        - paths: ["."]
+          run: bash test.sh
+  github:
+    # 서버는 가짜 GitHub와 같은 network에 있어 browser와 같은 주소를 쓴다.
+    api-url: ${ADE_DEMO_GITHUB}
+    git-url: ${ADE_DEMO_GITHUB}
+    token: not-a-real-token
+  resources:
+    - name: fake-subscription
+      type: claude-subscription
+      credential: not-a-real-credential
+  default-agent: fake-agent
+  workspace:
+    root: /work/ade-${ADE_DEMO_RUN}
+  container:
+    # 의존성을 받지 않는 작은 script만 돈다.
+    memory: 256m
+  worker:
+    # 기다리지 않고 바로 보이게 자주 본다.
+    pull-request-interval: 2s
+    # 작업 공간이 memory에 있다.
+    min-free-disk: 0B

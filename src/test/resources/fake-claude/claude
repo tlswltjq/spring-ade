@@ -31,6 +31,9 @@ quota() { echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\
 result() { echo "{\"type\":\"result\",\"subtype\":\"$1\",\"is_error\":$2,\"session_id\":\"$session\",\"total_cost_usd\":0.0126,\"modelUsage\":{\"$model\":{\"inputTokens\":200,\"outputTokens\":40,\"cacheReadInputTokens\":60,\"cacheCreationInputTokens\":14,\"costUSD\":0.0125},\"small-model\":{\"inputTokens\":10,\"outputTokens\":2,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"costUSD\":0.0025}},\"permission_denials\":${4:-[]}$3}"; }
 begin() { init; message msg_1; quota 0.41 allowed; }
 
+# 체험(demo/agent)은 시나리오를 자기 script로 대신한다. 위의 함수를 함께 쓴다.
+if [ -n "${FAKE_CLAUDE_SCRIPT:-}" ]; then . "$FAKE_CLAUDE_SCRIPT"; exit; fi
+
 case "${scenario:-success}" in
     success)
         begin

@@ -5,6 +5,7 @@ import com.ade.domain.AttemptStatus
 import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
+import com.ade.domain.GitHubSite
 import com.ade.domain.ModelUsage
 import com.ade.domain.PriorTask
 import com.ade.domain.PullRequest
@@ -48,13 +49,13 @@ class TaskDetailPage(
     val attempts: List<AttemptDetail>,
 ) {
     companion object {
-        fun of(detail: TaskDetail, times: Times): TaskDetailPage = with(detail.history.task) {
+        fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskDetailPage = with(detail.history.task) {
             TaskDetailPage(
                 id = id.value,
                 repo = repo,
                 repoHref = TaskListPage.href(repo, null),
                 issue = issueNumber,
-                issueHref = "https://github.com/$repo/issues/$issueNumber",
+                issueHref = site.issue(repo, issueNumber),
                 scope = scope,
                 badge = Badge.of(status, detail.pullRequest?.state),
                 canceling = cancelRequested,
@@ -68,7 +69,7 @@ class TaskDetailPage(
                 baseBranch = baseBranch,
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
-                pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, this, times) },
+                pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, this, site, times) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
@@ -109,8 +110,8 @@ class PullRequestDetail(
     val summary: String,
 ) {
     companion object {
-        fun of(pullRequest: PullRequest, task: Task, times: Times) = PullRequestDetail(
-            link = PullRequestLink.of(pullRequest, task.repo),
+        fun of(pullRequest: PullRequest, task: Task, site: GitHubSite, times: Times) = PullRequestDetail(
+            link = PullRequestLink.of(pullRequest, task.repo, site),
             badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("열려 있음", it.tone) else it },
             summary = listOfNotNull(
                 "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",

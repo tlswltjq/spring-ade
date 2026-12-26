@@ -27,6 +27,17 @@ jobs:
       - name: 빌드와 테스트
         run: ./gradlew build --no-daemon
 
+  demo:
+    # README의 "체험하기"를 그대로 따라 켜고, 안내한 것이 모두 되는지 본다.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 체험 켜기
+        run: docker compose -f demo/compose.yml up -d --build --wait
+      - name: 이슈에서 PR까지와 복구
+        run: bash demo/test.sh
+
   container:
     # agent의 image를 만들고 container를 실제로 띄워, 격리가 되는지 본다.
     runs-on: ubuntu-latest

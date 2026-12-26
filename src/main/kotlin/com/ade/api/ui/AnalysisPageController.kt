@@ -12,6 +12,7 @@ import com.ade.application.GetDefaultAgents
 import com.ade.domain.AnalysisFilter
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
+import com.ade.domain.GitHubSite
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionRecord
@@ -37,6 +38,7 @@ class AnalysisPageController(
     private val answerQuestion: AnswerQuestion,
     private val acceptProposal: AcceptProposal,
     private val discardProposal: DiscardProposal,
+    private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
     // page는 1부터 센다.
@@ -119,7 +121,7 @@ class AnalysisPageController(
     private fun rejectionOf(e: RuntimeException): ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.ANALYSIS_NOT_FOUND && it != ErrorCode.PROPOSAL_NOT_FOUND } ?: throw e
 
     private fun show(id: String, error: String?, input: AnalysisInput, model: Model): String {
-        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id)), getAgents.execute(), getDefaultAgents.execute().task, input, Times(clock)))
+        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id)), getAgents.execute(), getDefaultAgents.execute().task, input, gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/analysis"
     }
