@@ -1,25 +1,26 @@
 package com.ade.domain
 
+import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
-import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // DB를 백업에서 되살린 뒤 처음 켤 때, 기다리던 일을 그대로 하지 않게 정리한다. 백업한 뒤에 이미 끝냈거나 취소했을 수 있다.
 // 알 수 없는 일은 다시 하지 않고 사람에게 맡긴다. 끊긴 작업을 다시 기다리게 한 뒤(InterruptedTaskRecoverer), 꺼내기 전에 부른다.
 @Component
+@ConditionalOnWorker
 class RestorationSettler(
     private val restorationRepository: RestorationRepository,
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
     private val fixFinisher: FixFinisher,
     private val issueReporter: IssueReporter,
-    // worker를 끈 서버에는 없다.
-    private val workspaceManager: ObjectProvider<WorkspaceManager>,
+    private val agentContainers: AgentContainers,
+    private val workspaceManager: WorkspaceManager,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -27,7 +28,9 @@ class RestorationSettler(
     fun settle(): Boolean {
         if (restorationRepository.isSettled()) return false
         // 백업보다 새것이다. 그대로 두면 다른 시도가 고치다 만 파일을 백업에 있는 시도의 결과로 보고 push한다.
-        workspaceManager.ifAvailable?.removeAll()
+        // 강제로 끝난 서버의 container가 아직 거기에 쓰고 있을 수 있어 먼저 멈춘다.
+        agentContainers.removeAll()
+        workspaceManager.removeAll()
         transactionTemplate.executeWithoutResult {
             taskRepository.find(TaskStatus.QUEUED).forEach { settle(it) }
             analysisRepository.find(AnalysisStatus.QUEUED).forEach {

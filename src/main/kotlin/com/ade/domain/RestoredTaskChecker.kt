@@ -33,12 +33,21 @@ class RestoredTaskChecker(
 
     private fun check(task: Task) {
         // 확인하기 전에 사람이 취소했으면 할 것이 없다. 다시 맡기면 꺼낼 때 PR을 찾는다(TaskPreparer).
-        val prUrl: String? = if (task.status == TaskStatus.QUEUED) pullRequests.find(task) else null
+        var prUrl: String? = null
+        var reason: String = RestorationSettler.UNKNOWN
+        if (task.status == TaskStatus.QUEUED) {
+            try {
+                prUrl = pullRequests.find(task)
+            } catch (e: IllegalStateException) {
+                // 저장소가 없어졌거나 token에 권한이 없다. 다시 물어도 같다.
+                reason = "서버의 기록을 백업에서 되살렸는데, 그사이 PR을 열었는지 확인하지 못했습니다. ${e.message}"
+            }
+        }
         transactionTemplate.executeWithoutResult {
             when {
                 task.status != TaskStatus.QUEUED -> {}
                 prUrl != null -> pullRequestLinker.link(task, prUrl)
-                else -> taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESTORED, RestorationSettler.UNKNOWN))
+                else -> taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESTORED, reason))
             }
             restorationRepository.removeUnconfirmed(task.id)
         }

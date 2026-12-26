@@ -9,6 +9,7 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
@@ -84,8 +85,11 @@ class RestoreBackupTest(
         // 백업할 때 agent가 끝나 검증하던 작업이다. 작업 공간에는 그 뒤에 다른 시도가 고치다 만 파일이 있을 수 있다.
         insert("tsk_checking", 4, "RUNNING", attempt = "SUCCEEDED")
         workspaceManager.remaining += "tsk_checking"
+        // 이번까지 세 번 끊겼어도 PR부터 찾는다.
+        insert("tsk_interrupted", 5, "RUNNING")
+        (1..3).forEach { insertAttempt("tsk_interrupted", it, if (it < 3) "INTERRUPTED" else "RUNNING") }
         insertAnalysis()
-        pullRequests.find = { if (it.id.value in setOf("tsk_opened", "tsk_running")) "https://github.com/octo/sample/pull/${it.issueNumber}" else null }
+        pullRequests.find = { if (it.id.value in setOf("tsk_opened", "tsk_running", "tsk_interrupted")) "https://github.com/octo/sample/pull/${it.issueNumber}" else null }
         restore()
 
         recoverInterruptedTasks.execute()
@@ -95,7 +99,7 @@ class RestoreBackupTest(
         confirmRestoredTasks.execute()
         assertFalse(runNextTask.execute())
 
-        assertEquals(listOf("tsk_checking FAILED -", "tsk_lost FAILED -", "tsk_opened PR_OPENED 1", "tsk_running PR_OPENED 3"), states())
+        assertEquals(listOf("tsk_checking FAILED -", "tsk_interrupted PR_OPENED 5", "tsk_lost FAILED -", "tsk_opened PR_OPENED 1", "tsk_running PR_OPENED 3"), states())
         assertEquals(emptyList<String>(), agentRunner.ran)
         assertEquals(emptySet<String>(), workspaceManager.remaining)
         assertEquals("FAILED", jdbcClient.sql("select status from analysis").query(String::class.java).single())
@@ -105,7 +109,7 @@ class RestoreBackupTest(
         runNextTask.execute()
         assertEquals(listOf("tsk_checking"), agentRunner.ran)
         // 다시 켜도 되풀이하지 않는다.
-        insert("tsk_new", 5, "QUEUED")
+        insert("tsk_new", 6, "QUEUED")
         recoverInterruptedTasks.execute()
         runNextTask.execute()
         assertEquals(listOf("tsk_checking", "tsk_new"), agentRunner.ran)
@@ -128,6 +132,57 @@ class RestoreBackupTest(
         pullRequests.find = { FakePullRequests.PR_URL }
         confirmRestoredTasks.execute()
         assertEquals(listOf("tsk_1 PR_OPENED 1", "tsk_2 CANCELED -"), states())
+    }
+
+    @Test
+    @DisplayName("저장소가 없어졌거나 token에 권한이 없어 확인할 수 없으면, 기다리지 않고 이유를 적어 FAILED로 끝낸다")
+    fun givesUpChecking() {
+        insert("tsk_1", 1, "QUEUED")
+        restore()
+        recoverInterruptedTasks.execute()
+        pullRequests.find = { error("권한이 없다") }
+
+        confirmRestoredTasks.execute()
+
+        assertEquals(listOf("tsk_1 FAILED -"), states())
+        assertTrue("권한이 없다" in checkNotNull(getTask.execute(TaskId("tsk_1")).history.task.failureReason))
+    }
+
+    @Test
+    @DisplayName("이슈의 댓글로 맡긴 일은 이미 답했을 수 있어, 실패했다고 하지 않고 위의 답이 맞다고 답한다")
+    fun doesNotContradictEarlierReply() {
+        insert("tsk_1", 1, "QUEUED")
+        insertAnalysis()
+        listOf("task_id" to "tsk_1", "analysis_id" to "ana_1").forEach { (column, id) ->
+            jdbcClient.sql("insert into issue_request (comment_url, $column, created_at) values (?, ?, utc_timestamp(6))").params("url_$id", id).update()
+        }
+        restore()
+
+        recoverInterruptedTasks.execute()
+        confirmRestoredTasks.execute()
+        sendReplies.execute()
+
+        assertEquals(2, comments.written.size)
+        assertTrue(comments.written.all { "위에 결과를 답한 것이 있으면 그대로 맞다" in it && "끝내지 못했다" !in it }, "${comments.written}")
+    }
+
+    @Test
+    @DisplayName("CI 실패를 고치려고 기다리던 PR은, commit이 그대로고 CI가 아직 실패해 있으면 다시 고친다")
+    fun fixesCiAgain() {
+        insert("tsk_1", 1, "QUEUED")
+        runNextTask.execute()
+        pullRequests.read = { PullRequestSnapshot(PullRequestState.OPEN, "c1", FakePullRequests.OPENED_AT, endedAt = null, updatedAt = Instant.now()) }
+        ciRuns.status = { CiStatus.FAILED }
+        trackPullRequests.execute()
+        assertEquals(listOf("tsk_1 QUEUED 1"), states())
+        restore()
+
+        recoverInterruptedTasks.execute()
+        assertEquals(listOf("tsk_1 PR_OPENED 1"), states())
+        trackPullRequests.execute()
+
+        assertEquals(listOf("tsk_1 QUEUED 1"), states())
+        assertEquals(listOf("DROPPED", "-"), jdbcClient.sql("select ifnull(result, '-') from task_fix order by fix_number").query(String::class.java).list())
     }
 
     @Test
@@ -221,11 +276,14 @@ class RestoreBackupTest(
             "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
                 "(?, 'octo/sample', ?, 'develop', ?, utc_timestamp(6), utc_timestamp(6))",
         ).params(id, issue, status).update()
-        if (attempt == null) return
+        if (attempt != null) insertAttempt(id, 1, attempt)
+    }
+
+    private fun insertAttempt(id: String, number: Int, status: String) {
         jdbcClient.sql(
             "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, final_response) " +
-                "values (?, ?, 1, ?, 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6), '고쳤다')",
-        ).params("att_$id", id, attempt).update()
+                "values (?, ?, ?, ?, 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6), '고쳤다')",
+        ).params("att_${id}_$number", id, number, status).update()
     }
 
     private fun insertAnalysis() {

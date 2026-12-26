@@ -35,7 +35,7 @@ class RunStateRepository(
     }
 
     // 먼저 끝나야 할 작업을 기다리는 작업의 수.
-    fun countBlocked(): Int = jdbcClient.sql("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.READY}").query(Int::class.java).single()
+    fun countBlocked(): Int = jdbcClient.sql("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED}").query(Int::class.java).single()
 
     fun countPushed(): Int = jdbcClient.sql("select count(*) from task where status = 'PUSHED'").query(Int::class.java).single()
 }

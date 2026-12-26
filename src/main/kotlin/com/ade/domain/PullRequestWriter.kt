@@ -39,7 +39,7 @@ class PullRequestWriter {
         TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
         TaskStatus.NO_CHANGES -> "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
         TaskStatus.CANCELED -> "작업을 취소했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
-        TaskStatus.FAILED -> "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
+        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade`로 시작하는 댓글을") else "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
@@ -52,9 +52,13 @@ class PullRequestWriter {
     fun analysisReport(record: AnalysisRecord): String = when (record.analysis.status) {
         AnalysisStatus.SUCCEEDED -> analysisResult(record)
         AnalysisStatus.CANCELED -> "분석을 취소했다. $ANALYZE_AGAIN"
-        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> "분석을 끝내지 못했다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: "이유를 알 수 없다")}"
+        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> if (record.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade 분석`이라고") else "분석을 끝내지 못했다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: "이유를 알 수 없다")}"
         AnalysisStatus.QUEUED, AnalysisStatus.RUNNING -> error("끝나지 않은 분석입니다: ${record.analysis.id.value}")
     }
+
+    // 백업한 뒤에 끝내고 이미 답했을 수 있다. 그 답을 뒤집는 말로 들리지 않게 한다.
+    private fun forgotten(command: String): String =
+        "서버의 기록을 백업에서 되살려, 맡은 일이 어떻게 됐는지 알 수 없다. 위에 결과를 답한 것이 있으면 그대로 맞다. 없으면 $command 새로 쓴다."
 
     // 화면은 서버를 켠 컴퓨터에서만 열린다. 밖에서도 결과를 볼 수 있게 모두 적는다.
     private fun analysisResult(record: AnalysisRecord): String = buildString {

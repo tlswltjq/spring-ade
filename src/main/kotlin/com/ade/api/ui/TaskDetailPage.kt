@@ -181,7 +181,7 @@ class FixDetail(
             result = when (fix.result) {
                 FixResult.PUSHED -> "고친 commit을 더함"
                 FixResult.NO_CHANGES -> "고칠 것 없음"
-                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해짐"
+                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "끝내지 못함"

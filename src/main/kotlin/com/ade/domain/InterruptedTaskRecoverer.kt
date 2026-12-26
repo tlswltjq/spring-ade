@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskAttemptRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional
 class InterruptedTaskRecoverer(
     private val taskRepository: TaskRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
+    private val restorationRepository: RestorationRepository,
     private val taskMover: TaskMover,
     private val policy: RecoveryPolicy,
     private val runMetrics: RunMetrics,
@@ -23,7 +25,10 @@ class InterruptedTaskRecoverer(
     @Transactional
     fun recover(): Recovery {
         taskAttemptRepository.finishRunning(AttemptStatus.INTERRUPTED, "실행 중에 서버가 멈췄습니다.", Instant.now(clock))
-        return Recovery.of(taskRepository.find(TaskStatus.RUNNING).map { requeue(it) }).also { runMetrics.recovered(RecoveryMoment.STARTUP, it) }
+        // 백업에서 되살린 것은 끊긴 횟수를 세지 않는다. 그사이 PR을 열었는지부터 확인한다(RestorationSettler).
+        val restored: Boolean = !restorationRepository.isSettled()
+        val moved: List<Task> = taskRepository.find(TaskStatus.RUNNING).map { if (restored) taskMover.move(it, TaskStatus.QUEUED) else requeue(it) }
+        return Recovery.of(moved).also { runMetrics.recovered(RecoveryMoment.STARTUP, it) }
     }
 
     // 부르는 쪽이 연 트랜잭션 안에서 부른다.

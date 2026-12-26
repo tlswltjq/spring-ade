@@ -112,7 +112,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 같은 일을 두 번 하지 않게 하는 것은 셋이다.
 
-- `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 댓글은 다시 받는다.
+- `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 것은 다시 받는다.
 - `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다.
 - PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `reply`에 적고, `ReplySender`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
 
@@ -128,10 +128,10 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 백업한 뒤의 일은 DB에 없고 GitHub에만 있다. 되살리는 명령이 `restoration`에 때를 적어 두면, 서버가 그 뒤 처음 켤 때 `RestorationSettler`로 정리한다. 알 수 없는 일은 다시 하지 않고 사람에게 맡긴다.
 
-- 기다리던 작업은 `restored_task`에 적고 꺼내지 않는다(`TaskSql`). `RestoredTaskChecker`가 이미 연 PR을 GitHub에서 찾아 잇고, 없으면 `FAILED`로 끝낸다.
-- PR을 고치려고 기다리던 것은 그만두고, 기다리던 분석은 `FAILED`로 끝낸다. CI가 아직 실패한 채면 다시 고친다.
+- 기다리던 작업은 `restored_task`에 적고 꺼내지 않는다(`TaskSql`). `RestoredTaskChecker`가 이미 연 PR을 GitHub에서 찾아 잇고, 없으면 `FAILED`로 끝낸다. 저장소나 token의 문제로 확인할 수 없어도 끝낸다.
+- PR을 고치려고 기다리던 것은 그만두고, 기다리던 분석은 `FAILED`로 끝낸다. CI가 아직 실패한 채면 같은 commit에서도 다시 고친다.
 - 되살리기 전에 쓴 댓글로는 시작하지 않는다. 이슈의 것은 `IssueRequestSubmitter`가, PR의 것은 `ReviewFixStarter`가 했는지 알 수 없다고 한 번 답한다. PR에서는 서버가 남긴 답으로 이미 한 것을 가려낸다.
-- 작업 공간은 백업보다 새것이라 모두 지운다.
+- 작업 공간은 백업보다 새것이라 모두 지운다. 남은 container가 거기에 쓰고 있을 수 있어 container부터 지운다.
 - 이 작업의 PR이 이미 있는데 처음부터 다시 맡겼으면 `TaskPreparer`가 agent를 실행하지 않고 그 PR을 잇는다. push하면 PR의 branch를 덮어쓴다.
 - `BackupRestoreTest`가 진짜 서버를 작업하는 중에 백업하고 되돌려 확인한다. `./gradlew crashTest`에 들어 있다.
 

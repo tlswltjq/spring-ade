@@ -26,7 +26,7 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     @Query("select t.* from ${TaskSql.WAITING} and ${TaskSql.READY} order by t.created_at", nativeQuery = true)
     fun findReady(): List<TaskEntity>
 
-    @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.READY} and t.id = :id", nativeQuery = true)
+    @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED} and t.id = :id", nativeQuery = true)
     fun countBlocked(id: String): Int
 
     @Query("select coalesce(p.endedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId = :id")

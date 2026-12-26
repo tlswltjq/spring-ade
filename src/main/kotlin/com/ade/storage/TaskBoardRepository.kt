@@ -38,7 +38,7 @@ class TaskBoardRepository(
     // 그 가운데 먼저 끝나야 할 작업을 기다리는 것.
     fun findBlocked(ids: List<TaskId>): Set<TaskId> {
         if (ids.isEmpty()) return emptySet()
-        return jdbcClient.sql("select t.id from ${TaskSql.WAITING} and not ${TaskSql.READY} and t.id in (:ids)").param("ids", ids.map { it.value })
+        return jdbcClient.sql("select t.id from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED} and t.id in (:ids)").param("ids", ids.map { it.value })
             .query(String::class.java).list().filterNotNull().map { TaskId(it) }.toSet()
     }
 

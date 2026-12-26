@@ -183,7 +183,7 @@ class TaskMigrationTest(
 
             flyway("latest").migrate()
 
-            assertEquals("CI c1", jdbcClient.sql("select concat(kind, ' ', ci_commit) from task_fix").query(String::class.java).single())
+            assertEquals("CI c1", jdbcClient.sql("select concat(kind, ' ', active_ci_commit) from task_fix").query(String::class.java).single())
             assertThrows(DuplicateKeyException::class.java) {
                 jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 2, 'CI', 'c1', 'build', 'log', '2026-01-01')").update()
             }
@@ -193,6 +193,8 @@ class TaskMigrationTest(
             // 그만둔 것은 같은 commit에서도 다시 할 수 있다.
             jdbcClient.sql("update task_fix set result = 'DROPPED', finished_at = '2026-01-02' where fix_number = 2").update()
             jdbcClient.sql(request).param(3).update()
+            jdbcClient.sql("update task_fix set result = 'DROPPED', finished_at = '2026-01-02' where fix_number = 1").update()
+            jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 4, 'CI', 'c1', 'build', 'log', '2026-01-01')").update()
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()
