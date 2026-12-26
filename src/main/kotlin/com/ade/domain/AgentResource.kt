@@ -141,20 +141,26 @@ class ResourceCredentials(
         // 조각의 길이. 인증 정보의 앞부분은 종류마다 같으므로(sk-ant-oat01-), 그것만으로는 채울 수 없게 길게 잡는다.
         private const val PIECE = 24
 
+        // 16진수는 한 글자가 두 자리라, 같은 만큼을 담으려면 두 배가 필요하다.
+        private const val HEX_PIECE = PIECE * 2
+
         private fun traces(credential: String): List<String> {
             if (credential.length < PIECE) return listOf(credential)
-            return forms(credential).flatMap { form -> listOf(form) + form.chunked(PIECE).filter { it.length == PIECE } }
+            val hex: String = HexFormat.of().formatHex(credential.toByteArray())
+            return texts(credential).flatMap { withPieces(it, PIECE) } + listOf(hex, hex.uppercase()).flatMap { withPieces(it, HEX_PIECE) }
         }
 
-        private fun forms(credential: String): List<String> {
+        private fun withPieces(form: String, length: Int): List<String> = listOf(form) + form.chunked(length).filter { it.length == length }
+
+        // 그대로 적은 것과 base64로 적은 것.
+        private fun texts(credential: String): List<String> {
             val bytes: ByteArray = credential.toByteArray()
             // base64는 3 byte씩 바꾼다. 앞에 다른 글이 있으면("이름:token") 어디서 끊기는지가 달라지므로 셋을 모두 만든다. 앞뒤의 글자에 따라 달라지는 끝은 뺀다.
             val base64: List<String> = (0..2).map { before ->
                 val encoded: String = Base64.getEncoder().withoutPadding().encodeToString(ByteArray(before) + bytes)
                 encoded.substring((before * 8 + 5) / 6, (before + bytes.size) * 8 / 6)
             }
-            val hex: String = HexFormat.of().formatHex(bytes)
-            return listOf(credential) + base64 + base64.map { it.replace('+', '-').replace('/', '_') } + hex + hex.uppercase()
+            return listOf(credential) + base64 + base64.map { it.replace('+', '-').replace('/', '_') }
         }
     }
 }

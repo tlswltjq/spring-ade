@@ -139,7 +139,7 @@ curl localhost:8080/tasks/tsk_...
 - 멈추려면 `curl -X POST localhost:8080/tasks/tsk_.../cancel`이다.
 - 쓴 token은 `attempts`의 `usage`에, 구독의 남은 한도는 `curl localhost:8080/resources`에 있다.
 
-첫 작업에서는 대상 저장소의 의존성을 처음부터 받아 오래 걸린다. 다음부터는 받아 둔 것을 쓴다.
+첫 작업에서는 대상 저장소의 의존성을 처음부터 받아 오래 걸린다. agent와 검증은 받은 것을 나눠 쓰지 않아서, 첫 검증도 다시 받는다. 다음부터는 각자 받아 둔 것을 쓴다. 첫 검증이 시간 상한에 걸리면 그 폴더의 `time-limit`을 늘린다.
 
 ## 7. 끄고 다시 켠다
 

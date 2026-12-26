@@ -1,7 +1,9 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -13,6 +15,9 @@ class VisibleTextTest {
         assertEquals("보인다\n", "보인다\n<!-- 닫지 않으면\n\n끝까지 숨는다".visibleText())
         listOf("a <!-- 줄 가운데서 닫지 않으면 보인다", "`<!-- code -->`", "```html\n<!-- code -->\n```\n뒤", "~~~\n<!-- code -->\n~~~", "```\n<!-- 닫지 않은 code -->", "a < b -- c -->", "가족 👨‍👩‍👧")
             .forEach { assertEquals(it, it.visibleText()) }
+        // 목록과 인용 안의 code도 보인다. 그 안의 <!--를 주석으로 보면 뒤의 글까지 잃는다.
+        listOf("1. ```html\n   <!-- code\n   ```\n\n뒤", "- ```sh\n  a\n  ```\n\n뒤", "> - ~~~\n>   <!-- code\n>   ~~~\n\n뒤", "    <!-- 들여 쓴 code", "\\<!-- 글자로 보인다 -->")
+            .forEach { assertEquals(it, it.visibleText()) }
     }
 
     @Test
@@ -21,6 +26,26 @@ class VisibleTextTest {
         // 여는 것보다 짧거나 뒤에 글이 있는 줄은 code block을 닫지 않는다. 닫은 것으로 보면 다음 줄이 여는 줄이 된다.
         listOf("````\n```\n````\n", "```\n```js\n```\n", "~~~\n```\n~~~\n", "홀로 있는 ` 하나 ").forEach { assertEquals(it, "$it<!-- 숨긴 지시 -->".visibleText()) }
         assertEquals("", "<!-- ```\n숨긴 지시\n``` -->".visibleText())
+        assertEquals("- ```sh\n  a\n  ```\n\n뒤", "- ```sh\n  a\n  ```\n\n<!-- 숨긴 지시 -->뒤".visibleText())
+        assertEquals("\\`\\`", "\\`<!-- 숨긴 지시 -->\\`".visibleText())
+    }
+
+    @Test
+    @DisplayName("닫지 않은 주석은 문단이 바뀌어도 다음 HTML에서 닫을 때까지 숨긴다")
+    fun removesOpenComments() {
+        assertEquals("> ", "> <!--\n\n숨긴 지시".visibleText())
+        assertEquals("<div>\n\n</div>\n\n뒤", "<div>\n<!--\n\n숨긴 --> 지시\n\n<div>-->\n</div>\n\n뒤".visibleText())
+        assertEquals("보인다", "<!-->보인다".visibleText())
+        assertEquals("", "<!--!> 숨긴 지시 -->".visibleText())
+    }
+
+    @Test
+    @DisplayName("GitHub가 받는 가장 긴 글도 금방 읽는다")
+    fun readsLongText() {
+        listOf("a <!--", "<b>", "<!-- a -->", ">", "- ", "`", "*a ", "[", "<!--\n\n").forEach { part ->
+            val text: String = part.repeat(65_536 / part.length)
+            assertTimeoutPreemptively(Duration.ofSeconds(10), { text.visibleText() }, part)
+        }
     }
 
     @Test
@@ -35,9 +60,9 @@ class VisibleTextTest {
     @DisplayName("이슈, 댓글, 시킨 말에서 모두 뺀다. 숨긴 글만 있는 /ade는 시킨 말이 없는 것이다")
     fun appliesEverywhere() {
         val owner = IssueAuthor("octo", "OWNER")
-        val issue = Issue(1, "제목", "본문<!-- 숨김 -->", owner, listOf(IssueComment("댓글<!-- 숨김 -->", owner, Instant.EPOCH), IssueComment("${Reply.MARK}cmt_1 -->\n답", owner, Instant.EPOCH)))
+        val issue = Issue(1, "제목 <!-- 그대로 보인다 -->", "본문<!-- 숨김 -->", owner, listOf(IssueComment("댓글<!-- 숨김 -->", owner, Instant.EPOCH), IssueComment("${Reply.MARK}cmt_1 -->\n답", owner, Instant.EPOCH)))
 
-        assertEquals("제목: 제목\n\n본문\n\n--- 댓글: octo, 1970-01-01T00:00:00Z\n\n댓글\n\n--- 서버가 단 답: octo, 1970-01-01T00:00:00Z\n\n답\n\n", issue.trustedText())
+        assertEquals("제목: 제목 <!-- 그대로 보인다 -->\n\n본문\n\n--- 댓글: octo, 1970-01-01T00:00:00Z\n\n댓글\n\n--- 서버가 단 답: octo, 1970-01-01T00:00:00Z\n\n답\n\n", issue.trustedText())
         assertEquals("고쳐 줘", Remark("url", owner, "/ade 고쳐 줘 <!-- 숨김 -->", Instant.EPOCH).text)
         assertEquals("", Remark("url", owner, "/ade <!-- 숨김 -->", Instant.EPOCH).text)
     }

@@ -25,7 +25,9 @@ class ResourceCredentialsTest {
                 assertTrue(left.split(" ", "\r\n").all { it.length < 48 }, left)
             }
         }
-        assertEquals("***", credentials.mask(token.toByteArray().joinToString("") { "%02x".format(it) }))
+        assertEquals("***", credentials.mask(hex(token)))
+        // 종류를 알리는 앞부분은 비밀이 아니다. 예시로 적은 것까지 가리지 않는다.
+        assertEquals(hex("sk-ant-oat01-"), credentials.mask(hex("sk-ant-oat01-")))
     }
 
     @Test
@@ -35,4 +37,6 @@ class ResourceCredentialsTest {
         assertFalse(credentials.mask(token.dropLast(5)).contains(token.substring(13, 40)))
         listOf("sk-ant-oat01-...", "sk-ant-oat01-여기에_적는다", "aB3_dE6-gH9").forEach { assertEquals(it, credentials.mask(it)) }
     }
+
+    private fun hex(text: String): String = text.toByteArray().joinToString("") { "%02x".format(it) }
 }
