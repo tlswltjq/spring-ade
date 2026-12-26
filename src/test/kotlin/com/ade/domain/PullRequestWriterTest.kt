@@ -3,6 +3,7 @@ package com.ade.domain
 import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -41,6 +42,15 @@ class PullRequestWriterTest {
             """.trimIndent(),
             writer.body(history(task, "고쳤다", usage, listOf(PassedCheck("auth", "./gradlew unitTest")))),
         )
+    }
+
+    @Test
+    @DisplayName("검증에 실패해 이어서 고쳤으면 몇 번인지 적는다")
+    fun writesRepairs() {
+        val attempts: List<AttemptRecord> = listOf("auth에서 실패", "auth에서 또 실패", null).flatMap { history(task(), "고쳤다", usage = null, checkFailure = it).attempts }
+
+        assertTrue("\n- 검증에 실패해 2번 이어서 고쳤다." in writer.body(TaskHistory(task(), attempts)))
+        assertFalse("이어서" in writer.body(history(task(), "고쳤다", usage = null)))
     }
 
     @Test
@@ -116,12 +126,12 @@ class PullRequestWriterTest {
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 
-    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList()) = TaskHistory(
+    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList(), checkFailure: String? = null) = TaskHistory(
         task,
         listOf(
             AttemptRecord(
                 AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", "이유", BillingType.API_KEY,
-                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = false,
+                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = checkFailure != null, checkFailure,
             ),
         ),
     )

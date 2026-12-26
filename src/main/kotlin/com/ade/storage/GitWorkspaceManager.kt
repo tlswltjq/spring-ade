@@ -39,14 +39,19 @@ class GitWorkspaceManager(
     private val git: CommandLine = clones.git
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
-    override fun prepare(task: Task, fix: TaskFix?): Workspace = clones.locking(task.repo) {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace = clones.locking(task.repo) {
         val base: String = clones.fetch(task.repo, task.baseBranch)
         val clone: Path = clones.path(task.repo)
         val start: String = if (fix == null) base else fetchPullRequest(task, fix)
-        remove(task)
         val directory: Path = worktreePath(task)
-        Files.createDirectories(directory.parent)
-        git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+        if (keepChanges && exists(task) && gitInWorktree(task, "rev-parse", "HEAD") == git.run(clone, "rev-parse", "$start^{commit}")) {
+            // agent가 바꿨을 수 있어 새로 만든다.
+            FileSystemUtils.deleteRecursively(agentGitPath(task))
+        } else {
+            remove(task)
+            Files.createDirectories(directory.parent)
+            git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+        }
         createAgentGit(task, clone, directory, pullRequestBase = fix?.let { git.run(clone, "merge-base", base, start).trim() })
         get(task)
     }
@@ -79,6 +84,43 @@ class GitWorkspaceManager(
             .split('\u0000').filter { it.isNotEmpty() }
             // "XY 경로". XY는 바뀐 종류고 D가 지운 것이다.
             .map { Change(path = it.drop(3), deleted = 'D' in it.take(2)) }
+
+    override fun discardChangesExcept(task: Task, files: List<String>) {
+        val kept: Set<String> = files.toSet()
+        // 치우면 가려져 있던 것이 새로 나올 수 있다(.gitignore가 빼던 파일, .git을 지운 폴더의 안). 더 나오지 않을 때까지 한다.
+        repeat(MAX_DISCARDS) {
+            val discarded: List<String> = changedFiles(task).filter { it !in kept }
+            if (discarded.isEmpty()) return
+            discard(task, discarded, kept)
+        }
+        error("검증이 남긴 파일을 ${MAX_DISCARDS}번 치워도 새로 나온다")
+    }
+
+    private fun discard(task: Task, files: List<String>, kept: Set<String>) {
+        val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
+        val (changed: List<String>, added: List<String>) = files.partition { it in tracked }
+        try {
+            // 되돌리기 전에 지운다. 폴더로 바뀐 symbolic link를 먼저 되돌리면 그 link를 따라가 다른 파일을 지운다.
+            added.forEach { path ->
+                val file: Path = worktreePath(task).resolve(path)
+                // 폴더는 그 안에 .git이 있는 것이다. 남겨 둘 파일도 있으면 .git만 지운다.
+                delete(if (path.endsWith("/") && kept.any { it.startsWith(path) }) file.resolve(".git") else file)
+            }
+        } finally {
+            // 지울 수 없는 파일이 있어도 원래 있던 파일은 되돌린다.
+            if (changed.isNotEmpty()) {
+                gitInWorktree(
+                    task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
+                    "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
+                )
+            }
+        }
+    }
+
+    // symbolic link는 따라가지 않고 link만 지운다. container 안의 경로를 가리켜 여기에는 가리키는 것이 없는 link도 있다.
+    private fun delete(path: Path) {
+        if (Files.isSymbolicLink(path)) Files.delete(path) else FileSystemUtils.deleteRecursively(path)
+    }
 
     override fun removeIgnoredFiles(task: Task) {
         // -ff는 그 안에 다른 git 저장소가 있어도 지운다.
@@ -159,6 +201,7 @@ class GitWorkspaceManager(
     private fun inWorktree(task: Task): Array<String> = arrayOf("--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}")
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
+    // agent가 이미 고친 작업 공간에서도 부른다. submodule 안을 보러 들어가지 않게 한다. 거기의 .git은 agent가 바꿨을 수 있다.
     private fun createAgentGit(task: Task, clone: Path, worktree: Path, pullRequestBase: String?) {
         val directory: Path = Files.createDirectories(agentGitPath(task))
         val branch = "refs/heads/${task.branchName}"
@@ -167,12 +210,12 @@ class GitWorkspaceManager(
         // init이 적는 이 컴퓨터의 경로는 container 안에 없다. 지우면 .git이 있는 폴더를 작업 공간으로 본다.
         git.run(worktree, *inWorktree, "config", "--unset", "core.worktree")
         git.run(worktree, *inWorktree, "config", "core.autocrlf", "false")
-        git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$branch:$branch")
+        git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$branch:$branch")
         // PR이 바꾼 것을 볼 수 있게, 갈라져 나온 commit도 하나 넣는다.
         if (pullRequestBase != null) {
             val shared = "refs/ade/bases/${task.id.value}"
             git.run(clone, "update-ref", shared, pullRequestBase)
-            git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
+            git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
             git.run(clone, "update-ref", "-d", shared)
         }
         git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)
@@ -222,6 +265,9 @@ class GitWorkspaceManager(
         // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 바뀐 내용 전체도 그만큼으로 막는다.
         private const val MAX_CHANGE_BYTES = 100 * 1024 * 1024
         private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
+
+        // 실패한 검증이 남긴 것을 치우는 횟수. 보통 한 번이면 된다.
+        private const val MAX_DISCARDS = 20
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 

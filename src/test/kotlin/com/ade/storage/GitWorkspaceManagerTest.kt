@@ -136,6 +136,101 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("고친 것을 이어받으면 바뀐 파일이 그대로 있고 agent의 git 저장소만 새로 만든다. 기준 branch가 바뀌었으면 처음부터 만든다")
+    fun keepsChanges() {
+        val task: Task = task("tsk_1")
+        val first: Workspace = manager.prepare(task)
+        first.directory.resolve("file.txt").writeText("고친 내용")
+        first.directory.resolve("new.txt").writeText("새 파일")
+        // agent가 자기의 git 저장소를 바꿨다.
+        first.gitDirectory.resolve("HEAD").writeText("망가졌다")
+
+        val second: Workspace = manager.prepare(task, keepChanges = true)
+
+        assertEquals("고친 내용", second.directory.resolve("file.txt").readText())
+        assertEquals(" M file.txt\n?? new.txt\n", git.run(second.directory, "--git-dir=${second.gitDirectory}", "--work-tree=${second.directory}", "status", "--porcelain"))
+        assertTrue(manager.push(task, "메시지"))
+        assertEquals("file.txt\nnew.txt", git.run(origin, "diff", "--name-only", "develop", task.branchName).trim())
+
+        commit("develop이 앞서갔다")
+        val moved: Workspace = manager.prepare(task, keepChanges = true)
+        assertEquals("develop이 앞서갔다", moved.directory.resolve("file.txt").readText())
+        assertFalse(moved.directory.resolve("new.txt").exists())
+        // 남은 것이 없으면 새로 만든다.
+        manager.remove(task)
+        assertEquals("develop이 앞서갔다", manager.prepare(task, keepChanges = true).directory.resolve("file.txt").readText())
+    }
+
+    @Test
+    @DisplayName("PR을 고치던 것도 이어받는다. PR에 commit이 더해졌으면 그만둔다")
+    fun keepsChangesOfFix() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+
+        val kept: Workspace = manager.prepare(task, fix, keepChanges = true)
+        assertEquals("고쳤다", kept.directory.resolve("file.txt").readText())
+        assertEquals("file.txt", git.run(kept.directory, "--git-dir=${kept.gitDirectory}", "--work-tree=${kept.directory}", "diff", "--name-only", "pr-base", "HEAD").trim())
+
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix, keepChanges = true) }
+    }
+
+    @Test
+    @DisplayName("고친 것 말고는 되돌린다. 새로 생긴 파일과 폴더는 지우고, 바뀌거나 지워진 것은 되살린다")
+    fun discardsChangesExcept() {
+        listOf("*.txt", "gone.txt", "sub/deep.txt").forEach {
+            Files.createDirectories(origin.resolve(it).parent)
+            origin.resolve(it).writeText("원래")
+        }
+        Files.createSymbolicLink(origin.resolve("link"), Path.of("module"))
+        commit("파일을 더한다")
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        directory.resolve("file.txt").writeText("고친 내용")
+        directory.resolve("new.txt").writeText("새 파일")
+        Files.createDirectories(directory.resolve("module")).resolve("a.txt").writeText("새 폴더")
+        Files.createDirectories(directory.resolve("module/deep")).resolve("b.txt").writeText("더 안쪽")
+        // agent가 만든 git 저장소. 여기서 지우지 않아야 PR을 만들 때 까닭을 알려 주며 거절한다.
+        git.run(Files.createDirectories(directory.resolve("nested")), "init", "--quiet")
+        directory.resolve("nested/b.txt").writeText("저장소")
+        val mine: List<String> = manager.changedFiles(task)
+        manager.discardChangesExcept(task, mine)
+        assertEquals(mine, manager.changedFiles(task))
+
+        // 검증이 남긴 것.
+        val outside: Path = Files.createDirectories(temp.resolve("outside")).resolve("keep.txt").apply { writeText("남을 파일") }
+        directory.resolve("*.txt").writeText("바뀜")
+        Files.delete(directory.resolve("gone.txt"))
+        FileSystemUtils.deleteRecursively(directory.resolve("sub"))
+        Files.createSymbolicLink(directory.resolve("sub"), outside.parent)
+        directory.resolve("hs_err_pid1.log").writeText("crash")
+        git.run(Files.createDirectories(directory.resolve("inner")), "init", "--quiet")
+        directory.resolve("inner/a.txt").writeText("a")
+        Files.createSymbolicLink(directory.resolve("latest.log"), Path.of("/nowhere/run1.log"))
+        // 고친 파일이 있는 폴더와 그 안의 폴더를 git 저장소로 만들었다.
+        git.run(directory.resolve("module/deep"), "init", "--quiet")
+        git.run(directory.resolve("module"), "init", "--quiet")
+        // 고친 폴더를 가리키는 link를 진짜 폴더로 바꾸었다. link를 되돌린 뒤에 지우면 고친 파일이 지워진다.
+        Files.delete(directory.resolve("link"))
+        Files.createDirectories(directory.resolve("link")).resolve("a.txt").writeText("복사한 것")
+        // .gitignore를 지우면 그것이 빼던 파일이 나온다.
+        Files.createDirectories(directory.resolve("cache")).resolve(".gitignore").writeText("*\n!.gitignore\n")
+        directory.resolve("cache/x").writeText("x")
+
+        manager.discardChangesExcept(task, mine)
+
+        assertEquals(mine, manager.changedFiles(task))
+        assertEquals("고친 내용", directory.resolve("file.txt").readText())
+        assertEquals("새 폴더", directory.resolve("module/a.txt").readText())
+        assertTrue(Files.isSymbolicLink(directory.resolve("link")))
+        assertEquals("더 안쪽", directory.resolve("module/deep/b.txt").readText())
+        assertEquals("저장소", directory.resolve("nested/b.txt").readText())
+        listOf("*.txt", "gone.txt", "sub/deep.txt").forEach { assertEquals("원래", directory.resolve(it).readText()) }
+        assertEquals("남을 파일", outside.readText())
+    }
+
+    @Test
     @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
     fun findsChangedFiles() {
         listOf("old name.txt", "gone/a.txt").forEach {

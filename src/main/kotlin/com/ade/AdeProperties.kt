@@ -39,7 +39,7 @@ class AdeProperties(
         val outageLimit: Duration = Duration.ofHours(2),
         // 이 서버가 함께 실행하는 작업의 수.
         val concurrency: Int = 1,
-        // PR 하나에서 CI 실패를 스스로 고치는 횟수. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 0이면 고치지 않는다.
+        // PR 하나에서 CI 실패를 스스로 고치는 횟수. PR을 열기 전의 검증도 이만큼 따로 고친다. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 0이면 고치지 않는다.
         val maxFixes: Int = 2,
         // 디스크에 이보다 적게 남으면 새 작업을 시작하지 않는다. 0이면 보지 않는다.
         val minFreeDisk: DataSize = DataSize.ofGigabytes(5),

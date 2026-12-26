@@ -289,6 +289,13 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 고치기로 만든 작업 공간이 시작한 commit.
     val startedFrom: MutableList<String> = CopyOnWriteArrayList()
 
+    // 앞의 시도가 고친 것을 이어받은 작업의 id.
+    val keptChanges: MutableList<String> = CopyOnWriteArrayList()
+
+    // 실패한 검증이 남긴 것을 치울 때 할 일. 남겨 둘 파일을 받는다.
+    @Volatile
+    var onDiscard: (List<String>) -> Unit = {}
+
     @Volatile
     lateinit var onRemove: () -> Unit
 
@@ -303,18 +310,21 @@ class FakeWorkspaceManager : WorkspaceManager {
         freeSpace = DataSize.ofGigabytes(100)
         remaining.clear()
         startedFrom.clear()
+        keptChanges.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
         isPushed = false
         onRemove = {}
+        onDiscard = {}
     }
 
     override fun push(task: Task, message: String, fix: TaskFix?): Boolean = push.invoke()
 
     override fun isPushed(task: Task, fix: TaskFix): Boolean = isPushed
 
-    override fun prepare(task: Task, fix: TaskFix?): Workspace {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace {
         fix?.let { startedFrom += it.headCommit }
+        if (keepChanges && exists(task)) keptChanges += task.id.value
         remaining += task.id.value
         return get(task)
     }
@@ -328,6 +338,8 @@ class FakeWorkspaceManager : WorkspaceManager {
     override fun get(task: Task) = Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
 
     override fun changedFiles(task: Task): List<String> = changedFiles
+
+    override fun discardChangesExcept(task: Task, files: List<String>) = onDiscard(files)
 
     override fun removeIgnoredFiles(task: Task) {}
 

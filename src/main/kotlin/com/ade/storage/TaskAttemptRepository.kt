@@ -103,10 +103,12 @@ class TaskAttemptRepository(
     }
 
     // 이 시도의 결과를 다시 쓰지 않게 표시하고 이유를 남긴다. 작업에 적은 이유는 다시 맡기면 지워진다.
-    fun reject(id: AttemptId, reason: String) {
+    // checkFailure는 통과하지 못한 검증과 그 출력이다. 검증 때문이 아니면 없다.
+    fun reject(id: AttemptId, reason: String, checkFailure: String? = null) {
         val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
         entity.rejected = true
         entity.failureReason = reason.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
+        entity.checkFailure = checkFailure
         entityManager.flush()
     }
 
@@ -147,6 +149,7 @@ class TaskAttemptRepository(
         quotas = entity.quotas.map { it.toQuota() },
         checks = entity.checks.map { it.toPassedCheck() },
         rejected = entity.rejected,
+        checkFailure = entity.checkFailure,
         fixNumber = entity.fixNumber,
     )
 }

@@ -17,20 +17,22 @@ class ChangeVerifier(
     private val checkRunner: CheckRunner,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
-    private val attemptRejecter: AttemptRejecter,
+    private val failedCheckRecorder: FailedCheckRecorder,
     private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 모두 통과하면 통과한 검증을 시도에 저장하고 true다. 바뀐 파일에 맞는 것이 없으면 통과한 것으로 보고 빈 목록을 저장한다.
-    // 하나라도 통과하지 못하면 작업을 FAILED로, 취소를 받았으면 CANCELED로 끝내고 false다. 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
+    // 하나라도 통과하지 못하면 이어서 고치게 하거나 FAILED로 끝내고(FailedCheckRecorder), 취소를 받았으면 CANCELED로 끝내고 false다.
+    // 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
     fun verify(claimed: ClaimedTask): Boolean {
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
-        val failure: String? = try {
+        var changedFiles: List<String> = emptyList()
+        val failed: FailedCheck? = try {
             val repository: TargetRepository = targetRepositories.get(task.repo)
-            val changedFiles: List<String> = workspaceManager.changedFiles(task)
+            changedFiles = workspaceManager.changedFiles(task)
             val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
             if (runs.isNotEmpty()) {
@@ -43,7 +45,7 @@ class ChangeVerifier(
             else runs.firstNotNullOfOrNull { run ->
                 val result: CheckResult? = outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
-                if (result?.passed == false) describe("검증에 실패했습니다.", run, result) else null
+                if (result?.passed == false) FailedCheck(run, result) else null
             }
         } catch (e: DownloadUnavailableException) {
             // agent의 결과는 버리지 않는다. 다시 맡기면 agent를 실행하지 않고 검증부터 한다.
@@ -67,12 +69,24 @@ class ChangeVerifier(
             taskMover.move(task, TaskStatus.CANCELED)
             return false
         }
-        if (failure != null) {
-            attemptRejecter.reject(claimed.task, TaskFailure(FailureCause.CHECK_FAILED, failure))
+        if (failed != null) {
+            discardLeftovers(task, changedFiles)
+            val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
+            failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output)
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }
         return true
+    }
+
+    // 실패한 검증이 남긴 것을 다음 agent가 앞에서 고친 것으로 알지 않게 한다. 치우지 못해도 무엇이 실패했는지는 남긴다.
+    private fun discardLeftovers(task: Task, changedFiles: List<String>) {
+        try {
+            workspaceManager.discardChangesExcept(task, changedFiles)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("실패한 검증이 남긴 파일을 치우지 못했다: task={}", task.id.value, e)
+        }
     }
 
     // 라이브러리를 받지 못해 실패했으면 DownloadUnavailableException이다. 고친 코드가 잘못됐는지는 아직 모른다.
@@ -95,9 +109,14 @@ class ChangeVerifier(
     private fun describe(message: String, run: CheckRun, failed: CheckResult): String =
         "$message ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
 
+    private class FailedCheck(val run: CheckRun, val result: CheckResult)
+
     companion object {
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
         private const val MAX_COMMAND_LENGTH = 150
+
+        // 다음 agent에게는 원인을 찾을 만큼 넘긴다.
+        private const val MAX_AGENT_OUTPUT_LENGTH = 10_000
     }
 }

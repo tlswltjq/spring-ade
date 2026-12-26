@@ -89,6 +89,9 @@ class TaskAttemptEntity(
     @Column(name = "rejected", nullable = false)
     var rejected: Boolean = false,
 
+    @Column(name = "check_failure", columnDefinition = "mediumtext")
+    var checkFailure: String? = null,
+
     @Column(name = "fix_number", nullable = false)
     val fixNumber: Int = 0,
 ) {

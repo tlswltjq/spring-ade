@@ -11,6 +11,7 @@ class TaskPreparer(
     private val promptWriter: PromptWriter,
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
+    private val taskReader: TaskReader,
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
@@ -21,8 +22,10 @@ class TaskPreparer(
             ?: throw TaskPreparationException("설정(ade.repositories)에서 빠진 저장소입니다.")
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
-        val prompt: String = promptWriter.write(claimed.task, fix)
+        val checkFailure: CheckFailure? = taskReader.readHistory(claimed.task.id).findCheckFailureBefore(claimed.attempt)
+        val prompt: String = promptWriter.write(claimed.task, fix, checkFailure)
         agentContainers.prepare(repository.runtime, claimed.cancel)
-        return AgentJob(claimed.attempt, assignment, workspaceManager.prepare(claimed.task, fix), repository.runtime, prompt, claimed.cancel)
+        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = checkFailure?.workspaceKept == true)
+        return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, prompt, claimed.cancel)
     }
 }

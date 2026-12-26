@@ -44,6 +44,7 @@ class PromptWriterTest {
         val prompt: String = promptWriter(AgentRuntime("image"), listOf(check("libs"), check("order", "libs", "gradle"), check("e2e", "order"))).write(task())
         assertTrue("쓸 수 없다. 끝나면 서버가" in prompt, prompt)
         assertTrue("기대는 관계는 이렇다: `order`는 `libs` `gradle`에, `e2e`는 `order`에 기댄다. 이어진 것도 따라간다." in prompt, prompt)
+        assertTrue("반복문(`for`)으로 묶으면 거절된다." in prompt, prompt)
     }
 
     @Test
@@ -157,6 +158,24 @@ class PromptWriterTest {
 
         listOf("# 할 일: PR의 댓글로 시킨 것", "git diff pr-base HEAD", "/ade 이름을 바꾼다", "# 배경: 이 PR이 맡은 이슈 #12").forEach { assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt") }
         assertFalse(prompt.contains("CI"))
+    }
+
+    @Test
+    @DisplayName("앞의 시도가 통과하지 못한 검증이 있으면 그 출력을 넣고 이어서 고치게 한다. 할 일은 그대로다")
+    fun writesCheckFailure() {
+        issue(12, "로그인을 고친다")
+
+        val prompt: String = promptWriter.write(task(), checkFailure = CheckFailure("auth에서 ./gradlew test: exit 1\n```\nLoginTest 실패", workspaceKept = true))
+
+        listOf("# 먼저 볼 것: 지난번에 통과하지 못한 검증", "\n````\nauth에서 ./gradlew test: exit 1\n```\nLoginTest 실패\n````\n", "# 할 일: 이슈 #12").forEach {
+            assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
+        }
+        assertFalse(promptWriter.write(task()).contains("지난번에"))
+
+        // "아래의 일"이 배경인 이슈가 아니라 시킨 일이어야 한다.
+        val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
+        val headings: List<String> = promptWriter.write(task(), fix, CheckFailure("실패", workspaceKept = true)).lines().filter { it.startsWith("# ") }
+        assertEquals(listOf("# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
     }
 
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {

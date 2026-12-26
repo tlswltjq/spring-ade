@@ -28,8 +28,10 @@ class AttemptRecord(
     val quotas: List<QuotaUsage>,
     // 서버가 실행해 통과한 검증. 실행한 순서다.
     val checks: List<PassedCheck>,
-    // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과는 다시 쓰지 않는다.
+    // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과로는 PR을 열지 않는다. 검증에 실패한 것이면 고친 파일만 다음 시도가 이어받는다.
     val rejected: Boolean,
+    // 통과하지 못한 검증과 그 출력. 검증에 실패한 시도에만 있다.
+    val checkFailure: String?,
     // 무슨 일을 한 시도인지. 뜻은 Task.fixNumber와 같다.
     val fixNumber: Int = 0,
 ) {
@@ -41,4 +43,19 @@ class AttemptRecord(
 class TaskHistory(
     val task: Task,
     val attempts: List<AttemptRecord>,
+) {
+    // 이 시도가 이어서 고칠 실패. 같은 일을 한 앞의 시도에서 agent가 마지막으로 끝낸 것이 검증을 통과하지 못했을 때만 있다.
+    fun findCheckFailureBefore(attempt: TaskAttempt): CheckFailure? {
+        val previous: List<AttemptRecord> = attempts.filter { it.number < attempt.number && it.fixNumber == attempt.fixNumber }
+        val output: String = previous.lastOrNull { it.status == AttemptStatus.SUCCEEDED }?.checkFailure ?: return null
+        return CheckFailure(output, workspaceKept = previous.last().checkFailure != null)
+    }
+}
+
+// 앞의 시도에서 통과하지 못한 검증.
+class CheckFailure(
+    // 어느 폴더의 무슨 명령이었는지와 그 출력.
+    val output: String,
+    // 그때 고친 것이 작업 공간에 있다. 그 뒤의 시도가 도중에 끝났으면 작업 공간을 치워 없다.
+    val workspaceKept: Boolean,
 )

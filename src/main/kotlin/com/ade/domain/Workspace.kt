@@ -17,7 +17,8 @@ interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     // fix가 있으면 기준 branch가 아니라 PR의 마지막 commit에서 시작한다. 그것이 고치려던 commit이 아니면 FixDroppedException이다.
     // 이때 agent에게 보여 줄 git 저장소에는 PR이 갈라져 나온 commit도 branch PULL_REQUEST_BASE로 들어 있다.
-    fun prepare(task: Task, fix: TaskFix? = null): Workspace
+    // keepChanges면 남아 있는 작업 공간을 고친 것까지 그대로 쓴다. 시작할 commit이 그때와 다르거나 작업 공간이 없으면 새로 만든다.
+    fun prepare(task: Task, fix: TaskFix? = null, keepChanges: Boolean = false): Workspace
 
     // 작업 공간이 남아 있는 작업.
     fun findAll(): List<TaskId>
@@ -31,6 +32,10 @@ interface WorkspaceManager {
     // 시작한 뒤 바뀐 파일의 경로. 만들거나 지운 파일도 든다. 저장소의 .gitignore가 빼는 파일과 submodule의 변경은 들지 않는다.
     // push할 때도 이 파일만 commit한다.
     fun changedFiles(task: Task): List<String>
+
+    // 바뀐 파일 가운데 files에 없는 것을 시작한 commit의 내용으로 되돌린다. 새로 생긴 것은 지운다.
+    // 실패한 검증이 남긴 것(예: crash 기록)을 치우는 데 쓴다. 두면 이어서 고친 결과에 섞여 push된다.
+    fun discardChangesExcept(task: Task, files: List<String>)
 
     // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
     fun removeIgnoredFiles(task: Task)
