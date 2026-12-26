@@ -72,12 +72,13 @@ class PromptWriter(
     ).joinToString("") { "$it " }
 
     // 고치지 않은 폴더의 검증이 실패하는 것은 agent가 짐작하기 어렵다. 관계를 알려 주고 스스로 돌려 보게 한다.
+    // Claude Code는 반복문으로 묶은 명령을 허용 목록과 맞춰 보지 못해 거절한다. 폴더가 여럿이면 그렇게 쓰기 쉬워 미리 말해 둔다.
     private fun describe(checks: List<Check>): String {
         val relations: List<String> = checks.filter { it.dependsOn.isNotEmpty() }.map { "${quote(it.paths)}는 ${quote(it.dependsOn)}에" }
         if (relations.isEmpty()) return ""
         return " 끝나면 서버가 바뀐 폴더만이 아니라 거기에 기대는 폴더에서도 테스트를 돌리고, 하나라도 실패하면 push하지 않는다. " +
             "기대는 관계는 이렇다: ${relations.joinToString(", ")} 기댄다. 이어진 것도 따라간다. " +
-            "그런 것을 고쳤으면 기대는 폴더에서도 확인하고, 고친 것 때문에 거기가 깨지면 맡은 범위 밖이어도 함께 맞춘다."
+            "그런 것을 고쳤으면 기대는 폴더에서도 확인한다. 폴더마다 명령을 따로 실행한다. 반복문(`for`)으로 묶으면 거절된다. 고친 것 때문에 거기가 깨지면 맡은 범위 밖이어도 함께 맞춘다."
     }
 
     private fun quote(paths: List<String>): String = paths.joinToString(" ") { "`$it`" }

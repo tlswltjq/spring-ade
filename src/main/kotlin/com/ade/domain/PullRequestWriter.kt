@@ -129,6 +129,8 @@ class PullRequestWriter {
             appendLine("- 작업: `${task.id.value}`")
             appendLine("- agent: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
             appendUsage(attempt.usage)
+            val repairs: Int = history.attempts.count { it.checkFailure != null }
+            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 token은 마지막 시도의 것이다")
             appendLine()
 
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
