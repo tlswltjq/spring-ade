@@ -54,7 +54,7 @@ class AgentApiTest(
             json.readTree(
                 """
                 {"name":"backend","version":1,"executor":"CLAUDE_CLI","model":"m1","role":null,
-                 "allowedTools":["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)"],
+                 "allowedTools":["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)","Bash(rm *)","Bash(mv *)"],
                  "selection":"FIXED","resources":["claude-main"],"timeLimitMinutes":30,"budgetUsd":5,"fallback":null}
                 """,
             ),
@@ -213,7 +213,7 @@ class AgentApiTest(
 
         // 적지 않았을 때의 도구는 CLAUDE_CLI와 같다.
         val defaults: JsonNode = put("codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"]}""")
-        assertEquals("""["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)"]""", defaults["allowedTools"].toString())
+        assertEquals("""["Read","Edit","Write","Bash(./gradlew *)","Bash(git status *)","Bash(git diff *)","Bash(rm *)","Bash(mv *)"]""", defaults["allowedTools"].toString())
         put("codex", body("\"Bash\",\"Bash(./gradlew -p auth test)\""))
 
         assertEquals(201, submit("""{"repo":"octo/sample","issue":1,"agent":"codex"}""").statusCode())

@@ -71,7 +71,9 @@ class AgentRequest(
 
     companion object {
         // 도구를 정해 두지 않은 실행기(CLAUDE_CLI, CODEX_CLI)의 기본값.
-        private val DEFAULT_TOOLS = listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)")
+        // rm과 mv가 없으면 파일을 지우거나 옮기는 이슈를 끝내지 못한다. ./gradlew로 무엇이든 실행할 수 있어, 빼도 더 안전해지지 않는다. 경계는 container다.
+        private val DEFAULT_TOOLS =
+            listOf("Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)", "Bash(rm *)", "Bash(mv *)")
         private val DEFAULT_TIME_LIMIT: Duration = Duration.ofMinutes(30)
         private val DEFAULT_BUDGET = BigDecimal(5)
     }

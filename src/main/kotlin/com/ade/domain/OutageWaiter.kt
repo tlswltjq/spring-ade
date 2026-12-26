@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// GitHub나 DB에 잠시 닿지 않으면 기다렸다가 다시 한다. 그동안 작업이 하나씩 실패로 끝나거나, 끝난 agent의 결과를 잃지 않게 한다.
+// GitHub나 DB, 라이브러리를 받는 곳에 잠시 닿지 않으면 기다렸다가 다시 한다. 그동안 작업이 하나씩 실패로 끝나거나, 끝난 agent의 결과를 잃지 않게 한다.
 // 다른 실패는 기다려도 같으므로 바로 던진다.
 @Component
 class OutageWaiter(
@@ -26,14 +26,14 @@ class OutageWaiter(
                 return action()
             } catch (e: Exception) {
                 rethrowIfInterrupted(e)
-                if (e !is GitHubUnavailableException && !isDatabaseOutage(e)) throw e
+                if (e !is GitHubUnavailableException && e !is DownloadUnavailableException && !isDatabaseOutage(e)) throw e
                 e
             }
             val wait: Duration = maxOf(delay, (outage as? GitHubUnavailableException)?.retryAfter ?: Duration.ZERO)
             // 하다가 실패하기까지 걸린 시간도 센다. DB는 한 번에 30초쯤 걸린다.
             if (Duration.ofNanos(System.nanoTime() - startedAt) + wait > policy.outageLimit) throw outage
             // 오래 이어지면 되풀이된다. stack trace는 끝내 하지 못했을 때 부르는 쪽이 남긴다.
-            log.warn("GitHub나 DB에 닿지 않는다. {}초 뒤에 다시 한다: {}", wait.toSeconds(), outage.message)
+            log.warn("밖에 닿지 않는다. {}초 뒤에 다시 한다: {}", wait.toSeconds(), outage.message)
             if (!sleep(wait, isCanceled)) throw outage
             delay = minOf(delay.multipliedBy(2), MAX_DELAY)
         }
@@ -56,7 +56,7 @@ class OutageWaiter(
             if (isCanceled()) return false
             Thread.sleep(minOf(CANCEL_CHECK, Duration.ofNanos(maxOf(end - System.nanoTime(), 0))))
         }
-        return true
+        return !isCanceled()
     }
 
     companion object {

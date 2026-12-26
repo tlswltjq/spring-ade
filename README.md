@@ -58,7 +58,7 @@ ade:
     concurrency: 1    # 이 서버가 함께 실행하는 작업의 수. 기본값이다. 자원마다의 동시 실행 수도 넘지 않는다.
     interval: 1s      # 작업 하나를 꺼내 본 뒤 쉬는 시간. 기본값이다.
     max-interruptions: 3     # agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 FAILED로 끝낸다. 기본값이다.
-    outage-limit: 2h  # GitHub나 DB에 닿지 않을 때 기다리는 시간. 넘으면 하던 작업을 FAILED로 끝낸다. 기본값이다.
+    outage-limit: 2h  # GitHub나 DB, 라이브러리를 받는 곳에 닿지 않을 때 기다리는 시간. 넘으면 하던 작업을 FAILED로 끝낸다. 기본값이다.
     min-free-disk: 5GB  # 디스크에 이보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 기본값이다. 0B면 보지 않는다.
   resources:                  # 아래의 "자원"
     - name: claude-main
@@ -198,7 +198,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
   "model": "<모델 이름>",
   "resources": ["claude-main"],
   "role": "Kotlin과 Spring으로 서버를 만드는 개발자다.",
-  "allowedTools": ["Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)"],
+  "allowedTools": ["Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)", "Bash(rm *)", "Bash(mv *)"],
   "timeLimitMinutes": 30,
   "budgetUsd": 5
 }'
@@ -241,7 +241,8 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
   - 구독에 다른 작업이 돌고 있어 자리가 없을 때도 넘어간다. API key에 돈을 쓰기보다 기다리는 것이 나으면 적지 않는다.
   - 먼저 등록한, 작업을 맡는 에이전트만 적을 수 있다. 따라가면 자기에게 돌아오는 연결은 422다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `fallback`이 맡고, 없으면 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
-- `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 파일을 지우거나 옮기는 명령도 거절하므로, 필요하면 `Bash(rm *)`, `Bash(mv *)`를 더한다.
+- `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 직접 적을 때 `Bash(rm *)`, `Bash(mv *)`를 빼면 파일을 지우거나 옮기지 못한다.
+- `CLAUDE_CLI`가 실행하는 명령 하나는 10분(`timeLimitMinutes`가 더 짧으면 그 시간)이 지나면 끊는다. agent는 명령마다 `timeLimitMinutes`까지 늘릴 수 있다.
 - 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
 
 ### Codex의 도구
@@ -333,7 +334,7 @@ docker compose -f docker/compose.yml up -d --wait
 
 ## 검증
 
-agent가 끝나면 서버가 정해 둔 명령을 직접 실행한다. agent가 테스트를 통과했다고 적은 말은 믿지 않는다. 하나라도 실패하면 commit과 push 없이 `FAILED`로 끝나고, 실패한 명령과 출력의 끝부분이 `failureReason`에 남는다.
+agent가 끝나면 서버가 정해 둔 명령을 직접 실행한다. agent가 테스트를 통과했다고 적은 말은 믿지 않는다. 하나라도 실패하면 commit과 push 없이 `FAILED`로 끝나고, 실패한 명령, 실패한 테스트의 이름, 출력의 끝부분이 `failureReason`에 남는다.
 
 ```yaml
 ade:
@@ -353,6 +354,7 @@ ade:
 - agent와 같은 image와 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
 - `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`). `&&`로 이은 명령은 앞쪽이 실패해도 멈추지 않으므로 줄을 나눠 적는다.
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
+- 라이브러리나 Gradle을 받다가 연결이 끊기거나 호출 한도(429)에 걸려 실패했으면 고친 코드의 잘못으로 보지 않는다. 기다렸다가 그 검증만 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. `outage-limit`이 넘으면 `FAILED`로 끝내고, 다시 맡기면 agent를 실행하지 않고 검증부터 한다. Gradle의 문구로 알아보므로, 다른 도구가 받지 못한 것과 Gradle plugin 자체를 받지 못한 것은 가리지 못하고 검증 실패로 끝낸다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
 - 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
 - DB가 필요한 테스트도 돈다. 테스트가 Testcontainers로 띄우는 `mysql:8.4`만 된다([테스트용 DB](#테스트용-db)). 다른 DB나 `docker` 명령이 필요한 테스트는 PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
