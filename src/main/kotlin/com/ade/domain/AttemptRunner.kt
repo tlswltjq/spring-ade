@@ -53,7 +53,7 @@ class AttemptRunner(
                 result.outcome == AgentOutcome.SUCCEEDED -> {}
                 // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
                 result.outcome == AgentOutcome.LIMIT_EXCEEDED -> taskMover.move(claimed.task, TaskStatus.QUEUED)
-                else -> taskMover.move(claimed.task, TaskStatus.FAILED, TaskFailure(causeOf(result), result.failureReason ?: NO_REASON))
+                else -> taskMover.move(claimed.task, TaskStatus.FAILED, TaskFailure(causeOf(result), reasonOf(result, assignment)))
             }
         }
         if (result.outcome != AgentOutcome.SUCCEEDED) {
@@ -94,6 +94,9 @@ class AttemptRunner(
         !result.agentStarted -> FailureCause.PREPARATION
         else -> FailureCause.AGENT
     }
+
+    private fun reasonOf(result: AgentResult, assignment: AgentAssignment): String =
+        listOfNotNull(result.failureReason ?: NO_REASON, assignment.budgetNote.takeIf { result.outcome == AgentOutcome.BUDGET_EXCEEDED }).joinToString(" ")
 
     companion object {
         private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)

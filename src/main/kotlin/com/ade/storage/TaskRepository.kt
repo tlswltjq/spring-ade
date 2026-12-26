@@ -97,6 +97,11 @@ class TaskRepository(
         ) == 1
     }
 
+    // 지금까지의 시도가 쓴 금액을 작업의 상한에서 세지 않게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    fun restartBudget(id: TaskId) {
+        taskJpaRepository.restartBudget(id.value)
+    }
+
     // RUNNING인 작업의 취소를 받는다. RUNNING이 아니거나 이미 취소를 막았으면 false다.
     fun requestCancel(id: TaskId, updatedAt: Instant): Boolean = taskJpaRepository.requestCancel(id.value, updatedAt) == 1
 

@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.TaskFixRepository
+import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import org.slf4j.Logger
@@ -13,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class FixStarter(
+    private val taskRepository: TaskRepository,
     private val taskFixRepository: TaskFixRepository,
     private val taskMover: TaskMover,
     private val transactionTemplate: TransactionTemplate,
@@ -27,6 +29,8 @@ class FixStarter(
             // 상태를 먼저 바꿔 작업의 행을 잠근다. 다른 일이 먼저 시작됐으면 여기서 멈춘다.
             transactionTemplate.executeWithoutResult {
                 taskMover.startFix(task, fix.number)
+                // CI 실패는 서버가 스스로 고치는 것이라, 앞에서 쓴 금액에 이어서 센다.
+                if (cause is FixCause.ReviewRequest) taskRepository.restartBudget(task.id)
                 taskFixRepository.append(fix)
             }
             log.info("PR을 고친다: task={}, commit={}, 이유={}", task.id.value, headCommit, cause.kind)

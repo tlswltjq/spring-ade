@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import java.math.BigDecimal
 import java.time.Instant
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
@@ -18,6 +19,17 @@ interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
         nativeQuery = true,
     )
     fun findResumableTaskIds(): List<String>
+
+    // 비용을 모르는 모델과 시도는 들지 않는다.
+    @Query(
+        """
+        select coalesce(sum(u.estimated_cost_usd), 0)
+          from task t join task_attempt a on a.task_id = t.id join task_attempt_usage u on u.attempt_id = a.id
+         where t.id = :taskId and a.attempt_number > t.budget_after_attempt
+        """,
+        nativeQuery = true,
+    )
+    fun sumCosts(taskId: String): BigDecimal
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

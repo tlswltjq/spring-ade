@@ -124,7 +124,7 @@ class PreflightTest(
     @Test
     @DisplayName("서버가 뜨지 못하는 worker의 설정을 모두 찾는다")
     fun findsWorkerSettingsServerRejects() {
-        val settings: Settings = load("ade:\n  worker:\n    max-fixes: -1\n    interval: secret-1\n    pull-request-interval: 0s\n    initial-delay: 5s\n  metrics:\n    interval: 1분\n")
+        val settings: Settings = load("ade:\n  worker:\n    max-fixes: -1\n    task-budget-usd: 0\n    interval: secret-1\n    pull-request-interval: 0s\n    initial-delay: 5s\n  metrics:\n    interval: 1분\n")
 
         val found: List<String> = SettingsCheck(settings, temp).run().filter { it.level == Level.FAIL }.map { it.message }
 
@@ -132,11 +132,12 @@ class PreflightTest(
         assertEquals(
             listOf(
                 "ade.worker.max-fixes는 0 이상이어야 합니다.",
+                "ade.worker.task-budget-usd는 0.01 이상이어야 합니다.",
                 "ade.worker.interval이 0보다 큰 시간이 아닙니다.",
                 "ade.worker.pull-request-interval이 0보다 큰 시간이 아닙니다.",
                 "ade.metrics.interval이 0보다 큰 시간이 아닙니다.",
             ),
-            found.takeLast(4),
+            found.takeLast(5),
         )
 
         // 값을 비우면 기본값이 되지 않는다. 서버가 시간으로 읽지 못한다. 1m30s는 worker.interval만 받지 않는다.
