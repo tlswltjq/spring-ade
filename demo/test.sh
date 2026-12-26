@@ -58,6 +58,7 @@ say "PR에 댓글로 시킨다"
 comment pull/1 "/ade 바꾼 이유를 문서에도 적어 줘"
 until_ok "댓글로 시킨 것을 했다" task 101 '.fixes[1].result == "PUSHED"'
 until_ok "PR에 답을 달았다" page pull/1 "docs/101.md를 더했다"
+until_ok "더한 commit의 CI도 통과했다" page pull/1 "CI 통과"
 curl --fail --silent --show-error -X POST "$github/pull/1/merge"
 until_ok "병합한 것을 알아챘다" task 101 '.pullRequest.state == "MERGED"'
 
