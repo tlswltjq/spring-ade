@@ -21,8 +21,15 @@ class CheckOutput(text: String) {
         return head + SEPARATOR + lastOf(trimmed, maxLength - head.length - SEPARATOR.length)
     }
 
-    // 실패한 것만 모은 글. 다시 CheckOutput으로 읽으면 같은 실패를 찾는다. 뒤에 다른 글을 이어도 그 글을 이유로 읽지 않게 한 줄을 비운다.
-    fun failureLines(): String = failures.joinToString("") { listOfNotNull(it.title, it.reason).joinToString("\n", postfix = "\n\n") }
+    val hasFailures: Boolean get() = failures.isNotEmpty()
+
+    // 실패마다의 이름과 이유. 이어 붙여 다시 읽어도 같은 실패를 찾는다. 뒤에 오는 글을 이유로 읽지 않게 한 줄을 비운다. 긴 것 하나가 나머지를 밀어내지 않게 줄마다 줄인다.
+    fun describeFailures(maxLineLength: Int): List<String> = failures.map { failure ->
+        val title: String = failure.title.takeIf { it.length <= maxLineLength }
+            // 테스트의 이름은 끝의 말로 알아본다.
+            ?: if (failure.title.endsWith(TITLE_END)) failure.title.take(maxLineLength - TITLE_END.length) + TITLE_END else failure.title.take(maxLineLength)
+        listOfNotNull(title, failure.reason?.take(maxLineLength)).joinToString("\n", postfix = "\n\n")
+    }
 
     // 글자 하나가 둘로 나뉘는 곳(이모지)에서 자르지 않는다.
     private fun lastOf(text: String, length: Int): String = text.takeLast(length).dropWhile { it.isLowSurrogate() }
@@ -43,7 +50,7 @@ class CheckOutput(text: String) {
     private fun findFailures(): List<Failure> = lines.mapIndexedNotNull { index, line ->
         when {
             line.startsWith("e: ") -> Failure(line.trimEnd(), reason = null)
-            line.trimEnd().endsWith(" FAILED") && " > " in line && !line.startsWith(">") && !line.first().isWhitespace() ->
+            line.trimEnd().endsWith(TITLE_END) && " > " in line && !line.startsWith(">") && !line.first().isWhitespace() ->
                 Failure(line.trimEnd(), lines.getOrNull(index + 1)?.takeIf { it.isNotBlank() && it.first().isWhitespace() }?.trimEnd())
             else -> null
         }
@@ -75,6 +82,7 @@ class CheckOutput(text: String) {
     private class Failure(val title: String, val reason: String?)
 
     companion object {
+        private const val TITLE_END = " FAILED"
         private const val SEPARATOR = "\n…\n"
         private const val REASON = "* What went wrong:"
         private const val CAUSE_LINES = 4

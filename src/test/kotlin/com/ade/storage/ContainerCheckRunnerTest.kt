@@ -94,6 +94,22 @@ class ContainerCheckRunnerTest(
     }
 
     @Test
+    @DisplayName("실패한 테스트의 이름에서 잘리게 되어도 이유까지 남기고, 이유가 아주 길어도 다른 실패를 밀어내지 않는다")
+    fun keepsReasonAtCut() {
+        val title = "OrderTest > pays() FAILED\n"
+        val reason = "    AssertionError: ${"7".repeat(9_000)}\n"
+        val earlier: String = (1..60).joinToString("") { "OrderTest > case$it() FAILED\n$reason" }.take(190_000).substringBeforeLast("OrderTest")
+        val rest: String = "    INFO log\n".repeat(20_000).take(200_000 - title.length / 2 - reason.length)
+        Files.writeString(directory.resolve("log.txt"), "$earlier$title$reason$rest")
+
+        val output: String = run("cat log.txt; exit 1").output
+
+        assertTrue("OrderTest > case1() FAILED\n    AssertionError: 777" in output, output.take(200))
+        assertTrue("$title    AssertionError: 777" in output, output.take(50_000).takeLast(200))
+        assertTrue(output.length <= 250_000)
+    }
+
+    @Test
     @DisplayName("agent가 파일에 적은 인증 정보가 출력에 나와도 가린다")
     fun masksCredentials() {
         Files.writeString(directory.resolve("leak.txt"), "token은 agent-secret이다")
