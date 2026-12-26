@@ -143,7 +143,8 @@ class DockerAgentContainers(
 
             val proxy = "http://${place.proxyHost}:${settings.proxyPort}"
             listOf("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy").forEach { addAll(listOf("--env", "$it=$proxy")) }
-            listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1")) }
+            // 저장소의 테스트가 같은 container에 띄운 서버에는 proxy를 거치지 않고 닿는다. Node와 Python은 이 변수를 읽는다. IPv6는 도구마다 적는 법이 다르다.
+            listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1,0.0.0.0,::1,[::1]")) }
             // 이름만 적으면 docker가 자기 환경 변수에서 값을 읽는다. 값은 명령의 인자로 남지 않는다.
             environment.keys.forEach { addAll(listOf("--env", it)) }
 

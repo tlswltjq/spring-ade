@@ -311,7 +311,7 @@ docker run --rm -it ade-agent claude setup-token
 container에서 보이는 것과 할 수 있는 것은 이렇다.
 
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
-- **network**: 저장소의 [실행 환경](#실행-환경)에 허용한 주소만 연결된다. Java의 것은 [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에 있다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
+- **network**: 저장소의 [실행 환경](#실행-환경)에 허용한 주소만 연결된다. Java의 것은 [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에 있다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`(`ade-proxy-node`, `ade-proxy-python`)에서 본다.
 - **작업 사이에 남는 것**: 받은 라이브러리만 남는다. Java면 받은 Gradle과 의존성이 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. Node와 Python이면 `ade-node-downloads`, `ade-python-downloads`다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`, `ade-gradle-check-wrapper`). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업의 agent가 쓸 받아 둔 파일을 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 받아 둔 파일을 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`, npm registry에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
 - **agent에게 보여 주는 글**: 저장소에 권한이 있는 사람이 쓴 이슈와 댓글만이다. 그 안에서도 GitHub의 화면에 보이지 않는 HTML 주석은 뺀다. 남의 글을 옮겨 붙였을 때 모르는 지시가 넘어가지 않게 한다. 링크의 주소처럼 화면에 드러나지 않는 다른 곳의 글은 남고, 표 안의 주석도 남을 때가 있다. CI의 결과와 로그는 이 저장소의 branch에서 돈 것만 본다.
@@ -376,7 +376,16 @@ docker compose -f docker/compose.yml up -d --wait
           pytest
   ```
 
-- 다른 버전이나 도구가 필요하면 `ade-agent-node`나 `ade-agent-python`을 `FROM`으로 하는 image를 만들어 `image`에 적는다. 예를 들어 Node 26은 `COPY --from=node:26-slim /usr/local/bin/node /usr/local/bin/node`를 더한다. `runtime`은 그대로 적는다. 나가는 길은 image가 아니라 `runtime`이 정한다.
+- 다른 버전이나 도구가 필요하면 `ade-agent-node`나 `ade-agent-python`을 `FROM`으로 하는 image를 만들어 `image`에 적는다. `runtime`은 그대로 적는다. 나가는 길은 image가 아니라 `runtime`이 정한다. Node 26이면 이렇다. 뒤의 두 줄은 설치하면서 compile하는 라이브러리에 필요하다.
+
+  ```dockerfile
+  FROM ade-agent-node
+  COPY --from=node:26-slim /usr/local/bin/node /usr/local/bin/node
+  COPY --from=node:26-slim /usr/local/include/node /usr/local/include/node
+  RUN cd /home/agent/.cache/node-gyp && mv 24.* "$(node --version | tr -d v)"
+  ```
+
+- 에이전트를 등록할 때 `allowedTools`에 그 저장소의 명령을 적는다. 예를 들어 `Bash(npm *)`, `Bash(pytest *)`다. 적지 않으면 Gradle만 쓸 수 있어, agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
 - 저장소의 실행 환경은 하나다. Java와 Node를 함께 쓰는 저장소는 `ade-agent`에 Node를 더한 image를 만들고, `runtime: java`로 두고, `ADE_EXTRA_ALLOWED_HOSTS`에 `registry.npmjs.org`를 더한다. 그러면 모든 Java 저장소에서 npm registry에 닿는다.
 - 테스트용 DB는 Java에서만 확인했다.
 

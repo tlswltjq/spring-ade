@@ -162,7 +162,7 @@ docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목�
 ```
 docker compose -f docker/compose.yml down -v
 docker volume rm $(docker volume ls -q -f name=^ade-gradle -f name=^ade-node -f name=^ade-python)
-docker image rm $(docker image ls -q 'ade-agent*') ade-proxy
+docker image rm $(docker image ls --format '{{.Repository}}:{{.Tag}}' 'ade-agent*') ade-proxy
 rm -rf ~/.ade ade-local.yml
 ```
 
@@ -197,6 +197,7 @@ sudo ade setup
 
 - 새 버전이 DB의 모양을 바꾸지 않았으면 기록은 그대로다. 바꿨으면 기록도 올리기 전의 것으로 되돌린다. 어느 쪽인지 먼저 보여 주고 묻는다. 되돌린 기록은 [백업에서 되살린](../README.md#백업에서-되살리면) 것과 같다.
 - 고친 버전이 나오면 다시 `sudo ade update`를 한다.
+- Node와 Python의 image와 proxy는 아직 함께 올리거나 되돌리지 않는다. 쓰고 있으면 `/home/ade/spring-ade`에서 [실행 환경](../README.md#실행-환경)의 `build`를 하고 `restart proxy-node proxy-python`을 한다.
 - `rollback`이 있는 버전으로 처음 올릴 때는 돌아갈 버전이 없다. 그다음부터 된다.
 
 ### 디스크가 차면

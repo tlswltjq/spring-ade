@@ -144,6 +144,16 @@ class DockerAgentContainersTest(
     }
 
     @Test
+    @DisplayName("저장소의 테스트가 띄운 서버에는 proxy를 거치지 않고 닿는다")
+    fun reachesServerInSameContainer() {
+        val node = """require("http").createServer((_, r) => r.end("reached")).listen(8099, "0.0.0.0", async () => { for (const h of ["localhost", "127.0.0.1", "0.0.0.0"]) console.log(await (await fetch("http://" + h + ":8099")).text()); process.exit() })"""
+        val python = """import urllib.request as u; [print(u.urlopen("http://%s:8099" % h).status) for h in ("localhost", "127.0.0.1", "0.0.0.0")]"""
+
+        assertEquals("reached\n".repeat(3), run("node -e '$node'", runtime = NODE))
+        assertEquals("200\n".repeat(3), run("python -m http.server 8099 --bind 0.0.0.0 >/dev/null 2>&1 & sleep 2; python -c '$python'", runtime = PYTHON))
+    }
+
+    @Test
     @DisplayName("쓰는 실행 환경만 준비되어 있으면 된다")
     fun verifiesUsedRuntimes() {
         fun containers(runtime: AgentRuntime) = DockerAgentContainers(
