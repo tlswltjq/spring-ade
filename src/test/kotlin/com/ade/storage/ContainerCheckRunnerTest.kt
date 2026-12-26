@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.CancelSignal
+import com.ade.domain.CheckOutput
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
@@ -77,6 +78,35 @@ class ContainerCheckRunnerTest(
 
         assertTrue(result.output.length <= 200_000)
         assertTrue(result.output.endsWith("end"), result.output.takeLast(50))
+    }
+
+    @Test
+    @DisplayName("실패한 뒤의 출력이 아주 많아도 실패한 테스트의 이름과 이유는 남긴다")
+    fun keepsFailedTests() {
+        val log = "seq -f '    [Test worker] INFO log %g' 30000"
+
+        val output: String = run("$log; echo 'OrderTest > pays() FAILED'; echo '    AssertionError: 502'; $log; echo 'OrderTest > cancels() FAILED'; $log; echo '6 tests completed, 2 failed'; exit 1").output
+
+        assertTrue(output.startsWith("OrderTest > pays() FAILED\n    AssertionError: 502\n\nOrderTest > cancels() FAILED\n"), output.take(200))
+        assertTrue(output.endsWith("6 tests completed, 2 failed"), output.takeLast(50))
+        val summary: String = CheckOutput(output).summary(700)
+        assertTrue("OrderTest > pays() FAILED\n    AssertionError: 502" in summary && "OrderTest > cancels() FAILED" in summary, summary)
+    }
+
+    @Test
+    @DisplayName("실패한 테스트의 이름에서 잘리게 되어도 이유까지 남기고, 이유가 아주 길어도 다른 실패를 밀어내지 않는다")
+    fun keepsReasonAtCut() {
+        val title = "OrderTest > pays() FAILED\n"
+        val reason = "    AssertionError: ${"7".repeat(9_000)}\n"
+        val earlier: String = (1..60).joinToString("") { "OrderTest > case$it() FAILED\n$reason" }.take(190_000).substringBeforeLast("OrderTest")
+        val rest: String = "    INFO log\n".repeat(20_000).take(200_000 - title.length / 2 - reason.length)
+        Files.writeString(directory.resolve("log.txt"), "$earlier$title$reason$rest")
+
+        val output: String = run("cat log.txt; exit 1").output
+
+        assertTrue("OrderTest > case1() FAILED\n    AssertionError: 777" in output, output.take(200))
+        assertTrue("$title    AssertionError: 777" in output, output.take(50_000).takeLast(200))
+        assertTrue(output.length <= 250_000)
     }
 
     @Test
