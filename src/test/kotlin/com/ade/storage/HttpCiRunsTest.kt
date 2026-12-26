@@ -47,6 +47,21 @@ class HttpCiRunsTest {
     }
 
     @Test
+    @DisplayName("다른 사람이 fork에서 같은 commit으로 연 PR의 실행은 보지 않는다")
+    fun ignoresRunsOfForks() {
+        val own: String = run(1, number = 4, conclusion = "success")
+
+        assertEquals(CiStatus.PASSED, status(own, run(1, number = 5, conclusion = "failure", repo = "outsider/sample")))
+        assertEquals(CiStatus.PASSED, status(own, run(2, number = 5, conclusion = "failure", repo = null)))
+        assertNull(status(run(1, conclusion = "failure", repo = "outsider/sample")))
+
+        val connection: GitHubConnection = serve { address ->
+            200 to if (address.path.endsWith("/runs")) """{"workflow_runs":[$own,${run(2, conclusion = "failure", repo = "outsider/sample")}]}""" else error("fork의 실행을 읽었다: $address")
+        }
+        assertEquals(emptyList<FailedJob>(), HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1"))
+    }
+
+    @Test
     @DisplayName("실패한 job의 로그를 마지막 오류까지 읽는다. 로그를 둔 서버에는 token을 보내지 않고, 섞인 인증 정보를 가린다")
     fun readsFailedLog() {
         gitHub.ciOf = { "failure" }
@@ -108,8 +123,9 @@ class HttpCiRunsTest {
         number: Int = 1,
         event: String = "pull_request",
         status: String = if (conclusion == null) "queued" else "completed",
+        repo: String? = "octo/sample",
     ): String {
-        return """{"id":$number,"workflow_id":$workflow,"run_number":$number,"event":"$event","status":"$status","conclusion":${conclusion?.let { "\"$it\"" }}}"""
+        return """{"id":$number,"workflow_id":$workflow,"run_number":$number,"event":"$event","head_repository":${repo?.let { """{"full_name":"$it"}""" }},"status":"$status","conclusion":${conclusion?.let { "\"$it\"" }}}"""
     }
 
     private fun status(vararg runs: String): CiStatus? =

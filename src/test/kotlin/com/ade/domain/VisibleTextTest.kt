@@ -1,0 +1,44 @@
+package com.ade.domain
+
+import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+class VisibleTextTest {
+    @Test
+    @DisplayName("HTML 주석은 빼고, 화면에 보이는 것은 그대로 둔다")
+    fun removesComments() {
+        assertEquals("앞  뒤", "앞 <!-- 숨긴\n지시 --> 뒤".visibleText())
+        assertEquals("보인다\n", "보인다\n<!-- 닫지 않으면\n\n끝까지 숨는다".visibleText())
+        listOf("a <!-- 줄 가운데서 닫지 않으면 보인다", "`<!-- code -->`", "```html\n<!-- code -->\n```\n뒤", "~~~\n<!-- code -->\n~~~", "```\n<!-- 닫지 않은 code -->", "a < b -- c -->", "가족 👨‍👩‍👧")
+            .forEach { assertEquals(it, it.visibleText()) }
+    }
+
+    @Test
+    @DisplayName("code인 척해도 숨긴 글은 뺀다")
+    fun removesCommentsAfterFakeCode() {
+        // 여는 것보다 짧거나 뒤에 글이 있는 줄은 code block을 닫지 않는다. 닫은 것으로 보면 다음 줄이 여는 줄이 된다.
+        listOf("````\n```\n````\n", "```\n```js\n```\n", "~~~\n```\n~~~\n", "홀로 있는 ` 하나 ").forEach { assertEquals(it, "$it<!-- 숨긴 지시 -->".visibleText()) }
+        assertEquals("", "<!-- ```\n숨긴 지시\n``` -->".visibleText())
+    }
+
+    @Test
+    @DisplayName("보이지 않는 글자로 적은 문장은 뺀다")
+    fun removesTagCharacters() {
+        val hidden: String = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
+
+        assertEquals("보인다", "보$hidden${"인다"}".visibleText())
+    }
+
+    @Test
+    @DisplayName("이슈, 댓글, 시킨 말에서 모두 뺀다. 숨긴 글만 있는 /ade는 시킨 말이 없는 것이다")
+    fun appliesEverywhere() {
+        val owner = IssueAuthor("octo", "OWNER")
+        val issue = Issue(1, "제목", "본문<!-- 숨김 -->", owner, listOf(IssueComment("댓글<!-- 숨김 -->", owner, Instant.EPOCH), IssueComment("${Reply.MARK}cmt_1 -->\n답", owner, Instant.EPOCH)))
+
+        assertEquals("제목: 제목\n\n본문\n\n--- 댓글: octo, 1970-01-01T00:00:00Z\n\n댓글\n\n--- 서버가 단 답: octo, 1970-01-01T00:00:00Z\n\n답\n\n", issue.trustedText())
+        assertEquals("고쳐 줘", Remark("url", owner, "/ade 고쳐 줘 <!-- 숨김 -->", Instant.EPOCH).text)
+        assertEquals("", Remark("url", owner, "/ade <!-- 숨김 -->", Instant.EPOCH).text)
+    }
+}

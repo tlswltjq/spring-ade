@@ -127,7 +127,7 @@ class FakeGitHub : AutoCloseable {
                     val commit: String = exchange.requestURI.query.substringAfter("head_sha=").substringBefore("&")
                     val conclusion: String? = ciOf(commit)
                     val run: Map<String, Any?> = mapOf(
-                        "id" to 1, "workflow_id" to 1, "run_number" to 1, "event" to "pull_request",
+                        "id" to 1, "workflow_id" to 1, "run_number" to 1, "event" to "pull_request", "head_repository" to mapOf("full_name" to "octo/sample"),
                         "status" to if (conclusion == null) "in_progress" else "completed", "conclusion" to conclusion,
                     )
                     exchange.answer(200, mapOf("workflow_runs" to listOf(run)))
