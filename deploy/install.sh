@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 새 Ubuntu 24.04 서버(x86이나 ARM)를 ADE를 켤 수 있는 상태로 만든다. 다시 실행하면 새 버전으로 올린다.
+# Ubuntu 24.04나 20.04 서버(x86이나 ARM)를 ADE를 켤 수 있는 상태로 만든다. 다시 실행하면 새 버전으로 올린다.
 #   curl -fsSL https://raw.githubusercontent.com/tlswltjq/spring-ade/main/deploy/install.sh | sudo bash
 # token은 다루지 않는다. 설치한 뒤에 sudo ade setup이 묻는다.
 set -euo pipefail
@@ -19,7 +19,7 @@ apt() { DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -o DPkg::Lo
 main() {
     [[ $EUID -eq 0 ]] || fail "root로 실행합니다: sudo bash"
     . /etc/os-release
-    [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || fail "Ubuntu 24.04에서만 확인했습니다. 이 서버는 $PRETTY_NAME 입니다."
+    [[ $ID == ubuntu && $VERSION_ID =~ ^(24|20)\.04$ ]] || fail "Ubuntu 24.04와 20.04에서만 확인했습니다. 이 서버는 $PRETTY_NAME 입니다."
     cd /
 
     step "필요한 프로그램"
@@ -32,6 +32,12 @@ main() {
         sleep 10
     done
     apt install --no-install-recommends "${packages[@]}"
+    # 서버는 git 2.31부터 되는 방법으로 token을 넘긴다. Ubuntu 20.04의 git은 2.25라 git이 배포하는 새 버전을 쓴다.
+    if dpkg --compare-versions "$(git version | awk '{ print $3 }')" lt 2.31; then
+        apt install --no-install-recommends software-properties-common
+        add-apt-repository -y ppa:git-core/ppa
+        apt install --no-install-recommends git
+    fi
     systemctl enable --now docker
     local version
     version=$(docker version --format '{{.Server.Version}}')
