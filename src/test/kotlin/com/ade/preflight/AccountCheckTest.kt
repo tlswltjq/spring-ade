@@ -98,14 +98,21 @@ class AccountCheckTest(
     @Test
     @DisplayName("checks에 적은 폴더나 파일이 기준 branch에 없으면 알린다")
     fun findsMissingCheckPaths() {
-        answers["GET /repos/octo/sample/contents/libs/공통"] = 200 to "[]"
+        fun contents(path: String, status: Int, body: String) { answers["GET /repos/octo/sample/contents/$path"] = status to body }
+        contents("libs/{공통}", 200, "[]")
+        contents("build.gradle.kts", 200, """{"type":"file"}""")
+        contents("versions.toml", 200, """{"type":"file"}""")
+        contents("docs", 403, "{}")
         val checks: List<AdeProperties.Check> = listOf(
-            AdeProperties.Check(listOf("libs/공통", "."), "./gradlew test"),
-            AdeProperties.Check(listOf("ordr"), "./gradlew test", dependsOn = listOf("libs/공통", "libs/outbx")),
+            AdeProperties.Check(listOf("libs/{공통}", "."), "./gradlew test"),
+            AdeProperties.Check(listOf("ordr", "build.gradle.kts"), "./gradlew test", dependsOn = listOf("libs/{공통}", "libs/outbx", "versions.toml", "docs")),
         )
 
         assertEquals(
-            listOf("ordr", "libs/outbx").map { "WARN octo/sample의 main에 checks에 적은 ${it}이(가) 없습니다. 거기에 걸린 검증은 실행되지 않습니다." },
+            listOf(
+                "WARN octo/sample의 main에 없는 것이 checks에 있습니다: ordr, build.gradle.kts, libs/outbx. 이름이 틀렸으면 거기에 걸린 검증이 빠집니다.",
+                "SKIPPED octo/sample의 checks에 적은 것이 있는지 확인하지 못했습니다: docs",
+            ),
             gitHub(checks = checks).drop(1),
         )
     }

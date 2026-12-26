@@ -19,10 +19,12 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.UUID
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpRequest
 import org.springframework.http.MediaType
 import org.springframework.util.FileSystemUtils
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse
 import tools.jackson.databind.JsonNode
 
 // 저장소마다 서버가 할 일을 token으로 할 수 있는지 본다: 이슈 읽기, 기준 branch 받기, push, PR 열기, 이슈에 답하기, CI의 로그 읽기.
@@ -99,12 +101,31 @@ class GitHubCheck(
         }
 
         // 이름이 틀린 폴더의 검증은 조용히 빠진다. 앞으로 만들 폴더일 수도 있어 FAIL로 보지 않는다.
-        private fun checkPaths(): List<Finding> = repository.checks.flatMap { it.paths + it.dependsOn }.distinct().filter { it != Check.ROOT }
-            .filter { path ->
-                client.get().uri { it.path("/repos/$name/contents").pathSegment(*path.split("/").toTypedArray()).queryParam("ref", "{branch}").build(repository.baseBranch) }
-                    .exchange { _, response -> response.statusCode.value() } == 404
-            }
-            .map { warn("${name}의 ${repository.baseBranch}에 checks에 적은 ${it}이(가) 없습니다. 거기에 걸린 검증은 실행되지 않습니다.", "ade-local.yml의 checks에서 paths와 depends-on을 확인합니다. 앞으로 만들 폴더면 그대로 둡니다.") }
+        private fun checkPaths(): List<Finding> {
+            val folders: Set<String> = repository.checks.flatMap { it.paths }.toSet() - Check.ROOT
+            val answers: Map<String, Answer> = (folders + repository.checks.flatMap { it.dependsOn }).associateWith { contents(it) }
+            // 폴더면 그 안의 목록으로, 파일이면 값 하나로 답한다. paths에는 폴더만 된다.
+            val missing: Set<String> = answers.filter { (path, answer) -> answer.status == 404 || (path in folders && answer.body?.isArray == false) }.keys
+            val unknown: Set<String> = answers.filterValues { it.status !in setOf(200, 404) }.keys
+            return listOfNotNull(
+                missing.ifEmpty { null }?.let {
+                    warn(
+                        "${name}의 ${repository.baseBranch}에 없는 것이 checks에 있습니다: ${it.joinToString()}. 이름이 틀렸으면 거기에 걸린 검증이 빠집니다.",
+                        "ade-local.yml의 checks에서 paths(폴더만)와 depends-on(폴더나 파일)을 확인합니다. 앞으로 만들 것이면 그대로 둡니다.",
+                    )
+                },
+                unknown.ifEmpty { null }?.let { skipped("${name}의 checks에 적은 것이 있는지 확인하지 못했습니다: ${it.joinToString()}") },
+            )
+        }
+
+        // 이름에 {}가 있어도 그대로 보내도록, 경로도 변수로 넘긴다.
+        private fun contents(path: String): Answer {
+            val names: List<String> = path.split("/")
+            return client.get().uri {
+                it.path("/repos/$name/contents").pathSegment(*Array(names.size) { index -> "{name$index}" }).queryParam("ref", "{branch}")
+                    .build(*names.toTypedArray(), repository.baseBranch)
+            }.exchange(::answer)
+        }
 
         // GitHub는 push를 시작하는 첫 요청에서 권한을 본다. --dry-run은 그 답만 받고 아무것도 보내지 않는다.
         private fun push(clones: GitClones, directory: Path): Finding? {
@@ -156,9 +177,10 @@ class GitHubCheck(
             return if (expiresAt.isBefore(clock.instant().plus(Duration.ofDays(7)))) warn(message, CREATE_TOKEN) else ok(message)
         }
 
-        private fun get(path: String): Answer = client.get().uri(path).exchange { _, response ->
+        private fun get(path: String): Answer = client.get().uri(path).exchange(::answer)
+
+        private fun answer(request: HttpRequest, response: ConvertibleClientHttpResponse): Answer =
             Answer(response.statusCode.value(), response.headers, if (response.statusCode.value() == 200) response.bodyTo(JsonNode::class.java) else null)
-        }
     }
 
     private class Answer(val status: Int, val headers: HttpHeaders, val body: JsonNode?)
