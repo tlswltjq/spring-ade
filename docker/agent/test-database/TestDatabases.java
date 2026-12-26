@@ -113,7 +113,8 @@ public class TestDatabases {
             return;
         }
         Matcher container = CONTAINER.matcher(request);
-        if (!container.matches()) throw unsupported(request);
+        // 목록을 읽거나 한꺼번에 지우는 요청이다. container의 이름이 아니다.
+        if (!container.matches() || request.equals("GET /containers/json") || request.equals("POST /containers/prune")) throw unsupported(request);
         Instance instance = find(container.group(2));
         switch (container.group(1) + " " + (container.group(3) == null ? "" : container.group(3))) {
             case "GET json" -> send(exchange, 200, instance.describe());
@@ -277,6 +278,10 @@ public class TestDatabases {
             table-open-cache=400
             table-definition-cache=400
             """;
+        private static final Pattern UNSUPPORTED_ENVIRONMENT = Pattern.compile("MYSQL_(RANDOM_ROOT_PASSWORD|ONETIME_PASSWORD|.*_FILE)");
+        // 자료를 처음 만들 때 정해져, 준비해 둔 자료로는 바꿀 수 없는 것.
+        private static final Pattern FIXED_OPTION = Pattern.compile("[-\\s]*(loose[-_])?(lower[-_]case[-_]table[-_]names|innodb[-_](page[-_]size|data[-_]file[-_]path|undo[-_]directory|data[-_]home[-_]dir))\\b.*");
+        private static final Path CONFIGURATION_FILES = Path.of("etc/mysql/conf.d");
         private final Map<String, String> environment = new LinkedHashMap<>();
         private final List<String> options;
         private final int fixedPort;
@@ -289,20 +294,35 @@ public class TestDatabases {
                 environment.put(pair[0], pair.length == 2 ? pair[1] : "");
             }
             // 명령은 "mysqld --option=값"이나 option만이다. 공식 image와 같다.
+            List<String> unknown = environment.keySet().stream().filter(UNSUPPORTED_ENVIRONMENT.asMatchPredicate()).toList();
+            if (!unknown.isEmpty() || !environment.getOrDefault("MYSQL_ROOT_HOST", "%").equals("%")) {
+                throw new Rejected(501, ONLY_MYSQL + "지원하지 않는 환경 변수: " + (unknown.isEmpty() ? "MYSQL_ROOT_HOST" : String.join(", ", unknown)));
+            }
+            // 공식 image도 이것이 없으면 뜨지 않는다.
+            if (environment.getOrDefault("MYSQL_ROOT_PASSWORD", "").isEmpty() && environment.getOrDefault("MYSQL_ALLOW_EMPTY_PASSWORD", "").isEmpty()) {
+                throw new Rejected(400, "MYSQL_ROOT_PASSWORD나 MYSQL_ALLOW_EMPTY_PASSWORD가 있어야 합니다.");
+            }
             List<String> command = list(at(request, "Cmd")).stream().map(it -> (String) it).toList();
-            options = command.stream().skip(!command.isEmpty() && command.getFirst().equals("mysqld") ? 1 : 0).toList();
-            if (options.stream().anyMatch(it -> !it.startsWith("-")) || !list(at(request, "Entrypoint")).isEmpty()) {
+            // 공식 image의 자료 폴더를 적은 option은 이 DB의 폴더로 바꾼다.
+            options = command.stream().skip(!command.isEmpty() && command.getFirst().equals("mysqld") ? 1 : 0)
+                .map(it -> it.replace("/var/lib/mysql/", directory.resolve("data") + "/")).toList();
+            if (!options.isEmpty() && !options.getFirst().startsWith("-") || !list(at(request, "Entrypoint")).isEmpty()) {
                 throw new Rejected(501, ONLY_MYSQL + "mysqld의 option이 아닌 명령: " + command);
             }
-            List<Object> binds = list(at(at(request, "HostConfig"), "Binds"));
-            if (!binds.isEmpty()) throw new Rejected(501, ONLY_MYSQL + "파일은 연결하지 말고 복사해야 합니다: " + binds);
+            options.forEach(MySql::requireStartOption);
+            List<Object> mounts = Stream.of("Binds", "Mounts").flatMap(it -> list(at(at(request, "HostConfig"), it)).stream()).toList();
+            if (!mounts.isEmpty()) throw new Rejected(501, ONLY_MYSQL + "파일은 연결하지 말고 복사해야 합니다: " + mounts);
             List<String> ports = Stream.concat(map(at(request, "ExposedPorts")).keySet().stream(), map(at(at(request, "HostConfig"), "PortBindings")).keySet().stream())
                 .distinct().filter(it -> !it.equals(MYSQL_PORT)).toList();
             if (!ports.isEmpty()) throw new Rejected(501, ONLY_MYSQL + "3306이 아닌 port: " + ports);
             fixedPort = list(at(at(at(request, "HostConfig"), "PortBindings"), MYSQL_PORT)).stream().map(it -> (String) at(it, "HostPort"))
                 .filter(it -> it != null && !it.isEmpty()).mapToInt(Integer::parseInt).findFirst().orElse(0);
-            Files.createDirectories(root().resolve("etc/mysql/conf.d"));
+            Files.createDirectories(root().resolve(CONFIGURATION_FILES));
             Files.createDirectories(directory.resolve("files"));
+        }
+
+        private static void requireStartOption(String option) {
+            if (FIXED_OPTION.matcher(option).matches()) throw new Rejected(501, ONLY_MYSQL + "DB를 처음 만들 때 정하는 설정은 바꿀 수 없습니다: " + option.strip());
         }
 
         // 복사해 넣는 파일을 두는 곳. MySQL이 읽는 것은 etc/mysql/conf.d뿐이다.
@@ -318,14 +338,21 @@ public class TestDatabases {
         @Override
         void extract(String path, InputStream tar) throws Exception {
             Path target = Files.createDirectories(root().resolve(path.replaceFirst("^/+", "")));
-            Process extraction = new ProcessBuilder("tar", "-x", "-C", target.toString()).redirectErrorStream(true).start();
+            Process extraction = new ProcessBuilder("tar", "-x", "--no-same-owner", "-C", target.toString()).redirectErrorStream(true).start();
             try (OutputStream out = extraction.getOutputStream()) {
                 tar.transferTo(out);
             }
             String output = new String(extraction.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             if (extraction.waitFor() != 0) throw new IOException(output);
-            if (Files.exists(root().resolve("docker-entrypoint-initdb.d"))) {
-                throw new Rejected(501, ONLY_MYSQL + "/docker-entrypoint-initdb.d는 실행하지 않습니다. withInitScript를 씁니다.");
+            // 읽지 않을 파일을 조용히 받아 두면 CI와 다른 결과가 나온다.
+            try (Stream<Path> files = Files.walk(root())) {
+                for (Path file : files.filter(it -> !Files.isDirectory(it)).toList()) {
+                    Path name = root().relativize(file);
+                    if (!name.startsWith(CONFIGURATION_FILES)) {
+                        throw new Rejected(501, ONLY_MYSQL + "/etc/mysql/conf.d 밖의 파일은 읽지 않습니다. SQL은 withInitScript로 실행합니다: /" + name);
+                    }
+                    if (name.toString().endsWith(".cnf")) Files.readAllLines(file).forEach(MySql::requireStartOption);
+                }
             }
         }
 
@@ -360,7 +387,8 @@ public class TestDatabases {
             String database = environment.getOrDefault("MYSQL_DATABASE", "");
             String user = environment.getOrDefault("MYSQL_USER", "");
             String userPassword = environment.getOrDefault("MYSQL_PASSWORD", "");
-            StringBuilder sql = new StringBuilder();
+            // init-file은 option으로 준 값이 아니라 기본값으로 실행된다. 아래에서 만드는 database가 option의 collation을 따르게 한다.
+            StringBuilder sql = new StringBuilder("SET SESSION collation_server = @@GLOBAL.collation_server;\n");
             for (String host : List.of("localhost", "%")) sql.append("ALTER USER 'root'@'").append(host).append("' IDENTIFIED BY '").append(password).append("';\n");
             if (!database.isEmpty()) sql.append("CREATE DATABASE IF NOT EXISTS `").append(database).append("`;\n");
             if (!user.isEmpty() && !userPassword.isEmpty()) {

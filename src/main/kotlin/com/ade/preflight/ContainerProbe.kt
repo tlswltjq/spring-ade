@@ -102,8 +102,10 @@ class ContainerProbe(
             host=closed; for name in host.docker.internal gateway.docker.internal 172.17.0.1; do open $name $port && host=$name:$port; done; echo "host=$host"
             [ -e /var/run/docker.sock ] && echo socket=exists || echo socket=none
             db=http://127.0.0.1:2375/containers
-            id=$(curl -s --retry 5 --retry-connrefused -d '{"Image":"mysql:8.4"}' $db/create | grep -oE '[0-9a-f]{64}')
+            id=$(curl -s --retry 5 --retry-delay 1 --retry-connrefused -d '{"Image":"mysql:8.4","Env":["MYSQL_ALLOW_EMPTY_PASSWORD=yes"]}' $db/create | grep -oE '[0-9a-f]{64}')
             curl -s -X POST $db/$id/start && for i in $(seq 120); do curl -s $db/$id/logs | grep -qa 'ready for connections' && echo database=ok && break; sleep 0.5; done
+            # 여기까지 왔으면 점검은 끝났다. DB가 뜨지 않은 것은 적지 않은 값으로 알린다.
+            exit 0
         """.trimIndent()
     }
 }

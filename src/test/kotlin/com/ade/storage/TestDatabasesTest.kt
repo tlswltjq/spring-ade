@@ -56,16 +56,16 @@ class TestDatabasesTest(
     }
 
     @Test
-    @DisplayName("Testcontainers로 mysql:8.4를 띄우면 저마다 새 DB다. 다른 image는 이유를 적어 거절한다")
+    @DisplayName("Testcontainers로 mysql:8.4를 띄우면 저마다 새 DB다. 다른 image나 따를 수 없는 설정은 이유를 적어 거절한다")
     fun startsMySql() {
         val output: String = run(PROBE)
 
         val expected = listOf(
-            "user=test@%", "row=한글🎮", "zone=2026-01-01 09:00:00", "second=other_db root@% 77 88", "fresh=0", "logs=true", "stopped=true",
+            "user=test@%", "row=한글🎮", "zone=2026-01-01 09:00:00", "second=other_db root@% 77 88", "collation=utf8mb4_bin utf8mb4_bin", "fresh=0", "logs=true", "stopped=true",
         )
         expected.forEach { assertTrue(it in output.lines(), "$it\n$output") }
         assertTrue(output.contains("version=8.4."), output)
-        assertTrue(Regex("rejected=.*없는 image: postgres:16").containsMatchIn(output), output)
+        listOf("없는 image: postgres:16", "바꿀 수 없습니다: --lower_case_table_names=1", "실행합니다: /etc/my.cnf").forEach { assertTrue(Regex("rejected=.*$it").containsMatchIn(output), "$it\n$output") }
     }
 
     @Test
