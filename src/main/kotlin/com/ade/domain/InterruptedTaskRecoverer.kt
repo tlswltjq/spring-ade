@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.storage.TaskAttemptRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -44,9 +45,12 @@ class InterruptedTaskRecoverer(
 class RecoveryPolicy(
     // agent를 실행하는 중에 서버가 연달아 이만큼 멈춘 작업은 더 실행하지 않는다.
     val maxInterruptions: Int,
+    // GitHub나 DB에 이만큼 닿지 않으면 기다리지 않고 실패로 끝낸다.
+    val outageLimit: Duration,
 ) {
     init {
         require(maxInterruptions > 0) { "ade.worker.max-interruptions는 0보다 커야 합니다." }
+        require(!outageLimit.isNegative) { "ade.worker.outage-limit은 0보다 작을 수 없습니다." }
     }
 }
 

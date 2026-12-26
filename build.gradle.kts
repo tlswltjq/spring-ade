@@ -103,7 +103,7 @@ tasks.register<JavaExec>("preflight") {
 tasks.test {
     useJUnitPlatform {
         // container 테스트는 image와 network를 먼저 만들어야 한다. containerTest로 따로 돌린다.
-        excludeTags("container", "crash")
+        excludeTags("container", "crash", "fault")
     }
 }
 
@@ -114,7 +114,7 @@ tasks.register<Test>("unitTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform {
-        excludeTags("db", "container", "crash")
+        excludeTags("db", "container", "crash", "fault")
     }
 }
 
@@ -148,6 +148,26 @@ tasks.register<Test>("crashTest") {
     // 결과의 숫자를 화면에 보여 준다.
     testLogging.showStandardStreams = true
     // CI에서 실패하면 무엇이 어긋났는지 로그에 남는다.
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
+    outputs.upToDateWhen { false }
+}
+
+// 켜 둔 서버에 DB와 GitHub의 장애를 겹쳐 일으키는 테스트. 준비할 것은 containerTest와 같다.
+//   ./gradlew faultTest -Pseconds=600 -Pseed=7
+tasks.register<Test>("faultTest") {
+    description = "DB와 GitHub를 끊고 답을 잃게 하며 작업이 끝까지 가는지 본다."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("fault")
+    }
+    systemProperty("ade.fault.seconds", providers.gradleProperty("seconds").getOrElse("60"))
+    systemProperty("ade.fault.seed", providers.gradleProperty("seed").getOrElse("1"))
+    // 테스트 코드가 섞이지 않은 서버를 띄운다.
+    val server: FileCollection = sourceSets.main.get().runtimeClasspath
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dade.crash.server=${server.asPath}") })
+    testLogging.showStandardStreams = true
     testLogging.exceptionFormat = TestExceptionFormat.FULL
     outputs.upToDateWhen { false }
 }

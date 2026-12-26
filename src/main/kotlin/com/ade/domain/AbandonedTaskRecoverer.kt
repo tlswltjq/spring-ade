@@ -17,12 +17,16 @@ class AbandonedTaskRecoverer(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val interruptedTaskRecoverer: InterruptedTaskRecoverer,
+    private val policy: RecoveryPolicy,
     private val workspaceCleaner: WorkspaceCleaner,
     private val cancelSignals: CancelSignals,
     private val runMetrics: RunMetrics,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
+    // agent가 끝난 뒤의 단계를 저장하지 못한 시도마다 그 횟수. 서버를 다시 켜면 처음부터 센다. recover는 한 번에 thread 하나만 부른다.
+    private val notSaved: MutableMap<AttemptId, Int> = mutableMapOf()
+
     fun recover(): Recovery = Recovery.of(
         taskRepository.find(TaskStatus.RUNNING).mapNotNull { recover(it.id) },
     )
@@ -36,9 +40,10 @@ class AbandonedTaskRecoverer(
                 findAbandoned(id)?.let { task ->
                     opened = cancelSignals.open(id)
                     // agent가 끝난 시도의 작업 공간은 다시 맡겼을 때 쓴다.
-                    agentEnded = taskAttemptRepository.findAll(id).last().status != AttemptStatus.RUNNING
+                    val last: AttemptRecord = taskAttemptRepository.findAll(id).last()
+                    agentEnded = last.status != AttemptStatus.RUNNING
                     // 다음 작업을 정리하다 오류가 나도 이것은 세어지게 하나씩 센다.
-                    finish(task, agentEnded).also { runMetrics.recovered(RecoveryMoment.RUNNING, Recovery.of(listOf(it))) }
+                    finish(task, last).also { runMetrics.recovered(RecoveryMoment.RUNNING, Recovery.of(listOf(it))) }
                 }
             } ?: return null
             // 같은 저장소의 받기나 push가 끝나기를 기다릴 수 있어, 작업을 잠근 채로 지우지 않는다.
@@ -54,9 +59,13 @@ class AbandonedTaskRecoverer(
         return taskRepository.lock(id)?.takeIf { it.status == TaskStatus.RUNNING && cancelSignals.find(id) == null }
     }
 
-    private fun finish(task: Task, agentEnded: Boolean): Task {
-        if (agentEnded) {
-            // agent는 끝났고 그 뒤의 단계를 저장하지 못했다. 같은 오류를 되풀이하지 않도록 사람에게 맡긴다.
+    private fun finish(task: Task, last: AttemptRecord): Task {
+        if (last.status != AttemptStatus.RUNNING) {
+            // agent는 끝났고 그 뒤의 단계를 저장하지 못했다. DB가 잠깐 끊긴 것이면 검증부터 이어 가면 된다(TaskClaimer).
+            val times: Int = notSaved.merge(last.id, 1, Int::plus) ?: 1
+            if (times < policy.maxInterruptions) return taskMover.move(task, TaskStatus.QUEUED)
+            // 같은 오류를 되풀이하지 않도록 사람에게 맡긴다.
+            notSaved -= last.id
             val reason = "agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다."
             return taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESULT_NOT_SAVED, reason))
         }

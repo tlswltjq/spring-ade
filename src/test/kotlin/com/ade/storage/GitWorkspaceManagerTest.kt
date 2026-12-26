@@ -4,6 +4,7 @@ import com.ade.domain.ChangeRejectedException
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -19,10 +20,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -302,7 +303,7 @@ class GitWorkspaceManagerTest(
 
         val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
         lock.writeText("")
-        assertThrows(IllegalStateException::class.java) { manager.push(task, "CI를 고친다", fix) }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "CI를 고친다", fix) }
         Files.delete(lock)
 
         // 원격 저장소가 앞의 commit을 확인한 뒤, 바꾸기 전에 사람의 commit이 들어간다.
@@ -487,7 +488,7 @@ class GitWorkspaceManagerTest(
         val lock: Path = origin.resolve(".git/refs/heads/${task.branchName}.lock")
         Files.createDirectories(lock.parent)
         lock.writeText("")
-        assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
 
         Files.move(origin, origin.resolveSibling("moved.git"))
         assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
@@ -558,6 +559,36 @@ class GitWorkspaceManagerTest(
             assertTrue(manager.prepare(task).directory.exists())
             assertFalse(locked.exists())
         }
+    }
+
+    @Test
+    @DisplayName("GitHub가 잠시 답하지 못한 받기와 push는 기다리면 된다고 알리고, 거절한 것과 구분한다")
+    fun distinguishesOutage() {
+        var status = 502
+        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            if (status > 0) exchange.sendResponseHeaders(status, -1)
+            exchange.close()
+        }
+        server.start()
+        val task: Task = task("tsk_1")
+        manager.prepare(task).directory.resolve("new.txt").writeText("new")
+        git.run(clone, "config", "remote.origin.url", "http://127.0.0.1:${server.address.port}/octo/sample.git")
+
+        try {
+            // 0은 답하지 않고 끊는다.
+            for (outage: Int in listOf(502, 429, 0)) {
+                status = outage
+                assertThrows(GitHubUnavailableException::class.java, { manager.prepare(task("tsk_2")) }, "$outage")
+                assertThrows(GitHubUnavailableException::class.java, { manager.push(task, "message") }, "$outage")
+            }
+            status = 403
+            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { manager.prepare(task("tsk_2")) }.reason)
+            assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+        } finally {
+            server.stop(0)
+        }
+        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
     }
 
     @Test

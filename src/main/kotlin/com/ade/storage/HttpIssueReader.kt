@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComment
@@ -25,10 +26,12 @@ class HttpIssueReader(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     override fun find(repo: String, number: Int): Issue? = try {
-        read(repo, number)
+        callGitHub { read(repo, number) }
+    } catch (e: GitHubUnavailableException) {
+        throw e
     } catch (e: RuntimeException) {
         log.error("GitHub 이슈를 읽지 못했다: repo={}, issue={}", repo, number, e)
-        throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. token과 호출 한도를 확인해 주세요.")
+        throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. token의 권한을 확인해 주세요.")
     }
 
     private fun read(repo: String, number: Int): Issue? {
@@ -60,10 +63,10 @@ class HttpIssueReader(
     // 없거나(404), 지워졌거나(410), 옮겨졌으면(301) null이다.
     private fun <T : Any> get(path: String, type: ParameterizedTypeReference<T>): T? =
         restClient.get().uri(path).exchange { _, response ->
-            when (val status: Int = response.statusCode.value()) {
+            when (response.statusCode.value()) {
                 200 -> response.bodyTo(type)
                 301, 404, 410 -> null
-                else -> error("status=$status, path=$path")
+                else -> throw response.failure()
             }
         }
 

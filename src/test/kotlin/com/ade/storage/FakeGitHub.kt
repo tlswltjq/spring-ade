@@ -1,6 +1,8 @@
 package com.ade.storage
 
 import com.ade.domain.GitHubConnection
+import com.sun.net.httpserver.Filter
+import com.sun.net.httpserver.HttpContext
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -73,16 +75,22 @@ class FakeGitHub : AutoCloseable {
     @Volatile
     var afterComment: () -> Boolean = { true }
 
+    // 요청마다 답하기 전에 할 일. false면 요청을 처리하지 않는다. 그때는 스스로 답하거나 연결을 끊는다.
+    @Volatile
+    var intercept: (HttpExchange) -> Boolean = { true }
+
     private val json: JsonMapper = JsonMapper.builder().build()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
     val url: String = "http://127.0.0.1:${server.address.port}"
 
+    private val contexts: MutableList<HttpContext> = mutableListOf()
+
     init {
-        server.createContext("/repos/octo/sample") { exchange ->
+        contexts += server.createContext("/repos/octo/sample") { exchange ->
             if (exchange.requestURI.path == "/repos/octo/sample") exchange.answer(200, mapOf("full_name" to "octo/sample")) else exchange.answer(404, mapOf("message" to "Not Found"))
         }
-        server.createContext("/repos/octo/sample/issues/") { exchange ->
+        contexts += server.createContext("/repos/octo/sample/issues/") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             val path: String = exchange.requestURI.path.substringAfter("/issues/")
             if (path == "comments") return@createContext postedComments(exchange)
@@ -93,7 +101,7 @@ class FakeGitHub : AutoCloseable {
                 else -> exchange.answer(200, mapOf("title" to "제목", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER"))
             }
         }
-        server.createContext("/repos/octo/sample/pulls") { exchange ->
+        contexts += server.createContext("/repos/octo/sample/pulls") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             when {
                 failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
@@ -111,7 +119,7 @@ class FakeGitHub : AutoCloseable {
             }
         }
         // 실행의 번호는 commit이다. 실행마다 job이 하나다.
-        server.createContext("/repos/octo/sample/actions/") { exchange ->
+        contexts += server.createContext("/repos/octo/sample/actions/") { exchange ->
             authorizations += exchange.requestHeaders.getFirst("Authorization")
             val path: String = exchange.requestURI.path.substringAfter("/actions/")
             when {
@@ -135,12 +143,20 @@ class FakeGitHub : AutoCloseable {
                 }
             }
         }
-        server.createContext("/logs/") { exchange ->
+        contexts += server.createContext("/logs/") { exchange ->
             logAuthorizations += exchange.requestHeaders.getFirst("Authorization")
             val bytes: ByteArray = ciLog.toByteArray()
             exchange.sendResponseHeaders(if (exchange.requestURI.rawQuery == "signature=a%2Fb") 200 else 403, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
+        val interceptor: Filter = object : Filter() {
+            override fun doFilter(exchange: HttpExchange, chain: Chain) {
+                if (intercept(exchange)) chain.doFilter(exchange)
+            }
+
+            override fun description(): String = "intercept"
+        }
+        contexts.forEach { it.filters += interceptor }
         // 요청 하나가 기다려도 다른 요청에 답한다.
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.start()

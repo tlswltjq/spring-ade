@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.FixDroppedException
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -123,9 +124,11 @@ class GitWorkspaceManager(
                 if (isPushed(task, fix)) return true
                 if (stale || clones.locking(task.repo) { readHead(task) } != fix.headCommit) throw FixDroppedException(MOVED)
             }
+            val refused: String? = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1)
+            val isOutage: Boolean = if (refused == null) clones.isOutage(e) else REMOTE_FAILURE.containsMatchIn(refused)
+            if (isOutage) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
+            if (refused == null) throw e
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
-            val refused: String = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1) ?: throw e
-            if (REMOTE_FAILURE.containsMatchIn(refused)) throw e
             throw ChangeRejectedException("GitHub가 push를 거절했습니다(${refused.take(300)}).")
         }
         return true

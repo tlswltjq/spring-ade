@@ -32,6 +32,8 @@ class AdeProperties(
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
         val maxInterruptions: Int = 3,
+        // GitHub나 DB에 닿지 않을 때 작업을 실패로 끝내지 않고 기다리는 시간. GitHub의 호출 한도는 길어도 1시간이면 풀린다.
+        val outageLimit: Duration = Duration.ofHours(2),
         // 이 서버가 함께 실행하는 작업의 수.
         val concurrency: Int = 1,
         // PR 하나에서 CI 실패를 스스로 고치는 횟수. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 0이면 고치지 않는다.

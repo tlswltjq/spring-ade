@@ -21,6 +21,7 @@ class IssueAnalyzer(
     private val planReader: PlanReader,
     private val prices: ModelPrices,
     private val limits: AnalysisLimits,
+    private val outageWaiter: OutageWaiter,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -28,7 +29,7 @@ class IssueAnalyzer(
     // 실패해도 그때까지 쓴 것을 돌려준다. 서버가 멈추는 중일 때만 InterruptedException을 던진다.
     fun analyze(job: AnalysisJob): AnalysisResult {
         val agent: AgentProfile = job.assignment.agent.profile
-        val progress = Progress(job, agent, reservedUsd = job.assignment.reservation.usd ?: agent.budgetUsd, deadline = Instant.now(clock).plus(agent.timeLimit))
+        val progress = Progress(job, agent, reservedUsd = job.assignment.reservation.usd ?: agent.budgetUsd)
         return try {
             progress.result(plan = run(job, agent, progress))
         } catch (e: AnalysisStoppedException) {
@@ -47,11 +48,11 @@ class IssueAnalyzer(
     }
 
     private fun run(job: AnalysisJob, agent: AgentProfile, progress: Progress): Plan {
-        val issue: Issue = issueReader.find(job.repository.name, job.issueNumber)
+        val issue: Issue = outageWaiter.run(progress::isCanceled) { issueReader.find(job.repository.name, job.issueNumber) }
             ?: stop("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
         if (!issue.author.trusted) stop("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
-        val snapshot: RepositorySnapshot = snapshots.take(job.repository)
-        progress.commit = snapshot.commit
+        val snapshot: RepositorySnapshot = outageWaiter.run(progress::isCanceled) { snapshots.take(job.repository) }
+        progress.start(snapshot)
 
         val setup = ConversationSetup(
             resource = job.assignment.reservation.resource,
@@ -105,14 +106,21 @@ class IssueAnalyzer(
         if (offered.any { it.name == call.name }) tools.execute(call, snapshot) else "오류: 그런 도구는 없다. 쓸 수 있는 도구는 ${offered.joinToString { it.name }}다."
 
     // 분석하면서 쓴 것을 세고, 상한에 닿으면 멈춘다.
-    private inner class Progress(private val job: AnalysisJob, private val agent: AgentProfile, private val reservedUsd: BigDecimal, private val deadline: Instant) {
-        var commit: String? = null
+    private inner class Progress(private val job: AnalysisJob, private val agent: AgentProfile, private val reservedUsd: BigDecimal) {
+        private var commit: String? = null
+        private lateinit var deadline: Instant
         private val price: ModelPrice? = prices.find(agent.model)
         private var modelCalls = 0
         private var toolCalls = 0
         private var usage: ModelUsage? = null
         private var complete = true
         private var last: ModelUsage? = null
+
+        // 저장소를 받고 GitHub를 기다린 시간은 시간의 상한에 넣지 않는다.
+        fun start(snapshot: RepositorySnapshot) {
+            commit = snapshot.commit
+            deadline = Instant.now(clock).plus(agent.timeLimit)
+        }
 
         // 남은 시간을 넘겨 모델을 부르고, 쓴 token을 더한다. newLength는 새로 보내는 글자 수다.
         fun call(newLength: Int, send: (Duration) -> ModelReply): ModelReply {
@@ -160,8 +168,10 @@ class IssueAnalyzer(
         }
 
         fun checkCanceled() {
-            if (job.canceled()) stop("취소를 받아 멈췄습니다.")
+            if (outageWaiter.run { isCanceled() }) stop("취소를 받아 멈췄습니다.")
         }
+
+        fun isCanceled(): Boolean = job.canceled()
 
         fun checkBudget() {
             val spent: BigDecimal = usage?.estimatedCostUsd ?: return

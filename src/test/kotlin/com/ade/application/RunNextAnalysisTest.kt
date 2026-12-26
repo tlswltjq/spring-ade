@@ -4,10 +4,12 @@ import com.ade.FakeModelConversations
 import com.ade.FakeRepositorySnapshots
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
+import com.ade.cutConnections
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisNotCancelableException
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ModelCallException
 import com.ade.domain.ModelReply
 import com.ade.domain.ModelUsage
@@ -39,6 +41,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.mysql.MySQLContainer
 
 // 접수한 분석을 가짜 모델로 끝까지 실행한다. 분석 하나는 1.2달러를 예약한다(상한 1달러). 자원 anthropic-key의 예산은 100달러다.
 @Tag("db")
@@ -55,6 +58,7 @@ class RunNextAnalysisTest(
     @param:Autowired private val model: FakeModelConversations,
     @param:Autowired private val snapshots: FakeRepositorySnapshots,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val mysql: MySQLContainer,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
     @BeforeEach
@@ -113,6 +117,21 @@ class RunNextAnalysisTest(
         snapshots.onTake = { error("clone 실패") }
         runNextAnalysis.execute()
         with(getAnalysis.execute(early).record) { assertEquals("FAILED null 0.000000", "${analysis.status} $usage $chargedUsd") }
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않으면 기다렸다가 이어 하고, 모델의 답을 받은 순간 DB가 끊겼으면 다시 닿을 때 저장한다")
+    fun waitsForOutages() {
+        val id: AnalysisId = submit(1)
+        var takes = 0
+        snapshots.onTake = { if (takes++ == 0) throw GitHubUnavailableException("502") }
+        model.onSend = { mysql.cutConnections() }
+        model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","questions":[],"proposals":[]}""")
+
+        runNextAnalysis.execute()
+
+        assertEquals(2, takes)
+        with(getAnalysis.execute(id).record) { assertEquals("SUCCEEDED 이미 되어 있다", "${analysis.status} $summary") }
     }
 
     @Test

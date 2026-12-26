@@ -82,6 +82,18 @@ case "${scenario:-success}" in
         result success true ',"result":"You'"'"'ve hit your 5-hour limit","api_error_status":429,"api_error":"usage_limit_reached"'
         exit 1
         ;;
+    # 셋에 하나는 3초 뒤에 초기화되는 한도에 걸리고, 나머지는 success와 같다.
+    limits-sometimes)
+        if [ $((RANDOM % 3)) = 0 ]; then
+            resets=$(($(date +%s) + 3))
+            init; quota 1 rejected
+            result success true ',"result":"You'"'"'ve hit your 5-hour limit","api_error_status":429,"api_error":"usage_limit_reached"'
+            exit 1
+        fi
+        begin
+        echo "fake-claude가 고쳤다" >> fake-claude.txt
+        result success false ',"result":"fake-claude.txt를 고쳤다"'
+        ;;
     # 모델 하나에만 걸린 한도. 대표 한도로만 온다. 추가 사용량은 한도로 세지 않는다.
     limit-of-model)
         init

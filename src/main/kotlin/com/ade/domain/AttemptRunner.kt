@@ -8,7 +8,6 @@ import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
-import org.springframework.transaction.support.TransactionTemplate
 
 // 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
 // 연 PR을 고칠 필요가 없어졌으면 agent를 실행하지 않고 PR_OPENED로 되돌린다.
@@ -22,7 +21,7 @@ class AttemptRunner(
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
-    private val transactionTemplate: TransactionTemplate,
+    private val outageWaiter: OutageWaiter,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -36,7 +35,8 @@ class AttemptRunner(
             dropped = true
             AgentResult(AgentOutcome.CANCELED, failureReason = e.reason, agentStarted = false)
         }
-        transactionTemplate.executeWithoutResult {
+        // agent의 결과는 아직 memory에만 있다. DB에 닿을 때까지 기다린다.
+        outageWaiter.save(isSaved = { taskAttemptRepository.isEnded(claimed.attempt.id) }) {
             val finishedAt: Instant = Instant.now(clock)
             taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), finishedAt)
             val took: Duration = Duration.between(claimed.attempt.startedAt, finishedAt)
@@ -59,9 +59,9 @@ class AttemptRunner(
     private fun runAgent(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         var agentStarted = false
         return try {
-            val job: AgentJob = taskPreparer.prepare(claimed, assignment)
+            val job: AgentJob = outageWaiter.run(isCanceled = { claimed.cancel.isReceived }) { taskPreparer.prepare(claimed, assignment) }
             if (claimed.cancel.isReceived) {
-                AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)
+                CANCELED_BEFORE_START
             } else {
                 agentStarted = true
                 agentRunner.run(job)
@@ -71,6 +71,8 @@ class AttemptRunner(
         } catch (e: Exception) {
             // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
             rethrowIfInterrupted(e)
+            // GitHub를 기다리다 취소를 받았다.
+            if (e is GitHubUnavailableException && claimed.cancel.isReceived) return CANCELED_BEFORE_START
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
             log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
             val reason: String = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다."
@@ -86,6 +88,7 @@ class AttemptRunner(
     }
 
     companion object {
+        private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)
         private const val NO_REASON = "agent가 이유를 남기지 않고 실패했습니다."
     }
 }

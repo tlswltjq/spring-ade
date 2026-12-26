@@ -20,6 +20,7 @@ class TaskDeliverer(
     private val taskFixReader: TaskFixReader,
     private val fixGuard: FixGuard,
     private val fixFinisher: FixFinisher,
+    private val outageWaiter: OutageWaiter,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -33,11 +34,14 @@ class TaskDeliverer(
         }
         val fix: TaskFix? = taskFixReader.findCurrent(task)
         val hasChanges: Boolean = try {
-            if (fix == null) {
-                workspaceManager.push(task, pullRequestWriter.title(task))
-            } else {
-                fixGuard.requireOpen(task)
-                workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
+            // push는 두 번 해도 commit이 둘 생기지 않는다.
+            outageWaiter.run {
+                if (fix == null) {
+                    workspaceManager.push(task, pullRequestWriter.title(task))
+                } else {
+                    fixGuard.requireOpen(task)
+                    workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
+                }
             }
         } catch (e: FixDroppedException) {
             log.info("고친 것을 push하지 않는다: task={}, {}", task.id.value, e.reason)

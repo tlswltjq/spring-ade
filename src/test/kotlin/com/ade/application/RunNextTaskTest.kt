@@ -7,6 +7,7 @@ import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.cutConnections
 import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
@@ -18,6 +19,7 @@ import com.ade.domain.CancelSignals
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.CheckResult
 import com.ade.domain.ClaimedTask
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ModelUsage
 import com.ade.domain.QuotaUsage
 import com.ade.domain.Recovery
@@ -68,6 +70,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.mysql.MySQLContainer
 import tools.jackson.databind.json.JsonMapper
 
 // 작업을 꺼내 끝까지 실행하는 흐름. agent와 GitHub는 가짜다.
@@ -94,6 +97,7 @@ class RunNextTaskTest(
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val mysql: MySQLContainer,
 ) {
     // 다른 테스트가 같은 DB에 먼저 등록했으면 1이 아니다.
     private var agentVersion = 0
@@ -637,17 +641,76 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("agent가 끝난 뒤 검증의 결과를 저장하지 못한 작업은 FAILED로 끝내고, 다시 맡기면 검증부터 한다")
+    @DisplayName("이슈를 읽거나 push하다 GitHub에 닿지 않으면 실패로 끝내지 않고 기다렸다가 이어 간다")
+    fun waitsForGitHub() {
+        insertTask("tsk_1")
+        var reads = 0
+        issueReader.onFind = { if (reads++ == 0) throw GitHubUnavailableException("502") }
+        var pushes = 0
+        workspaceManager.push = { if (pushes++ == 0) throw GitHubUnavailableException("502") else true }
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("tsk_1"), agentRunner.ran)
+        assertEquals("2 2", "$reads $pushes")
+    }
+
+    @Test
+    @DisplayName("GitHub를 기다리는 동안 취소하면 agent를 실행하지 않고 끝낸다")
+    fun cancelsWhileWaitingForGitHub() {
+        insertTask("tsk_1")
+        issueReader.onFind = {
+            cancelTask.execute(TaskId("tsk_1"))
+            throw GitHubUnavailableException("한도", retryAfter = Duration.ofMinutes(10))
+        }
+
+        runNextTask.execute()
+
+        assertEquals("CANCELED|-|-", task("tsk_1"))
+        assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt("tsk_1"))
+        assertEquals(emptyList<String>(), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 순간 DB가 끊겼으면 다시 닿을 때 결과를 저장하고, agent를 다시 실행하지 않는다")
+    fun savesResultAfterDatabaseOutage() {
+        insertTask("tsk_1")
+        agentRunner.behavior = {
+            mysql.cutConnections()
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다")
+        }
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("1|SUCCEEDED|-|고쳤다"), attempts("tsk_1"))
+    }
+
+    @Test
+    @DisplayName("agent가 끝난 뒤 검증의 결과를 저장하지 못한 작업은 검증부터 다시 한다. 세 번 되풀이되면 FAILED로 끝내고, 다시 맡기면 검증부터 한다")
     fun recoversTaskAbandonedAfterAgent() {
         insertTask("tsk_1")
-        jdbcClient.sql("rename table task_attempt_check to task_attempt_check_moved").update()
-        try {
-            assertThrows(Exception::class.java) { runNextTask.execute() }
-        } finally {
-            jdbcClient.sql("rename table task_attempt_check_moved to task_attempt_check").update()
+        fun abandon() {
+            checkRunner.behavior = {
+                jdbcClient.sql("rename table task_attempt_check to task_attempt_check_moved").update()
+                CheckResult(passed = true)
+            }
+            try {
+                assertThrows(Exception::class.java) { runNextTask.execute() }
+            } finally {
+                jdbcClient.sql("rename table task_attempt_check_moved to task_attempt_check").update()
+            }
+            assertEquals("RUNNING|-|-", task("tsk_1"))
         }
-        assertEquals("RUNNING|-|-", task("tsk_1"))
+        repeat(2) {
+            abandon()
+            assertEquals(1, recoverAbandonedTasks.execute().resumed)
+            assertEquals("QUEUED|-|-", task("tsk_1"))
+        }
 
+        abandon()
+        checkRunner.reset()
         assertEquals(1, recoverAbandonedTasks.execute().failed)
         assertEquals("FAILED|agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다.|-", task("tsk_1"))
         retryTask.execute(TaskId("tsk_1"))
