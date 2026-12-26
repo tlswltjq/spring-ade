@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
+import com.ade.domain.CheckOutput
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
@@ -68,9 +69,10 @@ class ContainerCheckRunner(
         return Files.walk(directories.last()).use { paths -> paths.allMatch { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) } }
     }
 
-    // 끝부분만 남기며 끝까지 읽는다.
+    // 끝부분만 남기며 끝까지 읽는다. 앞을 버릴 때는 거기에 나온 실패한 테스트를 골라 남긴다. 테스트의 출력을 모두 보이는 저장소는 실패한 뒤에도 수십만 자를 쓴다.
     private class Tail(private val reader: Reader) {
         private val text = StringBuilder()
+        private val failures = StringBuilder()
         private val thread: Thread = Thread.ofVirtual().name("check-output").start {
             val buffer = CharArray(8192)
             try {
@@ -78,7 +80,8 @@ class ContainerCheckRunner(
                     val count: Int = reader.read(buffer)
                     if (count < 0) break
                     text.append(buffer, 0, count)
-                    if (text.length > MAX_LENGTH) text.delete(0, text.length - MAX_LENGTH)
+                    // 조금씩 자주 버리면 그때마다 남은 것을 모두 옮긴다.
+                    if (text.length > MAX_LENGTH * 2) drop()
                 }
             } catch (e: IOException) {
                 // 시간을 넘겨 강제로 끝냈다. 읽은 데까지만 쓴다.
@@ -91,12 +94,26 @@ class ContainerCheckRunner(
 
         fun join() = thread.join()
 
-        fun text(): String = text.toString().trim()
+        fun text(): String {
+            if (text.length > MAX_LENGTH) drop()
+            return "$failures$text".trim()
+        }
+
+        // 실패한 테스트의 이름이 잘리지 않게 줄의 끝에서 자른다. 한 줄이 아주 길면 그냥 자른다.
+        private fun drop() {
+            val limit: Int = text.length - MAX_LENGTH
+            val lineEnd: Int = text.indexOf("\n", limit)
+            val end: Int = if (lineEnd in limit..limit + MAX_LINE_LENGTH) lineEnd + 1 else limit
+            val found: String = CheckOutput(text.substring(0, end)).failureLines()
+            if (failures.length < MAX_FAILURES_LENGTH) failures.append(found.take(MAX_FAILURES_LENGTH - failures.length))
+            text.delete(0, end)
+        }
     }
 
     companion object {
-        // 실패한 테스트의 이름은 그 뒤에 나온 log보다 앞에 있다. 거기까지 닿을 만큼 남긴다.
         private const val MAX_LENGTH = 200_000
+        private const val MAX_LINE_LENGTH = 10_000
+        private const val MAX_FAILURES_LENGTH = 50_000
         private val READ_LIMIT: Duration = Duration.ofSeconds(10)
 
         // docker run이 container를 띄우지 못하면 이 값으로 끝난다.

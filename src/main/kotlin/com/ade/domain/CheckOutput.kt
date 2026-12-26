@@ -21,6 +21,9 @@ class CheckOutput(text: String) {
         return head + SEPARATOR + lastOf(trimmed, maxLength - head.length - SEPARATOR.length)
     }
 
+    // 실패한 것만 모은 글. 다시 CheckOutput으로 읽으면 같은 실패를 찾는다. 뒤에 다른 글을 이어도 그 글을 이유로 읽지 않게 한 줄을 비운다.
+    fun failureLines(): String = failures.joinToString("") { listOfNotNull(it.title, it.reason).joinToString("\n", postfix = "\n\n") }
+
     // 글자 하나가 둘로 나뉘는 곳(이모지)에서 자르지 않는다.
     private fun lastOf(text: String, length: Int): String = text.takeLast(length).dropWhile { it.isLowSurrogate() }
 

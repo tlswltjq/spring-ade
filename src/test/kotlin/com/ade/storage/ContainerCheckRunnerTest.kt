@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.CancelSignal
+import com.ade.domain.CheckOutput
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
@@ -77,6 +78,19 @@ class ContainerCheckRunnerTest(
 
         assertTrue(result.output.length <= 200_000)
         assertTrue(result.output.endsWith("end"), result.output.takeLast(50))
+    }
+
+    @Test
+    @DisplayName("실패한 뒤의 출력이 아주 많아도 실패한 테스트의 이름과 이유는 남긴다")
+    fun keepsFailedTests() {
+        val log = "seq -f '    [Test worker] INFO log %g' 30000"
+
+        val output: String = run("$log; echo 'OrderTest > pays() FAILED'; echo '    AssertionError: 502'; $log; echo 'OrderTest > cancels() FAILED'; $log; echo '6 tests completed, 2 failed'; exit 1").output
+
+        assertTrue(output.startsWith("OrderTest > pays() FAILED\n    AssertionError: 502\n\nOrderTest > cancels() FAILED\n"), output.take(200))
+        assertTrue(output.endsWith("6 tests completed, 2 failed"), output.takeLast(50))
+        val summary: String = CheckOutput(output).summary(700)
+        assertTrue("OrderTest > pays() FAILED\n    AssertionError: 502" in summary && "OrderTest > cancels() FAILED" in summary, summary)
     }
 
     @Test
