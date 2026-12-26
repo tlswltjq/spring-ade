@@ -63,7 +63,7 @@ ask_secret() {
 
 # 저장소가 쓰는 언어. 설정에 넣을 줄을 runtime에, 어울리는 검증 명령을 test에 넣는다. 어느 줄에 무엇을 적는지는 README의 "실행 환경"에 있다.
 ask_runtime() {
-    local install hosts=
+    local install hosts default=
     test='./gradlew test' runtime=
     echo "JDK 21과 Gradle은 준비되어 있습니다. 다른 언어를 쓰면 설치하는 명령을 적습니다. 없으면 Enter를 누릅니다."
     echo "  Node: mise use --global node@24    Python: mise use --global python@3.14 uv"
@@ -71,15 +71,18 @@ ask_runtime() {
     install=$answer
     [[ -n $install ]] || return 0
     case $install in
-        *node*) test='npm ci && npm test' hosts='registry.npmjs.org' ;;
-        *python*) test='pip install -r requirements.txt && python -m pytest' hosts='pypi.org files.pythonhosted.org' ;;
+        *node*) test='npm ci && npm test' default='registry.npmjs.org' ;;
+        *python*) test='pip install -r requirements.txt && python -m pytest' default='pypi.org files.pythonhosted.org' ;;
         *) test= ;;
     esac
     runtime="      setup: '${install//\'/\'\'}'"$'\n'
     echo "작업하는 동안 라이브러리를 받을 주소입니다. 빈칸으로 나눕니다. 적으면 여기와 모델 API에만 연결됩니다."
-    [[ -n $hosts ]] || echo "  Gradle과 Maven의 저장소, github.com이면 되면 그대로 Enter를 누릅니다."
-    ask "주소" '^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+( +[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)*)?$' "$hosts"
-    [[ -z $answer ]] || runtime+="      allowed-hosts: [$(sed 's/  */, /g' <<< "$answer")]"$'\n'
+    [[ -n $default ]] || echo "  Gradle과 Maven의 저장소, github.com이면 되면 그대로 Enter를 누릅니다."
+    ask "주소" '^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+( +[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)*)?$' "$default"
+    [[ -n $answer ]] || return 0
+    read -ra hosts <<< "$answer"
+    printf -v answer ', %s' "${hosts[@]}"
+    runtime+="      allowed-hosts: [${answer:2}]"$'\n'
 }
 
 yes_no() {
