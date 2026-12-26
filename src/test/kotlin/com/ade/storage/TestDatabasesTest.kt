@@ -3,7 +3,7 @@ package com.ade.storage
 import com.ade.domain.TargetRepositories
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAttempt
 import com.ade.testContainerSettings
 import java.nio.file.Files
@@ -82,14 +82,14 @@ class TestDatabasesTest(
     @DisplayName("명령에 넘긴 인증 정보는 DB를 띄우는 process에 넘어가지 않는다. 명령의 종료 코드와 출력은 그대로다")
     fun hidesCredential() {
         val script = "until curl -sf localhost:2375/_ping > /dev/null; do sleep 0.1; done; pid=$(pgrep -f [T]estDatabases); tr '\\0' '\\n' < /proc/\$pid/environ | cut -d= -f1 | sort | tr '\\n' ' '; exit 7"
-        containers.start(testAttempt(), workspace, javaRuntime(), listOf("bash", "-c", script), mapOf("SECRET" to "s3cret")).use { container ->
+        containers.start(testAttempt(), workspace, testRuntime(), listOf("bash", "-c", script), mapOf("SECRET" to "s3cret")).use { container ->
             assertEquals("LANG PATH ", container.process.inputStream.bufferedReader().readText())
             assertEquals(7, container.process.waitFor())
         }
     }
 
     private fun run(script: String): String =
-        containers.start(testAttempt(), workspace, javaRuntime(), listOf("bash", "-c", "exec 2>&1\n$script\ncat /tmp/ade-test-databases.log")).use { container ->
+        containers.start(testAttempt(), workspace, testRuntime(), listOf("bash", "-c", "exec 2>&1\n$script\ncat /tmp/ade-test-databases.log")).use { container ->
             container.process.outputStream.close()
             container.process.inputStream.bufferedReader().readText() + container.process.errorStream.bufferedReader().readText()
         }

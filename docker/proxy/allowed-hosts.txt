@@ -1,4 +1,3 @@
-# runtime이 java인 저장소의 container에서 연결할 수 있는 주소. 다른 실행 환경의 것은 allowed-hosts-<runtime>.txt에 있다.
 # 모델 API
 api.anthropic.com
 api.openai.com

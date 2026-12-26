@@ -2,7 +2,6 @@ package com.ade
 
 import com.ade.domain.AgentResource
 import com.ade.domain.ResourceType
-import com.ade.domain.RuntimeType
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Duration
@@ -49,10 +48,12 @@ class AdeProperties(
         val name: String,
         // 작업 branch를 따고 PR을 보낼 기준 branch. 저장소의 기본 branch와 다를 수 있어 반드시 적는다.
         val baseBranch: String,
-        // agent와 검증을 실행할 환경. 저장소가 쓰는 언어를 적는다.
-        val runtime: RuntimeType = RuntimeType.JAVA,
-        // 따로 만든 image로 실행할 때 적는다. 없으면 runtime의 image다(ade.container).
+        // agent와 검증을 실행할 image. 없으면 ade.container.image다.
         val image: String? = null,
+        // 저장소가 쓰는 언어와 도구를 설치하는 명령. image에 있는 JDK 21만 쓰면 적지 않는다.
+        val setup: String? = null,
+        // 라이브러리를 받을 주소. 적으면 모델 API와 이것에만 연결된다. 없으면 docker/proxy/allowed-hosts.txt의 것이다.
+        val allowedHosts: List<String>? = null,
         val checks: List<Check> = emptyList(),
     )
 
@@ -90,7 +91,7 @@ class AdeProperties(
         val root: Path,
     )
 
-    // 기본값은 docker/compose.yml의 이름과 같다. image, network, proxyHost, gradleVolume은 runtime이 java일 때의 것이다.
+    // 기본값은 docker/compose.yml의 이름과 같다.
     class Container(
         val image: String = "ade-agent",
         val network: String = "ade-agent",
@@ -99,30 +100,6 @@ class AdeProperties(
         val gradleVolume: String = "ade-gradle",
         val memory: String = "4g",
         val mavenCentralMirror: String? = null,
-        val node: Node = Node(),
-        val python: Python = Python(),
-    ) {
-        fun imageOf(runtime: RuntimeType): String = when (runtime) {
-            RuntimeType.JAVA -> image
-            RuntimeType.NODE -> node.image
-            RuntimeType.PYTHON -> python.image
-        }
-    }
-
-    // runtime이 node일 때.
-    class Node(
-        val image: String = "ade-agent-node",
-        val network: String = "ade-agent-node",
-        val proxyHost: String = "ade-proxy-node",
-        val volume: String = "ade-node",
-    )
-
-    // runtime이 python일 때.
-    class Python(
-        val image: String = "ade-agent-python",
-        val network: String = "ade-agent-python",
-        val proxyHost: String = "ade-proxy-python",
-        val volume: String = "ade-python",
     )
 
     // 분석 하나의 상한. 시간과 금액의 상한은 에이전트에 있다.

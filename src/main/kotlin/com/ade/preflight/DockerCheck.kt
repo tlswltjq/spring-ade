@@ -22,9 +22,8 @@ class DockerCheck(
 ) {
     private val properties: AdeProperties = settings.properties
     private val docker = CommandLine("docker", Duration.ofSeconds(30))
-    // 저장소가 없으면 Java로 본다.
-    private val runtimes: Set<AgentRuntime> = settings.repositories.ifEmpty { listOf(AdeProperties.Repository("preflight/none", "main")) }
-        .map { AgentRuntime(it.runtime, it.image ?: properties.container.imageOf(it.runtime)) }.toSet()
+    // 저장소가 없으면 docker/compose.yml의 것만 본다.
+    private val runtimes: Set<AgentRuntime> = settings.repositories.map { AdeConfiguration().runtimeOf(it, properties.container) }.toSet().ifEmpty { setOf(AgentRuntime(properties.container.image)) }
 
     fun run(): List<Finding> {
         val root: Path = properties.workspace?.root?.toAbsolutePath()?.normalize()
@@ -38,7 +37,7 @@ class DockerCheck(
         val engine: List<Finding> = engine(root)
         if (engine.any { it.level == Level.FAIL }) return engine + skipped("image, network, 격리는 Docker가 준비된 뒤에 확인합니다.")
         val containers = DockerAgentContainers(AdeConfiguration().containerSettings(properties), repositories(), WorkspaceRoot(root))
-        val problems: List<Finding> = containers.environmentProblems().map { fail(it, RuntimeProbe.prepare(runtimes.map { runtime -> runtime.type })) }
+        val problems: List<Finding> = containers.environmentProblems().map { fail(it, PREPARE) }
         if (problems.isNotEmpty()) return engine + problems + skipped("격리는 위의 것이 준비된 뒤에 확인합니다.")
         val probe = ContainerProbe(root, containers, databasePort(), targets)
         return engine + runtimes.flatMap { probe.run(it) }
@@ -104,3 +103,5 @@ class DockerCheck(
         }
     }
 }
+
+const val PREPARE = "docker compose -f docker/compose.yml build agent proxy\ndocker compose -f docker/compose.yml up -d --wait\n따로 만든 image를 쓰면 그 image도 다시 만듭니다."

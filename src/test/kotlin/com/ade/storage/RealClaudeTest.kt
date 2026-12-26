@@ -10,7 +10,7 @@ import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -120,7 +120,7 @@ class RealClaudeTest(
     @DisplayName("막는 인자를 빼면 저장소의 MCP 서버와 환경 변수가 적용된다. 위 테스트가 무엇을 막는지 보인다")
     fun repositorySettingsApplyWithoutFlags() {
         val command = listOf("claude", "-p", "--model", "claude-sonnet-5-6", "--allowedTools", "Bash(printenv *)", "--", "fake-api: run printenv FROM_REPOSITORY")
-        val output: String = launcher.start(testAttempt("att_${UUID.randomUUID()}"), workspace, javaRuntime(), command, mapOf("CLAUDE_CODE_OAUTH_TOKEN" to "test")).use {
+        val output: String = launcher.start(testAttempt("att_${UUID.randomUUID()}"), workspace, testRuntime(), command, mapOf("CLAUDE_CODE_OAUTH_TOKEN" to "test")).use {
             it.process.outputStream.close()
             it.process.inputStream.bufferedReader().readText()
         }
@@ -152,7 +152,7 @@ class RealClaudeTest(
 
     private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
         ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-token")), JsonMapper.builder().build())
-            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit), workspace, javaRuntime(), prompt, CancelSignal()))
+            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit), workspace, testRuntime(), prompt, CancelSignal()))
 
     private fun assignment(timeLimit: Duration) = testAssignment(
         testAgent("claude-sonnet-5-6", role = "Kotlin 개발자", allowedTools = listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit = timeLimit),

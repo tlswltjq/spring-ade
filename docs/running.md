@@ -76,7 +76,7 @@ Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-key
 - Repository permissions: Actions는 Read-only, Issues와 Contents와 Pull requests는 Read and write
 - 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
-나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. Node나 Python을 쓰는 저장소면 [실행 환경](../README.md#실행-환경)을 먼저 준비하고 `runtime`을 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. DB가 필요한 테스트는 Testcontainers로 `mysql:8.4`를 띄우는 것만 `checks`에서 돈다([검증](../README.md#검증)).
+나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. Java 21이 아닌 것을 쓰면 `setup`과 `allowed-hosts`도 적는다([실행 환경](../README.md#실행-환경)). DB가 필요한 테스트는 Testcontainers로 `mysql:8.4`를 띄우는 것만 `checks`에서 돈다([검증](../README.md#검증)).
 
 ## 4. 점검한다
 
@@ -155,14 +155,15 @@ docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목�
 ./gradlew preflight && ./gradlew bootRun
 ```
 
-  Node나 Python을 쓰면 `build`에 `agent-node`, `agent-python`을, `restart`에 `proxy-node`, `proxy-python`을 더한다.
-
 - 지우려면 서버를 끄고 받은 저장소의 폴더에서 아래를 실행한다. 그 뒤에 폴더도 지운다. 작업의 기록, 아직 push하지 않은 결과, token을 적은 설정이 모두 사라진다. GitHub과 Claude의 token, API key는 각 사이트에서 폐기한다.
 
 ```
+docker ps -aq -f label=ade.proxy | xargs -r docker rm -f        # 저장소마다 띄운 proxy
+docker network ls -q -f label=ade.proxy | xargs -r docker network rm
 docker compose -f docker/compose.yml down -v
-docker volume rm $(docker volume ls -q -f name=^ade-gradle -f name=^ade-node -f name=^ade-python)
-docker image rm $(docker image ls --format '{{.Repository}}:{{.Tag}}' 'ade-agent*') ade-proxy
+docker volume rm $(docker volume ls -q -f name=^ade-gradle)
+docker images -q ade-setup | xargs -r docker image rm            # 저장소마다 설치한 것
+docker image rm ade-agent ade-proxy
 rm -rf ~/.ade ade-local.yml
 ```
 
@@ -197,7 +198,6 @@ sudo ade setup
 
 - 새 버전이 DB의 모양을 바꾸지 않았으면 기록은 그대로다. 바꿨으면 기록도 올리기 전의 것으로 되돌린다. 어느 쪽인지 먼저 보여 주고 묻는다. 되돌린 기록은 [백업에서 되살린](../README.md#백업에서-되살리면) 것과 같다.
 - 고친 버전이 나오면 다시 `sudo ade update`를 한다.
-- Node와 Python의 image와 proxy는 아직 함께 올리거나 되돌리지 않는다. 쓰고 있으면 `/home/ade/spring-ade`에서 [실행 환경](../README.md#실행-환경)의 `build`를 하고 `restart proxy-node proxy-python`을 한다.
 - `rollback`이 있는 버전으로 처음 올릴 때는 돌아갈 버전이 없다. 그다음부터 된다.
 
 ### 디스크가 차면
@@ -205,7 +205,7 @@ sudo ade setup
 디스크에 5GB보다 적게 남으면(`ade.worker.min-free-disk`) 새 작업을 시작하지 않고 기다린다. 10GB보다 적게 남으면 `sudo ade status`가 무엇이 쓰는지 보여 준다. 자리가 나면 저절로 시작한다. ADE가 쓰는 것 가운데 지워도 다시 만들어지는 것은 아래와 같다.
 
 - image를 만들 때 남은 것: `sudo docker builder prune`. 다른 프로그램이 이 서버에서 image를 만들면 그것도 지워진다.
-- 받아 둔 라이브러리: 서버를 끄고 `sudo docker volume rm $(sudo docker volume ls -q -f name=^ade-gradle -f name=^ade-node -f name=^ade-python)`. 다음 작업이 처음부터 다시 받는다.
+- 받아 둔 라이브러리: 서버를 끄고 `sudo docker volume rm $(sudo docker volume ls -q -f name=^ade-gradle)`. 다음 작업이 처음부터 다시 받는다.
 
 `docker volume prune -a`는 쓰지 않는다. DB가 꺼져 있으면 기록이 든 volume `ade_db`까지 지운다. `docker system prune -a`는 agent의 image를 지워, `sudo ade update`를 해야 다시 만들어진다.
 

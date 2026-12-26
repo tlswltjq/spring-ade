@@ -15,8 +15,9 @@ ade:
     - name:            # 채운다. GitHub의 owner/name이다. 대소문자까지 같아야 한다.
       # 작업 branch를 따고 PR을 보낼 branch. 저장소에 맞게 고친다.
       base-branch: main
-      # 저장소가 쓰는 실행 환경. java, node, python 가운데 하나다. node와 python은 먼저 준비한다(README의 "실행 환경").
-      runtime: java
+      # Java 21이 아닌 것을 쓰는 저장소면 설치하는 명령과 라이브러리를 받을 주소를 적는다. README의 "실행 환경"에 언어마다의 예가 있다.
+      # setup: mise use --global node@24
+      # allowed-hosts: [registry.npmjs.org]
       # PR을 열기 전에 서버가 직접 실행할 검증. 저장소에 맞게 고친다. DB는 Testcontainers의 mysql:8.4만 된다.
       # 없으면 검증 없이 PR을 연다.
       checks:

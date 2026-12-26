@@ -3,7 +3,7 @@ package com.ade.domain
 import com.ade.FakeIssueReader
 import com.ade.FakeModelConversations
 import com.ade.FakeRepositorySnapshots
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testResource
@@ -44,7 +44,7 @@ class IssueAnalyzerTest {
             ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls),
             OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock,
         )
-        val repository = TargetRepository("octo/sample", "develop", javaRuntime(), emptyList())
+        val repository = TargetRepository("octo/sample", "develop", testRuntime(), emptyList())
         return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY))))
     }
 

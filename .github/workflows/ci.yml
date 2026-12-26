@@ -40,8 +40,7 @@ jobs:
           cache: gradle
       - name: image와 proxy 준비
         run: |
-          echo 'COMPOSE_PROFILES=node,python' > docker/.env
-          docker compose -f docker/compose.yml build agent agent-node agent-python proxy
+          docker compose -f docker/compose.yml build agent proxy
           docker compose -f docker/compose.yml up -d --wait
       - name: container 테스트
         run: ./gradlew containerTest --no-daemon

@@ -13,6 +13,7 @@ class TaskPreparer(
     private val taskFixReader: TaskFixReader,
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
+    private val agentContainers: AgentContainers,
 ) {
     fun prepare(claimed: ClaimedTask, assignment: AgentAssignment): AgentJob {
         // 접수한 뒤에 서버를 다시 켜면 설정이 바뀌었을 수 있다.
@@ -21,6 +22,7 @@ class TaskPreparer(
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         val prompt: String = promptWriter.write(claimed.task, fix)
+        agentContainers.prepare(repository.runtime, claimed.cancel)
         return AgentJob(claimed.attempt, assignment, workspaceManager.prepare(claimed.task, fix), repository.runtime, prompt, claimed.cancel)
     }
 }

@@ -97,6 +97,10 @@ class FakeWorkerConfiguration {
     fun fakeAgentContainers(): AgentContainers = object : AgentContainers {
         override fun verifyEnvironment() {}
 
+        override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) {}
+
+        override fun removeUnused() {}
+
         override fun removeAll(): Int = 0
     }
 }

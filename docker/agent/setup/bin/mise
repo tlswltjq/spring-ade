@@ -1,0 +1,17 @@
+#!/bin/bash
+# 언어를 한 줄로 설치하는 mise(https://mise.jdx.dev). 240MB라 image에 넣지 않고, 설치 명령이 처음 부를 때 받는다. 설치가 끝나면 지워진다(run.sh).
+set -euo pipefail
+version=2026.12.19
+# 버전을 올릴 때 함께 고친다. npm registry가 알려 주는 dist.integrity를 16진수로 바꾼 것이다.
+case $(uname -m) in
+    x86_64) cpu=x64 sha512=4e8a8634f937c38a4baf6e29c248c82db2bbe7806b3b74b866cf4c77fad3e91da47deb61676657de3b6cae9b676af13cdcd13e9527d7c0f7d73be7dcfd90433f ;;
+    aarch64) cpu=arm64 sha512=188e5b5f9f1a12fb66bcd949c9f08854da9dd80a4c042d360d5e9f6165d619ee9927ff48116a6b6bda0ebbbe1ae41b21f1416d6eae7ab2a3e0a68927da9ae962 ;;
+esac
+if [[ ! -x /tmp/mise/package/bin/mise ]]; then
+    mkdir -p /tmp/mise
+    curl -fsS --retry 3 -o /tmp/mise/package.tgz "https://registry.npmjs.org/@jdxcode/mise-linux-$cpu/-/mise-linux-$cpu-$version.tgz"
+    echo "$sha512  /tmp/mise/package.tgz" | sha512sum --check --quiet
+    tar -xzf /tmp/mise/package.tgz -C /tmp/mise
+    rm /tmp/mise/package.tgz
+fi
+exec /tmp/mise/package/bin/mise "$@"

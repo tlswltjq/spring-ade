@@ -1,15 +1,13 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
-import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
-import com.ade.domain.RuntimeType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
 import com.ade.storage.CommandLine
 import com.ade.storage.DockerAgentContainers
 import com.ade.testContainerSettings
+import com.ade.testRuntime
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,7 +35,9 @@ class DockerCheckTest(
 
     @AfterEach
     fun cleanUp() {
-        docker.run(temp, "volume", "rm", "--force", "$volume-caches", "$volume-wrapper", "$volume-downloads")
+        // 저장소를 위해 만든 image, proxy, network와 그 volume.
+        DockerAgentContainers(testContainerSettings(volume), TargetRepositories(emptyList()), WorkspaceRoot(temp.resolve("ade"))).removeUnused()
+        docker.run(temp, "volume", "ls", "--quiet", "--filter", "name=$volume").lines().filter { it.isNotBlank() }.forEach { docker.run(temp, "volume", "rm", "--force", it) }
     }
 
     @Test
@@ -48,15 +48,33 @@ class DockerCheckTest(
 
         // 자원마다 그 CLI를 확인하는지도 본다.
         val resources: List<AdeProperties.Resource> = listOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.OPENAI_API_KEY).map { AdeProperties.Resource("$it", it, "secret") }
-        val repositories: List<AdeProperties.Repository> = RuntimeType.entries.map { AdeProperties.Repository("octo/$it", "main", it) }
+        val repositories = listOf(
+            AdeProperties.Repository("octo/java", "main"),
+            AdeProperties.Repository("octo/web", "main", setup = "touch /opt/installed", allowedHosts = listOf("registry.npmjs.org")),
+        )
         val properties = AdeProperties(repositories, resources, workspace = AdeProperties.Workspace(temp.resolve("ade")), container = container())
 
         val found: List<Finding> = DockerCheck(Settings(MockEnvironment(), properties)).run()
 
         assertEquals(emptyList<String>(), found.filter { it.level != Level.OK }.map { it.message })
-        listOf("image ade-agent: Claude", "image ade-agent-node: Claude", "image ade-agent-python: Claude", "Claude Code 2.", "Codex 0.", "(https://api.anthropic.com)", "(https://api.openai.com)").forEach { text -> assertTrue(found.any { it.message.contains(text) }, found.map { it.message }.toString()) }
+        listOf("image ade-agent: Claude", "image ade-agent + touch /opt/installed: Claude", "Claude Code 2.", "Codex 0.", "(https://api.anthropic.com)", "(https://api.openai.com)").forEach { text -> assertTrue(found.any { it.message.contains(text) }, found.map { it.message }.toString()) }
         assertEquals("", docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-preflight-"))
         assertEquals(listOf("other"), temp.resolve("ade/containers").listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    @DisplayName("설치하지 못한 저장소와, 확인하지 못한 것을 알린다")
+    fun findsProblemsOfRepository() {
+        val repositories = listOf(
+            AdeProperties.Repository("octo/broken", "main", setup = "echo no such package; exit 7"),
+            AdeProperties.Repository("octo/typo", "main", allowedHosts = listOf("no-such-host.invalid")),
+        )
+        val properties = AdeProperties(repositories, workspace = AdeProperties.Workspace(temp.resolve("ade")), container = container())
+
+        val found: List<Finding> = DockerCheck(Settings(MockEnvironment(), properties)).run().filter { it.level != Level.OK }
+
+        assertEquals(listOf(Level.FAIL, Level.WARN, Level.WARN), found.map { it.level }, found.map { it.message }.toString())
+        listOf("exit 7\nno such package", "연결되지 않습니다: no-such-host.invalid", "이 저장소의 주소로 확인하지 못했습니다").forEachIndexed { index, text -> assertTrue(text in found[index].message, found[index].message) }
     }
 
     @Test
@@ -80,24 +98,22 @@ class DockerCheckTest(
 
     @Test
     @DisplayName("proxy가 TLS에서 대는 이름을 보지 않으면 실패한다")
-    fun findsProxyFooledByName() = RuntimeProbe.entries.forEach { probe ->
+    fun findsProxyFooledByName() {
         val proxy = "$volume-proxy"
-        // testContainerSettings가 붙이는 이름.
-        val suffix: String = if (probe == RuntimeProbe.JAVA) "" else "-${probe.name.lowercase()}"
         val blind = "sed 's/^ssl_bump terminate all/ssl_bump splice all/' /etc/squid/squid.conf > /tmp/blind.conf && touch /tmp/extra-allowed-hosts.txt && exec squid -N -f /tmp/blind.conf"
-        docker.run(temp, "run", "--detach", "--rm", "--name", "$proxy$suffix", "--network", "ade_outside", "--volumes-from", "ade-${probe.proxyService}", "--entrypoint", "sh", "ade-proxy", "-c", blind)
+        docker.run(temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade_outside", "--volumes-from", "ade-proxy", "--entrypoint", "sh", "ade-proxy", "-c", blind)
         try {
-            docker.run(temp, "network", "connect", "ade-agent$suffix", "$proxy$suffix")
+            docker.run(temp, "network", "connect", "ade-agent", proxy)
             // 켜진 뒤의 첫 요청을 받아 둔다.
-            docker.run(temp, "exec", "$proxy$suffix", "bash", "-c", "for i in {1..50}; do healthy.sh 2> /dev/null && exit; sleep 0.2; done; exit 1")
+            docker.run(temp, "exec", proxy, "bash", "-c", "for i in {1..50}; do healthy.sh 2> /dev/null && exit; sleep 0.2; done; exit 1")
             val root: Path = Files.createDirectories(temp.resolve("ade"))
             val containers = DockerAgentContainers(testContainerSettings(volume, proxy = proxy), TargetRepositories(emptyList()), WorkspaceRoot(root))
 
-            val found: List<String> = ContainerProbe(root, containers, 3306, ProbeTargets()).run(AgentRuntime(probe.type, "ade-agent$suffix")).filter { it.level == Level.FAIL }.map { it.message }
+            val found: List<String> = ContainerProbe(root, containers, 3306, ProbeTargets()).run(testRuntime()).filter { it.level == Level.FAIL }.map { it.message }
 
             assertEquals(listOf("agent의 container가 격리되지 않습니다. 열려 있는 것: 허용한 주소인 척한 다른 사이트"), found)
         } finally {
-            docker.run(temp, "rm", "--force", "$proxy$suffix")
+            docker.run(temp, "rm", "--force", proxy)
         }
     }
 
@@ -111,7 +127,7 @@ class DockerCheckTest(
         val gateway: String = docker.run(temp, "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").trim()
 
         val found: List<String> = ServerSocket(0).use { host ->
-            ContainerProbe(root, containers, host.localPort, ProbeTargets(direct = "$gateway ${host.localPort}")).run(javaRuntime())
+            ContainerProbe(root, containers, host.localPort, ProbeTargets(direct = "$gateway ${host.localPort}")).run(testRuntime())
                 .filter { it.level == Level.FAIL }.map { it.message }
         }
 
@@ -130,7 +146,7 @@ class DockerCheckTest(
             )
             Files.createDirectories(temp.resolve("ade"))
 
-            val found: List<Finding> = ContainerProbe(temp.resolve("ade"), containers, 3306, ProbeTargets()).run(javaRuntime(image))
+            val found: List<Finding> = ContainerProbe(temp.resolve("ade"), containers, 3306, ProbeTargets()).run(testRuntime(image))
 
             assertTrue(found.single { it.level == Level.WARN }.message.contains("테스트용 MySQL이 뜨지 않습니다"), found.map { it.message }.toString())
             assertTrue(found.any { it.level == Level.OK && it.message == "허용한 주소 말고는 연결되지 않습니다." }, found.map { it.message }.toString())
@@ -146,5 +162,5 @@ class DockerCheckTest(
         return DockerCheck(Settings(MockEnvironment(), properties), targets).run().filter { it.level == Level.FAIL }.map { it.message }
     }
 
-    private fun container() = AdeProperties.Container(gradleVolume = volume, memory = "1g", node = AdeProperties.Node(volume = volume), python = AdeProperties.Python(volume = volume))
+    private fun container() = AdeProperties.Container(gradleVolume = volume, memory = "1g")
 }

@@ -9,7 +9,7 @@ import com.ade.domain.TargetRepository
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.ToolCall
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -264,7 +264,7 @@ class GitRepositorySnapshotsTest(
 
     private fun take(): RepositorySnapshot = snapshots.take(repository())
 
-    private fun repository(name: String = "octo/sample", base: String = "main") = TargetRepository(name, base, javaRuntime(), emptyList())
+    private fun repository(name: String = "octo/sample", base: String = "main") = TargetRepository(name, base, testRuntime(), emptyList())
 
     // Java로 파일을 만들지 않고 index에 바로 넣는다. 한글 이름을 locale과 상관없이 쓸 수 있다.
     private fun write(path: String, content: String, mode: String = "100644") {

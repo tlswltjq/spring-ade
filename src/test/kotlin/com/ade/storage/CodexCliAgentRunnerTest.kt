@@ -13,7 +13,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -257,7 +257,7 @@ class CodexCliAgentRunnerTest(
             testAttempt(),
             testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)),
             Workspace(directory, "ade/task-tsk_1", directory),
-            javaRuntime("some-image"),
+            testRuntime("some-image"),
             "fake-codex: $scenario",
             cancel,
         )

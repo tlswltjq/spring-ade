@@ -10,7 +10,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -97,7 +97,7 @@ class ClaudeCliAgentRunnerTest(
             override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
-        val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), javaRuntime("some-image"), "prompt", CancelSignal())
+        val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), testRuntime("some-image"), "prompt", CancelSignal())
         assertThrows(AgentNotStartedException::class.java) {
             ClaudeCliAgentRunner(failing, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build()).run(job)
         }
@@ -283,7 +283,7 @@ class ClaudeCliAgentRunnerTest(
                 testAttempt(),
                 testAssignment(agent, testResource(resource)),
                 Workspace(directory, "ade/task-tsk_1", directory),
-                javaRuntime("some-image"),
+                testRuntime("some-image"),
                 "fake-claude: $scenario$more",
                 cancel,
             ),

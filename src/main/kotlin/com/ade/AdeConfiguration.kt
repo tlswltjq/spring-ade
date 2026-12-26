@@ -6,7 +6,6 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
-import com.ade.domain.ContainerPlace
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
@@ -16,7 +15,6 @@ import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.RuntimeType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
@@ -36,10 +34,13 @@ class AdeConfiguration {
         TargetRepositories(
             properties.repositories.map { repository ->
                 val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit) }
-                val image: String = repository.image ?: properties.container.imageOf(repository.runtime)
-                TargetRepository(repository.name, repository.baseBranch, AgentRuntime(repository.runtime, image), checks)
+                TargetRepository(repository.name, repository.baseBranch, runtimeOf(repository, properties.container), checks)
             },
         )
+
+    // 점검(preflight)도 같은 것을 쓴다.
+    fun runtimeOf(repository: AdeProperties.Repository, container: AdeProperties.Container) =
+        AgentRuntime(repository.image ?: container.image, repository.setup?.trim(), repository.allowedHosts?.toSet())
 
     @Bean
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions, properties.worker.outageLimit)
@@ -99,14 +100,7 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
-        val places: Map<RuntimeType, ContainerPlace> = RuntimeType.entries.associateWith {
-            when (it) {
-                RuntimeType.JAVA -> ContainerPlace(network, proxyHost, gradleVolume)
-                RuntimeType.NODE -> ContainerPlace(node.network, node.proxyHost, node.volume)
-                RuntimeType.PYTHON -> ContainerPlace(python.network, python.proxyHost, python.volume)
-            }
-        }
-        ContainerSettings(places, proxyPort, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
+        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
     }
 
     companion object {

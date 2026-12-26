@@ -14,7 +14,7 @@ import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
+import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -171,7 +171,7 @@ class RealCodexTest(
     ): AgentResult {
         val agent = testAgent(MODEL, role = "Kotlin 개발자", allowedTools = allowedTools, timeLimit = timeLimit, budgetUsd = budgetUsd, executor = AgentExecutor.CODEX_CLI)
         val job = AgentJob(
-            testAttempt("att_${UUID.randomUUID()}"), testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)), workspace, javaRuntime(), prompt, CancelSignal(),
+            testAttempt("att_${UUID.randomUUID()}"), testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)), workspace, testRuntime(), prompt, CancelSignal(),
         )
         return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-key")), PRICES, JsonMapper.builder().build()).run(job)
     }

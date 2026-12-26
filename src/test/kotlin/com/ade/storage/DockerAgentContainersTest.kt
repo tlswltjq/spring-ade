@@ -1,18 +1,16 @@
 package com.ade.storage
 
-import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.RuntimeType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
-import com.ade.javaRuntime
 import com.ade.testAttempt
 import com.ade.testContainerSettings
+import com.ade.testRuntime
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -54,7 +52,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper", "$it-downloads") }.toTypedArray())
+        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
     }
 
     @Test
@@ -104,65 +102,6 @@ class DockerAgentContainersTest(
         )
 
         assertEquals("200 403 403 403 \nno-route\nno-name\n", output)
-    }
-
-    @Test
-    @DisplayName("실행 환경마다 자기 라이브러리 저장소에만 닿는다. 모델 API는 모두 닿고, 다른 실행 환경의 proxy는 보이지 않는다")
-    fun restrictsNetworkOfEachRuntime() {
-        val hosts = listOf("api.anthropic.com", "repo.maven.apache.org", "github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org")
-        val script: String = hosts.joinToString("") { "curl -s -o /dev/null -m 20 -w '%{http_connect} ' https://$it || true; " } +
-            "echo; for p in ade-proxy ade-proxy-node ade-proxy-python; do getent hosts \$p > /dev/null && echo \$p; done; curl -s -m 5 --noproxy '*' https://1.1.1.1 || echo no-route"
-
-        assertEquals("200 200 200 403 403 403 \nade-proxy\nno-route\n", run(script))
-        assertEquals("200 403 403 200 403 403 \nade-proxy-node\nno-route\n", run(script, runtime = NODE))
-        assertEquals("200 403 403 403 200 200 \nade-proxy-python\nno-route\n", run(script, runtime = PYTHON))
-    }
-
-    @Test
-    @DisplayName("Node와 Python에서 라이브러리를 받는다. 받은 것은 다음 작업이 다시 쓰고, 검증은 따로 받는다")
-    fun downloadsLibraries() {
-        workspace.directory.resolve("package.json").writeText("""{"name":"a","version":"1.0.0","packageManager":"pnpm@10.20.0","dependencies":{"is-number":"7.0.0"}}""")
-        val installs: Map<AgentRuntime, List<String>> = mapOf(
-            NODE to listOf("npm install --no-package-lock && node -e 'console.log(\"loaded\", require(\"is-number\")(1))'", "rm -rf node_modules && pnpm install && ls node_modules"),
-            PYTHON to listOf("pip install iniconfig==2.3.0 && python -c 'import iniconfig; print(\"loaded True\")'", "uv venv && uv pip install iniconfig==2.3.0 && ls .venv/lib/*/site-packages"),
-        )
-        val checks = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
-
-        installs.forEach { (runtime, commands) ->
-            val outputs: List<String> = commands.map { run("$it; echo exit=$?", runtime = runtime) }
-
-            assertTrue(outputs.first().contains("loaded True") || outputs.first().contains("loaded true"), outputs.first())
-            outputs.forEach { assertTrue(it.endsWith("exit=0\n"), it) }
-            // 받은 것이 volume에 있다.
-            assertTrue(run("ls ~/.downloads", runtime = runtime).lines().count { it.isNotBlank() } >= 2)
-            assertEquals("", checks.run(attempt("att_1"), workspace, runtime, CheckRun(".", "ls ~/.downloads", Duration.ofMinutes(1)), CancelSignal())!!.output)
-            // 두 언어가 volume의 이름을 함께 쓰는 것은 이 테스트뿐이다.
-            docker.run(temp, "volume", "rm", "--force", "$volumes-downloads", "$volumes-check-downloads")
-        }
-        // 작업 공간에는 저장소가 부탁하지 않은 것이 남지 않는다.
-        assertFalse(workspace.directory.resolve(".pnpm-store").exists())
-    }
-
-    @Test
-    @DisplayName("저장소의 테스트가 띄운 서버에는 proxy를 거치지 않고 닿는다")
-    fun reachesServerInSameContainer() {
-        val node = """require("http").createServer((_, r) => r.end("reached")).listen(8099, "0.0.0.0", async () => { for (const h of ["localhost", "127.0.0.1", "0.0.0.0"]) console.log(await (await fetch("http://" + h + ":8099")).text()); process.exit() })"""
-        val python = """import urllib.request as u; [print(u.urlopen("http://%s:8099" % h).status) for h in ("localhost", "127.0.0.1", "0.0.0.0")]"""
-
-        assertEquals("reached\n".repeat(3), run("node -e '$node'", runtime = NODE))
-        assertEquals("200\n".repeat(3), run("python -m http.server 8099 --bind 0.0.0.0 >/dev/null 2>&1 & sleep 2; python -c '$python'", runtime = PYTHON))
-    }
-
-    @Test
-    @DisplayName("쓰는 실행 환경만 준비되어 있으면 된다")
-    fun verifiesUsedRuntimes() {
-        fun containers(runtime: AgentRuntime) = DockerAgentContainers(
-            testContainerSettings(volumes, proxy = "ade-no-such-proxy"),
-            TargetRepositories(listOf(TargetRepository("octo/sample", "main", runtime, checks = emptyList()))), WorkspaceRoot(temp.resolve("ade")),
-        )
-
-        assertEquals(listOf("ade-no-such-proxy-node가 network ade-agent-node에서 돌고 있지 않다"), containers(NODE).environmentProblems())
-        assertEquals(listOf("ade-no-such-proxy가 network ade-agent에서 돌고 있지 않다"), containers(javaRuntime()).environmentProblems())
     }
 
     @Test
@@ -237,7 +176,7 @@ class DockerAgentContainersTest(
     @DisplayName("agent가 바꾼 Gradle은 검증에 쓰이지 않는다. 검증이 받은 것은 다음 검증이 쓴다")
     fun separatesDownloadsOfChecks() {
         val checks = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
-        fun check(command: String): String = checks.run(attempt("att_2"), workspace, javaRuntime(), CheckRun(".", command, Duration.ofMinutes(1)), CancelSignal())!!.output
+        fun check(command: String): String = checks.run(attempt("att_2"), workspace, testRuntime(), CheckRun(".", command, Duration.ofMinutes(1)), CancelSignal())!!.output
 
         run("echo changed > ~/.gradle/wrapper/gradle; echo changed > ~/.gradle/caches/a.jar")
 
@@ -250,7 +189,7 @@ class DockerAgentContainersTest(
     @Test
     @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
     fun passesCredential() {
-        containers.start(attempt("att_1"), workspace, javaRuntime(), listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
+        containers.start(attempt("att_1"), workspace, testRuntime(), listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
             assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
             assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
         }
@@ -364,7 +303,7 @@ class DockerAgentContainersTest(
             val cancel = CancelSignal().apply { send() }
 
             val result: CheckResult? = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
-                .run(attempt("att_1"), workspace, javaRuntime(), CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
+                .run(attempt("att_1"), workspace, testRuntime(), CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
 
             assertEquals("취소했습니다.", result?.reason)
             assertEquals("", running("att_1"))
@@ -414,29 +353,24 @@ class DockerAgentContainersTest(
         started("att_4").use { assertEquals("$volumes-caches", volume("att_4")) }
     }
 
-    private fun run(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1", runtime: AgentRuntime = javaRuntime()): String = start("exec 2>&1; $script", owner, attempt, runtime).use { container ->
+    private fun run(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): String = start("exec 2>&1; $script", owner, attempt).use { container ->
         container.process.outputStream.close()
         val output: String = container.process.inputStream.bufferedReader().readText()
         container.process.waitFor()
         output + container.process.errorStream.bufferedReader().readText()
     }
 
-    private fun start(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1", runtime: AgentRuntime = javaRuntime()): AgentContainer =
-        owner.start(attempt(attempt), workspace, runtime, listOf("bash", "-c", script))
+    private fun start(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): AgentContainer =
+        owner.start(attempt(attempt), workspace, testRuntime(), listOf("bash", "-c", script))
 
     private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
 
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
         testContainerSettings(volumes, network, proxy, concurrency = 3),
         // image는 저장소마다 다를 수 있다. 하나라도 없으면 worker를 켜지 못한다.
-        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", javaRuntime(it), checks = emptyList()) }),
+        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", testRuntime(it), checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),
     )
 
     private fun attempt(id: String) = testAttempt(id, "tsk_$id")
-
-    companion object {
-        private val NODE = AgentRuntime(RuntimeType.NODE, "ade-agent-node")
-        private val PYTHON = AgentRuntime(RuntimeType.PYTHON, "ade-agent-python")
-    }
 }

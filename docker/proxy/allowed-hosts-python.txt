@@ -1,7 +1,0 @@
-# runtime이 python인 저장소의 container에서 연결할 수 있는 주소
-# 모델 API
-api.anthropic.com
-api.openai.com
-# PyPI. 목록과 파일의 주소가 다르다.
-pypi.org
-files.pythonhosted.org

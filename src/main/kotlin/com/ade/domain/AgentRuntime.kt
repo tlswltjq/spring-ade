@@ -1,38 +1,26 @@
 package com.ade.domain
 
-// agent와 검증을 실행하는 환경. 저장소마다 하나다(ade.repositories).
+// agent와 검증을 실행하는 환경. 저장소마다 하나다(ade.repositories). setup과 allowedHosts가 없으면 docker/compose.yml에 있는 것만 쓴다.
 data class AgentRuntime(
-    val type: RuntimeType,
-    // Docker image. 이름만 다를 수 있다. 밖으로 나가는 길과 받은 것을 남기는 곳은 type이 정한다.
+    // 바탕이 되는 Docker image.
     val image: String,
+    // image에 더 설치하는 명령. 작업보다 먼저 한 번 실행하고, 그 결과를 다음부터 다시 쓴다.
+    val setup: String? = null,
+    // 모델 API 말고 연결할 수 있는 주소. 없으면 docker/proxy/allowed-hosts.txt의 것이다.
+    val allowedHosts: Set<String>? = null,
 ) {
     init {
         require(image.isNotBlank()) { "ade.repositories의 image가 비어 있습니다." }
+        require(setup == null || setup.isNotBlank()) { "ade.repositories의 setup이 비어 있습니다." }
+        // proxy의 설정 파일에 그대로 들어간다. port는 443만 연다.
+        val wrong: List<String> = allowedHosts.orEmpty().filterNot(HOST::matches)
+        require(wrong.isEmpty()) { "ade.repositories의 allowed-hosts에는 registry.npmjs.org처럼 주소의 이름만 적습니다: ${wrong.joinToString()}" }
+    }
+
+    // 받은 라이브러리를 다른 저장소와 함께 쓰지 않는다. 쓰는 언어와 버전이 다르다.
+    val isShared: Boolean get() = setup == null && allowedHosts == null
+
+    companion object {
+        private val HOST = Regex("""[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+""")
     }
 }
-
-// 실행 환경의 종류. 저마다 image, 밖으로 나가는 길(network와 proxy), 받은 것을 남기는 volume이 다르다.
-enum class RuntimeType(
-    // 받은 것을 남기는 홈 폴더 안의 폴더. 앞은 volume의 이름 뒤에 붙인다. 홈 폴더의 나머지는 container와 함께 사라진다.
-    val downloads: Map<String, String>,
-    // agent에게 알려 줄 것.
-    val guide: String,
-) {
-    JAVA(
-        mapOf("caches" to ".gradle/caches", "wrapper" to ".gradle/wrapper"),
-        "DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.",
-    ),
-    NODE(
-        mapOf("downloads" to DOWNLOADS),
-        "Node와 npm이 있고, `packageManager`에 적힌 pnpm이나 yarn도 쓸 수 있다. 라이브러리는 npm registry에서만 받을 수 있다. git 주소의 것은 받을 수 없다. " +
-            "`docker` 명령과 DB는 없다.",
-    ),
-    PYTHON(
-        mapOf("downloads" to DOWNLOADS),
-        "Python과 pip, uv가 있다. 라이브러리는 PyPI에서만 받을 수 있다. git 주소의 것은 받을 수 없다. " +
-            "`docker` 명령과 DB는 없다.",
-    ),
-}
-
-// docker/agent/Dockerfile의 native에서 만든 폴더. 도구마다의 cache를 이 안에 둔다.
-private const val DOWNLOADS = ".downloads"
