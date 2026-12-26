@@ -73,16 +73,40 @@ class GitWorkspaceManager(
             worktreePath(task), *inWorktree(task), *AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
             maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
         )
-        if (gitInWorktree(task, "ls-files", "--unmerged").isEmpty()) {
+        val unmerged: List<IndexEntry> = readIndex(task, "--unmerged")
+        // submodule이 어느 commit을 가리킬지는 agent가 바꿀 수 없다. 이 충돌은 사람이 푼다.
+        if (unmerged.isEmpty() || unmerged.any { it.isSubmodule }) {
             gitInWorktree(task, "reset", "--quiet", "--hard", head)
             return
         }
         gitInWorktree(task, "add", "--all")
-        val conflicts: String = merged.text.lines().filter { it.startsWith("CONFLICT") }.joinToString("\n")
+        val conflicts: String = (merged.text.lines().filter { it.startsWith("CONFLICT") } + describeUnmarked(unmerged, readIndex(task))).joinToString("\n")
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", gitInWorktree(task, "write-tree").trim(), "-p", base, "-p", head, input = conflicts).trim()
         gitInWorktree(task, "update-ref", mergeRef(task), commit)
         // index는 합친 그대로 둔다. PR에 있는 파일이면 .gitignore가 빼는 것도 잃지 않는다.
         gitInWorktree(task, "merge", "--quit")
+    }
+
+    private class IndexEntry(val path: String, val blob: String, val stage: Int, val isSubmodule: Boolean)
+
+    // "종류 내용 단계<tab>경로". 충돌한 파일은 단계마다 나온다. 2가 기준 branch, 3이 PR이다.
+    private fun readIndex(task: Task, vararg options: String): List<IndexEntry> =
+        gitInWorktree(task, "ls-files", "--stage", "-z", *options).split('\u0000').filter { it.isNotEmpty() }.map {
+            val (mode: String, blob: String, stage: String) = it.substringBefore('\t').split(' ')
+            IndexEntry(it.substringAfter('\t'), blob, stage.toInt(), isSubmodule = mode == "160000")
+        }
+
+    // git은 이미지처럼 합칠 수 없는 파일이나 한쪽이 지운 파일을 표시 없이 한쪽의 것으로 둔다. 모르고 넘어가면 다른 쪽의 변경이 사라진다.
+    private fun describeUnmarked(unmerged: List<IndexEntry>, merged: List<IndexEntry>): List<String> {
+        val blobs: Map<String, String> = merged.associate { it.path to it.blob }
+        return unmerged.groupBy { it.path }.mapNotNull { (path, stages) ->
+            when (blobs[path]) {
+                null -> null
+                stages.find { it.stage == 2 }?.blob -> "표시 없음: $path 에는 지금 기준 branch의 내용이 있다"
+                stages.find { it.stage == 3 }?.blob -> "표시 없음: $path 에는 지금 PR의 내용이 있다"
+                else -> null
+            }
+        }
     }
 
     // 충돌한 채로 시작한 작업 공간의 처음 상태. commit은 agent가 볼 git 저장소에도 들어간다.
@@ -100,19 +124,33 @@ class GitWorkspaceManager(
 
     override fun findConflict(task: Task): MergeConflict? = findMerge(task)?.let { MergeConflict(it.conflicts, findUnresolved(task, it)) }
 
-    // 합칠 때 표시가 든 파일만 본다. 표시의 끝에 PR의 commit이 적혀 있어 원래 있던 글과 섞이지 않는다.
+    // 닫는 표시에는 PR의 commit이 적혀 있어 다른 글과 섞이지 않는다. 파일을 옮겼을 수 있어 바뀐 파일을 모두 본다.
+    // 여는 표시와 가운데 줄은 문서에 원래 있을 수 있다. 합칠 때 표시가 든 파일에서, 양쪽에 있던 것보다 많을 때만 남은 것으로 본다.
     private fun findUnresolved(task: Task, merge: Merge): List<String> {
         val marked: CommandOutput = git.runBounded(
             clones.path(task.repo), "grep", "--name-only", "-z", "-I", "-G", "-e", "^>>>>>>>* ${merge.head}", merge.commit, maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
         )
-        val marker = Regex("<{7,} HEAD|>{7,} ${merge.head}")
-        return marked.text.split('\u0000').filter { it.isNotEmpty() }.map { it.removePrefix("${merge.commit}:") }.filter { path ->
+        val markedFiles: Set<String> = marked.text.split('\u0000').filter { it.isNotEmpty() }.map { it.removePrefix("${merge.commit}:") }.toSet()
+        val closing = Regex(">{7,} ${merge.head}")
+        return (markedFiles + changes(task).map { it.path }).filter { path ->
             val file: Path = worktreePath(task).resolve(path)
             // agent가 지웠거나 다른 것으로 바꿨으면 표시도 없다.
-            Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) &&
-                Files.newBufferedReader(file, Charsets.ISO_8859_1).use { reader -> reader.lineSequence().any { marker.matchesAt(it, 0) } }
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return@filter false
+            var closed = false
+            val left: MutableMap<Regex, Int> = OPENING_MARKERS.associateWith { 0 }.toMutableMap()
+            Files.newBufferedReader(file, Charsets.ISO_8859_1).use { reader ->
+                reader.lineSequence().forEach { line ->
+                    if (closing.matchesAt(line, 0)) closed = true
+                    left.replaceAll { marker, count -> if (marker.matches(line)) count + 1 else count }
+                }
+            }
+            closed || (path in markedFiles && left.any { (marker, count) -> count > 0 && count > listOf(merge.base, merge.head).sumOf { countLines(task, it, path, marker) } })
         }
     }
+
+    private fun countLines(task: Task, commit: String, path: String, line: Regex): Int =
+        // 그 commit에 없는 파일이면 128이다.
+        git.runBounded(clones.path(task.repo), "cat-file", "blob", "$commit:$path", maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 128)).text.lineSequence().count { line.matches(it) }
 
     // PR의 branch를 받고 마지막 commit을 돌려준다.
     private fun fetchPullRequest(task: Task, fix: TaskFix): String {
@@ -134,15 +172,25 @@ class GitWorkspaceManager(
 
     override fun changedFiles(task: Task): List<String> = changes(task).map { it.path }.distinct()
 
+    override fun editedFiles(task: Task): List<String> {
+        val merge: Merge? = findMerge(task)
+        restoreIndex(task, merge)
+        return readStatus(task).filter { merge == null || it.edited }.map { it.change.path }.distinct()
+    }
+
+    // 합쳐 시작했으면 index를 처음 상태로 되돌린다. push하다 멈췄으면 agent가 고친 것이 들어 있다.
+    private fun restoreIndex(task: Task, merge: Merge?) {
+        if (merge != null) gitInWorktree(task, "read-tree", "-m", merge.commit)
+    }
+
     private class Change(val path: String, val deleted: Boolean)
 
     private fun changes(task: Task): List<Change> {
-        // 합쳐 시작했으면 index를 처음 상태로 되돌리고 본다. push하다 멈췄으면 agent가 고친 것이 들어 있다.
-        val merge: Merge = findMerge(task) ?: return readStatus(task).map { it.change }
-        gitInWorktree(task, "read-tree", "-m", merge.commit)
+        val merge: Merge? = findMerge(task)
+        restoreIndex(task, merge)
         val entries: List<StatusEntry> = readStatus(task)
-        // 시작한 그대로면 agent는 아무것도 고치지 않은 것이다.
-        return if (entries.any { it.edited }) entries.map { it.change } else emptyList()
+        // 합쳐 시작한 그대로면 agent는 아무것도 고치지 않은 것이다.
+        return if (merge == null || entries.any { it.edited }) entries.map { it.change } else emptyList()
     }
 
     // edited는 작업 공간이 index와 다른지다. index는 시작한 내용이라, 다르면 agent나 검증이 바꾼 것이다.
@@ -159,7 +207,7 @@ class GitWorkspaceManager(
         val kept: Set<String> = files.toSet()
         // 치우면 가려져 있던 것이 새로 나올 수 있다(.gitignore가 빼던 파일, .git을 지운 폴더의 안). 더 나오지 않을 때까지 한다.
         repeat(MAX_DISCARDS) {
-            val discarded: List<String> = changedFiles(task).filter { it !in kept }
+            val discarded: List<String> = editedFiles(task).filter { it !in kept }
             if (discarded.isEmpty()) return
             discard(task, discarded, kept)
         }
@@ -167,7 +215,8 @@ class GitWorkspaceManager(
     }
 
     private fun discard(task: Task, files: List<String>, kept: Set<String>) {
-        val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
+        val start: String = findMerge(task)?.commit ?: "HEAD"
+        val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", start).split('\u0000').toSet()
         val (changed: List<String>, added: List<String>) = files.partition { it in tracked }
         try {
             // 되돌리기 전에 지운다. 폴더로 바뀐 symbolic link를 먼저 되돌리면 그 link를 따라가 다른 파일을 지운다.
@@ -180,7 +229,7 @@ class GitWorkspaceManager(
             // 지울 수 없는 파일이 있어도 원래 있던 파일은 되돌린다.
             if (changed.isNotEmpty()) {
                 gitInWorktree(
-                    task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
+                    task, "--literal-pathspecs", "restore", "--source=$start", "--staged", "--worktree", "--no-recurse-submodules",
                     "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
                 )
             }
@@ -218,14 +267,16 @@ class GitWorkspaceManager(
         )
         // 다 읽지 않으면 token이 들었는지 알 수 없다.
         if (diff.cut) throw ChangeRejectedException(TOO_BIG)
-        if (diff.text.isEmpty()) return false
+        // 합칠 때 기준 branch의 것만 남겼으면 다른 것이 없어도 commit해야 충돌이 풀린다.
+        val merge: Merge? = findMerge(task)
+        if (diff.text.isEmpty() && merge == null) return false
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 숨기려고 바꿔 적은 것까지 찾지는 못한다(ResourceCredentials).
         if (credentials.isIn(diff.text)) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
         // PR에서 보면 자기 branch에 기준 branch를 합친 것이다. 첫 부모가 PR의 commit이다.
-        val parents: List<String> = findMerge(task)?.let { listOf(it.head, it.base) } ?: listOf("HEAD")
+        val parents: List<String> = merge?.let { listOf(it.head, it.base) } ?: listOf("HEAD")
         val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), input = message).trim()
         val branch = "refs/heads/${task.branchName}"
         // PR을 열기 전에는 이 branch를 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
@@ -354,6 +405,9 @@ class GitWorkspaceManager(
 
         // 실패한 검증이 남긴 것을 치우는 횟수. 보통 한 번이면 된다.
         private const val MAX_DISCARDS = 20
+
+        // 여는 표시와 가운데 줄. 7은 git의 기본 길이다.
+        private val OPENING_MARKERS: List<Regex> = listOf(Regex("<{7,} HEAD"), Regex("={7}"))
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 

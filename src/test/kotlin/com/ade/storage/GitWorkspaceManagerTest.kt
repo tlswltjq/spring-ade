@@ -559,6 +559,96 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("합칠 수 없는 파일은 어느 쪽의 내용이 남았는지 알려 준다")
+    fun describesBinaryConflict() {
+        val task: Task = openPullRequest()
+        commitTo(task.branchName, "logo.png", "PR\u0000")
+        commitTo("develop", "logo.png", "develop\u0000")
+
+        manager.prepare(task, reviewOf(task))
+
+        val lines: List<String> = checkNotNull(manager.findConflict(task)).description.lines()
+        assertEquals("표시 없음: logo.png 에는 지금 기준 branch의 내용이 있다", lines.last())
+    }
+
+    @Test
+    @DisplayName("옮긴 파일이나 가운데 줄에 남은 표시도 찾는다. 문서에 원래 있던 같은 글은 남은 것으로 보지 않는다")
+    fun findsLeftMarkers() {
+        val task: Task = openPullRequest()
+        commitTo(task.branchName, "guide.md", "<<<<<<< HEAD\n=======\nPR\n")
+        commit("develop이 앞서갔다")
+        commitTo("develop", "guide.md", "<<<<<<< HEAD\n=======\ndevelop\n")
+        val directory: Path = manager.prepare(task, reviewOf(task)).directory
+        fun unresolved(): Set<String> = checkNotNull(manager.findConflict(task)).unresolvedFiles.toSet()
+        assertEquals(setOf("file.txt", "guide.md"), unresolved())
+
+        directory.resolve("guide.md").writeText("<<<<<<< HEAD\n=======\n둘 다\n")
+        assertEquals(setOf("file.txt"), unresolved())
+        Files.move(directory.resolve("file.txt"), directory.resolve("moved.txt"))
+        assertEquals(setOf("moved.txt"), unresolved())
+        Files.delete(directory.resolve("moved.txt"))
+        directory.resolve("file.txt").writeText("develop\n=======\nPR\n")
+        assertEquals(setOf("file.txt"), unresolved())
+        directory.resolve("file.txt").writeText("develop\nPR\n")
+        assertEquals(emptySet<String>(), unresolved())
+    }
+
+    @Test
+    @DisplayName("기준 branch의 것만 남겨 풀어도 합친 commit을 push한다")
+    fun pushesResolutionEqualToBase() {
+        val task: Task = openPullRequest()
+        commit("develop이 앞서갔다")
+        val fix: TaskFix = reviewOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("develop이 앞서갔다")
+
+        assertTrue(manager.push(task, "충돌을 푼다", fix))
+
+        assertEquals("", git.run(origin, "diff", "--name-only", "develop", task.branchName))
+        assertEquals(fix.headCommit, git.run(origin, "rev-parse", "${task.branchName}^1").trim())
+    }
+
+    @Test
+    @DisplayName("합쳐 시작했을 때, PR이 전에 바꾼 파일이라도 agent가 고치지 않았으면 실패한 검증이 바꾼 것을 PR의 내용으로 되돌린다")
+    fun restoresFilesOfPullRequest() {
+        val task: Task = openPullRequest()
+        commitTo(task.branchName, "lock.json", "PR의 lock")
+        commit("develop이 앞서갔다")
+        val directory: Path = manager.prepare(task, reviewOf(task)).directory
+        directory.resolve("file.txt").writeText("둘 다")
+        val edited: List<String> = manager.editedFiles(task)
+        assertEquals(listOf("file.txt"), edited)
+
+        directory.resolve("lock.json").writeText("검증이 바꿨다")
+        manager.discardChangesExcept(task, edited)
+
+        assertEquals("PR의 lock둘 다", directory.resolve("lock.json").readText() + directory.resolve("file.txt").readText())
+        assertEquals(setOf("file.txt", "lock.json"), manager.changedFiles(task).toSet())
+    }
+
+    @Test
+    @DisplayName("submodule이 충돌하면 합치지 않고 PR의 마지막 commit에서 시작한다")
+    fun leavesSubmoduleConflict() {
+        fun link(branch: String, commit: String) {
+            git.run(origin, "checkout", "--quiet", branch)
+            git.run(origin, "update-index", "--add", "--cacheinfo", "160000,$commit,sub")
+            git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "sub")
+            git.run(origin, "checkout", "--quiet", "--force", "develop")
+        }
+        link("develop", "1".repeat(40))
+        val task: Task = openPullRequest()
+        link(task.branchName, "2".repeat(40))
+        link("develop", "3".repeat(40))
+        val fix: TaskFix = reviewOf(task)
+
+        val directory: Path = manager.prepare(task, fix).directory
+
+        assertEquals(null, manager.findConflict(task))
+        directory.resolve("file.txt").writeText("고쳤다")
+        assertTrue(manager.push(task, "고친다", fix))
+        assertEquals("file.txt", git.run(origin, "diff", "--name-only", fix.headCommit, task.branchName).trim())
+    }
+
+    @Test
     @DisplayName("충돌하지 않거나 CI 실패를 고치는 것이면 기준 branch를 합치지 않고 PR의 마지막 commit에서 시작한다")
     fun startsFromPullRequestWithoutConflict() {
         val task: Task = openPullRequest()
@@ -606,7 +696,7 @@ class GitWorkspaceManagerTest(
         git.run(origin, "checkout", "--quiet", branch)
         origin.resolve(file).writeText(content)
         git.run(origin, "add", "-A")
-        git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", content)
+        git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", content.replace("\u0000", ""))
         git.run(origin, "checkout", "--quiet", "develop")
     }
 

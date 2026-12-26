@@ -347,6 +347,8 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun changedFiles(task: Task): List<String> = changedFiles
 
+    override fun editedFiles(task: Task): List<String> = changedFiles
+
     override fun discardChangesExcept(task: Task, files: List<String>) = onDiscard(files)
 
     override fun removeIgnoredFiles(task: Task) {}

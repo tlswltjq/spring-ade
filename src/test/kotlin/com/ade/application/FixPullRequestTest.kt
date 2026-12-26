@@ -407,7 +407,7 @@ class FixPullRequestTest(
         track()
         assertEquals("PR_OPENED 0", state())
 
-        write("/ade", minute = 1)
+        writeNow("/ade")
         touch()
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", listOf("README.md"))
         workspaceManager.push = { error("표시가 남았는데 push했다") }
@@ -431,6 +431,24 @@ class FixPullRequestTest(
         assertTrue("# 먼저 볼 것: 지난번에 통과하지 못한 검증" in prompts.last() && "표시가 남아 있습니다: README.md" in prompts.last(), prompts.last())
         assertEquals(listOf("tsk_1"), workspaceManager.keptChanges)
         assertTrue("둘 다 남겼다" in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("할 것이 없어 지나친 /ade로는 나중에 충돌해도 시작하지 않는다. 새로 쓰면 시작한다")
+    fun ignoresOldRequestWhenConflicted() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade", minute = 1)
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        conflicted = true
+        touch()
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        writeNow("/ade")
+        track()
+        assertEquals("QUEUED 1", state())
     }
 
     @Test
@@ -626,6 +644,10 @@ class FixPullRequestTest(
     private fun write(body: String, minute: Long, association: String = "OWNER", line: RemarkedLine? = null) {
         comments.remarks += Remark("url-$minute", IssueAuthor("octo", association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), line)
         comments.remarks.sortBy { it.writtenAt }
+    }
+
+    private fun writeNow(body: String) {
+        comments.remarks += Remark("url-now", IssueAuthor("octo", "OWNER"), body, Instant.now(), line = null)
     }
 
     // PR에 무언가 바뀌었다.

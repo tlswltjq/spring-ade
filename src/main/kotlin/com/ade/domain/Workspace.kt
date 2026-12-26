@@ -47,7 +47,10 @@ interface WorkspaceManager {
     // push할 때도 이 파일만 commit한다.
     fun changedFiles(task: Task): List<String>
 
-    // 바뀐 파일 가운데 files에 없는 것을 시작한 내용으로 되돌린다. 새로 생긴 것은 지운다.
+    // 시작한 뒤 agent나 검증이 고친 파일의 경로. 기준 branch와 합쳐 시작했을 때만 changedFiles와 다르다. PR이 전에 바꾼 것은 들지 않는다.
+    fun editedFiles(task: Task): List<String>
+
+    // 고친 파일(editedFiles) 가운데 files에 없는 것을 시작한 내용으로 되돌린다. 새로 생긴 것은 지운다.
     // 실패한 검증이 남긴 것(예: crash 기록)을 치우는 데 쓴다. 두면 이어서 고친 결과에 섞여 push된다.
     fun discardChangesExcept(task: Task, files: List<String>)
 

@@ -61,6 +61,7 @@ class EndToEndTest(
         gitHub.comments.clear()
         gitHub.headOf = { git.run(origin, "rev-parse", it).trim() }
         gitHub.mergeableOf = { true }
+        gitHub.datesPullRequestComments = false
         gitHub.ciOf = { "success" }
         val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
@@ -138,6 +139,7 @@ class EndToEndTest(
     @Test
     @DisplayName("다른 PR이 먼저 병합되어 충돌하면 알아채고, PR에 /ade라고 쓰면 기준 branch를 합쳐 충돌을 푼다")
     fun resolvesConflict() {
+        gitHub.datesPullRequestComments = true
         gitHub.mergeableOf = { runCatching { git.run(origin, "merge-tree", "--write-tree", "develop", it) }.isSuccess }
         val (first: String, second: String) = listOf(27, 28).map { issue ->
             gitHub.issues[issue] = "할 일\n\nfake-claude: conflicts"
