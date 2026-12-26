@@ -189,6 +189,7 @@ class GitWorkspaceManagerTest(
         directory.resolve("file.txt").writeText("고친 내용")
         directory.resolve("new.txt").writeText("새 파일")
         Files.createDirectories(directory.resolve("module")).resolve("a.txt").writeText("새 폴더")
+        Files.createDirectories(directory.resolve("module/deep")).resolve("b.txt").writeText("더 안쪽")
         // agent가 만든 git 저장소. 여기서 지우지 않아야 PR을 만들 때 까닭을 알려 주며 거절한다.
         git.run(Files.createDirectories(directory.resolve("nested")), "init", "--quiet")
         directory.resolve("nested/b.txt").writeText("저장소")
@@ -206,14 +207,19 @@ class GitWorkspaceManagerTest(
         git.run(Files.createDirectories(directory.resolve("inner")), "init", "--quiet")
         directory.resolve("inner/a.txt").writeText("a")
         Files.createSymbolicLink(directory.resolve("latest.log"), Path.of("/nowhere/run1.log"))
-        // 고친 파일이 있는 폴더를 git 저장소로 만들었다.
+        // 고친 파일이 있는 폴더와 그 안의 폴더를 git 저장소로 만들었다.
+        git.run(directory.resolve("module/deep"), "init", "--quiet")
         git.run(directory.resolve("module"), "init", "--quiet")
+        // .gitignore를 지우면 그것이 빼던 파일이 나온다.
+        Files.createDirectories(directory.resolve("cache")).resolve(".gitignore").writeText("*\n!.gitignore\n")
+        directory.resolve("cache/x").writeText("x")
 
         manager.discardChangesExcept(task, mine)
 
         assertEquals(mine, manager.changedFiles(task))
         assertEquals("고친 내용", directory.resolve("file.txt").readText())
         assertEquals("새 폴더", directory.resolve("module/a.txt").readText())
+        assertEquals("더 안쪽", directory.resolve("module/deep/b.txt").readText())
         assertEquals("저장소", directory.resolve("nested/b.txt").readText())
         listOf("*.txt", "gone.txt", "sub/deep.txt").forEach { assertEquals("원래", directory.resolve(it).readText()) }
         assertEquals("남을 파일", outside.readText())

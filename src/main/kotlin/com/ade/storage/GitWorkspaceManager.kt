@@ -87,19 +87,29 @@ class GitWorkspaceManager(
 
     override fun discardChangesExcept(task: Task, files: List<String>) {
         val kept: Set<String> = files.toSet()
-        // 남겨 둘 파일이 있는 폴더에 .git이 생기면 그 폴더 하나로만 나온다. .git만 지워 파일이 다시 나오게 한다.
-        changedFiles(task).filter { it.endsWith("/") && it !in kept && kept.any { file -> file.startsWith(it) } }.forEach { delete(worktreePath(task).resolve(it).resolve(".git")) }
-        val discarded: List<String> = changedFiles(task).filter { it !in kept }
-        if (discarded.isEmpty()) return
+        // 치우면 가려져 있던 것이 새로 나올 수 있다(.gitignore가 빼던 파일, .git을 지운 폴더의 안). 더 나오지 않을 때까지 한다.
+        repeat(MAX_DISCARDS) {
+            val discarded: List<String> = changedFiles(task).filter { it !in kept }
+            if (discarded.isEmpty()) return
+            discard(task, discarded, kept)
+        }
+        error("검증이 남긴 파일을 ${MAX_DISCARDS}번 치워도 새로 나온다")
+    }
+
+    private fun discard(task: Task, files: List<String>, kept: Set<String>) {
         val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
-        val (changed: List<String>, added: List<String>) = discarded.partition { it in tracked }
-        // 폴더는 그 안에 .git이 있는 것이다.
-        added.forEach { delete(worktreePath(task).resolve(it)) }
+        val (changed: List<String>, added: List<String>) = files.partition { it in tracked }
+        // 되돌리기를 먼저 한다. 지울 수 없는 파일이 있어도 원래 있던 파일은 되돌아간다.
         if (changed.isNotEmpty()) {
             gitInWorktree(
                 task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
                 "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
             )
+        }
+        added.forEach { path ->
+            val file: Path = worktreePath(task).resolve(path)
+            // 폴더는 그 안에 .git이 있는 것이다. 남겨 둘 파일도 있으면 .git만 지운다.
+            delete(if (path.endsWith("/") && kept.any { it.startsWith(path) }) file.resolve(".git") else file)
         }
     }
 
@@ -251,6 +261,9 @@ class GitWorkspaceManager(
         // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 바뀐 내용 전체도 그만큼으로 막는다.
         private const val MAX_CHANGE_BYTES = 100 * 1024 * 1024
         private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
+
+        // 실패한 검증이 남긴 것을 치우는 횟수. 보통 한 번이면 된다.
+        private const val MAX_DISCARDS = 20
 
         private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
 
