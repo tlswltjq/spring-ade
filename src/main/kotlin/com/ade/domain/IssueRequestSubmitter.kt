@@ -43,15 +43,28 @@ class IssueRequestSubmitter(
         val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
             ?: return startWatch(repository)
         val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
-        // 뒤에 고친 댓글은 늦게 읽힌다. 앞의 이슈에 시킨 것을 먼저 접수하게 쓴 차례대로 한다. 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
+        // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
         val failed: MutableSet<Int> = mutableSetOf()
-        comments.filter { isNewRequest(it, watch) }.sortedBy { it.remark.writtenAt }.forEach {
+        priorFirst(comments.filter { isNewRequest(it, watch) }).forEach {
             // 먼저 끝나야 할 이슈를 아직 접수하지 못했으면 이것도 미룬다. 기다릴 작업이 없다고 거절하지 않는다.
             val postponed: Boolean = it.remark.priorNumbers.any { number -> number in failed }
             if (postponed || !submitSafely(repository, it)) failed += it.issueNumber
         }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
         if (failed.isEmpty() && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
+    }
+
+    // 앞의 이슈에 시킨 것을 먼저 접수하게 한다. 앞의 이슈의 댓글을 나중에 고쳤으면 늦게 읽힌다. 나머지는 읽은 차례 그대로다.
+    private fun priorFirst(requests: List<PostedComment>): List<PostedComment> {
+        val ordered: MutableList<PostedComment> = mutableListOf()
+        val seen: MutableSet<PostedComment> = mutableSetOf()
+        fun add(request: PostedComment) {
+            if (!seen.add(request)) return
+            requests.filter { it.issueNumber != request.issueNumber && it.issueNumber in request.remark.priorNumbers }.forEach { add(it) }
+            ordered += request
+        }
+        requests.forEach { add(it) }
+        return ordered
     }
 
     // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다.
@@ -129,7 +142,7 @@ class IssueRequestSubmitter(
 
     private fun refusalOf(problem: PriorTaskProblem, number: Int): String = when (problem) {
         PriorTaskProblem.NOT_FOUND -> "먼저 끝나야 할 작업을 #${number}에서 찾지 못했다. 그 이슈에 먼저 시킨 뒤에 새로 쓴다."
-        PriorTaskProblem.AMBIGUOUS -> "#${number}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다."
+        PriorTaskProblem.AMBIGUOUS -> "#${number}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다. 멈춘 작업뿐이면 #${number}에 `/ade`를 다시 쓴 뒤에 시킨다."
         PriorTaskProblem.SAME_ISSUE -> "#${number}의 작업은 이 이슈를 맡은 작업이라 기다리게 할 수 없다. 순서를 빼거나 다른 번호를 적어 새로 쓴다."
         PriorTaskProblem.CIRCULAR -> "#${number}의 작업이 이 이슈의 작업을 기다리고 있어, 맡으면 서로를 기다리게 된다. 순서를 빼고 새로 쓴다."
         PriorTaskProblem.MANY -> "기다릴 작업은 하나만 적는다. 그 작업들을 차례로 이어 맡기고, 맨 뒤의 번호 하나를 적어 새로 쓴다."

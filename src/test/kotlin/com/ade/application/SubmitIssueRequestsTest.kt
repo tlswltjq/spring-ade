@@ -334,6 +334,15 @@ class SubmitIssueRequestsTest(
         post(3, "/ade #1 뒤에", minute = 2)
         submitIssueRequests.execute()
         assertEquals("a", rows("select p.scope from task t join task p on p.id = t.after_task_id where t.issue_number = 3").single())
+
+        // 그 뒤에 전체를 맡긴 것도 멈췄고 b만 다시 끝냈다. a는 아직 남아 있다.
+        val whole: TaskId = submitTask.execute("octo/sample", 1, null, null, null, null).task.id
+        cancelTask.execute(whole)
+        submitTask.execute("octo/sample", 1, "b", null, null, null)
+        jdbcClient.sql("update task set status = 'NO_CHANGES', updated_at = now(6) where issue_number = 1 and status = 'QUEUED'").update()
+        post(4, "/ade #1 뒤에", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals("a", rows("select p.scope from task t join task p on p.id = t.after_task_id where t.issue_number = 4").single())
     }
 
     @Test
@@ -355,11 +364,18 @@ class SubmitIssueRequestsTest(
         jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(second).update()
         retryTask.execute(first)
         assertEquals(first.value, rows("select after_task_id from task where issue_number = 2").single())
+        // 나중에 만든 것이 멈춰 있어도 다시 맡긴 옛 작업을 기다린다. 끝난 뒤에도 같다.
+        post(3, "/ade #1 뒤에", minute = 2)
+        submitIssueRequests.execute()
+        jdbcClient.sql("update task set status = 'NO_CHANGES', updated_at = now(6) where id = ?").param(first.value).update()
+        post(4, "/ade #1 뒤에", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals(listOf(first.value, first.value), rows("select after_task_id from task where issue_number in (3, 4)"))
     }
 
     @Test
-    @DisplayName("앞의 이슈의 댓글을 나중에 고쳐 늦게 읽혀도 쓴 차례대로 접수한다. 번호를 둘 적으면 맡지 않는다")
-    fun submitsInWrittenOrder() {
+    @DisplayName("앞의 이슈의 댓글이 늦게 읽혀도 먼저 접수한다. 번호를 둘 적으면 맡지 않는다")
+    fun submitsPriorFirst() {
         post(2, "/ade #1 뒤에", minute = 2)
         post(1, "/ade", minute = 1, updated = 3)
         post(3, "/ade #1, #2 뒤에", minute = 3)

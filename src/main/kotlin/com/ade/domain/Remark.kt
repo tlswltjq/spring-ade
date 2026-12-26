@@ -39,7 +39,8 @@ class Remark(
 
         // int를 넘는 번호는 순서로 보지 않는다.
         private val NUMBER = Regex("""#(\d{1,9})""")
-        private val PRIOR = Regex("""^#\d{1,9}((\s|,|이?랑|와|과|하고|및)*#\d{1,9})*\s*뒤에[,.:;!]?(?=\s|$)""")
+        // 되풀이에 상한을 두고(StackOverflowError), 되짚지 않게 한다(+). 없으면 번호나 빈칸이 길게 이어진 댓글에서 끝나지 않는다.
+        private val PRIOR = Regex("""^#\d{1,9}(?:[\s,]{0,9}+(?:이?랑|와|과|하고|및)?+[\s,]{0,9}+#\d{1,9}+){0,50}+\s*+뒤에[,.:;!]?(?=\s|$)""")
 
         fun isRequest(body: String): Boolean = REQUEST.containsMatchIn(body)
     }

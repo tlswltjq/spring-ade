@@ -3,10 +3,20 @@ package com.ade.domain
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 
 class RemarkTest {
+    @Test
+    @DisplayName("아주 긴 댓글도 읽는다")
+    fun readsLongRemark() {
+        listOf("\n", ", ", " #1").forEach { filler ->
+            val remark = Remark("url", IssueAuthor("octo", "OWNER"), "/ade #12" + filler.repeat(20_000) + "고친다", Instant.EPOCH)
+            assertEquals(emptySet<Int>(), remark.priorNumbers)
+        }
+    }
+
     @ParameterizedTest
     @DisplayName("시킨 말이 번호와 '뒤에'로 시작할 때만 순서로 읽고, 나머지를 지시로 둔다")
     // "~"는 줄바꿈이다.
