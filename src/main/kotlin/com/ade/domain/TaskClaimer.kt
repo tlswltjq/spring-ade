@@ -23,6 +23,7 @@ class TaskClaimer(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val workspaceManager: WorkspaceManager,
+    private val diskGuard: DiskGuard,
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
     private val resourceReserver: ResourceReserver,
@@ -33,8 +34,10 @@ class TaskClaimer(
     // 기본값(REPEATABLE READ)은 읽은 행의 사이까지 잠가, 그동안 새 작업의 접수가 기다린다. 예약도 그 전에 끝난 예약을 보아야 한다.
     private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 
-    // 지금 실행할 수 있는 작업이 없으면 null이다.
+    // 지금 실행할 수 있는 작업이 없거나 디스크가 모자라면 null이다.
     fun claim(): ClaimedTask? {
+        // 이어 갈 작업도 검증이 디스크를 쓴다.
+        if (diskGuard.findShortage() != null) return null
         val (claimed: ClaimedTask?, took: Duration) = measureTimedValue { findClaimable() }
         runMetrics.searched(took.toJavaDuration(), found = claimed != null)
         return claimed

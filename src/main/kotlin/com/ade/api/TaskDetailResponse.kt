@@ -151,6 +151,8 @@ class WaitResponse(
     val after: PriorTaskResponse?,
     // true면 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다.
     val restored: Boolean,
+    // 디스크가 모자라 새로 시작하지 않는다. 모자라지 않으면 null이다.
+    val disk: DiskShortageResponse?,
 ) {
     companion object {
         fun from(wait: TaskWait) =
@@ -159,9 +161,16 @@ class WaitResponse(
                 wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) },
                 wait.after?.let { PriorTaskResponse(it.task.id.value, it.task.status.name, it.pullRequestState?.name, it.task.prUrl) },
                 wait.isRestored,
+                wait.disk?.let { DiskShortageResponse(it.free.toMegabytes(), it.required.toMegabytes()) },
             )
     }
 }
+
+class DiskShortageResponse(
+    val freeMb: Long,
+    // 이만큼 남을 때까지 기다린다.
+    val requiredMb: Long,
+)
 
 class PriorTaskResponse(
     val id: String,

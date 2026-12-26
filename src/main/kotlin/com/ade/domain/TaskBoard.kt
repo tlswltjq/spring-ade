@@ -62,6 +62,8 @@ class TaskBoard(
     val counts: List<StageCount>,
     // 조건에 맞는 작업의 한 쪽. 마지막으로 바뀐 것부터다.
     val tasks: List<TaskSummary>,
+    // 디스크가 모자라 새 작업을 시작하지 않는다. 아니면 null이다.
+    val diskShortage: DiskShortage?,
 ) {
     companion object {
         const val PAGE_SIZE = 50

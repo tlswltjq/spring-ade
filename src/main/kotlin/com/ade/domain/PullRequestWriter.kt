@@ -30,7 +30,10 @@ class PullRequestWriter {
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
-    fun taskAccepted(task: Task): String = "맡았다. 끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+    fun taskAccepted(task: Task, diskShort: Boolean): String = "맡았다. ${waiting(diskShort)}끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+
+    // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
+    private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""
 
     fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
 
@@ -43,9 +46,9 @@ class PullRequestWriter {
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
-    fun analysisAccepted(submission: AnalysisSubmission): String {
+    fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
         val id: String = submission.analysis.id.value
-        return if (submission.created) "이슈를 분석한다. 끝나면 여기에 답한다. (분석 `$id`)"
+        return if (submission.created) "이슈를 분석한다. ${waiting(diskShort)}끝나면 여기에 답한다. (분석 `$id`)"
         else "이 이슈의 분석이 이미 진행 중이다. 끝나면 여기에 답한다. 그 분석이 시작된 뒤에 쓴 글은 읽지 않았을 수 있다. (분석 `$id`)"
     }
 

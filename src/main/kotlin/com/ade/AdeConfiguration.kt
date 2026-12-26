@@ -7,6 +7,7 @@ import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
+import com.ade.domain.DiskPolicy
 import com.ade.domain.FixPolicy
 import com.ade.domain.GitHubConnection
 import com.ade.domain.ModelPrice
@@ -41,6 +42,9 @@ class AdeConfiguration {
 
     @Bean
     fun fixPolicy(properties: AdeProperties): FixPolicy = FixPolicy(properties.worker.maxFixes)
+
+    @Bean
+    fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)
 
     // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 이슈의 댓글을 읽는 것과 답을 다는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
     @Bean

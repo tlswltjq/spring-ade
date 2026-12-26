@@ -21,6 +21,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.springframework.stereotype.Component
 import org.springframework.util.FileSystemUtils
+import org.springframework.util.unit.DataSize
 
 // 서버가 만든 commit의 글쓴이. PR에서 사람이 더한 commit과 구분하는 데도 쓴다(HttpPullRequests).
 const val SERVER_EMAIL = "ade@localhost"
@@ -194,6 +195,12 @@ class GitWorkspaceManager(
 
     // clone 쪽의 기록은 같은 작업을 다시 준비할 때 정리한다(prepare).
     override fun removeAll() = listOf("tasks", "git").forEach { FileSystemUtils.deleteRecursively(root.resolve(it)) }
+
+    override fun freeSpace(): DataSize {
+        // 첫 작업을 하기 전에는 아직 없다.
+        val existing: Path = generateSequence(root.toAbsolutePath()) { it.parent }.first { Files.exists(it) }
+        return DataSize.ofBytes(Files.getFileStore(existing).usableSpace)
+    }
 
     private fun removeRecord(task: Task) {
         val clone: Path = clones.path(task.repo)

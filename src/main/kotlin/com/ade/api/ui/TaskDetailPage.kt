@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
+import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.ModelUsage
@@ -82,9 +83,13 @@ class TaskDetailPage(
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
+    wait.disk != null -> listOf(messageOf(wait.disk))
     !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
     else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
 }
+
+fun messageOf(shortage: DiskShortage): String =
+    "서버의 디스크가 ${shortage.free.toMegabytes()}MB 남아 새 작업과 분석을 시작하지 않습니다. ${shortage.required.toMegabytes()}MB가 되면 다시 시작합니다. 무엇을 지울지는 docs/running.md의 '디스크가 차면'에 있습니다."
 
 // 먼저 끝나야 할 작업.
 class PriorTaskLink(

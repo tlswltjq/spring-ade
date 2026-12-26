@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskBoardRepository
 import com.ade.storage.TaskRepository
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
 // 여러 저장소의 작업을 한눈에 볼 수 있게 세고, 조건에 맞는 작업을 읽는다.
@@ -12,6 +13,8 @@ class TaskBoardReader(
     private val taskBoardRepository: TaskBoardRepository,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
+    // worker를 끈 서버에는 없다.
+    private val diskGuard: ObjectProvider<DiskGuard>,
 ) {
     fun read(filter: TaskFilter): TaskBoard {
         val counts: List<StageCount> = taskBoardRepository.count()
@@ -23,6 +26,7 @@ class TaskBoardReader(
             repos = (targetRepositories.all.map { it.name } + counts.map { it.repo }).distinct().sorted(),
             counts = counts,
             tasks = ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], it in blocked) },
+            diskShortage = diskGuard.ifAvailable?.findShortage(),
         )
     }
 }

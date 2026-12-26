@@ -20,6 +20,7 @@ class WaitReader(
     private val resourceChooser: ResourceChooser,
     // worker를 끈 서버에는 없다. 그 서버는 작업을 실행하지 않는다.
     private val workspaceManager: ObjectProvider<WorkspaceManager>,
+    private val diskGuard: ObjectProvider<DiskGuard>,
     private val clock: Clock,
 ) {
     // 기다리는 작업이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다.
@@ -31,6 +32,7 @@ class WaitReader(
             val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
             return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) })
         }
+        diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), disk = it) }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
         if (history.attempts.lastOrNull()?.isReusableFor(history.task) == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
         val agents: List<RegisteredAgent> = agentReader.findAllFor(history.task).ifEmpty { return TaskWait(agentRegistered = false, emptyList()) }
@@ -38,8 +40,11 @@ class WaitReader(
     }
 
     // 기다리는 분석이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다. 분석은 등록된 에이전트로만 접수한다.
-    fun find(analysis: Analysis): TaskWait? =
-        if (analysis.status == AnalysisStatus.QUEUED) find(listOf(agentReader.readForAnalysis(analysis.agentName))) else null
+    fun find(analysis: Analysis): TaskWait? {
+        if (analysis.status != AnalysisStatus.QUEUED) return null
+        diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentRegistered = true, emptyList(), disk = it) }
+        return find(listOf(agentReader.readForAnalysis(analysis.agentName)))
+    }
 
     private fun find(agents: List<RegisteredAgent>): TaskWait? {
         val candidates: Map<RegisteredAgent, List<AgentResource>> = try {
@@ -66,6 +71,8 @@ class TaskWait(
     val after: PriorTask? = null,
     // 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다. true면 나머지는 아직 보지 않는다.
     val isRestored: Boolean = false,
+    // 디스크가 모자라 새로 시작하지 않는다. 이것이 있으면 자원은 아직 보지 않는다.
+    val disk: DiskShortage? = null,
 )
 
 // 먼저 끝나야 할 작업과, 그 작업이 연 PR의 상태. 아직 열지 않았으면 없다.

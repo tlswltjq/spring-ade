@@ -69,7 +69,7 @@ class SettingsCheck(
         listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
 
     private fun others(): List<Finding> = listOfNotNull(
-        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) },
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { diskPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
     ).plus(INTERVALS.filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (properties.defaultAgent.isNullOrBlank()) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()
