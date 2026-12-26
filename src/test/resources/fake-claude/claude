@@ -48,6 +48,15 @@ case "${scenario:-success}" in
         echo "fake-claude가 고쳤다" >> fake-claude.txt
         result success false ',"result":"fake-claude.txt를 고쳤다"'
         ;;
+    # 셋에 둘은 틀리게 고친다. broken.txt가 있으면 검증이 실패하게 해 둔 테스트가 쓴다. 이어받으면 앞에서 틀린 것을 지우고 시작한다.
+    breaks-sometimes)
+        begin
+        continued=false; [ ! -e broken.txt ] || continued=true
+        rm -f broken.txt
+        [ $((RANDOM % 3)) = 0 ] || echo "틀리게 고쳤다" > broken.txt
+        [ "$continued" = true ] || echo "fake-claude가 고쳤다" >> fake-claude.txt
+        result success false ',"result":"fake-claude.txt를 고쳤다"'
+        ;;
     # success와 같지만 받은 prompt를 파일에 남긴다.
     prompt)
         begin

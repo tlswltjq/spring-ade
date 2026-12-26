@@ -162,7 +162,7 @@ class FaultInjectionTest(
 
     private fun act() {
         val open: List<Int> = gitHub.pullRequests.indices.map { it + 1 }.filter { it !in ended }
-        when (random.nextInt(12)) {
+        when (random.nextInt(14)) {
             0, 1, 2, 3 -> if (real.rows("select id from task where active = 1").size < 12) comment(++issues, KINDS.random(random))
             4 -> comment(++issues, "works", "/ade 분석")
             // 같은 이슈에 잇달아 시킨다.
@@ -178,6 +178,8 @@ class FaultInjectionTest(
             }
             10 -> real.rows("select id from task where status in ('RUNNING', 'QUEUED')").randomOrNull(random)?.let { send("/tasks/${it.single()}/cancel") }
             11 -> real.rows("select id from task where status in ('FAILED', 'CANCELED')").randomOrNull(random)?.let { send("/tasks/${it.single()}/retry") }
+            // 앞의 작업은 끝나지 않았거나, 멈췄거나, 이미 병합됐을 수 있다.
+            12, 13 -> commented.randomOrNull(random)?.let { if (real.rows("select id from task where active = 1").size < 12) comment(++issues, KINDS.random(random), "/ade #$it 뒤에") }
         }
     }
 
@@ -210,7 +212,8 @@ class FaultInjectionTest(
             gitHub.comments[pr].orEmpty().withIndex().filter { it.value.startsWith("/ade") }.map { "${FakeGitHub.PR_URL}/$pr#issuecomment-${it.index}" }
         }.filter { it !in done }
         return missed.map { "접수 안 됨 $it" } + unasked.map { "PR 댓글 안 봄 $it" } +
-            real.rows("select concat(id, ' ', status) from task where active = 1").map { "작업 ${it.single()}" } +
+            // 앞의 작업이 멈췄거나 PR이 열려 있으면 계속 기다리는 것이 맞다.
+            real.rows("select concat(t.id, ' ', t.status) from task t $PRIOR where t.active = 1 and not (t.status = 'QUEUED' and t.after_task_id is not null and not $PRIOR_ENDED)").map { "작업 ${it.single()}" } +
             real.rows("select concat(id, ' ', status) from analysis where active = 1").map { "분석 ${it.single()}" } +
             real.rows("select id from reply where sent_at is null").map { "답 ${it.single()}" } +
             real.rows("select id from task_attempt where status = 'RUNNING'").map { "시도 ${it.single()}" } +
@@ -222,6 +225,7 @@ class FaultInjectionTest(
         count("작업", "select concat(status, if(fix_number > 0, ' 고치기 ', ' '), ifnull(left(failure_reason, 80), '-')) from task")
         count("시도", "select concat(status, ' ', ifnull(left(failure_reason, 80), '-')) from task_attempt")
         count("분석", "select concat(status, ' ', ifnull(left(failure_reason, 80), '-')) from analysis")
+        count("기다리는 앞의 작업", "select concat(prior.status, ' ', ifnull(pr.state, '-')) from task t $PRIOR where t.status = 'QUEUED'")
         count("고치기", "select concat(kind, ' ', ifnull(result, '-')) from task_fix")
     }
 
@@ -235,7 +239,11 @@ class FaultInjectionTest(
         // 분석은 서버를 강제로 끝냈거나, 꺼낸 것을 저장하고 답을 받지 못했을 때만 끊긴다.
         assertEquals(emptyList<Any>(), real.rows("select failure_reason from analysis where status = 'FAILED'"))
         assertTrue(real.rows("select id from analysis where status = 'INTERRUPTED'").size <= listOf("서버 강제 종료", "DB 끊김", "DB 순간 끊김", "DB 답 잃음").sumOf { faults[it] ?: 0 })
-        assertEquals(emptyList<Any>(), real.rows("select concat_ws('|', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
+        // 검증에 실패한 것은 이어서 고치느라 다시 실행한다.
+        assertEquals(emptyList<Any>(), real.rows("select concat_ws('|', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' and check_failure is null group by task_id, fix_number having count(*) > 1"))
+
+        // 앞의 작업이 끝나기 전에 시작한 것은 없다.
+        assertEquals(emptyList<Any>(), real.rows("select t.id from task t $PRIOR where t.after_task_id is not null and not $PRIOR_ENDED and exists (select 1 from task_attempt a where a.task_id = t.id)"))
 
         assertEquals(gitHub.pullRequests.size, gitHub.pullRequests.map { it["head"].asString() }.distinct().size)
         for (number: Int in gitHub.pullRequests.indices.map { it + 1 }) {
@@ -248,11 +256,18 @@ class FaultInjectionTest(
         val posted: List<String> = gitHub.comments.values.flatten().filter { it.startsWith("<!-- ade:") }.map { it.lines().first() }
         assertEquals(real.rows("select id from reply").map { "<!-- ade:${it.single()} -->" }.sorted(), posted.sorted())
 
-        // 다시 맡기면 이어 쓸 결과는 남긴다. 다른 것은 상태를 저장한 바로 뒤에 지운다.
-        val usable: Set<String> = real.rows("select t.id from task t join task_attempt a on a.task_id = t.id where t.status in ('CANCELED', 'FAILED') and a.status = 'SUCCEEDED' and a.fix_number = t.fix_number")
-            .map { it.single() }.toSet()
-        real.waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") {
-            real.containers().isEmpty() && (real.files("tasks") + real.files("git") - usable).isEmpty()
+        // agent가 끝까지 고친 것은 남긴다(WorkspaceCleaner). 그 뒤에 다른 일을 시켰다가 실행하기 전에 취소했어도 그대로 있다. 다른 것은 상태를 저장한 바로 뒤에 지운다.
+        val kept: Set<String> = real.rows(
+            "select t.id from task t join task_attempt a on a.task_id = t.id where t.status in ('CANCELED', 'FAILED') and a.status = 'SUCCEEDED' and a.attempt_number = (select max(attempt_number) from task_attempt where task_id = t.id)",
+        ).map { it.single() }.toSet()
+        fun left(): Set<String> = (real.files("tasks") + real.files("git")).toSet() - kept
+        try {
+            real.waitUntil(Duration.ofSeconds(10), "container나 작업 공간이 남았다") { real.containers().isEmpty() && left().isEmpty() }
+        } finally {
+            left().forEach { id ->
+                println("남은 작업 공간: ${real.rows("select concat_ws(' ', id, status, fix_number) from task where id = '$id'")}")
+                println("  시도: ${real.rows("select concat_ws(' ', attempt_number, fix_number, status, failure_reason) from task_attempt where task_id = '$id' order by attempt_number")}")
+            }
         }
     }
 
@@ -263,8 +278,13 @@ class FaultInjectionTest(
         )
 
         // 가짜 claude가 할 일(fake-claude/claude).
-        private val KINDS: List<String> = listOf("works", "works", "success", "limits-sometimes", "no-changes", "error", "dies")
-        private val AGENT_FAILURES: List<String> = listOf("agent가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다")
+        private val KINDS: List<String> = listOf("works", "works", "success", "limits-sometimes", "no-changes", "error", "dies", "breaks-sometimes", "breaks-sometimes")
+        private val AGENT_FAILURES: List<String> = listOf("agent가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
+
+        // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
+        private const val PRIOR = "left join task prior on prior.id = t.after_task_id left join pull_request pr on pr.task_id = t.after_task_id"
+        private const val PRIOR_ENDED = "ifnull(prior.status = 'NO_CHANGES' or pr.state = 'MERGED', false)"
+
         private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
         private val SUBMIT: Map<String, Any> = FakeAnthropic.toolUse(
             "t2", "submit_plan",
