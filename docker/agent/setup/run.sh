@@ -17,7 +17,10 @@ if [[ -f $MISE_CONFIG_DIR/config.toml ]]; then
 fi
 if command -v node > /dev/null; then
     # 저장소가 정한 버전의 pnpm과 yarn을 쓰게 한다. Node 25부터는 들어 있지 않다.
-    if command -v corepack > /dev/null; then corepack enable; fi
+    # 설치 명령이 직접 설치한 것은 그대로 둔다.
+    for tool in pnpm yarn; do
+        if command -v corepack > /dev/null && ! command -v $tool > /dev/null; then corepack enable $tool; fi
+    done
     # 설치하면서 compile하는 라이브러리의 header를 nodejs.org에서 받지 않게, node-gyp가 받아 두는 자리에 둔다. 11은 그 폴더의 형식의 번호다.
     include=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")/include
     if [[ -d $include/node ]]; then

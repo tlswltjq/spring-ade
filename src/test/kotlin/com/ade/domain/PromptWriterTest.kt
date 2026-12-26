@@ -25,10 +25,10 @@ class PromptWriterTest {
     fun writesRuntime() {
         issue(12, "본문")
 
-        assertTrue("\n- 이 환경에는 JDK 21이 있다.\n- DB가 필요한 테스트도" in promptWriter.write(task()))
-        val runtime = AgentRuntime("image", "apt-get update\n\n  mise use --global node@24", setOf("registry.npmjs.org", "pypi.org"))
+        assertTrue("\n- DB가 필요한 테스트도" in promptWriter.write(task()))
+        val runtime = AgentRuntime("image", "mise use --global node@24", setOf("registry.npmjs.org", "pypi.org"))
         assertTrue(
-            "\n- 이 환경에는 JDK 21과, 이 명령으로 설치한 것이 있다: `apt-get update; mise use --global node@24`. 라이브러리는 이 주소에서만 받을 수 있다: registry.npmjs.org, pypi.org.\n- DB"
+            "\n- 이 저장소에 필요한 언어와 도구는 이미 설치되어 있다. root 권한은 없다. 라이브러리는 이 주소에서만 받을 수 있다: registry.npmjs.org, pypi.org. DB"
                 in promptWriter(runtime).write(task()),
         )
     }

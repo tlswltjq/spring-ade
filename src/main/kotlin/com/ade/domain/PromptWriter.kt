@@ -54,19 +54,17 @@ class PromptWriter(
         - 지금 폴더 안의 파일만 고친다. commit, push, PR 생성은 하지 않는다. 끝나면 서버가 한다.
         - GitHub에는 접근할 수 없다. 필요한 이슈의 내용은 아래에 있다.
         - 이슈의 댓글 가운데 "서버에 시킨 말"은 사람이 작업을 맡기며 쓴 것이다. 이미 끝났거나 맡지 않은 것도 있다. 이번에 할 것은 "지시"에 있으므로 거기에 없는 것은 하지 않는다. "서버가 단 답"에 있는 분석의 제안도 같다.
-        - ${describe(targetRepositories.get(task.repo).runtime)}
-        - DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.
+        - ${describe(targetRepositories.get(task.repo).runtime)}DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.
         - 이미 되어 있어 바꿀 것이 없으면 파일을 고치지 않고 그 이유를 적는다.
         - 마지막 응답에는 무엇을 왜 바꿨는지, 무엇으로 확인했는지 적는다. PR 본문에 들어간다.
 
         """.trimIndent()
 
-    // 실행 환경에 있는 것과 라이브러리를 받을 수 있는 곳.
+    // 저장소에 따로 정한 실행 환경. 설치하는 명령에는 agent가 몰라야 하는 값이 있을 수 있어 옮기지 않는다.
     private fun describe(runtime: AgentRuntime): String = listOfNotNull(
-        if (runtime.setup == null) "이 환경에는 JDK 21이 있다."
-        else "이 환경에는 JDK 21과, 이 명령으로 설치한 것이 있다: `${runtime.setup.lines().filter { it.isNotBlank() }.joinToString("; ") { it.trim() }}`.",
+        runtime.setup?.let { "이 저장소에 필요한 언어와 도구는 이미 설치되어 있다. root 권한은 없다." },
         runtime.allowedHosts?.let { "라이브러리는 이 주소에서만 받을 수 있다: ${it.joinToString().ifEmpty { "없음" }}." },
-    ).joinToString(" ")
+    ).joinToString("") { "$it " }
 
     private fun StringBuilder.appendCiFailure(failure: FixCause.CiFailure) {
         appendLine(

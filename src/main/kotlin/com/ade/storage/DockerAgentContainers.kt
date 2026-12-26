@@ -79,7 +79,7 @@ class DockerAgentContainers(
         environment: Map<String, String>,
         isCheck: Boolean,
     ): AgentContainer {
-        // 보통은 이미 있어 확인만 한다(TaskPreparer). 서버를 다시 켜 검증부터 이어 가는 작업이면 여기서 만들 수도 있다.
+        // 이미 있어 확인만 한다(TaskPreparer, ChangeVerifier).
         val place: ContainerPlace = checkNotNull(findPlace(runtime))
         // 서버가 강제로 끝날 때 뜨던 container는 서버를 다시 켠 뒤에 나타날 수 있다. 같은 작업을 이어 갈 때 다시 지운다.
         removeLabeled("ade.task=${attempt.taskId.value}")

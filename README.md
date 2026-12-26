@@ -361,7 +361,7 @@ ade:
 | Ubuntu의 package | `apt-get update && apt-get install -y ffmpeg` | |
 
 - [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node와 Python뿐이다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
-- **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다.
+- **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다. token이나 비밀번호는 적지 않는다. 설치한 것에 남으면 agent가 읽을 수 있다.
 - `setup`에서는 저장소의 파일을 볼 수 없다. `npm ci`나 `pip install -r requirements.txt`는 `checks`에 적는다. agent도 필요하면 스스로 한다. 받은 것은 volume에 남아 다음부터 빠르다.
 - `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
 - `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.

@@ -4,8 +4,10 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerSettings
 import com.ade.domain.TaskPreparationException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -38,21 +40,21 @@ class DockerEnvironments(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
     private val slowDocker = CommandLine("docker", Duration.ofMinutes(10))
-    // 같은 것을 두 작업이 함께 설치하지 않는다. 다른 저장소의 작업은 기다리지 않는다.
-    private val locks = ConcurrentHashMap<AgentRuntime, ReentrantLock>()
+    // image의 이름마다 하나다. 같은 것을 두 작업이 함께 설치하지 않고, 다른 것을 설치하는 작업은 기다리지 않는다.
+    private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
     // 없는 것을 만든다. 기다리는 중에 취소를 받았으면 null이다.
     fun prepare(runtime: AgentRuntime, cancel: CancelSignal): ContainerPlace? {
         val base: String = docker.inspect(root, "image", runtime.image, "{{.Id}}").getOrThrow()
-        val image: String = if (runtime.setup == null) base else installOnce(runtime, base, runtime.setup, cancel) ?: return null
+        val image: String = if (runtime.setup == null) base else installOnce(base, runtime.setup, cancel) ?: return null
         val volume: String = settings.gradleVolume + if (runtime.isShared) "" else "-${hash(runtime.toString())}"
         if (runtime.allowedHosts == null) return ContainerPlace(image, settings.network, settings.proxyHost, settings.proxyPort, volume)
         startProxy(runtime.allowedHosts)
         return ContainerPlace(image, networkOf(runtime.allowedHosts), proxyOf(runtime.allowedHosts), PROXY_PORT, volume)
     }
 
-    private fun installOnce(runtime: AgentRuntime, base: String, setup: String, cancel: CancelSignal): String? {
-        val lock: ReentrantLock = locks.computeIfAbsent(runtime) { ReentrantLock() }
+    private fun installOnce(base: String, setup: String, cancel: CancelSignal): String? {
+        val lock: ReentrantLock = locks.computeIfAbsent(tagOf(base, setup)) { ReentrantLock() }
         while (!lock.tryLock(1, TimeUnit.SECONDS)) if (cancel.isReceived) return null
         try {
             return findImage(tagOf(base, setup)) ?: install(base, setup, cancel)
@@ -121,9 +123,16 @@ class DockerEnvironments(
 
     private fun orEmpty(json: String): String = if (json == "null") "[]" else json
 
-    // 이미 돌고 있으면 그대로 둔다. proxy의 image를 새로 만들었으면 다시 띄운다.
+    // 이미 돌고 있으면 그대로 둔다. proxy의 image를 새로 만들었으면 다시 띄운다. 서버와 preflight가 함께 띄우지 않게 파일도 잠근다.
     @Synchronized
     private fun startProxy(hosts: Set<String>) {
+        FileChannel.open(root.resolve("proxies.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { file ->
+            file.lock()
+            startLocked(hosts)
+        }
+    }
+
+    private fun startLocked(hosts: Set<String>) {
         val network: String = networkOf(hosts)
         val proxy: String = proxyOf(hosts)
         if (docker.inspect(root, "network", network, "{{.Id}}").isFailure) {
@@ -156,11 +165,14 @@ class DockerEnvironments(
         error("${proxy}가 준비되지 않았다. docker logs ${proxy}를 본다")
     }
 
-    private fun tagOf(base: String, setup: String): String = "ade-setup:${hash("$base\n$setup")}"
+    // 이름마다 이 서버의 id도 넣는다. 한 컴퓨터의 다른 서버가 같은 것을 적어도, 저마다 만들고 지운다.
+    private fun tagOf(base: String, setup: String): String = "ade-setup:${hash("$serverId\n$base\n$setup")}"
 
-    private fun networkOf(hosts: Set<String>): String = "${settings.network}-${hash(hosts.sorted().joinToString())}"
+    private fun networkOf(hosts: Set<String>): String = "${settings.network}-${hashOf(hosts)}"
 
-    private fun proxyOf(hosts: Set<String>): String = "${settings.proxyHost}-${hash(hosts.sorted().joinToString())}"
+    private fun proxyOf(hosts: Set<String>): String = "${settings.proxyHost}-${hashOf(hosts)}"
+
+    private fun hashOf(hosts: Set<String>): String = hash("$serverId\n${hosts.sorted().joinToString()}")
 
     private fun hash(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray())).take(12)

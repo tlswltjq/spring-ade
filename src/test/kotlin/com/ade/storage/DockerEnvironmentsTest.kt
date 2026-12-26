@@ -21,6 +21,7 @@ import kotlin.io.path.writeText
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -50,7 +51,7 @@ class DockerEnvironmentsTest(
     @Test
     @DisplayName("한 줄로 Node를 설치하고, 적은 주소에서만 라이브러리를 받는다. 받은 것은 다음 작업이 다시 쓰고, 검증은 따로 받는다")
     fun runsNode() {
-        val runtime = AgentRuntime("ade-agent", "mise use --global node@24", setOf("registry.npmjs.org"))
+        val runtime = AgentRuntime("ade-agent", "mise use --global node@24\nnpm install --global yarn@1.22.19", setOf("registry.npmjs.org"))
         workspace.directory.resolve("package.json").writeText("""{"name":"a","version":"1.0.0","packageManager":"pnpm@10.20.0","dependencies":{"is-number":"7.0.0"}}""")
 
         assertEquals(
@@ -66,6 +67,8 @@ class DockerEnvironmentsTest(
         val compiled: String = run(runtime, "cd \$(mktemp -d) && npm install --build-from-source bufferutil@4.0.9 && ls node_modules/bufferutil/build/Release/*.node; echo exit=$?")
         assertTrue(compiled.endsWith("/bufferutil.node\nexit=0\n"), compiled)
         assertTrue(run(runtime, "rm -rf node_modules && pnpm install && ls node_modules; echo exit=$?").endsWith("is-number\nexit=0\n"))
+        // 설치 명령이 고른 버전은 바뀌지 않는다.
+        assertEquals("1.22.19\n", run(runtime, "cd / && yarn --version"))
         // 작업 공간에는 저장소가 부탁하지 않은 것이 남지 않는다.
         assertFalse(workspace.directory.resolve(".pnpm-store").exists())
         assertTrue(run(runtime, "ls ~/.downloads").lines().contains("npm"))
@@ -90,6 +93,10 @@ class DockerEnvironmentsTest(
     fun installsOnce() {
         val runtime = AgentRuntime("ade-agent", "echo \$RANDOM > /opt/installed\nchmod 666 /opt/installed", setOf("registry.npmjs.org"))
 
+        // 함께 시작한 작업들이 같은 것을 쓴다. 연결할 주소가 달라도 설치한 것은 하나다.
+        val images: List<String?> = listOf(runtime, runtime, runtime.copy(allowedHosts = null))
+            .map { CompletableFuture.supplyAsync { containers.findPlace(it)?.imageId } }.map { it.get() }
+        assertEquals(1, images.distinct().size, images.toString())
         val first: String = run(runtime, "cat /opt/installed; echo changed > /opt/installed; java -version 2>&1 | head -1 | cut -d. -f1")
         assertTrue(first.endsWith("openjdk version \"21\n"), first)
         assertEquals(first.lines().first(), run(runtime, "cat /opt/installed").trim())
@@ -106,6 +113,11 @@ class DockerEnvironmentsTest(
             list("network", "ls", "--quiet", "--filter", "label=ade.proxy=${serverId()}"),
         ).map { it.size }
         containers(runtime).removeUnused()
+        assertEquals(listOf(1, 1, 1), made())
+        // 한 컴퓨터의 다른 서버는 같은 것을 적어도 따로 만들고, 자기 것만 지운다.
+        val other: DockerAgentContainers = containers(testRuntime(), root = "other")
+        assertNotEquals(proxy, checkNotNull(other.findPlace(runtime)).proxyHost)
+        other.removeUnused()
         assertEquals(listOf(1, 1, 1), made())
         containers(testRuntime()).removeUnused()
         assertEquals(listOf(0, 0, 0), made())
@@ -139,10 +151,10 @@ class DockerEnvironmentsTest(
 
     private fun serverId(): String = temp.resolve("ade/server-id").toFile().readText()
 
-    private fun containers(vararg runtimes: AgentRuntime) = DockerAgentContainers(
+    private fun containers(vararg runtimes: AgentRuntime, root: String = "ade") = DockerAgentContainers(
         testContainerSettings(volumes),
         TargetRepositories(runtimes.mapIndexed { index, runtime -> TargetRepository("octo/sample$index", "main", runtime, checks = emptyList()) }),
-        WorkspaceRoot(temp.resolve("ade")),
+        WorkspaceRoot(temp.resolve(root)),
     )
 
     companion object {
