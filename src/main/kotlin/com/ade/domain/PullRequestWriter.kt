@@ -8,14 +8,15 @@ class PullRequestWriter {
     // commit 메시지로도 쓴다.
     fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
 
-    // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다.
-    fun fixMessage(history: TaskHistory, fix: TaskFix): String {
+    // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다. merged는 기준 branch를 합친 commit인지다.
+    fun fixMessage(history: TaskHistory, fix: TaskFix, merged: Boolean): String {
         val response: String = quote(history.attempts.last().finalResponse)
         val subject: String = when (fix.cause) {
             is FixCause.CiFailure -> "CI 실패를 고친다"
             is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
         }
-        return "$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+        val merge: String = if (merged) "기준 branch(${history.task.baseBranch})를 합치고 " else ""
+        return "$merge$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
     }
 
     // 고치기가 끝난 뒤 PR에 다는 댓글.

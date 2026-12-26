@@ -30,10 +30,13 @@ class ChangeVerifier(
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
         var changedFiles: List<String> = emptyList()
+        var unresolved: List<String> = emptyList()
         val failed: FailedCheck? = try {
             val repository: TargetRepository = targetRepositories.get(task.repo)
             changedFiles = workspaceManager.changedFiles(task)
-            val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
+            // 표시가 남은 파일로는 검증해 볼 것이 없다. agent가 답만 했으면 충돌도 그대로 두고 push하지 않는다.
+            if (changedFiles.isNotEmpty()) unresolved = workspaceManager.findConflict(task)?.unresolvedFiles.orEmpty()
+            val runs: List<CheckRun> = if (unresolved.isEmpty()) repository.checkRunsFor(changedFiles) else emptyList()
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
             if (runs.isNotEmpty()) {
                 workspaceManager.removeIgnoredFiles(task)
@@ -67,6 +70,11 @@ class ChangeVerifier(
         // 멈춘 검증은 agent의 결과가 잘못된 것이 아니다. 다시 맡기면 검증부터 한다.
         if (claimed.cancel.isReceived) {
             taskMover.move(task, TaskStatus.CANCELED)
+            return false
+        }
+        if (unresolved.isNotEmpty()) {
+            val reason = "기준 branch와의 충돌을 다 풀지 않았습니다. 충돌한 곳의 표시가 남아 있습니다: ${unresolved.joinToString(limit = MAX_FILES)}"
+            failedCheckRecorder.record(claimed.attempt, task, reason.take(MAX_REASON_LENGTH), reason)
             return false
         }
         if (failed != null) {
@@ -115,6 +123,8 @@ class ChangeVerifier(
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
         private const val MAX_COMMAND_LENGTH = 150
+        private const val MAX_REASON_LENGTH = 1000
+        private const val MAX_FILES = 20
 
         // 다음 agent에게는 원인을 찾을 만큼 넘긴다.
         private const val MAX_AGENT_OUTPUT_LENGTH = 10_000

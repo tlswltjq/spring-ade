@@ -71,6 +71,21 @@ class TrackPullRequestsTest(
     }
 
     @Test
+    @DisplayName("기준 branch와 충돌하는지 적는다. commit이 그대로인데 아직 계산하지 않았으면 앞에서 읽은 것을 둔다")
+    fun followsConflict() {
+        insertOpen(1)
+        fun track(head: String, conflicted: Boolean?): Boolean {
+            pullRequests.read = { PullRequestSnapshot(PullRequestState.OPEN, head.repeat(40), FakePullRequests.OPENED_AT, endedAt = null, updatedAt = FakePullRequests.OPENED_AT, conflicted) }
+            trackPullRequests.execute()
+            return jdbcClient.sql("select conflicted from pull_request where task_id = 'tsk_1'").query(Boolean::class.java).single()
+        }
+
+        assertEquals(listOf(false, true, true, false), listOf(null, true, null, false).map { track("b", it) })
+        // 새 commit은 아직 모른다.
+        assertEquals(listOf(true, false), listOf(track("b", true), track("c", null)))
+    }
+
+    @Test
     @DisplayName("닫힌 PR은 그 병합을 기다리는 작업이 있을 때만 다시 읽는다. 다시 열어 병합하면 기다리던 작업을 시작할 수 있다")
     fun followsClosedPullRequestWhileAnotherTaskWaits() {
         listOf(1, 2).forEach { insertOpen(it) }

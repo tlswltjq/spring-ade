@@ -2,8 +2,10 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.MergeConflict
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -12,6 +14,7 @@ import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_BASE
+import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_HEAD
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -40,20 +43,75 @@ class GitWorkspaceManager(
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace = clones.locking(task.repo) {
-        val base: String = clones.fetch(task.repo, task.baseBranch)
+        val baseBranch: String = clones.fetch(task.repo, task.baseBranch)
         val clone: Path = clones.path(task.repo)
-        val start: String = if (fix == null) base else fetchPullRequest(task, fix)
-        val directory: Path = worktreePath(task)
-        if (keepChanges && exists(task) && gitInWorktree(task, "rev-parse", "HEAD") == git.run(clone, "rev-parse", "$start^{commit}")) {
+        val base: String = git.run(clone, "rev-parse", "$baseBranch^{commit}").trim()
+        val head: String? = fix?.let { fetchPullRequest(task, it) }
+        if (keepChanges && exists(task) && isStartedFrom(task, base, head)) {
             // agent가 바꿨을 수 있어 새로 만든다.
             FileSystemUtils.deleteRecursively(agentGitPath(task))
         } else {
             remove(task)
-            Files.createDirectories(directory.parent)
-            git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+            Files.createDirectories(worktreePath(task).parent)
+            // CI가 실패한 것은 충돌과 상관없이 고칠 수 있다. 기준 branch를 합치는 것은 사람이 시켰을 때만 한다.
+            val merges: Boolean = fix?.cause is FixCause.ReviewRequest
+            git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
+            if (merges) merge(task, base, checkNotNull(head))
         }
-        createAgentGit(task, clone, directory, pullRequestBase = fix?.let { git.run(clone, "merge-base", base, start).trim() })
+        createAgentGit(task, head, base)
         get(task)
+    }
+
+    private fun isStartedFrom(task: Task, base: String, head: String?): Boolean =
+        findMerge(task)?.let { it.base == base && it.head == head } ?: (gitInWorktree(task, "rev-parse", "HEAD").trim() == (head ?: base))
+
+    // 기준 branch의 commit에 있는 작업 공간에 PR을 합친다. 충돌하지 않으면 PR의 마지막 commit으로 옮긴다.
+    // 충돌하면 표시가 든 그대로를 commit으로 만들어 ref에 두고(Merge), 작업 공간은 기준 branch의 commit에 둔다. 그러면 바뀐 것이 새 기준 branch에서 본 PR의 변경이 된다.
+    // agent가 아직 건드리지 않은 작업 공간이라 git add를 써도 된다.
+    private fun merge(task: Task, base: String, head: String) {
+        val merged: CommandOutput = git.runBounded(
+            worktreePath(task), *inWorktree(task), *AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
+            maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
+        )
+        if (gitInWorktree(task, "ls-files", "--unmerged").isEmpty()) {
+            gitInWorktree(task, "reset", "--quiet", "--hard", head)
+            return
+        }
+        gitInWorktree(task, "add", "--all")
+        val conflicts: String = merged.text.lines().filter { it.startsWith("CONFLICT") }.joinToString("\n")
+        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", gitInWorktree(task, "write-tree").trim(), "-p", base, "-p", head, input = conflicts).trim()
+        gitInWorktree(task, "update-ref", mergeRef(task), commit)
+        // index는 합친 그대로 둔다. PR에 있는 파일이면 .gitignore가 빼는 것도 잃지 않는다.
+        gitInWorktree(task, "merge", "--quit")
+    }
+
+    // 충돌한 채로 시작한 작업 공간의 처음 상태. commit은 agent가 볼 git 저장소에도 들어간다.
+    private class Merge(val commit: String, val base: String, val head: String, val conflicts: String)
+
+    private fun findMerge(task: Task): Merge? {
+        val clone: Path = clones.path(task.repo)
+        if (git.run(clone, "for-each-ref", mergeRef(task)).isEmpty()) return null
+        val lines: List<String> = git.run(clone, "log", "-1", "--format=%H%n%P%n%B", mergeRef(task)).trim().lines()
+        val (base: String, head: String) = lines[1].split(' ')
+        return Merge(lines[0], base, head, lines.drop(2).joinToString("\n"))
+    }
+
+    private fun mergeRef(task: Task): String = "refs/ade/merges/${task.id.value}"
+
+    override fun findConflict(task: Task): MergeConflict? = findMerge(task)?.let { MergeConflict(it.conflicts, findUnresolved(task, it)) }
+
+    // 합칠 때 표시가 든 파일만 본다. 표시의 끝에 PR의 commit이 적혀 있어 원래 있던 글과 섞이지 않는다.
+    private fun findUnresolved(task: Task, merge: Merge): List<String> {
+        val marked: CommandOutput = git.runBounded(
+            clones.path(task.repo), "grep", "--name-only", "-z", "-I", "-G", "-e", "^>>>>>>>* ${merge.head}", merge.commit, maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
+        )
+        val marker = Regex("<{7,} HEAD|>{7,} ${merge.head}")
+        return marked.text.split('\u0000').filter { it.isNotEmpty() }.map { it.removePrefix("${merge.commit}:") }.filter { path ->
+            val file: Path = worktreePath(task).resolve(path)
+            // agent가 지웠거나 다른 것으로 바꿨으면 표시도 없다.
+            Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) &&
+                Files.newBufferedReader(file, Charsets.ISO_8859_1).use { reader -> reader.lineSequence().any { marker.matchesAt(it, 0) } }
+        }
     }
 
     // PR의 branch를 받고 마지막 commit을 돌려준다.
@@ -74,16 +132,28 @@ class GitWorkspaceManager(
 
     override fun get(task: Task): Workspace = Workspace(worktreePath(task), task.branchName, agentGitPath(task))
 
-    override fun changedFiles(task: Task): List<String> = changes(task).map { it.path }
+    override fun changedFiles(task: Task): List<String> = changes(task).map { it.path }.distinct()
 
     private class Change(val path: String, val deleted: Boolean)
 
-    private fun changes(task: Task): List<Change> =
+    private fun changes(task: Task): List<Change> {
+        // 합쳐 시작했으면 index를 처음 상태로 되돌리고 본다. push하다 멈췄으면 agent가 고친 것이 들어 있다.
+        val merge: Merge = findMerge(task) ?: return readStatus(task).map { it.change }
+        gitInWorktree(task, "read-tree", "-m", merge.commit)
+        val entries: List<StatusEntry> = readStatus(task)
+        // 시작한 그대로면 agent는 아무것도 고치지 않은 것이다.
+        return if (entries.any { it.edited }) entries.map { it.change } else emptyList()
+    }
+
+    // edited는 작업 공간이 index와 다른지다. index는 시작한 내용이라, 다르면 agent나 검증이 바꾼 것이다.
+    private class StatusEntry(val change: Change, val edited: Boolean)
+
+    private fun readStatus(task: Task): List<StatusEntry> =
         // submodule 안은 보지 않는다. 그 안의 .git은 agent가 바꿨을 수 있고, 거기서 git이 실행되면 agent가 적은 명령이 서버에서 돈다.
         gitInWorktree(task, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
             .split('\u0000').filter { it.isNotEmpty() }
-            // "XY 경로". XY는 바뀐 종류고 D가 지운 것이다.
-            .map { Change(path = it.drop(3), deleted = 'D' in it.take(2)) }
+            // "XY 경로". X는 시작한 commit과 index를, Y는 index와 작업 공간을 견준 것이다. D가 지운 것이다.
+            .map { StatusEntry(Change(path = it.drop(3), deleted = 'D' in it.take(2)), edited = it[1] != ' ') }
 
     override fun discardChangesExcept(task: Task, files: List<String>) {
         val kept: Set<String> = files.toSet()
@@ -154,7 +224,9 @@ class GitWorkspaceManager(
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
-        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, "-p", "HEAD", input = message).trim()
+        // PR에서 보면 자기 branch에 기준 branch를 합친 것이다. 첫 부모가 PR의 commit이다.
+        val parents: List<String> = findMerge(task)?.let { listOf(it.head, it.base) } ?: listOf("HEAD")
+        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), input = message).trim()
         val branch = "refs/heads/${task.branchName}"
         // PR을 열기 전에는 이 branch를 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
         // PR을 연 뒤에는 사람도 commit을 더한다. 원격의 branch가 고치려던 commit 그대로일 때만 바꾼다.
@@ -187,7 +259,8 @@ class GitWorkspaceManager(
             if (NO_BRANCH !in e.cause?.message.orEmpty()) throw e
             return@locking false
         }
-        git.run(clones.path(task.repo), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it == "${fix.headCommit} $SERVER_EMAIL" }
+        // 기준 branch와 합친 것이면 부모가 둘이고, 고치려던 commit이 첫째다.
+        git.run(clones.path(task.repo), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it.startsWith("${fix.headCommit} ") && it.endsWith(" $SERVER_EMAIL") }
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.
@@ -202,7 +275,11 @@ class GitWorkspaceManager(
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
     // agent가 이미 고친 작업 공간에서도 부른다. submodule 안을 보러 들어가지 않게 한다. 거기의 .git은 agent가 바꿨을 수 있다.
-    private fun createAgentGit(task: Task, clone: Path, worktree: Path, pullRequestBase: String?) {
+    // 합쳐 시작했으면 표시가 든 상태가 commit되어 있다. agent가 그 뒤에 고친 것만 diff에 나온다.
+    private fun createAgentGit(task: Task, head: String?, base: String) {
+        val clone: Path = clones.path(task.repo)
+        val worktree: Path = worktreePath(task)
+        val merge: Merge? = findMerge(task)
         val directory: Path = Files.createDirectories(agentGitPath(task))
         val branch = "refs/heads/${task.branchName}"
         val inWorktree: Array<String> = arrayOf("--git-dir=$directory", "--work-tree=$worktree")
@@ -210,13 +287,21 @@ class GitWorkspaceManager(
         // init이 적는 이 컴퓨터의 경로는 container 안에 없다. 지우면 .git이 있는 폴더를 작업 공간으로 본다.
         git.run(worktree, *inWorktree, "config", "--unset", "core.worktree")
         git.run(worktree, *inWorktree, "config", "core.autocrlf", "false")
-        git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$branch:$branch")
-        // PR이 바꾼 것을 볼 수 있게, 갈라져 나온 commit도 하나 넣는다.
-        if (pullRequestBase != null) {
+        fun fetch(ref: String, target: String): String =
+            git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$ref:$target")
+        fun fetchCommit(commit: String, target: String) {
             val shared = "refs/ade/bases/${task.id.value}"
-            git.run(clone, "update-ref", shared, pullRequestBase)
-            git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
+            git.run(clone, "update-ref", shared, commit)
+            fetch(shared, "refs/heads/$target")
             git.run(clone, "update-ref", "-d", shared)
+        }
+        fetch(if (merge == null) branch else mergeRef(task), branch)
+        // PR이 바꾼 것을 볼 수 있게, 갈라져 나온 commit도 하나 넣는다.
+        if (merge != null) {
+            fetchCommit(merge.base, PULL_REQUEST_BASE)
+            fetchCommit(merge.head, PULL_REQUEST_HEAD)
+        } else if (head != null) {
+            fetchCommit(git.run(clone, "merge-base", base, head).trim(), PULL_REQUEST_BASE)
         }
         git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)
         // 파일은 그대로 두고 index만 채운다.
@@ -250,6 +335,7 @@ class GitWorkspaceManager(
         // git이 worktree를 만들다 죽었으면 남는다. 두면 prune이 이 기록을 건너뛴다.
         Files.deleteIfExists(gitDirectory(task).resolve("locked"))
         git.run(clone, "worktree", "prune")
+        git.run(clone, "update-ref", "-d", mergeRef(task))
         if (git.run(clone, "branch", "--list", task.branchName).isNotBlank()) {
             git.run(clone, "branch", "-D", task.branchName)
         }

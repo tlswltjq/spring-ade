@@ -84,6 +84,13 @@ class HttpPullRequestsTest {
         assertEquals("MERGED head of ade/task-tsk_1 2026-01-01T00:00:00Z from 2026-01-01T00:00:00Z", read("merged_at" to "2026-01-01T00:00:00Z", "closed_at" to "2026-01-01T00:00:01Z"))
         assertEquals("CLOSED head of ade/task-tsk_1 2026-01-02T00:00:00Z from 2026-01-01T00:00:00Z", read("closed_at" to "2026-01-02T00:00:00Z"))
         assertThrows(IllegalStateException::class.java) { pullRequests.read("octo/sample", 2) }
+
+        // 병합할 수 없으면 충돌한 것이다. 아직 계산하지 않았으면 모른다.
+        fun conflicted(mergeable: Boolean?): Boolean? {
+            gitHub.mergeableOf = { mergeable }
+            return pullRequests.read("octo/sample", 1).conflicted
+        }
+        assertEquals(listOf(false, true, null), listOf(true, false, null).map { conflicted(it) })
     }
 
     @Test

@@ -95,7 +95,7 @@ class PullRequestWriterTest {
     @Test
     @DisplayName("고친 commit의 메시지에 agent의 응답을 넣되, 병합할 때 이슈를 닫는 단어는 지운다")
     fun writesFixMessage() {
-        fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null), fix(FixCause.CiFailure("build", "log")))
+        fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null), fix(FixCause.CiFailure("build", "log")), merged = false)
 
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
         assertEquals("CI 실패를 고친다 (이슈 #12)\n\n(없음)", message(null))
@@ -115,7 +115,8 @@ class PullRequestWriterTest {
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
         assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
-        assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review))
+        assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
+        assertEquals("기준 branch(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
 
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)

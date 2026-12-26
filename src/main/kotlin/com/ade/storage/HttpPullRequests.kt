@@ -52,7 +52,7 @@ class HttpPullRequests(
             found.closedAt != null -> PullRequestState.CLOSED
             else -> PullRequestState.OPEN
         }
-        return PullRequestSnapshot(state, found.head.sha, found.createdAt, found.mergedAt ?: found.closedAt, found.updatedAt)
+        return PullRequestSnapshot(state, found.head.sha, found.createdAt, found.mergedAt ?: found.closedAt, found.updatedAt, conflicted = found.mergeable?.not())
     }
 
     // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
@@ -91,6 +91,8 @@ class HttpPullRequests(
         @param:JsonProperty("updated_at") val updatedAt: Instant,
         @param:JsonProperty("merged_at") val mergedAt: Instant?,
         @param:JsonProperty("closed_at") val closedAt: Instant?,
+        // 아직 계산하지 않았으면 null이다. 이렇게 읽으면 GitHub가 계산을 시작한다.
+        val mergeable: Boolean?,
     )
 
     private class HeadJson(val sha: String)

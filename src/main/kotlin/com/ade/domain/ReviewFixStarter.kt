@@ -31,8 +31,8 @@ class ReviewFixStarter(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // ciStatus는 PR의 마지막 commit의 CI다. 시작했으면 true다. 하던 일이 있으면 끝난 뒤에 본다.
-    fun start(task: Task, now: PullRequestSnapshot, ciStatus: CiStatus?): Boolean {
+    // ciStatus는 PR의 마지막 commit의 CI고, conflicted는 기준 branch와 충돌하는지다. 시작했으면 true다. 하던 일이 있으면 끝난 뒤에 본다.
+    fun start(task: Task, now: PullRequestSnapshot, ciStatus: CiStatus?, conflicted: Boolean): Boolean {
         // 고치지 못했거나 취소한 작업도 사람이 새로 시키면 다시 한다.
         if (task.status !in setOf(TaskStatus.PR_OPENED, TaskStatus.FAILED, TaskStatus.CANCELED)) return false
         if (targetRepositories.find(task.repo) == null) return false
@@ -47,7 +47,7 @@ class ReviewFixStarter(
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
-        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt) { failure }
+        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt, conflicted) { failure }
         if (request != null) return fixStarter.start(task, now.headCommit, request)
         transactionTemplate.executeWithoutResult { pullRequestRepository.markCommentsRead(task.id, readAt) }
         return false
@@ -90,7 +90,7 @@ class ReviewFixStarter(
         updatedAt.isAfter(lastReadAt.minus(OVERLAP)) || lastReadAt.isBefore(now.minus(READ_ANYWAY))
 
     // 아직 하지 않은 것을 모아 한 번에 한다. 없으면 null이다. 쓴 때가 아니라 주소로 가린다. 읽는 사이에 쓴 글을 놓치지 않는다.
-    private fun findRequest(remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant?, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
+    private fun findRequest(remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant?, conflicted: Boolean, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
         val started: Set<String> = startedIn(fixes)
         // 실패했거나 취소한 것은 다시 하지 않지만, "다시 해 줘"라고만 시켜도 알 수 있게 새 글로 넘긴다.
         val finished: Set<String> = remarksOf(fixes.filter { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES })
@@ -101,8 +101,8 @@ class ReviewFixStarter(
         val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted }.partition { it.isFromServer || it.url in finished || it.isBefore(answeredUntil) }
         val last: Remark = fresh.lastOrNull { it.isRequest && it.url !in started && !it.isBefore(restoredAt) } ?: return null
         val failure: FixCause.CiFailure? = findFailure()
-        // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도 없으면 무엇을 할지 알 수 없다.
-        if (failure == null && fresh.none { !it.writtenAt.isAfter(last.writtenAt) && !(it.isRequest && it.text.isEmpty()) }) return null
+        // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도, 풀 충돌도 없으면 무엇을 할지 알 수 없다.
+        if (failure == null && !conflicted && fresh.none { !it.writtenAt.isAfter(last.writtenAt) && !(it.isRequest && it.text.isEmpty()) }) return null
 
         val text: String = buildString {
             if (earlier.isNotEmpty()) appendLine("## 앞서 끝난 대화\n\n여기에서 시킨 것은 이미 했다. 새 글을 이해하는 데만 쓴다.\n\n${describe(earlier, MAX_EARLIER_LENGTH)}")

@@ -37,8 +37,8 @@ class TaskSummary(
     val task: Task,
     // 아직 열지 않았으면 없다.
     val pullRequest: PullRequest?,
-    // 먼저 끝나야 할 작업을 기다린다. 기다리는 작업일 때만 true일 수 있다.
-    val blocked: Boolean,
+    // 이 작업을 막고 있는 작업(PriorTaskReader). 다른 작업을 기다리지 않으면 없다.
+    val blocker: PriorTask?,
 ) {
     val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
 }

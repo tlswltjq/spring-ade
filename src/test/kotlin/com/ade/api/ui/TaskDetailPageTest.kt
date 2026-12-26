@@ -112,6 +112,15 @@ class TaskDetailPageTest(
         val blocked: Page = client.get("/ui/tasks/tsk_2")
         assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기", blocked.line("앞의 작업"))
         assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
+        assertFalse("멈춘 까닭" in blocked.text)
+
+        insert("tsk_4", 4, "FAILED")
+        insert("tsk_5", 5, "QUEUED", after = "tsk_4")
+        insert("tsk_6", 6, "QUEUED", after = "tsk_5")
+        val stopped: Page = client.get("/ui/tasks/tsk_6")
+        assertEquals("/ui/tasks/tsk_5 /ui/tasks/tsk_4", "${stopped.href("prior")} ${stopped.href("stopped-by")}")
+        assertTrue("멈춘 까닭: 앞의 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 까닭"), stopped.text)
+        assertTrue("그 작업을 다시 맡겨 끝나면 이어 갑니다." in stopped.text, stopped.text)
 
         // 구독은 한 번에 하나만 실행한다.
         insert("tsk_3", 3, "RUNNING")

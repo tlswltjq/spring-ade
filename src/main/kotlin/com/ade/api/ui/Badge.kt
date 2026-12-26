@@ -57,6 +57,8 @@ class PullRequestLink(
     val href: String,
     // 열려 있는 PR의 CI. 아직 없으면 없다.
     val ci: Badge?,
+    // 열려 있는 PR이 기준 branch와 충돌하면 있다.
+    val conflict: Badge?,
 ) {
     companion object {
         fun of(pullRequest: PullRequest, repo: String, site: GitHubSite) = PullRequestLink(
@@ -70,6 +72,7 @@ class PullRequestLink(
                     CiStatus.STOPPED -> Badge("CI 멈춤", "warning")
                 }
             },
+            conflict = if (pullRequest.conflicted && pullRequest.state == PullRequestState.OPEN) Badge("충돌", "critical") else null,
         )
     }
 }

@@ -9,6 +9,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.ModelUsage
 import com.ade.domain.PriorTask
 import com.ade.domain.PullRequest
+import com.ade.domain.PullRequestState
 import com.ade.domain.QuotaUsage
 import com.ade.domain.Task
 import com.ade.domain.TaskDetail
@@ -35,6 +36,8 @@ class TaskDetailPage(
     // 기다리는 작업일 때만 있다. 앞의 작업을 기다리면 waitsFor에, 아니면 이유가 waits에 있다.
     val waits: List<String>,
     val waitsFor: PriorTaskLink?,
+    // 앞의 작업이 멈춰 시작할 수 없으면 있다.
+    val stop: StopDetail?,
     val instruction: String?,
     val agent: String?,
     val baseBranch: String,
@@ -64,6 +67,7 @@ class TaskDetailPage(
                 failureReason = failureReason,
                 waits = if (status == TaskStatus.QUEUED) waitsOf(detail.wait, times) else emptyList(),
                 waitsFor = detail.wait?.after?.let { PriorTaskLink.of(it) },
+                stop = detail.wait?.stoppedBy?.let { StopDetail.of(it) },
                 instruction = instruction,
                 agent = agentName,
                 baseBranch = baseBranch,
@@ -103,6 +107,30 @@ class PriorTaskLink(
     }
 }
 
+// 앞의 작업이 멈춰 이 작업도 멈췄다.
+class StopDetail(
+    val id: String,
+    val reason: String,
+    // 이어 가려면 할 일.
+    val remedy: String,
+) {
+    companion object {
+        fun of(blocker: PriorTask) = StopDetail(
+            id = blocker.task.id.value,
+            reason = "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다.",
+            remedy = if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 이 작업을 취소하고 새로 맡깁니다."
+            else "그 작업을 다시 맡겨 끝나면 이어 갑니다. 그만둘 것이면 이 작업을 취소하고 새로 맡깁니다.",
+        )
+    }
+}
+
+// 뒤의 작업까지 멈추게 한 까닭. 목록과 상세가 같은 말을 쓴다.
+fun stopReasonOf(blocker: PriorTask): String = "앞의 작업(#${blocker.task.issueNumber}${blocker.task.scope?.let { " $it" }.orEmpty()})" + when {
+    blocker.pullRequestState == PullRequestState.CLOSED -> "의 PR이 닫혔습니다"
+    blocker.task.status == TaskStatus.CANCELED -> "을 취소했습니다"
+    else -> "이 실패했습니다"
+}
+
 class PullRequestDetail(
     val link: PullRequestLink,
     val badge: Badge,
@@ -117,6 +145,7 @@ class PullRequestDetail(
                 "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
                 pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
                 pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
+                "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null },
             ).joinToString(" "),
         )
     }

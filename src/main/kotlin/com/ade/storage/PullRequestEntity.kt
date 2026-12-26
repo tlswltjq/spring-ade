@@ -26,6 +26,9 @@ class PullRequestEntity(
     @Column(name = "ci_status", length = 20)
     var ciStatus: String?,
 
+    @Column(name = "conflicted", nullable = false)
+    var conflicted: Boolean,
+
     @Column(name = "person_commits", nullable = false)
     var personCommits: Int,
 

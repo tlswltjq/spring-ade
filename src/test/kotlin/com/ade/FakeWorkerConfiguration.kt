@@ -21,6 +21,7 @@ import com.ade.domain.IssueComments
 import com.ade.domain.IssueReader
 import com.ade.domain.Limited
 import com.ade.domain.LineMatch
+import com.ade.domain.MergeConflict
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
@@ -286,6 +287,10 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     var isPushed = false
 
+    // 기준 branch와 합쳐 시작한 작업 공간의 충돌.
+    @Volatile
+    var conflict: MergeConflict? = null
+
     // 고치기로 만든 작업 공간이 시작한 commit.
     val startedFrom: MutableList<String> = CopyOnWriteArrayList()
 
@@ -314,6 +319,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
         isPushed = false
+        conflict = null
         onRemove = {}
         onDiscard = {}
     }
@@ -336,6 +342,8 @@ class FakeWorkspaceManager : WorkspaceManager {
     override fun cleanUp() {}
 
     override fun get(task: Task) = Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
+
+    override fun findConflict(task: Task): MergeConflict? = conflict
 
     override fun changedFiles(task: Task): List<String> = changedFiles
 

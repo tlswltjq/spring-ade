@@ -43,7 +43,7 @@ class TaskDeliverer(
                     true
                 } else {
                     fixGuard.requireOpen(task)
-                    workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
+                    workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix, merged = workspaceManager.findConflict(task) != null), fix)
                 }
             }
         } catch (e: FixDroppedException) {

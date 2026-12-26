@@ -25,6 +25,7 @@ class PullRequestRepository(
                 state = pullRequest.state.name,
                 headCommit = pullRequest.headCommit,
                 ciStatus = pullRequest.ciStatus?.name,
+                conflicted = pullRequest.conflicted,
                 personCommits = pullRequest.personCommits,
                 openedAt = pullRequest.openedAt,
                 endedAt = pullRequest.endedAt,
@@ -62,11 +63,12 @@ class PullRequestRepository(
     }
 
     // 마지막 commit이 바뀌었으면 앞의 commit의 CI는 지운다.
-    fun update(id: TaskId, snapshot: PullRequestSnapshot, personCommits: Int) {
+    fun update(id: TaskId, snapshot: PullRequestSnapshot, conflicted: Boolean, personCommits: Int) {
         val entity: PullRequestEntity = pullRequestJpaRepository.findById(id.value).orElseThrow()
         entity.state = snapshot.state.name
         if (entity.headCommit != snapshot.headCommit) entity.ciStatus = null
         entity.headCommit = snapshot.headCommit
+        entity.conflicted = conflicted
         entity.personCommits = personCommits
         entity.openedAt = snapshot.openedAt
         entity.endedAt = snapshot.endedAt
@@ -79,5 +81,5 @@ class PullRequestRepository(
     }
 
     private fun PullRequestEntity.toDomain() =
-        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, personCommits, openedAt, endedAt)
+        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, conflicted, personCommits, openedAt, endedAt)
 }
