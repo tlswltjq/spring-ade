@@ -19,6 +19,7 @@ import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
+import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WorkspaceRoot
 import java.time.Instant
 import java.time.ZoneId
@@ -49,6 +50,9 @@ class AdeConfiguration {
 
     @Bean
     fun fixPolicy(properties: AdeProperties): FixPolicy = FixPolicy(properties.worker.maxFixes)
+
+    @Bean
+    fun taskBudgetPolicy(properties: AdeProperties): TaskBudgetPolicy = TaskBudgetPolicy(properties.worker.taskBudgetUsd)
 
     @Bean
     fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)

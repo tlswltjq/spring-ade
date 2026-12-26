@@ -68,6 +68,9 @@ class TaskAttemptRepository(
     // 기다리는 작업 가운데 마지막 시도의 결과를 다시 쓸 수 있는 것(AttemptRecord.isReusableFor).
     fun findResumable(): Set<TaskId> = taskAttemptJpaRepository.findResumableTaskIds().map { TaskId(it) }.toSet()
 
+    // 그 작업이 쓴 추정 비용. 사람이 마지막으로 다시 시킨 뒤의 것만 센다(TaskRepository.restartBudget).
+    fun sumCosts(taskId: TaskId): BigDecimal = taskAttemptJpaRepository.sumCosts(taskId.value)
+
     fun isEnded(id: AttemptId): Boolean = taskAttemptJpaRepository.findById(id.value).orElseThrow().status != AttemptStatus.RUNNING.name
 
     // 실행 결과와 예산에서 뺄 금액을 저장한다.

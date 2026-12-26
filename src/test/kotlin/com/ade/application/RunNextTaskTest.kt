@@ -572,6 +572,54 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("작업 하나에 쓰는 금액의 상한에서 남은 만큼만 agent에 넘긴다. 거의 다 썼으면 실행하지 않고 끝낸다. 사람이 다시 맡기면 새로 세어 이어서 고친다")
+    fun limitsCostOfTask() {
+        insertTask("tsk_1")
+        val budgets: MutableList<String> = mutableListOf()
+        fun spend(usd: String, outcome: AgentOutcome = AgentOutcome.SUCCEEDED, reason: String? = null) {
+            agentRunner.behavior = { job ->
+                budgets += job.assignment.agent.profile.budgetUsd.stripTrailingZeros().toPlainString()
+                AgentResult(outcome, failureReason = reason, usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal(usd))), complete = true))
+            }
+        }
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "실패") }
+        spend("3.004")
+        runNextTask.execute()
+        spend("1.6")
+        runNextTask.execute()
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+
+        // 0.4달러가 남았다.
+        assertFalse(runNextTask.execute())
+        assertEquals("FAILED|작업 하나에 쓰는 금액의 상한 5달러 가운데 4.60달러를 썼습니다. 더 실행하지 않고 멈췄습니다. 검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n실패|-", task("tsk_1"))
+        assertEquals(listOf("5", "1.99"), budgets)
+        assertEquals(setOf("tsk_1"), workspaceManager.remaining)
+
+        retryTask.execute(TaskId("tsk_1"))
+        workspaceManager.keptChanges.clear()
+        // 서버가 멈춰 얼마를 썼는지 모르는 시도는 세지 않는다.
+        checkNotNull(taskClaimer.claim()).let { cancelSignals.close(it.task.id, it.cancel) }
+        recoverInterruptedTasks.execute()
+        spend("1")
+        runNextTask.execute()
+        assertEquals(listOf("5", "1.99", "5"), budgets)
+        assertEquals(listOf("SUCCEEDED", "SUCCEEDED", "INTERRUPTED", "SUCCEEDED"), attempts("tsk_1").map { it.split("|")[1] })
+    }
+
+    @Test
+    @DisplayName("남은 금액을 넘겨 멈췄으면, 상한이 에이전트에 적은 것보다 작은 까닭을 이유에 남긴다")
+    fun explainsReducedBudget() {
+        insertTask("tsk_1")
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal(2))), complete = true)) }
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        runNextTask.execute()
+        agentRunner.behavior = { AgentResult(AgentOutcome.BUDGET_EXCEEDED, failureReason = "금액 상한 3.00달러를 넘겨 멈췄습니다.") }
+        runNextTask.execute()
+
+        assertEquals("FAILED|금액 상한 3.00달러를 넘겨 멈췄습니다. 실행하기 전까지 작업 하나에 쓰는 금액의 상한 5달러 가운데 2.00달러를 썼습니다.|-", task("tsk_1"))
+    }
+
+    @Test
     @DisplayName("바뀐 파일이 없으면 NO_CHANGES, push하지 못하면 FAILED, PR을 열지 못하면 PUSHED로 둔다")
     fun recordsDelivery() {
         insertTask("tsk_1", issue = 1, waitedSeconds = 3)

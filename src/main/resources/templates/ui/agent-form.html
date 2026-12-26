@@ -52,7 +52,7 @@
       <div>
         <label for="budgetUsd">금액 상한(달러)</label>
         <input id="budgetUsd" name="budgetUsd" type="number" min="0.01" max="1000" step="0.01" aria-describedby="budget-hint" th:value="${page.form.budgetUsd}">
-        <p id="budget-hint" class="hint">한 번 실행에 1000까지. 비우면 5.</p>
+        <p id="budget-hint" class="hint">한 번 실행에 1000까지. 비우면 5. 작업 하나의 상한(서버의 설정 task-budget-usd)이 더 작으면 거기서 멈춥니다.</p>
       </div>
     </div>
     <div>

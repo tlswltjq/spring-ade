@@ -41,6 +41,13 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     fun updateStatus(id: String, from: String, status: String, failureReason: String?, prUrl: String?, fixNumber: Int, updatedAt: Instant): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update task set budget_after_attempt = (select coalesce(max(a.attempt_number), 0) from task_attempt a where a.task_id = :id) where id = :id",
+        nativeQuery = true,
+    )
+    fun restartBudget(id: String): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update TaskEntity t set t.cancelState = 'REQUESTED', t.updatedAt = :updatedAt where t.taskId = :id and t.status = 'RUNNING' and t.cancelState <> 'CLOSED'")
     fun requestCancel(id: String, updatedAt: Instant): Int
 

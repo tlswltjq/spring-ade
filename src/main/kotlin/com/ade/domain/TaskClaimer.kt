@@ -26,6 +26,7 @@ class TaskClaimer(
     private val diskGuard: DiskGuard,
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
+    private val taskBudgetPolicy: TaskBudgetPolicy,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
@@ -99,10 +100,17 @@ class TaskClaimer(
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
             return Claim.Claimed(ClaimedTask(task, finished, assignment = null, openSignal()))
         }
+        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(queued.id))
+        if (budget.isSpent) {
+            // 검증에 실패해 이어서 고치려던 것이면 무엇이 실패했는지도 남긴다.
+            val reason: String = listOfNotNull("${budget.description} 더 실행하지 않고 멈췄습니다.", last?.takeIf { it.checkFailure != null }?.failureReason).joinToString(" ")
+            taskMover.move(queued, TaskStatus.FAILED, TaskFailure(FailureCause.BUDGET, reason))
+            return Claim.Skipped
+        }
         // 접수할 때 등록된 에이전트만 받으므로, 없는 것은 에이전트를 고를 수 없던 때에 접수한 작업뿐이다. 기본 에이전트를 등록할 때까지 기다린다.
         val agents: List<RegisteredAgent> = agentReader.findAllFor(queued).ifEmpty { return Claim.NoResource }
         val assignment: AgentAssignment = try {
-            resourceReserver.reserve(agents) ?: return Claim.NoResource
+            reserve(agents, budget) ?: return Claim.NoResource
         } catch (e: AgentRejectedException) {
             // 에이전트를 등록한 뒤에 자원의 설정이 바뀌었다. 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
             val reason = "에이전트 ${agents.joinToString { it.profile.name }}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요."
@@ -120,5 +128,12 @@ class TaskClaimer(
         val cancel: CancelSignal = openSignal()
         taskAttemptRepository.append(attempt, assignment)
         return Claim.Claimed(ClaimedTask(task, attempt, assignment, cancel))
+    }
+
+    // 에이전트의 금액 상한을 작업에 쓸 수 있는 만큼으로 줄여 예약한다.
+    private fun reserve(agents: List<RegisteredAgent>, budget: TaskBudget): AgentAssignment? {
+        val assignment: AgentAssignment = resourceReserver.reserve(agents.map { budget.limit(it) }) ?: return null
+        val limited: Boolean = agents.any { it.profile.name == assignment.agent.profile.name && budget.limits(it) }
+        return if (limited) AgentAssignment(assignment.agent, assignment.reservation, budgetNote = "실행하기 전까지 ${budget.description}") else assignment
     }
 }

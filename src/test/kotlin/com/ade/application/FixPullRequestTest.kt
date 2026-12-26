@@ -10,6 +10,7 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentUsage
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
 import com.ade.domain.FixCause
@@ -17,6 +18,7 @@ import com.ade.domain.FixDroppedException
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
+import com.ade.domain.ModelUsage
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
@@ -26,6 +28,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskNotRetryableException
 import com.ade.testAgent
 import io.micrometer.core.instrument.MeterRegistry
+import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -521,6 +524,29 @@ class FixPullRequestTest(
         head = "c9"
         fix()
         assertEquals("PR_OPENED 4 [CI, CI, REVIEW, CI]", "${state()} ${detail().fixes.map { it.cause.kind }}")
+    }
+
+    @Test
+    @DisplayName("CI 실패를 고치는 데 쓴 금액은 PR을 열 때까지 쓴 것에 더해 센다. 상한에 닿으면 PR에 알리고 멈춘다. 댓글로 시키면 새로 센다")
+    fun limitsCostUntilPersonAsks() {
+        val budgets: MutableList<String> = mutableListOf()
+        agentRunner.behavior = { job ->
+            budgets += job.assignment.agent.profile.budgetUsd.stripTrailingZeros().toPlainString()
+            AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal("4.7"))), complete = true))
+        }
+        fix()
+        head = "c2"
+        track()
+        assertFalse(runNextTask.execute())
+        track()
+        assertEquals("FAILED 2", state())
+        assertTrue(comments.written.single().let { "고치지 못했다" in it && "상한 5달러 가운데 4.70달러를 썼습니다" in it }, comments.written.toString())
+
+        write("/ade", minute = 1)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 3", state())
+        assertEquals(listOf("5", "5"), budgets)
     }
 
     @Test

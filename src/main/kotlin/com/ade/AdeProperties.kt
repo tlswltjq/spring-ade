@@ -41,6 +41,8 @@ class AdeProperties(
         val concurrency: Int = 1,
         // PR 하나에서 CI 실패를 스스로 고치는 횟수. PR을 열기 전의 검증도 이만큼 따로 고친다. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 0이면 고치지 않는다.
         val maxFixes: Int = 2,
+        // 작업 하나에 쓰는 추정 비용의 상한. 스스로 고치는 실행까지 모두 더한다. 사람이 다시 시키면 그때부터 새로 센다. 실행 한 번의 상한은 에이전트에 있다.
+        val taskBudgetUsd: BigDecimal = BigDecimal(5),
         // 디스크에 이보다 적게 남으면 새 작업을 시작하지 않는다. 0이면 보지 않는다.
         val minFreeDisk: DataSize = DataSize.ofGigabytes(5),
     )

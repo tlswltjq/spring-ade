@@ -18,6 +18,8 @@ class AgentAssignment(
     val agent: RegisteredAgent,
     // 실행에 쓰는 자원과 예약한 금액.
     val reservation: Reservation,
+    // 금액 상한이 에이전트에 적은 것보다 작으면, 작업에 쓸 수 있는 것이 그만큼만 남은 까닭. 아니면 없다.
+    val budgetNote: String? = null,
 )
 
 // 시도의 id. "att_" + 16진수 32자.
