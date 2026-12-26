@@ -787,6 +787,29 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("DB를 기다렸다가 결과를 저장해도 끝난 때는 agent가 끝난 때다. 그사이 한도가 초기화됐으면 한 시간을 더 쉬지 않고 이어 간다")
+    fun keepsEndTimeAfterDatabaseOutage() {
+        insertTask("tsk_1")
+        lateinit var endedAt: Instant
+        agentRunner.behavior = {
+            mysql.cutConnections()
+            endedAt = Instant.now()
+            // 다시 저장하기까지 1초를 기다린다(OutageWaiter).
+            limited(resetsAt = endedAt.plusMillis(500))
+        }
+        runNextTask.execute()
+        agentRunner.reset()
+
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        val finishedAt: Instant = checkNotNull(getTask.execute(TaskId("tsk_1")).history.attempts.single().finishedAt)
+        assertTrue(finishedAt < endedAt.plusMillis(500)) { "$endedAt $finishedAt" }
+        // 끊긴 연결을 바로 알아채 기다리지 않고 저장했을 수 있다. 그래도 초기화는 기다린다.
+        Thread.sleep(maxOf(Duration.between(Instant.now(), endedAt.plusMillis(500)).toMillis() + 1, 0))
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+    }
+
+    @Test
     @DisplayName("agent가 끝난 뒤 검증의 결과를 저장하지 못한 작업은 검증부터 다시 한다. 세 번 되풀이되면 FAILED로 끝내고, 다시 맡기면 검증부터 한다")
     fun recoversTaskAbandonedAfterAgent() {
         insertTask("tsk_1")

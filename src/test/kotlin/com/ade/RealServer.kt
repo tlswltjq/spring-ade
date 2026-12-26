@@ -89,7 +89,7 @@ class RealServer(private val root: Path) : AutoCloseable {
             "ade.repositories[0].name" to "octo/sample",
             "ade.repositories[0].base-branch" to "develop",
             "ade.repositories[0].checks[0].paths[0]" to ".",
-            "ade.repositories[0].checks[0].run" to "sleep 0.5; test -s fake-claude.txt",
+            "ade.repositories[0].checks[0].run" to "sleep 0.5; test -s fake-claude.txt && test ! -e broken.txt",
         ) + settings
         startedAt = Instant.now()
         process = ProcessBuilder(

@@ -40,9 +40,10 @@ class AttemptRunner(
             prUrl = e.prUrl
             AgentResult(AgentOutcome.CANCELED, failureReason = e.message, agentStarted = false)
         }
+        // DB를 기다린 시간은 실행한 시간이 아니다. 한도에 걸린 때를 늦게 적으면 이미 초기화된 자원을 한 시간 더 쉬게 한다(LastLimit).
+        val finishedAt: Instant = Instant.now(clock)
         // agent의 결과는 아직 memory에만 있다. DB에 닿을 때까지 기다린다.
         outageWaiter.save(isSaved = { taskAttemptRepository.isEnded(claimed.attempt.id) }) {
-            val finishedAt: Instant = Instant.now(clock)
             taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), finishedAt)
             val took: Duration = Duration.between(claimed.attempt.startedAt, finishedAt)
             runMetrics.finished(FinishedRun(RunKind.TASK, assignment.reservation.resource, result.outcome, took, result.usage))

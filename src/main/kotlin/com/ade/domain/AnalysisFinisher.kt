@@ -16,11 +16,13 @@ class AnalysisFinisher(
     private val outageWaiter: OutageWaiter,
     private val clock: Clock,
 ) {
-    // DB에 닿지 않으면 기다린다. 모델의 답은 아직 memory에만 있다.
-    fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) =
-        outageWaiter.save(isSaved = { analysisRepository.lockRunning(claimed.analysis.id) == null }) { save(claimed, result) }
+    // DB에 닿지 않으면 기다린다. 모델의 답은 아직 memory에만 있다. 기다린 시간은 분석한 시간이 아니다.
+    fun finish(claimed: ClaimedAnalysis, result: AnalysisResult) {
+        val finishedAt: Instant = Instant.now(clock)
+        outageWaiter.save(isSaved = { analysisRepository.lockRunning(claimed.analysis.id) == null }) { save(claimed, result, finishedAt) }
+    }
 
-    private fun save(claimed: ClaimedAnalysis, result: AnalysisResult) {
+    private fun save(claimed: ClaimedAnalysis, result: AnalysisResult, finishedAt: Instant) {
         // 이 뒤로는 취소를 받지 못한다. 이미 받았으면 제안을 냈어도 CANCELED다.
         val canceled: Boolean = checkNotNull(analysisRepository.lockRunning(claimed.analysis.id)) { "실행 중인 분석이 아닙니다: ${claimed.analysis.id.value}" }
         val status: AnalysisStatus = when {
@@ -30,7 +32,6 @@ class AnalysisFinisher(
         }
         // 모델을 부르지 않았으면 아무것도 쓰지 않은 것이다.
         val charged = claimed.assignment.reservation.charge(result.usage, started = result.usage != null)
-        val finishedAt: Instant = Instant.now(clock)
         analysisRepository.finish(claimed.analysis.id, status, result, charged, finishedAt)
         if (status == AnalysisStatus.SUCCEEDED) result.plan?.let { analysisRepository.appendPlan(claimed.analysis.id, it) }
         issueReporter.ended(claimed.analysis.id)
