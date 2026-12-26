@@ -88,7 +88,7 @@ class GitWorkspaceManager(
     override fun discardChangesExcept(task: Task, files: List<String>) {
         val kept: Set<String> = files.toSet()
         // 남겨 둘 파일이 있는 폴더에 .git이 생기면 그 폴더 하나로만 나온다. .git만 지워 파일이 다시 나오게 한다.
-        changedFiles(task).filter { it.endsWith("/") && kept.any { file -> file.startsWith(it) } }.forEach { delete(worktreePath(task).resolve(it).resolve(".git")) }
+        changedFiles(task).filter { it.endsWith("/") && it !in kept && kept.any { file -> file.startsWith(it) } }.forEach { delete(worktreePath(task).resolve(it).resolve(".git")) }
         val discarded: List<String> = changedFiles(task).filter { it !in kept }
         if (discarded.isEmpty()) return
         val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
