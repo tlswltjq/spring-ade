@@ -193,12 +193,12 @@ sudo ade setup
 
 작업의 기록(DB)을 한 시간마다 `/home/ade/backups`에 백업한다. 마지막 24개와, 그보다 오래된 것은 하루에 하나씩 14일 치를 남기고 지운다. 마지막으로 백업한 때와 실패는 `sudo ade status`에 나온다.
 
-- `sudo ade restore`는 마지막 백업으로, `sudo ade restore /home/ade/backups/ade-20261226T080000Z.sql.gz`는 그 백업으로 되돌린다. 이름의 시각은 UTC다. 지금의 기록을 먼저 백업하므로, 잘못 되돌렸으면 `sudo ade restore`를 한 번 더 한다.
+- `sudo ade restore`는 마지막 백업으로, `sudo ade restore /home/ade/backups/ade-20261226T080000Z.sql.gz`는 그 백업으로 되돌린다. 이름의 시각은 UTC다. 지금의 기록을 먼저 백업하고 그 파일의 이름을 보여 준다. 잘못 되돌렸으면 그 파일로 다시 되돌린다.
 - 되돌린 서버는 백업한 뒤에 이미 한 일을 다시 하지 않는다. 무엇이 달라지는지는 [백업에서 되살리면](../README.md#백업에서-되살리면)에 있다.
 - token을 적은 `ade-local.yml`은 백업에 넣지 않는다. 기록에 지금 쓰는 token이 섞여 있으면 백업하지 않고 실패한다. 이슈의 글과 agent의 응답, 검증의 출력은 백업에 있다. 비공개 저장소면 백업도 남에게 보이지 않게 둔다.
 - 백업은 같은 디스크에 있다. 서버나 디스크를 잃으면 함께 사라진다. 가끔 내 컴퓨터로 옮겨 둔다: `ssh ubuntu@<주소> "sudo sh -c 'cat \$(ls /home/ade/backups/*.sql.gz | tail -n 1)'" > ade.sql.gz`
 
-새 서버로 옮기려면 옛 서버를 끄고(`sudo ade stop`, `sudo systemctl disable ade`), 새 서버에 설치한 뒤 옮긴 파일로 `sudo ade restore ade.sql.gz`, 그다음 `sudo ade setup`을 한다. 두 서버를 함께 켜면 같은 일을 둘이 한다.
+새 서버로 옮기려면 옛 서버를 끄고(`sudo ade stop`, `sudo systemctl disable ade`) `sudo ade backup`으로 마지막 기록까지 백업한다. 새 서버에 설치한 뒤 옮긴 파일로 `sudo ade restore ade.sql.gz`, 그다음 `sudo ade setup`을 한다. 두 서버를 함께 켜면 같은 일을 둘이 한다.
 
 DB가 망가져 아예 뜨지 않으면 DB를 비우고 되살린다. 마지막 백업 뒤의 기록은 잃는다.
 

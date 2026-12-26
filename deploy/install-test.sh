@@ -61,7 +61,7 @@ systemctl stop ade-backup.timer
 task tsk_before 1 FAILED
 systemctl start ade-backup
 backup=$(newest)
-[[ -n $backup && $(stat -c '%a' "$backup") == 600 && $(stat -c '%a' /home/ade/backups) == 700 ]] || fail "백업이 없거나 권한이 다르다: $backup"
+[[ -n $backup && $(stat -c '%a' "$backup") == 600 && $(stat -c '%a' /home/ade/backups) == 700 ]] || fail "백업이 없거나 권한이 다르다: $(stat -c '%a %n' /home/ade/backups "$backup")"
 zgrep -q tsk_before "$backup" || fail "백업에 기록이 없다"
 
 # DB의 글에 token이 있으면 백업하지 않는다.
