@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.Check
 import com.ade.domain.GitHubConnection
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.GitClones
@@ -91,11 +92,19 @@ class GitHubCheck(
                 } catch (e: IllegalStateException) {
                     return listOf(fail("git으로 $name 에 연결하지 못했습니다: ${e.message}", "token에 Contents 권한이 있는지 확인합니다."))
                 }
-                return listOfNotNull(push(clones, directory))
+                return listOfNotNull(push(clones, directory)) + checkPaths()
             } finally {
                 FileSystemUtils.deleteRecursively(directory)
             }
         }
+
+        // 이름이 틀린 폴더의 검증은 조용히 빠진다. 앞으로 만들 폴더일 수도 있어 FAIL로 보지 않는다.
+        private fun checkPaths(): List<Finding> = repository.checks.flatMap { it.paths + it.dependsOn }.distinct().filter { it != Check.ROOT }
+            .filter { path ->
+                client.get().uri { it.path("/repos/$name/contents").pathSegment(*path.split("/").toTypedArray()).queryParam("ref", "{branch}").build(repository.baseBranch) }
+                    .exchange { _, response -> response.statusCode.value() } == 404
+            }
+            .map { warn("${name}의 ${repository.baseBranch}에 checks에 적은 ${it}이(가) 없습니다. 거기에 걸린 검증은 실행되지 않습니다.", "ade-local.yml의 checks에서 paths와 depends-on을 확인합니다. 앞으로 만들 폴더면 그대로 둡니다.") }
 
         // GitHub는 push를 시작하는 첫 요청에서 권한을 본다. --dry-run은 그 답만 받고 아무것도 보내지 않는다.
         private fun push(clones: GitClones, directory: Path): Finding? {

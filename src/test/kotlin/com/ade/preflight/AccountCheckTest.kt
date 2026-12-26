@@ -96,6 +96,21 @@ class AccountCheckTest(
     }
 
     @Test
+    @DisplayName("checks에 적은 폴더나 파일이 기준 branch에 없으면 알린다")
+    fun findsMissingCheckPaths() {
+        answers["GET /repos/octo/sample/contents/libs/공통"] = 200 to "[]"
+        val checks: List<AdeProperties.Check> = listOf(
+            AdeProperties.Check(listOf("libs/공통", "."), "./gradlew test"),
+            AdeProperties.Check(listOf("ordr"), "./gradlew test", dependsOn = listOf("libs/공통", "libs/outbx")),
+        )
+
+        assertEquals(
+            listOf("ordr", "libs/outbx").map { "WARN octo/sample의 main에 checks에 적은 ${it}이(가) 없습니다. 거기에 걸린 검증은 실행되지 않습니다." },
+            gitHub(checks = checks).drop(1),
+        )
+    }
+
+    @Test
     @DisplayName("CI의 로그를 읽을 권한이 없으면 알리고, 끝난 CI가 없으면 확인하지 못했다고 적는다")
     fun checksCiLogs() {
         val denied = "WARN octo/sample의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다."
@@ -194,9 +209,9 @@ class AccountCheckTest(
     private fun resources(resources: List<AdeProperties.Resource>): List<Finding> =
         ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), clock, openAiUrl = url).run()
 
-    private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
+    private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", checks: List<AdeProperties.Check> = emptyList(), gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
         val properties = AdeProperties(
-            repositories = listOf(AdeProperties.Repository("octo/sample", baseBranch)),
+            repositories = listOf(AdeProperties.Repository("octo/sample", baseBranch, checks = checks)),
             github = AdeProperties.GitHub(apiUrl = url, gitUrl = gitUrl, token = token),
         )
         return GitHubCheck(Settings(MockEnvironment(), properties), clock).run().map { "${it.level} ${it.message}" }

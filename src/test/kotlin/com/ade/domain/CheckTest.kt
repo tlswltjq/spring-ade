@@ -47,13 +47,23 @@ class CheckTest {
     }
 
     @Test
+    @DisplayName("기대는 것을 품은 위의 폴더가 영향받아도 이어진다. 그 폴더에서 다른 것만 바뀌었으면 이어지지 않는다")
+    fun followsParentDirectory() {
+        val checks: List<Check> = listOf(check("libs", dependsOn = listOf("versions.toml")), check("order", dependsOn = listOf("libs/outbox")))
+
+        assertEquals(listOf("libs", "order"), directories(checks, "versions.toml"))
+        assertEquals(listOf("libs", "order"), directories(checks, "libs/outbox/A.kt"))
+        assertEquals(listOf("libs"), directories(checks, "libs/other/A.kt"))
+    }
+
+    @Test
     @DisplayName("저장소 밖을 가리키거나 형식이 다른 폴더는 받지 않는다")
     fun rejectsInvalidPaths() {
-        listOf("", "/auth", "auth/", "../other", "auth/../..", "./auth", "auth//src").forEach {
+        listOf("", "/auth", "auth/", "../other", "auth/../..", "./auth", "auth//src", "services/*").forEach {
             assertThrows(IllegalArgumentException::class.java, { check(it) }, it)
         }
         assertThrows(IllegalArgumentException::class.java) { check() }
-        listOf("", ".", "/libs", "libs/", "../libs").forEach {
+        listOf("", ".", "/libs", "libs/", "../libs", "libs/*").forEach {
             assertThrows(IllegalArgumentException::class.java, { check("auth", dependsOn = listOf(it)) }, it)
         }
         listOf(".github", "a.b/..c", "모듈").forEach { check(it) }

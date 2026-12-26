@@ -72,8 +72,9 @@ class PromptWriter(
     private fun describe(checks: List<Check>): String {
         val relations: List<String> = checks.filter { it.dependsOn.isNotEmpty() }.map { "${quote(it.paths)}는 ${quote(it.dependsOn)}에" }
         if (relations.isEmpty()) return ""
-        return " 끝나면 서버가 바뀐 폴더만이 아니라 거기에 기대는 폴더에서도 테스트를 돌리고, 하나라도 실패하면 PR을 열지 않는다. " +
-            "기대는 관계는 이렇다: ${relations.joinToString(", ")} 기댄다. 고친 것에 기대는 폴더에서도 테스트를 돌려 본다."
+        return " 끝나면 서버가 바뀐 폴더만이 아니라 거기에 기대는 폴더에서도 테스트를 돌리고, 하나라도 실패하면 push하지 않는다. " +
+            "기대는 관계는 이렇다: ${relations.joinToString(", ")} 기댄다. 이어진 것도 따라간다. " +
+            "그런 것을 고쳤으면 기대는 폴더에서도 확인하고, 고친 것 때문에 거기가 깨지면 맡은 범위 밖이어도 함께 맞춘다."
     }
 
     private fun quote(paths: List<String>): String = paths.joinToString(" ") { "`$it`" }

@@ -43,7 +43,7 @@ class PromptWriterTest {
         assertFalse("기대는" in promptWriter(AgentRuntime("image"), listOf(check("auth"))).write(task()))
         val prompt: String = promptWriter(AgentRuntime("image"), listOf(check("libs"), check("order", "libs", "gradle"), check("e2e", "order"))).write(task())
         assertTrue("쓸 수 없다. 끝나면 서버가" in prompt, prompt)
-        assertTrue("기대는 관계는 이렇다: `order`는 `libs` `gradle`에, `e2e`는 `order`에 기댄다." in prompt, prompt)
+        assertTrue("기대는 관계는 이렇다: `order`는 `libs` `gradle`에, `e2e`는 `order`에 기댄다. 이어진 것도 따라간다." in prompt, prompt)
     }
 
     @Test
