@@ -52,7 +52,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
+        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper", "$it-downloads") }.toTypedArray())
     }
 
     @Test
@@ -184,6 +184,17 @@ class DockerAgentContainersTest(
         check("echo downloaded > ~/.gradle/wrapper/gradle")
         assertEquals("downloaded", check("cat ~/.gradle/wrapper/gradle"))
         assertEquals("changed\n", run("cat ~/.gradle/wrapper/gradle"))
+    }
+
+    @Test
+    @DisplayName("Maven이 받은 것은 다음 작업이 쓴다. 작업이 만들어 넣은 것(mvn install)은 남기지 않고, 검증은 따로 받는다")
+    fun keepsOnlyReceivedArtifacts() {
+        val repository = "~/.downloads/maven/repository"
+        run("mkdir -p $repository/org/{received,installed}/1; touch $repository/org/received/1/a.jar $repository/org/installed/1/b.jar $repository/org/installed/maven-metadata-local.xml")
+
+        assertEquals("received\n<host>ade-proxy</host>\n", run("ls $repository/org; grep -o '<host>.*</host>' ~/.m2/settings.xml | sort -u"))
+        val check = ContainerCheckRunner(containers, ResourceCredentials(emptyMap())).run(attempt("att_2"), workspace, testRuntime(), CheckRun(".", "ls -A ~/.downloads", Duration.ofMinutes(1)), CancelSignal())
+        assertEquals("", checkNotNull(check).output)
     }
 
     @Test

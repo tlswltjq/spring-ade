@@ -280,7 +280,7 @@ curl localhost:8080/agents                  # 에이전트마다 마지막 버�
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. `allowedTools`의 기본값에는 [Node와 Python](#실행-환경)의 `npm`, `npx`, `node`, `pnpm`, `yarn`, `python`, `python3`, `pip`, `pytest`, `uv`도 있다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. `allowedTools`의 기본값에는 [다른 언어](#실행-환경)의 `npm`, `npx`, `node`, `pnpm`, `yarn`, `python`, `python3`, `pip`, `pytest`, `uv`, `go`, `mvn`, `./mvnw`도 있다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 셋이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
@@ -367,7 +367,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 저장소에 [`allowed-hosts`](#실행-환경)를 적었으면 그 목록 대신 모델 API와 적은 주소만이다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다. `allowed-hosts`를 적은 저장소의 proxy는 `ade-proxy-1a2b3c4d5e6f`처럼 따로 있다.
-- **작업 사이에 남는 것**: 받은 라이브러리만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. [실행 환경](#실행-환경)을 따로 적은 저장소의 volume은 `ade-gradle-1a2b3c4d5e6f-downloads`처럼 따로다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`, `ade-gradle-check-wrapper`). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
+- **작업 사이에 남는 것**: 받은 라이브러리만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`, 다른 도구의 것은 `ade-gradle-downloads`)에 남아 다음 작업이 함께 쓴다. [실행 환경](#실행-환경)을 따로 적은 저장소의 volume은 `ade-gradle-1a2b3c4d5e6f-downloads`처럼 따로다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`처럼 `check`가 붙는다). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. `mvn install`이나 `publishToMavenLocal`로 넣은 것은 다음 container를 띄울 때 지운다. 홈 폴더의 나머지는 container와 함께 사라진다.
 - **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업의 agent가 쓸 받아 둔 라이브러리를 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 라이브러리를 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`, npm registry처럼 누구나 올릴 수 있는 곳에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
 - **agent에게 보여 주는 글**: 저장소에 권한이 있는 사람이 쓴 이슈와 댓글만이다. 그 안에서도 GitHub의 화면에 보이지 않는 HTML 주석은 뺀다. 남의 글을 옮겨 붙였을 때 모르는 지시가 넘어가지 않게 한다. 링크의 주소처럼 화면에 드러나지 않는 다른 곳의 글은 남고, 표 안의 주석도 남을 때가 있다. CI의 결과와 로그는 이 저장소의 branch에서 돈 것만 본다.
 - 대상 저장소에 든 Claude Code와 Codex의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
@@ -415,16 +415,21 @@ ade:
 | Node(npm, pnpm) | `mise use --global node@24` | `registry.npmjs.org` |
 | Node(yarn) | `mise use --global node@24` | `registry.npmjs.org`, `registry.yarnpkg.com` |
 | Python(pip, uv) | `mise use --global python@3.14 uv` | `pypi.org`, `files.pythonhosted.org` |
+| Go | `mise use --global go@1.25` | `proxy.golang.org`, `sum.golang.org` |
 | Java의 다른 버전 | `mise use --global java@temurin-25` | 적지 않는다 |
+| Maven(`mvnw`가 없는 저장소) | `mise use --global maven@3.9.11` | 적지 않는다 |
 | Ubuntu의 package | `apt-get update && apt-get install -y ffmpeg` | |
 
-- [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node와 Python뿐이다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
+- [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node, Python, Go 1.25, Java 17과 25다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
 - **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다. token이나 비밀번호는 적지 않는다. 설치한 것에 남으면 agent가 읽을 수 있다.
 - `setup`에서는 저장소의 파일을 볼 수 없다. `npm ci`나 `pip install -r requirements.txt`는 `checks`에 적는다. agent도 필요하면 스스로 한다. 받은 것은 volume에 남아 다음부터 빠르다.
 - `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
 - `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.
 - 라이브러리가 설치되면서 다른 곳에서 파일을 받으면(예: Cypress, Playwright의 browser) 그 주소도 적는다. `docker logs`에서 그 저장소의 proxy가 거절한 주소를 볼 수 있다. proxy의 이름은 `docker ps --filter label=ade.proxy`로 찾는다. git 주소로 적은 의존성은 `github.com`이 있어야 한다.
-- 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle과 Node, Python의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(go *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
+- 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
+- **Go**: 10MB쯤 넘는 라이브러리와 `go.mod`가 정한 다른 버전의 Go는 `proxy.golang.org`가 `storage.googleapis.com`으로 넘겨 준다. `storage.googleapis.com`에서 `Forbidden`으로 실패하면 그 주소도 `allowed-hosts`에 적는다. 누구나 자기 저장 공간을 만들 수 있는 주소라, 필요한 저장소에만 적는다.
+- **Java**: `mise use`로 고른 버전으로 Gradle과 Maven도 돈다. Gradle이 그 버전에서 돌지 못하면(예: Gradle 8과 Java 25) JDK 21로 돌고 compile과 테스트만 그 버전으로 하게 둔다. 저장소의 toolchain이 찾는 자리에 연결하면 된다: `mise install java@temurin-25 && mkdir -p /usr/lib/jvm && ln -s "$(mise where java@temurin-25)" /usr/lib/jvm/25`.
+- **Maven**: `./mvnw`와 `mvn` 모두 설정 없이 proxy를 거쳐 받는다. 서버가 `~/.m2/settings.xml`과 `MAVEN_OPTS`에 적어 둔다. `checks`에서 `MAVEN_OPTS`를 바꾸거나 `--settings`로 다른 파일을 쓰면 proxy의 설정이 빠지므로 거기에도 적는다.
 - JDK 21은 `setup`과 상관없이 늘 있다. Codex의 허용 명령을 맞춰 보는 hook과 테스트용 DB가 쓴다.
 - 설정에서 뺀 저장소의 설치한 것과 proxy는 서버를 다시 켤 때 지운다. 받은 라이브러리의 volume은 남는다.
 - 직접 만든 image를 쓰려면 `ade-agent`를 `FROM`으로 하는 image를 만들어 저장소의 `image`에 적는다. `ENTRYPOINT`는 바꾸지 않는다. `setup`과 함께 적으면 그 image에 설치한다.
@@ -454,7 +459,7 @@ ade:
 - agent와 같은 [실행 환경](#실행-환경)과 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
 - `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`). `&&`로 이은 명령은 앞쪽이 실패해도 멈추지 않으므로 줄을 나눠 적는다.
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
-- 라이브러리나 Gradle을 받다가 연결이 끊기거나 호출 한도(429)에 걸려 실패했으면 고친 코드의 잘못으로 보지 않는다. 기다렸다가 그 검증만 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. `outage-limit`이 넘으면 `FAILED`로 끝내고, 다시 맡기면 agent를 실행하지 않고 검증부터 한다. Gradle, npm, pnpm, yarn, pip, uv의 문구로 알아본다. Gradle plugin 자체를 받지 못한 것, pip이 목록을 받다가 받은 429와 503은 문구가 다른 실패와 같아 가리지 못하고 검증 실패로 끝낸다. 다른 도구의 것도 그렇다.
+- 라이브러리나 Gradle을 받다가 연결이 끊기거나 호출 한도(429)에 걸려 실패했으면 고친 코드의 잘못으로 보지 않는다. 기다렸다가 그 검증만 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. `outage-limit`이 넘으면 `FAILED`로 끝내고, 다시 맡기면 agent를 실행하지 않고 검증부터 한다. Gradle, Maven, npm, pnpm, yarn, pip, uv, go의 문구로 알아본다. Gradle plugin 자체를 받지 못한 것, pip이 목록을 받다가 받은 429와 503, 3.3 버전의 `mvnw`가 Maven을 받지 못한 것은 문구가 다른 실패와 같아 가리지 못하고 검증 실패로 끝낸다. 다른 도구의 것도 그렇다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
 - `depends-on`에는 그 폴더들이 함께 쓰는 폴더나 파일을 적는다. 이어진 것도 따라간다. 위의 설정에서 `libs/common`을 고치면 `libs/common`, `auth`, `order`, `e2e`를 차례로 검증한다. 적지 않으면 공통 library를 고쳤을 때 그것을 쓰는 서비스는 PR이 열린 뒤 CI가 처음 확인한다. agent에게도 이 관계를 알려 스스로 돌려 보게 하므로, 기대는 폴더가 많으면 에이전트의 `timeLimitMinutes`도 넉넉히 둔다.
 - 빌드 파일을 읽어 관계를 스스로 찾지는 않는다. 관계가 바뀌면 여기도 고친다. 글자 그대로 비교하므로 `*`는 쓸 수 없다. 기준 branch에 없는 이름은 `./gradlew preflight`가 알려 준다.

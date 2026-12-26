@@ -82,7 +82,7 @@ class RealClaudeTest(
     fun cleanUp() {
         containers.removeAll()
         docker.run(temp, "rm", "--force", name)
-        docker.run(temp, "volume", "rm", "--force", "$name-caches", "$name-wrapper")
+        docker.run(temp, "volume", "rm", "--force", "$name-caches", "$name-wrapper", "$name-downloads")
     }
 
     @Test

@@ -36,7 +36,7 @@ RUN javac -encoding UTF-8 -d /opt/test-database /opt/test-database/TestDatabases
 
 # 서버를 실행한 사용자의 번호로 돌아서(DockerAgentContainers) 어떤 번호든 홈 폴더에 쓸 수 있어야 한다.
 # Gradle의 caches와 wrapper, 다른 도구가 받은 것을 두는 .downloads에는 volume을 연결한다. 처음 연결할 때 이 권한을 물려받는다.
-RUN mkdir -p /home/agent/.claude /home/agent/.codex /home/agent/.gradle/caches /home/agent/.gradle/wrapper /home/agent/.downloads /home/agent/.config/pnpm /workspace \
+RUN mkdir -p /home/agent/.claude /home/agent/.codex /home/agent/.gradle/caches /home/agent/.gradle/wrapper /home/agent/.m2 /home/agent/.downloads /home/agent/.config/pnpm /workspace \
     # pnpm은 정하지 않으면 작업 공간에 받는다. yarn은 1과 2부터가 다른 파일을 읽고, 2부터는 HTTPS_PROXY를 읽지 않는다.
     && echo 'store-dir=/home/agent/.downloads/pnpm' > /home/agent/.config/pnpm/rc \
     && echo 'storeDir: /home/agent/.downloads/pnpm' > /home/agent/.config/pnpm/config.yaml \
@@ -75,6 +75,8 @@ ENV npm_config_cache=/home/agent/.downloads/npm \
     UV_PYTHON_DOWNLOADS=never \
     # .gitignore가 없는 저장소의 PR에 __pycache__가 들어가지 않게 한다.
     PYTHONDONTWRITEBYTECODE=1 \
+    # Maven이 받는 라이브러리의 자리는 서버가 settings.xml에 적는다. 이것은 wrapper가 받는 Maven의 자리다.
+    MAVEN_USER_HOME=/home/agent/.downloads/maven \
     GOMODCACHE=/home/agent/.downloads/go-mod \
     GOCACHE=/home/agent/.downloads/go-build
 COPY setup /opt/setup

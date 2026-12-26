@@ -79,6 +79,10 @@ class CheckOutputTest {
             TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "repo.maven.apache.org:443 failed to respond"),
             WRAPPER_UNREACHABLE,
             WRAPPER_TIMEOUT,
+            // mvnw 3.2와 3.4
+            "Exception in thread \"main\" java.io.IOException: Unable to tunnel through proxy. Proxy returns \"HTTP/1.1 503 Service Unavailable\"\n\tat org.apache.maven.wrapper.DefaultDownloader.downloadInternal(DefaultDownloader.java:95)",
+            "Warning: Unsupported or unrecognized SSL message, retrying in 2s\nError: Unsupported or unrecognized SSL message\nFailed to install the Maven distribution",
+            "Error: Failed to download https://repo.maven.apache.org/maven2/apache-maven-3.9.11-bin.zip: HTTP 429 Too Many Requests\nFailed to install the Maven distribution",
         ).forEach { assertTrue(CheckOutput(it).isDownloadFailure, it) }
     }
 
@@ -90,6 +94,8 @@ class CheckOutputTest {
             "> Could not find org.example:missing:1.0.\n  Searched in the following locations:\n    - https://repo.maven.apache.org/maven2/org/example/missing/1.0/missing-1.0.pom",
             "ClientTest > 끊기면 다시 부른다 FAILED\n    java.net.SocketTimeoutException: Read timed out\n$TOO_MANY_REQUESTS",
             "java.net.SocketTimeoutException: Read timed out",
+            // mvnw 3.2의 -e. 테스트하는 프로그램의 log에 끊긴 연결이 있다.
+            "Caused by: java.net.ConnectException: Connection refused\n[ERROR] Tests run: 1, Failures: 1\n[ERROR] There are test failures.\n    at org.apache.maven.wrapper.BootstrapMainStarter.start (BootstrapMainStarter.java:52)\n    at org.apache.maven.wrapper.MavenWrapperMain.main (MavenWrapperMain.java:76)",
             // 테스트하는 프로그램의 log에 같은 말이 있다.
             "Could not GET 'x'\nRead timed out\n\n* What went wrong:\nExecution failed for task ':jacocoTestCoverageVerification'.\n> Rule violated",
             // 다른 실패가 함께 있다.

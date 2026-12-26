@@ -53,7 +53,7 @@ class TestDatabasesTest(
     @AfterEach
     fun cleanUp() {
         containers.removeAll()
-        docker.run(temp, "volume", "rm", "--force", "$volume-caches", "$volume-wrapper")
+        docker.run(temp, "volume", "rm", "--force", "$volume-caches", "$volume-wrapper", "$volume-downloads")
     }
 
     @Test
@@ -62,7 +62,7 @@ class TestDatabasesTest(
         val output: String = run(PROBE)
 
         val expected = listOf(
-            "user=test@%", "row=한글🎮", "zone=2026-01-01 09:00:00", "second=other_db root@% 77 88 1", "collation=utf8mb4_bin utf8mb4_bin", "fresh=0", "logs=true", "stopped=true",
+            "user=test@%", "row=한글🎮", "zone=2026-01-01 09:00:00", "second=other_db root@% 77 88 1", "collation=utf8mb4_bin utf8mb4_bin", "fresh=0", "logs=true", "default-conf=true", "stopped=true",
         )
         expected.forEach { assertTrue(it in output.lines(), "$it\n$output") }
         assertTrue(output.contains("version=8.4."), output)

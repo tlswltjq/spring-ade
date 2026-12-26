@@ -90,6 +90,30 @@ class DockerEnvironmentsTest(
     }
 
     @Test
+    @DisplayName("한 줄로 Go를 설치하고, 적은 주소에서만 라이브러리를 받는다")
+    fun runsGo() {
+        val runtime = AgentRuntime("ade-agent", "mise use --global go@1.25", setOf("proxy.golang.org", "sum.golang.org"))
+        workspace.directory.resolve("go.mod").writeText("module example.com/calc\n\ngo 1.25\n")
+        workspace.directory.resolve("calc_test.go").writeText(
+            "package calc\n\nimport (\n\t\"testing\"\n\n\t\"github.com/google/go-cmp/cmp\"\n)\n\nfunc TestSum(t *testing.T) {\n\tif d := cmp.Diff(3, 1+2); d != \"\" {\n\t\tt.Fatal(d)\n\t}\n}\n",
+        )
+
+        val output: String = run(runtime, "go version; go get github.com/google/go-cmp@v0.7.0 && go test ./...; echo exit=$?")
+        assertTrue(output.startsWith("go version go1.25.") && Regex("\nok +\texample.com/calc\t.*\nexit=0\n$").containsMatchIn(output), output)
+    }
+
+    @Test
+    @DisplayName("한 줄로 다른 버전의 Java와 Maven을 설치한다. Maven은 proxy를 거쳐 받고, 받은 것만 다음 작업에 남긴다. 테스트용 DB를 띄우는 것은 그대로 돈다")
+    fun runsOtherJava() {
+        val runtime = AgentRuntime("ade-agent", "mise use --global java@temurin-17 maven@3.9.11")
+        val version = "mvn -B -q org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=java.version -DforceStdout"
+
+        val output: String = run(runtime, version)
+        assertTrue(output.startsWith("17."), output)
+        assertEquals("maven-help-plugin\nOK", run(runtime, "ls ~/.downloads/maven/repository/org/apache/maven/plugins | grep help; curl -s --retry 20 --retry-connrefused --retry-delay 1 localhost:2375/_ping"))
+    }
+
+    @Test
     @DisplayName("한 번만 설치한다. agent가 설치한 것을 바꿔도 다음 container에는 남지 않는다. 설정에서 빠지면 지운다")
     fun installsOnce() {
         val runtime = AgentRuntime("ade-agent", "echo \$RANDOM > /opt/installed\nchmod 666 /opt/installed", setOf("registry.npmjs.org"))

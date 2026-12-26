@@ -309,6 +309,6 @@ class AgentApiTest(
         private const val CODER = """{"model":"m1","resources":["claude-main"]}"""
         private const val ANALYST = """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}"""
         private val DEFAULT_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
-            listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv").map { "Bash($it *)" }
+            listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
     }
 }
