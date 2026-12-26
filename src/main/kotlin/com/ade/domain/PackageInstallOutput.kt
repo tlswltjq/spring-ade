@@ -28,6 +28,8 @@ class PackageInstallOutput(lines: List<String>) {
         private const val NODE_NETWORK = "ECONNRESET|ECONNREFUSED|ETIMEDOUT|ESOCKETTIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT|socket hang up|[Ss]ocket timeout|EPROTO|ERR_SSL_WRONG_VERSION_NUMBER"
         private const val BUSY = """(?:429|5\d\d)\b"""
 
+        private const val MAVEN_STATUS = """(?:status code:|HTTP Status:|[Tt]ransfer failed for \S+?(?:, status:)?)"""
+
         private val TOOLS: List<Tool> = listOf(
             // npm
             Tool(
@@ -79,19 +81,19 @@ class PackageInstallOutput(lines: List<String>) {
                 rest = Regex("""^\s|^hint: """),
                 temporary = Regex("""status \w+ error \($BUSY|timed out|connection closed|Connection (?:reset|refused)|dns error|InvalidContentType"""),
             ),
-            // go. 받는 줄마다 주소와 까닭을 함께 적는다. go test는 그 뒤에 package마다의 결과를 적는다.
+            // go. 받는 줄마다 주소와 까닭을 함께 적고, 받는 곳의 말이 있으면 아래에 잇는다. go test는 그 뒤에 package마다의 결과를 적는다.
             Tool(
                 start = Regex("""^(?:go: |\S+\.go:\d+:\d+: |\t)\S.*(?:reading |Get "|Post ")https?://"""),
-                rest = Regex("""^FAIL(?:$|\t.*\[(?:setup|build) failed]$)|^(?:ok|\?) |^# |^go: """),
+                rest = Regex("""^FAIL(?:$|\t.*\[(?:setup|build) failed]$)|^(?:ok|\?) |^# |^go: |^\t"""),
                 temporary = Regex("""https?://\S+: (?:$BUSY|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|EOF$|http: server gave HTTP response|.*(?:connection reset|connection refused|no such host|i/o timeout|[Tt]imeout|deadline exceeded|unexpected EOF|TLS handshake))"""),
                 lasting = Regex("""https?://\S+: (?:4(?!29)\d\d |Forbidden|Not Found)"""),
             ),
-            // Maven. 실패를 모두 이 모양으로 적으므로, 테스트나 compile도 실패했으면 그것이 먼저다.
+            // Maven 3.6부터 4까지. 버전마다 상태 번호를 적는 모양이 다르다. 실패를 모두 이 모양으로 적으므로, 테스트나 compile도 실패했으면 그것이 먼저다.
             Tool(
                 start = Regex("""^\[(?:ERROR|FATAL)]"""),
                 rest = Regex("""^\[(?:INFO|WARNING)]|^\s"""),
-                temporary = Regex("""^\[(?:ERROR|FATAL)].* Could not transfer artifact .* from/to \S+ \(\S+\): (?:status code: $BUSY|.*(?:timed out|Connection re(?:set|fused)|terminated the handshake|Name or service not known|name resolution|unrecognized SSL message|PKIX path building failed|Premature end of|failed to respond|No route to host|Network is unreachable))"""),
-                lasting = Regex("""^\[ERROR] (?:Tests run: |COMPILATION ERROR|.*There (?:are|were) test failures)|Could not find artifact |status code: 4(?!29)\d\d"""),
+                temporary = Regex("""^\[(?:ERROR|FATAL)].* Could not transfer artifact .* from/to \S+ \(\S+\): (?:$MAVEN_STATUS $BUSY|.*(?:Connection to \S+ refused|timed out|Connection re(?:set|fused)|terminated the handshake|Name or service not known|name resolution|unrecognized SSL message|PKIX path building failed|Premature end of|failed to respond|No route to host|Network is unreachable))"""),
+                lasting = Regex("""^\[ERROR] (?:Tests run: |COMPILATION ERROR|.*There (?:are|were) test failures)|Could not find artifact |$MAVEN_STATUS 4(?!29)\d\d"""),
             ),
         )
     }

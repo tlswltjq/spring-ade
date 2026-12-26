@@ -103,13 +103,14 @@ class DockerEnvironmentsTest(
     }
 
     @Test
-    @DisplayName("한 줄로 다른 버전의 Java와 Maven을 설치한다. Maven은 proxy를 거쳐 받고, 받은 것을 남긴다. 테스트용 DB를 띄우는 것은 그대로 돈다")
+    @DisplayName("한 줄로 다른 버전의 Java와 Maven을 설치한다. Maven은 proxy를 거쳐 받고, 받은 것만 다음 작업에 남긴다. 테스트용 DB를 띄우는 것은 그대로 돈다")
     fun runsOtherJava() {
         val runtime = AgentRuntime("ade-agent", "mise use --global java@temurin-17 maven@3.9.11")
         val version = "mvn -B -q org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=java.version -DforceStdout"
 
-        val output: String = run(runtime, "$version; echo; ls ~/.downloads/maven/repository/org/apache/maven/plugins; curl -s --retry 20 --retry-connrefused --retry-delay 1 localhost:2375/_ping; echo; echo exit=$?")
-        assertTrue(output.startsWith("17.") && "\nmaven-help-plugin\n" in output && output.endsWith("\nOK\nexit=0\n"), output)
+        val output: String = run(runtime, version)
+        assertTrue(output.startsWith("17."), output)
+        assertEquals("maven-help-plugin\nOK", run(runtime, "ls ~/.downloads/maven/repository/org/apache/maven/plugins | grep help; curl -s --retry 20 --retry-connrefused --retry-delay 1 localhost:2375/_ping"))
     }
 
     @Test

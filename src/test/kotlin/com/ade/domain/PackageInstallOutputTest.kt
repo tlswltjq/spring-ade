@@ -6,7 +6,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 
-// 받는 곳과 proxy가 끊거나 429, 503, 403, 404를 답하게 하고 도구를 돌려 얻은 출력을 줄여 쓴다(npm 11, pnpm 10.20, yarn 1.22과 4.12, pip 26.3, uv 0.14, Go 1.25, Maven 3.9).
+// 받는 곳과 proxy가 끊거나 429, 503, 403, 404를 답하게 하고 도구를 돌려 얻은 출력을 줄여 쓴다(npm 11, pnpm 10.20, yarn 1.22과 4.12, pip 26.3, uv 0.14, Go 1.25, Maven 3.6부터 4.0).
 class PackageInstallOutputTest {
     @Test
     @DisplayName("라이브러리를 받다가 연결이 끊기거나 호출 한도에 걸린 것을 알아본다")
@@ -40,6 +40,7 @@ class PackageInstallOutputTest {
             uv("HTTP status server error (503 Service Unavailable) for url (https://files.pythonhosted.org/foo.whl)\n\nhint: `foo` (v1.0) was included because `p` (v0) depends on `foo`").replace("fetch: ", "download "),
             uv("error sending request for url (https://pypi.org/simple/iniconfig/)\n  cause: client error (SendRequest)\n  cause: connection closed before message completed"),
             goTest("reading $GO_CMP: 429 Too Many Requests"),
+            goTest("reading $GO_CMP: 429 Too Many Requests\n\tserver response: rate limited"),
             goTest("Get \"$GO_CMP\": Service Unavailable"),
             goTest("Get \"$GO_CMP\": EOF"),
             goTest("Get \"$GO_CMP\": read tcp 172.17.0.3:42830->172.17.0.1:9500: read: connection reset by peer"),
@@ -49,6 +50,10 @@ class PackageInstallOutputTest {
             "go: example.com/calc imports\n\tgithub.com/google/go-cmp/cmp: github.com/google/go-cmp@v0.7.0: Get \"$GO_CMP\": Service Unavailable\n",
             maven("status code: 429, reason phrase: Too Many Requests (429)"),
             maven("status code: 503, reason phrase: Service Unavailable (503)"),
+            maven("Transfer failed for https://repo.maven.apache.org/maven2/a.pom 503 Service Unavailable"),
+            maven("transfer failed for https://repo.maven.apache.org/maven2/a.pom, status: 503 Service Unavailable"),
+            maven("HTTP Status: 429"),
+            maven("Connection to https://repo.maven.apache.org refused"),
             maven("Connection reset"),
             maven("Remote host terminated the handshake"),
             maven("Unsupported or unrecognized SSL message"),
@@ -86,6 +91,8 @@ class PackageInstallOutputTest {
             goTest("Get \"$GO_CMP\": EOF") + "--- FAIL: TestSum (0.00s)\n    calc_test.go:12: Sum(1, 2) = -1\nFAIL\nFAIL\texample.com/calc/b\t0.002s\nFAIL\n",
             "calc.go:3:42: undefined: c\nFAIL\texample.com/calc [build failed]\nFAIL\n",
             maven("status code: 403, reason phrase: Forbidden (403)"),
+            maven("transfer failed for https://repo.maven.apache.org/maven2/a.pom, status: 403 Forbidden"),
+            maven("HTTP Status: 403"),
             "[INFO] BUILD FAILURE\n[ERROR] Plugin a or one of its dependencies could not be resolved:\n[ERROR] \tCould not find artifact a:b:jar:1 in central (https://repo.maven.apache.org/maven2)\n",
             "[ERROR] Failures: \n[ERROR]   CalcTest.sums:9 expected: <3> but was: <-1>\n[INFO] \n[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0\n" + maven("Connection reset"),
             corepack("cause: RequestAbortedError [AbortError]: Proxy response (403) !== 200 when HTTP Tunneling"),

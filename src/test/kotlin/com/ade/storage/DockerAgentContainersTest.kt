@@ -187,6 +187,17 @@ class DockerAgentContainersTest(
     }
 
     @Test
+    @DisplayName("Maven이 받은 것은 다음 작업이 쓴다. 작업이 만들어 넣은 것(mvn install)은 남기지 않고, 검증은 따로 받는다")
+    fun keepsOnlyReceivedArtifacts() {
+        val repository = "~/.downloads/maven/repository"
+        run("mkdir -p $repository/org/{received,installed}/1; touch $repository/org/received/1/a.jar $repository/org/installed/1/b.jar $repository/org/installed/maven-metadata-local.xml")
+
+        assertEquals("received\n<host>ade-proxy</host>\n", run("ls $repository/org; grep -o '<host>.*</host>' ~/.m2/settings.xml | sort -u"))
+        val check = ContainerCheckRunner(containers, ResourceCredentials(emptyMap())).run(attempt("att_2"), workspace, testRuntime(), CheckRun(".", "ls -A ~/.downloads", Duration.ofMinutes(1)), CancelSignal())
+        assertEquals("", checkNotNull(check).output)
+    }
+
+    @Test
     @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
     fun passesCredential() {
         containers.start(attempt("att_1"), workspace, testRuntime(), listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->

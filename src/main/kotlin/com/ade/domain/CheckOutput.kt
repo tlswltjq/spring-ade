@@ -78,8 +78,8 @@ class CheckOutput(text: String) {
         private const val MAX_FAILURES = 1000
         private const val MAX_TITLE_LENGTH = 200
 
-        // mvnw는 버전에 따라 Java의 오류를 그대로 내거나 마지막 줄에 적는다.
-        private val WRAPPER = Regex("""^\s*at org\.(?:gradle|apache\.maven)\.wrapper\.|^Failed to install the Maven distribution""")
+        // mvnw는 버전에 따라 Java의 오류를 그대로 내거나 마지막 줄에 적는다. 옛 것은 Maven도 자기 안에서 돌려, 테스트가 실패했을 때의 오류에도 wrapper의 이름이 있다. 받는 class만 본다.
+        private val WRAPPER = Regex("""^\s*at (?:org\.gradle\.wrapper\.|org\.apache\.maven\.wrapper\.(?:DefaultDownloader|Installer)\.)|^Failed to install the Maven distribution""")
         private val WRAPPER_FAILURE = Regex("""^(?:Exception in thread "main"|Caused by: |Error: )""")
         private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) """)
         // proxy가 받는 곳의 이름을 풀지 못하거나 거기에 닿지 못하면 자기 인증서로 답해, 여기서는 인증서 오류(PKIX)로 보인다(docker/proxy/squid.conf).
