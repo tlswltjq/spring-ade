@@ -10,6 +10,11 @@ RUN npm install -g @openai/codex@0.180.0 \
     && mv /usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-*/vendor/* /opt/codex \
     && rm -rf /opt/codex/codex-resources/voice
 
+# 테스트가 띄우는 DB. 대상 저장소의 CI가 mysql:8.4를 새로 받으면 뒤의 숫자는 다를 수 있다.
+FROM mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea AS mysql
+COPY test-database/export.sh /tmp/
+RUN /tmp/export.sh
+
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
@@ -23,6 +28,9 @@ COPY codex/AllowTools.java /tmp/codex-hooks/
 RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex \
     && javac -encoding UTF-8 -d /etc/codex/hooks /tmp/codex-hooks/AllowTools.java \
     && rm -r /tmp/codex-hooks
+COPY --from=mysql /opt/mysql /opt/mysql
+COPY test-database/TestDatabases.java test-database/entrypoint.sh /opt/test-database/
+RUN javac -encoding UTF-8 -d /opt/test-database /opt/test-database/TestDatabases.java
 
 # 서버를 실행한 사용자의 번호로 돌아서(DockerAgentContainers) 어떤 번호든 홈 폴더에 쓸 수 있어야 한다.
 # Gradle의 caches와 wrapper에는 volume을 연결한다. 처음 연결할 때 이 권한을 물려받는다.
@@ -37,7 +45,9 @@ ENV LANG=C.UTF-8 \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \
     CODEX_HOME=/home/agent/.codex \
     DISABLE_AUTOUPDATER=1 \
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    # Testcontainers가 읽는다. 진짜 Docker가 아니라 container 안의 TestDatabases다.
+    DOCKER_HOST=tcp://127.0.0.1:2375
 WORKDIR /workspace
 RUN claude --version && codex --version
-ENTRYPOINT []
+ENTRYPOINT ["/opt/test-database/entrypoint.sh"]

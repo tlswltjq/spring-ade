@@ -76,7 +76,7 @@ Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-key
 - Repository permissions: Actions는 Read-only, Issues와 Contents와 Pull requests는 Read and write
 - 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
-나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. `checks`에는 Docker 없이 도는 테스트만 적는다([검증](../README.md#검증)).
+나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. DB가 필요한 테스트는 Testcontainers로 `mysql:8.4`를 띄우는 것만 `checks`에서 돈다([검증](../README.md#검증)).
 
 ## 4. 점검한다
 

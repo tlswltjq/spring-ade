@@ -165,6 +165,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
+| DB 테스트는 container 안에서 `mysqld`를 process로 띄워 돌린다. Testcontainers에는 Docker처럼 답하는 작은 서버를 보여 준다 ([#134](https://github.com/tlswltjq/spring-ade/issues/134)) | 대상 저장소의 테스트를 고치지 않고, container에 권한을 하나도 더하지 않는다 | 이 컴퓨터의 Docker socket, Docker-in-Docker. agent가 쓴 코드에 root를 주게 된다 |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
 | 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
@@ -196,6 +197,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 어떤 구독부터 쓸지 | `ResourceChooser` | 고른 이유의 문장은 `ResourceReserver.describe`에 있다. `./gradlew allocationReport`로 앞뒤를 비교한다 |
 | 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |
 | Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
+| 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | agent가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |

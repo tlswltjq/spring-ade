@@ -1,0 +1,2 @@
+[mysqld]
+lock_wait_timeout=88

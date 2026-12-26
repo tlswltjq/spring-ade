@@ -15,7 +15,7 @@ ade:
     - name:            # 채운다. GitHub의 owner/name이다. 대소문자까지 같아야 한다.
       # 작업 branch를 따고 PR을 보낼 branch. 저장소에 맞게 고친다.
       base-branch: main
-      # PR을 열기 전에 서버가 직접 실행할 검증. 저장소에 맞게 고친다. Docker가 필요한 테스트는 여기서 돌지 않는다.
+      # PR을 열기 전에 서버가 직접 실행할 검증. 저장소에 맞게 고친다. DB는 Testcontainers의 mysql:8.4만 된다.
       # 없으면 검증 없이 PR을 연다.
       checks:
         - paths: ["."]
