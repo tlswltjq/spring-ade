@@ -43,11 +43,11 @@ class IssueRequestSubmitter(
         val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
             ?: return startWatch(repository)
         val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
-        // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
+        // 뒤에 고친 댓글은 늦게 읽힌다. 앞의 이슈에 시킨 것을 먼저 접수하게 쓴 차례대로 한다. 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
         val failed: MutableSet<Int> = mutableSetOf()
-        comments.filter { isNewRequest(it, watch) }.forEach {
+        comments.filter { isNewRequest(it, watch) }.sortedBy { it.remark.writtenAt }.forEach {
             // 먼저 끝나야 할 이슈를 아직 접수하지 못했으면 이것도 미룬다. 기다릴 작업이 없다고 거절하지 않는다.
-            val postponed: Boolean = it.remark.priorNumber?.let { number -> number in failed } == true
+            val postponed: Boolean = it.remark.priorNumbers.any { number -> number in failed }
             if (postponed || !submitSafely(repository, it)) failed += it.issueNumber
         }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
@@ -93,13 +93,14 @@ class IssueRequestSubmitter(
         try {
             val instruction: String? = comment.remark.instruction.ifEmpty { null }
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
-            val prior: TaskId? = comment.remark.priorNumber?.let { taskSequencer.choose(repository, comment.issueNumber, it) }
+            val prior: TaskId? = findPrior(repository, comment)
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), prior)
             taskSubmitter.submit(order, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
                 issueRequestRepository.append(comment.remark.url, Instant.now(clock), taskId = task.id)
-                issueReporter.accepted(task, followers = taskSequencer.follow(task))
+                val followers: List<Task> = taskSequencer.follow(task) ?: throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR)
+                issueReporter.accepted(task, followers.filter { it.status == TaskStatus.QUEUED })
             })
             return null
         } catch (_: InstructionTooLongException) {
@@ -113,7 +114,7 @@ class IssueRequestSubmitter(
         } catch (_: DifferentPriorTaskException) {
             return ANOTHER_ORDER
         } catch (e: PriorTaskUnclearException) {
-            return refusalOf(e.problem, checkNotNull(comment.remark.priorNumber))
+            return refusalOf(e.problem, comment.remark.priorNumbers.first())
         } catch (_: AgentNotRegisteredException) {
             return NO_AGENT
         } catch (_: AgentNotSuitableException) {
@@ -121,11 +122,17 @@ class IssueRequestSubmitter(
         }
     }
 
+    private fun findPrior(repository: TargetRepository, comment: PostedComment): TaskId? {
+        val numbers: Set<Int> = comment.remark.priorNumbers.ifEmpty { return null }
+        return taskSequencer.choose(repository, comment.issueNumber, numbers.singleOrNull() ?: throw PriorTaskUnclearException(PriorTaskProblem.MANY))
+    }
+
     private fun refusalOf(problem: PriorTaskProblem, number: Int): String = when (problem) {
         PriorTaskProblem.NOT_FOUND -> "먼저 끝나야 할 작업을 #${number}에서 찾지 못했다. 그 이슈에 먼저 시킨 뒤에 새로 쓴다."
         PriorTaskProblem.AMBIGUOUS -> "#${number}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다."
         PriorTaskProblem.SAME_ISSUE -> "#${number}의 작업은 이 이슈를 맡은 작업이라 기다리게 할 수 없다. 순서를 빼거나 다른 번호를 적어 새로 쓴다."
         PriorTaskProblem.CIRCULAR -> "#${number}의 작업이 이 이슈의 작업을 기다리고 있어, 맡으면 서로를 기다리게 된다. 순서를 빼고 새로 쓴다."
+        PriorTaskProblem.MANY -> "기다릴 작업은 하나만 적는다. 그 작업들을 차례로 이어 맡기고, 맨 뒤의 번호 하나를 적어 새로 쓴다."
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. 댓글에 함께 적은 말은 넘기지 않는다. 분석은 시작할 때 이슈의 댓글을 모두 읽는다.

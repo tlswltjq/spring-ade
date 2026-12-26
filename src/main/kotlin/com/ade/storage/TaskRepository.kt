@@ -64,12 +64,12 @@ class TaskRepository(
     // 그 번호의 PR을 연 작업.
     fun findByPullRequest(repo: String, number: Int): Task? = taskJpaRepository.findByPullRequest(repo, number)?.toDomain()
 
-    // 그 작업들이 끝나기를 기다리는 작업.
-    fun findWaitingFor(ids: List<TaskId>): List<Task> = taskJpaRepository.findByAfterTaskIdInAndStatusOrderByCreatedAt(ids.map { it.value }, TaskStatus.QUEUED.name).map { it.toDomain() }
+    // 그 작업들이 끝나기를 기다리는 작업과, 기다리다가 취소한 작업.
+    fun findWaitingFor(ids: List<TaskId>): List<Task> = taskJpaRepository.findByAfterTaskIdInAndStatusInOrderByCreatedAt(ids.map { it.value }, WAITING_STATUSES).map { it.toDomain() }
 
-    // 기다리는 작업들이 prior를 기다리게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    // findWaitingFor의 작업들이 prior를 기다리게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun changePrior(ids: List<TaskId>, prior: TaskId) {
-        taskJpaRepository.changePrior(ids.map { it.value }, prior.value)
+        taskJpaRepository.changePrior(ids.map { it.value }, WAITING_STATUSES, prior.value)
     }
 
     // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
@@ -163,6 +163,8 @@ class TaskRepository(
     companion object {
         // 범위가 없는 작업(이슈 전체)의 scope column 값.
         private const val WHOLE_ISSUE = ""
+
+        private val WAITING_STATUSES: List<String> = listOf(TaskStatus.QUEUED, TaskStatus.CANCELED).map { it.name }
 
         // V1__create_task.sql의 column active가 1이 되는 상태와 같아야 한다.
         private val ACTIVE_STATUSES: List<String> =

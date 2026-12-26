@@ -17,32 +17,38 @@ class TaskSequencer(
         // 기준 branch가 다르면 병합돼도 이 작업에 들어오지 않는다.
         val reachable: List<Task> = found.filter { it.baseBranch == repository.baseBranch }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.NOT_FOUND) }
         // 같은 이슈 전체를 맡은 작업은 기다릴 수 없다(TaskSubmitter). 나눠 맡긴 작업은 된다.
-        val candidates: List<PriorTask> = withPullRequests(reachable.filterNot { it.issueNumber == issueNumber && it.scope == null }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.SAME_ISSUE) })
-        val chosen: Task = chooseOne(candidates).task
-        if (waitsForStopped(chosen, issueNumber)) throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR)
-        return chosen.id
-    }
-
-    // 실패한 뒤 다시 맡겼으면 새것만 본다. 나눠 맡긴 작업은 범위마다 따로 본다.
-    private fun chooseOne(candidates: List<PriorTask>): PriorTask {
-        val latest: List<PriorTask> = candidates.groupBy { it.task.scope }.values.flatMap { sameScope -> sameScope.filter { !it.isDone && !it.isStopped }.ifEmpty { listOf(sameScope.last()) } }
-        val unfinished: List<PriorTask> = latest.filter { !it.isDone }
+        val candidates: List<Task> = reachable.filterNot { it.issueNumber == issueNumber && it.scope == null }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.SAME_ISSUE) }
+        val unfinished: List<PriorTask> = withPullRequests(candidates).filter { !it.isDone && !(it.isStopped && isReplaced(it.task, candidates)) }
         if (unfinished.size > 1) throw PriorTaskUnclearException(PriorTaskProblem.AMBIGUOUS)
-        return unfinished.singleOrNull() ?: latest.last()
+        return (unfinished.singleOrNull()?.task ?: candidates.last()).id
     }
 
-    // 이 이슈의 멈춘 작업을 기다리는 것이 앞에 있는지. follow가 그것을 새 작업의 뒤로 옮기면 서로를 기다리게 된다.
-    private fun waitsForStopped(prior: Task, issueNumber: Int): Boolean =
-        generateSequence(prior) { task -> task.after?.let { taskRepository.find(it) } }
-            .any { it.issueNumber == issueNumber && it.scope == null && withPullRequests(listOf(it)).single().isStopped }
+    // 멈춘 뒤에 같은 일을 다시 맡겼는지. 이슈 전체를 맡긴 것과 나눠 맡긴 것도 서로를 대신한다. tasks는 오래된 것부터다.
+    private fun isReplaced(stopped: Task, tasks: List<Task>): Boolean =
+        tasks.takeLastWhile { it.id != stopped.id }.any { it.scope == stopped.scope || it.scope == null || stopped.scope == null }
 
-    // 같은 이슈를 맡았다가 멈춘 작업을 기다리던 작업들이 이 작업을 기다리게 하고, 그 작업들을 돌려준다. 이 작업을 접수하는 트랜잭션 안에서 부른다.
-    fun follow(task: Task): List<Task> {
-        val before: List<Task> = taskRepository.findAll(task.repo, task.issueNumber).filter { it.id != task.id && it.scope == task.scope && it.baseBranch == task.baseBranch }
-        val stopped: List<TaskId> = withPullRequests(before).filter { it.isStopped }.map { it.task.id }
-        if (stopped.isEmpty()) return emptyList()
-        return taskRepository.findWaitingFor(stopped).also { if (it.isNotEmpty()) taskRepository.changePrior(it.map { waiting -> waiting.id }, task.id) }
+    // 같은 이슈와 범위를 맡았다가 멈춘 작업을 기다리던 작업들이 이 작업을 기다리게 하고, 그 작업들을 돌려준다. 취소한 것도 다시 맡길 수 있어 함께 바꾼다.
+    // 이 작업도 그 작업들을 기다리고 있으면 서로를 기다리게 되므로 바꾸지 않고 null이다. 이 작업을 QUEUED로 저장하는 트랜잭션 안에서 부른다.
+    fun follow(task: Task): List<Task>? {
+        val stopped: List<Task> = withPullRequests(taskRepository.findAll(task.repo, task.issueNumber).filter { it.id != task.id && isSameWork(it, task) }).filter { it.isStopped }.map { it.task }
+        val waiting: List<Task> = if (stopped.isEmpty()) emptyList() else taskRepository.findWaitingFor(stopped.map { it.id })
+        if (waiting.isEmpty()) return waiting
+        val ahead: Set<TaskId> = generateSequence(task) { it.after?.let { prior -> taskRepository.find(prior) } }.map { it.id }.toSet()
+        if (waiting.any { it.id in ahead }) return null
+        taskRepository.changePrior(waiting.map { it.id }, task.id)
+        return waiting
     }
+
+    // 접수할 때 requested를 기다리게 한 작업이 지금 actual을 기다리는지. follow가 바꿨어도 같은 순서로 본다.
+    fun isSameOrder(requested: TaskId?, actual: TaskId?): Boolean {
+        if (requested == actual) return true
+        val old: Task = requested?.let { taskRepository.find(it) } ?: return false
+        val new: Task = actual?.let { taskRepository.find(it) } ?: return false
+        return isSameWork(old, new) && withPullRequests(listOf(old)).single().isStopped
+    }
+
+    private fun isSameWork(one: Task, other: Task): Boolean =
+        one.repo == other.repo && one.issueNumber == other.issueNumber && one.scope == other.scope && one.baseBranch == other.baseBranch
 
     private fun withPullRequests(tasks: List<Task>): List<PriorTask> {
         val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(tasks.map { it.id }).associateBy { it.taskId }

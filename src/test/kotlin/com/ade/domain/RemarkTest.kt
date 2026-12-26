@@ -16,6 +16,9 @@ class RemarkTest {
             "/ade #12 뒤에|12|''",
             "/ade #12뒤에, 화면만 고친다|12|화면만 고친다",
             "/ade~~#12 뒤에~화면만 고친다|12|화면만 고친다",
+            "/ade #12 뒤에!|12|''",
+            "/ade #12, #13 뒤에 화면만 고친다|12,13|화면만 고친다",
+            "/ade #12랑 #13 뒤에|12,13|''",
             "/ade|-|''",
             "/ade #12 뒤에서 나는 오류를 고친다|-|#12 뒤에서 나는 오류를 고친다",
             "/ade #12를 고친다|-|#12를 고친다",
@@ -23,9 +26,9 @@ class RemarkTest {
             "/ade #99999999999 뒤에|-|#99999999999 뒤에",
         ],
     )
-    fun readsPrior(body: String, prior: Int?, instruction: String) {
+    fun readsPrior(body: String, prior: String?, instruction: String) {
         val remark = Remark("url", IssueAuthor("octo", "OWNER"), body.replace("~", "\n"), Instant.EPOCH)
-        assertEquals(prior, remark.priorNumber)
+        assertEquals(prior.orEmpty(), remark.priorNumbers.joinToString(","))
         assertEquals(instruction, remark.instruction)
     }
 }

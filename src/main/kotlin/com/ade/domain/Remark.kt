@@ -18,8 +18,8 @@ class Remark(
     // 시킨 말. "/ade"만 적었으면 비어 있다. 화면에 보이지 않는 글은 뺀다. 아무나 쓴 글까지 해석하지 않게, 볼 때 만든다.
     val text: String by lazy { body.visibleText().replaceFirst(REQUEST, "").trim() }
 
-    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"로 시작하면 있다. 이슈의 댓글에서만 쓴다.
-    val priorNumber: Int? by lazy { PRIOR.find(text)?.groupValues?.get(1)?.toInt() }
+    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"로 시작하면 있다. 하나만 기다릴 수 있지만, 여럿을 적었으면 알려 줄 수 있게 모두 읽는다. 이슈의 댓글에서만 쓴다.
+    val priorNumbers: Set<Int> by lazy { PRIOR.find(text)?.let { found -> NUMBER.findAll(found.value).map { it.groupValues[1].toInt() }.toSet() }.orEmpty() }
 
     // 시킨 말에서 순서를 뺀 것.
     val instruction: String by lazy { text.replaceFirst(PRIOR, "").trim() }
@@ -38,7 +38,8 @@ class Remark(
         private val ANALYSIS_REQUEST = Regex("""/ade\s+분석\s*""")
 
         // int를 넘는 번호는 순서로 보지 않는다.
-        private val PRIOR = Regex("""^#(\d{1,9})\s*뒤에[,.:]?(?=\s|$)""")
+        private val NUMBER = Regex("""#(\d{1,9})""")
+        private val PRIOR = Regex("""^#\d{1,9}((\s|,|이?랑|와|과|하고|및)*#\d{1,9})*\s*뒤에[,.:;!]?(?=\s|$)""")
 
         fun isRequest(body: String): Boolean = REQUEST.containsMatchIn(body)
     }

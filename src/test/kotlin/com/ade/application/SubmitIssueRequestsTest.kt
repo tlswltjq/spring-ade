@@ -319,6 +319,56 @@ class SubmitIssueRequestsTest(
         assertEquals(emptyList<String>(), replies("맡지 못했다"))
     }
 
+    @Test
+    @DisplayName("멈춘 작업을 나눠서 다시 맡겨 끝냈으면 그 멈춘 작업은 기다리지 않는다. 나눈 것 가운데 하나가 멈춰 있으면 그것을 기다린다")
+    fun ignoresReplacedPrior() {
+        submitTask.execute("octo/sample", 1, null, null, null, null)
+        jdbcClient.sql("update task set status = 'CANCELED'").update()
+        listOf("a", "b").forEach { submitTask.execute("octo/sample", 1, it, null, null, null) }
+        jdbcClient.sql("update task set status = 'NO_CHANGES' where scope <> ''").update()
+        post(2, "/ade #1 뒤에", minute = 1)
+        submitIssueRequests.execute()
+        assertTrue("이미 끝났다" in replies("맡았다").single(), replies("맡았다").single())
+
+        jdbcClient.sql("update task set status = 'FAILED' where scope = 'a'").update()
+        post(3, "/ade #1 뒤에", minute = 2)
+        submitIssueRequests.execute()
+        assertEquals("a", rows("select p.scope from task t join task p on p.id = t.after_task_id where t.issue_number = 3").single())
+    }
+
+    @Test
+    @DisplayName("새로 맡긴 작업도 멈춰 옛 작업을 다시 맡기면 기다리던 작업도 옛 작업으로 돌아온다. 기다리다 취소한 작업도 함께 바뀐다")
+    fun followsRetriedTask() {
+        val first: TaskId = submitTask.execute("octo/sample", 1, null, null, null, null).task.id
+        val waiting: TaskId = submitTask.execute("octo/sample", 2, null, null, null, first).task.id
+        cancelTask.execute(waiting)
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(first.value).update()
+        post(1, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        val second: String = rows("select id from task where issue_number = 1 and status = 'QUEUED'").single()
+        assertEquals(second, rows("select after_task_id from task where issue_number = 2").single())
+        assertTrue("이제 이 작업을 기다린다" !in replies("맡았다").single())
+        retryTask.execute(waiting)
+        // 처음에 적은 순서로 다시 요청해도 같은 작업이다.
+        assertEquals("false ${waiting.value}", submitTask.execute("octo/sample", 2, null, null, null, first).let { "${it.created} ${it.task.id.value}" })
+
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(second).update()
+        retryTask.execute(first)
+        assertEquals(first.value, rows("select after_task_id from task where issue_number = 2").single())
+    }
+
+    @Test
+    @DisplayName("앞의 이슈의 댓글을 나중에 고쳐 늦게 읽혀도 쓴 차례대로 접수한다. 번호를 둘 적으면 맡지 않는다")
+    fun submitsInWrittenOrder() {
+        post(2, "/ade #1 뒤에", minute = 2)
+        post(1, "/ade", minute = 1, updated = 3)
+        post(3, "/ade #1, #2 뒤에", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals(listOf("2 1"), priors())
+        assertEquals(1, replies("하나만 적는다").size)
+        assertEquals(2, tasks().size)
+    }
+
     // minute은 서버가 처음 본 뒤로 지난 시간이다.
     private fun post(issue: Int, body: String, minute: Long, updated: Long = minute, association: String = "OWNER", isPullRequest: Boolean = false) {
         val remark = Remark("url-${comments.posted.size}", IssueAuthor("octo", association), body, startedAt.plusSeconds(minute * 60))

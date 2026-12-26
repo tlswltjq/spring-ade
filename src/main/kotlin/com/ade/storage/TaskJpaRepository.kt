@@ -19,11 +19,11 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     @Query("select t from TaskEntity t join PullRequestEntity p on p.taskId = t.taskId where t.repo = :repo and p.prNumber = :number")
     fun findByPullRequest(repo: String, number: Int): TaskEntity?
 
-    fun findByAfterTaskIdInAndStatusOrderByCreatedAt(ids: Collection<String>, status: String): List<TaskEntity>
+    fun findByAfterTaskIdInAndStatusInOrderByCreatedAt(ids: Collection<String>, statuses: Collection<String>): List<TaskEntity>
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update TaskEntity t set t.afterTaskId = :prior where t.taskId in :ids and t.status = 'QUEUED'")
-    fun changePrior(ids: Collection<String>, prior: String): Int
+    @Query("update TaskEntity t set t.afterTaskId = :prior where t.taskId in :ids and t.status in :statuses")
+    fun changePrior(ids: Collection<String>, statuses: Collection<String>, prior: String): Int
 
     // 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛴다(skip locked).
     @Query("select * from task where id = :id and status = 'QUEUED' for update skip locked", nativeQuery = true)

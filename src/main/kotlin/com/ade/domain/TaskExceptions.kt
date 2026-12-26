@@ -35,6 +35,8 @@ enum class PriorTaskProblem {
     SAME_ISSUE,
     // 그 작업이 이 이슈를 기다리고 있다.
     CIRCULAR,
+    // 번호를 둘 이상 적었다.
+    MANY,
 }
 
 // 그 이름의 에이전트가 없다.
