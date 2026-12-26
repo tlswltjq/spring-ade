@@ -175,6 +175,19 @@ agent나 분석이 끝난 순간에 DB에 닿지 않으면 `outage-limit`까지 
 - 새 버전을 처음 켜면 DB의 schema를 바꾼다. 이때 강제로 끝내면 MySQL이 하다 만 변경을 되돌리지 못해 서버가 다시 뜨지 않을 수 있다. DB를 사람이 고쳐야 한다.
 - DB 하나에 서버는 하나만 띄운다. 둘을 띄우면 나중에 켠 서버가 다른 서버의 실행 중인 작업까지 다시 실행한다.
 
+### 백업에서 되살리면
+
+백업한 뒤의 일은 기록에 없다. 이미 했을 수 있어, 서버는 알 수 없는 일을 다시 하지 않는다. DB의 `restoration`에 되살린 때가 적혀 있을 때만 그렇다. `mysqldump`로 직접 되돌렸으면 서버를 켜기 전에 `insert into restoration (restored_at) values (utc_timestamp(6))`을 실행한다.
+
+- 기다리거나 실행 중이던 작업은 GitHub에서 그 작업의 PR을 찾아 잇는다. 없으면 `FAILED`로 끝낸다. 필요하면 `retry`한다.
+- 기다리거나 실행 중이던 분석은 끝낸다.
+- 이슈의 댓글로 맡긴 일이면 어떻게 됐는지 이슈에 답한다. 백업한 뒤에 이미 답했으면 답이 둘이 된다.
+- CI가 아직 실패한 PR은 두 번까지 다시 고친다. 백업한 뒤에 이미 고쳐 본 것일 수 있다.
+- 되살리기 전에 쓴 `/ade` 댓글로는 시작하지 않고, 했는지 알 수 없다고 답한다. 아직이면 새로 쓴다. PR에 시킨 것 가운데 이미 답한 것에는 다시 답하지 않는다.
+- 백업한 뒤에 맡긴 작업은 기록에 없다. 그 작업이 연 PR은 GitHub에 그대로 있지만, 서버가 CI나 댓글을 보지 않는다. 사람이 이어서 한다.
+- 백업한 뒤에 쓴 token과 금액도 기록에 없다. API key의 `budget-usd`가 그만큼 더 남은 것으로 보인다.
+- 백업한 뒤에 분석의 제안을 맡겼으면 화면에는 아직 고르지 않은 것으로 보인다. 다시 맡기면 PR이 하나 더 열린다.
+
 ## 에이전트
 
 역할, 실행기, 모델, 도구, 자원, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다.
@@ -416,6 +429,8 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 앞의 작업이 실패하거나 취소되면 기다린다. 앞의 작업을 `retry`해 PR이 병합되면 이어 간다. PR을 병합하지 않고 닫아도 기다린다. PR을 다시 열어 병합하거나, 뒤의 작업을 취소하고 새로 맡긴다.
 - 기다리는 동안 `waiting`의 `after`에 앞의 작업과 그 PR의 상태가 보인다. 병합은 1분 안에 알아챈다.
 
+`waiting`의 `restored`가 `true`면 [백업에서 되살린](#백업에서-되살리면) 작업이라, 이미 연 PR이 있는지 확인하기를 기다린다.
+
 접수와 취소, 다시 맡기기는 이렇게 답한다.
 
 - 접수하면 201과 `QUEUED` 작업을 돌려준다. 같은 저장소, 이슈, `scope`에 진행 중인 작업(`QUEUED`, `RUNNING`, `PUSHED`)이 있으면 새로 만들지 않고 200과 그 작업을 돌려준다.
@@ -573,4 +588,4 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
 
-token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지도 본다. `faultTest`는 서버를 켜 둔 채로 DB와 GitHub를 끊거나, 늦추거나, 답을 잃게 하고, 가끔 서버도 끝낸다. 장애 때문에 실패한 작업이 없고, 끝난 agent를 다시 실행하지 않고, 위의 것들도 그대로인지 본다. `seed`는 장애의 순서만 정한다. 겹치는 때는 실행마다 다르다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.
+token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지, 백업에서 되살렸을 때 같은 일을 두 번 하지 않는지도 본다. `faultTest`는 서버를 켜 둔 채로 DB와 GitHub를 끊거나, 늦추거나, 답을 잃게 하고, 가끔 서버도 끝낸다. 장애 때문에 실패한 작업이 없고, 끝난 agent를 다시 실행하지 않고, 위의 것들도 그대로인지 본다. `seed`는 장애의 순서만 정한다. 겹치는 때는 실행마다 다르다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.

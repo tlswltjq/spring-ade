@@ -64,6 +64,9 @@ class AnotherTaskActiveException : RuntimeException()
 // agent를 실행할 준비를 하지 못했다. reason은 작업의 실패 이유로 그대로 보여 준다. 경로나 token을 넣지 않는다.
 open class TaskPreparationException(val reason: String, message: String = reason, cause: Exception? = null) : RuntimeException(message, cause)
 
+// 이슈를 맡은 첫 일인데 이 작업의 PR이 이미 있다. 백업에서 되살린 기록에는 그 PR이 없다. 다시 실행하면 PR의 branch를 덮어쓴다.
+class PullRequestExistsException(val prUrl: String) : RuntimeException("이미 연 PR이 있어 실행하지 않았습니다.")
+
 // GitHub에 닿지 않거나, GitHub가 잠시 답하지 못하거나, 호출 한도에 걸렸다. 기다렸다가 다시 하면 된다(OutageWaiter).
 class GitHubUnavailableException(
     // 로그에만 남긴다.

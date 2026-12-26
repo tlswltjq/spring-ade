@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.PullRequestRepository
+import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
@@ -13,6 +14,7 @@ class WaitReader(
     private val agentReader: AgentReader,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
+    private val restorationRepository: RestorationRepository,
     private val agentResources: AgentResources,
     private val resourceReader: ResourceReader,
     private val resourceChooser: ResourceChooser,
@@ -23,6 +25,7 @@ class WaitReader(
     // 기다리는 작업이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다.
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
+        if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), isRestored = true)
         if (taskRepository.isBlocked(history.task.id)) {
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
             val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
@@ -61,6 +64,8 @@ class TaskWait(
     val resources: List<UnavailableResource>,
     // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 이것이 있으면 자원은 아직 보지 않는다.
     val after: PriorTask? = null,
+    // 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다. true면 나머지는 아직 보지 않는다.
+    val isRestored: Boolean = false,
 )
 
 // 먼저 끝나야 할 작업과, 그 작업이 연 PR의 상태. 아직 열지 않았으면 없다.

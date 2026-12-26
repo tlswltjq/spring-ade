@@ -33,4 +33,6 @@ enum class FailureCause {
     INTERRUPTED,
     // agent가 끝난 뒤의 결과를 저장하지 못했다.
     RESULT_NOT_SAVED,
+    // 백업에서 되살려, 그 뒤에 어떻게 됐는지 알 수 없다.
+    RESTORED,
 }

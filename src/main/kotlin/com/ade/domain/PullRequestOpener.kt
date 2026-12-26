@@ -1,30 +1,23 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
-import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskRepository
-import java.time.Clock
-import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
-import org.springframework.transaction.support.TransactionTemplate
 
 // push한 작업(PUSHED)의 PR을 연다. 필요한 것은 모두 DB와 GitHub에 있어, 서버가 멈췄다 켜진 뒤에도 같은 일을 다시 할 수 있다.
 @Component
 @ConditionalOnWorker
 class PullRequestOpener(
     private val taskRepository: TaskRepository,
-    private val pullRequestRepository: PullRequestRepository,
     private val taskReader: TaskReader,
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
-    private val taskMover: TaskMover,
+    private val pullRequestLinker: PullRequestLinker,
     private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
     private val cancelSignals: CancelSignals,
-    private val transactionTemplate: TransactionTemplate,
-    private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -50,11 +43,7 @@ class PullRequestOpener(
             log.error("PR을 열지 못했다. 나중에 다시 한다: task={}", pushed.id.value, e)
             return
         }
-        transactionTemplate.executeWithoutResult {
-            taskMover.move(pushed, TaskStatus.PR_OPENED, prUrl = prUrl)
-            // 이제부터 PullRequestTracker가 따라간다.
-            pullRequestRepository.append(PullRequest.opened(pushed.id, prUrl, Instant.now(clock)))
-        }
+        pullRequestLinker.link(pushed, prUrl)
     }
 
     private fun findOrOpen(task: Task): String {

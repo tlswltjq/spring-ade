@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.ConditionalOnWorker
+import com.ade.application.ConfirmRestoredTasks
 import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
 import com.ade.application.RunNextAnalysis
@@ -33,6 +34,7 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar
 class WorkerScheduler(
     private val runNextTask: RunNextTask,
     private val runNextAnalysis: RunNextAnalysis,
+    private val confirmRestoredTasks: ConfirmRestoredTasks,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val trackPullRequests: TrackPullRequests,
     private val submitIssueRequests: SubmitIssueRequests,
@@ -85,6 +87,7 @@ class WorkerScheduler(
     @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "1m")
     fun openPullRequests() {
         try {
+            confirmRestoredTasks.execute()
             openPendingPullRequests.execute()
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()

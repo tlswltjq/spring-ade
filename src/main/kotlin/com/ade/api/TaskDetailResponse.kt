@@ -149,6 +149,8 @@ class WaitResponse(
     val resources: List<UnavailableResourceResponse>,
     // 먼저 끝나야 하는 작업. 다 끝났거나 없으면 null이다.
     val after: PriorTaskResponse?,
+    // true면 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다.
+    val restored: Boolean,
 ) {
     companion object {
         fun from(wait: TaskWait) =
@@ -156,6 +158,7 @@ class WaitResponse(
                 wait.agentRegistered,
                 wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) },
                 wait.after?.let { PriorTaskResponse(it.task.id.value, it.task.status.name, it.pullRequestState?.name, it.task.prUrl) },
+                wait.isRestored,
             )
     }
 }

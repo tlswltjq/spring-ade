@@ -2,6 +2,8 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.PullRequestRepository
+import com.ade.storage.ReplyRepository
+import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskFixRepository
 import java.time.Clock
 import java.time.Duration
@@ -18,6 +20,9 @@ class ReviewFixStarter(
     private val taskFixRepository: TaskFixRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequestComments: PullRequestComments,
+    private val restorationRepository: RestorationRepository,
+    private val replyRepository: ReplyRepository,
+    private val pullRequestWriter: PullRequestWriter,
     private val ciRuns: CiRuns,
     private val targetRepositories: TargetRepositories,
     private val fixStarter: FixStarter,
@@ -38,10 +43,36 @@ class ReviewFixStarter(
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         // CI가 실패한 채면 그 로그도 넘긴다. "CI를 고쳐 줘"라고만 시켜도 된다.
         val failure: FixCause.CiFailure? by lazy { if (ciStatus == CiStatus.FAILED) findFailure(task.repo, now.headCommit) else null }
-        val request: FixCause.ReviewRequest? = findRequest(pullRequestComments.findAll(task.repo, number), taskFixRepository.findAll(task.id)) { failure }
+        val remarks: List<Remark> = pullRequestComments.findAll(task.repo, number)
+        val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
+        val restoredAt: Instant? = restorationRepository.findLast()
+        if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
+        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt) { failure }
         if (request != null) return fixStarter.start(task, now.headCommit, request)
         transactionTemplate.executeWithoutResult { pullRequestRepository.markCommentsRead(task.id, readAt) }
         return false
+    }
+
+    // 백업에서 되살린 뒤 처음 읽을 때, 그전에 시켰는데 기록도 답도 없는 것을 알린다. 백업한 뒤에 이미 했을 수 있어 하지는 않는다.
+    private fun reportForgotten(task: Task, number: Int, remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant, readAt: Instant) {
+        val started: Set<String> = startedIn(fixes)
+        val answeredUntil: Instant? = findAnsweredUntil(remarks)
+        val forgotten: List<Remark> = remarks.filter { it.author.trusted && it.isRequest && !it.isFromServer && it.isBefore(restoredAt) && !it.isBefore(answeredUntil) && it.url !in started }
+        transactionTemplate.executeWithoutResult {
+            if (forgotten.isNotEmpty()) replyRepository.append(Reply.of(task.repo, number, pullRequestWriter.fixForgotten(forgotten.map { it.url }), readAt))
+            pullRequestRepository.markCommentsRead(task.id, readAt)
+        }
+    }
+
+    // 그만둔 것은 하지 않은 것이다. 그사이 사람이 더한 commit에서 다시 한다.
+    private fun startedIn(fixes: List<TaskFix>): Set<String> = remarksOf(fixes.filter { it.result != FixResult.DROPPED })
+
+    private fun remarksOf(fixes: List<TaskFix>): Set<String> = fixes.flatMap { (it.cause as? FixCause.ReviewRequest)?.remarks.orEmpty() }.toSet()
+
+    // 서버가 답한 마지막 요청을 쓴 때. 기록이 없어도 GitHub에 남은 답으로 안다. 한꺼번에 여럿을 시켰으면 마지막 것에 답하므로, 그 앞의 것도 답한 것이다.
+    private fun findAnsweredUntil(remarks: List<Remark>): Instant? {
+        val answers: List<Remark> = remarks.filter { it.isFromServer }
+        return remarks.filter { remark -> !remark.isFromServer && answers.any { pullRequestWriter.answers(it.body, remark.url) } }.maxOfOrNull { it.writtenAt }
     }
 
     // 로그를 읽지 못해도 시킨 일은 한다.
@@ -59,16 +90,16 @@ class ReviewFixStarter(
         updatedAt.isAfter(lastReadAt.minus(OVERLAP)) || lastReadAt.isBefore(now.minus(READ_ANYWAY))
 
     // 아직 하지 않은 것을 모아 한 번에 한다. 없으면 null이다. 쓴 때가 아니라 주소로 가린다. 읽는 사이에 쓴 글을 놓치지 않는다.
-    private fun findRequest(remarks: List<Remark>, fixes: List<TaskFix>, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
-        fun passed(isCounted: (TaskFix) -> Boolean): Set<String> = fixes.filter(isCounted).flatMap { (it.cause as? FixCause.ReviewRequest)?.remarks.orEmpty() }.toSet()
-        // 그만둔 것은 하지 않은 것이다. 그사이 사람이 더한 commit에서 다시 한다.
-        val started: Set<String> = passed { it.result != FixResult.DROPPED }
+    private fun findRequest(remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant?, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
+        val started: Set<String> = startedIn(fixes)
         // 실패했거나 취소한 것은 다시 하지 않지만, "다시 해 줘"라고만 시켜도 알 수 있게 새 글로 넘긴다.
-        val finished: Set<String> = passed { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES }
+        val finished: Set<String> = remarksOf(fixes.filter { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES })
+        // 백업한 뒤에 한 것은 기록에 없다. 답한 것까지는 끝난 것으로 본다.
+        val answeredUntil: Instant? = if (restoredAt == null) null else findAnsweredUntil(remarks.filter { it.isFromServer || it.isBefore(restoredAt) })
 
         // 서버가 단 답은 배경이다. 앞에서 물어본 것을 이어서 시킬 수 있다.
-        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted }.partition { it.isFromServer || it.url in finished }
-        val last: Remark = fresh.lastOrNull { it.isRequest && it.url !in started } ?: return null
+        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted }.partition { it.isFromServer || it.url in finished || it.isBefore(answeredUntil) }
+        val last: Remark = fresh.lastOrNull { it.isRequest && it.url !in started && !it.isBefore(restoredAt) } ?: return null
         val failure: FixCause.CiFailure? = findFailure()
         // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도 없으면 무엇을 할지 알 수 없다.
         if (failure == null && fresh.none { !it.writtenAt.isAfter(last.writtenAt) && !(it.isRequest && it.text.isEmpty()) }) return null

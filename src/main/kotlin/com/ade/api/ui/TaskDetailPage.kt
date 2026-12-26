@@ -81,6 +81,7 @@ class TaskDetailPage(
 // 기다리는 작업이나 분석이 지금 실행되지 않는 이유.
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
+    wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
     !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
     else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
 }
@@ -180,7 +181,7 @@ class FixDetail(
             result = when (fix.result) {
                 FixResult.PUSHED -> "고친 commit을 더함"
                 FixResult.NO_CHANGES -> "고칠 것 없음"
-                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해짐"
+                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "끝내지 못함"

@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.IssueRequestRepository
+import com.ade.storage.RestorationRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -17,6 +18,7 @@ class IssueRequestSubmitter(
     private val targetRepositories: TargetRepositories,
     private val issueComments: IssueComments,
     private val issueRequestRepository: IssueRequestRepository,
+    private val restorationRepository: RestorationRepository,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
     private val analysisSubmitter: AnalysisSubmitter,
@@ -68,7 +70,12 @@ class IssueRequestSubmitter(
 
     // 접수한 것과 댓글을 처리한 것, 답을 한 트랜잭션에서 적는다. 그사이 서버가 멈춰도 두 번 접수하지 않는다.
     private fun submit(repository: TargetRepository, comment: PostedComment) {
-        val refusal: String = (if (comment.remark.requestsAnalysis) submitAnalysis(repository, comment) else submitTask(repository, comment)) ?: return
+        val refusal: String = when {
+            // 백업한 뒤에 맡아 PR까지 열었을 수 있다. 다시 하면 PR이 둘이 된다.
+            comment.remark.isBefore(restorationRepository.findLast()) -> FORGOTTEN
+            comment.remark.requestsAnalysis -> submitAnalysis(repository, comment)
+            else -> submitTask(repository, comment)
+        } ?: return
         transactionTemplate.executeWithoutResult {
             issueRequestRepository.append(comment.remark.url, Instant.now(clock))
             issueReporter.refused(repository.name, comment, refusal)
@@ -130,6 +137,7 @@ class IssueRequestSubmitter(
 
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
+        private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
         private const val ANOTHER_ANALYST = "이 이슈를 다른 에이전트가 분석하는 중이다. 끝난 뒤에 새로 시킨다."
         private const val NO_ANALYST = "분석을 맡을 에이전트가 없다. 분석하는 에이전트를 등록하고, 서버의 설정 `ade.default-analyst`에 그 이름을 적은 뒤에 새로 시킨다."

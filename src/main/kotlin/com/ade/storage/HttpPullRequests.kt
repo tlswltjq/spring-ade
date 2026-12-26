@@ -25,10 +25,11 @@ class HttpPullRequests(
 
     override fun find(task: Task): String? {
         val owner: String = task.repo.substringBefore('/')
-        return restClient.get()
-            .uri("/repos/${task.repo}/pulls?state=all&per_page=1&head={head}", "$owner:${task.branchName}")
-            .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<PullRequestJson>>() {}) }
-            .firstOrNull()?.htmlUrl
+        val found: List<PullRequestJson> = callGitHub {
+            restClient.get().uri("/repos/${task.repo}/pulls?state=all&per_page=1&head={head}", "$owner:${task.branchName}")
+                .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<PullRequestJson>>() {}) }
+        }
+        return found.firstOrNull()?.htmlUrl
     }
 
     override fun open(task: Task, title: String, body: String): String = restClient.post()

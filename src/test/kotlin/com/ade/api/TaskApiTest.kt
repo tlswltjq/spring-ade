@@ -136,11 +136,11 @@ class TaskApiTest(
                 "values ('att_1', ?, 1, 'RUNNING', 'a', 'CLAUDE_CLI', 'm', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6))",
         ).param(first).update()
         assertEquals("null", waiting(first))
-        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}],"after":null}""", waiting(second))
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}],"after":null,"restored":false}""", waiting(second))
 
         jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
         jdbcClient.sql("insert into task_attempt_quota select id, 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00', resource_name, finished_at from task_attempt").update()
-        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}],"after":null}""", waiting(second))
+        assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}],"after":null,"restored":false}""", waiting(second))
         // 앞의 작업은 agent가 이미 끝나 자원이 필요 없다.
         jdbcClient.sql("update task set status = 'QUEUED'").update()
         assertEquals("null", waiting(first))
@@ -156,7 +156,7 @@ class TaskApiTest(
         val id: String = second.get("id").asString()
 
         assertEquals(first, second.get("after").asString())
-        assertEquals("""{"agentRegistered":true,"resources":[],"after":{"id":"$first","status":"QUEUED","pullRequestState":null,"prUrl":null}}""", waiting(id).toString())
+        assertEquals("""{"agentRegistered":true,"resources":[],"after":{"id":"$first","status":"QUEUED","pullRequestState":null,"prUrl":null},"restored":false}""", waiting(id).toString())
         assertEquals(200, post(body).statusCode())
         assertProblem(post("""{"repo":"octo/sample","issue":2}"""), 409, "ADE-032")
 

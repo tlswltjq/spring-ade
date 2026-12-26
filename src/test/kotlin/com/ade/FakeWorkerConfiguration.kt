@@ -319,6 +319,8 @@ class FakeWorkspaceManager : WorkspaceManager {
         onRemove()
         remaining -= task.id.value
     }
+
+    override fun removeAll() = remaining.clear()
 }
 
 // commit이 하나뿐인 저장소. 보통의 파일과 폴더만 있다.

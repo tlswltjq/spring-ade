@@ -48,6 +48,9 @@ interface WorkspaceManager {
     // 작업 공간을 지운다. 없으면 아무것도 하지 않는다.
     fun remove(task: Task)
 
+    // DB에 없는 작업의 것까지 작업 공간을 모두 지운다. 작업 공간을 쓰는 것이 아무것도 없을 때만 부른다.
+    fun removeAll()
+
     companion object {
         const val PULL_REQUEST_BASE = "pr-base"
     }

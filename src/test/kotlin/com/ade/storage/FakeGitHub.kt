@@ -71,6 +71,10 @@ class FakeGitHub : AutoCloseable {
     // 댓글마다 쓴 때.
     private val times: MutableMap<String, Instant> = ConcurrentHashMap()
 
+    // true면 PR의 댓글도 실제로 쓴 때로 답한다. 아니면 차례대로 1초씩 늘어나는 옛 시각이다.
+    @Volatile
+    var datesPullRequestComments = false
+
     // 댓글을 단 뒤에 할 일. false면 답하지 않고 연결을 끊는다.
     @Volatile
     var afterComment: () -> Boolean = { true }
@@ -193,7 +197,7 @@ class FakeGitHub : AutoCloseable {
         val url: String = (if (number in issues) ISSUE_URL else PR_URL) + "/$number#issuecomment-$index"
         val writtenAt = "${Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index + 1L)}"
         // 이슈의 댓글은 쓴 때가 맞아야 한다. 서버가 처음 보기 전의 것인지 가린다.
-        val time: String = times["$number-$index"]?.takeIf { number in issues }?.toString() ?: writtenAt
+        val time: String = times["$number-$index"]?.takeIf { number in issues || datesPullRequestComments }?.toString() ?: writtenAt
         mapOf("html_url" to url, "issue_url" to "https://api.github.com/repos/octo/sample/issues/$number", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER",
             "created_at" to time, "updated_at" to time)
     }
