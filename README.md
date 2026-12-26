@@ -1,8 +1,63 @@
 # spring-ade
 
-AI coding agent에 개발 작업을 맡기고, 그 실행을 끝까지 관리하는 서버다. 저장소와 이슈 번호를 받아 작업을 만들고, Docker container 안에서 agent를 실행하고, PR을 열고, 사용한 token을 기록한다.
+GitHub 이슈에 `/ade`라고 댓글을 쓰면 AI coding agent(Claude Code, Codex)가 코드를 고쳐 PR을 열게 하고, 그 실행을 끝까지 관리하는 서버다. agent를 똑똑하게 만드는 것이 아니라, 오래 걸리고 자주 실패하는 agent의 실행을 책임진다.
 
-지금은 작업을 접수해 PR을 열고, 그 PR의 CI 실패와 댓글로 시킨 것을 고치는 데까지 된다. 이슈를 분석해 작업으로 나누는 것도 된다. 가짜 agent와 가짜 GitHub로 확인했고, 실제 계정과 저장소로 끝까지 실행하는 확인([#7](https://github.com/tlswltjq/spring-ade/issues/7))은 아직 하지 않았다.
+- **격리해서 실행한다.** 시도마다 새 Docker container를 띄우고, 정해 둔 주소로만 나가게 한다. agent에는 GitHub token을 주지 않는다. push와 PR은 서버가 한다.
+- **agent의 말을 믿지 않는다.** 테스트를 서버가 직접 돌리고, 통과한 것만 PR로 연다.
+- **멈춰도 이어 간다.** 서버를 강제로 꺼도 다시 켜면 DB와 작업 공간을 보고 이어 간다. 같은 PR을 두 번 열지 않는다. 사용 한도에 걸리거나 GitHub에 닿지 않으면 기다렸다가 한다.
+- **PR을 연 뒤에도 맡는다.** CI가 실패하면 고치고, PR에 댓글로 시킨 것을 한다.
+- **쓴 것을 남긴다.** 시도마다 token과 추정 비용, 끝난 이유를 기록하고, 구독과 API key의 한도와 예산 안에서 나눠 쓴다.
+
+![서버가 강제로 꺼진 시도를 남기고 새 시도로 PR을 연 뒤, CI 실패와 댓글로 시킨 것을 처리하고 병합된 작업의 화면. 체험의 가짜 자료다.](docs/images/task.png)
+
+Kotlin, Spring Boot, MySQL로 만들었다. 지금까지는 가짜 agent와 가짜 GitHub로 확인했다. 실제 계정과 저장소로 끝까지 실행하는 확인([#7](https://github.com/tlswltjq/spring-ade/issues/7))은 아직 하지 않았다.
+
+| 하려는 것 | 볼 곳 |
+| --- | --- |
+| token 없이 켜서 보기 | [체험하기](#체험하기) |
+| 어떻게 만들었고 왜 그렇게 했는지 | [구조](docs/architecture.md) |
+| 내 저장소에 실제로 쓰기 | [처음 켜는 순서](docs/running.md) |
+| 설정과 동작 | 아래의 [실행](#실행)부터 |
+
+## 체험하기
+
+Docker만 있으면 된다. 계정과 token은 필요 없다. 서버, DB, agent를 띄우는 container는 진짜이고, **GitHub와 agent는 가짜다.** 가짜 agent는 모델을 부르지 않고 정해 둔 대로 파일을 고친다. 화면에 나오는 token과 비용도 가짜다.
+
+```
+git clone https://github.com/tlswltjq/spring-ade.git && cd spring-ade
+docker compose -f demo/compose.yml up -d --build --wait
+```
+
+처음에는 image를 받고 만드느라 몇 분 걸린다. 끝나면 두 화면을 연다.
+
+- 가짜 GitHub: http://localhost:8091
+- ADE: http://localhost:8090
+
+가짜 GitHub의 이슈를 열어 `/ade`라고 댓글을 쓰면 시작한다. 이슈마다 볼 수 있는 것이 다르다.
+
+| 이슈 | 볼 수 있는 것 |
+| --- | --- |
+| #101 | PR을 열고, 실패한 CI를 고친다. PR에 `/ade`로 시작하는 댓글을 쓰면 그것도 한다. 병합하면 작업이 끝난다 |
+| #102 | 사용 한도에 걸린다. 30초 뒤의 초기화까지 기다렸다가 새 시도로 이어 간다 |
+| #103 | agent가 틀리게 고치고도 다 했다고 말한다. 서버의 검증이 막아 PR을 열지 않는다 |
+
+**서버를 강제로 꺼 보기.** #101을 맡기고 ADE의 화면이 "실행 중"일 때(20초쯤) 서버를 강제로 끝냈다가 켠다. 끊긴 시도가 "서버가 멈춤"으로 남고, 새 시도로 이어 간다. 실행 중에 연달아 세 번 끄면 작업을 `FAILED`로 끝낸다.
+
+```
+docker compose -f demo/compose.yml kill ade
+docker compose -f demo/compose.yml start ade
+```
+
+다 보았으면 지운다. 기록은 남지 않는다. 처음부터 다시 볼 때도 지우고 새로 켠다.
+
+```
+docker compose -f demo/compose.yml down -v --rmi local
+```
+
+- port가 겹치면 `ADE_DEMO_PORT`와 `ADE_DEMO_GITHUB_PORT`를 환경 변수로 정해 켠다. 뒤의 명령에도 똑같이 넣는다.
+- agent의 container는 이 컴퓨터의 Docker가 아니라 체험 안에 따로 띄운 Docker에서 돈다. 그래서 `privileged` container를 하나 쓴다. 두 화면은 이 컴퓨터에서만 열린다.
+- 이슈 [분석](#분석)은 체험에 없다.
+- 체험의 설정과 가짜는 `demo/`와 `src/demo`에만 있고 서버의 jar에는 들어가지 않는다. 실제로 쓸 때는 아래의 [실행](#실행)을 따른다.
 
 ## 정한 것
 
@@ -592,5 +647,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
 ./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
+
+`bash demo/test.sh`는 켜 둔 [체험](#체험하기)에서 이슈부터 병합까지와 강제 종료, 사용 한도, 검증 실패를 사람 대신 해 본다. CI에서도 돌린다.
 
 token을 쓰는 테스트는 없다. `crashTest`는 서버를 별도의 process로 띄우고 `SIGKILL`로 끝내며, 작업마다 PR이 하나 열리고, CI 실패와 시킨 댓글마다 commit이 하나만 더해지고, 답이 하나만 달리고, 사람의 commit이 그대로 있고, 남는 container와 작업 공간이 없고, 끊긴 분석이 모두 끝나는지 본다. CI에서는 10번만 끝낸다. Ctrl+C와 `SIGTERM`으로 멈췄을 때 작업이 실패로 끝나지 않는지, 백업에서 되살렸을 때 같은 일을 두 번 하지 않는지도 본다. `faultTest`는 서버를 켜 둔 채로 DB와 GitHub를 끊거나, 늦추거나, 답을 잃게 하고, 가끔 서버도 끝낸다. 장애 때문에 실패한 작업이 없고, 끝난 agent를 다시 실행하지 않고, 위의 것들도 그대로인지 본다. `seed`는 장애의 순서만 정한다. 겹치는 때는 실행마다 다르다. `EndToEndTest`가 접수부터 PR까지를 가짜 `claude`와 `codex`, 가짜 GitHub로 확인한다. agent를 실행하는 코드는 가짜 CLI(`src/test/resources/fake-claude/claude`, `fake-codex/codex`)로, 실제 Claude Code와 Codex가 주고받는 형식은 가짜 모델 API(`FakeApi.java`)에 연결해 `containerTest`에서 확인한다. Claude Code나 Codex의 버전을 올리면 이 테스트부터 돌린다.

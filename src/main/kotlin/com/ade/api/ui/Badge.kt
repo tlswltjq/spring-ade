@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.AttemptStatus
 import com.ade.domain.CiStatus
+import com.ade.domain.GitHubSite
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
 import com.ade.domain.TaskStage
@@ -58,9 +59,9 @@ class PullRequestLink(
     val ci: Badge?,
 ) {
     companion object {
-        fun of(pullRequest: PullRequest, repo: String) = PullRequestLink(
+        fun of(pullRequest: PullRequest, repo: String, site: GitHubSite) = PullRequestLink(
             number = pullRequest.number,
-            href = "https://github.com/$repo/pull/${pullRequest.number}",
+            href = site.pullRequest(repo, pullRequest.number),
             ci = pullRequest.ciStatus?.takeIf { pullRequest.state == PullRequestState.OPEN }?.let {
                 when (it) {
                     CiStatus.RUNNING -> Badge("CI 도는 중", "running")

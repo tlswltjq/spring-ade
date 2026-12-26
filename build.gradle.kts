@@ -32,6 +32,11 @@ repositories {
     mavenCentral()
 }
 
+// 가짜 GitHub. 체험(demo/)과 테스트가 함께 쓴다. 서버의 jar에는 들어가지 않는다.
+val demo: SourceSet = sourceSets.create("demo") {
+    compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
+}
+
 dependencies {
     // 의존성 버전은 Spring Boot BOM이 정한다. 아래에는 버전을 적지 않는다.
     implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
@@ -64,6 +69,7 @@ dependencies {
     implementation("org.commonmark:commonmark:0.33.0")
     implementation("org.commonmark:commonmark-ext-footnotes:0.33.0")
 
+    testImplementation(demo.output)
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     // 테스트에서 MySQL을 Docker 컨테이너로 띄운다.
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
@@ -102,6 +108,18 @@ tasks.register<JavaExec>("preflight") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "com.ade.preflight.PreflightKt"
     systemProperty("stdout.encoding", "UTF-8")
+}
+
+// 체험(demo/)의 가짜 GitHub를 실행할 파일.
+tasks.register<Sync>("demoGitHub") {
+    description = "체험에 쓰는 가짜 GitHub를 build/demo-github에 모은다."
+    group = "application"
+    into(layout.buildDirectory.dir("demo-github"))
+    into("classes") { from(sourceSets.main.get().output.classesDirs, demo.output.classesDirs) }
+    into("lib") {
+        from(configurations.runtimeClasspath)
+        include("kotlin-*.jar", "jackson-*.jar")
+    }
 }
 
 tasks.test {

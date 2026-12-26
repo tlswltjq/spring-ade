@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import com.ade.domain.GitHubSite
 import com.ade.domain.Task
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
@@ -22,7 +23,7 @@ class TaskListPage(
     val alert: String?,
 ) {
     companion object {
-        fun of(board: TaskBoard, filter: TaskFilter, times: Times): TaskListPage {
+        fun of(board: TaskBoard, filter: TaskFilter, site: GitHubSite, times: Times): TaskListPage {
             val counts: Map<String, Map<TaskStage, Int>> = board.counts.groupBy { it.repo }.mapValues { (_, counts) -> counts.associate { it.stage to it.count } }
             fun count(repo: String?, stage: TaskStage?): Int =
                 counts.filterKeys { repo == null || it == repo }.values.sumOf { stages -> if (stage == null) stages.values.sum() else stages[stage] ?: 0 }
@@ -34,7 +35,7 @@ class TaskListPage(
                 },
                 repo = filter.repo,
                 stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.label ?: "전체", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
-                tasks = board.tasks.map { TaskRow.of(it, times) },
+                tasks = board.tasks.map { TaskRow.of(it, site, times) },
                 previousHref = if (filter.page > 0) href(filter.repo, filter.stage, filter.page) else null,
                 nextHref = if ((filter.page + 1L) * TaskBoard.PAGE_SIZE < total) href(filter.repo, filter.stage, filter.page + 2) else null,
                 alert = board.diskShortage?.let { messageOf(it) },
@@ -89,7 +90,7 @@ class TaskRow(
     val updated: Moment,
 ) {
     companion object {
-        fun of(summary: TaskSummary, times: Times): TaskRow = with(summary.task) {
+        fun of(summary: TaskSummary, site: GitHubSite, times: Times): TaskRow = with(summary.task) {
             TaskRow(
                 id = id.value,
                 repo = repo,
@@ -99,7 +100,7 @@ class TaskRow(
                 agent = agentName,
                 badge = Badge.of(status, summary.pullRequest?.state),
                 note = noteOf(this, summary.blocked),
-                pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo) },
+                pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo, site) },
                 updated = times.moment(updatedAt),
             )
         }

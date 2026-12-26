@@ -51,6 +51,8 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         assertEquals(200, page.response.statusCode())
+        // 체험에서만 보여 주는 글(ade.notice)이다.
+        assertFalse("class=\"notice\"" in page.html)
         // 저장소의 이름 뒤에 첫 단계가 이어진다. 끝난 것은 저장소의 줄에 없다.
         val rows: List<String> = page.lines.takeWhile { it != "모든 저장소" }
         assertEquals(

@@ -10,8 +10,10 @@ import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
 import com.ade.domain.FixPolicy
 import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubSite
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
+import com.ade.domain.Notice
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
@@ -79,6 +81,12 @@ class AdeConfiguration {
 
     @Bean
     fun defaultAgents(properties: AdeProperties): DefaultAgents = DefaultAgents(properties.defaultAgent?.ifBlank { null }, properties.defaultAnalyst?.ifBlank { null })
+
+    @Bean
+    fun gitHubSite(properties: AdeProperties): GitHubSite = GitHubSite(properties.github.gitUrl)
+
+    @Bean
+    fun notice(properties: AdeProperties): Notice = Notice(properties.notice?.ifBlank { null })
 
     @Bean
     @ConditionalOnWorker
