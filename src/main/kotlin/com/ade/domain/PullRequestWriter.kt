@@ -89,8 +89,17 @@ class PullRequestWriter {
 
     private fun describe(fix: TaskFix): String = when (val cause: FixCause = fix.cause) {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
-        is FixCause.ReviewRequest -> "[댓글](${cause.url})로 시킨 것을"
+        is FixCause.ReviewRequest -> requestedBy(cause.url)
     }
+
+    private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
+
+    // 서버가 단 글이 그 댓글로 시킨 것을 어떻게 했는지 답한 것인지.
+    fun answers(reply: String, url: String): Boolean = requestedBy(url) in reply
+
+    // answers가 답한 것으로 보지 않게 다르게 적는다.
+    fun fixForgotten(urls: List<String>): String =
+        "서버의 기록을 백업에서 되살려, 그전에 시킨 아래의 것을 했는지 알 수 없다. 하지 않은 것이 있으면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n" + urls.joinToString("\n") { "- $it" }
 
     fun body(history: TaskHistory): String {
         val task: Task = history.task

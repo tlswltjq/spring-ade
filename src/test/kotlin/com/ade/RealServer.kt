@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.mysql.MySQLContainer
+import org.testcontainers.utility.MountableFile
 
 // 별도의 process로 띄운 서버와 그것이 쓰는 것. 서버, git, container, MySQL은 진짜다.
 // 가짜는 claude(ade-agent image에 가짜 script를 넣는다)와 GitHub API와 Anthropic API(테스트가 답한다), 대상 저장소(임시 폴더)다.
@@ -133,6 +134,22 @@ class RealServer(private val root: Path) : AutoCloseable {
     )
 
     private fun uri(path: String): URI = URI("http://127.0.0.1:$port$path")
+
+    // 서버를 켜 둔 채로 DB를 백업한다. 명령은 deploy/ade와 같다.
+    fun backUp(): String = shell("exec mysqldump --user=${mysql.username} --password=${mysql.password} --single-transaction --no-tablespaces ${mysql.databaseName}")
+
+    // 서버가 꺼져 있을 때 DB를 백업으로 되돌리고, 되살렸다고 적는다. deploy/ade와 같은 차례다.
+    fun restore(backup: String) {
+        val file: Path = Files.writeString(root.resolve("backup.sql"), "drop database ${mysql.databaseName}; create database ${mysql.databaseName}; use ${mysql.databaseName};\n$backup\ninsert into restoration (restored_at) values (utc_timestamp(6));\n")
+        mysql.copyFileToContainer(MountableFile.forHostPath(file), "/tmp/backup.sql")
+        shell("exec mysql --user=${mysql.username} --password=${mysql.password} ${mysql.databaseName} < /tmp/backup.sql")
+    }
+
+    private fun shell(command: String): String {
+        val result = mysql.execInContainer("sh", "-c", command)
+        assertEquals(0, result.exitCode) { result.stderr }
+        return result.stdout
+    }
 
     // 줄마다 "|"로 나눈 값.
     fun rows(sql: String): List<List<String>> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull().map { it.split("|") }

@@ -84,7 +84,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | --- | --- |
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
-| `PUSHED`로 남은 작업의 PR 열기 | 1분마다 |
+| `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
 | 열린 PR과 그 CI, 댓글을 읽고 고치기 시작(`PullRequestTracker`) | 1분마다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -123,6 +123,17 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 켤 때 `InterruptedTaskRecoverer`가 `RUNNING`으로 남은 작업을 `QUEUED`로 돌린다. 어디부터 이을지는 꺼낼 때 `TaskClaimer`가 마지막 시도를 보고 정한다. 마지막 시도에서 agent가 성공했고, 그 결과를 버리지 않았고(검증 실패 등), 작업 공간이 남아 있으면 agent를 다시 실행하지 않고 검증부터 한다.
 - Ctrl+C나 `SIGTERM`이면 `WorkerScheduler.stop`이 일을 바로 끊고, container를 지운 뒤 끝난다. 다시 켠 뒤의 복구는 강제로 껐을 때와 같은 코드다.
 - `CrashRecoveryTest`가 진짜 서버를 임의의 순간에 죽이고 다시 켜면서 확인한다. `./gradlew test`에는 들지 않으므로, 이 부분을 고치면 `./gradlew crashTest`를 돌린다.
+
+### 백업에서 되살리면
+
+백업한 뒤의 일은 DB에 없고 GitHub에만 있다. 되살리는 명령이 `restoration`에 때를 적어 두면, 서버가 그 뒤 처음 켤 때 `RestorationSettler`로 정리한다. 알 수 없는 일은 다시 하지 않고 사람에게 맡긴다.
+
+- 기다리던 작업은 `restored_task`에 적고 꺼내지 않는다(`TaskSql`). `RestoredTaskChecker`가 이미 연 PR을 GitHub에서 찾아 잇고, 없으면 `FAILED`로 끝낸다.
+- PR을 고치려고 기다리던 것은 그만두고, 기다리던 분석은 `FAILED`로 끝낸다. CI가 아직 실패한 채면 다시 고친다.
+- 되살리기 전에 쓴 댓글로는 시작하지 않는다. 이슈의 것은 `IssueRequestSubmitter`가, PR의 것은 `ReviewFixStarter`가 했는지 알 수 없다고 한 번 답한다. PR에서는 서버가 남긴 답으로 이미 한 것을 가려낸다.
+- 작업 공간은 백업보다 새것이라 모두 지운다.
+- 이 작업의 PR이 이미 있는데 처음부터 다시 맡겼으면 `TaskPreparer`가 agent를 실행하지 않고 그 PR을 잇는다. push하면 PR의 branch를 덮어쓴다.
+- `BackupRestoreTest`가 진짜 서버를 작업하는 중에 백업하고 되돌려 확인한다. `./gradlew crashTest`에 들어 있다.
 
 ### GitHub나 DB에 닿지 않으면
 
@@ -287,6 +298,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | --- | --- | --- |
 | 연달아 3번 끊긴 작업은 `FAILED`로 끝낸다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | 그 작업이 서버를 멈추게 한 것일 수 있다 | `ade.worker.max-interruptions` |
 | 끊긴 agent는 대화를 잇지 않고 처음부터 한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | 끊긴 순간의 파일과 대화가 어긋날 수 있다 | `TaskClaimer`, `TaskPreparer` |
+| 백업에서 되살린 뒤 어떻게 됐는지 알 수 없는 일은 다시 하지 않는다 ([#141](https://github.com/tlswltjq/spring-ade/issues/141)) | token을 두 번 쓰거나 취소한 일을 되살리지 않는다. 기다리던 작업이 많았으면 하나씩 다시 맡겨야 한다 | `RestorationSettler`, `RestoredTaskChecker` |
 | DB 하나에 서버 하나다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | `RUNNING`으로 남은 것을 모두 끊긴 것으로 볼 수 있어 단순하다 | `InterruptedTaskRecoverer`. 바꾸는 비용이 크다 |
 | 분석은 한 번에 하나, 끊기면 다시 하지 않는다. 모델 호출 40번, 도구 호출 150번까지다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 몇 분이면 끝나고 기다리는 사람이 있다 | `ade.analysis`, `AnalysisFinisher` |
 | 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |

@@ -192,6 +192,9 @@ class GitWorkspaceManager(
         FileSystemUtils.deleteRecursively(agentGitPath(task))
     }
 
+    // clone 쪽의 기록은 같은 작업을 다시 준비할 때 정리한다(prepare).
+    override fun removeAll() = listOf("tasks", "git").forEach { FileSystemUtils.deleteRecursively(root.resolve(it)) }
+
     private fun removeRecord(task: Task) {
         val clone: Path = clones.path(task.repo)
         // git이 worktree를 만들다 죽었으면 남는다. 두면 prune이 이 기록을 건너뛴다.

@@ -3,7 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import org.springframework.stereotype.Component
 
-// agent를 실행하기 전에 서버가 준비한다. 이슈를 먼저 읽는다. 맡을 수 없는 이슈나 이미 끝난 PR이면 저장소를 받지 않고 끝난다.
+// agent를 실행하기 전에 서버가 준비한다. 이슈와 PR을 먼저 읽는다. 맡을 수 없는 이슈나 이미 끝난 PR이면 저장소를 받지 않고 끝난다.
 @Component
 @ConditionalOnWorker
 class TaskPreparer(
@@ -12,13 +12,14 @@ class TaskPreparer(
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
     private val fixGuard: FixGuard,
+    private val pullRequests: PullRequests,
 ) {
     fun prepare(claimed: ClaimedTask, assignment: AgentAssignment): AgentJob {
         // 접수한 뒤에 서버를 다시 켜면 설정이 바뀌었을 수 있다.
         val repository: TargetRepository = targetRepositories.find(claimed.task.repo)
             ?: throw TaskPreparationException("설정(ade.repositories)에서 빠진 저장소입니다.")
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
-        if (fix != null) fixGuard.requireOpen(claimed.task)
+        if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         val prompt: String = promptWriter.write(claimed.task, fix)
         return AgentJob(claimed.attempt, assignment, workspaceManager.prepare(claimed.task, fix), repository.image, prompt, claimed.cancel)
     }

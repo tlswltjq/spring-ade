@@ -21,6 +21,9 @@ class Remark(
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
     val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
 
+    // 그때나 그전에 쓴 것인지. 때가 없으면 아니다.
+    fun isBefore(time: Instant?): Boolean = time != null && !writtenAt.isAfter(time)
+
     // 서버가 단 것. 서버의 token은 대개 사람의 것이라 글쓴이로는 구분하지 못한다.
     val isFromServer: Boolean = Reply.MARK in body
 

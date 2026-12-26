@@ -1,0 +1,52 @@
+package com.ade.domain
+
+import com.ade.storage.AnalysisRepository
+import com.ade.storage.RestorationRepository
+import com.ade.storage.TaskRepository
+import java.time.Clock
+import java.time.Instant
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
+
+// DB를 백업에서 되살린 뒤 처음 켤 때, 기다리던 일을 그대로 하지 않게 정리한다. 백업한 뒤에 이미 끝냈거나 취소했을 수 있다.
+// 알 수 없는 일은 다시 하지 않고 사람에게 맡긴다. 끊긴 작업을 다시 기다리게 한 뒤(InterruptedTaskRecoverer), 꺼내기 전에 부른다.
+@Component
+class RestorationSettler(
+    private val restorationRepository: RestorationRepository,
+    private val taskRepository: TaskRepository,
+    private val analysisRepository: AnalysisRepository,
+    private val fixFinisher: FixFinisher,
+    private val issueReporter: IssueReporter,
+    // worker를 끈 서버에는 없다.
+    private val workspaceManager: ObjectProvider<WorkspaceManager>,
+    private val transactionTemplate: TransactionTemplate,
+    private val clock: Clock,
+) {
+    // 되살린 뒤 처음 켠 것이면 true다. 도중에 서버가 멈추면 다음에 켤 때 처음부터 다시 한다.
+    fun settle(): Boolean {
+        if (restorationRepository.isSettled()) return false
+        // 백업보다 새것이다. 그대로 두면 다른 시도가 고치다 만 파일을 백업에 있는 시도의 결과로 보고 push한다.
+        workspaceManager.ifAvailable?.removeAll()
+        transactionTemplate.executeWithoutResult {
+            taskRepository.find(TaskStatus.QUEUED).forEach { settle(it) }
+            analysisRepository.find(AnalysisStatus.QUEUED).forEach {
+                analysisRepository.reject(it.id, UNKNOWN, Instant.now(clock))
+                issueReporter.ended(it.id)
+            }
+            restorationRepository.markSettled(Instant.now(clock))
+        }
+        return true
+    }
+
+    private fun settle(task: Task) {
+        // PR을 이미 연 작업이다. 고칠 것이 아직 있으면 PullRequestTracker가 지금의 PR을 보고 다시 시작한다.
+        if (task.fixNumber > 0) fixFinisher.finish(task, FixResult.DROPPED)
+        // PR을 열었는지는 GitHub에 묻는다. 닿지 않을 수 있어 여기서 하지 않는다(RestoredTaskChecker).
+        else restorationRepository.appendUnconfirmed(task.id)
+    }
+
+    companion object {
+        const val UNKNOWN = "서버의 기록을 백업에서 되살렸습니다. 백업한 뒤에 이 일이 어떻게 됐는지 알 수 없어 다시 하지 않았습니다. 필요하면 다시 맡겨 주세요."
+    }
+}

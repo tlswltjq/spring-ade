@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 
 // 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
-// 연 PR을 고칠 필요가 없어졌으면 agent를 실행하지 않고 PR_OPENED로 되돌린다.
+// 연 PR을 고칠 필요가 없어졌거나 맡은 일의 PR이 이미 있으면 agent를 실행하지 않고 PR_OPENED로 간다.
 @Component
 @ConditionalOnWorker
 class AttemptRunner(
@@ -19,6 +19,7 @@ class AttemptRunner(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val fixFinisher: FixFinisher,
+    private val pullRequestLinker: PullRequestLinker,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
     private val outageWaiter: OutageWaiter,
@@ -29,11 +30,15 @@ class AttemptRunner(
     // 실행은 오래 걸린다. 트랜잭션은 끝난 뒤 저장할 때만 연다.
     fun run(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         var dropped = false
+        var prUrl: String? = null
         val result: AgentResult = try {
             runAgent(claimed, assignment)
         } catch (e: FixDroppedException) {
             dropped = true
             AgentResult(AgentOutcome.CANCELED, failureReason = e.reason, agentStarted = false)
+        } catch (e: PullRequestExistsException) {
+            prUrl = e.prUrl
+            AgentResult(AgentOutcome.CANCELED, failureReason = e.message, agentStarted = false)
         }
         // agent의 결과는 아직 memory에만 있다. DB에 닿을 때까지 기다린다.
         outageWaiter.save(isSaved = { taskAttemptRepository.isEnded(claimed.attempt.id) }) {
@@ -44,6 +49,7 @@ class AttemptRunner(
             // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
             when {
                 dropped -> fixFinisher.finish(claimed.task, FixResult.DROPPED)
+                prUrl != null -> pullRequestLinker.link(claimed.task, prUrl)
                 result.outcome == AgentOutcome.SUCCEEDED -> {}
                 // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
                 result.outcome == AgentOutcome.LIMIT_EXCEEDED -> taskMover.move(claimed.task, TaskStatus.QUEUED)
@@ -67,6 +73,8 @@ class AttemptRunner(
                 agentRunner.run(job)
             }
         } catch (e: FixDroppedException) {
+            throw e
+        } catch (e: PullRequestExistsException) {
             throw e
         } catch (e: Exception) {
             // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
