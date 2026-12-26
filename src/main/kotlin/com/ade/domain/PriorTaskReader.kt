@@ -15,7 +15,7 @@ class PriorTaskReader(
     // 바로 앞의 작업이 아니라 이어진 것의 맨 앞이다. 다른 작업을 기다리지 않는 작업은 결과에 없다.
     fun findBlockers(tasks: List<Task>): Map<TaskId, PriorTask> {
         val blocked: Set<TaskId> = taskBoardRepository.findBlocked(tasks.map { it.id })
-        // 그 작업이 막고 있는 것들. 앞으로 한 칸씩 옮겨 간다. after는 접수할 때 이미 있던 작업이라 돌고 돌지 않는다.
+        // 그 작업이 막고 있는 것들. 앞으로 한 칸씩 옮겨 간다. after는 접수할 때 이미 있던 작업이고, 나중에 바꿀 때는 TaskSequencer가 확인해 돌고 돌지 않는다.
         var waiting: Map<TaskId, List<TaskId>> = tasks.filter { it.id in blocked }.groupBy({ checkNotNull(it.after) }, { it.id })
         val found: MutableMap<TaskId, PriorTask> = mutableMapOf()
         while (waiting.isNotEmpty()) {
@@ -35,6 +35,10 @@ class PriorTask(
     val task: Task,
     val pullRequestState: PullRequestState?,
 ) {
+    // 뒤의 작업을 시작할 수 있다. TaskSql.PRIOR_ENDED와 같아야 한다.
+    val isDone: Boolean
+        get() = task.status == TaskStatus.NO_CHANGES || pullRequestState == PullRequestState.MERGED
+
     // 그대로 두면 끝나지 않아 뒤의 작업도 시작하지 않는다. PR이 열려 있으면 고치다 실패했어도 병합할 수 있다.
     val isStopped: Boolean
         get() = pullRequestState == PullRequestState.CLOSED || (pullRequestState == null && (task.status == TaskStatus.FAILED || task.status == TaskStatus.CANCELED))

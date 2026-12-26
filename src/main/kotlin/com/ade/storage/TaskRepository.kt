@@ -58,6 +58,20 @@ class TaskRepository(
     // 순서는 정해져 있지 않다.
     fun findAll(ids: List<TaskId>): List<Task> = taskJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
 
+    // 그 이슈에 맡긴 작업 모두. 오래된 것부터다.
+    fun findAll(repo: String, issueNumber: Int): List<Task> = taskJpaRepository.findByRepoAndIssueNumberOrderByCreatedAt(repo, issueNumber).map { it.toDomain() }
+
+    // 그 번호의 PR을 연 작업.
+    fun findByPullRequest(repo: String, number: Int): Task? = taskJpaRepository.findByPullRequest(repo, number)?.toDomain()
+
+    // 그 작업들을 먼저 끝나야 할 작업으로 둔 작업. 상태를 가리지 않는다.
+    fun findWaitingFor(ids: List<TaskId>): List<Task> = taskJpaRepository.findByAfterTaskIdInOrderByCreatedAt(ids.map { it.value }).map { it.toDomain() }
+
+    // 그 작업들이 prior를 기다리게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    fun changePrior(ids: List<TaskId>, prior: TaskId) {
+        taskJpaRepository.changePrior(ids.map { it.value }, prior.value)
+    }
+
     // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
     fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
         taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)

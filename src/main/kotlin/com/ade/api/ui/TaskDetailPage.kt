@@ -118,7 +118,7 @@ class StopDetail(
         fun of(blocker: PriorTask) = StopDetail(
             id = blocker.task.id.value,
             reason = "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다.",
-            remedy = if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 이 작업을 취소하고 새로 맡깁니다."
+            remedy = if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
             else "그 작업을 다시 맡겨 끝나면 이어 갑니다. 그만둘 것이면 이 작업을 취소하고 새로 맡깁니다.",
         )
     }

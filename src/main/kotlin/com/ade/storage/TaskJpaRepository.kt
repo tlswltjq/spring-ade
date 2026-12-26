@@ -14,6 +14,17 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
         statuses: Collection<String>,
     ): TaskEntity?
 
+    fun findByRepoAndIssueNumberOrderByCreatedAt(repo: String, issueNumber: Int): List<TaskEntity>
+
+    @Query("select t from TaskEntity t join PullRequestEntity p on p.taskId = t.taskId where t.repo = :repo and p.prNumber = :number")
+    fun findByPullRequest(repo: String, number: Int): TaskEntity?
+
+    fun findByAfterTaskIdInOrderByCreatedAt(ids: Collection<String>): List<TaskEntity>
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.afterTaskId = :prior where t.taskId in :ids")
+    fun changePrior(ids: Collection<String>, prior: String): Int
+
     // 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛴다(skip locked).
     @Query("select * from task where id = :id and status = 'QUEUED' for update skip locked", nativeQuery = true)
     fun lockQueued(id: String): TaskEntity?

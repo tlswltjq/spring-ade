@@ -10,6 +10,7 @@ class TaskRetrier(
     private val taskReader: TaskReader,
     private val targetRepositories: TargetRepositories,
     private val taskMover: TaskMover,
+    private val taskSequencer: TaskSequencer,
     private val taskRepository: TaskRepository,
 ) {
     // 동시에 여러 번 와도 하나만 옮긴다. TaskMover가 DB의 상태를 보고 옮긴다.
@@ -22,7 +23,11 @@ class TaskRetrier(
         targetRepositories.get(task.repo)
         try {
             // 사람이 다시 시켰으므로 쓴 금액을 새로 센다.
-            return taskMover.move(task, TaskStatus.QUEUED).also { taskRepository.restartBudget(id) }
+            val retried: Task = taskMover.move(task, TaskStatus.QUEUED)
+            taskRepository.restartBudget(id)
+            // 새로 맡긴 작업도 멈춰 이 작업으로 돌아왔을 수 있다. 그 작업을 기다리던 것들이 이 작업을 기다리게 한다.
+            taskSequencer.follow(retried)
+            return retried
         } catch (e: IllegalTaskTransitionException) {
             // 그사이 다른 요청이 먼저 옮겼다.
             throw TaskNotRetryableException()

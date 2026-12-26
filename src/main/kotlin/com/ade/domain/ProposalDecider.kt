@@ -16,6 +16,7 @@ class ProposalDecider(
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
     private val taskRepository: TaskRepository,
+    private val taskSequencer: TaskSequencer,
     private val clock: Clock,
 ) {
     // scope나 instruction이 null이면 제안의 것을 그대로 쓴다. agentName이 null이면 기본 에이전트다. after가 null이면 제안의 순서대로 기다린다.
@@ -82,7 +83,7 @@ class ProposalDecider(
     // 작업이 이미 끝났어도 새로 만들지 않는다. 에이전트와 순서는 적었을 때만 비교한다. 기본 에이전트는 그사이 바뀌었을 수 있다.
     private fun acceptedBefore(decision: ProposalDecision, scope: String?, instruction: String, agentName: String?, after: TaskId?): Submission {
         val task: Task = decision.taskId?.let { taskRepository.find(it) } ?: throw ProposalAlreadyDecidedException()
-        val same: Boolean = task.scope == scope && task.instruction == instruction && (agentName == null || agentReader.nameOf(task) == agentName) && (after == null || task.after == after)
+        val same: Boolean = task.scope == scope && task.instruction == instruction && (agentName == null || agentReader.nameOf(task) == agentName) && (after == null || taskSequencer.isSameOrder(after, task.after))
         if (!same) throw ProposalAlreadyDecidedException()
         return Submission(task, created = false)
     }

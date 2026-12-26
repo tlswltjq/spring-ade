@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class TaskSubmitter(
     private val taskRepository: TaskRepository,
     private val agentReader: AgentReader,
+    private val taskSequencer: TaskSequencer,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -56,7 +57,7 @@ class TaskSubmitter(
                     if (agentReader.nameOf(active) != order.agentName) {
                         throw DifferentAgentException()
                     }
-                    if (active.after != order.after) {
+                    if (!taskSequencer.isSameOrder(order.after, active.after)) {
                         throw DifferentPriorTaskException()
                     }
                     // 읽은 뒤에 끝났을 수 있다. 잠그고 다시 보아, 끝난 작업에 잇지 않는다.
