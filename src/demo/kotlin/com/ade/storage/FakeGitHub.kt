@@ -17,14 +17,21 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
 // 이 컴퓨터에 띄운 가짜 GitHub REST API. 저장소 octo/sample의 이슈를 돌려주고, PR을 기억한다.
-class FakeGitHub : AutoCloseable {
+// 체험(demo/)도 이것을 쓴다. 그때는 address와 webUrl(화면의 주소)을 정해 준다.
+class FakeGitHub(
+    address: InetSocketAddress = InetSocketAddress("127.0.0.1", 0),
+    private val webUrl: String = "https://github.com",
+) : AutoCloseable {
     // 이슈 번호와 본문. 글쓴이는 저장소의 소유자다.
     val issues: MutableMap<Int, String> = ConcurrentHashMap()
+
+    // 이슈 번호와 제목. 없으면 "제목"이다.
+    val titles: MutableMap<Int, String> = ConcurrentHashMap()
 
     // 받은 PR 생성 요청.
     val pullRequests: MutableList<JsonNode> = CopyOnWriteArrayList()
 
-    // PR의 번호마다 바뀐 값. 없으면 열려 있다. 예: "merged_at" to "2026-01-01T00:00:00Z"
+    // PR의 번호마다 바뀐 값. 없으면 열려 있다. 예: "merged_at" to "2026-01-01T00:00:00Z". 연 때(created_at)도 바꿀 수 있다.
     val changes: MutableMap<Int, Map<String, String>> = ConcurrentHashMap()
 
     // branch의 마지막 commit.
@@ -84,7 +91,7 @@ class FakeGitHub : AutoCloseable {
     var intercept: (HttpExchange) -> Boolean = { true }
 
     private val json: JsonMapper = JsonMapper.builder().build()
-    private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    private val server: HttpServer = HttpServer.create(address, 0)
 
     val url: String = "http://127.0.0.1:${server.address.port}"
 
@@ -102,7 +109,7 @@ class FakeGitHub : AutoCloseable {
             when {
                 path.endsWith("/comments") -> comments(exchange, path.substringBefore("/").toInt())
                 body == null -> exchange.answer(404, mapOf("message" to "Not Found"))
-                else -> exchange.answer(200, mapOf("title" to "제목", "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER"))
+                else -> exchange.answer(200, mapOf("title" to (titles[path.toInt()] ?: "제목"), "body" to body, "user" to mapOf("login" to "octo"), "author_association" to "OWNER"))
             }
         }
         contexts += server.createContext("/repos/octo/sample/pulls") { exchange ->
@@ -118,7 +125,7 @@ class FakeGitHub : AutoCloseable {
                         .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) }
                     check(query["state"] == "all")
                     val found = pullRequests.withIndex().filter { "octo:${it.value["head"].asString()}" == query["head"] }
-                    exchange.answer(200, found.map { mapOf("html_url" to "$PR_URL/${it.index + 1}") })
+                    exchange.answer(200, found.map { mapOf("html_url" to "$webUrl/octo/sample/pull/${it.index + 1}") })
                 }
             }
         }
@@ -172,7 +179,7 @@ class FakeGitHub : AutoCloseable {
         val change: Map<String, String> = changes[number].orEmpty()
         exchange.answer(
             200,
-            mapOf("html_url" to "$PR_URL/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to "2026-01-01T00:00:00Z", "updated_at" to "${Instant.now()}",
+            mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${Instant.now()}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
         )
     }
@@ -194,7 +201,7 @@ class FakeGitHub : AutoCloseable {
     }
 
     private fun describe(number: Int): List<Map<String, Any>> = comments[number].orEmpty().mapIndexed { index, body ->
-        val url: String = (if (number in issues) ISSUE_URL else PR_URL) + "/$number#issuecomment-$index"
+        val url: String = "$webUrl/octo/sample/${if (number in issues) "issues" else "pull"}/$number#issuecomment-$index"
         val writtenAt = "${Instant.parse("2026-01-01T00:00:00Z").plusSeconds(index + 1L)}"
         // 이슈의 댓글은 쓴 때가 맞아야 한다. 서버가 처음 보기 전의 것인지 가린다.
         val time: String = times["$number-$index"]?.takeIf { number in issues || datesPullRequestComments }?.toString() ?: writtenAt
@@ -233,8 +240,13 @@ class FakeGitHub : AutoCloseable {
             val error = mapOf("resource" to "PullRequest", "code" to "custom", "message" to "A pull request already exists for octo:$head.")
             exchange.answer(422, mapOf("message" to "Validation Failed", "errors" to listOf(error)))
         } else {
-            exchange.answer(201, mapOf("html_url" to "$PR_URL/$number"))
+            exchange.answer(201, mapOf("html_url" to "$webUrl/octo/sample/pull/$number"))
         }
+    }
+
+    // 같은 주소에서 다른 것도 내준다.
+    fun serve(path: String, handler: (HttpExchange) -> Unit) {
+        server.createContext(path) { handler(it) }
     }
 
     fun connection(gitUrl: String = ""): GitHubConnection = GitHubConnection(url, gitUrl, TOKEN)

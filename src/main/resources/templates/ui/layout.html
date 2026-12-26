@@ -12,6 +12,7 @@
   <script th:if="${live}" src="/ui/refresh.js" defer></script>
 </head>
 <body>
+<p class="notice" th:if="${@notice.text != null}" th:text="${@notice.text}">체험용 서버입니다.</p>
 <header class="top">
   <a class="brand" href="/ui/tasks">ADE</a>
   <nav><a href="/ui/tasks">작업</a> <a href="/ui/analyses">이슈 분석</a> <a href="/ui/agents">에이전트와 자원</a></nav>

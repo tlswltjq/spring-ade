@@ -1,0 +1,8 @@
+# 필요한 것만 넣는다. 이 폴더의 ade-local.yml에는 진짜 token이 있을 수 있다.
+*
+!gradlew
+!build.gradle.kts
+!settings.gradle.kts
+!gradle
+!src
+!demo

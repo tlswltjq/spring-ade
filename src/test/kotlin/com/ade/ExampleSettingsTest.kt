@@ -4,6 +4,7 @@ import com.ade.domain.ResourceType
 import java.nio.file.Path
 import kotlin.io.path.readText
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -29,6 +30,19 @@ class ExampleSettingsTest {
         assertEquals("" to "main", repository.name to repository.baseBranch)
         assertEquals("./gradlew test", repository.checks.single().run)
         assertEquals("kotlin-backend", properties.defaultAgent)
+    }
+
+    @Test
+    @DisplayName("체험의 설정은 가짜 GitHub와 가짜 token만 쓰고 화면에 가짜라고 적는다. 서버의 기본 설정에는 그런 글이 없다")
+    fun demoUsesOnlyFakes() {
+        val demo: PropertySource<*> = YamlPropertySourceLoader().load("demo", FileSystemResource("demo/settings.yml")).single()
+
+        listOf("api-url", "git-url").forEach { assertEquals("\${ADE_DEMO_GITHUB}", demo.getProperty("ade.github.$it").toString(), it) }
+        assertEquals("not-a-real-token", demo.getProperty("ade.github.token").toString())
+        assertEquals("not-a-real-credential", demo.getProperty("ade.resources[0].credential").toString())
+        assertTrue("모두 가짜입니다" in demo.getProperty("ade.notice").toString())
+        val server: PropertySource<*> = YamlPropertySourceLoader().load("server", FileSystemResource("src/main/resources/application.yml")).single()
+        assertNull(server.getProperty("ade.notice"))
     }
 
     @Test

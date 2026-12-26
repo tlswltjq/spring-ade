@@ -1,0 +1,73 @@
+# token 없이 ADE를 체험한다. 서버, DB, agent의 container는 진짜이고 GitHub와 agent는 가짜다.
+#   docker compose -f demo/compose.yml up -d --build --wait
+#   docker compose -f demo/compose.yml down -v --rmi local    # 지운다.
+# 실제로 쓰는 것은 docker/compose.yml과 docs/running.md다. 이름과 port가 겹치지 않아 함께 띄워도 된다.
+name: ade-demo
+
+services:
+  # 사람이 이슈와 PR을 보는 가짜 GitHub. 서버가 이 container의 network를 함께 써서, 서버의 port도 여기에서 연다.
+  github:
+    image: ade-demo
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+    init: true
+    command: [java, -Xmx128m, -cp, "github/classes:github/lib/*", com.ade.demo.DemoGitHubKt, "http://localhost:${ADE_DEMO_GITHUB_PORT:-8091}", "http://localhost:${ADE_DEMO_PORT:-8090}", sample]
+    ports:
+      - "127.0.0.1:${ADE_DEMO_PORT:-8090}:8080"
+      - "127.0.0.1:${ADE_DEMO_GITHUB_PORT:-8091}:${ADE_DEMO_GITHUB_PORT:-8091}"
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --output, /dev/null, "http://localhost:${ADE_DEMO_GITHUB_PORT:-8091}/octo/sample"]
+      interval: 2s
+      retries: 60
+
+  ade:
+    # 위에서 만든 것이다.
+    image: ade-demo
+    init: true
+    command: [bash, start.sh]
+    network_mode: service:github
+    environment:
+      ADE_DEMO_GITHUB: "http://localhost:${ADE_DEMO_GITHUB_PORT:-8091}"
+      DOCKER_HOST: unix:///work/docker.sock
+    volumes:
+      - work:/work
+    depends_on:
+      db: { condition: service_healthy }
+      docker: { condition: service_healthy }
+      github: { condition: service_healthy }
+    healthcheck:
+      # 에이전트까지 등록해야 작업을 맡길 수 있다.
+      test: [CMD, curl, --fail, --silent, --output, /dev/null, "http://localhost:8080/agents/fake-agent"]
+      interval: 2s
+      retries: 90
+
+  # agent의 container를 띄우는 Docker. 이 컴퓨터의 Docker에 띄우지 않아, 진짜 ADE를 쓰고 있어도 섞이지 않고 지울 때 함께 사라진다.
+  docker:
+    image: docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+    privileged: true
+    command: [dockerd, "--host=unix:///work/docker.sock"]
+    volumes:
+      # 서버와 같은 경로여야 한다. 서버가 넘긴 작업 공간의 경로를 이 container에서 찾는다.
+      - work:/work
+    healthcheck:
+      test: [CMD, docker, "--host=unix:///work/docker.sock", info]
+      interval: 2s
+      retries: 60
+
+  db:
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+    environment:
+      MYSQL_ROOT_PASSWORD: ade
+    # 가짜 GitHub는 끄면 모두 잊는다. DB도 함께 잊어야 서로 어긋나지 않는다.
+    tmpfs: /var/lib/mysql
+    healthcheck:
+      # 처음 띄울 때 잠깐 도는 준비용 MySQL은 TCP로 받지 않는다.
+      test: [CMD, mysqladmin, ping, --host=127.0.0.1, --user=root, --password=ade, --silent]
+      interval: 2s
+      retries: 60
+
+volumes:
+  # 작업 공간과 Docker의 socket. 모두 끄면 비워진다.
+  work:
+    driver_opts: { type: tmpfs, device: tmpfs }

@@ -4,11 +4,11 @@ import com.ade.domain.AgentWork
 import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.GitHubSite
 import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
 import com.ade.domain.RegisteredAgent
-import org.springframework.web.util.UriUtils
 
 // 분석 상세 화면에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class AnalysisDetailPage(
@@ -51,14 +51,14 @@ class AnalysisDetailPage(
 ) {
     companion object {
         // input은 바로 앞에 보냈지만 거절된 것이다.
-        fun of(detail: AnalysisDetail, agents: List<RegisteredAgent>, defaultAgent: String?, input: AnalysisInput, times: Times): AnalysisDetailPage = with(detail.record) {
+        fun of(detail: AnalysisDetail, agents: List<RegisteredAgent>, defaultAgent: String?, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
             val undecided: Int = proposals.count { it.decision == null }
             val taskAgents: List<String> = agents.map { it.profile }.filter { it.executor.work == AgentWork.TASK }.map { it.name }
             AnalysisDetailPage(
                 id = analysis.id.value,
                 repo = analysis.repo,
                 issue = analysis.issueNumber,
-                issueHref = "https://github.com/${analysis.repo}/issues/${analysis.issueNumber}",
+                issueHref = site.issue(analysis.repo, analysis.issueNumber),
                 badge = Badge.of(analysis.status, proposals.size, undecided),
                 canceling = analysis.cancelRequested,
                 cancelable = analysis.status == AnalysisStatus.QUEUED || (analysis.status == AnalysisStatus.RUNNING && !analysis.cancelRequested),
@@ -70,12 +70,12 @@ class AnalysisDetailPage(
                 questions = questions.map { QuestionDetail.of(it, input.answers[it.number], times) },
                 answerable = undecided > 0 && unanswered,
                 unsentAnswers = input.answers.isNotEmpty(),
-                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, times) },
+                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, site, times) },
                 undecided = undecided > 0,
                 agent = listOfNotNull("${analysis.agentName}${agentVersion?.let { " ${it}번 버전" }.orEmpty()}", model).joinToString(),
                 resource = resourceName?.let { name -> listOfNotNull(name, resourceReason).joinToString(". ") },
                 commit = commit?.take(7),
-                commitHref = commit?.let { "https://github.com/${analysis.repo}/commit/$it" },
+                commitHref = commit?.let { site.commit(analysis.repo, it) },
                 calls = modelCalls?.let { "모델 ${it}번, 도구 ${toolCalls ?: 0}번" },
                 usage = usage?.let { UsageTotal.of(it.models, running = false, complete = it.complete) },
                 charged = chargedUsd?.let { usd(it) },
@@ -144,7 +144,7 @@ class ProposalDetail(
     val unsent: ProposalForm?,
 ) {
     companion object {
-        fun of(record: ProposalRecord, analysis: AnalysisRecord, agents: List<String>, defaultAgent: String?, form: ProposalForm?, times: Times): ProposalDetail = with(record.proposal) {
+        fun of(record: ProposalRecord, analysis: AnalysisRecord, agents: List<String>, defaultAgent: String?, form: ProposalForm?, site: GitHubSite, times: Times): ProposalDetail = with(record.proposal) {
             val prior: ProposalRecord? = analysis.findPrior(record)
             val chosen: String = form?.agent ?: defaultAgent.orEmpty()
             val blocked: String? = when {
@@ -159,7 +159,7 @@ class ProposalDetail(
                 scope = scope,
                 instruction = instruction,
                 reason = reason,
-                files = evidenceFiles.map { EvidenceFile.of(it, analysis) },
+                files = evidenceFiles.map { EvidenceFile.of(it, analysis, site) },
                 order = prior?.takeIf { record.decision == null }?.let { "제안 ${it.number}의 PR이 병합된 뒤에 시작합니다." },
                 decision = when (record.decision?.type) {
                     ProposalDecisionType.ACCEPTED -> Badge("맡김", "good")
@@ -187,9 +187,9 @@ class EvidenceFile(
     val href: String?,
 ) {
     companion object {
-        fun of(path: String, analysis: AnalysisRecord) = EvidenceFile(
+        fun of(path: String, analysis: AnalysisRecord, site: GitHubSite) = EvidenceFile(
             path = path,
-            href = analysis.commit?.let { commit -> "https://github.com/${analysis.analysis.repo}/blob/$commit/${path.split('/').joinToString("/") { UriUtils.encodePathSegment(it, Charsets.UTF_8) }}" },
+            href = analysis.commit?.let { site.file(analysis.analysis.repo, it, path) },
         )
     }
 }

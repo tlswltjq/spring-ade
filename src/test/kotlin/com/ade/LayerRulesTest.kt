@@ -39,6 +39,8 @@ import org.springframework.transaction.support.TransactionOperations
 class LayerRulesTest {
     private val classes: JavaClasses = ClassFileImporter()
         .withImportOption(ImportOption.DoNotIncludeTests())
+        // 가짜 GitHub(src/demo)는 서버의 코드가 아니다.
+        .withImportOption { !it.contains("/kotlin/demo/") }
         .importPackages("com.ade")
 
     @Test

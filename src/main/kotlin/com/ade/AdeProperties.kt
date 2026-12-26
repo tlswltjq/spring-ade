@@ -29,6 +29,8 @@ class AdeProperties(
     val anthropic: Anthropic = Anthropic(),
     // 모델의 이름과 가격. API는 금액을 알려 주지 않아 여기의 값으로 계산한다.
     val modelPrices: Map<String, Price> = emptyMap(),
+    // 모든 화면의 위에 보여 줄 글. 예: 체험용 서버라는 안내(demo/).
+    val notice: String? = null,
 ) {
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
@@ -81,6 +83,7 @@ class AdeProperties(
 
     class GitHub(
         val apiUrl: String = "https://api.github.com",
+        // clone하고 push하는 주소의 앞부분. 화면의 이슈와 PR link도 이 주소로 연다.
         val gitUrl: String = "https://github.com",
         // 이슈 쓰기, 코드 쓰기, PR 쓰기, Actions 읽기 권한이 필요하다. worker를 끄지 않으면 적는다.
         val token: String? = null,

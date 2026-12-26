@@ -5,6 +5,7 @@ import com.ade.application.CancelTask
 import com.ade.application.GetTask
 import com.ade.application.GetTaskBoard
 import com.ade.application.RetryTask
+import com.ade.domain.GitHubSite
 import com.ade.domain.TaskFilter
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
@@ -24,6 +25,7 @@ class TaskPageController(
     private val getTask: GetTask,
     private val cancelTask: CancelTask,
     private val retryTask: RetryTask,
+    private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
     @GetMapping("/", "/ui")
@@ -38,14 +40,14 @@ class TaskPageController(
         model: Model,
     ): String {
         val filter = TaskFilter(repo?.ifBlank { null }, stage, maxOf(page, 1) - 1)
-        model.addAttribute("page", TaskListPage.of(getTaskBoard.execute(filter), filter, Times(clock)))
+        model.addAttribute("page", TaskListPage.of(getTaskBoard.execute(filter), filter, gitHubSite, Times(clock)))
         return "ui/tasks"
     }
 
     // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
     @GetMapping("/ui/tasks/{id}")
     fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
-        model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id)), Times(clock)))
+        model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id)), gitHubSite, Times(clock)))
         model.addAttribute("error", ErrorCode.entries.find { it.code == error }?.detail)
         return "ui/task"
     }
