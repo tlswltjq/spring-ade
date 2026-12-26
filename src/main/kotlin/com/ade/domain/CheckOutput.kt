@@ -10,28 +10,30 @@ class CheckOutput(text: String) {
     // 없는 버전(404)이나 proxy가 막은 주소(403)는 고친 코드의 잘못일 수 있어 넣지 않는다. 다른 실패가 함께 있으면 그것이 먼저다.
     val isDownloadFailure: Boolean = failures.isEmpty() && (isDependencyUnavailable() || isGradleUnavailable())
 
-    // maxLength자까지 줄인다. 끝부분만 남기면 테스트가 끝난 뒤의 log에 밀려 실패한 테스트의 이름이 사라지므로, 그것을 앞에 붙인다.
+    // maxLength(500 이상)자까지 줄인다. 끝부분만 남기면 테스트가 끝난 뒤의 log에 밀려 실패한 테스트의 이름이 사라지므로, 그것을 앞에 붙인다.
     fun summary(maxLength: Int): String {
         val trimmed: String = withoutAdvice().joinToString("\n").trim()
-        val tail: String = trimmed.takeLast(maxLength)
+        val tail: String = lastOf(trimmed, maxLength)
         if (failures.all { it.title in tail }) return tail
 
         val hidden: List<Failure> = trimmed.takeLast(maxLength / 2).let { sure -> failures.filter { it.title !in sure } }
         val head: String = describe(hidden, maxLength / 2 - SEPARATOR.length)
-        return head + SEPARATOR + trimmed.takeLast(maxLength - head.length - SEPARATOR.length)
+        return head + SEPARATOR + lastOf(trimmed, maxLength - head.length - SEPARATOR.length)
     }
+
+    // 글자 하나가 둘로 나뉘는 곳(이모지)에서 자르지 않는다.
+    private fun lastOf(text: String, length: Int): String = text.takeLast(length).dropWhile { it.isLowSurrogate() }
 
     // 이유까지 적고, 다 들어가지 않으면 이름만, 그래도 넘치면 들어가는 만큼 적고 나머지를 센다.
     private fun describe(failures: List<Failure>, maxLength: Int): String {
         val full: String = failures.joinToString("\n") { listOfNotNull(it.title, it.reason).joinToString("\n") }
         if (full.length <= maxLength) return full
-        val titles: List<String> = failures.map { it.title }
-        for (count: Int in titles.size downTo 1) {
-            val rest: String = if (count < titles.size) "\n외 ${titles.size - count}개" else ""
-            val text: String = titles.take(count).joinToString("\n") + rest
-            if (text.length <= maxLength) return text
+        // 긴 것 하나가 나머지를 밀어내지 않게 한다.
+        val titles: List<String> = failures.map { if (it.title.length <= MAX_TITLE_LENGTH) it.title else it.title.take(MAX_TITLE_LENGTH).dropLastWhile(Char::isHighSurrogate) + "…" }
+        val texts: Sequence<String> = (titles.size downTo 1).asSequence().map { count ->
+            titles.take(count).joinToString("\n") + if (count < titles.size) "\n외 ${titles.size - count}개" else ""
         }
-        return titles.first().take(maxLength - 1) + "…"
+        return texts.first { it.length <= maxLength }
     }
 
     // "GatewayTest > 이름 FAILED"와 그 아래의 이유, "e: file:///..."로 시작하는 compile 오류. "> Task :test FAILED"는 세지 않는다.
@@ -57,7 +59,7 @@ class CheckOutput(text: String) {
     // Gradle을 띄우기 전에 그것을 받는 프로그램(gradlew)이 실패했다.
     private fun isGradleUnavailable(): Boolean =
         lines.none { it.startsWith(REASON) } && lines.any { "at org.gradle.wrapper." in it } &&
-            lines.any { it.startsWith("Exception in thread \"main\"") && TEMPORARY.containsMatchIn(it) }
+            lines.any { (it.startsWith("Exception in thread \"main\"") || it.startsWith("Caused by: ")) && TEMPORARY.containsMatchIn(it) }
 
     // "* Try:"와 그 아래의 도움말은 어느 실패에나 같다.
     private fun withoutAdvice(): List<String> {
@@ -75,13 +77,14 @@ class CheckOutput(text: String) {
         private const val REASON = "* What went wrong:"
         private const val CAUSE_LINES = 4
         private const val MAX_FAILURES = 1000
+        private const val MAX_TITLE_LENGTH = 200
 
         private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) """)
         // proxy가 받는 곳의 이름을 풀지 못하거나 거기에 닿지 못하면 자기 인증서로 답해, 여기서는 인증서 오류(PKIX)로 보인다(docker/proxy/squid.conf).
         private val TEMPORARY = Regex(
             """[Ss]tatus code (?:429|5\d\d) |response code: (?:429|5\d\d) |refused by proxy: HTTP/[\d.]+ 5\d\d|Proxy returns "HTTP/[\d.]+ 5\d\d""" +
                 """|[Tt]imed out|SocketTimeoutException|Connection re(?:set|fused)|ConnectException|terminated the handshake""" +
-                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host|PKIX path building failed""",
+                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host|PKIX path building failed|failed to respond|Unexpected end of file from server""",
         )
     }
 }

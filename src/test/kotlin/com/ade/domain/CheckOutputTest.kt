@@ -44,6 +44,11 @@ class CheckOutputTest {
         (1..5).forEach { assertTrue("GatewayTest > ${it}번째 경로를 넘긴다 FAILED" in five, five) }
         val many: String = CheckOutput(output(100)).summary(700)
         assertTrue(Regex("외 \\d+개").containsMatchIn(many) && many.length <= 700, many)
+        // 긴 이름 하나가 나머지를 가리지 않는다.
+        val long: String = CheckOutput("e: ${"긴 오류".repeat(200)}\n${output(2)}\n${"끝".repeat(700)}").summary(700)
+        (1..2).forEach { assertTrue("${it}번째 경로를 넘긴다 FAILED" in long, long) }
+        // 이모지의 가운데에서 자르지 않는다.
+        assertEquals("🎮".repeat(349) + "끝", CheckOutput("🎮".repeat(400) + "끝").summary(700))
     }
 
     @Test
@@ -71,7 +76,9 @@ class CheckOutputTest {
             TOO_MANY_REQUESTS.replace("429 from server: Too Many Requests", "503 from server: Service Unavailable"),
             TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "Read timed out"),
             TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException"),
+            TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "repo.maven.apache.org:443 failed to respond"),
             WRAPPER_UNREACHABLE,
+            WRAPPER_TIMEOUT,
         ).forEach { assertTrue(CheckOutput(it).isDownloadFailure, it) }
     }
 
@@ -135,6 +142,12 @@ class CheckOutputTest {
             > There are 2 more failures with identical causes.
 
             BUILD FAILED in 10s
+        """.trimIndent()
+
+        private val WRAPPER_TIMEOUT: String = """
+            Exception in thread "main" java.io.IOException: Downloading from https://services.gradle.org/distributions/gradle-9.9.3-bin.zip failed: timeout (10000ms)
+            	at org.gradle.wrapper.Install.forceFetch(SourceFile:4)
+            Caused by: java.net.SocketTimeoutException: Read timed out
         """.trimIndent()
 
         private val WRAPPER_UNREACHABLE: String = """
