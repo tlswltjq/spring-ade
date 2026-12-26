@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
+import com.ade.domain.AgentRuntime
 import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
@@ -35,9 +36,13 @@ class AdeConfiguration {
         TargetRepositories(
             properties.repositories.map { repository ->
                 val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit) }
-                TargetRepository(repository.name, repository.baseBranch, repository.image ?: properties.container.image, checks)
+                TargetRepository(repository.name, repository.baseBranch, runtimeOf(repository, properties.container), checks)
             },
         )
+
+    // 점검(preflight)도 같은 것을 쓴다.
+    fun runtimeOf(repository: AdeProperties.Repository, container: AdeProperties.Container) =
+        AgentRuntime(repository.image ?: container.image, repository.setup?.trim(), repository.allowedHosts?.toSet())
 
     @Bean
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions, properties.worker.outageLimit)

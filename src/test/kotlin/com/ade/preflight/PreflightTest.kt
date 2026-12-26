@@ -1,7 +1,9 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
+import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
+import com.ade.testRuntime
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.math.BigDecimal
@@ -32,6 +34,24 @@ class PreflightTest(
     @DisplayName("맞게 적었으면 통과한다")
     fun acceptsSettings() {
         assertEquals(listOf("OK 저장소 1개, 자원 1개"), check(AdeProperties(listOf(repository), listOf(resource), defaultAgent = "agent", github = gitHub, workspace = workspace)))
+    }
+
+    @Test
+    @DisplayName("저장소에 적은 설치 명령과 주소의 모양을 본다")
+    fun checksRuntimeOfRepository() {
+        fun failures(setup: String?, vararg hosts: String): List<String> = check(
+            AdeProperties(
+                listOf(AdeProperties.Repository("octo/sample", "main", setup = setup, allowedHosts = hosts.toList(), checks = repository.checks)),
+                listOf(resource), defaultAgent = "agent", github = gitHub, workspace = workspace,
+            ),
+        ).filter { it.startsWith("FAIL") }
+
+        assertEquals(emptyList<String>(), failures("mise use --global node@24\n", "registry.npmjs.org"))
+        assertEquals(listOf("FAIL ade.repositories의 setup이 비어 있습니다."), failures(" "))
+        assertEquals(
+            listOf("FAIL ade.repositories의 allowed-hosts에는 registry.npmjs.org처럼 주소의 이름만 적습니다: https://pypi.org, .org, a.b c.d, a.b:8443, npm"),
+            failures(null, "https://pypi.org", ".org", "a.b c.d", "registry.npmjs.org", "a.b:8443", "npm"),
+        )
     }
 
     @Test
@@ -232,9 +252,13 @@ class PreflightTest(
     @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
     fun distrustsMissingValues() {
         val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200 404", "allowed.codex" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
-        fun failures(values: Map<String, String>): List<String> {
+        val disguise: Disguise? = Disguise.of(testRuntime())
+        fun findings(values: Map<String, String>, disguise: Disguise?): List<Finding> {
             temp.resolve("created.txt").writeText("from container\n")
-            return ProbeResult("ade-agent", listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
+            return ProbeResult("ade-agent", "ade-proxy", disguise, listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings()
+        }
+        fun failures(values: Map<String, String>): List<String> {
+            return findings(values, disguise).filter { it.level == Level.FAIL }.map { it.message }
         }
 
         assertEquals(emptyList<String>(), failures(good))
@@ -243,6 +267,8 @@ class PreflightTest(
         assertTrue(failures(good + ("denied" to "403 503")).single().contains("격리되지 않습니다"))
         assertTrue(failures(good + ("denied" to "403 000")).single().contains("확인하지 못했습니다"))
         assertTrue(failures(good + ("disguised" to "200 200")).single().endsWith("열려 있는 것: 허용한 주소인 척한 다른 사이트"))
+        // 그 저장소의 주소로는 볼 수 없는 것도 통과로 적지 않는다. DB는 이 값들에 없어 늘 주의다.
+        assertEquals(listOf(1, 2), listOf(disguise, Disguise.of(AgentRuntime("image", allowedHosts = setOf("proxy.golang.org")))).map { type -> findings(good, type).count { it.level == Level.WARN } })
         // 인터넷이 안 되면 proxy가 200으로 답해도 통과가 아니다.
         assertTrue(failures(good + ("behind" to "200 000")).single().contains("확인하지 못했습니다"))
         assertTrue(failures(good + ("allowed.claude" to "200 000")).single().contains("연결하지 못했습니다"))

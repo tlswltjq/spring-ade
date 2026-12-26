@@ -5,6 +5,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
@@ -93,11 +94,21 @@ class FakeWorkerConfiguration {
 
     @Bean
     @Primary
-    fun fakeAgentContainers(): AgentContainers = object : AgentContainers {
-        override fun verifyEnvironment() {}
+    fun fakeAgentContainers(): FakeAgentContainers = FakeAgentContainers()
+}
 
-        override fun removeAll(): Int = 0
-    }
+class FakeAgentContainers : AgentContainers {
+    // 저장소의 실행 환경을 준비할 때마다 부른다.
+    @Volatile
+    var onPrepare: () -> Unit = {}
+
+    override fun verifyEnvironment() {}
+
+    override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) = onPrepare()
+
+    override fun removeUnused() {}
+
+    override fun removeAll(): Int = 0
 }
 
 class FakeAgentRunner : AgentRunner {
@@ -459,8 +470,8 @@ class FakeCheckRunner : CheckRunner {
         behavior = { CheckResult(passed = true) }
     }
 
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
-        ran += "$image ${check.directory}: ${check.command}"
+    override fun run(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
+        ran += "${runtime.image} ${check.directory}: ${check.command}"
         return behavior(check)
     }
 }

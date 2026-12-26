@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
@@ -21,7 +22,8 @@ class DockerCheck(
 ) {
     private val properties: AdeProperties = settings.properties
     private val docker = CommandLine("docker", Duration.ofSeconds(30))
-    private val images: Set<String> = settings.repositories.map { it.image ?: properties.container.image }.toSet().ifEmpty { setOf(properties.container.image) }
+    // 저장소가 없으면 docker/compose.yml의 것만 본다.
+    private val runtimes: Set<AgentRuntime> = settings.repositories.map { AdeConfiguration().runtimeOf(it, properties.container) }.toSet().ifEmpty { setOf(AgentRuntime(properties.container.image)) }
 
     fun run(): List<Finding> {
         val root: Path = properties.workspace?.root?.toAbsolutePath()?.normalize()
@@ -38,10 +40,10 @@ class DockerCheck(
         val problems: List<Finding> = containers.environmentProblems().map { fail(it, PREPARE) }
         if (problems.isNotEmpty()) return engine + problems + skipped("격리는 위의 것이 준비된 뒤에 확인합니다.")
         val probe = ContainerProbe(root, containers, databasePort(), targets)
-        return engine + images.flatMap { probe.run(it) }
+        return engine + runtimes.flatMap { probe.run(it) }
     }
 
-    private fun repositories() = TargetRepositories(images.mapIndexed { index, image -> TargetRepository("preflight/$index", "main", image, checks = emptyList()) })
+    private fun repositories() = TargetRepositories(runtimes.mapIndexed { index, runtime -> TargetRepository("preflight/$index", "main", runtime, checks = emptyList()) })
 
     private fun engine(root: Path): List<Finding> {
         // client만 있고 server에 연결되지 않으면 실패한다.

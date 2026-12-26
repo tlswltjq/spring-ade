@@ -52,6 +52,10 @@ class AdeProperties(
         val baseBranch: String,
         // agent와 검증을 실행할 image. 없으면 ade.container.image다.
         val image: String? = null,
+        // 저장소가 쓰는 언어와 도구를 설치하는 명령. image에 있는 JDK 21만 쓰면 적지 않는다.
+        val setup: String? = null,
+        // 라이브러리를 받을 주소. 적으면 모델 API와 이것에만 연결된다. 없으면 docker/proxy/allowed-hosts.txt의 것이다.
+        val allowedHosts: List<String>? = null,
         val checks: List<Check> = emptyList(),
     )
 

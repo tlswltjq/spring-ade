@@ -5,6 +5,7 @@ import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
+import com.ade.testRuntime
 import com.ade.testAttempt
 import java.nio.file.Files
 import java.nio.file.Path
@@ -63,7 +64,7 @@ class ContainerCheckRunnerTest(
         Files.createDirectories(directory.resolve("empty/src"))
 
         listOf("gone", "empty").forEach {
-            assertNull(runner.run(testAttempt(), workspace, "some-image", CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
+            assertNull(runner.run(testAttempt(), workspace, testRuntime("some-image"), CheckRun(it, "true", Duration.ofSeconds(30)), CancelSignal()), it)
         }
         // 위의 폴더가 바뀌었어도 같다. 실행하지 않은 것으로 보면 검증 없이 PR이 열린다.
         listOf("file", "link", "link/src", "file/src").forEach { assertFalse(run("true", it).passed, it) }
@@ -125,5 +126,5 @@ class ContainerCheckRunnerTest(
     }
 
     private fun run(command: String, path: String = ".", timeLimit: Duration = Duration.ofSeconds(30), cancel: CancelSignal = CancelSignal()): CheckResult =
-        checkNotNull(runner.run(testAttempt(), workspace, "some-image", CheckRun(path, command, timeLimit), cancel))
+        checkNotNull(runner.run(testAttempt(), workspace, testRuntime("some-image"), CheckRun(path, command, timeLimit), cancel))
 }
