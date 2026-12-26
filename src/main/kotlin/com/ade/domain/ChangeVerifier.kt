@@ -17,6 +17,7 @@ class ChangeVerifier(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val attemptRejecter: AttemptRejecter,
+    private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -34,11 +35,17 @@ class ChangeVerifier(
             if (runs.isNotEmpty()) workspaceManager.removeIgnoredFiles(task)
 
             runs.firstNotNullOfOrNull { run ->
-                val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run, claimed.cancel)
-                log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
+                val result: CheckResult? = outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
-                if (result?.passed == false) failure(run, result) else null
+                if (result?.passed == false) describe("검증에 실패했습니다.", run, result) else null
             }
+        } catch (e: DownloadUnavailableException) {
+            // agent의 결과는 버리지 않는다. 다시 맡기면 agent를 실행하지 않고 검증부터 한다.
+            when {
+                claimed.cancel.isReceived -> taskMover.move(task, TaskStatus.CANCELED)
+                else -> taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.CHECK_NOT_RUN, e.message.orEmpty()))
+            }
+            return false
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
@@ -58,14 +65,25 @@ class ChangeVerifier(
         return true
     }
 
+    // 라이브러리를 받지 못해 실패했으면 DownloadUnavailableException이다. 고친 코드가 잘못됐는지는 아직 모른다.
+    private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? {
+        val task: Task = claimed.task
+        val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run, claimed.cancel)
+        log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
+        if (result?.passed == false && !claimed.cancel.isReceived && CheckOutput(result.output).isDownloadFailure) {
+            throw DownloadUnavailableException(describe("검증에 쓸 라이브러리를 받지 못했습니다. 다시 맡기면 검증부터 합니다.", run, result))
+        }
+        return result
+    }
+
     private fun outcome(result: CheckResult?): String = when {
         result == null -> "폴더가 없어 실행하지 않음"
         result.passed -> "통과"
         else -> result.reason.orEmpty()
     }
 
-    private fun failure(run: CheckRun, failed: CheckResult): String =
-        "검증에 실패했습니다. ${run.directory}에서 ${run.command}: ${failed.reason}\n${failed.output.takeLast(MAX_OUTPUT_LENGTH)}"
+    private fun describe(message: String, run: CheckRun, failed: CheckResult): String =
+        "$message ${run.directory}에서 ${run.command}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
 
     companion object {
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.

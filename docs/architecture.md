@@ -135,12 +135,12 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 이 작업의 PR이 이미 있는데 처음부터 다시 맡겼으면 `TaskPreparer`가 agent를 실행하지 않고 그 PR을 잇는다. push하면 PR의 branch를 덮어쓴다.
 - `BackupRestoreTest`가 진짜 서버를 작업하는 중에 백업하고 되돌려 확인한다. `./gradlew crashTest`에 들어 있다.
 
-### GitHub나 DB에 닿지 않으면
+### GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면
 
 서버는 켜져 있는데 밖이 끊긴 때다. worker가 작업을 쥔 채 `OutageWaiter`로 기다렸다가 다시 한다. 1초부터 1분까지 간격을 늘리고, GitHub가 기다리라고 한 시간은 지킨다.
 
-- 기다리는 곳은 agent를 준비할 때(`TaskPreparer`), push할 때(`TaskDeliverer`), 분석을 준비할 때(`IssueAnalyzer`), agent와 분석의 결과를 저장할 때(`AttemptRunner`, `AnalysisFinisher`)다. 결과를 저장하는 것은 커밋됐는데 답만 받지 못했을 수 있어, 다시 하기 전에 이미 저장됐는지 본다.
-- 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다.
+- 기다리는 곳은 agent를 준비할 때(`TaskPreparer`), push할 때(`TaskDeliverer`), 검증에 쓸 라이브러리를 받지 못했을 때(`ChangeVerifier`), 분석을 준비할 때(`IssueAnalyzer`), agent와 분석의 결과를 저장할 때(`AttemptRunner`, `AnalysisFinisher`)다. 결과를 저장하는 것은 커밋됐는데 답만 받지 못했을 수 있어, 다시 하기 전에 이미 저장됐는지 본다.
+- 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. 밖이 통째로 끊겨 Gradle plugin부터 받지 못한 것은 없는 plugin과 문구가 같아 가리지 못하고, 검증 실패로 끝난다.
 - 그 밖의 단계를 저장하지 못하면 `RUNNING`으로 남고, `AbandonedTaskRecoverer`가 1분마다 찾아 검증부터 다시 하게 한다.
 - PR 열기, PR과 댓글 읽기, 답 달기는 기다리지 않는다. 1분마다 다시 돈다.
 - `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
@@ -239,8 +239,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
 | --- | --- | --- | --- |
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
-| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB에 닿지 않은 것, 사용 한도, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. PR을 열기 전의 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
-| GitHub나 DB에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. 그동안 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
+| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. PR을 열기 전의 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
+| GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. 그동안 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |
 | PR 하나에서 CI 실패를 2번까지 스스로 고친다. 댓글로 시키면 다시 센다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. 다른 CI 서비스를 보려면 `CiRuns`의 구현을 더한다 | 낮다 |
 | 저장소에 권한이 있는 사람이 `/ade`로 시작하는 글을 쓰면 횟수의 상한 없이 agent를 실행한다. 받았다는 표시는 하지 않고 끝나면 댓글로 답한다 ([#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 다른 말로 시키고 싶거나, 함께 쓰는 사람이 많아 token이 걱정될 때 | `Remark`, `ReviewFixStarter` | 낮다 |

@@ -76,6 +76,12 @@ class GitHubUnavailableException(
     cause: Exception? = null,
 ) : TaskPreparationException("GitHub에 닿지 않거나 호출 한도에 걸려 그만두었습니다. 다시 맡겨 주세요.", detail, cause)
 
+// 검증에 쓸 라이브러리나 Gradle을 받지 못했다. 받는 곳에 닿지 않거나 호출 한도에 걸렸다. 기다렸다가 다시 하면 된다(OutageWaiter).
+class DownloadUnavailableException(
+    // 작업의 실패 이유. 어느 검증이 어떻게 실패했는지까지 적는다.
+    reason: String,
+) : RuntimeException(reason)
+
 // agent를 띄우지 못했다. 예: Docker가 꺼졌다. token을 쓰지 않은 것이 확실할 때만 던진다.
 class AgentNotStartedException(cause: Exception) : RuntimeException(cause)
 

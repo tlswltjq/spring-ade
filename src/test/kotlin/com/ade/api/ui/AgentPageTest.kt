@@ -100,7 +100,7 @@ class AgentPageTest(
     fun registersAndEdits() {
         assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "timeLimitMinutes" to "3e1", "model" to " m1 ", "selection" to "FIXED", "resources" to "claude-main\r\n", "role" to "")))
         val first: AgentProfile = getAgents.execute().single().profile
-        assertEquals("backend m1 null 30 5 [claude-main] null 6", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
+        assertEquals("backend m1 null 30 5 [claude-main] null 8", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
 
         registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
         val full = AgentProfile(
