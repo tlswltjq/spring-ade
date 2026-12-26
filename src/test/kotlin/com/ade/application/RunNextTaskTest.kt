@@ -803,6 +803,8 @@ class RunNextTaskTest(
         assertEquals("QUEUED|-|-", task("tsk_1"))
         val finishedAt: Instant = checkNotNull(getTask.execute(TaskId("tsk_1")).history.attempts.single().finishedAt)
         assertTrue(finishedAt < endedAt.plusMillis(500)) { "$endedAt $finishedAt" }
+        // 끊긴 연결을 바로 알아채 기다리지 않고 저장했을 수 있다. 그래도 초기화는 기다린다.
+        Thread.sleep(maxOf(Duration.between(Instant.now(), endedAt.plusMillis(500)).toMillis() + 1, 0))
         assertTrue(runNextTask.execute())
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
     }

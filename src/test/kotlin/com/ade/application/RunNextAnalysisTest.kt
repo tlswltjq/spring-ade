@@ -120,18 +120,26 @@ class RunNextAnalysisTest(
     }
 
     @Test
-    @DisplayName("GitHub에 닿지 않으면 기다렸다가 이어 하고, 모델의 답을 받은 순간 DB가 끊겼으면 다시 닿을 때 저장한다")
+    @DisplayName("GitHub에 닿지 않으면 기다렸다가 이어 하고, 모델의 답을 받은 순간 DB가 끊겼으면 다시 닿을 때 저장한다. 끝난 때는 답을 받은 때다")
     fun waitsForOutages() {
         val id: AnalysisId = submit(1)
         var takes = 0
         snapshots.onTake = { if (takes++ == 0) throw GitHubUnavailableException("502") }
-        model.onSend = { mysql.cutConnections() }
+        lateinit var answeredAt: Instant
+        model.onSend = {
+            mysql.cutConnections()
+            answeredAt = Instant.now()
+        }
         model.replies += reply("submit_plan", """{"summary":"이미 되어 있다","questions":[],"proposals":[]}""")
 
         runNextAnalysis.execute()
 
         assertEquals(2, takes)
-        with(getAnalysis.execute(id).record) { assertEquals("SUCCEEDED 이미 되어 있다", "${analysis.status} $summary") }
+        with(getAnalysis.execute(id).record) {
+            assertEquals("SUCCEEDED 이미 되어 있다", "${analysis.status} $summary")
+            // 다시 저장하기까지 1초를 기다린다(OutageWaiter).
+            assertTrue(finishedAt!! < answeredAt.plusMillis(900)) { "$answeredAt $finishedAt" }
+        }
     }
 
     @Test

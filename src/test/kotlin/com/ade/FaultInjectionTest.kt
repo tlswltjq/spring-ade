@@ -43,6 +43,12 @@ class FaultInjectionTest(
     // 병합하거나 닫은 PR의 번호.
     private val ended: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+    // 병합한 PR의 번호와 그때.
+    private val merged: MutableMap<Int, Instant> = mutableMapOf()
+
+    // agent가 일부러 틀리게 고치는 이슈의 번호.
+    private val broken: MutableSet<Int> = mutableSetOf()
+
     // 댓글로 시킨 PR의 번호와 그 횟수.
     private val requests: MutableMap<Int, Int> = mutableMapOf()
 
@@ -174,7 +180,9 @@ class FaultInjectionTest(
             8 -> open.randomOrNull(random)?.let { real.commitAsPerson(branch(it), "person-${random.nextInt(1_000_000)}.txt") }
             9 -> open.randomOrNull(random)?.let {
                 ended += it
-                gitHub.changes[it] = mapOf((if (random.nextBoolean()) "merged_at" else "closed_at") to "2026-01-02T00:00:00Z")
+                val merges: Boolean = random.nextBoolean()
+                if (merges) merged[it] = Instant.now()
+                gitHub.changes[it] = mapOf((if (merges) "merged_at" else "closed_at") to "2026-01-02T00:00:00Z")
             }
             10 -> real.rows("select id from task where status in ('RUNNING', 'QUEUED')").randomOrNull(random)?.let { send("/tasks/${it.single()}/cancel") }
             11 -> real.rows("select id from task where status in ('FAILED', 'CANCELED')").randomOrNull(random)?.let { send("/tasks/${it.single()}/retry") }
@@ -194,6 +202,7 @@ class FaultInjectionTest(
 
     private fun comment(issue: Int, kind: String, text: String = "/ade") {
         commented += issue
+        if (kind == BREAKS) broken += issue
         gitHub.issues[issue] = "할 일\n\nfake-claude: $kind"
         gitHub.comment(issue, text)
     }
@@ -242,8 +251,14 @@ class FaultInjectionTest(
         // 검증에 실패한 것은 이어서 고치느라 다시 실행한다.
         assertEquals(emptyList<Any>(), real.rows("select concat_ws('|', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' and check_failure is null group by task_id, fix_number having count(*) > 1"))
 
-        // 앞의 작업이 끝나기 전에 시작한 것은 없다.
+        // 맞게 고친 것은 검증이 실패하지 않는다.
+        val failedChecks: Set<Int> = real.rows("select distinct t.issue_number from task t join task_attempt a on a.task_id = t.id where a.check_failure is not null").map { it.single().toInt() }.toSet()
+        assertEquals(emptySet<Int>(), failedChecks - broken)
+
+        // 앞의 작업이 끝나기 전에 시작한 것은 없다. 앞의 PR을 나중에 병합했을 수도 있어 때도 견준다.
         assertEquals(emptyList<Any>(), real.rows("select t.id from task t $PRIOR where t.after_task_id is not null and not $PRIOR_ENDED and exists (select 1 from task_attempt a where a.task_id = t.id)"))
+        real.rows("select concat_ws('|', t.id, pr.pr_number, date_format(min(a.started_at), '%Y-%m-%dT%H:%i:%s.%fZ')) from task t $PRIOR join task_attempt a on a.task_id = t.id where pr.pr_number is not null group by t.id, pr.pr_number")
+            .forEach { (id, number, startedAt) -> assertTrue(Instant.parse(startedAt) >= merged.getValue(number.toInt())) { "$id: 앞의 PR $number 병합 ${merged[number.toInt()]}, 시작 $startedAt" } }
 
         assertEquals(gitHub.pullRequests.size, gitHub.pullRequests.map { it["head"].asString() }.distinct().size)
         for (number: Int in gitHub.pullRequests.indices.map { it + 1 }) {
@@ -278,7 +293,8 @@ class FaultInjectionTest(
         )
 
         // 가짜 claude가 할 일(fake-claude/claude).
-        private val KINDS: List<String> = listOf("works", "works", "success", "limits-sometimes", "no-changes", "error", "dies", "breaks-sometimes", "breaks-sometimes")
+        private const val BREAKS = "breaks-sometimes"
+        private val KINDS: List<String> = listOf("works", "works", "success", "limits-sometimes", "no-changes", "error", "dies", BREAKS, BREAKS)
         private val AGENT_FAILURES: List<String> = listOf("agent가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
 
         // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
