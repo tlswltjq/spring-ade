@@ -175,7 +175,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | proxy는 TLS를 풀지 않고, 부탁한 주소와 TLS에서 대는 이름(SNI)을 둘 다 본다 | 허용한 주소의 여럿이 CDN에 있다. CDN은 같은 IP에서 TLS의 이름을 보고 다른 고객의 사이트로도 답한다 | TLS를 풀어 주소 전체를 보기. agent의 token과 대화가 proxy에도 보이고, 도구마다 인증서를 넣어야 한다 |
-| 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다 | |
+| 검증은 서버가 새 container에서 한다 ([#14](https://github.com/tlswltjq/spring-ade/issues/14)) | agent가 통과했다고 한 말과, agent가 만들어 둔 build 결과를 믿지 않는다. 받아 둔 Gradle과 의존성도 agent와 나눈다 | agent와 volume을 함께 쓰기. 받는 것은 한 번 줄지만, agent가 바꾼 Gradle이 테스트를 통과한 것으로 만들 수 있다 |
 | DB 테스트는 container 안에서 `mysqld`를 process로 띄워 돌린다. Testcontainers에는 Docker처럼 답하는 작은 서버를 보여 준다 ([#134](https://github.com/tlswltjq/spring-ade/issues/134)) | 대상 저장소의 테스트를 고치지 않고, container에 권한을 하나도 더하지 않는다 | 이 컴퓨터의 Docker socket, Docker-in-Docker. agent가 쓴 코드에 root를 주게 된다 |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |

@@ -51,7 +51,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
+        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
     }
 
     @Test
@@ -169,6 +169,20 @@ class DockerAgentContainersTest(
             val left: String = output.readText()
             listOf("daemon", "init.gradle", "rules", ".claude.json").forEach { assertTrue(left.contains(it), left) }
         }
+    }
+
+    @Test
+    @DisplayName("agent가 바꾼 Gradle은 검증에 쓰이지 않는다. 검증이 받은 것은 다음 검증이 쓴다")
+    fun separatesDownloadsOfChecks() {
+        val checks = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
+        fun check(command: String): String = checks.run(attempt("att_2"), workspace, "ade-agent", CheckRun(".", command, Duration.ofMinutes(1)), CancelSignal())!!.output
+
+        run("echo changed > ~/.gradle/wrapper/gradle; echo changed > ~/.gradle/caches/a.jar")
+
+        assertEquals("", check("ls -A ~/.gradle/wrapper ~/.gradle/caches | grep -v ':$' | grep . || true"))
+        check("echo downloaded > ~/.gradle/wrapper/gradle")
+        assertEquals("downloaded", check("cat ~/.gradle/wrapper/gradle"))
+        assertEquals("changed\n", run("cat ~/.gradle/wrapper/gradle"))
     }
 
     @Test

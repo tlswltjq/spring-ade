@@ -66,6 +66,18 @@ class DockerAgentContainers(
         image: String,
         command: List<String>,
         environment: Map<String, String>,
+    ): AgentContainer = start(attempt, workspace, image, command, environment, settings.gradleVolume)
+
+    override fun startCheck(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>): AgentContainer =
+        start(attempt, workspace, image, command, emptyMap(), "${settings.gradleVolume}-check")
+
+    private fun start(
+        attempt: TaskAttempt,
+        workspace: Workspace,
+        image: String,
+        command: List<String>,
+        environment: Map<String, String>,
+        gradleVolumes: String,
     ): AgentContainer {
         // 서버가 강제로 끝날 때 뜨던 container는 서버를 다시 켠 뒤에 나타날 수 있다. 같은 작업을 이어 갈 때 다시 지운다.
         removeLabeled("ade.task=${attempt.taskId.value}")
@@ -76,7 +88,7 @@ class DockerAgentContainers(
         // worker마다 container를 하나씩 띄우므로 남는 것이 있다. 작은 번호부터 써서 받아 둔 것을 다시 쓴다.
         val volume: Int = checkNotNull(freeVolumes.poll()) { "함께 띄울 수 있는 container의 수를 넘었습니다." }
         try {
-            val process: Process = run(attempt, workspace, imageId, command, environment, name, files, volume)
+            val process: Process = run(attempt, workspace, imageId, command, environment, name, files, gradleVolumes + if (volume == 0) "" else "-${volume + 1}")
             return AgentContainer(name, "$image@$imageId", process, docker, files, onRemoved = { freeVolumes.add(volume) })
         } catch (e: Exception) {
             freeVolumes.add(volume)
@@ -92,9 +104,8 @@ class DockerAgentContainers(
         environment: Map<String, String>,
         name: String,
         files: Path,
-        volume: Int,
+        gradleVolume: String,
     ): Process {
-        val gradleVolume: String = settings.gradleVolume + if (volume == 0) "" else "-${volume + 1}"
         val arguments: List<String> = buildList {
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
             // 신호를 agent까지 넘기고, agent가 띄운 process를 거둔다.
