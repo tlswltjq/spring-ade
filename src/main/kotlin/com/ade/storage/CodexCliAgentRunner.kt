@@ -38,7 +38,7 @@ class CodexCliAgentRunner(
         val stop = CancelSignal()
         job.cancel.received.thenRun(stop::send)
         val session = CodexSession(running.process.outputStream, jsonMapper, agent.model, price, agent.budgetUsd, promptWithRole(job), onViolation = stop::send)
-        val streams = AgentStreams(running.process, credential, session::accept)
+        val streams = AgentStreams(running.process, credentials, session::accept)
         // 시간 안에 스스로 끝났는지.
         val finished: Boolean = running.use {
             session.open()

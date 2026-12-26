@@ -104,7 +104,7 @@ class PromptWriter(
             """(?:(?<![\w/#&.-])|(?<=#\d{1,9}[/-]))(?:$name)?#(\d{1,9})(?!\w)|https://github\.com/$name/(?:issues|pull)/(\d{1,9})(?!\w)""",
             RegexOption.IGNORE_CASE,
         )
-        return pattern.findAll(issue.body)
+        return pattern.findAll(issue.body.visibleText())
             .map { match -> match.groupValues.drop(1).first { it.isNotEmpty() }.toInt() }
             .filter { it != issue.number && it > 0 }
             .distinct()

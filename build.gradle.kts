@@ -60,6 +60,10 @@ dependencies {
     // Spring Boot BOM 밖이라 버전을 직접 적는다. Spring AI 2.1은 Spring Boot 4.2와 맞는다.
     implementation("org.springframework.ai:spring-ai-anthropic:2.1.1")
 
+    // agent에게 보여 줄 글에서 화면에 보이지 않는 HTML 주석을 찾는다. Spring Boot BOM 밖이라 버전을 직접 적는다.
+    implementation("org.commonmark:commonmark:0.33.0")
+    implementation("org.commonmark:commonmark-ext-footnotes:0.33.0")
+
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     // 테스트에서 MySQL을 Docker 컨테이너로 띄운다.
     testImplementation("org.springframework.boot:spring-boot-testcontainers")

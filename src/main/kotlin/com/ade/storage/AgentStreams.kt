@@ -4,6 +4,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.rethrowIfInterrupted
 import java.io.IOException
 import java.time.Duration
@@ -14,16 +15,16 @@ import org.slf4j.LoggerFactory
 class AgentStreams(
     process: Process,
     // agent는 자기가 쓰는 인증 정보를 읽을 수 있다. 응답은 공개된 PR의 본문이 되므로, 섞여 나와도 남기지 않는다.
-    private val credential: String,
+    private val credentials: ResourceCredentials,
     onOutput: (String) -> Unit,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
     private val errorLines = ArrayDeque<String>()
     private val readers: List<Thread> = listOf(
-        start("agent-output") { process.inputStream.bufferedReader().forEachLine { onOutput(mask(it)) } },
+        start("agent-output") { process.inputStream.bufferedReader().forEachLine { onOutput(credentials.mask(it)) } },
         start("agent-errors") {
             process.errorStream.bufferedReader().forEachLine {
-                errorLines.addLast(mask(it))
+                errorLines.addLast(credentials.mask(it))
                 if (errorLines.size > MAX_ERROR_LINES) errorLines.removeFirst()
             }
         },
@@ -55,8 +56,6 @@ class AgentStreams(
             )
         }
     }
-
-    private fun mask(line: String): String = line.replace(credential, "***")
 
     companion object {
         private const val MAX_ERROR_LINES = 20

@@ -24,6 +24,5 @@ class Reply(
         fun of(repo: String, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repo, number, body, now)
 
         const val MARK = "<!-- ade:"
-        val MARK_LINE = Regex("^<!-- ade:.*-->")
     }
 }

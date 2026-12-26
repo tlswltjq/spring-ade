@@ -30,7 +30,7 @@ class ClaudeCliAgentRunner(
 
         val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(resource, credential))
         val process: Process = running.process
-        val streams = AgentStreams(process, credential, output::accept)
+        val streams = AgentStreams(process, credentials, output::accept)
         // 시간 안에 스스로 끝났는지.
         val finished: Boolean = running.use {
             streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(promptWithRole(job)) } }

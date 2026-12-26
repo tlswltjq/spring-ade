@@ -50,9 +50,11 @@ class HttpCiRuns(
         return failed
     }
 
+    // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
     private fun findRuns(repo: String, commit: String): List<RunJson> =
         get("/repos/$repo/actions/runs?head_sha=$commit&per_page=100", object : ParameterizedTypeReference<RunsJson>() {}).runs
+            .filter { it.headRepository?.fullName.equals(repo, ignoreCase = true) }
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
@@ -96,10 +98,14 @@ class HttpCiRuns(
         @param:JsonProperty("workflow_id") val workflowId: Long,
         @param:JsonProperty("run_number") val runNumber: Long,
         val event: String,
+        // 실행한 branch가 있는 저장소. fork를 지웠으면 없다.
+        @param:JsonProperty("head_repository") val headRepository: RepositoryJson?,
         val status: String?,
         // 끝나지 않았으면 없다.
         val conclusion: String?,
     )
+
+    private class RepositoryJson(@param:JsonProperty("full_name") val fullName: String)
 
     private class JobsJson(val jobs: List<JobJson>)
 

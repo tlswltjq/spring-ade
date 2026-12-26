@@ -185,7 +185,7 @@ class RealServer(private val root: Path) : AutoCloseable {
     override fun close() {
         process?.destroyForcibly()?.waitFor()
         containers().forEach { docker.run(root, "rm", "--force", it) }
-        docker.run(root, "volume", "rm", "--force", *listOf(name, "$name-2", "$name-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
+        docker.run(root, "volume", "rm", "--force", *listOf(name, "$name-2", "$name-3", "$name-check", "$name-check-2", "$name-check-3").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
         docker.run(root, "image", "rm", "--force", name)
         gitHub.close()
         anthropic.close()

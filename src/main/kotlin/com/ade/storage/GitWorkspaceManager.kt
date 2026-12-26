@@ -106,8 +106,8 @@ class GitWorkspaceManager(
         // 다 읽지 않으면 token이 들었는지 알 수 없다.
         if (diff.cut) throw ChangeRejectedException(TOO_BIG)
         if (diff.text.isEmpty()) return false
-        // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 다른 모양으로 바꿔 적은 것은 찾지 못한다.
-        if (credentials.all.any { diff.text.contains(it) }) {
+        // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 숨기려고 바꿔 적은 것까지 찾지는 못한다(ResourceCredentials).
+        if (credentials.isIn(diff.text)) {
             throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()

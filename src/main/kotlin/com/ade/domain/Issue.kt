@@ -10,10 +10,10 @@ class Issue(
     val author: IssueAuthor,
     val comments: List<IssueComment>,
 ) {
-    // agent와 모델에 보여 줄 글. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
+    // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
     fun trustedText(): String = buildString {
-        appendLine("제목: $title\n")
-        appendLine("${body.ifBlank { "(본문 없음)" }}\n")
+        appendLine("제목: ${title.withoutTagCharacters()}\n")
+        appendLine("${body.visibleText().trim().ifEmpty { "(본문 없음)" }}\n")
         comments.filter { it.author.trusted }.forEach {
             val kind: String = when {
                 Reply.MARK in it.body -> "서버가 단 답"
@@ -21,7 +21,7 @@ class Issue(
                 else -> "댓글"
             }
             appendLine("--- $kind: ${it.author.login}, ${it.createdAt}\n")
-            appendLine("${it.body.replace(Reply.MARK_LINE, "").trim()}\n")
+            appendLine("${it.body.visibleText().trim()}\n")
         }
     }
 }
