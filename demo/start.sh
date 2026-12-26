@@ -11,10 +11,16 @@ tar -C /agent-image -c . | docker import \
     - ade-agent > /dev/null
 
 # 서버는 agent의 network가 밖으로 막혀 있고 proxy가 있는지 확인한 뒤에 뜬다. 가짜 agent는 밖으로 나갈 일이 없어, proxy의 자리에는 아무 데도 이어 주지 않는 container를 둔다.
-if ! docker container inspect ade-proxy > /dev/null 2>&1; then
+if ! docker network inspect ade-agent > /dev/null 2>&1; then
     docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated ade-agent > /dev/null
+fi
+if ! docker container inspect ade-proxy > /dev/null 2>&1; then
     docker run --detach --init --name ade-proxy --network ade-agent --restart always ade-agent sleep infinity > /dev/null
 fi
+
+# 가짜 GitHub는 다시 만들면(새 버전, 바꾼 port) 모두 잊는다. 그때는 서버도 새 DB와 작업 공간으로 시작한다. 서버만 껐다 켰으면 쓰던 것을 그대로 쓴다.
+ADE_DEMO_RUN="$(curl --fail --silent --show-error "$ADE_DEMO_GITHUB/started-at")"
+export ADE_DEMO_RUN
 
 # 서버가 뜨면 에이전트를 등록한다. 내용이 같으면 다시 보내도 버전이 늘지 않는다.
 (

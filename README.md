@@ -37,7 +37,7 @@ docker compose -f demo/compose.yml up -d --build --wait
 
 | 이슈 | 볼 수 있는 것 |
 | --- | --- |
-| #101 | PR을 열고, 실패한 CI를 고친다. PR에 `/ade`로 시작하는 댓글을 쓰면 그것도 한다. 병합하면 작업이 끝난다 |
+| #101 | PR을 열고, 실패한 CI를 고친다. PR에 `/ade`로 시작하는 댓글을 쓰면 그것도 한다. CI를 통과한 PR을 병합하면 작업이 끝난다 |
 | #102 | 사용 한도에 걸린다. 30초 뒤의 초기화까지 기다렸다가 새 시도로 이어 간다 |
 | #103 | agent가 틀리게 고치고도 다 했다고 말한다. 서버의 검증이 막아 PR을 열지 않는다 |
 
@@ -48,13 +48,13 @@ docker compose -f demo/compose.yml kill ade
 docker compose -f demo/compose.yml start ade
 ```
 
-다 보았으면 지운다. 기록은 남지 않는다. 처음부터 다시 볼 때도 지우고 새로 켠다.
+다 보았으면 지운다. 기록은 남지 않는다. 처음부터 다시 볼 때도 지우고 새로 켠다. 받아 둔 `mysql:8.4`, `docker:29-dind` image와 build cache는 남는다.
 
 ```
 docker compose -f demo/compose.yml down -v --rmi local
 ```
 
-- port가 겹치면 `ADE_DEMO_PORT`와 `ADE_DEMO_GITHUB_PORT`를 환경 변수로 정해 켠다. 뒤의 명령에도 똑같이 넣는다.
+- port가 겹치면 `ADE_DEMO_PORT`와 `ADE_DEMO_GITHUB_PORT`를 환경 변수로 정해 켠다. 뒤의 명령에도 똑같이 넣는다. 켜 둔 채로 바꾸거나 새 버전으로 다시 켜면 처음부터 시작한다.
 - agent의 container는 이 컴퓨터의 Docker가 아니라 체험 안에 따로 띄운 Docker에서 돈다. 그래서 `privileged` container를 하나 쓴다. 두 화면은 이 컴퓨터에서만 열린다.
 - 이슈 [분석](#분석)은 체험에 없다.
 - 체험의 설정과 가짜는 `demo/`와 `src/demo`에만 있고 서버의 jar에는 들어가지 않는다. 실제로 쓸 때는 아래의 [실행](#실행)을 따른다.

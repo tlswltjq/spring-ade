@@ -55,9 +55,9 @@ END
         # 첫 시도는 30초 뒤에 풀리는 사용 한도에 걸린다. 작업 사이에 남는 것은 Gradle의 volume뿐이라 거기에 표시해 둔다.
         mark=/home/agent/.gradle/caches/demo-limited
         if [ ! -e "$mark" ]; then
+            begin; think 5
             touch "$mark"
-            resets=$(($(date +%s) + 30))
-            begin; think 5; quota 1 rejected
+            resets=$(($(date +%s) + 30)); quota 1 rejected
             result success true ',"result":"(가짜 agent) 5시간 한도에 걸렸다","api_error_status":429,"api_error":"usage_limit_reached"'
             exit 1
         fi

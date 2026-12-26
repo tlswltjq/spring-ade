@@ -47,10 +47,10 @@ docker compose -f demo/compose.yml start ade</pre>
         val ciText: String = when (ci) {
             null -> ""
             "success" -> """<p class="good">CI 통과</p>"""
-            "running" -> "<p>CI가 도는 중이다.</p>"
-            else -> """<p class="bad">CI 실패. ADE가 로그를 읽고 고친다. 두 번까지 한다.</p>"""
+            "running" -> "<p>CI가 도는 중이다. 통과하면 병합할 수 있다.</p>"
+            else -> """<p class="bad">CI 실패. ADE가 로그를 읽고 고친다. 두 번까지 한다. 통과하면 병합할 수 있다.</p>"""
         }
-        val merge: String = if (ci == null) "" else """<form method="post" action="/octo/sample/pull/$number/merge"><button>병합</button></form>"""
+        val merge: String = if (ci != "success") "" else """<form method="post" action="/octo/sample/pull/$number/merge"><button>병합</button></form>"""
         return page(
             "#$number ${request["title"].asString()}",
             """
@@ -67,7 +67,7 @@ docker compose -f demo/compose.yml start ade</pre>
             $merge
             ${comments(number)}
             </div>
-            ${commentForm("/octo/sample/pull/$number", "/ade 바꾼 이유를 문서에도 적어 줘")}
+            ${if (ci == null) "<p>병합했다. ADE는 끝난 PR의 댓글을 더 보지 않는다.</p>" else commentForm("/octo/sample/pull/$number", "/ade 바꾼 이유를 문서에도 적어 줘")}
             """,
         )
     }

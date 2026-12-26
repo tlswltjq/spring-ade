@@ -1,6 +1,6 @@
 # token 없이 ADE를 체험한다. 서버, DB, agent의 container는 진짜이고 GitHub와 agent는 가짜다.
 #   docker compose -f demo/compose.yml up -d --build --wait
-#   docker compose -f demo/compose.yml down -v --rmi local    # 모두 지운다.
+#   docker compose -f demo/compose.yml down -v --rmi local    # 지운다.
 # 실제로 쓰는 것은 docker/compose.yml과 docs/running.md다. 이름과 port가 겹치지 않아 함께 띄워도 된다.
 name: ade-demo
 
@@ -58,15 +58,12 @@ services:
   db:
     image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
     environment:
-      MYSQL_DATABASE: ade
-      MYSQL_USER: ade
-      MYSQL_PASSWORD: ade
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_ROOT_PASSWORD: ade
     # 가짜 GitHub는 끄면 모두 잊는다. DB도 함께 잊어야 서로 어긋나지 않는다.
     tmpfs: /var/lib/mysql
     healthcheck:
       # 처음 띄울 때 잠깐 도는 준비용 MySQL은 TCP로 받지 않는다.
-      test: [CMD, mysqladmin, ping, --host=127.0.0.1, --user=ade, --password=ade, --silent]
+      test: [CMD, mysqladmin, ping, --host=127.0.0.1, --user=root, --password=ade, --silent]
       interval: 2s
       retries: 60
 

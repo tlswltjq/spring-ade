@@ -50,6 +50,9 @@ class DemoGitHub(address: InetSocketAddress, webUrl: String, adeUrl: String, sam
             true
         }
         github.serve("/octo/sample.git/") { exchange -> exchange.answer { answerGit(root, it) } }
+        // 이 가짜 GitHub가 언제 뜬 것인지. 새로 떴으면 서버도 새 DB로 시작한다(demo/start.sh).
+        val startedAt: String = System.currentTimeMillis().toString()
+        github.serve("/started-at") { exchange -> exchange.answer { it.text(200, "text/plain", startedAt) } }
         github.serve("/") { exchange -> exchange.answer(::show) }
     }
 
@@ -70,9 +73,11 @@ class DemoGitHub(address: InetSocketAddress, webUrl: String, adeUrl: String, sam
 
     private fun runCi(commit: String): String {
         val folder: Path = Files.createTempDirectory(root, "ci")
-        git.run(origin, "--work-tree=$folder", "restore", "--source=$commit", "--worktree", ":/")
-        Thread.sleep(CI_TIME)
+        // index를 따로 쓴다. 저장소의 것을 함께 쓰면 동시에 도는 CI끼리 잠금에 걸린다.
+        val checkout = CommandLine("git", Duration.ofMinutes(1), USER + ("GIT_INDEX_FILE" to "$folder.index"))
         return try {
+            checkout.run(origin, "--work-tree=$folder", "restore", "--source=$commit", "--worktree", ":/")
+            Thread.sleep(CI_TIME)
             bash.run(folder, "-c", "bash ci.sh >&2")
             "success"
         } catch (e: IllegalStateException) {
@@ -113,12 +118,13 @@ class DemoGitHub(address: InetSocketAddress, webUrl: String, adeUrl: String, sam
         if (body.isNotEmpty()) github.comment(number, body)
     }
 
-    // 충돌하면 병합하지 않는다.
+    // CI를 통과하지 않은 것은 병합하지 않는다. main의 CI가 깨지면 뒤의 PR도 모두 실패한다. 충돌해도 하지 않는다.
     @Synchronized
     private fun merge(number: Int, branch: String) {
         val before: Map<String, String> = github.changes[number].orEmpty()
         if ("merged_at" in before) return
         val head: String = headOf(branch)
+        if (ciOf(head) != "success") return
         val base: String = git.run(origin, "merge-base", "main", head).trim()
         val tree: String = try {
             git.run(origin, "merge-tree", "--write-tree", "main", head).lines().first()
@@ -155,9 +161,11 @@ private fun HttpExchange.redirect(path: String) {
     sendResponseHeaders(303, -1)
 }
 
-private fun HttpExchange.html(status: Int, body: String) {
+private fun HttpExchange.html(status: Int, body: String) = text(status, "text/html", body)
+
+private fun HttpExchange.text(status: Int, type: String, body: String) {
     val bytes: ByteArray = body.toByteArray()
-    responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+    responseHeaders.add("Content-Type", "$type; charset=utf-8")
     sendResponseHeaders(status, bytes.size.toLong())
     responseBody.write(bytes)
 }
