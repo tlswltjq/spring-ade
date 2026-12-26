@@ -99,17 +99,21 @@ class GitWorkspaceManager(
     private fun discard(task: Task, files: List<String>, kept: Set<String>) {
         val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
         val (changed: List<String>, added: List<String>) = files.partition { it in tracked }
-        // 되돌리기를 먼저 한다. 지울 수 없는 파일이 있어도 원래 있던 파일은 되돌아간다.
-        if (changed.isNotEmpty()) {
-            gitInWorktree(
-                task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
-                "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
-            )
-        }
-        added.forEach { path ->
-            val file: Path = worktreePath(task).resolve(path)
-            // 폴더는 그 안에 .git이 있는 것이다. 남겨 둘 파일도 있으면 .git만 지운다.
-            delete(if (path.endsWith("/") && kept.any { it.startsWith(path) }) file.resolve(".git") else file)
+        try {
+            // 되돌리기 전에 지운다. 폴더로 바뀐 symbolic link를 먼저 되돌리면 그 link를 따라가 다른 파일을 지운다.
+            added.forEach { path ->
+                val file: Path = worktreePath(task).resolve(path)
+                // 폴더는 그 안에 .git이 있는 것이다. 남겨 둘 파일도 있으면 .git만 지운다.
+                delete(if (path.endsWith("/") && kept.any { it.startsWith(path) }) file.resolve(".git") else file)
+            }
+        } finally {
+            // 지울 수 없는 파일이 있어도 원래 있던 파일은 되돌린다.
+            if (changed.isNotEmpty()) {
+                gitInWorktree(
+                    task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
+                    "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
+                )
+            }
         }
     }
 

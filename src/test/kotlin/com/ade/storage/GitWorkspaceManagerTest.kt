@@ -183,6 +183,7 @@ class GitWorkspaceManagerTest(
             Files.createDirectories(origin.resolve(it).parent)
             origin.resolve(it).writeText("원래")
         }
+        Files.createSymbolicLink(origin.resolve("link"), Path.of("module"))
         commit("파일을 더한다")
         val task: Task = task("tsk_1")
         val directory: Path = manager.prepare(task).directory
@@ -210,6 +211,9 @@ class GitWorkspaceManagerTest(
         // 고친 파일이 있는 폴더와 그 안의 폴더를 git 저장소로 만들었다.
         git.run(directory.resolve("module/deep"), "init", "--quiet")
         git.run(directory.resolve("module"), "init", "--quiet")
+        // 고친 폴더를 가리키는 link를 진짜 폴더로 바꾸었다. link를 되돌린 뒤에 지우면 고친 파일이 지워진다.
+        Files.delete(directory.resolve("link"))
+        Files.createDirectories(directory.resolve("link")).resolve("a.txt").writeText("복사한 것")
         // .gitignore를 지우면 그것이 빼던 파일이 나온다.
         Files.createDirectories(directory.resolve("cache")).resolve(".gitignore").writeText("*\n!.gitignore\n")
         directory.resolve("cache/x").writeText("x")
@@ -219,6 +223,7 @@ class GitWorkspaceManagerTest(
         assertEquals(mine, manager.changedFiles(task))
         assertEquals("고친 내용", directory.resolve("file.txt").readText())
         assertEquals("새 폴더", directory.resolve("module/a.txt").readText())
+        assertTrue(Files.isSymbolicLink(directory.resolve("link")))
         assertEquals("더 안쪽", directory.resolve("module/deep/b.txt").readText())
         assertEquals("저장소", directory.resolve("nested/b.txt").readText())
         listOf("*.txt", "gone.txt", "sub/deep.txt").forEach { assertEquals("원래", directory.resolve(it).readText()) }
