@@ -201,6 +201,30 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V29 전의 시도가 쓴 금액은 작업의 상한에서 세지 않는다")
+    fun startsBudgetAtV29() {
+        flyway("latest").clean()
+        try {
+            flyway("28").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'QUEUED', '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'QUEUED', '2026-01-01', '2026-01-02')",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) " +
+                    "select concat('att_', n), 'tsk_1', n, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', '2026-01-01' from (select 1 as n union select 2) as numbers",
+            ).update()
+
+            flyway("29").migrate()
+
+            assertEquals(listOf("tsk_1|2", "tsk_2|0"), jdbcClient.sql("select concat_ws('|', id, budget_after_attempt) from task order by id").query(String::class.java).list())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }
