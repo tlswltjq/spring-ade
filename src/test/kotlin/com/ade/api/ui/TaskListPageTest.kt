@@ -112,6 +112,33 @@ class TaskListPageTest(
     }
 
     @Test
+    @DisplayName("충돌한 PR과, 이어진 것의 맨 앞이 멈춰 시작하지 못하는 작업을 알려 준다")
+    fun showsStops() {
+        insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        insert(2, "PR_OPENED", pullRequest = "CLOSED")
+        jdbcClient.sql("update pull_request set conflicted = true").update()
+        insert(3, "QUEUED", after = 2)
+        insert(4, "QUEUED", after = 3)
+        insert(5, "FAILED")
+        insert(6, "QUEUED", after = 5)
+        insert(7, "CANCELED")
+        insert(8, "QUEUED", after = 7)
+        // PR이 열려 있으면 고치다 실패했어도 병합할 수 있다.
+        insert(9, "FAILED", pullRequest = "OPEN")
+        insert(10, "QUEUED", after = 9)
+
+        val page: Page = client.get("/ui/tasks")
+        fun row(issue: Int): String = page.lines.single { " #$issue " in it }
+        assertEquals("검토할 PR octo/sample #1 PR 101 CI 통과 충돌 기본 에이전트 방금", row(1))
+        assertEquals("PR 닫힘 octo/sample #2 PR 102 기본 에이전트 방금", row(2))
+        assertEquals("대기 octo/sample #3 멈춤: 앞의 작업(#2)의 PR이 닫혔습니다 기본 에이전트 방금", row(3))
+        assertEquals("대기 octo/sample #4 멈춤: 앞의 작업(#2)의 PR이 닫혔습니다 기본 에이전트 방금", row(4))
+        assertEquals("대기 octo/sample #6 멈춤: 앞의 작업(#5)이 실패했습니다 기본 에이전트 방금", row(6))
+        assertEquals("대기 octo/sample #8 멈춤: 앞의 작업(#7)을 취소했습니다 기본 에이전트 방금", row(8))
+        assertEquals("대기 octo/sample #10 앞의 작업을 기다림 기본 에이전트 방금", row(10))
+    }
+
+    @Test
     @DisplayName("마지막으로 바뀐 것부터 50개씩 나눠 보여 준다")
     fun pages() {
         (1..101).forEach { insert(it, "FAILED", secondsAgo = it) }

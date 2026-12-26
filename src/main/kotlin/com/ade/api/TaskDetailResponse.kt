@@ -3,6 +3,7 @@ package com.ade.api
 import com.ade.domain.AttemptRecord
 import com.ade.domain.FixCause
 import com.ade.domain.ModelUsage
+import com.ade.domain.PriorTask
 import com.ade.domain.PullRequest
 import com.ade.domain.QuotaUsage
 import com.ade.domain.TaskDetail
@@ -43,6 +44,8 @@ class PullRequestResponse(
     val headCommit: String?,
     // 마지막 commit의 CI. 아직 없으면 null이다.
     val ciStatus: String?,
+    // 기준 branch와 충돌해 병합할 수 없다.
+    val conflicted: Boolean,
     // 서버가 만들지 않은 commit의 수.
     val personCommits: Int,
     val openedAt: Instant,
@@ -50,7 +53,7 @@ class PullRequestResponse(
     val endedAt: Instant?,
 ) {
     companion object {
-        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, ciStatus?.name, personCommits, openedAt, endedAt) }
+        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, ciStatus?.name, conflicted, personCommits, openedAt, endedAt) }
     }
 }
 
@@ -149,6 +152,8 @@ class WaitResponse(
     val resources: List<UnavailableResourceResponse>,
     // 먼저 끝나야 하는 작업. 다 끝났거나 없으면 null이다.
     val after: PriorTaskResponse?,
+    // 앞의 작업이나 그 앞의 작업이 실패하거나 PR이 닫혀 멈춰 있으면 그 작업. 저절로는 풀리지 않는다.
+    val stoppedBy: PriorTaskResponse?,
     // true면 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다.
     val restored: Boolean,
     // 디스크가 모자라 새로 시작하지 않는다. 모자라지 않으면 null이다.
@@ -159,7 +164,8 @@ class WaitResponse(
             WaitResponse(
                 wait.agentRegistered,
                 wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) },
-                wait.after?.let { PriorTaskResponse(it.task.id.value, it.task.status.name, it.pullRequestState?.name, it.task.prUrl) },
+                wait.after?.let { PriorTaskResponse.from(it) },
+                wait.stoppedBy?.let { PriorTaskResponse.from(it) },
                 wait.isRestored,
                 wait.disk?.let { DiskShortageResponse(it.free.toMegabytes(), it.required.toMegabytes()) },
             )
@@ -175,10 +181,14 @@ class DiskShortageResponse(
 class PriorTaskResponse(
     val id: String,
     val status: String,
-    // 아직 열지 않았으면 null이다. CLOSED면 병합되지 않고 닫혀, 저절로는 풀리지 않는다.
+    // 아직 열지 않았으면 null이다.
     val pullRequestState: String?,
     val prUrl: String?,
-)
+) {
+    companion object {
+        fun from(prior: PriorTask) = with(prior) { PriorTaskResponse(task.id.value, task.status.name, pullRequestState?.name, task.prUrl) }
+    }
+}
 
 class UnavailableResourceResponse(
     val name: String,

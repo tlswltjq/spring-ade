@@ -60,6 +60,8 @@ class EndToEndTest(
         gitHub.changes.clear()
         gitHub.comments.clear()
         gitHub.headOf = { git.run(origin, "rev-parse", it).trim() }
+        gitHub.mergeableOf = { true }
+        gitHub.datesPullRequestComments = false
         gitHub.ciOf = { "success" }
         val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
@@ -132,6 +134,35 @@ class EndToEndTest(
         assertEquals("REVIEW ${FakeGitHub.PR_URL}/$number#issuecomment-0 octo", task["fixes"].single().let { "${it["kind"].asString()} ${it["requestUrl"].asString()} ${it["requestedBy"].asString()}" })
         assertEquals(listOf("댓글로 시킨 것을 고친다 (이슈 #19)", "이슈 #19 작업"), git.run(origin, "log", "--format=%s", "develop..ade/task-$id").trim().lines())
         assertTrue("fake-claude.txt를 고쳤다" in gitHub.comments.getValue(number).last(), gitHub.comments.toString())
+    }
+
+    @Test
+    @DisplayName("다른 PR이 먼저 병합되어 충돌하면 알아채고, PR에 /ade라고 쓰면 기준 branch를 합쳐 충돌을 푼다")
+    fun resolvesConflict() {
+        gitHub.datesPullRequestComments = true
+        gitHub.mergeableOf = { runCatching { git.run(origin, "merge-tree", "--write-tree", "develop", it) }.isSuccess }
+        val (first: String, second: String) = listOf(27, 28).map { issue ->
+            gitHub.issues[issue] = "할 일\n\nfake-claude: conflicts"
+            submit(issue)["id"].asString().also { id -> waitFor("/tasks/$id") { it["pullRequest"]["ciStatus"]?.asString() == "PASSED" } }
+        }
+        val number: Int = get("/tasks/$second")["pullRequest"]["number"].asInt()
+        assertFalse(get("/tasks/$second")["pullRequest"]["conflicted"].asBoolean())
+        val lines: List<String> = listOf(first, second).flatMap { git.run(origin, "show", "ade/task-$it:fake-claude.txt").trim().lines() }
+
+        git.run(origin, "update-ref", "refs/heads/develop", "ade/task-$first")
+        gitHub.changes[number - 1] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
+        waitFor("/tasks/$second") { it["pullRequest"]["conflicted"].asBoolean() }
+        gitHub.comment(number, "/ade")
+        val task: JsonNode = waitFor("/tasks/$second") { it["fixes"].any { fix -> fix["result"].asString("") == "PUSHED" } && !it["pullRequest"]["conflicted"].asBoolean() }
+
+        assertEquals("PR_OPENED 0", "${task["status"].asString()} ${task["pullRequest"]["personCommits"]}", task.toString())
+        assertEquals(lines.toSet(), git.run(origin, "show", "ade/task-$second:fake-claude.txt").trim().lines().toSet())
+        assertEquals(
+            listOf("기준 branch(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)", "이슈 #28 작업"),
+            git.run(origin, "log", "--format=%s", "develop..ade/task-$second").trim().lines(),
+        )
+        assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$second^2"))
+        assertFalse(root.resolve("ade/tasks/$second").exists())
     }
 
     @Test

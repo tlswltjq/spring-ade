@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.PriorTask
 import com.ade.domain.Task
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
@@ -99,15 +100,15 @@ class TaskRow(
                 instruction = instruction?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 agent = agentName,
                 badge = Badge.of(status, summary.pullRequest?.state),
-                note = noteOf(this, summary.blocked),
+                note = noteOf(this, summary.blocker),
                 pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo, site) },
                 updated = times.moment(updatedAt),
             )
         }
 
-        private fun noteOf(task: Task, blocked: Boolean): String? = when {
+        private fun noteOf(task: Task, blocker: PriorTask?): String? = when {
             task.cancelRequested -> "취소하는 중"
-            blocked -> "앞의 작업을 기다림"
+            blocker != null -> if (blocker.isStopped) "멈춤: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
             task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
             (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) && task.fixNumber > 0 -> "PR 고치기"
             else -> null

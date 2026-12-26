@@ -49,6 +49,29 @@ class PromptWriter(
         }
     }
 
+    // PR이 기준 branch와 충돌한 채로 시작할 때 write의 글 뒤에 붙인다.
+    fun writeConflict(task: Task, conflict: MergeConflict): String {
+        val explanation: String = """
+            # 함께 할 일: 기준 branch와의 충돌 풀기
+
+            이 PR은 기준 branch `${task.baseBranch}`와 충돌한다. 서버가 둘을 합쳐 두었고, 충돌한 곳은 지금 폴더의 파일에 표시되어 있다. 위에서 시킨 것을 하면서 충돌도 푼다. 댓글이 `/ade`뿐이면 이것만 한다.
+
+            - `<<<<<<< HEAD`와 `=======` 사이가 기준 branch의 내용이고, `=======`와 `>>>>>>>` 사이가 이 PR의 내용이다. 표시한 줄은 모두 지운다. 남아 있으면 push하지 않는다.
+            - 양쪽이 하려던 것을 모두 살린다. 한쪽을 버려야 하면 이유를 적는다. 충돌한 파일이 아니어도 합친 뒤에 맞지 않는 곳(예: 이름이 바뀐 함수를 부르는 곳)이 있으면 함께 맞춘다.
+            - PR이 바꾼 것은 `git diff ${WorkspaceManager.PULL_REQUEST_BASE} HEAD`로 본다. `${WorkspaceManager.PULL_REQUEST_BASE}`는 기준 branch의 최신 commit이고, 합치기 전의 PR은 branch `${WorkspaceManager.PULL_REQUEST_HEAD}`에 있다. 파일 하나를 두 쪽에서 견주려면 `git diff ${WorkspaceManager.PULL_REQUEST_BASE} ${WorkspaceManager.PULL_REQUEST_HEAD} -- <파일>`을 쓴다. `git merge`와 `git rebase`는 하지 않는다.
+            - 한쪽이 지우거나 옮긴 파일, 이미지 같은 binary 파일의 충돌에는 표시가 없고 한쪽의 내용만 있다. 그대로 두면 다른 쪽의 변경이 사라진다. 아래의 목록에서 빠짐없이 찾아 어떻게 할지 정하고, 어느 쪽을 남겼는지 마지막 응답에 적는다.
+            - 물어본 것뿐이면 파일을 하나도 고치지 않고 답만 적는다. 그러면 충돌도 그대로 둔다.
+
+            충돌한 것이다. git이 알려 준 그대로다.
+
+        """.trimIndent()
+        return "$explanation\n${fenced(conflict.description)}\n"
+    }
+
+    // 충돌을 agent가 풀 수 없을 때 붙인다. 시킨 사람이 답을 보고 직접 합친다.
+    fun writeLeftConflict(task: Task): String =
+        "# 충돌은 풀지 않는다\n\n이 PR은 기준 branch `${task.baseBranch}`와 충돌한다. submodule이 충돌해 서버가 합치지 못했고, 여기서는 풀 수 없다. 마지막 응답에 submodule이 충돌해 사람이 직접 합쳐야 한다고 적는다. 그 밖에 시킨 것이 있으면 한다.\n"
+
     private fun rules(task: Task): String {
         val repository: TargetRepository = targetRepositories.get(task.repo)
         return """

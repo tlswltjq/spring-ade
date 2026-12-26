@@ -38,6 +38,10 @@ class FakeGitHub(
     @Volatile
     var headOf: (String) -> String = { "0".repeat(40) }
 
+    // branch의 PR을 병합할 수 있는지. 충돌하면 false고, 아직 계산하지 않았으면 null이다.
+    @Volatile
+    var mergeableOf: (String) -> Boolean? = { true }
+
     // PR의 commit마다 글쓴이의 email과 부모의 수.
     @Volatile
     var commits: List<Pair<String, Int>> = emptyList()
@@ -180,7 +184,7 @@ class FakeGitHub(
         exchange.answer(
             200,
             mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${Instant.now()}",
-                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"]),
+                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to mergeableOf(branch)),
         )
     }
 

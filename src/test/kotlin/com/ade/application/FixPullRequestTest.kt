@@ -18,6 +18,7 @@ import com.ade.domain.FixDroppedException
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeConflict
 import com.ade.domain.ModelUsage
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -69,6 +70,9 @@ class FixPullRequestTest(
 
     // PR이 마지막으로 바뀐 때.
     private var updatedAt: Instant = FakePullRequests.OPENED_AT
+
+    // PR이 기준 branch와 충돌하는지.
+    private var conflicted: Boolean? = false
 
     @BeforeEach
     fun openPullRequest() {
@@ -396,6 +400,94 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("PR이 충돌하면 /ade만 적어도 충돌을 푼다. 표시가 남았으면 검증도 push도 하지 않고 이어서 고친다. 시키지 않으면 풀지 않는다")
+    fun resolvesConflict() {
+        ciRuns.status = { CiStatus.PASSED }
+        conflicted = true
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        writeNow("/ade")
+        touch()
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", listOf("README.md"))
+        workspaceManager.push = { error("표시가 남았는데 push했다") }
+        checkRunner.behavior = { error("표시가 남았는데 검증했다") }
+        val prompts: MutableList<String> = mutableListOf()
+        agentRunner.behavior = {
+            prompts += it.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "둘 다 남겼다")
+        }
+        fix()
+        assertEquals("QUEUED 1", state())
+        assertTrue("# 함께 할 일: 기준 branch와의 충돌 풀기" in prompts.single() && "Merge conflict in README.md" in prompts.single(), prompts.single())
+        assertTrue("충돌한 곳의 표시가 남아 있습니다: README.md" in detail().history.attempts.last().failureReason.orEmpty())
+
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        workspaceManager.push = { true }
+        checkRunner.reset()
+        runNextTask.execute()
+        track()
+        assertEquals("PR_OPENED 1 PUSHED", "${state()} ${detail().fixes.single().result}")
+        assertTrue("# 먼저 볼 것: 지난번에 통과하지 못한 검증" in prompts.last() && "표시가 남아 있습니다: README.md" in prompts.last(), prompts.last())
+        assertEquals(listOf("tsk_1"), workspaceManager.keptChanges)
+        assertTrue("둘 다 남겼다" in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("할 것이 없어 지나친 /ade로는 나중에 충돌해도 시작하지 않는다. 새로 쓰면 시작한다")
+    fun ignoresOldRequestWhenConflicted() {
+        ciRuns.status = { CiStatus.PASSED }
+        write("/ade", minute = 1)
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        conflicted = true
+        touch()
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        writeNow("/ade")
+        track()
+        assertEquals("QUEUED 1", state())
+    }
+
+    @Test
+    @DisplayName("충돌하는지 GitHub가 아직 모르면 /ade만 적은 것을 지나치지 않고, 알게 된 뒤에 시작한다")
+    fun waitsUntilConflictIsKnown() {
+        ciRuns.status = { CiStatus.PASSED }
+        track()
+        // 앞의 고치기가 오래 걸려, 시킨 지 한참 뒤에 새 commit에서 처음 읽는다.
+        jdbcClient.sql("update pull_request set comments_read_at = comments_read_at - interval 1 hour").update()
+        comments.remarks += Remark("url-now", IssueAuthor("octo", "OWNER"), "/ade", Instant.now().minusSeconds(1800), line = null)
+        conflicted = null
+        touch()
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        conflicted = true
+        track()
+        assertEquals("QUEUED 1", state())
+    }
+
+    @Test
+    @DisplayName("충돌한 PR에 물어보기만 했으면 표시가 남아 있어도 답만 한다")
+    fun answersOnConflictedPullRequest() {
+        ciRuns.status = { CiStatus.PASSED }
+        conflicted = true
+        write("/ade 왜 이렇게 했어?", minute = 1)
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", listOf("README.md"))
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "그래서다") }
+
+        fix()
+        track()
+
+        assertEquals("PR_OPENED 1 NO_CHANGES", "${state()} ${detail().fixes.single().result}")
+        assertTrue("그래서다" in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
     @DisplayName("PR이 바뀌지 않았으면 댓글을 다시 읽지 않는다")
     fun readsCommentsOnlyWhenChanged() {
         ciRuns.status = { CiStatus.PASSED }
@@ -572,6 +664,10 @@ class FixPullRequestTest(
         comments.remarks.sortBy { it.writtenAt }
     }
 
+    private fun writeNow(body: String) {
+        comments.remarks += Remark("url-now", IssueAuthor("octo", "OWNER"), body, Instant.now(), line = null)
+    }
+
     // PR에 무언가 바뀌었다.
     private fun touch() {
         updatedAt = Instant.now().plusSeconds(3600)
@@ -585,7 +681,7 @@ class FixPullRequestTest(
     }
 
     private fun snapshot(state: PullRequestState) =
-        PullRequestSnapshot(state, head, FakePullRequests.OPENED_AT, endedAt = if (state == PullRequestState.OPEN) null else Instant.parse("2026-01-02T00:00:00Z"), updatedAt)
+        PullRequestSnapshot(state, head, FakePullRequests.OPENED_AT, endedAt = if (state == PullRequestState.OPEN) null else Instant.parse("2026-01-02T00:00:00Z"), updatedAt, conflicted)
 
     private fun detail(id: String = "tsk_1"): TaskDetail = getTask.execute(TaskId(id))
 

@@ -161,6 +161,15 @@ class PromptWriterTest {
     }
 
     @Test
+    @DisplayName("PR이 기준 branch와 충돌하면 무엇이 충돌했는지와 푸는 방법을 적는다")
+    fun writesConflict() {
+        val prompt: String = promptWriter.writeConflict(task(), MergeConflict("CONFLICT (content): Merge conflict in README.md", listOf("README.md")))
+
+        listOf("# 함께 할 일: 기준 branch와의 충돌 풀기", "`git diff pr-base HEAD`", "branch `pr-head`", "\n```\nCONFLICT (content): Merge conflict in README.md\n```\n").forEach { assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt") }
+        assertTrue("submodule이 충돌해 사람이 직접 합쳐야 한다" in promptWriter.writeLeftConflict(task()))
+    }
+
+    @Test
     @DisplayName("앞의 시도가 통과하지 못한 검증이 있으면 그 출력을 넣고 이어서 고치게 한다. 할 일은 그대로다")
     fun writesCheckFailure() {
         issue(12, "로그인을 고친다")

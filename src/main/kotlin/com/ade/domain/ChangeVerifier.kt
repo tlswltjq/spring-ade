@@ -30,10 +30,15 @@ class ChangeVerifier(
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
         var changedFiles: List<String> = emptyList()
+        var editedFiles: List<String> = emptyList()
+        var unresolved: List<String> = emptyList()
         val failed: FailedCheck? = try {
             val repository: TargetRepository = targetRepositories.get(task.repo)
             changedFiles = workspaceManager.changedFiles(task)
-            val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
+            editedFiles = workspaceManager.editedFiles(task)
+            // 표시가 남은 파일로는 검증해 볼 것이 없다. agent가 답만 했으면 충돌도 그대로 두고 push하지 않는다.
+            if (changedFiles.isNotEmpty()) unresolved = workspaceManager.findConflict(task)?.unresolvedFiles.orEmpty()
+            val runs: List<CheckRun> = if (unresolved.isEmpty()) repository.checkRunsFor(changedFiles) else emptyList()
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
             if (runs.isNotEmpty()) {
                 workspaceManager.removeIgnoredFiles(task)
@@ -69,8 +74,13 @@ class ChangeVerifier(
             taskMover.move(task, TaskStatus.CANCELED)
             return false
         }
+        if (unresolved.isNotEmpty()) {
+            val reason = "기준 branch와의 충돌을 다 풀지 않았습니다. 충돌한 곳의 표시가 남아 있습니다: ${unresolved.joinToString(limit = MAX_FILES)}"
+            failedCheckRecorder.record(claimed.attempt, task, reason.take(MAX_REASON_LENGTH), reason)
+            return false
+        }
         if (failed != null) {
-            discardLeftovers(task, changedFiles)
+            discardLeftovers(task, editedFiles)
             val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
             failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output)
             return false
@@ -80,9 +90,9 @@ class ChangeVerifier(
     }
 
     // 실패한 검증이 남긴 것을 다음 agent가 앞에서 고친 것으로 알지 않게 한다. 치우지 못해도 무엇이 실패했는지는 남긴다.
-    private fun discardLeftovers(task: Task, changedFiles: List<String>) {
+    private fun discardLeftovers(task: Task, editedFiles: List<String>) {
         try {
-            workspaceManager.discardChangesExcept(task, changedFiles)
+            workspaceManager.discardChangesExcept(task, editedFiles)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.warn("실패한 검증이 남긴 파일을 치우지 못했다: task={}", task.id.value, e)
@@ -115,6 +125,8 @@ class ChangeVerifier(
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
         private const val MAX_COMMAND_LENGTH = 150
+        private const val MAX_REASON_LENGTH = 1000
+        private const val MAX_FILES = 20
 
         // 다음 agent에게는 원인을 찾을 만큼 넘긴다.
         private const val MAX_AGENT_OUTPUT_LENGTH = 10_000

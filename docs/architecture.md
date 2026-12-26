@@ -106,14 +106,16 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
 
-- `TaskPreparer`가 기준 branch가 아니라 PR의 마지막 commit에서 작업 공간을 만들고, prompt에 실패한 로그나 시킨 댓글을 넣는다.
+- `TaskPreparer`가 기준 branch가 아니라 PR의 마지막 commit에서 작업 공간을 만들고, prompt에 실패한 로그나 시킨 댓글을 넣는다. 사람이 시킨 PR이 기준 branch와 충돌하면 아래처럼 다르게 시작한다.
 - `TaskDeliverer`가 PR이 아직 열려 있는지 보고(`FixGuard`) push한 뒤 바로 `PR_OPENED`로 간다. `PUSHED`를 거치지 않는다.
 - PR이 끝났거나 branch가 바뀌었으면 `FixDroppedException`으로 그만두고 `PR_OPENED`로 돌아간다. 실패가 아니다.
+
+충돌한 PR은 `GitWorkspaceManager`가 기준 branch의 최신 commit에 PR을 합친 작업 공간을 만든다. 충돌한 곳이 표시된 처음 상태는 commit으로 만들어 clone의 `refs/ade/merges/<작업 id>`에 둔다. 서버를 다시 켜도, 검증이 실패해 이어 고쳐도 이것을 보고 합치던 것을 안다. 작업 공간의 HEAD는 기준 branch의 commit이라, 바뀐 파일(`changedFiles`)이 곧 PR이 새 기준 branch와 다른 파일이다. 처음 상태에서 달라진 것이 없으면 답만 한 것으로 본다. push할 때는 PR의 commit과 기준 branch의 commit을 부모로 하는 commit 하나를 만든다. 표시가 남았는지는 `ChangeVerifier`가 검증하기 전에 본다.
 
 같은 일을 두 번 하지 않게 하는 것은 셋이다.
 
 - `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 것은 다시 받는다.
-- `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다.
+- `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다. 기준 branch를 합친 commit이면 첫째 부모를 본다.
 - PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `reply`에 적고, `ReplySender`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
 
 ### 서버가 멈추면
@@ -184,6 +186,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | branch 이름에 작업 id를 쓰고, PR을 열기 전에 같은 branch의 PR을 찾는다 | push한 뒤 어디서 멈춰도 PR이 둘 생기지 않는다 | |
 | PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
+| 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | proxy는 TLS를 풀지 않고, 부탁한 주소와 TLS에서 대는 이름(SNI)을 둘 다 본다 | 허용한 주소의 여럿이 CDN에 있다. CDN은 같은 IP에서 TLS의 이름을 보고 다른 고객의 사이트로도 답한다 | TLS를 풀어 주소 전체를 보기. agent의 token과 대화가 proxy에도 보이고, 도구마다 인증서를 넣어야 한다 |
 | 언어는 저장소마다 적은 명령(`setup`)으로 설치한다. agent보다 먼저 따로 띄운 container에서 실행하고, 그 결과를 다음 작업이 쓴다 ([#152](https://github.com/tlswltjq/spring-ade/issues/152)) | 언어를 더할 때 ADE를 고치지 않아도 된다. agent의 container에는 root 권한과 밖으로 나가는 길이 없어 거기서는 설치할 수 없다 | 언어마다 image를 두기. 버전과 도구가 늘 때마다 image를 만들어야 한다. agent의 container에서 설치하기. 격리를 풀어야 하고, agent가 바꾼 도구를 다음 검증이 쓴다. 저장소의 파일에 적기. agent가 고칠 수 있다 |
@@ -264,7 +267,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | --- | --- | --- |
 | 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
 | 앞의 작업은 하나만 적는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 여럿을 기다리려면 한 줄로 이으면 된다 | `Task.after`, `TaskSql` |
-| 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer` |
+| 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)). 화면에 멈춘 이유를 보인다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer`, 이유는 `PriorTaskReader` |
+| 같은 파일을 고칠 작업들을 미리 막지 않는다. 충돌한 것을 알리고, 시키면 푼다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 무엇을 고칠지는 agent가 실행된 뒤에야 안다 | `PullRequestTracker`, `ReviewFixStarter` |
+| 열린 PR의 수를 막지 않는다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 며칠 자리를 비워도 작업마다 PR이 하나다. 늘어나는 것은 맡긴 수까지다 | `TaskClaimer` |
 
 ### 화면
 

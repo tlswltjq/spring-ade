@@ -14,6 +14,7 @@ class WaitReader(
     private val agentReader: AgentReader,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
+    private val priorTaskReader: PriorTaskReader,
     private val restorationRepository: RestorationRepository,
     private val agentResources: AgentResources,
     private val resourceReader: ResourceReader,
@@ -30,7 +31,8 @@ class WaitReader(
         if (taskRepository.isBlocked(history.task.id)) {
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
             val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
-            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) })
+            val blocker: PriorTask? = priorTaskReader.findBlockers(listOf(history.task))[history.task.id]
+            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped })
         }
         diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), disk = it) }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
@@ -69,16 +71,12 @@ class TaskWait(
     val resources: List<UnavailableResource>,
     // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 이것이 있으면 자원은 아직 보지 않는다.
     val after: PriorTask? = null,
+    // 앞의 작업이나 그 앞의 작업이 실패하거나 PR이 닫혀 멈춰 있으면 그 작업. 사람이 손대야 이어진다.
+    val stoppedBy: PriorTask? = null,
     // 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다. true면 나머지는 아직 보지 않는다.
     val isRestored: Boolean = false,
     // 디스크가 모자라 새로 시작하지 않는다. 이것이 있으면 자원은 아직 보지 않는다.
     val disk: DiskShortage? = null,
-)
-
-// 먼저 끝나야 할 작업과, 그 작업이 연 PR의 상태. 아직 열지 않았으면 없다.
-class PriorTask(
-    val task: Task,
-    val pullRequestState: PullRequestState?,
 )
 
 class TaskDetail(
