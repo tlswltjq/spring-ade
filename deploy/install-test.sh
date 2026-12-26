@@ -39,9 +39,12 @@ listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')
 good=$(sha256sum < "$DIR/ade-local.yml")
 install -m 600 -o ade -g ade /dev/null "$DIR/ade-local.yml.bak"
 for _ in 1 2; do
-    ! printf '%s\n' y owner/name main './gradlew test' n "sk-ant-oat$(printf 'x%.0s' {1..20})" '' "github_pat_$(printf 'x%.0s' {1..20})" '' n | ade setup \
+    ! printf '%s\n' y owner/name main 'mise use --global node@24' '' '' n "sk-ant-oat$(printf 'x%.0s' {1..20})" '' "github_pat_$(printf 'x%.0s' {1..20})" '' n | ade setup \
         || fail "가짜 token으로 setup이 끝났다"
 done
+# 고른 언어의 설정을 적고, 점검하면서 설치했다.
+grep -A3 "base-branch: 'main'" "$DIR/ade-local.yml" | tr -s ' \n' ' ' | grep -qF "setup: 'mise use --global node@24' allowed-hosts: [registry.npmjs.org] checks:" || fail "setup이 언어를 적지 않았다"
+[[ $(docker run --rm "$(docker image ls -q ade-setup)" node --version) == v24.* ]] || fail "점검이 Node를 설치하지 않았다"
 [[ $(sha256sum < "$DIR/ade-local.yml.bak") == "$good" ]] || fail "켜져 있던 설정이 사라졌다"
 mv "$DIR/ade-local.yml.bak" "$DIR/ade-local.yml"
 
