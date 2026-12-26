@@ -27,9 +27,8 @@ class VisibleTextTest {
         listOf("````\n```\n````\n", "```\n```js\n```\n", "~~~\n```\n~~~\n", "홀로 있는 ` 하나 ").forEach { assertEquals(it, "$it<!-- 숨긴 지시 -->".visibleText()) }
         assertEquals("", "<!-- ```\n숨긴 지시\n``` -->".visibleText())
         assertEquals("- ```sh\n  a\n  ```\n\n뒤", "- ```sh\n  a\n  ```\n\n<!-- 숨긴 지시 -->뒤".visibleText())
-        // 표는 칸을 먼저 나누므로, 칸을 넘는 `는 code가 아니다. 칸을 넘는 주석도 주석이 아니다.
-        assertEquals("| a | b | c |\n|---|---|---|\n| ` |  | ` |", "| a | b | c |\n|---|---|---|\n| ` | <!-- 숨긴 지시 --> | ` |".visibleText())
-        "| a | b |\n|---|---|\n| x <!-- 보인다 | 보인다 --> |".let { assertEquals(it, it.visibleText()) }
+        // 표를 따로 해석하면 \|의 뒤에서 자리가 밀린다.
+        assertEquals("| a \\| b |  |\n|---|---|\n\n뒤", "| a \\| b | <!-- 숨긴 \\| 지시 --> |\n|---|---|\n\n뒤".visibleText())
         assertEquals("글[^1]\n\n[^1]: 각주\n\n    ", "글[^1]\n\n[^1]: 각주\n\n    <!-- 숨긴 지시 -->".visibleText())
         assertEquals("\\`\\`", "\\`<!-- 숨긴 지시 -->\\`".visibleText())
     }
@@ -50,6 +49,9 @@ class VisibleTextTest {
             val text: String = part.repeat(65_536 / part.length)
             assertTimeoutPreemptively(Duration.ofSeconds(10), { text.visibleText() }, part)
         }
+        // 넓은 표에 짧은 줄이 이어지면 빈칸을 채우느라 커질 수 있다.
+        val table: String = "|a".repeat(900) + "|\n" + "|-".repeat(900) + "|\n" + "a|\n".repeat(20_000)
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) { table.visibleText() }
     }
 
     @Test

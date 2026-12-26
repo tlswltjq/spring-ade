@@ -15,8 +15,8 @@ class Remark(
     // 서버에 시킨 것. "/ade"로 시작한다.
     val isRequest: Boolean = isRequest(body)
 
-    // 시킨 말. "/ade"만 적었으면 비어 있다. 화면에 보이지 않는 글은 뺀다.
-    val text: String = body.visibleText().replaceFirst(REQUEST, "").trim()
+    // 시킨 말. "/ade"만 적었으면 비어 있다. 화면에 보이지 않는 글은 뺀다. 아무나 쓴 글까지 해석하지 않게, 볼 때 만든다.
+    val text: String by lazy { body.visibleText().replaceFirst(REQUEST, "").trim() }
 
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
     val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
