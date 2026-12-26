@@ -75,7 +75,7 @@ class ContainerCheckRunnerTest(
     fun keepsTail() {
         val result: CheckResult = run("head -c 3000000 /dev/zero | tr '\\0' x; echo end; exit 1")
 
-        assertTrue(result.output.length <= 4000)
+        assertTrue(result.output.length <= 200_000)
         assertTrue(result.output.endsWith("end"), result.output.takeLast(50))
     }
 

@@ -28,7 +28,7 @@ class ClaudeCliAgentRunner(
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper)
 
-        val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(resource, credential))
+        val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(agent, resource, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credentials, output::accept)
         // 시간 안에 스스로 끝났는지.
@@ -59,13 +59,17 @@ class ClaudeCliAgentRunner(
         addAll(listOf("--model", agent.model, "--max-budget-usd", agent.budgetUsd.toPlainString(), "--session-id", sessionId))
     }
 
-    private fun environment(resource: AgentResource, credential: String): Map<String, String> = mapOf(
+    private fun environment(agent: AgentProfile, resource: AgentResource, credential: String): Map<String, String> = mapOf(
         when (resource.type.billing) {
             BillingType.SUBSCRIPTION -> "CLAUDE_CODE_OAUTH_TOKEN"
             BillingType.API_KEY -> "ANTHROPIC_API_KEY"
         } to credential,
         // 명령을 background로 돌리지 못하게 한다. 돌리면 명령이 끝나기 전에 성공한 result가 먼저 나온다.
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
+        // 정하지 않으면 명령을 2분에 끊는다. 처음 받는 것이 많거나 DB를 띄우는 테스트는 그보다 오래 걸려, agent가 결과를 보지 못하고 같은 명령을 되풀이한다.
+        "BASH_DEFAULT_TIMEOUT_MS" to minOf(COMMAND_LIMIT, agent.timeLimit).toMillis().toString(),
+        // agent가 명령마다 더 길게 정할 수 있는 상한.
+        "BASH_MAX_TIMEOUT_MS" to agent.timeLimit.toMillis().toString(),
     )
 
     // SIGINT를 받으면 claude가 그때까지의 사용량을 담은 result를 남기고 끝난다. SIGTERM이면 남기지 않는다.
@@ -100,5 +104,9 @@ class ClaudeCliAgentRunner(
             quotas = output.quotas,
             agentStarted = output.started,
         )
+    }
+
+    companion object {
+        private val COMMAND_LIMIT: Duration = Duration.ofMinutes(10)
     }
 }

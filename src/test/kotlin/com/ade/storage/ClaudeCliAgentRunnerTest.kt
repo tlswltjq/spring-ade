@@ -75,10 +75,19 @@ class ClaudeCliAgentRunnerTest(
             started.command,
         )
         UUID.fromString(result.sessionId)
-        assertEquals(mapOf("CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1"), started.environment)
+        // 명령 하나의 상한은 agent의 시간 상한(30초)을 넘지 않는다.
+        assertEquals(
+            mapOf(
+                "CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
+                "BASH_DEFAULT_TIMEOUT_MS" to "30000", "BASH_MAX_TIMEOUT_MS" to "30000",
+            ),
+            started.environment,
+        )
 
-        run("success", resource = ResourceType.ANTHROPIC_API_KEY)
-        assertEquals(TOKEN, launcher.started.last().environment["ANTHROPIC_API_KEY"])
+        run("success", resource = ResourceType.ANTHROPIC_API_KEY, timeLimit = Duration.ofMinutes(30))
+        val environment: Map<String, String> = launcher.started.last().environment
+        assertEquals(TOKEN, environment["ANTHROPIC_API_KEY"])
+        assertEquals("600000 1800000", "${environment["BASH_DEFAULT_TIMEOUT_MS"]} ${environment["BASH_MAX_TIMEOUT_MS"]}")
     }
 
     @Test

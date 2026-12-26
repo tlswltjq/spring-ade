@@ -95,7 +95,8 @@ class ContainerCheckRunner(
     }
 
     companion object {
-        private const val MAX_LENGTH = 4000
+        // 실패한 테스트의 이름은 그 뒤에 나온 log보다 앞에 있다. 거기까지 닿을 만큼 남긴다.
+        private const val MAX_LENGTH = 200_000
         private val READ_LIMIT: Duration = Duration.ofSeconds(10)
 
         // docker run이 container를 띄우지 못하면 이 값으로 끝난다.
