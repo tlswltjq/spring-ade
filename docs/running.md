@@ -160,7 +160,7 @@ docker compose -f docker/compose.yml restart proxy   # 허용한 주소의 목�
 ```
 docker compose -f docker/compose.yml down -v
 docker volume rm $(docker volume ls -q -f name=^ade-gradle)
-docker image rm ade-agent
+docker image rm ade-agent ade-proxy
 rm -rf ~/.ade ade-local.yml
 ```
 
@@ -198,5 +198,6 @@ GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지�
 | `port is already allocated` | 3307을 다른 프로그램이 쓴다. `docker/.env`에 `ADE_DB_PORT=3317`처럼 적고 `ade-local.yml`의 주소도 바꾼다. |
 | `Port 8080 was already in use` | `SERVER_PORT=8081 ./gradlew bootRun`으로 켜고, `curl`의 주소도 `8081`로 바꾼다. |
 | 의존성을 받다가 `403` | agent와 검증은 허용한 주소에만 연결된다. `docker logs ade-proxy`에서 막힌 주소를 보고, 믿을 수 있으면 `docker/.env`의 `ADE_EXTRA_ALLOWED_HOSTS`에 더한 뒤 `up -d --wait`를 다시 한다. |
+| agent나 검증이 밖에 연결할 때 TLS나 인증서 오류 | proxy가 그 주소에 닿지 못했거나, 허용하지 않은 이름이라 끊었다. `docker logs ade-proxy`에서 `503`이면 앞의 것이고, `terminate`면 뒤의 것이다. |
 | 검증이 `exit 137`로 끝남 | memory가 모자라다. `ade.container.memory`나 WSL의 memory를 늘린다. |
 | PR이 열리지 않고 `LIMIT_EXCEEDED` | 구독의 한도를 다 썼다. 초기화되면 저절로 다시 실행한다. |

@@ -231,7 +231,7 @@ class PreflightTest(
     @Test
     @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
     fun distrustsMissingValues() {
-        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200", "allowed.codex" to "200", "denied" to "403 403", "direct" to "closed", "host" to "closed", "socket" to "none")
+        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200 404", "allowed.codex" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
         fun failures(values: Map<String, String>): List<String> {
             temp.resolve("created.txt").writeText("from container\n")
             return ProbeResult("ade-agent", listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
@@ -242,6 +242,11 @@ class PreflightTest(
         assertTrue(failures(good + ("socket" to "exists")).single().endsWith("열려 있는 것: Docker socket"))
         assertTrue(failures(good + ("denied" to "403 503")).single().contains("격리되지 않습니다"))
         assertTrue(failures(good + ("denied" to "403 000")).single().contains("확인하지 못했습니다"))
+        assertTrue(failures(good + ("disguised" to "200 200")).single().endsWith("열려 있는 것: 허용한 주소인 척한 다른 사이트"))
+        // 인터넷이 안 되면 proxy가 200으로 답해도 통과가 아니다.
+        assertTrue(failures(good + ("behind" to "200 000")).single().contains("확인하지 못했습니다"))
+        assertTrue(failures(good + ("allowed.claude" to "200 000")).single().contains("연결하지 못했습니다"))
+        assertTrue(failures(good + ("allowed.claude" to "403 000")).single().contains("막고 있습니다"))
     }
 
     @Test
