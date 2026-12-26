@@ -185,9 +185,17 @@ sudo ade setup
 | 상태, 자원의 한도 | `sudo ade status` |
 | 로그 | `sudo ade logs` |
 | 저장소를 더하거나 token을 바꾸기 | `sudo ade edit`로 고치고 `sudo ade check`, `sudo ade restart` |
-| 새 버전으로 올리기 | `sudo ade update` |
+| 새 버전으로 올리기, 올리기 전으로 돌아가기 | `sudo ade update`, `sudo ade rollback`([올린 버전을 되돌리기](#올린-버전을-되돌리기)) |
 | 기록을 백업하기, 되돌리기 | 저절로 한다. `sudo ade backup`, `sudo ade restore`([백업과 되살리기](#백업과-되살리기)) |
 | 끄기, 켜기 | `sudo ade stop`, `sudo ade start` |
+
+### 올린 버전을 되돌리기
+
+`sudo ade update`는 새 버전을 다 만들 때까지 전의 서버를 켜 둔다. 바꿔 끼우기 직전에 기록을 백업하고, 켜진 적이 있는 전의 버전을 `/home/ade/previous`에 하나 남긴다. 새 버전이 켜지지 않거나 문제가 있으면 `sudo ade rollback`으로 돌아간다. 저절로 돌아가지는 않는다.
+
+- 새 버전이 DB의 모양을 바꾸지 않았으면 기록은 그대로다. 바꿨으면 기록도 올리기 전의 것으로 되돌린다. 어느 쪽인지 먼저 보여 주고 묻는다. 되돌린 기록은 [백업에서 되살린](../README.md#백업에서-되살리면) 것과 같다.
+- 고친 버전이 나오면 다시 `sudo ade update`를 한다.
+- `rollback`이 있는 버전으로 처음 올릴 때는 돌아갈 버전이 없다. 그다음부터 된다.
 
 ### 백업과 되살리기
 
@@ -210,7 +218,7 @@ sudo docker volume rm ade_db
 sudo ade restore
 ```
 
-GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것, 백업하고 되살리는 것, container의 격리를 확인한다(`.github/workflows/install.yml`). 20.04는 Docker 28.1이 있던 OCI의 ARM 서버에서 한 번 확인했다. 실제 token으로는 아직 해 보지 않았다.
+GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것, 백업하고 되살리는 것, 켜지지 않는 버전에서 돌아가는 것, container의 격리를 확인한다(`.github/workflows/install.yml`). 20.04는 Docker 28.1이 있던 OCI의 ARM 서버에서 한 번 확인했다. 실제 token으로는 아직 해 보지 않았다.
 
 ## 자주 나는 문제
 

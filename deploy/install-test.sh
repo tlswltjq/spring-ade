@@ -92,6 +92,31 @@ echo y | ade restore
 systemctl start ade-backup.timer
 ade status
 
+# 켜지지 않는 버전으로 올렸으면 올리기 전의 버전과 기록으로 돌아간다. 원격 저장소 대신 여기에 commit을 만들어 올린다.
+commit() { as_ade git -C "$DIR" add -A && as_ade git -C "$DIR" -c user.name=test -c user.email=test@example.com commit -qm "$1"; }
+as_ade() { runuser -u ade -- env HOME=/home/ade "$@"; }
+good=$(as_ade git -C "$DIR" rev-parse HEAD)
+agent=$(docker image inspect -f '{{.Id}}' ade-agent)
+! ade rollback || fail "돌아갈 버전이 없는데 돌아갔다"
+as_ade tee "$DIR/src/main/resources/db/migration/V9999__broken.sql" <<< 'create table broken (id int); select broken;' > /dev/null
+echo 'LABEL broken=1' | as_ade tee -a "$DIR/docker/agent/Dockerfile" > /dev/null
+commit "켜지지 않는 버전"
+! bash "$DIR/deploy/install.sh" || fail "켜지지 않는 버전으로 올렸는데 성공했다고 한다"
+[[ $(db "show tables like 'broken'") == broken && $(docker image inspect -f '{{.Id}}' ade-agent) != "$agent" ]] || fail "새 버전을 켜 보지 않았다"
+echo y | ade rollback
+health "전의 버전으로 돌아간 뒤"
+[[ $(as_ade git -C "$DIR" rev-parse HEAD) == "$good" && $(docker image inspect -f '{{.Id}}' ade-agent) == "$agent" ]] || fail "전의 버전이 아니다"
+[[ -z $(db "show tables like 'broken'") && $(db "select group_concat(id) from task") == tsk_before ]] || fail "올리기 전의 기록이 아니다"
+
+# DB의 모양이 그대로면 올린 뒤의 기록을 잃지 않는다.
+echo | as_ade tee -a "$DIR/README.md" > /dev/null
+commit "켜지는 버전"
+bash "$DIR/deploy/install.sh"
+task tsk_updated 3 FAILED
+echo y | ade rollback
+[[ $(as_ade git -C "$DIR" rev-parse HEAD) == "$good" ]] || fail "전의 버전이 아니다"
+[[ $(db "select group_concat(id order by id) from task") == tsk_before,tsk_updated ]] || fail "올린 뒤의 기록을 잃었다"
+
 ade stop
 [[ $(systemctl show -p Result --value ade) == success ]] || fail "멈춘 것을 실패로 본다"
 [[ $(systemctl is-enabled ade) == enabled ]] || fail "컴퓨터를 켤 때 켜지지 않는다"
