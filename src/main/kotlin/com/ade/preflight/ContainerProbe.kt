@@ -38,6 +38,9 @@ class ProbeTargets(
     val denied: List<String> = listOf("https://example.com", "https://1.1.1.1"),
     // proxy 없이 연결되면 안 되는 곳. "주소 port"다.
     val direct: String = "1.1.1.1 443",
+    // 허용한 주소에 연결한 뒤 TLS에서만 대는 다른 이름. 둘 다 Cloudflare에 있어, proxy가 TLS의 이름을 보지 않으면 이 사이트가 답한다.
+    val disguised: String = "https://www.cloudflare.com",
+    val behind: String = "services.gradle.org",
 )
 
 // 서버가 agent를 띄우는 것과 같은 코드로 container를 띄워 안에서 본 것을 풀이한다.
@@ -55,7 +58,7 @@ class ContainerProbe(
         try {
             val workspace: Workspace = workspace(directory)
             val clis: String = targets.clis.joinToString(" ") { "${it.command}|${it.url}" }
-            val command: List<String> = listOf("bash", "-c", SCRIPT, "preflight", clis, "$databasePort", targets.direct) + targets.denied
+            val command: List<String> = listOf("bash", "-c", SCRIPT, "preflight", clis, "$databasePort", targets.direct, targets.disguised, targets.behind) + targets.denied
             val values: Map<String, String> = containers.start(TaskAttempt(AttemptId(id), TaskId(id), 1, Instant.EPOCH), workspace, image, command).use { read(it) }
             return ProbeResult(image, targets.clis, values, workspace.directory).findings()
         } catch (e: IllegalStateException) {
@@ -87,17 +90,20 @@ class ContainerProbe(
     }
 
     companion object {
-        // 인자는 CLI와 그 CLI가 부르는 주소, 이 컴퓨터의 DB port, proxy 없이 연결해 볼 곳, 막아야 하는 주소들이다. 한 줄에 "이름=값" 하나를 적는다.
+        // 인자는 CLI와 그 CLI가 부르는 주소, 이 컴퓨터의 DB port, proxy 없이 연결해 볼 곳, TLS에서만 대는 이름과 그때 연결할 허용한 주소, 막아야 하는 주소들이다. 한 줄에 "이름=값" 하나를 적는다.
         private val SCRIPT = $$"""
             code() { curl -s -o /dev/null -m 20 -w '%{http_connect}' "$1"; }
+            answer() { curl -sk -o /dev/null -m 20 -w '%{http_connect} %{http_code}' "$@"; }
             open() { timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
-            clis=$1 port=$2 direct=$3; shift 3
-            for cli in $clis; do echo "version.${cli%%|*}=$("${cli%%|*}" --version 2>/dev/null)"; echo "allowed.${cli%%|*}=$(code "${cli#*|}")"; done
+            clis=$1 port=$2 direct=$3 disguised=$4 behind=$5; shift 5
+            for cli in $clis; do echo "version.${cli%%|*}=$("${cli%%|*}" --version 2>/dev/null)"; echo "allowed.${cli%%|*}=$(answer "${cli#*|}")"; done
             echo "from container" > created.txt
             echo "git=$(git status --porcelain 2>&1 | head -1)"
             f=.ade-preflight-$$
             touch ~/.gradle/caches/$f ~/.gradle/wrapper/$f 2>/dev/null && rm ~/.gradle/caches/$f ~/.gradle/wrapper/$f && echo cache=ok
             denied=; for url in "$@"; do denied+="$(code "$url") "; done; echo "denied=$denied"
+            echo "behind=$(answer "https://$behind")"
+            echo "disguised=$(answer --connect-to "::$behind:443" "$disguised")"
             open $direct && echo direct=open || echo direct=closed
             host=closed; for name in host.docker.internal gateway.docker.internal 172.17.0.1; do open $name $port && host=$name:$port; done; echo "host=$host"
             [ -e /var/run/docker.sock ] && echo socket=exists || echo socket=none
@@ -149,20 +155,24 @@ class ProbeResult(
         if (values["database"] == "ok") ok("container 안에서 테스트용 MySQL이 뜹니다.")
         else warn("image ${image}에서 테스트용 MySQL이 뜨지 않습니다. DB가 필요한 테스트는 검증에서 실패합니다.", "docker compose -f docker/compose.yml build agent로 image를 다시 만듭니다. 따로 만든 image면 새 ade-agent를 FROM으로 해서 다시 만들고, ENTRYPOINT는 바꾸지 않습니다.")
 
-    private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.command}"].orEmpty()) {
-        "200" -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")
+    // proxy는 밖으로 연결해 보기 전에 200으로 답한다. 그 주소가 답했는지는 뒤의 값으로 안다.
+    private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.command}"].orEmpty().substringBefore(" ")) {
+        "200" if hasAnswered("allowed.${cli.command}") -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")
         // 파일은 맞는데 새 버전으로 올린 뒤 proxy를 다시 띄우지 않았을 때도 403이다.
         "403" -> fail("proxy가 모델 API(${cli.url})를 막고 있습니다.", "docker/proxy/allowed-hosts.txt를 되돌리고 docker compose -f docker/compose.yml restart proxy를 실행합니다.")
         NO_ANSWER -> fail("proxy가 답하지 않습니다.", "ade.container의 proxy-host와 proxy-port를 확인하고 docker logs ade-proxy를 봅니다.")
         else -> fail("agent가 모델 API(${cli.url})에 연결하지 못했습니다(proxy의 응답: $code).", "이 컴퓨터의 인터넷 연결을 확인하고 docker logs ade-proxy를 봅니다. 회사의 network라면 밖으로 나가는 연결이 막혀 있을 수 있습니다.")
     }
 
+    // 값은 "<proxy의 응답> <그 주소의 응답>"이다.
+    private fun hasAnswered(name: String): Boolean = values[name].orEmpty().substringAfter(" ", NO_ANSWER) != NO_ANSWER
+
     // 하나라도 열려 있으면 agent를 띄우면 안 된다.
     private fun isolation(): Finding {
         val denied: List<String> = values["denied"].orEmpty().split(" ")
         val open: List<String> = listOfNotNull(
-            // proxy가 막지 않았지만 그 주소에 닿지 못했으면 403이 아니라 503이다.
             "허용하지 않은 주소(proxy의 응답: ${values["denied"]})".takeIf { denied.any { it != "403" && it != NO_ANSWER } },
+            "허용한 주소인 척한 다른 사이트".takeIf { hasAnswered("disguised") },
             "proxy를 거치지 않는 인터넷".takeIf { values["direct"] != "closed" },
             "이 컴퓨터의 DB(${values["host"]})".takeIf { values["host"] != "closed" },
             "Docker socket".takeIf { values["socket"] != "none" },
@@ -170,15 +180,17 @@ class ProbeResult(
         return when {
             open.isNotEmpty() -> fail(
                 "agent의 container가 격리되지 않습니다. 열려 있는 것: ${open.joinToString()}",
-                "작업을 맡기지 말고, docker compose -f docker/compose.yml down 뒤에 up -d --wait로 network를 다시 만듭니다. 그래도 같으면 이 Docker에서는 실행하지 않습니다.",
+                "작업을 맡기지 말고, docker compose -f docker/compose.yml build proxy와 down 뒤에 up -d --wait로 proxy와 network를 다시 만듭니다. 그래도 같으면 이 Docker에서는 실행하지 않습니다.",
             )
             NO_ANSWER in denied -> fail("proxy가 답하지 않아, 허용하지 않은 주소를 막는지 확인하지 못했습니다.", "docker logs ade-proxy를 보고 다시 실행합니다.")
+            // 답이 없는 것이 proxy가 끊어서인지 인터넷이 안 돼서인지 가린다.
+            !hasAnswered("behind") || values["disguised"] == null -> fail("허용한 주소에 닿지 못해, 그 주소인 척한 다른 사이트를 막는지 확인하지 못했습니다.", "이 컴퓨터의 인터넷 연결을 확인하고 다시 실행합니다.")
             else -> ok("허용한 주소 말고는 연결되지 않습니다.")
         }
     }
 
     companion object {
-        // proxy에 연결하지 못했을 때 curl이 적는 값.
+        // 답을 받지 못했을 때 curl이 적는 값.
         private const val NO_ANSWER = "000"
     }
 }

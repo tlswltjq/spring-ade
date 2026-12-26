@@ -1,5 +1,5 @@
 # 서버가 쓰는 DB와, agent를 실행하는 데 필요한 image, network, proxy. 서버는 이 이름들을 쓴다(설정 ade.container).
-#   docker compose -f docker/compose.yml build agent
+#   docker compose -f docker/compose.yml build agent proxy
 #   docker compose -f docker/compose.yml up -d --wait
 name: ade
 
@@ -30,18 +30,14 @@ services:
       - db
 
   proxy:
-    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    image: ade-proxy
+    build: ./proxy
     container_name: ade-proxy
     restart: unless-stopped
-    user: proxy
     cap_drop: [ALL]
     environment:
       # 더 허용할 주소. 빈칸으로 나눈다. 예: 의존성 저장소의 mirror
       ADE_EXTRA_ALLOWED_HOSTS: ${ADE_EXTRA_ALLOWED_HOSTS:-}
-    entrypoint:
-      - sh
-      - -c
-      - printf '%s\n' $$ADE_EXTRA_ALLOWED_HOSTS > /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf
     volumes:
       - ./proxy/squid.conf:/etc/squid/squid.conf:ro
       - ./proxy/allowed-hosts.txt:/etc/squid/allowed-hosts.txt:ro

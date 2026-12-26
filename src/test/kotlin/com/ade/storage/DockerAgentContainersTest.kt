@@ -106,22 +106,47 @@ class DockerAgentContainersTest(
     @Test
     @DisplayName("허용한 주소의 이름을 역방향 DNS에 적은 IP로도 우회할 수 없다")
     fun rejectsIpAddressNamedAsAllowedHost() {
-        // squid는 /etc/hosts에서도 역방향 이름을 찾는다. 그 IP로 나가는 길이 없는 proxy라서, 허용하면 403이 아니라 503이다.
-        val proxy = "$volumes-proxy"
-        docker.run(
-            temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade-agent", "--user", "proxy",
-            "--add-host", "api.anthropic.com:1.1.1.1", "--volumes-from", "ade-proxy", "--entrypoint", "sh",
-            docker.run(temp, "inspect", "ade-proxy", "--format", "{{.Config.Image}}").trim(),
-            "-c", "touch /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf",
-        )
-        try {
-            fun code(url: String) = "curl -s -o /dev/null -m 20 --retry 20 --retry-connrefused --retry-delay 1 -w '%{http_connect} ' $url || true; "
+        // squid는 /etc/hosts에서도 역방향 이름을 찾는다.
+        withProxy("api.anthropic.com:1.1.1.1") { proxied ->
+            fun code(url: String) = "curl -s -o /dev/null -m 5 -w '%{http_connect} ' $url || true; "
 
-            assertEquals("503 403 ", run(code("https://api.anthropic.com") + code("https://1.1.1.1"), containers("ade", proxy = proxy)))
+            assertEquals("200 403 ", run(code("https://api.anthropic.com") + code("https://1.1.1.1"), proxied))
+        }
+    }
+
+    @Test
+    @DisplayName("허용한 주소에 연결한 뒤 TLS에서 다른 이름을 대면 끊는다. TLS가 아닌 것도 이어 주지 않는다")
+    fun rejectsOtherNameBehindAllowedHost() {
+        // 어떤 이름을 대도 답하는 사이트. 여러 고객의 사이트가 한 IP에 있는 CDN과 같다.
+        val site = "$volumes-site"
+        docker.run(temp, "run", "--detach", "--rm", "--name", site, "--network", "ade-agent", "--entrypoint", "openssl", proxyImage(), "s_server", "-accept", "443", "-cert", "/etc/squid/unused.pem", "-www")
+        try {
+            val address: String = docker.run(temp, "inspect", site, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}").trim()
+            withProxy("plugins.gradle.org:$address") { proxied ->
+                fun code(name: String) = "curl -sk -o /dev/null -m 5 -w '%{http_connect}/%{http_code} ' --connect-to ::plugins.gradle.org:443 https://$name || true; "
+                val plain = "exec 3<> /dev/tcp/$volumes-proxy/3128; printf 'CONNECT plugins.gradle.org:443 HTTP/1.1\\r\\n\\r\\nGET / HTTP/1.0\\r\\n\\r\\n' >&3; timeout 5 cat <&3 | grep -c s_server || true"
+
+                assertEquals("200/200 200/000 200/200 0\n", run(code("plugins.gradle.org") + code("attacker.example") + code("PLUGINS.gradle.org") + plain, proxied))
+            }
+        } finally {
+            docker.run(temp, "rm", "--force", site)
+        }
+    }
+
+    // docker/compose.yml과 같은 설정의 proxy를 밖으로 나가는 길 없이 하나 더 띄운다. host는 그 proxy만 아는 "이름:IP"다.
+    private fun withProxy(host: String, action: (DockerAgentContainers) -> Unit) {
+        val proxy = "$volumes-proxy"
+        docker.run(temp, "run", "--detach", "--rm", "--name", proxy, "--network", "ade-agent", "--add-host", host, "--volumes-from", "ade-proxy", proxyImage())
+        try {
+            // 켜진 뒤의 첫 요청을 받아 둔다.
+            docker.run(temp, "exec", proxy, "bash", "-c", "for i in {1..50}; do healthy.sh 2> /dev/null && exit; sleep 0.2; done; exit 1")
+            action(containers("ade", proxy = proxy))
         } finally {
             docker.run(temp, "rm", "--force", proxy)
         }
     }
+
+    private fun proxyImage(): String = docker.run(temp, "inspect", "ade-proxy", "--format", "{{.Config.Image}}").trim()
 
     @Test
     @DisplayName("받은 Gradle과 의존성만 다음 작업이 함께 쓴다. 홈 폴더의 나머지는 실행 중인 다른 작업과도 나뉜다")

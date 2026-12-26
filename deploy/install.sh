@@ -67,10 +67,11 @@ main() {
     cd "$DIR"
 
     step "agent의 image, DB, proxy"
-    as_ade docker compose -f docker/compose.yml build agent
+    as_ade docker compose -f docker/compose.yml build agent proxy
     as_ade docker compose -f docker/compose.yml up -d --wait
     # 허용한 주소의 목록은 proxy를 다시 켜야 읽는다.
     as_ade docker compose -f docker/compose.yml restart proxy
+    as_ade docker compose -f docker/compose.yml up -d --wait
     # 새로 만들어 이름이 떨어진 옛 image를 지운다. 하나가 1GB를 넘는다.
     docker image prune -f --filter label=com.docker.compose.project=ade
 
