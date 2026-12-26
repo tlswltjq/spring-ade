@@ -14,6 +14,8 @@ import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
+import com.ade.domain.FixResult
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -112,6 +114,22 @@ class FixPullRequestTest(
         assertEquals(1, pullRequests.bodies.size)
         assertEquals("0.0 1.0", "${ended("PR_OPENED") - opened} ${fixes("PUSHED") - pushed}")
         assertFalse(workspaceManager.exists(detail.history.task))
+    }
+
+    @Test
+    @DisplayName("고친 commit을 push하고 답을 받지 못한 사이에 PR이 병합됐어도, 고친 것으로 적는다")
+    fun recordsFixPushedBeforeMerge() {
+        track()
+        workspaceManager.push = {
+            workspaceManager.isPushed = true
+            pullRequests.read = { snapshot(PullRequestState.MERGED) }
+            throw GitHubUnavailableException("답을 받지 못했다")
+        }
+
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED 1", state())
+        assertEquals(listOf(FixResult.PUSHED), detail().fixes.map { it.result })
     }
 
     @Test

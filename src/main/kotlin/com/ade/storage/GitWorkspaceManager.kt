@@ -8,6 +8,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
+import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.WorkspaceManager.Companion.PULL_REQUEST_BASE
@@ -134,10 +135,17 @@ class GitWorkspaceManager(
         return true
     }
 
-    // push한 뒤 저장하기 전에 서버가 멈췄으면 이미 있다. 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
-    // 그 뒤에 사람이 또 더했으면 알아보지 못한다. 그래도 더 push하지 않는다.
-    private fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
-        git.run(clones.path(task.repo), "show", "--no-patch", "--format=%P %ae", readHead(task)).trim() == "${fix.headCommit} $SERVER_EMAIL"
+    // 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
+    override fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repo) {
+        val head: String = try {
+            readHead(task)
+        } catch (e: GitHubUnavailableException) {
+            throw e
+        } catch (e: TaskPreparationException) {
+            // PR을 병합하고 branch를 지웠다. 이제 알 수 없다.
+            return@locking false
+        }
+        git.run(clones.path(task.repo), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it == "${fix.headCommit} $SERVER_EMAIL" }
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.

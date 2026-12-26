@@ -39,6 +39,9 @@ interface WorkspaceManager {
     // fix가 있으면 대신하지 않고 PR의 마지막 commit 뒤에 더한다. 그사이 다른 commit이 더해졌으면 아무것도 바꾸지 않고 FixDroppedException이다.
     fun push(task: Task, message: String, fix: TaskFix? = null): Boolean
 
+    // 이 고치기의 commit이 이미 PR에 있는지. push한 뒤 저장하기 전에 끊겼으면 있다. 그 뒤에 사람이 commit을 더했어도 찾는다.
+    fun isPushed(task: Task, fix: TaskFix): Boolean
+
     // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다. 두면 다음 git이 실패한다.
     fun cleanUp()
 

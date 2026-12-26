@@ -266,11 +266,18 @@ class GitWorkspaceManagerTest(
         val task: Task = openPullRequest()
         val fix: TaskFix = fixOf(task)
         manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        assertFalse(manager.isPushed(task, fix))
         manager.push(task, "처음", fix)
         val pushed: String = git.run(origin, "rev-parse", task.branchName)
 
         assertTrue(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", task.branchName))
+
+        // 그 뒤에 사람이 commit을 더했어도 이미 push한 것을 안다.
+        commitTo(task.branchName, "person.txt", "사람")
+        assertTrue(manager.isPushed(task, fix))
+        assertTrue(manager.push(task, "다시", fix))
+        assertEquals(pushed, git.run(origin, "rev-parse", "${task.branchName}~1"))
 
         // 작업 공간까지 없어졌으면 처음부터 하지 않고 그만둔다.
         assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
@@ -589,6 +596,26 @@ class GitWorkspaceManagerTest(
             server.stop(0)
         }
         assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
+    }
+
+    @Test
+    @DisplayName("git이 적은 오류의 문장으로, 기다리면 되는 실패를 가린다")
+    fun readsOutageFromMessage() {
+        val clones = GitClones(GitHubConnection(apiUrl = "", gitUrl = "", token = "token"), WorkspaceRoot(temp.resolve("ade")))
+        fun isOutage(message: String): Boolean = clones.isOutage(IllegalStateException("git push: exit 128\n$message"))
+
+        listOf(
+            "fatal: unable to access 'https://github.com/o/r.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://github.com/o/r.git/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com",
+            "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF",
+            "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\nfatal: the remote end hung up unexpectedly",
+        ).forEach { assertTrue(isOutage(it), it) }
+        listOf(
+            "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403",
+            "error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413\nfatal: the remote end hung up unexpectedly",
+            "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found",
+        ).forEach { assertFalse(isOutage(it), it) }
     }
 
     @Test

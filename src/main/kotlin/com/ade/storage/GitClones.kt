@@ -137,7 +137,9 @@ class GitClones(
 
         private val OUTAGE = Regex(
             "returned error: (429|5\\d\\d)|HTTP (429|5\\d\\d)|Could not resolve host|Failed to connect|Couldn't connect|Connection (refused|reset|timed out)|" +
-                "Operation timed out|Empty reply from server|early EOF|unexpected disconnect|hung up unexpectedly|RPC failed|SSL_ERROR_SYSCALL|unexpected eof",
+                "Operation timed out|Empty reply from server|early EOF|unexpected disconnect|hung up unexpectedly|RPC failed|SSL_ERROR_SYSCALL|unexpected eof|" +
+                // Ubuntu의 git은 OpenSSL이 아니라 GnuTLS를 쓴다.
+                "TLS connection was non-properly terminated|Error in the (pull|push) function",
             RegexOption.IGNORE_CASE,
         )
 

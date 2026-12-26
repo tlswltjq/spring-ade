@@ -168,7 +168,7 @@ class IssueAnalyzer(
         }
 
         fun checkCanceled() {
-            if (outageWaiter.run { isCanceled() }) stop("취소를 받아 멈췄습니다.")
+            if (isCanceled()) stop("취소를 받아 멈췄습니다.")
         }
 
         fun isCanceled(): Boolean = job.canceled()

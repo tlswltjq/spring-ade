@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.AnalysisRepository
+import com.ade.storage.isDatabaseOutage
 import org.springframework.stereotype.Component
 
 // 분석과 그 제안을 읽는다.
@@ -20,6 +21,12 @@ class AnalysisReader(
     // 에이전트의 이름 순서로, 한 에이전트에서는 새 버전부터다.
     fun readSummaries(): List<AnalysisSummary> = analysisRepository.findSummaries()
 
-    // 실행 중에 취소를 받았는지.
-    fun isCancelRequested(id: AnalysisId): Boolean = analysisRepository.isCancelRequested(id)
+    // 실행 중에 취소를 받았는지. DB에 닿지 않아 모르면 받지 않은 것으로 보고 하던 일을 한다. 끝을 저장할 때 다시 본다(AnalysisFinisher).
+    fun isCancelRequested(id: AnalysisId): Boolean = try {
+        analysisRepository.isCancelRequested(id)
+    } catch (e: Exception) {
+        rethrowIfInterrupted(e)
+        if (!isDatabaseOutage(e)) throw e
+        false
+    }
 }

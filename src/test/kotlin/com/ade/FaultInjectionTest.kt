@@ -25,7 +25,8 @@ class FaultInjectionTest(
     @param:TempDir(cleanup = CleanupMode.ON_SUCCESS) private val root: Path,
 ) {
     private val seconds: Long = System.getProperty("ade.fault.seconds").toLong()
-    // 장애의 순서. 때와 겹치는 것은 실행마다 다르다.
+    // 장애의 순서와 길이. 사람이 하는 일과 겹치는 때는 실행마다 다르다.
+    private val faultRandom = Random(System.getProperty("ade.fault.seed").toLong())
     private val random = Random(System.getProperty("ade.fault.seed").toLong())
     private val real = RealServer(root)
     private val gitHub: FakeGitHub = real.gitHub
@@ -73,7 +74,7 @@ class FaultInjectionTest(
         val deadline: Instant = Instant.now().plusSeconds(seconds)
         val injector: Thread = Thread.ofPlatform().start {
             while (Instant.now().isBefore(deadline)) {
-                Thread.sleep(random.nextLong(3000))
+                Thread.sleep(faultRandom.nextLong(3000))
                 inject()
             }
             heal()
@@ -83,7 +84,6 @@ class FaultInjectionTest(
             Thread.sleep(Random.nextLong(700))
         }
         injector.join()
-        if (real.process == null) start()
         println("일으킨 장애: $faults")
         try {
             // 끊긴 것을 1분마다 정리하고, 그 뒤에 다시 실행한다. 다 끝난 것 같아도 방금 연 PR의 CI를 보고 고치기 시작할 수 있다.
@@ -107,9 +107,9 @@ class FaultInjectionTest(
     )
 
     private fun inject() {
-        val fault: String = FAULTS.random(random)
+        val fault: String = FAULTS.random(faultRandom)
         faults.merge(fault, 1, Int::plus)
-        val lasts: Long = 100 + random.nextLong(4000)
+        val lasts: Long = 100 + faultRandom.nextLong(4000)
         when (fault) {
             "DB 끊김" -> database.mode = FaultyPort.Mode.REFUSE
             "DB 순간 끊김" -> database.cut()
@@ -133,8 +133,10 @@ class FaultInjectionTest(
             "git 끊음" -> gitServer.intercept = { false }
             "git 답 잃음" -> gitServer.afterHandle = { Random.nextBoolean() }
             "서버 강제 종료" -> {
-                real.kill(withChildren = random.nextBoolean())
+                real.kill(withChildren = faultRandom.nextBoolean())
                 start()
+                // 뜨는 중에 DB에 닿지 않으면 서버는 뜨지 못하고 끝난다. 다시 켜는 것은 사람이나 systemd의 일이다.
+                real.waitUntilUp()
                 return
             }
         }
@@ -230,16 +232,17 @@ class FaultInjectionTest(
         // 가짜 agent가 일부러 실패한 것뿐이다. 장애 때문에 끝난 것은 없다.
         val failures: List<String> = real.rows("select failure_reason from task where status = 'FAILED'").map { it.first() }
         assertEquals(emptyList<String>(), failures.filterNot { reason -> AGENT_FAILURES.any { it in reason } })
-        // 분석은 서버를 강제로 끝낸 만큼만 끊긴다.
+        // 분석은 서버를 강제로 끝냈거나, 꺼낸 것을 저장하고 답을 받지 못했을 때만 끊긴다.
         assertEquals(emptyList<Any>(), real.rows("select failure_reason from analysis where status = 'FAILED'"))
-        assertTrue(real.rows("select id from analysis where status = 'INTERRUPTED'").size <= (faults["서버 강제 종료"] ?: 0))
+        assertTrue(real.rows("select id from analysis where status = 'INTERRUPTED'").size <= listOf("서버 강제 종료", "DB 끊김", "DB 순간 끊김", "DB 답 잃음").sumOf { faults[it] ?: 0 })
         assertEquals(emptyList<Any>(), real.rows("select concat_ws('|', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
 
         assertEquals(gitHub.pullRequests.size, gitHub.pullRequests.map { it["head"].asString() }.distinct().size)
         for (number: Int in gitHub.pullRequests.indices.map { it + 1 }) {
             val pushed: Int = real.rows("select fix_number from task_fix where task_id = '${taskOf(number)}' and result = 'PUSHED'").size
-            val commits: String = real.git.run(real.origin, "rev-list", "--count", "--author=ade@localhost", "develop..${branch(number)}").trim()
-            assertEquals("${pushed + 1}", commits, taskOf(number))
+            val commits: Int = real.git.run(real.origin, "rev-list", "--count", "--author=ade@localhost", "develop..${branch(number)}").trim().toInt()
+            // push한 답을 받지 못한 사이에 PR이 끝나면, 다시 기다리던 고치기를 그만두면서 push한 것을 모를 수 있다.
+            assertTrue(commits == pushed + 1 || (number in ended && commits == pushed + 2)) { "${taskOf(number)}: commit $commits, 고침 $pushed" }
         }
         val posted: List<String> = gitHub.comments.values.flatten().filter { it.startsWith("<!-- ade:") }.map { it.lines().first() }
         assertEquals(real.rows("select id from reply").map { "<!-- ade:${it.single()} -->" }.sorted(), posted.sorted())

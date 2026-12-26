@@ -19,7 +19,7 @@ class OutageWaiter(
     // action은 여러 번 해도 결과가 같아야 한다. 너무 오래 닿지 않거나(RecoveryPolicy.outageLimit) 기다리는 중에 취소를 받으면 마지막 실패를 던진다.
     // 서버가 멈추는 중이면 InterruptedException이다.
     fun <T> run(isCanceled: () -> Boolean = { false }, action: () -> T): T {
-        var waited: Duration = Duration.ZERO
+        val startedAt: Long = System.nanoTime()
         var delay: Duration = FIRST_DELAY
         while (true) {
             val outage: Exception = try {
@@ -30,11 +30,11 @@ class OutageWaiter(
                 e
             }
             val wait: Duration = maxOf(delay, (outage as? GitHubUnavailableException)?.retryAfter ?: Duration.ZERO)
-            if (waited + wait > policy.outageLimit) throw outage
+            // 하다가 실패하기까지 걸린 시간도 센다. DB는 한 번에 30초쯤 걸린다.
+            if (Duration.ofNanos(System.nanoTime() - startedAt) + wait > policy.outageLimit) throw outage
             // 오래 이어지면 되풀이된다. stack trace는 끝내 하지 못했을 때 부르는 쪽이 남긴다.
             log.warn("GitHub나 DB에 닿지 않는다. {}초 뒤에 다시 한다: {}", wait.toSeconds(), outage.message)
             if (!sleep(wait, isCanceled)) throw outage
-            waited += wait
             delay = minOf(delay.multipliedBy(2), MAX_DELAY)
         }
     }
@@ -53,19 +53,10 @@ class OutageWaiter(
     private fun sleep(wait: Duration, isCanceled: () -> Boolean): Boolean {
         val end: Long = System.nanoTime() + wait.toNanos()
         while (System.nanoTime() < end) {
-            if (isSurelyCanceled(isCanceled)) return false
+            if (isCanceled()) return false
             Thread.sleep(minOf(CANCEL_CHECK, Duration.ofNanos(maxOf(end - System.nanoTime(), 0))))
         }
         return true
-    }
-
-    // DB에도 닿지 않아 취소를 받았는지 모르면 계속 기다린다.
-    private fun isSurelyCanceled(isCanceled: () -> Boolean): Boolean = try {
-        isCanceled()
-    } catch (e: Exception) {
-        rethrowIfInterrupted(e)
-        if (!isDatabaseOutage(e)) throw e
-        false
     }
 
     companion object {

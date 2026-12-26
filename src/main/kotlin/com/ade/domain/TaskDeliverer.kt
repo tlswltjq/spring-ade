@@ -38,6 +38,9 @@ class TaskDeliverer(
             outageWaiter.run {
                 if (fix == null) {
                     workspaceManager.push(task, pullRequestWriter.title(task))
+                } else if (workspaceManager.isPushed(task, fix)) {
+                    // 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
+                    true
                 } else {
                     fixGuard.requireOpen(task)
                     workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix), fix)
