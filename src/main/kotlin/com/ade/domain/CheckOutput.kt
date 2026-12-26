@@ -77,10 +77,11 @@ class CheckOutput(text: String) {
         private const val MAX_FAILURES = 1000
 
         private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) """)
+        // proxy가 받는 곳의 이름을 풀지 못하거나 거기에 닿지 못하면 자기 인증서로 답해, 여기서는 인증서 오류(PKIX)로 보인다(docker/proxy/squid.conf).
         private val TEMPORARY = Regex(
             """[Ss]tatus code (?:429|5\d\d) |response code: (?:429|5\d\d) |refused by proxy: HTTP/[\d.]+ 5\d\d|Proxy returns "HTTP/[\d.]+ 5\d\d""" +
                 """|[Tt]imed out|SocketTimeoutException|Connection re(?:set|fused)|ConnectException|terminated the handshake""" +
-                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host""",
+                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host|PKIX path building failed""",
         )
     }
 }

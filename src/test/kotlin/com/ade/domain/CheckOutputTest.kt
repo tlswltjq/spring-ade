@@ -70,6 +70,7 @@ class CheckOutputTest {
             TOO_MANY_REQUESTS,
             TOO_MANY_REQUESTS.replace("429 from server: Too Many Requests", "503 from server: Service Unavailable"),
             TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "Read timed out"),
+            TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException"),
             WRAPPER_UNREACHABLE,
         ).forEach { assertTrue(CheckOutput(it).isDownloadFailure, it) }
     }
