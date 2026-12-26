@@ -1,6 +1,6 @@
 package com.ade.domain
 
-// 통과하지 못한 검증의 출력. 무엇이 실패했는지 찾는다. Gradle과 Kotlin의 문구만 안다. 다른 도구의 출력은 끝부분을 그대로 쓴다.
+// 통과하지 못한 검증의 출력. 무엇이 실패했는지 찾는다. 실패한 테스트는 Gradle과 Kotlin의 문구만 안다. 다른 도구의 출력은 끝부분을 그대로 쓴다.
 // 출력은 agent가 고친 코드가 만든다. 아무리 길거나 이상해도 끝나도록, 전체에 정규식을 쓰지 않고 한 줄씩 본다.
 class CheckOutput(text: String) {
     private val lines: List<String> = text.lines()
@@ -8,7 +8,7 @@ class CheckOutput(text: String) {
 
     // 라이브러리나 Gradle을 받다가 연결이 끊기거나 받는 곳이 받아 주지 않았다. 고친 코드와 상관이 없고, 기다리면 된다.
     // 없는 버전(404)이나 proxy가 막은 주소(403)는 고친 코드의 잘못일 수 있어 넣지 않는다. 다른 실패가 함께 있으면 그것이 먼저다.
-    val isDownloadFailure: Boolean = failures.isEmpty() && (isDependencyUnavailable() || isGradleUnavailable())
+    val isDownloadFailure: Boolean by lazy { failures.isEmpty() && (isDependencyUnavailable() || isGradleUnavailable() || PackageInstallOutput(lines).isDownloadFailure) }
 
     // maxLength(500 이상)자까지 줄인다. 끝부분만 남기면 테스트가 끝난 뒤의 log에 밀려 실패한 테스트의 이름이 사라지므로, 그것을 앞에 붙인다.
     fun summary(maxLength: Int): String {
