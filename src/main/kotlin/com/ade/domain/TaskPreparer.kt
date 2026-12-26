@@ -21,6 +21,6 @@ class TaskPreparer(
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         val prompt: String = promptWriter.write(claimed.task, fix)
-        return AgentJob(claimed.attempt, assignment, workspaceManager.prepare(claimed.task, fix), repository.image, prompt, claimed.cancel)
+        return AgentJob(claimed.attempt, assignment, workspaceManager.prepare(claimed.task, fix), repository.runtime, prompt, claimed.cancel)
     }
 }

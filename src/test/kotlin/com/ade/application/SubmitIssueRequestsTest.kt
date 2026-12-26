@@ -17,6 +17,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
+import com.ade.javaRuntime
 import com.ade.testAgent
 import java.time.Duration
 import java.time.Instant
@@ -160,7 +161,7 @@ class SubmitIssueRequestsTest(
     @Test
     @DisplayName("진행 중인 작업에 이으려는 순간에 그 작업이 끝나면 새 작업을 만든다")
     fun submitsAgainWhenActiveEnds() {
-        val order = TaskOrder(TargetRepository("octo/sample", "develop", image = "none", checks = emptyList()), 1, scope = null, instruction = null, "kotlin-backend", after = null)
+        val order = TaskOrder(TargetRepository("octo/sample", "develop", javaRuntime("none"), checks = emptyList()), 1, scope = null, instruction = null, "kotlin-backend", after = null)
         val first: Task = taskSubmitter.submit(order).task
         var calls = 0
 

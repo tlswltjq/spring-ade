@@ -11,13 +11,14 @@ import org.junit.jupiter.api.Test
 class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
     private val read: MutableList<Int> = mutableListOf()
-    private val promptWriter = PromptWriter(object : IssueReader {
+    private val issueReader = object : IssueReader {
         override fun find(repo: String, number: Int): Issue? {
             assertEquals("octo/sample", repo)
             read += number
             return issues[number]
         }
-    })
+    }
+    private val promptWriter = promptWriter(RuntimeType.JAVA)
 
     @Test
     @DisplayName("이슈의 제목과 본문, 댓글, 범위와 지시를 넣는다")
@@ -41,6 +42,18 @@ class PromptWriterTest {
         assertTrue(Regex("--- 서버에 시킨 말: .*\n\n/ade API도 바꾼다").containsMatchIn(prompt), prompt)
         assertTrue(Regex("--- 댓글: .*\n\n이렇게 하면 어때").containsMatchIn(prompt), prompt)
         assertTrue("이번에 할 것은 \"지시\"에 있으므로" in prompt)
+    }
+
+    @Test
+    @DisplayName("저장소의 실행 환경에서 쓸 수 있는 것을 알려 준다")
+    fun writesRuntime() {
+        issue(12, "본문")
+
+        val prompts: List<String> = listOf(RuntimeType.JAVA, RuntimeType.NODE, RuntimeType.PYTHON).map { promptWriter(it).write(task()) }
+
+        listOf("Testcontainers가 띄우는 `mysql:8.4`만", "npm registry에서만", "PyPI에서만").forEachIndexed { index, text ->
+            assertEquals(listOf(index), prompts.indices.filter { text in prompts[it] }, text)
+        }
     }
 
     @Test
@@ -138,6 +151,9 @@ class PromptWriterTest {
 
     private fun comment(body: String, association: String): IssueComment =
         IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
+
+    private fun promptWriter(type: RuntimeType) =
+        PromptWriter(TargetRepositories(listOf(TargetRepository("octo/sample", "develop", AgentRuntime(type, "image"), checks = emptyList()))), issueReader)
 
     private fun task(scope: String? = null, instruction: String? = null): Task = Task(
         TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "agent", "develop", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,

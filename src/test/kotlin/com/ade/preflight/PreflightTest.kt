@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeProperties
 import com.ade.domain.ResourceType
+import com.ade.domain.RuntimeType
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.math.BigDecimal
@@ -229,15 +230,28 @@ class PreflightTest(
     }
 
     @Test
+    @DisplayName("쓰는 실행 환경의 image와 proxy만 준비하라고 한다")
+    fun tellsWhatToPrepare() {
+        assertEquals("docker compose -f docker/compose.yml build agent proxy", RuntimeProbe.prepare(listOf(RuntimeType.JAVA)).lines().first())
+        assertEquals(
+            listOf("docker/.env에 COMPOSE_PROFILES=node,python라고 적습니다.", "docker compose -f docker/compose.yml build agent-node agent-python proxy"),
+            RuntimeProbe.prepare(listOf(RuntimeType.PYTHON, RuntimeType.NODE)).lines().take(2),
+        )
+    }
+
+    @Test
     @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
     fun distrustsMissingValues() {
-        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200 404", "allowed.codex" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
-        fun failures(values: Map<String, String>): List<String> {
+        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "tool" to "ok", "cache" to "ok", "allowed.claude" to "200 404", "allowed.codex" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
+        fun findings(values: Map<String, String>, runtime: RuntimeProbe): List<Finding> {
             temp.resolve("created.txt").writeText("from container\n")
-            return ProbeResult("ade-agent", listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings().filter { it.level == Level.FAIL }.map { it.message }
+            return ProbeResult("ade-agent", runtime, listOf(AgentCli.CLAUDE, AgentCli.CODEX), values, temp).findings()
         }
+        fun failures(values: Map<String, String>): List<String> = findings(values, RuntimeProbe.JAVA).filter { it.level == Level.FAIL }.map { it.message }
 
         assertEquals(emptyList<String>(), failures(good))
+        // 테스트용 DB는 Java에서만 된다. 다른 실행 환경에서는 말하지 않는다.
+        assertEquals(listOf(1, 0, 0), RuntimeProbe.entries.map { runtime -> findings(good, runtime).count { it.level == Level.WARN } })
         good.keys.forEach { assertEquals(1, failures(good - it).size, it) }
         assertTrue(failures(good + ("socket" to "exists")).single().endsWith("열려 있는 것: Docker socket"))
         assertTrue(failures(good + ("denied" to "403 503")).single().contains("격리되지 않습니다"))

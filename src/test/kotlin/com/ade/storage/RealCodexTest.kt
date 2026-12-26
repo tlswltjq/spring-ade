@@ -4,8 +4,8 @@ import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
-import com.ade.domain.ContainerSettings
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.ResourceCredentials
@@ -14,9 +14,11 @@ import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import com.ade.javaRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
+import com.ade.testContainerSettings
 import com.ade.testResource
 import java.io.File
 import java.math.BigDecimal
@@ -45,7 +47,7 @@ class RealCodexTest(
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val name = "ade-test-${UUID.randomUUID()}"
     private val containers = DockerAgentContainers(
-        ContainerSettings("ade-agent", "ade-proxy", 3128, name, concurrency = 1, "2g", mavenCentralMirror = null),
+        testContainerSettings(name, memory = "2g"),
         TargetRepositories(emptyList()),
         WorkspaceRoot(temp.resolve("ade")),
     )
@@ -154,9 +156,9 @@ class RealCodexTest(
 
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
     private val launcher = object : AgentLauncher {
-        override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
+        override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
             containers.start(
-                attempt, workspace, image, command + listOf("-c", "model_providers.ade.base_url=\"http://$name:8000/v1\""),
+                attempt, workspace, runtime, command + listOf("-c", "model_providers.ade.base_url=\"http://$name:8000/v1\""),
                 environment + mapOf("NO_PROXY" to name, "no_proxy" to name),
             )
     }
@@ -169,7 +171,7 @@ class RealCodexTest(
     ): AgentResult {
         val agent = testAgent(MODEL, role = "Kotlin 개발자", allowedTools = allowedTools, timeLimit = timeLimit, budgetUsd = budgetUsd, executor = AgentExecutor.CODEX_CLI)
         val job = AgentJob(
-            testAttempt("att_${UUID.randomUUID()}"), testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)), workspace, "ade-agent", prompt, CancelSignal(),
+            testAttempt("att_${UUID.randomUUID()}"), testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)), workspace, javaRuntime(), prompt, CancelSignal(),
         )
         return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-key")), PRICES, JsonMapper.builder().build()).run(job)
     }

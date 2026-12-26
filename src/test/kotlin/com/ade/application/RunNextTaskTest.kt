@@ -406,7 +406,7 @@ class RunNextTaskTest(
                 val timeLimit: Duration = Duration.ofSeconds(if (scenario == "stuck") 1 else 60)
                 AgentAssignment(RegisteredAgent(agent.version, agent.profile.copy(timeLimit = timeLimit), agent.registeredAt), reservation)
             }
-            claude.run(AgentJob(job.attempt, assignment, Workspace(workspace, "branch", workspace), job.image, "fake-claude: $scenario", job.cancel))
+            claude.run(AgentJob(job.attempt, assignment, Workspace(workspace, "branch", workspace), job.runtime, "fake-claude: $scenario", job.cancel))
         }
 
         repeat(4) { runNextTask.execute() }

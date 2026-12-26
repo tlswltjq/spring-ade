@@ -1,7 +1,15 @@
 # 서버가 쓰는 DB와, agent를 실행하는 데 필요한 image, network, proxy. 서버는 이 이름들을 쓴다(설정 ade.container).
 #   docker compose -f docker/compose.yml build agent proxy
 #   docker compose -f docker/compose.yml up -d --wait
+# Node나 Python을 쓰는 저장소를 맡기면 그 실행 환경의 것도 만들고 띄운다. docker/.env에 COMPOSE_PROFILES=node,python처럼 적는다.
+#   docker compose -f docker/compose.yml build agent-node agent-python
 name: ade
+
+x-proxy: &proxy
+  image: ade-proxy
+  build: ./proxy
+  restart: unless-stopped
+  cap_drop: [ALL]
 
 services:
   # 직접 설치한 MySQL 8.4를 쓰면 띄우지 않아도 된다: up -d --wait proxy
@@ -29,12 +37,10 @@ services:
       # agent의 network와 잇지 않는다.
       - db
 
+  # 실행 환경마다 network와 proxy가 하나씩이다. 저마다 필요한 주소만 연다. agent의 container는 다른 환경의 proxy에 닿지 않는다.
   proxy:
-    image: ade-proxy
-    build: ./proxy
+    <<: *proxy
     container_name: ade-proxy
-    restart: unless-stopped
-    cap_drop: [ALL]
     environment:
       # 더 허용할 주소. 빈칸으로 나눈다. 예: 의존성 저장소의 mirror
       ADE_EXTRA_ALLOWED_HOSTS: ${ADE_EXTRA_ALLOWED_HOSTS:-}
@@ -45,21 +51,71 @@ services:
       - agent
       - outside
 
+  proxy-node:
+    <<: *proxy
+    container_name: ade-proxy-node
+    profiles: [node]
+    environment:
+      ADE_EXTRA_ALLOWED_HOSTS: ${ADE_NODE_EXTRA_ALLOWED_HOSTS:-}
+    volumes:
+      - ./proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./proxy/allowed-hosts-node.txt:/etc/squid/allowed-hosts.txt:ro
+    networks:
+      - agent-node
+      - outside
+
+  proxy-python:
+    <<: *proxy
+    container_name: ade-proxy-python
+    profiles: [python]
+    environment:
+      ADE_EXTRA_ALLOWED_HOSTS: ${ADE_PYTHON_EXTRA_ALLOWED_HOSTS:-}
+    volumes:
+      - ./proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./proxy/allowed-hosts-python.txt:/etc/squid/allowed-hosts.txt:ro
+    networks:
+      - agent-python
+      - outside
+
   # 띄우지 않고 image만 만든다. container는 서버가 실행 시도마다 띄운다.
   agent:
     image: ade-agent
-    build: ./agent
+    build:
+      context: ./agent
+      target: java
+    profiles: [build]
+    network_mode: none
+
+  agent-node:
+    image: ade-agent-node
+    build:
+      context: ./agent
+      target: node
+    profiles: [build]
+    network_mode: none
+
+  agent-python:
+    image: ade-agent-python
+    build:
+      context: ./agent
+      target: python
     profiles: [build]
     network_mode: none
 
 networks:
   # 밖으로 나가는 길이 없는 network. agent의 container는 여기에만 연결한다.
-  agent:
+  agent: &isolated
     name: ade-agent
     internal: true
     driver_opts:
       # internal만으로는 이 컴퓨터에서 도는 서버(DB 등)에 연결된다. 그 길도 없앤다. Docker 28부터 된다.
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+  agent-node:
+    <<: *isolated
+    name: ade-agent-node
+  agent-python:
+    <<: *isolated
+    name: ade-agent-python
   outside:
   db:
 

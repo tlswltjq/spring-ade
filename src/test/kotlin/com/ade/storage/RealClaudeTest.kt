@@ -3,16 +3,18 @@ package com.ade.storage
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
-import com.ade.domain.ContainerSettings
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import com.ade.javaRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
+import com.ade.testContainerSettings
 import java.io.File
 import java.nio.file.Path
 import java.time.Duration
@@ -38,7 +40,7 @@ class RealClaudeTest(
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val name = "ade-test-${UUID.randomUUID()}"
     private val containers = DockerAgentContainers(
-        ContainerSettings("ade-agent", "ade-proxy", 3128, name, concurrency = 1, "2g", mavenCentralMirror = null),
+        testContainerSettings(name, memory = "2g"),
         TargetRepositories(emptyList()),
         WorkspaceRoot(temp.resolve("ade")),
     )
@@ -118,7 +120,7 @@ class RealClaudeTest(
     @DisplayName("막는 인자를 빼면 저장소의 MCP 서버와 환경 변수가 적용된다. 위 테스트가 무엇을 막는지 보인다")
     fun repositorySettingsApplyWithoutFlags() {
         val command = listOf("claude", "-p", "--model", "claude-sonnet-5-6", "--allowedTools", "Bash(printenv *)", "--", "fake-api: run printenv FROM_REPOSITORY")
-        val output: String = launcher.start(testAttempt("att_${UUID.randomUUID()}"), workspace, "ade-agent", command, mapOf("CLAUDE_CODE_OAUTH_TOKEN" to "test")).use {
+        val output: String = launcher.start(testAttempt("att_${UUID.randomUUID()}"), workspace, javaRuntime(), command, mapOf("CLAUDE_CODE_OAUTH_TOKEN" to "test")).use {
             it.process.outputStream.close()
             it.process.inputStream.bufferedReader().readText()
         }
@@ -144,13 +146,13 @@ class RealClaudeTest(
 
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
     private val launcher = object : AgentLauncher {
-        override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
-            containers.start(attempt, workspace, image, command, environment + mapOf("ANTHROPIC_BASE_URL" to "http://$name:8000", "NO_PROXY" to name, "no_proxy" to name))
+        override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+            containers.start(attempt, workspace, runtime, command, environment + mapOf("ANTHROPIC_BASE_URL" to "http://$name:8000", "NO_PROXY" to name, "no_proxy" to name))
     }
 
     private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
         ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-token")), JsonMapper.builder().build())
-            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit), workspace, "ade-agent", prompt, CancelSignal()))
+            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit), workspace, javaRuntime(), prompt, CancelSignal()))
 
     private fun assignment(timeLimit: Duration) = testAssignment(
         testAgent("claude-sonnet-5-6", role = "Kotlin 개발자", allowedTools = listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit = timeLimit),

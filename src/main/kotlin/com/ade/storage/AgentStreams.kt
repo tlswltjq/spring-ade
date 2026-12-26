@@ -67,7 +67,7 @@ fun promptWithRole(job: AgentJob): String =
     job.assignment.agent.profile.role?.let { "# 역할\n\n$it\n\n${job.prompt}" } ?: job.prompt
 
 fun AgentLauncher.start(job: AgentJob, command: List<String>, environment: Map<String, String>): RunningAgent = try {
-    start(job.attempt, job.workspace, job.image, command, environment)
+    start(job.attempt, job.workspace, job.runtime, command, environment)
 } catch (e: Exception) {
     rethrowIfInterrupted(e)
     throw AgentNotStartedException(e)

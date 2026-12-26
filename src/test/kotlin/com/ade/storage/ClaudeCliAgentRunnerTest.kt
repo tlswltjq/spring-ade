@@ -4,11 +4,13 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
+import com.ade.javaRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -83,10 +85,10 @@ class ClaudeCliAgentRunnerTest(
     @DisplayName("띄우지 못했으면 AgentNotStartedException이다. 띄웠지만 claude가 첫 줄을 내지 못했으면 시작하지 않은 것으로 돌려준다")
     fun tellsWhenAgentDidNotStart() {
         val failing = object : AgentLauncher {
-            override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
+            override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
-        val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), "some-image", "prompt", CancelSignal())
+        val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), javaRuntime("some-image"), "prompt", CancelSignal())
         assertThrows(AgentNotStartedException::class.java) {
             ClaudeCliAgentRunner(failing, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build()).run(job)
         }
@@ -272,7 +274,7 @@ class ClaudeCliAgentRunnerTest(
                 testAttempt(),
                 testAssignment(agent, testResource(resource)),
                 Workspace(directory, "ade/task-tsk_1", directory),
-                "some-image",
+                javaRuntime("some-image"),
                 "fake-claude: $scenario$more",
                 cancel,
             ),

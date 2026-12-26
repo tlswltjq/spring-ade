@@ -34,7 +34,7 @@ class ChangeVerifier(
             if (runs.isNotEmpty()) workspaceManager.removeIgnoredFiles(task)
 
             runs.firstNotNullOfOrNull { run ->
-                val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run, claimed.cancel)
+                val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.runtime, run, claimed.cancel)
                 log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
                 if (result?.passed == false) failure(run, result) else null

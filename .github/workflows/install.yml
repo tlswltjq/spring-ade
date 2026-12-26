@@ -57,6 +57,10 @@ jobs:
           # 테스트 하나는 container가 이 컴퓨터의 port에 닿는 것을 알아채는지 본다. 위의 규칙이 그 길을 먼저 막는다.
           sudo iptables -D INPUT -j REJECT --reject-with icmp-host-prohibited
           sudo chmod 666 /var/run/docker.sock
+          # 설치는 Java의 것만 준비한다. 테스트는 Node와 Python의 것도 쓴다.
+          export COMPOSE_PROFILES=node,python
+          docker compose -f docker/compose.yml build agent-node agent-python
+          docker compose -f docker/compose.yml up -d --wait
           ./gradlew containerTest --no-daemon
       - name: 실패했을 때의 로그
         if: failure()

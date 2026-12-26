@@ -2,9 +2,11 @@ package com.ade
 
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
+import com.ade.domain.AgentRuntime
 import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.Check
+import com.ade.domain.ContainerPlace
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
@@ -14,6 +16,7 @@ import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.RuntimeType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
@@ -33,7 +36,8 @@ class AdeConfiguration {
         TargetRepositories(
             properties.repositories.map { repository ->
                 val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit) }
-                TargetRepository(repository.name, repository.baseBranch, repository.image ?: properties.container.image, checks)
+                val image: String = repository.image ?: properties.container.imageOf(repository.runtime)
+                TargetRepository(repository.name, repository.baseBranch, AgentRuntime(repository.runtime, image), checks)
             },
         )
 
@@ -95,7 +99,14 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
-        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
+        val places: Map<RuntimeType, ContainerPlace> = RuntimeType.entries.associateWith {
+            when (it) {
+                RuntimeType.JAVA -> ContainerPlace(network, proxyHost, gradleVolume)
+                RuntimeType.NODE -> ContainerPlace(node.network, node.proxyHost, node.volume)
+                RuntimeType.PYTHON -> ContainerPlace(python.network, python.proxyHost, python.volume)
+            }
+        }
+        ContainerSettings(places, proxyPort, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
     }
 
     companion object {

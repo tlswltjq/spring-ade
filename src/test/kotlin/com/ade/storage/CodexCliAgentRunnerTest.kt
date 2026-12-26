@@ -5,6 +5,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
@@ -12,6 +13,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
+import com.ade.javaRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testAttempt
@@ -79,7 +81,7 @@ class CodexCliAgentRunnerTest(
     @DisplayName("띄우지 못했으면 AgentNotStartedException이다. turn을 시작하지 못했거나 가격이 없으면 시작하지 않은 것으로 돌려준다")
     fun tellsWhenAgentDidNotStart() {
         val failing = object : AgentLauncher {
-            override fun start(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>, environment: Map<String, String>): RunningAgent =
+            override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
         assertThrows(AgentNotStartedException::class.java) { runner(failing).run(job("success")) }
@@ -255,7 +257,7 @@ class CodexCliAgentRunnerTest(
             testAttempt(),
             testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)),
             Workspace(directory, "ade/task-tsk_1", directory),
-            "some-image",
+            javaRuntime("some-image"),
             "fake-codex: $scenario",
             cancel,
         )

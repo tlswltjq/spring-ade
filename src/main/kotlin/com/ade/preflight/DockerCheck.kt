@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
@@ -21,7 +22,9 @@ class DockerCheck(
 ) {
     private val properties: AdeProperties = settings.properties
     private val docker = CommandLine("docker", Duration.ofSeconds(30))
-    private val images: Set<String> = settings.repositories.map { it.image ?: properties.container.image }.toSet().ifEmpty { setOf(properties.container.image) }
+    // 저장소가 없으면 Java로 본다.
+    private val runtimes: Set<AgentRuntime> = settings.repositories.ifEmpty { listOf(AdeProperties.Repository("preflight/none", "main")) }
+        .map { AgentRuntime(it.runtime, it.image ?: properties.container.imageOf(it.runtime)) }.toSet()
 
     fun run(): List<Finding> {
         val root: Path = properties.workspace?.root?.toAbsolutePath()?.normalize()
@@ -35,13 +38,13 @@ class DockerCheck(
         val engine: List<Finding> = engine(root)
         if (engine.any { it.level == Level.FAIL }) return engine + skipped("image, network, 격리는 Docker가 준비된 뒤에 확인합니다.")
         val containers = DockerAgentContainers(AdeConfiguration().containerSettings(properties), repositories(), WorkspaceRoot(root))
-        val problems: List<Finding> = containers.environmentProblems().map { fail(it, PREPARE) }
+        val problems: List<Finding> = containers.environmentProblems().map { fail(it, RuntimeProbe.prepare(runtimes.map { runtime -> runtime.type })) }
         if (problems.isNotEmpty()) return engine + problems + skipped("격리는 위의 것이 준비된 뒤에 확인합니다.")
         val probe = ContainerProbe(root, containers, databasePort(), targets)
-        return engine + images.flatMap { probe.run(it) }
+        return engine + runtimes.flatMap { probe.run(it) }
     }
 
-    private fun repositories() = TargetRepositories(images.mapIndexed { index, image -> TargetRepository("preflight/$index", "main", image, checks = emptyList()) })
+    private fun repositories() = TargetRepositories(runtimes.mapIndexed { index, runtime -> TargetRepository("preflight/$index", "main", runtime, checks = emptyList()) })
 
     private fun engine(root: Path): List<Finding> {
         // client만 있고 server에 연결되지 않으면 실패한다.
@@ -101,5 +104,3 @@ class DockerCheck(
         }
     }
 }
-
-const val PREPARE = "docker compose -f docker/compose.yml build agent proxy\ndocker compose -f docker/compose.yml up -d --wait\n따로 만든 image를 쓰면 그 image도 다시 만듭니다."
