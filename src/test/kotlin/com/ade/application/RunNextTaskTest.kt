@@ -510,25 +510,58 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("검증이 하나라도 실패하면 push하지 않고 FAILED로 끝낸다. 출력의 끝부분을 남긴다")
+    @DisplayName("검증이 하나라도 실패하면 push하지 않는다. 두 번 이어서 고쳐도 실패하면 FAILED로 끝내고 출력의 끝부분을 남긴다")
     fun failsWhenCheckFails() {
         listOf("tsk_1", "tsk_2").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 2 - index) }
         workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
         workspaceManager.push = { throw AssertionError("push하면 안 된다") }
 
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "앞" + "뒤".repeat(700)) }
-        runNextTask.execute()
+        repeat(3) { runNextTask.execute() }
         checkRunner.behavior = { throw IllegalStateException("/home/user/secret") }
         runNextTask.execute()
 
         assertEquals("FAILED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n${"뒤".repeat(700)}|-", task("tsk_1"))
         assertEquals("FAILED|검증을 실행하지 못했습니다.|-", task("tsk_2"))
         // agent는 성공했다. 실패한 뒤의 검증은 실행하지 않는다.
-        assertTrue(attempt("tsk_1").startsWith("1|SUCCEEDED|검증에 실패했습니다."))
+        assertEquals(listOf(1, 2, 3).map { "$it|SUCCEEDED|검증에 실패했습니다." }, attempts("tsk_1").map { it.substringBefore(" auth에서") })
         assertEquals("1|SUCCEEDED|-|고쳤다", attempt("tsk_2"))
-        assertEquals(2, checkRunner.ran.size)
+        assertEquals(4, checkRunner.ran.size)
         // agent가 고친 파일이 거기에만 있다.
         assertEquals(setOf("tsk_1", "tsk_2"), workspaceManager.remaining)
+    }
+
+    @Test
+    @DisplayName("검증에 실패하면 실패한 내용을 알려 주고 앞의 시도가 고친 것에서 이어 고친다. 도중에 끝난 시도가 있으면 처음부터 하되 실패한 내용은 알려 준다")
+    fun repairsFailedCheck() {
+        insertTask("tsk_1")
+        val prompts: MutableList<String> = mutableListOf()
+        agentRunner.behavior = { job -> AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다").also { prompts += job.prompt } }
+        val output: String = "LoginTest > 로그인한다 FAILED\n" + "테스트가 남긴 줄\n".repeat(200)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = output) }
+        runNextTask.execute()
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        assertFalse("지난번에 통과하지 못한 검증" in prompts.single())
+
+        runNextTask.execute()
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        assertEquals(listOf("tsk_1"), workspaceManager.keptChanges)
+        // 이유에는 끝부분만 남지만 agent는 모두 본다.
+        assertTrue("auth에서 ./gradlew unitTest: exit 1\n${output.trim()}\n```" in prompts.last(), prompts.last())
+
+        // agent가 끝내지 못한 시도의 작업 공간은 치운다.
+        checkRunner.reset()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "실패") }
+        runNextTask.execute()
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
+        retryTask.execute(TaskId("tsk_1"))
+        agentRunner.behavior = { job -> AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다").also { prompts += job.prompt } }
+        runNextTask.execute()
+
+        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
+        assertEquals(listOf("tsk_1", "tsk_1"), workspaceManager.keptChanges)
+        assertTrue("LoginTest > 로그인한다 FAILED" in prompts.last())
+        assertEquals(4, attempts("tsk_1").size)
     }
 
     @Test
@@ -868,7 +901,8 @@ class RunNextTaskTest(
         runNextTask.execute()
         agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "처음") }
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
-        runNextTask.execute()
+        repeat(3) { runNextTask.execute() }
+        assertTrue(task("tsk_check").startsWith("FAILED|검증에 실패했습니다."))
         checkRunner.behavior = { CheckResult(passed = true) }
         workspaceManager.push = { throw ChangeRejectedException("token") }
         runNextTask.execute()
@@ -879,13 +913,19 @@ class RunNextTaskTest(
         assertEquals("QUEUED|-|-", task("tsk_agent"))
         agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "다시") }
         workspaceManager.push = { true }
+        workspaceManager.keptChanges.clear()
         repeat(3) { runNextTask.execute() }
 
+        // 검증에 실패한 것은 다시 맡겨도 고친 것에서 이어 간다. push하면 안 되는 것이 들었던 것은 버리고 처음부터 한다.
+        assertEquals(listOf("tsk_check"), workspaceManager.keptChanges)
         ids.forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
-        assertEquals(ids + ids, agentRunner.ran)
+        assertEquals(listOf("tsk_agent", "tsk_check", "tsk_check", "tsk_check", "tsk_rejected") + ids, agentRunner.ran)
         assertEquals(listOf("1|FAILED|실패|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_agent"))
         // 버린 이유는 시도에 남는다.
-        assertEquals(listOf("1|SUCCEEDED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_check"))
+        assertEquals(
+            listOf(1, 2, 3).map { "$it|SUCCEEDED|검증에 실패했습니다. auth에서 ./gradlew unitTest: exit 1\n|처음" } + "4|SUCCEEDED|-|다시",
+            attempts("tsk_check"),
+        )
         assertEquals(listOf("1|SUCCEEDED|token|처음", "2|SUCCEEDED|-|다시"), attempts("tsk_rejected"))
         assertEquals(3, pullRequests.bodies.size)
     }

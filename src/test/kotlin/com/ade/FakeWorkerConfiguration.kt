@@ -289,6 +289,9 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 고치기로 만든 작업 공간이 시작한 commit.
     val startedFrom: MutableList<String> = CopyOnWriteArrayList()
 
+    // 앞의 시도가 고친 것을 이어받은 작업의 id.
+    val keptChanges: MutableList<String> = CopyOnWriteArrayList()
+
     @Volatile
     lateinit var onRemove: () -> Unit
 
@@ -303,6 +306,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         freeSpace = DataSize.ofGigabytes(100)
         remaining.clear()
         startedFrom.clear()
+        keptChanges.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
         isPushed = false
@@ -313,8 +317,9 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun isPushed(task: Task, fix: TaskFix): Boolean = isPushed
 
-    override fun prepare(task: Task, fix: TaskFix?): Workspace {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace {
         fix?.let { startedFrom += it.headCommit }
+        if (keepChanges && exists(task)) keptChanges += task.id.value
         remaining += task.id.value
         return get(task)
     }

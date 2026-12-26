@@ -17,7 +17,8 @@ interface WorkspaceManager {
     // 작업에 저장된 기준 branch의 최신 commit에서 시작하는 작업 공간을 만든다. 같은 작업의 것이 남아 있으면 치우고 새로 만든다.
     // fix가 있으면 기준 branch가 아니라 PR의 마지막 commit에서 시작한다. 그것이 고치려던 commit이 아니면 FixDroppedException이다.
     // 이때 agent에게 보여 줄 git 저장소에는 PR이 갈라져 나온 commit도 branch PULL_REQUEST_BASE로 들어 있다.
-    fun prepare(task: Task, fix: TaskFix? = null): Workspace
+    // keepChanges면 남아 있는 작업 공간을 고친 것까지 그대로 쓴다. 시작할 commit이 그때와 다르거나 작업 공간이 없으면 새로 만든다.
+    fun prepare(task: Task, fix: TaskFix? = null, keepChanges: Boolean = false): Workspace
 
     // 작업 공간이 남아 있는 작업.
     fun findAll(): List<TaskId>

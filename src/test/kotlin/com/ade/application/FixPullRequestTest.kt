@@ -251,6 +251,8 @@ class FixPullRequestTest(
     fun retriesFailedFix() {
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
         fix()
+        // 스스로 두 번 더 고쳐 본다.
+        repeat(2) { runNextTask.execute() }
         assertEquals("FAILED 1 ${FakePullRequests.PR_URL}", "${state()} ${detail().history.task.prUrl}")
         track()
         assertEquals("FAILED 1", state())
@@ -260,7 +262,8 @@ class FixPullRequestTest(
         runNextTask.execute()
 
         assertEquals("PR_OPENED 1 PUSHED", "${state()} ${detail().fixes.single().result}")
-        assertEquals(listOf("c1", "c1"), workspaceManager.startedFrom)
+        assertEquals(List(4) { "c1" }, workspaceManager.startedFrom)
+        assertEquals(List(3) { "tsk_1" }, workspaceManager.keptChanges)
         assertThrows(TaskNotRetryableException::class.java) { retryTask.execute(TaskId("tsk_1")) }
     }
 
@@ -410,14 +413,20 @@ class FixPullRequestTest(
         write("/ade 이름을 줄여 줘", minute = 1)
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
         fix()
+        // 스스로 두 번 더 고쳐 본다.
+        repeat(2) { runNextTask.execute() }
         track()
         assertEquals("FAILED 1", state())
         assertTrue(comments.written.single().let { "고치지 못했다" in it && "exit 1" in it }, comments.written.toString())
 
-        checkRunner.reset()
+        // 새로 시킨 일은 다시 세므로 한 번 실패해도 이어서 고친다. 앞의 일을 하다 고친 것은 이어받지 않는다.
+        workspaceManager.keptChanges.clear()
         write("/ade 다시 해 줘", minute = 2)
         touch()
         fix()
+        assertEquals("QUEUED 2 []", "${state()} ${workspaceManager.keptChanges}")
+        checkRunner.reset()
+        runNextTask.execute()
 
         assertEquals("PR_OPENED 2 PUSHED", "${state()} ${detail().fixes.last().result}")
         assertTrue("이름을 줄여 줘" in (detail().fixes.last().cause as FixCause.ReviewRequest).text)
@@ -463,6 +472,8 @@ class FixPullRequestTest(
     fun passesFailedCiWithRequest() {
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
         fix()
+        // 스스로 두 번 더 고쳐 본다.
+        repeat(2) { runNextTask.execute() }
         assertEquals("FAILED 1", state())
         checkRunner.reset()
 

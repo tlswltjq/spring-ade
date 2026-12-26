@@ -159,6 +159,19 @@ class PromptWriterTest {
         assertFalse(prompt.contains("CI"))
     }
 
+    @Test
+    @DisplayName("앞의 시도가 통과하지 못한 검증이 있으면 그 출력을 넣고 이어서 고치게 한다. 할 일은 그대로다")
+    fun writesCheckFailure() {
+        issue(12, "로그인을 고친다")
+
+        val prompt: String = promptWriter.write(task(), checkFailure = CheckFailure("auth에서 ./gradlew test: exit 1\n```\nLoginTest 실패", workspaceKept = true))
+
+        listOf("# 먼저 볼 것: 지난번에 통과하지 못한 검증", "\n````\nauth에서 ./gradlew test: exit 1\n```\nLoginTest 실패\n````\n", "# 할 일: 이슈 #12").forEach {
+            assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
+        }
+        assertFalse(promptWriter.write(task()).contains("지난번에"))
+    }
+
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {
         issues[number] = Issue(number, "제목 $number", body, IssueAuthor("octo", association), comments)
     }

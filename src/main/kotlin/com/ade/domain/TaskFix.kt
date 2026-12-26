@@ -61,7 +61,8 @@ enum class FixResult {
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).
 class FixPolicy(
-    // PR 하나에서 CI 실패를 스스로 고치는 횟수. 사람이 댓글로 시키면 그 뒤부터 다시 센다. 다 쓰면 사람을 기다린다. 0이면 고치지 않는다.
+    // 작업 하나에서 실패한 것을 스스로 고치는 횟수. PR을 열기 전의 검증(FailedCheckRecorder)과 연 뒤의 CI(CiFixStarter)를 따로 센다.
+    // 사람이 댓글로 시키면 그 뒤부터 다시 센다. 다 쓰면 사람을 기다린다. 0이면 고치지 않는다.
     val maxFixes: Int,
 ) {
     init {

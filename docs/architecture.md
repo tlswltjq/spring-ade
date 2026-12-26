@@ -54,7 +54,7 @@ stateDiagram-v2
     PR_OPENED --> QUEUED: CI가 실패했다, 댓글로 시켰다
     RUNNING --> PR_OPENED: 고친 commit을 push했거나 고칠 것이 없었다
     RUNNING --> NO_CHANGES: 바꿀 것이 없었다
-    RUNNING --> QUEUED: 사용 한도, 서버가 멈춤
+    RUNNING --> QUEUED: 검증 실패, 사용 한도, 서버가 멈춤
     RUNNING --> FAILED
     QUEUED --> CANCELED
     RUNNING --> CANCELED
@@ -71,7 +71,7 @@ stateDiagram-v2
 | 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
-| 3 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행한다 |
+| 3 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행한다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |
 | 4 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
 
 앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 그 작업이 `NO_CHANGES`거나 연 PR이 `MERGED`면 끝난 것이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
@@ -243,7 +243,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
 | --- | --- | --- | --- |
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
-| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. PR을 열기 전의 검증 실패와 agent의 오류는 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | 검증 실패를 agent에 알려 주고 고치게 하고 싶을 때 | `ChangeVerifier`, `AttemptRunner`, `PromptWriter` | 중간 |
+| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
+| PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |
 | PR 하나에서 CI 실패를 2번까지 스스로 고친다. 댓글로 시키면 다시 센다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. 다른 CI 서비스를 보려면 `CiRuns`의 구현을 더한다 | 낮다 |

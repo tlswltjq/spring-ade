@@ -39,7 +39,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     // 테스트에서는 Spring Boot가 지표를 내보내지 않게 꺼 둔다.
-    properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.metrics.interval=1h", "management.prometheus.metrics.export.enabled=true"],
+    properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.max-fixes=0", "ade.metrics.interval=1h", "management.prometheus.metrics.export.enabled=true"],
 )
 class RunMetricsTest(
     @param:LocalServerPort private val port: Int,

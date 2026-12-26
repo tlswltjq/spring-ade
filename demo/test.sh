@@ -67,6 +67,6 @@ comment issues/102 "/ade"
 comment issues/103 "/ade"
 until_ok "사용 한도에 걸려 기다린다" task 102 '.status == "QUEUED" and .attempts[0].status == "LIMIT_EXCEEDED"'
 until_ok "한도가 풀린 뒤 PR을 열었다" task 102 '.pullRequest != null and (.attempts | length) == 2'
-until_ok "틀리게 고친 것은 검증이 막았다" task 103 '.status == "FAILED" and .pullRequest == null'
-until_ok "이슈에 이유를 답했다" page issues/103 "9000 이어야 한다"
+until_ok "틀리게 고친 것은 검증이 막았다" task 103 '.attempts[0].failureReason // "" | contains("9000 이어야 한다")'
+until_ok "실패한 내용을 받아 고친 뒤 PR을 열었다" task 103 '.pullRequest != null and (.attempts | length) == 2'
 say "모두 되었다"

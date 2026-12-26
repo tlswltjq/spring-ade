@@ -17,18 +17,19 @@ class ChangeVerifier(
     private val checkRunner: CheckRunner,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
-    private val attemptRejecter: AttemptRejecter,
+    private val failedCheckRecorder: FailedCheckRecorder,
     private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 모두 통과하면 통과한 검증을 시도에 저장하고 true다. 바뀐 파일에 맞는 것이 없으면 통과한 것으로 보고 빈 목록을 저장한다.
-    // 하나라도 통과하지 못하면 작업을 FAILED로, 취소를 받았으면 CANCELED로 끝내고 false다. 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
+    // 하나라도 통과하지 못하면 이어서 고치게 하거나 FAILED로 끝내고(FailedCheckRecorder), 취소를 받았으면 CANCELED로 끝내고 false다.
+    // 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
     fun verify(claimed: ClaimedTask): Boolean {
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
-        val failure: String? = try {
+        val failed: FailedCheck? = try {
             val repository: TargetRepository = targetRepositories.get(task.repo)
             val changedFiles: List<String> = workspaceManager.changedFiles(task)
             val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
@@ -43,7 +44,7 @@ class ChangeVerifier(
             else runs.firstNotNullOfOrNull { run ->
                 val result: CheckResult? = outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
-                if (result?.passed == false) describe("검증에 실패했습니다.", run, result) else null
+                if (result?.passed == false) FailedCheck(run, result) else null
             }
         } catch (e: DownloadUnavailableException) {
             // agent의 결과는 버리지 않는다. 다시 맡기면 agent를 실행하지 않고 검증부터 한다.
@@ -67,8 +68,9 @@ class ChangeVerifier(
             taskMover.move(task, TaskStatus.CANCELED)
             return false
         }
-        if (failure != null) {
-            attemptRejecter.reject(claimed.task, TaskFailure(FailureCause.CHECK_FAILED, failure))
+        if (failed != null) {
+            val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
+            failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output)
             return false
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveChecks(claimed.attempt.id, passed) }
@@ -95,9 +97,14 @@ class ChangeVerifier(
     private fun describe(message: String, run: CheckRun, failed: CheckResult): String =
         "$message ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
 
+    private class FailedCheck(val run: CheckRun, val result: CheckResult)
+
     companion object {
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
         private const val MAX_COMMAND_LENGTH = 150
+
+        // 다음 agent에게는 원인을 찾을 만큼 넘긴다.
+        private const val MAX_AGENT_OUTPUT_LENGTH = 10_000
     }
 }

@@ -39,14 +39,19 @@ class GitWorkspaceManager(
     private val git: CommandLine = clones.git
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
-    override fun prepare(task: Task, fix: TaskFix?): Workspace = clones.locking(task.repo) {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace = clones.locking(task.repo) {
         val base: String = clones.fetch(task.repo, task.baseBranch)
         val clone: Path = clones.path(task.repo)
         val start: String = if (fix == null) base else fetchPullRequest(task, fix)
-        remove(task)
         val directory: Path = worktreePath(task)
-        Files.createDirectories(directory.parent)
-        git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+        if (keepChanges && exists(task) && gitInWorktree(task, "rev-parse", "HEAD") == git.run(clone, "rev-parse", "$start^{commit}")) {
+            // agent가 바꿨을 수 있어 새로 만든다.
+            FileSystemUtils.deleteRecursively(agentGitPath(task))
+        } else {
+            remove(task)
+            Files.createDirectories(directory.parent)
+            git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, directory.toString(), start)
+        }
         createAgentGit(task, clone, directory, pullRequestBase = fix?.let { git.run(clone, "merge-base", base, start).trim() })
         get(task)
     }
@@ -159,6 +164,7 @@ class GitWorkspaceManager(
     private fun inWorktree(task: Task): Array<String> = arrayOf("--git-dir=${gitDirectory(task)}", "--work-tree=${worktreePath(task)}")
 
     // agent가 git status와 git diff를 쓸 수 있게 한다. clone을 그대로 보여 주면 다른 작업의 branch까지 보인다.
+    // agent가 이미 고친 작업 공간에서도 부른다. submodule 안을 보러 들어가지 않게 한다. 거기의 .git은 agent가 바꿨을 수 있다.
     private fun createAgentGit(task: Task, clone: Path, worktree: Path, pullRequestBase: String?) {
         val directory: Path = Files.createDirectories(agentGitPath(task))
         val branch = "refs/heads/${task.branchName}"
@@ -167,12 +173,12 @@ class GitWorkspaceManager(
         // init이 적는 이 컴퓨터의 경로는 container 안에 없다. 지우면 .git이 있는 폴더를 작업 공간으로 본다.
         git.run(worktree, *inWorktree, "config", "--unset", "core.worktree")
         git.run(worktree, *inWorktree, "config", "core.autocrlf", "false")
-        git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$branch:$branch")
+        git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$branch:$branch")
         // PR이 바꾼 것을 볼 수 있게, 갈라져 나온 commit도 하나 넣는다.
         if (pullRequestBase != null) {
             val shared = "refs/ade/bases/${task.id.value}"
             git.run(clone, "update-ref", shared, pullRequestBase)
-            git.run(worktree, *inWorktree, "fetch", "--quiet", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
+            git.run(worktree, *inWorktree, "fetch", "--quiet", "--no-recurse-submodules", "--depth=1", clone.toUri().toString(), "$shared:refs/heads/$PULL_REQUEST_BASE")
             git.run(clone, "update-ref", "-d", shared)
         }
         git.run(worktree, *inWorktree, "symbolic-ref", "HEAD", branch)

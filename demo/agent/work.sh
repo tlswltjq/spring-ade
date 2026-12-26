@@ -75,7 +75,19 @@ END
         ;;
     103)
         begin; think 10
-        # 일부러 틀리게 고친다. 할인이 5,000원보다 적어야 할 때도 5,000원을 뺀다.
+        if [[ "$prompt" == *"# 먼저 볼 것: 지난번에 통과하지 못한 검증"* ]]; then
+            cat > coupon.sh <<'END'
+# 주문 금액(원)을 받아 10% 쿠폰을 쓴 금액(원)을 출력한다.
+# 할인은 5,000원까지만 한다.
+amount="$1"
+discount=$((amount / 10))
+if [ "$discount" -gt 5000 ]; then discount=5000; fi
+echo $((amount - discount))
+END
+            printf 'expect 95000 coupon.sh 100000\n' >> tests/coupon.sh
+            finish "할인을 5,000원까지만 하게 고쳤다. 앞에서는 할인이 5,000원보다 적어야 할 때도 5,000원을 빼서 10,000원의 검증이 실패했다. bash test.sh로 확인했다."
+        fi
+        # 처음에는 일부러 틀리게 고친다. 할인이 5,000원보다 적어야 할 때도 5,000원을 뺀다.
         cat > coupon.sh <<'END'
 # 주문 금액(원)을 받아 10% 쿠폰을 쓴 금액(원)을 출력한다.
 # 할인은 5,000원까지만 한다.

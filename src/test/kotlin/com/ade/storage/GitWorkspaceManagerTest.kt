@@ -136,6 +136,32 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("고친 것을 이어받으면 바뀐 파일이 그대로 있고 agent의 git 저장소만 새로 만든다. 기준 branch가 바뀌었으면 처음부터 만든다")
+    fun keepsChanges() {
+        val task: Task = task("tsk_1")
+        val first: Workspace = manager.prepare(task)
+        first.directory.resolve("file.txt").writeText("고친 내용")
+        first.directory.resolve("new.txt").writeText("새 파일")
+        // agent가 자기의 git 저장소를 바꿨다.
+        first.gitDirectory.resolve("HEAD").writeText("망가졌다")
+
+        val second: Workspace = manager.prepare(task, keepChanges = true)
+
+        assertEquals("고친 내용", second.directory.resolve("file.txt").readText())
+        assertEquals(" M file.txt\n?? new.txt\n", git.run(second.directory, "--git-dir=${second.gitDirectory}", "--work-tree=${second.directory}", "status", "--porcelain"))
+        assertTrue(manager.push(task, "메시지"))
+        assertEquals("file.txt\nnew.txt", git.run(origin, "diff", "--name-only", "develop", task.branchName).trim())
+
+        commit("develop이 앞서갔다")
+        val moved: Workspace = manager.prepare(task, keepChanges = true)
+        assertEquals("develop이 앞서갔다", moved.directory.resolve("file.txt").readText())
+        assertFalse(moved.directory.resolve("new.txt").exists())
+        // 남은 것이 없으면 새로 만든다.
+        manager.remove(task)
+        assertEquals("develop이 앞서갔다", manager.prepare(task, keepChanges = true).directory.resolve("file.txt").readText())
+    }
+
+    @Test
     @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
     fun findsChangedFiles() {
         listOf("old name.txt", "gone/a.txt").forEach {

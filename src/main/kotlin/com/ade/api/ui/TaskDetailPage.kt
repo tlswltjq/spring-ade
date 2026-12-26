@@ -147,8 +147,12 @@ class AttemptDetail(
             AttemptDetail(
                 number = number,
                 fix = fix?.cause?.label,
-                // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 작업의 실패한 이유에 있다.
-                badge = if (rejected) Badge("결과를 버림", "critical") else Badge.of(status),
+                // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 failureReason에 있다.
+                badge = when {
+                    checkFailure != null -> Badge("검증 실패", "critical")
+                    rejected -> Badge("결과를 버림", "critical")
+                    else -> Badge.of(status)
+                },
                 latest = latest,
                 started = times.moment(startedAt),
                 took = times.took(startedAt, finishedAt),
