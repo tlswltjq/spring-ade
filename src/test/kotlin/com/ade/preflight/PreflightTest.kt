@@ -55,6 +55,20 @@ class PreflightTest(
     }
 
     @Test
+    @DisplayName("저장소마다 기본 에이전트를 적었으면 전체의 것은 없어도 된다")
+    fun acceptsDefaultAgentOfEachRepository() {
+        fun check(vararg agents: String?): List<String> = check(
+            AdeProperties(
+                agents.mapIndexed { index, agent -> AdeProperties.Repository("octo/r$index", "main", defaultAgent = agent, checks = repository.checks) },
+                listOf(resource), github = gitHub, workspace = workspace,
+            ),
+        )
+
+        assertEquals(listOf("OK 저장소 2개, 자원 1개"), check("web", "tool"))
+        assertEquals(listOf("WARN ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다."), check("web", " "))
+    }
+
+    @Test
     @DisplayName("비었거나 잘못 적은 것을 처음에서 멈추지 않고 모두 찾는다")
     fun findsEveryProblem() {
         val found: List<String> = check(

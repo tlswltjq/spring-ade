@@ -100,6 +100,9 @@ ade:
   repositories:
     - name: owner/name
       base-branch: main
+    - name: owner/web
+      base-branch: main
+      default-agent: web-frontend   # 에이전트를 적지 않은 이 저장소의 작업을 맡을 에이전트. 없으면 ade.default-agent다.
 ```
 
 ## worker
@@ -156,7 +159,7 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 /ade 로그인 화면만 고치고, API는 건드리지 않는다
 ```
 
-- 뒤에 적은 말이 `instruction`이 된다. `/ade`만 써도 된다. 이슈 전체를 기본 에이전트(`default-agent`)가 맡는다. 범위나 에이전트, 순서를 고르려면 [API](#api)로 맡긴다.
+- 뒤에 적은 말이 `instruction`이 된다. `/ade`만 써도 된다. 이슈 전체를 그 저장소의 기본 에이전트(`default-agent`)가 맡는다. 범위나 에이전트, 순서를 고르려면 [API](#api)로 맡긴다.
 - 저장소의 소유자, 조직 구성원, 협업자의 댓글만 본다. 이슈도 그런 사람이 쓴 것이어야 한다.
 - 맡았다는 것과 어떻게 끝났는지(PR의 주소, 실패한 이유 등)를 이슈에 댓글로 단다. API로 맡긴 작업에는 달지 않는다. 실패한 이유에는 검증 출력의 끝부분이 들어갈 수 있다.
 - 이 이슈를 다른 지시로 맡은 작업이 진행 중이면 맡지 않고 그렇게 답한다. 이 이슈로 연 PR을 서버가 고치는 중일 때도 같다. 이미 PR을 연 이슈에 다시 쓰면 새 작업이 되어 PR이 하나 더 열린다. 연 PR을 고치려면 그 PR에 댓글을 쓴다.
@@ -277,7 +280,7 @@ curl localhost:8080/agents                  # 에이전트마다 마지막 버�
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. `allowedTools`의 기본값에는 [Node와 Python](#실행-환경)의 `npm`, `npx`, `node`, `pnpm`, `yarn`, `python`, `python3`, `pip`, `pytest`, `uv`도 있다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 셋이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
@@ -421,7 +424,7 @@ ade:
 - `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
 - `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.
 - 라이브러리가 설치되면서 다른 곳에서 파일을 받으면(예: Cypress, Playwright의 browser) 그 주소도 적는다. `docker logs`에서 그 저장소의 proxy가 거절한 주소를 볼 수 있다. proxy의 이름은 `docker ps --filter label=ade.proxy`로 찾는다. git 주소로 적은 의존성은 `github.com`이 있어야 한다.
-- 에이전트를 등록할 때 `allowedTools`에 그 저장소의 명령을 적는다. 예를 들어 `Bash(npm *)`, `Bash(pytest *)`다. 적지 않으면 Gradle만 쓸 수 있어, agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
+- 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle과 Node, Python의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(go *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
 - JDK 21은 `setup`과 상관없이 늘 있다. Codex의 허용 명령을 맞춰 보는 hook과 테스트용 DB가 쓴다.
 - 설정에서 뺀 저장소의 설치한 것과 proxy는 서버를 다시 켤 때 지운다. 받은 라이브러리의 volume은 남는다.
 - 직접 만든 image를 쓰려면 `ade-agent`를 `FROM`으로 하는 image를 만들어 저장소의 `image`에 적는다. `ENTRYPOINT`는 바꾸지 않는다. `setup`과 함께 적으면 그 image에 설치한다.
@@ -515,7 +518,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
-- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 설정의 `default-agent`다. 등록되어 있지 않거나 실행기가 `SPRING_AI`면 422다.
+- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 그 저장소의 `default-agent`, 그것도 없으면 `ade.default-agent`다. 등록되어 있지 않거나 실행기가 `SPRING_AI`면 422다.
 - `after`: 먼저 끝나야 할 작업의 id. 그 작업의 PR이 병합되면 그때의 기준 branch에서 시작한다. 이미 있는 작업만 적을 수 있고, 저장소나 기준 branch가 다르거나 이슈와 `scope`가 같으면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 

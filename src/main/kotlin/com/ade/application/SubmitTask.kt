@@ -18,6 +18,6 @@ class SubmitTask(
 ) {
     fun execute(repo: String, issueNumber: Int, scope: String?, instruction: String?, agent: String?, after: TaskId?): Submission {
         val repository: TargetRepository = targetRepositories.get(repo)
-        return taskSubmitter.submit(TaskOrder(repository, issueNumber, scope, instruction, agentReader.resolveName(agent), after))
+        return taskSubmitter.submit(TaskOrder(repository, issueNumber, scope, instruction, agentReader.resolveName(repository, agent), after))
     }
 }

@@ -85,7 +85,12 @@ class AdeConfiguration {
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)
 
     @Bean
-    fun defaultAgents(properties: AdeProperties): DefaultAgents = DefaultAgents(properties.defaultAgent?.ifBlank { null }, properties.defaultAnalyst?.ifBlank { null })
+    fun defaultAgents(properties: AdeProperties): DefaultAgents = DefaultAgents(
+        task = properties.defaultAgent?.ifBlank { null },
+        analysis = properties.defaultAnalyst?.ifBlank { null },
+        byRepository = properties.repositories.mapNotNull { repository -> repository.defaultAgent?.ifBlank { null }?.let { repository.name to it } }.toMap(),
+        repositories = properties.repositories.map { it.name },
+    )
 
     @Bean
     fun gitHubSite(properties: AdeProperties): GitHubSite = GitHubSite(properties.github.gitUrl)

@@ -4,6 +4,7 @@ import com.ade.domain.AgentWork
 import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.DefaultAgents
 import com.ade.domain.GitHubSite
 import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
@@ -51,7 +52,7 @@ class AnalysisDetailPage(
 ) {
     companion object {
         // input은 바로 앞에 보냈지만 거절된 것이다.
-        fun of(detail: AnalysisDetail, agents: List<RegisteredAgent>, defaultAgent: String?, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
+        fun of(detail: AnalysisDetail, agents: List<RegisteredAgent>, defaults: DefaultAgents, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
             val undecided: Int = proposals.count { it.decision == null }
             val taskAgents: List<String> = agents.map { it.profile }.filter { it.executor.work == AgentWork.TASK }.map { it.name }
             AnalysisDetailPage(
@@ -70,7 +71,7 @@ class AnalysisDetailPage(
                 questions = questions.map { QuestionDetail.of(it, input.answers[it.number], times) },
                 answerable = undecided > 0 && unanswered,
                 unsentAnswers = input.answers.isNotEmpty(),
-                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, site, times) },
+                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, defaults.taskFor(analysis.repo), input.proposal?.takeIf { (number, _) -> number == it.number }?.second, site, times) },
                 undecided = undecided > 0,
                 agent = listOfNotNull("${analysis.agentName}${agentVersion?.let { " ${it}번 버전" }.orEmpty()}", model).joinToString(),
                 resource = resourceName?.let { name -> listOfNotNull(name, resourceReason).joinToString(". ") },
