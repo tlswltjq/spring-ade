@@ -11,13 +11,27 @@ import org.junit.jupiter.api.Test
 class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
     private val read: MutableList<Int> = mutableListOf()
-    private val promptWriter = PromptWriter(object : IssueReader {
+    private val issueReader = object : IssueReader {
         override fun find(repo: String, number: Int): Issue? {
             assertEquals("octo/sample", repo)
             read += number
             return issues[number]
         }
-    })
+    }
+    private val promptWriter = promptWriter(AgentRuntime("image"))
+
+    @Test
+    @DisplayName("저장소의 실행 환경에 있는 것과 라이브러리를 받을 수 있는 곳을 알려 준다")
+    fun writesRuntime() {
+        issue(12, "본문")
+
+        assertTrue("\n- DB가 필요한 테스트도" in promptWriter.write(task()))
+        val runtime = AgentRuntime("image", "mise use --global node@24", setOf("registry.npmjs.org", "pypi.org"))
+        assertTrue(
+            "\n- 이 저장소에 필요한 언어와 도구는 이미 설치되어 있다. root 권한은 없다. 라이브러리는 이 주소에서만 받을 수 있다: registry.npmjs.org, pypi.org. DB"
+                in promptWriter(runtime).write(task()),
+        )
+    }
 
     @Test
     @DisplayName("이슈의 제목과 본문, 댓글, 범위와 지시를 넣는다")
@@ -138,6 +152,9 @@ class PromptWriterTest {
 
     private fun comment(body: String, association: String): IssueComment =
         IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
+
+    private fun promptWriter(runtime: AgentRuntime) =
+        PromptWriter(TargetRepositories(listOf(TargetRepository("octo/sample", "develop", runtime, checks = emptyList()))), issueReader)
 
     private fun task(scope: String? = null, instruction: String? = null): Task = Task(
         TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "agent", "develop", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,

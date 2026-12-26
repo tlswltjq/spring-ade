@@ -12,8 +12,8 @@ class TargetRepositories(
 
     val all: List<TargetRepository> = repositories.toList()
 
-    // 모든 저장소의 image.
-    val images: Set<String> = repositories.map { it.image }.toSet()
+    // 저장소들이 쓰는 실행 환경.
+    val runtimes: Set<AgentRuntime> = repositories.map { it.runtime }.toSet()
 
     fun find(name: String): TargetRepository? = byName[name]
 
@@ -26,14 +26,13 @@ class TargetRepository(
     val name: String,
     // 작업 branch를 따고 PR을 보낼 기준 branch.
     val baseBranch: String,
-    // agent와 검증을 실행하는 Docker image.
-    val image: String,
+    // agent와 검증을 실행하는 환경.
+    val runtime: AgentRuntime,
     // agent가 끝나면 서버가 실행하는 검증.
     val checks: List<Check>,
 ) {
     init {
         require(name.isNotBlank()) { "ade.repositories의 name이 비어 있습니다." }
         require(baseBranch.isNotBlank()) { "ade.repositories의 base-branch가 비어 있습니다." }
-        require(image.isNotBlank()) { "ade.repositories의 image가 비어 있습니다." }
     }
 }

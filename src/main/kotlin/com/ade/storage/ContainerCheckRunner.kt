@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
@@ -23,13 +24,13 @@ class ContainerCheckRunner(
     private val launcher: AgentLauncher,
     private val credentials: ResourceCredentials,
 ) : CheckRunner {
-    override fun run(attempt: TaskAttempt, workspace: Workspace, image: String, check: CheckRun, cancel: CancelSignal): CheckResult? {
+    override fun run(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
         if (isGone(workspace, check.directory)) return null
 
         // 표준 오류를 표준 출력에 합친다. process의 표준 오류에는 docker 명령의 오류만 남는다.
         // 여러 줄이나 pipe로 적은 명령은 하나만 실패해도 멈추고 실패로 끝낸다.
         val script = "exec 2>&1\nset -eo pipefail\ncd \"$1\"\n${check.command}"
-        val running: RunningAgent = launcher.startCheck(attempt, workspace, image, listOf("bash", "-c", script, "check", check.directory))
+        val running: RunningAgent = launcher.startCheck(attempt, workspace, runtime, listOf("bash", "-c", script, "check", check.directory))
         val process: Process = running.process
         // 정하지 않으면 이 컴퓨터의 locale로 읽어 한글이 깨질 수 있다.
         val outputTail = Tail(process.inputReader(Charsets.UTF_8))

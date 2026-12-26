@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class ChangeVerifier(
     private val targetRepositories: TargetRepositories,
     private val workspaceManager: WorkspaceManager,
+    private val agentContainers: AgentContainers,
     private val checkRunner: CheckRunner,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
@@ -32,9 +33,14 @@ class ChangeVerifier(
             val changedFiles: List<String> = workspaceManager.changedFiles(task)
             val runs: List<CheckRun> = if (changedFiles.isEmpty()) emptyList() else repository.checks.flatMap { it.runsFor(changedFiles) }
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
-            if (runs.isNotEmpty()) workspaceManager.removeIgnoredFiles(task)
+            if (runs.isNotEmpty()) {
+                workspaceManager.removeIgnoredFiles(task)
+                // 보통은 이미 있다(TaskPreparer). 서버를 새 버전으로 다시 켜 검증부터 이어 가는 작업이면 여기서 설치한다.
+                agentContainers.prepare(repository.runtime, claimed.cancel)
+            }
 
-            runs.firstNotNullOfOrNull { run ->
+            if (claimed.cancel.isReceived) null
+            else runs.firstNotNullOfOrNull { run ->
                 val result: CheckResult? = outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
                 if (result?.passed == true) passed += PassedCheck(run.directory, run.command)
                 if (result?.passed == false) describe("검증에 실패했습니다.", run, result) else null
@@ -45,6 +51,10 @@ class ChangeVerifier(
                 claimed.cancel.isReceived -> taskMover.move(task, TaskStatus.CANCELED)
                 else -> taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.CHECK_NOT_RUN, e.message.orEmpty()))
             }
+            return false
+        } catch (e: TaskPreparationException) {
+            log.error("검증할 환경을 준비하지 못했다: task={}", task.id.value, e)
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.CHECK_NOT_RUN, "검증을 실행하지 못했습니다. ${e.reason}"))
             return false
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
@@ -68,7 +78,7 @@ class ChangeVerifier(
     // 라이브러리를 받지 못해 실패했으면 DownloadUnavailableException이다. 고친 코드가 잘못됐는지는 아직 모른다.
     private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? {
         val task: Task = claimed.task
-        val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.image, run, claimed.cancel)
+        val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.runtime, run, claimed.cancel)
         log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
         if (result?.passed == false && !claimed.cancel.isReceived && CheckOutput(result.output).isDownloadFailure) {
             throw DownloadUnavailableException(describe("검증에 쓸 라이브러리를 받지 못했습니다. 다시 맡기면 검증부터 합니다.", run, result))

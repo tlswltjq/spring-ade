@@ -2,6 +2,8 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentContainers
+import com.ade.domain.AgentRuntime
+import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerSettings
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TaskAttempt
@@ -31,6 +33,7 @@ class DockerAgentContainers(
     // 쓰고 있지 않은 Gradle volume의 번호. Gradle은 container 여럿이 cache 하나를 함께 쓰는 것을 지원하지 않는다.
     private val freeVolumes = PriorityBlockingQueue((0 until settings.concurrency).toList())
     private val serverId: String by lazy { readOrCreateServerId() }
+    private val environments: DockerEnvironments by lazy { DockerEnvironments(settings, docker, root, serverId) }
 
     override fun verifyEnvironment() {
         val problems: List<String> = environmentProblems()
@@ -41,55 +44,54 @@ class DockerAgentContainers(
 
     // 빠졌거나 잘못된 것 전부. 준비됐으면 비어 있다.
     fun environmentProblems(): List<String> = buildList {
-        for (image: String in targetRepositories.images) {
-            inspect("image", image, "{{.Id}}").onFailure { add("image ${image}를 찾지 못했다: ${it.message}") }
+        for (image: String in targetRepositories.runtimes.map { it.image }.distinct()) {
+            docker.inspect(root, "image", image, "{{.Id}}").onFailure { add("image ${image}를 찾지 못했다: ${it.message}") }
         }
-        val format = "{{.Internal}} {{index .Options \"$GATEWAY_MODE\"}}{{range .Containers}} {{.Name}}{{end}}"
-        inspect("network", settings.network, format)
-            .onSuccess { network ->
-                if (!network.startsWith("true isolated")) add("network ${settings.network}가 밖으로 열려 있다: $network")
-                if (settings.proxyHost !in network.split(" ")) add("${settings.proxyHost}가 network ${settings.network}에서 돌고 있지 않다")
-            }
-            .onFailure { add("network ${settings.network}를 찾지 못했다: ${it.message}") }
+        addAll(docker.networkProblems(root, settings.network, settings.proxyHost))
     }
 
-    private fun inspect(type: String, name: String, format: String): Result<String> = try {
-        Result.success(docker.run(root, type, "inspect", name, "--format", format).trim())
-    } catch (e: IllegalStateException) {
-        Result.failure(e)
+    override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) {
+        findPlace(runtime, cancel)
     }
+
+    // 저장소의 container를 띄울 곳. 없으면 만든다. 만들다 취소를 받았으면 null이다.
+    fun findPlace(runtime: AgentRuntime, cancel: CancelSignal = CancelSignal()): ContainerPlace? = environments.prepare(runtime, cancel)
+
+    override fun removeUnused() = environments.removeUnused(targetRepositories.runtimes)
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
     override fun start(
         attempt: TaskAttempt,
         workspace: Workspace,
-        image: String,
+        runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String>,
-    ): AgentContainer = start(attempt, workspace, image, command, environment, settings.gradleVolume)
+    ): AgentContainer = start(attempt, workspace, runtime, command, environment, isCheck = false)
 
-    override fun startCheck(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>): AgentContainer =
-        start(attempt, workspace, image, command, emptyMap(), "${settings.gradleVolume}-check")
+    override fun startCheck(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>): AgentContainer =
+        start(attempt, workspace, runtime, command, emptyMap(), isCheck = true)
 
     private fun start(
         attempt: TaskAttempt,
         workspace: Workspace,
-        image: String,
+        runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String>,
-        gradleVolumes: String,
+        isCheck: Boolean,
     ): AgentContainer {
+        // 이미 있어 확인만 한다(TaskPreparer, ChangeVerifier).
+        val place: ContainerPlace = checkNotNull(findPlace(runtime))
         // 서버가 강제로 끝날 때 뜨던 container는 서버를 다시 켠 뒤에 나타날 수 있다. 같은 작업을 이어 갈 때 다시 지운다.
         removeLabeled("ade.task=${attempt.taskId.value}")
         val name = "ade-${attempt.id.value}"
-        // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
-        val imageId: String = docker.run(root, "image", "inspect", image, "--format", "{{.Id}}").trim()
-        val files: Path = writeFiles(name, workspace)
+        val files: Path = writeFiles(name, workspace, place)
         // worker마다 container를 하나씩 띄우므로 남는 것이 있다. 작은 번호부터 써서 받아 둔 것을 다시 쓴다.
         val volume: Int = checkNotNull(freeVolumes.poll()) { "함께 띄울 수 있는 container의 수를 넘었습니다." }
+        val volumes: String = place.volume + (if (isCheck) "-check" else "") + if (volume == 0) "" else "-${volume + 1}"
         try {
-            val process: Process = run(attempt, workspace, imageId, command, environment, name, files, gradleVolumes + if (volume == 0) "" else "-${volume + 1}")
-            return AgentContainer(name, "$image@$imageId", process, docker, files, onRemoved = { freeVolumes.add(volume) })
+            val process: Process = run(attempt, workspace, runtime, place, command, environment, name, files, volumes)
+            // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
+            return AgentContainer(name, "${runtime.image}@${place.imageId}", process, docker, files, onRemoved = { freeVolumes.add(volume) })
         } catch (e: Exception) {
             freeVolumes.add(volume)
             throw e
@@ -99,12 +101,13 @@ class DockerAgentContainers(
     private fun run(
         attempt: TaskAttempt,
         workspace: Workspace,
-        imageId: String,
+        runtime: AgentRuntime,
+        place: ContainerPlace,
         command: List<String>,
         environment: Map<String, String>,
         name: String,
         files: Path,
-        gradleVolume: String,
+        volume: String,
     ): Process {
         val arguments: List<String> = buildList {
             addAll(listOf("run", "--rm", "--interactive", "--name", name))
@@ -116,7 +119,7 @@ class DockerAgentContainers(
             addAll(listOf("--label", "ade.task=${attempt.taskId.value}", "--label", "ade.attempt=${attempt.id.value}"))
             // 출력은 서버가 읽는다. Docker에 따로 남기지 않는다.
             addAll(listOf("--log-driver", "none"))
-            addAll(listOf("--network", settings.network))
+            addAll(listOf("--network", place.network))
             addAll(listOf("--cap-drop", "ALL", "--security-opt", "no-new-privileges"))
             addAll(listOf("--memory", settings.memory, "--pids-limit", "4096"))
             userId(workspace)?.let { addAll(listOf("--user", it)) }
@@ -126,19 +129,20 @@ class DockerAgentContainers(
             addAll(bind(workspace.gitDirectory, "/git", readOnly = true))
             addAll(bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
             // 받은 파일만 다음 작업과 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라져서, 남긴 설정이 다음 작업에 적용되지 않는다.
-            listOf("caches", "wrapper").forEach {
-                addAll(listOf("--mount", "type=volume,src=$gradleVolume-$it,dst=$HOME/.gradle/$it"))
+            (GRADLE_DOWNLOADS + if (runtime.isShared) emptyMap() else OTHER_DOWNLOADS).forEach { (name, directory) ->
+                addAll(listOf("--mount", "type=volume,src=$volume-$name,dst=$HOME/$directory"))
             }
             addAll(bind(files.resolve("gradle.properties"), "$HOME/.gradle/gradle.properties", readOnly = true))
             addAll(bind(files.resolve("init.d"), "$HOME/.gradle/init.d", readOnly = true))
 
-            val proxy = "http://${settings.proxyHost}:${settings.proxyPort}"
+            val proxy = "http://${place.proxyHost}:${place.proxyPort}"
             listOf("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy").forEach { addAll(listOf("--env", "$it=$proxy")) }
-            listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1")) }
+            // 저장소의 테스트가 같은 container에 띄운 서버에는 proxy를 거치지 않고 닿는다. Node와 Python은 이 변수를 읽는다. IPv6는 도구마다 적는 법이 다르다.
+            listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1,0.0.0.0,::1,[::1]")) }
             // 이름만 적으면 docker가 자기 환경 변수에서 값을 읽는다. 값은 명령의 인자로 남지 않는다.
             environment.keys.forEach { addAll(listOf("--env", it)) }
 
-            add(imageId)
+            add(place.imageId)
             addAll(command)
         }
         return ProcessBuilder(listOf("docker") + arguments)
@@ -167,7 +171,7 @@ class DockerAgentContainers(
     }
 
     // container에 읽기만 하도록 연결할 파일을 만든다.
-    private fun writeFiles(name: String, workspace: Workspace): Path {
+    private fun writeFiles(name: String, workspace: Workspace, place: ContainerPlace): Path {
         val files: Path = Files.createDirectories(root.resolve("containers").resolve(name))
         // worktree의 .git은 서버의 clone을 가리킨다. clone을 넣지 않으려고, 이 작업의 commit만 담은 저장소를 가리키게 바꾼다.
         files.resolve("git-link").writeText("gitdir: /git\n")
@@ -180,7 +184,7 @@ class DockerAgentContainers(
         // Java는 HTTPS_PROXY 환경 변수를 읽지 않는다.
         files.resolve("gradle.properties").writeText(
             listOf("http", "https").joinToString("") {
-                "systemProp.$it.proxyHost=${settings.proxyHost}\nsystemProp.$it.proxyPort=${settings.proxyPort}\n"
+                "systemProp.$it.proxyHost=${place.proxyHost}\nsystemProp.$it.proxyPort=${place.proxyPort}\n"
             },
         )
         val initScripts: Path = Files.createDirectories(files.resolve("init.d"))
@@ -228,8 +232,10 @@ class DockerAgentContainers(
 
     companion object {
         private const val HOME = "/home/agent"
-        private const val SERVER_LABEL = "ade.server"
-        private const val GATEWAY_MODE = "com.docker.network.bridge.gateway_mode_ipv4"
+
+        // 받은 것을 남기는 홈 폴더 안의 폴더. 앞은 volume의 이름 뒤에 붙인다. 뒤의 것은 다른 도구들의 cache다(docker/agent/Dockerfile).
+        private val GRADLE_DOWNLOADS: Map<String, String> = mapOf("caches" to ".gradle/caches", "wrapper" to ".gradle/wrapper")
+        private val OTHER_DOWNLOADS: Map<String, String> = mapOf("downloads" to ".downloads")
     }
 }
 

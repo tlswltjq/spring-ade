@@ -93,7 +93,7 @@ cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml   # 저장소�
 
 agent를 실행하려면 아래의 [worker](#worker) 설정과 [실행할 환경](#agent를-실행할-환경)도 필요하다. 준비되지 않았으면 서버가 뜨지 않는다. 작업을 접수하고 조회하기만 하려면 `ade.worker.enabled`를 `false`로 둔다.
 
-작업을 맡길 저장소는 `ade-local.yml`에 적는다. 여기에 없는 저장소의 작업은 받지 않는다. `base-branch`는 작업 branch를 따고 PR을 보낼 branch다.
+작업을 맡길 저장소는 `ade-local.yml`에 적는다. 여기에 없는 저장소의 작업은 받지 않는다. `base-branch`는 작업 branch를 따고 PR을 보낼 branch다. Java 21과 Gradle 말고 다른 것을 쓰는 저장소는 [실행 환경](#실행-환경)도 적는다.
 
 ```yaml
 ade:
@@ -363,9 +363,9 @@ docker run --rm -it ade-agent claude setup-token
 container에서 보이는 것과 할 수 있는 것은 이렇다.
 
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
-- **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다.
-- **작업 사이에 남는 것**: 받은 Gradle과 의존성만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`, `ade-gradle-check-wrapper`). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
-- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업의 agent가 쓸 Gradle 파일을 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 Gradle 파일을 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
+- **network**: [`docker/proxy/allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 저장소에 [`allowed-hosts`](#실행-환경)를 적었으면 그 목록 대신 모델 API와 적은 주소만이다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다. `allowed-hosts`를 적은 저장소의 proxy는 `ade-proxy-1a2b3c4d5e6f`처럼 따로 있다.
+- **작업 사이에 남는 것**: 받은 라이브러리만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`)에 남아 다음 작업이 함께 쓴다. [실행 환경](#실행-환경)을 따로 적은 저장소의 volume은 `ade-gradle-1a2b3c4d5e6f-downloads`처럼 따로다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`, `ade-gradle-check-wrapper`). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. 홈 폴더의 나머지는 container와 함께 사라진다.
+- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업의 agent가 쓸 받아 둔 라이브러리를 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 라이브러리를 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`, npm registry처럼 누구나 올릴 수 있는 곳에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
 - **agent에게 보여 주는 글**: 저장소에 권한이 있는 사람이 쓴 이슈와 댓글만이다. 그 안에서도 GitHub의 화면에 보이지 않는 HTML 주석은 뺀다. 남의 글을 옮겨 붙였을 때 모르는 지시가 넘어가지 않게 한다. 링크의 주소처럼 화면에 드러나지 않는 다른 곳의 글은 남고, 표 안의 주석도 남을 때가 있다. CI의 결과와 로그는 이 저장소의 branch에서 돈 것만 본다.
 - 대상 저장소에 든 Claude Code와 Codex의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
 - 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. 함께 실행하는 container의 volume에는 이름 뒤에 `-2`처럼 번호가 붙으므로, 번호나 `-check`만 다른 이름은 쓰지 않는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.
@@ -387,6 +387,45 @@ docker compose -f docker/compose.yml up -d --wait
 
 `docker/.env`는 commit하지 않는다. compose가 띄울 때마다 읽으므로 한 번만 적으면 된다.
 
+### 실행 환경
+
+아무것도 적지 않은 저장소에는 JDK 21과 [테스트용 DB](#테스트용-db)가 있고, Gradle과 Maven의 저장소, `github.com`에 연결된다. 다른 언어나 도구를 쓰는 저장소에는 설치하는 명령과 라이브러리를 받을 주소를 적는다.
+
+```yaml
+ade:
+  repositories:
+    - name: owner/web
+      base-branch: main
+      setup: mise use --global node@24
+      allowed-hosts: [registry.npmjs.org]
+      checks:
+        - paths: ["."]
+          run: |
+            npm ci
+            npm test
+```
+
+`setup`은 서버가 그 저장소의 첫 작업을 시작하기 전에 한 번 실행한다. 설치한 것은 남겨 두고 다음 작업과 검증이 함께 쓴다. 명령을 고치거나 `ade-agent` image를 새로 만들면 다음 작업에서 다시 설치한다. 30분 안에 끝나야 하고, 실패하면 작업이 `FAILED`로 끝난다. 명령의 출력은 서버의 로그에 있다.
+
+| 쓰는 것 | `setup` | `allowed-hosts` |
+| --- | --- | --- |
+| Node(npm, pnpm) | `mise use --global node@24` | `registry.npmjs.org` |
+| Node(yarn) | `mise use --global node@24` | `registry.npmjs.org`, `registry.yarnpkg.com` |
+| Python(pip, uv) | `mise use --global python@3.14 uv` | `pypi.org`, `files.pythonhosted.org` |
+| Java의 다른 버전 | `mise use --global java@temurin-25` | 적지 않는다 |
+| Ubuntu의 package | `apt-get update && apt-get install -y ffmpeg` | |
+
+- [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node와 Python뿐이다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
+- **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다. token이나 비밀번호는 적지 않는다. 설치한 것에 남으면 agent가 읽을 수 있다.
+- `setup`에서는 저장소의 파일을 볼 수 없다. `npm ci`나 `pip install -r requirements.txt`는 `checks`에 적는다. agent도 필요하면 스스로 한다. 받은 것은 volume에 남아 다음부터 빠르다.
+- `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
+- `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.
+- 라이브러리가 설치되면서 다른 곳에서 파일을 받으면(예: Cypress, Playwright의 browser) 그 주소도 적는다. `docker logs`에서 그 저장소의 proxy가 거절한 주소를 볼 수 있다. proxy의 이름은 `docker ps --filter label=ade.proxy`로 찾는다. git 주소로 적은 의존성은 `github.com`이 있어야 한다.
+- 에이전트를 등록할 때 `allowedTools`에 그 저장소의 명령을 적는다. 예를 들어 `Bash(npm *)`, `Bash(pytest *)`다. 적지 않으면 Gradle만 쓸 수 있어, agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
+- JDK 21은 `setup`과 상관없이 늘 있다. Codex의 허용 명령을 맞춰 보는 hook과 테스트용 DB가 쓴다.
+- 설정에서 뺀 저장소의 설치한 것과 proxy는 서버를 다시 켤 때 지운다. 받은 라이브러리의 volume은 남는다.
+- 직접 만든 image를 쓰려면 `ade-agent`를 `FROM`으로 하는 image를 만들어 저장소의 `image`에 적는다. `ENTRYPOINT`는 바꾸지 않는다. `setup`과 함께 적으면 그 image에 설치한다.
+
 ## 검증
 
 agent가 끝나면 서버가 정해 둔 명령을 직접 실행한다. agent가 테스트를 통과했다고 적은 말은 믿지 않는다. 하나라도 실패하면 commit과 push 없이 `FAILED`로 끝나고, 실패한 명령, 실패한 테스트의 이름, 출력의 끝부분이 `failureReason`에 남는다.
@@ -396,7 +435,6 @@ ade:
   repositories:
     - name: owner/name
       base-branch: main
-      image: ade-agent:jdk21       # agent와 검증을 실행할 image. 없으면 ade.container.image(ade-agent)다.
       checks:
         - paths: [auth, order]     # 이 가운데 파일이 바뀐 폴더에서만 실행한다. 저장소 전체면 ["."]다.
           run: ./gradlew unitTest  # 그 폴더 안에서 실행한다.
@@ -406,14 +444,14 @@ ade:
 ```
 
 - 대상 저장소가 아니라 이 서버의 설정에 둔다. 저장소에 두면 agent가 자기를 검증하는 명령을 고칠 수 있다.
-- agent와 같은 image와 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
+- agent와 같은 [실행 환경](#실행-환경)과 제한으로 새 container를 띄운다. agent의 token은 넣지 않는다.
 - `run`은 여러 줄로 적을 수 있다. 한 줄이라도, pipe의 한쪽이라도 실패하면 거기서 멈추고 실패로 본다(`bash`의 `set -eo pipefail`). `&&`로 이은 명령은 앞쪽이 실패해도 멈추지 않으므로 줄을 나눠 적는다.
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
 - 라이브러리나 Gradle을 받다가 연결이 끊기거나 호출 한도(429)에 걸려 실패했으면 고친 코드의 잘못으로 보지 않는다. 기다렸다가 그 검증만 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. `outage-limit`이 넘으면 `FAILED`로 끝내고, 다시 맡기면 agent를 실행하지 않고 검증부터 한다. Gradle의 문구로 알아보므로, 다른 도구가 받지 못한 것과 Gradle plugin 자체를 받지 못한 것은 가리지 못하고 검증 실패로 끝낸다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
 - 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
 - DB가 필요한 테스트도 돈다. 테스트가 Testcontainers로 띄우는 `mysql:8.4`만 된다([테스트용 DB](#테스트용-db)). 다른 DB나 `docker` 명령이 필요한 테스트는 PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
-- 기본 image에는 JDK 21이 있다. 다른 도구가 필요하면 `ade-agent`를 `FROM`으로 하는 image를 만들어 `image`에 적는다. `ENTRYPOINT`는 바꾸지 않는다. 테스트용 DB를 켜는 일을 한다.
+- JDK 21 말고 다른 언어나 도구가 필요하면 저장소의 `setup`에 적는다([실행 환경](#실행-환경)).
 
 ### 테스트용 DB
 

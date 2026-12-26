@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
@@ -15,13 +16,13 @@ interface AgentLauncher {
     fun start(
         attempt: TaskAttempt,
         workspace: Workspace,
-        image: String,
+        runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String> = emptyMap(),
     ): RunningAgent
 
-    // 검증 명령을 띄운다. agent가 다음 실행을 위해 남긴 것(받아 둔 Gradle과 의존성)은 쓰지 않는다. 바꿔 두었을 수 있다.
-    fun startCheck(attempt: TaskAttempt, workspace: Workspace, image: String, command: List<String>): RunningAgent = start(attempt, workspace, image, command)
+    // 검증 명령을 띄운다. agent가 다음 실행을 위해 남긴 것(받아 둔 라이브러리 등)은 쓰지 않는다. 바꿔 두었을 수 있다.
+    fun startCheck(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>): RunningAgent = start(attempt, workspace, runtime, command)
 }
 
 // 돌고 있는 명령 하나. 다 쓰면 닫는다. 닫으면 멈추지 않은 명령도 끝낸다.

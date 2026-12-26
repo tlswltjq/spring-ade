@@ -10,7 +10,10 @@ RUN apt-get update \
     && chown proxy /etc/squid/unused.pem \
     && chmod 400 /etc/squid/unused.pem
 COPY healthy.sh /usr/local/bin/
+# 저장소마다 허용할 주소를 적으면(ade.repositories의 allowed-hosts) 서버가 이 image로 proxy를 하나 더 띄운다. 그때 쓰는 설정이다. docker/compose.yml의 proxy는 밖의 파일을 연결해 덮는다.
+COPY squid.conf /etc/squid/squid.conf
+COPY model-hosts.txt /etc/squid/allowed-hosts.txt
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --start-interval=1s CMD ["healthy.sh"]
 USER proxy
-# 더 허용할 주소는 환경 변수로 받는다(docker/compose.yml).
+# 더 허용할 주소는 환경 변수로 받는다(docker/compose.yml, DockerEnvironments).
 ENTRYPOINT ["sh", "-c", "printf '%s\\n' $ADE_EXTRA_ALLOWED_HOSTS > /tmp/extra-allowed-hosts.txt && exec squid -N -f /etc/squid/squid.conf"]

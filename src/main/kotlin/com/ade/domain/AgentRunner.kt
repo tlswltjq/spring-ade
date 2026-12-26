@@ -15,8 +15,7 @@ class AgentJob(
     val attempt: TaskAttempt,
     val assignment: AgentAssignment,
     val workspace: Workspace,
-    // 실행할 Docker image.
-    val image: String,
+    val runtime: AgentRuntime,
     val prompt: String,
     // 오면 agent를 멈춘다.
     val cancel: CancelSignal,

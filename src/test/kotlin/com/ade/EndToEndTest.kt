@@ -1,6 +1,8 @@
 package com.ade
 
 import com.ade.domain.AgentContainers
+import com.ade.domain.AgentRuntime
+import com.ade.domain.CancelSignal
 import com.ade.storage.AgentLauncher
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeAnthropic
@@ -326,6 +328,10 @@ class EndToEndTest(
         @Primary
         fun noContainers(): AgentContainers = object : AgentContainers {
             override fun verifyEnvironment() {}
+
+            override fun prepare(runtime: AgentRuntime, cancel: CancelSignal) {}
+
+            override fun removeUnused() {}
 
             override fun removeAll(): Int = 0
         }

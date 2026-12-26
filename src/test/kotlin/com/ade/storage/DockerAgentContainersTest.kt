@@ -3,13 +3,14 @@ package com.ade.storage
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
-import com.ade.domain.ContainerSettings
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import com.ade.testAttempt
+import com.ade.testContainerSettings
+import com.ade.testRuntime
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -175,7 +176,7 @@ class DockerAgentContainersTest(
     @DisplayName("agent가 바꾼 Gradle은 검증에 쓰이지 않는다. 검증이 받은 것은 다음 검증이 쓴다")
     fun separatesDownloadsOfChecks() {
         val checks = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
-        fun check(command: String): String = checks.run(attempt("att_2"), workspace, "ade-agent", CheckRun(".", command, Duration.ofMinutes(1)), CancelSignal())!!.output
+        fun check(command: String): String = checks.run(attempt("att_2"), workspace, testRuntime(), CheckRun(".", command, Duration.ofMinutes(1)), CancelSignal())!!.output
 
         run("echo changed > ~/.gradle/wrapper/gradle; echo changed > ~/.gradle/caches/a.jar")
 
@@ -188,7 +189,7 @@ class DockerAgentContainersTest(
     @Test
     @DisplayName("인증 정보는 그 container의 환경 변수로만 넘어간다. docker 명령의 인자에는 없다")
     fun passesCredential() {
-        containers.start(attempt("att_1"), workspace, "ade-agent", listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
+        containers.start(attempt("att_1"), workspace, testRuntime(), listOf("bash", "-c", "echo \"\$SECRET\""), mapOf("SECRET" to "s3cret")).use { container ->
             assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
             assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
         }
@@ -302,7 +303,7 @@ class DockerAgentContainersTest(
             val cancel = CancelSignal().apply { send() }
 
             val result: CheckResult? = ContainerCheckRunner(containers, ResourceCredentials(emptyMap()))
-                .run(attempt("att_1"), workspace, "ade-agent", CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
+                .run(attempt("att_1"), workspace, testRuntime(), CheckRun(".", "sleep 600", Duration.ofMinutes(1)), cancel)
 
             assertEquals("취소했습니다.", result?.reason)
             assertEquals("", running("att_1"))
@@ -360,14 +361,14 @@ class DockerAgentContainersTest(
     }
 
     private fun start(script: String, owner: DockerAgentContainers = containers, attempt: String = "att_1"): AgentContainer =
-        owner.start(attempt(attempt), workspace, "ade-agent", listOf("bash", "-c", script))
+        owner.start(attempt(attempt), workspace, testRuntime(), listOf("bash", "-c", script))
 
     private fun running(attempt: String): String = docker.run(temp, "ps", "--all", "--quiet", "--filter", "name=ade-$attempt")
 
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
-        ContainerSettings(network, proxy, 3128, volumes, concurrency = 3, "1g", mavenCentralMirror = null),
+        testContainerSettings(volumes, network, proxy, concurrency = 3),
         // image는 저장소마다 다를 수 있다. 하나라도 없으면 worker를 켜지 못한다.
-        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", it, checks = emptyList()) }),
+        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", testRuntime(it), checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),
     )
 

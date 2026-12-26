@@ -5,6 +5,13 @@ interface AgentContainers {
     // image와 network, 그 안의 proxy가 있는지 확인한다. 없거나 network가 밖으로 열려 있으면 IllegalStateException이다.
     fun verifyEnvironment()
 
+    // 저장소가 적은 것을 설치하고 허용한 주소로만 나가는 길을 만든다. 이미 있으면 그대로 쓴다. 처음에는 몇 분 걸릴 수 있다.
+    // 설치하지 못하면 TaskPreparationException이다. 기다리는 중에 취소를 받으면 만들지 않고 돌아온다.
+    fun prepare(runtime: AgentRuntime, cancel: CancelSignal)
+
+    // 설정에서 빠진 저장소를 위해 만들었던 것을 지운다.
+    fun removeUnused()
+
     // 이 서버가 띄웠던 container를 모두 지우고 그 수를 돌려준다. 다른 서버의 것은 건드리지 않는다.
     fun removeAll(): Int
 }
@@ -17,6 +24,7 @@ class ContainerSettings(
     val proxyHost: String,
     val proxyPort: Int,
     // 받은 Gradle과 의존성을 남겨 두는 volume의 이름. 뒤에 -caches와 -wrapper를 붙여 둘을 만든다. 둘째 container부터는 번호도 붙인다.
+    // setup이나 allowed-hosts를 적은 저장소의 것은 이름에 그 값의 hash도 붙인다. network와 proxyHost도 그렇다.
     val gradleVolume: String,
     // 함께 띄우는 container의 수.
     val concurrency: Int,
