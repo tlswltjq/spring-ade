@@ -8,7 +8,7 @@ class CheckOutput(text: String) {
 
     // 라이브러리나 Gradle을 받다가 연결이 끊기거나 받는 곳이 받아 주지 않았다. 고친 코드와 상관이 없고, 기다리면 된다.
     // 없는 버전(404)이나 proxy가 막은 주소(403)는 고친 코드의 잘못일 수 있어 넣지 않는다. 다른 실패가 함께 있으면 그것이 먼저다.
-    val isDownloadFailure: Boolean by lazy { failures.isEmpty() && (isDependencyUnavailable() || isGradleUnavailable() || PackageInstallOutput(lines).isDownloadFailure) }
+    val isDownloadFailure: Boolean by lazy { failures.isEmpty() && (isDependencyUnavailable() || isBuildToolUnavailable() || PackageInstallOutput(lines).isDownloadFailure) }
 
     // maxLength(500 이상)자까지 줄인다. 끝부분만 남기면 테스트가 끝난 뒤의 log에 밀려 실패한 테스트의 이름이 사라지므로, 그것을 앞에 붙인다.
     fun summary(maxLength: Int): String {
@@ -56,10 +56,9 @@ class CheckOutput(text: String) {
         }
     }
 
-    // Gradle을 띄우기 전에 그것을 받는 프로그램(gradlew)이 실패했다.
-    private fun isGradleUnavailable(): Boolean =
-        lines.none { it.startsWith(REASON) } && lines.any { "at org.gradle.wrapper." in it } &&
-            lines.any { (it.startsWith("Exception in thread \"main\"") || it.startsWith("Caused by: ")) && TEMPORARY.containsMatchIn(it) }
+    // Gradle이나 Maven을 띄우기 전에 그것을 받는 프로그램(gradlew, mvnw)이 실패했다.
+    private fun isBuildToolUnavailable(): Boolean =
+        lines.none { it.startsWith(REASON) } && lines.any(WRAPPER::containsMatchIn) && lines.any { WRAPPER_FAILURE.containsMatchIn(it) && TEMPORARY.containsMatchIn(it) }
 
     // "* Try:"와 그 아래의 도움말은 어느 실패에나 같다.
     private fun withoutAdvice(): List<String> {
@@ -79,12 +78,15 @@ class CheckOutput(text: String) {
         private const val MAX_FAILURES = 1000
         private const val MAX_TITLE_LENGTH = 200
 
+        // mvnw는 버전에 따라 Java의 오류를 그대로 내거나 마지막 줄에 적는다.
+        private val WRAPPER = Regex("""^\s*at org\.(?:gradle|apache\.maven)\.wrapper\.|^Failed to install the Maven distribution""")
+        private val WRAPPER_FAILURE = Regex("""^(?:Exception in thread "main"|Caused by: |Error: )""")
         private val DOWNLOAD = Regex("""Could not (?:GET|HEAD|download|get resource) """)
         // proxy가 받는 곳의 이름을 풀지 못하거나 거기에 닿지 못하면 자기 인증서로 답해, 여기서는 인증서 오류(PKIX)로 보인다(docker/proxy/squid.conf).
         private val TEMPORARY = Regex(
-            """[Ss]tatus code (?:429|5\d\d) |response code: (?:429|5\d\d) |refused by proxy: HTTP/[\d.]+ 5\d\d|Proxy returns "HTTP/[\d.]+ 5\d\d""" +
+            """[Ss]tatus code (?:429|5\d\d) |response code: (?:429|5\d\d) |: HTTP (?:429|5\d\d) |refused by proxy: HTTP/[\d.]+ 5\d\d|Proxy returns "HTTP/[\d.]+ 5\d\d""" +
                 """|[Tt]imed out|SocketTimeoutException|Connection re(?:set|fused)|ConnectException|terminated the handshake""" +
-                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host|PKIX path building failed|failed to respond|Unexpected end of file from server""",
+                """|UnknownHostException|name resolution|Name or service not known|Premature end of|Network is unreachable|No route to host|PKIX path building failed|unrecognized SSL message|failed to respond|Unexpected end of file from server""",
         )
     }
 }

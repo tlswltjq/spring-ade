@@ -19,6 +19,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import org.springframework.stereotype.Component
 import org.springframework.util.FileSystemUtils
+import org.springframework.web.util.HtmlUtils
 
 // docker 명령으로 agent의 container를 띄우고 지운다. image와 network, proxy는 docker/compose.yml에 있다.
 @Component
@@ -129,16 +130,19 @@ class DockerAgentContainers(
             addAll(bind(workspace.gitDirectory, "/git", readOnly = true))
             addAll(bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
             // 받은 파일만 다음 작업과 함께 쓴다. 홈 폴더의 나머지는 container와 함께 사라져서, 남긴 설정이 다음 작업에 적용되지 않는다.
-            (GRADLE_DOWNLOADS + if (runtime.isShared) emptyMap() else OTHER_DOWNLOADS).forEach { (name, directory) ->
+            DOWNLOADS.forEach { (name, directory) ->
                 addAll(listOf("--mount", "type=volume,src=$volume-$name,dst=$HOME/$directory"))
             }
             addAll(bind(files.resolve("gradle.properties"), "$HOME/.gradle/gradle.properties", readOnly = true))
             addAll(bind(files.resolve("init.d"), "$HOME/.gradle/init.d", readOnly = true))
+            addAll(bind(files.resolve("settings.xml"), "$HOME/.m2/settings.xml", readOnly = true))
 
             val proxy = "http://${place.proxyHost}:${place.proxyPort}"
             listOf("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy").forEach { addAll(listOf("--env", "$it=$proxy")) }
             // 저장소의 테스트가 같은 container에 띄운 서버에는 proxy를 거치지 않고 닿는다. Node와 Python은 이 변수를 읽는다. IPv6는 도구마다 적는 법이 다르다.
             listOf("NO_PROXY", "no_proxy").forEach { addAll(listOf("--env", "$it=localhost,127.0.0.1,0.0.0.0,::1,[::1]")) }
+            // Maven의 옛 wrapper는 Maven을 받을 때 settings.xml을 읽지 않는다.
+            addAll(listOf("--env", "MAVEN_OPTS=" + listOf("http", "https").joinToString(" ") { "-D$it.proxyHost=${place.proxyHost} -D$it.proxyPort=${place.proxyPort}" }))
             // 이름만 적으면 docker가 자기 환경 변수에서 값을 읽는다. 값은 명령의 인자로 남지 않는다.
             environment.keys.forEach { addAll(listOf("--env", it)) }
 
@@ -181,7 +185,7 @@ class DockerAgentContainers(
                 ?.let { "root:x:0:0:root:/root:/bin/bash\nagent:x:$it::$HOME:/bin/bash\n" }
                 ?: "root:x:0:0:root:$HOME:/bin/bash\n",
         )
-        // Java는 HTTPS_PROXY 환경 변수를 읽지 않는다.
+        // Java는 HTTPS_PROXY 환경 변수를 읽지 않는다. Gradle과 Maven의 설정에 적는다.
         files.resolve("gradle.properties").writeText(
             listOf("http", "https").joinToString("") {
                 "systemProp.$it.proxyHost=${place.proxyHost}\nsystemProp.$it.proxyPort=${place.proxyPort}\n"
@@ -189,7 +193,16 @@ class DockerAgentContainers(
         )
         val initScripts: Path = Files.createDirectories(files.resolve("init.d"))
         settings.mavenCentralMirror?.let { initScripts.resolve("mirror.init.gradle.kts").writeText(mirrorScript(it)) }
+        files.resolve("settings.xml").writeText(mavenSettings(place))
         return files
+    }
+
+    private fun mavenSettings(place: ContainerPlace): String {
+        val proxies: String = listOf("http", "https").joinToString("\n") {
+            "<proxy><id>ade-$it</id><protocol>$it</protocol><host>${place.proxyHost}</host><port>${place.proxyPort}</port><nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>"
+        }
+        val mirror: String = settings.mavenCentralMirror?.let { "<mirrors><mirror><id>ade-mirror</id><mirrorOf>central</mirrorOf><url>${HtmlUtils.htmlEscape(it)}</url></mirror></mirrors>" }.orEmpty()
+        return "<settings>\n<localRepository>$HOME/.downloads/maven/repository</localRepository>\n<proxies>\n$proxies\n</proxies>\n$mirror\n</settings>\n"
     }
 
     // 저장소를 더하지 않고 Maven Central의 주소만 바꾼다. 프로젝트가 저장소를 더하지 못하게 막아 두어도 된다.
@@ -233,9 +246,8 @@ class DockerAgentContainers(
     companion object {
         private const val HOME = "/home/agent"
 
-        // 받은 것을 남기는 홈 폴더 안의 폴더. 앞은 volume의 이름 뒤에 붙인다. 뒤의 것은 다른 도구들의 cache다(docker/agent/Dockerfile).
-        private val GRADLE_DOWNLOADS: Map<String, String> = mapOf("caches" to ".gradle/caches", "wrapper" to ".gradle/wrapper")
-        private val OTHER_DOWNLOADS: Map<String, String> = mapOf("downloads" to ".downloads")
+        // 받은 것을 남기는 홈 폴더 안의 폴더. 앞은 volume의 이름 뒤에 붙인다. 마지막은 Gradle이 아닌 도구들의 cache다(docker/agent/Dockerfile).
+        private val DOWNLOADS: Map<String, String> = mapOf("caches" to ".gradle/caches", "wrapper" to ".gradle/wrapper", "downloads" to ".downloads")
     }
 }
 

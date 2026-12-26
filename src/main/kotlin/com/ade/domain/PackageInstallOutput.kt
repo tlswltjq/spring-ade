@@ -1,6 +1,6 @@
 package com.ade.domain
 
-// npm, pnpm, yarn, pip, uv가 라이브러리를 받지 못하고 끝난 출력인지 본다. 문구는 도구마다 받는 곳을 끊거나 429와 503을 답하게 해 얻은 것이다.
+// npm, pnpm, yarn, pip, uv, go, Maven이 라이브러리를 받지 못하고 끝난 출력인지 본다. 문구는 도구마다 받는 곳을 끊거나 429와 503을 답하게 해 얻은 것이다.
 // 검증은 실패한 줄에서 멈추므로 설치가 실패했으면 그 도구의 말이 출력의 끝이다. 테스트하는 프로그램의 log에 있는 같은 말은 세지 않는다.
 class PackageInstallOutput(lines: List<String>) {
     // 한 줄이 아주 길면 정규식이 끝나지 않는다. 까닭은 줄의 앞에 있다.
@@ -78,6 +78,20 @@ class PackageInstallOutput(lines: List<String>) {
                 start = Regex("""^error: Failed to (?:fetch|download)"""),
                 rest = Regex("""^\s|^hint: """),
                 temporary = Regex("""status \w+ error \($BUSY|timed out|connection closed|Connection (?:reset|refused)|dns error|InvalidContentType"""),
+            ),
+            // go. 받는 줄마다 주소와 까닭을 함께 적는다. go test는 그 뒤에 package마다의 결과를 적는다.
+            Tool(
+                start = Regex("""^(?:go: |\S+\.go:\d+:\d+: |\t)\S.*(?:reading |Get "|Post ")https?://"""),
+                rest = Regex("""^FAIL(?:$|\t.*\[(?:setup|build) failed]$)|^(?:ok|\?) |^# |^go: """),
+                temporary = Regex("""https?://\S+: (?:$BUSY|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|EOF$|http: server gave HTTP response|.*(?:connection reset|connection refused|no such host|i/o timeout|[Tt]imeout|deadline exceeded|unexpected EOF|TLS handshake))"""),
+                lasting = Regex("""https?://\S+: (?:4(?!29)\d\d |Forbidden|Not Found)"""),
+            ),
+            // Maven. 실패를 모두 이 모양으로 적으므로, 테스트나 compile도 실패했으면 그것이 먼저다.
+            Tool(
+                start = Regex("""^\[(?:ERROR|FATAL)]"""),
+                rest = Regex("""^\[(?:INFO|WARNING)]|^\s"""),
+                temporary = Regex("""^\[(?:ERROR|FATAL)].* Could not transfer artifact .* from/to \S+ \(\S+\): (?:status code: $BUSY|.*(?:timed out|Connection re(?:set|fused)|terminated the handshake|Name or service not known|name resolution|unrecognized SSL message|PKIX path building failed|Premature end of|failed to respond|No route to host|Network is unreachable))"""),
+                lasting = Regex("""^\[ERROR] (?:Tests run: |COMPILATION ERROR|.*There (?:are|were) test failures)|Could not find artifact |status code: 4(?!29)\d\d"""),
             ),
         )
     }

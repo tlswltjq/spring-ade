@@ -52,7 +52,7 @@ class DockerAgentContainersTest(
     @AfterEach
     fun cleanUp() {
         listOf("ade", "other").forEach { containers(it).removeAll() }
-        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper") }.toTypedArray())
+        docker.run(temp, "volume", "rm", "--force", *listOf(volumes, "$volumes-2", "$volumes-3", "$volumes-check").flatMap { listOf("$it-caches", "$it-wrapper", "$it-downloads") }.toTypedArray())
     }
 
     @Test

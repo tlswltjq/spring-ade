@@ -35,6 +35,9 @@ fun main(args: Array<String>) {
     println("stopped=${runCatching { java.sql.DriverManager.getConnection(stopped, "test", "test") }.isFailure}")
     second.stop()
 
+    // 이 class는 mysql-default-conf를 늘 넣는다. 앞에서 쓴 새 class는 넣지 않는다.
+    org.testcontainers.containers.MySQLContainer("mysql:8.4").apply { start() }.use { println("default-conf=${it.createConnection("").use { c -> c.isValid(5) }}") }
+
     // 말없이 CI와 다르게 돌지 않는다.
     reject { GenericContainer("postgres:16") }
     reject { MySQLContainer("mysql:8.4").withCommand("--lower_case_table_names=1") }

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 
-// 받는 곳과 proxy가 끊거나 429, 503, 403, 404를 답하게 하고 도구를 돌려 얻은 출력을 줄여 쓴다(npm 11, pnpm 10.20, yarn 1.22과 4.12, pip 26.3, uv 0.14).
+// 받는 곳과 proxy가 끊거나 429, 503, 403, 404를 답하게 하고 도구를 돌려 얻은 출력을 줄여 쓴다(npm 11, pnpm 10.20, yarn 1.22과 4.12, pip 26.3, uv 0.14, Go 1.25, Maven 3.9).
 class PackageInstallOutputTest {
     @Test
     @DisplayName("라이브러리를 받다가 연결이 끊기거나 호출 한도에 걸린 것을 알아본다")
@@ -39,6 +39,21 @@ class PackageInstallOutputTest {
             // uv sync는 왜 필요한지도 뒤에 적는다.
             uv("HTTP status server error (503 Service Unavailable) for url (https://files.pythonhosted.org/foo.whl)\n\nhint: `foo` (v1.0) was included because `p` (v0) depends on `foo`").replace("fetch: ", "download "),
             uv("error sending request for url (https://pypi.org/simple/iniconfig/)\n  cause: client error (SendRequest)\n  cause: connection closed before message completed"),
+            goTest("reading $GO_CMP: 429 Too Many Requests"),
+            goTest("Get \"$GO_CMP\": Service Unavailable"),
+            goTest("Get \"$GO_CMP\": EOF"),
+            goTest("Get \"$GO_CMP\": read tcp 172.17.0.3:42830->172.17.0.1:9500: read: connection reset by peer"),
+            goTest("Get \"$GO_CMP\": proxyconnect tcp: dial tcp: lookup ade-proxy on 127.0.0.11:53: no such host"),
+            goTest("Get \"$GO_CMP\": http: server gave HTTP response to HTTPS client"),
+            "go: downloading go1.27.0 (linux/amd64)\ngo: download go1.27.0: golang.org/toolchain@v0.0.1-go1.27.0.linux-amd64: Get \"https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.0.linux-amd64.zip\": Service Unavailable\n",
+            "go: example.com/calc imports\n\tgithub.com/google/go-cmp/cmp: github.com/google/go-cmp@v0.7.0: Get \"$GO_CMP\": Service Unavailable\n",
+            maven("status code: 429, reason phrase: Too Many Requests (429)"),
+            maven("status code: 503, reason phrase: Service Unavailable (503)"),
+            maven("Connection reset"),
+            maven("Remote host terminated the handshake"),
+            maven("Unsupported or unrecognized SSL message"),
+            maven("Connect to ade-proxy:3128 [ade-proxy/172.18.0.2] failed: Connection refused (connect failed)"),
+            maven("ade-proxy: Name or service not known"),
         )
 
         assertEquals(emptyList<String>(), outputs.filterNot { CheckOutput(it).isDownloadFailure })
@@ -65,6 +80,14 @@ class PackageInstallOutputTest {
             pip("OSError('Tunnel connection failed: 403 Forbidden')"),
             "error: No solution found when resolving dependencies\n  cause: Because iniconfig was not found in the package registry",
             uv("error sending request for url (https://pypi.org/simple/iniconfig/)\n  cause: client error (Connect)\n  cause: tunnel error: unsuccessful"),
+            goTest("reading $GO_CMP: 404 Not Found"),
+            // storage.googleapis.com을 allowed-hosts에 적지 않았다.
+            goTest("Get \"https://storage.googleapis.com/proxy-golang-org-prod/a.zip?Expires=1\": Forbidden"),
+            goTest("Get \"$GO_CMP\": EOF") + "--- FAIL: TestSum (0.00s)\n    calc_test.go:12: Sum(1, 2) = -1\nFAIL\nFAIL\texample.com/calc/b\t0.002s\nFAIL\n",
+            "calc.go:3:42: undefined: c\nFAIL\texample.com/calc [build failed]\nFAIL\n",
+            maven("status code: 403, reason phrase: Forbidden (403)"),
+            "[INFO] BUILD FAILURE\n[ERROR] Plugin a or one of its dependencies could not be resolved:\n[ERROR] \tCould not find artifact a:b:jar:1 in central (https://repo.maven.apache.org/maven2)\n",
+            "[ERROR] Failures: \n[ERROR]   CalcTest.sums:9 expected: <3> but was: <-1>\n[INFO] \n[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0\n" + maven("Connection reset"),
             corepack("cause: RequestAbortedError [AbortError]: Proxy response (403) !== 200 when HTTP Tunneling"),
             "ResponseError: connect ECONNREFUSED 127.0.0.1:9200\n    at search (/workspace/search.js:3:9)\n\nNode.js v24.24.0",
             // 설치한 뒤에 다른 것이 실패했다. 테스트하는 프로그램의 log에 같은 말이 있을 수 있다.
@@ -81,7 +104,7 @@ class PackageInstallOutputTest {
     @DisplayName("한 줄이 아주 길어도 곧 끝난다")
     @Timeout(10)
     fun readsHostileOutput() {
-        listOf("➤ YN0001: " to "RequestError: ", "Error: when performing the request to " to "UND_ERR_", "WARNING: Retrying (Retry(total=0," to "total=0,", "ERROR: " to "due to an OSError: ").forEach { (start, repeated) ->
+        listOf("➤ YN0001: " to "RequestError: ", "Error: when performing the request to " to "UND_ERR_", "WARNING: Retrying (Retry(total=0," to "total=0,", "ERROR: " to "due to an OSError: ", "go: a: Get \"https://" to "https://a: ", "[ERROR] " to " Could not transfer artifact a from/to a (a): ").forEach { (start, repeated) ->
             assertFalse(CheckOutput(start + repeated.repeat(200_000 / repeated.length)).isDownloadFailure)
             CheckOutput((start + repeated.repeat(1000 / repeated.length) + "\n").repeat(200)).isDownloadFailure
         }
@@ -107,5 +130,17 @@ class PackageInstallOutputTest {
         "Collecting pytest\nWARNING: Retrying (Retry(total=0, connect=None, read=None, redirect=None, status=None)) after connection broken by '$cause': /simple/iniconfig/\n" +
             "ERROR: Could not find a version that satisfies the requirement iniconfig (from versions: none)\nERROR: No matching distribution found for iniconfig\n"
 
+    private fun goTest(cause: String): String =
+        "go: downloading github.com/google/go-cmp v0.7.0\n# example.com/calc\ndep.go:3:8: github.com/google/go-cmp@v0.7.0: $cause\nFAIL\texample.com/calc [setup failed]\n?   \texample.com/calc/a\t[no test files]\nok  \texample.com/calc/b\t0.002s\nFAIL\n"
+
+    private fun maven(cause: String): String =
+        "[INFO] BUILD FAILURE\n[INFO] Total time:  0.250 s\n[ERROR] Plugin org.apache.maven.plugins:maven-resources-plugin:3.3.1 or one of its dependencies could not be resolved:\n" +
+            "[ERROR] \tThe following artifacts could not be resolved: org.apache.maven.plugins:maven-resources-plugin:pom:3.3.1 (absent): Could not transfer artifact org.apache.maven.plugins:maven-resources-plugin:pom:3.3.1 from/to central (https://repo.maven.apache.org/maven2): $cause\n" +
+            "[ERROR] -> [Help 1]\n[ERROR] \n[ERROR] For more information about the errors and possible solutions, please read the following articles:\n[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/PluginResolutionException\n"
+
     private fun uv(cause: String): String = "Using CPython 3.14.11 interpreter at: /usr/local/bin/python\nerror: Failed to fetch: https://pypi.org/simple/iniconfig/\n  cause: $cause"
+
+    companion object {
+        private const val GO_CMP = "https://proxy.golang.org/github.com/google/go-cmp/@v/v0.7.0.zip"
+    }
 }

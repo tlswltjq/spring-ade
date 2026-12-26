@@ -79,6 +79,10 @@ class CheckOutputTest {
             TOO_MANY_REQUESTS.replace("Received status code 429 from server: Too Many Requests", "repo.maven.apache.org:443 failed to respond"),
             WRAPPER_UNREACHABLE,
             WRAPPER_TIMEOUT,
+            // mvnw 3.2와 3.4
+            "Exception in thread \"main\" java.io.IOException: Unable to tunnel through proxy. Proxy returns \"HTTP/1.1 503 Service Unavailable\"\n\tat org.apache.maven.wrapper.DefaultDownloader.downloadInternal(DefaultDownloader.java:95)",
+            "Warning: Unsupported or unrecognized SSL message, retrying in 2s\nError: Unsupported or unrecognized SSL message\nFailed to install the Maven distribution",
+            "Error: Failed to download https://repo.maven.apache.org/maven2/apache-maven-3.9.11-bin.zip: HTTP 429 Too Many Requests\nFailed to install the Maven distribution",
         ).forEach { assertTrue(CheckOutput(it).isDownloadFailure, it) }
     }
 

@@ -281,8 +281,9 @@ public class TestDatabases {
         private static final Pattern UNSUPPORTED_ENVIRONMENT = Pattern.compile("MYSQL_(RANDOM_ROOT_PASSWORD|ONETIME_PASSWORD|.*_FILE)");
         // 자료를 처음 만들 때 정해져, 준비해 둔 자료로는 바꿀 수 없는 것.
         private static final Pattern FIXED_OPTION = Pattern.compile("[-\\s]*(loose[-_])?(lower[-_]case[-_]table[-_]names|innodb[-_](page[-_]size|data[-_]file[-_]path|undo[-_]directory|data[-_]home[-_]dir))\\b.*");
-        // 준비해 둔 자료와 같은 값은 적어도 된다.
-        private static final Pattern PREPARED_OPTION = Pattern.compile("[-\\s]*(lower[-_]case[-_]table[-_]names\\s*=\\s*0|innodb[-_]page[-_]size\\s*=\\s*16(384|[kK]))\\s*(#.*)?");
+        // 준비해 둔 자료와 같은 값은 적어도 된다. ibdata1은 12MB이고, 처음 크기를 그보다 작게 적어도 MySQL은 그대로 연다. 10M은 org.testcontainers.containers.MySQLContainer가 늘 넣는 설정이다.
+        private static final Pattern PREPARED_OPTION = Pattern.compile("[-\\s]*(lower[-_]case[-_]table[-_]names\\s*=\\s*0|innodb[-_]page[-_]size\\s*=\\s*16(384|[kK])|innodb[-_]data[-_]file[-_]path\\s*=\\s*ibdata1:1[0-2]M:autoextend)\\s*(#.*)?");
+        private static final Pattern MYSQL_USER = Pattern.compile("(?m)^\\s*user\\s*=.*$");
         // 공식 image의 자료 폴더.
         private static final String OFFICIAL_DATA = "/var/lib/mysql/";
         private static final Path CONFIGURATION_FILES = Path.of("etc/mysql/conf.d");
@@ -365,7 +366,9 @@ public class TestDatabases {
                     // 주석은 어떤 문자 집합으로도 적을 수 있다. byte를 그대로 둔다.
                     String content = Files.readString(file, StandardCharsets.ISO_8859_1);
                     content.lines().forEach(MySql::requireStartOption);
-                    if (content.contains(OFFICIAL_DATA)) Files.writeString(file, useOwnData(content), StandardCharsets.ISO_8859_1);
+                    // mysqld는 이 container의 사용자로 돈다. 설정에 적힌 사용자(mysql)는 여기에 없다.
+                    String own = MYSQL_USER.matcher(useOwnData(content)).replaceAll("");
+                    if (!own.equals(content)) Files.writeString(file, own, StandardCharsets.ISO_8859_1);
                 }
             }
         }
