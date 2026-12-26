@@ -478,9 +478,10 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("agent가 끝나면 바뀐 폴더에 맞는 검증만 실행한다. 맞는 것이 없으면 검증 없이 PR을 연다")
+    @DisplayName("agent가 끝나면 바뀐 폴더와 거기에 기대는 폴더의 검증만 실행한다. 맞는 것이 없으면 검증 없이 PR을 연다")
     fun runsMatchingChecks() {
-        listOf("tsk_1", "tsk_2", "tsk_3").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 3 - index) }
+        val ids: List<String> = (1..4).map { "tsk_$it" }
+        ids.forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 4 - index) }
 
         workspaceManager.changedFiles = listOf("auth/src/A.kt", "auth/src/B.kt", "gateway/C.kt", "authentication/D.kt", "README.md")
         runNextTask.execute()
@@ -499,7 +500,13 @@ class RunNextTaskTest(
         runNextTask.execute()
         assertEquals(listOf("gateway: ./gradlew test"), pullRequests.checks)
 
-        listOf("tsk_1", "tsk_2", "tsk_3").forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
+        // gateway는 그대로지만 libs/token에 기댄다.
+        workspaceManager.changedFiles = listOf("libs/token/D.kt")
+        checkRunner.reset()
+        runNextTask.execute()
+        assertEquals(listOf("sample-image gateway: ./gradlew test"), checkRunner.ran)
+
+        ids.forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
     }
 
     @Test

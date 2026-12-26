@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,6 +32,18 @@ class PromptWriterTest {
             "\n- 이 저장소에 필요한 언어와 도구는 이미 설치되어 있다. root 권한은 없다. 라이브러리는 이 주소에서만 받을 수 있다: registry.npmjs.org, pypi.org. DB"
                 in promptWriter(runtime).write(task()),
         )
+    }
+
+    @Test
+    @DisplayName("고치지 않아도 검증하는 폴더가 있으면 그 관계를 알려 준다")
+    fun writesDependents() {
+        issue(12, "본문")
+        fun check(path: String, vararg dependsOn: String) = Check(listOf(path), "./gradlew test", Duration.ofMinutes(1), dependsOn.toList())
+
+        assertFalse("기대는" in promptWriter(AgentRuntime("image"), listOf(check("auth"))).write(task()))
+        val prompt: String = promptWriter(AgentRuntime("image"), listOf(check("libs"), check("order", "libs", "gradle"), check("e2e", "order"))).write(task())
+        assertTrue("쓸 수 없다. 끝나면 서버가" in prompt, prompt)
+        assertTrue("기대는 관계는 이렇다: `order`는 `libs` `gradle`에, `e2e`는 `order`에 기댄다. 이어진 것도 따라간다." in prompt, prompt)
     }
 
     @Test
@@ -153,8 +166,8 @@ class PromptWriterTest {
     private fun comment(body: String, association: String): IssueComment =
         IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
 
-    private fun promptWriter(runtime: AgentRuntime) =
-        PromptWriter(TargetRepositories(listOf(TargetRepository("octo/sample", "develop", runtime, checks = emptyList()))), issueReader)
+    private fun promptWriter(runtime: AgentRuntime, checks: List<Check> = emptyList()) =
+        PromptWriter(TargetRepositories(listOf(TargetRepository("octo/sample", "develop", runtime, checks))), issueReader)
 
     private fun task(scope: String? = null, instruction: String? = null): Task = Task(
         TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "agent", "develop", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,

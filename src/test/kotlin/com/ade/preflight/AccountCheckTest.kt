@@ -96,6 +96,28 @@ class AccountCheckTest(
     }
 
     @Test
+    @DisplayName("checks에 적은 폴더나 파일이 기준 branch에 없으면 알린다")
+    fun findsMissingCheckPaths() {
+        fun contents(path: String, status: Int, body: String) { answers["GET /repos/octo/sample/contents/$path"] = status to body }
+        contents("libs/{공통}", 200, "[]")
+        contents("build.gradle.kts", 200, """{"type":"file"}""")
+        contents("versions.toml", 200, """{"type":"file"}""")
+        contents("docs", 403, "{}")
+        val checks: List<AdeProperties.Check> = listOf(
+            AdeProperties.Check(listOf("libs/{공통}", "."), "./gradlew test"),
+            AdeProperties.Check(listOf("ordr", "build.gradle.kts"), "./gradlew test", dependsOn = listOf("libs/{공통}", "libs/outbx", "versions.toml", "docs")),
+        )
+
+        assertEquals(
+            listOf(
+                "WARN octo/sample의 main에 없는 것이 checks에 있습니다: ordr, build.gradle.kts, libs/outbx. 이름이 틀렸으면 거기에 걸린 검증이 빠집니다.",
+                "SKIPPED octo/sample의 checks에 적은 것이 있는지 확인하지 못했습니다: docs",
+            ),
+            gitHub(checks = checks).drop(1),
+        )
+    }
+
+    @Test
     @DisplayName("CI의 로그를 읽을 권한이 없으면 알리고, 끝난 CI가 없으면 확인하지 못했다고 적는다")
     fun checksCiLogs() {
         val denied = "WARN octo/sample의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다."
@@ -194,9 +216,9 @@ class AccountCheckTest(
     private fun resources(resources: List<AdeProperties.Resource>): List<Finding> =
         ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), clock, openAiUrl = url).run()
 
-    private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
+    private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", checks: List<AdeProperties.Check> = emptyList(), gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
         val properties = AdeProperties(
-            repositories = listOf(AdeProperties.Repository("octo/sample", baseBranch)),
+            repositories = listOf(AdeProperties.Repository("octo/sample", baseBranch, checks = checks)),
             github = AdeProperties.GitHub(apiUrl = url, gitUrl = gitUrl, token = token),
         )
         return GitHubCheck(Settings(MockEnvironment(), properties), clock).run().map { "${it.level} ${it.message}" }

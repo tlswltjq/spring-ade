@@ -35,4 +35,16 @@ class TargetRepository(
         require(name.isNotBlank()) { "ade.repositories의 name이 비어 있습니다." }
         require(baseBranch.isNotBlank()) { "ade.repositories의 base-branch가 비어 있습니다." }
     }
+
+    // changedFiles에 맞는 검증. 설정에 적은 순서다. 영향받은 폴더에 기대는 검증도 이어서 찾는다. 예: library → 서비스 → e2e
+    fun checkRunsFor(changedFiles: List<String>): List<CheckRun> {
+        if (changedFiles.isEmpty()) return emptyList()
+        var affected: Set<String> = emptySet()
+        // 폴더가 늘기만 하므로, 서로 기대게 적었어도 끝난다.
+        while (true) {
+            val next: Set<String> = checks.filter { it.isDependencyChanged(changedFiles, affected) }.flatMap { it.paths }.toSet()
+            if (next == affected) return checks.flatMap { it.runsFor(changedFiles, affected) }
+            affected = next
+        }
+    }
 }

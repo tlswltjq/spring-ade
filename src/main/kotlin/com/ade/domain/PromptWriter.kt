@@ -46,25 +46,38 @@ class PromptWriter(
         }
     }
 
-    private fun rules(task: Task): String =
-        """
+    private fun rules(task: Task): String {
+        val repository: TargetRepository = targetRepositories.get(task.repo)
+        return """
         GitHub 저장소 ${task.repo}의 작업을 하나 맡는다. 지금 폴더가 그 저장소이고, 기준 branch는 ${task.baseBranch}다.
 
         - 먼저 저장소의 `AGENTS.md`와 `CLAUDE.md`를 읽고 따른다. 하위 폴더에 있으면 그 폴더의 파일을 고칠 때 함께 읽는다. 없으면 넘어간다.
         - 지금 폴더 안의 파일만 고친다. commit, push, PR 생성은 하지 않는다. 끝나면 서버가 한다.
         - GitHub에는 접근할 수 없다. 필요한 이슈의 내용은 아래에 있다.
         - 이슈의 댓글 가운데 "서버에 시킨 말"은 사람이 작업을 맡기며 쓴 것이다. 이미 끝났거나 맡지 않은 것도 있다. 이번에 할 것은 "지시"에 있으므로 거기에 없는 것은 하지 않는다. "서버가 단 답"에 있는 분석의 제안도 같다.
-        - ${describe(targetRepositories.get(task.repo).runtime)}DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.
+        - ${describe(repository.runtime)}DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.${describe(repository.checks)}
         - 이미 되어 있어 바꿀 것이 없으면 파일을 고치지 않고 그 이유를 적는다.
         - 마지막 응답에는 무엇을 왜 바꿨는지, 무엇으로 확인했는지 적는다. PR 본문에 들어간다.
 
         """.trimIndent()
+    }
 
     // 저장소에 따로 정한 실행 환경. 설치하는 명령에는 agent가 몰라야 하는 값이 있을 수 있어 옮기지 않는다.
     private fun describe(runtime: AgentRuntime): String = listOfNotNull(
         runtime.setup?.let { "이 저장소에 필요한 언어와 도구는 이미 설치되어 있다. root 권한은 없다." },
         runtime.allowedHosts?.let { "라이브러리는 이 주소에서만 받을 수 있다: ${it.joinToString().ifEmpty { "없음" }}." },
     ).joinToString("") { "$it " }
+
+    // 고치지 않은 폴더의 검증이 실패하는 것은 agent가 짐작하기 어렵다. 관계를 알려 주고 스스로 돌려 보게 한다.
+    private fun describe(checks: List<Check>): String {
+        val relations: List<String> = checks.filter { it.dependsOn.isNotEmpty() }.map { "${quote(it.paths)}는 ${quote(it.dependsOn)}에" }
+        if (relations.isEmpty()) return ""
+        return " 끝나면 서버가 바뀐 폴더만이 아니라 거기에 기대는 폴더에서도 테스트를 돌리고, 하나라도 실패하면 push하지 않는다. " +
+            "기대는 관계는 이렇다: ${relations.joinToString(", ")} 기댄다. 이어진 것도 따라간다. " +
+            "그런 것을 고쳤으면 기대는 폴더에서도 확인하고, 고친 것 때문에 거기가 깨지면 맡은 범위 밖이어도 함께 맞춘다."
+    }
+
+    private fun quote(paths: List<String>): String = paths.joinToString(" ") { "`$it`" }
 
     private fun StringBuilder.appendCiFailure(failure: FixCause.CiFailure) {
         appendLine(

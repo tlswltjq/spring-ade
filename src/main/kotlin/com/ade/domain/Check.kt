@@ -4,24 +4,41 @@ import java.time.Duration
 
 // agent가 고친 것을 서버가 확인하는 명령. 저장소의 설정(ade.repositories)에서 만든다.
 class Check(
-    // 저장소 안의 폴더. 이 가운데 파일이 바뀐 폴더에서만 실행한다. "."은 저장소 전체다.
+    // 저장소 안의 폴더. 이 가운데 파일이 바뀐 폴더에서 실행한다. "."은 저장소 전체다.
     val paths: List<String>,
     // 그 폴더 안에서 실행하는 shell 명령. exit code가 0이면 통과다.
     val command: String,
     // 한 번 실행하는 시간의 상한.
     val timeLimit: Duration,
+    // 저장소 안의 폴더나 파일. 이 가운데 하나라도 바뀌면 paths가 그대로여도 모두 실행한다. 예: 함께 쓰는 library
+    val dependsOn: List<String> = emptyList(),
 ) {
     init {
         require(paths.isNotEmpty()) { "ade.repositories의 checks에 paths가 없습니다." }
         require(paths.all { it == ROOT || PATH.matches(it) }) { "checks의 paths는 저장소 안의 폴더여야 합니다(예: auth, services/order): $paths" }
+        // 글자 그대로 비교한다. 받으면 아무것도 맞지 않아, 검증이 빠진 것을 아무도 모른다.
+        (paths + dependsOn).firstOrNull { '*' in it }?.let { throw IllegalArgumentException("checks의 paths와 depends-on에는 *를 쓸 수 없습니다. 폴더를 하나씩 적습니다: $it") }
+        // 저장소 전체에 기대는 것은 paths에 "."을 적는 것과 같아 받지 않는다.
+        require(dependsOn.all { PATH.matches(it) }) { "checks의 depends-on은 저장소 안의 폴더나 파일이어야 합니다(예: libs/common, gradle/libs.versions.toml): $dependsOn" }
         require(command.isNotBlank()) { "ade.repositories의 checks에 run이 비어 있습니다." }
         require(timeLimit.isPositive) { "checks의 time-limit은 0보다 커야 합니다." }
     }
 
-    // changedFiles에 맞는 실행. 폴더마다 하나다.
-    fun runsFor(changedFiles: List<String>): List<CheckRun> = paths
-        .filter { path -> path == ROOT || changedFiles.any { it.startsWith("$path/") } }
-        .map { CheckRun(it, command, timeLimit) }
+    // changedFiles에 맞는 실행. 폴더마다 하나다. affectedDirectories는 그대로지만 기대는 것이 바뀐 폴더다. 거기에 기대면 여기서도 실행한다.
+    fun runsFor(changedFiles: List<String>, affectedDirectories: Set<String>): List<CheckRun> {
+        val dependencyChanged: Boolean = isDependencyChanged(changedFiles, affectedDirectories)
+        return paths
+            .filter { path -> path == ROOT || dependencyChanged || changedFiles.any { isInside(it, path) } }
+            .map { CheckRun(it, command, timeLimit) }
+    }
+
+    // 영향받은 폴더는 기대는 것을 품은 위의 폴더여도 된다. 그 안의 어디까지 영향받는지는 모른다.
+    fun isDependencyChanged(changedFiles: List<String>, affectedDirectories: Set<String>): Boolean = dependsOn.any { dependency ->
+        changedFiles.any { it == dependency || isInside(it, dependency) } ||
+            affectedDirectories.any { it == dependency || isInside(it, dependency) || isInside(dependency, it) }
+    }
+
+    private fun isInside(path: String, directory: String): Boolean = path.startsWith("$directory/")
 
     companion object {
         const val ROOT = "."

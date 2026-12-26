@@ -439,11 +439,15 @@ ade:
     - name: owner/name
       base-branch: main
       checks:
-        - paths: [auth, order]     # 이 가운데 파일이 바뀐 폴더에서만 실행한다. 저장소 전체면 ["."]다.
-          run: ./gradlew unitTest  # 그 폴더 안에서 실행한다.
-        - paths: [gateway]
+        - paths: [libs/common, gateway]  # 이 가운데 파일이 바뀐 폴더에서만 실행한다. 저장소 전체면 ["."]다.
+          run: ./gradlew test            # 그 폴더 안에서 실행한다.
+          time-limit: 15m                # 한 번 실행하는 시간의 상한. 기본값이다.
+        - paths: [auth, order]
+          depends-on: [libs/common]      # 이것이 바뀌면 paths의 폴더가 그대로여도 모두 실행한다.
           run: ./gradlew test
-          time-limit: 15m          # 한 번 실행하는 시간의 상한. 기본값이다.
+        - paths: [e2e]
+          depends-on: [order]
+          run: ./gradlew test
 ```
 
 - 대상 저장소가 아니라 이 서버의 설정에 둔다. 저장소에 두면 agent가 자기를 검증하는 명령을 고칠 수 있다.
@@ -452,7 +456,10 @@ ade:
 - commit될 내용만으로 확인하려고, 시작하기 전에 `.gitignore`가 빼는 파일(예: `build/`)을 지운다.
 - 라이브러리나 Gradle을 받다가 연결이 끊기거나 호출 한도(429)에 걸려 실패했으면 고친 코드의 잘못으로 보지 않는다. 기다렸다가 그 검증만 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. `outage-limit`이 넘으면 `FAILED`로 끝내고, 다시 맡기면 agent를 실행하지 않고 검증부터 한다. Gradle, npm, pnpm, yarn, pip, uv의 문구로 알아본다. Gradle plugin 자체를 받지 못한 것, pip이 목록을 받다가 받은 429와 503은 문구가 다른 실패와 같아 가리지 못하고 검증 실패로 끝낸다. 다른 도구의 것도 그렇다.
 - agent가 폴더째 지웠으면 그 폴더에서는 실행하지 않는다. 통과한 검증으로 적지도 않는다.
-- 바뀐 폴더에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
+- `depends-on`에는 그 폴더들이 함께 쓰는 폴더나 파일을 적는다. 이어진 것도 따라간다. 위의 설정에서 `libs/common`을 고치면 `libs/common`, `auth`, `order`, `e2e`를 차례로 검증한다. 적지 않으면 공통 library를 고쳤을 때 그것을 쓰는 서비스는 PR이 열린 뒤 CI가 처음 확인한다. agent에게도 이 관계를 알려 스스로 돌려 보게 하므로, 기대는 폴더가 많으면 에이전트의 `timeLimitMinutes`도 넉넉히 둔다.
+- 빌드 파일을 읽어 관계를 스스로 찾지는 않는다. 관계가 바뀌면 여기도 고친다. 글자 그대로 비교하므로 `*`는 쓸 수 없다. 기준 branch에 없는 이름은 `./gradlew preflight`가 알려 준다.
+- 적은 순서대로 하나씩 실행하고, 하나가 실패하면 나머지는 실행하지 않는다. library처럼 다른 것이 기대는 폴더를 앞에 적으면 원인에 가까운 실패가 먼저 나온다.
+- 바뀐 파일에 맞는 `checks`가 없으면 검증 없이 넘어가고, 그 사실을 PR 본문에 적는다.
 - DB가 필요한 테스트도 돈다. 테스트가 Testcontainers로 띄우는 `mysql:8.4`만 된다([테스트용 DB](#테스트용-db)). 다른 DB나 `docker` 명령이 필요한 테스트는 PR이 열린 뒤 대상 저장소의 CI에 맡긴다.
 - JDK 21 말고 다른 언어나 도구가 필요하면 저장소의 `setup`에 적는다([실행 환경](#실행-환경)).
 

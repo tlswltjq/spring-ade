@@ -67,6 +67,8 @@ class AdeProperties(
         // 바뀐 폴더 안에서 실행할 명령.
         val run: String,
         val timeLimit: Duration = Duration.ofMinutes(15),
+        // paths가 기대는 폴더나 파일. 이것이 바뀌어도 실행한다.
+        val dependsOn: List<String> = emptyList(),
     )
 
     class Resource(
