@@ -268,6 +268,21 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("검증 실패를 고친 횟수는 CI 실패를 고칠 때까지 이어서 센다. 처음에 다 썼으면 바로 사람을 기다린다")
+    fun countsFailedChecksOfTask() {
+        jdbcClient.sql(
+            "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, rejected, check_failure) " +
+                "select concat('att_failed_', n), 'tsk_1', 90 + n, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'API_KEY', utc_timestamp(6), true, '실패' from (select 1 as n union select 2) as numbers",
+        ).update()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+
+        fix()
+
+        assertEquals("FAILED 1", state())
+        assertEquals(emptyList<String>(), workspaceManager.keptChanges)
+    }
+
+    @Test
     @DisplayName("앞의 일을 한 시도의 작업 공간이 남아 있어도 이어 쓰지 않고 agent를 새로 실행한다")
     fun ignoresWorkspaceOfEarlierWork() {
         workspaceManager.remaining += "tsk_1"

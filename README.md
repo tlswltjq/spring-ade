@@ -137,7 +137,7 @@ ade:
 
 agent를 실행하기 전에 서버가 두 가지를 준비한다.
 
-- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 실패하거나 취소되면 지운다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 지우기 전에 서버가 멈췄으면 다시 켤 때 지운다. 필요 없으면 폴더를 지운다.
+- **작업 공간**: 서버가 대상 저장소를 `<root>/repos`에 한 번 clone해 두고, 작업마다 기준 branch의 최신 commit에서 `<root>/tasks/<작업 id>`에 worktree를 만든다. branch는 `ade/task-<작업 id>`다. push했거나, 바꿀 것이 없었거나, agent가 끝까지 실행되지 않았으면(오류, 상한, 취소, 준비하지 못함) 지운다. 앞의 시도에서 이어 고치던 것도 그렇다. 검증을 통과하지 못했거나, agent가 끝난 뒤에 취소했거나, push하지 못했으면 남겨 둔다. agent가 고친 파일이 거기에만 있기 때문이다. 지우기 전에 서버가 멈췄으면 다시 켤 때 지운다. 필요 없으면 폴더를 지운다.
 - **prompt**: 이슈의 제목, 본문, 댓글과 본문이 가리키는 같은 저장소의 이슈를 넣는다. 공개 저장소에는 누구나 글을 쓸 수 있으므로 저장소의 소유자, 조직 구성원, 협업자가 쓴 글만 넣는다. 그 밖의 사람이 쓴 이슈를 맡기면 실패로 끝난다.
 
 GitHub token은 대상 저장소만 고른 fine-grained token으로 만들고, 권한은 Actions 읽기, Issues와 Contents와 Pull requests 쓰기만 준다. Workflows 권한은 주지 않는다. 그러면 `.github/workflows`를 고친 작업은 push에서 거절되어 `FAILED`가 된다. 다시 맡기면 agent를 새로 실행한다. 서버의 git은 이 token만 쓰고, 이 컴퓨터에 저장된 다른 로그인, SSH로 바꾸는 주소 설정, hook은 쓰지 않는다. agent에는 넘기지 않는다.
@@ -211,7 +211,7 @@ ade:
 | `DROPPED` | 그사이 PR이 끝났거나 사람이 commit을 더해 그만두었다. 댓글로 시킨 것은 새 commit에서 다시 하고, CI 실패는 새 commit에서 또 실패하면 고친다. CI 실패는 이것도 횟수에 센다. |
 | `null` | 고치는 중이거나, 작업이 `FAILED`나 `CANCELED`로 끝났다. |
 
-고친 것이 [검증](#검증)을 통과하지 못하면 처음 맡겼을 때처럼 이어서 고친다. 끝내 통과하지 못한 것과 agent의 오류, 시간과 금액의 상한은 `FAILED`다. PR은 열린 채로 있고, `retry`하면 그 일을 다시 한다.
+고친 것이 [검증](#검증)을 통과하지 못하면 처음 맡겼을 때처럼 이어서 고친다. 횟수는 처음 맡긴 일과 합쳐 센다. 끝내 통과하지 못한 것과 agent의 오류, 시간과 금액의 상한은 `FAILED`다. PR은 열린 채로 있고, `retry`하면 그 일을 다시 한다.
 
 ### 서버가 멈추면
 
@@ -552,7 +552,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - 진행 중인 작업과 `instruction`이나 `agent`, `after`가 다르면 409다. 새 지시나 새로 고른 에이전트, 순서를 조용히 버리지 않는다.
 - 끝난 작업(`PR_OPENED`, `NO_CHANGES`, `FAILED`, `CANCELED`)만 있으면 새 작업을 만든다.
 - `cancel`은 작업을 멈춘다. 기다리는 작업은 바로 `CANCELED`가 된다(200). 실행하거나 검증하는 중이면 `cancelRequested`를 `true`로 바꾸고 바로 돌아온다(202). agent와 검증을 멈춘 뒤 `CANCELED`가 되고, 그때까지 쓴 token을 남긴다. 저장소를 받는 중이면 다 받은 뒤에 멈춘다. push를 시작했거나 끝난 작업은 409다. push하는 중에 서버가 멈췄다 켜졌으면 다시 취소할 수 있고, 이때 GitHub에 작업의 branch가 남아 있을 수 있다.
-- `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(PR을 고치던 작업이면 그때 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. [검증](#검증)에 실패한 작업이면 고친 것에서 한 번 더 이어서 고친다. 처음부터 다시 시키려면 새 작업으로 맡긴다. 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
+- `retry`는 `FAILED`나 `CANCELED`로 끝난 작업을 다시 `QUEUED`로 돌린다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지되고, 앞의 시도와 쓴 token도 남는다. 기준 branch의 최신 commit(PR을 고치던 작업이면 그때 PR의 마지막 commit)에서 새 시도로 처음부터 실행한다. [검증](#검증)에 실패한 작업이면 고친 것에서 한 번 더 이어서 고친다. 처음부터 다시 시키려면 새 작업으로 맡긴다(PR을 연 작업이면 PR에 `/ade`로 시작하는 댓글을 쓴다). 다만 검증을 실행하지 못했거나, GitHub에 닿지 않아 push하지 못했거나, agent가 끝난 뒤에 취소했으면, agent를 다시 실행하지 않고 작업 공간에 남은 결과로 검증부터 한다.
 - `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
 - 본문에 모르는 이름이 있으면 400이다. 이름을 잘못 적은 지시를 조용히 버리지 않는다. `retry`와 `cancel`은 본문을 읽지 않는다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
@@ -670,7 +670,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 | `ade_tasks_blocked` | | 앞의 작업이 병합되기를 기다리는 작업의 수. `ade_queue_size`에는 들지 않고, 기다린 시간은 앞의 작업이 끝난 때부터 잰다. |
 | `ade_tasks_pushed` | | push했고 PR은 아직 없는 작업의 수. 계속 0이 아니면 GitHub에 닿지 않는 것이다. |
 | `ade_runs_seconds` | `kind`, `resource`, `outcome` | 끝난 시도와 분석이 걸린 시간과 결과. 시도는 작업 공간의 준비까지 잰다. 끊긴 것과 시작하기 전에 끝난 분석(취소, 바뀐 설정)은 들지 않는다. |
-| `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. |
+| `ade_tasks_ended_total` | `status`, `cause` | 끝난 작업의 수. `FAILED`면 `cause`에 원인(`FailureCause`)이 있다. 검증에 실패했다가 이어서 고친 것은 들지 않고, 끝내 고치지 못한 것만 `CHECK_FAILED`로 센다. |
 | `ade_pull_requests_seconds` | `state`, `helped` | PR이 병합되거나(`MERGED`) 닫힐(`CLOSED`) 때까지 걸린 시간과 수. `helped`는 사람이 commit을 더했는지다. |
 | `ade_fixes_total` | `kind`, `result` | PR을 고치는 일이 끝난 수. CI 실패(`CI`)와 댓글로 시킨 것(`REVIEW`)을 나눈다. `FAILED`나 `CANCELED`로 끝난 것은 `ade_tasks_ended_total`에만 있다. |
 | `ade_runs_interrupted_total` | `kind` | 지금까지 끊긴 시도와 분석의 수. DB에서 세어 서버를 다시 켜도 이어진다. |

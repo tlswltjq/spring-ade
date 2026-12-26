@@ -85,6 +85,22 @@ class GitWorkspaceManager(
             // "XY 경로". XY는 바뀐 종류고 D가 지운 것이다.
             .map { Change(path = it.drop(3), deleted = 'D' in it.take(2)) }
 
+    override fun discardChangesExcept(task: Task, files: List<String>) {
+        val kept: Set<String> = files.toSet()
+        val discarded: List<String> = changedFiles(task).filter { it !in kept }
+        if (discarded.isEmpty()) return
+        val tracked: Set<String> = gitInWorktree(task, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split('\u0000').toSet()
+        val (changed: List<String>, added: List<String>) = discarded.partition { it in tracked }
+        // 폴더는 그 안에 .git이 있는 것이다. symbolic link는 따라가지 않고 link만 지운다.
+        added.forEach { FileSystemUtils.deleteRecursively(worktreePath(task).resolve(it)) }
+        if (changed.isNotEmpty()) {
+            gitInWorktree(
+                task, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules",
+                "--pathspec-from-file=-", "--pathspec-file-nul", input = changed.joinToString("") { "$it\u0000" },
+            )
+        }
+    }
+
     override fun removeIgnoredFiles(task: Task) {
         // -ff는 그 안에 다른 git 저장소가 있어도 지운다.
         gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")

@@ -29,9 +29,10 @@ class ChangeVerifier(
     fun verify(claimed: ClaimedTask): Boolean {
         val task: Task = claimed.task
         val passed: MutableList<PassedCheck> = mutableListOf()
+        var changedFiles: List<String> = emptyList()
         val failed: FailedCheck? = try {
             val repository: TargetRepository = targetRepositories.get(task.repo)
-            val changedFiles: List<String> = workspaceManager.changedFiles(task)
+            changedFiles = workspaceManager.changedFiles(task)
             val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
             if (runs.isNotEmpty()) {
@@ -69,6 +70,8 @@ class ChangeVerifier(
             return false
         }
         if (failed != null) {
+            // 실패한 검증이 남긴 것을 다음 agent가 앞에서 고친 것으로 알지 않게 한다.
+            workspaceManager.discardChangesExcept(task, changedFiles)
             val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
             failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output)
             return false

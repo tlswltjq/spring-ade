@@ -33,6 +33,10 @@ interface WorkspaceManager {
     // push할 때도 이 파일만 commit한다.
     fun changedFiles(task: Task): List<String>
 
+    // 바뀐 파일 가운데 files에 없는 것을 시작한 commit의 내용으로 되돌린다. 새로 생긴 것은 지운다.
+    // 실패한 검증이 남긴 것(예: crash 기록)을 치우는 데 쓴다. 두면 이어서 고친 결과에 섞여 push된다.
+    fun discardChangesExcept(task: Task, files: List<String>)
+
     // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
     fun removeIgnoredFiles(task: Task)
 

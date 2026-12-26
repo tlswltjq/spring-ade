@@ -162,6 +162,55 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("PR을 고치던 것도 이어받는다. PR에 commit이 더해졌으면 그만둔다")
+    fun keepsChangesOfFix() {
+        val task: Task = openPullRequest()
+        val fix: TaskFix = fixOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+
+        val kept: Workspace = manager.prepare(task, fix, keepChanges = true)
+        assertEquals("고쳤다", kept.directory.resolve("file.txt").readText())
+        assertEquals("file.txt", git.run(kept.directory, "--git-dir=${kept.gitDirectory}", "--work-tree=${kept.directory}", "diff", "--name-only", "pr-base", "HEAD").trim())
+
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix, keepChanges = true) }
+    }
+
+    @Test
+    @DisplayName("고친 것 말고는 되돌린다. 새로 생긴 파일과 폴더는 지우고, 바뀌거나 지워진 것은 되살린다")
+    fun discardsChangesExcept() {
+        listOf("*.txt", "gone.txt", "sub/deep.txt").forEach {
+            Files.createDirectories(origin.resolve(it).parent)
+            origin.resolve(it).writeText("원래")
+        }
+        commit("파일을 더한다")
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        directory.resolve("file.txt").writeText("고친 내용")
+        directory.resolve("new.txt").writeText("새 파일")
+        val mine: List<String> = manager.changedFiles(task)
+        manager.discardChangesExcept(task, mine)
+        assertEquals(mine, manager.changedFiles(task))
+
+        // 검증이 남긴 것.
+        val outside: Path = Files.createDirectories(temp.resolve("outside")).resolve("keep.txt").apply { writeText("남을 파일") }
+        directory.resolve("*.txt").writeText("바뀜")
+        Files.delete(directory.resolve("gone.txt"))
+        FileSystemUtils.deleteRecursively(directory.resolve("sub"))
+        Files.createSymbolicLink(directory.resolve("sub"), outside.parent)
+        directory.resolve("hs_err_pid1.log").writeText("crash")
+        git.run(Files.createDirectories(directory.resolve("inner")), "init", "--quiet")
+        directory.resolve("inner/a.txt").writeText("a")
+
+        manager.discardChangesExcept(task, mine)
+
+        assertEquals(mine, manager.changedFiles(task))
+        assertEquals("고친 내용", directory.resolve("file.txt").readText())
+        listOf("*.txt", "gone.txt", "sub/deep.txt").forEach { assertEquals("원래", directory.resolve(it).readText()) }
+        assertEquals("남을 파일", outside.readText())
+    }
+
+    @Test
     @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
     fun findsChangedFiles() {
         listOf("old name.txt", "gone/a.txt").forEach {

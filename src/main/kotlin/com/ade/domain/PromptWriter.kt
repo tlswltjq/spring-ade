@@ -24,12 +24,13 @@ class PromptWriter(
 
         return buildString {
             appendLine(rules(task))
+            // "아래의 일"은 이어서 나오는 CI 고치기나 댓글로 시킨 것, 이슈의 일이다.
+            if (checkFailure != null) appendCheckFailure(checkFailure)
             when (val cause: FixCause? = fix?.cause) {
                 null -> {}
                 is FixCause.CiFailure -> appendCiFailure(cause)
                 is FixCause.ReviewRequest -> appendReviewRequest(cause)
             }
-            if (checkFailure != null) appendCheckFailure(checkFailure)
             if (task.scope != null) {
                 appendLine("# 범위\n\n이 작업은 이슈 가운데 `${task.scope}` 범위만 맡는다. 나머지는 다른 작업이 한다.\n")
             }

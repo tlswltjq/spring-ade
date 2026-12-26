@@ -33,7 +33,7 @@ class TaskCanceler(
             },
         )
         if (!requested) {
-            // 그사이 한도에 걸려 다시 기다리게 됐으면 기다리는 작업으로 취소한다.
+            // 그사이 검증에 실패했거나 한도에 걸려 다시 기다리게 됐으면 기다리는 작업으로 취소한다.
             if (taskReader.read(id).status == TaskStatus.QUEUED) return cancel(id)
             throw TaskNotCancelableException()
         }

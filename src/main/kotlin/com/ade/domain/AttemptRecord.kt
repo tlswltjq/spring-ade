@@ -28,7 +28,7 @@ class AttemptRecord(
     val quotas: List<QuotaUsage>,
     // 서버가 실행해 통과한 검증. 실행한 순서다.
     val checks: List<PassedCheck>,
-    // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과는 다시 쓰지 않는다.
+    // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과로는 PR을 열지 않는다. 검증에 실패한 것이면 고친 파일만 다음 시도가 이어받는다.
     val rejected: Boolean,
     // 통과하지 못한 검증과 그 출력. 검증에 실패한 시도에만 있다.
     val checkFailure: String?,

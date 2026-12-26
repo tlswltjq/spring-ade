@@ -170,6 +170,11 @@ class PromptWriterTest {
             assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
         }
         assertFalse(promptWriter.write(task()).contains("지난번에"))
+
+        // "아래의 일"이 배경인 이슈가 아니라 시킨 일이어야 한다.
+        val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
+        val headings: List<String> = promptWriter.write(task(), fix, CheckFailure("실패", workspaceKept = true)).lines().filter { it.startsWith("# ") }
+        assertEquals(listOf("# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
     }
 
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {
