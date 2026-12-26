@@ -173,7 +173,7 @@ curl -fsSL https://raw.githubusercontent.com/tlswltjq/spring-ade/main/deploy/ins
 sudo ade setup
 ```
 
-- 첫 줄은 Docker, JDK, agent의 image, DB와 proxy, 서버를 준비한다. 10분쯤 걸린다. 끊기면 다시 실행한다. 이미 있는 Docker는 28 이상이면 그대로 쓴다.
+- 첫 줄은 Docker, JDK, agent의 image, DB와 proxy, 서버를 준비한다. 10분쯤 걸린다. 끊기면 다시 실행한다. 이미 있는 Docker는 28 이상이면 그대로 쓴다. Ubuntu 20.04는 package의 Docker가 26이라, [Docker의 안내](https://docs.docker.com/engine/install/ubuntu/)대로 28 이상을 먼저 설치한다. 새로 만드는 서버는 지원이 끝나지 않은 24.04로 한다.
 - 둘째 줄은 저장소와 token 두 개를 묻고, 점검하고, 서버를 켜고, 에이전트를 등록한다. token을 만드는 방법은 [3번](#3-token-두-개를-만들어-ade-localyml에-적는다)과 같고, 물을 때 주소와 권한을 알려 준다. Claude 구독만 묻는다. API key만 있으면 `setup` 대신 예시를 복사해(`sudo install -m 600 -o ade -g ade /home/ade/spring-ade/ade-local.example.yml /home/ade/spring-ade/ade-local.yml`) `sudo ade edit`로 채우고, `sudo ade check`, `sudo ade start`를 한 뒤 [5번](#5-서버를-켜고-에이전트를-등록한다)의 `curl`로 에이전트를 등록한다.
 - 서버를 다시 켜면 ADE도 켜진다. 사용자 `ade`로 돌고, 설정은 `/home/ade/spring-ade/ade-local.yml`에 있다.
 - ADE는 서버 안에서만 접속된다. 로그인이 없으므로 8080을 밖에 열거나 reverse proxy를 붙이지 않는다. 일을 맡기고 결과를 보는 것은 GitHub에서 하고, 화면은 서버 안에서 `sudo ade ui`로 본다.
@@ -188,7 +188,7 @@ sudo ade setup
 | 새 버전으로 올리기 | `sudo ade update` |
 | 끄기, 켜기 | `sudo ade stop`, `sudo ade start` |
 
-GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것과 container의 격리를 확인한다(`.github/workflows/install.yml`). 실제 token으로는 아직 해 보지 않았다.
+GitHub Actions의 ARM Ubuntu 24.04에서 이 설치를 돌려 서버가 켜지고 다시 켜지는 것과 container의 격리를 확인한다(`.github/workflows/install.yml`). 20.04는 Docker 28.1이 있던 OCI의 ARM 서버에서 한 번 확인했다. 실제 token으로는 아직 해 보지 않았다.
 
 ## 자주 나는 문제
 

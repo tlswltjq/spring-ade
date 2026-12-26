@@ -15,6 +15,15 @@ as_ade() { runuser -u ade -- env HOME="$HOME_DIR" LANG=C.UTF-8 "$@"; }
 # 서버를 처음 켠 직후에는 Ubuntu의 자동 업데이트가 apt를 잡고 있을 때가 있다.
 apt() { DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -o DPkg::Lock::Timeout=900 "$@"; }
 
+# apt update는 다른 apt가 목록을 받고 있으면 기다리지 않고 실패한다.
+apt_update() {
+    for _ in {1..60}; do
+        apt update && break
+        sleep 10
+    done
+}
+old_git() { dpkg --compare-versions "$(git version | awk '{ print $3 }')" lt 2.31; }
+
 # 내려받다 끊긴 script가 반만 실행되지 않게 전부 읽은 뒤 맨 아래에서 부른다.
 main() {
     [[ $EUID -eq 0 ]] || fail "root로 실행합니다: sudo bash"
@@ -26,17 +35,18 @@ main() {
     local packages=(ca-certificates curl git jq nano openjdk-21-jdk-headless w3m)
     # 이미 있는 Docker는 건드리지 않는다. Docker의 package와 Ubuntu의 package는 함께 설치되지 않는다.
     command -v docker > /dev/null || packages+=(docker.io docker-buildx docker-compose-v2)
-    # apt update는 다른 apt가 목록을 받고 있으면 기다리지 않고 실패한다.
-    for _ in {1..60}; do
-        apt update && break
-        sleep 10
-    done
+    # 20.04의 Docker package는 26이다. 설치한 뒤에 멈추면 그 Docker가 남아 다시 실행해도 멈춘다.
+    [[ $VERSION_ID != 20.04 ]] || command -v docker > /dev/null \
+        || fail "Ubuntu 20.04에서는 Docker 28 이상을 먼저 설치합니다: https://docs.docker.com/engine/install/ubuntu/"
+    apt_update
     apt install --no-install-recommends "${packages[@]}"
     # 서버는 git 2.31부터 되는 방법으로 token을 넘긴다. Ubuntu 20.04의 git은 2.25라 git이 배포하는 새 버전을 쓴다.
-    if dpkg --compare-versions "$(git version | awk '{ print $3 }')" lt 2.31; then
+    if old_git; then
         apt install --no-install-recommends software-properties-common
-        add-apt-repository -y ppa:git-core/ppa
+        add-apt-repository -y -n ppa:git-core/ppa
+        apt_update
         apt install --no-install-recommends git
+        ! old_git || fail "git 2.31 이상을 설치하지 못했습니다. 다시 실행합니다."
     fi
     systemctl enable --now docker
     local version
