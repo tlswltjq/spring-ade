@@ -51,7 +51,7 @@ class InquiryPageTest(
     @DisplayName("작업 상세에서 선택지를 골라 답하면 그 화면으로 돌아오고, 작업은 다시 기다린다. 모델의 글에 든 HTML은 글자로만 보인다")
     fun answersOnTask() {
         val page: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("답할 질문", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" 취소"))
+        assertEquals("Needs answer", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" Cancel"))
         assertTrue("Q$id. 지난 <b>토큰</b>을 어떻게 할까?" in page.text, page.text)
         assertTrue("기한까지 둔다 (추천)" in page.text && "추천하는 이유: 끊기지 않는다" in page.text, page.text)
         assertFalse("<b>토큰" in page.html)

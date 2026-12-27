@@ -32,7 +32,7 @@ listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')
 ! awk '{ print $4 }' <<< "$listening" | grep -v -E '^(127\.0\.0\.1|\[::ffff:127\.0\.0\.1\]):' || fail "밖에서도 접속된다: $listening"
 
 # 화면을 글자 browser로 볼 수 있다. 다른 사용자는 token을 읽지 못한다.
-[[ $(runuser -u ade -- w3m -dump http://localhost:8080/ui/tasks) == *작업* ]] || fail "화면이 나오지 않는다"
+[[ $(runuser -u ade -- w3m -dump http://localhost:8080/ui/tasks) == *"All repositories"* ]] || fail "화면이 나오지 않는다"
 [[ $(stat -c '%a %U' "$DIR/ade-local.yml") == "600 ade" ]] || fail "설정 파일의 권한이 다르다"
 
 # setup에서 token을 두 번 잘못 넣어도, 켜져 있던 설정은 .bak에 남는다. 전에 남은 .bak이 있어도 그렇다. 가짜 token이라 점검에서 걸린다.

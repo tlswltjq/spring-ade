@@ -40,6 +40,8 @@ class PageExceptionHandler {
 
     private fun show(errorCode: ErrorCode, response: HttpServletResponse, model: Model, status: HttpStatusCode = errorCode.status): String {
         response.status = status.value()
+        // DB가 멈췄으면 메뉴가 프로젝트를 읽느라 한 번 더 오래 기다린다.
+        if (status.is5xxServerError) LayoutInfo.skipProjects()
         model.addAttribute("detail", errorCode.detail)
         model.addAttribute("code", errorCode.code)
         return "ui/error"

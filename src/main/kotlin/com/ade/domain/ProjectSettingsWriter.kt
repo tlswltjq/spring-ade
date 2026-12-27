@@ -25,7 +25,7 @@ class ProjectSettingsWriter(
     fun write(viewer: Viewer, project: Project, settings: ProjectSettings, expectedVersion: Int): ProjectRevision {
         requireWritable(project, expectedVersion)
         requireValid(settings)
-        val runtime: AgentRuntime = setupProfiles.find(settings.setupProfile) ?: throw SettingsRejectedException("고른 실행 환경이 서버에 없습니다. 서버의 설정(ade.setup-profiles)에 적은 것과 서버에 들어 있는 것만 고를 수 있습니다.")
+        val runtime: AgentRuntime = setupProfiles.find(settings.setupProfile) ?: throw SettingsRejectedException("고른 Setup profile이 서버에 없습니다. 서버의 설정(ade.setup-profiles)에 적은 것과 서버에 들어 있는 것만 고를 수 있습니다.")
         val repository = TargetRepository(project.repository.name, settings.baseBranch, runtime, settings.checks, project.id)
         // 등록하지 않았거나 그 일을 맡지 않는 에이전트면 예외다. 적지 않았으면 서버의 기본 에이전트가 맡는다. 없어도 저장은 한다.
         settings.agent?.let { agentReader.resolveName(repository, it) }
@@ -56,13 +56,13 @@ class ProjectSettingsWriter(
     // 폴더의 모양은 Check가 본다.
     private fun requireValid(settings: ProjectSettings) {
         fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
-        if (!ProjectSettings.isBranchName(settings.baseBranch)) reject("기준 branch의 이름이 올바르지 않습니다.")
+        if (!ProjectSettings.isBranchName(settings.baseBranch)) reject("Base branch의 이름이 올바르지 않습니다.")
         // 검증이 없어도 된다. 그런 PR에는 서버가 실행한 검증이 없다고 적는다(PullRequestWriter).
         if (settings.checks.size > MAX_CHECKS || settings.checks.any { it.paths.size > MAX_PATHS || it.dependsOn.size > MAX_PATHS }) {
-            reject("검증은 ${MAX_CHECKS}개까지, 검증 하나의 폴더는 ${MAX_PATHS}개까지 적을 수 있습니다.")
+            reject("Checks는 ${MAX_CHECKS}개까지, 하나의 Paths와 Depends on은 ${MAX_PATHS}개까지 적을 수 있습니다.")
         }
-        if (settings.checks.any { it.command.length > MAX_COMMAND_LENGTH }) reject("검증 명령 하나는 ${MAX_COMMAND_LENGTH}자까지 적을 수 있습니다.")
-        if (settings.checks.any { it.timeLimit < MIN_TIME_LIMIT || it.timeLimit > MAX_TIME_LIMIT }) reject("검증의 시간 상한은 1초부터 ${MAX_TIME_LIMIT.toHours()}시간까지 적을 수 있습니다.")
+        if (settings.checks.any { it.command.length > MAX_COMMAND_LENGTH }) reject("Command 하나는 ${MAX_COMMAND_LENGTH}자까지 적을 수 있습니다.")
+        if (settings.checks.any { it.timeLimit < MIN_TIME_LIMIT || it.timeLimit > MAX_TIME_LIMIT }) reject("Timeout은 1초부터 ${MAX_TIME_LIMIT.toHours()}시간까지 적을 수 있습니다.")
     }
 
     companion object {
