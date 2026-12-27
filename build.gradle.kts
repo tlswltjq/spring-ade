@@ -133,6 +133,15 @@ tasks.test {
         // container 테스트는 image와 network를 먼저 만들어야 한다. containerTest로 따로 돌린다.
         excludeTags("container", "crash", "fault")
     }
+    // CI가 둘로 나누어 돌린다. 한쪽은 고른 package, 다른 쪽은 그 나머지 전부라 새 테스트가 빠지지 않는다.
+    // 한 컴퓨터에서 maxParallelForks로 나누면 MySQL container가 두 배로 떠서 메모리가 모자란다.
+    val core: List<String> = listOf("com.ade.application.*", "com.ade.domain.*")
+    when (val part: String? = providers.gradleProperty("testPart").orNull) {
+        null -> {}
+        "core" -> filter { core.forEach { includeTestsMatching(it) } }
+        "rest" -> filter { core.forEach { excludeTestsMatching(it) } }
+        else -> throw GradleException("testPart는 core나 rest여야 한다: $part")
+    }
 }
 
 // Docker가 없는 곳에서 돌리는 테스트. DB가 필요한 테스트(@Tag("db"))만 뺀다. CI는 test로 전부 돌린다.
