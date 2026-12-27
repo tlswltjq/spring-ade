@@ -22,6 +22,15 @@ class AgentProfileTest {
     }
 
     @Test
+    @DisplayName("코드를 쓰는 실행기의 기본 도구에는 읽기만 하는 git 명령이 있고, 그 실행기가 모두 알아듣는다")
+    fun readsWithGitByDefault() {
+        AgentExecutor.entries.filter { it.work == AgentWork.TASK }.forEach { executor ->
+            assertTrue(executor.defaultTools.containsAll(listOf("log", "show", "ls-files", "blame").map { "Bash(git $it *)" }), executor.name)
+            assertEquals(emptyList<String>(), executor.defaultTools.filterNot { executor.supports(it) }, executor.name)
+        }
+    }
+
+    @Test
     @DisplayName("분석하는 에이전트는 도구와 상관없이 분석만 맡는다")
     fun takesAnalysis() {
         assertEquals(listOf(AgentWork.ANALYSIS), AgentWork.entries.filter { testAnalyst().takes(it) })

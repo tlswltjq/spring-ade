@@ -92,8 +92,9 @@ enum class AgentExecutor(
         // 도구를 정해 두지 않은 실행기(CLAUDE_CLI, CODEX_CLI)의 기본값.
         // rm과 mv가 없으면 파일을 지우거나 옮기는 이슈를 끝내지 못한다. ./gradlew로 무엇이든 실행할 수 있어, 빼도 더 안전해지지 않는다. 경계는 container다.
         // 에이전트는 저장소에 묶이지 않아 README의 "실행 환경"에서 확인한 언어의 것을 모두 둔다. 설치하지 않은 명령은 실행되지 않는다.
+        // 읽기만 하는 git 명령도 적어야 한다. container의 .git이 작업 공간 밖을 가리켜 Claude Code가 스스로 허용하지 않는다.
         private val TASK_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
-            listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
+            listOf("./gradlew", "git status", "git diff", "git log", "git show", "git ls-files", "git blame", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
 
         // 명령에 다른 명령이나 redirect를 이은 것은 넣지 않는다. find와 sed는 파일을 지우거나 고칠 수 있어 뺐다.
         private val READ_ONLY_TOOL = Regex("(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite)(\\((?s:.*)\\))?|Bash\\((git (diff|log|show|status|blame|grep|ls-files|rev-parse)|ls|cat|head|tail|grep|rg|wc|stat|file|tree|pwd)(\\*|[ :][^;&|<>`$()]*)?\\)")
