@@ -56,7 +56,7 @@ class AgentReader(
     fun isRegistered(task: Task): Boolean = (findReviewer(task) ?: nameOf(task))?.let { findForTask(it) } != null
 
     // 지금 하는 일이 코드를 고치는 일인지. 병합 전 리뷰와 Goal을 나누는 일은 읽기만 한다.
-    private fun needsCodeChange(task: Task): Boolean = task.kind == TaskKind.CHANGE && findReviewer(task) == null
+    fun needsCodeChange(task: Task): Boolean = task.kind == TaskKind.CHANGE && findReviewer(task) == null
 
     // 작업용 실행기를 쓰는 에이전트의 마지막 버전. 읽기만 하는 것도 있다. 등록되어 있지 않거나 작업을 맡지 않는 실행기면 null이다.
     fun findForTask(name: String): RegisteredAgent? = agentRepository.findLatest(name)?.takeIf { it.profile.executor.work == AgentWork.TASK }

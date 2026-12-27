@@ -627,7 +627,7 @@ class AutoMergeTest(
     fun reviewsWhenReadOnlyAgentHasTask() {
         val project: Project = turnOn()
         val refused: TaskId = submit(project, issue = 1)
-        jdbcClient.sql("update task set agent_name = ?, updated_at = '2026-01-01' where id = ?").params(REVIEWER, refused.value).update()
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
         val reviewed: TaskId = open(project, issue = 2)
         track()
         assertTrue(runNextTask.execute())
@@ -636,6 +636,31 @@ class AutoMergeTest(
         assertEquals("MERGED", autoMerge(reviewed).substringBefore(" "))
         assertEquals("FAILED RESOURCE_SETTING", rows("select concat(status, ' ', failure_cause) from task where id = '${refused.value}'").single())
         assertTrue("맡긴 에이전트($REVIEWER)에 코드를 고칠 도구가 없어" in rows("select failure_reason from task where id = '${refused.value}'").single())
+    }
+
+    @Test
+    @DisplayName("구현은 이어 맡을 에이전트만 할 수 있는데 그 자원이 쉬지 않아도, 자기 자원으로 하는 리뷰는 한다")
+    fun reviewsWhileFallbackIsBusy() {
+        val project: Project = turnOn()
+        val reviewed: TaskId = open(project, issue = 1)
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "anthropic-key", fallback = AUTHOR, allowedTools = listOf("Read")))
+        track()
+        assertEquals("QUEUED", status(reviewed))
+        val refused: TaskId = submit(project, issue = 2)
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        val busy: TaskId = submit(project, issue = 3)
+        jdbcClient.sql("update task set created_at = '2026-01-01' where id = ?").param(busy.value).update()
+        // busy를 하는 동안 다른 worker가 다음 작업을 찾는다.
+        val answer: (AgentJob) -> AgentResult = agentRunner.behavior
+        val claimed: MutableList<Boolean> = mutableListOf()
+        agentRunner.behavior = { job: AgentJob ->
+            if (claimed.isEmpty() && job.attempt.taskId == busy) claimed += runNextTask.execute()
+            answer(job)
+        }
+
+        assertTrue(runNextTask.execute())
+        assertEquals(listOf(true), claimed)
+        assertEquals("QUEUED PR_OPENED", "${status(refused)} ${status(reviewed)}")
     }
 
     @Test
