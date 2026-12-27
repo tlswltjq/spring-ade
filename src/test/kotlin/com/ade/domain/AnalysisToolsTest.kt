@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.FakeRepositorySnapshots
+import java.sql.SQLNonTransientConnectionException
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.springframework.dao.DataAccessResourceFailureException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -163,8 +165,11 @@ class AnalysisToolsTest {
     @Test
     @DisplayName("GitHub에 닿지 않으면 이유를 돌려주고, 서버가 멈추는 중이면 InterruptedException을 던진다")
     fun distinguishesInterruption() {
-        findIssue = { throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다.") }
-        assertTrue(call("read_issue", """{"number": 1}""").startsWith("오류: "))
+        // 뒤의 것은 댓글이 서버의 답인지 견주다 DB가 끊긴 것이다.
+        listOf(TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다."), DataAccessResourceFailureException("끊겼다", SQLNonTransientConnectionException("Communications link failure", "08S01"))).forEach { failure ->
+            findIssue = { throw failure }
+            assertTrue(call("read_issue", """{"number": 1}""").startsWith("오류: "))
+        }
 
         // HTTP client는 thread에 표시만 남기고 다른 예외를 던진다.
         findIssue = {

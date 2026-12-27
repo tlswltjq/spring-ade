@@ -37,7 +37,7 @@ class AutoMergePreviewer(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // GitHub에서 끝까지 읽어 본 것. 화면을 열 때마다 처음부터 다시 읽지 않는다. PR이 많거나 느려도 다시 열면 남은 것을 이어서 본다.
+    // GitHub에서 읽으려고 한 것. 화면을 열 때마다 읽은 지 오래된 것부터 새로 읽는다. 답을 받지 못했어도 적어, 늦은 PR이 뒤의 것을 막지 않게 한다.
     private val seen: ConcurrentHashMap<TaskId, Seen> = ConcurrentHashMap()
 
     // 지금은 규칙을 따르지 않지만 켜면 따를 PR. 오래된 것부터다. 이미 모든 PR이 따르고 있으면 비어 있다.
@@ -54,10 +54,9 @@ class AutoMergePreviewer(
             // Goal의 PR은 이미 따르고 있다.
             .filter { !policy.enabled || it.task.goalId == null }
         val known: Map<TaskId, Outlook> = candidates.mapNotNull { candidate -> findKnown(candidate)?.let { candidate.task.id to it } }.toMap()
-        val remembered: Map<TaskId, Outlook> = candidates.filter { it.task.id !in known }.mapNotNull { candidate -> findSeen(candidate)?.let { candidate.task.id to it } }.toMap()
-        val read: Map<TaskId, Outlook> = readGitHub(candidates.filter { it.task.id !in known && it.task.id !in remembered })
+        val read: Map<TaskId, Outlook> = readGitHub(candidates.filter { it.task.id !in known })
         return candidates.map { candidate ->
-            val outlook: Outlook = known[candidate.task.id] ?: remembered[candidate.task.id] ?: read.getValue(candidate.task.id)
+            val outlook: Outlook = known[candidate.task.id] ?: read.getValue(candidate.task.id)
             AutoMergeForecast(candidate.task, candidate.pullRequest, outlook.kind, outlook.reason)
         }
     }
@@ -73,6 +72,7 @@ class AutoMergePreviewer(
 
     private fun remember(candidate: MergeCandidate, outlook: Outlook) {
         val now: Instant = Instant.now(clock)
+        // 다른 프로젝트의 것도 오래되면 지운다.
         seen.values.removeIf { it.at.isBefore(now.minus(REMEMBER)) }
         seen[candidate.task.id] = Seen(versionOf(candidate), outlook, now)
     }
@@ -107,19 +107,22 @@ class AutoMergePreviewer(
     // 정한 시간까지만 읽는다. 그때까지 답이 오지 않은 것은 기다리지 않는다.
     private fun readGitHub(candidates: List<MergeCandidate>): Map<TaskId, Outlook> {
         if (candidates.isEmpty()) return emptyMap()
-        val chosen: List<MergeCandidate> = candidates.take(MAX_READS)
+        val chosen: List<MergeCandidate> = candidates.sortedBy { seen[it.task.id]?.at ?: Instant.EPOCH }.take(MAX_READS)
+        val rest: List<MergeCandidate> = candidates - chosen.toSet()
         val executor: ExecutorService = Executors.newFixedThreadPool(READERS, Thread.ofVirtual().name("auto-merge-preview-", 0).factory())
         try {
             val found: List<Future<Outlook>> = executor.invokeAll(chosen.map { Callable { read(it) } }, LIMIT_SECONDS, TimeUnit.SECONDS)
             return chosen.zip(found).associate { (candidate, outlook) -> candidate.task.id to resultOf(outlook, candidate) } +
-                candidates.drop(MAX_READS).associate { it.task.id to unknown("열린 PR이 많아 아직 확인하지 않았습니다. 화면을 다시 열면 이어서 확인합니다.") }
+                rest.associate { it.task.id to (findSeen(it) ?: unknown("열린 PR이 많아 아직 확인하지 않았습니다. 화면을 다시 열면 이어서 확인합니다.")) }
         } finally {
             executor.shutdownNow()
         }
     }
 
-    private fun resultOf(future: Future<Outlook>, candidate: MergeCandidate): Outlook = if (future.isCancelled) unknown("GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.") else try {
-        future.get().also { if (it.kind != MergeOutlook.UNKNOWN) remember(candidate, it) }
+    private fun resultOf(future: Future<Outlook>, candidate: MergeCandidate): Outlook = outcomeOf(future, candidate).also { remember(candidate, it) }
+
+    private fun outcomeOf(future: Future<Outlook>, candidate: MergeCandidate): Outlook = if (future.isCancelled) unknown("GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.") else try {
+        future.get()
     } catch (e: ExecutionException) {
         log.warn("켜기 전에 PR을 확인하지 못했다: task={}, pr={}, {}", candidate.task.id.value, candidate.number, e.cause.toString())
         unknown("GitHub에서 읽지 못했습니다. 화면을 다시 열면 다시 읽습니다.")

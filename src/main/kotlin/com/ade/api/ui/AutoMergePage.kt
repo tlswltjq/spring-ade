@@ -61,8 +61,8 @@ class AutoMergePage(
                 },
                 // 켤 수 없으면 켠 뒤의 일을 말하지 않는다.
                 preview = if (forecasts.isEmpty() || author !in setup.taskAgents) null else AutoMergePreview.of(forecasts, policy, site),
-                // 위의 표에 지금 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다.
-                held = results.held.filter { record -> author !in setup.taskAgents || forecasts.none { it.task.id == record.task.id && it.outlook != MergeOutlook.UNKNOWN } }.map { AutoMergeRow.of(it, site, times) },
+                // 위의 표에 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다. 리뷰한 글은 여기에만 있어 남긴다.
+                held = results.held.filter { record -> author !in setup.taskAgents || record.report != null || forecasts.none { it.task.id == record.task.id && it.outlook != MergeOutlook.UNKNOWN } }.map { AutoMergeRow.of(it, site, times) },
                 merged = results.merged.map { AutoMergeRow.of(it, site, times) },
                 obstacle = if (author !in setup.taskAgents) "코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다." else null,
                 version = policy.version,
@@ -91,7 +91,7 @@ class AutoMergePreview(
             val counts: String = MergeOutlook.entries.map { outlook -> outlook to forecasts.count { it.outlook == outlook } }.filter { it.second > 0 }.joinToString(", ") { (outlook, count) -> "${outlook.label} $count" }
             val branches: String = forecasts.map { it.task.baseBranch }.distinct().joinToString()
             return AutoMergePreview(
-                summary = "${if (policy.enabled) "규칙을 저장하면" else "켜면"} ADE가 ${branches}에 연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 지금 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
+                summary = "${if (policy.enabled) "규칙을 저장하면" else "켜면"} ADE가 ${branches}에 연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 5분 안에 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
                 rows = forecasts.sortedBy { it.outlook }.map { AutoMergePreviewRow.of(it, site) },
             )
         }

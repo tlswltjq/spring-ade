@@ -9,6 +9,7 @@ import com.ade.domain.AgentRejectedException
 import com.ade.domain.AgentRejection
 import com.ade.domain.AnalysisNotCancelableException
 import com.ade.domain.AnalysisNotFoundException
+import com.ade.domain.AnalysisNotWaitingException
 import com.ade.domain.AnalysisToolNames
 import com.ade.domain.AnotherTaskActiveException
 import com.ade.domain.DifferentAgentException
@@ -181,6 +182,8 @@ enum class ErrorCode(
     INQUIRY_ALREADY_ANSWERED("ADE-079", HttpStatus.CONFLICT, "먼저 온 다른 답이 있습니다. 그 답으로 이어서 하고 있어 바꿀 수 없습니다."),
     INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
     TASK_NOT_DISMISSIBLE("ADE-086", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
+    // 질문만 낸 분석을 이어 가거나 그만두려는데 그럴 분석이 아니다.
+    ANALYSIS_NOT_WAITING("ADE-087", HttpStatus.CONFLICT, "답을 기다리는 분석이 아닙니다. 그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼을 수 있습니다."),
 
     // 프로젝트에 지시를 적어 시작하는 Goal(/api/v1/projects/{id}/goals)의 것이다.
     GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 지시가 없습니다."),
@@ -223,6 +226,7 @@ enum class ErrorCode(
             is DifferentAnalysisAgentException -> DIFFERENT_ANALYSIS_AGENT
             is ActiveAnalysisExistsException -> ANALYSIS_SUBMIT_CONFLICT
             is AnalysisNotCancelableException -> ANALYSIS_NOT_CANCELABLE
+            is AnalysisNotWaitingException -> ANALYSIS_NOT_WAITING
             is ProposalNotFoundException -> PROPOSAL_NOT_FOUND
             is ProposalAlreadyDecidedException -> PROPOSAL_ALREADY_DECIDED
             is InvalidAnswerException -> INVALID_ANSWER

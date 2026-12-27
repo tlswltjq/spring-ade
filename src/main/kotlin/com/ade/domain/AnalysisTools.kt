@@ -5,6 +5,7 @@ import com.ade.domain.AnalysisToolNames.LIST_FILES
 import com.ade.domain.AnalysisToolNames.READ_FILE
 import com.ade.domain.AnalysisToolNames.READ_ISSUE
 import com.ade.domain.AnalysisToolNames.SEARCH_TEXT
+import com.ade.storage.isDatabaseOutage
 import org.springframework.stereotype.Component
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -155,8 +156,10 @@ class AnalysisTools(
         val startLine: Int = arguments.positive("start_line") ?: 1
         val issue: Issue? = try {
             issueReader.find(snapshot.repository, number)
-        } catch (e: TaskPreparationException) {
+        } catch (e: Exception) {
             rethrowIfInterrupted(e)
+            // 댓글을 견줄 DB가 끊긴 것도 이 이슈만 읽지 못한 것이다. 던지면 그때까지 분석한 것을 모두 잃는다.
+            if (e !is TaskPreparationException && !isDatabaseOutage(e)) throw e
             reject("지금은 GitHub에서 이슈를 읽지 못한다.")
         }
         if (issue == null) reject("그런 이슈가 없다.")

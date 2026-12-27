@@ -44,6 +44,8 @@ class HttpGoalIssues(
         rest.patch().uri("/issues/$number").contentType(MediaType.APPLICATION_JSON).body(mapOf("state" to "closed")).exchange { _, response ->
             // 지웠거나 다른 저장소로 옮겼으면 닫을 것이 없다.
             if (response.statusCode.value() !in setOf(200, 301, 404, 410)) throw response.refusal()
+            // 닫은 것으로 적으면 다시 보지 않는다. GitHub의 답이 아닌 200(예: 중간의 proxy가 준 HTML)이면 읽다가 실패해 나중에 다시 한다.
+            if (response.statusCode.value() == 200) check(response.bodyTo(ClosedIssueJson::class.java)?.state == "closed") { "이슈를 닫았다는 답이 아니다" }
         }
     }
 
@@ -79,6 +81,8 @@ class HttpGoalIssues(
     }
 
     private class CreatedIssueJson(val number: Int)
+
+    private class ClosedIssueJson(val state: String?)
 
     private class IssueJson(
         val number: Int,

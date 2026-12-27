@@ -133,6 +133,8 @@ class AgentPageTest(
         val filled: Page = post("/ui/agents/reader/edit", *with(emptied, "role" to "<b>새 역할</b>", "timeLimitMinutes" to "적던 것", "defaults" to "true"))
         assertEquals(200, filled.response.statusCode())
         assertEquals(1, latest("reader").version)
+        // 시간이 틀려 나머지를 견주지 못한다. 달라진 것이 없다고 하지 않는다.
+        assertTrue("틀리게 적은 칸이 있어" in filled.text && "달라진 것이 없습니다" !in filled.text, filled.text)
         with(fields(filled).toMap()) {
             assertEquals("m2 <b>새 역할</b> 적던 것", "${get("model")} ${get("role")} ${get("timeLimitMinutes")}")
             assertEquals(AgentExecutor.CLAUDE_CLI.defaultTools, get("allowedTools")?.lines()?.map { it.trim() })
@@ -174,6 +176,8 @@ class AgentPageTest(
 
         // 버전을 지우거나 고쳐 보내도 받지 않는다.
         listOf("", "x", "1", "99").forEach { assertEquals(409, post("/ui/agents/reader/edit", *with(rejected, "version" to it)).response.statusCode(), it) }
+        assertEquals("302 /ui/agents/reader", describe(post("/ui/agents/reader/edit", *with(rejected))))
+        // 저장한 것을 다시 보내면 버전이 늘지도, 거절하지도 않는다.
         assertEquals("302 /ui/agents/reader", describe(post("/ui/agents/reader/edit", *with(rejected))))
         assertEquals("3 m1 7", with(latest("reader")) { "$version ${profile.model} ${profile.timeLimit.toMinutes()}" })
     }

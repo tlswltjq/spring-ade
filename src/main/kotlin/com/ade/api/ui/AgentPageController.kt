@@ -120,11 +120,11 @@ class AgentPageController(
         return "ui/agent-form"
     }
 
-    private fun otherChanges(form: AgentForm, current: AgentProfile): List<AgentChange> = try {
+    private fun otherChanges(form: AgentForm, current: AgentProfile): List<AgentChange>? = try {
         AgentChange.between(current, form.toRequest(current).toProfile(current.name).copy(allowedTools = current.allowedTools))
     } catch (e: RuntimeException) {
         if (ErrorCode.of(e) == null) throw e
-        emptyList()
+        null
     }
 
     private fun reachOf(viewer: Viewer?, name: String): AgentReach = getAgentReaches.execute(viewer).getValue(name)

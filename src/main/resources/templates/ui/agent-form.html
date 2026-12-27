@@ -67,8 +67,9 @@
         <textarea id="allowedTools" name="allowedTools" rows="6" class="code" autocapitalize="none" spellcheck="false" aria-describedby="tools-hint" th:text="${page.form.allowedTools}"></textarea>
         <p id="tools-hint" class="hint"><th:block th:text="${page.editing == null ? '한 줄에 하나. 비우면 실행기의 기본값을 씁니다.' : '한 줄에 하나. 여기에 적은 것만 묻지 않고 쓸 수 있습니다.'}">한 줄에 하나.</th:block> 예: Edit, Bash(./gradlew *). 명령은 Bash( )로 감쌉니다.</p>
         <div class="box" id="tool-change" th:if="${page.current != null and page.unsent}">
-          <p th:if="${page.current.toolChange == null and page.current.otherChanges.isEmpty()}" th:text="|v${page.current.version} 버전과 달라진 것이 없습니다.|">v1 버전과 달라진 것이 없습니다.</p>
-          <th:block th:unless="${page.current.toolChange == null and page.current.otherChanges.isEmpty()}">
+          <p th:if="${page.current.toolChange == null and page.current.otherChanges != null and page.current.otherChanges.isEmpty()}" th:text="|v${page.current.version} 버전과 달라진 것이 없습니다.|">v1 버전과 달라진 것이 없습니다.</p>
+          <p th:if="${page.current.otherChanges == null}">틀리게 적은 칸이 있어 도구 말고 무엇이 바뀌는지는 아직 보이지 못합니다.</p>
+          <th:block th:unless="${page.current.toolChange == null and (page.current.otherChanges == null or page.current.otherChanges.isEmpty())}">
             <p th:text="|v${page.current.version} 버전에서 이렇게 바뀝니다. 아직 저장하지 않았습니다.|">v1 버전에서 이렇게 바뀝니다. 아직 저장하지 않았습니다.</p>
             <dl class="facts">
               <div th:each="change : ${page.current.otherChanges}"><dt th:text="${change.label}">모델</dt><dd class="text"><del th:if="${change.before != null}" th:text="${change.before}">m1</del> <ins th:if="${change.after != null}" th:text="${change.after}">m2</ins></dd></div>

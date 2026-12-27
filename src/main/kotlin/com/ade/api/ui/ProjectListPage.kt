@@ -64,7 +64,7 @@ class ProjectCard(
 
         fun undecidedCell(count: Int, href: String) = StageCell("undecided", "Needs decision", "warning", count, href)
 
-        // 고를 제안이 남은 분석의 수와, 단계마다의 수. 누르면 그 목록이 열린다.
+        // 사람이 정할 것이 남은 분석의 수와, 단계마다의 수. 누르면 그 목록이 열린다.
         fun cellsOf(summary: ProjectSummary): List<StageCell> {
             val base = "/ui/projects/${summary.project.id.value}"
             val stages: List<StageCell> = OngoingStages.ORDER.map {

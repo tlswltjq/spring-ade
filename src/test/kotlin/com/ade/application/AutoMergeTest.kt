@@ -722,21 +722,21 @@ class AutoMergeTest(
         assertEquals(8, found.count { it.startsWith("CANDIDATE") })
         assertEquals(12, found.count { it == "UNKNOWN 열린 PR이 많아 아직 확인하지 않았습니다. 화면을 다시 열면 이어서 확인합니다." })
         assertEquals(10, reads.get())
-        // 본 것은 다시 읽지 않고 나머지를 이어서 본다.
-        assertEquals(16, preview(project).values.count { it.startsWith("CANDIDATE") })
+        // 읽지 않은 것부터 이어서 읽는다. 답을 받지 못한 것이 앞에 있어도 막히지 않는다.
+        assertEquals(18, preview(project).values.count { it.startsWith("CANDIDATE") })
         assertEquals(20, preview(project).values.count { it.startsWith("CANDIDATE") })
-        assertEquals(26, reads.get())
+        assertEquals(30, reads.get())
         // 규칙을 바꾸면 처음부터 다시 본다.
         save(project)
         turnOffAutoMerge.execute(viewer, project.id)
 
-        // 답하지 않는 것이 있어도 나머지는 보여 준다.
-        pullRequests.read = { number -> if (number == 3) Thread.sleep(60_000); snapshot(number) }
+        // 답하지 않는 것이 있어도 나머지는 보여 준다. 읽은 지 가장 오래된 9번부터 읽는다.
+        pullRequests.read = { number -> if (number == 9) Thread.sleep(60_000); snapshot(number) }
         val startedAt: Long = System.nanoTime()
         val late: Map<TaskId, String> = preview(project)
         assertTrue(System.nanoTime() - startedAt < 20_000_000_000)
-        assertEquals("UNKNOWN GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.", late[tasks[2]])
-        assertTrue(late.getValue(tasks[3]).startsWith("CANDIDATE"), late[tasks[3]])
+        assertEquals("UNKNOWN GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.", late[tasks[8]])
+        assertTrue(late.getValue(tasks[9]).startsWith("CANDIDATE"), late[tasks[9]])
 
         pauseProject.execute(viewer, project.id, project.version)
         pullRequests.read = { error("읽지 않는다") }

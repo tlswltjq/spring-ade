@@ -144,7 +144,8 @@ class CurrentAgent(
     // 칸에 적은 도구가 지금 버전과 다르면 있다. 저장하지 않은 값을 채워 둔 화면에서만 본다.
     val toolChange: ToolChange?,
     // 도구 말고 달라지는 것. 칸의 값이 올바르지 않아 알 수 없으면 비어 있다.
-    val otherChanges: List<AgentChange>,
+    // 틀리게 적은 칸이 있어 견주지 못했으면 null이다.
+    val otherChanges: List<AgentChange>?,
 )
 
 class Choice(

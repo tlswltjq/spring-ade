@@ -37,10 +37,11 @@ class AgentRegistrar(
         listOfNotNull(profile.name, profile.fallback).distinct().sorted().forEach { agentRepository.lock(it, now) }
         profile.fallback?.let { checkFallback(profile, it) }
         val latest: RegisteredAgent? = agentRepository.findLatest(profile.name)
+        // 이미 저장한 것을 다시 보냈거나 남이 똑같이 저장했다.
+        if (latest != null && latest.profile.executor == profile.executor && latest.profile.hasSameContent(profile)) return latest
         if (expectedVersion != null && latest?.version != expectedVersion) throw AgentRejectedException(AgentRejection.VERSION_CHANGED)
         // 맡긴 작업은 이름으로 마지막 버전을 쓴다. 실행기가 바뀌면 기다리던 작업을 실행할 수 없다.
         if (latest != null && latest.profile.executor != profile.executor) throw AgentRejectedException(AgentRejection.EXECUTOR_CHANGED)
-        if (latest != null && latest.profile.hasSameContent(profile)) return latest
         val agent = RegisteredAgent((latest?.version ?: 0) + 1, profile, now)
         agentRepository.append(agent)
         return agent
