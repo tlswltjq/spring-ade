@@ -33,7 +33,12 @@ import java.math.RoundingMode
 class TaskDetailPage(
     val id: String,
     val repo: String,
+    // 프로젝트의 Overview. 프로젝트가 없으면 그 저장소로 거른 작업 목록이다.
     val repoHref: String,
+    // 이 작업을 연 목록.
+    val back: ReturnLink,
+    // 이 화면의 주소. 버튼을 누른 뒤 여기로 돌아온다.
+    val href: String,
     val issue: Int,
     val issueHref: String,
     // 이슈의 제목. 모르면 없다.
@@ -80,17 +85,22 @@ class TaskDetailPage(
     val showsPrior: Boolean get() = waitsFor != null && waitsFor.id != stop?.id
 
     companion object {
-        fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskDetailPage = with(detail.history.task) {
+        // back은 이 작업을 연 화면이다. 모르면 없다. hasProjects는 프로젝트의 화면이 있는 서버인지다(ade.mode=app).
+        fun of(detail: TaskDetail, site: GitHubSite, times: Times, back: ReturnLink?, hasProjects: Boolean): TaskDetailPage = with(detail.history.task) {
+            val href: String = back?.detailOf(id.value) ?: "/ui/tasks/${id.value}"
+            val projectHref: String? = projectId?.takeIf { hasProjects }?.let { "/ui/projects/${it.value}" }
             val pullRequest: PullRequestDetail? = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, detail.turn.turn, site, times, detail.hold) }
             val (open: List<Inquiry>, past: List<Inquiry>) = detail.history.inquiries.sortedBy { it.id.value }.partition { it.status == InquiryStatus.OPEN }
             // 옮기지 않은 기록은 볼 수만 있다(RecordAccess).
             val changeable: Boolean = detail.hold != ProjectHold.NOT_MIGRATED
             val waits: Boolean = status == TaskStatus.QUEUED && detail.end == null
-            fun cardOf(inquiry: Inquiry): InquiryCard = InquiryCard.of(inquiry, "/ui/tasks/${id.value}", site, times)
+            fun cardOf(inquiry: Inquiry): InquiryCard = InquiryCard.of(inquiry, href, site, times)
             TaskDetailPage(
                 id = id.value,
                 repo = repo,
-                repoHref = TaskListPage.href(repo, null),
+                repoHref = projectHref ?: TaskListPage.href(repo, null),
+                back = back ?: ReturnLink.default(this, projectHref),
+                href = href,
                 issue = issueNumber,
                 issueHref = site.issue(repo, issueNumber),
                 title = detail.title,

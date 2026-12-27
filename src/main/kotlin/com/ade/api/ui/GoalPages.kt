@@ -228,7 +228,8 @@ class GoalIssueRow(
             val issueHref: String? = issue.issue.number?.let { site.issue(repository, it) }
             val prior: GoalIssueView? = issue.after?.let { number -> goal.issues.find { it.progress.issue.number == number } }
             GoalIssueRow(
-                id = issue.id,
+                // 작업의 상세에서 이 줄로 돌아온다(ReturnLink).
+                id = task?.id?.value ?: issue.id,
                 number = issue.issue.number,
                 title = issue.title,
                 href = task?.let { "/ui/tasks/${it.id.value}" } ?: issueHref,

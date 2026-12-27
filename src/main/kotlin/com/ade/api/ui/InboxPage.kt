@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.GitHubSite
 import com.ade.domain.Inbox
 import com.ade.domain.InboxQuestion
+import com.ade.domain.InquiryId
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectStop
 import com.ade.domain.PullRequestState
@@ -32,8 +33,10 @@ class InboxPage(
             fun placeOf(projectId: ProjectId?, repo: String) = Place(projectId?.let { marks[it.value] }, repo)
             val stopped: List<InboxRow> = inbox.projects.mapNotNull { project -> marks[project.projectId.value]?.let { projectRow(project, it, times) } } +
                 inbox.tasks.map { taskRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }
+            // 한 작업이 여럿을 물었으면 맨 앞의 것에만 작업의 id를 준다.
+            val firsts: Set<InquiryId> = inbox.questions.distinctBy { it.task?.task?.id }.map { it.inquiry.id }.toSet()
             return InboxPage(
-                inbox.questions.map { QuestionItem.of(it, placeOf(it.inquiry.repository.projectId, it.inquiry.repository.name), site, times) },
+                inbox.questions.map { QuestionItem.of(it, it.inquiry.id in firsts, placeOf(it.inquiry.repository.projectId, it.inquiry.repository.name), site, times) },
                 inbox.counts.questions,
                 listOf(
                     InboxGroup("proposals", "분석", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
@@ -107,6 +110,8 @@ class InboxPage(
 
 // 물은 것과 답하는 칸.
 class QuestionItem(
+    // 화면의 id. 작업의 상세에서 돌아올 줄을 찾게 작업의 id를 쓴다(ReturnLink).
+    val id: String,
     val card: InquiryCard,
     val place: Place,
     // 예: #12
@@ -116,8 +121,8 @@ class QuestionItem(
     val askedAt: Instant,
 ) {
     companion object {
-        fun of(question: InboxQuestion, place: Place, site: GitHubSite, times: Times) =
-            QuestionItem(InquiryCard.of(question.inquiry, InboxPage.PATH, site, times), place, (question.task?.task?.issueNumber ?: question.inquiry.issueNumber)?.let { "#$it" }, question.task?.title, question.inquiry.askedAt)
+        fun of(question: InboxQuestion, isFirst: Boolean, place: Place, site: GitHubSite, times: Times) =
+            QuestionItem(question.task?.task?.id?.value?.takeIf { isFirst } ?: "inquiry-${question.inquiry.id.value}-task", InquiryCard.of(question.inquiry, InboxPage.PATH, site, times), place, (question.task?.task?.issueNumber ?: question.inquiry.issueNumber)?.let { "#$it" }, question.task?.title, question.inquiry.askedAt)
     }
 }
 

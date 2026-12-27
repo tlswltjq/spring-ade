@@ -56,6 +56,12 @@ class TaskListPage(
     }
 }
 
+// page는 1부터 센다. 돌아온 사이에 목록이 줄어 그 쪽이 없으면 첫 쪽을 보여 준다. 빈 쪽을 보이면 해당하는 작업이 하나도 없는 것으로 읽힌다.
+fun <T> readShownPage(page: Int, isEmpty: (T) -> Boolean, read: (Int) -> T): T {
+    val index: Int = maxOf(page, 1) - 1
+    return read(index).let { if (index > 0 && isEmpty(it)) read(0) else it }
+}
+
 class RepoRow(
     val name: String,
     val href: String,

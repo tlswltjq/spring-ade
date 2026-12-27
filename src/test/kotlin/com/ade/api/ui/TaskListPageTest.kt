@@ -163,7 +163,10 @@ class TaskListPageTest(
         assertFalse("id=\"next\"" in third.html)
         assertEquals((51..100).toList(), issues(client.get(third.href("previous"))))
         assertFalse("id=\"previous\"" in client.get("/ui/tasks?page=-3").html)
-        assertEquals(200, client.get("/ui/tasks?page=2147483647").response.statusCode())
+        // 돌아온 사이에 줄어 없는 쪽이면 첫 쪽이다. 해당하는 작업이 없다고 하지 않는다.
+        assertEquals((1..50).toList(), issues(client.get("/ui/tasks?stage=FAILED&page=4")))
+        assertEquals((1..50).toList(), issues(client.get("/ui/tasks?page=2147483647")))
+        assertTrue("해당하는 작업이 없습니다" in client.get("/ui/tasks?stage=RUNNING&page=2").text)
     }
 
     @Test

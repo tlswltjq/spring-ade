@@ -241,7 +241,7 @@ class ProjectPageTest(
         // 접근을 잃은 것은 할 일이다.
         val blocked: Project = projects.create(viewer, ProjectState.BLOCKED)
         val lost: Page = client.get("/ui/projects")
-        assertEquals("/ui/projects/${blocked.id.value}", lost.href("todo-${blocked.id.value}-blocked"))
+        assertEquals("/ui/projects/${blocked.id.value}", lost.href("${blocked.id.value}-blocked"))
         assertTrue("내 할 일 1건" in lost.lines && "id=\"start\"" !in lost.html, lost.text)
     }
 
@@ -330,7 +330,7 @@ class ProjectPageTest(
         assertTrue(home.lines.indexOfFirst { it.startsWith("#8 ") } > first, home.text)
         assertTrue("할 일 1건 · 분석 1" in home.lines, home.text)
         assertEquals("/ui/analyses?undecided=true&project=${project.id.value}", home.href("${project.id.value}-proposals"))
-        assertEquals("/ui/analyses/ana_1", home.href("todo-ana_1"))
+        assertEquals("/ui/analyses/ana_1", home.href("ana_1"))
 
         // 먼저 맡겼어도 나중에 끝난 분석이 아래다. 다른 사람의 것과 보관한 프로젝트의 것은 없다.
         listOf("ana_2" to project, "ana_3" to projects.create(viewer, ProjectState.ARCHIVED), "ana_4" to projects.create(projects.viewer())).forEach { (id, owner) ->
@@ -340,7 +340,7 @@ class ProjectPageTest(
             jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
         }
         val later: Page = client.get("/ui/projects")
-        assertTrue(later.html.indexOf("id=\"todo-ana_1\"") in 1..<later.html.indexOf("id=\"todo-ana_2\""))
+        assertTrue(later.html.indexOf("id=\"ana_1\"") in 1..<later.html.indexOf("id=\"ana_2\""))
         assertFalse("ana_3" in later.html || "ana_4" in later.html)
         assertTrue("내 할 일 2건" in later.lines, later.text)
 
@@ -800,6 +800,28 @@ class ProjectPageTest(
         assertTrue(pulls.text.indexOf("PR #7") in 0..<pulls.text.indexOf("PR #8"), pulls.text)
         assertTrue("아직 연 PR이 없습니다." in client.get("/ui/projects/${projects.create(viewer).id.value}/pulls").text)
         assertEquals(400, client.get("$base/tasks?stage=none").response.statusCode())
+        // 돌아온 사이에 줄어 없는 쪽이면 첫 쪽이다.
+        assertTrue("#2" in client.get("$base/tasks?stage=REVIEW&page=2").text && "PR #7" in client.get("$base/pulls?page=2").text)
+    }
+
+    @Test
+    @DisplayName("작업 상세에서 저장소는 프로젝트의 개요로, 돌아가기는 떠난 화면의 그 줄로 간다. 어디서 왔는지 모르면 프로젝트의 작업 목록이다")
+    fun returnsFromTask() {
+        val project: Project = projects.create(viewer)
+        val task: String = projects.insertTask(project, "PR_OPENED", issue = 2)
+        pullRequest(task, 7, "OPEN")
+        val base = "/ui/projects/${project.id.value}"
+
+        val direct: Page = client.get("/ui/tasks/$task")
+        assertEquals("$base $base/tasks#$task", "${direct.href("repo")} ${direct.href("back")}")
+        mapOf("/ui/projects" to "프로젝트 목록으로", "/ui/inbox" to "할 일로", "/ui/tasks" to "작업 목록으로", base to "프로젝트 개요로", "$base/tasks?stage=REVIEW" to "검토 중 목록으로", "$base/pulls" to "PR 목록으로", "$base/issues/2" to "이슈로").forEach { (list, label) ->
+            // 목록에 그 줄의 id가 있어야 돌아왔을 때 보인다.
+            assertEquals("/ui/tasks/$task", client.get(list).href(task), list)
+            val opened: String = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/tasks/$task")).header("Referer", "http://127.0.0.1:$port$list")).location()
+            val page: Page = client.get(opened)
+            assertEquals("$list#$task", page.href("back"))
+            assertTrue(page.line("←").startsWith("← $label "), page.line("←"))
+        }
     }
 
     @Test

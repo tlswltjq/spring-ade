@@ -104,6 +104,11 @@ h2 { margin: 0; font-size: 18px; font-weight: 660; letter-spacing: -.03em; line-
 /* 새로 고치지 못한 것은 어디를 보고 있든 보여야 한다. */
 #refresh-status { position: fixed; right: 16px; bottom: 16px; z-index: 3; }
 #refresh-status:not(:empty) { max-width: calc(100vw - 32px); padding: 10px 14px; font-size: 13px; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical); border-radius: 9px; }
+/* 쉬는 것은 잘못된 것이 아니다. 칸이나 버튼을 가려도 누를 수 있다. */
+#refresh-status.paused:not(:empty) { color: var(--sub); background: var(--surface); border-color: var(--line); box-shadow: 0 2px 10px rgb(30 30 20 / .1); pointer-events: none; }
+#refresh-status a { pointer-events: auto; white-space: nowrap; }
+/* keyboard로 옮겨 간 칸이나 버튼이 위의 표시 밑에 놓이지 않게 한다. */
+html { scroll-padding-bottom: 76px; }
 /* keyboard로 메뉴를 건너뛴다. 초점이 있을 때만 보인다. */
 .skip { position: fixed; top: -100px; left: 12px; z-index: 3; padding: 8px 14px; background: var(--button); color: var(--button-text); border-radius: 8px; }
 .skip:focus { top: 12px; }
@@ -139,7 +144,9 @@ section p { margin: 0 0 8px; }
 
 /* 이름과 버튼 */
 .crumb { margin: 0 0 4px; font-size: 13px; }
+.crumb { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .crumb a { color: var(--muted); }
+#back { color: var(--link); }
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 20px; }
 .title h1 { margin: 0; }
 .title .scope { font-weight: 400; }

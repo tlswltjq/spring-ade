@@ -3,19 +3,19 @@
 <body>
 <!--/*@thymesVar id="task" type="com.ade.api.ui.TaskDetailPage"*/-->
 <main>
-  <p class="crumb"><a id="repo" th:href="${task.repoHref}" th:text="${task.repo}">owner/name</a></p>
+  <p class="crumb"><a id="back" th:href="${task.back.href}"><span aria-hidden="true">←</span> <span th:text="${task.back.label}">검토 중 목록으로</span></a> <a id="repo" th:href="${task.repoHref}" th:text="${task.repo}">owner/name</a></p>
   <div class="title">
     <h1><span th:text="|#${task.issue}|">#12</span> <span id="title" th:if="${task.title != null}" th:text="${task.title}">로그인 고치기</span> <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span></h1>
     <span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기 중</span>
     <span class="muted" th:if="${task.canceling}">취소 중</span>
     <div class="actions">
-      <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><button id="cancel">취소</button></form>
-      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><button id="dismiss">그만두기</button></form>
-      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><button id="retry" class="primary">다시 시도</button></form>
+      <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel">취소</button></form>
+      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="dismiss">그만두기</button></form>
+      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="retry" class="primary">다시 시도</button></form>
     </div>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/tasks/{id}(id=${task.id})}">닫기</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="${task.href}">닫기</a></p>
 
   <div class="detail">
     <div class="lead">
@@ -35,7 +35,7 @@
         <p class="go" th:if="${task.now.prior != null}"><a id="stopped-by" class="button" th:href="@{/ui/tasks/{id}(id=${task.now.prior})}">작업 보기</a></p>
         <p class="go" th:if="${task.now.review != null}"><a id="review" class="button primary" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.now.review.number} 검토|">PR #1 검토</a></p>
         <p class="go" th:if="${task.now.reassign != null}"><a id="reassign" class="button" th:href="${task.now.reassign}">새로 맡기기</a></p>
-        <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
+        <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
       </section>
 
       <section>

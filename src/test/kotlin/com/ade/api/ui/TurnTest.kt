@@ -117,8 +117,8 @@ class TurnTest(
         assertEquals(counts.total, cards.sumOf { it.substringAfter("할 일 ").substringBefore("건").toInt() })
         // 카드의 이유를 더하면 그 카드의 수다.
         cards.forEach { card -> assertEquals(card.substringAfter("할 일 ").substringBefore("건").toInt(), card.substringAfter("· ").split(Regex(" ?, ")).sumOf { it.substringAfterLast(' ').toInt() }, card) }
-        // 첫 화면의 위에 있는 작업은 아래에 없다.
-        cases.filter { it.turn.mover == Mover.PERSON }.forEach { assertFalse("id=\"${it.id}\"" in home.html, it.name) }
+        // 첫 화면의 위에 있는 작업은 아래에 없다. 작업의 상세에서 돌아올 줄이 하나여야 한다.
+        listOf(home, inbox).forEach { page -> assertEquals(emptyMap<String, Int>(), Regex(" id=\"([^\"]+)\"").findAll(page.html).groupingBy { it.groupValues[1] }.eachCount().filterValues { it > 1 }) }
     }
 
     private fun manualCases(project: Project): List<Case> {
