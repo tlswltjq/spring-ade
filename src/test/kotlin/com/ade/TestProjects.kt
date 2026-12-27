@@ -58,9 +58,10 @@ class TestProjects(
         return checkNotNull(projectRepository.find(id))
     }
 
-    fun addRevision(project: Project, agent: String? = null, baseBranch: String = "main", command: String = "./gradlew test"): ProjectRevision {
+    // command가 없으면 검증을 정하지 않은 설정이다.
+    fun addRevision(project: Project, agent: String? = null, baseBranch: String = "main", command: String? = "./gradlew test"): ProjectRevision {
         val number: Int = (projectRepository.findLatestRevision(project.id)?.number ?: 0) + 1
-        val settings = ProjectSettings(baseBranch, agent, analyst = null, setupProfile = null, listOf(Check(listOf("."), command, Duration.ofMinutes(5))))
+        val settings = ProjectSettings(baseBranch, agent, analyst = null, setupProfile = null, listOfNotNull(command?.let { Check(listOf("."), it, Duration.ofMinutes(5)) }))
         val revision = ProjectRevision(
             RevisionId("rev_" + UUID.randomUUID().toString().replace("-", "")), project.id, number, settings, AgentRuntime("ade-agent"), createdBy = null, Instant.EPOCH,
         )

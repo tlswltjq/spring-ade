@@ -26,7 +26,7 @@ class AttemptRecord(
     // 읽지 못했으면 없다. 예: 실행 중이거나, 실행 중에 서버가 멈췄다.
     val usage: AgentUsage?,
     val quotas: List<QuotaUsage>,
-    // 서버가 실행해 통과한 검증. 실행한 순서다.
+    // 서버가 실행해 통과한 검증. 실행한 순서다. 하나라도 통과하지 못했으면 비어 있다. 실행하지 않은 것까지는 verification에 있다.
     val checks: List<PassedCheck>,
     // agent는 끝났지만 검증을 통과하지 못했거나 push하면 안 되는 것이 들어 있었다. 이 결과로는 PR을 열지 않는다. 검증에 실패한 것이면 고친 파일만 다음 시도가 이어받는다.
     val rejected: Boolean,
@@ -34,6 +34,10 @@ class AttemptRecord(
     val checkFailure: String?,
     // 무슨 일을 한 시도인지. 뜻은 Task.fixNumber와 같다.
     val fixNumber: Int = 0,
+    // 서버가 검증한 기록. 아직 검증하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
+    val verification: Verification? = null,
+    // 이 시도의 결과를 push한 commit. push하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
+    val pushedCommit: String? = null,
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber

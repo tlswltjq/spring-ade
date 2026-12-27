@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import java.nio.file.Path
+import java.time.Instant
 import org.springframework.util.unit.DataSize
 
 // 작업 하나가 쓰는 작업 공간. agent는 이 폴더의 파일만 고친다.
@@ -63,13 +64,13 @@ interface WorkspaceManager {
     // 저장소의 .gitignore가 빼는 파일을 지운다. 예: build 결과
     fun removeIgnoredFiles(task: Task)
 
-    // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 이미 push한 것이 있으면 대신한다. 바뀐 파일이 없으면 아무것도 하지 않고 false다.
+    // 바뀐 파일을 commit 하나로 만들어 작업의 branch에 push한다. 이미 push한 것이 있으면 대신한다. push한 commit을 돌려준다. 바뀐 파일이 없으면 아무것도 하지 않고 null이다.
     // 내보내면 안 되는 것이 들어 있으면 ChangeRejectedException이다.
     // fix가 있으면 대신하지 않고 PR의 마지막 commit 뒤에 더한다. 기준 branch와 합쳐 시작했으면 둘을 합친 commit이다. 그사이 다른 commit이 더해졌으면 아무것도 바꾸지 않고 FixDroppedException이다.
-    fun push(task: Task, message: String, fix: TaskFix? = null): Boolean
+    fun push(task: Task, message: String, fix: TaskFix? = null): String?
 
-    // 이 고치기의 commit이 이미 PR에 있는지. push한 뒤 저장하기 전에 끊겼으면 있다. 그 뒤에 사람이 commit을 더했어도 찾는다.
-    fun isPushed(task: Task, fix: TaskFix): Boolean
+    // PR에 이미 있는 이 고치기의 commit. 없으면 null이다. push한 뒤 저장하기 전에 끊겼으면 있다. 그 뒤에 사람이 commit을 더했어도 찾는다.
+    fun findPushed(task: Task, fix: TaskFix): PushedCommit?
 
     // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다. 두면 다음 git이 실패한다.
     fun cleanUp()
@@ -91,3 +92,10 @@ interface WorkspaceManager {
 
 // 작업 공간을 모아 두는 폴더. 설정 ade.workspace.root에서 만든다(AdeConfiguration).
 class WorkspaceRoot(val path: Path)
+
+// 서버가 push한 commit.
+class PushedCommit(
+    val id: String,
+    // commit을 만든 때. 초까지만 안다.
+    val at: Instant,
+)

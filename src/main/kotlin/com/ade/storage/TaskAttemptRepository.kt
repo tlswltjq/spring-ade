@@ -10,10 +10,14 @@ import com.ade.domain.AttemptId
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.BillingType
+import com.ade.domain.CheckOutcome
+import com.ade.domain.CheckRecord
+import com.ade.domain.CheckSkip
 import com.ade.domain.GoalId
 import com.ade.domain.PassedCheck
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
+import com.ade.domain.Verification
 import jakarta.persistence.EntityManager
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -105,11 +109,19 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
-    // 통과한 검증을 저장한다. 다시 검증했으면 앞의 것을 대신한다.
-    fun saveChecks(id: AttemptId, checks: List<PassedCheck>) {
+    // 다시 검증했으면 앞의 것을 대신한다. 무엇을 실행할지도 정하지 못했으면 null이고, 앞의 것을 지운다.
+    fun saveVerification(id: AttemptId, verification: Verification?) {
         val entity: TaskAttemptEntity = taskAttemptJpaRepository.findById(id.value).orElseThrow()
+        entity.verifiedAt = verification?.verifiedAt
+        entity.changedFiles = verification?.changedFiles
+        entity.checkSkip = verification?.skip?.name
         entity.checks.clear()
-        checks.mapTo(entity.checks) { TaskAttemptCheck(it.directory, it.command) }
+        verification?.checks?.mapTo(entity.checks) { TaskAttemptCheck.of(it) }
+        entityManager.flush()
+    }
+
+    fun savePushed(id: AttemptId, commit: String) {
+        taskAttemptJpaRepository.findById(id.value).orElseThrow().pushedCommit = commit
         entityManager.flush()
     }
 
@@ -138,7 +150,15 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
-    private fun toRecord(entity: TaskAttemptEntity) = AttemptRecord(
+    private fun toRecord(entity: TaskAttemptEntity): AttemptRecord {
+        val checks: List<CheckRecord> = entity.checks.map { it.toRecord() }
+        val verification: Verification? = entity.verifiedAt?.let { at -> Verification(at, entity.changedFiles ?: 0, entity.checkSkip?.let { CheckSkip.valueOf(it) }, checks) }
+        // 기록을 남기기 전의 시도에는 통과한 것만 있다.
+        val passed: List<CheckRecord> = if (verification?.isPassed == false) emptyList() else checks.filter { it.outcome == CheckOutcome.PASSED }
+        return toRecord(entity, passed.map { PassedCheck(it.directory, it.command) }, verification)
+    }
+
+    private fun toRecord(entity: TaskAttemptEntity, passed: List<PassedCheck>, verification: Verification?) = AttemptRecord(
         id = AttemptId(entity.attemptId),
         number = entity.attemptNumber,
         status = AttemptStatus.valueOf(entity.status),
@@ -158,9 +178,11 @@ class TaskAttemptRepository(
         finalResponse = entity.finalResponse,
         usage = entity.usageComplete?.let { complete -> AgentUsage(entity.usages.map { it.toUsage() }, complete) },
         quotas = entity.quotas.map { it.toQuota() },
-        checks = entity.checks.map { it.toPassedCheck() },
+        checks = passed,
         rejected = entity.rejected,
         checkFailure = entity.checkFailure,
         fixNumber = entity.fixNumber,
+        verification = verification,
+        pushedCommit = entity.pushedCommit,
     )
 }

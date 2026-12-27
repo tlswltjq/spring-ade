@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class ProjectWorkReader(
+    private val projectRepository: ProjectRepository,
     private val projectWorkRepository: ProjectWorkRepository,
     private val taskSummaryReader: TaskSummaryReader,
     private val workReadinessReader: WorkReadinessReader,
@@ -16,7 +17,6 @@ class ProjectWorkReader(
     private val issueTitles: IssueTitles,
     private val autoMergeReader: AutoMergeReader,
     private val workOverlaps: WorkOverlaps,
-    private val projectRepository: ProjectRepository,
     private val recheckReader: RecheckReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
@@ -77,6 +77,7 @@ class ProjectWorkReader(
             analysisReadiness = workReadinessReader.read(project, AgentWork.ANALYSIS),
             overlaps = workOverlaps.findAll(project.ref, listOf(number))[number].orEmpty(),
             priors = findPriors(project, number),
+            checks = settingsOf(project)?.checks,
         )
     }
 
@@ -88,8 +89,6 @@ class ProjectWorkReader(
             .filterNot { it.blocker?.isStopped == true && it.blocker.task.issueNumber == issueNumber }
     }
 
-    private fun settingsOf(project: Project): ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
-
     private fun readPage(project: Project, stage: TaskStage?, page: Int, find: (Int, Long) -> List<TaskId>): ProjectTasks {
         // 다음 쪽이 있는지 알려고 하나 더 읽는다.
         val ids: List<TaskId> = find(ProjectTasks.PAGE_SIZE + 1, page.toLong() * ProjectTasks.PAGE_SIZE)
@@ -97,6 +96,8 @@ class ProjectWorkReader(
     }
 
     private fun tasksOf(project: Project, numbers: List<Int>): List<TaskSummary> = taskSummaryReader.readAll(projectWorkRepository.findTasksOf(project.id, numbers))
+
+    private fun settingsOf(project: Project): ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
 
     // GitHub에 닿지 않아도 서버에 있는 것은 보여 줄 수 있게, 읽지 못한 이유를 돌려준다.
     private fun <T> readGitHub(read: () -> T): Pair<T?, IssuesUnreadableException?> = try {

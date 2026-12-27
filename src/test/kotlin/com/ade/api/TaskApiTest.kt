@@ -96,7 +96,11 @@ class TaskApiTest(
                 "('att_1', 'five_hour', 0.41, 0.43, 'allowed', '2026-01-01 05:00:00', 'main', '2026-01-01 00:00:30')",
         ).update()
 
-        jdbcClient.sql("insert into task_attempt_check values ('att_1', 1, 'gateway', './gradlew test'), ('att_1', 0, 'auth', './gradlew unitTest')").update()
+        jdbcClient.sql("insert into task_attempt_check (attempt_id, check_order, directory, command) values ('att_1', 1, 'gateway', './gradlew test'), ('att_1', 0, 'auth', './gradlew unitTest')").update()
+
+        // 하나라도 실패했으면 통과한 것도 checks에 넣지 않는다.
+        jdbcClient.sql("update task_attempt set verified_at = '2026-01-01 00:02:00', changed_files = 3 where id = 'att_2'").update()
+        jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', 'make a', 'PASSED', null), ('att_2', 1, 'auth', 'make b', 'FAILED', 'exit 1')").update()
 
         val attempts: JsonNode = json.readTree(get("/tasks/$id").body()).get("attempts")
 
@@ -112,10 +116,11 @@ class TaskApiTest(
                   "quotas":[
                     {"window":"five_hour","firstUtilization":0.410000,"lastUtilization":0.430000,"status":"allowed","resetsAt":"2026-01-01T05:00:00Z"},
                     {"window":"seven_day","firstUtilization":null,"lastUtilization":null,"status":null,"resetsAt":null}],
-                  "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}]},
+                  "checks":[{"directory":"auth","command":"./gradlew unitTest"},{"directory":"gateway","command":"./gradlew test"}],"verification":null},
                  {"id":"att_2","number":2,"fixNumber":0,"status":"RUNNING","agent":"kotlin","agentVersion":null,"model":"m1","resource":"main","resourceReason":null,"billing":"API_KEY",
                   "image":null,"cliVersion":null,"sessionId":null,"startedAt":"2026-01-01T00:01:00Z","finishedAt":null,
-                  "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[]}]
+                  "failureReason":null,"finalResponse":null,"usage":null,"quotas":[],"checks":[],
+                  "verification":{"verifiedAt":"2026-01-01T00:02:00Z","changedFiles":3,"skip":null,"checks":[{"directory":"auth","command":"make a","outcome":"PASSED","reason":null},{"directory":"auth","command":"make b","outcome":"FAILED","reason":"exit 1"}]}}]
                 """,
             ),
             attempts,
