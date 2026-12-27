@@ -78,7 +78,7 @@ class FaultInjectionTest(
         }
         // 답인지는 쓴 때로도 가린다.
         gitHub.datesPullRequestComments = true
-        real.anthropic.behavior = { request -> FakeAnthropic.message("tool_use", if (request["messages"].size() == 1) READ else SUBMIT) }
+        real.anthropic.behavior = { request -> FakeAnthropic.message("tool_use", if (request["messages"].size() == 1) listOf(READ, READ_ISSUE).random() else SUBMIT) }
         start()
         real.waitUntilUp()
         real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
@@ -183,6 +183,10 @@ class FaultInjectionTest(
     }
 
     private fun act() {
+        // 답을 기다리는 작업을 한 번은 취소해, 거둔 질문에도 그렇다고 남기는지 본다.
+        if (real.rows("select id from inquiry where status = 'WITHDRAWN' limit 1").isEmpty()) {
+            real.rows("select id from task where status = 'ASKED' limit 1").singleOrNull()?.let { send("/tasks/${it.single()}/cancel") }
+        }
         val open: List<Int> = gitHub.pullRequests.indices.map { it + 1 }.filter { it !in ended }
         when (random.nextInt(20)) {
             0, 1, 2, 3 -> if (real.rows("select id from task where active = 1").size < 12) comment(++issues, KINDS.random(random))
@@ -437,6 +441,9 @@ class FaultInjectionTest(
         private const val PRIOR_ENDED = "ifnull(prior.status = 'NO_CHANGES' or pr.state = 'MERGED', false)"
 
         private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
+
+        // 처음 맡긴 이슈. 서버의 답이 달려 있어 DB와도 견준다.
+        private val READ_ISSUE: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_issue", mapOf("number" to 10_001))
         private val SUBMIT: Map<String, Any> = FakeAnthropic.toolUse(
             "t2", "submit_plan",
             mapOf(

@@ -75,3 +75,6 @@ jobs:
           docker compose -f docker/compose.yml up -d --wait
       - name: DB와 GitHub를 끊는 테스트
         run: ./gradlew faultTest --no-daemon
+      - name: 실패했으면 서버의 로그
+        if: failure()
+        run: tail -n 1000 /tmp/junit-*/server.log
