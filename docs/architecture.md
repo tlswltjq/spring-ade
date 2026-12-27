@@ -78,7 +78,7 @@ stateDiagram-v2
 
 agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
 
-정해진 때에 도는 일은 `WorkerScheduler`에 있다(지표만 `MetricsScheduler`). 저마다 다른 thread를 쓴다.
+정해진 때에 도는 일은 `WorkerScheduler`에 있다(지표는 `MetricsScheduler`, 프로젝트의 확인은 `VerificationScheduler`). 저마다 다른 thread를 쓴다.
 
 | 일 | 때 |
 | --- | --- |
@@ -90,6 +90,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
+| 프로젝트의 설정 확인(`RunNextVerification`). `ade.mode=app`에서만 돈다 | 끝나고 1초 뒤. 작업과 따로 하나만 돈다 |
 
 ### 이슈에 댓글로 맡길 때
 
@@ -161,6 +162,41 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`).
 5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다.
 
+## 프로젝트의 등록과 확인
+
+`ade.mode=app`이면 저장소를 설정 파일이 아니라 화면이나 API(`/api/v1/projects`)로 등록한다([#186](https://github.com/tlswltjq/spring-ade/issues/186)). 등록하고 활성화하는 데 서버를 다시 켜지 않는다.
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT: 등록
+    DRAFT --> VERIFYING: 첫 설정의 확인을 맡겼다
+    VERIFYING --> DRAFT: 확인이 끝났다, 취소했다
+    DRAFT --> READY: 확인에 성공한 설정을 활성화했다
+    READY --> PAUSED
+    PAUSED --> READY
+    READY --> BLOCKED: 저장소를 볼 권한을 잃었다
+    BLOCKED --> PAUSED: 다시 확인했다
+    PAUSED --> ARCHIVED
+    ARCHIVED --> DRAFT: 되살렸다
+```
+
+허용하는 전이는 `ProjectState.canMoveTo`에 모두 있다.
+
+| 순서 | class | 하는 일 |
+| --- | --- | --- |
+| 1 | `InstallationReader`, `ProjectRegistrar` | 로그인한 사람의 token으로 볼 수 있는 저장소를 읽는다. 등록하기 바로 전에 다시 물어, 그 사람이 관리자인 저장소만 초안으로 만든다. 저장소의 명령은 아직 실행하지 않는다 |
+| 2 | `SettingsSuggester` | 맨 위의 빌드 파일을 읽어 기준 branch, 검증 명령, 실행 환경을 제안한다. 파일을 읽기만 한다 |
+| 3 | `ProjectSettingsWriter` | 설정을 새 버전(`ProjectRevision`)으로 저장한다. 저장한 것은 바뀌지 않는다. 고른 실행 환경의 내용도 함께 남겨, 서버의 설정이 바뀌어도 그대로다 |
+| 4 | `VerificationQueue`, `VerificationRunner` | 사람이 맡긴 확인을 하나씩 꺼내, 기준 branch의 최신 commit에서 모든 검증을 작업과 같은 container로 실행한다. agent를 실행하지 않고, 저장소에 아무것도 쓰지 않는다. 하나가 실패하면 거기서 멈춘다 |
+| 5 | `ProjectActivator` | 마지막 설정의 마지막 확인이 성공했으면 그 설정으로 일을 맡는다. GitHub의 시각을 먼저 읽어, 그 뒤에 쓴 댓글에만 움직인다. 읽지 못하면 활성화하지 않는다 |
+
+- 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인에 성공해도 저절로 바뀌지 않고 사람이 활성화한다.
+- 더 새 설정의 확인을 맡기면 전의 것은 `CANCELED`가 된다. 끝난 확인은 DB가 다시 바꾸지 못하게 막아(`VerificationRepository.end`), 늦게 나온 결과는 버린다.
+- 확인하다가 서버가 멈추면 다시 켤 때 `INTERRUPTED`로 끝낸다. 다시 실행하지 않는다. 기다리던 것은 켠 뒤에 이어서 한다.
+- 확인은 작업의 자리와 상관없이 하나가 따로 돈다. container 하나의 memory(`ade.container.memory`)가 더 든다. 자원의 예산은 쓰지 않는다.
+- 확인의 작업 공간은 `<작업 폴더>/verifications/<확인 id>`다. 끝나면 지우고, 끊겨서 남은 것은 다음 확인이 지운다.
+- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 GitHub에 다시 묻는다.
+
 ## 코드의 배치
 
 | 폴더 | 맡은 것 |
@@ -206,6 +242,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
+- **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
+- **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.
+- **설치하는 명령(`setup`)은 서버의 설정에서만 받는다.** root로 실행하고 밖으로 나가는 길도 막지 않는다. API와 저장소의 파일에서는 `ade.setup-profiles`의 이름만 고를 수 있다.
 - **오래 걸리는 일은 트랜잭션 밖에서 한다.** agent 실행, git, GitHub가 그렇다.
 - **`Exception`을 잡으면 먼저 `rethrowIfInterrupted`를 부른다.** 서버가 멈추는 중이라는 뜻일 수 있다. 실패로 저장하면 다시 켰을 때 이어 가지 않는다.
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
@@ -229,6 +268,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | 저장소의 언어와 도구, 연결할 주소 | 고칠 코드가 없다. `ade.repositories`의 `setup`과 `allowed-hosts`에 적는다 | 설치하는 순서는 `docker/agent/setup/run.sh`, image와 proxy를 만들고 지우는 것은 `DockerEnvironments`다. mise의 버전은 `docker/agent/setup/bin/mise`에 있다. 고치면 `DockerEnvironmentsTest`를 돌린다 |
 | 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 지금은 설정 파일로 만드는 `LocalProjectCatalog`와 `FixedCredentialProvider`뿐이다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
+| 프로젝트가 고를 수 있는 실행 환경 | `ade-local.yml`의 `ade.setup-profiles` | 고친 뒤 서버를 다시 켜고, 프로젝트의 설정을 다시 저장해 확인해야 적용된다 |
+| 등록할 때 제안하는 설정 | `SettingsSuggester` | `SaveProjectSettingsTest`. 저장소의 파일은 읽기만 한다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |

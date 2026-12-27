@@ -463,6 +463,19 @@ ade:
 - `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
 - `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.
 - 라이브러리가 설치되면서 다른 곳에서 파일을 받으면(예: Cypress, Playwright의 browser) 그 주소도 적는다. `docker logs`에서 그 저장소의 proxy가 거절한 주소를 볼 수 있다. proxy의 이름은 `docker ps --filter label=ade.proxy`로 찾는다. git 주소로 적은 의존성은 `github.com`이 있어야 한다.
+- **저장소를 화면에서 등록할 때**(`ade.mode=app`): 저장소마다 적는 대신 `ade.setup-profiles`에 이름을 붙여 적어 두고, 프로젝트의 설정에서 이름을 고른다. 화면에서는 명령을 적을 수 없다. root로 실행하는 명령이라, 서버를 관리하는 사람만 정한다. 고르지 않으면 `ade-agent`를 그대로 쓴다. 프로젝트의 설정에는 저장할 때의 내용이 남으므로, 여기를 고치면 서버를 다시 켠 뒤 설정도 다시 저장한다.
+
+  ```yaml
+  ade:
+    setup-profiles:
+      node-24:                                   # 50자까지의 이름
+        setup: mise use --global node@24
+        allowed-hosts: [registry.npmjs.org]
+      our-image:
+        image: our-ade-agent
+  ```
+
+  등록한 설정이 도는지 확인하는 container는 작업의 것과 따로 하나 더 뜬다. memory가 `ade.container.memory`만큼 더 든다.
 - 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
 - **Go**: 10MB쯤 넘는 라이브러리와 `go.mod`가 정한 다른 버전의 Go는 `proxy.golang.org`가 `storage.googleapis.com`으로 넘겨 준다. `storage.googleapis.com`에서 `Forbidden`으로 실패하면 그 주소도 `allowed-hosts`에 적는다. 누구나 자기 저장 공간을 만들 수 있는 주소라, 필요한 저장소에만 적는다.
 - **Java**: `mise use`로 고른 버전으로 Gradle과 Maven도 돈다. Gradle이 그 버전에서 돌지 못하면(예: Gradle 8과 Java 25) JDK 21로 돌고 compile과 테스트만 그 버전으로 하게 둔다. 저장소의 toolchain이 찾는 자리에 연결하면 된다: `mise install java@temurin-25 && mkdir -p /usr/lib/jvm && ln -s "$(mise where java@temurin-25)" /usr/lib/jvm/25`.
