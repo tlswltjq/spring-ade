@@ -14,5 +14,7 @@ alter table auto_merge
     add column revert_failure varchar(500) after revert_url,
     -- 다음에 볼 때. 하지 못했으면 뒤로 미뤄 다른 것을 막지 않는다.
     add column next_check_at datetime(6) after revert_failure,
+    -- 이때부터 하지 못하고 있다. 해내면 지운다.
+    add column failing_since datetime(6) after next_check_at,
     add constraint ck_auto_merge_after check (after_status is null or (status = 'MERGED' and after_status in ('WATCHING', 'PASSED', 'FAILED', 'UNKNOWN'))),
     add constraint ck_auto_merge_revert check ((revert_url is null and revert_failure is null) or after_status = 'FAILED');

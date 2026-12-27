@@ -66,9 +66,10 @@ class AutoMergeRepository(
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
-    // 병합한 뒤의 CI를 아직 모르는 것이 있는지.
-    fun isWatching(id: ProjectId): Boolean =
-        jdbcClient.sql("select count(*) from auto_merge a join task t on t.id = a.task_id where t.project_id = ? and a.after_status = 'WATCHING'").param(id.value).query(Int::class.java).single() > 0
+    // since 뒤에 병합해 그 뒤의 CI를 아직 모르는 것이 있는지.
+    fun isWatching(id: ProjectId, since: Instant): Boolean =
+        jdbcClient.sql("select count(*) from auto_merge a join task t on t.id = a.task_id where t.project_id = ? and a.after_status = 'WATCHING' and a.updated_at > ?")
+            .params(id.value, since.toDateTime()).query(Int::class.java).single() > 0
 
     // 병합한 뒤의 CI를 아직 모르거나, 되돌리는 PR을 아직 열지 않은 것. 일을 맡지 않는 프로젝트의 것은 보지 않는다. 본 지 오래된 것부터다.
     fun findToWatch(now: Instant, limit: Int): List<AutoMergeState> = jdbcClient.sql(
@@ -79,8 +80,15 @@ class AutoMergeRepository(
         """,
     ).params(now.toDateTime(), limit).query { row, _ -> toState(row) }.list()
 
-    fun postpone(id: TaskId, until: Instant) {
-        jdbcClient.sql("update auto_merge set next_check_at = ? where task_id = ?").params(until.toDateTime(), id.value).update()
+    // 보았다. 아직 할 것이 남았으면 다음에 다시 본다.
+    fun markWatched(id: TaskId, now: Instant) {
+        jdbcClient.sql("update auto_merge set next_check_at = ?, failing_since = null where task_id = ?").params(now.toDateTime(), id.value).update()
+    }
+
+    // 하지 못했다. until에 다시 본다. 언제부터 하지 못하고 있는지 돌려준다.
+    fun postpone(id: TaskId, now: Instant, until: Instant): Instant {
+        jdbcClient.sql("update auto_merge set next_check_at = ?, failing_since = coalesce(failing_since, ?) where task_id = ?").params(until.toDateTime(), now.toDateTime(), id.value).update()
+        return jdbcClient.sql("select failing_since from auto_merge where task_id = ?").param(id.value).query { row, _ -> checkNotNull(row.instant("failing_since")) }.single()
     }
 
     fun saveAfter(id: TaskId, after: AfterMerge) {

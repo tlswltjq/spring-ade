@@ -38,8 +38,8 @@ class MergeWatcher(
     fun watch() = autoMergeRepository.findToWatch(Instant.now(clock), BATCH).forEach {
         val task: Task = taskReader.read(it.taskId)
         try {
-            autoMergeRepository.postpone(task.id, Instant.now(clock))
             if (it.after == AfterMerge.WATCHING) check(task, it) else openRevert(task, it)
+            autoMergeRepository.markWatched(task.id, Instant.now(clock))
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 되풀이될 수 있어 stack trace는 남기지 않는다.
@@ -48,11 +48,12 @@ class MergeWatcher(
         }
     }
 
-    // GitHub에 닿지 않으면 잠시 뒤에 다시 한다. 하루가 지나도 하지 못하면 그만둔다.
+    // GitHub에 닿지 않으면 잠시 뒤에 다시 한다. 하루 동안 하지 못하면 그만둔다.
     private fun postpone(task: Task, state: AutoMergeState) {
         val now: Instant = Instant.now(clock)
+        val since: Instant = autoMergeRepository.postpone(task.id, now, now.plus(RETRY_DELAY))
         when {
-            state.updatedAt.isAfter(now.minus(CI_LIMIT)) -> autoMergeRepository.postpone(task.id, now.plus(RETRY_DELAY))
+            since.isAfter(now.minus(RETRY_LIMIT)) -> {}
             state.after == AfterMerge.WATCHING -> autoMergeRepository.saveAfter(task.id, AfterMerge.UNKNOWN)
             else -> finishRevert(task, checkNotNull(state.mergeCommit), url = null, "하루 동안 GitHub에 닿지 않았습니다.")
         }
@@ -61,7 +62,7 @@ class MergeWatcher(
     private fun check(task: Task, state: AutoMergeState) {
         val now: Instant = Instant.now(clock)
         fun isPast(limit: Duration): Boolean = state.updatedAt.isBefore(now.minus(limit))
-        val after: AfterMerge? = when (ciRuns.readPushStatus(task.repository, checkNotNull(state.mergeCommit))) {
+        val after: AfterMerge? = when (ciRuns.readPushStatus(task.repository, task.baseBranch, checkNotNull(state.mergeCommit))) {
             CiStatus.FAILED -> AfterMerge.FAILED
             // 다른 workflow가 아직 시작하지 않았을 수 있다.
             CiStatus.PASSED -> AfterMerge.PASSED.takeIf { isPast(SETTLE_TIME) }
@@ -110,9 +111,9 @@ class MergeWatcher(
     private fun revert(task: Task, commit: String, branch: String): Revert {
         // 연 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
         pullRequests.find(task.repository, branch)?.let { return Revert(url = it) }
-        if (isRecovered(task, commit)) return Revert(failure = "그사이 기준 branch의 CI가 다시 통과했습니다.")
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         return try {
+            if (isRecovered(task, commit)) return Revert(failure = "그사이 기준 branch의 CI가 다시 통과했습니다.")
             when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, number, commit))) {
                 RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, number), pullRequestWriter.revertBody(task, number, commit)))
                 is RevertPush.Failed -> Revert(failure = pushed.reason)
@@ -135,10 +136,10 @@ class MergeWatcher(
     // 연 PR의 주소나 열지 않은 이유.
     private class Revert(val url: String? = null, val failure: String? = null)
 
-    // 프로젝트를 멈췄거나 서버가 꺼져 있던 사이에 사람이 고쳤을 수 있다. 고친 것까지 되돌리지 않는다.
+    // 프로젝트를 멈췄거나 서버가 꺼져 있던 사이에 사람이 고쳤거나 CI를 다시 돌렸을 수 있다. 고친 것까지 되돌리지 않는다.
     private fun isRecovered(task: Task, commit: String): Boolean {
         val latest: String = pullRequests.compareToBase(task.repository, task.baseBranch, commit).baseCommit
-        return latest != commit && ciRuns.readPushStatus(task.repository, latest) == CiStatus.PASSED
+        return ciRuns.readPushStatus(task.repository, task.baseBranch, latest) == CiStatus.PASSED
     }
 
     private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
@@ -151,10 +152,11 @@ class MergeWatcher(
         private const val BATCH = 50
         private val SETTLE_TIME: Duration = Duration.ofMinutes(10)
 
-        // 이만큼 지나도 시작하지 않으면 기준 branch에는 CI가 없는 저장소로 본다. 그동안 다음 PR을 병합하지 않으므로(AutoMerger) 길게 두지 않는다.
-        private val CI_START_LIMIT: Duration = Duration.ofMinutes(10)
+        // 이만큼 지나도 시작하지 않으면 기준 branch에는 CI가 없는 저장소로 본다.
+        private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
         private val CI_LIMIT: Duration = Duration.ofDays(1)
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
+        private val RETRY_LIMIT: Duration = Duration.ofDays(1)
         private const val MAX_REASON_LENGTH = 500
     }
 }

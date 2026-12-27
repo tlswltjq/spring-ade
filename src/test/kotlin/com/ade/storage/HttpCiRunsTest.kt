@@ -49,9 +49,13 @@ class HttpCiRunsTest {
     @Test
     @DisplayName("기준 branch의 CI는 push로 돈 것만 본다. 예약이나 댓글로 돈 것이 실패해도 상관없다")
     fun readsPushRuns() {
-        fun read(vararg runs: String): CiStatus? = HttpCiRuns(serve(200, """{"workflow_runs":[${runs.joinToString(",")}]}"""), ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "c1")
-        assertEquals(CiStatus.PASSED, read(run(1, conclusion = "success", event = "push"), run(2, conclusion = "failure", event = "schedule")))
-        assertNull(read(run(2, conclusion = "skipped", event = "issue_comment")))
+        val queries: MutableList<String> = mutableListOf()
+        val api: GitHubApi = serve { address ->
+            queries += address.rawQuery
+            200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
+        }
+        assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "release/1&2", "c1"))
+        assertEquals("head_sha=c1&per_page=100&event=push&branch=release%2F1%262", queries.single())
     }
 
     @Test

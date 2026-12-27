@@ -25,7 +25,7 @@ class HttpCiRuns(
 
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit))
 
-    override fun readPushStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit).filter { it.event == "push" })
+    override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit, "&event=push&branch={branch}", branch))
 
     private fun statusOf(runs: List<RunJson>): CiStatus? =
         when {
@@ -61,8 +61,8 @@ class HttpCiRuns(
 
     // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
-    private fun findRuns(gitHub: RepositoryApi, commit: String): List<RunJson> =
-        gitHub.get("/actions/runs?head_sha=$commit&per_page=100", object : ParameterizedTypeReference<RunsJson>() {}).runs
+    private fun findRuns(gitHub: RepositoryApi, commit: String, filter: String = "", vararg values: String): List<RunJson> =
+        gitHub.get("/actions/runs?head_sha=$commit&per_page=100$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
             .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
 
@@ -100,8 +100,8 @@ class HttpCiRuns(
         return (if (hasError) untilError else rest).text()
     }
 
-    private fun <T : Any> RepositoryApi.get(path: String, type: ParameterizedTypeReference<T>): T = rest.get().uri(path).exchange { _, response ->
-        check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+    private fun <T : Any> RepositoryApi.get(path: String, type: ParameterizedTypeReference<T>, vararg values: String): T = rest.get().uri(path, *values).exchange { _, response ->
+        if (response.statusCode.value() != 200) throw response.failure()
         checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
     }
 

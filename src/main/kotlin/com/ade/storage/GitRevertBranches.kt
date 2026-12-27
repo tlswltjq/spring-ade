@@ -5,6 +5,7 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RevertBranches
 import com.ade.domain.RevertPush
+import com.ade.domain.TaskPreparationException
 import java.nio.file.Path
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -20,7 +21,13 @@ class GitRevertBranches(
 
     override fun push(repository: RepositoryRef, baseBranch: String, mergeCommit: String, branch: String, message: String): RevertPush = clones.locking(repository) {
         val clone: Path = clones.path(repository)
-        val base: String = clones.git.run(clone, "rev-parse", clones.fetch(repository, baseBranch)).trim()
+        val fetched: String = try {
+            clones.fetch(repository, baseBranch)
+        } catch (e: TaskPreparationException) {
+            if (e.cause is CommandTimeoutException) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
+            throw e
+        }
+        val base: String = clones.git.run(clone, "rev-parse", fetched).trim()
         // 모르는 option을 넣은 git은 129로 끝나 서버를 멈추는 신호와 가릴 수 없다. 먼저 본다.
         val version: MatchResult? = VERSION.find(clones.git.run(clone, "version"))
         val (major: Int, minor: Int) = version?.destructured?.toList()?.map { it.toInt() } ?: listOf(0, 0)

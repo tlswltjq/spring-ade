@@ -5,8 +5,8 @@ interface CiRuns {
     // 그 commit의 CI가 지금 어떤지. 아직 없으면 null이다.
     fun readStatus(repository: RepositoryRef, commit: String): CiStatus?
 
-    // branch에 push해 돌린 CI만 본다. 정해 둔 시각이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록되는데, 그 코드와 상관없이 실패한다.
-    fun readPushStatus(repository: RepositoryRef, commit: String): CiStatus?
+    // 그 branch에 push해 돌린 CI만 본다. 정해 둔 시각이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록되는데, 그 코드와 상관없이 실패한다.
+    fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus?
 
     // 실패한 job과 그 로그. CI가 FAILED일 때 부른다.
     fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob>

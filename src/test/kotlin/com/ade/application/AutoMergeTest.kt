@@ -555,14 +555,14 @@ class AutoMergeTest(
         track()
         assertEquals("WATCHING", after(second))
         ciRuns.status = { null }
-        merged(second, minutesAgo = 9)
+        merged(second, minutesAgo = 29)
         track(0)
         assertEquals("WATCHING", after(second))
-        merged(second, minutesAgo = 11)
+        merged(second, minutesAgo = 31)
         track(0)
         assertEquals("UNKNOWN", after(second))
         assertTrue(getAutoMerge.execute(viewer, project.id).enabled)
-        assertEquals("2 2 0 0 2", with(getAutoMergeResults.execute(viewer, project.id).counts) { "$merged $mergedByServer $passedAfter $failedAfter $unknownAfter" })
+        assertEquals("2 2 0 0 1", with(getAutoMergeResults.execute(viewer, project.id).counts) { "$merged $mergedByServer $passedAfter $failedAfter $unknownAfter" })
     }
 
     @Test
@@ -582,11 +582,11 @@ class AutoMergeTest(
         jdbcClient.sql("update auto_merge set merge_commit = 'stuck' where task_id = ?").param(stuck.value).update()
         val other: TaskId = merge(testProjects.create(viewer).also { save(it) }, issue = 3)
         ciRuns.status = { if (it == "stuck") throw GitHubUnavailableException("닿지 않는다") else CiStatus.PASSED }
-        fun age(hours: Long) = jdbcClient.sql("update auto_merge set updated_at = ?, next_check_at = updated_at where after_status = 'WATCHING'").param(LocalDateTime.now(ZoneOffset.UTC).minusHours(hours)).update()
-        age(hours = 1)
+        // 오래전에 병합했어도 처음 하지 못한 때부터 센다.
+        jdbcClient.sql("update auto_merge set updated_at = ?, next_check_at = updated_at where after_status = 'WATCHING'").param(LocalDateTime.now(ZoneOffset.UTC).minusHours(30)).update()
         track()
         assertEquals("WATCHING PASSED", "${after(stuck)} ${after(other)}")
-        age(hours = 25)
+        jdbcClient.sql("update auto_merge set failing_since = ?, next_check_at = updated_at where after_status = 'WATCHING'").param(LocalDateTime.now(ZoneOffset.UTC).minusHours(25)).update()
         track()
         assertEquals("UNKNOWN", after(stuck))
     }
