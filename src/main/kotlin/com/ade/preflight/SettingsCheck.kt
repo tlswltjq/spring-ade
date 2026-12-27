@@ -2,7 +2,9 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.LoginConfiguration
 import com.ade.UnknownSettings
+import com.ade.domain.AdeMode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -19,8 +21,8 @@ class SettingsCheck(
 
     fun run(): List<Finding> {
         if (settings.problem != null) return listOf(settings.problem)
-        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others() + unknown()
-        return findings.ifEmpty { listOf(ok("저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + login() + others() + unknown()
+        return findings.ifEmpty { listOf(ok(if (properties.mode == AdeMode.APP) "GitHub로 로그인, 자원 ${properties.resources.size}개" else "저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
     }
 
     private fun file(): List<Finding> {
@@ -38,6 +40,8 @@ class SettingsCheck(
         else listOf(warn("worker가 꺼져 있습니다(ade.worker.enabled). 작업을 접수만 하고 실행하지 않습니다. 아래는 실행할 때를 기준으로 봅니다.", "실행하려면 그 줄을 지웁니다."))
 
     private fun repositories(): List<Finding> {
+        // 화면에서 등록한다.
+        if (properties.mode == AdeMode.APP) return emptyList()
         val fix = "ade-local.yml의 ade.repositories를 고칩니다."
         if (properties.repositories.isEmpty()) return listOf(fail("작업을 맡길 저장소가 없습니다.", fix))
         val each: List<Finding> = properties.repositories.mapNotNull { repository ->
@@ -67,7 +71,11 @@ class SettingsCheck(
         if (problem == null || each.any { it.level == Level.FAIL }) emptyList() else listOf(fail(problem, fix))
 
     private fun gitHub(): List<Finding> =
-        listOfNotNull(problemOf { gitHubCredentials(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+        if (properties.mode == AdeMode.APP) emptyList()
+        else listOfNotNull(problemOf { gitHubCredentials(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+
+    private fun login(): List<Finding> =
+        if (properties.mode == AdeMode.APP) LoginConfiguration().problems(properties).map { fail(it, "docs/running.md의 \"GitHub App으로 켜기\"를 보고 ade-local.yml의 ade.app을 고칩니다.") } else emptyList()
 
     private fun others(): List<Finding> = listOfNotNull(
         problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },

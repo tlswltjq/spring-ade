@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.AdeMode
 import com.ade.domain.Check
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
@@ -36,6 +37,7 @@ class GitHubCheck(
     private val clock: Clock,
 ) {
     fun run(): List<Finding> {
+        if (settings.properties.mode == AdeMode.APP) return listOf(skipped("저장소마다의 권한은 화면에서 등록할 때 봅니다."))
         val credentials: GitHubCredentialProvider = try {
             AdeConfiguration().gitHubCredentials(settings.properties)
         } catch (e: IllegalArgumentException) {
