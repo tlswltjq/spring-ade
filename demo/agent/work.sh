@@ -11,6 +11,8 @@ think() { for ((i = 0; i < $1 * 10; i++)); do sleep 0.1; done; }
 
 # 말에는 큰따옴표와 줄바꿈을 넣지 않는다. JSON에 그대로 들어간다.
 finish() { quota 0.43 allowed; result success false ",\"result\":\"(가짜 agent) $1\""; exit 0; }
+# 바꿀 것이 없으면 근거를 정한 모양으로 함께 적는다(AgentNoChange). $1은 근거로 드는 파일이다.
+already() { finish "이미 되어 있어 바꿀 것이 없다.\\n\\n\`\`\`ade-no-change\\n{\\\"result\\\": \\\"ALREADY_DONE\\\", \\\"evidence\\\": [\\\"$1:1\\\"]}\\n\`\`\`"; }
 
 # 이슈의 일을 할 때와 PR을 고칠 때 제목이 다르다(PromptWriter).
 issue="$(sed -nE 's/^# (할 일:|배경: 이 PR이 맡은) 이슈 #([0-9]+)$/\2/p' <<<"$prompt" | head -1)"
@@ -42,7 +44,7 @@ fi
 case "$issue" in
     101)
         begin; think 20
-        grep -q 50000 shipping.sh && finish "이미 되어 있어 바꿀 것이 없다."
+        grep -q 50000 shipping.sh && already shipping.sh
         cat > shipping.sh <<'END'
 # 주문 금액(원)을 받아 배송비(원)를 출력한다.
 amount="$1"
@@ -63,7 +65,7 @@ END
         fi
         rm "$mark"
         begin; think 10
-        grep -q number receipt.sh && finish "이미 되어 있어 바꿀 것이 없다."
+        grep -q number receipt.sh && already receipt.sh
         cat > receipt.sh <<'END'
 # 주문 금액(원)과 주문 번호를 받아 영수증 한 줄을 출력한다.
 amount="$1"

@@ -65,7 +65,7 @@ class GoalPublisher(
         val repository: RepositoryRef = findWritable(slot) ?: return false
         try {
             if (!settle(target, slot, repository)) return false
-            goalIssues.close(repository, read(target)?.publication?.number ?: return true)
+            goalIssues.close(repository, read(target)?.publication?.number ?: return true, slot.isDone)
         } catch (e: GitHubUnavailableException) {
             rethrowIfInterrupted(e)
             log.warn("이슈를 닫지 못했다. 나중에 다시 한다: repo={}, {}, {}", repository.name, target, e.message)
@@ -155,6 +155,9 @@ class GoalPublisher(
     // 읽은 때의 값.
     private class Slot(val goal: Goal, val issue: GoalIssue?) {
         val publication: IssuePublication get() = issue?.issue ?: goal.issue
+
+        // 하지 못한 이슈를 끝낸 것으로 닫지 않는다.
+        val isDone: Boolean get() = if (issue == null) goal.status == GoalStatus.DONE else issue.status == GoalIssueStatus.DONE
 
         val canCreate: Boolean
             get() = publication.number == null && publication.requestedAt == null && goal.status.isRunnable && (issue == null || (issue.status == GoalIssueStatus.OPEN && goal.issue.number != null))

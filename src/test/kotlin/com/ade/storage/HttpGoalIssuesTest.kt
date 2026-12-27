@@ -50,12 +50,16 @@ class HttpGoalIssuesTest {
 
         assertEquals("제목 \"하나\"", gitHub.titles[number])
         assertEquals("$MARK\n본문", gitHub.issues[number])
-        repeat(2) { issues.close(SAMPLE, number) }
+        repeat(2) { issues.close(SAMPLE, number, done = true) }
         assertEquals(setOf(number), gitHub.closedIssues.toSet())
-        issues.close(SAMPLE, 999)
+        assertEquals(emptySet<Int>(), gitHub.notPlannedIssues.toSet())
+        // 하지 못한 이슈는 끝낸 것으로 닫지 않는다.
+        issues.close(SAMPLE, number, done = false)
+        assertEquals(setOf(number), gitHub.notPlannedIssues.toSet())
+        issues.close(SAMPLE, 999, done = true)
         listOf(301, 410).forEach { status ->
             answer(status)
-            issues.close(SAMPLE, number)
+            issues.close(SAMPLE, number, done = true)
         }
     }
 
@@ -68,7 +72,7 @@ class HttpGoalIssuesTest {
             assertTrue(reason.endsWith("(GitHub의 답: Issues has been disabled in this repository.)"), reason)
         }
         answer(403, "{}")
-        assertThrows(IssueRefusedException::class.java) { issues.close(SAMPLE, 1) }
+        assertThrows(IssueRefusedException::class.java) { issues.close(SAMPLE, 1, done = true) }
 
         fun assertUnknown(status: Int, body: String = "{}", vararg headers: Pair<String, String>) {
             answer(status, body, *headers)
@@ -87,7 +91,7 @@ class HttpGoalIssuesTest {
         gitHub.close()
         assertThrows(GitHubUnavailableException::class.java) { issues.create(SAMPLE, "제목", MARK) }
         assertThrows(GitHubUnavailableException::class.java) { issues.findByMark(SAMPLE, MARK, Instant.now()) }
-        assertThrows(GitHubUnavailableException::class.java) { issues.close(SAMPLE, 1) }
+        assertThrows(GitHubUnavailableException::class.java) { issues.close(SAMPLE, 1, done = true) }
     }
 
     @Test
@@ -113,7 +117,7 @@ class HttpGoalIssuesTest {
         repeat(100) { issues.create(SAMPLE, "다른 것", "본문 $MARK") }
         val first: Int = issues.create(SAMPLE, "제목", "$MARK\n본문")
         issues.create(SAMPLE, "제목", "$MARK\n본문")
-        issues.close(SAMPLE, first)
+        issues.close(SAMPLE, first, done = true)
         requests.clear()
 
         assertEquals(first, issues.findByMark(SAMPLE, MARK, since))

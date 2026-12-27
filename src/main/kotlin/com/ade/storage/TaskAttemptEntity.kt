@@ -93,6 +93,9 @@ class TaskAttemptEntity(
     @Column(name = "rejected", nullable = false)
     var rejected: Boolean = false,
 
+    @Column(name = "found_no_changes", nullable = false)
+    var foundNoChanges: Boolean = false,
+
     @Column(name = "check_failure", columnDefinition = "mediumtext")
     var checkFailure: String? = null,
 

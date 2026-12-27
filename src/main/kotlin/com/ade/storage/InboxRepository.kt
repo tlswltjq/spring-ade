@@ -47,7 +47,7 @@ class InboxRepository(
     private fun analyses(workspace: WorkspaceId?): String = "analysis a where a.id in (${ProjectSql.UNDECIDED}) and ${ProjectSql.active("a", workspace)}"
 
     // 고치다 실패했어도 PR이 이미 끝났거나, 실패한 뒤 같은 일을 다른 작업이 맡았으면 할 일이 없다.
-    // 앞의 작업이 실패해 여기에 있으면 뒤의 작업은 넣지 않는다. 앞의 것을 취소했거나, 그 PR이 닫혔거나, 앞의 일을 다른 작업이 맡았는데 아직 옛것을 기다리면 넣는다(PriorTask.isStopped).
+    // 앞의 작업이 실패해 여기에 있으면 뒤의 작업은 넣지 않는다. 앞의 것을 취소했거나, 바꿀 것이 없다는데 확인하지 못했거나, 그 PR이 닫혔거나, 앞의 일을 다른 작업이 맡았는데 아직 옛것을 기다리면 넣는다(PriorTask.isStopped).
     // Goal의 작업은 실패해도 Goal이 다시 하거나 사람에게 묻는다(GoalAdvancer). Goal이 끝났거나 멈췄는데 PR이 열려 있을 때만 넣는다.
     private fun stoppedTasks(workspace: WorkspaceId?): String =
         """
@@ -55,7 +55,7 @@ class InboxRepository(
          where ${ProjectSql.active("t", workspace)}
            and (t.goal_id is null or (p.state = 'OPEN' and t.goal_id in (select g.id from goal g where g.status in ('DONE', 'STOPPED'))))
            and ((t.status = 'FAILED' and (p.state = 'OPEN' or (p.task_id is null and not exists (${replacing("t")}))))
-             or (t.status = 'QUEUED' and (prior_pr.state = 'CLOSED' or (prior_pr.task_id is null and (prior.status = 'CANCELED' or (prior.status = 'FAILED' and exists (${replacing("prior")})))))))
+             or (t.status = 'QUEUED' and (prior_pr.state = 'CLOSED' or (prior_pr.task_id is null and (prior.status = 'CANCELED' or prior.no_change_result in ${TaskSql.UNDECIDED} or (prior.status = 'FAILED' and exists (${replacing("prior")})))))))
         """
 
     // 자동 병합이 꺼졌거나 사람에게 넘긴 열린 PR. 고치다 취소한 것은 자동 병합도 보지 않는다(AutoMerger). CI가 도는 동안은 결과를 기다린다.
@@ -100,6 +100,6 @@ class InboxRepository(
 
     companion object {
         // PriorTask.isStopped와 같아야 한다.
-        private const val OTHER_STOPPED = "coalesce(other_pr.state = 'CLOSED', other.status in ('FAILED', 'CANCELED'))"
+        private const val OTHER_STOPPED = "coalesce(other_pr.state = 'CLOSED', other.status in ('FAILED', 'CANCELED') or coalesce(other.no_change_result in ${TaskSql.UNDECIDED}, false))"
     }
 }

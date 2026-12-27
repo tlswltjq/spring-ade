@@ -12,6 +12,9 @@ class PriorTaskReader(
     private val pullRequestRepository: PullRequestRepository,
     private val taskBoardRepository: TaskBoardRepository,
 ) {
+    // 그 작업이 끝나기를 기다리는 작업의 수. 그 뒤로 이어진 것은 세지 않는다.
+    fun countWaiting(id: TaskId): Int = taskRepository.findWaitingFor(listOf(id)).count { it.status == TaskStatus.QUEUED }
+
     // 바로 앞의 작업이 아니라 이어진 것의 맨 앞이다. 다른 작업을 기다리지 않는 작업은 결과에 없다.
     fun findBlockers(tasks: List<Task>): Map<TaskId, PriorTask> {
         val blocked: Set<TaskId> = taskBoardRepository.findBlocked(tasks.map { it.id })
@@ -37,9 +40,9 @@ class PriorTask(
 ) {
     // 뒤의 작업을 시작할 수 있다. TaskSql.PRIOR_ENDED와 같아야 한다.
     val isDone: Boolean
-        get() = task.status == TaskStatus.NO_CHANGES || pullRequestState == PullRequestState.MERGED
+        get() = (task.status == TaskStatus.NO_CHANGES && !task.isUndecided) || pullRequestState == PullRequestState.MERGED
 
-    // 그대로 두면 끝나지 않아 뒤의 작업도 시작하지 않는다. PR이 열려 있으면 고치다 실패했어도 병합할 수 있다.
+    // 그대로 두면 끝나지 않아 뒤의 작업도 시작하지 않는다. 바꿀 것이 없다는데 확인하지 못한 것도 사람이 정하거나 다시 맡겨야 한다. PR이 열려 있으면 고치다 실패했어도 병합할 수 있다.
     val isStopped: Boolean
-        get() = pullRequestState == PullRequestState.CLOSED || (pullRequestState == null && (task.status == TaskStatus.FAILED || task.status == TaskStatus.CANCELED))
+        get() = pullRequestState == PullRequestState.CLOSED || (pullRequestState == null && (task.status == TaskStatus.FAILED || task.status == TaskStatus.CANCELED || task.isUndecided))
 }

@@ -103,4 +103,6 @@ class TaskDetail(
     val title: String?,
     // 프로젝트가 일을 맡지 않는 이유. 맡고 있으면 없다.
     val hold: ProjectHold? = null,
+    // 이 작업이 끝나기를 기다리는 작업의 수.
+    val waitingTasks: Int = 0,
 )

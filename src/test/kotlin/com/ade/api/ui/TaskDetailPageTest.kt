@@ -268,6 +268,37 @@ class TaskDetailPageTest(
     }
 
     // 지금의 단계는 []로 묶는다.
+    @Test
+    @DisplayName("바꾼 것 없이 끝난 작업은 어디까지 확인했는지 보여 준다. 확인하지 못했으면 끝난 것으로 할 수 있고, 기다리는 작업의 화면은 왜 멈췄고 어떻게 이어 가는지 말한다")
+    fun showsNoChange() {
+        insert("tsk_old", 9, "NO_CHANGES")
+        assertFalse("id=\"no-change\"" in client.get("/ui/tasks/tsk_old").html)
+        assertEquals("303 /ui/tasks/tsk_old?error=ADE-087".substring(4), post("/ui/tasks/tsk_old/accept").substringAfter(' ').substringAfter(port.toString()))
+
+        insert("tsk_1", 1, "NO_CHANGES")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        jdbcClient.sql("update task set no_change_result = 'UNCONFIRMED', no_change_note = '<b>검증</b>이 실패했습니다.', no_change_reason = '<i>이미</i> 있다', no_change_evidence = 'a.kt:1 하나\nb.kt' where id = 'tsk_1'").update()
+        val page: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("No changes Unconfirmed", page.lines.last { it.startsWith("No changes") })
+        listOf("바꿀 것이 없다는 것을 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
+        assertFalse("<b>검증" in page.html || "<i>이미" in page.html)
+        assertTrue("작업 1개가 이 작업을 기다리느라 시작하지 못하고 있습니다." in page.text, page.text)
+        assertEquals(listOf("accept"), buttons(page))
+
+        val waiting: Page = client.get("/ui/tasks/tsk_2")
+        assertTrue("앞의 작업(#1)이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다. 그대로 두면 시작하지 않습니다." in waiting.line("멈춘 까닭"), waiting.text)
+        assertTrue("Mark as done을 누르거나, 그 이슈에 /ade로 다시 맡기면 이어 갑니다." in waiting.text, waiting.text)
+        assertEquals("/ui/tasks/tsk_1", waiting.href("stopped-by"))
+        assertTrue("Stuck: 앞의 작업(#1)이 바꾼 것 없이" in client.get("/ui/tasks").text)
+
+        repeat(2) { assertTrue(post("/ui/tasks/tsk_1/accept").endsWith("/ui/tasks/tsk_1")) }
+        val accepted: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("No changes Marked as done", accepted.lines.last { it.startsWith("No changes") })
+        assertTrue("방금 끝난 것으로 했습니다." in accepted.lines && "<b>검증</b>이 실패했습니다." in accepted.lines, accepted.text)
+        assertEquals(emptyList<String>(), buttons(accepted))
+        assertEquals("차례를 기다립니다.", client.get("/ui/tasks/tsk_2").line("차례"))
+    }
+
     private fun steps(page: Page): List<String> = Regex("<li([^>]*)>(.*?)</li>", RegexOption.DOT_MATCHES_ALL).findAll(page.html.substringAfter("<ol class=\"flow\">").substringBefore("</ol>"))
         .map { it.groupValues[1] to it.groupValues[2].replace(Regex("<[^>]*>"), " ").trim().replace(Regex("\\s+"), " ") }
         .map { (attributes: String, text: String) -> if ("aria-current=\"step\"" in attributes) "[$text]" else text }.toList()

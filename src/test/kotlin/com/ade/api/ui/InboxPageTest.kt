@@ -268,6 +268,32 @@ class InboxPageTest(
     }
 
     @Test
+    @DisplayName("앞의 작업이 바꿀 것이 없는지 확인하지 못한 채 끝났으면 기다리는 작업을 보여 준다. 끝난 것으로 하면 사라진다. 누가 했는지 남긴다")
+    fun showsWaitingForUnconfirmed() {
+        val prior: String = insert(1, "NO_CHANGES")
+        insert(2, "QUEUED", after = prior)
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+        jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다' where id = ?").param(prior).update()
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Stopped 1"), groups(page))
+        assertTrue("앞의 작업(#1)이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다." in page.text, page.text)
+        // 실패한 작업을 대신 맡았지만 확인하지 못한 것이다. 나중에 끝난 것이 옛 실패를 대신한다.
+        insert(1, "FAILED", minutesAgo = 5)
+        assertEquals(listOf("Stopped 1"), groups(client.get("/ui/inbox")))
+
+        val open: Page = client.get("/ui/tasks/$prior")
+        fun move(state: String) = jdbcClient.sql("update project set state = ? where id = ?").params(state, project.id.value).update()
+        move("BLOCKED")
+        assertFalse("id=\"accept\"" in client.get("/ui/tasks/$prior").html)
+        assertEquals("/ui/tasks/$prior?error=ADE-002", click(open, "accept"))
+        // 멈춰 둔 프로젝트에서는 할 수 있다.
+        move("PAUSED")
+        assertEquals("/ui/tasks/$prior", click(client.get("/ui/tasks/$prior"), "accept"))
+        assertTrue("방금 ${viewer.login}이(가) 끝난 것으로 했습니다." in client.get("/ui/tasks/$prior").text)
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+    }
+
+    @Test
     @DisplayName("50개까지만 보여 주고 수는 모두 센다")
     fun limitsRows() {
         (1..52).forEach { insert(it, "FAILED", minutesAgo = 100 - it) }

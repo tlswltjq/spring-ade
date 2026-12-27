@@ -423,6 +423,24 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("바꿀 것이 없는지 확인하지 못한 작업을 끝난 것으로 하면 200이고, 두 번 해도 같다. 그런 작업이 아니면 409 ADE-087이다")
+    fun acceptsNoChange() {
+        val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
+        assertTrue(json.readTree(get("/tasks/$id").body()).get("noChange").isNull)
+        for (status: String in listOf("QUEUED", "FAILED", "NO_CHANGES")) {
+            jdbcClient.sql("update task set status = ?").param(status).update()
+            assertProblem(post("", "/tasks/$id/accept"), 409, "ADE-087")
+        }
+        jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다', no_change_evidence = 'a.kt'").update()
+        assertEquals("EXPLAINED 글로 답했다 a.kt", json.readTree(get("/tasks/$id").body()).get("noChange").let { "${it["result"].asString()} ${it["note"].asString()} ${it["evidence"][0].asString()}" })
+        repeat(2) {
+            val response: HttpResponse<String> = post("", "/tasks/$id/accept")
+            assertEquals("200 NO_CHANGES ACCEPTED", json.readTree(response.body()).let { "${response.statusCode()} ${it["status"].asString()} ${it["noChange"]["result"].asString()}" })
+        }
+        assertProblem(post("", "/tasks/tsk_none/accept"), 404, "ADE-003")
+    }
+
+    @Test
     @DisplayName("설정에 없는 저장소는 422 ADE-002로 거절하고 저장하지 않는다")
     fun rejectsRepositoryNotAllowed() {
         // 대소문자가 다른 이름도 설정에 없는 저장소다.

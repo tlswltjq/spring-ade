@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- 바꾼 것 없이 끝난 작업을 서버가 어디까지 확인했는지. 작업의 화면이 쓴다. panel은 NoChangePanel이다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<section th:fragment="panel(panel)" id="no-change" aria-labelledby="no-change-title">
+  <!--/*@thymesVar id="panel" type="com.ade.api.ui.NoChangePanel"*/-->
+  <h2 id="no-change-title">No changes <span class="badge" th:classappend="|tone-${panel.badge.tone}|" th:text="${panel.badge.label}">Unconfirmed</span></h2>
+  <p th:text="${panel.summary}">바꿀 것이 없다는 것을 확인하지 못했습니다.</p>
+  <pre id="no-change-note" class="prose" th:text="${panel.note}">서버가 확인한 것</pre>
+  <th:block th:unless="${panel.evidence.isEmpty()}">
+    <h3>Evidence</h3>
+    <ul><li th:each="item : ${panel.evidence}"><code th:text="${item}">src/Login.kt:12 이미 확인한다</code></li></ul>
+  </th:block>
+  <th:block th:if="${panel.reason != null}">
+    <h3>Reason from the agent</h3>
+    <pre id="no-change-reason" class="prose" th:text="${panel.reason}">agent가 적은 까닭</pre>
+  </th:block>
+  <p th:if="${panel.accepted != null}" th:text="${panel.accepted}">방금 끝난 것으로 했습니다.</p>
+  <p th:if="${panel.next != null}" th:text="${panel.next}">작업 1개가 이 작업을 기다리느라 시작하지 못하고 있습니다.</p>
+  <form method="post" th:if="${panel.acceptable}" th:action="@{/ui/tasks/{id}/accept(id=${panel.id})}"><button id="accept" class="primary">Mark as done</button></form>
+</section>
+</body>
+</html>

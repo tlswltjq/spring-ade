@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.json.JsonMapper
 
 class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
@@ -188,6 +189,19 @@ class PromptWriterTest {
         val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
         val headings: List<String> = promptWriter.write(task(), fix, CheckFailure("실패")).lines().filter { it.startsWith("# ") }
         assertEquals(listOf("# 스스로 정할 수 없을 때", "# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
+    }
+
+    @Test
+    @DisplayName("바꿀 것이 없을 때 적는 모양을 처음 맡기는 일에만 알려 준다. 보여 주는 모양은 서버가 읽을 수 있다")
+    fun writesNoChange() {
+        issue(12, "로그인을 고친다")
+        val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
+
+        val prompt: String = promptWriter.write(task())
+
+        assertTrue("\n# 바꿀 것이 없을 때\n" in prompt && AgentNoChange.EXAMPLE in prompt, prompt)
+        assertEquals(AgentNoChange.Claim.ALREADY_DONE, AgentNoChange.read(AgentNoChange.EXAMPLE, JsonMapper())?.claim)
+        assertFalse("바꿀 것이 없을 때" in promptWriter.write(task(), fix))
     }
 
     @Test

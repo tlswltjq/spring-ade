@@ -1,9 +1,11 @@
 package com.ade.api
 
+import com.ade.application.AcceptNoChange
 import com.ade.application.CancelTask
 import com.ade.application.GetTask
 import com.ade.application.RetryTask
 import com.ade.application.SubmitTask
+import com.ade.domain.NoChange
 import com.ade.domain.Submission
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -25,6 +27,7 @@ class TaskController(
     private val getTask: GetTask,
     private val retryTask: RetryTask,
     private val cancelTask: CancelTask,
+    private val acceptNoChange: AcceptNoChange,
 ) {
     // 작업을 접수한다. 새로 만들었으면 201, 같은 저장소, 이슈, 범위에 진행 중인 작업이 있어 그것을 돌려주면 200이다.
     // 그 작업의 지시나 에이전트, 순서가 다르면 409다.
@@ -50,6 +53,10 @@ class TaskController(
         val task: Task = cancelTask.execute(TaskId(id), viewer)
         return ResponseEntity.status(if (task.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(TaskResponse.from(task))
     }
+
+    // 바꿀 것이 없다고 끝났지만 확인되지 않은 작업을 끝난 것으로 한다. 이 작업을 기다리던 작업이 시작한다. 이미 그렇게 했으면 그대로 200이다.
+    @PostMapping("/tasks/{id}/accept")
+    fun accept(@PathVariable id: String, viewer: Viewer?): TaskResponse = TaskResponse.from(acceptNoChange.execute(TaskId(id), viewer))
 
     companion object {
         // GitHub의 "owner/name". 길이는 table의 repo column(200자)에 맞춘다.
@@ -103,6 +110,8 @@ class TaskResponse(
     val cancelRequested: Boolean,
     val failureReason: String?,
     val prUrl: String?,
+    // 바꿀 것이 없다는 말을 서버가 어디까지 확인했는지. NO_CHANGES가 아니거나, 확인하기 전에 끝난 작업이면 null이다.
+    val noChange: NoChangeResponse?,
     val createdAt: Instant,
     val updatedAt: Instant,
 ) {
@@ -120,9 +129,25 @@ class TaskResponse(
             cancelRequested = task.cancelRequested,
             failureReason = task.failureReason,
             prUrl = task.prUrl,
+            noChange = task.noChange?.let { NoChangeResponse.from(it) },
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
         )
+    }
+}
+
+class NoChangeResponse(
+    // CONFIRMED, UNCHECKED, EXPLAINED, UNCONFIRMED, ACCEPTED 가운데 하나. EXPLAINED와 UNCONFIRMED면 이 작업을 기다리는 작업을 시작하지 않는다.
+    val result: String,
+    val note: String,
+    // agent가 적은 까닭과, 근거로 든 것 가운데 저장소에 있는 것.
+    val reason: String?,
+    val evidence: List<String>,
+    val acceptedBy: String?,
+    val acceptedAt: Instant?,
+) {
+    companion object {
+        fun from(noChange: NoChange) = with(noChange) { NoChangeResponse(result.name, note, reason, evidence, acceptedBy, acceptedAt) }
     }
 }
 

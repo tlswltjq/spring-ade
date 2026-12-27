@@ -113,6 +113,12 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
+    // agent가 바꾼 파일이 없는 것을 보고 검증을 시작한다. 이어서 할 때 검증이 만든 파일을 agent가 고친 것으로 알지 않게 한다.
+    fun markNoChanges(id: AttemptId) {
+        taskAttemptJpaRepository.findById(id.value).orElseThrow().foundNoChanges = true
+        entityManager.flush()
+    }
+
     // 이 시도의 결과를 다시 쓰지 않게 표시하고 이유를 남긴다. 작업에 적은 이유는 다시 맡기면 지워진다.
     // checkFailure는 통과하지 못한 검증과 그 출력이다. 검증 때문이 아니면 없다.
     fun reject(id: AttemptId, reason: String, checkFailure: String? = null) {
@@ -160,6 +166,7 @@ class TaskAttemptRepository(
         quotas = entity.quotas.map { it.toQuota() },
         checks = entity.checks.map { it.toPassedCheck() },
         rejected = entity.rejected,
+        foundNoChanges = entity.foundNoChanges,
         checkFailure = entity.checkFailure,
         fixNumber = entity.fixNumber,
     )

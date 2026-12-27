@@ -245,6 +245,13 @@ class EndToEndTest(
         assertEquals("NO_CHANGES", task["status"].asString(), task.toString())
         assertEquals("이미 되어 있어 바꿀 것이 없다", task["attempts"][0]["finalResponse"].asString())
         assertEquals("", git.run(origin, "branch", "--list", "ade/task-${task["id"].asString()}"))
+        assertEquals("UNCONFIRMED", task["noChange"]["result"].asString(), task.toString())
+
+        // 근거를 적었으면 실제 git에서 찾아 없는 것은 빼고, 남은 것에 맞는 검증을 실제 container에서 돌린다.
+        gitHub.issues[27] = "할 일\n\nfake-claude: already-done"
+        val checked: JsonNode = runToEnd(issue = 27)["noChange"]
+        assertEquals("CONFIRMED [\"README.md:1 있다\"]", "${checked["result"].asString()} ${checked["evidence"]}", checked.toString())
+        assertTrue("ls fake-*.txt" in checked["note"].asString() && "none.md" in checked["note"].asString(), checked.toString())
     }
 
     @Test

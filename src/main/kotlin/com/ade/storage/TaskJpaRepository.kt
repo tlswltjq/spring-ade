@@ -42,16 +42,27 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED} and t.id = :id", nativeQuery = true)
     fun countBlocked(id: String): Int
 
-    @Query("select coalesce(p.endedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId = :id")
+    @Query("select coalesce(p.endedAt, t.noChangeAcceptedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId = :id")
     fun findEndedAt(id: String): Instant?
 
     // DB의 상태가 from이고 취소를 받지 않았을 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         "update TaskEntity t set t.status = :status, t.cancelState = 'AVAILABLE', t.failureReason = :failureReason, t.failureCause = :failureCause, t.prUrl = :prUrl, " +
+            "t.noChangeResult = :noChangeResult, t.noChangeNote = :noChangeNote, t.noChangeReason = :noChangeReason, t.noChangeEvidence = :noChangeEvidence, " +
             "t.fixNumber = :fixNumber, t.updatedAt = :updatedAt where t.taskId = :id and t.status = :from and t.cancelState <> 'REQUESTED'",
     )
-    fun updateStatus(id: String, from: String, status: String, failureReason: String?, failureCause: String?, prUrl: String?, fixNumber: Int, updatedAt: Instant): Int
+    fun updateStatus(
+        id: String, from: String, status: String, failureReason: String?, failureCause: String?, prUrl: String?,
+        noChangeResult: String?, noChangeNote: String?, noChangeReason: String?, noChangeEvidence: String?, fixNumber: Int, updatedAt: Instant,
+    ): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update task set no_change_result = 'ACCEPTED', no_change_accepted_by = :by, no_change_accepted_at = :at where id = :id and status = 'NO_CHANGES' and no_change_result in ${TaskSql.UNDECIDED}",
+        nativeQuery = true,
+    )
+    fun acceptNoChange(id: String, by: String?, at: Instant): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

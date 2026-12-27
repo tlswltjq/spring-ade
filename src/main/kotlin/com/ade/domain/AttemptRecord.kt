@@ -34,6 +34,8 @@ class AttemptRecord(
     val checkFailure: String?,
     // 무슨 일을 한 시도인지. 뜻은 Task.fixNumber와 같다.
     val fixNumber: Int = 0,
+    // agent가 바꾼 파일이 없는 것을 보고 검증을 시작했다. 작업 공간에 바뀐 파일이 있으면 검증이 만든 것이다.
+    val foundNoChanges: Boolean = false,
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber

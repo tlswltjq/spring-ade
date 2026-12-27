@@ -83,6 +83,9 @@ class TaskNotCancelableException : RuntimeException()
 // 실패한 작업만 그만둘 수 있다. 하고 있는 작업은 취소한다.
 class TaskNotDismissibleException : RuntimeException()
 
+// 바꿀 것이 없다고 끝났지만 확인되지 않은 작업만 끝난 것으로 할 수 있다.
+class TaskNotAcceptableException : RuntimeException()
+
 // 다시 맡기려는 작업과 같은 저장소, 이슈, 범위에 다른 작업이 진행 중이다.
 class AnotherTaskActiveException : RuntimeException()
 

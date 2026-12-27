@@ -73,6 +73,8 @@ class WorkspaceScopeTest(
         assertSameAsMissing("POST", queued) { "/ui/tasks/$it/cancel" }
         assertSameAsMissing("POST", failed) { "/tasks/$it/retry" }
         assertSameAsMissing("POST", failed) { "/ui/tasks/$it/retry" }
+        assertSameAsMissing("POST", failed) { "/tasks/$it/accept" }
+        assertSameAsMissing("POST", failed) { "/ui/tasks/$it/accept" }
         assertEquals(listOf("QUEUED", "FAILED"), rows("select status from task order by issue_number"))
 
         testLogin.viewer = other

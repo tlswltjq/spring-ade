@@ -62,6 +62,36 @@ class PullRequestWriterTest {
     }
 
     @Test
+    @DisplayName("바꿀 것이 없었으면 확인한 만큼만 말하고, 확인하지 못했으면 이어 가는 법을 적는다. 전에 끝난 것은 전처럼 답한다")
+    fun reportsNoChange() {
+        val response = "이미 있다\n\n${AgentNoChange.EXAMPLE}"
+        fun report(result: NoChangeResult?): String =
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = result?.let { NoChange(it, "서버가 본 것", evidence = listOf("a.kt:1 있다")) }), response)
+
+        mapOf(
+            NoChangeResult.CONFIRMED to "서버가 실행해 통과했다",
+            NoChangeResult.UNCHECKED to "서버가 확인하지는 못했다",
+            NoChangeResult.EXPLAINED to "맞는지는 사람이 본다",
+            NoChangeResult.UNCONFIRMED to "정말 바꿀 것이 없는지 확인하지 못했다",
+        ).forEach { (result, said) ->
+            val report: String = report(result)
+            assertTrue(said in report && "서버가 본 것" in report && "- a.kt:1 있다" in report && "이미 있다" in report, report)
+            assertEquals(!result.opensFollowers, "Mark as done" in report, report)
+            assertFalse(AgentNoChange.FENCE in report, report)
+        }
+        assertTrue(report(null).startsWith("보았고, 바꿀 것이 없었다."), report(null))
+    }
+
+    @Test
+    @DisplayName("파일을 고쳤으면 바꿀 것이 없다고 적은 모양은 PR 본문에 넣지 않는다")
+    fun removesNoChangeFromBody() {
+        val body: String = writer.body(history(task(), "고쳤다\n\n${AgentNoChange.EXAMPLE}", usage = null))
+
+        assertTrue("고쳤다" in body)
+        assertFalse(AgentNoChange.FENCE in body, body)
+    }
+
+    @Test
     @DisplayName("이슈를 닫는 단어를 이슈 번호 앞에서 지운다. 나머지 글은 그대로 둔다")
     fun removesClosingKeywords() {
         mapOf(
