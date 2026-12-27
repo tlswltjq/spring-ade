@@ -28,4 +28,7 @@ class ReplyEntity(
 
     @Column(name = "sent_at")
     var sentAt: Instant?,
+
+    @Column(name = "project_id", length = 36)
+    val projectId: String?,
 )

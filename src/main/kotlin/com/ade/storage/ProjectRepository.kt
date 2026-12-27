@@ -7,6 +7,7 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
+import com.ade.domain.ProjectStanding
 import com.ade.domain.ProjectState
 import com.ade.domain.RevisionId
 import com.ade.domain.UserId
@@ -39,6 +40,23 @@ class ProjectRepository(
         jdbcClient.sql("select id from project where id = ? for update").param(id.value).query(String::class.java).optional()
         return jdbcClient.sql("$SELECT where p.id = ? for share of p").param(id.value).query { row, _ -> toProject(row) }.optional().orElse(null)
     }
+
+    // 지금 일을 맡는 것.
+    fun findReady(): List<Project> = jdbcClient.sql("$SELECT where p.id in (${ProjectSql.READY_IDS}) order by p.created_at, p.id").query { row, _ -> toProject(row) }.list()
+
+    // 지금의 상태와 저장소를 볼 수 있는지.
+    fun findStanding(id: ProjectId): ProjectStanding? = standing(id, lock = "")
+
+    // 읽으면서, 부르는 쪽의 트랜잭션이 끝날 때까지 상태를 바꾸지 못하게 한다. 다른 곳에서도 이것으로 함께 읽을 수 있다.
+    fun lockStanding(id: ProjectId): ProjectStanding? = standing(id, lock = "for share of p")
+
+    private fun standing(id: ProjectId, lock: String): ProjectStanding? = jdbcClient.sql(
+        """
+        select p.state, r.has_access and i.status = 'ACTIVE' as reachable
+          from project p join github_repository r on r.id = p.repository_id join github_installation i on i.id = r.installation_id
+         where p.id = ? $lock
+        """,
+    ).param(id.value).query { row, _ -> ProjectStanding(ProjectState.valueOf(row.getString("state")), row.getBoolean("reachable")) }.optional().orElse(null)
 
     // 이미 등록한 저장소면 그대로 두고 false다.
     fun append(project: Project): Boolean = jdbcClient.sql(
@@ -95,6 +113,18 @@ class ProjectRepository(
     fun findLatestRevision(id: ProjectId): ProjectRevision? =
         jdbcClient.sql("select * from project_revision where project_id = ? order by revision desc limit 1").param(id.value).query { row, _ -> toRevision(row) }.optional().orElse(null)
 
+    // 활성화했거나 마지막으로 저장한 설정과, 끝나지 않은 작업, 분석, 검증이 따르는 설정의 실행 환경.
+    fun findRuntimesInUse(): List<AgentRuntime> = jdbcClient.sql(
+        """
+        select v.image, v.setup, v.allowed_hosts from project_revision v
+         where v.id in (select active_revision_id from project where active_revision_id is not null)
+            or v.revision = (select max(last.revision) from project_revision last where last.project_id = v.project_id)
+            or v.id in (select revision_id from task where active = 1 and revision_id is not null)
+            or v.id in (select revision_id from analysis where active = 1 and revision_id is not null)
+            or v.id in (select revision_id from project_verification where active = 1)
+        """,
+    ).query { row, _ -> toRuntime(row) }.list()
+
     // 진행 중인 작업과 분석의 수.
     fun countActive(id: ProjectId): Int = jdbcClient.sql(
         "select (select count(*) from task where project_id = :id and active = 1) + (select count(*) from analysis where project_id = :id and active = 1)",
@@ -125,12 +155,13 @@ class ProjectRepository(
             setupProfile = row.getString("setup_profile"),
             checks = json.readValue(row.getString("checks"), Array<CheckJson>::class.java).map { Check(it.paths, it.command, Duration.ofSeconds(it.timeLimitSeconds), it.dependsOn) },
         ),
-        runtime = AgentRuntime(
-            row.getString("image"), row.getString("setup"), row.getString("allowed_hosts")?.let { json.readValue(it, Array<String>::class.java).toSet() },
-        ),
+        runtime = toRuntime(row),
         createdBy = row.getString("created_by")?.let { UserId(it) },
         createdAt = checkNotNull(row.instant("created_at")),
     )
+
+    private fun toRuntime(row: ResultSet) =
+        AgentRuntime(row.getString("image"), row.getString("setup"), row.getString("allowed_hosts")?.let { json.readValue(it, Array<String>::class.java).toSet() })
 
     private class CheckJson(val paths: List<String>, val command: String, val timeLimitSeconds: Long, val dependsOn: List<String>)
 

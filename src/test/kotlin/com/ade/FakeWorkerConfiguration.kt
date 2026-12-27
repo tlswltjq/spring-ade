@@ -12,6 +12,7 @@ import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
+import com.ade.domain.ContainerOwner
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
 import com.ade.domain.FailedJob
@@ -37,7 +38,6 @@ import com.ade.domain.RepositorySnapshot
 import com.ade.domain.RepositorySnapshots
 import com.ade.domain.TargetRepository
 import com.ade.domain.Task
-import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
 import com.ade.domain.ToolResult
@@ -209,6 +209,10 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
     @Volatile
     lateinit var afterWrite: () -> Unit
 
+    // GitHub의 시각을 물을 때 함께 할 일.
+    @Volatile
+    lateinit var onCurrentTime: () -> Unit
+
     init {
         reset()
     }
@@ -221,6 +225,7 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         reads.set(0)
         broken.clear()
         afterWrite = {}
+        onCurrentTime = {}
     }
 
     override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
@@ -231,13 +236,20 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         return posted.filter { !it.updatedAt.isBefore(since) }.sortedBy { it.updatedAt }
     }
 
-    override fun currentTime(repository: RepositoryRef): Instant = Instant.parse("2026-01-02T03:04:05Z")
+    override fun currentTime(repository: RepositoryRef): Instant {
+        onCurrentTime()
+        return CURRENT_TIME
+    }
 
     override fun contains(repository: RepositoryRef, number: Int, mark: String): Boolean = written.any { mark in it }
 
     override fun write(repository: RepositoryRef, number: Int, body: String) {
         written += body
         afterWrite()
+    }
+
+    companion object {
+        val CURRENT_TIME: Instant = Instant.parse("2026-01-02T03:04:05Z")
     }
 }
 
@@ -249,6 +261,10 @@ class FakeCiRuns : CiRuns {
     @Volatile
     lateinit var failedJobs: List<FailedJob>
 
+    // 실패한 job을 읽은 수.
+    @Volatile
+    var reads = 0
+
     init {
         reset()
     }
@@ -256,11 +272,12 @@ class FakeCiRuns : CiRuns {
     fun reset() {
         status = { null }
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
+        reads = 0
     }
 
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
-    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs
+    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
 
 class FakeIssueReader : IssueReader {
@@ -498,7 +515,7 @@ class FakeCheckRunner : CheckRunner {
         behavior = { CheckResult(passed = true) }
     }
 
-    override fun run(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
+    override fun run(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
         ran += "${runtime.image} ${check.directory}: ${check.command}"
         return behavior(check)
     }

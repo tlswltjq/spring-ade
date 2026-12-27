@@ -35,4 +35,6 @@ enum class FailureCause {
     RESULT_NOT_SAVED,
     // 백업에서 되살려, 그 뒤에 어떻게 됐는지 알 수 없다.
     RESTORED,
+    // 저장소를 볼 권한을 잃어 GitHub에 쓰지 않고 멈췄다.
+    PROJECT_BLOCKED,
 }

@@ -2,7 +2,7 @@ package com.ade.storage
 
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
-import com.ade.domain.TaskAttempt
+import com.ade.domain.ContainerOwner
 import com.ade.domain.Workspace
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -11,10 +11,10 @@ import java.util.concurrent.TimeoutException
 
 // agent의 명령과 검증 명령을 띄운다. 서버는 container 안에서 띄운다(DockerAgentContainers).
 interface AgentLauncher {
-    // 예외를 던졌으면 명령을 띄우지 않은 것이다.
+    // owner는 이 명령을 맡은 시도나 확인이다. 예외를 던졌으면 명령을 띄우지 않은 것이다.
     // environment는 이 명령에만 넣는 환경 변수다. 인증 정보도 여기에 넣는다. 다른 process에 보이지 않게 넘긴다.
     fun start(
-        attempt: TaskAttempt,
+        owner: ContainerOwner,
         workspace: Workspace,
         runtime: AgentRuntime,
         command: List<String>,
@@ -22,7 +22,7 @@ interface AgentLauncher {
     ): RunningAgent
 
     // 검증 명령을 띄운다. agent가 다음 실행을 위해 남긴 것(받아 둔 라이브러리 등)은 쓰지 않는다. 바꿔 두었을 수 있다.
-    fun startCheck(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>): RunningAgent = start(attempt, workspace, runtime, command)
+    fun startCheck(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>): RunningAgent = start(owner, workspace, runtime, command)
 }
 
 // 돌고 있는 명령 하나. 다 쓰면 닫는다. 닫으면 멈추지 않은 명령도 끝낸다.

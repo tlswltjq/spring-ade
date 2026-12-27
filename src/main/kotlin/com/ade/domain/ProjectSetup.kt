@@ -52,3 +52,12 @@ class SettingsRejectedException(val reason: String) : RuntimeException(reason)
 
 // 저장소의 관리자가 아니거나, 설치에서 그 저장소를 볼 수 없다.
 class RepositoryNotRegistrableException : RuntimeException()
+
+// 이 workspace에 연결한 설치가 아니거나, 로그인한 사람이 볼 수 없는 설치다. 둘을 구분해 주지 않는다.
+class InstallationNotFoundException : RuntimeException()
+
+// 다른 workspace가 이미 등록한 저장소다.
+class RepositoryTakenException : RuntimeException()
+
+// GitHub의 저장소를 읽어야 하는데 이 서버는 worker를 꺼 두었다(ade.worker.enabled=false). clone을 두는 곳과 GitHub에 연결하는 것이 없다.
+class WorkerDisabledException : RuntimeException()

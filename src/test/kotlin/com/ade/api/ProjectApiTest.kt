@@ -1,0 +1,146 @@
+package com.ade.api
+
+import com.ade.ProjectAppTest
+import com.ade.TestLogin
+import com.ade.application.RunNextVerification
+import com.ade.domain.GitHubRepository
+import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.Project
+import com.ade.domain.ProjectState
+import com.ade.domain.TaskPreparationException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.web.context.WebApplicationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+
+// 로그인과 CSRF의 확인은 거치지 않는다.
+class ProjectApiTest(
+    @param:Autowired private val testLogin: TestLogin,
+    @param:Autowired private val runNextVerification: RunNextVerification,
+    @param:Autowired context: WebApplicationContext,
+) : ProjectAppTest() {
+    private val mvc: MockMvc = MockMvcBuilders.webAppContextSetup(context).build()
+    private val json = ObjectMapper()
+
+    @BeforeEach
+    fun logIn() {
+        testLogin.viewer = viewer
+        testLogin.token = token
+    }
+
+    @Test
+    @DisplayName("저장소를 골라 등록하고, 설정을 저장하고 확인한 뒤 활성화하고 멈춘다")
+    fun registersAndActivates() {
+        val repository: GitHubRepository = addRepository()
+        val candidate: JsonNode = read(get("/api/v1/installations/${viewer.gitHubUserId}/repositories?query=${repository.name}"))["items"].single()
+        assertEquals("${repository.id} true false null", listOf("githubRepoId", "isAdmin", "isRegistered", "projectId").joinToString(" ") { candidate[it].asString("null") })
+        assertEquals(viewer.login, read(get("/api/v1/installations")).single()["account"].asString())
+
+        val body = """{"installationId":${viewer.gitHubUserId},"githubRepoId":${repository.id}}"""
+        val created: MockHttpServletResponse = post("", body)
+        val project: String = "/${read(created)["id"].asString()}"
+        assertEquals("201 $BASE$project", "${created.status} ${created.getHeader("Location")}")
+        assertEquals("200 DRAFT", describe(post("", body)))
+        assertEquals(200, get("$BASE$project/suggestion").status)
+
+        val saved: MockHttpServletResponse = post("$project/revisions", SETTINGS)
+        val revision: String = read(saved)["revisionId"].asString()
+        assertEquals("201 {\"paths\":[\".\"],\"command\":\"make test\",\"timeLimitSeconds\":900,\"dependsOn\":[]}", "${saved.status} ${read(saved)["settings"]["checks"].single()}")
+        assertEquals("409 ADE-059", answer(post("$project/activate", """{"revisionId":"$revision","expectedVersion":1}""")))
+
+        val verifying: MockHttpServletResponse = post("$project/verifications", """{"revisionId":"$revision"}""")
+        val location: String = checkNotNull(verifying.getHeader("Location"))
+        assertEquals("202 QUEUED", "${verifying.status} ${read(verifying)["status"].asString()}")
+        runNextVerification.execute()
+        assertEquals("SUCCEEDED", read(get(location))["status"].asString())
+        assertEquals("200 SUCCEEDED", post(location.removePrefix(BASE) + "/cancel", "").let { "${it.status} ${read(it)["status"].asString()}" })
+
+        fun version(): Int = read(get("$BASE$project"))["version"].asInt()
+        assertEquals("200 READY", describe(post("$project/activate", """{"revisionId":"$revision","expectedVersion":${version()}}""")))
+        assertEquals("409 ADE-056", answer(post("$project/pause", """{"expectedVersion":0}""")))
+        assertEquals("200 PAUSED", describe(post("$project/pause", """{"expectedVersion":${version()}}""")))
+        assertEquals("200 READY", describe(post("$project/resume", """{"expectedVersion":${version()}}""")))
+        assertEquals("200 ARCHIVED", describe(post("$project/archive", """{"expectedVersion":${version()}}""")))
+        assertEquals("200 DRAFT", describe(post("$project/restore", "")))
+        gitHub.remove(repository.id)
+        assertEquals("200 BLOCKED", describe(post("$project/recheck", "")))
+        assertEquals("409 ADE-057", answer(post("$project/pause", """{"expectedVersion":${version()}}""")))
+    }
+
+    @Test
+    @DisplayName("없는 프로젝트와 남의 프로젝트는 모두 404다")
+    fun hidesOthers() {
+        val project: Project = createProject(ProjectState.READY, testProjects.viewer())
+        val version = """{"expectedVersion":0}"""
+        val requests: Map<String, String> = mapOf(
+            "revisions" to SETTINGS, "verifications" to """{"revisionId":"rev_1"}""", "activate" to """{"revisionId":"rev_1","expectedVersion":0}""",
+            "pause" to version, "resume" to version, "archive" to version, "restore" to "", "recheck" to "", "verifications/ver_1/cancel" to "",
+        )
+
+        for (id: String in listOf(project.id.value, "prj_none")) {
+            assertEquals("404 ADE-055", answer(get("$BASE/$id")))
+            assertEquals("404 ADE-055", answer(get("$BASE/$id/suggestion")))
+            assertEquals("404 ADE-055", answer(get("$BASE/$id/verifications/ver_1")))
+            requests.forEach { (path, body) -> assertEquals("404 ADE-055", answer(post("/$id/$path", body)), path) }
+        }
+        assertEquals("404 ADE-061", answer(get("/api/v1/installations/1/repositories")))
+        assertEquals("READY", get(project).state.name)
+    }
+
+    @Test
+    @DisplayName("설정이 틀렸으면 이유와 함께 422, 값이 빠졌으면 400, 등록할 수 없는 저장소는 422다")
+    fun rejects() {
+        val project = "/${createProject().id.value}"
+        val refused: MockHttpServletResponse = post("$project/revisions", SETTINGS.replace("make test", " "))
+        assertEquals("422 ADE-060", answer(refused))
+        assertTrue(read(refused)["detail"].asString().startsWith("검증의 폴더는"), refused.contentAsString)
+        assertEquals("422 ADE-060", answer(post("$project/revisions", SETTINGS.replace("{\"expectedVersion\"", "{\"setupProfile\":\"none\",\"expectedVersion\""))))
+        snapshots.onTake = { throw TaskPreparationException("없다") }
+        assertEquals("422 ADE-060", answer(post("$project/revisions", SETTINGS)))
+        listOf("" to "{}", "$project/revisions" to "{}", "$project/verifications" to "{}", "$project/pause" to "{}").forEach { (path, body) ->
+            assertEquals("400 ADE-066", answer(post(path, body)), path)
+        }
+        val notAdmin: GitHubRepository = addRepository(isAdmin = false)
+        assertEquals("422 ADE-062", answer(post("", """{"installationId":${viewer.gitHubUserId},"githubRepoId":${notAdmin.id}}""")))
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않으면 503이고 언제 다시 할지 알린다")
+    fun tellsOutage() {
+        gitHub.onAsk = { throw GitHubUnavailableException("secret") }
+
+        val response: MockHttpServletResponse = get("/api/v1/installations")
+
+        assertEquals("503 60", "${response.status} ${response.getHeader("Retry-After")}")
+        assertTrue("secret" !in response.contentAsString)
+    }
+
+    private fun get(path: String): MockHttpServletResponse = send(HttpMethod.GET, path, "")
+
+    private fun post(path: String, body: String): MockHttpServletResponse = send(HttpMethod.POST, "$BASE$path", body)
+
+    private fun send(method: HttpMethod, path: String, body: String): MockHttpServletResponse =
+        mvc.perform(request(method, path).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().response.apply { characterEncoding = "UTF-8" }
+
+    private fun read(response: MockHttpServletResponse): JsonNode = json.readTree(response.contentAsString)
+
+    private fun describe(response: MockHttpServletResponse): String = "${response.status} ${read(response)["state"]?.asString()}"
+
+    private fun answer(response: MockHttpServletResponse): String = "${response.status} ${read(response)["code"]?.asString()}"
+
+    companion object {
+        private const val BASE = "/api/v1/projects"
+        private const val SETTINGS = """{"expectedVersion":0,"baseBranch":"main","checks":[{"paths":["."],"command":"make test"}]}"""
+    }
+}

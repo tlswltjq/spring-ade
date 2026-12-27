@@ -48,6 +48,7 @@ h2 { font-size: 17px; line-height: 1.4; margin: 0; }
 .top { display: flex; align-items: center; gap: 20px; padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .top nav { display: flex; gap: 16px; }
 .brand { font-weight: 700; color: var(--text); }
+.logout { display: flex; align-items: center; gap: 12px; margin: 0; }
 #refresh-status { margin-left: auto; font-size: 13px; }
 main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 section + section { margin-top: 32px; }

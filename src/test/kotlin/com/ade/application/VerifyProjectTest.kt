@@ -1,0 +1,205 @@
+package com.ade.application
+
+import com.ade.FakeVerificationWorkspaces
+import com.ade.ProjectAppTest
+import com.ade.domain.Check
+import com.ade.domain.CheckResult
+import com.ade.domain.Project
+import com.ade.domain.ProjectChangedException
+import com.ade.domain.ProjectRevision
+import com.ade.domain.ProjectState
+import com.ade.domain.ProjectStateException
+import com.ade.domain.ProjectVerification
+import com.ade.domain.RevisionNotFoundException
+import com.ade.domain.RevisionNotVerifiedException
+import com.ade.domain.TaskPreparationException
+import com.ade.domain.VerificationNotFoundException
+import com.ade.domain.VerificationStatus
+import java.time.Duration
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+
+class VerifyProjectTest(
+    @param:Autowired private val saveProjectSettings: SaveProjectSettings,
+    @param:Autowired private val startVerification: StartVerification,
+    @param:Autowired private val runNextVerification: RunNextVerification,
+    @param:Autowired private val cancelVerification: CancelVerification,
+    @param:Autowired private val finishInterruptedVerifications: FinishInterruptedVerifications,
+    @param:Autowired private val activateProject: ActivateProject,
+) : ProjectAppTest() {
+    @Test
+    @DisplayName("설정의 검증을 모든 폴더에서 실행하고, 통과하면 확인한 commit과 image를 적는다. 첫 확인이 끝나면 초안으로 돌아온다")
+    fun succeeds() {
+        val project: Project = createProject()
+        val checks: List<Check> = listOf(Check(listOf("auth", "order"), "./gradlew test", Duration.ofMinutes(5)), Check(listOf("web"), "npm test", Duration.ofMinutes(5)))
+        val revision: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings("develop", setupProfile = "other-image", checks = checks), project.version)
+        checkRunner.behavior = { CheckResult(passed = true, image = "other-image@sha256:abc") }
+
+        startVerification.execute(viewer, project.id, revision.id)
+        assertEquals("VERIFYING QUEUED", describe(project, revision))
+        runNextVerification.execute()
+
+        assertEquals("DRAFT SUCCEEDED", describe(project, revision))
+        assertEquals(listOf("${project.repository.name} develop"), workspaces.prepared)
+        assertEquals(listOf("other-image auth: ./gradlew test", "other-image order: ./gradlew test", "other-image web: npm test"), checkRunner.ran)
+        val verification: ProjectVerification = checkNotNull(latestVerification(revision))
+        assertEquals("${FakeVerificationWorkspaces.COMMIT} sha256:abc null", "${verification.baseCommit} ${verification.imageDigest} ${verification.reason}")
+        assertEquals(listOf(verification.id), workspaces.removed)
+        assertTrue("VERIFY_REQUEST" in audits(project))
+        assertEquals(emptyList<String>(), comments.written)
+    }
+
+    @Test
+    @DisplayName("검증이 실패하면 남은 것을 실행하지 않고 폴더와 이유, 출력의 끝을 적는다. 폴더가 없어도 실패다")
+    fun fails() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings(checks = listOf(Check(listOf("auth", "order"), "make test", Duration.ofMinutes(5)))), 0)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 2", output = "LoginTest 실패") }
+
+        startVerification.execute(viewer, project.id, revision.id)
+        runNextVerification.execute()
+
+        assertEquals("DRAFT FAILED", describe(project, revision))
+        assertEquals("검증에 실패했습니다. auth에서 make test: exit 2\nLoginTest 실패", latestVerification(revision)?.reason)
+        assertEquals(1, checkRunner.ran.size)
+
+        checkRunner.behavior = { null }
+        startVerification.execute(viewer, project.id, revision.id)
+        runNextVerification.execute()
+        assertEquals("기준 branch에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
+    }
+
+    @Test
+    @DisplayName("저장소를 받지 못했거나 환경을 준비하지 못하면 그 이유로 실패한다. 모르는 오류의 내용은 보이지 않는다")
+    fun failsToPrepare() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+        fun run(): String? {
+            submit(project, revision)
+            runNextVerification.execute()
+            return latestVerification(revision)?.takeIf { it.status == VerificationStatus.FAILED }?.reason
+        }
+
+        workspaces.onPrepare = { throw TaskPreparationException("저장소를 받지 못했습니다.", "secret") }
+        assertEquals("저장소를 받지 못했습니다.", run())
+        workspaces.onPrepare = { throw IllegalStateException("secret") }
+        assertEquals("확인을 실행하지 못했습니다. 까닭은 서버의 로그에 있습니다.", run())
+        workspaces.onPrepare = {}
+        agentContainers.onPrepare = { throw IllegalStateException("secret") }
+        assertTrue(run().orEmpty().startsWith("실행 환경을 준비하지 못했습니다."))
+        assertEquals(ProjectState.DRAFT, get(project).state)
+    }
+
+    @Test
+    @DisplayName("같은 설정을 두 번 맡겨도 하나다. 다른 프로젝트의 설정이나 새 설정이 있는 전의 설정은 맡지 않는다")
+    fun queuesOnce() {
+        val project: Project = createProject()
+        val old: ProjectRevision = testProjects.addRevision(project)
+        val revision: ProjectRevision = testProjects.addRevision(project)
+
+        assertEquals(submit(project, revision).id, submit(project, revision).id)
+        assertThrows(ProjectChangedException::class.java) { submit(project, old) }
+        assertThrows(RevisionNotFoundException::class.java) { submit(project, testProjects.addRevision(createProject())) }
+        val blocked: Project = createProject(ProjectState.BLOCKED)
+        assertThrows(ProjectStateException::class.java) { submit(blocked, testProjects.addRevision(blocked)) }
+    }
+
+    @Test
+    @DisplayName("기다리는 확인을 취소하면 실행하지 않고, 도는 확인을 취소하면 늦게 나온 결과를 쓰지 않는다")
+    fun cancels() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+
+        cancelVerification.execute(viewer, project.id, submit(project, revision).id)
+        runNextVerification.execute()
+        assertEquals("DRAFT CANCELED", describe(project, revision))
+        assertEquals(emptyList<String>(), checkRunner.ran)
+
+        val running: ProjectVerification = submit(project, revision)
+        checkRunner.behavior = {
+            assertEquals("VERIFYING RUNNING", describe(project, revision))
+            cancelVerification.execute(viewer, project.id, running.id)
+            CheckResult(passed = true)
+        }
+        runNextVerification.execute()
+        assertEquals("DRAFT CANCELED", describe(project, revision))
+        assertEquals("사람이 취소했습니다.", latestVerification(revision)?.reason)
+        // 이미 끝났으면 그대로다.
+        cancelVerification.execute(viewer, project.id, running.id)
+        assertThrows(VerificationNotFoundException::class.java) { cancelVerification.execute(viewer, createProject().id, running.id) }
+    }
+
+    @Test
+    @DisplayName("확인하는 중에 서버가 멈췄으면 끊긴 것으로 끝내고 초안으로 돌린다. 기다리던 것은 그대로 둔다")
+    fun endsInterrupted() {
+        val (stopped: Project, waiting: Project) = listOf(createProject(), createProject())
+        val (first: ProjectRevision, second: ProjectRevision) = listOf(testProjects.addRevision(stopped), testProjects.addRevision(waiting))
+        submit(stopped, first)
+        submit(waiting, second)
+        checkRunner.behavior = { throw InterruptedException() }
+        assertThrows(InterruptedException::class.java) { runNextVerification.execute() }
+        Thread.interrupted()
+        assertEquals("VERIFYING RUNNING", describe(stopped, first))
+
+        assertEquals(1, finishInterruptedVerifications.execute())
+
+        assertEquals("DRAFT INTERRUPTED", describe(stopped, first))
+        assertEquals("VERIFYING QUEUED", describe(waiting, second))
+    }
+
+    @Test
+    @DisplayName("쓰던 프로젝트의 새 설정이 실패하고 그사이 더 새 설정을 맡겨도, 늦게 끝난 전의 확인으로 활성화되지 않는다")
+    fun ignoresLateResult() {
+        val project: Project = createProject(ProjectState.READY)
+        val failed: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings("old"), project.version)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        startVerification.execute(viewer, project.id, failed.id)
+        runNextVerification.execute()
+        assertEquals("READY FAILED", describe(project, failed))
+        assertThrows(RevisionNotVerifiedException::class.java) { activateProject.execute(viewer, project.id, failed.id, get(project).version) }
+
+        val late: ProjectVerification = startVerification.execute(viewer, project.id, failed.id)
+        lateinit var newest: ProjectRevision
+        checkRunner.behavior = {
+            newest = saveProjectSettings.execute(viewer, project.id, settings("new"), get(project).version)
+            startVerification.execute(viewer, project.id, newest.id)
+            CheckResult(passed = true)
+        }
+        runNextVerification.execute()
+
+        assertEquals(VerificationStatus.CANCELED, verificationRepository.find(project.id, late.id)?.status)
+        assertEquals("READY QUEUED", describe(project, newest))
+        for (revision: ProjectRevision in listOf(failed, newest)) {
+            assertThrows(RevisionNotVerifiedException::class.java) { activateProject.execute(viewer, project.id, revision.id, get(project).version) }
+        }
+        assertEquals(project.activeRevisionId, get(project).activeRevisionId)
+
+        checkRunner.behavior = { CheckResult(passed = true) }
+        runNextVerification.execute()
+        activateProject.execute(viewer, project.id, newest.id, get(project).version)
+        assertEquals(newest.id, get(project).activeRevisionId)
+    }
+
+    @Test
+    @DisplayName("맡긴 뒤에 프로젝트가 막히면 저장소의 명령을 실행하지 않는다")
+    fun skipsBlocked() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+        submit(project, revision)
+        gitHub.remove(project.repository.id)
+        jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '이유' where id = ?").param(project.id.value).update()
+
+        runNextVerification.execute()
+
+        assertEquals("BLOCKED CANCELED", describe(project, revision))
+        assertEquals(emptyList<String>(), workspaces.prepared)
+        assertNull(latestVerification(revision)?.startedAt)
+    }
+
+    private fun describe(project: Project, revision: ProjectRevision): String = "${get(project).state} ${latestVerification(revision)?.status}"
+}

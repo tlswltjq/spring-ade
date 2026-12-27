@@ -5,7 +5,7 @@ import java.time.Instant
 // 작업. PR 하나로 끝낼 일이다. 이슈 하나를 통째로 맡기거나, 범위(scope)로 나눠 작업 여럿으로 맡긴다.
 class Task(
     val id: TaskId,
-    // GitHub의 "owner/name".
+    // GitHub의 "owner/name". 접수할 때의 이름이다.
     val repo: String,
     val issueNumber: Int,
     // 범위의 짧은 이름. 없으면 이슈 전체다.
@@ -31,8 +31,11 @@ class Task(
     val after: TaskId? = null,
     // push를 시작해 더는 취소할 수 없다. RUNNING일 때만 true일 수 있다.
     val cancelClosed: Boolean = false,
+    // DB에 등록한 프로젝트와, 접수할 때의 설정. 끝날 때까지 이 설정을 따른다. 설정 파일에 적은 저장소면 없다.
+    val projectId: ProjectId? = null,
+    val revisionId: RevisionId? = null,
 ) {
-    val repository: RepositoryRef get() = RepositoryRef(repo)
+    val repository: RepositoryRef get() = RepositoryRef(repo, projectId)
 
     val cancelable: Boolean get() = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
 
@@ -56,6 +59,8 @@ class Task(
         updatedAt = now,
         fixNumber = fixNumber,
         after = after,
+        projectId = projectId,
+        revisionId = revisionId,
     )
 }
 

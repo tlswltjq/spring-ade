@@ -1,6 +1,7 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
 import com.ade.testRuntime
@@ -97,6 +98,18 @@ class PreflightTest(
             ),
             found,
         )
+    }
+
+    @Test
+    @DisplayName("app 모드에서는 저장소와 GitHub의 token 대신 로그인의 설정을 본다. 비밀은 가린다")
+    fun checksLoginInAppMode() {
+        fun failures(app: AdeProperties.App): List<String> =
+            check(AdeProperties(resources = listOf(resource), defaultAgent = "agent", workspace = workspace, mode = AdeMode.APP, app = app)).filter { "ade.app.id" !in it && "private-key" !in it }
+
+        assertEquals(listOf("ade.app.base-url", "ade.app.client-id", "ade.app.operator-id", "ade.app.slug"), failures(AdeProperties.App()).map { it.removePrefix("FAIL ").takeWhile { char -> char in 'a'..'z' || char in ".-" } })
+        val app = AdeProperties.App("https://ade.example.com", slug = "my-ade", clientId = "client", clientSecret = "client-secret", webhookSecret = "webhook-secret", operatorId = 1)
+        assertEquals(emptyList<String>(), failures(app).filter { it.startsWith("FAIL") })
+        assertEquals(listOf("client-secret", "webhook-secret"), AdeProperties(app = app).secrets)
     }
 
     @Test

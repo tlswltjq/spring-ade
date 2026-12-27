@@ -7,11 +7,11 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
+import com.ade.domain.ContainerOwner
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
-import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.testRuntime
 import com.ade.testAgent
@@ -81,7 +81,7 @@ class CodexCliAgentRunnerTest(
     @DisplayName("띄우지 못했으면 AgentNotStartedException이다. turn을 시작하지 못했거나 가격이 없으면 시작하지 않은 것으로 돌려준다")
     fun tellsWhenAgentDidNotStart() {
         val failing = object : AgentLauncher {
-            override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+            override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
         assertThrows(AgentNotStartedException::class.java) { runner(failing).run(job("success")) }

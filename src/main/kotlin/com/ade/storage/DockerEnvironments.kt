@@ -64,29 +64,44 @@ class DockerEnvironments(
     }
 
     // 설정에서 빠졌거나 바탕이 되는 image가 바뀐 것을 지운다. 지우지 못해도 다음에 켤 때 다시 한다. 받은 라이브러리(volume)는 두고 간다.
-    fun removeUnused(runtimes: Set<AgentRuntime>) {
-        val proxies: Set<String> = runtimes.mapNotNull { it.allowedHosts?.let(::proxyOf) }.toSet()
-        val networks: Set<String> = runtimes.mapNotNull { it.allowedHosts?.let(::networkOf) }.toSet()
-        val images: Set<String> = runtimes.mapNotNull { runtime ->
-            runtime.setup?.let { setup -> docker.inspect(root, "image", runtime.image, "{{.Id}}").getOrNull()?.let { tagOf(it, setup) } }
-        }.toSet()
-        remove("ps", "{{.ID}} {{.Names}}", PROXY_LABEL, proxies, "rm", "--force")
-        remove("network ls", "{{.ID}} {{.Name}}", PROXY_LABEL, networks, "network", "rm")
-        remove("image ls", "{{.ID}} {{.Repository}}:{{.Tag}}", SERVER_LABEL, images, "image", "rm")
+    // references는 지우면 안 되는 실행 환경이다. 지우는 사이에 새로 쓰려는 일이 생길 수 있어, 하나를 지울 때마다 만드는 쪽(prepare)과 같은 것을 잠그고 다시 읽는다.
+    // 쓰려는 일은 DB에 먼저 적고 prepare를 부른다. 지우기 전에 적었으면 여기서 보이고, 지운 뒤면 prepare가 다시 만든다.
+    fun removeUnused(references: () -> Set<AgentRuntime>) {
+        fun hosts(): List<Set<String>> = references().mapNotNull { it.allowedHosts }
+        remove("ps", "{{.ID}} {{.Names}}", PROXY_LABEL, isUsed = { name -> hosts().any { proxyOf(it) == name } }, "rm", "--force") { _, action -> synchronized(this, action) }
+        remove("network ls", "{{.ID}} {{.Name}}", PROXY_LABEL, isUsed = { name -> hosts().any { networkOf(it) == name } }, "network", "rm") { _, action -> synchronized(this, action) }
+        remove("image ls", "{{.ID}} {{.Repository}}:{{.Tag}}", SERVER_LABEL, isUsed = { it in tagsOf(references()) }, "image", "rm") { tag, action ->
+            val lock: ReentrantLock = locks.computeIfAbsent(tag) { ReentrantLock() }
+            lock.lockInterruptibly()
+            try {
+                action()
+            } finally {
+                lock.unlock()
+            }
+        }
     }
 
-    private fun remove(list: String, format: String, label: String, wanted: Set<String>, vararg command: String) {
+    private fun tagsOf(runtimes: Set<AgentRuntime>): Set<String> = runtimes.mapNotNull { runtime ->
+        runtime.setup?.let { setup -> docker.inspect(root, "image", runtime.image, "{{.Id}}").getOrNull()?.let { tagOf(it, setup) } }
+    }.toSet()
+
+    private fun remove(list: String, format: String, label: String, isUsed: (String) -> Boolean, vararg command: String, locking: (String, () -> Unit) -> Unit) {
         val all: Array<String> = if (list == "ps") arrayOf("--all") else emptyArray()
         docker.run(root, *list.split(" ").toTypedArray(), *all, "--filter", "label=$label=$serverId", "--format", format).lines()
-            .filter { it.isNotBlank() && it.substringAfter(" ") !in wanted }
-            .forEach {
-                try {
-                    slowDocker.run(root, *command, it.substringBefore(" "))
-                    log.info("쓰지 않는 실행 환경을 지웠다: {}", it)
-                } catch (e: IllegalStateException) {
-                    log.warn("쓰지 않는 실행 환경을 지우지 못했다: {}, {}", it, e.message)
-                }
+            .filter { it.isNotBlank() }
+            .forEach { found ->
+                val name: String = found.substringAfter(" ")
+                locking(name) { if (!isUsed(name)) remove(found, *command) }
             }
+    }
+
+    private fun remove(found: String, vararg command: String) {
+        try {
+            slowDocker.run(root, *command, found.substringBefore(" "))
+            log.info("쓰지 않는 실행 환경을 지웠다: {}", found)
+        } catch (e: IllegalStateException) {
+            log.warn("쓰지 않는 실행 환경을 지우지 못했다: {}, {}", found, e.message)
+        }
     }
 
     private fun findImage(tag: String): String? = docker.inspect(root, "image", tag, "{{.Id}}").getOrNull()
@@ -191,8 +206,8 @@ class DockerEnvironments(
 
 // 저장소의 설치 명령이 실패했다. 출력에는 서버의 설정에 적은 것이 섞일 수 있어, 이슈에 보이는 실패 이유에는 넣지 않는다.
 class SetupFailedException(problem: String, output: String) : TaskPreparationException(
-    "저장소의 실행 환경을 설치하지 못했습니다(ade.repositories의 setup): $problem. 명령의 출력은 서버의 로그에 있습니다.",
-    "저장소의 실행 환경을 설치하지 못했습니다(ade.repositories의 setup): $problem\n$output",
+    "저장소의 실행 환경을 설치하지 못했습니다(ade.repositories나 ade.setup-profiles의 setup): $problem. 명령의 출력은 서버의 로그에 있습니다.",
+    "저장소의 실행 환경을 설치하지 못했습니다(ade.repositories나 ade.setup-profiles의 setup): $problem\n$output",
 )
 
 const val SERVER_LABEL = "ade.server"

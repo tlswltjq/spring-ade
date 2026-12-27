@@ -59,6 +59,16 @@ class TaskEntity(
 
     @Column(name = "fix_number", nullable = false)
     var fixNumber: Int,
+
+    @Column(name = "project_id", length = 36)
+    val projectId: String?,
+
+    @Column(name = "revision_id", length = 36)
+    val revisionId: String?,
+
+    // 같은 저장소인지 가리는 값(RepositoryRef.key). DB가 계산한다. 새로 만든 Entity에는 없고 찾을 때만 쓴다.
+    @Column(name = "repo_key", insertable = false, updatable = false)
+    val repoKey: String? = null,
 ) {
     companion object {
         // V2__add_task_scope.sql의 유일 제약 이름. 제약 위반이 진행 중인 작업과의 겹침인지 알아보는 데 쓴다.

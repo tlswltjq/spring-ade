@@ -15,7 +15,6 @@ import com.ade.application.SaveProjectSettings
 import com.ade.application.StartVerification
 import com.ade.application.SuggestProjectSettings
 import com.ade.domain.AgentRuntime
-import com.ade.domain.Analysis
 import com.ade.domain.GitHubInstallation
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueList
@@ -23,21 +22,15 @@ import com.ade.domain.IssuePage
 import com.ade.domain.ListedIssue
 import com.ade.domain.Project
 import com.ade.domain.ProjectAccess
-import com.ade.domain.ProjectCatalog
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectRegistration
-import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectSetup
-import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryCandidates
-import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.RepositoryRef
 import com.ade.domain.SettingsSuggestion
-import com.ade.domain.TargetRepository
-import com.ade.domain.Task
 import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
 import java.time.Instant
@@ -106,27 +99,6 @@ class FakeProjectScreens(
     @Bean
     @Primary
     fun fakeIssueList(): IssueList = issues
-
-    // 설정을 DB의 프로젝트에서 읽는다. 진짜 것이 생기면 지운다.
-    @Bean
-    @Primary
-    fun testProjectCatalog(): ProjectCatalog = object : ProjectCatalog {
-        override fun findAll(): List<TargetRepository> = emptyList()
-
-        override fun findReady(): List<TargetRepository> = emptyList()
-
-        override fun getReady(repository: RepositoryRef): TargetRepository {
-            val project: Project = repository.projectId?.let { projectRepository.find(it) }?.takeIf { it.state == ProjectState.READY } ?: throw RepositoryNotAllowedException()
-            val revision: ProjectRevision = checkNotNull(projectRepository.findRevision(checkNotNull(project.activeRevisionId)))
-            return with(revision) { TargetRepository(project.repository.name, settings.baseBranch, runtime, settings.checks, project.id, id, settings.agent, settings.analyst) }
-        }
-
-        override fun findFor(task: Task): TargetRepository? = null
-
-        override fun findFor(analysis: Analysis): TargetRepository? = null
-
-        override fun findRuntimes(): Set<AgentRuntime> = emptySet()
-    }
 
     @Bean
     @Primary

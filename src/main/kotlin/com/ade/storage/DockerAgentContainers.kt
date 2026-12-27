@@ -4,9 +4,9 @@ import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentContainers
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
+import com.ade.domain.ContainerOwner
 import com.ade.domain.ContainerSettings
 import com.ade.domain.ProjectCatalog
-import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
@@ -28,6 +28,8 @@ class DockerAgentContainers(
     private val settings: ContainerSettings,
     private val projectCatalog: ProjectCatalog,
     workspaceRoot: WorkspaceRoot,
+    // 프로젝트의 설정을 확인하는 일이 쓰는 환경. ade.mode=app일 때만 있다.
+    private val verificationRepository: VerificationRepository? = null,
 ) : AgentContainers, AgentLauncher {
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
     private val root: Path by lazy { Files.createDirectories(workspaceRoot.path.toAbsolutePath().normalize()) }
@@ -58,22 +60,22 @@ class DockerAgentContainers(
     // 저장소의 container를 띄울 곳. 없으면 만든다. 만들다 취소를 받았으면 null이다.
     fun findPlace(runtime: AgentRuntime, cancel: CancelSignal = CancelSignal()): ContainerPlace? = environments.prepare(runtime, cancel)
 
-    override fun removeUnused() = environments.removeUnused(projectCatalog.findRuntimes())
+    override fun removeUnused() = environments.removeUnused { projectCatalog.findRuntimes() + verificationRepository?.findActiveRuntimes().orEmpty() }
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
     override fun start(
-        attempt: TaskAttempt,
+        owner: ContainerOwner,
         workspace: Workspace,
         runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String>,
-    ): AgentContainer = start(attempt, workspace, runtime, command, environment, isCheck = false)
+    ): AgentContainer = start(owner, workspace, runtime, command, environment, isCheck = false)
 
-    override fun startCheck(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>): AgentContainer =
-        start(attempt, workspace, runtime, command, emptyMap(), isCheck = true)
+    override fun startCheck(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>): AgentContainer =
+        start(owner, workspace, runtime, command, emptyMap(), isCheck = true)
 
     private fun start(
-        attempt: TaskAttempt,
+        owner: ContainerOwner,
         workspace: Workspace,
         runtime: AgentRuntime,
         command: List<String>,
@@ -83,14 +85,14 @@ class DockerAgentContainers(
         // 이미 있어 확인만 한다(TaskPreparer, ChangeVerifier).
         val place: ContainerPlace = checkNotNull(findPlace(runtime))
         // 서버가 강제로 끝날 때 뜨던 container는 서버를 다시 켠 뒤에 나타날 수 있다. 같은 작업을 이어 갈 때 다시 지운다.
-        removeLabeled("ade.task=${attempt.taskId.value}")
-        val name = "ade-${attempt.id.value}"
+        removeLabeled(owner.containerLabels.first())
+        val name = "ade-${owner.containerId}"
         val files: Path = writeFiles(name, workspace, place)
         // worker마다 container를 하나씩 띄우므로 남는 것이 있다. 작은 번호부터 써서 받아 둔 것을 다시 쓴다.
         val volume: Int = checkNotNull(freeVolumes.poll()) { "함께 띄울 수 있는 container의 수를 넘었습니다." }
         val volumes: String = place.volume + (if (isCheck) "-check" else "") + if (volume == 0) "" else "-${volume + 1}"
         try {
-            val process: Process = run(attempt, workspace, runtime, place, command, environment, name, files, volumes)
+            val process: Process = run(owner, workspace, runtime, place, command, environment, name, files, volumes)
             // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
             return AgentContainer(name, "${runtime.image}@${place.imageId}", process, docker, files, onRemoved = { freeVolumes.add(volume) })
         } catch (e: Exception) {
@@ -100,7 +102,7 @@ class DockerAgentContainers(
     }
 
     private fun run(
-        attempt: TaskAttempt,
+        owner: ContainerOwner,
         workspace: Workspace,
         runtime: AgentRuntime,
         place: ContainerPlace,
@@ -117,7 +119,7 @@ class DockerAgentContainers(
             // 서버를 Ctrl+C로 멈추면 docker 명령도 신호를 받는다. container에 넘기면 agent가 끝나, 서버가 agent의 실패로 저장한다. 멈추는 것은 서버만 한다(AgentContainer.signal).
             add("--sig-proxy=false")
             addAll(listOf("--label", "$SERVER_LABEL=$serverId"))
-            addAll(listOf("--label", "ade.task=${attempt.taskId.value}", "--label", "ade.attempt=${attempt.id.value}"))
+            owner.containerLabels.forEach { addAll(listOf("--label", it)) }
             // 출력은 서버가 읽는다. Docker에 따로 남기지 않는다.
             addAll(listOf("--log-driver", "none"))
             addAll(listOf("--network", place.network))

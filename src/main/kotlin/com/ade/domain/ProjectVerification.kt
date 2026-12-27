@@ -32,3 +32,44 @@ enum class VerificationStatus {
 
     val isEnded: Boolean get() = this != QUEUED && this != RUNNING
 }
+
+// 확인 하나가 쓰는 작업 공간. 기준 branch의 commit을 그대로 꺼낸 것이다.
+class VerificationWorkspace(
+    val workspace: Workspace,
+    val baseCommit: String,
+)
+
+// 확인할 작업 공간을 만들고 지운다. 구현은 storage에 둔다. 작업의 작업 공간(WorkspaceManager)과 폴더를 나눈다.
+interface VerificationWorkspaces {
+    // 기준 branch의 최신 commit을 새 폴더에 꺼낸다. 확인은 하나씩 하므로 남아 있는 것은 모두 지난번에 끊긴 것이고, 먼저 지운다.
+    // 받지 못하면 TaskPreparationException이다.
+    fun prepare(id: VerificationId, repository: RepositoryRef, baseBranch: String): VerificationWorkspace
+
+    fun remove(id: VerificationId, repository: RepositoryRef)
+}
+
+// 꺼낸 확인.
+class ClaimedVerification(
+    val id: VerificationId,
+    val project: Project,
+    val revision: ProjectRevision,
+    // 사람이 취소하거나 새 설정의 확인을 맡기면 온다.
+    val cancel: CancelSignal,
+) : ContainerOwner {
+    override val containerId: String get() = id.value
+    override val containerLabels: List<String> get() = listOf("ade.verification=${id.value}")
+}
+
+// 확인의 끝. 취소를 받아 멈췄으면 만들지 않는다. DB에는 이미 끝난 것으로 적혀 있다.
+class VerificationResult(
+    val passed: Boolean,
+    val baseCommit: String?,
+    val imageDigest: String?,
+    val reason: String? = null,
+)
+
+// 그 id의 확인이 이 프로젝트에 없다.
+class VerificationNotFoundException : RuntimeException()
+
+// 그 id의 설정이 이 프로젝트에 없다.
+class RevisionNotFoundException : RuntimeException()

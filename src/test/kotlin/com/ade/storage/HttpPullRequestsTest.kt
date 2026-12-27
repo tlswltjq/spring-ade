@@ -91,6 +91,9 @@ class HttpPullRequestsTest {
             return pullRequests.read(SAMPLE, 1).conflicted
         }
         assertEquals(listOf(false, true, null), listOf(true, false, null).map { conflicted(it) })
+        // GitHub는 병합한 PR의 충돌을 계산하지 않는다.
+        gitHub.changes[1] = mapOf("merged_at" to "2026-01-01T00:00:00Z")
+        assertEquals(null, conflicted(true))
     }
 
     @Test

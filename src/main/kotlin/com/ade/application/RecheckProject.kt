@@ -2,13 +2,18 @@ package com.ade.application
 
 import com.ade.ConditionalOnAppMode
 import com.ade.domain.Project
+import com.ade.domain.ProjectAccess
 import com.ade.domain.ProjectId
+import com.ade.domain.ProjectRechecker
 import com.ade.domain.Viewer
 import org.springframework.stereotype.Service
 
 // 기능: 막힌 프로젝트의 권한을 GitHub에서 다시 확인한다. 되찾았으면 멈춘 상태가 된다.
 @Service
 @ConditionalOnAppMode
-class RecheckProject {
-    fun execute(viewer: Viewer, projectId: ProjectId): Project = TODO()
+class RecheckProject(
+    private val projectAccess: ProjectAccess,
+    private val projectRechecker: ProjectRechecker,
+) {
+    fun execute(viewer: Viewer, projectId: ProjectId): Project = projectRechecker.recheck(viewer, projectAccess.get(viewer, projectId))
 }

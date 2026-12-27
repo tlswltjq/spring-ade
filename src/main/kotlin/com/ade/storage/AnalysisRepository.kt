@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.ActiveAnalysisExistsException
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentAssignment
 import com.ade.domain.AgentUsage
 import com.ade.domain.Analysis
@@ -13,13 +14,17 @@ import com.ade.domain.AnalysisSummary
 import com.ade.domain.Answer
 import com.ade.domain.ModelUsage
 import com.ade.domain.Plan
+import com.ade.domain.ProjectId
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalDecision
 import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
 import com.ade.domain.Question
 import com.ade.domain.QuestionRecord
+import com.ade.domain.RepositoryRef
+import com.ade.domain.RevisionId
 import com.ade.domain.TaskId
+import com.ade.domain.WorkspaceId
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.sql.ResultSet
@@ -37,12 +42,18 @@ import tools.jackson.databind.json.JsonMapper
 class AnalysisRepository(
     private val jdbcClient: JdbcClient,
     private val json: JsonMapper,
+    private val mode: AdeMode,
 ) {
     // 새 분석을 저장한다. 같은 이슈의 분석이 진행 중이면 ActiveAnalysisExistsException이다.
     fun append(analysis: Analysis) {
         try {
-            jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values (?, ?, ?, ?, ?, ?)")
-                .params(analysis.id.value, analysis.repo, analysis.issueNumber, analysis.agentName, analysis.status.name, analysis.createdAt.toDateTime()).update()
+            jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at, project_id, revision_id) values (?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(
+                    listOf(
+                        analysis.id.value, analysis.repo, analysis.issueNumber, analysis.agentName, analysis.status.name, analysis.createdAt.toDateTime(),
+                        analysis.projectId?.value, analysis.revisionId?.value,
+                    ),
+                ).update()
         } catch (e: DuplicateKeyException) {
             throw if (e.message.orEmpty().contains("uq_analysis_active")) ActiveAnalysisExistsException() else e
         } catch (e: CannotAcquireLockException) {
@@ -51,8 +62,8 @@ class AnalysisRepository(
         }
     }
 
-    fun findActive(repo: String, issueNumber: Int): Analysis? =
-        jdbcClient.sql("select * from analysis where repo = ? and issue_number = ? and active = 1").params(repo, issueNumber)
+    fun findActive(repository: RepositoryRef, issueNumber: Int): Analysis? =
+        jdbcClient.sql("select * from analysis where repo_key = ? and issue_number = ? and active = 1").params(repository.key, issueNumber)
             .query { row, _ -> toAnalysis(row) }.optional().orElse(null)
 
     // 그 분석이 아직 끝나지 않았으면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 끝났으면 false다.
@@ -63,6 +74,16 @@ class AnalysisRepository(
     fun find(status: AnalysisStatus): List<Analysis> =
         jdbcClient.sql("select * from analysis where status = ? order by created_at, id").param(status.name).query { row, _ -> toAnalysis(row) }.list()
 
+    // 기다리는 분석 가운데 프로젝트가 일을 맡는 것. 오래된 것부터다.
+    fun findReady(): List<Analysis> = jdbcClient.sql("select a.* from analysis a where $READY order by a.created_at, a.id").param("local", mode == AdeMode.LOCAL)
+        .query { row, _ -> toAnalysis(row) }.list()
+
+    // 그 프로젝트의 실행 중인 분석.
+    fun findRunning(projectId: ProjectId): List<Analysis> =
+        jdbcClient.sql("select * from analysis where status = 'RUNNING' and project_id = ? order by created_at, id").param(projectId.value).query { row, _ -> toAnalysis(row) }.list()
+
+    fun find(id: AnalysisId): Analysis? = jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toAnalysis(row) }.optional().orElse(null)
+
     // 분석과 그 질문, 제안.
     fun findRecord(id: AnalysisId): AnalysisRecord? {
         val proposals: List<ProposalRecord> = jdbcClient.sql("select * from analysis_proposal where analysis_id = ? order by proposal_number").param(id.value)
@@ -72,23 +93,27 @@ class AnalysisRepository(
         return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, questions, proposals) }.optional().orElse(null)
     }
 
-    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 아직 정하지 않은 제안이 있는 것만이다.
-    fun findEntries(undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
+    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 아직 정하지 않은 제안이 있는 것만이다. workspaceId가 있으면 그 작업 공간의 것만이다.
+    fun findEntries(workspaceId: WorkspaceId?, undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
         """
         select a.*,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
                (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered
-          from (select id from analysis ${if (undecidedOnly) "where id in ($UNDECIDED)" else ""} order by created_at desc, id desc limit :size offset :offset) page
+          from (select owned.id from analysis owned where ${ProjectSql.visible("owned", workspaceId)} ${if (undecidedOnly) "and owned.id in ($UNDECIDED)" else ""}
+                 order by owned.created_at desc, owned.id desc limit :size offset :offset) page
           join analysis a on a.id = page.id
          order by a.created_at desc, a.id desc
         """,
-    ).param("size", size).param("offset", offset).query { row, _ ->
+    ).param("size", size).param("offset", offset).param("workspace", workspaceId?.value).query { row, _ ->
         AnalysisEntry(toAnalysis(row), row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
     }.list()
 
     // 아직 정하지 않은 제안이 있는 분석의 수.
-    fun countUndecided(): Int = jdbcClient.sql("select count(distinct analysis_id) from ($UNDECIDED) undecided").query(Int::class.java).single()
+    fun countUndecided(workspaceId: WorkspaceId?): Int = jdbcClient.sql(
+        if (workspaceId == null) "select count(distinct analysis_id) from ($UNDECIDED) undecided"
+        else "select count(*) from analysis a where a.id in ($UNDECIDED) and ${ProjectSql.visible("a", workspaceId)}",
+    ).param("workspace", workspaceId?.value).query(Int::class.java).single()
 
     // 그 분석이 QUEUED면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
     fun lockQueued(id: AnalysisId): Boolean =
@@ -191,7 +216,7 @@ class AnalysisRepository(
     ).params(failureReason, finishedAt.toDateTime()).update()
 
     // 시작한 뒤에 끝난 분석을 에이전트의 버전마다 모은다.
-    fun findSummaries(): List<AnalysisSummary> = jdbcClient.sql(
+    fun findSummaries(workspaceId: WorkspaceId?): List<AnalysisSummary> = jdbcClient.sql(
         """
         select a.agent_name, a.agent_version, a.model,
                sum(a.status = 'SUCCEEDED') as succeeded, sum(a.status = 'FAILED') as failed,
@@ -208,11 +233,11 @@ class AnalysisRepository(
           left join (select analysis_id, sum(decision <=> 'ACCEPTED') as accepted, sum(decision <=> 'EDITED') as edited,
                             sum(decision <=> 'DISCARDED') as discarded, sum(decision is null) as undecided
                        from analysis_proposal group by analysis_id) p on p.analysis_id = a.id
-         where a.started_at is not null and a.finished_at is not null
+         where a.started_at is not null and a.finished_at is not null and ${ProjectSql.visible("a", workspaceId)}
          group by a.agent_name, a.agent_version, a.model
          order by a.agent_name, a.agent_version desc
         """,
-    ).query { row, _ -> toSummary(row) }.list()
+    ).param("workspace", workspaceId?.value).query { row, _ -> toSummary(row) }.list()
 
     private fun toSummary(row: ResultSet) = AnalysisSummary(
         agentName = row.getString("agent_name"),
@@ -244,6 +269,8 @@ class AnalysisRepository(
         status = AnalysisStatus.valueOf(row.getString("status")),
         cancelRequested = row.getBoolean("cancel_requested") && row.getString("status") == AnalysisStatus.RUNNING.name,
         createdAt = checkNotNull(row.instant("created_at")),
+        projectId = row.getString("project_id")?.let { ProjectId(it) },
+        revisionId = row.getString("revision_id")?.let { RevisionId(it) },
     )
 
     private fun toRecord(row: ResultSet, questions: List<QuestionRecord>, proposals: List<ProposalRecord>): AnalysisRecord {
@@ -302,6 +329,9 @@ class AnalysisRepository(
     private fun ResultSet.int(column: String): Int? = getInt(column).takeUnless { wasNull() }
 
     companion object {
+        // 기다리는 분석 가운데 꺼낼 수 있는 것. 꺼낼 때와 셀 때가 같아야 한다. 뜻과 parameter는 TaskSql의 것과 같다.
+        const val READY = "a.status = 'QUEUED' and (:local or a.project_id in (${ProjectSql.READY_IDS}))"
+
         private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
     }
 }

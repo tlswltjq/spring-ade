@@ -16,8 +16,15 @@ import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InstallationNotConfirmedException
+import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.InvalidWebhookException
 import com.ade.domain.IssuesUnreadableException
+import com.ade.domain.LoginExpiredException
+import com.ade.domain.LoginRefusedException
+import com.ade.domain.MigrationConflictException
+import com.ade.domain.MigrationRunningException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProjectBusyException
@@ -29,15 +36,22 @@ import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionAlreadyAnsweredException
 import com.ade.domain.QuestionNotFoundException
 import com.ade.domain.QuestionsUnansweredException
+import com.ade.domain.RecordNotMigratedException
 import com.ade.domain.RepositoryAccessLostException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.RepositoryNotRegistrableException
+import com.ade.domain.RepositoryTakenException
+import com.ade.domain.RevisionNotFoundException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SubmissionKeyReusedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
+import com.ade.domain.VerificationNotFoundException
+import com.ade.domain.WebhookDisabledException
+import com.ade.domain.WebhookSignatureException
+import com.ade.domain.WorkerDisabledException
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -100,6 +114,26 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    // 설정 파일로 쓰던 때의 기록이고 아직 프로젝트로 옮기지 않았다(ApplyMigration).
+    RECORD_NOT_MIGRATED("ADE-041", HttpStatus.CONFLICT, "프로젝트로 옮기지 않은 기록은 볼 수만 있습니다. 먼저 프로젝트로 옮겨 주세요."),
+    // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
+    MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
+    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+    WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
+    // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
+    WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),
+    WEBHOOK_TOO_LARGE("ADE-048", HttpStatus.CONTENT_TOO_LARGE, "webhook이 너무 큽니다."),
+    INVALID_WEBHOOK("ADE-049", HttpStatus.BAD_REQUEST, "GitHub의 webhook이 아닙니다. X-GitHub-Event와 X-GitHub-Delivery가 있고 본문이 JSON이어야 합니다."),
+    // 아래는 ade.mode=app에서만 나온다.
+    LOGIN_REQUIRED("ADE-050", HttpStatus.UNAUTHORIZED, "로그인하지 않았거나 로그인의 기한이 지났습니다. 다시 로그인해 주세요."),
+    // 설정(ade.app.operator-id)의 사람이 아니다.
+    LOGIN_REFUSED("ADE-051", HttpStatus.FORBIDDEN, "이 서버의 운영자만 로그인할 수 있습니다. GitHub에서 운영자의 계정으로 바꾼 뒤 다시 로그인해 주세요."),
+    // GitHub에 닿지 않았거나, 로그인을 그만두었거나, 로그인을 시작한 화면이 오래됐다.
+    GITHUB_NOT_CONFIRMED("ADE-052", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에서 확인하지 못했습니다. 잠시 뒤 다시 해 주세요."),
+    // 설정(ade.app.base-url)의 주소로 오지 않았거나, CSRF token이 없거나 다르다.
+    UNTRUSTED_REQUEST("ADE-053", HttpStatus.FORBIDDEN, "이 서버의 주소로 연 화면에서 보낸 요청만 받습니다. 화면을 새로 연 뒤 다시 해 주세요."),
+    // 설치의 id나 일회용 값(state)이 맞지 않거나, 그 사람이 볼 수 없는 설치거나, 다른 workspace의 것이다.
+    INSTALLATION_NOT_CONFIRMED("ADE-054", HttpStatus.FORBIDDEN, "GitHub App의 설치를 확인하지 못했습니다. 아무것도 연결하지 않았습니다. 저장소 연결을 처음부터 다시 해 주세요."),
     // 없거나, 보는 사람의 것이 아니다. 둘을 구분해 주지 않는다.
     PROJECT_NOT_FOUND("ADE-055", HttpStatus.NOT_FOUND, "프로젝트가 없습니다."),
     PROJECT_CHANGED("ADE-056", HttpStatus.CONFLICT, "그사이 프로젝트가 바뀌었습니다. 다시 열어 확인해 주세요."),
@@ -108,10 +142,16 @@ enum class ErrorCode(
     REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 활성화해 주세요."),
     // 화면과 API에는 이 문구 대신 SettingsRejectedException의 이유를 보여 준다.
     SETTINGS_REJECTED("ADE-060", HttpStatus.UNPROCESSABLE_CONTENT, "저장할 수 없는 설정입니다."),
+    INSTALLATION_NOT_FOUND("ADE-061", HttpStatus.NOT_FOUND, "연결한 GitHub App의 설치가 없습니다. 설치의 목록을 다시 열어 주세요."),
     REPOSITORY_NOT_REGISTRABLE("ADE-062", HttpStatus.UNPROCESSABLE_CONTENT, "등록할 수 없는 저장소입니다. 설치가 그 저장소를 볼 수 있어야 하고, 로그인한 사람이 저장소의 관리자여야 합니다."),
+    REPOSITORY_TAKEN("ADE-063", HttpStatus.CONFLICT, "다른 곳에서 이미 등록한 저장소입니다."),
+    VERIFICATION_NOT_FOUND("ADE-064", HttpStatus.NOT_FOUND, "이 프로젝트에 그 확인이 없습니다."),
+    REVISION_NOT_FOUND("ADE-065", HttpStatus.NOT_FOUND, "이 프로젝트에 그 설정이 없습니다."),
+    INVALID_PROJECT_REQUEST("ADE-066", HttpStatus.BAD_REQUEST, "빠진 값이 있습니다. 등록에는 installationId와 githubRepoId, 설정에는 expectedVersion과 baseBranch와 checks(paths, command), 확인에는 revisionId, 상태를 바꾸는 데는 expectedVersion이 필요합니다."),
     // 응답의 Retry-After에 기다릴 시간이 있다.
     GITHUB_UNAVAILABLE("ADE-067", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에 닿지 않거나 호출 한도에 걸렸습니다. 잠시 뒤에 다시 해 주세요."),
     REPOSITORY_ACCESS_LOST("ADE-068", HttpStatus.CONFLICT, "GitHub에서 저장소를 볼 수 없습니다. App의 설치와 저장소의 권한을 확인해 주세요."),
+    WORKER_DISABLED("ADE-069", HttpStatus.SERVICE_UNAVAILABLE, "이 서버는 worker를 꺼 두어 저장소를 읽을 수 없습니다(ade.worker.enabled)."),
 
     // 프로젝트에 일을 맡기는 요청(/api/v1/projects/{id}/tasks, /analyses)의 것이다.
     SUBMISSION_KEY_REQUIRED("ADE-070", HttpStatus.BAD_REQUEST, "Idempotency-Key header에 요청마다 다른 값을 빈칸 없는 영문·숫자·기호 100자까지로 적어야 합니다. 같은 요청을 다시 보낼 때는 같은 값을 씁니다."),
@@ -157,15 +197,31 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is RecordNotMigratedException -> RECORD_NOT_MIGRATED
+            is MigrationRunningException -> MIGRATION_RUNNING
+            is MigrationConflictException -> MIGRATION_CONFLICT
+            is WebhookDisabledException -> WEBHOOK_DISABLED
+            is WebhookSignatureException -> WEBHOOK_SIGNATURE_INVALID
+            is WebhookTooLargeException -> WEBHOOK_TOO_LARGE
+            is InvalidWebhookException -> INVALID_WEBHOOK
+            is LoginExpiredException -> LOGIN_REQUIRED
+            is LoginRefusedException -> LOGIN_REFUSED
+            is InstallationNotConfirmedException -> INSTALLATION_NOT_CONFIRMED
             is ProjectNotFoundException -> PROJECT_NOT_FOUND
             is ProjectChangedException -> PROJECT_CHANGED
             is ProjectStateException -> PROJECT_STATE_CONFLICT
             is ProjectBusyException -> PROJECT_BUSY
             is RevisionNotVerifiedException -> REVISION_NOT_VERIFIED
             is SettingsRejectedException -> SETTINGS_REJECTED
+            is InstallationNotFoundException -> INSTALLATION_NOT_FOUND
             is RepositoryNotRegistrableException -> REPOSITORY_NOT_REGISTRABLE
+            is RepositoryTakenException -> REPOSITORY_TAKEN
+            is VerificationNotFoundException -> VERIFICATION_NOT_FOUND
+            is RevisionNotFoundException -> REVISION_NOT_FOUND
+            is InvalidProjectRequestException -> INVALID_PROJECT_REQUEST
             is GitHubUnavailableException -> GITHUB_UNAVAILABLE
             is RepositoryAccessLostException -> REPOSITORY_ACCESS_LOST
+            is WorkerDisabledException -> WORKER_DISABLED
             is InvalidSubmissionKeyException -> SUBMISSION_KEY_REQUIRED
             is SubmissionKeyReusedException -> SUBMISSION_KEY_REUSED
             is IssuesUnreadableException -> if (e.isTemporary) GITHUB_UNAVAILABLE else ISSUES_UNREADABLE

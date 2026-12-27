@@ -122,7 +122,8 @@ class PullRequestWriter {
     private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
 
     // 서버가 단 글이 그 댓글로 시킨 것을 어떻게 했는지 답한 것인지.
-    fun answers(reply: String, url: String): Boolean = requestedBy(url) in reply
+    // 저장소의 이름이 바뀐 뒤에도 알아보게 주소에서 이름을 빼고 견준다.
+    fun answers(reply: String, url: String): Boolean = REQUESTED_BY.findAll(reply).any { Remark.keyOf(it.groupValues[1]) == Remark.keyOf(url) }
 
     // answers가 답한 것으로 보지 않게 다르게 적는다.
     fun fixForgotten(urls: List<String>): String =
@@ -199,6 +200,9 @@ class PullRequestWriter {
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'
+
+        // 앞에서 맡지 못했거나 했다고 답한 댓글. requestedBy의 글과 같아야 한다.
+        private val REQUESTED_BY = Regex("""\[댓글]\(([^)\s]+)\)로 시킨 것을""")
 
         private val SKIP_CI = Regex("""\[(?:skip ci|ci skip|no ci|skip actions|actions skip)]|skip-checks:\s*true""", RegexOption.IGNORE_CASE)
 

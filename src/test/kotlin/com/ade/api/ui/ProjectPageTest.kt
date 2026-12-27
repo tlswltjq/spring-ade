@@ -51,7 +51,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 // 프로젝트의 화면. 등록과 확인, GitHub는 대신하는 것(FakeProjectScreens)을 부른다. form은 화면에 있는 칸만 모아 보낸다.
 @Tag("db")
 @Import(MySqlTestConfiguration::class, TestLogin::class, TestProjects::class, FakeProjectScreens::class)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["ade.mode=app"])
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["ade.mode=app", "ade.github.git-url=https://github.com"])
 class ProjectPageTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val login: TestLogin,

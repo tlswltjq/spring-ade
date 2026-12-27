@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.PostedComment
 import com.ade.domain.RepositoryRef
 import com.sun.net.httpserver.HttpServer
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test
 class HttpIssueCommentsTest {
     private var answers: List<String> = emptyList()
     private var writeStatus = 201
+    private var readStatus = 200
     private var afterRead: () -> Unit = {}
     private val requests: MutableList<String> = CopyOnWriteArrayList()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -34,7 +36,7 @@ class HttpIssueCommentsTest {
             val since: String = query.substringAfter("since=", "").substringBefore("&")
             val body: String = if (isWrite) "{}" else answers.filter { it.substringAfter("updated_at\":\"").substringBefore('"') >= since }.drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
             exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(if (isWrite) writeStatus else 200, body.toByteArray().size.toLong())
+            exchange.sendResponseHeaders(if (isWrite) writeStatus else readStatus, body.toByteArray().size.toLong())
             if (!isWrite) afterRead()
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
@@ -57,6 +59,7 @@ class HttpIssueCommentsTest {
             requests,
         )
         assertEquals(101, found.size)
+        assertEquals(listOf(7L, null), found.takeLast(2).map { it.remark.author.id })
         assertEquals(
             listOf("3 false octo true 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글", "4 true ghost false 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글"),
             found.takeLast(2).map { "${it.issueNumber} ${it.isPullRequest} ${it.remark.author.login} ${it.remark.author.trusted} ${it.remark.writtenAt} ${it.updatedAt} ${it.remark.body}" },
@@ -91,6 +94,17 @@ class HttpIssueCommentsTest {
     }
 
     @Test
+    @DisplayName("GitHub에 닿지 않아 시각을 읽지 못한 것과 저장소를 볼 수 없는 것을 구분한다")
+    fun tellsOutageFromLostAccess() {
+        readStatus = 404
+        assertThrows(IllegalStateException::class.java) { comments.currentTime(SAMPLE) }
+        readStatus = 502
+        assertThrows(GitHubUnavailableException::class.java) { comments.currentTime(SAMPLE) }
+        server.stop(0)
+        assertThrows(GitHubUnavailableException::class.java) { comments.currentTime(SAMPLE) }
+    }
+
+    @Test
     @DisplayName("100개가 넘는 댓글에서도 표시를 찾고, 댓글을 단다. 거절하면 예외다")
     fun writes() {
         answers = List(100) { comment("c$it", number = 3) } + comment("last", number = 3, body = "<!-- ade:cmt_1 -->\\n답")
@@ -104,7 +118,7 @@ class HttpIssueCommentsTest {
         assertThrows(IllegalStateException::class.java) { comments.write(SAMPLE, 3, "답") }
     }
 
-    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo"}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
+    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo","id":7}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
         """{"html_url":"$url","issue_url":"https://api.github.com/repos/octo/sample/issues/$number","body":"$body","user":$user,"author_association":"$association",""" +
             """"created_at":"2026-01-01T00:01:00Z","updated_at":"$updatedAt"}"""
 }

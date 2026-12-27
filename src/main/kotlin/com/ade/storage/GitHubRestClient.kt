@@ -111,7 +111,7 @@ private val LIMIT_WAIT: Duration = Duration.ofMinutes(1)
 fun anonymousRestClient(): RestClient = RestClient.builder().requestFactory(requestFactory()).build()
 
 // redirect는 따라가지 않는다. 다른 저장소로 옮겨진 이슈는 글쓴이와 저장소의 관계가 달라진다.
-private fun requestFactory() =
+internal fun requestFactory() =
     JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()).apply { setReadTimeout(TIMEOUT) }
 
 // 목록을 끝까지 읽는다. path에 다른 조건이 있으면 "?"부터 적는다.

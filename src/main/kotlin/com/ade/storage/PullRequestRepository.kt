@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AdeMode
 import com.ade.domain.CiStatus
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestSnapshot
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Repository
 class PullRequestRepository(
     private val pullRequestJpaRepository: PullRequestJpaRepository,
     private val entityManager: EntityManager,
+    private val mode: AdeMode,
 ) {
     fun append(pullRequest: PullRequest) {
         entityManager.persist(
@@ -42,8 +44,10 @@ class PullRequestRepository(
     fun findAll(ids: List<TaskId>): List<PullRequest> = pullRequestJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
 
     // 열린 PR과, 닫혔지만 그 병합을 기다리는 작업이 있는 PR. 읽은 지 오래된 것부터 limit개까지다.
-    fun findToTrack(limit: Int): List<PullRequest> =
-        pullRequestJpaRepository.findToTrack(Limit.of(limit)).map { it.toDomain() }
+    fun findToTrack(limit: Int): List<PullRequest> = when (mode) {
+        AdeMode.LOCAL -> pullRequestJpaRepository.findToTrack(Limit.of(limit))
+        AdeMode.APP -> pullRequestJpaRepository.findOfReadyProjects(limit)
+    }.map { it.toDomain() }
 
     // 고치려고 기다리는데 PR은 이미 끝난 작업.
     fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }

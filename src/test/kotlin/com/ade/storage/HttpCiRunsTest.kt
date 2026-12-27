@@ -6,6 +6,7 @@ import com.ade.domain.ResourceCredentials
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -64,16 +65,29 @@ class HttpCiRunsTest {
     @DisplayName("실패한 job의 로그를 마지막 오류까지 읽는다. 로그를 둔 서버에는 token을 보내지 않고, 섞인 인증 정보를 가린다")
     fun readsFailedLog() {
         gitHub.ciOf = { "failure" }
-        val time = "2026-12-24T22:00:00.1234567Z "
-        val before: List<String> = (1..1000).map { "${time}줄 $it" }
-        gitHub.ciLog = (before + "$time\u001B[31mLoginTest\u001B[0m 실패 agent-secret" + "$time##[error]Process completed with exit code 1." + "${time}Post job cleanup.").joinToString("\n")
+        gitHub.ciLog = "\u001B[31mLoginTest\u001B[0m 실패 agent-secret\n##[error]Process completed with exit code 1.\n정리하는 단계\n##[error]Process completed with exit code 5.\nPost job cleanup."
 
         val job: FailedJob = ciRuns.findFailedJobs(SAMPLE, "c1").single()
 
         assertEquals("build 테스트", "${job.name} ${job.step}")
-        assertTrue(job.log.startsWith("줄 703\n"), job.log.take(50))
-        assertTrue(job.log.endsWith("줄 1000\nLoginTest 실패 ***\n##[error]Process completed with exit code 1."), job.log.takeLast(200))
+        assertEquals("LoginTest 실패 ***\n##[error]Process completed with exit code 1.\n정리하는 단계\n##[error]Process completed with exit code 5.", job.log)
         assertEquals(setOf<String?>(null), gitHub.logAuthorizations)
+    }
+
+    // 게임 스토어의 e2e는 통과해도 90만 자를 쓴다.
+    @Test
+    @DisplayName("실패한 뒤의 로그가 아주 길어도 실패한 테스트의 이름과 이유는 남긴다")
+    fun keepsFailedTests() {
+        gitHub.ciOf = { "failure" }
+        fun noise(lines: Int): String = "테스트하는 프로그램의 log ${"x".repeat(80)}\n".repeat(lines)
+        gitHub.ciLog = "LoginTest > 로그인한다() FAILED\n    java.lang.AssertionError at LoginTest.java:12\n${noise(10_000)}" +
+            "##[error]Process completed with exit code 1.\nOrderTest > 주문한다() FAILED\n    java.lang.IllegalStateException at OrderTest.java:34\n${noise(500)}BUILD FAILED in 1m\n##[error]Process completed with exit code 1.\n${noise(10_000)}"
+
+        val log: String = ciRuns.findFailedJobs(SAMPLE, "c1").single().log.orEmpty()
+
+        assertTrue(log.startsWith("LoginTest > 로그인한다() FAILED\n    java.lang.AssertionError at LoginTest.java:12\nOrderTest > 주문한다() FAILED\n    java.lang.IllegalStateException at OrderTest.java:34\n…\n"), log.take(300))
+        assertTrue(log.endsWith("BUILD FAILED in 1m\n##[error]Process completed with exit code 1."), log.takeLast(200))
+        assertTrue(log.length <= 20_000)
     }
 
     @Test
@@ -82,7 +96,7 @@ class HttpCiRunsTest {
         gitHub.ciOf = { "timed_out" }
         gitHub.ciLog = List(200) { "😀".repeat(2000) }.joinToString("\n") + "\n끝"
 
-        val log: String = ciRuns.findFailedJobs(SAMPLE, "c1").single().log
+        val log: String = ciRuns.findFailedJobs(SAMPLE, "c1").single().log.orEmpty()
 
         assertTrue(log.endsWith("\n끝"))
         assertTrue(log.length <= 20_000)
@@ -107,13 +121,41 @@ class HttpCiRunsTest {
                 address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
                 address.path.endsWith("/jobs") && "&page=1" in address.query -> 200 to jobs(*Array(100) { it + 1 to "success" })
                 address.path.endsWith("/jobs") -> 200 to jobs(101 to "failure", 102 to "success", 103 to "failure")
-                else -> (if ("101" in address.path) 404 else 410) to "{}"
+                // 103번의 로그는 주소만 있고 거기에 없다.
+                else -> (if ("101" in address.path) 410 else if ("103" in address.path) 302 else 404) to "{}"
             }
         }
 
         val jobs: List<FailedJob> = HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedJobs(SAMPLE, "c1")
 
-        assertEquals(listOf("job 101 (로그가 없다)", "job 103 (로그가 없다)"), jobs.map { "${it.name} ${it.log}" })
+        assertEquals(listOf("job 101 null", "job 103 null"), jobs.map { "${it.name} ${it.log}" })
+    }
+
+    @Test
+    @DisplayName("로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다. 로그는 20개까지만 읽어 본다")
+    fun prefersJobsWithLogs() {
+        val reads = AtomicInteger()
+        fun find(count: Int, logged: Set<Int>): List<String> {
+            val api: GitHubApi = serve { address ->
+                when {
+                    address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
+                    address.path.endsWith("/jobs") -> 200 to (1..count).joinToString(",", """{"jobs":[""", "]}") { """{"id":$it,"name":"job $it","conclusion":"failure","steps":[]}""" }
+                    address.path.endsWith("/logs") -> {
+                        reads.incrementAndGet()
+                        (if (address.path.split("/").dropLast(1).last().toInt() in logged) 302 else 404) to "{}"
+                    }
+                    else -> 200 to "로그"
+                }
+            }
+            return HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedJobs(SAMPLE, "c1").map { "${it.name} ${it.log}" }
+        }
+
+        assertEquals(listOf("job 6 로그", "job 1 null", "job 2 null", "job 3 null", "job 4 null"), find(count = 6, logged = setOf(6)))
+        reads.set(0)
+        assertEquals(5, find(count = 30, logged = (1..30).toSet()).size)
+        assertEquals(5, reads.getAndSet(0))
+        assertEquals(5, find(count = 30, logged = emptySet()).size)
+        assertEquals(20, reads.get())
     }
 
     private fun run(
@@ -139,6 +181,7 @@ class HttpCiRunsTest {
         started.createContext("/") { exchange ->
             val (status: Int, body: String) = answer(exchange.requestURI)
             exchange.responseHeaders.add("Content-Type", "application/json")
+            if (status == 302) exchange.responseHeaders.add("Location", "http://127.0.0.1:${started.address.port}/log")
             exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }

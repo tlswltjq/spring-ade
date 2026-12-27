@@ -200,7 +200,7 @@ ade:
 ```
 
 - PR의 마지막 commit에서 돈 실행이 모두 끝났고 실패하거나 시간을 넘긴 것이 있을 때 시작한다. 취소됐거나 승인을 기다리는 실행만 있으면 코드의 문제가 아니라 건드리지 않는다. 앞의 commit에서 늦게 끝난 실패도 보지 않는다.
-- 실패한 job(5개까지)의 로그 끝부분을 agent에 넘긴다.
+- 실패한 job(5개까지)의 로그에서 실패한 테스트의 이름과 끝부분을 agent에 넘긴다. 로그가 하나도 없으면(예: CI를 돌리던 컴퓨터가 도중에 멈췄다) 시작하지 않고 10분마다 다시 본다. 그래도 시키려면 댓글로 시킨다.
 - 같은 commit의 실패는 한 번만 고친다. 사람이 CI를 다시 돌려 또 실패해도 마찬가지다. `max-fixes`번 고쳐도 실패하면 사람을 기다린다. 댓글로 시키면 그 뒤부터 다시 센다.
 - 고치는 데 쓰는 돈은 처음 맡긴 일과 합쳐 [작업 하나의 상한](#작업-하나에-쓰는-돈)까지다.
 
@@ -463,6 +463,19 @@ ade:
 - `setup`을 저장소가 아니라 서버의 설정에 두는 것은 [검증](#검증)의 명령과 같은 까닭이다. agent가 고칠 수 없어야 한다.
 - `allowed-hosts`에는 작업하는 동안 agent와 검증이 연결할 주소를 적는다. 이 저장소에만 열리고, 적으면 기본 목록은 쓰지 않는다. Gradle도 쓰는 저장소면 [`allowed-hosts.txt`](docker/proxy/allowed-hosts.txt)에서 필요한 주소를 함께 적는다. 주소를 하나씩 적고, `*`는 쓰지 못한다. `ADE_EXTRA_ALLOWED_HOSTS`는 `allowed-hosts`를 적은 저장소에 적용되지 않는다.
 - 라이브러리가 설치되면서 다른 곳에서 파일을 받으면(예: Cypress, Playwright의 browser) 그 주소도 적는다. `docker logs`에서 그 저장소의 proxy가 거절한 주소를 볼 수 있다. proxy의 이름은 `docker ps --filter label=ade.proxy`로 찾는다. git 주소로 적은 의존성은 `github.com`이 있어야 한다.
+- **저장소를 화면에서 등록할 때**(`ade.mode=app`): 저장소마다 적는 대신 `ade.setup-profiles`에 이름을 붙여 적어 두고, 프로젝트의 설정에서 이름을 고른다. 화면에서는 명령을 적을 수 없다. root로 실행하는 명령이라, 서버를 관리하는 사람만 정한다. 고르지 않으면 `ade-agent`를 그대로 쓴다. 프로젝트의 설정에는 저장할 때의 내용이 남으므로, 여기를 고치면 서버를 다시 켠 뒤 설정도 다시 저장한다.
+
+  ```yaml
+  ade:
+    setup-profiles:
+      node-24:                                   # 50자까지의 이름
+        setup: mise use --global node@24
+        allowed-hosts: [registry.npmjs.org]
+      our-image:
+        image: our-ade-agent
+  ```
+
+  등록한 설정이 도는지 확인하는 container는 작업의 것과 따로 하나 더 뜬다. memory가 `ade.container.memory`만큼 더 든다.
 - 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
 - **Go**: 10MB쯤 넘는 라이브러리와 `go.mod`가 정한 다른 버전의 Go는 `proxy.golang.org`가 `storage.googleapis.com`으로 넘겨 준다. `storage.googleapis.com`에서 `Forbidden`으로 실패하면 그 주소도 `allowed-hosts`에 적는다. 누구나 자기 저장 공간을 만들 수 있는 주소라, 필요한 저장소에만 적는다.
 - **Java**: `mise use`로 고른 버전으로 Gradle과 Maven도 돈다. Gradle이 그 버전에서 돌지 못하면(예: Gradle 8과 Java 25) JDK 21로 돌고 compile과 테스트만 그 버전으로 하게 둔다. 저장소의 toolchain이 찾는 자리에 연결하면 된다: `mise install java@temurin-25 && mkdir -p /usr/lib/jvm && ln -s "$(mise where java@temurin-25)" /usr/lib/jvm/25`.
@@ -521,7 +534,7 @@ ade:
 
 ## 화면
 
-서버를 켜고 이 컴퓨터의 browser로 <http://localhost:8080>을 연다. 로그인은 없다. 서버를 켠 컴퓨터에서만 열린다.
+서버를 켜고 이 컴퓨터의 browser로 <http://localhost:8080>을 연다. 로그인은 없다. 서버를 켠 컴퓨터에서만 열린다. 다른 기기에서도 쓰려면 [로그인](#로그인)을 켠다.
 
 - **작업**(`/ui/tasks`): 저장소마다 할 일이 몇 개인지와 작업의 목록. 작업의 상태가 마지막으로 바뀐 것부터다. PR이 병합되거나 닫힌 때는 보지 않는다. 저장소와 상태로 거르고, 5초마다 스스로 새로 고친다.
 - **작업 상세**(`/ui/tasks/<id>`): 실패한 이유나 기다리는 이유, PR과 CI, 시도마다 agent의 마지막 응답과 통과한 검증과 쓴 token. 여기서 취소하거나 다시 맡긴다. 규칙은 API의 `cancel`, `retry`와 같다.
@@ -554,6 +567,22 @@ ade:
 
 - 주소의 이름이 `localhost`, `127.0.0.1`, `[::1]`이 아닌 요청. 앞에 다른 이름의 proxy를 두면 열리지 않는다.
 - 다른 사이트의 화면에서 보낸, 무엇을 바꾸는 요청. `curl` 같은 명령은 그대로 된다.
+
+### 로그인
+
+`ade.mode: app`으로 켜면 GitHub로 로그인한 운영자만 쓴다. 적지 않으면 `local`이고 위와 같다. 켜는 순서는 [running.md](docs/running.md#github-app으로-켜기)에 있다.
+
+| 설정(`ade.app`) | 뜻 |
+| --- | --- |
+| `base-url` | browser로 여는 이 서버의 주소. `https`여야 하고, 이 컴퓨터의 주소일 때만 `http`도 된다. `Host`가 이 주소가 아닌 요청은 403(`ADE-053`)이다. 앞의 proxy가 붙이는 `X-Forwarded-*`는 읽지 않는다 |
+| `slug` | GitHub App의 주소에 나오는 이름. 저장소를 연결할 때 App의 설치 화면으로 보낸다 |
+| `client-id`, `client-secret` | GitHub App의 것. 로그인에 쓴다 |
+| `operator-id` | 로그인할 수 있는 한 사람의 GitHub 숫자 id. 이름이 같아도 id가 다르면 거절한다 |
+| `web-url` | GitHub의 주소. 기본값은 `https://github.com`이다 |
+
+- 로그인하지 않았으면 화면은 로그인으로 보내고, API와 지표는 401(`ADE-050`)이다. `/actuator/health`만 열려 있다.
+- 무엇을 바꾸는 요청에는 CSRF token도 있어야 한다. 화면의 form에는 들어 있다. JSON으로 부르면 `GET /api/v1/session`이 알려 주는 header의 이름과 token을 같은 session의 cookie와 함께 보낸다. 없으면 403(`ADE-053`)이다.
+- 로그인과 GitHub의 사용자 token은 서버의 memory에만 있다. 로그아웃하거나, 화면을 닫고 30분이 지나거나, 서버를 끄면 사라진다. token의 기한(8시간)이 지나면 서버가 새로 받는다.
 
 ## API
 

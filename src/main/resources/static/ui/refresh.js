@@ -18,6 +18,8 @@ async function refresh() {
   running = true;
   try {
     const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT) });
+    // 로그인이 끝나 로그인하는 화면으로 옮겨졌다.
+    if (response.redirected) return location.reload();
     if (!response.ok) throw new Error(response.status);
     const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('main');
     // 읽는 사이에 시작했을 수 있다. 다음 차례에 다시 읽는다.
@@ -38,12 +40,20 @@ function replace(current, next) {
     const before = document.getElementById(details.id);
     if (before) details.open = before.open;
   }
-  if (current.innerHTML === next.innerHTML) return;
+  if (withoutTokens(current) === withoutTokens(next)) return copyTokens(current, next);
   const focused = document.activeElement?.id;
   const scrolled = [...current.querySelectorAll('[id]')].filter(it => it.scrollTop || it.scrollLeft).map(it => [it.id, it.scrollTop, it.scrollLeft]);
   current.replaceWith(next);
   for (const [id, top, left] of scrolled) document.getElementById(id)?.scrollTo(left, top);
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+// 로그인이 있는 서버의 form에는 CSRF token이 숨어 있다. 같은 token이라도 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
+const TOKENS = 'input[name=_csrf]';
+const withoutTokens = main => main.innerHTML.replaceAll(/(name="_csrf" value=")[^"]*/g, '$1');
+function copyTokens(current, next) {
+  const tokens = next.querySelectorAll(TOKENS);
+  current.querySelectorAll(TOKENS).forEach((input, index) => { input.value = tokens[index].value; });
 }
 
 setInterval(refresh, INTERVAL);

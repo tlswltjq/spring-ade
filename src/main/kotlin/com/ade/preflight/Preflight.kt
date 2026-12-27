@@ -55,4 +55,4 @@ fun report(sections: List<Pair<String, () -> List<Finding>>>, secrets: Collectio
 }
 
 // 등록한 token과 key 전부.
-val AdeProperties.secrets: List<String> get() = (resources.map { it.credential } + listOfNotNull(github.token)).filter { it.isNotBlank() }
+val AdeProperties.secrets: List<String> get() = (resources.map { it.credential } + listOfNotNull(github.token, app.clientSecret, app.webhookSecret)).filter { it.isNotBlank() }
