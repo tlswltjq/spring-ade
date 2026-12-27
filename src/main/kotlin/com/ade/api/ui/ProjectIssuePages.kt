@@ -3,15 +3,22 @@ package com.ade.api.ui
 import com.ade.api.ProjectTaskBody
 import com.ade.domain.AnalysisEntry
 import com.ade.domain.AnswerState
+import com.ade.domain.CiStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.IssueWork
 import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.ListedIssue
+import com.ade.domain.OverlapKind
 import com.ade.domain.Project
 import com.ade.domain.ProjectIssue
 import com.ade.domain.ProjectIssues
+import com.ade.domain.PullRequest
+import com.ade.domain.PullRequestState
 import com.ade.domain.TaskKind
+import com.ade.domain.TaskStage
+import com.ade.domain.TaskStatus
 import com.ade.domain.TaskSummary
+import com.ade.domain.WorkOverlap
 import com.ade.domain.WorkReadiness
 import java.util.UUID
 
@@ -73,7 +80,7 @@ class IssueRow(
     val analyses: IssueAnalyses?,
     // 보여 주지 않은 작업의 수. 분석은 위에서 모두 센다.
     val more: Int,
-    // 목록에서 바로 맡길 때 쓰는 key. 같은 화면에서 두 번 눌러도 한 번만 접수한다. 이미 작업이 있거나 맡길 수 없으면 없다.
+    // 목록에서 바로 맡길 때 쓰는 key. 같은 화면에서 두 번 눌러도 한 번만 접수한다. 이미 맡긴 작업이나 겹치는 분석이 있거나 맡길 수 없으면 없다.
     val key: String?,
 ) {
     companion object {
@@ -86,7 +93,7 @@ class IssueRow(
             IssueRow(
                 number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "Goal의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { isAssignable },
                 works, IssueAnalyses.of(work.analyses, "$base/$number"), more = work.tasks.size - (works.size - latest.size),
-                key = if (isReady && isAssignable && work.tasks.isEmpty()) WorkInput().key else null,
+                key = if (isReady && isAssignable && work.tasks.isEmpty() && work.overlaps.isEmpty()) WorkInput().key else null,
             )
         }
     }
@@ -146,6 +153,7 @@ class ProjectIssuePage(
         // input은 거절된 요청에 적었던 것이다.
         fun of(found: ProjectIssue, input: WorkInput, site: GitHubSite, times: Times): ProjectIssuePage {
             val project: Project = found.project
+            val needsScope: Boolean = found.overlaps.any { it.takesWholeIssue }
             return ProjectIssuePage(
                 head = ProjectHead.of(project, ProjectSection.ISSUES, site),
                 number = found.number,
@@ -159,11 +167,15 @@ class ProjectIssuePage(
                     blocked = blockedOf(found, found.taskReadiness, "작업"),
                     blockedLink = blockedLinkOf(found, found.taskReadiness),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
-                    detailed = usableDefaultOf(found.taskReadiness).let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true,
+                    detailed = usableDefaultOf(found.taskReadiness).let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true || needsScope,
                     priors = listOf(Choice("", "None", input.task?.after.isNullOrEmpty())) +
-                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) } +
+                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${conditionOf(it, found.number)})", it.task.id.value == input.task?.after, scope = if (it.task.issueNumber == found.number) it.task.scope ?: "*" else null) } +
                         // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
-                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (끝났거나 실패)", true) }),
+                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (이미 끝났거나 고를 수 없음)", true) }),
+                    overlaps = found.overlaps.map { OverlapRow.of(it, project.repository.name, site) },
+                    isSeparate = found.overlaps.any { it.kind.isBlocking },
+                    needsScope = needsScope,
+                    acknowledged = found.overlaps.joinToString(",") { it.mark },
                     form = input.task ?: TaskInput(),
                     unsent = input.task != null,
                     key = input.key,
@@ -217,6 +229,19 @@ class ProjectIssuePage(
                 listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (고를 수 없음)", true) })
         }
 
+        // 고르면 언제 시작할 수 있는지. 그대로 두면 끝나지 않는 이유가 있으면 함께 적는다.
+        private fun conditionOf(summary: TaskSummary, issueNumber: Int): String {
+            // 고치다 실패했거나 취소했어도 PR을 병합하면 시작한다.
+            val opened: PullRequest? = summary.pullRequest?.takeIf { it.state == PullRequestState.OPEN }
+            return listOfNotNull(
+                if (summary.task.status == TaskStatus.FAILED || summary.task.status == TaskStatus.CANCELED) "PR 열림" else summary.stage.label,
+                "충돌".takeIf { opened?.conflicted == true },
+                "CI 실패".takeIf { opened?.ciStatus == CiStatus.FAILED },
+                "앞의 작업이 멈춤".takeIf { summary.blocker?.isStopped == true },
+                "범위가 달라야 함".takeIf { summary.task.issueNumber == issueNumber },
+            ).joinToString()
+        }
+
         private fun labelOf(summary: TaskSummary): String = with(summary.task) { listOfNotNull("#$issueNumber", summary.title, scope).joinToString(" ") }
     }
 }
@@ -231,6 +256,14 @@ class TaskWorkForm(
     val detailed: Boolean,
     // 먼저 끝나야 할 작업.
     val priors: List<Choice>,
+    // 이 이슈에 이미 맡긴 일. 없으면 비어 있고 화면에도 없다.
+    val overlaps: List<OverlapRow>,
+    // 맡기면 그 일과 따로 하나 더 하게 된다. 답하지 않은 질문뿐이면 아니다.
+    val isSeparate: Boolean,
+    // 이슈 전체를 맡은 작업이 진행 중이라, 범위를 적어야 따로 맡길 수 있다.
+    val needsScope: Boolean,
+    // 그 값(WorkOverlap.mark). 화면에서 본 것이라고 함께 보낸다. 보낼 때 더 있으면 서버가 접수하지 않는다.
+    val acknowledged: String,
     val form: TaskInput,
     // 거절되어 다시 보여 주는 것이다.
     val unsent: Boolean,
@@ -263,9 +296,37 @@ class TaskInput(
     val instruction: String = "",
     val scope: String = "",
     val after: String = "",
+    // 화면에 보여 준 이미 맡긴 일(WorkOverlap.mark). ","로 잇는다.
+    val acknowledged: String = "",
 ) {
     // 범위와 순서까지 적었는지. 적었으면 그 칸을 펼쳐 둔다.
     val isDetailed: Boolean get() = scope.isNotEmpty() || after.isNotEmpty()
 
-    fun toBody(issueNumber: Int) = ProjectTaskBody(issueNumber, scope.trim().ifEmpty { null }, fromTextarea(instruction), agent.ifEmpty { null }, after.ifEmpty { null })
+    fun toBody(issueNumber: Int) = ProjectTaskBody(issueNumber, scope.trim().ifEmpty { null }, fromTextarea(instruction), agent.ifEmpty { null }, after.ifEmpty { null }, acknowledged.split(',').filter { it.isNotEmpty() })
+}
+
+// 이 이슈에 이미 맡긴 일 하나와, 새로 맡기는 대신 할 수 있는 것.
+class OverlapRow(
+    val id: String,
+    // 예: PR #7, 작업 auth, 분석
+    val label: String,
+    val href: String,
+    // GitHub의 주소면 새 창에서 연다.
+    val isExternal: Boolean,
+    val note: String,
+) {
+    companion object {
+        fun of(overlap: WorkOverlap, repo: String, site: GitHubSite): OverlapRow = with(overlap) {
+            fun ofPullRequest(note: String) = OverlapRow(id, listOfNotNull("PR #$pullRequestNumber", scopes.single()).joinToString(" "), site.pullRequest(repo, checkNotNull(pullRequestNumber)), isExternal = true, note)
+            fun ofAnalysis(note: String) = OverlapRow(id, "분석", "/ui/analyses/$id", isExternal = false, note)
+            when (kind) {
+                OverlapKind.PULL_REQUEST -> ofPullRequest("열려 있습니다. 고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 씁니다.")
+                OverlapKind.MERGED -> ofPullRequest("병합됐습니다.")
+                OverlapKind.TASK -> OverlapRow(id, listOfNotNull("작업", scopes.single()).joinToString(" "), "/ui/tasks/$id", isExternal = false, if (takesWholeIssue) "이슈 전체를 맡아 아직 끝나지 않았습니다." else "아직 끝나지 않았습니다. 함께 맡기려면 범위를 다르게 적습니다.")
+                OverlapKind.ANALYSIS -> ofAnalysis("분석하고 있습니다. 끝나면 제안을 골라 맡길 수 있습니다.")
+                OverlapKind.PROPOSALS -> ofAnalysis("검토하지 않은 제안이 있습니다. 모두 수락하거나 제외하면 여기에 나오지 않습니다.")
+                OverlapKind.QUESTIONS -> ofAnalysis("답하지 않은 질문이 있습니다. 답하면 이어서 분석합니다. 여기서 작업을 맡기면 더 묻지 않습니다.")
+            }
+        }
+    }
 }

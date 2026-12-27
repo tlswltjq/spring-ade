@@ -266,11 +266,13 @@ class TaskApiTest(
     }
 
     @Test
-    @DisplayName("같은 이슈라도 scope가 다르면 함께 QUEUED가 되고, scope와 instruction을 그대로 돌려준다")
+    @DisplayName("같은 이슈라도 scope가 다르면 함께 QUEUED가 되고, scope와 instruction을 그대로 돌려준다. 이슈 전체와는 겹쳐, 보았다고 적어야 한다")
     fun submitsScopesSeparately() {
-        val whole: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1}""")
         val auth: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"auth","instruction":"auth만 고친다."}""")
         val store: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"scope":"store"}""")
+        assertProblem(post("""{"repo":"octo/sample","issue":1}"""), 409, "ADE-089")
+        val seen: String = listOf(auth, store).joinToString(",") { "\"${json.readTree(it.body())["id"].asString()}:TASK\"" }
+        val whole: HttpResponse<String> = post("""{"repo":"octo/sample","issue":1,"acknowledged":[$seen]}""")
 
         assertEquals(listOf(201, 201, 201), listOf(whole, auth, store).map { it.statusCode() })
         val body: JsonNode = json.readTree(auth.body())
@@ -445,6 +447,7 @@ class TaskApiTest(
             """{"repo":"octo/sample","issue":-3}""",
             """{"repo":"octo/sample","issue":1,"scope":""}""",
             """{"repo":"octo/sample","issue":1,"scope":"Auth"}""",
+            """{"repo":"octo/sample","issue":1,"acknowledged":["tsk_1"]}""",
             """{"repo":"octo/sample","issue":1,"scope":"${"a".repeat(51)}"}""",
             """{"repo":"octo/sample","issue":1,"instruction":" "}""",
             """{"repo":"octo/sample","issue":1,"instruction":"${"가".repeat(4001)}"}""",

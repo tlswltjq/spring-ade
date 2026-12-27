@@ -87,13 +87,17 @@ class PullRequestWriter {
     fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
 
     // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.
-    fun taskReport(task: Task, response: String?): String = when (task.status) {
+    // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter).
+    fun taskReport(task: Task, response: String?, isShared: Boolean): String = when (task.status) {
         TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
         TaskStatus.NO_CHANGES -> "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
-        TaskStatus.CANCELED -> "작업을 취소했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
-        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade`로 시작하는 댓글을") else "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
+        TaskStatus.CANCELED -> "작업을 취소했다. ${askAgain(isShared)}"
+        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "끝내지 못했다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
+
+    private fun askAgain(isShared: Boolean): String =
+        if (isShared) "이 이슈에 맡긴 다른 일이 남아 있어, 다시 시키려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 쓴다." else "다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
 
     fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
         val id: String = submission.analysis.id.value

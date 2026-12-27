@@ -66,6 +66,7 @@
     <h2>Proposals</h2>
     <p class="empty" th:if="${analysis.proposals.isEmpty()}">맡길 제안이 없습니다. 이유는 요약에 있습니다.</p>
     <p class="muted" th:if="${analysis.undecided}">맡기면 작업이 되고 차례가 오면 바로 실행합니다. 한번 맡기거나 버리면 바꿀 수 없습니다.</p>
+    <p class="hint" id="others" th:unless="${analysis.others.isEmpty()}">이 이슈에 따로 맡긴 일이 있습니다: <th:block th:each="other, at : ${analysis.others}"><a th:id="|other-${other.id}|" th:href="${other.href}" th:attr="target=${other.external} ? '_blank',rel=${other.external} ? 'noreferrer'" th:text="${other.label}">PR #8</a><th:block th:unless="${at.last}">, </th:block></th:block></p>
     <article class="box" th:each="proposal : ${analysis.proposals}" th:id="|proposal-${proposal.number}|">
       <div class="card-head">
         <h3 th:id="|proposal-${proposal.number}-title|" th:text="|Proposal ${proposal.number}|">Proposal 1</h3> <span class="scope" th:text="${proposal.scope ?: 'Entire issue'}">auth</span>

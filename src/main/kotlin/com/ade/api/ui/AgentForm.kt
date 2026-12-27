@@ -157,4 +157,6 @@ class Choice(
     val value: String,
     val label: String,
     val selected: Boolean,
+    // 새 작업과 같은 이슈의 작업이면 그 Scope이고, 이슈 전체면 "*"다. Scope가 다를 때만 고를 수 있다(form.js). 다른 이슈의 것이나 작업이 아닌 것이면 없다.
+    val scope: String? = null,
 )

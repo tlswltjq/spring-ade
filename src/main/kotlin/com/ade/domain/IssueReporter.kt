@@ -17,6 +17,7 @@ class IssueReporter(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
+    private val workOverlaps: WorkOverlaps,
     private val analysisReader: AnalysisReader,
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
@@ -38,7 +39,9 @@ class IssueReporter(
 
     // API로 맡긴 작업이면 하지 않는다.
     fun ended(task: Task) {
-        if (issueRequestRepository.exists(task.id)) append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse))
+        if (!issueRequestRepository.exists(task.id)) return
+        val response: String? = taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse
+        append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, response, isShared = workOverlaps.findOpen(task).isNotEmpty()))
     }
 
     // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.

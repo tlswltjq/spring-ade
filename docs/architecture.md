@@ -103,7 +103,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 이슈에 댓글로 맡길 때
 
-`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12 뒤에`처럼 적은 번호로 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 질문의 답이면 접수하지 않고 [답으로 받는다](#사람에게-물을-때). PR의 댓글도 함께 읽히지만 답만 보고, 나머지는 `ReviewFixStarter`에 둔다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
+`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12 뒤에`처럼 적은 번호로 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 이 이슈에 이미 맡긴 일이 있으면(`WorkOverlaps`) 그 PR을 GitHub에서 한 번 다시 읽어 본 뒤에도 열려 있을 때만 맡지 않고 알리고, 첫 줄이 `/ade 별도 작업`뿐이면 그래도 맡는다. 질문의 답이면 접수하지 않고 [답으로 받는다](#사람에게-물을-때). PR의 댓글도 함께 읽히지만 답만 보고, 나머지는 `ReviewFixStarter`에 둔다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
 
 ### PR을 연 뒤에 고칠 때
 
@@ -418,6 +418,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - **이미 적용한 migration은 고치지 않는다.** 새 번호의 파일을 더한다.
 - **프로젝트의 것을 읽거나 바꾸기 전에 `ProjectAccess`를 거친다.** 화면과 API가 받은 id를 Repository에 바로 넘기면 다른 사람의 것이 보인다. 없는 것과 남의 것은 똑같이 404다.
 - **프로젝트에 일을 맡기는 요청은 `ProjectWorkSubmitter`를 거친다.** 요청의 key(`submission_key`)를 접수와 한 트랜잭션에서 적는다. 나누면 두 번 접수하거나, 접수하지 않은 것을 했다고 답한다.
+- **사람이 맡기는 새 작업은 저장한 바로 뒤에, 같은 트랜잭션에서 `WorkOverlaps`로 겹치는 일을 본다.** 화면과 API, 댓글이 따로 판단하면 어느 한 곳에서 모르는 사이에 PR이 둘이 된다. 화면이 보내는 것은 "확인했다"가 아니라 보여 준 일의 id와 그때의 상태다. 그래야 화면을 연 뒤에 생기거나 PR을 연 것을 서버가 알아챈다. `ProjectGate.lockSubmissions`가 프로젝트마다 접수를 하나로 줄 세워, 함께 온 요청도 서로를 본다.
 
 ## 자주 고칠 곳
 
@@ -506,6 +507,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 에이전트는 서버에 하나씩이지만, 쓰는 곳과 기다리는 수는 보는 사람의 작업 공간만 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 다른 작업 공간의 저장소 이름이 새면 안 된다. 그래서 보이는 수가 서버 전체의 수보다 적을 수 있다 | `AgentReachReader` |
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
+| 이미 맡긴 일과 겹칠 때만 그것을 보여 주고 버튼의 말을 바꾼다. 겹치지 않으면 화면도 누르는 횟수도 그대로다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 맡길 때마다 확인하게 하면 읽지 않고 누른다 | `WorkOverlaps`, `OverlapRow` |
 | 이슈의 목록은 저장하지 않고 열 때마다 GitHub에서 읽는다. 스스로 새로 고치지 않는다. 한 번에 1000개까지만 본다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 맞춰 둘 것이 늘지 않는다. 5초마다 읽으면 호출 한도를 쓴다 | `HttpIssueList` |
 | 멈춘 프로젝트를 다시 시작하는 버튼은 시작할 설정의 버전을 말한다. 새 설정으로 시작하는 버튼은 따로 있다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | `Resume`만으로는 저장해 둔 새 설정이 쓰이는지 알 수 없다. 그사이 설정이 바뀌었으면 `project.version`이 달라 거절된다 | `ProjectOverviewPage`, `ProjectActivator` |
 | 설정의 화면은 자주 고치는 것만 펼친다. 나머지는 "고급 설정"에 접고, 기본값이 아닌 것은 접은 줄에 적는다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | 고를 것이 많으면 무엇을 정해야 하는지 보이지 않는다. 접은 것이 다르게 정해져 있으면 알아야 한다 | `ProjectSettingsPage` |
@@ -517,6 +519,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | --- | --- | --- |
 | 댓글로는 이슈 전체만, 설정에 적은 에이전트에 맡긴다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
 | `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 저장하는 것은 전처럼 작업의 id 하나다 | `Remark`, `TaskSequencer` |
+| 열린 PR이나 끝나지 않은 일이 있는 이슈에 다시 시키면 맡지 않고 알린다. 첫 줄이 정확히 `/ade 별도 작업`이면 맡는다. 병합된 PR은 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 대개 연 PR을 고치려고 쓴 것이라, 그대로 맡기면 PR이 둘이 된다 | `Remark`, `WorkOverlaps` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
 | 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |

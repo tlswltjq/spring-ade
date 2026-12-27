@@ -1145,6 +1145,110 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("겹치는 일이 없으면 이슈의 화면은 전과 같다. 있으면 무엇인지와 갈 곳을 버튼 앞에 보여 주고, 보여 준 뒤에 생긴 것이 있으면 한 번 더 보여 준다")
+    fun showsOverlaps() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAnalyst())
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2))
+        val before: Page = client.get("$base/1")
+        assertFalse("task-overlap" in before.html || "acknowledged" in before.html)
+        assertTrue("Run task" in before.text)
+
+        // 화면을 연 뒤에 PR이 열렸다. 이슈의 화면과 목록 어느 쪽에서 눌러도 접수하지 않는다.
+        val list: Page = client.get(base)
+        val opened: String = projects.insertTask(project, "PR_OPENED")
+        pullRequest(opened, 7, "OPEN")
+        val shown: Page = click(before, "task-submit", "instruction" to "하나 더")
+        assertEquals(409, shown.response.statusCode())
+        assertEquals("https://github.com/${project.repository.name}/pull/7", shown.href("overlap-$opened"))
+        assertTrue("PR에 /ade로 시작하는 댓글을 씁니다." in shown.text && "따로 작업 시작" in shown.text, shown.text)
+        assertEquals("하나 더", PageForm(shown, "task-submit").fields["instruction"])
+        assertEquals(409, click(list, "submit-1").response.statusCode())
+        assertFalse("id=\"submit-1\"" in client.get(base).html)
+        assertEquals(1, count("task", project, issue = 1))
+
+        // 이슈 전체를 맡은 작업이 진행 중이면 범위를 적어야 한다. 그 전에 본 화면의 것은 PR을 연 뒤에 통하지 않는다.
+        assertFalse("범위를 적어야" in shown.text || "required" in shown.html.substringAfter("id=\"task-scope\"").substringBefore(">"))
+        jdbcClient.sql("update task set status = 'RUNNING' where id = ?").param(opened).update()
+        jdbcClient.sql("delete from pull_request where task_id = ?").param(opened).update()
+        val running: Page = client.get("$base/1")
+        assertTrue("따로 맡기려면 범위를 적어야 합니다." in running.text && "이슈 전체를 맡아 아직 끝나지 않았습니다." in running.text, running.text)
+        assertTrue("required" in running.html.substringAfter("id=\"task-scope\"").substringBefore(">"))
+        jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(opened).update()
+        pullRequest(opened, 7, "OPEN")
+        assertEquals(409, click(running, "task-submit", "scope" to "auth").response.statusCode())
+
+        // 보여 준 뒤에 또 생겼다.
+        val merged: String = projects.insertTask(project, "PR_OPENED")
+        pullRequest(merged, 8, "MERGED")
+        val again: Page = click(shown, "task-submit")
+        assertEquals(409, again.response.statusCode())
+        assertTrue("PR #8" in again.text && "병합됐습니다." in again.text)
+        assertTrue(click(again, "task-submit").location().startsWith("/ui/tasks/tsk_"))
+        assertEquals("하나 더", jdbcClient.sql("select instruction from task where status = 'QUEUED'").query(String::class.java).single())
+
+        // 분석만 있는 이슈도 목록에서 바로 맡기지 않는다.
+        assertTrue("id=\"submit-2\"" in client.get(base).html)
+        val analysis: String = click(client.get("$base/2"), "analysis-submit").location()
+        assertFalse("id=\"submit-2\"" in client.get(base).html)
+        assertEquals(analysis, client.get("$base/2").href("overlap-${analysis.substringAfterLast("/")}"))
+        jdbcClient.sql("update analysis set status = 'SUCCEEDED'").update()
+        assertTrue("id=\"submit-2\"" in client.get(base).html)
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 1, 'auth', '고친다', '이유', '[]')").param(analysis.substringAfterLast("/")).update()
+        assertFalse("id=\"submit-2\"" in client.get(base).html)
+        assertTrue("검토하지 않은 제안이 있습니다." in client.get("$base/2").text)
+
+        // 질문만 남긴 것은 보여 주기만 한다. 작업을 맡기면 더 기다리지 않는다.
+        jdbcClient.sql("delete from analysis_proposal").update()
+        jdbcClient.sql("update analysis set asks_only = true, finished_at = created_at").update()
+        assertFalse("id=\"submit-2\"" in client.get(base).html)
+        val asked: Page = client.get("$base/2")
+        assertTrue("분석하며 물은 것이 있습니다." in asked.text && "답하지 않은 질문이 있습니다." in asked.text && "따로 작업 시작" !in asked.text, asked.text)
+        assertTrue(click(asked, "task-submit", "acknowledged" to "").location().startsWith("/ui/tasks/tsk_"))
+        assertFalse("답하지 않은 질문이 있습니다." in client.get("$base/2").text)
+    }
+
+    @Test
+    @DisplayName("먼저 끝날 작업에는 기준 branch가 같은 것만 두고, 언제 시작할 수 있는지와 Scope가 달라야 하는지 적는다")
+    fun describesPriors() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        val project: Project = projects.create(viewer)
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        val same: String = projects.insertTask(project, "QUEUED", issue = 1)
+        val conflicted: String = projects.insertTask(project, "PR_OPENED", issue = 2)
+        pullRequest(conflicted, 7, "OPEN")
+        val failing: String = projects.insertTask(project, "PR_OPENED", issue = 3)
+        pullRequest(failing, 8, "OPEN")
+        val asked: String = projects.insertTask(project, "ASKED", issue = 4)
+        val stopped: String = projects.insertTask(project, "FAILED", issue = 5)
+        val stuck: String = projects.insertTask(project, "QUEUED", issue = 6)
+        val other: String = projects.insertTask(project, "QUEUED", issue = 7)
+        // 고치다 실패했지만 PR은 열려 있다.
+        val halted: String = projects.insertTask(project, "FAILED", issue = 8)
+        pullRequest(halted, 9, "OPEN")
+        // 이 이슈의 멈춘 작업을 기다린다. 새 작업이 그 뒤에 시작하면 서로를 기다리게 된다.
+        val old: String = projects.insertTask(project, "CANCELED", issue = 1)
+        val circular: String = projects.insertTask(project, "QUEUED", issue = 9)
+        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(old, circular).update()
+        jdbcClient.sql("update pull_request set conflicted = true where task_id in (?, ?)").params(conflicted, halted).update()
+        jdbcClient.sql("update pull_request set ci_status = 'FAILED' where task_id = ?").param(failing).update()
+        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(stopped, stuck).update()
+        jdbcClient.sql("update task set base_branch = 'release' where id = ?").param(other).update()
+
+        val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
+        assertEquals(listOf("", same, conflicted, failing, asked, stuck, halted), PageForm(page, "task-submit").choices("after"))
+        fun label(id: String): String = checkNotNull(Regex("<option[^>]*value=\"$id\"[^>]*>([^<]*)<").find(page.html)).groupValues[1]
+        assertEquals(
+            listOf("#1 이슈 1 (Queued, 범위가 달라야 함)", "#2 (In review, 충돌)", "#3 (In review, CI 실패)", "#4 (Needs answer)", "#6 (Queued, 앞의 작업이 멈춤)", "#8 (PR 열림, 충돌)"),
+            listOf(same, conflicted, failing, asked, stuck, halted).map { label(it) },
+        )
+        // 적은 Scope에 따라 고를 수 있는지는 browser가 바꾼다(form.js).
+        assertEquals(1, Regex("data-scope=\"").findAll(page.html).count())
+    }
+
+    @Test
     @DisplayName("거절되면 적은 값과 key를 두고 이유를 보여 준다")
     fun keepsRejectedWork() {
         registerAgent.execute(testAgent(resource = "claude-main"))
