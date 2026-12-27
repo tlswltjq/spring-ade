@@ -15,6 +15,12 @@ const changed = field => {
 const hasChanged = element => [...element.querySelectorAll('input, textarea, option')].some(changed);
 
 document.addEventListener('submit', event => {
+  // 고치지 않고 누른 것도 센다. 5초마다 바꾼 화면의 칸에는 앞에서 센 것이 남아 있지 않다.
+  count(event.target);
+  if (!event.target.reportValidity()) {
+    event.preventDefault();
+    return;
+  }
   // 보내면 화면을 새로 연다. 다른 form에 적은 것은 사라진다. data-unsent는 거절되어 다시 보여 준 것이다.
   const losing = [...document.forms].some(form => form !== event.target && (hasChanged(form) || 'unsent' in form.dataset));
   if (sending || (losing && !confirm('다른 칸에 적거나 고른 것이 사라집니다. 계속할까요?'))) {
@@ -31,7 +37,7 @@ addEventListener('beforeunload', event => {
 // 뒤로 가기로 돌아온 화면에서는 다시 보낼 수 있다. browser가 적던 것을 되살렸을 수 있다.
 addEventListener('pageshow', () => {
   sending = false;
-  for (const form of document.forms) label(form);
+  for (const form of document.forms) show(form);
 });
 
 // 되돌릴 수 없는 form은 Enter로 보내지 않는다. 버튼을 눌러야 한다.
@@ -40,10 +46,62 @@ document.addEventListener('keydown', event => {
 });
 
 // 고친 것이 있으면 버튼에 그렇게 적는다. 고치는 칸을 접어도 고친 것은 그대로 보내진다.
-document.addEventListener('input', event => { if (event.target.form) label(event.target.form); });
+document.addEventListener('input', event => { if (event.target.form) show(event.target.form); });
+function show(form) {
+  label(form);
+  count(form);
+}
 function label(form) {
   const button = [...form.elements].find(it => it.dataset.edited);
   if (!button) return;
   button.dataset.original ??= button.textContent;
   button.textContent = hasChanged(form.querySelector('details')) ? button.dataset.edited : button.dataset.original;
 }
+
+// 길이에 상한이 있는 칸(data-limit)에는, 적는 동안 전해질 글(<칸의 id>-preview)과 남은 글자 수(<칸의 id>-count)를 보여 준다.
+// 서버가 합치고 세는 것(AnswerText, AnalysisRecord)과 같아야 한다. 받을지는 서버가 정하므로 이것이 없어도 된다.
+// 붙여 넣은 글이 말없이 잘리지 않게 maxlength는 쓰지 않는다. 넘치면 보내지 않고 얼마나 줄일지 알린다.
+function count(form) {
+  // 손대지 않은 칸은 서버가 보낸 그대로 둔다. 그래야 refresh.js가 화면이 달라졌다고 보지 않는다.
+  const touched = 'unsent' in form.dataset || hasChanged(form);
+  for (const field of form.querySelectorAll('[data-limit]')) {
+    const { written, sent, excess } = 'choice' in field.dataset ? answerOf(field) : instructionOf(field);
+    field.setCustomValidity(excess > 0 ? `${excess}자를 줄여야 보낼 수 있습니다.` : '');
+    const room = excess === 0 ? '더 적을 수 없습니다.' : `${-excess}자 더 적을 수 있습니다.`;
+    write(`${field.id}-count`, touched && excess > 0 ? field.validationMessage : touched && written && excess <= 0 ? room : '');
+    write(`${field.id}-preview`, touched ? sent : '');
+    // 줄여야 한다고 미리 알린 것(<칸의 id>-excess)은 다 줄이면 거둔다.
+    const notice = document.getElementById(`${field.id}-excess`);
+    if (notice) notice.hidden = excess <= 0;
+  }
+}
+// 같은 글을 다시 쓰면 화면을 읽어 주는 program이 또 읽는다.
+function write(id, text) {
+  const output = document.getElementById(id);
+  if (output && output.textContent !== text) output.textContent = text;
+}
+const normalized = text => text.replace(/\r\n?/g, '\n').trim();
+
+// 고른 선택지와 적은 것을 합친 답.
+function answerOf(field) {
+  const { choice, added, limit } = field.dataset;
+  const written = normalized(field.value);
+  const chosen = field.form.querySelector(`input[name="${choice}"]:checked`)?.dataset.answer;
+  const sent = chosen === undefined ? written : written ? `${chosen}\n${added}${written}` : chosen;
+  return { written, sent, excess: sent.length - limit };
+}
+
+// 지시와 그 뒤에 붙는 질문과 답. 붙는 글은 지시를 고쳤으면 조금 더 길다. 줄이려면 고쳐야 하므로 넘친 수는 고친 것으로 센다.
+function instructionOf(field) {
+  const { original, after, afterEdited, limit } = field.dataset;
+  const written = normalized(field.value);
+  const excess = written.length + Number(afterEdited) - limit;
+  const fits = written === normalized(document.getElementById(original).textContent) && written.length + Number(after) <= limit;
+  // 고치지 않으면 맡길 수 있지만 고치면 넘치는 때다. 막지도, 더 적을 수 있다고도 하지 않는다.
+  return fits && excess > 0 ? { written: '', sent: '', excess: 0 } : { written, sent: '', excess };
+}
+
+// 접어 둔 칸에는 초점이 가지 않아, browser가 왜 보내지 않는지 말하지 못한다. 먼저 펼친다.
+document.addEventListener('invalid', event => {
+  for (let details = event.target.closest('details'); details; details = details.parentElement.closest('details')) details.open = true;
+}, true);

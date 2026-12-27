@@ -122,14 +122,16 @@ class RunNextAnalysisTest(
             runNextAnalysis.execute()
             assertEquals((maxOf(1, round - 5)..<round).map { "- 질문 $it" }, model.setup.message.lines().filter { it.startsWith("- ") })
             assertThrows(QuestionsUnansweredException::class.java) { continueAnalysis.execute(id) }
-            answerQuestion.execute(id, 1, null, "답 $round")
+            // 마지막에는 선택지를 고르고 조건을 덧붙인다.
+            answerQuestion.execute(id, 1, 1.takeIf { round == 6 }, "답 $round")
             val next: AnalysisId = continueAnalysis.execute(id).id
             assertEquals(AnswerState.FOLLOWED_UP to next, getAnalysis.execute(id).answer?.run { state to newerAnalysis })
             id = next
         }
         model.replies += reply("submit_plan", PLAN)
         runNextAnalysis.execute()
-        assertEquals((2..6).map { "답 $it" }, model.setup.message.lines().filter { it.startsWith("  답(") }.map { it.substringAfter(": ") })
+        assertEquals((2..5).map { "답 $it" } + "가", model.setup.message.lines().filter { it.startsWith("  답(") }.map { it.substringAfter(": ") })
+        assertTrue("- 질문 6\n" in model.setup.message && model.setup.message.endsWith(": 가\n  덧붙인 말: 답 6"), model.setup.message)
         assertEquals("null", "${getAnalysis.execute(id).answer}")
     }
 

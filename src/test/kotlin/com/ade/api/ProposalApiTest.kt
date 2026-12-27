@@ -178,7 +178,7 @@ class ProposalApiTest(
         assertEquals(listOf("200", "200"), listOf(answerQuestion(1, """{"text":"나"}"""), answerQuestion(2, """{"text":"직접 적은 답"}""")))
         assertEquals("409 ADE-035", answerQuestion(1, """{"option":1}"""))
         assertEquals(listOf("404 ADE-034", "404 ADE-034", "404 ADE-034"), listOf(answerQuestion(3, """{"option":1}"""), answerQuestion(1, """{"option":3}"""), answerQuestion(1, """{"option":0}""")))
-        listOf("{}", """{"option":1,"text":"가"}""", """{"text":" "}""", """{"text":"${"가".repeat(501)}"}""").forEach { assertEquals("400 ADE-033", answerQuestion(1, it)) }
+        listOf("{}", """{"option":1,"text":" "}""", """{"option":1,"text":"${"가".repeat(492)}"}""", """{"text":" "}""", """{"text":"${"가".repeat(501)}"}""").forEach { assertEquals("400 ADE-033", answerQuestion(1, it)) }
         assertEquals(listOf("나", "직접 적은 답"), analysis()["questions"].values().map { it["answer"].asString() })
 
         val answers = "\n\n사람이 정한 것:\n- 질문 1\n  답: 나\n- 질문 2\n  답: 직접 적은 답"
@@ -190,6 +190,22 @@ class ProposalApiTest(
         val edited: String = json.readTree(post("2/accept", """{"instruction":"다르게 한다"}""").body())["instruction"].asString()
         assertEquals("다르게 한다\n\n사람이 앞서 정한 것. 위의 지시와 다르면 위의 지시를 따른다:" + answers.substringAfter("정한 것:"), edited)
         assertEquals(listOf("ACCEPTED", "EDITED"), decisions().map { it.substringBefore('|') })
+    }
+
+    @Test
+    @DisplayName("고른 선택지에 조건을 덧붙이면 둘 다 지시에 붙는다. 조건까지 같아야 같은 답이다. 합친 답은 500자까지다")
+    fun addsCondition() {
+        (1..2).forEach { ask(it) }
+        val head = "가\n덧붙인 말: "
+        repeat(2) { assertEquals("200", answerQuestion(1, """{"option":2,"text":" 관리자는\n뺀다 "}""")) }
+        listOf("""{"option":2}""", """{"text":"관리자는"}""", """{"option":1,"text":"관리자는\n뺀다"}""").forEach { assertEquals("409 ADE-035", answerQuestion(1, it)) }
+        assertEquals("404 ADE-034", answerQuestion(1, """{"option":3,"text":"조건"}"""))
+        assertEquals("400 ADE-033", answerQuestion(2, """{"option":1,"text":"${"나".repeat(501 - head.length)}"}"""))
+        assertEquals("200", answerQuestion(2, """{"option":1,"text":"${"나".repeat(500 - head.length)}"}"""))
+        assertEquals("나\n덧붙인 말: 관리자는\n뺀다", analysis()["questions"][0]["answer"].asString())
+
+        val instruction: String = json.readTree(post("1/accept").body())["instruction"].asString()
+        assertEquals("인증을 고친다\n\n사람이 정한 것:\n- 질문 1\n  답: 나\n  덧붙인 말: 관리자는\n  뺀다\n- 질문 2\n  답: 가\n  덧붙인 말: ${"나".repeat(500 - head.length)}", instruction)
     }
 
     @Test
