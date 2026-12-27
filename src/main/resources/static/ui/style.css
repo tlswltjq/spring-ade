@@ -289,6 +289,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .card-head .tag { white-space: normal; }
 .card-head .muted { font-size: 13px; }
 .card-head a { margin-left: auto; font-size: 13px; }
+.card-head h3 a { margin: 0; font-size: inherit; }
 
 /* 저장소마다 한 줄. 할 일이 있는 수만 눈에 띈다. */
 .repos, .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
@@ -313,6 +314,10 @@ pre.prose { font: inherit; }
 .facts dt { flex: 0 0 8em; color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; }
 .facts dd .badge { margin-left: 6px; }
+/* 적은 그대로의 여러 줄과, 바뀌기 앞뒤의 값 */
+.facts .text { white-space: pre-line; overflow-wrap: anywhere; }
+.facts del { color: var(--muted); }
+.facts ins { text-decoration: none; }
 .cards .facts { font-size: 13px; }
 .cards .facts dt { flex-basis: 6em; }
 section > .facts { padding: 10px 18px; border: 1px solid var(--line); border-radius: 11px; }
@@ -356,6 +361,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields .group + .hint { margin-bottom: 12px; }
 .fields details { margin-bottom: 20px; }
 .fields details > div { margin: 16px 0 20px; }
+.fields .hint + .box, .fields details details { margin: 12px 0 0; }
 .fields .box > div { margin-bottom: 16px; }
 .fields .box > div:last-child { margin-bottom: 0; }
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }

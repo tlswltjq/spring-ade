@@ -125,6 +125,27 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("에이전트의 화면에는 내 작업 공간의 프로젝트만 쓰는 곳으로 보인다. 남의 것은 이름도, 기다리는 작업의 수도 없다")
+    fun showsOwnProjectsOnAgents() {
+        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
+        val shop: Project = projects.create(viewer, name = "octo/shop")
+        projects.insertTask(shop, "QUEUED")
+        val pages: List<String> = listOf("/ui/agents", "/ui/agents/kotlin-backend", "/ui/agents/kotlin-backend/edit")
+        pages.forEach { assertTrue("octo/shop" in client.get(it).text, it) }
+        assertEquals("/ui/projects/${shop.id.value}", Regex("href=\"([^\"]*)\"[^>]*>octo/shop<").find(client.get(pages[1]).html)?.groupValues?.get(1))
+        assertTrue(client.get(pages[1]).text.contains("작업 1개가"))
+
+        login.viewer = projects.viewer()
+
+        pages.forEach { path ->
+            val page: Page = client.get(path)
+            assertEquals(200, page.response.statusCode())
+            assertFalse("octo/shop" in page.html || shop.id.value in page.html || "작업 1개" in page.html, page.text)
+        }
+        assertTrue("내 프로젝트 가운데 이 에이전트를 쓰는 곳이 없습니다." in client.get(pages[1]).lines)
+    }
+
+    @Test
     @DisplayName("작업의 화면에는 프로젝트의 이름과 링크가 줄마다 있고, 저장소의 목록은 메뉴와 겹쳐 뺀다. 프로젝트가 아닌 저장소는 이름만 보인다")
     fun marksProjectsOnTasks() {
         val shop: Project = projects.create(viewer, name = "octo/shop")

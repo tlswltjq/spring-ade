@@ -1,8 +1,15 @@
 package com.ade.api.ui
 
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentResource
 import com.ade.domain.DefaultAgents
 import com.ade.domain.RegisteredAgent
+import com.ade.domain.ResourceState
+import com.ade.domain.ResourceType
+import com.ade.domain.ResourceUsage
 import com.ade.testAgent
+import com.ade.testResource
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -35,6 +42,22 @@ class AgentListPageTest {
         )
     }
 
+    @Test
+    @DisplayName("새로 등록하는 화면은 지금 쓸 자원이 있는 실행기를 먼저 보이고 골라 둔다. 자원이 없거나 기간이 끝난 것도 남겨 표시한다")
+    fun putsUsableExecutorsFirst() {
+        fun form(vararg resources: AgentResource): AgentFormPage {
+            val states: List<ResourceState> = resources.map { ResourceState(it, ResourceUsage(0, BigDecimal.ZERO, BigDecimal.ZERO), emptyList()) }
+            val usable: Set<AgentExecutor> = AgentFormPage.usable(states, Times(Clock.systemUTC()))
+            return AgentFormPage.of(AgentForm.empty(usable), current = null, emptyList(), states, usable, unsent = false)
+        }
+        val ended = AgentResource("old", ResourceType.ANTHROPIC_API_KEY, 1, expiresAt = Instant.EPOCH, budgetUsd = BigDecimal(10))
+
+        fun describe(page: AgentFormPage): List<String> = page.executors.map { "${it.value}${if ("쓸 수 있는 자원 없음" in it.label) " 없음" else ""}${if (it.selected) " 선택" else ""}" }
+        assertEquals(listOf("CODEX_CLI 선택", "CLAUDE_CLI 없음", "SPRING_AI 없음"), describe(form(testResource(ResourceType.OPENAI_API_KEY), ended)))
+        assertEquals(listOf("CLAUDE_CLI 선택", "CODEX_CLI 없음", "SPRING_AI 없음"), describe(form(testResource())))
+        assertEquals(listOf("CLAUDE_CLI 없음 선택", "CODEX_CLI 없음", "SPRING_AI 없음"), describe(form()))
+    }
+
     private fun page(defaults: DefaultAgents, vararg names: String): AgentListPage =
-        AgentListPage.of(names.map { RegisteredAgent(1, testAgent(name = it), Instant.now()) }, defaults, emptyList(), Times(Clock.systemUTC()))
+        AgentListPage.of(names.map { RegisteredAgent(1, testAgent(name = it), Instant.now()) }, emptyMap(), defaults, emptyList(), Times(Clock.systemUTC()))
 }
