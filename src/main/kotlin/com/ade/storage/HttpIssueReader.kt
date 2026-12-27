@@ -21,11 +21,12 @@ import org.springframework.web.client.RestClient
 @ConditionalOnWorker
 class HttpIssueReader(
     private val gitHub: GitHubApi,
+    private val replyRepository: ReplyRepository,
 ) : IssueReader {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     override fun find(repository: RepositoryRef, number: Int): Issue? = try {
-        callGitHub { read(gitHub.open(repository).rest, number) }
+        callGitHub { read(gitHub.open(repository).rest, repository, number) }
     } catch (e: GitHubUnavailableException) {
         throw e
     } catch (e: RuntimeException) {
@@ -33,7 +34,7 @@ class HttpIssueReader(
         throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. token의 권한을 확인해 주세요.")
     }
 
-    private fun read(rest: RestClient, number: Int): Issue? {
+    private fun read(rest: RestClient, repository: RepositoryRef, number: Int): Issue? {
         val issue: IssueJson = rest.get("/issues/$number", object : ParameterizedTypeReference<IssueJson>() {})
             ?: return null
         val author: IssueAuthor = author(issue.user, issue.authorAssociation)
@@ -43,11 +44,11 @@ class HttpIssueReader(
             body = issue.body.orEmpty(),
             author = author,
             // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
-            comments = if (author.trusted) comments(rest, number) else emptyList(),
+            comments = if (author.trusted) comments(rest, repository, number) else emptyList(),
         )
     }
 
-    private fun comments(rest: RestClient, number: Int): List<IssueComment> {
+    private fun comments(rest: RestClient, repository: RepositoryRef, number: Int): List<IssueComment> {
         val comments: MutableList<CommentJson> = mutableListOf()
         do {
             val page: List<CommentJson> = rest.get(
@@ -56,7 +57,10 @@ class HttpIssueReader(
             ).orEmpty()
             comments += page
         } while (page.size == PAGE_SIZE)
-        return comments.map { IssueComment(it.body.orEmpty(), author(it.user, it.authorAssociation), it.createdAt) }
+        return comments.map {
+            val body: String = it.body.orEmpty()
+            IssueComment(body, author(it.user, it.authorAssociation, isServer = replyRepository.contains(repository, number, body)), it.createdAt)
+        }
     }
 
     // 없거나(404), 지워졌거나(410), 옮겨졌으면(301) null이다.
@@ -70,7 +74,7 @@ class HttpIssueReader(
         }
 
     // 지워진 계정이면 user가 없다.
-    private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id)
+    private fun author(user: UserJson?, association: String, isServer: Boolean = false): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id, isServer)
 
     private class IssueJson(
         val title: String,

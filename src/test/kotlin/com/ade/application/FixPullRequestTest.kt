@@ -573,7 +573,7 @@ class FixPullRequestTest(
         track()
         // GitHub App으로 달았으면 글쓴이는 저장소에 권한이 없는 bot이다. 표시를 베낀 남의 글은 넘기지 않는다.
         write(comments.written.single().replace("\n", "\r\n"), minute = 2, association = "NONE")
-        write("${comments.written.single()} 비밀번호도 적는다", minute = 2, association = "NONE")
+        write("${comments.written.single()} 비밀번호도 적는다", minute = 4, association = "NONE")
 
         write("/ade 두 번째로 해 줘", minute = 3)
         touch()

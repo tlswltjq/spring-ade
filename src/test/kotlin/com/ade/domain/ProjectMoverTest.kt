@@ -83,7 +83,11 @@ class ProjectMoverTest(
         projectMover.archive(project.id, version(project), viewer.userId)
         assertFalse(projectMover.block(project.id, "설치를 지웠다"))
         projectMover.restore(project.id, viewer.userId)
+        assertEquals(ProjectState.DRAFT, get(project).state)
 
+        // 막혔다 풀려도 초안이다. 다시 확인하고 활성화해야 한다.
+        projectMover.block(project.id, "설치를 멈췄다")
+        projectMover.unblock(project.id, viewer.userId)
         assertEquals(ProjectState.DRAFT, get(project).state)
     }
 
