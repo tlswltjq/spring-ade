@@ -38,12 +38,17 @@ class AttemptRecord(
     val verification: Verification? = null,
     // 이 시도의 결과를 push한 commit. push하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
     val pushedCommit: String? = null,
+    // 모델을 부르기 전에 끝나 쓴 것이 없다. 이것을 남기기 전의 시도면 알 수 없어 false다.
+    val isUnused: Boolean = false,
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber
 
     // 사람에게 묻고 멈춘 것(TaskInquirer).
     val isAsking: Boolean get() = status == AttemptStatus.SUCCEEDED && rejected && checkFailure == null && AgentQuestion.isIn(finalResponse)
+
+    // 고친 것이 작업 공간에 있다. 묻고 멈췄거나 검증을 통과하지 못한 때다. 그 밖에는 도중에 끝나 작업 공간을 치웠다.
+    val keepsWorkspace: Boolean get() = isAsking || checkFailure != null
 }
 
 // 작업과 그 작업의 시도들. 시도는 번호 순서다.
@@ -60,8 +65,11 @@ class TaskHistory(
         return CheckFailure(output)
     }
 
-    // 앞의 시도가 고친 것이 작업 공간에 있다. 묻고 멈췄거나 검증을 통과하지 못한 때다. 그 밖에는 도중에 끝나 작업 공간을 치웠다.
-    fun isWorkspaceKeptBefore(attempt: TaskAttempt): Boolean = findAskedBefore(attempt) != null || findSameWorkBefore(attempt).lastOrNull()?.checkFailure != null
+    // 앞의 시도가 고친 것이 작업 공간에 있다.
+    fun isWorkspaceKeptBefore(attempt: TaskAttempt): Boolean = findSameWorkBefore(attempt).lastOrNull()?.keepsWorkspace == true
+
+    // 지금 새 시도를 시작하면 앞의 시도가 고친 것을 이어받는지. isWorkspaceKeptBefore와 같다.
+    val isWorkspaceKept: Boolean get() = attempts.lastOrNull { it.fixNumber == task.fixNumber }?.keepsWorkspace == true
 
     // 바로 앞에서 사람에게 묻고 멈춘 시도. 횟수를 다 써 묻지 못했거나 답하지 않고 취소한 것도 있다.
     fun findAskedBefore(attempt: TaskAttempt): AttemptRecord? = findSameWorkBefore(attempt).lastOrNull()?.takeIf { it.isAsking }

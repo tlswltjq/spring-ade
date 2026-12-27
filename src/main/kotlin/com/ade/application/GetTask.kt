@@ -6,6 +6,7 @@ import com.ade.domain.IssueTitles
 import com.ade.domain.ProjectGate
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
+import com.ade.domain.RetryPreviewReader
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskFixReader
 import com.ade.domain.TaskHistory
@@ -16,7 +17,7 @@ import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행, 사람에게 물은 것의 조회.
+// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행, 사람에게 물은 것, 다시 맡기면 어떻게 되는지의 조회.
 @Service
 class GetTask(
     private val recordAccess: RecordAccess,
@@ -28,6 +29,7 @@ class GetTask(
     private val issueTitles: IssueTitles,
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
+    private val retryPreviewReader: RetryPreviewReader,
 ) {
     @Transactional(readOnly = true)
     fun execute(id: TaskId, viewer: Viewer? = null): TaskDetail {
@@ -35,7 +37,7 @@ class GetTask(
         val history: TaskHistory = taskReader.readHistory(id)
         return TaskDetail(
             history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id], projectGate.findHold(history.task.repository),
-            goalGate.isPlanOver(history.task),
+            goalGate.isPlanOver(history.task), retryPreviewReader.find(history),
         )
     }
 }

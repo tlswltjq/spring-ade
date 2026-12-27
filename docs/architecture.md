@@ -501,6 +501,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | --- | --- | --- |
 | 서버가 HTML을 그린다(Thymeleaf). 화면을 위한 별도의 build가 없다 | 만들고 관리할 것이 적다 | `api/ui`, `templates/ui` |
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
+| 다시 맡기기 전에 쓴 금액과 새 상한, 시작하는 곳, 기다리게 될 작업을 보여 준다. 누르는 횟수는 늘리지 않는다 ([#250](https://github.com/tlswltjq/spring-ade/issues/250)) | Retry는 금액을 새로 세고 뒤의 작업까지 움직이는데, 누르기 전에는 알 수 없었다. 저장하지 않고 실제로 할 때와 같은 판정으로 읽는다 | `RetryPreviewReader`, 글은 `RetryDetail`. 판정은 `TaskSequencer`의 `findFollowers`와 `WorkspaceManager`의 `hasResult`를 함께 쓴다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
 | 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다. 연 뒤에 새 버전이 생겼으면 저장하지 않는다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸이나 오래 열어 둔 화면으로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
