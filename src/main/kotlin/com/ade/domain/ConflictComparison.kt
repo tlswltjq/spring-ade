@@ -55,13 +55,25 @@ class ConflictedFile(
     val omittedRegions: Int,
     // 부딪힌 구간 밖의 변경. 양쪽이 고쳤으면 기준 branch에 없는 PR의 변경이고, 한쪽이 지웠으면 지우지 않은 쪽의 변경이다.
     val patch: ComparedText?,
-    // PR의 변경이 이 파일에는 이미 모두 있다.
+    // PR의 변경이 이 파일에는 이미 모두 있다. 이름이나 실행 권한을 바꾼 것도 본다.
     val contained: Boolean,
     // 구간의 글을 보이지 못한 까닭.
     val hidden: HiddenReason? = null,
     // OTHER일 때 git이 알려 준 글.
     val detail: String? = null,
+    // 한쪽(renamedBy)만 이름을 바꿨으면 갈라져 나올 때의 경로. 다른 쪽에는 이 이름으로 있거나 지워졌다.
+    val previousPath: String? = null,
+    val renamedBy: ConflictSide? = null,
+    // PR이 실행 권한이나 파일의 종류를 바꿨다.
+    val modeChanged: Boolean = false,
+    // 양쪽의 줄바꿈 문자가 다르다(CRLF와 LF). 글이 같은 줄도 다른 줄이 된다.
+    val mixedLineEndings: Boolean = false,
 )
+
+enum class ConflictSide {
+    BASE,
+    PULL_REQUEST,
+}
 
 enum class ConflictKind {
     // 같은 곳을 다르게 고쳤다.
@@ -76,12 +88,16 @@ enum class ConflictKind {
 
 enum class HiddenReason {
     BINARY,
+    // UTF-8이 아닌 글.
+    ENCODING,
     TOO_BIG,
     SUBMODULE,
     // 보여 줄 수 있는 양을 넘었다.
     OMITTED,
     // git이 부딪힌다고 했지만 어느 구간인지 나누지 못했다.
     UNSPLIT,
+    // 내용은 그대로고 실행 권한만 바뀌었다.
+    MODE_ONLY,
 }
 
 // 부딪힌 구간 하나.
