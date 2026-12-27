@@ -542,6 +542,28 @@ class ProjectPageTest(
         assertTrue(pulls.text.indexOf("PR #7") in 0..<pulls.text.indexOf("PR #8"), pulls.text)
         assertTrue("아직 연 PR이 없습니다." in client.get("/ui/projects/${projects.create(viewer).id.value}/pulls").text)
         assertEquals(400, client.get("$base/tasks?stage=none").response.statusCode())
+        // 돌아온 사이에 줄어 없는 쪽이면 첫 쪽이다.
+        assertTrue("#2" in client.get("$base/tasks?stage=REVIEW&page=2").text && "PR #7" in client.get("$base/pulls?page=2").text)
+    }
+
+    @Test
+    @DisplayName("작업 상세에서 저장소는 프로젝트의 Overview로, 돌아가기는 떠난 화면의 그 줄로 간다. 어디서 왔는지 모르면 프로젝트의 작업 목록이다")
+    fun returnsFromTask() {
+        val project: Project = projects.create(viewer)
+        val task: String = projects.insertTask(project, "PR_OPENED", issue = 2)
+        pullRequest(task, 7, "OPEN")
+        val base = "/ui/projects/${project.id.value}"
+
+        val direct: Page = client.get("/ui/tasks/$task")
+        assertEquals("$base $base/tasks#$task", "${direct.href("repo")} ${direct.href("back")}")
+        mapOf("/ui/projects" to "Projects", "/ui/inbox" to "Inbox", "/ui/tasks" to "Tasks", base to "Overview", "$base/tasks?stage=REVIEW" to "In review", "$base/pulls" to "Pull requests", "$base/issues/2" to "Issue").forEach { (list, label) ->
+            // 목록에 그 줄의 id가 있어야 돌아왔을 때 보인다.
+            assertEquals("/ui/tasks/$task", client.get(list).href(task), list)
+            val opened: String = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/tasks/$task")).header("Referer", "http://127.0.0.1:$port$list")).location()
+            val page: Page = client.get(opened)
+            assertEquals("$list#$task", page.href("back"))
+            assertTrue(page.line("←").startsWith("← Back to $label "), page.line("←"))
+        }
     }
 
     @Test

@@ -46,7 +46,8 @@ class InquiryCard(
                 repo = repository.name,
                 issue = issueNumber,
                 issueHref = issueNumber?.let { site.issue(repository.name, it) },
-                taskHref = (subject as? InquirySubject.OfTask)?.let { "/ui/tasks/${it.taskId.value}" },
+                // 답하는 칸이 작업 상세에 있었으면 그 주소에 돌아갈 목록도 있다.
+                taskHref = (subject as? InquirySubject.OfTask)?.let { "/ui/tasks/${it.taskId.value}" }?.let { if (back.substringBefore('?') == it) back else it },
                 question = content.question,
                 background = content.background,
                 options = content.options.mapIndexed { index, option ->

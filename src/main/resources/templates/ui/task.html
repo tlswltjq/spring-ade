@@ -3,19 +3,19 @@
 <body>
 <!--/*@thymesVar id="task" type="com.ade.api.ui.TaskDetailPage"*/-->
 <main>
-  <p class="crumb"><a id="repo" th:href="${task.repoHref}" th:text="${task.repo}">owner/name</a></p>
+  <p class="crumb"><a id="back" th:href="${task.back.href}"><span aria-hidden="true">←</span> <span th:text="|Back to ${task.back.label}|">Back to In review</span></a> <a id="repo" th:href="${task.repoHref}" th:text="${task.repo}">owner/name</a></p>
   <div class="title">
     <h1><span th:text="|#${task.issue}|">#12</span> <span id="title" th:if="${task.title != null}" th:text="${task.title}">로그인 고치기</span> <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span></h1>
     <span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">Queued</span>
     <span class="muted" th:if="${task.canceling}">Canceling</span>
     <div class="actions">
-      <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><button id="cancel">Cancel</button></form>
-      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><button id="dismiss">Dismiss</button></form>
-      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><button id="retry" class="primary">Retry</button></form>
+      <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel">Cancel</button></form>
+      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="dismiss">Dismiss</button></form>
+      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="retry" class="primary">Retry</button></form>
     </div>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/tasks/{id}(id=${task.id})}">Close</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="${task.href}">Close</a></p>
 
   <div class="detail">
     <div class="lead">

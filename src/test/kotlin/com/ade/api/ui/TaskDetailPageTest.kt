@@ -267,6 +267,36 @@ class TaskDetailPageTest(
         assertEquals("405", client.get("/ui/tasks/tsk_1/cancel").response.statusCode().toString())
     }
 
+    @Test
+    @DisplayName("목록에서 열면 돌아갈 목록을 주소에 적고, 버튼을 누르거나 거절된 뒤에도 지킨다. 주소로 열면 그 저장소의 목록이다")
+    fun returnsToList() {
+        insert("tsk_1", 1, "FAILED", failureReason = "검증 실패")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        fun open(path: String, referer: String): String = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Referer", "http://127.0.0.1:$port$referer")).response
+            .let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+
+        val direct: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("← Back to Tasks octo/sample", direct.line("←"))
+        assertEquals("/ui/tasks?repo=octo%2Fsample#tsk_1 /ui/tasks?repo=octo%2Fsample", "${direct.href("back")} ${direct.href("repo")}")
+        assertEquals(direct.href("back"), client.get("/ui/tasks/tsk_1?back=//evil.example").href("back"))
+        // refresh.js가 같은 주소를 다시 읽는다. 옮겨 가면 로그인이 끝난 것으로 안다.
+        assertEquals("200 null", open("/ui/tasks/tsk_1", referer = "/ui/tasks/tsk_1"))
+
+        val address = "/ui/tasks/tsk_1?back=%2Fui%2Ftasks%3Fstage%3DFAILED%26page%3D2%23tsk_1"
+        assertEquals("302 $address", open("/ui/tasks/tsk_1", referer = "/ui/tasks?stage=FAILED&page=2"))
+        val page: Page = client.get(address)
+        assertEquals("← Back to Failed octo/sample", page.line("←"))
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1", page.href("back"))
+        assertEquals("302 ${address.replace("tasks/tsk_1", "tasks/tsk_2")}", open("/ui/tasks/tsk_2", referer = address))
+
+        val retry = PageForm(page, "retry")
+        fun press(): String = client.send(retry.request(port)).response.let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+        assertEquals("302 $address", press())
+        assertEquals("302 $address&error=ADE-006", press())
+        val rejected: Page = client.get("$address&error=ADE-006")
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1 $address", "${rejected.href("back")} ${rejected.href("close-alert")}")
+    }
+
     // 지금의 단계는 []로 묶는다.
     private fun steps(page: Page): List<String> = Regex("<li([^>]*)>(.*?)</li>", RegexOption.DOT_MATCHES_ALL).findAll(page.html.substringAfter("<ol class=\"flow\">").substringBefore("</ol>"))
         .map { it.groupValues[1] to it.groupValues[2].replace(Regex("<[^>]*>"), " ").trim().replace(Regex("\\s+"), " ") }

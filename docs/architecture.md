@@ -494,6 +494,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 서버가 HTML을 그린다(Thymeleaf). 화면을 위한 별도의 build가 없다 | 만들고 관리할 것이 적다 | `api/ui`, `templates/ui` |
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
+| 작업 상세를 처음 열 때 어디서 왔는지(Referer) 보고 돌아갈 목록을 주소(`?back=`)에 적는다 ([#232](https://github.com/tlswltjq/spring-ade/issues/232)) | 작업을 여는 link마다 붙이지 않아도 된다. 주소에 있으므로 새로 고치거나 버튼을 누른 뒤에도 남고 JavaScript가 없어도 된다. 정한 화면의 주소만 받는다 | `ReturnLink`, `ScreenPath` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
