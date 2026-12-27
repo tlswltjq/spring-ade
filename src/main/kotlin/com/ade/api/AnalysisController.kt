@@ -13,6 +13,7 @@ import com.ade.domain.AnalysisSubmission
 import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
 import com.ade.domain.TaskId
+import com.ade.domain.Viewer
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Instant
@@ -36,55 +37,62 @@ class AnalysisController(
 ) {
     // 분석을 접수한다. 새로 만들었으면 201, 같은 이슈의 분석이 진행 중이라 그것을 돌려주면 200이다. 그 분석의 에이전트가 다르면 409다.
     @PostMapping("/analyses")
-    fun submit(@RequestBody request: AnalysisRequest): ResponseEntity<AnalysisResponse> {
+    fun submit(@RequestBody request: AnalysisRequest, viewer: Viewer?): ResponseEntity<AnalysisResponse> {
         val repo: String = request.repo?.takeIf { TaskController.REPO.matches(it) } ?: throw InvalidAnalysisRequestException()
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidAnalysisRequestException()
         val agent: String = request.agent ?: throw InvalidAnalysisRequestException()
 
         val submission: AnalysisSubmission = submitAnalysis.execute(repo, issue, agent)
 
-        val body: AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(submission.analysis.id))
+        val body: AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(submission.analysis.id, viewer))
         if (!submission.created) return ResponseEntity.ok(body)
         return ResponseEntity.status(HttpStatus.CREATED).location(URI("/analyses/${body.id}")).body(body)
     }
 
     @GetMapping("/analyses/{id}")
-    fun get(@PathVariable id: String): AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+    fun get(@PathVariable id: String, viewer: Viewer?): AnalysisResponse = AnalysisResponse.from(getAnalysis.execute(AnalysisId(id), viewer))
 
     // 끝난 분석을 에이전트의 버전마다 모은다. 분석의 id는 "ana_"로 시작해 이 경로와 겹치지 않는다.
     @GetMapping("/analyses/summary")
-    fun getSummaries(): List<AnalysisSummaryResponse> = getAnalysisSummaries.execute().map { AnalysisSummaryResponse.from(it) }
+    fun getSummaries(viewer: Viewer?): List<AnalysisSummaryResponse> = getAnalysisSummaries.execute(viewer).map { AnalysisSummaryResponse.from(it) }
 
     // 기다리는 분석이면 바로 CANCELED가 되고 200이다. 실행 중이면 취소를 받아 두고 202다. 보낸 모델 호출의 답을 받으면 멈추고 CANCELED가 된다.
     @PostMapping("/analyses/{id}/cancel")
-    fun cancel(@PathVariable id: String): ResponseEntity<AnalysisResponse> {
-        cancelAnalysis.execute(AnalysisId(id))
-        val detail: AnalysisDetail = getAnalysis.execute(AnalysisId(id))
+    fun cancel(@PathVariable id: String, viewer: Viewer?): ResponseEntity<AnalysisResponse> {
+        cancelAnalysis.execute(AnalysisId(id), viewer)
+        val detail: AnalysisDetail = getAnalysis.execute(AnalysisId(id), viewer)
         return ResponseEntity.status(if (detail.record.analysis.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(AnalysisResponse.from(detail))
     }
 
     // 질문에 답한다. 같은 답을 다시 보내면 그대로 200이고, 이미 다르게 답했으면 409다.
     @PostMapping("/analyses/{id}/questions/{number}/answer")
-    fun answer(@PathVariable id: String, @PathVariable number: Int, @RequestBody request: AnswerRequest): AnalysisResponse {
+    fun answer(@PathVariable id: String, @PathVariable number: Int, @RequestBody request: AnswerRequest, viewer: Viewer?): AnalysisResponse {
         val text: String? = request.text?.trim()
         if ((request.option == null) == (text == null) || text?.length?.let { it in 1..MAX_ANSWER_LENGTH } == false) throw InvalidAnswerException()
-        answerQuestion.execute(AnalysisId(id), number, request.option, text)
-        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+        answerQuestion.execute(AnalysisId(id), number, request.option, text, viewer)
+        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id), viewer))
     }
 
     // 제안을 작업으로 맡긴다. 답은 POST /tasks와 같다. 같은 요청을 다시 보내면 200과 그 작업이고, 이미 다르게 정한 제안이면 409다.
     // 답하지 않은 질문이 있거나, 먼저 할 제안을 아직 정하지 않았어도 409다.
     @PostMapping("/analyses/{id}/proposals/{number}/accept")
-    fun accept(@PathVariable id: String, @PathVariable number: Int, @RequestBody(required = false) request: AcceptRequest?): ResponseEntity<TaskResponse> {
+    fun accept(
+        @PathVariable id: String,
+        @PathVariable number: Int,
+        @RequestBody(required = false) request: AcceptRequest?,
+        viewer: Viewer?,
+    ): ResponseEntity<TaskResponse> {
         TaskController.validate(request?.scope, request?.instruction)
-        return TaskController.respond(acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let(::TaskId)))
+        return TaskController.respond(
+            acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let(::TaskId), viewer),
+        )
     }
 
     // 맡기지 않을 제안을 버린다. 이미 버렸으면 그대로 200이고, 이미 맡겼으면 409다.
     @PostMapping("/analyses/{id}/proposals/{number}/discard")
-    fun discard(@PathVariable id: String, @PathVariable number: Int): AnalysisResponse {
-        discardProposal.execute(AnalysisId(id), number)
-        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id)))
+    fun discard(@PathVariable id: String, @PathVariable number: Int, viewer: Viewer?): AnalysisResponse {
+        discardProposal.execute(AnalysisId(id), number, viewer)
+        return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id), viewer))
     }
 
     companion object {

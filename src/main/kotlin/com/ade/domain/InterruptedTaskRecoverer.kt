@@ -17,6 +17,7 @@ class InterruptedTaskRecoverer(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val restorationRepository: RestorationRepository,
     private val taskMover: TaskMover,
+    private val projectGate: ProjectGate,
     private val policy: RecoveryPolicy,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
@@ -33,6 +34,7 @@ class InterruptedTaskRecoverer(
 
     // 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun requeue(task: Task): Task {
+        if (projectGate.isBlocked(task.repository)) return stop(task)
         // RUNNING으로 남은 시도도 끊긴 것이다.
         val interruptions: Int = taskAttemptRepository.findAll(task.id)
             .takeLastWhile { it.status == AttemptStatus.INTERRUPTED || it.status == AttemptStatus.RUNNING }.size
@@ -44,6 +46,9 @@ class InterruptedTaskRecoverer(
             taskMover.move(task, TaskStatus.QUEUED)
         }
     }
+
+    // 막힌 프로젝트의 작업은 이어 가지 않는다. 권한을 되찾은 뒤에 사람이 다시 맡긴다. 취소를 받은 것은 CANCELED로 끝난다(TaskMover).
+    fun stop(task: Task): Task = taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PROJECT_BLOCKED, ProjectBlockedException.REASON))
 }
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).

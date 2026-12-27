@@ -59,10 +59,10 @@ class HttpIssueReaderTest {
 
         assertEquals("제목", issue.title)
         assertEquals("", issue.body)
-        assertEquals("octo", issue.author.login)
+        assertEquals("octo 1", issue.author.let { "${it.login} ${it.id}" })
         assertEquals(101, issue.comments.size)
         assertEquals("댓글 1", issue.comments.first().body)
-        assertEquals("ghost", issue.comments.last().author.login)
+        assertEquals("ghost null", issue.comments.last().author.let { "${it.login} ${it.id}" })
         assertEquals(true, issue.comments.last().author.trusted)
         assertEquals(Instant.parse("2026-12-24T00:00:00Z"), issue.comments.last().createdAt)
         assertEquals(setOf<String?>("Bearer secret"), authorizations.toSet())

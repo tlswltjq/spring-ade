@@ -26,6 +26,7 @@ class TaskClaimer(
     private val diskGuard: DiskGuard,
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
+    private val projectGate: ProjectGate,
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
@@ -66,7 +67,7 @@ class TaskClaimer(
         // 자리나 예산, 맡을 에이전트가 없어 QUEUED로 남겼다.
         data object NoResource : Claim
 
-        // 다른 worker가 먼저 꺼냈거나, 실행할 수 없어 끝냈다.
+        // 다른 worker가 먼저 꺼냈거나, 프로젝트가 일을 맡지 않거나, 실행할 수 없어 끝냈다.
         data object Skipped : Claim
     }
 
@@ -78,7 +79,8 @@ class TaskClaimer(
                 transactionTemplate.execute {
                     val queued: Task? = taskRepository.lockQueued(id)
                     // 신호가 열려 있으면 앞의 실행이 작업 공간을 치우는 중이다. 끝난 뒤에 꺼낸다.
-                    if (queued == null || cancelSignals.find(id) != null) {
+                    // 목록을 읽은 뒤에 프로젝트가 멈추거나 막혔으면 기다리게 둔다.
+                    if (queued == null || cancelSignals.find(id) != null || !projectGate.lockReady(queued.repository)) {
                         Claim.Skipped
                     } else {
                         claim(queued) { cancelSignals.open(id).also { opened = it } }

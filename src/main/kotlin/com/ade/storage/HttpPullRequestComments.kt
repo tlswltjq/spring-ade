@@ -36,7 +36,7 @@ class HttpPullRequestComments(
     private fun comments(rest: RestClient, number: Int): List<CommentJson> = rest.getAll("/issues/$number/comments", object : ParameterizedTypeReference<List<CommentJson>>() {})
 
     // 지워진 계정이면 user가 없다.
-    private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association)
+    private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id)
 
     private class CommentJson(
         @param:JsonProperty("html_url") val htmlUrl: String,
@@ -68,5 +68,5 @@ class HttpPullRequestComments(
         @param:JsonProperty("diff_hunk") val diffHunk: String,
     )
 
-    private class UserJson(val login: String)
+    private class UserJson(val login: String, val id: Long? = null)
 }

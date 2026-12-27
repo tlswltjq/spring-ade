@@ -17,6 +17,7 @@ class AnalysisClaimer(
     private val analysisRepository: AnalysisRepository,
     private val projectCatalog: ProjectCatalog,
     private val agentReader: AgentReader,
+    private val projectGate: ProjectGate,
     private val issueReporter: IssueReporter,
     private val diskGuard: DiskGuard,
     private val resourceReserver: ResourceReserver,
@@ -32,7 +33,7 @@ class AnalysisClaimer(
         if (diskGuard.findShortage() != null) return null
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 분석은 보지 않는다.
         val waiting: MutableSet<String> = mutableSetOf()
-        for (queued: Analysis in analysisRepository.find(AnalysisStatus.QUEUED)) {
+        for (queued: Analysis in analysisRepository.findReady()) {
             if (queued.agentName in waiting) continue
             transactionTemplate.execute { tryClaim(queued, waiting) }?.let { return it }
         }
@@ -41,7 +42,8 @@ class AnalysisClaimer(
 
     // 상태를 바꾸는 것이 곧 예약이다. 이미 꺼냈거나 실행할 수 없으면 null이다.
     private fun tryClaim(queued: Analysis, waiting: MutableSet<String>): ClaimedAnalysis? {
-        if (!analysisRepository.lockQueued(queued.id)) return null
+        // 목록을 읽은 뒤에 프로젝트가 멈추거나 막혔으면 기다리게 둔다.
+        if (!analysisRepository.lockQueued(queued.id) || !projectGate.lockReady(queued.repository)) return null
         val now: Instant = Instant.now(clock)
         val repository: TargetRepository = projectCatalog.findFor(queued) ?: run {
             reject(queued.id, "분석할 저장소가 설정(ade.repositories)에서 빠졌습니다.", now)

@@ -8,6 +8,7 @@ import com.ade.domain.Submission
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
+import com.ade.domain.Viewer
 import java.net.URI
 import java.time.Instant
 import org.springframework.http.HttpStatus
@@ -37,16 +38,16 @@ class TaskController(
     }
 
     @GetMapping("/tasks/{id}")
-    fun get(@PathVariable id: String): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id)))
+    fun get(@PathVariable id: String, viewer: Viewer?): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id), viewer))
 
     // 실패했거나 취소한 작업을 다시 기다리게 한다.
     @PostMapping("/tasks/{id}/retry")
-    fun retry(@PathVariable id: String): TaskResponse = TaskResponse.from(retryTask.execute(TaskId(id)))
+    fun retry(@PathVariable id: String, viewer: Viewer?): TaskResponse = TaskResponse.from(retryTask.execute(TaskId(id), viewer))
 
     // 기다리는 작업이면 바로 CANCELED가 되고 200이다. 실행 중이면 취소를 받아 두고 202다. 곧 멈추고 CANCELED가 된다.
     @PostMapping("/tasks/{id}/cancel")
-    fun cancel(@PathVariable id: String): ResponseEntity<TaskResponse> {
-        val task: Task = cancelTask.execute(TaskId(id))
+    fun cancel(@PathVariable id: String, viewer: Viewer?): ResponseEntity<TaskResponse> {
+        val task: Task = cancelTask.execute(TaskId(id), viewer)
         return ResponseEntity.status(if (task.cancelRequested) HttpStatus.ACCEPTED else HttpStatus.OK).body(TaskResponse.from(task))
     }
 
