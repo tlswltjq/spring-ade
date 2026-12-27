@@ -29,7 +29,7 @@ sealed class FixCause(
         companion object {
             fun of(jobs: List<FailedJob>) = CiFailure(
                 jobs = jobs.joinToString { it.name },
-                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log ?: "(로그가 없다. 테스트를 돌리던 컴퓨터가 도중에 멈췄을 수 있다)"}" },
+                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log ?: "(로그가 없다. CI를 돌리던 컴퓨터가 도중에 멈췄거나, 오래되어 지워졌을 수 있다)"}" },
             )
         }
     }

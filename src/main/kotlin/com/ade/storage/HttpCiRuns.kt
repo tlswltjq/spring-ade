@@ -36,10 +36,16 @@ class HttpCiRuns(
         }
     }
 
-    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = findRuns(repo, commit).filter { it.conclusion in FAILURES }
-        .flatMap { findFailedJobs(repo, it.id) }
-        .take(MAX_JOBS)
-        .map { job -> FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id)) }
+    // 로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다.
+    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> {
+        val jobs: List<JobJson> = findRuns(repo, commit).filter { it.conclusion in FAILURES }.flatMap { findFailedJobs(repo, it.id) }.take(MAX_LOG_READS)
+        val found: MutableList<FailedJob> = mutableListOf()
+        for (job in jobs) {
+            if (found.count { it.log != null } == MAX_JOBS) break
+            found += FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id))
+        }
+        return found.sortedBy { it.log == null }.take(MAX_JOBS)
+    }
 
     private fun findFailedJobs(repo: String, runId: Long): List<JobJson> {
         val failed: MutableList<JobJson> = mutableListOf()
@@ -47,7 +53,7 @@ class HttpCiRuns(
         do {
             val jobs: List<JobJson> = get("/repos/$repo/actions/runs/$runId/jobs?filter=latest&per_page=$PAGE_SIZE&page=${page++}", object : ParameterizedTypeReference<JobsJson>() {}).jobs
             failed += jobs.filter { it.conclusion in FAILURES }
-        } while (jobs.size == PAGE_SIZE && failed.size < MAX_JOBS)
+        } while (jobs.size == PAGE_SIZE && failed.size < MAX_LOG_READS)
         return failed
     }
 
@@ -130,6 +136,7 @@ class HttpCiRuns(
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
         private const val MAX_JOBS = 5
+        private const val MAX_LOG_READS = 20
         private const val MAX_LINE_LENGTH = 1000
         private const val MAX_LOG_LENGTH = 20_000
     }

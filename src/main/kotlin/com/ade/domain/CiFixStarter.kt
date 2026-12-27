@@ -13,6 +13,7 @@ class CiFixStarter(
     private val targetRepositories: TargetRepositories,
     private val fixStarter: FixStarter,
     private val policy: FixPolicy,
+    private val missingLogs: MissingLogs,
 ) {
     fun start(task: Task, failedCommit: String) {
         // 앞의 일을 하는 중이거나, 고치지 못해 사람을 기다린다.
@@ -25,9 +26,10 @@ class CiFixStarter(
         // 사람이 새로 시킨 일 때문에 실패할 수 있어 그 뒤부터 다시 센다.
         if (fixes.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
 
+        if (missingLogs.isRecent(task.id, failedCommit)) return
         val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repo, failedCommit)
         // 로그가 하나도 없으면 agent가 볼 것이 없다. runner가 도중에 사라진 것이면 코드의 잘못도 아니다. 나중에 로그가 생기면 그때 시작한다.
-        if (jobs.all { it.log == null }) return
+        if (jobs.all { it.log == null }) return missingLogs.add(task.id, failedCommit)
         fixStarter.start(task, failedCommit, FixCause.CiFailure.of(jobs))
     }
 }

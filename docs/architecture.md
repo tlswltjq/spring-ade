@@ -102,7 +102,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | class | 찾는 것 |
 | --- | --- |
 | `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 아직 넘기지 않은 글을 모아 하나로 한다 |
-| `CiFixStarter` | 마지막 commit의 CI 실패. 로그에서 실패한 테스트와 끝부분을 읽는다. 로그가 하나도 없으면 시작하지 않는다 |
+| `CiFixStarter` | 마지막 commit의 CI 실패. 로그에서 실패한 테스트와 끝부분을 읽는다. 로그가 하나도 없으면 시작하지 않고 가끔 다시 본다(`MissingLogs`) |
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
 

@@ -79,8 +79,11 @@ class FakeGitHub(
     // PR의 번호마다 달린 댓글. 글쓴이는 저장소의 소유자다. 실제 GitHub와 달리 이슈와 PR의 번호가 겹칠 수 있다.
     val comments: MutableMap<Int, List<String>> = ConcurrentHashMap()
 
-    // PR이 마지막으로 바뀐 때. 열거나 댓글을 달면 바뀐다.
+    // PR이 마지막으로 바뀐 때. 열거나 댓글을 달거나 commit을 더하면 바뀐다.
     private val updatedAt: MutableMap<Int, Instant> = ConcurrentHashMap()
+
+    // PR마다 마지막으로 답한 commit. 달라졌으면 그사이 push한 것이다.
+    private val heads: MutableMap<Int, String> = ConcurrentHashMap()
 
     // 댓글마다 쓴 때.
     private val times: MutableMap<String, Instant> = ConcurrentHashMap()
@@ -185,9 +188,11 @@ class FakeGitHub(
         val number: Int = exchange.requestURI.path.substringAfterLast('/').toInt()
         val branch: String = pullRequests.getOrNull(number - 1)?.get("head")?.asString() ?: return exchange.answer(404, mapOf("message" to "Not Found"))
         val change: Map<String, String> = changes[number].orEmpty()
+        val head: String = headOf(branch)
+        if (heads.put(number, head) != head) updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
         exchange.answer(
             200,
-            mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
+            mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch)),
         )
     }

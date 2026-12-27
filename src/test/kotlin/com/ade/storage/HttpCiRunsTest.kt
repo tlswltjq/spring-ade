@@ -7,6 +7,7 @@ import com.ade.domain.ResourceCredentials
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -130,6 +131,33 @@ class HttpCiRunsTest {
         assertEquals(listOf("job 101 null", "job 103 null"), jobs.map { "${it.name} ${it.log}" })
     }
 
+    @Test
+    @DisplayName("로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다. 로그는 20개까지만 읽어 본다")
+    fun prefersJobsWithLogs() {
+        val reads = AtomicInteger()
+        fun find(count: Int, logged: Set<Int>): List<String> {
+            val connection: GitHubConnection = serve { address ->
+                when {
+                    address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
+                    address.path.endsWith("/jobs") -> 200 to (1..count).joinToString(",", """{"jobs":[""", "]}") { """{"id":$it,"name":"job $it","conclusion":"failure","steps":[]}""" }
+                    address.path.endsWith("/logs") -> {
+                        reads.incrementAndGet()
+                        (if (address.path.split("/").dropLast(1).last().toInt() in logged) 302 else 404) to "{}"
+                    }
+                    else -> 200 to "로그"
+                }
+            }
+            return HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1").map { "${it.name} ${it.log}" }
+        }
+
+        assertEquals(listOf("job 6 로그", "job 1 null", "job 2 null", "job 3 null", "job 4 null"), find(count = 6, logged = setOf(6)))
+        reads.set(0)
+        assertEquals(5, find(count = 30, logged = (1..30).toSet()).size)
+        assertEquals(5, reads.getAndSet(0))
+        assertEquals(5, find(count = 30, logged = emptySet()).size)
+        assertEquals(20, reads.get())
+    }
+
     private fun run(
         workflow: Int,
         conclusion: String?,
@@ -153,6 +181,7 @@ class HttpCiRunsTest {
         started.createContext("/") { exchange ->
             val (status: Int, body: String) = answer(exchange.requestURI)
             exchange.responseHeaders.add("Content-Type", "application/json")
+            if (status == 302) exchange.responseHeaders.add("Location", "http://127.0.0.1:${started.address.port}/log")
             exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }

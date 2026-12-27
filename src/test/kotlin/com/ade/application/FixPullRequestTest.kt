@@ -141,11 +141,13 @@ class FixPullRequestTest(
     }
 
     @Test
-    @DisplayName("실패한 job에 로그가 하나도 없으면 고치기를 시작하지 않는다. 로그가 생기거나 사람이 시키면 한다")
+    @DisplayName("실패한 job에 로그가 하나도 없으면 고치기를 시작하지 않는다. 1분마다 다시 읽지도 않는다. 사람이 시키면 한다")
     fun waitsForLog() {
+        // 로그가 없던 commit은 서버가 기억한다. 다른 테스트의 commit과 겹치지 않게 한다.
+        head = "no-log"
         ciRuns.failedJobs = listOf(FailedJob("build", step = null, log = null))
-        track()
-        assertEquals("PR_OPENED 0", state())
+        repeat(3) { track() }
+        assertEquals("PR_OPENED 0, 1", "${state()}, ${ciRuns.reads}")
         write("/ade", minute = 1)
         touch()
         fix()
