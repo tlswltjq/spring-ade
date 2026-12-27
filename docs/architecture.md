@@ -153,7 +153,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 통과하지 못했으면 넘긴다 |
 | 7 | 병합 | GitHub가 거절하면 넘긴다. commit이 바뀌었으면 처음부터 다시 본다 |
 
-병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다.
+스스로 병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다. 사람이 병합한 PR은 [`BaseCiWatcher`](#병합한-뒤의-ci)가 보고, 적기만 한다.
 
 | `after_status` | 언제 | 하는 일 |
 | --- | --- | --- |
@@ -172,6 +172,17 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
 - 병합을 시키기 전에 `MERGING`이라고 적는다. 답을 받지 못했거나 서버가 멈췄으면, 다음에 PR을 읽어 병합됐는지 보고 정한다.
+
+### 병합한 뒤의 CI
+
+누가 병합했든 결과는 `pull_request`의 `after_status`에 있고 화면과 API는 이것만 읽는다. 값이 없으면 확인하지 않은 것이다. V41 전에 사람이 병합한 PR이 그렇고, 다시 보지 않는다.
+
+- `PullRequestTracker`가 병합된 것을 처음 보면 `WATCHING`으로 적는다. 이미 적힌 것은 바꾸지 않는다. `MergeWatcher`가 먼저 끝까지 보았을 수 있다.
+- 사람이 병합한 것은 `BaseCiWatcher`가 읽는다. 기다리는 시간은 `AfterMerge.of`에 있고 `MergeWatcher`와 함께 쓴다. 자동 병합의 규칙이나 GitHub를 바꾸는 코드는 넣지 않는다.
+- 서버가 병합한 것은 `MergeWatcher`가 `auto_merge`와 같은 트랜잭션에서 함께 적는다.
+- `FAILED`는 누가 병합했든 `BaseCiWatcher`가 10분마다 기준 branch의 마지막 commit을 본다. 통과했으면 같은 branch의 실패가 모두 풀린다(`after_recovered_at`). 병합한 지 일주일이 지나면 그만 보고(`after_next_check_at`이 없다) 실패로 남긴다.
+- 이 column들은 `BaseCiRepository`만 쓴다. `PullRequestEntity`는 읽기만 해서, PR을 다시 읽어 적을 때 지우지 않는다.
+- 할 일로 셀 때는 `PullRequestSql.BROKEN_BASE`를 쓴다. 기준 branch 하나가 깨진 것은 먼저 실패한 PR 하나로 센다.
 
 ### 사람에게 물을 때
 

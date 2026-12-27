@@ -25,7 +25,25 @@ class HttpCiRuns(
 
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit))
 
-    override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit, "&event=push&branch={branch}", branch))
+    override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? {
+        val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit, PUSHED, branch)
+        // 고칠 것을 고르는 것이 아니라 깨졌는지만 본다. 다른 workflow가 끝나기를 기다리지 않는다.
+        return if (runs.any { it.conclusion in FAILURES }) CiStatus.FAILED else statusOf(runs)
+    }
+
+    override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> {
+        val gitHub: RepositoryApi = gitHubApi.open(repository)
+        // 취소했거나 건너뛴 것은 고쳐졌는지 말해 주지 않는다.
+        val latest: Map<Long, RunJson> = readRuns(gitHub, "status=completed$PUSHED", branch).filter { it.conclusion == "success" || it.conclusion in FAILURES }
+            .groupBy { it.workflowId }.mapValues { (_, runs) -> runs.maxBy { it.runNumber } }
+        return commits.filter { commit ->
+            val runs: List<RunJson> = findRuns(gitHub, commit, PUSHED, branch)
+            // 실패한 실행을 다시 돌리면 실패는 사라지고 도는 중이거나 취소된 것이 남는다. 무엇이 실패했던 것인지 모르므로, 통과하지 않은 것은 모두 뒤에 통과해야 한다.
+            val unsettled: List<RunJson> = runs.filterNot { it.conclusion in SUCCESSES }
+            if (unsettled.isEmpty()) statusOf(runs) == CiStatus.PASSED
+            else unsettled.all { run -> latest[run.workflowId]?.let { it.conclusion == "success" && it.runNumber > run.runNumber } ?: false }
+        }.toSet()
+    }
 
     private fun statusOf(runs: List<RunJson>): CiStatus? =
         when {
@@ -63,9 +81,12 @@ class HttpCiRuns(
     // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
     private fun findRuns(gitHub: RepositoryApi, commit: String, filter: String = "", vararg values: String): List<RunJson> =
-        gitHub.get("/actions/runs?head_sha=$commit&per_page=100$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
-            .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
+        readRuns(gitHub, "head_sha=$commit$filter", *values)
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
+
+    private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> =
+        gitHub.get("/actions/runs?per_page=$PAGE_SIZE&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
+            .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
     private fun readLog(gitHub: RepositoryApi, jobId: Long): String? {
@@ -138,6 +159,7 @@ class HttpCiRuns(
         private const val ERROR = "##[error]"
 
         private const val PAGE_SIZE = 100
+        private const val PUSHED = "&event=push&branch={branch}"
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
         private const val MAX_JOBS = 5

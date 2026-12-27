@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.BaseCiRepository
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.PullRequestRepository
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class MergeWatcher(
     private val autoMergeRepository: AutoMergeRepository,
+    private val baseCiRepository: BaseCiRepository,
     private val autoMergeLock: AutoMergeLock,
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
@@ -54,32 +56,31 @@ class MergeWatcher(
         val since: Instant = autoMergeRepository.postpone(task.id, now, now.plus(RETRY_DELAY))
         when {
             since.isAfter(now.minus(RETRY_LIMIT)) -> {}
-            state.after == AfterMerge.WATCHING -> autoMergeRepository.saveAfter(task.id, AfterMerge.UNKNOWN)
+            state.after == AfterMerge.WATCHING -> transactionTemplate.executeWithoutResult { save(state, AfterMerge.UNKNOWN) }
             else -> finishRevert(task, checkNotNull(state.mergeCommit), url = null, "하루 동안 GitHub에 닿지 않았습니다.")
         }
     }
 
     private fun check(task: Task, state: AutoMergeState) {
-        val now: Instant = Instant.now(clock)
-        fun isPast(limit: Duration): Boolean = state.updatedAt.isBefore(now.minus(limit))
-        val after: AfterMerge? = when (ciRuns.readPushStatus(task.repository, task.baseBranch, checkNotNull(state.mergeCommit))) {
-            CiStatus.FAILED -> AfterMerge.FAILED
-            // 다른 workflow가 아직 시작하지 않았을 수 있다.
-            CiStatus.PASSED -> AfterMerge.PASSED.takeIf { isPast(SETTLE_TIME) }
-            CiStatus.STOPPED -> AfterMerge.UNKNOWN.takeIf { isPast(SETTLE_TIME) }
-            null -> AfterMerge.UNKNOWN.takeIf { isPast(CI_START_LIMIT) }
-            CiStatus.RUNNING -> AfterMerge.UNKNOWN.takeIf { isPast(CI_LIMIT) }
+        val status: CiStatus? = ciRuns.readPushStatus(task.repository, task.baseBranch, checkNotNull(state.mergeCommit))
+        when (val after: AfterMerge = AfterMerge.of(status, waited = Duration.between(state.updatedAt, Instant.now(clock)))) {
+            AfterMerge.WATCHING -> {}
+            AfterMerge.FAILED -> {
+                halt(task, state)
+                openRevert(task, state)
+            }
+            else -> transactionTemplate.executeWithoutResult { save(state, after) }
         }
-        when (after) {
-            null -> {}
-            AfterMerge.FAILED -> halt(task)
-            else -> transactionTemplate.executeWithoutResult { autoMergeRepository.saveAfter(task.id, after) }
-        }
-        if (after == AfterMerge.FAILED) openRevert(task, state)
+    }
+
+    // 화면과 목록은 누가 병합했든 pull_request에 적힌 것을 본다. 함께 적는다.
+    private fun save(state: AutoMergeState, after: AfterMerge) {
+        autoMergeRepository.saveAfter(state.taskId, after)
+        baseCiRepository.save(state.taskId, state.mergeCommit, after, since = state.updatedAt, nextCheckAt = if (after == AfterMerge.FAILED) Instant.now(clock).plus(BaseCiWatcher.RECOVERY_INTERVAL) else null)
     }
 
     // 규칙을 다시 보고 병합을 시키는 사이에 끼어들지 않게 잠근다(AutoMergeLock).
-    private fun halt(task: Task) {
+    private fun halt(task: Task, state: AutoMergeState) {
         val projectId: ProjectId = checkNotNull(task.projectId)
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val now: Instant = Instant.now(clock)
@@ -94,7 +95,7 @@ class MergeWatcher(
                     autoMergeRepository.savePolicy(projectId, policy.copy(enabled = false, version = policy.version + 1, haltedReason = reason), now)
                     auditRepository.append("AUTO_MERGE_HALTED", reason, now, projectId = projectId)
                 }
-                autoMergeRepository.saveAfter(task.id, AfterMerge.FAILED)
+                save(state, AfterMerge.FAILED)
             }
         }
     }
@@ -137,24 +138,17 @@ class MergeWatcher(
     private class Revert(val url: String? = null, val failure: String? = null)
 
     // 프로젝트를 멈췄거나 서버가 꺼져 있던 사이에 사람이 고쳤거나 CI를 다시 돌렸을 수 있다. 고친 것까지 되돌리지 않는다.
-    private fun isRecovered(task: Task, commit: String): Boolean {
-        val latest: String = pullRequests.compareToBase(task.repository, task.baseBranch, commit).baseCommit
-        return ciRuns.readPushStatus(task.repository, task.baseBranch, latest) == CiStatus.PASSED
-    }
+    private fun isRecovered(task: Task, commit: String): Boolean = ciRuns.findRecovered(task.repository, task.baseBranch, setOf(commit)).isNotEmpty()
 
     private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         autoMergeRepository.saveRevert(task.id, url, failure?.take(MAX_REASON_LENGTH))
+        if (failure == AutoMergeState.BASE_RECOVERED) baseCiRepository.recover(task.id, Instant.now(clock))
         replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeFailed(commit, url, failure), Instant.now(clock)))
     }
 
     companion object {
         private const val BATCH = 50
-        private val SETTLE_TIME: Duration = Duration.ofMinutes(10)
-
-        // 이만큼 지나도 시작하지 않으면 기준 branch에는 CI가 없는 저장소로 본다.
-        private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
-        private val CI_LIMIT: Duration = Duration.ofDays(1)
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)
         private const val MAX_REASON_LENGTH = 500

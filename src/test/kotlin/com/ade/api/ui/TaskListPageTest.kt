@@ -123,6 +123,26 @@ class TaskListPageTest(
     }
 
     @Test
+    @DisplayName("병합한 PR에는 그 뒤 기준 branch의 CI를 보여 준다. 확인한 적이 없으면 아무것도 보여 주지 않고, 모르는 것은 통과한 것과 색이 다르다")
+    fun showsBaseCi() {
+        (1..6).forEach { insert(it, "PR_OPENED", pullRequest = "MERGED", ci = "PASSED") }
+        listOf("WATCHING", "PASSED", "FAILED", "FAILED", "UNKNOWN").forEachIndexed { index, status ->
+            jdbcClient.sql("update pull_request set after_status = ?, after_since = utc_timestamp(6), after_recovered_at = if(? = 4, utc_timestamp(6), null) where task_id = ?").params(status, index + 1, "tsk_${index + 1}").update()
+        }
+
+        val page: Page = client.get("/ui/tasks")
+        assertEquals(
+            listOf("기준 CI 진행 중", "기준 CI 통과", "기준 CI 실패", "기준 CI 복구됨", "기준 CI 알 수 없음", ""),
+            (1..6).map { row(page, it).substringAfter("PR #10$it").substringBefore(" Default agent").trim() },
+        )
+        assertEquals(
+            listOf("진행 중" to "running", "통과" to "good", "실패" to "critical", "복구됨" to "plain", "알 수 없음" to "plain"),
+            Regex("""tone-(\w+)">기준 CI ([^<]+)<""").findAll(page.html).map { it.groupValues[2] to it.groupValues[1] }.toList().sortedBy { (label, _) -> listOf("진행 중", "통과", "실패", "복구됨", "알 수 없음").indexOf(label) },
+        )
+        assertTrue("기준 CI 실패" in client.get("/ui/tasks/tsk_3").text)
+    }
+
+    @Test
     @DisplayName("충돌한 PR과, 이어진 것의 맨 앞이 멈춰 시작하지 못하는 작업을 알려 준다")
     fun showsStops() {
         insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")

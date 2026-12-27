@@ -77,8 +77,16 @@ class InboxPage(
 
         private fun reviewRow(summary: TaskSummary, place: Place, site: GitHubSite, times: Times): InboxRow {
             val pullRequest: PullRequestDetail = PullRequestDetail.of(checkNotNull(summary.pullRequest), summary.autoMerge, summary.task, site, times)
+            // 병합한 PR이 여기 있으면 그 뒤 기준 branch의 CI가 실패한 것이다.
+            pullRequest.link.base?.let { base ->
+                return rowOf(
+                    summary, place, site, times, times.moment(summary.pullRequest.endedAt ?: summary.task.updatedAt), badges = { listOf(base) },
+                    note = { "이 PR을 병합한 뒤 ${summary.task.baseBranch}의 CI가 실패했습니다. 다시 통과하면 여기에서 사라집니다." },
+                    listOf(InboxAction("pr", "View PR #${pullRequest.link.number}", pullRequest.link.href, sends = false, external = true)),
+                )
+            }
             return rowOf(
-                summary, place, site, times, times.moment(checkNotNull(summary.pullRequest).openedAt),
+                summary, place, site, times, times.moment(summary.pullRequest.openedAt),
                 badges = { listOfNotNull(pullRequest.link.ci, pullRequest.link.conflict).ifEmpty { listOf(pullRequest.badge) } },
                 note = { listOfNotNull(pullRequest.autoMerge, pullRequest.conflict).joinToString(" ").ifEmpty { null } },
                 listOf(InboxAction("pr", "Review PR #${pullRequest.link.number}", pullRequest.link.href, sends = false, external = true)),

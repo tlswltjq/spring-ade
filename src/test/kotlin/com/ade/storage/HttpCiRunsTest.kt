@@ -9,6 +9,7 @@ import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -56,7 +57,59 @@ class HttpCiRunsTest {
             200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
         }
         assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "release/1&2", "c1"))
-        assertEquals("head_sha=c1&per_page=100&event=push&branch=release%2F1%262", queries.single())
+        assertEquals("per_page=100&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+    }
+
+    @Test
+    @DisplayName("기준 branch의 CI는 하나라도 실패하면 다른 것을 기다리지 않는다. 실패한 workflow가 다시 통과해야 고쳐진 것이다")
+    fun findsRecovered() {
+        // commit마다 돈 것과, branch에서 가장 최근에 끝난 것.
+        val failed: String = run(1, number = 1, conclusion = "failure", event = "push")
+        val docs: String = run(2, number = 9, conclusion = "success", event = "push")
+        var latest: List<String> = listOf(failed, docs)
+        val ciRuns = HttpCiRuns(
+            serve { address ->
+                val runs: List<String> = when {
+                    "status=completed" in address.rawQuery -> latest
+                    "head_sha=c1" in address.rawQuery -> listOf(failed, run(2, number = 1, conclusion = null, event = "push"))
+                    else -> listOf(docs)
+                }
+                200 to """{"workflow_runs":[${runs.joinToString()}]}"""
+            },
+            ResourceCredentials(emptyMap()),
+        )
+        fun recovered(): Set<String> = ciRuns.findRecovered(SAMPLE, "main", setOf("c1", "c2"))
+
+        assertEquals(CiStatus.FAILED, ciRuns.readPushStatus(SAMPLE, "main", "c1"))
+        // 문서만 고친 commit에서는 실패했던 것이 돌지 않았다. c2는 다시 돌려 통과한 것이다.
+        assertEquals(setOf("c2"), recovered())
+        listOf("cancelled", "skipped", "failure").forEach {
+            latest = listOf(failed, docs, run(1, number = 5, conclusion = it, event = "push"))
+            assertEquals(setOf("c2"), recovered(), it)
+        }
+        latest = listOf(failed, docs, run(1, number = 5, conclusion = "success", event = "push"))
+        assertEquals(setOf("c1", "c2"), recovered())
+    }
+
+    @Test
+    @DisplayName("실패한 실행을 다시 돌려 그 자리에 실패가 남지 않아도, 통과하지 않은 workflow가 뒤에 통과했는지로 고쳐졌는지 안다")
+    fun findsRecoveredAfterRerun() {
+        fun push(workflow: Int, number: Int, conclusion: String?): String = run(workflow, number = number, conclusion = conclusion, event = "push")
+        fun recovered(commit: List<String>, later: List<String>): Boolean = HttpCiRuns(
+            serve { address -> 200 to """{"workflow_runs":[${(if ("status=completed" in address.rawQuery) commit + later else commit).joinToString()}]}""" }, ResourceCredentials(emptyMap()),
+        ).findRecovered(SAMPLE, "main", setOf("c1")).isNotEmpty()
+
+        // 다시 돌린 것을 취소했거나, 다른 workflow는 뒤의 push가 취소했다. 뒤의 commit에서 모두 통과했다.
+        assertTrue(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 6, "success"))))
+        assertTrue(recovered(listOf(push(1, 5, "success"), push(2, 5, "cancelled")), listOf(push(2, 6, "success"))))
+        // 다시 돌리고 있거나 취소한 workflow가 뒤에서도 실패한다. 다른 것만 고쳐졌다.
+        listOf(null, "cancelled").forEach {
+            assertFalse(recovered(listOf(push(1, 5, it), push(2, 5, "failure")), listOf(push(1, 6, "failure"), push(2, 6, "success"))), it)
+        }
+        // 앞서 통과한 것은 고쳐졌다는 말이 아니다.
+        assertFalse(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 4, "success"))))
+        assertFalse(recovered(emptyList(), emptyList()))
+        assertFalse(recovered(listOf(push(1, 5, "skipped")), emptyList()))
     }
 
     @Test

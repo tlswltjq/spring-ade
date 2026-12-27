@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.BaseCiRepository
 import com.ade.storage.PullRequestRepository
 import java.time.Clock
 import java.time.Duration
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class PullRequestTracker(
     private val pullRequestRepository: PullRequestRepository,
+    private val baseCiRepository: BaseCiRepository,
     private val pullRequests: PullRequests,
     private val ciRuns: CiRuns,
     private val taskReader: TaskReader,
@@ -55,7 +57,7 @@ class PullRequestTracker(
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
         // 저장하면 다시 보지 않으므로 먼저 적는다.
         if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now.mergeCommit)
-        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repository)
+        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
@@ -67,10 +69,15 @@ class PullRequestTracker(
         if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
     }
 
-    private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, repository: RepositoryRef) {
+    private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, task: Task) {
+        val repository: RepositoryRef = task.repository
+        // 사람이 다른 branch로 돌려 병합했으면 기준 branch에 없는 commit이다. 거기서 찾으면 CI가 없는 것으로 보일 뿐이다.
+        val mergeCommit: String? = now.mergeCommit?.takeIf { now.baseBranch == null || now.baseBranch == task.baseBranch }
         val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repository, known.number)
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, conflicted, personCommits)
+            // 누가 병합했든 그 뒤의 CI를 보기 시작한다. 서버가 병합한 것은 MergeWatcher가 이미 끝까지 보았을 수 있다. 그러면 바꾸지 않는다.
+            if (now.state == PullRequestState.MERGED) baseCiRepository.start(known.taskId, mergeCommit, since = now.endedAt ?: Instant.now(clock), now = Instant.now(clock))
             if (now.endedAt != null && now.state != known.state) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
         }
     }

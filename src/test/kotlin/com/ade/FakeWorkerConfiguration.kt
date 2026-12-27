@@ -58,6 +58,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -364,12 +365,16 @@ class FakeCiRuns : CiRuns {
     @Volatile
     var reads = 0
 
+    // 기준 branch가 통과해도 아직 풀리지 않은 commit. 다른 workflow가 실패한 것이다.
+    val unrecovered: MutableSet<String> = CopyOnWriteArraySet()
+
     init {
         reset()
     }
 
     fun reset() {
         status = { null }
+        unrecovered.clear()
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
         reads = 0
     }
@@ -377,6 +382,9 @@ class FakeCiRuns : CiRuns {
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = status(commit)
+
+    // 기준 branch의 마지막 commit이 통과했으면 unrecovered가 아닌 것은 모두 고쳐진 것으로 한다.
+    override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> = if (status(FakePullRequests.BASE) == CiStatus.PASSED) commits - unrecovered else emptySet()
 
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
