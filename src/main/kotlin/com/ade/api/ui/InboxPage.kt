@@ -35,9 +35,9 @@ class InboxPage(
                 inbox.questions.map { QuestionItem.of(it, placeOf(it.inquiry.repository.projectId, it.inquiry.repository.name), site, times) },
                 inbox.counts.questions,
                 listOf(
-                    InboxGroup("proposals", "Proposals", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
-                    InboxGroup("stopped", "Stopped", inbox.counts.projects + inbox.counts.tasks, stopped.sortedBy { it.first }.map { it.second }),
-                    InboxGroup("pulls", "Pull requests", inbox.counts.reviews, inbox.reviews.map { reviewRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }),
+                    InboxGroup("proposals", "제안", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
+                    InboxGroup("stopped", "멈춘 일", inbox.counts.projects + inbox.counts.tasks, stopped.sortedBy { it.first }.map { it.second }),
+                    InboxGroup("pulls", "PR", inbox.counts.reviews, inbox.reviews.map { reviewRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }),
                 ).filter { it.rows.isNotEmpty() },
             )
         }
@@ -46,15 +46,15 @@ class InboxPage(
             val row: AnalysisRow = AnalysisRow.of(undecided.entry, times)
             val href = "/ui/analyses/${row.id}"
             return InboxRow(
-                row.id, "#${row.issue}", undecided.title, scope = null, href, row.line, row.note, place, listOf(row.badge), times.moment(undecided.changedAt), listOf(InboxAction.open("review", "Review", href)),
+                row.id, "#${row.issue}", undecided.title, scope = null, href, row.line, row.note, place, listOf(row.badge), times.moment(undecided.changedAt), listOf(InboxAction.open("review", "검토", href)),
             )
         }
 
         private fun projectRow(project: StoppedProject, mark: ProjectMark, times: Times): InboxRow {
             val id: String = project.projectId.value
             val (badge: Badge, href: String, action: InboxAction) = when (project.stop) {
-                ProjectStop.BLOCKED -> Triple(Badge("Blocked", "critical"), mark.href, InboxAction.post("recheck", "Recheck access", "${mark.href}/recheck"))
-                ProjectStop.AUTO_MERGE_HALTED -> "${mark.href}/auto-merge".let { Triple(Badge("Auto-merge off", "warning"), it, InboxAction.open("auto-merge", "Review", it)) }
+                ProjectStop.BLOCKED -> Triple(Badge("접근 불가", "critical"), mark.href, InboxAction.post("recheck", "다시 확인", "${mark.href}/recheck"))
+                ProjectStop.AUTO_MERGE_HALTED -> "${mark.href}/auto-merge".let { Triple(Badge("자동 병합 꺼짐", "warning"), it, InboxAction.open("auto-merge", "확인", it)) }
             }
             return InboxRow("$id-${project.stop.name.lowercase()}", number = null, mark.name, scope = null, href, line = null, plain(project.reason), Place(mark, mark.fullName), listOf(badge), times.moment(project.since), listOf(action))
         }
@@ -65,9 +65,9 @@ class InboxPage(
             val failed: Boolean = summary.task.status == TaskStatus.FAILED
             return rowOf(
                 summary, place, site, times, times.moment(summary.task.updatedAt),
-                badges = { row -> listOf(if (failed) row.badge else Badge("Stuck", "warning")) },
+                badges = { row -> listOf(if (failed) row.badge else Badge("앞 작업 멈춤", "warning")) },
                 note = { if (failed) it.note else summary.blocker?.let { blocker -> "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다." } },
-                if (failed) listOf(InboxAction.post("retry", "Retry", "$base/retry"), InboxAction.post("dismiss", "Dismiss", "$base/dismiss")) else listOf(InboxAction.post("cancel", "Cancel", "$base/cancel")),
+                if (failed) listOf(InboxAction.post("retry", "다시 시도", "$base/retry"), InboxAction.post("dismiss", "그만두기", "$base/dismiss")) else listOf(InboxAction.post("cancel", "취소", "$base/cancel")),
             )
         }
 
@@ -77,7 +77,7 @@ class InboxPage(
                 summary, place, site, times, times.moment(checkNotNull(summary.pullRequest).openedAt),
                 badges = { listOfNotNull(pullRequest.link.ci, pullRequest.link.conflict).ifEmpty { listOf(pullRequest.badge) } },
                 note = { listOfNotNull(pullRequest.autoMerge, pullRequest.conflict).joinToString(" ").ifEmpty { null } },
-                listOf(InboxAction("pr", "Review PR #${pullRequest.link.number}", pullRequest.link.href, sends = false, external = true)),
+                listOf(InboxAction("pr", "PR #${pullRequest.link.number} 검토", pullRequest.link.href, sends = false, external = true)),
             )
         }
 

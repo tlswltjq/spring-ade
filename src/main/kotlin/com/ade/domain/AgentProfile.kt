@@ -30,8 +30,8 @@ data class AgentProfile(
         require(MODEL.matches(model)) { "모델의 이름이 올바르지 않습니다." }
         require(role == null || (role.isNotBlank() && role.length <= MAX_ROLE_LENGTH)) { "역할이 비어 있거나 너무 깁니다." }
         require(allowedTools.size in 1..MAX_TOOLS && allowedTools.all { TOOL.matches(it) }) { "허용할 도구가 올바르지 않습니다." }
-        require(timeLimit.isPositive && timeLimit <= MAX_TIME_LIMIT) { "시간 상한이 올바르지 않습니다." }
-        require(budgetUsd.signum() > 0 && budgetUsd <= MAX_BUDGET && budgetUsd.stripTrailingZeros().scale() <= 2) { "금액 상한이 올바르지 않습니다." }
+        require(timeLimit.isPositive && timeLimit <= MAX_TIME_LIMIT) { "제한 시간이 올바르지 않습니다." }
+        require(budgetUsd.signum() > 0 && budgetUsd <= MAX_BUDGET && budgetUsd.stripTrailingZeros().scale() <= 2) { "비용 상한이 올바르지 않습니다." }
     }
 
     // 금액은 5와 5.00을 같게 본다.
@@ -107,7 +107,7 @@ data class ResourceSelection(
         when (mode) {
             SelectionMode.FIXED -> require(resources.size == 1) { "고정이면 자원을 하나만 적습니다." }
             SelectionMode.ORDERED -> require(resources.isNotEmpty()) { "순서면 자원을 하나 이상 적습니다." }
-            SelectionMode.AUTOMATIC -> require(resources.isEmpty()) { "맡김이면 자원을 적지 않습니다." }
+            SelectionMode.AUTOMATIC -> require(resources.isEmpty()) { "자동이면 자원을 적지 않습니다." }
         }
     }
 }

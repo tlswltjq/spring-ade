@@ -15,7 +15,7 @@ class AgentListPageTest {
     fun hidesRepositoriesOfSharedDefault() {
         val page: AgentListPage = page(DefaultAgents("api", null, repositories = listOf("octo/api", "octo/web")), "api", "web")
 
-        assertEquals(listOf("api Task default", "web null"), page.agents.map { "${it.name} ${it.duty}" })
+        assertEquals(listOf("api 작업 기본", "web null"), page.agents.map { "${it.name} ${it.duty}" })
         assertEquals(emptyList<String>(), page.warnings)
     }
 
@@ -25,7 +25,7 @@ class AgentListPageTest {
         val repositories: List<String> = listOf("octo/api", "octo/web", "octo/tool", "octo/admin")
         val page: AgentListPage = page(DefaultAgents(null, null, mapOf("octo/web" to "web", "octo/admin" to "web", "octo/tool" to "tool"), repositories), "web")
 
-        assertEquals(listOf("web Task default: octo/web, octo/admin"), page.agents.map { "${it.name} ${it.duty}" })
+        assertEquals(listOf("web 작업 기본: octo/web, octo/admin"), page.agents.map { "${it.name} ${it.duty}" })
         assertEquals(
             listOf(
                 "octo/api의 기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다.",

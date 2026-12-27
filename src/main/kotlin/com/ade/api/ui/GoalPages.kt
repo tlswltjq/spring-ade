@@ -47,7 +47,7 @@ class GoalForm(
         fun of(overview: ProjectOverview, board: GoalBoard, input: GoalInput) = GoalForm(
             input.instruction, input.key, input.unsent,
             blocked = overview.tasks.obstacle?.let { messageOf(it, overview.summary.project.state, "작업") }
-                ?: "코드를 쓸 기본 에이전트를 정하지 않았습니다. Settings에서 고르면 맡길 수 있습니다.".takeIf { overview.tasks.defaultAgent == null },
+                ?: "코드를 쓸 기본 에이전트를 정하지 않았습니다. 설정에서 고르면 맡길 수 있습니다.".takeIf { overview.tasks.defaultAgent == null },
             isPublic = !overview.summary.project.repository.isPrivate, willMerge = board.willMerge, isHalted = board.isHalted, budget = usd(board.limits.budgetUsd).removeSuffix(".00"),
         )
     }
@@ -75,11 +75,11 @@ class GoalLink(
 
 val GoalStatus.badge: Badge
     get() = when (this) {
-        GoalStatus.ACTIVE -> Badge("Running", "running")
-        GoalStatus.ASKING -> Badge("Needs answer", "warning")
-        GoalStatus.LIMITED -> Badge("Limit reached", "warning")
-        GoalStatus.DONE -> Badge("Done", "good")
-        GoalStatus.STOPPED -> Badge("Stopped", "plain")
+        GoalStatus.ACTIVE -> Badge("실행 중", "running")
+        GoalStatus.ASKING -> Badge("답변 필요", "warning")
+        GoalStatus.LIMITED -> Badge("한도 도달", "warning")
+        GoalStatus.DONE -> Badge("완료", "good")
+        GoalStatus.STOPPED -> Badge("중지됨", "plain")
     }
 
 // 프로젝트의 첫 화면에 보여 줄 Goal 하나.
@@ -96,7 +96,7 @@ class GoalRow(
         // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다.
         fun progressOf(view: GoalView): String {
             val counted: List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED }
-            return if (counted.isEmpty()) (if (view.goal.status.isEnded) "No issues" else "Planning") else "${counted.count { it.progress.state == GoalIssueState.DONE }} of ${counted.size} issues done"
+            return if (counted.isEmpty()) (if (view.goal.status.isEnded) "이슈 없음" else "계획 중") else "이슈 ${counted.size}개 중 ${counted.count { it.progress.state == GoalIssueState.DONE }}개 완료"
         }
     }
 }
@@ -147,8 +147,8 @@ class GoalPage(
                 notes = notesOf(detail, times),
                 autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge && detail.hold == null },
                 progress = GoalRow.progressOf(view),
-                round = if (round == 0) "Not started" else "Round $round of ${limits.rounds}",
-                cost = "${usd(view.spentUsd)} of ${usd(limits.budgetUsd)}",
+                round = if (round == 0) "시작 전" else "${round}차 / 최대 ${limits.rounds}차",
+                cost = "${usd(view.spentUsd)} / 최대 ${usd(limits.budgetUsd)}",
                 issueNumber = issue.number,
                 issueHref = issue.number?.let { site.issue(repository, it) },
                 started = times.moment(createdAt),
@@ -202,7 +202,7 @@ class GoalRequirementRow(
 ) {
     companion object {
         fun of(text: String, finding: GoalFinding?) = GoalRequirementRow(
-            text, if (finding == null) Badge("Not checked", "plain") else if (finding.isMet) Badge("Met", "good") else Badge("Not yet", "warning"), finding?.evidence.orEmpty(),
+            text, if (finding == null) Badge("미확인", "plain") else if (finding.isMet) Badge("충족", "good") else Badge("미충족", "warning"), finding?.evidence.orEmpty(),
         )
     }
 }
@@ -215,7 +215,7 @@ class GoalIssueRow(
     // 작업의 화면. 아직 맡기지 않았으면 GitHub의 이슈다. 그것도 없으면 없다.
     val href: String?,
     val issueHref: String?,
-    // 아직 끝나지 않은 앞의 이슈. 예: After #12
+    // 아직 끝나지 않은 앞의 이슈. 예: 앞 이슈 #12
     val after: String?,
     val badge: Badge,
     // 실패했거나, 사람이 봐야 하거나, 기다리는 이유.
@@ -233,7 +233,7 @@ class GoalIssueRow(
                 title = issue.title,
                 href = task?.let { "/ui/tasks/${it.id.value}" } ?: issueHref,
                 issueHref = issueHref,
-                after = prior?.takeIf { state != GoalIssueState.DONE && it.progress.state != GoalIssueState.DONE }?.progress?.let { before -> "After ${before.issue.issue.number?.let { "#$it" } ?: before.issue.title}" },
+                after = prior?.takeIf { state != GoalIssueState.DONE && it.progress.state != GoalIssueState.DONE }?.progress?.let { before -> "앞 이슈 ${before.issue.issue.number?.let { "#$it" } ?: before.issue.title}" },
                 badge = badgeOf(view, goal.goal.status.isEnded),
                 // 앞의 이슈를 기다리는 것은 after에 있다. 끝난 Goal에서는 다시 하지 않으므로 기다리는 이유가 뜻이 없다.
                 reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after != null || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
@@ -245,15 +245,15 @@ class GoalIssueRow(
             val task: Badge? = view.task?.let { Badge.of(it.task, it.pullRequest?.state) }
             return when (view.progress.state) {
                 // 끝난 Goal의 것은 더 맡기지도, 다시 하지도 않는다.
-                GoalIssueState.TODO -> Badge(if (isEnded) "Not started" else "Queued", "plain")
-                GoalIssueState.RUNNING -> task ?: Badge("Running", "running")
+                GoalIssueState.TODO -> Badge(if (isEnded) "시작 안 함" else "대기 중", "plain")
+                GoalIssueState.RUNNING -> task ?: Badge("실행 중", "running")
                 // 끝난 뒤에 사람이 같은 이슈에 다시 맡겼을 수 있어 지금의 작업이 아니라 이슈를 본다.
-                GoalIssueState.DONE -> task?.takeIf { view.task.task.status.isEnded && view.progress.isMerged } ?: Badge("Done", "good")
-                GoalIssueState.RETRY -> task?.takeIf { isEnded } ?: Badge("Retrying", "warning")
-                GoalIssueState.PERSON -> if (view.progress.reason == null) task ?: Badge("Queued", "plain") else Badge("Needs you", "warning")
-                GoalIssueState.STOPPED -> Badge("Stopped", "plain")
-                GoalIssueState.FAILED -> Badge("Failed", "critical")
-                GoalIssueState.BLOCKED -> Badge("Blocked", "critical")
+                GoalIssueState.DONE -> task?.takeIf { view.task.task.status.isEnded && view.progress.isMerged } ?: Badge("완료", "good")
+                GoalIssueState.RETRY -> task?.takeIf { isEnded } ?: Badge("재시도 중", "warning")
+                GoalIssueState.PERSON -> if (view.progress.reason == null) task ?: Badge("대기 중", "plain") else Badge("확인 필요", "warning")
+                GoalIssueState.STOPPED -> Badge("중지됨", "plain")
+                GoalIssueState.FAILED -> Badge("실패", "critical")
+                GoalIssueState.BLOCKED -> Badge("막힘", "critical")
             }
         }
     }
@@ -275,9 +275,9 @@ class GoalRoundRow(
             GoalRoundRow(
                 number,
                 when (outcome) {
-                    GoalOutcome.ISSUES -> Badge(if (planned == 1) "1 issue" else "$planned issues", "plain")
-                    GoalOutcome.QUESTION -> Badge("Asked you", "warning")
-                    GoalOutcome.DONE -> Badge("All met", "good")
+                    GoalOutcome.ISSUES -> Badge("이슈 ${planned}개", "plain")
+                    GoalOutcome.QUESTION -> Badge("질문함", "warning")
+                    GoalOutcome.DONE -> Badge("모두 충족", "good")
                     null -> Badge.of(view.plan.task, null)
                 },
                 summary, view.plan.task.failureReason, "/ui/tasks/${taskId.value}", times.moment(createdAt),

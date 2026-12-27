@@ -308,7 +308,7 @@ class GoalPublisherTest(
         assertTrue(goalIssueWriter.body(long, 9).length < 65_536)
         assertTrue(goalIssueWriter.title(long).let { it.length <= 256 && !it.last().isHighSurrogate() })
         assertEquals("가" + "나".repeat(99) + "…", goalIssueWriter.title(goal.copy(instruction = "\n  가" + "나".repeat(500) + "\n둘째 줄")))
-        assertEquals("Goal", goal.copy(instruction = "<!-- 안 보임 -->").title)
+        assertEquals("목표", goal.copy(instruction = "<!-- 안 보임 -->").title)
     }
 
     // 받은 요청을 적는다.

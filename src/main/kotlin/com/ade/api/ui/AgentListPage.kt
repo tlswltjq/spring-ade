@@ -49,7 +49,7 @@ class AgentListPage(
 
 class AgentRow(
     val name: String,
-    // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: Task default
+    // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: 작업 기본
     val duty: String?,
     val version: Int,
     val executor: String,
@@ -57,7 +57,7 @@ class AgentRow(
     val role: String?,
     // 예: claude-main 또는 claude-main → anthropic-key
     val resources: String,
-    // 예: 30 min, $5.00 per run
+    // 예: 실행당 30분, $5.00
     val limits: String,
     val fallback: String?,
     val registered: Moment,
@@ -66,8 +66,8 @@ class AgentRow(
         fun of(agent: RegisteredAgent, defaults: DefaultAgents, times: Times) = with(agent.profile) {
             AgentRow(
                 name = name,
-                duty = defaults.repositoriesByTaskAgent[name]?.let { repositories -> if (defaults.repositoriesByTaskAgent.size == 1) "Task default" else "Task default: ${repositories.joinToString()}" }
-                    ?: if (name == defaults.analysis) "Analysis default" else null,
+                duty = defaults.repositoriesByTaskAgent[name]?.let { repositories -> if (defaults.repositoriesByTaskAgent.size == 1) "작업 기본" else "작업 기본: ${repositories.joinToString()}" }
+                    ?: if (name == defaults.analysis) "분석 기본" else null,
                 version = agent.version,
                 executor = executor.label,
                 model = model,
@@ -75,9 +75,9 @@ class AgentRow(
                 resources = when (selection.mode) {
                     SelectionMode.FIXED -> selection.resources.single()
                     SelectionMode.ORDERED -> selection.resources.joinToString(" → ")
-                    SelectionMode.AUTOMATIC -> "Automatic"
+                    SelectionMode.AUTOMATIC -> "자동"
                 },
-                limits = "${timeLimit.toMinutes()} min, ${usd(budgetUsd)} per run",
+                limits = "실행당 ${timeLimit.toMinutes()}분, ${usd(budgetUsd)}",
                 fallback = fallback,
                 registered = times.moment(agent.registeredAt),
             )
@@ -137,13 +137,13 @@ class Meter(
             val used: BigDecimal = state.usage.chargedUsd + state.usage.reservedUsd
             val left: BigDecimal = total - used
             return Meter(
-                label = "Budget ${usd(total)}",
+                label = "예산 ${usd(total)}",
                 percent = percentOf(used.divide(total, 4, RoundingMode.HALF_UP)),
-                value = "${usd(state.usage.chargedUsd)} used",
+                value = "${usd(state.usage.chargedUsd)} 사용",
                 note = listOfNotNull(
-                    state.usage.reservedUsd.takeIf { it.signum() > 0 }?.let { "실행 중인 일이 ${usd(it)}을 잡아 둠" },
+                    state.usage.reservedUsd.takeIf { it.signum() > 0 }?.let { "실행 중인 일에 ${usd(it)} 예약" },
                     if (left.signum() > 0) "${usd(left)} 남음" else "남은 예산 없음",
-                    blocked.takeIf { it.isNotEmpty() }?.let { "한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: ${it.joinToString { agent -> agent.name }}" },
+                    blocked.takeIf { it.isNotEmpty() }?.let { "한 번에 비용 상한의 1.2배를 예약하므로 지금 시작하지 못하는 에이전트: ${it.joinToString { agent -> agent.name }}" },
                 ).joinToString(". "),
                 full = left.signum() <= 0 || blocked.isNotEmpty(),
             )
@@ -153,16 +153,16 @@ class Meter(
             val used: BigDecimal? = last.quota.lastUtilization
             val read = "${times.moment(last.readAt).adverb} 읽음"
             // 읽은 뒤에 초기화됐으면 그 값은 옛것이다.
-            if (last.quota.resetsAt?.let { times.isAhead(it) } == false) return Meter(quotaName(last.quota.window), 0, "Reset", "$read. 다시 실행하면 새로 읽습니다", full = false)
+            if (last.quota.resetsAt?.let { times.isAhead(it) } == false) return Meter(quotaName(last.quota.window), 0, "초기화됨", "$read. 다시 실행하면 새로 읽습니다", full = false)
             // 언제 초기화되는지 모르면 한 시간 뒤에는 다시 써 본다(LastQuota).
             val full: Boolean = last.exceeds(maxUtilization) && times.isAhead(last.expectedReset)
             return Meter(
                 label = quotaName(last.quota.window),
                 percent = used?.let { percentOf(it) } ?: 0,
-                value = used?.let { "${percent(it)} used" } ?: "Unknown",
+                value = used?.let { "${percent(it)} 사용" } ?: "알 수 없음",
                 note = listOfNotNull(
                     "${percent(BigDecimal(maxUtilization))}를 넘어 초기화를 기다림".takeIf { full },
-                    last.quota.resetsAt?.let { "${times.moment(it).text} 초기화" } ?: "초기화되는 때를 모름",
+                    last.quota.resetsAt?.let { "${times.moment(it).text} 초기화" } ?: "초기화 시각을 모름",
                     read,
                 ).joinToString(", "),
                 full = full,
@@ -177,26 +177,26 @@ val AgentExecutor.label: String
     get() = when (this) {
         AgentExecutor.CLAUDE_CLI -> "Claude Code"
         AgentExecutor.CODEX_CLI -> "Codex"
-        AgentExecutor.SPRING_AI -> "Issue analysis"
+        AgentExecutor.SPRING_AI -> "이슈 분석"
     }
 
 val AgentExecutor.description: String
     get() = when (this) {
-        AgentExecutor.CLAUDE_CLI -> "코드를 고친다. Claude 구독이나 Anthropic API key"
-        AgentExecutor.CODEX_CLI -> "코드를 고친다. OpenAI API key"
-        AgentExecutor.SPRING_AI -> "이슈를 읽고 작업으로 나눈다. Anthropic API key"
+        AgentExecutor.CLAUDE_CLI -> "코드를 고칩니다. Claude 구독이나 Anthropic API key"
+        AgentExecutor.CODEX_CLI -> "코드를 고칩니다. OpenAI API key"
+        AgentExecutor.SPRING_AI -> "이슈를 읽고 작업으로 나눕니다. Anthropic API key"
     }
 
 val SelectionMode.label: String
     get() = when (this) {
-        SelectionMode.FIXED -> "Fixed: 적은 자원 하나만 쓴다"
-        SelectionMode.ORDERED -> "Ordered: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다"
-        SelectionMode.AUTOMATIC -> "Automatic: 서버가 고른다. 자원은 적지 않는다"
+        SelectionMode.FIXED -> "고정: 적은 자원 하나만 씁니다"
+        SelectionMode.ORDERED -> "순서: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 씁니다"
+        SelectionMode.AUTOMATIC -> "자동: 서버가 고릅니다. 자원은 적지 않습니다"
     }
 
 val ResourceType.label: String
     get() = when (this) {
-        ResourceType.CLAUDE_SUBSCRIPTION -> "Claude subscription"
+        ResourceType.CLAUDE_SUBSCRIPTION -> "Claude 구독"
         ResourceType.ANTHROPIC_API_KEY -> "Anthropic API key"
         ResourceType.OPENAI_API_KEY -> "OpenAI API key"
     }

@@ -342,7 +342,7 @@ class GoalTasksTest(
 
         move(goal, GoalStatus.LIMITED)
         track(2)
-        assertTrue(autoMerge(task).startsWith("WAITING 이 PR이 속한 Goal이 상한에"), autoMerge(task))
+        assertTrue(autoMerge(task).startsWith("WAITING 이 PR이 속한 목표가 상한에"), autoMerge(task))
 
         move(goal, GoalStatus.ACTIVE)
         // 규칙을 다 본 뒤, 병합을 시키기 바로 앞이다.
@@ -351,8 +351,8 @@ class GoalTasksTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
         track(3)
         sendReplies.execute()
-        assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(task))
-        assertEquals(1, comments.written.count { "Goal이 끝났거나 멈췄습니다" in it })
+        assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(task))
+        assertEquals(1, comments.written.count { "목표가 끝났거나 멈췄습니다" in it })
         assertEquals(emptyList<String>(), pullRequests.merged)
 
         pullRequests.behind = { 0 }
@@ -400,7 +400,7 @@ class GoalTasksTest(
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
         assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
         sendReplies.execute()
-        assertEquals(1, comments.written.count { "Goal에서 빠졌습니다" in it })
+        assertEquals(1, comments.written.count { "목표에서 빠졌습니다" in it })
     }
 
     @Test
@@ -469,7 +469,7 @@ class GoalTasksTest(
         assertTrue(goalAutoMerge.prepare(viewer, project))
         assertEquals(1, getAutoMerge.execute(viewer, project.id).version)
         val audits: List<String> = rows("select concat(action, ' ', detail) from project_audit where project_id = '${project.id.value}' and action like 'AUTO%'")
-        assertTrue(audits.single().startsWith("AUTO_MERGE_ON 1번째, Goal의 PR만"), audits.toString())
+        assertTrue(audits.single().startsWith("AUTO_MERGE_ON 1번째, 목표의 PR만"), audits.toString())
 
         turnOffAutoMerge.execute(viewer, project.id)
         assertFalse(goalAutoMerge.prepare(viewer, project))

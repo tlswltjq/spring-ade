@@ -1,16 +1,16 @@
 <!DOCTYPE html>
 <!-- 열 때마다 GitHub를 부르므로 스스로 새로 고치지 않는다. -->
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} issues|, false, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} 이슈|, false, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectIssuesPage"*/-->
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
-  <div class="list-head"><h2>Open issues</h2> <a id="reload" th:href="${page.href}">Refresh</a></div>
+  <div class="list-head"><h2>열린 이슈</h2> <a id="reload" th:href="${page.href}">새로 고침</a></div>
   <p class="alert" role="alert" th:if="${page.failure != null}" th:text="${page.failure}">GitHub에 닿지 않습니다.</p>
   <p class="empty" th:if="${page.failure == null and page.issues.isEmpty()}">열린 이슈가 없습니다. GitHub에 이슈를 쓰면 여기에서 맡길 수 있습니다.</p>
   <p id="blocked" th:if="${page.blocked != null}" th:text="${page.blocked}">맡길 수 없는 이유</p>
   <table class="tasks" th:unless="${page.issues.isEmpty()}">
-    <thead><tr><th scope="col">Issue</th><th scope="col">Tasks</th><th scope="col">Author</th><th scope="col">Updated</th></tr></thead>
+    <thead><tr><th scope="col">이슈</th><th scope="col">작업</th><th scope="col">작성자</th><th scope="col">업데이트</th></tr></thead>
     <tbody>
     <tr th:each="issue : ${page.issues}">
       <td class="what">
@@ -19,20 +19,20 @@
       </td>
       <td class="work" th:classappend="${issue.works.isEmpty() and issue.key == null} ? 'none'">
         <ul>
-          <li th:each="work : ${issue.works}"><a th:id="${work.id}" th:href="${work.href}" th:text="${work.label}">Task</a> <span class="badge small" th:classappend="|tone-${work.badge.tone}|" th:text="${work.badge.label}">Queued</span></li>
-          <li class="muted" th:if="${issue.more > 0}" th:text="|+${issue.more} more|">+2 more</li>
+          <li th:each="work : ${issue.works}"><a th:id="${work.id}" th:href="${work.href}" th:text="${work.label}">작업</a> <span class="badge small" th:classappend="|tone-${work.badge.tone}|" th:text="${work.badge.label}">대기 중</span></li>
+          <li class="muted" th:if="${issue.more > 0}" th:text="|외 ${issue.more}개|">외 2개</li>
         </ul>
         <!--/* 지시나 범위를 적으려면 이슈를 연다. */-->
-        <form method="post" th:if="${issue.key != null}" th:action="@{/ui/projects/{id}/issues/{number}/tasks(id=${page.head.id},number=${issue.number})}"><input type="hidden" name="key" th:value="${issue.key}"><input type="hidden" name="list" th:value="${page.number}"><button th:id="|submit-${issue.number}|" th:attr="aria-describedby=|issue-${issue.number}|">Run</button></form>
+        <form method="post" th:if="${issue.key != null}" th:action="@{/ui/projects/{id}/issues/{number}/tasks(id=${page.head.id},number=${issue.number})}"><input type="hidden" name="key" th:value="${issue.key}"><input type="hidden" name="list" th:value="${page.number}"><button th:id="|submit-${issue.number}|" th:attr="aria-describedby=|issue-${issue.number}|">작업 시작</button></form>
       </td>
       <td class="agent" th:text="${issue.author}">octocat</td>
       <td class="when"><time th:title="${issue.updated.full}" th:text="${issue.updated.text}">방금</time></td>
     </tr>
     </tbody>
   </table>
-  <nav class="pages" aria-label="Pages" th:if="${page.previousHref != null or page.nextHref != null}">
-    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">Previous</a>
-    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">Next</a>
+  <nav class="pages" aria-label="페이지" th:if="${page.previousHref != null or page.nextHref != null}">
+    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
   </nav>
 </main>
 </body>

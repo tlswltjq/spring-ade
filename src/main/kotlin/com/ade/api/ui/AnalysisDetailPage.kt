@@ -76,7 +76,7 @@ class AnalysisDetailPage(
                 resource = resourceName?.let { name -> listOfNotNull(name, resourceReason).joinToString(". ") },
                 commit = commit?.take(7),
                 commitHref = commit?.let { site.commit(analysis.repo, it) },
-                calls = modelCalls?.let { "Model $it, tools ${toolCalls ?: 0}" },
+                calls = modelCalls?.let { "모델 ${it}번, 도구 ${toolCalls ?: 0}번" },
                 usage = usage?.let { UsageTotal.of(it.models, running = false, complete = it.complete) },
                 charged = chargedUsd?.let { usd(it) },
                 submitted = times.moment(analysis.createdAt),
@@ -108,9 +108,9 @@ class QuestionDetail(
                 reason = reason,
                 options = options.mapIndexed { index, option ->
                     val value: String = (index + 1).toString()
-                    Choice(value, if (index + 1 == recommended) "$option (recommended)" else option, form?.option == value)
+                    Choice(value, if (index + 1 == recommended) "$option (추천)" else option, form?.option == value)
                 },
-                other = Choice(AnswerForm.OTHER, "Other", form?.option == AnswerForm.OTHER),
+                other = Choice(AnswerForm.OTHER, "다른 답", form?.option == AnswerForm.OTHER),
                 typed = form?.text.orEmpty(),
                 answer = record.answer?.text,
                 answered = record.answer?.let { times.moment(it.answeredAt) },
@@ -149,9 +149,9 @@ class ProposalDetail(
             val chosen: String = form?.agent ?: defaultAgent.orEmpty()
             val blocked: String? = when {
                 record.decision != null -> null
-                analysis.unanswered -> "위의 질문에 모두 답하면 맡길 수 있습니다."
-                prior != null && prior.decision == null -> "Proposal ${prior.number}부터 맡기거나 버려야 맡길 수 있습니다."
-                agents.isEmpty() -> "작업을 맡을 에이전트가 없습니다. Agents에서 먼저 등록합니다."
+                analysis.unanswered -> "위의 질문에 모두 답하면 수락할 수 있습니다."
+                prior != null && prior.decision == null -> "제안 ${prior.number}부터 수락하거나 제외해야 합니다."
+                agents.isEmpty() -> "작업을 맡을 에이전트가 없습니다. 에이전트 화면에서 먼저 추가합니다."
                 else -> null
             }
             ProposalDetail(
@@ -160,18 +160,18 @@ class ProposalDetail(
                 instruction = instruction,
                 reason = reason,
                 files = evidenceFiles.map { EvidenceFile.of(it, analysis, site) },
-                order = prior?.takeIf { record.decision == null }?.let { "Proposal ${it.number}의 PR이 병합된 뒤에 시작합니다." },
+                order = prior?.takeIf { record.decision == null }?.let { "제안 ${it.number}의 PR이 병합된 뒤에 시작합니다." },
                 decision = when (record.decision?.type) {
-                    ProposalDecisionType.ACCEPTED -> Badge("Accepted", "good")
-                    ProposalDecisionType.EDITED -> Badge("Accepted with edits", "good")
-                    ProposalDecisionType.DISCARDED -> Badge("Discarded", "plain")
+                    ProposalDecisionType.ACCEPTED -> Badge("수락됨", "good")
+                    ProposalDecisionType.EDITED -> Badge("수정 후 수락됨", "good")
+                    ProposalDecisionType.DISCARDED -> Badge("제외됨", "plain")
                     null -> null
                 },
                 decided = record.decision?.let { times.moment(it.decidedAt) },
                 taskId = record.decision?.taskId?.value,
                 blocked = blocked,
-                agents = (if (chosen in agents) emptyList() else listOf(Choice("", "Select", true))) +
-                    agents.map { Choice(it, if (it == defaultAgent) "$it (default)" else it, it == chosen) },
+                agents = (if (chosen in agents) emptyList() else listOf(Choice("", "선택", true))) +
+                    agents.map { Choice(it, if (it == defaultAgent) "$it (기본)" else it, it == chosen) },
                 form = form ?: ProposalForm.of(this, chosen),
                 editing = form != null,
                 edited = form?.isEdited(this) == true,

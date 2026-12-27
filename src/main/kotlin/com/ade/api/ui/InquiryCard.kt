@@ -83,11 +83,11 @@ class InquiryForm(
 ) {
     // 보낼 수 없는 답이면 그 이유. 한번 답하면 바꿀 수 없으므로, 고른 것과 적은 것이 어긋나면 어느 쪽인지 짐작하지 않는다.
     val problem: String? = when {
-        option.isEmpty() && text.isBlank() -> "답을 고르거나 적습니다."
+        option.isEmpty() && text.isBlank() -> "답을 고르거나 적어 주세요."
         option == OTHER && text.isBlank() -> "다른 답을 고르고 답을 적지 않았습니다."
-        option.isNotEmpty() && option != OTHER && text.isNotBlank() -> "선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다."
+        option.isNotEmpty() && option != OTHER && text.isNotBlank() -> "선택지를 고르고 다른 답도 적었습니다. 하나만 남겨 주세요."
         text.isNotBlank() && checkNotNull(fromTextarea(text)).length > InquiryAnswer.MAX_LENGTH -> "답은 ${InquiryAnswer.MAX_LENGTH}자까지 적습니다."
-        text.isBlank() && option.toIntOrNull() == null -> "없는 선택지입니다. 다시 고릅니다."
+        text.isBlank() && option.toIntOrNull() == null -> "없는 선택지입니다. 다시 골라 주세요."
         else -> null
     }
 

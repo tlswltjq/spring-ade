@@ -85,7 +85,7 @@ enum class ErrorCode(
     TASK_NOT_RETRYABLE("ADE-006", HttpStatus.CONFLICT, "실패했거나 취소한 작업만 다시 맡길 수 있습니다."),
     // 다시 맡기려는 작업과 같은 범위에 새로 접수한 작업이 있다.
     ANOTHER_TASK_ACTIVE("ADE-007", HttpStatus.CONFLICT, "같은 범위의 다른 작업이 진행 중입니다."),
-    TASK_NOT_CANCELABLE("ADE-008", HttpStatus.CONFLICT, "push를 시작했거나 이미 끝난 작업은 취소할 수 없습니다."),
+    TASK_NOT_CANCELABLE("ADE-008", HttpStatus.CONFLICT, "푸시를 시작했거나 이미 끝난 작업은 취소할 수 없습니다."),
     // 에이전트의 값 가운데 모양이나 길이, 자원의 수가 올바르지 않은 것이 있다.
     INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, timeLimitMinutes는 1440까지, budgetUsd는 1000까지 소수점 아래 두 자리로 적고, selection이 FIXED면 resources에 자원을 하나만 적어야 합니다."),
     AGENT_NOT_FOUND("ADE-010", HttpStatus.NOT_FOUND, "에이전트가 없습니다."),
@@ -109,9 +109,9 @@ enum class ErrorCode(
     // 접수하는 동안 같은 이슈의 다른 분석이 연달아 끝났다. 다시 요청하면 된다.
     ANALYSIS_SUBMIT_CONFLICT("ADE-023", HttpStatus.CONFLICT, "같은 이슈의 분석 상태가 바뀌는 중입니다. 다시 요청해 주세요."),
     PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
-    PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 버렸거나 다른 내용으로 맡긴 제안입니다."),
+    PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 제외했거나 다른 내용으로 맡긴 제안입니다."),
     ANALYSIS_NOT_CANCELABLE("ADE-026", HttpStatus.CONFLICT, "이미 끝난 분석은 취소할 수 없습니다."),
-    PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업이 없거나, 저장소나 기준 branch가 다르거나, 이슈와 scope가 같습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
+    PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업이 없거나, 저장소나 기준 브랜치가 다르거나, 이슈와 scope가 같습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
     // 같은 범위의 작업이 다른 작업을 기다리거나, 기다리는 작업 없이 진행 중이다.
     DIFFERENT_PRIOR_TASK("ADE-032", HttpStatus.CONFLICT, "같은 범위의 작업이 다른 순서(after)로 진행 중입니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
     INVALID_ANSWER("ADE-033", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를 적거나, text에 500자까지의 답을 적어야 합니다. 둘 가운데 하나만 적습니다."),
@@ -150,8 +150,8 @@ enum class ErrorCode(
     PROJECT_NOT_FOUND("ADE-055", HttpStatus.NOT_FOUND, "프로젝트가 없습니다."),
     PROJECT_CHANGED("ADE-056", HttpStatus.CONFLICT, "그사이 프로젝트가 바뀌었습니다. 다시 열어 확인해 주세요."),
     PROJECT_STATE_CONFLICT("ADE-057", HttpStatus.CONFLICT, "프로젝트의 지금 상태에서는 할 수 없습니다."),
-    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석, Goal이 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
-    REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 활성화해 주세요."),
+    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석, 목표가 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
+    REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 시작해 주세요."),
     // 화면과 API에는 이 문구 대신 SettingsRejectedException의 이유를 보여 준다.
     SETTINGS_REJECTED("ADE-060", HttpStatus.UNPROCESSABLE_CONTENT, "저장할 수 없는 설정입니다."),
     INSTALLATION_NOT_FOUND("ADE-061", HttpStatus.NOT_FOUND, "연결한 GitHub App의 설치가 없습니다. 설치의 목록을 다시 열어 주세요."),
@@ -186,7 +186,7 @@ enum class ErrorCode(
     GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 지시입니다."),
     INVALID_GOAL("ADE-083", HttpStatus.BAD_REQUEST, "instruction을 4000자까지 적어야 합니다."),
     GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 지시의 작업은 시작할 수 없습니다."),
-    GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 Goal의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
+    GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),

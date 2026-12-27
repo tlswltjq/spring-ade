@@ -7,7 +7,7 @@ import com.ade.domain.AnalysisFilter
 // 이슈 분석의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class AnalysisListPage(
     val undecidedOnly: Boolean,
-    // 고를 제안이 남은 분석의 수.
+    // 검토할 제안이 남은 분석의 수.
     val undecided: Int,
     val analyses: List<AnalysisRow>,
     // 없으면 처음이거나 마지막 쪽이다.
@@ -50,7 +50,7 @@ class AnalysisRow(
                 badge = Badge.of(status, entry.proposals, entry.undecided),
                 line = (entry.summary ?: entry.failureReason)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 note = when {
-                    cancelRequested -> "Canceling"
+                    cancelRequested -> "취소 중"
                     entry.undecided > 0 -> "제안 ${entry.proposals}개 가운데 ${entry.undecided}개가 남음${if (entry.unanswered > 0) ", 답할 질문 ${entry.unanswered}개" else ""}"
                     entry.proposals == 0 && entry.unanswered > 0 -> "이슈에 적을 답 ${entry.unanswered}개"
                     else -> null

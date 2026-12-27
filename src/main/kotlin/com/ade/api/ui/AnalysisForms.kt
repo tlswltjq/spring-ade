@@ -25,8 +25,8 @@ class AnswerForm(
 
     // 보낼 수 없는 답이면 그 이유. 한번 답하면 바꿀 수 없으므로, 고른 것과 적은 것이 어긋나면 어느 쪽인지 짐작하지 않는다.
     fun problem(question: Question): String? = when {
-        option == OTHER && text.isEmpty() -> "Other를 고르고 답을 적지 않았습니다."
-        option.isNotEmpty() && option != OTHER && text.isNotEmpty() -> "선택지를 고르고 Other에도 적었습니다. 하나만 남깁니다."
+        option == OTHER && text.isEmpty() -> "다른 답을 고르고 내용을 적지 않았습니다."
+        option.isNotEmpty() && option != OTHER && text.isNotEmpty() -> "선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다."
         text.length > AnalysisController.MAX_ANSWER_LENGTH -> "답은 ${AnalysisController.MAX_ANSWER_LENGTH}자까지 적습니다."
         text.isEmpty() && option.toIntOrNull() !in 1..question.options.size -> "없는 선택지입니다. 다시 고릅니다."
         else -> null

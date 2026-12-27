@@ -36,7 +36,7 @@ class ProjectCard(
     val href: String,
     // 작업의 줄과 같은 색(ProjectMark).
     val hue: Int,
-    // Public이나 Private.
+    // 공개나 비공개.
     val visibility: String,
     val badge: Badge,
     // 사람이 할 일이나 막힌 이유.
@@ -62,7 +62,7 @@ class ProjectCard(
             )
         }
 
-        fun undecidedCell(count: Int, href: String) = StageCell("undecided", "Needs decision", "warning", count, href)
+        fun undecidedCell(count: Int, href: String) = StageCell("undecided", "제안 검토", "warning", count, href)
 
         // 고를 제안이 남은 분석의 수와, 단계마다의 수. 누르면 그 목록이 열린다.
         fun cellsOf(summary: ProjectSummary): List<StageCell> {

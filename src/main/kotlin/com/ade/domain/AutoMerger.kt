@@ -139,7 +139,7 @@ class AutoMerger(
 
     // 상한에 닿은 것은 계속하라고 하면 이어 간다. 자리는 내준다.
     private fun stop(hold: GoalHold): Step = when (hold) {
-        GoalHold.ENDED -> Step.Hold("이 PR이 속한 Goal이 끝났거나 멈췄습니다.")
+        GoalHold.ENDED -> Step.Hold("이 PR이 속한 목표가 끝났거나 멈췄습니다.")
         GoalHold.LIMITED -> Step.Wait(GOAL_LIMITED, first = false)
     }
 
@@ -264,10 +264,10 @@ class AutoMerger(
 
     companion object {
         // Goal이 이 이유를 보고 다음에 할 것을 고른다(GoalProgressReader).
-        const val GOAL_LIMITED = "이 PR이 속한 Goal이 상한에 닿아 더 할지 답을 기다립니다."
-        const val GOAL_SPENT = "이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다."
+        const val GOAL_LIMITED = "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다."
+        const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
-        private const val LEFT_GOAL = "끝난 Goal의 작업을 다시 맡겨 Goal에서 빠졌습니다. 이 프로젝트에서는 Goal의 PR만 스스로 병합합니다."
+        private const val LEFT_GOAL = "끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다. 이 프로젝트에서는 목표의 PR만 스스로 병합합니다."
 
         private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
