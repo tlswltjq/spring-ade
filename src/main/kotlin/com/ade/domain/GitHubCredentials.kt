@@ -16,6 +16,7 @@ class GitHubAccess(
 
 // 저장소마다 쓸 token을 준다. 부를 때마다 묻는다. token은 도중에 새것으로 바뀔 수 있다.
 interface GitHubCredentialProvider {
+    // GitHub에 닿지 않아 받지 못했으면 GitHubUnavailableException이다. 저장소를 쓸 수 없게 됐으면 IllegalStateException이다.
     fun access(repository: RepositoryRef): GitHubAccess
 
     // GitHub가 그 token을 거절했다. 다음에 access를 부르면 새것을 줄 수 있으면 true다.

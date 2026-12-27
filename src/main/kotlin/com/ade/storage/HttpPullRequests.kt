@@ -23,10 +23,9 @@ class HttpPullRequests(
 ) : PullRequests {
 
     override fun find(task: Task): String? {
-        val gitHub: RepositoryApi = gitHubApi.open(task.repository)
-        val owner: String = gitHub.name.substringBefore('/')
         val found: List<PullRequestJson> = callGitHub {
-            gitHub.rest.get().uri("/pulls?state=all&per_page=1&head={head}", "$owner:${task.branchName}")
+            val gitHub: RepositoryApi = gitHubApi.open(task.repository)
+            gitHub.rest.get().uri("/pulls?state=all&per_page=1&head={head}", "${gitHub.name.substringBefore('/')}:${task.branchName}")
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<PullRequestJson>>() {}) }
         }
         return found.firstOrNull()?.htmlUrl

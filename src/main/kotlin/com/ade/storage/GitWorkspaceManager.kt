@@ -56,7 +56,7 @@ class GitWorkspaceManager(
             Files.createDirectories(worktreePath(task).parent)
             // CI가 실패한 것은 충돌과 상관없이 고칠 수 있다. 기준 branch를 합치는 것은 사람이 시켰을 때만 한다.
             val merges: Boolean = fix?.cause is FixCause.ReviewRequest
-            git.run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
+            clones.loggedInGit(task.repository).run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
             if (merges) leavesConflict = !merge(task, base, checkNotNull(head))
         }
         createAgentGit(task, head, base)
@@ -71,13 +71,14 @@ class GitWorkspaceManager(
     // submodule이 충돌하면 합치지 않고 false다. 어느 commit을 가리킬지는 agent가 바꿀 수 없다.
     // agent가 아직 건드리지 않은 작업 공간이라 git add를 써도 된다.
     private fun merge(task: Task, base: String, head: String): Boolean {
-        val merged: CommandOutput = git.runBounded(
+        val loggedInGit: CommandLine = clones.loggedInGit(task.repository)
+        val merged: CommandOutput = loggedInGit.runBounded(
             worktreePath(task), *inWorktree(task), *AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
             maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
         )
         val unmerged: List<IndexEntry> = readIndex(task, "--unmerged")
         if (unmerged.isEmpty() || unmerged.any { it.isSubmodule }) {
-            gitInWorktree(task, "reset", "--quiet", "--hard", head)
+            loggedInGit.run(worktreePath(task), *inWorktree(task), "reset", "--quiet", "--hard", head)
             return unmerged.isEmpty()
         }
         gitInWorktree(task, "add", "--all")

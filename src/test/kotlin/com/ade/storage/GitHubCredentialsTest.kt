@@ -86,7 +86,9 @@ class GitHubCredentialsTest(
 
         assertEquals(emptyList<String>(), requests.filter { it.endsWith("401") })
         // token은 clone과 작업 공간의 어디에도 남지 않는다.
-        assertEquals(emptyList<Path>(), Files.walk(temp.resolve("ade")).use { files -> files.filter { Files.isRegularFile(it) && "token-of" in it.readBytesAsText() }.toList() })
+        val secrets: List<String> = listOf("token-of", "Authorization") + listOf(FIRST, SECOND).map { basic(credentials.access(it).token) }
+        val leaked: List<Path> = Files.walk(temp.resolve("ade")).use { files -> files.filter { Files.isRegularFile(it) && it.containsAny(secrets) }.toList() }
+        assertEquals(emptyList<Path>(), leaked)
     }
 
     @Test
@@ -136,6 +138,21 @@ class GitHubCredentialsTest(
     }
 
     @Test
+    @DisplayName("이 컴퓨터의 git이 파일을 꺼내면서 GitHub에 연결하면(git-lfs) 그 저장소의 token을 준다")
+    fun logsInWhileCheckingOut() {
+        createRemote(FIRST.name, attributes = "file.txt filter=probe")
+        register(FIRST, "token")
+        clones.fetch(FIRST, "main")
+        // filter는 agent가 아니라 이 컴퓨터의 설정에만 있다.
+        val seen: Path = temp.resolve("seen")
+        git.run(clones.path(FIRST), "config", "filter.probe.smudge", "sh -c 'env > $seen; cat'")
+
+        workspaces.prepare(task("tsk_1", FIRST))
+
+        assertTrue(basic("token") in seen.readText())
+    }
+
+    @Test
     @DisplayName("프로젝트로 등록한 저장소는 이름이 바뀌어도 같은 clone을 쓰고, 옛 이름에는 연결하지 않는다")
     fun followsRename() {
         val project = RepositoryRef("octo/first", ProjectId("prj_1"))
@@ -162,10 +179,11 @@ class GitHubCredentialsTest(
 
     private fun remote(name: String): Path = temp.resolve("remote/$name.git")
 
-    private fun createRemote(name: String) {
+    private fun createRemote(name: String, attributes: String? = null) {
         val source: Path = Files.createDirectories(temp.resolve("source/$name"))
         git.run(source, "init", "--quiet", "--initial-branch=main")
         source.resolve("file.txt").writeText("$name\n")
+        attributes?.let { source.resolve(".gitattributes").writeText(it) }
         git.run(source, "add", "-A")
         git.run(source, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first")
         Files.createDirectories(remote(name).parent)
@@ -194,7 +212,9 @@ class GitHubCredentialsTest(
         return isAccepted
     }
 
-    private fun Path.readBytesAsText(): String = readText(Charsets.ISO_8859_1)
+    private fun basic(token: String): String = Base64.getEncoder().encodeToString("x-access-token:$token".toByteArray())
+
+    private fun Path.containsAny(texts: List<String>): Boolean = readText(Charsets.ISO_8859_1).let { content -> texts.any { it in content } }
 
     private fun HttpExchange.use(action: (HttpExchange) -> Unit) = try {
         action(this)

@@ -145,8 +145,16 @@ class GitClones(
         }
     }
 
-    private fun run(directory: Path, access: GitHubAccess, arguments: (String) -> List<String>): String {
-        val url = "${endpoint.gitUrl}/${access.name}.git"
+    // 파일을 꺼내는 명령에 쓴다. 이 컴퓨터에 git-lfs를 설치해 두었으면 꺼내면서 GitHub에 연결한다.
+    fun loggedInGit(repository: RepositoryRef): CommandLine = loggedInGit(credentials.access(repository))
+
+    private fun run(directory: Path, access: GitHubAccess, arguments: (String) -> List<String>): String =
+        loggedInGit(access).run(directory, *arguments(urlOf(access)).toTypedArray())
+
+    private fun urlOf(access: GitHubAccess): String = "${endpoint.gitUrl}/${access.name}.git"
+
+    private fun loggedInGit(access: GitHubAccess): CommandLine {
+        val url: String = urlOf(access)
         val login: String = Base64.getEncoder().encodeToString("x-access-token:${access.token}".toByteArray())
         val settings: List<Pair<String, String>> = listOf(
             // GitHub token. 인자나 파일에 적지 않는다.
@@ -156,7 +164,7 @@ class GitClones(
             "url.$url.insteadOf" to url,
             "url.$url.pushInsteadOf" to url,
         )
-        return CommandLine("git", TIME_LIMIT, gitEnvironment(SETTINGS + settings)).run(directory, *arguments(url).toTypedArray())
+        return CommandLine("git", TIME_LIMIT, gitEnvironment(SETTINGS + settings))
     }
 
     companion object {
