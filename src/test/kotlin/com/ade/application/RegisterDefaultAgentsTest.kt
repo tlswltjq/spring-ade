@@ -10,13 +10,16 @@ import com.ade.domain.AgentResources
 import com.ade.domain.DefaultAgentRegistrar
 import com.ade.domain.DefaultAgents
 import com.ade.domain.ModelPrices
+import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceType
 import com.ade.storage.AgentRepository
+import com.ade.testAgent
 import com.ade.testResource
 import java.time.Clock
 import java.util.UUID
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -27,6 +30,8 @@ class RegisterDefaultAgentsTest(
     @param:Autowired private val agentRepository: AgentRepository,
     @param:Autowired private val agentReader: AgentReader,
     @param:Autowired private val modelPrices: ModelPrices,
+    @param:Autowired private val registerDefaultAgents: RegisterDefaultAgents,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) : ProjectAppTest() {
     // 다른 테스트가 등록한 것과 겹치지 않는 이름.
@@ -68,6 +73,25 @@ class RegisterDefaultAgentsTest(
         assertEquals("basic null", names(AdeMode.APP, ResourceType.CLAUDE_SUBSCRIPTION))
         assertEquals("mine basic-analyst", names(AdeMode.APP, ResourceType.ANTHROPIC_API_KEY, "mine"))
         assertEquals("null null", names(AdeMode.LOCAL, ResourceType.ANTHROPIC_API_KEY))
+    }
+
+    @Test
+    @DisplayName("서버가 만든 읽기만 하는 에이전트에 새로 더한 도구를 준다. 사람이 도구를 고쳤으면 그대로 두고, 나머지 값은 바꾸지 않는다")
+    fun addsMissingTools() {
+        val first: List<String> = listOf("Read", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(ls *)", "Bash(grep *)")
+        try {
+            registerAgent.execute(testAgent(name = "merge-reviewer", model = "m1", resource = "claude-main", allowedTools = first, role = "사람이 고친 역할"))
+            registerAgent.execute(testAgent(name = "goal-planner", resource = "claude-main", allowedTools = first - "Bash(ls *)"))
+            repeat(2) { registerDefaultAgents.execute() }
+
+            val reviewer: RegisteredAgent = checkNotNull(agentRepository.findLatest("merge-reviewer"))
+            assertEquals("2 m1 사람이 고친 역할", "${reviewer.version} ${reviewer.profile.model} ${reviewer.profile.role}")
+            assertEquals(first + listOf("Bash(git ls-files *)", "Bash(git status *)", "Bash(git blame *)"), reviewer.profile.allowedTools)
+            assertFalse(reviewer.profile.canChangeCode)
+            assertEquals(1, agentRepository.findVersions("goal-planner").size)
+        } finally {
+            for (table: String in listOf("agent_version where agent_name", "agent where name")) jdbcClient.sql("delete from $table in ('merge-reviewer', 'goal-planner')").update()
+        }
     }
 
     private fun register(vararg types: ResourceType, defaults: DefaultAgents = DefaultAgents(task, analyst)): String {

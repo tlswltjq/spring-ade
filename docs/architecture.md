@@ -174,7 +174,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 기준 branch의 CI가 도는 중이거나 실패해 있거나, 방금 병합한 것의 CI가 아직 시작하지 않았으면 다음 PR을 병합하지 않는다. 실패가 어느 PR의 것인지 가리기 위해서다. CI가 취소됐거나 10분보다 늦게 시작하면 가리지 못할 수 있다.
 - 기준 branch의 CI는 그 branch에 push해 돈 것만 본다(`CiRuns.readPushStatus`). 예약이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록된다.
 
-- 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 넷이다. 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
+- 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 다섯이다. agent를 띄우기 전에 검증하고(아래), 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
+- 리뷰어에게는 테스트를 실행할 권한을 주지 않는다. PR의 코드가 리뷰어와 같은 container에서 같은 사용자로 돌면, 리뷰어의 process나 읽을 파일을 바꿔 답을 지어낼 수 있다. 대신 `ReviewVerifier`가 리뷰할 commit을 검증 container에서 실행해 출력까지 prompt에 넣고, 작업 공간을 commit 그대로 치운 뒤 리뷰어를 띄운다. 실패하면 리뷰어를 띄우지 않는다. 그 commit을 push한 시도에서 통과한 검증은 다시 하지 않는다(`task_attempt.pushed_commit`). 검증하는 동안 리뷰어가 쓸 자원의 자리는 쥐고 있다.
+- 리뷰어가 쓸 도구는 `ReadOnlyAgentRegistrar.TOOLS`다. Claude Code는 읽기만 하는 git 명령을 스스로 허용하지만 container에서는 `.git`이 작업 공간 밖을 가리켜 그러지 않으므로, 쓸 것을 모두 적는다. 더하면 서버를 켤 때 이미 만든 에이전트에도 준다(`addMissingTools`). 사람이 도구를 고친 것은 빼고 준다.
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
 - 병합을 시키기 전에 `MERGING`이라고 적는다. 답을 받지 못했거나 서버가 멈췄으면, 다음에 PR을 읽어 병합됐는지 보고 정한다.
@@ -396,6 +398,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 화면에 보여 줄 이슈의 제목은 따로 적어 둔다(`issue_title`) ([#204](https://github.com/tlswltjq/spring-ade/issues/204)) | 첫 화면은 5초마다 새로 고친다. 이슈의 화면을 열 때 읽은 것을 적고, 나머지만 worker가 읽는다 | 화면을 열 때마다 GitHub에서 읽기. 느리고 호출 한도를 쓴다. 작업에 두기. 이슈 하나에 작업이 여럿이면 제목이 서로 달라진다 |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 켜고 기본은 꺼져 있다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
+| 병합 전 리뷰의 테스트는 서버가 실행하고 결과만 리뷰어에게 넘긴다 ([#274](https://github.com/tlswltjq/spring-ade/issues/274)) | PR의 코드가 자기를 병합할지 정하는 리뷰어를 바꾸지 못한다. 기준 branch를 합친 commit도 병합하기 전에 검증한다 | 리뷰어에게 테스트 명령을 허용하기. 필요한 테스트를 골라 돌릴 수 있지만, 리뷰가 문이 되지 못한다 |
 | 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다. Goal의 PR만 스스로 푼다. 시킬 사람을 기다리지 않아야 하고, 쓸 금액에 상한이 있다 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | proxy는 TLS를 풀지 않고, 부탁한 주소와 TLS에서 대는 이름(SNI)을 둘 다 본다 | 허용한 주소의 여럿이 CDN에 있다. CDN은 같은 IP에서 TLS의 이름을 보고 다른 고객의 사이트로도 답한다 | TLS를 풀어 주소 전체를 보기. agent의 token과 대화가 proxy에도 보이고, 도구마다 인증서를 넣어야 한다 |

@@ -16,7 +16,7 @@ class ChangeVerifier(
     private val projectCatalog: ProjectCatalog,
     private val workspaceManager: WorkspaceManager,
     private val agentContainers: AgentContainers,
-    private val checkRunner: CheckRunner,
+    private val taskChecks: TaskChecks,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val failedCheckRecorder: FailedCheckRecorder,
@@ -60,8 +60,8 @@ class ChangeVerifier(
 
             if (claimed.cancel.isReceived) null
             else runs.firstNotNullOfOrNull { run ->
-                val result: CheckResult? = outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
-                if (result?.passed != false) done += CheckRecord(run.directory, run.command, if (result == null) CheckOutcome.SKIPPED else CheckOutcome.PASSED)
+                val result: CheckResult? = taskChecks.run(claimed, repository, run)
+                if (result?.passed != false) done += TaskChecks.recordOf(run, result)
                 if (result?.passed == false) FailedCheck(run, result) else null
             }
         } catch (e: DownloadUnavailableException) {
@@ -95,11 +95,11 @@ class ChangeVerifier(
             val record: Verification = recordOf(changedFiles, runs, done + CheckRecord(failed.run.directory, failed.run.command, CheckOutcome.FAILED, failed.result.reason))
             if (noChange != null) {
                 transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, record) }
-                return VerifiedResult(noChange.conclude(done, describe("", failed.run, failed.result).trim()))
+                return VerifiedResult(noChange.conclude(done, TaskChecks.describe("", failed.run, failed.result).trim()))
             }
             discardLeftovers(task, editedFiles)
             val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
-            failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output, record)
+            failedCheckRecorder.record(claimed.attempt, task, TaskChecks.describe("검증에 실패했습니다.", failed.run, failed.result), output, record)
             return null
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, recordOf(changedFiles, runs, done, skip)) }
@@ -126,32 +126,10 @@ class ChangeVerifier(
         }
     }
 
-    // 라이브러리를 받지 못해 실패했으면 DownloadUnavailableException이다. 고친 코드가 잘못됐는지는 아직 모른다.
-    private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? {
-        val task: Task = claimed.task
-        val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.runtime, run, claimed.cancel)
-        log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
-        if (result?.passed == false && !claimed.cancel.isReceived && CheckOutput(result.output).isDownloadFailure) {
-            throw DownloadUnavailableException(describe("검증에 쓸 라이브러리를 받지 못했습니다. 다시 맡기면 검증부터 합니다.", run, result))
-        }
-        return result
-    }
-
-    private fun outcome(result: CheckResult?): String = when {
-        result == null -> "폴더가 없어 실행하지 않음"
-        result.passed -> "통과"
-        else -> result.reason.orEmpty()
-    }
-
-    private fun describe(message: String, run: CheckRun, failed: CheckResult): String =
-        "$message ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
-
     private class FailedCheck(val run: CheckRun, val result: CheckResult)
 
     companion object {
-        // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
-        private const val MAX_OUTPUT_LENGTH = 700
-        private const val MAX_COMMAND_LENGTH = 150
+        // 작업의 실패 이유는 1000자까지 저장한다.
         private const val MAX_REASON_LENGTH = 1000
         private const val MAX_FILES = 20
 

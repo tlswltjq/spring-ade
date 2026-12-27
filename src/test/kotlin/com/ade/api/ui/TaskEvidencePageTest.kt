@@ -81,7 +81,7 @@ class TaskEvidencePageTest(
         assertEquals("실패 검증을 통과하지 못했습니다. 이유는 실행 기록에 있습니다.", row("checks"))
 
         verified("att_1", changed = 2)
-        jdbcClient.sql("insert into task_attempt_check values ('att_1', 0, 'a', 'make', 'PASSED', null), ('att_1', 1, 'b', 'make', 'FAILED', 'exit 1'), ('att_1', 2, 'c', 'make', 'NOT_RUN', null)").update()
+        jdbcClient.sql("insert into task_attempt_check (attempt_id, check_order, directory, command, outcome, reason) values ('att_1', 0, 'a', 'make', 'PASSED', null), ('att_1', 1, 'b', 'make', 'FAILED', 'exit 1'), ('att_1', 2, 'c', 'make', 'NOT_RUN', null)").update()
         assertEquals(
             "실패 방금 검증 3개 가운데 하나가 실패했습니다. 1개는 실행하지 않았습니다. 바뀐 파일은 2개입니다. 명령 3개 make a 통과 make b 실패: exit 1 make c 실행 안 함",
             row("checks"),
@@ -143,8 +143,12 @@ class TaskEvidencePageTest(
         attempt("att_4", 4, fix = 3)
         assertTrue("make second" in row("checks"))
         assertTrue("그 뒤의 고치기는 PR에 더했다는 기록이 없습니다." in row("checks"))
-        // 리뷰한 시도에는 검증이 없다.
+        // 리뷰하려고 새로 실행한 검증이 있을 때만 그 시도에 보인다. PR의 근거로는 세지 않는다.
         assertEquals(3, page().lines.count { it == "검증" })
+        verified("att_4", changed = 1)
+        checks("att_4", "." to "make review")
+        assertEquals(4, page().lines.count { it == "검증" })
+        assertTrue("make review" in page().text && "make review" !in row("checks"))
     }
 
     @Test

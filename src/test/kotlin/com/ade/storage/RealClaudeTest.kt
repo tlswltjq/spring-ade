@@ -108,6 +108,17 @@ class RealClaudeTest(
     }
 
     @Test
+    @DisplayName("읽기만 하는 git 명령도 목록에 적어야 실행된다. 허용하지 않은 것을 묶으면 모두 거절된다")
+    fun needsReadCommandsListed() {
+        fun denied(command: String, vararg tools: String): List<String> = run("fake-api: run $command", tools = listOf("Read", "Bash(git diff *)") + tools).also { assertEquals(AgentOutcome.SUCCEEDED, it.outcome, it.failureReason) }.deniedTools
+
+        assertEquals(listOf("Bash: git ls-files"), denied("git ls-files"))
+        assertEquals(emptyList<String>(), denied("git ls-files", "Bash(git ls-files *)"))
+        assertEquals(emptyList<String>(), denied("git ls-files && git diff HEAD", "Bash(git ls-files *)"))
+        assertEquals(listOf("Bash: git diff HEAD && make test"), denied("git diff HEAD && make test"))
+    }
+
+    @Test
     @DisplayName("명령을 background로 돌리지 못한다. 돌리면 끝나지 않은 일이 성공으로 보인다")
     fun rejectsBackgroundCommands() {
         val result: AgentResult = run("fake-api: run-background sleep 60", timeLimit = Duration.ofSeconds(20))
@@ -150,11 +161,11 @@ class RealClaudeTest(
             containers.start(owner, workspace, runtime, command, environment + mapOf("ANTHROPIC_BASE_URL" to "http://$name:8000", "NO_PROXY" to name, "no_proxy" to name))
     }
 
-    private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1)): AgentResult =
+    private fun run(prompt: String, timeLimit: Duration = Duration.ofMinutes(1), tools: List<String> = listOf("Edit", "Bash(printenv *)", "Bash(sleep *)")): AgentResult =
         ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-token")), JsonMapper.builder().build())
-            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit), workspace, testRuntime(), prompt, CancelSignal()))
+            .run(AgentJob(testAttempt("att_${UUID.randomUUID()}"), assignment(timeLimit, tools), workspace, testRuntime(), prompt, CancelSignal()))
 
-    private fun assignment(timeLimit: Duration) = testAssignment(
-        testAgent("claude-sonnet-5-6", role = "Kotlin 개발자", allowedTools = listOf("Edit", "Bash(printenv *)", "Bash(sleep *)"), timeLimit = timeLimit),
+    private fun assignment(timeLimit: Duration, tools: List<String>) = testAssignment(
+        testAgent("claude-sonnet-5-6", role = "Kotlin 개발자", allowedTools = tools, timeLimit = timeLimit),
     )
 }

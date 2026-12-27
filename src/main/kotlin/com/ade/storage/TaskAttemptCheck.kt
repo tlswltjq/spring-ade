@@ -19,12 +19,15 @@ class TaskAttemptCheck(
 
     @Column(name = "reason", length = 1000)
     val reason: String?,
+
+    @Column(name = "output", columnDefinition = "text")
+    val output: String?,
 ) {
-    fun toRecord() = CheckRecord(directory, command, CheckOutcome.valueOf(outcome), reason)
+    fun toRecord() = CheckRecord(directory, command, CheckOutcome.valueOf(outcome), reason, output)
 
     companion object {
         private const val MAX_REASON_LENGTH = 1000
 
-        fun of(check: CheckRecord) = TaskAttemptCheck(check.directory, check.command, check.outcome.name, check.reason?.take(MAX_REASON_LENGTH))
+        fun of(check: CheckRecord) = TaskAttemptCheck(check.directory, check.command, check.outcome.name, check.reason?.take(MAX_REASON_LENGTH), check.output)
     }
 }

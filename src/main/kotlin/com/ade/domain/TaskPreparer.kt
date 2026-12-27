@@ -11,6 +11,7 @@ class TaskPreparer(
     private val projectCatalog: ProjectCatalog,
     private val promptWriter: PromptWriter,
     private val mergeReviewPromptWriter: MergeReviewPromptWriter,
+    private val reviewVerifier: ReviewVerifier,
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
     private val taskReader: TaskReader,
@@ -36,11 +37,15 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
-            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task)
+            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile)
             else -> promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
+        if (fix?.cause is FixCause.MergeReview) {
+            val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix.headCommit)
+            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n${mergeReviewPromptWriter.writeChecks(checks)}", claimed.cancel)
+        }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
         val resolvesConflict: Boolean = fix?.cause is FixCause.Conflict
