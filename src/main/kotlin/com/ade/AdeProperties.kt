@@ -17,9 +17,9 @@ class AdeProperties(
     val repositories: List<Repository> = emptyList(),
     // agent를 실행할 때 쓰는 구독과 API key.
     val resources: List<Resource> = emptyList(),
-    // 에이전트를 적지 않은 작업을 맡을 에이전트의 이름. 에이전트는 API로 등록한다.
+    // 에이전트를 적지 않은 작업을 맡을 에이전트의 이름. 에이전트는 API로 등록한다. mode가 app이면 적지 않아도 되고, 등록하지 않은 이름이면 서버가 등록한다.
     val defaultAgent: String? = null,
-    // 이슈의 댓글로 시작한 분석을 맡을 에이전트의 이름. 없으면 댓글로는 분석하지 않는다.
+    // 이슈의 댓글로 시작한 분석을 맡을 에이전트의 이름. 없으면 댓글로는 분석하지 않는다. mode가 app이고 Anthropic의 API key가 있으면 위와 같다.
     val defaultAnalyst: String? = null,
     val github: GitHub = GitHub(),
     // worker를 끄지 않으면 필요하다. 기본값은 application.yml에 있다.
@@ -36,7 +36,7 @@ class AdeProperties(
     val mode: AdeMode = AdeMode.LOCAL,
     // ade.mode가 app일 때만 쓴다.
     val app: App = App(),
-    // 프로젝트가 고를 수 있는 실행 환경. 이름과 내용이다. 준비 명령은 root로 실행하므로, 화면에서 적지 않고 여기에 적은 것 가운데서만 고른다.
+    // 프로젝트가 고를 수 있는 실행 환경. 이름과 내용이다. 자주 쓰는 언어는 적지 않아도 있다(BuiltInSetups). 준비 명령은 root로 실행하므로, 화면에서 적지 않고 여기에 적은 것 가운데서만 고른다.
     val setupProfiles: Map<String, SetupProfile> = emptyMap(),
 ) {
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.

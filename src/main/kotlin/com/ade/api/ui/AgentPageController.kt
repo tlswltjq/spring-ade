@@ -82,7 +82,7 @@ class AgentPageController(
     }
 
     private fun showForm(form: AgentForm, editing: String?, model: Model): String {
-        model.addAttribute("page", AgentFormPage.of(form, editing, getAgents.execute(), getResources.execute()))
+        model.addAttribute("page", AgentFormPage.of(form, editing, getAgents.execute(), getResources.execute(), rejected = model.containsAttribute("error")))
         return "ui/agent-form"
     }
 }

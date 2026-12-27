@@ -186,7 +186,7 @@ rm -rf ~/.ade ade-local.yml
 3. App의 화면에서 App ID와 Client ID를 보고, client secret을 만들고, private key를 만들어 받는다. App의 주소(`github.com/apps/<slug>`)에 나오는 이름과 내 숫자 id(`gh api user --jq .id`)도 본다. private key 파일은 서버에 두고 서버를 실행하는 사용자만 읽게 한다(`chmod 600`).
 4. `ade-local.yml`에 `mode: app`과 `app`의 `base-url`, `id`, `slug`, `client-id`, `client-secret`, `private-key-path`, `operator-id`를 적는다. `repositories`와 `github.token`은 지운다. `./gradlew preflight`가 빠진 것과 모자란 권한을 알려 준다. 빠졌거나 틀린 채로 켜면 서버가 뜨지 않는다.
 5. 서버를 켜고 1번의 주소를 열어 로그인한다. 로그인은 서버의 memory에만 있어, 서버를 다시 켜면 다시 로그인한다.
-6. 화면에서 차례로 한다. **에이전트와 자원**에서 `default-agent`에 적은 이름으로 에이전트를 등록하고, **프로젝트**의 "저장소 가져오기"에서 App을 설치하고 저장소 하나를 고른다. 설정에서 검증 명령을 저장하고 "이대로 확인하기"를 눌러 통과하면 "일 맡기기 시작"을 누른다. 그다음 이슈를 골라 맡긴다. 처음에는 작은 이슈 하나로 해 본다.
+6. 화면에서 차례로 한다. 에이전트는 서버가 켜지면서 [등록해 둔다](../README.md#기본-에이전트). **프로젝트**의 "저장소 가져오기"에서 App을 설치하고 저장소 하나를 고른다. 설정에서 검증 명령을 저장하고 "이대로 확인하기"를 눌러 통과하면 "일 맡기기 시작"을 누른다. 그다음 이슈를 골라 맡긴다. 처음에는 작은 이슈 하나로 해 본다.
 
 이 컴퓨터에서만 써 보려면 `base-url`을 `http://localhost:8080`으로 적고 그 주소로 연다. `127.0.0.1`로는 열리지 않는다. `curl`로 부르는 API와 `sudo ade ui`도 로그인하지 않아 되지 않는다.
 

@@ -7,6 +7,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.SelectionMode
+import com.ade.domain.StarterAgents
 import java.math.BigDecimal
 
 // 화면에 적은 에이전트의 값. 거절됐을 때 그대로 다시 보여 주려고 적은 글을 그대로 둔다. 적지 않은 것은 빈 글이다.
@@ -42,7 +43,8 @@ class AgentForm(
     )
 
     companion object {
-        fun empty() = AgentForm(executor = AgentExecutor.CLAUDE_CLI.name, selection = SelectionMode.FIXED.name)
+        // 이름만 적으면 등록할 수 있게 채워 둔다.
+        fun empty(): AgentForm = with(StarterAgents.forTask(StarterAgents.TASK_NAME).first()) { AgentForm(executor = executor.name, model = model, selection = selection.mode.name) }
 
         fun of(agent: AgentProfile) = with(agent) {
             AgentForm(
@@ -81,9 +83,11 @@ class AgentFormPage(
     val fallbacks: List<Choice>,
     // 등록한 자원. 예: claude-main (Claude 구독)
     val resources: List<String>,
+    // 접어 둔 칸을 펴 둔다. 고칠 때와, 거절된 이유가 그 안에 있을 수 있을 때다.
+    val detailed: Boolean,
 ) {
     companion object {
-        fun of(form: AgentForm, editing: String?, agents: List<RegisteredAgent>, resources: List<ResourceState>) = AgentFormPage(
+        fun of(form: AgentForm, editing: String?, agents: List<RegisteredAgent>, resources: List<ResourceState>, rejected: Boolean) = AgentFormPage(
             form = form,
             editing = editing,
             action = if (editing == null) "/ui/agents/new" else "/ui/agents/$editing/edit",
@@ -93,6 +97,7 @@ class AgentFormPage(
             fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != editing }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
                 .map { Choice(it, it.ifEmpty { "없음. 자원이 빌 때까지 기다린다" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
+            detailed = editing != null || rejected,
         )
     }
 }

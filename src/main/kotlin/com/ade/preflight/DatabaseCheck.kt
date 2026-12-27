@@ -1,8 +1,10 @@
 package com.ade.preflight
 
 import com.ade.AdeConfiguration
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentWork
+import com.ade.domain.ResourceType
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
@@ -59,22 +61,25 @@ class DatabaseCheck(
         )
     }
 
+    // 서버가 없는 기본 에이전트를 등록한다(DefaultAgentRegistrar). 자원이 하나도 없는 것은 SettingsCheck가 알린다.
+    private val registersItself: Boolean = settings.properties.mode == AdeMode.APP
+
     // 저장소마다 적은 것까지 하나씩 본다.
     private fun defaultAgents(connection: Connection): List<Finding> =
         AdeConfiguration().defaultAgents(settings.properties).repositoriesByTaskAgent.keys.filterNotNull().map { name ->
             when (workOf(connection, name)) {
                 AgentWork.TASK -> ok("기본 에이전트가 등록되어 있습니다: $name")
                 AgentWork.ANALYSIS -> warn("기본 에이전트가 이슈 분석을 맡는 것입니다: $name. 작업이 접수되지 않습니다.", "ade.default-agent에 실행기가 SPRING_AI가 아닌 에이전트를 적습니다.")
-                null -> warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+                null -> if (registersItself) ok("기본 에이전트는 서버를 켤 때 등록합니다: $name") else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
             }
         }
 
     private fun defaultAnalyst(connection: Connection): Finding? {
-        val name: String = settings.properties.defaultAnalyst?.ifBlank { null } ?: return null
+        val name: String = AdeConfiguration().defaultAgents(settings.properties).analysis ?: return null
         return when (workOf(connection, name)) {
             AgentWork.ANALYSIS -> ok("분석을 맡을 에이전트가 등록되어 있습니다: $name")
             AgentWork.TASK -> warn("분석을 맡을 에이전트가 작업을 맡는 것입니다: $name. 이슈의 댓글로 분석할 수 없습니다.", "ade.default-analyst에 실행기가 SPRING_AI인 에이전트를 적습니다.")
-            null -> warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
+            null -> if (registersItself && settings.properties.resources.any { it.type == ResourceType.ANTHROPIC_API_KEY }) ok("분석을 맡을 에이전트는 서버를 켤 때 등록합니다: $name") else warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
         }
     }
 
