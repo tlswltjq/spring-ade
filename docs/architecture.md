@@ -325,7 +325,7 @@ stateDiagram-v2
 | 4 | `VerificationQueue`, `VerificationRunner` | 사람이 맡긴 확인을 하나씩 꺼내, 기준 branch의 최신 commit에서 모든 검증을 작업과 같은 container로 실행한다. agent를 실행하지 않고, 저장소에 아무것도 쓰지 않는다. 하나가 실패하면 거기서 멈춘다 |
 | 5 | `ProjectActivator` | 마지막 설정의 마지막 확인이 성공했으면 그 설정으로 일을 맡는다. GitHub의 시각을 먼저 읽어, 그 뒤에 쓴 댓글에만 움직인다. 읽지 못하면 활성화하지 않는다. 확인을 맡길 때 통과하면 시작하라고 했으면(화면의 "Start", API의 `activate`) 확인이 통과한 뒤 저절로 한다 |
 
-- 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인이 성공해야 바뀐다. 시킨 사람은 `project_verification.activate_by`에 남는다. 그사이 멈췄거나, 막혔거나, 더 새 설정을 저장했으면 저절로 바꾸지 않는다. GitHub에 닿지 않아 하지 못했으면 화면에 시작하는 버튼이 남는다.
+- 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인이 성공해야 바뀐다. 시킨 사람은 `project_verification.activate_by`에 남는다. 그사이 멈췄거나, 막혔거나, 더 새 설정을 저장했으면 저절로 바꾸지 않는다. GitHub에 닿지 않아 하지 못했으면 화면에 시작하는 버튼이 남는다. 달라진 것은 `SettingsChange`가 두 버전에서 바로 계산한다. 저장하지 않는다.
 - 더 새 설정의 확인을 맡기면 전의 것은 `CANCELED`가 된다. 끝난 확인은 DB가 다시 바꾸지 못하게 막아(`VerificationRepository.end`), 늦게 나온 결과는 버린다.
 - 확인하다가 서버가 멈추면 다시 켤 때 `INTERRUPTED`로 끝낸다. 다시 실행하지 않는다. 기다리던 것은 켠 뒤에 이어서 한다.
 - 확인은 작업의 자리와 상관없이 하나가 따로 돈다. container 하나의 memory(`ade.container.memory`)가 더 든다. 자원의 예산은 쓰지 않는다.
@@ -499,6 +499,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
 | 이슈의 목록은 저장하지 않고 열 때마다 GitHub에서 읽는다. 스스로 새로 고치지 않는다. 한 번에 1000개까지만 본다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 맞춰 둘 것이 늘지 않는다. 5초마다 읽으면 호출 한도를 쓴다 | `HttpIssueList` |
+| 멈춘 프로젝트를 다시 시작하는 버튼은 시작할 설정의 버전을 말한다. 새 설정으로 시작하는 버튼은 따로 있다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | `Resume`만으로는 저장해 둔 새 설정이 쓰이는지 알 수 없다. 그사이 설정이 바뀌었으면 `project.version`이 달라 거절된다 | `ProjectOverviewPage`, `ProjectActivator` |
+| 설정의 화면은 자주 고치는 것만 펼친다. 나머지는 "Advanced"에 접고, 기본값이 아닌 것은 접은 줄에 적는다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | 고를 것이 많으면 무엇을 정해야 하는지 보이지 않는다. 접은 것이 다르게 정해져 있으면 알아야 한다 | `ProjectSettingsPage` |
 | 고치지 않은 범위와 지시는 넘기지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 그대로 맡긴 수와 고친 수로 분석을 평가한다. browser가 줄바꿈을 바꿔 보내므로 그냥 비교하면 모두 고친 것이 된다 | `ProposalForm` |
 
 ### 이슈의 댓글
