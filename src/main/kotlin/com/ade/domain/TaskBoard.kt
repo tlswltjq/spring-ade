@@ -60,6 +60,7 @@ class TaskSummary(
     // 사람을 기다리기 시작한 때. 사람의 차례가 아니면 작업이 마지막으로 바뀐 때다. TurnSql.turnsOf와 같아야 한다.
     val since: Instant
         get() = when (turn.turn) {
+            Turn.BROKEN -> pullRequest?.baseCi?.since ?: task.updatedAt
             in Turn.REVIEWS -> pullRequest?.openedAt ?: task.updatedAt
             Turn.BLOCKS -> pullRequest?.endedAt ?: task.updatedAt
             else -> task.updatedAt

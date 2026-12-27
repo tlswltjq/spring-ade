@@ -21,6 +21,7 @@ import com.ade.domain.ContainerOwner
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
 import com.ade.domain.FailedJob
+import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
@@ -40,7 +41,6 @@ import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
-import com.ade.domain.PushedCommit
 import com.ade.domain.Remark
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositoryRef
@@ -61,6 +61,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -399,12 +400,16 @@ class FakeCiRuns : CiRuns {
     @Volatile
     var reads = 0
 
+    // 기준 branch가 통과해도 아직 풀리지 않은 commit. 다른 workflow가 실패한 것이다.
+    val unrecovered: MutableSet<String> = CopyOnWriteArraySet()
+
     init {
         reset()
     }
 
     fun reset() {
         status = { null }
+        unrecovered.clear()
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
         reads = 0
     }
@@ -412,6 +417,9 @@ class FakeCiRuns : CiRuns {
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = status(commit)
+
+    // 기준 branch의 마지막 commit이 통과했으면 unrecovered가 아닌 것은 모두 고쳐진 것으로 한다.
+    override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> = if (status(FakePullRequests.BASE) == CiStatus.PASSED) commits - unrecovered else emptySet()
 
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
@@ -449,13 +457,6 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 고친 commit이 이미 PR에 있는지.
     @Volatile
     var isPushed = false
-        set(value) {
-            field = value
-            pushedAt = Instant.now()
-        }
-
-    // isPushed를 바꾼 때.
-    var pushedAt: Instant = Instant.EPOCH
 
     // 기준 branch와 합쳐 시작한 작업 공간의 충돌.
     @Volatile
@@ -500,9 +501,11 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
 
-    override fun findPushed(task: Task, fix: TaskFix): PushedCommit? = PushedCommit(PUSHED, pushedAt).takeIf { isPushed }
+    override fun findPushed(task: Task, fix: TaskFix): String? = PUSHED.takeIf { isPushed }
 
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
+        // 이 고치기의 commit이 이미 PR에 있으면 고치려던 commit이 더는 마지막이 아니다.
+        if (fix != null && isPushed) throw FixDroppedException("그사이 PR에 commit이 더해졌습니다.")
         fix?.let { startedFrom += it.headCommit }
         if (keepChanges && exists(task)) keptChanges += task.id.value
         if (allowMovedBase) movedBases += task.id.value

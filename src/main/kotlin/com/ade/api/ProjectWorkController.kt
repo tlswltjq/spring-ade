@@ -194,10 +194,13 @@ class IssueTaskResponse(
     // 아직 열지 않았으면 null이다. OPEN, MERGED, CLOSED
     val pullRequestState: String?,
     val prUrl: String?,
+    // PullRequestResponse의 것과 같다.
+    val afterMergeStatus: String?,
+    val afterMergeRecovered: Boolean,
     val link: String,
 ) {
     companion object {
-        fun from(summary: TaskSummary) = with(summary.task) { IssueTaskResponse(id.value, scope, status.name, summary.pullRequest?.state?.name, prUrl, "/ui/tasks/${id.value}") }
+        fun from(summary: TaskSummary) = with(summary.task) { IssueTaskResponse(id.value, scope, status.name, summary.pullRequest?.state?.name, prUrl, summary.pullRequest?.baseCi?.status?.name, summary.pullRequest?.baseCi?.isRecovered == true, "/ui/tasks/${id.value}") }
     }
 }
 

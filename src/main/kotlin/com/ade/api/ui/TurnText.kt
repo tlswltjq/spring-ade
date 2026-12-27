@@ -39,6 +39,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
+    Turn.BROKEN -> "병합한 뒤 실패한 CI를 고쳐 주세요"
     Turn.HELD -> "자동 병합이 넘긴 PR을 확인해 주세요"
     Turn.UNREAD -> "GitHub에서 읽지 못한 PR을 확인해 주세요"
     else -> "PR을 검토하고 병합해 주세요"
@@ -62,6 +63,7 @@ fun askOf(stop: ProjectStop): String = when (stop) {
 fun sinceOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.RETRY -> "실패한 지"
     Turn.BLOCKS -> if (summary.pullRequest?.state == PullRequestState.CLOSED) "PR을 닫은 지" else if (summary.task.status == TaskStatus.FAILED) "실패한 지" else "취소한 지"
+    Turn.BROKEN -> "병합한 지"
     in Turn.REVIEWS -> "PR을 연 지"
     else -> "작업을 업데이트한 지"
 }
@@ -97,6 +99,7 @@ private val Turn.reason: String
         Turn.CONFLICT -> "충돌"
         Turn.CI -> "CI"
         Turn.BASE -> "기준 브랜치 CI"
+        Turn.BROKEN -> "병합 뒤 CI"
         Turn.HELD -> "직접 확인"
         Turn.UNREAD -> "읽지 못함"
         else -> "검토"

@@ -147,6 +147,8 @@ class TurnTest(
             case("PR을 닫았고 기다리는 작업이 있다", Turn.BLOCKS, closed), case("닫은 PR을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = closed)),
             case("취소", Turn.ENDED, insert(project, "CANCELED")), case("변경 없음", Turn.ENDED, insert(project, "NO_CHANGES")),
             case("병합됨", Turn.ENDED, insert(project, "PR_OPENED").also { pullRequest(it, state = "MERGED") }),
+            case("병합한 뒤 기준 branch의 CI가 실패했다", Turn.BROKEN, insert(project, "PR_OPENED").also { pullRequest(it, state = "MERGED") }.also { broken(it, minutesAgo = 20) }),
+            case("깨진 채로 더 병합했다", Turn.ENDED, insert(project, "PR_OPENED").also { pullRequest(it, state = "MERGED") }.also { broken(it, minutesAgo = 10) }),
             case("차례를 기다린다", Turn.QUEUE, insert(project, "QUEUED")), case("PR을 기다린다", Turn.AFTER, insert(project, "QUEUED", after = opened)),
             case("PR을 연다", Turn.WORK, insert(project, "PUSHED")),
             case("검토", Turn.REVIEW, opened), case("고치기를 취소했다", Turn.REVIEW, insert(project, "CANCELED").also { pullRequest(it) }),
@@ -358,6 +360,10 @@ class TurnTest(
         jdbcClient.sql(
             "insert into pull_request (task_id, pr_number, state, ci_status, conflicted, person_commits, opened_at, ended_at) values (?, ?, ?, ?, ?, 0, utc_timestamp(6) - interval ? minute, if(? = 'OPEN', null, utc_timestamp(6)))",
         ).params(listOf(task, 1000 + issue, state, ci, conflicted, minutesAgo, state)).update()
+    }
+
+    private fun broken(task: String, minutesAgo: Int) {
+        jdbcClient.sql("update pull_request set after_status = 'FAILED', after_since = utc_timestamp(6) - interval ? minute, after_next_check_at = utc_timestamp(6) where task_id = ?").params(minutesAgo, task).update()
     }
 
     private fun autoMerge(project: Project, goalOnly: Boolean = false) {

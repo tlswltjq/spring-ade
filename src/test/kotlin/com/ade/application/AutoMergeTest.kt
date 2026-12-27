@@ -516,6 +516,7 @@ class AutoMergeTest(
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertEquals("false PR #1 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
+        assertEquals("FAILED null", baseCi(broken))
         assertEquals(1, pullRequests.opened.size)
         pullRequests.losesAnswer = false
         track()
@@ -608,6 +609,7 @@ class AutoMergeTest(
         track()
         assertFalse(getAutoMerge.execute(viewer, project.id).enabled)
         assertEquals("그사이 기준 브랜치의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
+        assertEquals("FAILED recovered", baseCi(fixed))
         assertEquals(emptyList<String>(), revertBranches.reverted)
 
         ciRuns.status = { CiStatus.PASSED }
@@ -623,6 +625,34 @@ class AutoMergeTest(
         jdbcClient.sql("update auto_merge set failing_since = ?, next_check_at = updated_at where after_status = 'WATCHING'").param(LocalDateTime.now(ZoneOffset.UTC).minusHours(25)).update()
         track()
         assertEquals("UNKNOWN", after(stuck))
+        assertEquals("UNKNOWN null, PASSED null", "${baseCi(stuck)}, ${baseCi(other)}")
+    }
+
+    @Test
+    @DisplayName("사람이 병합한 PR의 CI가 실패해도 적기만 한다. 자동 병합을 끄거나 되돌리는 PR을 열지 않는다")
+    fun onlyRecordsForPerson() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        // 사람이 GitHub에서 병합했다. 이 저장소의 CI는 병합한 commit과 기준 branch에서 모두 실패했다.
+        heads[opened.get()] = "merged"
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+
+        assertEquals("FAILED null", baseCi(task))
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertEquals("true null", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("0 0", "${pullRequests.opened.size} ${revertBranches.reverted.size}")
+        assertEquals(emptyList<String>(), rows("select id from reply where body like '%자동 병합을 멈췄다%'"))
+
+        // 막힌 프로젝트의 것은 묻지 않는다.
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        ciRuns.status = { CiStatus.PASSED }
+        jdbcClient.sql("update pull_request set after_next_check_at = utc_timestamp(6) - interval 1 second").update()
+        track()
+        assertEquals("FAILED null", baseCi(task))
+        jdbcClient.sql("update project set state = 'READY' where id = ?").param(project.id.value).update()
+        track()
+        assertEquals("FAILED recovered", baseCi(task))
     }
 
     @Test
@@ -820,6 +850,9 @@ class AutoMergeTest(
         track()
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(it))
     }
+
+    // 목록과 화면이 보는 것.
+    private fun baseCi(id: TaskId): String = checkNotNull(getTask.execute(id, viewer).pullRequest?.baseCi).let { "${it.status} ${if (it.isRecovered) "recovered" else null}" }
 
     private fun after(id: TaskId): String = getTask.execute(id, viewer).autoMerge?.after.toString()
 

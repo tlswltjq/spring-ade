@@ -23,8 +23,8 @@ object TurnSql {
         """
         turns (id, project_id, turn, since) as (
           select found.id, found.project_id, found.turn,
-                 case when found.turn in (${Turn.REVIEWS.joinToString { "'$it'" }}) then found.opened_at when found.turn = '${Turn.BLOCKS}' then coalesce(found.ended_at, found.updated_at) else found.updated_at end
-            from (select t.id, t.project_id, t.updated_at, p.opened_at, p.ended_at, ${turnOf(local)} as turn from ($LIVE) live join task t on t.id = live.id $JOINS where $condition) found
+                 case when found.turn = '${Turn.BROKEN}' then coalesce(found.after_since, found.updated_at) when found.turn in (${Turn.REVIEWS.joinToString { "'$it'" }}) then found.opened_at when found.turn = '${Turn.BLOCKS}' then coalesce(found.ended_at, found.updated_at) else found.updated_at end
+            from (select t.id, t.project_id, t.updated_at, p.opened_at, p.ended_at, p.after_since, ${turnOf(local)} as turn from ($LIVE) live join task t on t.id = live.id $JOINS where $condition) found
         )
         """
 
@@ -32,6 +32,7 @@ object TurnSql {
         """
         select id from task where status in ('QUEUED', 'RUNNING', 'PUSHED', 'ASKED', 'FAILED')
          union distinct select task_id from pull_request where state = 'OPEN'
+         union distinct select task_id from pull_request where after_status = 'FAILED' and after_next_check_at is not null
          union distinct select root from stuck
         """
 
@@ -71,6 +72,8 @@ object TurnSql {
         return listOf(
             "$frozen and $OVER" to Turn.ENDED,
             frozen to Turn.PAUSED,
+            // 읽지 않는 프로젝트의 것은 고쳐졌는지 알 수 없다. 스스로 병합해 자동 병합까지 멈춘 것은 그 프로젝트의 줄이 이미 알린다(InboxRepository.projects).
+            "$ready and ${PullRequestSql.BROKEN_BASE} and not (progress.after_status is not null and rule.halted_reason is not null)" to Turn.BROKEN,
             // 일을 맡지 않는 프로젝트면 목표도 멈춰 있다(GoalAdvancer).
             "$GOAL_FAILED and not $ready" to Turn.PAUSED,
             GOAL_FAILED to Turn.GOAL,

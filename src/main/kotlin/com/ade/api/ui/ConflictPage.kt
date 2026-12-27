@@ -15,7 +15,7 @@ import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
 import com.ade.domain.HiddenReason
 import com.ade.domain.LandedCommit
-import com.ade.domain.MergedPullRequest
+import com.ade.domain.MergedWork
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
 import com.ade.domain.Task
@@ -409,7 +409,7 @@ class MergedView(
     val at: Moment?,
 ) {
     companion object {
-        fun of(merged: MergedPullRequest, site: GitHubSite, times: Times) =
+        fun of(merged: MergedWork, site: GitHubSite, times: Times) =
             with(merged) { MergedView(task.id.value, pullRequest.number, site.pullRequest(task.repo, pullRequest.number), task.scope, pullRequest.endedAt?.let { times.moment(it) }) }
     }
 }

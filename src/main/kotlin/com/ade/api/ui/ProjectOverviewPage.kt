@@ -114,7 +114,9 @@ class ProjectOverviewPage(
             if (count(Turn.ANSWER) > 0) {
                 steps += NextStep("답을 기다리는 작업이 ${count(Turn.ANSWER)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("질문 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
             }
-            if (counts.reviews > 0) steps += NextStep("검토할 PR이 ${counts.reviews}개 있습니다.", link = StepLink("PR 보기", "$base/pulls"))
+            if (count(Turn.BROKEN) > 0) steps += NextStep("PR을 병합한 뒤 기준 브랜치의 CI가 실패했습니다.", "고치거나 병합한 것을 되돌려 주세요.", StepLink("할 일 보기", "/ui/inbox"))
+            val reviews: Int = counts.reviews - count(Turn.BROKEN)
+            if (reviews > 0) steps += NextStep("검토할 PR이 ${reviews}개 있습니다.", link = StepLink("PR 보기", "$base/pulls"))
             if (count(Turn.RETRY) > 0) {
                 steps += NextStep("실패한 작업이 ${count(Turn.RETRY)}개 있습니다.", link = StepLink("실패한 작업 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }

@@ -89,6 +89,14 @@ class InboxPage(
 
         private fun reviewRow(summary: TaskSummary, place: Place, site: GitHubSite, times: Times): InboxRow {
             val pullRequest: PullRequestDetail = PullRequestDetail.of(checkNotNull(summary.pullRequest), summary.autoMerge, summary.task, summary.turn.turn, site, times)
+            // 이미 병합했으니 검토가 아니라 기준 branch를 고치는 일이다.
+            if (summary.turn.turn == Turn.BROKEN) {
+                return rowOf(
+                    summary, place, site, times, badges = { listOfNotNull(pullRequest.link.base) },
+                    note = { "이 PR을 병합한 뒤 ${summary.task.baseBranch}의 CI가 실패했습니다. 다시 통과하면 여기에서 사라집니다." },
+                    listOf(InboxAction("pr", "PR #${pullRequest.link.number} 보기", pullRequest.link.href, sends = false, external = true)),
+                )
+            }
             return rowOf(
                 summary, place, site, times,
                 badges = { listOfNotNull(pullRequest.link.ci, pullRequest.link.conflict).ifEmpty { listOf(pullRequest.badge) } },

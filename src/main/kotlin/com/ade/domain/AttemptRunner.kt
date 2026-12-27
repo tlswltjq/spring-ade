@@ -20,6 +20,9 @@ class AttemptRunner(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val fixFinisher: FixFinisher,
+    private val taskFixReader: TaskFixReader,
+    private val taskReader: TaskReader,
+    private val workspaceManager: WorkspaceManager,
     private val pullRequestLinker: PullRequestLinker,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
@@ -31,11 +34,13 @@ class AttemptRunner(
     // 실행은 오래 걸린다. 트랜잭션은 끝난 뒤 저장할 때만 연다.
     fun run(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         var dropped = false
+        var earlier: EarlierPush? = null
         var prUrl: String? = null
         val result: AgentResult = try {
             runAgent(claimed, assignment)
         } catch (e: FixDroppedException) {
             dropped = true
+            earlier = findEarlierPush(claimed)
             AgentResult(AgentOutcome.CANCELED, failureReason = e.reason, agentStarted = false)
         } catch (e: PullRequestExistsException) {
             prUrl = e.prUrl
@@ -50,7 +55,10 @@ class AttemptRunner(
             runMetrics.finished(FinishedRun(RunKind.TASK, assignment.reservation.resource, result.outcome, took, result.usage))
             // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
             when {
-                dropped -> fixFinisher.finish(claimed.task, FixResult.DROPPED)
+                dropped -> {
+                    earlier?.let { taskAttemptRepository.savePushed(it.maker, it.commit) }
+                    fixFinisher.finish(claimed.task, if (earlier == null) FixResult.DROPPED else FixResult.PUSHED)
+                }
                 prUrl != null -> pullRequestLinker.link(claimed.task, prUrl)
                 result.outcome == AgentOutcome.SUCCEEDED -> {}
                 // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
@@ -63,6 +71,22 @@ class AttemptRunner(
         }
         return result
     }
+
+    // 앞의 시도가 push하고 저장하기 전에 서버가 멈췄고, 다시 켠 뒤의 검증에서 떨어졌다. PR의 commit이 달라져 더 고칠 수 없지만, 그것은 그 시도가 고친 것이다.
+    private fun findEarlierPush(claimed: ClaimedTask): EarlierPush? {
+        val fix: TaskFix = taskFixReader.findCurrent(claimed.task)?.takeIf { it.cause !is FixCause.MergeReview } ?: return null
+        val maker: AttemptRecord = taskReader.readHistory(claimed.task.id).attempts.lastOrNull { it.fixNumber == fix.number && it.status == AttemptStatus.SUCCEEDED } ?: return null
+        return try {
+            workspaceManager.findPushed(claimed.task, fix)?.let { EarlierPush(maker.id, it) }
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("앞의 시도가 push했는지 확인하지 못해, 하지 않은 것으로 적는다: task={}", claimed.task.id.value, e)
+            null
+        }
+    }
+
+    // 앞의 시도가 PR에 더한 commit.
+    private class EarlierPush(val maker: AttemptId, val commit: String)
 
     private fun runAgent(claimed: ClaimedTask, assignment: AgentAssignment): AgentResult {
         var agentStarted = false

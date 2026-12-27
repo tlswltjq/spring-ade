@@ -22,6 +22,7 @@ import com.ade.domain.TaskFix
 import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import com.ade.domain.Verification
+import java.time.Duration
 
 // 결과를 왜 믿을 수 있는지. 누가 무엇을 확인했고 무엇을 확인하지 않았는지를 일어난 순서로 모은다.
 class TaskEvidence(
@@ -34,10 +35,10 @@ class TaskEvidence(
             if (task.kind == TaskKind.PLAN) return null
             val choice: AttemptChoice = AttemptChoice.of(detail, times) ?: return null
             val checks: ChecksDetail = ChecksDetail.of(choice.attempt, task, times)
-            val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail))
+            val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail, times))
             // PR 없이 끝났으면 뒤의 것은 오지 않는다.
             if (detail.pullRequest == null && (task.status == TaskStatus.NO_CHANGES || task.status == TaskStatus.CANCELED)) return TaskEvidence(rows)
-            return TaskEvidence(rows + listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, detail.autoMerge?.after, site)))
+            return TaskEvidence(rows + listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, site)))
         }
 
         // agent의 말은 확인한 것이 아니라, 끝났어도 통과한 것처럼 보이지 않게 한다.
@@ -52,14 +53,15 @@ class TaskEvidence(
             )
         }
 
-        private fun checked(choice: AttemptChoice, checks: ChecksDetail, detail: TaskDetail): EvidenceRow {
+        private fun checked(choice: AttemptChoice, checks: ChecksDetail, detail: TaskDetail, times: Times): EvidenceRow {
             val added: Int = detail.pullRequest?.personCommits ?: 0
             val head: String? = detail.pullRequest?.headCommit
             val pushed: String? = choice.attempt.pushedCommit
             // 통과한 것이 지금의 PR에 대한 말처럼 보이지 않게 한다. 사람이 더하지 않았어도 기준 branch를 합쳤거나 commit을 다시 썼을 수 있다.
             val differs: Boolean = checks.ran && head != null && pushed != null && head != pushed
-            // 방금 push해 PR을 아직 다시 읽지 않았다. 적어 둔 것은 고치기 전의 commit이다.
-            val unread: Boolean = differs && head == detail.fixes.find { it.number == choice.attempt.fixNumber }?.headCommit
+            // 방금 push해 PR을 아직 다시 읽지 않았다. 적어 둔 것은 고치기 전의 commit이다. 오래 그대로면 누가 앞의 commit으로 되돌린 것이다.
+            val unread: Boolean = differs && detail.end == null && detail.fixes.find { it.number == choice.attempt.fixNumber }
+                ?.let { head == it.headCommit && it.finishedAt?.isAfter(times.now.minus(UNREAD_LIMIT)) == true } == true
             val stale: Boolean = differs && !unread
             // 검증한 commit을 남기기 전의 것이다. 사람이 더한 것이 있으면 지금의 PR을 본 것이 아니다.
             val behind: Boolean = checks.ran && pushed == null && added > 0 && choice.attempt.fixNumber == 0
@@ -147,24 +149,26 @@ class TaskEvidence(
         }
 
         // 병합하지 않고 닫았으면 없다.
-        private fun afterMerge(detail: TaskDetail, after: AfterMerge?, site: GitHubSite): EvidenceRow? {
+        private fun afterMerge(detail: TaskDetail, site: GitHubSite): EvidenceRow? {
             if (detail.end == PullRequestState.CLOSED) return null
-            if (detail.end == null) return EvidenceRow.todo("after", "병합 뒤 CI", "병합한 뒤 기준 브랜치의 CI를 봅니다.".takeIf { detail.autoMerge != null } ?: "병합하기 전입니다.")
-            val recovered: Boolean = detail.autoMerge?.revertFailure == AutoMergeState.BASE_RECOVERED
-            val (badge: Badge, summary: String) = when (after) {
+            if (detail.end == null) return EvidenceRow.todo("after", "병합 뒤 CI", "병합하면 기준 브랜치의 CI를 봅니다.")
+            val (badge: Badge, summary: String) = when (detail.pullRequest?.baseCi?.status) {
                 AfterMerge.WATCHING -> Badge("확인 중", "running") to "병합한 커밋에서 기준 브랜치의 CI가 끝나기를 기다립니다."
                 AfterMerge.PASSED -> Badge("통과", "good") to "병합한 커밋에서 기준 브랜치의 CI가 통과했습니다."
-                AfterMerge.FAILED -> if (recovered) Badge("복구됨", "warning") to "병합한 커밋에서 기준 브랜치의 CI가 실패했지만 그사이 다시 통과했습니다." else Badge("실패", "critical") to "병합한 커밋에서 기준 브랜치의 CI가 실패했습니다."
-                AfterMerge.UNKNOWN -> Badge("알 수 없음", "plain") to "병합한 커밋의 CI가 없거나 끝까지 돌지 않아 알 수 없습니다."
-                null -> Badge("확인 안 함", "plain") to if (detail.isMergedByAde) "병합한 뒤의 CI를 본 기록이 없습니다." else "ADE가 병합하지 않은 PR이라 병합한 뒤의 CI는 보지 않았습니다."
+                AfterMerge.FAILED -> if (detail.pullRequest.baseCi.isRecovered) Badge("복구됨", "warning") to "병합한 커밋에서 기준 브랜치의 CI가 실패했지만 그사이 다시 통과했습니다." else Badge("실패", "critical") to "병합한 커밋에서 기준 브랜치의 CI가 실패했습니다."
+                AfterMerge.UNKNOWN -> Badge("알 수 없음", "plain") to "병합한 커밋의 CI가 없거나, 끝까지 돌지 않았거나, ADE가 읽지 못해 알 수 없습니다."
+                null -> Badge("확인 안 함", "plain") to "병합한 뒤의 CI를 본 기록이 없습니다. 통과했다는 뜻이 아닙니다."
             }
-            return EvidenceRow("after", "병합 뒤 CI", badge, summary, link = detail.autoMerge?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { EvidenceLink("되돌리는 PR #$it", site.pullRequest(detail.history.task.repo, it), external = true) })
+            return EvidenceRow("after", "병합 뒤 CI", badge, summary, listOfNotNull("${detail.hold?.cause} 지금은 ADE가 이 CI를 보지 않습니다.".takeIf { detail.hold != null && detail.pullRequest?.baseCi?.status == AfterMerge.WATCHING }), link = detail.autoMerge?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { EvidenceLink("되돌리는 PR #$it", site.pullRequest(detail.history.task.repo, it), external = true) })
         }
 
         private val TaskDetail.isMergedByAde: Boolean get() = autoMerge?.status == AutoMergeStatus.MERGED
 
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
         private const val COMMIT_LENGTH = 7
+
+        // push한 PR을 다시 읽는 데 걸릴 수 있는 시간. 보통은 1분이다.
+        private val UNREAD_LIMIT: Duration = Duration.ofMinutes(10)
     }
 }
 

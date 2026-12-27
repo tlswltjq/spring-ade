@@ -1,6 +1,8 @@
 package com.ade.storage
 
 import com.ade.domain.AdeMode
+import com.ade.domain.AfterMerge
+import com.ade.domain.BaseCi
 import com.ade.domain.CiStatus
 import com.ade.domain.ProjectId
 import com.ade.domain.PullRequest
@@ -89,5 +91,5 @@ class PullRequestRepository(
     }
 
     private fun PullRequestEntity.toDomain() =
-        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, conflicted, personCommits, openedAt, endedAt)
+        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, conflicted, personCommits, openedAt, endedAt, afterStatus?.let { BaseCi(AfterMerge.valueOf(it), isRecovered = afterRecoveredAt != null, checkNotNull(afterSince)) })
 }

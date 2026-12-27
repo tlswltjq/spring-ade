@@ -61,6 +61,7 @@
             <a th:id="|${task.id}-pr|" th:href="${task.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.pullRequest.number}|">PR #1</a>
             <span class="badge small" th:if="${task.pullRequest.ci != null}" th:classappend="|tone-${task.pullRequest.ci.tone}|" th:text="${task.pullRequest.ci.label}">CI 통과</span>
             <span class="badge small" th:if="${task.pullRequest.conflict != null}" th:classappend="|tone-${task.pullRequest.conflict.tone}|" th:text="${task.pullRequest.conflict.label}">충돌</span>
+            <span class="badge small" th:if="${task.pullRequest.base != null}" th:classappend="|tone-${task.pullRequest.base.tone}|" th:text="${task.pullRequest.base.label}">기준 CI 통과</span>
           </th:block>
         </td>
         <td class="agent" th:text="${task.agent ?: '기본 에이전트'}">backend</td>

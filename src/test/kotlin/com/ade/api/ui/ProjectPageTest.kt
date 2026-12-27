@@ -1109,6 +1109,8 @@ class ProjectPageTest(
         jdbcClient.sql("update auto_merge set status = 'MERGED', reason = null, after_status = 'WATCHING'").update()
         assertTrue("PR이 병합되어 끝났습니다" in show(opened).text && "검토 중" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/${project.repository.name}/pull/9'").update()
+        // 서버가 병합한 것의 CI는 두 곳에 함께 적는다(MergeWatcher).
+        jdbcClient.sql("update pull_request set merge_commit = 'm', after_status = 'FAILED', after_since = utc_timestamp(6), after_next_check_at = utc_timestamp(6) where task_id = ?").param(opened).update()
         assertEquals("https://github.com/${project.repository.name}/pull/9", show(opened).href("review"))
         jdbcClient.sql("update auto_merge set revert_url = null, revert_failure = '충돌해 되돌리지 못했습니다.'").update()
         assertTrue("되돌리는 PR은 열지 않았습니다. 충돌해 되돌리지 못했습니다." in show(opened).text, show(opened).text)

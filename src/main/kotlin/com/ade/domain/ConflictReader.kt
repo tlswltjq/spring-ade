@@ -23,7 +23,7 @@ class ConflictReader(
             pullRequestRepository.find(task.id),
             conflictComparisonRepository.find(task.id),
             taskFixReader.findAll(task.id),
-            pullRequestRepository.findAll(sameIssue.keys.toList()).filter { it.state == PullRequestState.MERGED }.sortedByDescending { it.endedAt }.map { MergedPullRequest(sameIssue.getValue(it.taskId), it) },
+            pullRequestRepository.findAll(sameIssue.keys.toList()).filter { it.state == PullRequestState.MERGED }.sortedByDescending { it.endedAt }.map { MergedWork(sameIssue.getValue(it.taskId), it) },
             taskRepository.findWaitingFor(listOf(task.id)).filter { it.status == TaskStatus.QUEUED },
             projectGate.findHold(task.repository),
         )
@@ -38,13 +38,13 @@ class ConflictDetail(
     val comparison: ConflictComparison?,
     val fixes: List<TaskFix>,
     // 같은 이슈로 ADE가 연 다른 PR 가운데 병합된 것. 나중에 병합된 것부터다.
-    val merged: List<MergedPullRequest>,
+    val merged: List<MergedWork>,
     // 이 PR이 병합되기를 기다리는 작업.
     val waiting: List<Task>,
     val hold: ProjectHold?,
 )
 
-class MergedPullRequest(
+class MergedWork(
     val task: Task,
     val pullRequest: PullRequest,
 )

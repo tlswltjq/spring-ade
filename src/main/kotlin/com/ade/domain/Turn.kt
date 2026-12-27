@@ -47,6 +47,9 @@ enum class Turn(val mover: Mover) {
     // 검토하고 병합할 PR이다.
     REVIEW(Mover.PERSON),
 
+    // 병합한 뒤 기준 branch의 CI가 실패했다. 고쳐지거나 지켜보기를 그만두면 ENDED다.
+    BROKEN(Mover.PERSON),
+
     // 실행하거나 검증하거나 PR을 여는 중이다.
     WORK(Mover.ADE),
 
@@ -83,7 +86,7 @@ enum class Turn(val mover: Mover) {
     companion object {
         val TASKS: List<Turn> = listOf(RETRY, BLOCKS)
 
-        // 사람이 열린 PR을 볼 차례.
+        // 사람이 PR을 볼 차례.
         val REVIEWS: List<Turn> = entries.filter { it.mover == Mover.PERSON } - TASKS - ANSWER
     }
 }
