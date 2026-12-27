@@ -38,7 +38,7 @@ class FakeGitHub(
     @Volatile
     var headOf: (String) -> String = { "0".repeat(40) }
 
-    // branch의 PR을 병합할 수 있는지. 충돌하면 false고, 아직 계산하지 않았으면 null이다.
+    // branch의 PR을 병합할 수 있는지. 충돌하면 false고, 아직 계산하지 않았으면 null이다. 이미 병합한 PR에는 늘 null로 답한다.
     @Volatile
     var mergeableOf: (String) -> Boolean? = { true }
 
@@ -50,7 +50,7 @@ class FakeGitHub(
     @Volatile
     var ciOf: (String) -> String? = { "success" }
 
-    // 실패한 job의 로그.
+    // 실패한 job의 로그. 줄마다 시각을 붙이고, 진짜처럼 BOM으로 시작해 내준다.
     @Volatile
     var ciLog: String = ""
 
@@ -78,6 +78,12 @@ class FakeGitHub(
 
     // PR의 번호마다 달린 댓글. 글쓴이는 저장소의 소유자다. 실제 GitHub와 달리 이슈와 PR의 번호가 겹칠 수 있다.
     val comments: MutableMap<Int, List<String>> = ConcurrentHashMap()
+
+    // PR이 마지막으로 바뀐 때. 열거나 댓글을 달거나 commit을 더하면 바뀐다.
+    private val updatedAt: MutableMap<Int, Instant> = ConcurrentHashMap()
+
+    // PR마다 마지막으로 답한 commit. 달라졌으면 그사이 push한 것이다.
+    private val heads: MutableMap<Int, String> = ConcurrentHashMap()
 
     // 댓글마다 쓴 때.
     private val times: MutableMap<String, Instant> = ConcurrentHashMap()
@@ -160,7 +166,8 @@ class FakeGitHub(
         }
         contexts += server.createContext("/logs/") { exchange ->
             logAuthorizations += exchange.requestHeaders.getFirst("Authorization")
-            val bytes: ByteArray = ciLog.toByteArray()
+            val bytes: ByteArray = ciLog.lines().joinToString("\n", prefix = "\uFEFF") { "2026-01-01T00:00:00.1234567Z $it" }.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/plain")
             exchange.sendResponseHeaders(if (exchange.requestURI.rawQuery == "signature=a%2Fb") 200 else 403, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -181,12 +188,17 @@ class FakeGitHub(
         val number: Int = exchange.requestURI.path.substringAfterLast('/').toInt()
         val branch: String = pullRequests.getOrNull(number - 1)?.get("head")?.asString() ?: return exchange.answer(404, mapOf("message" to "Not Found"))
         val change: Map<String, String> = changes[number].orEmpty()
+        val head: String = headOf(branch)
+        if (heads.put(number, head) != head) updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
         exchange.answer(
             200,
-            mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to headOf(branch)), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${Instant.now()}",
-                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to mergeableOf(branch)),
+            mapOf("html_url" to "$webUrl/octo/sample/pull/$number", "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
+                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch)),
         )
     }
+
+    private fun lastChange(number: Int, change: Map<String, String>): Instant =
+        (listOf(updatedAt.getValue(number)) + listOfNotNull(change["merged_at"], change["closed_at"]).map { Instant.parse(it) }).max()
 
     // GitHub의 시각은 초 단위다.
     fun comment(number: Int, body: String) {
@@ -194,6 +206,7 @@ class FakeGitHub(
             times["$number-${before.orEmpty().size}"] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
             before.orEmpty() + body
         }
+        updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     }
 
     // 이슈와 PR의 댓글 모두. 쓴 뒤에 고치지 않은 것으로 본다.
@@ -237,7 +250,7 @@ class FakeGitHub(
         val head: String = request["head"].asString()
         // 만들었으면 PR의 번호.
         val number: Int? = synchronized(pullRequests) {
-            if (pullRequests.any { it["head"].asString() == head }) null else pullRequests.apply { add(request) }.size
+            if (pullRequests.any { it["head"].asString() == head }) null else pullRequests.apply { add(request) }.size.also { updatedAt[it] = Instant.now().truncatedTo(ChronoUnit.SECONDS) }
         }
         if (!afterOpen()) return exchange.close()
         if (number == null) {

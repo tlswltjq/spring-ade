@@ -3,7 +3,6 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
-import com.ade.domain.CheckOutput
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
@@ -12,6 +11,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
 import java.io.IOException
 import java.io.Reader
+import java.nio.CharBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -69,19 +69,16 @@ class ContainerCheckRunner(
         return Files.walk(directories.last()).use { paths -> paths.allMatch { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) } }
     }
 
-    // 끝부분만 남기며 끝까지 읽는다. 앞을 버릴 때는 거기에 나온 실패한 테스트를 골라 남긴다. 테스트의 출력을 모두 보이는 저장소는 실패한 뒤에도 수십만 자를 쓴다.
+    // 끝부분만 남기며 끝까지 읽는다.
     private class Tail(private val reader: Reader) {
-        private val text = StringBuilder()
-        private val failures = StringBuilder()
+        private val output = OutputTail()
         private val thread: Thread = Thread.ofVirtual().name("check-output").start {
             val buffer = CharArray(8192)
             try {
                 while (true) {
                     val count: Int = reader.read(buffer)
                     if (count < 0) break
-                    text.append(buffer, 0, count)
-                    // 조금씩 자주 버리면 그때마다 남은 것을 모두 옮긴다.
-                    if (text.length > MAX_LENGTH * 2) drop()
+                    output.append(CharBuffer.wrap(buffer, 0, count))
                 }
             } catch (e: IOException) {
                 // 시간을 넘겨 강제로 끝냈다. 읽은 데까지만 쓴다.
@@ -94,34 +91,10 @@ class ContainerCheckRunner(
 
         fun join() = thread.join()
 
-        fun text(): String {
-            if (text.length > MAX_LENGTH) drop()
-            return "$failures$text".trim()
-        }
-
-        private fun drop() {
-            val end: Int = findCut(text.length - MAX_LENGTH)
-            CheckOutput(text.substring(0, end)).describeFailures(MAX_FAILURE_LINE_LENGTH)
-                .forEach { if (failures.length + it.length <= MAX_FAILURES_LENGTH) failures.append(it) }
-            text.delete(0, end)
-        }
-
-        // 실패한 테스트의 이름과 그 아래의 이유가 나뉘지 않게 자른다.
-        private fun findCut(from: Int): Int {
-            val end: Int = nextLine(from)
-            val lastLine: String = text.substring(text.lastIndexOf("\n", end - 2) + 1, end)
-            return if (CheckOutput(lastLine).hasFailures) nextLine(end) else end
-        }
-
-        // 한 줄이 아주 길면 그 가운데를 자른다.
-        private fun nextLine(from: Int): Int = text.indexOf("\n", from).let { if (it in from..from + MAX_LINE_LENGTH) it + 1 else from }
+        fun text(): String = output.text()
     }
 
     companion object {
-        private const val MAX_LENGTH = 200_000
-        private const val MAX_LINE_LENGTH = 10_000
-        private const val MAX_FAILURE_LINE_LENGTH = 1_000
-        private const val MAX_FAILURES_LENGTH = 50_000
         private val READ_LIMIT: Duration = Duration.ofSeconds(10)
 
         // docker run이 container를 띄우지 못하면 이 값으로 끝난다.

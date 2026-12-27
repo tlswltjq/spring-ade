@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.CheckOutput
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
 import com.ade.domain.FailedJob
@@ -35,10 +36,16 @@ class HttpCiRuns(
         }
     }
 
-    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = findRuns(repo, commit).filter { it.conclusion in FAILURES }
-        .flatMap { findFailedJobs(repo, it.id) }
-        .take(MAX_JOBS)
-        .map { job -> FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id)) }
+    // 로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다.
+    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> {
+        val jobs: List<JobJson> = findRuns(repo, commit).filter { it.conclusion in FAILURES }.flatMap { findFailedJobs(repo, it.id) }.take(MAX_LOG_READS)
+        val found: MutableList<FailedJob> = mutableListOf()
+        for (job in jobs) {
+            if (found.count { it.log != null } == MAX_JOBS) break
+            found += FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id))
+        }
+        return found.sortedBy { it.log == null }.take(MAX_JOBS)
+    }
 
     private fun findFailedJobs(repo: String, runId: Long): List<JobJson> {
         val failed: MutableList<JobJson> = mutableListOf()
@@ -46,7 +53,7 @@ class HttpCiRuns(
         do {
             val jobs: List<JobJson> = get("/repos/$repo/actions/runs/$runId/jobs?filter=latest&per_page=$PAGE_SIZE&page=${page++}", object : ParameterizedTypeReference<JobsJson>() {}).jobs
             failed += jobs.filter { it.conclusion in FAILURES }
-        } while (jobs.size == PAGE_SIZE && failed.size < MAX_JOBS)
+        } while (jobs.size == PAGE_SIZE && failed.size < MAX_LOG_READS)
         return failed
     }
 
@@ -58,32 +65,37 @@ class HttpCiRuns(
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
-    private fun readLog(repo: String, jobId: Long): String {
+    private fun readLog(repo: String, jobId: Long): String? {
         val address: URI? = restClient.get().uri("/repos/$repo/actions/jobs/$jobId/logs").exchange { _, response ->
             // runner가 도중에 사라졌거나 오래된 job에는 로그가 없다. 다른 job의 로그로 고칠 수 있다.
-            if (response.statusCode.value() in setOf(404, 410)) return@exchange null
+            if (response.statusCode.value() in NO_LOG) return@exchange null
             check(response.statusCode.value() == 302) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
             checkNotNull(response.headers.location) { "로그의 주소가 없다" }
         }
-        if (address == null) return "(로그가 없다)"
-        val log: String = logClient.get().uri(address).exchange { _, response ->
+        if (address == null) return null
+        val log: String? = logClient.get().uri(address).exchange { _, response ->
+            if (response.statusCode.value() in NO_LOG) return@exchange null
             check(response.statusCode.value() == 200) { "로그를 받지 못했다: status=${response.statusCode}" }
-            tail(response.body)
+            readUntilError(response.body)
         }
-        return credentials.mask(log)
+        return log?.let { CheckOutput(credentials.mask(it)).summary(MAX_LOG_LENGTH) }
     }
 
-    // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다.
-    private fun tail(body: InputStream): String {
-        val lines = ArrayDeque<String>()
-        var untilError: List<String>? = null
+    // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다. 오류가 없으면 끝까지 읽는다.
+    private fun readUntilError(body: InputStream): String {
+        val untilError = OutputTail()
+        var rest = OutputTail()
+        var hasError = false
         body.bufferedReader().forEachLine { raw ->
             val line: String = raw.replace(NOISE, "").take(MAX_LINE_LENGTH)
-            lines += line
-            if (lines.size > MAX_LINES) lines.removeFirst()
-            if (line.startsWith(ERROR)) untilError = lines.toList()
+            rest.append("$line\n")
+            if (line.startsWith(ERROR)) {
+                untilError.append("${rest.text()}\n")
+                rest = OutputTail()
+                hasError = true
+            }
         }
-        return (untilError ?: lines).joinToString("\n").takeLast(MAX_LOG_LENGTH).dropWhile { it.isLowSurrogate() }
+        return (if (hasError) untilError else rest).text()
     }
 
     private fun <T : Any> get(path: String, type: ParameterizedTypeReference<T>): T = restClient.get().uri(path).exchange { _, response ->
@@ -115,6 +127,7 @@ class HttpCiRuns(
 
     companion object {
         private val FAILURES: Set<String?> = setOf("failure", "timed_out")
+        private val NO_LOG: Set<Int> = setOf(404, 410)
         private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
 
         // 줄 앞의 시각과 색을 바꾸는 글자.
@@ -125,7 +138,7 @@ class HttpCiRuns(
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
         private const val MAX_JOBS = 5
-        private const val MAX_LINES = 300
+        private const val MAX_LOG_READS = 20
         private const val MAX_LINE_LENGTH = 1000
         private const val MAX_LOG_LENGTH = 20_000
     }

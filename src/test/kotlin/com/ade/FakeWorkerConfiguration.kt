@@ -243,6 +243,10 @@ class FakeCiRuns : CiRuns {
     @Volatile
     lateinit var failedJobs: List<FailedJob>
 
+    // 실패한 job을 읽은 수.
+    @Volatile
+    var reads = 0
+
     init {
         reset()
     }
@@ -250,11 +254,12 @@ class FakeCiRuns : CiRuns {
     fun reset() {
         status = { null }
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
+        reads = 0
     }
 
     override fun readStatus(repo: String, commit: String): CiStatus? = status(commit)
 
-    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = failedJobs
+    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
 
 class FakeIssueReader : IssueReader {
