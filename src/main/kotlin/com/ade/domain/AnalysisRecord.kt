@@ -31,8 +31,11 @@ class Analysis(
     // 취소를 받아 멈추는 중이다. RUNNING일 때만 true일 수 있다.
     val cancelRequested: Boolean,
     val createdAt: Instant,
+    // 뜻은 Task의 것과 같다.
+    val projectId: ProjectId? = null,
+    val revisionId: RevisionId? = null,
 ) {
-    val repository: RepositoryRef get() = RepositoryRef(repo)
+    val repository: RepositoryRef get() = RepositoryRef(repo, projectId)
 }
 
 // 저장한 분석과 그 결과. 아직 정해지지 않은 값은 없다.
@@ -113,6 +116,8 @@ class AnalysisDetail(
     val record: AnalysisRecord,
     // 기다리는 분석이 지금 실행될 수 없는 이유. 차례만 기다리면 없다.
     val wait: TaskWait?,
+    // 제안을 맡길 때 고르지 않으면 맡을 에이전트. 정해 두지 않았으면 없다.
+    val defaultAgent: String?,
 )
 
 // 꺼내서 RUNNING으로 바꾼 분석.

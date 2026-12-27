@@ -1,6 +1,10 @@
 package com.ade.storage
 
 import com.ade.domain.ActiveTaskExistsException
+import com.ade.domain.AdeMode
+import com.ade.domain.ProjectId
+import com.ade.domain.RepositoryRef
+import com.ade.domain.RevisionId
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
@@ -19,6 +23,7 @@ class TaskRepository(
     private val taskJpaRepository: TaskJpaRepository,
     private val entityManager: EntityManager,
     private val transactionTemplate: TransactionTemplate,
+    private val mode: AdeMode,
 ) {
     // 새 작업을 저장한다. 같은 저장소, 이슈, 범위에 진행 중인 작업이 있으면 ActiveTaskExistsException이다.
     fun append(task: Task) {
@@ -38,6 +43,8 @@ class TaskRepository(
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
             fixNumber = task.fixNumber,
+            projectId = task.projectId?.value,
+            revisionId = task.revisionId?.value,
         )
         rejectingDeadlock { insert(entity) }
     }
@@ -59,10 +66,11 @@ class TaskRepository(
     fun findAll(ids: List<TaskId>): List<Task> = taskJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
 
     // 그 이슈에 맡긴 작업 모두. 오래된 것부터다.
-    fun findAll(repo: String, issueNumber: Int): List<Task> = taskJpaRepository.findByRepoAndIssueNumberOrderByCreatedAt(repo, issueNumber).map { it.toDomain() }
+    fun findAll(repository: RepositoryRef, issueNumber: Int): List<Task> =
+        taskJpaRepository.findByRepoKeyAndIssueNumberOrderByCreatedAt(repository.key, issueNumber).map { it.toDomain() }
 
     // 그 번호의 PR을 연 작업.
-    fun findByPullRequest(repo: String, number: Int): Task? = taskJpaRepository.findByPullRequest(repo, number)?.toDomain()
+    fun findByPullRequest(repository: RepositoryRef, number: Int): Task? = taskJpaRepository.findByPullRequest(repository.key, number)?.toDomain()
 
     // 그 작업들을 먼저 끝나야 할 작업으로 둔 작업. 상태를 가리지 않는다.
     fun findWaitingFor(ids: List<TaskId>): List<Task> = taskJpaRepository.findByAfterTaskIdInOrderByCreatedAt(ids.map { it.value }).map { it.toDomain() }
@@ -73,8 +81,8 @@ class TaskRepository(
     }
 
     // 그 저장소, 이슈, 범위의 진행 중인 작업. 없으면 null이다.
-    fun findActive(repo: String, issueNumber: Int, scope: String?): Task? =
-        taskJpaRepository.findByRepoAndIssueNumberAndScopeAndStatusIn(repo, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
+    fun findActive(repository: RepositoryRef, issueNumber: Int, scope: String?): Task? =
+        taskJpaRepository.findByRepoKeyAndIssueNumberAndScopeAndStatusIn(repository.key, issueNumber, scope ?: WHOLE_ISSUE, ACTIVE_STATUSES)
             ?.toDomain()
 
     // 그 작업이 QUEUED면 잠그고 읽는다. 아니거나 다른 트랜잭션이 잠갔으면 null이다. 부르는 쪽이 연 트랜잭션이 끝날 때까지 잠근다.
@@ -86,8 +94,12 @@ class TaskRepository(
     // 그 상태인 작업. 오래된 것부터다.
     fun find(status: TaskStatus): List<Task> = taskJpaRepository.findByStatusOrderByCreatedAt(status.name).map { it.toDomain() }
 
-    // 기다리는 작업 가운데 먼저 끝나야 할 작업이 끝난 것. 오래된 것부터다.
-    fun findReady(): List<Task> = taskJpaRepository.findReady().map { it.toDomain() }
+    // 그 프로젝트의 실행 중인 작업.
+    fun findRunning(projectId: ProjectId): List<Task> =
+        taskJpaRepository.findByStatusAndProjectIdOrderByCreatedAt(TaskStatus.RUNNING.name, projectId.value).map { it.toDomain() }
+
+    // 기다리는 작업 가운데 먼저 끝나야 할 작업이 끝났고, 프로젝트가 일을 맡는 것. 오래된 것부터다.
+    fun findReady(): List<Task> = taskJpaRepository.findReady(mode == AdeMode.LOCAL).map { it.toDomain() }
 
     // 기다리는 작업인데 먼저 끝나야 할 작업이 아직 끝나지 않았는지.
     fun isBlocked(id: TaskId): Boolean = taskJpaRepository.countBlocked(id.value) > 0
@@ -114,6 +126,11 @@ class TaskRepository(
     // 지금까지의 시도가 쓴 금액을 작업의 상한에서 세지 않게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun restartBudget(id: TaskId) {
         taskJpaRepository.restartBudget(id.value)
+    }
+
+    // 따를 설정이 없는(옮겨 온) 작업이 이제부터 이 설정을 따르게 한다. 이미 있으면 그대로 둔다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    fun pinRevision(id: TaskId, revisionId: RevisionId) {
+        taskJpaRepository.pinRevision(id.value, revisionId.value)
     }
 
     // RUNNING인 작업의 취소를 받는다. RUNNING이 아니거나 이미 취소를 막았으면 false다.
@@ -158,6 +175,8 @@ class TaskRepository(
         updatedAt = updatedAt,
         fixNumber = fixNumber,
         cancelClosed = cancelState == "CLOSED",
+        projectId = projectId?.let { ProjectId(it) },
+        revisionId = revisionId?.let { RevisionId(it) },
     )
 
     companion object {

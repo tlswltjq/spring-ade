@@ -18,6 +18,7 @@ class PullRequestOpener(
     private val attemptRejecter: AttemptRejecter,
     private val workspaceCleaner: WorkspaceCleaner,
     private val cancelSignals: CancelSignals,
+    private val projectGate: ProjectGate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -31,6 +32,8 @@ class PullRequestOpener(
 
     // GitHub에 닿지 않으면 PUSHED로 두고 다음에 다시 한다.
     fun open(pushed: Task) {
+        // 막힌 프로젝트면 권한을 되찾을 때까지 PUSHED로 둔다.
+        if (!projectGate.isWritable(pushed.repository)) return
         val prUrl: String = try {
             findOrOpen(pushed)
         } catch (e: PullRequestRejectedException) {

@@ -36,9 +36,13 @@ class IssueAuthor(
     val login: String,
     // GitHub의 author_association. 저장소와 글쓴이의 관계다.
     val association: String,
+    // GitHub의 숫자 id. 이름은 바뀌고 남이 다시 쓸 수 있다. 지워진 계정이면 없다.
+    val id: Long? = null,
+    // 서버가 단 답이다. GitHub App으로 달면 글쓴이가 bot이라 관계로는 알 수 없다.
+    isServer: Boolean = false,
 ) {
-    // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람의 글만 agent에 넘긴다.
-    val trusted: Boolean = association in TRUSTED
+    // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람의 글과 서버가 단 답만 agent에 넘긴다.
+    val trusted: Boolean = isServer || association in TRUSTED
 
     companion object {
         private val TRUSTED: Set<String> = setOf("OWNER", "MEMBER", "COLLABORATOR")

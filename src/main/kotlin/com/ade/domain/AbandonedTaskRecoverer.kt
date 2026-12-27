@@ -16,6 +16,7 @@ class AbandonedTaskRecoverer(
     private val taskRepository: TaskRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
+    private val projectGate: ProjectGate,
     private val interruptedTaskRecoverer: InterruptedTaskRecoverer,
     private val policy: RecoveryPolicy,
     private val workspaceCleaner: WorkspaceCleaner,
@@ -61,6 +62,7 @@ class AbandonedTaskRecoverer(
 
     private fun finish(task: Task, last: AttemptRecord): Task {
         if (last.status != AttemptStatus.RUNNING) {
+            if (projectGate.isBlocked(task.repository)) return interruptedTaskRecoverer.stop(task)
             // agent는 끝났고 그 뒤의 단계를 저장하지 못했다. DB가 잠깐 끊긴 것이면 검증부터 이어 가면 된다(TaskClaimer).
             val times: Int = notSaved.merge(last.id, 1, Int::plus) ?: 1
             if (times < policy.maxInterruptions) return taskMover.move(task, TaskStatus.QUEUED)

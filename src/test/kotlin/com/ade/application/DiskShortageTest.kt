@@ -71,7 +71,7 @@ class DiskShortageTest(
         assertEquals(0, runNextAnalysis.execute())
         val id = TaskId(checkNotNull(jdbcClient.sql("select id from task").query(String::class.java).single()))
         assertEquals(5 * 1024L - 1, getTask.execute(id).wait?.disk?.free?.toMegabytes())
-        assertNotNull(getTaskBoard.execute(TaskFilter(repo = null, stage = null, page = 0)).diskShortage)
+        assertNotNull(getTaskBoard.execute(viewer = null, TaskFilter(repo = null, stage = null, page = 0)).diskShortage)
 
         workspaceManager.freeSpace = DataSize.ofGigabytes(5)
         assertNull(getTask.execute(id).wait)

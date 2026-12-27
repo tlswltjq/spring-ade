@@ -9,6 +9,7 @@ import com.ade.domain.QuotaUsage
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskWait
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import java.math.BigDecimal
 import java.time.Instant
@@ -158,6 +159,9 @@ class WaitResponse(
     val restored: Boolean,
     // 디스크가 모자라 새로 시작하지 않는다. 모자라지 않으면 null이다.
     val disk: DiskShortageResponse?,
+    // 프로젝트가 일을 맡지 않는 이유(ProjectHold). 이것이 있으면 나머지는 아직 보지 않는다. 설정 파일에 적은 저장소에는 없다.
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val project: String?,
 ) {
     companion object {
         fun from(wait: TaskWait) =
@@ -168,6 +172,7 @@ class WaitResponse(
                 wait.stoppedBy?.let { PriorTaskResponse.from(it) },
                 wait.isRestored,
                 wait.disk?.let { DiskShortageResponse(it.free.toMegabytes(), it.required.toMegabytes()) },
+                wait.hold?.name,
             )
     }
 }

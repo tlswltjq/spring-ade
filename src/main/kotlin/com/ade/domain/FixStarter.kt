@@ -17,6 +17,8 @@ class FixStarter(
     private val taskRepository: TaskRepository,
     private val taskFixRepository: TaskFixRepository,
     private val taskMover: TaskMover,
+    private val projectCatalog: ProjectCatalog,
+    private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -27,12 +29,17 @@ class FixStarter(
         val fix = TaskFix(task.id, task.fixNumber + 1, headCommit, cause, Instant.now(clock), result = null, finishedAt = null)
         return try {
             // 상태를 먼저 바꿔 작업의 행을 잠근다. 다른 일이 먼저 시작됐으면 여기서 멈춘다.
-            transactionTemplate.executeWithoutResult {
+            val started: Boolean = transactionTemplate.execute {
+                // PR을 읽는 사이에 프로젝트가 멈추거나 막혔을 수 있다.
+                if (!projectGate.lockReady(task.repository)) return@execute false
                 taskMover.startFix(task, fix.number)
                 // CI 실패는 서버가 스스로 고치는 것이라, 앞에서 쓴 금액에 이어서 센다.
                 if (cause is FixCause.ReviewRequest) taskRepository.restartBudget(task.id)
                 taskFixRepository.append(fix)
+                projectCatalog.findFor(task)?.revisionId?.let { taskRepository.pinRevision(task.id, it) }
+                true
             }
+            if (!started) return false
             log.info("PR을 고친다: task={}, commit={}, 이유={}", task.id.value, headCommit, cause.kind)
             true
         } catch (e: ActiveTaskExistsException) {

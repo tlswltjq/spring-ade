@@ -19,9 +19,19 @@ class Reply(
     // 글 앞에 둔다. agent의 글에 닫지 않은 code block이 있어도 가려지고, "/ade"로 시작하는 글이 되지도 않는다.
     val markedBody: String = "$mark\n$body"
 
+    // GitHub에서 읽은 글이 이 댓글 그대로인지. GitHub는 줄바꿈을 바꾸거나 끝의 빈칸을 뺄 수 있다.
+    fun matches(body: String): Boolean = normalize(body) == normalize(markedBody)
+
+    private fun normalize(text: String): String = text.replace("\r\n", "\n").trim()
+
     companion object {
         fun of(repository: RepositoryRef, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repository, number, body, now)
 
         const val MARK = "<!-- ade:"
+
+        // 서버가 단 댓글의 id. 아니면 null이다. 표시는 누구나 베낄 수 있으므로, 이것만으로 서버의 글이라고 믿지 않는다.
+        fun idOf(body: String): String? = MARKED.find(body)?.groupValues?.get(1)
+
+        private val MARKED = Regex("^$MARK(cmt_[0-9a-f]{32}) -->")
     }
 }

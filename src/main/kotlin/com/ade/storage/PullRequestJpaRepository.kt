@@ -14,6 +14,14 @@ interface PullRequestJpaRepository : JpaRepository<PullRequestEntity, String> {
     )
     fun findToTrack(limit: Limit): List<PullRequestEntity>
 
+    // 위와 같되 일을 맡는 프로젝트의 것만이다. 멈추거나 막힌 프로젝트의 PR은 읽지 않는다.
+    @Query(
+        "select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and (p.state = 'OPEN' or " +
+            "(p.state = 'CLOSED' and p.task_id in (select t.after_task_id from task t where t.status = 'QUEUED'))) order by p.checked_at limit :limit",
+        nativeQuery = true,
+    )
+    fun findOfReadyProjects(limit: Int): List<PullRequestEntity>
+
     @Query("select p.taskId from PullRequestEntity p join TaskEntity t on t.taskId = p.taskId where t.status = 'QUEUED' and t.fixNumber > 0 and p.state <> 'OPEN'")
     fun findEndedInQueue(): List<String>
 }

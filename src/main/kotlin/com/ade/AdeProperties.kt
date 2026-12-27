@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentResource
 import com.ade.domain.ResourceType
 import java.math.BigDecimal
@@ -31,6 +32,12 @@ class AdeProperties(
     val modelPrices: Map<String, Price> = emptyMap(),
     // 모든 화면의 위에 보여 줄 글. 예: 체험용 서버라는 안내(demo/).
     val notice: String? = null,
+    // 저장소의 등록과 로그인을 어디에 두는지. local이면 아래의 repositories와 github.token, app이면 app의 GitHub App과 DB의 프로젝트를 쓴다.
+    val mode: AdeMode = AdeMode.LOCAL,
+    // ade.mode가 app일 때만 쓴다.
+    val app: App = App(),
+    // 프로젝트가 고를 수 있는 실행 환경. 이름과 내용이다. 준비 명령은 root로 실행하므로, 화면에서 적지 않고 여기에 적은 것 가운데서만 고른다.
+    val setupProfiles: Map<String, SetupProfile> = emptyMap(),
 ) {
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
@@ -45,6 +52,31 @@ class AdeProperties(
         val taskBudgetUsd: BigDecimal = BigDecimal(5),
         // 디스크에 이보다 적게 남으면 새 작업을 시작하지 않는다. 0이면 보지 않는다.
         val minFreeDisk: DataSize = DataSize.ofGigabytes(5),
+    )
+
+    class App(
+        // 사람이 browser로 여는 이 서버의 주소. https여야 한다. 이 컴퓨터에서만 쓰면 http://localhost:8080도 된다.
+        val baseUrl: String? = null,
+        // GitHub App의 숫자 id와 주소에 나오는 이름.
+        val id: Long? = null,
+        val slug: String? = null,
+        // App의 private key(PEM) 파일. 이 컴퓨터의 다른 사용자가 읽지 못하게 둔다.
+        val privateKeyPath: Path? = null,
+        // 로그인에 쓴다.
+        val clientId: String? = null,
+        val clientSecret: String? = null,
+        // 없으면 webhook을 받지 않고, 설치가 바뀐 것을 주기마다 읽어 안다.
+        val webhookSecret: String? = null,
+        // 로그인할 수 있는 한 사람. GitHub의 숫자 id다. 이름은 바뀌고 남이 다시 쓸 수 있다.
+        val operatorId: Long? = null,
+        // 사람이 여는 GitHub의 주소. 로그인하는 곳이다.
+        val webUrl: String = "https://github.com",
+    )
+
+    class SetupProfile(
+        val image: String? = null,
+        val setup: String? = null,
+        val allowedHosts: List<String>? = null,
     )
 
     class Repository(

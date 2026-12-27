@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
 import com.ade.domain.AgentRuntime
@@ -20,6 +21,7 @@ import com.ade.domain.ModelPrices
 import com.ade.domain.Notice
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.RecoveryPolicy
+import com.ade.domain.RequestPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
@@ -36,6 +38,11 @@ import org.springframework.context.annotation.Configuration
 @EnableConfigurationProperties(AdeProperties::class)
 class AdeConfiguration {
     @Bean
+    fun adeMode(properties: AdeProperties): AdeMode = properties.mode
+
+    // DB의 프로젝트를 쓰면 DatabaseProjectCatalog다.
+    @Bean
+    @ConditionalOnLocalMode
     fun projectCatalog(properties: AdeProperties): ProjectCatalog =
         LocalProjectCatalog(
             properties.repositories.map { repository ->
@@ -98,6 +105,9 @@ class AdeConfiguration {
         byRepository = properties.repositories.mapNotNull { repository -> repository.defaultAgent?.ifBlank { null }?.let { repository.name to it } }.toMap(),
         repositories = properties.repositories.map { it.name },
     )
+
+    @Bean
+    fun requestPolicy(properties: AdeProperties): RequestPolicy = RequestPolicy(properties.mode, properties.app.operatorId)
 
     @Bean
     fun gitHubSite(properties: AdeProperties): GitHubSite = GitHubSite(properties.github.gitUrl)

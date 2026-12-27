@@ -36,7 +36,7 @@ class HttpPullRequestCommentsTest {
     fun readsRemarks() {
         answers["/repos/octo/sample/issues/3/comments"] = listOf(comment("c1", "먼저", "00:01"), comment("c2", "나중", "00:09"))
         answers["/repos/octo/sample/pulls/3/reviews"] = listOf(
-            """{"id":1,"html_url":"r1","body":"/ade 고친다","user":{"login":"octo"},"author_association":"OWNER","submitted_at":"2026-01-01T00:05:00Z","state":"COMMENTED"}""",
+            """{"id":1,"html_url":"r1","body":"/ade 고친다","user":{"login":"octo","id":7},"author_association":"OWNER","submitted_at":"2026-01-01T00:05:00Z","state":"COMMENTED"}""",
             """{"id":2,"html_url":"r2","body":"쓰는 중","user":{"login":"octo"},"author_association":"OWNER","state":"PENDING"}""",
             """{"id":3,"html_url":"r3","body":"","user":null,"author_association":"NONE","submitted_at":"2026-01-01T00:07:00Z","state":"APPROVED"}""",
         )
@@ -48,7 +48,8 @@ class HttpPullRequestCommentsTest {
             listOf("c1 00:01 null", "r1 00:05 null", "l1 00:05 a.kt:12", "l3 00:07 a.kt:null", "c2 00:09 null"),
             found.map { "${it.url} ${it.writtenAt.toString().substring(11, 16)} ${it.line?.let { line -> "${line.path}:${line.number}" }}" },
         )
-        assertEquals("ghost false", found[3].author.let { "${it.login} ${it.trusted}" })
+        assertEquals("ghost false null", found[3].author.let { "${it.login} ${it.trusted} ${it.id}" })
+        assertEquals(7, found.first { it.url == "r1" }.author.id)
     }
 
     private fun comment(url: String, body: String, time: String): String =

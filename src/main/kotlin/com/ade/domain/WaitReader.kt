@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component
 @Component
 class WaitReader(
     private val agentReader: AgentReader,
+    private val projectGate: ProjectGate,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val priorTaskReader: PriorTaskReader,
@@ -27,6 +28,7 @@ class WaitReader(
     // 기다리는 작업이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다.
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
+        projectGate.findHold(history.task.repository)?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), hold = it) }
         if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), isRestored = true)
         if (taskRepository.isBlocked(history.task.id)) {
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
@@ -44,6 +46,7 @@ class WaitReader(
     // 기다리는 분석이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다. 분석은 등록된 에이전트로만 접수한다.
     fun find(analysis: Analysis): TaskWait? {
         if (analysis.status != AnalysisStatus.QUEUED) return null
+        projectGate.findHold(analysis.repository)?.let { return TaskWait(agentRegistered = true, emptyList(), hold = it) }
         diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentRegistered = true, emptyList(), disk = it) }
         return find(listOf(agentReader.readForAnalysis(analysis.agentName)))
     }
@@ -77,6 +80,8 @@ class TaskWait(
     val isRestored: Boolean = false,
     // 디스크가 모자라 새로 시작하지 않는다. 이것이 있으면 자원은 아직 보지 않는다.
     val disk: DiskShortage? = null,
+    // 프로젝트가 일을 맡지 않는다. 이것이 있으면 나머지는 아직 보지 않는다.
+    val hold: ProjectHold? = null,
 )
 
 class TaskDetail(

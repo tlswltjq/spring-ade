@@ -11,15 +11,15 @@ class AnalysisReader(
 ) {
     fun read(id: AnalysisId): AnalysisRecord = analysisRepository.findRecord(id) ?: throw AnalysisNotFoundException()
 
-    // 분석의 목록 한 쪽. 새 것부터다.
-    fun readBoard(filter: AnalysisFilter): AnalysisBoard {
+    // 분석의 목록 한 쪽. 새 것부터다. workspaceId가 없으면(ade.mode=local) 모두 읽는다.
+    fun readBoard(workspaceId: WorkspaceId?, filter: AnalysisFilter): AnalysisBoard {
         // 다음 쪽이 있는지 알려고 하나 더 읽는다.
-        val entries: List<AnalysisEntry> = analysisRepository.findEntries(filter.undecidedOnly, AnalysisBoard.PAGE_SIZE + 1, filter.page.toLong() * AnalysisBoard.PAGE_SIZE)
-        return AnalysisBoard(analysisRepository.countUndecided(), entries.take(AnalysisBoard.PAGE_SIZE), hasNext = entries.size > AnalysisBoard.PAGE_SIZE)
+        val entries: List<AnalysisEntry> = analysisRepository.findEntries(workspaceId, filter.undecidedOnly, AnalysisBoard.PAGE_SIZE + 1, filter.page.toLong() * AnalysisBoard.PAGE_SIZE)
+        return AnalysisBoard(analysisRepository.countUndecided(workspaceId), entries.take(AnalysisBoard.PAGE_SIZE), hasNext = entries.size > AnalysisBoard.PAGE_SIZE)
     }
 
     // 에이전트의 이름 순서로, 한 에이전트에서는 새 버전부터다.
-    fun readSummaries(): List<AnalysisSummary> = analysisRepository.findSummaries()
+    fun readSummaries(workspaceId: WorkspaceId?): List<AnalysisSummary> = analysisRepository.findSummaries(workspaceId)
 
     // 실행 중에 취소를 받았는지. DB에 닿지 않아 모르면 받지 않은 것으로 보고 하던 일을 한다. 끝을 저장할 때 다시 본다(AnalysisFinisher).
     fun isCancelRequested(id: AnalysisId): Boolean = try {

@@ -10,8 +10,14 @@ class TargetRepository(
     val runtime: AgentRuntime,
     // agent가 끝나면 서버가 실행하는 검증.
     val checks: List<Check>,
+    // DB에 등록한 프로젝트와 그 설정. 설정 파일에 적은 저장소면 없다.
+    val projectId: ProjectId? = null,
+    val revisionId: RevisionId? = null,
+    // 에이전트를 적지 않은 일을 맡을 에이전트. 프로젝트의 설정에 적었을 때만 있다.
+    val agent: String? = null,
+    val analyst: String? = null,
 ) {
-    val ref: RepositoryRef = RepositoryRef(name)
+    val ref: RepositoryRef = RepositoryRef(name, projectId)
 
     init {
         require(name.isNotBlank()) { "ade.repositories의 name이 비어 있습니다." }

@@ -16,6 +16,8 @@ import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.MigrationConflictException
+import com.ade.domain.MigrationRunningException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
@@ -23,6 +25,7 @@ import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionAlreadyAnsweredException
 import com.ade.domain.QuestionNotFoundException
 import com.ade.domain.QuestionsUnansweredException
+import com.ade.domain.RecordNotMigratedException
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
@@ -89,6 +92,12 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    // 설정 파일로 쓰던 때의 기록이고 아직 프로젝트로 옮기지 않았다(ApplyMigration).
+    RECORD_NOT_MIGRATED("ADE-041", HttpStatus.CONFLICT, "프로젝트로 옮기지 않은 기록은 볼 수만 있습니다. 먼저 프로젝트로 옮겨 주세요."),
+    // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
+    MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
+    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -127,6 +136,9 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is RecordNotMigratedException -> RECORD_NOT_MIGRATED
+            is MigrationRunningException -> MIGRATION_RUNNING
+            is MigrationConflictException -> MIGRATION_CONFLICT
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
