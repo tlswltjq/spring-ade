@@ -13,9 +13,10 @@ class FailedCheckRecorder(
     private val taskMover: TaskMover,
     private val policy: FixPolicy,
 ) {
-    // reason은 사람이 읽을 이유고, output은 다음 agent가 읽을 실패한 검증과 그 출력이다.
+    // reason은 사람이 읽을 이유고, output은 다음 agent가 읽을 실패한 검증과 그 출력이다. 실행하기 전에 걸렸으면 verification이 없다.
     @Transactional
-    fun record(attempt: TaskAttempt, task: Task, reason: String, output: String) {
+    fun record(attempt: TaskAttempt, task: Task, reason: String, output: String, verification: Verification? = null) {
+        taskAttemptRepository.saveVerification(attempt.id, verification)
         taskAttemptRepository.reject(attempt.id, reason, checkFailure = output)
         when {
             countFailures(task) <= policy.maxFixes -> taskMover.move(task, TaskStatus.QUEUED)

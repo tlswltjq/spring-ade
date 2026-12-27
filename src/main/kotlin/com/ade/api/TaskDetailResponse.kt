@@ -9,6 +9,7 @@ import com.ade.domain.QuotaUsage
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskWait
+import com.ade.domain.Verification
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import java.math.BigDecimal
@@ -142,8 +143,10 @@ class AttemptResponse(
     // 읽지 못했으면 null이다.
     val usage: UsageResponse?,
     val quotas: List<QuotaResponse>,
-    // 서버가 실행해 통과한 검증.
+    // 서버가 실행해 통과한 검증. 하나라도 통과하지 못했으면 비어 있다.
     val checks: List<CheckResponse>,
+    // 서버가 검증한 기록. 아직 검증하지 않았거나 이 기록을 남기기 전의 시도면 null이다.
+    val verification: AttemptVerificationResponse?,
 ) {
     companion object {
         fun from(attempt: AttemptRecord) = AttemptResponse(
@@ -167,6 +170,7 @@ class AttemptResponse(
             usage = attempt.usage?.let { usage -> UsageResponse(usage.complete, usage.models.map { ModelUsageResponse.from(it) }) },
             quotas = attempt.quotas.map { QuotaResponse.from(it) },
             checks = attempt.checks.map { CheckResponse(it.directory, it.command) },
+            verification = attempt.verification?.let { AttemptVerificationResponse.from(it) },
         )
     }
 }
@@ -234,6 +238,29 @@ class UnavailableResourceResponse(
 class CheckResponse(
     val directory: String,
     val command: String,
+)
+
+class AttemptVerificationResponse(
+    val verifiedAt: Instant,
+    val changedFiles: Int,
+    // 실행할 검증이 하나도 없었으면 그 이유. NONE_CONFIGURED, NO_MATCH, NO_CHANGES 가운데 하나다.
+    val skip: String?,
+    // 실행하려던 것 모두다. 실행하려던 순서다.
+    val checks: List<CheckRecordResponse>,
+) {
+    companion object {
+        fun from(verification: Verification) = with(verification) {
+            AttemptVerificationResponse(verifiedAt, changedFiles, skip?.name, checks.map { CheckRecordResponse(it.directory, it.command, it.outcome.name, it.reason) })
+        }
+    }
+}
+
+class CheckRecordResponse(
+    val directory: String,
+    val command: String,
+    // PASSED, FAILED, SKIPPED, NOT_RUN 가운데 하나.
+    val outcome: String,
+    val reason: String?,
 )
 
 class UsageResponse(
