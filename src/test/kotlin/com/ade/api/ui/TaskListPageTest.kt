@@ -31,7 +31,7 @@ class TaskListPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -48,6 +48,7 @@ class TaskListPageTest(
         insert(9, "CANCELED")
         insert(10, "FAILED", pullRequest = "OPEN")
         insert(11, "FAILED", repo = "octo/other")
+        insert(12, "ASKED", repo = "octo/other")
 
         val page: Page = client.get("/ui/tasks")
         assertEquals(200, page.response.statusCode())
@@ -59,17 +60,17 @@ class TaskListPageTest(
         // 저장소의 이름 뒤에 첫 단계가 이어진다. 끝난 것은 저장소의 줄에 없다.
         val rows: List<String> = page.lines.takeWhile { it != "모든 저장소" }
         assertEquals(
-            listOf("작업", "octo/other 대기 0", "실행 중 0", "검토할 PR 0", "실패 1", "octo/sample 대기 1", "실행 중 2", "검토할 PR 2", "실패 1"), rows,
+            listOf("작업", "octo/other 대기 0", "실행 중 0", "답할 질문 1", "검토할 PR 0", "실패 1", "octo/sample 대기 1", "실행 중 2", "답할 질문 0", "검토할 PR 2", "실패 1"), rows,
         )
-        assertEquals("전체 11 대기 1 실행 중 2 검토할 PR 2 실패 2 끝남 4", page.line("전체"))
+        assertEquals("전체 12 대기 1 실행 중 2 답할 질문 1 검토할 PR 2 실패 2 끝남 4", page.line("전체"))
         assertEquals(
             listOf("병합됨", "PR 닫힘", "바꿀 것 없음", "취소됨"),
             (6..9).map { issue -> page.lines.single { " #$issue " in it }.substringBefore(" octo/") },
         )
         // 센 것과 거른 것이 같다.
         assertEquals(
-            listOf("대기" to listOf(1), "실행 중" to listOf(2, 3), "검토할 PR" to listOf(4, 5), "실패" to listOf(10, 11), "끝남" to listOf(6, 7, 8, 9)),
-            listOf("대기", "실행 중", "검토할 PR", "실패", "끝남").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
+            listOf("대기" to listOf(1), "실행 중" to listOf(2, 3), "답할 질문" to listOf(12), "검토할 PR" to listOf(4, 5), "실패" to listOf(10, 11), "끝남" to listOf(6, 7, 8, 9)),
+            listOf("대기", "실행 중", "답할 질문", "검토할 PR", "실패", "끝남").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
         )
     }
 
@@ -81,7 +82,7 @@ class TaskListPageTest(
         insert(3, "FAILED", repo = "octo/other")
 
         val repo: Page = client.get(client.get("/ui/tasks").href("repo-octo/sample"))
-        assertEquals("전체 2 대기 1 실행 중 0 검토할 PR 0 실패 1 끝남 0", repo.line("전체"))
+        assertEquals("전체 2 대기 1 실행 중 0 답할 질문 0 검토할 PR 0 실패 1 끝남 0", repo.line("전체"))
         val failed: Page = client.get(repo.href("stage-실패"))
         assertEquals("실패 #2 기본 에이전트 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))
@@ -93,6 +94,7 @@ class TaskListPageTest(
     @Test
     @DisplayName("앞의 작업을 기다리는 것, 실패한 이유, CI, PR을 고치는 것을 함께 보여 준다")
     fun showsNotes() {
+        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title, read_at) values ('octo/sample', 1, '<i>첫</i> 이슈', now(6)), ('octo/other', 3, '다른 저장소의 것', now(6))").update()
         insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
         insert(2, "QUEUED", after = 1)
         insert(3, "PR_OPENED", pullRequest = "MERGED", ci = "PASSED")
@@ -104,7 +106,7 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = page.lines.single { " #$issue " in it }
-        assertEquals("검토할 PR octo/sample #1 PR 101 CI 실패 기본 에이전트 방금", row(1))
+        assertEquals("검토할 PR octo/sample #1 <i>첫</i> 이슈 PR 101 CI 실패 기본 에이전트 방금", row(1))
         assertEquals("대기 octo/sample #2 앞의 작업을 기다림 기본 에이전트 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
         assertEquals("병합됨 octo/sample #3 PR 103 기본 에이전트 방금", row(3))

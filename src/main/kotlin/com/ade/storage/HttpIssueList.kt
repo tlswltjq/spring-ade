@@ -1,6 +1,5 @@
 package com.ade.storage
 
-import com.ade.ConditionalOnAppMode
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueList
@@ -18,7 +17,6 @@ import org.springframework.web.client.RestClient
 
 // GitHub REST API로 이슈의 목록을 읽는다.
 @Component
-@ConditionalOnAppMode
 class HttpIssueList(
     // worker를 끈 서버에는 없을 수 있다. 그래도 다른 화면은 열려야 한다.
     private val gitHub: ObjectProvider<GitHubApi>,

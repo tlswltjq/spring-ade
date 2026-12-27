@@ -42,10 +42,14 @@ class ProjectWorkRepository(
             .param("ids", ids.map { it.value }).query { row, _ -> ProjectId(row.getString("project_id")) to row.getInt("size") }.list().toMap()
 
     // 마지막으로 바뀐 것부터다.
-    fun findTasks(id: ProjectId, stage: TaskStage?, size: Int, offset: Long): List<TaskId> = tasks(
-        "select t.id from task t where t.project_id = :id and (${stage?.let { condition(it) } ?: "true"}) order by t.updated_at desc, t.id desc limit :size offset :offset",
-        mapOf("id" to id.value, "size" to size, "offset" to offset),
-    )
+    fun findTasks(id: ProjectId, stage: TaskStage?, size: Int, offset: Long): List<TaskId> = findTasks(listOf(id), stage, size, offset)
+
+    fun findTasks(ids: List<ProjectId>, stage: TaskStage?, size: Int, offset: Long): List<TaskId> =
+        if (ids.isEmpty()) emptyList()
+        else tasks(
+            "select t.id from task t where t.project_id in (:ids) and (${stage?.let { condition(it) } ?: "true"}) order by t.updated_at desc, t.id desc limit :size offset :offset",
+            mapOf("ids" to ids.map { it.value }, "size" to size, "offset" to offset),
+        )
 
     // PR을 연 작업. 열린 PR부터, 그 안에서는 새로 연 것부터다.
     fun findTasksWithPullRequest(id: ProjectId, size: Int, offset: Long): List<TaskId> = tasks(

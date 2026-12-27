@@ -3,6 +3,7 @@ package com.ade.application
 import com.ade.domain.AutoMergeReader
 import com.ade.domain.InquiryDesk
 import com.ade.domain.InquirySubject
+import com.ade.domain.IssueTitles
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
 import com.ade.domain.TaskDetail
@@ -25,6 +26,7 @@ class GetTask(
     private val taskFixReader: TaskFixReader,
     private val autoMergeReader: AutoMergeReader,
     private val inquiryDesk: InquiryDesk,
+    private val issueTitles: IssueTitles,
 ) {
     @Transactional(readOnly = true)
     fun execute(id: TaskId, viewer: Viewer? = null): TaskDetail {
@@ -32,7 +34,7 @@ class GetTask(
         val history: TaskHistory = taskReader.readHistory(id)
         return TaskDetail(
             history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task),
-            inquiryDesk.findAll(InquirySubject.OfTask(id)),
+            inquiryDesk.findAll(InquirySubject.OfTask(id)), issueTitles.findAll(listOf(history.task))[id],
         )
     }
 }

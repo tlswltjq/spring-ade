@@ -1,11 +1,15 @@
 package com.ade.api.ui
 
+import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
 import com.ade.domain.TaskStage
+import com.ade.domain.TaskSummary
 
 // 프로젝트의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class ProjectListPage(
+    val ongoing: OngoingTasks,
     val projects: List<ProjectCard>,
     // 보관한 것. 따로 아래에 둔다.
     val archived: List<ProjectCard>,
@@ -13,9 +17,11 @@ class ProjectListPage(
     val hasOldRecords: Boolean,
 ) {
     companion object {
-        fun of(summaries: List<ProjectSummary>, hasOldRecords: Boolean): ProjectListPage {
+        fun of(summaries: List<ProjectSummary>, tasks: List<TaskSummary>, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
+            val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
             val (archived: List<ProjectSummary>, projects: List<ProjectSummary>) = summaries.partition { it.project.state == ProjectState.ARCHIVED }
-            return ProjectListPage(projects.map { ProjectCard.of(it) }, archived.map { ProjectCard.of(it) }, hasOldRecords)
+            fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, marks.getValue(summary.project.id).hue)
+            return ProjectListPage(OngoingTasks.of(summaries, tasks, site, times), projects.map { cardOf(it) }, archived.map { cardOf(it) }, hasOldRecords)
         }
     }
 }
@@ -24,6 +30,8 @@ class ProjectCard(
     val id: String,
     val name: String,
     val href: String,
+    // 위의 작업과 같은 색(ProjectMark).
+    val hue: Int,
     // 공개나 비공개.
     val visibility: String,
     val badge: Badge,
@@ -32,9 +40,9 @@ class ProjectCard(
     val cells: List<StageCell>,
 ) {
     companion object {
-        fun of(summary: ProjectSummary): ProjectCard = with(summary.project) {
+        fun of(summary: ProjectSummary, hue: Int): ProjectCard = with(summary.project) {
             ProjectCard(
-                id.value, repository.name, "/ui/projects/${id.value}", repository.visibility, state.badge,
+                id.value, repository.name, "/ui/projects/${id.value}", hue, repository.visibility, state.badge,
                 note = when (state) {
                     ProjectState.DRAFT -> "설정을 확인해야 일을 맡습니다."
                     ProjectState.BLOCKED -> blockedReason

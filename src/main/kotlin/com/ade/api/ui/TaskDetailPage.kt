@@ -32,6 +32,8 @@ class TaskDetailPage(
     val repoHref: String,
     val issue: Int,
     val issueHref: String,
+    // 이슈의 제목. 모르면 없다.
+    val title: String?,
     val scope: String?,
     val badge: Badge,
     // 취소를 받아 멈추는 중이다.
@@ -67,6 +69,7 @@ class TaskDetailPage(
                 repoHref = TaskListPage.href(repo, null),
                 issue = issueNumber,
                 issueHref = site.issue(repo, issueNumber),
+                title = detail.title,
                 scope = scope,
                 badge = Badge.of(status, detail.pullRequest?.state),
                 canceling = cancelRequested,

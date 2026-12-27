@@ -95,4 +95,6 @@ class TaskDetail(
     val autoMerge: AutoMergeState?,
     // 사람에게 물은 것. 물은 차례다.
     val inquiries: List<Inquiry>,
+    // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
+    val title: String?,
 )

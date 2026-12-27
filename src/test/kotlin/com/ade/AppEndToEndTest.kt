@@ -104,6 +104,8 @@ class AppEndToEndTest(
         // 첫 저장소의 작업이 도는 동안 서버를 다시 켜지 않고 다른 저장소를 더한다. 하던 작업은 그대로 돌고, 끝나면 새 저장소의 일을 한다.
         val slow: String = press(open("$home/issues/3"), "task-submit").response.uri().path
         waitFor(slow) { "실행 중" in it.text }
+        // 첫 화면에 어느 저장소의 어떤 이슈인지 보인다. 화면에서 연 적이 없는 이슈의 제목은 서버가 스스로 읽는다.
+        waitFor("/ui/projects") { page -> listOf("first #3 제목 실행 중", "first #2 제목 검토할 PR").all { row -> page.lines.any { it.startsWith(row) } } }
         val other: String = press(open("/ui/projects/import"), "import-${second.id}").response.uri().path.removeSuffix("/settings")
         press(open("$other/settings"), "save")
         waitFor(other) { "이슈를 골라" in it.text }

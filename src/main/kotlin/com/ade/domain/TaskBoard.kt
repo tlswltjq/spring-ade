@@ -28,6 +28,15 @@ enum class TaskStage {
     }
 }
 
+// 끝나지 않은 작업을 첫 화면에 모아 보여 줄 때의 단계.
+object OngoingStages {
+    // 지금 도는 것, 사람이 볼 것, 기다리는 것의 차례다.
+    val ORDER: List<TaskStage> = listOf(TaskStage.RUNNING, TaskStage.QUESTION, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
+
+    // 단계마다 보여 줄 수.
+    const val MAX_TASKS = 10
+}
+
 // 저장소마다 그 단계인 작업의 수. 하나도 없는 것은 나오지 않는다.
 class StageCount(
     val repo: String,
@@ -44,6 +53,8 @@ class TaskSummary(
     val blocker: PriorTask?,
     // 프로젝트의 화면에서만 채운다(AutoMergeReader).
     val autoMerge: AutoMergeState? = null,
+    // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
+    val title: String? = null,
 ) {
     val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
 }

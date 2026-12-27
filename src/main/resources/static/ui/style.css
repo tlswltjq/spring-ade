@@ -61,7 +61,7 @@ section + section { margin-top: 32px; }
 .repos > li + li { border-top: 1px solid var(--line); }
 .repos .name { font-weight: 600; color: var(--text); }
 .repos .selected .name::after { content: " (보는 중)"; font-weight: 400; color: var(--muted); }
-.counts { display: grid; grid-template-columns: repeat(4, 7.5em); gap: 4px 0; }
+.counts { display: grid; grid-template-columns: repeat(5, 7.5em); gap: 4px 0; }
 .counts a { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .counts .zero, .counts .zero strong { color: var(--muted); font-weight: 400; }
 .counts strong { font-variant-numeric: tabular-nums; min-width: 1.2em; }
@@ -96,6 +96,32 @@ td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top;
 
 .pages { display: flex; gap: 16px; margin-top: 12px; }
 
+/* 여러 프로젝트를 구분하는 색. 상태의 점과 헷갈리지 않게 네모다. */
+.mark::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--hue); }
+.tasks .project { white-space: nowrap; }
+.tasks .project .mark { color: var(--text); }
+.tasks .project + .what { width: 45%; }
+.tasks .project ~ .state { white-space: normal; min-width: 9em; }
+.counts.row { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-bottom: 12px; }
+.hue-0 { --hue: #7c4dcc; }
+.hue-1 { --hue: #0f8a8a; }
+.hue-2 { --hue: #c8591a; }
+.hue-3 { --hue: #4453c9; }
+.hue-4 { --hue: #c43c86; }
+.hue-5 { --hue: #6f7212; }
+.hue-6 { --hue: #8a5a3c; }
+.hue-7 { --hue: #5b6b7c; }
+@media (prefers-color-scheme: dark) {
+  .hue-0 { --hue: #a98bee; }
+  .hue-1 { --hue: #3fbdbb; }
+  .hue-2 { --hue: #f08a4b; }
+  .hue-3 { --hue: #8d99f5; }
+  .hue-4 { --hue: #ee7db5; }
+  .hue-5 { --hue: #b9b93f; }
+  .hue-6 { --hue: #c9986f; }
+  .hue-7 { --hue: #9fb0c2; }
+}
+
 /* 좁은 화면에서는 표의 한 줄을 묶음 하나로 쌓는다. */
 @media (max-width: 720px) {
   .top { padding: 12px 16px; flex-wrap: wrap; }
@@ -107,7 +133,9 @@ td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top;
   .tasks td { padding: 0; border: 0; }
   .tasks .none { display: none; }
   .counts { grid-template-columns: repeat(2, 8.5em); }
-  .tasks .what { width: 100%; order: -1; }
+  .tasks .what, .tasks .project + .what { width: 100%; order: -1; }
+  .tasks .project { width: 100%; order: -2; }
+  .tasks .project ~ .state { min-width: 0; }
 }
 
 /* 작업 상세 */
@@ -213,7 +241,7 @@ button:disabled { color: var(--muted); background: var(--page); border-color: va
 .card-head .muted { white-space: nowrap; }
 .list-head.spaced { margin-bottom: 8px; }
 .cards .counts { grid-template-columns: repeat(2, 1fr); margin-top: 12px; }
-.counts.wide { grid-template-columns: repeat(5, 8.5em); margin-bottom: 12px; }
+.counts.wide { grid-template-columns: repeat(6, 8.5em); margin-bottom: 12px; }
 .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 16px; }
 .steps > li + li { border-top: 1px solid var(--line); }

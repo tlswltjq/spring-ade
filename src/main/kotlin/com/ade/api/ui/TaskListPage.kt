@@ -80,6 +80,8 @@ class TaskRow(
     val id: String,
     val repo: String,
     val issue: Int,
+    // 이슈의 제목. 모르면 없다.
+    val title: String?,
     val scope: String?,
     // 지시의 첫 줄. 없으면 이슈 전체를 지시 없이 맡겼다.
     val instruction: String?,
@@ -91,11 +93,12 @@ class TaskRow(
     val updated: Moment,
 ) {
     companion object {
-        fun of(summary: TaskSummary, site: GitHubSite, times: Times): TaskRow = with(summary.task) {
+        fun of(summary: TaskSummary, site: GitHubSite, times: Times, showsTitle: Boolean = true): TaskRow = with(summary.task) {
             TaskRow(
                 id = id.value,
                 repo = repo,
                 issue = issueNumber,
+                title = summary.title.takeIf { showsTitle },
                 scope = scope,
                 instruction = instruction?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 agent = agentName,
