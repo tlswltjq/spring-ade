@@ -419,7 +419,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | --- | --- | --- |
 | 저장소, 검증 명령, 자원 | `ade-local.yml` | 고친 뒤 `./gradlew preflight`를 돌리고 서버를 다시 켠다 |
 | 함께 실행하는 수 | `ade-local.yml`의 `ade.worker.concurrency`와 API key 자원의 `concurrency` | 둘 다 올려야 한다. 구독은 늘 하나다. memory는 `ade.container.memory`만큼씩 더 든다 |
-| 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
+| 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents/<이름>/edit`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
 | agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
 | 지시를 적는 칸, Goal의 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
@@ -496,6 +496,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
+| 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸 하나로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
+| 에이전트는 서버에 하나씩이지만, 쓰는 곳과 기다리는 수는 보는 사람의 작업 공간만 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 다른 작업 공간의 저장소 이름이 새면 안 된다. 그래서 보이는 수가 서버 전체의 수보다 적을 수 있다 | `AgentReachReader` |
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
 | 이슈의 목록은 저장하지 않고 열 때마다 GitHub에서 읽는다. 스스로 새로 고치지 않는다. 한 번에 1000개까지만 본다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 맞춰 둘 것이 늘지 않는다. 5초마다 읽으면 호출 한도를 쓴다 | `HttpIssueList` |
