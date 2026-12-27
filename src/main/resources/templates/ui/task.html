@@ -42,6 +42,8 @@
         </ol>
       </section>
 
+      <th:block th:replace="~{ui/evidence :: section(${task})}"></th:block>
+
       <section th:if="${task.instruction != null}">
         <h2>Instruction</h2>
         <pre id="instruction" class="prose" th:text="${task.instruction}">지시</pre>
@@ -105,7 +107,7 @@
       <div class="body">
         <th:block th:if="${attempt.failureReason != null}"><h3>Reason</h3><pre th:id="|attempt-${attempt.number}-failure|" th:text="${attempt.failureReason}">이유</pre></th:block>
         <th:block th:if="${attempt.finalResponse != null}"><h3>Final response</h3><pre th:id="|attempt-${attempt.number}-response|" class="prose" th:text="${attempt.finalResponse}">응답</pre></th:block>
-        <th:block th:unless="${attempt.checks.isEmpty()}"><h3>Checks passed</h3><ul><li th:each="check : ${attempt.checks}"><code th:text="${check}">auth: ./gradlew unitTest</code></li></ul></th:block>
+        <th:block th:if="${attempt.checks != null}"><h3>Checks</h3><th:block th:replace="~{ui/evidence :: checks(${attempt.checks})}"></th:block></th:block>
         <th:block th:unless="${attempt.models.isEmpty()}">
           <h3>Tokens</h3>
           <div th:id="|attempt-${attempt.number}-usage|" class="scroll">

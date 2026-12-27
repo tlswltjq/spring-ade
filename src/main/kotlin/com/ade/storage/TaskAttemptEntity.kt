@@ -98,6 +98,16 @@ class TaskAttemptEntity(
 
     @Column(name = "fix_number", nullable = false)
     val fixNumber: Int = 0,
+
+    // 서버가 검증한 때. 하지 않았거나 적기 전의 시도면 아래의 둘까지 없다.
+    @Column(name = "verified_at")
+    var verifiedAt: Instant? = null,
+
+    @Column(name = "changed_files")
+    var changedFiles: Int? = null,
+
+    @Column(name = "check_skip", length = 20)
+    var checkSkip: String? = null,
 ) {
     @ElementCollection
     @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])

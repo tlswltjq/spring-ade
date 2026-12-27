@@ -89,6 +89,8 @@ class ProjectIssue(
     val analysisReadiness: WorkReadiness,
     // 먼저 끝나야 할 작업으로 고를 수 있는, 아직 끝나지 않은 작업.
     val priors: List<TaskSummary>,
+    // 고친 것을 확인할 명령. 지금 활성화한 설정의 것이고, 활성화하지 않았으면 없다.
+    val checks: List<Check>?,
 )
 
 // 프로젝트의 작업이나 PR의 목록 한 쪽.

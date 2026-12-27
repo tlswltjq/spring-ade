@@ -49,6 +49,16 @@
           <p id="task-after-hint" class="hint">고른 작업의 PR이 병합된 뒤에 시작합니다.</p>
         </div>
       </details>
+      <th:block th:if="${page.checks != null}">
+        <p class="hint" id="task-checks" th:if="${page.checks.isEmpty()}">Checks: 정해 둔 검증 명령이 없습니다. 고친 것을 확인하지 않은 채 PR을 엽니다.</p>
+        <details id="task-checks" th:unless="${page.checks.isEmpty()}">
+          <summary id="task-checks-summary" th:text="|Checks (${page.checks.size()})|">Checks (2)</summary>
+          <div>
+            <p class="hint">에이전트가 끝나면 바뀐 파일에 맞는 것을 ADE가 실행합니다. 맞는 것이 없으면 확인하지 않은 채 PR을 엽니다.</p>
+            <ul class="commands"><li th:each="check : ${page.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">Entire repository</span></li></ul>
+          </div>
+        </details>
+      </th:block>
       <div class="actions"><button id="task-submit" class="primary" th:disabled="${page.taskForm.blocked != null}" th:attr="aria-describedby=${page.taskForm.blocked != null} ? 'task-blocked'">Run task</button></div>
     </form>
   </section>
