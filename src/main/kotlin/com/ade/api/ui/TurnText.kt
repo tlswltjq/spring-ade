@@ -28,10 +28,12 @@ val Turn.who: String?
 // 사람이 할 일. 사람의 차례(Mover.PERSON)인 작업에만 부른다.
 fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.ANSWER -> ANSWER
-    Turn.RETRY -> RETRY
+    Turn.RETRY -> if (summary.turn.writable) "실패한 작업을 다시 시도하거나 그만두세요" else "프로젝트를 다시 쓸 수 있게 하거나 실패한 작업을 그만두세요"
     Turn.BLOCKS -> when {
+        !summary.turn.writable -> "프로젝트를 다시 쓸 수 있게 하거나 기다리는 작업을 취소해 주세요"
         summary.pullRequest?.state == PullRequestState.CLOSED -> "닫은 PR을 다시 열거나 기다리는 작업을 취소해 주세요"
-        summary.task.status == TaskStatus.FAILED -> RETRY
+        // 그만둬도 기다리는 작업은 그대로다.
+        summary.task.status == TaskStatus.FAILED -> "실패한 작업을 다시 시도하거나 기다리는 작업을 취소해 주세요"
         else -> "취소한 작업을 다시 시도하거나 기다리는 작업도 취소해 주세요"
     }
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
@@ -43,7 +45,6 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
 }
 
 const val ANSWER = "질문에 답해 주세요"
-private const val RETRY = "실패한 작업을 다시 시도하거나 그만두세요"
 
 // 사람이 정할 것이 남은 분석에서 할 일. 제안을 냈으면 그것부터고, 질문만 냈으면 답한 뒤 다시 분석하게 해야 한다.
 fun askOf(analysis: AnalysisEntry): String = when {

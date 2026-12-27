@@ -242,6 +242,50 @@ class TurnTest(
     }
 
     @Test
+    @DisplayName("막혔거나 접근을 잃은 프로젝트의 멈춘 작업에는 거절될 다시 시도를 보여 주지 않는다. 할 수 있는 것과 프로젝트를 풀 길만 말한다")
+    fun hidesRefusedRetry() {
+        val blocked: Project = projects.create(viewer, ProjectState.BLOCKED)
+        val lost: Project = projects.create(viewer)
+        jdbcClient.sql("update github_repository set has_access = false where id = ?").param(lost.repository.id).update()
+        listOf(blocked, lost).forEach { project ->
+            val failed: String = insert(project, "FAILED")
+            val canceled: String = insert(project, "CANCELED").also { insert(project, "QUEUED", after = it) }
+            val closed: String = insert(project, "PR_OPENED").also { pullRequest(it, state = "CLOSED") }.also { insert(project, "QUEUED", after = it) }
+            val inbox: Page = client.get("/ui/inbox")
+            listOf(failed, canceled).forEach { assertFalse("id=\"$it-retry\"" in inbox.html || "id=\"retry\"" in client.get("/ui/tasks/$it").html, project.state.name) }
+            assertFalse("id=\"$closed-reassign\"" in inbox.html || "id=\"reassign\"" in client.get("/ui/tasks/$closed").html)
+            assertTrue("id=\"$failed-dismiss\"" in inbox.html && "id=\"$canceled-cancel-blocked\"" in inbox.html && "id=\"$closed-cancel-blocked\"" in inbox.html)
+        }
+        val home: Page = client.get("/ui/projects")
+        assertTrue(home.lines.any { it.startsWith("프로젝트를 다시 쓸 수 있게 하거나") } && "다시 시도" !in home.text, home.text)
+    }
+
+    @Test
+    @DisplayName("새로 맡긴 일이 끝난 옛 실패를 뒤의 작업이 기다리면, 그만두기가 아니라 다시 시도나 뒤의 작업의 취소를 말한다")
+    fun asksToUnblockReplacedFailure() {
+        val project: Project = projects.create(viewer)
+        val left: String = insert(project, "FAILED", minutesAgo = 10)
+        insert(project, "NO_CHANGES", issue = issue)
+        insert(project, "QUEUED", after = left)
+        val home: Page = client.get("/ui/projects")
+        assertTrue(home.lines.any { it.startsWith("실패한 작업을 다시 시도하거나 기다리는 작업을 취소해 주세요") }, home.text)
+        assertFalse("id=\"$left-dismiss\"" in client.get("/ui/inbox").html)
+    }
+
+    @Test
+    @DisplayName("멈춘 작업이 다른 멈춘 작업을 기다려도 그 뒤의 작업은 한 번만 센다")
+    fun countsStuckOnce() {
+        val project: Project = projects.create(viewer)
+        val middle: String = insert(project, "QUEUED", after = insert(project, "CANCELED")).also { pullRequest(it, state = "CLOSED") }
+        val behind: String = insert(project, "QUEUED", after = middle)
+        insert(project, "QUEUED", after = behind)
+        val counts: InboxCounts = inboxReader.count(viewer.workspaceId)
+        assertEquals(2, counts.turns[Turn.STUCK])
+        assertEquals(2, turnRepository.findAll(listOf(TaskId(middle))).getValue(TaskId(middle)).blocking)
+        assertEquals(1, Regex("id=\"$behind\"").findAll(client.get("/ui/projects").html).count())
+    }
+
+    @Test
     @DisplayName("닫은 PR을 기다리는 작업이 있으면 PR을 다시 열거나 새로 맡기는 길을 보여 준다. 나눠 맡긴 작업이면 새로 맡기는 길은 없다")
     fun leadsFromClosedPullRequest() {
         val project: Project = projects.create(viewer)

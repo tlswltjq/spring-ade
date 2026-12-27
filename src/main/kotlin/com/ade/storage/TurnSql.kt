@@ -6,13 +6,15 @@ import com.ade.domain.Turn
 // 작업마다 지금 누구 차례인지(Turn)를 정하는 식. 화면마다 따로 정하면 서로 다른 말을 하므로 여기에만 둔다.
 // Turn을 더할 때는 rulesOf에 줄을 넣고, 끝난 작업에도 있을 수 있는 것이면 LIVE에서도 찾게 한다. since는 domain의 TaskSummary.since와 같아야 한다.
 object TurnSql {
-    // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 맨 앞에서 멈춘 작업(root). 뒤의 뒤까지 있다. 작업이 기다리는 작업은 하나라 id마다 한 줄이다.
+    // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 그래서 id마다 한 줄이다.
+    // queued의 distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
     const val STUCK =
         """
-        recursive stuck (id, root, goal_id) as (
+        recursive queued (id, after_task_id, goal_id) as (select distinct t.id, t.after_task_id, t.goal_id from ${TaskSql.WAITING} and t.after_task_id is not null and not ${TaskSql.PRIOR_STOPPED}),
+        stuck (id, root, goal_id) as (
           select t.id, prior.id, t.goal_id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_STOPPED}
            union distinct
-          select t.id, stuck.root, t.goal_id from stuck join task t on t.after_task_id = stuck.id where t.status = 'QUEUED'
+          select t.id, stuck.root, t.goal_id from stuck join queued t on t.after_task_id = stuck.id
         )
         """
 
@@ -55,13 +57,17 @@ object TurnSql {
     // 위에서부터 처음 맞는 것이다. 맞는 것이 없으면 ENDED다. local이면(ade.mode=local) 프로젝트가 없어 언제나 일을 맡는다.
     fun turnOf(local: Boolean): String = rulesOf(local).joinToString(" ", "case ", " else '${Turn.ENDED}' end") { (condition, turn) -> "when $condition then '$turn'" }
 
+    // domain의 ProjectStanding.isWritable과 같아야 한다.
+    fun writable(local: Boolean): String = if (local) "true" else "coalesce(place.state in ('READY', 'PAUSED') and $ACCESSIBLE, false)"
+
+    private const val ACCESSIBLE = "place_repository.has_access and place_installation.status = 'ACTIVE'"
+
     private fun rulesOf(local: Boolean): List<Pair<String, Turn>> {
         // 보관한 프로젝트의 것과 프로젝트로 옮기지 않은 기록은 볼 수만 있다.
         val frozen: String = if (local) "false" else "coalesce(place.state = 'ARCHIVED', true)"
-        // domain의 ProjectStanding.isReady, isWritable과 같아야 한다.
-        val accessible = "place_repository.has_access and place_installation.status = 'ACTIVE'"
-        val ready: String = if (local) "true" else "coalesce(place.state = 'READY' and $accessible, false)"
-        val writable: String = if (local) "true" else "coalesce(place.state in ('READY', 'PAUSED') and $accessible, false)"
+        // domain의 ProjectStanding.isReady와 같아야 한다.
+        val ready: String = if (local) "true" else "coalesce(place.state = 'READY' and $ACCESSIBLE, false)"
+        val writable: String = writable(local)
         return listOf(
             "$frozen and $OVER" to Turn.ENDED,
             frozen to Turn.PAUSED,

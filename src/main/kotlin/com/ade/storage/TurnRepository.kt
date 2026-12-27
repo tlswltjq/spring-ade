@@ -14,15 +14,16 @@ class TurnRepository(
     mode: AdeMode,
 ) {
     private val turn: String = TurnSql.turnOf(local = mode == AdeMode.LOCAL)
+    private val writable: String = TurnSql.writable(local = mode == AdeMode.LOCAL)
 
     fun findAll(ids: List<TaskId>): Map<TaskId, TaskTurn> =
         if (ids.isEmpty()) emptyMap()
         else jdbcClient.sql(
             """
             with ${TurnSql.STUCK}
-            select t.id, $turn as turn, ${TurnSql.BLOCKING} as blocking from task t ${TurnSql.JOINS} where t.id in (:ids)
+            select t.id, $turn as turn, ${TurnSql.BLOCKING} as blocking, $writable as writable from task t ${TurnSql.JOINS} where t.id in (:ids)
             """,
-        ).param("ids", ids.map { it.value }).query { row, _ -> TaskId(row.getString("id")) to TaskTurn(Turn.valueOf(row.getString("turn")), row.getInt("blocking")) }.list().toMap()
+        ).param("ids", ids.map { it.value }).query { row, _ -> TaskId(row.getString("id")) to TaskTurn(Turn.valueOf(row.getString("turn")), row.getInt("blocking"), row.getBoolean("writable")) }.list().toMap()
 
     // 멈춘 작업 때문에 시작하지 못하는 작업. 뒤의 뒤까지고, 목표의 작업은 뺀다. TaskTurn.blocking이 세는 것과 같다.
     fun findBlockedBy(id: TaskId): List<TaskId> = jdbcClient.sql("with ${TurnSql.STUCK} select id from stuck where root = :id and goal_id is null order by id")

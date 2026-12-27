@@ -92,4 +92,6 @@ class TaskTurn(
     val turn: Turn,
     // 이 작업이 멈춰 시작하지 못하는 작업의 수. 그 뒤에 이어진 것까지 센다.
     val blocking: Int,
+    // 멈춘 작업을 지금 다시 맡길 수 있는 프로젝트인지. 막혔거나 아직 시작하지 않은 프로젝트면 다시 맡겨도 거절된다(TaskRetrier).
+    val writable: Boolean,
 )

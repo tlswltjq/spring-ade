@@ -78,9 +78,9 @@ class InboxPage(
             return rowOf(
                 summary, place, site, times, badges = { listOf(it.badge) }, note = { it.note },
                 listOfNotNull(
-                    if (closed == null) InboxAction.post("retry", "다시 시도", "$base/retry") else InboxAction("pr", "PR #${closed.number} 보기", closed.href, sends = false, external = true),
+                    if (closed == null) InboxAction.post("retry", "다시 시도", "$base/retry").takeIf { summary.turn.writable } else InboxAction("pr", "PR #${closed.number} 보기", closed.href, sends = false, external = true),
                     // 같은 일을 새로 맡기면 기다리던 작업이 새 작업을 기다린다(TaskSequencer.follow).
-                    reassignOf(summary.task)?.takeIf { closed != null }?.let { InboxAction.open("reassign", "새로 맡기기", it) },
+                    reassignOf(summary.task)?.takeIf { closed != null && summary.turn.writable }?.let { InboxAction.open("reassign", "새로 맡기기", it) },
                     InboxAction.post("dismiss", "그만두기", "$base/dismiss").takeIf { summary.turn.turn == Turn.RETRY },
                     summary.turn.blocking.takeIf { it > 0 }?.let { InboxAction.post("cancel-blocked", cancelBlockedOf(it), "$base/cancel-blocked") },
                 ),

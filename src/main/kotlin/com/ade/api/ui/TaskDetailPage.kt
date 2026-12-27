@@ -239,9 +239,10 @@ class NowDetail(
         private fun ofBlocking(detail: TaskDetail, cause: FixCause?, pullRequest: PullRequestDetail?): NowDetail {
             val task: Task = detail.history.task
             if (pullRequest != null) {
+                val reassign: String? = reassignOf(task).takeIf { detail.turn.writable }
                 return NowDetail(
                     "PR을 닫아 기다리는 작업이 멈췄습니다", "warning", listOfNotNull(blockingOf(detail.turn.blocking)?.plus(".")),
-                    "PR을 다시 열어 병합하면 이어서 시작합니다. 병합하지 않을 것이면 ${if (reassignOf(task) == null) "" else "같은 일을 새로 맡기거나 "}기다리는 작업을 취소해 주세요.", pullRequest.link, reassign = reassignOf(task),
+                    "PR을 다시 열어 병합하면 이어서 시작합니다. 병합하지 않을 것이면 ${if (reassign == null) "" else "같은 일을 새로 맡기거나 "}기다리는 작업을 취소해 주세요.", pullRequest.link, reassign = reassign,
                 )
             }
             return ofStopped(detail, if (task.status == TaskStatus.FAILED) failureOf(task, cause) else "취소한 작업을 기다리는 작업이 있습니다", "warning", null, "더 하지 않을 것이면 기다리는 작업을 취소해 주세요.")
@@ -569,7 +570,7 @@ class PullRequestDetail(
                     !open || !pullRequest.conflicted -> null
                     hold != null -> "기준 브랜치와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
                     // Goal의 PR은 스스로 푼다(ConflictFixStarter).
-                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "" else "스스로 풀기 시작하지 않으면 "}PR에 /ade 댓글을 쓰면 ADE가 풉니다."
+                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "PR에 /ade 댓글을 쓰면 ADE가 풉니다." else "ADE가 스스로 풀기 시작하지 않으면 PR에 /ade 댓글을 써서 맡겨 주세요."}"
                 },
                 autoMerge = when {
                     autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
