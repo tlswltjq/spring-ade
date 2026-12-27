@@ -120,10 +120,8 @@ class InquiryPageTest(
         assertTrue("받지 않은 답: 기한까지 둔다\n덧붙인 말: 일주일만" in late.html && "data-unsent" !in late.html, late.html)
         late.line("먼저 온 다른 답이")
         assertEquals("답: 먼저 온 답 방금", late.line("답:"))
-        assertFalse("보내지 못한 답" in late.text)
-        // 답하는 칸이 없어졌어도 적은 글은 남는다.
-        val typed: Page = reject(form.request(port, "option" to "other", "text" to "늦게 <적은> 답"), 409)
-        assertEquals("늦게 <적은> 답", typed.lines[typed.lines.indexOf("보내지 못한 답") + 1])
+        // 선택지를 고르지 않고 적은 글도 남는다.
+        reject(form.request(port, "option" to "other", "text" to "늦게 <적은> 답"), 409).line("받지 않은 답: 늦게 <적은> 답")
 
         insertInquiry("다시 묻는다", "[]")
         jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()

@@ -13,11 +13,6 @@
   </div>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
   <th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block>
-  <!--/* 그사이 질문이 끝나 답하는 칸이 없어도, 적은 글은 복사할 수 있게 남긴다. */-->
-  <section th:if="${!inquiry.open and !inquiry.typed.isBlank()}">
-    <h2>보내지 못한 답</h2>
-    <pre id="unsent" class="prose" th:text="${inquiry.typed}">적던 글</pre>
-  </section>
 </main>
 </body>
 </html>
