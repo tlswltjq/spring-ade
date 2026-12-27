@@ -120,12 +120,24 @@ class InquiryPageTest(
         assertTrue("받지 않은 답: 기한까지 둔다\n덧붙인 말: 일주일만" in late.html && "data-unsent" !in late.html, late.html)
         late.line("먼저 온 다른 답이")
         assertEquals("답: 먼저 온 답 방금", late.line("답:"))
+        // 선택지를 고르지 않고 적은 글도 남는다.
+        reject(form.request(port, "option" to "other", "text" to "늦게 <적은> 답"), 409).line("받지 않은 답: 늦게 <적은> 답")
 
         insertInquiry("다시 묻는다", "[]")
         jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()
         reject(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/inquiries/$id/answer?text=1")).POST(HttpRequest.BodyPublishers.noBody()), 409).apply { line("물은 일이 끝나거나") }.line("받지 않은 답: 1")
         client.get("/ui/inquiries/$id").line("일이 끝났거나 달라져")
         assertEquals("404 질문이 없습니다.", client.get("/ui/inquiries/99999999").let { "${it.response.statusCode()} ${it.line("질문이")}" })
+    }
+
+    @Test
+    @DisplayName("목록에서 연 작업에서 답하면 돌아갈 목록을 지킨다. 거절된 화면에서도 그 작업으로 돌아갈 수 있다")
+    fun keepsListWhileAnswering() {
+        val task = "/ui/tasks/tsk_1?back=%2Fui%2Ftasks%3Fstage%3DQUESTION%23tsk_1"
+        val form = PageForm(client.get(task), "inquiry-$id-send")
+        val rejected: Page = reject(form.request(port), 400)
+        assertEquals(task, rejected.href("task"))
+        assertEquals("302 $task", send(PageForm(rejected, "inquiry-$id-send").request(port, "option" to "1")))
     }
 
     @Test

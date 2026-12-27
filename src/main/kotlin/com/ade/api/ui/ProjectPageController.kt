@@ -21,6 +21,7 @@ import com.ade.application.ResumeProject
 import com.ade.domain.GitHubInstallation
 import com.ade.domain.GitHubSite
 import com.ade.domain.InstallationStatus
+import com.ade.domain.OngoingWork
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectRegistration
 import com.ade.domain.RecheckId
@@ -62,7 +63,9 @@ class ProjectPageController(
 ) {
     @GetMapping("/ui/projects")
     fun list(viewer: Viewer, model: Model): String {
-        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), getOngoingTasks.execute(viewer), getOngoingGoals.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty(), gitHubSite, Times(clock)))
+        val work: OngoingWork = getOngoingTasks.execute(viewer)
+        LayoutInfo.countInbox(work.inbox.counts.total)
+        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), work, getOngoingGoals.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty(), gitHubSite, Times(clock)))
         return "ui/projects"
     }
 

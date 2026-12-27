@@ -92,6 +92,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
 | 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합(`PullRequestTracker`) | 1분마다 |
+| 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -121,6 +122,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - PR이 끝났거나 branch가 바뀌었으면 `FixDroppedException`으로 그만두고 `PR_OPENED`로 돌아간다. 실패가 아니다.
 
 충돌한 PR은 `GitWorkspaceManager`가 기준 branch의 최신 commit에 PR을 합친 작업 공간을 만든다. 충돌한 곳이 표시된 처음 상태는 commit으로 만들어 clone의 `refs/ade/merges/<작업 id>`에 둔다. 서버를 다시 켜도, 검증이 실패해 이어 고쳐도 이것을 보고 합치던 것을 안다. 작업 공간의 HEAD는 기준 branch의 commit이라, 바뀐 파일(`changedFiles`)이 곧 PR이 새 기준 branch와 다른 파일이다. 처음 상태에서 달라진 것이 없으면 답만 한 것으로 본다. push할 때는 PR의 commit과 기준 branch의 commit을 부모로 하는 commit 하나를 만든다. 표시가 남았는지는 `ChangeVerifier`가 검증하기 전에 본다.
+
+사람이 고르기 전에 볼 비교는 `ConflictComparer`가 만들어 `conflict_comparison`에 적는다. 충돌은 `PullRequestTracker`가 알아채고, 비교는 다른 thread에서 해 PR을 따라가는 일을 늦추지 않는다. `GitConflictComparisons`가 clone 안에서 `git merge-tree`로 합쳐 볼 뿐 작업 공간도 branch도 바꾸지 않는다. PR과 기준 branch의 마지막 commit이 바뀌면 새로 견주고, 같은 두 commit에서 실패한 것은 세 번까지만 해 본다. 화면(`ConflictPage`)은 DB만 읽고, 적힌 PR commit이 지금과 다르면 쓰지 않는다.
 
 같은 일을 두 번 하지 않게 하는 것은 셋이다.
 
@@ -456,6 +459,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
+| 작업이 누구 차례인지, 무엇을 할 일로 세는지 | `Turn`에 값을, `TurnSql.rulesOf`에 조건을 더한다. 끝난 작업에도 있을 수 있는 것이면 `TurnSql`의 `LIVE`에서도 찾는다. 글은 `TurnText`와 `NowDetail` | `TurnTest`. 메뉴, 첫 화면, 할 일, 작업 하나가 모두 이것을 읽는다. 화면마다 따로 정하지 않는다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
 | 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 작업이나 분석을 맡길 수 있는지는 `WorkReadinessReader`가 판단하고 그 이유와 갈 곳은 `ProjectHead.kt`의 `messageOf`와 `linkOf`를 모든 화면이 함께 쓴다. 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
 | 지시를 나누는 방법, 물어볼 때 | `GoalPlanPromptWriter`, `GoalStepChooser`. 상한의 기본값은 `AdeProperties.Goal` | `AdvanceGoalsTest`, `GoalPlanReaderTest`, `GoalEndToEndTest`. 답의 모양을 바꾸면 `GoalPlanReader`도 고친다. 새로 묻는 까닭은 `GoalObstacle`에 더하고, 계속하라는 답을 받았을 때 막던 것을 치우는 일을 `GoalAdvancer.carryOn`에 넣는다. 빠뜨리면 같은 것을 다시 묻는다 |
@@ -515,6 +519,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 다시 맡기기 전에 쓴 금액과 새 상한, 시작하는 곳, 기다리게 될 작업을 보여 준다. 누르는 횟수는 늘리지 않는다 ([#250](https://github.com/tlswltjq/spring-ade/issues/250)) | Retry는 금액을 새로 세고 뒤의 작업까지 움직이는데, 누르기 전에는 알 수 없었다. 저장하지 않고 실제로 할 때와 같은 판정으로 읽는다 | `RetryPreviewReader`, 글은 `RetryDetail`. 판정은 `TaskSequencer`의 `findFollowers`와 `WorkspaceManager`의 `hasResult`를 함께 쓴다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
+| 작업 상세를 처음 열 때 어디서 왔는지(Referer) 보고 돌아갈 목록을 주소(`?back=`)에 적는다 ([#232](https://github.com/tlswltjq/spring-ade/issues/232)) | 작업을 여는 link마다 붙이지 않아도 된다. 주소에 있으므로 새로 고치거나 버튼을 누른 뒤에도 남고 JavaScript가 없어도 된다. 정한 화면의 주소만 받는다 | `ReturnLink`, `ScreenPath` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
 | 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다. 연 뒤에 새 버전이 생겼으면 저장하지 않는다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸이나 오래 열어 둔 화면으로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
 | 에이전트는 서버에 하나씩이지만, 쓰는 곳과 기다리는 수는 보는 사람의 작업 공간만 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 다른 작업 공간의 저장소 이름이 새면 안 된다. 그래서 보이는 수가 서버 전체의 수보다 적을 수 있다 | `AgentReachReader` |

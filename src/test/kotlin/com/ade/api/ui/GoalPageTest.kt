@@ -172,8 +172,8 @@ class GoalPageTest(
         assertEquals(
             listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다. 막힘"), rows,
         )
-        assertEquals("/ui/tasks/$failed", page.href(goalRepository.findIssues(goal.id)[2].id))
-        assertEquals("https://github.com/${project.repository.name}/pull/12", page.href("${second.id}-pr"))
+        assertEquals("/ui/tasks/$failed", page.href(failed))
+        assertEquals("https://github.com/${project.repository.name}/pull/12", page.href("${second.taskId?.value}-pr"))
         page.line("이유를 <i>보여</i> 준다 src/Login.kt:12 <i>이유</i>")
         assertTrue(page.text.contains("미확인") && page.text.contains("미충족") && "충족" in page.lines)
         page.line("1차 이슈 4개")
@@ -316,6 +316,7 @@ class GoalPageTest(
 
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
+        goals.addIssue(goal, 101, taskId = failed)
         assertTrue("목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)

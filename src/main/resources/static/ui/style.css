@@ -104,6 +104,11 @@ h2 { margin: 0; font-size: 18px; font-weight: 660; letter-spacing: -.03em; line-
 /* 새로 고치지 못한 것은 어디를 보고 있든 보여야 한다. */
 #refresh-status { position: fixed; right: 16px; bottom: 16px; z-index: 3; }
 #refresh-status:not(:empty) { max-width: calc(100vw - 32px); padding: 10px 14px; font-size: 13px; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical); border-radius: 9px; }
+/* 쉬는 것은 잘못된 것이 아니다. 칸이나 버튼을 가려도 누를 수 있다. */
+#refresh-status.paused:not(:empty) { color: var(--sub); background: var(--surface); border-color: var(--line); box-shadow: 0 2px 10px rgb(30 30 20 / .1); pointer-events: none; }
+#refresh-status a { pointer-events: auto; white-space: nowrap; }
+/* keyboard로 옮겨 간 칸이나 버튼이 위의 표시 밑에 놓이지 않게 한다. */
+html { scroll-padding-bottom: 76px; }
 /* keyboard로 메뉴를 건너뛴다. 초점이 있을 때만 보인다. */
 .skip { position: fixed; top: -100px; left: 12px; z-index: 3; padding: 8px 14px; background: var(--button); color: var(--button-text); border-radius: 8px; }
 .skip:focus { top: 12px; }
@@ -139,7 +144,9 @@ section p { margin: 0 0 8px; }
 
 /* 이름과 버튼 */
 .crumb { margin: 0 0 4px; font-size: 13px; }
+.crumb { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .crumb a { color: var(--muted); }
+#back { color: var(--link); }
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 20px; }
 .title h1 { margin: 0; }
 .title .scope { font-weight: 400; }
@@ -233,20 +240,24 @@ h1 .number, h2 .number { font-size: .72em; }
 .project { color: var(--sub); font-size: 13px; }
 .project > * { display: inline-block; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; color: var(--sub); }
 .state { white-space: nowrap; }
+/* 누구 차례인지는 상태 옆에 늘 함께 쓴다. */
+.who { margin-left: 2px; font-size: 12px; color: var(--muted); }
+/* 표의 머리가 없는 좁은 화면에서만 무엇의 때인지 적는다. */
+.narrow { display: none; }
 .pr { min-width: 9.5em; font-size: 13px; }
 .pr a { margin-right: 6px; white-space: nowrap; }
 .act form { margin: 0; }
-.act .actions { margin: 0; }
+.act .actions { margin: 0; flex-wrap: wrap; }
 /* 묶음마다 표가 따로여도 칸이 나란하게 폭을 정한다. */
 .inbox { table-layout: fixed; }
 .inbox .project > * { max-width: 100%; }
 .inbox th:nth-child(2) { width: 150px; }
 .inbox th:nth-child(3) { width: 176px; }
-.inbox th:nth-child(4) { width: 92px; }
+.inbox th:nth-child(4) { width: 132px; }
 .inbox th:nth-child(5) { width: 196px; }
 .inbox :is(th, td):nth-child(n+3) { padding-left: 0; padding-right: 10px; }
 .inbox .state { white-space: normal; }
-/* Inbox의 질문마다 어느 프로젝트의 어떤 이슈인지. */
+/* 할 일의 질문마다 어느 프로젝트의 어떤 이슈인지. */
 .question + .question { margin-top: 20px; }
 .question .from { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; }
 .work li + li, .work ul:not(:empty) + form { margin-top: 6px; }
@@ -291,6 +302,33 @@ h1 .number, h2 .number { font-size: .72em; }
 .card-head .muted { font-size: 13px; }
 .card-head a { margin-left: auto; font-size: 13px; }
 .card-head h3 a { margin: 0; font-size: inherit; }
+
+/* 카드 아래의 짧은 사실. 할 일만 눈에 띈다. */
+.does { margin-top: 9px; font-size: 13px; color: var(--sub); }
+.does .todo a:first-child { font-weight: 640; color: var(--text); }
+.card-body .foot { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+
+/* 첫 화면의 맨 위. 누구 차례인지로만 센다. */
+.totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
+.totals li > * { color: var(--sub); font-size: 13px; }
+.totals li { padding: 13px 18px; }
+.totals li + li { border-left: 1px solid var(--line); }
+.totals li:has(a) { position: relative; }
+.totals a::after { content: ""; position: absolute; inset: 0; border-radius: 11px; }
+.totals strong { display: block; margin-top: 2px; font-size: 20px; font-weight: 640; letter-spacing: -.02em; color: var(--text); }
+.totals .mine strong { color: var(--warning); }
+.todos { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
+.todos li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 12px 18px; }
+.todos li + li { border-top: 1px solid var(--line); }
+.todos li:hover { background: var(--hover); }
+.todos .cover { color: var(--text); font-weight: 580; }
+.todos .of { grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.todos .of > * { margin-right: 6px; }
+.todos .mark { position: relative; z-index: 1; color: var(--sub); }
+.todos time { grid-row: 1 / 3; grid-column: 2; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.paths { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin: 14px 0 28px; font-size: 13px; }
+.paths details[open] { flex: 1 0 100%; }
+.paths .tabs { margin: 8px 0 0 -11px; }
 
 /* 저장소마다 한 줄. 할 일이 있는 수만 눈에 띈다. */
 .repos, .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
@@ -431,6 +469,7 @@ select { max-width: 100%; }
 .box h4 { margin: 14px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted); }
 .box p { margin: 8px 0; }
 .box > :first-child { margin-top: 0; }
+.box > :last-child { margin-bottom: 0; }
 .box p.prose { white-space: pre-line; }
 .box p.line { display: block; }
 .box .fields { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -530,6 +569,7 @@ summary.button::-webkit-details-marker { display: none; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
   .tasks .act { width: 100%; }
+  .narrow { display: inline; }
 }
 
 @media (max-width: 720px) {
@@ -539,6 +579,9 @@ summary.button::-webkit-details-marker { display: none; }
   .repos .counts { grid-template-columns: repeat(2, 8.5em); }
   .tabs a { padding: 9px 10px; }
   .steps .actions { margin-left: 0; }
+  .totals li { padding: 11px 12px; }
+  .todos li { grid-template-columns: minmax(0, 1fr); }
+  .todos time { grid-row: auto; grid-column: 1; }
   .sections { flex-wrap: wrap; gap: 0 18px; }
   .sections a { padding: 7px 1px 8px; margin: 0; }
   .pair { grid-template-columns: 1fr; }
@@ -559,11 +602,13 @@ summary.button::-webkit-details-marker { display: none; }
 .now { padding: 18px 20px; background: var(--tone-bg); border-left: 4px solid var(--tone); border-radius: 11px; }
 .now::before { content: none; }
 .now > h2 { margin-bottom: 8px; }
+.now .turn { margin-bottom: 8px; }
+.now .turn .badge { background: var(--surface); }
 .now > :last-child { margin-bottom: 0; }
 .now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
 .now .preview { background: var(--surface); }
 .now ul { margin-bottom: 8px; }
-.now p.go { margin-top: 14px; }
+.now .go { margin: 14px 0 0; }
 /* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */
 .now .box { padding: 0; background: none; border: 0; }
 .now .box .line, .now .box .muted, .now .box .hint { color: var(--sub); }
@@ -604,3 +649,15 @@ summary.button::-webkit-details-marker { display: none; }
 @container (min-width: 900px) {
   .detail { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 }
+
+/* 충돌의 비교. 넓으면 양쪽을 나란히 두고, 좁으면 위아래로 쌓는다. */
+.compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+.compare + details { margin: 8px 0 20px; }
+.compare h4 { font-size: 13px; color: var(--sub); }
+.box .compare .hint { margin: 6px 0; }
+.box > pre { margin: 8px 0; }
+/* 한 번 누르면 초안 전체가 골라진다. */
+.draft { user-select: all; }
+pre .only { background: var(--good-bg); }
+pre .gone { background: var(--critical-bg); }
+@container (min-width: 700px) { .compare { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

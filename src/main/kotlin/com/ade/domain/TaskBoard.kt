@@ -1,5 +1,7 @@
 package com.ade.domain
 
+import java.time.Instant
+
 // 사람이 볼 일로 묶은 작업의 단계. 작업의 상태(TaskStatus)와 PR의 상태를 함께 본다. DB에서 찾는 조건(TaskBoardRepository)과 같아야 한다.
 enum class TaskStage {
     // 실행되기를 기다린다. PR을 고치려고 기다리는 것도 든다.
@@ -28,13 +30,9 @@ enum class TaskStage {
     }
 }
 
-// 끝나지 않은 작업을 첫 화면에 모아 보여 줄 때의 단계.
+// 끝나지 않은 작업의 단계를 프로젝트의 화면에 늘어놓는 차례. 지금 도는 것, 사람이 볼 것, 기다리는 것의 차례다.
 object OngoingStages {
-    // 지금 도는 것, 사람이 볼 것, 기다리는 것의 차례다.
     val ORDER: List<TaskStage> = listOf(TaskStage.QUESTION, TaskStage.RUNNING, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
-
-    // 단계마다 보여 줄 수. 정할 분석도 이만큼이다.
-    const val MAX_TASKS = 10
 }
 
 // 저장소마다 그 단계인 작업의 수. 하나도 없는 것은 나오지 않는다.
@@ -52,11 +50,21 @@ class TaskSummary(
     // 이 작업을 막고 있는 작업(PriorTaskReader). 다른 작업을 기다리지 않으면 없다.
     val blocker: PriorTask?,
     // 프로젝트의 화면에서만 채운다(AutoMergeReader).
-    val autoMerge: AutoMergeState? = null,
+    val autoMerge: AutoMergeState?,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
-    val title: String? = null,
+    val title: String?,
+    val turn: TaskTurn,
 ) {
     val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
+
+    // 사람을 기다리기 시작한 때. 사람의 차례가 아니면 작업이 마지막으로 바뀐 때다. TurnSql.turnsOf와 같아야 한다.
+    val since: Instant
+        get() = when (turn.turn) {
+            Turn.BROKEN -> pullRequest?.baseCi?.since ?: task.updatedAt
+            in Turn.REVIEWS -> pullRequest?.openedAt ?: task.updatedAt
+            Turn.BLOCKS -> pullRequest?.endedAt ?: task.updatedAt
+            else -> task.updatedAt
+        }
 }
 
 // 목록에서 볼 것. 없는 조건은 거르지 않는다.

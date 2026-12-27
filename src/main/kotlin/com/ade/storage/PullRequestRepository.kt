@@ -91,5 +91,5 @@ class PullRequestRepository(
     }
 
     private fun PullRequestEntity.toDomain() =
-        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, conflicted, personCommits, openedAt, endedAt, afterStatus?.let { BaseCi(AfterMerge.valueOf(it), isRecovered = afterRecoveredAt != null) })
+        PullRequest(TaskId(taskId), prNumber, PullRequestState.valueOf(state), headCommit, ciStatus?.let { CiStatus.valueOf(it) }, conflicted, personCommits, openedAt, endedAt, afterStatus?.let { BaseCi(AfterMerge.valueOf(it), isRecovered = afterRecoveredAt != null, checkNotNull(afterSince)) })
 }

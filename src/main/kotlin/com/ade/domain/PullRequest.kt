@@ -33,6 +33,8 @@ class BaseCi(
     val status: AfterMerge,
     // 실패한 뒤 기준 branch의 CI가 다시 통과했다. FAILED일 때만 true일 수 있다.
     val isRecovered: Boolean = false,
+    // 병합한 때.
+    val since: Instant,
 )
 
 enum class PullRequestState {

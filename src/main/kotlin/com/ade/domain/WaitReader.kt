@@ -104,6 +104,7 @@ class TaskDetail(
     val autoMerge: AutoMergeState?,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
     val title: String?,
+    val turn: TaskTurn,
     // 프로젝트가 일을 맡지 않는 이유. 맡고 있으면 없다.
     val hold: ProjectHold? = null,
     // Goal을 이슈로 나누는 작업인데 다시 해도 쓸 곳이 없다. 다시 맡길 수 없다(TaskRetrier).

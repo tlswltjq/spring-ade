@@ -2,6 +2,7 @@ package com.ade.api
 
 import com.ade.ConditionalOnWorker
 import com.ade.application.CollectIssueTitles
+import com.ade.application.CompareConflicts
 import com.ade.application.ConfirmRestoredTasks
 import com.ade.application.OpenPendingPullRequests
 import com.ade.application.RecoverAbandonedTasks
@@ -38,6 +39,7 @@ class WorkerScheduler(
     private val confirmRestoredTasks: ConfirmRestoredTasks,
     private val openPendingPullRequests: OpenPendingPullRequests,
     private val trackPullRequests: TrackPullRequests,
+    private val compareConflicts: CompareConflicts,
     private val submitIssueRequests: SubmitIssueRequests,
     private val collectIssueTitles: CollectIssueTitles,
     private val sendReplies: SendReplies,
@@ -106,6 +108,17 @@ class WorkerScheduler(
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
             log.error("PR이 어떻게 됐는지 읽는 중 예상하지 못한 오류", e)
+        }
+    }
+
+    @Scheduled(initialDelayString = "\${ade.worker.initial-delay:0s}", fixedDelayString = "\${ade.worker.pull-request-interval:1m}")
+    fun compareConflicts() {
+        try {
+            compareConflicts.execute()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (e: Exception) {
+            log.error("충돌한 PR을 견주는 중 예상하지 못한 오류", e)
         }
     }
 

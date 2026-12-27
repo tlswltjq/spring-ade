@@ -170,7 +170,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 쓰면 ADE가 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
@@ -207,7 +207,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
         val running: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("지금 할 일은 없습니다." in running.text && "id=\"stopped-by\"" !in running.html, running.text)
+        assertTrue("앞 작업을 기다리는 중" in running.text && "id=\"stopped-by\"" !in running.html, running.text)
     }
 
     @Test
@@ -285,6 +285,36 @@ class TaskDetailPageTest(
         val missing: Page = client.get("/ui/tasks/none")
         assertEquals("404 작업이 없습니다.", "${missing.response.statusCode()} ${missing.line("작업이")}")
         assertEquals("405", client.get("/ui/tasks/tsk_1/cancel").response.statusCode().toString())
+    }
+
+    @Test
+    @DisplayName("목록에서 열면 돌아갈 목록을 주소에 적고, 버튼을 누르거나 거절된 뒤에도 지킨다. 주소로 열면 그 저장소의 목록이다")
+    fun returnsToList() {
+        insert("tsk_1", 1, "FAILED", failureReason = "검증 실패")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        fun open(path: String, referer: String): String = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Referer", "http://127.0.0.1:$port$referer")).response
+            .let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+
+        val direct: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("← 작업 목록으로 octo/sample", direct.line("←"))
+        assertEquals("/ui/tasks?repo=octo%2Fsample#tsk_1 /ui/tasks?repo=octo%2Fsample", "${direct.href("back")} ${direct.href("repo")}")
+        assertEquals(direct.href("back"), client.get("/ui/tasks/tsk_1?back=//evil.example").href("back"))
+        // refresh.js가 같은 주소를 다시 읽는다. 옮겨 가면 로그인이 끝난 것으로 안다.
+        assertEquals("200 null", open("/ui/tasks/tsk_1", referer = "/ui/tasks/tsk_1"))
+
+        val address = "/ui/tasks/tsk_1?back=%2Fui%2Ftasks%3Fstage%3DFAILED%26page%3D2%23tsk_1"
+        assertEquals("302 $address", open("/ui/tasks/tsk_1", referer = "/ui/tasks?stage=FAILED&page=2"))
+        val page: Page = client.get(address)
+        assertEquals("← 실패 목록으로 octo/sample", page.line("←"))
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1", page.href("back"))
+        assertEquals("302 ${address.replace("tasks/tsk_1", "tasks/tsk_2")}", open("/ui/tasks/tsk_2", referer = address))
+
+        val retry = PageForm(page, "retry")
+        fun press(): String = client.send(retry.request(port)).response.let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+        assertEquals("302 $address", press())
+        assertEquals("302 $address&error=ADE-006", press())
+        val rejected: Page = client.get("$address&error=ADE-006")
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1 $address", "${rejected.href("back")} ${rejected.href("close-alert")}")
     }
 
     @Test
