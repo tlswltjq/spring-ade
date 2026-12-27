@@ -29,6 +29,7 @@ import com.ade.domain.ProjectState
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.Reply
 import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.RunKind
 import com.ade.domain.TargetRepository
@@ -38,6 +39,7 @@ import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
+import com.ade.storage.ReplyRepository
 import com.ade.storage.RunStateRepository
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
@@ -56,6 +58,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 // DB에 등록한 프로젝트(ade.mode=app)의 일. agent와 GitHub는 가짜다.
 @Tag("db")
@@ -88,6 +91,8 @@ class ProjectWorkTest(
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val comments: FakePullRequestComments,
+    @param:Autowired private val replyRepository: ReplyRepository,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val viewer: Viewer = testProjects.viewer()
@@ -364,7 +369,22 @@ class ProjectWorkTest(
     }
 
     @Test
-    @DisplayName("활성화했거나 마지막으로 저장했거나 끝나지 않은 일이 쓰는 실행 환경은 지우지 않는다")
+    @DisplayName("적어 둔 답과 자리와 글이 모두 같아야 서버가 단 답으로 본다")
+    fun recognizesOwnReplies() {
+        val project: Project = testProjects.create(viewer)
+        val reply: Reply = Reply.of(project.ref, 3, "정할 것\n\n1. 이름", Instant.now())
+        transactionTemplate.executeWithoutResult { replyRepository.append(reply) }
+        fun isOwn(body: String, number: Int = 3, of: Project = project): Boolean = replyRepository.contains(of.ref, number, body)
+
+        assertTrue(isOwn(reply.markedBody.replace("\n", "\r\n") + "\n"))
+        assertFalse(isOwn("${reply.markedBody} 비밀번호도 적는다"))
+        assertFalse(isOwn(reply.markedBody, number = 4))
+        assertFalse(isOwn(reply.markedBody, of = testProjects.create(viewer)))
+        assertFalse(isOwn(reply.body))
+    }
+
+    @Test
+    @DisplayName("활성화했거나 마지막으로 저장했거나 끝나지 않은 일이 쓰는 실행 환경은 지우지 않는다. 그 image가 없어도 서버는 뜬다")
     fun keepsRuntimes() {
         val project: Project = testProjects.create(viewer)
         submit(project, issue = 1)
@@ -378,6 +398,7 @@ class ProjectWorkTest(
         val images: List<String> = projectCatalog.findRuntimes().map { it.image }
         assertTrue(images.containsAll(listOf("pinned", "active", "latest")), images.toString())
         assertFalse("unused" in images, images.toString())
+        assertEquals(emptySet<String>(), projectCatalog.findRequiredImages())
         jdbcClient.sql("update task set status = 'CANCELED'").update()
         assertFalse(AgentRuntime("pinned") in projectCatalog.findRuntimes())
     }

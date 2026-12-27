@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 
 // GitHub 대신 이 컴퓨터에 띄운 HTTP 서버를 부른다.
 class HttpIssueReaderTest {
@@ -28,7 +29,10 @@ class HttpIssueReaderTest {
     private val authorizations: MutableList<String?> = mutableListOf()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
-    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"))
+    // 서버가 단 답. DB와 견주는 것은 ProjectWorkTest가 본다.
+    private var reply: String? = null
+    private val replies: ReplyRepository = mock(ReplyRepository::class.java) { it.arguments.getOrNull(2) == reply }
+    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies)
 
     @BeforeEach
     fun start() {
@@ -55,8 +59,12 @@ class HttpIssueReaderTest {
         responses["$COMMENTS&page=1"] = 200 to (1..100).joinToString(",", "[", "]") { comment("댓글 $it", "\"NONE\"") }
         responses["$COMMENTS&page=2"] = 200 to "[${comment("마지막", "\"MEMBER\"")}]"
 
+        reply = "댓글 7"
+
         val issue: Issue = reader.find(SAMPLE, 12)!!
 
+        // GitHub App으로 단 답의 글쓴이는 권한이 없는 bot이다.
+        assertEquals(listOf("댓글 7", "마지막"), issue.comments.filter { it.author.trusted }.map { it.body })
         assertEquals("제목", issue.title)
         assertEquals("", issue.body)
         assertEquals("octo 1", issue.author.let { "${it.login} ${it.id}" })

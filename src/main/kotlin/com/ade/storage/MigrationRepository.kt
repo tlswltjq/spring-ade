@@ -62,9 +62,9 @@ class MigrationRepository(
     fun hasMovedWatch(projectId: ProjectId): Boolean =
         jdbcClient.sql("select count(*) from issue_watch where project_id = ?").param(projectId.value).query(Int::class.java).single() > 0
 
-    // 멈추거나 막힌 적이 있는지.
+    // 멈추거나 막히거나 보관한 적이 있는지.
     fun wasStopped(projectId: ProjectId): Boolean =
-        jdbcClient.sql("select count(*) from project_audit where project_id = ? and action in ('PAUSE', 'BLOCK')").param(projectId.value).query(Int::class.java).single() > 0
+        jdbcClient.sql("select count(*) from project_audit where project_id = ? and action in ('PAUSE', 'BLOCK', 'ARCHIVE')").param(projectId.value).query(Int::class.java).single() > 0
 
     fun moveWatch(projectId: ProjectId, watch: IssueWatch) {
         jdbcClient.sql("update project set watch_from = ?, read_until = ? where id = ?").params(watch.startedAt.toDateTime(), watch.readUntil.toDateTime(), projectId.value).update()

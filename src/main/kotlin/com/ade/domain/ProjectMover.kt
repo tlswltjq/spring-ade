@@ -50,8 +50,11 @@ class ProjectMover(
         move(id, ProjectState.ARCHIVED, "ARCHIVE", detail = "보관했다", by)
     }
 
-    // 보관한 것을 되살린다. 다시 확인하고 활성화해야 일을 맡는다.
-    fun restore(id: ProjectId, by: UserId) = move(id, ProjectState.DRAFT, "RESTORE", detail = "보관한 것을 되살렸다", by)
+    // 보관한 것을 되살린다. 다시 확인하고 활성화해야 일을 맡는다. 쓰던 설정을 남기면 막혔다 풀릴 때 활성화한 것으로 보인다(unblock).
+    fun restore(id: ProjectId, by: UserId) = transactionTemplate.executeWithoutResult {
+        move(id, ProjectState.DRAFT, "RESTORE", detail = "보관한 것을 되살렸다", by)
+        projectRepository.setActiveRevision(id, null)
+    }
 
     // 저장소를 볼 권한을 잃었다. 보관했거나 이미 막힌 것은 그대로 두고 false다.
     fun block(id: ProjectId, reason: String): Boolean = checkNotNull(
