@@ -59,13 +59,13 @@ class ReviewFixStarter(
         return false
     }
 
-    // 저장소에 권한이 있는 사람의 글만 쓴다. 시킬 수 없는 사람이 시켰거나, 프로젝트를 멈춘 사이에 시킨 것은 하지 않고 agent에 넘기지도 않는다.
+    // 저장소에 권한이 있어도 시킬 수 없는 사람(RequestPolicy)이 시켰거나, 프로젝트를 멈춘 사이에 시킨 것은 뺀다. 하지 않고 agent에 넘기지도 않는다.
     private fun usable(task: Task, remarks: List<Remark>, fixes: List<TaskFix>): List<Remark> {
         val watchFrom: Instant? = task.projectId?.let { issueRequestRepository.findWatch(task.repository) }?.startedAt
         val handled: Set<String> = remarksOf(fixes)
-        return remarks.filter { remark ->
+        return remarks.filterNot { remark ->
             val accepted: Boolean = requestPolicy.accepts(remark.author) && (watchFrom == null || !remark.writtenAt.isBefore(watchFrom))
-            remark.author.trusted && (!remark.isRequest || remark.isFromServer || accepted || remark.key in handled)
+            remark.author.trusted && remark.isRequest && !remark.isFromServer && !accepted && remark.key !in handled
         }
     }
 
@@ -73,7 +73,7 @@ class ReviewFixStarter(
     private fun reportForgotten(task: Task, number: Int, remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant, readAt: Instant) {
         val started: Set<String> = startedIn(fixes)
         val answeredUntil: Instant? = findAnsweredUntil(remarks)
-        val forgotten: List<Remark> = remarks.filter { it.isRequest && !it.isFromServer && it.isBefore(restoredAt) && !it.isBefore(answeredUntil) && it.key !in started }
+        val forgotten: List<Remark> = remarks.filter { it.author.trusted && it.isRequest && !it.isFromServer && it.isBefore(restoredAt) && !it.isBefore(answeredUntil) && it.key !in started }
         transactionTemplate.executeWithoutResult {
             if (forgotten.isNotEmpty()) replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.fixForgotten(forgotten.map { it.url }), readAt))
             pullRequestRepository.markCommentsRead(task.id, readAt)
@@ -116,7 +116,7 @@ class ReviewFixStarter(
         val answeredUntil: Instant? = if (restoredAt == null) null else findAnsweredUntil(remarks.filter { it.isFromServer || it.isBefore(restoredAt) })
 
         // 서버가 단 답은 배경이다. 앞에서 물어본 것을 이어서 시킬 수 있다.
-        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
+        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted }.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
         val last: Remark = fresh.lastOrNull { it.isRequest && it.key !in started && !it.isBefore(restoredAt) } ?: return null
         val failure: FixCause.CiFailure? = findFailure()
         // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도, 풀 충돌도 없으면 무엇을 할지 알 수 없다.
