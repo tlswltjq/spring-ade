@@ -248,6 +248,7 @@ class GoalPageTest(
         ask(goal, "언제 보낼까?")
         val task: TaskId = checkNotNull(issue(goal, 1, "MERGED").taskId)
         listOf("연체료는 하루에 몇 원인가요?", "상한이 있나요?").forEach { answerTask(task, it) }
+        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.OfTask(task), project.ref, 101, InquiryContent.of("언제부터 세나요?", null, emptyList(), null, null))) }
         // 다른 지시가 답받은 것.
         val other: Goal = goals.create(viewer, project, status = GoalStatus.DONE, issueNumber = 200)
         ask(other, "이름을 무엇으로 할까?")
