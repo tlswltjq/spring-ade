@@ -5,6 +5,7 @@ import com.ade.domain.AfterMerge
 import com.ade.domain.MergedPullRequest
 import com.ade.domain.Task
 import com.ade.domain.TaskId
+import java.sql.ResultSet
 import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -40,7 +41,7 @@ class BaseCiRepository(
     private fun find(condition: String, now: Instant, limit: Int): List<MergedPullRequest> =
         jdbcClient.sql("select p.task_id, p.merge_commit, p.after_since from pull_request p join task t on t.id = p.task_id where $condition and $ready order by p.after_next_check_at limit ?")
             .params(now.toDateTime(), limit)
-            .query { row, _ -> MergedPullRequest(TaskId(row.getString("task_id")), checkNotNull(row.getString("merge_commit")), checkNotNull(row.instant("after_since"))) }.list()
+            .query { row, _ -> readMerged(row) }.list()
 
     // GitHub에 닿았다. 다음에 볼 때를 적는다. 없으면 더 보지 않는다.
     fun markChecked(id: TaskId, nextCheckAt: Instant?) {
@@ -57,13 +58,14 @@ class BaseCiRepository(
         jdbcClient.sql("update pull_request set after_recovered_at = ?, after_next_check_at = null, after_failing_since = null where task_id = ? and after_status = 'FAILED'").params(now.toDateTime(), id.value).update()
     }
 
-    // 그 작업의 기준 branch가 다시 통과했다. 같은 branch에 병합해 실패했던 것이 모두 풀린다. 보기를 그만둔 것도 든다.
-    fun recover(task: Task, now: Instant) {
+    // 그 작업과 같은 기준 branch에 병합해 실패한 채인 것. 보기를 그만둔 것도 든다. 나중에 병합한 것부터다.
+    fun findBroken(task: Task, limit: Int): List<MergedPullRequest> =
         jdbcClient.sql(
-            "update pull_request p join task t on t.id = p.task_id set p.after_recovered_at = ?, p.after_next_check_at = null, p.after_failing_since = null " +
-                "where p.after_status = 'FAILED' and p.after_recovered_at is null and t.repo_key = ? and t.base_branch = ?",
-        ).params(now.toDateTime(), task.repository.key, task.baseBranch).update()
-    }
+            "select p.task_id, p.merge_commit, p.after_since from pull_request p join task t on t.id = p.task_id " +
+                "where p.after_status = 'FAILED' and p.after_recovered_at is null and p.merge_commit is not null and t.repo_key = ? and t.base_branch = ? and $ready order by p.after_since desc, p.task_id limit ?",
+        ).params(task.repository.key, task.baseBranch, limit).query { row, _ -> readMerged(row) }.list()
+
+    private fun readMerged(row: ResultSet) = MergedPullRequest(TaskId(row.getString("task_id")), checkNotNull(row.getString("merge_commit")), checkNotNull(row.instant("after_since")))
 }
 
 // 병합한 뒤 기준 branch의 CI가 실패한 PR을 가리는 조건. 사람이 할 일을 셀 때 쓴다.

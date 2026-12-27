@@ -8,7 +8,7 @@ interface CiRuns {
     // 그 branch에 push해 돌린 CI만 본다. 정해 둔 시각이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록되는데, 그 코드와 상관없이 실패한다.
     fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus?
 
-    // 준 commit 가운데, 거기서 실패한 workflow가 그 branch에서 모두 다시 통과한 것. push로 돈 것만 본다.
+    // 준 commit 가운데, 거기서 통과하지 않은 workflow가 그 branch에서 모두 다시 통과한 것. push로 돈 것만 본다.
     // branch의 마지막 commit이 통과한 것만으로는 모른다. 문서만 고친 commit에서는 실패했던 workflow가 돌지 않기도 한다.
     fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String>
 
