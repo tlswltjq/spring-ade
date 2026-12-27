@@ -166,7 +166,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 폴더 | 맡은 것 |
 | --- | --- |
 | `api/ui` | 현황 화면. controller가 `application`의 값을 화면의 글(`TaskListPage` 등)로 바꾸고, `src/main/resources/templates/ui`의 HTML이 그린다. CSS와 JavaScript는 `static/ui`에 있다 |
-| `api` | HTTP 요청과 정해진 시간을 받아 기능을 부른다. 오류를 응답으로 바꾼다(`ErrorCode`, `ApiExceptionHandler`) |
+| `api` | HTTP 요청과 정해진 시간을 받아 기능을 부른다. 누구의 요청인지도 여기서 본다. `local`은 `LocalRequestFilter`, `app`은 `AppRequestFilter`와 `LoginSecurity`다. 오류를 응답으로 바꾼다(`ErrorCode`, `ApiExceptionHandler`) |
 | `application` | 기능 하나에 class 하나. 공개 메서드는 `execute`뿐이다. 무엇을 어떤 순서로 하는지만 적는다 |
 | `domain` | 단계마다의 규칙과 값, 바깥을 부르는 interface |
 | `storage` | DB, Docker, git, GitHub, 모델 API. DB는 `domain`이 Repository class를 바로 쓰고, 나머지는 `domain`에 있는 interface의 구현이다 |
@@ -175,6 +175,19 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 위에서 아래로만, 건너뛰지 않고 참조한다. `api`는 `application`만 부른다. 값과 예외(`Task`, `AgentProfile` 등)는 `domain`에 있고 어디서나 쓴다. `LayerRulesTest`가 어긴 것을 찾는다. 설정은 `AdeProperties`가 읽고, `AdeConfiguration`이 `domain`의 값으로 바꾼다.
 
 저장소의 나머지는 이렇다. `src/demo`는 체험과 테스트가 함께 쓰는 가짜 GitHub, `demo`는 [체험](../README.md#체험하기)의 구성과 가짜 agent, `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
+
+### 로그인이 있는 서버
+
+`ade.mode=app`일 때만 있는 bean에는 `@ConditionalOnAppMode`를 붙인다. `local`에는 Spring Security의 filter가 하나도 없다(`AdeApplication`이 자동 설정을 뺐다).
+
+1. `AppRequestFilter`가 `Host`를 `ade.app.base-url`과 견주고 보안 header를 붙인다.
+2. `LoginSecurity`가 session과 CSRF token을 본다. 로그인하지 않아도 되는 주소는 여기에만 적는다.
+3. GitHub에서 돌아오면 `GitHubLogin`이 `LogIn`을 불러 운영자인지 확인하고, 사람과 workspace를 적는다(`ViewerRegistrar`).
+4. controller는 `Viewer`와 `UserToken`을 parameter로 받는다(`CurrentViewer`). token은 `SessionViewerSource`가 session에서 꺼내고, 기한이 다 됐으면 새로 받는다.
+
+App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들어 GitHub로 보내고, 돌아오면 그 값과 사용자의 token으로 확인한 설치만 연결한다(`InstallationConnector`). 주소에 온 설치의 id는 믿지 않는다.
+
+다른 기능의 테스트는 `TestLogin`을 넣으면 로그인과 CSRF 없이 정한 사람으로 부른다. 로그인은 `LoginTest`가 본다.
 
 ## 주요 결정과 이유
 
@@ -197,6 +210,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
 | 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
+| 밖에서 여는 주소는 `ade.app.base-url`만 믿는다. redirect는 경로로만 보낸다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | 서버는 `127.0.0.1`에서 듣고 HTTPS는 앞의 proxy가 맡는다. 요청에 적혀 온 주소를 믿으면 로그인의 콜백을 남의 주소로 보내게 할 수 있다 | `X-Forwarded-*`를 믿을 proxy의 목록. 잘못 적으면 주소를 속일 수 있다 |
+| 사용자의 GitHub token은 session(memory)에만 둔다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | DB에 두면 암호화할 key도 관리해야 한다. 서버를 다시 켜면 다시 로그인하면 된다 | DB에 암호화해 두기 |
 | 쓴 양을 모르면 예약한 금액을 모두 뺀다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 예산을 넘기는 것보다 덜 쓰는 것이 낫다 | 모르면 0으로 세기 |
 
 ## 고칠 때 지켜야 할 것
@@ -211,6 +226,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
 - **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
 - **GitHub에 연결할 때는 저장소(`RepositoryRef`)를 대고 token을 받는다.** REST는 `GitHubApi.open`, git은 `GitClones.runRemote`가 부를 때마다 `GitHubCredentialProvider`에 묻는다. token이나 저장소의 이름을 들고 있으면, 바뀐 뒤에 옛것을 쓰거나 다른 저장소의 것을 쓴다.
+- **밖으로 알려 주는 주소는 요청에서 만들지 않는다.** proxy 뒤의 서버가 아는 자기 주소는 `http`다. 절대 주소가 필요하면 `SiteAddress`를 쓰고, redirect는 경로로만 한다.
+- **화면의 form에는 `action`이 아니라 `th:action`을 쓴다.** `action`으로 적은 form에는 CSRF token이 들어가지 않아 `app`에서만 403이 난다. 바꾸는 일은 GET으로 만들지 않는다.
 - **이미 적용한 migration은 고치지 않는다.** 새 번호의 파일을 더한다.
 
 ## 자주 고칠 곳
@@ -232,7 +249,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
-| 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 `LocalRequestFilter`의 정책이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
+| 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ErrorCode.of`에 이어 준다. 잊으면 500이 된다. 화면도 여기의 문구를 쓴다 |
 
 ## Claude가 대신 정한 것
@@ -257,7 +274,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 저장소에 권한이 있는 사람이 `/ade`로 시작하는 글을 쓰면 횟수의 상한 없이 agent를 실행한다. 받았다는 표시는 하지 않고 끝나면 댓글로 답한다 ([#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 다른 말로 시키고 싶거나, 함께 쓰는 사람이 많아 token이 걱정될 때 | `Remark`, `ReviewFixStarter` | 낮다 |
 | 바뀐 파일에 맞는 검증이 하나도 없으면, 검증 없이 PR을 열고 본문에 그렇게 적는다. 일부 폴더에만 맞으면 그 검증만 하고, 나머지는 본문에 따로 적지 않는다 | 검증 없는 PR을 받고 싶지 않을 때 | `ChangeVerifier`, `PullRequestWriter`. 검증을 `"."`에 적으면 무엇이 바뀌어도 실행된다 | 낮다 |
 | 저장소에 권한이 있는 사람(owner, member, collaborator)의 이슈만 맡고, 그 사람들의 댓글만 agent에 보여 준다 | 다른 사람이 쓴 이슈도 맡기고 싶을 때 | `Issue.kt`. 공개 저장소에서는 아무나 agent에게 말할 수 있게 된다 | 낮다. 위험은 크다 |
-| 서버의 API와 화면에 로그인이 없다. 이 컴퓨터에서만 접속된다. 다른 사이트의 화면에서 온 요청은 막는다 ([#103](https://github.com/tlswltjq/spring-ade/issues/103)) | 다른 기기에서 쓰고 싶을 때. 먼저 로그인을 만들어야 한다. 이 컴퓨터에서 도는 다른 프로그램은 지금도 막지 못한다 | `LocalRequestFilter` | 중간 |
+| `local`에는 서버의 API와 화면에 로그인이 없다. 이 컴퓨터에서만 접속된다. 다른 사이트의 화면에서 온 요청은 막는다 ([#103](https://github.com/tlswltjq/spring-ade/issues/103)) | 다른 기기에서 쓰고 싶을 때는 `ade.mode: app`으로 켠다. 이 컴퓨터에서 도는 다른 프로그램은 지금도 막지 못한다 | `LocalRequestFilter` | 중간 |
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
 | 바뀐 내용이 100MB를 넘으면 push하지 않고 실패로 끝낸다 ([#111](https://github.com/tlswltjq/spring-ade/issues/111)) | 큰 파일을 다루는 저장소를 맡길 때. 살피는 동안 그 크기의 여섯 배까지 memory를 쓴다 | `GitWorkspaceManager.MAX_CHANGE_BYTES` | 낮다 |
 | `ade` 아래에 모르는 이름이 있으면 서버가 뜨지 않는다 ([#112](https://github.com/tlswltjq/spring-ade/issues/112)) | 옛 버전의 설정 파일을 그대로 쓰고 싶을 때 | `UnknownSettings` | 낮다 |

@@ -521,7 +521,7 @@ ade:
 
 ## 화면
 
-서버를 켜고 이 컴퓨터의 browser로 <http://localhost:8080>을 연다. 로그인은 없다. 서버를 켠 컴퓨터에서만 열린다.
+서버를 켜고 이 컴퓨터의 browser로 <http://localhost:8080>을 연다. 로그인은 없다. 서버를 켠 컴퓨터에서만 열린다. 다른 기기에서도 쓰려면 [로그인](#로그인)을 켠다.
 
 - **작업**(`/ui/tasks`): 저장소마다 할 일이 몇 개인지와 작업의 목록. 작업의 상태가 마지막으로 바뀐 것부터다. PR이 병합되거나 닫힌 때는 보지 않는다. 저장소와 상태로 거르고, 5초마다 스스로 새로 고친다.
 - **작업 상세**(`/ui/tasks/<id>`): 실패한 이유나 기다리는 이유, PR과 CI, 시도마다 agent의 마지막 응답과 통과한 검증과 쓴 token. 여기서 취소하거나 다시 맡긴다. 규칙은 API의 `cancel`, `retry`와 같다.
@@ -545,6 +545,22 @@ ade:
 
 - 주소의 이름이 `localhost`, `127.0.0.1`, `[::1]`이 아닌 요청. 앞에 다른 이름의 proxy를 두면 열리지 않는다.
 - 다른 사이트의 화면에서 보낸, 무엇을 바꾸는 요청. `curl` 같은 명령은 그대로 된다.
+
+### 로그인
+
+`ade.mode: app`으로 켜면 GitHub로 로그인한 운영자만 쓴다. 적지 않으면 `local`이고 위와 같다. 켜는 순서는 [running.md](docs/running.md#github-app으로-켜기)에 있다.
+
+| 설정(`ade.app`) | 뜻 |
+| --- | --- |
+| `base-url` | browser로 여는 이 서버의 주소. `https`여야 하고, 이 컴퓨터의 주소일 때만 `http`도 된다. `Host`가 이 주소가 아닌 요청은 403(`ADE-053`)이다. 앞의 proxy가 붙이는 `X-Forwarded-*`는 읽지 않는다 |
+| `slug` | GitHub App의 주소에 나오는 이름. 저장소를 연결할 때 App의 설치 화면으로 보낸다 |
+| `client-id`, `client-secret` | GitHub App의 것. 로그인에 쓴다 |
+| `operator-id` | 로그인할 수 있는 한 사람의 GitHub 숫자 id. 이름이 같아도 id가 다르면 거절한다 |
+| `web-url` | GitHub의 주소. 기본값은 `https://github.com`이다 |
+
+- 로그인하지 않았으면 화면은 로그인으로 보내고, API와 지표는 401(`ADE-050`)이다. `/actuator/health`만 열려 있다.
+- 무엇을 바꾸는 요청에는 CSRF token도 있어야 한다. 화면의 form에는 들어 있다. JSON으로 부르면 `GET /api/v1/session`이 알려 주는 header의 이름과 token을 같은 session의 cookie와 함께 보낸다. 없으면 403(`ADE-053`)이다.
+- 로그인과 GitHub의 사용자 token은 서버의 memory에만 있다. 로그아웃하거나, 화면을 닫고 30분이 지나거나, 서버를 끄면 사라진다. token의 기한(8시간)이 지나면 서버가 새로 받는다.
 
 ## API
 

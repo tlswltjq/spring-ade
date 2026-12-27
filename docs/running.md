@@ -167,6 +167,21 @@ docker image rm ade-agent ade-proxy
 rm -rf ~/.ade ade-local.yml
 ```
 
+## GitHub App으로 켜기
+
+다른 기기의 browser에서도 쓰려면 GitHub로 로그인하는 서버(`ade.mode: app`)로 켠다. 정한 운영자 한 사람만 들어올 수 있다. 위의 순서와 다른 것만 적는다.
+
+1. 이 서버를 여는 HTTPS 주소를 정한다. 서버는 전처럼 `127.0.0.1:8080`에서만 듣고, HTTPS는 같은 컴퓨터의 proxy가 맡는다. 예를 들어 [Tailscale](https://tailscale.com/kb/1312/serve)이면 `tailscale serve --bg 8080`을 실행하고 나온 주소다. nginx처럼 `Host`를 바꿔 넘기는 proxy면 받은 그대로 넘기게 한다(`proxy_set_header Host $http_host;`). 다르면 모든 요청이 403(`ADE-053`)이다.
+2. [GitHub App을 만든다](https://github.com/settings/apps/new). 아래의 주소는 1번의 것으로 시작한다.
+   - Callback URL: `https://<주소>/login/oauth2/code/github`
+   - Setup URL: `https://<주소>/ui/installations/callback`. Redirect on update는 끈다
+   - Expire user authorization tokens는 켜 두고, Request user authorization (OAuth) during installation은 끈다. 켜면 설치한 뒤에 Setup URL로 돌아오지 않는다
+3. App의 화면에서 Client ID를 보고 client secret을 만든다. App의 주소(`github.com/apps/<slug>`)에 나오는 이름과 내 숫자 id(`gh api user --jq .id`)도 본다.
+4. `ade-local.yml`에 `mode: app`과 `app`의 `base-url`, `slug`, `client-id`, `client-secret`, `operator-id`를 적는다. `repositories`와 `github.token`은 지운다. `./gradlew preflight`가 빠진 것을 알려 준다. 빠졌거나 틀린 채로 켜면 서버가 뜨지 않는다.
+5. 서버를 켜고 1번의 주소를 열어 로그인한다. 로그인은 서버의 memory에만 있어, 서버를 다시 켜면 다시 로그인한다.
+
+이 컴퓨터에서만 써 보려면 `base-url`을 `http://localhost:8080`으로 적고 그 주소로 연다. `127.0.0.1`로는 열리지 않는다. `curl`로 부르는 API와 `sudo ade ui`도 로그인하지 않아 되지 않는다.
+
 ## 서버에 설치해 두기
 
 늘 켜 두는 Ubuntu 24.04나 20.04 서버(x86이나 ARM)면 위의 1~7번을 두 명령으로 한다. OCI에 서버부터 만들려면 [browser만으로 OCI에 켜기](oci.md)를 따른다. memory 12GB, 디스크 50GB를 기준으로 삼았다.
