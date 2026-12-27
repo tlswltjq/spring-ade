@@ -585,6 +585,8 @@ class ProjectPageTest(
         assertTrue("직접 봐 주세요: 사람이 보기로 한 파일을 바꿨습니다: <i>.sql" in pulls.text && "ADE가 스스로 병합했습니다." in pulls.text, pulls.text)
         assertFalse("<i>" in pulls.html)
         assertTrue("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
+        // 모든 PR이 이미 규칙을 따르면 미리 보여 줄 것이 없다.
+        assertFalse("id=\"preview\"" in client.get(url).html)
 
         // 멈춘 이유와 모은 것을 자동 병합 화면에서 본다.
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
@@ -598,7 +600,11 @@ class ProjectPageTest(
         assertEquals(url, click(client.get(url), "on").location())
         assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)
         assertEquals(url, click(client.get(url), "off").location())
-        assertTrue("꺼져 있습니다." in client.get(url).text)
+        val off: Page = client.get(url)
+        assertTrue("꺼져 있습니다." in off.text)
+        // 켜면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 켤 수 있다.
+        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(Not yet known 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
+        assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
     }

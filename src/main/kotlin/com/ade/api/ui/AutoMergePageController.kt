@@ -5,6 +5,7 @@ import com.ade.application.GetAutoMerge
 import com.ade.application.GetAutoMergeResults
 import com.ade.application.GetDefaultAgents
 import com.ade.application.GetProjectSetup
+import com.ade.application.PreviewAutoMerge
 import com.ade.application.SaveAutoMerge
 import com.ade.application.TurnOffAutoMerge
 import com.ade.domain.AutoMergePolicy
@@ -31,6 +32,7 @@ class AutoMergePageController(
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
     private val getAutoMergeResults: GetAutoMergeResults,
+    private val previewAutoMerge: PreviewAutoMerge,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
@@ -73,7 +75,7 @@ class AutoMergePageController(
     private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {
         val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
         val author: String? = setup.active?.settings?.agent ?: getDefaultAgents.execute().taskFor(setup.project.repository.name)
-        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, getAutoMergeResults.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
+        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, getAutoMergeResults.execute(viewer, ProjectId(id)), previewAutoMerge.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/project-auto-merge"
     }
