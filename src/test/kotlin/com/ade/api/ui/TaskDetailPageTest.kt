@@ -150,7 +150,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade라고 댓글을 쓰면 풉니다." in pullRequest().line("기준 branch와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 branch와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
@@ -158,6 +158,34 @@ class TaskDetailPageTest(
         jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6)").update()
         assertEquals("PR이 병합되어 끝났습니다", pullRequest().line("PR이 병합"))
         assertFalse("id=\"review\"" in pullRequest().html)
+
+        // 고치는 동안 사람이 병합했으면 더 할 일이 없다.
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '고치지 못했습니다.' where id = 'tsk_2'").update()
+        assertEquals("PR이 병합되어 끝났습니다 [dismiss]", "${pullRequest().line("PR이 병합")} ${buttons(pullRequest())}")
+        assertEquals("Merge Merged", steps(pullRequest()).last())
+
+        // 고치기만 취소했으면 PR은 사람이 끝낸다.
+        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null").update()
+        jdbcClient.sql("update task set status = 'CANCELED', failure_reason = null where id = 'tsk_2'").update()
+        assertEquals("고치기를 취소했고 PR은 열려 있습니다 https://github.com/octo/sample/pull/7", "${pullRequest().line("고치기를")} ${pullRequest().href("review")}")
+    }
+
+    @Test
+    @DisplayName("앞의 작업이 사람을 기다리면 그 작업을 열게 한다. 그 앞의 작업이 기다리는 것이어도 같다")
+    fun leadsToPriorTask() {
+        insert("tsk_1", 1, "ASKED")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        insert("tsk_3", 3, "QUEUED", after = "tsk_2")
+        val asked: Page = client.get("/ui/tasks/tsk_3")
+        assertEquals("앞의 작업(#1)이 답을 기다립니다 /ui/tasks/tsk_1", "${asked.line("앞의 작업(#1)")} ${asked.href("stopped-by")}")
+
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패' where id = 'tsk_1'").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()
+        assertEquals("앞의 작업(#1)의 PR을 끝내야 시작합니다", client.get("/ui/tasks/tsk_2").line("앞의 작업(#1)"))
+
+        jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
+        val running: Page = client.get("/ui/tasks/tsk_2")
+        assertTrue("지금 할 일은 없습니다." in running.text && "id=\"stopped-by\"" !in running.html, running.text)
     }
 
     @Test
@@ -170,6 +198,11 @@ class TaskDetailPageTest(
         attempt("att_1", 1, "SUCCEEDED")
         jdbcClient.sql("update task_attempt set rejected = true, check_failure = '실패한 출력'").update()
         assertEquals(listOf("Queued 방금", "Run 1 attempt", "[Checks Failed]", "PR", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+
+        // 검증까지 통과했는데 실패했으면 push하거나 PR을 열다 실패했다.
+        jdbcClient.sql("update task_attempt set rejected = false, check_failure = null").update()
+        jdbcClient.sql("insert into task_attempt_check values ('att_1', 0, '.', './gradlew test')").update()
+        assertEquals(listOf("Checks Passed", "[PR Failed]", "Merge"), steps(client.get("/ui/tasks/tsk_1")).takeLast(3))
 
         // PR을 고치는 시도는 처음 맡은 일의 시도로 세지 않는다.
         jdbcClient.sql("update task set status = 'RUNNING', fix_number = 1").update()

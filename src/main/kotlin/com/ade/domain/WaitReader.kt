@@ -34,7 +34,7 @@ class WaitReader(
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
             val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
             val blocker: PriorTask? = priorTaskReader.findBlockers(listOf(history.task))[history.task.id]
-            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped })
+            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped }, front = blocker)
         }
         diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), disk = it) }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
@@ -82,6 +82,8 @@ class TaskWait(
     val disk: DiskShortage? = null,
     // 프로젝트가 일을 맡지 않는다. 이것이 있으면 나머지는 아직 보지 않는다.
     val hold: ProjectHold? = null,
+    // 앞의 작업도 다른 작업을 기다리면 그 맨 앞의 작업. after가 있으면 있다.
+    val front: PriorTask? = null,
 )
 
 class TaskDetail(
@@ -97,4 +99,6 @@ class TaskDetail(
     val inquiries: List<Inquiry>,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
     val title: String?,
+    // 프로젝트가 일을 맡지 않는 이유. 맡고 있으면 없다.
+    val hold: ProjectHold? = null,
 )

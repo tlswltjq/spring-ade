@@ -126,6 +126,9 @@ data class AutoMergeState(
     companion object {
         // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.
         const val BASE_FAILED = "기준 branch의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다."
+
+        // 되돌리는 PR을 만들지 않은 이유지만 문제는 풀렸다.
+        const val BASE_RECOVERED = "그사이 기준 branch의 CI가 다시 통과했습니다."
     }
 }
 

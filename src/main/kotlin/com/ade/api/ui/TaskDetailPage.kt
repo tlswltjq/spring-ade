@@ -25,6 +25,7 @@ import com.ade.domain.TaskStatus
 import com.ade.domain.TaskWait
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Duration
 
 // 작업 상세 화면에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class TaskDetailPage(
@@ -72,8 +73,11 @@ class TaskDetailPage(
 
     companion object {
         fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskDetailPage = with(detail.history.task) {
-            val pullRequest: PullRequestDetail? = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times) }
+            val pullRequest: PullRequestDetail? = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times, detail.hold) }
             val (open: List<Inquiry>, past: List<Inquiry>) = detail.inquiries.sortedBy { it.id.value }.partition { it.status == InquiryStatus.OPEN }
+            // 옮기지 않은 기록은 볼 수만 있다(RecordAccess).
+            val changeable: Boolean = detail.hold != ProjectHold.NOT_MIGRATED
+            val waits: Boolean = status == TaskStatus.QUEUED && detail.end == null
             fun cardOf(inquiry: Inquiry): InquiryCard = InquiryCard.of(inquiry, "/ui/tasks/${id.value}", site, times)
             TaskDetailPage(
                 id = id.value,
@@ -84,23 +88,24 @@ class TaskDetailPage(
                 title = detail.title,
                 scope = scope,
                 badge = Badge.of(status, detail.pullRequest?.state),
-                now = NowDetail.of(detail, pullRequest),
+                now = NowDetail.of(detail, pullRequest, site),
                 steps = StepDetail.allOf(detail, pullRequest, times),
                 canceling = cancelRequested,
-                cancelable = cancelable,
-                retryable = status == TaskStatus.FAILED || status == TaskStatus.CANCELED,
-                dismissible = status == TaskStatus.FAILED,
+                cancelable = cancelable && changeable,
+                // PR이 끝났으면 다시 맡겨도 고치지 않는다(FixGuard).
+                retryable = (status == TaskStatus.FAILED || status == TaskStatus.CANCELED) && detail.end == null && detail.hold?.acceptsRetry != false,
+                dismissible = status == TaskStatus.FAILED && changeable,
                 failureReason = failureReason,
-                waits = if (status == TaskStatus.QUEUED) waitsOf(detail.wait, times) else emptyList(),
-                waitsFor = detail.wait?.after?.let { PriorTaskLink.of(it) },
-                stop = detail.wait?.stoppedBy?.let { StopDetail.of(it) },
+                waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
+                waitsFor = detail.wait?.after?.takeIf { waits }?.let { PriorTaskLink.of(it) },
+                stop = detail.wait?.stoppedBy?.takeIf { waits }?.let { StopDetail.of(it) },
                 instruction = instruction,
                 agent = agentName,
                 baseBranch = baseBranch,
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
                 pullRequest = pullRequest,
-                questions = open.map { cardOf(it) },
+                questions = if (changeable) open.map { cardOf(it) } else emptyList(),
                 pastQuestions = past.reversed().map { cardOf(it) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
@@ -115,6 +120,11 @@ class TaskDetailPage(
 // 지금 하는(또는 마지막으로 한) 고치기. 이슈를 맡은 첫 일이면 없다.
 private val TaskDetail.fix: TaskFix? get() = fixes.find { it.number == history.task.fixNumber }
 
+// PR이 어떻게 끝났는지. 끝나지 않았으면 없다. 고치는 동안 사람이 병합하거나 닫을 수 있어 작업의 상태만으로는 알 수 없다.
+// 서버가 병합한 PR은 GitHub에서 다시 읽기 전에도 병합된 것이다.
+private val TaskDetail.end: PullRequestState?
+    get() = if (autoMerge?.status == AutoMergeStatus.MERGED) PullRequestState.MERGED else pullRequest?.state?.takeIf { it != PullRequestState.OPEN }
+
 // 지금 필요한 것 하나. 화면의 맨 위에서 어떤 상태고 무엇을 하면 되는지 말한다.
 class NowDetail(
     val title: String,
@@ -126,36 +136,83 @@ class NowDetail(
     val next: String? = null,
     // 열어 볼 PR. 사람이 볼 차례가 아니면 없다.
     val review: PullRequestLink? = null,
+    // 먼저 열어 볼 앞의 작업의 id.
+    val prior: String? = null,
 ) {
     companion object {
         private const val NOTHING_TO_DO = "지금 할 일은 없습니다."
 
-        fun of(detail: TaskDetail, pullRequest: PullRequestDetail?): NowDetail {
+        fun of(detail: TaskDetail, pullRequest: PullRequestDetail?, site: GitHubSite): NowDetail {
             val task: Task = detail.history.task
             val cause: FixCause? = detail.fix?.cause
+            if (detail.end != null && pullRequest != null) return ofEnded(detail, pullRequest, site)
             return when (task.status) {
                 TaskStatus.QUEUED -> ofQueued(detail.wait, cause)
                 TaskStatus.RUNNING -> if (task.cancelRequested) NowDetail("작업을 멈추고 있습니다", "plain", next = "하던 것이 멈추면 Canceled로 끝납니다. $NOTHING_TO_DO") else ofRunning(detail, cause)
-                TaskStatus.ASKED -> NowDetail("질문에 답해 주세요", "warning")
+                TaskStatus.ASKED -> ofAsked(detail)
                 TaskStatus.PUSHED -> NowDetail("PR을 여는 중입니다", "running", next = "변경은 push했습니다. $NOTHING_TO_DO")
-                TaskStatus.PR_OPENED -> if (pullRequest == null) NowDetail("PR을 열었습니다", "review") else ofPullRequest(checkNotNull(detail.pullRequest), detail.autoMerge, pullRequest)
+                TaskStatus.PR_OPENED -> if (pullRequest == null) NowDetail("PR을 열었습니다", "review") else ofPullRequest(checkNotNull(detail.pullRequest), detail.autoMerge, detail.hold, pullRequest)
                 TaskStatus.NO_CHANGES -> NowDetail("바꿀 것이 없어 PR 없이 끝났습니다", "plain", next = "이유는 마지막 시도의 Final response에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
-                TaskStatus.FAILED -> NowDetail(
+                TaskStatus.FAILED -> ofStopped(
                     when (cause) {
                         null -> "작업이 실패했습니다"
                         is FixCause.CiFailure -> "PR의 CI를 고치지 못했습니다"
                         is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 끝내지 못했습니다"
                         is FixCause.MergeReview -> "병합 전 리뷰를 끝내지 못했습니다"
                     },
-                    "critical", next = "Retry를 누르면 다시 맡깁니다. 그만둘 것이면 Dismiss를 눌러 Inbox에서 뺍니다.",
+                    "critical", detail.hold, pullRequest, "그만둘 것이면 Dismiss를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED },
                 )
-                TaskStatus.CANCELED -> NowDetail("취소한 작업입니다", "plain", next = "Retry를 누르면 다시 맡깁니다.")
+                TaskStatus.CANCELED -> if (pullRequest == null) ofStopped("취소한 작업입니다", "plain", detail.hold, null, null) else ofStopped("고치기를 취소했고 PR은 열려 있습니다", "review", detail.hold, pullRequest, null)
+            }
+        }
+
+        // PR이 끝났으면 고치기가 어떻게 됐든 할 일은 PR로 정해진다.
+        private fun ofEnded(detail: TaskDetail, pullRequest: PullRequestDetail, site: GitHubSite): NowDetail {
+            val reasons: List<String> = listOfNotNull(pullRequest.autoMerge)
+            val state: AutoMergeState? = detail.autoMerge
+            if (state?.after == AfterMerge.FAILED) {
+                val revert: PullRequestLink? = state.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { PullRequestLink(it, site.pullRequest(detail.history.task.repo, it), ci = null, conflict = null) }
+                return when {
+                    state.revertFailure == AutoMergeState.BASE_RECOVERED -> NowDetail("PR이 병합되어 끝났습니다", "good", reasons, "병합한 뒤 기준 branch의 CI가 실패했지만 그사이 다시 통과했습니다.")
+                    revert != null -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons, "되돌리는 PR을 열어 두었습니다. 되돌릴 것이면 그 PR을 병합하고, 아니면 기준 branch를 고쳐 주세요.", revert)
+                    else -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons + listOfNotNull(state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }), "기준 branch를 고치거나 병합한 것을 되돌려 주세요.")
+                }
+            }
+            val next: String? = when (detail.history.task.status) {
+                TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> "PR이 끝났으므로 하던 고치기는 곧 그만둡니다. $NOTHING_TO_DO"
+                TaskStatus.ASKED -> "남은 질문에는 답하지 않아도 됩니다."
+                TaskStatus.FAILED -> "그 전에 하던 고치기는 실패했지만 더 할 일은 없습니다."
+                else -> null
+            }
+            return if (detail.end == PullRequestState.MERGED) NowDetail("PR이 병합되어 끝났습니다", "good", reasons, next) else NowDetail("PR을 병합하지 않고 닫았습니다", "plain", reasons, next)
+        }
+
+        // 실패했거나 취소했다. 다시 맡길 수 있는지는 프로젝트에 달려 있다. PR이 열려 있으면 사람이 끝낼 수도 있다.
+        private fun ofStopped(title: String, tone: String, hold: ProjectHold?, pullRequest: PullRequestDetail?, giveUp: String?): NowDetail {
+            val retry: String = when {
+                hold == null -> "Retry를 누르면 다시 맡깁니다."
+                hold.acceptsRetry -> "${hold.cause} Retry를 눌러도 다시 시작할 때까지 기다립니다."
+                else -> "${hold.cause} 지금은 다시 맡길 수 없습니다."
+            }
+            return NowDetail(title, tone, listOfNotNull(pullRequest?.conflict), listOfNotNull(retry, "PR은 열려 있으니 직접 고치거나 병합해도 됩니다.".takeIf { pullRequest != null }, giveUp).joinToString(" "), pullRequest?.link)
+        }
+
+        private fun ofAsked(detail: TaskDetail): NowDetail {
+            val open: List<Inquiry> = detail.inquiries.filter { it.status == InquiryStatus.OPEN }
+            val hold: ProjectHold? = detail.hold
+            return when {
+                // 답하는 칸이 없다.
+                hold == ProjectHold.NOT_MIGRATED -> NowDetail("답을 기다리다 멈춘 작업입니다", "plain", open.map { "${it.id.label}. ${it.content.question}" }, "${hold.cause} 볼 수만 있습니다.")
+                else -> NowDetail(
+                    if (open.size > 1) "질문 ${open.size}개에 답해 주세요" else "질문에 답해 주세요", "warning",
+                    next = hold?.let { "${it.cause} 답해도 ${if (it == ProjectHold.PAUSED) "다시 시작할" else "프로젝트가 일을 맡을"} 때까지 이어서 하지 않습니다." },
+                )
             }
         }
 
         private fun ofQueued(wait: TaskWait?, cause: FixCause?): NowDetail = when {
-            wait?.stoppedBy != null -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning")
-            wait?.after != null -> NowDetail("앞의 작업을 기다립니다", "plain", next = "병합되면 스스로 시작합니다. $NOTHING_TO_DO")
+            wait?.stoppedBy != null -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.task.id.value)
+            wait?.after != null -> ofBlocked(wait.front ?: wait.after)
             // 사람이 풀어야 시작한다.
             wait != null && !wait.isRestored && (wait.hold != null || wait.disk != null || !wait.agentRegistered) -> NowDetail("시작하지 못하고 있습니다", "warning")
             else -> NowDetail(
@@ -166,6 +223,18 @@ class NowDetail(
                 },
                 "plain", next = NOTHING_TO_DO,
             )
+        }
+
+        // 맨 앞의 작업이 사람을 기다리면 이 작업도 그 사람을 기다린다.
+        private fun ofBlocked(front: PriorTask): NowDetail {
+            val name: String = "#${front.task.issueNumber}${front.task.scope?.let { " $it" }.orEmpty()}"
+            return when (front.task.status) {
+                TaskStatus.ASKED -> NowDetail("앞의 작업($name)이 답을 기다립니다", "warning", next = "그 질문에 답하고 PR이 병합되면 스스로 시작합니다.", prior = front.task.id.value)
+                TaskStatus.FAILED, TaskStatus.CANCELED -> NowDetail("앞의 작업($name)의 PR을 끝내야 시작합니다", "warning", next = "그 PR을 고치던 일이 멈췄습니다. PR이 병합되면 스스로 시작합니다.", prior = front.task.id.value)
+                // 사람이 병합할지 ADE가 병합할지는 그 작업에 나온다.
+                TaskStatus.PR_OPENED -> NowDetail("앞의 작업을 기다립니다", "plain", next = "${name}의 PR이 병합되면 스스로 시작합니다. 그 PR에 사람이 할 일이 있는지는 그 작업에서 봅니다.", prior = front.task.id.value)
+                else -> NowDetail("앞의 작업을 기다립니다", "plain", next = "병합되면 스스로 시작합니다. $NOTHING_TO_DO")
+            }
         }
 
         private fun ofRunning(detail: TaskDetail, cause: FixCause?): NowDetail {
@@ -185,20 +254,20 @@ class NowDetail(
             return NowDetail(title, "running", next = "$next $NOTHING_TO_DO")
         }
 
-        private fun ofPullRequest(pullRequest: PullRequest, autoMerge: AutoMergeState?, detail: PullRequestDetail): NowDetail {
-            val reasons: List<String> = listOfNotNull(detail.conflict, detail.autoMerge)
+        private fun ofPullRequest(pullRequest: PullRequest, autoMerge: AutoMergeState?, hold: ProjectHold?, detail: PullRequestDetail): NowDetail {
+            // 일을 맡지 않는 프로젝트의 PR은 읽지 않는다(PullRequestRepository.findToTrack). 자동 병합도 댓글로 시키는 것도 되지 않는다.
+            val reasons: List<String> = listOfNotNull(hold?.let { "${it.cause} ADE가 이 PR을 읽지 않습니다. 이미 병합했거나 CI가 바뀌었을 수 있습니다." }, detail.conflict, detail.autoMerge)
             fun review(title: String, tone: String, next: String? = null) = NowDetail(title, tone, reasons, next, detail.link)
             return when {
-                pullRequest.state == PullRequestState.MERGED && autoMerge?.after == AfterMerge.FAILED -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons, next = "기준 branch를 고치거나 병합한 것을 되돌려 주세요.")
-                pullRequest.state == PullRequestState.MERGED -> NowDetail("PR이 병합되어 끝났습니다", "good", reasons)
-                pullRequest.endedAt != null || pullRequest.state == PullRequestState.CLOSED -> NowDetail("PR을 병합하지 않고 닫았습니다", "plain", reasons)
+                hold != null -> review("PR을 직접 확인해 주세요", "review")
                 pullRequest.conflicted -> review("PR의 충돌을 풀어야 합니다", "critical")
-                pullRequest.ciStatus == CiStatus.FAILED -> review("PR의 CI가 실패했습니다", "critical", "ADE가 더 고치지 않으면 직접 고치거나, PR에 /ade라고 댓글을 써서 맡깁니다.")
+                pullRequest.ciStatus == CiStatus.FAILED -> review("PR의 CI가 실패했습니다", "critical", "ADE가 스스로 고치기를 시작하지 않으면 직접 고치거나, PR에 /ade 댓글을 써서 맡겨 주세요.")
                 pullRequest.ciStatus == CiStatus.STOPPED -> review("PR의 CI가 멈췄습니다", "warning", "취소됐거나 승인을 기다리는 검사가 있습니다. PR에서 확인해 주세요.")
-                autoMerge?.status == AutoMergeStatus.HELD -> review("PR을 검토하고 병합해 주세요", "review")
+                autoMerge?.status == AutoMergeStatus.HELD || detail.stale -> review("PR을 검토하고 병합해 주세요", "review")
+                autoMerge?.reason == AutoMergeState.BASE_FAILED -> review("기준 branch의 CI를 고쳐 주세요", "warning", "고쳐지면 ADE가 스스로 병합합니다. 기다리지 않을 것이면 PR을 직접 병합해 주세요.")
                 autoMerge != null -> NowDetail("ADE가 병합할 PR입니다", "running", reasons, NOTHING_TO_DO)
                 pullRequest.ciStatus == CiStatus.RUNNING -> NowDetail("PR의 CI가 끝나기를 기다립니다", "running", reasons, "통과하면 검토할 차례입니다. 먼저 봐도 됩니다.", detail.link)
-                else -> review("PR을 검토하고 병합해 주세요", "review", "고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 써서 맡깁니다.")
+                else -> review("PR을 검토하고 병합해 주세요", "review", "고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 써서 맡겨 주세요.")
             }
         }
     }
@@ -219,12 +288,14 @@ class StepDetail(
         // 검증과 CI는 기록이 있을 때만 넣는다. 없는 저장소가 있어 있을 것이라고 말할 수 없다.
         fun allOf(detail: TaskDetail, pullRequest: PullRequestDetail?, times: Times): List<StepDetail> {
             val task: Task = detail.history.task
-            val attempts: List<AttemptRecord> = detail.history.attempts
+            // PR을 고친 시도는 빼고 본다.
+            val first: List<AttemptRecord> = detail.history.attempts.filter { it.fixNumber == 0 }
             val current: Step? = currentOf(detail)
             val shown: List<Step> = Step.entries.filter {
                 when (it) {
                     Step.QUEUE, Step.RUN -> true
-                    Step.CHECK -> it == current || attempts.any { attempt -> attempt.checks.isNotEmpty() || attempt.checkFailure != null }
+                    // 지나갔다면 통과한 기록이 있을 때만 통과했다고 말할 수 있다.
+                    Step.CHECK -> it == current || first.any { attempt -> attempt.checks.isNotEmpty() } || (current != null && current < it && first.any { attempt -> attempt.checkFailure != null })
                     Step.CI -> it == current || detail.pullRequest?.ciStatus != null
                     Step.PULL_REQUEST, Step.MERGE -> task.status != TaskStatus.NO_CHANGES
                 }
@@ -240,13 +311,15 @@ class StepDetail(
 
         // 끝난 작업이면 없다.
         private fun currentOf(detail: TaskDetail): Step? {
-            val attempts: List<AttemptRecord> = detail.history.attempts
+            val task: Task = detail.history.task
+            val last: AttemptRecord? = detail.history.attempts.lastOrNull()
             val pullRequest: PullRequest? = detail.pullRequest
-            return when (detail.history.task.status) {
+            if (detail.end != null) return null
+            return when (task.status) {
                 TaskStatus.NO_CHANGES -> null
                 TaskStatus.PUSHED -> Step.PULL_REQUEST
                 TaskStatus.PR_OPENED -> when {
-                    pullRequest?.endedAt != null -> null
+                    pullRequest?.conflicted == true -> Step.MERGE
                     pullRequest?.ciStatus != null && pullRequest.ciStatus != CiStatus.PASSED -> Step.CI
                     else -> Step.MERGE
                 }
@@ -255,8 +328,10 @@ class StepDetail(
                     is FixCause.ReviewRequest -> Step.PULL_REQUEST
                     is FixCause.MergeReview -> Step.MERGE
                     null -> when {
-                        attempts.isEmpty() && detail.history.task.status != TaskStatus.RUNNING && detail.history.task.status != TaskStatus.ASKED -> Step.QUEUE
-                        detail.history.task.status == TaskStatus.FAILED && attempts.last().checkFailure != null -> Step.CHECK
+                        last == null -> if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) Step.RUN else Step.QUEUE
+                        task.status == TaskStatus.FAILED && last.checkFailure != null -> Step.CHECK
+                        // 검증까지 통과했으면 push하거나 PR을 여는 중이었다.
+                        last.isReusableFor(task) && last.checks.isNotEmpty() -> Step.PULL_REQUEST
                         else -> Step.RUN
                     }
                 }
@@ -291,7 +366,7 @@ class StepDetail(
                     CiStatus.FAILED -> "Failed" to "critical"
                     CiStatus.RUNNING, CiStatus.STOPPED -> "Not finished" to "plain"
                 }
-                Step.MERGE -> if (pullRequest?.state == PullRequestState.MERGED) "Merged" to "good" else "Closed" to "plain"
+                Step.MERGE -> if (detail.end == PullRequestState.MERGED) "Merged" to "good" else "Closed" to "plain"
             }
             return StepDetail(step.label, note, tone, current = false, todo = false)
         }
@@ -324,6 +399,18 @@ fun messageOf(hold: ProjectHold): String = when (hold) {
     ProjectHold.NOT_ACTIVE -> "프로젝트를 아직 활성화하지 않았습니다. 활성화하면 시작합니다."
     ProjectHold.NOT_MIGRATED -> "프로젝트로 옮기지 않은 기록입니다. 볼 수만 있고 시작하지 않습니다."
 }
+
+// PR의 상태를 GitHub에서 읽지 않고 댓글로 시킨 것도 하지 않는 이유.
+private val ProjectHold.cause: String
+    get() = when (this) {
+        ProjectHold.PAUSED -> "프로젝트를 멈춰 두어"
+        ProjectHold.BLOCKED -> "저장소를 볼 권한을 잃었거나 프로젝트를 보관해"
+        ProjectHold.NOT_ACTIVE -> "프로젝트를 활성화하지 않아"
+        ProjectHold.NOT_MIGRATED -> "프로젝트로 옮기지 않은 기록이라"
+    }
+
+// 다시 맡기는 것을 받는지. ProjectStanding.isWritable과 같아야 한다.
+private val ProjectHold.acceptsRetry: Boolean get() = this == ProjectHold.PAUSED
 
 fun messageOf(shortage: DiskShortage): String =
     "서버의 디스크가 ${shortage.free.toMegabytes()}MB 남아 새 작업과 분석을 시작하지 않습니다. ${shortage.required.toMegabytes()}MB가 되면 다시 시작합니다. 무엇을 지울지는 docs/running.md의 '디스크가 차면'에 있습니다."
@@ -372,29 +459,39 @@ class PullRequestDetail(
     val conflict: String?,
     // 스스로 병합했거나 하지 않은 이유. 자동 병합과 관계없으면 없다.
     val autoMerge: String?,
+    // 스스로 병합하려는 PR인데 한동안 GitHub에서 읽지 못했다.
+    val stale: Boolean,
 ) {
     companion object {
-        fun of(pullRequest: PullRequest, autoMerge: AutoMergeState?, task: Task, site: GitHubSite, times: Times) = PullRequestDetail(
-            link = PullRequestLink.of(pullRequest, task.repo, site),
-            badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("Open", it.tone) else it },
-            summary = listOfNotNull(
-                "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
-                pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
-                pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
-            ).joinToString(" "),
-            conflict = conflictOf(pullRequest),
-            autoMerge = autoMerge?.let { describe(it, pullRequest) },
-        )
+        // 마지막으로 읽은 지 이만큼 지났으면 GitHub에서 읽지 못하고 있는 것으로 본다. InboxRepository.reviews와 같아야 한다.
+        private val STALE_AFTER: Duration = Duration.ofHours(1)
 
-        private fun conflictOf(pullRequest: PullRequest): String? =
-            "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null }
-
-        private fun describe(autoMerge: AutoMergeState, pullRequest: PullRequest): String? = when {
-            autoMerge.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다.${" 그 뒤 기준 branch의 CI가 실패했습니다.".takeIf { autoMerge.after == AfterMerge.FAILED }.orEmpty()}"
-            pullRequest.endedAt != null -> null
-            // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
-            autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
-            else -> "Auto-merge: ${autoMerge.reason.orEmpty()}"
+        fun of(pullRequest: PullRequest, autoMerge: AutoMergeState?, task: Task, site: GitHubSite, times: Times, hold: ProjectHold? = null): PullRequestDetail {
+            val open: Boolean = pullRequest.state == PullRequestState.OPEN && autoMerge?.status != AutoMergeStatus.MERGED
+            val stale: Boolean = open && hold == null && autoMerge != null && autoMerge.status != AutoMergeStatus.HELD && maxOf(autoMerge.updatedAt, task.updatedAt) < times.now - STALE_AFTER
+            return PullRequestDetail(
+                link = PullRequestLink.of(pullRequest, task.repo, site),
+                badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("Open", it.tone) else it },
+                summary = listOfNotNull(
+                    "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
+                    pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
+                    pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
+                ).joinToString(" "),
+                conflict = when {
+                    !open || !pullRequest.conflicted -> null
+                    hold != null -> "기준 branch와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
+                    else -> "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade 댓글을 쓰면 풉니다."
+                },
+                autoMerge = when {
+                    autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
+                    !open || autoMerge == null || hold != null -> null
+                    stale -> "한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다. PR에서 직접 확인해 주세요."
+                    // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
+                    autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
+                    else -> "Auto-merge: ${autoMerge.reason.orEmpty()}"
+                },
+                stale = stale,
+            )
         }
     }
 }
