@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional
 class TaskRetrier(
     private val taskReader: TaskReader,
     private val projectCatalog: ProjectCatalog,
+    private val projectGate: ProjectGate,
     private val taskMover: TaskMover,
     private val taskSequencer: TaskSequencer,
     private val taskRepository: TaskRepository,
@@ -19,12 +20,15 @@ class TaskRetrier(
         val task: Task = taskReader.read(id)
         // 실행 중인 작업도 QUEUED로 옮길 수 있다(InterruptedTaskRecoverer). 그래서 여기서 따로 막는다.
         if (task.status != TaskStatus.FAILED && task.status != TaskStatus.CANCELED) throw TaskNotRetryableException()
+        // 멈춰 둔 프로젝트면 기다리게 해 두고, 다시 시작하면 꺼낸다. 막힌 것은 받지 않는다.
+        if (!projectGate.lockWritable(task.repository)) throw RepositoryNotAllowedException()
         // 접수한 뒤 설정에서 뺀 저장소일 수 있다.
-        projectCatalog.getFor(task)
+        val repository: TargetRepository = projectCatalog.getFor(task)
         try {
             // 사람이 다시 시켰으므로 쓴 금액을 새로 센다.
             val retried: Task = taskMover.move(task, TaskStatus.QUEUED)
             taskRepository.restartBudget(id)
+            repository.revisionId?.let { taskRepository.pinRevision(id, it) }
             // 새로 맡긴 작업도 멈춰 이 작업으로 돌아왔을 수 있다. 그 작업을 기다리던 것들이 이 작업을 기다리게 한다.
             taskSequencer.follow(retried)
             return retried

@@ -45,7 +45,7 @@ class HttpIssueComments(
             }
         } while (page.size == PAGE_SIZE)
         return found.values.map {
-            val author = IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation)
+            val author = IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation, it.user?.id)
             PostedComment(it.issueUrl.substringAfterLast('/').toInt(), it.isPullRequest, Remark(it.htmlUrl, author, it.body.orEmpty(), it.createdAt), it.updatedAt)
         }
     }
@@ -79,7 +79,7 @@ class HttpIssueComments(
         val isPullRequest: Boolean get() = URI(htmlUrl).path.split('/')[3] == "pull"
     }
 
-    private class UserJson(val login: String)
+    private class UserJson(val login: String, val id: Long? = null)
 
     companion object {
         private val LIST = object : ParameterizedTypeReference<List<CommentJson>>() {}

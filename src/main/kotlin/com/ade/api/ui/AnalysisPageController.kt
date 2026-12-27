@@ -8,7 +8,6 @@ import com.ade.application.DiscardProposal
 import com.ade.application.GetAgents
 import com.ade.application.GetAnalysis
 import com.ade.application.GetAnalysisBoard
-import com.ade.application.GetDefaultAgents
 import com.ade.domain.AnalysisFilter
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
@@ -16,6 +15,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionRecord
+import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Clock
 import org.springframework.http.HttpStatus
@@ -33,7 +33,6 @@ class AnalysisPageController(
     private val getAnalysisBoard: GetAnalysisBoard,
     private val getAnalysis: GetAnalysis,
     private val getAgents: GetAgents,
-    private val getDefaultAgents: GetDefaultAgents,
     private val cancelAnalysis: CancelAnalysis,
     private val answerQuestion: AnswerQuestion,
     private val acceptProposal: AcceptProposal,
@@ -43,57 +42,58 @@ class AnalysisPageController(
 ) {
     // page는 1부터 센다.
     @GetMapping("/ui/analyses")
-    fun list(@RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
+    fun list(@RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model): String {
         val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1)
-        model.addAttribute("page", AnalysisListPage.of(getAnalysisBoard.execute(filter), filter, Times(clock)))
+        model.addAttribute("page", AnalysisListPage.of(getAnalysisBoard.execute(viewer, filter), filter, Times(clock)))
         return "ui/analyses"
     }
 
     // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
     @GetMapping("/ui/analyses/{id}")
-    fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
+    fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, viewer: Viewer?, model: Model): String {
         model.addAttribute("live", true)
-        return show(id, ErrorCode.entries.find { it.code == error }?.let { explain(it) }, AnalysisInput(), model)
+        return show(id, viewer, ErrorCode.entries.find { it.code == error }?.let { explain(it) }, AnalysisInput(), model)
     }
 
     @PostMapping("/ui/analyses/{id}/cancel")
-    fun cancel(@PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { cancelAnalysis.execute(AnalysisId(id)) }
+    fun cancel(@PathVariable id: String, viewer: Viewer?, redirect: RedirectAttributes): String = change(redirect) { cancelAnalysis.execute(AnalysisId(id), viewer) }
 
     @PostMapping("/ui/analyses/{id}/proposals/{number}/discard")
-    fun discard(@PathVariable id: String, @PathVariable number: Int, redirect: RedirectAttributes): String = change(redirect) { discardProposal.execute(AnalysisId(id), number) }
+    fun discard(@PathVariable id: String, @PathVariable number: Int, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(redirect) { discardProposal.execute(AnalysisId(id), number, viewer) }
 
     // 답을 고르거나 적은 질문만 저장한다. 하나라도 보낼 수 없는 답이면 아무것도 저장하지 않는다.
     // 그사이 다른 곳에서 다르게 답한 질문이 있으면 거기서 멈추고, 앞의 질문에 한 답은 남는다. 다시 보여 주는 화면에 저장된 대로 나온다.
     @PostMapping("/ui/analyses/{id}/answers")
-    fun answer(@PathVariable id: String, @RequestParam fields: Map<String, String>, response: HttpServletResponse, model: Model): String {
+    fun answer(@PathVariable id: String, @RequestParam fields: Map<String, String>, viewer: Viewer?, response: HttpServletResponse, model: Model): String {
         // 화면을 연 뒤에 다른 곳에서 답한 질문도 본다. 다르게 답했으면 그렇다고 알려야 한다.
-        val questions: List<QuestionRecord> = getAnalysis.execute(AnalysisId(id)).record.questions
+        val questions: List<QuestionRecord> = getAnalysis.execute(AnalysisId(id), viewer).record.questions
         val answers: Map<Int, AnswerForm> = AnswerForm.read(questions, fields)
         val problem: String? = if (answers.isEmpty()) "답을 고르거나 적습니다." else questions.firstNotNullOfOrNull { record ->
             answers[record.number]?.problem(record.question)?.let { "질문 ${record.number}: $it" }
         }
-        if (problem != null) return reject(id, problem, HttpStatus.BAD_REQUEST, AnalysisInput(answers = answers), response, model)
+        if (problem != null) return reject(id, viewer, problem, HttpStatus.BAD_REQUEST, AnalysisInput(answers = answers), response, model)
         return try {
             answers.forEach { (number, form) ->
-                if (form.text.isEmpty()) answerQuestion.execute(AnalysisId(id), number, form.option.toInt(), null) else answerQuestion.execute(AnalysisId(id), number, null, form.text)
+                if (form.text.isEmpty()) answerQuestion.execute(AnalysisId(id), number, form.option.toInt(), null, viewer) else answerQuestion.execute(AnalysisId(id), number, null, form.text, viewer)
             }
             "redirect:/ui/analyses/{id}"
         } catch (e: RuntimeException) {
-            reject(id, e, AnalysisInput(answers = answers), response, model)
+            reject(id, viewer, e, AnalysisInput(answers = answers), response, model)
         }
     }
 
     // 제안을 맡긴다. 범위와 지시는 고친 것만 넘긴다. 고치지 않은 것까지 넘기면 그대로 맡긴 것과 고친 것을 가릴 수 없다.
     @PostMapping("/ui/analyses/{id}/proposals/{number}/accept")
-    fun accept(@PathVariable id: String, @PathVariable number: Int, form: ProposalForm, response: HttpServletResponse, model: Model): String {
-        val record: AnalysisRecord = getAnalysis.execute(AnalysisId(id)).record
+    fun accept(@PathVariable id: String, @PathVariable number: Int, form: ProposalForm, viewer: Viewer?, response: HttpServletResponse, model: Model): String {
+        val record: AnalysisRecord = getAnalysis.execute(AnalysisId(id), viewer).record
         val proposal: Proposal = record.proposals.find { it.number == number }?.proposal ?: throw ProposalNotFoundException()
         return try {
-            acceptProposal.execute(AnalysisId(id), number, form.editedScope(proposal), form.editedInstruction(proposal), form.agent.ifBlank { null }, after = null)
+            acceptProposal.execute(AnalysisId(id), number, form.editedScope(proposal), form.editedInstruction(proposal), form.agent.ifBlank { null }, after = null, viewer)
             // 고르던 자리로 돌아간다.
             "redirect:/ui/analyses/{id}#proposal-{number}"
         } catch (e: RuntimeException) {
-            reject(id, e, AnalysisInput(proposal = number to form), response, model)
+            reject(id, viewer, e, AnalysisInput(proposal = number to form), response, model)
         }
     }
 
@@ -108,20 +108,20 @@ class AnalysisPageController(
     }
 
     // 적은 값을 그대로 두고 이유를 보여 준다. 이 화면의 주소는 다시 읽을 수 없으므로 스스로 새로 고치지 않는다.
-    private fun reject(id: String, reason: String, status: HttpStatus, input: AnalysisInput, response: HttpServletResponse, model: Model): String {
+    private fun reject(id: String, viewer: Viewer?, reason: String, status: HttpStatus, input: AnalysisInput, response: HttpServletResponse, model: Model): String {
         response.status = status.value()
         model.addAttribute("live", false)
-        return show(id, reason, input, model)
+        return show(id, viewer, reason, input, model)
     }
 
-    private fun reject(id: String, e: RuntimeException, input: AnalysisInput, response: HttpServletResponse, model: Model): String =
-        rejectionOf(e).let { reject(id, explain(it), it.status, input, response, model) }
+    private fun reject(id: String, viewer: Viewer?, e: RuntimeException, input: AnalysisInput, response: HttpServletResponse, model: Model): String =
+        rejectionOf(e).let { reject(id, viewer, explain(it), it.status, input, response, model) }
 
     // 그 분석이나 제안이 없으면 돌아갈 화면이 없으므로 오류 화면을 보여 준다.
     private fun rejectionOf(e: RuntimeException): ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.ANALYSIS_NOT_FOUND && it != ErrorCode.PROPOSAL_NOT_FOUND } ?: throw e
 
-    private fun show(id: String, error: String?, input: AnalysisInput, model: Model): String {
-        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id)), getAgents.execute(), getDefaultAgents.execute(), input, gitHubSite, Times(clock)))
+    private fun show(id: String, viewer: Viewer?, error: String?, input: AnalysisInput, model: Model): String {
+        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id), viewer), getAgents.execute(), input, gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/analysis"
     }

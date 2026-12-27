@@ -48,6 +48,7 @@ h2 { font-size: 17px; line-height: 1.4; margin: 0; }
 .top { display: flex; align-items: center; gap: 20px; padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .top nav { display: flex; gap: 16px; }
 .brand { font-weight: 700; color: var(--text); }
+.logout { display: flex; align-items: center; gap: 12px; margin: 0; }
 #refresh-status { margin-left: auto; font-size: 13px; }
 main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 section + section { margin-top: 32px; }
@@ -116,9 +117,9 @@ td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top;
 .title .scope { font-weight: 400; }
 .actions { display: flex; gap: 8px; margin-left: auto; }
 .actions form { margin: 0; }
-button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; cursor: pointer; }
-button:hover { border-color: var(--text); }
-button.primary { color: var(--surface); background: var(--text); border-color: var(--text); }
+button, .button { display: inline-block; font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; cursor: pointer; }
+button:hover, .button:hover { border-color: var(--text); }
+button.primary, .button.primary { color: var(--surface); background: var(--text); border-color: var(--text); }
 .alert { padding: 12px 16px; background: var(--surface); border: 1px solid var(--critical); border-radius: 8px; }
 section > h2 { margin-bottom: 8px; }
 h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 16px 0 4px; }

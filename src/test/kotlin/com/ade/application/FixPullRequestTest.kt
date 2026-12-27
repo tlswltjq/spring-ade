@@ -13,6 +13,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
+import com.ade.domain.FailedJob
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.FixResult
@@ -137,6 +138,25 @@ class FixPullRequestTest(
 
         assertEquals("PR_OPENED 1", state())
         assertEquals(listOf(FixResult.PUSHED), detail().fixes.map { it.result })
+    }
+
+    @Test
+    @DisplayName("실패한 job에 로그가 하나도 없으면 고치기를 시작하지 않는다. 1분마다 다시 읽지도 않는다. 사람이 시키면 한다")
+    fun waitsForLog() {
+        // 로그가 없던 commit은 서버가 기억한다. 다른 테스트의 commit과 겹치지 않게 한다.
+        head = "no-log"
+        ciRuns.failedJobs = listOf(FailedJob("build", step = null, log = null))
+        repeat(3) { track() }
+        assertEquals("PR_OPENED 0, 1", "${state()}, ${ciRuns.reads}")
+        write("/ade", minute = 1)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 1 REVIEW", "${state()} ${detail().fixes.last().cause.kind}")
+
+        head = "c2"
+        ciRuns.failedJobs += FailedJob("test", "테스트", "LoginTest 실패")
+        fix()
+        assertEquals("PR_OPENED 2 build, test", "${state()} ${(detail().fixes.last().cause as FixCause.CiFailure).jobs}")
     }
 
     @Test

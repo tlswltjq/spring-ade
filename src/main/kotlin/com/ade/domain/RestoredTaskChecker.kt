@@ -16,6 +16,7 @@ class RestoredTaskChecker(
     private val pullRequests: PullRequests,
     private val pullRequestLinker: PullRequestLinker,
     private val taskMover: TaskMover,
+    private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -32,6 +33,8 @@ class RestoredTaskChecker(
     }
 
     private fun check(task: Task) {
+        // 막힌 프로젝트면 GitHub에 물을 수 없다. PR이 없는 것으로 보고 끝내지 않고 그대로 둔다.
+        if (task.status == TaskStatus.QUEUED && !projectGate.isWritable(task.repository)) return
         // 확인하기 전에 사람이 취소했으면 할 것이 없다. 다시 맡기면 꺼낼 때 PR을 찾는다(TaskPreparer).
         var prUrl: String? = null
         var reason: String = RestorationSettler.UNKNOWN

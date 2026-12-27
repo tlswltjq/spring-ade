@@ -2,13 +2,17 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.domain.AdeMode
 import com.ade.domain.Check
+import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.RepositoryRef
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.GitClones
 import com.ade.storage.GitHubApi
+import com.ade.storage.connectGitHubApp
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -35,7 +39,26 @@ class GitHubCheck(
     private val settings: Settings,
     private val clock: Clock,
 ) {
-    fun run(): List<Finding> {
+    fun run(): List<Finding> = if (settings.properties.mode == AdeMode.APP) app() else token()
+
+    // id와 private key가 같은 App의 것인지 본다. 저장소마다의 권한은 등록할 때 본다.
+    private fun app(): List<Finding> {
+        val identity: GitHubAppIdentity = try {
+            AdeConfiguration().gitHubAppIdentity(settings.properties)
+        } catch (e: IllegalArgumentException) {
+            return listOf(skipped("쓸 수 있는 GitHub App의 설정이 없습니다."))
+        }
+        return try {
+            val count: Int = connectGitHubApp(AdeConfiguration().gitHubEndpoint(settings.properties), identity, clock).findInstallations().size
+            listOf(ok("GitHub App으로 연결했습니다. 설치한 계정은 ${count}개입니다."))
+        } catch (e: GitHubUnavailableException) {
+            listOf(fail("GitHub에 연결하지 못했습니다: ${e.message}", "인터넷 연결을 확인하고 다시 실행합니다."))
+        } catch (e: IllegalStateException) {
+            listOf(fail("GitHub가 App을 받아들이지 않았습니다: ${e.message}", "ade.app.id와 private key가 같은 App의 것인지, 이 컴퓨터의 시계가 맞는지 확인합니다."))
+        }
+    }
+
+    private fun token(): List<Finding> {
         val credentials: GitHubCredentialProvider = try {
             AdeConfiguration().gitHubCredentials(settings.properties)
         } catch (e: IllegalArgumentException) {

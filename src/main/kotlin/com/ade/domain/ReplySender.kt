@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class ReplySender(
     private val replyRepository: ReplyRepository,
     private val issueComments: IssueComments,
+    private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -33,6 +34,8 @@ class ReplySender(
     }
 
     private fun send(reply: Reply) {
+        // 막힌 프로젝트면 권한을 되찾을 때까지 둔다.
+        if (!projectGate.isWritable(reply.repository)) return
         // 단 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
         if (!issueComments.contains(reply.repository, reply.number, reply.mark)) issueComments.write(reply.repository, reply.number, reply.markedBody)
         transactionTemplate.executeWithoutResult { replyRepository.markSent(reply.id, Instant.now(clock)) }

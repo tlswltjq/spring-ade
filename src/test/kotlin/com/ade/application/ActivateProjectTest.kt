@@ -132,7 +132,7 @@ class ActivateProjectTest(
 
         gitHub.remove(repository.id)
         assertEquals("BLOCKED GitHub App이 이 저장소를 볼 수 없습니다. 설치의 저장소 목록을 확인해 주세요.", recheck(project))
-        assertFalse(installationRepository.isAccessible(repository.id))
+        assertFalse(installationRepository.isAccessible(repository.id, viewer.workspaceId))
         gitHub.install(viewer, InstallationStatus.SUSPENDED)
         assertTrue(recheck(project).startsWith("BLOCKED"))
         assertEquals("BLOCKED GitHub App의 설치가 멈춰 있습니다.", recheck(neverActive))
@@ -145,7 +145,7 @@ class ActivateProjectTest(
         assertEquals("PAUSED null", recheck(project))
         assertEquals("DRAFT null", recheck(neverActive))
         assertEquals("octo/renamed", get(project).repository.name)
-        assertTrue(installationRepository.isAccessible(repository.id))
+        assertTrue(installationRepository.isAccessible(repository.id, viewer.workspaceId))
     }
 
     @Test

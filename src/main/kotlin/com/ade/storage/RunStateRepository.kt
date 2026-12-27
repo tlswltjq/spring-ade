@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AdeMode
 import com.ade.domain.QueueState
 import com.ade.domain.RunKind
 import java.time.Duration
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Repository
 @Repository
 class RunStateRepository(
     private val jdbcClient: JdbcClient,
+    private val mode: AdeMode,
 ) {
     fun readQueue(kind: RunKind, now: Instant): QueueState {
         val (queue: String, runs: String) = when (kind) {
@@ -19,7 +21,7 @@ class RunStateRepository(
         }
         val waiting: String = when (kind) {
             RunKind.TASK -> "select count(*) as size, min(${TaskSql.READY_SINCE}) as since from ${TaskSql.WAITING} and ${TaskSql.READY}"
-            RunKind.ANALYSIS -> "select count(*) as size, min(created_at) as since from analysis where status = 'QUEUED'"
+            RunKind.ANALYSIS -> "select count(*) as size, min(created_at) as since from analysis a where ${AnalysisRepository.READY}"
         }
         return jdbcClient.sql(
             """
@@ -28,7 +30,7 @@ class RunStateRepository(
                    (select count(*) from $runs where status = 'INTERRUPTED') as interrupted
               from ($waiting) waiting
             """,
-        ).query { row, _ ->
+        ).param("local", mode == AdeMode.LOCAL).query { row, _ ->
             val longestWait: Duration = row.instant("waiting_since")?.let { Duration.between(it, now) } ?: Duration.ZERO
             QueueState(row.getInt("waiting"), maxOf(longestWait, Duration.ZERO), row.getInt("running"), row.getLong("interrupted"))
         }.single()

@@ -59,6 +59,7 @@ class HttpIssueCommentsTest {
             requests,
         )
         assertEquals(101, found.size)
+        assertEquals(listOf(7L, null), found.takeLast(2).map { it.remark.author.id })
         assertEquals(
             listOf("3 false octo true 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글", "4 true ghost false 2026-01-01T00:01:00Z 2026-01-01T00:02:00Z 댓글"),
             found.takeLast(2).map { "${it.issueNumber} ${it.isPullRequest} ${it.remark.author.login} ${it.remark.author.trusted} ${it.remark.writtenAt} ${it.updatedAt} ${it.remark.body}" },
@@ -117,7 +118,7 @@ class HttpIssueCommentsTest {
         assertThrows(IllegalStateException::class.java) { comments.write(SAMPLE, 3, "답") }
     }
 
-    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo"}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
+    private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo","id":7}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
         """{"html_url":"$url","issue_url":"https://api.github.com/repos/octo/sample/issues/$number","body":"$body","user":$user,"author_association":"$association",""" +
             """"created_at":"2026-01-01T00:01:00Z","updated_at":"$updatedAt"}"""
 }

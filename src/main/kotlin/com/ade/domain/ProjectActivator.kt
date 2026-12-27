@@ -50,7 +50,7 @@ class ProjectActivator(
 
     // 저장소를 그 설치의 token으로 읽으므로 볼 수 있는지도 함께 확인된다.
     private fun readGitHubTime(project: Project): Instant {
-        if (!installationRepository.isAccessible(project.repository.id)) throw RepositoryAccessLostException("설치가 멈췄거나 저장소를 볼 권한이 없습니다.")
+        if (!installationRepository.isAccessible(project.repository.id, project.workspaceId)) throw RepositoryAccessLostException("설치가 멈췄거나 저장소를 볼 권한이 없습니다.")
         val comments: IssueComments = issueComments.ifAvailable ?: throw WorkerDisabledException()
         return try {
             comments.currentTime(project.ref)

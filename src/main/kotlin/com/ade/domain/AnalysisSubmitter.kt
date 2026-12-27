@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 class AnalysisSubmitter(
     private val analysisRepository: AnalysisRepository,
+    private val projectGate: ProjectGate,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -27,16 +28,20 @@ class AnalysisSubmitter(
                 status = AnalysisStatus.QUEUED,
                 cancelRequested = false,
                 createdAt = Instant.now(clock),
+                projectId = repository.projectId,
+                revisionId = repository.revisionId,
             )
             try {
                 val submission = AnalysisSubmission(analysis, created = true)
                 transactionTemplate.executeWithoutResult {
+                    // 설정을 읽은 뒤에 멈추거나 막혔을 수 있다.
+                    if (!projectGate.lockReady(repository.ref)) throw RepositoryNotAllowedException()
                     analysisRepository.append(analysis)
                     after(submission)
                 }
                 return submission
             } catch (e: ActiveAnalysisExistsException) {
-                val active: Analysis? = analysisRepository.findActive(repository.name, issueNumber)
+                val active: Analysis? = analysisRepository.findActive(repository.ref, issueNumber)
                 if (active != null) {
                     if (active.agentName != agentName) throw DifferentAnalysisAgentException()
                     val submission = AnalysisSubmission(active, created = false)

@@ -21,6 +21,7 @@ class TaskDeliverer(
     private val fixGuard: FixGuard,
     private val fixFinisher: FixFinisher,
     private val outageWaiter: OutageWaiter,
+    private val projectGate: ProjectGate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -36,6 +37,7 @@ class TaskDeliverer(
         val hasChanges: Boolean = try {
             // push는 두 번 해도 commit이 둘 생기지 않는다.
             outageWaiter.run {
+                requireWritable(task)
                 if (fix == null) {
                     workspaceManager.push(task, pullRequestWriter.title(task))
                 } else if (workspaceManager.isPushed(task, fix)) {
@@ -49,6 +51,11 @@ class TaskDeliverer(
         } catch (e: FixDroppedException) {
             log.info("고친 것을 push하지 않는다: task={}, {}", task.id.value, e.reason)
             workspaceCleaner.clean(fixFinisher.finish(task, FixResult.DROPPED))
+            return
+        } catch (_: ProjectBlockedException) {
+            log.warn("프로젝트가 막혀 push하지 않는다: task={}", task.id.value)
+            // 결과는 버리지 않는다. 권한을 되찾은 뒤 다시 맡기면 검증부터 이어 간다.
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PROJECT_BLOCKED, ProjectBlockedException.REASON))
             return
         } catch (e: ChangeRejectedException) {
             log.warn("push하면 안 되는 것이 들어 있다: task={}", task.id.value, e)
@@ -69,5 +76,10 @@ class TaskDeliverer(
         // 결과는 GitHub에 있다. PR이 거절돼 FAILED가 된 뒤에 지우다 멈추면, 서버를 다시 켤 때 다시 쓸 결과로 보고 지우지 않는다.
         workspaceCleaner.clean(moved)
         if (hasChanges) pullRequestOpener.open(moved)
+    }
+
+    // agent가 도는 사이에 저장소를 볼 권한을 잃었을 수 있다.
+    private fun requireWritable(task: Task) {
+        if (!projectGate.isWritable(task.repository)) throw ProjectBlockedException()
     }
 }

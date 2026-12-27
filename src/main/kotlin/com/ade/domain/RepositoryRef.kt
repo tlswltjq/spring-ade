@@ -10,4 +10,7 @@ data class RepositoryRef(
     val name: String,
     // 설정 파일(ade.repositories)로 등록한 저장소에는 없다. 그때는 이름이 저장소를 가린다.
     val projectId: ProjectId? = null,
-)
+) {
+    // 같은 저장소인지 가리는 값. 프로젝트가 있으면 이름이 바뀌어도 같다. table의 repo_key와 같아야 한다.
+    val key: String get() = projectId?.value ?: name
+}
