@@ -1,6 +1,7 @@
 package com.ade.application
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.BaseCiWatcher
 import com.ade.domain.MergeWatcher
 import com.ade.domain.PullRequestTracker
 import org.springframework.stereotype.Service
@@ -12,10 +13,12 @@ import org.springframework.stereotype.Service
 class TrackPullRequests(
     private val pullRequestTracker: PullRequestTracker,
     private val mergeWatcher: MergeWatcher,
+    private val baseCiWatcher: BaseCiWatcher,
 ) {
     fun execute() {
         // 병합한 것에 문제가 있으면 다음 것을 병합하기 전에 멈춘다.
         mergeWatcher.watch()
         pullRequestTracker.track()
+        baseCiWatcher.watch()
     }
 }

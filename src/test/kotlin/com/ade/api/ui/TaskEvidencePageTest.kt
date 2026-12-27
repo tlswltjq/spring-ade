@@ -168,19 +168,25 @@ class TaskEvidencePageTest(
 
         jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6)").update()
         assertEquals("사람이 병합 방금 ADE가 아니라 사람이 GitHub에서 병합했습니다.", row("merge"))
-        assertEquals("확인 안 함 ADE가 병합하지 않은 PR이라 병합한 뒤의 CI는 보지 않았습니다.", row("after"))
+        assertEquals("확인 안 함 병합한 뒤의 CI를 본 기록이 없습니다. 통과했다는 뜻이 아닙니다.", row("after"))
         assertTrue("PR이 끝나기 전에 마지막으로 읽은 것입니다." in row("ci"))
 
+        baseCi("FAILED")
+        assertEquals("실패 병합한 커밋에서 기준 브랜치의 CI가 실패했습니다.", row("after"))
+        jdbcClient.sql("update pull_request set after_recovered_at = utc_timestamp(6)").update()
+        assertTrue(row("after").startsWith("복구됨 병합한 커밋에서"))
+
+        baseCi("FAILED")
         autoMerge("MERGED", after = "FAILED", revert = "https://github.com/octo/sample/pull/9")
         assertEquals("ADE가 병합 방금 프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", row("merge"))
         assertEquals("실패 병합한 커밋에서 기준 브랜치의 CI가 실패했습니다. 되돌리는 PR #9", row("after"))
         listOf("PASSED" to "통과", "WATCHING" to "확인 중", "UNKNOWN" to "알 수 없음").forEach { (after: String, label: String) ->
-            jdbcClient.sql("update auto_merge set after_status = ?, revert_url = null").param(after).update()
+            baseCi(after)
             assertTrue(row("after").startsWith("$label "), label)
         }
 
         jdbcClient.sql("delete from auto_merge").update()
-        jdbcClient.sql("update pull_request set state = 'CLOSED'").update()
+        jdbcClient.sql("update pull_request set state = 'CLOSED', after_status = null, after_since = null").update()
         assertEquals("닫힘 방금 병합하지 않고 PR을 닫았습니다.", row("merge"))
         assertFalse("id=\"evidence-after\"" in page().html)
     }
@@ -247,6 +253,10 @@ class TaskEvidencePageTest(
     }
 
     // 자동 병합의 기록은 규칙을 켠 프로젝트의 것만 읽는다.
+    private fun baseCi(status: String) {
+        jdbcClient.sql("update pull_request set after_status = ?, after_since = utc_timestamp(6), after_recovered_at = null").param(status).update()
+    }
+
     private fun autoMerge(status: String, reason: String? = null, after: String? = null, revert: String? = null) {
         val project: Project = projects.create(projects.viewer(), name = "octo/sample-$status".lowercase())
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))").param(project.id.value).update()

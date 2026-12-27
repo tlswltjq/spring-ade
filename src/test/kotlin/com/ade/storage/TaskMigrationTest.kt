@@ -285,6 +285,34 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V40 전에 서버가 병합한 PR은 본 결과를 옮기고, 사람이 병합한 PR은 확인하지 않은 것으로 둔다")
+    fun movesBaseCi() {
+        flyway("latest").clean()
+        try {
+            flyway("38").migrate()
+            val states: List<String?> = listOf("WATCHING", "PASSED", "FAILED", "UNKNOWN", null)
+            states.forEachIndexed { index, after ->
+                val id = "tsk_${index + 1}"
+                jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', ?, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").params(id, index + 1).update()
+                jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (?, ?, 'MERGED', 0, '2026-01-01', '2026-01-02')").params(id, index + 1).update()
+                if (after != null) {
+                    jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, merge_commit, after_status, updated_at) values (?, 'MERGED', 'c', '2026-01-01', 1, 'm', ?, '2026-01-02')").params(id, after).update()
+                }
+            }
+
+            flyway("latest").migrate()
+
+            assertEquals(
+                listOf("m|WATCHING|2026-01-02|0", "m|PASSED|2026-01-02|0", "m|FAILED|2026-01-02|1", "m|UNKNOWN|2026-01-02|0", "-|-|-|0"),
+                jdbcClient.sql("select concat_ws('|', ifnull(merge_commit, '-'), ifnull(after_status, '-'), ifnull(date(after_since), '-'), after_next_check_at is not null) from pull_request order by task_id").query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }

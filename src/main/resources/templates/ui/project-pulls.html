@@ -17,9 +17,10 @@
         <span class="line" th:id="|${row.taskId}-auto-merge|" th:if="${row.pullRequest.autoMerge != null}" th:text="${row.pullRequest.autoMerge}">직접 봐 주세요: 바뀐 줄이 많습니다.</span>
       </td>
       <td class="state"><span class="badge" th:classappend="|tone-${row.pullRequest.badge.tone}|" th:text="${row.pullRequest.badge.label}">Open</span></td>
-      <td class="pr" th:classappend="${row.pullRequest.link.ci == null and row.pullRequest.link.conflict == null} ? 'none'">
+      <td class="pr" th:classappend="${row.pullRequest.link.ci == null and row.pullRequest.link.conflict == null and row.pullRequest.link.base == null} ? 'none'">
         <span class="badge small" th:if="${row.pullRequest.link.ci != null}" th:classappend="|tone-${row.pullRequest.link.ci.tone}|" th:text="${row.pullRequest.link.ci.label}">CI passed</span>
         <span class="badge small" th:if="${row.pullRequest.link.conflict != null}" th:classappend="|tone-${row.pullRequest.link.conflict.tone}|" th:text="${row.pullRequest.link.conflict.label}">Conflict</span>
+        <span class="badge small" th:if="${row.pullRequest.link.base != null}" th:classappend="|tone-${row.pullRequest.link.base.tone}|" th:text="${row.pullRequest.link.base.label}">기준 CI 통과</span>
       </td>
       <td><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="|#${row.issue}${row.scope != null ? ' ' + row.scope : ''}|">#12</a> <span class="badge small" th:if="${row.task != null}" th:classappend="|tone-${row.task.tone}|" th:text="${row.task.label}">Queued</span></td>
       <td class="when"><time th:title="${row.opened.full}" th:text="${row.opened.text}">방금</time></td>

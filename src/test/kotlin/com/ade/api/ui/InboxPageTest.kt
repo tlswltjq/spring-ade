@@ -155,6 +155,46 @@ class InboxPageTest(
     }
 
     @Test
+    @DisplayName("병합한 뒤 기준 branch의 CI가 깨졌으면 먼저 깨뜨린 PR 하나만 보여 준다. 고쳐졌거나 자동 병합을 멈추며 알린 것은 다시 보여 주지 않는다")
+    fun showsBrokenBaseOnce() {
+        fun broken(issue: Int, minutesAgo: Int, project: Project = this.project): String = insert(issue, "PR_OPENED", project, pullRequest = "MERGED").also { id ->
+            jdbcClient.sql("update pull_request set after_status = 'FAILED', after_since = utc_timestamp(6) - interval ? minute, after_next_check_at = utc_timestamp(6) where task_id = ?").params(minutesAgo, id).update()
+        }
+        fun shown(): List<String> = rows(client.get("/ui/inbox")).map { it.substringBefore(' ') }.filter { it.startsWith("#") }
+        broken(1, minutesAgo = 10)
+        val first: String = broken(2, minutesAgo = 20)
+        // 다른 프로젝트의 것은 따로 센다. 읽지 않는 프로젝트의 것은 고쳐졌는지 알 수 없어 넣지 않는다.
+        broken(3, minutesAgo = 5, projects.create(viewer))
+        broken(4, minutesAgo = 5, projects.create(viewer, ProjectState.PAUSED))
+
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Pull requests 2"), groups(page))
+        assertEquals(listOf("#2", "#3"), shown())
+        assertTrue("기준 CI 실패" in page.line("#2 ") && "이 PR을 병합한 뒤 main의 CI가 실패했습니다." in page.line("#2 "), page.line("#2 "))
+        assertTrue("View PR #1002" in page.text)
+        assertTrue("Inbox 2" to true in page.menu, "${page.menu}")
+
+        // 움직이는 Goal의 것은 넣지 않는다. 뒤에 병합한 것이 그 때문에 가려지지도 않는다.
+        jdbcClient.sql(
+            "insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, created_at, updated_at) " +
+                "values ('gol_inbox', ?, '목표', 'main', 'ACTIVE', 1, 5, 20, 30, ?, utc_timestamp(6), utc_timestamp(6))",
+        ).params(project.id.value, viewer.userId.value).update()
+        jdbcClient.sql("update task set goal_id = 'gol_inbox' where id = ?").param(first).update()
+        assertEquals(listOf("#1", "#3"), shown())
+        jdbcClient.sql("update goal set status = 'DONE', ended_at = utc_timestamp(6)").update()
+        assertEquals(listOf("#2", "#3"), shown())
+
+        // 서버가 병합했고, 그래서 자동 병합을 멈췄다.
+        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at, halted_reason) values (?, false, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6), '실패했습니다.')").param(project.id.value).update()
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, merge_commit, after_status, updated_at) values (?, 'MERGED', 'c', now(6), 1, 'm', 'FAILED', now(6))").param(first).update()
+        assertEquals(listOf("#3"), shown())
+        assertEquals(listOf("Stopped 1", "Pull requests 1"), groups(client.get("/ui/inbox")))
+
+        jdbcClient.sql("update pull_request set after_recovered_at = utc_timestamp(6), after_next_check_at = null").update()
+        assertEquals(emptyList<String>(), shown())
+    }
+
+    @Test
     @DisplayName("같은 일을 여러 번 맡겼으면 마지막에 멈춘 것만 보여 준다. 옛것을 다시 맡겨 또 실패했으면 그것이다")
     fun showsLastFailureOfSameWork() {
         val old: String = insert(1, "FAILED", minutesAgo = 30)
