@@ -7,6 +7,7 @@ import com.ade.domain.ComparedLine
 import com.ade.domain.ComparedText
 import com.ade.domain.ConflictComparison
 import com.ade.domain.ConflictKind
+import com.ade.domain.ConflictSide
 import com.ade.domain.ConflictedFile
 import com.ade.domain.ConflictedRegion
 import com.ade.domain.FileChange
@@ -109,6 +110,23 @@ class ConflictPageTest(
         assertTrue("````\n&lt;b&gt;main&lt;/b&gt;\n```\n````" in page.html, page.html.substringAfter("id=\"draft\"").substringBefore("</pre>"))
         assertTrue("이 PR에만 있는 다른 파일의 변경은 그대로 둬: `docs/new.md`" in page.html)
         assertEquals("https://github.com/octo/sample/pull/5", page.href("landed-$BASE"))
+    }
+
+    @Test
+    @DisplayName("이름을 바꾼 파일은 양쪽에 있는 이름으로 열고 사라질 것에 넣는다. 비교하지 않은 파일은 사라진다고 단정하지 않되 숨기지 않는다")
+    fun followsRename() {
+        insertConflicted()
+        val renamed = ConflictedFile("new.md", ConflictKind.BOTH_CHANGED, listOf(region(listOf("글", "더"), listOf("옛"), listOf("글"))), 0, patch = null, contained = false, previousPath = "old.md", renamedBy = ConflictSide.PULL_REQUEST)
+        save(ComparedChanges("c".repeat(40), listOf(renamed), omittedConflicts = 5, emptyList(), 0, emptyList(), moreLanded = false, contained = false))
+
+        val page: Page = client.get("/ui/tasks/tsk_1/conflict")
+
+        assertEquals("https://github.com/octo/sample/blob/$BASE/old.md", page.href("file-1-base"))
+        assertEquals("https://github.com/octo/sample/blob/$HEAD/new.md", page.href("file-1-head"))
+        assertTrue("new.md: 바꾼 이름(전의 이름 old.md)" in page.lines, page.text)
+        assertTrue("PR에만 있는 변경이 파일 1개에 남아 있습니다." in page.lines, page.text)
+        assertTrue("비교하지 않은 충돌 파일 5개에도 PR에만 있는 변경이 있을 수 있습니다" in page.lines, page.text)
+        assertTrue("PR에서 `old.md`의 이름을 바꾼 것도 남겨 줘." in page.html)
     }
 
     @Test

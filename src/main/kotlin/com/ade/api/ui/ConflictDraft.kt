@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.ComparedChanges
 import com.ade.domain.ComparedText
 import com.ade.domain.ConflictKind
+import com.ade.domain.ConflictSide
 import com.ade.domain.ConflictedFile
 import com.ade.domain.fenced
 
@@ -26,12 +27,13 @@ object ConflictDraft {
     }
 
     private fun partOf(file: ConflictedFile, base: String): String = "`${file.path}`: " + when {
-        file.kind == ConflictKind.DELETED_IN_PULL_REQUEST -> "PR은 지웠지만 `$base`에서 고친 내용이 있어. 아직 필요한 내용이면 남겨 줘."
+        file.kind == ConflictKind.DELETED_IN_PULL_REQUEST -> "PR은 지웠지만 `$base`에서 ${if (file.patch == null && file.renamedBy != null) "이름을 바꿨어" else "고친 내용이 있어"}. 아직 필요한 내용이면 남겨 줘."
         file.kind == ConflictKind.DELETED_IN_BASE -> "`$base`에서 지운 파일이야. PR의 변경이 아직 필요하면 맞는 곳에 옮겨 줘."
         file.hidden != null -> "양쪽의 변경을 확인하고 합쳐 줘."
         file.contained -> "PR의 변경은 `$base`에 이미 있어. `$base`의 내용을 그대로 둬."
         else -> file.regions.take(MAX_REGIONS).flatMap { listOfNotNull(quote("`$base`에 있는 이 글은 지우지 마.", it.base), quote("PR의 이 글도 남겨 줘.", it.head)) }
-            .ifEmpty { listOf("양쪽의 변경을 확인하고 합쳐 줘.") }.joinToString("\n")
+            .ifEmpty { listOf("양쪽의 변경을 확인하고 합쳐 줘.") }
+            .plus(listOfNotNull("PR에서 `${file.previousPath}`의 이름을 바꾼 것도 남겨 줘.".takeIf { file.renamedBy == ConflictSide.PULL_REQUEST }, "PR이 바꾼 실행 권한도 남겨 줘.".takeIf { file.modeChanged })).joinToString("\n")
     }
 
     private fun quote(request: String, text: ComparedText): String? {

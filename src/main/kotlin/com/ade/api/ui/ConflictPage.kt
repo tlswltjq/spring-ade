@@ -6,6 +6,7 @@ import com.ade.domain.ComparedText
 import com.ade.domain.ConflictComparison
 import com.ade.domain.ConflictDetail
 import com.ade.domain.ConflictKind
+import com.ade.domain.ConflictSide
 import com.ade.domain.ConflictedFile
 import com.ade.domain.ConflictedRegion
 import com.ade.domain.FileChange
@@ -136,8 +137,9 @@ class ConflictPage(
                 when {
                     changes == null -> null
                     changes.contained -> "PR이 더하거나 지운 것이 ${base}에 이미 모두 있습니다."
-                    else -> lostOf(changes, base).size.takeIf { it > 0 }?.let { "PR에만 있는 변경이 파일 ${it + changes.omittedOthers + changes.omittedConflicts}개에 남아 있습니다." }
+                    else -> (lostOf(changes, base).size + changes.omittedOthers).takeIf { it > 0 }?.let { "PR에만 있는 변경이 파일 ${it}개에 남아 있습니다." }
                 },
+                changes?.omittedConflicts?.takeIf { it > 0 }?.let { "충돌한 파일 ${it}개는 내용을 비교하지 않았습니다." },
                 detail.merged.firstOrNull()?.let { "같은 이슈의 PR(#${it.pullRequest.number})이 먼저 병합됐습니다." },
                 attemptOf(detail).takeIf { !working },
                 detail.hold?.let { messageOf(it) },
@@ -173,7 +175,7 @@ class ConflictPage(
             val task: Task = detail.task
             val base: String = task.baseBranch
             val lost: List<String> = changes?.let { lostOf(it, base) }.orEmpty()
-            val more: Int = changes?.let { it.omittedConflicts + it.omittedOthers } ?: 0
+            val more: Int = (lost.size - MAX_LISTED).coerceAtLeast(0) + (changes?.omittedOthers ?: 0)
             return listOf(
                 ConflictChoice(
                     "keep", "$base 쪽 남기기", recommended,
@@ -186,7 +188,10 @@ class ConflictPage(
                             else -> "PR에만 있는 이 변경이 사라집니다."
                         },
                     ),
-                    lost = lost.take(MAX_LISTED) + listOfNotNull((lost.size - MAX_LISTED + more).takeIf { it > 0 }?.let { "외 ${it}개 파일" }),
+                    lost = lost.take(MAX_LISTED) + listOfNotNull(
+                        more.takeIf { it > 0 }?.let { "외 ${it}개 파일" },
+                        changes?.omittedConflicts?.takeIf { it > 0 }?.let { "비교하지 않은 충돌 파일 ${it}개에도 PR에만 있는 변경이 있을 수 있습니다" },
+                    ),
                     notes = listOfNotNull(
                         "PR을 닫아도 이슈(#${task.issueNumber})는 바뀌지 않습니다.",
                         detail.waiting.ifEmpty { null }?.let { waiting -> "이 PR의 병합을 기다리는 작업 ${waiting.size}개(${listed(waiting.map { "#${it.issueNumber}" }, 0)})는 시작하지 못합니다." },
@@ -213,13 +218,14 @@ class ConflictPage(
             val lines: Int = file.regions.sumOf { it.headOnly }
             "${file.path}: " + when {
                 file.kind == ConflictKind.DELETED_IN_PULL_REQUEST -> "PR이 지운 파일이 남습니다"
-                file.kind == ConflictKind.DELETED_IN_BASE -> "PR이 고친 내용. 파일은 ${base}에서 지워진 채로 남습니다"
+                file.kind == ConflictKind.DELETED_IN_BASE -> "PR이 ${if (file.patch != null || file.renamedBy == null) "고친 내용" else "바꾼 이름"}. 파일은 ${base}에서 지워진 채로 남습니다"
                 file.hidden != null || file.omittedRegions > 0 -> "PR의 변경"
                 lines > 0 && file.patch != null -> "충돌한 곳에서 PR에만 있는 줄 ${lines}개와 그 밖의 변경"
                 lines > 0 -> "PR에만 있는 줄 ${lines}개"
                 file.patch != null -> "충돌한 곳 밖에서 PR이 고친 것"
+                file.renamedBy == ConflictSide.PULL_REQUEST || file.modeChanged -> null
                 else -> "PR이 지우거나 순서를 바꾼 줄"
-            }
+            }.let { listOfNotNull(it, "바꾼 이름(전의 이름 ${file.previousPath})".takeIf { file.renamedBy == ConflictSide.PULL_REQUEST && file.kind != ConflictKind.DELETED_IN_BASE }, "실행 권한".takeIf { file.modeChanged }) }.joinToString()
         } + changes.others.map { "${it.path}: ${labelOf(it.change)}" }
 
         private fun listed(names: List<String>, omitted: Int): String =
@@ -238,10 +244,12 @@ private fun labelOf(change: FileChange): String = when (change) {
 
 private fun messageOf(hidden: HiddenReason): String = when (hidden) {
     HiddenReason.BINARY -> "글이 아닌 파일이라 내용을 보여 줄 수 없습니다. GitHub에서 확인해 주세요."
+    HiddenReason.ENCODING -> "UTF-8이 아닌 글이라 내용을 비교하지 않았습니다. GitHub에서 확인해 주세요."
     HiddenReason.TOO_BIG -> "1MB가 넘는 파일이라 내용을 비교하지 않았습니다. GitHub에서 확인해 주세요."
     HiddenReason.SUBMODULE -> "서브모듈이 서로 다른 커밋을 가리킵니다. ADE가 풀 수 없으니 직접 골라 주세요."
     HiddenReason.OMITTED -> "한 화면에 보여 줄 양을 넘어 내용은 넣지 않았습니다. GitHub에서 확인해 주세요."
     HiddenReason.UNSPLIT -> "어느 구간이 충돌했는지 나누지 못했습니다. GitHub에서 확인해 주세요."
+    HiddenReason.MODE_ONLY -> "내용은 그대로고 실행 권한만 바뀌었습니다."
 }
 
 class ConflictLink(
@@ -297,10 +305,15 @@ class ConflictFileView(
             summary = when (file.kind) {
                 ConflictKind.BOTH_CHANGED -> if (file.hidden == null) "양쪽이 같은 곳을 다르게 고쳤습니다." else "양쪽이 이 파일을 각각 고쳤습니다."
                 ConflictKind.BOTH_ADDED -> "양쪽이 같은 이름의 파일을 각각 더했습니다."
-                ConflictKind.DELETED_IN_PULL_REQUEST -> "PR은 이 파일을 지웠고 ${base}에서는 고쳤습니다."
-                ConflictKind.DELETED_IN_BASE -> "${base}에서는 이 파일을 지웠고 PR은 고쳤습니다."
+                ConflictKind.DELETED_IN_PULL_REQUEST -> "PR은 이 파일을 지웠고 ${base}에서는 ${if (file.patch != null || file.hidden != null || file.renamedBy == null) "고쳤습니다" else "이름을 바꿨습니다"}."
+                ConflictKind.DELETED_IN_BASE -> "${base}에서는 이 파일을 지웠고 PR은 ${if (file.patch != null || file.hidden != null || file.renamedBy == null) "고쳤습니다" else "이름을 바꿨습니다"}."
                 ConflictKind.OTHER -> "이름을 바꾼 것처럼 줄로 비교할 수 없는 충돌입니다."
-            } + if (file.contained) " PR의 변경은 ${base}에 이미 모두 있습니다." else "",
+            } + listOfNotNull(
+                file.renamedBy?.let { " ${if (it == ConflictSide.BASE) "${base}에서" else "PR에서"} 바꾸기 전의 이름은 ${file.previousPath}입니다." },
+                (if (file.kind == ConflictKind.BOTH_ADDED) " 양쪽의 실행 권한이 다릅니다." else " PR은 실행 권한도 바꿨습니다.").takeIf { file.modeChanged },
+                " 양쪽의 줄바꿈 문자(CRLF와 LF)가 달라, 같아 보이는 줄도 다른 줄로 나옵니다.".takeIf { file.mixedLineEndings },
+                " PR의 변경은 ${base}에 이미 모두 있습니다.".takeIf { file.contained },
+            ).joinToString(""),
             file.detail,
             file.regions.mapIndexed { index, region -> ConflictRegionView.of("$number-${index + 1}", region, base) },
             file.omittedRegions,
@@ -311,8 +324,8 @@ class ConflictFileView(
                 else -> if (file.hidden == null) "이 파일에서 충돌하지 않은 PR의 변경" else "PR이 고친 것"
             },
             file.hidden?.let { messageOf(it) },
-            baseHref = if (file.kind == ConflictKind.DELETED_IN_BASE || file.kind == ConflictKind.OTHER) null else links.baseFile(file.path),
-            headHref = if (file.kind == ConflictKind.DELETED_IN_PULL_REQUEST || file.kind == ConflictKind.OTHER) null else links.headFile(file.path),
+            baseHref = if (file.kind == ConflictKind.DELETED_IN_BASE || file.kind == ConflictKind.OTHER) null else links.baseFile(file.previousPath?.takeIf { file.renamedBy == ConflictSide.PULL_REQUEST } ?: file.path),
+            headHref = if (file.kind == ConflictKind.DELETED_IN_PULL_REQUEST || file.kind == ConflictKind.OTHER) null else links.headFile(file.previousPath?.takeIf { file.renamedBy == ConflictSide.BASE } ?: file.path),
         )
     }
 }

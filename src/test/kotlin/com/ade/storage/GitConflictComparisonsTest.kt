@@ -132,7 +132,7 @@ class GitConflictComparisonsTest(
     }
 
     @Test
-    @DisplayName("이름을 바꾼 파일의 충돌은 PR의 변경이 모두 들어 있어도 이름이 남아 있다고 본다")
+    @DisplayName("이름을 바꾼 파일의 충돌은 PR의 글이 모두 들어 있어도 이름이 남아 있다고 보고, 전의 이름과 그 이름으로 들어온 변경을 찾는다")
     fun noticesRename() {
         onPullRequest {
             run("mv", "README.md", "GUIDE.md")
@@ -142,7 +142,92 @@ class GitConflictComparisonsTest(
 
         val changes: ComparedChanges = compare()
 
-        assertEquals("GUIDE.md true false", "${changes.conflicts.single().path} ${changes.conflicts.single().contained} ${changes.contained}")
+        val file: ConflictedFile = changes.conflicts.single()
+        assertEquals("GUIDE.md README.md PULL_REQUEST false false", "${file.path} ${file.previousPath} ${file.renamedBy} ${file.contained} ${changes.contained}")
+        // 옛 이름을 지운 것은 이름을 바꾼 것이다.
+        assertEquals(emptyList<String>(), changes.others.map { it.path })
+        assertEquals(listOf(listOf("README.md")), changes.landed.map { it.paths })
+    }
+
+    @Test
+    @DisplayName("한쪽은 지우고 다른 쪽은 이름만 바꿨으면 고쳤다고 하지 않는다")
+    fun noticesRenameOfDeletedFile() {
+        onPullRequest {
+            run("mv", "README.md", "GUIDE.md")
+            commit("work")
+        }
+        origin.resolve("README.md").deleteExisting()
+        commit("other")
+
+        val file: ConflictedFile = compare().conflicts.single()
+
+        assertEquals("GUIDE.md README.md DELETED_IN_BASE null", "${file.path} ${file.previousPath} ${file.kind} ${file.patch}")
+    }
+
+    @Test
+    @DisplayName("UTF-8이 아닌 글은 다른 줄도 같게 읽히므로 견주지 않는다")
+    fun refusesOtherEncodings() {
+        fun write(word: String) = origin.resolve("old.txt").writeBytes("first\n$word\nlast\n".toByteArray(charset("EUC-KR")))
+        write("옛말")
+        commit("more")
+        run("branch", "-f", task.branchName)
+        onPullRequest {
+            write("포도")
+            commit("work")
+        }
+        write("사과")
+        commit("other")
+
+        val changes: ComparedChanges = compare()
+
+        assertEquals("ENCODING false false", "${changes.conflicts.single().hidden} ${changes.conflicts.single().contained} ${changes.contained}")
+    }
+
+    @Test
+    @DisplayName("파일에 충돌 표시처럼 긴 줄이 있어도 양쪽을 섞지 않고, commit의 글에 제어 문자가 있어도 비교한다")
+    fun keepsSidesApart() {
+        val line: String = "=".repeat(60)
+        commit("more", "doc.txt" to "title\n$line\n")
+        run("branch", "-f", task.branchName)
+        onPullRequest { commit("work", "doc.txt" to "pr\n") }
+        commit("other\u0001\n\nbody\u0002end", "doc.txt" to "main\n")
+
+        val changes: ComparedChanges = compare()
+
+        val region: ConflictedRegion = changes.conflicts.single().regions.single()
+        assertEquals(listOf("+main", " title", " $line", "+pr"), listOf(region.base, region.ancestor, region.head).flatMap { marked(it) })
+        assertEquals(1, changes.landed.size)
+    }
+
+    @Test
+    @DisplayName("한쪽은 파일이고 다른 쪽은 링크면 git이 지어낸 이름 대신 저장소의 이름을 하나만 보여 준다")
+    fun namesFileOfDistinctTypes() {
+        onPullRequest {
+            origin.resolve("b.txt").deleteExisting()
+            Files.createSymbolicLink(origin.resolve("b.txt"), Path.of("README.md"))
+            commit("work")
+        }
+        commit("other", "b.txt" to "b2\n")
+
+        val changes: ComparedChanges = compare()
+
+        assertEquals(listOf("b.txt OTHER"), changes.conflicts.map { "${it.path} ${it.kind}" })
+        assertEquals(emptyList<String>(), changes.others.map { it.path })
+    }
+
+    @Test
+    @DisplayName("실행 권한만 남은 변경도 이미 들어 있다고 하지 않고, 줄바꿈 문자가 다르면 그렇다고 적는다")
+    fun noticesModeAndLineEndings() {
+        onPullRequest {
+            origin.resolve("b.txt").toFile().setExecutable(true)
+            commit("work", "b.txt" to "b2\n", "README.md" to INTRO.format("소개다\n"))
+        }
+        commit("other", "b.txt" to "b2\nmore\n", "README.md" to INTRO.format("다른 소개다\n").replace("\n", "\r\n"))
+
+        val files: Map<String, ConflictedFile> = compare().conflicts.associateBy { it.path }
+
+        assertEquals("true false false", files.getValue("b.txt").let { "${it.modeChanged} ${it.contained} ${it.mixedLineEndings}" })
+        assertEquals("false false true", files.getValue("README.md").let { "${it.modeChanged} ${it.contained} ${it.mixedLineEndings}" })
     }
 
     @Test
