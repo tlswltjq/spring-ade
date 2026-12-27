@@ -32,11 +32,16 @@ class ConflictFixStarter(
         if (fixes.any { it.result != FixResult.DROPPED && it.cause is FixCause.Conflict && it.headCommit == now.headCommit }) return false
         // 풀어도 다른 PR이 병합되면 또 충돌할 수 있다. 사람이 새로 시켰으면 그 뒤부터 다시 센다.
         if (fixes.takeLastWhile { it.cause !is FixCause.ReviewRequest }.count { it.cause is FixCause.Conflict } >= policy.maxFixes) return false
-        // 멈췄거나 상한에 닿은 Goal은 기다려도 풀지 않는다. 금액만 모자라면 곧 다시 남거나 Goal이 사람에게 묻는다(GoalStepChooser).
+        // 멈췄거나 상한에 닿은 Goal은 기다려도 풀지 않는다.
         if (goalGate.findStop(task.goalId) != null) return false
-        // 기준 branch가 막 바뀌어 GitHub가 다시 계산하고 있거나 금액이 모자란다. 사람에게 넘기지 않고 다음에 본다.
-        if (now.conflicted == null || goalGate.findHold(task.goalId) != null) return true
         val merging: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
+        // 금액만 모자라면 곧 다시 남거나 Goal이 사람에게 묻는다(GoalStepChooser). 그때까지 차례는 다른 PR에 내준다.
+        if (goalGate.findHold(task.goalId) != null) {
+            if (merging.enabled) save(task, now, merging, AutoMergeStatus.WAITING, AutoMergeJudge.GOAL_SPENT)
+            return true
+        }
+        // 기준 branch가 막 바뀌어 GitHub가 다시 계산하고 있다. 사람에게 넘기지 않고 다음에 본다.
+        if (now.conflicted == null) return true
         if (merging.enabled && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
             save(task, now, merging, AutoMergeStatus.WAITING, AutoMergeState.CONFLICT_WAITING)
             return true

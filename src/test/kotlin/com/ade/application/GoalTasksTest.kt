@@ -517,6 +517,33 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("병합할 차례를 잡은 PR이 충돌했는데 Goal에 금액이 남지 않았으면, 사람에게 넘기지 않고 차례를 다른 Goal의 PR에 내준다")
+    fun yieldsTurnWithoutMoney() {
+        val spent: Goal = goalWithIssues(1, budget = "2.2")
+        goalWithIssues(2)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val waiting: TaskId = open(1)
+        // 리뷰로 남은 금액을 다 쓰고, 기준 branch를 합치는 사이에 충돌했다.
+        answer(cost = "1.2")
+        track()
+        pullRequests.behind = { 1 }
+        runNextTask.execute()
+        track()
+        assertTrue(goalSpending.isExhausted(spent))
+        assertTrue(autoMerge(waiting).startsWith("ACTIVE "), autoMerge(waiting))
+        pullRequests.behind = { 0 }
+        answer(cost = "0.1")
+        open(2)
+        conflicted += 1
+        repeat(3) {
+            track()
+            runNextTask.execute()
+        }
+        assertEquals(listOf("2"), pullRequests.merged.map { it.substringBefore(' ') })
+        assertEquals("WAITING 이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다.", autoMerge(waiting))
+    }
+
+    @Test
     @DisplayName("풀려고 보니 충돌이 없어졌으면 agent를 실행하지 않고 그만둔다")
     fun dropsVanishedConflict() {
         val goal: Goal = goalWithIssues(1)
