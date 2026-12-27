@@ -71,6 +71,45 @@ class AnalysisRecord(
         val prior: ProposalRecord = proposals.single { it.number == number }
         return if (prior.decision?.type == ProposalDecisionType.DISCARDED) findPrior(prior) else prior
     }
+
+    // 그 제안을 버리면 뒤의 제안이 기다리는 것이 어떻게 바뀌는지. 바뀌는 것이 없으면 DiscardEffect.NONE이다.
+    fun findDiscardEffect(proposal: ProposalRecord): DiscardEffect {
+        val followers: List<Int> = proposals.filter { it.decision == null && findPrior(it)?.number == proposal.number }.map { it.number }
+        return if (followers.isEmpty()) DiscardEffect.NONE else DiscardEffect(followers, findPrior(proposal)?.number)
+    }
+
+    // 제안을 맡길 때 작업에 넘기는 지시. edited는 사람이 고친 지시다. 고치지 않았으면 null이거나 제안의 것과 같다.
+    // 화면이 보여 주고 세는 것도 이것이다. 질문에 모두 답한 뒤에 부른다.
+    fun instructionOf(proposal: Proposal, edited: String?): String {
+        val instruction: String = edited ?: proposal.instruction
+        return instruction + answersAfter(isEdited = instruction != proposal.instruction)
+    }
+
+    // 지시 뒤에 붙는 질문과 답. 질문이 없었으면 빈 글이다.
+    // 답을 바꾸고 싶으면 지시를 고쳐 적으므로, 앞서 한 답보다 고친 지시를 따르게 한다.
+    fun answersAfter(isEdited: Boolean): String {
+        if (questions.isEmpty()) return ""
+        val title: String = if (isEdited) "사람이 앞서 정한 것. 위의 지시와 다르면 위의 지시를 따른다:" else "사람이 정한 것:"
+        return "\n\n$title\n" + questions.joinToString("\n") { "- ${it.question.text}\n  답: ${it.answer?.text?.replace("\n", "\n  ")}" }
+    }
+
+    // 그대로는 너무 길어 맡길 수 없으면, 지시에서 줄여야 하는 글자 수. 맡길 수 있으면 0이다.
+    // 고치지 않은 지시도 줄이려면 고쳐야 하므로, 고쳤을 때 붙는 글로 센다.
+    fun excessOf(proposal: Proposal, edited: String?): Int =
+        if (instructionOf(proposal, edited).length <= TaskOrder.MAX_INSTRUCTION_LENGTH) 0
+        else (edited ?: proposal.instruction).length + answersAfter(isEdited = true).length - TaskOrder.MAX_INSTRUCTION_LENGTH
+}
+
+// 제안을 버리면 달라지는 순서. 제안은 번호로 적는다.
+data class DiscardEffect(
+    // 버린 제안을 기다리려던 제안. 아직 정하지 않은 것만이다.
+    val followers: List<Int>,
+    // followers가 대신 기다릴 제안. 없으면 기다리지 않는다.
+    val next: Int?,
+) {
+    companion object {
+        val NONE = DiscardEffect(emptyList(), next = null)
+    }
 }
 
 // 저장한 질문.
@@ -83,9 +122,15 @@ class QuestionRecord(
 )
 
 class Answer(
+    // 선택지를 골랐으면 그 글이다. 덧붙인 말이 있으면 그 뒤에 있다(AnswerText).
     val text: String,
     val answeredAt: Instant,
-)
+) {
+    companion object {
+        // table의 column에 맞춘다.
+        const val MAX_LENGTH = 500
+    }
+}
 
 // 저장한 제안.
 class ProposalRecord(
@@ -170,17 +215,23 @@ class ProposalNotFoundException : RuntimeException()
 // 이미 다르게 정한 제안이다. 새로 정한 것을 조용히 버리지 않으려고 거절한다.
 class ProposalAlreadyDecidedException : RuntimeException()
 
+// 화면을 연 뒤에 다른 제안을 정해, 제안을 버리면 달라지는 순서가 사람이 본 것과 다르다.
+class DiscardEffectChangedException : RuntimeException()
+
 // 먼저 할 제안을 맡길지 버릴지 아직 정하지 않아, 무엇을 기다릴지 알 수 없다.
 class PriorProposalUndecidedException : RuntimeException()
 
 // 답하지 않은 질문이 있어 제안을 맡길 수 없다.
 class QuestionsUnansweredException : RuntimeException()
 
-// 댓글로 맡긴 지시나 질문의 답을 붙인 지시가 작업의 지시로 적을 수 있는 길이를 넘는다.
-class InstructionTooLongException : RuntimeException()
+// 댓글로 맡긴 지시나 질문의 답을 붙인 지시가 작업의 지시로 적을 수 있는 길이를 넘는다. excess는 지시에서 줄여야 하는 글자 수다.
+class InstructionTooLongException(val excess: Int) : RuntimeException()
 
 // 그 분석에 그 번호의 질문이나 선택지가 없다.
 class QuestionNotFoundException : RuntimeException()
+
+// 고른 선택지와 덧붙인 말을 합친 답이 Answer.MAX_LENGTH를 넘는다.
+class QuestionAnswerTooLongException : RuntimeException()
 
 // 이미 다르게 답한 질문이다.
 class QuestionAlreadyAnsweredException : RuntimeException()

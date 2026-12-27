@@ -4,13 +4,18 @@ import com.ade.domain.AgentWork
 import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.Answer
 import com.ade.domain.AnswerStanding
 import com.ade.domain.AnswerState
+import com.ade.domain.AnswerText
+import com.ade.domain.DiscardEffect
 import com.ade.domain.GitHubSite
+import com.ade.domain.Proposal
 import com.ade.domain.ProposalDecisionType
 import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
 import com.ade.domain.RegisteredAgent
+import com.ade.domain.TaskOrder
 
 // 분석 상세 화면에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class AnalysisDetailPage(
@@ -76,7 +81,7 @@ class AnalysisDetailPage(
                 answering = detail.answer?.let { Answering.of(it, unanswered, changeable) },
                 // 이어서 분석하지 못했어도 답은 저장했으면 보낼 것이 남지 않았다.
                 unsentAnswers = input.answers.isNotEmpty() && unanswered,
-                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, detail.defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, site, times) },
+                proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, detail.defaultAgent, input, site, times) },
                 undecided = undecided > 0,
                 agent = listOfNotNull("${analysis.agentName}${agentVersion?.let { " v$it" }.orEmpty()}", model).joinToString(),
                 resource = resourceName?.let { name -> listOfNotNull(name, resourceReason).joinToString(". ") },
@@ -128,10 +133,10 @@ class QuestionDetail(
     val text: String,
     // 추천하는 이유.
     val reason: String,
-    val options: List<Choice>,
+    val options: List<InquiryOption>,
     // 선택지에 없는 답을 고르는 것.
     val other: Choice,
-    // 거절되기 전에 적은 답.
+    // 거절되기 전에 적은 조건이나 답.
     val typed: String,
     // 저장한 답.
     val answer: String?,
@@ -139,6 +144,11 @@ class QuestionDetail(
     // 다르게 저장된 답이 있어 받지 않은 답.
     val refused: String?,
 ) {
+    val maxLength: Int get() = Answer.MAX_LENGTH
+
+    // 고른 선택지와 적은 글 사이에 붙는 말. 미리보기가 쓴다.
+    val added: String get() = AnswerText.ADDED
+
     companion object {
         fun of(record: QuestionRecord, form: AnswerForm?, times: Times) = with(record.question) {
             QuestionDetail(
@@ -146,14 +156,13 @@ class QuestionDetail(
                 text = text,
                 reason = reason,
                 options = options.mapIndexed { index, option ->
-                    val value: String = (index + 1).toString()
-                    Choice(value, if (index + 1 == recommended) "$option (recommended)" else option, form?.option == value)
+                    InquiryOption(index + 1, option, if (index + 1 == recommended) "$option (recommended)" else option, form?.option == "${index + 1}")
                 },
                 other = Choice(AnswerForm.OTHER, "Other", form?.option == AnswerForm.OTHER),
                 typed = form?.text.orEmpty(),
                 answer = record.answer?.text,
                 answered = record.answer?.let { times.moment(it.answeredAt) },
-                refused = record.answer?.let { saved -> form?.let { it.text.ifEmpty { options.getOrNull((it.option.toIntOrNull() ?: 0) - 1) } }?.takeIf { it != saved.text } },
+                refused = record.answer?.let { saved -> form?.answer(this)?.takeIf { it != saved.text } },
             )
         }
     }
@@ -166,7 +175,7 @@ class ProposalDetail(
     val instruction: String,
     val reason: String,
     val files: List<EvidenceFile>,
-    // 예: 제안 1의 PR이 병합된 뒤에 시작합니다. 맡긴 뒤에는 없다. API로 다른 작업을 기다리게 했을 수 있고, 무엇을 기다리는지는 작업의 화면에 있다.
+    // 예: 제안 1의 PR이 병합된 뒤에 시작합니다. 먼저 할 제안을 버려 기다릴 것이 없어졌으면 그렇다고 한다. 맡긴 뒤에는 없다. API로 다른 작업을 기다리게 했을 수 있고, 무엇을 기다리는지는 작업의 화면에 있다.
     val order: String?,
     // 어떻게 정했는지. 아직 정하지 않았으면 없다.
     val decision: Badge?,
@@ -182,9 +191,14 @@ class ProposalDetail(
     val edited: Boolean,
     // 거절됐는데 이제는 맡길 수 없어 칸에 다시 채워 줄 수 없는 것.
     val unsent: ProposalForm?,
+    // 지시를 적는 칸의 길이. 맡길 수 없으면 없다.
+    val room: InstructionRoom?,
+    // 버리면 뒤의 제안이 기다리는 것이 바뀐다. 바뀌는 것이 없으면 묻지 않고 버린다.
+    val discard: DiscardDetail?,
 ) {
     companion object {
-        fun of(record: ProposalRecord, analysis: AnalysisRecord, agents: List<String>, defaultAgent: String?, form: ProposalForm?, site: GitHubSite, times: Times): ProposalDetail = with(record.proposal) {
+        fun of(record: ProposalRecord, analysis: AnalysisRecord, agents: List<String>, defaultAgent: String?, input: AnalysisInput, site: GitHubSite, times: Times): ProposalDetail = with(record.proposal) {
+            val form: ProposalForm? = input.proposal?.takeIf { (number, _) -> number == record.number }?.second
             val prior: ProposalRecord? = analysis.findPrior(record)
             val chosen: String = form?.agent ?: defaultAgent.orEmpty()
             val blocked: String? = when {
@@ -200,7 +214,11 @@ class ProposalDetail(
                 instruction = instruction,
                 reason = reason,
                 files = evidenceFiles.map { EvidenceFile.of(it, analysis, site) },
-                order = prior?.takeIf { record.decision == null }?.let { "Proposal ${it.number}의 PR이 병합된 뒤에 시작합니다." },
+                order = when {
+                    record.decision != null || after == null -> null
+                    prior == null -> "먼저 할 제안을 제외해 기다리지 않습니다. 맡기면 바로 시작합니다."
+                    else -> "Proposal ${prior.number}의 PR이 병합된 뒤에 시작합니다."
+                },
                 decision = when (record.decision?.type) {
                     ProposalDecisionType.ACCEPTED -> Badge("Accepted", "good")
                     ProposalDecisionType.EDITED -> Badge("Accepted with edits", "good")
@@ -216,8 +234,71 @@ class ProposalDetail(
                 editing = form != null,
                 edited = form?.isEdited(this) == true,
                 unsent = form?.takeIf { it.isEdited(this) && (record.decision != null || blocked != null) },
+                room = if (record.decision != null || blocked != null) null else InstructionRoom.of(this, analysis, form),
+                discard = if (record.decision != null) null else DiscardDetail.of(record, analysis, isOpen = input.discarding == record.number),
             )
         }
+    }
+}
+
+// 지시를 적는 칸에 적을 수 있는 길이. 질문과 답이 뒤에 붙고, 합친 것이 상한을 넘을 수 없다.
+class InstructionRoom(
+    // 뒤에 붙는 질문과 답. 질문이 없었으면 없다.
+    val answers: String?,
+    // 칸의 지시가 제안과 다른지. 고치면 answers의 첫 줄이 달라진다.
+    val isEdited: Boolean,
+    // 사람이 적을 수 있는 글자 수.
+    val left: Int,
+    // 칸의 지시가 이미 넘쳐, 맡기려면 줄여야 하는 글자 수. 넘치지 않으면 0이다.
+    val excess: Int,
+    // 아래 셋은 form.js가 적는 동안 센다. 붙는 글의 길이는 고쳤는지에 따라 다르다.
+    val limit: Int,
+    val answersLength: Int,
+    val editedAnswersLength: Int,
+) {
+    companion object {
+        fun of(proposal: Proposal, analysis: AnalysisRecord, form: ProposalForm?): InstructionRoom {
+            val limit: Int = TaskOrder.MAX_INSTRUCTION_LENGTH
+            val isEdited: Boolean = form != null && fromTextarea(form.instruction) != fromTextarea(proposal.instruction)
+            val editedLength: Int = analysis.answersAfter(isEdited = true).length
+            return InstructionRoom(
+                answers = analysis.answersAfter(isEdited).trim().ifEmpty { null },
+                isEdited = isEdited,
+                left = maxOf(limit - editedLength, 0),
+                excess = analysis.excessOf(proposal, edited = if (isEdited) fromTextarea(form.instruction).orEmpty() else null),
+                limit = limit,
+                answersLength = analysis.answersAfter(isEdited = false).length,
+                editedAnswersLength = editedLength,
+            )
+        }
+    }
+}
+
+// 버리기 전에 보여 주는, 뒤의 제안이 기다리는 것의 변화.
+class DiscardDetail(
+    // 제안마다 한 줄이다.
+    val lines: List<String>,
+    // 보여 준 것을 숨은 칸(DiscardForm)에 넣어 함께 보낸다.
+    val followers: String,
+    val next: Int?,
+    // 달라진 것을 다시 확인하게 처음부터 펼쳐 둔다.
+    val isOpen: Boolean,
+) {
+    companion object {
+        fun of(proposal: ProposalRecord, analysis: AnalysisRecord, isOpen: Boolean): DiscardDetail? {
+            val effect: DiscardEffect = analysis.findDiscardEffect(proposal)
+            if (effect == DiscardEffect.NONE) return null
+            val then: String = when {
+                effect.next == null -> "기다릴 것이 없어져, 맡기면 바로 시작합니다."
+                // 먼저 할 제안을 맡긴 뒤라 그 작업이 이미 끝났을 수 있다. 어떻게 끝났는지에 따라 다르다.
+                analysis.proposals.single { it.number == effect.next }.decision != null -> "이미 맡긴 Proposal ${effect.next}의 PR이 병합되기를 기다립니다. 벌써 병합됐으면 맡기는 대로 시작하고, 그 작업이 실패했거나 취소됐거나 PR이 닫혔으면 시작하지 않습니다."
+                else -> "Proposal ${effect.next}의 PR을 기다립니다."
+            }
+            return DiscardDetail(effect.followers.map { "Proposal $it${if (it % 10 in TOPIC_WITHOUT_FINAL) "는" else "은"} $then" }, effect.followers.joinToString(","), effect.next, isOpen)
+        }
+
+        // 이, 사, 오, 구. 받침이 없다.
+        private val TOPIC_WITHOUT_FINAL: Set<Int> = setOf(2, 4, 5, 9)
     }
 }
 

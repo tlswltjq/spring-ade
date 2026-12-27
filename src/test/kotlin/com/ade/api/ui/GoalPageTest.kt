@@ -13,6 +13,7 @@ import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalRound
+import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalStatus
 import com.ade.domain.InquiryContent
 import com.ade.domain.InquiryDesk
@@ -208,6 +209,10 @@ class GoalPageTest(
         val answered: Page = client.get(path)
         assertFalse("inquiry-$question-send" in answered.html)
         answered.line("답: SMTP")
+        // 멈추는 선택지에 덧붙인 조건은 따르지 않는다고 보내기 전에 적는다.
+        assertFalse("덧붙인 조건은 따르지 않습니다." in page.text)
+        val limit: Long = ask(goal, "더 쓸까?", listOf("더 쓴다", GoalObstacle.STOP))
+        assertTrue("멈추거나 끝내는 선택지에 덧붙인 조건은 따르지 않습니다." in client.get("/ui/inquiries/$limit").text)
     }
 
     @Test
@@ -352,8 +357,8 @@ class GoalPageTest(
         return goals.addIssue(goal, number = number, after = after, taskId = task, status = if (pullRequest == "MERGED") GoalIssueStatus.DONE else GoalIssueStatus.OPEN)
     }
 
-    private fun ask(goal: Goal, question: String): Long = checkNotNull(
-        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, goal.issue.number, InquiryContent.of(question, "코드에 없다", listOf("SES", "SMTP"), 1, "이미 쓴다"))) },
+    private fun ask(goal: Goal, question: String, options: List<String> = listOf("SES", "SMTP")): Long = checkNotNull(
+        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, goal.issue.number, InquiryContent.of(question, "코드에 없다", options, 1, "이미 쓴다"))) },
     ).id.value
 
     private fun saveAutoMerge(halted: String?) = jdbcClient.sql(

@@ -162,7 +162,7 @@ class IssueRequestSubmitter(
     private fun submitTask(repository: TargetRepository, comment: PostedComment): String? {
         try {
             val instruction: String? = comment.remark.instruction.ifEmpty { null }
-            if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
+            if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException(instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH)
             val prior: TaskId? = findPrior(repository, comment)
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), prior)
             taskSubmitter.submit(order, after = { task ->

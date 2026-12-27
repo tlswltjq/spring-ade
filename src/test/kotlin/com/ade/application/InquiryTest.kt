@@ -5,6 +5,7 @@ import com.ade.domain.AttemptId
 import com.ade.domain.FailureCause
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryAlreadyAnsweredException
+import com.ade.domain.InquiryAnswerTooLongException
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryContent
 import com.ade.domain.InquiryDesk
@@ -85,6 +86,26 @@ class InquiryTest(
         assertEquals(2, replies().size)
         val refused: InquiryAlreadyAnsweredException = assertThrows(InquiryAlreadyAnsweredException::class.java) { answerInquiry.execute(asked.id, InquiryChoice.Option(1)) }
         assertEquals("기한까지 둔다", refused.inquiry.answer?.text)
+    }
+
+    @Test
+    @DisplayName("선택지에 조건을 덧붙이면 고른 번호와 함께 남고, GitHub에도 둘 다 옮긴다. 조건이 다르면 다른 답이다. 합쳐서 2000자까지다")
+    fun addsCondition() {
+        val asked: Inquiry = askTask()
+        val head = "기한까지 둔다\n덧붙인 말: "
+        assertThrows(InquiryAnswerTooLongException::class.java) { answerInquiry.execute(asked.id, InquiryChoice.Option(2, "가".repeat(2001 - head.length))) }
+        assertThrows(IllegalArgumentException::class.java) { InquiryChoice.Option(2, " ") }
+        assertEquals("ASKED", status())
+
+        val answered: Inquiry = answerInquiry.execute(asked.id, InquiryChoice.Option(2, " @octo 일주일만\n로그도 "))
+        assertEquals("${head}@octo 일주일만\n로그도 2 QUEUED", "${answered.answer?.text} ${answered.answer?.option} ${status()}")
+        assertTrue("2. ${head}@\u200Bocto 일주일만\n로그도" in replies().last(), replies().last())
+        answerInquiry.execute(asked.id, InquiryChoice.Option(2, "@octo 일주일만\n로그도"))
+        listOf(InquiryChoice.Option(2), InquiryChoice.Option(2, "일주일만"), InquiryChoice.Option(1, "@octo 일주일만\n로그도")).forEach { assertThrows(InquiryAlreadyAnsweredException::class.java) { answerInquiry.execute(asked.id, it) } }
+
+        clean()
+        val next: Inquiry = askTask()
+        assertEquals(2000, answerInquiry.execute(next.id, InquiryChoice.Option(2, "가".repeat(2000 - head.length))).answer?.text?.length)
     }
 
     @Test

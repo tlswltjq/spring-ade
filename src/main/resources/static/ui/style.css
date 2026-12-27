@@ -396,10 +396,27 @@ select { max-width: 100%; }
 .decide > form { grid-area: 1 / 1; min-width: 0; }
 .decide > form + form { place-self: end; }
 .decide > form:only-child { justify-self: start; }
+/* 버리면 순서가 바뀌는 제안은 펼쳐서 확인한다. 펼친 것이 Accept의 칸을 덮지 않게 아래에 둔다. */
+.decide > details { grid-row: 2; min-width: 0; margin-top: 14px; }
+.decide > details:only-child { grid-row: 1; margin-top: 0; }
+.decide > details > form { margin: 8px 0 0; }
 .box .decide .fields > .actions { max-width: none; margin-bottom: 0; }
 .blocked { padding-top: 16px; border-top: 1px solid var(--line); color: var(--sub); }
-.option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
-.option input[type="text"] { flex: 1 1 16em; min-width: 0; }
+.option { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
+.option input { flex: none; }
+/* 선택지에 덧붙일 조건이나 다른 답을 적는 칸. */
+.box > .written { display: block; margin-top: 10px; font-size: 13px; font-weight: 580; }
+.box > .written + input { width: 100%; max-width: 46em; margin-top: 5px; }
+.box > .written + textarea { margin-top: 5px; }
+.box > p.hint { margin: 4px 0 0; }
+/* 적는 동안 form.js가 채운다. 남은 글자 수는 한 줄이라 자리를 비워 두어, 적기 시작해도 아래가 밀리지 않게 한다. */
+output.hint { display: block; min-height: 1.55em; }
+:invalid ~ output.hint { color: var(--critical); }
+.preview { display: block; max-width: 46em; max-height: 14em; margin-top: 8px; padding: 9px 13px; overflow: auto; white-space: pre-wrap; background: var(--soft); border-radius: 10px; }
+.preview::before { content: attr(data-title); display: block; font-size: 12px; color: var(--muted); }
+.preview:empty { display: none; }
+/* 덧붙인 말은 다음 줄에 있다. */
+.answer { white-space: pre-line; }
 .choices { padding-left: 1.2em; list-style: disc; }
 ol.choices { list-style: decimal; }
 .commands li { padding: 4px 0; }
@@ -487,6 +504,7 @@ summary.button::-webkit-details-marker { display: none; }
 .now > h2 { margin-bottom: 8px; }
 .now > :last-child { margin-bottom: 0; }
 .now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
+.now .preview { background: var(--surface); }
 .now ul { margin-bottom: 8px; }
 .now p.go { margin-top: 14px; }
 /* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */

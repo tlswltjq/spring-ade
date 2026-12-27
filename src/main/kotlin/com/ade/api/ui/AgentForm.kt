@@ -4,6 +4,7 @@ import com.ade.api.AgentRequest
 import com.ade.api.InvalidAgentRequestException
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
+import com.ade.domain.AnswerText
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.SelectionMode
@@ -77,7 +78,7 @@ class AgentForm(
 
 // 여러 줄을 적는 칸(textarea)의 글. 비웠으면 null이다. browser는 줄바꿈을 CRLF로 바꿔 보내고 맨 앞의 줄바꿈은 버린다.
 // 채워 둔 글을 고쳤는지 볼 때는 원래 글에도 똑같이 한 뒤에 비교한다.
-fun fromTextarea(value: String?): String? = value?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()?.ifEmpty { null }
+fun fromTextarea(value: String?): String? = value?.let { AnswerText.clean(it) }?.ifEmpty { null }
 
 class AgentFormPage(
     val form: AgentForm,

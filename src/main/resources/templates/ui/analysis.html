@@ -41,15 +41,18 @@
       <fieldset class="box" th:each="question : ${analysis.questions}" th:id="|question-${question.number}|">
         <legend th:text="|${question.number}. ${question.text}|">1. 무엇으로 할까요?</legend>
         <th:block th:if="${question.answer != null}">
-          <p><strong th:text="|Answer: ${question.answer}|">Answer: 이것</strong> <time class="muted" th:title="${question.answered.full}" th:text="${question.answered.text}">방금</time></p>
-          <p class="muted" th:if="${question.refused != null}" th:text="|받지 않은 답: ${question.refused}|">받지 않은 답: 저것</p>
+          <p><strong class="answer" th:text="|Answer: ${question.answer}|">Answer: 이것</strong> <time class="muted" th:title="${question.answered.full}" th:text="${question.answered.text}">방금</time></p>
+          <p class="muted answer" th:if="${question.refused != null}" th:text="|받지 않은 답: ${question.refused}|">받지 않은 답: 저것</p>
         </th:block>
         <th:block th:if="${question.answer == null and analysis.answerable}">
-          <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.value}|" th:name="|option-${question.number}|" th:value="${option.value}" th:checked="${option.selected}"> <span th:text="${option.label}">이것 (recommended)</span></label>
-          <div class="option">
-            <label><input type="radio" th:id="|question-${question.number}-${question.other.value}|" th:name="|option-${question.number}|" th:value="${question.other.value}" th:checked="${question.other.selected}"> <span th:text="${question.other.label}">Other</span></label>
-            <input type="text" maxlength="500" autocomplete="off" th:id="|question-${question.number}-text|" th:name="|text-${question.number}|" th:value="${question.typed}" th:attr="aria-label=|Question ${question.number}: other|">
-          </div>
+          <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.number}|" th:name="|option-${question.number}|" th:value="${option.number}" th:checked="${option.selected}" th:attr="data-answer=${option.text}"> <span th:text="${option.label}">이것 (recommended)</span></label>
+          <label class="option"><input type="radio" th:id="|question-${question.number}-${question.other.value}|" th:name="|option-${question.number}|" th:value="${question.other.value}" th:checked="${question.other.selected}"> <span th:text="${question.other.label}">Other</span></label>
+          <label class="written" th:for="|question-${question.number}-text|">덧붙일 조건이나 다른 답</label>
+          <input type="text" autocomplete="off" th:id="|question-${question.number}-text|" th:name="|text-${question.number}|" th:value="${question.typed}" th:attr="aria-describedby=|question-${question.number}-text-hint question-${question.number}-text-count|, data-choice=|option-${question.number}|, data-limit=${question.maxLength}, data-added=${question.added}">
+          <p class="hint" th:id="|question-${question.number}-text-hint|">선택지를 골랐으면 여기에 적은 것이 그 답에 조건으로 덧붙습니다. Other를 골랐거나 고르지 않았으면 적은 것이 그대로 답입니다.</p>
+          <!--/* 아래 둘은 적는 동안 form.js가 채운다. */-->
+          <output class="hint" aria-live="polite" th:id="|question-${question.number}-text-count|"></output>
+          <output class="preview" aria-live="polite" data-title="저장할 답" th:id="|question-${question.number}-text-preview|"></output>
         </th:block>
         <ul th:if="${question.answer == null and !analysis.answerable}" class="choices"><li th:each="option : ${question.options}" th:text="${option.label}">이것 (recommended)</li></ul>
         <p class="line" th:text="|추천한 이유: ${question.reason}|">추천한 이유</p>
@@ -62,7 +65,7 @@
   <section th:if="${analysis.finished}">
     <h2>Proposals</h2>
     <p class="empty" th:if="${analysis.proposals.isEmpty()}">맡길 제안이 없습니다. 이유는 요약에 있습니다.</p>
-    <p class="muted" th:if="${analysis.undecided}">맡기면 작업이 되고 차례가 오면 바로 실행합니다. 한번 Accept나 Discard를 누르면 바꿀 수 없습니다.</p>
+    <p class="muted" th:if="${analysis.undecided}">맡기면 작업이 되고 차례가 오면 바로 실행합니다. 한번 맡기거나 버리면 바꿀 수 없습니다.</p>
     <article class="box" th:each="proposal : ${analysis.proposals}" th:id="|proposal-${proposal.number}|">
       <div class="card-head">
         <h3 th:id="|proposal-${proposal.number}-title|" th:text="|Proposal ${proposal.number}|">Proposal 1</h3> <span class="scope" th:text="${proposal.scope ?: 'Entire issue'}">auth</span>
@@ -92,7 +95,8 @@
               <label th:for="|proposal-${proposal.number}-agent|">Agent</label>
               <select th:id="|proposal-${proposal.number}-agent|" name="agent" required><option th:each="choice : ${proposal.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (default)</option></select>
             </div>
-            <details th:id="|proposal-${proposal.number}-edit|" th:open="${proposal.editing}">
+            <p th:if="${proposal.room.excess > 0}" th:id="|proposal-${proposal.number}-text-excess|" th:text="|질문과 답을 뒤에 붙이면 ${proposal.room.limit}자를 넘습니다. Instructions에서 ${proposal.room.excess}자를 줄여야 맡길 수 있습니다.|">질문과 답을 뒤에 붙이면 4000자를 넘습니다. Instructions에서 30자를 줄여야 맡길 수 있습니다.</p>
+            <details th:id="|proposal-${proposal.number}-edit|" th:open="${proposal.editing or proposal.room.excess > 0}">
               <summary th:id="|proposal-${proposal.number}-edit-summary|">Edit</summary>
               <div>
                 <label th:for="|proposal-${proposal.number}-scope|">Scope</label>
@@ -101,13 +105,31 @@
               </div>
               <div>
                 <label th:for="|proposal-${proposal.number}-text|">Instructions</label>
-                <textarea th:id="|proposal-${proposal.number}-text|" name="instruction" rows="8" maxlength="4000" th:text="${proposal.form.instruction}"></textarea>
+                <textarea th:id="|proposal-${proposal.number}-text|" name="instruction" rows="8" th:attr="aria-describedby=|proposal-${proposal.number}-text-hint proposal-${proposal.number}-text-count|, data-limit=${proposal.room.limit}, data-original=|proposal-${proposal.number}-instruction|, data-after=${proposal.room.answersLength}, data-after-edited=${proposal.room.editedAnswersLength}" th:text="${proposal.form.instruction}"></textarea>
+                <p class="hint" th:id="|proposal-${proposal.number}-text-hint|" th:text="${proposal.room.answers == null} ? |${proposal.room.left}자까지.| : |${proposal.room.left}자까지. 뒤에 붙는 질문과 답까지 합쳐 ${proposal.room.limit}자를 넘을 수 없습니다.|">3000자까지. 뒤에 붙는 질문과 답까지 합쳐 4000자를 넘을 수 없습니다.</p>
+                <!--/* 적는 동안 form.js가 채운다. */-->
+                <output class="hint" aria-live="polite" th:id="|proposal-${proposal.number}-text-count|"></output>
+                <details th:if="${proposal.room.answers != null}" th:id="|proposal-${proposal.number}-answers|">
+                  <summary th:id="|proposal-${proposal.number}-answers-summary|">뒤에 붙는 질문과 답</summary>
+                  <pre class="prose" th:id="|proposal-${proposal.number}-answers-text|" th:text="${proposal.room.answers}">사람이 정한 것:</pre>
+                  <p class="hint" th:unless="${proposal.room.edited}">Instructions를 고치면 첫 줄이 바뀌어, 답과 다를 때 고친 Instructions를 따르게 합니다.</p>
+                </details>
               </div>
             </details>
             <!--/* 버튼은 form 안에 둔다. 서버에서 화면을 보는 글자 browser(w3m)는 form 속성을 모른다. */-->
             <div class="actions"><button class="primary" th:id="|proposal-${proposal.number}-accept|" data-edited="Accept with edits" th:attr="aria-describedby=|proposal-${proposal.number}-title|" th:text="${proposal.edited} ? 'Accept with edits' : 'Accept'">Accept</button></div>
           </form>
-          <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">Discard</button></form>
+          <form method="post" th:if="${proposal.discard == null}" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">Discard</button></form>
+          <details th:if="${proposal.discard != null}" th:id="|proposal-${proposal.number}-discard-check|" th:open="${proposal.discard.open}">
+            <summary th:id="|proposal-${proposal.number}-discard-summary|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">제외</summary>
+            <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}">
+              <!--/* 보여 준 순서를 함께 보낸다. 그사이 달라졌으면 서버가 버리지 않고 다시 보여 준다. */-->
+              <input type="hidden" name="followers" th:value="${proposal.discard.followers}"><input type="hidden" name="next" th:value="${proposal.discard.next}">
+              <ul class="choices" th:id="|proposal-${proposal.number}-discard-effect|"><li th:each="line : ${proposal.discard.lines}" th:text="${line}">Proposal 3은 Proposal 1의 PR을 기다립니다.</li></ul>
+              <p>제외해도 저절로 시작하는 작업은 없습니다. 제외한 제안은 되돌릴 수 없습니다.</p>
+              <button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title proposal-${proposal.number}-discard-effect|">제외</button>
+            </form>
+          </details>
         </div>
       </th:block>
     </article>

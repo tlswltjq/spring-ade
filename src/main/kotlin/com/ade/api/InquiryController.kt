@@ -3,6 +3,7 @@ package com.ade.api
 import com.ade.application.AnswerInquiry
 import com.ade.application.GetInquiry
 import com.ade.application.GetOpenInquiries
+import com.ade.domain.AnswerText
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryAnswer
 import com.ade.domain.InquiryChoice
@@ -35,19 +36,24 @@ class InquiryController(
         InquiryResponse.from(answerInquiry.execute(InquiryId(id), toChoice(request.option, request.text), viewer))
 
     companion object {
-        // 화면도 쓴다. 둘 다 적었거나 하나도 적지 않았으면 어느 쪽인지 짐작하지 않는다.
-        fun toChoice(option: Int?, text: String?): InquiryChoice = when {
-            option != null && text == null -> InquiryChoice.Option(option)
-            option == null && text != null && text.isNotBlank() && text.trim().length <= InquiryAnswer.MAX_LENGTH -> InquiryChoice.Text(text.trim())
-            else -> throw InvalidInquiryAnswerException()
+        // 화면도 쓴다. 둘 다 있으면 text는 고른 것에 덧붙인 조건이다. 합친 길이는 선택지를 아는 InquiryDesk가 본다.
+        fun toChoice(option: Int?, text: String?): InquiryChoice {
+            val written: String? = text?.let { AnswerText.clean(it) }
+            return when {
+                written != null && written.length !in 1..InquiryAnswer.MAX_LENGTH -> throw InvalidInquiryAnswerException()
+                option != null -> InquiryChoice.Option(option, written)
+                written != null -> InquiryChoice.Text(written)
+                else -> throw InvalidInquiryAnswerException()
+            }
         }
     }
 }
 
-// 둘 가운데 하나만 적는다.
+// 적어도 하나는 적는다.
 class InquiryAnswerRequest(
     // 고른 선택지의 번호. 1부터 센다.
     val option: Int? = null,
+    // option이 있으면 고른 것에 덧붙인 조건이고, 없으면 이 글이 답이다.
     val text: String? = null,
 )
 
@@ -69,6 +75,7 @@ class InquiryResponse(
     val reason: String?,
     // OPEN, ANSWERED, WITHDRAWN 가운데 하나다.
     val status: String,
+    // 선택지를 골랐으면 그 글이다. 덧붙인 조건은 다음 줄에 "덧붙인 말: "로 시작한다.
     val answer: String?,
     val answeredOption: Int?,
     // 로그인이 없는 서버의 화면이나 API로 답했으면 null이다.

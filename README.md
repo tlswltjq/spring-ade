@@ -767,10 +767,11 @@ agent가 묻는 것은 둘이 모두 맞을 때다. 이슈와 저장소의 문�
 curl localhost:8080/inquiries
 curl -X POST localhost:8080/inquiries/12/answer -H 'Content-Type: application/json' -d '{"option":2}'
 curl -X POST localhost:8080/inquiries/12/answer -H 'Content-Type: application/json' -d '{"text":"둘 다 아니고 이렇게 한다"}'
+curl -X POST localhost:8080/inquiries/12/answer -H 'Content-Type: application/json' -d '{"option":2,"text":"일주일만 둔다"}'
 ```
 
 - `GET /inquiries`는 답을 기다리는 것만 오래된 것부터 준다. 작업의 상세(`GET /tasks/<id>`)의 `inquiries`에는 답한 것도 있다.
-- 선택지의 번호(`option`, 1부터)나 글(`text`, 2000자까지) 가운데 하나만 적는다. 선택지가 없는 질문도 있다. 화면에서는 작업 상세나 `/ui/inquiries/<번호>`에서 답한다.
+- 선택지의 번호(`option`, 1부터)나 글(`text`)을 적는다. 둘 다 적으면 글은 고른 선택지에 덧붙인 조건이다. 답은 선택지의 글 다음 줄에 `덧붙인 말: `을 붙인 것이 되고, 합쳐서 2000자까지다. 댓글로는 조건을 덧붙일 수 없다. 번호 뒤에 말을 더 적으면 그 글 전체가 답이다. 선택지가 없는 질문도 있다. 화면에서는 작업 상세나 `/ui/inquiries/<번호>`에서 답한다.
 - 먼저 온 답 하나만 받는다. 같은 답을 다시 보내면 200이고, 다르게 답하면 409(`ADE-079`)다. 댓글로 다르게 답했으면 이미 받은 답을 알려 준다. 작업을 취소했거나 작업이 끝났으면 질문을 거두고, 그 뒤의 답은 409(`ADE-080`)다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
 
@@ -838,11 +839,12 @@ curl localhost:8080/analyses/<id>
 ```
 curl -X POST localhost:8080/analyses/<id>/questions/1/answer -H 'Content-Type: application/json' -d '{"option":1}'
 curl -X POST localhost:8080/analyses/<id>/questions/2/answer -H 'Content-Type: application/json' -d '{"text":"둘 다 아니고 이렇게 한다"}'
+curl -X POST localhost:8080/analyses/<id>/questions/3/answer -H 'Content-Type: application/json' -d '{"option":2,"text":"관리자는 뺀다"}'
 ```
 
-- 질문마다 선택지(`options`)와 추천(`recommended`, 1부터 센 번호), 이유(`reason`)가 있다. 선택지의 번호(`option`)나 다른 답(`text`, 500자까지) 가운데 하나만 적는다. 질문은 3개까지다.
+- 질문마다 선택지(`options`)와 추천(`recommended`, 1부터 센 번호), 이유(`reason`)가 있다. 선택지의 번호(`option`)나 다른 답(`text`)을 적는다. 둘 다 적으면 `text`는 고른 선택지에 덧붙인 조건이고, 합쳐서 500자까지다. 질문은 3개까지다.
 - 답은 그 분석의 제안을 맡길 때마다 지시 뒤에 질문과 함께 붙는다. 답하지 않은 질문이 하나라도 있으면 제안을 맡길 수 없고 409다. 버리는 것은 된다.
-- 한번 답하면 바꿀 수 없다. 같은 답을 다시 보내면 200이고, 다르게 답하면 409다. 바꾸려면 제안을 맡길 때 `instruction`에 적거나 새로 분석한다. 고친 `instruction`이 답과 다르면 agent는 `instruction`을 따른다. 질문과 답을 붙인 길이가 4000자를 넘으면 400이다.
+- 한번 답하면 바꿀 수 없다. 같은 답을 다시 보내면 200이고, 다르게 답하면 409다. 바꾸려면 제안을 맡길 때 `instruction`에 적거나 새로 분석한다. 고친 `instruction`이 답과 다르면 agent는 `instruction`을 따른다. 질문과 답을 붙인 길이가 4000자를 넘으면 400이다. 화면은 붙는 글과 적을 수 있는 글자 수를 미리 보여 준다.
 - 답에 따라 작업이 통째로 달라지면 모델은 제안 없이 질문만 낸다. 이때는 답한 뒤 새로 분석한다. 화면에서는 한 번에 한다(답하고 분석). 같은 이슈의 새 분석은 어떻게 시작했든 앞서 이렇게 묻고 답한 것을 마지막 5번의 분석까지 함께 받고, 정한 것을 다시 묻지 않는다. 이미 한 답을 바꾸려면 이슈에 댓글로 적고 새로 분석한다. 나중에 쓴 댓글을 따른다. 이슈에 답을 쓰고 `/ade 분석`이라고 해도 된다.
 
 제안은 사람이 고른 것만 작업이 된다. 번호는 `proposals`의 `number`다.
@@ -855,7 +857,7 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ```
 
 - `scope`와 `instruction`은 고칠 때만 적는다. `agent`가 없으면 기본 에이전트가 맡는다. 답과 그 뒤의 일은 `POST /tasks`와 같다.
-- 제안에 `after`가 있으면, 그 제안으로 만든 작업의 PR이 병합된 뒤에 시작한다([API](#api)의 `after`와 같다). 그래서 앞의 제안부터 맡긴다. 아직 정하지 않았으면 409다. 앞의 제안을 버렸으면 그것이 기다리려던 제안을 기다리고, 남은 것이 없으면 기다리지 않는다. 앞의 제안을 다른 작업으로 다시 맡겼으면, 맡길 때 `after`에 그 작업의 id를 적어 그것을 기다리게 한다.
+- 제안에 `after`가 있으면, 그 제안으로 만든 작업의 PR이 병합된 뒤에 시작한다([API](#api)의 `after`와 같다). 그래서 앞의 제안부터 맡긴다. 아직 정하지 않았으면 409다. 앞의 제안을 버렸으면 그것이 기다리려던 제안을 기다리고, 남은 것이 없으면 기다리지 않는다. 화면은 버리기 전에 뒤의 제안이 무엇을 기다리게 되는지 보여 주고 확인을 받는다. API는 바로 버린다. 버려도 뒤의 제안이 저절로 시작하지는 않는다. 앞의 제안을 다른 작업으로 다시 맡겼으면, 맡길 때 `after`에 그 작업의 id를 적어 그것을 기다리게 한다.
 - 제안마다 `decision`에 그대로 맡겼는지(`ACCEPTED`), `scope`나 `instruction`을 고쳐서 맡겼는지(`EDITED`), 버렸는지(`DISCARDED`)가 남고, `taskId`에 만들어진 작업이 남는다. 한번 정하면 바꿀 수 없다.
 - 같은 제안을 같은 내용으로 다시 맡기면 작업을 새로 만들지 않고 200과 그 작업을 돌려준다. 작업이 끝났거나 그 뒤에 설정이 바뀌었어도 같다. `agent`와 `after`는 적었을 때만 비교한다. 이미 버렸거나 다른 내용으로 맡겼으면 409다.
 

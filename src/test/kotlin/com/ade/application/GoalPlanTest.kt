@@ -257,12 +257,12 @@ class GoalPlanTest(
         val asked: GoalAnswer = goalQuestions.findAll(goal.id).single()
         assertEquals("어디에 알릴까? true", "${asked.question} ${asked.isOpen}")
 
-        testGoals.answer(goal, "메일로 하고 기록도 남긴다")
+        testGoals.choose(goal, "메일", "기록도 남긴다")
         val next: Goal = read(goal).copy(status = GoalStatus.ACTIVE, round = 2).also { goalRepository.update(it) }
         plan(next)
         answer(ISSUES)
         runNextTask.execute()
-        assertTrue("물음: 어디에 알릴까?\n  답: 메일로 하고 기록도 남긴다" in prompts.last(), prompts.last())
+        assertTrue("물음: 어디에 알릴까?\n  답: 메일\n  덧붙인 말: 기록도 남긴다" in prompts.last(), prompts.last())
         assertTrue("사람의 답 때문에" in prompts.last())
         assertEquals(listOf("이유를 보여 준다", "기록한다"), read(goal).requirements)
     }
