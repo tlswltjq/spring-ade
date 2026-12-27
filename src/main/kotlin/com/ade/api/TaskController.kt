@@ -37,7 +37,7 @@ class TaskController(
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
 
         validate(request.scope, request.instruction)
-        return respond(submitTask.execute(repo, issue, request.scope, request.instruction, request.agent, request.after?.let { TaskId(it) }))
+        return respond(submitTask.execute(repo, issue, request.scope, request.instruction, request.agent, request.after?.let { TaskId(it) }, readAcknowledged(request.acknowledged) ?: throw InvalidTaskRequestException()))
     }
 
     @GetMapping("/tasks/{id}")
@@ -72,6 +72,15 @@ class TaskController(
             }
         }
 
+        // 적지 않았으면 비어 있다. 이 서버가 알려 준 모양(WorkOverlap.mark)이 아닌 것이 있거나 너무 많으면 null이다.
+        fun readAcknowledged(marks: List<String?>?): Set<String>? {
+            val found: List<String> = marks.orEmpty().filterNotNull().filter { MARK.matches(it) }
+            return found.toSet().takeIf { found.size == marks.orEmpty().size && found.size <= MAX_ACKNOWLEDGED }
+        }
+
+        private const val MAX_ACKNOWLEDGED = 500
+        private val MARK = Regex("[A-Za-z0-9_]{1,36}:[A-Z_]{1,20}")
+
         // 새로 만들었으면 201, 이미 있던 작업이면 200이다.
         fun respond(submission: Submission): ResponseEntity<TaskResponse> {
             val body: TaskResponse = TaskResponse.from(submission.task)
@@ -94,6 +103,8 @@ class TaskRequest(
     val agent: String?,
     // 먼저 끝나야 할 작업의 id. 그 작업의 PR이 병합되면 시작한다. 없으면 바로 시작할 수 있다.
     val after: String?,
+    // 이 이슈에 이미 맡긴 일 가운데 보고도 따로 맡기려는 것. 409(ADE-089)의 답에 나온 값 그대로다. 겹치는 것이 여기에 없으면 409다.
+    val acknowledged: List<String?>?,
 )
 
 class TaskResponse(

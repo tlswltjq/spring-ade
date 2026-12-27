@@ -65,8 +65,8 @@ class PullRequestWriterTest {
     @DisplayName("바꿀 것이 없었으면 확인한 만큼만 말하고, 확인하지 못했으면 이어 가는 법을 적는다. 전에 끝난 것은 전처럼 답한다")
     fun reportsNoChange() {
         val response = "이미 있다\n\n${AgentNoChange.EXAMPLE}"
-        fun report(result: NoChangeResult?): String =
-            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = result?.let { NoChange(it, "서버가 본 것", evidence = listOf("a.kt:1 있다")) }), response)
+        fun report(result: NoChangeResult?, isShared: Boolean = false): String =
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = result?.let { NoChange(it, "서버가 본 것", evidence = listOf("a.kt:1 있다")) }), response, isShared)
 
         mapOf(
             NoChangeResult.CONFIRMED to "서버가 실행해 통과했다",
@@ -80,6 +80,9 @@ class PullRequestWriterTest {
             assertFalse(AgentNoChange.FENCE in report, report)
         }
         assertTrue("이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다" in report(NoChangeResult.CONFIRMED))
+        // 이 이슈에 다른 일이 남아 있으면 /ade만으로는 다시 맡지 않는다.
+        assertTrue("#${task().issueNumber}에 `/ade`로 시작하는 댓글" in report(NoChangeResult.UNCONFIRMED))
+        assertTrue("#${task().issueNumber}에 첫 줄이 `/ade 별도 작업`인 댓글" in report(NoChangeResult.UNCONFIRMED, isShared = true))
         assertTrue(report(null).startsWith("보았고, 바꿀 것이 없었다."), report(null))
     }
 
@@ -87,7 +90,7 @@ class PullRequestWriterTest {
     @DisplayName("agent가 적은 까닭이 응답의 다른 곳에 없으면 따로 적는다. 댓글이 너무 길면 응답을 자른다")
     fun reportsNoChangeReason() {
         fun report(response: String, reason: String, note: String = "서버가 본 것", evidence: List<String> = emptyList()): String =
-            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response)
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response, isShared = false)
 
         val only: String = report(AgentNoChange.EXAMPLE, "@octo가 `Login`에\n이미 넣었다. Fixes #12")
         assertTrue(only.endsWith("\n\nagent가 적은 까닭: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)

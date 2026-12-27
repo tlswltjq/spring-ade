@@ -45,6 +45,8 @@ class AnalysisDetailPage(
     val proposals: List<ProposalDetail>,
     // 맡길지 버릴지 정할 것이 남았다.
     val undecided: Boolean,
+    // 같은 이슈에 따로 맡긴 끝나지 않은 일. 막지 않고 알리기만 한다.
+    val others: List<OverlapRow>,
     // 예: analyst 2번 버전, claude-opus-5-6
     val agent: String,
     // 예: anthropic-key. 고른 이유
@@ -83,6 +85,7 @@ class AnalysisDetailPage(
                 unsentAnswers = input.answers.isNotEmpty() && unanswered,
                 proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, detail.defaultAgent, input, site, times) },
                 undecided = undecided > 0,
+                others = detail.others.map { OverlapRow.of(it, analysis.repo, site) },
                 agent = listOfNotNull("${analysis.agentName}${agentVersion?.let { " v$it" }.orEmpty()}", model).joinToString(),
                 resource = resourceName?.let { name -> listOfNotNull(name, resourceReason).joinToString(". ") },
                 commit = commit?.take(7),

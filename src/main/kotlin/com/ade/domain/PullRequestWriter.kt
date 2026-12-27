@@ -83,8 +83,8 @@ class PullRequestWriter {
     }
 
     // 바꿀 것이 없는지 확인하지 못한 작업의 뒤를 이어 가려면 할 일.
-    private fun continuing(task: Task): String =
-        "보고 끝난 것이 맞으면 ADE의 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 누른다." + if (task.scope == null) " 아니면 #${task.issueNumber}에 `/ade`로 시작하는 댓글을 새로 써 다시 맡긴다." else ""
+    private fun continuing(task: Task, isShared: Boolean = false): String =
+        "보고 끝난 것이 맞으면 ADE의 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 누른다." + if (task.scope == null) " 아니면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 써 다시 맡긴다." else ""
 
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
     private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""
@@ -92,16 +92,20 @@ class PullRequestWriter {
     fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
 
     // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.
-    fun taskReport(task: Task, response: String?): String = when (task.status) {
+    // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter).
+    fun taskReport(task: Task, response: String?, isShared: Boolean): String = when (task.status) {
         TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
-        TaskStatus.NO_CHANGES -> noChangeReport(task, response)
-        TaskStatus.CANCELED -> "작업을 취소했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
-        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade`로 시작하는 댓글을") else "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
+        TaskStatus.NO_CHANGES -> noChangeReport(task, response, isShared)
+        TaskStatus.CANCELED -> "작업을 취소했다. ${askAgain(isShared)}"
+        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "끝내지 못했다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
+    private fun askAgain(isShared: Boolean): String =
+        if (isShared) "이 이슈에 맡긴 다른 일이 남아 있어, 다시 시키려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 쓴다." else "다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
+
     // 확인한 만큼만 말한다. agent의 말과 서버가 본 것을 가른다. agent의 글은 맨 뒤에 둔다.
-    private fun noChangeReport(task: Task, response: String?): String {
+    private fun noChangeReport(task: Task, response: String?, isShared: Boolean): String {
         val noChange: NoChange = task.noChange ?: return "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
         val result: String = when (noChange.result) {
             NoChangeResult.CONFIRMED -> "agent는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
@@ -115,7 +119,7 @@ class PullRequestWriter {
         val reason: String? = noChange.reason?.takeUnless { it in said.orEmpty() }
         val report: String = listOfNotNull(
             result,
-            "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task)}".takeIf { task.isUndecided },
+            "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
             fenced(noChange.note),
             noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "agent가 든 근거:\n\n") { "- ${inOneLine(it)}" },
             reason?.let { "agent가 적은 까닭: ${inOneLine(it)}" },

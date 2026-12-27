@@ -85,7 +85,7 @@ class WatchBaseCiTest(
         assertEquals("FAILED false", baseCi(1))
         // release의 것은 아직 볼 때가 아니다.
         runs[FakePullRequests.BASE] = CiStatus.PASSED
-        due("tsk_1")
+        listOf("tsk_1", "tsk_2").forEach { due(it) }
         trackPullRequests.execute()
         assertEquals(listOf("FAILED true", "FAILED true", "FAILED false"), listOf(1, 2, 3).map { baseCi(it) })
         track()
@@ -96,7 +96,7 @@ class WatchBaseCiTest(
     }
 
     @Test
-    @DisplayName("PR 하나의 CI가 풀려도, 같은 branch에서 다른 workflow가 실패한 PR까지 풀린 것으로 적지 않는다")
+    @DisplayName("PR 하나의 CI가 풀리면 보기를 그만둔 것도 묻는다. 다른 workflow가 실패한 PR까지 풀린 것으로 적지 않는다")
     fun keepsOthersBroken() {
         listOf(1, 2, 3).forEach { insertOpen(it) }
         runs += mapOf("m1" to CiStatus.FAILED, "m2" to CiStatus.FAILED, "m3" to CiStatus.FAILED, FakePullRequests.BASE to CiStatus.FAILED)
@@ -105,14 +105,11 @@ class WatchBaseCiTest(
 
         runs[FakePullRequests.BASE] = CiStatus.PASSED
         ciRuns.unrecovered += "m1"
+        // 1과 3은 보기를 그만두었다. 2가 풀려 함께 묻는다.
+        jdbcClient.sql("update pull_request set after_next_check_at = null where task_id in ('tsk_1', 'tsk_3')").update()
         due("tsk_2")
         trackPullRequests.execute()
-        // 3은 볼 때가 아니었지만 함께 물어 풀렸다.
         assertEquals(listOf("FAILED false", "FAILED true", "FAILED true"), listOf(1, 2, 3).map { baseCi(it) })
-
-        ciRuns.unrecovered.clear()
-        track()
-        assertEquals("FAILED true", baseCi(1))
     }
 
     @Test

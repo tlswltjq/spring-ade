@@ -55,6 +55,12 @@ class ProjectRepository(
     // 읽으면서, 부르는 쪽의 트랜잭션이 끝날 때까지 상태를 바꾸지 못하게 한다. 다른 곳에서도 이것으로 함께 읽을 수 있다.
     fun lockStanding(id: ProjectId): ProjectStanding? = standing(id, lock = "for share of p")
 
+    // 부르는 쪽의 트랜잭션이 끝날 때까지 이 프로젝트에 새 작업을 접수하는 것을 하나로 줄 세운다.
+    // project의 행을 혼자 잠그면, 작업을 잠근 채 답(reply)을 적으려고 그 행을 함께 읽는 worker와 서로를 기다리게 된다. 접수하는 쪽만 잠그는 저장소의 행을 쓴다.
+    fun lockSubmissions(id: ProjectId) {
+        jdbcClient.sql("select r.id from project p join github_repository r on r.id = p.repository_id where p.id = ? for update of r").param(id.value).query(Long::class.java).optional()
+    }
+
     private fun standing(id: ProjectId, lock: String): ProjectStanding? = jdbcClient.sql(
         """
         select p.state, r.has_access and i.status = 'ACTIVE' as reachable

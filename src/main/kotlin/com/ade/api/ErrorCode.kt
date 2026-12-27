@@ -68,6 +68,7 @@ import com.ade.domain.TaskNotRetryableException
 import com.ade.domain.VerificationNotFoundException
 import com.ade.domain.WebhookDisabledException
 import com.ade.domain.WebhookSignatureException
+import com.ade.domain.WorkOverlapException
 import com.ade.domain.WorkerDisabledException
 import org.springframework.http.HttpStatus
 
@@ -187,6 +188,8 @@ enum class ErrorCode(
     // 화면, API, GitHub의 댓글 가운데 먼저 온 답이 있다.
     INQUIRY_ALREADY_ANSWERED("ADE-079", HttpStatus.CONFLICT, "먼저 온 다른 답이 있습니다. 그 답으로 이어서 하고 있어 바꿀 수 없습니다."),
     INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
+    // 무엇과 겹치는지는 ApiExceptionHandler가 덧붙인다.
+    WORK_OVERLAP("ADE-089", HttpStatus.CONFLICT, "이 이슈에 이미 맡긴 일과 겹칩니다. 보고도 따로 맡기려면 아래의 값을 모두 acknowledged에 적어 다시 보내 주세요."),
     TASK_NOT_DISMISSIBLE("ADE-086", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
     TASK_NOT_ACCEPTABLE("ADE-092", HttpStatus.CONFLICT, "바꿀 것이 없다고 끝났지만 확인되지 않은 작업만 끝난 것으로 할 수 있습니다."),
     // 질문만 낸 분석을 이어 가거나 그만두려는데 그럴 분석이 아니다.
@@ -219,6 +222,7 @@ enum class ErrorCode(
             is TaskNotCancelableException -> TASK_NOT_CANCELABLE
             is TaskNotDismissibleException -> TASK_NOT_DISMISSIBLE
             is TaskNotAcceptableException -> TASK_NOT_ACCEPTABLE
+            is WorkOverlapException -> WORK_OVERLAP
             is InvalidAgentRequestException -> INVALID_AGENT_REQUEST
             is AgentNotFoundException -> AGENT_NOT_FOUND
             is AgentNotRegisteredException -> AGENT_NOT_REGISTERED

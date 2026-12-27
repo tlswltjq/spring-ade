@@ -34,7 +34,7 @@ class HttpCiRuns(
     override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> {
         val gitHub: RepositoryApi = gitHubApi.open(repository)
         // 취소했거나 건너뛴 것은 고쳐졌는지 말해 주지 않는다.
-        val latest: Map<Long, RunJson> = readRuns(gitHub, "status=completed$PUSHED", branch).filter { it.conclusion == "success" || it.conclusion in FAILURES }
+        val latest: Map<Long, RunJson> = readRuns(gitHub, "status=completed$PUSHED", branch).filter { it.conclusion == "success" || it.conclusion in BROKEN }
             .groupBy { it.workflowId }.mapValues { (_, runs) -> runs.maxBy { it.runNumber } }
         return commits.filter { commit ->
             val runs: List<RunJson> = findRuns(gitHub, commit, PUSHED, branch)
@@ -151,6 +151,9 @@ class HttpCiRuns(
 
     companion object {
         private val FAILURES: Set<String?> = setOf("failure", "timed_out")
+
+        // workflow 파일이 잘못돼 시작하지 못한 것도 통과한 것이 아니다. 로그가 없어 고칠 것(FAILURES)으로는 세지 않는다.
+        private val BROKEN: Set<String?> = FAILURES + "startup_failure"
         private val NO_LOG: Set<Int> = setOf(404, 410)
         private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
 

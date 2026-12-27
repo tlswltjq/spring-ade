@@ -2,7 +2,10 @@ package com.ade.api
 
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssuesUnreadableException
+import com.ade.domain.OverlapKind
 import com.ade.domain.SettingsRejectedException
+import com.ade.domain.WorkOverlap
+import com.ade.domain.WorkOverlapException
 import java.time.Duration
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -17,7 +20,7 @@ import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 
 // 모든 오류를 같은 모양(RFC 9457 Problem Details, application/problem+json)으로 돌려준다.
-// 응답에는 서버에 적어 둔 문구(ErrorCode, SettingsRejectedException)만 싣는다. 입력값, 예외 메시지, 경로는 싣지 않는다.
+// 응답에는 서버에 적어 둔 문구(ErrorCode, SettingsRejectedException)와, 겹치는 일의 id와 PR의 번호(WorkOverlapException)만 싣는다. 입력값, 예외 메시지, 경로는 싣지 않는다.
 // ResponseEntityExceptionHandler를 상속해 Spring 내장 오류(깨진 JSON, 없는 경로 등)도 여기를 거치게 한다.
 @RestControllerAdvice
 class ApiExceptionHandler : ResponseEntityExceptionHandler() {
@@ -27,11 +30,27 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(Exception::class)
     fun handle(e: Exception): ResponseEntity<Any> {
         ErrorCode.of(e)?.let { errorCode ->
-            // 무엇을 고칠지는 이유를 보아야 안다. 이유도 서버에 적어 둔 문구이고 입력값을 넣지 않는다.
-            return respond(errorCode, headers = headersFor(e), detail = (e as? SettingsRejectedException)?.reason ?: errorCode.detail)
+            return respond(errorCode, headers = headersFor(e), detail = detailOf(e) ?: errorCode.detail)
         }
         log.error("처리하지 못한 예외", e)
         return respond(ErrorCode.INTERNAL_ERROR)
+    }
+
+    // 코드의 설명만으로는 무엇을 할지 모르는 것. 입력값은 넣지 않는다.
+    private fun detailOf(e: Exception): String? = when (e) {
+        // 이유도 서버에 적어 둔 문구다.
+        is SettingsRejectedException -> e.reason
+        is WorkOverlapException -> "${ErrorCode.WORK_OVERLAP.detail} 겹치는 일: ${e.overlaps.joinToString { "${it.mark}(${labelOf(it)})" }}"
+        else -> null
+    }
+
+    private fun labelOf(overlap: WorkOverlap): String = when (overlap.kind) {
+        OverlapKind.TASK -> "진행 중"
+        OverlapKind.PULL_REQUEST -> "PR #${overlap.pullRequestNumber} 열림"
+        OverlapKind.MERGED -> "PR #${overlap.pullRequestNumber} 병합됨"
+        OverlapKind.ANALYSIS -> "분석 중"
+        OverlapKind.PROPOSALS -> "정하지 않은 제안"
+        OverlapKind.QUESTIONS -> "답하지 않은 질문"
     }
 
     // GitHub가 알려 준 시간이 없으면 1분 뒤에 다시 하라고 한다.

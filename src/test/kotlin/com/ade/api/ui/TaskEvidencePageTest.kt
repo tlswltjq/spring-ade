@@ -209,6 +209,13 @@ class TaskEvidencePageTest(
         // PR을 다시 읽기 전에는 고치기 전의 commit이 적혀 있다.
         jdbcClient.sql("update pull_request set head_commit = 'f1'").update()
         assertTrue(row("checks").startsWith("PR 확인 중 ") && "검증한 커밋(c2)을 방금 PR에 올렸습니다." in row("checks") && "그 뒤에 바뀐 것은" !in row("checks"), row("checks"))
+        // 오래 그대로거나 PR이 끝났으면 기다릴 것이 아니다.
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 11 minute").update()
+        assertTrue(row("checks").startsWith("지난 커밋 "), row("checks"))
+        jdbcClient.sql("update task_fix set finished_at = finished_at + interval 11 minute").update()
+        jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6)").update()
+        assertTrue(row("checks").startsWith("지난 커밋 "), row("checks"))
+        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null").update()
 
         // 떨어진 시도의 것이 PR에 들어갔고, 통과한 다음 시도의 것은 들어가지 않았다.
         jdbcClient.sql("update pull_request set head_commit = 'c2'").update()

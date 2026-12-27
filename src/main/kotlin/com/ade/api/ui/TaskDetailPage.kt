@@ -174,6 +174,7 @@ class NowDetail(
                     when {
                         task.kind == TaskKind.PLAN -> "Goal에 남은 일을 살펴보고 끝났습니다"
                         task.noChange?.result == NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다"
+                        task.noChange?.result == NoChangeResult.UNCHECKED -> "에이전트가 이미 되어 있다고 보아 PR 없이 끝났습니다"
                         task.noChange?.result == NoChangeResult.EXPLAINED -> "바꾼 것 없이 글로 답하고 끝났습니다"
                         else -> "바꿀 것이 없어 PR 없이 끝났습니다"
                     },

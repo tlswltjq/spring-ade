@@ -57,7 +57,7 @@ class ProjectWorkApiTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -117,6 +117,55 @@ class ProjectWorkApiTest(
     }
 
     @Test
+    @DisplayName("이미 맡긴 일과 겹치면 무엇인지 알리며 409다. 본 것의 id를 모두 적어 다시 보내면 접수하고, 같은 key면 그 뒤로도 앞의 결과다")
+    fun requiresAcknowledgement() {
+        val open: String = pullRequest(projects.insertTask(project, "PR_OPENED"), 7, "OPEN")
+        val merged: String = pullRequest(projects.insertTask(project, "PR_OPENED"), 8, "MERGED")
+        val analysis: String = analysis("RUNNING")
+        val rejected: HttpResponse<String> = submit("tasks", "a", """{"issueNumber":1,"scope":"auth"}""")
+        assertEquals("409 ADE-089", describe(rejected))
+        listOf("$open:PULL_REQUEST", "PR #7", "$merged:MERGED", "PR #8", "$analysis:ANALYSIS", "acknowledged").forEach { assertTrue(it in json(rejected)["detail"].asString(), rejected.body()) }
+
+        fun body(vararg seen: String): String = """{"issueNumber":1,"scope":"auth","acknowledged":[${seen.joinToString(",") { "\"$it\"" }}]}"""
+        assertEquals("409 ADE-089", describe(submit("tasks", "a", body("$open:PULL_REQUEST", "$merged:MERGED"))))
+        // 진행 중인 작업으로 보았는데 그사이 PR을 열었다.
+        assertEquals("409 ADE-089", describe(submit("tasks", "a", body("$open:TASK", "$merged:MERGED", "$analysis:ANALYSIS"))))
+        assertEquals(0, count("submission_key"))
+        val id: String = json(submit("tasks", "a", body("$open:PULL_REQUEST", "$merged:MERGED", "$analysis:ANALYSIS")))["id"].asString()
+        // 접수한 뒤에 겹치는 일이 더 생겼어도, 본 것을 다르게 적었어도 같은 요청이다.
+        pullRequest(projects.insertTask(project, "PR_OPENED"), 9, "OPEN")
+        assertEquals("200 $id", describe(submit("tasks", "a", """{"issueNumber":1,"scope":"auth"}""")))
+        // 범위까지 같은 작업이 진행 중이면 새로 만들지 않으므로 전처럼 잇는다.
+        assertEquals("200 $id", describe(submit("tasks", "b", """{"issueNumber":1,"scope":"auth"}""")))
+        assertEquals(4, count("task"))
+    }
+
+    @Test
+    @DisplayName("범위가 서로 다르면 겹치지 않는다. 이슈 전체와는 겹친다. 끝난 것 가운데 PR이 없거나 닫힌 것, 다른 이슈의 것, 기다릴 작업으로 고른 것은 묻지 않는다")
+    fun comparesScopes() {
+        val auth: String = json(submit("tasks", "a", """{"issueNumber":1,"scope":"auth"}"""))["id"].asString()
+        assertEquals(201, submit("tasks", "b", """{"issueNumber":1,"scope":"web"}""").statusCode())
+        assertEquals("409 ADE-089", describe(submit("tasks", "c", """{"issueNumber":1}""")))
+        assertEquals(201, submit("tasks", "d", """{"issueNumber":2}""").statusCode())
+        jdbcClient.sql("update task set status = 'CANCELED' where scope = 'web'").update()
+        assertEquals(201, submit("tasks", "e", """{"issueNumber":1,"afterTaskId":"$auth"}""").statusCode())
+
+        listOf("FAILED", "CANCELED", "NO_CHANGES").forEach { projects.insertTask(project, it, issue = 3) }
+        pullRequest(projects.insertTask(project, "PR_OPENED", issue = 3), 10, "CLOSED")
+        assertEquals(201, submit("tasks", "f", """{"issueNumber":3}""").statusCode())
+
+        // 고치다 실패했어도 PR은 열려 있다. 제안은 저마다의 범위로 견준다.
+        pullRequest(projects.insertTask(project, "FAILED", issue = 4), 11, "OPEN")
+        assertEquals("409 ADE-089", describe(submit("tasks", "g", """{"issueNumber":4}""")))
+        val analysis: String = analysis("SUCCEEDED", issue = 5)
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 1, 'auth', '고친다', '이유', '[]')").param(analysis).update()
+        assertEquals(201, submit("tasks", "h", """{"issueNumber":5,"scope":"web"}""").statusCode())
+        assertEquals("409 ADE-089", describe(submit("tasks", "i", """{"issueNumber":5,"scope":"auth"}""")))
+        jdbcClient.sql("delete from analysis_proposal").update()
+        assertEquals(201, submit("tasks", "i", """{"issueNumber":5,"scope":"auth"}""").statusCode())
+    }
+
+    @Test
     @DisplayName("이슈의 댓글로 맡길 때와 같은 검사를 한다. 멈춘 작업을 기다리던 작업은 새 작업을 기다리고, 서로를 기다리게 되거나 PR을 고치는 중이면 거절한다")
     fun checksOrderLikeComments() {
         val stopped: String = json(submit("tasks", "a", """{"issueNumber":1}"""))["id"].asString()
@@ -147,6 +196,18 @@ class ProjectWorkApiTest(
     }
 
     @Test
+    @DisplayName("겹치는 일을 똑같은 때에 맡겨도 하나만 맡는다. 겹치지 않는 것은 모두 맡는다")
+    fun serializesOverlaps() {
+        val bodies: List<String> = listOf(""""scope":null""", """"scope":"auth"""", """"scope":"web"""")
+        repeat(20) { round ->
+            val answers: List<Int> = concurrently(6) { submit("tasks", "$round-$it", """{"issueNumber":${round + 1},${bodies[it % 3]}}""").statusCode() }
+            val scopes: List<String?> = jdbcClient.sql("select scope from task where issue_number = ? order by scope").param(round + 1).query(String::class.java).list()
+            assertTrue(scopes == listOf("") || scopes == listOf("auth", "web"), "$round: $scopes $answers")
+            assertTrue(answers.all { it in setOf(200, 201, 409) }, answers.toString())
+        }
+    }
+
+    @Test
     @DisplayName("같은 key로 다른 이슈를 함께 맡기면 하나만 접수하고 나머지는 409다")
     fun rejectsDifferentPayloadConcurrently() {
         val answers: List<HttpResponse<String>> = concurrently(8) { submit("tasks", "same", """{"issueNumber":${it + 1}}""") }
@@ -171,6 +232,8 @@ class ProjectWorkApiTest(
             "tasks" to """{"issueNumber":1,"agent":"analyst"}""" to "422 ADE-019",
             "tasks" to """{"issueNumber":1,"agent":"reader"}""" to "422 ADE-019",
             "tasks" to """{"issueNumber":1,"afterTaskId":"$foreignTask"}""" to "422 ADE-031",
+            "tasks" to """{"issueNumber":1,"acknowledged":["${"a".repeat(37)}:TASK"]}""" to "400 ADE-073",
+            "tasks" to """{"issueNumber":1,"acknowledged":[null]}""" to "400 ADE-073",
             "tasks" to """{"issueNumber":1,"repo":"octo/x"}""" to "400 ADE-900",
             "tasks" to """{""" to "400 ADE-900",
             "analyses" to """{"issueNumber":-1}""" to "400 ADE-073",
@@ -217,6 +280,17 @@ class ProjectWorkApiTest(
         assertFalse("비밀" in failed.body())
         fake.issues.failure = IllegalStateException("비밀")
         assertEquals("422 ADE-072", describe(get("/api/v1/projects/${project.id.value}/issues")))
+    }
+
+    private fun pullRequest(taskId: String, number: Int, state: String): String {
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (:id, :number, :state, 0, now(6), if(:state = 'OPEN', null, now(6)))").param("id", taskId).param("number", number).param("state", state).update()
+        return taskId
+    }
+
+    private fun analysis(status: String, issue: Int = 1): String {
+        val id = "ana_$issue"
+        jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at) values (?, ?, ?, ?, 'analyst', ?, now(6))").params(id, project.repository.name, project.id.value, issue, status).update()
+        return id
     }
 
     private fun <T> concurrently(size: Int, action: (Int) -> T): List<T> {
