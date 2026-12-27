@@ -123,6 +123,9 @@ class GoalTasksTest(
     private val versions: MutableMap<Int, Int> = mutableMapOf()
     private val changedAt: MutableMap<Int, Instant> = mutableMapOf()
     private val conflicted: MutableSet<Int> = mutableSetOf()
+
+    // 충돌하는지 GitHub가 아직 계산하지 않은 PR.
+    private val calculating: MutableSet<Int> = mutableSetOf()
     private val merged: MutableSet<Int> = mutableSetOf()
     private val opened = AtomicInteger()
     private val prompts: MutableList<String> = CopyOnWriteArrayList()
@@ -447,6 +450,100 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("다른 PR이 병합되려는 동안에는 충돌을 풀지 않고 기다린다. 풀기 시작하면 병합할 때까지 다른 PR이 끼어들지 않는다")
+    fun resolvesConflictInTurn() {
+        (1..3).forEach { goalWithIssues(it) }
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val tasks: List<TaskId> = (1..2).map { open(it) }
+        // 첫째가 먼저 병합하려고 리뷰를 기다린다. 처음 보는 PR의 차례는 정해져 있지 않다.
+        jdbcClient.sql("update pull_request set checked_at = now(6) where pr_number = 2").update()
+        track(2)
+        conflicted += 2
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals("QUEUED PR_OPENED", tasks.joinToString(" ") { status(it) })
+        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(tasks[1]))
+        assertEquals(emptyList<String>(), fixes(tasks[1]))
+        // 오래 기다려도 GitHub에서 읽지 못한 PR로 보지 않는다.
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 2 hour").update()
+        track()
+        assertTrue(checkNotNull(getTask.execute(tasks[1], viewer).autoMerge).updatedAt.isAfter(Instant.now().minusSeconds(60)))
+        // 앞의 PR이 병합되면 GitHub가 다시 계산한다. 그동안 사람에게 넘기지 않는다.
+        calculating += 2
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("1 ${commit(1)}"), pullRequests.merged)
+        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(tasks[1]))
+        calculating.clear()
+
+        track()
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(tasks[1]))
+        assertEquals("QUEUED", status(tasks[1]))
+        // 푸는 사이에 연 PR은 충돌하지 않아도 기다린다.
+        val third: TaskId = submit(3)
+        repeat(2) { runNextTask.execute() }
+        assertEquals("PR_OPENED PR_OPENED", "${status(tasks[1])} ${status(third)}")
+        push(2)
+        conflicted.clear()
+        workspaceManager.conflict = null
+        repeat(3) {
+            track(2)
+            runNextTask.execute()
+        }
+        track(2)
+        assertEquals(listOf("1", "2", "3"), pullRequests.merged.map { it.substringBefore(' ') })
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.filter { "충돌합니다" in it })
+    }
+
+    @Test
+    @DisplayName("CI가 멈춘 PR의 충돌도 하나씩 푼다. 사람에게 넘긴 PR은 기다리는 동안에도 그대로 두고, 멈춘 Goal의 PR은 기다리지 않고 넘긴다")
+    fun keepsHeldWhileWaiting() {
+        val goals: List<Goal> = (1..3).map { goalWithIssues(it) }
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        ciRuns.status = { CiStatus.STOPPED }
+        val tasks: List<TaskId> = (1..3).map { open(it) }
+        track(2)
+        assertTrue(tasks.all { autoMerge(it).startsWith("HELD CI가 취소됐거나") })
+        move(goals[2], GoalStatus.STOPPED)
+        changedAt[3] = Instant.now()
+        conflicted += setOf(1, 2, 3)
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        val (resolving: List<TaskId>, waiting: List<TaskId>) = tasks.take(2).partition { status(it) == "QUEUED" }
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
+        assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
+        assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
+    }
+
+    @Test
+    @DisplayName("병합할 차례를 잡은 PR이 충돌했는데 Goal에 금액이 남지 않았으면, 사람에게 넘기지 않고 차례를 다른 Goal의 PR에 내준다")
+    fun yieldsTurnWithoutMoney() {
+        val spent: Goal = goalWithIssues(1, budget = "2.2")
+        goalWithIssues(2)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val waiting: TaskId = open(1)
+        // 리뷰로 남은 금액을 다 쓰고, 기준 branch를 합치는 사이에 충돌했다.
+        answer(cost = "1.2")
+        track()
+        pullRequests.behind = { 1 }
+        runNextTask.execute()
+        track()
+        assertTrue(goalSpending.isExhausted(spent))
+        assertTrue(autoMerge(waiting).startsWith("ACTIVE "), autoMerge(waiting))
+        pullRequests.behind = { 0 }
+        answer(cost = "0.1")
+        open(2)
+        conflicted += 1
+        repeat(3) {
+            track()
+            runNextTask.execute()
+        }
+        assertEquals(listOf("2"), pullRequests.merged.map { it.substringBefore(' ') })
+        assertEquals("WAITING 이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다.", autoMerge(waiting))
+    }
+
+    @Test
     @DisplayName("풀려고 보니 충돌이 없어졌으면 agent를 실행하지 않고 그만둔다")
     fun dropsVanishedConflict() {
         val goal: Goal = goalWithIssues(1)
@@ -593,7 +690,7 @@ class GoalTasksTest(
         val updated: Instant = changedAt[number] ?: FakePullRequests.OPENED_AT
         return PullRequestSnapshot(
             if (isMerged) PullRequestState.MERGED else PullRequestState.OPEN, commit(number), FakePullRequests.OPENED_AT, updated.takeIf { isMerged }, updated,
-            conflicted = number in conflicted, isDraft = false, "main", Mergeability.READY, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { isMerged },
+            conflicted = if (number in calculating) null else number in conflicted, isDraft = false, "main", Mergeability.READY, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { isMerged },
         )
     }
 

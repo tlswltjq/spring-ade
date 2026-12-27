@@ -7,6 +7,7 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 
 // 다른 port로 이어 주다가, 시키면 연결을 끊거나 받지 않거나 멈춘다. 서버와 DB 사이에 둔다.
+// virtual thread로 돌리지 않는다. 가짜 GitHub가 멈춘 body를 기다리며 carrier를 모두 붙잡으면 DB로 가는 길까지 멈춘다.
 class FaultyPort(private val target: Int) : AutoCloseable {
     enum class Mode {
         // 그대로 잇는다.
@@ -32,7 +33,7 @@ class FaultyPort(private val target: Int) : AutoCloseable {
         }
 
     init {
-        Thread.ofVirtual().start {
+        Thread.ofPlatform().daemon().start {
             while (!server.isClosed) {
                 try {
                     val client: Socket = server.accept()
@@ -51,7 +52,7 @@ class FaultyPort(private val target: Int) : AutoCloseable {
         val database = Socket(InetAddress.getLoopbackAddress(), target)
         val both: List<Socket> = listOf(client, database)
         sockets += both
-        fun pump(from: Socket, to: Socket, isAnswer: Boolean) = Thread.ofVirtual().start {
+        fun pump(from: Socket, to: Socket, isAnswer: Boolean) = Thread.ofPlatform().daemon().start {
             val buffer = ByteArray(65536)
             try {
                 while (true) {

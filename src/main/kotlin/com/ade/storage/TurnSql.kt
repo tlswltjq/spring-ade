@@ -88,11 +88,13 @@ object TurnSql {
             "t.status = 'QUEUED' and stuck.id is not null" to Turn.STUCK,
             "t.status = 'QUEUED' and not ${TaskSql.PRIOR_ENDED}" to Turn.AFTER,
             "t.status = 'QUEUED'" to Turn.QUEUE,
-            // 여기부터 열린 PR이다. 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합을 켰어도 사람이 시켜야 푼다.
+            // 여기부터 열린 PR이다. 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
+            "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,
+            // 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합을 켰어도 사람이 시켜야 푼다.
             "p.conflicted and not ($AUTO and t.goal_id is not null and not $HANDED)" to Turn.CONFLICT,
             // 켜져 있어도 CI를 더 고치지 않으면 사람을 기다린다(CiFixStarter. 고치기를 시작하면 바로 PR_OPENED가 아니다).
             "p.ci_status in ('FAILED', 'STOPPED')" to Turn.CI,
-            "$AUTO and not $HANDED and greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour" to Turn.UNREAD,
+            "$AUTO and not $HANDED and $UNREAD" to Turn.UNREAD,
             "$AUTO and not $HANDED and not ${TaskSql.GOAL_READY}" to Turn.LIMIT,
             "coalesce(p.ci_status = 'RUNNING', false)" to Turn.CHECK,
             HANDED to Turn.HELD,
@@ -121,6 +123,8 @@ object TurnSql {
     private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and (not rule.goal_only or t.goal_id is not null), false))"
 
     private const val HANDED = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and progress.status = 'HELD', false))"
+
+    private const val UNREAD = "greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour"
 
     // 멈춘 작업(t)의 일을 대신 맡은 작업. TaskSequencer.replaces와 같아야 한다. 이슈 전체를 맡긴 작업의 scope는 비어 있다.
     private const val OTHER_STOPPED = "coalesce(other_pr.state = 'CLOSED', other.status in ('FAILED', 'CANCELED'))"

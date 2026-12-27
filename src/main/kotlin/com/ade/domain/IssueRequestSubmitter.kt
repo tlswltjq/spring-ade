@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"로 시작하면 그 작업이 끝난 뒤에 시작하게 한다. 시킬 수 있는 사람(RequestPolicy)의 글만 본다.
+// 그 이슈에 맡긴 일이 이미 있으면(WorkOverlaps) 맡지 않고 알린다. 첫 줄이 "/ade 별도 작업"이면 그래도 맡는다.
 // 사람에게 물은 것의 답("/ade Q12 2")이면 답으로 받는다. PR의 댓글에서는 답만 보고, 고치라고 시킨 것은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
@@ -23,6 +24,8 @@ class IssueRequestSubmitter(
     private val restorationRepository: RestorationRepository,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
+    private val workOverlaps: WorkOverlaps,
+    private val pullRequestTracker: PullRequestTracker,
     private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
     private val inquiryRepository: InquiryRepository,
@@ -151,21 +154,21 @@ class IssueRequestSubmitter(
             // 백업한 뒤에 맡아 PR까지 열었을 수 있다. 다시 하면 PR이 둘이 된다.
             comment.remark.isBefore(restorationRepository.findLast()) -> FORGOTTEN
             comment.remark.requestsAnalysis -> submitAnalysis(repository, comment)
-            // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다.
-            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
+            // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다. 순서나 "별도 작업"을 적었으면 답이 아니다.
+            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
             else -> submitTask(repository, comment)
         } ?: return
         record(repository, comment) { issueReporter.refused(repository.ref, comment, refusal) }
     }
 
-    // 맡지 못했으면 그 이유를 돌려준다.
-    private fun submitTask(repository: TargetRepository, comment: PostedComment): String? {
+    // 맡지 못했으면 그 이유를 돌려준다. rechecked는 열린 PR 때문에 맡지 못해 그 PR을 다시 읽은 뒤라는 뜻이다.
+    private fun submitTask(repository: TargetRepository, comment: PostedComment, rechecked: Boolean = false): String? {
         try {
             val instruction: String? = comment.remark.instruction.ifEmpty { null }
             if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException(instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH)
             val prior: TaskId? = findPrior(repository, comment)
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), prior)
-            taskSubmitter.submit(order, after = { task ->
+            taskSubmitter.submit(order, onCreated = { if (!comment.remark.requestsSeparately) workOverlaps.requireNoneOpen(it) }, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
                 issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock), taskId = task.id)
@@ -175,6 +178,12 @@ class IssueRequestSubmitter(
             return null
         } catch (_: GoalIssueException) {
             return GOAL_ISSUE
+        } catch (e: WorkOverlapException) {
+            // 병합하거나 닫고 바로 쓴 댓글이면 서버가 아직 모를 수 있다. 한번 거절한 댓글은 다시 보지 않으므로 지금 읽어 본다.
+            val open: List<TaskId> = e.overlaps.filter { it.kind == OverlapKind.PULL_REQUEST }.map { TaskId(it.id) }
+            if (rechecked || open.isEmpty()) return refusalOf(e.overlaps)
+            open.forEach { recheck(it) }
+            return submitTask(repository, comment, rechecked = true)
         } catch (_: InstructionTooLongException) {
             return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
         } catch (_: FixInProgressException) {
@@ -194,9 +203,36 @@ class IssueRequestSubmitter(
         }
     }
 
+    // GitHub에 닿지 않으면 던져, 댓글을 나중에 다시 보게 한다. PR이 없어졌거나 볼 수 없으면 아는 대로 한다.
+    private fun recheck(id: TaskId) {
+        try {
+            pullRequestTracker.refresh(id)
+        } catch (e: IllegalStateException) {
+            rethrowIfInterrupted(e)
+            log.warn("이슈의 열린 PR을 읽지 못했다. 앞에서 읽은 대로 한다: task={}, {}", id.value, e.toString())
+        }
+    }
+
     private fun findPrior(repository: TargetRepository, comment: PostedComment): TaskId? {
         val numbers: Set<Int> = comment.remark.priorNumbers.ifEmpty { return null }
         return taskSequencer.choose(repository, comment.issueNumber, numbers.singleOrNull() ?: throw PriorTaskUnclearException(PriorTaskProblem.MANY))
+    }
+
+    // 고치려던 것이면 PR에, 따로 맡기려던 것이면 다시 쓰는 법을 함께 알린다.
+    private fun refusalOf(overlaps: List<WorkOverlap>): String {
+        val works: String = overlaps.joinToString {
+            when (it.kind) {
+                OverlapKind.PULL_REQUEST -> "열린 PR #${it.pullRequestNumber}"
+                OverlapKind.MERGED -> "병합된 PR #${it.pullRequestNumber}"
+                OverlapKind.TASK -> "끝나지 않은 작업 `${it.id}`"
+                OverlapKind.ANALYSIS -> "하고 있는 분석 `${it.id}`"
+                OverlapKind.PROPOSALS -> "정하지 않은 제안이 있는 분석 `${it.id}`"
+                OverlapKind.QUESTIONS -> "답을 기다리는 분석 `${it.id}`"
+            }
+        }
+        val fix: String = if (overlaps.any { it.kind == OverlapKind.PULL_REQUEST }) " 그 PR을 고치려면 PR에 `/ade`로 시작하는 댓글을 쓴다." else ""
+        val choice: String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " 제안은 ADE의 화면에서 모두 맡기거나 버리면 더 막지 않는다." else ""
+        return "이 이슈에 이미 맡긴 일이 있다: $works.$fix$choice 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
     }
 
     private fun refusalOf(problem: PriorTaskProblem, number: Int): String = when (problem) {
@@ -233,7 +269,7 @@ class IssueRequestSubmitter(
         private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓰고, 목표를 중지하는 것은 ADE의 화면에서 한다."
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
-        private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
+        private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 첫 줄에 `/ade 별도 작업`만 적어 새로 쓴다."
         private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val ANSWER_FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 받은 답인지 알 수 없다. 질문이 아직 열려 있으면 새로 답한다."
         private const val UNFIT_AGENT = "기본 에이전트가 코드를 고치는 일을 맡지 않는다. 하는 일이 다르거나 코드를 고칠 도구가 없다. 기본 에이전트를 바꾸거나 도구를 더한 뒤에 새로 시킨다."

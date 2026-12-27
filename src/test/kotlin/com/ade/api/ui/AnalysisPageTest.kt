@@ -176,6 +176,23 @@ class AnalysisPageTest(
     }
 
     @Test
+    @DisplayName("정할 제안이 있으면 같은 이슈에 따로 맡긴 끝나지 않은 일을 알린다. 이 분석의 제안으로 만든 작업과 병합된 것은 빼고, 맡기는 것은 막지 않는다")
+    fun showsOthers() {
+        analysis("ana_1", 7, "SUCCEEDED")
+        listOf("a", "b").forEachIndexed { index, scope -> proposal("ana_1", index + 1, scope = scope) }
+        assertEquals("302 /ui/analyses/ana_1#proposal-1", post("proposals/1/accept", "agent" to "kotlin-backend", "scope" to "a", "instruction" to "고친다"))
+        assertFalse("id=\"others\"" in client.get("/ui/analyses/ana_1").html)
+
+        jdbcClient.sql("insert into task (id, repo, issue_number, scope, agent_name, base_branch, status, created_at, updated_at) values ('tsk_open', 'octo/sample', 7, '', 'other', 'main', 'PR_OPENED', now(6), now(6)), ('tsk_old', 'octo/sample', 7, '', 'other', 'main', 'PR_OPENED', now(6), now(6)), ('tsk_c', 'octo/sample', 7, 'c', 'other', 'main', 'QUEUED', now(6), now(6))").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values ('tsk_open', 8, 'OPEN', 0, now(6), null), ('tsk_old', 6, 'MERGED', 0, now(6), now(6))").update()
+        val page: Page = client.get("/ui/analyses/ana_1")
+        assertTrue(page.lines.any { it.startsWith("이 이슈에 따로 맡긴 일이 있습니다:") && "PR #8" in it && "작업 c" in it && "#6" !in it }, page.text)
+        assertEquals("https://github.com/octo/sample/pull/8", page.href("other-tsk_open"))
+        assertEquals("302 /ui/analyses/ana_1#proposal-2", post("proposals/2/accept", "agent" to "kotlin-backend", "scope" to "b", "instruction" to "고친다"))
+        assertFalse("id=\"others\"" in client.get("/ui/analyses/ana_1").html)
+    }
+
+    @Test
     @DisplayName("고치지 않고 맡기면 browser가 줄바꿈을 바꿔 보내도 ACCEPTED, 고치면 EDITED다. 맡긴 뒤에는 작업으로 간다")
     fun accepts() {
         analysis("ana_1", 7, "SUCCEEDED")

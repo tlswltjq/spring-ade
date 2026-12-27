@@ -63,12 +63,14 @@ class AutoMergeRepository(
     }
 
     // 그 프로젝트에서 지금 병합하려는 다른 PR이 있는지. CI가 실패했거나 작업이 멈췄으면 사람을 기다릴 수 있어 세지 않는다.
+    // 충돌을 푸는 중이면 CI를 보지 않는다. 풀기 전의 commit에서 돈 것이다.
     // 속한 Goal이 멈췄거나 상한에 닿았어도 그렇다. 다만 이미 병합을 시켰으면(MERGING) 끝났는지 알 때까지 센다.
     fun hasOtherActive(id: ProjectId, except: TaskId): Boolean = jdbcClient.sql(
         """
         select count(*) from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
          where t.project_id = ? and a.task_id <> ? and a.status in ('ACTIVE', 'MERGING') and p.state = 'OPEN'
-           and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')) and t.status in ('PR_OPENED', 'QUEUED', 'RUNNING')
+           and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')
+             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and t.status in ('PR_OPENED', 'QUEUED', 'RUNNING')
            and (a.status = 'MERGING' or ${TaskSql.GOAL_READY})
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0

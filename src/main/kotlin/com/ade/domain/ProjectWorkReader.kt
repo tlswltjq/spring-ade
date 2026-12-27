@@ -21,6 +21,7 @@ class ProjectWorkReader(
     private val autoMergeRepository: AutoMergeRepository,
     private val inboxReader: InboxReader,
     private val projectSetupReader: ProjectSetupReader,
+    private val workOverlaps: WorkOverlaps,
     private val recheckReader: RecheckReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
@@ -74,7 +75,8 @@ class ProjectWorkReader(
         val numbers: List<Int> = issues.map { it.number }
         val tasks: Map<Int, List<TaskSummary>> = tasksOf(project, numbers).groupBy { it.task.issueNumber }
         val analyses: Map<Int, List<AnalysisEntry>> = projectWorkRepository.findAnalyses(project.id, numbers).groupBy { it.analysis.issueNumber }
-        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty()) }, workReadinessReader.read(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
+        val overlaps: Map<Int, List<WorkOverlap>> = workOverlaps.findAll(project.ref, numbers)
+        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty(), overlaps[it.number].orEmpty()) }, workReadinessReader.read(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
     }
 
     // GitHub를 부른다. 트랜잭션 안에서 부르지 않는다.
@@ -87,9 +89,18 @@ class ProjectWorkReader(
             analyses = projectWorkRepository.findAnalyses(project.id, listOf(number)),
             taskReadiness = workReadinessReader.read(project, AgentWork.TASK),
             analysisReadiness = workReadinessReader.read(project, AgentWork.ANALYSIS),
-            priors = taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, MAX_PRIORS)),
+            overlaps = workOverlaps.findAll(project.ref, listOf(number))[number].orEmpty(),
+            priors = findPriors(project, number),
             checks = settingsOf(project)?.checks,
         )
+    }
+
+    // 기준 branch가 다르면 병합돼도 새 작업에 들어오지 않아 고를 수 없다(TaskSubmitter).
+    // 이 이슈의 멈춘 작업을 기다리는 것도 뺀다. 새 작업이 그 멈춘 작업을 대신하면 서로를 기다리게 되고(TaskSequencer), 아니면 언제까지나 시작하지 않는다.
+    private fun findPriors(project: Project, issueNumber: Int): List<TaskSummary> {
+        val baseBranch: String = settingsOf(project)?.baseBranch ?: return emptyList()
+        return taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, baseBranch, MAX_PRIORS))
+            .filterNot { it.blocker?.isStopped == true && it.blocker.task.issueNumber == issueNumber }
     }
 
     private fun readPage(project: Project, stage: TaskStage?, page: Int, find: (Int, Long) -> List<TaskId>): ProjectTasks {

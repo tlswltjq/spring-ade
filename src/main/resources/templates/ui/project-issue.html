@@ -50,16 +50,24 @@
         </div>
         <div>
           <label for="task-scope">범위</label>
-          <input id="task-scope" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="task-scope-hint" th:value="${page.taskForm.form.scope}">
+          <input id="task-scope" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="task-scope-hint" th:required="${page.taskForm.needsScope}" th:value="${page.taskForm.form.scope}">
           <p id="task-scope-hint" class="hint">이슈 하나를 작업 여럿으로 나눌 때 서로 구분하는 이름입니다. 영문 소문자, 숫자, -로 50자까지. 비우면 이슈 전체입니다.</p>
         </div>
         <div>
           <label for="task-after">선행 작업</label>
-          <select id="task-after" name="after" aria-describedby="task-after-hint"><option th:each="choice : ${page.taskForm.priors}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">없음</option></select>
-          <p id="task-after-hint" class="hint">고른 작업의 PR이 병합된 뒤에 시작합니다.</p>
+          <select id="task-after" name="after" aria-describedby="task-after-hint"><option th:each="choice : ${page.taskForm.priors}" th:value="${choice.value}" th:attr="data-scope=${choice.scope}" th:selected="${choice.selected}" th:text="${choice.label}">없음</option></select>
+          <p id="task-after-hint" class="hint">고른 작업의 PR이 병합된 뒤에 시작합니다. 이 이슈의 작업은 범위가 달라야 고를 수 있습니다.</p>
         </div>
       </details>
-      <div class="actions"><button id="task-submit" class="primary" th:disabled="${page.taskForm.blocked != null}" th:attr="aria-describedby=${page.taskForm.blocked != null} ? 'task-blocked'">작업 시작</button></div>
+      <!--/* 여기에 보여 준 것만 함께 보낸다. 그사이 더 생겼으면 서버가 접수하지 않고 다시 보여 준다. */-->
+      <th:block th:unless="${page.taskForm.overlaps.isEmpty()}">
+        <p id="task-overlap"><span th:text="${page.taskForm.separate} ? '이 이슈에 이미 맡긴 일이 있습니다. 새 작업으로 따로 맡길 때만 누릅니다.' : '이 이슈를 분석하며 물은 것이 있습니다.'">이 이슈에 이미 맡긴 일이 있습니다. 새 작업으로 따로 맡길 때만 누릅니다.</span><span th:if="${page.taskForm.needsScope}"> 이슈 전체를 맡은 작업이 진행 중이라, 따로 맡기려면 범위를 적어야 합니다.</span></p>
+        <ul class="overlaps">
+          <li th:each="overlap : ${page.taskForm.overlaps}"><a th:id="|overlap-${overlap.id}|" th:href="${overlap.href}" th:attr="target=${overlap.external} ? '_blank',rel=${overlap.external} ? 'noreferrer'" th:text="${overlap.label}">PR #7</a> <span th:text="${overlap.note}">열려 있습니다.</span></li>
+        </ul>
+        <input type="hidden" name="acknowledged" th:value="${page.taskForm.acknowledged}">
+      </th:block>
+      <div class="actions"><button id="task-submit" class="primary" th:disabled="${page.taskForm.blocked != null}" th:attr="aria-describedby=${page.taskForm.blocked != null} ? 'task-blocked' : (${page.taskForm.overlaps.isEmpty()} ? null : 'task-overlap')" th:text="${page.taskForm.separate} ? '따로 작업 시작' : '작업 시작'">작업 시작</button></div>
     </form>
   </section>
 

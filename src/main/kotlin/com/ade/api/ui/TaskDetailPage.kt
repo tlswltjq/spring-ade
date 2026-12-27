@@ -350,7 +350,7 @@ class NowDetail(
                 Turn.BASE -> of("기준 브랜치의 CI를 고쳐 주세요", "warning", "고쳐지면 ADE가 스스로 병합합니다. 기다리지 않을 것이면 PR을 직접 병합해 주세요.")
                 Turn.HELD, Turn.UNREAD -> of("PR을 검토하고 병합해 주세요", "review")
                 Turn.CHECK -> of("PR의 CI가 끝나기를 기다립니다", "running", if (detail.autoMerge == null || detail.autoMerge.status == AutoMergeStatus.HELD) "통과하면 검토할 차례입니다. 먼저 봐도 됩니다." else "통과하면 ADE가 이어서 봅니다.")
-                Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", reasons)
+                Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
                 Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표를 계속하기로 하면 이어서 합니다.", pullRequest.link)
                 else -> of("PR을 검토하고 병합해 주세요", "review", "고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 써서 맡겨 주세요.")
             }

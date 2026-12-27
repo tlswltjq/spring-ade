@@ -165,6 +165,8 @@ class AnalysisDetail(
     val defaultAgent: String?,
     // 제안 없이 질문만 낸 분석이 아니면 없다.
     val answer: AnswerStanding?,
+    // 정하지 않은 제안이 있을 때, 같은 이슈에 이 분석과 따로 맡긴 끝나지 않은 일.
+    val others: List<WorkOverlap>,
 )
 
 // 제안 없이 질문만 낸 분석이 지금 어떤지. 가리는 조건은 ProjectSql.ANSWER_STATE에 있다.

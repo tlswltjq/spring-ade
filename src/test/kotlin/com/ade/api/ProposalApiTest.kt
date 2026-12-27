@@ -143,8 +143,8 @@ class ProposalApiTest(
     @Test
     @DisplayName("같은 작업이 이미 진행 중이면 그 작업에 잇는다. 지시가 다르면 거절하고 제안은 정하지 않은 채로 둔다")
     fun linksActiveTask() {
-        val id: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"auth","instruction":"인증을 고친다"}""").body())["id"].asString()
-        send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"billing","instruction":"다른 지시"}""")
+        val id: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"auth","instruction":"인증을 고친다","acknowledged":["ana_1:PROPOSALS"]}""").body())["id"].asString()
+        send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"billing","instruction":"다른 지시","acknowledged":["ana_1:PROPOSALS"]}""")
 
         assertEquals("200 $id", answer(post("1/accept")))
         assertEquals("409 ADE-005", answer(post("2/accept")))

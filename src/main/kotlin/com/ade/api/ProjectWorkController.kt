@@ -96,12 +96,15 @@ class ProjectTaskBody(
     val agent: String?,
     // 먼저 끝나야 할 작업의 id. 같은 프로젝트의 것이어야 한다.
     val afterTaskId: String?,
+    // 이 이슈에 이미 맡긴 일 가운데 보고도 따로 맡기려는 것. 409(ADE-089)의 답에 나온 값 그대로다. 겹치는 것이 여기에 없으면 409다.
+    val acknowledged: List<String?>?,
 ) {
     // 값의 규칙은 POST /tasks와 같다. 화면도 쓴다.
     fun toRequest(): ProjectTaskRequest {
         if (scope != null && !TaskOrder.SCOPE.matches(scope)) throw InvalidProjectWorkException()
         if (instruction != null && (instruction.isBlank() || instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH)) throw InvalidProjectWorkException()
-        return ProjectTaskRequest(ProjectWorkController.readIssueNumber(issueNumber), scope, instruction, agent, afterTaskId?.let { TaskId(it) })
+        val seen: Set<String> = TaskController.readAcknowledged(acknowledged) ?: throw InvalidProjectWorkException()
+        return ProjectTaskRequest(ProjectWorkController.readIssueNumber(issueNumber), scope, instruction, agent, afterTaskId?.let { TaskId(it) }, seen)
     }
 }
 

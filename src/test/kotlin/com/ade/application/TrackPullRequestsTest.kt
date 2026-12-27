@@ -5,11 +5,14 @@ import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
+import com.ade.domain.PullRequestTracker
+import com.ade.domain.TaskId
 import com.ade.storage.PullRequestRepository
 import com.ade.testAgent
 import io.micrometer.core.instrument.MeterRegistry
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import kotlin.concurrent.thread
 
 // 연 PR이 어떻게 됐는지 기록하는 흐름. GitHub는 가짜다.
 @Tag("db")
@@ -29,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
 class TrackPullRequestsTest(
     @param:Autowired private val trackPullRequests: TrackPullRequests,
+    @param:Autowired private val pullRequestTracker: PullRequestTracker,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val pullRequests: FakePullRequests,
@@ -68,6 +73,24 @@ class TrackPullRequestsTest(
         pullRequests.read = { error("끝난 PR을 읽었다") }
         trackPullRequests.execute()
         assertEquals(3.0, mergedHours() - before)
+    }
+
+    @Test
+    @DisplayName("이슈의 댓글을 보는 일이 같은 때에 같은 PR을 읽어도 병합을 한 번만 센다")
+    fun readsOneByOne() {
+        insertOpen(1)
+        val reading = CountDownLatch(1)
+        pullRequests.read = {
+            reading.countDown()
+            Thread.sleep(300)
+            PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z"), updatedAt = FakePullRequests.OPENED_AT)
+        }
+        val before: Long = ended("MERGED")
+        val tracking: Thread = thread { trackPullRequests.execute() }
+        reading.await()
+        pullRequestTracker.refresh(TaskId("tsk_1"))
+        tracking.join()
+        assertEquals(1, ended("MERGED") - before)
     }
 
     @Test

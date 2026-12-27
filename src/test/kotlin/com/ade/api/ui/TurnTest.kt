@@ -175,7 +175,7 @@ class TurnTest(
 
     private fun goalCases(): List<Case> {
         fun goalOf(status: GoalStatus): Pair<Project, Goal> = projects.create(viewer).also { autoMerge(it, goalOnly = true) }.let { it to goals.create(viewer, it, status, round = 1) }
-        fun add(target: Pair<Project, Goal>, status: String, number: Int, after: String? = null, issueStatus: GoalIssueStatus = GoalIssueStatus.OPEN): String = insert(target.first, status, after = after).also {
+        fun add(target: Pair<Project, Goal>, status: String, number: Int, after: String? = null, issueStatus: GoalIssueStatus = GoalIssueStatus.OPEN, minutesAgo: Int = 0): String = insert(target.first, status, after = after, minutesAgo = minutesAgo).also {
             jdbcClient.sql("update task set goal_id = ? where id = ?").params(target.second.id.value, it).update()
             goals.addIssue(target.second, number, taskId = it, status = issueStatus)
         }
@@ -191,6 +191,8 @@ class TurnTest(
             Case("목표의 PR", add(active, "PR_OPENED", 4).also { pullRequest(it, ci = "PASSED") }, Turn.MERGE),
             Case("목표의 PR의 충돌은 ADE가 푼다", add(active, "PR_OPENED", 5).also { pullRequest(it, conflicted = true) }, Turn.MERGE),
             Case("ADE가 풀지 못한 충돌", add(active, "PR_OPENED", 6).also { pullRequest(it, conflicted = true) }.also { progress(it, "HELD") }, Turn.CONFLICT),
+            Case("앞의 PR을 기다렸다 ADE가 풀 충돌", add(active, "PR_OPENED", 16).also { pullRequest(it, ci = "STOPPED", conflicted = true) }.also { progress(it, "WAITING", AutoMergeState.CONFLICT_WAITING) }, Turn.MERGE),
+            Case("앞의 PR을 기다린 채 한 시간 넘게 읽지 못했다", add(active, "PR_OPENED", 17, minutesAgo = 90).also { pullRequest(it, conflicted = true, minutesAgo = 90) }.also { progress(it, "WAITING", AutoMergeState.CONFLICT_WAITING, minutesAgo = 90) }, Turn.UNREAD),
             Case("목표의 PR만 병합하면 다른 PR은 사람이 본다", insert(active.first, "PR_OPENED").also { pullRequest(it, ci = "PASSED") }, Turn.REVIEW),
             Case("상한에 닿은 목표의 작업", add(limited, "QUEUED", 1), Turn.LIMIT), Case("상한에 닿은 목표의 PR", add(limited, "PR_OPENED", 2).also { pullRequest(it, ci = "PASSED") }, Turn.LIMIT),
             Case("멈춘 목표에 PR이 남았다", add(stopped, "FAILED", 1).also { pullRequest(it) }, Turn.RETRY), Case("멈춘 목표의 실패", add(stopped, "FAILED", 2), Turn.ENDED),
