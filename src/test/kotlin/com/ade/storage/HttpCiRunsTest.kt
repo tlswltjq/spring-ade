@@ -122,7 +122,8 @@ class HttpCiRunsTest {
                 address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
                 address.path.endsWith("/jobs") && "&page=1" in address.query -> 200 to jobs(*Array(100) { it + 1 to "success" })
                 address.path.endsWith("/jobs") -> 200 to jobs(101 to "failure", 102 to "success", 103 to "failure")
-                else -> (if ("101" in address.path) 404 else 410) to "{}"
+                // 103번의 로그는 주소만 있고 거기에 없다.
+                else -> (if ("101" in address.path) 410 else if ("103" in address.path) 302 else 404) to "{}"
             }
         }
 

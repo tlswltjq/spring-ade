@@ -68,16 +68,17 @@ class HttpCiRuns(
     private fun readLog(repo: String, jobId: Long): String? {
         val address: URI? = restClient.get().uri("/repos/$repo/actions/jobs/$jobId/logs").exchange { _, response ->
             // runner가 도중에 사라졌거나 오래된 job에는 로그가 없다. 다른 job의 로그로 고칠 수 있다.
-            if (response.statusCode.value() in setOf(404, 410)) return@exchange null
+            if (response.statusCode.value() in NO_LOG) return@exchange null
             check(response.statusCode.value() == 302) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
             checkNotNull(response.headers.location) { "로그의 주소가 없다" }
         }
         if (address == null) return null
-        val log: String = logClient.get().uri(address).exchange { _, response ->
+        val log: String? = logClient.get().uri(address).exchange { _, response ->
+            if (response.statusCode.value() in NO_LOG) return@exchange null
             check(response.statusCode.value() == 200) { "로그를 받지 못했다: status=${response.statusCode}" }
             readUntilError(response.body)
         }
-        return CheckOutput(credentials.mask(log)).summary(MAX_LOG_LENGTH)
+        return log?.let { CheckOutput(credentials.mask(it)).summary(MAX_LOG_LENGTH) }
     }
 
     // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다. 오류가 없으면 끝까지 읽는다.
@@ -126,6 +127,7 @@ class HttpCiRuns(
 
     companion object {
         private val FAILURES: Set<String?> = setOf("failure", "timed_out")
+        private val NO_LOG: Set<Int> = setOf(404, 410)
         private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
 
         // 줄 앞의 시각과 색을 바꾸는 글자.
