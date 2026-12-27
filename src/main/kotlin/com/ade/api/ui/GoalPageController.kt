@@ -75,7 +75,7 @@ class GoalPageController(
         val input: GoalInput = if (isReused || errorCode == ErrorCode.SUBMISSION_KEY_REQUIRED) GoalInput(instruction, unsent = true) else GoalInput(instruction, key, unsent = true)
         response.status = errorCode.status.value()
         model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, id), getProjectSetup.execute(viewer, id), getGoalBoard.execute(viewer, id), input, getDefaultAgents.execute(), gitHubSite, Times(clock)))
-        model.addAttribute("error", if (isReused) "이 화면에서 이미 다른 내용으로 시작했습니다. 아래의 Goals를 보고, 새로 시작하려면 Run을 한 번 더 누릅니다." else ProjectRejection.messageOf(e))
+        model.addAttribute("error", if (isReused) "이 화면에서 이미 다른 내용으로 시작했습니다. 아래에서 그 목표를 확인하고, 새로 시작하려면 '시작'을 한 번 더 눌러 주세요." else ProjectRejection.messageOf(e))
         // 이 화면의 주소는 다시 읽을 수 없으므로 스스로 새로 고치지 않는다.
         model.addAttribute("live", false)
         return "ui/project"

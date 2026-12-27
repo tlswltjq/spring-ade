@@ -134,7 +134,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 - **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
 - **얼마까지 쓰나.** `GoalSpending`이 그 Goal의 모든 시도를 더한다. 실행 중이거나 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액(`task_attempt.limit_usd`)만큼 쓴 것으로 센다. 시도에는 작업과 Goal 가운데 적게 남은 만큼만 준다. 1달러가 남지 않으면 작업을 실패로 끝내지 않고 `QUEUED`로 둔다.
-- **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다.
+- **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다. 스스로 병합하는 프로젝트면 앞의 PR이 병합되기를 기다렸다가, [병합할 차례](#스스로-병합할-때)를 잡고 푼다. 푸는 사이에 다른 Goal의 PR이 병합되면 또 충돌하기 때문이다.
 - **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 사람이 저장하면 모든 PR의 규칙이 된다.
 
 ### 스스로 병합할 때
@@ -175,7 +175,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 병합한 뒤의 CI
 
-누가 병합했든 결과는 `pull_request`의 `after_status`에 있고 화면과 API는 이것만 읽는다. 값이 없으면 확인하지 않은 것이다. V41 전에 사람이 병합한 PR이 그렇고, 다시 보지 않는다.
+누가 병합했든 결과는 `pull_request`의 `after_status`에 있고 화면과 API는 이것만 읽는다. 값이 없으면 확인하지 않은 것이다. V42 전에 사람이 병합한 PR이 그렇고, 다시 보지 않는다.
 
 - `PullRequestTracker`가 병합된 것을 처음 보면 `WATCHING`으로 적는다. 이미 적힌 것은 바꾸지 않는다. `MergeWatcher`가 먼저 끝까지 보았을 수 있다.
 - 사람이 병합한 것은 `BaseCiWatcher`가 읽는다. 기다리는 시간은 `AfterMerge.of`에 있고 `MergeWatcher`와 함께 쓴다. 자동 병합의 규칙이나 GitHub를 바꾸는 코드는 넣지 않는다.
@@ -312,7 +312,7 @@ flowchart TD
 5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다. 붙이는 글과 길이는 `AnalysisRecord.instructionOf`와 `excessOf`가 정하고, 화면도 이것으로 미리 보여 준다. 적는 동안 세는 `form.js`는 서버와 같게 고친다.
 6. 뒤의 제안이 기다리는 제안을 버리면 순서가 바뀐다(`AnalysisRecord.findDiscardEffect`). 화면은 보여 준 순서를 함께 보내고, `ProposalDecider`는 그 분석의 제안을 모두 잠근 뒤 다시 견주어 달라졌으면 버리지 않는다.
 
-사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, Inbox, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
+사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, 할 일 화면, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
 
 ## 프로젝트의 등록과 확인
 
@@ -340,7 +340,7 @@ stateDiagram-v2
 | 2 | `SettingsSuggester` | 빌드 파일을 읽어 기준 branch, 검증 명령, 실행 환경을 제안한다. 맨 위에 실행할 것이 없으면 하위 폴더에서 찾고, `includeBuild`로 함께 쓰는 폴더는 `dependsOn`에 적는다. 파일을 읽기만 한다 |
 | 3 | `ProjectSettingsWriter` | 설정을 새 버전(`ProjectRevision`)으로 저장한다. 저장한 것은 바뀌지 않는다. 고른 실행 환경의 내용도 함께 남겨, 서버의 설정이 바뀌어도 그대로다 |
 | 4 | `VerificationQueue`, `VerificationRunner` | 사람이 맡긴 확인을 하나씩 꺼내, 기준 branch의 최신 commit에서 모든 검증을 작업과 같은 container로 실행한다. agent를 실행하지 않고, 저장소에 아무것도 쓰지 않는다. 하나가 실패하면 거기서 멈춘다 |
-| 5 | `ProjectActivator` | 마지막 설정의 마지막 확인이 성공했으면 그 설정으로 일을 맡는다. GitHub의 시각을 먼저 읽어, 그 뒤에 쓴 댓글에만 움직인다. 읽지 못하면 활성화하지 않는다. 확인을 맡길 때 통과하면 시작하라고 했으면(화면의 "Start", API의 `activate`) 확인이 통과한 뒤 저절로 한다 |
+| 5 | `ProjectActivator` | 마지막 설정의 마지막 확인이 성공했으면 그 설정으로 일을 맡는다. GitHub의 시각을 먼저 읽어, 그 뒤에 쓴 댓글에만 움직인다. 읽지 못하면 활성화하지 않는다. 확인을 맡길 때 통과하면 시작하라고 했으면(화면의 "시작", API의 `activate`) 확인이 통과한 뒤 저절로 한다 |
 
 - 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인이 성공해야 바뀐다. 시킨 사람은 `project_verification.activate_by`에 남는다. 그사이 멈췄거나, 막혔거나, 더 새 설정을 저장했으면 저절로 바꾸지 않는다. GitHub에 닿지 않아 하지 못했으면 화면에 시작하는 버튼이 남는다. 달라진 것은 `SettingsChange`가 두 버전에서 바로 계산한다. 저장하지 않는다.
 - 더 새 설정의 확인을 맡기면 전의 것은 `CANCELED`가 된다. 끝난 확인은 DB가 다시 바꾸지 못하게 막아(`VerificationRepository.end`), 늦게 나온 결과는 버린다.
@@ -440,7 +440,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents/<이름>/edit`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
 | agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
-| 지시를 적는 칸, Goal의 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
+| 지시를 적는 칸, 목표 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
 | 모델의 가격 | `application.yml`의 `ade.model-prices` | 가격이 틀리면 예산도 틀린다. Claude Code는 스스로 계산하므로 해당하지 않는다 |
 | 어떤 구독부터 쓸지 | `ResourceChooser` | 고른 이유의 문장은 `ResourceReserver.describe`에 있다. `./gradlew allocationReport`로 앞뒤를 비교한다 |
 | 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |
@@ -477,9 +477,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
-| 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 Auto-merge 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
+| 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
-| 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 Auto-merge 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
+| 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 멈춰 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
@@ -506,11 +506,12 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 ### 화면
 
-로그인을 뺀 것과 처음의 세 화면(Tasks, 작업 하나, Agents)은 사용자가 정했다. 나머지는 [#103](https://github.com/tlswltjq/spring-ade/issues/103)에, 이슈 분석의 화면은 [#122](https://github.com/tlswltjq/spring-ade/issues/122)에 있다.
+로그인을 뺀 것과 처음의 세 화면(작업, 작업 하나, 에이전트)은 사용자가 정했다. 나머지는 [#103](https://github.com/tlswltjq/spring-ade/issues/103)에, 이슈 분석의 화면은 [#122](https://github.com/tlswltjq/spring-ade/issues/122)에 있다.
 
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 서버가 HTML을 그린다(Thymeleaf). 화면을 위한 별도의 build가 없다 | 만들고 관리할 것이 적다 | `api/ui`, `templates/ui` |
+| 화면의 말은 메뉴와 버튼, 상태의 이름까지 한국어로 통일한다. 사용자가 정했고 영어로 두던 것([#207](https://github.com/tlswltjq/spring-ade/issues/207))을 대신한다 ([#251](https://github.com/tlswltjq/spring-ade/issues/251)) | 흔히 쓰는 짧은 말을 고르고 뜻을 풀어 쓴 이름은 만들지 않는다. GitHub, PR, CI, API key와 병합 방식의 이름은 그대로 둔다 | `templates/ui`, `api/ui`. 이름의 표는 #251에 있다 |
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |

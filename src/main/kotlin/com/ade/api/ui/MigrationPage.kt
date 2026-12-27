@@ -32,13 +32,13 @@ class MigrationPage(
         private fun describe(problem: MigrationProblem): String = when (problem) {
             MigrationProblem.RUNNING -> "실행 중인 작업이나 분석이 있습니다. 끝나거나 취소한 뒤에 옮깁니다."
             MigrationProblem.DUPLICATE_NAME -> "한 이름을 두 번 골랐습니다."
-            MigrationProblem.PROJECT_NOT_ACTIVE -> "프로젝트가 일을 맡거나 멈춰 둔 상태가 아닙니다. 먼저 설정을 확인하고 활성화합니다."
+            MigrationProblem.PROJECT_NOT_ACTIVE -> "프로젝트가 일을 맡거나 멈춰 둔 상태가 아닙니다. 먼저 설정에서 시작합니다."
             MigrationProblem.ACTIVE_OVERLAP -> "같은 이슈의 끝나지 않은 일이 프로젝트에 이미 있습니다. 하나를 취소한 뒤에 옮깁니다."
         }
 
         private fun describe(notice: MigrationNotice): String = when (notice) {
             MigrationNotice.RENAMED -> "저장소의 이름이 다릅니다. 이름이 바뀐 같은 저장소가 맞는지 확인합니다."
-            MigrationNotice.BASE_BRANCH_CHANGED -> "끝나지 않은 작업의 기준 branch가 프로젝트의 설정과 다릅니다. 그 작업은 접수할 때의 branch를 그대로 씁니다."
+            MigrationNotice.BASE_BRANCH_CHANGED -> "끝나지 않은 작업의 기준 브랜치가 프로젝트의 설정과 다릅니다. 그 작업은 접수할 때의 브랜치를 그대로 씁니다."
             MigrationNotice.WATCH_KEPT -> "프로젝트를 멈춘 적이 있어, 댓글을 어디까지 읽었는지는 옮기지 않습니다."
         }
     }

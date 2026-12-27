@@ -1,26 +1,26 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.project != null} ? |${page.project.name} 분석| : 'Analyses', true, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.project != null} ? |${page.project.name} 분석| : '분석', true, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.AnalysisListPage"*/-->
 <main>
   <div class="title">
-    <h1>Analyses</h1>
+    <h1>분석</h1>
     <th:block th:if="${page.project != null}" th:with="mark=${@layoutInfo.marks[page.project.id]}"><a id="project" th:classappend="${mark != null} ? |mark hue-${mark.hue}|" th:href="${page.project.href}" th:text="${page.project.name}">owner/name</a> <a id="all-projects" th:href="${page.project.allHref}">모든 프로젝트</a></th:block>
   </div>
   <nav class="tabs" aria-label="거르기">
-    <a id="all" href="/ui/analyses" th:href="${page.allHref}" th:attr="aria-current=${!page.undecidedOnly} ? 'true'">All</a>
-    <a id="undecided" href="/ui/analyses?undecided=true" th:href="${page.undecidedHref}" th:attr="aria-current=${page.undecidedOnly} ? 'true'">Needs decision <span class="count" th:text="${page.undecided}">0</span></a>
+    <a id="all" href="/ui/analyses" th:href="${page.allHref}" th:attr="aria-current=${!page.undecidedOnly} ? 'true'">전체</a>
+    <a id="undecided" href="/ui/analyses?undecided=true" th:href="${page.undecidedHref}" th:attr="aria-current=${page.undecidedOnly} ? 'true'">제안 검토 <span class="count" th:text="${page.undecided}">0</span></a>
   </nav>
 
   <div class="empty" th:if="${page.empty != null}" th:with="empty=${page.empty}">
     <div><span th:text="${empty.text}">아직 분석한 이슈가 없습니다.</span><th:block th:if="${empty.byComment}"> 이슈에 <code>/ade 분석</code>이라고 댓글을 쓰면 시작합니다.</th:block></div>
     <p class="hint" th:if="${empty.detail != null}" th:text="${empty.detail}">기본 분석 에이전트를 정하지 않았습니다.</p>
     <ul class="choices" th:unless="${empty.projects.isEmpty()}"><li th:each="project, each : ${empty.projects}"><a th:id="|issues-${each.count}|" th:href="${project.href}" th:text="${project.label}">owner/name</a></li></ul>
-    <a id="next-step" class="button" th:if="${empty.link != null}" th:href="${empty.link.href}" th:text="${empty.link.label}">Issues</a>
+    <a id="next-step" class="button" th:if="${empty.link != null}" th:href="${empty.link.href}" th:text="${empty.link.label}">이슈 보기</a>
   </div>
   <table class="tasks" th:unless="${page.analyses.isEmpty()}">
     <thead>
-    <tr><th scope="col">Issue</th><th scope="col">Status</th><th scope="col">Agent</th><th scope="col">Created</th></tr>
+    <tr><th scope="col">이슈</th><th scope="col">상태</th><th scope="col">에이전트</th><th scope="col">생성</th></tr>
     </thead>
     <tbody>
     <tr th:each="analysis : ${page.analyses}">
@@ -29,15 +29,15 @@
         <span class="line" th:if="${analysis.line != null}" th:text="${analysis.line}">요약</span>
         <span class="line note" th:if="${analysis.note != null}" th:text="${analysis.note}">제안 3개 가운데 2개가 남음</span>
       </td>
-      <td class="state"><span class="badge" th:classappend="|tone-${analysis.badge.tone}|" th:text="${analysis.badge.label}">Needs decision</span></td>
+      <td class="state"><span class="badge" th:classappend="|tone-${analysis.badge.tone}|" th:text="${analysis.badge.label}">제안 검토</span></td>
       <td class="agent" th:text="${analysis.agent}">analyst</td>
       <td class="when"><time th:title="${analysis.submitted.full}" th:text="${analysis.submitted.text}">방금</time></td>
     </tr>
     </tbody>
   </table>
-  <nav class="pages" aria-label="Pages" th:if="${page.previousHref != null or page.nextHref != null}">
-    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">Previous</a>
-    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">Next</a>
+  <nav class="pages" aria-label="페이지" th:if="${page.previousHref != null or page.nextHref != null}">
+    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
   </nav>
 </main>
 </body>

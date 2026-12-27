@@ -182,7 +182,7 @@ class GitWorkspaceManager(
     }
 
     private fun readHead(task: Task): String =
-        git.run(clones.path(task.repository), "rev-parse", clones.fetch(task.repository, task.branchName, label = "PR의 branch")).trim()
+        git.run(clones.path(task.repository), "rev-parse", clones.fetch(task.repository, task.branchName, label = "PR의 브랜치")).trim()
 
     // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
     override fun findAll(): List<TaskId> = listOf("tasks", "git").map { root.resolve(it) }.filter { Files.isDirectory(it) }
@@ -277,7 +277,7 @@ class GitWorkspaceManager(
         if (changes.isEmpty()) return null
         // 폴더가 나오는 것은 그 안에 .git이 있을 때뿐이다. 그대로 넣으면 파일은 빠지고 빈 submodule이 된다.
         if (changes.any { it.path.endsWith("/") }) {
-            throw ChangeRejectedException("agent가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
+            throw ChangeRejectedException("에이전트가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
         }
         val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
         // git은 1GB쯤부터 diff를 만들지 못하고 실패하며, 그 전에도 memory를 크게 쓴다. 넣기 전에 본다.
@@ -297,7 +297,7 @@ class GitWorkspaceManager(
         if (diff.text.isEmpty() && merge == null) return null
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 숨기려고 바꿔 적은 것까지 찾지는 못한다(ResourceCredentials).
         if (credentials.isIn(diff.text)) {
-            throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
+            throw ChangeRejectedException("바뀐 파일에 에이전트의 토큰이 들어 있어 푸시하지 않았습니다. 토큰을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
         // PR에서 보면 자기 branch에 기준 branch를 합친 것이다. 첫 부모가 PR의 commit이다.
@@ -321,7 +321,7 @@ class GitWorkspaceManager(
             if (isOutage) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             if (refused == null) throw e
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
-            throw ChangeRejectedException("GitHub가 push를 거절했습니다(${refused.take(300)}).")
+            throw ChangeRejectedException("GitHub가 푸시를 거절했습니다(${refused.take(300)}).")
         }
         return commit
     }
@@ -434,7 +434,7 @@ class GitWorkspaceManager(
         // 여는 표시와 가운데 줄. 7은 git의 기본 길이다. 한쪽이 파일의 이름을 바꿨으면 그쪽의 경로가 붙는다.
         private val OPENING_MARKERS: List<Regex> = listOf(Regex("<{7,} HEAD(:.*)?"), Regex("={7}"))
 
-        private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
+        private const val MOVED = "PR에 다른 커밋이 더해져 고치지 않았습니다."
 
         private const val NO_BRANCH = "couldn't find remote ref"
 

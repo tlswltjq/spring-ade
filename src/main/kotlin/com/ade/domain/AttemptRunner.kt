@@ -108,8 +108,8 @@ class AttemptRunner(
             // GitHub나 DB를 기다리다 취소를 받았다.
             if ((e is GitHubUnavailableException || isDatabaseOutage(e)) && claimed.cancel.isReceived) return CANCELED_BEFORE_START
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
-            log.error("agent를 실행하지 못했다: task={}", claimed.task.id.value, e)
-            val reason: String = (e as? TaskPreparationException)?.reason ?: "agent를 실행하지 못했습니다."
+            log.error("에이전트를 실행하지 못했다: task={}", claimed.task.id.value, e)
+            val reason: String = (e as? TaskPreparationException)?.reason ?: "에이전트를 실행하지 못했습니다."
             AgentResult(AgentOutcome.FAILED, failureReason = reason, agentStarted = agentStarted && e !is AgentNotStartedException)
         }
     }
@@ -125,7 +125,7 @@ class AttemptRunner(
         listOfNotNull(result.failureReason ?: NO_REASON, assignment.budgetNote.takeIf { result.outcome == AgentOutcome.BUDGET_EXCEEDED }).joinToString(" ")
 
     companion object {
-        private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "agent를 실행하기 전에 취소했습니다.", agentStarted = false)
-        private const val NO_REASON = "agent가 이유를 남기지 않고 실패했습니다."
+        private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "에이전트를 실행하기 전에 취소했습니다.", agentStarted = false)
+        private const val NO_REASON = "에이전트가 이유를 남기지 않고 실패했습니다."
     }
 }

@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AutoMergeState
+import com.ade.domain.GoalObstacle
 import javax.sql.DataSource
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -314,11 +315,11 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V41 전에 서버가 병합한 PR은 본 결과를 옮기고, 사람이 병합한 PR은 확인하지 않은 것으로 둔다")
+    @DisplayName("V42 전에 서버가 병합한 PR은 본 결과를 옮기고, 사람이 병합한 PR은 확인하지 않은 것으로 둔다")
     fun movesBaseCi() {
         flyway("latest").clean()
         try {
-            flyway("40").migrate()
+            flyway("41").migrate()
             val states: List<String?> = listOf("WATCHING", "PASSED", "FAILED", "UNKNOWN", null, "FAILED")
             states.forEachIndexed { index, after ->
                 val id = "tsk_${index + 1}"
@@ -339,6 +340,46 @@ class TaskMigrationTest(
                 jdbcClient.sql("select concat_ws('|', ifnull(merge_commit, '-'), ifnull(after_status, '-'), ifnull(date(after_since), '-'), after_next_check_at is not null) from pull_request order by task_id").query(String::class.java).list(),
             )
             assertEquals("tsk_6", jdbcClient.sql("select task_id from pull_request where after_recovered_at is not null").query(String::class.java).single())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V41은 코드가 견주는 옛 글만 새 글로 바꾼다. 사람과 agent가 쓴 글은 두고, 바꾼 글은 지금의 코드가 쓰는 글과 같다")
+    fun rewordsReasonsFromBeforeV41() {
+        flyway("latest").clean()
+        try {
+            flyway("40").migrate()
+            // Goal만 있으면 되어 프로젝트와 사람은 만들지 않는다.
+            jdbcClient.sql("alter table goal drop foreign key fk_goal_project, drop foreign key fk_goal_user").update()
+            jdbcClient.sql(
+                "insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, note, created_by, created_at, updated_at) values " +
+                    "('gol_1', 'prj_1', '기준 branch를 바꾼다', 'main', 'ASKING', 1, 5, 20, 30, '요구 사항은 모두 채웠다고 보았지만, 기준 branch의 CI가 통과하지 않았습니다. 어떻게 할까요?', 'usr_1', '2026-01-01', '2026-01-01')",
+            ).update()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02'), ('tsk_3', 'octo/sample', 3, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')",
+            ).update()
+            jdbcClient.sql(
+                "insert into auto_merge (task_id, status, head_commit, head_since, reason, notified, policy_version, merge_commit, after_status, revert_failure, updated_at) values " +
+                    "('tsk_1', 'HELD', 'c1', '2026-01-01', '사람이 commit을 더했습니다.', 'c1 사람이 commit을 더했습니다.', 1, null, null, null, '2026-01-01'), " +
+                    "('tsk_2', 'MERGED', 'c1', '2026-01-01', null, null, 1, 'm1', 'FAILED', '그사이 기준 branch의 CI가 다시 통과했습니다.', '2026-01-01'), " +
+                    "('tsk_3', 'HELD', 'c1', '2026-01-01', '리뷰: 기준 branch와 다릅니다', 'c1 리뷰: 기준 branch와 다릅니다', 1, null, null, null, '2026-01-01')",
+            ).update()
+
+            flyway("41").migrate()
+
+            assertEquals("기준 branch를 바꾼다|${GoalObstacle.BASE_CI.question}", jdbcClient.sql("select concat_ws('|', instruction, note) from goal").query(String::class.java).single())
+            assertEquals(
+                listOf(
+                    "사람이 커밋을 더했습니다.|c1 사람이 커밋을 더했습니다.|-",
+                    "-|-|${AutoMergeState.BASE_RECOVERED}",
+                    "리뷰: 기준 branch와 다릅니다|c1 리뷰: 기준 branch와 다릅니다|-",
+                ),
+                jdbcClient.sql("select concat_ws('|', ifnull(reason, '-'), ifnull(notified, '-'), ifnull(revert_failure, '-')) from auto_merge order by task_id").query(String::class.java).list(),
+            )
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

@@ -21,7 +21,7 @@ class ProjectTasksPage(
             val counts: Map<TaskStage, Int> = found.summary.counts
             return ProjectTasksPage(
                 head = ProjectHead.of(found.summary.project, ProjectSection.TASKS, site),
-                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "All", if (it == null) counts.values.sum() else counts[it] ?: 0, href(id, it), it == found.stage) },
+                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "전체", if (it == null) counts.values.sum() else counts[it] ?: 0, href(id, it), it == found.stage) },
                 table = ProjectTaskTable(found.summary.project.repository.name, found.tasks.map { TaskRow.of(it, site, times) }),
                 previousHref = if (found.page > 0) href(id, found.stage, found.page) else null,
                 nextHref = if (found.hasNext) href(id, found.stage, found.page + 2) else null,

@@ -40,7 +40,7 @@ class InterruptedTaskRecoverer(
             .takeLastWhile { it.status == AttemptStatus.INTERRUPTED || it.status == AttemptStatus.RUNNING }.size
         // 이 작업이 서버를 멈추게 한 것일 수 있다. 끝없이 되풀이하지 않는다.
         return if (interruptions >= policy.maxInterruptions) {
-            val reason = "agent를 실행하는 중에 연달아 ${policy.maxInterruptions}번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다."
+            val reason = "에이전트를 실행하는 중에 연달아 ${policy.maxInterruptions}번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다."
             taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.INTERRUPTED, reason))
         } else {
             taskMover.move(task, TaskStatus.QUEUED)

@@ -22,6 +22,6 @@ alter table pull_request
 -- 실패한 것은 지금 고쳐졌는지 다시 본다. 병합한 지 오래됐으면 한 번 보고 그만둔다(BaseCiWatcher). 고쳐진 것을 이미 보아 되돌리지 않은 것은 고쳐졌다고 적는다.
 update pull_request p join auto_merge a on a.task_id = p.task_id
    set p.merge_commit = a.merge_commit, p.after_status = a.after_status, p.after_since = a.updated_at,
-       p.after_recovered_at = case when a.after_status = 'FAILED' and a.revert_failure = '그사이 기준 branch의 CI가 다시 통과했습니다.' then a.updated_at end,
-       p.after_next_check_at = case when a.after_status = 'FAILED' and not coalesce(a.revert_failure = '그사이 기준 branch의 CI가 다시 통과했습니다.', false) then utc_timestamp(6) end
+       p.after_recovered_at = case when a.after_status = 'FAILED' and a.revert_failure = '그사이 기준 브랜치의 CI가 다시 통과했습니다.' then a.updated_at end,
+       p.after_next_check_at = case when a.after_status = 'FAILED' and not coalesce(a.revert_failure = '그사이 기준 브랜치의 CI가 다시 통과했습니다.', false) then utc_timestamp(6) end
  where a.after_status is not null;

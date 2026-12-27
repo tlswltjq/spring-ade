@@ -1,23 +1,23 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} auto-merge|, false, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} 자동 병합|, false, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.AutoMergePage"*/-->
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
-  <h2>Auto-merge</h2>
-  <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR 3을 병합한 뒤 기준 branch의 CI가 실패했습니다.</span></p>
+  <h2>자동 병합</h2>
+  <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR #3 병합 뒤 기준 브랜치의 CI가 실패했습니다.</span></p>
   <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
   <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
-  <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">New agent</a></p>
-  <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">Turn off</button></form>
+  <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">에이전트 추가</a></p>
+  <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">끄기</button></form>
   <div class="actions row" th:unless="${page.enabled}">
     <form method="post" th:if="${page.obstacle == null}" th:action="@{/ui/projects/{id}/auto-merge/on(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">
-      <button id="on" class="primary">Turn on</button>
+      <button id="on" class="primary">켜기</button>
     </form>
-    <!--/* 켜거나 이 버튼을 누를 때까지 Inbox에 남는다. */-->
-    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">Keep off</button></form>
+    <!--/* 켜거나 이 버튼을 누를 때까지 할 일에 남는다. */-->
+    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">끈 채로 두기</button></form>
   </div>
   <section id="preview" th:if="${page.preview != null}">
     <h2>열린 PR</h2>
@@ -40,17 +40,17 @@
   <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">살펴본 PR 가운데 10개가 병합됐고, 그 가운데 7개(70%)는 ADE가 스스로 병합했습니다.</p>
 
   <section id="held" th:unless="${page.held.isEmpty()}">
-    <h2>Needs your review</h2>
+    <h2>직접 검토할 PR</h2>
     <p class="muted">ADE가 병합하지 않고 넘긴 PR입니다.</p>
     <table class="tasks">
-      <thead><tr><th scope="col">PR</th><th scope="col">Task</th><th scope="col">Last commit</th></tr></thead>
+      <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">마지막 커밋</th></tr></thead>
       <tbody>
         <tr th:each="row : ${page.held}">
           <td class="what">
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
-            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">Revert PR</a></span>
-            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">Review</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
+            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a></span>
+            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">검토</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
           </td>
           <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
           <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
@@ -60,17 +60,17 @@
   </section>
 
   <section id="merged" th:unless="${page.merged.isEmpty()}">
-    <h2>Merged by ADE</h2>
+    <h2>ADE가 병합한 PR</h2>
     <p class="muted">사람의 직접 승인 없이 ADE가 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 펼쳐 볼 수 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
     <table class="tasks">
-      <thead><tr><th scope="col">PR</th><th scope="col">Task</th><th scope="col">Merged</th></tr></thead>
+      <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">병합 시각</th></tr></thead>
       <tbody>
         <tr th:each="row : ${page.merged}">
           <td class="what">
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
-            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">Revert PR</a></span>
-            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">Review</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
+            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a></span>
+            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">검토</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
             <span class="line" th:if="${row.report == null}">자동 리뷰 기록이 없습니다.</span>
           </td>
           <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
@@ -81,46 +81,46 @@
   </section>
 
   <section>
-    <h2>How it works</h2>
+    <h2>작동 방식</h2>
     <ol class="choices">
       <li>CI를 통과한 PR의 바뀐 파일을 규칙과 견줍니다. 하나라도 어긋나면 이유를 PR에 적고 사람에게 넘깁니다.</li>
-      <li>기준 branch가 앞서 나갔으면 합치고 CI를 다시 기다립니다.</li>
+      <li>기준 브랜치가 앞서 나갔으면 합치고 CI를 다시 기다립니다.</li>
       <li>코드를 쓰지 않은 에이전트가 새로 리뷰합니다. 걱정되는 것이 있으면 사람에게 넘깁니다.</li>
-      <li>리뷰한 그 commit을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
+      <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
-    <p class="muted">사람이 commit을 더했거나 의견을 남긴 PR은 스스로 병합하지 않습니다. 리뷰에도 작업의 금액 상한을 씁니다.</p>
+    <p class="muted">사람이 커밋을 더했거나 의견을 남긴 PR은 스스로 병합하지 않습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
   </section>
 
   <details id="rules" th:open="${page.unsaved}">
-    <summary>Rules</summary>
+    <summary>규칙</summary>
     <form method="post" class="fields" th:attr="data-unsent=${page.unsaved} ? 'true'" th:action="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">
       <input type="hidden" name="enabled" th:value="${page.enabled}">
       <div class="short">
-        <label for="reviewer">Reviewer</label>
-        <select id="reviewer" name="reviewer" aria-describedby="reviewer-hint"><option th:each="choice : ${page.reviewers}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Automatic</option></select>
+        <label for="reviewer">검토자</label>
+        <select id="reviewer" name="reviewer" aria-describedby="reviewer-hint"><option th:each="choice : ${page.reviewers}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">자동</option></select>
         <p id="reviewer-hint" class="hint">고르지 않으면 코드를 쓰는 에이전트와 같은 모델로 읽기만 하는 에이전트(merge-reviewer)를 만들어 맡깁니다. 모델이 다른 에이전트를 고르면 같은 실수를 함께 놓칠 일이 줄어듭니다.</p>
       </div>
       <div class="short">
-        <label for="maxFiles">Max files changed</label>
+        <label for="maxFiles">최대 변경 파일 수</label>
         <input id="maxFiles" name="maxFiles" type="number" min="1" max="100" required th:value="${page.form.maxFiles}">
       </div>
       <div class="short">
-        <label for="maxLines">Max lines changed</label>
+        <label for="maxLines">최대 변경 줄 수</label>
         <input id="maxLines" name="maxLines" type="number" min="1" max="3000" required aria-describedby="lines-hint" th:value="${page.form.maxLines}">
         <p id="lines-hint" class="hint">더한 줄과 지운 줄을 합친 수입니다.</p>
       </div>
       <div>
-        <label for="protectedPaths">Protected paths</label>
+        <label for="protectedPaths">보호 경로</label>
         <textarea id="protectedPaths" name="protectedPaths" class="code" rows="12" autocapitalize="none" spellcheck="false" aria-describedby="paths-hint" th:text="${page.form.protectedPaths}"></textarea>
         <p id="paths-hint" class="hint">한 줄에 하나. 이름만 적으면 어느 폴더에 있든 맞고, 폴더면 그 아래가 모두 맞습니다. *는 아무 글자입니다. 예: *payment*, services/order</p>
         <p class="hint" id="always" th:text="|이것은 적지 않아도 늘 사람에게 넘깁니다: ${page.alwaysProtected}|">이것은 적지 않아도 늘 사람에게 넘깁니다: .github</p>
       </div>
       <div class="short">
-        <label for="method">Merge method</label>
-        <select id="method" name="method"><option th:each="choice : ${page.methods}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">merge</option></select>
+        <label for="method">병합 방식</label>
+        <select id="method" name="method"><option th:each="choice : ${page.methods}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Merge commit</option></select>
       </div>
-      <div class="actions"><button id="save" class="primary">Save</button> <span class="hint">저장하면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</span></div>
+      <div class="actions"><button id="save" class="primary">저장</button> <span class="hint">저장하면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</span></div>
     </form>
   </details>
 </main>

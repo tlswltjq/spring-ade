@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Tasks', true, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('작업', true, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.TaskListPage"*/-->
 <main>
-  <div class="title"><h1>Tasks</h1></div>
+  <div class="title"><h1>작업</h1></div>
   <p class="alert" role="alert" th:if="${page.alert != null}" th:text="${page.alert}">디스크가 모자랍니다.</p>
 
   <!--/* 로그인이 있는 서버에서는 프로젝트의 카드와 왼쪽 메뉴가 이것을 대신한다. */-->
-  <section aria-label="Repositories" th:unless="${@layoutInfo.hasLogin}">
+  <section aria-label="저장소" th:unless="${@layoutInfo.hasLogin}">
     <p class="empty" th:if="${page.repos.isEmpty()}">등록한 저장소가 없습니다. <code>ade-local.yml</code>의 <code>ade.repositories</code>에 적습니다.</p>
     <ul class="repos">
       <li th:each="repo : ${page.repos}" th:classappend="${repo.selected} ? 'selected'">
@@ -15,7 +15,7 @@
         <ul class="counts">
           <li th:each="cell : ${repo.cells}">
             <a th:id="|repo-${repo.name}-${cell.key}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|">
-              <span class="label" th:text="${cell.label}">Queued</span> <strong th:text="${cell.count}">0</strong>
+              <span class="label" th:text="${cell.label}">대기 중</span> <strong th:text="${cell.count}">0</strong>
             </a>
           </li>
         </ul>
@@ -23,28 +23,28 @@
     </ul>
   </section>
 
-  <section aria-label="Tasks">
+  <section aria-label="작업">
     <!--/* 고르지 않으면 모든 저장소다. 옮기지 않은 옛 기록의 저장소도 여기에서 고른다. */-->
     <form method="get" class="search" action="/ui/tasks" th:if="${@layoutInfo.hasLogin and !page.repos.isEmpty()}">
-      <label for="repo">Repository</label>
-      <select id="repo" name="repo"><option value="" th:selected="${page.repo == null}">All</option><option th:each="repo : ${page.repos}" th:value="${repo.name}" th:text="${repo.name}" th:selected="${repo.selected}">owner/name</option></select>
+      <label for="repo">저장소</label>
+      <select id="repo" name="repo"><option value="" th:selected="${page.repo == null}">전체</option><option th:each="repo : ${page.repos}" th:value="${repo.name}" th:text="${repo.name}" th:selected="${repo.selected}">owner/name</option></select>
       <input type="hidden" name="stage" th:if="${page.stage != null}" th:value="${page.stage}">
-      <button id="filter">Filter</button>
+      <button id="filter">적용</button>
     </form>
     <div class="list-head" th:unless="${@layoutInfo.hasLogin}">
-      <h2 id="list-title" th:text="${page.repo ?: 'All repositories'}">All repositories</h2>
-      <a id="all-repos" th:if="${page.repo != null}" href="/ui/tasks">Show all</a>
+      <h2 id="list-title" th:text="${page.repo ?: '전체 저장소'}">전체 저장소</h2>
+      <a id="all-repos" th:if="${page.repo != null}" href="/ui/tasks">전체 보기</a>
     </div>
     <nav id="stages" class="tabs" aria-label="상태로 거르기">
       <a th:each="tab : ${page.stages}" th:id="|stage-${tab.key}|" th:href="${tab.href}" th:attr="aria-current=${tab.selected} ? 'true'">
-        <span th:text="${tab.label}">All</span> <span class="count" th:text="${tab.count}">0</span>
+        <span th:text="${tab.label}">전체</span> <span class="count" th:text="${tab.count}">0</span>
       </a>
     </nav>
 
     <p class="empty" th:if="${page.tasks.isEmpty()}">여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 <code>/ade</code> 댓글을 쓰면 맡길 수 있습니다.</p>
     <table class="tasks" th:unless="${page.tasks.isEmpty()}" th:with="marks=${page.repo == null ? @layoutInfo.marks : null}">
       <thead>
-      <tr><th scope="col">Task</th><th scope="col" th:if="${page.repo == null}">Project</th><th scope="col">Status</th><th scope="col">PR</th><th scope="col">Agent</th><th scope="col">Updated</th></tr>
+      <tr><th scope="col">작업</th><th scope="col" th:if="${page.repo == null}">프로젝트</th><th scope="col">상태</th><th scope="col">PR</th><th scope="col">에이전트</th><th scope="col">업데이트</th></tr>
       </thead>
       <tbody>
       <tr th:each="task : ${page.tasks}">
@@ -52,26 +52,26 @@
           <a class="issue cover" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span class="number" th:text="|#${task.issue}|">#12</span><th:block th:if="${task.title != null}"> <span class="name" th:text="${task.title}">로그인 고치기</span></th:block></a>
           <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
           <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
-          <span class="line note" th:if="${task.note != null}" th:text="${task.note}">Canceling</span>
+          <span class="line note" th:if="${task.note != null}" th:text="${task.note}">취소 중</span>
         </td>
         <td class="project" th:if="${page.repo == null}" th:with="mark=${task.projectId != null ? marks[task.projectId] : null}"><a class="mark" th:if="${mark != null}" th:id="|${task.id}-project|" th:classappend="|hue-${mark.hue}|" th:href="${mark.href}" th:title="${mark.fullName}" th:text="${mark.name}">name</a><span th:if="${mark == null}" th:text="${task.repo}">owner/name</span></td>
-        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">Queued</span></td>
+        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기 중</span></td>
         <td class="pr" th:fragment="pr(task)" th:classappend="${task.pullRequest == null} ? 'none'">
           <th:block th:if="${task.pullRequest != null}">
             <a th:id="|${task.id}-pr|" th:href="${task.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.pullRequest.number}|">PR #1</a>
-            <span class="badge small" th:if="${task.pullRequest.ci != null}" th:classappend="|tone-${task.pullRequest.ci.tone}|" th:text="${task.pullRequest.ci.label}">CI passed</span>
-            <span class="badge small" th:if="${task.pullRequest.conflict != null}" th:classappend="|tone-${task.pullRequest.conflict.tone}|" th:text="${task.pullRequest.conflict.label}">Conflict</span>
+            <span class="badge small" th:if="${task.pullRequest.ci != null}" th:classappend="|tone-${task.pullRequest.ci.tone}|" th:text="${task.pullRequest.ci.label}">CI 통과</span>
+            <span class="badge small" th:if="${task.pullRequest.conflict != null}" th:classappend="|tone-${task.pullRequest.conflict.tone}|" th:text="${task.pullRequest.conflict.label}">충돌</span>
             <span class="badge small" th:if="${task.pullRequest.base != null}" th:classappend="|tone-${task.pullRequest.base.tone}|" th:text="${task.pullRequest.base.label}">기준 CI 통과</span>
           </th:block>
         </td>
-        <td class="agent" th:text="${task.agent ?: 'Default agent'}">backend</td>
+        <td class="agent" th:text="${task.agent ?: '기본 에이전트'}">backend</td>
         <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
       </tr>
       </tbody>
     </table>
-    <nav class="pages" aria-label="Pages" th:if="${page.previousHref != null or page.nextHref != null}">
-      <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">Previous</a>
-      <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">Next</a>
+    <nav class="pages" aria-label="페이지" th:if="${page.previousHref != null or page.nextHref != null}">
+      <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+      <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
     </nav>
   </section>
 </main>

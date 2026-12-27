@@ -123,7 +123,7 @@ class ContainerCheckRunnerTest(
         val result: CheckResult = run("echo started; while :; do sleep 0.05; done", timeLimit = Duration.ofSeconds(1))
 
         assertFalse(result.passed)
-        assertEquals("시간 상한(1초)을 넘겼습니다. started", "${result.reason} ${result.output}")
+        assertEquals("제한 시간(1초)을 넘겼습니다. started", "${result.reason} ${result.output}")
         assertFalse(launcher.started.single().process.isAlive)
     }
 

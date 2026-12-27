@@ -1,17 +1,17 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Import repository', false, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('저장소 가져오기', false, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectImportPage"*/-->
 <main>
-  <p class="crumb"><a id="projects" href="/ui/projects">Projects</a></p>
-  <h1>Import repository</h1>
+  <p class="crumb"><a id="projects" href="/ui/projects">프로젝트</a></p>
+  <h1>저장소 가져오기</h1>
   <p class="alert" role="alert" th:if="${error != null}" th:text="${error}">이유</p>
   <p class="alert" role="alert" th:if="${page.problem != null}" th:text="${page.problem}">GitHub에 닿지 않습니다.</p>
 
   <section class="empty" th:if="${page.installations.isEmpty() and page.problem == null}">
     <h2>연결한 GitHub 계정이 없습니다</h2>
     <p>GitHub App을 설치하고 볼 수 있는 저장소를 고르면 여기에 보입니다. 조직에 설치하려면 조직의 관리자가 승인해야 할 수 있습니다.</p>
-    <p><a id="connect" class="button primary" href="/ui/installations/new">Connect GitHub</a></p>
+    <p><a id="connect" class="button primary" href="/ui/installations/new">GitHub 연결</a></p>
   </section>
 
   <section th:unless="${page.installations.isEmpty()}">
@@ -21,37 +21,37 @@
     <p class="empty" th:if="${page.installationId == null and page.problem == null}">고른 계정을 찾을 수 없습니다. 위에서 다시 고릅니다.</p>
     <form method="get" class="search" action="/ui/projects/import" th:if="${page.installationId != null and page.problem == null}">
       <input type="hidden" name="installation" th:value="${page.installationId}">
-      <label for="q">Repository</label>
+      <label for="q">저장소</label>
       <input id="q" type="search" name="q" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" th:value="${page.query}">
-      <button id="search">Search</button>
+      <button id="search">검색</button>
     </form>
 
     <th:block th:if="${page.installationId != null and page.problem == null}">
       <p class="empty" th:if="${page.repositories.isEmpty()}" th:text="${page.query.isEmpty()} ? 'App이 볼 수 있는 저장소가 없습니다.' : '이름이 맞는 저장소가 없습니다.'">App이 볼 수 있는 저장소가 없습니다.</p>
       <table class="tasks" th:unless="${page.repositories.isEmpty()}">
-        <thead><tr><th scope="col">Repository</th><th scope="col">Visibility</th><th scope="col">Default branch</th><th scope="col">Action</th></tr></thead>
+        <thead><tr><th scope="col">저장소</th><th scope="col">공개 범위</th><th scope="col">기본 브랜치</th><th scope="col">할 일</th></tr></thead>
         <tbody>
         <tr th:each="repository : ${page.repositories}">
           <td class="what" th:id="|repository-${repository.id}|" th:text="${repository.name}">owner/name</td>
-          <td class="when" th:text="${repository.visibility}">Private</td>
+          <td class="when" th:text="${repository.visibility}">비공개</td>
           <td class="agent" th:text="${repository.defaultBranch}">main</td>
           <td class="act">
-            <a th:if="${repository.projectHref != null}" th:id="|open-${repository.id}|" th:href="${repository.projectHref}">Open</a>
+            <a th:if="${repository.projectHref != null}" th:id="|open-${repository.id}|" th:href="${repository.projectHref}">열기</a>
             <form method="post" th:if="${repository.importable}" th:action="@{/ui/projects/import}">
               <input type="hidden" name="installationId" th:value="${page.installationId}"><input type="hidden" name="repositoryId" th:value="${repository.id}">
-              <button th:id="|import-${repository.id}|" th:attr="aria-describedby=|repository-${repository.id}|">Import</button>
+              <button th:id="|import-${repository.id}|" th:attr="aria-describedby=|repository-${repository.id}|">가져오기</button>
             </form>
-            <th:block th:if="${repository.blocked != null}"><span class="muted" th:text="${repository.blocked}">저장소의 관리자만 가져올 수 있습니다.</span> <a th:if="${repository.settingsHref != null}" th:id="|settings-${repository.id}|" th:href="${repository.settingsHref}" target="_blank" rel="noreferrer">GitHub settings</a></th:block>
+            <th:block th:if="${repository.blocked != null}"><span class="muted" th:text="${repository.blocked}">저장소의 관리자만 가져올 수 있습니다.</span> <a th:if="${repository.settingsHref != null}" th:id="|settings-${repository.id}|" th:href="${repository.settingsHref}" target="_blank" rel="noreferrer">GitHub 설정</a></th:block>
           </td>
         </tr>
         </tbody>
       </table>
-      <nav class="pages" aria-label="Pages" th:if="${page.previousHref != null or page.nextHref != null}">
-        <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">Previous</a>
-        <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">Next</a>
+      <nav class="pages" aria-label="페이지" th:if="${page.previousHref != null or page.nextHref != null}">
+        <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+        <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
       </nav>
     </th:block>
-    <p class="after">찾는 저장소가 없으면 App이 볼 수 있게 합니다. <a id="more" href="/ui/installations/new">Add on GitHub</a></p>
+    <p class="after">찾는 저장소가 없으면 App이 볼 수 있게 합니다. <a id="more" href="/ui/installations/new">GitHub에서 추가</a></p>
   </section>
 </main>
 </body>

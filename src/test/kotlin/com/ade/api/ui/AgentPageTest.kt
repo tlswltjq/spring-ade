@@ -78,20 +78,20 @@ class AgentPageTest(
         registerAgent.execute(testAnalyst())
         with(client.get("/ui/agents")) {
             assertFalse("아직 등록하지 않아" in text)
-            assertTrue("analyst Analysis default Issue analysis, claude-opus-5-6" in text.replace('\n', ' '), text)
+            assertTrue("analyst 분석 기본 이슈 분석, claude-opus-5-6" in text.replace('\n', ' '), text)
         }
 
-        assertEquals("5-hour limit 31% used / 2시간 뒤 초기화, 방금 읽음", meter(page, "5-hour"))
-        assertEquals("7-day limit 99% used / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7-day"))
-        assertEquals("Budget $100.00 $60.00 used / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음", meter(page, "Budget $100"))
-        assertTrue("Running 1 / 5" in page.lines)
-        assertTrue("Expires 2100-12-31" in page.lines)
+        assertEquals("5시간 한도 31% 사용 / 2시간 뒤 초기화, 방금 읽음", meter(page, "5시간"))
+        assertEquals("7일 한도 99% 사용 / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))
+        assertEquals("예산 $100.00 $60.00 사용 / 실행 중인 일에 $5.00 예약. $35.00 남음", meter(page, "예산 $100"))
+        assertTrue("실행 중 1 / 5" in page.lines)
+        assertTrue("만료일 2100-12-31" in page.lines)
         // 두 한도 가운데 늦게 초기화되는 것을 기다린다(ResourceChooser).
         assertTrue("한도를 거의 다 써 초기화를 기다립니다. 2일 뒤에 다시 봅니다." in page.lines)
 
         // 남은 예산이 35달러면 한 번에 상한의 1.2배인 36달러를 잡지 못한다.
         registerAgent.execute(testAgent(name = "big", resource = "anthropic-key", budgetUsd = BigDecimal(30)))
-        assertEquals("Budget $100.00 $60.00 used / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음. 한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "Budget $100"))
+        assertEquals("예산 $100.00 $60.00 사용 / 실행 중인 일에 $5.00 예약. $35.00 남음. 한 번에 비용 상한의 1.2배를 예약하므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "예산 $100"))
         listOf("test-credential", "test-api-key").forEach { assertFalse(it in page.html) }
     }
 
@@ -160,7 +160,7 @@ class AgentPageTest(
         // 새로 만들 때는 비우면 기본값이고, 실행기마다 무엇인지 보인다.
         val fresh: Page = client.get("/ui/agents/new")
         assertFalse("id=\"defaults\"" in fresh.html)
-        assertTrue(fresh.lines.any { it.startsWith("Issue analysis list_files") } && fresh.lines.any { it.startsWith("Claude Code Read, Edit, Write") }, fresh.text)
+        assertTrue(fresh.lines.any { it.startsWith("이슈 분석 list_files") } && fresh.lines.any { it.startsWith("Claude Code Read, Edit, Write") }, fresh.text)
     }
 
     @Test
@@ -231,12 +231,12 @@ class AgentPageTest(
         listOf(
             arrayOf("name" to "backend", "resources" to "claude-main") to "400 이미 있는 이름입니다.",
             arrayOf("name" to "new", "resources" to "none") to "422 등록하지 않은 자원",
-            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 Timeout은 분 단위의 정수로 적습니다.",
+            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 제한 시간은 분 단위의 정수로 적습니다.",
             arrayOf("name" to "New", "resources" to "claude-main") to "400 에이전트의 이름이 올바르지 않습니다.",
             arrayOf("name" to "new", "resources" to "") to "400 고정이면 자원을 하나만 적습니다.",
             arrayOf("name" to "new", "resources" to "claude-main", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
-            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(Budget의 1.2배)보다",
-            arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원을 고르는 방식이",
+            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 예약하는 금액(비용 상한의 1.2배)보다",
+            arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원 선택이",
         ).forEach { (values, expected) ->
             val page: Page = post("/ui/agents/new", *values, *input.filter { (name, _) -> values.none { it.first == name } }.toTypedArray())
             assertTrue("${page.response.statusCode()} ${page.lines[2]}".startsWith(expected), "$expected != ${page.response.statusCode()} ${page.lines.take(4)}")

@@ -68,7 +68,7 @@ class AbandonedTaskRecoverer(
             if (times < policy.maxInterruptions) return taskMover.move(task, TaskStatus.QUEUED)
             // 같은 오류를 되풀이하지 않도록 사람에게 맡긴다.
             notSaved -= last.id
-            val reason = "agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다."
+            val reason = "에이전트가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다."
             return taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESULT_NOT_SAVED, reason))
         }
         taskAttemptRepository.finishRunning(task.id, AttemptStatus.INTERRUPTED, "실행의 끝을 저장하지 못했습니다.", Instant.now(clock))

@@ -89,12 +89,12 @@ class AutoMerger(
         if (!projectGate.isWritable(repository)) return null
         // GitHub는 부탁을 받은 뒤에 합치고, 하지 못해도 알려 주지 않는다. 자리를 쥔 채 끝없이 기다리지 않는다.
         if (last?.status == AutoMergeStatus.ACTIVE && last.headCommit == head && last.reason == UPDATING) {
-            return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) MergeObstacle.Hold("GitHub에 기준 branch를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else null
+            return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) MergeObstacle.Hold("GitHub에 기준 브랜치를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else null
         }
         val refused: String = pullRequests.updateBranch(repository, number, head) ?: return MergeObstacle.Wait(UPDATING, first = true)
         // 앞에서 합치게 한 것이 늦게 끝났거나 사람이 commit을 더했다.
         if (pullRequests.read(repository, number).headCommit != head) return null
-        return MergeObstacle.Hold("기준 branch를 합치지 못했습니다($refused).")
+        return MergeObstacle.Hold("기준 브랜치를 합치지 못했습니다($refused).")
     }
 
     private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle = with(candidate) {
@@ -126,7 +126,7 @@ class AutoMerger(
                     finish(task, number, checkNotNull(autoMergeRepository.find(task.id)), result.commit)
                     null
                 }
-                MergeResult.Moved -> MergeObstacle.Wait("그사이 PR이나 기준 branch가 바뀌어 다시 봅니다.", first = true)
+                MergeResult.Moved -> MergeObstacle.Wait("그사이 PR이나 기준 브랜치가 바뀌어 다시 봅니다.", first = true)
                 is MergeResult.Refused -> MergeObstacle.Hold("GitHub가 병합을 거절했습니다(${result.reason}).")
             }
         }
@@ -159,7 +159,7 @@ class AutoMerger(
         private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
-        private const val UPDATING = "GitHub가 기준 branch를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
+        private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
         private val UPDATE_LIMIT: Duration = Duration.ofMinutes(10)
 
         private const val MAX_REASON_LENGTH = 500

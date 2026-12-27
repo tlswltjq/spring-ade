@@ -239,8 +239,8 @@ class GoalAdvancer(
     }
 
     private fun reasonOf(progress: GoalIssueProgress): String {
-        val open: String? = progress.pullRequest?.takeIf { it.state == PullRequestState.OPEN }?.let { "PR #${it.number}이 아직 열려 있어 사람이 병합할 수 있습니다. 같은 일을 다시 만들지 않습니다." }
-        return listOfNotNull(progress.reason ?: "끝내기 전에 바퀴를 닫았습니다.", open).joinToString(" ")
+        val open: String? = progress.pullRequest?.takeIf { it.state == PullRequestState.OPEN }?.let { "PR이 아직 열려 있어 사람이 병합할 수 있습니다(#${it.number}). 같은 일을 다시 만들지 않습니다." }
+        return listOfNotNull(progress.reason ?: "끝내기 전에 이 회차를 닫았습니다.", open).joinToString(" ")
     }
 
     // Goal을 잠그고, 고를 때와 상태나 바퀴가 달라지지 않았을 때만 한다.
@@ -255,7 +255,7 @@ class GoalAdvancer(
 
     companion object {
         // PR의 CI는 병합하기 전에 저마다 통과했다. 모두 합친 뒤에는 아무도 확인하지 않은 것이다.
-        private const val UNCHECKED = "기준 branch에서 도는 CI가 없어, 모두 병합한 뒤의 코드는 agent가 읽어 본 것으로만 확인했습니다."
+        private const val UNCHECKED = "기준 브랜치에서 도는 CI가 없어, 모두 병합한 뒤의 코드는 에이전트가 읽어 본 것으로만 확인했습니다."
 
         // 멈추거나 끝내면 덧붙인 말을 읽을 agent가 없다. 한 것으로 알지 않게 Goal에 남긴다.
         private const val NOT_FOLLOWED = "답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다."

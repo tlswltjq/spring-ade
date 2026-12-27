@@ -32,8 +32,8 @@ class AnswerForm(
 
     // 보낼 수 없는 답이면 그 이유. 선택지를 고르지 않고 적었으면 Other로 본다.
     fun problem(question: Question): String? = when {
-        option == OTHER && text.isEmpty() -> "Other를 고르고 답을 적지 않았습니다."
-        option.isNotEmpty() && option != OTHER && number !in 1..question.options.size -> "없는 선택지입니다. 다시 고릅니다."
+        option == OTHER && text.isEmpty() -> "다른 답을 고르고 내용을 적지 않았습니다."
+        option.isNotEmpty() && option != OTHER && number !in 1..question.options.size -> "없는 선택지입니다. 다시 골라 주세요."
         else -> InquiryForm.tooLong(number?.let { question.options[it - 1] }, text.ifEmpty { null }, Answer.MAX_LENGTH)
     }
 

@@ -24,7 +24,7 @@ class GoalIssueWriter(
     // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다.
     fun body(issue: GoalIssue, goalNumber: Int): String = listOf(
         "${markOf(issue)}\n${closeFence(neutralize(issue.body))}",
-        "Goal: #$goalNumber",
+        "목표: #$goalNumber",
         "---",
         "ADE가 만든 이슈다. 작업에는 서버에 적어 둔 글을 쓰므로 이 본문을 고쳐도 반영되지 않는다. 바꾸거나 더할 것은 댓글로 적는다. 운영자의 댓글만 읽는다.",
     ).joinToString("\n\n")
@@ -67,7 +67,7 @@ class GoalIssueWriter(
 val Goal.title: String
     get() {
         val line: String = instruction.visibleText().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().replace(BLANKS, " ").trim()
-        return if (line.length <= MAX_NAME_LENGTH) line.ifEmpty { "Goal" } else cut(line, MAX_NAME_LENGTH) + "…"
+        return if (line.length <= MAX_NAME_LENGTH) line.ifEmpty { "목표" } else cut(line, MAX_NAME_LENGTH) + "…"
     }
 
 // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
