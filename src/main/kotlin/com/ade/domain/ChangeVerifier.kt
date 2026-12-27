@@ -20,16 +20,18 @@ class ChangeVerifier(
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val failedCheckRecorder: FailedCheckRecorder,
+    private val noChangeExaminer: NoChangeExaminer,
     private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // 모두 통과하면 true다. 바뀐 파일에 맞는 것이 없어도 true고, 왜 하나도 실행하지 않았는지 남긴다. 통과하지 못한 것도 무엇이 실패했고 무엇을 실행하지 않았는지 시도에 저장한다.
-    // 하나라도 통과하지 못하면 이어서 고치게 하거나 FAILED로 끝내고(FailedCheckRecorder), 취소를 받았으면 CANCELED로 끝내고 false다.
+    // 내보내도 되면 그 결과다. 바뀐 파일에 맞는 검증이 없어도 그렇다. 무엇이 통과했고 무엇을 왜 실행하지 않았는지는 통과하지 못했을 때도 시도에 저장한다.
+    // 하나라도 통과하지 못하면 이어서 고치게 하거나 FAILED로 끝내고(FailedCheckRecorder), 취소를 받았으면 CANCELED로 끝내고 null이다.
+    // agent가 아무것도 바꾸지 않았으면 근거로 든 파일에 맞는 것을 실행한다. 이때 실패한 것은 작업의 실패가 아니라 확인하지 못한 것이다(NoChangeExaminer).
     // 작업 공간은 지우지 않는다. agent가 고친 파일이 거기에만 있다.
-    fun verify(claimed: ClaimedTask): Boolean {
+    fun verify(claimed: ClaimedTask): VerifiedResult? {
         val task: Task = claimed.task
         val done: MutableList<CheckRecord> = mutableListOf()
         var runs: List<CheckRun> = emptyList()
@@ -37,16 +39,20 @@ class ChangeVerifier(
         var changedFiles: List<String> = emptyList()
         var editedFiles: List<String> = emptyList()
         var unresolved: List<String> = emptyList()
+        var noChange: NoChangeCase? = null
         val failed: FailedCheck? = try {
             val repository: TargetRepository = projectCatalog.getFor(task)
             changedFiles = workspaceManager.changedFiles(task)
-            editedFiles = workspaceManager.editedFiles(task)
+            noChange = noChangeExaminer.examine(claimed, changedFiles)
+            editedFiles = if (noChange == null) workspaceManager.editedFiles(task) else emptyList()
             // 표시가 남은 파일로는 검증해 볼 것이 없다. agent가 답만 했으면 충돌도 그대로 두고 push하지 않는다.
+            if (noChange != null) changedFiles = emptyList()
             if (changedFiles.isNotEmpty()) unresolved = workspaceManager.findConflict(task)?.unresolvedFiles.orEmpty()
-            if (unresolved.isEmpty()) runs = repository.checkRunsFor(changedFiles)
+            if (unresolved.isEmpty()) runs = repository.checkRunsFor(noChange?.files ?: changedFiles)
             if (runs.isEmpty()) skip = CheckSkip.of(repository, changedFiles)
             // agent가 build한 결과나 commit에 들어가지 않는 파일 덕분에 통과하지 않게 한다.
             if (runs.isNotEmpty()) {
+                if (noChange != null) noChangeExaminer.mark(claimed.attempt.id)
                 workspaceManager.removeIgnoredFiles(task)
                 // 보통은 이미 있다(TaskPreparer). 서버를 새 버전으로 다시 켜 검증부터 이어 가는 작업이면 여기서 설치한다.
                 agentContainers.prepare(repository.runtime, claimed.cancel)
@@ -64,35 +70,40 @@ class ChangeVerifier(
                 claimed.cancel.isReceived -> taskMover.move(task, TaskStatus.CANCELED)
                 else -> giveUp(claimed, changedFiles, runs, done, e.message.orEmpty())
             }
-            return false
+            return null
         } catch (e: TaskPreparationException) {
             log.error("검증할 환경을 준비하지 못했다: task={}", task.id.value, e)
             giveUp(claimed, changedFiles, runs, done, "검증을 실행하지 못했습니다. ${e.reason}")
-            return false
+            return null
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
             giveUp(claimed, changedFiles, runs, done, "검증을 실행하지 못했습니다.")
-            return false
+            return null
         }
         // 멈춘 검증은 agent의 결과가 잘못된 것이 아니다. 다시 맡기면 검증부터 한다.
         if (claimed.cancel.isReceived) {
             taskMover.move(task, TaskStatus.CANCELED)
-            return false
+            return null
         }
         if (unresolved.isNotEmpty()) {
             val reason = "기준 branch와의 충돌을 다 풀지 않았습니다. 충돌한 곳의 표시가 남아 있습니다: ${unresolved.joinToString(limit = MAX_FILES)}"
             failedCheckRecorder.record(claimed.attempt, task, reason.take(MAX_REASON_LENGTH), reason)
-            return false
+            return null
         }
         if (failed != null) {
+            val record: Verification = recordOf(changedFiles, runs, done + CheckRecord(failed.run.directory, failed.run.command, CheckOutcome.FAILED, failed.result.reason))
+            if (noChange != null) {
+                transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, record) }
+                return VerifiedResult(noChange.conclude(done, describe("", failed.run, failed.result).trim()))
+            }
             discardLeftovers(task, editedFiles)
             val output = "${failed.run.directory}에서 ${failed.run.command}: ${failed.result.reason}\n${CheckOutput(failed.result.output).summary(MAX_AGENT_OUTPUT_LENGTH)}"
-            failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output, recordOf(changedFiles, runs, done + CheckRecord(failed.run.directory, failed.run.command, CheckOutcome.FAILED, failed.result.reason)))
-            return false
+            failedCheckRecorder.record(claimed.attempt, task, describe("검증에 실패했습니다.", failed.run, failed.result), output, record)
+            return null
         }
         transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, recordOf(changedFiles, runs, done, skip)) }
-        return true
+        return VerifiedResult(noChange?.conclude(done.filter { it.outcome == CheckOutcome.PASSED }, failure = null))
     }
 
     // 무엇이 틀렸는지 모른다. 앞에서 통과한 기록이 남아 있으면 이번에도 통과한 것으로 보이므로 대신한다.
@@ -148,3 +159,9 @@ class ChangeVerifier(
         private const val MAX_AGENT_OUTPUT_LENGTH = 10_000
     }
 }
+
+// 검증을 마쳐 내보내도 되는 결과.
+class VerifiedResult(
+    // agent가 아무것도 바꾸지 않았으면, 바꿀 것이 없다는 말을 어디까지 확인했는지. PR을 고치는 일이면 없다.
+    val noChange: NoChange?,
+)

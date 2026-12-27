@@ -56,6 +56,7 @@ import com.ade.domain.RevisionNotFoundException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SubmissionKeyReusedException
+import com.ade.domain.TaskNotAcceptableException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotDismissibleException
 import com.ade.domain.TaskNotFoundException
@@ -180,6 +181,7 @@ enum class ErrorCode(
     INQUIRY_ALREADY_ANSWERED("ADE-079", HttpStatus.CONFLICT, "먼저 온 다른 답이 있습니다. 그 답으로 이어서 하고 있어 바꿀 수 없습니다."),
     INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
     TASK_NOT_DISMISSIBLE("ADE-086", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
+    TASK_NOT_ACCEPTABLE("ADE-087", HttpStatus.CONFLICT, "바꿀 것이 없다고 끝났지만 확인되지 않은 작업만 끝난 것으로 할 수 있습니다."),
 
     // 프로젝트에 지시를 적어 시작하는 Goal(/api/v1/projects/{id}/goals)의 것이다.
     GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 지시가 없습니다."),
@@ -207,6 +209,7 @@ enum class ErrorCode(
             is AnotherTaskActiveException -> ANOTHER_TASK_ACTIVE
             is TaskNotCancelableException -> TASK_NOT_CANCELABLE
             is TaskNotDismissibleException -> TASK_NOT_DISMISSIBLE
+            is TaskNotAcceptableException -> TASK_NOT_ACCEPTABLE
             is InvalidAgentRequestException -> INVALID_AGENT_REQUEST
             is AgentNotFoundException -> AGENT_NOT_FOUND
             is AgentNotRegisteredException -> AGENT_NOT_REGISTERED

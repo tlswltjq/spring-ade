@@ -24,7 +24,8 @@ class PromptWriter(
             .filter { if (issue.isCreatedByServer) it.isCreatedByServer else it.author.trusted }
 
         return buildString {
-            appendLine(rules(task))
+            appendLine(rules(task, hasNoChange = fix == null))
+            if (fix == null) appendNoChange()
             appendAsking(consultation)
             appendAnswers(consultation)
             // "아래의 일"은 이어서 나오는 CI 고치기나 댓글로 시킨 것, 이슈의 일이다.
@@ -80,7 +81,7 @@ class PromptWriter(
     fun writeLeftConflict(task: Task): String =
         "# 충돌은 풀지 않는다\n\n이 PR은 기준 branch `${task.baseBranch}`와 충돌한다. submodule이 충돌해 서버가 합치지 못했고, 여기서는 풀 수 없다. 마지막 응답에 submodule이 충돌해 사람이 직접 합쳐야 한다고 적는다. 그 밖에 시킨 것이 있으면 한다.\n"
 
-    private fun rules(task: Task): String {
+    private fun rules(task: Task, hasNoChange: Boolean): String {
         val repository: TargetRepository = projectCatalog.getFor(task)
         return """
         GitHub 저장소 ${task.repo}의 작업을 하나 맡는다. 지금 폴더가 그 저장소이고, 기준 branch는 ${task.baseBranch}다.
@@ -90,7 +91,7 @@ class PromptWriter(
         - GitHub에는 접근할 수 없다. 필요한 이슈의 내용은 아래에 있다.
         - 이슈의 댓글 가운데 "서버에 시킨 말"은 사람이 작업을 맡기며 쓴 것이다. 이미 끝났거나 맡지 않은 것도 있다. 이번에 할 것은 "지시"에 있으므로 거기에 없는 것은 하지 않는다. "서버가 단 답"에 있는 분석의 제안도 같다.
         - ${describe(repository.runtime)}DB가 필요한 테스트도 여기서 돌릴 수 있다. Testcontainers가 띄우는 `mysql:8.4`만 된다. `docker` 명령과 다른 image는 쓸 수 없다.${describe(repository.checks)}
-        - 이미 되어 있어 바꿀 것이 없으면 파일을 고치지 않고 그 이유를 적는다.
+        - 이미 되어 있어 바꿀 것이 없으면 파일을 고치지 않고 그 이유를 적는다.${if (hasNoChange) " 적는 모양은 아래의 \"바꿀 것이 없을 때\"에 있다." else ""}
         - 마지막 응답에는 무엇을 왜 바꿨는지, 무엇으로 확인했는지 적는다. PR 본문에 들어간다.
 
         """.trimIndent()
@@ -113,6 +114,21 @@ class PromptWriter(
     }
 
     private fun quote(paths: List<String>): String = paths.joinToString(" ") { "`$it`" }
+
+    private fun StringBuilder.appendNoChange() {
+        appendLine(
+            """
+            # 바꿀 것이 없을 때
+
+            - 파일을 하나도 고치지 않고 끝낼 때만, 마지막 응답의 맨 끝에 아래의 모양을 한 번 쓴다. 하나라도 고쳤으면 쓰지 않는다.
+            - `result`는 셋 가운데 하나다. `ALREADY_DONE`은 시킨 일이 모두 지금의 코드에 이미 되어 있을 때다. 하나라도 되어 있지 않으면 쓰지 않고 그것을 한다. `EXPLAINED`는 묻거나 조사하는 이슈라 글로 답했을 때다. `UNSURE`는 바꿀 것이 없어 보이지만 확실하지 않을 때다.
+            - `ALREADY_DONE`이면 `evidence`에 그것이 되어 있는 곳을 `경로:줄 설명`으로 ${AgentNoChange.MAX_EVIDENCE}개까지 적는다. 저장소에 commit된 파일이어야 하고, 경로는 저장소의 맨 위에서 시작한다. 되어 있는지 확인하는 테스트가 있으면 그것도 적는다. 서버가 그 파일이 있는지 보고 거기에 맞는 검증을 돌린다.
+            - 근거가 없거나 검증이 실패하면 사람이 확인할 때까지 이 일을 기다리는 다른 작업은 시작하지 않는다.
+
+            """.trimIndent(),
+        )
+        appendLine("${AgentNoChange.EXAMPLE}\n")
+    }
 
     private fun StringBuilder.appendAsking(consultation: Consultation) {
         if (consultation.remaining == 0) {

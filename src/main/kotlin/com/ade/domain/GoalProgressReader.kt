@@ -57,6 +57,8 @@ class GoalProgressReader(
                 prior?.state == GoalIssueState.PERSON -> progress(GoalIssueState.PERSON)
                 else -> progress(GoalIssueState.RUNNING)
             }
+            // 확인하지 못한 것을 끝난 것으로 보고 뒤의 이슈를 시작하지 않는다. 까닭을 보고 다음 바퀴가 다시 정한다. 그전에 사람이 끝난 것으로 하면 끝난 것이다.
+            task.isUndecided -> progress(GoalIssueState.FAILED, describe(checkNotNull(task.noChange)))
             task.status == TaskStatus.NO_CHANGES -> progress(GoalIssueState.DONE)
             task.status == TaskStatus.FAILED && isRetryable(task.failureCause) && issue.retries < MAX_RETRIES -> progress(GoalIssueState.RETRY)
             pullRequest != null -> findProblem(task, pullRequest, work.merge, movedAt)?.let { progress(GoalIssueState.PERSON, "PR #${pullRequest.number}: $it") } ?: progress(GoalIssueState.RUNNING)
@@ -66,6 +68,9 @@ class GoalProgressReader(
             else -> progress(GoalIssueState.RUNNING)
         }
     }
+
+    private fun describe(noChange: NoChange): String =
+        listOfNotNull("바꾼 것 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "agent가 적은 까닭: $it" }).joinToString("\n")
 
     // 열린 PR이 저절로 병합되지 않을 까닭. 서버가 더 할 것이 있으면 null이다.
     private fun findProblem(task: Task, pullRequest: PullRequest, state: AutoMergeState?, movedAt: Instant?): String? {

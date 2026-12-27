@@ -472,7 +472,7 @@ class GoalCrashTest(
 
         override fun findByMark(repository: RepositoryRef, mark: String, since: Instant): Int? = issues.filterValues { it.startsWith(mark) }.keys.minOrNull()
 
-        override fun close(repository: RepositoryRef, number: Int) = crash.pass("이슈 닫기") { closed += number }
+        override fun close(repository: RepositoryRef, number: Int, done: Boolean) = crash.pass("이슈 닫기") { closed += number }
     }
 
     // commit하는 자리마다 실패할 수 있게 한다.

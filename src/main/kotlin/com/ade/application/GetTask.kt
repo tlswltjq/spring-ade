@@ -3,6 +3,7 @@ package com.ade.application
 import com.ade.domain.AutoMergeReader
 import com.ade.domain.GoalGate
 import com.ade.domain.IssueTitles
+import com.ade.domain.PriorTaskReader
 import com.ade.domain.ProjectGate
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
@@ -22,6 +23,7 @@ class GetTask(
     private val recordAccess: RecordAccess,
     private val taskReader: TaskReader,
     private val waitReader: WaitReader,
+    private val priorTaskReader: PriorTaskReader,
     private val pullRequestReader: PullRequestReader,
     private val taskFixReader: TaskFixReader,
     private val autoMergeReader: AutoMergeReader,
@@ -36,6 +38,7 @@ class GetTask(
         return TaskDetail(
             history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id], projectGate.findHold(history.task.repository),
             goalGate.isPlanOver(history.task),
+            waitingTasks = priorTaskReader.countWaiting(id),
         )
     }
 }

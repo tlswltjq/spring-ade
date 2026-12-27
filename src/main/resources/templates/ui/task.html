@@ -35,6 +35,8 @@
         <p class="go" th:if="${task.now.review != null}"><a id="review" class="button primary" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|Review PR #${task.now.review.number}|">Review PR #1</a></p>
       </section>
 
+      <th:block th:if="${task.noChange != null}"><th:block th:replace="~{ui/no-change :: panel(${task.noChange})}"></th:block></th:block>
+
       <section>
         <h2>Progress</h2>
         <ol class="flow">

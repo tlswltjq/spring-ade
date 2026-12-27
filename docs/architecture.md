@@ -77,10 +77,13 @@ stateDiagram-v2
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
 | 3 | `TaskInquirer` | agent의 마지막 응답에 질문이 있으면 적고 멈춘다. 아래로 가지 않는다. [사람에게 물을 때](#사람에게-물을-때)에 적었다 |
-| 4 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행하고, 무엇이 통과했고 무엇을 왜 실행하지 않았는지를 시도에 남긴다(`Verification`). 화면의 Evidence(`TaskEvidence`)가 이것을 쓴다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |
+| 4 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행하고, 무엇이 통과했고 무엇을 왜 실행하지 않았는지를 시도에 남긴다(`Verification`). 화면의 근거(`TaskEvidence`)가 이것을 쓴다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |
+| | `NoChangeExaminer` | 바뀐 파일이 없으면 agent가 든 근거(`AgentNoChange`)가 시작한 commit에 있는지 보고, `ChangeVerifier`로 그 파일들의 검증을 돌려 `NoChangeResult`를 정한다. 실패해도 agent를 다시 부르지 않는다 |
 | 5 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
 
-앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 그 작업이 `NO_CHANGES`거나 연 PR이 `MERGED`면 끝난 것이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
+바뀐 파일이 없다는 것은 검증을 돌리기 전에 시도에 적는다(`task_attempt.found_no_changes`). 검증하다 서버가 멈췄다 켜지면 검증이 남긴 파일을 agent가 고친 것으로 보지 않고 지운 뒤 다시 확인하고, push하지 않는다. 확인한 결과는 `NO_CHANGES`로 옮기는 transaction에서 함께 적는다.
+
+앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
 agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
 
@@ -297,6 +300,7 @@ flowchart TD
 - **이슈는 만들기 전에 적는다.** `issue_requested_at`을 적고 만들라고 하고, 답을 받으면 번호를 적는다. 때만 있고 번호가 없으면 만들어졌는지 모르는 것이다. 2분을 기다려 본문의 보이지 않는 표시로 찾고, 없을 때만 다시 만든다. 방금 만든 이슈는 GitHub의 목록에 늦게 나온다.
 - **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
+- **확인하지 못한 "바꿀 것이 없다"는 이룬 것이 아니다.** `GoalProgressReader`가 실패로 읽어 뒤의 이슈를 막고, 다음 바퀴의 나누는 agent가 그 이유를 읽는다. 이루지 못한 이슈는 `not_planned`로 닫는다.
 
 ## 이슈 분석
 
@@ -520,6 +524,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 저장하는 것은 전처럼 작업의 id 하나다 | `Remark`, `TaskSequencer` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
 | 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
+| 바꿀 것이 없다고 끝난 작업은 근거로 든 파일이 있고 맞는 검증이 실패하지 않아야 뒤의 작업을 시작한다. 맞는 검증이 없으면 시작하되 확인하지 못했다고 적는다 ([#237](https://github.com/tlswltjq/spring-ade/issues/237)) | 검증이 없는 저장소에서 늘 사람을 기다리게 하면 이어서 맡기는 뜻이 없다. agent의 말뿐이면 틀린 앞의 일 위에 뒤의 일을 쌓는다 | `NoChangeExaminer`, `NoChangeResult`, `TaskSql.UNDECIDED` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |
 | 분석의 결과를 이슈에 모두 적는다. 고르는 것은 화면에서 한다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | 화면은 서버를 켠 컴퓨터에서만 열린다. 댓글로 고르게 하면 번호와 답을 적는 문법이 생긴다 | `PullRequestWriter`, `IssueReporter` |
 | 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다 | `issue_watch`. 프로젝트면 `project`의 `watch_from` |

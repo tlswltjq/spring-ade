@@ -105,4 +105,6 @@ class TaskDetail(
     val hold: ProjectHold? = null,
     // Goal을 이슈로 나누는 작업인데 다시 해도 쓸 곳이 없다. 다시 맡길 수 없다(TaskRetrier).
     val isPlanOver: Boolean = false,
+    // 이 작업이 끝나기를 기다리는 작업의 수.
+    val waitingTasks: Int = 0,
 )

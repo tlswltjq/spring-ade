@@ -26,7 +26,8 @@ class TaskDeliverer(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // push하지 못하면 작업 공간을 지우지 않는다. agent가 고친 파일이 거기에만 있다.
-    fun deliver(claimed: ClaimedTask) {
+    // noChange가 있으면 push하지 않는다. 작업 공간에 바뀐 파일이 있어도 검증이 만든 것이다.
+    fun deliver(claimed: ClaimedTask, noChange: NoChange?) {
         val task: Task = claimed.task
         // 여기서부터는 취소를 받지 않는다. push한 뒤에는 PR을 닫으면 된다.
         if (!taskCanceler.close(task)) {
@@ -38,7 +39,9 @@ class TaskDeliverer(
             // push는 두 번 해도 commit이 둘 생기지 않는다.
             outageWaiter.run {
                 requireWritable(task)
-                if (fix == null) {
+                if (noChange != null) {
+                    false
+                } else if (fix == null) {
                     workspaceManager.push(task, pullRequestWriter.title(task))
                 } else if (workspaceManager.isPushed(task, fix)) {
                     // 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
@@ -72,7 +75,7 @@ class TaskDeliverer(
             workspaceCleaner.clean(fixFinisher.finish(task, if (hasChanges) FixResult.PUSHED else FixResult.NO_CHANGES))
             return
         }
-        val moved: Task = taskMover.move(task, if (hasChanges) TaskStatus.PUSHED else TaskStatus.NO_CHANGES)
+        val moved: Task = if (hasChanges) taskMover.move(task, TaskStatus.PUSHED) else taskMover.move(task, TaskStatus.NO_CHANGES, noChange = noChange ?: NOTHING_LEFT)
         // 결과는 GitHub에 있다. PR이 거절돼 FAILED가 된 뒤에 지우다 멈추면, 서버를 다시 켤 때 다시 쓸 결과로 보고 지우지 않는다.
         workspaceCleaner.clean(moved)
         if (hasChanges) pullRequestOpener.open(moved)
@@ -81,5 +84,10 @@ class TaskDeliverer(
     // agent가 도는 사이에 저장소를 볼 권한을 잃었을 수 있다.
     private fun requireWritable(task: Task) {
         if (!projectGate.isWritable(task.repository)) throw ProjectBlockedException()
+    }
+
+    companion object {
+        // 바뀐 파일은 있었는데 commit할 것이 없었다. 예: 줄바꿈만 바꿨고 저장소의 설정이 되돌린다.
+        private val NOTHING_LEFT = NoChange(NoChangeResult.UNCONFIRMED, "agent가 파일을 고쳤지만 commit할 내용이 남지 않았습니다.")
     }
 }

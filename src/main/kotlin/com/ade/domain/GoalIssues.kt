@@ -13,8 +13,8 @@ interface GoalIssues {
     // GitHub의 목록은 방금 만든 이슈를 늦게 보여 준다. 만들라고 한 뒤 바로 부르지 않는다.
     fun findByMark(repository: RepositoryRef, mark: String, since: Instant): Int?
 
-    // 이미 닫혔거나 없어진 이슈면 그대로 둔다.
-    fun close(repository: RepositoryRef, number: Int)
+    // 이미 닫혔거나 없어진 이슈면 그대로 둔다. done이 아니면 하지 않기로 한 것(not planned)으로 닫는다.
+    fun close(repository: RepositoryRef, number: Int, done: Boolean)
 }
 
 // GitHub가 거절했다. 예: 권한이 없거나 저장소가 이슈를 쓰지 않는다. 다시 해도 같을 수 있다.

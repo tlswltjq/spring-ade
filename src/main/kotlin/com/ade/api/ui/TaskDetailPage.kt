@@ -55,6 +55,8 @@ class TaskDetailPage(
     val waitsFor: PriorTaskLink?,
     // 앞의 작업이 멈춰 시작할 수 없으면 있다.
     val stop: StopDetail?,
+    // 바꾼 것 없이 끝났으면 서버가 어디까지 확인했는지. 확인하기 전에 끝난 작업이면 없다.
+    val noChange: NoChangePanel?,
     val instruction: String?,
     val agent: String?,
     val baseBranch: String,
@@ -106,6 +108,7 @@ class TaskDetailPage(
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
                 waitsFor = detail.wait?.after?.takeIf { waits }?.let { PriorTaskLink.of(it) },
                 stop = detail.wait?.stoppedBy?.takeIf { waits }?.let { StopDetail.of(it) },
+                noChange = noChange?.let { NoChangePanel.of(this, it, detail.waitingTasks, canAccept = detail.hold?.isWritable != false, times) },
                 instruction = instruction,
                 agent = agentName,
                 baseBranch = baseBranch,
@@ -460,7 +463,8 @@ class StopDetail(
         fun of(blocker: PriorTask) = StopDetail(
             id = blocker.task.id.value,
             reason = "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다.",
-            remedy = if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
+            remedy = if (blocker.task.isUndecided) "그 작업의 화면에서 근거를 보고 \"완료로 처리\"를 누르거나, ${if (blocker.task.scope == null) "그 이슈에 /ade로 " else ""}다시 맡기면 이어 갑니다. 그만둘 것이면 이 작업을 취소합니다."
+            else if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
             else "그 작업을 다시 맡겨 끝나면 이어 갑니다. 그만둘 것이면 이 작업을 취소하고 새로 맡깁니다.",
         )
     }
@@ -469,6 +473,7 @@ class StopDetail(
 // 뒤의 작업까지 멈추게 한 까닭. 목록과 상세가 같은 말을 쓴다.
 fun stopReasonOf(blocker: PriorTask): String = "앞의 작업(#${blocker.task.issueNumber}${blocker.task.scope?.let { " $it" }.orEmpty()})" + when {
     blocker.pullRequestState == PullRequestState.CLOSED -> "의 PR이 닫혔습니다"
+    blocker.task.isUndecided -> "이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다"
     blocker.task.status == TaskStatus.CANCELED -> "을 취소했습니다"
     else -> "이 실패했습니다"
 }

@@ -4,6 +4,8 @@ import com.ade.domain.ActiveTaskExistsException
 import com.ade.domain.AdeMode
 import com.ade.domain.FailureCause
 import com.ade.domain.GoalId
+import com.ade.domain.NoChange
+import com.ade.domain.NoChangeResult
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RevisionId
@@ -44,6 +46,12 @@ class TaskRepository(
             cancelState = "AVAILABLE",
             failureReason = task.failureReason,
             failureCause = task.failureCause?.name,
+            noChangeResult = task.noChange?.result?.name,
+            noChangeNote = task.noChange?.note,
+            noChangeReason = task.noChange?.reason,
+            noChangeEvidence = task.noChange?.evidence?.joinToString("\n"),
+            noChangeAcceptedBy = task.noChange?.acceptedBy,
+            noChangeAcceptedAt = task.noChange?.acceptedAt,
             prUrl = task.prUrl,
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
@@ -125,9 +133,18 @@ class TaskRepository(
             failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
             failureCause = task.failureCause?.name,
             prUrl = task.prUrl,
+            noChangeResult = task.noChange?.result?.name,
+            noChangeNote = task.noChange?.note,
+            noChangeReason = task.noChange?.reason,
+            noChangeEvidence = task.noChange?.evidence?.joinToString("\n"),
             fixNumber = task.fixNumber,
             updatedAt = task.updatedAt,
         ) == 1
+    }
+
+    // 바꿀 것이 없다고 끝났지만 확인되지 않은 작업을 사람이 끝난 것으로 한다. 그런 작업이 아니면 그대로 둔다.
+    fun acceptNoChange(id: TaskId, by: String?, at: Instant) {
+        taskJpaRepository.acceptNoChange(id.value, by, at)
     }
 
     // 지금까지의 시도가 쓴 금액을 작업의 상한에서 세지 않게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
@@ -197,6 +214,9 @@ class TaskRepository(
         kind = TaskKind.valueOf(kind),
         goalId = goalId?.let { GoalId(it) },
         failureCause = failureCause?.let { FailureCause.valueOf(it) },
+        noChange = noChangeResult?.let {
+            NoChange(NoChangeResult.valueOf(it), noChangeNote.orEmpty(), noChangeReason, noChangeEvidence?.lines()?.filter { line -> line.isNotEmpty() }.orEmpty(), noChangeAcceptedBy, noChangeAcceptedAt)
+        },
     )
 
     companion object {
