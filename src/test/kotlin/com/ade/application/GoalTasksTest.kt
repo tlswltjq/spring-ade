@@ -615,6 +615,10 @@ class GoalTasksTest(
         assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
         assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
         assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
+        // 그사이 새 commit이 더해졌으면 앞의 commit을 보고 넘긴 까닭은 지운다.
+        push(tasks.indexOf(waiting.single()) + 1)
+        track()
+        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(waiting.single()))
     }
 
     @Test
