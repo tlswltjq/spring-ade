@@ -675,6 +675,7 @@ class ProjectPageTest(
     @DisplayName("이슈의 화면에서 작업과 분석을 맡긴다. 같은 화면에서 두 번 보내면 한 번만 접수한다")
     fun submitsFromIssue() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3, isGoal = true))
@@ -684,6 +685,9 @@ class ProjectPageTest(
         val form = PageForm(page, "task-submit")
         assertFalse(form.isDisabled)
         assertEquals("kotlin-backend", form.fields["agent"])
+        // 읽기만 하는 에이전트는 고를 수 없다.
+        assertEquals(listOf("kotlin-backend"), form.choices("agent"))
+        assertFalse("reader" in client.get("/ui/projects/${project.id.value}/settings").html)
         assertEquals(listOf("", prior), form.choices("after"))
 
         val submitted: String = click(page, "task-submit", "instruction" to "첫 줄\r\n둘째 줄", "scope" to "auth").location()
@@ -738,6 +742,7 @@ class ProjectPageTest(
     @DisplayName("거절되면 적은 값과 key를 두고 이유를 보여 준다")
     fun keepsRejectedWork() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
@@ -746,6 +751,7 @@ class ProjectPageTest(
             arrayOf("scope" to "Auth!") to "400 Scope는 영문 소문자",
             arrayOf("instruction" to "가".repeat(4001)) to "400 Scope는 영문 소문자",
             arrayOf("agent" to "none") to "422 맡을 에이전트를 고릅니다.",
+            arrayOf("agent" to "reader") to "422 이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나",
             arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 뒤에는 이을 수 없습니다.",
         ).forEach { (changes, expected) ->
             val rejected: Page = click(page, "task-submit", *changes)

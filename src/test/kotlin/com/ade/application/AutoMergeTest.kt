@@ -38,6 +38,7 @@ import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
+import com.ade.domain.TaskWait
 import com.ade.domain.Viewer
 import com.ade.testAgent
 import java.time.Instant
@@ -116,7 +117,9 @@ class AutoMergeTest(
         ciRuns.reset()
         revertBranches.reset()
         comments.reset()
-        listOf(AUTHOR, REVIEWER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        // ReadOnlyAgentRegistrar가 만드는 것처럼 읽기만 한다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
         pullRequests.read = { number -> snapshot(number) }
         pullRequests.merge = { number -> heads[number] = "merged"; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
@@ -370,6 +373,8 @@ class AutoMergeTest(
     @Test
     @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
     fun refusesToReview() {
+        // 코드를 고칠 도구도 있으면 구현도 맡을 수 있다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main"))
         val project: Project = testProjects.create(viewer)
         val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, null)).task.id
         runNextTask.execute()
@@ -618,6 +623,23 @@ class AutoMergeTest(
     }
 
     // 맡긴 일을 스스로 병합하는 데까지 한다.
+    @Test
+    @DisplayName("읽기만 하는 에이전트에 전에 맡긴 구현은 까닭을 보이며 기다리고, 그 에이전트가 맡는 병합 전 리뷰를 막지 않는다")
+    fun reviewsWhileReadOnlyAgentHoldsTask() {
+        val project: Project = turnOn()
+        val stuck: TaskId = submit(project, issue = 1)
+        jdbcClient.sql("update task set agent_name = ?, updated_at = '2026-01-01' where id = ?").params(REVIEWER, stuck.value).update()
+        val reviewed: TaskId = open(project, issue = 2)
+        track()
+        assertTrue(runNextTask.execute())
+        track()
+
+        assertEquals("MERGED", autoMerge(reviewed).substringBefore(" "))
+        assertEquals("QUEUED", status(stuck))
+        val wait: TaskWait? = getTask.execute(stuck, viewer).wait
+        assertEquals("false $REVIEWER", "${wait?.agentRegistered} ${wait?.readOnlyAgent}")
+    }
+
     private fun merge(project: Project, issue: Int): TaskId = open(project, issue).also {
         track()
         runNextTask.execute()

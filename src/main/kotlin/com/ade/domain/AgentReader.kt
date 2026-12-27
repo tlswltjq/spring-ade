@@ -19,7 +19,7 @@ class AgentReader(
     // 한 에이전트의 모든 버전. 새 것부터다.
     fun readVersions(name: String): List<RegisteredAgent> = agentRepository.findVersions(name).ifEmpty { throw AgentNotFoundException() }
 
-    // 작업을 맡길 때 적은 이름. 적지 않았으면 그 저장소의 기본 에이전트다. 등록되어 있지 않으면 AgentNotRegisteredException, 작업을 맡지 않는 실행기면 AgentNotSuitableException이다.
+    // 작업을 맡길 때 적은 이름. 적지 않았으면 그 저장소의 기본 에이전트다. 등록되어 있지 않으면 AgentNotRegisteredException, 작업을 맡지 않는 실행기거나 코드를 고칠 도구가 없으면 AgentNotSuitableException이다.
     fun resolveName(repository: TargetRepository, requested: String?): String =
         readFor(AgentWork.TASK, requested ?: repository.agent ?: defaults.taskFor(repository.name) ?: throw AgentNotRegisteredException()).profile.name
 
@@ -41,9 +41,10 @@ class AgentReader(
 
     // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
     // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.
+    // 접수하거나 이어 맡게 한 뒤에 도구를 빼 코드를 고칠 수 없게 된 에이전트는 건너뛴다. 코드를 고치지 않는 일(PLAN)이면 가리지 않는다.
     // 병합 전 리뷰는 정해 둔 에이전트만 맡는다. fallback을 따라가면 코드를 쓴 에이전트가 자기 것을 리뷰할 수 있다.
     fun findAllFor(task: Task): List<RegisteredAgent> {
-        val reviewer: String = findReviewer(task) ?: return nameOf(task)?.let { findChain(it) }.orEmpty()
+        val reviewer: String = findReviewer(task) ?: return nameOf(task)?.let { findChain(it) }.orEmpty().filter { !needsCodeChange(task) || it.profile.canChangeCode }
         return listOfNotNull(findForTask(reviewer))
     }
 
@@ -51,7 +52,10 @@ class AgentReader(
     fun findReviewer(task: Task): String? =
         if (task.fixNumber == 0) null else (taskFixRepository.findAll(task.id).find { it.number == task.fixNumber }?.cause as? FixCause.MergeReview)?.reviewer
 
-    // 작업을 맡는 에이전트의 마지막 버전. 등록되어 있지 않거나 작업을 맡지 않는 실행기면 null이다.
+    // 지금 하는 일이 코드를 고치는 일인지. 병합 전 리뷰와 Goal을 나누는 일은 읽기만 한다.
+    fun needsCodeChange(task: Task): Boolean = task.kind == TaskKind.CHANGE && findReviewer(task) == null
+
+    // 작업용 실행기를 쓰는 에이전트의 마지막 버전. 읽기만 하는 것도 있다. 등록되어 있지 않거나 작업을 맡지 않는 실행기면 null이다.
     fun findForTask(name: String): RegisteredAgent? = agentRepository.findLatest(name)?.takeIf { it.profile.executor.work == AgentWork.TASK }
 
     // 그 이름부터 fallback을 따라간다. 등록할 때 막지만, 동시에 등록하면 돌고 도는 연결이 생길 수 있다. 본 이름이 다시 나오면 멈춘다.
@@ -68,7 +72,7 @@ class AgentReader(
 
     private fun readFor(work: AgentWork, name: String): RegisteredAgent {
         val agent: RegisteredAgent = agentRepository.findLatest(name) ?: throw AgentNotRegisteredException()
-        if (agent.profile.executor.work != work) throw AgentNotSuitableException()
+        if (!agent.profile.takes(work)) throw AgentNotSuitableException()
         return agent
     }
 }

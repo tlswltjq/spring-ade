@@ -4,6 +4,7 @@ import com.ade.api.AgentRequest
 import com.ade.api.InvalidAgentRequestException
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
+import com.ade.domain.AgentWork
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.SelectionMode
@@ -100,7 +101,7 @@ class AgentFormPage(
             // 등록한 뒤에는 실행기를 바꿀 수 없다.
             executors = AgentExecutor.entries.filter { editing == null || it.name == form.executor }.map { Choice(it.name, "${it.label}: ${it.description}", it.name == form.executor) },
             selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
-            fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != editing }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
+            fallbacks = (listOf("") + (agents.filter { it.profile.takes(AgentWork.TASK) && it.profile.name != editing }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
                 .map { Choice(it, it.ifEmpty { "None (자원이 빌 때까지 기다린다)" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
             detailed = editing != null || rejected,

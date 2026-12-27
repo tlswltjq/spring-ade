@@ -51,16 +51,17 @@ class TaskClaimer(
         // 이어 갈 수 있는 작업은 자원이 없어도 꺼낸다.
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
-        val waiting: MutableSet<String?> = mutableSetOf()
+        // 하는 일도 함께 본다. 구현을 맡을 수 없는 에이전트도 리뷰는 할 수 있다.
+        val waiting: MutableSet<Pair<String?, Boolean>> = mutableSetOf()
         // 새 시도에 쓸 금액이 남지 않은 Goal. 이어 갈 수 있는 작업은 금액이 들지 않는다.
         val exhausted: MutableSet<GoalId> = mutableSetOf()
         for (task: Task in taskRepository.findReady()) {
-            val agentName: String? = agentReader.findReviewer(task) ?: task.agentName
-            if (agentName in waiting && task.id !in resumable) continue
+            val duty: Pair<String?, Boolean> = (agentReader.findReviewer(task) ?: task.agentName) to agentReader.needsCodeChange(task)
+            if (duty in waiting && task.id !in resumable) continue
             if (task.goalId in exhausted && task.id !in resumable && !goalGate.isAsked(task)) continue
             when (val claim: Claim = tryClaim(task.id)) {
                 is Claim.Claimed -> return claim.task
-                Claim.NoResource -> waiting += agentName
+                Claim.NoResource -> waiting += duty
                 is Claim.GoalExhausted -> exhausted += claim.id
                 Claim.Skipped -> {}
             }

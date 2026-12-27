@@ -34,6 +34,12 @@ data class AgentProfile(
         require(budgetUsd.signum() > 0 && budgetUsd <= MAX_BUDGET && budgetUsd.stripTrailingZeros().scale() <= 2) { "금액 상한이 올바르지 않습니다." }
     }
 
+    // 코드를 고칠 수 있는지. 아니면 읽기만 하는 일(병합 전 리뷰, Goal 나누기)만 맡는다.
+    val canChangeCode: Boolean get() = executor.canChangeCode(allowedTools)
+
+    // 그 일을 맡길 수 있는지. 작업은 코드를 고칠 수 있어야 한다.
+    fun takes(work: AgentWork): Boolean = executor.work == work && (work != AgentWork.TASK || canChangeCode)
+
     // 금액은 5와 5.00을 같게 본다.
     fun hasSameContent(other: AgentProfile): Boolean =
         budgetUsd.compareTo(other.budgetUsd) == 0 && this == other.copy(budgetUsd = budgetUsd)
@@ -79,12 +85,18 @@ enum class AgentExecutor(
         SPRING_AI -> tool in AnalysisToolNames.ALL
     }
 
+    // 허용한 도구로 파일을 바꿀 수 있는지. 읽기만 한다고 아는 도구뿐일 때만 아니라고 한다. 모르는 도구까지 막으면 할 수 있는 일을 못 맡긴다.
+    fun canChangeCode(tools: List<String>): Boolean = work == AgentWork.TASK && !tools.all { READ_ONLY_TOOL.matches(it) }
+
     companion object {
         // 도구를 정해 두지 않은 실행기(CLAUDE_CLI, CODEX_CLI)의 기본값.
         // rm과 mv가 없으면 파일을 지우거나 옮기는 이슈를 끝내지 못한다. ./gradlew로 무엇이든 실행할 수 있어, 빼도 더 안전해지지 않는다. 경계는 container다.
         // 에이전트는 저장소에 묶이지 않아 README의 "실행 환경"에서 확인한 언어의 것을 모두 둔다. 설치하지 않은 명령은 실행되지 않는다.
         private val TASK_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
             listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
+
+        // 명령에 다른 명령이나 redirect를 이은 것은 넣지 않는다. find와 sed는 파일을 지우거나 고칠 수 있어 뺐다.
+        private val READ_ONLY_TOOL = Regex("(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite)(\\(.*\\))?|Bash\\((git (diff|log|show|status|blame|grep|ls-files|rev-parse)|ls|cat|head|tail|grep|rg|wc|stat|file|tree|pwd)([ :][^;&|<>`$()]*)?\\)")
         private val CODEX_TOOL = Regex("Read|Edit|Write|Bash|Bash\\([^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+( [^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+)*( \\*)?\\)")
     }
 }

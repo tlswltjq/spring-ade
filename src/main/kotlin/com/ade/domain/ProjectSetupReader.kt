@@ -24,8 +24,8 @@ class ProjectSetupReader(
             verification = latest?.let { verificationRepository.findLatest(it.id) },
             profiles = setupProfiles.all,
             defaultRuntime = setupProfiles.default,
-            taskAgents = agents.filter { it.executor.work == AgentWork.TASK }.map { it.name },
-            analysisAgents = agents.filter { it.executor.work == AgentWork.ANALYSIS }.map { it.name },
+            taskAgents = agents.filter { it.takes(AgentWork.TASK) }.map { it.name },
+            analysisAgents = agents.filter { it.takes(AgentWork.ANALYSIS) }.map { it.name },
         )
     }
 
