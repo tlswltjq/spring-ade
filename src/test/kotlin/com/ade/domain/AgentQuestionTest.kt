@@ -1,7 +1,9 @@
 package com.ade.domain
 
+import java.time.Duration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -37,6 +39,41 @@ class AgentQuestionTest {
             "```ade-question\n$json", "    ```ade-question\r\n$json\r\n    ```", "~~~ade-question\n$json\n~~~", "``` ade-question\n$json\n```",
             "```kotlin\n닫지 않았다\n${block(json)}", "${block("""{"question": "앞의 질문"}""")}\n${block(json)}", "```kotlin\nval a = 1\n```\n${block(json)}\n```\n로그\n```",
         ).forEach { assertEquals("지난 토큰을 어떻게 할까?", read(it).content.question, it) }
+    }
+
+    // 멈추면 끝낸 일이 PR이 되지 못하고, 사람은 답할 것이 없는 질문을 받는다.
+    @Test
+    @DisplayName("표시를 말하기만 했거나 예로 들었으면 묻는 것이 아니다")
+    fun ignoresMention() {
+        listOf(
+            "설명을 고쳤다. ` ```ade-question ` 블록을 찾는 정규식도 바꿨다.\n\n확인했다.", "정하지 못한 것이 없어 ```ade-question``` 블록은 쓰지 않았다.\n\n- 테스트를 돌렸다",
+            "물을 것이 없어 ```ade-question 은 쓰지 않았다.", "여는 줄을 ```` ```ade-question ```` 로 바꿨다", "```kotlin\nval OPEN = \"```ade-question\"\n```\n끝", "`val OPEN = \"```ade-question\"`를 지웠다",
+            "| 파일 | 한 일 |\n|---|---|\n| a.kt | ```ade-question 을 찾는다 |", "> ````md\n> ${block(json).replace("\n", "\n> ")}\n> ````\n끝",
+        ).forEach { assertNull(AgentQuestion.read(it, JsonMapper()), it) }
+    }
+
+    @Test
+    @DisplayName("질문 뒤에 표시를 다시 말하거나 질문의 글에 표시가 들어 있어도 질문을 온전히 읽는다")
+    fun keepsWhole() {
+        assertEquals("지난 토큰을 어떻게 할까?", read("절반.\n${block(json)}\n위의 ```ade-question 블록에 답해 주면 이어 간다.").content.question)
+        listOf("```ade-question 모양을 바꿀까?", "```bash 를 쓸까?", "{ 하나만 둘까? \\\" }").forEach { text ->
+            val body = "{\"question\": \"$text\", \"options\": [\"a\", \"b\"]}"
+            listOf(block(body), "```ade-question $body\n```", "```ade-question $body```").forEach {
+                assertEquals("${text.replace("\\", "")} 2", read(it).content.let { content -> "${content.question} ${content.options.size}" }, it)
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("같은 표시가 끝없이 이어진 응답도 바로 읽는다")
+    fun readsLongResponse() {
+        val length = 1_000_000
+        listOf(
+            "`".repeat(length), "~".repeat(length), "```" + " ".repeat(length), " ".repeat(length), "> ".repeat(length / 2), "\n".repeat(length), "```\nabc\n```\n".repeat(length / 12), "~~~\n".repeat(length / 4),
+            "```ade-question\n".repeat(length / 16), "```ade-question {".repeat(length / 17), "```ade-question\n{\n".repeat(length / 18), "~~~\n```ade-question\n~~~\nx\n".repeat(length / 26),
+        ).forEach { text ->
+            assertTimeoutPreemptively(Duration.ofSeconds(5), { AgentQuestion.read(text, JsonMapper()) }, text.take(30))
+        }
     }
 
     // 읽지 못하고 지나치면 정하지 않은 채로 PR이 열린다.

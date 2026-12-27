@@ -53,15 +53,14 @@ sealed class InquiryRemark {
             return if (named.groupValues[2].isEmpty() && rest.firstOrNull()?.isWhitespace() == false) text else rest.trim()
         }
 
-        // GitHub의 알림에 email로 답하면 받은 글이 뒤에 붙는다. 인용(">") 뒤에 다른 말이 없을 때만 뗀다. 인용하고 그 아래에 답을 적기도 한다.
+        // GitHub의 알림에 email로 답하면 누가 언제 썼다는 줄과 받은 글이 뒤에 붙는다. 그 줄이 있을 때만 뗀다. 사람이 인용해 적은 것은 답의 일부다.
         private fun withoutQuotedMail(text: String): String {
             val lines: List<String> = text.lines()
             val quoted: Int = lines.indexOfFirst { it.startsWith(">") }
             if (quoted <= 0 || lines.drop(quoted).any { it.isNotBlank() && !it.startsWith(">") }) return text
             val written: String = lines.take(quoted).joinToString("\n").trimEnd()
-            // 누가 언제 썼다는 줄은 "보낸 사람 wrote:"처럼 끝나고, 길면 두 줄이 된다.
-            val header: Int = written.lastIndexOf("\n\n")
-            return if (written.endsWith(":") && header > 0) written.substring(0, header).trimEnd() else written
+            val header: MatchResult = MAIL_HEADER.find(written.takeLast(500)) ?: return text
+            return written.dropLast(header.value.length).trimEnd()
         }
 
         private fun read(inquiry: Inquiry, text: String): InquiryRemark {
@@ -85,6 +84,8 @@ sealed class InquiryRemark {
         // 번호 바로 뒤의 "."이나 ":"은 답에 넣지 않는다.
         private val NAMED = Regex("""^[Qq]([0-9]+)(?![0-9A-Za-z_])([.,:)])?""")
         private val NUMBER = Regex("[0-9]+")
+        // "On Sat, Dec 27, 2026 at 5:00 PM ... wrote:", "2026년 12월 27일 (일) 오후 5:00, ...님이 작성:". 길면 두 줄이 된다.
+        private val MAIL_HEADER = Regex("""\n[ \t]*(?:On [^\n]*\d{4}|\d{4}[년.\-/])[^\n]*(?:\n[^\n]*)?(?:wrote|작성):$""")
         private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+")
     }
 }

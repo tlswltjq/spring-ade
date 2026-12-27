@@ -165,7 +165,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 물은 것은 `inquiry`에 있다. 작업(`InquirySubject.OfTask`)만이 아니라 여러 작업을 이끄는 지시(`Goal`)도 물을 수 있어 작업의 table에 두지 않았다. 묻고 답하는 것은 모두 `InquiryDesk`를 거친다.
 
-- 작업의 agent는 마지막 응답에 정한 모양의 code block(` ```ade-question `)을 적어 묻는다. 언제 묻는지는 `PromptWriter`가 알려 준다. 읽는 것은 `AgentQuestion`이다. 여닫는 표시나 이름을 조금 다르게 적어도 찾고, 내용을 읽을 수 없으면 적은 그대로 묻는다. 버리면 정하지 않은 채로 PR이 열린다.
+- 작업의 agent는 마지막 응답에 정한 모양의 code block(` ```ade-question `)을 적어 묻는다. 언제 묻는지는 `PromptWriter`가 알려 준다. 읽는 것은 `AgentQuestion`이다. 여닫는 표시나 이름을 조금 다르게 적어도 찾되, 표시를 말하기만 한 것과 예로 든 것은 묻는 것이 아니다. 내용을 읽을 수 없으면 적은 그대로 묻는다. 버리면 정하지 않은 채로 PR이 열린다.
 - 물은 시도는 `SUCCEEDED`이고 버린 것(`rejected`)이다. 답이 오면 그 결과를 push하지 않고 새 시도를 시작하고, 서버를 다시 켜도 작업 공간을 지우지 않는다. `TaskPreparer`가 그 작업 공간을 이어 쓰고, 질문과 답, 앞의 agent의 응답을 prompt에 넣는다(`TaskHistory.findAskedBefore`). 횟수를 다 써 묻지 못했거나 답하지 않고 취소한 것을 다시 맡겨도 이어받고, 답을 듣지 못했다고 알려 준다. 고친 것이 없으면 작업 공간을 바로 지운다.
 - PR을 고칠 때, 그 PR을 만들며 받은 답은 배경으로만 넘긴다. 답은 바꿀 수 없으므로, 나중에 댓글로 시킨 말이 먼저다(`Consultation`).
 - 열린 질문을 알리는 댓글은 하루가 지나도 그만두지 않고 단다(`ReplySender`). 달지 못하면 사람이 물은 줄 모른다.
@@ -347,7 +347,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
-- **프로젝트, 작업, 질문의 차례로 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 프로젝트는 댓글의 답이 먼저 잠그고(`ProjectGate.lockReady`), 화면의 답도 이슈에 달 글을 적을 때 외래 키 때문에 잠근다. 그래서 화면의 답도 처음에 잠근다.
+- **프로젝트, 작업, 질문의 차례로 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 프로젝트는 댓글의 답이 먼저 잠그고(`ProjectGate.lockReady`), 화면의 답도 이슈에 달 글을 적을 때 외래 키 때문에 잠근다. 그래서 화면의 답과 취소(`TaskCanceler`)도 처음에 잠근다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.

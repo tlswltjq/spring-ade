@@ -84,6 +84,13 @@ class InquiryRemarkTest {
     @Test
     @DisplayName("email로 답하면 뒤에 붙는 받은 글은 뗀다. 인용한 아래에 답을 적었으면 그대로 둔다")
     fun dropsQuotedMail() {
+        val asIs: List<String> = listOf(
+            "둘 다 아니다.\n\n대신 이렇게 쓴다:\n> 다시 로그인하세요.", "토큰은 버린다.\n\n보일 문구:\n\n> 다시 로그인하세요.", "문구를 바꾼다.\n> 다시 로그인하세요.", "> 모두 버린다",
+        )
+        asIs.forEach { assertEquals("Q12 text $it", describe(remark("/ade Q12 $it"), listOf(inquiry(12)))) }
+
+        val korean = "\n\n2026년 12월 27일 (일) 오후 5:00, ade[bot] <someone@example.com>님이 작성:\n\n> **Q12. 답이 필요하다.**"
+        assertEquals("Q12 option 2", describe(remark("/ade Q12 2$korean"), listOf(inquiry(12))))
         val quoted = "\n\nOn Sat, Dec 27, 2026 at 5:00 PM ade[bot] <\nsomeone@example.com> wrote:\n\n> **Q12. 답이 필요하다.**\n>\n> ${"배경 ".repeat(1200)}\n"
         val open: List<Inquiry> = listOf(inquiry(12))
         assertEquals("Q12 option 2", describe(remark("/ade Q12 2$quoted"), open))

@@ -22,69 +22,106 @@ class AgentQuestion(
 
         private const val UNREADABLE = "agent가 물었지만 정해진 모양이 아니라 그대로 옮긴다. 아래의 글을 읽고 답한다."
 
-        // 묻는 표시. 줄의 어디에 있든, 이름을 조금 다르게 적었든 찾는다. 찾지 못하면 정하지 않은 채로 PR이 열린다.
-        private val TAG = Regex("""(`{3,}|~{3,})[ \t]*(?:json[ \t]+)?ade[-_]question(?![\w-])[ \t*`]{0,9}""", RegexOption.IGNORE_CASE)
-        private val FENCE_LINE = Regex("""\s{0,20}(`{3,}|~{3,})(.*)""")
-        private val QUOTE_MARK = Regex("""(?m)^[ \t]{0,9}>[ \t]?""")
+        // 묻는 표시. 이름을 조금 다르게 적어도 찾는다. 되짚지 않게 한다(+). 없으면 `가 길게 이어진 응답에서 끝나지 않는다.
+        private val TAG = Regex("""(?<![`~])(?:`{3,}+|~{3,}+)[ \t]{0,9}+(?:[a-z]{1,10}+[ \t]{1,9}+)?ade[-_ ]questions?+(?![\w-])""", RegexOption.IGNORE_CASE)
+        private val FENCE_LINE = Regex("""[ \t]{0,20}+(`{3,}+|~{3,}+)(.*)""")
+        private val CLOSING_LINE = Regex("""(?m)^[ \t]{0,20}+(?:`{3,}+|~{3,}+)[ \t]*+$""")
+        private val CLOSING = Regex("""\s{0,20}+(?:`{3,}+|~{3,}+)""")
 
-        fun isIn(response: String?): Boolean = response != null && findTag(response) != null
+        // 목록이나 강조 안에 적은 것도 줄의 처음이다.
+        private val LINE_START = Regex("""[\s*+\-.)0-9]*+""")
+        private val QUOTE_MARK = Regex("""(?m)^[ \t]{0,9}+>[ \t]?""")
+        private const val MAX_TAGS = 20
 
-        // 묻지 않았으면 null이다. 모양이 틀렸다고 버리지 않는다. 버리면 정하지 않은 채로 PR이 열린다.
+        fun isIn(response: String?): Boolean = response != null && findTags(normalize(response)).isNotEmpty()
+
+        // 묻지 않았으면 null이다. 내용의 모양이 틀렸다고 버리지 않는다. 버리면 정하지 않은 채로 PR이 열린다.
         fun read(response: String?, jsonMapper: JsonMapper): AgentQuestion? {
-            val tag: MatchResult = response?.let { findTag(it) } ?: return null
-            val start: Int = tag.groups[1]!!.range.first
-            // 한 줄에 다 적었으면 이름 바로 뒤의 `는 닫는 표시다.
-            val body: Int = tag.range.last + 1
-            val close: IntRange = findClose(response, body, tag.groupValues[1])
-            val text: String = response.substring(body, close.first).let { if (isQuoted(response, start)) it.replace(QUOTE_MARK, "") else it }.trim()
-            val notes: String = (response.substring(0, start) + response.substring(close.last + 1)).replace(Regex("\\n{3,}"), "\n\n").trim()
-            return AgentQuestion(parse(text, jsonMapper) ?: InquiryContent.of(UNREADABLE, background = text.ifEmpty { notes }), notes)
+            val text: String = normalize(response ?: return null)
+            val tags: List<IntRange> = findTags(text).ifEmpty { return null }
+            // 여럿이면 읽을 수 있는 마지막 것이다.
+            for (tag: IntRange in tags.takeLast(MAX_TAGS).asReversed()) {
+                val json: IntRange = findJson(text, tag.last + 1) ?: continue
+                val content: InquiryContent = parse(text.substring(json), jsonMapper) ?: continue
+                val end: Int = CLOSING.matchAt(text, json.last + 1)?.range?.last ?: json.last
+                return AgentQuestion(content, notesOf(text, tag.first, end + 1))
+            }
+            val tag: IntRange = tags.last()
+            val close: IntRange = CLOSING_LINE.find(text, tag.last + 1)?.range ?: text.length..<text.length
+            val raw: String = text.substring(tag.last + 1, close.first).trim()
+            val notes: String = notesOf(text, tag.first, close.last + 1)
+            return AgentQuestion(InquiryContent.of(UNREADABLE, background = raw.ifEmpty { notes }), notes)
         }
 
-        // 여럿이면 마지막 것이다. 더 길거나 다른 표시로 감싸 닫은 code block 안의 것은 예로 든 것이다. 응답 전체를 감쌌으면 예가 아니다.
-        private fun findTag(response: String): MatchResult? {
-            val examples: List<IntRange> = findExamples(response)
-            return TAG.findAll(response).lastOrNull { found -> examples.none { found.range.first in it } }
-        }
+        // 인용(">") 안에 적었어도 읽을 수 있게 그 표시는 뺀다.
+        private fun normalize(response: String): String = response.replace("\r\n", "\n").replace(QUOTE_MARK, "")
 
-        private fun findExamples(response: String): List<IntRange> {
-            val examples: MutableList<IntRange> = mutableListOf()
-            var opened: Pair<Int, String>? = null
-            var offset = 0
-            for (line: String in response.split("\n")) {
-                val fence: MatchResult? = FENCE_LINE.matchEntire(line.trimEnd('\r'))
-                if (fence != null) {
-                    val mark: String = fence.groupValues[1]
-                    val current: Pair<Int, String>? = opened
-                    if (current == null) {
-                        opened = offset to mark
-                    } else if (mark.first() == current.second.first() && mark.length >= current.second.length) {
-                        when {
-                            // 닫지 않은 code block 뒤에 물은 것이다.
-                            TAG.containsMatchIn(line) -> opened = offset to mark
-                            fence.groupValues[2].isBlank() -> {
-                                val range: IntRange = current.first..<offset + line.length
-                                // 묻는 표시로 연 것은 질문이다.
-                                if (!TAG.matchesAt(response, current.first + response.substring(current.first).indexOf(current.second)) && response.trim().length > response.substring(range).trim().length) examples += range
-                                opened = null
-                            }
+        private fun notesOf(text: String, start: Int, end: Int): String = (text.substring(0, start) + text.substring(end)).replace(Regex("\n{3,}+"), "\n\n").trim()
+
+        // 묻는 표시들. 더 길거나 다른 표시로 감싼 code block 안의 것은 예로 든 것이라 뺀다. 그 block이 응답의 끝까지면 agent가 답을 감싼 것이라 빼지 않는다.
+        private fun findTags(text: String): List<IntRange> {
+            val end: Int = text.trimEnd().length
+            val found: MutableList<IntRange> = mutableListOf()
+            // 지금 들어 있는 code block의 여는 표시와, 그것을 열기 전까지 찾은 수.
+            var opened: String? = null
+            var foundBefore = 0
+            var start = 0
+            while (start < end) {
+                val lineEnd: Int = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+                val line: String = text.substring(start, lineEnd)
+                val fence: MatchResult? = FENCE_LINE.matchEntire(line)
+                val mark: String? = fence?.groupValues?.get(1)
+                val rest: String = fence?.groupValues?.get(2).orEmpty()
+                val current: String? = opened
+                val couldClose: Boolean = mark != null && current != null && mark.first() == current.first() && mark.length >= current.length
+                val asking: List<IntRange> = TAG.findAll(line).map { it.range }.toList().takeLast(MAX_TAGS).filter { asks(text, line, it, lineEnd) }
+                when {
+                    couldClose && rest.isBlank() -> {
+                        if (lineEnd < end) while (found.size > foundBefore) found.removeLast()
+                        opened = null
+                    }
+                    asking.isNotEmpty() -> {
+                        asking.mapTo(found) { it.first + start..it.last + start }
+                        // 앞의 code block을 닫지 않고 물은 것이다. 묻는 표시로 연 block을 닫을 때는 빼지 않는다.
+                        if (mark != null && (current == null || couldClose)) {
+                            opened = mark.takeIf { it.take(3) !in rest }
+                            foundBefore = found.size
                         }
                     }
+                    mark != null && current == null && !(mark.startsWith("`") && "`" in rest) -> {
+                        opened = mark
+                        foundBefore = found.size
+                    }
                 }
-                offset += line.length + 1
+                start = lineEnd + 1
             }
-            return examples
+            return found
         }
 
-        // 닫는 표시. 이름을 적은 줄에서 닫았으면 그것이고, 아니면 표시만 있는 줄이다. JSON 안에 든 표시를 닫는 것으로 보지 않는다. 닫지 않았으면 끝까지다.
-        private fun findClose(response: String, body: Int, fence: String): IntRange {
-            val mark: String = Regex.escape(fence.take(1)) + "{${fence.length},}"
-            val lineEnd: Int = response.indexOf('\n', body).let { if (it < 0) response.length else it }
-            Regex("$mark[ \\t]*").findAll(response.substring(body, lineEnd)).lastOrNull()?.let { return it.range.first + body..it.range.last + body }
-            return Regex("(?m)^[ \\t>]{0,20}$mark[ \\t]*\\r?$").find(response, body)?.range ?: response.length..<response.length
+        // 표시를 말하기만 한 것("```ade-question``` 블록은 쓰지 않았다")이면 아니다. 그것으로 멈추면 끝낸 일이 PR이 되지 못한다.
+        private fun asks(text: String, line: String, tag: IntRange, lineEnd: Int): Boolean {
+            val rest: String = line.substring(tag.last + 1).trim(' ', '\t', '*')
+            if (rest.isEmpty() && LINE_START.matches(line.substring(0, tag.first))) return true
+            return rest.startsWith("{") || ("`" !in rest && text.substring(lineEnd, minOf(lineEnd + 100, text.length)).trimStart().startsWith("{"))
         }
 
-        private fun isQuoted(response: String, start: Int): Boolean = response.substring(response.lastIndexOf('\n', start) + 1, start).trimStart().startsWith(">")
+        // 표시 뒤에 처음 나오는 JSON object. 글 안에 든 괄호와 code block의 표시에 걸리지 않게 문자열을 가려 센다. 끝나지 않았으면 null이다.
+        private fun findJson(text: String, from: Int): IntRange? {
+            val start: Int = text.indexOf('{', from).takeIf { it >= 0 && CLOSING_LINE.find(text, from)?.let { close -> close.range.first < it } != true } ?: return null
+            var depth = 0
+            var inString = false
+            var index: Int = start
+            while (index < text.length) {
+                when (text[index]) {
+                    '\\' -> if (inString) index++
+                    '"' -> inString = !inString
+                    '{' -> if (!inString) depth++
+                    '}' -> if (!inString && --depth == 0) return start..index
+                }
+                index++
+            }
+            return null
+        }
 
         private fun parse(text: String, jsonMapper: JsonMapper): InquiryContent? {
             val json: JsonNode = try {
