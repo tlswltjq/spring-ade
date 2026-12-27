@@ -46,7 +46,7 @@ class InboxPage(
             val row: AnalysisRow = AnalysisRow.of(undecided.entry, times)
             val href = "/ui/analyses/${row.id}"
             // 제안 없이 질문만 낸 분석이다. 답을 모두 적어 두었으면 다시 분석하기만 하면 된다.
-            val actions: List<InboxAction> = if (undecided.entry.answerState == null) listOf(InboxAction.open("review", "Review", href)) else listOf(
+            val actions: List<InboxAction> = if (undecided.entry.answerState == null) listOf(InboxAction.open("review", "검토", href)) else listOf(
                 InboxAction.open("answer", if (undecided.entry.unanswered > 0) "답변" else "다시 분석", href), InboxAction.post("dismiss", "그만두기", "$href/dismiss"),
             )
             return InboxRow(

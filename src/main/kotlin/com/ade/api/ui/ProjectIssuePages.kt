@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.api.ProjectTaskBody
 import com.ade.domain.AnalysisEntry
+import com.ade.domain.AnswerState
 import com.ade.domain.GitHubSite
 import com.ade.domain.IssueWork
 import com.ade.domain.IssuesUnreadableException
@@ -43,13 +44,13 @@ class ProjectIssuesPage(
             )
         }
 
-        // 고를 것이 없을 때만 목록에서 바로 맡긴다. 기본 에이전트가 없으면 이슈를 열어 고른다.
-        private fun isReady(readiness: WorkReadiness): Boolean = readiness.obstacle == null && readiness.defaultAgent != null
+        // 고를 것이 없을 때만 목록에서 바로 맡긴다. 기본 에이전트가 없거나 쓸 자원이 없으면 이슈를 열어 고른다.
+        private fun isReady(readiness: WorkReadiness): Boolean = readiness.obstacle == null && readiness.defaultProblem == null
 
         private fun blockedOf(found: ProjectIssues): String? = when {
             found.issues.isEmpty() || isReady(found.taskReadiness) -> null
             found.taskReadiness.obstacle != null -> messageOf(found.taskReadiness.obstacle, found.project.state, "작업")
-            else -> "기본 에이전트를 정하지 않아 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다."
+            else -> defaultCauseOf(found.taskReadiness)?.let { "$it 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다." }
         }
 
         fun messageOf(failure: IssuesUnreadableException): String =
@@ -66,9 +67,11 @@ class IssueRow(
     val updated: Moment,
     // 맡길 수 없는 이슈면 그 이유.
     val note: String?,
-    // 새로 맡긴 것 몇 개만이다.
+    // 새로 맡긴 작업 몇 개와 마지막 분석.
     val works: List<IssueWorkLink>,
-    // 보여 주지 않은 것의 수.
+    // 분석이 여럿이면 모두 몇 개인지. 마지막 것에 정할 것이 없어도 앞의 것에 남아 있을 수 있다.
+    val analyses: IssueAnalyses?,
+    // 보여 주지 않은 작업의 수. 분석은 위에서 모두 센다.
     val more: Int,
     // 목록에서 바로 맡길 때 쓰는 key. 같은 화면에서 두 번 눌러도 한 번만 접수한다. 이미 작업이 있거나 맡길 수 없으면 없다.
     val key: String?,
@@ -77,13 +80,34 @@ class IssueRow(
         private const val MAX_WORKS = 3
 
         fun of(work: IssueWork, base: String, isReady: Boolean, times: Times): IssueRow = with(work.issue) {
-            val works: List<IssueWorkLink> = work.tasks.map { IssueWorkLink.of(it) } + work.analyses.take(1).map { IssueWorkLink.of(it) }
+            val latest: List<AnalysisEntry> = work.analyses.take(1)
+            // 작업이 많아도 마지막 분석은 보인다.
+            val works: List<IssueWorkLink> = work.tasks.take(MAX_WORKS - latest.size).map { IssueWorkLink.of(it) } + latest.map { IssueWorkLink.of(it) }
             IssueRow(
                 number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "목표의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { isAssignable },
-                works.take(MAX_WORKS), maxOf(works.size - MAX_WORKS, 0),
+                works, IssueAnalyses.of(work.analyses, "$base/$number"), more = work.tasks.size - (works.size - latest.size),
                 key = if (isReady && isAssignable && work.tasks.isEmpty()) WorkInput().key else null,
             )
         }
+    }
+}
+
+// 이슈 하나의 분석이 모두 몇 개인지.
+class IssueAnalyses(
+    val label: String,
+    // 이슈의 화면에서 분석을 모아 둔 곳.
+    val href: String,
+    // 정할 것이 남은 분석이 있으면 그 수.
+    val badge: Badge?,
+) {
+    companion object {
+        fun of(entries: List<AnalysisEntry>, issue: String): IssueAnalyses? {
+            val undecided: Int = entries.count { needsDecision(it) }
+            return if (entries.size < 2) null else IssueAnalyses("분석 ${entries.size}개", "$issue#analyses", if (undecided == 0) null else Badge("정할 것 ${undecided}개", "warning"))
+        }
+
+        // 사람이 정할 것이 남은 분석인지. 목록에서 세는 것(ProjectSql.UNDECIDED)과 같아야 한다.
+        private fun needsDecision(entry: AnalysisEntry): Boolean = entry.undecided > 0 || entry.answerState == AnswerState.WAITING
     }
 }
 
@@ -114,8 +138,7 @@ class ProjectIssuePage(
     val issueHref: String,
     val failure: String?,
     val taskForm: TaskWorkForm,
-    // 분석을 맡을 에이전트가 없으면 없다.
-    val analysisForm: AnalysisWorkForm?,
+    val analysisForm: AnalysisWorkForm,
     val tasks: ProjectTaskTable,
     val analyses: List<AnalysisRow>,
 ) {
@@ -134,8 +157,9 @@ class ProjectIssuePage(
                 failure = found.failure?.let { ProjectIssuesPage.messageOf(it) },
                 taskForm = TaskWorkForm(
                     blocked = blockedOf(found, found.taskReadiness, "작업"),
+                    blockedLink = blockedLinkOf(found, found.taskReadiness),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
-                    detailed = found.taskReadiness.defaultAgent.let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true,
+                    detailed = usableDefaultOf(found.taskReadiness).let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true,
                     priors = listOf(Choice("", "없음", input.task?.after.isNullOrEmpty())) +
                         found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) } +
                         // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
@@ -144,8 +168,15 @@ class ProjectIssuePage(
                     unsent = input.task != null,
                     key = input.key,
                 ),
-                analysisForm = if (found.analysisReadiness.agents.isEmpty() && input.analyst == null) null
-                else AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
+                analysisForm = AnalysisWorkForm(
+                    blocked = blockedOf(found, found.analysisReadiness, "분석"),
+                    blockedLink = blockedLinkOf(found, found.analysisReadiness),
+                    agents = if (found.analysisReadiness.agents.isEmpty() && input.analyst == null) emptyList() else agentsOf(found.analysisReadiness, input.analyst),
+                    // 맡길 수 없으면 그 이유만 보인다.
+                    note = noteOf(found.analysisReadiness).takeIf { blockedOf(found, found.analysisReadiness, "분석") == null },
+                    unsent = input.analyst != null,
+                    key = input.key,
+                ),
                 // 제목은 화면의 맨 위에 있다.
                 tasks = ProjectTaskTable(project.repository.name, found.tasks.map { TaskRow.of(it, site, times, showsTitle = false) }),
                 analyses = found.analyses.map { AnalysisRow.of(it, times) },
@@ -165,10 +196,23 @@ class ProjectIssuePage(
             }
         }
 
+        private fun blockedLinkOf(found: ProjectIssue, readiness: WorkReadiness): StepLink? = readiness.obstacle?.let { linkOf(it, found.project.state, found.project.id) }
+
+        // 이슈의 댓글로는 되지 않는 이유와, 고르면 안 되는 에이전트가 있는지.
+        private fun noteOf(readiness: WorkReadiness): String? = listOfNotNull(
+            defaultProblemOf(readiness)?.let { "$it 여기에서는 에이전트를 골라 맡길 수 있습니다." },
+            if (readiness.stuck.isEmpty()) null else "자원 없음이라고 적힌 에이전트는 쓸 자원이 없어 맡겨도 실행하지 못합니다.",
+        ).joinToString(" ").ifEmpty { null }
+
+        // 실행할 수 없는 기본 에이전트를 골라 두지 않는다. 사람이 고르게 한다.
+        private fun usableDefaultOf(readiness: WorkReadiness): String? = readiness.defaultAgent?.takeIf { it !in readiness.stuck }
+
         private fun agentsOf(readiness: WorkReadiness, chosen: String?): List<Choice> {
-            val selected: String? = chosen?.takeIf { it.isNotEmpty() } ?: readiness.defaultAgent
+            fun labelOf(name: String): String =
+                listOfNotNull("기본".takeIf { name == readiness.defaultAgent }, "자원 없음".takeIf { name in readiness.stuck }).let { if (it.isEmpty()) name else "$name (${it.joinToString()})" }
+            val selected: String? = chosen?.takeIf { it.isNotEmpty() } ?: usableDefaultOf(readiness)
             return (if (selected == null) listOf(Choice("", "선택", true)) else emptyList()) +
-                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (기본)" else it, it == selected) } +
+                readiness.agents.map { Choice(it, labelOf(it), it == selected) } +
                 // 고른 것이 없어졌어도 말없이 기본으로 바꾸지 않는다.
                 listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (등록 안 됨)", true) })
         }
@@ -180,6 +224,8 @@ class ProjectIssuePage(
 class TaskWorkForm(
     // 맡길 수 없으면 그 이유. 버튼을 누를 수 없게 한다.
     val blocked: String?,
+    // 이 이슈의 탓이 아니면 그것을 풀러 갈 곳.
+    val blockedLink: StepLink?,
     val agents: List<Choice>,
     // 고르거나 고른 것이 있으면 그 칸을 펼쳐 둔다.
     val detailed: Boolean,
@@ -194,7 +240,11 @@ class TaskWorkForm(
 
 class AnalysisWorkForm(
     val blocked: String?,
+    val blockedLink: StepLink?,
+    // 분석을 맡는 에이전트를 하나도 등록하지 않았으면 비어 있다. 이유만 보인다.
     val agents: List<Choice>,
+    // 고를 때 알아야 할 것.
+    val note: String?,
     val unsent: Boolean,
     val key: String,
 )

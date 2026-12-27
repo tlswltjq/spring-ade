@@ -1,7 +1,6 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
-import com.ade.storage.ProjectRepository
 import com.ade.storage.ProjectWorkRepository
 import org.springframework.stereotype.Component
 
@@ -9,11 +8,9 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class ProjectWorkReader(
-    private val projectRepository: ProjectRepository,
     private val projectWorkRepository: ProjectWorkRepository,
     private val taskSummaryReader: TaskSummaryReader,
-    private val agentReader: AgentReader,
-    private val agentResources: AgentResources,
+    private val workReadinessReader: WorkReadinessReader,
     private val issueList: IssueList,
     private val issueTitles: IssueTitles,
     private val autoMergeReader: AutoMergeReader,
@@ -37,8 +34,8 @@ class ProjectWorkReader(
 
     fun readOverview(project: Project) = ProjectOverview(
         summary = summarize(listOf(project)).single(),
-        tasks = readiness(project, AgentWork.TASK),
-        analyses = readiness(project, AgentWork.ANALYSIS),
+        tasks = workReadinessReader.read(project, AgentWork.TASK),
+        analyses = workReadinessReader.read(project, AgentWork.ANALYSIS),
         recentTasks = taskSummaryReader.readAll(projectWorkRepository.findTasks(project.id, stage = null, RECENT, offset = 0)),
         undecided = projectWorkRepository.findUndecided(project.id, RECENT),
     )
@@ -59,7 +56,7 @@ class ProjectWorkReader(
         val numbers: List<Int> = issues.map { it.number }
         val tasks: Map<Int, List<TaskSummary>> = tasksOf(project, numbers).groupBy { it.task.issueNumber }
         val analyses: Map<Int, List<AnalysisEntry>> = projectWorkRepository.findAnalyses(project.id, numbers).groupBy { it.analysis.issueNumber }
-        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty()) }, readiness(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
+        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty()) }, workReadinessReader.read(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
     }
 
     // GitHub를 부른다. 트랜잭션 안에서 부르지 않는다.
@@ -70,8 +67,8 @@ class ProjectWorkReader(
             project, number, issue, failure,
             tasks = tasksOf(project, listOf(number)),
             analyses = projectWorkRepository.findAnalyses(project.id, listOf(number)),
-            taskReadiness = readiness(project, AgentWork.TASK),
-            analysisReadiness = readiness(project, AgentWork.ANALYSIS),
+            taskReadiness = workReadinessReader.read(project, AgentWork.TASK),
+            analysisReadiness = workReadinessReader.read(project, AgentWork.ANALYSIS),
             priors = taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, MAX_PRIORS)),
         )
     }
@@ -83,30 +80,6 @@ class ProjectWorkReader(
     }
 
     private fun tasksOf(project: Project, numbers: List<Int>): List<TaskSummary> = taskSummaryReader.readAll(projectWorkRepository.findTasksOf(project.id, numbers))
-
-    private fun readiness(project: Project, work: AgentWork): WorkReadiness {
-        val agents: List<RegisteredAgent> = agentReader.readAll().filter { it.profile.executor.work == work }
-        val settings: ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
-        val default: String? = when (work) {
-            AgentWork.TASK -> settings?.agent ?: agentReader.defaults.taskFor(project.repository.name)
-            AgentWork.ANALYSIS -> settings?.analyst ?: agentReader.defaults.analysis
-        }
-        val obstacle: WorkObstacle? = when {
-            project.state != ProjectState.READY -> WorkObstacle.PROJECT_NOT_READY
-            agents.isEmpty() -> WorkObstacle.NO_AGENT
-            !hasResource(agents) -> WorkObstacle.NO_RESOURCE
-            else -> null
-        }
-        return WorkReadiness(obstacle, agents.map { it.profile.name }, default?.takeIf { name -> agents.any { it.profile.name == name } })
-    }
-
-    // 지금 비어 있는지는 보지 않는다. 비어 있지 않으면 기다렸다가 실행한다.
-    private fun hasResource(agents: List<RegisteredAgent>): Boolean = try {
-        agentResources.candidatesOfEach(agents)
-        true
-    } catch (_: AgentRejectedException) {
-        false
-    }
 
     // GitHub에 닿지 않아도 서버에 있는 것은 보여 줄 수 있게, 읽지 못한 이유를 돌려준다.
     private fun <T> readGitHub(read: () -> T): Pair<T?, IssuesUnreadableException?> = try {

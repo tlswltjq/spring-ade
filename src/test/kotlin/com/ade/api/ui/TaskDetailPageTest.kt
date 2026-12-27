@@ -101,7 +101,7 @@ class TaskDetailPageTest(
         attempt("att_2", 2, "INTERRUPTED")
         jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
         attempt("att_3", 3, "RUNNING")
-        assertEquals("토큰 1,000 , 예상 $1.50 실행 중인 시도는 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("토큰 1"))
+        assertEquals("토큰 1,000 , 예상 $1.50 실행 중인 것은 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("토큰 1"))
     }
 
     @Test

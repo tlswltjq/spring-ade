@@ -324,9 +324,9 @@ class AutoMergeTest(
             comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이름이 어색하다", FakePullRequests.OPENED_AT)
         }
         comments.remarks.clear()
-        expect("HELD 사람이 기준 branch를 합쳤습니다") { pullRequests.personMerges = 1 }
+        expect("HELD 사람이 기준 브랜치를 합쳤습니다") { pullRequests.personMerges = 1 }
         pullRequests.personMerges = 0
-        expect("ACTIVE 기준 branch의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
+        expect("ACTIVE 기준 브랜치의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
         expect("HELD CI가 취소") { ciRuns.status = { CiStatus.STOPPED } }
         expect("HELD CI가 돌지 않습니다") {
             ciRuns.status = { null }

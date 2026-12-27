@@ -15,6 +15,7 @@ import com.ade.domain.AnalysisFilter
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectId
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionRecord
@@ -45,10 +46,12 @@ class AnalysisPageController(
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
-    // page는 1부터 센다.
+    // page는 1부터 센다. project는 프로젝트의 id다. 볼 수 없는 프로젝트면 없는 것과 똑같이 404다.
     @GetMapping("/ui/analyses")
-    fun list(@RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model): String {
-        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1)
+    fun list(
+        @RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(required = false) project: String?, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model,
+    ): String {
+        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1, project?.ifBlank { null }?.let { ProjectId(it) })
         model.addAttribute("page", AnalysisListPage.of(getAnalysisBoard.execute(viewer, filter), filter, Times(clock)))
         return "ui/analyses"
     }
@@ -163,7 +166,7 @@ class AnalysisPageController(
         ErrorCode.QUESTION_ALREADY_ANSWERED -> "그사이 다르게 답한 질문이 있어 이번 답은 받지 않았습니다. 먼저 저장한 답을 따릅니다."
         ErrorCode.ANALYSIS_NOT_WAITING -> "그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼습니다. 이미 시작한 일에는 이 답이 전해지지 않습니다."
         ErrorCode.REPOSITORY_NOT_ALLOWED -> "지금은 이 저장소의 분석을 맡길 수 없습니다. 멈췄거나 막힌 프로젝트면 다시 시작한 뒤 누릅니다."
-        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "분석을 맡을 에이전트가 없습니다. Agents에서 등록한 뒤 다시 누릅니다."
+        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "분석을 맡을 에이전트가 없습니다. 에이전트 화면에서 등록한 뒤 다시 누릅니다."
         else -> explain(errorCode)
     }
 

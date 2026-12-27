@@ -1,15 +1,19 @@
 package com.ade.api.ui
 
 import com.ade.api.ErrorCode
+import com.ade.domain.AgentWork
+import com.ade.domain.DefaultAgentProblem
 import com.ade.domain.GitHubRepository
 import com.ade.domain.GitHubSite
 import com.ade.domain.LoginExpiredException
 import com.ade.domain.Project
+import com.ade.domain.ProjectId
 import com.ade.domain.ProjectNotFoundException
 import com.ade.domain.ProjectState
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskOrder
 import com.ade.domain.WorkObstacle
+import com.ade.domain.WorkReadiness
 
 // 프로젝트의 모든 화면 위에 함께 보여 줄 것.
 class ProjectHead(
@@ -70,6 +74,41 @@ fun messageOf(obstacle: WorkObstacle, state: ProjectState, work: String): String
     }
     WorkObstacle.NO_AGENT -> "${work}을 맡을 에이전트를 아직 등록하지 않았습니다."
     WorkObstacle.NO_RESOURCE -> "${work}을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고 서버를 다시 켭니다."
+}
+
+// 그 이유를 풀러 갈 곳. projectId는 프로젝트가 멈춘 것일 때만 쓴다. 없으면 프로젝트의 목록이다.
+fun linkOf(obstacle: WorkObstacle, state: ProjectState, projectId: ProjectId?): StepLink = when (obstacle) {
+    WorkObstacle.PROJECT_NOT_READY -> when {
+        projectId == null -> StepLink("프로젝트 보기", "/ui/projects")
+        state == ProjectState.DRAFT || state == ProjectState.VERIFYING -> StepLink("설정 보기", "/ui/projects/${projectId.value}/settings")
+        else -> StepLink("개요 보기", "/ui/projects/${projectId.value}")
+    }
+    WorkObstacle.NO_AGENT -> StepLink("에이전트 추가", "/ui/agents/new")
+    WorkObstacle.NO_RESOURCE -> StepLink("에이전트 보기", "/ui/agents")
+}
+
+// 화면에서는 에이전트를 골라 맡길 수 있어도, 이슈의 댓글로 시킨 일은 할 수 없는 이유. 할 수 있으면 null이다.
+fun defaultProblemOf(readiness: WorkReadiness): String? {
+    val command: String = when (readiness.work) {
+        AgentWork.TASK -> "/ade"
+        AgentWork.ANALYSIS -> "/ade 분석"
+    }
+    val result: String = if (readiness.defaultProblem == DefaultAgentProblem.NO_RESOURCE) "댓글로 시킨 것은 실행할 수 없습니다." else "댓글은 맡을 수 없습니다."
+    return defaultCauseOf(readiness)?.let { "$it 이슈의 $command $result" }
+}
+
+// 고르지 않으면 맡길 수 없는 까닭. 뒤에 할 수 없는 일을 이어 적는다.
+fun defaultCauseOf(readiness: WorkReadiness): String? {
+    val agent: String = when (readiness.work) {
+        AgentWork.TASK -> "기본 에이전트"
+        AgentWork.ANALYSIS -> "기본 분석 에이전트"
+    }
+    return when (readiness.defaultProblem) {
+        DefaultAgentProblem.NOT_CHOSEN -> "${agent}를 정하지 않아"
+        DefaultAgentProblem.NOT_REGISTERED -> "$agent(${readiness.configured})를 등록하지 않아"
+        DefaultAgentProblem.NO_RESOURCE -> "$agent(${readiness.configured})가 쓸 자원이 없어"
+        null -> null
+    }
 }
 
 // 프로젝트의 화면에서 거절된 이유. API의 설명에는 요청 본문의 이름이 있어 화면의 칸과 맞지 않는 것이 있다. 그런 것만 화면의 말로 바꾼다.
