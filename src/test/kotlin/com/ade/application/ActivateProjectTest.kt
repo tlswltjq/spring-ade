@@ -101,6 +101,24 @@ class ActivateProjectTest(
     }
 
     @Test
+    @DisplayName("다시 시작하는 화면을 연 뒤에 새 설정을 적용했거나 저장했으면 거절한다. 화면에 적힌 것과 다른 설정으로 시작하지 않는다")
+    fun resumesOnlyShownSettings() {
+        val shown: Project = createProject(ProjectState.PAUSED)
+        val verified: ProjectRevision = verify(shown)
+        assertThrows(ProjectChangedException::class.java) { resumeProject.execute(viewer, shown.id, shown.version) }
+
+        activate(shown, verified)
+        pauseProject.execute(viewer, shown.id, get(shown).version)
+        assertThrows(ProjectChangedException::class.java) { resumeProject.execute(viewer, shown.id, shown.version) }
+        assertEquals("PAUSED ${verified.id}", get(shown).let { "${it.state} ${it.activeRevisionId}" })
+
+        // 멈춘 동안에는 적용하지 않은 새 설정이 확인을 통과했어도 쓰던 설정으로 시작한다.
+        verify(shown)
+        resumeProject.execute(viewer, shown.id, get(shown).version)
+        assertEquals("READY ${verified.id}", get(shown).let { "${it.state} ${it.activeRevisionId}" })
+    }
+
+    @Test
     @DisplayName("진행 중인 작업이 있으면 보관하지 않는다. 보관하면 확인도 그만두고, 되살리면 다시 활성화해야 일을 맡는다")
     fun archivesAndRestores() {
         val busy: Project = createProject(ProjectState.READY)
