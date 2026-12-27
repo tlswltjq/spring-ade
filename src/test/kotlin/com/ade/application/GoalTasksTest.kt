@@ -27,6 +27,7 @@ import com.ade.domain.GoalDesk
 import com.ade.domain.GoalHold
 import com.ade.domain.GoalNotRunnableException
 import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalProgressReader
 import com.ade.domain.GoalQuestions
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalSpending
@@ -92,6 +93,7 @@ class GoalTasksTest(
     @param:Autowired private val goalDesk: GoalDesk,
     @param:Autowired private val goalStopper: GoalStopper,
     @param:Autowired private val goalQuestions: GoalQuestions,
+    @param:Autowired private val goalProgressReader: GoalProgressReader,
     @param:Autowired private val goalSpending: GoalSpending,
     @param:Autowired private val goalAutoMerge: GoalAutoMerge,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
@@ -536,12 +538,63 @@ class GoalTasksTest(
         // GitHub의 답이 늦어도 같다.
         track(2)
         assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        // 옛 commit의 실패한 CI를 고치지도 않는다.
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+        assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
+        ciRuns.status = { CiStatus.PASSED }
         sendReplies.execute()
         assertEquals(emptyList<String>(), comments.written.toList())
 
         jdbcClient.sql("update task_fix set finished_at = finished_at - interval 1 hour").update()
         track()
         assertEquals("HELD ${AutoMergeState.CONFLICTED}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("PR을 읽는 사이에 충돌이 없어져 풀기를 그만뒀으면, 읽어 둔 충돌을 보고 사람에게 넘기지 않는다")
+    fun waitsAfterDroppedFix() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        conflicted += 1
+        track()
+        assertEquals("QUEUED", status(task))
+        pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
+        trackPullRequests.execute()
+        assertEquals(listOf("CONFLICT ${commit(1)} DROPPED"), fixes(task))
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
+    @DisplayName("사람에게 넘긴 PR을 사람이 시켜 고쳤으면, 새 commit을 다시 보기 전까지 앞에서 넘긴 까닭으로 Goal이 묻지 않는다")
+    fun forgetsHeldAfterFix() {
+        val goal: Goal = goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        ciRuns.status = { CiStatus.STOPPED }
+        val task: TaskId = open(1)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD CI가 취소됐거나"), autoMerge(task))
+        assertEquals("PERSON", progress(goal))
+        // 넘긴 지 오래됐어도 방금 고친 것은 오래 멈춘 것이 아니다.
+        jdbcClient.sql("update auto_merge set head_since = head_since - interval 5 hour").update()
+
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", OPERATOR), "/ade 다시 해 줘", Instant.now())
+        changedAt[1] = Instant.now()
+        track()
+        assertEquals("QUEUED RUNNING", "${status(task)} ${progress(goal)}")
+        runNextTask.execute()
+        assertEquals(listOf("REVIEW ${commit(1)} PUSHED"), fixes(task))
+        assertTrue(autoMerge(task).startsWith("HELD "), autoMerge(task))
+        assertEquals("PR_OPENED RUNNING", "${status(task)} ${progress(goal)}")
+
+        // 새 commit도 넘겼으면 묻는다.
+        push(1)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD CI가 취소됐거나"), autoMerge(task))
+        assertEquals("PERSON", progress(goal))
     }
 
     @Test
@@ -741,6 +794,9 @@ class GoalTasksTest(
             conflicted = if (number in calculating) null else number in conflicted, isDraft = false, "main", Mergeability.READY, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { isMerged },
         )
     }
+
+    // Goal의 하나뿐인 이슈가 어디까지 왔는지.
+    private fun progress(goal: Goal): String = goalProgressReader.read(goal).single().state.name
 
     private fun read(id: TaskId): Task = checkNotNull(taskRepository.find(id))
 

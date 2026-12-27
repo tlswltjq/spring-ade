@@ -50,7 +50,6 @@ class AutoMerger(
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
-        if (isBeforePush(id, now)) return
         val candidate = MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last)
         when (val obstacle: MergeObstacle? = advance(candidate)) {
             is MergeObstacle.Hold -> hold(candidate, obstacle)
@@ -69,13 +68,6 @@ class AutoMerger(
     private fun isUnchanged(last: AutoMergeState, now: PullRequestSnapshot, policy: AutoMergePolicy): Boolean =
         last.status == AutoMergeStatus.HELD && last.headCommit == now.headCommit && last.policyVersion == policy.version &&
             !now.updatedAt.isAfter(last.updatedAt) && last.updatedAt.isAfter(Instant.now(clock).minus(LOOK_ANYWAY))
-
-    // 서버가 commit을 더했는데 now가 그전의 PR이다. PR을 읽는 사이에 고치기가 끝났거나, GitHub의 답이 늦었다. 이미 푼 충돌을 보고 사람에게 넘기지 않게 다음에 본다.
-    // 사람이 그 commit으로 되돌렸을 수도 있어 끝없이 기다리지는 않는다.
-    private fun isBeforePush(id: TaskId, now: PullRequestSnapshot): Boolean {
-        val last: TaskFix = taskFixReader.findAll(id).lastOrNull() ?: return false
-        return last.result == FixResult.PUSHED && last.headCommit == now.headCommit && last.finishedAt?.isAfter(Instant.now(clock).minus(PUSH_LIMIT)) == true
-    }
 
     // 한 걸음을 뗀다. 상태를 이미 저장했거나 바꿀 것이 없으면 null이다. 값싼 것부터 본다. GitHub를 더 부르거나 AI를 쓰는 것은 뒤에 둔다.
     private fun advance(candidate: MergeCandidate): MergeObstacle? {
@@ -174,9 +166,6 @@ class AutoMerger(
     companion object {
         private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
-
-        // push한 commit이 GitHub의 PR에 보이기를 기다리는 시간. 대개 몇 초면 보인다.
-        private val PUSH_LIMIT: Duration = Duration.ofMinutes(5)
 
         private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
         private const val CONFLICTING = "기준 브랜치와 충돌합니다. GitHub가 PR에 충돌을 적기를 기다립니다."
