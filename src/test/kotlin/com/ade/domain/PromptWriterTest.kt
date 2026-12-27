@@ -167,6 +167,9 @@ class PromptWriterTest {
 
         listOf("# 함께 할 일: 기준 branch와의 충돌 풀기", "`git diff pr-base HEAD`", "branch `pr-head`", "\n```\nCONFLICT (content): Merge conflict in README.md\n```\n").forEach { assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt") }
         assertTrue("submodule이 충돌해 사람이 직접 합쳐야 한다" in promptWriter.writeLeftConflict(task()))
+        // 서버가 스스로 시작했으면 함께 할 일도, 읽을 댓글도 없다.
+        val alone: String = promptWriter.writeConflict(task(), MergeConflict("CONFLICT", emptyList()), alone = true)
+        assertTrue("# 할 일: 기준 branch와의 충돌 풀기" in alone && "이것만 한다" in alone && "/ade" !in alone, alone)
     }
 
     @Test
@@ -185,6 +188,20 @@ class PromptWriterTest {
         val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
         val headings: List<String> = promptWriter.write(task(), fix, CheckFailure("실패")).lines().filter { it.startsWith("# ") }
         assertEquals(listOf("# 스스로 정할 수 없을 때", "# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
+    }
+
+    @Test
+    @DisplayName("서버가 만든 이슈의 본문이 가리키는 것은 서버가 만든 것만 넣는다. 저장소의 다른 구성원이 쓴 글로 일을 시키지 못한다")
+    fun skipsPeopleReferencesOfCreatedIssue() {
+        fun created(number: Int, body: String) = Issue(number, "제목 $number", body, IssueAuthor("ade[bot]", "NONE", isServer = true), emptyList(), isCreatedByServer = true)
+        issues[12] = created(12, "#13과 #14를 본다")
+        issue(13, "구성원이 쓴 글", association = "MEMBER")
+        issues[14] = created(14, "앞에서 나눈 것")
+
+        val prompt: String = promptWriter.write(task())
+
+        assertFalse("구성원이 쓴 글" in prompt)
+        assertTrue("앞에서 나눈 것" in prompt)
     }
 
     private fun issue(number: Int, body: String, association: String = "OWNER", comments: List<IssueComment> = emptyList()) {

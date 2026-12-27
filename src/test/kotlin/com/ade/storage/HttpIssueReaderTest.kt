@@ -1,11 +1,23 @@
 package com.ade.storage
 
+import com.ade.domain.AdeMode
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.Goal
+import com.ade.domain.GoalId
+import com.ade.domain.GoalIssue
+import com.ade.domain.GoalIssueStatus
+import com.ade.domain.GoalLimits
+import com.ade.domain.GoalStatus
 import com.ade.domain.Issue
+import com.ade.domain.IssuePublication
+import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
+import com.ade.domain.RequestPolicy
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.UserId
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
+import java.math.BigDecimal
 import java.net.InetSocketAddress
 import java.sql.SQLNonTransientConnectionException
 import java.time.Duration
@@ -14,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -40,7 +53,11 @@ class HttpIssueReaderTest {
 
     // 있으면 DB에 닿지 않는다.
     private var disconnected: RuntimeException? = null
-    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies)
+
+    // 서버가 만든 이슈. 부르는 함수의 이름마다 돌려줄 것이다.
+    private var created: Map<String, Any> = emptyMap()
+    private val goals: GoalRepository = mock(GoalRepository::class.java) { call -> created[call.method.name.substringBefore('-')] }
+    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies, goals, RequestPolicy(AdeMode.APP, operatorId = 7))
 
     @BeforeEach
     fun start() {
@@ -108,6 +125,35 @@ class HttpIssueReaderTest {
         assertEquals(false, issue.author.trusted)
         assertEquals(0, issue.comments.size)
         assertEquals(1, authorizations.size)
+    }
+
+    @Test
+    @DisplayName("서버가 만든 이슈는 적어 둔 제목과 본문을 쓰고, 운영자의 댓글과 서버의 답만 넣는다")
+    fun readsCreatedIssue() {
+        val project = RepositoryRef("octo/sample", ProjectId("prj_1"))
+        responses["/repos/octo/sample/issues/12"] =
+            200 to """{"number":12,"title":"고친 제목","body":"남이 고친 본문","user":{"login":"ade[bot]","id":900},"author_association":"NONE"}"""
+        val comments: List<String> = listOf(7 to "운영자", 8 to "구성원", 900 to "답").map { (id, body) ->
+            """{"body":"$body","user":{"login":"user-$id","id":$id},"author_association":"${if (id == 900) "NONE" else "MEMBER"}","created_at":"2026-12-24T00:00:00Z"}"""
+        }
+        responses["$COMMENTS&page=1"] = 200 to "[${comments.joinToString(",")}]"
+        reply = "답"
+
+        // 적어 두지 않은 번호면 bot이 쓴 이슈일 뿐이다.
+        assertFalse(reader.find(project, 12)!!.author.trusted)
+        created = mapOf("findIssue" to GOAL_ISSUE, "findByIssue" to GOAL)
+        // 프로젝트가 아니면 묻지 않는다.
+        assertFalse(reader.find(SAMPLE, 12)!!.author.trusted)
+        val issue: Issue = reader.find(project, 12)!!
+        assertEquals("나눈 제목 나눈 본문 true true", "${issue.title} ${issue.body} ${issue.author.trusted} ${issue.isCreatedByServer}")
+        assertEquals(listOf("운영자", "답"), issue.comments.map { it.body })
+        assertTrue("남이" !in issue.trustedText() && "구성원" !in issue.trustedText())
+
+        created = mapOf("findByIssue" to GOAL)
+        assertEquals("지시의 첫 줄 지시의 첫 줄\n둘째 줄", reader.find(project, 12)!!.let { "${it.title} ${it.body}" })
+        // 지운 이슈는 적어 둔 것이 있어도 없다.
+        responses.remove("/repos/octo/sample/issues/12")
+        assertNull(reader.find(project, 12))
     }
 
     @Test
@@ -181,5 +227,9 @@ class HttpIssueReaderTest {
 
     companion object {
         private const val COMMENTS = "/repos/octo/sample/issues/12/comments?per_page=100"
+        private val GOAL = Goal(
+            GoalId("gol_1"), ProjectId("prj_1"), "지시의 첫 줄\n둘째 줄", "main", GoalStatus.ACTIVE, 1, GoalLimits(5, 20, BigDecimal(30)), emptyList(), IssuePublication.NONE, null, UserId("usr_1"), Instant.EPOCH, Instant.EPOCH, null,
+        )
+        private val GOAL_ISSUE = GoalIssue("gis_1", GOAL.id, 1, 1, "나눈 제목", "나눈 본문", null, IssuePublication.NONE, null, 0, GoalIssueStatus.OPEN, null, Instant.EPOCH)
     }
 }

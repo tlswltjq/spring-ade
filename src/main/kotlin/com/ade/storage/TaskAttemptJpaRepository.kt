@@ -31,6 +31,19 @@ interface TaskAttemptJpaRepository : JpaRepository<TaskAttemptEntity, String> {
     )
     fun sumCosts(taskId: String): BigDecimal
 
+    // 값이 빠진 모델이 있으면 끝까지 센 것이 아니다.
+    @Query(
+        """
+        select coalesce(sum(case when a.status <> 'RUNNING' and a.usage_complete and used.missing = 0 then coalesce(used.known, 0)
+                                 else greatest(coalesce(used.known, 0), coalesce(a.limit_usd, 0)) end), 0)
+          from task t join task_attempt a on a.task_id = t.id
+               join lateral (select sum(u.estimated_cost_usd) as known, count(*) - count(u.estimated_cost_usd) as missing from task_attempt_usage u where u.attempt_id = a.id) used
+         where t.goal_id = :goalId
+        """,
+        nativeQuery = true,
+    )
+    fun sumGoalCosts(goalId: String): BigDecimal
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         "update TaskAttemptEntity a set a.status = :status, a.failureReason = :failureReason, a.finishedAt = :finishedAt, a.chargedUsd = a.reservedUsd " +

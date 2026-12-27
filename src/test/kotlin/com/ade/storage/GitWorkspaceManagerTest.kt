@@ -100,6 +100,18 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("작업 공간이 시작한 commit은 그 뒤에 기준 branch가 바뀌거나 agent가 .git을 바꿔도 그대로다")
+    fun remembersStartCommit() {
+        val started: String = git.run(origin, "rev-parse", "develop").trim()
+        val task: Task = task("tsk_1")
+        val workspace: Workspace = manager.prepare(task)
+        commit("그 뒤에 바뀐 내용")
+        workspace.directory.resolve(".git").writeText("gitdir: /tmp/elsewhere")
+
+        assertEquals(started, manager.startCommit(task))
+    }
+
+    @Test
     @DisplayName("agent에게 보여 줄 git 저장소에는 시작한 commit만 있고, 고친 파일이 diff에 나온다")
     fun createsSeparateGitForAgent() {
         commit("하나 더")

@@ -86,6 +86,10 @@ class TaskAttemptEntity(
     @Column(name = "charged_usd", precision = 12, scale = 6)
     var chargedUsd: BigDecimal? = null,
 
+    // 이 시도가 쓸 수 있던 금액. 적기 전의 시도면 없다.
+    @Column(name = "limit_usd", precision = 12, scale = 6)
+    var limitUsd: BigDecimal? = null,
+
     @Column(name = "rejected", nullable = false)
     var rejected: Boolean = false,
 

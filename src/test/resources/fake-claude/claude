@@ -34,7 +34,32 @@ begin() { init; message msg_1; quota 0.41 allowed; }
 # 체험(demo/agent)은 시나리오를 자기 script로 대신한다. 위의 함수를 함께 쓴다.
 if [ -n "${FAKE_CLAUDE_SCRIPT:-}" ]; then . "$FAKE_CLAUDE_SCRIPT"; exit; fi
 
+# 글을 응답으로 낸다.
+answer() { local text="${1//\\/\\\\}"; text="${text//\"/\\\"}"; begin; result success false ",\"result\":\"${text//$'\n'/\\n}\""; }
+
+# 병합 전 리뷰면 무엇을 고치는 이슈든 병합해도 된다고 한다. 고치는 도구를 받지 않아야 한다.
+if grep -q 'VERDICT: MERGE' <<<"$prompt"; then
+    case "$allowed" in *Edit*|*Write*) echo "리뷰하는데 고치는 도구를 받았다: $allowed" >&2; exit 1 ;; esac
+    answer $'이슈대로 고쳤다.\nVERDICT: MERGE'
+    exit
+fi
+
 case "${scenario:-success}" in
+    # Goal을 나눈다. fake-claude.txt가 두 줄이면 끝난 것으로 보고, 아니면 차례로 할 이슈 둘로 나눈다. goal-asks면 먼저 묻는다.
+    goal|goal-asks)
+        case "$allowed" in *Edit*|*Write*) echo "나누는데 고치는 도구를 받았다: $allowed" >&2; exit 1 ;; esac
+        sleep 1.5
+        lines="$(cat fake-claude.txt 2>/dev/null | wc -l)"
+        requirements=""
+        grep -q '^# 정해 둔 요구 사항' <<<"$prompt" || requirements='"requirements": ["fake-claude.txt에 두 줄이 있다"], '
+        if [ "$scenario" = goal-asks ] && ! grep -q '^# 사람의 답' <<<"$prompt"; then
+            answer "{$requirements\"summary\": \"이름을 정해야 한다\", \"outcome\": \"QUESTION\", \"question\": {\"text\": \"파일의 이름을 무엇으로 할까\", \"options\": [\"그대로\", \"새 이름\"], \"recommended\": 1, \"reason\": \"이미 쓰고 있다\"}, \"findings\": [{\"requirement\": 1, \"met\": false}]}"
+        elif [ "$lines" -ge 2 ]; then
+            answer "{$requirements\"summary\": \"두 줄이 있다\", \"outcome\": \"DONE\", \"findings\": [{\"requirement\": 1, \"met\": true, \"evidence\": [\"fake-claude.txt:2 둘째 줄이 있다\"]}]}"
+        else
+            answer "나눴다. {$requirements\"summary\": \"둘로 나눴다\", \"outcome\": \"ISSUES\", \"findings\": [{\"requirement\": 1, \"met\": false}], \"issues\": [{\"title\": \"첫 줄을 더한다\", \"body\": \"한 줄을 더한다\", \"doneWhen\": [\"한 줄이 있다\"]}, {\"title\": \"둘째 줄을 더한다\", \"body\": \"한 줄을 더 더한다\", \"doneWhen\": [\"두 줄이 있다\"], \"after\": 1}]}"
+        fi
+        ;;
     success)
         begin
         echo "fake-claude가 고쳤다" >> fake-claude.txt

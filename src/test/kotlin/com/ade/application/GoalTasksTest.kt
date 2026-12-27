@@ -1,0 +1,618 @@
+package com.ade.application
+
+import com.ade.FakeAgentRunner
+import com.ade.FakeCheckRunner
+import com.ade.FakeCiRuns
+import com.ade.FakePullRequestComments
+import com.ade.FakePullRequests
+import com.ade.FakeWorkerConfiguration
+import com.ade.FakeWorkspaceManager
+import com.ade.MySqlTestConfiguration
+import com.ade.TestGoals
+import com.ade.TestLogin
+import com.ade.TestProjects
+import com.ade.domain.AgentJob
+import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentResult
+import com.ade.domain.AgentUsage
+import com.ade.domain.AutoMergePolicy
+import com.ade.domain.CiStatus
+import com.ade.domain.FailureCause
+import com.ade.domain.Goal
+import com.ade.domain.GoalAnswer
+import com.ade.domain.GoalAsk
+import com.ade.domain.GoalAutoMerge
+import com.ade.domain.GoalDesk
+import com.ade.domain.GoalHold
+import com.ade.domain.GoalNotRunnableException
+import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalQuestions
+import com.ade.domain.GoalRound
+import com.ade.domain.GoalSpending
+import com.ade.domain.GoalStatus
+import com.ade.domain.GoalStopper
+import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeConflict
+import com.ade.domain.MergeResult
+import com.ade.domain.Mergeability
+import com.ade.domain.ModelUsage
+import com.ade.domain.Project
+import com.ade.domain.ProjectBusyException
+import com.ade.domain.ProjectCatalog
+import com.ade.domain.ProjectState
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
+import com.ade.domain.Remark
+import com.ade.domain.RestorationSettler
+import com.ade.domain.Task
+import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
+import com.ade.domain.TaskNotRetryableException
+import com.ade.domain.TaskOrder
+import com.ade.domain.TaskRetrier
+import com.ade.domain.TaskSubmitter
+import com.ade.domain.Viewer
+import com.ade.storage.GoalRepository
+import com.ade.storage.TaskRepository
+import com.ade.testAgent
+import java.math.BigDecimal
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
+
+// Goal에 속한 작업을 언제 실행하고, 얼마까지 쓰고, 언제 병합하는지. agent와 GitHub는 가짜다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class, TestGoals::class)
+@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+class GoalTasksTest(
+    @param:Autowired private val testProjects: TestProjects,
+    @param:Autowired private val testGoals: TestGoals,
+    @param:Autowired private val projectCatalog: ProjectCatalog,
+    @param:Autowired private val goalRepository: GoalRepository,
+    @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val goalDesk: GoalDesk,
+    @param:Autowired private val goalStopper: GoalStopper,
+    @param:Autowired private val goalQuestions: GoalQuestions,
+    @param:Autowired private val goalSpending: GoalSpending,
+    @param:Autowired private val goalAutoMerge: GoalAutoMerge,
+    @param:Autowired private val taskSubmitter: TaskSubmitter,
+    @param:Autowired private val taskRetrier: TaskRetrier,
+    @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val saveAutoMerge: SaveAutoMerge,
+    @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
+    @param:Autowired private val getAutoMerge: GetAutoMerge,
+    @param:Autowired private val getTask: GetTask,
+    @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val archiveProject: ArchiveProject,
+    @param:Autowired private val runNextTask: RunNextTask,
+    @param:Autowired private val trackPullRequests: TrackPullRequests,
+    @param:Autowired private val sendReplies: SendReplies,
+    @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val agentRunner: FakeAgentRunner,
+    @param:Autowired private val checkRunner: FakeCheckRunner,
+    @param:Autowired private val workspaceManager: FakeWorkspaceManager,
+    @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val ciRuns: FakeCiRuns,
+    @param:Autowired private val comments: FakePullRequestComments,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    // 댓글로 시킬 수 있는 운영자다.
+    private val viewer: Viewer = testProjects.viewer()
+    private val project: Project by lazy { testProjects.create(viewer) }
+
+    // PR의 번호마다 마지막 commit이 몇 번째인지와, 사람이 마지막으로 바꾼 때.
+    private val versions: MutableMap<Int, Int> = mutableMapOf()
+    private val changedAt: MutableMap<Int, Instant> = mutableMapOf()
+    private val conflicted: MutableSet<Int> = mutableSetOf()
+    private val merged: MutableSet<Int> = mutableSetOf()
+    private val opened = AtomicInteger()
+    private val prompts: MutableList<String> = CopyOnWriteArrayList()
+
+    // 시도마다 쓸 수 있던 금액.
+    private val budgets: MutableList<String> = CopyOnWriteArrayList()
+
+    @BeforeEach
+    fun start() {
+        clean()
+        jdbcClient.sql("update project set state = 'ARCHIVED'").update()
+        agentRunner.reset()
+        checkRunner.reset()
+        workspaceManager.reset()
+        pullRequests.reset()
+        ciRuns.reset()
+        comments.reset()
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { versions[it] = 1 }}" }
+        pullRequests.read = { snapshot(it) }
+        pullRequests.merge = { merged += it; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        ciRuns.status = { CiStatus.PASSED }
+        answer(cost = "0.1")
+    }
+
+    // 같은 DB를 쓰는 다른 테스트에 남기지 않는다.
+    @AfterEach
+    fun clean() {
+        testGoals.clean()
+        listOf(
+            "restored_task", "restoration", "auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt",
+            "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+        ).forEach { jdbcClient.sql("delete from $it").update() }
+    }
+
+    @Test
+    @DisplayName("나눈 이슈의 작업은 누가 맡겨도 Goal의 것이고, Goal이 멈추거나 상한에 닿으면 꺼내지 않는다. 다른 작업은 그대로 한다")
+    fun claimsOnlyRunnable() {
+        val goal: Goal = goalWithIssues(1)
+        val task: TaskId = submit(1)
+        assertEquals(goal.id, read(task).goalId)
+
+        listOf(GoalStatus.LIMITED to GoalHold.LIMITED, GoalStatus.STOPPED to GoalHold.ENDED).forEach { (status, hold) ->
+            move(goal, status)
+            assertFalse(runNextTask.execute(), "$status")
+            assertEquals("QUEUED", status(task))
+            assertEquals(hold, getTask.execute(task, viewer).wait?.goal)
+        }
+        val other: TaskId = submit(50)
+        assertNull(read(other).goalId)
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED QUEUED", "${status(other)} ${status(task)}")
+
+        // 사람에게 묻는 동안에도 이미 맡긴 것은 한다.
+        move(goal, GoalStatus.ASKING)
+        assertNull(getTask.execute(task, viewer).wait)
+        runNextTask.execute()
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("꺼낼 것을 고른 뒤에 Goal을 멈췄으면 시작하지 않는다")
+    fun rechecksWhenClaiming() {
+        val goal: Goal = goalWithIssues(1)
+        val task: TaskId = submit(1)
+        val claimed: CompletableFuture<Boolean> = whileLocking(goal, GoalStatus.STOPPED) { runNextTask.execute() }
+
+        assertFalse(claimed.get(10, TimeUnit.SECONDS))
+        assertEquals("QUEUED", status(task))
+        assertEquals(emptyList<String>(), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("끝나거나 멈춘 Goal의 이슈를 사람이 새로 맡기면 따로 맡긴 작업이다. Goal이 맡기는 것은 받지 않는다")
+    fun submitsAfterEnd() {
+        val goal: Goal = goalWithIssues(1, 2, 3)
+        // 접수하는 사이에 멈춰도 같다.
+        val racing: CompletableFuture<TaskId> = whileLocking(goal, GoalStatus.STOPPED) { submit(1) }
+        assertNull(read(racing.get(10, TimeUnit.SECONDS)).goalId)
+        val task: TaskId = submit(2)
+        assertNull(read(task).goalId)
+        assertThrows(GoalNotRunnableException::class.java) { submit(3, goal) }
+        assertEquals(2, count("task"))
+        repeat(2) { assertTrue(runNextTask.execute()) }
+
+        // 상한에 닿은 것이면 받아 두고 기다린다.
+        move(goal, GoalStatus.LIMITED)
+        assertThrows(GoalNotRunnableException::class.java) { submit(3, goal) }
+        assertEquals(goal.id, read(submit(3)).goalId)
+        assertFalse(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("멈춘 Goal의 PR에는 서버가 스스로 고치기를 시작하지 않는다. 사람이 댓글로 시킨 것은 금액이 남지 않았어도 한다")
+    fun runsHumanRequest() {
+        val goal: Goal = goalWithIssues(1, budget = "1.05")
+        val task: TaskId = open(1)
+        assertTrue(goalSpending.isExhausted(goal))
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+        move(goal, GoalStatus.STOPPED)
+        track(3)
+        assertEquals("PR_OPENED 0", "${status(task)} ${count("task_fix")}")
+        assertEquals(0, ciRuns.reads)
+
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", OPERATOR), "/ade 이름을 바꿔 줘", Instant.now())
+        changedAt[1] = Instant.now()
+        jdbcClient.sql("update pull_request set comments_read_at = null").update()
+        track()
+        assertEquals("QUEUED", status(task))
+        assertNull(getTask.execute(task, viewer).wait)
+        budgets.clear()
+        assertTrue(runNextTask.execute())
+        // 사람이 새로 시킨 것이라 작업의 금액도 새로 센다.
+        assertEquals("PR_OPENED 5", "${status(task)} ${budgets.single()}")
+        assertEquals(listOf("REVIEW PUSHED"), rows("select concat(kind, ' ', result) from task_fix"))
+        // 쓴 금액은 Goal의 것으로 센다.
+        assertAmount("0.2", goalSpending.spentUsd(goal.id))
+    }
+
+    @Test
+    @DisplayName("시도마다 작업과 Goal 가운데 적게 남은 만큼만 쓰게 한다. 얼마를 썼는지 모르면 쓸 수 있던 만큼 쓴 것으로 보고, 남지 않으면 실패로 끝내지 않고 기다린다")
+    fun limitsByGoal() {
+        val goal: Goal = goalWithIssues(1, 2, 3, budget = "8")
+        answer(cost = "4.5")
+        open(1)
+        assertAmount("4.5", goalSpending.spentUsd(goal.id))
+
+        // 얼마를 썼는지 알려 주지 않는다. 실행하는 동안에도 상한만큼 쓴 것으로 센다.
+        var whileRunning = BigDecimal.ZERO
+        answer(cost = null) { whileRunning = goalSpending.spentUsd(goal.id) }
+        open(2)
+        assertEquals(listOf("5", "3.5"), budgets)
+        assertAmount("8", whileRunning)
+        assertAmount("8", goalSpending.spentUsd(goal.id))
+
+        val waiting: TaskId = submit(3)
+        repeat(2) { assertFalse(runNextTask.execute()) }
+        assertEquals("QUEUED LIMITED", "${status(waiting)} ${getTask.execute(waiting, viewer).wait?.goal}")
+        // Goal이 아닌 작업은 앞의 것이 기다려도 한다.
+        open(50)
+
+        val extended: Goal = checkNotNull(goalRepository.find(goal.id)).let { it.copy(limits = it.limits.copy(budgetUsd = BigDecimal("16"))) }
+        goalRepository.update(extended)
+        // agent를 띄우지 못했으면 쓰지 않은 것이다.
+        workspaceManager.onRemove = {}
+        pullRequests.find = { error("읽지 못했다") }
+        assertTrue(runNextTask.execute())
+        assertEquals("FAILED PREPARATION", "${status(waiting)} ${read(waiting).failureCause}")
+        assertAmount("8", goalSpending.spentUsd(goal.id))
+        pullRequests.find = { null }
+        assertNull(retryTask.execute(waiting, viewer).failureCause)
+
+        // 사람이 다시 맡겨 작업의 금액을 새로 세도 Goal은 모두 센다.
+        answer(cost = "1", outcome = AgentOutcome.FAILED)
+        runNextTask.execute()
+        assertEquals(FailureCause.AGENT, read(waiting).failureCause)
+        retryTask.execute(waiting, viewer)
+        assertAmount("9", goalSpending.spentUsd(goal.id))
+    }
+
+    @Test
+    @DisplayName("함께 시작한 두 시도가 Goal에 남은 금액을 저마다 다 쓰지 않는다. 도중에 끊긴 것은 상한만큼 쓴 것으로 센다")
+    fun sharesRemaining() {
+        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        val goal: Goal = goalWithIssues(1, 2, 3, budget = "7")
+        (1..3).forEach { submit(it) }
+        val running = CountDownLatch(2)
+        val finish = CountDownLatch(1)
+        answer(cost = "1") {
+            running.countDown()
+            finish.await(10, TimeUnit.SECONDS)
+        }
+        val workers: List<CompletableFuture<Boolean>> = (1..2).map { CompletableFuture.supplyAsync { runNextTask.execute() } }
+        assertTrue(running.await(10, TimeUnit.SECONDS))
+        assertEquals(listOf("2", "5"), budgets.sorted())
+        assertAmount("7", goalSpending.spentUsd(goal.id))
+        assertFalse(runNextTask.execute())
+        finish.countDown()
+        workers.forEach { assertTrue(it.get(10, TimeUnit.SECONDS)) }
+        assertAmount("2", goalSpending.spentUsd(goal.id))
+
+        jdbcClient.sql("update task_attempt set status = 'INTERRUPTED', usage_complete = null where limit_usd = 2").update()
+        assertAmount("3", goalSpending.spentUsd(goal.id))
+    }
+
+    @Test
+    @DisplayName("Goal을 시작하며 켠 자동 병합은 Goal의 PR만 병합한다")
+    fun mergesOnlyGoalPullRequests() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val other: TaskId = open(50)
+        val task: TaskId = open(1)
+        track(2)
+        assertEquals("PR_OPENED QUEUED", "${status(other)} ${status(task)}")
+        runNextTask.execute()
+        track(3)
+        assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged)
+        assertNull(getTask.execute(other, viewer).autoMerge)
+
+        // 사람이 저장하면 모든 PR의 규칙이 된다.
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertFalse(saveAutoMerge.execute(viewer, project.id, policy).goalOnly)
+        track()
+        assertEquals("QUEUED", status(other))
+    }
+
+    @Test
+    @DisplayName("리뷰를 통과한 뒤나 병합하기 바로 앞에서 Goal을 멈춰도 병합하지 않는다. 상한에 닿은 것은 계속하면 병합한다")
+    fun neverMergesStopped() {
+        val goal: Goal = goalWithIssues(1)
+        goalAutoMerge.prepare(viewer, project)
+        val task: TaskId = open(1)
+        track()
+        runNextTask.execute()
+        assertEquals("APPROVED", rows("select result from task_fix").single())
+
+        move(goal, GoalStatus.LIMITED)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("WAITING 이 PR이 속한 Goal이 상한에"), autoMerge(task))
+
+        move(goal, GoalStatus.ACTIVE)
+        // 규칙을 다 본 뒤, 병합을 시키기 바로 앞이다.
+        pullRequests.behind = { 0.also { move(goal, GoalStatus.STOPPED) } }
+        trackPullRequests.execute()
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        track(3)
+        sendReplies.execute()
+        assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(task))
+        assertEquals(1, comments.written.count { "Goal이 끝났거나 멈췄습니다" in it })
+        assertEquals(emptyList<String>(), pullRequests.merged)
+
+        pullRequests.behind = { 0 }
+        move(goal, GoalStatus.ACTIVE)
+        changedAt[1] = Instant.now()
+        track()
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("상한에 닿거나 멈춘 Goal의 PR은 병합할 자리를 쥐고 있지 않는다")
+    fun releasesSlot() {
+        val goal: Goal = goalWithIssues(1)
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true))
+        val task: TaskId = open(1)
+        val other: TaskId = open(50)
+        track()
+        assertEquals("QUEUED PR_OPENED", "${status(task)} ${status(other)}")
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(other))
+
+        move(goal, GoalStatus.LIMITED)
+        track()
+        assertEquals("QUEUED QUEUED", "${status(task)} ${status(other)}")
+        runNextTask.execute()
+        track()
+        assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰하다 멈춘 작업을 다시 맡겨 Goal에서 빠졌으면 사람에게 넘긴다. 다음 Goal의 PR이 병합될 자리를 쥐고 있지 않는다")
+    fun releasesSlotOfLeft() {
+        val goal: Goal = goalWithIssues(1)
+        goalAutoMerge.prepare(viewer, project)
+        val left: TaskId = open(1)
+        track()
+        goalStopper.stop(goal.id)
+        assertEquals("CANCELED", status(left))
+        retryTask.execute(left, viewer)
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED null", "${status(left)} ${read(left).goalId}")
+
+        testGoals.addIssue(testGoals.create(viewer, project, issueNumber = 200, round = 1), number = 1, issueNumber = 2)
+        val next: TaskId = open(2)
+        repeat(3) { track(); runNextTask.execute() }
+        assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
+        assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { "Goal에서 빠졌습니다" in it })
+    }
+
+    @Test
+    @DisplayName("Goal의 PR이 충돌하면 commit마다 한 번, max-fixes까지 스스로 푼다. 다른 PR의 충돌은 사람을 기다린다")
+    fun resolvesConflicts() {
+        val goal: Goal = goalWithIssues(1)
+        val other: TaskId = open(50)
+        val task: TaskId = open(1)
+        conflicted += setOf(1, 2)
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        prompts.clear()
+        // 고쳤지만 GitHub가 아직 앞의 commit을 준다. 같은 commit에서 다시 하지 않는다.
+        repeat(3) { track(); runNextTask.execute() }
+        assertEquals("PR_OPENED PR_OPENED", "${status(other)} ${status(task)}")
+        assertEquals(listOf("CONFLICT ${commit(2)} PUSHED"), fixes(task))
+        assertTrue("# 할 일: 기준 branch와의 충돌 풀기" in prompts.single() && "이것만 한다" in prompts.single() && "/ade" !in prompts.single(), prompts.single())
+
+        // 다른 PR이 병합돼 또 충돌했다. 두 번까지만 한다.
+        repeat(3) {
+            push(2)
+            track()
+            runNextTask.execute()
+        }
+        assertEquals(2, fixes(task).size)
+        // 푼 것은 commit에 있다. 충돌을 풀었어도 CI를 고칠 횟수는 줄지 않는다.
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+        conflicted.clear()
+        ciRuns.status = { CiStatus.FAILED }
+        repeat(3) {
+            push(2)
+            track()
+            runNextTask.execute()
+        }
+        assertEquals(listOf("CI", "CI"), fixes(task).drop(2).map { it.substringBefore(' ') })
+
+        // 멈춘 Goal이면 풀지 않는다.
+        jdbcClient.sql("delete from task_fix where kind = 'CONFLICT' and fix_number > 0").update()
+        move(goal, GoalStatus.STOPPED)
+        conflicted += 2
+        push(2)
+        track(2)
+        assertEquals("PR_OPENED 2", "${status(task)} ${fixes(task).size}")
+    }
+
+    @Test
+    @DisplayName("풀려고 보니 충돌이 없어졌으면 agent를 실행하지 않고 그만둔다")
+    fun dropsVanishedConflict() {
+        val goal: Goal = goalWithIssues(1)
+        val task: TaskId = open(1)
+        conflicted += 1
+        track()
+        runNextTask.execute()
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals("PR_OPENED", status(task))
+        assertEquals(listOf("CONFLICT ${commit(1)} DROPPED"), fixes(task))
+        assertAmount("0.1", goalSpending.spentUsd(goal.id))
+    }
+
+    @Test
+    @DisplayName("자동 병합은 사람이 정한 적이 없을 때만 켠다. 끈 것, 멈춘 것, 백업에서 되살려 알 수 없는 것은 그대로 둔다")
+    fun turnsOnOnlyUntouched() {
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertEquals("1 true true merge-reviewer", with(policy) { "$version $enabled $goalOnly $reviewer" })
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        assertEquals(1, getAutoMerge.execute(viewer, project.id).version)
+        val audits: List<String> = rows("select concat(action, ' ', detail) from project_audit where project_id = '${project.id.value}' and action like 'AUTO%'")
+        assertTrue(audits.single().startsWith("AUTO_MERGE_ON 1번째, Goal의 PR만"), audits.toString())
+
+        turnOffAutoMerge.execute(viewer, project.id)
+        assertFalse(goalAutoMerge.prepare(viewer, project))
+        assertEquals("2 false false", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled $goalOnly" })
+
+        val halted: Project = testProjects.create(viewer)
+        goalAutoMerge.prepare(viewer, halted)
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'CI가 실패했다', version = 2 where project_id = ?").param(halted.id.value).update()
+        assertFalse(goalAutoMerge.prepare(viewer, halted))
+
+        val restored: Project = testProjects.create(viewer)
+        jdbcClient.sql("insert into restoration (restored_at, settled_at) values (now(6), now(6))").update()
+        assertFalse(goalAutoMerge.prepare(viewer, restored))
+        assertEquals(0, getAutoMerge.execute(viewer, restored.id).version)
+    }
+
+    @Test
+    @DisplayName("백업에서 되살리면 끝나지 않은 Goal은 이어서 할지 묻는다. 이미 묻고 있던 것도 새로 묻는다")
+    fun asksAfterRestoration() {
+        val goals: List<Goal> = listOf(GoalStatus.ACTIVE, GoalStatus.LIMITED, GoalStatus.STOPPED).map { testGoals.create(viewer, project, it) }
+        val asking: Goal = testGoals.create(viewer, project)
+        transactionTemplate.executeWithoutResult { goalDesk.ask(checkNotNull(goalRepository.lock(asking.id)), GoalAsk("무엇을 쓸까요?", "", listOf("A", "B"), 1, "")) }
+        jdbcClient.sql("insert into restoration (restored_at) values (now(6))").update()
+        recoverInterruptedTasks.execute()
+
+        assertEquals(listOf("ASKING", "ASKING", "STOPPED", "ASKING"), (goals + asking).map { checkNotNull(goalRepository.find(it.id)).status.name })
+        assertTrue(goalQuestions.findAll(goals.last().id).isEmpty())
+        val asked: List<GoalAnswer> = goalQuestions.findAll(asking.id)
+        assertEquals(listOf(false, true), asked.map { it.isOpen })
+        assertTrue("되살렸습니다" in asked.last().question)
+    }
+
+    @Test
+    @DisplayName("끝나지 않은 Goal이 있는 프로젝트는 보관하지 않는다")
+    fun refusesToArchive() {
+        val paused: Project = testProjects.create(viewer, ProjectState.PAUSED)
+        val goal: Goal = testGoals.create(viewer, paused, GoalStatus.LIMITED)
+        assertThrows(ProjectBusyException::class.java) { archiveProject.execute(viewer, paused.id, paused.version) }
+        move(goal, GoalStatus.STOPPED)
+        archiveProject.execute(viewer, paused.id, paused.version)
+    }
+
+    @Test
+    @DisplayName("나누는 작업은 지금 바퀴의 것만 다시 맡긴다. 멈춘 Goal의 작업을 사람이 다시 맡기면 Goal에서 빼고, 서버가 다시 시키지는 못한다")
+    fun retriesWithinGoal() {
+        val goal: Goal = goalWithIssues(1, round = 2)
+        val plans: List<TaskId> = (1..2).map { round ->
+            val plan: TaskId = submit(100, goal, TaskKind.PLAN, scope = "goal-plan-$round")
+            goalRepository.appendRound(GoalRound(goal.id, round, plan, null, null, emptyList(), null, Instant.now(), null, null))
+            plan
+        }
+        jdbcClient.sql("update task set status = 'FAILED', failure_cause = 'AGENT'").update()
+        assertThrows(TaskNotRetryableException::class.java) { retryTask.execute(plans[0], viewer) }
+        assertEquals("FAILED", status(plans[0]))
+        assertNull(retryTask.execute(plans[1], viewer).failureCause)
+        goalRepository.updateRound(goalRepository.findRounds(goal.id).last().copy(outcome = GoalOutcome.DONE))
+        jdbcClient.sql("update task set status = 'FAILED'").update()
+        assertThrows(TaskNotRetryableException::class.java) { retryTask.execute(plans[1], viewer) }
+
+        val task: TaskId = submit(1)
+        jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(task.value).update()
+        move(goal, GoalStatus.STOPPED)
+        assertThrows(TaskNotRetryableException::class.java) { taskRetrier.retry(task) }
+        assertEquals("CANCELED", status(task))
+        assertNull(retryTask.execute(task, viewer).goalId)
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    private fun goalWithIssues(vararg issues: Int, budget: String = "30", round: Int = 1): Goal =
+        testGoals.create(viewer, project, budgetUsd = BigDecimal(budget), round = round).also { goal -> issues.forEach { testGoals.addIssue(goal, it, issueNumber = it) } }
+
+    private fun move(goal: Goal, status: GoalStatus) {
+        goalRepository.update(checkNotNull(goalRepository.find(goal.id)).copy(status = status, endedAt = Instant.now().takeIf { status.isEnded }))
+    }
+
+    // 다른 곳에서 Goal을 바꾸고 아직 commit하지 않은 사이에 action을 시작한다.
+    private fun <T> whileLocking(goal: Goal, status: GoalStatus, action: () -> T): CompletableFuture<T> = checkNotNull(
+        transactionTemplate.execute {
+            goalRepository.lock(goal.id)
+            move(goal, status)
+            CompletableFuture.supplyAsync(action).also {
+                Thread.sleep(500)
+                assertFalse(it.isDone, "Goal을 기다리지 않았다")
+            }
+        },
+    )
+
+    private fun submit(issue: Int, goal: Goal? = null, kind: TaskKind = TaskKind.CHANGE, scope: String? = null): TaskId =
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, scope, null, "kotlin-backend", null, kind, goal?.id)).task.id
+
+    // 작업을 맡겨 PR까지 연다.
+    private fun open(issue: Int): TaskId = submit(issue).also {
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED", status(it))
+    }
+
+    // cost가 없으면 얼마를 썼는지 알려 주지 않는다. 리뷰는 늘 통과시킨다.
+    private fun answer(cost: String?, outcome: AgentOutcome = AgentOutcome.SUCCEEDED, onRun: () -> Unit = {}) {
+        agentRunner.behavior = { job: AgentJob ->
+            prompts += job.prompt
+            budgets += job.assignment.agent.profile.budgetUsd.stripTrailingZeros().toPlainString()
+            onRun()
+            val usage: AgentUsage? = cost?.let { AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal(it))), complete = true) }
+            AgentResult(outcome, finalResponse = if ("VERDICT" in job.prompt) "무엇을 바꿨다.\nVERDICT: MERGE" else "고쳤다", failureReason = "실패했다".takeIf { outcome != AgentOutcome.SUCCEEDED }, usage = usage)
+        }
+    }
+
+    // 바뀐 CI와 commit은 처음 본 뒤 한 번 더 보아야 움직인다.
+    private fun track(times: Int = 1) = repeat(times + 1) { trackPullRequests.execute() }
+
+    private fun push(number: Int) {
+        versions[number] = versions.getValue(number) + 1
+        changedAt[number] = Instant.now()
+    }
+
+    private fun commit(number: Int): String = "$number${versions.getValue(number)}".padEnd(40, 'a')
+
+    private fun snapshot(number: Int): PullRequestSnapshot {
+        val isMerged: Boolean = number in merged
+        val updated: Instant = changedAt[number] ?: FakePullRequests.OPENED_AT
+        return PullRequestSnapshot(
+            if (isMerged) PullRequestState.MERGED else PullRequestState.OPEN, commit(number), FakePullRequests.OPENED_AT, updated.takeIf { isMerged }, updated,
+            conflicted = number in conflicted, isDraft = false, "main", Mergeability.READY, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { isMerged },
+        )
+    }
+
+    private fun read(id: TaskId): Task = checkNotNull(taskRepository.find(id))
+
+    private fun status(id: TaskId): String = read(id).status.name
+
+    private fun fixes(id: TaskId): List<String> = rows("select concat(kind, ' ', head_commit, ' ', coalesce(result, '-')) from task_fix where task_id = '${id.value}' order by fix_number")
+
+    private fun autoMerge(id: TaskId): String = checkNotNull(getTask.execute(id, viewer).autoMerge).let { "${it.status} ${it.reason ?: it.mergeCommit}" }
+
+    private fun assertAmount(expected: String, actual: BigDecimal) = assertEquals(0, BigDecimal(expected).compareTo(actual), "$expected != $actual")
+
+    private fun count(table: String): Int = jdbcClient.sql("select count(*) from $table").query(Int::class.java).single()
+
+    private fun rows(sql: String): List<String> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull()
+
+    companion object {
+        // ade.app.operator-id.
+        private const val OPERATOR = 7L
+    }
+}

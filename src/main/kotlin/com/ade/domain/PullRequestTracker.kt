@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나 사람이 댓글로 시켰으면 고치기를 시작한다. 고칠 것이 없으면 자동 병합의 다음 걸음을 뗀다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
+// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나, Goal의 PR이 충돌하거나, 사람이 댓글로 시켰으면 고치기를 시작한다. 고칠 것이 없으면 자동 병합의 다음 걸음을 뗀다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
 @Component
 @ConditionalOnWorker
 class PullRequestTracker(
@@ -20,6 +20,7 @@ class PullRequestTracker(
     private val taskReader: TaskReader,
     private val ciFixStarter: CiFixStarter,
     private val reviewFixStarter: ReviewFixStarter,
+    private val conflictFixStarter: ConflictFixStarter,
     private val autoMerger: AutoMerger,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
@@ -59,6 +60,8 @@ class PullRequestTracker(
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
+        // 충돌한 PR에는 GitHub Actions가 돌지 않는다. 풀면 commit이 바뀌어 지금의 CI는 쓸모없다.
+        if (conflictFixStarter.start(task, now)) return
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
         if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)

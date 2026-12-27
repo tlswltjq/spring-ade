@@ -4,6 +4,7 @@ import com.ade.ConditionalOnAppMode
 import com.ade.storage.AutoMergeRepository
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
+import com.ade.storage.RestorationRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -17,8 +18,9 @@ class AutoMergeWriter(
     private val autoMergeLock: AutoMergeLock,
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
+    private val restorationRepository: RestorationRepository,
     private val agentReader: AgentReader,
-    private val agentRegistrar: AgentRegistrar,
+    private val readOnlyAgentRegistrar: ReadOnlyAgentRegistrar,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -28,13 +30,27 @@ class AutoMergeWriter(
         val next: AutoMergePolicy = if (policy.enabled) withReviewer(project, policy) else policy
         return save(viewer, project) { current ->
             if (current.version != policy.version) throw ProjectChangedException()
-            next
+            next.copy(goalOnly = false)
+        }
+    }
+
+    // Goal을 시작할 때 부른다. 사람이 이 프로젝트의 규칙을 정한 적이 없을 때만 Goal의 PR을 병합하게 켜고, 그 뒤의 규칙을 돌려준다.
+    // 백업에서 되살린 뒤에는 그전에 있던 프로젝트를 켜지 않는다. 백업한 뒤에 사람이 껐는데 그 기록이 없을 수 있다.
+    fun turnOnForGoals(viewer: Viewer, project: Project): AutoMergePolicy {
+        val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+        if (known.version > 0 || restorationRepository.findLast()?.isAfter(project.createdAt) == true) return known
+        val next: AutoMergePolicy = withReviewer(project, known.copy(enabled = true, goalOnly = true))
+        return try {
+            save(viewer, project) { current -> if (current.version == 0) next else throw ProjectChangedException() }
+        } catch (_: ProjectChangedException) {
+            // 그사이 사람이 정했다.
+            autoMergeRepository.findPolicy(project.id)
         }
     }
 
     // 화면을 연 뒤에 규칙이 바뀌었어도 끈다. 나머지는 그대로 둔다.
     fun turnOff(viewer: Viewer, project: Project): AutoMergePolicy =
-        save(viewer, project) { it.copy(enabled = false) }
+        save(viewer, project) { it.copy(enabled = false, goalOnly = false) }
 
     private fun save(viewer: Viewer, project: Project, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
         checkNotNull(
@@ -53,7 +69,7 @@ class AutoMergeWriter(
         )
     }
 
-    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, 리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 사람이 볼 파일의 모양 ${protectedPaths.size}개" }
+    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, ${if (goalOnly) "Goal의 PR만, " else ""}리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 사람이 볼 파일의 모양 ${protectedPaths.size}개" }
 
     private fun requireValid(policy: AutoMergePolicy) {
         if (policy.maxFiles !in 1..MAX_FILES || policy.maxLines !in 1..MAX_LINES) reject("Max files changed는 1부터 ${MAX_FILES}, Max lines changed는 1부터 ${MAX_LINES}까지 적을 수 있습니다.")
@@ -61,18 +77,11 @@ class AutoMergeWriter(
     }
 
     private fun withReviewer(project: Project, policy: AutoMergePolicy): AutoMergePolicy {
-        val author: String? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings?.agent ?: agentReader.defaults.taskFor(project.repository.name)
-        val reviewer: String = policy.reviewer ?: prepareReviewer(author)
+        val author: String? = readOnlyAgentRegistrar.findAuthor(project)
+        val reviewer: String = policy.reviewer ?: readOnlyAgentRegistrar.prepare(REVIEWER, REVIEWER_ROLE, author)
         if (agentReader.findForTask(reviewer) == null) reject("Reviewer($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다.")
         if (reviewer == author) reject("코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다.")
         return policy.copy(reviewer = reviewer)
-    }
-
-    // 사람이 에이전트를 하나 더 만들지 않아도 켤 수 있게 한다. 코드를 쓰는 에이전트와 모델, 자원, 상한이 같고 읽기만 한다. 이미 있으면 사람이 고쳤을 수 있어 그대로 쓴다.
-    private fun prepareReviewer(author: String?): String {
-        if (agentReader.findForTask(REVIEWER) != null) return REVIEWER
-        val profile: AgentProfile = author?.let { agentReader.findForTask(it) }?.profile ?: reject("코드를 쓰는 에이전트를 먼저 등록합니다.")
-        return agentRegistrar.register(profile.copy(name = REVIEWER, role = REVIEWER_ROLE, allowedTools = REVIEWER_TOOLS, fallback = null)).profile.name
     }
 
     private fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
@@ -80,9 +89,6 @@ class AutoMergeWriter(
     companion object {
         const val REVIEWER = "merge-reviewer"
         private const val REVIEWER_ROLE = "다른 AI가 쓴 코드를 병합하기 전에 리뷰한다. 코드를 고치지 않는다."
-
-        // Claude Code와 Codex가 모두 알아듣는 것.
-        private val REVIEWER_TOOLS: List<String> = listOf("Read", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(ls *)", "Bash(grep *)")
         private const val MAX_FILES = 100
         private const val MAX_LINES = 3000
         private const val MAX_PATHS = 200

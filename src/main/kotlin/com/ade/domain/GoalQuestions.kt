@@ -1,0 +1,54 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnAppMode
+import com.ade.storage.ProjectRepository
+import java.time.Instant
+import org.springframework.stereotype.Component
+
+// Goal이 사람에게 묻고 답을 읽는다. 답은 화면, API, Goal의 이슈에 단 댓글로 오고 InquiryDesk가 받아 적는다.
+@Component
+@ConditionalOnAppMode
+class GoalQuestions(
+    private val inquiryDesk: InquiryDesk,
+    private val projectRepository: ProjectRepository,
+) {
+    // 부르는 쪽의 트랜잭션 안에서 부른다.
+    fun ask(goal: Goal, ask: GoalAsk) {
+        val project: Project = checkNotNull(projectRepository.find(goal.projectId))
+        inquiryDesk.ask(InquiryDraft(subject(goal.id), project.ref, goal.issue.number, InquiryContent.of(ask.question, ask.background, ask.options, ask.recommended, ask.reason)))
+    }
+
+    // 물은 차례대로다.
+    fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, isOption = it.answer?.text in it.content.options) }
+
+    // 화면과 API에 보여 줄 것까지 모두.
+    fun findInquiries(id: GoalId): List<Inquiry> = inquiryDesk.findAll(subject(id))
+
+    // 답을 기다리지 않기로 했다. 부르는 쪽의 트랜잭션 안에서 부른다.
+    fun withdraw(id: GoalId) = inquiryDesk.withdraw(subject(id))
+
+    private fun subject(id: GoalId) = InquirySubject.Goal(id.value)
+}
+
+class GoalAsk(
+    val question: String,
+    // 왜 묻는지. 지금까지 한 것.
+    val background: String,
+    // 2개부터 4개까지.
+    val options: List<String>,
+    // 추천하는 선택지. 1부터 센다.
+    val recommended: Int,
+    val reason: String,
+)
+
+// 물은 것 하나.
+class GoalAnswer(
+    val question: String,
+    // 아직 답하지 않았으면 없다. 고른 선택지의 글이나 직접 쓴 글이다.
+    val answer: String?,
+    val isOpen: Boolean,
+    // 답한 때. 답이 있으면 있다. 답한 뒤에는 요구 사항을 다시 적을 수 있다(GoalPlanTerms).
+    val answeredAt: Instant? = null,
+    // 물을 때 낸 선택지 가운데 하나다. 글로 똑같이 적은 것도 든다.
+    val isOption: Boolean = false,
+)

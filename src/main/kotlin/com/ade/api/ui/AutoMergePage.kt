@@ -43,7 +43,11 @@ class AutoMergePage(
             return AutoMergePage(
                 head = ProjectHead.of(setup.project, ProjectSection.AUTO_MERGE, site),
                 enabled = policy.enabled,
-                status = if (policy.enabled) "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다." else "꺼져 있습니다. 모든 PR을 사람이 병합합니다.",
+                status = when {
+                    !policy.enabled -> "꺼져 있습니다. 모든 PR을 사람이 병합합니다."
+                    policy.goalOnly -> "Goal을 시작하며 켰습니다. Goal이 연 PR만 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 규칙을 저장하면 다른 PR도 따릅니다."
+                    else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
+                },
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
                 halted = policy.haltedReason,
                 counts = results.counts.share?.let { share ->

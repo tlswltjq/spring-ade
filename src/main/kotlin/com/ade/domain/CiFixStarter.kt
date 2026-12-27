@@ -11,6 +11,7 @@ class CiFixStarter(
     private val taskFixRepository: TaskFixRepository,
     private val ciRuns: CiRuns,
     private val projectCatalog: ProjectCatalog,
+    private val goalGate: GoalGate,
     private val fixStarter: FixStarter,
     private val policy: FixPolicy,
     private val missingLogs: MissingLogs,
@@ -20,11 +21,13 @@ class CiFixStarter(
         if (task.status != TaskStatus.PR_OPENED) return
         // 설정에서 뺀 저장소는 더 고치지 않는다.
         if (projectCatalog.findFor(task) == null) return
+        // 시작하지 못할 것의 로그를 1분마다 읽지 않는다.
+        if (task.goalId != null && goalGate.findHold(task.goalId) != null) return
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         // 그만둔 것은 고친 것이 아니다. 백업에서 되살릴 때 그만둔 것은 commit이 그대로다.
         if (fixes.any { it.result != FixResult.DROPPED && it.cause is FixCause.CiFailure && it.headCommit == failedCommit }) return
-        // 사람이 새로 시킨 일 때문에 실패할 수 있어 그 뒤부터 다시 센다.
-        if (fixes.filter { it.cause !is FixCause.MergeReview }.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
+        // 사람이 새로 시킨 일 때문에 실패할 수 있어 그 뒤부터 다시 센다. 사이에 낀 리뷰와 충돌 풀기는 서버가 한 것이라 건너뛴다.
+        if (fixes.filter { it.cause !is FixCause.MergeReview && it.cause !is FixCause.Conflict }.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
 
         if (missingLogs.isRecent(task.id, failedCommit)) return
         val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repository, failedCommit)

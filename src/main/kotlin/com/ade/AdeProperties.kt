@@ -27,6 +27,8 @@ class AdeProperties(
     val container: Container = Container(),
     val worker: Worker = Worker(),
     val analysis: Analysis = Analysis(),
+    // 프로젝트에 지시 하나를 적어 시작하는 Goal의 상한.
+    val goal: Goal = Goal(),
     val anthropic: Anthropic = Anthropic(),
     // 모델의 이름과 가격. API는 금액을 알려 주지 않아 여기의 값으로 계산한다.
     val modelPrices: Map<String, Price> = emptyMap(),
@@ -151,6 +153,15 @@ class AdeProperties(
     class Analysis(
         val maxModelCalls: Int = 40,
         val maxToolCalls: Int = 150,
+    )
+
+    // Goal 하나의 상한. 닿으면 사람에게 더 할지 묻는다.
+    class Goal(
+        // 코드를 보고 남은 일을 나누는 횟수.
+        val maxRounds: Int = 5,
+        val maxIssues: Int = 20,
+        // 추정 비용. 나누는 것, 고치는 것, 리뷰를 모두 더한다. 이미 실행 중인 것 때문에 조금 넘을 수 있다.
+        val budgetUsd: BigDecimal = BigDecimal(30),
     )
 
     class Anthropic(

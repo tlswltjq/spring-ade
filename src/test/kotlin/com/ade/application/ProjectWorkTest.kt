@@ -7,6 +7,7 @@ import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
 import com.ade.domain.AgentOutcome
@@ -15,6 +16,13 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisSubmitter
 import com.ade.domain.CheckResult
+import com.ade.domain.Goal
+import com.ade.domain.GoalIssueException
+import com.ade.domain.Inquiry
+import com.ade.domain.InquiryContent
+import com.ade.domain.InquiryDesk
+import com.ade.domain.InquiryDraft
+import com.ade.domain.InquirySubject
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
 import com.ade.domain.PriorTaskRejectedException
@@ -35,9 +43,11 @@ import com.ade.domain.RunKind
 import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
+import com.ade.storage.GoalRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.RunStateRepository
@@ -45,6 +55,7 @@ import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.time.Instant
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -62,10 +73,12 @@ import org.springframework.transaction.support.TransactionTemplate
 
 // DB에 등록한 프로젝트(ade.mode=app)의 일. agent와 GitHub는 가짜다.
 @Tag("db")
-@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class, TestGoals::class)
 @SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
 class ProjectWorkTest(
     @param:Autowired private val testProjects: TestProjects,
+    @param:Autowired private val testGoals: TestGoals,
+    @param:Autowired private val inquiryDesk: InquiryDesk,
     @param:Autowired private val projectCatalog: ProjectCatalog,
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val projectMover: ProjectMover,
@@ -73,6 +86,7 @@ class ProjectWorkTest(
     @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val analysisSubmitter: AnalysisSubmitter,
     @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val runStateRepository: RunStateRepository,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val submitTask: SubmitTask,
@@ -96,6 +110,9 @@ class ProjectWorkTest(
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val viewer: Viewer = testProjects.viewer()
+
+    @AfterEach
+    fun cleanGoals() = testGoals.clean()
 
     @BeforeEach
     fun clean() {
@@ -144,6 +161,35 @@ class ProjectWorkTest(
         submitIssueRequests.execute()
 
         assertEquals(listOf("other"), rows("select agent_name from task"))
+    }
+
+    @Test
+    @DisplayName("나눈 이슈에는 댓글로 다시 시킬 수 있다. Goal 자신의 이슈는 작업으로도 분석으로도 맡지 않고 이유를 답한다")
+    fun refusesGoalIssue() {
+        val project: Project = testProjects.create(viewer)
+        val goal: Goal = testGoals.create(viewer, project, issueNumber = 50)
+        testGoals.addIssue(goal, issueNumber = 51)
+        assertEquals(mapOf(50 to true, 51 to false), goalRepository.findCreated(project.id, listOf(50, 51, 52)))
+        assertEquals(emptyMap<Int, Boolean>(), goalRepository.findCreated(testProjects.create(viewer, ProjectState.ARCHIVED).id, listOf(50, 51)))
+        post(50, "/ade 고쳐 줘")
+        post(50, "/ade 분석", url = "https://github.com/octo/x/issues/50#issuecomment-1")
+        post(51, "/ade 다시 한다")
+
+        submitIssueRequests.execute()
+        sendReplies.execute()
+
+        assertEquals(listOf("51"), rows("select issue_number from task"))
+        assertEquals(emptyList<String>(), rows("select id from analysis"))
+        assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 하는 Goal이라" in it }, comments.written.toString())
+        assertThrows(GoalIssueException::class.java) { submit(project, issue = 50) }
+        // Goal이 물은 것의 답은 받는다.
+        val asked: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, 50, InquiryContent.of("무엇으로 할까", null, listOf("이것", "저것"), 1, null))) })
+        post(50, "/ade ${asked.id.label} 2", url = "https://github.com/octo/x/issues/50#issuecomment-2")
+        submitIssueRequests.execute()
+        assertEquals(listOf("ANSWERED 저것"), rows("select concat(status, ' ', answer) from inquiry"))
+        // 나누는 작업은 Goal의 이슈로 접수한다.
+        val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, null, TaskKind.PLAN, goal.id) }
+        assertEquals(TaskKind.PLAN, taskSubmitter.submit(plan).task.kind)
     }
 
     @Test

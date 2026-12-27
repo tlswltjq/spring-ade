@@ -17,6 +17,7 @@ import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalLimits
 import com.ade.domain.InquiryPolicy
 import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.ModelPrice
@@ -99,7 +100,7 @@ class AdeConfiguration {
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        val others: Int = if (properties.mode == AdeMode.APP) 11 else 8
+        val others: Int = if (properties.mode == AdeMode.APP) 12 else 8
         return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + others }
     }
 
@@ -122,6 +123,9 @@ class AdeConfiguration {
 
     @Bean
     fun analysisLimits(properties: AdeProperties): AnalysisLimits = AnalysisLimits(properties.analysis.maxModelCalls, properties.analysis.maxToolCalls)
+
+    @Bean
+    fun goalLimits(properties: AdeProperties): GoalLimits = GoalLimits(properties.goal.maxRounds, properties.goal.maxIssues, properties.goal.budgetUsd)
 
     @Bean
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)

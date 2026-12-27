@@ -55,6 +55,7 @@ class TaskFixRepository(
         FixKind.CI -> FixCause.CiFailure(checkNotNull(failedJobs), checkNotNull(failureLog))
         FixKind.REVIEW -> FixCause.ReviewRequest(checkNotNull(requestUrl), checkNotNull(requestAuthor), checkNotNull(requestRemarks).lines(), checkNotNull(requestText))
         FixKind.MERGE_REVIEW -> FixCause.MergeReview(checkNotNull(reviewer))
+        FixKind.CONFLICT -> FixCause.Conflict
     }
 
     private fun TaskFixEntity.toDomain() =

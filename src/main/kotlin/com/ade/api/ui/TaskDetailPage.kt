@@ -9,6 +9,7 @@ import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalHold
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryStatus
 import com.ade.domain.ModelUsage
@@ -100,6 +101,7 @@ class TaskDetailPage(
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
     wait.hold != null -> listOf(messageOf(wait.hold))
+    wait.goal != null -> listOf(messageOf(wait.goal))
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
     wait.disk != null -> listOf(messageOf(wait.disk))
     !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
@@ -111,6 +113,11 @@ fun messageOf(hold: ProjectHold): String = when (hold) {
     ProjectHold.BLOCKED -> "저장소를 볼 권한을 잃었거나 프로젝트를 보관했습니다. 권한을 되찾아 다시 시작할 때까지 기다립니다."
     ProjectHold.NOT_ACTIVE -> "프로젝트를 아직 활성화하지 않았습니다. 활성화하면 시작합니다."
     ProjectHold.NOT_MIGRATED -> "프로젝트로 옮기지 않은 기록입니다. 볼 수만 있고 시작하지 않습니다."
+}
+
+fun messageOf(hold: GoalHold): String = when (hold) {
+    GoalHold.LIMITED -> "이 작업이 속한 Goal이 상한에 닿았습니다. Goal을 더 하기로 하면 이어서 합니다."
+    GoalHold.ENDED -> "이 작업이 속한 Goal이 끝났거나 멈췄습니다. 따로 하려면 취소한 뒤 다시 맡깁니다."
 }
 
 fun messageOf(shortage: DiskShortage): String =
@@ -167,7 +174,7 @@ class PullRequestDetail(
                 "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
                 pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
                 pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
-                "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null },
+                "기준 branch와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "" else "서버가 스스로 풀지 못했으면 "}PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null },
             ).joinToString(" "),
             autoMerge = autoMerge?.let { describe(it, pullRequest) },
         )
@@ -273,6 +280,7 @@ private val FixCause.label: String
         is FixCause.CiFailure -> "Fix CI ($jobs)"
         is FixCause.ReviewRequest -> "Address comment from $author"
         is FixCause.MergeReview -> "Pre-merge review ($reviewer)"
+        is FixCause.Conflict -> "Resolve conflicts"
     }
 
 class UsageTotal(

@@ -149,6 +149,7 @@ class FakeGitHubApp(
         return Repository(id, name, isPrivate, installationId).also {
             it.ownerId = installations.getValue(installationId).accountId
             it.bot = "$slug[bot]"
+            it.appId = appId
             it.headOf = { branch -> git.run(folderOf(it.name), "rev-parse", "refs/heads/$branch").trim() }
             it.datesPullRequestComments = true
             repositories[id] = it
@@ -171,6 +172,25 @@ class FakeGitHubApp(
         git.run(work, "commit", "--quiet", "--message=처음")
         git.run(work, "push", "--quiet", "origin", "HEAD:main")
         work.toFile().deleteRecursively()
+    }
+
+    // 병합하면 git의 main도 옮기고, 바뀐 파일과 기준 branch보다 뒤진 commit의 수를 git에서 읽게 한다.
+    fun mergeInGit(repository: Repository) = with(repository) {
+        val folder: Path = folderOf(name)
+        fun run(vararg arguments: String): String = git.run(folder, *arguments).trim()
+        baseHeadOf = { run("rev-parse", "refs/heads/main") }
+        // 비교하는 commit은 PR의 마지막 commit이다.
+        behindOf = { run("rev-list", "--count", "$it..refs/heads/main").toInt() }
+        filesOf = { branch ->
+            run("diff", "--numstat", "main...$branch").lines().filter { it.isNotEmpty() }.map { line ->
+                val (added: String, deleted: String, path: String) = line.split("\t")
+                mapOf("filename" to path, "status" to "modified", "additions" to added.toInt(), "deletions" to deleted.toInt(), "patch" to run("diff", "main...$branch", "--", path).substringAfter("+++ ").substringAfter("\n"))
+            }
+        }
+        onMerge = { branch, title ->
+            val tree: String = run("merge-tree", "--write-tree", "main", branch).lines().first()
+            run("commit-tree", tree, "-p", "main", "-p", branch, "-m", title.ifEmpty { "병합" }).also { run("update-ref", "refs/heads/main", it) }
+        }
     }
 
     // 설치의 저장소 목록에서 뺀다. 저장소는 그대로 있다.

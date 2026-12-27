@@ -7,7 +7,9 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComment
 import com.ade.domain.IssueReader
 import com.ade.domain.RepositoryRef
+import com.ade.domain.RequestPolicy
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.title
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
 import org.slf4j.Logger
@@ -22,6 +24,8 @@ import org.springframework.web.client.RestClient
 class HttpIssueReader(
     private val gitHub: GitHubApi,
     private val replyRepository: ReplyRepository,
+    private val goalRepository: GoalRepository,
+    private val requestPolicy: RequestPolicy,
 ) : IssueReader {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -39,18 +43,25 @@ class HttpIssueReader(
     private fun read(rest: RestClient, repository: RepositoryRef, number: Int): Issue? {
         val issue: IssueJson = rest.get("/issues/$number", object : ParameterizedTypeReference<IssueJson>() {})
             ?: return null
-        val author: IssueAuthor = author(issue.user, issue.authorAssociation)
+        val created: CreatedIssue? = findCreated(repository, number)
+        val author: IssueAuthor = author(issue.user, issue.authorAssociation, isServer = created != null)
         return Issue(
             number = number,
-            title = issue.title,
-            body = issue.body.orEmpty(),
+            title = created?.title ?: issue.title,
+            body = created?.body ?: issue.body.orEmpty(),
             author = author,
             // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
-            comments = if (author.trusted) comments(rest, repository, number) else emptyList(),
+            comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null) else emptyList(),
+            isCreatedByServer = created != null,
         )
     }
 
-    private fun comments(rest: RestClient, repository: RepositoryRef, number: Int): List<IssueComment> {
+    // 서버가 만들었다고 적어 둔 번호면 그때 적어 둔 글. 프로젝트가 아니면(ade.mode=local) Goal이 없다.
+    private fun findCreated(repository: RepositoryRef, number: Int): CreatedIssue? = repository.projectId?.let { project ->
+        goalRepository.findIssue(project, number)?.let { CreatedIssue(it.title, it.body) } ?: goalRepository.findByIssue(project, number)?.let { CreatedIssue(it.title, it.instruction) }
+    }
+
+    private fun comments(rest: RestClient, repository: RepositoryRef, number: Int, isCreated: Boolean): List<IssueComment> {
         val comments: MutableList<CommentJson> = mutableListOf()
         do {
             val page: List<CommentJson> = rest.get(
@@ -59,9 +70,11 @@ class HttpIssueReader(
             ).orEmpty()
             comments += page
         } while (page.size == PAGE_SIZE)
-        return comments.map {
+        return comments.mapNotNull {
             val body: String = it.body.orEmpty()
-            IssueComment(body, author(it.user, it.authorAssociation, isServer = replyRepository.contains(repository, number, body)), it.createdAt)
+            val isServer: Boolean = replyRepository.contains(repository, number, body)
+            val author: IssueAuthor = author(it.user, it.authorAssociation, isServer)
+            if (isCreated && !isServer && !requestPolicy.accepts(author)) null else IssueComment(body, author, it.createdAt)
         }
     }
 
@@ -76,7 +89,9 @@ class HttpIssueReader(
         }
 
     // 지워진 계정이면 user가 없다.
-    private fun author(user: UserJson?, association: String, isServer: Boolean = false): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id, isServer)
+    private fun author(user: UserJson?, association: String, isServer: Boolean): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id, isServer)
+
+    private class CreatedIssue(val title: String, val body: String)
 
     private class IssueJson(
         val title: String,

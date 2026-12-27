@@ -69,6 +69,8 @@ class AutoMergeResponse(
     val enabled: Boolean,
     // 서버가 멈췄으면 그 이유.
     val haltedReason: String?,
+    // Goal을 시작하며 서버가 켠 것이면 true다. Goal의 PR만 병합한다. 저장하면 false가 된다.
+    val goalOnly: Boolean,
     val reviewer: String?,
     val mergeMethod: String,
     val maxFiles: Int,
@@ -76,7 +78,7 @@ class AutoMergeResponse(
     val protectedPaths: List<String>,
 ) {
     companion object {
-        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, reviewer, method.name, maxFiles, maxLines, protectedPaths) }
+        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths) }
     }
 }
 

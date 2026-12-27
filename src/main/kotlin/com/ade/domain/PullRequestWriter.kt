@@ -15,6 +15,7 @@ class PullRequestWriter {
             is FixCause.CiFailure -> "CI 실패를 고친다"
             is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
+            is FixCause.Conflict -> "충돌을 푼다"
         }
         val merge: String = if (merged) "기준 branch(${history.task.baseBranch})를 합치고 " else ""
         return "$merge$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
@@ -212,6 +213,7 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
+        is FixCause.Conflict -> "기준 branch와의 충돌을"
     }
 
     private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
@@ -276,7 +278,8 @@ class PullRequestWriter {
     // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.
     private fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
 
-    private fun quote(response: String?): String {
+    // agent나 사람이 쓴 글이 사용자를 부르거나, 이슈를 닫거나, CI를 건너뛰게 하지 않도록 고친다. 너무 길면 자른다. Goal의 이슈(GoalIssueWriter)에도 쓴다.
+    fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"
         val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) {
             // 닫지 않은 code block은 GitHub가 글의 끝보다 먼저 끝낼 수 있다. 예: 목록 안에서 열었으면 그 항목이 끝날 때. 그 뒤의 글이 사용자를 부르지 않게 한다.
