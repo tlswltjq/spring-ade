@@ -7,14 +7,15 @@ import com.ade.domain.Turn
 // Turn을 더할 때는 rulesOf에 줄을 넣고, 끝난 작업에도 있을 수 있는 것이면 LIVE에서도 찾게 한다. since는 domain의 TaskSummary.since와 같아야 한다.
 object TurnSql {
     // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 그래서 id마다 한 줄이다.
+    // in_goal은 멈춘 작업부터 여기까지 모두 같은 목표의 것인지다. 그러면 목표가 정리한다(GoalProgressReader). 목표 밖의 작업에 막힌 것은 목표가 풀지 못해 사람이 푼다.
     // queued의 distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
     const val STUCK =
         """
         recursive queued (id, after_task_id, goal_id) as (select distinct t.id, t.after_task_id, t.goal_id from ${TaskSql.WAITING} and t.after_task_id is not null and not ${TaskSql.PRIOR_STOPPED}),
-        stuck (id, root, goal_id) as (
-          select t.id, prior.id, t.goal_id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_STOPPED}
+        stuck (id, root, root_goal, in_goal) as (
+          select t.id, prior.id, prior.goal_id, coalesce(t.goal_id = prior.goal_id, false) from ${TaskSql.WAITING} and ${TaskSql.PRIOR_STOPPED}
            union distinct
-          select t.id, stuck.root, t.goal_id from stuck join queued t on t.after_task_id = stuck.id
+          select t.id, stuck.root, stuck.root_goal, stuck.in_goal and coalesce(t.goal_id = stuck.root_goal, false) from stuck join queued t on t.after_task_id = stuck.id
         )
         """
 
@@ -49,10 +50,10 @@ object TurnSql {
         left join github_repository place_repository on place_repository.id = place.repository_id
         left join github_installation place_installation on place_installation.id = place_repository.installation_id
         left join stuck on stuck.id = t.id
-        left join (select root, count(*) as tasks from stuck where goal_id is null group by root) behind on behind.root = t.id
+        left join (select root, count(*) as tasks from stuck where not in_goal group by root) behind on behind.root = t.id
         """
 
-    // 기다리는 작업의 수. 목표의 작업은 목표가 정리하므로 세지 않는다.
+    // 기다리는 작업의 수. 목표가 정리할 것(in_goal)은 세지 않는다.
     const val BLOCKING = "coalesce(behind.tasks, 0)"
 
     // 위에서부터 처음 맞는 것이다. 맞는 것이 없으면 ENDED다. local이면(ade.mode=local) 프로젝트가 없어 언제나 일을 맡는다.
@@ -88,7 +89,7 @@ object TurnSql {
             // 일을 맡지 않는 프로젝트의 PR은 GitHub에서 읽지 않아(PullRequestRepository.findToTrack) 이미 병합했을 수 있다.
             "not $ready" to Turn.PAUSED,
             "t.status = 'QUEUED' and not ${TaskSql.GOAL_READY} and not ${TaskSql.ASKED}" to Turn.LIMIT,
-            "t.status = 'QUEUED' and stuck.id is not null and t.goal_id is not null" to Turn.GOAL,
+            "t.status = 'QUEUED' and stuck.id is not null and stuck.in_goal" to Turn.GOAL,
             "t.status = 'QUEUED' and stuck.id is not null" to Turn.STUCK,
             "t.status = 'QUEUED' and not ${TaskSql.PRIOR_ENDED}" to Turn.AFTER,
             "t.status = 'QUEUED'" to Turn.QUEUE,

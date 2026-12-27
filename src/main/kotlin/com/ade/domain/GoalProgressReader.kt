@@ -28,10 +28,19 @@ class GoalProgressReader(
         val works: List<Work> = goalRepository.findIssues(goal.id).map { read(repository, it) }
         // 앞의 PR이 병합되거나 사람이 답하기를 기다린 시간은 움직이지 않은 시간이 아니다.
         val movedAt: Instant? = (works.mapNotNull { it.pullRequest?.endedAt } + goalQuestions.findAll(goal.id).mapNotNull { it.answeredAt }).maxOrNull()
-        val found: MutableMap<Int, GoalIssueProgress> = linkedMapOf()
-        works.forEach { found[it.issue.number] = assess(it, it.issue.after?.let { after -> found[after] }, movedAt) }
-        return found.values.toList()
+        val found: MutableMap<Int, GoalIssueProgress?> = mutableMapOf()
+        fun progressOf(work: Work): GoalIssueProgress? {
+            if (work.issue.number in found) return found[work.issue.number]
+            // 서로를 기다리는 모양이면 여기서 그친다.
+            found[work.issue.number] = null
+            return assess(work, findPrior(work, works)?.let { progressOf(it) }, movedAt).also { found[work.issue.number] = it }
+        }
+        return works.mapNotNull { progressOf(it) }
     }
+
+    // 먼저 끝나야 할 이슈. 사람이 순서를 바꿔 맡겼으면 나눈 순서가 아니라 작업이 정말 기다리는 것이다.
+    private fun findPrior(work: Work, works: List<Work>): Work? =
+        work.task?.after?.let { after -> works.find { it.task?.id == after } } ?: works.find { it.issue.number == work.issue.after }
 
     private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?)
 

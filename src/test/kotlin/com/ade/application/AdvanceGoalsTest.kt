@@ -472,6 +472,20 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("사람이 나눈 순서와 다르게 이어 맡겼어도, 정말 기다리는 이슈가 끝나지 않았으면 기다리기만 하지 않고 다음 바퀴로 넘어간다")
+    fun followsRealOrder() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null))
+        stepUntilWaiting()
+        // 앞의 이슈가 뒤의 이슈를 기다린다.
+        jdbcClient.sql("update task set status = 'NO_CHANGES', no_change_result = 'UNCONFIRMED', no_change_note = '근거가 없습니다.' where id = ?").param(taskOf(102)).update()
+        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(taskOf(102), taskOf(101)).update()
+        assertEquals(listOf("BLOCKED", "FAILED"), goalProgressReader.read(read()).map { it.state.name })
+        stepUntilWaiting()
+        assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(101)}")
+    }
+
+    @Test
     @DisplayName("Goal의 이슈도 확인했거나, 확인하지 못한 것을 바퀴가 끝나기 전에 사람이 끝난 것으로 했으면 뒤의 이슈로 간다")
     fun passesConfirmed() {
         stepUntilWaiting()

@@ -133,7 +133,7 @@ class TaskDetailPage(
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
                 waitsFor = detail.wait?.after?.takeIf { waits }?.let { PriorTaskLink.of(it) },
                 stop = detail.wait?.stoppedBy?.takeIf { detail.turn.turn == Turn.STUCK }?.let { StopDetail.of(it) },
-                noChange = noChange?.let { NoChangePanel.of(this, it, detail.turn.blocking, canAccept = detail.hold?.isWritable != false, times) },
+                noChange = noChange?.let { NoChangePanel.of(this, it, detail.turn.blocking, detail.hold, times) },
                 instruction = instruction,
                 agent = agentName,
                 baseBranch = baseBranch,
@@ -185,7 +185,7 @@ class NowDetail(
                 Turn.ANSWER -> ofAsked(detail)
                 Turn.RETRY -> ofFailed(detail, cause, pullRequest, "더 하지 않을 것이면 '그만두기'를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED })
                 Turn.BLOCKS -> ofBlocking(detail, cause, pullRequest)
-                Turn.CONFIRM -> ofUnchanged(detail, if (detail.turn.writable) "아래의 근거를 보고 맞으면 '완료로 처리'를 눌러 주세요. 아니면 기다리는 작업을 취소해 주세요." else "${detail.hold?.cause.orEmpty()} 지금은 완료로 처리할 수 없습니다. 기다리는 작업은 취소할 수 있습니다.")
+                Turn.CONFIRM -> ofUnchanged(detail, if (detail.turn.writable) "아래의 근거를 보고 맞으면 '완료로 처리'를 눌러 주세요. 아니면 ${if (task.scope == null) "이슈에 /ade로 다시 맡기거나 " else ""}기다리는 작업을 취소해 주세요." else "${detail.hold?.cause.orEmpty()} 지금은 완료로 처리할 수 없습니다. 기다리는 작업은 취소할 수 있습니다.")
                 Turn.GOAL ->
                     if (task.status == TaskStatus.QUEUED) NowDetail("앞의 작업이 멈췄습니다", "plain", next = "목표가 그 작업을 다시 시키거나 목표의 화면에서 묻습니다.", prior = detail.wait?.stoppedBy?.task?.id?.value)
                     else ofFailed(detail, cause, pullRequest, "목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다.")
@@ -526,7 +526,7 @@ val ProjectHold.cause: String
     }
 
 // 하던 일을 끝내고 다시 맡기는 것을 받는지. ProjectStanding.isWritable과 같아야 한다.
-private val ProjectHold.isWritable: Boolean get() = this == ProjectHold.PAUSED
+val ProjectHold.isWritable: Boolean get() = this == ProjectHold.PAUSED
 
 fun messageOf(shortage: DiskShortage): String =
     "서버의 디스크가 ${shortage.free.toMegabytes()}MB 남아 새 작업과 분석을 시작하지 않습니다. ${shortage.required.toMegabytes()}MB가 되면 다시 시작합니다. 무엇을 지울지는 docs/running.md의 '디스크가 차면'에 있습니다."
@@ -553,7 +553,7 @@ class StopDetail(
         fun of(blocker: PriorTask) = StopDetail(
             id = blocker.task.id.value,
             reason = "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다.",
-            remedy = if (blocker.task.isUndecided) "그 작업의 화면에서 근거를 보고 \"완료로 처리\"를 누르거나, ${if (blocker.task.scope == null) "그 이슈에 /ade로 " else ""}다시 맡기면 이어 갑니다. 그만둘 것이면 이 작업을 취소합니다."
+            remedy = if (blocker.task.isUndecided) "그 작업의 화면에서 근거를 보고 \"완료로 처리\"를 ${if (blocker.task.scope == null) "누르거나, 그 이슈에 /ade로 다시 맡기면" else "누르면"} 이어 갑니다. 그만둘 것이면 이 작업을 취소합니다."
             else if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
             else "그 작업을 다시 맡겨 끝나면 이어 갑니다. 그만둘 것이면 이 작업을 취소하고 새로 맡깁니다.",
         )
