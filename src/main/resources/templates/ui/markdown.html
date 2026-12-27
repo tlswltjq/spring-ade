@@ -8,11 +8,11 @@
   <div class="written" th:if="${text.html != null}">
     <div class="markdown" th:if="${!foldable or text.excerpt == null}" th:id="${id}" th:utext="${text.html}">응답</div>
     <details class="fold" th:if="${foldable and text.excerpt != null}" th:id="|${id}-fold|">
-      <summary th:id="|${id}-fold-summary|"><span class="muted" th:text="|Full text (${text.length}자)|">Full text (2,000자)</span> <span class="excerpt" th:text="${text.excerpt}">앞부분</span></summary>
+      <summary th:id="|${id}-fold-summary|"><span class="muted" th:text="|전체 보기 (${text.length}자)|">전체 보기 (2,000자)</span> <span class="excerpt" th:text="${text.excerpt}">앞부분</span></summary>
       <div class="markdown" th:id="${id}" th:utext="${text.html}">응답</div>
     </details>
     <details class="raw" th:id="|${id}-raw|">
-      <summary class="muted" th:id="|${id}-raw-summary|">Raw</summary>
+      <summary class="muted" th:id="|${id}-raw-summary|">원문</summary>
       <pre th:id="|${id}-source|" th:text="${text.source}">원문</pre>
     </details>
   </div>
