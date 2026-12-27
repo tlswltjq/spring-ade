@@ -54,6 +54,24 @@ class TaskEntity(
     @Column(name = "failure_cause", length = 30)
     var failureCause: String?,
 
+    @Column(name = "no_change_result", length = 20)
+    val noChangeResult: String?,
+
+    @Column(name = "no_change_note", columnDefinition = "text")
+    val noChangeNote: String?,
+
+    @Column(name = "no_change_reason", columnDefinition = "text")
+    val noChangeReason: String?,
+
+    @Column(name = "no_change_evidence", columnDefinition = "text")
+    val noChangeEvidence: String?,
+
+    @Column(name = "no_change_accepted_by", length = 100)
+    val noChangeAcceptedBy: String?,
+
+    @Column(name = "no_change_accepted_at")
+    val noChangeAcceptedAt: Instant?,
+
     @Column(name = "pr_url", length = 500)
     var prUrl: String?,
 

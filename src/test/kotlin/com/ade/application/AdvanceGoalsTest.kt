@@ -33,6 +33,7 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.Publication
 import com.ade.domain.SubmissionKey
+import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
 import com.ade.storage.GoalRepository
@@ -73,6 +74,7 @@ class AdvanceGoalsTest(
     @param:Autowired private val startGoal: StartGoal,
     @param:Autowired private val stopGoal: StopGoal,
     @param:Autowired private val getGoal: GetGoal,
+    @param:Autowired private val acceptNoChange: AcceptNoChange,
     @param:Autowired private val advanceGoals: AdvanceGoals,
     @param:Autowired private val goalAdvancer: GoalAdvancer,
     @param:Autowired private val goalDesk: GoalDesk,
@@ -441,6 +443,65 @@ class AdvanceGoalsTest(
         advanceGoals.execute()
         // PR이 열린 이슈는 닫지 않는다.
         assertEquals(listOf(101, 102), fakes.closed)
+    }
+
+    @Test
+    @DisplayName("바꿀 것이 없는지 확인하지 못한 이슈는 끝난 것으로 보지 않는다. 뒤의 이슈를 시작하지 않고 까닭과 함께 다음 바퀴로 넘긴다. 되풀이되면 묻는다")
+    fun replansUnconfirmed() {
+        fun endWithoutChanges(issue: Int, result: String) = jdbcClient.sql("update task set status = 'NO_CHANGES', no_change_result = ?, no_change_note = '근거가 없습니다.', no_change_reason = '이미 있다' where id = ?").params(result, taskOf(issue)).update()
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        endWithoutChanges(101, "UNCONFIRMED")
+        stepUntilWaiting()
+
+        assertNull(openQuestion())
+        assertEquals("ACTIVE 2", describe())
+        assertEquals("CANCELED", statusOf(102))
+        assertEquals(listOf("DROPPED", "DROPPED"), issues().map { it.status.name })
+        assertEquals("바꾼 것 없이 끝났습니다. 바꿀 것이 없다는 것을 확인하지 못했습니다. 근거가 없습니다.\n에이전트가 적은 이유: 이미 있다", issues()[0].reason)
+        assertTrue(checkNotNull(issues()[1].reason).startsWith("먼저 끝나야 할"))
+
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        endWithoutChanges(103, "EXPLAINED")
+        stepUntilWaiting()
+        // 두 바퀴를 잇달아 병합한 것 없이 끝냈다.
+        assertEquals(GoalObstacle.STUCK.question, openQuestion())
+        assertTrue("이미 있다" in checkNotNull(rows("select background from inquiry order by id desc limit 1").single()))
+    }
+
+    @Test
+    @DisplayName("사람이 나눈 순서와 다르게 이어 맡겼어도, 정말 기다리는 이슈가 끝나지 않았으면 기다리기만 하지 않고 다음 바퀴로 넘어간다")
+    fun followsRealOrder() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null))
+        stepUntilWaiting()
+        // 앞의 이슈가 뒤의 이슈를 기다린다.
+        jdbcClient.sql("update task set status = 'NO_CHANGES', no_change_result = 'UNCONFIRMED', no_change_note = '근거가 없습니다.' where id = ?").param(taskOf(102)).update()
+        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(taskOf(102), taskOf(101)).update()
+        assertEquals(listOf("BLOCKED", "FAILED"), goalProgressReader.read(read()).map { it.state.name })
+        stepUntilWaiting()
+        assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(101)}")
+    }
+
+    @Test
+    @DisplayName("Goal의 이슈도 확인했거나, 확인하지 못한 것을 바퀴가 끝나기 전에 사람이 끝난 것으로 했으면 뒤의 이슈로 간다")
+    fun passesConfirmed() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        listOf("CONFIRMED", "UNCHECKED").forEach { result ->
+            jdbcClient.sql("update task set status = 'NO_CHANGES', no_change_result = ? where id = ?").params(result, taskOf(101)).update()
+            assertEquals("DONE", goalProgressReader.read(read()).first().state.name)
+        }
+        jdbcClient.sql("update task set no_change_result = 'EXPLAINED' where id = ?").param(taskOf(101)).update()
+        assertEquals("FAILED", goalProgressReader.read(read()).first().state.name)
+        acceptNoChange.execute(TaskId(taskOf(101)), viewer)
+        assertEquals(1, stepUntilWaiting())
+        assertEquals(listOf("DONE", "OPEN"), issues().map { it.status.name })
+        assertEquals("ACTIVE 1 QUEUED", "${describe()} ${statusOf(102)}")
+        assertTrue(taskRepository.findReady().any { it.id.value == taskOf(102) })
     }
 
     @Test

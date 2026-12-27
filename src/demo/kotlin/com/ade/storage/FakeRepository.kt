@@ -39,6 +39,9 @@ open class FakeRepository(
     // 닫은 이슈의 번호.
     val closedIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+    // 그 가운데 하지 않기로 하고 닫은 것(not planned).
+    val notPlannedIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
     // API로 만든 이슈의 번호. 글쓴이는 댓글처럼 bot이다. bot이 없으면 소유자다.
     val createdIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
@@ -244,7 +247,9 @@ open class FakeRepository(
             number !in issues -> exchange.answer(404, mapOf("message" to "Not Found"))
             exchange.requestMethod == "PATCH" -> {
                 issueFailure?.let { return exchange.answer(it, mapOf("message" to "거절")) }
-                if (json.readTree(exchange.requestBody)["state"].asString() == "closed") closedIssues += number else closedIssues -= number
+                val asked: JsonNode = json.readTree(exchange.requestBody)
+                if (asked["state"].asString() == "closed") closedIssues += number else closedIssues -= number
+                if (asked.path("state_reason").asString("") == "not_planned") notPlannedIssues += number else notPlannedIssues -= number
                 exchange.answer(200, describeIssue(number))
             }
             else -> exchange.answer(200, describeIssue(number))

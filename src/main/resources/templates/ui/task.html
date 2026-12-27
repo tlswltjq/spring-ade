@@ -41,6 +41,8 @@
         <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
       </section>
 
+      <th:block th:if="${task.noChange != null}"><th:block th:replace="~{ui/no-change :: panel(${task.noChange})}"></th:block></th:block>
+
       <section th:if="${task.retry != null}" aria-labelledby="retry-effect">
         <h2 id="retry-effect">다시 시도하면</h2>
         <dl class="facts">

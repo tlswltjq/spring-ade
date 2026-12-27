@@ -264,7 +264,7 @@ class ChecksDetail(
         private fun of(verification: Verification, times: Times): ChecksDetail {
             val checks: List<CheckRecord> = verification.checks
             val at: Moment = times.moment(verification.verifiedAt)
-            val changed: String = if (verification.changedFiles == 0) "바뀐 파일은 없습니다." else "바뀐 파일은 ${verification.changedFiles}개입니다."
+            val changed: String = if (verification.changedFiles == 0) "바뀐 파일이 없어 에이전트가 근거로 든 파일에 맞는 것을 골랐습니다." else "바뀐 파일은 ${verification.changedFiles}개입니다."
             fun count(outcome: CheckOutcome): Int = checks.count { it.outcome == outcome }
             fun detail(badge: Badge, summary: String, notes: List<String> = emptyList(), ran: Boolean = false) = ChecksDetail(badge, summary, notes, checks.map { CheckRow.of(it) }, at, ran = ran)
             val passed: List<CheckRecord> = checks.filter { it.outcome == CheckOutcome.PASSED }

@@ -27,7 +27,7 @@ class Task(
     val updatedAt: Instant,
     // 지금 하는(또는 마지막으로 한) 일. 0이면 이슈를 맡은 첫 일이고, 아니면 연 PR을 고치는 몇 번째 일(TaskFix)인지다.
     val fixNumber: Int = 0,
-    // 먼저 끝나야 할 작업. 그 작업의 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 없으면 바로 꺼낼 수 있다.
+    // 먼저 끝나야 할 작업. 그 작업의 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 확인하지 못한 것(isUndecided)은 사람이 정할 때까지 기다린다. 없으면 바로 꺼낼 수 있다.
     val after: TaskId? = null,
     // push를 시작해 더는 취소할 수 없다. RUNNING일 때만 true일 수 있다.
     val cancelClosed: Boolean = false,
@@ -39,16 +39,21 @@ class Task(
     val goalId: GoalId? = null,
     // FAILED일 때의 종류. 적기 전에 실패한 것에는 없다.
     val failureCause: FailureCause? = null,
+    // NO_CHANGES일 때, 바꿀 것이 없다는 말을 서버가 어디까지 확인했는지. 적기 전에 끝난 작업과 Goal을 나누는 작업에는 없고, 끝난 것으로 본다.
+    val noChange: NoChange? = null,
 ) {
     val repository: RepositoryRef get() = RepositoryRef(repo, projectId)
 
     val cancelable: Boolean get() = status == TaskStatus.QUEUED || status == TaskStatus.ASKED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
 
+    // 바꿀 것이 없다고 끝났지만 확인되지 않아, 뒤의 작업을 시작해도 되는지 사람이 정해야 한다.
+    val isUndecided: Boolean get() = noChange != null && !noChange.result.opensFollowers
+
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.
     val branchName: String = "ade/task-${id.value}"
 
     // 상태만 옮긴 새 값. 옮겨도 되는지는 TaskMover가 확인한다.
-    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant, fixNumber: Int = this.fixNumber, failureCause: FailureCause? = null): Task = Task(
+    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant, fixNumber: Int = this.fixNumber, failureCause: FailureCause? = null, noChange: NoChange? = null): Task = Task(
         id = id,
         repo = repo,
         issueNumber = issueNumber,
@@ -69,6 +74,7 @@ class Task(
         kind = kind,
         goalId = goalId,
         failureCause = failureCause,
+        noChange = noChange,
     )
 }
 

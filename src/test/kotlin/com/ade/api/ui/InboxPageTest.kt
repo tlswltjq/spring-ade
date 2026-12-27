@@ -317,6 +317,35 @@ class InboxPageTest(
     }
 
     @Test
+    @DisplayName("앞의 작업이 바꿀 것이 없는지 확인하지 못한 채 끝났으면 그 작업을 보여 준다. 끝난 것으로 하면 사라진다. 누가 했는지 남긴다")
+    fun showsWaitingForUnconfirmed() {
+        val prior: String = insert(1, "NO_CHANGES")
+        insert(2, "QUEUED", after = prior)
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+        jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다' where id = ?").param(prior).update()
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(listOf("멈춘 일 1"), groups(page))
+        assertTrue("글로만 답했습니다." in page.line("#1 ") && "확인 필요" in page.line("#1 ") && "1개가 시작하지 못합니다" in page.line("#1 "), page.text)
+        assertEquals("/ui/tasks/$prior", page.href("$prior-confirm").substringBefore('?'))
+        assertFalse("$prior-retry" in page.html)
+        assertTrue("바꿀 것이 없었는지 확인해 주세요" in client.get("/ui/projects").text)
+        // 실패한 작업을 대신 맡았지만 확인하지 못한 것이다. 나중에 끝난 것이 옛 실패를 대신한다.
+        insert(1, "FAILED", minutesAgo = 5)
+        assertEquals(listOf("멈춘 일 1"), groups(client.get("/ui/inbox")))
+
+        val open: Page = client.get("/ui/tasks/$prior")
+        fun move(state: String) = jdbcClient.sql("update project set state = ? where id = ?").params(state, project.id.value).update()
+        move("BLOCKED")
+        assertFalse("id=\"accept\"" in client.get("/ui/tasks/$prior").html)
+        assertEquals("/ui/tasks/$prior?error=ADE-002", click(open, "accept"))
+        // 멈춰 둔 프로젝트에서는 할 수 있다.
+        move("PAUSED")
+        assertEquals("/ui/tasks/$prior", click(client.get("/ui/tasks/$prior"), "accept"))
+        assertTrue("방금 완료로 처리했습니다(${viewer.login})." in client.get("/ui/tasks/$prior").text)
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+    }
+
+    @Test
     @DisplayName("제안 없이 질문만 낸 분석은 답하거나 그만둘 때까지 남는다. 다른 프로젝트의 같은 번호의 이슈와 섞이지 않고, 남의 것과 보관한 것은 없다")
     fun answersAnalysis() {
         registerAgent.execute(testAnalyst())

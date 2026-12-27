@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.findEvidence
 import com.ade.domain.AnalysisTools
 import com.ade.domain.Issue
 import com.ade.domain.IssueReader
@@ -77,6 +78,26 @@ class GitRepositorySnapshotsTest(
             val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { snapshots.take(it) }
             assertEquals("저장소에서 기준 브랜치(${it.baseBranch})를 받지 못했습니다.", e.reason)
         }
+    }
+
+    @Test
+    @DisplayName("근거는 commit에 있는 보통의 파일과 있는 줄만이다. commit하지 않은 파일이나 link, 밖을 가리키는 경로는 아니다")
+    fun findsEvidence() {
+        Files.createSymbolicLink(origin.resolve("link.kt"), Path.of("src/App.kt"))
+        Files.createSymbolicLink(origin.resolve("outside"), Path.of("/etc"))
+        write(".gitignore", "build/\n")
+        commit()
+        write("build/ok.txt", "통과했다\n")
+        write("untracked.kt", "있다\n")
+        val snapshot: RepositorySnapshot = take()
+
+        mapOf(
+            "README.md" to "README.md", "`README.md:2` 둘째 줄이 있다" to "README.md", "README.md:1-2: 두 줄" to "README.md", "src/한글 폴더/가 나.txt:2 찾는다" to "src/한글 폴더/가 나.txt", "src/App.kt:1," to "src/App.kt",
+            "./README.md:2 있다" to "README.md", "/workspace/src/App.kt:1 있다" to "src/App.kt", "README.md:2에서 확인한다" to "README.md", "README.md#L2 있다" to "README.md", "README.md:L1-L2" to "README.md", "README.md:2. 있다" to "README.md", "**README.md:2** 있다" to "README.md", "`./README.md`" to "README.md",
+            "README.md:3에서 확인한다" to null, "README.md#L3" to null, "README.md:L0" to null, "**README.md:3**" to null, "README.md:12345678" to null, "/workspace/../README.md" to null, "/workspace/none.md:1" to null, "././README.md" to null, "/workspace" to null, "./src" to null,
+            "README.md:3" to null, "README.md:0" to null, "src" to null, "link.kt:1" to null, "outside/passwd" to null, "/etc/passwd" to null, "../sample.git/README.md" to null,
+            "src/../README.md" to null, "build/ok.txt" to null, "untracked.kt" to null, ":(glob)**" to null, "--help" to null, "" to null, "잘 된다" to null,
+        ).forEach { (evidence, path) -> assertEquals(path, snapshots.findEvidence(snapshot, evidence)?.path, evidence) }
     }
 
     @Test

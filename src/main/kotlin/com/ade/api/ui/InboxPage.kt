@@ -4,6 +4,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.Inbox
 import com.ade.domain.InboxQuestion
 import com.ade.domain.InquiryId
+import com.ade.domain.NoChange
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectStop
 import com.ade.domain.PullRequestState
@@ -76,9 +77,10 @@ class InboxPage(
             val base = "/ui/tasks/${summary.task.id.value}"
             val closed: PullRequestLink? = summary.pullRequest?.takeIf { it.state == PullRequestState.CLOSED }?.let { PullRequestLink.of(it, summary.task.repo, site) }
             return rowOf(
-                summary, place, site, times, badges = { listOf(it.badge) }, note = { it.note },
+                summary, place, site, times, badges = { listOf(if (summary.turn.turn == Turn.CONFIRM) Badge("확인 필요", "warning") else it.badge) },
+                note = { row -> listOfNotNull(summary.task.noChange?.takeIf { summary.turn.turn == Turn.CONFIRM }?.let { NoChange.describe(it.result) }, row.note).joinToString(" ").ifEmpty { null } },
                 listOfNotNull(
-                    if (closed == null) InboxAction.post("retry", "다시 시도", "$base/retry").takeIf { summary.turn.writable } else InboxAction("pr", "PR #${closed.number} 보기", closed.href, sends = false, external = true),
+                    if (summary.turn.turn == Turn.CONFIRM) InboxAction.open("confirm", "확인", base) else if (closed == null) InboxAction.post("retry", "다시 시도", "$base/retry").takeIf { summary.turn.writable } else InboxAction("pr", "PR #${closed.number} 보기", closed.href, sends = false, external = true),
                     // 같은 일을 새로 맡기면 기다리던 작업이 새 작업을 기다린다(TaskSequencer.follow).
                     reassignOf(summary.task)?.takeIf { closed != null && summary.turn.writable }?.let { InboxAction.open("reassign", "새로 맡기기", it) },
                     InboxAction.post("dismiss", "그만두기", "$base/dismiss").takeIf { summary.turn.turn == Turn.RETRY },

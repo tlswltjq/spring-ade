@@ -135,6 +135,8 @@ class TurnTest(
         // 새로 맡긴 것이 있어도 뒤의 작업이 옛것을 기다리면 옛것이 할 일이다.
         val left: String = insert(project, "FAILED", minutesAgo = 10)
         insert(project, "NO_CHANGES", issue = issue)
+        val unconfirmed: String = unchanged(project, "EXPLAINED")
+        val confirmed: String = unchanged(project, "UNCHECKED")
         return listOf(
             case("질문", Turn.ANSWER, insert(project, "ASKED").also { question(project, it) }),
             case("실패", Turn.RETRY, failed), case("실패한 앞의 작업을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = failed)),
@@ -145,6 +147,8 @@ class TurnTest(
             case("같은 일은 끝났지만 옛것을 기다리는 작업이 있다", Turn.BLOCKS, left), case("옛것을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = left)),
             case("취소했고 기다리는 작업이 있다", Turn.BLOCKS, canceled), case("취소한 것을 기다린다", Turn.STUCK, stuck), case("그 뒤", Turn.STUCK, insert(project, "QUEUED", after = stuck)),
             case("PR을 닫았고 기다리는 작업이 있다", Turn.BLOCKS, closed), case("닫은 PR을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = closed)),
+            case("바꿀 것이 없는지 확인하지 못했고 기다리는 작업이 있다", Turn.CONFIRM, unconfirmed), case("확인을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = unconfirmed)),
+            case("확인하지 못했지만 기다리는 작업이 없다", Turn.ENDED, unchanged(project, "UNCONFIRMED")), case("확인했다", Turn.ENDED, confirmed), case("확인한 것의 뒤", Turn.QUEUE, insert(project, "QUEUED", after = confirmed)),
             case("취소", Turn.ENDED, insert(project, "CANCELED")), case("변경 없음", Turn.ENDED, insert(project, "NO_CHANGES")),
             case("병합됨", Turn.ENDED, insert(project, "PR_OPENED").also { pullRequest(it, state = "MERGED") }),
             case("병합한 뒤 기준 branch의 CI가 실패했다", Turn.BROKEN, insert(project, "PR_OPENED").also { pullRequest(it, state = "MERGED") }.also { broken(it, minutesAgo = 20) }),
@@ -186,9 +190,18 @@ class TurnTest(
         val stopped: Pair<Project, Goal> = goalOf(GoalStatus.STOPPED)
         val failed: String = add(active, "FAILED", 1)
         val paused: Pair<Project, Goal> = goalOf(GoalStatus.ACTIVE)
+        // 목표 밖의 작업은 목표가 다시 시키지 않는다. 사람이 그 순서를 정했다.
+        val outside: String = unchanged(active.first, "UNCONFIRMED")
+        val waiting: String = add(active, "QUEUED", 18, after = outside)
+        val canceled: String = insert(active.first, "CANCELED")
+        val inside: String = unchanged(active.first, "UNCONFIRMED").also { jdbcClient.sql("update task set goal_id = ? where id = ?").params(active.second.id.value, it).update() }
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(paused.first.id.value).update()
         return listOf(
-            Case("목표가 다시 시킨다", failed, Turn.GOAL), Case("목표의 앞의 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
+            Case("목표가 다시 시킨다", failed, Turn.GOAL),
+            Case("목표 밖의 작업이 확인되지 않아 목표의 작업이 멈췄다", outside, Turn.CONFIRM), Case("목표 밖의 것을 기다린다", waiting, Turn.STUCK), Case("그 뒤의 것", add(active, "QUEUED", 19, after = waiting), Turn.STUCK),
+            Case("목표 밖의 작업을 취소해 목표의 작업이 멈췄다", canceled, Turn.BLOCKS), Case("취소한 것을 기다린다", add(active, "QUEUED", 20, after = canceled), Turn.STUCK),
+            Case("목표의 작업이 확인되지 않았다", inside, Turn.ENDED), Case("목표가 다시 정한다", add(active, "QUEUED", 21, after = inside), Turn.GOAL),
+            Case("목표의 앞의 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
             Case("멈춘 프로젝트의 목표", add(paused, "FAILED", 1), Turn.PAUSED), Case("목표가 뺀 이슈", add(active, "FAILED", 3, issueStatus = GoalIssueStatus.DROPPED), Turn.ENDED),
             Case("목표의 PR", add(active, "PR_OPENED", 4).also { pullRequest(it, ci = "PASSED") }, Turn.MERGE),
             Case("목표의 PR의 충돌은 ADE가 푼다", add(active, "PR_OPENED", 5).also { pullRequest(it, conflicted = true) }, Turn.MERGE),
@@ -354,6 +367,10 @@ class TurnTest(
 
     private fun insert(project: Project, status: String, after: String? = null, minutesAgo: Int = 0, issue: Int = ++this.issue): String = projects.insertTask(project, status, issue).also {
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after where id = :id").param("ago", minutesAgo).param("after", after).param("id", it).update()
+    }
+
+    private fun unchanged(project: Project, result: String): String = insert(project, "NO_CHANGES").also {
+        jdbcClient.sql("update task set no_change_result = ?, no_change_note = '이유' where id = ?").params(result, it).update()
     }
 
     private fun pullRequest(task: String, state: String = "OPEN", ci: String? = null, conflicted: Boolean = false, minutesAgo: Int = 0) {

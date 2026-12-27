@@ -28,10 +28,19 @@ class GoalProgressReader(
         val works: List<Work> = goalRepository.findIssues(goal.id).map { read(repository, it) }
         // 앞의 PR이 병합되거나 사람이 답하기를 기다린 시간은 움직이지 않은 시간이 아니다.
         val movedAt: Instant? = (works.mapNotNull { it.pullRequest?.endedAt } + goalQuestions.findAll(goal.id).mapNotNull { it.answeredAt }).maxOrNull()
-        val found: MutableMap<Int, GoalIssueProgress> = linkedMapOf()
-        works.forEach { found[it.issue.number] = assess(it, it.issue.after?.let { after -> found[after] }, movedAt) }
-        return found.values.toList()
+        val found: MutableMap<Int, GoalIssueProgress?> = mutableMapOf()
+        fun progressOf(work: Work): GoalIssueProgress? {
+            if (work.issue.number in found) return found[work.issue.number]
+            // 서로를 기다리는 모양이면 여기서 그친다.
+            found[work.issue.number] = null
+            return assess(work, findPrior(work, works)?.let { progressOf(it) }, movedAt).also { found[work.issue.number] = it }
+        }
+        return works.mapNotNull { progressOf(it) }
     }
+
+    // 먼저 끝나야 할 이슈. 사람이 순서를 바꿔 맡겼으면 나눈 순서가 아니라 작업이 정말 기다리는 것이다.
+    private fun findPrior(work: Work, works: List<Work>): Work? =
+        work.task?.after?.let { after -> works.find { it.task?.id == after } } ?: works.find { it.issue.number == work.issue.after }
 
     private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?)
 
@@ -57,6 +66,8 @@ class GoalProgressReader(
                 prior?.state == GoalIssueState.PERSON -> progress(GoalIssueState.PERSON)
                 else -> progress(GoalIssueState.RUNNING)
             }
+            // 확인하지 못한 것을 끝난 것으로 보고 뒤의 이슈를 시작하지 않는다. 까닭을 보고 다음 바퀴가 다시 정한다. 그전에 사람이 끝난 것으로 하면 끝난 것이다.
+            task.isUndecided -> progress(GoalIssueState.FAILED, describe(checkNotNull(task.noChange)))
             task.status == TaskStatus.NO_CHANGES -> progress(GoalIssueState.DONE)
             task.status == TaskStatus.FAILED && isRetryable(task.failureCause) && issue.retries < MAX_RETRIES -> progress(GoalIssueState.RETRY)
             pullRequest != null -> findProblem(task, pullRequest, work.merge, movedAt)?.let { progress(GoalIssueState.PERSON, "PR #${pullRequest.number}: $it") } ?: progress(GoalIssueState.RUNNING)
@@ -66,6 +77,9 @@ class GoalProgressReader(
             else -> progress(GoalIssueState.RUNNING)
         }
     }
+
+    private fun describe(noChange: NoChange): String =
+        listOfNotNull("바꾼 것 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "에이전트가 적은 이유: $it" }).joinToString("\n")
 
     // 열린 PR이 저절로 병합되지 않을 까닭. 서버가 더 할 것이 있으면 null이다.
     private fun findProblem(task: Task, pullRequest: PullRequest, state: AutoMergeState?, movedAt: Instant?): String? {

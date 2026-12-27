@@ -62,6 +62,56 @@ class PullRequestWriterTest {
     }
 
     @Test
+    @DisplayName("바꿀 것이 없었으면 확인한 만큼만 말하고, 확인하지 못했으면 이어 가는 법을 적는다. 전에 끝난 것은 전처럼 답한다")
+    fun reportsNoChange() {
+        val response = "이미 있다\n\n${AgentNoChange.EXAMPLE}"
+        fun report(result: NoChangeResult?, isShared: Boolean = false): String =
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = result?.let { NoChange(it, "서버가 본 것", evidence = listOf("a.kt:1 있다")) }), response, isShared)
+
+        mapOf(
+            NoChangeResult.CONFIRMED to "서버가 실행해 통과했다",
+            NoChangeResult.UNCHECKED to "서버가 확인하지는 못했다",
+            NoChangeResult.EXPLAINED to "맞는지는 사람이 본다",
+            NoChangeResult.UNCONFIRMED to "정말 바꿀 것이 없는지 확인하지 못했다",
+        ).forEach { (result, said) ->
+            val report: String = report(result)
+            assertTrue(said in report && "서버가 본 것" in report && "- a.kt:1 있다" in report && "이미 있다" in report, report)
+            assertEquals(!result.opensFollowers, "완료로 처리" in report, report)
+            assertFalse(AgentNoChange.FENCE in report, report)
+        }
+        assertTrue("이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다" in report(NoChangeResult.CONFIRMED))
+        // 이 이슈에 다른 일이 남아 있으면 /ade만으로는 다시 맡지 않는다.
+        assertTrue("#${task().issueNumber}에 `/ade`로 시작하는 댓글" in report(NoChangeResult.UNCONFIRMED))
+        assertTrue("#${task().issueNumber}에 첫 줄이 `/ade 별도 작업`인 댓글" in report(NoChangeResult.UNCONFIRMED, isShared = true))
+        assertTrue(report(null).startsWith("보았고, 바꿀 것이 없었다."), report(null))
+    }
+
+    @Test
+    @DisplayName("에이전트가 적은 이유이 응답의 다른 곳에 없으면 따로 적는다. 댓글이 너무 길면 응답을 자른다")
+    fun reportsNoChangeReason() {
+        fun report(response: String, reason: String, note: String = "서버가 본 것", evidence: List<String> = emptyList()): String =
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response, isShared = false)
+
+        val only: String = report(AgentNoChange.EXAMPLE, "@octo가 `Login`에\n이미 넣었다. Fixes #12")
+        assertTrue(only.endsWith("\n\n에이전트가 적은 이유: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
+        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("에이전트가 적은 이유: 이미 있다\n\n보았다"))
+        assertFalse("까닭" in report("이미 있다\n\n${AgentNoChange.EXAMPLE}", "이미 있다"))
+
+        val long: String = report("나".repeat(60_000), "@a ".repeat(1300) + "끝", "가".repeat(10_000), (1..10).map { "README.md:$it " + "@a ".repeat(160) })
+        assertTrue(Reply.of(RepositoryRef("octo/sample"), 12, long, Instant.EPOCH).markedBody.length < 65_536)
+        listOf("가".repeat(10_000), "- README.md:10 ", " 끝\n\n나", "(길어서 뒤를 잘랐다)").forEach { assertTrue(it in long, it) }
+    }
+
+    @Test
+    @DisplayName("파일을 고쳤으면 바꿀 것이 없다고 적은 모양은 PR 본문에 넣지 않는다")
+    fun removesNoChangeFromBody() {
+        val body: String = writer.body(history(task(), "고쳤다\n\n${AgentNoChange.EXAMPLE}", usage = null))
+
+        assertTrue("고쳤다" in body)
+        assertFalse(AgentNoChange.FENCE in body, body)
+    }
+
+    @Test
     @DisplayName("이슈를 닫는 단어를 이슈 번호 앞에서 지운다. 나머지 글은 그대로 둔다")
     fun removesClosingKeywords() {
         mapOf(

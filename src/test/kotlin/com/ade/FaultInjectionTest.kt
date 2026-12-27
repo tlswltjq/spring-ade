@@ -438,7 +438,7 @@ class FaultInjectionTest(
 
         // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
         private const val PRIOR = "left join task prior on prior.id = t.after_task_id left join pull_request pr on pr.task_id = t.after_task_id"
-        private const val PRIOR_ENDED = "ifnull(prior.status = 'NO_CHANGES' or pr.state = 'MERGED', false)"
+        private const val PRIOR_ENDED = "ifnull((prior.status = 'NO_CHANGES' and ifnull(prior.no_change_result, 'CONFIRMED') in ('CONFIRMED', 'UNCHECKED', 'ACCEPTED')) or pr.state = 'MERGED', false)"
 
         private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
 

@@ -40,8 +40,8 @@ class HttpGoalIssues(
         return found.filter { it.pullRequest == null && it.body.orEmpty().startsWith(mark) && !it.createdAt.isBefore(from) && isOwn(it) }.minOfOrNull { it.number }
     }
 
-    override fun close(repository: RepositoryRef, number: Int) = write(repository) { rest ->
-        rest.patch().uri("/issues/$number").contentType(MediaType.APPLICATION_JSON).body(mapOf("state" to "closed")).exchange { _, response ->
+    override fun close(repository: RepositoryRef, number: Int, done: Boolean) = write(repository) { rest ->
+        rest.patch().uri("/issues/$number").contentType(MediaType.APPLICATION_JSON).body(mapOf("state" to "closed", "state_reason" to if (done) "completed" else "not_planned")).exchange { _, response ->
             // 지웠거나 다른 저장소로 옮겼으면 닫을 것이 없다.
             if (response.statusCode.value() !in setOf(200, 301, 404, 410)) throw response.refusal()
             // 닫은 것으로 적으면 다시 보지 않는다. GitHub의 답이 아닌 200(예: 중간의 proxy가 준 HTML)이면 읽다가 실패해 나중에 다시 한다.

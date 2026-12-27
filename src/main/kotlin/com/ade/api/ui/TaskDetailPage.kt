@@ -15,6 +15,7 @@ import com.ade.domain.GoalHold
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryStatus
 import com.ade.domain.ModelUsage
+import com.ade.domain.NoChangeResult
 import com.ade.domain.PriorTask
 import com.ade.domain.ProjectHold
 import com.ade.domain.PullRequest
@@ -69,6 +70,8 @@ class TaskDetailPage(
     val waitsFor: PriorTaskLink?,
     // 앞의 작업이 멈춰 시작할 수 없으면 있다.
     val stop: StopDetail?,
+    // 바꾼 것 없이 끝났으면 서버가 어디까지 확인했는지. 확인하기 전에 끝난 작업이면 없다.
+    val noChange: NoChangePanel?,
     val instruction: String?,
     val agent: String?,
     val baseBranch: String,
@@ -130,6 +133,7 @@ class TaskDetailPage(
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
                 waitsFor = detail.wait?.after?.takeIf { waits }?.let { PriorTaskLink.of(it) },
                 stop = detail.wait?.stoppedBy?.takeIf { detail.turn.turn == Turn.STUCK }?.let { StopDetail.of(it) },
+                noChange = noChange?.let { NoChangePanel.of(this, it, detail.turn.blocking, detail.hold, times) },
                 instruction = instruction,
                 agent = agentName,
                 baseBranch = baseBranch,
@@ -181,6 +185,7 @@ class NowDetail(
                 Turn.ANSWER -> ofAsked(detail)
                 Turn.RETRY -> ofFailed(detail, cause, pullRequest, "더 하지 않을 것이면 '그만두기'를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED })
                 Turn.BLOCKS -> ofBlocking(detail, cause, pullRequest)
+                Turn.CONFIRM -> ofUnchanged(detail, if (detail.turn.writable) "아래의 근거를 보고 맞으면 '완료로 처리'를 눌러 주세요. 아니면 ${if (task.scope == null) "이슈에 /ade로 다시 맡기거나 " else ""}기다리는 작업을 취소해 주세요." else "${detail.hold?.cause.orEmpty()} 지금은 완료로 처리할 수 없습니다. 기다리는 작업은 취소할 수 있습니다.")
                 Turn.GOAL ->
                     if (task.status == TaskStatus.QUEUED) NowDetail("앞의 작업이 멈췄습니다", "plain", next = "목표가 그 작업을 다시 시키거나 목표의 화면에서 묻습니다.", prior = detail.wait?.stoppedBy?.task?.id?.value)
                     else ofFailed(detail, cause, pullRequest, "목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다.")
@@ -202,11 +207,23 @@ class NowDetail(
             val task: Task = detail.history.task
             if (detail.end != null && pullRequest != null) return ofClosed(detail, pullRequest, site)
             return when (task.status) {
-                TaskStatus.NO_CHANGES -> NowDetail(if (task.kind == TaskKind.PLAN) "목표에 남은 일을 살펴보고 끝났습니다" else "바꿀 것이 없어 PR 없이 끝났습니다", "plain", next = "${if (task.kind == TaskKind.PLAN) "결과" else "이유"}는 마지막 실행의 '에이전트의 마지막 말'에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
+                TaskStatus.NO_CHANGES -> ofUnchanged(detail, "${if (task.kind == TaskKind.PLAN) "결과" else "이유"}는 마지막 실행의 '에이전트의 마지막 말'에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
                 TaskStatus.FAILED -> NowDetail(failureOf(task, cause), "plain", next = if (detail.isPlanOver) PLAN_OVER else if (task.goalId == null) "같은 일을 다른 작업이 맡아 더 할 것이 없습니다." else "목표가 끝났거나 이 이슈를 빼 더 할 것이 없습니다.")
                 TaskStatus.CANCELED -> if (detail.isPlanOver) NowDetail("취소한 작업입니다", "plain", next = PLAN_OVER) else NowDetail("취소한 작업입니다", "plain", next = retryOf(detail.hold))
                 else -> NowDetail("PR을 열었습니다", "review")
             }
+        }
+
+        // 바꾼 것 없이 끝났다. 서버가 확인하지 못한 것을 끝난 일처럼 말하지 않는다. 어디까지 확인했는지는 NoChangePanel에 있다.
+        private fun ofUnchanged(detail: TaskDetail, next: String?): NowDetail {
+            val task: Task = detail.history.task
+            val title: String = if (task.kind == TaskKind.PLAN) "목표에 남은 일을 살펴보고 끝났습니다" else when (task.noChange?.result) {
+                NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다"
+                NoChangeResult.UNCHECKED -> "에이전트가 이미 되어 있다고 보아 PR 없이 끝났습니다"
+                NoChangeResult.EXPLAINED -> "바꾼 것 없이 글로 답하고 끝났습니다"
+                NoChangeResult.CONFIRMED, NoChangeResult.ACCEPTED, null -> "바꿀 것이 없어 PR 없이 끝났습니다"
+            }
+            return NowDetail(title, if (detail.turn.turn == Turn.CONFIRM || task.noChange?.result == NoChangeResult.UNCONFIRMED) "warning" else "plain", next = next)
         }
 
         private fun ofClosed(detail: TaskDetail, pullRequest: PullRequestDetail, site: GitHubSite): NowDetail {
@@ -509,7 +526,7 @@ val ProjectHold.cause: String
     }
 
 // 하던 일을 끝내고 다시 맡기는 것을 받는지. ProjectStanding.isWritable과 같아야 한다.
-private val ProjectHold.isWritable: Boolean get() = this == ProjectHold.PAUSED
+val ProjectHold.isWritable: Boolean get() = this == ProjectHold.PAUSED
 
 fun messageOf(shortage: DiskShortage): String =
     "서버의 디스크가 ${shortage.free.toMegabytes()}MB 남아 새 작업과 분석을 시작하지 않습니다. ${shortage.required.toMegabytes()}MB가 되면 다시 시작합니다. 무엇을 지울지는 docs/running.md의 '디스크가 차면'에 있습니다."
@@ -536,7 +553,8 @@ class StopDetail(
         fun of(blocker: PriorTask) = StopDetail(
             id = blocker.task.id.value,
             reason = "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다.",
-            remedy = if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
+            remedy = if (blocker.task.isUndecided) "그 작업의 화면에서 근거를 보고 \"완료로 처리\"를 ${if (blocker.task.scope == null) "누르거나, 그 이슈에 /ade로 다시 맡기면" else "누르면"} 이어 갑니다. 그만둘 것이면 이 작업을 취소합니다."
+            else if (blocker.pullRequestState == PullRequestState.CLOSED) "그 PR을 다시 열어 병합하면 이어 갑니다. 병합하지 않을 것이면 ${if (blocker.task.scope == null) "그 이슈에 /ade로 다시 맡기거나, " else ""}이 작업을 취소하고 새로 맡깁니다."
             else "그 작업을 다시 맡겨 끝나면 이어 갑니다. 그만둘 것이면 이 작업을 취소하고 새로 맡깁니다.",
         )
     }
@@ -545,6 +563,7 @@ class StopDetail(
 // 뒤의 작업까지 멈추게 한 까닭. 목록과 상세가 같은 말을 쓴다.
 fun stopReasonOf(blocker: PriorTask): String = "앞의 작업(#${blocker.task.issueNumber}${blocker.task.scope?.let { " $it" }.orEmpty()})" + when {
     blocker.pullRequestState == PullRequestState.CLOSED -> "의 PR이 닫혔습니다"
+    blocker.task.isUndecided -> "이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다"
     blocker.task.status == TaskStatus.CANCELED -> "을 취소했습니다"
     else -> "이 실패했습니다"
 }

@@ -351,6 +351,8 @@ h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted);
 /* agent와 명령의 출력은 길 수 있다. 줄을 바꾸고, 너무 길면 안에서 넘긴다. */
 pre { margin: 0; padding: 13px 16px; max-height: 480px; overflow: auto; white-space: pre-wrap; background: var(--soft); border-radius: 10px; font: 12.5px/1.65 var(--mono); }
 pre.prose { font: inherit; }
+/* 글 상자 바로 뒤의 문단이 붙지 않게 한다. */
+pre.prose + p { margin-top: 12px; }
 /* agent가 쓴 Markdown. 긴 낱말과 넓은 표와 code는 이 안에서만 넘친다. */
 .written { padding: 13px 16px; background: var(--soft); border-radius: 10px; white-space: normal; }
 /* 표의 칸 안에서도 긴 code가 칸을 늘리지 않는다. 깊은 목록은 안에서 넘긴다. */

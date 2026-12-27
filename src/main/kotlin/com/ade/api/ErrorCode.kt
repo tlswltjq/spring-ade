@@ -60,6 +60,7 @@ import com.ade.domain.RevisionNotFoundException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SubmissionKeyReusedException
+import com.ade.domain.TaskNotAcceptableException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotDismissibleException
 import com.ade.domain.TaskNotFoundException
@@ -190,6 +191,7 @@ enum class ErrorCode(
     // 무엇과 겹치는지는 ApiExceptionHandler가 덧붙인다.
     WORK_OVERLAP("ADE-089", HttpStatus.CONFLICT, "이 이슈에 이미 맡긴 일과 겹칩니다. 보고도 따로 맡기려면 아래의 값을 모두 acknowledged에 적어 다시 보내 주세요."),
     TASK_NOT_DISMISSIBLE("ADE-086", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
+    TASK_NOT_ACCEPTABLE("ADE-092", HttpStatus.CONFLICT, "바꿀 것이 없다고 끝났지만 확인되지 않은 작업만 끝난 것으로 할 수 있습니다."),
     // 질문만 낸 분석을 이어 가거나 그만두려는데 그럴 분석이 아니다.
     ANALYSIS_NOT_WAITING("ADE-087", HttpStatus.CONFLICT, "답을 기다리는 분석이 아닙니다. 그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼을 수 있습니다."),
 
@@ -219,6 +221,7 @@ enum class ErrorCode(
             is AnotherTaskActiveException -> ANOTHER_TASK_ACTIVE
             is TaskNotCancelableException -> TASK_NOT_CANCELABLE
             is TaskNotDismissibleException -> TASK_NOT_DISMISSIBLE
+            is TaskNotAcceptableException -> TASK_NOT_ACCEPTABLE
             is WorkOverlapException -> WORK_OVERLAP
             is InvalidAgentRequestException -> INVALID_AGENT_REQUEST
             is AgentNotFoundException -> AGENT_NOT_FOUND

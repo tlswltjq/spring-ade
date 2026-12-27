@@ -386,6 +386,26 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V45까지 올린 DB도 V46으로 올라간다. 그 전에 바꿀 것이 없다고 끝난 작업은 전처럼 끝난 것이라, 기다리던 작업이 그대로 시작할 수 있다")
+    fun keepsOldNoChanges() {
+        flyway("latest").clean()
+        try {
+            flyway("45").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, after_task_id, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'NO_CHANGES', null, '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'QUEUED', 'tsk_1', '2026-01-01', '2026-01-02')",
+            ).update()
+
+            flyway("latest").migrate()
+
+            assertEquals("tsk_2", jdbcClient.sql("select t.id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_ENDED} and not ${TaskSql.PRIOR_STOPPED}").query(String::class.java).single())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }

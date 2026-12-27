@@ -29,6 +29,9 @@ enum class Turn(val mover: Mover) {
     // 취소했거나 PR이 닫혔는데 이것을 기다리는 작업이 있다. 기다리는 쪽은 STUCK이다.
     BLOCKS(Mover.PERSON),
 
+    // 바꾼 것 없이 끝났는데 바꿀 것이 없었는지 확인하지 못했고, 이것을 기다리는 작업이 있다. 보고 끝난 것으로 하면 이어 간다.
+    CONFIRM(Mover.PERSON),
+
     // 열린 PR이 기준 branch와 충돌했고 ADE가 스스로 풀지 않는다.
     CONFLICT(Mover.PERSON),
 
@@ -84,7 +87,7 @@ enum class Turn(val mover: Mover) {
     val isWorking: Boolean get() = mover == Mover.ADE && !isWaiting
 
     companion object {
-        val TASKS: List<Turn> = listOf(RETRY, BLOCKS)
+        val TASKS: List<Turn> = listOf(RETRY, BLOCKS, CONFIRM)
 
         // 사람이 PR을 볼 차례.
         val REVIEWS: List<Turn> = entries.filter { it.mover == Mover.PERSON } - TASKS - ANSWER
@@ -93,7 +96,7 @@ enum class Turn(val mover: Mover) {
 
 class TaskTurn(
     val turn: Turn,
-    // 이 작업이 멈춰 시작하지 못하는 작업의 수. 그 뒤에 이어진 것까지 센다.
+    // 이 작업이 멈춰 시작하지 못하는 작업의 수. 그 뒤에 이어진 것까지 센다. 같은 목표의 것은 목표가 정리하므로 세지 않는다.
     val blocking: Int,
     // 멈춘 작업을 지금 다시 맡길 수 있는 프로젝트인지. 막혔거나 아직 시작하지 않은 프로젝트면 다시 맡겨도 거절된다(TaskRetrier).
     val writable: Boolean,

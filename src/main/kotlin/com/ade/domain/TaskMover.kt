@@ -20,9 +20,10 @@ class TaskMover(
     private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
+    // 맡은 이슈에 바꿀 것이 없어 NO_CHANGES로 옮기면 noChange를 함께 적는다. 뒤의 작업을 시작해도 되는지가 거기에 있다.
     @Transactional
-    fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null): Task =
-        if (to == TaskStatus.FAILED && isMergeReview(task)) endReview(task, failure) else move(task, to, failure, prUrl, task.fixNumber)
+    fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null, noChange: NoChange? = null): Task =
+        if (to == TaskStatus.FAILED && isMergeReview(task)) endReview(task, failure) else move(task, to, failure, prUrl, task.fixNumber, noChange)
 
     private fun isMergeReview(task: Task): Boolean = task.fixNumber > 0 && taskFixRepository.findAll(task.id).any { it.number == task.fixNumber && it.cause is FixCause.MergeReview }
 
@@ -43,13 +44,13 @@ class TaskMover(
         return move(task, TaskStatus.QUEUED, failure = null, prUrl = null, fixNumber)
     }
 
-    private fun move(task: Task, to: TaskStatus, failure: TaskFailure?, prUrl: String?, fixNumber: Int): Task {
+    private fun move(task: Task, to: TaskStatus, failure: TaskFailure?, prUrl: String?, fixNumber: Int, noChange: NoChange? = null): Task {
         if (!task.status.canMoveTo(to)) {
             throw IllegalTaskTransitionException(task.id, task.status, to)
         }
         // 실패한 작업을 그만둬도 일이 끝난 때는 실패한 때다. 바꾸면 그 뒤에 끝난 작업보다 나중의 것으로 보인다(TaskSequencer).
         val at: Instant = if (task.status == TaskStatus.FAILED && to == TaskStatus.CANCELED) task.updatedAt else Instant.now(clock)
-        val moved: Task = task.movedTo(to, failure?.reason, prUrl, at, fixNumber, failure?.cause)
+        val moved: Task = task.movedTo(to, failure?.reason, prUrl, at, fixNumber, failure?.cause, noChange)
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {

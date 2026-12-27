@@ -72,7 +72,8 @@ class PullRequestWriter {
         val closed: Boolean = prior.pullRequestState == PullRequestState.CLOSED
         return when {
             prior.isDone -> "먼저 끝나야 할 ${number}의 작업은 이미 끝났다. "
-            prior.isStopped -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다. 그런데 그 작업은 ${if (closed) "PR이 닫혀" else if (prior.task.status == TaskStatus.CANCELED) "취소되어" else "실패해"} 멈춰 있다. " + when {
+            prior.isStopped -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다. 그런데 그 작업은 ${if (closed) "PR이 닫혀" else if (prior.task.isUndecided) "바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못해" else if (prior.task.status == TaskStatus.CANCELED) "취소되어" else "실패해"} 멈춰 있다. " + when {
+                prior.task.isUndecided -> "${continuing(prior.task)} "
                 prior.task.scope == null -> "${number}에 `/ade`로 시작하는 댓글을 새로 쓰면, 새로 맡은 작업을 대신 기다린다. "
                 closed -> "그 PR을 다시 열어 병합하면 시작한다. "
                 else -> "서버를 켠 컴퓨터의 화면 `/ui/tasks/${prior.task.id.value}`에서 다시 맡기면 이어진다. "
@@ -80,6 +81,10 @@ class PullRequestWriter {
             else -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다.${prior.task.prUrl?.let { " $it" }.orEmpty()} "
         }
     }
+
+    // 바꿀 것이 없는지 확인하지 못한 작업의 뒤를 이어 가려면 할 일.
+    private fun continuing(task: Task, isShared: Boolean = false): String =
+        "보고 끝난 것이 맞으면 ADE의 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 누른다." + if (task.scope == null) " 아니면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 써 다시 맡긴다." else ""
 
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
     private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""
@@ -90,7 +95,7 @@ class PullRequestWriter {
     // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter).
     fun taskReport(task: Task, response: String?, isShared: Boolean): String = when (task.status) {
         TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
-        TaskStatus.NO_CHANGES -> "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
+        TaskStatus.NO_CHANGES -> noChangeReport(task, response, isShared)
         TaskStatus.CANCELED -> "작업을 취소했다. ${askAgain(isShared)}"
         TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "끝내지 못했다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
@@ -98,6 +103,29 @@ class PullRequestWriter {
 
     private fun askAgain(isShared: Boolean): String =
         if (isShared) "이 이슈에 맡긴 다른 일이 남아 있어, 다시 시키려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 쓴다." else "다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
+
+    // 확인한 만큼만 말한다. agent의 말과 서버가 본 것을 가른다. agent의 글은 맨 뒤에 둔다.
+    private fun noChangeReport(task: Task, response: String?, isShared: Boolean): String {
+        val noChange: NoChange = task.noChange ?: return "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
+        val result: String = when (noChange.result) {
+            NoChangeResult.CONFIRMED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
+            NoChangeResult.UNCHECKED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일은 있지만, 맞는 검증이 없어 서버가 확인하지는 못했다."
+            NoChangeResult.EXPLAINED -> "코드는 바꾸지 않고 글로만 답했다. 맞는지는 사람이 본다."
+            NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났는데, 정말 바꿀 것이 없는지 확인하지 못했다."
+            NoChangeResult.ACCEPTED -> "사람이 보고 끝난 것으로 했다."
+        }
+        val said: String? = AgentNoChange.remove(response)
+        // 정한 모양 안에만 적었으면 위에서 함께 빠졌다.
+        val reason: String? = noChange.reason?.takeUnless { it in said.orEmpty() }
+        val report: String = listOfNotNull(
+            result,
+            "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
+            fenced(noChange.note),
+            noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 든 근거:\n\n") { "- ${inOneLine(it)}" },
+            reason?.let { "에이전트가 적은 이유: ${inOneLine(it)}" },
+        ).joinToString("\n\n")
+        return if (reason != null && said.isNullOrBlank()) report else "$report\n\n${quote(said, minOf(MAX_RESPONSE_LENGTH, MAX_REPORT_LENGTH - report.length))}"
+    }
 
     fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
         val id: String = submission.analysis.id.value
@@ -272,7 +300,7 @@ class PullRequestWriter {
 
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
             appendLine("## 에이전트의 마지막 응답\n")
-            append(quote(attempt.finalResponse))
+            append(quote(AgentNoChange.remove(attempt.finalResponse)))
         }
     }
 
@@ -291,7 +319,7 @@ class PullRequestWriter {
     private fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
 
     // agent나 사람이 쓴 글이 사용자를 부르거나, 이슈를 닫거나, CI를 건너뛰게 하지 않도록 고친다. 너무 길면 자른다. Goal의 이슈(GoalIssueWriter)에도 쓴다.
-    fun quote(response: String?): String {
+    fun quote(response: String?, limit: Int = MAX_RESPONSE_LENGTH): String {
         if (response.isNullOrBlank()) return "(없음)"
         val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) {
             // 닫지 않은 code block은 GitHub가 글의 끝보다 먼저 끝낼 수 있다. 예: 목록 안에서 열었으면 그 항목이 끝날 때. 그 뒤의 글이 사용자를 부르지 않게 한다.
@@ -299,7 +327,7 @@ class PullRequestWriter {
             else MENTION.replace(it.value, "@$ZERO_WIDTH_SPACE")
         }
         // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
-        return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
+        return if (safe.length <= limit) safe else safe.take(limit).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
     }
 
     // commit 메시지에 있으면 GitHub가 CI를 돌리지 않는 표시를 풀어 둔다. PR 본문도 병합할 때 commit 메시지가 될 수 있다.
@@ -314,8 +342,11 @@ class PullRequestWriter {
     companion object {
         private const val ANALYZE_AGAIN = "다시 하려면 `/ade 분석`이라고 새로 쓴다."
 
-        // PR 본문은 65536자까지다.
+        // PR 본문과 댓글은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+
+        // 서버가 본 것까지 더한 댓글. 앞에 붙는 표시(Reply)와 잘랐다는 말의 자리를 남긴다.
+        private const val MAX_REPORT_LENGTH = 65_000
         private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.

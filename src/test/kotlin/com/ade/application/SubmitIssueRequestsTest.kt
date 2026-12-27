@@ -27,6 +27,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -478,6 +479,38 @@ class SubmitIssueRequestsTest(
     }
 
     // minute은 서버가 처음 본 뒤로 지난 시간이다.
+    @Test
+    @DisplayName("이슈에 다시 맡기면 바꿀 것이 없는지 확인하지 못한 작업을 기다리던 작업이 새 작업을 기다린다. 댓글에는 확인한 만큼만 말한다")
+    fun relinksUnconfirmedPrior() {
+        fun run(response: String) {
+            agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = response) }
+            assertTrue(runNextTask.execute())
+        }
+        workspaceManager.changedFiles = emptyList()
+        post(1, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        run("바꿀 것이 없어 보인다")
+        val first: String = rows("select id from task").single()
+        post(2, "/ade #1 뒤에", minute = 2)
+        submitIssueRequests.execute()
+        assertEquals(first, rows("select after_task_id from task where issue_number = 2").single())
+        assertFalse(runNextTask.execute())
+        assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못해 멈춰 있다. 보고 끝난 것이 맞으면" in replies("맡았다").last(), replies("맡았다").last())
+
+        post(1, "/ade", minute = 3)
+        submitIssueRequests.execute()
+        val again: String = rows("select id from task where issue_number = 1 and status = 'QUEUED'").single()
+        assertEquals(again, rows("select after_task_id from task where issue_number = 2").single())
+        run("보았다\n\n```ade-no-change\n{\"result\": \"ALREADY_DONE\", \"evidence\": [\"README.md:1 @octo 이미 있다\"]}\n```")
+        assertTrue(runNextTask.execute())
+        assertEquals("2", rows("select t.issue_number from task_attempt a join task t on t.id = a.task_id order by a.started_at desc limit 1").single())
+
+        val unconfirmed: String = replies("바꿀 것이 없어 보인다").single()
+        assertTrue("정말 바꿀 것이 없는지 확인하지 못했다." in unconfirmed && "`/ui/tasks/$first`에서 \"완료로 처리\"" in unconfirmed, unconfirmed)
+        val unchecked: String = replies("이미 되어 있다고 보아").first()
+        assertTrue("- README.md:1 @\u200Bocto 이미 있다" in unchecked && "ade-no-change" !in unchecked && "완료로 처리" !in unchecked, unchecked)
+    }
+
     private fun post(issue: Int, body: String, minute: Long, updated: Long = minute, association: String = "OWNER", isPullRequest: Boolean = false) {
         val remark = Remark("url-${comments.posted.size}", IssueAuthor("octo", association), body, startedAt.plusSeconds(minute * 60))
         comments.posted += PostedComment(issue, isPullRequest, remark, startedAt.plusSeconds(updated * 60))

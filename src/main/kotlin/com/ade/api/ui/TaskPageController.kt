@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.api.ErrorCode
+import com.ade.application.AcceptNoChange
 import com.ade.application.CancelBlockedTasks
 import com.ade.application.CancelTask
 import com.ade.application.DismissTask
@@ -32,6 +33,7 @@ class TaskPageController(
     private val cancelBlockedTasks: CancelBlockedTasks,
     private val retryTask: RetryTask,
     private val dismissTask: DismissTask,
+    private val acceptNoChange: AcceptNoChange,
     private val layoutInfo: LayoutInfo,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
@@ -83,6 +85,10 @@ class TaskPageController(
     @PostMapping("/ui/tasks/{id}/dismiss")
     fun dismiss(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
         change(back, redirect) { dismissTask.execute(TaskId(id), viewer) }
+
+    @PostMapping("/ui/tasks/{id}/accept")
+    fun accept(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(back, redirect) { acceptNoChange.execute(TaskId(id), viewer) }
 
     // 이 작업이 멈춰 시작하지 못하는 작업을 모두 취소한다.
     @PostMapping("/ui/tasks/{id}/cancel-blocked")

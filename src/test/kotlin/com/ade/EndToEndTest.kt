@@ -245,6 +245,20 @@ class EndToEndTest(
         assertEquals("NO_CHANGES", task["status"].asString(), task.toString())
         assertEquals("이미 되어 있어 바꿀 것이 없다", task["attempts"][0]["finalResponse"].asString())
         assertEquals("", git.run(origin, "branch", "--list", "ade/task-${task["id"].asString()}"))
+        assertEquals("UNCONFIRMED", task["noChange"]["result"].asString(), task.toString())
+
+        // 근거를 적었으면 실제 git에서 찾아 없는 것은 빼고, 남은 것에 맞는 검증을 돌린다. 여기의 검증은 파일이 있는지만 보므로 지어낸 근거가 섞인 말을 확인해 주지 못한다.
+        // 검증이 찾는 파일을 직접 넣는다. 다른 테스트가 병합해 둔 것에 기대지 않는다.
+        git.run(origin, "reset", "--quiet", "--hard")
+        origin.resolve("fake-no-change.txt").writeText("이미 있다")
+        git.run(origin, "add", "fake-no-change.txt")
+        git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "fake")
+        gitHub.issues[29] = "할 일\n\nfake-claude: already-done"
+        val claimed: JsonNode = runToEnd(issue = 29)
+        val noChange: JsonNode = claimed["noChange"]
+        assertEquals("UNCONFIRMED [\"README.md:1 있다\"]", "${noChange["result"].asString()} ${noChange["evidence"]}", claimed.toString())
+        assertTrue("뺐습니다: none.md:1 있다" in noChange["note"].asString(), claimed.toString())
+        assertEquals("ls fake-*.txt", claimed["attempts"][0]["checks"].single()["command"].asString(), claimed.toString())
     }
 
     @Test

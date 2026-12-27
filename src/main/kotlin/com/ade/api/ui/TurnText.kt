@@ -36,6 +36,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
         summary.task.status == TaskStatus.FAILED -> "실패한 작업을 다시 시도하거나 기다리는 작업을 취소해 주세요"
         else -> "취소한 작업을 다시 시도하거나 기다리는 작업도 취소해 주세요"
     }
+    Turn.CONFIRM -> if (summary.turn.writable) "바꿀 것이 없었는지 확인해 주세요" else "프로젝트를 다시 쓸 수 있게 하거나 기다리는 작업을 취소해 주세요"
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
@@ -63,6 +64,7 @@ fun askOf(stop: ProjectStop): String = when (stop) {
 fun sinceOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.RETRY -> "실패한 지"
     Turn.BLOCKS -> if (summary.pullRequest?.state == PullRequestState.CLOSED) "PR을 닫은 지" else if (summary.task.status == TaskStatus.FAILED) "실패한 지" else "취소한 지"
+    Turn.CONFIRM -> "끝난 지"
     Turn.BROKEN -> "병합한 지"
     in Turn.REVIEWS -> "PR을 연 지"
     else -> "작업을 업데이트한 지"
@@ -96,6 +98,7 @@ private val Turn.reason: String
     get() = when (this) {
         Turn.RETRY -> "실패"
         Turn.BLOCKS -> "뒤 작업 막힘"
+        Turn.CONFIRM -> "변경 없음 확인"
         Turn.CONFLICT -> "충돌"
         Turn.CI -> "CI"
         Turn.BASE -> "기준 브랜치 CI"

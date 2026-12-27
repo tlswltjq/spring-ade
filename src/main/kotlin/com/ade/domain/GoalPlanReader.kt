@@ -84,7 +84,7 @@ class GoalPlanReader(
                 requirement = item.get("requirement")?.takeIf { it.isInt }?.intValue() ?: reject("${prefix}requirement가 숫자가 아닙니다."),
                 isMet = item.get("met")?.takeIf { it.isBoolean }?.booleanValue() ?: reject("${prefix}met이 true나 false가 아닙니다."),
                 // 없는 곳을 적은 것은 저장하지 않는다. 화면에서 근거로 보인다.
-                evidence = array(item, "evidence", prefix).take(MAX_EVIDENCE).mapIndexed { number, value -> text(value, "${prefix}evidence의 ${number + 1}번", MAX_EVIDENCE_LENGTH) }.filter { isReal(it, snapshot) },
+                evidence = array(item, "evidence", prefix).take(MAX_EVIDENCE).mapIndexed { number, value -> text(value, "${prefix}evidence의 ${number + 1}번", MAX_EVIDENCE_LENGTH) }.filter { snapshots.findEvidence(snapshot, it) != null },
             )
         }
         if (findings.map { it.requirement }.sorted() != (1..requirements).toList()) reject("findings에는 요구 사항 ${requirements}개마다 하나씩 적어야 합니다.")
@@ -96,19 +96,6 @@ class GoalPlanReader(
         findings.find { !it.isMet }?.let { reject("outcome이 DONE인데 ${it.requirement}번 요구 사항을 채우지 못했다고 했습니다.") }
         findings.find { it.evidence.isEmpty() }?.let { reject("${it.requirement}번 요구 사항을 채웠다는 근거에 저장소에 있는 파일이 없습니다.") }
     }
-
-    // "경로 설명"이나 "경로:줄 설명". 경로에 빈칸이 있을 수 있어, 앞에서부터 빈칸마다 끊어 있는 파일을 찾는다.
-    private fun isReal(evidence: String, snapshot: RepositorySnapshot): Boolean {
-        val words: List<String> = evidence.split(SPACES)
-        return (1..minOf(words.size, MAX_PATH_WORDS)).any { count ->
-            val (path: String, line: String) = checkNotNull(PLACE.matchEntire(words.take(count).joinToString(" ").replace("`", ""))).destructured
-            val file: RepositoryEntry? = snapshots.find(snapshot, path)?.takeIf { it.type == EntryType.FILE }
-            file != null && (line.isEmpty() || hasLine(snapshot, file, line.toInt()))
-        }
-    }
-
-    private fun hasLine(snapshot: RepositorySnapshot, file: RepositoryEntry, line: Int): Boolean =
-        line > 0 && (file.size > MAX_COUNTED_BYTES || line <= snapshots.read(snapshot, file.path).lineSequence().count())
 
     // 더 만들 수 있는 이슈가 하나도 없으면 답이 틀린 것이 아니다. 사람에게 더 할지 묻는다(GoalPlanRecorder).
     private fun readIssues(items: List<JsonNode>, terms: GoalPlanTerms): List<PlannedIssue> {
@@ -173,12 +160,6 @@ class GoalPlanReader(
 
         // 하나씩 git으로 찾는다. 뒤의 것은 버린다.
         private const val MAX_EVIDENCE = 10
-        private const val MAX_PATH_WORDS = 5
-        private const val MAX_COUNTED_BYTES = 2 * 1024 * 1024
-
-        // 경로 뒤에 줄이나 줄의 범위가 올 수 있다. 그 뒤의 문장 부호는 설명의 것이다.
-        private val PLACE = Regex("""(.*?)(?::(\d{1,7})(?:[-,]\d+)*)?[:,]?""", RegexOption.DOT_MATCHES_ALL)
-        private val SPACES = Regex("""\s+""")
     }
 }
 
