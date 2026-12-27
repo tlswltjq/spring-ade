@@ -150,7 +150,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 쓰면 ADE가 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))

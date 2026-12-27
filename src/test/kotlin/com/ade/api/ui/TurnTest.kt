@@ -19,6 +19,8 @@ import com.ade.domain.TaskTurn
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
 import com.ade.storage.TurnRepository
+import java.net.URI
+import java.net.http.HttpRequest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -277,6 +279,29 @@ class TurnTest(
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '병합한 뒤 CI가 실패했습니다.'").update()
         assertEquals("자동 병합 멈춤", card())
+    }
+
+    @Test
+    @DisplayName("충돌한 할 일은 첫 화면과 할 일에서 바로 비교로 가고, 비교와 작업 상세를 오가도 처음 떠난 줄로 돌아온다")
+    fun returnsFromConflict() {
+        val task: String = insert(projects.create(viewer), "PR_OPENED").also { pullRequest(it, conflicted = true) }
+        val conflict = "/ui/tasks/$task/conflict"
+        // 누른 link를 떠난 화면과 함께 열면 돌아갈 곳을 적은 주소로 옮겨 준다.
+        fun open(path: String, from: String): Page {
+            val moved: Page = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Referer", "http://127.0.0.1:$port$from"))
+            return client.get(moved.response.headers().firstValue("Location").orElseThrow().substringAfter(":$port"))
+        }
+        listOf("/ui/projects" to task, "/ui/inbox" to "$task-compare").forEach { (from, link) ->
+            assertEquals(conflict, client.get(from).href(link))
+            val compared: Page = open(conflict, from)
+            assertEquals("$from#$task", compared.href("back"))
+            val detail: Page = client.get(compared.href("task"))
+            assertEquals("$from#$task", detail.href("back"))
+            assertEquals("$from#$task", client.get(detail.href("compare")).href("back"))
+        }
+        // 충돌이 풀리면 비교로 가는 link가 없다.
+        jdbcClient.sql("update pull_request set conflicted = false").update()
+        assertFalse("/conflict" in client.get("/ui/projects").html + client.get("/ui/inbox").html + client.get("/ui/tasks/$task").html)
     }
 
     private fun insert(project: Project, status: String, after: String? = null, minutesAgo: Int = 0, issue: Int = ++this.issue): String = projects.insertTask(project, status, issue).also {

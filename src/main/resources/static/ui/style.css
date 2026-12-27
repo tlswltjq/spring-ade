@@ -257,7 +257,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .inbox th:nth-child(5) { width: 196px; }
 .inbox :is(th, td):nth-child(n+3) { padding-left: 0; padding-right: 10px; }
 .inbox .state { white-space: normal; }
-/* Inbox의 질문마다 어느 프로젝트의 어떤 이슈인지. */
+/* 할 일의 질문마다 어느 프로젝트의 어떤 이슈인지. */
 .question + .question { margin-top: 20px; }
 .question .from { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; }
 .work li + li, .work ul:not(:empty) + form { margin-top: 6px; }
@@ -416,6 +416,7 @@ select { max-width: 100%; }
 .box h4 { margin: 14px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted); }
 .box p { margin: 8px 0; }
 .box > :first-child { margin-top: 0; }
+.box > :last-child { margin-bottom: 0; }
 .box p.prose { white-space: pre-line; }
 .box p.line { display: block; }
 .box .fields { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }

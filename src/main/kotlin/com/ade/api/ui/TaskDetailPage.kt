@@ -33,7 +33,7 @@ import java.math.RoundingMode
 class TaskDetailPage(
     val id: String,
     val repo: String,
-    // 프로젝트의 Overview. 프로젝트가 없으면 그 저장소로 거른 작업 목록이다.
+    // 프로젝트 개요. 프로젝트가 없으면 그 저장소로 거른 작업 목록이다.
     val repoHref: String,
     // 이 작업을 연 목록.
     val back: ReturnLink,
@@ -566,7 +566,7 @@ class PullRequestDetail(
                     !open || !pullRequest.conflicted -> null
                     hold != null -> "기준 브랜치와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
                     // Goal의 PR은 스스로 푼다(ConflictFixStarter).
-                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "" else "ADE가 스스로 풀기 시작하지 않으면 "}PR에 /ade 댓글을 쓰면 풉니다."
+                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "" else "스스로 풀기 시작하지 않으면 "}PR에 /ade 댓글을 쓰면 ADE가 풉니다."
                 },
                 autoMerge = when {
                     autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
