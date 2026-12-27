@@ -296,13 +296,13 @@ class ProjectPageTest(
         projectMover.block(project.id, "권한이 없습니다.")
         val url = "/ui/projects/${project.id.value}"
         val alone: String = client.get(url).text
-        assertTrue("Recheck access는 ${viewer.login} 계정에 설치한 App을 확인합니다." in alone, alone)
+        assertTrue("다시 확인하면 ${viewer.login} 계정에 설치한 GitHub App의 권한을 봅니다." in alone, alone)
         val lost: Project = projects.create(viewer, name = "octo/<b>blog</b>")
         listOf("octo/c", "octo/d", "octo/e").forEach { projects.create(viewer, name = it) }
         val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
 
         val before: Page = client.get(url)
-        assertTrue("같은 설치의 octo/<b>blog</b>, octo/c, octo/d 외 1개 프로젝트도 볼 수 없게 됐으면 바로 막고" in before.text, before.text)
+        assertTrue("같은 설치의 octo/<b>blog</b>, octo/c, octo/d 외 1개 프로젝트도 볼 수 없게 됐으면 바로 멈추고" in before.text, before.text)
         fake.onRecheck = {
             val last: Long = auditRepository.findLastId()
             projectMover.block(lost.id, "<i>App</i>이 저장소를 볼 수 없습니다.")
@@ -314,8 +314,8 @@ class ProjectPageTest(
 
         repeat(2) {
             val after: Page = client.get(location)
-            assertTrue("Unblocked octo/shop 권한을 되찾았습니다. Resume을 눌러야 일을 맡습니다." in after.lines, after.text)
-            assertTrue("Blocked octo/<b>blog</b> <i>App</i>이 저장소를 볼 수 없습니다. 실행 중이던 일이 있으면 취소했습니다." in after.lines, after.text)
+            assertTrue("접근 복구 octo/shop 권한을 되찾았습니다. 다시 시작해야 일을 맡습니다." in after.lines, after.text)
+            assertTrue("접근 불가 octo/<b>blog</b> <i>App</i>이 저장소를 볼 수 없습니다. 실행 중이던 일이 있으면 취소했습니다." in after.lines, after.text)
             assertEquals("/ui/projects/${lost.id.value}", after.href("recheck-${lost.id.value}"))
             assertFalse("<b>" in after.html || "<i>" in after.html || "vault" in after.html || "남의 이유" in after.html)
             assertEquals(url, after.href("close-recheck"))
@@ -324,7 +324,7 @@ class ProjectPageTest(
 
         // 주소를 고쳐도 자기의 프로젝트만 나오고, 모양이 다르면 보이지 않는다.
         val forged: Page = client.get("$url?rechecked=${foreign.repository.installationId}-0-999999999999999999")
-        assertTrue("바뀐 프로젝트가 없습니다." in forged.text && "vault" !in forged.html, forged.text)
+        assertTrue("권한을 다시 확인했습니다." in forged.text && "vault" !in forged.html && "blog" !in forged.text, forged.text)
         listOf("", "x", "1-2", "1-2-3-4", "9999999999999999999-1-2", "-1-2-3", "%3Cb%3E").forEach {
             val page: Page = client.get("$url?rechecked=$it")
             assertEquals("200 false", "${page.response.statusCode()} ${"권한을 다시 확인했습니다." in page.text}", it)
@@ -338,7 +338,7 @@ class ProjectPageTest(
         val project: Project = projects.create(viewer, ProjectState.BLOCKED)
         val page: Page = client.get("/ui/projects/${project.id.value}")
         val still: Page = client.get(click(page, "step-1-button").location())
-        assertTrue(still.lines.any { it.startsWith("Still blocked ${project.repository.name} 아직 볼 수 없어") }, still.text)
+        assertTrue(still.lines.any { it.startsWith("접근 불가 ${project.repository.name} 아직 볼 수 없어") }, still.text)
 
         fake.rejection = GitHubUnavailableException("닿지 않는다")
         val failed: Page = client.get(click(page, "step-1-button").location())
@@ -573,28 +573,35 @@ class ProjectPageTest(
     fun showsWhichSettingsApply() {
         val project: Project = projects.create(viewer, ProjectState.PAUSED)
         val home = "/ui/projects/${project.id.value}"
-        assertTrue("Resume with v1" in client.get(home).text)
+        assertTrue("v1로 다시 시작" in client.get(home).text)
         assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다.", client.get("$home/settings").line("멈춰"))
 
         val latest: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop", command = "make <check>")
         fake.verification = verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId)
         val running: Page = client.get("$home/settings")
-        assertTrue("멈춘 동안에는 통과해도 이 설정을 쓰지 않습니다. 통과하면 Apply v2 & start 버튼이 나옵니다. 그전에 v1 설정으로 다시 시작하면" in running.text, running.text)
-        assertTrue("통과해도 저절로 바꾸지 않습니다. 달라진 것: Base branch, Task agent, Check." in client.get(home).text)
+        assertTrue("멈춘 동안에는 통과해도 이 설정을 쓰지 않습니다. 통과하면 v2 적용하고 시작 버튼이 나옵니다. 그전에 v1 설정으로 다시 시작하면" in running.text, running.text)
+        // 멈추기 전에 "통과하면 적용"으로 맡긴 것은 다시 시작한 뒤에 통과하면 바뀐다.
+        assertTrue("다만 그전에 v1 설정으로 다시 시작하면, 통과할 때 v2 설정으로 바뀝니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
+        fake.verification = verification(latest, VerificationStatus.RUNNING)
+        assertTrue("통과해도 저절로 바꾸지 않습니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
 
         fake.verification = verification(latest, VerificationStatus.SUCCEEDED)
         val settings: Page = client.get("$home/settings")
         assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다. 새로 저장한 v2 설정은 아직 쓰지 않습니다.", settings.line("멈춰"))
-        assertTrue("Settings v2 Not applied" in settings.lines && settings.lines.any { it.endsWith("Setting Now (v1) New (v2)") }, settings.text)
-        assertEquals("Base branch main develop", settings.lines.first { it.startsWith("Base branch ") })
-        assertEquals("Task agent Server default (kotlin-backend) kotlin-backend", settings.lines.first { it.startsWith("Task agent ") })
-        assertEquals("Check ./gradlew test Entire repository, 5 min make <check> Entire repository, 5 min", settings.lines.first { it.startsWith("Check ./") })
-        assertFalse("<check>" in settings.html || settings.lines.any { it.startsWith("Image ade-agent ade-agent") })
+        assertTrue("설정 v2 적용 전" in settings.lines && settings.lines.any { it.endsWith("설정 지금 (v1) 새 설정 (v2)") }, settings.text)
+        assertEquals("기준 브랜치 main develop", settings.lines.first { it.startsWith("기준 브랜치 main") })
+        assertEquals("작업 에이전트 서버 기본값 (kotlin-backend) kotlin-backend", settings.lines.first { it.startsWith("작업 에이전트 ") })
+        assertEquals("검증 ./gradlew test Entire repository, 5 min make <check> Entire repository, 5 min", settings.lines.first { it.startsWith("검증 ./") })
+        assertFalse("<check>" in settings.html || settings.lines.any { it.startsWith("이미지 ade-agent ade-agent") })
         assertTrue("통과해도 멈춘 채로 두고" in settings.text)
+
+        // 멈춘 동안 저장하거나 확인하면, 다시 시작한 뒤에도 저절로 바꾸지 않는다.
+        click(settings, "save")
+        assertTrue(fake.calls.last().startsWith("StartVerification") && fake.calls.last().endsWith("false"), fake.calls.toString())
 
         // 누른 버튼에 적힌 버전으로 시작한다.
         val overview: Page = client.get(home)
-        assertTrue("Resume with v1" in overview.text && "Apply v2 & start" in overview.text, overview.text)
+        assertTrue("v1로 다시 시작" in overview.text && "v2 적용하고 시작" in overview.text, overview.text)
         assertEquals(home, click(overview, "step-2-button").location())
         assertEquals("ActivateProject ${latest.id.value} ${project.version + 1}", fake.calls.last())
         click(overview, "step-1-button")
@@ -614,9 +621,9 @@ class ProjectPageTest(
         }
         shows(null, "v2 설정은 확인하지 않아 쓰지 않습니다. 지금은 v1 설정으로 일합니다. 달라진 것은 없습니다.", "v1에서 달라진 것이 없습니다.", "Verify & apply", "그때까지 v1 설정으로 일합니다.")
         shows(verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId), "v2 설정을 확인하고 있습니다. 통과하면 바로 바꿉니다. 그때까지 v1 설정으로 일합니다.", "통과하면 바로 이 설정으로 바꿉니다.")
-        shows(verification(latest, VerificationStatus.RUNNING), "통과해도 저절로 바꾸지 않습니다. 지금은 v1 설정으로 일합니다.", "통과한 뒤에 Apply v2 버튼을 눌러야 이 설정을 씁니다.")
+        shows(verification(latest, VerificationStatus.RUNNING), "통과해도 저절로 바꾸지 않습니다. 지금은 v1 설정으로 일합니다.", "통과한 뒤에 v2 적용 버튼을 눌러야 이 설정을 씁니다.")
         shows(verification(latest, VerificationStatus.FAILED, "exit 1"), "v2 설정이 확인을 통과하지 못해 쓰지 않습니다.")
-        shows(verification(latest, VerificationStatus.SUCCEEDED), "v2 설정이 확인을 통과했지만 아직 쓰지 않습니다.", "확인을 통과했습니다. Apply v2 버튼을 눌러야 이 설정을 씁니다.")
+        shows(verification(latest, VerificationStatus.SUCCEEDED), "v2 설정이 확인을 통과했지만 아직 쓰지 않습니다.", "확인을 통과했습니다. v2 적용 버튼을 눌러야 이 설정을 씁니다.")
     }
 
     @Test
@@ -634,14 +641,20 @@ class ProjectPageTest(
         assertEquals(listOf("./gradlew test"), fake.saved?.checks?.map { it.command })
         click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test")
         assertEquals(listOf("./gradlew test", "npm test"), fake.saved?.checks?.map { it.command })
-        assertTrue("Advanced (Setup profile: node)" in client.get("$url?suggest=true").text)
+        assertTrue("고급 설정 (준비 방법: node)" in client.get("$url?suggest=true").text)
+
+        // 접어 둔 칸의 값이 틀렸어도 browser가 말없이 막지 않고 서버가 이유를 말한다. 아주 작은 수에도 멈추지 않는다.
+        listOf("0", "-1", "열", "1e-99999999", "1e99999999").forEach { minutes ->
+            val refused: Page = click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test", "check-1-minutes" to minutes)
+            assertEquals("422 true", "${refused.response.statusCode()} ${"0보다 큰 분으로 적습니다." in refused.text}", minutes)
+        }
 
         // 거절된 이유가 접어 둔 칸에 있을 수 있어 편다. 적은 검증은 더하는 칸이 아니라 위에 보인다.
         fake.rejection = SettingsRejectedException("고른 Setup profile이 서버에 없습니다.")
         val rejected: Page = click(page, "save", "analyst" to "analyst", "check-1-paths" to "web", "check-1-command" to "npm test")
         assertFalse(isFolded(rejected, "advanced"))
         assertTrue(rejected.html.indexOf("npm test") in 1..<rejected.html.indexOf("id=\"add-check\""))
-        assertTrue("Advanced (Analysis agent: analyst)" in rejected.text)
+        assertTrue("고급 설정 (분석 에이전트: analyst)" in rejected.text)
 
         // 검증이 하나도 없으면 첫 칸은 열려 있다.
         val empty: Page = click(page, "save", "check-0-paths" to "", "check-0-command" to "")
@@ -766,7 +779,7 @@ class ProjectPageTest(
         val off: Page = client.get(url)
         assertTrue("꺼져 있습니다." in off.text)
         // 켜면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 켤 수 있다.
-        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(Not yet known 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
+        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(확인 전 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
         assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)

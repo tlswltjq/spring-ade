@@ -21,7 +21,7 @@ class RecheckReader(
     }
 
     fun readResult(project: Project, id: RecheckId): RecheckResult {
-        val moves: Map<ProjectId, BlockAudit> = auditRepository.findLastBlocks(id).associateBy { it.projectId }
+        val moves: Map<ProjectId, BlockAudit> = auditRepository.findLastBlocks(id, project.id).associateBy { it.projectId }
         val others: List<Project> = findOthers(project, id.installationId)
         return RecheckResult(
             project,

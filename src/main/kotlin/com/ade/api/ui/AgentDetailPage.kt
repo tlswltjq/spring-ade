@@ -98,7 +98,7 @@ class RepositoryUse(
     val name: String,
     // 프로젝트의 화면. 프로젝트가 없는 서버면 그 저장소의 작업이다.
     val href: String,
-    // 예: Task agent, Analysis agent
+    // 예: 작업, 분석
     val duties: String,
 ) {
     companion object {
@@ -112,21 +112,22 @@ class RepositoryUse(
 
 val RepositoryDuty.label: String
     get() = when (this) {
-        RepositoryDuty.TASK -> "Task agent"
-        RepositoryDuty.ANALYSIS -> "Analysis agent"
-        RepositoryDuty.MERGE_REVIEW -> "Auto-merge reviewer"
+        RepositoryDuty.TASK -> "작업"
+        RepositoryDuty.ANALYSIS -> "분석"
+        RepositoryDuty.MERGE_REVIEW -> "병합 전 검토"
     }
 
 // 한 버전과, 바로 앞의 버전에서 바뀐 것.
 class AgentVersion(
     val number: Int,
     val registered: Moment,
+    val first: Boolean,
     // 처음 등록한 것이면 비어 있다.
     val changes: List<AgentChange>,
 ) {
     companion object {
         fun of(agent: RegisteredAgent, before: RegisteredAgent?, times: Times) =
-            AgentVersion(agent.version, times.moment(agent.registeredAt), before?.let { AgentChange.between(it.profile, agent.profile) }.orEmpty())
+            AgentVersion(agent.version, times.moment(agent.registeredAt), first = before == null, before?.let { AgentChange.between(it.profile, agent.profile) }.orEmpty())
     }
 }
 
@@ -137,24 +138,24 @@ class AgentChange(
     val after: String?,
 ) {
     companion object {
-        private const val NONE = "None"
+        private const val NONE = "없음"
 
         // 이름과 실행기는 바꿀 수 없다.
         fun between(old: AgentProfile, new: AgentProfile): List<AgentChange> = listOfNotNull(
-            change("Model", old.model, new.model),
-            change("Role", old.role ?: NONE, new.role ?: NONE),
-            change("Resources", old.resourceText, new.resourceText),
-            change("Fallback", old.fallback ?: NONE, new.fallback ?: NONE),
-            change("Limit", old.limitText, new.limitText),
+            change("모델", old.model, new.model),
+            change("역할", old.role, new.role),
+            change("자원", old.resourceText, new.resourceText),
+            change("대체 에이전트", old.fallback, new.fallback),
+            change("상한", old.limitText, new.limitText),
         ) + ToolChange.between(old.allowedTools, new.allowedTools).let { tools ->
             when {
-                tools != null -> listOf(AgentChange("Tools", tools.removed.ifEmpty { null }, tools.added.ifEmpty { null }))
-                old.allowedTools != new.allowedTools -> listOf(AgentChange("Tools", before = null, after = "적은 차례만 바뀜"))
+                tools != null -> listOf(AgentChange("도구", tools.removed.ifEmpty { null }, tools.added.ifEmpty { null }))
+                old.allowedTools != new.allowedTools -> listOf(AgentChange("도구", before = null, after = "같은 도구의 차례나 중복만 바뀜"))
                 else -> emptyList()
             }
         }
 
-        private fun change(label: String, before: String, after: String): AgentChange? = if (before == after) null else AgentChange(label, before, after)
+        private fun change(label: String, before: String?, after: String?): AgentChange? = if (before == after) null else AgentChange(label, before ?: NONE, after ?: NONE)
     }
 }
 
@@ -174,12 +175,13 @@ class ToolChange(
 val AgentProfile.resourceText: String
     get() = when (selection.mode) {
         SelectionMode.FIXED -> selection.resources.single()
-        SelectionMode.ORDERED -> selection.resources.joinToString(" → ")
-        SelectionMode.AUTOMATIC -> "Automatic"
+        // 하나뿐이면 FIXED와 똑같이 보인다.
+        SelectionMode.ORDERED -> selection.resources.singleOrNull()?.let { "$it (차례대로)" } ?: selection.resources.joinToString(" → ")
+        SelectionMode.AUTOMATIC -> "자동"
     }
 
-// 예: 30 min, $5.00 per run
-val AgentProfile.limitText: String get() = "${timeLimit.toMinutes()} min, ${usd(budgetUsd)} per run"
+// 예: 실행마다 30분, $5.00
+val AgentProfile.limitText: String get() = "실행마다 ${timeLimit.toMinutes()}분, ${usd(budgetUsd)}"
 
 // 실행기 하나의 기본 도구.
 class DefaultTools(

@@ -433,6 +433,8 @@ class AutoMergeTest(
         val first: TaskId = open(project, issue = 1)
         val prior: TaskId = open(project, issue = 2)
         submit(project, issue = 1, after = prior)
+        // 리뷰하지 못하는 PR을 먼저 본다.
+        jdbcClient.sql("update pull_request set checked_at = ? where task_id = ?").params(LocalDateTime.now(ZoneOffset.UTC).minusDays(1), prior.value).update()
         track()
         assertEquals("WAITING 같은 이슈의 다른 작업이 끝나면 리뷰합니다.", autoMerge(first))
         assertEquals("QUEUED", status(prior))
@@ -635,7 +637,7 @@ class AutoMergeTest(
         pullRequests.files = { number -> listOf(ChangedFile(if (number == 1) "db/V1__a.sql" else "src/Name.kt", null, removed = false, lines = 2, patch = "+a")) }
         pullRequests.behind = { if (it == commit(4, 1)) 2 else 0 }
         pullRequests.read = { snapshot(it, isDraft = it == 6) }
-        ciRuns.status = { if (it == commit(2, 1)) CiStatus.RUNNING else if (it == commit(5, 1)) CiStatus.STOPPED else CiStatus.PASSED }
+        ciRuns.status = { if (it == commit(2, 1) || it == commit(6, 1)) CiStatus.RUNNING else if (it == commit(5, 1)) CiStatus.STOPPED else CiStatus.PASSED }
         jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(canceled.value).update()
         heads[8] = "merged"
         track()
@@ -686,7 +688,21 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("GitHub에 닿지 않거나 늦거나 프로젝트를 멈췄으면 확인하지 못한 이유를 보여 준다. 한 번에 20개까지만 읽는다")
+    @DisplayName("리뷰할 에이전트를 고르지 않았으면 켤 때 정해지는 에이전트가 전에 한 리뷰를 따른다")
+    fun previewsWithDefaultReviewer() {
+        val project: Project = testProjects.create(viewer)
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer = null))
+        val task: TaskId = open(project, issue = 1)
+        answer("무엇을 바꿨다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        turnOffAutoMerge.execute(viewer, project.id)
+        jdbcClient.sql("update project_auto_merge set reviewer = null where project_id = ?").param(project.id.value).update()
+        assertEquals("HELD 리뷰한 에이전트(merge-reviewer)가 병합해도 된다고 하지 않았습니다.", preview(project)[task])
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않거나 늦거나 프로젝트를 멈췄으면 확인하지 못한 이유를 보여 준다. 한 번에 10개까지만 읽고, 다시 열면 이어서 읽는다")
     fun previewsWithoutGitHub() {
         val project: Project = testProjects.create(viewer)
         val tasks: List<TaskId> = List(22) { open(project, issue = it + 1) }
@@ -703,16 +719,23 @@ class AutoMergeTest(
         val found: List<String> = preview(project).let { all -> tasks.map(all::getValue) }
         assertEquals("UNKNOWN GitHub에서 읽지 못했습니다. 화면을 다시 열면 다시 읽습니다.", found[0])
         assertEquals("UNKNOWN PR이 방금 바뀌었습니다. 1분쯤 뒤에 다시 봅니다.", found[1])
-        assertEquals(18, found.count { it.startsWith("CANDIDATE") })
-        assertEquals(2, found.count { it == "UNKNOWN 열린 PR이 많아 먼저 연 20개까지만 확인했습니다." })
-        assertEquals(20, reads.get())
+        assertEquals(8, found.count { it.startsWith("CANDIDATE") })
+        assertEquals(12, found.count { it == "UNKNOWN 열린 PR이 많아 아직 확인하지 않았습니다. 화면을 다시 열면 이어서 확인합니다." })
+        assertEquals(10, reads.get())
+        // 본 것은 다시 읽지 않고 나머지를 이어서 본다.
+        assertEquals(16, preview(project).values.count { it.startsWith("CANDIDATE") })
+        assertEquals(20, preview(project).values.count { it.startsWith("CANDIDATE") })
+        assertEquals(26, reads.get())
+        // 규칙을 바꾸면 처음부터 다시 본다.
+        save(project)
+        turnOffAutoMerge.execute(viewer, project.id)
 
         // 답하지 않는 것이 있어도 나머지는 보여 준다.
         pullRequests.read = { number -> if (number == 3) Thread.sleep(60_000); snapshot(number) }
         val startedAt: Long = System.nanoTime()
         val late: Map<TaskId, String> = preview(project)
         assertTrue(System.nanoTime() - startedAt < 20_000_000_000)
-        assertEquals("UNKNOWN GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 다시 읽습니다.", late[tasks[2]])
+        assertEquals("UNKNOWN GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.", late[tasks[2]])
         assertTrue(late.getValue(tasks[3]).startsWith("CANDIDATE"), late[tasks[3]])
 
         pauseProject.execute(viewer, project.id, project.version)

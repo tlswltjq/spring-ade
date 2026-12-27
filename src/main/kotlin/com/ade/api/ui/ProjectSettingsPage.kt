@@ -28,6 +28,8 @@ class ProjectSettingsPage(
     // 적힌 검증과, 새 검증을 적을 빈 칸. 빈 칸은 더하기를 눌러야 보인다. JavaScript 없이도 되게 미리 두고 접어 둔다.
     val checks: List<CheckField>,
     val blanks: List<CheckField>,
+    // 저장한 설정의 확인이 통과하면 바로 적용할지. 멈춘 프로젝트면 하지 않는다. 그사이 앞의 설정으로 다시 시작해도 저절로 바뀌지 않게 한다.
+    val applies: Boolean,
     // 접어 둔 칸에서 기본값이 아닌 것. 펴지 않아도 보인다.
     val advanced: String,
     // 거절되어 다시 보여 주는 것이다.
@@ -66,8 +68,9 @@ class ProjectSettingsPage(
                 form = shown,
                 checks = shown.checks.mapIndexed { index, check -> CheckField(index, check) },
                 blanks = List((SettingsForm.MAX_CHECKS - shown.checks.size).coerceIn(0, BLANKS)) { CheckField(shown.checks.size + it, CheckForm()) },
+                applies = project.state != ProjectState.PAUSED,
                 advanced = listOfNotNull(
-                    shown.setupProfile.ifEmpty { null }?.let { "Setup profile: $it" }, shown.analyst.ifEmpty { null }?.let { "Analysis agent: $it" }, "Open PRs without checks".takeIf { shown.unverified },
+                    shown.setupProfile.ifEmpty { null }?.let { "준비 방법: $it" }, shown.analyst.ifEmpty { null }?.let { "분석 에이전트: $it" }, "검증 없이 PR 열기".takeIf { shown.unverified },
                 ).joinToString(),
                 unsent = form != null,
                 proposal = suggestion?.takeIf { form == null }?.let { SettingsProposal.of(it) },
@@ -99,7 +102,7 @@ class ProjectSettingsPage(
         // 쓰는 설정과 저장만 한 설정을 나누어 말한다. 확인을 통과해도 적용하기 전에는 쓰는 것이 아니다.
         private fun statusOf(setup: ProjectSetup): String {
             val latest: ProjectRevision = setup.latest ?: return "아직 시작하지 않은 프로젝트입니다."
-            val active: ProjectRevision = setup.active ?: return if (setup.verification?.status == VerificationStatus.SUCCEEDED) "v${latest.number} 설정의 확인을 통과했습니다. 시작해야 일을 맡습니다." else "v${latest.number} 설정을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
+            val active: ProjectRevision = setup.active ?: return if (setup.project.state == ProjectState.DRAFT && setup.verification?.status == VerificationStatus.SUCCEEDED) "v${latest.number} 설정의 확인을 통과했습니다. 시작해야 일을 맡습니다." else "v${latest.number} 설정을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
             val used: String = when (setup.project.state) {
                 ProjectState.PAUSED -> "멈춰 있습니다. 적용 중인 설정은 v${active.number}입니다."
                 ProjectState.BLOCKED -> "막혀 있습니다. 적용 중인 설정은 v${active.number}입니다."
@@ -133,7 +136,7 @@ class SettingsForm(
     // 값이 올바르지 않으면 SettingsRejectedException이다. 비워 둔 검증은 저장하지 않는다.
     fun toSettings(): ProjectSettings {
         val branch: String = baseBranch.trim().ifEmpty { throw SettingsRejectedException("Base branch를 적습니다.") }
-        if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"Open PRs without checks\"를 고릅니다.")
+        if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"검증 없이 PR 열기\"를 고릅니다.")
         return ProjectSettings(branch, agent.ifEmpty { null }, analyst.ifEmpty { null }, setupProfile.ifEmpty { null }, checks.filterNot { it.isEmpty }.mapIndexed { index, check -> check.toCheck(index + 1) })
     }
 
@@ -196,12 +199,15 @@ class CheckForm(
         private val DEFAULT_LIMIT: Duration = Duration.ofMinutes(15)
         private val MAX_LIMIT: Duration = Duration.ofDays(1)
 
+        // 1e-99999999 같은 값은 반올림하는 데만 몇 분이 걸린다.
+        private const val MAX_SCALE = 10
+
         fun of(check: Check) = CheckForm(check.paths.joinToString("\n"), check.command, minutesOf(check.timeLimit), check.dependsOn.joinToString("\n"))
 
         // 분으로 떨어지지 않는 상한도 그대로 다시 보낼 수 있게 소수로 적는다. 예: 1.5
         private fun minutesOf(limit: Duration): String = BigDecimal(limit.toSeconds()).divide(BigDecimal(60), 4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
-        private fun limitOf(minutes: String): Duration? = minutes.trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 && it <= BigDecimal(MAX_LIMIT.toMinutes()) }
+        private fun limitOf(minutes: String): Duration? = minutes.trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 && it.scale() <= MAX_SCALE && it <= BigDecimal(MAX_LIMIT.toMinutes()) }
             ?.let { Duration.ofSeconds((it * BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong()) }?.takeIf { it.isPositive }
 
         private fun lines(value: String): List<String> = value.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -294,9 +300,9 @@ class VerificationPlan(
 
         // 확인을 통과한 설정으로 바꾸는 버튼. 누르면 어느 버전으로 무엇을 하는지 말한다.
         fun applyLabel(state: ProjectState, revision: ProjectRevision): String = when (state) {
-            ProjectState.READY -> "Apply v${revision.number}"
-            ProjectState.PAUSED -> "Apply v${revision.number} & start"
-            else -> "Start with v${revision.number}"
+            ProjectState.READY -> "v${revision.number} 적용"
+            ProjectState.PAUSED -> "v${revision.number} 적용하고 시작"
+            else -> "v${revision.number}로 시작"
         }
 
         // 멈춘 프로젝트는 통과해도 저절로 바꾸지 않는다(ProjectActivator.activateIfRequested).

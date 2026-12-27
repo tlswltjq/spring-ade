@@ -141,7 +141,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 `AutoMerger`가 PR 하나를 한 번에 한 걸음씩 옮긴다. `PullRequestTracker`가 PR을 볼 때마다 부른다. 고칠 것이 있으면 고치는 것이 먼저다. 규칙은 프로젝트마다 `project_auto_merge`에, PR마다의 진행은 `auto_merge`에 있다. 규칙이 꺼져 있으면(기본값) 아무것도 하지 않는다.
 
-병합해도 되는지는 `AutoMergeJudge`가 읽기만 하며 본다. 켜기 전의 미리보기(`AutoMergePreviewer`)도 이것을 같은 차례로 부르고, 합치거나 리뷰하거나 병합할 자리에서 멈춘다. 병합을 막는 조건은 `AutoMergeJudge`에만 더한다. 그래야 미리 본 것과 켠 뒤가 어긋나지 않는다. 미리보기는 아래의 2를 보지 않는다. 차례를 기다리는 것일 뿐이다.
+병합해도 되는지는 `AutoMergeJudge`가 읽기만 하며 본다. 켜기 전의 미리보기(`AutoMergePreviewer`)도 이것을 같은 차례로 부르고, 합치거나 리뷰하거나 병합할 자리에서 멈춘다. 병합을 막는 조건은 `AutoMergeJudge`에만 더한다. 그래야 미리 본 것과 켠 뒤가 어긋나지 않는다. 미리보기는 아래의 2를 보지 않는다. 차례를 기다리는 것일 뿐이다. 본 결과는 5분 동안 memory에 두고, PR의 commit이나 CI나 규칙이 바뀌면 다시 읽는다.
 
 | 순서 | 보는 것 | 어긋나면 |
 | --- | --- | --- |
@@ -498,13 +498,13 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
-| 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸 하나로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
+| 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다. 연 뒤에 새 버전이 생겼으면 저장하지 않는다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸이나 오래 열어 둔 화면으로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
 | 에이전트는 서버에 하나씩이지만, 쓰는 곳과 기다리는 수는 보는 사람의 작업 공간만 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 다른 작업 공간의 저장소 이름이 새면 안 된다. 그래서 보이는 수가 서버 전체의 수보다 적을 수 있다 | `AgentReachReader` |
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
 | 이슈의 목록은 저장하지 않고 열 때마다 GitHub에서 읽는다. 스스로 새로 고치지 않는다. 한 번에 1000개까지만 본다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 맞춰 둘 것이 늘지 않는다. 5초마다 읽으면 호출 한도를 쓴다 | `HttpIssueList` |
 | 멈춘 프로젝트를 다시 시작하는 버튼은 시작할 설정의 버전을 말한다. 새 설정으로 시작하는 버튼은 따로 있다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | `Resume`만으로는 저장해 둔 새 설정이 쓰이는지 알 수 없다. 그사이 설정이 바뀌었으면 `project.version`이 달라 거절된다 | `ProjectOverviewPage`, `ProjectActivator` |
-| 설정의 화면은 자주 고치는 것만 펼친다. 나머지는 "Advanced"에 접고, 기본값이 아닌 것은 접은 줄에 적는다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | 고를 것이 많으면 무엇을 정해야 하는지 보이지 않는다. 접은 것이 다르게 정해져 있으면 알아야 한다 | `ProjectSettingsPage` |
+| 설정의 화면은 자주 고치는 것만 펼친다. 나머지는 "고급 설정"에 접고, 기본값이 아닌 것은 접은 줄에 적는다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | 고를 것이 많으면 무엇을 정해야 하는지 보이지 않는다. 접은 것이 다르게 정해져 있으면 알아야 한다 | `ProjectSettingsPage` |
 | 고치지 않은 범위와 지시는 넘기지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 그대로 맡긴 수와 고친 수로 분석을 평가한다. browser가 줄바꿈을 바꿔 보내므로 그냥 비교하면 모두 고친 것이 된다 | `ProposalForm` |
 
 ### 이슈의 댓글

@@ -72,7 +72,7 @@ class AgentPageTest(
         assertTrue("<b>역할</b>" in page.lines)
         assertEquals("/ui/agents/spare", page.href("agent-spare"))
         assertEquals(2, page.lines.count { it == "Claude Code, some-model" })
-        assertTrue("Fallback of spare" in page.lines, page.text)
+        assertTrue("대신 맡아 주는 에이전트: spare" in page.lines, page.text)
         assertFalse("기본 에이전트(kotlin-backend)를 아직 등록하지 않아" in page.text)
         assertTrue("분석을 맡을 에이전트(analyst)를 아직 등록하지 않아" in page.text)
         registerAgent.execute(testAnalyst())
@@ -119,7 +119,7 @@ class AgentPageTest(
     }
 
     @Test
-    @DisplayName("도구를 비운 채 고치면 거절한다. Use default tools는 저장하지 않고 적은 값을 둔 채 도구만 채워, 늘고 주는 것을 보여 준다")
+    @DisplayName("도구를 비운 채 고치면 거절한다. 기본 도구로 되돌리기는 저장하지 않고 적은 값을 둔 채 도구만 채워, 늘고 주는 것을 보여 준다")
     fun doesNotWidenToolsSilently() {
         registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git log *)")))
         registerAgent.execute(testAnalyst())
@@ -127,7 +127,7 @@ class AgentPageTest(
         val edit: Page = client.get("/ui/agents/reader/edit")
 
         val emptied: Page = post("/ui/agents/reader/edit", *with(edit, "allowedTools" to " \r\n", "model" to "m2"))
-        assertEquals("400 Allowed tools에 하나 이상 적습니다. 기본값으로 되돌리려면 Use default tools를 누릅니다.", "${emptied.response.statusCode()} ${emptied.lines[2]}")
+        assertEquals("400 쓸 수 있는 도구를 하나 이상 적습니다. 기본값으로 되돌리려면 \"기본 도구로 되돌리기\"를 누릅니다.", "${emptied.response.statusCode()} ${emptied.lines[2]}")
         assertEquals("m2", fields(emptied).toMap()["model"])
 
         val filled: Page = post("/ui/agents/reader/edit", *with(emptied, "role" to "<b>새 역할</b>", "timeLimitMinutes" to "적던 것", "defaults" to "true"))
@@ -137,8 +137,8 @@ class AgentPageTest(
             assertEquals("m2 <b>새 역할</b> 적던 것", "${get("model")} ${get("role")} ${get("timeLimitMinutes")}")
             assertEquals(AgentExecutor.CLAUDE_CLI.defaultTools, get("allowedTools")?.lines()?.map { it.trim() })
         }
-        assertTrue(filled.line("Added").startsWith("Added Edit, Write, Bash(./gradlew *)"), filled.text)
-        assertEquals("Removed Bash(git log *)", filled.line("Removed"))
+        assertTrue(filled.line("추가되는 도구").startsWith("추가되는 도구 Edit, Write, Bash(./gradlew *)"), filled.text)
+        assertEquals("제거되는 도구 Bash(git log *)", filled.line("제거되는 도구"))
         assertTrue("data-unsent=\"true\"" in filled.html)
         // Enter는 첫 버튼을 누른다.
         assertTrue(filled.html.indexOf("id=\"save\"") in 0..filled.html.indexOf("id=\"defaults\""))
@@ -149,11 +149,33 @@ class AgentPageTest(
         // 분석의 기본값은 다르다.
         val analyst: Page = post("/ui/agents/analyst/edit", *with(client.get("/ui/agents/analyst/edit"), "defaults" to "true"))
         assertEquals(AgentExecutor.SPRING_AI.defaultTools, fields(analyst).toMap()["allowedTools"]?.lines()?.map { it.trim() })
-        assertTrue("v1 버전과 같은 도구입니다." in analyst.lines, analyst.text)
+        assertTrue("v1 버전과 달라진 것이 없습니다." in analyst.lines, analyst.text)
         // 새로 만들 때는 비우면 기본값이고, 실행기마다 무엇인지 보인다.
         val fresh: Page = client.get("/ui/agents/new")
         assertFalse("id=\"defaults\"" in fresh.html)
         assertTrue(fresh.lines.any { it.startsWith("Issue analysis list_files") } && fresh.lines.any { it.startsWith("Claude Code Read, Edit, Write") }, fresh.text)
+    }
+
+    @Test
+    @DisplayName("화면을 연 뒤에 새 버전이 생겼으면 저장하지 않는다. 적은 값을 둔 채 지금 버전에서 바뀌는 것을 보여 주고, 다시 저장하면 받는다")
+    fun refusesStaleEdit() {
+        registerAgent.execute(testAgent(name = "reader", model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Bash(git log *)")))
+        fun with(page: Page, vararg changed: Pair<String, String>): Array<Pair<String, String>> = (fields(page).toMap() + changed).toList().toTypedArray()
+        val stale: Page = client.get("/ui/agents/reader/edit")
+        registerAgent.execute(testAgent(name = "reader", model = "m2", resource = "claude-main", allowedTools = listOf("Read")))
+
+        val rejected: Page = post("/ui/agents/reader/edit", *with(stale, "timeLimitMinutes" to "7"))
+        assertEquals(409, rejected.response.statusCode())
+        assertEquals("2 m2 [Read]", with(latest("reader")) { "$version ${profile.model} ${profile.allowedTools}" })
+        assertTrue("새 버전이 생겨 저장하지 않았습니다." in rejected.text, rejected.text)
+        assertEquals("추가되는 도구 Bash(git log *)", rejected.line("추가되는 도구"))
+        assertTrue(rejected.lines.any { "m2" in it && "m1" in it }, rejected.text)
+        assertEquals("7", fields(rejected).toMap()["timeLimitMinutes"])
+
+        // 버전을 지우거나 고쳐 보내도 받지 않는다.
+        listOf("", "x", "1", "99").forEach { assertEquals(409, post("/ui/agents/reader/edit", *with(rejected, "version" to it)).response.statusCode(), it) }
+        assertEquals("302 /ui/agents/reader", describe(post("/ui/agents/reader/edit", *with(rejected))))
+        assertEquals("3 m1 7", with(latest("reader")) { "$version ${profile.model} ${profile.timeLimit.toMinutes()}" })
     }
 
     @Test
@@ -171,13 +193,13 @@ class AgentPageTest(
         val page: Page = client.get("/ui/agents/kotlin-backend")
 
         assertEquals(200, page.response.statusCode())
-        assertTrue(page.lines.any { it.startsWith("octo/") && "Task agent" in it }, page.text)
+        assertTrue(page.lines.any { it.startsWith("octo/") && "작업" in it }, page.text)
         assertTrue("front 자원을 쓸 수 없을 때 이어 맡음" in page.lines, page.text)
         assertTrue("작업 1개가 이 에이전트를 기다립니다. 시작할 때의 마지막 버전을 씁니다." in page.lines, page.text)
-        assertTrue("Current version: v3" in page.lines && "Allowed tools Bash(ls *), Read" in page.lines && "Role <b>역할</b>" in page.lines, page.text)
+        assertTrue("현재 버전: v3" in page.lines && "쓸 수 있는 도구 Bash(ls *), Read" in page.lines && "역할 <b>역할</b>" in page.lines, page.text)
         assertEquals(
-            listOf("v3 방금 Tools 적은 차례만 바뀜", "v2 방금 Model m1 m2", "Role None <b>역할</b>", "Tools Edit Bash(ls *)", "v1 방금 처음 등록했습니다"),
-            page.lines.drop(page.lines.indexOf("Versions") + 1),
+            listOf("v3 방금 도구 같은 도구의 차례나 중복만 바뀜", "v2 방금 모델 m1 m2", "역할 없음 <b>역할</b>", "도구 Edit Bash(ls *)", "v1 방금 처음 등록했습니다"),
+            page.lines.drop(page.lines.indexOf("버전 기록") + 1),
         )
         with(client.get("/ui/agents/kotlin-backend/edit")) {
             assertTrue("지금 기다리는 작업 1개도 새 버전으로 시작합니다." in text, text)

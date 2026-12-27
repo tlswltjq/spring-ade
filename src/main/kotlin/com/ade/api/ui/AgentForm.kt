@@ -24,10 +24,14 @@ class AgentForm(
     val timeLimitMinutes: String = "",
     val budgetUsd: String = "",
     val fallback: String = "",
+    // 고치는 화면을 열 때의 버전. 새로 등록하면 비어 있다.
+    val version: String = "",
 ) {
-    fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback)
+    fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback, version)
 
-    fun withTools(tools: List<String>) = AgentForm(name, executor, model, role, tools.joinToString("\n"), selection, resources, timeLimitMinutes, budgetUsd, fallback)
+    fun withVersion(version: Int) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback, "$version")
+
+    fun withTools(tools: List<String>) = AgentForm(name, executor, model, role, tools.joinToString("\n"), selection, resources, timeLimitMinutes, budgetUsd, fallback, version)
 
     // 지금 버전과 견준 도구. 같으면 null이다.
     fun toolChange(current: AgentProfile): ToolChange? = ToolChange.between(current.allowedTools, lines(allowedTools).orEmpty())
@@ -35,7 +39,7 @@ class AgentForm(
     // 비운 것은 API에서 적지 않은 것과 같다. 기본값과 값의 규칙은 AgentRequest와 AgentProfile에 있다.
     // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다. 도구를 비우면 아무것도 못 쓰게 하려던 것일 수도 있어, 기본값으로 넓히지 않고 거절한다.
     fun toRequest(current: AgentProfile?): AgentRequest {
-        if (current != null && lines(allowedTools) == null) throw InvalidAgentRequestException("Allowed tools에 하나 이상 적습니다. 기본값으로 되돌리려면 Use default tools를 누릅니다.")
+        if (current != null && lines(allowedTools) == null) throw InvalidAgentRequestException("쓸 수 있는 도구를 하나 이상 적습니다. 기본값으로 되돌리려면 \"기본 도구로 되돌리기\"를 누릅니다.")
         // 모델을 채워 두므로 실행기만 바꾸고 보낼 수 있다. 다른 회사의 모델로 등록하면 맡은 작업이 모두 실패한다.
         if (executor == AgentExecutor.CODEX_CLI.name && model.trim().startsWith("claude")) throw InvalidAgentRequestException("Codex에 맞는 모델을 적습니다. 예: gpt-6.2-sol")
         return read(current)
@@ -139,6 +143,8 @@ class CurrentAgent(
     val reach: AgentReachInfo,
     // 칸에 적은 도구가 지금 버전과 다르면 있다. 저장하지 않은 값을 채워 둔 화면에서만 본다.
     val toolChange: ToolChange?,
+    // 도구 말고 달라지는 것. 칸의 값이 올바르지 않아 알 수 없으면 비어 있다.
+    val otherChanges: List<AgentChange>,
 )
 
 class Choice(

@@ -100,6 +100,7 @@ enum class ErrorCode(
     TOOL_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 도구가 있습니다. SPRING_AI의 allowedTools에는 ${AnalysisToolNames.ALL.joinToString()}만, CODEX_CLI에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다. *는 끝에만 둡니다."),
     // SPRING_AI와 CODEX_CLI는 서버가 가격표로 비용을 계산한다.
     MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 금액 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
+    AGENT_CHANGED("ADE-090", HttpStatus.CONFLICT, "그사이 에이전트의 새 버전이 생겼습니다. 다시 열어 확인해 주세요."),
     EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
     // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
     AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
@@ -274,6 +275,7 @@ enum class ErrorCode(
                 AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> RESOURCE_BUDGET_TOO_SMALL
                 AgentRejection.TOOL_NOT_SUPPORTED -> TOOL_NOT_SUPPORTED
                 AgentRejection.MODEL_PRICE_NOT_REGISTERED -> MODEL_PRICE_NOT_REGISTERED
+                AgentRejection.VERSION_CHANGED -> AGENT_CHANGED
                 AgentRejection.EXECUTOR_CHANGED -> EXECUTOR_CHANGED
                 AgentRejection.FALLBACK_NOT_SUITABLE -> FALLBACK_NOT_SUITABLE
             }

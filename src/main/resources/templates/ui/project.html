@@ -7,10 +7,10 @@
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
   <section id="recheck" class="box" aria-label="권한을 다시 확인한 결과" th:if="${recheck != null}">
     <!--/*@thymesVar id="recheck" type="com.ade.api.ui.RecheckNotice"*/-->
-    <p><strong>권한을 다시 확인했습니다.</strong> <span th:if="${recheck.lines.isEmpty()}">바뀐 프로젝트가 없습니다.</span> <a id="close-recheck" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+    <p><strong>권한을 다시 확인했습니다.</strong> <span th:if="${recheck.lines.isEmpty()}">바뀐 프로젝트가 없습니다.</span> <a id="close-recheck" th:href="@{/ui/projects/{id}(id=${page.head.id})}">닫기</a></p>
     <ul class="choices" th:unless="${recheck.lines.isEmpty()}">
-      <li th:each="line : ${recheck.lines}"><span class="badge" th:classappend="|tone-${line.badge.tone}|" th:text="${line.badge.label}">Blocked</span> <a th:id="|recheck-${line.id}|" th:href="${line.href}" th:text="${line.name}">owner/name</a> <span th:text="${line.text}">무엇이 바뀌었는지</span></li>
-      <li th:if="${recheck.hidden > 0}" th:text="|외 ${recheck.hidden}개. Projects에서 모두 봅니다.|">외 3개</li>
+      <li th:each="line : ${recheck.lines}"><span class="badge" th:classappend="|tone-${line.badge.tone}|" th:text="${line.badge.label}">접근 불가</span> <a th:id="|recheck-${line.id}|" th:href="${line.href}" th:text="${line.name}">owner/name</a> <span th:text="${line.text}">무엇이 바뀌었는지</span></li>
+      <li th:if="${recheck.hidden > 0}" th:text="|외 ${recheck.hidden}개. 프로젝트 목록에서 모두 봅니다.|">외 3개</li>
     </ul>
   </section>
 
@@ -82,7 +82,7 @@
   </section>
 
   <section th:if="${page.settings != null}">
-    <h2 th:text="|Current settings: v${page.settings.number}|">Current settings: v1</h2>
+    <h2 th:text="|적용 중인 설정: v${page.settings.number}|">적용 중인 설정: v1</h2>
     <dl class="facts">
       <div><dt>Base branch</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
       <div><dt>Task agent</dt><dd th:text="${page.settings.agent ?: 'None'}">backend</dd></div>

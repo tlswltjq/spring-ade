@@ -59,8 +59,10 @@ class AutoMergePage(
                     val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }
                     "살펴본 PR 가운데 ${results.counts.merged}개가 병합됐고, 그 가운데 ${results.counts.mergedByServer}개($share%)는 ADE가 스스로 병합했습니다.$after"
                 },
-                preview = if (forecasts.isEmpty()) null else AutoMergePreview.of(forecasts, policy, site),
-                held = results.held.map { AutoMergeRow.of(it, site, times) },
+                // 켤 수 없으면 켠 뒤의 일을 말하지 않는다.
+                preview = if (forecasts.isEmpty() || author !in setup.taskAgents) null else AutoMergePreview.of(forecasts, policy, site),
+                // 위의 표에 지금 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다.
+                held = results.held.filter { record -> author !in setup.taskAgents || forecasts.none { it.task.id == record.task.id && it.outlook != MergeOutlook.UNKNOWN } }.map { AutoMergeRow.of(it, site, times) },
                 merged = results.merged.map { AutoMergeRow.of(it, site, times) },
                 obstacle = if (author !in setup.taskAgents) "코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다." else null,
                 version = policy.version,
@@ -89,7 +91,7 @@ class AutoMergePreview(
             val counts: String = MergeOutlook.entries.map { outlook -> outlook to forecasts.count { it.outlook == outlook } }.filter { it.second > 0 }.joinToString(", ") { (outlook, count) -> "${outlook.label} $count" }
             val branches: String = forecasts.map { it.task.baseBranch }.distinct().joinToString()
             return AutoMergePreview(
-                summary = "${if (policy.enabled) "규칙을 저장하면" else "켜면"} ADE가 ${branches}에 연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 지금 본 것이라 Candidate도 CI나 리뷰에서 멈출 수 있습니다.",
+                summary = "${if (policy.enabled) "규칙을 저장하면" else "켜면"} ADE가 ${branches}에 연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 지금 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
                 rows = forecasts.sortedBy { it.outlook }.map { AutoMergePreviewRow.of(it, site) },
             )
         }
@@ -118,9 +120,9 @@ class AutoMergePreviewRow(
 
 private val MergeOutlook.label: String
     get() = when (this) {
-        MergeOutlook.CANDIDATE -> "Candidate"
-        MergeOutlook.HELD -> "Needs you"
-        MergeOutlook.UNKNOWN -> "Not yet known"
+        MergeOutlook.CANDIDATE -> "병합 후보"
+        MergeOutlook.HELD -> "직접 확인"
+        MergeOutlook.UNKNOWN -> "확인 전"
     }
 
 private fun issueOf(task: Task): String = "#${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}"

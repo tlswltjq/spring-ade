@@ -74,7 +74,7 @@ class ProjectOverviewPage(
         private fun draftStep(setup: ProjectSetup, settings: String): NextStep = when (setup.latest?.let { setup.verification?.status ?: VerificationStatus.CANCELED }) {
             null -> NextStep("아직 시작하지 않았습니다.", "저장소를 읽어 설정을 채워 줍니다. 보고 시작하면 됩니다.", StepLink("Set up", settings))
             VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다.", link = StepLink("View progress", "$settings#verification"))
-            VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("Review & start", "$settings#verification"))
+            VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("확인하고 시작", "$settings#verification"))
             VerificationStatus.FAILED -> NextStep("저장한 설정으로 검증이 통과하지 못했습니다.", link = StepLink("View failure", "$settings#verification"))
             VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 통과하면 시작합니다.", link = StepLink("Continue setup", "$settings#verification"))
         }
@@ -111,7 +111,7 @@ class ProjectOverviewPage(
             val used: String = setup.active?.let { "적용 중인 설정은 v${it.number}입니다. " }.orEmpty()
             return NextStep(
                 "일을 멈춰 두었습니다.", "${used}멈춘 사이에 이슈에 쓴 댓글에는 다시 시작해도 움직이지 않습니다.",
-                button = StepButton(setup.active?.let { "Resume with v${it.number}" } ?: "Resume", "$base/resume", primary = !hasVerified),
+                button = StepButton(setup.active?.let { "v${it.number}로 다시 시작" } ?: "다시 시작", "$base/resume", primary = !hasVerified),
             )
         }
 
@@ -125,11 +125,15 @@ class ProjectOverviewPage(
             val using: String = if (state == ProjectState.READY) "지금은 v${active.number} 설정으로 일합니다." else ""
             fun step(text: String, detail: String, link: String, button: StepButton? = null) = listOf(NextStep("새로 저장한 v${latest.number} 설정$text", "$detail $changes".trim(), StepLink(link, "$base/settings#verification"), button))
             return when (setup.verification?.status) {
-                VerificationStatus.SUCCEEDED -> step("이 확인을 통과했지만 아직 쓰지 않습니다.", using, "View changes", StepButton(VerificationPlan.applyLabel(state, latest), "$base/activate", revisionId = latest.id.value))
+                VerificationStatus.SUCCEEDED -> step("이 확인을 통과했지만 아직 쓰지 않습니다.", using, "바뀐 것 보기", StepButton(VerificationPlan.applyLabel(state, latest), "$base/activate", revisionId = latest.id.value))
                 VerificationStatus.QUEUED, VerificationStatus.RUNNING ->
-                    step("을 확인하고 있습니다.", if (state == ProjectState.READY && setup.verification.activateBy != null) "통과하면 바로 바꿉니다. 그때까지 v${active.number} 설정으로 일합니다." else "통과해도 저절로 바꾸지 않습니다. $using".trim(), "View progress")
-                VerificationStatus.FAILED -> step("이 확인을 통과하지 못해 쓰지 않습니다.", using, "View failure")
-                VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED, null -> step("은 확인하지 않아 쓰지 않습니다.", using, "View changes")
+                    step("을 확인하고 있습니다.", if (state == ProjectState.READY && setup.verification.activateBy != null) "통과하면 바로 바꿉니다. 그때까지 v${active.number} 설정으로 일합니다."
+                        else "통과해도 저절로 바꾸지 않습니다. $using".trim() +
+                            // 멈추기 전에 "통과하면 적용"으로 맡긴 것이다.
+                            if (setup.verification.activateBy != null) " 다만 그전에 v${active.number} 설정으로 다시 시작하면, 통과할 때 v${latest.number} 설정으로 바뀝니다." else "",
+                        "진행 상황 보기")
+                VerificationStatus.FAILED -> step("이 확인을 통과하지 못해 쓰지 않습니다.", using, "실패 이유 보기")
+                VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED, null -> step("은 확인하지 않아 쓰지 않습니다.", using, "바뀐 것 보기")
             }
         }
 

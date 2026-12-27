@@ -24,8 +24,8 @@ class AgentReachReader(
         val duties: List<Pair<RepositoryRef, Map<RepositoryDuty, String>>> = projectCatalog.findAll()
             .filter { projects == null || projects[it.projectId].let { project -> project != null && project.state != ProjectState.ARCHIVED } }
             .map { it.ref to dutiesOf(it) }
-        // 옮기지 않은 옛 기록(프로젝트가 없는 것)은 누구나 본다(RecordAccess).
-        fun isVisible(projectId: ProjectId?): Boolean = projects == null || projectId == null || projectId in projects
+        // 옮기지 않은 옛 기록(프로젝트가 없는 것)은 worker가 꺼내지 않는다.
+        fun isVisible(projectId: ProjectId?): Boolean = projects == null || projectId in projects
         val tasks: Map<String?, Int> = countTasks { isVisible(it.projectId) }
         val analyses: Map<String, Int> = analysisRepository.find(AnalysisStatus.QUEUED).filter { isVisible(it.projectId) }.groupingBy { it.agentName }.eachCount()
         val agents: List<AgentProfile> = agentReader.readAll().map { it.profile }
@@ -49,6 +49,9 @@ class AgentReachReader(
     // 작업은 시작할 때의 마지막 버전을 쓴다(TaskClaimer). agent가 이미 끝나 검증부터 이어 가는 것은 에이전트를 다시 실행하지 않아 뺀다.
     private fun countTasks(isVisible: (Task) -> Boolean): Map<String?, Int> {
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
-        return taskRepository.find(TaskStatus.QUEUED).filter { it.id !in resumable && isVisible(it) }.groupingBy { agentReader.findReviewer(it) ?: agentReader.nameOf(it) }.eachCount()
+        // 에이전트를 적지 않은 작업은 저장소의 설정을 읽어야 안다. 저장소마다 한 번만 읽는다.
+        val byRepository: MutableMap<Pair<ProjectId?, String>, String?> = mutableMapOf()
+        fun nameOf(task: Task): String? = task.agentName ?: byRepository.getOrPut(task.projectId to task.repo) { agentReader.nameOf(task) }
+        return taskRepository.find(TaskStatus.QUEUED).filter { it.id !in resumable && isVisible(it) }.groupingBy { agentReader.findReviewer(it) ?: nameOf(it) }.eachCount()
     }
 }

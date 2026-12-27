@@ -8,6 +8,7 @@ import com.ade.application.GetDefaultAgents
 import com.ade.application.GetResources
 import com.ade.application.RegisterAgent
 import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReach
 import com.ade.domain.AnalysisToolNames
 import com.ade.domain.RegisteredAgent
@@ -57,7 +58,7 @@ class AgentPageController(
     fun register(viewer: Viewer?, form: AgentForm, response: HttpServletResponse, model: Model): String {
         // API는 있는 이름이면 고친다. 여기서는 새로 만들려다가 다른 에이전트를 고치지 않게 한다.
         if (getAgents.execute().any { it.profile.name == form.name.trim() }) {
-            return reject(viewer, form, null, "이미 있는 이름입니다. 고치려면 그 에이전트의 화면에서 Edit를 누릅니다.", ErrorCode.INVALID_AGENT_REQUEST, response, model)
+            return reject(viewer, form, null, "이미 있는 이름입니다. 고치려면 그 에이전트의 화면에서 고칩니다.", ErrorCode.INVALID_AGENT_REQUEST, response, model)
         }
         return save(viewer, form, null, "/ui/agents", response, model)
     }
@@ -76,10 +77,16 @@ class AgentPageController(
     // versions는 고치는 에이전트의 모든 버전이다. 새로 등록하면 없다.
     private fun save(viewer: Viewer?, form: AgentForm, versions: List<RegisteredAgent>?, done: String, response: HttpServletResponse, model: Model): String {
         try {
-            registerAgent.execute(form.toRequest(versions?.first()?.profile).toProfile(form.name.trim()))
+            val current: RegisteredAgent? = versions?.first()
+            val profile: AgentProfile = form.toRequest(current?.profile).toProfile(form.name.trim())
+            // 버전을 모르면 고치지 않는다. 다른 화면에서 줄인 도구를 옛 값으로 되돌릴 수 있다.
+            registerAgent.execute(profile, expectedVersion = current?.let { form.version.toIntOrNull() ?: 0 })
         } catch (e: RuntimeException) {
             val errorCode: ErrorCode = ErrorCode.of(e) ?: throw e
-            return reject(viewer, form, versions, explain(errorCode, e), errorCode, response, model)
+            if (errorCode != ErrorCode.AGENT_CHANGED) return reject(viewer, form, versions, explain(errorCode, e), errorCode, response, model)
+            // 무엇이 달라지는지 보여 주었으므로 다시 저장하면 받는다.
+            val latest: List<RegisteredAgent> = getAgentVersions.execute(form.name)
+            return reject(viewer, form.withVersion(latest.first().version), latest, explain(errorCode, e), errorCode, response, model)
         }
         return "redirect:$done"
     }
@@ -87,6 +94,7 @@ class AgentPageController(
     // API의 설명에는 요청 본문의 이름이 있어 화면의 칸과 맞지 않는다. 그런 것만 화면의 말로 바꾼다.
     private fun explain(errorCode: ErrorCode, e: RuntimeException): String = when (errorCode) {
         ErrorCode.INVALID_AGENT_REQUEST -> e.message ?: errorCode.detail
+        ErrorCode.AGENT_CHANGED -> "화면을 연 뒤에 새 버전이 생겨 저장하지 않았습니다. 적은 값은 그대로 두었습니다. 지금 버전에서 무엇이 바뀌는지 아래에서 보고 다시 저장합니다."
         ErrorCode.RESOURCE_BUDGET_TOO_SMALL -> "자원의 예산이 한 번 실행할 때 잡아 두는 금액(Budget의 1.2배)보다 작습니다."
         ErrorCode.TOOL_NOT_SUPPORTED ->
             "실행기가 쓸 수 없는 도구가 있습니다. 이슈 분석에는 ${AnalysisToolNames.ALL.joinToString()}만, Codex에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다."
@@ -106,10 +114,17 @@ class AgentPageController(
         val resources: List<ResourceState> = getResources.execute()
         val usable: Set<AgentExecutor> = AgentFormPage.usable(resources, Times(clock))
         val current: RegisteredAgent? = versions?.first()
-        val shown: AgentForm = form ?: current?.let { AgentForm.of(it.profile) } ?: AgentForm.empty(usable)
-        val editing: CurrentAgent? = current?.let { CurrentAgent(it.profile.name, it.version, AgentReachInfo.of(reachOf(viewer, it.profile.name)), shown.toolChange(it.profile)) }
+        val shown: AgentForm = form ?: current?.let { AgentForm.of(it.profile).withVersion(it.version) } ?: AgentForm.empty(usable)
+        val editing: CurrentAgent? = current?.let { CurrentAgent(it.profile.name, it.version, AgentReachInfo.of(reachOf(viewer, it.profile.name)), shown.toolChange(it.profile), otherChanges(shown, it.profile)) }
         model.addAttribute("page", AgentFormPage.of(shown, editing, getAgents.execute(), resources, usable, unsent = form != null))
         return "ui/agent-form"
+    }
+
+    private fun otherChanges(form: AgentForm, current: AgentProfile): List<AgentChange> = try {
+        AgentChange.between(current, form.toRequest(current).toProfile(current.name).copy(allowedTools = current.allowedTools))
+    } catch (e: RuntimeException) {
+        if (ErrorCode.of(e) == null) throw e
+        emptyList()
     }
 
     private fun reachOf(viewer: Viewer?, name: String): AgentReach = getAgentReaches.execute(viewer).getValue(name)

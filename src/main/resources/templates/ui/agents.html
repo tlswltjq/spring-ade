@@ -16,10 +16,10 @@
         <p class="line" th:text="|${agent.executor}, ${agent.model}|">Claude Code, claude-opus-5-6</p>
         <p class="line" th:if="${agent.role != null}" th:text="${agent.role}">역할</p>
         <th:block th:if="${agent.reach != null}">
-          <p class="line" th:if="${agent.reach.summary != null}" th:text="|Used by ${agent.reach.summary}|">Used by octo/shop</p>
-          <p class="line" th:if="${agent.reach.plansGoals}">Goal을 이슈로 나눕니다</p>
-          <p class="line" th:unless="${agent.reach.fallbackOf.isEmpty()}">Fallback of <th:block th:each="from, each : ${agent.reach.fallbackOf}" th:text="|${from.name}${each.last ? '' : ', '}|">backend</th:block></p>
-          <p class="line" th:unless="${agent.reach.used}">Not used by your projects</p>
+          <p class="line" th:if="${agent.reach.summary != null}" th:text="|사용하는 곳: ${agent.reach.summary}|">사용하는 곳: octo/shop</p>
+          <p class="line" th:if="${agent.reach.plansGoals}">목표를 이슈로 나눕니다</p>
+          <p class="line" th:unless="${agent.reach.fallbackOf.isEmpty()}">대신 맡아 주는 에이전트: <th:block th:each="from, each : ${agent.reach.fallbackOf}" th:text="|${from.name}${each.last ? '' : ', '}|">backend</th:block></p>
+          <p class="line" th:unless="${agent.reach.used}">내 프로젝트에서 쓰지 않습니다</p>
         </th:block>
       </li>
     </ul>
