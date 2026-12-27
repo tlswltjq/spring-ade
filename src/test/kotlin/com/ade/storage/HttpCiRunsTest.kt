@@ -9,6 +9,7 @@ import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -88,6 +89,27 @@ class HttpCiRunsTest {
         }
         latest = listOf(failed, docs, run(1, number = 5, conclusion = "success", event = "push"))
         assertEquals(setOf("c1", "c2"), recovered())
+    }
+
+    @Test
+    @DisplayName("실패한 실행을 다시 돌려 그 자리에 실패가 남지 않아도, 통과하지 않은 workflow가 뒤에 통과했는지로 고쳐졌는지 안다")
+    fun findsRecoveredAfterRerun() {
+        fun push(workflow: Int, number: Int, conclusion: String?): String = run(workflow, number = number, conclusion = conclusion, event = "push")
+        fun recovered(commit: List<String>, later: List<String>): Boolean = HttpCiRuns(
+            serve { address -> 200 to """{"workflow_runs":[${(if ("status=completed" in address.rawQuery) commit + later else commit).joinToString()}]}""" }, ResourceCredentials(emptyMap()),
+        ).findRecovered(SAMPLE, "main", setOf("c1")).isNotEmpty()
+
+        // 다시 돌린 것을 취소했거나, 다른 workflow는 뒤의 push가 취소했다. 뒤의 commit에서 모두 통과했다.
+        assertTrue(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 6, "success"))))
+        assertTrue(recovered(listOf(push(1, 5, "success"), push(2, 5, "cancelled")), listOf(push(2, 6, "success"))))
+        // 다시 돌리고 있거나 취소한 workflow가 뒤에서도 실패한다. 다른 것만 고쳐졌다.
+        listOf(null, "cancelled").forEach {
+            assertFalse(recovered(listOf(push(1, 5, it), push(2, 5, "failure")), listOf(push(1, 6, "failure"), push(2, 6, "success"))), it)
+        }
+        // 앞서 통과한 것은 고쳐졌다는 말이 아니다.
+        assertFalse(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 4, "success"))))
+        assertFalse(recovered(emptyList(), emptyList()))
+        assertFalse(recovered(listOf(push(1, 5, "skipped")), emptyList()))
     }
 
     @Test

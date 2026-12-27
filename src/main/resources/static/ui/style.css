@@ -178,6 +178,7 @@ button + .hint, button + .muted { margin-left: 6px; }
 .empty { margin: 0; padding: 24px; background: var(--soft); border-radius: 11px; color: var(--sub); }
 .empty h2 { margin-bottom: 8px; color: var(--text); }
 .empty .button { margin: 8px 8px 0 0; }
+.empty .choices { margin-top: 8px; }
 section.empty { padding: 40px 24px; text-align: center; }
 section.empty p { max-width: 520px; margin-inline: auto; }
 .alert { padding: 11px 15px; background: var(--critical-bg); color: var(--critical); border-radius: 9px; }
@@ -289,6 +290,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .card-head .tag { white-space: normal; }
 .card-head .muted { font-size: 13px; }
 .card-head a { margin-left: auto; font-size: 13px; }
+.card-head h3 a { margin: 0; font-size: inherit; }
 
 /* 저장소마다 한 줄. 할 일이 있는 수만 눈에 띈다. */
 .repos, .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
@@ -301,7 +303,10 @@ h1 .number, h2 .number { font-size: .72em; }
 .steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 13px 18px; }
 .steps > li > div:first-child { flex: 1 1 20em; }
 .steps strong { font-weight: 580; }
+.steps .line { display: block; }
 .steps .actions { flex-wrap: wrap; }
+/* 버튼을 누르기 전에 읽을 것이라 자르지 않는다. */
+.steps .line { display: block; overflow: visible; }
 
 /* 상세 */
 h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted); }
@@ -342,6 +347,10 @@ pre.prose { font: inherit; }
 .facts dt { flex: 0 0 8em; color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; }
 .facts dd .badge { margin-left: 6px; }
+/* 적은 그대로의 여러 줄과, 바뀌기 앞뒤의 값 */
+.facts .text { white-space: pre-line; overflow-wrap: anywhere; }
+.facts del { color: var(--muted); }
+.facts ins { text-decoration: none; }
 .cards .facts { font-size: 13px; }
 .cards .facts dt { flex-basis: 6em; }
 section > .facts { padding: 10px 18px; border: 1px solid var(--line); border-radius: 11px; }
@@ -351,6 +360,21 @@ section > .facts { padding: 10px 18px; border: 1px solid var(--line); border-rad
 .attempt summary > * { margin-right: 10px; }
 .attempt .body { padding: 0 18px 18px; }
 summary { cursor: pointer; }
+/* 두 설정에서 달라진 것. 명령은 줄을 그대로 두고, 좁으면 값을 아래로 쌓는다. */
+.diff { table-layout: fixed; border-radius: 8px; }
+.diff th { padding: 8px 14px; }
+.diff th:first-child { width: 9.5em; }
+.diff td, .diff tbody th { padding: 10px 14px; border-top: 1px solid var(--line); vertical-align: top; background: none; white-space: pre-line; }
+.diff td:last-child:not(.muted) { font-weight: 550; }
+@container (max-width: 560px) {
+  .diff, .diff tbody, .diff tr, .diff td, .diff tbody th { display: block; }
+  .diff thead { display: none; }
+  .diff tr { padding: 10px 14px; }
+  .diff tr + tr { border-top: 1px solid var(--line); }
+  .diff td, .diff tbody th, .diff th:first-child { width: auto; padding: 0; border: 0; }
+  .diff td { margin-top: 4px; }
+  .diff td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+}
 .scroll { overflow-x: auto; }
 .usage { border: 0; }
 .usage th, .usage td { padding: 6px 16px 6px 0; background: none; white-space: nowrap; text-align: right; }
@@ -385,6 +409,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields .group + .hint { margin-bottom: 12px; }
 .fields details { margin-bottom: 20px; }
 .fields details > div { margin: 16px 0 20px; }
+.fields details > fieldset { margin-top: 12px; }
+.fields .hint + .box, .fields details details { margin: 12px 0 0; }
 .fields .box > div { margin-bottom: 16px; }
 .fields .box > div:last-child { margin-bottom: 0; }
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }

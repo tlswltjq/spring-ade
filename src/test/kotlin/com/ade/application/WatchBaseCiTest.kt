@@ -96,6 +96,26 @@ class WatchBaseCiTest(
     }
 
     @Test
+    @DisplayName("PR 하나의 CI가 풀려도, 같은 branch에서 다른 workflow가 실패한 PR까지 풀린 것으로 적지 않는다")
+    fun keepsOthersBroken() {
+        listOf(1, 2, 3).forEach { insertOpen(it) }
+        runs += mapOf("m1" to CiStatus.FAILED, "m2" to CiStatus.FAILED, "m3" to CiStatus.FAILED, FakePullRequests.BASE to CiStatus.FAILED)
+        track()
+        assertEquals(List(3) { "FAILED false" }, listOf(1, 2, 3).map { baseCi(it) })
+
+        runs[FakePullRequests.BASE] = CiStatus.PASSED
+        ciRuns.unrecovered += "m1"
+        due("tsk_2")
+        trackPullRequests.execute()
+        // 3은 볼 때가 아니었지만 함께 물어 풀렸다.
+        assertEquals(listOf("FAILED false", "FAILED true", "FAILED true"), listOf(1, 2, 3).map { baseCi(it) })
+
+        ciRuns.unrecovered.clear()
+        track()
+        assertEquals("FAILED true", baseCi(1))
+    }
+
+    @Test
     @DisplayName("CI가 없거나 취소됐거나 끝나지 않거나, 병합한 commit을 모르면 통과로 세지 않는다. 다른 workflow가 시작할 시간을 준다")
     fun neverCountsUnknownAsPassed() {
         (1..4).forEach { insertOpen(it) }

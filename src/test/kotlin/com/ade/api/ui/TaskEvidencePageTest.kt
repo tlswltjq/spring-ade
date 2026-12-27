@@ -179,8 +179,45 @@ class TaskEvidencePageTest(
         jdbcClient.sql("update pull_request set head_commit = 'c2'").update()
         assertTrue(row("checks").startsWith("지난 커밋 ") && "앞의 커밋(c1)을 검증했습니다. 그 뒤에 바뀐 것은 보지 않았습니다." in row("checks"), row("checks"))
 
+        // push한 commit을 남기기 전의 것이라도, 사람이 더한 것이 있으면 지금의 PR을 본 것이 아니다.
+        jdbcClient.sql("update task_attempt set pushed_commit = null").update()
+        assertTrue(row("checks").startsWith("통과 "), row("checks"))
+        jdbcClient.sql("update pull_request set person_commits = 3").update()
+        assertTrue(row("checks").startsWith("지난 커밋 ") && "사람이 더한 커밋 3개는 보지 않았습니다." in row("checks"), row("checks"))
+
         jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6), ci_status = 'RUNNING'").update()
         assertTrue(row("ci").startsWith("알 수 없음 ") && "그 뒤에 어떻게 끝났는지는 모릅니다." in row("ci"), row("ci"))
+    }
+
+    @Test
+    @DisplayName("push한 뒤에 떨어진 시도도 PR에 들어 있으면 그 검증을 보인다. 방금 push했으면 앞의 commit이라고 하지 않는다")
+    fun choosesRejectedButPushed() {
+        insert("PR_OPENED", fix = 1)
+        pullRequest()
+        attempt("att_1", 1)
+        verified("att_1", changed = 1, skip = "NO_MATCH")
+        // PR을 여는 것이 거절돼 떨어졌고, 사람이 같은 branch로 PR을 열었다.
+        jdbcClient.sql("update task_attempt set pushed_commit = 'c1', rejected = true").update()
+        fix(1, "CI", result = "PUSHED")
+        attempt("att_2", 2, fix = 1)
+        verified("att_2", changed = 1)
+        checks("att_2", "." to "make")
+        jdbcClient.sql("update task_attempt set pushed_commit = 'c2' where id = 'att_2'").update()
+        jdbcClient.sql("update pull_request set head_commit = 'c2'").update()
+        assertTrue(row("checks").startsWith("일부만 통과 ") && "1번째 실행(실행 안 함)" in row("checks"), row("checks"))
+
+        // PR을 다시 읽기 전에는 고치기 전의 commit이 적혀 있다.
+        jdbcClient.sql("update pull_request set head_commit = 'f1'").update()
+        assertTrue(row("checks").startsWith("PR 확인 중 ") && "검증한 커밋(c2)을 방금 PR에 올렸습니다." in row("checks") && "그 뒤에 바뀐 것은" !in row("checks"), row("checks"))
+
+        // 떨어진 시도의 것이 PR에 들어갔고, 통과한 다음 시도의 것은 들어가지 않았다.
+        jdbcClient.sql("update pull_request set head_commit = 'c2'").update()
+        jdbcClient.sql("update task_attempt set rejected = true, check_failure = '출력' where id = 'att_2'").update()
+        checks("att_2", "." to "make", outcome = "FAILED")
+        attempt("att_3", 3, fix = 1)
+        verified("att_3", changed = 1)
+        checks("att_3", "." to "make third")
+        assertTrue(row("checks").startsWith("실패 ") && "그 뒤의 고치기는 PR에 더했다는 기록이 없습니다." in row("checks"), row("checks"))
     }
 
     @Test

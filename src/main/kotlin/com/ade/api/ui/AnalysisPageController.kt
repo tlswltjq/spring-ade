@@ -15,6 +15,7 @@ import com.ade.domain.AnalysisFilter
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectId
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionRecord
@@ -45,10 +46,12 @@ class AnalysisPageController(
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
-    // page는 1부터 센다.
+    // page는 1부터 센다. project는 프로젝트의 id다. 볼 수 없는 프로젝트면 없는 것과 똑같이 404다.
     @GetMapping("/ui/analyses")
-    fun list(@RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model): String {
-        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1)
+    fun list(
+        @RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(required = false) project: String?, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model,
+    ): String {
+        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1, project?.ifBlank { null }?.let { ProjectId(it) })
         model.addAttribute("page", AnalysisListPage.of(getAnalysisBoard.execute(viewer, filter), filter, Times(clock)))
         return "ui/analyses"
     }
@@ -150,7 +153,8 @@ class AnalysisPageController(
         ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
         ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
         ErrorCode.PRIOR_TASK_REJECTED -> "먼저 할 제안의 작업 뒤에 이을 수 없습니다. Scope가 그 작업과 같거나, 그사이 저장소의 기준 branch 설정이 바뀌었습니다."
-        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "작업을 맡을 에이전트를 고릅니다."
+        ErrorCode.AGENT_NOT_REGISTERED -> "작업을 맡을 에이전트를 고릅니다."
+        ErrorCode.AGENT_NOT_SUITABLE -> "이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나 하는 일이 다릅니다. 다른 에이전트를 고릅니다."
         ErrorCode.QUESTIONS_UNANSWERED -> "답하지 않은 질문이 있습니다. 모두 답한 뒤 맡깁니다."
         ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 Instructions를 고쳐서 맡깁니다."
         ErrorCode.PRIOR_PROPOSAL_UNDECIDED -> "먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다."

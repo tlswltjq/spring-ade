@@ -15,6 +15,7 @@ import com.ade.domain.GoalHold
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryStatus
 import com.ade.domain.ModelUsage
+import com.ade.domain.NoChangeResult
 import com.ade.domain.PriorTask
 import com.ade.domain.ProjectHold
 import com.ade.domain.PullRequest
@@ -169,7 +170,15 @@ class NowDetail(
                     if (detail.hold?.isWritable != false) NowDetail("PR을 여는 중입니다", "running", next = "변경은 push했습니다. $NOTHING_TO_DO")
                     else NowDetail("PR을 열지 못하고 있습니다", "warning", next = "변경은 push했지만 ${detail.hold.cause} PR을 열 수 없습니다. 프로젝트를 다시 쓸 수 있게 되면 이어서 엽니다.")
                 TaskStatus.PR_OPENED -> if (pullRequest == null) NowDetail("PR을 열었습니다", "review") else ofPullRequest(checkNotNull(detail.pullRequest), detail.autoMerge, detail.hold, pullRequest)
-                TaskStatus.NO_CHANGES -> NowDetail(if (task.kind == TaskKind.PLAN) "Goal에 남은 일을 살펴보고 끝났습니다" else "바꿀 것이 없어 PR 없이 끝났습니다", "plain", next = "${if (task.kind == TaskKind.PLAN) "결과" else "이유"}는 마지막 시도의 Final response에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
+                TaskStatus.NO_CHANGES -> NowDetail(
+                    when {
+                        task.kind == TaskKind.PLAN -> "Goal에 남은 일을 살펴보고 끝났습니다"
+                        task.noChange?.result == NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다"
+                        task.noChange?.result == NoChangeResult.EXPLAINED -> "바꾼 것 없이 글로 답하고 끝났습니다"
+                        else -> "바꿀 것이 없어 PR 없이 끝났습니다"
+                    },
+                    if (task.noChange?.result == NoChangeResult.UNCONFIRMED) "warning" else "plain", next = "${if (task.kind == TaskKind.PLAN) "결과" else "이유"}는 마지막 시도의 Final response에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null },
+                )
                 TaskStatus.FAILED -> ofStopped(
                     when (cause) {
                         null -> if (task.kind == TaskKind.PLAN) "Goal을 이슈로 나누지 못했습니다" else "작업이 실패했습니다"

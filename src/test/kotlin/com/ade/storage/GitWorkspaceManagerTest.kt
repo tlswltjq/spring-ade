@@ -5,6 +5,7 @@ import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeConflict
+import com.ade.domain.PushedCommit
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -417,7 +418,9 @@ class GitWorkspaceManagerTest(
 
         // 그 뒤에 사람이 commit을 더했어도 이미 push한 것을 안다.
         commitTo(task.branchName, "person.txt", "사람")
-        assertNotNull(manager.findPushed(task, fix))
+        val found: PushedCommit = checkNotNull(manager.findPushed(task, fix))
+        assertEquals(pushed.trim(), found.id)
+        assertTrue(Duration.between(found.at, Instant.now()).abs() < Duration.ofMinutes(5), found.at.toString())
         assertNotNull(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", "${task.branchName}~1"))
 

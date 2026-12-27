@@ -29,6 +29,7 @@ import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectSetup
 import com.ade.domain.ProjectVerification
+import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryCandidates
 import com.ade.domain.RepositoryRef
@@ -88,6 +89,10 @@ class FakeProjectScreens(
     @Volatile
     var saved: ProjectSettings? = null
 
+    // 권한을 다시 확인할 때 함께 할 일.
+    @Volatile
+    var onRecheck: () -> RecheckId = { RecheckId(0, 0, 0) }
+
     val issues = FakeIssueList()
 
     fun reset() {
@@ -102,6 +107,7 @@ class FakeProjectScreens(
         verification = null
         profiles = emptyMap()
         saved = null
+        onRecheck = { RecheckId(0, 0, 0) }
         issues.reset()
     }
 
@@ -127,7 +133,7 @@ class FakeProjectScreens(
         val project: Project = projectOf(it)
         ProjectSetup(
             project, project.activeRevisionId?.let { id -> projectRepository.findRevision(id) }, projectRepository.findLatestRevision(project.id), verification, profiles,
-            AgentRuntime("ade-agent"), taskAgents, analysisAgents = listOf("analyst"),
+            AgentRuntime("ade-agent"), taskAgents, analysisAgents = listOf("analyst"), reviewAgents = taskAgents + "reader",
         )
     }
 
@@ -174,7 +180,7 @@ class FakeProjectScreens(
 
     @Bean
     @Primary
-    fun fakeRecheckProject(): RecheckProject = fake(RecheckProject::class.java) { projectOf(it) }
+    fun fakeRecheckProject(): RecheckProject = fake(RecheckProject::class.java) { onRecheck() }
 
     // 값 하나를 감싼 class(ProjectId 등)는 그 값으로 온다.
     private fun <T : Any> fake(type: Class<T>, isRead: Boolean = false, answer: (Array<Any?>) -> Any?): T = Mockito.mock(type) { invocation ->

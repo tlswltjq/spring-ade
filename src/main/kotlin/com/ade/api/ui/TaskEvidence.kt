@@ -57,15 +57,22 @@ class TaskEvidence(
             val head: String? = detail.pullRequest?.headCommit
             val pushed: String? = choice.attempt.pushedCommit
             // 통과한 것이 지금의 PR에 대한 말처럼 보이지 않게 한다. 사람이 더하지 않았어도 기준 branch를 합쳤거나 commit을 다시 썼을 수 있다.
-            val stale: Boolean = checks.ran && head != null && pushed != null && head != pushed
+            val differs: Boolean = checks.ran && head != null && pushed != null && head != pushed
+            // 방금 push해 PR을 아직 다시 읽지 않았다. 적어 둔 것은 고치기 전의 commit이다.
+            val unread: Boolean = differs && head == detail.fixes.find { it.number == choice.attempt.fixNumber }?.headCommit
+            val stale: Boolean = differs && !unread
+            // 검증한 commit을 남기기 전의 것이다. 사람이 더한 것이 있으면 지금의 PR을 본 것이 아니다.
+            val behind: Boolean = checks.ran && pushed == null && added > 0 && choice.attempt.fixNumber == 0
             val badge: Badge = when {
                 checks.badge.tone == "critical" -> checks.badge
-                stale -> Badge("지난 커밋", "warning")
+                stale || behind -> Badge("지난 커밋", "warning")
+                unread -> Badge("PR 확인 중", "running")
                 checks.isPassed && choice.unverified.isNotEmpty() -> Badge("일부만 통과", "warning")
                 else -> checks.badge
             }
             val notes: List<String> = checks.notes + listOfNotNull(
                 "앞의 커밋(${pushed?.take(COMMIT_LENGTH)})을 검증했습니다. 그 뒤에 바뀐 것은 보지 않았습니다.".takeIf { stale },
+                "검증한 커밋(${pushed?.take(COMMIT_LENGTH)})을 방금 PR에 올렸습니다. ADE가 PR을 다시 읽으면 바뀝니다.".takeIf { unread },
                 "PR을 고친 시도라 그때 바뀐 파일로 고른 검증입니다.".takeIf { choice.attempt.fixNumber > 0 && checks.ran },
                 choice.unverified.ifEmpty { null }?.joinToString(", ", prefix = "PR에는 검증을 통과했다고 할 수 없는 것도 들어 있습니다: ") { (attempt: AttemptRecord, before: ChecksDetail) -> "${attempt.number}번째 실행(${before.badge.label})" },
                 choice.later,
@@ -298,11 +305,11 @@ private class AttemptChoice(
             fun fixOf(attempt: AttemptRecord): TaskFix? = detail.fixes.find { it.number == attempt.fixNumber }
             // 병합 전 리뷰는 PR을 고치지 않는다.
             val attempts: List<AttemptRecord> = detail.history.attempts.filter { fixOf(it)?.cause !is FixCause.MergeReview }
-            // 같은 일을 여러 번 했으면 마지막 것이 앞의 것을 대신했다.
+            // 같은 일을 여러 번 했으면 마지막 것이 앞의 것을 대신했다. 다만 push한 기록이 있으면 그것이다. push한 뒤에 떨어졌어도 PR에는 들어 있다.
             val inPullRequest: List<AttemptRecord> = attempts.filter { attempt ->
-                attempt.status == AttemptStatus.SUCCEEDED && !attempt.rejected &&
+                attempt.status == AttemptStatus.SUCCEEDED && (!attempt.rejected || attempt.pushedCommit != null) &&
                     if (attempt.fixNumber == 0) detail.pullRequest != null || task.status == TaskStatus.PUSHED else fixOf(attempt)?.result == FixResult.PUSHED
-            }.groupBy { it.fixNumber }.values.map { it.last() }
+            }.groupBy { it.fixNumber }.values.map { same -> same.lastOrNull { it.pushedCommit != null } ?: same.last() }
             val pushed: AttemptRecord? = inPullRequest.lastOrNull()
             val unverified: List<Pair<AttemptRecord, ChecksDetail>> = inPullRequest.dropLast(1).map { it to ChecksDetail.of(it, task, times) }.filterNot { (_, checks) -> checks.isPassed }
             val last: AttemptRecord = attempts.lastOrNull() ?: return null

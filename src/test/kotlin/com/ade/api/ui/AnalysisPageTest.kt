@@ -2,6 +2,9 @@ package com.ade.api.ui
 
 import com.ade.MySqlTestConfiguration
 import com.ade.application.RegisterAgent
+import com.ade.domain.AgentWork
+import com.ade.domain.AnalysisStart
+import com.ade.domain.WorkReadiness
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.net.URI
@@ -46,8 +49,9 @@ class AnalysisPageTest(
     @Test
     @DisplayName("분석을 새 것부터 보여 주고, 사람이 할 일을 적는다. 정할 것이 남은 것만 거를 수 있다")
     fun lists() {
-        assertTrue("여기에 보여 줄 분석이 없습니다." in client.get("/ui/analyses").text)
-        assertTrue("고를 제안이 남은 분석이 없습니다." in client.get("/ui/analyses?undecided=true").text)
+        assertTrue("아직 분석한 이슈가 없습니다. 이슈에 /ade 분석 이라고 댓글을 쓰면 시작합니다." in client.get("/ui/analyses").lines)
+        val none: Page = client.get("/ui/analyses?undecided=true")
+        assertTrue("정할 것이 남은 분석이 없습니다." in none.text && "id=\"next-step\"" !in none.html, none.text)
 
         analysis("ana_1", 1, "SUCCEEDED", minutesAgo = 5, summary = "\n<b>첫 줄</b>\n둘째 줄")
         proposal("ana_1", 1)
@@ -95,6 +99,38 @@ class AnalysisPageTest(
         assertEquals("/ui/analyses?undecided=true", second.href("previous"))
         assertFalse("id=\"next\"" in second.html)
         assertEquals("/ui/analyses?page=2", client.get("/ui/analyses?page=0").href("next"))
+        // 정하는 사이에 줄어 없어진 쪽이다.
+        val beyond: Page = client.get("/ui/analyses?undecided=true&page=9")
+        assertTrue("이 페이지에는 분석이 없습니다." in beyond.text, beyond.text)
+        assertEquals("/ui/analyses?undecided=true", beyond.href("next-step"))
+        // 이력이 있으면 정할 것이 없을 때 모두 보는 길을 준다.
+        jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = utc_timestamp(6)").update()
+        val decided: Page = client.get("/ui/analyses?undecided=true")
+        assertTrue("정할 것이 남은 분석이 없습니다." in decided.text, decided.text)
+        assertEquals("/ui/analyses", decided.href("next-step"))
+    }
+
+    @Test
+    @DisplayName("프로젝트가 없는 서버에서는 프로젝트로 거를 수 없고, 빈 목록은 이슈의 댓글로 분석할 수 있는지와 고칠 곳을 알린다")
+    fun explainsEmptyList() {
+        assertEquals(listOf(404, 200), listOf("prj_none", "").map { client.get("/ui/analyses?project=$it").response.statusCode() })
+        fun empty(link: String): String = client.get("/ui/analyses").let { "${it.lines.drop(2).joinToString(" ")} ${it.href("next-step")}" }.also { assertTrue(it.endsWith(link), it) }
+
+        // 같은 DB를 쓰는 다른 테스트가 등록한 것이 남아 있으면 그것이 분석을 맡을 수 있다.
+        jdbcClient.sql("delete from agent_version where executor = 'SPRING_AI'").update()
+        listOf("analyst", "another").forEach { registerAgent.execute(testAnalyst(name = it)) }
+        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'analyst'").update()
+        assertTrue("기본 분석 에이전트(analyst)가 쓸 자원이 없어 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in empty("Agents /ui/agents"))
+        jdbcClient.sql("delete from agent_version where agent_name = 'analyst'").update()
+        assertTrue("기본 분석 에이전트(analyst)를 등록하지 않아 이슈의 /ade 분석 댓글은 맡을 수 없습니다." in empty("New agent /ui/agents/new"))
+        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'another'").update()
+        assertTrue("분석을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고" in empty("Agents /ui/agents"))
+        jdbcClient.sql("delete from agent_version where agent_name = 'another'").update()
+        assertTrue("분석을 맡을 수 있는 에이전트가 없습니다." in empty("New agent /ui/agents/new"))
+
+        // 기본 분석 에이전트를 설정에 적지 않은 서버.
+        val unset = EmptyAnalyses.of(AnalysisStart(WorkReadiness(AgentWork.ANALYSIS, null, listOf("another"), emptySet(), configured = null, isServerDefault = true), projects = null), project = null)
+        assertEquals("기본 분석 에이전트를 정하지 않아 이슈의 /ade 분석 댓글은 맡을 수 없습니다. /ui/agents", "${unset.text} ${unset.link?.href}")
     }
 
     @Test

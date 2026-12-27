@@ -300,6 +300,7 @@ class TaskDetailPageTest(
         jdbcClient.sql("update task set no_change_result = 'UNCONFIRMED', no_change_note = '<b>검증</b>이 실패했습니다.', no_change_reason = '<i>이미</i> 있다', no_change_evidence = 'a.kt:1 하나\nb.kt' where id = 'tsk_1'").update()
         val page: Page = client.get("/ui/tasks/tsk_1")
         assertEquals("변경 없음 확인 필요", page.lines.last { it.startsWith("변경 없음") })
+        assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다" in page.lines && "바꿀 것이 없어 PR 없이 끝났습니다" !in page.text, page.text)
         listOf("바꿀 것이 없다는 것을 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
         assertFalse("<b>검증" in page.html || "<i>이미" in page.html)
         assertTrue("작업 1개가 이 작업을 기다리느라 시작하지 못하고 있습니다." in page.text, page.text)

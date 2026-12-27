@@ -38,9 +38,10 @@ class HttpCiRuns(
             .groupBy { it.workflowId }.mapValues { (_, runs) -> runs.maxBy { it.runNumber } }
         return commits.filter { commit ->
             val runs: List<RunJson> = findRuns(gitHub, commit, PUSHED, branch)
-            val failed: List<RunJson> = runs.filter { it.conclusion in FAILURES }
-            // 실패한 실행을 다시 돌려 통과했으면 실패한 것이 남지 않는다.
-            if (failed.isEmpty()) statusOf(runs) == CiStatus.PASSED else failed.all { latest[it.workflowId]?.conclusion == "success" }
+            // 실패한 실행을 다시 돌리면 실패는 사라지고 도는 중이거나 취소된 것이 남는다. 무엇이 실패했던 것인지 모르므로, 통과하지 않은 것은 모두 뒤에 통과해야 한다.
+            val unsettled: List<RunJson> = runs.filterNot { it.conclusion in SUCCESSES }
+            if (unsettled.isEmpty()) statusOf(runs) == CiStatus.PASSED
+            else unsettled.all { run -> latest[run.workflowId]?.let { it.conclusion == "success" && it.runNumber > run.runNumber } ?: false }
         }.toSet()
     }
 
