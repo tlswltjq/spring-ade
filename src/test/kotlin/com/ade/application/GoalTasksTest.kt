@@ -513,7 +513,7 @@ class GoalTasksTest(
         val (resolving: List<TaskId>, waiting: List<TaskId>) = tasks.take(2).partition { status(it) == "QUEUED" }
         assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
         assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
-        assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
+        assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
     }
 
     @Test
