@@ -126,15 +126,17 @@ class GoalPlanPromptWriter(
         val answered: List<GoalAnswer> = answers.filter { it.answer != null }
         if (answered.isEmpty()) return
         appendLine("# 사람의 답\n\n전에 물은 것에 사람이 답한 것이다. 물은 차례대로다. 지시와 다르면 답을 따르고, 답끼리 다르면 나중의 것을 따른다.\n")
-        answered.forEach { appendLine("- 물음: ${indented(it.question)}\n  답: ${indented(checkNotNull(it.answer))}") }
+        // 물음은 나누는 agent가 쓴 것일 수 있다. 줄을 바꿔 사람의 답처럼 적지 못하게 한 줄로 만든다.
+        answered.forEach { appendLine("- 물음: ${it.question.trim().replace(BLANKS, " ")}\n  답: ${indented(checkNotNull(it.answer))}") }
         appendLine()
     }
 
+    // agent가 쓴 요약은 code block에 넣는다. 저장소에서 읽은 글에 속아 "# 사람의 지시"를 적었으면, 다음 바퀴부터 사람이 한 말로 보인다.
     private fun StringBuilder.appendRounds(task: Task, rounds: List<GoalRound>, issues: List<GoalIssue>) {
         if (rounds.isEmpty()) return
         appendLine("# 지난 바퀴\n\n무엇을 했는지 아는 데만 쓴다. agent가 한 말은 틀릴 수 있다. 채웠는지는 지금의 코드로 정한다.\n")
         rounds.forEach { round ->
-            appendLine("## ${round.number}번째 바퀴\n\n${round.summary.orEmpty()}\n")
+            appendLine("## ${round.number}번째 바퀴\n\n${fenced(round.summary.orEmpty())}\n")
             round.findings.filterNot { it.isMet }.map { it.requirement }.takeIf { it.isNotEmpty() }?.let { appendLine("그때 채우지 못한 요구 사항: ${it.joinToString()}번\n") }
             issues.filter { it.round == round.number }.forEach { appendLine(describe(task, it)) }
         }
@@ -144,7 +146,8 @@ class GoalPlanPromptWriter(
     private fun describe(task: Task, issue: GoalIssue): String = buildString {
         appendLine("### ${issue.number}. ${issue.title}\n")
         appendLine("- 결과: ${label(issue.status)}")
-        issue.reason?.let { appendLine("- 까닭: ${indented(it)}") }
+        // 검증의 출력처럼 agent의 코드가 적은 글이 들 수 있다.
+        issue.reason?.let { appendLine("- 까닭:\n\n${fenced(it)}\n") }
         val worked: Task = issue.issue.number?.let { number -> taskRepository.findAll(task.repository, number).lastOrNull { it.kind == TaskKind.CHANGE } }
             ?: issue.taskId?.let { taskRepository.find(it) } ?: return@buildString
         worked.prUrl?.let { appendLine("- PR: $it (${label(pullRequestRepository.find(worked.id)?.state)})") }
@@ -182,6 +185,8 @@ class GoalPlanPromptWriter(
     private fun cut(text: String): String = if (text.length <= MAX_QUOTE_LENGTH) text else text.take(MAX_QUOTE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "…"
 
     companion object {
+        private val BLANKS = Regex("\\s+")
+
         // 이슈 20개를 모두 담아도 코드를 읽을 자리가 남아야 한다.
         private const val MAX_QUOTE_LENGTH = 1500
 
