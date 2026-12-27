@@ -15,7 +15,7 @@ data class AutoMergePolicy(
     val protectedPaths: List<String>,
     // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다.
     val version: Int,
-    // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 저장하면 없어진다.
+    // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 다시 켜면 없어진다.
     val haltedReason: String? = null,
 ) {
     companion object {

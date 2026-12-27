@@ -47,6 +47,14 @@ class HttpCiRunsTest {
     }
 
     @Test
+    @DisplayName("기준 branch의 CI는 push로 돈 것만 본다. 예약이나 댓글로 돈 것이 실패해도 상관없다")
+    fun readsPushRuns() {
+        fun read(vararg runs: String): CiStatus? = HttpCiRuns(serve(200, """{"workflow_runs":[${runs.joinToString(",")}]}"""), ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "c1")
+        assertEquals(CiStatus.PASSED, read(run(1, conclusion = "success", event = "push"), run(2, conclusion = "failure", event = "schedule")))
+        assertNull(read(run(2, conclusion = "skipped", event = "issue_comment")))
+    }
+
+    @Test
     @DisplayName("다른 사람이 fork에서 같은 commit으로 연 PR의 실행은 보지 않는다")
     fun ignoresRunsOfForks() {
         val own: String = run(1, number = 4, conclusion = "success")

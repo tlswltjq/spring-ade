@@ -23,9 +23,12 @@ class HttpCiRuns(
 ) : CiRuns {
     private val logClient: RestClient = anonymousRestClient()
 
-    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? {
-        val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit)
-        return when {
+    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit))
+
+    override fun readPushStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit).filter { it.event == "push" })
+
+    private fun statusOf(runs: List<RunJson>): CiStatus? =
+        when {
             runs.isEmpty() -> null
             // 배포의 승인을 기다리는 것(waiting)은 사람이 누를 때까지 끝나지 않는다. 다른 실행의 실패를 막지 않게 끝난 것으로 본다.
             runs.any { it.status != "completed" && it.status != "waiting" } -> CiStatus.RUNNING
@@ -33,7 +36,6 @@ class HttpCiRuns(
             runs.all { it.conclusion in SUCCESSES } -> CiStatus.PASSED
             else -> CiStatus.STOPPED
         }
-    }
 
     // 로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다.
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> {

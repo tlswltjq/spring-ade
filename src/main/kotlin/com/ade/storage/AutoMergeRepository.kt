@@ -47,13 +47,13 @@ class AutoMergeRepository(
     fun save(state: AutoMergeState) {
         jdbcClient.sql(
             """
-            insert into auto_merge (task_id, status, head_commit, head_since, reason, notified, policy_version, merge_commit, after_status, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
+            insert into auto_merge (task_id, status, head_commit, head_since, reason, notified, policy_version, merge_commit, after_status, next_check_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
             on duplicate key update status = new.status, head_commit = new.head_commit, head_since = new.head_since, reason = new.reason, notified = new.notified,
-                policy_version = new.policy_version, merge_commit = new.merge_commit, after_status = new.after_status, updated_at = new.updated_at
+                policy_version = new.policy_version, merge_commit = new.merge_commit, after_status = new.after_status, next_check_at = new.next_check_at, updated_at = new.updated_at
             """,
         ).params(
-            with(state) { listOf(taskId.value, status.name, headCommit, headSince.toDateTime(), reason, notified, policyVersion, mergeCommit, after?.name, updatedAt.toDateTime()) },
+            with(state) { listOf(taskId.value, status.name, headCommit, headSince.toDateTime(), reason, notified, policyVersion, mergeCommit, after?.name, updatedAt.takeIf { after != null }?.toDateTime(), updatedAt.toDateTime()) },
         ).update()
     }
 
@@ -66,18 +66,22 @@ class AutoMergeRepository(
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
-    fun hasMergedSince(id: ProjectId, since: Instant): Boolean =
-        jdbcClient.sql("select count(*) from auto_merge a join task t on t.id = a.task_id where t.project_id = ? and a.status = 'MERGED' and a.updated_at > ?")
-            .params(id.value, since.toDateTime()).query(Int::class.java).single() > 0
+    // 병합한 뒤의 CI를 아직 모르는 것이 있는지.
+    fun isWatching(id: ProjectId): Boolean =
+        jdbcClient.sql("select count(*) from auto_merge a join task t on t.id = a.task_id where t.project_id = ? and a.after_status = 'WATCHING'").param(id.value).query(Int::class.java).single() > 0
 
-    // 병합한 뒤의 CI를 아직 모르거나, 되돌리는 PR을 아직 열지 않은 것. 일을 맡지 않는 프로젝트의 것은 보지 않는다. 먼저 병합한 것부터다.
-    fun findToWatch(limit: Int): List<AutoMergeState> = jdbcClient.sql(
+    // 병합한 뒤의 CI를 아직 모르거나, 되돌리는 PR을 아직 열지 않은 것. 일을 맡지 않는 프로젝트의 것은 보지 않는다. 본 지 오래된 것부터다.
+    fun findToWatch(now: Instant, limit: Int): List<AutoMergeState> = jdbcClient.sql(
         """
         select a.* from auto_merge a join task t on t.id = a.task_id
-         where (a.after_status = 'WATCHING' or (a.after_status = 'FAILED' and a.revert_url is null and a.revert_failure is null)) and t.project_id in (${ProjectSql.READY_IDS})
-         order by a.updated_at limit ?
+         where a.next_check_at <= ? and (a.after_status = 'WATCHING' or (a.after_status = 'FAILED' and a.revert_url is null and a.revert_failure is null)) and t.project_id in (${ProjectSql.READY_IDS})
+         order by a.next_check_at limit ?
         """,
-    ).param(limit).query { row, _ -> toState(row) }.list()
+    ).params(now.toDateTime(), limit).query { row, _ -> toState(row) }.list()
+
+    fun postpone(id: TaskId, until: Instant) {
+        jdbcClient.sql("update auto_merge set next_check_at = ? where task_id = ?").params(until.toDateTime(), id.value).update()
+    }
 
     fun saveAfter(id: TaskId, after: AfterMerge) {
         jdbcClient.sql("update auto_merge set after_status = ? where task_id = ?").params(after.name, id.value).update()
@@ -89,11 +93,12 @@ class AutoMergeRepository(
 
     fun count(id: ProjectId): AutoMergeCounts = jdbcClient.sql(
         """
-        select count(*) as merged, count(case when a.status = 'MERGED' then 1 end) as by_server, count(case when a.after_status = 'FAILED' then 1 end) as failed
+        select count(*) as merged, count(case when a.status = 'MERGED' then 1 end) as by_server, count(case when a.after_status = 'PASSED' then 1 end) as passed,
+               count(case when a.after_status = 'FAILED' then 1 end) as failed, count(case when a.after_status = 'UNKNOWN' then 1 end) as not_known
           from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
          where t.project_id = ? and (p.state = 'MERGED' or a.status = 'MERGED')
         """,
-    ).param(id.value).query { row, _ -> AutoMergeCounts(row.getInt("merged"), row.getInt("by_server"), row.getInt("failed")) }.single()
+    ).param(id.value).query { row, _ -> AutoMergeCounts(row.getInt("merged"), row.getInt("by_server"), row.getInt("passed"), row.getInt("failed"), row.getInt("not_known")) }.single()
 
     // 사람에게 넘긴 열린 PR. 먼저 넘긴 것부터다.
     fun findHeld(id: ProjectId, limit: Int): List<AutoMergeState> = jdbcClient.sql(

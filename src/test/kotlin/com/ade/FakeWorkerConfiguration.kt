@@ -375,6 +375,8 @@ class FakeCiRuns : CiRuns {
 
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
+    override fun readPushStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
+
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
 

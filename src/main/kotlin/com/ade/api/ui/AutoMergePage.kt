@@ -20,7 +20,7 @@ class AutoMergePage(
     val limits: String,
     // 서버가 멈춘 이유.
     val halted: String?,
-    // 켜 둔 동안 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
+    // 켜 둔 동안 살펴본 PR을 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
     val counts: String?,
     val held: List<AutoMergeRow>,
     val merged: List<AutoMergeRow>,
@@ -47,8 +47,8 @@ class AutoMergePage(
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
                 halted = policy.haltedReason,
                 counts = results.counts.share?.let { share ->
-                    val failed: String = if (results.counts.failedAfter == 0) "그 뒤 CI가 실패한 것은 없습니다." else "그 뒤 CI가 실패한 것은 ${results.counts.failedAfter}개입니다."
-                    "켜 둔 동안 병합된 PR ${results.counts.merged}개 가운데 ${results.counts.mergedByServer}개($share%)를 스스로 병합했습니다. $failed"
+                    val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }
+                    "살펴본 PR 가운데 ${results.counts.merged}개가 병합됐고, 그 가운데 ${results.counts.mergedByServer}개($share%)는 ADE가 스스로 병합했습니다.$after"
                 },
                 held = results.held.map { AutoMergeRow.of(it, site, times) },
                 merged = results.merged.map { AutoMergeRow.of(it, site, times) },
@@ -93,7 +93,7 @@ class AutoMergeRow(
                     AfterMerge.WATCHING -> "병합한 뒤의 CI를 보고 있습니다."
                     AfterMerge.PASSED -> "병합한 뒤의 CI도 통과했습니다."
                     AfterMerge.UNKNOWN -> "병합한 뒤의 CI는 없거나 취소되어 알 수 없습니다."
-                    AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "되돌리는 PR을 만들지 못했습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
+                    AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
                 },
                 state.revertUrl, report,
             )

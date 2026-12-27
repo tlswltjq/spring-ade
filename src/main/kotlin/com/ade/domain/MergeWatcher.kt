@@ -35,21 +35,33 @@ class MergeWatcher(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun watch() = autoMergeRepository.findToWatch(BATCH).forEach {
+    fun watch() = autoMergeRepository.findToWatch(Instant.now(clock), BATCH).forEach {
+        val task: Task = taskReader.read(it.taskId)
         try {
-            val task: Task = taskReader.read(it.taskId)
+            autoMergeRepository.postpone(task.id, Instant.now(clock))
             if (it.after == AfterMerge.WATCHING) check(task, it) else openRevert(task, it)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
-            // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
-            log.warn("병합한 뒤의 일을 하지 못했다. 나중에 다시 한다: task={}, {}", it.taskId.value, e.toString())
+            // 되풀이될 수 있어 stack trace는 남기지 않는다.
+            log.warn("병합한 뒤의 일을 하지 못했다. 나중에 다시 한다: task={}, {}", task.id.value, e.toString())
+            postpone(task, checkNotNull(autoMergeRepository.find(task.id)))
+        }
+    }
+
+    // GitHub에 닿지 않으면 잠시 뒤에 다시 한다. 하루가 지나도 하지 못하면 그만둔다.
+    private fun postpone(task: Task, state: AutoMergeState) {
+        val now: Instant = Instant.now(clock)
+        when {
+            state.updatedAt.isAfter(now.minus(CI_LIMIT)) -> autoMergeRepository.postpone(task.id, now.plus(RETRY_DELAY))
+            state.after == AfterMerge.WATCHING -> autoMergeRepository.saveAfter(task.id, AfterMerge.UNKNOWN)
+            else -> finishRevert(task, checkNotNull(state.mergeCommit), url = null, "하루 동안 GitHub에 닿지 않았습니다.")
         }
     }
 
     private fun check(task: Task, state: AutoMergeState) {
         val now: Instant = Instant.now(clock)
         fun isPast(limit: Duration): Boolean = state.updatedAt.isBefore(now.minus(limit))
-        val after: AfterMerge? = when (ciRuns.readStatus(task.repository, checkNotNull(state.mergeCommit))) {
+        val after: AfterMerge? = when (ciRuns.readPushStatus(task.repository, checkNotNull(state.mergeCommit))) {
             CiStatus.FAILED -> AfterMerge.FAILED
             // 다른 workflow가 아직 시작하지 않았을 수 있다.
             CiStatus.PASSED -> AfterMerge.PASSED.takeIf { isPast(SETTLE_TIME) }
@@ -70,7 +82,7 @@ class MergeWatcher(
         val projectId: ProjectId = checkNotNull(task.projectId)
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val now: Instant = Instant.now(clock)
-        val reason = "PR ${number}을 병합한 뒤 기준 branch의 CI가 실패했습니다."
+        val reason = "PR ${number}을 병합한 뒤 기준 branch의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
         log.warn("병합한 뒤 CI가 실패해 자동 병합을 멈춘다: task={}, pr={}", task.id.value, number)
         autoMergeLock.locking {
             transactionTemplate.executeWithoutResult {
@@ -89,33 +101,60 @@ class MergeWatcher(
     // 되돌리는 PR은 스스로 병합하지 않는다. CI가 우연히 실패했을 수도 있다.
     private fun openRevert(task: Task, state: AutoMergeState) {
         if (!projectGate.isWritable(task.repository)) return
-        val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val commit: String = checkNotNull(state.mergeCommit)
-        val branch = "ade/revert-${task.id.value}"
-        var url: String? = null
-        var failure: String? = null
-        try {
-            // 연 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
-            url = pullRequests.find(task.repository, branch) ?: when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, number, commit))) {
-                RevertPush.Pushed -> pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, number), pullRequestWriter.revertBody(task, number, commit))
-                is RevertPush.Failed -> null.also { failure = pushed.reason }
+        val revert: Revert = revert(task, commit, branch = "ade/revert-${task.id.value}")
+        finishRevert(task, commit, revert.url, revert.failure)
+    }
+
+    // 다시 하면 될 수 있는 실패는 예외로 둔다. 나머지는 이유를 돌려준다. push할 때마다 CI가 돌 수 있어 되풀이하지 않는다.
+    private fun revert(task: Task, commit: String, branch: String): Revert {
+        // 연 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
+        pullRequests.find(task.repository, branch)?.let { return Revert(url = it) }
+        if (isRecovered(task, commit)) return Revert(failure = "그사이 기준 branch의 CI가 다시 통과했습니다.")
+        val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        return try {
+            when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, number, commit))) {
+                RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, number), pullRequestWriter.revertBody(task, number, commit)))
+                is RevertPush.Failed -> Revert(failure = pushed.reason)
             }
+        } catch (e: GitHubUnavailableException) {
+            throw e
+        } catch (e: TaskPreparationException) {
+            // 예: 기준 branch가 없어졌다.
+            Revert(failure = e.reason)
         } catch (e: PullRequestRejectedException) {
             // 답을 받지 못한 앞의 요청이 방금 처리됐을 수 있다.
-            url = pullRequests.find(task.repository, branch)
-            failure = "GitHub가 PR을 거절했습니다(${e.reason}).".takeIf { url == null }
+            pullRequests.find(task.repository, branch)?.let { Revert(url = it) } ?: Revert(failure = "GitHub가 PR을 거절했습니다(${e.reason}).")
+        } catch (e: IllegalStateException) {
+            // 예: App에 권한이 없다.
+            log.warn("되돌리는 PR을 열지 못했다: task={}", task.id.value, e)
+            Revert(failure = "ADE가 되돌리는 PR을 열다가 실패했습니다. 이유는 서버의 로그에 있습니다.")
         }
-        transactionTemplate.executeWithoutResult {
-            autoMergeRepository.saveRevert(task.id, url, failure?.take(MAX_REASON_LENGTH))
-            replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeFailed(commit, url, failure), Instant.now(clock)))
-        }
+    }
+
+    // 연 PR의 주소나 열지 않은 이유.
+    private class Revert(val url: String? = null, val failure: String? = null)
+
+    // 프로젝트를 멈췄거나 서버가 꺼져 있던 사이에 사람이 고쳤을 수 있다. 고친 것까지 되돌리지 않는다.
+    private fun isRecovered(task: Task, commit: String): Boolean {
+        val latest: String = pullRequests.compareToBase(task.repository, task.baseBranch, commit).baseCommit
+        return latest != commit && ciRuns.readPushStatus(task.repository, latest) == CiStatus.PASSED
+    }
+
+    private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
+        val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        autoMergeRepository.saveRevert(task.id, url, failure?.take(MAX_REASON_LENGTH))
+        replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeFailed(commit, url, failure), Instant.now(clock)))
     }
 
     companion object {
         private const val BATCH = 50
         private val SETTLE_TIME: Duration = Duration.ofMinutes(10)
-        private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
+
+        // 이만큼 지나도 시작하지 않으면 기준 branch에는 CI가 없는 저장소로 본다. 그동안 다음 PR을 병합하지 않으므로(AutoMerger) 길게 두지 않는다.
+        private val CI_START_LIMIT: Duration = Duration.ofMinutes(10)
         private val CI_LIMIT: Duration = Duration.ofDays(1)
+        private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private const val MAX_REASON_LENGTH = 500
     }
 }

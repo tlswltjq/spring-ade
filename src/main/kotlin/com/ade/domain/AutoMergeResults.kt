@@ -9,14 +9,16 @@ class AutoMergeResults(
     val merged: List<AutoMergeRecord>,
 )
 
-// 켜 둔 동안 본 PR만 센다.
+// 켜 둔 동안 살펴본 PR만 센다.
 class AutoMergeCounts(
     // 병합된 PR. 사람이 병합한 것도 든다.
     val merged: Int,
     // 그 가운데 스스로 병합한 것.
     val mergedByServer: Int,
-    // 스스로 병합한 뒤 기준 branch의 CI가 실패한 것.
+    // 스스로 병합한 뒤 기준 branch의 CI가 통과한 것, 실패한 것, 알 수 없는 것. 나머지는 아직 보고 있다.
+    val passedAfter: Int,
     val failedAfter: Int,
+    val unknownAfter: Int,
 ) {
     // 백분율. 병합된 것이 없으면 없다.
     val share: Int? get() = if (merged == 0) null else mergedByServer * 100 / merged

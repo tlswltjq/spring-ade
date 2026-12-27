@@ -60,6 +60,8 @@ class GitRevertBranchesTest(
         val conflict: RevertPush = push(change, "ade/revert-1")
         assertTrue(conflict is RevertPush.Failed && "`가 나.txt`" in conflict.reason, (conflict as? RevertPush.Failed)?.reason)
 
+        assertEquals("git이 되돌린 내용을 계산하지 못했습니다.", (push("0".repeat(40), "ade/revert-1") as RevertPush.Failed).reason)
+
         commit("가 나.txt" to "old\n")
         assertEquals("이미 되돌려져 있습니다.", (push(change, "ade/revert-1") as RevertPush.Failed).reason)
         assertEquals("main", run("branch", "--format=%(refname:short)").trim())

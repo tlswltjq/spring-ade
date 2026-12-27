@@ -263,9 +263,9 @@ CI를 통과한 PR을 1분마다 보며 아래를 차례로 한다. 하나라도
 - 넘긴 PR은 사람이 병합한다. commit이나 규칙이 바뀌면 다시 본다. PR에 `/ade`로 시켜 고치면 새 commit을 처음부터 다시 본다.
 - 한 프로젝트에서는 PR을 하나씩 병합한다. 기준 branch의 CI가 실패해 있으면 고쳐질 때까지 병합하지 않는다.
 - 규칙은 저장하면 이미 열린 PR에도 바로 적용된다. "지금 끄기"를 누르면 그 뒤로는 하나도 병합하지 않는다. 백업에서 되살리면 모든 프로젝트에서 꺼진다.
-- 되돌리는 PR은 스스로 병합하지 않는다. CI가 우연히 실패했을 수도 있어 사람이 정한다. 그 뒤에 병합한 것과 충돌하면 PR을 열지 않고 이유를 댓글로 남긴다. 고쳤거나 되돌렸으면 화면에서 다시 켠다. 멈춘 이유는 다시 켜면 사라진다. 서버의 git이 2.40 이상이어야 한다.
-- 병합한 뒤 30분 안에 기준 branch의 CI가 시작하지 않으면 결과를 알 수 없는 것으로 두고 멈추지 않는다. 병합한 뒤의 문제를 알아채려면 기준 branch에 push할 때도 CI가 돌아야 한다.
-- 같은 화면에 사람을 기다리는 PR, 스스로 병합한 PR과 리뷰한 글, 켜 둔 동안 병합된 PR 가운데 스스로 병합한 비율과 그 뒤 CI가 실패한 수가 있다. 읽지 않고 들어간 코드를 나중에 모아 볼 수 있다.
+- 되돌리는 PR은 스스로 병합하지 않는다. CI가 우연히 실패했을 수도 있어 사람이 정한다. 그 뒤에 병합한 것과 충돌하면 PR을 열지 않고 이유를 댓글로 남긴다. 고쳤거나 되돌렸으면 화면에서 다시 켠다. 멈춘 이유는 다시 켜면 사라진다. 그사이 기준 branch의 CI가 다시 통과했으면 멈추기만 하고 되돌리는 PR은 열지 않는다. 서버의 git이 2.40 이상이어야 한다.
+- 병합한 뒤 10분 안에 기준 branch의 CI가 시작하지 않으면 결과를 알 수 없는 것으로 두고 멈추지 않는다. 병합한 뒤의 문제를 알아채려면 기준 branch에 push할 때도 CI가 돌아야 한다. 정해 둔 시각이나 댓글로 도는 workflow는 세지 않는다.
+- 같은 화면에 사람을 기다리는 PR, 스스로 병합한 PR과 리뷰한 글, 살펴본 PR 가운데 스스로 병합한 비율과, 그 뒤 CI가 통과하거나 실패하거나 알 수 없는 수가 있다. 읽지 않고 들어간 코드를 나중에 모아 볼 수 있다.
 - 리뷰는 PR을 고칠 때와 같은 길로 실행한다. `GET /tasks/<id>`의 `fixes`에 `kind`가 `MERGE_REVIEW`로 있고, `result`는 `APPROVED`나 `HELD`, 리뷰한 글은 `report`다. 진행은 `autoMerge`에 있다. 리뷰를 끝내지 못하면 작업을 실패로 두지 않고 PR을 넘긴다.
 - 파일의 이름과 AI의 리뷰로 가리는 것이라 위험한 변경을 모두 알아채지는 못한다. 돈이나 로그인을 다루는 폴더는 규칙에 직접 적는다.
 
@@ -677,7 +677,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 | `GET /api/v1/projects/<id>/auto-merge` | [스스로 병합하기](#스스로-병합하기)의 규칙. 저장한 적이 없으면 `version`이 0이고 기본값이 있다 |
 | `PUT /api/v1/projects/<id>/auto-merge` | 규칙을 저장한다. `expectedVersion`, `enabled`, `reviewer`(적지 않고 켜면 저절로 정한다), `mergeMethod`(`MERGE`나 `SQUASH`), `maxFiles`, `maxLines`, `protectedPaths`. 그사이 바뀌었으면 409다 |
 | `POST /api/v1/projects/<id>/auto-merge/off` | 바로 끈다 |
-| `GET /api/v1/projects/<id>/auto-merge/results` | 켜 둔 동안 병합된 PR의 수(`merged`), 스스로 병합한 수(`mergedByServer`), 그 뒤 CI가 실패한 수(`failedAfterMerge`)와 넘긴 PR(`held`), 스스로 병합한 PR(`recent`) |
+| `GET /api/v1/projects/<id>/auto-merge/results` | 켜 둔 동안 살펴본 PR 가운데 병합된 수(`merged`), 스스로 병합한 수(`mergedByServer`), 그 뒤 CI가 통과, 실패, 알 수 없음인 수(`passedAfterMerge`, `failedAfterMerge`, `unknownAfterMerge`)와 넘긴 PR(`held`), 스스로 병합한 PR(`recent`) |
 
 - 맡기는 요청에는 `Idempotency-Key` header가 꼭 있어야 한다. 없으면 400이다. 같은 key와 같은 내용으로 다시 보내면 새로 접수하지 않고 200과 앞의 결과를 돌려준다. 같은 key에 다른 내용이면 409다. key는 프로젝트마다, 작업과 분석마다 따로 본다.
 - 새로 접수하면 201과 `id`, `status`, 화면의 주소(`link`)를 준다. 진행 중인 작업이 있을 때의 규칙은 위의 `/tasks`와 같다.

@@ -47,6 +47,8 @@ class AutoMerger(
         // 고치거나 리뷰하는 중이면 끝난 뒤에 본다. 실패했거나 취소한 작업은 사람의 차례다.
         if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
+        // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
+        if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
         val candidate = Candidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last)
         when (val step: Step = decide(candidate)) {
@@ -115,12 +117,12 @@ class AutoMerger(
 
         val base: BaseComparison = pullRequests.compareToBase(repository, task.baseBranch, head)
         if (base.behind > 0) return updateBranch(this)
-        when (ciRuns.readStatus(repository, base.baseCommit)) {
+        when (ciRuns.readPushStatus(repository, base.baseCommit)) {
             CiStatus.RUNNING -> return Step.Wait("기준 branch의 CI가 끝나기를 기다립니다.", first = true)
             CiStatus.FAILED -> return Step.Wait("기준 branch의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다.", first = true)
             CiStatus.PASSED, CiStatus.STOPPED -> {}
             // 방금 병합한 commit의 CI가 아직 시작하지 않았을 수 있다. 실패할 것 위에 하나를 더 얹지 않는다.
-            null -> if (autoMergeRepository.hasMergedSince(projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) return Step.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true)
+            null -> if (autoMergeRepository.isWatching(projectId)) return Step.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true)
         }
         return if (review == null) startReview(this, fixes) else merge(this, review)
     }
@@ -247,9 +249,6 @@ class AutoMerger(
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
-
-        // 기준 branch에는 CI가 없는 저장소가 많아 짧게 기다린다.
-        private val BASE_CI_START_LIMIT: Duration = Duration.ofMinutes(5)
         private const val MAX_REASON_LENGTH = 500
         private const val MAX_NOTICE_LENGTH = 600
     }

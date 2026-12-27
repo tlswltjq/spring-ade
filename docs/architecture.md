@@ -143,12 +143,13 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | `WATCHING` | 병합했다 | 병합한 commit의 CI를 1분마다 읽는다 |
 | `PASSED` | CI가 통과했고 10분이 지났다 | 없다 |
 | `FAILED` | CI가 실패했다 | 한 트랜잭션에서 규칙을 끄고 이유를 적는다. 그다음 되돌리는 PR을 연다 |
-| `UNKNOWN` | CI가 30분 안에 시작하지 않았거나, 취소됐거나, 하루가 지나도 끝나지 않는다 | 없다 |
+| `UNKNOWN` | CI가 10분 안에 시작하지 않았거나, 취소됐거나, 하루가 지나도 끝나지 않는다 | 없다 |
 
-- 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 되돌리는 PR의 주소나 만들지 못한 이유를 저장할 때까지 1분마다 다시 한다.
+- 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 되돌리는 PR의 주소나 만들지 못한 이유를 저장할 때까지 다시 한다. 하지 못했으면 10분 뒤로 미뤄(`next_check_at`) 다른 것을 막지 않고, 하루가 지나면 그만둔다.
 - 되돌리는 branch의 이름은 `ade/revert-<작업 id>`로 정해져 있다. PR을 연 뒤 저장하기 전에 멈췄으면 그 branch의 PR을 찾아 하나만 연다.
 - 되돌린 commit은 `GitRevertBranches`가 clone 안에서 `git merge-tree`로 만든다. 병합한 commit에서 그 첫 부모로 가는 변경을 지금의 기준 branch에 합친 것이라 `git revert`와 같다. 작업 공간이 필요 없고, 저장소의 코드나 hook을 실행하지 않는다.
-- 기준 branch의 CI가 도는 중이거나 실패해 있으면 다음 PR을 병합하지 않으므로, 실패한 commit 하나가 어느 PR의 것인지 헷갈리지 않는다.
+- 기준 branch의 CI가 도는 중이거나 실패해 있거나, 방금 병합한 것의 CI가 아직 시작하지 않았으면 다음 PR을 병합하지 않는다. 실패가 어느 PR의 것인지 가리기 위해서다. CI가 취소됐거나 10분보다 늦게 시작하면 가리지 못할 수 있다.
+- 기준 branch의 CI는 push로 돈 것만 본다(`CiRuns.readPushStatus`). 예약이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록된다.
 
 - 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 넷이다. 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.

@@ -46,7 +46,7 @@ class PullRequestWriter {
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
         "병합한 뒤($commit) 기준 branch의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
-            (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 만들지 못했다. ${failure.orEmpty()}")
+            (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
 
     fun revertTitle(task: Task, number: Int): String = "되돌리기: ${mergeTitle(task, number)}"
 
