@@ -63,6 +63,7 @@ stateDiagram-v2
     QUEUED --> CANCELED
     RUNNING --> CANCELED
     FAILED --> QUEUED: retry, PR에 댓글로 시켰다
+    FAILED --> CANCELED: 다시 맡기지 않기로 했다
     CANCELED --> QUEUED: retry, PR에 댓글로 시켰다
 ```
 

@@ -27,6 +27,8 @@ class TaskStatusTest {
                 TaskStatus.RUNNING to TaskStatus.CANCELED,
                 TaskStatus.FAILED to TaskStatus.QUEUED,
                 TaskStatus.CANCELED to TaskStatus.QUEUED,
+                // 다시 맡기지 않기로 한다.
+                TaskStatus.FAILED to TaskStatus.CANCELED,
                 // 사람에게 묻고, 답하면 이어서 한다.
                 TaskStatus.RUNNING to TaskStatus.ASKED,
                 TaskStatus.ASKED to TaskStatus.QUEUED,

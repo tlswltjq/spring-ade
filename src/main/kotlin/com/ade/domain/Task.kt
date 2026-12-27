@@ -117,7 +117,9 @@ enum class TaskStatus {
         RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED || next == PR_OPENED || next == ASKED
         ASKED -> next == QUEUED || next == FAILED || next == CANCELED || next == PR_OPENED
         PUSHED -> next == PR_OPENED || next == FAILED
-        FAILED, CANCELED, PR_OPENED -> next == QUEUED
+        // 다시 맡기지 않기로 했다.
+        FAILED -> next == QUEUED || next == CANCELED
+        CANCELED, PR_OPENED -> next == QUEUED
         NO_CHANGES -> false
     }
 }

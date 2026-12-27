@@ -65,8 +65,8 @@ class AutoMergePageController(
     }
 
     @PostMapping("/ui/projects/{id}/auto-merge/off")
-    fun turnOff(viewer: Viewer, @PathVariable id: String): String {
-        turnOffAutoMerge.execute(viewer, ProjectId(id))
+    fun turnOff(viewer: Viewer, @PathVariable id: String, @RequestParam seen: Int?): String {
+        turnOffAutoMerge.execute(viewer, ProjectId(id), seen)
         return DONE
     }
 

@@ -47,7 +47,9 @@ class TaskMover(
         if (!task.status.canMoveTo(to)) {
             throw IllegalTaskTransitionException(task.id, task.status, to)
         }
-        val moved: Task = task.movedTo(to, failure?.reason, prUrl, Instant.now(clock), fixNumber, failure?.cause)
+        // 실패한 작업을 그만둬도 일이 끝난 때는 실패한 때다. 바꾸면 그 뒤에 끝난 작업보다 나중의 것으로 보인다(TaskSequencer).
+        val at: Instant = if (task.status == TaskStatus.FAILED && to == TaskStatus.CANCELED) task.updatedAt else Instant.now(clock)
+        val moved: Task = task.movedTo(to, failure?.reason, prUrl, at, fixNumber, failure?.cause)
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {
@@ -82,7 +84,8 @@ class TaskMover(
         TaskStatus.RUNNING -> runMetrics.started(RunKind.TASK, waited(from, moved.updatedAt))
         // PR을 고치고 돌아온 것은 세지 않는다. PR을 열 때 세었다.
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
-        TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
+        // 실패한 작업을 그만둔 것은 실패했을 때 이미 세었다.
+        TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> if (from.status == TaskStatus.FAILED) Unit else runMetrics.taskEnded(moved.status, failure?.cause)
         TaskStatus.QUEUED, TaskStatus.ASKED, TaskStatus.PUSHED -> {}
     }
 }

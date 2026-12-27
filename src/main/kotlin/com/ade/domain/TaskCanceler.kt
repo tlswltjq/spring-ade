@@ -33,6 +33,19 @@ class TaskCanceler(
         return taskReader.read(id)
     }
 
+    // 실패한 작업을 다시 맡기지 않기로 한다. 이미 그만뒀으면 그대로 두고, 그사이 다시 맡겼으면 TaskNotDismissibleException이다.
+    fun dismiss(id: TaskId): Task {
+        val task: Task = taskReader.read(id)
+        if (task.status == TaskStatus.CANCELED) return task
+        if (task.status != TaskStatus.FAILED) throw TaskNotDismissibleException()
+        return try {
+            taskMover.move(task, TaskStatus.CANCELED)
+        } catch (_: IllegalTaskTransitionException) {
+            // 그사이 다른 요청이 먼저 옮겼다.
+            dismiss(id)
+        }
+    }
+
     // 실행 중인 작업의 취소를 받고 멈추게 한다. 실행 중이 아니거나 push를 시작했으면 false다.
     fun cancelRunning(id: TaskId): Boolean {
         var signal: CancelSignal? = null

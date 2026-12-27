@@ -32,7 +32,7 @@ class InquiryPageController(
     // 답하면 칸이 있던 화면(back)으로 돌아간다. 받지 못한 답은 적은 그대로 두고 이유를 보여 준다.
     @PostMapping("/ui/inquiries/{id}/answer")
     fun answer(@PathVariable id: Long, form: InquiryForm, @RequestParam(required = false) back: String?, viewer: Viewer?, response: HttpServletResponse, model: Model): String {
-        val target: String = back?.takeIf { SCREEN.matches(it) } ?: screenOf(id)
+        val target: String = ScreenPath.of(back) ?: screenOf(id)
         if (form.problem != null) return reject(id, target, form, form.problem, HttpStatus.BAD_REQUEST, viewer, response, model)
         return try {
             answerInquiry.execute(InquiryId(id), choiceOf(form), viewer)
@@ -60,9 +60,4 @@ class InquiryPageController(
     }
 
     private fun screenOf(id: Long): String = "/ui/inquiries/$id"
-
-    companion object {
-        // 다른 사이트로 보내거나 redirect의 문법({})을 넣지 못하게, ADE의 화면 주소에 쓰는 글자만 받는다.
-        private val SCREEN = Regex("/ui/[A-Za-z0-9/_.-]*(\\?[A-Za-z0-9=&_.-]*)?(#[A-Za-z0-9_-]*)?")
-    }
 }

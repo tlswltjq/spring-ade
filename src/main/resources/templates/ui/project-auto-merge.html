@@ -11,10 +11,15 @@
   <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
   <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">New agent</a></p>
   <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">Turn off</button></form>
-  <form method="post" th:if="${!page.enabled and page.obstacle == null}" th:action="@{/ui/projects/{id}/auto-merge/on(id=${page.head.id})}">
-    <input type="hidden" name="version" th:value="${page.version}">
-    <button id="on" class="primary">Turn on</button> <span class="hint">이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</span>
-  </form>
+  <div class="actions row" th:unless="${page.enabled}">
+    <form method="post" th:if="${page.obstacle == null}" th:action="@{/ui/projects/{id}/auto-merge/on(id=${page.head.id})}">
+      <input type="hidden" name="version" th:value="${page.version}">
+      <button id="on" class="primary">Turn on</button>
+    </form>
+    <!--/* 켜거나 이 버튼을 누를 때까지 Inbox에 남는다. */-->
+    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">Keep off</button></form>
+  </div>
+  <p class="hint" th:if="${!page.enabled and page.obstacle == null}">켜면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</p>
 
   <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">살펴본 PR 가운데 10개가 병합됐고, 그 가운데 7개(70%)는 ADE가 스스로 병합했습니다.</p>
 
