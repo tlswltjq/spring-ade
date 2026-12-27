@@ -42,6 +42,7 @@
         <legend th:text="|${question.number}. ${question.text}|">1. 무엇으로 할까요?</legend>
         <th:block th:if="${question.answer != null}">
           <p><strong th:text="|Answer: ${question.answer}|">Answer: 이것</strong> <time class="muted" th:title="${question.answered.full}" th:text="${question.answered.text}">방금</time></p>
+          <p class="muted" th:if="${question.refused != null}" th:text="|받지 않은 답: ${question.refused}|">받지 않은 답: 저것</p>
         </th:block>
         <th:block th:if="${question.answer == null and analysis.answerable}">
           <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.value}|" th:name="|option-${question.number}|" th:value="${option.value}" th:checked="${option.selected}"> <span th:text="${option.label}">이것 (recommended)</span></label>

@@ -298,12 +298,18 @@ class InboxPageTest(
         assertEquals("/ui/inbox?error=ADE-087", click(page, "ana_1-dismiss"))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
 
+        // 프로젝트로 옮기지 않은 옛 기록은 볼 수만 있어, 누르면 거절될 버튼을 두지 않는다.
+        jdbcClient.sql("update analysis set project_id = null, revision_id = null where id = 'ana_2'").update()
+        jdbcClient.sql("update analysis set dismissed_at = null where id = 'ana_2'").update()
+        val old: Page = client.get("/ui/analyses/ana_2")
+        assertTrue("옛 기록이라 볼 수만 있습니다." in old.text && "id=\"continue\"" !in old.html && "id=\"dismiss\"" !in old.html && "type=\"radio\"" !in old.html, old.text)
+
         // 남의 것은 없는 것과 같다.
         listOf("answers", "dismiss").forEach { path ->
             val request: HttpRequest.Builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/analyses/ana_3/$path")).POST(HttpRequest.BodyPublishers.noBody())
             assertEquals(404, client.send(request).response.statusCode())
         }
-        assertEquals(1, jdbcClient.sql("select count(*) from analysis where dismissed_at is not null").query(Int::class.java).single())
+        assertEquals(0, jdbcClient.sql("select count(*) from analysis where dismissed_at is not null").query(Int::class.java).single())
     }
 
     @Test

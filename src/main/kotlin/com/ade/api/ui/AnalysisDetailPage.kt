@@ -54,8 +54,8 @@ class AnalysisDetailPage(
     val took: String?,
 ) {
     companion object {
-        // input은 바로 앞에 보냈지만 거절된 것이다.
-        fun of(detail: AnalysisDetail, agents: List<RegisteredAgent>, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
+        // changeable이 아니면 프로젝트로 옮기지 않은 옛 기록이라 볼 수만 있다. input은 바로 앞에 보냈지만 거절된 것이다.
+        fun of(detail: AnalysisDetail, changeable: Boolean, agents: List<RegisteredAgent>, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
             val undecided: Int = proposals.count { it.decision == null }
             val taskAgents: List<String> = agents.map { it.profile }.filter { it.executor.work == AgentWork.TASK }.map { it.name }
             AnalysisDetailPage(
@@ -72,8 +72,8 @@ class AnalysisDetailPage(
                 finished = analysis.status == AnalysisStatus.SUCCEEDED,
                 summary = summary,
                 questions = questions.map { QuestionDetail.of(it, input.answers[it.number], times) },
-                answerable = unanswered && (undecided > 0 || detail.answer.isOpen),
-                answering = detail.answer?.let { Answering.of(it, unanswered) },
+                answerable = unanswered && (undecided > 0 || (changeable && detail.answer.isOpen)),
+                answering = detail.answer?.let { Answering.of(it, unanswered, changeable) },
                 // 이어서 분석하지 못했어도 답은 저장했으면 보낼 것이 남지 않았다.
                 unsentAnswers = input.answers.isNotEmpty() && unanswered,
                 proposals = proposals.map { ProposalDetail.of(it, this, taskAgents, detail.defaultAgent, input.proposal?.takeIf { (number, _) -> number == it.number }?.second, site, times) },
@@ -105,18 +105,19 @@ class Answering(
     val next: StepLink?,
 ) {
     companion object {
-        fun of(standing: AnswerStanding, unanswered: Boolean) = Answering(
+        fun of(standing: AnswerStanding, unanswered: Boolean, changeable: Boolean) = Answering(
             guide = when {
                 standing.newerAnalysis != null -> "이 뒤에 같은 이슈를 새로 분석해 여기에는 답하지 않아도 됩니다."
                 standing.laterTask != null -> "이 뒤에 같은 이슈를 작업으로 맡겨 여기에는 답하지 않아도 됩니다."
+                !changeable -> "프로젝트로 옮기지 않은 옛 기록이라 볼 수만 있습니다."
                 else -> listOfNotNull(
                     "답하지 않기로 한 분석입니다. 마음이 바뀌면 아래에서 이어서 합니다.".takeIf { standing.state == AnswerState.DISMISSED },
                     if (unanswered) "답에 따라 할 일이 달라져 제안을 내지 않았습니다. 모두 답하면 그 답을 넘겨 새로 분석합니다. 한번 저장한 답은 바꿀 수 없습니다. 이슈에 답을 쓰고 /ade 분석이라고 댓글을 달아도 됩니다."
                     else "답은 모두 저장했습니다. 그 답을 넘겨 새로 분석해야 제안이 나옵니다.",
                 ).joinToString(" ")
             },
-            button = if (standing.isOpen) (if (unanswered) "답하고 분석" else "다시 분석") else null,
-            dismissible = standing.state == AnswerState.WAITING,
+            button = if (changeable && standing.isOpen) (if (unanswered) "답하고 분석" else "다시 분석") else null,
+            dismissible = changeable && standing.state == AnswerState.WAITING,
             next = standing.newerAnalysis?.let { StepLink("분석 보기", "/ui/analyses/${it.value}") } ?: standing.laterTask?.let { StepLink("작업 보기", "/ui/tasks/${it.value}") },
         )
     }
@@ -135,6 +136,8 @@ class QuestionDetail(
     // 저장한 답.
     val answer: String?,
     val answered: Moment?,
+    // 다르게 저장된 답이 있어 받지 않은 답.
+    val refused: String?,
 ) {
     companion object {
         fun of(record: QuestionRecord, form: AnswerForm?, times: Times) = with(record.question) {
@@ -150,6 +153,7 @@ class QuestionDetail(
                 typed = form?.text.orEmpty(),
                 answer = record.answer?.text,
                 answered = record.answer?.let { times.moment(it.answeredAt) },
+                refused = record.answer?.let { saved -> form?.let { it.text.ifEmpty { options.getOrNull((it.option.toIntOrNull() ?: 0) - 1) } }?.takeIf { it != saved.text } },
             )
         }
     }

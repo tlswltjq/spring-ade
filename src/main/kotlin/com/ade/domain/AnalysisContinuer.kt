@@ -24,6 +24,7 @@ class AnalysisContinuer(
         val standing: AnswerStanding = analysisReader.readAnswerStanding(id) ?: throw AnalysisNotWaitingException()
         if (record.unanswered) throw QuestionsUnansweredException()
         if (standing.state != AnswerState.FOLLOWED_UP) {
+            // 분석을 맡기지 못해도 할 일로 되돌린다.
             analysisRepository.reopen(id)
             return submit(record.analysis)
         }
@@ -55,6 +56,10 @@ class AnalysisContinuer(
         } catch (_: AgentNotSuitableException) {
             agentReader.readDefaultForAnalysis(repository)
         }
-        return analysisSubmitter.submit(repository, previous.issueNumber, agent.profile.name).analysis
+        return analysisSubmitter.submit(
+            repository, previous.issueNumber, agent.profile.name,
+            // 접수하는 사이에 다른 화면에서 그만두었어도 거둔다. 그대로 두면 새 분석이 실패했을 때 할 일로 돌아오지 않는다.
+            after = { analysisRepository.reopen(previous.id) },
+        ).analysis
     }
 }

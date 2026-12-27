@@ -118,7 +118,7 @@ class IssueAnalyzerTest {
             model.setup.message.endsWith("# 앞서 묻고 답한 것\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n- 무엇으로 할까\n  답(1970-01-01T00:00:00Z): 가\n- 언제 할까\n  답(1970-01-01T00:01:00Z): 나중에"),
             model.setup.message,
         )
-        assertTrue("다시 묻지 않고" in model.setup.instructions && "제안마다 instruction에 적는다" in model.setup.instructions)
+        assertTrue("다시 묻지 않고" in model.setup.instructions && "나중에 사람이 쓴 이슈의 댓글" in model.setup.instructions && "제안마다 instruction에 적는다" in model.setup.instructions)
 
         model.replies += reply(call("submit_plan", PLAN))
         analyze()

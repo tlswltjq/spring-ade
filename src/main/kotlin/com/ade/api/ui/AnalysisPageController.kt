@@ -135,7 +135,10 @@ class AnalysisPageController(
     private fun rejectionOf(e: RuntimeException): ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.ANALYSIS_NOT_FOUND && it != ErrorCode.PROPOSAL_NOT_FOUND } ?: throw e
 
     private fun show(id: String, viewer: Viewer?, error: String?, input: AnalysisInput, model: Model): String {
-        model.addAttribute("analysis", AnalysisDetailPage.of(getAnalysis.execute(AnalysisId(id), viewer), getAgents.execute(), input, gitHubSite, Times(clock)))
+        val detail: AnalysisDetail = getAnalysis.execute(AnalysisId(id), viewer)
+        // 로그인이 없는 서버(viewer가 null)에는 프로젝트가 없다. 나머지는 RecordAccess.requireChangeable과 같다.
+        val changeable: Boolean = viewer == null || detail.record.analysis.projectId != null
+        model.addAttribute("analysis", AnalysisDetailPage.of(detail, changeable, getAgents.execute(), input, gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/analysis"
     }
@@ -157,7 +160,7 @@ class AnalysisPageController(
 
     // 답한 뒤 이어서 분석하지 못한 이유. 답을 저장했는지는 화면에 보인다.
     private fun explainContinuing(errorCode: ErrorCode): String = when (errorCode) {
-        ErrorCode.QUESTION_ALREADY_ANSWERED -> "그사이 다르게 답한 질문이 있습니다. 먼저 저장한 답을 보고 다시 누릅니다."
+        ErrorCode.QUESTION_ALREADY_ANSWERED -> "그사이 다르게 답한 질문이 있어 이번 답은 받지 않았습니다. 먼저 저장한 답을 따릅니다."
         ErrorCode.ANALYSIS_NOT_WAITING -> "그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼습니다. 이미 시작한 일에는 이 답이 전해지지 않습니다."
         ErrorCode.REPOSITORY_NOT_ALLOWED -> "지금은 이 저장소의 분석을 맡길 수 없습니다. 멈췄거나 막힌 프로젝트면 다시 시작한 뒤 누릅니다."
         ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "분석을 맡을 에이전트가 없습니다. Agents에서 등록한 뒤 다시 누릅니다."

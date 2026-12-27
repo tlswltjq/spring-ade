@@ -266,7 +266,8 @@ class AnalysisPageTest(
         assertEquals("analyst 7 QUEUED", jdbcClient.sql("select concat_ws(' ', agent_name, issue_number, status) from analysis where id <> 'ana_1'").query(String::class.java).single())
         // 다른 tab에서 다르게 답했다. 먼저 저장한 답이 남고, 이어진 분석을 알려 준다.
         val other: Page = send("answers", "option-1" to "1", "option-2" to "1")
-        assertEquals("409 그사이 다르게 답한 질문이 있습니다. 먼저 저장한 답을 보고 다시 누릅니다.", "${other.response.statusCode()} ${alert(other)}")
+        assertEquals("409 그사이 다르게 답한 질문이 있어 이번 답은 받지 않았습니다. 먼저 저장한 답을 따릅니다.", "${other.response.statusCode()} ${alert(other)}")
+        assertTrue("받지 않은 답: 가" in other.text, other.text)
         assertEquals(next.substringAfter(' '), other.href("next-work"))
         assertEquals(emptyList<String>(), buttons(other))
         assertTrue("대체됨" in other.text)
