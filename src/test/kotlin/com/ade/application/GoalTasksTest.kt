@@ -497,6 +497,27 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("기준 branch를 합치다 충돌을 먼저 알게 된 Goal의 PR은 사람에게 넘긴다고 하지 않고, GitHub가 충돌을 적으면 푼다")
+    fun resolvesConflictFoundWhileUpdating() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        pullRequests.behind = { 1 }
+        pullRequests.refuseUpdate = "merge conflict between base and head"
+        track(2)
+        assertTrue(autoMerge(task).startsWith("ACTIVE 기준 브랜치와 충돌합니다."), autoMerge(task))
+
+        conflicted += 1
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track()
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        runNextTask.execute()
+        assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
     @DisplayName("CI가 멈춘 PR의 충돌도 하나씩 푼다. 사람에게 넘긴 PR은 기다리는 동안에도 그대로 두고, 멈춘 Goal의 PR은 기다리지 않고 넘긴다")
     fun keepsHeldWhileWaiting() {
         val goals: List<Goal> = (1..3).map { goalWithIssues(it) }
