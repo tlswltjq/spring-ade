@@ -54,6 +54,8 @@ class TaskDetailPage(
     val compareHref: String?,
     // 이 작업이 멈춰 시작하지 못하는 작업을 한꺼번에 취소하는 버튼의 이름. 그런 작업이 없으면 없다.
     val cancelBlocked: String?,
+    // 다시 맡길 수 있을 때만 있다.
+    val retry: RetryDetail?,
     val steps: List<StepDetail>,
     // 취소를 받아 멈추는 중이다.
     val canceling: Boolean,
@@ -98,6 +100,8 @@ class TaskDetailPage(
             // 옮기지 않은 기록은 볼 수만 있다(RecordAccess).
             val changeable: Boolean = detail.hold != ProjectHold.NOT_MIGRATED
             val waits: Boolean = status == TaskStatus.QUEUED && detail.end == null
+            // PR이 끝났으면 다시 맡겨도 고치지 않는다(FixGuard).
+            val retryable: Boolean = (status == TaskStatus.FAILED || status == TaskStatus.CANCELED) && detail.end == null && detail.hold?.isWritable != false && !detail.isPlanOver
             fun cardOf(inquiry: Inquiry): InquiryCard = InquiryCard.of(inquiry, href, site, times)
             TaskDetailPage(
                 id = id.value,
@@ -115,11 +119,11 @@ class TaskDetailPage(
                 now = NowDetail.of(detail, pullRequest, site),
                 compareHref = ConflictPage.hrefOf(this, detail.pullRequest)?.let { back?.addTo(it) ?: it },
                 cancelBlocked = detail.turn.blocking.takeIf { it > 0 && changeable }?.let { cancelBlockedOf(it) },
+                retry = if (retryable) RetryDetail.of(detail, site) else null,
                 steps = StepDetail.allOf(detail, pullRequest, times),
                 canceling = cancelRequested,
                 cancelable = cancelable && changeable,
-                // PR이 끝났으면 다시 맡겨도 고치지 않는다(FixGuard).
-                retryable = (status == TaskStatus.FAILED || status == TaskStatus.CANCELED) && detail.end == null && detail.hold?.isWritable != false && !detail.isPlanOver,
+                retryable = retryable,
                 dismissible = status == TaskStatus.FAILED && changeable,
                 failureReason = failureReason,
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
@@ -706,8 +710,8 @@ class UsageTotal(
             )
         }
 
-        // 자원을 쓰기 전에 끝난 시도도 있어, 쓴 양이 없는 것만으로는 덜 셌다고 하지 않는다. 서버가 멈춘 시도는 썼지만 알 수 없다.
-        private fun isCounted(attempt: AttemptRecord): Boolean = attempt.usage?.complete ?: (attempt.status != AttemptStatus.INTERRUPTED)
+        // 쓴 양이 없으면, 모델을 부르기 전에 끝났거나 아직 실행하는 것만 다 센 것이다. 나머지는 썼지만 읽지 못했다.
+        fun isCounted(attempt: AttemptRecord): Boolean = attempt.usage?.complete ?: (attempt.isUnused || attempt.status == AttemptStatus.RUNNING)
     }
 }
 

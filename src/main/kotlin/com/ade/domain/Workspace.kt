@@ -40,6 +40,9 @@ interface WorkspaceManager {
     // 만들어 둔 작업 공간이 남아 있는지. 서버를 멈춘 사이에 지워졌을 수 있다.
     fun exists(task: Task): Boolean
 
+    // 마지막 시도(last)에서 agent가 끝낸 결과가 작업 공간에 남아 있는지. 남아 있으면 agent를 다시 실행하지 않고 그 뒤의 일부터 한다.
+    fun hasResult(task: Task, last: AttemptRecord?): Boolean = last?.isReusableFor(task) == true && exists(task)
+
     // 만들어 둔 작업 공간을 돌려준다.
     fun get(task: Task): Workspace
 
