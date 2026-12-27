@@ -20,6 +20,7 @@
       <td class="work" th:classappend="${issue.works.isEmpty() and issue.key == null} ? 'none'">
         <ul>
           <li th:each="work : ${issue.works}"><a th:id="${work.id}" th:href="${work.href}" th:text="${work.label}">Task</a> <span class="badge small" th:classappend="|tone-${work.badge.tone}|" th:text="${work.badge.label}">Queued</span></li>
+          <li th:if="${issue.analyses != null}"><a th:id="|analyses-${issue.number}|" th:href="${issue.analyses.href}" th:text="${issue.analyses.label}">분석 3개</a> <span class="badge small" th:if="${issue.analyses.badge != null}" th:classappend="|tone-${issue.analyses.badge.tone}|" th:text="${issue.analyses.badge.label}">정할 것 1개</span></li>
           <li class="muted" th:if="${issue.more > 0}" th:text="|+${issue.more} more|">+2 more</li>
         </ul>
         <!--/* 지시나 범위를 적으려면 이슈를 연다. */-->

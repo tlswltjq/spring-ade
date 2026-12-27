@@ -37,6 +37,7 @@ import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
+import com.ade.domain.PushedCommit
 import com.ade.domain.Remark
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositoryRef
@@ -416,6 +417,13 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 고친 commit이 이미 PR에 있는지.
     @Volatile
     var isPushed = false
+        set(value) {
+            field = value
+            pushedAt = Instant.now()
+        }
+
+    // isPushed를 바꾼 때.
+    var pushedAt: Instant = Instant.EPOCH
 
     // 기준 branch와 합쳐 시작한 작업 공간의 충돌.
     @Volatile
@@ -460,7 +468,7 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
 
-    override fun findPushed(task: Task, fix: TaskFix): String? = PUSHED.takeIf { isPushed }
+    override fun findPushed(task: Task, fix: TaskFix): PushedCommit? = PushedCommit(PUSHED, pushedAt).takeIf { isPushed }
 
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
         fix?.let { startedFrom += it.headCommit }

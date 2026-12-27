@@ -48,8 +48,8 @@ class DatabaseCheckTest {
 
             mysql.createConnection("").use { connection ->
                 connection.createStatement().use {
-                    it.execute("create table agent_version (agent_name varchar(50) not null, executor varchar(30) not null)")
-                    it.execute("insert into agent_version values ('kotlin-backend', 'CLAUDE_CLI'), ('issue-analyst', 'SPRING_AI')")
+                    it.execute("create table agent_version (agent_name varchar(50) not null, executor varchar(30) not null, version int not null, allowed_tools json not null)")
+                    it.execute("insert into agent_version values ('kotlin-backend', 'CLAUDE_CLI', 1, '[\"Read\"]'), ('kotlin-backend', 'CLAUDE_CLI', 2, '[\"Edit\"]'), ('issue-analyst', 'SPRING_AI', 1, '[\"read_file\"]'), ('reviewer', 'CLAUDE_CLI', 1, '[\"Read\"]')")
                 }
             }
             val found: List<String> = check()
@@ -61,6 +61,11 @@ class DatabaseCheckTest {
                     "WARN 분석을 맡을 에이전트가 작업을 맡는 것입니다: kotlin-backend. 이슈의 댓글로 분석할 수 없습니다.",
                 ),
                 check(mysql.jdbcUrl, mysql.username, mysql.password, AdeProperties(defaultAgent = "issue-analyst", defaultAnalyst = "kotlin-backend")).takeLast(2),
+            )
+
+            assertEquals(
+                "WARN 기본 에이전트에 코드를 고칠 도구가 없습니다: reviewer. 작업이 접수되지 않습니다.",
+                check(mysql.jdbcUrl, mysql.username, mysql.password, AdeProperties(defaultAgent = "reviewer")).last(),
             )
 
             val repositories = listOf(AdeProperties.Repository("octo/web", "main", defaultAgent = "web"), AdeProperties.Repository("octo/api", "main"))
