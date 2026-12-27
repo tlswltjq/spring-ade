@@ -20,6 +20,7 @@
   <div class="detail">
     <div class="lead">
       <section class="now" th:classappend="|tone-${task.now.tone}|" aria-labelledby="now">
+        <p class="turn" th:if="${task.turn != null}"><span id="turn" class="badge" th:classappend="|tone-${task.turn.tone}|" th:text="${task.turn.label}">내 차례</span></p>
         <h2 id="now" th:text="${task.now.title}">PR을 검토하고 병합해 주세요</h2>
         <th:block th:each="inquiry : ${task.questions}"><th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block></th:block>
         <pre id="failure" th:if="${task.failureReason != null}" th:text="${task.failureReason}">이유</pre>
@@ -33,6 +34,8 @@
         <p th:if="${task.now.next != null}" th:text="${task.now.next}">지금 할 일은 없습니다.</p>
         <p class="go" th:if="${task.now.prior != null}"><a id="stopped-by" class="button" th:href="@{/ui/tasks/{id}(id=${task.now.prior})}">작업 보기</a></p>
         <p class="go" th:if="${task.now.review != null}"><a id="review" class="button primary" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.now.review.number} 검토|">PR #1 검토</a></p>
+        <p class="go" th:if="${task.now.reassign != null}"><a id="reassign" class="button" th:href="${task.now.reassign}">새로 맡기기</a></p>
+        <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
       </section>
 
       <section>

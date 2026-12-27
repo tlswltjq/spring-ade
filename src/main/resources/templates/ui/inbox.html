@@ -7,7 +7,7 @@
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" href="/ui/inbox">닫기</a></p>
   <section class="empty" th:if="${page.isEmpty}">
     <h2>할 일이 없습니다</h2>
-    <p>답변이 필요한 질문, 검토할 제안과 PR, 실패한 작업이 생기면 여기에 모입니다.</p>
+    <p>답할 질문, 검토할 제안과 PR, 멈춘 작업이 생기면 여기에 모입니다.</p>
   </section>
 
   <section th:unless="${page.questions.isEmpty()}" aria-labelledby="questions">
@@ -37,10 +37,10 @@
         </td>
         <td class="project"><th:block th:replace="~{::place(${row.id}, ${row.place})}"></th:block></td>
         <td class="state"><th:block th:each="badge : ${row.badges}"><span class="badge" th:classappend="|tone-${badge.tone}|" th:text="${badge.label}">실패</span> </th:block></td>
-        <td class="when"><time th:title="${row.since.full}" th:text="${row.since.text}">방금</time></td>
+        <td class="when"><time th:title="${row.since.full}" th:text="${row.since.text}">실패한 지 3분</time></td>
         <td class="act"><div class="actions"><th:block th:each="action : ${row.actions}">
           <form method="post" th:if="${action.sends}" th:action="${action.href}"><input type="hidden" name="back" value="/ui/inbox"><button th:id="|${row.id}-${action.key}|" th:attr="aria-describedby=${row.id}" th:text="${action.label}">다시 시도</button></form>
-          <a class="button" th:unless="${action.sends}" th:id="|${row.id}-${action.key}|" th:attr="aria-describedby=${row.id}" th:href="${action.href}" th:target="${action.external} ? '_blank'" th:rel="${action.external} ? 'noreferrer'"><span th:text="${action.label}">검토</span></a>
+          <a class="button" th:unless="${action.sends}" th:id="|${row.id}-${action.key}|" th:attr="aria-describedby=${row.id}" th:href="${action.href}" th:target="${action.external} ? '_blank'" th:rel="${action.external} ? 'noreferrer'"><span th:text="${action.label}">제안 검토</span></a>
         </th:block></div></td>
       </tr>
       </tbody>

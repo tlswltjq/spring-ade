@@ -22,7 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 @Import(MySqlTestConfiguration::class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TaskListPageTest(
-    @LocalServerPort port: Int,
+    @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val registerAgent: RegisterAgent,
 ) {
@@ -90,7 +90,7 @@ class TaskListPageTest(
         val repo: Page = client.get(client.get("/ui/tasks").href("repo-octo/sample"))
         assertEquals("전체 2 대기 중 1 실행 중 0 답변 필요 0 검토 중 0 실패 1 종료 0", repo.line("전체 2"))
         val failed: Page = client.get(repo.href("stage-failed"))
-        assertEquals("#2 실패 기본 에이전트 방금", failed.lines.single { "#" in it })
+        assertEquals("#2 실패 내 차례 기본 에이전트 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))
         listOf("stage=none", "page=x", "repo=%FF").forEach {
             assertEquals(400, client.get("/ui/tasks?$it").also { page -> page.line("화면을 열 수 없습니다") }.response.statusCode(), it)
@@ -112,14 +112,14 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = row(page, issue)
-        assertEquals("#1 <i>첫</i> 이슈 octo/sample 검토 중 PR #101 CI 실패 기본 에이전트 방금", row(1))
-        assertEquals("#2 앞의 작업을 기다림 octo/sample 대기 중 기본 에이전트 방금", row(2))
+        assertEquals("#1 <i>첫</i> 이슈 octo/sample 검토 중 내 차례 PR #101 CI 실패 기본 에이전트 방금", row(1))
+        assertEquals("#2 앞 작업(#1)이 끝나면 시작합니다 octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
         assertEquals("#3 octo/sample 병합됨 PR #103 기본 에이전트 방금", row(3))
-        assertEquals("#4 octo/sample 대기 중 기본 에이전트 방금", row(4))
-        assertEquals("#5 auth 첫 줄 검증 실패: <b>auth</b> octo/sample 실패 kotlin-backend 방금", row(5))
+        assertEquals("#4 순서가 되면 시작합니다 octo/sample 대기 중 ADE 차례 기본 에이전트 방금", row(4))
+        assertEquals("#5 auth 첫 줄 검증 실패: <b>auth</b> octo/sample 실패 내 차례 kotlin-backend 방금", row(5))
         assertFalse("<b>" in page.html)
-        assertEquals("#6 PR 후속 작업 octo/sample 실행 중 PR #106 기본 에이전트 방금", row(6))
+        assertEquals("#6 PR 후속 작업 octo/sample 실행 중 ADE 차례 PR #106 기본 에이전트 방금", row(6))
     }
 
     @Test
@@ -140,13 +140,13 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = row(page, issue)
-        assertEquals("#1 octo/sample 검토 중 PR #101 CI 통과 충돌 기본 에이전트 방금", row(1))
-        assertEquals("#2 octo/sample 닫힘 PR #102 기본 에이전트 방금", row(2))
-        assertEquals("#3 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 기본 에이전트 방금", row(3))
-        assertEquals("#4 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 기본 에이전트 방금", row(4))
-        assertEquals("#6 앞의 작업(#5)이 실패했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 기본 에이전트 방금", row(6))
-        assertEquals("#8 앞의 작업(#7)을 취소했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 기본 에이전트 방금", row(8))
-        assertEquals("#10 앞의 작업을 기다림 octo/sample 대기 중 기본 에이전트 방금", row(10))
+        assertEquals("#1 octo/sample 검토 중 내 차례 PR #101 CI 통과 충돌 기본 에이전트 방금", row(1))
+        assertEquals("#2 이 작업 때문에 2개가 시작하지 못합니다 octo/sample 닫힘 내 차례 PR #102 기본 에이전트 방금", row(2))
+        assertEquals("#3 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(3))
+        assertEquals("#4 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(4))
+        assertEquals("#6 앞의 작업(#5)이 실패했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(6))
+        assertEquals("#8 앞의 작업(#7)을 취소했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(8))
+        assertEquals("#10 앞 작업(#9)이 끝나면 시작합니다 octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(10))
     }
 
     @Test
@@ -176,6 +176,21 @@ class TaskListPageTest(
     }
 
     // 표에서 그 이슈의 줄.
+    @Test
+    @DisplayName("프로젝트가 없는 서버에서도 멈춘 앞의 작업은 할 일 한 건이고, 기다리는 작업을 한 번에 취소한다")
+    fun cancelsBlockedWithoutProject() {
+        insert(1, "CANCELED")
+        insert(2, "QUEUED", after = 1)
+        insert(3, "QUEUED", after = 2)
+        val inbox: Page = client.get("/ui/inbox")
+        assertEquals("할 일 1", inbox.menu.first().first)
+        assertTrue("이 작업 때문에 2개가 시작하지 못합니다" in inbox.line("#1 "), inbox.text)
+        assertFalse("tsk_1-reassign" in inbox.html)
+        assertEquals(302, client.send(PageForm(inbox, "tsk_1-cancel-blocked").request(port)).response.statusCode())
+        assertEquals(3, jdbcClient.sql("select count(*) from task where status = 'CANCELED'").query(Int::class.java).single())
+        assertEquals("할 일", client.get("/ui/inbox").menu.first().first)
+    }
+
     private fun row(page: Page, issue: Int): String = page.lines.single { it.startsWith("#$issue ") }
 
     private fun issues(page: Page): List<Int> = page.lines.mapNotNull { Regex("^#(\\d+) ").find(it)?.groupValues?.get(1)?.toInt() }

@@ -311,6 +311,7 @@ class GoalPageTest(
 
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
+        goals.addIssue(goal, 101, taskId = failed)
         assertTrue("목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)

@@ -187,7 +187,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
         val running: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("지금 할 일은 없습니다." in running.text && "id=\"stopped-by\"" !in running.html, running.text)
+        assertTrue("앞 작업을 기다리는 중" in running.text && "id=\"stopped-by\"" !in running.html, running.text)
     }
 
     @Test

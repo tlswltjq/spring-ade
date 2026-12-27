@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.api.ErrorCode
+import com.ade.application.CancelBlockedTasks
 import com.ade.application.CancelTask
 import com.ade.application.DismissTask
 import com.ade.application.GetTask
@@ -26,6 +27,7 @@ class TaskPageController(
     private val getTaskBoard: GetTaskBoard,
     private val getTask: GetTask,
     private val cancelTask: CancelTask,
+    private val cancelBlockedTasks: CancelBlockedTasks,
     private val retryTask: RetryTask,
     private val dismissTask: DismissTask,
     private val gitHubSite: GitHubSite,
@@ -65,6 +67,11 @@ class TaskPageController(
     @PostMapping("/ui/tasks/{id}/dismiss")
     fun dismiss(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
         change(back, redirect) { dismissTask.execute(TaskId(id), viewer) }
+
+    // 이 작업이 멈춰 시작하지 못하는 작업을 모두 취소한다.
+    @PostMapping("/ui/tasks/{id}/cancel-blocked")
+    fun cancelBlocked(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(back, redirect) { cancelBlockedTasks.execute(TaskId(id), viewer) }
 
     // 바꾼 뒤 버튼이 있던 화면으로 돌아간다. 화면을 연 뒤에 상태가 바뀌어 할 수 없게 됐으면 이유를 함께 보여 준다.
     private fun change(back: String?, redirect: RedirectAttributes, action: () -> Unit): String {

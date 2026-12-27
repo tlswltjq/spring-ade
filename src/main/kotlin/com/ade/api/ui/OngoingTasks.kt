@@ -1,64 +1,87 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
-import com.ade.domain.OngoingStages
+import com.ade.domain.Inbox
 import com.ade.domain.OngoingWork
 import com.ade.domain.Project
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
 import com.ade.domain.TaskStage
-import com.ade.domain.UndecidedAnalysis
+import java.time.Instant
 
-// 첫 화면에 보여 줄 모든 프로젝트의 끝나지 않은 일.
+// 첫 화면의 위쪽. 보는 사람의 할 일과, ADE가 하고 있거나 기다리는 작업.
 class OngoingTasks(
-    // 정할 분석과 단계마다의 수. 누르면 그 목록이 열린다.
-    val cells: List<StageCell>,
-    // 사람이 답해야 다음으로 가는 것. 맨 위에 보여 준다.
-    val decisions: List<Decision>,
+    // 메뉴의 수(LayoutInfo)와 같다.
+    val todoCount: Int,
+    val workingCount: Int,
+    val waitingCount: Int,
+    // 오래 기다린 것부터 몇 개.
+    val todos: List<Todo>,
+    // 할 일이 아닌 끝나지 않은 작업. 하고 있는 것부터다.
     val tasks: List<OngoingTask>,
-    // 한 단계에서 보여 줄 수보다 많아 여기에 다 보이지 않는지.
-    val hasMore: Boolean,
+    // 상태마다의 작업. 누르면 그 목록이 열린다.
+    val stages: List<StageCell>,
+    // 할 일도 작업도 없을 때 할 것. 모두 보관했으면 없다.
+    val start: StartStep?,
 ) {
-    val isEmpty: Boolean get() = decisions.isEmpty() && tasks.isEmpty()
+    val isIdle: Boolean get() = todoCount + workingCount + waitingCount == 0
+
+    val hasMoreTodos: Boolean get() = todoCount > todos.size
 
     companion object {
         fun of(summaries: List<ProjectSummary>, work: OngoingWork, site: GitHubSite, times: Times): OngoingTasks {
             val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
-            // 작업을 읽을 때와 같은 프로젝트의 것만 센다(ProjectWorkReader.readOngoing).
             val counted: List<ProjectSummary> = summaries.filter { it.project.state != ProjectState.ARCHIVED }
-            val undecided: StageCell = ProjectCard.undecidedCell(counted.sumOf { it.undecided }, "/ui/analyses?undecided=true")
-            val cells: List<StageCell> = listOf(undecided) + OngoingStages.ORDER.map { stage ->
-                StageCell(stage.key, stage.label, stage.tone, counted.sumOf { it.counts[stage] ?: 0 }, TaskListPage.href(null, stage))
-            }
             return OngoingTasks(
-                cells,
-                work.undecided.mapNotNull { analysis -> marks[analysis.projectId]?.let { Decision.of(it, analysis, times) } },
-                work.tasks.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times), summary.stage == TaskStage.QUESTION) } },
-                hasMore = cells.any { it.count > OngoingStages.MAX_TASKS },
+                todoCount = work.inbox.counts.total,
+                workingCount = work.inbox.counts.working,
+                waitingCount = work.inbox.counts.waiting,
+                todos = Todo.allOf(work.inbox, marks, site, times),
+                tasks = work.inbox.others.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times)) } },
+                stages = TaskStage.entries.map { stage -> StageCell(stage.key, stage.label, stage.tone, counted.sumOf { it.counts[stage] ?: 0 }, TaskListPage.href(null, stage)) }.filter { it.count > 0 },
+                start = work.start?.let { StartStep(marks.getValue(it.project.id), it.project.version, ProjectOverviewPage.startOf(it)) },
             )
         }
     }
 }
 
-// 사람이 정할 것이 남은 분석 하나.
-class Decision(
+// 맡긴 일이 하나도 없을 때 다음에 할 것.
+class StartStep(
     val project: ProjectMark,
-    // 이슈의 제목. 모르면 없다.
+    // 프로젝트를 바꾸는 버튼이 함께 보낸다.
+    val version: Int,
+    val step: NextStep,
+)
+
+// 할 일 하나를 무엇을 해야 하는지로 적은 줄.
+class Todo(
+    val id: String,
+    // 예: 충돌 해결을 맡길지 정해 주세요
+    val ask: String,
+    val href: String,
+    // 이슈의 번호와 제목. 프로젝트의 일이면 없다.
+    val number: String?,
     val title: String?,
-    val analysis: AnalysisRow,
-    val updated: Moment,
+    val scope: String?,
+    val project: ProjectMark?,
+    val since: Moment,
 ) {
     companion object {
-        fun of(project: ProjectMark, analysis: UndecidedAnalysis, times: Times) = Decision(project, analysis.title, AnalysisRow.of(analysis.entry, times), times.moment(analysis.changedAt))
+        fun allOf(inbox: Inbox, marks: Map<ProjectId, ProjectMark>, site: GitHubSite, times: Times): List<Todo> {
+            val page: InboxPage = InboxPage.of(inbox, marks.mapKeys { it.key.value }, site, times)
+            val questions: List<Pair<Instant, Todo>> = page.questions.map { item ->
+                with(item) { askedAt to Todo("todo-inquiry-${card.id}", ANSWER, card.taskHref ?: card.goalHref ?: InboxPage.PATH, issue, title ?: card.question, scope = null, place.mark, times.since("질문한 지", askedAt)) }
+            }
+            val rows: List<Pair<Instant, Todo>> = page.groups.flatMap { it.rows }.map { it.at to Todo("todo-${it.id}", it.ask, it.href, it.number, it.title.takeIf { _ -> it.number != null }, it.scope, it.place.mark, it.since) }
+            return (questions + rows).sortedBy { it.first }.take(OngoingWork.MAX_TODOS).map { it.second }
+        }
     }
 }
 
 class OngoingTask(
     val project: ProjectMark,
     val task: TaskRow,
-    // 사람의 답을 기다린다.
-    val waitsForAnswer: Boolean,
 )
 
 // 여러 프로젝트를 함께 보여 줄 때 구분하는 이름과 색. 색은 이름과 늘 함께 쓴다.

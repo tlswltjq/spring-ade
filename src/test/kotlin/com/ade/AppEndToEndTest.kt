@@ -105,7 +105,7 @@ class AppEndToEndTest(
         val slow: String = press(open("$home/issues/3"), "task-submit").response.uri().path
         waitFor(slow) { "실행 중" in it.text }
         // 첫 화면에 어느 저장소의 어떤 이슈인지 보인다. 화면에서 연 적이 없는 이슈의 제목은 서버가 스스로 읽는다.
-        waitFor("/ui/projects") { page -> listOf("#3 제목 first 실행 중", "#2 제목 first 검토 중").all { row -> page.lines.any { it.startsWith(row) } } }
+        waitFor("/ui/projects") { page -> listOf("#3 제목 first 실행 중", "PR을 검토하고 병합해 주세요 first #2 제목").all { row -> page.lines.any { it.startsWith(row) } } }
         val other: String = press(open("/ui/projects/import"), "import-${second.id}").response.uri().path.removeSuffix("/settings")
         press(open("$other/settings"), "save")
         waitFor(other) { "이슈를 골라" in it.text }
