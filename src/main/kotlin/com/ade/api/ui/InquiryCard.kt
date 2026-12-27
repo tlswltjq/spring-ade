@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalId
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryAnswer
 import com.ade.domain.InquiryStatus
@@ -17,6 +18,8 @@ class InquiryCard(
     val issueHref: String?,
     // 물은 작업의 화면. 작업이 물은 것이 아니면 없다.
     val taskHref: String?,
+    // 물은 Goal의 화면. Goal이 물은 것이 아니면 없다.
+    val goalHref: String?,
     val question: String,
     val background: String?,
     // 비어 있으면 글로만 답한다.
@@ -47,6 +50,7 @@ class InquiryCard(
                 issue = issueNumber,
                 issueHref = issueNumber?.let { site.issue(repository.name, it) },
                 taskHref = (subject as? InquirySubject.OfTask)?.let { "/ui/tasks/${it.taskId.value}" },
+                goalHref = (subject as? InquirySubject.Goal)?.let { goal -> repository.projectId?.let { GoalLink.href(it, GoalId(goal.id)) } },
                 question = content.question,
                 background = content.background,
                 options = content.options.mapIndexed { index, option ->

@@ -8,6 +8,7 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectNotFoundException
 import com.ade.domain.ProjectState
 import com.ade.domain.SettingsRejectedException
+import com.ade.domain.TaskOrder
 import com.ade.domain.WorkObstacle
 
 // 프로젝트의 모든 화면 위에 함께 보여 줄 것.
@@ -85,6 +86,7 @@ object ProjectRejection {
     fun find(code: String?): String? = ErrorCode.entries.find { it.code == code }?.let { messageOf(it) }
 
     private fun messageOf(errorCode: ErrorCode): String = when (errorCode) {
+        ErrorCode.INVALID_GOAL -> "무엇을 만들지 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 적습니다."
         ErrorCode.INVALID_PROJECT_WORK -> "Scope는 영문 소문자, 숫자, -로 50자까지, Instructions는 4000자까지 적습니다."
         ErrorCode.SUBMISSION_KEY_REQUIRED -> "보낸 내용이 온전하지 않습니다. 다시 맡깁니다."
         ErrorCode.SUBMISSION_KEY_REUSED -> "이 화면에서 이미 다른 내용으로 맡겼습니다. 아래의 Tasks & analyses를 보고, 새로 맡기려면 버튼을 한 번 더 누릅니다."

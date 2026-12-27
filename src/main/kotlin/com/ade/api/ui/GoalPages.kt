@@ -1,0 +1,287 @@
+package com.ade.api.ui
+
+import com.ade.domain.GitHubSite
+import com.ade.domain.Goal
+import com.ade.domain.GoalBoard
+import com.ade.domain.GoalDetail
+import com.ade.domain.GoalFinding
+import com.ade.domain.GoalId
+import com.ade.domain.GoalIssueState
+import com.ade.domain.GoalIssueStatus
+import com.ade.domain.GoalIssueView
+import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalRoundView
+import com.ade.domain.GoalStatus
+import com.ade.domain.GoalView
+import com.ade.domain.InquiryStatus
+import com.ade.domain.ProjectId
+import com.ade.domain.ProjectOverview
+import com.ade.domain.TaskOrder
+import com.ade.domain.TaskStatus
+import com.ade.domain.TaskWait
+import java.util.UUID
+
+// 지시를 적는 칸에 보낸 것. 거절되면 적은 그대로 다시 보여 준다.
+class GoalInput(
+    val instruction: String = "",
+    val key: String = UUID.randomUUID().toString(),
+    val unsent: Boolean = false,
+)
+
+// 프로젝트의 첫 화면 맨 위의, 지시 하나를 적는 칸.
+class GoalForm(
+    val instruction: String,
+    val key: String,
+    val unsent: Boolean,
+    // 지금 맡길 수 없으면 그 이유.
+    val blocked: String?,
+    val isPublic: Boolean,
+    // 안전한 PR을 서버가 병합하는지. 아니면 사람이 병합해야 나아간다.
+    val willMerge: Boolean,
+    val isHalted: Boolean,
+    val budget: String,
+) {
+    val maxLength: Int get() = TaskOrder.MAX_INSTRUCTION_LENGTH
+
+    companion object {
+        fun of(overview: ProjectOverview, board: GoalBoard, input: GoalInput) = GoalForm(
+            input.instruction, input.key, input.unsent,
+            blocked = overview.tasks.obstacle?.let { messageOf(it, overview.summary.project.state, "작업") }
+                ?: "코드를 쓸 기본 에이전트를 정하지 않았습니다. Settings에서 고르면 맡길 수 있습니다.".takeIf { overview.tasks.defaultAgent == null },
+            isPublic = !overview.summary.project.repository.isPrivate, willMerge = board.willMerge, isHalted = board.isHalted, budget = usd(board.limits.budgetUsd).removeSuffix(".00"),
+        )
+    }
+}
+
+class GoalLink(
+    val id: String,
+    val href: String,
+    // 지시의 첫 줄.
+    val title: String,
+    val badge: Badge,
+) {
+    companion object {
+        private const val MAX_TITLE = 120
+
+        fun of(goal: Goal) = GoalLink(goal.id.value, href(goal.projectId, goal.id), titleOf(goal.instruction), goal.status.badge)
+
+        fun href(project: ProjectId, goal: GoalId): String = "/ui/projects/${project.value}/goals/${goal.value}"
+
+        // 글자 하나(surrogate pair)의 가운데를 자르지 않는다.
+        private fun titleOf(instruction: String): String =
+            instruction.lineSequence().first { it.isNotBlank() }.trim().let { if (it.length <= MAX_TITLE) it else it.take(MAX_TITLE).dropLastWhile { last -> last.isHighSurrogate() } + "…" }
+    }
+}
+
+val GoalStatus.badge: Badge
+    get() = when (this) {
+        GoalStatus.ACTIVE -> Badge("Running", "running")
+        GoalStatus.ASKING -> Badge("Needs answer", "warning")
+        GoalStatus.LIMITED -> Badge("Limit reached", "warning")
+        GoalStatus.DONE -> Badge("Done", "good")
+        GoalStatus.STOPPED -> Badge("Stopped", "plain")
+    }
+
+// 프로젝트의 첫 화면에 보여 줄 Goal 하나.
+class GoalRow(
+    val link: GoalLink,
+    val progress: String,
+    val cost: String,
+    val waitsForAnswer: Boolean,
+    val started: Moment,
+) {
+    companion object {
+        fun of(view: GoalView, times: Times) = GoalRow(GoalLink.of(view.goal), progressOf(view), usd(view.spentUsd), waitsForAnswer = view.question != null, times.moment(view.goal.createdAt))
+
+        // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다.
+        fun progressOf(view: GoalView): String {
+            val counted: List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED }
+            return if (counted.isEmpty()) (if (view.goal.status.isEnded) "No issues" else "Planning") else "${counted.count { it.progress.state == GoalIssueState.DONE }} of ${counted.size} issues done"
+        }
+    }
+}
+
+// Goal 하나의 화면. 화면은 여기의 글을 그대로 쓴다.
+class GoalPage(
+    val link: GoalLink,
+    val projectName: String,
+    val projectHref: String,
+    // 제목에 다 보이지 않으면 있다.
+    val instruction: String?,
+    val stoppable: Boolean,
+    val question: InquiryCard?,
+    // 답하거나 거둔 질문. 새 것부터다.
+    val pastQuestions: List<InquiryCard>,
+    // 지금 하는 일이나, 나아가지 못하는 이유. 질문이 있으면 그것이 이유다. 다만 프로젝트를 멈췄으면 답해도 움직이지 않으므로 함께 알린다.
+    val notes: List<String>,
+    // 사람이 병합해야 나아가면 자동 병합의 화면.
+    val autoMergeHref: String?,
+    val progress: String,
+    val round: String,
+    val cost: String,
+    val issueNumber: Int?,
+    val issueHref: String?,
+    val started: Moment,
+    // 끝났을 때만 있다.
+    val results: GoalOutcomeFacts?,
+    val requirements: List<GoalRequirementRow>,
+    val issues: List<GoalIssueRow>,
+    // 새 것부터다.
+    val rounds: List<GoalRoundRow>,
+) {
+    companion object {
+        fun of(detail: GoalDetail, site: GitHubSite, times: Times): GoalPage = with(detail.view.goal) {
+            val view: GoalView = detail.view
+            val repository: String = view.project.repository.name
+            val link: GoalLink = GoalLink.of(this)
+            // 요구 사항을 본 마지막 차례의 것이다.
+            val findings: Map<Int, GoalFinding> = view.rounds.lastOrNull { it.round.findings.isNotEmpty() }?.round?.findings.orEmpty().associateBy { it.requirement }
+            GoalPage(
+                link = link,
+                projectName = repository,
+                projectHref = "/ui/projects/${projectId.value}",
+                instruction = instruction.takeIf { it != link.title },
+                stoppable = !status.isEnded,
+                question = view.question?.let { InquiryCard.of(it, link.href, site, times) },
+                pastQuestions = view.questions.filter { it.status != InquiryStatus.OPEN }.reversed().map { InquiryCard.of(it, link.href, site, times) },
+                notes = notesOf(detail, times),
+                autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge && detail.hold == null },
+                progress = GoalRow.progressOf(view),
+                round = if (round == 0) "Not started" else "Round $round of ${limits.rounds}",
+                cost = "${usd(view.spentUsd)} of ${usd(limits.budgetUsd)}",
+                issueNumber = issue.number,
+                issueHref = issue.number?.let { site.issue(repository, it) },
+                started = times.moment(createdAt),
+                results = endedAt?.let { GoalOutcomeFacts.of(view, times.took(createdAt, it)) },
+                requirements = requirements.mapIndexed { index, text -> GoalRequirementRow.of(text, findings[index + 1]) },
+                issues = view.issues.map { GoalIssueRow.of(it, view, it.task?.let { task -> detail.waits[task.task.id] }, site, times) },
+                rounds = view.rounds.reversed().map { GoalRoundRow.of(it, view, times) },
+            )
+        }
+
+        private fun notesOf(detail: GoalDetail, times: Times): List<String> {
+            val goal: Goal = detail.view.goal
+            val plan: GoalRoundView? = detail.view.rounds.lastOrNull()?.takeIf { it.round.awaitsPlan }
+            return when {
+                detail.hold != null && !goal.status.isEnded -> listOf(messageOf(detail.hold))
+                detail.view.question != null -> emptyList()
+                // 답한 뒤에도 Goal을 옮길 때까지 note에 물은 글이 남아 있다. 그것을 보여 주면 답이 가지 않은 것처럼 보인다.
+                !goal.status.isEnded && goal.status != GoalStatus.ACTIVE && detail.view.questions.lastOrNull()?.status == InquiryStatus.ANSWERED -> listOf("답을 받았습니다. 곧 반영합니다.")
+                goal.note != null -> listOf(goal.note)
+                goal.status.isEnded -> emptyList()
+                goal.round == 0 -> listOf("시작했습니다. 곧 GitHub 이슈를 만들고 할 일을 나눕니다.")
+                plan == null -> emptyList()
+                plan.plan.task.status == TaskStatus.QUEUED -> listOf("할 일을 나누려고 기다립니다.") + waitsOf(detail.waits[plan.plan.task.id], times)
+                plan.plan.task.status == TaskStatus.RUNNING -> listOf("코드를 읽고 할 일을 나누고 있습니다. 몇 분 걸립니다.")
+                else -> emptyList()
+            }
+        }
+    }
+}
+
+// 끝난 뒤에 돌아볼 수.
+class GoalOutcomeFacts(
+    val issues: Int,
+    val mergedByServer: Int,
+    val mergedByPerson: Int,
+    val answers: Int,
+    val requests: Int,
+    val failedAttempts: Int,
+    val took: String,
+) {
+    companion object {
+        fun of(view: GoalView, took: String) = with(view.results) { GoalOutcomeFacts(issues, mergedByServer, merged - mergedByServer, view.questions.count { it.answer != null }, requests, failedAttempts, took) }
+    }
+}
+
+class GoalRequirementRow(
+    val text: String,
+    val badge: Badge,
+    // agent가 적은 근거.
+    val evidence: List<String>,
+) {
+    companion object {
+        fun of(text: String, finding: GoalFinding?) = GoalRequirementRow(
+            text, if (finding == null) Badge("Not checked", "plain") else if (finding.isMet) Badge("Met", "good") else Badge("Not yet", "warning"), finding?.evidence.orEmpty(),
+        )
+    }
+}
+
+class GoalIssueRow(
+    val id: String,
+    // GitHub 이슈의 번호. 아직 만들지 않았으면 없다.
+    val number: Int?,
+    val title: String,
+    // 작업의 화면. 아직 맡기지 않았으면 GitHub의 이슈다. 그것도 없으면 없다.
+    val href: String?,
+    val issueHref: String?,
+    // 아직 끝나지 않은 앞의 이슈. 예: After #12
+    val after: String?,
+    val badge: Badge,
+    // 실패했거나, 사람이 봐야 하거나, 기다리는 이유.
+    val reasons: List<String>,
+    val pullRequest: PullRequestLink?,
+) {
+    companion object {
+        fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
+            val repository: String = goal.project.repository.name
+            val issueHref: String? = issue.issue.number?.let { site.issue(repository, it) }
+            val prior: GoalIssueView? = issue.after?.let { number -> goal.issues.find { it.progress.issue.number == number } }
+            GoalIssueRow(
+                id = issue.id,
+                number = issue.issue.number,
+                title = issue.title,
+                href = task?.let { "/ui/tasks/${it.id.value}" } ?: issueHref,
+                issueHref = issueHref,
+                after = prior?.takeIf { state != GoalIssueState.DONE && it.progress.state != GoalIssueState.DONE }?.progress?.let { before -> "After ${before.issue.issue.number?.let { "#$it" } ?: before.issue.title}" },
+                badge = badgeOf(view, goal.goal.status.isEnded),
+                // 앞의 이슈를 기다리는 것은 after에 있다. 끝난 Goal에서는 다시 하지 않으므로 기다리는 이유가 뜻이 없다.
+                reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after != null || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
+                pullRequest = view.task?.pullRequest?.let { PullRequestLink.of(it, repository, site) },
+            )
+        }
+
+        private fun badgeOf(view: GoalIssueView, isEnded: Boolean): Badge {
+            val task: Badge? = view.task?.let { Badge.of(it.task, it.pullRequest?.state) }
+            return when (view.progress.state) {
+                // 끝난 Goal의 것은 더 맡기지도, 다시 하지도 않는다.
+                GoalIssueState.TODO -> Badge(if (isEnded) "Not started" else "Queued", "plain")
+                GoalIssueState.RUNNING -> task ?: Badge("Running", "running")
+                // 끝난 뒤에 사람이 같은 이슈에 다시 맡겼을 수 있어 지금의 작업이 아니라 이슈를 본다.
+                GoalIssueState.DONE -> task?.takeIf { view.task.task.status.isEnded && view.progress.isMerged } ?: Badge("Done", "good")
+                GoalIssueState.RETRY -> task?.takeIf { isEnded } ?: Badge("Retrying", "warning")
+                GoalIssueState.PERSON -> if (view.progress.reason == null) task ?: Badge("Queued", "plain") else Badge("Needs you", "warning")
+                GoalIssueState.STOPPED -> Badge("Stopped", "plain")
+                GoalIssueState.FAILED -> Badge("Failed", "critical")
+                GoalIssueState.BLOCKED -> Badge("Blocked", "critical")
+            }
+        }
+    }
+}
+
+class GoalRoundRow(
+    val number: Int,
+    val badge: Badge,
+    // 나누는 agent가 쓴 글.
+    val summary: String?,
+    // 나누지 못했으면 그 이유.
+    val failure: String?,
+    val taskHref: String,
+    val started: Moment,
+) {
+    companion object {
+        fun of(view: GoalRoundView, goal: GoalView, times: Times) = with(view.round) {
+            val planned: Int = goal.issues.count { it.progress.issue.round == number }
+            GoalRoundRow(
+                number,
+                when (outcome) {
+                    GoalOutcome.ISSUES -> Badge(if (planned == 1) "1 issue" else "$planned issues", "plain")
+                    GoalOutcome.QUESTION -> Badge("Asked you", "warning")
+                    GoalOutcome.DONE -> Badge("All met", "good")
+                    null -> Badge.of(view.plan.task, null)
+                },
+                summary, view.plan.task.failureReason, "/ui/tasks/${taskId.value}", times.moment(createdAt),
+            )
+        }
+    }
+}

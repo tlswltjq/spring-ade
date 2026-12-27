@@ -39,6 +39,8 @@ class TaskDetailPage(
     // 이슈의 제목. 모르면 없다.
     val title: String?,
     val scope: String?,
+    // 이 작업이 속한 Goal의 화면. 사람이 따로 맡긴 작업이면 없다.
+    val goalHref: String?,
     val badge: Badge,
     val now: NowDetail,
     val steps: List<StepDetail>,
@@ -88,14 +90,15 @@ class TaskDetailPage(
                 issue = issueNumber,
                 issueHref = site.issue(repo, issueNumber),
                 title = detail.title,
-                scope = scope,
-                badge = Badge.of(status, detail.end ?: detail.pullRequest?.state),
+                scope = shownScope,
+                goalHref = goalId?.let { goal -> projectId?.let { GoalLink.href(it, goal) } },
+                badge = Badge.of(this, detail.end ?: detail.pullRequest?.state),
                 now = NowDetail.of(detail, pullRequest, site),
                 steps = StepDetail.allOf(detail, pullRequest, times),
                 canceling = cancelRequested,
                 cancelable = cancelable && changeable,
                 // PR이 끝났으면 다시 맡겨도 고치지 않는다(FixGuard).
-                retryable = (status == TaskStatus.FAILED || status == TaskStatus.CANCELED) && detail.end == null && detail.hold?.isWritable != false,
+                retryable = (status == TaskStatus.FAILED || status == TaskStatus.CANCELED) && detail.end == null && detail.hold?.isWritable != false && !detail.isPlanOver,
                 dismissible = status == TaskStatus.FAILED && changeable,
                 failureReason = failureReason,
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
@@ -148,6 +151,9 @@ class NowDetail(
             val task: Task = detail.history.task
             val cause: FixCause? = detail.fix?.cause
             if (detail.end != null && pullRequest != null) return ofEnded(detail, pullRequest, site)
+            if (detail.isPlanOver && (task.status == TaskStatus.FAILED || task.status == TaskStatus.CANCELED)) {
+                return NowDetail(if (task.status == TaskStatus.FAILED) "Goal을 이슈로 나누지 못했습니다" else "취소한 작업입니다", "plain", next = "Goal이 끝났거나 다음으로 넘어가 다시 하지 않습니다.")
+            }
             return when (task.status) {
                 TaskStatus.QUEUED -> ofQueued(detail.wait, cause)
                 TaskStatus.RUNNING -> if (task.cancelRequested) NowDetail("작업을 멈추고 있습니다", "plain", next = "하던 것이 멈추면 Canceled로 끝납니다. $NOTHING_TO_DO") else ofRunning(detail, cause)
@@ -165,7 +171,7 @@ class NowDetail(
                         is FixCause.MergeReview -> "병합 전 리뷰를 끝내지 못했습니다"
                         is FixCause.Conflict -> "PR의 충돌을 풀지 못했습니다"
                     },
-                    "critical", detail.hold, pullRequest, "그만둘 것이면 Dismiss를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED },
+                    "critical", detail.hold, pullRequest, (if (task.goalId == null || detail.hold != null) "그만둘 것이면 Dismiss를 눌러 주세요." else "Goal이 진행 중이면 누르지 않아도 스스로 다시 하거나 Goal의 화면에서 묻습니다.").takeIf { detail.hold != ProjectHold.NOT_MIGRATED },
                 )
                 TaskStatus.CANCELED -> if (pullRequest == null) ofStopped("취소한 작업입니다", "plain", detail.hold, null, null) else ofStopped(if (cause is FixCause.MergeReview) "병합 전 리뷰를 취소했고 PR은 열려 있습니다" else "고치기를 취소했고 PR은 열려 있습니다", "review", detail.hold, pullRequest, null)
             }
@@ -365,7 +371,7 @@ class StepDetail(
             val attempts: Int = detail.history.attempts.count { it.fixNumber == 0 }
             val (note: String?, tone: String) = when (step) {
                 Step.QUEUE -> times.moment(detail.history.task.createdAt).text to "good"
-                Step.RUN -> (if (detail.history.task.status == TaskStatus.NO_CHANGES) "No changes" else "$attempts attempt${if (attempts == 1) "" else "s"}".takeIf { attempts > 0 }) to "good"
+                Step.RUN -> (if (detail.history.task.status == TaskStatus.NO_CHANGES && detail.history.task.kind != TaskKind.PLAN) "No changes" else "$attempts attempt${if (attempts == 1) "" else "s"}".takeIf { attempts > 0 }) to "good"
                 Step.CHECK -> "Passed" to "good"
                 Step.PULL_REQUEST -> pullRequest?.let { "#${it.number}" } to "good"
                 // 통과하지 않은 채로 사람이 병합하거나 닫았을 수 있다.

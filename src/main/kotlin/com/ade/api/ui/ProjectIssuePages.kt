@@ -9,6 +9,7 @@ import com.ade.domain.ListedIssue
 import com.ade.domain.Project
 import com.ade.domain.ProjectIssue
 import com.ade.domain.ProjectIssues
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskSummary
 import com.ade.domain.WorkReadiness
 import java.util.UUID
@@ -95,7 +96,7 @@ class IssueWorkLink(
     val badge: Badge,
 ) {
     companion object {
-        fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, listOfNotNull("Task", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(status, summary.pullRequest?.state)) }
+        fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, if (kind == TaskKind.PLAN) "Plan" else listOfNotNull("Task", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(this, summary.pullRequest?.state)) }
 
         fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "Analysis", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided)) }
     }

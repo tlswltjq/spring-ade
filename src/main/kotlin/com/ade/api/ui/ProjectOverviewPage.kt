@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalBoard
 import com.ade.domain.Project
 import com.ade.domain.ProjectOverview
 import com.ade.domain.ProjectSetup
@@ -13,6 +14,11 @@ import com.ade.domain.WorkReadiness
 // 프로젝트의 첫 화면에 보여 줄 것. 사람이 다음에 할 일을 맨 위에 둔다.
 class ProjectOverviewPage(
     val head: ProjectHead,
+    // 지시를 적는 칸. 일을 맡는 프로젝트가 아니면 없다. 다만 적은 것이 거절됐으면 남긴다.
+    val goalForm: GoalForm?,
+    val goals: List<GoalRow>,
+    // 끝난 것 몇 개.
+    val endedGoals: List<GoalRow>,
     val steps: List<NextStep>,
     val pausable: Boolean,
     val cells: List<StageCell>,
@@ -23,10 +29,13 @@ class ProjectOverviewPage(
     val settings: ProjectFacts?,
 ) {
     companion object {
-        fun of(overview: ProjectOverview, setup: ProjectSetup, site: GitHubSite, times: Times): ProjectOverviewPage {
+        fun of(overview: ProjectOverview, setup: ProjectSetup, goals: GoalBoard, input: GoalInput, site: GitHubSite, times: Times): ProjectOverviewPage {
             val project: Project = overview.summary.project
             return ProjectOverviewPage(
                 head = ProjectHead.of(project, ProjectSection.OVERVIEW, site),
+                goalForm = if (project.state == ProjectState.READY || input.unsent) GoalForm.of(overview, goals, input) else null,
+                goals = goals.ongoing.map { GoalRow.of(it, times) },
+                endedGoals = goals.ended.map { GoalRow.of(it, times) },
                 steps = stepsOf(overview, setup),
                 pausable = project.state == ProjectState.READY,
                 cells = ProjectCard.cellsOf(overview.summary),

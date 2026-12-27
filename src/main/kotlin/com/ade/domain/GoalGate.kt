@@ -33,6 +33,13 @@ class GoalGate(
         return if (goal == null || holdOf(goal) != null) GoalClaim.Stopped else GoalClaim.Ready(goal)
     }
 
+    // Goal을 이슈로 나누는 작업을 다시 해도 쓸 곳이 없는지. 지난 바퀴를 다시 나누면 이미 나눈 이슈와 겹친다. 나누는 작업이 아니면 false다.
+    fun isPlanOver(task: Task): Boolean = task.kind == TaskKind.PLAN && isPlanOver(task, task.goalId?.let { goalRepository.find(it) })
+
+    // 위와 같되 이미 읽었거나 잠근 Goal로 본다.
+    fun isPlanOver(task: Task, goal: Goal?): Boolean =
+        task.kind == TaskKind.PLAN && (goal == null || goal.status.isEnded || goalRepository.findRound(task.id)?.let { it.awaitsPlan && it.number == goal.round } != true)
+
     // 기다리는 작업이 할 일이 사람이 PR에 댓글로 시킨 것인지. Goal의 상한이나 멈춤을 따르지 않는다. 쓴 금액은 Goal의 것으로 센다.
     fun isAsked(waiting: Task): Boolean = taskFixReader.findCurrent(waiting)?.cause is FixCause.ReviewRequest
 

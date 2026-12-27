@@ -16,11 +16,32 @@ class GoalReader(
     private val goalSpending: GoalSpending,
     private val autoMergeRepository: AutoMergeRepository,
     private val taskSummaryReader: TaskSummaryReader,
+    private val taskReader: TaskReader,
+    private val waitReader: WaitReader,
+    private val limits: GoalLimits,
 ) {
     // 새 것부터다.
     fun readAll(project: Project): List<GoalView> = goalRepository.findAll(project.id, MAX_GOALS).map { toView(project, it) }
 
     fun read(project: Project, id: GoalId): GoalView = toView(project, find(project, id))
+
+    // 기다리는 작업마다 지금 실행되지 않는 이유. 차례만 기다리는 것은 나오지 않는다.
+    fun readWaits(view: GoalView): Map<TaskId, TaskWait> = (view.rounds.map { it.plan } + view.issues.mapNotNull { it.task }).map { it.task }
+        .filter { it.status == TaskStatus.QUEUED }.distinctBy { it.id }.mapNotNull { task -> waitReader.find(taskReader.readHistory(task.id))?.let { task.id to it } }.toMap()
+
+    // 프로젝트의 첫 화면에 보여 줄 것. 끝나지 않은 것은 모두, 끝난 것은 마지막 몇 개만이다.
+    fun readBoard(project: Project): GoalBoard {
+        val (ended: List<Goal>, ongoing: List<Goal>) = goalRepository.findAll(project.id, MAX_GOALS).partition { it.status.isEnded }
+        val policy: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+        return GoalBoard(
+            ongoing.map { toView(project, it) }, ended.take(MAX_ENDED).map { toView(project, it) }, limits,
+            // 한 번도 정하지 않은 프로젝트면 시작할 때 켠다(GoalAutoMerge).
+            willMerge = policy.enabled || policy.version == 0, isHalted = policy.haltedReason != null,
+        )
+    }
+
+    // 여러 프로젝트에서 끝나지 않은 것. 오래된 것부터다.
+    fun findOngoing(projects: List<Project>): List<Goal> = projects.map { it.id }.toSet().let { ids -> goalRepository.findUnended().filter { it.projectId in ids } }
 
     // 다른 프로젝트의 것이면 없는 것과 같다.
     fun find(project: Project, id: GoalId): Goal = goalRepository.find(id)?.takeIf { it.projectId == project.id } ?: throw GoalNotFoundException()
@@ -43,8 +64,29 @@ class GoalReader(
 
     companion object {
         private const val MAX_GOALS = 20
+        private const val MAX_ENDED = 5
     }
 }
+
+class GoalBoard(
+    // 새 것부터다. 아래도 같다.
+    val ongoing: List<GoalView>,
+    val ended: List<GoalView>,
+    // 새로 시작하는 Goal이 쓸 수 있는 양.
+    val limits: GoalLimits,
+    // 새로 시작하는 Goal의 PR을 서버가 스스로 병합할지.
+    val willMerge: Boolean,
+    // 병합한 뒤에 문제가 있어 서버가 자동 병합을 멈췄는지.
+    val isHalted: Boolean,
+)
+
+// Goal 하나의 화면에 필요한 것.
+class GoalDetail(
+    val view: GoalView,
+    val waits: Map<TaskId, TaskWait>,
+    // 프로젝트를 멈췄거나 막혀 Goal이 움직이지 않는 이유(GoalAdvancer).
+    val hold: ProjectHold?,
+)
 
 class GoalView(
     val goal: Goal,
