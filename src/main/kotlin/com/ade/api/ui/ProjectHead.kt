@@ -133,6 +133,7 @@ object ProjectRejection {
         ErrorCode.DIFFERENT_INSTRUCTION -> "Scope가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
         ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
         ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
+        ErrorCode.WORK_OVERLAP -> "이 이슈에 이미 맡긴 일이 있어 접수하지 않았습니다. 아래에서 보고, 따로 맡기려면 버튼을 한 번 더 누릅니다."
         ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 뒤에는 이을 수 없습니다. 이슈와 Scope가 같거나, 기준 branch가 다릅니다. 같은 이슈의 작업을 이으려면 Scope를 나눕니다."
         ErrorCode.AGENT_NOT_REGISTERED -> "맡을 에이전트를 고릅니다."
         ErrorCode.AGENT_NOT_SUITABLE -> "이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나 하는 일이 다릅니다. 다른 에이전트를 고릅니다."

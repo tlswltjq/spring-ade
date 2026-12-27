@@ -94,6 +94,8 @@ class IssueWork(
     // 새로 맡긴 것부터다.
     val tasks: List<TaskSummary>,
     val analyses: List<AnalysisEntry>,
+    // 새 작업을 맡기면 겹치는 것.
+    val overlaps: List<WorkOverlap>,
 )
 
 class ProjectIssues(
@@ -118,7 +120,9 @@ class ProjectIssue(
     val analyses: List<AnalysisEntry>,
     val taskReadiness: WorkReadiness,
     val analysisReadiness: WorkReadiness,
-    // 먼저 끝나야 할 작업으로 고를 수 있는, 아직 끝나지 않은 작업.
+    // 새 작업을 맡기면 겹치는 것. 이슈 전체에 맡길 때의 것이라, 범위를 적으면 이보다 적을 수 있다.
+    val overlaps: List<WorkOverlap>,
+    // 먼저 끝나야 할 작업으로 고를 수 있는, 아직 끝나지 않은 작업. 기준 branch가 다른 것은 뺀다. 이 이슈의 것은 범위가 달라야 고를 수 있다.
     val priors: List<TaskSummary>,
     // 고친 것을 확인할 명령. 지금 활성화한 설정의 것이고, 활성화하지 않았으면 없다.
     val checks: List<Check>?,

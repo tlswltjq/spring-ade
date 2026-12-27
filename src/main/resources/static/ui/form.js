@@ -50,12 +50,20 @@ document.addEventListener('input', event => { if (event.target.form) show(event.
 function show(form) {
   label(form);
   count(form);
+  limitPriors(form);
 }
 function label(form) {
   const button = [...form.elements].find(it => it.dataset.edited);
   if (!button) return;
   button.dataset.original ??= button.textContent;
   button.textContent = hasChanged(form.querySelector('details')) ? button.dataset.edited : button.dataset.original;
+}
+
+// 같은 이슈의 작업은 Scope가 달라야 그 뒤에 시작할 수 있다. 적은 Scope에 맞춰 고를 수 있는 것을 바꾼다.
+// 이미 고른 것은 잠그지 않는다. 잠근 것은 보내지지 않아 말없이 바로 시작한다. 그대로 보내면 서버가 이유를 알려 준다.
+function limitPriors(form) {
+  const scope = form.querySelector('[name=scope]')?.value.trim() || '*';
+  for (const option of form.querySelectorAll('option[data-scope]')) option.disabled = !option.selected && option.dataset.scope === scope;
 }
 
 // 길이에 상한이 있는 칸(data-limit)에는, 적는 동안 전해질 글(<칸의 id>-preview)과 남은 글자 수(<칸의 id>-count)를 보여 준다.

@@ -5,6 +5,8 @@ import com.ade.storage.PullRequestRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -30,17 +32,26 @@ class PullRequestTracker(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
+    // 이슈의 댓글을 보는 일(IssueRequestSubmitter)도 PR을 읽어 저장한다. 함께 하면 병합된 것을 두 번 세거나 옛 상태로 되돌리므로 PR 하나씩 차례로 한다.
+    private val reading = ReentrantLock()
+
     // 본 지 오래된 것부터 본다.
     fun track() {
         pullRequestRepository.findToTrack(BATCH).forEach { trackSafely(it) }
         dropFixesOfEnded()
     }
 
+    // 그 작업의 PR이 어떻게 됐는지만 지금 읽어 저장한다. 고치기나 병합은 시작하지 않는다. GitHub에 닿지 않으면 GitHubUnavailableException이다.
+    fun refresh(id: TaskId) = reading.withLock { findUnmerged(id)?.let { refresh(it, taskReader.read(id)) } }
+
+    // 그사이 병합된 것을 저장했으면 null이다. 닫힌 것은 다시 열 수 있어 본다.
+    private fun findUnmerged(id: TaskId): PullRequest? = pullRequestRepository.find(id)?.takeIf { it.state != PullRequestState.MERGED }
+
     private fun trackSafely(known: PullRequest) {
         // 읽지 못해도 맨 뒤로 보낸다. 없어진 저장소의 PR이 다른 PR을 막지 않는다.
         transactionTemplate.executeWithoutResult { _ -> pullRequestRepository.markChecked(known.taskId, Instant.now(clock)) }
         try {
-            track(known)
+            reading.withLock { findUnmerged(known.taskId)?.let { track(it) } }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
@@ -50,12 +61,7 @@ class PullRequestTracker(
 
     private fun track(known: PullRequest) {
         val task: Task = taskReader.read(known.taskId)
-        val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
-        // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
-        val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
-        // 저장하면 다시 보지 않으므로 먼저 적는다.
-        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now.mergeCommit)
-        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repository)
+        val (now: PullRequestSnapshot, conflicted: Boolean) = refresh(known, task)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
@@ -65,6 +71,17 @@ class PullRequestTracker(
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
         if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
+    }
+
+    // GitHub에서 읽은 지금의 PR과, 충돌하는지.
+    private fun refresh(known: PullRequest, task: Task): Pair<PullRequestSnapshot, Boolean> {
+        val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
+        // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
+        val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
+        // 저장하면 다시 보지 않으므로 먼저 적는다.
+        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now.mergeCommit)
+        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repository)
+        return now to conflicted
     }
 
     private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, repository: RepositoryRef) {
