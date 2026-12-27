@@ -40,7 +40,7 @@ class RestorationSettler(
                 issueReporter.ended(it.id)
             }
             // 백업한 뒤에 사람이 껐거나 좁혔을 수 있다. 다시 켜는 것은 사람이 한다.
-            autoMergeRepository.turnOffAll(Instant.now(clock))
+            autoMergeRepository.turnOffAll("서버의 기록을 백업에서 되살려 껐습니다.", Instant.now(clock))
             restorationRepository.markSettled(Instant.now(clock))
         }
         return true

@@ -90,12 +90,13 @@ class ProjectApiTest(
         assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
-        assertEquals("""{"version":1,"enabled":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
+        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
         assertEquals("200 2", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
 
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
-        listOf(HttpMethod.GET to foreign, HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
+        assertEquals("""{"merged":0,"mergedByServer":0,"passedAfterMerge":0,"failedAfterMerge":0,"unknownAfterMerge":0,"held":[],"recent":[]}""", get("$url/results").contentAsString)
+        listOf(HttpMethod.GET to foreign, HttpMethod.GET to "$foreign/results", HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
     }
 
     @Test

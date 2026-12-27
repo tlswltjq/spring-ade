@@ -431,7 +431,18 @@ class ProjectPageTest(
         assertFalse("<i>" in pulls.html)
         assertTrue("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
 
-        assertEquals(url, click(saved, "off").location())
+        // 멈춘 이유와 모은 것을 자동 병합 화면에서 본다.
+        jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR 8을 병합한 뒤 기준 branch의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
+        val results: Page = client.get(url)
+        listOf("자동 병합을 멈췄습니다. PR 8을", "1개가 병합됐고, 그 가운데 1개(100%)는 ADE가 스스로 병합했습니다. 병합한 뒤의 CI는 통과 0개, 실패 1개, 알 수 없음 0개입니다.", "직접 볼 PR", "사람이 보기로 한 파일을 바꿨습니다: <i>.sql", "병합한 뒤 CI가 실패했습니다.")
+            .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
+        assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
+        assertFalse("<i>" in results.html)
+
+        assertEquals(url, click(client.get(url), "on").location())
+        assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)
+        assertEquals(url, click(client.get(url), "off").location())
         assertTrue("꺼져 있습니다." in client.get(url).text)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
