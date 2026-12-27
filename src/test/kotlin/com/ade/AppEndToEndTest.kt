@@ -48,14 +48,17 @@ class AppEndToEndTest(
     }
 
     @Test
-    @DisplayName("로그인하고, 저장소를 가져와 설정을 확인하고, 화면에서 고른 이슈와 이슈에 쓴 댓글로 PR을 받는다. 그사이 서버를 다시 켜도 이어진다")
+    @DisplayName("로그인하고, 저장소를 가져와 설정을 확인하고, 화면에서 고른 이슈와 이슈에 쓴 댓글로 PR을 받는다. 그사이 서버를 다시 켜도 이어지고, 일하는 중에 다른 저장소를 더할 수 있다")
     fun goesFromLoginToPullRequest() {
         val installation: Long = gitHub.install("octo", accountId = OPERATOR)
         val repository: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/first")
         val hidden: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/not-chosen")
-        gitHub.addUser("octo", OPERATOR, admin = setOf(repository.id, hidden.id))
+        val second: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/second")
+        gitHub.addUser("octo", OPERATOR, admin = setOf(repository.id, hidden.id, second.id))
         repository.issues[1] = "첫 일\n\nfake-claude: success"
         repository.issues[2] = "둘째 일\n\nfake-claude: success"
+        repository.issues[3] = "오래 걸리는 일\n\nfake-claude: slow"
+        second.issues[1] = "다른 저장소의 일\n\nfake-claude: success"
         val folder: Path = gitHub.folderOf("octo/first")
 
         start()
@@ -95,6 +98,19 @@ class AppEndToEndTest(
         // 사람이 병합한 것도 스스로 알아챈다.
         repository.changes[1] = mapOf("merged_at" to "2100-01-01T00:00:00Z", "closed_at" to "2100-01-01T00:00:00Z")
         waitFor(first) { "병합" in it.text }
+
+        // 첫 저장소의 작업이 도는 동안 서버를 다시 켜지 않고 다른 저장소를 더한다. 하던 작업은 그대로 돌고, 끝나면 새 저장소의 일을 한다.
+        val slow: String = press(open("$home/issues/3"), "task-submit").response.uri().path
+        waitFor(slow) { "실행 중" in it.text }
+        val other: String = press(open("/ui/projects/import"), "import-${second.id}").response.uri().path.removeSuffix("/settings")
+        press(open("$other/settings"), "save", "check-0-paths" to ".", "check-0-command" to "test -f README.md")
+        press(open("$other/settings"), "verify")
+        press(waitFor("$other/settings") { "id=\"activate\"" in it.html }, "activate")
+        val next: String = press(open("$other/issues/1"), "task-submit").response.uri().path
+        assertTrue("실행 중" in open(slow).text)
+        press(open(slow), "cancel")
+        waitFor(next) { "/octo/second/pull/1" in it.html }
+        assertEquals(listOf(2, 1), listOf(repository.pullRequests.size, second.pullRequests.size))
 
         // App의 token은 그때그때 받은 것만 쓰고, 기록과 작업 공간에 남기지 않는다.
         assertTrue(repository.authorizations.all { it.orEmpty().startsWith("Bearer ghs_") }, "${repository.authorizations.size}")
