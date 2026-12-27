@@ -15,15 +15,26 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.ProjectBusyException
+import com.ade.domain.ProjectChangedException
+import com.ade.domain.ProjectNotFoundException
+import com.ade.domain.ProjectStateException
 import com.ade.domain.ProposalAlreadyDecidedException
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionAlreadyAnsweredException
 import com.ade.domain.QuestionNotFoundException
 import com.ade.domain.QuestionsUnansweredException
+import com.ade.domain.RepositoryAccessLostException
 import com.ade.domain.RepositoryNotAllowedException
+import com.ade.domain.RepositoryNotRegistrableException
+import com.ade.domain.RevisionNotVerifiedException
+import com.ade.domain.SettingsRejectedException
+import com.ade.domain.SubmissionKeyReusedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
@@ -89,6 +100,25 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    // 없거나, 보는 사람의 것이 아니다. 둘을 구분해 주지 않는다.
+    PROJECT_NOT_FOUND("ADE-055", HttpStatus.NOT_FOUND, "프로젝트가 없습니다."),
+    PROJECT_CHANGED("ADE-056", HttpStatus.CONFLICT, "그사이 프로젝트가 바뀌었습니다. 다시 열어 확인해 주세요."),
+    PROJECT_STATE_CONFLICT("ADE-057", HttpStatus.CONFLICT, "프로젝트의 지금 상태에서는 할 수 없습니다."),
+    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석이 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
+    REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 활성화해 주세요."),
+    // 화면과 API에는 이 문구 대신 SettingsRejectedException의 이유를 보여 준다.
+    SETTINGS_REJECTED("ADE-060", HttpStatus.UNPROCESSABLE_CONTENT, "저장할 수 없는 설정입니다."),
+    REPOSITORY_NOT_REGISTRABLE("ADE-062", HttpStatus.UNPROCESSABLE_CONTENT, "등록할 수 없는 저장소입니다. 설치가 그 저장소를 볼 수 있어야 하고, 로그인한 사람이 저장소의 관리자여야 합니다."),
+    // 응답의 Retry-After에 기다릴 시간이 있다.
+    GITHUB_UNAVAILABLE("ADE-067", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에 닿지 않거나 호출 한도에 걸렸습니다. 잠시 뒤에 다시 해 주세요."),
+    REPOSITORY_ACCESS_LOST("ADE-068", HttpStatus.CONFLICT, "GitHub에서 저장소를 볼 수 없습니다. App의 설치와 저장소의 권한을 확인해 주세요."),
+
+    // 프로젝트에 일을 맡기는 요청(/api/v1/projects/{id}/tasks, /analyses)의 것이다.
+    SUBMISSION_KEY_REQUIRED("ADE-070", HttpStatus.BAD_REQUEST, "Idempotency-Key header에 요청마다 다른 값을 빈칸 없는 영문·숫자·기호 100자까지로 적어야 합니다. 같은 요청을 다시 보낼 때는 같은 값을 씁니다."),
+    SUBMISSION_KEY_REUSED("ADE-071", HttpStatus.CONFLICT, "같은 Idempotency-Key로 다른 내용을 이미 접수했습니다. 새 요청이면 새 값을 적어 주세요."),
+    ISSUES_UNREADABLE("ADE-072", HttpStatus.UNPROCESSABLE_CONTENT, "GitHub에서 이슈를 읽을 수 없습니다. App의 권한과 저장소가 이슈를 쓰는지 확인해 주세요."),
+    INVALID_PROJECT_WORK("ADE-073", HttpStatus.BAD_REQUEST, "issueNumber는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지여야 합니다."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -127,6 +157,19 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is ProjectNotFoundException -> PROJECT_NOT_FOUND
+            is ProjectChangedException -> PROJECT_CHANGED
+            is ProjectStateException -> PROJECT_STATE_CONFLICT
+            is ProjectBusyException -> PROJECT_BUSY
+            is RevisionNotVerifiedException -> REVISION_NOT_VERIFIED
+            is SettingsRejectedException -> SETTINGS_REJECTED
+            is RepositoryNotRegistrableException -> REPOSITORY_NOT_REGISTRABLE
+            is GitHubUnavailableException -> GITHUB_UNAVAILABLE
+            is RepositoryAccessLostException -> REPOSITORY_ACCESS_LOST
+            is InvalidSubmissionKeyException -> SUBMISSION_KEY_REQUIRED
+            is SubmissionKeyReusedException -> SUBMISSION_KEY_REUSED
+            is IssuesUnreadableException -> if (e.isTemporary) GITHUB_UNAVAILABLE else ISSUES_UNREADABLE
+            is InvalidProjectWorkException -> INVALID_PROJECT_WORK
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
