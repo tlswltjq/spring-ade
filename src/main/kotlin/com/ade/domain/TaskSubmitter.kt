@@ -14,6 +14,7 @@ class TaskSubmitter(
     private val taskRepository: TaskRepository,
     private val agentReader: AgentReader,
     private val taskSequencer: TaskSequencer,
+    private val projectGate: ProjectGate,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -41,15 +42,19 @@ class TaskSubmitter(
                     prUrl = null,
                     createdAt = now,
                     updatedAt = now,
+                    projectId = order.repository.projectId,
+                    revisionId = order.repository.revisionId,
                 )
                 transactionTemplate.executeWithoutResult {
+                    // 설정을 읽은 뒤에 멈추거나 막혔을 수 있다.
+                    if (!projectGate.lockReady(order.repository.ref)) throw RepositoryNotAllowedException()
                     before()
                     taskRepository.append(task)
                     after(task)
                 }
                 return Submission(task, created = true)
             } catch (e: ActiveTaskExistsException) {
-                val active: Task? = taskRepository.findActive(order.repository.name, order.issueNumber, order.scope)
+                val active: Task? = taskRepository.findActive(order.repository.ref, order.issueNumber, order.scope)
                 if (active != null) {
                     if (active.instruction != order.instruction) {
                         throw DifferentInstructionException()
@@ -77,7 +82,7 @@ class TaskSubmitter(
     // 이슈와 범위가 같으면 진행 중인 작업이 하나여야 한다는 제약 때문에, 뒤의 작업이 기다리는 동안 앞의 작업을 고치거나 다시 맡길 수 없다.
     private fun canFollow(order: TaskOrder, after: TaskId): Boolean {
         val prior: Task = taskRepository.find(after) ?: return false
-        return prior.repo == order.repository.name && prior.baseBranch == order.repository.baseBranch &&
+        return prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
             (prior.issueNumber != order.issueNumber || prior.scope != order.scope)
     }
 }

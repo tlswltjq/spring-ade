@@ -7,17 +7,17 @@ import org.springframework.data.jpa.repository.Query
 
 interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     // 진행 중인 작업은 유일 제약(uq_task_active) 때문에 많아야 하나다.
-    fun findByRepoAndIssueNumberAndScopeAndStatusIn(
-        repo: String,
+    fun findByRepoKeyAndIssueNumberAndScopeAndStatusIn(
+        repoKey: String,
         issueNumber: Int,
         scope: String,
         statuses: Collection<String>,
     ): TaskEntity?
 
-    fun findByRepoAndIssueNumberOrderByCreatedAt(repo: String, issueNumber: Int): List<TaskEntity>
+    fun findByRepoKeyAndIssueNumberOrderByCreatedAt(repoKey: String, issueNumber: Int): List<TaskEntity>
 
-    @Query("select t from TaskEntity t join PullRequestEntity p on p.taskId = t.taskId where t.repo = :repo and p.prNumber = :number")
-    fun findByPullRequest(repo: String, number: Int): TaskEntity?
+    @Query("select t from TaskEntity t join PullRequestEntity p on p.taskId = t.taskId where t.repoKey = :repoKey and p.prNumber = :number")
+    fun findByPullRequest(repoKey: String, number: Int): TaskEntity?
 
     fun findByAfterTaskIdInOrderByCreatedAt(ids: Collection<String>): List<TaskEntity>
 
@@ -34,8 +34,10 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
 
     fun findByStatusOrderByCreatedAt(status: String): List<TaskEntity>
 
+    fun findByStatusAndProjectIdOrderByCreatedAt(status: String, projectId: String): List<TaskEntity>
+
     @Query("select t.* from ${TaskSql.WAITING} and ${TaskSql.READY} order by t.created_at", nativeQuery = true)
-    fun findReady(): List<TaskEntity>
+    fun findReady(local: Boolean): List<TaskEntity>
 
     @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED} and t.id = :id", nativeQuery = true)
     fun countBlocked(id: String): Int
@@ -57,6 +59,10 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
         nativeQuery = true,
     )
     fun restartBudget(id: String): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.revisionId = :revisionId where t.taskId = :id and t.revisionId is null")
+    fun pinRevision(id: String, revisionId: String): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update TaskEntity t set t.cancelState = 'REQUESTED', t.updatedAt = :updatedAt where t.taskId = :id and t.status = 'RUNNING' and t.cancelState <> 'CLOSED'")

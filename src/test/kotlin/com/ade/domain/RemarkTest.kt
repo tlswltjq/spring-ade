@@ -17,6 +17,19 @@ class RemarkTest {
         }
     }
 
+    @Test
+    @DisplayName("저장소의 이름이 바뀌어도 같은 댓글로 보고, 다른 댓글과는 가른다. 이미 답한 것도 알아본다")
+    fun survivesRename() {
+        val before = "https://github.com/octo/before/pull/12#issuecomment-1"
+        val after = "https://github.com/octo/after/pull/12#issuecomment-1"
+
+        assertEquals("pull/12#issuecomment-1", Remark.keyOf(before))
+        assertEquals(Remark.keyOf(before), Remark.keyOf(after))
+        val writer = PullRequestWriter()
+        val reply: String = writer.taskRefused(before, "이유")
+        assertEquals(listOf(true, true, false), listOf(before, after, "${after}2").map { writer.answers(reply, it) })
+    }
+
     @ParameterizedTest
     @DisplayName("시킨 말이 번호와 '뒤에'로 시작할 때만 순서로 읽고, 나머지를 지시로 둔다")
     // "~"는 줄바꿈이다.

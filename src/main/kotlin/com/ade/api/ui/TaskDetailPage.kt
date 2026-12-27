@@ -8,6 +8,7 @@ import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
 import com.ade.domain.ModelUsage
 import com.ade.domain.PriorTask
+import com.ade.domain.ProjectHold
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
 import com.ade.domain.QuotaUsage
@@ -87,10 +88,18 @@ class TaskDetailPage(
 // 기다리는 작업이나 분석이 지금 실행되지 않는 이유.
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
+    wait.hold != null -> listOf(messageOf(wait.hold))
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
     wait.disk != null -> listOf(messageOf(wait.disk))
     !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
     else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
+}
+
+fun messageOf(hold: ProjectHold): String = when (hold) {
+    ProjectHold.PAUSED -> "프로젝트를 멈춰 두었습니다. 다시 시작하면 이어서 합니다."
+    ProjectHold.BLOCKED -> "저장소를 볼 권한을 잃었거나 프로젝트를 보관했습니다. 권한을 되찾아 다시 시작할 때까지 기다립니다."
+    ProjectHold.NOT_ACTIVE -> "프로젝트를 아직 활성화하지 않았습니다. 활성화하면 시작합니다."
+    ProjectHold.NOT_MIGRATED -> "프로젝트로 옮기지 않은 기록입니다. 볼 수만 있고 시작하지 않습니다."
 }
 
 fun messageOf(shortage: DiskShortage): String =

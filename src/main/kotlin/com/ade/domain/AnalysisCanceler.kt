@@ -20,7 +20,14 @@ class AnalysisCanceler(
         analysisReader.read(id)
         // 상태는 QUEUED, RUNNING, 끝의 차례로만 바뀐다. 이 차례로 보면 그사이 worker가 꺼내도 놓치지 않는다.
         if (analysisRepository.cancelQueued(id, Instant.now(clock))) return issueReporter.ended(id)
-        val requested: Boolean = analysisRepository.lockRunning(id) ?: throw AnalysisNotCancelableException()
+        if (!cancelRunning(id)) throw AnalysisNotCancelableException()
+    }
+
+    // 실행 중인 분석의 취소를 받는다. 실행 중이 아니면 false다.
+    @Transactional
+    fun cancelRunning(id: AnalysisId): Boolean {
+        val requested: Boolean = analysisRepository.lockRunning(id) ?: return false
         if (!requested) analysisRepository.requestCancel(id)
+        return true
     }
 }

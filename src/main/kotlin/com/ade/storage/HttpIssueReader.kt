@@ -70,7 +70,7 @@ class HttpIssueReader(
         }
 
     // 지워진 계정이면 user가 없다.
-    private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association)
+    private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association, user?.id)
 
     private class IssueJson(
         val title: String,
@@ -86,7 +86,7 @@ class HttpIssueReader(
         @param:JsonProperty("created_at") val createdAt: Instant,
     )
 
-    private class UserJson(val login: String)
+    private class UserJson(val login: String, val id: Long? = null)
 
     companion object {
         private const val PAGE_SIZE = 100

@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"로 시작하면 그 작업이 끝난 뒤에 시작하게 한다. 저장소에 권한이 있는 사람의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
+// 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"로 시작하면 그 작업이 끝난 뒤에 시작하게 한다. 시킬 수 있는 사람(RequestPolicy)의 글만 본다. PR의 댓글은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
 class IssueRequestSubmitter(
@@ -24,6 +24,8 @@ class IssueRequestSubmitter(
     private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
     private val issueReporter: IssueReporter,
+    private val requestPolicy: RequestPolicy,
+    private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -40,18 +42,22 @@ class IssueRequestSubmitter(
     }
 
     private fun submitAll(repository: TargetRepository) {
-        val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
-            ?: return startWatch(repository)
+        val watch: IssueWatch? = issueRequestRepository.findWatch(repository.ref)
+        if (watch == null) {
+            // 프로젝트는 활성화할 때 언제부터 볼지 정한다(ProjectMover). 여기서 정하지 않는다.
+            if (repository.projectId == null) startWatch(repository)
+            return
+        }
         val comments: List<PostedComment> = issueComments.findSince(repository.ref, watch.readUntil.minus(OVERLAP))
         // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
         val failed: MutableSet<Int> = mutableSetOf()
-        priorFirst(comments.filter { isNewRequest(it, watch) }).forEach {
+        priorFirst(comments.filter { isNewRequest(repository, it, watch) }).forEach {
             // 먼저 끝나야 할 이슈를 아직 접수하지 못했으면 이것도 미룬다. 기다릴 작업이 없다고 거절하지 않는다.
             val postponed: Boolean = it.remark.priorNumbers.any { number -> number in failed }
             if (postponed || !submitSafely(repository, it)) failed += it.issueNumber
         }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
-        if (failed.isEmpty() && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.name, last) }
+        if (failed.isEmpty() && last != null && last.isAfter(watch.readUntil)) transactionTemplate.executeWithoutResult { issueRequestRepository.markRead(repository.ref, watch, last) }
     }
 
     // 앞의 이슈에 시킨 것을 먼저 접수하게 한다. 앞의 이슈의 댓글을 나중에 고쳤으면 늦게 읽힌다. 나머지는 읽은 차례 그대로다.
@@ -74,8 +80,8 @@ class IssueRequestSubmitter(
         transactionTemplate.executeWithoutResult { issueRequestRepository.startWatch(repository.name, now) }
     }
 
-    private fun isNewRequest(comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
-        !comment.isPullRequest && isRequest && author.trusted && !isFromServer && !writtenAt.isBefore(watch.startedAt) && !issueRequestRepository.exists(url)
+    private fun isNewRequest(repository: TargetRepository, comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
+        !comment.isPullRequest && isRequest && requestPolicy.accepts(author) && !isFromServer && !writtenAt.isBefore(watch.startedAt) && !issueRequestRepository.exists(repository.ref, url)
     }
 
     private fun submitSafely(repository: TargetRepository, comment: PostedComment): Boolean = try {
@@ -96,7 +102,9 @@ class IssueRequestSubmitter(
             else -> submitTask(repository, comment)
         } ?: return
         transactionTemplate.executeWithoutResult {
-            issueRequestRepository.append(comment.remark.url, Instant.now(clock))
+            // 읽는 사이에 프로젝트가 멈추거나 막혔으면 답하지 않는다.
+            if (!projectGate.lockReady(repository.ref)) throw RepositoryNotAllowedException()
+            issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock))
             issueReporter.refused(repository.ref, comment, refusal)
         }
     }
@@ -111,7 +119,7 @@ class IssueRequestSubmitter(
             taskSubmitter.submit(order, after = { task ->
                 // 이미 연 PR을 고치는 일이라 이 댓글로 시킨 것은 하지 않는다. 고친 결과도 이슈가 아니라 PR에 답한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
-                issueRequestRepository.append(comment.remark.url, Instant.now(clock), taskId = task.id)
+                issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock), taskId = task.id)
                 val followers: List<Task> = taskSequencer.follow(task) ?: throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR)
                 issueReporter.accepted(task, followers.filter { it.status == TaskStatus.QUEUED })
             })
@@ -151,8 +159,8 @@ class IssueRequestSubmitter(
     // 맡지 못했으면 그 이유를 돌려준다. 댓글에 함께 적은 말은 넘기지 않는다. 분석은 시작할 때 이슈의 댓글을 모두 읽는다.
     private fun submitAnalysis(repository: TargetRepository, comment: PostedComment): String? {
         try {
-            analysisSubmitter.submit(repository, comment.issueNumber, agentReader.readDefaultForAnalysis().profile.name, after = { submission ->
-                issueRequestRepository.append(comment.remark.url, Instant.now(clock), analysisId = submission.analysis.id)
+            analysisSubmitter.submit(repository, comment.issueNumber, agentReader.readDefaultForAnalysis(repository).profile.name, after = { submission ->
+                issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock), analysisId = submission.analysis.id)
                 issueReporter.accepted(submission)
             })
             return null

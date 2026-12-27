@@ -9,6 +9,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.TaskFilter
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
+import com.ade.domain.Viewer
 import java.time.Clock
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
@@ -37,26 +38,27 @@ class TaskPageController(
         @RequestParam(required = false) repo: String?,
         @RequestParam(required = false) stage: TaskStage?,
         @RequestParam(defaultValue = "1") page: Int,
+        viewer: Viewer?,
         model: Model,
     ): String {
         val filter = TaskFilter(repo?.ifBlank { null }, stage, maxOf(page, 1) - 1)
-        model.addAttribute("page", TaskListPage.of(getTaskBoard.execute(filter), filter, gitHubSite, Times(clock)))
+        model.addAttribute("page", TaskListPage.of(getTaskBoard.execute(viewer, filter), filter, gitHubSite, Times(clock)))
         return "ui/tasks"
     }
 
     // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
     @GetMapping("/ui/tasks/{id}")
-    fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
-        model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id)), gitHubSite, Times(clock)))
+    fun show(@PathVariable id: String, @RequestParam(required = false) error: String?, viewer: Viewer?, model: Model): String {
+        model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id), viewer), gitHubSite, Times(clock)))
         model.addAttribute("error", ErrorCode.entries.find { it.code == error }?.detail)
         return "ui/task"
     }
 
     @PostMapping("/ui/tasks/{id}/cancel")
-    fun cancel(@PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { cancelTask.execute(TaskId(id)) }
+    fun cancel(@PathVariable id: String, viewer: Viewer?, redirect: RedirectAttributes): String = change(redirect) { cancelTask.execute(TaskId(id), viewer) }
 
     @PostMapping("/ui/tasks/{id}/retry")
-    fun retry(@PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { retryTask.execute(TaskId(id)) }
+    fun retry(@PathVariable id: String, viewer: Viewer?, redirect: RedirectAttributes): String = change(redirect) { retryTask.execute(TaskId(id), viewer) }
 
     // 바꾼 뒤 그 작업의 화면으로 돌아간다. 화면을 연 뒤에 상태가 바뀌어 할 수 없게 됐으면 이유를 함께 보여 준다.
     private fun change(redirect: RedirectAttributes, action: () -> Unit): String {

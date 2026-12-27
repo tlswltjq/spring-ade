@@ -7,7 +7,8 @@ import org.springframework.stereotype.Component
 @Component
 class AgentReader(
     private val agentRepository: AgentRepository,
-    // 설정한 기본 에이전트.
+    private val projectCatalog: ProjectCatalog,
+    // 설정한 기본 에이전트. 프로젝트의 설정에 적은 것이 이보다 먼저다.
     val defaults: DefaultAgents,
 ) {
     // 에이전트마다 마지막 버전. 이름 순서다.
@@ -18,16 +19,19 @@ class AgentReader(
 
     // 작업을 맡길 때 적은 이름. 적지 않았으면 그 저장소의 기본 에이전트다. 등록되어 있지 않으면 AgentNotRegisteredException, 작업을 맡지 않는 실행기면 AgentNotSuitableException이다.
     fun resolveName(repository: TargetRepository, requested: String?): String =
-        readFor(AgentWork.TASK, requested ?: defaults.taskFor(repository.name) ?: throw AgentNotRegisteredException()).profile.name
+        readFor(AgentWork.TASK, requested ?: repository.agent ?: defaults.taskFor(repository.name) ?: throw AgentNotRegisteredException()).profile.name
 
     // 분석을 맡을 에이전트의 마지막 버전. 등록되어 있지 않으면 AgentNotRegisteredException, 분석을 맡지 않는 실행기면 AgentNotSuitableException이다.
     fun readForAnalysis(name: String): RegisteredAgent = readFor(AgentWork.ANALYSIS, name)
 
     // 이슈의 댓글로 시작한 분석을 맡을 에이전트. 설정하지 않았으면 등록되어 있지 않은 것과 같다.
-    fun readDefaultForAnalysis(): RegisteredAgent = readForAnalysis(defaults.analysis ?: throw AgentNotRegisteredException())
+    fun readDefaultForAnalysis(repository: TargetRepository): RegisteredAgent = readForAnalysis(repository.analyst ?: defaults.analysis ?: throw AgentNotRegisteredException())
 
     // 그 작업을 맡을 에이전트의 이름. 기본 에이전트를 설정하지 않았으면 없을 수 있다.
-    fun nameOf(task: Task): String? = task.agentName ?: defaults.taskFor(task.repo)
+    fun nameOf(task: Task): String? = task.agentName ?: projectCatalog.findFor(task)?.agent ?: defaults.taskFor(task.repo)
+
+    // 그 분석의 제안을 맡길 때 고르지 않으면 맡을 에이전트의 이름. 설정하지 않았으면 없다.
+    fun defaultFor(analysis: Analysis): String? = projectCatalog.findFor(analysis)?.agent ?: defaults.taskFor(analysis.repo)
 
     // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
     // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.
