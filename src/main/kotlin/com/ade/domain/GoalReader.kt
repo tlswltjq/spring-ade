@@ -107,12 +107,14 @@ class GoalView(
     val question: Inquiry? get() = questions.lastOrNull { it.status == InquiryStatus.OPEN }
 }
 
-// 지시 하나로 무엇을 했는지 센 것. 저장된 기록에서 세므로 따로 적지 않는다. 물은 것은 questions, 비용은 spentUsd에 있다.
+// 지시 하나로 무엇을 했는지 센 것. 저장된 기록에서 세므로 따로 적지 않는다. 지시가 물은 것은 questions, 비용은 spentUsd에 있다.
 class GoalResults(
     val issues: Int,
     val merged: Int,
     // merged 가운데 서버가 스스로 병합한 것.
     val mergedByServer: Int,
+    // 사람이 답한 질문. 지시가 물은 것과 그 작업이 물은 것이다.
+    val answers: Int,
     // 사람이 PR의 댓글로 시킨 횟수.
     val requests: Int,
     // 실패하거나 끊긴 agent 실행.

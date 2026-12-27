@@ -240,6 +240,25 @@ class GoalPageTest(
     }
 
     @Test
+    @DisplayName("내 답변은 지시가 물은 것과 그 작업이 물은 것 가운데 답한 것을 센다. 기다리는 것과 다른 지시의 것은 세지 않는다")
+    fun countsAnswers() {
+        val goal: Goal = goals.create(viewer, project, status = GoalStatus.DONE, round = 1)
+        ask(goal, "메일을 무엇으로 보낼까?")
+        goals.answer(goal, "SES")
+        ask(goal, "언제 보낼까?")
+        val task: TaskId = checkNotNull(issue(goal, 1, "MERGED").taskId)
+        listOf("연체료는 하루에 몇 원인가요?", "상한이 있나요?").forEach { answerTask(task, it) }
+        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.OfTask(task), project.ref, 101, InquiryContent.of("언제부터 세나요?", null, emptyList(), null, null))) }
+        // 다른 지시가 답받은 것.
+        val other: Goal = goals.create(viewer, project, status = GoalStatus.DONE, issueNumber = 200)
+        ask(other, "이름을 무엇으로 할까?")
+        goals.answer(other, "SMTP")
+
+        assertTrue("내 답변 3" in client.get("$home/goals/${goal.id.value}").lines)
+        assertTrue("내 답변 1" in client.get("$home/goals/${other.id.value}").lines)
+    }
+
+    @Test
     @DisplayName("답한 뒤 반영하기 전에는 물은 글을 다시 보여 주지 않는다. 프로젝트를 멈췄으면 답할 질문이 있어도 움직이지 않는다고 알린다")
     fun explainsWaiting() {
         val goal: Goal = goals.create(viewer, project, status = GoalStatus.ASKING, round = 1)
@@ -361,6 +380,11 @@ class GoalPageTest(
     private fun ask(goal: Goal, question: String, options: List<String> = listOf("SES", "SMTP")): Long = checkNotNull(
         transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, goal.issue.number, InquiryContent.of(question, "코드에 없다", options, 1, "이미 쓴다"))) },
     ).id.value
+
+    // 작업이 묻고 사람이 답한 질문 하나. 작업의 상태는 바꾸지 않는다.
+    private fun answerTask(task: TaskId, question: String) = jdbcClient.sql(
+        "insert into inquiry (subject_kind, subject_id, repo, project_id, question, options, status, answer, asked_at, closed_at) values ('TASK', ?, ?, ?, ?, '[]', 'ANSWERED', '하루 100원', now(6), now(6))",
+    ).params(task.value, project.repository.name, project.id.value, question).update()
 
     private fun saveAutoMerge(halted: String?) = jdbcClient.sql(
         "insert into project_auto_merge (project_id, enabled, merge_method, max_files, max_lines, protected_paths, version, halted_reason, updated_at) values (?, false, 'MERGE', 10, 300, '', 1, ?, now(6))",

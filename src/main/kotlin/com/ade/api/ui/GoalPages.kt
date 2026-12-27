@@ -190,7 +190,7 @@ class GoalOutcomeFacts(
     val took: String,
 ) {
     companion object {
-        fun of(view: GoalView, took: String) = with(view.results) { GoalOutcomeFacts(issues, mergedByServer, merged - mergedByServer, view.questions.count { it.answer != null }, requests, failedAttempts, took) }
+        fun of(view: GoalView, took: String) = with(view.results) { GoalOutcomeFacts(issues, mergedByServer, merged - mergedByServer, answers, requests, failedAttempts, took) }
     }
 }
 
