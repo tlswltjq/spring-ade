@@ -59,13 +59,13 @@ class VerificationRunner(
 
     // 출력의 인증 정보는 CheckRunner가 가렸다.
     private fun describe(run: CheckRun, result: CheckResult?): String {
-        if (result == null) return "기준 branch에 ${run.directory} 폴더가 없거나 비어 있습니다."
+        if (result == null) return "기준 브랜치에 ${run.directory} 폴더가 없거나 비어 있습니다."
         val output = CheckOutput(result.output)
         val title: String = if (output.isDownloadFailure) "검증에 쓸 라이브러리를 받지 못했습니다. 잠시 뒤에 다시 확인해 주세요." else "검증에 실패했습니다."
         return "$title ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${result.reason}\n${output.summary(MAX_OUTPUT_LENGTH)}"
     }
 
-    private fun reasonOf(e: Exception): String = (e as? TaskPreparationException)?.reason ?: "확인을 실행하지 못했습니다. 까닭은 서버의 로그에 있습니다."
+    private fun reasonOf(e: Exception): String = (e as? TaskPreparationException)?.reason ?: "확인을 실행하지 못했습니다. 이유는 서버의 로그에 있습니다."
 
     // 지우지 못해도 결과는 바뀌지 않는다. 다음 확인이 지운다.
     private fun clean(id: VerificationId, repository: RepositoryRef) {

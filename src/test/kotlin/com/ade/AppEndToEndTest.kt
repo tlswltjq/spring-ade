@@ -62,7 +62,7 @@ class AppEndToEndTest(
         val folder: Path = gitHub.folderOf("octo/first")
 
         start()
-        assertTrue("Sign in with GitHub" in open("/").html)
+        assertTrue("GitHub로 로그인" in open("/").html)
         open(LOGIN)
         // 에이전트를 만들지 않아도 서버가 등록한 기본 에이전트가 맡는다.
         assertTrue("kotlin-backend" in open("/ui/agents").text)
@@ -99,18 +99,18 @@ class AppEndToEndTest(
 
         // 사람이 병합한 것도 스스로 알아챈다.
         repository.changes[1] = mapOf("merged_at" to "2100-01-01T00:00:00Z", "closed_at" to "2100-01-01T00:00:00Z")
-        waitFor(first) { "Merged" in it.text }
+        waitFor(first) { "병합됨" in it.text }
 
         // 첫 저장소의 작업이 도는 동안 서버를 다시 켜지 않고 다른 저장소를 더한다. 하던 작업은 그대로 돌고, 끝나면 새 저장소의 일을 한다.
         val slow: String = press(open("$home/issues/3"), "task-submit").response.uri().path
-        waitFor(slow) { "Running" in it.text }
+        waitFor(slow) { "실행 중" in it.text }
         // 첫 화면에 어느 저장소의 어떤 이슈인지 보인다. 화면에서 연 적이 없는 이슈의 제목은 서버가 스스로 읽는다.
-        waitFor("/ui/projects") { page -> listOf("#3 제목 first Running", "#2 제목 first In review").all { row -> page.lines.any { it.startsWith(row) } } }
+        waitFor("/ui/projects") { page -> listOf("#3 제목 first 실행 중", "#2 제목 first 검토 중").all { row -> page.lines.any { it.startsWith(row) } } }
         val other: String = press(open("/ui/projects/import"), "import-${second.id}").response.uri().path.removeSuffix("/settings")
         press(open("$other/settings"), "save")
         waitFor(other) { "이슈를 골라" in it.text }
         val next: String = press(open("$other/issues"), "submit-1").href("issue-1").let { open(it) }.let { page -> checkNotNull(Regex("/ui/tasks/tsk_[0-9a-f]+").find(page.html)).value }
-        assertTrue("Running" in open(slow).text)
+        assertTrue("실행 중" in open(slow).text)
         press(open(slow), "cancel")
         waitFor(next) { "/octo/second/pull/1" in it.html }
         assertEquals(listOf(2, 1), listOf(repository.pullRequests.size, second.pullRequests.size))

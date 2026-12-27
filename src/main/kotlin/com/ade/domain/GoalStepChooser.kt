@@ -52,7 +52,7 @@ class GoalStepChooser(
         // 나누는 도중에 닫은 바퀴면 나누는 작업도 멈춘다.
         val leftovers: List<TaskId> = (listOfNotNull(last?.taskId) + dropped).let { taskRepository.findAll(it) }.filter { it.prUrl == null && it.cancelable }.map { it.id }
         if (leftovers.isNotEmpty()) return GoalStep.CancelLeftovers(leftovers)
-        if (goal.round >= goal.limits.rounds) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}바퀴를 했습니다. ${history(goal)}")
+        if (goal.round >= goal.limits.rounds) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}회차까지 했습니다. ${history(goal)}")
         return checkBudget(goal) ?: withAgent({ goalPlannerRegistrar.prepare(project) }) { GoalStep.StartRound(it) }
     }
 
@@ -64,7 +64,7 @@ class GoalStepChooser(
         return when {
             task.status == TaskStatus.QUEUED -> checkBudget(goal) ?: GoalStep.Wait
             !task.status.isEnded -> GoalStep.Wait
-            task.status == TaskStatus.CANCELED -> GoalObstacle.PLAN_STOPPED.ask("${round.number}번째 바퀴에서 코드를 보고 이슈로 나누던 작업입니다.")
+            task.status == TaskStatus.CANCELED -> GoalObstacle.PLAN_STOPPED.ask("${round.number}회차에서 코드를 보고 이슈로 나누던 작업입니다.")
             task.status == TaskStatus.FAILED && GoalProgressReader.isRetryable(task.failureCause) && round.retries < GoalProgressReader.MAX_RETRIES -> GoalStep.Retry(task.id, issue = null)
             else -> closeRound(rounds, goalProgressReader.read(goal))
         }
@@ -72,7 +72,7 @@ class GoalStepChooser(
 
     // 요구 사항을 모두 채웠다는 것은 agent의 말이다. 본 commit의 CI가 통과했을 때만 끝낸다. CI가 없는 저장소면 말을 따른다.
     private fun confirmDone(repository: TargetRepository, round: GoalRound): GoalStep {
-        val commit: String = round.baseCommit ?: return GoalObstacle.BASE_CI.ask("나누는 작업이 어느 commit을 보았는지 알 수 없습니다.")
+        val commit: String = round.baseCommit ?: return GoalObstacle.BASE_CI.ask("나누는 작업이 어느 커밋을 보았는지 알 수 없습니다.")
         val since: Instant = round.plannedAt ?: round.createdAt
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         val status: CiStatus? = try {
@@ -80,13 +80,13 @@ class GoalStepChooser(
         } catch (e: IllegalStateException) {
             // GitHub가 보여 주지 않는다. 권한을 고칠 때까지 같은 답이라, 기다리기만 하면 아무도 모른다.
             log.warn("기준 branch의 CI를 읽지 못했다: repo={}, commit={}, {}", repository.name, commit, e.message)
-            return GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI를 읽지 못했습니다. App의 권한(Actions 읽기)을 확인합니다. 고치면 답하지 않아도 이어 갑니다.")
+            return GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI를 읽지 못했습니다. App의 권한(Actions 읽기)을 확인합니다. 고치면 답하지 않아도 이어 갑니다.")
         }
         return when (status) {
             CiStatus.PASSED -> GoalStep.Finish(isChecked = true)
-            CiStatus.RUNNING -> if (isPast(CI_LIMIT)) GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 하루 넘게 끝나지 않았습니다.") else GoalStep.Wait
-            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 실패했습니다.")
-            CiStatus.STOPPED -> GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 취소됐거나 승인을 기다립니다.")
+            CiStatus.RUNNING -> if (isPast(CI_LIMIT)) GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 하루 넘게 끝나지 않았습니다.") else GoalStep.Wait
+            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 실패했습니다.")
+            CiStatus.STOPPED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 취소됐거나 승인을 기다립니다.")
             null -> if (isPast(CI_START_LIMIT)) GoalStep.Finish(isChecked = false) else GoalStep.Wait
         }
     }

@@ -275,13 +275,13 @@ class AutoMergeTest(
         assertEquals(2, pullRequests.updated.size)
         jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(stuck.value).update()
         trackPullRequests.execute()
-        assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 branch를 합치게 했지만"), autoMerge(stuck))
+        assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 브랜치를 합치게 했지만"), autoMerge(stuck))
 
         val refused: TaskId = open(turnOn(), issue = 1)
         pullRequests.behind = { 1 }
         pullRequests.refuseUpdate = "merge conflict between base and head"
         track()
-        assertEquals("HELD 기준 branch를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
+        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
     }
 
     @Test
@@ -317,8 +317,8 @@ class AutoMergeTest(
         }
 
         expect("HELD 초안") { pullRequests.read = { snapshot(it, isDraft = true) } }
-        expect("HELD PR의 기준 branch") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
-        expect("HELD 기준 branch와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
+        expect("HELD PR의 기준 브랜치") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
+        expect("HELD 기준 브랜치와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
         expect("WAITING 다른 검사") { pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) } }
         expect("HELD 저장소의 보호 규칙") {
             jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
@@ -328,16 +328,16 @@ class AutoMergeTest(
             comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이름이 어색하다", FakePullRequests.OPENED_AT)
         }
         comments.remarks.clear()
-        expect("HELD 사람이 기준 branch를 합쳤습니다") { pullRequests.personMerges = 1 }
+        expect("HELD 사람이 기준 브랜치를 합쳤습니다") { pullRequests.personMerges = 1 }
         pullRequests.personMerges = 0
-        expect("ACTIVE 기준 branch의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
+        expect("ACTIVE 기준 브랜치의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
         expect("HELD CI가 취소") { ciRuns.status = { CiStatus.STOPPED } }
         expect("HELD CI가 돌지 않습니다") {
             ciRuns.status = { null }
             jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
         }
         ciRuns.status = { CiStatus.PASSED }
-        expect("HELD 사람이 commit을 더했습니다") {
+        expect("HELD 사람이 커밋을 더했습니다") {
             pullRequests.personCommits = 1
             push(1)
         }
@@ -514,7 +514,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
         track(0)
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false PR 1을 병합한 뒤 기준 branch의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("false PR #1 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
         assertEquals(1, pullRequests.opened.size)
         pullRequests.losesAnswer = false
@@ -582,7 +582,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) null else CiStatus.PASSED }
         val second: TaskId = open(project, issue = 2)
         track()
-        assertEquals("ACTIVE 기준 branch의 CI가 시작되기를 기다립니다.", autoMerge(second))
+        assertEquals("ACTIVE 기준 브랜치의 CI가 시작되기를 기다립니다.", autoMerge(second))
         merged(first, minutesAgo = 11)
         track()
         runNextTask.execute()
@@ -607,7 +607,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it == FakePullRequests.MERGE_COMMIT) CiStatus.FAILED else CiStatus.PASSED }
         track()
         assertFalse(getAutoMerge.execute(viewer, project.id).enabled)
-        assertEquals("그사이 기준 branch의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
+        assertEquals("그사이 기준 브랜치의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
         assertEquals(emptyList<String>(), revertBranches.reverted)
 
         ciRuns.status = { CiStatus.PASSED }
@@ -651,7 +651,7 @@ class AutoMergeTest(
             risky to "HELD 사람이 보기로 한 파일을 바꿨습니다: `db/V1__a.sql`",
             checking to "UNKNOWN CI가 끝나기를 기다립니다.",
             candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.",
-            behind to "CANDIDATE 기준 branch를 합치고 CI를 다시 통과하면 리뷰합니다.",
+            behind to "CANDIDATE 기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다.",
             broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다.",
             draft to "HELD 초안(draft) PR입니다.",
             canceled to "HELD 작업을 취소해 사람이 볼 차례입니다.",

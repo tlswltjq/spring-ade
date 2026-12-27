@@ -227,7 +227,7 @@ register_agent() {
     jq -n --arg model "$MODEL" '{model: $model, resources: ["claude-main"], timeLimitMinutes: 30}' \
         | curl -fsS -m 10 -o /dev/null -X PUT "$URL/agents/$AGENT" -H 'Content-Type: application/json' --data-binary @- \
         || fail "에이전트를 등록하지 못했습니다. sudo ade logs를 봅니다."
-    echo "에이전트 $AGENT 를 등록했습니다($MODEL). sudo ade ui의 Agents에서 고칩니다."
+    echo "에이전트 $AGENT 를 등록했습니다($MODEL). sudo ade ui의 에이전트 화면에서 고칩니다."
 }
 
 setup() {
@@ -525,7 +525,7 @@ status() {
         if resources=$(curl -fsS -m 5 "$URL/resources" 2> /dev/null); then
             jq . <<< "$resources"
         else
-            echo "서버가 켜져 있습니다. 자원의 한도는 로그인한 화면의 Agents에서 봅니다."
+            echo "서버가 켜져 있습니다. 자원의 한도는 로그인해 에이전트 화면에서 봅니다."
         fi
     else
         echo "서버가 답하지 않습니다. sudo ade logs를 봅니다."

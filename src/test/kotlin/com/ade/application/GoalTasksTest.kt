@@ -345,7 +345,7 @@ class GoalTasksTest(
 
         move(goal, GoalStatus.LIMITED)
         track(2)
-        assertTrue(autoMerge(task).startsWith("WAITING 이 PR이 속한 Goal이 상한에"), autoMerge(task))
+        assertTrue(autoMerge(task).startsWith("WAITING 이 PR이 속한 목표가 상한에"), autoMerge(task))
 
         move(goal, GoalStatus.ACTIVE)
         // 규칙을 다 본 뒤, 병합을 시키기 바로 앞이다.
@@ -354,8 +354,8 @@ class GoalTasksTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
         track(3)
         sendReplies.execute()
-        assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(task))
-        assertEquals(1, comments.written.count { "Goal이 끝났거나 멈췄습니다" in it })
+        assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(task))
+        assertEquals(1, comments.written.count { "목표가 끝났거나 멈췄습니다" in it })
         assertEquals(emptyList<String>(), pullRequests.merged)
 
         pullRequests.behind = { 0 }
@@ -403,7 +403,7 @@ class GoalTasksTest(
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
         assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
         sendReplies.execute()
-        assertEquals(1, comments.written.count { "Goal에서 빠졌습니다" in it })
+        assertEquals(1, comments.written.count { "목표에서 빠졌습니다" in it })
     }
 
     @Test
@@ -477,7 +477,7 @@ class GoalTasksTest(
         calculating.clear()
 
         track()
-        assertEquals("ACTIVE 기준 branch와 충돌해 푸는 중입니다.", autoMerge(tasks[1]))
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(tasks[1]))
         assertEquals("QUEUED", status(tasks[1]))
         // 푸는 사이에 연 PR은 충돌하지 않아도 기다린다.
         val third: TaskId = submit(3)
@@ -511,7 +511,7 @@ class GoalTasksTest(
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
         track(2)
         val (resolving: List<TaskId>, waiting: List<TaskId>) = tasks.take(2).partition { status(it) == "QUEUED" }
-        assertEquals("ACTIVE 기준 branch와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
         assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
         assertEquals("HELD 이 PR이 속한 Goal이 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
     }
@@ -540,7 +540,7 @@ class GoalTasksTest(
             runNextTask.execute()
         }
         assertEquals(listOf("2"), pullRequests.merged.map { it.substringBefore(' ') })
-        assertEquals("WAITING 이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다.", autoMerge(waiting))
+        assertEquals("WAITING 이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다.", autoMerge(waiting))
     }
 
     @Test
@@ -566,7 +566,7 @@ class GoalTasksTest(
         assertTrue(goalAutoMerge.prepare(viewer, project))
         assertEquals(1, getAutoMerge.execute(viewer, project.id).version)
         val audits: List<String> = rows("select concat(action, ' ', detail) from project_audit where project_id = '${project.id.value}' and action like 'AUTO%'")
-        assertTrue(audits.single().startsWith("AUTO_MERGE_ON 1번째, Goal의 PR만"), audits.toString())
+        assertTrue(audits.single().startsWith("AUTO_MERGE_ON 1번째, 목표의 PR만"), audits.toString())
 
         turnOffAutoMerge.execute(viewer, project.id)
         assertFalse(goalAutoMerge.prepare(viewer, project))

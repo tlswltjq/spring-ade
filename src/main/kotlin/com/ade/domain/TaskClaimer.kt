@@ -136,7 +136,7 @@ class TaskClaimer(
             reserve(agents, budget) ?: return Claim.NoResource
         } catch (e: AgentRejectedException) {
             // 에이전트를 등록한 뒤에 자원의 설정이 바뀌었다. 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
-            val reason = "에이전트 ${agents.joinToString { it.profile.name }}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요."
+            val reason = "에이전트(${agents.joinToString { it.profile.name }})가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요."
             taskMover.move(queued, TaskStatus.FAILED, TaskFailure(FailureCause.RESOURCE_SETTING, reason))
             return Claim.Skipped
         }

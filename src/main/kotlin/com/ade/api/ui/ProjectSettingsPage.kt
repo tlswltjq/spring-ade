@@ -59,9 +59,9 @@ class ProjectSettingsPage(
             return ProjectSettingsPage(
                 head = ProjectHead.of(project, ProjectSection.SETTINGS, site),
                 locked = when (project.state) {
-                    ProjectState.VERIFYING -> "설정을 확인하고 있어 고칠 수 없습니다. 고치려면 먼저 Cancel을 누릅니다."
-                    ProjectState.BLOCKED -> "저장소를 볼 권한이 없어 고칠 수 없습니다. Overview에서 이유를 봅니다."
-                    ProjectState.ARCHIVED -> "보관한 프로젝트라 고칠 수 없습니다. Overview에서 Restore를 누릅니다."
+                    ProjectState.VERIFYING -> "설정을 확인하고 있어 고칠 수 없습니다. 고치려면 먼저 '취소'를 누릅니다."
+                    ProjectState.BLOCKED -> "저장소를 볼 권한이 없어 고칠 수 없습니다. 개요에서 이유를 봅니다."
+                    ProjectState.ARCHIVED -> "보관한 프로젝트라 고칠 수 없습니다. 개요에서 '복원'을 누릅니다."
                     else -> null
                 },
                 status = statusOf(setup),
@@ -75,24 +75,24 @@ class ProjectSettingsPage(
                 unsent = form != null,
                 proposal = suggestion?.takeIf { form == null }?.let { SettingsProposal.of(it) },
                 saveLabel = when (project.state) {
-                    ProjectState.DRAFT -> "Start"
-                    ProjectState.PAUSED -> "Save & verify"
-                    else -> "Save & apply"
+                    ProjectState.DRAFT -> "시작"
+                    ProjectState.PAUSED -> "저장하고 확인"
+                    else -> "저장하고 적용"
                 },
                 editedLabel = when (project.state) {
-                    ProjectState.DRAFT -> "Start with edits"
-                    ProjectState.PAUSED -> "Verify edits"
-                    else -> "Apply edits"
+                    ProjectState.DRAFT -> "수정한 대로 시작"
+                    ProjectState.PAUSED -> "수정한 대로 확인"
+                    else -> "수정한 대로 적용"
                 },
                 saveHint = when (project.state) {
-                    ProjectState.DRAFT -> "격리한 container에서 검증을 한 번 실행해 보고, 통과하면 이 설정으로 일하기 시작합니다."
-                    ProjectState.READY -> "격리한 container에서 검증을 한 번 실행해 보고, 통과하면 새 설정으로 바꿉니다. 그때까지 ${nameOf(setup.active)}으로 일합니다."
-                    ProjectState.PAUSED -> "격리한 container에서 검증을 한 번 실행해 봅니다. 통과해도 멈춘 채로 두고, 새 설정을 적용하는 버튼을 보여 줍니다."
+                    ProjectState.DRAFT -> "격리한 컨테이너에서 검증을 한 번 실행해 보고, 통과하면 이 설정으로 일하기 시작합니다."
+                    ProjectState.READY -> "격리한 컨테이너에서 검증을 한 번 실행해 보고, 통과하면 새 설정으로 바꿉니다. 그때까지 ${nameOf(setup.active)}으로 일합니다."
+                    ProjectState.PAUSED -> "격리한 컨테이너에서 검증을 한 번 실행해 봅니다. 통과해도 멈춘 채로 두고, 새 설정을 적용하는 버튼을 보여 줍니다."
                     else -> "지금은 저장할 수 없습니다."
                 },
                 agents = choices(shown.agent, setup.taskAgents, defaults.taskFor(project.repository.name)),
                 analysts = choices(shown.analyst, setup.analysisAgents, defaults.analysis),
-                profiles = (listOf("") + (setup.profiles.keys + shown.setupProfile).filter { it.isNotEmpty() }).map { Choice(it, it.ifEmpty { "None (default image)" }, it == shown.setupProfile) },
+                profiles = (listOf("") + (setup.profiles.keys + shown.setupProfile).filter { it.isNotEmpty() }).map { Choice(it, it.ifEmpty { "없음 (기본 이미지)" }, it == shown.setupProfile) },
                 runtimes = setup.profiles.map { (name, runtime) -> RuntimeDetail.of(name, runtime) },
                 plan = setup.latest?.let { VerificationPlan.of(setup, it, defaults, site, times) },
                 archivable = project.state != ProjectState.ARCHIVED && project.state != ProjectState.VERIFYING,
@@ -135,7 +135,7 @@ class SettingsForm(
 ) {
     // 값이 올바르지 않으면 SettingsRejectedException이다. 비워 둔 검증은 저장하지 않는다.
     fun toSettings(): ProjectSettings {
-        val branch: String = baseBranch.trim().ifEmpty { throw SettingsRejectedException("Base branch를 적습니다.") }
+        val branch: String = baseBranch.trim().ifEmpty { throw SettingsRejectedException("기준 브랜치를 적습니다.") }
         if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"검증 없이 PR 열기\"를 고릅니다.")
         return ProjectSettings(branch, agent.ifEmpty { null }, analyst.ifEmpty { null }, setupProfile.ifEmpty { null }, checks.filterNot { it.isEmpty }.mapIndexed { index, check -> check.toCheck(index + 1) })
     }
@@ -184,14 +184,14 @@ class CheckForm(
     val isEmpty: Boolean get() = paths.isBlank() && command.isBlank() && dependsOn.isBlank()
 
     fun toCheck(number: Int): Check {
-        fun reject(reason: String): Nothing = throw SettingsRejectedException("Check $number: $reason")
-        if (paths.isBlank()) reject("Paths를 적습니다. 저장소 전체면 점(.)을 적습니다.")
-        if (command.isBlank()) reject("Command를 적습니다.")
-        val limit: Duration = if (minutes.isBlank()) DEFAULT_LIMIT else limitOf(minutes) ?: reject("Timeout은 0보다 큰 분으로 적습니다.")
+        fun reject(reason: String): Nothing = throw SettingsRejectedException("검증 $number: $reason")
+        if (paths.isBlank()) reject("경로를 적습니다. 저장소 전체면 점(.)을 적습니다.")
+        if (command.isBlank()) reject("명령을 적습니다.")
+        val limit: Duration = if (minutes.isBlank()) DEFAULT_LIMIT else limitOf(minutes) ?: reject("제한 시간은 0보다 크고 ${MAX_LIMIT.toMinutes()}을 넘지 않는 분으로 적습니다.")
         return try {
             Check(lines(paths), checkNotNull(fromTextarea(command)), limit, lines(dependsOn))
         } catch (_: IllegalArgumentException) {
-            reject("폴더는 저장소 안의 경로로 한 줄에 하나씩 적습니다. 예: auth, services/order. /로 시작하거나 끝나지 않고 *와 ..은 쓸 수 없습니다. 저장소 전체를 뜻하는 .은 Paths에만 적습니다.")
+            reject("저장소 안의 경로를 한 줄에 하나씩 적습니다. 예: auth, services/order. /로 시작하거나 끝나지 않고 *와 ..은 쓸 수 없습니다. 저장소 전체를 뜻하는 .은 경로 칸에만 적습니다.")
         }
     }
 
@@ -224,7 +224,7 @@ class SettingsProposal(
 ) {
     companion object {
         fun of(suggestion: SettingsSuggestion) = with(suggestion) {
-            SettingsProposal(settings.baseBranch, settings.checks.map { PlannedCommand.of(it) }, RuntimeDetail.of(settings.setupProfile ?: "Default image", runtime), notes)
+            SettingsProposal(settings.baseBranch, settings.checks.map { PlannedCommand.of(it) }, RuntimeDetail.of(settings.setupProfile ?: "기본 이미지", runtime), notes)
         }
     }
 }
@@ -282,14 +282,14 @@ class VerificationPlan(
                 activeNumber = active?.number,
                 changes = active?.let { SettingsChange.between(it, revision, defaults.taskFor(setup.project.repository.name), defaults.analysis) }.orEmpty(),
                 baseBranch = revision.settings.baseBranch,
-                runtime = RuntimeDetail.of(revision.settings.setupProfile ?: "Default image", revision.runtime),
+                runtime = RuntimeDetail.of(revision.settings.setupProfile ?: "기본 이미지", revision.runtime),
                 commands = revision.settings.checks.map { PlannedCommand.of(it) },
                 result = verification?.let { VerificationDetail.of(it, setup.project, site, times) },
                 startLabel = if (!changeable || isUsed || verification?.status?.isEnded == false) null else when (state) {
                     // PAUSED면 통과해도 일하기 시작하지 않는다. 나머지는 통과하면 바로 이 설정을 쓴다.
-                    ProjectState.PAUSED -> "Verify"
-                    ProjectState.READY -> "Verify & apply"
-                    else -> "Verify & start"
+                    ProjectState.PAUSED -> "확인"
+                    ProjectState.READY -> "확인하고 적용"
+                    else -> "확인하고 시작"
                 },
                 activateLabel = if (!changeable || isUsed || verification?.status != VerificationStatus.SUCCEEDED) null else applyLabel(state, revision),
                 next = if (isUsed || state !in NEXT_STATES) null else nextOf(state, revision, active, verification),
@@ -325,12 +325,12 @@ class PlannedCommand(
     val timeLimit: String,
 ) {
     companion object {
-        fun of(check: Check) = PlannedCommand(placeOf(check), check.command, "${CheckForm.of(check).minutes} min")
+        fun of(check: Check) = PlannedCommand(placeOf(check), check.command, "${CheckForm.of(check).minutes}분")
     }
 }
 
 // 설정에는 저장소 전체를 점 하나로 적는다. 글 가운데 두면 문장 부호로 보인다.
-fun placeOf(check: Check): String = if (check.paths == listOf(".")) "Entire repository" else "${check.paths.joinToString()}"
+fun placeOf(check: Check): String = if (check.paths == listOf(".")) "저장소 전체" else "${check.paths.joinToString()}"
 
 class VerificationDetail(
     val id: String,
@@ -349,12 +349,12 @@ class VerificationDetail(
             VerificationDetail(
                 id = id.value,
                 badge = when (status) {
-                    VerificationStatus.QUEUED -> Badge("Queued", "plain")
-                    VerificationStatus.RUNNING -> Badge("Running", "running")
-                    VerificationStatus.SUCCEEDED -> Badge("Passed", "good")
-                    VerificationStatus.FAILED -> Badge("Failed", "critical")
-                    VerificationStatus.CANCELED -> Badge("Canceled", "plain")
-                    VerificationStatus.INTERRUPTED -> Badge("Interrupted", "warning")
+                    VerificationStatus.QUEUED -> Badge("대기 중", "plain")
+                    VerificationStatus.RUNNING -> Badge("실행 중", "running")
+                    VerificationStatus.SUCCEEDED -> Badge("통과", "good")
+                    VerificationStatus.FAILED -> Badge("실패", "critical")
+                    VerificationStatus.CANCELED -> Badge("취소됨", "plain")
+                    VerificationStatus.INTERRUPTED -> Badge("중단됨", "warning")
                 },
                 running = !status.isEnded,
                 reason = reason,

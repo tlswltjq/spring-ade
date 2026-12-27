@@ -38,7 +38,7 @@ class InstallationPageController(
     ): String {
         val isStartedHere: Boolean = installationStates.consume(request, viewer.workspaceId, state)
         // 조직의 주인이 아니면 설치를 부탁하는 데서 끝난다. 아직 설치가 없으므로 연결할 것도 없다.
-        if (action == "request") return show(model, "승인을 기다립니다", "조직의 관리자에게 설치를 부탁했습니다. 관리자가 승인한 뒤에 저장소 연결을 다시 하면 됩니다.")
+        if (action == "request") return show(model, "승인을 기다립니다", "조직의 관리자에게 설치를 부탁했습니다. 관리자가 승인한 뒤에 GitHub 연결을 다시 하면 됩니다.")
         if (!isStartedHere) throw InstallationNotConfirmedException()
         if (installationId == null) return show(model, "설치하지 않았습니다", "GitHub에서 App의 설치를 마치지 않았습니다. 연결한 것은 없습니다.")
         connectInstallation.execute(viewer, token, installationId)

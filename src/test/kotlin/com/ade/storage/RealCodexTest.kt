@@ -140,7 +140,7 @@ class RealCodexTest(
 
         // 첫 호출이 0.03달러쯤이다.
         val expensive: AgentResult = run("fake-api: run sleep 60", budgetUsd = BigDecimal("0.02"))
-        assertEquals("BUDGET_EXCEEDED 금액 상한 0.02달러를 넘겨 멈췄습니다.", "${expensive.outcome} ${expensive.failureReason}")
+        assertEquals("BUDGET_EXCEEDED 비용 상한 0.02달러를 넘겨 멈췄습니다.", "${expensive.outcome} ${expensive.failureReason}")
     }
 
     @Test

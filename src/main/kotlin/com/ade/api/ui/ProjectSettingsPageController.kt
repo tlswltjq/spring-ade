@@ -107,7 +107,7 @@ class ProjectSettingsPageController(
     private fun reasonOf(e: RuntimeException): String {
         if (ErrorCode.of(e) != null) return ProjectRejection.messageOf(e)
         log.error("저장소를 읽어 설정을 제안하지 못했다", e)
-        return "까닭은 서버의 로그에 있습니다."
+        return "이유는 서버의 로그에 있습니다."
     }
 
     private fun show(setup: ProjectSetup, form: SettingsForm?, suggestion: SettingsSuggestion?, error: String?, refreshable: Boolean, model: Model): String {

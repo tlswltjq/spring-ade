@@ -4,7 +4,7 @@
 <!--/*@thymesVar id="page" type="com.ade.api.ui.AgentDetailPage"*/-->
 <main>
   <p class="crumb"><a id="agents" href="/ui/agents">에이전트</a></p>
-  <div class="title"><h1 th:text="${page.name}">backend</h1> <span class="tag" th:if="${page.duty != null}" th:text="${page.duty}">Task default</span> <div class="actions"><a id="edit" class="button" th:href="${page.editHref}">수정</a></div></div>
+  <div class="title"><h1 th:text="${page.name}">backend</h1> <span class="tag" th:if="${page.duty != null}" th:text="${page.duty}">작업 기본</span> <div class="actions"><a id="edit" class="button" th:href="${page.editHref}">수정</a></div></div>
 
   <section>
     <h2>사용하는 곳</h2>

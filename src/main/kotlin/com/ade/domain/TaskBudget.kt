@@ -37,7 +37,7 @@ class TaskBudget(
     val description: String = "작업 하나에 쓰는 금액의 상한 ${limitUsd.toPlainString()}달러 가운데 ${spentUsd.setScale(2, RoundingMode.HALF_UP).toPlainString()}달러를 썼습니다."
 
     // limit이 에이전트의 상한을 줄인 까닭.
-    val limitReason: String = if (usableUsd < remainingUsd) "이 작업이 속한 Goal에 쓸 금액이 ${usableUsd.toPlainString()}달러 남았습니다." else description
+    val limitReason: String = if (usableUsd < remainingUsd) "이 작업이 속한 목표에 쓸 금액이 ${usableUsd.toPlainString()}달러 남았습니다." else description
 
     // 남은 만큼만 쓰게 한 에이전트.
     fun limit(agent: RegisteredAgent): RegisteredAgent =

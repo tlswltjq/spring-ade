@@ -59,7 +59,7 @@ class GitClones(
     }
 
     // branch의 최신 commit을 받고, 그 commit을 가리키는 ref를 돌려준다. clone이 없으면 먼저 받는다.
-    fun fetch(repository: RepositoryRef, branch: String, label: String = "기준 branch"): String = locking(repository) {
+    fun fetch(repository: RepositoryRef, branch: String, label: String = "기준 브랜치"): String = locking(repository) {
         val fetched = "refs/remotes/origin/$branch"
         try {
             if (!Files.exists(path(repository))) {
