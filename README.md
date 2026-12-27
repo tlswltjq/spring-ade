@@ -531,6 +531,15 @@ ade:
 - 이슈를 바로 작업으로 맡기고 PR을 검토하는 것은 GitHub에서 한다([이슈에 댓글로 맡기기](#이슈에-댓글로-맡기기)). 분석도 이슈의 [댓글](#댓글로-분석하기)이나 API로 시작한다.
 - 칸에 적거나 고르는 동안에는 새로 고치지 않는다. 적던 것이 사라지지 않게 하려는 것이다.
 
+저장소를 GitHub App으로 연결하는 서버(`ade.mode=app`)에는 아래의 화면이 더 있다. 저장소를 가져와 첫 PR을 받을 때까지 browser만으로 한다.
+
+- **프로젝트**(`/ui/projects`): 가져온 저장소마다 상태와 맡긴 일의 수. 막힌 것은 그 이유가 보인다.
+- **저장소 가져오기**(`/ui/projects/import`): App을 설치한 계정에서 저장소를 골라 프로젝트로 등록한다. 저장소의 관리자만 할 수 있다. 가져오기만 해서는 아무 일도 시작하지 않는다.
+- **설정**(`/ui/projects/<id>/settings`): 기준 branch, 맡을 에이전트, 실행 환경, 검증 명령. 저장소의 파일을 읽어 제안을 채워 준다. 저장한 뒤 "확인하기"를 누르면 격리한 container에서 검증을 한 번 실행하고, 통과해야 일을 맡기기 시작할 수 있다. 실행할 명령과 연결할 주소를 누르기 전에 보여 준다.
+- **개요**(`/ui/projects/<id>`): 다음에 할 일이 맨 위에 있다. 권한을 잃어 막혔으면 이유와, GitHub에서 다시 연결하고 확인하는 버튼이 여기에 있다. 잠시 멈추고 다시 시작하는 것도 여기서 한다.
+- **이슈**(`/ui/projects/<id>/issues`): GitHub의 열린 이슈와 거기에 맡긴 일. 이슈를 골라 작업이나 분석을 맡긴다. 버튼을 두 번 눌러도 한 번만 접수한다. 저장소에 권한이 없는 사람이 쓴 이슈는 맡길 수 없다. GitHub를 부르는 화면이라 스스로 새로 고치지 않는다.
+- **작업**과 **PR**(`/ui/projects/<id>/tasks`, `/pulls`): 그 프로젝트의 것만 모아 본다.
+
 상태는 사람이 볼 일로 묶어 API의 `status`와 다르다.
 
 | 화면 | 뜻 |
@@ -595,6 +604,19 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 - `FAILED`나 `CANCELED`가 아닌 작업이나, 같은 저장소, 이슈, `scope`에 다른 작업이 진행 중인 작업을 `retry`하면 409다.
 - 본문에 모르는 이름이 있으면 400이다. 이름을 잘못 적은 지시를 조용히 버리지 않는다. `retry`와 `cancel`은 본문을 읽지 않는다.
 - 오류는 `application/problem+json`이고 종류는 `code`로 구분한다(`ErrorCode`).
+
+`ade.mode=app`이면 프로젝트의 API가 더 있다.
+
+| 요청 | 하는 일 |
+| --- | --- |
+| `GET /api/v1/projects` | 내 프로젝트와 맡긴 일의 수 |
+| `GET /api/v1/projects/<id>/issues?page=1` | 열린 이슈와 거기에 맡긴 일. GitHub에 닿지 않으면 503이고 `Retry-After`에 기다릴 초가 있다 |
+| `POST /api/v1/projects/<id>/tasks` | 작업을 맡긴다. `issueNumber`는 꼭 적고 `scope`, `instruction`, `agent`, `afterTaskId`는 적지 않아도 된다 |
+| `POST /api/v1/projects/<id>/analyses` | 분석을 맡긴다. `issueNumber`와 `agent`. `agent`는 적지 않아도 된다 |
+
+- 맡기는 요청에는 `Idempotency-Key` header가 꼭 있어야 한다. 없으면 400이다. 같은 key와 같은 내용으로 다시 보내면 새로 접수하지 않고 200과 앞의 결과를 돌려준다. 같은 key에 다른 내용이면 409다. key는 프로젝트마다, 작업과 분석마다 따로 본다.
+- 새로 접수하면 201과 `id`, `status`, 화면의 주소(`link`)를 준다. 진행 중인 작업이 있을 때의 규칙은 위의 `/tasks`와 같다.
+- 일을 맡지 않는 상태의 프로젝트면 409다. 다른 사람의 프로젝트는 없는 것과 똑같이 404다.
 
 조회하면 작업에 연 PR의 지금 상태(`pullRequest`), [PR을 고친 일](#pr을-연-뒤에-고치기)(`fixes`)과 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.
 
