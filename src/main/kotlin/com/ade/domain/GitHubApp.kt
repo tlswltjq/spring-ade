@@ -39,6 +39,11 @@ interface GitHubApp {
 
     // 그 설치가 볼 수 있는 저장소 모두. 멈춘 설치면 IllegalStateException이다.
     fun findRepositories(installationId: Long): List<GitHubRepository>
+
+    companion object {
+        // 서버가 하는 일에 필요한 것만 받는다: 이슈와 댓글, clone과 push, PR, CI의 로그. GitHub의 App 설정에도 똑같이 적는다(docs/running.md).
+        val PERMISSIONS: Map<String, String> = mapOf("metadata" to "read", "contents" to "write", "issues" to "write", "pull_requests" to "write", "actions" to "read")
+    }
 }
 
 // 로그인한 사람으로서 부르는 GitHub API. token이 거절당하면 LoginExpiredException, GitHub에 닿지 않으면 GitHubUnavailableException이다.

@@ -160,7 +160,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 | class | 하는 일 |
 | --- | --- |
-| `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 10분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
+| `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 5분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
 | `InstallationTokens` | 받은 token을 저장소마다 하나씩 memory에 둔다. GitHub가 준 끝나는 때(`expires_at`)의 10분 전부터 새로 받는다. 함께 물어도 한 번만 받는다 |
 | `AppCredentialProvider` | `GitHubCredentialProvider`의 구현. 프로젝트의 지금 이름과 token을 준다. 막힌 프로젝트, 볼 수 없는 저장소, 다른 workspace의 설치, 프로젝트가 아닌 저장소에는 주지 않는다 |
 | `InstallationSynchronizer` | 설치와 저장소의 table을 GitHub의 지금 상태에 맞춘다. 켤 때와 5분마다, webhook을 받았을 때, 사람이 누를 때 같은 코드가 한다 |
@@ -170,7 +170,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 저장소는 GitHub의 숫자 id로 가린다. 이름이 바뀌면 이름만 바꾼다. 같은 이름을 다시 쓰는 저장소는 다른 저장소다. 맞추기 전이라 서버가 옛 이름을 알고 있어도, token이 다른 저장소에는 통하지 않는다.
 - 저장소가 다른 설치로 옮겨졌거나, 목록에서 빠졌거나, 설치가 멈추거나 지워지면 프로젝트를 `BLOCKED`로 만든다. 권한을 되찾아도 저절로 풀지 않는다. 기록은 지우지 않는다.
 - GitHub에서 끝까지 읽지 못했으면 아무것도 바꾸지 않는다. 설치가 없다는 답은 목록에서 한 번 더 확인하고, 저장소의 수가 GitHub가 말한 수와 다르면 읽는 사이에 바뀐 것으로 보고 다음에 다시 읽는다.
-- webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다.
+- webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다. 서명은 본문만 지키므로, 전에 받은 것을 이름만 바꿔 다시 보내면 또 받는다. 그래도 막히기만 하고, GitHub에 다시 묻기 때문에 권한이 늘지 않는다.
 - 테스트는 `FakeGitHubApp`(`src/demo`)을 쓴다. 저장소 여럿, 설치, token의 범위와 기한, 로그인, webhook을 흉내 낸다. `AppModeTest`를 상속하면 이것에 연결한 서버에서 돈다.
 
 ## 프로젝트로 등록한 저장소
@@ -283,7 +283,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | 저장소의 언어와 도구, 연결할 주소 | 고칠 코드가 없다. `ade.repositories`의 `setup`과 `allowed-hosts`에 적는다 | 설치하는 순서는 `docker/agent/setup/run.sh`, image와 proxy를 만들고 지우는 것은 `DockerEnvironments`다. mise의 버전은 `docker/agent/setup/bin/mise`에 있다. 고치면 `DockerEnvironmentsTest`를 돌린다 |
 | 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 설정 파일의 것은 `LocalProjectCatalog`와 `FixedCredentialProvider`, app의 것은 `DatabaseProjectCatalog`와 `AppCredentialProvider`다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
-| GitHub App이 받을 권한 | `HttpGitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
+| GitHub App이 받을 권한 | `GitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |

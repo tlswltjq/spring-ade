@@ -73,6 +73,9 @@ class GitHubLogin(
         throw OAuth2AuthenticationException(OAuth2Error("token_rejected"), e)
     } catch (e: GitHubUnavailableException) {
         throw OAuth2AuthenticationException(OAuth2Error("github_unavailable"), e)
+    } catch (e: IllegalStateException) {
+        // GitHub가 거절했다. 로그인을 처음부터 다시 하게 한다.
+        throw OAuth2AuthenticationException(OAuth2Error("github_refused"), e)
     }
 
     companion object {

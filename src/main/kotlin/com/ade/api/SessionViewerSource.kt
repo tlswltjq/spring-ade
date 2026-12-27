@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.core.OAuth2AuthorizationException
 import org.springframework.security.oauth2.core.OAuth2RefreshToken
 import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenResponse
 import org.springframework.stereotype.Component
+import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.HttpServerErrorException
 import org.springframework.web.util.WebUtils
 
@@ -56,10 +57,13 @@ class SessionViewerSource(
         val answer: OAuth2AccessTokenResponse = gitHubLogin.refresh.getTokenResponse(OAuth2RefreshTokenGrantRequest(login.clientRegistration, login.accessToken, refreshToken))
         OAuth2AuthorizedClient(login.clientRegistration, login.principalName, answer.accessToken, answer.refreshToken)
     } catch (e: OAuth2AuthorizationException) {
-        if (generateSequence<Throwable>(e) { it.cause }.any { it is IOException || it is HttpServerErrorException }) throw GitHubUnavailableException("로그인의 token을 새로 받지 못했다", cause = e)
+        if (generateSequence<Throwable>(e) { it.cause }.any(::isTemporary)) throw GitHubUnavailableException("로그인의 token을 새로 받지 못했다", cause = e)
         log.info("GitHub가 로그인의 token을 새로 주지 않아 다시 로그인해야 한다: {}", e.error.errorCode)
         null
     }
+
+    // 호출 한도에 걸리면 403이나 429다.
+    private fun isTemporary(e: Throwable): Boolean = e is IOException || e is HttpServerErrorException || (e is HttpClientErrorException && e.statusCode.value() in setOf(403, 429))
 
     private fun OAuth2AuthorizedClient.toUserToken() = UserToken(accessToken.tokenValue)
 

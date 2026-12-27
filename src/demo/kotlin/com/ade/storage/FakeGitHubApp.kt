@@ -116,6 +116,11 @@ class FakeGitHubApp(
         return id
     }
 
+    // App의 설정에서 그 권한을 빠뜨리고 만들었다.
+    fun withoutPermission(installationId: Long, name: String) {
+        installations.getValue(installationId).let { it.permissions -= name }
+    }
+
     fun suspend(installationId: Long) {
         installations.getValue(installationId).suspendedAt = Instant.now()
     }
@@ -472,7 +477,8 @@ class FakeGitHubApp(
         @Volatile
         var suspendedAt: Instant? = null
 
-        val permissions: Map<String, String> = mapOf("metadata" to "read", "contents" to "write", "issues" to "write", "pull_requests" to "write", "actions" to "read")
+        @Volatile
+        var permissions: Map<String, String> = mapOf("metadata" to "read", "contents" to "write", "issues" to "write", "pull_requests" to "write", "actions" to "read")
     }
 
     // repositoryIds가 없으면 설치의 저장소 모두다.

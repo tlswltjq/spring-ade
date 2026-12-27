@@ -129,9 +129,9 @@ class HttpGitHubAppTest(
         lost()
         gitHub.uninstall(installation)
         lost()
-        // 다른 App의 key다.
+        // 다른 App의 key다. 저장소의 권한과는 상관없다.
         val stranger = HttpGitHubApp(endpoint, GitHubAppIdentity(gitHub.appId, KeyPairGenerator.getInstance("RSA").generateKeyPair().private), Clock.systemUTC())
-        assertThrows(RepositoryAccessLostException::class.java) { stranger.issue(installation, repository) }
+        assertThrows(GitHubUnavailableException::class.java) { stranger.issue(installation, repository) }
         assertThrows(IllegalStateException::class.java) { stranger.findInstallation(installation) }
     }
 
