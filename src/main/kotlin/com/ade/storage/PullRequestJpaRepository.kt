@@ -22,6 +22,6 @@ interface PullRequestJpaRepository : JpaRepository<PullRequestEntity, String> {
     )
     fun findOfReadyProjects(limit: Int): List<PullRequestEntity>
 
-    @Query("select p.taskId from PullRequestEntity p join TaskEntity t on t.taskId = p.taskId where t.status = 'QUEUED' and t.fixNumber > 0 and p.state <> 'OPEN'")
+    @Query("select p.taskId from PullRequestEntity p join TaskEntity t on t.taskId = p.taskId where t.status in ('QUEUED', 'ASKED') and t.fixNumber > 0 and p.state <> 'OPEN'")
     fun findEndedInQueue(): List<String>
 }

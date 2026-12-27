@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- 사람에게 물은 것 하나와 답하는 칸. 여러 화면이 함께 쓴다. inquiry는 InquiryCard다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<th:block th:fragment="card(inquiry)">
+  <!--/*@thymesVar id="inquiry" type="com.ade.api.ui.InquiryCard"*/-->
+  <form method="post" data-permanent th:id="|inquiry-${inquiry.id}|" th:attr="data-unsent=${inquiry.unsent} ? 'true'" th:action="@{/ui/inquiries/{id}/answer(id=${inquiry.id})}">
+    <input type="hidden" name="back" th:value="${inquiry.back}">
+    <fieldset class="box">
+      <legend th:text="|${inquiry.label}. ${inquiry.question}|">Q12. 무엇으로 할까요?</legend>
+      <p class="muted"><time th:title="${inquiry.asked.full}" th:text="|${inquiry.asked.adverb} 물었습니다.|">3분 전에 물었습니다.</time></p>
+      <pre class="prose" th:if="${inquiry.background != null}" th:id="|inquiry-${inquiry.id}-background|" th:text="${inquiry.background}">무엇을 보았고 왜 스스로 정하지 못했는지</pre>
+      <th:block th:if="${inquiry.open}">
+        <label class="option" th:each="option : ${inquiry.options}"><input type="radio" name="option" th:id="|inquiry-${inquiry.id}-${option.number}|" th:value="${option.number}" th:checked="${option.selected}"> <span th:text="${option.label}">이것 (추천)</span></label>
+        <label class="option" th:unless="${inquiry.options.isEmpty()}"><input type="radio" name="option" value="other" th:id="|inquiry-${inquiry.id}-other|" th:checked="${inquiry.otherSelected}"> <span>다른 답</span></label>
+        <textarea name="text" rows="3" autocomplete="off" th:id="|inquiry-${inquiry.id}-text|" th:attr="aria-label=|${inquiry.label}의 답|, maxlength=${inquiry.maxLength}" th:text="${inquiry.typed}"></textarea>
+      </th:block>
+      <th:block th:unless="${inquiry.open}">
+        <ul class="choices" th:if="${inquiry.answer == null and !inquiry.options.isEmpty()}"><li th:each="option : ${inquiry.options}" th:text="${option.label}">이것 (추천)</li></ul>
+        <p th:if="${inquiry.answer != null}"><strong th:text="|답: ${inquiry.answer}|">답: 이것</strong> <span class="muted" th:text="${inquiry.answered}">octocat, 방금</span></p>
+        <p class="muted" th:if="${inquiry.answer == null}">일이 끝나거나 취소되어 답하지 않아도 됩니다.</p>
+      </th:block>
+      <p class="line" th:if="${inquiry.reason != null}" th:text="|추천하는 이유: ${inquiry.reason}|">추천하는 이유</p>
+      <div class="actions" th:if="${inquiry.open}"><button class="primary" th:id="|inquiry-${inquiry.id}-send|">답 보내기</button> <span class="muted">한번 보내면 바꿀 수 없습니다. 답하면 멈춘 일을 이어서 합니다.</span></div>
+    </fieldset>
+  </form>
+</th:block>
+</body>
+</html>

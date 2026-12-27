@@ -21,6 +21,11 @@
     <pre id="failure" th:text="${task.failureReason}">이유</pre>
   </section>
 
+  <section th:unless="${task.inquiries.isEmpty()}">
+    <h2>사람에게 물은 것</h2>
+    <th:block th:each="inquiry : ${task.inquiries}"><th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block></th:block>
+  </section>
+
   <section th:if="${!task.waits.isEmpty() or task.waitsFor != null}">
     <h2>기다리는 이유</h2>
     <p th:if="${task.waitsFor != null}">앞의 작업 <a id="prior" th:href="@{/ui/tasks/{id}(id=${task.waitsFor.id})}" th:text="${task.waitsFor.label}">#11</a>의 PR이 병합되기를 기다립니다. 지금은 <span class="badge" th:classappend="|tone-${task.waitsFor.badge.tone}|" th:text="${task.waitsFor.badge.label}">실행 중</span></p>

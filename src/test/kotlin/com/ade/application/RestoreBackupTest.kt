@@ -71,7 +71,7 @@ class RestoreBackupTest(
     @AfterEach
     fun clean() {
         listOf(
-            "restored_task", "restoration", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch",
+            "inquiry", "restored_task", "restoration", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch",
             "reply", "pull_request", "task_fix", "task", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
     }
@@ -113,6 +113,20 @@ class RestoreBackupTest(
         recoverInterruptedTasks.execute()
         runNextTask.execute()
         assertEquals(listOf("tsk_checking", "tsk_new"), agentRunner.ran)
+    }
+
+    @Test
+    @DisplayName("사람의 답을 기다리던 작업은 백업한 뒤에 이미 답해 이어 갔을 수 있다. 질문을 거두고 FAILED로 끝낸다")
+    fun doesNotAskAgain() {
+        insert("tsk_1", 1, "ASKED")
+        jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, issue_number, question, options, status, asked_at) values ('TASK', 'tsk_1', 'octo/sample', 1, '무엇', '[]', 'OPEN', now(6))").update()
+        restore()
+
+        recoverInterruptedTasks.execute()
+
+        assertEquals(listOf("tsk_1 FAILED -"), states())
+        assertEquals("WITHDRAWN", jdbcClient.sql("select status from inquiry").query(String::class.java).single())
+        assertFalse(runNextTask.execute())
     }
 
     @Test

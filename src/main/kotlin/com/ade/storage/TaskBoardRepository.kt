@@ -67,6 +67,7 @@ class TaskBoardRepository(
     private fun condition(stage: TaskStage): String = when (stage) {
         TaskStage.WAITING -> "t.status = 'QUEUED'"
         TaskStage.RUNNING -> "t.status in ('RUNNING', 'PUSHED')"
+        TaskStage.QUESTION -> "t.status = 'ASKED'"
         TaskStage.REVIEW -> "t.status = 'PR_OPENED' and t.id in ($OPEN)"
         TaskStage.FAILED -> "t.status = 'FAILED'"
         TaskStage.ENDED -> "t.status in ('NO_CHANGES', 'CANCELED') or (t.status = 'PR_OPENED' and t.id not in ($OPEN))"

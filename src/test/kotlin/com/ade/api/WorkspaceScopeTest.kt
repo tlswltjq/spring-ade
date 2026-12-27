@@ -54,7 +54,7 @@ class WorkspaceScopeTest(
 
     @BeforeEach
     fun clean() {
-        listOf("analysis_question", "analysis_proposal", "analysis", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "analysis_question", "analysis_proposal", "analysis", "reply", "task").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "claude-main"))
         registerAgent.execute(testAnalyst())
         testLogin.viewer = mine
@@ -102,6 +102,30 @@ class WorkspaceScopeTest(
         assertEquals(200, send("POST", "/analyses/ana_foreign/questions/1/answer", """{"option":1}""").statusCode())
         assertEquals(201, send("POST", "/analyses/ana_foreign/proposals/1/accept").statusCode())
         assertEquals(listOf(rows("select id from project where workspace_id = '${other.workspaceId.value}' and state = 'READY'").first()), rows("select project_id from task"))
+    }
+
+    @Test
+    @DisplayName("남의 작업이 물은 것은 없는 질문과 똑같이 답하고, 목록에도 없고, 답을 받지 않는다. 자기 것에 답하면 GitHub의 이름이 남는다")
+    fun hidesInquiries() {
+        val foreign: String = testProjects.insertTask(testProjects.create(other), "ASKED")
+        jdbcClient.sql(
+            "insert into inquiry (id, subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at) " +
+                "select 900000001, 'TASK', id, repo, project_id, 1, '무엇', '[\"가\", \"나\"]', 'OPEN', now(6) from task where id = ?",
+        ).param(foreign).update()
+        val id: String = rows("select id from inquiry").single()
+
+        assertEquals("[]", send("GET", "/inquiries").body())
+        listOf("/inquiries", "/ui/inquiries").forEach { path -> assertSameAsMissing("GET", id, missing = "999999999") { "$path/$it" } }
+        assertSameAsMissing("POST", id, missing = "999999999", body = """{"option":1}""") { "/inquiries/$it/answer" }
+        assertSameAsMissing("POST", id, missing = "999999999") { "/ui/inquiries/$it/answer?option=1" }
+        assertEquals(listOf("OPEN ASKED"), rows("select concat(inquiry.status, ' ', task.status) from inquiry join task on task.id = subject_id"))
+
+        testLogin.viewer = other
+        assertTrue("\"label\":\"Q$id\"" in send("GET", "/inquiries").body())
+        val answered: HttpResponse<String> = send("POST", "/inquiries/$id/answer", """{"option":1}""")
+        assertEquals(200, answered.statusCode())
+        assertTrue("\"answeredBy\":\"${other.login}\"" in answered.body(), answered.body())
+        assertEquals(listOf("QUEUED"), rows("select status from task"))
     }
 
     @Test

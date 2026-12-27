@@ -81,6 +81,7 @@ val TaskStage.label: String
     get() = when (this) {
         TaskStage.WAITING -> "대기"
         TaskStage.RUNNING -> "실행 중"
+        TaskStage.QUESTION -> "답할 질문"
         TaskStage.REVIEW -> "검토할 PR"
         TaskStage.FAILED -> "실패"
         TaskStage.ENDED -> "끝남"
@@ -90,6 +91,6 @@ val TaskStage.tone: String
     get() = when (this) {
         TaskStage.WAITING, TaskStage.ENDED -> "plain"
         TaskStage.RUNNING -> "running"
-        TaskStage.REVIEW -> "warning"
+        TaskStage.QUESTION, TaskStage.REVIEW -> "warning"
         TaskStage.FAILED -> "critical"
     }

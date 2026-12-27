@@ -27,6 +27,12 @@ class TaskStatusTest {
                 TaskStatus.RUNNING to TaskStatus.CANCELED,
                 TaskStatus.FAILED to TaskStatus.QUEUED,
                 TaskStatus.CANCELED to TaskStatus.QUEUED,
+                // 사람에게 묻고, 답하면 이어서 한다.
+                TaskStatus.RUNNING to TaskStatus.ASKED,
+                TaskStatus.ASKED to TaskStatus.QUEUED,
+                TaskStatus.ASKED to TaskStatus.FAILED,
+                TaskStatus.ASKED to TaskStatus.CANCELED,
+                TaskStatus.ASKED to TaskStatus.PR_OPENED,
                 // PR의 CI 실패를 고친다.
                 TaskStatus.PR_OPENED to TaskStatus.QUEUED,
                 TaskStatus.RUNNING to TaskStatus.PR_OPENED,

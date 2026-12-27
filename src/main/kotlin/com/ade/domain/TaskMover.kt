@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.InquiryRepository
 import com.ade.storage.TaskFixRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional
 class TaskMover(
     private val taskRepository: TaskRepository,
     private val taskFixRepository: TaskFixRepository,
+    private val inquiryRepository: InquiryRepository,
     private val fixReporter: FixReporter,
     private val issueReporter: IssueReporter,
     private val runMetrics: RunMetrics,
@@ -50,6 +52,8 @@ class TaskMover(
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {
+            // 답해서 이어 가는 것이면 열린 질문이 없다(InquiryDesk). 있으면 답을 받지 않고 끝내는 것이다.
+            if (task.status == TaskStatus.ASKED) inquiryRepository.withdraw(InquirySubject.OfTask(task.id), moved.updatedAt)
             count(task, moved, failure)
             report(moved)
             return moved
@@ -80,6 +84,6 @@ class TaskMover(
         // PR을 고치고 돌아온 것은 세지 않는다. PR을 열 때 세었다.
         TaskStatus.PR_OPENED -> if (from.fixNumber == 0) runMetrics.taskEnded(moved.status, failure = null) else Unit
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> runMetrics.taskEnded(moved.status, failure?.cause)
-        TaskStatus.QUEUED, TaskStatus.PUSHED -> {}
+        TaskStatus.QUEUED, TaskStatus.ASKED, TaskStatus.PUSHED -> {}
     }
 }

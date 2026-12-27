@@ -18,8 +18,8 @@ class PageForm(
 
     // 화면을 열었을 때 칸에 들어 있던 값.
     val fields: Map<String, String> = buildMap {
-        // 고르지 않은 checkbox는 browser도 보내지 않는다.
-        Regex("<input[^>]*>").findAll(form).filter { "type=\"checkbox\"" !in it.value || " checked" in it.value }.forEach { put(checkNotNull(attribute(it.value, "name")), unescape(attribute(it.value, "value").orEmpty())) }
+        // 고르지 않은 checkbox와 radio는 browser도 보내지 않는다.
+        Regex("<input[^>]*>").findAll(form).filter { ("type=\"checkbox\"" !in it.value && "type=\"radio\"" !in it.value) || " checked" in it.value }.forEach { put(checkNotNull(attribute(it.value, "name")), unescape(attribute(it.value, "value").orEmpty())) }
         Regex("(<textarea[^>]*>)([^<]*)</textarea>").findAll(form).forEach { put(checkNotNull(attribute(it.groupValues[1], "name")), unescape(it.groupValues[2])) }
         Regex("(<select[^>]*>)(.*?)</select>", RegexOption.DOT_MATCHES_ALL).findAll(form).forEach {
             val options: List<String> = options(it.groupValues[2])

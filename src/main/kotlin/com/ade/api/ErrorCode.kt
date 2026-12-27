@@ -17,6 +17,10 @@ import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
 import com.ade.domain.FixInProgressException
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InquiryAlreadyAnsweredException
+import com.ade.domain.InquiryNotFoundException
+import com.ade.domain.InquiryOptionNotFoundException
+import com.ade.domain.InquiryWithdrawnException
 import com.ade.domain.InstallationNotConfirmedException
 import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
@@ -163,6 +167,13 @@ enum class ErrorCode(
     FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 그 PR에 시킬 것이면 PR에 /ade로 시작하는 댓글을 쓰고, 새 작업이면 끝난 뒤에 다시 맡겨 주세요."),
     PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "먼저 끝나야 할 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
 
+    INVALID_INQUIRY_ANSWER("ADE-076", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를 적거나, text에 2000자까지의 답을 적어야 합니다. 둘 가운데 하나만 적습니다."),
+    INQUIRY_NOT_FOUND("ADE-077", HttpStatus.NOT_FOUND, "질문이 없습니다."),
+    INQUIRY_OPTION_NOT_FOUND("ADE-078", HttpStatus.BAD_REQUEST, "그 번호의 선택지가 없습니다."),
+    // 화면, API, GitHub의 댓글 가운데 먼저 온 답이 있다.
+    INQUIRY_ALREADY_ANSWERED("ADE-079", HttpStatus.CONFLICT, "먼저 온 다른 답이 있습니다. 그 답으로 이어서 하고 있어 바꿀 수 없습니다."),
+    INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -232,6 +243,11 @@ enum class ErrorCode(
             is SubmissionKeyReusedException -> SUBMISSION_KEY_REUSED
             is IssuesUnreadableException -> if (e.isTemporary) GITHUB_UNAVAILABLE else ISSUES_UNREADABLE
             is InvalidProjectWorkException -> INVALID_PROJECT_WORK
+            is InvalidInquiryAnswerException -> INVALID_INQUIRY_ANSWER
+            is InquiryNotFoundException -> INQUIRY_NOT_FOUND
+            is InquiryOptionNotFoundException -> INQUIRY_OPTION_NOT_FOUND
+            is InquiryAlreadyAnsweredException -> INQUIRY_ALREADY_ANSWERED
+            is InquiryWithdrawnException -> INQUIRY_WITHDRAWN
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
