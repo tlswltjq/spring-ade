@@ -1,0 +1,85 @@
+package com.ade.domain
+
+import com.ade.storage.ProjectAuditRepository
+import com.ade.storage.ProjectRepository
+import java.time.Clock
+import java.time.Instant
+import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
+
+// 프로젝트의 상태를 바꾼다. 상태는 여기서만 바꾼다. 바꾼 사람과 이유를 함께 적는다.
+// expectedVersion은 화면을 열 때의 version이다. 그사이 바뀌었으면 ProjectChangedException, 지금 상태에서 할 수 없으면 ProjectStateException이다.
+@Component
+class ProjectMover(
+    private val projectRepository: ProjectRepository,
+    private val auditRepository: ProjectAuditRepository,
+    private val clock: Clock,
+    private val transactionTemplate: TransactionTemplate,
+) {
+    fun startVerifying(id: ProjectId) = move(id, ProjectState.VERIFYING, "VERIFY", detail = "첫 설정을 확인한다", by = null)
+
+    // 첫 설정의 확인이 끝났다. 그사이 막혔으면 그대로 둔다.
+    fun finishVerifying(id: ProjectId) = transactionTemplate.executeWithoutResult {
+        if (lock(id).state == ProjectState.VERIFYING) move(id, ProjectState.DRAFT, "VERIFY_END", detail = "첫 설정의 확인이 끝났다", by = null)
+    }
+
+    // 확인에 성공한 설정으로 바꾸고 일을 맡기 시작한다. 확인했는지는 부르는 쪽이 본다. 일을 맡고 있지 않았으면 watchFrom부터 쓴 댓글에만 움직인다.
+    fun activate(id: ProjectId, revisionId: RevisionId, expectedVersion: Int, watchFrom: Instant, by: UserId) = transactionTemplate.executeWithoutResult {
+        val project: Project = lock(id, expectedVersion)
+        move(id, ProjectState.READY, "ACTIVATE", detail = "설정 ${revisionId.value}", by)
+        projectRepository.setActiveRevision(id, revisionId)
+        if (project.state != ProjectState.READY) projectRepository.startWatch(id, watchFrom)
+    }
+
+    fun pause(id: ProjectId, expectedVersion: Int, by: UserId) = transactionTemplate.executeWithoutResult {
+        if (lock(id, expectedVersion).state != ProjectState.READY) throw ProjectStateException(lock(id).state)
+        move(id, ProjectState.PAUSED, "PAUSE", detail = "사람이 멈췄다", by)
+    }
+
+    // 멈춘 사이에 쓴 댓글에는 움직이지 않는다.
+    fun resume(id: ProjectId, expectedVersion: Int, watchFrom: Instant, by: UserId) = transactionTemplate.executeWithoutResult {
+        if (lock(id, expectedVersion).state != ProjectState.PAUSED) throw ProjectStateException(lock(id).state)
+        move(id, ProjectState.READY, "RESUME", detail = "다시 시작했다", by)
+        projectRepository.startWatch(id, watchFrom)
+    }
+
+    // 진행 중인 일이 있으면 ProjectBusyException이다.
+    fun archive(id: ProjectId, expectedVersion: Int, by: UserId) = transactionTemplate.executeWithoutResult {
+        lock(id, expectedVersion)
+        if (projectRepository.countActive(id) > 0) throw ProjectBusyException()
+        move(id, ProjectState.ARCHIVED, "ARCHIVE", detail = "보관했다", by)
+    }
+
+    // 보관한 것을 되살린다. 다시 확인하고 활성화해야 일을 맡는다.
+    fun restore(id: ProjectId, by: UserId) = move(id, ProjectState.DRAFT, "RESTORE", detail = "보관한 것을 되살렸다", by)
+
+    // 저장소를 볼 권한을 잃었다. 보관했거나 이미 막힌 것은 그대로 두고 false다.
+    fun block(id: ProjectId, reason: String): Boolean = checkNotNull(
+        transactionTemplate.execute {
+            val state: ProjectState = lock(id).state
+            if (state == ProjectState.BLOCKED || state == ProjectState.ARCHIVED) return@execute false
+            move(id, ProjectState.BLOCKED, "BLOCK", detail = reason, by = null, blockedReason = reason)
+            true
+        },
+    )
+
+    // 권한을 되찾은 것을 확인했다. 사람이 다시 시작할 때까지 일을 맡지 않는다.
+    fun unblock(id: ProjectId, by: UserId) = transactionTemplate.executeWithoutResult {
+        val project: Project = lock(id)
+        if (project.state != ProjectState.BLOCKED) throw ProjectStateException(project.state)
+        move(id, if (project.activeRevisionId == null) ProjectState.DRAFT else ProjectState.PAUSED, "UNBLOCK", detail = "권한을 되찾았다", by)
+    }
+
+    private fun lock(id: ProjectId, expectedVersion: Int? = null): Project {
+        val project: Project = projectRepository.lock(id) ?: throw ProjectNotFoundException()
+        if (expectedVersion != null && project.version != expectedVersion) throw ProjectChangedException()
+        return project
+    }
+
+    private fun move(id: ProjectId, next: ProjectState, action: String, detail: String, by: UserId?, blockedReason: String? = null) = transactionTemplate.executeWithoutResult {
+        val now: ProjectState = lock(id).state
+        if (!now.canMoveTo(next)) throw ProjectStateException(now)
+        projectRepository.move(id, next, blockedReason)
+        auditRepository.append(action, detail, Instant.now(clock), by, id)
+    }
+}
