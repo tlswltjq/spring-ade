@@ -55,8 +55,8 @@ class ConflictFixStarter(
         val last: AutoMergeState? = autoMergeRepository.find(task.id)
         // 병합을 시켰거나 했는데 앞에서 읽은 PR이 아직 그전의 것일 수 있다. 서버가 병합했다는 기록을 지우지 않는다.
         if (last?.status == AutoMergeStatus.MERGING || last?.status == AutoMergeStatus.MERGED) return
-        // 다른 까닭으로 사람에게 넘긴 PR은 기다리는 동안에도 그대로 보여 준다.
-        if (status == AutoMergeStatus.WAITING && last?.status == AutoMergeStatus.HELD && last.reason != AutoMergeState.CONFLICTED) return
+        // 다른 까닭으로 사람에게 넘긴 PR은 기다리는 동안에도 그대로 보여 준다. 앞의 commit을 보고 넘긴 것이면 새로 적는다.
+        if (status == AutoMergeStatus.WAITING && last?.status == AutoMergeStatus.HELD && last.headCommit == now.headCommit && last.reason != AutoMergeState.CONFLICTED) return
         // 바뀐 것이 없어도 적는다. 오래 적지 않은 PR은 GitHub에서 읽지 못한 것으로 본다(InboxRepository).
         val at: Instant = Instant.now(clock)
         val headSince: Instant = last?.takeIf { it.headCommit == now.headCommit }?.headSince ?: at

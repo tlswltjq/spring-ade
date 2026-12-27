@@ -18,6 +18,7 @@ class GoalProgressReader(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val autoMergeRepository: AutoMergeRepository,
+    private val taskFixReader: TaskFixReader,
     private val goalQuestions: GoalQuestions,
     private val clock: Clock,
 ) {
@@ -87,10 +88,12 @@ class GoalProgressReader(
         if (task.status == TaskStatus.CANCELED) return "고치기를 취소했습니다."
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
         if (!policy.enabled) return policy.haltedReason ?: "자동 병합이 꺼져 있어 직접 병합해야 합니다."
-        val since: Instant = listOfNotNull(state?.headSince ?: task.updatedAt, movedAt).max()
+        val pushedAt: Instant? = taskFixReader.findAll(task.id).filter { it.result == FixResult.PUSHED }.mapNotNull { it.finishedAt }.maxOrNull()
+        val since: Instant = listOfNotNull(state?.headSince ?: task.updatedAt, movedAt, pushedAt).max()
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         return when {
-            state?.status == AutoMergeStatus.HELD -> state.reason ?: "사람이 봐야 합니다."
+            // 넘긴 뒤에 사람이 "/ade"로 시켜 고쳤으면 앞의 commit을 보고 적은 것이다. 새 commit을 보고 다시 적는다.
+            state?.status == AutoMergeStatus.HELD && pushedAt?.isAfter(state.updatedAt) != true -> state.reason ?: "사람이 봐야 합니다."
             // 자동 병합은 고칠 것이 아니라고 본 뒤에야 이렇게 적는다(PullRequestTracker). CI가 오래 돌다 막 실패했으면 아직 적지 않았다.
             pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMergeJudge.CI_FAILED) -> "CI가 실패했고, 스스로 더 고치지 않습니다."
             isPast(STALE) -> "오래 움직이지 않았습니다. ${state?.reason.orEmpty()}".trim()

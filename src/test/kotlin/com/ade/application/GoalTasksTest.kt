@@ -16,6 +16,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeState
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.Goal
@@ -26,6 +27,7 @@ import com.ade.domain.GoalDesk
 import com.ade.domain.GoalHold
 import com.ade.domain.GoalNotRunnableException
 import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalProgressReader
 import com.ade.domain.GoalQuestions
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalSpending
@@ -91,6 +93,7 @@ class GoalTasksTest(
     @param:Autowired private val goalDesk: GoalDesk,
     @param:Autowired private val goalStopper: GoalStopper,
     @param:Autowired private val goalQuestions: GoalQuestions,
+    @param:Autowired private val goalProgressReader: GoalProgressReader,
     @param:Autowired private val goalSpending: GoalSpending,
     @param:Autowired private val goalAutoMerge: GoalAutoMerge,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
@@ -518,6 +521,83 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("충돌을 막 풀었는데 읽어 둔 PR이 그전의 것이면 사람에게 넘기지 않고 다시 읽는다. 끝내 그대로면 넘긴다")
+    fun waitsForPushedCommit() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        conflicted += 1
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track()
+        assertEquals("QUEUED", status(task))
+        // 앞의 commit을 읽은 뒤에 다 풀었다.
+        pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
+        trackPullRequests.execute()
+        assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        // GitHub의 답이 늦어도 같다.
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        // 옛 commit의 실패한 CI를 고치지도 않는다.
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+        assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
+        ciRuns.status = { CiStatus.PASSED }
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 1 hour").update()
+        track()
+        assertEquals("HELD ${AutoMergeState.CONFLICTED}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("PR을 읽는 사이에 충돌이 없어져 풀기를 그만뒀으면, 읽어 둔 충돌을 보고 사람에게 넘기지 않는다")
+    fun waitsAfterDroppedFix() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        conflicted += 1
+        track()
+        assertEquals("QUEUED", status(task))
+        pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
+        trackPullRequests.execute()
+        assertEquals(listOf("CONFLICT ${commit(1)} DROPPED"), fixes(task))
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
+    @DisplayName("사람에게 넘긴 PR을 사람이 시켜 고쳤으면, 새 commit을 다시 보기 전까지 앞에서 넘긴 까닭으로 Goal이 묻지 않는다")
+    fun forgetsHeldAfterFix() {
+        val goal: Goal = goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        ciRuns.status = { CiStatus.STOPPED }
+        val task: TaskId = open(1)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD CI가 취소됐거나"), autoMerge(task))
+        assertEquals("PERSON", progress(goal))
+        // 넘긴 지 오래됐어도 방금 고친 것은 오래 멈춘 것이 아니다.
+        jdbcClient.sql("update auto_merge set head_since = head_since - interval 5 hour").update()
+
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", OPERATOR), "/ade 다시 해 줘", Instant.now())
+        changedAt[1] = Instant.now()
+        track()
+        assertEquals("QUEUED RUNNING", "${status(task)} ${progress(goal)}")
+        runNextTask.execute()
+        assertEquals(listOf("REVIEW ${commit(1)} PUSHED"), fixes(task))
+        assertTrue(autoMerge(task).startsWith("HELD "), autoMerge(task))
+        assertEquals("PR_OPENED RUNNING", "${status(task)} ${progress(goal)}")
+
+        // 새 commit도 넘겼으면 묻는다.
+        push(1)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD CI가 취소됐거나"), autoMerge(task))
+        assertEquals("PERSON", progress(goal))
+    }
+
+    @Test
     @DisplayName("CI가 멈춘 PR의 충돌도 하나씩 푼다. 사람에게 넘긴 PR은 기다리는 동안에도 그대로 두고, 멈춘 Goal의 PR은 기다리지 않고 넘긴다")
     fun keepsHeldWhileWaiting() {
         val goals: List<Goal> = (1..3).map { goalWithIssues(it) }
@@ -535,6 +615,10 @@ class GoalTasksTest(
         assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
         assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
         assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
+        // 그사이 새 commit이 더해졌으면 앞의 commit을 보고 넘긴 까닭은 지운다.
+        push(tasks.indexOf(waiting.single()) + 1)
+        track()
+        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(waiting.single()))
     }
 
     @Test
@@ -714,6 +798,9 @@ class GoalTasksTest(
             conflicted = if (number in calculating) null else number in conflicted, isDraft = false, "main", Mergeability.READY, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { isMerged },
         )
     }
+
+    // Goal의 하나뿐인 이슈가 어디까지 왔는지.
+    private fun progress(goal: Goal): String = goalProgressReader.read(goal).single().state.name
 
     private fun read(id: TaskId): Task = checkNotNull(taskRepository.find(id))
 

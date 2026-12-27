@@ -22,6 +22,7 @@ class PullRequestTracker(
     private val pullRequests: PullRequests,
     private val ciRuns: CiRuns,
     private val taskReader: TaskReader,
+    private val taskFixReader: TaskFixReader,
     private val ciFixStarter: CiFixStarter,
     private val reviewFixStarter: ReviewFixStarter,
     private val conflictFixStarter: ConflictFixStarter,
@@ -68,11 +69,19 @@ class PullRequestTracker(
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
+        if (isBeforePush(task, now)) return
         // 충돌한 PR에는 GitHub Actions가 돌지 않는다. 풀면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (conflictFixStarter.start(task, now, conflicted)) return
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
-        if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
+        // PR을 읽기 전에 하던 일이 있었으면 그사이 끝났어도 다음에 본다. 이미 푼 충돌을 보고 사람에게 넘기게 된다.
+        if (task.status == TaskStatus.PR_OPENED && status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
+    }
+
+    // 서버가 commit을 더했는데 GitHub가 아직 그전의 PR을 답했다. 이미 고친 것을 보고 또 고치거나 사람에게 넘기지 않게 다음에 본다.
+    // 사람이 그 commit으로 되돌렸을 수도 있어 끝없이 기다리지는 않는다.
+    private fun isBeforePush(task: Task, now: PullRequestSnapshot): Boolean = taskFixReader.findAll(task.id).any {
+        it.result == FixResult.PUSHED && it.headCommit == now.headCommit && it.finishedAt?.isAfter(Instant.now(clock).minus(PUSH_LIMIT)) == true
     }
 
     // GitHub에서 읽은 지금의 PR과, 충돌하는지.
@@ -121,5 +130,8 @@ class PullRequestTracker(
     companion object {
         // 한 번에 읽는 수. 1분마다 읽으면 GitHub의 요청 한도(한 시간에 5,000번)를 넘지 않는다. PR마다 두세 번 부르고, 댓글이 바뀌었을 때만 세 번쯤 더 부른다.
         private const val BATCH = 20
+
+        // push한 commit이 GitHub의 PR에 보이기를 기다리는 시간. 대개 몇 초면 보인다.
+        private val PUSH_LIMIT: Duration = Duration.ofMinutes(5)
     }
 }
