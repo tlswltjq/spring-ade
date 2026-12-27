@@ -15,13 +15,13 @@ import tools.jackson.databind.json.JsonMapper
 class AnalysisToolsTest {
     private val json: JsonMapper = JsonMapper.builder().build()
     private val snapshots = FakeRepositorySnapshots()
-    private val snapshot = RepositorySnapshot("octo/sample", FakeRepositorySnapshots.COMMIT)
+    private val snapshot = RepositorySnapshot(RepositoryRef("octo/sample"), FakeRepositorySnapshots.COMMIT)
     private var findIssue: (Int) -> Issue? = { null }
     private val tools = AnalysisTools(
         snapshots,
         object : IssueReader {
-            override fun find(repo: String, number: Int): Issue? {
-                assertEquals("octo/sample", repo)
+            override fun find(repository: RepositoryRef, number: Int): Issue? {
+                assertEquals("octo/sample", repository.name)
                 return findIssue(number)
             }
         },

@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class ChangeVerifier(
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val workspaceManager: WorkspaceManager,
     private val agentContainers: AgentContainers,
     private val checkRunner: CheckRunner,
@@ -33,7 +33,7 @@ class ChangeVerifier(
         var editedFiles: List<String> = emptyList()
         var unresolved: List<String> = emptyList()
         val failed: FailedCheck? = try {
-            val repository: TargetRepository = targetRepositories.get(task.repo)
+            val repository: TargetRepository = projectCatalog.getFor(task)
             changedFiles = workspaceManager.changedFiles(task)
             editedFiles = workspaceManager.editedFiles(task)
             // 표시가 남은 파일로는 검증해 볼 것이 없다. agent가 답만 했으면 충돌도 그대로 두고 push하지 않는다.

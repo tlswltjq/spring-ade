@@ -2,7 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeProperties
 import com.ade.domain.ResourceType
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.CommandLine
 import com.ade.storage.DockerAgentContainers
@@ -36,7 +36,7 @@ class DockerCheckTest(
     @AfterEach
     fun cleanUp() {
         // 저장소를 위해 만든 image, proxy, network와 그 volume.
-        DockerAgentContainers(testContainerSettings(volume), TargetRepositories(emptyList()), WorkspaceRoot(temp.resolve("ade"))).removeUnused()
+        DockerAgentContainers(testContainerSettings(volume), LocalProjectCatalog(emptyList()), WorkspaceRoot(temp.resolve("ade"))).removeUnused()
         docker.run(temp, "volume", "ls", "--quiet", "--filter", "name=$volume").lines().filter { it.isNotBlank() }.forEach { docker.run(temp, "volume", "rm", "--force", it) }
     }
 
@@ -107,7 +107,7 @@ class DockerCheckTest(
             // 켜진 뒤의 첫 요청을 받아 둔다.
             docker.run(temp, "exec", proxy, "bash", "-c", "for i in {1..50}; do healthy.sh 2> /dev/null && exit; sleep 0.2; done; exit 1")
             val root: Path = Files.createDirectories(temp.resolve("ade"))
-            val containers = DockerAgentContainers(testContainerSettings(volume, proxy = proxy), TargetRepositories(emptyList()), WorkspaceRoot(root))
+            val containers = DockerAgentContainers(testContainerSettings(volume, proxy = proxy), LocalProjectCatalog(emptyList()), WorkspaceRoot(root))
 
             val found: List<String> = ContainerProbe(root, containers, 3306, ProbeTargets()).run(testRuntime()).filter { it.level == Level.FAIL }.map { it.message }
 
@@ -123,7 +123,7 @@ class DockerCheckTest(
         // Docker의 기본 network는 밖으로도, 이 컴퓨터로도 열려 있다. 그 앞의 점검은 이런 network를 거절하므로 바로 띄운다.
         val root: Path = Files.createDirectories(temp.resolve("ade"))
         val settings = testContainerSettings(volume, network = "bridge")
-        val containers = DockerAgentContainers(settings, TargetRepositories(emptyList()), WorkspaceRoot(root))
+        val containers = DockerAgentContainers(settings, LocalProjectCatalog(emptyList()), WorkspaceRoot(root))
         val gateway: String = docker.run(temp, "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").trim()
 
         val found: List<String> = ServerSocket(0).use { host ->
@@ -142,7 +142,7 @@ class DockerCheckTest(
         docker.run(Files.createDirectories(temp.resolve("image")).also { it.resolve("Dockerfile").writeText("FROM ade-agent\nENTRYPOINT []\n") }, "build", "--quiet", "--tag", image, ".")
         try {
             val containers = DockerAgentContainers(
-                testContainerSettings(volume), TargetRepositories(emptyList()), WorkspaceRoot(temp.resolve("ade")),
+                testContainerSettings(volume), LocalProjectCatalog(emptyList()), WorkspaceRoot(temp.resolve("ade")),
             )
             Files.createDirectories(temp.resolve("ade"))
 

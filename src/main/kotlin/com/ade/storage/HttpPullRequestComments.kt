@@ -1,11 +1,11 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.GitHubConnection
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PullRequestComments
 import com.ade.domain.Remark
 import com.ade.domain.RemarkedLine
+import com.ade.domain.RepositoryRef
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
 import org.springframework.core.ParameterizedTypeReference
@@ -16,24 +16,24 @@ import org.springframework.web.client.RestClient
 @Component
 @ConditionalOnWorker
 class HttpPullRequestComments(
-    gitHubConnection: GitHubConnection,
+    private val gitHub: GitHubApi,
 ) : PullRequestComments {
-    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
 
-    override fun findAll(repo: String, number: Int): List<Remark> {
+    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> {
+        val rest: RestClient = gitHub.open(repository).rest
         // review를 먼저 읽는다. 그사이 제출한 review의 줄 댓글은 짝이 없어 빠지고, 다음에 함께 읽는다.
-        val reviews: List<ReviewJson> = restClient.getAll("/repos/$repo/pulls/$number/reviews", object : ParameterizedTypeReference<List<ReviewJson>>() {}).filter { it.submittedAt != null }
+        val reviews: List<ReviewJson> = rest.getAll("/pulls/$number/reviews", object : ParameterizedTypeReference<List<ReviewJson>>() {}).filter { it.submittedAt != null }
         val submittedAt: Map<Long, Instant?> = reviews.associate { it.id to it.submittedAt }
-        val lines: List<Remark> = restClient.getAll("/repos/$repo/pulls/$number/comments", object : ParameterizedTypeReference<List<LineCommentJson>>() {}).mapNotNull {
+        val lines: List<Remark> = rest.getAll("/pulls/$number/comments", object : ParameterizedTypeReference<List<LineCommentJson>>() {}).mapNotNull {
             val writtenAt: Instant = (if (it.reviewId == null) it.createdAt else submittedAt[it.reviewId]) ?: return@mapNotNull null
             Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), writtenAt, RemarkedLine(it.path, it.line, it.diffHunk))
         }
         return (reviews.filter { !it.body.isNullOrBlank() }.map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), checkNotNull(it.submittedAt)) } +
             lines +
-            comments(repo, number).map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), it.createdAt) }).sortedBy { it.writtenAt }
+            comments(rest, number).map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), it.createdAt) }).sortedBy { it.writtenAt }
     }
 
-    private fun comments(repo: String, number: Int): List<CommentJson> = restClient.getAll("/repos/$repo/issues/$number/comments", object : ParameterizedTypeReference<List<CommentJson>>() {})
+    private fun comments(rest: RestClient, number: Int): List<CommentJson> = rest.getAll("/issues/$number/comments", object : ParameterizedTypeReference<List<CommentJson>>() {})
 
     // 지워진 계정이면 user가 없다.
     private fun author(user: UserJson?, association: String): IssueAuthor = IssueAuthor(user?.login ?: "ghost", association)

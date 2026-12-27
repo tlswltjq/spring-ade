@@ -4,7 +4,7 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
@@ -379,7 +379,7 @@ class DockerAgentContainersTest(
     private fun containers(root: String, image: String = "ade-agent", network: String = "ade-agent", proxy: String = "ade-proxy") = DockerAgentContainers(
         testContainerSettings(volumes, network, proxy, concurrency = 3),
         // image는 저장소마다 다를 수 있다. 하나라도 없으면 worker를 켜지 못한다.
-        TargetRepositories(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", testRuntime(it), checks = emptyList()) }),
+        LocalProjectCatalog(listOf("ade-agent", image).mapIndexed { index, it -> TargetRepository("octo/sample$index", "main", testRuntime(it), checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),
     )
 

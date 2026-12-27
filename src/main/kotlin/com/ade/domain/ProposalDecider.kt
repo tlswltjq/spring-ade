@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component
 class ProposalDecider(
     private val analysisReader: AnalysisReader,
     private val analysisRepository: AnalysisRepository,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
     private val taskRepository: TaskRepository,
@@ -33,7 +33,7 @@ class ProposalDecider(
         if (record.unanswered) throw QuestionsUnansweredException()
         if (chosenInstruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
 
-        val repository: TargetRepository = targetRepositories.get(analysis.repo)
+        val repository: TargetRepository = projectCatalog.getReady(analysis.repository)
         val order = TaskOrder(repository, analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(repository, agentName), after ?: findPriorTask(record, found))
         val same: Boolean = chosenScope == found.proposal.scope && (instruction == null || instruction == found.proposal.instruction)
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED

@@ -1,11 +1,11 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.GitHubConnection
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
+import com.ade.domain.RepositoryRef
 import com.ade.domain.Task
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
@@ -19,21 +19,20 @@ import tools.jackson.databind.JsonNode
 @Component
 @ConditionalOnWorker
 class HttpPullRequests(
-    gitHubConnection: GitHubConnection,
+    private val gitHubApi: GitHubApi,
 ) : PullRequests {
-    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
 
     override fun find(task: Task): String? {
-        val owner: String = task.repo.substringBefore('/')
         val found: List<PullRequestJson> = callGitHub {
-            restClient.get().uri("/repos/${task.repo}/pulls?state=all&per_page=1&head={head}", "$owner:${task.branchName}")
+            val gitHub: RepositoryApi = gitHubApi.open(task.repository)
+            gitHub.rest.get().uri("/pulls?state=all&per_page=1&head={head}", "${gitHub.name.substringBefore('/')}:${task.branchName}")
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<PullRequestJson>>() {}) }
         }
         return found.firstOrNull()?.htmlUrl
     }
 
-    override fun open(task: Task, title: String, body: String): String = restClient.post()
-        .uri("/repos/${task.repo}/pulls")
+    override fun open(task: Task, title: String, body: String): String = gitHubApi.open(task.repository).rest.post()
+        .uri("/pulls")
         .contentType(MediaType.APPLICATION_JSON)
         .body(NewPullRequestJson(title, head = task.branchName, base = task.baseBranch, body = body))
         .exchange { _, response ->
@@ -42,9 +41,9 @@ class HttpPullRequests(
         }
         .htmlUrl
 
-    override fun read(repo: String, number: Int): PullRequestSnapshot {
+    override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot {
         val found: PullRequestDetailJson = callGitHub {
-            restClient.get().uri("/repos/$repo/pulls/$number")
+            gitHubApi.open(repository).rest.get().uri("/pulls/$number")
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<PullRequestDetailJson>() {}) }
         }
         val state: PullRequestState = when {
@@ -56,10 +55,11 @@ class HttpPullRequests(
     }
 
     // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
-    override fun countPersonCommits(repo: String, number: Int): Int {
+    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int {
+        val rest: RestClient = gitHubApi.open(repository).rest
         val commits: MutableList<CommitJson> = mutableListOf()
         do {
-            val page: List<CommitJson> = restClient.get().uri("/repos/$repo/pulls/$number/commits?per_page=$PAGE_SIZE&page=${commits.size / PAGE_SIZE + 1}")
+            val page: List<CommitJson> = rest.get().uri("/pulls/$number/commits?per_page=$PAGE_SIZE&page=${commits.size / PAGE_SIZE + 1}")
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<CommitJson>>() {}) }
             commits += page
         } while (page.size == PAGE_SIZE)

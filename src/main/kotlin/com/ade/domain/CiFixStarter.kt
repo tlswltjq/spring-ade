@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component
 class CiFixStarter(
     private val taskFixRepository: TaskFixRepository,
     private val ciRuns: CiRuns,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val fixStarter: FixStarter,
     private val policy: FixPolicy,
     private val missingLogs: MissingLogs,
@@ -19,7 +19,7 @@ class CiFixStarter(
         // 앞의 일을 하는 중이거나, 고치지 못해 사람을 기다린다.
         if (task.status != TaskStatus.PR_OPENED) return
         // 설정에서 뺀 저장소는 더 고치지 않는다.
-        if (targetRepositories.find(task.repo) == null) return
+        if (projectCatalog.findFor(task) == null) return
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         // 그만둔 것은 고친 것이 아니다. 백업에서 되살릴 때 그만둔 것은 commit이 그대로다.
         if (fixes.any { it.result != FixResult.DROPPED && it.cause is FixCause.CiFailure && it.headCommit == failedCommit }) return
@@ -27,7 +27,7 @@ class CiFixStarter(
         if (fixes.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
 
         if (missingLogs.isRecent(task.id, failedCommit)) return
-        val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repo, failedCommit)
+        val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repository, failedCommit)
         // 그사이 CI를 다시 돌렸다. 끝나면 다시 본다.
         if (jobs.isEmpty()) return
         // 로그가 하나도 없으면 agent가 볼 것이 없다. runner가 도중에 사라진 것이면 코드의 잘못도 아니다. 나중에 로그가 생기면 그때 시작한다.

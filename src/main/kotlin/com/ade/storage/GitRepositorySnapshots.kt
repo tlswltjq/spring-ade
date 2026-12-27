@@ -23,9 +23,9 @@ class GitRepositorySnapshots(
     // GitHub에 연결하지 않으므로 token을 넣지 않는다. 오류 출력을 읽으므로 번역하지 않게 한다.
     private val git = CommandLine("git", Duration.ofMinutes(1), mapOf("LC_ALL" to "C"))
 
-    override fun take(repository: TargetRepository): RepositorySnapshot = clones.locking(repository.name) {
-        val base: String = clones.fetch(repository.name, repository.baseBranch)
-        RepositorySnapshot(repository.name, git.run(clones.path(repository.name), "rev-parse", "--verify", "$base^{commit}").trim())
+    override fun take(repository: TargetRepository): RepositorySnapshot = clones.locking(repository.ref) {
+        val base: String = clones.fetch(repository.ref, repository.baseBranch)
+        RepositorySnapshot(repository.ref, git.run(clones.path(repository.ref), "rev-parse", "--verify", "$base^{commit}").trim())
     }
 
     override fun find(snapshot: RepositorySnapshot, path: String): RepositoryEntry? = findObject(snapshot, path)?.entry
@@ -38,7 +38,7 @@ class GitRepositorySnapshots(
     override fun read(snapshot: RepositorySnapshot, path: String): String {
         val file: GitObject? = findObject(snapshot, path)
         require(file?.entry?.type == EntryType.FILE) { "읽을 수 있는 파일이 아니다" }
-        return git.run(clones.path(snapshot.repo), "cat-file", "blob", file.id)
+        return git.run(clones.path(snapshot.repository), "cat-file", "blob", file.id)
     }
 
     override fun search(snapshot: RepositorySnapshot, directory: String, text: String, limit: Int): Limited<LineMatch> {
@@ -46,7 +46,7 @@ class GitRepositorySnapshots(
         // 이 컴퓨터의 설정이 색이나 열 번호를 넣거나 submodule 안까지 보게 하지 않는다. 1로 끝나면 찾은 것이 없는 것이다.
         val output: CommandOutput = try {
             git.runBounded(
-                clones.path(snapshot.repo),
+                clones.path(snapshot.repository),
                 "grep", "--no-color", "--no-column", "--no-recurse-submodules", "--full-name", "-F", "-I", "-n", "-z", "-f", "-", tree,
                 input = "$text\n", maxBytes = MAX_SEARCH_BYTES, successCodes = setOf(0, 1),
             )
@@ -87,7 +87,7 @@ class GitRepositorySnapshots(
     // 폴더의 git object id. 폴더가 아니면 null이다. git은 폴더의 내용만 따라가므로 symbolic link나 submodule의 아래는 없는 것으로 나온다.
     private fun findTree(snapshot: RepositorySnapshot, directory: String): String? {
         if (directory.isNotEmpty() && pathProblem(directory) != null) return null
-        val output: String = git.run(clones.path(snapshot.repo), "cat-file", "--batch-check", input = "${snapshot.commit}:$directory\n")
+        val output: String = git.run(clones.path(snapshot.repository), "cat-file", "--batch-check", input = "${snapshot.commit}:$directory\n")
         // "<id> tree <크기>" 또는 "<넣은 이름> missing"
         return TREE.matchEntire(output.trim())?.groupValues?.get(1)
     }
@@ -97,7 +97,7 @@ class GitRepositorySnapshots(
 
     private fun listTree(snapshot: RepositorySnapshot, tree: String, directory: String, recursive: Boolean): Limited<GitObject> {
         val options: Array<String> = if (recursive) arrayOf("-r", "-l", "-z") else arrayOf("-l", "-z")
-        val output: CommandOutput = git.runBounded(clones.path(snapshot.repo), "ls-tree", *options, tree, maxBytes = MAX_LIST_BYTES)
+        val output: CommandOutput = git.runBounded(clones.path(snapshot.repository), "ls-tree", *options, tree, maxBytes = MAX_LIST_BYTES)
         // "<mode> <종류> <id> <크기> TAB 경로 NUL"이 이어진다. 마지막 NUL의 뒤는 비었거나 상한에서 잘린 것이다.
         val objects: List<GitObject> = output.text.split('\u0000').dropLast(1).map { record ->
             val (mode: String, _, id: String, size: String) = record.substringBefore('\t').split(SPACES)

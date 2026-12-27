@@ -48,10 +48,10 @@ class PullRequestTracker(
 
     private fun track(known: PullRequest) {
         val task: Task = taskReader.read(known.taskId)
-        val now: PullRequestSnapshot = pullRequests.read(task.repo, known.number)
+        val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
         // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
-        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repo)
+        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repository)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
@@ -59,8 +59,8 @@ class PullRequestTracker(
         trackCi(task, now.headCommit, ciStatus)
     }
 
-    private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, repo: String) {
-        val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repo, known.number)
+    private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, repository: RepositoryRef) {
+        val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repository, known.number)
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, conflicted, personCommits)
             if (now.endedAt != null && now.state != known.state) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
@@ -70,7 +70,7 @@ class PullRequestTracker(
     // 지금의 마지막 commit만 본다. 앞의 commit에서 늦게 끝난 CI에는 움직이지 않는다.
     // 통과한 뒤에도 본다. 같은 commit에서 다른 workflow가 나중에 돌기도 한다.
     private fun trackCi(task: Task, headCommit: String, known: CiStatus?) {
-        val status: CiStatus? = ciRuns.readStatus(task.repo, headCommit)
+        val status: CiStatus? = ciRuns.readStatus(task.repository, headCommit)
         if (status != known) transactionTemplate.executeWithoutResult { pullRequestRepository.updateCi(task.id, status) }
         if (status == CiStatus.FAILED) ciFixStarter.start(task, headCommit)
     }

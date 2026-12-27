@@ -7,19 +7,19 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnWorker
 class PromptWriter(
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val issueReader: IssueReader,
 ) {
     // fix가 있으면 이슈의 일이 아니라 이미 연 PR을 고치는 일을 시킨다. 이슈는 배경으로 넣는다.
     // checkFailure가 있으면 앞의 시도가 고친 것을 이어받아 실패한 검증을 고치게 한다.
     fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null): String {
-        val issue: Issue = issueReader.find(task.repo, task.issueNumber)
+        val issue: Issue = issueReader.find(task.repository, task.issueNumber)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         }
         val references: List<Issue> = referencedNumbers(task.repo, issue)
-            .mapNotNull { issueReader.find(task.repo, it) }
+            .mapNotNull { issueReader.find(task.repository, it) }
             .filter { it.author.trusted }
 
         return buildString {
@@ -73,7 +73,7 @@ class PromptWriter(
         "# 충돌은 풀지 않는다\n\n이 PR은 기준 branch `${task.baseBranch}`와 충돌한다. submodule이 충돌해 서버가 합치지 못했고, 여기서는 풀 수 없다. 마지막 응답에 submodule이 충돌해 사람이 직접 합쳐야 한다고 적는다. 그 밖에 시킨 것이 있으면 한다.\n"
 
     private fun rules(task: Task): String {
-        val repository: TargetRepository = targetRepositories.get(task.repo)
+        val repository: TargetRepository = projectCatalog.getFor(task)
         return """
         GitHub 저장소 ${task.repo}의 작업을 하나 맡는다. 지금 폴더가 그 저장소이고, 기준 branch는 ${task.baseBranch}다.
 

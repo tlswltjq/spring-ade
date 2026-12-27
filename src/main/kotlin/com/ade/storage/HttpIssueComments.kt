@@ -1,11 +1,11 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
-import com.ade.domain.GitHubConnection
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComments
 import com.ade.domain.PostedComment
 import com.ade.domain.Remark
+import com.ade.domain.RepositoryRef
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.net.URI
 import java.time.Instant
@@ -18,18 +18,18 @@ import org.springframework.web.client.RestClient
 @Component
 @ConditionalOnWorker
 class HttpIssueComments(
-    gitHubConnection: GitHubConnection,
+    private val gitHub: GitHubApi,
 ) : IssueComments {
-    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
 
     // 저장소에 한 번만 묻는다. 이슈마다 묻지 않는다.
     // 읽는 사이에 누가 앞의 댓글을 고치거나 지우면 뒤의 것이 한 칸씩 당겨져, 쪽 번호로 이어 읽으면 하나를 놓친다. 마지막으로 읽은 때부터 이어 읽는다.
-    override fun findSince(repo: String, since: Instant): List<PostedComment> {
+    override fun findSince(repository: RepositoryRef, since: Instant): List<PostedComment> {
+        val rest: RestClient = gitHub.open(repository).rest
         val found: MutableMap<String, CommentJson> = linkedMapOf()
         var from: Instant = since
         var number = 1
         do {
-            val page: List<CommentJson> = restClient.getPage("/repos/$repo/issues/comments?since=$from&sort=updated&direction=asc&", number, LIST)
+            val page: List<CommentJson> = rest.getPage("/issues/comments?since=$from&sort=updated&direction=asc&", number, LIST)
             // 그사이 고쳤으면 새것을 뒤에 둔다.
             page.forEach {
                 found.remove(it.htmlUrl)
@@ -50,15 +50,15 @@ class HttpIssueComments(
         }
     }
 
-    override fun currentTime(repo: String): Instant = restClient.get().uri("/repos/$repo").exchange { _, response ->
+    override fun currentTime(repository: RepositoryRef): Instant = gitHub.open(repository).rest.get().uri("").exchange { _, response ->
         check(response.statusCode.value() == 200) { "status=${response.statusCode}" }
         Instant.ofEpochMilli(response.headers.date).also { check(it.isAfter(Instant.EPOCH)) { "응답에 시각이 없다" } }
     }
 
-    override fun contains(repo: String, number: Int, mark: String): Boolean = restClient.getAll("/repos/$repo/issues/$number/comments", LIST).any { mark in it.body.orEmpty() }
+    override fun contains(repository: RepositoryRef, number: Int, mark: String): Boolean = gitHub.open(repository).rest.getAll("/issues/$number/comments", LIST).any { mark in it.body.orEmpty() }
 
-    override fun write(repo: String, number: Int, body: String) {
-        restClient.post().uri("/repos/$repo/issues/$number/comments").contentType(MediaType.APPLICATION_JSON).body(mapOf("body" to body)).exchange { _, response ->
+    override fun write(repository: RepositoryRef, number: Int, body: String) {
+        gitHub.open(repository).rest.post().uri("/issues/$number/comments").contentType(MediaType.APPLICATION_JSON).body(mapOf("body" to body)).exchange { _, response ->
             check(response.statusCode.value() == 201) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
         }
     }

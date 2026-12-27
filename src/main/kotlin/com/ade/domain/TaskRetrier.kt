@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class TaskRetrier(
     private val taskReader: TaskReader,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val taskMover: TaskMover,
     private val taskSequencer: TaskSequencer,
     private val taskRepository: TaskRepository,
@@ -20,7 +20,7 @@ class TaskRetrier(
         // 실행 중인 작업도 QUEUED로 옮길 수 있다(InterruptedTaskRecoverer). 그래서 여기서 따로 막는다.
         if (task.status != TaskStatus.FAILED && task.status != TaskStatus.CANCELED) throw TaskNotRetryableException()
         // 접수한 뒤 설정에서 뺀 저장소일 수 있다.
-        targetRepositories.get(task.repo)
+        projectCatalog.getFor(task)
         try {
             // 사람이 다시 시켰으므로 쓴 금액을 새로 센다.
             val retried: Task = taskMover.move(task, TaskStatus.QUEUED)

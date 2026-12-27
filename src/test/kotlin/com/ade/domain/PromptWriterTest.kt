@@ -13,8 +13,8 @@ class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
     private val read: MutableList<Int> = mutableListOf()
     private val issueReader = object : IssueReader {
-        override fun find(repo: String, number: Int): Issue? {
-            assertEquals("octo/sample", repo)
+        override fun find(repository: RepositoryRef, number: Int): Issue? {
+            assertEquals("octo/sample", repository.name)
             read += number
             return issues[number]
         }
@@ -195,7 +195,7 @@ class PromptWriterTest {
         IssueComment(body, IssueAuthor("someone", association), Instant.EPOCH)
 
     private fun promptWriter(runtime: AgentRuntime, checks: List<Check> = emptyList()) =
-        PromptWriter(TargetRepositories(listOf(TargetRepository("octo/sample", "develop", runtime, checks))), issueReader)
+        PromptWriter(LocalProjectCatalog(listOf(TargetRepository("octo/sample", "develop", runtime, checks))), issueReader)
 
     private fun task(scope: String? = null, instruction: String? = null): Task = Task(
         TaskId("tsk_1"), "octo/sample", 12, scope, instruction, "agent", "develop", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,

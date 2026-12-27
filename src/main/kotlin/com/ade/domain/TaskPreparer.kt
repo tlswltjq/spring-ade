@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnWorker
 class TaskPreparer(
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val promptWriter: PromptWriter,
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
@@ -18,7 +18,7 @@ class TaskPreparer(
 ) {
     fun prepare(claimed: ClaimedTask, assignment: AgentAssignment): AgentJob {
         // 접수한 뒤에 서버를 다시 켜면 설정이 바뀌었을 수 있다.
-        val repository: TargetRepository = targetRepositories.find(claimed.task.repo)
+        val repository: TargetRepository = projectCatalog.findFor(claimed.task)
             ?: throw TaskPreparationException("설정(ade.repositories)에서 빠진 저장소입니다.")
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }

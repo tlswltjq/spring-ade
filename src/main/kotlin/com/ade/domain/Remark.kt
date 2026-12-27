@@ -57,5 +57,5 @@ class RemarkedLine(
 // PR에 쓴 글. 호출은 storage의 구현이 한다. 테스트에서는 가짜 구현을 쓴다.
 interface PullRequestComments {
     // PR에 쓴 글 모두. 아직 제출하지 않은 review는 뺀다. 쓴 차례대로다.
-    fun findAll(repo: String, number: Int): List<Remark>
+    fun findAll(repository: RepositoryRef, number: Int): List<Remark>
 }

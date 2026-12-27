@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class IssueRequestSubmitter(
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val issueComments: IssueComments,
     private val issueRequestRepository: IssueRequestRepository,
     private val restorationRepository: RestorationRepository,
@@ -29,7 +29,7 @@ class IssueRequestSubmitter(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun submitAll() = targetRepositories.all.forEach {
+    fun submitAll() = projectCatalog.findReady().forEach {
         try {
             submitAll(it)
         } catch (e: Exception) {
@@ -42,7 +42,7 @@ class IssueRequestSubmitter(
     private fun submitAll(repository: TargetRepository) {
         val watch: IssueWatch = issueRequestRepository.findWatch(repository.name)
             ?: return startWatch(repository)
-        val comments: List<PostedComment> = issueComments.findSince(repository.name, watch.readUntil.minus(OVERLAP))
+        val comments: List<PostedComment> = issueComments.findSince(repository.ref, watch.readUntil.minus(OVERLAP))
         // 하나가 안 돼도 나머지를 한다. 안 된 것이 있으면 다음에 다시 읽는다.
         val failed: MutableSet<Int> = mutableSetOf()
         priorFirst(comments.filter { isNewRequest(it, watch) }).forEach {
@@ -70,7 +70,7 @@ class IssueRequestSubmitter(
     // 처음 보는 저장소면 지금부터 본다. 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다.
     // 댓글을 쓴 때와 견주므로 GitHub의 시계로 적는다. 이 컴퓨터의 시계가 빠르면 그사이의 댓글을 놓친다.
     private fun startWatch(repository: TargetRepository) {
-        val now: Instant = issueComments.currentTime(repository.name)
+        val now: Instant = issueComments.currentTime(repository.ref)
         transactionTemplate.executeWithoutResult { issueRequestRepository.startWatch(repository.name, now) }
     }
 
@@ -97,7 +97,7 @@ class IssueRequestSubmitter(
         } ?: return
         transactionTemplate.executeWithoutResult {
             issueRequestRepository.append(comment.remark.url, Instant.now(clock))
-            issueReporter.refused(repository.name, comment, refusal)
+            issueReporter.refused(repository.ref, comment, refusal)
         }
     }
 

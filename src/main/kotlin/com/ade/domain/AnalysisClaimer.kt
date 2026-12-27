@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class AnalysisClaimer(
     private val analysisRepository: AnalysisRepository,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val agentReader: AgentReader,
     private val issueReporter: IssueReporter,
     private val diskGuard: DiskGuard,
@@ -43,7 +43,7 @@ class AnalysisClaimer(
     private fun tryClaim(queued: Analysis, waiting: MutableSet<String>): ClaimedAnalysis? {
         if (!analysisRepository.lockQueued(queued.id)) return null
         val now: Instant = Instant.now(clock)
-        val repository: TargetRepository = targetRepositories.find(queued.repo) ?: run {
+        val repository: TargetRepository = projectCatalog.findFor(queued) ?: run {
             reject(queued.id, "분석할 저장소가 설정(ade.repositories)에서 빠졌습니다.", now)
             return null
         }

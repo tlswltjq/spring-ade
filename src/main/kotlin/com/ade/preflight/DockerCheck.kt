@@ -4,7 +4,7 @@ import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import com.ade.domain.AgentRuntime
 import com.ade.domain.ResourceType
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.TargetRepository
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.CommandLine
@@ -43,7 +43,7 @@ class DockerCheck(
         return engine + runtimes.flatMap { probe.run(it) }
     }
 
-    private fun repositories() = TargetRepositories(runtimes.mapIndexed { index, runtime -> TargetRepository("preflight/$index", "main", runtime, checks = emptyList()) })
+    private fun repositories() = LocalProjectCatalog(runtimes.mapIndexed { index, runtime -> TargetRepository("preflight/$index", "main", runtime, checks = emptyList()) })
 
     private fun engine(root: Path): List<Finding> {
         // client만 있고 server에 연결되지 않으면 실패한다.

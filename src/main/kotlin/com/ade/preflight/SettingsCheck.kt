@@ -41,7 +41,7 @@ class SettingsCheck(
         val fix = "ade-local.yml의 ade.repositories를 고칩니다."
         if (properties.repositories.isEmpty()) return listOf(fail("작업을 맡길 저장소가 없습니다.", fix))
         val each: List<Finding> = properties.repositories.mapNotNull { repository ->
-            val problem: String? = problemOf { targetRepositories(AdeProperties(repositories = listOf(repository))) }
+            val problem: String? = problemOf { projectCatalog(AdeProperties(repositories = listOf(repository))) }
             when {
                 problem != null -> fail(problem, fix)
                 !NAME.matches(repository.name) -> fail("저장소의 이름이 owner/name 모양이 아닙니다: ${repository.name}", fix)
@@ -49,7 +49,7 @@ class SettingsCheck(
                 else -> null
             }
         }
-        return each + together(each, problemOf { targetRepositories(properties) }, fix)
+        return each + together(each, problemOf { projectCatalog(properties) }, fix)
     }
 
     private fun resources(): List<Finding> {
@@ -67,7 +67,7 @@ class SettingsCheck(
         if (problem == null || each.any { it.level == Level.FAIL }) emptyList() else listOf(fail(problem, fix))
 
     private fun gitHub(): List<Finding> =
-        listOfNotNull(problemOf { gitHubConnection(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+        listOfNotNull(problemOf { gitHubCredentials(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
 
     private fun others(): List<Finding> = listOfNotNull(
         problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },

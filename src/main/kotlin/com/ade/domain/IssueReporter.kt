@@ -27,27 +27,27 @@ class IssueReporter(
     // followers는 이 작업을 기다리도록 바꾼 작업들이다.
     fun accepted(task: Task, followers: List<Task>) {
         val prior: PriorTask? = task.after?.let { taskRepository.find(it) }?.let { PriorTask(it, pullRequestRepository.find(it.id)?.state) }
-        append(task.repo, task.issueNumber, pullRequestWriter.taskAccepted(task, prior, followers, isDiskShort()))
+        append(task.repository, task.issueNumber, pullRequestWriter.taskAccepted(task, prior, followers, isDiskShort()))
     }
 
-    fun refused(repo: String, comment: PostedComment, reason: String) = append(repo, comment.issueNumber, pullRequestWriter.taskRefused(comment.remark.url, reason))
+    fun refused(repository: RepositoryRef, comment: PostedComment, reason: String) = append(repository, comment.issueNumber, pullRequestWriter.taskRefused(comment.remark.url, reason))
 
     // API로 맡긴 작업이면 하지 않는다.
     fun ended(task: Task) {
-        if (issueRequestRepository.exists(task.id)) append(task.repo, task.issueNumber, pullRequestWriter.taskReport(task, taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse))
+        if (issueRequestRepository.exists(task.id)) append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse))
     }
 
     // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.
-    fun accepted(submission: AnalysisSubmission) = with(submission.analysis) { append(repo, issueNumber, pullRequestWriter.analysisAccepted(submission, isDiskShort())) }
+    fun accepted(submission: AnalysisSubmission) = with(submission.analysis) { append(repository, issueNumber, pullRequestWriter.analysisAccepted(submission, isDiskShort())) }
 
     // 상태와 제안을 저장한 뒤에 부른다. API로 맡긴 분석이면 하지 않는다.
     fun ended(id: AnalysisId) {
         if (!issueRequestRepository.exists(id)) return
         val record: AnalysisRecord = analysisReader.read(id)
-        append(record.analysis.repo, record.analysis.issueNumber, pullRequestWriter.analysisReport(record))
+        append(record.analysis.repository, record.analysis.issueNumber, pullRequestWriter.analysisReport(record))
     }
 
     private fun isDiskShort(): Boolean = diskGuard.ifAvailable?.findShortage() != null
 
-    private fun append(repo: String, number: Int, body: String) = replyRepository.append(Reply.of(repo, number, body, Instant.now(clock)))
+    private fun append(repository: RepositoryRef, number: Int, body: String) = replyRepository.append(Reply.of(repository, number, body, Instant.now(clock)))
 }

@@ -1,25 +1,5 @@
 package com.ade.domain
 
-// 작업을 맡길 수 있는 저장소의 목록. 설정에서 만든다(AdeConfiguration).
-class TargetRepositories(
-    repositories: List<TargetRepository>,
-) {
-    private val byName: Map<String, TargetRepository> = repositories.associateBy { it.name }
-
-    init {
-        require(byName.size == repositories.size) { "ade.repositories에 같은 저장소가 두 번 있습니다." }
-    }
-
-    val all: List<TargetRepository> = repositories.toList()
-
-    // 저장소들이 쓰는 실행 환경.
-    val runtimes: Set<AgentRuntime> = repositories.map { it.runtime }.toSet()
-
-    fun find(name: String): TargetRepository? = byName[name]
-
-    fun get(name: String): TargetRepository = byName[name] ?: throw RepositoryNotAllowedException()
-}
-
 // 작업을 맡길 수 있는 저장소 하나.
 class TargetRepository(
     // GitHub의 "owner/name".
@@ -31,6 +11,8 @@ class TargetRepository(
     // agent가 끝나면 서버가 실행하는 검증.
     val checks: List<Check>,
 ) {
+    val ref: RepositoryRef = RepositoryRef(name)
+
     init {
         require(name.isNotBlank()) { "ade.repositories의 name이 비어 있습니다." }
         require(baseBranch.isNotBlank()) { "ade.repositories의 base-branch가 비어 있습니다." }

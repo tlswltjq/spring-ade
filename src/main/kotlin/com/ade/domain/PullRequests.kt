@@ -9,8 +9,8 @@ interface PullRequests {
     fun open(task: Task, title: String, body: String): String
 
     // 지금의 PR을 읽는다.
-    fun read(repo: String, number: Int): PullRequestSnapshot
+    fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot
 
     // PR의 commit 가운데 서버가 만들지 않은 것의 수. 기준 branch를 합친 commit은 세지 않는다.
-    fun countPersonCommits(repo: String, number: Int): Int
+    fun countPersonCommits(repository: RepositoryRef, number: Int): Int
 }

@@ -48,7 +48,7 @@ class IssueAnalyzer(
     }
 
     private fun run(job: AnalysisJob, agent: AgentProfile, progress: Progress): Plan {
-        val issue: Issue = outageWaiter.run(progress::isCanceled) { issueReader.find(job.repository.name, job.issueNumber) }
+        val issue: Issue = outageWaiter.run(progress::isCanceled) { issueReader.find(job.repository.ref, job.issueNumber) }
             ?: stop("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
         if (!issue.author.trusted) stop("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         val snapshot: RepositorySnapshot = outageWaiter.run(progress::isCanceled) { snapshots.take(job.repository) }

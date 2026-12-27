@@ -4,7 +4,7 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.TargetRepository
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
@@ -179,7 +179,7 @@ class DockerEnvironmentsTest(
 
     private fun containers(vararg runtimes: AgentRuntime, root: String = "ade") = DockerAgentContainers(
         testContainerSettings(volumes),
-        TargetRepositories(runtimes.mapIndexed { index, runtime -> TargetRepository("octo/sample$index", "main", runtime, checks = emptyList()) }),
+        LocalProjectCatalog(runtimes.mapIndexed { index, runtime -> TargetRepository("octo/sample$index", "main", runtime, checks = emptyList()) }),
         WorkspaceRoot(temp.resolve(root)),
     )
 

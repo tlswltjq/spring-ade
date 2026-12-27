@@ -32,6 +32,8 @@ class Task(
     // push를 시작해 더는 취소할 수 없다. RUNNING일 때만 true일 수 있다.
     val cancelClosed: Boolean = false,
 ) {
+    val repository: RepositoryRef get() = RepositoryRef(repo)
+
     val cancelable: Boolean get() = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
 
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.

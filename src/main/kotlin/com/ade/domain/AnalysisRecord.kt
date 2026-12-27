@@ -31,7 +31,9 @@ class Analysis(
     // 취소를 받아 멈추는 중이다. RUNNING일 때만 true일 수 있다.
     val cancelRequested: Boolean,
     val createdAt: Instant,
-)
+) {
+    val repository: RepositoryRef get() = RepositoryRef(repo)
+}
 
 // 저장한 분석과 그 결과. 아직 정해지지 않은 값은 없다.
 class AnalysisRecord(
