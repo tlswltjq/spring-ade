@@ -41,7 +41,7 @@ class ChangeVerifier(
         var unresolved: List<String> = emptyList()
         var noChange: NoChangeCase? = null
         val failed: FailedCheck? = try {
-            val repository: TargetRepository = projectCatalog.getFor(task)
+            val repository: TargetRepository = outageWaiter.run({ claimed.cancel.isReceived }) { projectCatalog.getFor(task) }
             changedFiles = workspaceManager.changedFiles(task)
             noChange = noChangeExaminer.examine(claimed, changedFiles)
             editedFiles = if (noChange == null) workspaceManager.editedFiles(task) else emptyList()

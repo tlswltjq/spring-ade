@@ -59,17 +59,20 @@ enum class CheckSkip {
 
 // 검증하는 명령이 무엇을 보장하는지 가린다. 이름을 아는 것만 보고, 짐작하지 않는다.
 object CheckCommands {
-    // 파일이 있는지 보거나 글을 찍기만 하는 명령.
-    private val HARMLESS: Set<String> = setOf("test", "[", "[[", "ls", "stat", "true", ":", "echo", "pwd")
+    // 파일을 보거나 글을 찍기만 하는 명령. find는 다른 명령을 부를 수 있어 넣지 않는다.
+    private val HARMLESS: Set<String> = setOf("test", "[", "[[", "ls", "stat", "true", ":", "echo", "printf", "pwd", "cat", "head", "tail", "wc", "grep", "diff", "cmp", "exit", "set")
     private val SEPARATOR = Regex("""&&|\|\||;|\n""")
 
     // 다른 명령을 부르거나 이어 붙일 수 있는 글자.
     private val TRICKY = Regex("""[|&<>`$\\(){}\r]""")
     private val SPACES = Regex("""\s+""")
 
+    // 출력을 버리거나 결과를 뒤집을 뿐이다.
+    private val IGNORED = Regex("""\s*[12&]?>\s*/dev/null(?!\S)|^!\s+""")
+
     // 코드를 실행해 보지 않는 명령뿐이다. 예: test -f README.md. 조금이라도 다른 것이 섞였으면 false다.
     fun runsNoCode(command: String): Boolean {
-        val parts: List<String> = command.split(SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts: List<String> = command.replace("2>&1", "").split(SEPARATOR).map { it.trim().replace(IGNORED, "") }.filter { it.isNotEmpty() }
         return parts.isNotEmpty() && parts.all { part -> !TRICKY.containsMatchIn(part) && part.split(SPACES).first() in HARMLESS }
     }
 }

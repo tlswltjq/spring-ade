@@ -36,6 +36,8 @@ class AttemptRecord(
     val fixNumber: Int = 0,
     // 서버가 검증한 기록. 아직 검증하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
     val verification: Verification? = null,
+    // 이 시도의 결과를 push한 commit. push하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
+    val pushedCommit: String? = null,
     // agent가 바꾼 파일이 없는 것을 보고 검증을 시작했다. 작업 공간에 바뀐 파일이 있으면 검증이 만든 것이다.
     val foundNoChanges: Boolean = false,
 ) {

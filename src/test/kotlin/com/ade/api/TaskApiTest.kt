@@ -440,7 +440,7 @@ class TaskApiTest(
         assertTrue(json.readTree(get("/tasks/$id").body()).get("noChange").isNull)
         for (status: String in listOf("QUEUED", "FAILED", "NO_CHANGES")) {
             jdbcClient.sql("update task set status = ?").param(status).update()
-            assertProblem(post("", "/tasks/$id/accept"), 409, "ADE-087")
+            assertProblem(post("", "/tasks/$id/accept"), 409, "ADE-092")
         }
         jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다', no_change_evidence = 'a.kt'").update()
         assertEquals("EXPLAINED 글로 답했다 a.kt", json.readTree(get("/tasks/$id").body()).get("noChange").let { "${it["result"].asString()} ${it["note"].asString()} ${it["evidence"][0].asString()}" })

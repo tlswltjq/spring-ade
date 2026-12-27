@@ -5,6 +5,7 @@ import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.AutoMergeState
 import com.ade.domain.AutoMergeStatus
+import com.ade.domain.BaseCi
 import com.ade.domain.CiStatus
 import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
@@ -187,12 +188,13 @@ class NowDetail(
         private fun ofEnded(detail: TaskDetail, pullRequest: PullRequestDetail, site: GitHubSite): NowDetail {
             val reasons: List<String> = listOfNotNull(pullRequest.autoMerge)
             val state: AutoMergeState? = detail.autoMerge
-            if (state?.after == AfterMerge.FAILED) {
-                val revert: PullRequestLink? = state.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { PullRequestLink(it, site.pullRequest(detail.history.task.repo, it), ci = null, conflict = null) }
+            val baseCi: BaseCi? = detail.pullRequest?.baseCi
+            if (baseCi?.status == AfterMerge.FAILED) {
+                val revert: PullRequestLink? = state?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { PullRequestLink(it, site.pullRequest(detail.history.task.repo, it), ci = null, conflict = null) }
                 return when {
-                    state.revertFailure == AutoMergeState.BASE_RECOVERED -> NowDetail("PR이 병합되어 끝났습니다", "good", reasons, "병합한 뒤 기준 branch의 CI가 실패했지만 그사이 다시 통과했습니다.")
+                    baseCi.isRecovered -> NowDetail("PR이 병합되어 끝났습니다", "good", reasons, "병합한 뒤 기준 branch의 CI가 실패했지만 그사이 다시 통과했습니다.")
                     revert != null -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons, "되돌리는 PR을 열어 두었습니다. 되돌릴 것이면 그 PR을 병합하고, 아니면 기준 branch를 고쳐 주세요.", revert)
-                    else -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons + listOfNotNull(state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }), "기준 branch를 고치거나 병합한 것을 되돌려 주세요.")
+                    else -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons + listOfNotNull(state?.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }), "기준 branch를 고치거나 병합한 것을 되돌려 주세요.")
                 }
             }
             val next: String? = when (detail.history.task.status) {
@@ -427,7 +429,7 @@ fun messageOf(hold: GoalHold): String = when (hold) {
 }
 
 // PR의 상태를 GitHub에서 읽지 않고 댓글로 시킨 것도 하지 않는 이유.
-private val ProjectHold.cause: String
+val ProjectHold.cause: String
     get() = when (this) {
         ProjectHold.PAUSED -> "프로젝트를 멈춰 두어"
         ProjectHold.BLOCKED -> "저장소를 볼 권한을 잃었거나 프로젝트를 보관해"

@@ -120,6 +120,11 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
+    fun savePushed(id: AttemptId, commit: String) {
+        taskAttemptJpaRepository.findById(id.value).orElseThrow().pushedCommit = commit
+        entityManager.flush()
+    }
+
     // agent가 바꾼 파일이 없는 것을 보고 검증을 시작한다. 이어서 할 때 검증이 만든 파일을 agent가 고친 것으로 알지 않게 한다.
     fun markNoChanges(id: AttemptId) {
         taskAttemptJpaRepository.findById(id.value).orElseThrow().foundNoChanges = true
@@ -185,5 +190,6 @@ class TaskAttemptRepository(
         checkFailure = entity.checkFailure,
         fixNumber = entity.fixNumber,
         verification = verification,
+        pushedCommit = entity.pushedCommit,
     )
 }

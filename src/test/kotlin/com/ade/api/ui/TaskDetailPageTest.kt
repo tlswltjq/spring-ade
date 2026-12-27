@@ -293,7 +293,7 @@ class TaskDetailPageTest(
     fun showsNoChange() {
         insert("tsk_old", 9, "NO_CHANGES")
         assertFalse("id=\"no-change\"" in client.get("/ui/tasks/tsk_old").html)
-        assertEquals("303 /ui/tasks/tsk_old?error=ADE-087".substring(4), post("/ui/tasks/tsk_old/accept").substringAfter(' ').substringAfter(port.toString()))
+        assertEquals("303 /ui/tasks/tsk_old?error=ADE-092".substring(4), post("/ui/tasks/tsk_old/accept").substringAfter(' ').substringAfter(port.toString()))
 
         insert("tsk_1", 1, "NO_CHANGES")
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")

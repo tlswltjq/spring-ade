@@ -41,7 +41,7 @@ class OngoingTasks(
     }
 }
 
-// 고를 제안이 남은 분석 하나.
+// 사람이 정할 것이 남은 분석 하나.
 class Decision(
     val project: ProjectMark,
     // 이슈의 제목. 모르면 없다.

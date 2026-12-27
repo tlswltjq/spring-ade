@@ -377,6 +377,9 @@ class FakeCiRuns : CiRuns {
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = status(commit)
 
+    // 기준 branch의 마지막 commit이 통과했으면 모두 고쳐진 것으로 한다.
+    override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> = if (status(FakePullRequests.BASE) == CiStatus.PASSED) commits else emptySet()
+
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 }
 
@@ -396,6 +399,10 @@ class FakeIssueReader : IssueReader {
 }
 
 class FakeWorkspaceManager : WorkspaceManager {
+    companion object {
+        const val PUSHED = "pushed-commit"
+    }
+
     // 작업 공간이 남아 있는 작업의 id.
     val remaining: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -451,9 +458,9 @@ class FakeWorkspaceManager : WorkspaceManager {
         onDiscard = {}
     }
 
-    override fun push(task: Task, message: String, fix: TaskFix?): Boolean = push.invoke()
+    override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
 
-    override fun isPushed(task: Task, fix: TaskFix): Boolean = isPushed
+    override fun findPushed(task: Task, fix: TaskFix): String? = PUSHED.takeIf { isPushed }
 
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
         fix?.let { startedFrom += it.headCommit }

@@ -11,6 +11,9 @@ class AnalysisReader(
 ) {
     fun read(id: AnalysisId): AnalysisRecord = analysisRepository.findRecord(id) ?: throw AnalysisNotFoundException()
 
+    // 제안 없이 질문만 낸 분석이 지금 어떤지. 다른 분석이면 null이다.
+    fun readAnswerStanding(id: AnalysisId): AnswerStanding? = analysisRepository.findAnswerStanding(id)
+
     // 분석의 목록 한 쪽. 새 것부터다. workspaceId가 없으면(ade.mode=local) 모두 읽는다.
     fun readBoard(workspaceId: WorkspaceId?, filter: AnalysisFilter): AnalysisBoard {
         // 다음 쪽이 있는지 알려고 하나 더 읽는다.

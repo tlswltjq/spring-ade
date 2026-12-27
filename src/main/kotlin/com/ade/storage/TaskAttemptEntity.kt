@@ -111,6 +111,9 @@ class TaskAttemptEntity(
 
     @Column(name = "check_skip", length = 20)
     var checkSkip: String? = null,
+
+    @Column(name = "pushed_commit", length = 64)
+    var pushedCommit: String? = null,
 ) {
     @ElementCollection
     @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])

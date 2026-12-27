@@ -82,6 +82,26 @@ case "${scenario:-success}" in
         [ "$continued" = true ] || echo "fake-claude가 고쳤다" >> fake-claude.txt
         result success false ',"result":"fake-claude.txt를 고쳤다"'
         ;;
+    # 셋에 둘은 사람에게 묻고 멈춘다. 묻기 전에 고친 것(asked.txt의 줄)을 이어받았는지, 답을 몇 개 받았는지 응답에 적는다. 셋에 하나는 아무것도 고치지 않고 묻는다.
+    # 묻지 않으면 끝까지 고친다. 넷에 하나는 breaks-sometimes처럼 틀린다.
+    asks-sometimes)
+        begin
+        sleep "0.$((RANDOM % 10))"
+        count() { cat asked.txt 2>/dev/null | wc -l; }
+        before="$(count)"
+        answers="$(grep -cE '^## Q[0-9]+$' <<<"$prompt")"
+        continued=false; [ ! -e broken.txt ] || continued=true
+        rm -f broken.txt
+        if [ $((RANDOM % 3)) != 0 ]; then
+            [ $((RANDOM % 3)) = 0 ] || echo "묻기 전에 고쳤다" >> asked.txt
+            question='{\"question\": \"어느 쪽으로 할까?\", \"background\": \"둘 다 된다\", \"options\": [\"왼쪽\", \"오른쪽\"], \"recommended\": 1, \"reason\": \"쉽다\"}'
+            result success false ',"result":"처음 '"$before"' 나중 '"$(count)"' 답 '"$answers"'\n\n```ade-question\n'"$question"'\n```"'
+        else
+            [ $((RANDOM % 4)) != 0 ] || echo "틀리게 고쳤다" > broken.txt
+            [ "$continued" = true ] || echo "fake-claude가 고쳤다" >> fake-claude.txt
+            result success false ',"result":"처음 '"$before"' 나중 '"$(count)"' 답 '"$answers"'"'
+        fi
+        ;;
     # success와 같지만 받은 prompt를 파일에 남긴다.
     prompt)
         begin

@@ -64,6 +64,16 @@ class HttpGoalIssuesTest {
     }
 
     @Test
+    @DisplayName("200이어도 닫혔다는 답이 아니면 닫은 것으로 알지 않는다")
+    fun closesOnlyWhenAnswered() {
+        val number: Int = issues.create(SAMPLE, "제목", "$MARK\n본문")
+        listOf("<html>unicorn</html>", "{}", """{"state":"open"}""").forEach {
+            answer(200, it)
+            assertThrows(GitHubUnavailableException::class.java, { issues.close(SAMPLE, number, done = true) }, it)
+        }
+    }
+
+    @Test
     @DisplayName("GitHub가 거절한 것만 거절로 알린다. 만들어졌는지 모르는 것은 모두 닿지 않은 것으로 알린다")
     fun separatesRefusalFromUnknown() {
         listOf(400, 403, 404, 410, 422).forEach { status ->

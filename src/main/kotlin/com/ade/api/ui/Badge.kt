@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.domain.AfterMerge
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.AnswerState
 import com.ade.domain.AttemptStatus
 import com.ade.domain.BaseCi
 import com.ade.domain.CiStatus
@@ -44,13 +45,16 @@ class Badge(
             AttemptStatus.INTERRUPTED -> Badge("Interrupted", "warning")
         }
 
-        // proposals는 분석이 낸 제안의 수, undecided는 그 가운데 아직 정하지 않은 것이다.
-        fun of(status: AnalysisStatus, proposals: Int, undecided: Int): Badge = when (status) {
+        // proposals는 분석이 낸 제안의 수, undecided는 그 가운데 아직 정하지 않은 것이다. answer는 제안 없이 질문만 낸 분석에만 있다.
+        fun of(status: AnalysisStatus, proposals: Int, undecided: Int, answer: AnswerState?): Badge = when (status) {
             AnalysisStatus.QUEUED -> Badge("Queued", "plain")
             AnalysisStatus.RUNNING -> Badge("Running", "running")
             AnalysisStatus.SUCCEEDED -> when {
                 undecided > 0 -> Badge("Needs decision", "warning")
                 proposals > 0 -> Badge("Decided", "good")
+                answer == AnswerState.WAITING -> Badge("답변 필요", "warning")
+                answer == AnswerState.DISMISSED -> Badge("그만둠", "plain")
+                answer == AnswerState.FOLLOWED_UP -> Badge("대체됨", "plain")
                 else -> Badge("No proposals", "plain")
             }
             AnalysisStatus.FAILED -> Badge("Failed", "critical")

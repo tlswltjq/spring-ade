@@ -53,6 +53,10 @@ class BaseCiRepository(
         return jdbcClient.sql("select after_failing_since from pull_request where task_id = ?").param(id.value).query { row, _ -> checkNotNull(row.instant("after_failing_since")) }.single()
     }
 
+    fun recover(id: TaskId, now: Instant) {
+        jdbcClient.sql("update pull_request set after_recovered_at = ?, after_next_check_at = null, after_failing_since = null where task_id = ? and after_status = 'FAILED'").params(now.toDateTime(), id.value).update()
+    }
+
     // 그 작업의 기준 branch가 다시 통과했다. 같은 branch에 병합해 실패했던 것이 모두 풀린다. 보기를 그만둔 것도 든다.
     fun recover(task: Task, now: Instant) {
         jdbcClient.sql(

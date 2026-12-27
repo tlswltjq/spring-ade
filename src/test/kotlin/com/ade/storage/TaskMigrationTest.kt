@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AutoMergeState
 import javax.sql.DataSource
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -264,11 +265,38 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V39 전에 저장한 검증은 통과한 것으로 두고, 무엇을 검증했는지 모르는 시도는 모르는 채로 둔다")
-    fun keepsChecksFromBeforeV39() {
+    @DisplayName("V39 전에 제안 없이 질문만 내고 끝난 분석도 답을 기다리는 분석이 된다")
+    fun marksQuestionsFromBeforeV39() {
         flyway("latest").clean()
         try {
             flyway("38").migrate()
+            jdbcClient.sql("insert into agent (name, created_at) values ('analyst', utc_timestamp(6))").update()
+            jdbcClient.sql(
+                "insert into analysis (id, repo, issue_number, agent_name, status, created_at) values ('ana_1', 'octo/sample', 1, 'analyst', 'SUCCEEDED', '2026-01-01'), " +
+                    "('ana_2', 'octo/sample', 2, 'analyst', 'SUCCEEDED', '2026-01-01'), ('ana_3', 'octo/sample', 3, 'analyst', 'SUCCEEDED', '2026-01-01')",
+            ).update()
+            jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) select id, 1, '무엇으로', '[]', 1, '이유' from analysis where id <> 'ana_3'").update()
+            jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values ('ana_2', 1, '고친다', '이유', '[]')").update()
+
+            flyway("39").migrate()
+
+            assertEquals(
+                listOf("ana_1|1|-", "ana_2|-|-", "ana_3|-|-"),
+                jdbcClient.sql("select concat_ws('|', id, ifnull(asks_only, '-'), ifnull(dismissed_at, '-')) from analysis order by id").query(String::class.java).list(),
+            )
+            assertEquals(listOf("ana_1", "ana_2"), jdbcClient.sql("${ProjectSql.UNDECIDED} order by analysis_id").query(String::class.java).list())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V40 전에 저장한 검증은 통과한 것으로 두고, 무엇을 검증했는지 모르는 시도는 모르는 채로 둔다")
+    fun keepsChecksFromBeforeV40() {
+        flyway("latest").clean()
+        try {
+            flyway("39").migrate()
             jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").update()
             jdbcClient.sql(
                 "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) values ('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', '2026-01-01')",
@@ -286,12 +314,12 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V40 전에 서버가 병합한 PR은 본 결과를 옮기고, 사람이 병합한 PR은 확인하지 않은 것으로 둔다")
+    @DisplayName("V41 전에 서버가 병합한 PR은 본 결과를 옮기고, 사람이 병합한 PR은 확인하지 않은 것으로 둔다")
     fun movesBaseCi() {
         flyway("latest").clean()
         try {
-            flyway("38").migrate()
-            val states: List<String?> = listOf("WATCHING", "PASSED", "FAILED", "UNKNOWN", null)
+            flyway("40").migrate()
+            val states: List<String?> = listOf("WATCHING", "PASSED", "FAILED", "UNKNOWN", null, "FAILED")
             states.forEachIndexed { index, after ->
                 val id = "tsk_${index + 1}"
                 jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', ?, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").params(id, index + 1).update()
@@ -301,12 +329,16 @@ class TaskMigrationTest(
                 }
             }
 
+            // 고쳐진 것을 이미 보아 되돌리지 않았다.
+            jdbcClient.sql("update auto_merge set revert_failure = ? where task_id = 'tsk_6'").param(AutoMergeState.BASE_RECOVERED).update()
+
             flyway("latest").migrate()
 
             assertEquals(
-                listOf("m|WATCHING|2026-01-02|0", "m|PASSED|2026-01-02|0", "m|FAILED|2026-01-02|1", "m|UNKNOWN|2026-01-02|0", "-|-|-|0"),
+                listOf("m|WATCHING|2026-01-02|0", "m|PASSED|2026-01-02|0", "m|FAILED|2026-01-02|1", "m|UNKNOWN|2026-01-02|0", "-|-|-|0", "m|FAILED|2026-01-02|0"),
                 jdbcClient.sql("select concat_ws('|', ifnull(merge_commit, '-'), ifnull(after_status, '-'), ifnull(date(after_since), '-'), after_next_check_at is not null) from pull_request order by task_id").query(String::class.java).list(),
             )
+            assertEquals("tsk_6", jdbcClient.sql("select task_id from pull_request where after_recovered_at is not null").query(String::class.java).single())
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

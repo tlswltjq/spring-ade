@@ -214,7 +214,7 @@ class PullRequestWriter {
                 record.proposals.isNotEmpty() && record.questions.isNotEmpty() ->
                     "분석을 마쳤다. 제안이 ${record.proposals.size}개, 먼저 정할 것이 ${record.questions.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 답하고 골라 맡긴다."
                 record.proposals.isNotEmpty() -> "분석을 마쳤다. 제안이 ${record.proposals.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 골라 맡긴다."
-                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓴다."
+                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓰거나, ${screen}에서 답하고 이어서 분석한다."
                 else -> "분석을 마쳤다. 맡길 작업이 없다고 보았다."
             },
         )
