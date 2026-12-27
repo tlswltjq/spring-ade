@@ -23,13 +23,13 @@ sealed class FixCause(
     class CiFailure(
         // 실패한 job의 이름. 여럿이면 쉼표로 잇는다.
         val jobs: String,
-        // 실패한 job의 로그 끝부분.
+        // 실패한 job의 로그. 줄인 것이다(FailedJob).
         val log: String,
     ) : FixCause(FixKind.CI) {
         companion object {
             fun of(jobs: List<FailedJob>) = CiFailure(
                 jobs = jobs.joinToString { it.name },
-                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log}" },
+                log = jobs.joinToString("\n\n") { "[${it.name}${it.step?.let { step -> " / $step" }.orEmpty()}]\n${it.log ?: "(로그가 없다. CI를 돌리던 컴퓨터가 도중에 멈췄거나, 오래되어 지워졌을 수 있다)"}" },
             )
         }
     }
