@@ -141,6 +141,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 `AutoMerger`가 PR 하나를 한 번에 한 걸음씩 옮긴다. `PullRequestTracker`가 PR을 볼 때마다 부른다. 고칠 것이 있으면 고치는 것이 먼저다. 규칙은 프로젝트마다 `project_auto_merge`에, PR마다의 진행은 `auto_merge`에 있다. 규칙이 꺼져 있으면(기본값) 아무것도 하지 않는다.
 
+병합해도 되는지는 `AutoMergeJudge`가 읽기만 하며 본다. 켜기 전의 미리보기(`AutoMergePreviewer`)도 이것을 같은 차례로 부르고, 합치거나 리뷰하거나 병합할 자리에서 멈춘다. 병합을 막는 조건은 `AutoMergeJudge`에만 더한다. 그래야 미리 본 것과 켠 뒤가 어긋나지 않는다. 미리보기는 아래의 2를 보지 않는다. 차례를 기다리는 것일 뿐이다. 한 번에 10개까지, 읽은 지 오래된 것부터 GitHub에서 읽는다. 결과는 memory에 두고, 이번에 읽지 못한 PR에만 5분까지 쓴다.
+
 | 순서 | 보는 것 | 어긋나면 |
 | --- | --- | --- |
 | 1 | 초안, 기준 branch, 사람의 commit, 충돌, CI, 저장소의 보호 규칙 | 넘기거나 기다린다 |
@@ -327,12 +329,12 @@ stateDiagram-v2
 | 4 | `VerificationQueue`, `VerificationRunner` | 사람이 맡긴 확인을 하나씩 꺼내, 기준 branch의 최신 commit에서 모든 검증을 작업과 같은 container로 실행한다. agent를 실행하지 않고, 저장소에 아무것도 쓰지 않는다. 하나가 실패하면 거기서 멈춘다 |
 | 5 | `ProjectActivator` | 마지막 설정의 마지막 확인이 성공했으면 그 설정으로 일을 맡는다. GitHub의 시각을 먼저 읽어, 그 뒤에 쓴 댓글에만 움직인다. 읽지 못하면 활성화하지 않는다. 확인을 맡길 때 통과하면 시작하라고 했으면(화면의 "Start", API의 `activate`) 확인이 통과한 뒤 저절로 한다 |
 
-- 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인이 성공해야 바뀐다. 시킨 사람은 `project_verification.activate_by`에 남는다. 그사이 멈췄거나, 막혔거나, 더 새 설정을 저장했으면 저절로 바꾸지 않는다. GitHub에 닿지 않아 하지 못했으면 화면에 시작하는 버튼이 남는다.
+- 쓰고 있는 프로젝트의 새 설정을 확인하는 동안에도 전의 설정으로 일을 계속한다. 확인이 성공해야 바뀐다. 시킨 사람은 `project_verification.activate_by`에 남는다. 그사이 멈췄거나, 막혔거나, 더 새 설정을 저장했으면 저절로 바꾸지 않는다. GitHub에 닿지 않아 하지 못했으면 화면에 시작하는 버튼이 남는다. 달라진 것은 `SettingsChange`가 두 버전에서 바로 계산한다. 저장하지 않는다.
 - 더 새 설정의 확인을 맡기면 전의 것은 `CANCELED`가 된다. 끝난 확인은 DB가 다시 바꾸지 못하게 막아(`VerificationRepository.end`), 늦게 나온 결과는 버린다.
 - 확인하다가 서버가 멈추면 다시 켤 때 `INTERRUPTED`로 끝낸다. 다시 실행하지 않는다. 기다리던 것은 켠 뒤에 이어서 한다.
 - 확인은 작업의 자리와 상관없이 하나가 따로 돈다. container 하나의 memory(`ade.container.memory`)가 더 든다. 자원의 예산은 쓰지 않는다.
 - 확인의 작업 공간은 `<작업 폴더>/verifications/<확인 id>`다. 끝나면 지우고, 끊겨서 남은 것은 다음 확인이 지운다.
-- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 그 설치를 GitHub에 다시 맞춘 뒤(`InstallationSynchronizer`), 볼 수 있을 때만 푼다. 설치 전체를 맞추므로 같은 설치의 다른 프로젝트도 함께 막힌다.
+- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 그 설치를 GitHub에 다시 맞춘 뒤(`InstallationSynchronizer`), 볼 수 있을 때만 푼다. 설치 전체를 맞추므로 같은 설치의 다른 프로젝트도 함께 막힌다. 화면은 누르기 전에 그 범위를, 누른 뒤에 결과를 보여 준다(`RecheckReader`, [#241](https://github.com/tlswltjq/spring-ade/issues/241)). 결과는 따로 저장하지 않는다. 확인하는 동안 `project_audit`에 적은 기록의 범위를 주소(`rechecked`)에 두고, 보는 사람의 workspace에 있는 프로젝트의 것만 찾는다. 그래서 새로 고쳐도 남고, 주소를 고쳐도 남의 것은 나오지 않는다. 다른 workspace의 프로젝트가 함께 막힐 수 있어도 알리지 않는다.
 
 ## 코드의 배치
 
@@ -421,7 +423,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | --- | --- | --- |
 | 저장소, 검증 명령, 자원 | `ade-local.yml` | 고친 뒤 `./gradlew preflight`를 돌리고 서버를 다시 켠다 |
 | 함께 실행하는 수 | `ade-local.yml`의 `ade.worker.concurrency`와 API key 자원의 `concurrency` | 둘 다 올려야 한다. 구독은 늘 하나다. memory는 `ade.container.memory`만큼씩 더 든다 |
-| 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
+| 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents/<이름>/edit`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
 | agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
 | 지시를 적는 칸, Goal의 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
@@ -498,9 +500,13 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 작업의 상태와 PR의 상태를 사람이 볼 일 다섯으로 묶는다 | `PR_OPENED`만으로는 검토할 것과 끝난 것을 가릴 수 없다 | `TaskStage`, `TaskBoardRepository`. 둘이 같아야 한다 |
 | 5초마다 화면을 통째로 다시 읽는다. 바뀔 때 보내 주지 않는다. 칸에 적거나 고르는 동안에는 쉰다 | 한 사람이 보는 화면이라 얻는 것이 적다. 적던 것이 사라지면 안 된다 | `refresh.js` |
 | 분석을 시작하는 칸은 화면에 두지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 일을 맡기는 곳은 GitHub다. 이슈의 댓글로 시작한다 | `AnalysisPageController`, `IssueRequestSubmitter` |
+| 에이전트를 고치는 화면에서 도구를 비우면 거절한다. 기본값은 버튼으로 채우고, 저장하기 전에 늘고 주는 것을 보인다. 연 뒤에 새 버전이 생겼으면 저장하지 않는다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 줄여 둔 권한이 빈칸이나 오래 열어 둔 화면으로 조용히 넓어지면 안 된다. API는 다르다. 적지 않은 값은 기본값이다 | `AgentForm`, `AgentPageController` |
+| 에이전트는 서버에 하나씩이지만, 쓰는 곳과 기다리는 수는 보는 사람의 작업 공간만 보인다 ([#242](https://github.com/tlswltjq/spring-ade/issues/242)) | 다른 작업 공간의 저장소 이름이 새면 안 된다. 그래서 보이는 수가 서버 전체의 수보다 적을 수 있다 | `AgentReachReader` |
 | 다만 `ade.mode=app`에는 이슈를 골라 작업과 분석을 맡기는 칸이 있다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 서버 밖에서도 열 수 있고, 저장소를 가져온 사람이 첫 PR까지 browser만으로 가야 한다 | `ProjectWorkPageController` |
 | 화면을 열 때마다 새 key를 form에 숨겨 둔다. 두 번 눌러도 한 번만 접수한다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | JavaScript 없이도 되어야 해서 버튼을 잠그는 것으로는 막지 못한다 | `ProjectWorkSubmitter`, `WorkInput` |
 | 이슈의 목록은 저장하지 않고 열 때마다 GitHub에서 읽는다. 스스로 새로 고치지 않는다. 한 번에 1000개까지만 본다 ([#187](https://github.com/tlswltjq/spring-ade/issues/187)) | 맞춰 둘 것이 늘지 않는다. 5초마다 읽으면 호출 한도를 쓴다 | `HttpIssueList` |
+| 멈춘 프로젝트를 다시 시작하는 버튼은 시작할 설정의 버전을 말한다. 새 설정으로 시작하는 버튼은 따로 있다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | `Resume`만으로는 저장해 둔 새 설정이 쓰이는지 알 수 없다. 그사이 설정이 바뀌었으면 `project.version`이 달라 거절된다 | `ProjectOverviewPage`, `ProjectActivator` |
+| 설정의 화면은 자주 고치는 것만 펼친다. 나머지는 "고급 설정"에 접고, 기본값이 아닌 것은 접은 줄에 적는다 ([#240](https://github.com/tlswltjq/spring-ade/issues/240)) | 고를 것이 많으면 무엇을 정해야 하는지 보이지 않는다. 접은 것이 다르게 정해져 있으면 알아야 한다 | `ProjectSettingsPage` |
 | 고치지 않은 범위와 지시는 넘기지 않는다 ([#122](https://github.com/tlswltjq/spring-ade/issues/122)) | 그대로 맡긴 수와 고친 수로 분석을 평가한다. browser가 줄바꿈을 바꿔 보내므로 그냥 비교하면 모두 고친 것이 된다 | `ProposalForm` |
 
 ### 이슈의 댓글

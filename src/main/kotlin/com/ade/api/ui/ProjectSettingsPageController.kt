@@ -65,13 +65,13 @@ class ProjectSettingsPageController(
         return show(setup, form = null, suggestion, problem, refreshable = !suggesting, model)
     }
 
-    // 저장하고, 확인을 맡기고, 통과하면 그 설정으로 일을 맡기 시작하게 한다. 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
+    // 저장하고, 확인을 맡긴다. apply면 통과한 뒤 그 설정으로 일을 맡기 시작하게 한다. 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
     @PostMapping("/ui/projects/{id}/settings")
-    fun save(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam fields: Map<String, String>, response: HttpServletResponse, model: Model): String {
+    fun save(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam(defaultValue = "true") apply: Boolean, @RequestParam fields: Map<String, String>, response: HttpServletResponse, model: Model): String {
         val form: SettingsForm = SettingsForm.read(fields)
         return try {
             val revision: ProjectRevision = saveProjectSettings.execute(viewer, ProjectId(id), form.toSettings(), version)
-            startVerification.execute(viewer, ProjectId(id), revision.id, activate = true)
+            startVerification.execute(viewer, ProjectId(id), revision.id, activate = apply)
             // 처음 시작하는 것이면 첫 화면에서 기다린다. 통과하면 거기서 바로 이슈를 고른다.
             if (revision.number == 1) OVERVIEW else SETTINGS
         } catch (e: RuntimeException) {
@@ -82,8 +82,8 @@ class ProjectSettingsPageController(
     }
 
     @PostMapping("/ui/projects/{id}/verifications")
-    fun verify(viewer: Viewer, @PathVariable id: String, @RequestParam revisionId: String, redirect: RedirectAttributes): String =
-        change(redirect) { startVerification.execute(viewer, ProjectId(id), RevisionId(revisionId), activate = true) }
+    fun verify(viewer: Viewer, @PathVariable id: String, @RequestParam revisionId: String, @RequestParam(defaultValue = "true") apply: Boolean, redirect: RedirectAttributes): String =
+        change(redirect) { startVerification.execute(viewer, ProjectId(id), RevisionId(revisionId), activate = apply) }
 
     @PostMapping("/ui/projects/{id}/verifications/{verificationId}/cancel")
     fun cancel(viewer: Viewer, @PathVariable id: String, @PathVariable verificationId: String, redirect: RedirectAttributes): String =

@@ -15,11 +15,13 @@ import com.ade.domain.InstallationStatus
 import com.ade.domain.Project
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectId
+import com.ade.domain.ProjectMover
 import com.ade.domain.ProjectRegistration
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
+import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
 import com.ade.domain.RevisionNotVerifiedException
@@ -31,6 +33,7 @@ import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
 import com.ade.testAgent
 import com.ade.testAnalyst
+import com.ade.storage.ProjectAuditRepository
 import com.ade.testIssue
 import java.net.URI
 import java.net.http.HttpRequest
@@ -60,6 +63,8 @@ class ProjectPageTest(
     @param:Autowired private val projects: TestProjects,
     @param:Autowired private val fake: FakeProjectScreens,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val projectMover: ProjectMover,
+    @param:Autowired private val auditRepository: ProjectAuditRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val client = PageClient(port)
@@ -122,6 +127,27 @@ class ProjectPageTest(
         // 메뉴에 없는 프로젝트의 화면이면 Projects를 고른 것이다.
         listOf("/ui/projects/import", "/ui/projects/${old.id.value}", "/ui/migration").forEach { assertEquals(menu("Projects"), shown(it), it) }
         assertEquals(menu("Agents"), shown("/ui/agents/new"))
+    }
+
+    @Test
+    @DisplayName("에이전트의 화면에는 내 작업 공간의 프로젝트만 쓰는 곳으로 보인다. 남의 것은 이름도, 기다리는 작업의 수도 없다")
+    fun showsOwnProjectsOnAgents() {
+        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
+        val shop: Project = projects.create(viewer, name = "octo/shop")
+        projects.insertTask(shop, "QUEUED")
+        val pages: List<String> = listOf("/ui/agents", "/ui/agents/kotlin-backend", "/ui/agents/kotlin-backend/edit")
+        pages.forEach { assertTrue("octo/shop" in client.get(it).text, it) }
+        assertEquals("/ui/projects/${shop.id.value}", Regex("href=\"([^\"]*)\"[^>]*>octo/shop<").find(client.get(pages[1]).html)?.groupValues?.get(1))
+        assertTrue(client.get(pages[1]).text.contains("작업 1개가"))
+
+        login.viewer = projects.viewer()
+
+        pages.forEach { path ->
+            val page: Page = client.get(path)
+            assertEquals(200, page.response.statusCode())
+            assertFalse("octo/shop" in page.html || shop.id.value in page.html || "작업 1개" in page.html, page.text)
+        }
+        assertTrue("내 프로젝트 가운데 이 에이전트를 쓰는 곳이 없습니다." in client.get(pages[1]).lines)
     }
 
     @Test
@@ -264,6 +290,62 @@ class ProjectPageTest(
 
         click(client.get("/ui/projects/${projects.create(viewer, ProjectState.ARCHIVED).id.value}"), "step-1-button")
         assertEquals("RestoreProject", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("다시 확인하기 전에 함께 확인할 프로젝트를, 한 뒤에는 풀리고 막힌 프로젝트를 보여 준다. 새로 고쳐도 남고, 닫으면 사라진다")
+    fun rechecksAccess() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED, "octo/shop")
+        projectMover.block(project.id, "권한이 없습니다.")
+        val url = "/ui/projects/${project.id.value}"
+        val alone: String = client.get(url).text
+        assertTrue("다시 확인하면 ${viewer.login} 계정에 설치한 GitHub App의 권한을 봅니다." in alone, alone)
+        val lost: Project = projects.create(viewer, name = "octo/<b>blog</b>")
+        listOf("octo/c", "octo/d", "octo/e").forEach { projects.create(viewer, name = it) }
+        val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
+
+        val before: Page = client.get(url)
+        assertTrue("같은 설치의 octo/<b>blog</b>, octo/c, octo/d 외 1개 프로젝트도 볼 수 없게 됐으면 바로 멈추고" in before.text, before.text)
+        fake.onRecheck = {
+            val last: Long = auditRepository.findLastId()
+            projectMover.block(lost.id, "<i>App</i>이 저장소를 볼 수 없습니다.")
+            projectMover.block(foreign.id, "남의 이유")
+            projectMover.unblock(project.id, viewer.userId)
+            RecheckId(viewer.gitHubUserId, last, auditRepository.findLastId())
+        }
+        val location: String = click(before, "step-1-button").location()
+
+        repeat(2) {
+            val after: Page = client.get(location)
+            assertTrue("접근 복구 octo/shop 권한을 되찾았습니다. 다시 시작해야 일을 맡습니다." in after.lines, after.text)
+            assertTrue("접근 불가 octo/<b>blog</b> <i>App</i>이 저장소를 볼 수 없습니다. 실행 중이던 일이 있으면 취소했습니다." in after.lines, after.text)
+            assertEquals("/ui/projects/${lost.id.value}", after.href("recheck-${lost.id.value}"))
+            assertFalse("<b>" in after.html || "<i>" in after.html || "vault" in after.html || "남의 이유" in after.html)
+            assertEquals(url, after.href("close-recheck"))
+        }
+        assertFalse("권한을 다시 확인했습니다." in client.get(url).text)
+
+        // 주소를 고쳐도 자기의 프로젝트만 나오고, 모양이 다르면 보이지 않는다.
+        val forged: Page = client.get("$url?rechecked=${foreign.repository.installationId}-0-999999999999999999")
+        assertTrue("권한을 다시 확인했습니다." in forged.text && "vault" !in forged.html && "blog" !in forged.text, forged.text)
+        listOf("", "x", "1-2", "1-2-3-4", "9999999999999999999-1-2", "-1-2-3", "%3Cb%3E").forEach {
+            val page: Page = client.get("$url?rechecked=$it")
+            assertEquals("200 false", "${page.response.statusCode()} ${"권한을 다시 확인했습니다." in page.text}", it)
+        }
+        assertEquals(404, client.get("/ui/projects/${foreign.id.value}?rechecked=1-0-9").response.statusCode())
+    }
+
+    @Test
+    @DisplayName("다시 확인해도 볼 수 없으면 막힌 채라고 하고, GitHub에 닿지 않으면 확인했다고 하지 않는다")
+    fun staysBlocked() {
+        val project: Project = projects.create(viewer, ProjectState.BLOCKED)
+        val page: Page = client.get("/ui/projects/${project.id.value}")
+        val still: Page = client.get(click(page, "step-1-button").location())
+        assertTrue(still.lines.any { it.startsWith("접근 불가 ${project.repository.name} 아직 볼 수 없어") }, still.text)
+
+        fake.rejection = GitHubUnavailableException("닿지 않는다")
+        val failed: Page = client.get(click(page, "step-1-button").location())
+        assertTrue("Dismiss" in failed.text && "권한을 다시 확인했습니다." !in failed.text, failed.text)
     }
 
     @Test
@@ -704,6 +786,100 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("멈춘 동안에는 새 설정이 확인을 통과해도 쓰던 설정이 적용 중이라고 보이고, 버튼마다 어느 버전으로 시작하는지 적혀 있다")
+    fun showsWhichSettingsApply() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED)
+        val home = "/ui/projects/${project.id.value}"
+        assertTrue("v1로 다시 시작" in client.get(home).text)
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다.", client.get("$home/settings").line("멈춰"))
+
+        val latest: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop", command = "make <check>")
+        fake.verification = verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId)
+        val running: Page = client.get("$home/settings")
+        assertTrue("멈춘 동안에는 통과해도 이 설정을 쓰지 않습니다. 통과하면 v2 적용하고 시작 버튼이 나옵니다. 그전에 v1 설정으로 다시 시작하면" in running.text, running.text)
+        // 멈추기 전에 "통과하면 적용"으로 맡긴 것은 다시 시작한 뒤에 통과하면 바뀐다.
+        assertTrue("다만 그전에 v1 설정으로 다시 시작하면, 통과할 때 v2 설정으로 바뀝니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
+        fake.verification = verification(latest, VerificationStatus.RUNNING)
+        assertTrue("통과해도 저절로 바꾸지 않습니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
+
+        fake.verification = verification(latest, VerificationStatus.SUCCEEDED)
+        val settings: Page = client.get("$home/settings")
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다. 새로 저장한 v2 설정은 아직 쓰지 않습니다.", settings.line("멈춰"))
+        assertTrue("설정 v2 적용 전" in settings.lines && settings.lines.any { it.endsWith("설정 지금 (v1) 새 설정 (v2)") }, settings.text)
+        assertEquals("기준 브랜치 main develop", settings.lines.first { it.startsWith("기준 브랜치 main") })
+        assertEquals("작업 에이전트 서버 기본값 (kotlin-backend) kotlin-backend", settings.lines.first { it.startsWith("작업 에이전트 ") })
+        assertEquals("검증 ./gradlew test Entire repository, 5 min make <check> Entire repository, 5 min", settings.lines.first { it.startsWith("검증 ./") })
+        assertFalse("<check>" in settings.html || settings.lines.any { it.startsWith("이미지 ade-agent ade-agent") })
+        assertTrue("통과해도 멈춘 채로 두고" in settings.text)
+
+        // 멈춘 동안 저장하거나 확인하면, 다시 시작한 뒤에도 저절로 바꾸지 않는다.
+        click(settings, "save")
+        assertTrue(fake.calls.last().startsWith("StartVerification") && fake.calls.last().endsWith("false"), fake.calls.toString())
+
+        // 누른 버튼에 적힌 버전으로 시작한다.
+        val overview: Page = client.get(home)
+        assertTrue("v1로 다시 시작" in overview.text && "v2 적용하고 시작" in overview.text, overview.text)
+        assertEquals(home, click(overview, "step-2-button").location())
+        assertEquals("ActivateProject ${latest.id.value} ${project.version + 1}", fake.calls.last())
+        click(overview, "step-1-button")
+        assertEquals("ResumeProject ${project.version + 1}", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("일하는 중에 새 설정을 저장하면 언제 바뀌는지 상태마다 사실대로 말한다")
+    fun explainsNewSettingsWhileWorking() {
+        val project: Project = projects.create(viewer)
+        val latest: ProjectRevision = projects.addRevision(project)
+        val home = "/ui/projects/${project.id.value}"
+        fun shows(verification: ProjectVerification?, vararg expected: String) {
+            fake.verification = verification
+            val text: String = client.get(home).text + client.get("$home/settings").text
+            expected.forEach { assertTrue(it in text, "$it\n$text") }
+        }
+        shows(null, "v2 설정은 확인하지 않아 쓰지 않습니다. 지금은 v1 설정으로 일합니다. 달라진 것은 없습니다.", "v1에서 달라진 것이 없습니다.", "Verify & apply", "그때까지 v1 설정으로 일합니다.")
+        shows(verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId), "v2 설정을 확인하고 있습니다. 통과하면 바로 바꿉니다. 그때까지 v1 설정으로 일합니다.", "통과하면 바로 이 설정으로 바꿉니다.")
+        shows(verification(latest, VerificationStatus.RUNNING), "통과해도 저절로 바꾸지 않습니다. 지금은 v1 설정으로 일합니다.", "통과한 뒤에 v2 적용 버튼을 눌러야 이 설정을 씁니다.")
+        shows(verification(latest, VerificationStatus.FAILED, "exit 1"), "v2 설정이 확인을 통과하지 못해 쓰지 않습니다.")
+        shows(verification(latest, VerificationStatus.SUCCEEDED), "v2 설정이 확인을 통과했지만 아직 쓰지 않습니다.", "확인을 통과했습니다. v2 적용 버튼을 눌러야 이 설정을 씁니다.")
+    }
+
+    @Test
+    @DisplayName("있는 검증만 보이고 새 검증의 칸은 접혀 있다. 더해도 있던 검증은 그대로고, 접어 둔 칸의 값은 접은 채로도 보인다")
+    fun foldsRareSettings() {
+        val project: Project = projects.create(viewer)
+        fake.profiles = mapOf("node" to AgentRuntime("ade-agent", "mise install node"))
+        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, "node", listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList(), AgentRuntime("ade-agent"))
+        val url = "/ui/projects/${project.id.value}/settings"
+
+        val page: Page = client.get(url)
+        assertTrue(isFolded(page, "add-check") && isFolded(page, "add-check-2") && isFolded(page, "advanced"))
+        assertEquals(listOf("./gradlew test", "", ""), PageForm(page, "save").fields.let { fields -> List(3) { fields.getValue("check-$it-command") } })
+        click(page, "save")
+        assertEquals(listOf("./gradlew test"), fake.saved?.checks?.map { it.command })
+        click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertEquals(listOf("./gradlew test", "npm test"), fake.saved?.checks?.map { it.command })
+        assertTrue("고급 설정 (준비 방법: node)" in client.get("$url?suggest=true").text)
+
+        // 접어 둔 칸의 값이 틀렸어도 browser가 말없이 막지 않고 서버가 이유를 말한다. 아주 작은 수에도 멈추지 않는다.
+        listOf("0", "-1", "열", "1e-99999999", "1e99999999").forEach { minutes ->
+            val refused: Page = click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test", "check-1-minutes" to minutes)
+            assertEquals("422 true", "${refused.response.statusCode()} ${"0보다 큰 분으로 적습니다." in refused.text}", minutes)
+        }
+
+        // 거절된 이유가 접어 둔 칸에 있을 수 있어 편다. 적은 검증은 더하는 칸이 아니라 위에 보인다.
+        fake.rejection = SettingsRejectedException("고른 Setup profile이 서버에 없습니다.")
+        val rejected: Page = click(page, "save", "analyst" to "analyst", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertFalse(isFolded(rejected, "advanced"))
+        assertTrue(rejected.html.indexOf("npm test") in 1..<rejected.html.indexOf("id=\"add-check\""))
+        assertTrue("고급 설정 (분석 에이전트: analyst)" in rejected.text)
+
+        // 검증이 하나도 없으면 첫 칸은 열려 있다.
+        val empty: Page = click(page, "save", "check-0-paths" to "", "check-0-command" to "")
+        assertEquals(422, empty.response.statusCode())
+        assertTrue(!isFolded(empty, "add-check") && isFolded(empty, "add-check-2"))
+    }
+
+    @Test
     @DisplayName("고칠 수 없는 상태면 설정의 칸 대신 이유를 보여 준다")
     fun locksSettings() {
         mapOf(ProjectState.VERIFYING to "먼저 Cancel을 누릅니다", ProjectState.BLOCKED to "권한이 없어", ProjectState.ARCHIVED to "Restore를 누릅니다").forEach { (state, reason) ->
@@ -802,6 +978,8 @@ class ProjectPageTest(
         assertTrue("직접 봐 주세요: 사람이 보기로 한 파일을 바꿨습니다: <i>.sql" in pulls.text && "ADE가 스스로 병합했습니다." in pulls.text, pulls.text)
         assertFalse("<i>" in pulls.html)
         assertTrue("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
+        // 모든 PR이 이미 규칙을 따르면 미리 보여 줄 것이 없다.
+        assertFalse("id=\"preview\"" in client.get(url).html)
 
         // 멈춘 이유와 모은 것을 자동 병합 화면에서 본다.
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
@@ -822,7 +1000,11 @@ class ProjectPageTest(
         assertEquals(url, click(client.get(url), "on").location())
         assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)
         assertEquals(url, click(client.get(url), "off").location())
-        assertTrue("꺼져 있습니다." in client.get(url).text)
+        val off: Page = client.get(url)
+        assertTrue("꺼져 있습니다." in off.text)
+        // 켜면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 켤 수 있다.
+        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(확인 전 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
+        assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
     }

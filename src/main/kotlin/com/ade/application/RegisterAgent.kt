@@ -11,4 +11,7 @@ class RegisterAgent(
     private val agentRegistrar: AgentRegistrar,
 ) {
     fun execute(profile: AgentProfile): RegisteredAgent = agentRegistrar.register(profile)
+
+    // expectedVersion은 고치는 화면을 열 때의 버전이다. 그사이 새 버전이 생겼으면 거절한다.
+    fun execute(profile: AgentProfile, expectedVersion: Int?): RegisteredAgent = agentRegistrar.register(profile, expectedVersion)
 }

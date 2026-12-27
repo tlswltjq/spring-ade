@@ -36,6 +36,8 @@ class ProjectOverview(
     val recentTasks: List<TaskSummary>,
     // 사람이 정할 것이 남은 분석 몇 개.
     val undecided: List<AnalysisEntry>,
+    // 막힌 프로젝트면 권한을 다시 확인할 때 함께 확인하는 것. 아니면 없다.
+    val recheckScope: RecheckScope?,
 )
 
 // 화면에서 작업이나 분석을 맡길 수 있는지.
