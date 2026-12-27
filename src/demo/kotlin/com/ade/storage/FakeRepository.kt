@@ -100,9 +100,9 @@ open class FakeRepository(
     val merges: MutableList<String> = CopyOnWriteArrayList()
     val updates: MutableList<String> = CopyOnWriteArrayList()
 
-    // 기준 branch를 합치게 했을 때 할 일. 예: headOf와 behindOf를 바꾼다.
+    // 기준 branch를 합치게 했을 때 할 일. PR의 branch를 받는다. 예: headOf와 behindOf를 바꾼다.
     @Volatile
-    var onUpdate: () -> Unit = {}
+    var onUpdate: (String) -> Unit = {}
 
     // 병합할 때 기준 branch에 commit을 만드는 일. PR의 branch와 commit의 메시지를 받고 만든 commit을 돌려준다.
     @Volatile
@@ -298,9 +298,10 @@ open class FakeRepository(
     private fun updateBranch(exchange: HttpExchange) {
         val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
         val request: JsonNode = json.readTree(exchange.requestBody)
-        if (request["expected_head_sha"].asString() != headOf(pullRequests[number - 1]["head"].asString())) return exchange.answer(422, mapOf("message" to "expected head sha didn't match current head ref."))
+        val branch: String = pullRequests[number - 1]["head"].asString()
+        if (request["expected_head_sha"].asString() != headOf(branch)) return exchange.answer(422, mapOf("message" to "expected head sha didn't match current head ref."))
         updates += "$number $request"
-        onUpdate()
+        onUpdate(branch)
         exchange.answer(202, mapOf("message" to "Updating pull request branch.", "url" to "$webUrl/$name/pull/$number"))
     }
 
