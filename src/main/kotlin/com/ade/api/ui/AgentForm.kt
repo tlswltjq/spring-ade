@@ -4,6 +4,7 @@ import com.ade.api.AgentRequest
 import com.ade.api.InvalidAgentRequestException
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
+import com.ade.domain.AgentWork
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.SelectionMode
@@ -35,6 +36,8 @@ class AgentForm(
 
     // 지금 버전과 견준 도구. 같으면 null이다.
     fun toolChange(current: AgentProfile): ToolChange? = ToolChange.between(current.allowedTools, lines(allowedTools).orEmpty())
+
+    fun losesTasks(current: AgentProfile): Boolean = current.canChangeCode && !current.executor.canChangeCode(lines(allowedTools).orEmpty())
 
     // 비운 것은 API에서 적지 않은 것과 같다. 기본값과 값의 규칙은 AgentRequest와 AgentProfile에 있다.
     // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다. 도구를 비우면 아무것도 못 쓰게 하려던 것일 수도 있어, 기본값으로 넓히지 않고 거절한다.
@@ -121,7 +124,7 @@ class AgentFormPage(
             executors = AgentExecutor.entries.filter { current == null || it.name == form.executor }.sortedBy { it !in usable }
                 .map { Choice(it.name, "${it.label}: ${it.description}${if (current == null && it !in usable) " (쓸 수 있는 자원 없음)" else ""}", it.name == form.executor) },
             selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
-            fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
+            fallbacks = (listOf("") + (agents.filter { it.profile.takes(AgentWork.TASK) && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
                 .map { Choice(it, it.ifEmpty { "None (자원이 빌 때까지 기다린다)" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
             defaultTools = AgentExecutor.entries.filter { current == null || it.name == form.executor }.map { DefaultTools.of(it) },
@@ -143,8 +146,9 @@ class CurrentAgent(
     val reach: AgentReachInfo,
     // 칸에 적은 도구가 지금 버전과 다르면 있다. 저장하지 않은 값을 채워 둔 화면에서만 본다.
     val toolChange: ToolChange?,
-    // 도구 말고 달라지는 것. 칸의 값이 올바르지 않아 알 수 없으면 비어 있다.
-    // 틀리게 적은 칸이 있어 견주지 못했으면 null이다.
+    // 적은 도구로 저장하면 코드를 고치지 못해, 맡던 작업을 더는 맡지 못하는지.
+    val losesTasks: Boolean,
+    // 도구 말고 달라지는 것. 틀리게 적은 칸이 있어 견주지 못했으면 null이다.
     val otherChanges: List<AgentChange>?,
 )
 

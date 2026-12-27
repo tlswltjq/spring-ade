@@ -198,6 +198,7 @@ class AgentFact(
         fun of(readiness: WorkReadiness): AgentFact = when (readiness.defaultProblem) {
             DefaultAgentProblem.NOT_CHOSEN -> if (readiness.agents.size == readiness.stuck.size) AgentFact("없음", null) else AgentFact("미설정", "이슈의 화면에서 골라 맡깁니다.")
             DefaultAgentProblem.NOT_REGISTERED -> AgentFact(checkNotNull(readiness.configured), "미등록")
+            DefaultAgentProblem.READ_ONLY -> AgentFact(checkNotNull(readiness.configured), "읽기 전용")
             DefaultAgentProblem.NO_RESOURCE -> AgentFact(checkNotNull(readiness.configured), "자원 없음")
             null -> AgentFact(checkNotNull(readiness.configured), if (readiness.isServerDefault) "서버 기본값" else null)
         }

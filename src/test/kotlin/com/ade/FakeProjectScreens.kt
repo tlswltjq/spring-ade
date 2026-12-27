@@ -133,7 +133,7 @@ class FakeProjectScreens(
         val project: Project = projectOf(it)
         ProjectSetup(
             project, project.activeRevisionId?.let { id -> projectRepository.findRevision(id) }, projectRepository.findLatestRevision(project.id), verification, profiles,
-            AgentRuntime("ade-agent"), taskAgents, analysisAgents = listOf("analyst"),
+            AgentRuntime("ade-agent"), taskAgents, analysisAgents = listOf("analyst"), reviewAgents = taskAgents + "reader",
         )
     }
 

@@ -115,7 +115,7 @@ class AgentPageController(
         val usable: Set<AgentExecutor> = AgentFormPage.usable(resources, Times(clock))
         val current: RegisteredAgent? = versions?.first()
         val shown: AgentForm = form ?: current?.let { AgentForm.of(it.profile).withVersion(it.version) } ?: AgentForm.empty(usable)
-        val editing: CurrentAgent? = current?.let { CurrentAgent(it.profile.name, it.version, AgentReachInfo.of(reachOf(viewer, it.profile.name)), shown.toolChange(it.profile), otherChanges(shown, it.profile)) }
+        val editing: CurrentAgent? = current?.let { CurrentAgent(it.profile.name, it.version, AgentReachInfo.of(reachOf(viewer, it.profile.name)), shown.toolChange(it.profile), shown.losesTasks(it.profile), otherChanges(shown, it.profile)) }
         model.addAttribute("page", AgentFormPage.of(shown, editing, getAgents.execute(), resources, usable, unsent = form != null))
         return "ui/agent-form"
     }

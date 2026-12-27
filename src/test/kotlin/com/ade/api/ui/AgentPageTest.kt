@@ -148,6 +148,11 @@ class AgentPageTest(
         assertEquals("302 /ui/agents/reader", describe(post("/ui/agents/reader/edit", *with(filled, "timeLimitMinutes" to "7"))))
         assertEquals(AgentExecutor.CLAUDE_CLI.defaultTools, latest("reader").profile.allowedTools)
 
+        // 지금은 작업을 맡는데 읽기만 하는 도구로 줄이면 그 결과를 알린다.
+        assertFalse("id=\"read-only\"" in client.get("/ui/agents/reader").html)
+        val narrowed: Page = post("/ui/agents/reader/edit", *with(client.get("/ui/agents/reader/edit"), "allowedTools" to "Read", "timeLimitMinutes" to "0"))
+        assertTrue("읽기만 하는 도구만 남아 저장하면 작업을 맡지 못합니다." in narrowed.text, narrowed.text)
+
         // 분석의 기본값은 다르다.
         val analyst: Page = post("/ui/agents/analyst/edit", *with(client.get("/ui/agents/analyst/edit"), "defaults" to "true"))
         assertEquals(AgentExecutor.SPRING_AI.defaultTools, fields(analyst).toMap()["allowedTools"]?.lines()?.map { it.trim() })
@@ -171,6 +176,9 @@ class AgentPageTest(
         assertEquals("2 m2 [Read]", with(latest("reader")) { "$version ${profile.model} ${profile.allowedTools}" })
         assertTrue("새 버전이 생겨 저장하지 않았습니다." in rejected.text, rejected.text)
         assertEquals("추가되는 도구 Bash(git log *)", rejected.line("추가되는 도구"))
+        // 둘 다 읽기만 한다. 전부터 맡지 못했으므로 저장하면 그렇게 된다고 하지 않는다.
+        assertFalse("id=\"loses-tasks\"" in rejected.html)
+        assertTrue("읽기만 하는 도구라 작업은 맡지 못합니다." in client.get("/ui/agents/reader").text)
         assertTrue(rejected.lines.any { "m2" in it && "m1" in it }, rejected.text)
         assertEquals("7", fields(rejected).toMap()["timeLimitMinutes"])
 
@@ -186,8 +194,8 @@ class AgentPageTest(
     @DisplayName("에이전트의 화면에 지금의 내용과 쓰는 곳, 기다리는 작업의 수, 버전마다 바뀐 것이 보인다. 고치는 화면에도 쓰는 곳과 수가 보인다")
     fun showsAgent() {
         registerAgent.execute(testAgent(model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Edit")))
-        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Read", "Bash(ls *)"), role = "<b>역할</b>"))
-        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Bash(ls *)", "Read"), role = "<b>역할</b>"))
+        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Read", "Bash(make *)"), role = "<b>역할</b>"))
+        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Bash(make *)", "Read"), role = "<b>역할</b>"))
         registerAgent.execute(testAgent(name = "front", resource = "claude-main", fallback = "kotlin-backend"))
         // 이 주소는 등록하는 화면이라 고치는 화면으로 보낸다.
         registerAgent.execute(testAgent(name = "new", resource = "claude-main"))
@@ -200,9 +208,9 @@ class AgentPageTest(
         assertTrue(page.lines.any { it.startsWith("octo/") && "작업" in it }, page.text)
         assertTrue("front 자원을 쓸 수 없을 때 이어 맡음" in page.lines, page.text)
         assertTrue("작업 1개가 이 에이전트를 기다립니다. 시작할 때의 마지막 버전을 씁니다." in page.lines, page.text)
-        assertTrue("현재 버전: v3" in page.lines && "쓸 수 있는 도구 Bash(ls *), Read" in page.lines && "역할 <b>역할</b>" in page.lines, page.text)
+        assertTrue("현재 버전: v3" in page.lines && "쓸 수 있는 도구 Bash(make *), Read" in page.lines && "역할 <b>역할</b>" in page.lines, page.text)
         assertEquals(
-            listOf("v3 방금 도구 같은 도구의 차례나 중복만 바뀜", "v2 방금 모델 m1 m2", "역할 없음 <b>역할</b>", "도구 Edit Bash(ls *)", "v1 방금 처음 등록했습니다"),
+            listOf("v3 방금 도구 같은 도구의 차례나 중복만 바뀜", "v2 방금 모델 m1 m2", "역할 없음 <b>역할</b>", "도구 Edit Bash(make *)", "v1 방금 처음 등록했습니다"),
             page.lines.drop(page.lines.indexOf("버전 기록") + 1),
         )
         with(client.get("/ui/agents/kotlin-backend/edit")) {

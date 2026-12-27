@@ -32,7 +32,11 @@ class AgentListPage(
         private fun taskWarning(agents: List<RegisteredAgent>, name: String?, whose: String): String? {
             if (name == null) return "${whose}기본 에이전트가 없어 이슈의 /ade 댓글을 맡을 수 없습니다. ade-local.yml의 ade.default-agent에 이름을 적고 서버를 다시 켭니다."
             val agent: AgentProfile = agents.find { it.profile.name == name }?.profile ?: return "${whose}기본 에이전트($name)를 아직 등록하지 않아 이슈의 /ade 댓글을 맡을 수 없습니다."
-            return if (agent.executor.work == AgentWork.TASK) null else "${whose}기본 에이전트($name)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
+            return when {
+                agent.takes(AgentWork.TASK) -> null
+                agent.executor.work == AgentWork.TASK -> "${whose}기본 에이전트($name)에 코드를 고칠 도구가 없어 이슈의 /ade 댓글을 맡을 수 없습니다."
+                else -> "${whose}기본 에이전트($name)가 이슈 분석을 맡는 것이라 이슈의 /ade 댓글을 맡을 수 없습니다."
+            }
         }
 
         // 저장소마다 다르면 어느 저장소의 것인지 적는다. 예: "octo/web의 "

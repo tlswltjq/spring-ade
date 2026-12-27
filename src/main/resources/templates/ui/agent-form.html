@@ -76,6 +76,7 @@
               <div th:unless="${page.current.toolChange == null or page.current.toolChange.added.isEmpty()}"><dt>추가되는 도구</dt><dd th:text="${page.current.toolChange.added}">Edit, Write</dd></div>
               <div th:unless="${page.current.toolChange == null or page.current.toolChange.removed.isEmpty()}"><dt>제거되는 도구</dt><dd th:text="${page.current.toolChange.removed}">Read</dd></div>
             </dl>
+            <p id="loses-tasks" th:if="${page.current.losesTasks}">읽기만 하는 도구만 남아 저장하면 작업을 맡지 못합니다.</p>
           </th:block>
         </div>
         <details id="default-tools">

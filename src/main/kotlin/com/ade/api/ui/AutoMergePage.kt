@@ -44,7 +44,7 @@ class AutoMergePage(
         // form이 없으면 저장한 규칙을 채운다.
         fun of(setup: ProjectSetup, author: String?, policy: AutoMergePolicy, form: AutoMergeForm?, results: AutoMergeResults, forecasts: List<AutoMergeForecast>, site: GitHubSite, times: Times): AutoMergePage {
             val shown: AutoMergeForm = form ?: AutoMergeForm.of(policy)
-            val reviewers: List<String> = setup.taskAgents.filter { it != author }
+            val reviewers: List<String> = setup.reviewAgents.filter { it != author }
             return AutoMergePage(
                 head = ProjectHead.of(setup.project, ProjectSection.AUTO_MERGE, site),
                 enabled = policy.enabled,
@@ -64,7 +64,7 @@ class AutoMergePage(
                 // 위의 표에 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다. 리뷰한 글은 여기에만 있어 남긴다.
                 held = results.held.filter { record -> author !in setup.taskAgents || record.report != null || forecasts.none { it.task.id == record.task.id && it.outlook != MergeOutlook.UNKNOWN } }.map { AutoMergeRow.of(it, site, times) },
                 merged = results.merged.map { AutoMergeRow.of(it, site, times) },
-                obstacle = if (author !in setup.taskAgents) "코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다." else null,
+                obstacle = if (author !in setup.taskAgents) "코드를 고칠 수 있는 에이전트를 프로젝트의 작업 에이전트로 정해야 켤 수 있습니다." else null,
                 version = policy.version,
                 form = shown,
                 unsaved = form != null,

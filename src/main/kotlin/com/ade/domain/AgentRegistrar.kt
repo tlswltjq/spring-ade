@@ -26,7 +26,7 @@ class AgentRegistrar(
         }
         agentResources.candidates(profile)
         // 잠근 뒤에 거절하면 만든 행을 되돌린다. 이런 요청이 겹치면 deadlock이 난다. 에이전트는 지우지도, 실행기를 바꾸지도 않으므로 잠그기 전에 보아도 된다.
-        if (profile.fallback != null && (profile.executor.work != AgentWork.TASK || agentReader.findChain(profile.fallback).isEmpty())) throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
+        if (profile.fallback != null && !canBeFollowed(profile, profile.fallback)) throw AgentRejectedException(AgentRejection.FALLBACK_NOT_SUITABLE)
         return checkNotNull(transactionTemplate.execute { append(profile, expectedVersion) })
     }
 
@@ -45,6 +45,12 @@ class AgentRegistrar(
         val agent = RegisteredAgent((latest?.version ?: 0) + 1, profile, now)
         agentRepository.append(agent)
         return agent
+    }
+
+    // 코드를 고치는 에이전트의 일은 코드를 고칠 수 있는 것만 이어 맡는다.
+    private fun canBeFollowed(profile: AgentProfile, fallback: String): Boolean {
+        val next: AgentProfile? = agentReader.findForTask(fallback)?.profile
+        return profile.executor.work == AgentWork.TASK && next != null && (next.canChangeCode || !profile.canChangeCode)
     }
 
     private fun checkFallback(profile: AgentProfile, fallback: String) {

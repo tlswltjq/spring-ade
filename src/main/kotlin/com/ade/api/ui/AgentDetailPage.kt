@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReach
+import com.ade.domain.AgentWork
 import com.ade.domain.DefaultAgents
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.RepositoryDuties
@@ -24,6 +25,8 @@ class AgentDetailPage(
     val tools: List<String>,
     // 실행기의 기본값과 같은지.
     val defaultTools: Boolean,
+    // 도구가 읽기만 해서 작업을 맡지 못하는지. 분석은 본래 읽기만 하므로 알리지 않는다.
+    val readOnly: Boolean,
     // 새 것부터다.
     val versions: List<AgentVersion>,
     // 다 보여 주지 않은 앞의 버전의 수.
@@ -48,6 +51,7 @@ class AgentDetailPage(
                 role = agent.role,
                 tools = agent.allowedTools,
                 defaultTools = agent.allowedTools.toSet() == agent.executor.defaultTools.toSet(),
+                readOnly = agent.executor.work == AgentWork.TASK && !agent.canChangeCode,
                 versions = versions.take(MAX_VERSIONS).mapIndexed { index, version -> AgentVersion.of(version, versions.getOrNull(index + 1), times) },
                 olderVersions = maxOf(versions.size - MAX_VERSIONS, 0),
             )

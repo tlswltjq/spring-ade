@@ -66,6 +66,7 @@ class ProjectWorkApiTest(
         fake.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
         registerAgent.execute(testAgent(name = "spare", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
         registerAgent.execute(testAnalyst())
         viewer = projects.viewer()
         login.viewer = viewer
@@ -168,6 +169,7 @@ class ProjectWorkApiTest(
             "tasks" to """{"issueNumber":1,"instruction":"${"가".repeat(4001)}"}""" to "400 ADE-073",
             "tasks" to """{"issueNumber":1,"agent":"none"}""" to "422 ADE-011",
             "tasks" to """{"issueNumber":1,"agent":"analyst"}""" to "422 ADE-019",
+            "tasks" to """{"issueNumber":1,"agent":"reader"}""" to "422 ADE-019",
             "tasks" to """{"issueNumber":1,"afterTaskId":"$foreignTask"}""" to "422 ADE-031",
             "tasks" to """{"issueNumber":1,"repo":"octo/x"}""" to "400 ADE-900",
             "tasks" to """{""" to "400 ADE-900",

@@ -22,7 +22,7 @@
       <div th:if="${page.fallback != null}"><dt>대체 에이전트</dt><dd><a id="fallback" th:href="${page.fallback.href}" th:text="${page.fallback.name}">spare</a></dd></div>
       <div><dt>상한</dt><dd th:text="${page.limits}">실행마다 30분, $5.00</dd></div>
       <div th:if="${page.role != null}"><dt>역할</dt><dd class="text" th:text="${page.role}">역할</dd></div>
-      <div><dt>쓸 수 있는 도구</dt><dd id="tools"><span th:text="${#strings.listJoin(page.tools, ', ')}">Read, Edit</span><span class="line" th:if="${page.defaultTools}">실행기의 기본값과 같습니다</span></dd></div>
+      <div><dt>쓸 수 있는 도구</dt><dd id="tools"><span th:text="${#strings.listJoin(page.tools, ', ')}">Read, Edit</span><span class="line" th:if="${page.defaultTools}">실행기의 기본값과 같습니다</span><span class="line" id="read-only" th:if="${page.readOnly}">읽기만 하는 도구라 작업은 맡지 못합니다. 병합 전 검토만 맡습니다.</span></dd></div>
     </dl>
   </section>
 
