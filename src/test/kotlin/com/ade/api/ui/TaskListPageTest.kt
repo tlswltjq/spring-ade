@@ -31,7 +31,7 @@ class TaskListPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -93,6 +93,7 @@ class TaskListPageTest(
     @Test
     @DisplayName("앞의 작업을 기다리는 것, 실패한 이유, CI, PR을 고치는 것을 함께 보여 준다")
     fun showsNotes() {
+        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title) values ('octo/sample', 1, '<i>첫</i> 이슈'), ('octo/other', 3, '다른 저장소의 것')").update()
         insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
         insert(2, "QUEUED", after = 1)
         insert(3, "PR_OPENED", pullRequest = "MERGED", ci = "PASSED")
@@ -104,7 +105,7 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = page.lines.single { " #$issue " in it }
-        assertEquals("검토할 PR octo/sample #1 PR 101 CI 실패 기본 에이전트 방금", row(1))
+        assertEquals("검토할 PR octo/sample #1 <i>첫</i> 이슈 PR 101 CI 실패 기본 에이전트 방금", row(1))
         assertEquals("대기 octo/sample #2 앞의 작업을 기다림 기본 에이전트 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
         assertEquals("병합됨 octo/sample #3 PR 103 기본 에이전트 방금", row(3))

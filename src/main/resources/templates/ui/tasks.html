@@ -42,12 +42,12 @@
       <tr th:each="task : ${page.tasks}">
         <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기</span></td>
         <td class="what">
-          <a class="issue" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span class="repo" th:if="${page.repo == null}" th:text="${task.repo}">owner/name</span> <span th:text="|#${task.issue}|">#12</span></a>
+          <a class="issue" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span class="repo" th:if="${page.repo == null}" th:text="${task.repo}">owner/name</span> <span th:text="|#${task.issue}|">#12</span><th:block th:if="${task.title != null}"> <span class="name" th:text="${task.title}">로그인 고치기</span></th:block></a>
           <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
           <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
           <span class="line note" th:if="${task.note != null}" th:text="${task.note}">취소하는 중</span>
         </td>
-        <td class="pr" th:classappend="${task.pullRequest == null} ? 'none'">
+        <td class="pr" th:fragment="pr(task)" th:classappend="${task.pullRequest == null} ? 'none'">
           <th:block th:if="${task.pullRequest != null}">
             <a th:id="|${task.id}-pr|" th:href="${task.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|PR ${task.pullRequest.number}|">PR 1</a>
             <span class="badge small" th:if="${task.pullRequest.ci != null}" th:classappend="|tone-${task.pullRequest.ci.tone}|" th:text="${task.pullRequest.ci.label}">CI 통과</span>

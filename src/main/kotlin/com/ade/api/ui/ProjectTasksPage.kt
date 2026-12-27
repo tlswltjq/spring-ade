@@ -57,6 +57,8 @@ class ProjectPullRequestsPage(
 class PullRequestRow(
     val taskId: String,
     val issue: Int,
+    // 이슈의 제목. 모르면 없다.
+    val title: String?,
     val scope: String?,
     val pullRequest: PullRequestDetail,
     // 작업의 상태. PR의 상태와 같은 말이면 없다. 예: PR을 고치려고 기다린다.
@@ -66,7 +68,7 @@ class PullRequestRow(
     companion object {
         fun of(summary: TaskSummary, pullRequest: PullRequest, site: GitHubSite, times: Times) = with(summary.task) {
             PullRequestRow(
-                id.value, issueNumber, scope, PullRequestDetail.of(pullRequest, summary.autoMerge, this, site, times),
+                id.value, issueNumber, summary.title, scope, PullRequestDetail.of(pullRequest, summary.autoMerge, this, site, times),
                 task = Badge.of(status, pullRequest.state).takeIf { summary.stage != TaskStage.REVIEW && summary.stage != TaskStage.ENDED }, times.moment(pullRequest.openedAt),
             )
         }
