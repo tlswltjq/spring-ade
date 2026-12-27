@@ -55,7 +55,7 @@ class PromptWriterTest {
 
         val prompt: String = promptWriter.write(task(scope = "auth", instruction = "auth 모듈만 고친다."))
 
-        listOf("제목 12", "로그인을 고친다\n자세한 설명", "추가 설명", "`auth` 범위만", "auth 모듈만 고친다.", "`AGENTS.md`와 `CLAUDE.md`", "develop").forEach {
+        listOf("제목 12", "로그인을 고친다\n자세한 설명", "추가 설명", "`auth` 범위만", "auth 모듈만 고친다.", "`AGENTS.md`와 `CLAUDE.md`", "develop", "묶은 것이 모두 거부된다").forEach {
             assertTrue(prompt.contains(it), "빠졌다: $it\n$prompt")
         }
     }

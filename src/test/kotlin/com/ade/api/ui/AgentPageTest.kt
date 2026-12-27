@@ -100,7 +100,7 @@ class AgentPageTest(
     fun registersAndEdits() {
         assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "timeLimitMinutes" to "3e1", "model" to " m1 ", "selection" to "FIXED", "resources" to "claude-main\r\n", "role" to "")))
         val first: AgentProfile = getAgents.execute().single().profile
-        assertEquals("backend m1 null 30 5 [claude-main] null 21", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
+        assertEquals("backend m1 null 30 5 [claude-main] null 25", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
 
         registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
         val full = AgentProfile(
@@ -121,7 +121,7 @@ class AgentPageTest(
     @Test
     @DisplayName("도구를 비운 채 고치면 거절한다. 기본 도구로 되돌리기는 저장하지 않고 적은 값을 둔 채 도구만 채워, 늘고 주는 것을 보여 준다")
     fun doesNotWidenToolsSilently() {
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git log *)")))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
         registerAgent.execute(testAnalyst())
         fun with(page: Page, vararg changed: Pair<String, String>): Array<Pair<String, String>> = (fields(page).toMap() + changed).toList().toTypedArray()
         val edit: Page = client.get("/ui/agents/reader/edit")
@@ -140,7 +140,7 @@ class AgentPageTest(
             assertEquals(AgentExecutor.CLAUDE_CLI.defaultTools, get("allowedTools")?.lines()?.map { it.trim() })
         }
         assertTrue(filled.line("추가되는 도구").startsWith("추가되는 도구 Edit, Write, Bash(./gradlew *)"), filled.text)
-        assertEquals("제거되는 도구 Bash(git log *)", filled.line("제거되는 도구"))
+        assertEquals("제거되는 도구 Bash(git rev-parse *)", filled.line("제거되는 도구"))
         assertTrue("data-unsent=\"true\"" in filled.html)
         // Enter는 첫 버튼을 누른다.
         assertTrue(filled.html.indexOf("id=\"save\"") in 0..filled.html.indexOf("id=\"defaults\""))
@@ -166,7 +166,7 @@ class AgentPageTest(
     @Test
     @DisplayName("화면을 연 뒤에 새 버전이 생겼으면 저장하지 않는다. 적은 값을 둔 채 지금 버전에서 바뀌는 것을 보여 주고, 다시 저장하면 받는다")
     fun refusesStaleEdit() {
-        registerAgent.execute(testAgent(name = "reader", model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Bash(git log *)")))
+        registerAgent.execute(testAgent(name = "reader", model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
         fun with(page: Page, vararg changed: Pair<String, String>): Array<Pair<String, String>> = (fields(page).toMap() + changed).toList().toTypedArray()
         val stale: Page = client.get("/ui/agents/reader/edit")
         registerAgent.execute(testAgent(name = "reader", model = "m2", resource = "claude-main", allowedTools = listOf("Read")))
@@ -175,7 +175,7 @@ class AgentPageTest(
         assertEquals(409, rejected.response.statusCode())
         assertEquals("2 m2 [Read]", with(latest("reader")) { "$version ${profile.model} ${profile.allowedTools}" })
         assertTrue("새 버전이 생겨 저장하지 않았습니다." in rejected.text, rejected.text)
-        assertEquals("추가되는 도구 Bash(git log *)", rejected.line("추가되는 도구"))
+        assertEquals("추가되는 도구 Bash(git rev-parse *)", rejected.line("추가되는 도구"))
         // 둘 다 읽기만 한다. 전부터 맡지 못했으므로 저장하면 그렇게 된다고 하지 않는다.
         assertFalse("id=\"loses-tasks\"" in rejected.html)
         assertTrue("읽기만 하는 도구라 작업은 맡지 못합니다." in client.get("/ui/agents/reader").text)
