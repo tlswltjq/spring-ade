@@ -61,6 +61,8 @@ class TaskDetailPage(
     val submitted: Moment,
     val updated: Moment,
     val pullRequest: PullRequestDetail?,
+    // 결과를 왜 믿을 수 있는지. 확인할 결과가 없으면 없다.
+    val evidence: TaskEvidence?,
     // 답할 질문. 물은 차례다.
     val questions: List<InquiryCard>,
     // 답했거나 답하지 않아도 되는 질문. 새 것부터다.
@@ -110,12 +112,13 @@ class TaskDetailPage(
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
                 pullRequest = pullRequest,
+                evidence = TaskEvidence.of(detail, site, times),
                 questions = if (changeable) open.map { cardOf(it) } else emptyList(),
                 pastQuestions = past.reversed().map { cardOf(it) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
-                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, asked = detail.history.inquiries.any { it.attemptId == attempt.id }, latest = index == 0, times)
+                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, this, asked = detail.history.inquiries.any { it.attemptId == attempt.id }, latest = index == 0, times)
                 },
             )
         }
@@ -127,7 +130,7 @@ private val TaskDetail.fix: TaskFix? get() = fixes.find { it.number == history.t
 
 // PR이 어떻게 끝났는지. 끝나지 않았으면 없다. 고치는 동안 사람이 병합하거나 닫을 수 있어 작업의 상태만으로는 알 수 없다.
 // 서버가 병합한 PR은 GitHub에서 다시 읽기 전에도 병합된 것이다.
-private val TaskDetail.end: PullRequestState?
+val TaskDetail.end: PullRequestState?
     get() = if (autoMerge?.status == AutoMergeStatus.MERGED) PullRequestState.MERGED else pullRequest?.state?.takeIf { it != PullRequestState.OPEN }
 
 // 지금 필요한 것 하나. 화면의 맨 위에서 어떤 상태고 무엇을 하면 되는지 말한다.
@@ -534,13 +537,14 @@ class AttemptDetail(
     val resourceReason: String?,
     val failureReason: String?,
     val finalResponse: RenderedText?,
-    val checks: List<String>,
+    // ADE가 이 시도의 결과를 어떻게 검증했는지. 검증하지 않는 일이거나 아직 끝나지 않았으면 없다.
+    val checks: ChecksDetail?,
     val usage: UsageTotal?,
     val models: List<ModelRow>,
     val quotas: List<String>,
 ) {
     companion object {
-        fun of(attempt: AttemptRecord, fix: TaskFix?, asked: Boolean, latest: Boolean, times: Times) = with(attempt) {
+        fun of(attempt: AttemptRecord, fix: TaskFix?, task: Task, asked: Boolean, latest: Boolean, times: Times) = with(attempt) {
             AttemptDetail(
                 number = number,
                 fix = fix?.cause?.label,
@@ -559,7 +563,7 @@ class AttemptDetail(
                 resourceReason = resourceReason,
                 failureReason = failureReason,
                 finalResponse = finalResponse?.let { RenderedText.of(it) },
-                checks = checks.map { "${it.directory}: ${it.command}" },
+                checks = if (task.kind == TaskKind.PLAN || fix?.cause is FixCause.MergeReview || status != AttemptStatus.SUCCEEDED) null else ChecksDetail.of(attempt, task, times),
                 usage = UsageTotal.of(listOf(this)),
                 models = usage?.models.orEmpty().map { ModelRow.of(it) },
                 quotas = quotas.map { quotaOf(it, times) },

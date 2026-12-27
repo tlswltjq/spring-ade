@@ -119,6 +119,21 @@ class PullRequestWriterTest {
         assertEquals("기준 브랜치(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
 
+    @Test
+    @DisplayName("검증을 하나도 실행하지 않았으면 왜인지, 파일이 있는지만 봤으면 그렇다고 적는다")
+    fun writesWhyNothingRan() {
+        fun checksOf(skip: CheckSkip?, checks: List<CheckRecord> = emptyList(), passed: List<PassedCheck> = emptyList()): String =
+            writer.body(history(task(), "고쳤다", usage = null, passed, verification = Verification(Instant.EPOCH, 2, skip, checks))).substringAfter("## 검증\n\n").substringBefore("\n\n## 실행")
+
+        assertEquals("서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다.", checksOf(CheckSkip.NONE_CONFIGURED))
+        assertEquals("서버가 실행한 검증이 없다. 바뀐 파일 2개에 맞는 검증 명령이 설정에 없다.", checksOf(CheckSkip.NO_MATCH))
+        assertEquals("서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다.", checksOf(null, listOf(CheckRecord("auth", "make", CheckOutcome.SKIPPED))))
+        assertEquals(
+            "서버가 실행해 모두 통과했다.\n\n- `.`에서 `test -f README.md`\n\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.",
+            checksOf(null, passed = listOf(PassedCheck(".", "test -f README.md"))),
+        )
+    }
+
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
 
     private fun quoted(response: String): String =
@@ -127,12 +142,12 @@ class PullRequestWriterTest {
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 
-    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList(), checkFailure: String? = null) = TaskHistory(
+    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList(), checkFailure: String? = null, verification: Verification? = null) = TaskHistory(
         task,
         listOf(
             AttemptRecord(
                 AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", "이유", BillingType.API_KEY,
-                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = checkFailure != null, checkFailure,
+                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = checkFailure != null, checkFailure, verification = verification,
             ),
         ),
     )

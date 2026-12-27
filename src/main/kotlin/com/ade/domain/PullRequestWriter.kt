@@ -226,6 +226,13 @@ class PullRequestWriter {
     fun fixForgotten(urls: List<String>): String =
         "서버의 기록을 백업에서 되살려, 그전에 시킨 아래의 것을 했는지 알 수 없다. 하지 않은 것이 있으면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n" + urls.joinToString("\n") { "- $it" }
 
+    private fun reasonForNoChecks(verification: Verification?): String = when {
+        verification?.skip == CheckSkip.NONE_CONFIGURED -> "서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다."
+        verification?.skip == CheckSkip.NO_MATCH -> "서버가 실행한 검증이 없다. 바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 설정에 없다."
+        verification?.checks?.isNotEmpty() == true -> "서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다."
+        else -> "서버가 실행한 검증이 없다."
+    }
+
     fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
@@ -236,10 +243,11 @@ class PullRequestWriter {
 
             appendLine("## 검증\n")
             if (attempt.checks.isEmpty()) {
-                appendLine("서버가 실행한 검증이 없다. 바뀐 파일에 맞는 검증 명령이 설정에 없다.\n")
+                appendLine("${reasonForNoChecks(attempt.verification)}\n")
             } else {
                 appendLine("서버가 실행해 모두 통과했다.\n")
                 attempt.checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
+                if (attempt.checks.all { CheckCommands.runsNoCode(it.command) }) appendLine("\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.")
                 appendLine()
             }
 

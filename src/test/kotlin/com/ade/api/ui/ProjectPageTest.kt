@@ -1090,6 +1090,7 @@ class ProjectPageTest(
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
         val form = PageForm(page, "task-submit")
         assertFalse(form.isDisabled)
+        assertTrue("검증 (1)" in page.lines && "./gradlew test 저장소 전체" in page.lines, page.text)
         assertEquals("kotlin-backend", form.fields["agent"])
         // 읽기만 하는 에이전트는 고를 수 없다.
         assertEquals(listOf("kotlin-backend"), form.choices("agent"))
@@ -1150,8 +1151,10 @@ class ProjectPageTest(
         registerAgent.execute(testAgent(resource = "claude-main"))
         registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         val project: Project = projects.create(viewer)
+        jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(projects.addRevision(project, command = null).id.value, project.id.value).update()
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
+        assertTrue("정해 둔 검증 명령이 없습니다." in page.text)
         val key: String = PageForm(page, "task-submit").fields.getValue("key")
         listOf(
             arrayOf("scope" to "Auth!") to "400 범위는 영문 소문자",

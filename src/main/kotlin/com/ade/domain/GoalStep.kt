@@ -37,7 +37,7 @@ sealed interface GoalStep {
     class Finish(val isChecked: Boolean) : GoalStep
 }
 
-// Goal이 사람 없이 나아가지 못하는 까닭. question은 바꾸지 않는다. 지금 물어 둔 것과 같은지 이것으로 견준다(Goal.note). 바꿔야 하면 적어 둔 것도 함께 바꾼다(V40).
+// Goal이 사람 없이 나아가지 못하는 까닭. question은 바꾸지 않는다. 지금 물어 둔 것과 같은지 이것으로 견준다(Goal.note). 바꿔야 하면 적어 둔 것도 함께 바꾼다(V41).
 enum class GoalObstacle(
     val question: String,
     // 계속하라는 선택지.
