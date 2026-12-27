@@ -253,6 +253,11 @@ class AnalysisRepository(
         jdbcClient.sql("select decision is null from analysis_proposal where analysis_id = ? and proposal_number = ? for update")
             .params(id.value, number).query(Boolean::class.java).single()
 
+    // 그 분석의 제안을 부르는 쪽의 트랜잭션이 끝날 때까지 모두 잠근다. 번호 순서로 잠근다.
+    fun lockProposals(id: AnalysisId) {
+        jdbcClient.sql("select proposal_number from analysis_proposal where analysis_id = ? order by proposal_number for update").param(id.value).query(Int::class.java).list()
+    }
+
     // 제안을 어떻게 했는지 적는다. 이미 적었으면 바꾸지 않고 false다.
     fun decide(id: AnalysisId, number: Int, decision: ProposalDecision): Boolean =
         jdbcClient.sql("update analysis_proposal set decision = ?, task_id = ?, decided_at = ? where analysis_id = ? and proposal_number = ? and decision is null")

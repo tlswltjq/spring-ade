@@ -13,12 +13,13 @@ class QuestionAnswerer(
     private val analysisRepository: AnalysisRepository,
     private val clock: Clock,
 ) {
-    // option은 선택지의 번호, text는 선택지에 없는 답이다. 둘 가운데 하나만 있다.
+    // option은 선택지의 번호다. text는 고른 선택지에 덧붙인 말이고, 고르지 않았으면 그것이 답이다. 적어도 하나는 있다.
     fun answer(id: AnalysisId, number: Int, option: Int?, text: String?) {
         val question: Question = find(id, number).question
-        val chosen: String = text ?: question.options.getOrNull(checkNotNull(option) - 1) ?: throw QuestionNotFoundException()
-        if (analysisRepository.answer(id, number, Answer(chosen, Instant.now(clock)))) return
-        if (find(id, number).answer?.text != chosen) throw QuestionAlreadyAnsweredException()
+        val answer: String = if (option == null) checkNotNull(text) else AnswerText.join(question.options.getOrNull(option - 1) ?: throw QuestionNotFoundException(), text)
+        if (answer.length > Answer.MAX_LENGTH) throw QuestionAnswerTooLongException()
+        if (analysisRepository.answer(id, number, Answer(answer, Instant.now(clock)))) return
+        if (find(id, number).answer?.text != answer) throw QuestionAlreadyAnsweredException()
     }
 
     private fun find(id: AnalysisId, number: Int): QuestionRecord =

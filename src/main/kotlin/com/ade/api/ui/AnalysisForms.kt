@@ -1,8 +1,10 @@
 package com.ade.api.ui
 
-import com.ade.api.AnalysisController
 import com.ade.api.InvalidTaskRequestException
 import com.ade.api.TaskController
+import com.ade.domain.Answer
+import com.ade.domain.AnswerText
+import com.ade.domain.DiscardEffect
 import com.ade.domain.Proposal
 import com.ade.domain.Question
 import com.ade.domain.QuestionRecord
@@ -13,23 +15,32 @@ class AnalysisInput(
     val answers: Map<Int, AnswerForm> = emptyMap(),
     // 맡기려던 제안의 번호와 그 값.
     val proposal: Pair<Int, ProposalForm>? = null,
+    // 버리려 했지만 순서가 달라져 다시 확인할 제안의 번호.
+    val discarding: Int? = null,
 )
 
 class AnswerForm(
     // 선택지의 번호나 OTHER. 고르지 않았으면 빈 글이다.
     val option: String,
-    // 선택지에 없는 답.
+    // 선택지를 골랐으면 덧붙인 조건, 아니면 다른 답. 적지 않았으면 빈 글이다.
     val text: String,
 ) {
     val isEmpty: Boolean get() = option.isEmpty() && text.isEmpty()
 
-    // 보낼 수 없는 답이면 그 이유. 한번 답하면 바꿀 수 없으므로, 고른 것과 적은 것이 어긋나면 어느 쪽인지 짐작하지 않는다.
+    // 고른 선택지의 번호. Other를 골랐거나 고르지 않았으면 null이다.
+    val number: Int? = option.toIntOrNull()
+
+    // 보낼 수 없는 답이면 그 이유. 선택지를 고르지 않고 적었으면 Other로 본다.
     fun problem(question: Question): String? = when {
         option == OTHER && text.isEmpty() -> "Other를 고르고 답을 적지 않았습니다."
-        option.isNotEmpty() && option != OTHER && text.isNotEmpty() -> "선택지를 고르고 Other에도 적었습니다. 하나만 남깁니다."
-        text.length > AnalysisController.MAX_ANSWER_LENGTH -> "답은 ${AnalysisController.MAX_ANSWER_LENGTH}자까지 적습니다."
-        text.isEmpty() && option.toIntOrNull() !in 1..question.options.size -> "없는 선택지입니다. 다시 고릅니다."
-        else -> null
+        option.isNotEmpty() && option != OTHER && number !in 1..question.options.size -> "없는 선택지입니다. 다시 고릅니다."
+        else -> InquiryForm.tooLong(number?.let { question.options[it - 1] }, text.ifEmpty { null }, Answer.MAX_LENGTH)
+    }
+
+    // 저장하면 남을 글. problem이 있으면 없을 수 있다.
+    fun answer(question: Question): String? {
+        val written: String? = text.ifEmpty { null }
+        return if (number == null) written else question.options.getOrNull(number - 1)?.let { AnswerText.join(it, written) }
     }
 
     companion object {
@@ -57,13 +68,21 @@ class ProposalForm(
         return written.takeIf { it != proposal.scope.orEmpty() }.also { TaskController.validate(it, null) }
     }
 
-    // 고친 지시. 고치지 않았으면 null이다.
+    // 고친 지시. 고치지 않았으면 null이다. 길이는 뒤에 붙는 질문과 답까지 합쳐 ProposalDecider가 본다.
     fun editedInstruction(proposal: Proposal): String? {
         val written: String = fromTextarea(instruction) ?: throw InvalidTaskRequestException()
-        return written.takeIf { it != fromTextarea(proposal.instruction) }.also { TaskController.validate(null, it) }
+        return written.takeIf { it != fromTextarea(proposal.instruction) }
     }
 
     companion object {
         fun of(proposal: Proposal, agent: String) = ProposalForm(agent, proposal.scope.orEmpty(), proposal.instruction)
     }
+}
+
+// 제안을 버리는 칸. 버리면 순서가 어떻게 바뀐다고 보여 주었는지가 숨어 있다. 뒤의 제안이 없었으면 비어 있다.
+class DiscardForm(
+    val followers: List<Int> = emptyList(),
+    val next: Int? = null,
+) {
+    fun toEffect() = DiscardEffect(followers, next)
 }

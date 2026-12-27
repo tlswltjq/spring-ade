@@ -266,6 +266,39 @@ class GoalLimitsTest(
     }
 
     @Test
+    @DisplayName("고른 것에 조건을 덧붙여도 고른 대로 멈추거나 끝낸다. 조건은 하지 않았다고 남긴다. 나누는 agent가 낸 '취소'에 덧붙인 것은 멈추라는 말이 아니다")
+    fun followsOptionWithCondition() {
+        advance()
+        plan(GoalOutcome.QUESTION)
+        ask(listOf("취소", "그대로 둔다"))
+        testGoals.choose(goal, "취소", "안내는 남긴다")
+        advance()
+        assertEquals("ACTIVE 2", describe())
+
+        goalRepository.update(read().copy(requirements = listOf("이유를 보여 준다")))
+        plan(GoalOutcome.DONE)
+        ciRuns.status = { CiStatus.FAILED }
+        advance()
+        assertEquals(GoalObstacle.BASE_CI.question, openQuestion())
+        testGoals.choose(goal, GoalObstacle.FINISH, "CI는 내가 고친다")
+        advance()
+        assertEquals("DONE 2", describe())
+        assertEquals("사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
+    }
+
+    @Test
+    @DisplayName("멈추라고 고르고 조건을 덧붙였으면 멈추고, 조건은 하지 않았다고 남긴다")
+    fun stopsWithCondition() {
+        begin(null)
+        fakes.spentUsd = BigDecimal(31)
+        advance()
+        testGoals.choose(goal, GoalObstacle.STOP, "이미 연 PR은 병합한다")
+        advance()
+        assertEquals("STOPPED 1 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", "${describe()} ${read().note}")
+        assertEquals("여기서 멈춘다\n덧붙인 말: 이미 연 PR은 병합한다", questions.findAll(goal.id).last().answer)
+    }
+
+    @Test
     @DisplayName("Goal을 멈추면 사람에게 물어 둔 작업도 취소하고 그 질문을 거둔다")
     fun stopsAskedTask() {
         begin(null)
@@ -339,6 +372,16 @@ class GoalLimitsTest(
         advance()
         testGoals.answer(goal, "더 쓰되 기록하는 것은 뺀다")
         advance()
+        assertTrue(terms().canWriteRequirements)
+
+        // 더 쓴다고 고르고 덧붙인 조건도 그렇다.
+        jdbcClient.sql("delete from inquiry").update()
+        assertFalse(terms().canWriteRequirements)
+        fakes.spentUsd = BigDecimal(93)
+        advance()
+        testGoals.choose(goal, GoalObstacle.BUDGET.carryOn, "기록하는 것은 뺀다")
+        advance()
+        assertEquals("ACTIVE", describe().substringBefore(' '))
         assertTrue(terms().canWriteRequirements)
     }
 

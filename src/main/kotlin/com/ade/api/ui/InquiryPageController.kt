@@ -5,7 +5,6 @@ import com.ade.api.InquiryController
 import com.ade.application.AnswerInquiry
 import com.ade.application.GetInquiry
 import com.ade.domain.GitHubSite
-import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
@@ -33,18 +32,15 @@ class InquiryPageController(
     @PostMapping("/ui/inquiries/{id}/answer")
     fun answer(@PathVariable id: Long, form: InquiryForm, @RequestParam(required = false) back: String?, viewer: Viewer?, response: HttpServletResponse, model: Model): String {
         val target: String = ScreenPath.of(back) ?: screenOf(id)
-        if (form.problem != null) return reject(id, target, form, form.problem, HttpStatus.BAD_REQUEST, viewer, response, model)
+        form.problem(getInquiry.execute(InquiryId(id), viewer).content)?.let { return reject(id, target, form, it, HttpStatus.BAD_REQUEST, viewer, response, model) }
         return try {
-            answerInquiry.execute(InquiryId(id), choiceOf(form), viewer)
+            answerInquiry.execute(InquiryId(id), InquiryController.toChoice(form.number, form.written), viewer)
             "redirect:$target"
         } catch (e: RuntimeException) {
             val errorCode: ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.INQUIRY_NOT_FOUND } ?: throw e
             reject(id, target, form, errorCode.detail, errorCode.status, viewer, response, model)
         }
     }
-
-    private fun choiceOf(form: InquiryForm): InquiryChoice =
-        if (form.text.isBlank()) InquiryController.toChoice(form.option.toInt(), null) else InquiryController.toChoice(null, fromTextarea(form.text))
 
     // 이 화면의 주소는 다시 읽을 수 없으므로 스스로 새로 고치지 않는다.
     private fun reject(id: Long, back: String, form: InquiryForm, reason: String, status: HttpStatus, viewer: Viewer?, response: HttpServletResponse, model: Model): String {

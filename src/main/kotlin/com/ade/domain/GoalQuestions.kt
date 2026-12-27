@@ -19,13 +19,15 @@ class GoalQuestions(
     }
 
     // 물은 차례대로다.
-    fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, isOption = it.answer?.text in it.content.options) }
+    fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, chosenOf(it)) }
 
     // 화면과 API에 보여 줄 것까지 모두.
     fun findInquiries(id: GoalId): List<Inquiry> = inquiryDesk.findAll(subject(id))
 
     // 답을 기다리지 않기로 했다. 부르는 쪽의 트랜잭션 안에서 부른다.
     fun withdraw(id: GoalId) = inquiryDesk.withdraw(subject(id))
+
+    private fun chosenOf(inquiry: Inquiry): String? = with(inquiry) { answer?.option?.let { content.options.getOrNull(it - 1) } ?: answer?.text?.takeIf { it in content.options } }
 
     private fun subject(id: GoalId) = InquirySubject.Goal(id.value)
 }
@@ -44,11 +46,14 @@ class GoalAsk(
 // 물은 것 하나.
 class GoalAnswer(
     val question: String,
-    // 아직 답하지 않았으면 없다. 고른 선택지의 글이나 직접 쓴 글이다.
+    // 아직 답하지 않았으면 없다. 고른 선택지의 글이나 직접 쓴 글이다. 고른 것에 덧붙인 말도 들어 있다.
     val answer: String?,
     val isOpen: Boolean,
     // 답한 때. 답이 있으면 있다. 답한 뒤에는 요구 사항을 다시 적을 수 있다(GoalPlanTerms).
     val answeredAt: Instant? = null,
-    // 물을 때 낸 선택지 가운데 하나다. 글로 똑같이 적은 것도 든다.
-    val isOption: Boolean = false,
-)
+    // 물을 때 낸 선택지 가운데 고른 것. 글로 똑같이 적은 것도 든다. 덧붙인 말은 들어 있지 않다. 무엇을 골랐는지는 answer가 아니라 이것으로 견준다.
+    val chosen: String? = null,
+) {
+    // 고른 것에 조건을 덧붙였다.
+    val hasAddition: Boolean get() = chosen != null && answer != chosen
+}

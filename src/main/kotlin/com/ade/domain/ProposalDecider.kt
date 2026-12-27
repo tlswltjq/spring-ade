@@ -5,6 +5,7 @@ import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 사람이 고른 제안을 작업으로 맡기거나 버린다. 무엇을 정했는지는 처음 한 번만 적는다.
 // 같은 것을 다시 요청하면 앞의 결과를 돌려주고, 다르게 요청하면 ProposalAlreadyDecidedException이다.
@@ -17,6 +18,7 @@ class ProposalDecider(
     private val taskSubmitter: TaskSubmitter,
     private val taskRepository: TaskRepository,
     private val taskSequencer: TaskSequencer,
+    private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     // scope나 instruction이 null이면 제안의 것을 그대로 쓴다. agentName이 null이면 기본 에이전트다. after가 null이면 제안의 순서대로 기다린다.
@@ -26,12 +28,13 @@ class ProposalDecider(
         val analysis: Analysis = record.analysis
         val found: ProposalRecord = record.find(number)
         val chosenScope: String? = scope ?: found.proposal.scope
-        val chosenInstruction: String = withAnswers(instruction, found.proposal.instruction, record.questions)
+        val chosenInstruction: String = record.instructionOf(found.proposal, instruction)
         // 그 뒤에 설정이 바뀌었어도 앞의 결과를 돌려준다. 저장소와 에이전트를 확인하기 전에 본다.
         found.decision?.let { return acceptedBefore(it, chosenScope, chosenInstruction, agentName, after) }
         // 답은 한번 정하면 바뀌지 않아, 잠그지 않고 읽어도 된다.
         if (record.unanswered) throw QuestionsUnansweredException()
-        if (chosenInstruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
+        val excess: Int = record.excessOf(found.proposal, instruction)
+        if (excess > 0) throw InstructionTooLongException(excess)
 
         val repository: TargetRepository = projectCatalog.getReady(analysis.repository)
         val order = TaskOrder(repository, analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(repository, agentName), after ?: findPriorTask(record, found))
@@ -50,12 +53,17 @@ class ProposalDecider(
         }
     }
 
-    fun discard(id: AnalysisId, number: Int) {
-        analysisReader.read(id).find(number)
-        try {
-            decide(id, number, ProposalDecision(ProposalDecisionType.DISCARDED, taskId = null, Instant.now(clock)))
-        } catch (e: ProposalAlreadyDecidedException) {
-            if (analysisReader.read(id).find(number).decision?.type != ProposalDecisionType.DISCARDED) throw e
+    // shown은 버리면 순서가 어떻게 바뀌는지 사람이 보고 누른 것이다. 그사이 달라졌으면 버리지 않고 DiscardEffectChangedException이다. null이면 견주지 않는다.
+    fun discard(id: AnalysisId, number: Int, shown: DiscardEffect? = null) = transactionTemplate.executeWithoutResult {
+        // 견준 뒤에 다른 제안이 정해지지 않게, 읽기 전에 그 분석의 제안을 모두 잠근다. 여기서는 더 잠그는 것이 없어 맡기는 쪽과 서로를 기다리지 않는다.
+        analysisRepository.lockProposals(id)
+        val record: AnalysisRecord = analysisReader.read(id)
+        val found: ProposalRecord = record.find(number)
+        when {
+            found.decision?.type == ProposalDecisionType.DISCARDED -> {}
+            found.decision != null -> throw ProposalAlreadyDecidedException()
+            shown != null && shown != record.findDiscardEffect(found) -> throw DiscardEffectChangedException()
+            else -> decide(id, number, ProposalDecision(ProposalDecisionType.DISCARDED, taskId = null, Instant.now(clock)))
         }
     }
 
@@ -65,15 +73,6 @@ class ProposalDecider(
     private fun findPriorTask(record: AnalysisRecord, proposal: ProposalRecord): TaskId? {
         val prior: ProposalRecord = record.findPrior(proposal) ?: return null
         return (prior.decision ?: throw PriorProposalUndecidedException()).taskId
-    }
-
-    // edited는 사람이 고친 지시다. 답을 바꾸고 싶으면 여기에 적으므로, 앞서 한 답보다 이것을 따르게 한다.
-    private fun withAnswers(edited: String?, proposed: String, questions: List<QuestionRecord>): String {
-        val instruction: String = edited ?: proposed
-        if (questions.isEmpty()) return instruction
-        val title: String = if (instruction == proposed) "사람이 정한 것:" else "사람이 앞서 정한 것. 위의 지시와 다르면 위의 지시를 따른다:"
-        val answers: String = questions.joinToString("\n") { "- ${it.question.text}\n  답: ${it.answer?.text}" }
-        return "$instruction\n\n$title\n$answers"
     }
 
     private fun decide(id: AnalysisId, number: Int, decision: ProposalDecision) {

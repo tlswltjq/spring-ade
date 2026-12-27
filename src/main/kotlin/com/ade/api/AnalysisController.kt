@@ -10,6 +10,8 @@ import com.ade.application.SubmitAnalysis
 import com.ade.domain.AnalysisDetail
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisSubmission
+import com.ade.domain.Answer
+import com.ade.domain.AnswerText
 import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
 import com.ade.domain.TaskId
@@ -67,8 +69,9 @@ class AnalysisController(
     // 질문에 답한다. 같은 답을 다시 보내면 그대로 200이고, 이미 다르게 답했으면 409다.
     @PostMapping("/analyses/{id}/questions/{number}/answer")
     fun answer(@PathVariable id: String, @PathVariable number: Int, @RequestBody request: AnswerRequest, viewer: Viewer?): AnalysisResponse {
-        val text: String? = request.text?.trim()
-        if ((request.option == null) == (text == null) || text?.length?.let { it in 1..MAX_ANSWER_LENGTH } == false) throw InvalidAnswerException()
+        // 둘 다 있으면 합친 길이는 선택지를 아는 QuestionAnswerer가 본다.
+        val text: String? = request.text?.let { AnswerText.clean(it) }
+        if ((request.option == null && text == null) || (text != null && text.length !in 1..Answer.MAX_LENGTH)) throw InvalidAnswerException()
         answerQuestion.execute(AnalysisId(id), number, request.option, text, viewer)
         return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id), viewer))
     }
@@ -94,11 +97,6 @@ class AnalysisController(
         discardProposal.execute(AnalysisId(id), number, viewer)
         return AnalysisResponse.from(getAnalysis.execute(AnalysisId(id), viewer))
     }
-
-    companion object {
-        // 답의 길이. table의 column에 맞춘다.
-        const val MAX_ANSWER_LENGTH = 500
-    }
 }
 
 class AnalysisRequest(
@@ -108,11 +106,11 @@ class AnalysisRequest(
     val agent: String?,
 )
 
-// 둘 가운데 하나만 적는다.
+// 적어도 하나는 적는다.
 class AnswerRequest(
     // 고른 선택지의 번호. 1부터 센다.
     val option: Int?,
-    // 선택지에 없는 답.
+    // option이 있으면 고른 것에 덧붙인 조건이고, 없으면 선택지에 없는 답이다.
     val text: String?,
 )
 
@@ -197,7 +195,7 @@ class QuestionResponse(
     // 추천하는 선택지의 번호. 1부터 센다.
     val recommended: Int,
     val reason: String,
-    // 아직 답하지 않았으면 null이다.
+    // 아직 답하지 않았으면 null이다. 선택지에 덧붙인 조건은 다음 줄에 "덧붙인 말: "로 시작한다.
     val answer: String?,
     val answeredAt: Instant?,
 ) {
@@ -233,5 +231,5 @@ class ProposalResponse(
 // 요청 본문의 값이 올바르지 않다.
 class InvalidAnalysisRequestException : RuntimeException()
 
-// 답이 비었거나 너무 길거나, 번호와 글을 함께 적었다.
+// 답이 비었거나 너무 길다.
 class InvalidAnswerException : RuntimeException()
