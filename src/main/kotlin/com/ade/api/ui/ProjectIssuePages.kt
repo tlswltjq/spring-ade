@@ -138,6 +138,8 @@ class ProjectIssuePage(
     val issueHref: String,
     val failure: String?,
     val taskForm: TaskWorkForm,
+    // 고친 것을 ADE가 확인할 명령. 아직 모르면 없고, 하나도 정하지 않았으면 비어 있다.
+    val checks: List<CheckFact>?,
     val analysisForm: AnalysisWorkForm,
     val tasks: ProjectTaskTable,
     val analyses: List<AnalysisRow>,
@@ -168,6 +170,7 @@ class ProjectIssuePage(
                     unsent = input.task != null,
                     key = input.key,
                 ),
+                checks = found.checks?.map { CheckFact(it.command, placeOf(it)) },
                 analysisForm = AnalysisWorkForm(
                     blocked = blockedOf(found, found.analysisReadiness, "분석"),
                     blockedLink = blockedLinkOf(found, found.analysisReadiness),

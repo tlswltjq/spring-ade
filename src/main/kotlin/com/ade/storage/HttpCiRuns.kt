@@ -33,7 +33,8 @@ class HttpCiRuns(
             // 배포의 승인을 기다리는 것(waiting)은 사람이 누를 때까지 끝나지 않는다. 다른 실행의 실패를 막지 않게 끝난 것으로 본다.
             runs.any { it.status != "completed" && it.status != "waiting" } -> CiStatus.RUNNING
             runs.any { it.conclusion in FAILURES } -> CiStatus.FAILED
-            runs.all { it.conclusion in SUCCESSES } -> CiStatus.PASSED
+            // 모두 건너뛰었으면 아무것도 돌지 않은 것이다. 통과했다고 하지 않는다.
+            runs.all { it.conclusion in SUCCESSES } -> CiStatus.PASSED.takeIf { runs.any { it.conclusion == "success" } }
             else -> CiStatus.STOPPED
         }
 

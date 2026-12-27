@@ -31,6 +31,7 @@ class HttpCiRunsTest {
     fun readsStatus() {
         assertNull(status())
         assertEquals(CiStatus.PASSED, status(run(1, conclusion = "success"), run(2, conclusion = "skipped")))
+        assertNull(status(run(1, conclusion = "skipped"), run(2, conclusion = "neutral")), "아무것도 돌지 않았다")
         assertEquals(CiStatus.RUNNING, status(run(1, conclusion = "failure"), run(2, conclusion = null)))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "failure"), run(2, conclusion = "cancelled")))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "timed_out")))

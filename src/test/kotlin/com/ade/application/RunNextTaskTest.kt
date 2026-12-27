@@ -36,6 +36,7 @@ import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
 import com.ade.domain.UnavailableReason
 import com.ade.domain.UnavailableResource
+import com.ade.domain.Verification
 import com.ade.domain.Workspace
 import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
@@ -489,6 +490,7 @@ class RunNextTaskTest(
         runNextTask.execute()
         assertEquals(listOf("sample-image auth: ./gradlew unitTest", "sample-image gateway: ./gradlew test"), checkRunner.ran)
         assertEquals(listOf("auth: ./gradlew unitTest", "gateway: ./gradlew test"), pullRequests.checks)
+        assertEquals(FakeWorkspaceManager.PUSHED, getTask.execute(TaskId("tsk_1")).history.attempts.single().pushedCommit)
 
         checkRunner.reset()
         pullRequests.reset()
@@ -509,6 +511,13 @@ class RunNextTaskTest(
         assertEquals(listOf("sample-image gateway: ./gradlew test"), checkRunner.ran)
 
         ids.forEach { assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(it)) }
+        assertEquals(
+            listOf(
+                "5|-|auth ./gradlew unitTest PASSED -, gateway ./gradlew test PASSED -", "1|NO_MATCH|-",
+                "2|-|auth ./gradlew unitTest SKIPPED -, gateway ./gradlew test PASSED -", "1|-|gateway ./gradlew test PASSED -",
+            ),
+            ids.map { verification(it) },
+        )
     }
 
     @Test
@@ -531,6 +540,8 @@ class RunNextTaskTest(
         assertEquals(4, checkRunner.ran.size)
         // agent가 고친 파일이 거기에만 있다.
         assertEquals(setOf("tsk_1", "tsk_2"), workspaceManager.remaining)
+        assertEquals("2|-|auth ./gradlew unitTest FAILED exit 1, gateway ./gradlew test NOT_RUN -", verification("tsk_1"))
+        assertEquals("2|-|auth ./gradlew unitTest NOT_RUN -, gateway ./gradlew test NOT_RUN -", verification("tsk_2"))
     }
 
     @Test
@@ -643,6 +654,30 @@ class RunNextTaskTest(
         assertEquals(setOf("tsk_2"), workspaceManager.remaining)
         // agent는 셋 다 성공했다.
         assertEquals(3, jdbcClient.sql("select count(*) from task_attempt where status = 'SUCCEEDED'").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("검증한 뒤 push하지 못한 작업을 다시 맡겨 검증하면 앞의 기록을 대신한다. 다시 검증하지 못했으면 통과했다는 기록이 남지 않는다")
+    fun replacesVerification() {
+        insertTask("tsk_1")
+        workspaceManager.changedFiles = listOf("auth/A.kt", "gateway/B.kt")
+        workspaceManager.push = { throw IllegalStateException("push") }
+        runNextTask.execute()
+        assertEquals("2|-|auth ./gradlew unitTest PASSED -, gateway ./gradlew test PASSED -", verification("tsk_1"))
+
+        checkRunner.behavior = { if (it.directory == "auth") CheckResult(passed = true) else throw IllegalStateException("docker") }
+        retryTask.execute(TaskId("tsk_1"))
+        runNextTask.execute()
+        assertEquals("2|-|auth ./gradlew unitTest PASSED -, gateway ./gradlew test NOT_RUN -", verification("tsk_1"))
+        assertEquals(0, getTask.execute(TaskId("tsk_1")).history.attempts.single().checks.size)
+
+        checkRunner.reset()
+        workspaceManager.push = { true }
+        workspaceManager.changedFiles = listOf("README.md")
+        retryTask.execute(TaskId("tsk_1"))
+        runNextTask.execute()
+        assertEquals("1|NO_MATCH|-", verification("tsk_1"))
+        assertEquals(1, attempts("tsk_1").size)
     }
 
     @Test
@@ -953,6 +988,7 @@ class RunNextTaskTest(
         assertEquals(emptyList<String>(), agentRunner.ran)
         assertEquals(listOf("sample-image auth: ./gradlew unitTest"), checkRunner.ran)
         assertEquals(listOf("1|SUCCEEDED|-|-"), attempts("tsk_kept"))
+        assertEquals("1|-|auth ./gradlew unitTest PASSED -", verification("tsk_kept"))
 
         runNextTask.execute()
         assertEquals(listOf("tsk_lost"), agentRunner.ran)
@@ -1296,6 +1332,15 @@ class RunNextTaskTest(
         .param(id).query(String::class.java).single()
 
     private fun attempt(taskId: String): String = attempts(taskId).single()
+
+    // 마지막 시도의 검증. 바뀐 파일의 수, 실행하지 않은 이유, 실행하려던 것이다.
+    private fun verification(taskId: String): String {
+        val verification: Verification = getTask.execute(TaskId(taskId)).history.attempts.last().verification ?: return "-"
+        return listOf(
+            verification.changedFiles, verification.skip ?: "-",
+            verification.checks.joinToString { "${it.directory} ${it.command} ${it.outcome} ${it.reason ?: "-"}" }.ifEmpty { "-" },
+        ).joinToString("|")
+    }
 
     private fun attempts(taskId: String): List<String> = jdbcClient
         .sql(

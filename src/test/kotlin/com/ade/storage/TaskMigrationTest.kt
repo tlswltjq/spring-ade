@@ -290,6 +290,28 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V40 전에 저장한 검증은 통과한 것으로 두고, 무엇을 검증했는지 모르는 시도는 모르는 채로 둔다")
+    fun keepsChecksFromBeforeV40() {
+        flyway("latest").clean()
+        try {
+            flyway("39").migrate()
+            jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) values ('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', '2026-01-01')",
+            ).update()
+            jdbcClient.sql("insert into task_attempt_check values ('att_1', 0, 'auth', 'make')").update()
+
+            flyway("latest").migrate()
+
+            assertEquals("auth|make|PASSED|-", jdbcClient.sql("select concat_ws('|', directory, command, outcome, ifnull(reason, '-')) from task_attempt_check").query(String::class.java).single())
+            assertEquals(1, jdbcClient.sql("select count(*) from task_attempt where verified_at is null and changed_files is null and check_skip is null").query(Int::class.java).single())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }
