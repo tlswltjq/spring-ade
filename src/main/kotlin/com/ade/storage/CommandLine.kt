@@ -56,10 +56,10 @@ class CommandLine(
             // git은 하위 명령 앞에 option이 온다. 하위 명령은 소문자와 "-"로만 되어 있다.
             val name = "$program ${arguments.firstOrNull { SUBCOMMAND.matches(it) }.orEmpty()}"
             if (!finished) throw CommandTimeoutException("$name: ${timeout.toSeconds()}초 안에 끝나지 않았다")
-            if (Files.size(output) > maxBytes) return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = true)
+            if (Files.size(output) > maxBytes) return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = true, exitCode = null)
             if (process.exitValue() in SIGNALED) throw InterruptedException("$name: 신호를 받고 끝났다")
             check(process.exitValue() in successCodes) { "$name: exit ${process.exitValue()}\n${read(errors, MAX_ERROR_BYTES)}" }
-            return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = false)
+            return CommandOutput(read(output, maxBytes), read(errors, MAX_ERROR_BYTES), cut = false, process.exitValue())
         } finally {
             Files.deleteIfExists(inputFile)
             Files.deleteIfExists(output)
@@ -93,5 +93,5 @@ val SIGNALED: Set<Int> = setOf(129, 130, 143)
 
 class CommandTimeoutException(message: String) : IllegalStateException(message)
 
-// 명령의 표준 출력(text)과 오류 출력(errors). cut이면 표준 출력이 상한에서 잘렸다. 마지막 글자나 줄이 온전하지 않을 수 있다.
-class CommandOutput(val text: String, val errors: String, val cut: Boolean)
+// 끝까지 실행했으면 exitCode가 있다. 명령의 표준 출력(text)과 오류 출력(errors). cut이면 표준 출력이 상한에서 잘렸다. 마지막 글자나 줄이 온전하지 않을 수 있다.
+class CommandOutput(val text: String, val errors: String, val cut: Boolean, val exitCode: Int?)

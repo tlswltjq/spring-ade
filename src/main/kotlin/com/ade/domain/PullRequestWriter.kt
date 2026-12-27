@@ -43,6 +43,21 @@ class PullRequestWriter {
 
     fun mergeMessage(task: Task, reviewer: String): String = "ADE가 규칙에 따라 병합했다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
 
+    // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
+    fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
+        "병합한 뒤($commit) 기준 branch의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
+            (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
+
+    fun revertTitle(task: Task, number: Int): String = "되돌리기: ${mergeTitle(task, number)}"
+
+    fun revertMessage(task: Task, number: Int, commit: String): String = "${revertTitle(task, number)}\n\n$commit 을 되돌린다."
+
+    fun revertBody(task: Task, number: Int, commit: String): String =
+        "ADE가 #$number 을 스스로 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
+            "- 병합한 것 때문이면 이 PR을 병합한다. ADE가 스스로 병합하지는 않는다.\n" +
+            "- CI가 우연히 실패한 것이면 CI를 다시 돌리고 이 PR을 닫는다.\n" +
+            "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."
+
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
     fun taskAccepted(task: Task, prior: PriorTask?, followers: List<Task>, diskShort: Boolean): String {
         // 앞의 작업을 기다리는 동안에는 디스크가 모자란지 아직 상관없다.

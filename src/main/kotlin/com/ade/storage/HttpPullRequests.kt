@@ -28,19 +28,23 @@ class HttpPullRequests(
     private val gitHubApi: GitHubApi,
 ) : PullRequests {
 
-    override fun find(task: Task): String? {
+    override fun find(task: Task): String? = find(task.repository, task.branchName)
+
+    override fun find(repository: RepositoryRef, branch: String): String? {
         val found: List<PullRequestJson> = callGitHub {
-            val gitHub: RepositoryApi = gitHubApi.open(task.repository)
-            gitHub.rest.get().uri("/pulls?state=all&per_page=1&head={head}", "${gitHub.name.substringBefore('/')}:${task.branchName}")
+            val gitHub: RepositoryApi = gitHubApi.open(repository)
+            gitHub.rest.get().uri("/pulls?state=all&per_page=1&head={head}", "${gitHub.name.substringBefore('/')}:$branch")
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<PullRequestJson>>() {}) }
         }
         return found.firstOrNull()?.htmlUrl
     }
 
-    override fun open(task: Task, title: String, body: String): String = gitHubApi.open(task.repository).rest.post()
+    override fun open(task: Task, title: String, body: String): String = open(task.repository, task.branchName, task.baseBranch, title, body)
+
+    override fun open(repository: RepositoryRef, branch: String, baseBranch: String, title: String, body: String): String = gitHubApi.open(repository).rest.post()
         .uri("/pulls")
         .contentType(MediaType.APPLICATION_JSON)
-        .body(NewPullRequestJson(title, head = task.branchName, base = task.baseBranch, body = body))
+        .body(NewPullRequestJson(title, head = branch, base = baseBranch, body = body))
         .exchange { _, response ->
             if (response.statusCode.value() == 422) throw PullRequestRejectedException(reason(response.bodyTo(JsonNode::class.java)))
             response.read(201, object : ParameterizedTypeReference<PullRequestJson>() {})

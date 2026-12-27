@@ -1,14 +1,34 @@
 package com.ade.domain
 
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.PullRequestRepository
+import com.ade.storage.TaskFixRepository
+import com.ade.storage.TaskRepository
 import org.springframework.stereotype.Component
 
 // 자동 병합의 규칙과 진행을 읽는다.
 @Component
 class AutoMergeReader(
     private val autoMergeRepository: AutoMergeRepository,
+    private val taskRepository: TaskRepository,
+    private val pullRequestRepository: PullRequestRepository,
+    private val taskFixRepository: TaskFixRepository,
 ) {
     fun readPolicy(project: Project): AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+
+    // 끈 뒤에도 전에 한 일을 볼 수 있다.
+    fun readResults(project: Project): AutoMergeResults {
+        val held: List<AutoMergeState> = autoMergeRepository.findHeld(project.id, MAX_RECORDS)
+        val merged: List<AutoMergeState> = autoMergeRepository.findMerged(project.id, MAX_RECORDS)
+        val ids: List<TaskId> = (held + merged).map { it.taskId }
+        val tasks: Map<TaskId, Task> = taskRepository.findAll(ids).associateBy { it.id }
+        val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(ids).associateBy { it.taskId }
+        fun toRecord(state: AutoMergeState): AutoMergeRecord {
+            val review: TaskFix? = taskFixRepository.findAll(state.taskId).lastOrNull { it.cause is FixCause.MergeReview && it.headCommit == state.headCommit && it.report != null }
+            return AutoMergeRecord(tasks.getValue(state.taskId), pullRequests.getValue(state.taskId), state, review?.report)
+        }
+        return AutoMergeResults(autoMergeRepository.count(project.id), held.map { toRecord(it) }, merged.map { toRecord(it) })
+    }
 
     fun find(task: Task): AutoMergeState? = task.projectId?.let { findAll(it, listOf(task.id)) }?.get(task.id)
 
@@ -20,5 +40,9 @@ class AutoMergeReader(
         if (states.isEmpty()) return emptyMap()
         val enabled: Boolean = autoMergeRepository.findPolicy(id).enabled
         return states.filter { enabled || it.status == AutoMergeStatus.MERGED }.associateBy { it.taskId }
+    }
+
+    companion object {
+        private const val MAX_RECORDS = 30
     }
 }

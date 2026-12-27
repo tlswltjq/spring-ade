@@ -202,6 +202,7 @@ h1 + .alert { margin: 0 0 24px; }
 .option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
 .option input[type="text"] { flex: 1 1 16em; min-width: 0; font: inherit; color: var(--text); background: var(--surface); padding: 6px 12px; border: 1px solid var(--muted); border-radius: 6px; }
 .choices { padding-left: 1.2em; list-style: disc; }
+ol.choices { list-style: decimal; }
 
 /* 프로젝트 */
 .button:hover { text-decoration: none; }

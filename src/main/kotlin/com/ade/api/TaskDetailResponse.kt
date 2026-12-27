@@ -35,7 +35,7 @@ class TaskDetailResponse(
             detail.pullRequest?.let { PullRequestResponse.from(it) },
             detail.fixes.map { FixResponse.from(it) },
             detail.history.attempts.map { AttemptResponse.from(it) },
-            detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.updatedAt) },
+            detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.after?.name, it.revertUrl, it.revertFailure, it.updatedAt) },
         )
     }
 }
@@ -46,6 +46,11 @@ class AutoMergeStateResponse(
     val reason: String?,
     val headCommit: String,
     val mergeCommit: String?,
+    // 스스로 병합한 뒤의 CI. WATCHING, PASSED, FAILED, UNKNOWN 가운데 하나다.
+    val afterMerge: String?,
+    // 되돌리는 PR의 주소나, 만들지 못한 이유.
+    val revertUrl: String?,
+    val revertFailure: String?,
     val updatedAt: Instant,
 )
 

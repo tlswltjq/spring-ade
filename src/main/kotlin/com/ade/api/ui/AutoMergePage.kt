@@ -1,7 +1,11 @@
 package com.ade.api.ui
 
+import com.ade.domain.AfterMerge
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeRecord
+import com.ade.domain.AutoMergeResults
 import com.ade.domain.AutoMergeRules
+import com.ade.domain.AutoMergeStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.MergeMethod
 import com.ade.domain.ProjectSetup
@@ -14,6 +18,12 @@ class AutoMergePage(
     val status: String,
     // 지금 규칙의 요약.
     val limits: String,
+    // 서버가 멈춘 이유.
+    val halted: String?,
+    // 켜 둔 동안 살펴본 PR을 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
+    val counts: String?,
+    val held: List<AutoMergeRow>,
+    val merged: List<AutoMergeRow>,
     // 켤 수 없으면 그 이유.
     val obstacle: String?,
     val version: Int,
@@ -27,7 +37,7 @@ class AutoMergePage(
 ) {
     companion object {
         // form이 없으면 저장한 규칙을 채운다.
-        fun of(setup: ProjectSetup, author: String?, policy: AutoMergePolicy, form: AutoMergeForm?, site: GitHubSite): AutoMergePage {
+        fun of(setup: ProjectSetup, author: String?, policy: AutoMergePolicy, form: AutoMergeForm?, results: AutoMergeResults, site: GitHubSite, times: Times): AutoMergePage {
             val shown: AutoMergeForm = form ?: AutoMergeForm.of(policy)
             val reviewers: List<String> = setup.taskAgents.filter { it != author }
             return AutoMergePage(
@@ -35,6 +45,13 @@ class AutoMergePage(
                 enabled = policy.enabled,
                 status = if (policy.enabled) "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다." else "꺼져 있습니다. 모든 PR을 사람이 병합합니다.",
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
+                halted = policy.haltedReason,
+                counts = results.counts.share?.let { share ->
+                    val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }
+                    "살펴본 PR 가운데 ${results.counts.merged}개가 병합됐고, 그 가운데 ${results.counts.mergedByServer}개($share%)는 ADE가 스스로 병합했습니다.$after"
+                },
+                held = results.held.map { AutoMergeRow.of(it, site, times) },
+                merged = results.merged.map { AutoMergeRow.of(it, site, times) },
                 obstacle = if (author !in setup.taskAgents) "코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다." else null,
                 version = policy.version,
                 form = shown,
@@ -48,6 +65,38 @@ class AutoMergePage(
         private fun labelOf(method: MergeMethod): String = when (method) {
             MergeMethod.MERGE -> "병합 commit을 더한다 (merge)"
             MergeMethod.SQUASH -> "commit 하나로 만든다 (squash)"
+        }
+    }
+}
+
+// 스스로 병합했거나 사람에게 넘긴 PR 하나.
+class AutoMergeRow(
+    val taskId: String,
+    val number: Int,
+    val href: String,
+    // 예: 이슈 #12 (auth)
+    val issue: String,
+    val at: Moment,
+    // 넘긴 이유나, 병합한 뒤의 CI.
+    val note: String,
+    val revertHref: String?,
+    // 리뷰한 에이전트가 쓴 글.
+    val report: String?,
+) {
+    companion object {
+        fun of(record: AutoMergeRecord, site: GitHubSite, times: Times) = with(record) {
+            AutoMergeRow(
+                task.id.value, pullRequest.number, site.pullRequest(task.repo, pullRequest.number), "이슈 #${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}",
+                times.moment(if (state.status == AutoMergeStatus.MERGED) state.updatedAt else state.headSince),
+                note = when (state.after) {
+                    null -> state.reason.orEmpty().replace("`", "")
+                    AfterMerge.WATCHING -> "병합한 뒤의 CI를 보고 있습니다."
+                    AfterMerge.PASSED -> "병합한 뒤의 CI도 통과했습니다."
+                    AfterMerge.UNKNOWN -> "병합한 뒤의 CI는 없거나 취소되어 알 수 없습니다."
+                    AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
+                },
+                state.revertUrl, report,
+            )
         }
     }
 }

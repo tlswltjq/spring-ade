@@ -434,7 +434,7 @@ class GitWorkspaceManager(
 
         // 내용과 상관없이 원격 저장소가 branch를 바꾸지 못했다. 나중에 다시 push하면 될 수 있다.
         // 같은 lock도 원격의 git 버전에 따라 다르게 적힌다(2.43은 "failed to update ref", 2.56은 "reference already exists").
-        private val REMOTE_FAILURE = Regex(
+        val REMOTE_FAILURE = Regex(
             "failed to update ref|cannot lock ref|failed to lock|transaction failed to start|reference already exists|" +
                 "reference does not exist|incorrect old value provided|internal server error",
             RegexOption.IGNORE_CASE,

@@ -11,6 +11,12 @@ interface PullRequests {
     // 지금의 PR을 읽는다.
     fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot
 
+    // 서버가 만든 branch로 연 PR의 주소. 닫히거나 병합된 것도 찾고, 없으면 null이다.
+    fun find(repository: RepositoryRef, branch: String): String?
+
+    // branch에서 baseBranch로 PR을 열고 주소를 돌려준다. 거절하면 PullRequestRejectedException이다.
+    fun open(repository: RepositoryRef, branch: String, baseBranch: String, title: String, body: String): String
+
     // PR의 commit 가운데 서버가 만들지 않은 것의 수. 기준 branch를 합친 commit은 세지 않는다.
     fun countPersonCommits(repository: RepositoryRef, number: Int): Int
 

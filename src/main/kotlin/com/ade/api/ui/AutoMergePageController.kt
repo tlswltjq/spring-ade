@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.ConditionalOnAppMode
 import com.ade.application.GetAutoMerge
+import com.ade.application.GetAutoMergeResults
 import com.ade.application.GetDefaultAgents
 import com.ade.application.GetProjectSetup
 import com.ade.application.SaveAutoMerge
@@ -12,6 +13,7 @@ import com.ade.domain.ProjectId
 import com.ade.domain.ProjectSetup
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
+import java.time.Clock
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
 import org.springframework.web.bind.annotation.GetMapping
@@ -28,7 +30,9 @@ class AutoMergePageController(
     private val getAutoMerge: GetAutoMerge,
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
+    private val getAutoMergeResults: GetAutoMergeResults,
     private val gitHubSite: GitHubSite,
+    private val clock: Clock,
 ) {
     @GetMapping("/ui/projects/{id}/auto-merge")
     fun show(viewer: Viewer, @PathVariable id: String, model: Model): String = show(viewer, id, form = null, error = null, model)
@@ -52,7 +56,7 @@ class AutoMergePageController(
     // 고를 것 없이 지금의 규칙으로 켠다. 처음이면 기본값이다.
     @PostMapping("/ui/projects/{id}/auto-merge/on")
     fun turnOn(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, response: HttpServletResponse, model: Model): String = try {
-        val policy: AutoMergePolicy = with(getAutoMerge.execute(viewer, ProjectId(id))) { AutoMergePolicy(enabled = true, reviewer, method, maxFiles, maxLines, protectedPaths, version) }
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, ProjectId(id)).copy(enabled = true, version = version)
         saveAutoMerge.execute(viewer, ProjectId(id), policy)
         DONE
     } catch (e: RuntimeException) {
@@ -69,7 +73,7 @@ class AutoMergePageController(
     private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {
         val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
         val author: String? = setup.active?.settings?.agent ?: getDefaultAgents.execute().taskFor(setup.project.repository.name)
-        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, gitHubSite))
+        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, getAutoMergeResults.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/project-auto-merge"
     }

@@ -42,6 +42,15 @@ class HttpPullRequestsTest {
     }
 
     @Test
+    @DisplayName("작업의 것이 아닌 branch로도 PR을 열고 찾는다")
+    fun opensAndFindsByBranch() {
+        assertEquals("${FakeGitHub.PR_URL}/1", pullRequests.open(SAMPLE, "ade/revert-tsk_1", "main", "되돌리기", "본문"))
+        assertEquals("""{"title":"되돌리기","head":"ade/revert-tsk_1","base":"main","body":"본문"}""", gitHub.pullRequests.single().toString())
+        assertEquals("${FakeGitHub.PR_URL}/1", pullRequests.find(SAMPLE, "ade/revert-tsk_1"))
+        assertNull(pullRequests.find(task("tsk_1")))
+    }
+
+    @Test
     @DisplayName("GitHub가 거절하면 PR이 없는 것으로 보지 않고 예외를 던진다")
     fun failsOnError() {
         listOf(301, 401, 403, 404).forEach { status ->
