@@ -52,6 +52,7 @@ class AskWhileWorkingTest(
     @param:Autowired private val answerInquiry: AnswerInquiry,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val sendReplies: SendReplies,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val getTask: GetTask,
@@ -129,7 +130,7 @@ class AskWhileWorkingTest(
     }
 
     @Test
-    @DisplayName("물을 수 있는 횟수를 다 쓰면 더 묻지 말라고 알리고, 그래도 물으면 그 질문을 남기고 FAILED로 끝낸다. 다시 맡기면 새로 센다")
+    @DisplayName("물을 수 있는 횟수를 다 쓰면 더 묻지 말라고 알리고, 그래도 물으면 그 질문을 남기고 FAILED로 끝낸다. 다시 맡기면 고친 것을 이어받고 새로 센다")
     fun limitsQuestions() {
         repeat(2) { number ->
             answer(question("질문 ${number + 1}"))
@@ -149,11 +150,13 @@ class AskWhileWorkingTest(
         answer(question("질문 4"))
         runNextTask.execute()
         assertTrue("앞으로 2번까지" in prompts.last() && "답: 답 2" in prompts.last(), prompts.last())
+        assertTrue("답을 듣지 못했다" in prompts.last() && "질문 3" in prompts.last(), prompts.last())
+        assertEquals(3, workspaceManager.keptChanges.size)
         assertEquals("ASKED 3", "${status()} ${inquiries().size}")
     }
 
     @Test
-    @DisplayName("답을 기다리다 취소하면 질문을 거두고 이슈에 알린다. 다시 맡기면 처음부터 한다")
+    @DisplayName("답을 기다리다 취소하면 질문을 거두고 이슈에 알린다. 다시 맡기면 고친 것을 이어받고, 답을 듣지 못했다고 알려 준다")
     fun cancelsWhileWaiting() {
         answer("절반을 고쳤다.\n${question("어떻게 할까?")}")
         runNextTask.execute()
@@ -168,8 +171,8 @@ class AskWhileWorkingTest(
         answer("고쳤다")
         runNextTask.execute()
         assertEquals("PR_OPENED", status())
-        assertFalse("# 이어받을 일" in prompts.last() || "# 사람이 정한 것" in prompts.last(), prompts.last())
-        assertEquals(emptyList<String>(), workspaceManager.keptChanges)
+        assertTrue("절반을 고쳤다." in prompts.last() && "답을 듣지 못했다" in prompts.last() && "# 사람이 정한 것" !in prompts.last(), prompts.last())
+        assertEquals(listOf("tsk_1"), workspaceManager.keptChanges)
     }
 
     @Test
@@ -218,6 +221,37 @@ class AskWhileWorkingTest(
     }
 
     @Test
+    @DisplayName("답을 듣고 이어 고친 것이 검증에 실패해도, 기다리는 사이에 앞서간 기준 branch 때문에 처음부터 하지 않는다")
+    fun keepsMovedBaseWhileRepairing() {
+        answer("절반을 고쳤다.\n${question("어떻게 할까?")}")
+        runNextTask.execute()
+        answerInquiry.execute(inquiries().single().id, InquiryChoice.Option(1))
+        answer("고쳤다")
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "실패") }
+        runNextTask.execute()
+        checkRunner.reset()
+        runNextTask.execute()
+        assertEquals("PR_OPENED [tsk_1, tsk_1]", "${status()} ${workspaceManager.movedBases}")
+    }
+
+    @Test
+    @DisplayName("하루 넘게 달지 못했어도 열린 질문은 이슈에 단다. 답이 필요 없어진 오래된 질문은 달지 않는다")
+    fun postsOldQuestion() {
+        answer(question("어떻게 할까?"))
+        runNextTask.execute()
+        // 물은 때와 댓글을 적은 때는 같다.
+        assertEquals(2, jdbcClient.sql("update reply r join inquiry q on q.asked_at = r.created_at set r.created_at = r.created_at - interval 25 hour, q.asked_at = q.asked_at - interval 25 hour").update())
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+
+        jdbcClient.sql("update reply set sent_at = null").update()
+        jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = utc_timestamp(6)").update()
+        comments.written.clear()
+        sendReplies.execute()
+        assertEquals(0, comments.written.size)
+    }
+
+    @Test
     @DisplayName("PR을 고치다 물으면 PR에 묻고, 답하면 같은 PR을 이어서 고친다. 이슈를 하며 물은 것은 횟수에 넣지 않는다")
     fun asksWhileFixing() {
         repeat(2) {
@@ -228,6 +262,7 @@ class AskWhileWorkingTest(
         answer("고쳤다")
         runNextTask.execute()
         assertEquals("PR_OPENED", status())
+        assertTrue("답은 이슈나 지시와 어긋나도 따른다" in prompts.last())
 
         pullRequests.read = { PullRequestSnapshot(PullRequestState.OPEN, "c1", FakePullRequests.OPENED_AT, endedAt = null, FakePullRequests.OPENED_AT, conflicted = false) }
         comments.remarks += Remark("url-1", IssueAuthor("octo", "OWNER"), "/ade 이름을 줄인다", Instant.now().plusSeconds(60), line = null)
@@ -236,6 +271,9 @@ class AskWhileWorkingTest(
         answer(question("무엇으로 줄일까?"))
         runNextTask.execute()
 
+        // PR을 만들며 정한 것보다 나중에 시킨 말이 먼저다.
+        assertTrue("다르면 나중에 한 말인 이번에 시킨 것을 따른다" in prompts.last() && "답: 버린다" in prompts.last(), prompts.last())
+        assertFalse("답은 이슈나 지시와 어긋나도 따른다" in prompts.last())
         assertEquals("ASKED ${detail().pullRequest?.number}", "${status()} ${inquiries().last().issueNumber}")
         answerInquiry.execute(inquiries().last().id, InquiryChoice.Text("name"))
         answer("줄였다")

@@ -54,11 +54,17 @@ class TaskInquirer(
     }
 
     // attempt가 시작할 때 agent에 알려 줄 것.
-    fun consult(history: TaskHistory, attempt: TaskAttempt): Consultation = Consultation(
-        answered = history.inquiries.filter { it.answer != null },
-        notes = history.findAskedBefore(attempt)?.let { AgentQuestion.read(it.finalResponse, jsonMapper)?.notes },
-        remaining = maxOf(policy.maxQuestions - inquiryRepository.countAsked(history.task.id), 0),
-    )
+    fun consult(history: TaskHistory, attempt: TaskAttempt): Consultation {
+        val current: Set<AttemptId> = history.attempts.filter { it.fixNumber == attempt.fixNumber }.map { it.id }.toSet()
+        val (answered: List<Inquiry>, answeredBefore: List<Inquiry>) = history.inquiries.filter { it.answer != null }.partition { it.attemptId in current }
+        val last: AttemptRecord? = history.findAskedBefore(attempt)
+        val question: AgentQuestion? = AgentQuestion.read(last?.finalResponse, jsonMapper)
+        return Consultation(
+            answered, answeredBefore, question?.notes,
+            unanswered = question?.content?.takeIf { answered.none { it.attemptId == last?.id } },
+            remaining = maxOf(policy.maxQuestions - inquiryRepository.countAsked(history.task.id), 0),
+        )
+    }
 
     private fun hasNoChanges(task: Task): Boolean = try {
         workspaceManager.exists(task) && workspaceManager.changedFiles(task).isEmpty()

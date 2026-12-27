@@ -120,7 +120,8 @@ class PullRequestWriter {
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다.\n")
         append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
-        append(quote(inquiryText(inquiry.content)))
+        // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
+        append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
 
     // agent에게 넘길 때도 쓴다.

@@ -36,7 +36,8 @@ class InquiryDesk(
         val inquiry: Inquiry = inquiryRepository.append(draft, Instant.now(clock))
         // 댓글은 App이 달아, 이름을 불러야 GitHub가 알려 준다. 설정 파일에 적은 저장소면 댓글을 다는 token의 주인이 곧 답할 사람이라 부르지 않는다.
         val members: List<String> = draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
-        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, members))
+        // 댓글을 적은 때를 물은 때와 같게 둔다. 열린 질문의 댓글인지 이것으로 안다(ReplyRepository.findUnsent).
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, members), inquiry.askedAt)
         return inquiry
     }
 
@@ -44,8 +45,10 @@ class InquiryDesk(
     // 같은 답을 다시 보내면 그대로 두고, 이미 다르게 답했으면 InquiryAlreadyAnsweredException, 답이 필요 없어졌으면 InquiryWithdrawnException이다.
     @Transactional
     fun answer(id: InquiryId, choice: InquiryChoice, by: String?): Inquiry {
-        // 작업을 먼저 잠근다. 작업을 취소하는 쪽(TaskMover)도 작업, 질문의 차례로 잠근다. 다르면 서로를 기다린다.
+        // 프로젝트, 작업, 질문의 차례로 잠근다. 댓글로 온 답(IssueRequestSubmitter)과 작업을 취소하는 쪽(TaskMover)도 그렇다. 다르면 서로를 기다린다.
+        // 프로젝트는 답을 이슈에 적을 때 외래 키 때문에 어차피 잠긴다.
         // 바뀌는 값은 모두 잠그고 읽는다. MySQL은 그냥 읽으면 트랜잭션을 시작한 때의 값을 보여 준다.
+        inquiryRepository.findProject(id)?.let { projectRepository.lockStanding(it) }
         val task: Task? = inquiryRepository.findSubject(id)?.let { it as? InquirySubject.OfTask }?.let { taskRepository.lock(it.taskId) }
         val inquiry: Inquiry = inquiryRepository.lock(id) ?: throw InquiryNotFoundException()
         val answer: InquiryAnswer = toAnswer(inquiry, choice, by)
@@ -68,7 +71,7 @@ class InquiryDesk(
     private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?) =
         InquiryAnswer(inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException(), (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
 
-    private fun reply(inquiry: Inquiry, body: String) {
-        if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, Instant.now(clock)))
+    private fun reply(inquiry: Inquiry, body: String, now: Instant = Instant.now(clock)) {
+        if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, now))
     }
 }

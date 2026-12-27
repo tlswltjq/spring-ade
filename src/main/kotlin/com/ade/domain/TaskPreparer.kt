@@ -28,7 +28,7 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = if (fix?.cause is FixCause.MergeReview) mergeReviewPromptWriter.write(claimed.task) else promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
         agentContainers.prepare(repository.runtime, claimed.cancel)
-        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.findAskedBefore(claimed.attempt) != null)
+        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
         val fullPrompt: String = when {

@@ -39,6 +39,21 @@ class AgentQuestionTest {
         ).forEach { assertEquals("지난 토큰을 어떻게 할까?", read(it).content.question, it) }
     }
 
+    // 읽지 못하고 지나치면 정하지 않은 채로 PR이 열린다.
+    @Test
+    @DisplayName("한 줄에 적거나 목록, 인용 안에 적거나 이름이나 여닫는 표시가 조금 달라도 묻는 것으로 읽는다")
+    fun toleratesSloppyFences() {
+        listOf(
+            "고쳤다\n```ade-question $json```", "고쳤다\n```ade-question $json ```", "고쳤다\n- ```ade-question\n  $json\n  ```", "1. ```ade-question\n   $json\n   ```",
+            "고쳤다\n> ```ade-question\n> $json\n> ```", "```ADE-QUESTION\n$json\n```", "```ade_question\n$json\n```", "```json ade-question\n$json\n```", "질문이다: ```ade-question\n$json\n```",
+            "**```ade-question**\n$json\n```", "~~~\n로그\n```ade-question\n$json\n```", "````text\n로그\n```\n\n${block(json)}", "````markdown\n고쳤다\n${block(json)}\n````",
+            "```ade-question $json\n```", "```ade-question\n${json.dropLast(1)}, \"etc\": \"```kotlin\\n```\"}\n```",
+        ).forEach { assertEquals("지난 토큰을 어떻게 할까?", read(it).content.question, it) }
+        assertEquals("고쳤다\n\n남았다", read("고쳤다\n```ade-question $json```\n남았다").notes)
+        assertNull(AgentQuestion.read("고쳤다\n~~~\n${block(json)}\n~~~\n끝", JsonMapper()))
+        assertTrue(AgentQuestion.isIn(block(json)) && !AgentQuestion.isIn("고쳤다") && !AgentQuestion.isIn(null))
+    }
+
     @Test
     @DisplayName("읽을 수 없는 모양이어도 버리지 않고 적은 그대로 사람에게 묻는다")
     fun keepsUnreadable() {

@@ -25,22 +25,25 @@ sealed class InquiryRemark {
         // inquiries는 그 이슈나 PR에 단 질문 모두다(InquiryRepository). 댓글을 읽은 뒤에 읽는다. 먼저 읽으면 그사이에 묻고 답한 것을 새로 시킨 것으로 본다.
         // 답이 아니면 null이다.
         fun of(remark: Remark, inquiries: List<Inquiry>): InquiryRemark? {
-            if (!remark.isRequest || inquiries.isEmpty()) return null
+            if (!remark.isRequest) return null
+            val text: String = withoutQuotedMail(remark.text)
+            // 번호 둘뿐이면 물은 적이 없는 곳에 써도 답이다. 다른 이슈의 질문에 답하려던 것이고, 시킬 말이 없다.
+            if (inquiries.isEmpty()) return if (MISPLACED.matches(text)) NotHere(emptyList()) else null
             // 묻기 전에 쓴 글은 그 질문의 답이 아니다. 물은 때는 이 컴퓨터의 시계고 쓴 때는 GitHub의 시계라 조금 겹쳐 본다.
             val asked: List<Inquiry> = inquiries.filterNot { it.askedAt.isAfter(remark.writtenAt.plus(SKEW)) }
             val open: List<Inquiry> = asked.filter { it.isOpen }
-            val named: MatchResult? = NAMED.find(remark.text)
+            val named: MatchResult? = NAMED.find(text)
             return when {
                 named != null -> {
                     // 번호는 물은 뒤에야 알 수 있어 쓴 때를 보지 않는다. 먼저 쓴 댓글을 고쳐 답할 수도 있다.
                     val target: Inquiry? = inquiries.find { it.id.value == named.groupValues[1].toLongOrNull() }
-                    if (target != null) read(target, textAfter(named, remark.text)) else if (asked.isEmpty()) null else NotHere(open)
+                    if (target != null) read(target, textAfter(named, text)) else if (asked.isEmpty() && !MISPLACED.matches(text)) null else NotHere(open)
                 }
-                asked.isEmpty() || !NUMBER.matches(remark.text) -> null
-                open.isEmpty() -> read(asked.last(), remark.text)
+                asked.isEmpty() || !NUMBER.matches(text) -> null
+                open.isEmpty() -> read(asked.last(), text)
                 // 하나뿐이어도, 시계의 차이로만 뒤에 쓴 것이 되는 답은 바로 앞에 닫힌 질문에 쓴 것일 수 있다.
                 open.size > 1 || (asked.size > 1 && open.single().askedAt.isAfter(remark.writtenAt)) -> Unclear(open)
-                else -> read(open.single(), remark.text)
+                else -> read(open.single(), text)
             }
         }
 
@@ -48,6 +51,17 @@ sealed class InquiryRemark {
         private fun textAfter(named: MatchResult, text: String): String {
             val rest: String = text.substring(named.range.last + 1)
             return if (named.groupValues[2].isEmpty() && rest.firstOrNull()?.isWhitespace() == false) text else rest.trim()
+        }
+
+        // GitHub의 알림에 email로 답하면 받은 글이 뒤에 붙는다. 인용(">") 뒤에 다른 말이 없을 때만 뗀다. 인용하고 그 아래에 답을 적기도 한다.
+        private fun withoutQuotedMail(text: String): String {
+            val lines: List<String> = text.lines()
+            val quoted: Int = lines.indexOfFirst { it.startsWith(">") }
+            if (quoted <= 0 || lines.drop(quoted).any { it.isNotBlank() && !it.startsWith(">") }) return text
+            val written: String = lines.take(quoted).joinToString("\n").trimEnd()
+            // 누가 언제 썼다는 줄은 "보낸 사람 wrote:"처럼 끝나고, 길면 두 줄이 된다.
+            val header: Int = written.lastIndexOf("\n\n")
+            return if (written.endsWith(":") && header > 0) written.substring(0, header).trimEnd() else written
         }
 
         private fun read(inquiry: Inquiry, text: String): InquiryRemark {
@@ -71,6 +85,7 @@ sealed class InquiryRemark {
         // 번호 바로 뒤의 "."이나 ":"은 답에 넣지 않는다.
         private val NAMED = Regex("""^[Qq]([0-9]+)(?![0-9A-Za-z_])([.,:)])?""")
         private val NUMBER = Regex("[0-9]+")
+        private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+")
     }
 }
 

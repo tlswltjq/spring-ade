@@ -37,6 +37,9 @@ class AttemptRecord(
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber
+
+    // 사람에게 묻고 멈춘 것(TaskInquirer).
+    val isAsking: Boolean get() = status == AttemptStatus.SUCCEEDED && rejected && checkFailure == null && AgentQuestion.isIn(finalResponse)
 }
 
 // 작업과 그 작업의 시도들. 시도는 번호 순서다.
@@ -49,20 +52,20 @@ class TaskHistory(
     // 이 시도가 이어서 고칠 실패. 같은 일을 한 앞의 시도에서 agent가 마지막으로 끝낸 것이 검증을 통과하지 못했을 때만 있다.
     fun findCheckFailureBefore(attempt: TaskAttempt): CheckFailure? {
         // 실패한 검증을 고치다가 물었으면 답을 듣고 마저 고친다.
-        val output: String = findSameWorkBefore(attempt).lastOrNull { it.status == AttemptStatus.SUCCEEDED && !isAsking(it) }?.checkFailure ?: return null
+        val output: String = findSameWorkBefore(attempt).lastOrNull { it.status == AttemptStatus.SUCCEEDED && !it.isAsking }?.checkFailure ?: return null
         return CheckFailure(output)
     }
 
     // 앞의 시도가 고친 것이 작업 공간에 있다. 묻고 멈췄거나 검증을 통과하지 못한 때다. 그 밖에는 도중에 끝나 작업 공간을 치웠다.
     fun isWorkspaceKeptBefore(attempt: TaskAttempt): Boolean = findAskedBefore(attempt) != null || findSameWorkBefore(attempt).lastOrNull()?.checkFailure != null
 
-    // 바로 앞에서 사람에게 묻고 멈춰 답을 받은 시도. 답하지 않고 취소했다 다시 맡긴 것이면 처음부터 한다.
-    fun findAskedBefore(attempt: TaskAttempt): AttemptRecord? =
-        findSameWorkBefore(attempt).lastOrNull()?.takeIf { last -> inquiries.any { it.attemptId == last.id && it.answer != null } }
+    // 바로 앞에서 사람에게 묻고 멈춘 시도. 횟수를 다 써 묻지 못했거나 답하지 않고 취소한 것도 있다.
+    fun findAskedBefore(attempt: TaskAttempt): AttemptRecord? = findSameWorkBefore(attempt).lastOrNull()?.takeIf { it.isAsking }
+
+    // 이 일을 하다가 물은 적이 있다. 기다리는 사이에 기준 branch가 앞서갔을 수 있다.
+    fun hasAskedBefore(attempt: TaskAttempt): Boolean = findSameWorkBefore(attempt).any { it.isAsking }
 
     private fun findSameWorkBefore(attempt: TaskAttempt): List<AttemptRecord> = attempts.filter { it.number < attempt.number && it.fixNumber == attempt.fixNumber }
-
-    private fun isAsking(attempt: AttemptRecord): Boolean = inquiries.any { it.attemptId == attempt.id }
 }
 
 // 앞의 시도에서 통과하지 못한 검증.

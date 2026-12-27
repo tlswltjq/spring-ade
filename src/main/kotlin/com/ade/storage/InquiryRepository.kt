@@ -48,6 +48,10 @@ class InquiryRepository(
     fun findSubject(id: InquiryId): InquirySubject? = jdbcClient.sql("select subject_kind, subject_id from inquiry where id = ?").param(id.value)
         .query { row, _ -> toSubject(row) }.optional().orElse(null)
 
+    // 그 질문의 프로젝트. 설정 파일에 적은 저장소면 없다. 이것도 바뀌지 않는다.
+    fun findProject(id: InquiryId): ProjectId? = jdbcClient.sql("select project_id from inquiry where id = ? and project_id is not null").param(id.value)
+        .query(String::class.java).optional().orElse(null)?.let { ProjectId(it) }
+
     // 다른 트랜잭션이 끝나기를 기다려 잠그고 지금의 값을 읽는다.
     fun lock(id: InquiryId): Inquiry? = jdbcClient.sql("$SELECT where q.id = ? for update").param(id.value).query { row, _ -> toInquiry(row) }.optional().orElse(null)
 

@@ -142,11 +142,13 @@ class PromptWriter(
     }
 
     private fun StringBuilder.appendAnswers(consultation: Consultation) {
+        if (consultation.answeredBefore.isNotEmpty()) {
+            appendLine("# 배경: 이 PR을 만들며 사람이 정한 것\n\n지금 PR이 따르는 답이다. 이번에 시킨 것이 답과 다르면 나중에 한 말인 이번에 시킨 것을 따른다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
+            consultation.answeredBefore.forEach { appendLine("${describe(it)}\n") }
+        }
         if (consultation.answered.isNotEmpty()) {
-            appendLine("# 사람이 정한 것\n\n이 작업을 하던 agent가 물었고 사람이 답했다. 답은 이슈나 지시와 어긋나도 따른다. 답이 끝난 것은 다시 묻지 않는다. 하지 말라는 답이면 그 부분은 고친 것도 되돌린다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
-            consultation.answered.forEach { inquiry ->
-                appendLine("## ${inquiry.id.label}\n\n${fenced(textOf(inquiry.content))}\n\n답: ${checkNotNull(inquiry.answer).text}\n")
-            }
+            appendLine("# 사람이 정한 것\n\n이 일을 하던 agent가 물었고 사람이 답했다. 답은 이슈나 지시와 어긋나도 따른다. 답이 끝난 것은 다시 묻지 않는다. 하지 말라는 답이면 그 부분은 고친 것도 되돌린다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
+            consultation.answered.forEach { appendLine("${describe(it)}\n") }
         }
         if (consultation.notes != null) {
             appendLine(
@@ -164,8 +166,13 @@ class PromptWriter(
                 """.trimIndent(),
             )
             appendLine("${fenced(consultation.notes.takeLast(MAX_NOTES_LENGTH).ifEmpty { "(없음)" })}\n")
+            if (consultation.unanswered != null) {
+                appendLine("그 agent는 아래를 물었지만 답을 듣지 못했다. 그 뒤에 사람이 이슈나 지시에 답을 적었는지 먼저 본다.\n\n${fenced(textOf(consultation.unanswered))}\n")
+            }
         }
     }
+
+    private fun describe(answered: Inquiry): String = "## ${answered.id.label}\n\n${fenced(textOf(answered.content))}\n\n답: ${checkNotNull(answered.answer).text}"
 
     private fun textOf(content: InquiryContent): String = listOfNotNull(
         content.question, content.background, content.options.mapIndexed { index, option -> "${index + 1}. $option" }.joinToString("\n").ifEmpty { null },

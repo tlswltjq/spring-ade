@@ -82,6 +82,23 @@ class InquiryRemarkTest {
     }
 
     @Test
+    @DisplayName("email로 답하면 뒤에 붙는 받은 글은 뗀다. 인용한 아래에 답을 적었으면 그대로 둔다")
+    fun dropsQuotedMail() {
+        val quoted = "\n\nOn Sat, Dec 27, 2026 at 5:00 PM ade[bot] <\nsomeone@example.com> wrote:\n\n> **Q12. 답이 필요하다.**\n>\n> ${"배경 ".repeat(1200)}\n"
+        val open: List<Inquiry> = listOf(inquiry(12))
+        assertEquals("Q12 option 2", describe(remark("/ade Q12 2$quoted"), open))
+        assertEquals("Q12 option 2", describe(remark("/ade 2$quoted"), open))
+        assertEquals("Q12 text 일주일만 둔다\n\n그 뒤에 버린다", describe(remark("/ade Q12 일주일만 둔다\n\n그 뒤에 버린다$quoted"), open))
+        assertEquals("Q12 text > 1. 모두 버린다\n이것으로", describe(remark("/ade Q12\n> 1. 모두 버린다\n이것으로"), open))
+    }
+
+    @Test
+    @DisplayName("질문과 선택지의 번호뿐이면 물은 적이 없는 곳에 썼어도 시킨 말로 보지 않는다")
+    fun refusesMisplaced() {
+        assertEquals(listOf("NotHere ", "NotHere ", "-"), listOf("Q12 2", "q12: 2", "Q3 보고서를 고친다").map { describe(remark("/ade $it"), emptyList()) })
+    }
+
+    @Test
     @DisplayName("너무 긴 답은 자르지 않고 받지 않는다")
     fun refusesLong() {
         assertEquals("Q12 TOO_LONG", describe(remark("/ade Q12 ${"가".repeat(2001)}"), listOf(inquiry(12))))

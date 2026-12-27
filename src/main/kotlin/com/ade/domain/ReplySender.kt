@@ -23,6 +23,7 @@ class ReplySender(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 하루가 지난 것은 그만둔다. 저장소가 없어졌거나 token에 권한이 없거나 대화를 잠갔으면 다시 해도 같다.
+    // 답을 기다리는 질문은 그만두지 않는다. 달지 못하면 사람이 물은 줄 모르고, 작업은 끝없이 기다린다.
     fun sendPending() = replyRepository.findUnsent(Instant.now(clock).minus(GIVE_UP_AFTER)).forEach {
         try {
             send(it)
