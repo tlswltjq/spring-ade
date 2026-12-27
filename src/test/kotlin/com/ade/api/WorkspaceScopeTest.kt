@@ -69,6 +69,7 @@ class WorkspaceScopeTest(
 
         assertSameAsMissing("GET", queued) { "/tasks/$it" }
         assertSameAsMissing("GET", queued) { "/ui/tasks/$it" }
+        assertSameAsMissing("GET", queued) { "/ui/tasks/$it/conflict" }
         assertSameAsMissing("POST", queued) { "/tasks/$it/cancel" }
         assertSameAsMissing("POST", queued) { "/ui/tasks/$it/cancel" }
         assertSameAsMissing("POST", failed) { "/tasks/$it/retry" }

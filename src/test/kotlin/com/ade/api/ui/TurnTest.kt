@@ -271,7 +271,7 @@ class TurnTest(
         pullRequest(insert(project, "PR_OPENED"), ci = "PASSED")
         val home: Page = client.get("/ui/projects")
         assertTrue("할 일 1건 · 충돌 1" in home.lines && "ADE 진행 중 1건" in home.lines && "검토 중 2" in home.lines, home.text)
-        assertTrue(home.lines.any { it.startsWith("충돌 해결을 맡길지 정해 주세요") })
+        assertTrue(home.lines.any { it.startsWith("충돌을 어떻게 풀지 정해 주세요") })
         jdbcClient.sql("update pull_request set conflicted = false").update()
         jdbcClient.sql("update auto_merge set status = 'ACTIVE', reason = ?").param(AutoMergeState.BASE_FAILED).update()
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())

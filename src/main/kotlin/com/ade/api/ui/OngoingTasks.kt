@@ -58,8 +58,9 @@ class StartStep(
 class Todo(
     // 작업의 할 일이면 작업의 id다. 작업의 상세에서 이 줄로 돌아온다(ReturnLink).
     val id: String,
-    // 예: 충돌 해결을 맡길지 정해 주세요
+    // 예: 충돌을 어떻게 풀지 정해 주세요
     val ask: String,
+    // 그것을 할 화면. 충돌한 PR이면 양쪽을 비교한 화면이다.
     val href: String,
     // 이슈의 번호와 제목. 프로젝트의 일이면 없다.
     val number: String?,
@@ -74,7 +75,7 @@ class Todo(
             val questions: List<Pair<Instant, Todo>> = page.questions.map { item ->
                 with(item) { askedAt to Todo(id, ANSWER, card.taskHref ?: card.goalHref ?: InboxPage.PATH, issue, title ?: card.question, scope = null, place.mark, times.since("질문한 지", askedAt)) }
             }
-            val rows: List<Pair<Instant, Todo>> = page.groups.flatMap { it.rows }.map { it.at to Todo(it.id, it.ask, it.href, it.number, it.title.takeIf { _ -> it.number != null }, it.scope, it.place.mark, it.since) }
+            val rows: List<Pair<Instant, Todo>> = page.groups.flatMap { it.rows }.map { it.at to Todo(it.id, it.ask, it.actions.find { action -> action.key == InboxPage.COMPARE }?.href ?: it.href, it.number, it.title.takeIf { _ -> it.number != null }, it.scope, it.place.mark, it.since) }
             return (questions + rows).sortedBy { it.first }.take(OngoingWork.MAX_TODOS).map { it.second }
         }
     }

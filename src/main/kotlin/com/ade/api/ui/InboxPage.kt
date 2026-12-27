@@ -27,6 +27,7 @@ class InboxPage(
 
     companion object {
         const val PATH = "/ui/inbox"
+        const val COMPARE = "compare"
 
         // marks는 프로젝트의 id마다의 이름과 색이다. 프로젝트가 없는 서버면 비어 있고 저장소의 이름만 보여 준다.
         fun of(inbox: Inbox, marks: Map<String, ProjectMark>, site: GitHubSite, times: Times): InboxPage {
@@ -92,7 +93,11 @@ class InboxPage(
                 summary, place, site, times,
                 badges = { listOfNotNull(pullRequest.link.ci, pullRequest.link.conflict).ifEmpty { listOf(pullRequest.badge) } },
                 note = { listOfNotNull(pullRequest.autoMerge, pullRequest.conflict).joinToString(" ").ifEmpty { null } },
-                listOf(InboxAction("pr", "PR #${pullRequest.link.number} 검토", pullRequest.link.href, sends = false, external = true)),
+                listOfNotNull(
+                    // 양쪽을 보고 정한 뒤 PR에서 한다.
+                    ConflictPage.hrefOf(summary.task, summary.pullRequest)?.let { InboxAction.open(COMPARE, "충돌 비교", it) },
+                    InboxAction("pr", "PR #${pullRequest.link.number} 검토", pullRequest.link.href, sends = false, external = true),
+                ),
             )
         }
 

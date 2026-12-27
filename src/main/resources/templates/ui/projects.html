@@ -25,7 +25,7 @@
       <h2 id="todos">내 할 일</h2>
       <ul class="todos">
         <li th:each="todo : ${ongoing.todos}">
-          <a class="cover" th:id="${todo.id}" th:href="${todo.href}" th:text="${todo.ask}">충돌 해결을 맡길지 정해 주세요</a>
+          <a class="cover" th:id="${todo.id}" th:href="${todo.href}" th:text="${todo.ask}">충돌을 어떻게 풀지 정해 주세요</a>
           <span class="of">
             <a class="mark" th:if="${todo.project != null}" th:id="|${todo.id}-project|" th:classappend="|hue-${todo.project.hue}|" th:href="${todo.project.href}" th:title="${todo.project.fullName}" th:text="${todo.project.name}">name</a>
             <span th:if="${todo.number != null}" th:text="${todo.number}">#12</span>

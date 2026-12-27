@@ -8,14 +8,17 @@ import java.nio.charset.StandardCharsets
 import org.springframework.web.util.UriComponentsBuilder
 import org.springframework.web.util.UriUtils
 
-// 작업 상세에서 돌아갈 화면. 목록에서 고른 상태와 쪽, 누른 줄(#작업의 id)까지 주소에 있다.
+// 작업 상세와 그 PR의 충돌 비교에서 돌아갈 화면. 목록에서 고른 상태와 쪽, 누른 줄(#작업의 id)까지 주소에 있다.
 class ReturnLink private constructor(
     // 예: 검토 중 목록으로
     val label: String,
     val href: String,
 ) {
     // 새로 고치거나 버튼을 누른 뒤에도 돌아갈 곳을 잃지 않게, 작업 상세의 주소에 함께 적는다.
-    fun detailOf(taskId: String): String = "/ui/tasks/$taskId?back=${UriUtils.encode(href, StandardCharsets.UTF_8)}"
+    fun detailOf(taskId: String): String = addTo("/ui/tasks/$taskId")
+
+    // path는 돌아갈 곳을 받는 화면(작업 상세, 충돌 비교)의 주소다.
+    fun addTo(path: String): String = "$path?back=${UriUtils.encode(href, StandardCharsets.UTF_8)}"
 
     companion object {
         // 작업 상세의 주소에 적힌 것. 사람이 고칠 수 있으므로 작업을 여는 link가 있는 화면만 받는다.
@@ -33,7 +36,7 @@ class ReturnLink private constructor(
             )
         }
 
-        // 작업을 연 화면(Referer). 다른 작업의 상세에서 건너왔으면 그 작업이 돌아갈 곳을 이어받는다. 모르는 곳이면 null이다.
+        // 작업을 연 화면(Referer). 작업의 상세나 충돌 비교에서 건너왔으면 그 화면이 돌아갈 곳을 이어받는다. 모르는 곳이면 null이다.
         fun before(referer: String?, host: String?, taskId: String): ReturnLink? {
             val from: URI = try {
                 URI(referer ?: return null)

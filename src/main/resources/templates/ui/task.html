@@ -33,7 +33,10 @@
         <p th:each="reason : ${task.now.reasons}" th:text="${reason}">직접 봐 주세요: 바뀐 줄이 많습니다.</p>
         <p th:if="${task.now.next != null}" th:text="${task.now.next}">지금 할 일은 없습니다.</p>
         <p class="go" th:if="${task.now.prior != null}"><a id="stopped-by" class="button" th:href="@{/ui/tasks/{id}(id=${task.now.prior})}">작업 보기</a></p>
-        <p class="go" th:if="${task.now.review != null}"><a id="review" class="button primary" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.now.review.number} 검토|">PR #1 검토</a></p>
+        <div class="go actions" th:if="${task.compareHref != null or task.now.review != null}">
+          <a id="compare" class="button" th:classappend="${task.now.review != null} ? 'primary'" th:if="${task.compareHref != null}" th:href="${task.compareHref}">충돌 비교</a>
+          <a id="review" class="button" th:classappend="${task.compareHref == null} ? 'primary'" th:if="${task.now.review != null}" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.now.review.number} 검토|">PR #1 검토</a>
+        </div>
         <p class="go" th:if="${task.now.reassign != null}"><a id="reassign" class="button" th:href="${task.now.reassign}">새로 맡기기</a></p>
         <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
       </section>

@@ -87,6 +87,12 @@ class GitClones(
         arguments.toList()
     }
 
+    // git merge-tree --write-tree를 쓸 수 있는지. 모르는 option을 넣은 git은 129로 끝나 서버를 멈추는 신호와 가릴 수 없다. 먼저 본다.
+    fun canMergeTrees(): Boolean {
+        val (major: Int, minor: Int) = VERSION.find(git.run(root, "version"))?.destructured?.toList()?.map { it.toInt() } ?: return false
+        return major * 100 + minor >= 240
+    }
+
     // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다.
     fun cleanUp() {
         try {
@@ -173,6 +179,8 @@ class GitClones(
         private val TIME_LIMIT: Duration = Duration.ofMinutes(10)
         private const val LOCK_WAITS = 100
         private const val LOCK_WAIT_MILLIS = 100L
+
+        private val VERSION = Regex("(\\d+)\\.(\\d+)")
 
         private val OUTAGE = Regex(
             "returned error: (429|5\\d\\d)|HTTP (429|5\\d\\d)|Could not resolve host|Failed to connect|Couldn't connect|Connection (refused|reset|timed out)|" +

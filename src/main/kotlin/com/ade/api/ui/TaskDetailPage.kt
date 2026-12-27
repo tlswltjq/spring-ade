@@ -50,6 +50,8 @@ class TaskDetailPage(
     // 누구 차례인지. 끝난 작업이면 없다.
     val turn: Badge?,
     val now: NowDetail,
+    // 충돌한 PR에서 양쪽을 비교한 화면. 충돌하지 않았으면 없다.
+    val compareHref: String?,
     // 이 작업이 멈춰 시작하지 못하는 작업을 한꺼번에 취소하는 버튼의 이름. 그런 작업이 없으면 없다.
     val cancelBlocked: String?,
     val steps: List<StepDetail>,
@@ -109,6 +111,7 @@ class TaskDetailPage(
                 badge = Badge.of(this, detail.end ?: detail.pullRequest?.state),
                 turn = badgeOf(detail.turn.turn),
                 now = NowDetail.of(detail, pullRequest, site),
+                compareHref = ConflictPage.hrefOf(this, detail.pullRequest)?.let { back?.addTo(it) ?: it },
                 cancelBlocked = detail.turn.blocking.takeIf { it > 0 && changeable }?.let { cancelBlockedOf(it) },
                 steps = StepDetail.allOf(detail, pullRequest, times),
                 canceling = cancelRequested,
