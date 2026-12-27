@@ -98,7 +98,7 @@ class IssueWorkLink(
     companion object {
         fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, if (kind == TaskKind.PLAN) "계획" else listOfNotNull("작업", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(this, summary.pullRequest?.state)) }
 
-        fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "분석", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided)) }
+        fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "분석", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided, entry.answerState)) }
     }
 }
 

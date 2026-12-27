@@ -271,7 +271,7 @@ class AutoMergeTest(
         assertEquals(2, pullRequests.updated.size)
         jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(stuck.value).update()
         trackPullRequests.execute()
-        assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 branch를 합치게 했지만"), autoMerge(stuck))
+        assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 브랜치를 합치게 했지만"), autoMerge(stuck))
 
         val refused: TaskId = open(turnOn(), issue = 1)
         pullRequests.behind = { 1 }
@@ -313,8 +313,8 @@ class AutoMergeTest(
         }
 
         expect("HELD 초안") { pullRequests.read = { snapshot(it, isDraft = true) } }
-        expect("HELD PR의 기준 branch") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
-        expect("HELD 기준 branch와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
+        expect("HELD PR의 기준 브랜치") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
+        expect("HELD 기준 브랜치와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
         expect("WAITING 다른 검사") { pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) } }
         expect("HELD 저장소의 보호 규칙") {
             jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()

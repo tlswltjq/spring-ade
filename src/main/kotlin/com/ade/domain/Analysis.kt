@@ -15,6 +15,8 @@ class AnalysisJob(
     val repository: TargetRepository,
     val issueNumber: Int,
     val assignment: AgentAssignment,
+    // 같은 이슈를 앞서 분석하며 묻고 받은 답. 먼저 답한 것부터다.
+    val earlier: List<QuestionRecord> = emptyList(),
     // 취소를 받았는지. 모델을 부르거나 도구를 실행하기 전마다 본다.
     val canceled: () -> Boolean = { false },
 )
@@ -40,7 +42,10 @@ class Plan(
     val questions: List<Question>,
     // 바꿀 것이 없으면 비어 있다.
     val proposals: List<Proposal>,
-)
+) {
+    // 답에 따라 작업이 통째로 달라져, 제안 없이 질문만 냈다.
+    val asksOnly: Boolean get() = questions.isNotEmpty() && proposals.isEmpty()
+}
 
 // 이슈와 코드만으로는 정할 수 없어 사람에게 묻는 것.
 class Question(

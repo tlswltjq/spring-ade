@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.TaskAttemptRepository
+import com.ade.storage.isDatabaseOutage
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -80,8 +81,8 @@ class AttemptRunner(
         } catch (e: Exception) {
             // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
             rethrowIfInterrupted(e)
-            // GitHub를 기다리다 취소를 받았다.
-            if (e is GitHubUnavailableException && claimed.cancel.isReceived) return CANCELED_BEFORE_START
+            // GitHub나 DB를 기다리다 취소를 받았다.
+            if ((e is GitHubUnavailableException || isDatabaseOutage(e)) && claimed.cancel.isReceived) return CANCELED_BEFORE_START
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
             log.error("에이전트를 실행하지 못했다: task={}", claimed.task.id.value, e)
             val reason: String = (e as? TaskPreparationException)?.reason ?: "에이전트를 실행하지 못했습니다."

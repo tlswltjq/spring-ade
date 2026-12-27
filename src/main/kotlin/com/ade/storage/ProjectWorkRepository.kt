@@ -38,7 +38,7 @@ class ProjectWorkRepository(
             .mapValues { (_, counts) -> counts.groupBy({ it.second }, { it.third }).mapValues { it.value.sum() }.filterValues { it > 0 } }
     }
 
-    // 아직 정하지 않은 제안이 있는 분석의 수.
+    // 사람이 정할 것이 남은 분석의 수.
     fun countUndecided(ids: List<ProjectId>): Map<ProjectId, Int> =
         if (ids.isEmpty()) emptyMap()
         else jdbcClient.sql("select a.project_id, count(*) as size from analysis a where a.project_id in (:ids) and a.id in ($UNDECIDED) group by a.project_id")
@@ -79,7 +79,7 @@ class ProjectWorkRepository(
         if (issueNumbers.isEmpty()) emptyList()
         else analyses("a.issue_number in (:issues)", "", mapOf("id" to id.value, "issues" to issueNumbers))
 
-    // 아직 정하지 않은 제안이 있는 분석. 새로 맡긴 것부터다.
+    // 사람이 정할 것이 남은 분석. 새로 맡긴 것부터다.
     fun findUndecided(id: ProjectId, size: Int): List<AnalysisEntry> = analyses("a.id in ($UNDECIDED)", "limit :size", mapOf("id" to id.value, "size" to size))
 
     // 지금의 상태를 읽고, 부르는 쪽의 트랜잭션이 끝날 때까지 바뀌지 않게 한다. 함께 읽는 것은 막지 않는다.
@@ -88,7 +88,7 @@ class ProjectWorkRepository(
 
     private fun tasks(sql: String, params: Map<String, Any>): List<TaskId> = jdbcClient.sql(sql).params(params).query(String::class.java).list().filterNotNull().map { TaskId(it) }
 
-    // 여러 프로젝트에서 아직 정하지 않은 제안이 있는 분석. 마지막으로 끝난 것부터다. 이슈의 제목도 함께 찾는다.
+    // 여러 프로젝트에서 사람이 정할 것이 남은 분석. 마지막으로 끝난 것부터다. 이슈의 제목도 함께 찾는다.
     fun findUndecided(ids: List<ProjectId>, size: Int): List<UndecidedAnalysis> =
         if (ids.isEmpty()) emptyList()
         else undecided("a.project_id in (:ids)", "changed_at desc, a.id desc", mapOf("ids" to ids.map { it.value }, "size" to size))
@@ -107,10 +107,11 @@ class ProjectWorkRepository(
     ).params(params)
         .query { row, _ -> UndecidedAnalysis(row.getString("project_id")?.let { ProjectId(it) }, toEntry(row), row.getString("title"), checkNotNull(row.instant("changed_at"))) }.list()
 
+    // 새로 맡긴 차례의 index는 쓰지 않게 한다. 맞는 것이 몇 개뿐인데 모든 프로젝트의 분석을 훑는다.
     private fun analyses(condition: String, limit: String, params: Map<String, Any>): List<AnalysisEntry> = jdbcClient.sql(
         """
         select $ENTRY
-          from analysis a
+          from analysis a ignore index for order by (ix_analysis_created_at)
          where a.project_id = :id and $condition
          order by a.created_at desc, a.id desc $limit
         """,
@@ -126,7 +127,7 @@ class ProjectWorkRepository(
             cancelRequested = row.getBoolean("cancel_requested") && row.getString("status") == AnalysisStatus.RUNNING.name,
             createdAt = checkNotNull(row.instant("created_at")),
         )
-        return AnalysisEntry(analysis, row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
+        return AnalysisEntry(analysis, row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"), row.answerState())
     }
 
     companion object {
@@ -134,7 +135,8 @@ class ProjectWorkRepository(
         private const val ENTRY = """a.*,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
-               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered"""
+               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered,
+               ${ProjectSql.ANSWER_STATE} as answer_state"""
         private const val UNDECIDED = ProjectSql.UNDECIDED
         private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.QUESTION, TaskStage.REVIEW)
 

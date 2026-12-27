@@ -34,6 +34,8 @@ class HttpIssueReader(
     } catch (e: GitHubUnavailableException) {
         throw e
     } catch (e: RuntimeException) {
+        // 댓글이 서버의 답인지 DB와 견준다. DB에 닿지 않은 것이면 기다렸다가 다시 한다(OutageWaiter).
+        if (isDatabaseOutage(e)) throw e
         log.error("GitHub 이슈를 읽지 못했다: repo={}, issue={}", repository.name, number, e)
         throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. token의 권한을 확인해 주세요.")
     }

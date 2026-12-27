@@ -3,11 +3,12 @@ package com.ade.api.ui
 import com.ade.domain.AnalysisBoard
 import com.ade.domain.AnalysisEntry
 import com.ade.domain.AnalysisFilter
+import com.ade.domain.AnswerState
 
 // 이슈 분석의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class AnalysisListPage(
     val undecidedOnly: Boolean,
-    // 검토할 제안이 남은 분석의 수.
+    // 사람이 정할 것이 남은 분석의 수.
     val undecided: Int,
     val analyses: List<AnalysisRow>,
     // 없으면 처음이거나 마지막 쪽이다.
@@ -47,12 +48,13 @@ class AnalysisRow(
                 id = id.value,
                 repo = repo,
                 issue = issueNumber,
-                badge = Badge.of(status, entry.proposals, entry.undecided),
+                badge = Badge.of(status, entry.proposals, entry.undecided, entry.answerState),
                 line = (entry.summary ?: entry.failureReason)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 note = when {
                     cancelRequested -> "취소 중"
                     entry.undecided > 0 -> "제안 ${entry.proposals}개 가운데 ${entry.undecided}개가 남음${if (entry.unanswered > 0) ", 답할 질문 ${entry.unanswered}개" else ""}"
-                    entry.proposals == 0 && entry.unanswered > 0 -> "이슈에 적을 답 ${entry.unanswered}개"
+                    entry.answerState == AnswerState.WAITING && entry.unanswered > 0 -> "답할 질문 ${entry.unanswered}개. 답하면 이어서 분석합니다."
+                    entry.answerState == AnswerState.WAITING -> "답은 적었지만 아직 다시 분석하지 않았습니다."
                     else -> null
                 },
                 agent = agentName,

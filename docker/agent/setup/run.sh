@@ -2,6 +2,8 @@
 # 저장소마다 적은 설치 명령(ade.repositories의 setup)을 실행한다. 서버가 작업보다 먼저 이 image의 container에서 root로 부르고, 끝난 container를 남겨 다음부터 쓴다(DockerEnvironments).
 # 저장소의 코드와 token은 여기에 없다. 밖으로 나가는 길은 막지 않는다.
 set -euo pipefail
+# 둘을 따로 보내면 Docker가 차례를 지키지 않아, 실패한 이유가 엉뚱한 줄 뒤에 보인다.
+exec 2>&1
 
 # mise로 설치한 것은 홈 폴더 밖에 둔다. 설정과 cache도 여기에만 있어, 대상 저장소의 mise 설정을 읽는 일이 없다.
 export MISE_DATA_DIR=/opt/mise MISE_CONFIG_DIR=/opt/mise/config MISE_CACHE_DIR=/tmp/mise/cache MISE_STATE_DIR=/tmp/mise/state MISE_YES=1

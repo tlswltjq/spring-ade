@@ -215,7 +215,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle과 `mvnw`의 문구로, `PackageInstallOutput`이 npm, pnpm, yarn, corepack, pip, uv, go, Maven의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. Gradle plugin 자체를 받지 못한 것은 없는 plugin을 적은 것과 문구가 같아 가리지 못하고, 검증 실패로 끝난다. 받은 plugin은 volume에 남으므로 처음 설치했을 때와 plugin의 버전을 바꿨을 때만 그렇다.
 - 그 밖의 단계를 저장하지 못하면 `RUNNING`으로 남고, `AbandonedTaskRecoverer`가 1분마다 찾아 검증부터 다시 하게 한다.
 - PR 열기, PR과 댓글 읽기, 답 달기는 기다리지 않는다. 1분마다 다시 돈다.
-- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
+- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 지시(Goal)는 `GoalFaultTest`가 본다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
 
 ### 취소하면
 
@@ -294,8 +294,10 @@ flowchart TD
 1. `AnalysisClaimer`가 작업과 같은 방법으로 자원을 예약한다.
 2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
 3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일, 제안의 순서를 확인한다. 사람이 정할 것(질문)도 함께 낸다. 틀리면 이유를 돌려주고 다시 내게 한다.
-4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`).
+4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`). 제안 없이 질문만 낸 분석이면 그 답으로 새 분석을 맡기거나 답하지 않기로 한다(`AnalysisContinuer`). 앞서 묻고 답한 것은 새 분석을 꺼낼 때 읽어 이슈 뒤에 붙인다.
 5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다.
+
+사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, Inbox, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
 
 ## 프로젝트의 등록과 확인
 
@@ -536,7 +538,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 백업에서 되살린 뒤 어떻게 됐는지 알 수 없는 일은 다시 하지 않는다 ([#141](https://github.com/tlswltjq/spring-ade/issues/141)) | token을 두 번 쓰거나 취소한 일을 되살리지 않는다. 기다리던 작업이 많았으면 하나씩 다시 맡겨야 한다 | `RestorationSettler`, `RestoredTaskChecker` |
 | DB 하나에 서버 하나다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | `RUNNING`으로 남은 것을 모두 끊긴 것으로 볼 수 있어 단순하다 | `InterruptedTaskRecoverer`. 바꾸는 비용이 크다 |
 | 분석은 한 번에 하나, 끊기면 다시 하지 않는다. 모델 호출 40번, 도구 호출 150번까지다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 몇 분이면 끝나고 기다리는 사람이 있다 | `ade.analysis`, `AnalysisFinisher` |
-| 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
+| 제안이 있으면 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
+| 제안 없이 질문만 낸 분석은 다음 일이 시작될 때까지 할 일이다. 화면에서 답하고 이어서 분석하거나 그만둔다 ([#243](https://github.com/tlswltjq/spring-ade/issues/243)) | 답만 적고 다시 분석하지 않으면 아무것도 이어지지 않는다 | `ProjectSql.UNDECIDED`, `AnalysisContinuer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
 | PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
 | 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |

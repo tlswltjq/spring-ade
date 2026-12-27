@@ -24,7 +24,7 @@ class RunNextAnalysis(
         val interrupted: Int = analysisFinisher.finishInterrupted()
         val claimed: ClaimedAnalysis = analysisClaimer.claim() ?: return interrupted
         // 서버가 멈추는 중이면 InterruptedException이다. RUNNING으로 두면 다음에 켰을 때 끝낸다.
-        val job = AnalysisJob(claimed.repository, claimed.analysis.issueNumber, claimed.assignment, canceled = { analysisReader.isCancelRequested(claimed.analysis.id) })
+        val job = AnalysisJob(claimed.repository, claimed.analysis.issueNumber, claimed.assignment, claimed.earlier, canceled = { analysisReader.isCancelRequested(claimed.analysis.id) })
         analysisFinisher.finish(claimed, issueAnalyzer.analyze(job))
         return interrupted
     }

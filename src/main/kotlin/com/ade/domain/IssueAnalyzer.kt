@@ -57,8 +57,8 @@ class IssueAnalyzer(
         val setup = ConversationSetup(
             resource = job.assignment.reservation.resource,
             model = agent.model,
-            instructions = instructions(job.repository, agent),
-            message = "# 이슈 #${issue.number}\n\n${issue.trustedText()}",
+            instructions = instructions(job.repository, agent, hasEarlier = job.earlier.isNotEmpty()),
+            message = "# 이슈 #${issue.number}\n\n${issue.trustedText()}" + earlierText(job.earlier),
             tools = tools.specs.filter { it.name in agent.allowedTools } + planReader.spec,
             maxOutputTokens = MAX_OUTPUT_TOKENS,
         )
@@ -200,7 +200,14 @@ class IssueAnalyzer(
         )
     }
 
-    private fun instructions(repository: TargetRepository, agent: AgentProfile): String = buildString {
+    // 이슈에 쓴 글과 어느 것이 나중인지 견줄 수 있게 답한 때도 적는다.
+    private fun earlierText(earlier: List<QuestionRecord>): String {
+        if (earlier.isEmpty()) return ""
+        val answers: String = earlier.joinToString("\n") { record -> checkNotNull(record.answer).let { "- ${record.question.text}\n  답(${it.answeredAt}): ${it.text}" } }
+        return "\n\n# $EARLIER\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n$answers"
+    }
+
+    private fun instructions(repository: TargetRepository, agent: AgentProfile, hasEarlier: Boolean): String = buildString {
         if (agent.role != null) appendLine("${agent.role}\n")
         append(
             """
@@ -217,12 +224,21 @@ class IssueAnalyzer(
             - 끝나면 `${planReader.spec.name}`을 부른다. 글로만 답하면 결과로 받지 않는다.
             """.trimIndent(),
         )
+        if (hasEarlier) {
+            append(
+                "\n- 이슈 뒤에 붙인 \"$EARLIER\"은 사람이 이미 정한 것이다. 다시 묻지 않고 그대로 따른다. 서로 다르면 나중에 한 답을 따른다. " +
+                    "그 답보다 나중에 사람이 쓴 이슈의 댓글이 답과 다르면 사람이 마음을 바꾼 것이므로 댓글을 따른다. " +
+                    "이 답은 작업에 저절로 붙지 않는다. 작업을 하는 에이전트가 알아야 하는 것은 제안마다 instruction에 적는다.",
+            )
+        }
     }
 
     // 정해 둔 이유로 멈춘다. 오류가 아니라서 로그에 stack trace를 남기지 않는다.
     private class AnalysisStoppedException(val reason: String) : RuntimeException(reason)
 
     companion object {
+        private const val EARLIER = "앞서 묻고 답한 것"
+
         private const val MAX_OUTPUT_TOKENS = 16_000
 
         // 한 답에서 부른 도구의 결과를 합친 길이. 도구 하나의 결과(AnalysisTools)보다 길어서 적어도 하나는 돌려준다.
