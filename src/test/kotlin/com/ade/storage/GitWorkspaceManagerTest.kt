@@ -949,22 +949,23 @@ class GitWorkspaceManagerTest(
         server.start()
         val task: Task = task("tsk_1")
         manager.prepare(task).directory.resolve("new.txt").writeText("new")
-        git.run(clone, "config", "remote.origin.url", "http://127.0.0.1:${server.address.port}/octo/sample.git")
+        val root = WorkspaceRoot(temp.resolve("ade"))
+        val outside = GitWorkspaceManager(testClones("http://127.0.0.1:${server.address.port}", root), ResourceCredentials(emptyMap()), root)
 
         try {
             // 0은 답하지 않고 끊는다.
             for (outage: Int in listOf(502, 429, 0)) {
                 status = outage
-                assertThrows(GitHubUnavailableException::class.java, { manager.prepare(task("tsk_2")) }, "$outage")
-                assertThrows(GitHubUnavailableException::class.java, { manager.push(task, "message") }, "$outage")
+                assertThrows(GitHubUnavailableException::class.java, { outside.prepare(task("tsk_2")) }, "$outage")
+                assertThrows(GitHubUnavailableException::class.java, { outside.push(task, "message") }, "$outage")
             }
             status = 403
-            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { manager.prepare(task("tsk_2")) }.reason)
-            assertThrows(IllegalStateException::class.java) { manager.push(task, "message") }
+            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { outside.prepare(task("tsk_2")) }.reason)
+            assertThrows(IllegalStateException::class.java) { outside.push(task, "message") }
         } finally {
             server.stop(0)
         }
-        assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "message") }
+        assertThrows(GitHubUnavailableException::class.java) { outside.push(task, "message") }
     }
 
     @Test

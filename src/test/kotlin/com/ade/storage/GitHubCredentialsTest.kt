@@ -4,7 +4,6 @@ import com.ade.GitHttpServer
 import com.ade.domain.GitHubAccess
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
-import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ProjectId
 import com.ade.domain.PullRequestState
 import com.ade.domain.RepositoryRef
@@ -36,6 +35,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.web.client.ResourceAccessException
 
 // 저장소마다 자기 token으로 GitHub를 부르는지, 진짜 HTTP와 git으로 본다.
 class GitHubCredentialsTest(
@@ -114,7 +114,7 @@ class GitHubCredentialsTest(
 
         requests.clear()
         register(FIRST, "old", "new")
-        assertThrows(GitHubUnavailableException::class.java) { HttpPullRequests(gitHubApi).open(task("tsk_1", FIRST), "제목", "본문") }
+        assertThrows(ResourceAccessException::class.java) { HttpPullRequests(gitHubApi).open(task("tsk_1", FIRST), "제목", "본문") }
         assertEquals(listOf("POST octo/first 401"), requests)
         assertEquals("new", credentials.access(FIRST).token)
 

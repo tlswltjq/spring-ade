@@ -210,6 +210,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **`Exception`을 잡으면 먼저 `rethrowIfInterrupted`를 부른다.** 서버가 멈추는 중이라는 뜻일 수 있다. 실패로 저장하면 다시 켰을 때 이어 가지 않는다.
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
 - **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
+- **GitHub에 연결할 때는 저장소(`RepositoryRef`)를 대고 token을 받는다.** REST는 `GitHubApi.open`, git은 `GitClones.runRemote`가 부를 때마다 `GitHubCredentialProvider`에 묻는다. token이나 저장소의 이름을 들고 있으면, 바뀐 뒤에 옛것을 쓰거나 다른 저장소의 것을 쓴다.
 - **이미 적용한 migration은 고치지 않는다.** 새 번호의 파일을 더한다.
 
 ## 자주 고칠 곳
@@ -227,6 +228,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | 저장소의 언어와 도구, 연결할 주소 | 고칠 코드가 없다. `ade.repositories`의 `setup`과 `allowed-hosts`에 적는다 | 설치하는 순서는 `docker/agent/setup/run.sh`, image와 proxy를 만들고 지우는 것은 `DockerEnvironments`다. mise의 버전은 `docker/agent/setup/bin/mise`에 있다. 고치면 `DockerEnvironmentsTest`를 돌린다 |
+| 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 지금은 설정 파일로 만드는 `LocalProjectCatalog`와 `FixedCredentialProvider`뿐이다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
