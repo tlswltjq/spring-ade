@@ -22,9 +22,9 @@ class ProjectListPage(
         fun of(summaries: List<ProjectSummary>, work: OngoingWork, goals: List<Goal>, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
             val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
             val (archived: List<ProjectSummary>, projects: List<ProjectSummary>) = summaries.partition { it.project.state == ProjectState.ARCHIVED }
-            // 사람의 답을 기다리는 것부터 하나만 보여 준다.
+            // 사람의 답을 기다리는 것부터 하나만 보여 준다. 보관한 프로젝트의 Goal은 움직이지 않는다.
             val shown: Map<ProjectId, Goal> = goals.sortedByDescending { it.status != GoalStatus.ACTIVE }.distinctBy { it.projectId }.associateBy { it.projectId }
-            fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, shown[summary.project.id], marks.getValue(summary.project.id).hue)
+            fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, shown[summary.project.id]?.takeIf { summary.project.state != ProjectState.ARCHIVED }, marks.getValue(summary.project.id).hue)
             return ProjectListPage(OngoingTasks.of(summaries, work, site, times), projects.map { cardOf(it) }, archived.map { cardOf(it) }, hasOldRecords)
         }
     }

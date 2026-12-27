@@ -193,6 +193,7 @@ class GoalPageTest(
         val question: Long = ask(goal, "<b>메일</b>을 무엇으로 보낼까?")
         val path = "$home/goals/${goal.id.value}"
         assertEquals(path, client.get("/ui/inquiries/$question").href("goal"))
+        assertEquals(path, client.get("/ui/inbox").href("inquiry-$question-goal"))
         val asked: Page = client.get(home)
         assertTrue("class=\"waiting\"" in asked.html)
         asked.line("로그인에 실패하면 이유를 보여 준다 Needs answer")
@@ -255,6 +256,12 @@ class GoalPageTest(
         val waiting: Page = client.get("$home/goals/${fresh.id.value}")
         waiting.line("프로젝트를 멈춰 두었습니다. 다시 시작하면 이어서 합니다.")
         assertFalse("곧 GitHub 이슈를" in waiting.text, waiting.text)
+        assertFalse("직접 병합해야" in waiting.text, waiting.text)
+
+        jdbcClient.sql("update project set state = 'ARCHIVED' where id = ?").param(project.id.value).update()
+        val archived: Page = client.get("/ui/projects")
+        assertTrue("Archived" in archived.text, archived.text)
+        assertFalse("로그인에 실패하면" in archived.text, archived.text)
     }
 
     @Test
@@ -305,6 +312,24 @@ class GoalPageTest(
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
         assertTrue("Goal이 진행 중이면 누르지 않아도 스스로 다시 하거나 Goal의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)
+    }
+
+    @Test
+    @DisplayName("이슈로 나누는 작업은 Goal이 그 결과를 기다리는 동안만 다시 맡길 수 있다. 아니면 Retry를 보여 주지 않는다")
+    fun hidesUselessRetry() {
+        val goal: Goal = goals.create(viewer, project, round = 1)
+        val plan: String = round(goal, 1, outcome = null, summary = null, status = "FAILED")
+        val waiting: Page = client.get("/ui/tasks/$plan")
+        assertTrue("id=\"retry\"" in waiting.html, waiting.text)
+
+        client.send(PageForm(client.get("$home/goals/${goal.id.value}"), "stop").request(port))
+        val stopped: Page = client.get("/ui/tasks/$plan")
+        assertFalse("id=\"retry\"" in stopped.html, stopped.text)
+        assertFalse("Retry를" in stopped.text, stopped.text)
+        stopped.line("Goal이 끝났거나 다음으로 넘어가 다시 하지 않습니다.")
+        assertTrue("ADE-006" in client.send(PageForm(waiting, "retry").request(port)).location())
     }
 
     private fun Page.location(): String = response.headers().firstValue("Location").orElseThrow { AssertionError("${response.statusCode()} $text") }.removePrefix("http://127.0.0.1:$port")
