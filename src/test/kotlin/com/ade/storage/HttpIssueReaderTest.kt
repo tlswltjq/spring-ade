@@ -7,6 +7,7 @@ import com.ade.domain.TaskPreparationException
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.sql.SQLNonTransientConnectionException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.springframework.dao.DataAccessResourceFailureException
 
 // GitHub 대신 이 컴퓨터에 띄운 HTTP 서버를 부른다.
 class HttpIssueReaderTest {
@@ -31,7 +33,13 @@ class HttpIssueReaderTest {
 
     // 서버가 단 답. DB와 견주는 것은 ProjectWorkTest가 본다.
     private var reply: String? = null
-    private val replies: ReplyRepository = mock(ReplyRepository::class.java) { it.arguments.getOrNull(2) == reply }
+    private val replies: ReplyRepository = mock(ReplyRepository::class.java) {
+        disconnected?.let { failure -> throw failure }
+        it.arguments.getOrNull(2) == reply
+    }
+
+    // 있으면 DB에 닿지 않는다.
+    private var disconnected: RuntimeException? = null
     private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies)
 
     @BeforeEach
@@ -50,6 +58,18 @@ class HttpIssueReaderTest {
 
     @AfterEach
     fun stop() = server.stop(0)
+
+    @Test
+    @DisplayName("댓글을 DB와 견주다 DB가 끊기면 이슈를 읽지 못한 것으로 끝내지 않는다. 기다렸다 다시 하게 그대로 던진다")
+    fun passesDatabaseOutage() {
+        responses["/repos/octo/sample/issues/12"] =
+            200 to """{"number":12,"title":"제목","body":null,"user":{"login":"octo","id":1},"author_association":"OWNER","labels":[]}"""
+        responses["$COMMENTS&page=1"] = 200 to "[${comment("댓글", "\"NONE\"")}]"
+        val outage = DataAccessResourceFailureException("끊겼다", SQLNonTransientConnectionException("Communications link failure", "08S01"))
+        disconnected = outage
+
+        assertEquals(outage, assertThrows(DataAccessResourceFailureException::class.java) { reader.find(RepositoryRef("octo/sample"), 12) })
+    }
 
     @Test
     @DisplayName("이슈와 댓글을 읽는다. 댓글은 100개씩 끝까지 읽는다")
