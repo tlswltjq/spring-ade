@@ -87,7 +87,7 @@ class ProjectApiTest(
         fun put(changes: String): MockHttpServletResponse =
             send(HttpMethod.PUT, url, """{"expectedVersion":0,"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"," "]$changes}""")
 
-        assertEquals("422 ADE-060", answer(put(""","enabled":true""")))
+        assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
         assertEquals("""{"version":1,"enabled":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)

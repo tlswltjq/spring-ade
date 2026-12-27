@@ -233,6 +233,7 @@ button:disabled { color: var(--muted); background: var(--page); border-color: va
 .fields .group + .hint { margin-bottom: 12px; }
 .fields details { margin-bottom: 20px; }
 .fields summary { cursor: pointer; }
+.fields details > div { margin: 16px 0 20px; }
 .fields .actions .hint { margin: 0; }
 .fields .actions button { flex: none; }
 .fields.box details { margin-bottom: 16px; }

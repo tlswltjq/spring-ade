@@ -69,6 +69,9 @@ enum class AgentExecutor(
     SPRING_AI(AgentWork.ANALYSIS, setOf(ResourceType.ANTHROPIC_API_KEY), pricedByServer = true, AnalysisToolNames.ALL),
     ;
 
+    // 허용할 도구를 적지 않았을 때의 값.
+    val defaultTools: List<String> get() = tools ?: TASK_TOOLS
+
     fun supports(tool: String): Boolean = when (this) {
         CLAUDE_CLI -> true
         // container의 hook(docker/agent/codex/AllowTools.java)이 알아듣는 것. 명령은 빈칸 하나로 나눈 낱말이고, "*"는 끝에만 둔다.
@@ -77,6 +80,11 @@ enum class AgentExecutor(
     }
 
     companion object {
+        // 도구를 정해 두지 않은 실행기(CLAUDE_CLI, CODEX_CLI)의 기본값.
+        // rm과 mv가 없으면 파일을 지우거나 옮기는 이슈를 끝내지 못한다. ./gradlew로 무엇이든 실행할 수 있어, 빼도 더 안전해지지 않는다. 경계는 container다.
+        // 에이전트는 저장소에 묶이지 않아 README의 "실행 환경"에서 확인한 언어의 것을 모두 둔다. 설치하지 않은 명령은 실행되지 않는다.
+        private val TASK_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
+            listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
         private val CODEX_TOOL = Regex("Read|Edit|Write|Bash|Bash\\([^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+( [^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+)*( \\*)?\\)")
     }
 }

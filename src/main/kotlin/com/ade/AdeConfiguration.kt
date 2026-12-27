@@ -6,6 +6,7 @@ import com.ade.domain.AgentResources
 import com.ade.domain.AgentRuntime
 import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
+import com.ade.domain.BuiltInSetups
 import com.ade.domain.Check
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
@@ -24,7 +25,9 @@ import com.ade.domain.ProjectCatalog
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.RequestPolicy
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.ResourceType
 import com.ade.domain.SetupProfiles
+import com.ade.domain.StarterAgents
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WebhookSecret
@@ -59,7 +62,7 @@ class AdeConfiguration {
     fun runtimeOf(repository: AdeProperties.Repository, container: AdeProperties.Container) =
         AgentRuntime(repository.image ?: container.image, repository.setup?.trim(), repository.allowedHosts?.toSet())
 
-    // 프로젝트가 고를 수 있는 실행 환경. 적지 않은 것은 저장소(ade.repositories)와 같이 기본 image와 기본 주소다.
+    // 프로젝트가 고를 수 있는 실행 환경. 설정에 적은 환경에서 적지 않은 것은 저장소(ade.repositories)와 같이 기본 image와 기본 주소다.
     @Bean
     @ConditionalOnAppMode
     fun setupProfiles(properties: AdeProperties): SetupProfiles = SetupProfiles(
@@ -71,6 +74,7 @@ class AdeConfiguration {
                 throw IllegalArgumentException("ade.setup-profiles의 ${name}을 쓸 수 없습니다. ${e.message}", e)
             }
         },
+        BuiltInSetups.on(properties.container.image),
     )
 
     @Bean
@@ -118,12 +122,16 @@ class AdeConfiguration {
     @Bean
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)
 
+    // ade.mode=app이면 적지 않아도 이름이 있다. 그 이름의 에이전트가 없으면 서버가 등록한다(DefaultAgentRegistrar).
     @Bean
     fun defaultAgents(properties: AdeProperties): DefaultAgents = DefaultAgents(
-        task = properties.defaultAgent?.ifBlank { null },
-        analysis = properties.defaultAnalyst?.ifBlank { null },
+        task = properties.defaultAgent?.ifBlank { null } ?: StarterAgents.TASK_NAME.takeIf { properties.mode == AdeMode.APP },
+        // 분석은 Anthropic의 API key로만 한다. 없으면 분석을 쓰지 않는 서버다.
+        analysis = properties.defaultAnalyst?.ifBlank { null }
+            ?: StarterAgents.ANALYST_NAME.takeIf { properties.mode == AdeMode.APP && properties.resources.any { it.type == ResourceType.ANTHROPIC_API_KEY } },
         byRepository = properties.repositories.mapNotNull { repository -> repository.defaultAgent?.ifBlank { null }?.let { repository.name to it } }.toMap(),
-        repositories = properties.repositories.map { it.name },
+        // 화면에서 등록하는 서버는 설정에 적힌 저장소로 정하지 않는다.
+        repositories = if (properties.mode == AdeMode.APP) emptyList() else properties.repositories.map { it.name },
     )
 
     @Bean

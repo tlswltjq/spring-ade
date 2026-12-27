@@ -301,7 +301,7 @@ agent나 분석이 끝난 순간에 DB에 닿지 않으면 `outage-limit`까지 
 
 ## 에이전트
 
-역할, 실행기, 모델, 도구, 자원, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다.
+역할, 실행기, 모델, 도구, 자원, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다. [로그인을 켠 서버](#로그인)(`ade.mode=app`)는 `default-agent`의 이름으로 등록한 에이전트가 없으면 켜질 때 스스로 등록하므로 하지 않아도 된다([기본 에이전트](#기본-에이전트)).
 
 ```
 curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/json' -d '{
@@ -355,6 +355,18 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 직접 적을 때 `Bash(rm *)`, `Bash(mv *)`를 빼면 파일을 지우거나 옮기지 못한다.
 - `CLAUDE_CLI`가 실행하는 명령 하나는 10분(`timeLimitMinutes`가 더 짧으면 그 시간)이 지나면 끊는다. agent는 명령마다 `timeLimitMinutes`까지 늘릴 수 있다.
 - 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
+
+### 기본 에이전트
+
+`ade.mode=app`이면 서버를 켤 때 기본 에이전트가 없는지 보고, 없으면 아래의 내용으로 등록한다. 이름은 `ade.default-agent`와 `ade.default-analyst`이고, 적지 않았으면 `basic`과 `basic-analyst`다. 이미 있는 이름은 고치지 않는다. 바꾸고 싶으면 **에이전트와 자원** 화면에서 고친다.
+
+| 맡는 일 | 등록하는 때 | 실행기와 모델 | 상한 |
+| --- | --- | --- | --- |
+| 작업 | Claude 구독이나 Anthropic의 API key가 있다 | `CLAUDE_CLI`, `claude-sonnet-5-6` | 60분, 5달러 |
+| 작업 | OpenAI의 API key만 있다 | `CODEX_CLI`, `gpt-6.2-sol` | 60분, 5달러 |
+| 분석 | Anthropic의 API key가 있다 | `SPRING_AI`, `claude-sonnet-5-6` | 15분, 1달러 |
+
+자원은 서버가 고르고(`AUTOMATIC`), 도구는 기본값이고, 역할은 비워 둔다. 자원의 예산이 한 번 실행할 만큼도 안 되면 등록하지 못한다. 그래도 서버는 켜지고, 무엇이 없는지 로그와 화면에 나온다.
 
 ### Codex의 도구
 
@@ -502,10 +514,12 @@ ade:
         image: our-ade-agent
   ```
 
+  자주 쓰는 환경은 적지 않아도 있다. `node-24`, `python-3.14`, `go-1.25`, `java-17`, `java-25`, `gradle-java-25`, `maven-3.9`다. 설치하는 명령은 위의 표와 같다. 연결할 주소에는 위의 표의 것과 함께 Gradle과 Maven의 저장소, `github.com`도 있다. 저장소가 둘 이상을 쓰면 `java-17+node-24`처럼 이어 적은 이름을 서버가 제안한다. 같은 이름을 `setup-profiles`에 적으면 그것을 쓴다.
+
   등록한 설정이 도는지 확인하는 container는 작업의 것과 따로 하나 더 뜬다. memory가 `ade.container.memory`만큼 더 든다.
 - 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
 - **Go**: 10MB쯤 넘는 라이브러리와 `go.mod`가 정한 다른 버전의 Go는 `proxy.golang.org`가 `storage.googleapis.com`으로 넘겨 준다. `storage.googleapis.com`에서 `Forbidden`으로 실패하면 그 주소도 `allowed-hosts`에 적는다. 누구나 자기 저장 공간을 만들 수 있는 주소라, 필요한 저장소에만 적는다.
-- **Java**: `mise use`로 고른 버전으로 Gradle과 Maven도 돈다. Gradle이 그 버전에서 돌지 못하면(예: Gradle 8과 Java 25) JDK 21로 돌고 compile과 테스트만 그 버전으로 하게 둔다. 저장소의 toolchain이 찾는 자리에 연결하면 된다: `mise install java@temurin-25 && mkdir -p /usr/lib/jvm && ln -s "$(mise where java@temurin-25)" /usr/lib/jvm/25`.
+- **Java**: `mise use`로 고른 버전으로 Gradle과 Maven도 돈다. Gradle이 그 버전에서 돌지 못하면(예: Gradle 8과 Java 25) JDK 21로 돌고 compile과 테스트만 그 버전으로 하게 둔다. 저장소의 toolchain이 찾는 자리에 연결하면 된다. `gradle-java-25`가 하는 일이다: `mise install java@temurin-25 && mkdir -p /usr/lib/jvm && ln -s "$(mise where java@temurin-25)" /usr/lib/jvm/25`.
 - **Maven**: `./mvnw`와 `mvn` 모두 설정 없이 proxy를 거쳐 받는다. 서버가 `~/.m2/settings.xml`과 `MAVEN_OPTS`에 적어 둔다. `checks`에서 `MAVEN_OPTS`를 바꾸거나 `--settings`로 다른 파일을 쓰면 proxy의 설정이 빠지므로 거기에도 적는다.
 - JDK 21은 `setup`과 상관없이 늘 있다. Codex의 허용 명령을 맞춰 보는 hook과 테스트용 DB가 쓴다.
 - 설정에서 뺀 저장소의 설치한 것과 proxy는 서버를 다시 켤 때 지운다. 받은 라이브러리의 volume은 남는다.

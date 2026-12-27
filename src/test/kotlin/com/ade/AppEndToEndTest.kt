@@ -64,7 +64,8 @@ class AppEndToEndTest(
         start()
         assertTrue("GitHub로 로그인" in open("/").html)
         open(LOGIN)
-        press(open("/ui/agents/new"), "save", "name" to "kotlin-backend", "model" to "some-model", "resources" to "claude-main")
+        // 에이전트를 만들지 않아도 서버가 등록한 기본 에이전트가 맡는다.
+        assertTrue("kotlin-backend" in open("/ui/agents").text)
 
         // 저장소 하나만 가져와 설정을 저장한다. 여기까지는 저장소의 명령을 실행하지 않는다.
         val home: String = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")

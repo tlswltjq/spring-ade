@@ -1,6 +1,9 @@
 package com.ade.preflight
 
 import com.ade.AdeProperties
+import com.ade.domain.AdeMode
+import com.ade.domain.ResourceType
+import java.math.BigDecimal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -26,6 +29,19 @@ class DatabaseCheckTest {
                     "WARN 분석을 맡을 에이전트가 아직 등록되지 않았습니다: issue-analyst. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.",
                 ),
                 check().takeLast(2),
+            )
+            fun withKey(budget: String) = AdeProperties(
+                mode = AdeMode.APP, resources = listOf(AdeProperties.Resource("key", ResourceType.ANTHROPIC_API_KEY, "secret", budgetUsd = BigDecimal(budget))),
+                modelPrices = mapOf("claude-sonnet-5-6" to AdeProperties.Price(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)),
+            )
+            assertEquals(
+                listOf("OK 기본 에이전트: 서버를 켤 때 등록합니다: basic", "OK 분석을 맡을 에이전트: 서버를 켤 때 등록합니다: basic-analyst"),
+                check(mysql.jdbcUrl, mysql.username, mysql.password, withKey("6")).takeLast(2),
+            )
+            // 상한이 5달러면 6달러를 잡는다.
+            assertEquals(
+                listOf("WARN 기본 에이전트: 서버가 등록할 수 없습니다: basic. 등록할 때까지 그 일을 맡지 않습니다.", "OK 분석을 맡을 에이전트: 서버를 켤 때 등록합니다: basic-analyst"),
+                check(mysql.jdbcUrl, mysql.username, mysql.password, withKey("5")).takeLast(2),
             )
             assertEquals(listOf("FAIL DB가 로그인을 거절했습니다."), check(password = "wrong"))
             assertEquals(listOf("FAIL DB에 접속했지만 그 이름의 database를 쓸 수 없습니다."), check(url = mysql.jdbcUrl.replace(mysql.databaseName, "other")))

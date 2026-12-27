@@ -139,6 +139,9 @@ class AgentPageTest(
             values.filter { it.first != "selection" }.forEach { (name, value) -> assertEquals(value, fields[name]) }
             assertEquals("m9 <b>적은 역할</b>", "${fields["model"]} ${fields["role"]}")
         }
+        // 채워 둔 모델을 두고 실행기만 바꿨다.
+        val mismatched: Page = post("/ui/agents/new", "name" to "codex", "executor" to "CODEX_CLI", "model" to "claude-sonnet-5-6", "role" to "", "selection" to "AUTOMATIC")
+        assertTrue(mismatched.response.statusCode() == 400 && "Codex에 맞는 모델을 적습니다." in mismatched.text, mismatched.text)
         assertEquals(listOf("backend 1"), getAgents.execute().map { "${it.profile.name} ${it.version}" })
 
         assertEquals(404, post("/ui/agents/none/edit", *input).response.statusCode())

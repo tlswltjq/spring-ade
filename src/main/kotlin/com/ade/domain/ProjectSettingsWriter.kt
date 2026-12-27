@@ -25,7 +25,7 @@ class ProjectSettingsWriter(
     fun write(viewer: Viewer, project: Project, settings: ProjectSettings, expectedVersion: Int): ProjectRevision {
         requireWritable(project, expectedVersion)
         requireValid(settings)
-        val runtime: AgentRuntime = setupProfiles.find(settings.setupProfile) ?: throw SettingsRejectedException("고른 실행 환경이 서버의 설정(ade.setup-profiles)에 없습니다.")
+        val runtime: AgentRuntime = setupProfiles.find(settings.setupProfile) ?: throw SettingsRejectedException("고른 실행 환경이 서버에 없습니다. 서버의 설정(ade.setup-profiles)에 적은 것과 서버에 들어 있는 것만 고를 수 있습니다.")
         val repository = TargetRepository(project.repository.name, settings.baseBranch, runtime, settings.checks, project.id)
         // 등록하지 않았거나 그 일을 맡지 않는 에이전트면 예외다. 적지 않았으면 서버의 기본 에이전트가 맡는다. 없어도 저장은 한다.
         settings.agent?.let { agentReader.resolveName(repository, it) }

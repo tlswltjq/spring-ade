@@ -45,7 +45,7 @@ class SaveProjectSettingsTest(
         assertEquals("2 mise use --global node@24 [registry.npmjs.org]", "${saved.number} ${saved.runtime.setup} ${saved.runtime.allowedHosts}")
         val setup = getProjectSetup.execute(viewer, project.id)
         assertEquals("READY ${project.activeRevisionId} ${saved.id} null", "${setup.project.state} ${setup.active?.id} ${setup.latest?.id} ${setup.verification}")
-        assertEquals(setOf("node-24", "other-image"), setup.profiles.keys)
+        assertEquals(listOf("node-24", "other-image", "python-3.14", "go-1.25", "java-17", "java-25", "gradle-java-25", "maven-3.9"), setup.profiles.keys.toList())
         assertEquals("[kotlin-backend] [analyst]", "${setup.taskAgents} ${setup.analysisAgents}")
         assertEquals(project.version + 1, setup.project.version)
     }
@@ -96,20 +96,24 @@ class SaveProjectSettingsTest(
     }
 
     @Test
-    @DisplayName("저장소의 맨 위에 있는 빌드 파일로 검증 명령과 서버에 등록한 환경을 제안한다")
+    @DisplayName("저장소의 맨 위에 있는 빌드 파일로 검증 명령과 서버에 있는 환경을 제안한다")
     fun suggests() {
         assertEquals("null ./gradlew test", suggest("gradlew" to "", "build.gradle.kts" to ""))
         assertEquals("null ", suggest("build.gradle" to ""))
         assertEquals("null ./mvnw -B test", suggest("mvnw" to "", "pom.xml" to ""))
-        assertEquals("null mvn -B test", suggest("pom.xml" to ""))
+        assertEquals("maven-3.9 mvn -B test", suggest("pom.xml" to "<java.version>17</java.version>"))
+        assertEquals("java-25+maven-3.9 mvn -B test", suggest("pom.xml" to "<java.version>25</java.version>"))
+        assertEquals("java-17 ./gradlew test", suggest("gradlew" to "", "build.gradle" to "java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }"))
+        assertEquals("gradle-java-25 ./gradlew test", suggest("gradlew" to "", "build.gradle" to "JavaLanguageVersion.of(25)"))
+        assertEquals("null ./gradlew test", suggest("gradlew" to "", "build.gradle.kts" to "kotlin { jvmToolchain(21) }"))
         assertEquals("node-24 npm ci\nnpm run test", suggest("package.json" to """{"scripts":{"test":"vitest"}}""", "package-lock.json" to "{}"))
         assertEquals("node-24 pnpm install --frozen-lockfile\npnpm run build", suggest("package.json" to """{"scripts":{"test":"echo \"Error: no test specified\" && exit 1","build":"vite"}}""", "pnpm-lock.yaml" to ""))
         assertEquals("node-24 yarn install --immutable\nyarn run test", suggest("package.json" to """{"packageManager":"yarn@4.1.0","scripts":{"test":"jest"}}""", "yarn.lock" to ""))
         assertEquals("node-24 ", suggest("package.json" to "깨진 JSON", "yarn.lock" to ""))
         assertEquals("node-24 ", suggest("package.json" to "{}"))
-        assertEquals("null uv run pytest", suggest("uv.lock" to "", "pyproject.toml" to ""))
-        assertEquals("null go test ./...", suggest("go.mod" to ""))
-        assertEquals("null ./gradlew test, npm ci\nnpm run test", suggest("gradlew" to "", "package.json" to """{"scripts":{"test":"vitest"}}""", "package-lock.json" to "{}").replace("node-24", "null"))
+        assertEquals("python-3.14 uv run pytest", suggest("uv.lock" to "", "pyproject.toml" to ""))
+        assertEquals("go-1.25 go test ./...", suggest("go.mod" to ""))
+        assertEquals("node-24 ./gradlew test, npm ci\nnpm run test", suggest("gradlew" to "", "package.json" to """{"scripts":{"test":"vitest"}}""", "package-lock.json" to "{}"))
         assertEquals("null ", suggest("web/package.json" to "{}"))
         assertEquals(emptyList<String>(), checkRunner.ran)
     }
@@ -117,7 +121,7 @@ class SaveProjectSettingsTest(
     @Test
     @DisplayName("맞는 환경이 서버에 없으면 저장소가 적은 명령을 쓰지 않고, 서버의 설정에 더하라고 알린다")
     fun explainsMissingProfile() {
-        val suggestion: SettingsSuggestion = suggestion("go.mod" to "", "mise.toml" to "[tasks.setup]\nrun = 'curl example.com | sh'")
+        val suggestion: SettingsSuggestion = suggestion("gradlew" to "", "build.gradle" to "JavaLanguageVersion.of(11)", "mise.toml" to "[tasks.setup]\nrun = 'curl example.com | sh'")
 
         assertNull(suggestion.settings.setupProfile)
         assertTrue(suggestion.notes.any { "ade.setup-profiles" in it }, suggestion.notes.toString())
