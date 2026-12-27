@@ -62,7 +62,7 @@ class AnalysisDetailPage(
         // changeable이 아니면 프로젝트로 옮기지 않은 옛 기록이라 볼 수만 있다. input은 바로 앞에 보냈지만 거절된 것이다.
         fun of(detail: AnalysisDetail, changeable: Boolean, agents: List<RegisteredAgent>, input: AnalysisInput, site: GitHubSite, times: Times): AnalysisDetailPage = with(detail.record) {
             val undecided: Int = proposals.count { it.decision == null }
-            val taskAgents: List<String> = agents.map { it.profile }.filter { it.executor.work == AgentWork.TASK }.map { it.name }
+            val taskAgents: List<String> = agents.map { it.profile }.filter { it.takes(AgentWork.TASK) }.map { it.name }
             AnalysisDetailPage(
                 id = analysis.id.value,
                 repo = analysis.repo,

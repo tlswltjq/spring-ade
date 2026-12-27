@@ -72,7 +72,7 @@ fun messageOf(obstacle: WorkObstacle, state: ProjectState, work: String): String
         ProjectState.ARCHIVED -> "보관한 프로젝트라 맡길 수 없습니다."
         else -> "아직 Active가 아니라 맡길 수 없습니다. Settings에서 시작합니다."
     }
-    WorkObstacle.NO_AGENT -> "${work}을 맡을 에이전트를 아직 등록하지 않았습니다."
+    WorkObstacle.NO_AGENT -> "${work}을 맡을 수 있는 에이전트가 없습니다."
     WorkObstacle.NO_RESOURCE -> "${work}을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고 서버를 다시 켭니다."
 }
 
@@ -106,6 +106,7 @@ fun defaultCauseOf(readiness: WorkReadiness): String? {
     return when (readiness.defaultProblem) {
         DefaultAgentProblem.NOT_CHOSEN -> "${agent}를 정하지 않아"
         DefaultAgentProblem.NOT_REGISTERED -> "$agent(${readiness.configured})를 등록하지 않아"
+        DefaultAgentProblem.READ_ONLY -> "$agent(${readiness.configured})에 코드를 고칠 도구가 없어"
         DefaultAgentProblem.NO_RESOURCE -> "$agent(${readiness.configured})가 쓸 자원이 없어"
         null -> null
     }
@@ -133,7 +134,8 @@ object ProjectRejection {
         ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
         ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
         ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 뒤에는 이을 수 없습니다. 이슈와 Scope가 같거나, 기준 branch가 다릅니다. 같은 이슈의 작업을 이으려면 Scope를 나눕니다."
-        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "맡을 에이전트를 고릅니다."
+        ErrorCode.AGENT_NOT_REGISTERED -> "맡을 에이전트를 고릅니다."
+        ErrorCode.AGENT_NOT_SUITABLE -> "이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나 하는 일이 다릅니다. 다른 에이전트를 고릅니다."
         else -> errorCode.detail
     }
 }

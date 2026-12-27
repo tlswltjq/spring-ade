@@ -233,10 +233,10 @@ class ProjectPageTest(
             prepare(project)
             return client.get("/ui/projects/${project.id.value}").also { assertEquals(200, it.response.statusCode()) }.lines.let { lines -> lines[lines.indexOf("Next steps") + 1] }
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" New agent"))
+        assertEquals("작업을 맡을 수 있는 에이전트가 없습니다.", step(ProjectState.READY).substringBefore(" New agent"))
         registerAgent.execute(testAgent(resource = "claude-main"))
         // 분석을 할 수 없으면 작업만 말하고, 그 이유와 갈 곳을 함께 적는다. 따로 한 줄을 두지 않는다.
-        assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 에이전트를 아직 등록하지 않았습니다. New agent", step(ProjectState.READY))
+        assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 수 있는 에이전트가 없습니다. New agent", step(ProjectState.READY))
         registerAgent.execute(testAnalyst())
         assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY))
         assertEquals("답을 기다리는 작업이 1개 있습니다. 답하면 멈춘 일을 이어서 합니다.", step(ProjectState.READY) { projects.insertTask(it, "ASKED") })
@@ -376,7 +376,7 @@ class ProjectPageTest(
         }
 
         // 맡을 에이전트가 하나도 없으면 고를 칸 대신 이유만 있다.
-        assertReason("분석을 맡을 에이전트를 아직 등록하지 않았습니다.", "/ui/agents/new")
+        assertReason("분석을 맡을 수 있는 에이전트가 없습니다.", "/ui/agents/new")
         assertFalse("id=\"analysis-submit\"" in issue().html || "id=\"analysis-agent\"" in issue().html)
         assertEquals("Analysis agent analyst 미등록", fact())
 
@@ -406,7 +406,7 @@ class ProjectPageTest(
         fake.issues.issues[project.repository.name] = listOf(testIssue(1, association = "NONE"))
         issue().let { assertTrue("권한이 없는 사람이 쓴 이슈라" in it.text && "여기에서는 에이전트를 골라" !in it.text, it.text) }
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
-        assertEquals(null, stuck.lines.find { "아직 등록하지 않았습니다." in it })
+        assertEquals(null, stuck.lines.find { "맡을 수 있는 에이전트가 없습니다." in it })
         lose("another")
         assertReason("분석을 맡을 에이전트가 쓸 자원이 없습니다.", "/ui/agents")
         assertTrue(PageForm(issue(), "analysis-submit").isDisabled)
@@ -424,7 +424,7 @@ class ProjectPageTest(
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         val lines: List<String> = client.get("/ui/projects/${project.id.value}").lines.let { it.drop(it.indexOf("Next steps") + 1).take(4) }
-        assertEquals(listOf("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", "New agent", "이슈를 골라 분석을 맡깁니다.", "Issues"), lines)
+        assertEquals(listOf("작업을 맡을 수 있는 에이전트가 없습니다.", "New agent", "이슈를 골라 분석을 맡깁니다.", "Issues"), lines)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
         assertEquals(listOf(true, false), listOf("task-submit", "analysis-submit").map { PageForm(page, it).isDisabled })
@@ -452,6 +452,9 @@ class ProjectPageTest(
         jdbcClient.sql("delete from agent_version where agent_name = 'kotlin-backend'").update()
         jdbcClient.sql("delete from agent where name = 'kotlin-backend'").update()
         assertTrue("기본 에이전트(kotlin-backend)를 등록하지 않아 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
+        registerAgent.execute(testAgent(resource = "claude-main", allowedTools = listOf("Read")))
+        assertTrue("기본 에이전트(kotlin-backend)에 코드를 고칠 도구가 없어 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
+        assertTrue("kotlin-backend 읽기 전용" in client.get("/ui/projects/${project.id.value}").text)
     }
 
     @Test
@@ -765,7 +768,7 @@ class ProjectPageTest(
         val url = "/ui/projects/${project.id.value}/auto-merge"
         fake.taskAgents = emptyList()
         val empty: Page = client.get(url)
-        assertTrue("꺼져 있습니다." in empty.text && "먼저 등록해야 켤 수 있습니다." in empty.text, empty.text)
+        assertTrue("꺼져 있습니다." in empty.text && "정해야 켤 수 있습니다." in empty.text, empty.text)
         assertFalse("id=\"off\"" in empty.html || "id=\"on\"" in empty.html)
         registerAgent.execute(testAgent(resource = "claude-main"))
         fake.taskAgents = listOf("kotlin-backend", "other")
@@ -777,8 +780,8 @@ class ProjectPageTest(
         assertEquals(409, click(page, "on").response.statusCode())
 
         val form = PageForm(on, "save")
-        // 코드를 쓰는 에이전트는 고를 수 없다.
-        assertEquals(listOf("", "other", "merge-reviewer"), form.choices("reviewer"))
+        // 코드를 쓰는 에이전트는 고를 수 없다. 읽기만 하는 에이전트는 고를 수 있다.
+        assertEquals(listOf("", "other", "reader", "merge-reviewer"), form.choices("reviewer"))
         assertTrue("*payment*" in form.fields.getValue("protectedPaths"))
         val rejected: Page = click(on, "save", "protectedPaths" to "<b>a</b>", "maxLines" to "많이")
         assertEquals(422, rejected.response.statusCode())
@@ -872,7 +875,7 @@ class ProjectPageTest(
         assertTrue("나눈 이슈에 맡깁니다." in page.line("#3 "))
         assertEquals("$base?page=2", page.href("next"))
         assertTrue("#31 " in client.get("$base?page=2").text)
-        assertTrue("에이전트를 아직 등록하지 않았습니다." in page.text)
+        assertTrue("맡을 수 있는 에이전트가 없습니다." in page.text)
         assertFalse("id=\"submit-" in page.html)
 
         mapOf(GitHubUnavailableException("비밀") to "GitHub에 닿지 않거나", IllegalStateException("비밀") to "이슈를 읽을 수 없습니다").forEach { (failure, message) ->
@@ -889,6 +892,7 @@ class ProjectPageTest(
     @DisplayName("이슈의 화면에서 작업과 분석을 맡긴다. 같은 화면에서 두 번 보내면 한 번만 접수한다")
     fun submitsFromIssue() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3, isGoal = true))
@@ -898,6 +902,9 @@ class ProjectPageTest(
         val form = PageForm(page, "task-submit")
         assertFalse(form.isDisabled)
         assertEquals("kotlin-backend", form.fields["agent"])
+        // 읽기만 하는 에이전트는 고를 수 없다.
+        assertEquals(listOf("kotlin-backend"), form.choices("agent"))
+        assertFalse("reader" in client.get("/ui/projects/${project.id.value}/settings").html)
         assertEquals(listOf("", prior), form.choices("after"))
 
         val submitted: String = click(page, "task-submit", "instruction" to "첫 줄\r\n둘째 줄", "scope" to "auth").location()
@@ -952,6 +959,7 @@ class ProjectPageTest(
     @DisplayName("거절되면 적은 값과 key를 두고 이유를 보여 준다")
     fun keepsRejectedWork() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
@@ -960,6 +968,7 @@ class ProjectPageTest(
             arrayOf("scope" to "Auth!") to "400 Scope는 영문 소문자",
             arrayOf("instruction" to "가".repeat(4001)) to "400 Scope는 영문 소문자",
             arrayOf("agent" to "none") to "422 맡을 에이전트를 고릅니다.",
+            arrayOf("agent" to "reader") to "422 이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나",
             arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 뒤에는 이을 수 없습니다.",
         ).forEach { (changes, expected) ->
             val rejected: Page = click(page, "task-submit", *changes)
@@ -984,7 +993,7 @@ class ProjectPageTest(
             assertTrue(PageForm(page, "task-submit").isDisabled)
             return page.lines[page.lines.indexOf("에이전트가 코드를 고치고, 검증을 통과하면 PR을 엽니다.") + 1]
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다. New agent", reason(ready))
+        assertEquals("작업을 맡을 수 있는 에이전트가 없습니다. New agent", reason(ready))
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertTrue(reason(projects.create(viewer, ProjectState.PAUSED)).startsWith("프로젝트를 멈춰 두어"))
         assertTrue(reason(projects.create(viewer, ProjectState.BLOCKED)).startsWith("저장소를 볼 권한이 없어"))

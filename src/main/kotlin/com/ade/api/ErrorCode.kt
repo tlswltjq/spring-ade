@@ -106,7 +106,7 @@ enum class ErrorCode(
     MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 금액 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
     EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
     // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
-    AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
+    AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI이고 allowedTools에 코드를 고칠 도구(예: Edit)가 있는 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
     INVALID_ANALYSIS_REQUEST("ADE-020", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수여야 하고, agent는 반드시 적어야 합니다."),
     ANALYSIS_NOT_FOUND("ADE-021", HttpStatus.NOT_FOUND, "분석이 없습니다."),
     DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝나거나 취소한 뒤 다시 맡겨 주세요."),
@@ -127,7 +127,7 @@ enum class ErrorCode(
     INSTRUCTION_TOO_LONG("ADE-038", HttpStatus.BAD_REQUEST, "질문과 답을 붙이면 instruction이 4000자를 넘습니다. instruction을 줄여 주세요."),
     // 화면에서만 난다. 버리기 전에 보여 준 순서가 그사이 달라졌다.
     DISCARD_EFFECT_CHANGED("ADE-088", HttpStatus.CONFLICT, "그사이 다른 제안을 정해, 제외하면 달라지는 순서가 바뀌었습니다. 아직 제외하지 않았습니다. 다시 확인해 주세요."),
-    FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
+    FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 코드를 고치는 에이전트에는 읽기만 하는 에이전트를 적을 수 없습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),

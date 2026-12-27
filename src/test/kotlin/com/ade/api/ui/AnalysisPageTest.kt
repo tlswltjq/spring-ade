@@ -128,7 +128,7 @@ class AnalysisPageTest(
         jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'another'").update()
         assertTrue("분석을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고" in empty("Agents /ui/agents"))
         jdbcClient.sql("delete from agent_version where agent_name = 'another'").update()
-        assertTrue("분석을 맡을 에이전트를 아직 등록하지 않았습니다." in empty("New agent /ui/agents/new"))
+        assertTrue("분석을 맡을 수 있는 에이전트가 없습니다." in empty("New agent /ui/agents/new"))
 
         // 기본 분석 에이전트를 설정에 적지 않은 서버.
         val unset = EmptyAnalyses.of(AnalysisStart(WorkReadiness(AgentWork.ANALYSIS, null, listOf("another"), emptySet(), configured = null, isServerDefault = true), projects = null), project = null)
