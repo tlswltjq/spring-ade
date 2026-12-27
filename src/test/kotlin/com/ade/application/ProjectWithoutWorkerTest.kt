@@ -37,7 +37,7 @@ class ProjectWithoutWorkerTest(
         pauseProject.execute(viewer, project.id, project.version)
         recheckProject.execute(viewer, project.id)
 
-        assertThrows(WorkerDisabledException::class.java) { suggestProjectSettings.execute(viewer, project.id) }
+        assertThrows(WorkerDisabledException::class.java) { suggestProjectSettings.execute(viewer, project.id, branch = null) }
         val version: Int = project.version + 1
         assertThrows(WorkerDisabledException::class.java) { resumeProject.execute(viewer, project.id, version) }
     }

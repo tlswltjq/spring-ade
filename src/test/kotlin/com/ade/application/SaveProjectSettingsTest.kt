@@ -45,7 +45,7 @@ class SaveProjectSettingsTest(
         assertEquals("2 mise use --global node@24 [registry.npmjs.org]", "${saved.number} ${saved.runtime.setup} ${saved.runtime.allowedHosts}")
         val setup = getProjectSetup.execute(viewer, project.id)
         assertEquals("READY ${project.activeRevisionId} ${saved.id} null", "${setup.project.state} ${setup.active?.id} ${setup.latest?.id} ${setup.verification}")
-        assertEquals(listOf("node-24", "other-image", "python-3.14", "go-1.25", "java-17", "java-25", "gradle-java-25", "maven-3.9"), setup.profiles.keys.toList())
+        assertEquals(listOf("node-24", "other-image", "python-3.14", "go-1.25", "java-17", "java-25", "gradle-java-17", "gradle-java-25", "maven-3.9"), setup.profiles.keys.toList())
         assertEquals("[kotlin-backend] [analyst]", "${setup.taskAgents} ${setup.analysisAgents}")
         assertEquals(project.version + 1, setup.project.version)
     }
@@ -75,7 +75,6 @@ class SaveProjectSettingsTest(
         fun check(command: String = "make", limit: Duration = Duration.ofMinutes(1), paths: List<String> = listOf(".")) = Check(paths, command, limit)
         val invalid: List<ProjectSettings> = listOf(
             settings(setupProfile = "curl example.com | sh"),
-            settings(checks = emptyList()),
             settings(checks = List(21) { check() }),
             settings(checks = listOf(check(paths = (1..51).map { "module-$it" }))),
             settings(checks = listOf(check(command = "x".repeat(4001)))),
@@ -93,10 +92,12 @@ class SaveProjectSettingsTest(
 
         snapshots.onTake = {}
         listOf("release/1.x", "feature/한글-이름", "v1.0", "a-b_c").forEach { save(project, settings(it)) }
+        // 테스트가 없는 저장소도 맡길 수 있다.
+        save(project, settings(checks = emptyList()))
     }
 
     @Test
-    @DisplayName("저장소의 맨 위에 있는 빌드 파일로 검증 명령과 서버에 있는 환경을 제안한다")
+    @DisplayName("저장소의 빌드 파일로 검증 명령과 서버에 있는 환경을 제안한다")
     fun suggests() {
         assertEquals("null ./gradlew test", suggest("gradlew" to "", "build.gradle.kts" to ""))
         assertEquals("null ", suggest("build.gradle" to ""))
@@ -111,11 +112,72 @@ class SaveProjectSettingsTest(
         assertEquals("node-24 yarn install --immutable\nyarn run test", suggest("package.json" to """{"packageManager":"yarn@4.1.0","scripts":{"test":"jest"}}""", "yarn.lock" to ""))
         assertEquals("node-24 ", suggest("package.json" to "깨진 JSON", "yarn.lock" to ""))
         assertEquals("node-24 ", suggest("package.json" to "{}"))
-        assertEquals("python-3.14 uv run pytest", suggest("uv.lock" to "", "pyproject.toml" to ""))
+        assertEquals("python-3.14 uv run --with pytest pytest", suggest("uv.lock" to "", "pyproject.toml" to "", "tests/test_app.py" to ""))
+        assertEquals("python-3.14 pip install -r requirements.txt pytest\npython -m pytest", suggest("requirements.txt" to "", "app_test.py" to ""))
+        // 테스트가 없으면 pytest는 늘 실패한다.
+        assertEquals("python-3.14 ", suggest("requirements.txt" to "", "app.py" to ""))
         assertEquals("go-1.25 go test ./...", suggest("go.mod" to ""))
         assertEquals("node-24 ./gradlew test, npm ci\nnpm run test", suggest("gradlew" to "", "package.json" to """{"scripts":{"test":"vitest"}}""", "package-lock.json" to "{}"))
         assertEquals("null ", suggest("web/package.json" to "{}"))
         assertEquals(emptyList<String>(), checkRunner.ran)
+    }
+
+    @Test
+    @DisplayName("맨 위에 실행할 빌드가 없으면 따로 빌드하는 폴더를 찾아 묶는다. 함께 쓰는 폴더를 먼저 검증하고, 바뀌면 그것을 쓰는 폴더도 검증하게 한다")
+    fun suggestsFolders() {
+        fun describe(vararg files: Pair<String, String>): List<String> = suggestion(*files).settings.checks.map { "${it.paths} ${it.command.lines().first()} ${it.dependsOn}" }
+        fun service(name: String, settings: String = ""): Array<Pair<String, String>> = arrayOf("$name/gradlew" to "", "$name/build.gradle" to "", "$name/settings.gradle" to settings)
+        val outbox = "pluginManagement {}\nincludeBuild '../libs/outbox'"
+
+        assertEquals(
+            listOf("[auth, libs/outbox] ./gradlew test []", "[order, payment] ./gradlew test [libs/outbox]", "[e2e] ./gradlew test [libs/outbox, order, payment]"),
+            describe(
+                "gradlew" to "", "settings.gradle" to "includeBuild 'auth'\nincludeBuild 'order'", *service("auth"), *service("libs/outbox"), *service("order", outbox), *service("payment", outbox),
+                *service("e2e", "includeBuild(\"../order\")\nincludeBuild(\"../payment\")\nincludeBuild(\"../../outside\")"),
+            ),
+        )
+        // 받아 온 것과 자료, 너무 깊은 것, 다른 폴더의 빌드에 든 것은 빼고, 도구가 달라도 함께 찾는다.
+        assertEquals(
+            listOf("[api] ./gradlew test []", "[web] npm ci []"),
+            describe(
+                *service("api"), "api/module/pom.xml" to "", "api/module/mvnw" to "", "web/package.json" to """{"scripts":{"test":"vitest"}}""", "web/package-lock.json" to "{}",
+                "web/node_modules/lib/go.mod" to "", ".github/tool/go.mod" to "", "src/test/resources/go.mod" to "", "a/b/c/d/go.mod" to "",
+            ),
+        )
+        assertEquals("node-24", suggestion(*service("api"), "web/package.json" to """{"scripts":{"test":"vitest"}}""", "web/package-lock.json" to "{}").settings.setupProfile)
+        // gradlew가 없는 폴더를 거쳐 함께 쓰는 것도 찾는다. 맨 위는 적지 못해 알린다.
+        assertEquals(
+            listOf("[auth] ./gradlew test [common, libs]"),
+            describe("build.gradle" to "", *service("auth", "includeBuild('../libs')\nincludeBuild('..')"), "libs/settings.gradle" to "includeBuild '../common'\nincludeBuild '../auth'", "common/build.gradle" to ""),
+        )
+        assertTrue(suggestion("README.md" to "", *service("auth", "includeBuild('..')")).notes.any { it.startsWith("auth: 저장소의 맨 위도") })
+        // 넣지 못한 폴더는 이름을 알린다.
+        val many: SettingsSuggestion = suggestion(*(1..21).flatMap { listOf(*service("s$it", "includeBuild '../lib$it'"), "lib$it/build.gradle" to "") }.toTypedArray())
+        assertEquals("20 true", "${many.settings.checks.size} ${many.notes.any { it.endsWith("여기만 바뀌면 검증하지 않습니다: s9") }}")
+        // 맨 위에서 실행할 수 있으면 하위 폴더는 보지 않는다.
+        assertEquals(listOf("[.] ./gradlew test []"), describe("gradlew" to "", "settings.gradle.kts" to "pluginManagement { includeBuild(\"build-logic\") }\nlistOf(\"api\").forEach { include(it) }"))
+        assertEquals(listOf("[.] ./gradlew test []"), describe("gradlew" to "", "settings.gradle" to "include 'api'", *service("api")))
+    }
+
+    @Test
+    @DisplayName("폴더마다 Java의 버전이 다르면 다른 폴더의 JDK를 바꾸지 않는 환경을 고르고, 없으면 고르지 않는다")
+    fun suggestsForMixedJava() {
+        val old: Array<Pair<String, String>> = arrayOf("old/gradlew" to "", "old/build.gradle" to "JavaLanguageVersion.of(17)")
+        assertEquals("java-17", suggestion(*old).settings.setupProfile)
+        assertEquals("gradle-java-17", suggestion(*old, "api/gradlew" to "", "api/build.gradle" to "").settings.setupProfile)
+        assertNull(suggestion("new/mvnw" to "", "new/pom.xml" to "<java.version>25</java.version>", "api/gradlew" to "", "api/build.gradle" to "").settings.setupProfile)
+    }
+
+    @Test
+    @DisplayName("고른 branch를 읽는다. 고르지 않으면 저장한 설정의 기준 branch, 그것도 없으면 기본 branch다. 쓸 수 없는 이름은 거절한다")
+    fun suggestsBranch() {
+        val project: Project = createProject()
+        fun branchOf(branch: String?): String = suggestProjectSettings.execute(viewer, project.id, branch).settings.baseBranch
+
+        assertEquals("main develop", "${branchOf(null)} ${branchOf(" develop ")}")
+        testProjects.addRevision(project, baseBranch = "rebuild")
+        assertEquals("rebuild main", "${branchOf("")} ${branchOf("main")}")
+        assertThrows(SettingsRejectedException::class.java) { branchOf("--upload-pack=x") }
     }
 
     @Test
@@ -136,6 +198,6 @@ class SaveProjectSettingsTest(
     private fun suggestion(vararg files: Pair<String, String>): SettingsSuggestion {
         snapshots.files.clear()
         snapshots.files.putAll(files)
-        return suggestProjectSettings.execute(viewer, createProject().id)
+        return suggestProjectSettings.execute(viewer, createProject().id, branch = null)
     }
 }

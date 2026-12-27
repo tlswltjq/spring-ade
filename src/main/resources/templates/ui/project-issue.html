@@ -32,12 +32,12 @@
         <textarea id="task-instruction" name="instruction" rows="4" maxlength="4000" aria-describedby="task-instruction-hint" th:text="${page.taskForm.form.instruction}"></textarea>
         <p id="task-instruction-hint" class="hint">이슈의 내용과 함께 넘깁니다. 비우면 이슈의 내용대로 합니다. 4000자까지.</p>
       </div>
-      <div>
-        <label for="task-agent">맡을 에이전트</label>
-        <select id="task-agent" name="agent" required><option th:each="choice : ${page.taskForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
-      </div>
-      <details id="task-more" th:open="${page.taskForm.form.detailed}">
-        <summary id="task-more-summary">나눠 맡기거나 순서 정하기</summary>
+      <details id="task-more" th:open="${page.taskForm.detailed}">
+        <summary id="task-more-summary">에이전트, 범위, 순서 정하기</summary>
+        <div>
+          <label for="task-agent">맡을 에이전트</label>
+          <select id="task-agent" name="agent" required><option th:each="choice : ${page.taskForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
+        </div>
         <div>
           <label for="task-scope">범위</label>
           <input id="task-scope" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="task-scope-hint" th:value="${page.taskForm.form.scope}">
@@ -53,7 +53,7 @@
     </form>
   </section>
 
-  <section>
+  <section th:if="${page.analysisForm != null}">
     <h2 id="analyze">분석 맡기기</h2>
     <p class="muted">이슈와 코드를 읽고 작업으로 나눈 제안을 냅니다. 코드는 고치지 않습니다. 제안은 사람이 골라 맡깁니다.</p>
     <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.analysisForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/analyses(id=${page.head.id},number=${page.number})}">

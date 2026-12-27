@@ -28,6 +28,8 @@ class SettingsSuggestion(
     val settings: ProjectSettings,
     // 왜 그렇게 제안했는지와 사람이 확인할 것.
     val notes: List<String>,
+    // 제안한 환경의 내용. 저장하기 전에 무엇을 설치하고 어디에 연결하는지 보여 준다.
+    val runtime: AgentRuntime,
 )
 
 // 프로젝트의 설정 화면에 필요한 것.

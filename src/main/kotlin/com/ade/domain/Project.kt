@@ -76,6 +76,16 @@ class ProjectSettings(
     init {
         require(baseBranch.isNotBlank()) { "기준 branch가 비어 있습니다." }
     }
+
+    companion object {
+        private const val MAX_BRANCH_LENGTH = 200
+
+        // git check-ref-format의 규칙 가운데 필요한 것. 마디는 "."이나 "-"로 시작하지 않고 ".lock"이나 "."으로 끝나지 않는다.
+        private val BRANCH = Regex("""(?!.*(\.\.|@\{|\.lock(/|$)|\.(/|$)))[^\s\p{Cntrl}~^:?*\[\\/.-][^\s\p{Cntrl}~^:?*\[\\/]*(/[^\s\p{Cntrl}~^:?*\[\\/.-][^\s\p{Cntrl}~^:?*\[\\/]*)*""")
+
+        // git이 다르게 읽는 글자를 막는다. 예를 들어 "*"면 모든 branch를 받는다.
+        fun isBranchName(name: String): Boolean = name.length <= MAX_BRANCH_LENGTH && BRANCH.matches(name)
+    }
 }
 
 // 저장한 설정. 바뀌지 않는다.

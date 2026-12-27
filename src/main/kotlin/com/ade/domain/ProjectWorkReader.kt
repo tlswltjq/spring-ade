@@ -51,7 +51,7 @@ class ProjectWorkReader(
         val numbers: List<Int> = issues.map { it.number }
         val tasks: Map<Int, List<TaskSummary>> = tasksOf(project, numbers).groupBy { it.task.issueNumber }
         val analyses: Map<Int, List<AnalysisEntry>> = projectWorkRepository.findAnalyses(project.id, numbers).groupBy { it.analysis.issueNumber }
-        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty()) }, page, found?.hasNext ?: false, failure)
+        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty()) }, readiness(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
     }
 
     // GitHub를 부른다. 트랜잭션 안에서 부르지 않는다.

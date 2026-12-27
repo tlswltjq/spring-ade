@@ -18,6 +18,10 @@ class ProjectIssuesPage(
     val head: ProjectHead,
     // GitHub에서 읽지 못했으면 그 이유. issues는 비어 있다.
     val failure: String?,
+    // 지금은 어느 이슈도 맡길 수 없으면 그 이유.
+    val blocked: String?,
+    // 지금 보는 쪽. 1부터 센다. 이 목록에서 맡긴 뒤 돌아올 때 쓴다.
+    val number: Int,
     val issues: List<IssueRow>,
     // 지금 보는 쪽의 주소. 다시 읽을 때 쓴다.
     val href: String,
@@ -30,11 +34,21 @@ class ProjectIssuesPage(
             // number는 1부터 센다.
             fun href(number: Int): String = if (number > 1) "$base?page=$number" else base
             return ProjectIssuesPage(
-                ProjectHead.of(found.project, ProjectSection.ISSUES, site), found.failure?.let { messageOf(it) }, found.issues.map { IssueRow.of(it, base, times) },
+                ProjectHead.of(found.project, ProjectSection.ISSUES, site), found.failure?.let { messageOf(it) }, blockedOf(found), number = found.page + 1,
+                found.issues.map { IssueRow.of(it, base, isReady(found.taskReadiness), times) },
                 href = href(found.page + 1),
                 previousHref = if (found.page > 0) href(found.page) else null,
                 nextHref = if (found.hasNext) href(found.page + 2) else null,
             )
+        }
+
+        // 고를 것이 없을 때만 목록에서 바로 맡긴다. 기본 에이전트가 없으면 이슈를 열어 고른다.
+        private fun isReady(readiness: WorkReadiness): Boolean = readiness.obstacle == null && readiness.defaultAgent != null
+
+        private fun blockedOf(found: ProjectIssues): String? = when {
+            found.issues.isEmpty() || isReady(found.taskReadiness) -> null
+            found.taskReadiness.obstacle != null -> messageOf(found.taskReadiness.obstacle, found.project.state, "작업")
+            else -> "기본 에이전트를 정하지 않아 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다."
         }
 
         fun messageOf(failure: IssuesUnreadableException): String =
@@ -55,15 +69,18 @@ class IssueRow(
     val works: List<IssueWorkLink>,
     // 보여 주지 않은 것의 수.
     val more: Int,
+    // 목록에서 바로 맡길 때 쓰는 key. 같은 화면에서 두 번 눌러도 한 번만 접수한다. 이미 작업이 있거나 맡길 수 없으면 없다.
+    val key: String?,
 ) {
     companion object {
         private const val MAX_WORKS = 3
 
-        fun of(work: IssueWork, base: String, times: Times): IssueRow = with(work.issue) {
+        fun of(work: IssueWork, base: String, isReady: Boolean, times: Times): IssueRow = with(work.issue) {
             val works: List<IssueWorkLink> = work.tasks.map { IssueWorkLink.of(it) } + work.analyses.take(1).map { IssueWorkLink.of(it) }
             IssueRow(
                 number, title, "$base/$number", author.login, times.moment(updatedAt), "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { author.trusted },
                 works.take(MAX_WORKS), maxOf(works.size - MAX_WORKS, 0),
+                key = if (isReady && author.trusted && work.tasks.isEmpty()) WorkInput().key else null,
             )
         }
     }
@@ -96,7 +113,8 @@ class ProjectIssuePage(
     val issueHref: String,
     val failure: String?,
     val taskForm: TaskWorkForm,
-    val analysisForm: AnalysisWorkForm,
+    // 분석을 맡을 에이전트가 없으면 없다.
+    val analysisForm: AnalysisWorkForm?,
     val tasks: ProjectTaskTable,
     val analyses: List<AnalysisRow>,
 ) {
@@ -116,6 +134,7 @@ class ProjectIssuePage(
                 taskForm = TaskWorkForm(
                     blocked = blockedOf(found, found.taskReadiness, "작업"),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
+                    detailed = found.taskReadiness.defaultAgent.let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true,
                     priors = listOf(Choice("", "기다리지 않음", input.task?.after.isNullOrEmpty())) +
                         found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) } +
                         // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
@@ -124,7 +143,8 @@ class ProjectIssuePage(
                     unsent = input.task != null,
                     key = input.key,
                 ),
-                analysisForm = AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
+                analysisForm = if (found.analysisReadiness.agents.isEmpty() && input.analyst == null) null
+                else AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
                 tasks = ProjectTaskTable(project.repository.name, found.tasks.map { TaskRow.of(it, site, times) }),
                 analyses = found.analyses.map { AnalysisRow.of(it, times) },
             )
@@ -158,6 +178,8 @@ class TaskWorkForm(
     // 맡길 수 없으면 그 이유. 버튼을 누를 수 없게 한다.
     val blocked: String?,
     val agents: List<Choice>,
+    // 고르거나 고른 것이 있으면 그 칸을 펼쳐 둔다.
+    val detailed: Boolean,
     // 먼저 끝나야 할 작업.
     val priors: List<Choice>,
     val form: TaskInput,

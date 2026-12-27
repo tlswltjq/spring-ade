@@ -28,7 +28,8 @@ class VerificationQueue(
     private val signals = ConcurrentHashMap<VerificationId, CancelSignal>()
 
     // 마지막으로 저장한 설정만 확인한다. 같은 설정을 확인하고 있으면 그것을 돌려주고, 전의 설정을 확인하고 있으면 그만두게 한다.
-    fun submit(projectId: ProjectId, revisionId: RevisionId, by: UserId): ProjectVerification {
+    // activate면 통과한 뒤 바로 그 설정으로 일을 맡기 시작한다(ProjectActivator.activateIfRequested).
+    fun submit(projectId: ProjectId, revisionId: RevisionId, by: UserId, activate: Boolean = false): ProjectVerification {
         val replaced: MutableList<VerificationId> = mutableListOf()
         val submitted: ProjectVerification = checkNotNull(
             transactionTemplate.execute {
@@ -40,7 +41,9 @@ class VerificationQueue(
                 val (same: List<ProjectVerification>, older: List<ProjectVerification>) = verificationRepository.findActive(projectId).partition { it.revisionId == revisionId }
                 older.forEach { verificationRepository.end(it.id, VerificationStatus.CANCELED, "새 설정을 확인하느라 그만두었습니다.", now()) }
                 replaced += older.map { it.id }
-                val verification: ProjectVerification = same.firstOrNull() ?: append(projectId, revisionId, by)
+                // 확인만 시킨 것이 돌고 있으면 거기에 더한다.
+                if (activate) same.filter { it.activateBy == null }.forEach { verificationRepository.setActivateBy(it.id, by) }
+                val verification: ProjectVerification = same.firstOrNull()?.let { checkNotNull(verificationRepository.find(projectId, it.id)) } ?: append(projectId, revisionId, by, activate)
                 if (project.state == ProjectState.DRAFT) projectMover.startVerifying(projectId)
                 verification
             },
@@ -49,9 +52,9 @@ class VerificationQueue(
         return submitted
     }
 
-    private fun append(projectId: ProjectId, revisionId: RevisionId, by: UserId): ProjectVerification {
+    private fun append(projectId: ProjectId, revisionId: RevisionId, by: UserId, activate: Boolean): ProjectVerification {
         val id = VerificationId("ver_" + UUID.randomUUID().toString().replace("-", ""))
-        val verification = ProjectVerification(id, revisionId, VerificationStatus.QUEUED, null, null, null, createdAt = now(), startedAt = null, endedAt = null)
+        val verification = ProjectVerification(id, revisionId, VerificationStatus.QUEUED, null, null, null, createdAt = now(), startedAt = null, endedAt = null, activateBy = by.takeIf { activate })
         verificationRepository.append(verification)
         // 저장소의 명령을 실행하는 것을 누가 승인했는지 남긴다.
         auditRepository.append("VERIFY_REQUEST", "설정 ${revisionId.value}, 확인 ${id.value}", verification.createdAt, by, projectId)

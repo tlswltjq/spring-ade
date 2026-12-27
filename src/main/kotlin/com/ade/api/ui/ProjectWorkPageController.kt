@@ -11,6 +11,7 @@ import com.ade.application.SubmitProjectAnalysis
 import com.ade.application.SubmitProjectTask
 import com.ade.domain.GitHubSite
 import com.ade.domain.ProjectId
+import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
@@ -57,10 +58,11 @@ class ProjectWorkPageController(
         return "ui/project-pulls"
     }
 
-    // 맡기면 그 작업의 화면으로 간다. 같은 화면에서 두 번 보내도 key가 같아 한 번만 접수하고 같은 작업으로 간다.
+    // 맡기면 그 작업의 화면으로 간다. 이슈의 목록에서 맡겼으면(list는 보던 쪽) 목록으로 돌아가 다음 이슈를 고르게 한다. 같은 화면에서 두 번 보내도 key가 같아 한 번만 접수하고 같은 작업으로 간다.
     @PostMapping("/ui/projects/{id}/issues/{number}/tasks")
-    fun submitTask(viewer: Viewer, @PathVariable id: String, @PathVariable number: Int, form: TaskInput, response: HttpServletResponse, model: Model): String = try {
-        "redirect:/ui/tasks/${submitProjectTask.execute(viewer, ProjectId(id), ProjectWorkController.readKey(form.key), form.toBody(number).toRequest()).task.id.value}"
+    fun submitTask(viewer: Viewer, @PathVariable id: String, @PathVariable number: Int, form: TaskInput, @RequestParam(required = false) list: Int?, response: HttpServletResponse, model: Model): String = try {
+        val task: TaskId = submitProjectTask.execute(viewer, ProjectId(id), ProjectWorkController.readKey(form.key), form.toBody(number).toRequest()).task.id
+        if (list == null) "redirect:/ui/tasks/${task.value}" else "redirect:/ui/projects/{id}/issues?page=$list#issue-$number"
     } catch (e: RuntimeException) {
         reject(viewer, id, number, e, form.key, response, model) { WorkInput(task = form, key = it) }
     }

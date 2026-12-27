@@ -44,7 +44,7 @@ class ProjectOverviewPage(
             val base = "/ui/projects/${project.id.value}"
             return when (project.state) {
                 ProjectState.DRAFT -> listOf(draftStep(setup, "$base/settings"))
-                ProjectState.VERIFYING -> listOf(NextStep("저장한 설정이 도는지 확인하고 있습니다.", link = StepLink("진행 보기", "$base/settings#verification")))
+                ProjectState.VERIFYING -> listOf(NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("진행 보기", "$base/settings#verification")))
                 ProjectState.PAUSED -> listOf(NextStep("일을 멈춰 두었습니다. 멈춘 사이에 이슈에 쓴 댓글에는 다시 시작해도 움직이지 않습니다.", button = StepButton("다시 시작", "$base/resume"))) + newSettings(setup, base)
                 ProjectState.BLOCKED -> listOf(
                     NextStep(
@@ -60,11 +60,11 @@ class ProjectOverviewPage(
 
         // 첫 설정을 저장하고, 확인하고, 일을 맡기기 시작하는 차례다.
         private fun draftStep(setup: ProjectSetup, settings: String): NextStep = when (setup.latest?.let { setup.verification?.status ?: VerificationStatus.CANCELED }) {
-            null -> NextStep("기준 branch와 검증 명령을 정합니다.", "저장소의 파일을 읽어 제안을 채울 수 있습니다.", StepLink("설정하기", "$settings?suggest=true"))
-            VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("저장한 설정이 도는지 확인하고 있습니다.", link = StepLink("진행 보기", "$settings#verification"))
+            null -> NextStep("아직 시작하지 않았습니다.", "저장소를 읽어 설정을 채워 줍니다. 보고 시작하면 됩니다.", StepLink("시작하기", settings))
+            VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다.", link = StepLink("진행 보기", "$settings#verification"))
             VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("일 맡기기 시작하기", "$settings#verification"))
             VerificationStatus.FAILED -> NextStep("저장한 설정으로 검증이 통과하지 못했습니다.", link = StepLink("이유 보고 고치기", "$settings#verification"))
-            VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 도는지 확인합니다.", link = StepLink("확인하기", "$settings#verification"))
+            VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 통과하면 시작합니다.", link = StepLink("이어서 시작하기", "$settings#verification"))
         }
 
         private fun readySteps(overview: ProjectOverview, base: String): List<NextStep> {

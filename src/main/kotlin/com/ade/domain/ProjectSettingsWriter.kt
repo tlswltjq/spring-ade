@@ -56,9 +56,8 @@ class ProjectSettingsWriter(
     // 폴더의 모양은 Check가 본다.
     private fun requireValid(settings: ProjectSettings) {
         fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
-        // git이 다르게 읽는 글자를 막는다. 예를 들어 "*"면 모든 branch를 받는다.
-        if (settings.baseBranch.length > MAX_BRANCH_LENGTH || !BRANCH.matches(settings.baseBranch)) reject("기준 branch의 이름이 올바르지 않습니다.")
-        if (settings.checks.isEmpty()) reject("검증 명령을 하나 이상 적어 주세요.")
+        if (!ProjectSettings.isBranchName(settings.baseBranch)) reject("기준 branch의 이름이 올바르지 않습니다.")
+        // 검증이 없어도 된다. 그런 PR에는 서버가 실행한 검증이 없다고 적는다(PullRequestWriter).
         if (settings.checks.size > MAX_CHECKS || settings.checks.any { it.paths.size > MAX_PATHS || it.dependsOn.size > MAX_PATHS }) {
             reject("검증은 ${MAX_CHECKS}개까지, 검증 하나의 폴더는 ${MAX_PATHS}개까지 적을 수 있습니다.")
         }
@@ -68,14 +67,10 @@ class ProjectSettingsWriter(
 
     companion object {
         private val WRITABLE: Set<ProjectState> = setOf(ProjectState.DRAFT, ProjectState.READY, ProjectState.PAUSED)
-        private const val MAX_BRANCH_LENGTH = 200
         private const val MAX_CHECKS = 20
         private const val MAX_PATHS = 50
         private const val MAX_COMMAND_LENGTH = 4000
         private val MIN_TIME_LIMIT: Duration = Duration.ofSeconds(1)
         private val MAX_TIME_LIMIT: Duration = Duration.ofHours(2)
-
-        // git check-ref-format의 규칙 가운데 필요한 것. 마디는 "."이나 "-"로 시작하지 않고 ".lock"이나 "."으로 끝나지 않는다.
-        private val BRANCH = Regex("""(?!.*(\.\.|@\{|\.lock(/|$)|\.(/|$)))[^\s\p{Cntrl}~^:?*\[\\/.-][^\s\p{Cntrl}~^:?*\[\\/]*(/[^\s\p{Cntrl}~^:?*\[\\/.-][^\s\p{Cntrl}~^:?*\[\\/]*)*""")
     }
 }

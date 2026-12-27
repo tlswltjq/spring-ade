@@ -15,6 +15,7 @@ import com.ade.application.SaveProjectSettings
 import com.ade.application.StartVerification
 import com.ade.application.SuggestProjectSettings
 import com.ade.domain.AgentRuntime
+import com.ade.domain.Check
 import com.ade.domain.GitHubInstallation
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueList
@@ -24,15 +25,18 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectAccess
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectRegistration
+import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectSetup
 import com.ade.domain.ProjectVerification
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryCandidates
 import com.ade.domain.RepositoryRef
+import com.ade.domain.RevisionId
 import com.ade.domain.SettingsSuggestion
 import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import org.mockito.Mockito
@@ -67,7 +71,7 @@ class FakeProjectScreens(
     var registration: ProjectRegistration? = null
 
     @Volatile
-    var suggestion: SettingsSuggestion? = null
+    var suggestion: SettingsSuggestion = SUGGESTION
 
     // 작업을 맡는 에이전트로 등록된 것.
     @Volatile
@@ -93,7 +97,7 @@ class FakeProjectScreens(
         candidates = emptyList()
         hasNextCandidates = false
         registration = null
-        suggestion = null
+        suggestion = SUGGESTION
         taskAgents = listOf("kotlin-backend")
         verification = null
         profiles = emptyMap()
@@ -129,7 +133,7 @@ class FakeProjectScreens(
 
     @Bean
     @Primary
-    fun fakeSuggestProjectSettings(): SuggestProjectSettings = fake(SuggestProjectSettings::class.java) { checkNotNull(suggestion) }
+    fun fakeSuggestProjectSettings(): SuggestProjectSettings = fake(SuggestProjectSettings::class.java) { suggestion }
 
     @Bean
     @Primary
@@ -137,7 +141,7 @@ class FakeProjectScreens(
         val project: Project = projectOf(it)
         val settings: ProjectSettings = it[2] as ProjectSettings
         saved = settings
-        projectRepository.findLatestRevision(project.id)
+        projectRepository.findLatestRevision(project.id) ?: ProjectRevision(RevisionId("rev_first"), project.id, 1, settings, AgentRuntime("ade-agent"), createdBy = null, Instant.now())
     }
 
     @Bean
@@ -189,6 +193,11 @@ class FakeProjectScreens(
     }
 
     private fun projectOf(arguments: Array<Any?>): Project = projectAccess.get(arguments[0] as Viewer, ProjectId(arguments[1] as String))
+
+    companion object {
+        // 저장소의 맨 위에서 make test를 실행하는 제안.
+        private val SUGGESTION = SettingsSuggestion(ProjectSettings("main", null, null, null, listOf(Check(listOf("."), "make test", Duration.ofMinutes(15)))), emptyList(), AgentRuntime("ade-agent"))
+    }
 }
 
 class FakeIssueList : IssueList {

@@ -50,6 +50,7 @@ class IssueWork(
 class ProjectIssues(
     val project: Project,
     val issues: List<IssueWork>,
+    val taskReadiness: WorkReadiness,
     // 0부터 센다.
     val page: Int,
     val hasNext: Boolean,

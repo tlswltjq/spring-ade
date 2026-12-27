@@ -5,6 +5,7 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectVerification
 import com.ade.domain.RevisionId
+import com.ade.domain.UserId
 import com.ade.domain.VerificationId
 import com.ade.domain.VerificationStatus
 import java.sql.ResultSet
@@ -20,8 +21,13 @@ class VerificationRepository(
     private val projectRepository: ProjectRepository,
 ) {
     fun append(verification: ProjectVerification) {
-        jdbcClient.sql("insert into project_verification (id, revision_id, status, created_at) values (?, ?, ?, ?)")
-            .params(verification.id.value, verification.revisionId.value, verification.status.name, verification.createdAt.toDateTime()).update()
+        jdbcClient.sql("insert into project_verification (id, revision_id, status, activate_by, created_at) values (?, ?, ?, ?, ?)")
+            .params(listOf(verification.id.value, verification.revisionId.value, verification.status.name, verification.activateBy?.value, verification.createdAt.toDateTime())).update()
+    }
+
+    // 통과하면 일을 맡기 시작하게 한다.
+    fun setActivateBy(id: VerificationId, by: UserId) {
+        jdbcClient.sql("update project_verification set activate_by = ? where id = ?").params(by.value, id.value).update()
     }
 
     // 그 프로젝트의 것이 아니면 null이다.
@@ -66,6 +72,7 @@ class VerificationRepository(
         createdAt = checkNotNull(row.instant("created_at")),
         startedAt = row.instant("started_at"),
         endedAt = row.instant("ended_at"),
+        activateBy = row.getString("activate_by")?.let { UserId(it) },
     )
 
     companion object {

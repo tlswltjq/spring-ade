@@ -15,6 +15,8 @@ class ProjectVerification(
     val createdAt: Instant,
     val startedAt: Instant?,
     val endedAt: Instant?,
+    // 통과하면 바로 이 설정으로 일을 맡기 시작하라고 시킨 사람. 확인만 시켰으면 없다.
+    val activateBy: UserId? = null,
 )
 
 @JvmInline

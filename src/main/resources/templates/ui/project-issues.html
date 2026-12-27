@@ -8,6 +8,7 @@
   <div class="list-head spaced"><h2>열린 이슈</h2> <a id="reload" th:href="${page.href}">다시 읽기</a></div>
   <p class="alert" role="alert" th:if="${page.failure != null}" th:text="${page.failure}">GitHub에 닿지 않습니다.</p>
   <p class="empty" th:if="${page.failure == null and page.issues.isEmpty()}">열린 이슈가 없습니다. GitHub에 이슈를 쓰면 여기에서 맡길 수 있습니다.</p>
+  <p id="blocked" th:if="${page.blocked != null}" th:text="${page.blocked}">맡길 수 없는 이유</p>
   <table class="tasks" th:unless="${page.issues.isEmpty()}">
     <thead><tr><th scope="col">이슈</th><th scope="col">맡긴 일</th><th scope="col">쓴 사람</th><th scope="col">바뀐 때</th></tr></thead>
     <tbody>
@@ -16,11 +17,13 @@
         <a class="issue" th:id="|issue-${issue.number}|" th:href="${issue.href}" th:text="|#${issue.number} ${issue.title}|">#12 제목</a>
         <span class="line" th:if="${issue.note != null}" th:text="${issue.note}">맡을 수 없습니다.</span>
       </td>
-      <td class="work" th:classappend="${issue.works.isEmpty()} ? 'none'">
+      <td class="work" th:classappend="${issue.works.isEmpty() and issue.key == null} ? 'none'">
         <ul>
           <li th:each="work : ${issue.works}"><a th:id="${work.id}" th:href="${work.href}" th:text="${work.label}">작업</a> <span class="badge small" th:classappend="|tone-${work.badge.tone}|" th:text="${work.badge.label}">대기</span></li>
           <li class="muted" th:if="${issue.more > 0}" th:text="|${issue.more}개 더|">2개 더</li>
         </ul>
+        <!--/* 지시나 범위를 적으려면 이슈를 연다. */-->
+        <form method="post" th:if="${issue.key != null}" th:action="@{/ui/projects/{id}/issues/{number}/tasks(id=${page.head.id},number=${issue.number})}"><input type="hidden" name="key" th:value="${issue.key}"><input type="hidden" name="list" th:value="${page.number}"><button th:id="|submit-${issue.number}|" th:attr="aria-describedby=|issue-${issue.number}|">맡기기</button></form>
       </td>
       <td class="agent" th:text="${issue.author}">octocat</td>
       <td class="when"><time th:title="${issue.updated.full}" th:text="${issue.updated.text}">방금</time></td>

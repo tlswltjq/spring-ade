@@ -11,6 +11,7 @@ import com.ade.domain.ProjectSetup
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
 import com.ade.domain.SettingsRejectedException
+import com.ade.domain.SettingsSuggestion
 import com.ade.domain.VerificationStatus
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -24,10 +25,13 @@ class ProjectSettingsPage(
     // 어느 설정으로 일하는지.
     val status: String,
     val form: SettingsForm,
-    // 저장하지 않은 값을 채워 둔 것이다. 제안이거나 거절된 것이다.
-    val unsaved: Boolean,
-    // 제안의 이유와 확인할 것.
-    val notes: List<String>,
+    // 거절되어 다시 보여 주는 것이다.
+    val unsent: Boolean,
+    // 저장소를 읽어 채운 제안의 요약. 제안을 보여 주는 화면이 아니면 없다.
+    val proposal: SettingsProposal?,
+    // 아직 설정을 저장한 적이 없는 새 프로젝트의 저장하는 버튼. 그 밖에는 "저장하고 ..."이다.
+    val saveLabel: String,
+    val editedLabel: String,
     val agents: List<Choice>,
     val analysts: List<Choice>,
     val profiles: List<Choice>,
@@ -39,9 +43,10 @@ class ProjectSettingsPage(
 ) {
     companion object {
         // form이 없으면 마지막으로 저장한 설정을, 그것도 없으면 저장소의 기본 branch만 채운다.
-        fun of(setup: ProjectSetup, defaults: DefaultAgents, form: SettingsForm?, notes: List<String>, site: GitHubSite, times: Times): ProjectSettingsPage {
+        fun of(setup: ProjectSetup, defaults: DefaultAgents, form: SettingsForm?, suggestion: SettingsSuggestion?, site: GitHubSite, times: Times): ProjectSettingsPage {
             val project: Project = setup.project
-            val shown: SettingsForm = form ?: setup.latest?.let { SettingsForm.of(it.settings) } ?: SettingsForm(baseBranch = project.repository.defaultBranch)
+            val proposed: SettingsForm? = suggestion?.let { SettingsForm.of(it.settings, setup.latest?.settings) }
+            val shown: SettingsForm = form ?: proposed ?: setup.latest?.let { SettingsForm.of(it.settings) } ?: SettingsForm(baseBranch = project.repository.defaultBranch)
             return ProjectSettingsPage(
                 head = ProjectHead.of(project, ProjectSection.SETTINGS, site),
                 locked = when (project.state) {
@@ -52,8 +57,18 @@ class ProjectSettingsPage(
                 },
                 status = statusOf(setup),
                 form = shown.withBlanks(),
-                unsaved = form != null,
-                notes = notes,
+                unsent = form != null,
+                proposal = suggestion?.takeIf { form == null }?.let { SettingsProposal.of(it) },
+                saveLabel = when (project.state) {
+                    ProjectState.DRAFT -> "시작하기"
+                    ProjectState.PAUSED -> "저장하고 확인하기"
+                    else -> "저장하고 적용하기"
+                },
+                editedLabel = when (project.state) {
+                    ProjectState.DRAFT -> "고친 대로 시작하기"
+                    ProjectState.PAUSED -> "고친 대로 확인하기"
+                    else -> "고친 대로 적용하기"
+                },
                 agents = choices(shown.agent, setup.taskAgents, defaults.taskFor(project.repository.name)),
                 analysts = choices(shown.analyst, setup.analysisAgents, defaults.analysis),
                 profiles = (listOf("") + (setup.profiles.keys + shown.setupProfile).filter { it.isNotEmpty() }).map { Choice(it, it.ifEmpty { "없음. 기본 image만 쓴다" }, it == shown.setupProfile) },
@@ -64,8 +79,8 @@ class ProjectSettingsPage(
         }
 
         private fun statusOf(setup: ProjectSetup): String = when {
-            setup.latest == null -> "아직 저장한 설정이 없습니다. 저장하고, 도는지 확인한 뒤 일을 맡깁니다."
-            setup.active == null -> "${setup.latest.number}번 설정을 저장했습니다. 도는지 확인하면 일을 맡길 수 있습니다."
+            setup.latest == null -> "아직 시작하지 않은 프로젝트입니다."
+            setup.active == null -> "${setup.latest.number}번 설정을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
             setup.active.id == setup.latest.id -> "지금 ${setup.active.number}번 설정으로 일합니다."
             else -> "지금 ${setup.active.number}번 설정으로 일합니다. 새로 저장한 ${setup.latest.number}번은 확인하고 바꾸기 전까지 쓰지 않습니다."
         }
@@ -84,13 +99,16 @@ class SettingsForm(
     val analyst: String = "",
     val setupProfile: String = "",
     val checks: List<CheckForm> = emptyList(),
+    // 검증 명령이 없어도 되는지. 골라야만 비울 수 있다. 저장소를 읽지 못해 빈 채로 시작하는 일을 막는다.
+    val unverified: Boolean = false,
 ) {
     // 새 검증을 적을 빈 칸을 뒤에 둔다. JavaScript 없이 더 적으려면 저장한 뒤에 새로 생긴 빈 칸을 쓴다.
-    fun withBlanks() = SettingsForm(baseBranch, agent, analyst, setupProfile, (checks.filterNot { it.isEmpty } + List(BLANKS) { CheckForm() }).take(MAX_CHECKS))
+    fun withBlanks() = SettingsForm(baseBranch, agent, analyst, setupProfile, (checks.filterNot { it.isEmpty } + List(BLANKS) { CheckForm() }).take(MAX_CHECKS), unverified)
 
     // 값이 올바르지 않으면 SettingsRejectedException이다. 비워 둔 검증은 저장하지 않는다.
     fun toSettings(): ProjectSettings {
         val branch: String = baseBranch.trim().ifEmpty { throw SettingsRejectedException("기준 branch를 적습니다.") }
+        if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"검증 없이 PR을 엽니다\"를 고릅니다.")
         return ProjectSettings(branch, agent.ifEmpty { null }, analyst.ifEmpty { null }, setupProfile.ifEmpty { null }, checks.filterNot { it.isEmpty }.mapIndexed { index, check -> check.toCheck(index + 1) })
     }
 
@@ -98,12 +116,12 @@ class SettingsForm(
         private const val BLANKS = 2
         private const val MAX_CHECKS = 30
 
-        fun of(settings: ProjectSettings) = with(settings) { SettingsForm(baseBranch, agent.orEmpty(), analyst.orEmpty(), setupProfile.orEmpty(), checks.map { CheckForm.of(it) }) }
+        fun of(settings: ProjectSettings) = with(settings) { SettingsForm(baseBranch, agent.orEmpty(), analyst.orEmpty(), setupProfile.orEmpty(), checks.map { CheckForm.of(it) }, unverified = checks.isEmpty()) }
 
-        // 저장소를 읽어 채운 제안. 저장소의 파일로는 알 수 없는 것(기준 branch와 에이전트)은 전에 저장한 것을 둔다.
+        // 저장소를 읽어 채운 제안. 저장소의 파일로는 알 수 없는 에이전트는 전에 저장한 것을 둔다.
         fun of(suggested: ProjectSettings, saved: ProjectSettings?): SettingsForm {
             val form: SettingsForm = of(suggested)
-            return if (saved == null) form else SettingsForm(saved.baseBranch, saved.agent.orEmpty(), saved.analyst.orEmpty(), form.setupProfile, form.checks)
+            return if (saved == null) form else SettingsForm(form.baseBranch, saved.agent.orEmpty(), saved.analyst.orEmpty(), form.setupProfile, form.checks, form.unverified)
         }
 
         // 검증의 칸 이름은 check-<번호>-paths 같은 모양이다. 번호는 0부터 센다.
@@ -113,6 +131,7 @@ class SettingsForm(
                 fun field(name: String): String = fields["check-$number-$name"].orEmpty()
                 CheckForm(field("paths"), field("command"), field("minutes"), field("dependsOn"))
             }.filterNot { it.isEmpty },
+            unverified = "unverified" in fields,
         )
     }
 }
@@ -157,6 +176,21 @@ class CheckForm(
     }
 }
 
+// 저장소를 읽어 채운 제안의 요약. 고칠 것이 없으면 이것만 보고 시작한다.
+class SettingsProposal(
+    val baseBranch: String,
+    val commands: List<PlannedCommand>,
+    val runtime: RuntimeDetail,
+    // 제안의 이유와 확인할 것.
+    val notes: List<String>,
+) {
+    companion object {
+        fun of(suggestion: SettingsSuggestion) = with(suggestion) {
+            SettingsProposal(settings.baseBranch, settings.checks.map { PlannedCommand.of(it) }, RuntimeDetail.of(settings.setupProfile ?: "기본 image", runtime), notes)
+        }
+    }
+}
+
 // 준비 방법 하나의 내용.
 class RuntimeDetail(
     val name: String,
@@ -187,6 +221,8 @@ class VerificationPlan(
     val startLabel: String?,
     // 이 설정으로 일하기 시작하는 버튼의 글. 아직 할 수 없으면 없다.
     val activateLabel: String?,
+    // 확인이 통과하면 할 일. 할 일이 없으면 없다.
+    val next: String?,
 ) {
     companion object {
         fun of(setup: ProjectSetup, revision: ProjectRevision, site: GitHubSite, times: Times): VerificationPlan {
@@ -200,10 +236,11 @@ class VerificationPlan(
                 number = revision.number,
                 baseBranch = revision.settings.baseBranch,
                 runtime = RuntimeDetail.of(revision.settings.setupProfile ?: "기본 image", revision.runtime),
-                commands = revision.settings.checks.map { PlannedCommand(placeOf(it), it.command, "${CheckForm.of(it).minutes}분") },
+                commands = revision.settings.checks.map { PlannedCommand.of(it) },
                 result = verification?.let { VerificationDetail.of(it, setup.project, site, times) },
-                startLabel = if (!changeable || isUsed || verification?.status?.isEnded == false) null else if (verification == null) "이대로 확인하기" else "다시 확인하기",
+                startLabel = if (!changeable || isUsed || verification?.status?.isEnded == false) null else if (verification == null) "이대로 시작하기" else "다시 확인하고 시작하기",
                 activateLabel = if (!changeable || isUsed || verification?.status != VerificationStatus.SUCCEEDED) null else if (state == ProjectState.READY) "이 설정으로 바꾸기" else "일 맡기기 시작",
+                next = if (verification?.status?.isEnded != false || verification.activateBy == null || state == ProjectState.PAUSED) null else "통과하면 바로 이 설정으로 일하기 시작합니다. 이 화면을 닫아도 됩니다.",
             )
         }
     }
@@ -214,7 +251,11 @@ class PlannedCommand(
     val place: String,
     val command: String,
     val timeLimit: String,
-)
+) {
+    companion object {
+        fun of(check: Check) = PlannedCommand(placeOf(check), check.command, "${CheckForm.of(check).minutes}분")
+    }
+}
 
 // 설정에는 저장소 전체를 점 하나로 적는다. 글 가운데 두면 문장 부호로 보인다.
 fun placeOf(check: Check): String = if (check.paths == listOf(".")) "저장소 전체" else "폴더 ${check.paths.joinToString()}"
