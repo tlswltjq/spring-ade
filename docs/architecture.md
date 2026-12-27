@@ -88,6 +88,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
 | 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합(`PullRequestTracker`) | 1분마다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
+| 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
@@ -301,6 +302,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | agent는 파일만 고친다. commit, push, PR은 서버가 한다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 어디까지 했는지 서버가 안다. agent에 GitHub 권한을 주지 않는다 | agent가 PR까지 여는 것 |
 | branch 이름에 작업 id를 쓰고, PR을 열기 전에 같은 branch의 PR을 찾는다 | push한 뒤 어디서 멈춰도 PR이 둘 생기지 않는다 | |
 | PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
+| 화면에 보여 줄 이슈의 제목은 따로 적어 둔다(`issue_title`) ([#204](https://github.com/tlswltjq/spring-ade/issues/204)) | 첫 화면은 5초마다 새로 고친다. 이슈의 화면을 열 때 읽은 것을 적고, 나머지만 worker가 읽는다 | 화면을 열 때마다 GitHub에서 읽기. 느리고 호출 한도를 쓴다. 작업에 두기. 이슈 하나에 작업이 여럿이면 제목이 서로 달라진다 |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 켜고 기본은 꺼져 있다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
 | 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다 |

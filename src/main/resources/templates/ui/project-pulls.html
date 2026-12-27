@@ -14,6 +14,7 @@
       <td class="state"><span class="badge" th:classappend="|tone-${row.pullRequest.badge.tone}|" th:text="${row.pullRequest.badge.label}">열려 있음</span></td>
       <td class="what">
         <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.pullRequest.link.href}" target="_blank" rel="noreferrer" th:text="|PR ${row.pullRequest.link.number}|">PR 1</a>
+        <span class="line note" th:if="${row.title != null}" th:text="${row.title}">로그인 고치기</span>
         <span class="line" th:text="${row.pullRequest.summary}">2일 전에 열었습니다.</span>
         <span class="line" th:id="|${row.taskId}-auto-merge|" th:if="${row.pullRequest.autoMerge != null}" th:text="${row.pullRequest.autoMerge}">직접 봐 주세요: 바뀐 줄이 많습니다.</span>
       </td>

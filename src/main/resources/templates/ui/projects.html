@@ -14,7 +14,38 @@
     <p><a id="connect" class="button primary" href="/ui/installations/new">GitHub 연결하기</a> <a id="import" class="button" href="/ui/projects/import">저장소 가져오기</a></p>
   </section>
 
-  <section th:unless="${page.projects.isEmpty()}" aria-label="프로젝트의 목록">
+  <section th:unless="${page.projects.isEmpty()}" aria-labelledby="ongoing">
+    <h2 id="ongoing">끝나지 않은 작업</h2>
+    <ul class="counts row">
+      <li th:each="cell : ${page.ongoing.cells}"><a th:id="|ongoing-${cell.label}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|"><span class="label" th:text="${cell.label}">대기</span> <strong th:text="${cell.count}">0</strong></a></li>
+    </ul>
+    <p class="empty" th:if="${page.ongoing.tasks.isEmpty()}">지금 하는 일이 없습니다. 프로젝트를 열어 이슈를 맡깁니다.</p>
+    <table class="tasks" th:unless="${page.ongoing.tasks.isEmpty()}">
+      <thead>
+      <tr><th scope="col">프로젝트</th><th scope="col">작업</th><th scope="col">상태</th><th scope="col">PR</th><th scope="col">작업이 바뀐 때</th></tr>
+      </thead>
+      <tbody>
+      <tr th:each="row : ${page.ongoing.tasks}" th:with="task=${row.task}">
+        <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
+        <td class="what">
+          <a class="issue" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span th:text="|#${task.issue}|">#12</span><th:block th:if="${task.title != null}"> <span class="name" th:text="${task.title}">로그인 고치기</span></th:block></a>
+          <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
+          <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
+        </td>
+        <td class="state">
+          <span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">실행 중</span>
+          <span class="line" th:if="${task.note != null}" th:text="${task.note}">앞의 작업을 기다림</span>
+        </td>
+        <td th:replace="~{ui/tasks :: pr(${task})}"></td>
+        <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
+      </tr>
+      </tbody>
+    </table>
+    <p class="after muted" th:if="${page.ongoing.hasMore}">단계마다 마지막으로 바뀐 10개까지 보입니다. 나머지는 위의 수를 눌러 봅니다.</p>
+  </section>
+
+  <section th:unless="${page.projects.isEmpty()}" aria-labelledby="projects">
+    <h2 id="projects">가져온 저장소</h2>
     <ul class="cards" th:insert="~{::card(${page.projects})}"></ul>
   </section>
 
@@ -28,7 +59,7 @@
   <th:block th:remove="all">
     <li th:fragment="card(projects)" th:each="project : ${projects}">
       <div class="card-head">
-        <h3><a th:id="${project.id}" th:href="${project.href}" th:text="${project.name}">owner/name</a></h3>
+        <h3><a class="mark" th:id="${project.id}" th:classappend="|hue-${project.hue}|" th:href="${project.href}" th:text="${project.name}">owner/name</a></h3>
         <span class="muted" th:text="${project.visibility}">비공개</span>
       </div>
       <p><span class="badge" th:classappend="|tone-${project.badge.tone}|" th:text="${project.badge.label}">일을 맡음</span></p>

@@ -145,7 +145,8 @@ class ProjectIssuePage(
                 ),
                 analysisForm = if (found.analysisReadiness.agents.isEmpty() && input.analyst == null) null
                 else AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
-                tasks = ProjectTaskTable(project.repository.name, found.tasks.map { TaskRow.of(it, site, times) }),
+                // 제목은 화면의 맨 위에 있다.
+                tasks = ProjectTaskTable(project.repository.name, found.tasks.map { TaskRow.of(it, site, times, showsTitle = false) }),
                 analyses = found.analyses.map { AnalysisRow.of(it, times) },
             )
         }
@@ -170,7 +171,7 @@ class ProjectIssuePage(
                 listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (등록되지 않음)", true) })
         }
 
-        private fun labelOf(summary: TaskSummary): String = with(summary.task) { "#$issueNumber${scope?.let { " $it" }.orEmpty()}" }
+        private fun labelOf(summary: TaskSummary): String = with(summary.task) { listOfNotNull("#$issueNumber", summary.title, scope).joinToString(" ") }
     }
 }
 

@@ -67,7 +67,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -98,6 +98,63 @@ class ProjectPageTest(
         assertFalse("<b>" in page.html)
         assertTrue(page.text.indexOf(archived.repository.name) > page.text.indexOf(blocked.repository.name))
         assertFalse(foreign.id.value in page.html || foreign.repository.name in page.html)
+    }
+
+    @Test
+    @DisplayName("첫 화면의 맨 위에 모든 프로젝트의 끝나지 않은 작업을 이슈의 제목과 함께 단계의 차례로 보여 준다. 끝난 것, 보관한 프로젝트의 것, 다른 사람의 것은 뺀다")
+    fun showsOngoingTasks() {
+        val shop: Project = projects.create(viewer, name = "octo/shop")
+        val blog: Project = projects.create(viewer, name = "octo/blog")
+        assertTrue("지금 하는 일이 없습니다." in client.get("/ui/projects").text)
+        projects.insertTask(shop, "QUEUED", issue = 1)
+        val running: String = projects.insertTask(blog, "RUNNING", issue = 2)
+        pullRequest(projects.insertTask(shop, "PR_OPENED", issue = 3), 30, "OPEN")
+        pullRequest(projects.insertTask(shop, "PR_OPENED", issue = 4), 40, "MERGED")
+        jdbcClient.sql("update task set failure_reason = '<b>검증</b> 실패' where id = ?").param(projects.insertTask(blog, "FAILED", issue = 1)).update()
+        projects.insertTask(projects.create(viewer, ProjectState.ARCHIVED, "octo/old"), "FAILED", issue = 5)
+        projects.insertTask(projects.create(projects.viewer(), name = "secret/hidden"), "RUNNING", issue = 6)
+        // 이슈의 화면을 열면 제목을 적어 둔다. 번호가 같아도 프로젝트마다 따로다.
+        fake.issues.issues["octo/shop"] = listOf(testIssue(1, "장바구니 비우기"), testIssue(3, "<b>결제</b> 고치기"))
+        fake.issues.issues["octo/blog"] = listOf(testIssue(2, "글 목록"))
+        listOf(shop, blog).forEach { client.get("/ui/projects/${it.id.value}/issues") }
+
+        val page: Page = client.get("/ui/projects")
+
+        val start: Int = page.lines.indexOf("프로젝트 작업 상태 PR 작업이 바뀐 때")
+        assertEquals(
+            listOf(
+                "blog #2 글 목록 실행 중 방금", "shop #3 <b>결제</b> 고치기 검토할 PR PR 30 방금", "blog #1 실패 <b>검증</b> 실패 방금", "shop #1 장바구니 비우기 대기 방금",
+            ),
+            page.lines.subList(start + 1, start + 5),
+        )
+        assertEquals("가져온 저장소", page.lines[start + 5])
+        assertFalse("<b>" in page.html)
+        assertEquals(listOf("실행 중 1", "검토할 PR 1", "실패 1", "대기 1"), page.lines.subList(start - 4, start))
+        assertEquals("/ui/tasks?stage=RUNNING", page.href("ongoing-실행 중"))
+        assertEquals("/ui/projects/${blog.id.value}", page.href("$running-project"))
+        assertTrue("#2 글 목록" in client.get(page.href(running)).text)
+
+        // GitHub에서 제목이 바뀌면 이슈의 화면을 열 때 따라간다. 이름이 같은 저장소가 있으면 주인도 적는다.
+        fake.issues.issues["octo/blog"] = listOf(testIssue(2, "글 목록 나누기"))
+        client.get("/ui/projects/${blog.id.value}/issues/2")
+        projects.create(viewer, name = "team/blog")
+        assertTrue("octo/blog #2 글 목록 나누기 실행 중 방금" in client.get("/ui/projects").lines)
+    }
+
+    @Test
+    @DisplayName("한 단계에 작업이 많아도 다른 단계가 밀려나지 않고, 다 보이지 않으면 알린다")
+    fun limitsOngoingTasks() {
+        val project: Project = projects.create(viewer)
+        repeat(10) { projects.insertTask(project, "FAILED", issue = it + 1) }
+        projects.insertTask(project, "QUEUED", issue = 20)
+        assertFalse("10개까지 보입니다." in client.get("/ui/projects").text)
+        projects.insertTask(project, "FAILED", issue = 11)
+
+        val page: Page = client.get("/ui/projects")
+
+        assertTrue("10개까지 보입니다." in page.text)
+        assertEquals(10, page.lines.count { " 실패 방금" in it })
+        assertTrue(page.lines.any { "#20 대기 방금" in it })
     }
 
     @Test

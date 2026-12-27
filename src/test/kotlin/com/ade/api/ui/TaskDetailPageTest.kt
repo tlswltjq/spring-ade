@@ -33,7 +33,7 @@ class TaskDetailPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "issue_title")
             .forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
@@ -46,6 +46,7 @@ class TaskDetailPageTest(
         jdbcClient.sql(
             "insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at, result, finished_at) values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6), 'PUSHED', utc_timestamp(6))",
         ).update()
+        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title, read_at) values ('octo/sample', 1, '<i>로그인</i> 고치기', now(6))").update()
         attempt("att_1", 1, "LIMIT_EXCEEDED", complete = false)
         attempt("att_2", 2, "SUCCEEDED", finalResponse = "<script>alert(1)</script> & <b>끝</b>")
         attempt("att_3", 3, "LIMIT_EXCEEDED", fix = 1)
@@ -57,6 +58,7 @@ class TaskDetailPageTest(
         val page: Page = client.get("/ui/tasks/tsk_1")
 
         assertEquals(200, page.response.statusCode())
+        assertEquals("#1 <i>로그인</i> 고치기", page.lines[1])
         assertEquals("PR PR 7 열려 있음 CI 통과 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
         assertEquals("쓴 token 1,010 , 추정 $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("쓴 token 1"))
         assertEquals(

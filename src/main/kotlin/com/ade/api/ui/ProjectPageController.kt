@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.ConditionalOnAppMode
 import com.ade.application.ArchiveProject
 import com.ade.application.GetInstallations
+import com.ade.application.GetOngoingTasks
 import com.ade.application.GetProjectBoard
 import com.ade.application.GetProjectOverview
 import com.ade.application.GetProjectSetup
@@ -35,6 +36,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 @ConditionalOnAppMode
 class ProjectPageController(
     private val getProjectBoard: GetProjectBoard,
+    private val getOngoingTasks: GetOngoingTasks,
     private val getProjectOverview: GetProjectOverview,
     private val getProjectSetup: GetProjectSetup,
     private val getInstallations: GetInstallations,
@@ -51,7 +53,7 @@ class ProjectPageController(
 ) {
     @GetMapping("/ui/projects")
     fun list(viewer: Viewer, model: Model): String {
-        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty()))
+        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), getOngoingTasks.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty(), gitHubSite, Times(clock)))
         return "ui/projects"
     }
 
