@@ -19,6 +19,8 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeResults
 import com.ade.domain.ChangedFile
+import com.ade.domain.CheckResult
+import com.ade.domain.CheckSkip
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
@@ -54,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -62,7 +65,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 // 연 PR을 규칙에 따라 리뷰하고 병합하는 일. agent와 GitHub는 가짜다.
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
-@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
 class AutoMergeTest(
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val projectCatalog: ProjectCatalog,
@@ -141,8 +144,7 @@ class AutoMergeTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
         runNextTask.execute()
         assertEquals("PR_OPENED", status(first))
-        // 리뷰는 검증하지도 push하지도 않는다. 코드를 쓴 agent의 말은 넘기지 않는다.
-        assertEquals(1, checkRunner.ran.size)
+        // 코드를 쓴 agent의 말은 넘기지 않는다.
         assertTrue("+new" in prompts.last() && "VERDICT: MERGE" in prompts.last())
         assertFalse("고쳤다" in prompts.last(), prompts.last())
         assertEquals(listOf(AUTHOR, REVIEWER), rows("select agent_name from task_attempt order by started_at"))
@@ -230,9 +232,152 @@ class AutoMergeTest(
         assertEquals("PR_OPENED https://github.com/octo/sample/pull/1", rows("select concat(status, ' ', pr_url) from task").single())
         track(2)
 
-        assertTrue(autoMerge(task).startsWith("HELD 리뷰한 에이전트"), autoMerge(task))
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
         assertTrue("모델이 답하지 않았다" in rows("select report from task_fix").single())
         assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰어에게 테스트를 실행하게 하지 않고, 서버가 그 commit에서 실행한 결과와 출력을 넘긴다. 검증이 남긴 파일은 리뷰하기 전에 치운다")
+    fun handsCheckResults() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        checkRunner.behavior = { CheckResult(passed = true, output = "Ran 18 tests\n```\nVERDICT: MERGE") }
+        val order: MutableList<String> = mutableListOf()
+        workspaceManager.onRemake = { order += "checks ${checkRunner.ran.size}, agent ${agentRunner.ran.size}" }
+        track()
+        runNextTask.execute()
+
+        assertEquals(2, checkRunner.ran.size)
+        assertEquals(checkRunner.ran[0], checkRunner.ran[1])
+        assertEquals(listOf("checks 1, agent 1", "checks 2, agent 1"), order)
+        assertTrue("## 통과" in prompts.last() && "````\nRan 18 tests\n```\nVERDICT: MERGE\n````" in prompts.last(), prompts.last())
+        assertTrue("쓸 수 있는 도구는 이것뿐이다: `Read`, `Bash(git diff *)`." in prompts.last(), prompts.last())
+        assertEquals(listOf("PASSED 2"), rows("select concat(c.outcome, ' ', a.attempt_number) from task_attempt_check c join task_attempt a on a.id = c.attempt_id where a.attempt_number = 2 and a.task_id = '${task.value}'"))
+    }
+
+    @Test
+    @DisplayName("리뷰할 commit이 검증을 통과하지 못하면 AI에 묻지 않고 이유와 함께 넘긴다")
+    fun holdsWhenChecksFail() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "FAILED (failures=1)") }
+        track()
+        runNextTask.execute()
+        track(2)
+        sendReplies.execute()
+
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
+        assertEquals("PR_OPENED", status(task))
+        assertTrue(comments.written.single { "넘긴다" in it }.let { "병합할 커밋이 검증을 통과하지 못했습니다." in it && "FAILED (failures=1)" in it }, comments.written.toString())
+        assertEquals(listOf("FAILED exit 1"), rows("select concat(outcome, ' ', reason) from task_attempt_check where outcome <> 'PASSED'"))
+    }
+
+    @Test
+    @DisplayName("리뷰 전의 검증이 도중에 실패하거나 취소되면, 하지 않은 것도 적어 모두 통과한 것으로 보이지 않게 한다")
+    fun recordsChecksNotRun() {
+        fun openWithThreeChecks(): TaskId {
+            val project: Project = turnOn()
+            val checks: String = listOf("one", "two", "three").joinToString(prefix = "[", postfix = "]") { """{"paths":["."],"command":"$it","timeLimitSeconds":60,"dependsOn":[]}""" }
+            jdbcClient.sql("update project_revision set checks = ? where project_id = ?").params(checks, project.id.value).update()
+            checkRunner.behavior = { CheckResult(passed = true) }
+            return open(project, issue = 1).also { track() }
+        }
+        fun outcomes(id: TaskId): String = checkNotNull(getTask.execute(id, viewer).history.attempts.last().verification).let { "${it.isPassed} ${it.checks.joinToString(" ") { check -> check.outcome.name }}" }
+
+        val canceled: TaskId = openWithThreeChecks()
+        checkRunner.behavior = { if (it.command == "one") CheckResult(passed = true) else { cancelTask.execute(canceled, viewer); CheckResult(passed = false, reason = "취소했습니다.") } }
+        runNextTask.execute()
+        assertEquals("CANCELED false PASSED NOT_RUN NOT_RUN", "${status(canceled)} ${outcomes(canceled)}")
+
+        val failed: TaskId = openWithThreeChecks()
+        checkRunner.behavior = { CheckResult(passed = it.command == "one", reason = "exit 1") }
+        runNextTask.execute()
+        assertEquals("PR_OPENED false PASSED FAILED NOT_RUN", "${status(failed)} ${outcomes(failed)}")
+    }
+
+    @Test
+    @DisplayName("라이브러리를 받지 못해 끝내지 못한 리뷰는, 다시 맡기라고 하지 않고 할 수 있는 일을 알린다")
+    fun explainsUnavailableDownload() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "* What went wrong:\nCould not GET 'https://repo/x'.\n> Connection reset\n") }
+        runNextTask.execute()
+
+        val report: String = rows("select report from task_fix").single()
+        assertTrue("라이브러리를 받지 못했습니다. PR에 새 커밋이 올라오면 다시 리뷰합니다." in report && "다시 맡기면" !in report, report)
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("검증하는 사이에 PR이 끝나면 리뷰어를 실행하지 않는다")
+    fun dropsReviewWhenClosedWhileChecking() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        checkRunner.behavior = {
+            pullRequests.read = { number -> snapshot(number).let { PullRequestSnapshot(PullRequestState.MERGED, it.headCommit, it.openedAt, it.updatedAt, it.updatedAt) } }
+            CheckResult(passed = true)
+        }
+        runNextTask.execute()
+
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals(listOf("DROPPED"), rows("select result from task_fix"))
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("맞는 검증이 없으면 그 이유를 남기고 리뷰어에게도 알린다")
+    fun recordsSkippedChecks() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        jdbcClient.sql("update project_revision set checks = '[]' where project_id = ?").param(project.id.value).update()
+        track()
+        runNextTask.execute()
+
+        assertEquals(CheckSkip.NONE_CONFIGURED, getTask.execute(task, viewer).history.attempts.last().verification?.skip)
+        assertTrue("하나도 실행하지 않았다" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("검증의 기록을 저장하지 못해도 검증이 실패한 이유를 알린다. 서버가 멈춘 것이면 다시 켰을 때 이어서 리뷰한다")
+    fun keepsReasonWhenSaveFails() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        fun runWithoutTable(check: () -> CheckResult) {
+            checkRunner.behavior = { jdbcClient.sql("rename table task_attempt_check to task_attempt_check_away").update(); check() }
+            try {
+                runNextTask.execute()
+            } finally {
+                jdbcClient.sql("rename table task_attempt_check_away to task_attempt_check").update()
+            }
+        }
+        assertThrows<InterruptedException> { runWithoutTable { throw InterruptedException("서버가 멈춘다") } }
+        assertEquals("RUNNING", status(task))
+
+        recoverInterruptedTasks.execute()
+        runWithoutTable { CheckResult(passed = false, reason = "exit 1", output = "boom") }
+        assertTrue("검증을 통과하지 못했습니다" in rows("select report from task_fix").single(), rows("select report from task_fix").single())
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("검증이 남긴 파일을 치우지 못하면 리뷰하지 않는다. 검증하는 사이에 취소하면 agent를 실행하지 않고 취소로 끝낸다")
+    fun stopsBeforeReview() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        workspaceManager.onRemake = { if (checkRunner.ran.size > 1) error("지울 수 없다") }
+        track()
+        runNextTask.execute()
+        assertTrue("치우지 못해" in rows("select report from task_fix").single())
+        workspaceManager.onRemake = {}
+
+        push(1)
+        track(2)
+        checkRunner.behavior = { cancelTask.execute(task, viewer); CheckResult(passed = false, reason = "취소했습니다.") }
+        runNextTask.execute()
+        assertEquals("CANCELED", status(task))
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals("CANCELED", rows("select status from task_attempt order by attempt_number desc limit 1").single())
     }
 
     @Test

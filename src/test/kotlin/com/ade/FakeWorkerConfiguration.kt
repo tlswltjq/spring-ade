@@ -475,6 +475,10 @@ class FakeWorkspaceManager : WorkspaceManager {
     @Volatile
     var onDiscard: (List<String>) -> Unit = {}
 
+    // PR의 commit에서 작업 공간을 새로 만들 때 할 일.
+    @Volatile
+    var onRemake: () -> Unit = {}
+
     @Volatile
     lateinit var onRemove: () -> Unit
 
@@ -497,6 +501,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         conflict = null
         onRemove = {}
         onDiscard = {}
+        onRemake = {}
     }
 
     override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
@@ -506,7 +511,7 @@ class FakeWorkspaceManager : WorkspaceManager {
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
         // 이 고치기의 commit이 이미 PR에 있으면 고치려던 commit이 더는 마지막이 아니다.
         if (fix != null && isPushed) throw FixDroppedException("그사이 PR에 commit이 더해졌습니다.")
-        fix?.let { startedFrom += it.headCommit }
+        fix?.let { startedFrom += it.headCommit; onRemake() }
         if (keepChanges && exists(task)) keptChanges += task.id.value
         if (allowMovedBase) movedBases += task.id.value
         remaining += task.id.value

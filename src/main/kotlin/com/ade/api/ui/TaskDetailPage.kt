@@ -652,7 +652,12 @@ class AttemptDetail(
                 resourceReason = resourceReason,
                 failureReason = failureReason,
                 finalResponse = finalResponse?.let { RenderedText.of(it) },
-                checks = if (task.kind == TaskKind.PLAN || fix?.cause is FixCause.MergeReview || status != AttemptStatus.SUCCEEDED) null else ChecksDetail.of(attempt, task, times),
+                checks = when {
+                    // 리뷰는 검증을 먼저 하고 그 결과를 agent에 넘긴다. 기록이 없으면 검증하기 전에 끝났거나, 검증을 하지 않던 때의 리뷰다.
+                    fix?.cause is FixCause.MergeReview -> verification?.let { ChecksDetail.of(it, times) }
+                    task.kind == TaskKind.PLAN || status != AttemptStatus.SUCCEEDED -> null
+                    else -> ChecksDetail.of(attempt, task, times)
+                },
                 usage = UsageTotal.of(listOf(this)),
                 models = usage?.models.orEmpty().map { ModelRow.of(it) },
                 quotas = quotas.map { quotaOf(it, times) },

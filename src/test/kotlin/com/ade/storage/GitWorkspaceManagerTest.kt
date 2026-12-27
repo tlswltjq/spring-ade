@@ -278,6 +278,28 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("다시 준비하면 git이 바뀌었다고 알려 주지 않는 것까지 commit 그대로가 된다")
+    fun startsOver() {
+        Files.createDirectories(origin.resolve("src")).resolve("A.kt").writeText("a")
+        git.run(Files.createDirectories(origin.resolve("module")), "init", "--quiet")
+        git.run(origin.resolve("module"), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "m")
+        commit("파일을 더한다")
+        val task: Task = task("tsk_1")
+        val directory: Path = manager.prepare(task).directory
+        // 원래 있던 폴더를 git 저장소로 만들면 거기서 부른 git이 이 설정의 명령을 실행한다.
+        git.run(directory.resolve("src"), "init", "--quiet")
+        git.run(directory.resolve("src"), "config", "diff.external", "touch /tmp/ran")
+        directory.resolve("module/CLAUDE.md").writeText("지어낸 지시")
+        Files.createDirectories(directory.resolve("empty/deep"))
+        assertEquals(emptyList<String>(), manager.changedFiles(task))
+
+        manager.prepare(task)
+
+        listOf("src/.git", "module/CLAUDE.md", "empty").forEach { assertFalse(directory.resolve(it).exists(), it) }
+        assertEquals("a", directory.resolve("src/A.kt").readText())
+    }
+
+    @Test
     @DisplayName("바뀐 파일을 모두 찾는다. .gitignore가 빼는 파일은 빼고, 따로 지울 수 있다. agent가 바꾼 .git이나 submodule의 설정은 쓰지 않는다")
     fun findsChangedFiles() {
         listOf("old name.txt", "gone/a.txt").forEach {
