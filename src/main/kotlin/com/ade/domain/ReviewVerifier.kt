@@ -15,68 +15,63 @@ import org.springframework.transaction.support.TransactionTemplate
 class ReviewVerifier(
     private val pullRequests: PullRequests,
     private val pullRequestRepository: PullRequestRepository,
-    private val taskReader: TaskReader,
     private val taskChecks: TaskChecks,
     private val workspaceManager: WorkspaceManager,
     private val taskAttemptRepository: TaskAttemptRepository,
+    private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     // 리뷰할 작업 공간과 실행 환경을 준비한 뒤에 부른다. 끝나면 작업 공간은 PR의 commit 그대로다.
+    // push하기 전에 통과한 것도 다시 한다. push한 commit에는 그 검증이 바꾼 파일까지 들어 있어, 그대로 통과한다고 할 수 없다.
     // 하나라도 통과하지 못하면 TaskPreparationException이다. AI에 묻지 않고 사람에게 넘긴다. 취소를 받으면 하던 것을 멈추고 돌아온다.
-    fun verify(claimed: ClaimedTask, repository: TargetRepository, headCommit: String): ReviewChecks {
+    // 검증하는 사이에 PR의 마지막 commit이 바뀌었으면 FixDroppedException이다.
+    fun verify(claimed: ClaimedTask, repository: TargetRepository, fix: TaskFix): ReviewChecks {
         val changedFiles: List<String> = readChangedFiles(claimed.task)
         val runs: List<CheckRun> = repository.checkRunsFor(changedFiles)
-        val passed: List<CheckRecord> = findPassed(claimed.task, headCommit)
-        val done: MutableList<CheckRecord> = mutableListOf()
-        val records: MutableList<CheckRecord> = mutableListOf()
-        for (run: CheckRun in runs) {
-            if (claimed.cancel.isReceived) break
-            val earlier: CheckRecord? = passed.find { it.directory == run.directory && it.command == run.command }
-            if (earlier == null) {
-                val result: CheckResult? = runOnce(claimed, repository, run)
+        if (runs.isEmpty()) return ReviewChecks(emptyList(), CheckSkip.of(repository, changedFiles))
+
+        val passed: MutableList<ReviewCheck> = mutableListOf()
+        var failed: CheckRecord? = null
+        try {
+            for (run: CheckRun in runs) {
+                if (claimed.cancel.isReceived) break
+                val result: CheckResult? = taskChecks.run(claimed, repository, run)
                 if (claimed.cancel.isReceived) break
                 if (result?.passed == false) {
-                    save(claimed, changedFiles, done + CheckRecord(run.directory, run.command, CheckOutcome.FAILED, result.reason))
+                    failed = TaskChecks.recordOf(run, result)
                     throw TaskPreparationException(TaskChecks.describe("병합할 커밋이 검증을 통과하지 못했습니다.", run, result))
                 }
-                done += TaskChecks.recordOf(run, result)
+                passed += ReviewCheck(TaskChecks.recordOf(run, result), result?.output.orEmpty())
             }
-            records += earlier ?: done.last()
+        } catch (e: DownloadUnavailableException) {
+            if (!claimed.cancel.isReceived) throw TaskPreparationException(e.message.orEmpty())
+        } finally {
+            save(claimed, changedFiles, runs, passed.map { it.record } + listOfNotNull(failed))
         }
-        if (done.isNotEmpty()) {
-            save(claimed, changedFiles, done)
-            cleanUp(claimed.task)
-        }
-        return ReviewChecks(records, if (runs.isEmpty()) CheckSkip.of(repository, changedFiles) else null)
+        if (!claimed.cancel.isReceived) startOver(claimed, fix)
+        return ReviewChecks(passed, skip = null)
     }
 
     // 이름을 바꿨으면 전의 폴더도 바뀐 것이다.
     private fun readChangedFiles(task: Task): List<String> =
         pullRequests.findFiles(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number).flatMap { listOfNotNull(it.path, it.previousPath) }.distinct()
 
-    // 이 commit을 push하기 전에 통과한 것. 기준 branch를 합쳤으면 commit이 달라 하나도 없다.
-    private fun findPassed(task: Task, headCommit: String): List<CheckRecord> =
-        taskReader.readHistory(task.id).attempts.lastOrNull { it.pushedCommit == headCommit }?.verification?.checks.orEmpty().filter { it.outcome == CheckOutcome.PASSED }
-
-    private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? = try {
-        taskChecks.run(claimed, repository, run)
-    } catch (e: DownloadUnavailableException) {
-        if (claimed.cancel.isReceived) null else throw TaskPreparationException(e.message.orEmpty())
+    // done은 runs의 앞에서부터다. 나머지는 실행하지 않은 것으로 적는다. 빼면 모두 통과한 것으로 보인다.
+    private fun save(claimed: ClaimedTask, changedFiles: List<String>, runs: List<CheckRun>, done: List<CheckRecord>) {
+        val checks: List<CheckRecord> = done + runs.drop(done.size).map { CheckRecord(it.directory, it.command, CheckOutcome.NOT_RUN) }
+        transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, Verification(Instant.now(clock), changedFiles.size, skip = null, checks)) }
     }
 
-    // 이 시도에서 실행한 것만 적는다. 앞에서 통과한 것은 그것을 실행한 시도에 있다.
-    private fun save(claimed: ClaimedTask, changedFiles: List<String>, checks: List<CheckRecord>) = transactionTemplate.executeWithoutResult {
-        taskAttemptRepository.saveVerification(claimed.attempt.id, Verification(Instant.now(clock), changedFiles.size, skip = null, checks))
-    }
-
-    // 검증이 만들거나 고친 파일을 리뷰어가 PR의 것으로 읽지 않게 한다. 치우지 못했으면 리뷰하지 않는다.
-    private fun cleanUp(task: Task) {
+    // 검증이 만들거나 고친 것을 리뷰어가 PR의 것으로 읽지 않게 작업 공간을 새로 만든다. 치우지 못했으면 리뷰하지 않는다.
+    // 바뀐 것을 찾아 치우는 것으로는 모자란다. git은 폴더 안의 .git, submodule의 안, FIFO, 빈 폴더, 읽기 권한을 알려 주지 않는다.
+    // 남은 .git의 설정에 적힌 명령은 리뷰어가 그 폴더에서 git을 부를 때 리뷰어의 container에서 돈다.
+    private fun startOver(claimed: ClaimedTask, fix: TaskFix) {
         try {
-            workspaceManager.discardChangesExcept(task, emptyList())
-            workspaceManager.removeIgnoredFiles(task)
+            outageWaiter.run({ claimed.cancel.isReceived }) { workspaceManager.prepare(claimed.task, fix) }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
+            if (e is FixDroppedException || e is GitHubUnavailableException || e is TaskPreparationException) throw e
             throw TaskPreparationException("검증이 남긴 파일을 치우지 못해 리뷰하지 않았습니다.", e.message.orEmpty(), e)
         }
     }
@@ -84,7 +79,13 @@ class ReviewVerifier(
 
 // 리뷰할 commit에서 서버가 실행한 검증. 모두 통과했거나 폴더가 없어 실행하지 않은 것이다.
 class ReviewChecks(
-    val records: List<CheckRecord>,
+    val checks: List<ReviewCheck>,
     // 실행할 것이 하나도 없었으면 그 이유.
     val skip: CheckSkip?,
+)
+
+class ReviewCheck(
+    val record: CheckRecord,
+    // 검증이 찍은 글의 끝부분. 저장하지 않고 리뷰어에게만 넘긴다.
+    val output: String,
 )

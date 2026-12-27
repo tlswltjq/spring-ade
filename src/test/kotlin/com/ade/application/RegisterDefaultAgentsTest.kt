@@ -89,6 +89,11 @@ class RegisterDefaultAgentsTest(
             assertEquals(first + listOf("Bash(git ls-files *)", "Bash(git status *)", "Bash(git blame *)"), reviewer.profile.allowedTools)
             assertFalse(reviewer.profile.canChangeCode)
             assertEquals(1, agentRepository.findVersions("goal-planner").size)
+
+            // 준 도구를 사람이 다시 뺐다.
+            registerAgent.execute(testAgent(name = "merge-reviewer", resource = "claude-main", allowedTools = first))
+            registerDefaultAgents.execute()
+            assertEquals(3, agentRepository.findVersions("merge-reviewer").size)
         } finally {
             for (table: String in listOf("agent_version where agent_name", "agent where name")) jdbcClient.sql("delete from $table in ('merge-reviewer', 'goal-planner')").update()
         }

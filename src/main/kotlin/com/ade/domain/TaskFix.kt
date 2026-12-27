@@ -72,8 +72,13 @@ enum class FixResult {
     DROPPED,
     // 병합 전 리뷰가 병합해도 된다고 보았다.
     APPROVED,
-    // 병합 전 리뷰가 사람에게 넘겼거나, 끝나지 못했다.
+    // 병합 전 리뷰가 사람에게 넘겼거나, 끝나지 못했다. 끝나지 못한 것의 report는 REVIEW_UNFINISHED로 시작한다.
     HELD,
+    ;
+
+    companion object {
+        const val REVIEW_UNFINISHED = "리뷰를 끝내지 못했다."
+    }
 }
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).

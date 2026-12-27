@@ -30,7 +30,7 @@ class ReadOnlyAgentRegistrar(
 
     // 앞의 버전이 만든 것에 그 뒤에 더한 도구를 준다. 서버를 켤 때 한 번 부른다. 사람이 도구를 고쳤으면 그대로 둔다. 새 버전으로 올린 것을 돌려준다.
     fun addMissingTools(): List<RegisteredAgent> = listOf(AutoMergeWriter.REVIEWER, GoalPlannerRegistrar.PLANNER).mapNotNull { name ->
-        val agent: RegisteredAgent = agentReader.findForTask(name)?.takeIf { it.profile.allowedTools == FIRST_TOOLS } ?: return@mapNotNull null
+        val agent: RegisteredAgent = agentReader.findForTask(name)?.takeIf { it.profile.allowedTools == FIRST_TOOLS && !hadNewTools(name) } ?: return@mapNotNull null
         try {
             agentRegistrar.register(agent.profile.copy(allowedTools = TOOLS), expectedVersion = agent.version)
         } catch (e: AgentRejectedException) {
@@ -39,6 +39,9 @@ class ReadOnlyAgentRegistrar(
             null
         }
     }
+
+    // 준 것을 사람이 다시 뺐으면 또 주지 않는다.
+    private fun hadNewTools(name: String): Boolean = agentReader.readVersions(name).any { it.profile.allowedTools.containsAll(TOOLS) }
 
     companion object {
         // 처음에 주던 것.

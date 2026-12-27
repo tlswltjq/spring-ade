@@ -39,15 +39,16 @@ class TaskChecks(
         // 작업의 실패 이유는 1000자까지 저장한다. 명령과 이유를 적을 자리를 남긴다.
         private const val MAX_OUTPUT_LENGTH = 700
         private const val MAX_COMMAND_LENGTH = 150
-        private const val MAX_PASSED_OUTPUT_LENGTH = 3000
 
         // 실패를 사람에게 알리는 글.
         fun describe(message: String, run: CheckRun, failed: CheckResult): String =
             "$message ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${failed.reason}\n${CheckOutput(failed.output).summary(MAX_OUTPUT_LENGTH)}"
 
-        // 통과했거나 실행하지 않은(null) 검증의 기록.
-        fun recordOf(run: CheckRun, result: CheckResult?): CheckRecord =
-            if (result == null) CheckRecord(run.directory, run.command, CheckOutcome.SKIPPED)
-            else CheckRecord(run.directory, run.command, CheckOutcome.PASSED, output = CheckOutput(result.output).summary(MAX_PASSED_OUTPUT_LENGTH))
+        // 실행한 검증의 기록. 폴더가 없어 실행하지 않았으면 result가 null이다.
+        fun recordOf(run: CheckRun, result: CheckResult?): CheckRecord = when {
+            result == null -> CheckRecord(run.directory, run.command, CheckOutcome.SKIPPED)
+            result.passed -> CheckRecord(run.directory, run.command, CheckOutcome.PASSED)
+            else -> CheckRecord(run.directory, run.command, CheckOutcome.FAILED, result.reason)
+        }
     }
 }

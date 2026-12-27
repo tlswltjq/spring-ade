@@ -23,8 +23,6 @@ class CheckRecord(
     val outcome: CheckOutcome,
     // 통과하지 못했거나 실행하지 못한 이유. 예: exit 1
     val reason: String? = null,
-    // 통과한 검증이 찍은 글의 끝부분. 실행하지 않았거나, 이것을 남기기 전의 기록이면 없다. 통과하지 못한 것의 출력은 시도에 있다(AttemptRecord.checkFailure).
-    val output: String? = null,
 )
 
 enum class CheckOutcome {

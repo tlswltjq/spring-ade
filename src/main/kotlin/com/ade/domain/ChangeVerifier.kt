@@ -92,7 +92,7 @@ class ChangeVerifier(
             return null
         }
         if (failed != null) {
-            val record: Verification = recordOf(changedFiles, runs, done + CheckRecord(failed.run.directory, failed.run.command, CheckOutcome.FAILED, failed.result.reason))
+            val record: Verification = recordOf(changedFiles, runs, done + TaskChecks.recordOf(failed.run, failed.result))
             if (noChange != null) {
                 transactionTemplate.executeWithoutResult { taskAttemptRepository.saveVerification(claimed.attempt.id, record) }
                 return VerifiedResult(noChange.conclude(done, TaskChecks.describe("", failed.run, failed.result).trim()))

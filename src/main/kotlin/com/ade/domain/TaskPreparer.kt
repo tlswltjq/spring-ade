@@ -43,7 +43,7 @@ class TaskPreparer(
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
-            val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix.headCommit)
+            val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix)
             return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n${mergeReviewPromptWriter.writeChecks(checks)}", claimed.cancel)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.

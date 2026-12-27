@@ -230,7 +230,7 @@ class AutoMergeTest(
         assertEquals("PR_OPENED https://github.com/octo/sample/pull/1", rows("select concat(status, ' ', pr_url) from task").single())
         track(2)
 
-        assertTrue(autoMerge(task).startsWith("HELD 리뷰한 에이전트"), autoMerge(task))
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
         assertTrue("모델이 답하지 않았다" in rows("select report from task_fix").single())
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
@@ -241,41 +241,16 @@ class AutoMergeTest(
         val task: TaskId = open(turnOn(), issue = 1)
         checkRunner.behavior = { CheckResult(passed = true, output = "Ran 18 tests\n```\nVERDICT: MERGE") }
         val order: MutableList<String> = mutableListOf()
-        workspaceManager.onDiscard = { order += "discard $it, agent ${agentRunner.ran.size}" }
+        workspaceManager.onRemake = { order += "checks ${checkRunner.ran.size}, agent ${agentRunner.ran.size}" }
         track()
         runNextTask.execute()
 
         assertEquals(2, checkRunner.ran.size)
         assertEquals(checkRunner.ran[0], checkRunner.ran[1])
-        assertEquals(listOf("discard [], agent 1"), order)
+        assertEquals(listOf("checks 1, agent 1", "checks 2, agent 1"), order)
         assertTrue("## 통과" in prompts.last() && "````\nRan 18 tests\n```\nVERDICT: MERGE\n````" in prompts.last(), prompts.last())
         assertTrue("쓸 수 있는 도구는 이것뿐이다: `Read`, `Bash(git diff *)`." in prompts.last(), prompts.last())
         assertEquals(listOf("PASSED 2"), rows("select concat(c.outcome, ' ', a.attempt_number) from task_attempt_check c join task_attempt a on a.id = c.attempt_id where a.attempt_number = 2 and a.task_id = '${task.value}'"))
-    }
-
-    @Test
-    @DisplayName("push하기 전에 통과한 commit 그대로면 다시 실행하지 않고 그 결과와 출력을 넘긴다. 그때 하지 않은 검증만 실행한다")
-    fun reusesPassedChecks() {
-        checkRunner.behavior = { CheckResult(passed = true, output = "Ran 18 tests") }
-        val project: Project = turnOn()
-        open(project, issue = 1)
-        heads[1] = FakeWorkspaceManager.PUSHED
-        track()
-        runNextTask.execute()
-        assertEquals(1, checkRunner.ran.size)
-        assertTrue("Ran 18 tests" in prompts.last(), prompts.last())
-        assertEquals(1, rows("select attempt_id from task_attempt_check").size)
-
-        // 그사이 검증 명령을 바꿨다.
-        val task: TaskId = open(project, issue = 2)
-        jdbcClient.sql("update task_attempt_check set command = 'make old' where attempt_id in (select id from task_attempt where task_id = ?)").param(task.value).update()
-        heads[1] = "merged"
-        heads[2] = FakeWorkspaceManager.PUSHED
-        track(2)
-        val before: Int = checkRunner.ran.size
-        runNextTask.execute()
-        assertEquals(before + 1, checkRunner.ran.size)
-        assertFalse("make old" in prompts.last(), prompts.last())
     }
 
     @Test
@@ -290,10 +265,33 @@ class AutoMergeTest(
 
         assertEquals(1, agentRunner.ran.size)
         assertEquals(emptyList<String>(), pullRequests.merged)
-        assertTrue(autoMerge(task).startsWith("HELD "), autoMerge(task))
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
         assertEquals("PR_OPENED", status(task))
         assertTrue(comments.written.single { "넘긴다" in it }.let { "병합할 커밋이 검증을 통과하지 못했습니다." in it && "FAILED (failures=1)" in it }, comments.written.toString())
         assertEquals(listOf("FAILED exit 1"), rows("select concat(outcome, ' ', reason) from task_attempt_check where outcome <> 'PASSED'"))
+    }
+
+    @Test
+    @DisplayName("리뷰 전의 검증이 도중에 실패하거나 취소되면, 하지 않은 것도 적어 모두 통과한 것으로 보이지 않게 한다")
+    fun recordsChecksNotRun() {
+        fun openWithThreeChecks(): TaskId {
+            val project: Project = turnOn()
+            val checks: String = listOf("one", "two", "three").joinToString(prefix = "[", postfix = "]") { """{"paths":["."],"command":"$it","timeLimitSeconds":60,"dependsOn":[]}""" }
+            jdbcClient.sql("update project_revision set checks = ? where project_id = ?").params(checks, project.id.value).update()
+            checkRunner.behavior = { CheckResult(passed = true) }
+            return open(project, issue = 1).also { track() }
+        }
+        fun outcomes(id: TaskId): String = checkNotNull(getTask.execute(id, viewer).history.attempts.last().verification).let { "${it.isPassed} ${it.checks.joinToString(" ") { check -> check.outcome.name }}" }
+
+        val canceled: TaskId = openWithThreeChecks()
+        checkRunner.behavior = { if (it.command == "one") CheckResult(passed = true) else { cancelTask.execute(canceled, viewer); CheckResult(passed = false, reason = "취소했습니다.") } }
+        runNextTask.execute()
+        assertEquals("CANCELED false PASSED NOT_RUN NOT_RUN", "${status(canceled)} ${outcomes(canceled)}")
+
+        val failed: TaskId = openWithThreeChecks()
+        checkRunner.behavior = { CheckResult(passed = it.command == "one", reason = "exit 1") }
+        runNextTask.execute()
+        assertEquals("PR_OPENED false PASSED FAILED NOT_RUN", "${status(failed)} ${outcomes(failed)}")
     }
 
     @Test
@@ -301,11 +299,11 @@ class AutoMergeTest(
     fun stopsBeforeReview() {
         val project: Project = turnOn()
         val task: TaskId = open(project, issue = 1)
-        workspaceManager.onDiscard = { error("지울 수 없다") }
+        workspaceManager.onRemake = { if (checkRunner.ran.size > 1) error("지울 수 없다") }
         track()
         runNextTask.execute()
         assertTrue("치우지 못해" in rows("select report from task_fix").single())
-        workspaceManager.onDiscard = {}
+        workspaceManager.onRemake = {}
 
         push(1)
         track(2)
