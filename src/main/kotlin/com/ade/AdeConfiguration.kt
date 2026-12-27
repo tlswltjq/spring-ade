@@ -25,6 +25,7 @@ import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
+import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
 import java.time.Instant
@@ -126,6 +127,10 @@ class AdeConfiguration {
         id = requireNotNull(properties.app.id) { "ade.app.id에 GitHub App의 숫자 id를 적어야 합니다." }.also { require(it > 0) { "ade.app.id는 0보다 커야 합니다." } },
         privateKey = readPrivateKey(requireNotNull(properties.app.privateKeyPath) { "ade.app.private-key-path에 GitHub App의 private key 파일을 적어야 합니다." }),
     )
+
+    @Bean
+    @ConditionalOnAppMode
+    fun webhookSecret(properties: AdeProperties): WebhookSecret = WebhookSecret(properties.app.webhookSecret?.ifBlank { null })
 
     @Bean
     @ConditionalOnWorker

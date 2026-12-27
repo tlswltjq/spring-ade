@@ -16,6 +16,7 @@ import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.InvalidWebhookException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
@@ -27,6 +28,8 @@ import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
+import com.ade.domain.WebhookDisabledException
+import com.ade.domain.WebhookSignatureException
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -89,6 +92,12 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
+    // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
+    WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),
+    WEBHOOK_TOO_LARGE("ADE-048", HttpStatus.CONTENT_TOO_LARGE, "webhook이 너무 큽니다."),
+    INVALID_WEBHOOK("ADE-049", HttpStatus.BAD_REQUEST, "GitHub의 webhook이 아닙니다. X-GitHub-Event와 X-GitHub-Delivery가 있고 본문이 JSON이어야 합니다."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -127,6 +136,10 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is WebhookDisabledException -> WEBHOOK_DISABLED
+            is WebhookSignatureException -> WEBHOOK_SIGNATURE_INVALID
+            is WebhookTooLargeException -> WEBHOOK_TOO_LARGE
+            is InvalidWebhookException -> INVALID_WEBHOOK
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
