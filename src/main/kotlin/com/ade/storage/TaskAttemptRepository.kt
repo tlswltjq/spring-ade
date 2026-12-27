@@ -184,5 +184,6 @@ class TaskAttemptRepository(
         fixNumber = entity.fixNumber,
         verification = verification,
         pushedCommit = entity.pushedCommit,
+        isUnused = entity.limitUsd?.signum() == 0,
     )
 }

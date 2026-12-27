@@ -110,7 +110,7 @@ class TaskClaimer(
     // goal은 이 작업이 상한을 따를 Goal이다. 없을 수 있다.
     private fun claim(queued: Task, goal: Goal?, openSignal: () -> CancelSignal): Claim {
         val last: AttemptRecord? = taskAttemptRepository.findAll(queued.id).lastOrNull()
-        if (last?.isReusableFor(queued) == true && workspaceManager.exists(queued)) {
+        if (last != null && workspaceManager.hasResult(queued, last)) {
             // agent는 다시 실행하지 않으므로 에이전트를 고르거나 자원을 예약하지 않는다.
             val finished = TaskAttempt(last.id, queued.id, last.number, last.startedAt, last.fixNumber)
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
