@@ -478,3 +478,15 @@ ol.choices { list-style: decimal; }
 @container (min-width: 900px) {
   .detail { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 }
+
+/* 충돌의 비교. 넓으면 양쪽을 나란히 두고, 좁으면 위아래로 쌓는다. */
+.compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+.compare + details { margin: 8px 0 20px; }
+.compare h4 { font-size: 13px; color: var(--sub); }
+.box .compare .hint { margin: 6px 0; }
+.box > pre { margin: 8px 0; }
+/* 한 번 누르면 초안 전체가 골라진다. */
+.draft { user-select: all; }
+pre .only { background: var(--good-bg); }
+pre .gone { background: var(--critical-bg); }
+@container (min-width: 700px) { .compare { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

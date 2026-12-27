@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|Conflict, ${conflict.repo} #${conflict.issue}|, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="conflict" type="com.ade.api.ui.ConflictPage"*/-->
+<main>
+  <p class="crumb"><a id="repo" th:href="${conflict.repoHref}" th:text="${conflict.repo}">owner/name</a> / <a id="task" th:href="@{/ui/tasks/{id}(id=${conflict.id})}" th:text="|#${conflict.issue}${conflict.title != null ? ' ' + conflict.title : ''}${conflict.scope != null ? ' ' + conflict.scope : ''}|">#12 로그인 고치기</a></p>
+  <div class="title">
+    <h1>Conflict</h1>
+    <a id="pull-request" th:if="${conflict.pullRequest != null}" th:href="${conflict.pullRequest.href}" target="_blank" rel="noreferrer" th:text="${conflict.pullRequest.label}">PR #1</a>
+    <a id="issue" th:href="${conflict.issueHref}" target="_blank" rel="noreferrer" th:text="|Issue #${conflict.issue}|">Issue #12</a>
+  </div>
+
+  <section class="now" th:classappend="|tone-${conflict.tone}|" aria-labelledby="now">
+    <h2 id="now" th:text="${conflict.heading}">어느 쪽의 내용을 남길지 정해 주세요</h2>
+    <ul class="choices" th:unless="${conflict.facts.isEmpty()}"><li th:each="fact : ${conflict.facts}" th:text="${fact}">PR #1과 main이 파일 1개에서 부딪힙니다: README.md</li></ul>
+    <p id="recommendation" th:if="${conflict.recommendation != null}"><strong th:text="${conflict.recommendation}">main 쪽을 남기고 PR을 닫는 것을 추천합니다.</strong></p>
+    <p class="go" th:if="${conflict.asked}"><a id="answer" class="button primary" th:href="@{/ui/tasks/{id}(id=${conflict.id})}">Answer</a></p>
+    <p class="go" th:if="${conflict.choices.isEmpty() and conflict.pullRequest != null and !conflict.asked}"><a id="open-pull-request" class="button" th:href="${conflict.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|Open ${conflict.pullRequest.label}|">Open PR #1</a></p>
+  </section>
+
+  <section th:unless="${conflict.choices.isEmpty()}">
+    <h2>Options</h2>
+    <div class="box" th:each="choice : ${conflict.choices}">
+      <div class="card-head"><h3 th:text="${choice.title}">Keep main</h3> <span class="badge tone-good" th:if="${choice.recommended}">Recommended</span></div>
+      <p th:each="result : ${choice.results}" th:text="${result}">PR에만 있는 이 변경이 사라집니다.</p>
+      <ul class="choices" th:unless="${choice.lost.isEmpty()}"><li th:each="lost : ${choice.lost}" th:text="${lost}">README.md: PR에만 있는 줄 1개</li></ul>
+      <p class="muted" th:each="note : ${choice.notes}" th:text="${note}">PR을 닫아도 이슈(#12)는 바뀌지 않습니다.</p>
+      <th:block th:if="${choice.draft != null}">
+        <h4>PR에 쓸 댓글의 초안</h4>
+        <pre id="draft" class="draft" th:text="${choice.draft}">/ade 충돌을 풀어 줘</pre>
+      </th:block>
+      <pre th:if="${choice.commands != null}" th:id="|commands-${choice.id}|" th:text="${choice.commands}">git merge origin/main</pre>
+      <p class="after"><a class="button" th:id="|open-${choice.id}|" th:href="${conflict.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|Open ${conflict.pullRequest.label}|">Open PR #1</a></p>
+    </div>
+  </section>
+
+  <section th:unless="${conflict.files.isEmpty()}">
+    <h2>Conflicting files</h2>
+    <p class="muted">+는 그쪽에만 있는 줄입니다.</p>
+    <article class="box" th:each="file : ${conflict.files}" th:id="|file-${file.number}|">
+      <div class="card-head"><h3 th:text="${file.path}">README.md</h3></div>
+      <p><span th:text="${file.summary}">양쪽이 같은 곳을 다르게 고쳤습니다.</span>
+        <a th:if="${file.baseHref != null}" th:id="|file-${file.number}-base|" th:href="${file.baseHref}" target="_blank" rel="noreferrer" th:text="|${conflict.base} file|">main file</a>
+        <th:block th:if="${file.baseHref != null and file.headHref != null}">/</th:block>
+        <a th:if="${file.headHref != null}" th:id="|file-${file.number}-head|" th:href="${file.headHref}" target="_blank" rel="noreferrer">PR file</a></p>
+      <p th:if="${file.hidden != null}" th:text="${file.hidden}">글이 아닌 파일이라 내용을 보여 줄 수 없습니다.</p>
+      <pre th:if="${file.detail != null}" th:id="|file-${file.number}-detail|" th:text="${file.detail}">CONFLICT (rename/delete)</pre>
+      <th:block th:each="region : ${file.regions}">
+        <div class="compare">
+          <div>
+            <h4 th:text="${conflict.base}">main</h4>
+            <th:block th:replace="~{ui/conflict :: lines(${region.base}, |base-${region.id}|)}"></th:block>
+            <p class="hint" th:text="${region.baseNote}">이쪽에만 있는 줄 1개는 PR 쪽만 남기면 사라집니다.</p>
+          </div>
+          <div>
+            <h4>PR</h4>
+            <th:block th:replace="~{ui/conflict :: lines(${region.head}, |head-${region.id}|)}"></th:block>
+            <p class="hint" th:text="${region.headNote}">모두 main 쪽에도 있습니다.</p>
+          </div>
+        </div>
+        <details th:id="|before-${region.id}|"><summary>Before both changes</summary><th:block th:replace="~{ui/conflict :: lines(${region.ancestor}, |ancestor-${region.id}|)}"></th:block></details>
+      </th:block>
+      <p class="muted" th:if="${file.omittedRegions > 0}" th:text="|부딪힌 곳이 ${file.omittedRegions}개 더 있습니다. GitHub에서 확인해 주세요.|">부딪힌 곳이 3개 더 있습니다.</p>
+      <th:block th:if="${file.patch != null}">
+        <h4 th:text="${file.patchLabel}">이 파일에서 부딪히지 않은 PR의 변경</h4>
+        <th:block th:replace="~{ui/conflict :: lines(${file.patch}, |patch-${file.number}|)}"></th:block>
+      </th:block>
+    </article>
+    <p class="muted" th:if="${conflict.omittedFiles > 0}" th:text="|부딪힌 파일이 ${conflict.omittedFiles}개 더 있습니다. GitHub에서 확인해 주세요.|">부딪힌 파일이 3개 더 있습니다.</p>
+  </section>
+
+  <section th:unless="${conflict.others.isEmpty()}">
+    <h2>Only in this PR</h2>
+    <p class="muted" th:text="|부딪히지 않았지만 PR을 병합해야 ${conflict.base}에 들어가는 파일입니다.|">부딪히지 않았지만 PR을 병합해야 main에 들어가는 파일입니다.</p>
+    <details class="attempt" th:each="file : ${conflict.others}" th:id="|other-${file.number}|">
+      <summary><strong th:text="${file.path}">docs/new.md</strong> <span class="muted" th:text="${file.label}">PR이 더한 파일</span></summary>
+      <div class="body">
+        <p th:if="${file.previousPath != null}" th:text="|전의 이름은 ${file.previousPath}입니다.|">전의 이름은 docs/old.md입니다.</p>
+        <p th:if="${file.hidden != null}" th:text="${file.hidden}">글이 아닌 파일이라 내용을 보여 줄 수 없습니다.</p>
+        <th:block th:if="${file.patch != null}"><th:block th:replace="~{ui/conflict :: lines(${file.patch}, |other-patch-${file.number}|)}"></th:block></th:block>
+        <p th:if="${file.href != null}"><a th:id="|other-${file.number}-head|" th:href="${file.href}" target="_blank" rel="noreferrer">PR file</a></p>
+      </div>
+    </details>
+    <p class="muted" th:if="${conflict.omittedOthers > 0}" th:text="|파일이 ${conflict.omittedOthers}개 더 있습니다. GitHub에서 확인해 주세요.|">파일이 3개 더 있습니다.</p>
+  </section>
+
+  <section th:unless="${conflict.merged.isEmpty()}">
+    <h2>Merged for the same issue</h2>
+    <ul class="steps">
+      <li th:each="merged : ${conflict.merged}"><div><a th:id="|merged-${merged.taskId}|" th:href="${merged.href}" target="_blank" rel="noreferrer" th:text="|PR #${merged.number}|">PR #2</a> <span class="scope" th:if="${merged.scope != null}" th:text="${merged.scope}">auth</span> <time class="muted" th:if="${merged.at != null}" th:title="${merged.at.full}" th:text="|${merged.at.adverb} 병합|">3일 전에 병합</time></div> <a th:id="|merged-task-${merged.taskId}|" th:href="@{/ui/tasks/{id}(id=${merged.taskId})}">View task</a></li>
+    </ul>
+  </section>
+
+  <section th:unless="${conflict.landed.isEmpty()}">
+    <h2 th:text="|Merged into ${conflict.base} since|">Merged into main since</h2>
+    <p class="muted" th:text="|PR이 갈라져 나온 뒤 ${conflict.base}에 들어와 부딪힌 파일을 바꾼 것입니다.|">PR이 갈라져 나온 뒤 main에 들어와 부딪힌 파일을 바꾼 것입니다.</p>
+    <ul class="steps">
+      <li th:each="landed : ${conflict.landed}"><div><strong th:text="${landed.title}">소개를 넣는다</strong> <span class="line" th:text="${landed.paths}">README.md</span></div> <span><a th:id="|landed-${landed.id}|" th:href="${landed.href}" target="_blank" rel="noreferrer" th:text="${landed.label}">PR #2</a> <time class="muted" th:title="${landed.at.full}" th:text="${landed.at.text}">3일 전</time></span></li>
+    </ul>
+    <p class="muted" th:if="${conflict.moreLanded}">더 있을 수 있습니다. GitHub에서 확인해 주세요.</p>
+  </section>
+
+  <section th:if="${conflict.compared != null}">
+    <h2>Compared commits</h2>
+    <dl class="facts">
+      <div><dt th:text="${conflict.base}">main</dt><dd><a id="base-commit" th:href="${conflict.compared.base.href}" target="_blank" rel="noreferrer"><code th:text="${conflict.compared.base.label}">abc1234</code></a></dd></div>
+      <div><dt>PR</dt><dd><a id="head-commit" th:href="${conflict.compared.head.href}" target="_blank" rel="noreferrer"><code th:text="${conflict.compared.head.label}">def5678</code></a></dd></div>
+      <div><dt>Common ancestor</dt><dd><a id="ancestor-commit" th:href="${conflict.compared.ancestor.href}" target="_blank" rel="noreferrer"><code th:text="${conflict.compared.ancestor.label}">0123456</code></a></dd></div>
+      <div><dt>Compared</dt><dd><time th:title="${conflict.compared.at.full}" th:text="${conflict.compared.at.text}">3분 전</time></dd></div>
+      <div><dt>Last checked</dt><dd><time th:title="${conflict.compared.checked.full}" th:text="${conflict.compared.checked.text}">방금</time></dd></div>
+    </dl>
+  </section>
+</main>
+<!--/* 줄마다 표시를 붙인 글. 위에서 쓴다. */-->
+<th:block th:fragment="lines(text, id)">
+  <p class="muted" th:if="${text.lines.isEmpty() and text.omittedLines == 0}">이쪽에는 아무것도 없습니다.</p>
+  <pre th:unless="${text.lines.isEmpty()}" th:id="${id}"><span th:each="line : ${text.lines}" th:class="${line.mark}" th:text="${line.text}">+ 소개</span></pre>
+  <p class="muted" th:if="${text.omittedLines > 0}" th:text="|${text.omittedLines}줄을 더 넣지 않았습니다. GitHub에서 확인해 주세요.|">20줄을 더 넣지 않았습니다.</p>
+</th:block>
+</body>
+</html>

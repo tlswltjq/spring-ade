@@ -28,10 +28,7 @@ class GitRevertBranches(
             throw e
         }
         val base: String = clones.git.run(clone, "rev-parse", fetched).trim()
-        // 모르는 option을 넣은 git은 129로 끝나 서버를 멈추는 신호와 가릴 수 없다. 먼저 본다.
-        val version: MatchResult? = VERSION.find(clones.git.run(clone, "version"))
-        val (major: Int, minor: Int) = version?.destructured?.toList()?.map { it.toInt() } ?: listOf(0, 0)
-        if (major * 100 + minor < 240) return@locking RevertPush.Failed("ADE 서버의 git이 2.40보다 낮습니다.")
+        if (!clones.canMergeTrees()) return@locking RevertPush.Failed("ADE 서버의 git이 2.40보다 낮습니다.")
         // 병합 commit의 첫 부모가 병합하기 전의 기준 branch다. 하나로 합친(squash) commit도 같다.
         // 병합한 뒤에서 앞으로 가는 변경을 지금의 기준 branch에 합친다. git revert와 같은 계산이다.
         val merged: CommandOutput = try {
@@ -64,7 +61,6 @@ class GitRevertBranches(
 
     companion object {
         private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=$SERVER_EMAIL")
-        private val VERSION = Regex("(\\d+)\\.(\\d+)")
 
         // git merge-tree가 충돌했을 때의 exit code.
         private const val CONFLICTED = 1

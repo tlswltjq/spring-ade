@@ -14,6 +14,9 @@ import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
+import com.ade.domain.ComparedChanges
+import com.ade.domain.ComparedCommits
+import com.ade.domain.ConflictComparisons
 import com.ade.domain.ContainerOwner
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
@@ -81,6 +84,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeRevertBranches(): FakeRevertBranches = FakeRevertBranches()
+
+    @Bean
+    @Primary
+    fun fakeConflictComparisons(): FakeConflictComparisons = FakeConflictComparisons()
 
     @Bean
     @Primary
@@ -330,6 +337,34 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
 
     companion object {
         val CURRENT_TIME: Instant = Instant.parse("2026-01-02T03:04:05Z")
+    }
+}
+
+class FakeConflictComparisons : ConflictComparisons {
+    // 견준 두 commit. 견준 차례대로다.
+    val compared: MutableList<ComparedCommits> = CopyOnWriteArrayList()
+
+    @Volatile
+    lateinit var commits: (Task) -> ComparedCommits
+
+    @Volatile
+    lateinit var compare: (Task) -> ComparedChanges
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        compared.clear()
+        commits = { ComparedCommits(base = "d".repeat(40), head = FakePullRequests.HEAD) }
+        compare = { ComparedChanges("e".repeat(40), emptyList(), 0, emptyList(), 0, emptyList(), moreLanded = false, contained = false) }
+    }
+
+    override fun readCommits(task: Task): ComparedCommits = commits.invoke(task)
+
+    override fun compare(task: Task, commits: ComparedCommits): ComparedChanges {
+        compared += commits
+        return compare.invoke(task)
     }
 }
 

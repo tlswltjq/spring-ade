@@ -92,6 +92,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
 | 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합(`PullRequestTracker`) | 1분마다 |
+| 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -121,6 +122,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - PR이 끝났거나 branch가 바뀌었으면 `FixDroppedException`으로 그만두고 `PR_OPENED`로 돌아간다. 실패가 아니다.
 
 충돌한 PR은 `GitWorkspaceManager`가 기준 branch의 최신 commit에 PR을 합친 작업 공간을 만든다. 충돌한 곳이 표시된 처음 상태는 commit으로 만들어 clone의 `refs/ade/merges/<작업 id>`에 둔다. 서버를 다시 켜도, 검증이 실패해 이어 고쳐도 이것을 보고 합치던 것을 안다. 작업 공간의 HEAD는 기준 branch의 commit이라, 바뀐 파일(`changedFiles`)이 곧 PR이 새 기준 branch와 다른 파일이다. 처음 상태에서 달라진 것이 없으면 답만 한 것으로 본다. push할 때는 PR의 commit과 기준 branch의 commit을 부모로 하는 commit 하나를 만든다. 표시가 남았는지는 `ChangeVerifier`가 검증하기 전에 본다.
+
+사람이 고르기 전에 볼 비교는 `ConflictComparer`가 만들어 `conflict_comparison`에 적는다. 충돌은 `PullRequestTracker`가 알아채고, 비교는 다른 thread에서 해 PR을 따라가는 일을 늦추지 않는다. `GitConflictComparisons`가 clone 안에서 `git merge-tree`로 합쳐 볼 뿐 작업 공간도 branch도 바꾸지 않는다. PR과 기준 branch의 마지막 commit이 바뀌면 새로 견주고, 같은 두 commit에서 실패한 것은 세 번까지만 해 본다. 화면(`ConflictPage`)은 DB만 읽고, 적힌 PR commit이 지금과 다르면 쓰지 않는다.
 
 같은 일을 두 번 하지 않게 하는 것은 셋이다.
 
