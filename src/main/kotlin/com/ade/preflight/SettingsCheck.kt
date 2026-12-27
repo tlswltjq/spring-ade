@@ -80,7 +80,7 @@ class SettingsCheck(
         if (properties.mode == AdeMode.APP) LoginConfiguration().problems(properties).map { fail(it, "docs/running.md의 \"GitHub App으로 켜기\"를 보고 ade-local.yml의 ade.app을 고칩니다.") } else emptyList()
 
     private fun others(): List<Finding> = listOfNotNull(
-        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },
+        problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { inquiryPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
     ).plus(INTERVALS.filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (null in AdeConfiguration().defaultAgents(properties).repositoriesByTaskAgent) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()

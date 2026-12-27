@@ -1,8 +1,6 @@
 package com.ade.application
 
 import com.ade.domain.AutoMergeReader
-import com.ade.domain.InquiryDesk
-import com.ade.domain.InquirySubject
 import com.ade.domain.IssueTitles
 import com.ade.domain.ProjectGate
 import com.ade.domain.PullRequestReader
@@ -26,7 +24,6 @@ class GetTask(
     private val pullRequestReader: PullRequestReader,
     private val taskFixReader: TaskFixReader,
     private val autoMergeReader: AutoMergeReader,
-    private val inquiryDesk: InquiryDesk,
     private val issueTitles: IssueTitles,
     private val projectGate: ProjectGate,
 ) {
@@ -35,8 +32,7 @@ class GetTask(
         recordAccess.requireVisible(viewer, id)
         val history: TaskHistory = taskReader.readHistory(id)
         return TaskDetail(
-            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task),
-            inquiryDesk.findAll(InquirySubject.OfTask(id)), issueTitles.findAll(listOf(history.task))[id], projectGate.findHold(history.task.repository),
+            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id], projectGate.findHold(history.task.repository),
         )
     }
 }

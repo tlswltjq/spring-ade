@@ -23,6 +23,8 @@ enum class FailureCause {
     CHECK_FAILED,
     // 검증을 실행하지 못했다.
     CHECK_NOT_RUN,
+    // 사람에게 물을 수 있는 횟수를 다 썼는데 정하지 못한 것이 남았다.
+    QUESTIONS,
     // push하면 안 되는 것이 들었거나 GitHub가 push를 거절했다.
     PUSH_REJECTED,
     // push하지 못했다.

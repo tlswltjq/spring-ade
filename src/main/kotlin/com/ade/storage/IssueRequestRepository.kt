@@ -49,7 +49,7 @@ class IssueRequestRepository(
         jdbcClient.sql("update issue_watch set read_until = ? where repo = ?").params(readUntil.toDateTime(), repo).update()
     }
 
-    // 작업을 맡겼으면 taskId, 분석을 맡겼으면 analysisId가 있다. 맡지 못했으면 둘 다 없다.
+    // 작업을 맡겼으면 taskId, 분석을 맡겼으면 analysisId가 있다. 맡지 못했거나 질문에 답한 것이면 둘 다 없다.
     fun append(repository: RepositoryRef, commentUrl: String, createdAt: Instant, taskId: TaskId? = null, analysisId: AnalysisId? = null) {
         jdbcClient.sql("insert into issue_request (comment_url, project_id, task_id, analysis_id, created_at) values (:url, :project, :task, :analysis, :createdAt)")
             .param("url", commentUrl).param("project", repository.projectId?.value).param("task", taskId?.value).param("analysis", analysisId?.value).param("createdAt", createdAt.toDateTime()).update()

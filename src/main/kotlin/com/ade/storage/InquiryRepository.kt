@@ -64,10 +64,17 @@ class InquiryRepository(
         jdbcClient.sql("$SELECT where q.status = 'OPEN' and ${ProjectSql.visible("q", workspaceId)} order by q.asked_at, q.id").param("workspace", workspaceId?.value)
             .query { row, _ -> toInquiry(row) }.list()
 
-    // 답을 적는 트랜잭션 안에서 부른다. 다른 트랜잭션이 방금 닫은 것도 보게 잠그고 읽는다.
-    fun hasOpen(subject: InquirySubject): Boolean =
-        jdbcClient.sql("select id from inquiry $BY_SUBJECT $OPEN_OF_SUBJECT for update").params(subject.kind.name, subject.id)
-            .query(Long::class.java).list().isNotEmpty()
+    // 그 작업이 지금 맡은 일(Task.fixNumber)을 하며 물은 수. 사람이 마지막으로 다시 맡긴 뒤의 것만 센다(TaskRepository.restartBudget).
+    fun countAsked(taskId: TaskId): Int = jdbcClient.sql(
+        "select count(*) from inquiry q join task_attempt a on a.id = q.attempt_id join task t on t.id = a.task_id " +
+            "where t.id = ? and a.fix_number = t.fix_number and a.attempt_number > t.budget_after_attempt",
+    ).param(taskId.value).query(Int::class.java).single()
+
+    // 답하거나 거두는 트랜잭션 안에서 부른다. 다른 트랜잭션이 방금 닫은 것도 보게 잠그고 읽는다.
+    // index를 정해 주지 않으면 MySQL이 status의 index를 골라 다른 작업의 열린 질문까지 잠그고, 함께 답하는 둘이 서로를 기다린다.
+    fun lockOpen(subject: InquirySubject): List<InquiryId> =
+        jdbcClient.sql("select id from inquiry force index (ix_inquiry_subject) where subject_kind = ? and subject_id = ? and status = 'OPEN' order by id for update").params(subject.kind.name, subject.id)
+            .query(Long::class.java).list().filterNotNull().map { InquiryId(it) }
 
     // 잠그고 열려 있는 것을 확인한 뒤에 부른다.
     fun answer(id: InquiryId, answer: InquiryAnswer) {
@@ -76,9 +83,9 @@ class InquiryRepository(
         check(updated == 1) { "열려 있지 않은 질문입니다: ${id.label}" }
     }
 
-    fun withdraw(subject: InquirySubject, closedAt: Instant) {
-        jdbcClient.sql("update inquiry $BY_SUBJECT set status = 'WITHDRAWN', closed_at = ? $OPEN_OF_SUBJECT")
-            .params(closedAt.toDateTime(), subject.kind.name, subject.id).update()
+    fun withdraw(ids: List<InquiryId>, closedAt: Instant) {
+        if (ids.isEmpty()) return
+        jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = :now where id in (:ids) and status = 'OPEN'").param("now", closedAt.toDateTime()).param("ids", ids.map { it.value }).update()
     }
 
     private fun toInquiry(row: ResultSet) = Inquiry(
@@ -107,10 +114,6 @@ class InquiryRepository(
     }
 
     companion object {
-        // 그것이 물은 열린 질문. 잠글 때만 쓴다. index를 정해 주지 않으면 MySQL이 status의 index를 골라 다른 작업의 열린 질문까지 잠그고, 함께 답하는 둘이 서로를 기다린다.
-        private const val BY_SUBJECT = "force index (ix_inquiry_subject)"
-        private const val OPEN_OF_SUBJECT = "where subject_kind = ? and subject_id = ? and status = 'OPEN'"
-
         // 저장소의 이름은 물을 때의 것이 아니라 지금의 것이다. 잠글 때 다른 table까지 잠그지 않게 join하지 않는다.
         private const val SELECT =
             "select q.*, coalesce((select named.full_name from project owner join github_repository named on named.id = owner.repository_id where owner.id = q.project_id), q.repo) as name from inquiry q"

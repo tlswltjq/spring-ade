@@ -95,8 +95,6 @@ class TaskDetail(
     val fixes: List<TaskFix>,
     // 자동 병합을 켠 프로젝트의 PR이거나 서버가 병합했으면 있다.
     val autoMerge: AutoMergeState?,
-    // 사람에게 물은 것. 물은 차례다.
-    val inquiries: List<Inquiry>,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
     val title: String?,
     // 프로젝트가 일을 맡지 않는 이유. 맡고 있으면 없다.

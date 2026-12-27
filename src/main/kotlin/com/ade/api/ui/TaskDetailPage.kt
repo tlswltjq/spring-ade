@@ -74,7 +74,7 @@ class TaskDetailPage(
     companion object {
         fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskDetailPage = with(detail.history.task) {
             val pullRequest: PullRequestDetail? = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times, detail.hold) }
-            val (open: List<Inquiry>, past: List<Inquiry>) = detail.inquiries.sortedBy { it.id.value }.partition { it.status == InquiryStatus.OPEN }
+            val (open: List<Inquiry>, past: List<Inquiry>) = detail.history.inquiries.sortedBy { it.id.value }.partition { it.status == InquiryStatus.OPEN }
             // 옮기지 않은 기록은 볼 수만 있다(RecordAccess).
             val changeable: Boolean = detail.hold != ProjectHold.NOT_MIGRATED
             val waits: Boolean = status == TaskStatus.QUEUED && detail.end == null
@@ -110,7 +110,7 @@ class TaskDetailPage(
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
-                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, latest = index == 0, times)
+                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, asked = detail.history.inquiries.any { it.attemptId == attempt.id }, latest = index == 0, times)
                 },
             )
         }
@@ -200,7 +200,7 @@ class NowDetail(
         }
 
         private fun ofAsked(detail: TaskDetail): NowDetail {
-            val open: List<Inquiry> = detail.inquiries.filter { it.status == InquiryStatus.OPEN }
+            val open: List<Inquiry> = detail.history.inquiries.filter { it.status == InquiryStatus.OPEN }
             val hold: ProjectHold? = detail.hold
             return when {
                 // 답하는 칸이 없다.
@@ -523,13 +523,14 @@ class AttemptDetail(
     val quotas: List<String>,
 ) {
     companion object {
-        fun of(attempt: AttemptRecord, fix: TaskFix?, latest: Boolean, times: Times) = with(attempt) {
+        fun of(attempt: AttemptRecord, fix: TaskFix?, asked: Boolean, latest: Boolean, times: Times) = with(attempt) {
             AttemptDetail(
                 number = number,
                 fix = fix?.cause?.label,
                 // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 failureReason에 있다.
                 badge = when {
                     checkFailure != null -> Badge("Check failed", "critical")
+                    asked -> Badge("Asked", "warning")
                     rejected -> Badge("Rejected", "critical")
                     else -> Badge.of(status)
                 },

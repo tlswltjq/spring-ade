@@ -16,7 +16,15 @@ class Inquiry(
     // ANSWERED일 때만 있다. 한번 답하면 바꾸지 않는다.
     val answer: InquiryAnswer?,
     val askedAt: Instant,
-)
+) {
+    val isOpen: Boolean get() = status == InquiryStatus.OPEN
+
+    // 그렇게 답하면 남는 글. 없는 번호를 골랐으면 null이다.
+    fun textOf(choice: InquiryChoice): String? = when (choice) {
+        is InquiryChoice.Option -> content.options.getOrNull(choice.number - 1)
+        is InquiryChoice.Text -> choice.text.trim()
+    }
+}
 
 // 물을 것. 부르는 쪽이 만들어 InquiryDesk에 넘긴다.
 class InquiryDraft(
