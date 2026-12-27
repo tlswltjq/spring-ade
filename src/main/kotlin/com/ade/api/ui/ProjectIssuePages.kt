@@ -214,7 +214,7 @@ class ProjectIssuePage(
             return (if (selected == null) listOf(Choice("", "선택", true)) else emptyList()) +
                 readiness.agents.map { Choice(it, labelOf(it), it == selected) } +
                 // 고른 것이 없어졌어도 말없이 기본으로 바꾸지 않는다.
-                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (등록 안 됨)", true) })
+                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (고를 수 없음)", true) })
         }
 
         private fun labelOf(summary: TaskSummary): String = with(summary.task) { listOfNotNull("#$issueNumber", summary.title, scope).joinToString(" ") }

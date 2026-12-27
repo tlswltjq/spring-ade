@@ -1,9 +1,12 @@
 package com.ade.api.ui
 
+import com.ade.domain.AnswerText
 import com.ade.domain.GitHubSite
 import com.ade.domain.GoalId
+import com.ade.domain.GoalObstacle
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryAnswer
+import com.ade.domain.InquiryContent
 import com.ade.domain.InquiryStatus
 import com.ade.domain.InquirySubject
 
@@ -31,15 +34,22 @@ class InquiryCard(
     val asked: Moment,
     val open: Boolean,
     val answer: String?,
+    // 먼저 온 답이 있거나 답이 필요 없어져 받지 않은 답. 적은 것이 사라지지 않게 보여 준다.
+    val refused: String?,
     // 예: octocat, 3분 전
     val answered: String?,
     // 답한 뒤 돌아갈 화면.
     val back: String,
+    // 멈추거나 끝내는 선택지가 있는지. 그것에 덧붙인 조건은 이어서 할 일이 없어 따르지 않는다.
+    val hasEnding: Boolean,
 ) {
     val maxLength: Int get() = InquiryAnswer.MAX_LENGTH
 
+    // 고른 선택지와 적은 글 사이에 붙는 말. 미리보기가 쓴다.
+    val added: String get() = AnswerText.ADDED
+
     // 보내지 못한 것이 칸에 남아 있다.
-    val unsent: Boolean get() = typed.isNotEmpty() || otherSelected || options.any { it.selected }
+    val unsent: Boolean get() = open && (typed.isNotEmpty() || otherSelected || options.any { it.selected })
 
     companion object {
         fun of(inquiry: Inquiry, back: String, site: GitHubSite, times: Times, form: InquiryForm = InquiryForm()): InquiryCard = with(inquiry) {
@@ -54,7 +64,7 @@ class InquiryCard(
                 question = content.question,
                 background = content.background,
                 options = content.options.mapIndexed { index, option ->
-                    InquiryOption(index + 1, option + if (index + 1 == content.recommended) " (추천)" else "", form.option == "${index + 1}")
+                    InquiryOption(index + 1, option, option + if (index + 1 == content.recommended) " (추천)" else "", form.option == "${index + 1}")
                 },
                 otherSelected = form.option == InquiryForm.OTHER,
                 typed = form.text,
@@ -63,14 +73,20 @@ class InquiryCard(
                 open = status == InquiryStatus.OPEN,
                 answer = answer?.text,
                 answered = answer?.let { given -> listOfNotNull(given.by, times.moment(given.answeredAt).text).joinToString(", ") },
+                refused = if (isOpen) null else form.answer(content)?.takeIf { it != answer?.text },
                 back = back,
+                hasEnding = subject is InquirySubject.Goal && content.options.any { it == GoalObstacle.STOP || it == GoalObstacle.FINISH },
             )
         }
     }
 }
 
+// 분석의 질문도 쓴다.
 class InquiryOption(
     val number: Int,
+    // 고르면 답이 되는 글.
+    val text: String,
+    // 추천하는 것이면 그렇다고 적은 글.
     val label: String,
     val selected: Boolean,
 )
@@ -81,17 +97,30 @@ class InquiryForm(
     val option: String = "",
     val text: String = "",
 ) {
-    // 보낼 수 없는 답이면 그 이유. 한번 답하면 바꿀 수 없으므로, 고른 것과 적은 것이 어긋나면 어느 쪽인지 짐작하지 않는다.
-    val problem: String? = when {
-        option.isEmpty() && text.isBlank() -> "답을 고르거나 적어 주세요."
-        option == OTHER && text.isBlank() -> "다른 답을 고르고 답을 적지 않았습니다."
-        option.isNotEmpty() && option != OTHER && text.isNotBlank() -> "선택지를 고르고 다른 답도 적었습니다. 하나만 남겨 주세요."
-        text.isNotBlank() && checkNotNull(fromTextarea(text)).length > InquiryAnswer.MAX_LENGTH -> "답은 ${InquiryAnswer.MAX_LENGTH}자까지 적습니다."
-        text.isBlank() && option.toIntOrNull() == null -> "없는 선택지입니다. 다시 골라 주세요."
-        else -> null
+    // 고른 선택지의 번호. 다른 답을 골랐거나 고르지 않았으면 null이다.
+    val number: Int? = option.toIntOrNull()
+
+    // 덧붙인 조건이거나 다른 답. 적지 않았으면 null이다.
+    val written: String? = fromTextarea(text)
+
+    // 보낼 수 없는 답이면 그 이유. 선택지를 고르지 않고 적었으면 다른 답으로 본다.
+    fun problem(content: InquiryContent): String? = when {
+        option.isEmpty() && written == null -> "답을 고르거나 적어 주세요."
+        option == OTHER && written == null -> "다른 답을 고르고 답을 적지 않았습니다."
+        option.isNotEmpty() && option != OTHER && number == null -> "없는 선택지입니다. 다시 골라 주세요."
+        else -> number?.let { content.options.getOrNull(it - 1) }.let { chosen -> tooLong(chosen, written, InquiryAnswer.MAX_LENGTH) }
     }
+
+    // 받으면 남을 답. 적거나 고른 것이 없으면 null이다.
+    fun answer(content: InquiryContent): String? = number?.let { content.options.getOrNull(it - 1) }?.let { AnswerText.join(it, written) } ?: written
 
     companion object {
         const val OTHER = "other"
+
+        // 고른 것(chosen)과 적은 것(written)을 합친 답이 너무 길면 얼마나 줄일지. 분석의 질문도 쓴다.
+        fun tooLong(chosen: String?, written: String?, maxLength: Int): String? {
+            val excess: Int = (if (chosen == null) written.orEmpty() else AnswerText.join(chosen, written)).length - maxLength
+            return if (excess <= 0) null else "답은 ${if (chosen == null) "" else "고른 선택지까지 합쳐 "}${maxLength}자까지 적습니다. ${excess}자를 줄입니다."
+        }
     }
 }

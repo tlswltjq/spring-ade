@@ -56,8 +56,8 @@ class GoalAdvancer(
         // 멈췄거나 막힌 프로젝트의 것은 다시 시작할 때까지 그대로 둔다.
         if (goal.status.isEnded || projectRepository.findStanding(goal.projectId)?.isReady != true) return false
         // 답을 보기 전에 다른 것을 새로 물었거나(GoalPlanRecorder), 물을 까닭이 없어져 이어 갔어도 멈추라는 답은 따른다.
-        if (goalQuestions.findAll(goal.id).any { GoalObstacle.isStop(it) }) {
-            goalStopper.stop(goal.id)
+        goalQuestions.findAll(goal.id).find { GoalObstacle.isStop(it) }?.let { stop ->
+            goalStopper.stop(goal.id, note = NOT_FOLLOWED.takeIf { stop.hasAddition })
             return true
         }
         val project: Project = checkNotNull(projectRepository.find(goal.projectId))
@@ -69,7 +69,9 @@ class GoalAdvancer(
     private fun reconsider(goal: Goal, project: Project, repository: TargetRepository): Boolean {
         val asked: GoalAnswer? = goalQuestions.findAll(goal.id).lastOrNull()
         val answer: String? = asked?.takeIf { !it.isOpen }?.answer
-        if (answer == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question) return change(goal) { goalDesk.end(it, GoalStatus.DONE, "사람이 끝난 것으로 정했습니다.") }
+        if (answer != null && asked.chosen == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question) {
+            return change(goal) { goalDesk.end(it, GoalStatus.DONE, listOfNotNull("사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
+        }
         // 기록이 옛것이라 물을 까닭이 없어졌는지 기록으로 알 수 없다. 답을 받을 때까지 기다린다.
         if (goal.note == GoalObstacle.RESTORED.question) return answer != null && change(goal) { carryOn(it, GoalObstacle.RESTORED, repository) }
         val step: GoalStep = goalStepChooser.choose(goal, project, repository)
@@ -254,6 +256,9 @@ class GoalAdvancer(
     companion object {
         // PR의 CI는 병합하기 전에 저마다 통과했다. 모두 합친 뒤에는 아무도 확인하지 않은 것이다.
         private const val UNCHECKED = "기준 브랜치에서 도는 CI가 없어, 모두 병합한 뒤의 코드는 에이전트가 읽어 본 것으로만 확인했습니다."
+
+        // 멈추거나 끝내면 덧붙인 말을 읽을 agent가 없다. 한 것으로 알지 않게 Goal에 남긴다.
+        private const val NOT_FOLLOWED = "답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다."
 
         // 나눈 이슈 여럿을 한 번에 만들고 맡길 만큼이다. 잘못 골라 되풀이해도 멈춘다.
         private const val MAX_STEPS = 50

@@ -203,7 +203,7 @@ class IssueAnalyzer(
     // 이슈에 쓴 글과 어느 것이 나중인지 견줄 수 있게 답한 때도 적는다.
     private fun earlierText(earlier: List<QuestionRecord>): String {
         if (earlier.isEmpty()) return ""
-        val answers: String = earlier.joinToString("\n") { record -> checkNotNull(record.answer).let { "- ${record.question.text}\n  답(${it.answeredAt}): ${it.text}" } }
+        val answers: String = earlier.joinToString("\n") { record -> checkNotNull(record.answer).let { "- ${record.question.text}\n  답(${it.answeredAt}): ${it.text.replace("\n", "\n  ")}" } }
         return "\n\n# $EARLIER\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n$answers"
     }
 

@@ -24,20 +24,21 @@ class WorkReadinessReader(
     fun readForAnalysis(hasReadyProject: Boolean): WorkReadiness = judge(AgentWork.ANALYSIS, hasReadyProject, chosen = null, agentReader.defaults.analysis)
 
     private fun judge(work: AgentWork, isProjectReady: Boolean, chosen: String?, serverDefault: String?): WorkReadiness {
-        val agents: Map<String, RegisteredAgent> = agentReader.readAll().filter { it.profile.executor.work == work }.associateBy { it.profile.name }
-        val stuck: Set<String> = agents.values.filterNot { canRun(it, agents) }.map { it.profile.name }.toSet()
+        val all: Map<String, RegisteredAgent> = agentReader.readAll().filter { it.profile.executor.work == work }.associateBy { it.profile.name }
+        val agents: Map<String, RegisteredAgent> = all.filterValues { it.profile.takes(work) }
+        val stuck: Set<String> = agents.values.filterNot { canRun(it, all, work) }.map { it.profile.name }.toSet()
         val obstacle: WorkObstacle? = when {
             !isProjectReady -> WorkObstacle.PROJECT_NOT_READY
             agents.isEmpty() -> WorkObstacle.NO_AGENT
             stuck.size == agents.size -> WorkObstacle.NO_RESOURCE
             else -> null
         }
-        return WorkReadiness(work, obstacle, agents.keys.toList(), stuck, chosen ?: serverDefault, isServerDefault = chosen == null)
+        return WorkReadiness(work, obstacle, agents.keys.toList(), stuck, chosen ?: serverDefault, isServerDefault = chosen == null, readOnly = all.keys - agents.keys)
     }
 
-    // 등록한 뒤에 자원의 설정이 바뀌면 실행할 수 없다. 이어 맡을(fallback) 에이전트가 실행할 수 있으면 된다. 돌고 도는 연결이 있어도 에이전트의 수만큼만 따라간다.
-    private fun canRun(agent: RegisteredAgent, agents: Map<String, RegisteredAgent>): Boolean = try {
-        agentResources.candidatesOfEach(generateSequence(agent) { it.profile.fallback?.let { name -> agents[name] } }.take(agents.size).toList())
+    // 등록한 뒤에 자원의 설정이 바뀌면 실행할 수 없다. 이어 맡을(fallback) 에이전트가 실행할 수 있으면 된다. 코드를 고칠 도구가 없는 것은 건너뛴다(AgentReader.findAllFor). 돌고 도는 연결이 있어도 에이전트의 수만큼만 따라간다.
+    private fun canRun(agent: RegisteredAgent, all: Map<String, RegisteredAgent>, work: AgentWork): Boolean = try {
+        agentResources.candidatesOfEach(generateSequence(agent) { it.profile.fallback?.let { name -> all[name] } }.take(all.size).filter { it.profile.takes(work) }.toList())
         true
     } catch (_: AgentRejectedException) {
         false

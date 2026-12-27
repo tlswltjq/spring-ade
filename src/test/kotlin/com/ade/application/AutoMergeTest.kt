@@ -87,6 +87,8 @@ class AutoMergeTest(
     @param:Autowired private val ciRuns: FakeCiRuns,
     @param:Autowired private val revertBranches: FakeRevertBranches,
     @param:Autowired private val getAutoMergeResults: GetAutoMergeResults,
+    @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
+    @param:Autowired private val pauseProject: PauseProject,
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -116,7 +118,9 @@ class AutoMergeTest(
         ciRuns.reset()
         revertBranches.reset()
         comments.reset()
-        listOf(AUTHOR, REVIEWER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        // ReadOnlyAgentRegistrar가 만드는 것처럼 읽기만 한다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
         pullRequests.read = { number -> snapshot(number) }
         pullRequests.merge = { number -> heads[number] = "merged"; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
@@ -370,6 +374,8 @@ class AutoMergeTest(
     @Test
     @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
     fun refusesToReview() {
+        // 코드를 고칠 도구도 있으면 구현도 맡을 수 있다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main"))
         val project: Project = testProjects.create(viewer)
         val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, null)).task.id
         runNextTask.execute()
@@ -431,6 +437,8 @@ class AutoMergeTest(
         val first: TaskId = open(project, issue = 1)
         val prior: TaskId = open(project, issue = 2)
         submit(project, issue = 1, after = prior)
+        // 리뷰하지 못하는 PR을 먼저 본다.
+        jdbcClient.sql("update pull_request set checked_at = ? where task_id = ?").params(LocalDateTime.now(ZoneOffset.UTC).minusDays(1), prior.value).update()
         track()
         assertEquals("WAITING 같은 이슈의 다른 작업이 끝나면 리뷰합니다.", autoMerge(first))
         assertEquals("QUEUED", status(prior))
@@ -617,7 +625,195 @@ class AutoMergeTest(
         assertEquals("UNKNOWN", after(stuck))
     }
 
+    @Test
+    @DisplayName("켜기 전에 열린 PR이 어떻게 될지 이유와 함께 보여 준다. GitHub와 DB에 쓰지 않고 agent를 실행하지 않는다. 켜면 본 대로 된다")
+    fun previewsBeforeTurningOn() {
+        val project: Project = testProjects.create(viewer)
+        val risky: TaskId = open(project, issue = 1)
+        val checking: TaskId = open(project, issue = 2)
+        val candidate: TaskId = open(project, issue = 3)
+        val behind: TaskId = open(project, issue = 4)
+        val broken: TaskId = open(project, issue = 5)
+        val draft: TaskId = open(project, issue = 6)
+        val canceled: TaskId = open(project, issue = 7)
+        val merged: TaskId = open(project, issue = 8)
+        open(testProjects.create(viewer), issue = 1)
+        pullRequests.files = { number -> listOf(ChangedFile(if (number == 1) "db/V1__a.sql" else "src/Name.kt", null, removed = false, lines = 2, patch = "+a")) }
+        pullRequests.behind = { if (it == commit(4, 1)) 2 else 0 }
+        pullRequests.read = { snapshot(it, isDraft = it == 6) }
+        ciRuns.status = { if (it == commit(2, 1) || it == commit(6, 1)) CiStatus.RUNNING else if (it == commit(5, 1)) CiStatus.STOPPED else CiStatus.PASSED }
+        jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(canceled.value).update()
+        heads[8] = "merged"
+        track()
+        val before: List<String> = snapshotOfRecords()
+
+        val expected: Map<TaskId, String> = mapOf(
+            risky to "HELD 사람이 보기로 한 파일을 바꿨습니다: `db/V1__a.sql`",
+            checking to "UNKNOWN CI가 끝나기를 기다립니다.",
+            candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.",
+            behind to "CANDIDATE 기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다.",
+            broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다.",
+            draft to "HELD 초안(draft) PR입니다.",
+            canceled to "HELD 작업을 취소해 사람이 볼 차례입니다.",
+        )
+        assertEquals(expected, preview(project))
+        assertFalse(merged in preview(project))
+
+        assertEquals(before, snapshotOfRecords())
+        assertEquals("[] [] []", "${pullRequests.merged} ${pullRequests.updated} ${comments.written}")
+        assertEquals(9, agentRunner.ran.size)
+        assertThrows(ProjectNotFoundException::class.java) { previewAutoMerge.execute(testProjects.viewer(), project.id) }
+
+        // 켠 뒤에는 이미 규칙을 따르므로 다시 읽지 않는다.
+        turnOn(project)
+        pullRequests.read = { error("읽지 않는다") }
+        assertEquals(emptyMap<TaskId, String>(), preview(project))
+        pullRequests.read = { snapshot(it, isDraft = it == 6) }
+        track()
+        listOf(risky, broken, draft).forEach { assertEquals(expected[it], autoMerge(it)) }
+        // 후보 둘 가운데 하나를 먼저 한다.
+        assertEquals(1, pullRequests.updated.size + listOf(candidate, behind).count { status(it) == "QUEUED" })
+    }
+
+    @Test
+    @DisplayName("리뷰를 통과한 뒤에 껐으면 켜는 대로 병합할 것임을 알린다. Goal의 PR만 병합하는 동안에는 나머지 PR만 보여 준다")
+    fun previewsReviewed() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        turnOffAutoMerge.execute(viewer, project.id)
+        assertEquals("UNKNOWN 병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다.", preview(project)[task])
+        runNextTask.execute()
+        assertEquals("CANDIDATE 리뷰까지 통과했습니다. 바로 병합할 수 있습니다.", preview(project)[task])
+        assertEquals(emptyList<String>(), pullRequests.merged)
+
+        jdbcClient.sql("update project_auto_merge set enabled = true, goal_only = true where project_id = ?").param(project.id.value).update()
+        assertEquals("CANDIDATE 리뷰까지 통과했습니다. 바로 병합할 수 있습니다.", preview(project)[task])
+    }
+
+    @Test
+    @DisplayName("리뷰할 에이전트를 고르지 않았으면 켤 때 정해지는 에이전트가 전에 한 리뷰를 따른다")
+    fun previewsWithDefaultReviewer() {
+        val project: Project = testProjects.create(viewer)
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer = null))
+        val task: TaskId = open(project, issue = 1)
+        answer("무엇을 바꿨다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        turnOffAutoMerge.execute(viewer, project.id)
+        jdbcClient.sql("update project_auto_merge set reviewer = null where project_id = ?").param(project.id.value).update()
+        assertEquals("HELD 리뷰한 에이전트(merge-reviewer)가 병합해도 된다고 하지 않았습니다.", preview(project)[task])
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않거나 늦거나 프로젝트를 멈췄으면 확인하지 못한 이유를 보여 준다. 한 번에 10개까지만 읽고, 다시 열면 이어서 읽는다")
+    fun previewsWithoutGitHub() {
+        val project: Project = testProjects.create(viewer)
+        val tasks: List<TaskId> = List(22) { open(project, issue = it + 1) }
+        repeat(4) { track() }
+        val reads = AtomicInteger()
+        pullRequests.read = { number ->
+            reads.incrementAndGet()
+            when (number) {
+                1 -> throw GitHubUnavailableException("닿지 않는다")
+                2 -> { push(2); snapshot(2) }
+                else -> snapshot(number)
+            }
+        }
+        val found: List<String> = preview(project).let { all -> tasks.map(all::getValue) }
+        assertEquals("UNKNOWN GitHub에서 읽지 못했습니다. 화면을 다시 열면 다시 읽습니다.", found[0])
+        assertEquals("UNKNOWN PR이 방금 바뀌었습니다. 1분쯤 뒤에 다시 봅니다.", found[1])
+        assertEquals(8, found.count { it.startsWith("CANDIDATE") })
+        assertEquals(12, found.count { it == "UNKNOWN 열린 PR이 많아 아직 확인하지 않았습니다. 화면을 다시 열면 이어서 확인합니다." })
+        assertEquals(10, reads.get())
+        // 읽지 않은 것부터 이어서 읽는다. 답을 받지 못한 것이 앞에 있어도 막히지 않는다.
+        assertEquals(18, preview(project).values.count { it.startsWith("CANDIDATE") })
+        assertEquals(20, preview(project).values.count { it.startsWith("CANDIDATE") })
+        assertEquals(30, reads.get())
+        // 규칙을 바꾸면 처음부터 다시 본다.
+        save(project)
+        turnOffAutoMerge.execute(viewer, project.id)
+
+        // 답하지 않는 것이 있어도 나머지는 보여 준다. 읽은 지 가장 오래된 9번부터 읽는다.
+        pullRequests.read = { number -> if (number == 9) Thread.sleep(60_000); snapshot(number) }
+        val startedAt: Long = System.nanoTime()
+        val late: Map<TaskId, String> = preview(project)
+        assertTrue(System.nanoTime() - startedAt < 20_000_000_000)
+        assertEquals("UNKNOWN GitHub의 답이 늦어 확인하지 못했습니다. 화면을 다시 열면 이어서 확인합니다.", late[tasks[8]])
+        assertTrue(late.getValue(tasks[9]).startsWith("CANDIDATE"), late[tasks[9]])
+
+        pauseProject.execute(viewer, project.id, project.version)
+        pullRequests.read = { error("읽지 않는다") }
+        assertEquals(setOf("UNKNOWN 프로젝트가 일을 맡고 있지 않아 확인하지 않았습니다. 다시 시작한 뒤에 봅니다."), preview(project).values.toSet())
+    }
+
+    private fun preview(project: Project): Map<TaskId, String> = previewAutoMerge.execute(viewer, project.id).associate { it.task.id to "${it.outlook} ${it.reason}" }
+
+    // 미리보기가 바꾸면 안 되는 것 모두.
+    private fun snapshotOfRecords(): List<String> =
+        listOf("auto_merge", "project_auto_merge", "task_fix", "task", "pull_request", "reply", "task_attempt", "agent_version").map { "$it " + jdbcClient.sql("select * from $it").query().listOfRows().toString() }
+
     // 맡긴 일을 스스로 병합하는 데까지 한다.
+    @Test
+    @DisplayName("구현을 맡긴 에이전트에 코드를 고칠 도구가 없으면 까닭을 남기고 끝낸다. 그 에이전트가 맡는 병합 전 리뷰는 한다")
+    fun reviewsWhenReadOnlyAgentHasTask() {
+        val project: Project = turnOn()
+        val refused: TaskId = submit(project, issue = 1)
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        val reviewed: TaskId = open(project, issue = 2)
+        track()
+        assertTrue(runNextTask.execute())
+        track()
+
+        assertEquals("MERGED", autoMerge(reviewed).substringBefore(" "))
+        assertEquals("FAILED RESOURCE_SETTING", rows("select concat(status, ' ', failure_cause) from task where id = '${refused.value}'").single())
+        assertTrue("맡긴 에이전트($REVIEWER)에 코드를 고칠 도구가 없어" in rows("select failure_reason from task where id = '${refused.value}'").single())
+    }
+
+    @Test
+    @DisplayName("구현은 이어 맡을 에이전트만 할 수 있는데 그 자원이 쉬지 않아도, 자기 자원으로 하는 리뷰는 한다")
+    fun reviewsWhileFallbackIsBusy() {
+        val project: Project = turnOn()
+        val reviewed: TaskId = open(project, issue = 1)
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "anthropic-key", fallback = AUTHOR, allowedTools = listOf("Read")))
+        track()
+        assertEquals("QUEUED", status(reviewed))
+        val refused: TaskId = submit(project, issue = 2)
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        val busy: TaskId = submit(project, issue = 3)
+        jdbcClient.sql("update task set created_at = '2026-01-01' where id = ?").param(busy.value).update()
+        // busy를 하는 동안 다른 worker가 다음 작업을 찾는다.
+        val answer: (AgentJob) -> AgentResult = agentRunner.behavior
+        val claimed: MutableList<Boolean> = mutableListOf()
+        agentRunner.behavior = { job: AgentJob ->
+            if (claimed.isEmpty() && job.attempt.taskId == busy) claimed += runNextTask.execute()
+            answer(job)
+        }
+
+        assertTrue(runNextTask.execute())
+        assertEquals(listOf(true), claimed)
+        assertEquals("QUEUED PR_OPENED", "${status(refused)} ${status(reviewed)}")
+    }
+
+    @Test
+    @DisplayName("PR을 고칠 에이전트에서 도구를 빼면 고치기가 끝나고, 뒤의 PR의 병합을 막지 않는다")
+    fun mergesNextWhenAuthorLosesTools() {
+        val project: Project = turnOn()
+        val first: TaskId = open(project, issue = 1)
+        val next: TaskId = open(project, issue = 2)
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, created_at) values (?, 1, 'CONFLICT', ?, now(6))").params(first.value, "c".repeat(40)).update()
+        jdbcClient.sql("update task set status = 'QUEUED', fix_number = 1, updated_at = '2026-01-01' where id = ?").param(first.value).update()
+
+        repeat(3) {
+            runNextTask.execute()
+            track()
+        }
+
+        assertEquals("FAILED", status(first))
+        assertEquals("MERGED", autoMerge(next).substringBefore(" "))
+    }
+
     private fun merge(project: Project, issue: Int): TaskId = open(project, issue).also {
         track()
         runNextTask.execute()

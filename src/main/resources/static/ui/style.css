@@ -210,10 +210,10 @@ th { padding: 9px 18px; text-align: left; font-size: 12px; font-weight: 510; col
 th:first-child { border-top-left-radius: 11px; }
 th:last-child { border-top-right-radius: 11px; }
 td { padding: 13px 18px; border-top: 1px solid var(--line); vertical-align: middle; }
-.tasks tbody tr:hover { background: var(--hover); }
-.tasks tbody tr:last-child:hover { border-radius: 0 0 11px 11px; }
+.tasks > tbody > tr:hover { background: var(--hover); }
+.tasks > tbody > tr:last-child:hover { border-radius: 0 0 11px 11px; }
 /* 사람이 답할 것. */
-.tasks .waiting td:first-child { box-shadow: inset 3px 0 var(--warning); }
+.tasks .waiting > td:first-child { box-shadow: inset 3px 0 var(--warning); }
 .tasks .what { position: relative; width: 48%; min-width: 14em; }
 /* 이름이 있는 칸은 이름 밖을 눌러도 열린다. */
 .cover::after { content: ""; position: absolute; inset: 0; }
@@ -290,6 +290,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .card-head .tag { white-space: normal; }
 .card-head .muted { font-size: 13px; }
 .card-head a { margin-left: auto; font-size: 13px; }
+.card-head h3 a { margin: 0; font-size: inherit; }
 
 /* 저장소마다 한 줄. 할 일이 있는 수만 눈에 띈다. */
 .repos, .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
@@ -304,17 +305,52 @@ h1 .number, h2 .number { font-size: .72em; }
 .steps strong { font-weight: 580; }
 .steps .line { display: block; }
 .steps .actions { flex-wrap: wrap; }
+/* 버튼을 누르기 전에 읽을 것이라 자르지 않는다. */
+.steps .line { display: block; overflow: visible; }
 
 /* 상세 */
 h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted); }
 /* agent와 명령의 출력은 길 수 있다. 줄을 바꾸고, 너무 길면 안에서 넘긴다. */
 pre { margin: 0; padding: 13px 16px; max-height: 480px; overflow: auto; white-space: pre-wrap; background: var(--soft); border-radius: 10px; font: 12.5px/1.65 var(--mono); }
 pre.prose { font: inherit; }
+/* agent가 쓴 Markdown. 긴 낱말과 넓은 표와 code는 이 안에서만 넘친다. */
+.written { padding: 13px 16px; background: var(--soft); border-radius: 10px; white-space: normal; }
+/* 표의 칸 안에서도 긴 code가 칸을 늘리지 않는다. 깊은 목록은 안에서 넘긴다. */
+.tasks .written { contain: inline-size; }
+.markdown { overflow-x: auto; overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown table, .markdown blockquote { margin: 0 0 10px; }
+.markdown ul, .markdown ol { padding-left: 24px; }
+.markdown ul { list-style: disc; }
+.markdown ol { list-style: decimal; }
+.markdown li + li { margin-top: 3px; }
+.markdown li > :is(ul, ol) { margin: 3px 0 0; }
+.markdown h4, .markdown h5, .markdown h6 { margin: 16px 0 6px; font-size: 14px; font-weight: 640; color: var(--text); }
+.markdown h4 { font-size: 15px; }
+.markdown code { padding: 1px 5px; font: .9em/1.5 var(--mono); background: var(--track); border-radius: 5px; }
+.markdown pre { padding: 11px 13px; white-space: pre; overflow-wrap: normal; background: var(--surface); border: 1px solid var(--line); }
+.markdown pre code { padding: 0; font: inherit; background: none; }
+.markdown blockquote { padding-left: 12px; color: var(--sub); border-left: 3px solid var(--line); }
+.markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
+.markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; overflow-wrap: break-word; border-radius: 8px; }
+.markdown :is(th, td) { padding: 6px 12px; min-width: 9em; max-width: 28em; vertical-align: top; }
+.markdown a { text-decoration: underline; }
+.written details > summary { padding: 0; font-size: 13px; }
+.fold .excerpt { display: block; margin-top: 4px; font-size: 14px; }
+.fold[open] .excerpt { display: none; }
+.fold > .markdown { margin-top: 10px; }
+.raw { margin-top: 10px; }
+.raw pre { margin-top: 6px; background: var(--surface); border: 1px solid var(--line); }
 .facts { margin: 12px 0 0; }
 .facts > div { display: flex; gap: 16px; padding: 5px 0; }
 .facts dt { flex: 0 0 8em; color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; }
 .facts dd .badge { margin-left: 6px; }
+/* 적은 그대로의 여러 줄과, 바뀌기 앞뒤의 값 */
+.facts .text { white-space: pre-line; overflow-wrap: anywhere; }
+.facts del { color: var(--muted); }
+.facts ins { text-decoration: none; }
 .cards .facts { font-size: 13px; }
 .cards .facts dt { flex-basis: 6em; }
 section > .facts { padding: 10px 18px; border: 1px solid var(--line); border-radius: 11px; }
@@ -324,6 +360,21 @@ section > .facts { padding: 10px 18px; border: 1px solid var(--line); border-rad
 .attempt summary > * { margin-right: 10px; }
 .attempt .body { padding: 0 18px 18px; }
 summary { cursor: pointer; }
+/* 두 설정에서 달라진 것. 명령은 줄을 그대로 두고, 좁으면 값을 아래로 쌓는다. */
+.diff { table-layout: fixed; border-radius: 8px; }
+.diff th { padding: 8px 14px; }
+.diff th:first-child { width: 9.5em; }
+.diff td, .diff tbody th { padding: 10px 14px; border-top: 1px solid var(--line); vertical-align: top; background: none; white-space: pre-line; }
+.diff td:last-child:not(.muted) { font-weight: 550; }
+@container (max-width: 560px) {
+  .diff, .diff tbody, .diff tr, .diff td, .diff tbody th { display: block; }
+  .diff thead { display: none; }
+  .diff tr { padding: 10px 14px; }
+  .diff tr + tr { border-top: 1px solid var(--line); }
+  .diff td, .diff tbody th, .diff th:first-child { width: auto; padding: 0; border: 0; }
+  .diff td { margin-top: 4px; }
+  .diff td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+}
 .scroll { overflow-x: auto; }
 .usage { border: 0; }
 .usage th, .usage td { padding: 6px 16px 6px 0; background: none; white-space: nowrap; text-align: right; }
@@ -358,6 +409,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields .group + .hint { margin-bottom: 12px; }
 .fields details { margin-bottom: 20px; }
 .fields details > div { margin: 16px 0 20px; }
+.fields details > fieldset { margin-top: 12px; }
+.fields .hint + .box, .fields details details { margin: 12px 0 0; }
 .fields .box > div { margin-bottom: 16px; }
 .fields .box > div:last-child { margin-bottom: 0; }
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
@@ -396,10 +449,27 @@ select { max-width: 100%; }
 .decide > form { grid-area: 1 / 1; min-width: 0; }
 .decide > form + form { place-self: end; }
 .decide > form:only-child { justify-self: start; }
+/* 버리면 순서가 바뀌는 제안은 펼쳐서 확인한다. 펼친 것이 Accept의 칸을 덮지 않게 아래에 둔다. */
+.decide > details { grid-row: 2; min-width: 0; margin-top: 14px; }
+.decide > details:only-child { grid-row: 1; margin-top: 0; }
+.decide > details > form { margin: 8px 0 0; }
 .box .decide .fields > .actions { max-width: none; margin-bottom: 0; }
 .blocked { padding-top: 16px; border-top: 1px solid var(--line); color: var(--sub); }
-.option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
-.option input[type="text"] { flex: 1 1 16em; min-width: 0; }
+.option { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
+.option input { flex: none; }
+/* 선택지에 덧붙일 조건이나 다른 답을 적는 칸. */
+.box > .written { display: block; margin-top: 10px; font-size: 13px; font-weight: 580; }
+.box > .written + input { width: 100%; max-width: 46em; margin-top: 5px; }
+.box > .written + textarea { margin-top: 5px; }
+.box > p.hint { margin: 4px 0 0; }
+/* 적는 동안 form.js가 채운다. 남은 글자 수는 한 줄이라 자리를 비워 두어, 적기 시작해도 아래가 밀리지 않게 한다. */
+output.hint { display: block; min-height: 1.55em; }
+:invalid ~ output.hint { color: var(--critical); }
+.preview { display: block; max-width: 46em; max-height: 14em; margin-top: 8px; padding: 9px 13px; overflow: auto; white-space: pre-wrap; background: var(--soft); border-radius: 10px; }
+.preview::before { content: attr(data-title); display: block; font-size: 12px; color: var(--muted); }
+.preview:empty { display: none; }
+/* 덧붙인 말은 다음 줄에 있다. */
+.answer { white-space: pre-line; }
 .choices { padding-left: 1.2em; list-style: disc; }
 ol.choices { list-style: decimal; }
 .commands li { padding: 4px 0; }
@@ -445,15 +515,15 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* 표를 놓을 자리가 좁으면 한 줄을 묶음 하나로 쌓는다. 왼쪽 메뉴가 있어 화면이 아니라 main의 폭으로 정한다. */
 @container (max-width: 880px) {
-  .tasks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .tasks, .tasks tbody { display: block; }
-  .tasks tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 13px 15px; }
-  .tasks tr + tr { border-top: 1px solid var(--line); }
-  .tasks td { padding: 0; border: 0; }
+  .tasks > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tasks, .tasks > tbody { display: block; }
+  .tasks > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 13px 15px; }
+  .tasks > tbody > tr + tr { border-top: 1px solid var(--line); }
+  .tasks > tbody > tr > td { padding: 0; border: 0; }
   .tasks .none { display: none; }
   .tasks { overflow: hidden; }
   .tasks .waiting { box-shadow: inset 3px 0 var(--warning); }
-  .tasks .waiting td:first-child { box-shadow: none; }
+  .tasks .waiting > td:first-child { box-shadow: none; }
   .tasks .what { width: 100%; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
@@ -489,6 +559,7 @@ summary.button::-webkit-details-marker { display: none; }
 .now > h2 { margin-bottom: 8px; }
 .now > :last-child { margin-bottom: 0; }
 .now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
+.now .preview { background: var(--surface); }
 .now ul { margin-bottom: 8px; }
 .now p.go { margin-top: 14px; }
 /* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */

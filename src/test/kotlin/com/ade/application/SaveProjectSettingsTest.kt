@@ -83,6 +83,8 @@ class SaveProjectSettingsTest(
 
         invalid.forEach { assertThrows(SettingsRejectedException::class.java, { save(project, it) }, it.baseBranch) }
         assertThrows(AgentNotRegisteredException::class.java) { save(project, settings(agent = "nobody")) }
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        assertThrows(AgentNotSuitableException::class.java) { save(project, settings(agent = "reader")) }
         assertThrows(AgentNotSuitableException::class.java) { save(project, settings(analyst = "kotlin-backend")) }
         snapshots.onTake = { throw TaskPreparationException("branch가 없다") }
         assertThrows(SettingsRejectedException::class.java) { save(project, settings("gone")) }

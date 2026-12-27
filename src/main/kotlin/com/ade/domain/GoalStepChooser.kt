@@ -102,7 +102,8 @@ class GoalStepChooser(
         val retry: List<GoalIssueProgress> = find(GoalIssueState.RETRY)
         // 이미 도는 것을 기다리기만 하면 되면 상한을 보지 않는다.
         if (todo.isNotEmpty() || retry.isNotEmpty() || issues.any { it.needsMoney || (it.task?.status == TaskStatus.QUEUED && it.state == GoalIssueState.RUNNING) }) checkBudget(goal)?.let { return it }
-        retry.firstOrNull()?.let { return GoalStep.Retry(checkNotNull(it.task).id, it.issue) }
+        // 맡을 에이전트가 없는데 다시 시키면 또 실패하고, 이슈를 버린 뒤에야 묻게 된다.
+        retry.firstOrNull()?.let { return withAgent({ agentReader.resolveName(repository, requested = null) }) { _ -> GoalStep.Retry(checkNotNull(it.task).id, it.issue) } }
         // 모두 만든 뒤에 맡긴다. 뒤의 이슈가 앞의 작업을 기다리게 하려면 앞의 것부터 맡겨야 한다.
         todo.firstOrNull { it.issue.issue.number == null }?.let {
             return when {
@@ -150,7 +151,7 @@ class GoalStepChooser(
     } catch (_: AgentNotRegisteredException) {
         GoalObstacle.AGENT.ask("맡을 에이전트가 등록되어 있지 않습니다. 에이전트의 화면과 프로젝트의 설정을 확인합니다.")
     } catch (_: AgentNotSuitableException) {
-        GoalObstacle.AGENT.ask("정해 둔 에이전트는 작업을 맡지 않습니다. 프로젝트의 설정을 확인합니다.")
+        GoalObstacle.AGENT.ask("정해 둔 에이전트는 코드를 고치는 일을 맡지 않습니다. 프로젝트의 설정에서 다른 에이전트를 고르거나, 그 에이전트에 코드를 고칠 도구를 더합니다.")
     } catch (e: SettingsRejectedException) {
         GoalObstacle.AGENT.ask("코드를 보고 나눌 에이전트를 만들 수 없습니다. ${e.reason}")
     } catch (e: AgentRejectedException) {

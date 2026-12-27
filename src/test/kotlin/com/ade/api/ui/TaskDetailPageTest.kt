@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.web.util.HtmlUtils
 
 // 작업 상세 화면과, 거기서 취소하고 다시 맡기는 것.
 @Tag("db")
@@ -73,6 +74,25 @@ class TaskDetailPageTest(
         assertEquals("auth: ./gradlew unitTest", page.line("auth"))
         // 끝난 작업에는 버튼이 없다.
         assertFalse("<button" in page.html)
+    }
+
+    @Test
+    @DisplayName("agent의 마지막 응답을 Markdown으로 그리고, 길면 접고, 쓴 그대로의 글도 보여 준다")
+    fun rendersFinalResponse() {
+        insert("tsk_1", 1, "NO_CHANGES")
+        val long: String = "# 한 일\n\n" + "- **고쳤다** [문서](https://ok.example)\n".repeat(40) + "![x](https://ok.example/x.png)\n<img src=x onerror=alert(1)>"
+        attempt("att_1", 1, "SUCCEEDED", finalResponse = "짧은 `글`")
+        attempt("att_2", 2, "SUCCEEDED", finalResponse = long)
+
+        val page: Page = client.get("/ui/tasks/tsk_1")
+
+        assertTrue("<div class=\"markdown\" id=\"attempt-1-response\"><p>짧은 <code>글</code></p>" in page.html, page.html)
+        assertFalse("id=\"attempt-1-response-fold\"" in page.html)
+        assertTrue("<details class=\"fold\" id=\"attempt-2-response-fold\">" in page.html && "<h4>한 일</h4>" in page.html, page.html)
+        assertTrue("<strong>고쳤다</strong> <a href=\"https://ok.example\" target=\"_blank\" rel=\"noreferrer nofollow\">문서</a>" in page.html, page.html)
+        assertFalse("<img" in page.html.substringAfter("<main"))
+        val raw: String = page.html.substringAfter("<pre id=\"attempt-2-response-source\">").substringBefore("</pre>")
+        assertEquals(long, HtmlUtils.htmlUnescape(raw))
     }
 
     @Test

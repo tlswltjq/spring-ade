@@ -112,12 +112,12 @@ class AskWhileWorkingTest(
         prepareWorker.execute()
         assertEquals("ASKED [tsk_1]", "${status()} ${workspaceManager.remaining}")
 
-        answerInquiry.execute(asked.id, InquiryChoice.Option(2))
+        answerInquiry.execute(asked.id, InquiryChoice.Option(2, "일주일만"))
         assertTrue(runNextTask.execute())
         assertEquals("PR_OPENED", status())
-        listOf("# 사람이 정한 것", "답: 둔다", "# 이어받을 일", "절반을 고쳤다.", "앞으로 1번까지").forEach { assertTrue(it in prompts.last(), "$it 없음:\n${prompts.last()}") }
+        listOf("# 사람이 정한 것", "답: 둔다\n덧붙인 말: 일주일만", "# 이어받을 일", "절반을 고쳤다.", "앞으로 1번까지").forEach { assertTrue(it in prompts.last(), "$it 없음:\n${prompts.last()}") }
         assertEquals("[tsk_1] [tsk_1]", "${workspaceManager.keptChanges} ${workspaceManager.movedBases}")
-        assertTrue("## 사람이 정한 것\n\n- ${asked.id.label}. 지난 토큰을 어떻게 할까? → **둔다**\n" in pullRequests.bodies.last(), pullRequests.bodies.last())
+        assertTrue("## 사람이 정한 것\n\n- ${asked.id.label}. 지난 토큰을 어떻게 할까? → **둔다, 덧붙인 말: 일주일만**\n" in pullRequests.bodies.last(), pullRequests.bodies.last())
     }
 
     @Test

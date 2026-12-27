@@ -15,11 +15,13 @@ import com.ade.domain.InstallationStatus
 import com.ade.domain.Project
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectId
+import com.ade.domain.ProjectMover
 import com.ade.domain.ProjectRegistration
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
+import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
 import com.ade.domain.RevisionNotVerifiedException
@@ -31,6 +33,7 @@ import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
 import com.ade.testAgent
 import com.ade.testAnalyst
+import com.ade.storage.ProjectAuditRepository
 import com.ade.testIssue
 import java.net.URI
 import java.net.http.HttpRequest
@@ -60,6 +63,8 @@ class ProjectPageTest(
     @param:Autowired private val projects: TestProjects,
     @param:Autowired private val fake: FakeProjectScreens,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val projectMover: ProjectMover,
+    @param:Autowired private val auditRepository: ProjectAuditRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val client = PageClient(port)
@@ -68,7 +73,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -122,6 +127,27 @@ class ProjectPageTest(
         // 메뉴에 없는 프로젝트의 화면이면 "프로젝트"를 고른 것이다.
         listOf("/ui/projects/import", "/ui/projects/${old.id.value}", "/ui/migration").forEach { assertEquals(menu("프로젝트"), shown(it), it) }
         assertEquals(menu("에이전트"), shown("/ui/agents/new"))
+    }
+
+    @Test
+    @DisplayName("에이전트의 화면에는 내 작업 공간의 프로젝트만 쓰는 곳으로 보인다. 남의 것은 이름도, 기다리는 작업의 수도 없다")
+    fun showsOwnProjectsOnAgents() {
+        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
+        val shop: Project = projects.create(viewer, name = "octo/shop")
+        projects.insertTask(shop, "QUEUED")
+        val pages: List<String> = listOf("/ui/agents", "/ui/agents/kotlin-backend", "/ui/agents/kotlin-backend/edit")
+        pages.forEach { assertTrue("octo/shop" in client.get(it).text, it) }
+        assertEquals("/ui/projects/${shop.id.value}", Regex("href=\"([^\"]*)\"[^>]*>octo/shop<").find(client.get(pages[1]).html)?.groupValues?.get(1))
+        assertTrue(client.get(pages[1]).text.contains("작업 1개가"))
+
+        login.viewer = projects.viewer()
+
+        pages.forEach { path ->
+            val page: Page = client.get(path)
+            assertEquals(200, page.response.statusCode())
+            assertFalse("octo/shop" in page.html || shop.id.value in page.html || "작업 1개" in page.html, page.text)
+        }
+        assertTrue("내 프로젝트 가운데 이 에이전트를 쓰는 곳이 없습니다." in client.get(pages[1]).lines)
     }
 
     @Test
@@ -233,10 +259,10 @@ class ProjectPageTest(
             prepare(project)
             return client.get("/ui/projects/${project.id.value}").also { assertEquals(200, it.response.statusCode()) }.lines.let { lines -> lines[lines.indexOf("다음 단계") + 1] }
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" 에이전트 추가"))
+        assertEquals("작업을 맡을 수 있는 에이전트가 없습니다.", step(ProjectState.READY).substringBefore(" 에이전트 추가"))
         registerAgent.execute(testAgent(resource = "claude-main"))
         // 분석을 할 수 없으면 작업만 말하고, 그 이유와 갈 곳을 함께 적는다. 따로 한 줄을 두지 않는다.
-        assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 에이전트를 아직 등록하지 않았습니다. 에이전트 추가", step(ProjectState.READY))
+        assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 수 있는 에이전트가 없습니다. 에이전트 추가", step(ProjectState.READY))
         registerAgent.execute(testAnalyst())
         assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY))
         assertEquals("답을 기다리는 작업이 1개 있습니다. 답하면 멈춘 일을 이어서 합니다.", step(ProjectState.READY) { projects.insertTask(it, "ASKED") })
@@ -264,6 +290,62 @@ class ProjectPageTest(
 
         click(client.get("/ui/projects/${projects.create(viewer, ProjectState.ARCHIVED).id.value}"), "step-1-button")
         assertEquals("RestoreProject", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("다시 확인하기 전에 함께 확인할 프로젝트를, 한 뒤에는 풀리고 막힌 프로젝트를 보여 준다. 새로 고쳐도 남고, 닫으면 사라진다")
+    fun rechecksAccess() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED, "octo/shop")
+        projectMover.block(project.id, "권한이 없습니다.")
+        val url = "/ui/projects/${project.id.value}"
+        val alone: String = client.get(url).text
+        assertTrue("다시 확인하면 ${viewer.login} 계정에 설치한 GitHub App의 권한을 봅니다." in alone, alone)
+        val lost: Project = projects.create(viewer, name = "octo/<b>blog</b>")
+        listOf("octo/c", "octo/d", "octo/e").forEach { projects.create(viewer, name = it) }
+        val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
+
+        val before: Page = client.get(url)
+        assertTrue("같은 설치의 octo/<b>blog</b>, octo/c, octo/d 외 1개 프로젝트도 볼 수 없게 됐으면 바로 멈추고" in before.text, before.text)
+        fake.onRecheck = {
+            val last: Long = auditRepository.findLastId()
+            projectMover.block(lost.id, "<i>App</i>이 저장소를 볼 수 없습니다.")
+            projectMover.block(foreign.id, "남의 이유")
+            projectMover.unblock(project.id, viewer.userId)
+            RecheckId(viewer.gitHubUserId, last, auditRepository.findLastId())
+        }
+        val location: String = click(before, "step-1-button").location()
+
+        repeat(2) {
+            val after: Page = client.get(location)
+            assertTrue("접근 복구 octo/shop 권한을 되찾았습니다. 다시 시작해야 일을 맡습니다." in after.lines, after.text)
+            assertTrue("접근 불가 octo/<b>blog</b> <i>App</i>이 저장소를 볼 수 없습니다. 실행 중이던 일이 있으면 취소했습니다." in after.lines, after.text)
+            assertEquals("/ui/projects/${lost.id.value}", after.href("recheck-${lost.id.value}"))
+            assertFalse("<b>" in after.html || "<i>" in after.html || "vault" in after.html || "남의 이유" in after.html)
+            assertEquals(url, after.href("close-recheck"))
+        }
+        assertFalse("권한을 다시 확인했습니다." in client.get(url).text)
+
+        // 주소를 고쳐도 자기의 프로젝트만 나오고, 모양이 다르면 보이지 않는다.
+        val forged: Page = client.get("$url?rechecked=${foreign.repository.installationId}-0-999999999999999999")
+        assertTrue("권한을 다시 확인했습니다." in forged.text && "vault" !in forged.html && "blog" !in forged.text, forged.text)
+        listOf("", "x", "1-2", "1-2-3-4", "9999999999999999999-1-2", "-1-2-3", "%3Cb%3E").forEach {
+            val page: Page = client.get("$url?rechecked=$it")
+            assertEquals("200 false", "${page.response.statusCode()} ${"권한을 다시 확인했습니다." in page.text}", it)
+        }
+        assertEquals(404, client.get("/ui/projects/${foreign.id.value}?rechecked=1-0-9").response.statusCode())
+    }
+
+    @Test
+    @DisplayName("다시 확인해도 볼 수 없으면 막힌 채라고 하고, GitHub에 닿지 않으면 확인했다고 하지 않는다")
+    fun staysBlocked() {
+        val project: Project = projects.create(viewer, ProjectState.BLOCKED)
+        val page: Page = client.get("/ui/projects/${project.id.value}")
+        val still: Page = client.get(click(page, "step-1-button").location())
+        assertTrue(still.lines.any { it.startsWith("접근 불가 ${project.repository.name} 아직 볼 수 없어") }, still.text)
+
+        fake.rejection = GitHubUnavailableException("닿지 않는다")
+        val failed: Page = client.get(click(page, "step-1-button").location())
+        assertTrue("닫기" in failed.text && "권한을 다시 확인했습니다." !in failed.text, failed.text)
     }
 
     @Test
@@ -376,7 +458,7 @@ class ProjectPageTest(
         }
 
         // 맡을 에이전트가 하나도 없으면 고를 칸 대신 이유만 있다.
-        assertReason("분석을 맡을 에이전트를 아직 등록하지 않았습니다.", "/ui/agents/new")
+        assertReason("분석을 맡을 수 있는 에이전트가 없습니다.", "/ui/agents/new")
         assertFalse("id=\"analysis-submit\"" in issue().html || "id=\"analysis-agent\"" in issue().html)
         assertEquals("분석 에이전트 analyst 미등록", fact())
 
@@ -406,7 +488,7 @@ class ProjectPageTest(
         fake.issues.issues[project.repository.name] = listOf(testIssue(1, association = "NONE"))
         issue().let { assertTrue("권한이 없는 사람이 쓴 이슈라" in it.text && "여기에서는 에이전트를 골라" !in it.text, it.text) }
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
-        assertEquals(null, stuck.lines.find { "아직 등록하지 않았습니다." in it })
+        assertEquals(null, stuck.lines.find { "맡을 수 있는 에이전트가 없습니다." in it })
         lose("another")
         assertReason("분석을 맡을 에이전트가 쓸 자원이 없습니다.", "/ui/agents")
         assertTrue(PageForm(issue(), "analysis-submit").isDisabled)
@@ -424,7 +506,7 @@ class ProjectPageTest(
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         val lines: List<String> = client.get("/ui/projects/${project.id.value}").lines.let { it.drop(it.indexOf("다음 단계") + 1).take(4) }
-        assertEquals(listOf("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", "에이전트 추가", "이슈를 골라 분석을 맡깁니다.", "이슈 보기"), lines)
+        assertEquals(listOf("작업을 맡을 수 있는 에이전트가 없습니다.", "에이전트 추가", "이슈를 골라 분석을 맡깁니다.", "이슈 보기"), lines)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
         assertEquals(listOf(true, false), listOf("task-submit", "analysis-submit").map { PageForm(page, it).isDisabled })
@@ -452,6 +534,9 @@ class ProjectPageTest(
         jdbcClient.sql("delete from agent_version where agent_name = 'kotlin-backend'").update()
         jdbcClient.sql("delete from agent where name = 'kotlin-backend'").update()
         assertTrue("기본 에이전트(kotlin-backend)를 등록하지 않아 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
+        registerAgent.execute(testAgent(resource = "claude-main", allowedTools = listOf("Read")))
+        assertTrue("기본 에이전트(kotlin-backend)에 코드를 고칠 도구가 없어 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
+        assertTrue("kotlin-backend 읽기 전용" in client.get("/ui/projects/${project.id.value}").text)
     }
 
     @Test
@@ -701,6 +786,100 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("멈춘 동안에는 새 설정이 확인을 통과해도 쓰던 설정이 적용 중이라고 보이고, 버튼마다 어느 버전으로 시작하는지 적혀 있다")
+    fun showsWhichSettingsApply() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED)
+        val home = "/ui/projects/${project.id.value}"
+        assertTrue("v1로 다시 시작" in client.get(home).text)
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다.", client.get("$home/settings").line("멈춰"))
+
+        val latest: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop", command = "make <check>")
+        fake.verification = verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId)
+        val running: Page = client.get("$home/settings")
+        assertTrue("멈춘 동안에는 통과해도 이 설정을 쓰지 않습니다. 통과하면 v2 적용하고 시작 버튼이 나옵니다. 그전에 v1 설정으로 다시 시작하면" in running.text, running.text)
+        // 멈추기 전에 "통과하면 적용"으로 맡긴 것은 다시 시작한 뒤에 통과하면 바뀐다.
+        assertTrue("다만 그전에 v1 설정으로 다시 시작하면, 통과할 때 v2 설정으로 바뀝니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
+        fake.verification = verification(latest, VerificationStatus.RUNNING)
+        assertTrue("통과해도 저절로 바꾸지 않습니다. 달라진 것: 기준 브랜치, 작업 에이전트, 검증." in client.get(home).text)
+
+        fake.verification = verification(latest, VerificationStatus.SUCCEEDED)
+        val settings: Page = client.get("$home/settings")
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다. 새로 저장한 v2 설정은 아직 쓰지 않습니다.", settings.line("멈춰"))
+        assertTrue("설정 v2 적용 전" in settings.lines && settings.lines.any { it.endsWith("설정 지금 (v1) 새 설정 (v2)") }, settings.text)
+        assertEquals("기준 브랜치 main develop", settings.lines.first { it.startsWith("기준 브랜치 main") })
+        assertEquals("작업 에이전트 서버 기본값 (kotlin-backend) kotlin-backend", settings.lines.first { it.startsWith("작업 에이전트 ") })
+        assertEquals("검증 ./gradlew test 저장소 전체, 5분 make <check> 저장소 전체, 5분", settings.lines.first { it.startsWith("검증 ./") })
+        assertFalse("<check>" in settings.html || settings.lines.any { it.startsWith("이미지 ade-agent ade-agent") })
+        assertTrue("통과해도 멈춘 채로 두고" in settings.text)
+
+        // 멈춘 동안 저장하거나 확인하면, 다시 시작한 뒤에도 저절로 바꾸지 않는다.
+        click(settings, "save")
+        assertTrue(fake.calls.last().startsWith("StartVerification") && fake.calls.last().endsWith("false"), fake.calls.toString())
+
+        // 누른 버튼에 적힌 버전으로 시작한다.
+        val overview: Page = client.get(home)
+        assertTrue("v1로 다시 시작" in overview.text && "v2 적용하고 시작" in overview.text, overview.text)
+        assertEquals(home, click(overview, "step-2-button").location())
+        assertEquals("ActivateProject ${latest.id.value} ${project.version + 1}", fake.calls.last())
+        click(overview, "step-1-button")
+        assertEquals("ResumeProject ${project.version + 1}", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("일하는 중에 새 설정을 저장하면 언제 바뀌는지 상태마다 사실대로 말한다")
+    fun explainsNewSettingsWhileWorking() {
+        val project: Project = projects.create(viewer)
+        val latest: ProjectRevision = projects.addRevision(project)
+        val home = "/ui/projects/${project.id.value}"
+        fun shows(verification: ProjectVerification?, vararg expected: String) {
+            fake.verification = verification
+            val text: String = client.get(home).text + client.get("$home/settings").text
+            expected.forEach { assertTrue(it in text, "$it\n$text") }
+        }
+        shows(null, "v2 설정은 확인하지 않아 쓰지 않습니다. 지금은 v1 설정으로 일합니다. 달라진 것은 없습니다.", "v1에서 달라진 것이 없습니다.", "확인하고 적용", "그때까지 v1 설정으로 일합니다.")
+        shows(verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId), "v2 설정을 확인하고 있습니다. 통과하면 바로 바꿉니다. 그때까지 v1 설정으로 일합니다.", "통과하면 바로 이 설정으로 바꿉니다.")
+        shows(verification(latest, VerificationStatus.RUNNING), "통과해도 저절로 바꾸지 않습니다. 지금은 v1 설정으로 일합니다.", "통과한 뒤에 v2 적용 버튼을 눌러야 이 설정을 씁니다.")
+        shows(verification(latest, VerificationStatus.FAILED, "exit 1"), "v2 설정이 확인을 통과하지 못해 쓰지 않습니다.")
+        shows(verification(latest, VerificationStatus.SUCCEEDED), "v2 설정이 확인을 통과했지만 아직 쓰지 않습니다.", "확인을 통과했습니다. v2 적용 버튼을 눌러야 이 설정을 씁니다.")
+    }
+
+    @Test
+    @DisplayName("있는 검증만 보이고 새 검증의 칸은 접혀 있다. 더해도 있던 검증은 그대로고, 접어 둔 칸의 값은 접은 채로도 보인다")
+    fun foldsRareSettings() {
+        val project: Project = projects.create(viewer)
+        fake.profiles = mapOf("node" to AgentRuntime("ade-agent", "mise install node"))
+        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, "node", listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList(), AgentRuntime("ade-agent"))
+        val url = "/ui/projects/${project.id.value}/settings"
+
+        val page: Page = client.get(url)
+        assertTrue(isFolded(page, "add-check") && isFolded(page, "add-check-2") && isFolded(page, "advanced"))
+        assertEquals(listOf("./gradlew test", "", ""), PageForm(page, "save").fields.let { fields -> List(3) { fields.getValue("check-$it-command") } })
+        click(page, "save")
+        assertEquals(listOf("./gradlew test"), fake.saved?.checks?.map { it.command })
+        click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertEquals(listOf("./gradlew test", "npm test"), fake.saved?.checks?.map { it.command })
+        assertTrue("고급 설정 (준비 방법: node)" in client.get("$url?suggest=true").text)
+
+        // 접어 둔 칸의 값이 틀렸어도 browser가 말없이 막지 않고 서버가 이유를 말한다. 아주 작은 수에도 멈추지 않는다.
+        listOf("0", "-1", "열", "1e-99999999", "1e99999999").forEach { minutes ->
+            val refused: Page = click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test", "check-1-minutes" to minutes)
+            assertEquals("422 true", "${refused.response.statusCode()} ${"제한 시간은 0보다 크고" in refused.text}", minutes)
+        }
+
+        // 거절된 이유가 접어 둔 칸에 있을 수 있어 편다. 적은 검증은 더하는 칸이 아니라 위에 보인다.
+        fake.rejection = SettingsRejectedException("고른 Setup profile이 서버에 없습니다.")
+        val rejected: Page = click(page, "save", "analyst" to "analyst", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertFalse(isFolded(rejected, "advanced"))
+        assertTrue(rejected.html.indexOf("npm test") in 1..<rejected.html.indexOf("id=\"add-check\""))
+        assertTrue("고급 설정 (분석 에이전트: analyst)" in rejected.text)
+
+        // 검증이 하나도 없으면 첫 칸은 열려 있다.
+        val empty: Page = click(page, "save", "check-0-paths" to "", "check-0-command" to "")
+        assertEquals(422, empty.response.statusCode())
+        assertTrue(!isFolded(empty, "add-check") && isFolded(empty, "add-check-2"))
+    }
+
+    @Test
     @DisplayName("고칠 수 없는 상태면 설정의 칸 대신 이유를 보여 준다")
     fun locksSettings() {
         mapOf(ProjectState.VERIFYING to "먼저 '취소'를 누릅니다", ProjectState.BLOCKED to "권한이 없어", ProjectState.ARCHIVED to "'복원'을 누릅니다").forEach { (state, reason) ->
@@ -765,7 +944,7 @@ class ProjectPageTest(
         val url = "/ui/projects/${project.id.value}/auto-merge"
         fake.taskAgents = emptyList()
         val empty: Page = client.get(url)
-        assertTrue("꺼져 있습니다." in empty.text && "먼저 등록해야 켤 수 있습니다." in empty.text, empty.text)
+        assertTrue("꺼져 있습니다." in empty.text && "정해야 켤 수 있습니다." in empty.text, empty.text)
         assertFalse("id=\"off\"" in empty.html || "id=\"on\"" in empty.html)
         registerAgent.execute(testAgent(resource = "claude-main"))
         fake.taskAgents = listOf("kotlin-backend", "other")
@@ -777,8 +956,8 @@ class ProjectPageTest(
         assertEquals(409, click(page, "on").response.statusCode())
 
         val form = PageForm(on, "save")
-        // 코드를 쓰는 에이전트는 고를 수 없다.
-        assertEquals(listOf("", "other", "merge-reviewer"), form.choices("reviewer"))
+        // 코드를 쓰는 에이전트는 고를 수 없다. 읽기만 하는 에이전트는 고를 수 있다.
+        assertEquals(listOf("", "other", "reader", "merge-reviewer"), form.choices("reviewer"))
         assertTrue("*payment*" in form.fields.getValue("protectedPaths"))
         val rejected: Page = click(on, "save", "protectedPaths" to "<b>a</b>", "maxLines" to "많이")
         assertEquals(422, rejected.response.statusCode())
@@ -799,6 +978,8 @@ class ProjectPageTest(
         assertTrue("직접 봐 주세요: 사람이 보기로 한 파일을 바꿨습니다: <i>.sql" in pulls.text && "ADE가 스스로 병합했습니다." in pulls.text, pulls.text)
         assertFalse("<i>" in pulls.html)
         assertTrue("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
+        // 모든 PR이 이미 규칙을 따르면 미리 보여 줄 것이 없다.
+        assertFalse("id=\"preview\"" in client.get(url).html)
 
         // 멈춘 이유와 모은 것을 자동 병합 화면에서 본다.
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
@@ -808,11 +989,22 @@ class ProjectPageTest(
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
         assertFalse("<i>" in results.html)
+        assertTrue("사람의 직접 승인 없이 ADE가 병합한 PR입니다." in results.text && "자동 리뷰 기록이 없습니다." in results.text, results.text)
+        jdbcClient.sql(
+            "insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at, result, finished_at, report) values (?, 1, 'MERGE_REVIEW', 'c', 'merge-reviewer', now(6), 'APPROVED', now(6), '**이름**만 바꿨다.\n<b>끝</b>')",
+        ).param(merged).update()
+        val reviewed: Page = client.get(url)
+        assertTrue("<strong>이름</strong>만 바꿨다." in reviewed.html && "<b>끝</b>" in reviewed.text && "id=\"$merged-review\"" in reviewed.html, reviewed.html)
+        assertFalse("<b>" in reviewed.html || "자동 리뷰 기록이 없습니다." in reviewed.text)
 
         assertEquals(url, click(client.get(url), "on").location())
         assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)
         assertEquals(url, click(client.get(url), "off").location())
-        assertTrue("꺼져 있습니다." in client.get(url).text)
+        val off: Page = client.get(url)
+        assertTrue("꺼져 있습니다." in off.text)
+        // 켜면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 켤 수 있다.
+        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(확인 전 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
+        assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
     }
@@ -872,7 +1064,7 @@ class ProjectPageTest(
         assertTrue("나눈 이슈에 맡깁니다." in page.line("#3 "))
         assertEquals("$base?page=2", page.href("next"))
         assertTrue("#31 " in client.get("$base?page=2").text)
-        assertTrue("에이전트를 아직 등록하지 않았습니다." in page.text)
+        assertTrue("맡을 수 있는 에이전트가 없습니다." in page.text)
         assertFalse("id=\"submit-" in page.html)
 
         mapOf(GitHubUnavailableException("비밀") to "GitHub에 닿지 않거나", IllegalStateException("비밀") to "이슈를 읽을 수 없습니다").forEach { (failure, message) ->
@@ -889,6 +1081,7 @@ class ProjectPageTest(
     @DisplayName("이슈의 화면에서 작업과 분석을 맡긴다. 같은 화면에서 두 번 보내면 한 번만 접수한다")
     fun submitsFromIssue() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3, isGoal = true))
@@ -898,6 +1091,9 @@ class ProjectPageTest(
         val form = PageForm(page, "task-submit")
         assertFalse(form.isDisabled)
         assertEquals("kotlin-backend", form.fields["agent"])
+        // 읽기만 하는 에이전트는 고를 수 없다.
+        assertEquals(listOf("kotlin-backend"), form.choices("agent"))
+        assertFalse("reader" in client.get("/ui/projects/${project.id.value}/settings").html)
         assertEquals(listOf("", prior), form.choices("after"))
 
         val submitted: String = click(page, "task-submit", "instruction" to "첫 줄\r\n둘째 줄", "scope" to "auth").location()
@@ -952,6 +1148,7 @@ class ProjectPageTest(
     @DisplayName("거절되면 적은 값과 key를 두고 이유를 보여 준다")
     fun keepsRejectedWork() {
         registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
@@ -960,6 +1157,7 @@ class ProjectPageTest(
             arrayOf("scope" to "Auth!") to "400 범위는 영문 소문자",
             arrayOf("instruction" to "가".repeat(4001)) to "400 범위는 영문 소문자",
             arrayOf("agent" to "none") to "422 맡을 에이전트를 고릅니다.",
+            arrayOf("agent" to "reader") to "422 이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나",
             arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 뒤에는 이을 수 없습니다.",
         ).forEach { (changes, expected) ->
             val rejected: Page = click(page, "task-submit", *changes)
@@ -984,7 +1182,7 @@ class ProjectPageTest(
             assertTrue(PageForm(page, "task-submit").isDisabled)
             return page.lines[page.lines.indexOf("에이전트가 코드를 고치고, 검증을 통과하면 PR을 엽니다.") + 1]
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다. 에이전트 추가", reason(ready))
+        assertEquals("작업을 맡을 수 있는 에이전트가 없습니다. 에이전트 추가", reason(ready))
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertTrue(reason(projects.create(viewer, ProjectState.PAUSED)).startsWith("프로젝트를 멈춰 두어"))
         assertTrue(reason(projects.create(viewer, ProjectState.BLOCKED)).startsWith("저장소를 볼 권한이 없어"))

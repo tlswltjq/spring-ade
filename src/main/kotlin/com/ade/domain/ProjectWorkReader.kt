@@ -14,6 +14,7 @@ class ProjectWorkReader(
     private val issueList: IssueList,
     private val issueTitles: IssueTitles,
     private val autoMergeReader: AutoMergeReader,
+    private val recheckReader: RecheckReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
@@ -38,6 +39,7 @@ class ProjectWorkReader(
         analyses = workReadinessReader.read(project, AgentWork.ANALYSIS),
         recentTasks = taskSummaryReader.readAll(projectWorkRepository.findTasks(project.id, stage = null, RECENT, offset = 0)),
         undecided = projectWorkRepository.findUndecided(project.id, RECENT),
+        recheckScope = if (project.state == ProjectState.BLOCKED) recheckReader.readScope(project) else null,
     )
 
     // 마지막으로 바뀐 것부터다.
