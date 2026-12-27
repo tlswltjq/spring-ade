@@ -61,13 +61,20 @@ class AnalysisClaimer(
             waiting += queued.agentName
             return null
         }
+        // 시작한 때(now)보다 뒤에 읽는다. 그 전에 한 답은 빠지지 않는다(AnalysisContinuer).
+        val earlier: List<QuestionRecord> = analysisRepository.findEarlierAnswers(queued.repository, queued.issueNumber, MAX_EARLIER_ANALYSES)
         analysisRepository.start(queued.id, assignment, now)
         runMetrics.started(RunKind.ANALYSIS, Duration.between(queued.createdAt, now))
-        return ClaimedAnalysis(queued, repository, assignment, now)
+        return ClaimedAnalysis(queued, repository, assignment, now, earlier)
     }
 
     private fun reject(id: AnalysisId, reason: String, now: Instant) {
         analysisRepository.reject(id, reason, now)
         issueReporter.ended(id)
+    }
+
+    companion object {
+        // 묻고 답하기를 되풀이한 이슈라도 모델에 보내는 글이 끝없이 길어지지 않게 한다.
+        private const val MAX_EARLIER_ANALYSES = 5
     }
 }

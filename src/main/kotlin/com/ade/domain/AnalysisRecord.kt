@@ -118,6 +118,25 @@ class AnalysisDetail(
     val wait: TaskWait?,
     // 제안을 맡길 때 고르지 않으면 맡을 에이전트. 정해 두지 않았으면 없다.
     val defaultAgent: String?,
+    // 제안 없이 질문만 낸 분석이 아니면 없다.
+    val answer: AnswerStanding?,
+)
+
+// 제안 없이 질문만 낸 분석이 지금 어떤지. 가리는 조건은 ProjectSql.ANSWER_STATE에 있다.
+enum class AnswerState {
+    // 사람을 기다린다. 답을 적었어도 다시 분석하기 전에는 이어지는 것이 없어 여기에 든다.
+    WAITING,
+    // 사람이 답하지 않기로 했다. 마음이 바뀌면 그 화면에서 답하고 이어서 분석할 수 있다.
+    DISMISSED,
+    // 그 뒤에 같은 이슈를 새로 분석했거나 작업으로 맡겼다. 새 분석이 실패하거나 취소되면 앞의 상태로 돌아간다.
+    FOLLOWED_UP,
+}
+
+class AnswerStanding(
+    val state: AnswerState,
+    // 뒤에 온 분석과 작업. FOLLOWED_UP이면 적어도 하나는 있다.
+    val newerAnalysis: AnalysisId?,
+    val laterTask: TaskId?,
 )
 
 // 꺼내서 RUNNING으로 바꾼 분석.
@@ -126,6 +145,8 @@ class ClaimedAnalysis(
     val repository: TargetRepository,
     val assignment: AgentAssignment,
     val startedAt: Instant,
+    // 뜻은 AnalysisJob의 것과 같다.
+    val earlier: List<QuestionRecord>,
 )
 
 class AnalysisSubmission(
@@ -139,6 +160,9 @@ class AnalysisNotFoundException : RuntimeException()
 
 // 이미 끝난 분석은 취소할 수 없다.
 class AnalysisNotCancelableException : RuntimeException()
+
+// 답을 기다리는 분석이 아니다. 질문만 낸 분석이 아니거나, 그사이 새 분석이나 작업이 뒤를 이었다.
+class AnalysisNotWaitingException : RuntimeException()
 
 // 그 분석에 그 번호의 제안이 없다.
 class ProposalNotFoundException : RuntimeException()

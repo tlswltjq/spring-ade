@@ -264,11 +264,38 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V39 전에 저장한 검증은 통과한 것으로 두고, 무엇을 검증했는지 모르는 시도는 모르는 채로 둔다")
-    fun keepsChecksFromBeforeV39() {
+    @DisplayName("V39 전에 제안 없이 질문만 내고 끝난 분석도 답을 기다리는 분석이 된다")
+    fun marksQuestionsFromBeforeV39() {
         flyway("latest").clean()
         try {
             flyway("38").migrate()
+            jdbcClient.sql("insert into agent (name, created_at) values ('analyst', utc_timestamp(6))").update()
+            jdbcClient.sql(
+                "insert into analysis (id, repo, issue_number, agent_name, status, created_at) values ('ana_1', 'octo/sample', 1, 'analyst', 'SUCCEEDED', '2026-01-01'), " +
+                    "('ana_2', 'octo/sample', 2, 'analyst', 'SUCCEEDED', '2026-01-01'), ('ana_3', 'octo/sample', 3, 'analyst', 'SUCCEEDED', '2026-01-01')",
+            ).update()
+            jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) select id, 1, '무엇으로', '[]', 1, '이유' from analysis where id <> 'ana_3'").update()
+            jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values ('ana_2', 1, '고친다', '이유', '[]')").update()
+
+            flyway("39").migrate()
+
+            assertEquals(
+                listOf("ana_1|1|-", "ana_2|-|-", "ana_3|-|-"),
+                jdbcClient.sql("select concat_ws('|', id, ifnull(asks_only, '-'), ifnull(dismissed_at, '-')) from analysis order by id").query(String::class.java).list(),
+            )
+            assertEquals(listOf("ana_1", "ana_2"), jdbcClient.sql("${ProjectSql.UNDECIDED} order by analysis_id").query(String::class.java).list())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V40 전에 저장한 검증은 통과한 것으로 두고, 무엇을 검증했는지 모르는 시도는 모르는 채로 둔다")
+    fun keepsChecksFromBeforeV40() {
+        flyway("latest").clean()
+        try {
+            flyway("39").migrate()
             jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").update()
             jdbcClient.sql(
                 "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) values ('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', '2026-01-01')",

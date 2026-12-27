@@ -120,6 +120,11 @@ class TaskAttemptRepository(
         entityManager.flush()
     }
 
+    fun savePushed(id: AttemptId, commit: String) {
+        taskAttemptJpaRepository.findById(id.value).orElseThrow().pushedCommit = commit
+        entityManager.flush()
+    }
+
     // 이 시도의 결과를 다시 쓰지 않게 표시하고 이유를 남긴다. 작업에 적은 이유는 다시 맡기면 지워진다.
     // checkFailure는 통과하지 못한 검증과 그 출력이다. 검증 때문이 아니면 없다.
     fun reject(id: AttemptId, reason: String, checkFailure: String? = null) {
@@ -178,5 +183,6 @@ class TaskAttemptRepository(
         checkFailure = entity.checkFailure,
         fixNumber = entity.fixNumber,
         verification = verification,
+        pushedCommit = entity.pushedCommit,
     )
 }
