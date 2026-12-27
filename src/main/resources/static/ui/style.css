@@ -445,3 +445,36 @@ ol.choices { list-style: decimal; }
   .sections a { padding: 7px 1px 8px; margin: 0; }
   .pair { grid-template-columns: 1fr; }
 }
+
+/* 작업 상세. 지금 필요한 것(now)이 먼저고, 넓으면 짧은 사실을 오른쪽에 둔다. */
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; }
+.lead > section + section { margin-top: 28px; }
+.detail .facts { margin: 0; }
+.detail .facts dt { flex-basis: 6.5em; }
+.detail .facts dd .badge { margin: 0 4px 2px 0; }
+.now { padding: 18px 20px; background: var(--tone-bg); border-left: 4px solid var(--tone); border-radius: 11px; }
+.now::before { content: none; }
+.now > h2 { margin-bottom: 8px; }
+.now > :last-child { margin-bottom: 0; }
+.now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
+.now ul { margin-bottom: 8px; }
+.now p.go { margin-top: 14px; }
+/* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */
+.now .box { padding: 0; background: none; border: 0; }
+.now .box .line, .now .box .muted, .now .box .hint { color: var(--sub); }
+.now form + form { margin-top: 20px; }
+.flow { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.flow li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.flow .note { font-size: 13px; color: var(--muted); }
+.flow [aria-current] .note { font-weight: 580; color: var(--text); }
+.flow .todo .badge { color: var(--muted); background: none; }
+@container (min-width: 620px) {
+  .flow { flex-wrap: nowrap; gap: 0; }
+  .flow li { flex: 1; flex-wrap: wrap; align-content: flex-start; gap: 4px 0; padding-right: 8px; }
+  .flow li:last-child { flex: none; padding: 0; }
+  .flow li:not(:last-child)::after { content: ""; flex: 1; height: 1px; margin-left: 8px; background: var(--field); }
+  .flow .note { order: 1; flex: 0 0 100%; padding-left: 2px; }
+}
+@container (min-width: 900px) {
+  .detail { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+}
