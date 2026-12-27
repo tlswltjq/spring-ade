@@ -277,7 +277,7 @@ class AutoMergeTest(
         pullRequests.behind = { 1 }
         pullRequests.refuseUpdate = "merge conflict between base and head"
         track()
-        assertEquals("HELD 기준 branch를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
+        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
     }
 
     @Test
@@ -506,7 +506,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
         track(0)
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false PR 1을 병합한 뒤 기준 branch의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("false PR 1을 병합한 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
         assertEquals(1, pullRequests.opened.size)
         pullRequests.losesAnswer = false
@@ -574,7 +574,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) null else CiStatus.PASSED }
         val second: TaskId = open(project, issue = 2)
         track()
-        assertEquals("ACTIVE 기준 branch의 CI가 시작되기를 기다립니다.", autoMerge(second))
+        assertEquals("ACTIVE 기준 브랜치의 CI가 시작되기를 기다립니다.", autoMerge(second))
         merged(first, minutesAgo = 11)
         track()
         runNextTask.execute()
@@ -599,7 +599,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it == FakePullRequests.MERGE_COMMIT) CiStatus.FAILED else CiStatus.PASSED }
         track()
         assertFalse(getAutoMerge.execute(viewer, project.id).enabled)
-        assertEquals("그사이 기준 branch의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
+        assertEquals("그사이 기준 브랜치의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
         assertEquals(emptyList<String>(), revertBranches.reverted)
 
         ciRuns.status = { CiStatus.PASSED }

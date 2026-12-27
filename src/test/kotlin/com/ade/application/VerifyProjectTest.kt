@@ -75,7 +75,7 @@ class VerifyProjectTest(
         checkRunner.behavior = { null }
         startVerification.execute(viewer, project.id, revision.id, activate = false)
         runNextVerification.execute()
-        assertEquals("기준 branch에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
+        assertEquals("기준 브랜치에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
     }
 
     @Test

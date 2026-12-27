@@ -1005,7 +1005,7 @@ class GitWorkspaceManagerTest(
                 assertThrows(GitHubUnavailableException::class.java, { outside.push(task, "message") }, "$outage")
             }
             status = 403
-            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { outside.prepare(task("tsk_2")) }.reason)
+            assertEquals("저장소에서 기준 브랜치(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { outside.prepare(task("tsk_2")) }.reason)
             assertThrows(IllegalStateException::class.java) { outside.push(task, "message") }
         } finally {
             server.stop(0)
@@ -1039,7 +1039,7 @@ class GitWorkspaceManagerTest(
     fun rejectsMissingBase() {
         listOf(task("tsk_1", base = "gone"), task("tsk_2", repo = "octo/gone")).forEach { task ->
             val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task) }
-            assertEquals("저장소에서 기준 branch(${task.baseBranch})를 받지 못했습니다.", e.reason)
+            assertEquals("저장소에서 기준 브랜치(${task.baseBranch})를 받지 못했습니다.", e.reason)
         }
     }
 

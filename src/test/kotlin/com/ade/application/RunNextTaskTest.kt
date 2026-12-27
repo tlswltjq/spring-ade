@@ -230,8 +230,8 @@ class RunNextTaskTest(
         assertEquals("FAILED|시간 초과|-", task("tsk_2"))
         assertEquals("1|TIMED_OUT|시간 초과|-", attempt("tsk_2"))
         // 예외 메시지는 남기지 않는다.
-        assertEquals("FAILED|agent를 실행하지 못했습니다.|-", task("tsk_3"))
-        assertEquals("1|FAILED|agent를 실행하지 못했습니다.|-", attempt("tsk_3"))
+        assertEquals("FAILED|에이전트를 실행하지 못했습니다.|-", task("tsk_3"))
+        assertEquals("1|FAILED|에이전트를 실행하지 못했습니다.|-", attempt("tsk_3"))
         assertEquals(emptySet<String>(), workspaceManager.remaining)
     }
 
@@ -613,10 +613,10 @@ class RunNextTaskTest(
         agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal(2))), complete = true)) }
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
         runNextTask.execute()
-        agentRunner.behavior = { AgentResult(AgentOutcome.BUDGET_EXCEEDED, failureReason = "금액 상한 3.00달러를 넘겨 멈췄습니다.") }
+        agentRunner.behavior = { AgentResult(AgentOutcome.BUDGET_EXCEEDED, failureReason = "비용 상한 3.00달러를 넘겨 멈췄습니다.") }
         runNextTask.execute()
 
-        assertEquals("FAILED|금액 상한 3.00달러를 넘겨 멈췄습니다. 실행하기 전까지 작업 하나에 쓰는 금액의 상한 5달러 가운데 2.00달러를 썼습니다.|-", task("tsk_1"))
+        assertEquals("FAILED|비용 상한 3.00달러를 넘겨 멈췄습니다. 실행하기 전까지 작업 하나에 쓰는 금액의 상한 5달러 가운데 2.00달러를 썼습니다.|-", task("tsk_1"))
     }
 
     @Test
@@ -767,7 +767,7 @@ class RunNextTaskTest(
         runNextTask.execute()
 
         assertEquals("CANCELED|-|-", task("tsk_1"))
-        assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt("tsk_1"))
+        assertEquals("1|CANCELED|에이전트를 실행하기 전에 취소했습니다.|-", attempt("tsk_1"))
         assertEquals(emptyList<String>(), agentRunner.ran)
     }
 
@@ -834,7 +834,7 @@ class RunNextTaskTest(
         abandon()
         checkRunner.reset()
         assertEquals(1, recoverAbandonedTasks.execute().failed)
-        assertEquals("FAILED|agent가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다.|-", task("tsk_1"))
+        assertEquals("FAILED|에이전트가 끝난 뒤의 결과를 저장하지 못했습니다. 다시 맡기면 검증부터 합니다.|-", task("tsk_1"))
         retryTask.execute(TaskId("tsk_1"))
         runNextTask.execute()
 
@@ -965,7 +965,7 @@ class RunNextTaskTest(
 
         recoverInterruptedTasks.execute()
 
-        assertEquals("FAILED|agent를 실행하는 중에 연달아 3번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다.|-", task("tsk_1"))
+        assertEquals("FAILED|에이전트를 실행하는 중에 연달아 3번 끊겼습니다. 서버가 멈췄거나 실행의 끝을 저장하지 못했습니다.|-", task("tsk_1"))
         assertEquals("QUEUED|-|-", task("tsk_2"))
     }
 
@@ -1071,7 +1071,7 @@ class RunNextTaskTest(
         }
 
         ids.forEach { assertEquals("CANCELED|-|-", task(it)) }
-        assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt("tsk_prepare"))
+        assertEquals("1|CANCELED|에이전트를 실행하기 전에 취소했습니다.|-", attempt("tsk_prepare"))
         assertEquals("1|CANCELED|멈췄다|-", attempt("tsk_stopped"))
         assertEquals("1|FAILED|멈췄다|-", attempt("tsk_failed"))
         assertEquals(2, jdbcClient.sql("select count(*) from task_attempt_usage").query(Int::class.java).single())

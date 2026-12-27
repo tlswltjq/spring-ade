@@ -17,7 +17,7 @@ class PullRequestWriter {
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
             is FixCause.Conflict -> "충돌을 푼다"
         }
-        val merge: String = if (merged) "기준 branch(${history.task.baseBranch})를 합치고 " else ""
+        val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch})를 합치고 " else ""
         return "$merge$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
     }
 
@@ -46,7 +46,7 @@ class PullRequestWriter {
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
-        "병합한 뒤($commit) 기준 branch의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
+        "병합한 뒤($commit) 기준 브랜치의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
             (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
 
     fun revertTitle(task: Task, number: Int): String = "되돌리기: ${mergeTitle(task, number)}"
@@ -213,7 +213,7 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
-        is FixCause.Conflict -> "기준 branch와의 충돌을"
+        is FixCause.Conflict -> "기준 브랜치와의 충돌을"
     }
 
     private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
@@ -259,7 +259,7 @@ class PullRequestWriter {
             }
 
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
-            appendLine("## agent의 마지막 응답\n")
+            appendLine("## 에이전트의 마지막 응답\n")
             append(quote(attempt.finalResponse))
         }
     }

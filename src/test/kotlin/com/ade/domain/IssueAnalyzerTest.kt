@@ -122,13 +122,13 @@ class IssueAnalyzerTest {
         }
         agent = agent.copy(budgetUsd = BigDecimal("4.5"))
         analyze().let {
-            assertEquals("금액 상한 4.5달러를 넘겨 멈췄습니다.", it.failureReason)
+            assertEquals("비용 상한 4.5달러를 넘겨 멈췄습니다.", it.failureReason)
             assertEquals(5, it.modelCalls)
         }
         agent = agent.copy(budgetUsd = BigDecimal(1000), timeLimit = Duration.ofSeconds(60))
         model.onSend = { clock.now += Duration.ofSeconds(25) }
         analyze().let {
-            assertEquals("시간 상한(60초)을 넘겨 멈췄습니다.", it.failureReason)
+            assertEquals("제한 시간(60초)을 넘겨 멈췄습니다.", it.failureReason)
             assertEquals(3, it.modelCalls)
         }
         assertEquals(listOf(60L, 35L, 10L), model.timeouts.takeLast(3).map { it.toSeconds() })
@@ -143,7 +143,7 @@ class IssueAnalyzerTest {
         model.endless = { ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 1, 12_000, 0, 0, null)) }
 
         analyze().let {
-            assertEquals("금액 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", it.failureReason)
+            assertEquals("비용 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", it.failureReason)
             assertEquals(1, it.modelCalls)
         }
         // 처음 보내는 글만으로도 넘길 수 있으면 한 번도 부르지 않는다.

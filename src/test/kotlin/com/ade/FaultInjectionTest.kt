@@ -295,7 +295,7 @@ class FaultInjectionTest(
         // 가짜 claude가 할 일(fake-claude/claude).
         private const val BREAKS = "breaks-sometimes"
         private val KINDS: List<String> = listOf("works", "works", "success", "limits-sometimes", "no-changes", "error", "dies", BREAKS, BREAKS)
-        private val AGENT_FAILURES: List<String> = listOf("agent가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
+        private val AGENT_FAILURES: List<String> = listOf("에이전트가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
 
         // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
         private const val PRIOR = "left join task prior on prior.id = t.after_task_id left join pull_request pr on pr.task_id = t.after_task_id"

@@ -96,7 +96,7 @@ class AccountCheckTest(
     }
 
     @Test
-    @DisplayName("checks에 적은 폴더나 파일이 기준 branch에 없으면 알린다")
+    @DisplayName("checks에 적은 폴더나 파일이 기준 브랜치에 없으면 알린다")
     fun findsMissingCheckPaths() {
         fun contents(path: String, status: Int, body: String) { answers["GET /repos/octo/sample/contents/$path"] = status to body }
         contents("libs/{공통}", 200, "[]")

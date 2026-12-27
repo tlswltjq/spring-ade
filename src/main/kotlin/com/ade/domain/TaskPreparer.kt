@@ -45,7 +45,7 @@ class TaskPreparer(
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
         val resolvesConflict: Boolean = fix?.cause is FixCause.Conflict
         // 기준 branch가 또 바뀌어 충돌이 없어졌다. 시킬 것이 없는데 agent를 실행하지 않는다.
-        if (resolvesConflict && conflict == null && !workspace.leavesConflict) throw FixDroppedException("이제 기준 branch와 충돌하지 않습니다.")
+        if (resolvesConflict && conflict == null && !workspace.leavesConflict) throw FixDroppedException("이제 기준 브랜치와 충돌하지 않습니다.")
         val fullPrompt: String = when {
             conflict != null -> "$prompt\n${promptWriter.writeConflict(claimed.task, conflict, alone = resolvesConflict)}"
             workspace.leavesConflict -> "$prompt\n${promptWriter.writeLeftConflict(claimed.task)}"

@@ -20,7 +20,7 @@ class AgentQuestion(
             ```
         """.trimIndent()
 
-        private const val UNREADABLE = "agent가 물었지만 정해진 모양이 아니라 그대로 옮긴다. 아래의 글을 읽고 답한다."
+        private const val UNREADABLE = "에이전트가 물었지만 정해진 모양이 아니라 그대로 옮긴다. 아래의 글을 읽고 답한다."
 
         // 묻는 표시. 이름을 조금 다르게 적어도 찾는다. 되짚지 않게 한다(+). 없으면 `가 길게 이어진 응답에서 끝나지 않는다.
         private val TAG = Regex("""(?<![`~])(?:`{3,}+|~{3,}+)[ \t]{0,9}+(?:[a-z]{1,10}+[ \t]{1,9}+)?ade[-_ ]questions?+(?![\w-])""", RegexOption.IGNORE_CASE)

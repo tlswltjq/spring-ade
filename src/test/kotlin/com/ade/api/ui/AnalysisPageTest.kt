@@ -69,7 +69,7 @@ class AnalysisPageTest(
             listOf(
                 "octo/sample #5 하나로 맡긴다 검토 완료 analyst 1분 전",
                 "octo/sample #4 취소 중 실행 중 analyst 2분 전",
-                "octo/sample #3 금액 상한 실패 analyst 3분 전",
+                "octo/sample #3 비용 상한 실패 analyst 3분 전",
                 "octo/sample #2 이미 됐다 이슈에 적을 답 1개 제안 없음 analyst 4분 전",
                 "octo/sample #1 <b>첫 줄</b> 제안 2개 가운데 1개가 남음, 답할 질문 1개 제안 검토 analyst 5분 전",
             ),

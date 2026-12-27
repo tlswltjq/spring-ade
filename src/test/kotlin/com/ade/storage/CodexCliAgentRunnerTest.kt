@@ -87,7 +87,7 @@ class CodexCliAgentRunnerTest(
         assertThrows(AgentNotStartedException::class.java) { runner(failing).run(job("success")) }
 
         val rejected: AgentResult = run("success", model = "unknown-to-codex")
-        assertEquals("FAILED agent가 오류로 끝났습니다: 모르는 모델이다", "${rejected.outcome} ${rejected.failureReason}")
+        assertEquals("FAILED 에이전트가 오류로 끝났습니다: 모르는 모델이다", "${rejected.outcome} ${rejected.failureReason}")
         assertFalse(rejected.agentStarted)
         assertTrue(run("success").agentStarted)
 
@@ -123,7 +123,7 @@ class CodexCliAgentRunnerTest(
     fun stopsOverBudget() {
         val result: AgentResult = run("expensive")
 
-        assertEquals("BUDGET_EXCEEDED 금액 상한 5달러를 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}")
+        assertEquals("BUDGET_EXCEEDED 비용 상한 5달러를 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals("gpt-6.2-sol 2500100/1/0/0 5.00021", usage(result))
         assertFalse(result.usage!!.complete)
     }
@@ -142,7 +142,7 @@ class CodexCliAgentRunnerTest(
     @DisplayName("API가 거절한 요청은 token을 쓰지 않는다. 도중에 끊긴 요청은 얼마나 썼는지 모른다")
     fun knowsWhetherUsageIsComplete() {
         val unauthorized: AgentResult = run("unauthorized")
-        assertEquals("FAILED agent가 오류로 끝났습니다: Incorrect API key", "${unauthorized.outcome} ${unauthorized.failureReason}")
+        assertEquals("FAILED 에이전트가 오류로 끝났습니다: Incorrect API key", "${unauthorized.outcome} ${unauthorized.failureReason}")
         assertTrue(unauthorized.usage!!.let { it.complete && it.models.isEmpty() })
 
         // codex가 다시 시도하는 동안 기다리지 않는다.
@@ -166,7 +166,7 @@ class CodexCliAgentRunnerTest(
         mapOf("slow" to 0, "deaf" to 143, "stuck" to 137).forEach { (scenario, exit) ->
             val result: AgentResult = run(scenario, timeLimit = Duration.ofSeconds(1))
 
-            assertEquals("TIMED_OUT 시간 상한(1초)을 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}", scenario)
+            assertEquals("TIMED_OUT 제한 시간(1초)을 넘겨 멈췄습니다.", "${result.outcome} ${result.failureReason}", scenario)
             assertEquals(exit, launcher.started.last().process.exitValue(), scenario)
             assertEquals("gpt-6.2-sol 63/1/30/7 0.000157", usage(result), scenario)
             assertFalse(result.usage!!.complete, scenario)
@@ -191,7 +191,7 @@ class CodexCliAgentRunnerTest(
     fun failsWhenAgentDies() {
         val result: AgentResult = run("dies")
 
-        assertEquals("FAILED agent가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
+        assertEquals("FAILED 에이전트가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals("gpt-6.2-sol 63/1/30/7 0.000157", usage(result))
         assertFalse(result.usage!!.complete)
     }

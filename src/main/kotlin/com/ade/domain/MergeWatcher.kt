@@ -83,7 +83,7 @@ class MergeWatcher(
         val projectId: ProjectId = checkNotNull(task.projectId)
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val now: Instant = Instant.now(clock)
-        val reason = "PR ${number}을 병합한 뒤 기준 branch의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        val reason = "PR ${number}을 병합한 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
         log.warn("병합한 뒤 CI가 실패해 자동 병합을 멈춘다: task={}, pr={}", task.id.value, number)
         autoMergeLock.locking {
             transactionTemplate.executeWithoutResult {

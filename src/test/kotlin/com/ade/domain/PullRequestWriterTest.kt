@@ -116,13 +116,13 @@ class PullRequestWriterTest {
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
         assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
         assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
-        assertEquals("기준 branch(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
+        assertEquals("기준 브랜치(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
 
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
 
     private fun quoted(response: String): String =
-        writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
+        writer.body(history(task(), response, usage = null)).substringAfter("## 에이전트의 마지막 응답\n\n")
 
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)

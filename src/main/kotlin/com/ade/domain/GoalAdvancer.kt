@@ -253,7 +253,7 @@ class GoalAdvancer(
 
     companion object {
         // PR의 CI는 병합하기 전에 저마다 통과했다. 모두 합친 뒤에는 아무도 확인하지 않은 것이다.
-        private const val UNCHECKED = "기준 branch에서 도는 CI가 없어, 모두 병합한 뒤의 코드는 agent가 읽어 본 것으로만 확인했습니다."
+        private const val UNCHECKED = "기준 브랜치에서 도는 CI가 없어, 모두 병합한 뒤의 코드는 에이전트가 읽어 본 것으로만 확인했습니다."
 
         // 나눈 이슈 여럿을 한 번에 만들고 맡길 만큼이다. 잘못 골라 되풀이해도 멈춘다.
         private const val MAX_STEPS = 50

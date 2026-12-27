@@ -123,16 +123,16 @@ class AutoMerger(
         AutoMergeRules(policy).findProblem(files)?.let { return Step.Hold(it) }
         findRemark(this, fixes)?.let { return it }
         // 사람이 충돌을 풀어 합친 commit에는 손으로 고친 것이 들어 있을 수 있다.
-        if (pullRequests.countPersonMerges(repository, number) > 0) return Step.Hold("사람이 기준 branch를 합쳤습니다.")
+        if (pullRequests.countPersonMerges(repository, number) > 0) return Step.Hold("사람이 기준 브랜치를 합쳤습니다.")
 
         val base: BaseComparison = pullRequests.compareToBase(repository, task.baseBranch, head)
         if (base.behind > 0) return updateBranch(this)
         when (ciRuns.readPushStatus(repository, task.baseBranch, base.baseCommit)) {
-            CiStatus.RUNNING -> return Step.Wait("기준 branch의 CI가 끝나기를 기다립니다.", first = true)
+            CiStatus.RUNNING -> return Step.Wait("기준 브랜치의 CI가 끝나기를 기다립니다.", first = true)
             CiStatus.FAILED -> return Step.Wait(AutoMergeState.BASE_FAILED, first = true)
             CiStatus.PASSED, CiStatus.STOPPED -> {}
             // 방금 병합한 commit의 CI가 아직 시작하지 않았을 수 있다. 실패할 것 위에 하나를 더 얹지 않는다.
-            null -> if (autoMergeRepository.isWatching(projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) return Step.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true)
+            null -> if (autoMergeRepository.isWatching(projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) return Step.Wait("기준 브랜치의 CI가 시작되기를 기다립니다.", first = true)
         }
         return if (review == null) startReview(this, fixes) else merge(this, review)
     }
@@ -146,9 +146,9 @@ class AutoMerger(
     private fun findProblem(candidate: Candidate): Step.Hold? = with(candidate) {
         when {
             now.isDraft -> Step.Hold("초안(draft) PR입니다.")
-            now.baseBranch != task.baseBranch -> Step.Hold("PR의 기준 branch가 작업을 맡길 때와 다릅니다.")
+            now.baseBranch != task.baseBranch -> Step.Hold("PR의 기준 브랜치가 작업을 맡길 때와 다릅니다.")
             pullRequest.personCommits > 0 -> Step.Hold("사람이 commit을 더했습니다.")
-            pullRequest.conflicted -> Step.Hold("기준 branch와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다.")
+            pullRequest.conflicted -> Step.Hold("기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다.")
             else -> null
         }
     }
@@ -190,12 +190,12 @@ class AutoMerger(
         if (!projectGate.isWritable(repository)) return Step.Done
         // GitHub는 부탁을 받은 뒤에 합치고, 하지 못해도 알려 주지 않는다. 자리를 쥔 채 끝없이 기다리지 않는다.
         if (last?.status == AutoMergeStatus.ACTIVE && last.headCommit == head && last.reason == UPDATING) {
-            return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) Step.Hold("GitHub에 기준 branch를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else Step.Done
+            return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) Step.Hold("GitHub에 기준 브랜치를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else Step.Done
         }
         val refused: String = pullRequests.updateBranch(repository, number, head) ?: return Step.Wait(UPDATING, first = true)
         // 앞에서 합치게 한 것이 늦게 끝났거나 사람이 commit을 더했다.
         if (pullRequests.read(repository, number).headCommit != head) return Step.Done
-        return Step.Hold("기준 branch를 합치지 못했습니다($refused).")
+        return Step.Hold("기준 브랜치를 합치지 못했습니다($refused).")
     }
 
     private fun startReview(candidate: Candidate, fixes: List<TaskFix>): Step = with(candidate) {
@@ -233,7 +233,7 @@ class AutoMerger(
                     finish(task, number, checkNotNull(autoMergeRepository.find(task.id)), result.commit)
                     Step.Done
                 }
-                MergeResult.Moved -> Step.Wait("그사이 PR이나 기준 branch가 바뀌어 다시 봅니다.", first = true)
+                MergeResult.Moved -> Step.Wait("그사이 PR이나 기준 브랜치가 바뀌어 다시 봅니다.", first = true)
                 is MergeResult.Refused -> Step.Hold("GitHub가 병합을 거절했습니다(${result.reason}).")
             }
         }
@@ -273,7 +273,7 @@ class AutoMerger(
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
-        private const val UPDATING = "GitHub가 기준 branch를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
+        private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
         private val UPDATE_LIMIT: Duration = Duration.ofMinutes(10)
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
