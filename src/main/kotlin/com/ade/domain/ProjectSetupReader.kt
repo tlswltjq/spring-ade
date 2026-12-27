@@ -26,6 +26,7 @@ class ProjectSetupReader(
             defaultRuntime = setupProfiles.default,
             taskAgents = agents.filter { it.takes(AgentWork.TASK) }.map { it.name },
             analysisAgents = agents.filter { it.takes(AgentWork.ANALYSIS) }.map { it.name },
+            reviewAgents = agents.filter { it.executor.work == AgentWork.TASK }.map { it.name },
         )
     }
 

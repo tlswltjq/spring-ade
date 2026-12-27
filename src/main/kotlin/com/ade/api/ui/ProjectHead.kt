@@ -68,7 +68,7 @@ fun messageOf(obstacle: WorkObstacle, state: ProjectState, work: String): String
         ProjectState.ARCHIVED -> "보관한 프로젝트라 맡길 수 없습니다."
         else -> "아직 Active가 아니라 맡길 수 없습니다. Settings에서 시작합니다."
     }
-    WorkObstacle.NO_AGENT -> "${work}을 맡을 에이전트를 아직 등록하지 않았습니다."
+    WorkObstacle.NO_AGENT -> "${work}을 맡을 수 있는 에이전트가 없습니다."
     WorkObstacle.NO_RESOURCE -> "${work}을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고 서버를 다시 켭니다."
 }
 

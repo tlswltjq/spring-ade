@@ -96,7 +96,7 @@ enum class AgentExecutor(
             listOf("./gradlew", "git status", "git diff", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
 
         // 명령에 다른 명령이나 redirect를 이은 것은 넣지 않는다. find와 sed는 파일을 지우거나 고칠 수 있어 뺐다.
-        private val READ_ONLY_TOOL = Regex("(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite)(\\(.*\\))?|Bash\\((git (diff|log|show|status|blame|grep|ls-files|rev-parse)|ls|cat|head|tail|grep|rg|wc|stat|file|tree|pwd)([ :][^;&|<>`$()]*)?\\)")
+        private val READ_ONLY_TOOL = Regex("(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite)(\\((?s:.*)\\))?|Bash\\((git (diff|log|show|status|blame|grep|ls-files|rev-parse)|ls|cat|head|tail|grep|rg|wc|stat|file|tree|pwd)(\\*|[ :][^;&|<>`$()]*)?\\)")
         private val CODEX_TOOL = Regex("Read|Edit|Write|Bash|Bash\\([^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+( [^\\s*?\"'`$|&;<>(){}\\[\\]\\\\#~]+)*( \\*)?\\)")
     }
 }

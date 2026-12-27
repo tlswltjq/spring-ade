@@ -12,7 +12,7 @@ class AgentProfileTest {
     @Test
     @DisplayName("읽기만 한다고 아는 도구뿐이면 작업을 맡지 못한다. 하나라도 모르는 도구가 있으면 맡는다")
     fun takesTaskWithWritingTools() {
-        val reading: List<String> = listOf("Read", "Read(src/**)", "Grep", "Bash(git diff *)", "Bash(git log:*)", "Bash(ls)", "Bash(grep -rn *)")
+        val reading: List<String> = listOf("Read", "Read(src/**)", "Grep", "Bash(git diff *)", "Bash(git log:*)", "Bash(ls)", "Bash(grep -rn *)", "Bash(git diff*)", "Read(a\u2028b)")
         assertFalse(testAgent(allowedTools = reading).takes(AgentWork.TASK))
         listOf(
             "Edit", "Edit(src/**)", "Write", "Bash", "Bash(*)", "Bash(./gradlew *)", "Bash(git commit *)", "Bash(git *)", "Bash(sed *)", "Bash(find *)", "Bash(cat * > *)", "Bash(ls; rm *)",

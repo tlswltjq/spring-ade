@@ -51,17 +51,16 @@ class TaskClaimer(
         // 이어 갈 수 있는 작업은 자원이 없어도 꺼낸다.
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
-        // 하는 일도 함께 본다. 구현을 맡을 수 없는 에이전트도 리뷰는 할 수 있다.
-        val waiting: MutableSet<Pair<String?, Boolean>> = mutableSetOf()
+        val waiting: MutableSet<String?> = mutableSetOf()
         // 새 시도에 쓸 금액이 남지 않은 Goal. 이어 갈 수 있는 작업은 금액이 들지 않는다.
         val exhausted: MutableSet<GoalId> = mutableSetOf()
         for (task: Task in taskRepository.findReady()) {
-            val duty: Pair<String?, Boolean> = (agentReader.findReviewer(task) ?: task.agentName) to agentReader.needsCodeChange(task)
-            if (duty in waiting && task.id !in resumable) continue
+            val agentName: String? = agentReader.findReviewer(task) ?: task.agentName
+            if (agentName in waiting && task.id !in resumable) continue
             if (task.goalId in exhausted && task.id !in resumable && !goalGate.isAsked(task)) continue
             when (val claim: Claim = tryClaim(task.id)) {
                 is Claim.Claimed -> return claim.task
-                Claim.NoResource -> waiting += duty
+                Claim.NoResource -> waiting += agentName
                 is Claim.GoalExhausted -> exhausted += claim.id
                 Claim.Skipped -> {}
             }
@@ -125,7 +124,13 @@ class TaskClaimer(
         }
         if (goal != null && goalSpending.isExhausted(goal)) return Claim.GoalExhausted(goal.id)
         // 접수할 때 등록된 에이전트만 받으므로, 없는 것은 에이전트를 고를 수 없던 때에 접수한 작업뿐이다. 기본 에이전트를 등록할 때까지 기다린다.
-        val agents: List<RegisteredAgent> = agentReader.findAllFor(queued).ifEmpty { return Claim.NoResource }
+        val agents: List<RegisteredAgent> = agentReader.findAllFor(queued).ifEmpty {
+            if (!agentReader.isRegistered(queued)) return Claim.NoResource
+            // 맡긴 뒤에 도구를 뺐거나, 도구를 보지 않던 때에 맡겼다. 기다려도 실행할 수 없고, 기다리게 두면 같은 PR의 병합까지 멈춘다.
+            val reason = "맡긴 에이전트(${agentReader.nameOf(queued)})에 코드를 고칠 도구가 없어 실행할 수 없습니다. 에이전트에 Edit과 Write를 더한 뒤 다시 맡기거나, 다른 에이전트에 새로 맡겨 주세요."
+            taskMover.move(queued, TaskStatus.FAILED, TaskFailure(FailureCause.RESOURCE_SETTING, reason))
+            return Claim.Skipped
+        }
         val assignment: AgentAssignment = try {
             reserve(agents, budget) ?: return Claim.NoResource
         } catch (e: AgentRejectedException) {

@@ -49,7 +49,7 @@ class ProjectIssuesPage(
         private fun blockedOf(found: ProjectIssues): String? = when {
             found.issues.isEmpty() || isReady(found.taskReadiness) -> null
             found.taskReadiness.obstacle != null -> messageOf(found.taskReadiness.obstacle, found.project.state, "작업")
-            else -> "기본 에이전트를 정하지 않아 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다."
+            else -> "작업을 맡을 기본 에이전트가 없어 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다."
         }
 
         fun messageOf(failure: IssuesUnreadableException): String =
@@ -170,7 +170,7 @@ class ProjectIssuePage(
             return (if (selected == null) listOf(Choice("", "Select", true)) else emptyList()) +
                 readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (default)" else it, it == selected) } +
                 // 고른 것이 없어졌어도 말없이 기본으로 바꾸지 않는다.
-                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (not registered)", true) })
+                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (고를 수 없음)", true) })
         }
 
         private fun labelOf(summary: TaskSummary): String = with(summary.task) { listOfNotNull("#$issueNumber", summary.title, scope).joinToString(" ") }

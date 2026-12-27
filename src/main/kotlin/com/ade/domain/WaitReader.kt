@@ -29,23 +29,24 @@ class WaitReader(
     // 기다리는 작업이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다.
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
-        projectGate.findHold(history.task.repository)?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), hold = it) }
-        goalGate.findHold(history.task)?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), goal = it) }
-        if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), isRestored = true)
+        projectGate.findHold(history.task.repository)?.let { return TaskWait(agentReader.isRegistered(history.task), emptyList(), hold = it) }
+        goalGate.findHold(history.task)?.let { return TaskWait(agentReader.isRegistered(history.task), emptyList(), goal = it) }
+        if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.isRegistered(history.task), emptyList(), isRestored = true)
         if (taskRepository.isBlocked(history.task.id)) {
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
             val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
             val blocker: PriorTask? = priorTaskReader.findBlockers(listOf(history.task))[history.task.id]
-            return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped }, front = blocker)
+            return TaskWait(agentReader.isRegistered(history.task), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped }, front = blocker)
         }
-        diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), disk = it) }
+        diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.isRegistered(history.task), emptyList(), disk = it) }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
         if (history.attempts.lastOrNull()?.isReusableFor(history.task) == true && workspaceManager.ifAvailable?.exists(history.task) != false) return null
-        val agents: List<RegisteredAgent> = agentReader.findAllFor(history.task).ifEmpty { return TaskWait(agentRegistered = false, emptyList(), readOnlyAgent = findReadOnly(history.task)) }
+        val agents: List<RegisteredAgent> = agentReader.findAllFor(history.task).ifEmpty {
+            // 읽기만 하는 에이전트면 꺼낼 때 FAILED로 끝난다(TaskClaimer).
+            return if (agentReader.isRegistered(history.task)) null else TaskWait(agentRegistered = false, emptyList())
+        }
         return find(agents)
     }
-
-    private fun findReadOnly(task: Task): String? = agentReader.nameOf(task)?.takeIf { agentReader.findForTask(it)?.profile?.canChangeCode == false }
 
     // 기다리는 분석이 아니거나, 지금 실행할 수 있어 차례만 기다리면 null이다. 분석은 등록된 에이전트로만 접수한다.
     fun find(analysis: Analysis): TaskWait? {
@@ -72,7 +73,7 @@ class WaitReader(
 
 // 작업이나 분석이 실행되지 못하고 기다리는 이유.
 class TaskWait(
-    // 맡을 에이전트가 등록되어 있는지. 기본 에이전트가 맡을 작업인데 아직 등록하지 않았거나, 실행기가 작업을 맡지 않거나, 코드를 고칠 도구가 없으면 false다.
+    // 맡을 에이전트가 등록되어 있는지. 기본 에이전트가 맡을 작업인데 아직 등록하지 않았거나 실행기가 작업을 맡지 않으면 false다.
     val agentRegistered: Boolean,
     // 맡을 에이전트와 이어 맡을 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResource>,
@@ -90,8 +91,6 @@ class TaskWait(
     val front: PriorTask? = null,
     // 속한 Goal이 멈췄거나 상한에 닿았다. 이것이 있으면 나머지는 아직 보지 않는다.
     val goal: GoalHold? = null,
-    // 맡긴 에이전트에 코드를 고칠 도구가 없어 맡을 수 없으면 그 이름.
-    val readOnlyAgent: String? = null,
 )
 
 class TaskDetail(
