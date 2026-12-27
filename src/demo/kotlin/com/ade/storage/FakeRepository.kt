@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.sun.net.httpserver.HttpExchange
 import java.net.URLDecoder
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
@@ -35,6 +36,28 @@ open class FakeRepository(
     // 이슈 번호와 제목. 없으면 "제목"이다.
     val titles: MutableMap<Int, String> = ConcurrentHashMap()
 
+    // 닫은 이슈의 번호.
+    val closedIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+    // API로 만든 이슈의 번호. 글쓴이는 댓글처럼 bot이다. bot이 없으면 소유자다.
+    val createdIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+    // API로 이슈를 만든 GitHub App의 id. 없으면 알려 주지 않는다.
+    @Volatile
+    var appId: Long? = null
+
+    // 이 값이 있으면 이슈를 만들거나 닫는 요청에 이 상태로 답한다. 만들거나 닫지 않는다.
+    @Volatile
+    var issueFailure: Int? = null
+
+    // 이슈를 만든 뒤에 할 일. false면 답하지 않고 연결을 끊는다.
+    @Volatile
+    var afterCreateIssue: () -> Boolean = { true }
+
+    // 만든 지 이만큼 지나야 이슈의 목록에 나온다. 진짜 GitHub도 몇 초 늦다. 하나씩 읽는 것은 바로 된다.
+    @Volatile
+    var issueListLag: Duration = Duration.ZERO
+
     // 받은 PR 생성 요청.
     val pullRequests: MutableList<JsonNode> = CopyOnWriteArrayList()
 
@@ -55,11 +78,17 @@ open class FakeRepository(
 
     // PR이 바꾼 파일. GitHub의 답 그대로다.
     @Volatile
+    var filesOf: (String) -> List<Map<String, Any?>> = { files }
+
+    @Volatile
     var files: List<Map<String, Any?>> = listOf(mapOf("filename" to "README.md", "status" to "modified", "additions" to 1, "deletions" to 1, "patch" to "@@ -1 +1 @@\n-# old\n+# new"))
 
     // 기준 branch의 마지막 commit과, PR의 commit에 없는 commit의 수.
     @Volatile
     var baseHead: String = "b".repeat(40)
+
+    @Volatile
+    var baseHeadOf: () -> String = { baseHead }
 
     @Volatile
     var behindOf: (String) -> Int = { 0 }
@@ -71,6 +100,13 @@ open class FakeRepository(
     // 기준 branch를 합치게 했을 때 할 일. 예: headOf와 behindOf를 바꾼다.
     @Volatile
     var onUpdate: () -> Unit = {}
+
+    // 병합할 때 기준 branch에 commit을 만드는 일. PR의 branch와 commit의 메시지를 받고 만든 commit을 돌려준다.
+    @Volatile
+    var onMerge: (String, String) -> String = { _, _ -> MERGE_COMMIT }
+
+    // PR의 번호마다 병합한 commit.
+    private val mergeCommits: MutableMap<Int, String> = ConcurrentHashMap()
 
     // 병합할 수 없을 때(mergeableOf) 병합을 거절하는 말.
     @Volatile
@@ -143,10 +179,10 @@ open class FakeRepository(
         if (path.isNotEmpty()) authorizations += exchange.requestHeaders.getFirst("Authorization")
         when {
             path.isEmpty() -> exchange.answer(200, mapOf("full_name" to name, "default_branch" to "main", "private" to isPrivate, "archived" to false))
-            path == "/issues" -> openIssues(exchange)
+            path == "/issues" -> if (exchange.requestMethod == "POST") createIssue(exchange) else listIssues(exchange)
             path.startsWith("/issues/") -> issue(exchange, path.removePrefix("/issues/"))
             path.startsWith("/pulls") -> pulls(exchange)
-            path.startsWith("/compare/") -> exchange.answer(200, mapOf("base_commit" to mapOf("sha" to baseHead), "behind_by" to behindOf(path.substringAfter("..."))))
+            path.startsWith("/compare/") -> exchange.answer(200, mapOf("base_commit" to mapOf("sha" to baseHeadOf()), "behind_by" to behindOf(path.substringAfter("..."))))
             path.startsWith("/actions/") -> actions(exchange, path.removePrefix("/actions/"))
             else -> exchange.answer(404, mapOf("message" to "Not Found"))
         }
@@ -161,22 +197,43 @@ open class FakeRepository(
         exchange.responseBody.use { it.write(bytes) }
     }
 
-    // 열린 이슈의 목록. GitHub처럼 새것부터이고, 열린 PR도 섞여 있다.
-    private fun openIssues(exchange: HttpExchange) {
+    // PR과 겹치지 않게 큰 번호부터 준다.
+    private fun createIssue(exchange: HttpExchange) {
+        val request: JsonNode = json.readTree(exchange.requestBody)
+        issueFailure?.let { return exchange.answer(it, mapOf("message" to "거절")) }
+        val number: Int = synchronized(createdIssues) {
+            maxOf(FIRST_CREATED - 1, issues.keys.maxOrNull() ?: 0).plus(1).also {
+                createdIssues += it
+                titles[it] = request["title"].asString()
+                createdAt[it] = Instant.now()
+                issues[it] = request["body"].asString("")
+            }
+        }
+        if (afterCreateIssue()) exchange.answer(201, describeIssue(number)) else exchange.close()
+    }
+
+    // 이슈의 목록. GitHub처럼 새것부터이고 열린 것만이며, PR도 섞여 있다. 정렬은 만든 때로만 한다.
+    private fun listIssues(exchange: HttpExchange) {
         val query: Map<String, String> = queryOf(exchange)
-        val found: List<Map<String, Any>> = issues.keys.sortedDescending().map(::describeIssue) +
+        val visibleBefore: Instant = Instant.now().minus(issueListLag)
+        val shown: List<Int> = issues.keys.sortedDescending().filter { (query["state"] == "all" || it !in closedIssues) && (it !in createdIssues || !createdAt.getValue(it).isAfter(visibleBefore)) }
+        val since: Instant = query["since"]?.let { Instant.parse(it) } ?: Instant.MIN
+        val found: List<Map<String, Any?>> = shown.map(::describeIssue) +
             pullRequests.indices.filter { "closed_at" !in changes[it + 1].orEmpty() }.map { index ->
                 mapOf("number" to index + 1, "title" to pullRequests[index]["title"].asString(""), "state" to "open", "html_url" to "$webUrl/$name/pull/${index + 1}", "pull_request" to emptyMap<String, Any>(),
                     "user" to ownerJson(), "author_association" to "OWNER", "created_at" to "2026-01-01T00:00:00Z", "updated_at" to "2026-01-01T00:00:00Z")
             }
+        val sorted: List<Map<String, Any?>> = found.filter { !Instant.parse(it.getValue("updated_at").toString()).isBefore(since) }.let { if (query["direction"] == "asc") it.sortedBy { issue -> issue.getValue("created_at").toString() } else it }
         val size: Int = query["per_page"]?.toInt() ?: 30
-        exchange.answer(200, found.drop(((query["page"]?.toInt() ?: 1) - 1) * size).take(size))
+        exchange.answer(200, sorted.drop(((query["page"]?.toInt() ?: 1) - 1) * size).take(size))
     }
 
-    private fun describeIssue(number: Int): Map<String, Any> {
-        val time: String = "${createdAt.computeIfAbsent(number) { Instant.now().truncatedTo(ChronoUnit.SECONDS) }}"
-        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to "open", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
-            "user" to ownerJson(), "author_association" to "OWNER", "labels" to emptyList<Any>(), "created_at" to time, "updated_at" to time)
+    private fun describeIssue(number: Int): Map<String, Any?> {
+        val time: String = "${createdAt.computeIfAbsent(number) { Instant.now() }.truncatedTo(ChronoUnit.SECONDS)}"
+        val isBot: Boolean = bot != null && number in createdIssues
+        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
+            "user" to if (isBot) botJson() else ownerJson(), "author_association" to if (isBot) "NONE" else "OWNER", "performed_via_github_app" to appId.takeIf { isBot }?.let { mapOf("id" to it) },
+            "labels" to emptyList<Any>(), "created_at" to time, "updated_at" to time)
     }
 
     private fun issue(exchange: HttpExchange, path: String) {
@@ -185,6 +242,11 @@ open class FakeRepository(
         when {
             path.endsWith("/comments") -> comments(exchange, number)
             number !in issues -> exchange.answer(404, mapOf("message" to "Not Found"))
+            exchange.requestMethod == "PATCH" -> {
+                issueFailure?.let { return exchange.answer(it, mapOf("message" to "거절")) }
+                if (json.readTree(exchange.requestBody)["state"].asString() == "closed") closedIssues += number else closedIssues -= number
+                exchange.answer(200, describeIssue(number))
+            }
             else -> exchange.answer(200, describeIssue(number))
         }
     }
@@ -193,7 +255,7 @@ open class FakeRepository(
         failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
         exchange.requestMethod == "POST" -> open(exchange)
         exchange.requestURI.path.endsWith("/commits") -> commits(exchange)
-        exchange.requestURI.path.endsWith("/files") -> exchange.answer(200, files.drop((queryOf(exchange).getValue("page").toInt() - 1) * 100).take(100))
+        exchange.requestURI.path.endsWith("/files") -> exchange.answer(200, filesOf(branchOf(exchange)).drop((queryOf(exchange).getValue("page").toInt() - 1) * 100).take(100))
         exchange.requestURI.path.endsWith("/merge") -> merge(exchange)
         exchange.requestURI.path.endsWith("/update-branch") -> updateBranch(exchange)
         exchange.requestURI.path.endsWith("/reviews") || exchange.requestURI.path.endsWith("/comments") -> exchange.answer(200, emptyList<Any>())
@@ -206,6 +268,9 @@ open class FakeRepository(
         }
     }
 
+    // "/pulls/번호/무엇"의 PR의 branch.
+    private fun branchOf(exchange: HttpExchange): String = pullRequests[exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt() - 1]["head"].asString()
+
     // 보낸 commit이 지금의 마지막 commit일 때만 병합한다.
     private fun merge(exchange: HttpExchange) {
         val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
@@ -217,8 +282,10 @@ open class FakeRepository(
             else -> {
                 val now = "${Instant.now().truncatedTo(ChronoUnit.SECONDS)}"
                 merges += "$number $request"
+                val commit: String = onMerge(branch, request["commit_title"]?.asString().orEmpty())
+                mergeCommits[number] = commit
                 changes[number] = mapOf("merged_at" to now, "closed_at" to now)
-                exchange.answer(200, mapOf("sha" to MERGE_COMMIT, "merged" to true, "message" to "Pull Request successfully merged"))
+                exchange.answer(200, mapOf("sha" to commit, "merged" to true, "message" to "Pull Request successfully merged"))
             }
         }
     }
@@ -256,6 +323,8 @@ open class FakeRepository(
 
     private fun ownerJson(): Map<String, Any> = mapOf("login" to owner, "id" to ownerId, "type" to "User")
 
+    private fun botJson(): Map<String, Any> = mapOf("login" to checkNotNull(bot), "id" to BOT_ID, "type" to "Bot")
+
     private fun queryOf(exchange: HttpExchange): Map<String, String> = exchange.requestURI.rawQuery.orEmpty().split("&").filter { it.isNotEmpty() }
         .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) }
 
@@ -269,7 +338,7 @@ open class FakeRepository(
             200,
             mapOf("html_url" to "$webUrl/$name/pull/$number", "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch),
-                "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to false, "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to MERGE_COMMIT),
+                "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to false, "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to (mergeCommits[number] ?: MERGE_COMMIT)),
         )
     }
 
@@ -299,7 +368,7 @@ open class FakeRepository(
         // 이슈의 댓글은 쓴 때가 맞아야 한다. 서버가 처음 보기 전의 것인지 가린다.
         val time: String = times["$number-$index"]?.takeIf { number in issues || datesPullRequestComments }?.toString() ?: writtenAt
         val isBot: Boolean = "$number-$index" in botComments
-        val user: Map<String, Any> = if (isBot) mapOf("login" to checkNotNull(bot), "id" to BOT_ID, "type" to "Bot") else ownerJson()
+        val user: Map<String, Any> = if (isBot) botJson() else ownerJson()
         mapOf("html_url" to url, "issue_url" to "https://api.github.com/repos/$name/issues/$number", "body" to body, "user" to user, "author_association" to if (isBot) "NONE" else "OWNER",
             "created_at" to time, "updated_at" to time)
     }
@@ -344,6 +413,9 @@ open class FakeRepository(
 
     companion object {
         private const val BOT_ID = 900_000_001L
+
+        // API로 만든 이슈의 첫 번호.
+        const val FIRST_CREATED = 101
 
         // 병합하면 기준 branch에 생기는 commit.
         val MERGE_COMMIT: String = "e".repeat(40)

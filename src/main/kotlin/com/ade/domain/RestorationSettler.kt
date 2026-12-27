@@ -3,10 +3,12 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.GoalRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -19,6 +21,9 @@ class RestorationSettler(
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
     private val autoMergeRepository: AutoMergeRepository,
+    private val goalRepository: GoalRepository,
+    // local에는 없다.
+    private val goalDesk: ObjectProvider<GoalDesk>,
     private val fixFinisher: FixFinisher,
     private val taskMover: TaskMover,
     private val issueReporter: IssueReporter,
@@ -43,6 +48,7 @@ class RestorationSettler(
             }
             // 백업한 뒤에 사람이 껐거나 좁혔을 수 있다. 다시 켜는 것은 사람이 한다.
             autoMergeRepository.turnOffAll("서버의 기록을 백업에서 되살려 껐습니다.", Instant.now(clock))
+            goalDesk.ifAvailable { desk -> goalRepository.findUnended().forEach { askToContinue(desk, it.id) } }
             restorationRepository.markSettled(Instant.now(clock))
         }
         return true
@@ -53,6 +59,13 @@ class RestorationSettler(
         if (task.fixNumber > 0) fixFinisher.finish(task, FixResult.DROPPED)
         // PR을 열었는지는 GitHub에 묻는다. 닿지 않을 수 있어 여기서 하지 않는다(RestoredTaskChecker).
         else restorationRepository.appendUnconfirmed(task.id)
+    }
+
+    // 백업한 뒤에 만든 이슈와 병합한 PR이 기록에 없다. 그대로 이어 가면 같은 이슈를 또 만든다.
+    // 이미 묻고 있던 것도 백업한 뒤에 답했을 수 있어 거두고 새로 묻는다. 그 질문이 아직 필요하면 이어 간 뒤에 다시 나온다.
+    private fun askToContinue(desk: GoalDesk, id: GoalId) {
+        val background = "백업한 뒤에 만든 이슈와 병합한 PR은 기록에 없습니다. 이어서 하면 이미 한 일을 다시 나눠 같은 이슈가 생길 수 있습니다. GitHub의 이슈와 PR을 먼저 확인해 주세요."
+        desk.ask(checkNotNull(goalRepository.lock(id)), checkNotNull(GoalObstacle.RESTORED.ask(background).ask))
     }
 
     // 백업한 뒤에 답해 이미 이어 갔을 수 있다. 이어받을 작업 공간도 없다. 연 PR이 있으면 다시 맡길 때 찾는다(TaskPreparer).

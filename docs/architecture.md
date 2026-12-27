@@ -114,7 +114,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
 
-- `TaskPreparer`가 기준 branch가 아니라 PR의 마지막 commit에서 작업 공간을 만들고, prompt에 실패한 로그나 시킨 댓글을 넣는다. 사람이 시킨 PR이 기준 branch와 충돌하면 아래처럼 다르게 시작한다.
+- `TaskPreparer`가 기준 branch가 아니라 PR의 마지막 commit에서 작업 공간을 만들고, prompt에 실패한 로그나 시킨 댓글을 넣는다. 사람이 시켰거나 Goal에 속한 PR이 기준 branch와 충돌하면 아래처럼 다르게 시작한다.
 - `TaskDeliverer`가 PR이 아직 열려 있는지 보고(`FixGuard`) push한 뒤 바로 `PR_OPENED`로 간다. `PUSHED`를 거치지 않는다.
 - PR이 끝났거나 branch가 바뀌었으면 `FixDroppedException`으로 그만두고 `PR_OPENED`로 돌아간다. 실패가 아니다.
 
@@ -125,6 +125,15 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - `task_fix`의 유일 제약이 같은 commit의 CI 실패와 같은 댓글을 한 번만 받는다. 그만둔(`DROPPED`) 것은 다시 받는다.
 - `GitWorkspaceManager`의 `--force-with-lease`가 고치기 시작한 commit 바로 위에만 push한다. push한 뒤 저장하기 전에 멈췄으면, branch의 마지막 commit이 서버가 그 위에 만든 것인지 보고 이미 push한 것으로 여긴다. 기준 branch를 합친 commit이면 첫째 부모를 본다.
 - PR에 달 댓글은 `FixReporter`가 작업의 상태와 같은 트랜잭션에서 `reply`에 적고, `ReplySender`가 나중에 단다. 댓글마다 보이지 않는 표시를 넣고, 달기 전에 그것을 찾는다.
+
+### Goal에 속한 작업
+
+작업의 `goal_id`는 접수할 때 정한다. Goal이 나눈 이슈(`goal_issue`)면 누가 맡겼든 그 Goal의 것이다. 끝나거나 멈춘 Goal의 이슈를 사람이 새로 맡기거나 다시 시키면 Goal과 상관없는 보통 작업이 된다.
+
+- **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
+- **얼마까지 쓰나.** `GoalSpending`이 그 Goal의 모든 시도를 더한다. 실행 중이거나 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액(`task_attempt.limit_usd`)만큼 쓴 것으로 센다. 시도에는 작업과 Goal 가운데 적게 남은 만큼만 준다. 1달러가 남지 않으면 작업을 실패로 끝내지 않고 `QUEUED`로 둔다.
+- **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다.
+- **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 사람이 저장하면 모든 PR의 규칙이 된다.
 
 ### 스스로 병합할 때
 
@@ -233,6 +242,42 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **누가 보나.** 화면과 API의 `application`은 먼저 `RecordAccess`에 묻는다. 남의 작업 공간의 것은 없는 것과 똑같이 답한다. 에이전트와 자원은 서버에 하나씩이라 함께 본다. worker는 이것을 거치지 않는다.
 - **옛 기록.** `local`로 쓰던 때의 기록은 이름만 안다. 사람이 이름과 프로젝트를 이어 주면 `RecordMigrator`가 한 트랜잭션에서 옮긴다. 옮기기 전에는 볼 수만 있고 실행하지 않는다. 실행 중인 일이 있거나 진행 중인 일이 겹치면 하나도 옮기지 않는다. 댓글을 읽던 곳도 이어받지만, 프로젝트를 멈춘 적이 있으면 그대로 둔다. clone의 자리가 바뀌므로, agent가 끝나고 push하지 않은 작업은 agent를 다시 실행한다.
 
+## 지시 하나를 끝까지 하기
+
+사람이 프로젝트에 적은 지시 하나가 Goal이다. Goal은 나누는 작업, 고치는 작업, 자동 병합을 이어 붙일 뿐이고, 저마다의 일은 앞에 적은 길로 한다. 쓰는 법은 [README](../README.md#지시-하나로-끝까지-맡기기)에 있다.
+
+```mermaid
+flowchart TD
+    start([지시]) --> own[Goal의 이슈를 만든다]
+    own --> plan[나눈다: goal-planner가 기준 branch를 읽는다]
+    plan -->|ISSUES| work[이슈를 만들고 순서대로 맡긴다]
+    work --> merge[PR을 열고 리뷰하고 병합한다]
+    merge -->|모두 멈췄다| plan
+    plan -->|QUESTION| ask[사람에게 묻는다]
+    work -->|사람이 볼 것만 남았다, 상한| ask
+    ask -->|답| plan
+    plan -->|DONE| ci{본 commit의 CI가 통과했나}
+    ci -->|예| done([끝])
+    ci -->|아니오| ask
+```
+
+`GoalScheduler`가 1분마다 `GoalAdvancer`를 불러 끝나지 않은 Goal을 한 걸음씩 옮긴다. 한 바퀴는 `goal_round`, 나눈 이슈는 `goal_issue`다.
+
+| 하는 일 | 곳 |
+| --- | --- |
+| 다음 걸음을 고른다. 묻는 까닭도 여기서 정한다 | `GoalStepChooser`. 걸음과 물음의 글은 `GoalStep`, `GoalObstacle` |
+| 이슈마다 어디까지 왔는지 PR과 작업에서 읽는다 | `GoalProgressReader` |
+| 고른 걸음을 하고, 답을 따른다 | `GoalAdvancer` |
+| 이슈를 만들고 닫는다 | `GoalPublisher`, `HttpGoalIssues`. 다 끝난 것은 `GoalCleaner` |
+| 나누는 agent에게 하는 말, 답을 읽고 적는 것 | `GoalPlanPromptWriter`, `GoalPlanReader`, `GoalPlanRecorder` |
+| 묻기, 멈추기, 상태 바꾸기 | `GoalDesk`, `GoalQuestions`([사람에게 물을 때](#사람에게-물을-때)), `GoalStopper` |
+| 작업의 실행과 병합에서 Goal의 상한과 멈춤을 지킨다 | [Goal에 속한 작업](#goal에-속한-작업) |
+
+- **다음 걸음은 DB와 GitHub만 보고 고른다.** 어디까지 했는지 memory에 두지 않는다. 서버가 언제 멈춰도 다시 켜면 같은 걸음을 고르고, 걸음마다 Goal을 잠그고 상태와 바퀴가 그대로인지 다시 본 뒤 저장한다.
+- **이슈는 만들기 전에 적는다.** `issue_requested_at`을 적고 만들라고 하고, 답을 받으면 번호를 적는다. 때만 있고 번호가 없으면 만들어졌는지 모르는 것이다. 2분을 기다려 본문의 보이지 않는 표시로 찾고, 없을 때만 다시 만든다. 방금 만든 이슈는 GitHub의 목록에 늦게 나온다.
+- **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
+- **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
+
 ## 이슈 분석
 
 `RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
@@ -318,7 +363,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 화면에 보여 줄 이슈의 제목은 따로 적어 둔다(`issue_title`) ([#204](https://github.com/tlswltjq/spring-ade/issues/204)) | 첫 화면은 5초마다 새로 고친다. 이슈의 화면을 열 때 읽은 것을 적고, 나머지만 worker가 읽는다 | 화면을 열 때마다 GitHub에서 읽기. 느리고 호출 한도를 쓴다. 작업에 두기. 이슈 하나에 작업이 여럿이면 제목이 서로 달라진다 |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 켜고 기본은 꺼져 있다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
-| 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다 |
+| 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다. Goal의 PR만 스스로 푼다. 시킬 사람을 기다리지 않아야 하고, 쓸 금액에 상한이 있다 |
 | 경계는 Docker container와 proxy다 | 허용 명령의 목록은 agent의 실수를 줄일 뿐 막지는 못한다. 목록에 있는 `./gradlew`도 무엇이든 실행할 수 있다 | |
 | proxy는 TLS를 풀지 않고, 부탁한 주소와 TLS에서 대는 이름(SNI)을 둘 다 본다 | 허용한 주소의 여럿이 CDN에 있다. CDN은 같은 IP에서 TLS의 이름을 보고 다른 고객의 사이트로도 답한다 | TLS를 풀어 주소 전체를 보기. agent의 token과 대화가 proxy에도 보이고, 도구마다 인증서를 넣어야 한다 |
 | 언어는 저장소마다 적은 명령(`setup`)으로 설치한다. agent보다 먼저 따로 띄운 container에서 실행하고, 그 결과를 다음 작업이 쓴다 ([#152](https://github.com/tlswltjq/spring-ade/issues/152)) | 언어를 더할 때 ADE를 고치지 않아도 된다. agent의 container에는 root 권한과 밖으로 나가는 길이 없어 거기서는 설치할 수 없다 | 언어마다 image를 두기. 버전과 도구가 늘 때마다 image를 만들어야 한다. agent의 container에서 설치하기. 격리를 풀어야 하고, agent가 바꾼 도구를 다음 검증이 쓴다. 저장소의 파일에 적기. agent가 고칠 수 있다 |
@@ -338,7 +383,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 테스트가 잡지 못할 수도 있는 것만 적는다.
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
-- **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
+- **잠그는 순서는 작업, 프로젝트, Goal, 자원 순이고 자원끼리는 이름 순이다.** Goal을 잠근 채 작업을 잠그지 않는다. 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
 - **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
@@ -385,6 +430,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
 | 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
+| 지시를 나누는 방법, 물어볼 때 | `GoalPlanPromptWriter`, `GoalStepChooser`. 상한의 기본값은 `AdeProperties.Goal` | `AdvanceGoalsTest`, `GoalPlanReaderTest`, `GoalEndToEndTest`. 답의 모양을 바꾸면 `GoalPlanReader`도 고친다. 새로 묻는 까닭은 `GoalObstacle`에 더하고, 계속하라는 답을 받았을 때 막던 것을 치우는 일을 `GoalAdvancer.carryOn`에 넣는다. 빠뜨리면 같은 것을 다시 묻는다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ErrorCode.of`에 이어 준다. 잊으면 500이 된다. 화면도 여기의 문구를 쓴다 |
 
 ## Claude가 대신 정한 것
@@ -402,6 +448,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
+| 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
+| 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 **자동 병합** 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 멈춰 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |

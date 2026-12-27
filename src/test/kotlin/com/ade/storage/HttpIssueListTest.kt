@@ -4,6 +4,7 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueList
 import com.ade.domain.IssuePage
 import com.ade.domain.ListedIssue
+import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 
 // GitHub 대신 이 컴퓨터에 띄운 HTTP 서버를 부른다.
@@ -25,6 +27,10 @@ class HttpIssueListTest {
     private var headers: Map<String, String> = emptyMap()
     private val requests: MutableList<String> = mutableListOf()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+    // 서버가 만든 이슈의 번호와 Goal 자신의 이슈인지. 프로젝트의 저장소에서만 묻는다. DB의 것은 ProjectWorkTest가 본다.
+    private var created: Map<Int, Boolean> = emptyMap()
+    private val goals: GoalRepository = mock(GoalRepository::class.java) { created }
 
     private val list: IssueList = listOver(mapOf("gitHubApi" to testGitHubApi("http://127.0.0.1:${server.address.port}")))
 
@@ -78,6 +84,20 @@ class HttpIssueListTest {
     }
 
     @Test
+    @DisplayName("서버가 만든 이슈는 글쓴이가 bot이어도 맡길 수 있다. Goal 자신의 이슈는 맡기지 않는다")
+    fun trustsCreatedIssues() {
+        val project = RepositoryRef("octo/sample", ProjectId("prj_1"))
+        created = mapOf(1 to true, 2 to false)
+        page(1, (1..3).map { issue(it).replace("OWNER", "NONE") })
+
+        fun describe(repository: RepositoryRef): List<String> = list.findOpen(repository, 0).issues.map { "${it.author.trusted} ${it.isGoal} ${it.isAssignable}" }
+        assertEquals(listOf("true true false", "true false true", "false false false"), describe(project))
+        assertEquals(List(3) { "false false false" }, describe(SAMPLE))
+        responses["/repos/octo/sample/issues/2"] = 200 to issue(2)
+        assertEquals(true, list.find(project, 2)?.isAssignable)
+    }
+
+    @Test
     @DisplayName("기다리면 풀리는 것과 권한이 없는 것을 구분한다")
     fun distinguishesOutage() {
         responses[url(1)] = 502 to "{}"
@@ -94,7 +114,7 @@ class HttpIssueListTest {
         assertThrows(GitHubUnavailableException::class.java) { listOver(emptyMap()).findOpen(SAMPLE, 0) }
     }
 
-    private fun listOver(beans: Map<String, Any>): IssueList = HttpIssueList(StaticListableBeanFactory(beans).getBeanProvider(GitHubApi::class.java))
+    private fun listOver(beans: Map<String, Any>): IssueList = HttpIssueList(StaticListableBeanFactory(beans).getBeanProvider(GitHubApi::class.java), goals)
 
     private fun page(number: Int, issues: List<String>) {
         responses[url(number)] = 200 to issues.joinToString(",", "[", "]")

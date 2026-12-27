@@ -149,6 +149,20 @@ class RestoreBackupTest(
     }
 
     @Test
+    @DisplayName("Goal을 나누는 작업은 같은 이름의 branch로 연 PR이 있어도 잇지 않고 FAILED로 끝낸다")
+    fun doesNotLinkPullRequestToPlan() {
+        insert("tsk_1", 1, "QUEUED")
+        jdbcClient.sql("update task set kind = 'PLAN'").update()
+        restore()
+        recoverInterruptedTasks.execute()
+        pullRequests.find = { FakePullRequests.PR_URL }
+
+        confirmRestoredTasks.execute()
+
+        assertEquals(listOf("tsk_1 FAILED -"), states())
+    }
+
+    @Test
     @DisplayName("저장소가 없어졌거나 token에 권한이 없어 확인할 수 없으면, 기다리지 않고 이유를 적어 FAILED로 끝낸다")
     fun givesUpChecking() {
         insert("tsk_1", 1, "QUEUED")

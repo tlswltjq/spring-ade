@@ -9,6 +9,8 @@ class Issue(
     val body: String,
     val author: IssueAuthor,
     val comments: List<IssueComment>,
+    // 서버가 Goal을 위해 만든 이슈다. 제목과 본문은 GitHub가 아니라 서버에 적어 둔 것이다.
+    val isCreatedByServer: Boolean = false,
 ) {
     // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
     fun trustedText(): String = buildString {
@@ -38,10 +40,10 @@ class IssueAuthor(
     val association: String,
     // GitHub의 숫자 id. 이름은 바뀌고 남이 다시 쓸 수 있다. 지워진 계정이면 없다.
     val id: Long? = null,
-    // 서버가 단 답이다. GitHub App으로 달면 글쓴이가 bot이라 관계로는 알 수 없다.
+    // 서버가 단 답이거나 서버가 만든 이슈다. GitHub App으로 쓰면 글쓴이가 bot이라 관계로는 알 수 없다.
     isServer: Boolean = false,
 ) {
-    // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람의 글과 서버가 단 답만 agent에 넘긴다.
+    // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람과 서버의 글만 agent에 넘긴다.
     val trusted: Boolean = isServer || association in TRUSTED
 
     companion object {
@@ -53,5 +55,6 @@ class IssueAuthor(
 interface IssueReader {
     // 이슈가 없거나 읽을 권한이 없으면 null이다. GitHub에 닿지 않는 것처럼 확인하지 못했으면 TaskPreparationException이다.
     // 댓글은 쓴 차례대로다. 이슈를 쓴 사람이 저장소에 권한이 없으면 댓글은 읽지 않는다.
+    // 서버가 만든 이슈(Goal)면 제목과 본문은 서버에 적어 둔 것이고, 댓글은 시킬 수 있는 사람(RequestPolicy)과 서버의 것만 있다. 사람이 읽지 않고 병합하는 일이라, 저장소의 다른 구성원이 고쳐 다른 일을 시키지 못하게 한다.
     fun find(repository: RepositoryRef, number: Int): Issue?
 }

@@ -113,7 +113,7 @@ class ProjectChangedException : RuntimeException()
 // 지금 상태에서는 할 수 없다.
 class ProjectStateException(val state: ProjectState) : RuntimeException("지금 상태에서는 할 수 없습니다: $state")
 
-// 진행 중인 작업이나 분석이 있어 보관할 수 없다.
+// 진행 중인 작업이나 분석, 끝나지 않은 Goal이 있어 보관할 수 없다.
 class ProjectBusyException : RuntimeException()
 
 // 확인에 성공한 마지막 설정이 아니라 활성화할 수 없다.

@@ -165,7 +165,7 @@ class ProjectIssueResponse(
     val number: Int,
     val title: String,
     val author: String,
-    // 저장소에 권한이 있는 사람이 쓴 이슈인지. 아니면 맡겨도 실패한다.
+    // 저장소에 권한이 있는 사람이나 서버가 쓴 이슈인지. 아니면 맡겨도 실패한다. Goal 자신의 이슈도 맡길 수 없어 false다.
     val isTrusted: Boolean,
     val updatedAt: Instant,
     val gitHubUrl: String,
@@ -176,7 +176,7 @@ class ProjectIssueResponse(
     companion object {
         fun from(work: IssueWork, url: String) = with(work.issue) {
             ProjectIssueResponse(
-                number, title, author.login, author.trusted, updatedAt, url, work.tasks.map { IssueTaskResponse.from(it) }, work.analyses.map { linkOf(it) },
+                number, title, author.login, isAssignable, updatedAt, url, work.tasks.map { IssueTaskResponse.from(it) }, work.analyses.map { linkOf(it) },
             )
         }
 

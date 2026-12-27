@@ -10,6 +10,7 @@ import com.ade.domain.AttemptId
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.BillingType
+import com.ade.domain.GoalId
 import com.ade.domain.PassedCheck
 import com.ade.domain.TaskAttempt
 import com.ade.domain.TaskId
@@ -55,6 +56,7 @@ class TaskAttemptRepository(
                 finalResponse = null,
                 usageComplete = null,
                 reservedUsd = assignment.reservation.usd,
+                limitUsd = agent.budgetUsd,
                 fixNumber = attempt.fixNumber,
             ),
         )
@@ -71,6 +73,10 @@ class TaskAttemptRepository(
     // 그 작업이 쓴 추정 비용. 사람이 마지막으로 다시 시킨 뒤의 것만 센다(TaskRepository.restartBudget).
     fun sumCosts(taskId: TaskId): BigDecimal = taskAttemptJpaRepository.sumCosts(taskId.value)
 
+    // 그 Goal의 작업이 쓴 추정 비용. 다시 시켰는지와 상관없이 모든 시도를 센다.
+    // 실행 중이거나 얼마를 썼는지 다 알지 못하면 쓸 수 있던 만큼 쓴 것으로 본다. 예산에서 빼는 것(Reservation.charge)과 같다.
+    fun sumCosts(goalId: GoalId): BigDecimal = taskAttemptJpaRepository.sumGoalCosts(goalId.value)
+
     fun isEnded(id: AttemptId): Boolean = taskAttemptJpaRepository.findById(id.value).orElseThrow().status != AttemptStatus.RUNNING.name
 
     // 실행 결과와 예산에서 뺄 금액을 저장한다.
@@ -84,6 +90,8 @@ class TaskAttemptRepository(
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
         entity.finishedAt = finishedAt
+        // token을 쓰지 않은 것이 확실하다.
+        if (!result.agentStarted) entity.limitUsd = BigDecimal.ZERO
         entity.chargedUsd = chargedUsd?.setScale(6, RoundingMode.UP)
         result.usage?.let { usage ->
             usage.models.mapNotNullTo(entity.usages) { TaskAttemptUsage.from(it) }

@@ -125,9 +125,10 @@ class ProjectRepository(
         """,
     ).query { row, _ -> toRuntime(row) }.list()
 
-    // 진행 중인 작업과 분석의 수.
+    // 진행 중인 작업과 분석, 끝나지 않은 Goal의 수.
     fun countActive(id: ProjectId): Int = jdbcClient.sql(
-        "select (select count(*) from task where project_id = :id and active = 1) + (select count(*) from analysis where project_id = :id and active = 1)",
+        "select (select count(*) from task where project_id = :id and active = 1) + (select count(*) from analysis where project_id = :id and active = 1) " +
+            "+ (select count(*) from goal where project_id = :id and ended_at is null)",
     ).param("id", id.value).query(Int::class.java).single()
 
     private fun toProject(row: ResultSet) = Project(

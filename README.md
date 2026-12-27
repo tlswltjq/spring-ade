@@ -151,6 +151,50 @@ agent가 끝나고 [검증](#검증)을 통과하면 서버가 PR을 연다.
 - PR을 연 뒤에는 1분마다(`ade.worker.pull-request-interval`) GitHub에서 읽어 병합됐는지, 닫혔는지, 사람이 commit을 몇 개 더했는지, CI가 통과했는지, 기준 branch와 충돌하는지 적는다. CI가 실패했거나 사람이 댓글로 시켰으면 [고친다](#pr을-연-뒤에-고치기). `GET /tasks/<id>`의 `pullRequest`와 지표 `ade_pull_requests_seconds`에서 본다. 한 번에 20개까지, 본 지 오래된 것부터 본다. 병합됐거나 닫힌 PR은 더 읽지 않는다. 닫았다가 다시 연 PR도 따라가지 않는다. 다만 그 PR의 병합을 기다리는 작업([`after`](#api))이 있으면 닫힌 뒤에도 읽어, 다시 열어 병합한 것을 알아챈다. 저장소의 이름이 바뀌거나 없어졌으면 `OPEN`으로 남아 1분마다 읽지 못했다는 로그가 나온다. 그만 읽게 하려면 table `pull_request`에서 `state`를 `CLOSED`로, `ended_at`을 지금으로 바꾼다.
 - Git LFS로 관리하는 파일은 지원하지 않는다. 서버의 git은 hook을 실행하지 않아 LFS의 파일을 올리지 못한다.
 
+### 지시 하나로 끝까지 맡기기
+
+등록한 프로젝트에 하고 싶은 것을 한 번 적으면, 서버가 GitHub 이슈로 나누고 순서를 정해 차례로 맡기고, PR을 열고 병합한다. 나눈 것이 모두 멈추면 병합된 코드를 다시 보고, 남은 일이 있으면 또 나눈다. 지시를 다 채웠다고 볼 때까지 되풀이하고, 사람이 정해야 할 것이 나오면 묻는다. GitHub App으로 연결한 프로젝트(`ade.mode=app`)에만 있다.
+
+```
+curl -X POST localhost:8080/api/v1/projects/<id>/goals \
+  -b 'ADE_SESSION=<로그인한 session>' -H '<CSRF header>: <token>' \
+  -H 'Idempotency-Key: <요청마다 새로 정한 값>' -H 'Content-Type: application/json' \
+  -d '{"instruction":"회원이 비밀번호를 잊었을 때 메일로 다시 정하게 한다. 링크는 30분 뒤에 만료된다."}'
+```
+
+CSRF header는 [로그인](#로그인)에 적은 대로 얻는다. 지시는 4000자까지다. 무엇이 되면 끝인지 적을수록 잘 나눈다.
+
+에이전트나 상한을 고르지 않아도 된다. 나누는 것은 읽기만 하는 `goal-planner`가 하고, 서버가 스스로 등록한다. 코드는 프로젝트의 에이전트가 쓴다. 자동 병합을 한 번도 정하지 않은 프로젝트면 **이 지시로 연 PR만** 병합하도록 켠다. 사람이 저장했거나 끈 프로젝트의 규칙은 바꾸지 않는다. 무엇을 병합하고 무엇을 사람에게 넘기는지는 [스스로 병합하기](#스스로-병합하기)와 같다.
+
+끝난 것으로 치는 조건은 둘이다. 처음에 지시를 풀어 적은 요구 사항마다 기준 branch의 코드에서 근거를 찾아야 하고, 그 commit의 CI가 통과해야 한다. 기준 branch에 CI가 없는 저장소면 10분을 기다려 보고 앞의 것만으로 끝낸다. 요구 사항을 채웠다는 것은 agent의 판단이라 틀릴 수 있다. 요구 사항과 근거는 API의 `requirements`에 있다.
+
+```yaml
+ade:
+  goal:
+    max-rounds: 5     # 코드를 보고 남은 일을 나누는 횟수. 기본값이다.
+    max-issues: 20    # 만드는 이슈의 수. 한 번에 8개까지 나눈다. 기본값이다.
+    budget-usd: 30    # 추정 비용. 나누고, 고치고, 리뷰한 것을 모두 더한다. 기본값이다.
+```
+
+세 값은 지시 하나의 상한이다. 닿으면 새로 실행하지 않고 더 할지 묻는다. 더 하라고 답하면 같은 만큼 는다. 서버가 멈춰 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액을 다 쓴 것으로 센다.
+
+이럴 때 사람에게 묻는다. 묻는 동안 이미 맡긴 작업은 계속한다. 상한에 닿았을 때만 새로 시작하지 않는다.
+
+| 묻는 때 | 답하지 않아도 이어 가는 때 |
+| --- | --- |
+| 방향을 정해야 한다. 지시만으로는 알 수 없는 것을 나누는 agent가 묻는다 | 없다 |
+| 사람이 볼 것만 남았다. 자동 병합이 넘긴 PR, 닫힌 PR, 멈춘 작업이다 | PR을 병합했다 |
+| 두 바퀴를 잇달아 병합한 것 없이 끝냈다 | 없다 |
+| 요구 사항은 채웠다고 보았지만 기준 branch의 CI가 통과하지 않았다 | CI를 다시 돌려 통과했다 |
+| GitHub가 이슈를 만들지 못하게 하거나, 일을 맡을 에이전트가 없다 | 에이전트를 등록했다 |
+| 횟수, 이슈의 수, 비용의 상한에 닿았다. 기준 branch의 설정이 바뀌었다. 나누는 작업을 취소했다. 백업에서 되살렸다 | 기준 branch를 되돌렸다 |
+
+- 질문은 이 지시의 GitHub 이슈에 댓글로 달리고 API의 `questions`에도 있다. [질문에 답하기](#질문에-답하기)와 같은 방법으로 답한다. "여기서 멈춘다"를 고르거나 "그만"처럼 답하면 멈춘다. 그 밖의 말은 계속하라는 뜻이고, 다음에 나누는 agent가 읽는다.
+- 멈추려면 `POST /api/v1/projects/<id>/goals/<goal id>/cancel`을 부른다. 기다리거나 실행 중인 작업을 취소하고 이슈를 닫는다. 이미 병합한 것은 되돌리지 않고, 열린 PR과 그 이슈는 그대로 둔다.
+- 서버를 껐다 켜도 이어 간다. 이슈를 만들라고 한 뒤 답을 받지 못했으면 2분을 기다려 GitHub에서 찾아 보고, 없을 때만 다시 만든다. 그래서 같은 이슈가 둘 생기지 않는다.
+- 서버가 만든 이슈의 본문은 저장소를 볼 수 있는 사람이 모두 본다. 공개 저장소면 지시도 공개된다. 비밀번호나 서버의 주소를 적지 않는다.
+- 이 지시의 GitHub 이슈에 `/ade`로 작업을 맡길 수는 없다. 나눈 이슈에는 맡길 수 있고, 그 작업도 이 지시의 것으로 센다.
+
 ### 이슈에 댓글로 맡기기
 
 등록한 저장소의 이슈에 `/ade`로 시작하는 댓글을 쓰면 API를 부르지 않고 맡길 수 있다.
@@ -702,6 +746,9 @@ curl -X POST localhost:8080/inquiries/12/answer -H 'Content-Type: application/js
 | --- | --- |
 | `GET /api/v1/projects` | 내 프로젝트와 맡긴 일의 수 |
 | `GET /api/v1/projects/<id>/issues?page=1` | 열린 이슈와 거기에 맡긴 일. GitHub에 닿지 않으면 503이고 `Retry-After`에 기다릴 초가 있다 |
+| `POST /api/v1/projects/<id>/goals` | [지시 하나로 끝까지 맡긴다](#지시-하나로-끝까지-맡기기). 본문은 `instruction` 하나다 |
+| `GET /api/v1/projects/<id>/goals`, `GET /api/v1/projects/<id>/goals/<goal id>` | 지시가 어디까지 왔는지. 아래에 있다 |
+| `POST /api/v1/projects/<id>/goals/<goal id>/cancel` | 지시를 멈춘다. 이미 끝났으면 409(`ADE-082`)다 |
 | `POST /api/v1/projects/<id>/tasks` | 작업을 맡긴다. `issueNumber`는 꼭 적고 `scope`, `instruction`, `agent`, `afterTaskId`는 적지 않아도 된다 |
 | `POST /api/v1/projects/<id>/analyses` | 분석을 맡긴다. `issueNumber`와 `agent`. `agent`는 적지 않아도 된다 |
 | `GET /api/v1/projects/<id>/auto-merge` | [스스로 병합하기](#스스로-병합하기)의 규칙. 저장한 적이 없으면 `version`이 0이고 기본값이 있다 |
@@ -711,6 +758,7 @@ curl -X POST localhost:8080/inquiries/12/answer -H 'Content-Type: application/js
 
 - 맡기는 요청에는 `Idempotency-Key` header가 꼭 있어야 한다. 없으면 400이다. 같은 key와 같은 내용으로 다시 보내면 새로 접수하지 않고 200과 앞의 결과를 돌려준다. 같은 key에 다른 내용이면 409다. key는 프로젝트마다, 작업과 분석마다 따로 본다.
 - 새로 접수하면 201과 `id`, `status`, 화면의 주소(`link`)를 준다. 진행 중인 작업이 있을 때의 규칙은 위의 `/tasks`와 같다.
+- 지시의 `status`는 `ACTIVE`(하는 중), `ASKING`(답을 기다린다), `LIMITED`(상한에 닿아 답을 기다린다), `DONE`, `STOPPED`다. 나아가지 못하는 이유는 `note`, 답할 것은 `questions` 가운데 `OPEN`인 것이다. 나눈 이슈마다 `state`와 PR이 있고, `results`에는 병합한 수와 사람이 끼어든 횟수(`answers`, `mergedByPerson`, `requests`)가 있다. `merges`가 `false`면 자동 병합이 꺼져 있어 사람이 병합해야 나아간다.
 - 일을 맡지 않는 상태의 프로젝트면 409다. 다른 사람의 프로젝트는 없는 것과 똑같이 404다.
 
 조회하면 작업에 연 PR의 지금 상태(`pullRequest`), [PR을 고친 일](#pr을-연-뒤에-고치기)(`fixes`)과 `attempts`가 붙는다. 시도마다 실행한 agent와 모델, 마지막 응답, 쓴 token과 한도, 통과한 검증이 있다.

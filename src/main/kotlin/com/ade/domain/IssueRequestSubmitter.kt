@@ -124,6 +124,8 @@ class IssueRequestSubmitter(
                 issueReporter.accepted(task, followers.filter { it.status == TaskStatus.QUEUED })
             })
             return null
+        } catch (_: GoalIssueException) {
+            return GOAL_ISSUE
         } catch (_: InstructionTooLongException) {
             return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
         } catch (_: FixInProgressException) {
@@ -164,6 +166,8 @@ class IssueRequestSubmitter(
                 issueReporter.accepted(submission)
             })
             return null
+        } catch (_: GoalIssueException) {
+            return GOAL_ISSUE
         } catch (_: DifferentAnalysisAgentException) {
             return ANOTHER_ANALYST
         } catch (_: AgentNotRegisteredException) {
@@ -177,6 +181,7 @@ class IssueRequestSubmitter(
         // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
         private val OVERLAP: Duration = Duration.ofMinutes(1)
 
+        private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 Goal이라, 작업이나 분석으로 따로 맡지 않는다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓰고, Goal을 멈추거나 답하는 것은 ADE의 화면에서 한다."
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."

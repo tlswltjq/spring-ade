@@ -113,7 +113,7 @@ class ProjectController(
         return read(viewer, id)
     }
 
-    // 진행 중인 작업이나 분석이 있으면 409다.
+    // 진행 중인 작업이나 분석, 끝나지 않은 Goal이 있으면 409다.
     @PostMapping("/{id}/archive")
     fun archive(viewer: Viewer, @PathVariable id: String, @RequestBody request: VersionRequest): ProjectResponse {
         archiveProject.execute(viewer, ProjectId(id), required(request.expectedVersion))

@@ -25,13 +25,13 @@ class AutoMergeRepository(
     fun savePolicy(id: ProjectId, policy: AutoMergePolicy, now: Instant) {
         jdbcClient.sql(
             """
-            insert into project_auto_merge (project_id, enabled, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
-            on duplicate key update enabled = new.enabled, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
+            insert into project_auto_merge (project_id, enabled, goal_only, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
+            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
                 protected_paths = new.protected_paths, version = new.version, updated_at = new.updated_at
             """,
         ).params(
-            listOf(id.value, policy.enabled, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
+            listOf(id.value, policy.enabled, policy.goalOnly, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
         ).update()
     }
 
@@ -58,11 +58,13 @@ class AutoMergeRepository(
     }
 
     // 그 프로젝트에서 지금 병합하려는 다른 PR이 있는지. CI가 실패했거나 작업이 멈췄으면 사람을 기다릴 수 있어 세지 않는다.
+    // 속한 Goal이 멈췄거나 상한에 닿았어도 그렇다. 다만 이미 병합을 시켰으면(MERGING) 끝났는지 알 때까지 센다.
     fun hasOtherActive(id: ProjectId, except: TaskId): Boolean = jdbcClient.sql(
         """
         select count(*) from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
          where t.project_id = ? and a.task_id <> ? and a.status in ('ACTIVE', 'MERGING') and p.state = 'OPEN'
            and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')) and t.status in ('PR_OPENED', 'QUEUED', 'RUNNING')
+           and (a.status = 'MERGING' or ${TaskSql.GOAL_READY})
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
@@ -127,6 +129,7 @@ class AutoMergeRepository(
         protectedPaths = row.getString("protected_paths").lines().filter { it.isNotEmpty() },
         version = row.getInt("version"),
         haltedReason = row.getString("halted_reason"),
+        goalOnly = row.getBoolean("goal_only"),
     )
 
     private fun toState(row: ResultSet) = AutoMergeState(
