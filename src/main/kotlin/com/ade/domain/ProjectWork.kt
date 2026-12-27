@@ -1,0 +1,87 @@
+package com.ade.domain
+
+// 프로젝트 하나에 맡긴 일의 수.
+class ProjectSummary(
+    val project: Project,
+    // 하나도 없는 단계는 나오지 않는다.
+    val counts: Map<TaskStage, Int>,
+    // 아직 정하지 않은 제안이 있는 분석의 수. 답하지 않은 질문도 이 분석에 있다.
+    val undecided: Int,
+)
+
+// 프로젝트의 첫 화면에 필요한 것.
+class ProjectOverview(
+    val summary: ProjectSummary,
+    val tasks: WorkReadiness,
+    val analyses: WorkReadiness,
+    // 마지막으로 바뀐 작업 몇 개.
+    val recentTasks: List<TaskSummary>,
+    // 사람이 정할 것이 남은 분석 몇 개.
+    val undecided: List<AnalysisEntry>,
+)
+
+// 화면에서 작업이나 분석을 맡길 수 있는지.
+class WorkReadiness(
+    // 맡길 수 없으면 그 이유.
+    val obstacle: WorkObstacle?,
+    // 고를 수 있는 에이전트의 이름.
+    val agents: List<String>,
+    // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 등록하지 않았으면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
+    val defaultAgent: String?,
+)
+
+enum class WorkObstacle {
+    // 프로젝트가 READY가 아니다.
+    PROJECT_NOT_READY,
+    // 그 일을 맡는 에이전트를 하나도 등록하지 않았다.
+    NO_AGENT,
+    // 등록한 에이전트가 쓸 수 있는 자원이 하나도 없다.
+    NO_RESOURCE,
+}
+
+// 이슈와 거기에 맡긴 일.
+class IssueWork(
+    val issue: ListedIssue,
+    // 새로 맡긴 것부터다.
+    val tasks: List<TaskSummary>,
+    val analyses: List<AnalysisEntry>,
+)
+
+class ProjectIssues(
+    val project: Project,
+    val issues: List<IssueWork>,
+    // 0부터 센다.
+    val page: Int,
+    val hasNext: Boolean,
+    // GitHub에서 읽지 못했으면 있고 issues는 비어 있다.
+    val failure: IssuesUnreadableException?,
+)
+
+// 이슈 하나와, 거기서 일을 맡기는 데 필요한 것.
+class ProjectIssue(
+    val project: Project,
+    val number: Int,
+    // GitHub에서 읽지 못했거나 그 번호의 이슈가 없으면 없다. 읽지 못한 것이면 failure가 있다.
+    val issue: ListedIssue?,
+    val failure: IssuesUnreadableException?,
+    val tasks: List<TaskSummary>,
+    val analyses: List<AnalysisEntry>,
+    val taskReadiness: WorkReadiness,
+    val analysisReadiness: WorkReadiness,
+    // 먼저 끝나야 할 작업으로 고를 수 있는, 아직 끝나지 않은 작업.
+    val priors: List<TaskSummary>,
+)
+
+// 프로젝트의 작업이나 PR의 목록 한 쪽.
+class ProjectTasks(
+    val summary: ProjectSummary,
+    val stage: TaskStage?,
+    val tasks: List<TaskSummary>,
+    // 0부터 센다.
+    val page: Int,
+    val hasNext: Boolean,
+) {
+    companion object {
+        const val PAGE_SIZE = 50
+    }
+}

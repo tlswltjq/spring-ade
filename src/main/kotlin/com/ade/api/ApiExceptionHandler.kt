@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.SettingsRejectedException
 import java.time.Duration
 import org.slf4j.Logger
@@ -35,8 +36,12 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
 
     // GitHub가 알려 준 시간이 없으면 1분 뒤에 다시 하라고 한다.
     private fun headersFor(e: Exception): HttpHeaders {
-        if (e !is GitHubUnavailableException) return HttpHeaders.EMPTY
-        return HttpHeaders().apply { set(HttpHeaders.RETRY_AFTER, "${(e.retryAfter ?: DEFAULT_RETRY).toSeconds()}") }
+        val wait: Duration? = when (e) {
+            is GitHubUnavailableException -> e.retryAfter
+            is IssuesUnreadableException -> if (e.isTemporary) e.retryAfter else return HttpHeaders.EMPTY
+            else -> return HttpHeaders.EMPTY
+        }
+        return HttpHeaders().apply { set(HttpHeaders.RETRY_AFTER, "${(wait ?: DEFAULT_RETRY).toSeconds()}") }
     }
 
     // Spring 내장 오류는 모두 여기로 모인다. Spring이 만든 본문은 요청 값이나 파라미터 이름을 담을 수 있어 버리고,

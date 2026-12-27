@@ -55,11 +55,12 @@ class IssueRequestRepository(
             .param("url", commentUrl).param("project", repository.projectId?.value).param("task", taskId?.value).param("analysis", analysisId?.value).param("createdAt", createdAt.toDateTime()).update()
     }
 
-    // 프로젝트면 저장소의 이름이 바뀐 뒤에도 같은 댓글을 알아본다.
+    // 프로젝트면 저장소의 이름이 바뀐 뒤에도 같은 댓글을 알아본다. 아직 프로젝트로 옮기지 않은 옛 이름의 기록도 본다. 이름이 여럿이라 하나씩 옮기는 사이에 이미 한 댓글을 다시 하지 않는다.
+    // 댓글의 번호는 GitHub 전체에서 하나뿐이라 다른 저장소의 것과 섞이지 않는다.
     fun exists(repository: RepositoryRef, commentUrl: String): Boolean = if (repository.projectId == null) exists(commentUrl) else exists(repository.projectId, commentUrl)
 
     private fun exists(projectId: ProjectId, commentUrl: String): Boolean =
-        jdbcClient.sql("select count(*) from issue_request where project_id = ? and comment_key = ?").params(projectId.value, Remark.keyOf(commentUrl)).query(Int::class.java).single() > 0
+        jdbcClient.sql("select count(*) from issue_request where (project_id = ? or project_id is null) and comment_key = ?").params(projectId.value, Remark.keyOf(commentUrl)).query(Int::class.java).single() > 0
 
     private fun exists(commentUrl: String): Boolean =
         jdbcClient.sql("select count(*) from issue_request where comment_url = ?").param(commentUrl).query(Int::class.java).single() > 0

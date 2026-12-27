@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- 프로젝트의 모든 화면 위에 두는 이름과 상태, 화면마다 다른 주소의 tab. head는 ProjectHead다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<th:block th:fragment="head(head)">
+  <!--/*@thymesVar id="head" type="com.ade.api.ui.ProjectHead"*/-->
+  <p class="crumb"><a id="projects" href="/ui/projects">프로젝트</a></p>
+  <div class="title">
+    <h1 th:text="${head.name}">owner/name</h1>
+    <span class="badge" th:classappend="|tone-${head.badge.tone}|" th:text="${head.badge.label}">일을 맡음</span>
+    <span class="muted" th:text="${head.visibility}">비공개</span>
+    <a id="github" th:href="${head.gitHubHref}" target="_blank" rel="noreferrer">GitHub에서 보기</a>
+  </div>
+  <nav class="tabs" aria-label="프로젝트의 화면">
+    <th:block th:each="tab : ${head.tabs}"><a th:id="|tab-${tab.id}|" th:href="${tab.href}" th:attr="aria-current=${tab.selected} ? 'page'" th:text="${tab.label}">개요</a> </th:block>
+  </nav>
+</th:block>
+</body>
+</html>

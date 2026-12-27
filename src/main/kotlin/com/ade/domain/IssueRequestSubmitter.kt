@@ -173,8 +173,6 @@ class IssueRequestSubmitter(
         }
     }
 
-    private class FixInProgressException : RuntimeException()
-
     companion object {
         // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
         private val OVERLAP: Duration = Duration.ofMinutes(1)

@@ -16,7 +16,7 @@
 <header class="top">
   <a class="brand" href="/ui/tasks" th:unless="${@layoutInfo.hasLogin}">ADE</a>
   <a class="brand" href="/ui/projects" th:if="${@layoutInfo.hasLogin}">ADE</a>
-  <nav th:if="${@layoutInfo.showsMenu}"><a href="/ui/tasks">작업</a> <a href="/ui/analyses">이슈 분석</a> <a href="/ui/agents">에이전트와 자원</a></nav>
+  <nav th:if="${@layoutInfo.showsMenu}"><a href="/ui/projects" th:if="${@layoutInfo.hasLogin}">프로젝트</a> <a href="/ui/tasks">작업</a> <a href="/ui/analyses">이슈 분석</a> <a href="/ui/agents">에이전트와 자원</a></nav>
   <span id="refresh-status" class="muted" role="status"></span>
   <form method="post" class="logout" th:if="${@layoutInfo.login != null}" th:action="@{/logout}"><span class="muted" th:text="${@layoutInfo.login}">octocat</span> <button>로그아웃</button></form>
 </header>

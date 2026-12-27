@@ -16,6 +16,7 @@ import com.ade.domain.ProjectState
 import com.ade.domain.TaskStatus
 import com.ade.domain.Viewer
 import com.ade.testAnalyst
+import com.ade.storage.IssueRequestRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -38,6 +39,7 @@ class ApplyMigrationTest(
     @param:Autowired private val applyMigration: ApplyMigration,
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val issueRequestRepository: IssueRequestRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val viewer: Viewer = testProjects.viewer()
@@ -110,6 +112,18 @@ class ApplyMigrationTest(
         assertEquals(before, snapshot())
         assertEquals(listOf("2026-01-01 2026-01-05"), watch(project))
         assertEquals(listOf("MIGRATE"), rows("select action from project_audit where project_id = '${project.id.value}'"))
+    }
+
+    @Test
+    @DisplayName("이름이 바뀐 저장소의 기록을 하나씩 옮기는 사이에도, 아직 옮기지 않은 이름으로 이미 한 댓글을 알아본다")
+    fun recognizesHandledBetweenMoves() {
+        val project: Project = testProjects.create(viewer, name = "octo/new")
+        jdbcClient.sql("insert into issue_request (comment_url, created_at) values ('https://github.com/octo/other/issues/9#issuecomment-99', now(6))").update()
+
+        applyMigration.execute(viewer, listOf(MigrationMapping("octo/old", project.id)))
+
+        assertTrue(issueRequestRepository.exists(project.ref, "https://github.com/octo/new/issues/9#issuecomment-99"))
+        assertFalse(issueRequestRepository.exists(project.ref, "https://github.com/octo/new/issues/9#issuecomment-98"))
     }
 
     @Test

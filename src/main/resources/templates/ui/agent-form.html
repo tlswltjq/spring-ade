@@ -60,7 +60,7 @@
       <textarea id="allowedTools" name="allowedTools" rows="6" class="code" autocapitalize="none" spellcheck="false" aria-describedby="tools-hint" th:text="${page.form.allowedTools}"></textarea>
       <p id="tools-hint" class="hint">한 줄에 하나. 비우면 실행기의 기본값을 씁니다. 예: Edit, Bash(./gradlew *). 명령은 Bash( )로 감쌉니다.</p>
     </div>
-    <div class="actions"><button class="primary" th:text="${page.editing == null ? '등록' : '저장'}">등록</button> <a href="/ui/agents">그만두기</a></div>
+    <div class="actions"><button id="save" class="primary" th:text="${page.editing == null ? '등록' : '저장'}">등록</button> <a href="/ui/agents">그만두기</a></div>
   </form>
 </main>
 </body>

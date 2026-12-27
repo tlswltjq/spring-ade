@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} PR|, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectPullRequestsPage"*/-->
+<main>
+  <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
+  <h2>PR</h2>
+  <p class="muted">맡긴 작업이 연 PR입니다. 검토와 병합은 GitHub에서 합니다.</p>
+  <p class="empty" th:if="${page.pullRequests.isEmpty()}">아직 연 PR이 없습니다.</p>
+  <table class="tasks" th:unless="${page.pullRequests.isEmpty()}">
+    <thead><tr><th scope="col">상태</th><th scope="col">PR</th><th scope="col">CI</th><th scope="col">작업</th><th scope="col">연 때</th></tr></thead>
+    <tbody>
+    <tr th:each="row : ${page.pullRequests}">
+      <td class="state"><span class="badge" th:classappend="|tone-${row.pullRequest.badge.tone}|" th:text="${row.pullRequest.badge.label}">열려 있음</span></td>
+      <td class="what">
+        <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.pullRequest.link.href}" target="_blank" rel="noreferrer" th:text="|PR ${row.pullRequest.link.number}|">PR 1</a>
+        <span class="line" th:text="${row.pullRequest.summary}">2일 전에 열었습니다.</span>
+      </td>
+      <td class="pr" th:classappend="${row.pullRequest.link.ci == null and row.pullRequest.link.conflict == null} ? 'none'">
+        <span class="badge small" th:if="${row.pullRequest.link.ci != null}" th:classappend="|tone-${row.pullRequest.link.ci.tone}|" th:text="${row.pullRequest.link.ci.label}">CI 통과</span>
+        <span class="badge small" th:if="${row.pullRequest.link.conflict != null}" th:classappend="|tone-${row.pullRequest.link.conflict.tone}|" th:text="${row.pullRequest.link.conflict.label}">충돌</span>
+      </td>
+      <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="|#${row.issue}${row.scope != null ? ' ' + row.scope : ''} 작업|">#12 작업</a> <span class="badge small" th:if="${row.task != null}" th:classappend="|tone-${row.task.tone}|" th:text="${row.task.label}">대기</span></td>
+      <td class="when"><time th:title="${row.opened.full}" th:text="${row.opened.text}">방금</time></td>
+    </tr>
+    </tbody>
+  </table>
+  <nav class="pages" aria-label="쪽" th:if="${page.previousHref != null or page.nextHref != null}">
+    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
+  </nav>
+</main>
+</body>
+</html>

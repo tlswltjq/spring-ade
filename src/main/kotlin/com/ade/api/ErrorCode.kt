@@ -15,17 +15,20 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.FixInProgressException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InstallationNotConfirmedException
 import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
 import com.ade.domain.InvalidWebhookException
+import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.LoginExpiredException
 import com.ade.domain.LoginRefusedException
 import com.ade.domain.MigrationConflictException
 import com.ade.domain.MigrationRunningException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.PriorTaskUnclearException
 import com.ade.domain.ProjectBusyException
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectNotFoundException
@@ -43,6 +46,7 @@ import com.ade.domain.RepositoryTakenException
 import com.ade.domain.RevisionNotFoundException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
+import com.ade.domain.SubmissionKeyReusedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
@@ -151,6 +155,14 @@ enum class ErrorCode(
     REPOSITORY_ACCESS_LOST("ADE-068", HttpStatus.CONFLICT, "GitHub에서 저장소를 볼 수 없습니다. App의 설치와 저장소의 권한을 확인해 주세요."),
     WORKER_DISABLED("ADE-069", HttpStatus.SERVICE_UNAVAILABLE, "이 서버는 worker를 꺼 두어 저장소를 읽을 수 없습니다(ade.worker.enabled)."),
 
+    // 프로젝트에 일을 맡기는 요청(/api/v1/projects/{id}/tasks, /analyses)의 것이다.
+    SUBMISSION_KEY_REQUIRED("ADE-070", HttpStatus.BAD_REQUEST, "Idempotency-Key header에 요청마다 다른 값을 빈칸 없는 영문·숫자·기호 100자까지로 적어야 합니다. 같은 요청을 다시 보낼 때는 같은 값을 씁니다."),
+    SUBMISSION_KEY_REUSED("ADE-071", HttpStatus.CONFLICT, "같은 Idempotency-Key로 다른 내용을 이미 접수했습니다. 새 요청이면 새 값을 적어 주세요."),
+    ISSUES_UNREADABLE("ADE-072", HttpStatus.UNPROCESSABLE_CONTENT, "GitHub에서 이슈를 읽을 수 없습니다. App의 권한과 저장소가 이슈를 쓰는지 확인해 주세요."),
+    INVALID_PROJECT_WORK("ADE-073", HttpStatus.BAD_REQUEST, "issueNumber는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지여야 합니다."),
+    FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 그 PR에 시킬 것이면 PR에 /ade로 시작하는 댓글을 쓰고, 새 작업이면 끝난 뒤에 다시 맡겨 주세요."),
+    PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "먼저 끝나야 할 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -176,6 +188,8 @@ enum class ErrorCode(
             is DifferentAgentException -> DIFFERENT_AGENT
             is PriorTaskRejectedException -> PRIOR_TASK_REJECTED
             is DifferentPriorTaskException -> DIFFERENT_PRIOR_TASK
+            is FixInProgressException -> FIX_IN_PROGRESS
+            is PriorTaskUnclearException -> PRIOR_TASK_CIRCULAR
             is InvalidAnalysisRequestException -> INVALID_ANALYSIS_REQUEST
             is AnalysisNotFoundException -> ANALYSIS_NOT_FOUND
             is DifferentAnalysisAgentException -> DIFFERENT_ANALYSIS_AGENT
@@ -214,6 +228,10 @@ enum class ErrorCode(
             is GitHubUnavailableException -> GITHUB_UNAVAILABLE
             is RepositoryAccessLostException -> REPOSITORY_ACCESS_LOST
             is WorkerDisabledException -> WORKER_DISABLED
+            is InvalidSubmissionKeyException -> SUBMISSION_KEY_REQUIRED
+            is SubmissionKeyReusedException -> SUBMISSION_KEY_REUSED
+            is IssuesUnreadableException -> if (e.isTemporary) GITHUB_UNAVAILABLE else ISSUES_UNREADABLE
+            is InvalidProjectWorkException -> INVALID_PROJECT_WORK
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED

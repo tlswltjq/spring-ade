@@ -6,6 +6,11 @@ import org.springframework.web.util.UriUtils
 class GitHubSite(
     private val url: String,
 ) {
+    fun repository(repo: String): String = "$url/$repo"
+
+    // 저장소의 관리자만 열 수 있다.
+    fun repositorySettings(repo: String): String = "$url/$repo/settings"
+
     fun issue(repo: String, number: Int): String = "$url/$repo/issues/$number"
 
     fun pullRequest(repo: String, number: Int): String = "$url/$repo/pull/$number"

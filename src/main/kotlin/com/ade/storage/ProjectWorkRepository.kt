@@ -1,0 +1,124 @@
+package com.ade.storage
+
+import com.ade.domain.Analysis
+import com.ade.domain.AnalysisEntry
+import com.ade.domain.AnalysisId
+import com.ade.domain.AnalysisStatus
+import com.ade.domain.ProjectId
+import com.ade.domain.ProjectState
+import com.ade.domain.PullRequestState
+import com.ade.domain.TaskId
+import com.ade.domain.TaskStage
+import com.ade.domain.TaskStatus
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+
+// Data Access 레이어. 프로젝트에 맡긴 작업과 분석을 세고 찾는다. 모두 프로젝트의 id로 찾아 다른 프로젝트의 것이 섞이지 않는다.
+// 끝난 작업이 많이 쌓인다. 작업마다 PR을 찾지 않고, 몇 개뿐인 열린 PR에서 거꾸로 찾는다(TaskBoardRepository와 같다).
+@Repository
+class ProjectWorkRepository(
+    private val jdbcClient: JdbcClient,
+) {
+    fun countStages(ids: List<ProjectId>): Map<ProjectId, Map<TaskStage, Int>> {
+        if (ids.isEmpty()) return emptyMap()
+        val names: List<String> = ids.map { it.value }
+        val reviews: Map<String, Int> = jdbcClient.sql(
+            "select t.project_id, count(*) as size from pull_request p join task t on t.id = p.task_id where p.state = 'OPEN' and t.status = 'PR_OPENED' and t.project_id in (:ids) group by t.project_id",
+        ).param("ids", names).query { row, _ -> row.getString("project_id") to row.getInt("size") }.list().toMap()
+        return jdbcClient.sql("select project_id, status, count(*) as size from task where project_id in (:ids) group by project_id, status").param("ids", names)
+            .query { row, _ -> Triple(row.getString("project_id"), TaskStatus.valueOf(row.getString("status")), row.getInt("size")) }.list()
+            .flatMap { (id, status, size) ->
+                val open: Int = if (status == TaskStatus.PR_OPENED) reviews[id] ?: 0 else 0
+                listOf(Triple(id, TaskStage.of(status, PullRequestState.OPEN), open), Triple(id, TaskStage.of(status, null), size - open))
+            }
+            .groupBy { ProjectId(it.first) }
+            .mapValues { (_, counts) -> counts.groupBy({ it.second }, { it.third }).mapValues { it.value.sum() }.filterValues { it > 0 } }
+    }
+
+    // 아직 정하지 않은 제안이 있는 분석의 수.
+    fun countUndecided(ids: List<ProjectId>): Map<ProjectId, Int> =
+        if (ids.isEmpty()) emptyMap()
+        else jdbcClient.sql("select a.project_id, count(*) as size from analysis a where a.project_id in (:ids) and a.id in ($UNDECIDED) group by a.project_id")
+            .param("ids", ids.map { it.value }).query { row, _ -> ProjectId(row.getString("project_id")) to row.getInt("size") }.list().toMap()
+
+    // 마지막으로 바뀐 것부터다.
+    fun findTasks(id: ProjectId, stage: TaskStage?, size: Int, offset: Long): List<TaskId> = tasks(
+        "select t.id from task t where t.project_id = :id and (${stage?.let { condition(it) } ?: "true"}) order by t.updated_at desc, t.id desc limit :size offset :offset",
+        mapOf("id" to id.value, "size" to size, "offset" to offset),
+    )
+
+    // PR을 연 작업. 열린 PR부터, 그 안에서는 새로 연 것부터다.
+    fun findTasksWithPullRequest(id: ProjectId, size: Int, offset: Long): List<TaskId> = tasks(
+        "select t.id from task t join pull_request p on p.task_id = t.id where t.project_id = :id order by p.state = 'OPEN' desc, p.opened_at desc, t.id desc limit :size offset :offset",
+        mapOf("id" to id.value, "size" to size, "offset" to offset),
+    )
+
+    // 그 이슈들에 맡긴 작업. 새로 맡긴 것부터다.
+    fun findTasksOf(id: ProjectId, issueNumbers: List<Int>): List<TaskId> =
+        if (issueNumbers.isEmpty()) emptyList()
+        else tasks("select t.id from task t where t.project_id = :id and t.issue_number in (:issues) order by t.created_at desc, t.id desc", mapOf("id" to id.value, "issues" to issueNumbers))
+
+    // 기다리거나 실행 중이거나 PR이 열려 있는 작업. 이슈의 차례다.
+    fun findUnfinishedTasks(id: ProjectId, size: Int): List<TaskId> = tasks(
+        "select t.id from task t where t.project_id = :id and (${UNFINISHED.joinToString(" or ") { "(${condition(it)})" }}) order by t.issue_number, t.created_at limit :size",
+        mapOf("id" to id.value, "size" to size),
+    )
+
+    fun hasTask(id: ProjectId, taskId: TaskId): Boolean =
+        jdbcClient.sql("select count(*) from task where id = ? and project_id = ?").params(taskId.value, id.value).query(Int::class.java).single() > 0
+
+    // 그 이슈들의 분석. 새로 맡긴 것부터다.
+    fun findAnalyses(id: ProjectId, issueNumbers: List<Int>): List<AnalysisEntry> =
+        if (issueNumbers.isEmpty()) emptyList()
+        else analyses("a.issue_number in (:issues)", "", mapOf("id" to id.value, "issues" to issueNumbers))
+
+    // 아직 정하지 않은 제안이 있는 분석. 새로 맡긴 것부터다.
+    fun findUndecided(id: ProjectId, size: Int): List<AnalysisEntry> = analyses("a.id in ($UNDECIDED)", "limit :size", mapOf("id" to id.value, "size" to size))
+
+    // 지금의 상태를 읽고, 부르는 쪽의 트랜잭션이 끝날 때까지 바뀌지 않게 한다. 함께 읽는 것은 막지 않는다.
+    fun shareState(id: ProjectId): ProjectState =
+        ProjectState.valueOf(checkNotNull(jdbcClient.sql("select state from project where id = ? for share").param(id.value).query(String::class.java).single()))
+
+    private fun tasks(sql: String, params: Map<String, Any>): List<TaskId> = jdbcClient.sql(sql).params(params).query(String::class.java).list().filterNotNull().map { TaskId(it) }
+
+    private fun analyses(condition: String, limit: String, params: Map<String, Any>): List<AnalysisEntry> = jdbcClient.sql(
+        """
+        select a.*,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
+               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered
+          from analysis a
+         where a.project_id = :id and $condition
+         order by a.created_at desc, a.id desc $limit
+        """,
+    ).params(params).query { row, _ ->
+        val analysis = Analysis(
+            id = AnalysisId(row.getString("id")),
+            repo = row.getString("repo"),
+            issueNumber = row.getInt("issue_number"),
+            agentName = row.getString("agent_name"),
+            status = AnalysisStatus.valueOf(row.getString("status")),
+            cancelRequested = row.getBoolean("cancel_requested") && row.getString("status") == AnalysisStatus.RUNNING.name,
+            createdAt = checkNotNull(row.instant("created_at")),
+        )
+        AnalysisEntry(analysis, row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
+    }.list()
+
+    companion object {
+        private const val OPEN = "select task_id from pull_request where state = 'OPEN'"
+        private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
+        private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.REVIEW)
+
+        // 상태와 PR로 단계를 가리는 조건. TaskStage.of에서 만들어 어긋나지 않는다.
+        private fun condition(stage: TaskStage): String = TaskStatus.entries.mapNotNull { status ->
+            val whenOpen: Boolean = TaskStage.of(status, PullRequestState.OPEN) == stage
+            val otherwise: Boolean = TaskStage.of(status, null) == stage
+            when {
+                whenOpen && otherwise -> "t.status = '$status'"
+                whenOpen -> "(t.status = '$status' and t.id in ($OPEN))"
+                otherwise -> "(t.status = '$status' and t.id not in ($OPEN))"
+                else -> null
+            }
+        }.joinToString(" or ")
+    }
+}
