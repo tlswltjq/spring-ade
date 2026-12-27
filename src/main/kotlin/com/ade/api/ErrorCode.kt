@@ -52,6 +52,7 @@ import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SubmissionKeyReusedException
 import com.ade.domain.TaskNotCancelableException
+import com.ade.domain.TaskNotDismissibleException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
 import com.ade.domain.VerificationNotFoundException
@@ -173,6 +174,7 @@ enum class ErrorCode(
     // 화면, API, GitHub의 댓글 가운데 먼저 온 답이 있다.
     INQUIRY_ALREADY_ANSWERED("ADE-079", HttpStatus.CONFLICT, "먼저 온 다른 답이 있습니다. 그 답으로 이어서 하고 있어 바꿀 수 없습니다."),
     INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
+    TASK_NOT_DISMISSIBLE("ADE-081", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
@@ -192,6 +194,7 @@ enum class ErrorCode(
             is TaskNotRetryableException -> TASK_NOT_RETRYABLE
             is AnotherTaskActiveException -> ANOTHER_TASK_ACTIVE
             is TaskNotCancelableException -> TASK_NOT_CANCELABLE
+            is TaskNotDismissibleException -> TASK_NOT_DISMISSIBLE
             is InvalidAgentRequestException -> INVALID_AGENT_REQUEST
             is AgentNotFoundException -> AGENT_NOT_FOUND
             is AgentNotRegisteredException -> AGENT_NOT_REGISTERED

@@ -40,6 +40,7 @@ class TaskDetailPage(
     val canceling: Boolean,
     val cancelable: Boolean,
     val retryable: Boolean,
+    val dismissible: Boolean,
     val failureReason: String?,
     // 기다리는 작업일 때만 있다. 앞의 작업을 기다리면 waitsFor에, 아니면 이유가 waits에 있다.
     val waits: List<String>,
@@ -75,6 +76,7 @@ class TaskDetailPage(
                 canceling = cancelRequested,
                 cancelable = cancelable,
                 retryable = status == TaskStatus.FAILED || status == TaskStatus.CANCELED,
+                dismissible = status == TaskStatus.FAILED,
                 failureReason = failureReason,
                 waits = if (status == TaskStatus.QUEUED) waitsOf(detail.wait, times) else emptyList(),
                 waitsFor = detail.wait?.after?.let { PriorTaskLink.of(it) },
@@ -156,6 +158,8 @@ class PullRequestDetail(
     val badge: Badge,
     // 예: 2일 전에 열었습니다. 사람이 commit을 2개 더했습니다.
     val summary: String,
+    // 열린 PR이 충돌했으면 어떻게 푸는지. summary에도 있다.
+    val conflict: String?,
     // 스스로 병합했거나 하지 않은 이유. 자동 병합과 관계없으면 없다.
     val autoMerge: String?,
 ) {
@@ -167,10 +171,14 @@ class PullRequestDetail(
                 "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
                 pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
                 pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
-                "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null },
+                conflictOf(pullRequest),
             ).joinToString(" "),
+            conflict = conflictOf(pullRequest),
             autoMerge = autoMerge?.let { describe(it, pullRequest) },
         )
+
+        private fun conflictOf(pullRequest: PullRequest): String? =
+            "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null }
 
         private fun describe(autoMerge: AutoMergeState, pullRequest: PullRequest): String? = when {
             autoMerge.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다.${" 그 뒤 기준 branch의 CI가 실패했습니다.".takeIf { autoMerge.after == AfterMerge.FAILED }.orEmpty()}"

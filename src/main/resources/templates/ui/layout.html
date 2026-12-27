@@ -18,7 +18,7 @@
 <header class="side">
   <a class="brand" th:with="home=${@layoutInfo.home}" th:href="${home}"><img src="/ui/icon.svg" alt="" width="26" height="26"> ADE</a>
   <nav class="menu" aria-label="메뉴" th:if="${@layoutInfo.showsMenu}">
-    <th:block th:each="item : ${@layoutInfo.menu}"><a th:href="${item.href}" th:attr="aria-current=${item.selected} ? 'page'"><svg class="icon" aria-hidden="true"><use th:href="|/ui/icons.svg#${item.id}|"/></svg> <span th:text="${item.label}">Tasks</span></a> </th:block>
+    <th:block th:each="item : ${@layoutInfo.menu}"><a th:href="${item.href}" th:attr="aria-current=${item.selected} ? 'page'"><svg class="icon" aria-hidden="true"><use th:href="|/ui/icons.svg#${item.id}|"/></svg> <span th:text="${item.label}">Tasks</span> <span id="inbox-count" class="count" th:if="${item.id == 'inbox'}" th:text="${@layoutInfo.inboxCount}">3</span></a> </th:block>
   </nav>
   <th:block th:with="projects=${@layoutInfo.projects}"><nav class="menu places" aria-labelledby="places" th:unless="${projects.isEmpty()}">
     <h2 id="places">My projects</h2>

@@ -108,12 +108,12 @@ class ProjectPageTest(
         projects.create(viewer, ProjectState.PAUSED, "octo/<b>blog</b>")
         projects.create(projects.viewer(), name = "secret/vault")
         // 테스트의 프로젝트는 등록한 때가 모두 같아 차례가 정해져 있지 않다.
-        fun menu(selected: String): Set<Pair<String, Boolean>> = setOf("Projects", "Tasks", "Analyses", "Agents", "shop", "<b>blog</b>").map { it to (it == selected) }.toSet()
-        fun shown(path: String): Set<Pair<String, Boolean>> = client.get(path).menu.also { assertEquals(6, it.size, path) }.toSet()
+        fun menu(selected: String): Set<Pair<String, Boolean>> = setOf("Projects", "Inbox", "Tasks", "Analyses", "Agents", "shop", "<b>blog</b>").map { it to (it == selected) }.toSet()
+        fun shown(path: String): Set<Pair<String, Boolean>> = client.get(path).menu.also { assertEquals(7, it.size, path) }.toSet()
 
         val home: Page = client.get("/ui/projects")
         assertEquals(menu("Projects"), shown("/ui/projects"))
-        assertEquals(listOf("Projects", "Tasks", "Analyses", "Agents"), home.menu.take(4).map { it.first })
+        assertEquals(listOf("Projects", "Inbox", "Tasks", "Analyses", "Agents"), home.menu.take(5).map { it.first })
         assertFalse("vault" in home.html || "<b>" in home.html)
         assertTrue("href=\"/ui/projects/${shop.id.value}\"" in home.html.substringBefore("</header>"))
         // 프로젝트의 화면이면 어느 tab이든 그 프로젝트를 고른 것이다.

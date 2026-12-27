@@ -11,6 +11,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskStatus
 import com.ade.domain.UndecidedAnalysis
+import com.ade.domain.WorkspaceId
 import java.sql.ResultSet
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -90,15 +91,21 @@ class ProjectWorkRepository(
     // 여러 프로젝트에서 아직 정하지 않은 제안이 있는 분석. 마지막으로 끝난 것부터다. 이슈의 제목도 함께 찾는다.
     fun findUndecided(ids: List<ProjectId>, size: Int): List<UndecidedAnalysis> =
         if (ids.isEmpty()) emptyList()
-        else jdbcClient.sql(
-            """
-            select $ENTRY, coalesce(a.finished_at, a.created_at) as changed_at, i.title
-              from analysis a left join issue_title i on i.repo_key = a.repo_key and i.issue_number = a.issue_number
-             where a.project_id in (:ids) and a.id in ($UNDECIDED)
-             order by changed_at desc, a.id desc limit :size
-            """,
-        ).param("ids", ids.map { it.value }).param("size", size)
-            .query { row, _ -> UndecidedAnalysis(ProjectId(row.getString("project_id")), toEntry(row), row.getString("title"), checkNotNull(row.instant("changed_at"))) }.list()
+        else undecided("a.project_id in (:ids)", "changed_at desc, a.id desc", mapOf("ids" to ids.map { it.value }, "size" to size))
+
+    // 사람을 기다리는 분석. 오래 기다린 것부터다. workspace가 없으면(ade.mode=local) 모두 찾는다.
+    fun findUndecided(workspace: WorkspaceId?, size: Int): List<UndecidedAnalysis> =
+        undecided(ProjectSql.active("a", workspace), "changed_at, a.id", mapOf("workspace" to workspace?.value, "size" to size))
+
+    private fun undecided(condition: String, order: String, params: Map<String, Any?>): List<UndecidedAnalysis> = jdbcClient.sql(
+        """
+        select $ENTRY, coalesce(a.finished_at, a.created_at) as changed_at, i.title
+          from analysis a left join issue_title i on i.repo_key = a.repo_key and i.issue_number = a.issue_number
+         where $condition and a.id in ($UNDECIDED)
+         order by $order limit :size
+        """,
+    ).params(params)
+        .query { row, _ -> UndecidedAnalysis(row.getString("project_id")?.let { ProjectId(it) }, toEntry(row), row.getString("title"), checkNotNull(row.instant("changed_at"))) }.list()
 
     private fun analyses(condition: String, limit: String, params: Map<String, Any>): List<AnalysisEntry> = jdbcClient.sql(
         """
@@ -128,7 +135,7 @@ class ProjectWorkRepository(
                (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
                (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered"""
-        private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
+        private const val UNDECIDED = ProjectSql.UNDECIDED
         private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.QUESTION, TaskStage.REVIEW)
 
         // 상태와 PR로 단계를 가리는 조건. TaskStage.of에서 만들어 어긋나지 않는다.

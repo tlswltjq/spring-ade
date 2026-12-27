@@ -34,6 +34,10 @@ class AutoMergeReader(
 
     fun findAll(project: Project, ids: List<TaskId>): Map<TaskId, AutoMergeState> = findAll(project.id, ids)
 
+    // 여러 프로젝트의 것.
+    fun findAll(tasks: List<TaskId>): Map<TaskId, AutoMergeState> = taskRepository.findAll(tasks).filter { it.projectId != null }.groupBy { checkNotNull(it.projectId) }
+        .map { (projectId, group) -> findAll(projectId, group.map { it.id }) }.fold(emptyMap()) { all, found -> all + found }
+
     // 규칙을 끄면 더 움직이지 않으므로 이미 병합한 것만 있다.
     private fun findAll(id: ProjectId, ids: List<TaskId>): Map<TaskId, AutoMergeState> {
         val states: List<AutoMergeState> = autoMergeRepository.findAll(ids)

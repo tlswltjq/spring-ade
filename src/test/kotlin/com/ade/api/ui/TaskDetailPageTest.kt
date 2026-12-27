@@ -169,9 +169,9 @@ class TaskDetailPageTest(
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-008", post("/ui/tasks/tsk_1/cancel"))
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-007", post("/ui/tasks/tsk_1/retry"))
         val page: Page = client.get("/ui/tasks/tsk_1?error=ADE-007")
-        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Dismiss", page.line("같은 범위"))
+        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Close", page.line("같은 범위"))
         assertTrue("검증 실패\n자세한 출력" in page.html)
-        assertFalse("Dismiss" in client.get("/ui/tasks/tsk_1?error=x").text)
+        assertFalse("Close" in client.get("/ui/tasks/tsk_1?error=x").text)
 
         assertEquals("404", post("/ui/tasks/none/cancel"))
         val missing: Page = client.get("/ui/tasks/none")

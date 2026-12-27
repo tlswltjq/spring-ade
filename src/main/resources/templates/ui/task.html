@@ -10,11 +10,12 @@
     <span class="muted" th:if="${task.canceling}">Canceling</span>
     <div class="actions">
       <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><button id="cancel">Cancel</button></form>
+      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><button id="dismiss">Dismiss</button></form>
       <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><button id="retry" class="primary">Retry</button></form>
     </div>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/tasks/{id}(id=${task.id})}">Dismiss</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/tasks/{id}(id=${task.id})}">Close</a></p>
 
   <section th:if="${task.failureReason != null}">
     <h2>Failure</h2>

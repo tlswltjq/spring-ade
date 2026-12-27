@@ -58,7 +58,11 @@ class TaskListPageTest(
         assertFalse("/ui/projects" in page.html)
         assertEquals(404, client.get("/ui/projects").response.statusCode())
         // 메뉴에는 지금 보는 곳을 표시한다.
-        assertEquals(listOf("Tasks" to true, "Analyses" to false, "Agents" to false), page.menu)
+        assertEquals(listOf("Inbox 4" to false, "Tasks" to true, "Analyses" to false, "Agents" to false), page.menu)
+        // 할 일의 화면은 로그인이 없는 서버에도 있다. 프로젝트 대신 저장소의 이름을 보여 준다.
+        val inbox: Page = client.get("/ui/inbox")
+        assertEquals(listOf("#4", "#5", "#10", "#11"), inbox.lines.map { it.substringBefore(' ') }.filter { it.startsWith("#") }.sortedBy { it.drop(1).toInt() }, inbox.text)
+        assertTrue("octo/other Failed" in inbox.line("#11 "), inbox.text)
         // 저장소의 이름 뒤에 첫 단계가 이어진다. 끝난 것은 저장소의 줄에 없다.
         val rows: List<String> = page.lines.takeWhile { it != "All repositories" }
         assertEquals(

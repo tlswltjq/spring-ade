@@ -7,6 +7,7 @@
   <div class="title">
     <h1 th:text="${inquiry.label}">Q12</h1>
     <a id="issue" th:if="${inquiry.issue != null}" th:href="${inquiry.issueHref}" target="_blank" rel="noreferrer" th:text="|GitHub #${inquiry.issue}|">GitHub #12</a>
+    <a id="inbox" th:if="${inquiry.back == '/ui/inbox'}" href="/ui/inbox">Back to Inbox</a>
     <a id="task" th:if="${inquiry.taskHref != null}" th:href="${inquiry.taskHref}">View task</a>
   </div>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>

@@ -122,7 +122,12 @@ data class AutoMergeState(
     // 되돌리는 PR의 주소나, 만들지 못한 이유. 병합한 뒤 CI가 실패했을 때만 있다.
     val revertUrl: String? = null,
     val revertFailure: String? = null,
-)
+) {
+    companion object {
+        // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.
+        const val BASE_FAILED = "기준 branch의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다."
+    }
+}
 
 // 스스로 병합한 commit의 CI(MergeWatcher).
 enum class AfterMerge {
