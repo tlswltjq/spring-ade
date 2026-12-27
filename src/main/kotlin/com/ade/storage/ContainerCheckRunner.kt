@@ -7,7 +7,7 @@ import com.ade.domain.CheckOutput
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
-import com.ade.domain.TaskAttempt
+import com.ade.domain.ContainerOwner
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Workspace
 import java.io.IOException
@@ -25,13 +25,13 @@ class ContainerCheckRunner(
     private val launcher: AgentLauncher,
     private val credentials: ResourceCredentials,
 ) : CheckRunner {
-    override fun run(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
+    override fun run(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult? {
         if (isGone(workspace, check.directory)) return null
 
         // 표준 오류를 표준 출력에 합친다. process의 표준 오류에는 docker 명령의 오류만 남는다.
         // 여러 줄이나 pipe로 적은 명령은 하나만 실패해도 멈추고 실패로 끝낸다.
         val script = "exec 2>&1\nset -eo pipefail\ncd \"$1\"\n${check.command}"
-        val running: RunningAgent = launcher.startCheck(attempt, workspace, runtime, listOf("bash", "-c", script, "check", check.directory))
+        val running: RunningAgent = launcher.startCheck(owner, workspace, runtime, listOf("bash", "-c", script, "check", check.directory))
         val process: Process = running.process
         // 정하지 않으면 이 컴퓨터의 locale로 읽어 한글이 깨질 수 있다.
         val outputTail = Tail(process.inputReader(Charsets.UTF_8))
@@ -50,13 +50,13 @@ class ContainerCheckRunner(
         // agent가 자기 token을 파일에 적었으면 검증이 그것을 출력할 수 있다. 출력은 실패 이유로 DB에 남는다.
         val output: String = credentials.mask(outputTail.text())
 
-        if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output)
+        if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output, image = running.image)
         if (!finished) {
-            return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output)
+            return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output, image = running.image)
         }
         val exitCode: Int = process.exitValue()
         check(exitCode != DOCKER_FAILED) { "container를 띄우지 못했다: ${errors.text()}" }
-        return CheckResult(passed = exitCode == 0, reason = "exit $exitCode".takeIf { exitCode != 0 }, output = output)
+        return CheckResult(passed = exitCode == 0, reason = "exit $exitCode".takeIf { exitCode != 0 }, output = output, image = running.image)
     }
 
     // link를 따라가지 않는다. 그 폴더나 위의 폴더가 다른 것으로 바뀌었으면 실행해서 실패하게 둔다.

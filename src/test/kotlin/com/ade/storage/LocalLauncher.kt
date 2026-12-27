@@ -1,7 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.AgentRuntime
-import com.ade.domain.TaskAttempt
+import com.ade.domain.ContainerOwner
 import com.ade.domain.Workspace
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -12,7 +12,7 @@ class LocalLauncher : AgentLauncher {
     // 띄운 차례대로다.
     val started: MutableList<Started> = CopyOnWriteArrayList()
 
-    override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent {
+    override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent {
         val local: List<String> = SCRIPTS[command.first()]?.let { listOf("bash", it.path) + command.drop(1) } ?: command
         val process: Process = ProcessBuilder(local)
             .directory(workspace.directory.toFile())

@@ -16,6 +16,15 @@ interface AgentContainers {
     fun removeAll(): Int
 }
 
+// container를 띄운 일. container의 이름과 label에 적어, 서버를 다시 켠 뒤에도 무엇을 하던 것인지 안다.
+interface ContainerOwner {
+    // container의 이름은 "ade-" 뒤에 이것을 붙인다.
+    val containerId: String
+
+    // 첫 label이 같은 container는 함께 돌지 않는다. 새로 띄울 때 남은 것을 지운다.
+    val containerLabels: List<String>
+}
+
 // container를 띄우는 설정. ade.container에서 만든다(AdeConfiguration).
 class ContainerSettings(
     // agent의 container만 연결하는 Docker network. 밖으로 나가는 길이 없어야 한다.

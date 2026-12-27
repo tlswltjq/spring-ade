@@ -11,7 +11,10 @@ class TaskAttempt(
     val startedAt: Instant,
     // 무슨 일을 하는 시도인지. 뜻은 Task.fixNumber와 같다.
     val fixNumber: Int = 0,
-)
+) : ContainerOwner {
+    override val containerId: String get() = id.value
+    override val containerLabels: List<String> get() = listOf("ade.task=${taskId.value}", "ade.attempt=${id.value}")
+}
 
 // 시도를 맡은 에이전트와 자원. 시작할 때 정하고, 이후 에이전트를 고쳐도 이 시도는 그대로다.
 class AgentAssignment(

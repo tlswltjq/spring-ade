@@ -32,6 +32,9 @@ class Check(
             .map { CheckRun(it, command, timeLimit) }
     }
 
+    // 바뀐 것과 상관없이 모두 하는 실행.
+    fun allRuns(): List<CheckRun> = paths.map { CheckRun(it, command, timeLimit) }
+
     // 영향받은 폴더는 기대는 것을 품은 위의 폴더여도 된다. 그 안의 어디까지 영향받는지는 모른다.
     fun isDependencyChanged(changedFiles: List<String>, affectedDirectories: Set<String>): Boolean = dependsOn.any { dependency ->
         changedFiles.any { it == dependency || isInside(it, dependency) } ||
@@ -67,10 +70,12 @@ class CheckResult(
     val reason: String? = null,
     // 출력의 끝부분.
     val output: String = "",
+    // 실제로 쓴 image. 이름과 id다. 예: ade-agent@sha256:...
+    val image: String? = null,
 )
 
 // 명령을 실행한다. 구현은 storage에 둔다. agent와 같은 제한으로 새 container를 띄우고, 인증 정보는 넣지 않는다.
 interface CheckRunner {
-    // agent가 그 폴더의 파일을 모두 지웠으면 실행하지 않고 null이다. cancel이 오면 멈추고 통과하지 못한 것으로 돌려준다.
-    fun run(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult?
+    // owner는 이 검증을 맡은 시도나 확인이다. agent가 그 폴더의 파일을 모두 지웠으면 실행하지 않고 null이다. cancel이 오면 멈추고 통과하지 못한 것으로 돌려준다.
+    fun run(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, check: CheckRun, cancel: CancelSignal): CheckResult?
 }

@@ -150,6 +150,24 @@ class DockerEnvironmentsTest(
     }
 
     @Test
+    @DisplayName("지우는 사이에 새로 쓰려는 일이 생긴 환경은 지우지 않는다")
+    fun keepsNewlyUsed() {
+        val settings = testContainerSettings(volumes)
+        val environments = DockerEnvironments(settings, docker, temp, serverId = volumes)
+        val runtimes: Set<AgentRuntime> = setOf("one", "two").map { AgentRuntime("ade-agent", "echo $it > /opt/installed") }.toSet()
+        runtimes.forEach { environments.prepare(it, CancelSignal()) }
+        fun made(): Int = list("image", "ls", "--quiet", "--filter", "reference=ade-setup", "--filter", "label=ade.server=$volumes").size
+        assertEquals(2, made())
+
+        // 하나를 지울 때마다 다시 묻는다. 첫 번째를 지운 뒤에 둘 다 쓰게 된다.
+        val answers: ArrayDeque<Set<AgentRuntime>> = ArrayDeque(listOf(emptySet()))
+        environments.removeUnused { answers.removeFirstOrNull() ?: runtimes }
+        assertEquals(1, made())
+        environments.removeUnused { emptySet() }
+        assertEquals(0, made())
+    }
+
+    @Test
     @DisplayName("설치하지 못하면 이유를 알리고, 취소하면 멈춘다. container를 남기지 않는다")
     fun reportsFailedSetup() {
         val failure: SetupFailedException = assertThrows(SetupFailedException::class.java) { containers.prepare(AgentRuntime("ade-agent", "id -u; echo broken >&2; exit 3; true"), CancelSignal()) }
