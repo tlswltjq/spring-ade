@@ -12,6 +12,7 @@
   <script th:if="${live}" src="/ui/refresh.js" defer></script>
 </head>
 <body th:classappend="${@layoutInfo.showsMenu} ? '' : 'plain'">
+<a class="skip" href="#content">Skip to content</a>
 <p class="notice" th:if="${@notice.text != null}" th:text="${@notice.text}">체험용 서버입니다.</p>
 <!--/* 좁은 화면에서는 같은 것이 위로 올라가고 프로젝트의 목록은 숨는다(style.css). JavaScript 없이도 되게 접는 버튼은 두지 않는다. */-->
 <header class="side">
@@ -23,9 +24,10 @@
     <h2 id="places">My projects</h2>
     <th:block th:each="project : ${projects}"><a class="mark" th:classappend="|hue-${project.mark.hue}|" th:href="${project.mark.href}" th:title="${project.mark.fullName}" th:attr="aria-current=${project.selected} ? 'page'"><span th:text="${project.mark.name}">name</span></a> </th:block>
   </nav></th:block>
-  <span id="refresh-status" class="muted" role="status"></span>
   <form method="post" class="account" th:if="${@layoutInfo.login != null}" th:action="@{/logout}"><span class="login" th:text="${@layoutInfo.login}">octocat</span> <button class="ghost">Sign out</button></form>
 </header>
+<span id="refresh-status" role="status"></span>
+<span id="content" tabindex="-1"></span>
 <main th:replace="${main}"></main>
 </body>
 </html>

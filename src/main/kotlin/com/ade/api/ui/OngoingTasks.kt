@@ -2,35 +2,54 @@ package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
 import com.ade.domain.OngoingStages
+import com.ade.domain.OngoingWork
 import com.ade.domain.Project
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
 import com.ade.domain.TaskStage
-import com.ade.domain.TaskSummary
+import com.ade.domain.UndecidedAnalysis
 
-// 첫 화면에 보여 줄 모든 프로젝트의 끝나지 않은 작업.
+// 첫 화면에 보여 줄 모든 프로젝트의 끝나지 않은 일.
 class OngoingTasks(
-    // 단계마다의 수. 누르면 작업 화면이 그 단계로 열린다.
+    // 정할 분석과 단계마다의 수. 누르면 그 목록이 열린다.
     val cells: List<StageCell>,
+    // 사람이 답해야 다음으로 가는 것. 맨 위에 보여 준다.
+    val decisions: List<Decision>,
     val tasks: List<OngoingTask>,
     // 한 단계에서 보여 줄 수보다 많아 여기에 다 보이지 않는지.
     val hasMore: Boolean,
 ) {
+    val isEmpty: Boolean get() = decisions.isEmpty() && tasks.isEmpty()
+
     companion object {
-        fun of(summaries: List<ProjectSummary>, tasks: List<TaskSummary>, site: GitHubSite, times: Times): OngoingTasks {
+        fun of(summaries: List<ProjectSummary>, work: OngoingWork, site: GitHubSite, times: Times): OngoingTasks {
             val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
             // 작업을 읽을 때와 같은 프로젝트의 것만 센다(ProjectWorkReader.readOngoing).
             val counted: List<ProjectSummary> = summaries.filter { it.project.state != ProjectState.ARCHIVED }
-            val cells: List<StageCell> = OngoingStages.ORDER.map { stage ->
+            val undecided: StageCell = ProjectCard.undecidedCell(counted.sumOf { it.undecided }, "/ui/analyses?undecided=true")
+            val cells: List<StageCell> = listOf(undecided) + OngoingStages.ORDER.map { stage ->
                 StageCell(stage.key, stage.label, stage.tone, counted.sumOf { it.counts[stage] ?: 0 }, TaskListPage.href(null, stage))
             }
             return OngoingTasks(
                 cells,
-                tasks.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times)) } },
+                work.undecided.mapNotNull { analysis -> marks[analysis.projectId]?.let { Decision.of(it, analysis, times) } },
+                work.tasks.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times)) } },
                 hasMore = cells.any { it.count > OngoingStages.MAX_TASKS },
             )
         }
+    }
+}
+
+// 고를 제안이 남은 분석 하나.
+class Decision(
+    val project: ProjectMark,
+    // 이슈의 제목. 모르면 없다.
+    val title: String?,
+    val analysis: AnalysisRow,
+) {
+    companion object {
+        fun of(project: ProjectMark, analysis: UndecidedAnalysis, times: Times) = Decision(project, analysis.title, AnalysisRow.of(analysis.entry, times))
     }
 }
 

@@ -247,7 +247,7 @@ class FixDetail(
                 FixResult.PUSHED -> "Pushed"
                 FixResult.NO_CHANGES -> "No changes"
                 FixResult.APPROVED -> "Approved"
-                FixResult.HELD -> "Needs your review"
+                FixResult.HELD -> "Handed to you"
                 FixResult.DROPPED -> "Dropped: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {

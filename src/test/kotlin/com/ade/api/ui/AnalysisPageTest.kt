@@ -168,10 +168,10 @@ class AnalysisPageTest(
         proposal("ana_1", 1, scope = "a")
         proposal("ana_1", 2, scope = "b", after = 1)
         listOf(
-            Triple("other", "", "고친다") to "400 범위는 영문 소문자",
-            Triple("other", "한글", "고친다") to "400 범위는 영문 소문자",
-            Triple("other", "a", " ") to "400 범위는 영문 소문자",
-            Triple("other", "a", "가".repeat(4001)) to "400 범위는 영문 소문자",
+            Triple("other", "", "고친다") to "400 Scope는 영문 소문자",
+            Triple("other", "한글", "고친다") to "400 Scope는 영문 소문자",
+            Triple("other", "a", " ") to "400 Scope는 영문 소문자",
+            Triple("other", "a", "가".repeat(4001)) to "400 Scope는 영문 소문자",
             Triple("none", "a", "<b>고친 것</b>") to "422 작업을 맡을 에이전트를 고릅니다.",
         ).forEach { (values, expected) ->
             val (agent: String, scope: String, instruction: String) = values
@@ -232,7 +232,7 @@ class AnalysisPageTest(
         assertTrue("option-2" in page.html)
 
         // 그사이 다른 곳에서 다르게 답한 질문은 조용히 버리지 않는다.
-        assertEquals("409 이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 맡깁니다.", send("answers", "option-1" to "1").let { "${it.response.statusCode()} ${alert(it)}" })
+        assertEquals("409 이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 Instructions를 고쳐서 맡깁니다.", send("answers", "option-1" to "1").let { "${it.response.statusCode()} ${alert(it)}" })
         assertEquals("302 /ui/analyses/ana_1", post("answers", "option-2" to "1"))
         assertEquals("302 /ui/analyses/ana_1#proposal-1", post("proposals/1/accept", "agent" to "other", "scope" to "", "instruction" to "고친다"))
         assertEquals("고친다\n\n사람이 정한 것:\n- 질문 1\n  답: 나\n- 질문 2\n  답: 가\n- 질문 3\n  답: <i>이렇게</i>", jdbcClient.sql("select instruction from task").query(String::class.java).single())

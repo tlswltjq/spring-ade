@@ -72,7 +72,7 @@ class AgentPageTest(
         assertTrue("<b>역할</b>" in page.lines)
         assertTrue("Model some-model" in page.lines)
         assertTrue("Version v2 , 방금" in page.lines)
-        assertTrue("Resource claude-main, anthropic-key Fallback: kotlin-backend" in page.lines, page.text)
+        assertTrue("Resource claude-main → anthropic-key Fallback: kotlin-backend" in page.lines, page.text)
         assertFalse("기본 에이전트(kotlin-backend)를 아직 등록하지 않아" in page.text)
         assertTrue("분석을 맡을 에이전트(analyst)를 아직 등록하지 않아" in page.text)
         registerAgent.execute(testAnalyst())
@@ -130,7 +130,7 @@ class AgentPageTest(
             arrayOf("name" to "New", "resources" to "claude-main") to "400 에이전트의 이름이 올바르지 않습니다.",
             arrayOf("name" to "new", "resources" to "") to "400 고정이면 자원을 하나만 적습니다.",
             arrayOf("name" to "new", "resources" to "claude-main", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
-            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(금액 상한의 1.2배)보다",
+            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(Budget의 1.2배)보다",
             arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원을 고르는 방식이",
         ).forEach { (values, expected) ->
             val page: Page = post("/ui/agents/new", *values, *input.filter { (name, _) -> values.none { it.first == name } }.toTypedArray())

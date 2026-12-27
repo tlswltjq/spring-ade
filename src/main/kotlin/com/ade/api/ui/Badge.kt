@@ -28,7 +28,7 @@ class Badge(
 
         fun of(status: AttemptStatus): Badge = when (status) {
             AttemptStatus.RUNNING -> Badge("Running", "running")
-            AttemptStatus.SUCCEEDED -> Badge("Succeeded", "good")
+            AttemptStatus.SUCCEEDED -> Badge("Agent finished", "good")
             AttemptStatus.FAILED -> Badge("Failed", "critical")
             AttemptStatus.TIMED_OUT -> Badge("Timed out", "critical")
             AttemptStatus.LIMIT_EXCEEDED -> Badge("Usage limit", "warning")

@@ -48,7 +48,7 @@
         <dt>Tokens</dt>
         <dd><span th:text="${task.total.tokens}">0</span><span th:if="${task.total.cost != null}" th:text="|, est. ${task.total.cost}|">, est. $1</span> <span class="line" th:if="${task.total.note != null}" th:text="${task.total.note}">다 세지 못해 실제로는 더 썼을 수 있습니다.</span></dd>
       </div>
-      <div><dt>Agent</dt><dd th:text="${task.agent ?: 'default'}">backend</dd></div>
+      <div><dt>Agent</dt><dd th:text="${task.agent ?: 'Default agent'}">backend</dd></div>
       <div><dt>Base branch</dt><dd th:text="${task.baseBranch}">main</dd></div>
       <div><dt>Created</dt><dd><time th:title="${task.submitted.full}" th:text="${task.submitted.text}">방금</time></dd></div>
       <div><dt>Updated</dt><dd><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></dd></div>

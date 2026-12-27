@@ -128,16 +128,16 @@ class AnalysisPageController(
 
     // API의 설명에는 요청 본문의 이름이 있어 화면의 칸과 맞지 않는다. 그런 것만 화면의 말로 바꾼다.
     private fun explain(errorCode: ErrorCode): String = when (errorCode) {
-        ErrorCode.INVALID_TASK_REQUEST -> "범위는 영문 소문자, 숫자, -로 50자까지, 지시는 4000자까지 적습니다. 제안에 있던 범위와 지시는 비울 수 없습니다."
-        ErrorCode.DIFFERENT_INSTRUCTION -> "같은 범위의 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 고칩니다."
-        ErrorCode.DIFFERENT_AGENT -> "같은 범위의 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 범위를 다르게 고칩니다."
-        ErrorCode.DIFFERENT_PRIOR_TASK -> "같은 범위의 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 고칩니다."
-        ErrorCode.PRIOR_TASK_REJECTED -> "먼저 할 제안의 작업 뒤에 이을 수 없습니다. 범위가 그 작업과 같거나, 그사이 저장소의 기준 branch 설정이 바뀌었습니다."
+        ErrorCode.INVALID_TASK_REQUEST -> "Scope는 영문 소문자, 숫자, -로 50자까지, Instructions는 4000자까지 적습니다. 제안에 있던 Scope와 Instructions는 비울 수 없습니다."
+        ErrorCode.DIFFERENT_INSTRUCTION -> "Scope가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
+        ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
+        ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
+        ErrorCode.PRIOR_TASK_REJECTED -> "먼저 할 제안의 작업 뒤에 이을 수 없습니다. Scope가 그 작업과 같거나, 그사이 저장소의 기준 branch 설정이 바뀌었습니다."
         ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "작업을 맡을 에이전트를 고릅니다."
         ErrorCode.QUESTIONS_UNANSWERED -> "답하지 않은 질문이 있습니다. 모두 답한 뒤 맡깁니다."
-        ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 맡깁니다."
+        ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 Instructions를 고쳐서 맡깁니다."
         ErrorCode.PRIOR_PROPOSAL_UNDECIDED -> "먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다."
-        ErrorCode.INSTRUCTION_TOO_LONG -> "질문과 답을 붙이면 지시가 4000자를 넘습니다. 지시를 줄입니다."
+        ErrorCode.INSTRUCTION_TOO_LONG -> "질문과 답을 붙이면 Instructions가 4000자를 넘습니다. 줄여서 다시 맡깁니다."
         else -> errorCode.detail
     }
 }

@@ -115,9 +115,9 @@ class AutoMergeForm(
         fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
         return AutoMergePolicy(
             enabled, reviewer.ifEmpty { null },
-            MergeMethod.entries.find { it.name == method } ?: reject("병합하는 방법을 고릅니다."),
-            maxFiles.trim().toIntOrNull() ?: reject("바뀐 파일의 수를 숫자로 적습니다."),
-            maxLines.trim().toIntOrNull() ?: reject("바뀐 줄의 수를 숫자로 적습니다."),
+            MergeMethod.entries.find { it.name == method } ?: reject("Merge method를 고릅니다."),
+            maxFiles.trim().toIntOrNull() ?: reject("Max files changed는 숫자로 적습니다."),
+            maxLines.trim().toIntOrNull() ?: reject("Max lines changed는 숫자로 적습니다."),
             protectedPaths.lines().map { it.trim() }.filter { it.isNotEmpty() },
             version,
         )

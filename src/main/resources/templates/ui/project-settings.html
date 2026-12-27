@@ -5,7 +5,7 @@
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
-  <p id="status" th:text="${page.status}">지금 1번 설정으로 일합니다.</p>
+  <p id="status" th:text="${page.status}">지금 v1 설정으로 일합니다.</p>
 
   <section id="verification" th:if="${page.plan != null}">
     <h2 th:text="|Verification: settings v${page.plan.number}|">Verification: settings v1</h2>
@@ -32,14 +32,14 @@
       </dl>
       <div class="actions row">
         <form method="post" th:if="${page.plan.activateLabel != null}" th:action="@{/ui/projects/{id}/activate(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><input type="hidden" name="version" th:value="${page.head.version}"><button id="activate" class="primary" th:text="${page.plan.activateLabel}">Activate</button></form>
-        <form method="post" th:if="${page.plan.startLabel != null}" th:action="@{/ui/projects/{id}/verifications(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><button id="verify" th:classappend="${page.plan.activateLabel == null} ? 'primary'" th:text="${page.plan.startLabel}">Start</button></form>
+        <form method="post" th:if="${page.plan.startLabel != null}" th:action="@{/ui/projects/{id}/verifications(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><button id="verify" th:classappend="${page.plan.activateLabel == null} ? 'primary'" th:text="${page.plan.startLabel}">Verify &amp; start</button></form>
         <form method="post" th:if="${page.plan.result != null and page.plan.result.running}" th:action="@{/ui/projects/{id}/verifications/{verification}/cancel(id=${page.head.id},verification=${page.plan.result.id})}"><button id="cancel">Cancel</button></form>
       </div>
     </div>
   </section>
 
   <section>
-    <div class="list-head spaced">
+    <div class="list-head">
       <h2 th:text="${page.proposal != null} ? 'Detected settings' : 'Edit settings'">Edit settings</h2>
       <a id="suggest" th:if="${page.locked == null}" th:href="@{/ui/projects/{id}/settings(id=${page.head.id},suggest=true)}" th:text="${page.proposal != null} ? 'Detect again' : 'Detect from repository'">Detect from repository</a>
     </div>
@@ -116,8 +116,8 @@
           <input type="number" min="0" step="any" th:id="|check-${each.index}-minutes|" th:name="|check-${each.index}-minutes|" placeholder="15" th:value="${check.minutes}">
         </div>
       </fieldset>
-      <p class="after"><label class="check"><input type="checkbox" id="unverified" name="unverified" value="true" th:checked="${page.form.unverified}"> Skip checks</label></p>
-      <p class="hint">검증하지 않고 PR을 엽니다. 실행할 테스트가 없는 저장소일 때만 고릅니다. 위에 적은 검증이 있으면 그대로 합니다.</p>
+      <p class="after"><label class="check"><input type="checkbox" id="unverified" name="unverified" value="true" th:checked="${page.form.unverified}"> Open PRs without checks</label></p>
+      <p class="hint">실행할 테스트가 없는 저장소일 때만 고릅니다. 위에 적은 검증이 있으면 그대로 합니다.</p>
       </details>
       <div class="actions"><button id="save" class="primary" th:disabled="${page.locked != null}" th:attr="data-edited=${page.editedLabel},aria-describedby=${page.locked != null} ? 'locked'" th:text="${page.saveLabel}">Start</button> <span class="hint">격리한 container에서 검증을 한 번 실행해 보고, 통과하면 이 설정을 씁니다.</span></div>
     </form>

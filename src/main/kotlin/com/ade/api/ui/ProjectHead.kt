@@ -85,13 +85,13 @@ object ProjectRejection {
     fun find(code: String?): String? = ErrorCode.entries.find { it.code == code }?.let { messageOf(it) }
 
     private fun messageOf(errorCode: ErrorCode): String = when (errorCode) {
-        ErrorCode.INVALID_PROJECT_WORK -> "범위는 영문 소문자, 숫자, -로 50자까지, 지시는 4000자까지 적습니다."
+        ErrorCode.INVALID_PROJECT_WORK -> "Scope는 영문 소문자, 숫자, -로 50자까지, Instructions는 4000자까지 적습니다."
         ErrorCode.SUBMISSION_KEY_REQUIRED -> "보낸 내용이 온전하지 않습니다. 다시 맡깁니다."
-        ErrorCode.SUBMISSION_KEY_REUSED -> "이 화면에서 이미 다른 내용으로 맡겼습니다. 아래의 맡긴 일을 보고, 새로 맡기려면 버튼을 한 번 더 누릅니다."
-        ErrorCode.DIFFERENT_INSTRUCTION -> "같은 범위의 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
-        ErrorCode.DIFFERENT_AGENT -> "같은 범위의 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
-        ErrorCode.DIFFERENT_PRIOR_TASK -> "같은 범위의 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
-        ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 뒤에는 이을 수 없습니다. 이슈와 범위가 같거나, 기준 branch가 다릅니다. 같은 이슈의 작업을 이으려면 범위를 나눕니다."
+        ErrorCode.SUBMISSION_KEY_REUSED -> "이 화면에서 이미 다른 내용으로 맡겼습니다. 아래의 Tasks & analyses를 보고, 새로 맡기려면 버튼을 한 번 더 누릅니다."
+        ErrorCode.DIFFERENT_INSTRUCTION -> "Scope가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
+        ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
+        ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 적습니다."
+        ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 뒤에는 이을 수 없습니다. 이슈와 Scope가 같거나, 기준 branch가 다릅니다. 같은 이슈의 작업을 이으려면 Scope를 나눕니다."
         ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "맡을 에이전트를 고릅니다."
         else -> errorCode.detail
     }

@@ -21,7 +21,7 @@
         <span class="badge small" th:if="${row.pullRequest.link.ci != null}" th:classappend="|tone-${row.pullRequest.link.ci.tone}|" th:text="${row.pullRequest.link.ci.label}">CI passed</span>
         <span class="badge small" th:if="${row.pullRequest.link.conflict != null}" th:classappend="|tone-${row.pullRequest.link.conflict.tone}|" th:text="${row.pullRequest.link.conflict.label}">Conflict</span>
       </td>
-      <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="|#${row.issue}${row.scope != null ? ' ' + row.scope : ''}|">#12</a> <span class="badge small" th:if="${row.task != null}" th:classappend="|tone-${row.task.tone}|" th:text="${row.task.label}">Queued</span></td>
+      <td><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="|#${row.issue}${row.scope != null ? ' ' + row.scope : ''}|">#12</a> <span class="badge small" th:if="${row.task != null}" th:classappend="|tone-${row.task.tone}|" th:text="${row.task.label}">Queued</span></td>
       <td class="when"><time th:title="${row.opened.full}" th:text="${row.opened.text}">방금</time></td>
     </tr>
     </tbody>

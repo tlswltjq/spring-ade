@@ -5,7 +5,7 @@
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectIssuesPage"*/-->
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
-  <div class="list-head spaced"><h2>Open issues</h2> <a id="reload" th:href="${page.href}">Refresh</a></div>
+  <div class="list-head"><h2>Open issues</h2> <a id="reload" th:href="${page.href}">Refresh</a></div>
   <p class="alert" role="alert" th:if="${page.failure != null}" th:text="${page.failure}">GitHub에 닿지 않습니다.</p>
   <p class="empty" th:if="${page.failure == null and page.issues.isEmpty()}">열린 이슈가 없습니다. GitHub에 이슈를 쓰면 여기에서 맡길 수 있습니다.</p>
   <p id="blocked" th:if="${page.blocked != null}" th:text="${page.blocked}">맡길 수 없는 이유</p>

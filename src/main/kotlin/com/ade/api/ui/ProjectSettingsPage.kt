@@ -50,7 +50,7 @@ class ProjectSettingsPage(
             return ProjectSettingsPage(
                 head = ProjectHead.of(project, ProjectSection.SETTINGS, site),
                 locked = when (project.state) {
-                    ProjectState.VERIFYING -> "설정을 확인하고 있어 고칠 수 없습니다. 고치려면 먼저 확인을 멈춥니다."
+                    ProjectState.VERIFYING -> "설정을 확인하고 있어 고칠 수 없습니다. 고치려면 먼저 Cancel을 누릅니다."
                     ProjectState.BLOCKED -> "저장소를 볼 권한이 없어 고칠 수 없습니다. Overview에서 이유를 봅니다."
                     ProjectState.ARCHIVED -> "보관한 프로젝트라 고칠 수 없습니다. Overview에서 Restore를 누릅니다."
                     else -> null
@@ -71,7 +71,7 @@ class ProjectSettingsPage(
                 },
                 agents = choices(shown.agent, setup.taskAgents, defaults.taskFor(project.repository.name)),
                 analysts = choices(shown.analyst, setup.analysisAgents, defaults.analysis),
-                profiles = (listOf("") + (setup.profiles.keys + shown.setupProfile).filter { it.isNotEmpty() }).map { Choice(it, it.ifEmpty { "None (기본 image)" }, it == shown.setupProfile) },
+                profiles = (listOf("") + (setup.profiles.keys + shown.setupProfile).filter { it.isNotEmpty() }).map { Choice(it, it.ifEmpty { "None (default image)" }, it == shown.setupProfile) },
                 runtimes = setup.profiles.map { (name, runtime) -> RuntimeDetail.of(name, runtime) },
                 plan = setup.latest?.let { VerificationPlan.of(setup, it, site, times) },
                 archivable = project.state != ProjectState.ARCHIVED && project.state != ProjectState.VERIFYING,
@@ -80,9 +80,9 @@ class ProjectSettingsPage(
 
         private fun statusOf(setup: ProjectSetup): String = when {
             setup.latest == null -> "아직 시작하지 않은 프로젝트입니다."
-            setup.active == null -> "${setup.latest.number}번 설정을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
-            setup.active.id == setup.latest.id -> "지금 ${setup.active.number}번 설정으로 일합니다."
-            else -> "지금 ${setup.active.number}번 설정으로 일합니다. 새로 저장한 ${setup.latest.number}번은 확인하고 바꾸기 전까지 쓰지 않습니다."
+            setup.active == null -> "설정 v${setup.latest.number}을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
+            setup.active.id == setup.latest.id -> "지금 v${setup.active.number} 설정으로 일합니다."
+            else -> "지금 v${setup.active.number} 설정으로 일합니다. 새로 저장한 v${setup.latest.number}은 확인하고 바꾸기 전까지 쓰지 않습니다."
         }
 
         // 등록하지 않은 에이전트가 적혀 있어도 저장할 때 조용히 바뀌지 않게 목록에 남긴다.
@@ -108,7 +108,7 @@ class SettingsForm(
     // 값이 올바르지 않으면 SettingsRejectedException이다. 비워 둔 검증은 저장하지 않는다.
     fun toSettings(): ProjectSettings {
         val branch: String = baseBranch.trim().ifEmpty { throw SettingsRejectedException("Base branch를 적습니다.") }
-        if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"Skip checks\"를 고릅니다.")
+        if (checks.all { it.isEmpty } && !unverified) throw SettingsRejectedException("검증 명령을 적습니다. 실행할 테스트가 없는 저장소면 \"Open PRs without checks\"를 고릅니다.")
         return ProjectSettings(branch, agent.ifEmpty { null }, analyst.ifEmpty { null }, setupProfile.ifEmpty { null }, checks.filterNot { it.isEmpty }.mapIndexed { index, check -> check.toCheck(index + 1) })
     }
 
@@ -238,7 +238,12 @@ class VerificationPlan(
                 runtime = RuntimeDetail.of(revision.settings.setupProfile ?: "Default image", revision.runtime),
                 commands = revision.settings.checks.map { PlannedCommand.of(it) },
                 result = verification?.let { VerificationDetail.of(it, setup.project, site, times) },
-                startLabel = if (!changeable || isUsed || verification?.status?.isEnded == false) null else if (verification == null) "Start" else "Verify again",
+                startLabel = if (!changeable || isUsed || verification?.status?.isEnded == false) null else when (state) {
+                    // PAUSED면 통과해도 일하기 시작하지 않는다. 나머지는 통과하면 바로 이 설정을 쓴다.
+                    ProjectState.PAUSED -> "Verify"
+                    ProjectState.READY -> "Verify & apply"
+                    else -> "Verify & start"
+                },
                 activateLabel = if (!changeable || isUsed || verification?.status != VerificationStatus.SUCCEEDED) null else if (state == ProjectState.READY) "Apply" else "Activate",
                 next = if (verification?.status?.isEnded != false || verification.activateBy == null || state == ProjectState.PAUSED) null else "통과하면 바로 이 설정으로 일하기 시작합니다. 이 화면을 닫아도 됩니다.",
             )

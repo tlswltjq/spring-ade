@@ -66,7 +66,7 @@ class TaskListPageTest(
         assertEquals("All 11 Queued 1 Running 2 In review 2 Failed 2 Done 4", page.line("All 11"))
         assertEquals(
             listOf("Merged", "Closed", "No changes", "Canceled"),
-            (6..9).map { issue -> row(page, issue).substringAfter("octo/sample ").substringBefore(" default").substringBefore(" PR #") },
+            (6..9).map { issue -> row(page, issue).substringAfter("octo/sample ").substringBefore(" Default agent").substringBefore(" PR #") },
         )
         // 센 것과 거른 것이 같다.
         assertEquals(
@@ -85,7 +85,7 @@ class TaskListPageTest(
         val repo: Page = client.get(client.get("/ui/tasks").href("repo-octo/sample"))
         assertEquals("All 2 Queued 1 Running 0 In review 0 Failed 1 Done 0", repo.line("All 2"))
         val failed: Page = client.get(repo.href("stage-failed"))
-        assertEquals("#2 Failed default 방금", failed.lines.single { "#" in it })
+        assertEquals("#2 Failed Default agent 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))
         listOf("stage=none", "page=x", "repo=%FF").forEach {
             assertEquals(400, client.get("/ui/tasks?$it").also { page -> page.line("화면을 열 수 없습니다") }.response.statusCode(), it)
@@ -107,14 +107,14 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = row(page, issue)
-        assertEquals("#1 <i>첫</i> 이슈 octo/sample In review PR #101 CI failed default 방금", row(1))
-        assertEquals("#2 앞의 작업을 기다림 octo/sample Queued default 방금", row(2))
+        assertEquals("#1 <i>첫</i> 이슈 octo/sample In review PR #101 CI failed Default agent 방금", row(1))
+        assertEquals("#2 앞의 작업을 기다림 octo/sample Queued Default agent 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
-        assertEquals("#3 octo/sample Merged PR #103 default 방금", row(3))
-        assertEquals("#4 octo/sample Queued default 방금", row(4))
+        assertEquals("#3 octo/sample Merged PR #103 Default agent 방금", row(3))
+        assertEquals("#4 octo/sample Queued Default agent 방금", row(4))
         assertEquals("#5 auth 첫 줄 검증 실패: <b>auth</b> octo/sample Failed kotlin-backend 방금", row(5))
         assertFalse("<b>" in page.html)
-        assertEquals("#6 Fixing PR octo/sample Running PR #106 default 방금", row(6))
+        assertEquals("#6 PR follow-up octo/sample Running PR #106 Default agent 방금", row(6))
     }
 
     @Test
@@ -135,13 +135,13 @@ class TaskListPageTest(
 
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = row(page, issue)
-        assertEquals("#1 octo/sample In review PR #101 CI passed Conflict default 방금", row(1))
-        assertEquals("#2 octo/sample Closed PR #102 default 방금", row(2))
-        assertEquals("#3 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued default 방금", row(3))
-        assertEquals("#4 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued default 방금", row(4))
-        assertEquals("#6 Stuck: 앞의 작업(#5)이 실패했습니다 octo/sample Queued default 방금", row(6))
-        assertEquals("#8 Stuck: 앞의 작업(#7)을 취소했습니다 octo/sample Queued default 방금", row(8))
-        assertEquals("#10 앞의 작업을 기다림 octo/sample Queued default 방금", row(10))
+        assertEquals("#1 octo/sample In review PR #101 CI passed Conflict Default agent 방금", row(1))
+        assertEquals("#2 octo/sample Closed PR #102 Default agent 방금", row(2))
+        assertEquals("#3 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued Default agent 방금", row(3))
+        assertEquals("#4 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued Default agent 방금", row(4))
+        assertEquals("#6 Stuck: 앞의 작업(#5)이 실패했습니다 octo/sample Queued Default agent 방금", row(6))
+        assertEquals("#8 Stuck: 앞의 작업(#7)을 취소했습니다 octo/sample Queued Default agent 방금", row(8))
+        assertEquals("#10 앞의 작업을 기다림 octo/sample Queued Default agent 방금", row(10))
     }
 
     @Test

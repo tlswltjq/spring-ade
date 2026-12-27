@@ -14,21 +14,27 @@
     <p><a id="connect" class="button primary" href="/ui/installations/new">Connect GitHub</a> <a id="import" class="button" href="/ui/projects/import">Import repository</a></p>
   </section>
 
-  <section th:unless="${page.projects.isEmpty()}" aria-label="Projects">
-    <ul id="project-cards" class="cards projects" th:insert="~{::card(${page.projects})}"></ul>
-  </section>
-
   <section th:unless="${page.projects.isEmpty()}" aria-labelledby="ongoing">
-    <div class="list-head"><h2 id="ongoing">Active tasks</h2> <a id="all-tasks" href="/ui/tasks">All tasks</a></div>
+    <div class="list-head"><h2 id="ongoing">Open tasks</h2> <a id="all-tasks" href="/ui/tasks">All tasks</a></div>
     <ul id="ongoing-tabs" class="tabs">
       <li th:each="cell : ${page.ongoing.cells}"><a th:id="|ongoing-${cell.key}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero'"><span class="label" th:classappend="|tone-${cell.tone}|" th:text="${cell.label}">Running</span> <strong class="count" th:text="${cell.count}">0</strong></a></li>
     </ul>
-    <p class="empty" th:if="${page.ongoing.tasks.isEmpty()}">지금 하는 일이 없습니다. 프로젝트를 열어 이슈를 맡깁니다.</p>
-    <table class="tasks" th:unless="${page.ongoing.tasks.isEmpty()}">
+    <p class="empty" th:if="${page.ongoing.isEmpty}">지금 하는 일이 없습니다. 프로젝트를 열어 이슈를 맡깁니다.</p>
+    <table class="tasks" th:unless="${page.ongoing.isEmpty}">
       <thead>
       <tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Status</th><th scope="col">PR</th><th scope="col">Updated</th></tr>
       </thead>
       <tbody>
+      <tr class="undecided" th:each="row : ${page.ongoing.decisions}" th:with="analysis=${row.analysis}">
+        <td class="what">
+          <a class="issue cover" th:id="${analysis.id}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}"><span class="number" th:text="|#${analysis.issue}|">#12</span><th:block th:if="${row.title != null}"> <span class="name" th:text="${row.title}">로그인 고치기</span></th:block></a>
+          <span class="line note" th:if="${analysis.note != null}" th:text="${analysis.note}">제안 3개 가운데 2개가 남음</span>
+        </td>
+        <td class="project"><a class="mark" th:id="|${analysis.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
+        <td class="state"><span class="badge" th:classappend="|tone-${analysis.badge.tone}|" th:text="${analysis.badge.label}">Needs decision</span></td>
+        <td class="pr none"></td>
+        <td class="when"><time th:title="${analysis.submitted.full}" th:text="${analysis.submitted.text}">방금</time></td>
+      </tr>
       <tr th:each="row : ${page.ongoing.tasks}" th:with="task=${row.task}">
         <td th:replace="~{ui/tasks :: what(${task})}"></td>
         <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
@@ -39,6 +45,11 @@
       </tbody>
     </table>
     <p class="after muted" th:if="${page.ongoing.hasMore}">상태마다 마지막으로 바뀐 10개까지 보입니다. 나머지는 위의 수를 눌러 봅니다.</p>
+  </section>
+
+  <section th:unless="${page.projects.isEmpty()}" aria-labelledby="projects">
+    <div class="list-head"><h2 id="projects">All projects</h2></div>
+    <ul id="project-cards" class="cards projects" th:insert="~{::card(${page.projects})}"></ul>
   </section>
 
   <section th:unless="${page.archived.isEmpty()}">
@@ -57,7 +68,7 @@
         <p class="line" th:if="${project.note != null}" th:text="${project.note}">설정을 확인해야 일을 맡습니다.</p>
         <ul class="counts">
           <li th:each="cell : ${project.cells}" th:unless="${cell.count == 0}"><a th:id="|${project.id}-${cell.key}|" th:href="${cell.href}" th:classappend="|tone-${cell.tone}|"><span class="label" th:text="${cell.label}">Running</span> <strong th:text="${cell.count}">1</strong></a></li>
-          <li class="muted" th:if="${project.idle}">No active tasks</li>
+          <li class="muted" th:if="${project.idle}">No open tasks</li>
         </ul>
       </div>
     </li>

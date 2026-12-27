@@ -62,7 +62,7 @@ class TaskDetailPageTest(
         assertEquals("PR PR #7 Open CI passed 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
         assertEquals("Tokens 1,010 , est. $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("Tokens 1"))
         assertEquals(
-            listOf("Attempt 4 Succeeded Fix CI (build) 1시간 전 , 1분", "Attempt 3 Usage limit Fix CI (build) 1시간 전 , 1분", "Attempt 2 Succeeded 1시간 전 , 1분 , <$0.01", "Attempt 1 Usage limit 1시간 전 , 1분 , $1.50"),
+            listOf("Attempt 4 Agent finished Fix CI (build) 1시간 전 , 1분", "Attempt 3 Usage limit Fix CI (build) 1시간 전 , 1분", "Attempt 2 Agent finished 1시간 전 , 1분 , <$0.01", "Attempt 1 Usage limit 1시간 전 , 1분 , $1.50"),
             page.lines.filter { it.startsWith("Attempt ") },
         )
         assertEquals(listOf("Fix CI (build) . Pushed, 방금"), page.lines.filter { "Pushed" in it })

@@ -82,6 +82,8 @@ class StageTab(
 class TaskRow(
     val id: String,
     val repo: String,
+    // 프로젝트의 것이 아니면 없다.
+    val projectId: String?,
     val issue: Int,
     // 이슈의 제목. 모르면 없다.
     val title: String?,
@@ -100,6 +102,7 @@ class TaskRow(
             TaskRow(
                 id = id.value,
                 repo = repo,
+                projectId = projectId?.value,
                 issue = issueNumber,
                 title = summary.title.takeIf { showsTitle },
                 scope = scope,
@@ -116,7 +119,7 @@ class TaskRow(
             task.cancelRequested -> "Canceling"
             blocker != null -> if (blocker.isStopped) "Stuck: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
             task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
-            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) && task.fixNumber > 0 -> "Fixing PR"
+            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) && task.fixNumber > 0 -> "PR follow-up"
             else -> null
         }
     }

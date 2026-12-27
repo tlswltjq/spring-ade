@@ -55,7 +55,7 @@ class AgentRow(
     val executor: String,
     val model: String,
     val role: String?,
-    // 예: claude-main 또는 claude-main, anthropic-key
+    // 예: claude-main 또는 claude-main → anthropic-key
     val resources: String,
     // 예: 30 min, $5.00 per run
     val limits: String,
@@ -74,7 +74,7 @@ class AgentRow(
                 role = role,
                 resources = when (selection.mode) {
                     SelectionMode.FIXED -> selection.resources.single()
-                    SelectionMode.ORDERED -> "${selection.resources.joinToString()}"
+                    SelectionMode.ORDERED -> selection.resources.joinToString(" → ")
                     SelectionMode.AUTOMATIC -> "Automatic"
                 },
                 limits = "${timeLimit.toMinutes()} min, ${usd(budgetUsd)} per run",

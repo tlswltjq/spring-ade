@@ -104,7 +104,7 @@ class ProjectPageTest(
     @DisplayName("왼쪽 메뉴에서 자기의 프로젝트로 바로 가고, 지금 보는 곳을 표시한다. 보관한 것과 다른 사람의 것은 없다")
     fun listsProjectsInMenu() {
         val shop: Project = projects.create(viewer, name = "octo/shop")
-        projects.create(viewer, ProjectState.ARCHIVED, "octo/old")
+        val old: Project = projects.create(viewer, ProjectState.ARCHIVED, "octo/old")
         projects.create(viewer, ProjectState.PAUSED, "octo/<b>blog</b>")
         projects.create(projects.viewer(), name = "secret/vault")
         // 테스트의 프로젝트는 등록한 때가 모두 같아 차례가 정해져 있지 않다.
@@ -118,7 +118,8 @@ class ProjectPageTest(
         assertTrue("href=\"/ui/projects/${shop.id.value}\"" in home.html.substringBefore("</header>"))
         // 프로젝트의 화면이면 어느 tab이든 그 프로젝트를 고른 것이다.
         listOf("", "/issues", "/settings").forEach { assertEquals(menu("shop"), shown("/ui/projects/${shop.id.value}$it"), it) }
-        assertEquals(menu("Projects"), shown("/ui/projects/import"))
+        // 메뉴에 없는 프로젝트의 화면이면 Projects를 고른 것이다.
+        listOf("/ui/projects/import", "/ui/projects/${old.id.value}", "/ui/migration").forEach { assertEquals(menu("Projects"), shown(it), it) }
         assertEquals(menu("Agents"), shown("/ui/agents/new"))
     }
 
@@ -136,6 +137,9 @@ class ProjectPageTest(
         assertEquals("/ui/projects/${shop.id.value}", page.href("$task-project"))
         assertTrue(page.lines.any { it.startsWith("#7 shop Queued") } && page.lines.any { it.startsWith("#1 octo/old Failed") }, page.text)
         assertFalse("id=\"repo-" in page.html)
+        // 옮기지 않은 옛 저장소도 골라 볼 수 있다.
+        val old: Page = client.get("/ui/tasks?repo=octo/old")
+        assertTrue(old.lines.any { it.startsWith("#1 Failed") } && old.lines.none { it.startsWith("#7 ") }, old.text)
     }
 
     @Test
@@ -165,9 +169,9 @@ class ProjectPageTest(
             ),
             page.lines.subList(start + 1, start + 5),
         )
-        assertEquals("Archived", page.lines[start + 5])
+        assertEquals("All projects", page.lines[start + 5])
         assertFalse("<b>" in page.html)
-        assertEquals(listOf("Running 1", "In review 1", "Failed 1", "Queued 1"), page.lines.subList(start - 4, start))
+        assertEquals(listOf("Needs decision 0", "Running 1", "In review 1", "Failed 1", "Queued 1"), page.lines.subList(start - 5, start))
         assertEquals("/ui/tasks?stage=RUNNING", page.href("ongoing-running"))
         assertEquals("/ui/projects/${blog.id.value}", page.href("$running-project"))
         assertTrue("#2 글 목록" in client.get(page.href(running)).text)
@@ -267,7 +271,15 @@ class ProjectPageTest(
         val page: Page = client.get("/ui/projects/${project.id.value}")
         assertTrue("고를 제안이 남은 분석이 1개 있습니다." in page.text && "<b>둘로</b> 나눴다" in page.text, page.text)
         assertFalse("<b>" in page.html)
-        assertTrue("Needs decision 1" in client.get("/ui/projects").text)
+        // 첫 화면에서는 도는 작업보다 먼저 보인다.
+        projects.insertTask(project, "RUNNING", issue = 8)
+        val home: Page = client.get("/ui/projects")
+        val first: Int = home.lines.indexOf("Task Project Status PR Updated") + 1
+        assertEquals("#7 제안 1개 가운데 1개가 남음 ${project.repository.name.substringAfter('/')} Needs decision 방금", home.lines[first])
+        assertTrue(home.lines[first + 1].startsWith("#8 "), home.lines[first + 1])
+        assertEquals(2, home.lines.count { it == "Needs decision 1" || it.endsWith(" Needs decision 1") })
+        assertEquals("/ui/analyses?undecided=true", home.href("ongoing-undecided"))
+        assertEquals("/ui/analyses/ana_1", home.href("ana_1"))
 
         jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6)").update()
         assertFalse("고를 제안이 남은 분석" in client.get("/ui/projects/${project.id.value}").text)
@@ -461,7 +473,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("고칠 수 없는 상태면 설정의 칸 대신 이유를 보여 준다")
     fun locksSettings() {
-        mapOf(ProjectState.VERIFYING to "먼저 확인을 멈춥니다", ProjectState.BLOCKED to "권한이 없어", ProjectState.ARCHIVED to "Restore를 누릅니다").forEach { (state, reason) ->
+        mapOf(ProjectState.VERIFYING to "먼저 Cancel을 누릅니다", ProjectState.BLOCKED to "권한이 없어", ProjectState.ARCHIVED to "Restore를 누릅니다").forEach { (state, reason) ->
             val page: Page = client.get("/ui/projects/${projects.create(viewer, state).id.value}/settings")
             assertTrue(reason in page.text, page.text)
             assertFalse("id=\"save\"" in page.html)
@@ -674,8 +686,8 @@ class ProjectPageTest(
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
         val key: String = PageForm(page, "task-submit").fields.getValue("key")
         listOf(
-            arrayOf("scope" to "Auth!") to "400 범위는 영문 소문자",
-            arrayOf("instruction" to "가".repeat(4001)) to "400 범위는 영문 소문자",
+            arrayOf("scope" to "Auth!") to "400 Scope는 영문 소문자",
+            arrayOf("instruction" to "가".repeat(4001)) to "400 Scope는 영문 소문자",
             arrayOf("agent" to "none") to "422 맡을 에이전트를 고릅니다.",
             arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 뒤에는 이을 수 없습니다.",
         ).forEach { (changes, expected) ->

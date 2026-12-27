@@ -24,7 +24,13 @@
   </section>
 
   <section aria-label="Tasks">
-    <div class="list-head" th:if="${page.repo != null or !@layoutInfo.hasLogin}">
+    <!--/* 고르지 않으면 모든 저장소다. 옮기지 않은 옛 기록의 저장소도 여기에서 고른다. */-->
+    <form method="get" class="search" action="/ui/tasks" th:if="${@layoutInfo.hasLogin and !page.repos.isEmpty()}">
+      <label for="repo">Repository</label>
+      <select id="repo" name="repo"><option value="">All</option><option th:each="repo : ${page.repos}" th:value="${repo.name}" th:text="${repo.name}" th:selected="${repo.selected}">owner/name</option></select>
+      <button id="filter">Filter</button>
+    </form>
+    <div class="list-head" th:unless="${@layoutInfo.hasLogin}">
       <h2 id="list-title" th:text="${page.repo ?: 'All repositories'}">All repositories</h2>
       <a id="all-repos" th:if="${page.repo != null}" href="/ui/tasks">Show all</a>
     </div>
@@ -47,7 +53,7 @@
           <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
           <span class="line note" th:if="${task.note != null}" th:text="${task.note}">Canceling</span>
         </td>
-        <td class="project" th:if="${page.repo == null}" th:with="mark=${marks[task.repo]}"><a class="mark" th:if="${mark != null}" th:id="|${task.id}-project|" th:classappend="|hue-${mark.hue}|" th:href="${mark.href}" th:title="${mark.fullName}" th:text="${mark.name}">name</a><span th:if="${mark == null}" th:text="${task.repo}">owner/name</span></td>
+        <td class="project" th:if="${page.repo == null}" th:with="mark=${task.projectId != null ? marks[task.projectId] : null}"><a class="mark" th:if="${mark != null}" th:id="|${task.id}-project|" th:classappend="|hue-${mark.hue}|" th:href="${mark.href}" th:title="${mark.fullName}" th:text="${mark.name}">name</a><span th:if="${mark == null}" th:text="${task.repo}">owner/name</span></td>
         <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">Queued</span></td>
         <td class="pr" th:fragment="pr(task)" th:classappend="${task.pullRequest == null} ? 'none'">
           <th:block th:if="${task.pullRequest != null}">
@@ -56,7 +62,7 @@
             <span class="badge small" th:if="${task.pullRequest.conflict != null}" th:classappend="|tone-${task.pullRequest.conflict.tone}|" th:text="${task.pullRequest.conflict.label}">Conflict</span>
           </th:block>
         </td>
-        <td class="agent" th:text="${task.agent ?: 'default'}">backend</td>
+        <td class="agent" th:text="${task.agent ?: 'Default agent'}">backend</td>
         <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
       </tr>
       </tbody>

@@ -9,6 +9,20 @@ class ProjectSummary(
     val undecided: Int,
 )
 
+// 여러 프로젝트에서 끝나지 않은 일.
+class OngoingWork(
+    val tasks: List<TaskSummary>,
+    val undecided: List<UndecidedAnalysis>,
+)
+
+// 사람이 정할 것이 남은 분석.
+class UndecidedAnalysis(
+    val projectId: ProjectId,
+    val entry: AnalysisEntry,
+    // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
+    val title: String?,
+)
+
 // 프로젝트의 첫 화면에 필요한 것.
 class ProjectOverview(
     val summary: ProjectSummary,
