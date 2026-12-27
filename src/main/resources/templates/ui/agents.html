@@ -11,17 +11,16 @@
     <ul class="cards" th:unless="${page.agents.isEmpty()}">
       <li th:each="agent : ${page.agents}">
         <div class="card-head">
-          <h3 th:text="${agent.name}">backend</h3> <span class="tag" th:if="${agent.duty != null}" th:text="${agent.duty}">Task default</span>
-          <a th:id="|edit-${agent.name}|" th:href="@{/ui/agents/{name}/edit(name=${agent.name})}" th:attr="aria-label=|Edit ${agent.name}|">Edit</a>
+          <h3><a th:id="|agent-${agent.name}|" th:href="${agent.href}" th:text="${agent.name}">backend</a></h3> <span class="tag" th:if="${agent.duty != null}" th:text="${agent.duty}">Task default</span>
         </div>
+        <p class="line" th:text="|${agent.executor}, ${agent.model}|">Claude Code, claude-opus-5-6</p>
         <p class="line" th:if="${agent.role != null}" th:text="${agent.role}">역할</p>
-        <dl class="facts">
-          <div><dt>Executor</dt><dd th:text="${agent.executor}">Claude Code</dd></div>
-          <div><dt>Model</dt><dd th:text="${agent.model}">claude-opus-5-6</dd></div>
-          <div><dt>Resource</dt><dd><span th:text="${agent.resources}">claude-main</span><span class="line" th:if="${agent.fallback != null}" th:text="|Fallback: ${agent.fallback}|">Fallback: other</span></dd></div>
-          <div><dt>Limit</dt><dd th:text="${agent.limits}">30 min, $5.00 per run</dd></div>
-          <div><dt>Version</dt><dd><span th:text="|v${agent.version}|">v1</span>, <time th:title="${agent.registered.full}" th:text="${agent.registered.text}">방금</time></dd></div>
-        </dl>
+        <th:block th:if="${agent.reach != null}">
+          <p class="line" th:if="${agent.reach.summary != null}" th:text="|Used by ${agent.reach.summary}|">Used by octo/shop</p>
+          <p class="line" th:if="${agent.reach.plansGoals}">Goal을 이슈로 나눕니다</p>
+          <p class="line" th:unless="${agent.reach.fallbackOf.isEmpty()}">Fallback of <th:block th:each="from, each : ${agent.reach.fallbackOf}" th:text="|${from.name}${each.last ? '' : ', '}|">backend</th:block></p>
+          <p class="line" th:unless="${agent.reach.used}">Not used by your projects</p>
+        </th:block>
       </li>
     </ul>
   </section>

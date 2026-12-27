@@ -27,9 +27,15 @@ class AgentForm(
 ) {
     fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback)
 
+    fun withTools(tools: List<String>) = AgentForm(name, executor, model, role, tools.joinToString("\n"), selection, resources, timeLimitMinutes, budgetUsd, fallback)
+
+    // 지금 버전과 견준 도구. 같으면 null이다.
+    fun toolChange(current: AgentProfile): ToolChange? = ToolChange.between(current.allowedTools, lines(allowedTools).orEmpty())
+
     // 비운 것은 API에서 적지 않은 것과 같다. 기본값과 값의 규칙은 AgentRequest와 AgentProfile에 있다.
-    // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다.
+    // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다. 도구를 비우면 아무것도 못 쓰게 하려던 것일 수도 있어, 기본값으로 넓히지 않고 거절한다.
     fun toRequest(current: AgentProfile?): AgentRequest {
+        if (current != null && lines(allowedTools) == null) throw InvalidAgentRequestException("Allowed tools에 하나 이상 적습니다. 기본값으로 되돌리려면 Use default tools를 누릅니다.")
         // 모델을 채워 두므로 실행기만 바꾸고 보낼 수 있다. 다른 회사의 모델로 등록하면 맡은 작업이 모두 실패한다.
         if (executor == AgentExecutor.CODEX_CLI.name && model.trim().startsWith("claude")) throw InvalidAgentRequestException("Codex에 맞는 모델을 적습니다. 예: gpt-6.2-sol")
         return read(current)
@@ -49,8 +55,8 @@ class AgentForm(
     )
 
     companion object {
-        // 이름만 적으면 등록할 수 있게 채워 둔다.
-        fun empty(): AgentForm = with(StarterAgents.forTask(StarterAgents.TASK_NAME).first()) { AgentForm(executor = executor.name, model = model, selection = selection.mode.name) }
+        // 이름만 적으면 등록할 수 있게, 지금 쓸 자원이 있는 실행기로 채워 둔다.
+        fun empty(usable: Set<AgentExecutor>): AgentForm = with(StarterAgents.forTask(StarterAgents.TASK_NAME).let { all -> all.find { it.executor in usable } ?: all.first() }) { AgentForm(executor = executor.name, model = model, selection = selection.mode.name) }
 
         fun of(agent: AgentProfile) = with(agent) {
             AgentForm(
@@ -84,29 +90,56 @@ class AgentFormPage(
     // 고치는 에이전트의 이름. 새로 등록하면 없다.
     val editing: String?,
     val action: String,
+    // 취소하면 돌아갈 화면.
+    val back: String,
     val executors: List<Choice>,
     val selections: List<Choice>,
     val fallbacks: List<Choice>,
     // 등록한 자원. 예: claude-main (Claude 구독)
     val resources: List<String>,
+    // 고르거나 고칠 수 있는 실행기의 기본 도구.
+    val defaultTools: List<DefaultTools>,
     // 접어 둔 칸을 펴 둔다. 고칠 때와, 거절된 이유가 그 안에 있을 수 있을 때다.
     val detailed: Boolean,
+    // 저장하지 않은 값을 채워 둔 것이다.
+    val unsent: Boolean,
+    // 고칠 때만 있다.
+    val current: CurrentAgent?,
 ) {
     companion object {
-        fun of(form: AgentForm, editing: String?, agents: List<RegisteredAgent>, resources: List<ResourceState>, rejected: Boolean) = AgentFormPage(
+        // unsent면 거절됐거나 도구를 채우기만 한 것이다.
+        fun of(form: AgentForm, current: CurrentAgent?, agents: List<RegisteredAgent>, resources: List<ResourceState>, usable: Set<AgentExecutor>, unsent: Boolean) = AgentFormPage(
             form = form,
-            editing = editing,
-            action = if (editing == null) "/ui/agents/new" else "/ui/agents/$editing/edit",
-            // 등록한 뒤에는 실행기를 바꿀 수 없다.
-            executors = AgentExecutor.entries.filter { editing == null || it.name == form.executor }.map { Choice(it.name, "${it.label}: ${it.description}", it.name == form.executor) },
+            editing = current?.name,
+            action = current?.let { AgentLink.editOf(it.name) } ?: "/ui/agents/new",
+            back = current?.takeIf { it.name != "new" }?.let { AgentLink(it.name).href } ?: "/ui/agents",
+            // 등록한 뒤에는 실행기를 바꿀 수 없다. 새로 등록하면 지금 쓸 자원이 있는 것이 먼저다.
+            executors = AgentExecutor.entries.filter { current == null || it.name == form.executor }.sortedBy { it !in usable }
+                .map { Choice(it.name, "${it.label}: ${it.description}${if (current == null && it !in usable) " (쓸 수 있는 자원 없음)" else ""}", it.name == form.executor) },
             selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
-            fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != editing }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
+            fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
                 .map { Choice(it, it.ifEmpty { "None (자원이 빌 때까지 기다린다)" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
-            detailed = editing != null || rejected,
+            defaultTools = AgentExecutor.entries.filter { current == null || it.name == form.executor }.map { DefaultTools.of(it) },
+            detailed = current != null || unsent,
+            unsent = unsent,
+            current = current,
         )
+
+        // 등록한 자원 가운데 쓰는 기간이 남은 것이 있는 실행기. 한도와 예산은 보지 않는다.
+        fun usable(resources: List<ResourceState>, times: Times): Set<AgentExecutor> =
+            AgentExecutor.entries.filter { executor -> resources.any { state -> state.resource.type in executor.resourceTypes && state.resource.expiresAt?.let { times.isAhead(it) } != false } }.toSet()
     }
 }
+
+// 고치고 있는 에이전트의 저장된 모습.
+class CurrentAgent(
+    val name: String,
+    val version: Int,
+    val reach: AgentReachInfo,
+    // 칸에 적은 도구가 지금 버전과 다르면 있다. 저장하지 않은 값을 채워 둔 화면에서만 본다.
+    val toolChange: ToolChange?,
+)
 
 class Choice(
     val value: String,

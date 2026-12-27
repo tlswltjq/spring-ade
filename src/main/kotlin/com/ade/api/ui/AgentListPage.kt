@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
+import com.ade.domain.AgentReach
 import com.ade.domain.AgentWork
 import com.ade.domain.DefaultAgents
 import com.ade.domain.LastQuota
@@ -21,8 +22,9 @@ class AgentListPage(
     val resources: List<ResourceRow>,
 ) {
     companion object {
-        fun of(agents: List<RegisteredAgent>, defaults: DefaultAgents, resources: List<ResourceState>, times: Times) = AgentListPage(
-            agents = agents.map { AgentRow.of(it, defaults, times) },
+        // reaches에는 에이전트의 이름마다 어디에서 쓰는지가 있다.
+        fun of(agents: List<RegisteredAgent>, reaches: Map<String, AgentReach>, defaults: DefaultAgents, resources: List<ResourceState>, times: Times) = AgentListPage(
+            agents = agents.map { AgentRow.of(it, reaches[it.profile.name], defaults) },
             warnings = defaults.repositoriesByTaskAgent.mapNotNull { (name, repositories) -> taskWarning(agents, name, whose(repositories, defaults)) } + listOfNotNull(analysisWarning(agents, defaults.analysis)),
             resources = resources.map { ResourceRow.of(it, agents.map { agent -> agent.profile }, times) },
         )
@@ -47,41 +49,26 @@ class AgentListPage(
     }
 }
 
+// 목록의 에이전트 하나. 나머지는 그 에이전트의 화면(AgentDetailPage)에 있다.
 class AgentRow(
     val name: String,
+    val href: String,
     // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: Task default
     val duty: String?,
-    val version: Int,
     val executor: String,
     val model: String,
     val role: String?,
-    // 예: claude-main 또는 claude-main → anthropic-key
-    val resources: String,
-    // 예: 30 min, $5.00 per run
-    val limits: String,
-    val fallback: String?,
-    val registered: Moment,
+    // 목록을 읽은 뒤에 등록한 것이면 없다.
+    val reach: AgentReachInfo?,
 ) {
     companion object {
-        fun of(agent: RegisteredAgent, defaults: DefaultAgents, times: Times) = with(agent.profile) {
-            AgentRow(
-                name = name,
-                duty = defaults.repositoriesByTaskAgent[name]?.let { repositories -> if (defaults.repositoriesByTaskAgent.size == 1) "Task default" else "Task default: ${repositories.joinToString()}" }
-                    ?: if (name == defaults.analysis) "Analysis default" else null,
-                version = agent.version,
-                executor = executor.label,
-                model = model,
-                role = role,
-                resources = when (selection.mode) {
-                    SelectionMode.FIXED -> selection.resources.single()
-                    SelectionMode.ORDERED -> selection.resources.joinToString(" → ")
-                    SelectionMode.AUTOMATIC -> "Automatic"
-                },
-                limits = "${timeLimit.toMinutes()} min, ${usd(budgetUsd)} per run",
-                fallback = fallback,
-                registered = times.moment(agent.registeredAt),
-            )
+        fun of(agent: RegisteredAgent, reach: AgentReach?, defaults: DefaultAgents) = with(agent.profile) {
+            AgentRow(name, AgentLink(name).href, dutyOf(name, defaults), executor.label, model, role, reach?.let { AgentReachInfo.of(it) })
         }
+
+        fun dutyOf(name: String, defaults: DefaultAgents): String? =
+            defaults.repositoriesByTaskAgent[name]?.let { repositories -> if (defaults.repositoriesByTaskAgent.size == 1) "Task default" else "Task default: ${repositories.joinToString()}" }
+                ?: if (name == defaults.analysis) "Analysis default" else null
     }
 }
 
