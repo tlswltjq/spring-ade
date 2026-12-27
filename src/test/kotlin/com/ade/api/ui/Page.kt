@@ -21,6 +21,10 @@ class Page(
 
     fun line(start: String): String = checkNotNull(lines.find { it.startsWith(start) }) { "\"$start\"로 시작하는 줄이 없습니다:\n$text" }
 
+    // 왼쪽 메뉴의 이름과, 지금 보는 곳인지. 프로젝트의 목록까지 보이는 차례대로다.
+    val menu: List<Pair<String, Boolean>> = Regex("<a ([^>]*)>(.*?)</a>").findAll(html.replace(Regex("\\s+"), " ").substringAfter("<header", "").substringBefore("</header>"))
+        .filter { "class=\"brand\"" !in it.value }.map { HtmlUtils.htmlUnescape(it.groupValues[2].replace(Regex("<[^>]*>"), "")).trim() to ("aria-current=\"page\"" in it.groupValues[1]) }.toList()
+
     // 그 id의 link가 가리키는 주소.
     fun href(id: String): String = HtmlUtils.htmlUnescape(checkNotNull(Regex("<a [^>]*id=\"${Regex.escape(id)}\"[^>]*>").find(html)) { "$id 링크가 없습니다." }.value.substringAfter("href=\"").substringBefore("\""))
 }

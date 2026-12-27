@@ -1,11 +1,11 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.OngoingStages
+import com.ade.domain.OngoingWork
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
-import com.ade.domain.TaskStage
-import com.ade.domain.TaskSummary
 
 // 프로젝트의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class ProjectListPage(
@@ -17,11 +17,11 @@ class ProjectListPage(
     val hasOldRecords: Boolean,
 ) {
     companion object {
-        fun of(summaries: List<ProjectSummary>, tasks: List<TaskSummary>, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
+        fun of(summaries: List<ProjectSummary>, work: OngoingWork, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
             val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
             val (archived: List<ProjectSummary>, projects: List<ProjectSummary>) = summaries.partition { it.project.state == ProjectState.ARCHIVED }
             fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, marks.getValue(summary.project.id).hue)
-            return ProjectListPage(OngoingTasks.of(summaries, tasks, site, times), projects.map { cardOf(it) }, archived.map { cardOf(it) }, hasOldRecords)
+            return ProjectListPage(OngoingTasks.of(summaries, work, site, times), projects.map { cardOf(it) }, archived.map { cardOf(it) }, hasOldRecords)
         }
     }
 }
@@ -30,15 +30,18 @@ class ProjectCard(
     val id: String,
     val name: String,
     val href: String,
-    // 위의 작업과 같은 색(ProjectMark).
+    // 작업의 줄과 같은 색(ProjectMark).
     val hue: Int,
-    // 공개나 비공개.
+    // Public이나 Private.
     val visibility: String,
     val badge: Badge,
     // 사람이 할 일이나 막힌 이유.
     val note: String?,
     val cells: List<StageCell>,
 ) {
+    // 끝나지 않은 작업도, 정할 제안도 없다.
+    val idle: Boolean get() = cells.all { it.count == 0 }
+
     companion object {
         fun of(summary: ProjectSummary, hue: Int): ProjectCard = with(summary.project) {
             ProjectCard(
@@ -52,14 +55,15 @@ class ProjectCard(
             )
         }
 
-        // 단계마다의 수와, 고를 제안이 남은 분석의 수. 누르면 그 목록이 열린다.
+        fun undecidedCell(count: Int, href: String) = StageCell("undecided", "Needs decision", "warning", count, href)
+
+        // 고를 제안이 남은 분석의 수와, 단계마다의 수. 누르면 그 목록이 열린다.
         fun cellsOf(summary: ProjectSummary): List<StageCell> {
             val base = "/ui/projects/${summary.project.id.value}"
-            val stages: List<StageCell> = (TaskStage.entries - TaskStage.ENDED).map {
-                val href: String = if (it == TaskStage.REVIEW) "$base/pulls" else ProjectTasksPage.href(summary.project.id.value, it)
-                StageCell(it.label, it.tone, summary.counts[it] ?: 0, href)
+            val stages: List<StageCell> = OngoingStages.ORDER.map {
+                StageCell(it.key, it.label, it.tone, summary.counts[it] ?: 0, ProjectTasksPage.href(summary.project.id.value, it))
             }
-            return stages + StageCell("고를 제안", "warning", summary.undecided, "$base#undecided")
+            return listOf(undecidedCell(summary.undecided, "$base#undecided")) + stages
         }
     }
 }

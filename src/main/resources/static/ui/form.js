@@ -3,7 +3,12 @@ let sending = false;
 
 // 고치거나 고른 칸인지. refresh.js도 쓴다.
 const changed = field => {
-  if (field.matches('option')) return field.selected !== field.defaultSelected;
+  if (field.matches('option')) {
+    // HTML에 고른 것을 적지 않았으면 browser가 첫 번째를 고른다. 사람이 고른 것이 아니다.
+    const options = [...field.closest('select').options];
+    const initial = options.find(it => it.defaultSelected) ?? options[0];
+    return field.selected !== (field === initial);
+  }
   if (field.matches('[type=radio], [type=checkbox]')) return field.checked !== field.defaultChecked;
   return field.value !== field.defaultValue;
 };

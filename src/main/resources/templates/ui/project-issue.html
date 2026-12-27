@@ -7,63 +7,63 @@
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <div class="title">
     <h2 th:text="${page.title != null} ? |#${page.number} ${page.title}| : |#${page.number}|">#12 제목</h2>
-    <span class="badge" th:if="${page.badge != null}" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">열려 있음</span>
+    <span class="badge" th:if="${page.badge != null}" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">Open</span>
     <span class="muted" th:if="${page.author != null}"><span th:text="${page.author}">octocat</span>, <time th:title="${page.updated.full}" th:text="|${page.updated.text} 바뀜|">방금 바뀜</time></span>
-    <a id="issue" th:href="${page.issueHref}" target="_blank" rel="noreferrer">GitHub에서 읽기</a>
+    <a id="issue" th:href="${page.issueHref}" target="_blank" rel="noreferrer">View on GitHub</a>
   </div>
   <p class="alert" role="alert" th:if="${error != null}" th:text="${error}">이유</p>
   <p class="alert" role="alert" th:if="${page.failure != null}" th:text="${page.failure}">GitHub에 닿지 않습니다.</p>
 
   <section th:unless="${page.tasks.tasks.isEmpty() and page.analyses.isEmpty()}">
-    <h2>이 이슈에 맡긴 일</h2>
+    <h2>Tasks &amp; analyses</h2>
     <th:block th:with="page=${page.tasks}"><table th:replace="~{ui/tasks :: table.tasks}"></table></th:block>
     <div class="after" th:unless="${page.analyses.isEmpty()}"><table th:replace="~{ui/analyses :: table.tasks}"></table></div>
   </section>
 
   <section>
-    <h2 id="run">작업 맡기기</h2>
+    <h2 id="run">New task</h2>
     <p class="muted">에이전트가 코드를 고치고, 검증을 통과하면 PR을 엽니다.</p>
     <!--/* key가 같으면 두 번 눌러도 한 번만 접수한다. */-->
     <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.taskForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/tasks(id=${page.head.id},number=${page.number})}">
       <input type="hidden" name="key" th:value="${page.taskForm.key}">
       <p class="blocked" id="task-blocked" th:if="${page.taskForm.blocked != null}" th:text="${page.taskForm.blocked}">맡길 수 없는 이유</p>
       <div>
-        <label for="task-instruction">지시</label>
+        <label for="task-instruction">Instructions</label>
         <textarea id="task-instruction" name="instruction" rows="4" maxlength="4000" aria-describedby="task-instruction-hint" th:text="${page.taskForm.form.instruction}"></textarea>
         <p id="task-instruction-hint" class="hint">이슈의 내용과 함께 넘깁니다. 비우면 이슈의 내용대로 합니다. 4000자까지.</p>
       </div>
       <details id="task-more" th:open="${page.taskForm.detailed}">
-        <summary id="task-more-summary">에이전트, 범위, 순서 정하기</summary>
+        <summary id="task-more-summary">Options</summary>
         <div>
-          <label for="task-agent">맡을 에이전트</label>
-          <select id="task-agent" name="agent" required><option th:each="choice : ${page.taskForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (기본)</option></select>
+          <label for="task-agent">Agent</label>
+          <select id="task-agent" name="agent" required><option th:each="choice : ${page.taskForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">backend (default)</option></select>
         </div>
         <div>
-          <label for="task-scope">범위</label>
+          <label for="task-scope">Scope</label>
           <input id="task-scope" name="scope" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="task-scope-hint" th:value="${page.taskForm.form.scope}">
           <p id="task-scope-hint" class="hint">이슈 하나를 작업 여럿으로 나눌 때 서로 구분하는 이름입니다. 영문 소문자, 숫자, -로 50자까지. 비우면 이슈 전체입니다.</p>
         </div>
         <div>
-          <label for="task-after">먼저 끝나야 할 작업</label>
-          <select id="task-after" name="after" aria-describedby="task-after-hint"><option th:each="choice : ${page.taskForm.priors}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">기다리지 않음</option></select>
+          <label for="task-after">Start after</label>
+          <select id="task-after" name="after" aria-describedby="task-after-hint"><option th:each="choice : ${page.taskForm.priors}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">None</option></select>
           <p id="task-after-hint" class="hint">고른 작업의 PR이 병합된 뒤에 시작합니다.</p>
         </div>
       </details>
-      <div class="actions"><button id="task-submit" class="primary" th:disabled="${page.taskForm.blocked != null}" th:attr="aria-describedby=${page.taskForm.blocked != null} ? 'task-blocked'">작업 맡기기</button></div>
+      <div class="actions"><button id="task-submit" class="primary" th:disabled="${page.taskForm.blocked != null}" th:attr="aria-describedby=${page.taskForm.blocked != null} ? 'task-blocked'">Run task</button></div>
     </form>
   </section>
 
   <section th:if="${page.analysisForm != null}">
-    <h2 id="analyze">분석 맡기기</h2>
+    <h2 id="analyze">New analysis</h2>
     <p class="muted">이슈와 코드를 읽고 작업으로 나눈 제안을 냅니다. 코드는 고치지 않습니다. 제안은 사람이 골라 맡깁니다.</p>
     <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.analysisForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/analyses(id=${page.head.id},number=${page.number})}">
       <input type="hidden" name="key" th:value="${page.analysisForm.key}">
       <p class="blocked" id="analysis-blocked" th:if="${page.analysisForm.blocked != null}" th:text="${page.analysisForm.blocked}">맡길 수 없는 이유</p>
       <div>
-        <label for="analysis-agent">분석할 에이전트</label>
-        <select id="analysis-agent" name="agent" required><option th:each="choice : ${page.analysisForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">analyst (기본)</option></select>
+        <label for="analysis-agent">Agent</label>
+        <select id="analysis-agent" name="agent" required><option th:each="choice : ${page.analysisForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">analyst (default)</option></select>
       </div>
-      <div class="actions"><button id="analysis-submit" th:disabled="${page.analysisForm.blocked != null}" th:attr="aria-describedby=${page.analysisForm.blocked != null} ? 'analysis-blocked'">분석 맡기기</button></div>
+      <div class="actions"><button id="analysis-submit" th:disabled="${page.analysisForm.blocked != null}" th:attr="aria-describedby=${page.analysisForm.blocked != null} ? 'analysis-blocked'">Run analysis</button></div>
     </form>
   </section>
 </main>

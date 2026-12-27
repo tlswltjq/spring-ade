@@ -31,9 +31,9 @@ enum class TaskStage {
 // 끝나지 않은 작업을 첫 화면에 모아 보여 줄 때의 단계.
 object OngoingStages {
     // 지금 도는 것, 사람이 볼 것, 기다리는 것의 차례다.
-    val ORDER: List<TaskStage> = listOf(TaskStage.RUNNING, TaskStage.QUESTION, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
+    val ORDER: List<TaskStage> = listOf(TaskStage.QUESTION, TaskStage.RUNNING, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
 
-    // 단계마다 보여 줄 수.
+    // 단계마다 보여 줄 수. 정할 분석도 이만큼이다.
     const val MAX_TASKS = 10
 }
 

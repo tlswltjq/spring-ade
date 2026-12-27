@@ -25,11 +25,14 @@ class ProjectWorkReader(
         return projects.map { ProjectSummary(it, counts[it.id].orEmpty(), undecided[it.id] ?: 0) }
     }
 
-    // 여러 프로젝트의 끝나지 않은 작업. 지금 도는 것부터 단계마다 모으고, 그 안에서는 마지막으로 바뀐 것부터다. 보관한 프로젝트의 것은 뺀다.
+    // 여러 프로젝트의 끝나지 않은 작업과 사람이 정할 분석. 작업은 지금 도는 것부터 단계마다 모으고, 그 안에서는 마지막으로 바뀐 것부터다. 보관한 프로젝트의 것은 뺀다.
     // 한 단계에 많이 쌓여도 다른 단계가 밀려나지 않게 단계마다 조금씩 읽는다. 모두 몇 개인지는 summarize가 센다.
-    fun readOngoing(projects: List<Project>): List<TaskSummary> {
+    fun readOngoing(projects: List<Project>): OngoingWork {
         val ids: List<ProjectId> = projects.filter { it.state != ProjectState.ARCHIVED }.map { it.id }
-        return taskSummaryReader.readAll(OngoingStages.ORDER.flatMap { projectWorkRepository.findTasks(ids, it, OngoingStages.MAX_TASKS, offset = 0) })
+        return OngoingWork(
+            tasks = taskSummaryReader.readAll(OngoingStages.ORDER.flatMap { projectWorkRepository.findTasks(ids, it, OngoingStages.MAX_TASKS, offset = 0) }),
+            undecided = projectWorkRepository.findUndecided(ids, OngoingStages.MAX_TASKS),
+        )
     }
 
     fun readOverview(project: Project) = ProjectOverview(

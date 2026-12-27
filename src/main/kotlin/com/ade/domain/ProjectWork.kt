@@ -1,5 +1,7 @@
 package com.ade.domain
 
+import java.time.Instant
+
 // 프로젝트 하나에 맡긴 일의 수.
 class ProjectSummary(
     val project: Project,
@@ -7,6 +9,21 @@ class ProjectSummary(
     val counts: Map<TaskStage, Int>,
     // 아직 정하지 않은 제안이 있는 분석의 수. 답하지 않은 질문도 이 분석에 있다.
     val undecided: Int,
+)
+
+// 여러 프로젝트에서 끝나지 않은 일.
+class OngoingWork(
+    val tasks: List<TaskSummary>,
+    val undecided: List<UndecidedAnalysis>,
+)
+
+// 사람이 정할 것이 남은 분석.
+class UndecidedAnalysis(
+    val projectId: ProjectId,
+    val entry: AnalysisEntry,
+    // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
+    val title: String?,
+    val changedAt: Instant,
 )
 
 // 프로젝트의 첫 화면에 필요한 것.

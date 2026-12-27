@@ -162,7 +162,7 @@ class PullRequestDetail(
     companion object {
         fun of(pullRequest: PullRequest, autoMerge: AutoMergeState?, task: Task, site: GitHubSite, times: Times) = PullRequestDetail(
             link = PullRequestLink.of(pullRequest, task.repo, site),
-            badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("열려 있음", it.tone) else it },
+            badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("Open", it.tone) else it },
             summary = listOfNotNull(
                 "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",
                 pullRequest.endedAt?.let { "${times.moment(it).adverb} 끝났습니다." },
@@ -177,7 +177,7 @@ class PullRequestDetail(
             pullRequest.endedAt != null -> null
             // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
             autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
-            else -> "자동 병합: ${autoMerge.reason.orEmpty()}"
+            else -> "Auto-merge: ${autoMerge.reason.orEmpty()}"
         }
     }
 }
@@ -209,14 +209,14 @@ class AttemptDetail(
                 fix = fix?.cause?.label,
                 // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 failureReason에 있다.
                 badge = when {
-                    checkFailure != null -> Badge("검증 실패", "critical")
-                    rejected -> Badge("결과를 버림", "critical")
+                    checkFailure != null -> Badge("Check failed", "critical")
+                    rejected -> Badge("Rejected", "critical")
                     else -> Badge.of(status)
                 },
                 latest = latest,
                 started = times.moment(startedAt),
                 took = times.took(startedAt, finishedAt),
-                agent = "$agentName${agentVersion?.let { " ${it}번 버전" }.orEmpty()}, $model",
+                agent = "$agentName${agentVersion?.let { " v$it" }.orEmpty()}, $model",
                 resource = resourceName,
                 resourceReason = resourceReason,
                 failureReason = failureReason,
@@ -229,7 +229,7 @@ class AttemptDetail(
         }
 
         private fun quotaOf(quota: QuotaUsage, times: Times): String = with(quota) {
-            val used: String = listOfNotNull(firstUtilization, lastUtilization).map { percent(it) }.distinct().joinToString("에서 ").ifEmpty { "읽지 못함" }
+            val used: String = listOfNotNull(firstUtilization, lastUtilization).map { percent(it) }.distinct().joinToString(" → ").ifEmpty { "unknown" }
             "${quotaName(window)} $used${resetsAt?.let { ", ${times.moment(it).text} 초기화" }.orEmpty()}"
         }
     }
@@ -249,17 +249,17 @@ class FixDetail(
             label = fix.cause.label,
             href = (fix.cause as? FixCause.ReviewRequest)?.url,
             result = when (fix.result) {
-                FixResult.PUSHED -> "고친 commit을 더함"
-                FixResult.NO_CHANGES -> "고칠 것 없음"
-                FixResult.APPROVED -> "병합해도 된다고 봄"
-                FixResult.HELD -> "사람에게 넘김"
-                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
+                FixResult.PUSHED -> "Pushed"
+                FixResult.NO_CHANGES -> "No changes"
+                FixResult.APPROVED -> "Approved"
+                FixResult.HELD -> "Handed to you"
+                FixResult.DROPPED -> "Dropped: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
-                    fix.number != task.fixNumber || task.status.isEnded -> "끝내지 못함"
-                    task.status == TaskStatus.QUEUED -> "차례를 기다림"
-                    task.status == TaskStatus.ASKED -> "사람의 답을 기다림"
-                    else -> if (fix.cause is FixCause.MergeReview) "리뷰하는 중" else "고치는 중"
+                    fix.number != task.fixNumber || task.status.isEnded -> "Not finished"
+                    task.status == TaskStatus.QUEUED -> "Queued"
+                    task.status == TaskStatus.ASKED -> "Needs answer"
+                    else -> if (fix.cause is FixCause.MergeReview) "Reviewing" else "Fixing"
                 }
             },
             created = times.moment(fix.createdAt),
@@ -269,9 +269,9 @@ class FixDetail(
 
 private val FixCause.label: String
     get() = when (this) {
-        is FixCause.CiFailure -> "CI 실패 고치기 ($jobs)"
-        is FixCause.ReviewRequest -> "${author}의 댓글에 대응"
-        is FixCause.MergeReview -> "병합 전 리뷰 ($reviewer)"
+        is FixCause.CiFailure -> "Fix CI ($jobs)"
+        is FixCause.ReviewRequest -> "Address comment from $author"
+        is FixCause.MergeReview -> "Pre-merge review ($reviewer)"
     }
 
 class UsageTotal(
@@ -314,7 +314,7 @@ class ModelRow(
 ) {
     companion object {
         fun of(usage: ModelUsage) = with(usage) {
-            ModelRow(model, number(inputTokens), number(outputTokens), number(cacheReadTokens), number(cacheWriteTokens), estimatedCostUsd?.let { usd(it) } ?: "모름")
+            ModelRow(model, number(inputTokens), number(outputTokens), number(cacheReadTokens), number(cacheWriteTokens), estimatedCostUsd?.let { usd(it) } ?: "—")
         }
     }
 }
@@ -323,13 +323,13 @@ fun number(value: Long): String = "%,d".format(value)
 
 // 센트보다 작아도 0으로 보이지 않게 한다.
 fun usd(value: BigDecimal): String =
-    if (value.signum() > 0 && value < BigDecimal("0.01")) "\$0.01 미만" else "\$${"%,.2f".format(value.setScale(2, RoundingMode.HALF_UP))}"
+    if (value.signum() > 0 && value < BigDecimal("0.01")) "<\$0.01" else "\$${"%,.2f".format(value.setScale(2, RoundingMode.HALF_UP))}"
 
 fun percent(value: BigDecimal): String = "${value.movePointRight(2).setScale(0, RoundingMode.HALF_UP)}%"
 
 // 한도의 종류. Claude Code가 알려 주는 이름이라 모르는 것이 올 수 있다.
 fun quotaName(window: String): String = when (window) {
-    "five_hour" -> "5시간 한도"
-    "seven_day" -> "7일 한도"
+    "five_hour" -> "5-hour limit"
+    "seven_day" -> "7-day limit"
     else -> window
 }
