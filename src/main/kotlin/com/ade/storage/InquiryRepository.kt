@@ -66,7 +66,7 @@ class InquiryRepository(
 
     // 답을 적는 트랜잭션 안에서 부른다. 다른 트랜잭션이 방금 닫은 것도 보게 잠그고 읽는다.
     fun hasOpen(subject: InquirySubject): Boolean =
-        jdbcClient.sql("select id from inquiry where subject_kind = ? and subject_id = ? and status = 'OPEN' for update").params(subject.kind.name, subject.id)
+        jdbcClient.sql("select id from inquiry $BY_SUBJECT $OPEN_OF_SUBJECT for update").params(subject.kind.name, subject.id)
             .query(Long::class.java).list().isNotEmpty()
 
     // 잠그고 열려 있는 것을 확인한 뒤에 부른다.
@@ -77,7 +77,7 @@ class InquiryRepository(
     }
 
     fun withdraw(subject: InquirySubject, closedAt: Instant) {
-        jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = ? where subject_kind = ? and subject_id = ? and status = 'OPEN'")
+        jdbcClient.sql("update inquiry $BY_SUBJECT set status = 'WITHDRAWN', closed_at = ? $OPEN_OF_SUBJECT")
             .params(closedAt.toDateTime(), subject.kind.name, subject.id).update()
     }
 
@@ -107,6 +107,10 @@ class InquiryRepository(
     }
 
     companion object {
+        // 그것이 물은 열린 질문. 잠글 때만 쓴다. index를 정해 주지 않으면 MySQL이 status의 index를 골라 다른 작업의 열린 질문까지 잠그고, 함께 답하는 둘이 서로를 기다린다.
+        private const val BY_SUBJECT = "force index (ix_inquiry_subject)"
+        private const val OPEN_OF_SUBJECT = "where subject_kind = ? and subject_id = ? and status = 'OPEN'"
+
         // 저장소의 이름은 물을 때의 것이 아니라 지금의 것이다. 잠글 때 다른 table까지 잠그지 않게 join하지 않는다.
         private const val SELECT =
             "select q.*, coalesce((select named.full_name from project owner join github_repository named on named.id = owner.repository_id where owner.id = q.project_id), q.repo) as name from inquiry q"

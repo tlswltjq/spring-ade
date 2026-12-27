@@ -111,6 +111,23 @@ class InquiryTest(
         assertEquals(2, replies().size)
     }
 
+    // 답한 질문이 쌓이면 MySQL이 다른 index를 골라, 다른 작업의 열린 질문까지 잠글 수 있다.
+    @Test
+    @DisplayName("두 작업이 저마다 세 번째로 물은 것에 함께 답해도 서로를 기다리지 않는다")
+    fun answersDifferentTasksAtOnce() {
+        repeat(10) {
+            clean()
+            val opened: List<Inquiry> = listOf("tsk_1", "tsk_2").map { id ->
+                insertTask(id, "ASKED")
+                (1..3).map { number -> ask(draft(InquirySubject.OfTask(TaskId(id)), "질문 $number", emptyList())) }.last()
+            }
+            jdbcClient.sql("update inquiry set status = 'ANSWERED', answer = '답', closed_at = asked_at where question <> '질문 3'").update()
+
+            assertEquals(listOf("ok", "ok"), concurrently(opened.map { { answerInquiry.execute(it.id, InquiryChoice.Text("그렇게 한다")) } }))
+            assertEquals(listOf("QUEUED", "QUEUED"), jdbcClient.sql("select status from task").query(String::class.java).list())
+        }
+    }
+
     @Test
     @DisplayName("답과 취소가 함께 오면 어느 쪽이 먼저든 작업은 CANCELED로 끝나고, 취소한 뒤에 온 답은 받지 않는다")
     fun cancelsWhileAnswering() {
@@ -209,11 +226,13 @@ class InquiryTest(
         InquiryContent.of(question, "토큰의 형식이 바뀐다.", options, recommended = 2, reason = "쓰던 사람이 끊기지 않는다"), attemptId,
     )
 
-    private fun insertTask() {
+    private fun ask(draft: InquiryDraft): Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(draft) })
+
+    private fun insertTask(id: String = "tsk_1", status: String = "RUNNING") {
         jdbcClient.sql(
             "insert into task (id, repo, issue_number, scope, agent_name, base_branch, status, created_at, updated_at) " +
-                "values ('tsk_1', 'octo/sample', 7, '', 'kotlin-backend', 'develop', 'RUNNING', utc_timestamp(6), utc_timestamp(6))",
-        ).update()
+                "values (:id, 'octo/sample', 7, :id, 'kotlin-backend', 'develop', :status, utc_timestamp(6), utc_timestamp(6))",
+        ).param("id", id).param("status", status).update()
     }
 
     // 끝난 것은 ok, 거절된 것은 예외의 이름이다.
