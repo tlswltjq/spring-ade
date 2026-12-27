@@ -101,7 +101,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 이슈에 댓글로 맡길 때
 
-`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12 뒤에`처럼 적은 번호로 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
+`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12 뒤에`처럼 적은 번호로 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 질문의 답이면 접수하지 않고 [답으로 받는다](#사람에게-물을-때). PR의 댓글도 함께 읽히지만 답만 보고, 나머지는 `ReviewFixStarter`에 둔다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
 
 ### PR을 연 뒤에 고칠 때
 
@@ -109,7 +109,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 | class | 찾는 것 |
 | --- | --- |
-| `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 아직 넘기지 않은 글을 모아 하나로 한다 |
+| `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 아직 넘기지 않은 글을 모아 하나로 한다. [질문의 답](#사람에게-물을-때)은 빼고, 넘기지도 않는다 |
 | `CiFixStarter` | 마지막 commit의 CI 실패. 로그에서 실패한 테스트와 끝부분을 읽는다. 로그가 하나도 없으면 시작하지 않고 가끔 다시 본다(`MissingLogs`) |
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
@@ -167,6 +167,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 묻는 쪽은 자기 일을 멈추는 트랜잭션 안에서 `ask`를 부른다. 작업이면 `RUNNING`에서 `ASKED`로 바꾸는 것과 한 트랜잭션이다. 이슈에 달 댓글(`reply`)도 여기서 적는다.
 - `ASKED`는 worker가 꺼내지 않고, 시도가 끝난 뒤라 자원의 자리도 쥐지 않는다. 같은 범위의 작업을 새로 받지 않는 것은 `QUEUED`와 같다. 그래서 기한을 두지 않는다.
 - 화면, API, 댓글의 답이 모두 `answer`로 온다. 작업을 잠그고 질문을 잠근 뒤 보므로, 함께 온 답 가운데 하나만 받는다. 답이 다 모이면 같은 트랜잭션에서 작업을 `QUEUED`로 돌린다. 지시가 물은 것이면 답만 적고, 이어 가는 것은 물은 쪽이 한다.
+- 댓글이 답인지는 `InquiryRemark`가 글과 그 번호에 단 질문만 보고 정한다. 무엇이 먼저 기록됐는지는 보지 않는다. 그래서 `IssueRequestSubmitter`와 `ReviewFixStarter` 가운데 누가 먼저 읽어도, 질문이 이미 닫혔어도 답을 새로 시킨 것으로 보지 않는다. 질문은 댓글을 읽은 뒤에 읽는다.
+- 답을 받는 것은 `IssueRequestSubmitter`다. 답이나 거절한 이유를 댓글을 처리한 것(`issue_request`)과 한 트랜잭션에서 적는다. 읽은 뒤에 다른 곳에서 먼저 답했으면 되돌리고 다시 읽어 받은 답을 알린다.
+- `AutoMerger`는 받은 답을 남은 의견으로 세지 않는다. 받지 않은 다른 답은 의견이라 사람에게 넘긴다.
 - 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거둔다(`WITHDRAWN`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
 
 ### 서버가 멈추면
@@ -184,7 +187,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 기다리던 작업은 `restored_task`에 적고 꺼내지 않는다(`TaskSql`). `RestoredTaskChecker`가 이미 연 PR을 GitHub에서 찾아 잇고, 없으면 `FAILED`로 끝낸다. 저장소나 token의 문제로 확인할 수 없어도 끝낸다.
 - PR을 고치려고 기다리던 것은 그만두고, 기다리던 분석은 `FAILED`로 끝낸다. CI가 아직 실패한 채면 같은 commit에서도 다시 고친다.
 - 사람의 답을 기다리던 작업은 `FAILED`로 끝내고 질문을 거둔다. PR을 고치다가 물은 것이면 고치기를 그만둔다. 백업한 뒤에 답해 이미 이어 갔을 수 있고, 이어받을 작업 공간도 없다.
-- 되살리기 전에 쓴 댓글로는 시작하지 않는다. 이슈의 것은 `IssueRequestSubmitter`가, PR의 것은 `ReviewFixStarter`가 했는지 알 수 없다고 한 번 답한다. PR에서는 서버가 남긴 답으로 이미 한 것을 가려낸다.
+- 되살리기 전에 쓴 댓글로는 시작하지 않는다. 이슈의 것은 `IssueRequestSubmitter`가, PR의 것은 `ReviewFixStarter`가 했는지 알 수 없다고 한 번 답한다. 질문의 답이면 PR의 것도 `IssueRequestSubmitter`가 알린다. PR에서는 서버가 남긴 답으로 이미 한 것을 가려낸다.
 - 작업 공간은 백업보다 새것이라 모두 지운다. 남은 container가 거기에 쓰고 있을 수 있어 container부터 지운다.
 - 이 작업의 PR이 이미 있는데 처음부터 다시 맡겼으면 `TaskPreparer`가 agent를 실행하지 않고 그 PR을 잇는다. push하면 PR의 branch를 덮어쓴다.
 - `BackupRestoreTest`가 진짜 서버를 작업하는 중에 백업하고 되돌려 확인한다. `./gradlew crashTest`에 들어 있다.
@@ -339,7 +342,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
-- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다.
+- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 접수하거나 고치기 시작할 때와 같은 차례다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.
@@ -449,6 +452,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 댓글로는 이슈 전체만, 설정에 적은 에이전트에 맡긴다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
 | `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 저장하는 것은 전처럼 작업의 id 하나다 | `Remark`, `TaskSequencer` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
+| 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |
 | 분석의 결과를 이슈에 모두 적는다. 고르는 것은 화면에서 한다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | 화면은 서버를 켠 컴퓨터에서만 열린다. 댓글로 고르게 하면 번호와 답을 적는 문법이 생긴다 | `PullRequestWriter`, `IssueReporter` |
 | 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다 | `issue_watch`. 프로젝트면 `project`의 `watch_from` |
