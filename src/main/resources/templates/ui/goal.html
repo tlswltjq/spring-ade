@@ -6,107 +6,107 @@
   <p class="crumb"><a id="project" th:href="${page.projectHref}" th:text="${page.projectName}">owner/name</a></p>
   <div class="title">
     <h1 th:text="${page.link.title}">로그인에 실패하면 이유를 보여 준다</h1>
-    <span class="badge" th:classappend="|tone-${page.link.badge.tone}|" th:text="${page.link.badge.label}">Running</span>
+    <span class="badge" th:classappend="|tone-${page.link.badge.tone}|" th:text="${page.link.badge.label}">실행 중</span>
     <!--/* 멈추면 되돌릴 수 없으므로 한 번 더 누르게 한다. JavaScript 없이 되도록 details를 쓴다. */-->
     <details id="stop-confirm" class="confirm" th:if="${page.stoppable}">
-      <summary id="stop-open" class="button">Stop</summary>
+      <summary id="stop-open" class="button">중지</summary>
       <form method="post" class="box" data-permanent th:action="@{|${page.link.href}/stop|}">
-        <p>기다리거나 실행 중인 작업을 모두 취소합니다. 병합한 것과 열린 PR은 그대로 둡니다. 멈춘 뒤에는 이어서 할 수 없습니다.</p>
-        <button id="stop" class="primary">Stop goal</button>
+        <p>기다리거나 실행 중인 작업을 모두 취소합니다. 병합한 것과 열린 PR은 그대로 둡니다. 중지하면 다시 이어서 할 수 없습니다.</p>
+        <button id="stop" class="primary">목표 중지</button>
       </form>
     </details>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="${page.link.href}">Dismiss</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="${page.link.href}">닫기</a></p>
 
   <section id="question" th:if="${page.question != null}">
-    <h2>Question</h2>
+    <h2>질문</h2>
     <th:block th:replace="~{ui/inquiry :: card(${page.question})}"></th:block>
   </section>
 
   <section id="now" th:if="${!page.notes.isEmpty() or page.autoMergeHref != null}">
-    <h2 class="hidden">Status</h2>
+    <h2 class="hidden">상태</h2>
     <div class="empty">
       <p th:each="note : ${page.notes}" th:text="${note}">코드를 읽고 할 일을 나누고 있습니다.</p>
-      <p th:if="${page.autoMergeHref != null}">지금은 PR을 스스로 병합하지 않습니다. 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="${page.autoMergeHref}">Auto-merge</a></p>
+      <p th:if="${page.autoMergeHref != null}">지금은 PR을 스스로 병합하지 않습니다. 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="${page.autoMergeHref}">자동 병합</a></p>
     </div>
   </section>
 
   <section id="results" th:if="${page.results != null}">
-    <h2>Results</h2>
+    <h2>결과</h2>
     <dl class="stats">
-      <div><dt>Issues</dt><dd th:text="${page.results.issues}">5</dd></div>
-      <div><dt>Merged by ADE</dt><dd th:text="${page.results.mergedByServer}">4</dd></div>
-      <div><dt>Merged by you</dt><dd th:text="${page.results.mergedByPerson}">1</dd></div>
-      <div><dt>Your answers</dt><dd th:text="${page.results.answers}">1</dd></div>
-      <div><dt>Your PR comments</dt><dd th:text="${page.results.requests}">0</dd></div>
-      <div><dt>Failed runs</dt><dd th:text="${page.results.failedAttempts}">0</dd></div>
-      <div><dt>Elapsed</dt><dd th:text="${page.results.took}">2시간</dd></div>
+      <div><dt>이슈</dt><dd th:text="${page.results.issues}">5</dd></div>
+      <div><dt>ADE가 병합</dt><dd th:text="${page.results.mergedByServer}">4</dd></div>
+      <div><dt>직접 병합</dt><dd th:text="${page.results.mergedByPerson}">1</dd></div>
+      <div><dt>내 답변</dt><dd th:text="${page.results.answers}">1</dd></div>
+      <div><dt>내 PR 댓글</dt><dd th:text="${page.results.requests}">0</dd></div>
+      <div><dt>실패한 실행</dt><dd th:text="${page.results.failedAttempts}">0</dd></div>
+      <div><dt>걸린 시간</dt><dd th:text="${page.results.took}">2시간</dd></div>
     </dl>
   </section>
 
   <section>
-    <h2>Details</h2>
+    <h2>상세 정보</h2>
     <pre id="instruction" class="prose" th:if="${page.instruction != null}" th:text="${page.instruction}">지시</pre>
     <dl class="facts">
-      <div><dt>Progress</dt><dd th:text="${page.progress}">3 of 5 issues done</dd></div>
-      <div><dt>Round</dt><dd><span th:text="${page.round}">Round 2 of 5</span> <p class="hint" th:if="${page.stoppable}">이슈를 마치면 코드를 다시 보고, 남은 일이 있으면 다음 Round에서 또 나눕니다.</p></dd></div>
-      <div><dt>Est. cost</dt><dd th:text="${page.cost}">$3.20 of $30.00</dd></div>
-      <div><dt>GitHub issue</dt><dd><a id="issue" th:if="${page.issueHref != null}" th:href="${page.issueHref}" target="_blank" rel="noreferrer" th:text="|#${page.issueNumber}|">#12</a><span class="muted" th:if="${page.issueHref == null}">Not created yet</span></dd></div>
-      <div><dt>Started</dt><dd><time th:title="${page.started.full}" th:text="${page.started.text}">방금</time></dd></div>
+      <div><dt>진행 상황</dt><dd th:text="${page.progress}">이슈 5개 중 3개 완료</dd></div>
+      <div><dt>회차</dt><dd><span th:text="${page.round}">2차 / 최대 5차</span> <p class="hint" th:if="${page.stoppable}">이슈를 마치면 코드를 다시 보고, 남은 일이 있으면 다음 회차에서 또 나눕니다.</p></dd></div>
+      <div><dt>예상 비용</dt><dd th:text="${page.cost}">$3.20 / 최대 $30.00</dd></div>
+      <div><dt>GitHub 이슈</dt><dd><a id="issue" th:if="${page.issueHref != null}" th:href="${page.issueHref}" target="_blank" rel="noreferrer" th:text="|#${page.issueNumber}|">#12</a><span class="muted" th:if="${page.issueHref == null}">아직 없음</span></dd></div>
+      <div><dt>시작</dt><dd><time th:title="${page.started.full}" th:text="${page.started.text}">방금</time></dd></div>
     </dl>
   </section>
 
   <section id="issues" th:unless="${page.issues.isEmpty()}">
-    <h2>Issues</h2>
+    <h2>이슈</h2>
     <table class="tasks">
-      <thead><tr><th scope="col">Issue</th><th scope="col">Status</th><th scope="col">PR</th><th scope="col">GitHub</th></tr></thead>
+      <thead><tr><th scope="col">이슈</th><th scope="col">상태</th><th scope="col">PR</th><th scope="col">GitHub</th></tr></thead>
       <tbody>
       <tr th:each="issue : ${page.issues}">
         <td class="what">
           <a class="issue cover" th:if="${issue.href != null}" th:id="${issue.id}" th:href="${issue.href}"><span class="number" th:if="${issue.number != null}" th:text="|#${issue.number}|">#12</span> <span class="name" th:text="${issue.title}">로그인 고치기</span></a>
           <span class="issue" th:if="${issue.href == null}" th:text="${issue.title}">로그인 고치기</span>
-          <span class="scope" th:if="${issue.after != null}" th:text="${issue.after}">After #11</span>
+          <span class="scope" th:if="${issue.after != null}" th:text="${issue.after}">앞 이슈 #11</span>
           <span class="line note" th:each="reason : ${issue.reasons}" th:text="${reason}">CI가 실패했습니다.</span>
         </td>
-        <td class="state"><span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">Queued</span></td>
+        <td class="state"><span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">대기 중</span></td>
         <td th:replace="~{ui/tasks :: pr(${issue})}"></td>
-        <td class="agent" th:classappend="${issue.issueHref == null} ? 'none'"><a th:if="${issue.issueHref != null}" th:id="|${issue.id}-issue|" th:href="${issue.issueHref}" target="_blank" rel="noreferrer" th:text="|Issue #${issue.number}|">Issue #12</a></td>
+        <td class="agent" th:classappend="${issue.issueHref == null} ? 'none'"><a th:if="${issue.issueHref != null}" th:id="|${issue.id}-issue|" th:href="${issue.issueHref}" target="_blank" rel="noreferrer" th:text="|이슈 #${issue.number}|">이슈 #12</a></td>
       </tr>
       </tbody>
     </table>
   </section>
 
   <section id="requirements" th:unless="${page.requirements.isEmpty()}">
-    <h2>Requirements</h2>
-    <p class="muted">지시를 풀어 적은 것입니다. 채웠는지와 근거는 agent가 코드를 읽고 한 말이라 틀릴 수 있습니다.</p>
+    <h2>완료 조건</h2>
+    <p class="muted">지시를 풀어 적은 것입니다. 충족했는지와 그 근거는 에이전트가 코드를 읽고 판단한 것이라 틀릴 수 있습니다.</p>
     <ul class="steps">
       <li th:each="requirement : ${page.requirements}">
         <div><strong th:text="${requirement.text}">이유를 보여 준다</strong><span class="line" th:each="line : ${requirement.evidence}" th:text="${line}">src/Login.kt:12 이유를 담는다</span></div>
-        <span class="badge" th:classappend="|tone-${requirement.badge.tone}|" th:text="${requirement.badge.label}">Met</span>
+        <span class="badge" th:classappend="|tone-${requirement.badge.tone}|" th:text="${requirement.badge.label}">충족</span>
       </li>
     </ul>
   </section>
 
   <section id="rounds" th:unless="${page.rounds.isEmpty()}">
-    <h2>Rounds</h2>
+    <h2>회차 기록</h2>
     <details class="attempt" th:each="round : ${page.rounds}" th:id="|round-${round.number}|">
       <summary th:id="|round-${round.number}-summary|">
-        <strong th:text="|Round ${round.number}|">Round 1</strong>
-        <span class="badge" th:classappend="|tone-${round.badge.tone}|" th:text="${round.badge.label}">3 issues</span>
+        <strong th:text="|${round.number}차|">1차</strong>
+        <span class="badge" th:classappend="|tone-${round.badge.tone}|" th:text="${round.badge.label}">이슈 3개</span>
         <time class="muted" th:title="${round.started.full}" th:text="${round.started.text}">방금</time>
       </summary>
       <div class="body">
         <th:block th:if="${round.summary != null}"><th:block th:replace="~{ui/markdown :: text(${round.summary}, |round-${round.number}-text|, true)}"></th:block></th:block>
         <pre th:if="${round.failure != null}" th:id="|round-${round.number}-failure|" th:text="${round.failure}">이유</pre>
-        <p class="after"><a th:id="|round-${round.number}-task|" th:href="${round.taskHref}">View plan task</a></p>
+        <p class="after"><a th:id="|round-${round.number}-task|" th:href="${round.taskHref}">계획 작업 보기</a></p>
       </div>
     </details>
   </section>
 
   <section id="answered" th:unless="${page.pastQuestions.isEmpty()}">
     <details id="past-questions">
-      <summary id="past-questions-summary">Past questions</summary>
+      <summary id="past-questions-summary">지난 질문</summary>
       <div class="after"><th:block th:each="inquiry : ${page.pastQuestions}"><th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block></th:block></div>
     </details>
   </section>

@@ -49,7 +49,7 @@ class IssueAnalyzer(
 
     private fun run(job: AnalysisJob, agent: AgentProfile, progress: Progress): Plan {
         val issue: Issue = outageWaiter.run(progress::isCanceled) { issueReader.find(job.repository.ref, job.issueNumber) }
-            ?: stop("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
+            ?: stop("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) stop("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         val snapshot: RepositorySnapshot = outageWaiter.run(progress::isCanceled) { snapshots.take(job.repository) }
         progress.start(snapshot)
@@ -150,7 +150,7 @@ class IssueAnalyzer(
             val before: Long = last?.run { inputTokens + cacheReadTokens + cacheWriteTokens } ?: 0
             val next = ModelUsage(agent.model, 0, MAX_OUTPUT_TOKENS.toLong(), before, (last?.outputTokens ?: 0) + newLength, null)
             if ((usage?.estimatedCostUsd ?: BigDecimal.ZERO) + price.costOf(next) > reservedUsd) {
-                stop("금액 상한 ${agent.budgetUsd.toPlainString()}달러로는 모델을 더 부를 수 없어 멈췄습니다.")
+                stop("비용 상한 ${agent.budgetUsd.toPlainString()}달러로는 모델을 더 부를 수 없어 멈췄습니다.")
             }
         }
 
@@ -175,7 +175,7 @@ class IssueAnalyzer(
 
         fun checkBudget() {
             val spent: BigDecimal = usage?.estimatedCostUsd ?: return
-            if (spent >= agent.budgetUsd) stop("금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다.")
+            if (spent >= agent.budgetUsd) stop("비용 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다.")
         }
 
         // 하나라도 상한을 넘으면 하나도 실행하지 않는다.
@@ -186,7 +186,7 @@ class IssueAnalyzer(
 
         fun remaining(): Duration {
             val remaining: Duration = Duration.between(Instant.now(clock), deadline)
-            if (!remaining.isPositive) stop("시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다.")
+            if (!remaining.isPositive) stop("제한 시간(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다.")
             return remaining
         }
 

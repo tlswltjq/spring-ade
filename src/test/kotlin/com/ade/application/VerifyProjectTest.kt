@@ -75,7 +75,7 @@ class VerifyProjectTest(
         checkRunner.behavior = { null }
         startVerification.execute(viewer, project.id, revision.id, activate = false)
         runNextVerification.execute()
-        assertEquals("기준 branch에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
+        assertEquals("기준 브랜치에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
     }
 
     @Test
@@ -92,7 +92,7 @@ class VerifyProjectTest(
         workspaces.onPrepare = { throw TaskPreparationException("저장소를 받지 못했습니다.", "secret") }
         assertEquals("저장소를 받지 못했습니다.", run())
         workspaces.onPrepare = { throw IllegalStateException("secret") }
-        assertEquals("확인을 실행하지 못했습니다. 까닭은 서버의 로그에 있습니다.", run())
+        assertEquals("확인을 실행하지 못했습니다. 이유는 서버의 로그에 있습니다.", run())
         workspaces.onPrepare = {}
         agentContainers.onPrepare = { throw IllegalStateException("secret") }
         assertTrue(run().orEmpty().startsWith("실행 환경을 준비하지 못했습니다."))

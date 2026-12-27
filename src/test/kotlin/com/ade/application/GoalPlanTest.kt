@@ -230,7 +230,7 @@ class GoalPlanTest(
         with(task(task)) {
             assertEquals("FAILED", status.name)
             assertEquals(FailureCause.PLAN_UNREADABLE, failureCause)
-            assertEquals("Goal을 나눈 답을 읽지 못했습니다. issues의 2번 after에는 자기보다 앞에 적은 이슈의 번호만 적습니다.", failureReason)
+            assertEquals("목표를 나눈 답을 읽지 못했습니다. issues의 2번 after에는 자기보다 앞에 적은 이슈의 번호만 적습니다.", failureReason)
         }
         assertEquals("ACTIVE null [] 0", "${read(goal).status} ${round(goal).outcome} ${read(goal).requirements} ${count("goal_issue")}")
         assertEquals(emptySet<String>(), workspaceManager.remaining)

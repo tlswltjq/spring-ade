@@ -1,17 +1,17 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Agents', true, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('에이전트', true, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.AgentListPage"*/-->
 <main>
-  <div class="title"><h1>Agents</h1> <div class="actions"><a id="new-agent" class="button primary" href="/ui/agents/new"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> New agent</a></div></div>
+  <div class="title"><h1>에이전트</h1> <div class="actions"><a id="new-agent" class="button primary" href="/ui/agents/new"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 에이전트 추가</a></div></div>
   <p class="alert" th:each="warning : ${page.warnings}" th:text="${warning}">기본 에이전트가 없습니다.</p>
 
-  <section aria-label="Agents">
-    <p class="empty" th:if="${page.agents.isEmpty()}">등록한 에이전트가 없습니다. 하나 이상 등록해야 작업을 맡길 수 있습니다.</p>
+  <section aria-label="에이전트">
+    <p class="empty" th:if="${page.agents.isEmpty()}">등록한 에이전트가 없습니다. 하나 이상 추가해야 작업을 맡길 수 있습니다.</p>
     <ul class="cards" th:unless="${page.agents.isEmpty()}">
       <li th:each="agent : ${page.agents}">
         <div class="card-head">
-          <h3><a th:id="|agent-${agent.name}|" th:href="${agent.href}" th:text="${agent.name}">backend</a></h3> <span class="tag" th:if="${agent.duty != null}" th:text="${agent.duty}">Task default</span>
+          <h3><a th:id="|agent-${agent.name}|" th:href="${agent.href}" th:text="${agent.name}">backend</a></h3> <span class="tag" th:if="${agent.duty != null}" th:text="${agent.duty}">작업 기본</span>
         </div>
         <p class="line" th:text="|${agent.executor}, ${agent.model}|">Claude Code, claude-opus-5-6</p>
         <p class="line" th:if="${agent.role != null}" th:text="${agent.role}">역할</p>
@@ -26,21 +26,21 @@
   </section>
 
   <section>
-    <h2>Resources</h2>
+    <h2>자원</h2>
     <p class="empty" th:if="${page.resources.isEmpty()}">등록한 자원이 없습니다. <code>ade-local.yml</code>의 <code>ade.resources</code>에 구독이나 API key를 적고 서버를 다시 켭니다.</p>
     <ul class="cards" th:unless="${page.resources.isEmpty()}">
       <li th:each="resource : ${page.resources}">
-        <div class="card-head"><h3 th:text="${resource.name}">claude-main</h3> <span class="muted" th:text="${resource.type}">Claude subscription</span></div>
+        <div class="card-head"><h3 th:text="${resource.name}">claude-main</h3> <span class="muted" th:text="${resource.type}">Claude 구독</span></div>
         <p class="badge tone-critical wrap" th:if="${resource.stopped != null}"><span th:text="${resource.stopped}">사용 한도에 걸려 초기화를 기다립니다. 2시간 뒤에 다시 봅니다.</span></p>
         <div class="meter" th:each="meter : ${resource.meters}" th:classappend="${meter.full} ? 'full'">
-          <div class="meter-head"><span th:text="${meter.label}">5-hour limit</span> <strong th:text="${meter.value}">31% used</strong></div>
+          <div class="meter-head"><span th:text="${meter.label}">5시간 한도</span> <strong th:text="${meter.value}">31% 사용</strong></div>
           <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="1"/><rect class="fill" th:attr="width=${meter.percent}" width="31" height="1"/></svg>
           <p class="line" th:text="${meter.note}">2시간 뒤 초기화</p>
         </div>
         <p class="line" th:if="${resource.unread}">한도는 이 구독으로 한 번 실행한 뒤에 알 수 있습니다.</p>
         <dl class="facts">
-          <div><dt>Running</dt><dd th:text="|${resource.running} / ${resource.concurrency}|">0 / 1</dd></div>
-          <div th:if="${resource.lastDay != null}"><dt>Expires</dt><dd th:text="${resource.lastDay}">2027-01-31</dd></div>
+          <div><dt>실행 중</dt><dd th:text="|${resource.running} / ${resource.concurrency}|">0 / 1</dd></div>
+          <div th:if="${resource.lastDay != null}"><dt>만료일</dt><dd th:text="${resource.lastDay}">2027-01-31</dd></div>
         </dl>
       </li>
     </ul>

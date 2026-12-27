@@ -95,9 +95,9 @@ class AnalysisPageController(
         val questions: List<QuestionRecord> = detail.record.questions
         val continues: Boolean = detail.answer != null
         val answers: Map<Int, AnswerForm> = AnswerForm.read(questions, fields)
-        val problem: String? = if (answers.isEmpty() && !continues) "답을 고르거나 적습니다." else questions.firstNotNullOfOrNull { record ->
-            answers[record.number]?.problem(record.question)?.let { "Question ${record.number}: $it" }
-        } ?: questions.find { continues && it.answer == null && it.number !in answers }?.let { "Question ${it.number}: 답을 고르거나 적습니다. 모두 답해야 이어서 분석합니다." }
+        val problem: String? = if (answers.isEmpty() && !continues) "답을 고르거나 적어 주세요." else questions.firstNotNullOfOrNull { record ->
+            answers[record.number]?.problem(record.question)?.let { "질문 ${record.number}: $it" }
+        } ?: questions.find { continues && it.answer == null && it.number !in answers }?.let { "질문 ${it.number}: 답을 고르거나 적어 주세요. 모두 답해야 이어서 분석합니다." }
         if (problem != null) return reject(id, viewer, problem, HttpStatus.BAD_REQUEST, AnalysisInput(answers = answers), response, model)
         return try {
             answers.forEach { (number, form) ->
@@ -144,7 +144,7 @@ class AnalysisPageController(
     private fun reject(id: String, viewer: Viewer?, e: RuntimeException, input: AnalysisInput, response: HttpServletResponse, model: Model): String =
         rejectionOf(e).let { reject(id, viewer, if (e is InstructionTooLongException) tooLong(e.excess) else explain(it), it.status, input, response, model) }
 
-    private fun tooLong(excess: Int): String = "Instructions는 뒤에 붙는 질문과 답까지 합쳐 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지입니다. ${excess}자를 줄여서 다시 맡깁니다."
+    private fun tooLong(excess: Int): String = "지시는 뒤에 붙는 질문과 답까지 합쳐 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지입니다. ${excess}자를 줄여서 다시 수락합니다."
 
     // 그 분석이나 제안이 없으면 돌아갈 화면이 없으므로 오류 화면을 보여 준다.
     private fun rejectionOf(e: RuntimeException): ErrorCode = ErrorCode.of(e)?.takeIf { it != ErrorCode.ANALYSIS_NOT_FOUND && it != ErrorCode.PROPOSAL_NOT_FOUND } ?: throw e
@@ -160,17 +160,17 @@ class AnalysisPageController(
 
     // API의 설명에는 요청 본문의 이름이 있어 화면의 칸과 맞지 않는다. 그런 것만 화면의 말로 바꾼다.
     private fun explain(errorCode: ErrorCode): String = when (errorCode) {
-        ErrorCode.INVALID_TASK_REQUEST -> "Scope는 영문 소문자, 숫자, -로 50자까지, Instructions는 4000자까지 적습니다. 제안에 있던 Scope와 Instructions는 비울 수 없습니다."
-        ErrorCode.DIFFERENT_INSTRUCTION -> "Scope가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
-        ErrorCode.DIFFERENT_AGENT -> "Scope가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
-        ErrorCode.DIFFERENT_PRIOR_TASK -> "Scope가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 Scope를 다르게 고칩니다."
-        ErrorCode.PRIOR_TASK_REJECTED -> "먼저 할 제안의 작업 뒤에 이을 수 없습니다. Scope가 그 작업과 같거나, 그사이 저장소의 기준 branch 설정이 바뀌었습니다."
+        ErrorCode.INVALID_TASK_REQUEST -> "범위는 영문 소문자, 숫자, -로 50자까지, 지시는 4000자까지 적습니다. 제안에 있던 범위와 지시는 비울 수 없습니다."
+        ErrorCode.DIFFERENT_INSTRUCTION -> "범위가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 수락하거나 범위를 다르게 고칩니다."
+        ErrorCode.DIFFERENT_AGENT -> "범위가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 수락하거나 범위를 다르게 고칩니다."
+        ErrorCode.DIFFERENT_PRIOR_TASK -> "범위가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 수락하거나 범위를 다르게 고칩니다."
+        ErrorCode.PRIOR_TASK_REJECTED -> "먼저 할 제안의 작업 뒤에 이을 수 없습니다. 범위가 그 작업과 같거나, 그사이 저장소의 기준 브랜치 설정이 바뀌었습니다."
         ErrorCode.AGENT_NOT_REGISTERED -> "작업을 맡을 에이전트를 고릅니다."
         ErrorCode.AGENT_NOT_SUITABLE -> "이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나 하는 일이 다릅니다. 다른 에이전트를 고릅니다."
-        ErrorCode.QUESTIONS_UNANSWERED -> "답하지 않은 질문이 있습니다. 모두 답한 뒤 맡깁니다."
-        ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 Instructions를 고쳐서 맡깁니다."
-        ErrorCode.PRIOR_PROPOSAL_UNDECIDED -> "먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다."
-        ErrorCode.INSTRUCTION_TOO_LONG -> "질문과 답을 붙이면 Instructions가 4000자를 넘습니다. 줄여서 다시 맡깁니다."
+        ErrorCode.QUESTIONS_UNANSWERED -> "답하지 않은 질문이 있습니다. 모두 답한 뒤 수락합니다."
+        ErrorCode.QUESTION_ALREADY_ANSWERED -> "이미 다르게 답한 질문이 있습니다. 답을 바꾸려면 제안의 지시를 고쳐서 수락합니다."
+        ErrorCode.PRIOR_PROPOSAL_UNDECIDED -> "먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 수락하거나 제외합니다."
+        ErrorCode.INSTRUCTION_TOO_LONG -> "질문과 답을 붙이면 지시가 4000자를 넘습니다. 줄여서 다시 수락합니다."
         else -> errorCode.detail
     }
 
@@ -179,7 +179,7 @@ class AnalysisPageController(
         ErrorCode.QUESTION_ALREADY_ANSWERED -> "그사이 다르게 답한 질문이 있어 이번 답은 받지 않았습니다. 먼저 저장한 답을 따릅니다."
         ErrorCode.ANALYSIS_NOT_WAITING -> "그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼습니다. 이미 시작한 일에는 이 답이 전해지지 않습니다."
         ErrorCode.REPOSITORY_NOT_ALLOWED -> "지금은 이 저장소의 분석을 맡길 수 없습니다. 멈췄거나 막힌 프로젝트면 다시 시작한 뒤 누릅니다."
-        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "분석을 맡을 에이전트가 없습니다. Agents에서 등록한 뒤 다시 누릅니다."
+        ErrorCode.AGENT_NOT_REGISTERED, ErrorCode.AGENT_NOT_SUITABLE -> "분석을 맡을 에이전트가 없습니다. 에이전트 화면에서 등록한 뒤 다시 누릅니다."
         else -> explain(errorCode)
     }
 

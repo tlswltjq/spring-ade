@@ -75,7 +75,7 @@ class GitRepositorySnapshotsTest(
     fun rejectsMissingBase() {
         listOf(repository(base = "gone"), repository(name = "octo/gone")).forEach {
             val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { snapshots.take(it) }
-            assertEquals("저장소에서 기준 branch(${it.baseBranch})를 받지 못했습니다.", e.reason)
+            assertEquals("저장소에서 기준 브랜치(${it.baseBranch})를 받지 못했습니다.", e.reason)
         }
     }
 

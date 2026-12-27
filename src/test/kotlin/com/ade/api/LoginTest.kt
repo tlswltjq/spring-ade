@@ -64,7 +64,7 @@ class LoginTest(
     fun logsIn() {
         val asked: RawResponse = browser.get("/ui/tasks?stage=RUNNING")
         assertEquals(302 to "/login", asked.status to asked.location)
-        assertTrue("Sign in with GitHub" in browser.get("/login").body)
+        assertTrue("GitHub로 로그인" in browser.get("/login").body)
         val start: String = browser.get("/oauth2/authorization/github").location
         assertTrue(start.startsWith("${gitHub.url}/login/oauth/authorize?") && "redirect_uri=https://ade.example.com/login/oauth2/code/github" in start && "code_challenge=" in start, start)
 
@@ -73,7 +73,7 @@ class LoginTest(
         assertEquals("/ui/tasks?stage=RUNNING", done.location)
         assertEquals(200, browser.get(done.location).status)
         assertEquals("/ui/projects", browser.get("/").location)
-        assertTrue("octocat" in browser.get("/ui/tasks").body && "Sign out" in browser.get("/ui/tasks").body)
+        assertTrue("octocat" in browser.get("/ui/tasks").body && "로그아웃" in browser.get("/ui/tasks").body)
         val before: List<String> = rows()
         assertEquals(1, before.size)
         gitHub.user = FakeLoginServer.OPERATOR to "renamed"

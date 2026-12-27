@@ -54,11 +54,11 @@ class AgentForm(
         model = written(model),
         role = if (current != null && fromTextarea(role) == fromTextarea(current.role)) current.role else fromTextarea(role),
         allowedTools = lines(allowedTools),
-        selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원을 고르는 방식이 올바르지 않습니다.") },
+        selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원 선택이 올바르지 않습니다.") },
         resources = lines(resources),
         // browser의 숫자 칸은 30.0이나 3e1도 보낸다.
-        timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("Timeout은 분 단위의 정수로 적습니다.") },
-        budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("Budget은 숫자로 적습니다.") },
+        timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("제한 시간은 분 단위의 정수로 적습니다.") },
+        budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("비용 상한은 숫자로 적습니다.") },
         fallback = written(fallback),
     )
 
@@ -126,7 +126,7 @@ class AgentFormPage(
                 .map { Choice(it.name, "${it.label}: ${it.description}${if (current == null && it !in usable) " (쓸 수 있는 자원 없음)" else ""}", it.name == form.executor) },
             selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
             fallbacks = (listOf("") + (agents.filter { it.profile.takes(AgentWork.TASK) && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
-                .map { Choice(it, it.ifEmpty { "None (자원이 빌 때까지 기다린다)" }, it == form.fallback) },
+                .map { Choice(it, it.ifEmpty { "없음 (자원이 빌 때까지 기다립니다)" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
             defaultTools = AgentExecutor.entries.filter { current == null || it.name == form.executor }.map { DefaultTools.of(it) },
             detailed = current != null || unsent,

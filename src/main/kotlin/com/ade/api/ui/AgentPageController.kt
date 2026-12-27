@@ -95,10 +95,10 @@ class AgentPageController(
     private fun explain(errorCode: ErrorCode, e: RuntimeException): String = when (errorCode) {
         ErrorCode.INVALID_AGENT_REQUEST -> e.message ?: errorCode.detail
         ErrorCode.AGENT_CHANGED -> "화면을 연 뒤에 새 버전이 생겨 저장하지 않았습니다. 적은 값은 그대로 두었습니다. 지금 버전에서 무엇이 바뀌는지 아래에서 보고 다시 저장합니다."
-        ErrorCode.RESOURCE_BUDGET_TOO_SMALL -> "자원의 예산이 한 번 실행할 때 잡아 두는 금액(Budget의 1.2배)보다 작습니다."
+        ErrorCode.RESOURCE_BUDGET_TOO_SMALL -> "자원의 예산이 한 번 실행할 때 예약하는 금액(비용 상한의 1.2배)보다 작습니다."
         ErrorCode.TOOL_NOT_SUPPORTED ->
             "실행기가 쓸 수 없는 도구가 있습니다. 이슈 분석에는 ${AnalysisToolNames.ALL.joinToString()}만, Codex에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다."
-        ErrorCode.FALLBACK_NOT_SUITABLE -> "이어 맡을 에이전트로는 코드를 고치는 다른 에이전트만 고를 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. 이슈 분석에는 고를 수 없습니다."
+        ErrorCode.FALLBACK_NOT_SUITABLE -> "대체 에이전트로는 코드를 고치는 다른 에이전트만 고를 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. 이슈 분석에는 고를 수 없습니다."
         else -> errorCode.detail
     }
 

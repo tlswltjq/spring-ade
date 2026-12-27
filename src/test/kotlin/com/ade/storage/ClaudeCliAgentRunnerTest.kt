@@ -75,7 +75,7 @@ class ClaudeCliAgentRunnerTest(
             started.command,
         )
         UUID.fromString(result.sessionId)
-        // 명령 하나의 상한은 agent의 시간 상한(30초)을 넘지 않는다.
+        // 명령 하나의 상한은 agent의 제한 시간(30초)을 넘지 않는다.
         assertEquals(
             mapOf(
                 "CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
@@ -143,8 +143,8 @@ class ClaudeCliAgentRunnerTest(
         val error: AgentResult = run("error")
         val budget: AgentResult = run("budget")
 
-        assertEquals("FAILED agent가 오류로 끝났습니다: 무언가 잘못됐다", "${error.outcome} ${error.failureReason}")
-        assertEquals("BUDGET_EXCEEDED 금액 상한 5달러를 넘겨 멈췄습니다.", "${budget.outcome} ${budget.failureReason}")
+        assertEquals("FAILED 에이전트가 오류로 끝났습니다: 무언가 잘못됐다", "${error.outcome} ${error.failureReason}")
+        assertEquals("BUDGET_EXCEEDED 비용 상한 5달러를 넘겨 멈췄습니다.", "${budget.outcome} ${budget.failureReason}")
         listOf(error, budget).forEach {
             assertNull(it.finalResponse)
             assertEquals(2, it.usage!!.models.size)
@@ -196,7 +196,7 @@ class ClaudeCliAgentRunnerTest(
     fun failsWhenAgentDies() {
         val result: AgentResult = run("dies")
 
-        assertEquals("FAILED agent가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
+        assertEquals("FAILED 에이전트가 결과를 남기지 않고 끝났습니다.", "${result.outcome} ${result.failureReason}")
         assertEquals(listOf("some-model 100/1/30/7 null"), usage(result))
         assertFalse(result.usage!!.complete)
     }

@@ -60,16 +60,16 @@ class TaskDetailPageTest(
 
         assertEquals(200, page.response.statusCode())
         assertEquals("#1 <i>로그인</i> 고치기", page.lines[1])
-        assertEquals("PR PR #7 Open CI passed 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
-        assertEquals("Tokens 1,010 , est. $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("Tokens 1"))
+        assertEquals("PR PR #7 열림 CI 통과 3시간 전에 열었습니다. 사람이 커밋을 2개 더했습니다.", page.line("PR PR"))
+        assertEquals("토큰 1,010 , 예상 $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("토큰 1"))
         assertEquals(
-            listOf("Attempt 4 Agent finished Fix CI (build) 1시간 전 , 1분", "Attempt 3 Usage limit Fix CI (build) 1시간 전 , 1분", "Attempt 2 Agent finished 1시간 전 , 1분 , <$0.01", "Attempt 1 Usage limit 1시간 전 , 1분 , $1.50"),
-            page.lines.filter { it.startsWith("Attempt ") },
+            listOf("4번째 실행 에이전트 완료 CI 수정 (build) 1시간 전 , 1분", "3번째 실행 사용 한도 CI 수정 (build) 1시간 전 , 1분", "2번째 실행 에이전트 완료 1시간 전 , 1분 , <$0.01", "1번째 실행 사용 한도 1시간 전 , 1분 , $1.50"),
+            page.lines.filter { "번째 실행 " in it },
         )
-        assertEquals(listOf("Fix CI (build) . Pushed, 방금"), page.lines.filter { "Pushed" in it })
+        assertEquals(listOf("CI 수정 (build) . 푸시함, 방금"), page.lines.filter { "푸시함" in it })
         assertTrue("<script>alert(1)</script> & <b>끝</b>" in page.text)
         assertFalse("<script>alert" in page.html)
-        assertEquals("5-hour limit 41% → 43%, 2시간 뒤 초기화", page.line("5-hour"))
+        assertEquals("5시간 한도 41% → 43%, 2시간 뒤 초기화", page.line("5시간"))
         assertEquals("m2 0 0 0 0 —", page.line("m2"))
         assertEquals("./gradlew unitTest auth 통과", page.line("./gradlew"))
         // 끝난 작업에는 버튼이 없다.
@@ -105,9 +105,9 @@ class TaskDetailPageTest(
                 "values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6)), ('tsk_1', 2, 'CI', 'c2', 'test', 'log', utc_timestamp(6))",
         ).update()
 
-        val fixes: List<String> = client.get("/ui/tasks/tsk_1").lines.filter { it.startsWith("Fix CI") }
+        val fixes: List<String> = client.get("/ui/tasks/tsk_1").lines.filter { it.startsWith("CI 수정") }
 
-        assertEquals(listOf("Fix CI (test) . Queued, 방금", "Fix CI (build) . Not finished, 방금"), fixes)
+        assertEquals(listOf("CI 수정 (test) . 대기 중, 방금", "CI 수정 (build) . 미완료, 방금"), fixes)
     }
 
     @Test
@@ -116,12 +116,12 @@ class TaskDetailPageTest(
         insert("tsk_1", 1, "RUNNING")
         attempt("att_1", 1, "SUCCEEDED")
         jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5)").update()
-        assertEquals("Tokens 1,000 , est. $1.50", client.get("/ui/tasks/tsk_1").line("Tokens 1"))
+        assertEquals("토큰 1,000 , 예상 $1.50", client.get("/ui/tasks/tsk_1").line("토큰 1"))
 
         attempt("att_2", 2, "INTERRUPTED")
         jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
         attempt("att_3", 3, "RUNNING")
-        assertEquals("Tokens 1,000 , est. $1.50 실행 중인 시도는 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("Tokens 1"))
+        assertEquals("토큰 1,000 , 예상 $1.50 실행 중인 것은 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("토큰 1"))
     }
 
     @Test
@@ -132,16 +132,16 @@ class TaskDetailPageTest(
 
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         val blocked: Page = client.get("/ui/tasks/tsk_2")
-        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 Queued", blocked.line("앞의 작업 #1"))
+        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기 중", blocked.line("앞의 작업 #1"))
         assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
-        assertFalse("멈춘 까닭" in blocked.text)
+        assertFalse("멈춘 이유" in blocked.text)
 
         insert("tsk_4", 4, "FAILED")
         insert("tsk_5", 5, "QUEUED", after = "tsk_4")
         insert("tsk_6", 6, "QUEUED", after = "tsk_5")
         val stopped: Page = client.get("/ui/tasks/tsk_6")
         assertEquals("/ui/tasks/tsk_5 /ui/tasks/tsk_4", "${stopped.href("prior")} ${stopped.href("stopped-by")}")
-        assertTrue("멈춘 까닭: 앞의 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 까닭"), stopped.text)
+        assertTrue("멈춘 이유: 앞의 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 이유"), stopped.text)
         assertTrue("그 작업을 다시 맡겨 끝나면 이어 갑니다." in stopped.text, stopped.text)
 
         // 구독은 한 번에 하나만 실행한다.
@@ -151,7 +151,7 @@ class TaskDetailPageTest(
 
         registerAgent.execute(testAgent(resource = "claude-main", name = "other"))
         val running: Page = client.get("/ui/tasks/tsk_3")
-        assertEquals("agent가 이슈를 풀고 있습니다", running.line("agent가"))
+        assertEquals("에이전트가 이슈를 풀고 있습니다", running.line("에이전트가"))
         assertFalse("기다립니다" in running.text || "claude-main: " in running.text, running.text)
     }
 
@@ -161,7 +161,7 @@ class TaskDetailPageTest(
         insert("tsk_1", 1, "FAILED", failureReason = "검증 실패")
         val failed: Page = client.get("/ui/tasks/tsk_1")
         assertEquals(listOf("작업이 실패했습니다", "검증 실패"), failed.lines.dropWhile { it != "작업이 실패했습니다" }.take(2))
-        assertTrue("Dismiss를 눌러" in failed.line("Retry를 누르면"))
+        assertTrue("'그만두기'를 눌러" in failed.line("'다시 시도'를 누르면"))
 
         insert("tsk_2", 2, "PR_OPENED")
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_2', 7, 'OPEN', 'PASSED', 0, utc_timestamp(6))").update()
@@ -170,7 +170,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 branch와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
@@ -182,7 +182,7 @@ class TaskDetailPageTest(
         // 고치는 동안 사람이 병합했으면 더 할 일이 없다.
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '고치지 못했습니다.' where id = 'tsk_2'").update()
         assertEquals("PR이 병합되어 끝났습니다 [dismiss]", "${pullRequest().line("PR이 병합")} ${buttons(pullRequest())}")
-        assertEquals("Merge Merged", steps(pullRequest()).last())
+        assertEquals("병합 병합됨", steps(pullRequest()).last())
 
         // 고치기만 취소했으면 PR은 사람이 끝낸다.
         jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null").update()
@@ -214,31 +214,31 @@ class TaskDetailPageTest(
     @DisplayName("지나온 단계와 지금의 단계를 보여 준다. 기록이 없는 검증과 CI는 단계에 넣지 않는다")
     fun showsSteps() {
         insert("tsk_1", 1, "QUEUED")
-        assertEquals(listOf("[Queued 방금]", "Run", "PR", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+        assertEquals(listOf("[대기 방금]", "실행", "PR", "병합"), steps(client.get("/ui/tasks/tsk_1")))
 
         jdbcClient.sql("update task set status = 'FAILED'").update()
         attempt("att_1", 1, "SUCCEEDED")
         jdbcClient.sql("update task_attempt set rejected = true, check_failure = '실패한 출력'").update()
-        assertEquals(listOf("Queued 방금", "Run 1 attempt", "[Checks Failed]", "PR", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+        assertEquals(listOf("대기 방금", "실행 1회", "[검증 실패]", "PR", "병합"), steps(client.get("/ui/tasks/tsk_1")))
 
         // 검증까지 통과했는데 실패했으면 push하거나 PR을 열다 실패했다.
         jdbcClient.sql("update task_attempt set rejected = false, check_failure = null").update()
         jdbcClient.sql("insert into task_attempt_check (attempt_id, check_order, directory, command) values ('att_1', 0, '.', './gradlew test')").update()
-        assertEquals(listOf("Checks Passed", "[PR Failed]", "Merge"), steps(client.get("/ui/tasks/tsk_1")).takeLast(3))
+        assertEquals(listOf("검증 통과", "[PR 실패]", "병합"), steps(client.get("/ui/tasks/tsk_1")).takeLast(3))
 
         // PR을 고치는 시도는 처음 맡은 일의 시도로 세지 않는다.
         jdbcClient.sql("update task set status = 'RUNNING', fix_number = 1").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()
         jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6))").update()
         attempt("att_2", 2, "RUNNING", fix = 1)
-        assertEquals(listOf("Queued 방금", "Run 1 attempt", "Checks Passed", "PR #7", "[CI Fixing, 1시간]", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+        assertEquals(listOf("대기 방금", "실행 1회", "검증 통과", "PR #7", "[CI 수정 중, 1시간]", "병합"), steps(client.get("/ui/tasks/tsk_1")))
 
         jdbcClient.sql("update task set status = 'PR_OPENED'").update()
         jdbcClient.sql("update pull_request set ci_status = 'PASSED'").update()
-        assertEquals(listOf("CI Passed", "[Merge In review]"), steps(client.get("/ui/tasks/tsk_1")).takeLast(2))
+        assertEquals(listOf("CI 통과", "[병합 검토 중]"), steps(client.get("/ui/tasks/tsk_1")).takeLast(2))
 
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = utc_timestamp(6)").update()
-        assertEquals("Merge Closed", steps(client.get("/ui/tasks/tsk_1")).last())
+        assertEquals("병합 닫힘", steps(client.get("/ui/tasks/tsk_1")).last())
     }
 
     @Test
@@ -249,7 +249,7 @@ class TaskDetailPageTest(
 
         assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/cancel"))
         val canceled: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("#1 Canceled", "${canceled.line("#1")} ${canceled.lines[canceled.lines.indexOf("#1") + 1].substringBefore(" Retry")}")
+        assertEquals("#1 취소됨", "${canceled.line("#1")} ${canceled.lines[canceled.lines.indexOf("#1") + 1].substringBefore(" 다시 시도")}")
         assertEquals(listOf("retry"), buttons(canceled))
 
         assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/retry"))
@@ -259,7 +259,7 @@ class TaskDetailPageTest(
         insert("tsk_2", 2, "RUNNING")
         assertEquals("302 /ui/tasks/tsk_2", post("/ui/tasks/tsk_2/cancel"))
         val canceling: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("Canceling" in canceling.text)
+        assertTrue("취소 중" in canceling.text)
         assertEquals(emptyList<String>(), buttons(canceling))
 
         // push를 시작했으면 취소할 수 없다.
@@ -277,9 +277,9 @@ class TaskDetailPageTest(
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-008", post("/ui/tasks/tsk_1/cancel"))
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-007", post("/ui/tasks/tsk_1/retry"))
         val page: Page = client.get("/ui/tasks/tsk_1?error=ADE-007")
-        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Close", page.line("같은 범위"))
+        assertEquals("같은 범위의 다른 작업이 진행 중입니다. 닫기", page.line("같은 범위"))
         assertTrue("검증 실패\n자세한 출력" in page.html)
-        assertFalse("Close" in client.get("/ui/tasks/tsk_1?error=x").text)
+        assertFalse("닫기" in client.get("/ui/tasks/tsk_1?error=x").text)
 
         assertEquals("404", post("/ui/tasks/none/cancel"))
         val missing: Page = client.get("/ui/tasks/none")

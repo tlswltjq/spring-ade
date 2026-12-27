@@ -5,7 +5,7 @@ const status = document.getElementById('refresh-status');
 let updatedAt = new Date();
 let running = false;
 
-// 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 맡기기"가 올 수 있다.
+// 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 시도"가 올 수 있다.
 // 칸을 고르거나 고친 뒤에도 바꾸지 않는다. 적은 것이 사라진다(hasChanged는 form.js에 있다).
 // 누르다 만 버튼에도 초점이 남으므로 keyboard로 고른 것(:focus-visible)만 본다. link는 새 tab에서 연 뒤에도 초점이 남아, 초점으로는 보지 않는다. 손가락으로 누르는 기기에서는 누른 뒤에도 :hover가 남는다.
 const HOVER = matchMedia('(hover: hover)').matches ? ':hover, ' : '';
@@ -38,7 +38,7 @@ async function refresh() {
     replace(document.querySelector('main'), next);
     updatedAt = new Date();
   } catch {
-    status.textContent = `서버에 닿지 않습니다. ${updatedAt.toLocaleTimeString('ko-KR')}의 내용입니다.`;
+    status.textContent = `서버에 연결할 수 없습니다. 지금 보이는 것은 ${updatedAt.toLocaleTimeString('ko-KR')}의 내용입니다.`;
   } finally {
     running = false;
   }

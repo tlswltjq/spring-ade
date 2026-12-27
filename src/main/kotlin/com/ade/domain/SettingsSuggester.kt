@@ -22,7 +22,7 @@ class SettingsSuggester(
     // branch가 없으면 저장한 설정의 기준 branch, 그것도 없으면 저장소의 기본 branch를 읽는다.
     fun suggest(project: Project, branch: String?): SettingsSuggestion {
         val baseBranch: String = branch ?: projectRepository.findLatestRevision(project.id)?.settings?.baseBranch ?: project.repository.defaultBranch
-        if (!ProjectSettings.isBranchName(baseBranch)) throw SettingsRejectedException("기준 branch의 이름이 올바르지 않습니다.")
+        if (!ProjectSettings.isBranchName(baseBranch)) throw SettingsRejectedException("기준 브랜치의 이름이 올바르지 않습니다.")
         val snapshot: RepositorySnapshot = projectSnapshots.take(TargetRepository(project.repository.name, baseBranch, setupProfiles.default, checks = emptyList(), project.id))
         val tree = SourceTree(snapshot, projectSnapshots.reader().list(snapshot, "", recursive = true).items.filter { it.type == EntryType.FILE })
 
@@ -142,7 +142,7 @@ class SettingsSuggester(
         val java: Int? = tree.read(pom)?.let(POM_JAVA::find)?.groupValues?.get(1)?.toInt()?.takeIf { it > DEFAULT_JAVA }
         val jdk: List<Tool> = listOfNotNull(java?.let { javaOf(it, listOf("java-$it")) })
         if ("mvnw" in files) return Build("./mvnw -B test", jdk, "mvnw가 있어 Maven으로 테스트합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
-        return Build("mvn -B test", jdk + MAVEN, "pom.xml이 있어 Maven으로 테스트합니다. mvnw가 없어 Setup profile에 Maven이 있어야 합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
+        return Build("mvn -B test", jdk + MAVEN, "pom.xml이 있어 Maven으로 테스트합니다. mvnw가 없어 실행 환경에 Maven이 있어야 합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
     }
 
     // Gradle은 기본 JDK로 돌고 toolchain만 그 버전을 쓰는 환경. 다른 버전을 쓰는 빌드와 함께 돌 수 있다. 낮은 버전에는 앞에 두지 않는다. 옛 Gradle은 JDK 21에서 돌지 못한다.
@@ -150,7 +150,7 @@ class SettingsSuggester(
 
     private fun javaOf(version: Int, profiles: List<String>) = Tool("Java $version", Regex("java[@-](temurin-)?$version(?![0-9])", RegexOption.IGNORE_CASE), profiles.filter { it in setupProfiles.all })
 
-    private fun jdkNote(java: Int?): String = if (java == null || java == DEFAULT_JAVA) "기본 환경의 JDK ${DEFAULT_JAVA}을 씁니다." else "빌드 파일에 적힌 Java $java 버전이 필요합니다."
+    private fun jdkNote(java: Int?): String = if (java == null || java == DEFAULT_JAVA) "기본 환경의 JDK ${DEFAULT_JAVA} 버전을 씁니다." else "빌드 파일에 적힌 Java $java 버전이 필요합니다."
 
     private fun findNode(tree: SourceTree, files: Map<String, RepositoryEntry>): Build? {
         val file: RepositoryEntry = files["package.json"] ?: return null
@@ -163,7 +163,7 @@ class SettingsSuggester(
         }
         val script: String = SCRIPTS.firstOrNull { name -> content?.path("scripts")?.path(name)?.takeIf { it.isString }?.asString()?.let { NO_TEST !in it } == true }
             ?: return Build(command = null, listOf(NODE), "package.json에 test나 build가 없습니다. 검증 명령을 직접 적어 주세요.")
-        return Build("$install\n${install.substringBefore(' ')} run $script", listOf(NODE), "package.json과 lock 파일이 있어 라이브러리를 받고 ${script}를 실행합니다.")
+        return Build("$install\n${install.substringBefore(' ')} run $script", listOf(NODE), "package.json과 lock 파일이 있어 라이브러리를 받고 $script 스크립트를 실행합니다.")
     }
 
     // yarn은 2부터 인자의 이름이 다르다. 예: "packageManager": "yarn@4.1.0"
@@ -198,7 +198,7 @@ class SettingsSuggester(
         val names: String = tools.joinToString { it.name }
         val matched: List<String> = setupProfiles.configured.filter { (name, runtime) -> tools.all { it.pattern.containsMatchIn("$name\n${runtime.setup.orEmpty()}") } }.keys.toList()
         if (matched.size > 1) {
-            notes += "${names}에 맞는 Setup profile이 여럿입니다. 하나를 골라 주세요: ${matched.joinToString()}"
+            notes += "${names}에 맞는 실행 환경이 여럿입니다. 하나를 골라 주세요: ${matched.joinToString()}"
             return null
         }
         val found: String? = matched.singleOrNull() ?: joinProfiles(tools, isJavaMixed = builds.mapNotNull { it.java }.distinct().size > 1)
