@@ -15,18 +15,32 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.ProjectBusyException
+import com.ade.domain.ProjectChangedException
+import com.ade.domain.ProjectNotFoundException
+import com.ade.domain.ProjectStateException
 import com.ade.domain.ProposalAlreadyDecidedException
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionAlreadyAnsweredException
 import com.ade.domain.QuestionNotFoundException
 import com.ade.domain.QuestionsUnansweredException
+import com.ade.domain.RepositoryAccessLostException
 import com.ade.domain.RepositoryNotAllowedException
+import com.ade.domain.RepositoryNotRegistrableException
+import com.ade.domain.RepositoryTakenException
+import com.ade.domain.RevisionNotFoundException
+import com.ade.domain.RevisionNotVerifiedException
+import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
+import com.ade.domain.VerificationNotFoundException
+import com.ade.domain.WorkerDisabledException
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -89,6 +103,25 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    // 없거나, 보는 사람의 것이 아니다. 둘을 구분해 주지 않는다.
+    PROJECT_NOT_FOUND("ADE-055", HttpStatus.NOT_FOUND, "프로젝트가 없습니다."),
+    PROJECT_CHANGED("ADE-056", HttpStatus.CONFLICT, "그사이 프로젝트가 바뀌었습니다. 다시 열어 확인해 주세요."),
+    PROJECT_STATE_CONFLICT("ADE-057", HttpStatus.CONFLICT, "프로젝트의 지금 상태에서는 할 수 없습니다."),
+    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석이 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
+    REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 활성화해 주세요."),
+    // 화면과 API에는 이 문구 대신 SettingsRejectedException의 이유를 보여 준다.
+    SETTINGS_REJECTED("ADE-060", HttpStatus.UNPROCESSABLE_CONTENT, "저장할 수 없는 설정입니다."),
+    INSTALLATION_NOT_FOUND("ADE-061", HttpStatus.NOT_FOUND, "연결한 GitHub App의 설치가 없습니다. 설치의 목록을 다시 열어 주세요."),
+    REPOSITORY_NOT_REGISTRABLE("ADE-062", HttpStatus.UNPROCESSABLE_CONTENT, "등록할 수 없는 저장소입니다. 설치가 그 저장소를 볼 수 있어야 하고, 로그인한 사람이 저장소의 관리자여야 합니다."),
+    REPOSITORY_TAKEN("ADE-063", HttpStatus.CONFLICT, "다른 곳에서 이미 등록한 저장소입니다."),
+    VERIFICATION_NOT_FOUND("ADE-064", HttpStatus.NOT_FOUND, "이 프로젝트에 그 확인이 없습니다."),
+    REVISION_NOT_FOUND("ADE-065", HttpStatus.NOT_FOUND, "이 프로젝트에 그 설정이 없습니다."),
+    INVALID_PROJECT_REQUEST("ADE-066", HttpStatus.BAD_REQUEST, "빠진 값이 있습니다. 등록에는 installationId와 githubRepoId, 설정에는 expectedVersion과 baseBranch와 checks(paths, command), 확인에는 revisionId, 상태를 바꾸는 데는 expectedVersion이 필요합니다."),
+    // 응답의 Retry-After에 기다릴 시간이 있다.
+    GITHUB_UNAVAILABLE("ADE-067", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에 닿지 않거나 호출 한도에 걸렸습니다. 잠시 뒤에 다시 해 주세요."),
+    REPOSITORY_ACCESS_LOST("ADE-068", HttpStatus.CONFLICT, "GitHub에서 저장소를 볼 수 없습니다. App의 설치와 저장소의 권한을 확인해 주세요."),
+    WORKER_DISABLED("ADE-069", HttpStatus.SERVICE_UNAVAILABLE, "이 서버는 worker를 꺼 두어 저장소를 읽을 수 없습니다(ade.worker.enabled)."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -127,6 +160,21 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is ProjectNotFoundException -> PROJECT_NOT_FOUND
+            is ProjectChangedException -> PROJECT_CHANGED
+            is ProjectStateException -> PROJECT_STATE_CONFLICT
+            is ProjectBusyException -> PROJECT_BUSY
+            is RevisionNotVerifiedException -> REVISION_NOT_VERIFIED
+            is SettingsRejectedException -> SETTINGS_REJECTED
+            is InstallationNotFoundException -> INSTALLATION_NOT_FOUND
+            is RepositoryNotRegistrableException -> REPOSITORY_NOT_REGISTRABLE
+            is RepositoryTakenException -> REPOSITORY_TAKEN
+            is VerificationNotFoundException -> VERIFICATION_NOT_FOUND
+            is RevisionNotFoundException -> REVISION_NOT_FOUND
+            is InvalidProjectRequestException -> INVALID_PROJECT_REQUEST
+            is GitHubUnavailableException -> GITHUB_UNAVAILABLE
+            is RepositoryAccessLostException -> REPOSITORY_ACCESS_LOST
+            is WorkerDisabledException -> WORKER_DISABLED
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
