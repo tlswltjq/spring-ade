@@ -523,6 +523,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | `ade.mode=app`이면 기본 에이전트가 없을 때 서버가 등록한다. 이미 있으면 고치지 않는다 ([#197](https://github.com/tlswltjq/spring-ade/issues/197)) | 처음 쓰는 사람이 모델과 상한을 정하지 않아도 첫 작업을 맡길 수 있다 | `DefaultAgentRegistrar`, `StarterAgents` |
 | Codex를 넣었고, OpenAI API key로만 쓴다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. OpenAI가 자동화에는 API key를 권하고, 공개 저장소에서 ChatGPT 로그인을 쓰지 말라고 한다 | `ResourceType`, `CodexCliAgentRunner` |
 | 구독은 회사마다 하나, 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
+| 코드를 고칠 도구가 없는 에이전트는 구현을 맡지 못한다. 용도를 적는 칸을 두지 않고 허용한 도구로 정한다. 모르는 도구가 있으면 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 고를 것이 늘지 않고, 적은 용도와 실제 도구가 어긋나지 않는다. 잘못 막으면 맡긴 일이 멈춘다 | `AgentProfile.takes`, `AgentReader.findAllFor` |
 | `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 에이전트 안에서 자원을 고르는 규칙과 같다 | `ResourceReserver` |
 | `AUTOMATIC`은 구독을 API key보다 먼저, 그 가운데 언제 초기화될지 모르는 것, 먼저 사라질 한도의 차례로 쓴다. 5시간 한도는 보지 않는다. 지금은 구독을 하나만 등록할 수 있어 구독끼리의 차례는 아직 쓰이지 않는다 ([#57](https://github.com/tlswltjq/spring-ade/issues/57)) | 가정한 값으로 돌린 실험에서 버리는 한도가 대부분의 경우 줄었다 | `ResourceChooser` |
 | API key는 상한의 1.2배를 예약한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 상한은 넘긴 뒤에야 멈춘다 | `AgentResource.kt` |

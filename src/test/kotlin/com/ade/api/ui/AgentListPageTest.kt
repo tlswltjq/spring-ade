@@ -35,6 +35,16 @@ class AgentListPageTest {
         )
     }
 
+    @Test
+    @DisplayName("기본 에이전트에 코드를 고칠 도구가 없으면 알린다")
+    fun warnsReadOnlyDefault() {
+        val reader = RegisteredAgent(1, testAgent(name = "reader", allowedTools = listOf("Read")), Instant.now())
+
+        val page: AgentListPage = AgentListPage.of(listOf(reader), DefaultAgents("reader", null), emptyList(), Times(Clock.systemUTC()))
+
+        assertEquals(listOf("기본 에이전트(reader)에 코드를 고칠 도구가 없어 이슈의 /ade 댓글을 맡을 수 없습니다."), page.warnings)
+    }
+
     private fun page(defaults: DefaultAgents, vararg names: String): AgentListPage =
         AgentListPage.of(names.map { RegisteredAgent(1, testAgent(name = it), Instant.now()) }, defaults, emptyList(), Times(Clock.systemUTC()))
 }

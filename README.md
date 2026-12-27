@@ -409,6 +409,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
   - 구독에 다른 작업이 돌고 있어 자리가 없을 때도 넘어간다. API key에 돈을 쓰기보다 기다리는 것이 나으면 적지 않는다.
   - 먼저 등록한, 작업을 맡는 에이전트만 적을 수 있다. 따라가면 자기에게 돌아오는 연결은 422다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `fallback`이 맡고, 없으면 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
+- 코드를 고칠 도구가 하나도 없는 에이전트(예: `Read`와 `Bash(git diff *)`뿐)는 작업을 맡지 못한다. 기본 에이전트나, 코드를 고치는 에이전트의 `fallback`으로도 적을 수 없다. 병합 전 리뷰와 Goal을 나누는 일은 맡는다. 서버가 읽기만 한다고 아는 도구뿐일 때만 막는다. 맡긴 뒤에 도구를 빼면 `fallback`이 맡고, 없으면 까닭을 남기고 `FAILED`로 끝난다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 직접 적을 때 `Bash(rm *)`, `Bash(mv *)`를 빼면 파일을 지우거나 옮기지 못한다.
 - `CLAUDE_CLI`가 실행하는 명령 하나는 10분(`timeLimitMinutes`가 더 짧으면 그 시간)이 지나면 끊는다. agent는 명령마다 `timeLimitMinutes`까지 늘릴 수 있다.
 - 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
@@ -713,7 +714,7 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{
 
 - `scope`: 범위의 짧은 이름. 영문 소문자, 숫자, `-`로 50자까지다. 없으면 이슈 전체다.
 - `instruction`: agent에 이슈 내용과 함께 넘길 지시. 4000자까지다.
-- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 그 저장소의 `default-agent`, 그것도 없으면 `ade.default-agent`다. 등록되어 있지 않거나 실행기가 `SPRING_AI`면 422다.
+- `agent`: 맡을 [에이전트](#에이전트)의 이름. 없으면 그 저장소의 `default-agent`, 그것도 없으면 `ade.default-agent`다. 등록되어 있지 않거나, 실행기가 `SPRING_AI`거나, 코드를 고칠 도구가 없으면 422다.
 - `after`: 먼저 끝나야 할 작업의 id. 그 작업의 PR이 병합되면 그때의 기준 branch에서 시작한다. 이미 있는 작업만 적을 수 있고, 저장소나 기준 branch가 다르거나 이슈와 `scope`가 같으면 422다.
 - 서버는 범위가 서로 겹치는지 판단하지 않는다. 이슈 전체와 `auth`를 함께 맡기면 같은 파일을 고친 PR이 두 개 나올 수 있다.
 

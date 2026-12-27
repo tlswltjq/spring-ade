@@ -116,7 +116,9 @@ class AutoMergeTest(
         ciRuns.reset()
         revertBranches.reset()
         comments.reset()
-        listOf(AUTHOR, REVIEWER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        // ReadOnlyAgentRegistrar가 만드는 것처럼 읽기만 한다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
         pullRequests.read = { number -> snapshot(number) }
         pullRequests.merge = { number -> heads[number] = "merged"; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
@@ -370,6 +372,8 @@ class AutoMergeTest(
     @Test
     @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
     fun refusesToReview() {
+        // 코드를 고칠 도구도 있으면 구현도 맡을 수 있다.
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main"))
         val project: Project = testProjects.create(viewer)
         val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, null)).task.id
         runNextTask.execute()
@@ -618,6 +622,66 @@ class AutoMergeTest(
     }
 
     // 맡긴 일을 스스로 병합하는 데까지 한다.
+    @Test
+    @DisplayName("구현을 맡긴 에이전트에 코드를 고칠 도구가 없으면 까닭을 남기고 끝낸다. 그 에이전트가 맡는 병합 전 리뷰는 한다")
+    fun reviewsWhenReadOnlyAgentHasTask() {
+        val project: Project = turnOn()
+        val refused: TaskId = submit(project, issue = 1)
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        val reviewed: TaskId = open(project, issue = 2)
+        track()
+        assertTrue(runNextTask.execute())
+        track()
+
+        assertEquals("MERGED", autoMerge(reviewed).substringBefore(" "))
+        assertEquals("FAILED RESOURCE_SETTING", rows("select concat(status, ' ', failure_cause) from task where id = '${refused.value}'").single())
+        assertTrue("맡긴 에이전트($REVIEWER)에 코드를 고칠 도구가 없어" in rows("select failure_reason from task where id = '${refused.value}'").single())
+    }
+
+    @Test
+    @DisplayName("구현은 이어 맡을 에이전트만 할 수 있는데 그 자원이 쉬지 않아도, 자기 자원으로 하는 리뷰는 한다")
+    fun reviewsWhileFallbackIsBusy() {
+        val project: Project = turnOn()
+        val reviewed: TaskId = open(project, issue = 1)
+        registerAgent.execute(testAgent(name = REVIEWER, resource = "anthropic-key", fallback = AUTHOR, allowedTools = listOf("Read")))
+        track()
+        assertEquals("QUEUED", status(reviewed))
+        val refused: TaskId = submit(project, issue = 2)
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        val busy: TaskId = submit(project, issue = 3)
+        jdbcClient.sql("update task set created_at = '2026-01-01' where id = ?").param(busy.value).update()
+        // busy를 하는 동안 다른 worker가 다음 작업을 찾는다.
+        val answer: (AgentJob) -> AgentResult = agentRunner.behavior
+        val claimed: MutableList<Boolean> = mutableListOf()
+        agentRunner.behavior = { job: AgentJob ->
+            if (claimed.isEmpty() && job.attempt.taskId == busy) claimed += runNextTask.execute()
+            answer(job)
+        }
+
+        assertTrue(runNextTask.execute())
+        assertEquals(listOf(true), claimed)
+        assertEquals("QUEUED PR_OPENED", "${status(refused)} ${status(reviewed)}")
+    }
+
+    @Test
+    @DisplayName("PR을 고칠 에이전트에서 도구를 빼면 고치기가 끝나고, 뒤의 PR의 병합을 막지 않는다")
+    fun mergesNextWhenAuthorLosesTools() {
+        val project: Project = turnOn()
+        val first: TaskId = open(project, issue = 1)
+        val next: TaskId = open(project, issue = 2)
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, created_at) values (?, 1, 'CONFLICT', ?, now(6))").params(first.value, "c".repeat(40)).update()
+        jdbcClient.sql("update task set status = 'QUEUED', fix_number = 1, updated_at = '2026-01-01' where id = ?").param(first.value).update()
+
+        repeat(3) {
+            runNextTask.execute()
+            track()
+        }
+
+        assertEquals("FAILED", status(first))
+        assertEquals("MERGED", autoMerge(next).substringBefore(" "))
+    }
+
     private fun merge(project: Project, issue: Int): TaskId = open(project, issue).also {
         track()
         runNextTask.execute()
