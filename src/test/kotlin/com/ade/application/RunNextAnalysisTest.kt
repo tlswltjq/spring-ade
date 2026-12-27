@@ -7,12 +7,15 @@ import com.ade.MySqlTestConfiguration
 import com.ade.cutConnections
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisNotCancelableException
+import com.ade.domain.AnalysisNotWaitingException
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.AnalysisStatus
+import com.ade.domain.AnswerState
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.ModelCallException
 import com.ade.domain.ModelReply
 import com.ade.domain.ModelUsage
+import com.ade.domain.QuestionsUnansweredException
 import com.ade.domain.ReplyEnding
 import com.ade.domain.TaskClaimer
 import com.ade.domain.ToolCall
@@ -20,6 +23,7 @@ import com.ade.testAgent
 import com.ade.testAnalyst
 import java.math.BigDecimal
 import java.time.Instant
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -52,6 +56,9 @@ class RunNextAnalysisTest(
     @param:Autowired private val getAnalysis: GetAnalysis,
     @param:Autowired private val runNextAnalysis: RunNextAnalysis,
     @param:Autowired private val cancelAnalysis: CancelAnalysis,
+    @param:Autowired private val answerQuestion: AnswerQuestion,
+    @param:Autowired private val continueAnalysis: ContinueAnalysis,
+    @param:Autowired private val dismissAnalysis: DismissAnalysis,
     @param:Autowired private val submitTask: SubmitTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val registerAgent: RegisterAgent,
@@ -94,6 +101,55 @@ class RunNextAnalysisTest(
         }
         assertEquals("0|0.000000|0.120000", usage())
         assertEquals(0, count("task"))
+    }
+
+    @Test
+    @DisplayName("질문만 낸 분석에 답하고 이어 가면 새 분석이 같은 이슈의 답만 받는다. 되풀이하면 마지막 다섯 번의 것을 먼저 답한 것부터 받는다")
+    fun continuesFromAnswers() {
+        // 다른 이슈의 답과, 제안이 있는 분석의 답은 넘기지 않는다. 뒤의 것은 제안을 맡길 때 지시에 붙는다.
+        listOf(2 to question("다른 이슈"), 1 to PLAN).forEach { (issue, plan) ->
+            val other: AnalysisId = submit(issue)
+            model.replies += reply("submit_plan", plan)
+            runNextAnalysis.execute()
+            answerQuestion.execute(other, 1, 1, null)
+            assertEquals(if (issue == 2) AnswerState.WAITING else null, getAnalysis.execute(other).answer?.state)
+        }
+        assertThrows(AnalysisNotWaitingException::class.java) { continueAnalysis.execute(AnalysisId(jdbcClient.sql("select id from analysis where issue_number = 1").query(String::class.java).single())) }
+
+        var id: AnalysisId = submit(1)
+        (1..6).forEach { round ->
+            model.replies += reply("submit_plan", question("질문 $round"))
+            runNextAnalysis.execute()
+            assertEquals((maxOf(1, round - 5)..<round).map { "- 질문 $it" }, model.setup.message.lines().filter { it.startsWith("- ") })
+            assertThrows(QuestionsUnansweredException::class.java) { continueAnalysis.execute(id) }
+            // 마지막에는 선택지를 고르고 조건을 덧붙인다.
+            answerQuestion.execute(id, 1, 1.takeIf { round == 6 }, "답 $round")
+            val next: AnalysisId = continueAnalysis.execute(id).id
+            assertEquals(AnswerState.FOLLOWED_UP to next, getAnalysis.execute(id).answer?.run { state to newerAnalysis })
+            id = next
+        }
+        model.replies += reply("submit_plan", PLAN)
+        runNextAnalysis.execute()
+        assertEquals((2..5).map { "답 $it" } + "가", model.setup.message.lines().filter { it.startsWith("  답(") }.map { it.substringAfter(": ") })
+        assertTrue("- 질문 6\n" in model.setup.message && model.setup.message.endsWith(": 가\n  덧붙인 말: 답 6"), model.setup.message)
+        assertEquals("null", "${getAnalysis.execute(id).answer}")
+    }
+
+    @Test
+    @DisplayName("이어 가기를 동시에 여러 번 눌러도 분석은 하나다. 그만두기와 겹쳐도 이어 간 뒤에는 그만둘 수 없다")
+    fun continuesOnce() {
+        val id: AnalysisId = submit(1)
+        model.replies += reply("submit_plan", question("무엇으로 할까"))
+        runNextAnalysis.execute()
+        answerQuestion.execute(id, 1, 1, null)
+
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val ids: List<AnalysisId> = executor.use { (1..8).map { _ -> it.submit(Callable { continueAnalysis.execute(id).id }) }.map { future -> future.get(30, TimeUnit.SECONDS) } }
+
+        assertEquals(1, ids.distinct().size)
+        assertEquals(2, count("analysis"))
+        assertThrows(AnalysisNotWaitingException::class.java) { dismissAnalysis.execute(id) }
+        assertEquals(0, count("analysis where dismissed_at is not null"))
     }
 
     @Test
@@ -335,6 +391,8 @@ class RunNextAnalysisTest(
     }
 
     private fun submit(issue: Int): AnalysisId = submitAnalysis.execute("octo/sample", issue, "analyst").analysis.id
+
+    private fun question(text: String): String = """{"summary":"방향부터 정한다","questions":[{"question":"$text","options":["가","나"],"recommended":1,"reason":"쉽다"}],"proposals":[]}"""
 
     private fun reply(tool: String, arguments: String) =
         ModelReply(ReplyEnding.TOOL_CALLS, listOf(ToolCall("call", tool, arguments)), ModelUsage("claude-opus-5-6", 10_000, 1000, 0, 0, null))

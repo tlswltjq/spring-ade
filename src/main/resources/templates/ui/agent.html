@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.name}, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.AgentDetailPage"*/-->
+<main>
+  <p class="crumb"><a id="agents" href="/ui/agents">에이전트</a></p>
+  <div class="title"><h1 th:text="${page.name}">backend</h1> <span class="tag" th:if="${page.duty != null}" th:text="${page.duty}">Task default</span> <div class="actions"><a id="edit" class="button" th:href="${page.editHref}">수정</a></div></div>
+
+  <section>
+    <h2>사용하는 곳</h2>
+    <p class="empty" id="unused" th:unless="${page.reach.used}">내 프로젝트 가운데 이 에이전트를 쓰는 곳이 없습니다.</p>
+    <th:block th:if="${page.reach.used}"><th:block th:replace="~{ui/agent :: usage(${page.reach})}"></th:block></th:block>
+    <p class="after muted" id="queued" th:if="${page.reach.queued != null}" th:text="|${page.reach.queued}가 이 에이전트를 기다립니다. 시작할 때의 마지막 버전을 씁니다.|">작업 2개가 이 에이전트를 기다립니다.</p>
+  </section>
+
+  <section>
+    <h2 th:text="|현재 버전: v${page.versions[0].number}|">현재 버전: v3</h2>
+    <dl class="facts">
+      <div><dt>실행기</dt><dd th:text="${page.executor}">Claude Code</dd></div>
+      <div><dt>모델</dt><dd th:text="${page.model}">claude-opus-5-6</dd></div>
+      <div><dt>자원</dt><dd th:text="${page.resources}">claude-main</dd></div>
+      <div th:if="${page.fallback != null}"><dt>대체 에이전트</dt><dd><a id="fallback" th:href="${page.fallback.href}" th:text="${page.fallback.name}">spare</a></dd></div>
+      <div><dt>상한</dt><dd th:text="${page.limits}">실행마다 30분, $5.00</dd></div>
+      <div th:if="${page.role != null}"><dt>역할</dt><dd class="text" th:text="${page.role}">역할</dd></div>
+      <div><dt>쓸 수 있는 도구</dt><dd id="tools"><span th:text="${#strings.listJoin(page.tools, ', ')}">Read, Edit</span><span class="line" th:if="${page.defaultTools}">실행기의 기본값과 같습니다</span><span class="line" id="read-only" th:if="${page.readOnly}">읽기만 하는 도구라 작업은 맡지 못합니다. 병합 전 검토만 맡습니다.</span></dd></div>
+    </dl>
+  </section>
+
+  <section id="versions">
+    <h2>버전 기록</h2>
+    <ul class="steps">
+      <li th:each="version : ${page.versions}" th:id="|v${version.number}|">
+        <div><strong th:text="|v${version.number}|">v3</strong> <time class="muted" th:title="${version.registered.full}" th:text="${version.registered.text}">방금</time>
+          <span class="line" th:if="${version.changes.isEmpty()}" th:text="${version.first} ? '처음 등록했습니다' : '달라진 것이 없습니다'">처음 등록했습니다</span>
+          <dl class="facts" th:unless="${version.changes.isEmpty()}">
+            <div th:each="change : ${version.changes}"><dt th:text="${change.label}">모델</dt>
+              <dd class="text"><del th:if="${change.before != null}" th:text="${change.before}">m1</del> <ins th:if="${change.after != null}" th:text="${change.after}">m2</ins></dd></div>
+          </dl>
+        </div>
+      </li>
+    </ul>
+    <p class="after muted" th:if="${page.olderVersions > 0}" th:text="|앞의 버전이 ${page.olderVersions}개 더 있습니다.|">앞의 버전이 3개 더 있습니다.</p>
+  </section>
+  <th:block th:if="${false}">
+    <!--/* 고치는 화면도 쓴다. use는 AgentReachInfo다. */-->
+    <ul class="commands" th:fragment="usage(use)">
+      <li th:each="repository : ${use.repositories}"><a th:id="|use-${repository.name}|" th:href="${repository.href}" th:text="${repository.name}">octo/shop</a> <span class="muted" th:text="${repository.duties}">작업</span></li>
+      <li th:if="${use.plansGoals}">모든 목표 <span class="muted">이슈로 나누기</span></li>
+      <li th:each="from : ${use.fallbackOf}"><a th:id="|fallback-of-${from.name}|" th:href="${from.href}" th:text="${from.name}">backend</a> <span class="muted">자원을 쓸 수 없을 때 이어 맡음</span></li>
+    </ul>
+  </th:block>
+</main>
+</body>
+</html>

@@ -73,9 +73,9 @@ enum class GoalObstacle(
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"
 
         // 직접 쓴 답도 뜻이 뚜렷하면 멈춘다. 그대로 넘기면 계속하라는 답이 된다. 고른 것이면 STOP만 본다. 나누는 agent가 낸 선택지가 "취소"일 수 있다.
-        fun isStop(answer: GoalAnswer): Boolean = answer.answer == STOP || (!answer.isOption && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
+        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
 
-        // 더 하라고만 한 답이라 시킨 일은 달라지지 않았다.
+        // 더 하라고만 한 답이라 시킨 일은 달라지지 않았다. 조건을 덧붙였으면 달라졌을 수 있다.
         fun isOnlyMore(answer: String?): Boolean = answer in ONLY_MORE
 
         private val STOPS: Set<String> = setOf(STOP, "멈춘다", "멈춰", "멈춰줘", "멈춰 줘", "그만", "그만해", "그만둬", "중단", "중단해", "취소", "stop", "Stop")

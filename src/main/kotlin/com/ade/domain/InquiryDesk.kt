@@ -66,8 +66,11 @@ class InquiryDesk(
     @Transactional
     fun withdraw(subject: InquirySubject) = inquiryWithdrawer.withdraw(subject, Instant.now(clock))
 
-    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?) =
-        InquiryAnswer(inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException(), (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
+    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer {
+        val text: String = inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException()
+        if (text.length > InquiryAnswer.MAX_LENGTH) throw InquiryAnswerTooLongException()
+        return InquiryAnswer(text, (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
+    }
 
     private fun reply(inquiry: Inquiry, body: String, now: Instant = Instant.now(clock)) {
         if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, now))

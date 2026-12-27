@@ -16,12 +16,12 @@ class GoalStopper(
     private val taskFixReader: TaskFixReader,
     private val transactionTemplate: TransactionTemplate,
 ) {
-    // 이미 멈췄으면 그대로 돌려준다. 끝났으면 GoalEndedException이다.
-    fun stop(id: GoalId): Goal {
+    // 이미 멈췄으면 그대로 돌려준다. 끝났으면 GoalEndedException이다. note는 멈춘 Goal에 남길 말이다.
+    fun stop(id: GoalId, note: String? = null): Goal {
         val stopped: Goal = checkNotNull(
             transactionTemplate.execute {
                 val goal: Goal = goalRepository.lock(id) ?: throw GoalNotFoundException()
-                if (goal.status == GoalStatus.STOPPED) goal else goalDesk.end(goal, GoalStatus.STOPPED, note = null)
+                if (goal.status == GoalStatus.STOPPED) goal else goalDesk.end(goal, GoalStatus.STOPPED, note)
             },
         )
         // 멈춘 것을 저장한 뒤에 취소한다. 그사이 새 작업이 생기거나 시작하지 않고, Goal을 잠근 채 작업을 잠그지 않는다. 여기서 서버가 멈추면 GoalCleaner가 이어서 한다.

@@ -119,7 +119,7 @@ class PullRequestWriter {
         if (mentions.isNotEmpty()) append(mentions.joinToString(" ", postfix = " ") { "@$it" })
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
-        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다.\n")
+        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
         append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
@@ -186,7 +186,7 @@ class PullRequestWriter {
                 record.proposals.isNotEmpty() && record.questions.isNotEmpty() ->
                     "분석을 마쳤다. 제안이 ${record.proposals.size}개, 먼저 정할 것이 ${record.questions.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 답하고 골라 맡긴다."
                 record.proposals.isNotEmpty() -> "분석을 마쳤다. 제안이 ${record.proposals.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 골라 맡긴다."
-                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓴다."
+                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓰거나, ${screen}에서 답하고 이어서 분석한다."
                 else -> "분석을 마쳤다. 맡길 작업이 없다고 보았다."
             },
         )
@@ -254,7 +254,7 @@ class PullRequestWriter {
             val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
             if (decided.isNotEmpty()) {
                 appendLine("## 사람이 정한 것\n")
-                decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text)}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
+                decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text.replace("\n${AnswerText.ADDED}", ", ${AnswerText.ADDED}"))}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
                 appendLine()
             }
 

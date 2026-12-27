@@ -17,7 +17,7 @@
   <section th:unless="${page.tasks.tasks.isEmpty() and page.analyses.isEmpty()}">
     <h2>Tasks &amp; analyses</h2>
     <th:block th:with="page=${page.tasks}"><table th:replace="~{ui/tasks :: table.tasks}"></table></th:block>
-    <div class="after" th:unless="${page.analyses.isEmpty()}"><table th:replace="~{ui/analyses :: table.tasks}"></table></div>
+    <div id="analyses" class="after" th:unless="${page.analyses.isEmpty()}"><table th:replace="~{ui/analyses :: table.tasks}"></table></div>
   </section>
 
   <section>
@@ -26,7 +26,7 @@
     <!--/* key가 같으면 두 번 눌러도 한 번만 접수한다. */-->
     <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.taskForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/tasks(id=${page.head.id},number=${page.number})}">
       <input type="hidden" name="key" th:value="${page.taskForm.key}">
-      <p class="blocked" id="task-blocked" th:if="${page.taskForm.blocked != null}" th:text="${page.taskForm.blocked}">맡길 수 없는 이유</p>
+      <p class="blocked" id="task-blocked" th:if="${page.taskForm.blocked != null}" th:insert="~{::reason(${page.taskForm}, 'task')}">맡길 수 없는 이유</p>
       <div>
         <label for="task-instruction">Instructions</label>
         <textarea id="task-instruction" name="instruction" rows="4" maxlength="4000" aria-describedby="task-instruction-hint" th:text="${page.taskForm.form.instruction}"></textarea>
@@ -53,19 +53,26 @@
     </form>
   </section>
 
-  <section th:if="${page.analysisForm != null}">
+  <section>
     <h2 id="analyze">New analysis</h2>
     <p class="muted">이슈와 코드를 읽고 작업으로 나눈 제안을 냅니다. 코드는 고치지 않습니다. 제안은 사람이 골라 맡깁니다.</p>
-    <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.analysisForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/analyses(id=${page.head.id},number=${page.number})}">
+    <!--/* 맡을 에이전트가 하나도 없으면 고를 것이 없어 이유만 보인다. */-->
+    <p class="empty" id="analysis-blocked" th:if="${page.analysisForm.agents.isEmpty()}" th:insert="~{::reason(${page.analysisForm}, 'analysis')}">맡길 수 없는 이유</p>
+    <form method="post" class="fields box" data-permanent th:unless="${page.analysisForm.agents.isEmpty()}" th:attr="data-unsent=${page.analysisForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues/{number}/analyses(id=${page.head.id},number=${page.number})}">
       <input type="hidden" name="key" th:value="${page.analysisForm.key}">
-      <p class="blocked" id="analysis-blocked" th:if="${page.analysisForm.blocked != null}" th:text="${page.analysisForm.blocked}">맡길 수 없는 이유</p>
+      <p class="blocked" id="analysis-blocked" th:if="${page.analysisForm.blocked != null}" th:insert="~{::reason(${page.analysisForm}, 'analysis')}">맡길 수 없는 이유</p>
       <div>
         <label for="analysis-agent">Agent</label>
-        <select id="analysis-agent" name="agent" required><option th:each="choice : ${page.analysisForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">analyst (default)</option></select>
+        <select id="analysis-agent" name="agent" required th:attr="aria-describedby=${page.analysisForm.note != null} ? 'analysis-agent-hint'"><option th:each="choice : ${page.analysisForm.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">analyst (default)</option></select>
+        <p id="analysis-agent-hint" class="hint" th:if="${page.analysisForm.note != null}" th:text="${page.analysisForm.note}">기본 분석 에이전트를 정하지 않았습니다.</p>
       </div>
       <div class="actions"><button id="analysis-submit" th:disabled="${page.analysisForm.blocked != null}" th:attr="aria-describedby=${page.analysisForm.blocked != null} ? 'analysis-blocked'">Run analysis</button></div>
     </form>
   </section>
+
+  <th:block th:remove="all">
+    <th:block th:fragment="reason(form, id)"><span th:text="${form.blocked}">맡을 에이전트가 없습니다.</span><th:block th:if="${form.blockedLink != null}"> <a th:id="|${id}-blocked-link|" th:href="${form.blockedLink.href}" th:text="${form.blockedLink.label}">New agent</a></th:block></th:block>
+  </th:block>
 </main>
 </body>
 </html>

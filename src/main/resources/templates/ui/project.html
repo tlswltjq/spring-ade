@@ -5,6 +5,14 @@
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+  <section id="recheck" class="box" aria-label="권한을 다시 확인한 결과" th:if="${recheck != null}">
+    <!--/*@thymesVar id="recheck" type="com.ade.api.ui.RecheckNotice"*/-->
+    <p><strong>권한을 다시 확인했습니다.</strong> <span th:if="${recheck.lines.isEmpty()}">바뀐 프로젝트가 없습니다.</span> <a id="close-recheck" th:href="@{/ui/projects/{id}(id=${page.head.id})}">닫기</a></p>
+    <ul class="choices" th:unless="${recheck.lines.isEmpty()}">
+      <li th:each="line : ${recheck.lines}"><span class="badge" th:classappend="|tone-${line.badge.tone}|" th:text="${line.badge.label}">접근 불가</span> <a th:id="|recheck-${line.id}|" th:href="${line.href}" th:text="${line.name}">owner/name</a> <span th:text="${line.text}">무엇이 바뀌었는지</span></li>
+      <li th:if="${recheck.hidden > 0}" th:text="|외 ${recheck.hidden}개. 프로젝트 목록에서 모두 봅니다.|">외 3개</li>
+    </ul>
+  </section>
 
   <!--/* 지시 하나만 적으면 끝까지 한다. key가 같으면 두 번 눌러도 하나만 시작한다. */-->
   <section class="ask" th:if="${page.goalForm != null}">
@@ -49,10 +57,10 @@
     <h2>Next steps</h2>
     <ul class="steps">
       <li th:each="step, each : ${page.steps}">
-        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}" th:text="${step.detail}">설명</span></div>
+        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}"><span th:text="${step.detail}">설명</span><th:block th:if="${step.detailLink != null}"> <a th:id="|step-${each.count}-detail|" th:href="${step.detailLink.href}" th:text="${step.detailLink.label}">New agent</a></th:block></span><span class="line" th:if="${step.note != null}" th:text="${step.note}">버튼을 누르면 어디까지 미치는지</span></div>
         <div class="actions">
           <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">Issues</a>
-          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><button class="primary" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>
+          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><input type="hidden" name="revisionId" th:if="${step.button.revisionId != null}" th:value="${step.button.revisionId}"><button th:classappend="${step.button.primary} ? 'primary'" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>
         </div>
       </li>
     </ul>
@@ -68,17 +76,17 @@
   </section>
 
   <section id="undecided" th:unless="${page.analyses.isEmpty()}">
-    <h2>Proposals to decide</h2>
+    <h2>정할 것이 남은 분석</h2>
     <table th:replace="~{ui/analyses :: table.tasks}"></table>
-    <p class="after" th:if="${page.hasMoreAnalyses}"><a id="more-analyses" href="/ui/analyses?undecided=true">Show all</a></p>
+    <p class="after" th:if="${page.hasMoreAnalyses}"><a id="more-analyses" th:href="${page.moreAnalysesHref}">Show all</a></p>
   </section>
 
   <section th:if="${page.settings != null}">
-    <h2>Current settings</h2>
+    <h2 th:text="|적용 중인 설정: v${page.settings.number}|">적용 중인 설정: v1</h2>
     <dl class="facts">
       <div><dt>Base branch</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
-      <div><dt>Task agent</dt><dd th:text="${page.settings.agent ?: 'None'}">backend</dd></div>
-      <div><dt>Analysis agent</dt><dd th:text="${page.settings.analyst ?: 'None'}">analyst</dd></div>
+      <div><dt>Task agent</dt><dd><span th:text="${page.settings.agent.name}">backend</span> <span class="muted" th:if="${page.settings.agent.note != null}" th:text="${page.settings.agent.note}">서버 기본값</span></dd></div>
+      <div><dt>Analysis agent</dt><dd><span th:text="${page.settings.analyst.name}">analyst</span> <span class="muted" th:if="${page.settings.analyst.note != null}" th:text="${page.settings.analyst.note}">서버 기본값</span></dd></div>
       <div><dt>Checks</dt><dd><ul><li th:each="check : ${page.settings.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">Entire repository</span></li></ul></dd></div>
     </dl>
     <form method="post" class="after" th:if="${page.pausable}" th:action="@{/ui/projects/{id}/pause(id=${page.head.id})}">
