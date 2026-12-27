@@ -61,7 +61,7 @@ class PullRequestTracker(
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
         // 충돌한 PR에는 GitHub Actions가 돌지 않는다. 풀면 commit이 바뀌어 지금의 CI는 쓸모없다.
-        if (conflictFixStarter.start(task, now)) return
+        if (conflictFixStarter.start(task, now, conflicted)) return
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
         if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
