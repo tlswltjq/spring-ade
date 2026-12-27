@@ -447,6 +447,42 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("다른 PR이 병합되려는 동안에는 충돌을 풀지 않고 기다린다. 풀기 시작하면 병합할 때까지 다른 PR이 끼어들지 않는다")
+    fun resolvesConflictInTurn() {
+        (1..3).forEach { goalWithIssues(it) }
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val tasks: List<TaskId> = (1..2).map { open(it) }
+        // 첫째가 먼저 병합하려고 리뷰를 기다린다.
+        track(2)
+        conflicted += 2
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals("QUEUED PR_OPENED", tasks.joinToString(" ") { status(it) })
+        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(tasks[1]))
+        assertEquals(emptyList<String>(), fixes(tasks[1]))
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("1 ${commit(1)}"), pullRequests.merged)
+
+        track()
+        assertEquals("ACTIVE 기준 branch와 충돌해 푸는 중입니다.", autoMerge(tasks[1]))
+        assertEquals("QUEUED", status(tasks[1]))
+        // 푸는 사이에 연 PR은 충돌하지 않아도 기다린다.
+        val third: TaskId = submit(3)
+        repeat(2) { runNextTask.execute() }
+        assertEquals("PR_OPENED PR_OPENED", "${status(tasks[1])} ${status(third)}")
+        push(2)
+        conflicted.clear()
+        workspaceManager.conflict = null
+        repeat(3) {
+            track(2)
+            runNextTask.execute()
+        }
+        track(2)
+        assertEquals(listOf("1", "2", "3"), pullRequests.merged.map { it.substringBefore(' ') })
+    }
+
+    @Test
     @DisplayName("풀려고 보니 충돌이 없어졌으면 agent를 실행하지 않고 그만둔다")
     fun dropsVanishedConflict() {
         val goal: Goal = goalWithIssues(1)

@@ -174,7 +174,7 @@ class FakeGitHubApp(
         work.toFile().deleteRecursively()
     }
 
-    // 병합하면 git의 main도 옮기고, 바뀐 파일과 기준 branch보다 뒤진 commit의 수를 git에서 읽게 한다.
+    // 병합하면 git의 main도 옮기고, 바뀐 파일과 기준 branch보다 뒤진 commit의 수, 충돌하는지를 git에서 읽게 한다. 기준 branch를 합치게 하면 PR의 branch도 옮긴다.
     fun mergeInGit(repository: Repository) = with(repository) {
         val folder: Path = folderOf(name)
         fun run(vararg arguments: String): String = git.run(folder, *arguments).trim()
@@ -187,9 +187,18 @@ class FakeGitHubApp(
                 mapOf("filename" to path, "status" to "modified", "additions" to added.toInt(), "deletions" to deleted.toInt(), "patch" to run("diff", "main...$branch", "--", path).substringAfter("+++ ").substringAfter("\n"))
             }
         }
+        fun commit(tree: String, message: String, vararg parents: String): String = run("commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), "-m", message)
+        // 충돌하면 1로 끝난다.
+        fun merged(branch: String): String? = git.runBounded(folder, "merge-tree", "--write-tree", "main", branch, maxBytes = 1_000_000, successCodes = setOf(0, 1)).takeIf { it.exitCode == 0 }?.text?.lines()?.first()
+        mergeableOf = { merged(it) != null }
+        mergeableStateOf = { if (merged(it) == null) "dirty" else "clean" }
+        onUpdate = { branch ->
+            val head: String = run("rev-parse", "refs/heads/$branch")
+            merged(branch)?.let { run("update-ref", "refs/heads/$branch", commit(it, "Merge branch 'main'", head, "main"), head) }
+        }
         onMerge = { branch, title ->
             val tree: String = run("merge-tree", "--write-tree", "main", branch).lines().first()
-            run("commit-tree", tree, "-p", "main", "-p", branch, "-m", title.ifEmpty { "병합" }).also { run("update-ref", "refs/heads/main", it) }
+            commit(tree, title.ifEmpty { "병합" }, "main", branch).also { run("update-ref", "refs/heads/main", it) }
         }
     }
 

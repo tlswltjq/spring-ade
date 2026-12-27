@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.api.ui.Page
 import com.ade.api.ui.PageForm
+import com.ade.domain.GoalObstacle
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeGitHubApp
 import com.sun.net.httpserver.HttpExchange
@@ -31,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-// 저장소마다 지시(Goal)를 하나씩 맡기고, 서버 밖의 장애와 강제 종료를 겹쳐도 이슈, PR, 병합, 질문이 하나씩만 생기고 끝까지 가는지 본다.
+// 지시(Goal)를 맡기고, 서버 밖의 장애와 강제 종료를 겹쳐도 이슈, PR, 병합, 질문이 하나씩만 생기고 끝까지 가는지 본다.
 // 서버는 진짜 process고(RealServer), GitHub는 비공개 저장소와 App을 흉내 내는 FakeGitHubApp이다.
 @Tag("fault")
 class GoalFaultTest(
@@ -49,12 +50,15 @@ class GoalFaultTest(
     private val json: JsonMapper = JsonMapper.builder().build()
     private val port: Int = ServerSocket(0).use { it.localPort }
     private val key: Path = gitHub.writePrivateKey(root.resolve("key.pem"))
-    private val faults: MutableMap<String, Int> = sortedMapOf()
+    private val injected: MutableMap<String, Int> = sortedMapOf()
     private val lost: MutableMap<String, AtomicInteger> = ConcurrentHashMap()
     private var browser: HttpClient = newBrowser()
 
-    // 저장소 하나에 Goal 하나다.
-    private class Work(val repository: FakeGitHubApp.Repository, val project: String, val asks: Boolean) {
+    // Goal 하나의 상한. 얼마를 썼는지 모르는 시도는 상한만큼 쓴 것으로 세므로, 강제 종료를 되풀이하면 그것만으로 닿는다. 상한을 보는 테스트가 아니면 닿지 않게 둔다.
+    private var budget = 100_000
+
+    // Goal 하나. scenario는 가짜 claude가 할 일이다.
+    private class Work(val repository: FakeGitHubApp.Repository, val project: String, val scenario: String) {
         @Volatile
         var goal: String? = null
     }
@@ -71,47 +75,75 @@ class GoalFaultTest(
     @Test
     @DisplayName("DB와 GitHub가 끊기고 서버가 멈추기를 되풀이해도, 지시마다 이슈와 PR과 병합과 질문이 하나씩만 생기고 끝난다")
     fun settles() {
+        val works: List<Work> = register(6).mapIndexed { index, (repository, project) -> Work(repository, project, if (index % 2 == 1) ASKS else "goal") }
+        run(works)
+    }
+
+    @Test
+    @DisplayName("한 프로젝트에 맡긴 지시 여럿이 같은 파일을 고쳐 충돌해도, 서로의 이슈와 PR을 건드리지 않고 저마다 끝난다")
+    fun settlesTogether() {
+        val works: List<Work> = register(2).flatMap { (repository, project) -> listOf("a", "b", "c").map { Work(repository, project, "goal-of-$it") } }
+        run(works)
+    }
+
+    @Test
+    @DisplayName("얼마를 썼는지 모르는 시도가 쌓여도 지시의 금액 상한을 넘지 않는다. 닿으면 답할 때까지 새로 실행하지 않고, 답하면 이어서 끝낸다")
+    fun keepsBudget() {
+        // 도중에 끊긴 시도 하나면 닿는다.
+        budget = 6
+        val works: List<Work> = register(4).map { (repository, project) -> Work(repository, project, "goal") }
+        run(works, FAULTS + List(FAULTS.size) { KILL_RUNNING })
+        assertTrue(works.sumOf { countRaises(it) } > 0, "상한에 한 번도 닿지 않았다")
+    }
+
+    // 저장소를 만들고 등록해 일을 맡길 수 있게 한다. 저장소와 프로젝트의 id를 돌려준다.
+    private fun register(count: Int): List<Pair<FakeGitHubApp.Repository, String>> {
         val installation: Long = gitHub.install("octo", accountId = OPERATOR)
-        val repositories: List<FakeGitHubApp.Repository> = (1..GOALS).map { number ->
+        val repositories: List<FakeGitHubApp.Repository> = (1..count).map { number ->
             gitHub.addRepository(installation, "octo/r$number", mapOf("build.gradle.kts" to "", "gradlew" to "#!/bin/sh\ntest \"$1\" = test && test -f README.md\n")).also(gitHub::mergeInGit)
         }
         gitHub.addUser("octo", OPERATOR, admin = repositories.map { it.id }.toSet())
         start()
         waitUntilUp()
         open(LOGIN)
-        val works: List<Work> = repositories.mapIndexed { index, repository ->
+        val registered: List<Pair<FakeGitHubApp.Repository, String>> = repositories.map { repository ->
             val home: String = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")
             press(open("$home/settings"), "save")
-            Work(repository, home.substringAfterLast('/'), asks = index % 2 == 1)
+            repository to home.substringAfterLast('/')
         }
-        works.forEach { work -> real.waitUntil(Duration.ofMinutes(2), "시작하지 못했다: ${work.project}") { real.rows("select state from project where id = '${work.project}'").single().single() == "READY" } }
-        println("저장소 ${works.size}개를 등록했다")
+        registered.forEach { (_, project) -> real.waitUntil(Duration.ofMinutes(2), "시작하지 못했다: $project") { real.rows("select state from project where id = '$project'").single().single() == "READY" } }
+        println("저장소 ${registered.size}개를 등록했다")
+        return registered
+    }
 
-        works.forEach { loseMergeAnswers(it.repository) }
+    // 장애를 일으키는 동안 차례로 맡기고, 모두 끝나기를 기다려 확인한다.
+    private fun run(works: List<Work>, faults: List<String> = FAULTS) {
+        works.map { it.repository }.distinct().forEach { loseMergeAnswers(it) }
         val deadline: Instant = Instant.now().plusSeconds(seconds)
         val injector: Thread = Thread.ofPlatform().start {
             while (Instant.now().isBefore(deadline)) {
                 Thread.sleep(random.nextLong(2500))
-                inject()
+                inject(faults.random(random))
             }
             heal()
         }
         works.forEach { work ->
             beginGoal(work)
-            answerQuestions()
+            attend()
             val next: Instant = Instant.now().plusMillis(seconds * 700 / works.size)
             while (Instant.now().isBefore(next)) {
-                answerQuestions()
-                forgetLag()
+                attend()
                 Thread.sleep(300)
             }
         }
-        injector.join()
-        println("일으킨 장애: $faults, 잃은 답: $lost")
+        while (injector.isAlive) {
+            attend()
+            Thread.sleep(300)
+        }
+        println("일으킨 장애: $injected, 잃은 답: $lost")
         try {
             real.waitUntil(Duration.ofMinutes(5), "끝나지 않았다") {
-                answerQuestions()
-                forgetLag()
+                attend()
                 unsettled(works).isEmpty()
             }
         } finally {
@@ -120,6 +152,12 @@ class GoalFaultTest(
         // 끝난 뒤에 더 하는 것이 없는지도 본다.
         Thread.sleep(5000)
         verify(works)
+    }
+
+    private fun attend() {
+        checkBudget()
+        answerQuestions()
+        forgetLag()
     }
 
     private fun start() = real.start(
@@ -137,9 +175,7 @@ class GoalFaultTest(
             "ade.app.client-secret" to gitHub.clientSecret,
             "ade.app.private-key-path" to "$key",
             "ade.app.operator-id" to "$OPERATOR",
-            // 얼마를 썼는지 모르는 시도는 상한만큼 쓴 것으로 센다. 강제 종료를 되풀이하면 그것만으로 상한에 닿는다.
-            "ade.worker.task-budget-usd" to "100000",
-            "ade.goal.budget-usd" to "100000",
+            "ade.goal.budget-usd" to "$budget",
         ),
     )
 
@@ -154,9 +190,8 @@ class GoalFaultTest(
 
     // ---- 장애
 
-    private fun inject() {
-        val fault: String = FAULTS.random(random)
-        faults.merge(fault, 1, Int::plus)
+    private fun inject(fault: String) {
+        injected.merge(fault, 1, Int::plus)
         val lasts: Long = 100 + random.nextLong(4000)
         when (fault) {
             "DB 끊김" -> database.mode = FaultyPort.Mode.REFUSE
@@ -176,7 +211,8 @@ class GoalFaultTest(
             "GitHub 느림" -> gitHub.intercept = { Thread.sleep(Random.nextLong(2000)); true }
             "GitHub 이상한 답" -> gitHub.intercept = { if (isGit(it)) answer(it, 502) else answer(it, 200, "<html>unicorn</html>") }
             "쓴 답 잃음" -> losing = true
-            "서버 강제 종료" -> {
+            "서버 강제 종료", KILL_RUNNING -> {
+                if (fault == KILL_RUNNING) waitForAttempt()
                 // 쓴 답을 잃는 것과 겹치면 더 자주 어긋난다.
                 real.kill(withChildren = random.nextBoolean())
                 start()
@@ -186,6 +222,12 @@ class GoalFaultTest(
         }
         Thread.sleep(if (fault == "쓴 답 잃음") lasts * 2 else lasts)
         heal()
+    }
+
+    // 실행 중인 시도가 생길 때까지 조금 기다린다. 아무 때나 끊으면 대개 실행 중이 아니다.
+    private fun waitForAttempt() {
+        val limit: Instant = Instant.now().plusSeconds(5)
+        while (Instant.now().isBefore(limit) && real.rows("select id from task_attempt where status = 'RUNNING'").isEmpty()) Thread.sleep(50)
     }
 
     private fun isGit(exchange: HttpExchange): Boolean = ".git/" in exchange.requestURI.path
@@ -236,13 +278,15 @@ class GoalFaultTest(
 
     // 답을 받을 때까지 같은 key로 다시 누른다. browser가 하는 것과 같다.
     private fun beginGoal(work: Work) {
-        val scenario: String = if (work.asks) "goal-asks" else "goal"
-        val body = """{"instruction":"두 줄을 더한다\nfake-claude: $scenario"}"""
-        val answer: JsonNode = untilAnswered("/api/v1/projects/${work.project}/goals", body, setOf(200, 201), "one")
+        val body = """{"instruction":"두 줄을 더한다\nfake-claude: ${work.scenario}"}"""
+        val answer: JsonNode = untilAnswered("/api/v1/projects/${work.project}/goals", body, setOf(200, 201), work.scenario)
         work.goal = answer["id"].asString()
     }
 
-    private fun answerQuestions() = real.rows("select id from inquiry where status = 'OPEN' and subject_kind = 'GOAL' and question = '$QUESTION'").forEach { (id) ->
+    // 상한에 닿은 것은 조금 있다가 답한다. 그사이 새로 실행하는지 본다. 그 밖의 것을 물으면 답하지 않아 끝나지 않는다.
+    private fun answerQuestions() = real.rows(
+        "select id from inquiry where status = 'OPEN' and subject_kind = 'GOAL' and (question = '$QUESTION' or (question = '${GoalObstacle.BUDGET.question}' and asked_at < utc_timestamp(6) - interval 3 second))",
+    ).forEach { (id) ->
         untilAnswered("/inquiries/$id/answer", """{"option":1}""", setOf(200))
     }
 
@@ -277,10 +321,46 @@ class GoalFaultTest(
 
     // ---- 확인
 
+    // 언제 보아도 실행 중인 것까지 더해 상한을 넘지 않는다. 얼마를 썼는지 모르는 시도는 쓸 수 있던 만큼이다.
+    private fun checkBudget() {
+        val over: List<String> = real.jdbcClient.sql(
+            """
+            select concat_ws(' ', g.id, g.status, g.budget_usd, s.spent) from goal g join (
+                select t.goal_id, sum(case when a.status <> 'RUNNING' and a.usage_complete then (select coalesce(sum(u.estimated_cost_usd), 0) from task_attempt_usage u where u.attempt_id = a.id) else a.limit_usd end) as spent
+                  from task_attempt a join task t on t.id = a.task_id group by t.goal_id) s on s.goal_id = g.id
+             where s.spent > g.budget_usd
+            """,
+        ).query(String::class.java).list().filterNotNull()
+        assertEquals(emptyList<String>(), over, "상한을 넘었다")
+    }
+
+    // 상한에 닿아 묻는 동안 시작한 시도가 없고, 더 쓰라고 답한 만큼만 상한이 늘었다.
+    private fun verifyBudget(works: List<Work>) {
+        val asked = "select i.*, i.subject_id as goal_id from inquiry i where i.subject_kind = 'GOAL' and i.question = '${GoalObstacle.BUDGET.question}'"
+        assertEquals(
+            emptyList<Any>(),
+            real.rows("select concat_ws(' ', t.goal_id, t.id, a.attempt_number, a.started_at, i.id, i.asked_at, i.closed_at) from ($asked) i join task t on t.goal_id = i.goal_id join task_attempt a on a.task_id = t.id where a.started_at > i.asked_at and a.started_at < i.closed_at"),
+            "답하기 전에 실행했다",
+        )
+        works.forEach { work ->
+            val raised: Int = countRaises(work)
+            val answered: Int = real.rows("select count(*) from ($asked) i where i.goal_id = '${work.goal}' and i.status = 'ANSWERED'").single().single().toInt()
+            println("  상한 ${work.goal}: $answered 번 답해 $raised 번 늘렸다")
+            assertTrue(raised <= answered) { "답보다 많이 늘렸다: ${work.goal}" }
+        }
+    }
+
     private fun unsettled(works: List<Work>): List<String> = works.flatMap { work ->
         val (status, closed) = real.rows("select concat(status, '|', issue_closed_at is not null) from goal where id = '${work.goal}'").single()
-        listOfNotNull("${work.repository.name} $status".takeIf { status != "DONE" }, "${work.repository.name} 이슈를 닫지 않음".takeIf { status == "DONE" && (closed != "1" || work.repository.closedIssues != work.repository.createdIssues) })
+        listOfNotNull("${work.repository.name} $status".takeIf { status != "DONE" }, "${work.repository.name} 이슈를 닫지 않음".takeIf { status == "DONE" && (closed != "1" || !work.repository.closedIssues.containsAll(issuesOf(work))) })
     } + real.rows("select id from reply where sent_at is null").map { "답 ${it.single()}" } + real.rows("select id from task where active = 1").map { "작업 ${it.single()}" }
+
+    // 늘린 횟수. 늘릴 때마다 처음의 값만큼 는다.
+    private fun countRaises(work: Work): Int = real.rows("select budget_usd div $budget - 1 from goal where id = '${work.goal}' and mod(budget_usd, $budget) = 0").single().single().toInt()
+
+    // Goal의 이슈와 나눈 이슈의 번호.
+    private fun issuesOf(work: Work): List<Int> =
+        real.rows("select issue_number from goal where id = '${work.goal}' and issue_number is not null union all select issue_number from goal_issue where goal_id = '${work.goal}' and issue_number is not null").map { it.single().toInt() }
 
     private fun report(works: List<Work>) {
         unsettled(works).forEach { println("  남음 $it") }
@@ -299,27 +379,33 @@ class GoalFaultTest(
     private fun print(name: String, sql: String) = real.jdbcClient.sql(sql).query(String::class.java).list().forEach { println("  $name $it") }
 
     private fun verify(works: List<Work>) {
+        verifyBudget(works)
         assertEquals(works.size, real.rows("select id from goal").size, "같은 key로 여러 번 눌러도 Goal은 하나다")
         works.forEach { work ->
-            val repository: FakeGitHubApp.Repository = work.repository
-            val recorded: List<Int> = real.rows("select issue_number from goal where id = '${work.goal}' union all select issue_number from goal_issue where goal_id = '${work.goal}'").map { it.single().toInt() }
-            assertEquals(repository.createdIssues.sorted(), recorded.sorted()) { "${repository.name}: GitHub의 이슈와 기록이 다르다" }
-            assertEquals(3, recorded.distinct().size) { "${repository.name}: 이슈 ${repository.titles}" }
-            assertEquals(repository.pullRequests.size, repository.pullRequests.map { it["head"].asString() }.distinct().size)
-            assertEquals(2, repository.pullRequests.size) { "${repository.name}: PR" }
-            assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') }.sorted()) { "${repository.name}: 병합" }
-            assertEquals(2, git.run(gitHub.folderOf(repository.name), "show", "main:fake-claude.txt").trim().lines().size) { "${repository.name}: 병합한 내용" }
-            assertEquals(if (work.asks) listOf("QUESTION", "ISSUES", "DONE") else listOf("ISSUES", "DONE"), real.rows("select outcome from goal_round where goal_id = '${work.goal}' order by round").map { it.single() }) { repository.name }
-            assertEquals(if (work.asks) listOf(QUESTION) else emptyList(), real.rows("select question from inquiry where subject_id = '${work.goal}'").map { it.single() }) { "${repository.name}: 질문" }
-            val posted: List<String> = repository.comments.values.flatten().filter { it.startsWith("<!-- ade:") }.map { it.lines().first() }
-            assertEquals(real.rows("select r.id from reply r where r.project_id = '${work.project}'").map { "<!-- ade:${it.single()} -->" }.sorted(), posted.sorted()) { "${repository.name}: 댓글" }
+            assertEquals(3, issuesOf(work).distinct().size) { "${work.scenario}: 이슈" }
+            assertEquals(if (work.scenario == ASKS) listOf("QUESTION", "ISSUES", "DONE") else listOf("ISSUES", "DONE"), real.rows("select outcome from goal_round where goal_id = '${work.goal}' order by round").map { it.single() }) { work.scenario }
+            assertEquals(if (work.scenario == ASKS) listOf(QUESTION) else emptyList(), real.rows("select question from inquiry where subject_id = '${work.goal}' and question <> '${GoalObstacle.BUDGET.question}'").map { it.single() }) { "${work.scenario}: 질문" }
         }
+        works.groupBy { it.repository }.forEach { (repository, goals) -> verify(repository, goals) }
         // 장애 때문에 실패한 작업은 없다. 나눈 것은 한 번씩만 실행했다.
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', id, kind, failure_reason) from task where status in ('FAILED', 'CANCELED')"))
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', goal_id, round, retries) from goal_round where retries > 0"))
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', goal_id, number, retries) from goal_issue where retries > 0 or issue_refusals > 0"))
         real.waitUntil(Duration.ofSeconds(15), "container가 남았다") { real.containers().isEmpty() }
+    }
+
+    // 저장소 하나에 Goal마다 이슈 셋과 PR 둘이 있고, 두 줄씩 병합했다.
+    private fun verify(repository: FakeGitHubApp.Repository, works: List<Work>) {
+        assertEquals(repository.createdIssues.sorted(), works.flatMap { issuesOf(it) }.sorted()) { "${repository.name}: GitHub의 이슈와 기록이 다르다" }
+        assertEquals(repository.createdIssues, repository.closedIssues)
+        assertEquals(works.size * 2, repository.pullRequests.map { it["head"].asString() }.distinct().size)
+        assertEquals(works.size * 2, repository.pullRequests.size) { "${repository.name}: PR" }
+        assertEquals((1..works.size * 2).toList(), repository.merges.map { it.substringBefore(' ').toInt() }.sorted()) { "${repository.name}: 병합" }
+        val lines: List<String> = git.run(gitHub.folderOf(repository.name), "show", "main:fake-claude.txt").trim().lines()
+        assertEquals(works.map { it.scenario.substringAfter("goal-of-", "fake-claude가") }.flatMap { listOf(it, it) }, lines.map { it.substringBefore(' ') }.sorted()) { "${repository.name}: 병합한 내용" }
+        val posted: List<String> = repository.comments.values.flatten().filter { it.startsWith("<!-- ade:") }.map { it.lines().first() }
+        assertEquals(real.rows("select r.id from reply r where r.project_id = '${works.first().project}'").map { "<!-- ade:${it.single()} -->" }.sorted(), posted.sorted()) { "${repository.name}: 댓글" }
     }
 
     // ---- HTTP
@@ -338,7 +424,8 @@ class GoalFaultTest(
 
     companion object {
         private const val OPERATOR = 7L
-        private const val GOALS = 6
+        private const val ASKS = "goal-asks"
+        private const val KILL_RUNNING = "실행 중에 서버 강제 종료"
         private const val LOGIN = "/oauth2/authorization/github"
         private const val QUESTION = "파일의 이름을 무엇으로 할까"
         private val FAULTS: List<String> = listOf(
