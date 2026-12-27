@@ -6,6 +6,7 @@ import com.ade.domain.VerificationWorkspace
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -56,6 +57,10 @@ class GitVerificationWorkspacesTest(
     fun removes() {
         val id = VerificationId("ver_1")
         val prepared: VerificationWorkspace = workspaces.prepare(id, SAMPLE, "main")
+        // 저장소의 명령이 쓰기 권한이 없는 폴더를 남겼다.
+        val locked: Path = Files.createDirectories(prepared.workspace.directory.resolve("cache/module"))
+        locked.resolve("a.txt").writeText("a")
+        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("r-xr-xr-x"))
         workspaces.remove(id, SAMPLE)
 
         assertFalse(prepared.workspace.directory.exists() || prepared.workspace.gitDirectory.exists())

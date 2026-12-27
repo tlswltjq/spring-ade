@@ -121,6 +121,27 @@ class ActivateProjectTest(
         val verified: ProjectRevision = verify(project)
         activate(project, verified)
         assertEquals(ProjectState.READY, get(project).state)
+
+        // 보관하기 전에 한 확인으로는 활성화하지 못한다.
+        archiveProject.execute(viewer, project.id, get(project).version)
+        restoreProject.execute(viewer, project.id)
+        assertThrows(RevisionNotVerifiedException::class.java) { activate(project, verified) }
+        val copied: ProjectRevision = checkNotNull(projectRepository.findLatestRevision(project.id))
+        assertEquals("${verified.number + 1} ${verified.settings.baseBranch} null", "${copied.number} ${copied.settings.baseBranch} ${latestVerification(copied)?.status}")
+    }
+
+    @Test
+    @DisplayName("한 프로젝트를 다시 확인했는데 설치가 지워졌으면, 같은 설치의 다른 프로젝트도 막고 실행 중인 작업을 취소한다")
+    fun recheckBlocksSiblings() {
+        val project: Project = createProject(ProjectState.READY)
+        val sibling: Project = createProject(ProjectState.READY)
+        testProjects.insertTask(sibling, "RUNNING")
+        gitHub.uninstall(viewer.gitHubUserId)
+
+        recheck(project)
+
+        assertEquals("BLOCKED BLOCKED", "${get(project).state} ${get(sibling).state}")
+        assertEquals("REQUESTED", jdbcClient.sql("select cancel_state from task where project_id = ?").param(sibling.id.value).query(String::class.java).single())
     }
 
     @Test
@@ -131,7 +152,7 @@ class ActivateProjectTest(
         val repository: GitHubRepository = project.repository
 
         gitHub.remove(repository.id)
-        assertEquals("BLOCKED GitHub App이 이 저장소를 볼 수 없습니다. 설치의 저장소 목록을 확인해 주세요.", recheck(project))
+        assertEquals("BLOCKED GitHub App이 저장소를 볼 수 없게 되었습니다. 설치의 저장소 목록에서 빠졌거나, 저장소가 옮겨졌거나 지워졌습니다.", recheck(project))
         assertFalse(installationRepository.isAccessible(repository.id, viewer.workspaceId))
         gitHub.install(viewer, InstallationStatus.SUSPENDED)
         assertTrue(recheck(project).startsWith("BLOCKED"))

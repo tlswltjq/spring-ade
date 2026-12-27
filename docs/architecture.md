@@ -228,7 +228,7 @@ stateDiagram-v2
 - 확인하다가 서버가 멈추면 다시 켤 때 `INTERRUPTED`로 끝낸다. 다시 실행하지 않는다. 기다리던 것은 켠 뒤에 이어서 한다.
 - 확인은 작업의 자리와 상관없이 하나가 따로 돈다. container 하나의 memory(`ade.container.memory`)가 더 든다. 자원의 예산은 쓰지 않는다.
 - 확인의 작업 공간은 `<작업 폴더>/verifications/<확인 id>`다. 끝나면 지우고, 끊겨서 남은 것은 다음 확인이 지운다.
-- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 GitHub에 다시 묻는다.
+- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 그 설치를 GitHub에 다시 맞춘 뒤(`InstallationSynchronizer`), 볼 수 있을 때만 푼다. 설치 전체를 맞추므로 같은 설치의 다른 프로젝트도 함께 막힌다.
 
 ## 코드의 배치
 

@@ -68,10 +68,10 @@ class VerificationQueue(
         signals[id]?.send()
     }
 
-    // 보관하는 프로젝트의 것을 모두 그만두게 한다. 부르는 쪽의 트랜잭션 안에서 부른다.
-    fun cancelAll(projectId: ProjectId) {
+    // 보관하거나 막힌 프로젝트의 것을 모두 그만두게 한다. 프로젝트의 상태는 부르는 쪽이 바꾼다. 부르는 쪽의 트랜잭션 안에서 부른다.
+    fun cancelAll(projectId: ProjectId, reason: String) {
         for (verification: ProjectVerification in verificationRepository.findActive(projectId)) {
-            verificationRepository.end(verification.id, VerificationStatus.CANCELED, "프로젝트를 보관해 그만두었습니다.", now())
+            verificationRepository.end(verification.id, VerificationStatus.CANCELED, reason, now())
             signals[verification.id]?.send()
         }
     }
