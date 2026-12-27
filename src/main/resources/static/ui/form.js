@@ -23,6 +23,11 @@ document.addEventListener('submit', event => {
   }
   sending = true;
 });
+// link를 누르거나 닫아도 적은 것이 사라진다. browser가 묻는다. 목록을 거르는 칸(GET)은 잃을 것이 없다.
+// form.method는 쓰지 않는다. 이름이 method인 칸이 있으면 그 칸이다.
+addEventListener('beforeunload', event => {
+  if (!sending && [...document.forms].some(form => form.getAttribute('method')?.toLowerCase() === 'post' && (hasChanged(form) || 'unsent' in form.dataset))) event.preventDefault();
+});
 // 뒤로 가기로 돌아온 화면에서는 다시 보낼 수 있다. browser가 적던 것을 되살렸을 수 있다.
 addEventListener('pageshow', () => {
   sending = false;

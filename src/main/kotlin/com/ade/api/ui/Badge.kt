@@ -6,6 +6,8 @@ import com.ade.domain.CiStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
+import com.ade.domain.Task
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskStatus
 
@@ -25,6 +27,10 @@ class Badge(
                 else -> Badge("Canceled", "plain")
             }
         }
+
+        // 나누는 작업은 고칠 것이 없는 것이 정상이라 No changes라고 하지 않는다.
+        fun of(task: Task, pullRequest: PullRequestState?): Badge =
+            if (task.kind == TaskKind.PLAN && task.status == TaskStatus.NO_CHANGES) Badge("Done", "good") else of(task.status, pullRequest)
 
         fun of(status: AttemptStatus): Badge = when (status) {
             AttemptStatus.RUNNING -> Badge("Running", "running")
@@ -51,6 +57,9 @@ class Badge(
         }
     }
 }
+
+// 사람에게 보일 범위. 나누는 작업의 범위는 서버가 정한 이름이라 Plan이라고 적는다.
+val Task.shownScope: String? get() = if (kind == TaskKind.PLAN) "Plan" else scope
 
 class PullRequestLink(
     val number: Int,

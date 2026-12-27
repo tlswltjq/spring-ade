@@ -19,7 +19,8 @@ class OngoingWork(
 
 // 사람이 정할 것이 남은 분석.
 class UndecidedAnalysis(
-    val projectId: ProjectId,
+    // 설정 파일에 적은 저장소의 것이면 없다.
+    val projectId: ProjectId?,
     val entry: AnalysisEntry,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
     val title: String?,

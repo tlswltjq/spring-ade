@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.api.ViewerSource
+import com.ade.application.GetInboxCount
 import com.ade.application.GetProjects
 import com.ade.domain.Project
 import com.ade.domain.ProjectId
@@ -21,6 +22,7 @@ import org.springframework.web.context.request.ServletRequestAttributes
 class LayoutInfo(
     private val viewerSource: ObjectProvider<ViewerSource>,
     private val getProjects: ObjectProvider<GetProjects>,
+    private val getInboxCount: GetInboxCount,
 ) {
     val hasLogin: Boolean get() = viewerSource.ifAvailable != null
 
@@ -38,6 +40,13 @@ class LayoutInfo(
             MenuItem(item.id, item.label, item.href, if (item.id == PROJECTS) PROJECT_PAGES.any { isUnder(it) } && projects.none { it.selected } else isUnder(item.href))
         }
 
+    // Inbox에 있는 할 일의 수. 없거나 읽지 못했으면 빈 글이다. refresh.js가 메뉴의 것도 새로 고친다.
+    val inboxCount: String
+        get() {
+            val count: Int = request?.let { read(it, INBOX, 0) { getInboxCount.execute(viewer).total } } ?: 0
+            return if (count == 0) "" else if (count > MAX_COUNT) "$MAX_COUNT+" else "$count"
+        }
+
     // 보관한 것은 빼고 등록한 차례대로.
     val projects: List<MenuProject>
         get() = findProjects().let { found ->
@@ -48,19 +57,20 @@ class LayoutInfo(
     // 프로젝트의 id마다의 색. 여러 프로젝트의 작업을 함께 보여 줄 때 쓴다. 프로젝트가 없는 서버에서는 비어 있다.
     val marks: Map<String, ProjectMark> get() = ProjectMark.of(findProjects()).mapKeys { it.key.value }
 
+    private fun findProjects(): List<Project> = request?.let { read(it, FOUND, emptyList()) { viewer?.let { viewer -> getProjects.ifAvailable?.execute(viewer) }.orEmpty() } }.orEmpty()
+
     // 한 요청에서 한 번만 읽는다. 읽지 못하면 비운다. DB가 멈춘 것을 알리는 화면도 이 틀을 쓴다.
     @Suppress("UNCHECKED_CAST")
-    private fun findProjects(): List<Project> {
-        val attributes: RequestAttributes = request ?: return emptyList()
-        (attributes.getAttribute(FOUND, RequestAttributes.SCOPE_REQUEST) as List<Project>?)?.let { return it }
-        val found: List<Project> = try {
-            viewer?.let { getProjects.ifAvailable?.execute(it) }.orEmpty()
+    private fun <T : Any> read(attributes: RequestAttributes, name: String, empty: T, find: () -> T): T {
+        (attributes.getAttribute(name, RequestAttributes.SCOPE_REQUEST) as T?)?.let { return it }
+        val found: T = try {
+            find()
         } catch (e: DataAccessException) {
-            noProjects(e)
+            unreadable(e, empty)
         } catch (e: TransactionException) {
-            noProjects(e)
+            unreadable(e, empty)
         }
-        attributes.setAttribute(FOUND, found, RequestAttributes.SCOPE_REQUEST)
+        attributes.setAttribute(name, found, RequestAttributes.SCOPE_REQUEST)
         return found
     }
 
@@ -72,9 +82,9 @@ class LayoutInfo(
 
     private fun isUnder(href: String): Boolean = path == href || path.startsWith("$href/")
 
-    private fun noProjects(e: Exception): List<Project> {
-        log.warn("메뉴에 보여 줄 프로젝트를 읽지 못했다", e)
-        return emptyList()
+    private fun <T> unreadable(e: Exception, empty: T): T {
+        log.warn("메뉴에 보여 줄 것을 읽지 못했다", e)
+        return empty
     }
 
     companion object {
@@ -82,14 +92,19 @@ class LayoutInfo(
         private const val PROJECTS = "projects"
         private val PROJECT_PAGES: List<String> = listOf("/ui/projects", "/ui/migration", "/ui/installations")
         private val FOUND: String = "${LayoutInfo::class.java.name}.projects"
+        private val INBOX: String = "${LayoutInfo::class.java.name}.inbox"
+        private const val MAX_COUNT = 99
         private val MENU: List<MenuItem> = listOf(
-            MenuItem(PROJECTS, "Projects", "/ui/projects"), MenuItem("tasks", "Tasks", "/ui/tasks"),
+            MenuItem(PROJECTS, "Projects", "/ui/projects"), MenuItem("inbox", "Inbox", InboxPage.PATH), MenuItem("tasks", "Tasks", "/ui/tasks"),
             MenuItem("analyses", "Analyses", "/ui/analyses"), MenuItem("agents", "Agents", "/ui/agents"),
         )
 
-        // 이번 요청의 메뉴에는 프로젝트를 읽지 않는다.
-        fun skipProjects() {
-            RequestContextHolder.getRequestAttributes()?.setAttribute(FOUND, emptyList<Project>(), RequestAttributes.SCOPE_REQUEST)
+        // 이번 요청의 메뉴에는 DB에서 읽는 것을 넣지 않는다.
+        fun skipReads() {
+            RequestContextHolder.getRequestAttributes()?.apply {
+                setAttribute(FOUND, emptyList<Project>(), RequestAttributes.SCOPE_REQUEST)
+                setAttribute(INBOX, 0, RequestAttributes.SCOPE_REQUEST)
+            }
         }
     }
 }

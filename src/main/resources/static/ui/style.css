@@ -119,6 +119,8 @@ h2 { margin: 0; font-size: 18px; font-weight: 660; letter-spacing: -.03em; line-
 .menu a { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 11px; color: var(--sub); border-radius: 8px; }
 .menu a:hover, .menu a[aria-current] { background: var(--side-on); }
 .menu a[aria-current] { color: var(--text); font-weight: 640; }
+#inbox-count { margin-left: auto; padding: 1px 7px; font-size: 12px; font-weight: 640; line-height: 18px; color: var(--warning); background: var(--warning-bg); border-radius: 9px; }
+#inbox-count:empty { display: none; }
 .places { margin-top: 26px; }
 .places h2 { margin: 0 11px 6px; font-size: 12px; font-weight: 550; letter-spacing: 0; color: var(--muted); }
 .places a { gap: 4px; padding: 7px 11px; font-size: 13.5px; }
@@ -233,6 +235,19 @@ h1 .number, h2 .number { font-size: .72em; }
 .pr { min-width: 9.5em; font-size: 13px; }
 .pr a { margin-right: 6px; white-space: nowrap; }
 .act form { margin: 0; }
+.act .actions { margin: 0; }
+/* 묶음마다 표가 따로여도 칸이 나란하게 폭을 정한다. */
+.inbox { table-layout: fixed; }
+.inbox .project > * { max-width: 100%; }
+.inbox th:nth-child(2) { width: 150px; }
+.inbox th:nth-child(3) { width: 176px; }
+.inbox th:nth-child(4) { width: 92px; }
+.inbox th:nth-child(5) { width: 196px; }
+.inbox :is(th, td):nth-child(n+3) { padding-left: 0; padding-right: 10px; }
+.inbox .state { white-space: normal; }
+/* Inbox의 질문마다 어느 프로젝트의 어떤 이슈인지. */
+.question + .question { margin-top: 20px; }
+.question .from { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; }
 .work li + li, .work ul:not(:empty) + form { margin-top: 6px; }
 .work form { margin: 0; }
 .pages { display: flex; gap: 8px; margin-top: 14px; }
@@ -389,6 +404,28 @@ ol.choices { list-style: decimal; }
 .actions.row { margin: 16px 0 0; }
 .after { margin: 16px 0 0; }
 
+/* 지시 하나를 적는 칸과 그 Goal의 화면. */
+.ask h2 { margin-bottom: 10px; }
+.ask .box > textarea { max-width: none; margin: 0; padding: 11px 14px; font-size: 15px; resize: vertical; }
+.ask-foot { display: flex; align-items: flex-start; gap: 10px 22px; margin-top: 14px; }
+.ask-foot button { flex: none; min-width: 92px; padding: 9px 20px; font-size: 14px; }
+.ask-foot ul { margin: 0; }
+.ask-foot li + li { margin-top: 3px; }
+.ask .blocked { padding: 0; border: 0; margin: 12px 0 0; color: var(--text); }
+summary.button { list-style: none; }
+summary.button::-webkit-details-marker { display: none; }
+.confirm { position: relative; margin-left: auto; }
+.confirm .box { position: absolute; z-index: 2; top: calc(100% + 6px); right: 0; width: min(330px, calc(100vw - 32px)); box-shadow: 0 8px 28px rgb(30 30 20 / .16); }
+.confirm .box p { margin: 0 0 12px; }
+#now .empty { padding: 14px 18px; }
+#now .empty > p:last-child { margin: 0; }
+#issues .scope { display: inline-block; }
+.facts .hint { margin: 2px 0 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.stats { display: flex; flex-wrap: wrap; gap: 14px 36px; margin: 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 11px; }
+.stats dt { font-size: 12px; color: var(--muted); }
+.stats dd { margin: 0; font-size: 18px; font-weight: 640; letter-spacing: -.02em; }
+
 /* 메뉴를 위로 올린다. 프로젝트의 목록은 첫 화면의 카드로 대신한다. */
 @media (max-width: 900px) {
   body { display: block; }
@@ -397,6 +434,7 @@ ol.choices { list-style: decimal; }
   .brand { padding: 11px 0; font-size: 18px; }
   .menu { flex-flow: row; order: 1; width: calc(100% + 16px); margin: 0 -8px; padding-bottom: 8px; overflow-x: auto; scrollbar-width: none; }
   .menu a { flex: none; gap: 7px; padding: 9px 10px; font-size: 13.5px; }
+  #inbox-count { margin-left: 0; }
   .places { display: none; }
   .account { margin: 0 0 0 auto; padding: 0; border: 0; }
 }
@@ -415,6 +453,7 @@ ol.choices { list-style: decimal; }
   .tasks .what { width: 100%; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
+  .tasks .act { width: 100%; }
 }
 
 @media (max-width: 720px) {
@@ -427,4 +466,43 @@ ol.choices { list-style: decimal; }
   .sections { flex-wrap: wrap; gap: 0 18px; }
   .sections a { padding: 7px 1px 8px; margin: 0; }
   .pair { grid-template-columns: 1fr; }
+  .ask-foot { flex-direction: column; }
+  .ask-foot button { width: 100%; }
+  /* 버튼이 왼쪽에 와도 화면 밖으로 나가지 않게 제목의 폭에 맞춘다. */
+  .title:has(.confirm) { position: relative; }
+  .confirm { position: static; margin-left: 0; }
+  .confirm .box { left: 0; width: auto; }
+}
+
+/* 작업 상세. 지금 필요한 것(now)이 먼저고, 넓으면 짧은 사실을 오른쪽에 둔다. */
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; }
+.lead > section + section { margin-top: 28px; }
+.detail .facts { margin: 0; }
+.detail .facts dt { flex-basis: 6.5em; }
+.detail .facts dd .badge { margin: 0 4px 2px 0; }
+.now { padding: 18px 20px; background: var(--tone-bg); border-left: 4px solid var(--tone); border-radius: 11px; }
+.now::before { content: none; }
+.now > h2 { margin-bottom: 8px; }
+.now > :last-child { margin-bottom: 0; }
+.now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
+.now ul { margin-bottom: 8px; }
+.now p.go { margin-top: 14px; }
+/* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */
+.now .box { padding: 0; background: none; border: 0; }
+.now .box .line, .now .box .muted, .now .box .hint { color: var(--sub); }
+.now form + form { margin-top: 20px; }
+.flow { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.flow li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.flow .note { font-size: 13px; color: var(--muted); }
+.flow [aria-current] .note { font-weight: 580; color: var(--text); }
+.flow .todo .badge { color: var(--muted); background: none; }
+@container (min-width: 620px) {
+  .flow { flex-wrap: nowrap; gap: 0; }
+  .flow li { flex: 1; flex-wrap: wrap; align-content: flex-start; gap: 4px 0; padding-right: 8px; }
+  .flow li:last-child { flex: none; padding: 0; }
+  .flow li:not(:last-child)::after { content: ""; flex: 1; height: 1px; margin-left: 8px; background: var(--field); }
+  .flow .note { order: 1; flex: 0 0 100%; padding-left: 2px; }
+}
+@container (min-width: 900px) {
+  .detail { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 }

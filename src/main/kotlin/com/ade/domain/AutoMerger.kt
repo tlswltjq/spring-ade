@@ -129,7 +129,7 @@ class AutoMerger(
         if (base.behind > 0) return updateBranch(this)
         when (ciRuns.readPushStatus(repository, task.baseBranch, base.baseCommit)) {
             CiStatus.RUNNING -> return Step.Wait("기준 branch의 CI가 끝나기를 기다립니다.", first = true)
-            CiStatus.FAILED -> return Step.Wait("기준 branch의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다.", first = true)
+            CiStatus.FAILED -> return Step.Wait(AutoMergeState.BASE_FAILED, first = true)
             CiStatus.PASSED, CiStatus.STOPPED -> {}
             // 방금 병합한 commit의 CI가 아직 시작하지 않았을 수 있다. 실패할 것 위에 하나를 더 얹지 않는다.
             null -> if (autoMergeRepository.isWatching(projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) return Step.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true)

@@ -15,6 +15,7 @@ class TaskRetrier(
     private val taskSequencer: TaskSequencer,
     private val taskRepository: TaskRepository,
     private val goalRepository: GoalRepository,
+    private val goalGate: GoalGate,
 ) {
     // 동시에 여러 번 와도 하나만 옮긴다. TaskMover가 DB의 상태를 보고 옮긴다.
     // leavesGoal은 사람이 다시 맡겼다는 뜻이다. Goal이 끝났거나 멈췄으면 거기서 빼, 따로 맡긴 작업으로 한다. 서버가 다시 시키는 것이면 받지 않는다.
@@ -48,14 +49,9 @@ class TaskRetrier(
     // 할 수 없으면 TaskNotRetryableException이고, 앞에서 바꾼 것은 되돌아간다.
     private fun requireGoal(task: Task, goalId: GoalId, leavesGoal: Boolean) {
         val goal: Goal? = goalRepository.lock(goalId)
-        val isEnded: Boolean = goal == null || goal.status.isEnded
         when {
-            // 지난 바퀴를 다시 나누면 이미 나눈 이슈와 겹친다.
-            task.kind == TaskKind.PLAN -> if (isEnded || !decides(task, goal?.round)) throw TaskNotRetryableException()
-            isEnded -> if (leavesGoal) taskRepository.leaveGoal(task.id) else throw TaskNotRetryableException()
+            task.kind == TaskKind.PLAN -> if (goalGate.isPlanOver(task, goal)) throw TaskNotRetryableException()
+            goal == null || goal.status.isEnded -> if (leavesGoal) taskRepository.leaveGoal(task.id) else throw TaskNotRetryableException()
         }
     }
-
-    // 그 바퀴를 정할 작업이고 아직 정하지 않았는지.
-    private fun decides(task: Task, round: Int?): Boolean = goalRepository.findRound(task.id)?.let { it.awaitsPlan && it.number == round } == true
 }

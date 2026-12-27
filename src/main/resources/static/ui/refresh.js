@@ -1,4 +1,4 @@
-// 5초마다 같은 주소를 다시 읽어 main만 바꾼다. 이 파일이 없어도 화면과 버튼은 된다.
+// 5초마다 같은 주소를 다시 읽어 main과 메뉴의 할 일의 수만 바꾼다. 이 파일이 없어도 화면과 버튼은 된다.
 const INTERVAL = 5000;
 const TIMEOUT = 15000;
 const status = document.getElementById('refresh-status');
@@ -7,26 +7,36 @@ let running = false;
 
 // 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 맡기기"가 올 수 있다.
 // 칸을 고르거나 고친 뒤에도 바꾸지 않는다. 적은 것이 사라진다(hasChanged는 form.js에 있다).
+// 누르다 만 버튼에도 초점이 남으므로 keyboard로 고른 것(:focus-visible)만 본다. link는 새 tab에서 연 뒤에도 초점이 남아, 초점으로는 보지 않는다. 손가락으로 누르는 기기에서는 누른 뒤에도 :hover가 남는다.
+const HOVER = matchMedia('(hover: hover)').matches ? ':hover, ' : '';
+const PRESSING = `main button:is(${HOVER}:focus-visible, :active), main .button:is(${HOVER}:active), main :is(input, textarea, select):focus`;
 const busy = () =>
   !document.getSelection().isCollapsed ||
-  document.querySelector('main button:is(:hover, :focus, :active), main :is(input, textarea, select):focus') !== null ||
+  document.querySelector(PRESSING) !== null ||
   hasChanged(document.querySelector('main'));
 
 async function refresh() {
-  // 앞의 것이 아직 오지 않았거나 보이지 않으면 쉰다.
-  if (running || document.hidden || busy()) return;
+  // 앞의 것이 아직 오지 않았거나 보이지 않으면 쉰다. 적는 중에도 메뉴의 수는 바꾼다.
+  if (running || document.hidden) return;
   running = true;
   try {
     const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT) });
     // 로그인이 끝나 로그인하는 화면으로 옮겨졌다.
-    if (response.redirected) return location.reload();
+    if (response.redirected) {
+      if (busy()) status.textContent = '로그인이 끝났습니다. 적던 것은 복사해 두고 다시 로그인해 주세요.';
+      else location.reload();
+      return;
+    }
     if (!response.ok) throw new Error(response.status);
-    const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('main');
-    // 읽는 사이에 시작했을 수 있다. 다음 차례에 다시 읽는다.
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const next = page.querySelector('main');
+    const count = document.getElementById('inbox-count');
+    if (count) count.textContent = page.getElementById('inbox-count')?.textContent ?? '';
+    // 닿았으므로 앞에서 닿지 않는다고 적은 것은 지운다.
+    status.textContent = '';
     if (busy()) return;
     replace(document.querySelector('main'), next);
     updatedAt = new Date();
-    status.textContent = '';
   } catch {
     status.textContent = `서버에 닿지 않습니다. ${updatedAt.toLocaleTimeString('ko-KR')}의 내용입니다.`;
   } finally {
@@ -43,14 +53,44 @@ function replace(current, next) {
   if (withoutTokens(current) === withoutTokens(next)) return copyTokens(current, next);
   const focused = document.activeElement?.id;
   const scrolled = [...current.querySelectorAll('[id]')].filter(it => it.scrollTop || it.scrollLeft).map(it => [it.id, it.scrollTop, it.scrollLeft]);
+  // 위에 줄이 늘거나 줄어도 읽던 곳이 밀리지 않게, 바꾼 뒤에도 같은 높이에 둔다. 맨 위를 보고 있으면 새 것이 보이게 그대로 둔다.
+  const anchor = scrollY > 0 ? anchorOf(current, next) : undefined;
+  const top = anchor?.getBoundingClientRect().top;
   current.replaceWith(next);
+  if (anchor) scrollBy(0, document.getElementById(anchor.id).getBoundingClientRect().top - top);
   for (const [id, top, left] of scrolled) document.getElementById(id)?.scrollTo(left, top);
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
 
-// 로그인이 있는 서버의 form에는 CSRF token이 숨어 있다. 같은 token이라도 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
-const TOKENS = 'input[name=_csrf]';
-const withoutTokens = main => main.innerHTML.replaceAll(/(name="_csrf" value=")[^"]*/g, '$1');
+// 지금 보이는 것부터 아래로, 바꾼 뒤에도 제자리에 있는 것 가운데 첫 번째. 다른 자리로 옮겨 간 줄을 따라가면 화면이 튄다.
+function anchorOf(current, next) {
+  const places = new Map([...next.querySelectorAll('[id]')].map((it, index) => [it.id, index]));
+  const kept = unmoved([...current.querySelectorAll('[id]')].filter(it => places.has(it.id)), it => places.get(it.id));
+  const shown = kept.filter(it => it.getBoundingClientRect().bottom > 0);
+  // 위로 넘어간 것은 안에 id가 있는 것이 없을 때만 본다. 긴 묶음의 시작은 읽던 곳이 아니다.
+  return shown.find(it => it.getBoundingClientRect().top >= 0 || !shown.some(other => other !== it && it.contains(other)));
+}
+
+// 서로의 순서가 그대로인 것을 가장 많이 남긴다. 빠진 것이 자리를 옮긴 것이다. 보이지 않는 위쪽까지 함께 보아야 맨 위로 올라간 줄을 알 수 있다.
+function unmoved(items, placeOf) {
+  const lengths = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    lengths[i] = 1;
+    for (let j = i + 1; j < items.length; j++) if (placeOf(items[j]) > placeOf(items[i])) lengths[i] = Math.max(lengths[i], lengths[j] + 1);
+  }
+  let left = Math.max(...lengths);
+  let last = -1;
+  return items.filter((it, index) => {
+    if (lengths[index] !== left || placeOf(it) < last) return false;
+    last = placeOf(it);
+    left--;
+    return true;
+  });
+}
+
+// 로그인이 있는 서버의 form에는 CSRF token이, 일을 맡기는 form에는 한 번만 접수하게 하는 key가 숨어 있다. 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
+const TOKENS = 'input[type=hidden]:is([name=_csrf], [name=key])';
+const withoutTokens = main => main.innerHTML.replaceAll(/(name="(?:_csrf|key)" value=")[^"]*/g, '$1');
 function copyTokens(current, next) {
   const tokens = next.querySelectorAll(TOKENS);
   current.querySelectorAll(TOKENS).forEach((input, index) => { input.value = tokens[index].value; });

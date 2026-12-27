@@ -2,7 +2,9 @@ package com.ade.api.ui
 
 import com.ade.ConditionalOnAppMode
 import com.ade.application.ArchiveProject
+import com.ade.application.GetGoalBoard
 import com.ade.application.GetInstallations
+import com.ade.application.GetOngoingGoals
 import com.ade.application.GetOngoingTasks
 import com.ade.application.GetProjectBoard
 import com.ade.application.GetProjectOverview
@@ -37,8 +39,10 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 class ProjectPageController(
     private val getProjectBoard: GetProjectBoard,
     private val getOngoingTasks: GetOngoingTasks,
+    private val getOngoingGoals: GetOngoingGoals,
     private val getProjectOverview: GetProjectOverview,
     private val getProjectSetup: GetProjectSetup,
+    private val getGoalBoard: GetGoalBoard,
     private val getInstallations: GetInstallations,
     private val getRepositoryCandidates: GetRepositoryCandidates,
     private val registerProject: RegisterProject,
@@ -53,7 +57,7 @@ class ProjectPageController(
 ) {
     @GetMapping("/ui/projects")
     fun list(viewer: Viewer, model: Model): String {
-        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), getOngoingTasks.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty(), gitHubSite, Times(clock)))
+        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), getOngoingTasks.execute(viewer), getOngoingGoals.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty(), gitHubSite, Times(clock)))
         return "ui/projects"
     }
 
@@ -95,7 +99,7 @@ class ProjectPageController(
     // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
     @GetMapping("/ui/projects/{id}")
     fun show(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
-        model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, ProjectId(id)), getProjectSetup.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
+        model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, ProjectId(id)), getProjectSetup.execute(viewer, ProjectId(id)), getGoalBoard.execute(viewer, ProjectId(id)), GoalInput(), gitHubSite, Times(clock)))
         model.addAttribute("error", ProjectRejection.find(error))
         return "ui/project"
     }

@@ -80,6 +80,9 @@ class TaskNotRetryableException : RuntimeException()
 // push를 시작했거나 이미 끝난 작업은 취소할 수 없다.
 class TaskNotCancelableException : RuntimeException()
 
+// 실패한 작업만 그만둘 수 있다. 하고 있는 작업은 취소한다.
+class TaskNotDismissibleException : RuntimeException()
+
 // 다시 맡기려는 작업과 같은 저장소, 이슈, 범위에 다른 작업이 진행 중이다.
 class AnotherTaskActiveException : RuntimeException()
 

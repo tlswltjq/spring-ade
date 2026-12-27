@@ -67,6 +67,9 @@
         <h3><a class="cover" th:id="${project.id}" th:href="${project.href}" th:text="${project.name}">owner/name</a></h3>
         <p class="meta"><span class="badge small" th:classappend="|tone-${project.badge.tone}|" th:text="${project.badge.label}">Active</span> <span class="tag" th:text="${project.visibility}">Private</span></p>
         <p class="line" th:if="${project.note != null}" th:text="${project.note}">설정을 확인해야 일을 맡습니다.</p>
+        <p class="line" th:if="${project.goal != null}"><a th:id="|${project.id}-goal|" th:href="${project.goal.href}" th:text="${project.goal.title}">로그인에 실패하면 이유를 보여 준다</a></p>
+        <!--/* line은 두 줄까지만 보인다. 그 안에 두면 제목이 길 때 단계가 보이지 않는다. */-->
+        <p class="meta" th:if="${project.goal != null}"><span class="badge small" th:classappend="|tone-${project.goal.badge.tone}|" th:text="${project.goal.badge.label}">Running</span></p>
         <ul class="counts">
           <li th:each="cell : ${project.cells}" th:unless="${cell.count == 0}"><a th:id="|${project.id}-${cell.key}|" th:href="${cell.href}" th:classappend="|tone-${cell.tone}|"><span class="label" th:text="${cell.label}">Running</span> <strong th:text="${cell.count}">1</strong></a></li>
           <li class="muted" th:if="${project.idle}">No open tasks</li>

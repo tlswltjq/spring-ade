@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Inbox', true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.InboxPage"*/-->
+<main>
+  <h1>Inbox</h1>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" href="/ui/inbox">Close</a></p>
+  <section class="empty" th:if="${page.isEmpty}">
+    <h2>할 일이 없습니다</h2>
+    <p>답할 질문, 고를 제안, 실패한 작업, 검토할 PR이 생기면 여기에 모입니다.</p>
+  </section>
+
+  <section th:unless="${page.questions.isEmpty()}" aria-labelledby="questions">
+    <div class="list-head"><h2 id="questions">Questions</h2> <span class="count" th:text="${page.questionCount}">2</span></div>
+    <div class="question" th:each="item : ${page.questions}">
+      <p class="from">
+        <th:block th:replace="~{::place(|inquiry-${item.card.id}|, ${item.place})}"></th:block>
+        <a th:id="|inquiry-${item.card.id}-task|" th:if="${item.issue != null}" th:href="${item.card.taskHref ?: item.card.issueHref}" th:text="|${item.issue}${item.title != null ? ' ' + item.title : ''}|">#12 로그인 고치기</a>
+        <a th:id="|inquiry-${item.card.id}-goal|" th:if="${item.card.goalHref != null}" th:href="${item.card.goalHref}">View goal</a>
+      </p>
+      <th:block th:replace="~{ui/inquiry :: card(${item.card})}"></th:block>
+    </div>
+    <p class="after muted" th:if="${page.hasMoreQuestions}">오래 기다린 것부터 50개까지 보입니다.</p>
+  </section>
+
+  <section th:each="group : ${page.groups}" th:attr="aria-labelledby=${group.key}">
+    <div class="list-head"><h2 th:id="${group.key}" th:text="${group.label}">Stopped</h2> <span class="count" th:text="${group.count}">3</span></div>
+    <table class="tasks inbox">
+      <thead><tr><th scope="col">Item</th><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Since</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+      <tr th:each="row : ${group.rows}">
+        <td class="what">
+          <a class="issue cover" th:id="${row.id}" th:href="${row.href}"><span class="number" th:if="${row.number != null}" th:text="${row.number}">#12</span><th:block th:if="${row.title != null}"> <span class="name" th:text="${row.title}">로그인 고치기</span></th:block></a>
+          <span class="scope" th:if="${row.scope != null}" th:text="${row.scope}">auth</span>
+          <span class="line" th:if="${row.line != null}" th:text="${row.line}">지시</span>
+          <span class="line note" th:if="${row.note != null}" th:text="${row.note}">이유</span>
+        </td>
+        <td class="project"><th:block th:replace="~{::place(${row.id}, ${row.place})}"></th:block></td>
+        <td class="state"><th:block th:each="badge : ${row.badges}"><span class="badge" th:classappend="|tone-${badge.tone}|" th:text="${badge.label}">Failed</span> </th:block></td>
+        <td class="when"><time th:title="${row.since.full}" th:text="${row.since.text}">방금</time></td>
+        <td class="act"><div class="actions"><th:block th:each="action : ${row.actions}">
+          <form method="post" th:if="${action.sends}" th:action="${action.href}"><input type="hidden" name="back" value="/ui/inbox"><button th:id="|${row.id}-${action.key}|" th:attr="aria-describedby=${row.id}" th:text="${action.label}">Retry</button></form>
+          <a class="button" th:unless="${action.sends}" th:id="|${row.id}-${action.key}|" th:attr="aria-describedby=${row.id}" th:href="${action.href}" th:target="${action.external} ? '_blank'" th:rel="${action.external} ? 'noreferrer'"><span th:text="${action.label}">Review</span></a>
+        </th:block></div></td>
+      </tr>
+      </tbody>
+    </table>
+    <p class="after muted" th:if="${group.hasMore}">오래 기다린 것부터 50개까지 보입니다.</p>
+  </section>
+
+  <th:block th:remove="all"><th:block th:fragment="place(id, place)"><a class="mark" th:if="${place.mark != null}" th:id="|${id}-project|" th:classappend="|hue-${place.mark.hue}|" th:href="${place.mark.href}" th:title="${place.mark.fullName}" th:text="${place.mark.name}">name</a><span th:if="${place.mark == null}" th:text="${place.repo}">owner/name</span></th:block></th:block>
+</main>
+</body>
+</html>

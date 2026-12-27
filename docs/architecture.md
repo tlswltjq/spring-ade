@@ -63,6 +63,7 @@ stateDiagram-v2
     QUEUED --> CANCELED
     RUNNING --> CANCELED
     FAILED --> QUEUED: retry, PR에 댓글로 시켰다
+    FAILED --> CANCELED: 다시 맡기지 않기로 했다
     CANCELED --> QUEUED: retry, PR에 댓글로 시켰다
 ```
 
@@ -421,6 +422,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 모델, 역할, 도구, 시간과 금액의 상한 | 화면의 `/ui/agents`, 또는 `PUT /agents/<이름>` | 화면에는 지금의 값이 채워져 있다. API에서 적지 않은 값은 앞의 버전이 아니라 기본값이 되므로, 바꾸지 않을 값도 모두 다시 적는다 |
 | agent에게 하는 말 | `PromptWriter` | `PromptWriterTest` |
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
+| 지시를 적는 칸, Goal의 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
 | 모델의 가격 | `application.yml`의 `ade.model-prices` | 가격이 틀리면 예산도 틀린다. Claude Code는 스스로 계산하므로 해당하지 않는다 |
 | 어떤 구독부터 쓸지 | `ResourceChooser` | 고른 이유의 문장은 `ResourceReserver.describe`에 있다. `./gradlew allocationReport`로 앞뒤를 비교한다 |
 | 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |

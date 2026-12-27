@@ -6,6 +6,7 @@ import com.ade.TestLogin
 import com.ade.TestProjects
 import com.ade.application.RegisterAgent
 import com.ade.domain.AgentRuntime
+import com.ade.domain.AutoMergeState
 import com.ade.domain.Check
 import com.ade.domain.GitHubInstallation
 import com.ade.domain.GitHubRepository
@@ -108,12 +109,12 @@ class ProjectPageTest(
         projects.create(viewer, ProjectState.PAUSED, "octo/<b>blog</b>")
         projects.create(projects.viewer(), name = "secret/vault")
         // 테스트의 프로젝트는 등록한 때가 모두 같아 차례가 정해져 있지 않다.
-        fun menu(selected: String): Set<Pair<String, Boolean>> = setOf("Projects", "Tasks", "Analyses", "Agents", "shop", "<b>blog</b>").map { it to (it == selected) }.toSet()
-        fun shown(path: String): Set<Pair<String, Boolean>> = client.get(path).menu.also { assertEquals(6, it.size, path) }.toSet()
+        fun menu(selected: String): Set<Pair<String, Boolean>> = setOf("Projects", "Inbox", "Tasks", "Analyses", "Agents", "shop", "<b>blog</b>").map { it to (it == selected) }.toSet()
+        fun shown(path: String): Set<Pair<String, Boolean>> = client.get(path).menu.also { assertEquals(7, it.size, path) }.toSet()
 
         val home: Page = client.get("/ui/projects")
         assertEquals(menu("Projects"), shown("/ui/projects"))
-        assertEquals(listOf("Projects", "Tasks", "Analyses", "Agents"), home.menu.take(4).map { it.first })
+        assertEquals(listOf("Projects", "Inbox", "Tasks", "Analyses", "Agents"), home.menu.take(5).map { it.first })
         assertFalse("vault" in home.html || "<b>" in home.html)
         assertTrue("href=\"/ui/projects/${shop.id.value}\"" in home.html.substringBefore("</header>"))
         // 프로젝트의 화면이면 어느 tab이든 그 프로젝트를 고른 것이다.
@@ -600,6 +601,45 @@ class ProjectPageTest(
         assertTrue("꺼져 있습니다." in client.get(url).text)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
+    }
+
+    @Test
+    @DisplayName("프로젝트가 일을 맡지 않거나 자동 병합이 사람을 기다리면 작업의 화면이 그렇게 말한다. 거절될 버튼은 보이지 않는다")
+    fun explainsHeldTasks() {
+        val project: Project = projects.create(viewer)
+        val failed: String = projects.insertTask(project, "FAILED", issue = 1)
+        val opened: String = projects.insertTask(project, "PR_OPENED", issue = 2).also { pullRequest(it, 7, "OPEN") }
+        fun show(task: String): Page = client.get("/ui/tasks/$task")
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'WAITING', 'c', utc_timestamp(6), ?, 1, utc_timestamp(6))").params(opened, AutoMergeState.BASE_FAILED).update()
+
+        jdbcClient.sql(
+            "insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+        ).param(project.id.value).update()
+
+        assertTrue("기준 branch의 CI를 고쳐 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
+        jdbcClient.sql("update auto_merge set reason = '앞의 PR을 기다립니다.'").update()
+        assertTrue("ADE가 병합할 PR입니다" in show(opened).text)
+        jdbcClient.sql("update auto_merge set updated_at = utc_timestamp(6) - interval 2 hour").update()
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 2 hour where id = ?").param(opened).update()
+        assertTrue("한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다." in show(opened).text, show(opened).text)
+
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        assertTrue("프로젝트를 멈춰 두어 Retry를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
+        assertTrue("PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
+        jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
+        assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
+
+        val pushed: String = projects.insertTask(project, "PUSHED", issue = 3)
+        assertTrue("PR을 열지 못하고 있습니다" in show(pushed).text && "지금 할 일은 없습니다." !in show(pushed).text, show(pushed).text)
+
+        // 병합한 뒤의 실패는 되돌리는 PR로 이어진다. GitHub에서 다시 읽기 전이라 PR이 아직 열려 있어도 병합한 것이다.
+        jdbcClient.sql("update project set state = 'READY', blocked_reason = null where id = ?").param(project.id.value).update()
+        jdbcClient.sql("update auto_merge set status = 'MERGED', reason = null, after_status = 'WATCHING'").update()
+        assertTrue("PR이 병합되어 끝났습니다" in show(opened).text && "In review" !in show(opened).text, show(opened).text)
+        jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/${project.repository.name}/pull/9'").update()
+        assertEquals("https://github.com/${project.repository.name}/pull/9", show(opened).href("review"))
+        jdbcClient.sql("update auto_merge set revert_url = null, revert_failure = '충돌해 되돌리지 못했습니다.'").update()
+        assertTrue("되돌리는 PR은 열지 않았습니다. 충돌해 되돌리지 못했습니다." in show(opened).text, show(opened).text)
     }
 
     @Test
