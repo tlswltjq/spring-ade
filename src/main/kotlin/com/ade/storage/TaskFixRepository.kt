@@ -29,9 +29,11 @@ class TaskFixRepository(
                 requestAuthor = request?.author,
                 requestRemarks = request?.remarks?.joinToString("\n"),
                 requestText = request?.text,
+                reviewer = (fix.cause as? FixCause.MergeReview)?.reviewer,
                 createdAt = fix.createdAt,
                 result = fix.result?.name,
                 finishedAt = fix.finishedAt,
+                report = fix.report,
             ),
         )
         entityManager.flush()
@@ -40,10 +42,11 @@ class TaskFixRepository(
     // 그 작업의 고치기. 번호 순서다.
     fun findAll(id: TaskId): List<TaskFix> = taskFixJpaRepository.findByIdTaskIdOrderByIdFixNumber(id.value).map { it.toDomain() }
 
-    fun finish(id: TaskId, number: Int, result: FixResult, finishedAt: Instant) {
+    fun finish(id: TaskId, number: Int, result: FixResult, finishedAt: Instant, report: String? = null) {
         val entity: TaskFixEntity = taskFixJpaRepository.findById(TaskFixId(id.value, number)).orElseThrow()
         entity.result = result.name
         entity.finishedAt = finishedAt
+        entity.report = report
         entityManager.flush()
     }
 
@@ -51,8 +54,9 @@ class TaskFixRepository(
     private fun TaskFixEntity.cause(): FixCause = when (FixKind.valueOf(kind)) {
         FixKind.CI -> FixCause.CiFailure(checkNotNull(failedJobs), checkNotNull(failureLog))
         FixKind.REVIEW -> FixCause.ReviewRequest(checkNotNull(requestUrl), checkNotNull(requestAuthor), checkNotNull(requestRemarks).lines(), checkNotNull(requestText))
+        FixKind.MERGE_REVIEW -> FixCause.MergeReview(checkNotNull(reviewer))
     }
 
     private fun TaskFixEntity.toDomain() =
-        TaskFix(TaskId(id.taskId), id.fixNumber, headCommit, cause(), createdAt, result?.let { FixResult.valueOf(it) }, finishedAt)
+        TaskFix(TaskId(id.taskId), id.fixNumber, headCommit, cause(), createdAt, result?.let { FixResult.valueOf(it) }, finishedAt, report)
 }

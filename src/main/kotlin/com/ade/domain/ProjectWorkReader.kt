@@ -19,6 +19,7 @@ class ProjectWorkReader(
     private val agentReader: AgentReader,
     private val agentResources: AgentResources,
     private val issueList: IssueList,
+    private val autoMergeReader: AutoMergeReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
@@ -69,16 +70,16 @@ class ProjectWorkReader(
     private fun readPage(project: Project, stage: TaskStage?, page: Int, find: (Int, Long) -> List<TaskId>): ProjectTasks {
         // 다음 쪽이 있는지 알려고 하나 더 읽는다.
         val ids: List<TaskId> = find(ProjectTasks.PAGE_SIZE + 1, page.toLong() * ProjectTasks.PAGE_SIZE)
-        return ProjectTasks(summarize(listOf(project)).single(), stage, summaries(ids.take(ProjectTasks.PAGE_SIZE)), page, hasNext = ids.size > ProjectTasks.PAGE_SIZE)
+        return ProjectTasks(summarize(listOf(project)).single(), stage, summaries(ids.take(ProjectTasks.PAGE_SIZE), autoMergeReader.findAll(project, ids)), page, hasNext = ids.size > ProjectTasks.PAGE_SIZE)
     }
 
     private fun tasksOf(project: Project, numbers: List<Int>): List<TaskSummary> = summaries(projectWorkRepository.findTasksOf(project.id, numbers))
 
-    private fun summaries(ids: List<TaskId>): List<TaskSummary> {
+    private fun summaries(ids: List<TaskId>, autoMerges: Map<TaskId, AutoMergeState> = emptyMap()): List<TaskSummary> {
         val tasks: Map<TaskId, Task> = taskRepository.findAll(ids).associateBy { it.id }
         val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(ids).associateBy { it.taskId }
         val blockers: Map<TaskId, PriorTask> = priorTaskReader.findBlockers(ids.map { tasks.getValue(it) })
-        return ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], blockers[it]) }
+        return ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], blockers[it], autoMerges[it]) }
     }
 
     private fun readiness(project: Project, work: AgentWork): WorkReadiness {

@@ -41,6 +41,7 @@
           <span class="badge" th:if="${task.pullRequest.link.ci != null}" th:classappend="|tone-${task.pullRequest.link.ci.tone}|" th:text="${task.pullRequest.link.ci.label}">CI 통과</span>
           <span class="badge" th:if="${task.pullRequest.link.conflict != null}" th:classappend="|tone-${task.pullRequest.link.conflict.tone}|" th:text="${task.pullRequest.link.conflict.label}">충돌</span>
           <span class="line" th:text="${task.pullRequest.summary}">2일 전 열었습니다.</span>
+          <span class="line" id="auto-merge" th:if="${task.pullRequest.autoMerge != null}" th:text="${task.pullRequest.autoMerge}">직접 봐 주세요: 바뀐 줄이 많습니다.</span>
         </dd>
       </div>
       <div th:if="${task.total != null}">
@@ -55,7 +56,7 @@
   </section>
 
   <section th:unless="${task.fixes.isEmpty()}">
-    <h2>PR을 고친 기록</h2>
+    <h2>PR을 고치거나 리뷰한 기록</h2>
     <ul>
       <li th:each="fix : ${task.fixes}">
         <span th:text="${fix.label}">CI 실패 고치기</span><th:block th:if="${fix.href != null}"> (<a th:id="|fix-${fix.number}-request|" th:href="${fix.href}" target="_blank" rel="noreferrer">시킨 댓글</a>)</th:block>.

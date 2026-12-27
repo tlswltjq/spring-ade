@@ -1,5 +1,6 @@
 package com.ade.application
 
+import com.ade.domain.AutoMergeReader
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
 import com.ade.domain.TaskDetail
@@ -12,7 +13,7 @@ import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록 조회.
+// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행 조회.
 @Service
 class GetTask(
     private val recordAccess: RecordAccess,
@@ -20,11 +21,12 @@ class GetTask(
     private val waitReader: WaitReader,
     private val pullRequestReader: PullRequestReader,
     private val taskFixReader: TaskFixReader,
+    private val autoMergeReader: AutoMergeReader,
 ) {
     @Transactional(readOnly = true)
     fun execute(id: TaskId, viewer: Viewer? = null): TaskDetail {
         recordAccess.requireVisible(viewer, id)
         val history: TaskHistory = taskReader.readHistory(id)
-        return TaskDetail(history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id))
+        return TaskDetail(history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task))
     }
 }

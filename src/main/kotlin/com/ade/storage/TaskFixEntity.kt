@@ -39,6 +39,9 @@ class TaskFixEntity(
     @Column(name = "request_text", columnDefinition = "mediumtext")
     val requestText: String?,
 
+    @Column(name = "reviewer", length = 50)
+    val reviewer: String?,
+
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant,
 
@@ -47,6 +50,9 @@ class TaskFixEntity(
 
     @Column(name = "finished_at")
     var finishedAt: Instant?,
+
+    @Column(name = "report", columnDefinition = "mediumtext")
+    var report: String?,
 ) {
     companion object {
         // failed_jobs column의 길이. 넘으면 잘라서 저장한다.

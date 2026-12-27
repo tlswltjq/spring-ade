@@ -14,6 +14,8 @@ class TaskFix(
     // 아직 끝나지 않았거나, 작업이 FAILED나 CANCELED로 끝났으면 없다.
     val result: FixResult?,
     val finishedAt: Instant?,
+    // 병합 전 리뷰에서 agent가 쓴 글이나, 끝내지 못한 이유. 다른 고치기에는 없다.
+    val report: String? = null,
 )
 
 // 왜 고치는지.
@@ -43,11 +45,18 @@ sealed class FixCause(
         // agent에 넘길 대화.
         val text: String,
     ) : FixCause(FixKind.REVIEW)
+
+    // 서버가 PR을 병합하기 전에 하는 리뷰(AutoMerger). PR을 고치지 않는다. agent가 파일을 바꿨어도 버린다.
+    class MergeReview(
+        // 리뷰할 에이전트. 다른 고치기와 달리 작업을 맡은 에이전트가 아니다.
+        val reviewer: String,
+    ) : FixCause(FixKind.MERGE_REVIEW)
 }
 
 enum class FixKind {
     CI,
     REVIEW,
+    MERGE_REVIEW,
 }
 
 enum class FixResult {
@@ -57,6 +66,10 @@ enum class FixResult {
     NO_CHANGES,
     // 고치기 전에 PR이 끝났거나, 사람이 commit을 더했다.
     DROPPED,
+    // 병합 전 리뷰가 병합해도 된다고 보았다.
+    APPROVED,
+    // 병합 전 리뷰가 사람에게 넘겼거나, 끝나지 못했다.
+    HELD,
 }
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).

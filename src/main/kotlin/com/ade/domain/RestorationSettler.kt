@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -17,6 +18,7 @@ class RestorationSettler(
     private val restorationRepository: RestorationRepository,
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
+    private val autoMergeRepository: AutoMergeRepository,
     private val fixFinisher: FixFinisher,
     private val issueReporter: IssueReporter,
     private val agentContainers: AgentContainers,
@@ -37,6 +39,8 @@ class RestorationSettler(
                 analysisRepository.reject(it.id, UNKNOWN, Instant.now(clock))
                 issueReporter.ended(it.id)
             }
+            // 백업한 뒤에 사람이 껐거나 좁혔을 수 있다. 다시 켜는 것은 사람이 한다.
+            autoMergeRepository.turnOffAll(Instant.now(clock))
             restorationRepository.markSettled(Instant.now(clock))
         }
         return true

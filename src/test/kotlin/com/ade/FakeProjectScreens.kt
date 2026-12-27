@@ -69,6 +69,10 @@ class FakeProjectScreens(
     @Volatile
     var suggestion: SettingsSuggestion? = null
 
+    // 작업을 맡는 에이전트로 등록된 것.
+    @Volatile
+    var taskAgents: List<String> = listOf("kotlin-backend")
+
     // 마지막으로 저장한 설정을 확인한 것.
     @Volatile
     var verification: ProjectVerification? = null
@@ -90,6 +94,7 @@ class FakeProjectScreens(
         hasNextCandidates = false
         registration = null
         suggestion = null
+        taskAgents = listOf("kotlin-backend")
         verification = null
         profiles = emptyMap()
         saved = null
@@ -118,7 +123,7 @@ class FakeProjectScreens(
         val project: Project = projectOf(it)
         ProjectSetup(
             project, project.activeRevisionId?.let { id -> projectRepository.findRevision(id) }, projectRepository.findLatestRevision(project.id), verification, profiles,
-            AgentRuntime("ade-agent"), taskAgents = listOf("kotlin-backend"), analysisAgents = listOf("analyst"),
+            AgentRuntime("ade-agent"), taskAgents, analysisAgents = listOf("analyst"),
         )
     }
 

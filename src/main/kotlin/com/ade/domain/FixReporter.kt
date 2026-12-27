@@ -19,7 +19,9 @@ class FixReporter(
     private val clock: Clock,
 ) {
     // 고친 것은 사람이 시켰을 때만 답한다. CI 실패를 고친 것은 commit에 있다. 그만둔 것은 PR이 끝났거나 새 commit에서 다시 하므로 답하지 않는다.
+    // 병합 전 리뷰의 답은 AutoMerger가 병합하거나 넘길 때 함께 알린다.
     fun finished(task: Task, fix: TaskFix, result: FixResult) {
+        if (fix.cause is FixCause.MergeReview) return
         if (result == FixResult.DROPPED || (result == FixResult.PUSHED && fix.cause is FixCause.CiFailure)) return
         append(task, pullRequestWriter.fixReport(fix, result, taskAttemptRepository.findAll(task.id).last().finalResponse))
     }

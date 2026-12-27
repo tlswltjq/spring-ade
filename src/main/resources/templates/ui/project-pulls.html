@@ -15,6 +15,7 @@
       <td class="what">
         <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.pullRequest.link.href}" target="_blank" rel="noreferrer" th:text="|PR ${row.pullRequest.link.number}|">PR 1</a>
         <span class="line" th:text="${row.pullRequest.summary}">2일 전에 열었습니다.</span>
+        <span class="line" th:id="|${row.taskId}-auto-merge|" th:if="${row.pullRequest.autoMerge != null}" th:text="${row.pullRequest.autoMerge}">직접 봐 주세요: 바뀐 줄이 많습니다.</span>
       </td>
       <td class="pr" th:classappend="${row.pullRequest.link.ci == null and row.pullRequest.link.conflict == null} ? 'none'">
         <span class="badge small" th:if="${row.pullRequest.link.ci != null}" th:classappend="|tone-${row.pullRequest.link.ci.tone}|" th:text="${row.pullRequest.link.ci.label}">CI 통과</span>
