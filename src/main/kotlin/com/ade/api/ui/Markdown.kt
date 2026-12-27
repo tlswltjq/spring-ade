@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.Code
@@ -9,9 +10,11 @@ import org.commonmark.node.Heading
 import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.Link
+import org.commonmark.node.LinkReferenceDefinition
 import org.commonmark.node.Node
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.Text
+import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.NodeRenderer
 import org.commonmark.renderer.html.AttributeProvider
@@ -33,12 +36,17 @@ class RenderedText(
         private const val LONG_LENGTH = 1500
         private const val LONG_LINES = 30
         private const val EXCERPT_LENGTH = 160
+
+        // 빈 줄이 많아도 앞부분을 채울 만큼 넉넉히 읽는다.
+        private const val EXCERPT_SOURCE_LENGTH = 5000
         private val BLANKS = Regex("\\s+")
 
         fun of(source: String): RenderedText {
             val isLong: Boolean = source.length > LONG_LENGTH || source.lineSequence().count() > LONG_LINES
-            val start: String = source.take(EXCERPT_LENGTH * 2).trim().replace(BLANKS, " ")
-            val excerpt: String = if (start.length <= EXCERPT_LENGTH) start else start.take(EXCERPT_LENGTH).dropLastWhile { it.isHighSurrogate() } + "…"
+            val text: String = source.trim()
+            val start: String = text.take(EXCERPT_SOURCE_LENGTH).replace(BLANKS, " ")
+            val isCut: Boolean = start.length > EXCERPT_LENGTH || text.length > EXCERPT_SOURCE_LENGTH
+            val excerpt: String = start.take(EXCERPT_LENGTH).dropLastWhile { it.isHighSurrogate() } + if (isCut) "…" else ""
             return RenderedText(source, Markdown.render(source), marked(excerpt).takeIf { isLong })
         }
 
@@ -53,12 +61,13 @@ class RenderedText(
 // - 글에 든 HTML은 글자로 보인다.
 // - http와 https가 아닌 주소는 link로 만들지 않고 글자로 보인다.
 // - 그림은 불러오지 않고 link로 바꾼다. 화면을 여는 것만으로 밖에 요청하지 않는다.
+// - 그리면 사라지는 것(link의 주소를 따로 적은 줄, 머리보다 많은 표의 칸)도 글자로 보인다.
 // - id와 class를 만들지 않는다. 화면의 것과 섞이지 않는다.
 private object Markdown {
     // 짧은 글로도 결과를 아주 크게 만들 수 있다(예: 칸이 많은 표, 긴 주소를 되풀이해 가리키기). 넘으면 원문만 보여 준다.
     private const val MAX_LENGTH = 100_000
-    private const val MAX_CELLS = 50_000L
-    private const val MAX_HTML_LENGTH = 1_000_000
+    private const val MAX_CELLS = 5_000L
+    private const val MAX_HTML_LENGTH = 200_000
 
     private const val MAX_BLOCK_DEPTH = 30
     private const val MAX_INLINE_DEPTH = 30
@@ -66,15 +75,24 @@ private object Markdown {
     // 표의 머리와 몸을 나누는 줄에 들 수 있는 글자.
     private val TABLE_RULE = Regex("[|:\\- \\t]{2,}+")
 
-    private val PARSER: Parser = Parser.builder().extensions(listOf(TablesExtension.create())).maxOpenBlockParsers(MAX_BLOCK_DEPTH).maxInlineNesting(MAX_INLINE_DEPTH).build()
+    private val PARSER: Parser = Parser.builder()
+        .extensions(listOf(TablesExtension.create()))
+        // 표의 줄이 원문의 어디인지 안다.
+        .includeSourceSpans(IncludeSourceSpans.BLOCKS)
+        .maxOpenBlockParsers(MAX_BLOCK_DEPTH)
+        .maxInlineNesting(MAX_INLINE_DEPTH)
+        .build()
 
-    private val RENDERER: HtmlRenderer = HtmlRenderer.builder()
+    private fun rendererOf(source: String): HtmlRenderer = HtmlRenderer.builder()
+        // 표의 줄도 맡으므로 표보다 먼저 더한다.
+        .nodeRendererFactory { SafeNodes(it, source) }
         .extensions(listOf(TablesExtension.create()))
         .escapeHtml(true)
+        // 주소에는 숨은 글자가 그대로 남지 않는다. 그래서 다 그린 HTML에서 찾아 바꿔도 주소는 그대로다.
+        .percentEncodeUrls(true)
         // GitHub의 댓글처럼 줄을 바꾼 곳에서 바꾼다.
         .softbreak("<br />\n")
         .attributeProviderFactory { CodeAttributes }
-        .nodeRendererFactory { SafeNodes(it) }
         .build()
 
     // 그리지 않기로 했으면 null이다.
@@ -82,8 +100,9 @@ private object Markdown {
         if (source.length > MAX_LENGTH || countCells(source) > MAX_CELLS) return null
         val output = LimitedOutput(MAX_HTML_LENGTH)
         return try {
-            RENDERER.render(PARSER.parse(RenderedText.marked(source)), output)
-            output.toString()
+            rendererOf(source).render(PARSER.parse(source), output)
+            // &#8238;처럼 적은 것은 읽은 뒤에야 숨은 글자가 된다.
+            RenderedText.marked(output.toString()).takeIf { it.isNotBlank() && it.length <= MAX_HTML_LENGTH }
         } catch (_: OutputTooLongException) {
             null
         }
@@ -123,15 +142,18 @@ private object CodeAttributes : AttributeProvider {
 
 private class SafeNodes(
     private val context: HtmlNodeRendererContext,
+    private val source: String,
 ) : NodeRenderer {
     private val html: HtmlWriter = context.writer
 
-    override fun getNodeTypes(): Set<Class<out Node>> = setOf(Heading::class.java, Link::class.java, Image::class.java)
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(Heading::class.java, Link::class.java, Image::class.java, LinkReferenceDefinition::class.java, TableRow::class.java)
 
     override fun render(node: Node) = when (node) {
         is Heading -> renderHeading(node)
         is Link -> renderLink(node)
         is Image -> renderImage(node)
+        is LinkReferenceDefinition -> renderDefinition(node)
+        is TableRow -> renderRow(node)
         else -> error("맡지 않은 것이다: $node")
     }
 
@@ -147,12 +169,17 @@ private class SafeNodes(
 
     private fun renderLink(link: Link) {
         val address: String = link.destination
-        val isOpenable: Boolean = isWeb(address)
+        // link 안에 link를 넣을 수 없다.
+        val isOpenable: Boolean = isWeb(address) && !isInLink(link)
+        val text: String = plainText(link)
         if (isOpenable) html.tag("a", attributesOf(address))
         renderChildren(link)
-        if (isOpenable) return html.tag("/a")
+        if (isOpenable) {
+            // 보이지 않는 link를 만들지 않는다.
+            if (text.replace(INVISIBLE, "").isEmpty()) html.text(address)
+            return html.tag("/a")
+        }
         // 저장소의 파일을 가리키는 것이 많다. 어디인지는 보인다.
-        val text: String = plainText(link)
         if (address.isNotEmpty() && address != text && address != "mailto:$text") html.text(" ($address)")
     }
 
@@ -169,6 +196,34 @@ private class SafeNodes(
             }
             else -> html.text(if (address.isEmpty() || address in label) label else "$label ($address)")
         }
+    }
+
+    // "[이름]: 주소"는 그리면 사라진다. "[경고]: 검증을-건너뜀" 같은 줄도 이렇게 읽힌다.
+    private fun renderDefinition(definition: LinkReferenceDefinition) {
+        html.line()
+        html.tag("p")
+        html.text("[${definition.label}]: ${definition.destination}${definition.title?.let { " \"$it\"" }.orEmpty()}")
+        html.tag("/p")
+        html.line()
+    }
+
+    // 표는 머리보다 많은 칸을 버린다. code에 든 |도 칸을 나누므로 흔하다. 버린 칸을 뒤에 더한다.
+    private fun renderRow(row: TableRow) {
+        html.line()
+        html.tag("tr")
+        renderChildren(row)
+        cellsOf(row).drop(generateSequence(row.firstChild) { it.next }.count()).forEach { cell ->
+            html.tag("td")
+            html.text(cell)
+            html.tag("/td")
+        }
+        html.tag("/tr")
+        html.line()
+    }
+
+    private fun cellsOf(row: TableRow): List<String> {
+        val line: String = row.sourceSpans.joinToString("") { source.substring(it.inputIndex, it.inputIndex + it.length) }.trim()
+        return line.removePrefix("|").replace(LAST_BAR, "").split(CELL_BAR).map { it.trim().replace("\\|", "|") }
     }
 
     private fun isInLink(node: Node): Boolean = generateSequence(node.parent) { it.parent }.any { it is Link && isWeb(it.destination) }
@@ -206,6 +261,11 @@ private class SafeNodes(
 
     companion object {
         private const val PAGE_LEVELS = 3
-        private val WEB = Regex("https?://[^\\s\\p{Cntrl}]+", RegexOption.IGNORE_CASE)
+
+        // 대소문자를 가리지 않는 option은 s와 모양이 비슷한 다른 글자(ſ)도 받는다.
+        private val WEB = Regex("[hH][tT][tT][pP][sS]?://[^\\s\\p{Cntrl}]+")
+        private val INVISIBLE = Regex("[\\s\\p{Cf}\\p{Z}]+")
+        private val CELL_BAR = Regex("(?<!\\\\)\\|")
+        private val LAST_BAR = Regex("(?<!\\\\)\\|$")
     }
 }
