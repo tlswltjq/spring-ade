@@ -41,6 +41,7 @@ class AnalyzeOnCommentTest(
     @param:Autowired private val sendReplies: SendReplies,
     @param:Autowired private val submitAnalysis: SubmitAnalysis,
     @param:Autowired private val cancelAnalysis: CancelAnalysis,
+    @param:Autowired private val answerQuestion: AnswerQuestion,
     @param:Autowired private val runNextAnalysis: RunNextAnalysis,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val model: FakeModelConversations,
@@ -145,7 +146,15 @@ class AnalyzeOnCommentTest(
         model.replies += plan("""{"summary":"방향부터 정한다","questions":[{"question":"무엇으로 할까","options":["가","나"],"recommended":1,"reason":"쉽다"}],"proposals":[]}""")
         repeat(2) { runNextAnalysis.execute() }
 
-        assertAnswers("이슈를 분석한다", "이슈를 분석한다", "맡길 작업이 없다고 보았다", "이슈에 답을 쓰고 `/ade 분석`을 새로 쓴다")
+        assertAnswers("이슈를 분석한다", "이슈를 분석한다", "맡길 작업이 없다고 보았다", "이슈에 답을 쓰고 `/ade 분석`을 새로 쓰거나, 서버를 켠 컴퓨터의 화면 `/ui/analyses/${id(2).value}`에서 답하고 이어서 분석한다.")
+
+        // 화면에서 답만 적어 두고 댓글로 다시 분석해도 그 답을 넘긴다.
+        answerQuestion.execute(id(2), 1, 2, null)
+        post(2, "/ade 분석")
+        submitIssueRequests.execute()
+        model.replies += plan("""{"summary":"이미 되어 있다","questions":[],"proposals":[]}""")
+        runNextAnalysis.execute()
+        assertTrue(Regex("- 무엇으로 할까\\n {2}답\\([^)]+\\): 나$").containsMatchIn(model.setup.message), model.setup.message)
     }
 
     @Test
