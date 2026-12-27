@@ -24,8 +24,9 @@ class AgentQuestion(
 
         // 묻는 표시. 이름을 조금 다르게 적어도 찾는다. 되짚지 않게 한다(+). 없으면 `가 길게 이어진 응답에서 끝나지 않는다.
         private val TAG = Regex("""(?<![`~])(?:`{3,}+|~{3,}+)[ \t]{0,9}+(?:[a-z]{1,10}+[ \t]{1,9}+)?ade[-_ ]questions?+(?![\w-])""", RegexOption.IGNORE_CASE)
-        private val FENCE_LINE = Regex("""[ \t]{0,20}+(`{3,}+|~{3,}+)(.*)""")
+        private val FENCE_LINE = Regex("""((?:[\s*+\-]|\d{1,3}[.)]){0,20}+)(`{3,}+|~{3,}+)(.*)""")
         private val CLOSING_LINE = Regex("""(?m)^[ \t]{0,20}+(?:`{3,}+|~{3,}+)[ \t]*+$""")
+        private val MARK = Regex("`{3,}+|~{3,}+")
         private val CLOSING = Regex("""\s{0,20}+(?:`{3,}+|~{3,}+)""")
 
         // 목록이나 강조 안에 적은 것도 줄의 처음이다.
@@ -47,7 +48,8 @@ class AgentQuestion(
                 return AgentQuestion(content, notesOf(text, tag.first, end + 1))
             }
             val tag: IntRange = tags.last()
-            val close: IntRange = CLOSING_LINE.find(text, tag.last + 1)?.range ?: text.length..<text.length
+            val lineEnd: Int = text.indexOf('\n', tag.last).let { if (it < 0) text.length else it }
+            val close: IntRange = MARK.find(text.substring(0, lineEnd), tag.last + 1)?.range ?: CLOSING_LINE.find(text, tag.last + 1)?.range ?: text.length..<text.length
             val raw: String = text.substring(tag.last + 1, close.first).trim()
             val notes: String = notesOf(text, tag.first, close.last + 1)
             return AgentQuestion(InquiryContent.of(UNREADABLE, background = raw.ifEmpty { notes }), notes)
@@ -70,14 +72,14 @@ class AgentQuestion(
                 val lineEnd: Int = text.indexOf('\n', start).let { if (it < 0) text.length else it }
                 val line: String = text.substring(start, lineEnd)
                 val fence: MatchResult? = FENCE_LINE.matchEntire(line)
-                val mark: String? = fence?.groupValues?.get(1)
-                val rest: String = fence?.groupValues?.get(2).orEmpty()
+                val mark: String? = fence?.groupValues?.get(2)
+                val rest: String = fence?.groupValues?.get(3).orEmpty()
                 val current: String? = opened
                 val couldClose: Boolean = mark != null && current != null && mark.first() == current.first() && mark.length >= current.length
                 val asking: List<IntRange> = TAG.findAll(line).map { it.range }.toList().takeLast(MAX_TAGS).filter { asks(text, line, it, lineEnd) }
                 when {
-                    couldClose && rest.isBlank() -> {
-                        if (lineEnd < end) while (found.size > foundBefore) found.removeLast()
+                    couldClose && rest.isBlank() && fence?.groupValues?.get(1).isNullOrBlank() -> {
+                        if (lineEnd < end) while (found.size > foundBefore && wraps(current.orEmpty(), text, found.last())) found.removeLast()
                         opened = null
                     }
                     asking.isNotEmpty() -> {
@@ -98,11 +100,19 @@ class AgentQuestion(
             return found
         }
 
+        // 여는 표시 mark가 그 묻는 표시를 감쌌는지. 같은 표시로는 감쌀 수 없다. 그러면 여닫는 짝을 잘못 맞춘 것이다.
+        private fun wraps(mark: String, text: String, tag: IntRange): Boolean = mark.first() != text[tag.first] || MARK.matchAt(text, tag.first)!!.value.length < mark.length
+
         // 표시를 말하기만 한 것("```ade-question``` 블록은 쓰지 않았다")이면 아니다. 그것으로 멈추면 끝낸 일이 PR이 되지 못한다.
         private fun asks(text: String, line: String, tag: IntRange, lineEnd: Int): Boolean {
             val rest: String = line.substring(tag.last + 1).trim(' ', '\t', '*')
-            if (rest.isEmpty() && LINE_START.matches(line.substring(0, tag.first))) return true
-            return rest.startsWith("{") || ("`" !in rest && text.substring(lineEnd, minOf(lineEnd + 100, text.length)).trimStart().startsWith("{"))
+            // 표시를 다시 `로 감싼 것은 말하는 것이다.
+            if (line.substring(0, tag.first).trimEnd().endsWith("`")) return false
+            if (rest.isEmpty() || rest.startsWith("{")) return true
+            if ("`" in rest) return false
+            // 질문을 여는 줄에 글로 적고 바로 닫았다.
+            if (LINE_START.matches(line.substring(0, tag.first)) && CLOSING.matchesAt(text, lineEnd)) return true
+            return text.substring(lineEnd, minOf(lineEnd + 100, text.length)).trimStart().startsWith("{")
         }
 
         // 표시 뒤에 처음 나오는 JSON object. 글 안에 든 괄호와 code block의 표시에 걸리지 않게 문자열을 가려 센다. 끝나지 않았으면 null이다.

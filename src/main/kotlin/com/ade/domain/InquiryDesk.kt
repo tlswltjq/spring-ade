@@ -45,10 +45,8 @@ class InquiryDesk(
     // 같은 답을 다시 보내면 그대로 두고, 이미 다르게 답했으면 InquiryAlreadyAnsweredException, 답이 필요 없어졌으면 InquiryWithdrawnException이다.
     @Transactional
     fun answer(id: InquiryId, choice: InquiryChoice, by: String?): Inquiry {
-        // 프로젝트, 작업, 질문의 차례로 잠근다. 댓글로 온 답(IssueRequestSubmitter)과 작업을 취소하는 쪽(TaskMover)도 그렇다. 다르면 서로를 기다린다.
-        // 프로젝트는 답을 이슈에 적을 때 외래 키 때문에 어차피 잠긴다.
+        // 작업을 먼저 잠근다. 작업을 취소하는 쪽(TaskMover)도 작업, 질문의 차례로 잠근다. 다르면 서로를 기다린다.
         // 바뀌는 값은 모두 잠그고 읽는다. MySQL은 그냥 읽으면 트랜잭션을 시작한 때의 값을 보여 준다.
-        inquiryRepository.findProject(id)?.let { projectRepository.lockStanding(it) }
         val task: Task? = inquiryRepository.findSubject(id)?.let { it as? InquirySubject.OfTask }?.let { taskRepository.lock(it.taskId) }
         val inquiry: Inquiry = inquiryRepository.lock(id) ?: throw InquiryNotFoundException()
         val answer: InquiryAnswer = toAnswer(inquiry, choice, by)

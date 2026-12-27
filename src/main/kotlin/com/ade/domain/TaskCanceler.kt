@@ -1,6 +1,5 @@
 package com.ade.domain
 
-import com.ade.storage.ProjectRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
@@ -12,7 +11,6 @@ import org.springframework.transaction.support.TransactionTemplate
 class TaskCanceler(
     private val taskReader: TaskReader,
     private val taskRepository: TaskRepository,
-    private val projectRepository: ProjectRepository,
     private val taskMover: TaskMover,
     private val cancelSignals: CancelSignals,
     private val transactionTemplate: TransactionTemplate,
@@ -22,13 +20,7 @@ class TaskCanceler(
         val task: Task = taskReader.read(id)
         if (task.status in WAITING) {
             try {
-                return checkNotNull(
-                    transactionTemplate.execute {
-                        // 거둔 질문을 이슈에 적을 때 프로젝트를 잠근다. 답하는 쪽(InquiryDesk)과 같이 프로젝트부터 잠근다.
-                        task.projectId?.let { projectRepository.lockStanding(it) }
-                        taskMover.move(task, TaskStatus.CANCELED)
-                    },
-                )
+                return taskMover.move(task, TaskStatus.CANCELED)
             } catch (e: IllegalTaskTransitionException) {
                 // 그사이 worker가 꺼냈거나 사람이 답했다. 실행 중인 작업으로 취소한다.
             }

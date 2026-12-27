@@ -48,6 +48,8 @@ class AgentQuestionTest {
         listOf(
             "설명을 고쳤다. ` ```ade-question ` 블록을 찾는 정규식도 바꿨다.\n\n확인했다.", "정하지 못한 것이 없어 ```ade-question``` 블록은 쓰지 않았다.\n\n- 테스트를 돌렸다",
             "물을 것이 없어 ```ade-question 은 쓰지 않았다.", "여는 줄을 ```` ```ade-question ```` 로 바꿨다", "```kotlin\nval OPEN = \"```ade-question\"\n```\n끝", "`val OPEN = \"```ade-question\"`를 지웠다",
+            "- ````markdown\n  ${block(json).replace("\n", "\n  ")}\n  ````\n- 테스트를 통과했다.", "- ```sh\n  x\n  ```\n\n````markdown\n${block(json)}\n````\n\n끝",
+            "한 줄로 적은 ` ```ade-question $json ``` ` 도 읽게 고쳤다.\n\n통과했다.",
             "| 파일 | 한 일 |\n|---|---|\n| a.kt | ```ade-question 을 찾는다 |", "> ````md\n> ${block(json).replace("\n", "\n> ")}\n> ````\n끝",
         ).forEach { assertNull(AgentQuestion.read(it, JsonMapper()), it) }
     }
@@ -84,6 +86,7 @@ class AgentQuestionTest {
             "고쳤다\n```ade-question $json```", "고쳤다\n```ade-question $json ```", "고쳤다\n- ```ade-question\n  $json\n  ```", "1. ```ade-question\n   $json\n   ```",
             "고쳤다\n> ```ade-question\n> $json\n> ```", "```ADE-QUESTION\n$json\n```", "```ade_question\n$json\n```", "```json ade-question\n$json\n```", "질문이다: ```ade-question\n$json\n```",
             "**```ade-question**\n$json\n```", "~~~\n로그\n```ade-question\n$json\n```", "````text\n로그\n```\n\n${block(json)}", "````markdown\n고쳤다\n${block(json)}\n````",
+            "- ```kotlin\n  val a = 1\n  ```\n- ```ade-question\n  $json\n  ```\n\n답을 주면 이어 간다.", "로그: ```\nx\n```\n질문: ```ade-question\n$json\n```\n\n답을 주면 이어 간다.",
             "```ade-question $json\n```", "```ade-question\n${json.dropLast(1)}, \"etc\": \"```kotlin\\n```\"}\n```",
         ).forEach { assertEquals("지난 토큰을 어떻게 할까?", read(it).content.question, it) }
         assertEquals("고쳤다\n\n남았다", read("고쳤다\n```ade-question $json```\n남았다").notes)
@@ -103,6 +106,11 @@ class AgentQuestionTest {
             assertTrue("정해진 모양이 아니라" in content.question, content.question)
             assertEquals("$text []", "${content.background} ${content.options}")
         }
+        listOf("```ade-question 지난 토큰을 버릴까?\n```", "질문: ```ade-question\n지난 토큰을 버릴까?\n```", "```ade-question 지난 토큰을 버릴까?\n```\n끝").forEach {
+            assertEquals("지난 토큰을 버릴까?", read("절반 했다.\n\n$it").content.background, it)
+        }
+        val oneLine: AgentQuestion = read("앞\n```ade-question {\"question\": \"버릴까?\",}```\n중요한 뒤\n\n```kotlin\nval a = 1\n```")
+        assertTrue("중요한 뒤" in oneLine.notes && "중요한 뒤" !in oneLine.content.background.orEmpty(), oneLine.notes)
         assertEquals("여기까지 했다", read("여기까지 했다\n${block("")}").content.background)
         assertNull(read(block("")).content.background)
     }

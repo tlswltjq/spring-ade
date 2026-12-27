@@ -86,8 +86,12 @@ class InquiryRemarkTest {
     fun dropsQuotedMail() {
         val asIs: List<String> = listOf(
             "둘 다 아니다.\n\n대신 이렇게 쓴다:\n> 다시 로그인하세요.", "토큰은 버린다.\n\n보일 문구:\n\n> 다시 로그인하세요.", "문구를 바꾼다.\n> 다시 로그인하세요.", "> 모두 버린다",
+            "둘 다 아니다.\n2027년 1월 1일까지만 둔다.\n안내 문구는 이렇게 작성:\n> 다시 로그인하세요.", "정한 대로 한다.\n\n2026-12-20 회의에서 작성:\n> 토큰은 30일만 둔다", "Neither.\nOn 2027-01-01 drop them.\nThis is what Kim wrote:\n> Drop them",
         )
         asIs.forEach { assertEquals("Q12 text $it", describe(remark("/ade Q12 $it"), listOf(inquiry(12)))) }
+
+        val iPhone = "\n\n> On Dec 27, 2026, at 5:00 PM, ade[bot] <someone@example.com> wrote:\n> \n> **Q12. 답이 필요하다.**"
+        listOf("/ade Q12 2", "/ade 2").forEach { assertEquals("Q12 option 2", describe(remark(it + iPhone), listOf(inquiry(12)))) }
 
         val korean = "\n\n2026년 12월 27일 (일) 오후 5:00, ade[bot] <someone@example.com>님이 작성:\n\n> **Q12. 답이 필요하다.**"
         assertEquals("Q12 option 2", describe(remark("/ade Q12 2$korean"), listOf(inquiry(12))))

@@ -59,6 +59,8 @@ sealed class InquiryRemark {
             val quoted: Int = lines.indexOfFirst { it.startsWith(">") }
             if (quoted <= 0 || lines.drop(quoted).any { it.isNotBlank() && !it.startsWith(">") }) return text
             val written: String = lines.take(quoted).joinToString("\n").trimEnd()
+            // iPhone은 그 줄도 인용으로 적는다.
+            if (MAIL_HEADER.matches("\n" + lines[quoted].removePrefix(">").trim())) return written
             val header: MatchResult = MAIL_HEADER.find(written.takeLast(500)) ?: return text
             return written.dropLast(header.value.length).trimEnd()
         }
@@ -84,8 +86,8 @@ sealed class InquiryRemark {
         // 번호 바로 뒤의 "."이나 ":"은 답에 넣지 않는다.
         private val NAMED = Regex("""^[Qq]([0-9]+)(?![0-9A-Za-z_])([.,:)])?""")
         private val NUMBER = Regex("[0-9]+")
-        // "On Sat, Dec 27, 2026 at 5:00 PM ... wrote:", "2026년 12월 27일 (일) 오후 5:00, ...님이 작성:". 길면 두 줄이 된다.
-        private val MAIL_HEADER = Regex("""\n[ \t]*(?:On [^\n]*\d{4}|\d{4}[년.\-/])[^\n]*(?:\n[^\n]*)?(?:wrote|작성):$""")
+        // "On Sat, Dec 27, 2026 at 5:00 PM ... wrote:", "2026년 12월 27일 (일) 오후 5:00, ...님이 작성:". 길면 두 줄이 된다. 사람이 쓴 날짜와 가리려고 시각까지 본다.
+        private val MAIL_HEADER = Regex("""\n[ \t]*(?:On [^\n]*\d{4}|\d{4}[년.\-/])[^\n]*\d{1,2}:\d{2}[^\n]*(?:\n[^\n]*)?(?:wrote|작성):$""")
         private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+")
     }
 }
