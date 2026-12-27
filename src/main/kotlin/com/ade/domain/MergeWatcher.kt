@@ -113,7 +113,7 @@ class MergeWatcher(
         pullRequests.find(task.repository, branch)?.let { return Revert(url = it) }
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         return try {
-            if (isRecovered(task, commit)) return Revert(failure = "그사이 기준 branch의 CI가 다시 통과했습니다.")
+            if (isRecovered(task, commit)) return Revert(failure = AutoMergeState.BASE_RECOVERED)
             when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, number, commit))) {
                 RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, number), pullRequestWriter.revertBody(task, number, commit)))
                 is RevertPush.Failed -> Revert(failure = pushed.reason)

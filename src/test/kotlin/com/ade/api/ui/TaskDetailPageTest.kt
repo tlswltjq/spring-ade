@@ -112,7 +112,7 @@ class TaskDetailPageTest(
 
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         val blocked: Page = client.get("/ui/tasks/tsk_2")
-        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 Queued", blocked.line("앞의 작업"))
+        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 Queued", blocked.line("앞의 작업 #1"))
         assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
         assertFalse("멈춘 까닭" in blocked.text)
 
@@ -130,7 +130,95 @@ class TaskDetailPageTest(
         assertEquals("claude-main: 동시에 실행할 수 있는 만큼 실행 중입니다.", client.get("/ui/tasks/tsk_1").line("claude-main"))
 
         registerAgent.execute(testAgent(resource = "claude-main", name = "other"))
-        assertFalse("Waiting on" in client.get("/ui/tasks/tsk_3").text)
+        val running: Page = client.get("/ui/tasks/tsk_3")
+        assertEquals("agent가 이슈를 풀고 있습니다", running.line("agent가"))
+        assertFalse("기다립니다" in running.text || "claude-main: " in running.text, running.text)
+    }
+
+    @Test
+    @DisplayName("상태마다 지금 필요한 것 하나를 맨 위에 보여 준다. 사람이 볼 PR이면 그 PR을 여는 버튼이 있다")
+    fun showsWhatToDoNow() {
+        insert("tsk_1", 1, "FAILED", failureReason = "검증 실패")
+        val failed: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals(listOf("작업이 실패했습니다", "검증 실패"), failed.lines.dropWhile { it != "작업이 실패했습니다" }.take(2))
+        assertTrue("Dismiss를 눌러" in failed.line("Retry를 누르면"))
+
+        insert("tsk_2", 2, "PR_OPENED")
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_2', 7, 'OPEN', 'PASSED', 0, utc_timestamp(6))").update()
+        fun pullRequest(): Page = client.get("/ui/tasks/tsk_2")
+        assertEquals("PR을 검토하고 병합해 주세요 https://github.com/octo/sample/pull/7", "${pullRequest().line("PR을 검토")} ${pullRequest().href("review")}")
+
+        jdbcClient.sql("update pull_request set conflicted = true").update()
+        assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
+        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 branch와 충돌해"))
+
+        jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
+        assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
+
+        jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6)").update()
+        assertEquals("PR이 병합되어 끝났습니다", pullRequest().line("PR이 병합"))
+        assertFalse("id=\"review\"" in pullRequest().html)
+
+        // 고치는 동안 사람이 병합했으면 더 할 일이 없다.
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '고치지 못했습니다.' where id = 'tsk_2'").update()
+        assertEquals("PR이 병합되어 끝났습니다 [dismiss]", "${pullRequest().line("PR이 병합")} ${buttons(pullRequest())}")
+        assertEquals("Merge Merged", steps(pullRequest()).last())
+
+        // 고치기만 취소했으면 PR은 사람이 끝낸다.
+        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null").update()
+        jdbcClient.sql("update task set status = 'CANCELED', failure_reason = null where id = 'tsk_2'").update()
+        assertEquals("고치기를 취소했고 PR은 열려 있습니다 https://github.com/octo/sample/pull/7", "${pullRequest().line("고치기를")} ${pullRequest().href("review")}")
+    }
+
+    @Test
+    @DisplayName("앞의 작업이 사람을 기다리면 그 작업을 열게 한다. 그 앞의 작업이 기다리는 것이어도 같다")
+    fun leadsToPriorTask() {
+        insert("tsk_1", 1, "ASKED")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        insert("tsk_3", 3, "QUEUED", after = "tsk_2")
+        val asked: Page = client.get("/ui/tasks/tsk_3")
+        assertEquals("앞의 작업(#1)이 답을 기다립니다 /ui/tasks/tsk_1", "${asked.line("앞의 작업(#1)")} ${asked.href("stopped-by")}")
+        assertTrue("PR이 병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다." in asked.text, asked.text)
+        assertTrue("PR이 병합되면 스스로 시작합니다." in client.get("/ui/tasks/tsk_2").text)
+
+        jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패' where id = 'tsk_1'").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()
+        assertEquals("앞의 작업(#1)의 PR을 끝내야 시작합니다", client.get("/ui/tasks/tsk_2").line("앞의 작업(#1)"))
+
+        jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
+        val running: Page = client.get("/ui/tasks/tsk_2")
+        assertTrue("지금 할 일은 없습니다." in running.text && "id=\"stopped-by\"" !in running.html, running.text)
+    }
+
+    @Test
+    @DisplayName("지나온 단계와 지금의 단계를 보여 준다. 기록이 없는 검증과 CI는 단계에 넣지 않는다")
+    fun showsSteps() {
+        insert("tsk_1", 1, "QUEUED")
+        assertEquals(listOf("[Queued 방금]", "Run", "PR", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+
+        jdbcClient.sql("update task set status = 'FAILED'").update()
+        attempt("att_1", 1, "SUCCEEDED")
+        jdbcClient.sql("update task_attempt set rejected = true, check_failure = '실패한 출력'").update()
+        assertEquals(listOf("Queued 방금", "Run 1 attempt", "[Checks Failed]", "PR", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+
+        // 검증까지 통과했는데 실패했으면 push하거나 PR을 열다 실패했다.
+        jdbcClient.sql("update task_attempt set rejected = false, check_failure = null").update()
+        jdbcClient.sql("insert into task_attempt_check values ('att_1', 0, '.', './gradlew test')").update()
+        assertEquals(listOf("Checks Passed", "[PR Failed]", "Merge"), steps(client.get("/ui/tasks/tsk_1")).takeLast(3))
+
+        // PR을 고치는 시도는 처음 맡은 일의 시도로 세지 않는다.
+        jdbcClient.sql("update task set status = 'RUNNING', fix_number = 1").update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at) values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6))").update()
+        attempt("att_2", 2, "RUNNING", fix = 1)
+        assertEquals(listOf("Queued 방금", "Run 1 attempt", "Checks Passed", "PR #7", "[CI Fixing, 1시간]", "Merge"), steps(client.get("/ui/tasks/tsk_1")))
+
+        jdbcClient.sql("update task set status = 'PR_OPENED'").update()
+        jdbcClient.sql("update pull_request set ci_status = 'PASSED'").update()
+        assertEquals(listOf("CI Passed", "[Merge In review]"), steps(client.get("/ui/tasks/tsk_1")).takeLast(2))
+
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = utc_timestamp(6)").update()
+        assertEquals("Merge Closed", steps(client.get("/ui/tasks/tsk_1")).last())
     }
 
     @Test
@@ -169,15 +257,20 @@ class TaskDetailPageTest(
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-008", post("/ui/tasks/tsk_1/cancel"))
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-007", post("/ui/tasks/tsk_1/retry"))
         val page: Page = client.get("/ui/tasks/tsk_1?error=ADE-007")
-        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Dismiss", page.line("같은 범위"))
+        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Close", page.line("같은 범위"))
         assertTrue("검증 실패\n자세한 출력" in page.html)
-        assertFalse("Dismiss" in client.get("/ui/tasks/tsk_1?error=x").text)
+        assertFalse("Close" in client.get("/ui/tasks/tsk_1?error=x").text)
 
         assertEquals("404", post("/ui/tasks/none/cancel"))
         val missing: Page = client.get("/ui/tasks/none")
         assertEquals("404 작업이 없습니다.", "${missing.response.statusCode()} ${missing.line("작업이")}")
         assertEquals("405", client.get("/ui/tasks/tsk_1/cancel").response.statusCode().toString())
     }
+
+    // 지금의 단계는 []로 묶는다.
+    private fun steps(page: Page): List<String> = Regex("<li([^>]*)>(.*?)</li>", RegexOption.DOT_MATCHES_ALL).findAll(page.html.substringAfter("<ol class=\"flow\">").substringBefore("</ol>"))
+        .map { it.groupValues[1] to it.groupValues[2].replace(Regex("<[^>]*>"), " ").trim().replace(Regex("\\s+"), " ") }
+        .map { (attributes: String, text: String) -> if ("aria-current=\"step\"" in attributes) "[$text]" else text }.toList()
 
     private fun buttons(page: Page): List<String> = Regex("<button id=\"([a-z]+)\"").findAll(page.html).map { it.groupValues[1] }.toList()
 

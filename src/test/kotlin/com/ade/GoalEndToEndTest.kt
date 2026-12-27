@@ -45,6 +45,7 @@ class GoalEndToEndTest(
     private var server: ConfigurableApplicationContext? = null
     private var browser: HttpClient = newBrowser()
     private lateinit var repository: FakeGitHubApp.Repository
+    private lateinit var home: String
     private lateinit var goals: String
 
     @BeforeEach
@@ -55,7 +56,7 @@ class GoalEndToEndTest(
         gitHub.addUser("octo", OPERATOR, admin = setOf(repository.id))
         start()
         open(LOGIN)
-        val home: String = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")
+        home = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")
         press(open("$home/settings"), "save")
         waitUntil("시작하지 못했다") { "이슈를 골라" in open(home).text }
         goals = "/api/v1/projects/${home.substringAfterLast('/')}/goals"
@@ -115,9 +116,10 @@ class GoalEndToEndTest(
     }
 
     @Test
-    @DisplayName("나누는 agent가 물으면 Goal의 이슈에 질문을 달고 기다린다. 답하면 그 답으로 이어서 끝낸다")
+    @DisplayName("화면에서 시작한다. 나누는 agent가 물으면 Goal의 이슈에 질문을 달고 기다린다. 화면에서 답하면 그 답으로 이어서 끝낸다")
     fun asksAndContinues() {
-        val goal: String = "$goals/${call(post(goals, """{"instruction":"두 줄을 더한다\nfake-claude: goal-asks"}""", "Idempotency-Key" to "one"), 201)["id"].asString()}"
+        val screen: String = send(PageForm(open(home), "run").request(port, "instruction" to "두 줄을 더한다\r\nfake-claude: goal-asks")).response.uri().path
+        val goal = "$goals/${screen.substringAfterLast('/')}"
         val asking: JsonNode = waitFor(goal) { it["status"].asString() == "ASKING" }
         val question: JsonNode = asking["questions"].values().single()
         assertEquals("OPEN 파일의 이름을 무엇으로 할까", "${question["status"].asString()} ${question["question"].asString()}")
@@ -125,12 +127,13 @@ class GoalEndToEndTest(
         assertEquals(setOf(101), repository.createdIssues.toSet())
         restart()
 
-        call(post("/inquiries/${question["id"].asLong()}/answer", """{"option":1}"""), 200)
+        assertEquals(screen, send(PageForm(open(screen), "inquiry-${question["id"].asLong()}-send").request(port, "option" to "1")).response.uri().path)
         val done: JsonNode = waitFor(goal) { it["status"].asString() == "DONE" }
         assertEquals(listOf("QUESTION", "ISSUES", "DONE"), done["rounds"].values().map { it["outcome"].asString() })
         assertEquals("2 1 0", done["results"].let { "${it["mergedByServer"].asInt()} ${it["answers"].asInt()} ${it["failedAttempts"].asInt()}" })
         assertEquals(3, repository.createdIssues.size)
         assertEquals(2, repository.pullRequests.size)
+        assertTrue(open(screen).lines.containsAll(listOf("Done", "Merged by ADE 2", "Merged by you 0", "Your answers 1")))
     }
 
     private fun start() {

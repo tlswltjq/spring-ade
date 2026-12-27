@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.api.ErrorCode
 import com.ade.application.CancelTask
+import com.ade.application.DismissTask
 import com.ade.application.GetTask
 import com.ade.application.GetTaskBoard
 import com.ade.application.RetryTask
@@ -26,6 +27,7 @@ class TaskPageController(
     private val getTask: GetTask,
     private val cancelTask: CancelTask,
     private val retryTask: RetryTask,
+    private val dismissTask: DismissTask,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
@@ -51,14 +53,21 @@ class TaskPageController(
         return "ui/task"
     }
 
+    // back은 버튼이 있던 화면이다. 없으면 그 작업의 화면이다.
     @PostMapping("/ui/tasks/{id}/cancel")
-    fun cancel(@PathVariable id: String, viewer: Viewer?, redirect: RedirectAttributes): String = change(redirect) { cancelTask.execute(TaskId(id), viewer) }
+    fun cancel(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(back, redirect) { cancelTask.execute(TaskId(id), viewer) }
 
     @PostMapping("/ui/tasks/{id}/retry")
-    fun retry(@PathVariable id: String, viewer: Viewer?, redirect: RedirectAttributes): String = change(redirect) { retryTask.execute(TaskId(id), viewer) }
+    fun retry(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(back, redirect) { retryTask.execute(TaskId(id), viewer) }
 
-    // 바꾼 뒤 그 작업의 화면으로 돌아간다. 화면을 연 뒤에 상태가 바뀌어 할 수 없게 됐으면 이유를 함께 보여 준다.
-    private fun change(redirect: RedirectAttributes, action: () -> Unit): String {
+    @PostMapping("/ui/tasks/{id}/dismiss")
+    fun dismiss(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(back, redirect) { dismissTask.execute(TaskId(id), viewer) }
+
+    // 바꾼 뒤 버튼이 있던 화면으로 돌아간다. 화면을 연 뒤에 상태가 바뀌어 할 수 없게 됐으면 이유를 함께 보여 준다.
+    private fun change(back: String?, redirect: RedirectAttributes, action: () -> Unit): String {
         try {
             action()
         } catch (e: RuntimeException) {
@@ -66,6 +75,6 @@ class TaskPageController(
             redirect.addAttribute("error", errorCode.code)
         }
         // {id}는 Spring이 이 요청의 주소에 있던 값으로 채운다.
-        return "redirect:/ui/tasks/{id}"
+        return "redirect:${ScreenPath.of(back) ?: "/ui/tasks/{id}"}"
     }
 }

@@ -12,4 +12,11 @@ object ProjectSql {
     // 프로젝트가 없는 기록은 옮기기 전의 것이라 보여 주되, 바꾸지는 못하게 한다(RecordAccess).
     fun visible(alias: String, workspace: WorkspaceId?): String =
         if (workspace == null) "true" else "($alias.project_id is null or $alias.project_id in (select id from project where workspace_id = :workspace))"
+
+    // 사람이 할 일을 모을 때 남기는 조건. 보관한 프로젝트의 것과, 바꿀 수 없는 옛 기록(프로젝트가 없는 것)은 뺀다. parameter는 visible과 같다.
+    fun active(alias: String, workspace: WorkspaceId?): String =
+        if (workspace == null) "true" else "$alias.project_id in (select id from project where workspace_id = :workspace and state <> 'ARCHIVED')"
+
+    // 아직 정하지 않은 제안이 있는 분석의 id.
+    const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
 }

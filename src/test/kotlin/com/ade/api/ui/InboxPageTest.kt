@@ -1,0 +1,320 @@
+package com.ade.api.ui
+
+import com.ade.FakeProjectScreens
+import com.ade.MySqlTestConfiguration
+import com.ade.TestLogin
+import com.ade.TestProjects
+import com.ade.application.RegisterAgent
+import com.ade.domain.AutoMergeState
+import com.ade.domain.Project
+import com.ade.domain.ProjectState
+import com.ade.domain.Viewer
+import com.ade.testAnalyst
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+
+// 할 일의 화면. form은 화면에 있는 칸만 모아 보낸다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, TestLogin::class, TestProjects::class, FakeProjectScreens::class)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["ade.mode=app", "ade.github.git-url=https://github.com"])
+class InboxPageTest(
+    @param:LocalServerPort private val port: Int,
+    @param:Autowired private val login: TestLogin,
+    @param:Autowired private val projects: TestProjects,
+    @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    private val client = PageClient(port)
+    private lateinit var viewer: Viewer
+    private lateinit var project: Project
+
+    @AfterEach
+    fun clean() {
+        listOf("inquiry", "reply", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+    }
+
+    @BeforeEach
+    fun reset() {
+        clean()
+        viewer = projects.viewer()
+        login.viewer = viewer
+        project = projects.create(viewer)
+    }
+
+    @Test
+    @DisplayName("사람이 해야 다음으로 가는 것만 묶어서 오래 기다린 것부터 보여 주고, 메뉴에 그 수를 적는다")
+    fun gathersWhatWaitsForPerson() {
+        val empty: Page = client.get("/ui/inbox")
+        assertTrue("할 일이 없습니다" in empty.text)
+        assertTrue("Inbox" to true in empty.menu, "${empty.menu}")
+
+        // 할 일이 아닌 것. 스스로 이어지거나 이미 끝났거나, 다른 사람의 것이거나, 보관했거나, 옮기지 않은 옛 기록이다.
+        listOf("QUEUED", "RUNNING", "PUSHED", "NO_CHANGES", "CANCELED").forEachIndexed { index, status -> insert(100 + index, status) }
+        insert(110, "PR_OPENED", pullRequest = "MERGED")
+        insert(111, "FAILED", pullRequest = "MERGED")
+        insert(112, "PR_OPENED", pullRequest = "OPEN", ci = "RUNNING")
+        insert(113, "QUEUED", after = insert(114, "RUNNING"))
+        insert(115, "FAILED", project = projects.create(projects.viewer()))
+        insert(116, "FAILED", project = projects.create(viewer, ProjectState.ARCHIVED))
+        insert(117, "PR_OPENED", pullRequest = "OPEN", project = projects.create(viewer, ProjectState.PAUSED))
+        jdbcClient.sql("update task set project_id = null, revision_id = null where id = ?").param(insert(118, "FAILED")).update()
+        // 실패한 뒤 같은 일을 새로 맡겼다.
+        insert(119, "FAILED")
+        insert(119, "RUNNING")
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text, client.get("/ui/inbox").text)
+        clean()
+
+        val asked: String = insert(1, "ASKED")
+        inquiry(asked, 1, "무엇으로 할까요?")
+        registerAgent.execute(testAnalyst())
+        analysis("ana_1", issue = 2, minutesAgo = 5)
+        analysis("ana_2", issue = 3, minutesAgo = 50)
+        insert(4, "FAILED", minutesAgo = 10, failure = "<b>검증</b>에 실패")
+        val canceled: String = insert(5, "CANCELED")
+        insert(6, "QUEUED", minutesAgo = 20, after = canceled)
+        // 고치다 실패했거나 취소했어도 PR은 열려 있다.
+        insert(7, "FAILED", pullRequest = "OPEN", minutesAgo = 1)
+        insert(8, "CANCELED", pullRequest = "OPEN", ci = "PASSED")
+        insert(9, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
+        val blocked: Project = projects.create(viewer, ProjectState.BLOCKED)
+        jdbcClient.sql("update project set blocked_reason = 'App의 설치가 지워졌습니다.' where id = ?").param(blocked.id.value).update()
+
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(200, page.response.statusCode())
+        assertTrue("Q" in page.text && "무엇으로 할까요?" in page.text)
+        assertEquals(listOf("Questions 1", "Proposals 2", "Stopped 4", "Pull requests 2"), groups(page))
+        assertEquals(listOf("#3", "#2", blocked.repository.name.substringAfter('/'), "#6", "#4", "#7", "#8", "#9"), rows(page).map { it.substringBefore(' ') })
+        assertTrue("앞의 작업(#5)을 취소했습니다" in page.text && "Stuck" in page.line("#6 "), page.text)
+        assertTrue("<b>검증</b>에 실패" in page.line("#4 "))
+        assertFalse("<b>" in page.html)
+        assertTrue("App의 설치가 지워졌습니다. " in page.text)
+        assertTrue("Inbox 9" to true in page.menu, "${page.menu}")
+        assertTrue("Inbox 9" to false in client.get("/ui/projects").menu)
+    }
+
+    @Test
+    @DisplayName("자동 병합을 켠 프로젝트의 PR은 사람에게 넘긴 것만 이유와 함께 보여 준다. 멈춘 자동 병합은 켜거나 꺼 두기로 할 때까지 남는다")
+    fun showsPullRequestsHandedOver() {
+        val waiting: String = insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        val held: String = insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        listOf(waiting to "WAITING", held to "HELD").forEach { (task, status) ->
+            jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), '바뀐 파일이 `10개`를 넘습니다.', 1, now(6))").params(task, status).update()
+        }
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(1, rows(page).size)
+        assertTrue("직접 봐 주세요: 바뀐 파일이 10개를 넘습니다." in page.line("#2 "), page.line("#2 "))
+        assertEquals("https://github.com/${project.repository.name}/pull/1002", page.href("$held-pr"))
+
+        // 서버가 끄면 모든 PR을 사람이 본다.
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR 8을 병합한 뒤 기준 branch의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
+        val halted: Page = client.get("/ui/inbox")
+        assertEquals(4, rows(halted).size)
+        assertFalse("직접 봐 주세요" in halted.text)
+        assertTrue("PR 8을 병합한 뒤 기준 branch의 CI가 실패했습니다." in halted.text)
+        val rules: String = halted.href("${project.id.value}-auto_merge_halted-auto-merge")
+        assertEquals(rules, click(client.get(rules), "keep-off"))
+        assertEquals(3, rows(client.get("/ui/inbox")).size)
+        assertFalse("자동 병합을 멈췄습니다." in client.get(rules).text)
+    }
+
+    @Test
+    @DisplayName("자동 병합을 켰어도 CI를 더 고치지 않는 PR, 기준 branch가 깨져 멈춘 PR, 오래 읽지 못한 PR은 사람이 볼 것이다")
+    fun showsPullRequestsThatStoppedMoving() {
+        insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
+        val base: String = insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        val unread: String = insert(3, "PR_OPENED", pullRequest = "OPEN", minutesAgo = 90)
+        insert(4, "PR_OPENED", pullRequest = "OPEN")
+        val stale: String = insert(5, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        val fixed: String = insert(6, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        val checking: String = insert(7, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        // 병합했지만 GitHub가 아직 열린 PR이라고 답했다. 병합하면 이유가 없다.
+        val merged: String = insert(8, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        jdbcClient.sql("update pull_request set opened_at = utc_timestamp(6) - interval 2 hour where task_id in (:ids)").param("ids", listOf(unread, stale, fixed, checking, merged)).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'ACTIVE', 'c', now(6), ?, 1, now(6))").params(base, AutoMergeState.BASE_FAILED).update()
+        listOf(Triple(stale, "WAITING", 70), Triple(fixed, "ACTIVE", 70), Triple(checking, "WAITING", 1), Triple(merged, "MERGED", 90)).forEach { (task, status, ago) ->
+            jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), ?, 1, utc_timestamp(6) - interval ? minute)")
+                .params(listOf(task, status, "앞의 PR을 기다립니다.".takeIf { status != "MERGED" }, ago)).update()
+        }
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(setOf("#1", "#2", "#3", "#5"), rows(page).map { it.substringBefore(' ') }.toSet(), page.text)
+        assertTrue(AutoMergeState.BASE_FAILED in page.line("#2 "))
+    }
+
+    @Test
+    @DisplayName("같은 일을 여러 번 맡겼으면 마지막에 멈춘 것만 보여 준다. 옛것을 다시 맡겨 또 실패했으면 그것이다")
+    fun showsLastFailureOfSameWork() {
+        val old: String = insert(1, "FAILED", minutesAgo = 30)
+        val waiting: String = insert(2, "QUEUED", after = old)
+        val new: String = insert(1, "CANCELED", minutesAgo = 20)
+        // 새 작업이 옛 작업의 일을 가져갔는데, 뒤의 작업은 아직 옛것을 기다린다.
+        assertEquals(listOf("#2"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) where id = ?").param(old).update()
+        val retried: Page = client.get("/ui/inbox")
+        assertEquals(listOf(old, new, waiting).map { "id=\"$it\"" in retried.html }, listOf(true, false, false), retried.text)
+    }
+
+    @Test
+    @DisplayName("이슈 전체를 맡긴 것과 나눠 맡긴 것도 서로의 일을 대신한다. 나눈 일이 멈춘 뒤에 맡긴 전체도 멈췄으면 둘 다 남는다")
+    fun treatsWholeIssueAndScopesAsSameWork() {
+        // 전체가 멈춘 뒤 나눠 맡겼다.
+        insert(1, "FAILED", minutesAgo = 30)
+        insert(1, "RUNNING", scope = "api")
+        // 나눈 일이 멈춘 뒤 전체를 맡겼다.
+        insert(2, "FAILED", minutesAgo = 30, scope = "api")
+        insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "RUNNING")
+        // 나눈 다른 일은 대신하지 않는다.
+        insert(3, "FAILED", minutesAgo = 30, scope = "api")
+        insert(3, "RUNNING", scope = "web")
+        assertEquals(listOf("#3"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+        insert(4, "FAILED", minutesAgo = 20, scope = "api")
+        insert(4, "FAILED", minutesAgo = 10)
+        // PR을 닫은 것도 멈춘 것이다.
+        insert(5, "FAILED", minutesAgo = 5, scope = "api")
+        insert(5, "PR_OPENED", pullRequest = "CLOSED")
+        assertEquals(listOf("#3", "#4", "#4", "#5"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+    }
+
+    @Test
+    @DisplayName("Goal의 작업은 멈춰도 Goal이 다시 하거나 묻으므로 넣지 않는다. Goal이 끝났는데 PR이 열려 있으면 넣는다. Goal의 PR만 스스로 병합하면 다른 PR은 사람이 본다")
+    fun leavesGoalTasksToGoal() {
+        jdbcClient.sql(
+            "insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, created_at, updated_at) " +
+                "values ('gol_inbox', ?, '지시', 'main', 'ACTIVE', 1, 5, 20, 20, ?, utc_timestamp(6), utc_timestamp(6))",
+        ).params(project.id.value, viewer.userId.value).update()
+        val failed: List<String> = listOf(insert(1, "FAILED", failure = "실패"), insert(2, "FAILED", pullRequest = "OPEN", failure = "실패"))
+        val opened: String = insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        jdbcClient.sql("update task set goal_id = 'gol_inbox' where id in (:ids)").param("ids", failed + opened).update()
+        jdbcClient.sql(
+            "insert into project_auto_merge (project_id, enabled, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+        ).param(project.id.value).update()
+        insert(4, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+
+        val active: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Pull requests 1"), groups(active), active.text)
+        assertTrue(rows(active).single().startsWith("#4 "), active.text)
+
+        jdbcClient.sql("update goal set status = 'STOPPED', ended_at = utc_timestamp(6)").update()
+        val ended: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Stopped 1", "Pull requests 1"), groups(ended), ended.text)
+        assertTrue(rows(ended).first().startsWith("#2 "), ended.text)
+    }
+
+    @Test
+    @DisplayName("Keep off는 그 화면에서 본 이유만 지운다. 멈춘 뒤 규칙을 저장해도 멈춘 때는 그대로다")
+    fun keepsNewerHaltReason() {
+        fun halt(version: Int, reason: String, minutesAgo: Int) {
+            jdbcClient.sql(
+                "insert into project_auto_merge (project_id, enabled, halted_reason, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (:id, false, :reason, 'SQUASH', 10, 300, '', :version, utc_timestamp(6)) " +
+                    "on duplicate key update halted_reason = :reason, version = :version",
+            ).param("id", project.id.value).param("reason", reason).param("version", version).update()
+            jdbcClient.sql("insert into project_audit (action, detail, created_at, project_id) values ('AUTO_MERGE_HALTED', :reason, utc_timestamp(6) - interval :ago minute, :id)")
+                .param("reason", reason).param("ago", minutesAgo).param("id", project.id.value).update()
+        }
+        halt(1, "PR 8 때문에 멈췄습니다.", minutesAgo = 180)
+        assertTrue("3시간 전" in rows(client.get("/ui/inbox")).single())
+        val rules = "/ui/projects/${project.id.value}/auto-merge"
+        val old: Page = client.get(rules)
+        halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)
+        assertEquals(rules, click(old, "keep-off"))
+        assertTrue("PR 9 때문에 멈췄습니다." in client.get("/ui/inbox").text)
+        assertEquals(rules, click(client.get(rules), "keep-off"))
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+    }
+
+    @Test
+    @DisplayName("줄의 버튼으로 답하고, 그만두고, 다시 맡기면 Inbox로 돌아오고 줄이 사라진다. 그사이 바뀌었으면 이유를 보여 준다")
+    fun actsInPlace() {
+        val asked: String = insert(1, "ASKED")
+        val question: Long = inquiry(asked, 1, "무엇으로 할까요?")
+        val retried: String = insert(2, "FAILED")
+        val dismissed: String = insert(3, "FAILED", minutesAgo = 10)
+        val stuck: String = insert(4, "QUEUED", after = insert(5, "CANCELED"))
+
+        assertEquals("/ui/inbox", click(client.get("/ui/inbox"), "inquiry-$question-send", "option" to "1"))
+        assertEquals("QUEUED", statusOf(asked))
+        val before: Page = client.get("/ui/inbox")
+        assertEquals("/ui/inbox", click(before, "$dismissed-dismiss"))
+        assertEquals("CANCELED", statusOf(dismissed))
+        // 그만둬도 일이 끝난 때는 그대로다. 그 뒤에 끝난 작업보다 나중의 것이 되지 않는다.
+        assertEquals(1, jdbcClient.sql("select count(*) from task where id = ? and updated_at < utc_timestamp(6) - interval 9 minute").param(dismissed).query(Int::class.java).single())
+        // 두 번 눌러도 된다.
+        assertEquals("/ui/inbox", click(before, "$dismissed-dismiss"))
+        assertEquals("/ui/inbox", click(before, "$stuck-cancel"))
+        assertEquals("/ui/inbox", click(before, "$retried-retry"))
+        assertEquals("QUEUED", statusOf(retried))
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+
+        assertEquals("/ui/inbox?error=ADE-086", click(before, "$retried-dismiss"))
+        assertTrue("실패한 작업만 그만둘 수 있습니다." in client.get("/ui/inbox?error=ADE-086").text)
+        assertFalse("<b>" in client.get("/ui/inbox?error=%3Cb%3E").html)
+        // 그만둔 작업은 나중에 다시 맡길 수 있다.
+        assertEquals("/ui/tasks/$dismissed", click(client.get("/ui/tasks/$dismissed"), "retry"))
+        // 다른 사이트로 보내지 않는다.
+        assertEquals("/ui/tasks/$dismissed?error=ADE-006", click(before, "$retried-retry", "back" to "https://evil.example/ui/").replace(retried, dismissed))
+    }
+
+    @Test
+    @DisplayName("50개까지만 보여 주고 수는 모두 센다")
+    fun limitsRows() {
+        (1..52).forEach { insert(it, "FAILED", minutesAgo = 100 - it) }
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(50, rows(page).size)
+        assertTrue(groups(page) == listOf("Stopped 52") && "오래 기다린 것부터 50개까지 보입니다." in page.lines, page.text)
+        assertTrue(rows(page).first().startsWith("#1 "))
+        assertTrue("Inbox 52" to true in page.menu)
+    }
+
+    private fun insert(issue: Int, status: String, project: Project = this.project, pullRequest: String? = null, ci: String? = null, minutesAgo: Int = 0, after: String? = null, failure: String? = null, scope: String = ""): String {
+        val id: String = projects.insertTask(project, status, issue)
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after, failure_reason = :failure, scope = :scope where id = :id")
+            .param("ago", minutesAgo).param("after", after).param("failure", failure).param("scope", scope).param("id", id).update()
+        if (pullRequest != null) {
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at, ended_at) values (:id, :number, :state, :ci, 0, utc_timestamp(6), if(:state = 'OPEN', null, utc_timestamp(6)))")
+                .param("id", id).param("number", 1000 + issue).param("state", pullRequest).param("ci", ci).update()
+        }
+        return id
+    }
+
+    private fun inquiry(task: String, issue: Int, question: String): Long {
+        jdbcClient.sql(
+            "insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at) values ('TASK', ?, ?, ?, ?, ?, '[\"이것\", \"저것\"]', 'OPEN', utc_timestamp(6))",
+        ).params(task, project.repository.name, project.id.value, issue, question).update()
+        return jdbcClient.sql("select max(id) from inquiry").query(Long::class.java).single()
+    }
+
+    private fun analysis(id: String, issue: Int, minutesAgo: Int) {
+        jdbcClient.sql(
+            "insert into analysis (id, repo, project_id, issue_number, agent_name, status, summary, created_at, started_at, finished_at) " +
+                "values (:id, :repo, :project, :issue, 'analyst', 'SUCCEEDED', '둘로 나눈다.', now(6), now(6), utc_timestamp(6) - interval :ago minute)",
+        ).param("id", id).param("repo", project.repository.name).param("project", project.id.value).param("issue", issue).param("ago", minutesAgo).update()
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
+    }
+
+    private fun statusOf(task: String): String? = jdbcClient.sql("select status from task where id = ?").param(task).query(String::class.java).single()
+
+    // 묶음의 이름과 수.
+    private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("Questions", "Proposals", "Stopped", "Pull requests") }.map { "${it.first} ${it.second}" }
+
+    // 표의 줄. 모두 언제부터인지가 있다.
+    private fun rows(page: Page): List<String> = page.lines.filter { Regex("(#|repo-)\\d+ .*(방금| 전) .*").matches(it) }
+
+    // 버튼을 누르고 옮겨 갈 곳을 돌려준다.
+    private fun click(page: Page, button: String, vararg changes: Pair<String, String>): String = client.send(PageForm(page, button).request(port, *changes)).response.let {
+        assertEquals(302, it.statusCode(), it.body())
+        it.headers().firstValue("Location").orElseThrow().substringAfter("http://127.0.0.1:$port")
+    }
+}

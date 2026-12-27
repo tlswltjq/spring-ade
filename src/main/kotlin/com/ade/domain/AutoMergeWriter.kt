@@ -48,11 +48,12 @@ class AutoMergeWriter(
         }
     }
 
-    // 화면을 연 뒤에 규칙이 바뀌었어도 끈다. 나머지는 그대로 둔다.
-    fun turnOff(viewer: Viewer, project: Project): AutoMergePolicy =
-        save(viewer, project) { it.copy(enabled = false, goalOnly = false) }
+    // 화면을 연 뒤에 규칙이 바뀌었어도 끈다. 나머지는 그대로 둔다. 서버가 멈춘 이유를 사람이 보고 꺼 두기로 했으면 그 이유를 지운다.
+    // seen은 그 화면의 version이다. 그사이 바뀌었으면 새로 멈춘 이유일 수 있어 남긴다.
+    fun turnOff(viewer: Viewer, project: Project, seen: Int? = null): AutoMergePolicy =
+        save(viewer, project, seen) { it.copy(enabled = false, goalOnly = false) }
 
-    private fun save(viewer: Viewer, project: Project, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
+    private fun save(viewer: Viewer, project: Project, seen: Int? = null, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
         checkNotNull(
             transactionTemplate.execute {
                 // 처음 저장할 때는 잠글 규칙의 행이 없다.
@@ -60,7 +61,7 @@ class AutoMergeWriter(
                 val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
                 val next: AutoMergePolicy = change(current)
                 if (next.enabled && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
-                val saved: AutoMergePolicy = next.copy(version = next.version + 1, haltedReason = current.haltedReason.takeIf { !next.enabled })
+                val saved: AutoMergePolicy = next.copy(version = next.version + 1, haltedReason = current.haltedReason.takeIf { !next.enabled && current.version != seen })
                 val now: Instant = Instant.now(clock)
                 autoMergeRepository.savePolicy(project.id, saved, now)
                 auditRepository.append(if (saved.enabled) "AUTO_MERGE_ON" else "AUTO_MERGE_OFF", describe(saved), now, viewer.userId, project.id)

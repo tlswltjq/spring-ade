@@ -1,8 +1,11 @@
 package com.ade.api.ui
 
+import com.ade.domain.DefaultAgents
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalBoard
 import com.ade.domain.Project
 import com.ade.domain.ProjectOverview
+import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSetup
 import com.ade.domain.ProjectState
 import com.ade.domain.TaskStage
@@ -13,6 +16,11 @@ import com.ade.domain.WorkReadiness
 // 프로젝트의 첫 화면에 보여 줄 것. 사람이 다음에 할 일을 맨 위에 둔다.
 class ProjectOverviewPage(
     val head: ProjectHead,
+    // 지시를 적는 칸. 일을 맡는 프로젝트가 아니면 없다. 다만 적은 것이 거절됐으면 남긴다.
+    val goalForm: GoalForm?,
+    val goals: List<GoalRow>,
+    // 끝난 것 몇 개.
+    val endedGoals: List<GoalRow>,
     val steps: List<NextStep>,
     val pausable: Boolean,
     val cells: List<StageCell>,
@@ -23,29 +31,32 @@ class ProjectOverviewPage(
     val settings: ProjectFacts?,
 ) {
     companion object {
-        fun of(overview: ProjectOverview, setup: ProjectSetup, site: GitHubSite, times: Times): ProjectOverviewPage {
+        fun of(overview: ProjectOverview, setup: ProjectSetup, goals: GoalBoard, input: GoalInput, defaults: DefaultAgents, site: GitHubSite, times: Times): ProjectOverviewPage {
             val project: Project = overview.summary.project
             return ProjectOverviewPage(
                 head = ProjectHead.of(project, ProjectSection.OVERVIEW, site),
-                steps = stepsOf(overview, setup),
+                goalForm = if (project.state == ProjectState.READY || input.unsent) GoalForm.of(overview, goals, input) else null,
+                goals = goals.ongoing.map { GoalRow.of(it, times) },
+                endedGoals = goals.ended.map { GoalRow.of(it, times) },
+                steps = stepsOf(overview, setup, defaults),
                 pausable = project.state == ProjectState.READY,
                 cells = ProjectCard.cellsOf(overview.summary),
                 tasks = ProjectTaskTable(project.repository.name, overview.recentTasks.map { TaskRow.of(it, site, times) }),
                 analyses = overview.undecided.map { AnalysisRow.of(it, times) },
                 hasMoreAnalyses = overview.summary.undecided > overview.undecided.size,
                 settings = setup.active?.let {
-                    ProjectFacts(it.settings.baseBranch, overview.tasks.defaultAgent, overview.analyses.defaultAgent, it.settings.checks.map { check -> CheckFact(check.command, placeOf(check)) })
+                    ProjectFacts(it.number, it.settings.baseBranch, overview.tasks.defaultAgent, overview.analyses.defaultAgent, it.settings.checks.map { check -> CheckFact(check.command, placeOf(check)) })
                 },
             )
         }
 
-        private fun stepsOf(overview: ProjectOverview, setup: ProjectSetup): List<NextStep> {
+        private fun stepsOf(overview: ProjectOverview, setup: ProjectSetup, defaults: DefaultAgents): List<NextStep> {
             val project: Project = overview.summary.project
             val base = "/ui/projects/${project.id.value}"
             return when (project.state) {
                 ProjectState.DRAFT -> listOf(draftStep(setup, "$base/settings"))
                 ProjectState.VERIFYING -> listOf(NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("View progress", "$base/settings#verification")))
-                ProjectState.PAUSED -> listOf(NextStep("일을 멈춰 두었습니다. 멈춘 사이에 이슈에 쓴 댓글에는 다시 시작해도 움직이지 않습니다.", button = StepButton("Resume", "$base/resume"))) + newSettings(setup, base)
+                ProjectState.PAUSED -> listOf(pausedStep(setup, base)) + newSettings(setup, defaults, base)
                 ProjectState.BLOCKED -> listOf(
                     NextStep(
                         "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
@@ -54,7 +65,7 @@ class ProjectOverviewPage(
                     ),
                 )
                 ProjectState.ARCHIVED -> listOf(NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "되살리면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("Restore", "$base/restore")))
-                ProjectState.READY -> readySteps(overview, base) + newSettings(setup, base)
+                ProjectState.READY -> readySteps(overview, base) + newSettings(setup, defaults, base)
             }
         }
 
@@ -62,7 +73,7 @@ class ProjectOverviewPage(
         private fun draftStep(setup: ProjectSetup, settings: String): NextStep = when (setup.latest?.let { setup.verification?.status ?: VerificationStatus.CANCELED }) {
             null -> NextStep("아직 시작하지 않았습니다.", "저장소를 읽어 설정을 채워 줍니다. 보고 시작하면 됩니다.", StepLink("Set up", settings))
             VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다.", link = StepLink("View progress", "$settings#verification"))
-            VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("Review & activate", "$settings#verification"))
+            VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("Review & start", "$settings#verification"))
             VerificationStatus.FAILED -> NextStep("저장한 설정으로 검증이 통과하지 못했습니다.", link = StepLink("View failure", "$settings#verification"))
             VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 통과하면 시작합니다.", link = StepLink("Continue setup", "$settings#verification"))
         }
@@ -93,9 +104,33 @@ class ProjectOverviewPage(
             return NextStep(messageOf(obstacle, state, work), link = if (obstacle == WorkObstacle.NO_AGENT) StepLink("New agent", "/ui/agents/new") else StepLink("Agents", "/ui/agents"))
         }
 
-        private fun newSettings(setup: ProjectSetup, base: String): List<NextStep> =
-            if (setup.latest == null || setup.latest.id == setup.active?.id) emptyList()
-            else listOf(NextStep("저장했지만 아직 쓰지 않는 설정이 있습니다. 확인하고 바꾸기 전까지는 전의 설정으로 일합니다.", link = StepLink("View settings", "$base/settings#verification")))
+        // 어느 설정으로 다시 시작하는지 버튼이 말한다. 화면을 연 뒤에 설정이 바뀌었으면 version이 달라 거절된다.
+        private fun pausedStep(setup: ProjectSetup, base: String): NextStep {
+            val hasVerified: Boolean = setup.latest?.id != setup.active?.id && setup.verification?.status == VerificationStatus.SUCCEEDED
+            val used: String = setup.active?.let { "적용 중인 설정은 v${it.number}입니다. " }.orEmpty()
+            return NextStep(
+                "일을 멈춰 두었습니다.", "${used}멈춘 사이에 이슈에 쓴 댓글에는 다시 시작해도 움직이지 않습니다.",
+                button = StepButton(setup.active?.let { "Resume with v${it.number}" } ?: "Resume", "$base/resume", primary = !hasVerified),
+            )
+        }
+
+        // 저장했지만 아직 쓰지 않는 설정. 확인을 통과했으면 여기서 바로 바꾼다.
+        private fun newSettings(setup: ProjectSetup, defaults: DefaultAgents, base: String): List<NextStep> {
+            val latest: ProjectRevision = setup.latest?.takeIf { it.id != setup.active?.id } ?: return emptyList()
+            val active: ProjectRevision = setup.active ?: return emptyList()
+            val state: ProjectState = setup.project.state
+            val labels: List<String> = SettingsChange.between(active, latest, defaults.taskFor(setup.project.repository.name), defaults.analysis).map { it.label }.distinct()
+            val changes: String = if (labels.isEmpty()) "달라진 것은 없습니다." else "달라진 것: ${labels.joinToString()}."
+            val using: String = if (state == ProjectState.READY) "지금은 v${active.number} 설정으로 일합니다." else ""
+            fun step(text: String, detail: String, link: String, button: StepButton? = null) = listOf(NextStep("새로 저장한 v${latest.number} 설정$text", "$detail $changes".trim(), StepLink(link, "$base/settings#verification"), button))
+            return when (setup.verification?.status) {
+                VerificationStatus.SUCCEEDED -> step("이 확인을 통과했지만 아직 쓰지 않습니다.", using, "View changes", StepButton(VerificationPlan.applyLabel(state, latest), "$base/activate", revisionId = latest.id.value))
+                VerificationStatus.QUEUED, VerificationStatus.RUNNING ->
+                    step("을 확인하고 있습니다.", if (state == ProjectState.READY && setup.verification.activateBy != null) "통과하면 바로 바꿉니다. 그때까지 v${active.number} 설정으로 일합니다." else "통과해도 저절로 바꾸지 않습니다. $using".trim(), "View progress")
+                VerificationStatus.FAILED -> step("이 확인을 통과하지 못해 쓰지 않습니다.", using, "View failure")
+                VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED, null -> step("은 확인하지 않아 쓰지 않습니다.", using, "View changes")
+            }
+        }
 
         // App을 설치하거나 볼 수 있는 저장소를 바꾸러 GitHub로 가는 주소.
         const val INSTALLATION = "/ui/installations/new"
@@ -113,10 +148,18 @@ class NextStep(
 
 class StepLink(val label: String, val href: String)
 
-class StepButton(val label: String, val action: String)
+class StepButton(
+    val label: String,
+    val action: String,
+    // 바꿀 설정. 설정을 바꾸는 버튼에만 있다.
+    val revisionId: String? = null,
+    val primary: Boolean = true,
+)
 
 // 지금 따르는 설정.
 class ProjectFacts(
+    // 설정의 버전.
+    val number: Int,
     val baseBranch: String,
     // 정하지 않았거나 등록하지 않았으면 없다.
     val agent: String?,

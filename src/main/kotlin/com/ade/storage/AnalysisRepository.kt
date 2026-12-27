@@ -332,6 +332,6 @@ class AnalysisRepository(
         // 기다리는 분석 가운데 꺼낼 수 있는 것. 꺼낼 때와 셀 때가 같아야 한다. 뜻과 parameter는 TaskSql의 것과 같다.
         const val READY = "a.status = 'QUEUED' and (:local or a.project_id in (${ProjectSql.READY_IDS}))"
 
-        private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
+        private const val UNDECIDED = ProjectSql.UNDECIDED
     }
 }
