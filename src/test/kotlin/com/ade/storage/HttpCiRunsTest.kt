@@ -106,6 +106,7 @@ class HttpCiRunsTest {
         listOf(null, "cancelled").forEach {
             assertFalse(recovered(listOf(push(1, 5, it), push(2, 5, "failure")), listOf(push(1, 6, "failure"), push(2, 6, "success"))), it)
         }
+        assertFalse(recovered(listOf(push(1, 5, "failure")), listOf(push(1, 6, "success"), push(1, 7, "startup_failure"))))
         // 앞서 통과한 것은 고쳐졌다는 말이 아니다.
         assertFalse(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 4, "success"))))
         assertFalse(recovered(emptyList(), emptyList()))

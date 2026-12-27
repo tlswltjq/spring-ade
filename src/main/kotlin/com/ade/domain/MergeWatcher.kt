@@ -143,7 +143,8 @@ class MergeWatcher(
     private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         autoMergeRepository.saveRevert(task.id, url, failure?.take(MAX_REASON_LENGTH))
-        if (failure == AutoMergeState.BASE_RECOVERED) baseCiRepository.recover(task.id, Instant.now(clock))
+        // 풀렸다고 적는 것은 BaseCiWatcher가 한다. 바로 다음에 보게 한다.
+        if (failure == AutoMergeState.BASE_RECOVERED) baseCiRepository.markChecked(task.id, Instant.now(clock))
         replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeFailed(commit, url, failure), Instant.now(clock)))
     }
 

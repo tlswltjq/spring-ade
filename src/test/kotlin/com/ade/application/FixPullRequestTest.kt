@@ -149,9 +149,6 @@ class FixPullRequestTest(
             throw IllegalStateException("서버가 멈췄다")
         }
         runNextTask.execute()
-        // 뒤의 시도보다 훨씬 앞의 일이다. commit의 때는 초까지만 안다.
-        jdbcClient.sql("update task_attempt set started_at = started_at - interval 2 minute").update()
-        workspaceManager.pushedAt = Instant.now().minusSeconds(60)
         retryTask.execute(TaskId("tsk_1"))
         var checked = 0
         checkRunner.behavior = { CheckResult(passed = checked++ > 0, reason = "exit 1") }
@@ -159,6 +156,8 @@ class FixPullRequestTest(
         repeat(2) { runNextTask.execute() }
 
         assertEquals("PR_OPENED 1", state())
+        // 다음 시도는 PR의 commit이 달라 시작하지 못한다. 한 일이 없어진 것으로 적지 않는다.
+        assertEquals(listOf(FixResult.PUSHED), detail().fixes.map { it.result })
         assertEquals(listOf("2 true pushed", "3 false null"), detail().history.attempts.filter { it.fixNumber == 1 }.map { "${it.number} ${it.rejected} ${it.pushedCommit?.let { _ -> "pushed" }}" })
     }
 

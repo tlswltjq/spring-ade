@@ -18,6 +18,7 @@ import com.ade.domain.ContainerOwner
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
 import com.ade.domain.FailedJob
+import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
@@ -37,7 +38,6 @@ import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
-import com.ade.domain.PushedCommit
 import com.ade.domain.Remark
 import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositoryRef
@@ -422,13 +422,6 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 고친 commit이 이미 PR에 있는지.
     @Volatile
     var isPushed = false
-        set(value) {
-            field = value
-            pushedAt = Instant.now()
-        }
-
-    // isPushed를 바꾼 때.
-    var pushedAt: Instant = Instant.EPOCH
 
     // 기준 branch와 합쳐 시작한 작업 공간의 충돌.
     @Volatile
@@ -473,9 +466,11 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
 
-    override fun findPushed(task: Task, fix: TaskFix): PushedCommit? = PushedCommit(PUSHED, pushedAt).takeIf { isPushed }
+    override fun findPushed(task: Task, fix: TaskFix): String? = PUSHED.takeIf { isPushed }
 
     override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
+        // 이 고치기의 commit이 이미 PR에 있으면 고치려던 commit이 더는 마지막이 아니다.
+        if (fix != null && isPushed) throw FixDroppedException("그사이 PR에 commit이 더해졌습니다.")
         fix?.let { startedFrom += it.headCommit }
         if (keepChanges && exists(task)) keptChanges += task.id.value
         if (allowMovedBase) movedBases += task.id.value

@@ -2,7 +2,6 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.TaskAttemptRepository
-import java.time.temporal.ChronoUnit
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -39,7 +38,6 @@ class TaskDeliverer(
             return
         }
         val fix: TaskFix? = taskFixReader.findCurrent(task)
-        var maker: AttemptId = claimed.attempt.id
         val pushed: String? = try {
             // push는 두 번 해도 commit이 둘 생기지 않는다.
             outageWaiter.run {
@@ -48,7 +46,7 @@ class TaskDeliverer(
                     workspaceManager.push(task, pullRequestWriter.title(task))
                 } else {
                     // 있으면 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
-                    workspaceManager.findPushed(task, fix)?.also { maker = findMaker(claimed, it) }?.id ?: pushFix(task, fix)
+                    workspaceManager.findPushed(task, fix) ?: pushFix(task, fix)
                 }
             }
         } catch (e: FixDroppedException) {
@@ -70,7 +68,7 @@ class TaskDeliverer(
             taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 push하지 못했습니다."))
             return
         }
-        if (pushed != null) transactionTemplate.executeWithoutResult { taskAttemptRepository.savePushed(maker, pushed) }
+        if (pushed != null) transactionTemplate.executeWithoutResult { taskAttemptRepository.savePushed(claimed.attempt.id, pushed) }
         if (fix != null) {
             // PR은 이미 열려 있다.
             workspaceCleaner.clean(fixFinisher.finish(task, if (pushed != null) FixResult.PUSHED else FixResult.NO_CHANGES))
@@ -81,12 +79,6 @@ class TaskDeliverer(
         workspaceCleaner.clean(moved)
         if (pushed != null) pullRequestOpener.open(moved)
     }
-
-    // 앞의 시도가 push하고 저장하기 전에 서버가 멈췄고, 다시 켠 뒤의 검증에서 떨어졌을 수 있다. 그때 PR에 든 것은 지금의 시도가 아니라 그 시도가 고친 것이다.
-    private fun findMaker(claimed: ClaimedTask, pushed: PushedCommit): AttemptId =
-        taskReader.readHistory(claimed.task.id).attempts
-            .lastOrNull { it.fixNumber == claimed.task.fixNumber && it.status == AttemptStatus.SUCCEEDED && !it.startedAt.truncatedTo(ChronoUnit.SECONDS).isAfter(pushed.at) }?.id
-            ?: claimed.attempt.id
 
     private fun pushFix(task: Task, fix: TaskFix): String? {
         fixGuard.requireOpen(task)

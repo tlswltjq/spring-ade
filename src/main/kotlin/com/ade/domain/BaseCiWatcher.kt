@@ -74,18 +74,18 @@ class BaseCiWatcher(
         val (fixed: List<MergedPullRequest>, broken: List<MergedPullRequest>) = merged.partition { it.commit in recovered }
         fixed.forEach { baseCiRepository.recover(it.taskId, now) }
         broken.forEach { baseCiRepository.markChecked(it.taskId, now.plus(RECOVERY_INTERVAL).takeIf { _ -> it.since.isAfter(now.minus(RECOVERY_LIMIT)) }) }
-        if (fixed.isNotEmpty()) checkOthers(task, now)
+        if (fixed.isNotEmpty()) checkGivenUp(task, now)
     }
 
-    // 하나가 풀렸으면 같은 branch의 다른 것도 풀렸을 수 있다. 보기를 그만둔 것까지 바로 묻는다. 다른 workflow가 실패한 것이면 아직 깨져 있다.
-    private fun checkOthers(task: Task, now: Instant) {
-        val others: List<MergedPullRequest> = baseCiRepository.findBroken(task, BATCH).ifEmpty { return }
+    // 하나가 풀렸으면 같은 branch에서 보기를 그만둔 것도 풀렸을 수 있다. 지켜보는 것은 볼 때가 되면 묻는다. 다른 workflow가 실패한 것이면 아직 깨져 있다.
+    private fun checkGivenUp(task: Task, now: Instant) {
+        val givenUp: List<MergedPullRequest> = baseCiRepository.findGivenUp(task, BATCH).ifEmpty { return }
         try {
-            val recovered: Set<String> = ciRuns.findRecovered(task.repository, task.baseBranch, others.map { it.commit }.toSet())
-            others.filter { it.commit in recovered }.forEach { baseCiRepository.recover(it.taskId, now) }
+            val recovered: Set<String> = ciRuns.findRecovered(task.repository, task.baseBranch, givenUp.map { it.commit }.toSet())
+            givenUp.filter { it.commit in recovered }.forEach { baseCiRepository.recover(it.taskId, now) }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
-            log.warn("같은 기준 branch에서 실패한 다른 PR의 CI를 읽지 못했다. 지켜보는 것은 볼 때가 되면 다시 본다: task={}, {}", task.id.value, e.toString())
+            log.warn("보기를 그만둔 PR의 CI를 읽지 못했다. 실패로 남는다: task={}, {}", task.id.value, e.toString())
         }
     }
 

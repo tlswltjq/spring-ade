@@ -58,11 +58,11 @@ class BaseCiRepository(
         jdbcClient.sql("update pull_request set after_recovered_at = ?, after_next_check_at = null, after_failing_since = null where task_id = ? and after_status = 'FAILED'").params(now.toDateTime(), id.value).update()
     }
 
-    // 그 작업과 같은 기준 branch에 병합해 실패한 채인 것. 보기를 그만둔 것도 든다. 나중에 병합한 것부터다.
-    fun findBroken(task: Task, limit: Int): List<MergedPullRequest> =
+    // 그 작업과 같은 기준 branch에 병합해 실패한 채 보기를 그만둔 것. 나중에 병합한 것부터다.
+    fun findGivenUp(task: Task, limit: Int): List<MergedPullRequest> =
         jdbcClient.sql(
             "select p.task_id, p.merge_commit, p.after_since from pull_request p join task t on t.id = p.task_id " +
-                "where p.after_status = 'FAILED' and p.after_recovered_at is null and p.merge_commit is not null and t.repo_key = ? and t.base_branch = ? and $ready order by p.after_since desc, p.task_id limit ?",
+                "where p.after_status = 'FAILED' and p.after_recovered_at is null and p.after_next_check_at is null and p.merge_commit is not null and t.repo_key = ? and t.base_branch = ? and $ready order by p.after_since desc, p.task_id limit ?",
         ).params(task.repository.key, task.baseBranch, limit).query { row, _ -> readMerged(row) }.list()
 
     private fun readMerged(row: ResultSet) = MergedPullRequest(TaskId(row.getString("task_id")), checkNotNull(row.getString("merge_commit")), checkNotNull(row.instant("after_since")))

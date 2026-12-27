@@ -1,7 +1,6 @@
 package com.ade.domain
 
 import java.nio.file.Path
-import java.time.Instant
 import org.springframework.util.unit.DataSize
 
 // 작업 하나가 쓰는 작업 공간. agent는 이 폴더의 파일만 고친다.
@@ -70,7 +69,7 @@ interface WorkspaceManager {
     fun push(task: Task, message: String, fix: TaskFix? = null): String?
 
     // PR에 이미 있는 이 고치기의 commit. 없으면 null이다. push한 뒤 저장하기 전에 끊겼으면 있다. 그 뒤에 사람이 commit을 더했어도 찾는다.
-    fun findPushed(task: Task, fix: TaskFix): PushedCommit?
+    fun findPushed(task: Task, fix: TaskFix): String?
 
     // 서버를 시작할 때 부른다. 지난번 서버와 함께 끝나지 않은 git이 남긴 것을 치운다. 두면 다음 git이 실패한다.
     fun cleanUp()
@@ -92,10 +91,3 @@ interface WorkspaceManager {
 
 // 작업 공간을 모아 두는 폴더. 설정 ade.workspace.root에서 만든다(AdeConfiguration).
 class WorkspaceRoot(val path: Path)
-
-// 서버가 push한 commit.
-class PushedCommit(
-    val id: String,
-    // commit을 만든 때. 초까지만 안다.
-    val at: Instant,
-)

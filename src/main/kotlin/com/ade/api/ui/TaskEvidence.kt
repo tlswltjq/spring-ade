@@ -22,6 +22,7 @@ import com.ade.domain.TaskFix
 import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import com.ade.domain.Verification
+import java.time.Duration
 
 // 결과를 왜 믿을 수 있는지. 누가 무엇을 확인했고 무엇을 확인하지 않았는지를 일어난 순서로 모은다.
 class TaskEvidence(
@@ -34,7 +35,7 @@ class TaskEvidence(
             if (task.kind == TaskKind.PLAN) return null
             val choice: AttemptChoice = AttemptChoice.of(detail, times) ?: return null
             val checks: ChecksDetail = ChecksDetail.of(choice.attempt, task, times)
-            val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail))
+            val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail, times))
             // PR 없이 끝났으면 뒤의 것은 오지 않는다.
             if (detail.pullRequest == null && (task.status == TaskStatus.NO_CHANGES || task.status == TaskStatus.CANCELED)) return TaskEvidence(rows)
             return TaskEvidence(rows + listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, site)))
@@ -52,14 +53,15 @@ class TaskEvidence(
             )
         }
 
-        private fun checked(choice: AttemptChoice, checks: ChecksDetail, detail: TaskDetail): EvidenceRow {
+        private fun checked(choice: AttemptChoice, checks: ChecksDetail, detail: TaskDetail, times: Times): EvidenceRow {
             val added: Int = detail.pullRequest?.personCommits ?: 0
             val head: String? = detail.pullRequest?.headCommit
             val pushed: String? = choice.attempt.pushedCommit
             // 통과한 것이 지금의 PR에 대한 말처럼 보이지 않게 한다. 사람이 더하지 않았어도 기준 branch를 합쳤거나 commit을 다시 썼을 수 있다.
             val differs: Boolean = checks.ran && head != null && pushed != null && head != pushed
-            // 방금 push해 PR을 아직 다시 읽지 않았다. 적어 둔 것은 고치기 전의 commit이다.
-            val unread: Boolean = differs && head == detail.fixes.find { it.number == choice.attempt.fixNumber }?.headCommit
+            // 방금 push해 PR을 아직 다시 읽지 않았다. 적어 둔 것은 고치기 전의 commit이다. 오래 그대로면 누가 앞의 commit으로 되돌린 것이다.
+            val unread: Boolean = differs && detail.end == null && detail.fixes.find { it.number == choice.attempt.fixNumber }
+                ?.let { head == it.headCommit && it.finishedAt?.isAfter(times.now.minus(UNREAD_LIMIT)) == true } == true
             val stale: Boolean = differs && !unread
             // 검증한 commit을 남기기 전의 것이다. 사람이 더한 것이 있으면 지금의 PR을 본 것이 아니다.
             val behind: Boolean = checks.ran && pushed == null && added > 0 && choice.attempt.fixNumber == 0
@@ -164,6 +166,9 @@ class TaskEvidence(
 
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
         private const val COMMIT_LENGTH = 7
+
+        // push한 PR을 다시 읽는 데 걸릴 수 있는 시간. 보통은 1분이다.
+        private val UNREAD_LIMIT: Duration = Duration.ofMinutes(10)
     }
 }
 
