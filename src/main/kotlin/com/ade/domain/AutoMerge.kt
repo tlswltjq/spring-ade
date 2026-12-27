@@ -29,7 +29,7 @@ data class AutoMergePolicy(
                 "*auth*", "*login*", "*security*", "*permission*", "*secret*", "*.pem", ".env*",
                 "*payment*", "*billing*", "*refund*", "*settlement*",
                 "*.gradle", "*.gradle.kts", "gradle", "gradlew*", "gradle.properties", "buildSrc", "pom.xml", "mvnw*", ".mvn", "package.json", "*lock.json", "*.lock", "pnpm-lock.yaml", "requirements*.txt", "pyproject.toml", "go.mod",
-                "Dockerfile*", "*compose*.yml", "*compose*.yaml", "application*.yml", "application*.yaml", "application*.properties", "deploy", "*.tf",
+                "Makefile", "*.sh", "Jenkinsfile", ".gitlab-ci.yml", ".husky", ".npmrc", "conftest.py", "Cargo.toml", "Dockerfile*", "*compose*.yml", "*compose*.yaml", "application*.yml", "application*.yaml", "application*.properties", "deploy", "*.tf",
             ),
             version = 0,
         )
