@@ -48,6 +48,17 @@
         </ol>
       </section>
 
+      <section th:unless="${task.fixes.isEmpty()}">
+        <h2>PR 활동</h2>
+        <ul>
+          <li th:each="fix : ${task.fixes}">
+            <span th:text="${fix.label}">CI 수정 (test)</span><th:block th:if="${fix.href != null}"> (<a th:id="|fix-${fix.number}-request|" th:href="${fix.href}" target="_blank" rel="noreferrer">댓글</a>)</th:block>.
+            <span th:text="|${fix.result},|">푸시함,</span>
+            <time class="muted" th:title="${fix.created.full}" th:text="${fix.created.text}">방금</time>
+          </li>
+        </ul>
+      </section>
+
       <th:block th:replace="~{ui/evidence :: section(${task})}"></th:block>
 
       <section th:if="${task.instruction != null}">
@@ -87,17 +98,6 @@
   <section th:unless="${task.pastQuestions.isEmpty()}">
     <h2>질문</h2>
     <th:block th:each="inquiry : ${task.pastQuestions}"><th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block></th:block>
-  </section>
-
-  <section th:unless="${task.fixes.isEmpty()}">
-    <h2>PR 활동</h2>
-    <ul>
-      <li th:each="fix : ${task.fixes}">
-        <span th:text="${fix.label}">CI 수정 (test)</span><th:block th:if="${fix.href != null}"> (<a th:id="|fix-${fix.number}-request|" th:href="${fix.href}" target="_blank" rel="noreferrer">댓글</a>)</th:block>.
-        <span th:text="|${fix.result},|">푸시함,</span>
-        <time class="muted" th:title="${fix.created.full}" th:text="${fix.created.text}">방금</time>
-      </li>
-    </ul>
   </section>
 
   <section>
