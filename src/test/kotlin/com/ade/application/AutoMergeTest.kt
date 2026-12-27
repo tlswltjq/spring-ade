@@ -255,6 +255,16 @@ class AutoMergeTest(
         track()
         assertEquals(listOf("1 ${commit(1, 2)}"), pullRequests.merged)
 
+        // GitHub가 합치지 못하면 다시 부탁하지 않고, 자리를 내주고 넘긴다.
+        val project: Project = turnOn()
+        val stuck: TaskId = open(project, issue = 1)
+        pullRequests.behind = { 1 }
+        track(3)
+        assertEquals(2, pullRequests.updated.size)
+        jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(stuck.value).update()
+        trackPullRequests.execute()
+        assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 branch를 합치게 했지만"), autoMerge(stuck))
+
         val refused: TaskId = open(turnOn(), issue = 1)
         pullRequests.behind = { 1 }
         pullRequests.refuseUpdate = "merge conflict between base and head"
@@ -306,6 +316,8 @@ class AutoMergeTest(
             comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이름이 어색하다", FakePullRequests.OPENED_AT)
         }
         comments.remarks.clear()
+        expect("HELD 사람이 기준 branch를 합쳤습니다") { pullRequests.personMerges = 1 }
+        pullRequests.personMerges = 0
         expect("ACTIVE 기준 branch의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
         expect("HELD CI가 취소") { ciRuns.status = { CiStatus.STOPPED } }
         expect("HELD CI가 돌지 않습니다") {
@@ -376,6 +388,21 @@ class AutoMergeTest(
         changedAt[1] = Instant.now()
         track(2)
         assertEquals(sent, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("같은 이슈를 새로 맡긴 작업이 있어 리뷰를 시작하지 못하면 자리를 쥐지 않는다. 그 작업이 기다리는 PR은 먼저 병합한다")
+    fun yieldsWhenReviewCannotStart() {
+        val project: Project = turnOn()
+        val first: TaskId = open(project, issue = 1)
+        val prior: TaskId = open(project, issue = 2)
+        submit(project, issue = 1, after = prior)
+        track()
+        assertEquals("WAITING 같은 이슈의 다른 작업이 끝나면 리뷰합니다.", autoMerge(first))
+        assertEquals("QUEUED", status(prior))
+        runNextTask.execute()
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(prior))
     }
 
     @Test

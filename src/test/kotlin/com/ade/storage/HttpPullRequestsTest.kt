@@ -107,6 +107,10 @@ class HttpPullRequestsTest {
 
         gitHub.commits = listOf(SERVER_EMAIL to 1, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
         assertEquals(120, pullRequests.countPersonCommits(SAMPLE, 1))
+
+        // 합친 commit은 서버와, 서버가 시킨 GitHub의 것만 뺀다.
+        gitHub.commits = listOf(SERVER_EMAIL to 2, "1+ade[bot]@users.noreply.github.com" to 2, "octo@example.com" to 2, "octo@example.com" to 1)
+        assertEquals(1, pullRequests.countPersonMerges(SAMPLE, 1))
     }
 
     @Test
@@ -150,10 +154,13 @@ class HttpPullRequestsTest {
         assertEquals("moved", merge(head = "old"))
         gitHub.mergeableOf = { false }
         assertEquals("Pull Request is not mergeable", merge())
+        gitHub.refusal = "Base branch was modified. Review and try the merge again."
+        assertEquals("moved", merge())
         listOf(500, 429).forEach { status ->
             gitHub.failure = status
             assertThrows(GitHubUnavailableException::class.java, { merge() }, "$status")
             assertThrows(GitHubUnavailableException::class.java, { pullRequests.updateBranch(SAMPLE, 1, "head") }, "$status")
+            assertThrows(GitHubUnavailableException::class.java, { pullRequests.findFiles(SAMPLE, 1) }, "$status")
         }
         gitHub.failure = 401
         assertThrows(IllegalStateException::class.java) { merge() }

@@ -253,9 +253,9 @@ CI를 통과한 PR을 1분마다 보며 아래를 차례로 한다. 하나라도
 | --- | --- |
 | 큰 PR | 파일 10개나 300줄을 넘는다. 고칠 수 있다 |
 | 위험한 파일을 바꿨다 | DB의 migration과 SQL, 로그인과 권한, 결제와 정산, build와 의존성, Docker와 배포, 서버의 설정. 파일의 이름으로 가린다. 고칠 수 있다 |
-| CI와 agent의 규칙을 바꿨다 | `.github`, `AGENTS.md`, `CLAUDE.md`, `.claude`, `.codex`, `.mcp.json`, `CODEOWNERS`, `.gitattributes`, `.gitmodules`. 설정으로 뺄 수 없다 |
-| 테스트 파일을 지웠거나, 바뀐 내용을 글로 볼 수 없다 | 늘 |
-| 사람이 commit을 더했거나 의견을 남겼다. 초안이거나 충돌한다 | 늘. `/ade`로 시켜 다 한 의견은 끝난 것으로 본다 |
+| CI와 agent의 규칙을 바꿨다 | `.github`, `AGENTS.md`, `CLAUDE.md`(와 `AGENTS.override.md`, `CLAUDE.local.md`), `.claude`, `.codex`, `.mcp.json`, `CODEOWNERS`, `.gitattributes`, `.gitmodules`. 설정으로 뺄 수 없다 |
+| 테스트 파일을 지웠거나 옮겼다. 이미지나 jar처럼 바뀐 내용을 글로 볼 수 없다 | 늘 |
+| 사람이 commit을 더했거나 기준 branch를 합쳤거나 의견을 남겼다. 초안이거나 충돌한다 | 늘. `/ade`로 시켜 다 한 의견은 끝난 것으로 본다 |
 | CI가 없거나, 저장소의 보호 규칙이나 다른 검사가 막는다 | 30분을 기다린 뒤 |
 | 리뷰할 에이전트가 그 PR의 코드를 썼거나, [작업 하나의 상한](#작업-하나에-쓰는-돈)을 다 썼다 | 늘. 리뷰에 쓴 돈도 작업의 것으로 센다 |
 

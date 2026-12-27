@@ -50,7 +50,7 @@ class MergeReviewPromptWriter(
             appendLine("# 이 PR이 맡은 이슈 #${issue.number}\n")
             appendLine(issue.trustedText())
             appendLine("# 바뀐 내용\n")
-            files.forEach { appendLine("${describe(it)}\n\n${fenced(it.patch ?: "(내용은 바뀌지 않았다)")}\n") }
+            files.forEach { appendLine("${describe(it)}\n\n${fenced(it.patch ?: "(바뀐 내용을 글로 볼 수 없다. 사람에게 넘긴다)")}\n") }
         }
     }
 

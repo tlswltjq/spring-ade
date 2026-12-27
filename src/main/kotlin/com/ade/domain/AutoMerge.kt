@@ -24,7 +24,7 @@ class AutoMergePolicy(
                 "migration", "migrations", "*.sql",
                 "*auth*", "*login*", "*security*", "*permission*", "*secret*", "*.pem", ".env*",
                 "*payment*", "*billing*", "*refund*", "*settlement*",
-                "build.gradle*", "settings.gradle*", "gradle", "gradlew*", "gradle.properties", "pom.xml", "package.json", "*lock.json", "*.lock", "pnpm-lock.yaml", "requirements*.txt", "pyproject.toml", "go.mod",
+                "*.gradle", "*.gradle.kts", "gradle", "gradlew*", "gradle.properties", "buildSrc", "pom.xml", "mvnw*", ".mvn", "package.json", "*lock.json", "*.lock", "pnpm-lock.yaml", "requirements*.txt", "pyproject.toml", "go.mod",
                 "Dockerfile*", "*compose*.yml", "*compose*.yaml", "application*.yml", "application*.yaml", "application*.properties", "deploy", "*.tf",
             ),
             version = 0,
@@ -41,14 +41,17 @@ class AutoMergeRules(
         val lines: Int = files.sumOf { it.lines }
         val patterns: List<PathPattern> = (ALWAYS_PROTECTED + policy.protectedPaths).map { PathPattern(it) }
         val touched: List<String> = files.filter { file -> listOfNotNull(file.path, file.previousPath).any { path -> patterns.any { it.matches(path) } } }.map { it.path }
-        // 이름만 바꾼 파일에는 바뀐 내용이 없는 것이 맞다.
-        val unreadable: List<String> = files.filter { it.patch == null && !(it.previousPath != null && it.lines == 0) }.map { it.path }
+        // 이름만 바꾼 파일도 든다. GitHub는 이미지나 jar의 내용을 함께 바꿔도 바뀐 줄이 0이라고 답해 가릴 수 없다.
+        val unreadable: List<String> = files.filter { it.patch == null }.map { it.path }
+        // 테스트가 아닌 곳으로 옮겨도 돌지 않게 된다.
+        val lostTests: List<String> = files.mapNotNull { file -> (if (file.removed) file.path else file.previousPath?.takeIf { !isTest(file.path) })?.takeIf { isTest(it) } }
         return when {
             files.isEmpty() -> "바뀐 파일이 없습니다."
+            files.any { ODD_NAME.containsMatchIn(it.path) } -> "이름에 보이지 않는 글자가 든 파일이 있습니다."
             touched.isNotEmpty() -> "사람이 보기로 한 파일을 바꿨습니다: ${name(touched)}"
             files.size > policy.maxFiles -> "바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다."
             lines > policy.maxLines -> "바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다."
-            files.any { it.removed && isTest(it.path) } -> "테스트 파일을 지웠습니다: ${name(files.filter { it.removed && isTest(it.path) }.map { it.path })}"
+            lostTests.isNotEmpty() -> "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}"
             files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 commit을 바꿨습니다."
             unreadable.isNotEmpty() -> "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}"
             files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH -> "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
@@ -62,8 +65,10 @@ class AutoMergeRules(
 
     companion object {
         // agent를 묶는 규칙과 CI, git의 설정. 설정으로 뺄 수 없다.
-        val ALWAYS_PROTECTED: List<String> = listOf(".github", ".claude", ".codex", "AGENTS.md", "CLAUDE.md", "CODEOWNERS", ".gitattributes", ".gitmodules", ".mcp.json")
+        val ALWAYS_PROTECTED: List<String> = listOf(".github", ".claude", ".codex", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "CODEOWNERS", ".gitattributes", ".gitmodules", ".mcp.json")
 
+        // 줄바꿈 같은 글자. 화면에서 다른 이름으로 보이게 한다.
+        private val ODD_NAME = Regex("""[\p{Cntrl}\p{Cf}\u0085\u2028\u2029]""")
         private const val SUBMODULE = "Subproject commit "
         private const val MAX_NAMES = 5
 
@@ -84,7 +89,7 @@ class PathPattern(pattern: String) {
                 else -> Regex.escape(it.value)
             }
         }
-        Regex(if ('/' in pattern.trim('/')) "$body(?:/.*)?" else "(?:.*/)?$body(?:/.*)?", RegexOption.IGNORE_CASE)
+        Regex(if ('/' in pattern.trim('/')) "$body(?:/.*)?" else "(?:.*/)?$body(?:/.*)?", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
 
     fun matches(path: String): Boolean = regex.matches(path)

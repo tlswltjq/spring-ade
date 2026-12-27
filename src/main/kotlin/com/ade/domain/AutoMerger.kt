@@ -102,14 +102,16 @@ class AutoMerger(
             Mergeability.READY -> {}
         }
         val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
-        // 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다. 그만둔 것은 리뷰하지 않은 것이다.
-        val review: TaskFix? = fixes.lastOrNull { it.headCommit == head && it.result != FixResult.DROPPED && (it.cause as? FixCause.MergeReview)?.reviewer == policy.reviewer }
+        // 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다. 그만뒀거나 취소한 것은 리뷰하지 않은 것이다.
+        val review: TaskFix? = fixes.lastOrNull { it.headCommit == head && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == policy.reviewer }
         if (review != null && review.result != FixResult.APPROVED) return Step.Hold("리뷰한 에이전트(${policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(projectId, task.id)) return Step.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
         val files: List<ChangedFile> = pullRequests.findFiles(repository, number)
         AutoMergeRules(policy).findProblem(files)?.let { return Step.Hold(it) }
         findRemark(this, fixes)?.let { return it }
+        // 사람이 충돌을 풀어 합친 commit에는 손으로 고친 것이 들어 있을 수 있다.
+        if (pullRequests.countPersonMerges(repository, number) > 0) return Step.Hold("사람이 기준 branch를 합쳤습니다.")
 
         val base: BaseComparison = pullRequests.compareToBase(repository, task.baseBranch, head)
         if (base.behind > 0) return updateBranch(this)
@@ -156,14 +158,18 @@ class AutoMerger(
     private fun findRemark(candidate: Candidate, fixes: List<TaskFix>): Step.Hold? {
         val handled: Set<String> = fixes.filter { it.result != FixResult.DROPPED }.flatMap { (it.cause as? FixCause.ReviewRequest)?.remarks.orEmpty() }.map { Remark.keyOf(it) }.toSet()
         val open: Remark = pullRequestComments.findAll(candidate.repository, candidate.number)
-            .lastOrNull { it.author.trusted && !it.isFromServer && it.key !in handled && !(it.isRequest && it.text.isEmpty()) } ?: return null
+            .firstOrNull { it.author.trusted && !it.isFromServer && it.key !in handled && !(it.isRequest && it.text.isEmpty()) } ?: return null
         return Step.Hold("사람이 남긴 의견이 있습니다: ${open.url}")
     }
 
     // 따로 통과한 PR 둘을 합치면 깨질 수 있다. 합친 commit에서 CI와 리뷰를 다시 한다.
     private fun updateBranch(candidate: Candidate): Step = with(candidate) {
         if (!projectGate.isWritable(repository)) return Step.Done
-        val refused: String = pullRequests.updateBranch(repository, number, head) ?: return Step.Wait("기준 branch를 합쳤습니다. CI를 다시 기다립니다.", first = true)
+        // GitHub는 부탁을 받은 뒤에 합치고, 하지 못해도 알려 주지 않는다. 자리를 쥔 채 끝없이 기다리지 않는다.
+        if (last?.status == AutoMergeStatus.ACTIVE && last.headCommit == head && last.reason == UPDATING) {
+            return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) Step.Hold("GitHub에 기준 branch를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else Step.Done
+        }
+        val refused: String = pullRequests.updateBranch(repository, number, head) ?: return Step.Wait(UPDATING, first = true)
         // 앞에서 합치게 한 것이 늦게 끝났거나 사람이 commit을 더했다.
         if (pullRequests.read(repository, number).headCommit != head) return Step.Done
         return Step.Hold("기준 branch를 합치지 못했습니다($refused).")
@@ -177,10 +183,9 @@ class AutoMerger(
         if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return Step.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 썼습니다.")
         val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(task.id))
         if (budget.isSpent) return Step.Hold("${budget.description} 리뷰를 시작하지 않습니다.")
-        // 리뷰하는 동안 다른 PR이 끼어들지 않게 먼저 적는다.
-        transactionTemplate.executeWithoutResult { save(this, AutoMergeStatus.ACTIVE, "$reviewer 에이전트가 리뷰합니다.") }
-        fixStarter.start(task, head, FixCause.MergeReview(reviewer))
-        return Step.Done
+        // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
+        if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer))) return Step.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
+        return Step.Wait("$reviewer 에이전트가 리뷰합니다.", first = true)
     }
 
     private fun merge(candidate: Candidate, review: TaskFix): Step = with(candidate) {
@@ -233,6 +238,10 @@ class AutoMerger(
 
     companion object {
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
+
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+        private const val UPDATING = "GitHub가 기준 branch를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
+        private val UPDATE_LIMIT: Duration = Duration.ofMinutes(10)
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)

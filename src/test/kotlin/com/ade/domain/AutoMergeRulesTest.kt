@@ -13,13 +13,16 @@ class AutoMergeRulesTest {
     fun acceptsOnlySmall() {
         assertNull(problem(changed("src/Name.kt", lines = 300)))
         assertNull(problem(*Array(10) { changed("src/Name$it.kt") }))
-        // 이름만 바꾼 것은 바뀐 내용이 없다.
-        assertNull(problem(changed("src/New.kt", previousPath = "src/Old.kt", lines = 0, patch = null)))
+        assertNull(problem(changed("src/New.kt", previousPath = "src/Old.kt")))
 
         assertEquals("바뀐 파일이 없습니다.", problem())
         assertEquals("바뀐 파일이 11개라 정해 둔 10개를 넘습니다.", problem(*Array(11) { changed("src/Name$it.kt") }))
         assertEquals("바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다.", problem(changed("a.kt", lines = 300), changed("b.kt", lines = 1)))
-        assertEquals("테스트 파일을 지웠습니다: `src/test/NameTest.kt`", problem(changed("src/test/NameTest.kt", removed = true)))
+        assertEquals("테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`", problem(changed("src/test/NameTest.kt", removed = true)))
+        assertEquals("테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`", problem(changed("docs/name.txt", previousPath = "src/test/NameTest.kt")))
+        assertNull(problem(changed("src/test/OtherTest.kt", previousPath = "src/test/NameTest.kt")))
+        // 내용이 함께 바뀌었는지 알 수 없다.
+        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `libs/new.jar`", problem(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
         assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `logo.png`", problem(changed("logo.png", lines = 0, patch = null)))
         assertEquals("submodule이 가리키는 commit을 바꿨습니다.", problem(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
         assertEquals("바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다.", problem(changed("a.kt", patch = "+" + "a".repeat(100_000))))
@@ -30,7 +33,7 @@ class AutoMergeRulesTest {
     fun holdsRisky() {
         listOf(
             "src/main/resources/db/migration/V2__add.sql", "services/auth/src/Token.kt", "web/LoginForm.tsx", "SecurityConfig.java", "services/payment/src/Refund.kt", "order/PaymentClient.kt",
-            "build.gradle.kts", "auth/build.gradle", "gradle/libs.versions.toml", "package-lock.json", "Dockerfile", "docker-compose.prod.yml", "src/main/resources/application-prod.yml", ".env.local",
+            "build.gradle.kts", "auth/build.gradle", "gradle-plugins/src/main/kotlin/java-conventions.gradle.kts", "buildSrc/src/A.kt", ".mvn/wrapper/a.jar", "gradle/libs.versions.toml", "package-lock.json", "Dockerfile", "docker-compose.prod.yml", "src/main/resources/application-prod.yml", ".env.local",
         ).forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", problem(changed(it))) }
         assertEquals("사람이 보기로 한 파일을 바꿨습니다: `src/Plain.kt`", problem(changed("src/Plain.kt", previousPath = "src/payment/Pay.kt", lines = 0, patch = null)))
         assertTrue(checkNotNull(problem(changed("db/migration/V1.sql", removed = true))).startsWith("사람이 보기로 한"))
@@ -39,8 +42,9 @@ class AutoMergeRulesTest {
     @Test
     @DisplayName("CI와 agent를 묶는 규칙은 설정에서 모두 지워도 사람에게 넘긴다")
     fun alwaysHoldsRules() {
-        listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md")
+        listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md", "AGENTS.override.md", "CLAUDE.local.md")
             .forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", AutoMergeRules(policy(emptyList())).findProblem(listOf(changed(it)))) }
+        listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 글자가 든 파일이 있습니다.", problem(changed(".github/workflows/a${it}.yml"))) }
         assertNull(AutoMergeRules(policy(emptyList())).findProblem(listOf(changed("services/payment/Refund.kt"))))
     }
 
@@ -59,6 +63,7 @@ class AutoMergeRulesTest {
         assertFalse(matches("services/*.kt", "services/a/B.kt"))
         assertTrue(matches("services/**/api", "services/api/B.kt"))
         assertTrue(matches("services/**/api", "services/a/b/api/B.kt"))
+        assertTrue(matches(".github", ".github/a\nb.yml"))
         // 정규식의 글자는 글자 그대로다.
         assertFalse(matches("a.kt", "abkt"))
         assertTrue(matches("[id].tsx", "app/[id].tsx"))

@@ -160,6 +160,9 @@ class FakePullRequests : PullRequests {
     @Volatile
     var personCommits = 0
 
+    @Volatile
+    var personMerges = 0
+
     // PR의 번호마다 바뀐 파일.
     @Volatile
     lateinit var files: (Int) -> List<ChangedFile>
@@ -189,6 +192,7 @@ class FakePullRequests : PullRequests {
         open = { PR_URL }
         read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null, updatedAt = OPENED_AT, conflicted = false, baseBranch = "main", mergeability = Mergeability.READY) }
         personCommits = 0
+        personMerges = 0
         files = { listOf(ChangedFile("src/Name.kt", previousPath = null, removed = false, lines = 2, patch = "@@ -1 +1 @@\n-old\n+new")) }
         behind = { 0 }
         updated.clear()
@@ -208,6 +212,8 @@ class FakePullRequests : PullRequests {
     override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot = read.invoke(number)
 
     override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = personCommits
+
+    override fun countPersonMerges(repository: RepositoryRef, number: Int): Int = personMerges
 
     override fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile> = files(number)
 

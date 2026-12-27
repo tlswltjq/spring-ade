@@ -14,6 +14,9 @@ interface PullRequests {
     // PR의 commit 가운데 서버가 만들지 않은 것의 수. 기준 branch를 합친 commit은 세지 않는다.
     fun countPersonCommits(repository: RepositoryRef, number: Int): Int
 
+    // PR의 commit 가운데 사람이 기준 branch를 합친 것의 수. 서버가 했거나 서버가 GitHub에 시킨 것은 세지 않는다.
+    fun countPersonMerges(repository: RepositoryRef, number: Int): Int
+
     // PR이 바꾼 파일 모두.
     fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile>
 

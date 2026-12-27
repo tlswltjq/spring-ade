@@ -73,8 +73,14 @@ class HttpPullRequests(
         )
     }
 
+    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = findCommits(repository, number).count { it.parents.size < 2 && it.commit.author?.email != SERVER_EMAIL }
+
+    // App이 시켜 GitHub가 합친 commit의 글쓴이는 App의 bot이다. 사람이 GitHub의 화면에서 충돌을 풀어도 committer는 GitHub라 글쓴이로 가린다.
+    override fun countPersonMerges(repository: RepositoryRef, number: Int): Int =
+        findCommits(repository, number).count { it.parents.size >= 2 && it.commit.author?.email.orEmpty().let { email -> email != SERVER_EMAIL && !email.endsWith(BOT_EMAIL) } }
+
     // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
-    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int {
+    private fun findCommits(repository: RepositoryRef, number: Int): List<CommitJson> {
         val rest: RestClient = gitHubApi.open(repository).rest
         val commits: MutableList<CommitJson> = mutableListOf()
         do {
@@ -82,7 +88,7 @@ class HttpPullRequests(
                 .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<List<CommitJson>>() {}) }
             commits += page
         } while (page.size == PAGE_SIZE)
-        return commits.count { it.parents.size < 2 && it.commit.author?.email != SERVER_EMAIL }
+        return commits
     }
 
     override fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile> = callGitHub {
@@ -110,7 +116,8 @@ class HttpPullRequests(
                 when (response.statusCode.value()) {
                     200 -> MergeResult.Merged(response.read(200, object : ParameterizedTypeReference<HeadJson>() {}).sha)
                     409 -> MergeResult.Moved
-                    else -> MergeResult.Refused(response.refusal())
+                    // PR의 commit이 바뀌었으면 409, 기준 branch가 바뀌었으면 405다.
+                    else -> response.refusal().let { if (it.startsWith("Base branch was modified")) MergeResult.Moved else MergeResult.Refused(it) }
                 }
             }
     }
@@ -181,6 +188,7 @@ class HttpPullRequests(
 
     companion object {
         private const val PAGE_SIZE = 100
+        private const val BOT_EMAIL = "[bot]@users.noreply.github.com"
         private val REFUSALS: Set<Int> = setOf(403, 404, 405, 409, 422)
         private val MESSAGE = Regex(""""message"\s*:\s*"([^"]+)"""")
     }

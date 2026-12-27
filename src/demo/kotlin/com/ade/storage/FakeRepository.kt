@@ -72,6 +72,10 @@ open class FakeRepository(
     @Volatile
     var onUpdate: () -> Unit = {}
 
+    // 병합할 수 없을 때(mergeableOf) 병합을 거절하는 말.
+    @Volatile
+    var refusal: String = "Pull Request is not mergeable"
+
     // PR의 commit마다 글쓴이의 email과 부모의 수.
     @Volatile
     var commits: List<Pair<String, Int>> = emptyList()
@@ -209,7 +213,7 @@ open class FakeRepository(
         val branch: String = pullRequests[number - 1]["head"].asString()
         when {
             request["sha"].asString() != headOf(branch) -> exchange.answer(409, mapOf("message" to "Head branch was modified. Review and try the merge again."))
-            mergeableOf(branch) != true || "closed_at" in changes[number].orEmpty() -> exchange.answer(405, mapOf("message" to "Pull Request is not mergeable"))
+            mergeableOf(branch) != true || "closed_at" in changes[number].orEmpty() -> exchange.answer(405, mapOf("message" to refusal))
             else -> {
                 val now = "${Instant.now().truncatedTo(ChronoUnit.SECONDS)}"
                 merges += "$number $request"

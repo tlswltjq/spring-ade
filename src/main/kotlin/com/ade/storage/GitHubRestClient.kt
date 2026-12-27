@@ -128,7 +128,7 @@ fun <T : Any> RestClient.getAll(path: String, type: ParameterizedTypeReference<L
 // 목록의 한 쪽. 번호는 1부터다. path는 "?"나 "&"로 끝난다. PAGE_SIZE개보다 적으면 마지막 쪽이다.
 fun <T : Any> RestClient.getPage(path: String, number: Int, type: ParameterizedTypeReference<List<T>>): List<T> =
     get().uri("${path}per_page=$PAGE_SIZE&page=$number").exchange { _, response ->
-        check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
+        if (response.statusCode.value() != 200) throw response.failure()
         checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
     }
 
