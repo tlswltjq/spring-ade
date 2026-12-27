@@ -243,7 +243,7 @@ h1 .number, h2 .number { font-size: .72em; }
 /* 누구 차례인지는 상태 옆에 늘 함께 쓴다. */
 .who { margin-left: 2px; font-size: 12px; color: var(--muted); }
 /* 표의 머리가 없는 좁은 화면에서만 무엇의 때인지 적는다. */
-.narrow { display: none; }
+.when-stacked { display: none; }
 .pr { min-width: 9.5em; font-size: 13px; }
 .pr a { margin-right: 6px; white-space: nowrap; }
 .act form { margin: 0; }
@@ -571,7 +571,7 @@ summary.button::-webkit-details-marker { display: none; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
   .tasks .act { width: 100%; }
-  .narrow { display: inline; }
+  .when-stacked { display: inline; }
 }
 
 @media (max-width: 720px) {

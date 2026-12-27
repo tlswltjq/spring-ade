@@ -56,7 +56,7 @@
           <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
           <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">실행 중</span> <span class="who" th:if="${task.who != null}" th:text="${task.who}">ADE 차례</span></td>
           <td th:replace="~{ui/tasks :: pr(${task})}"></td>
-          <td class="when"><span class="narrow">작업 업데이트</span> <time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
+          <td class="when"><span class="when-stacked">작업 업데이트</span> <time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
         </tr>
         </tbody>
       </table>
