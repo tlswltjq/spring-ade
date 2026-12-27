@@ -58,32 +58,46 @@ class InboxRepository(
 
     // 자동 병합이 꺼졌거나 사람에게 넘긴 열린 PR. 고치다 취소한 것은 자동 병합도 보지 않는다(AutoMerger). CI가 도는 동안은 결과를 기다린다.
     // 켜져 있어도 사람을 기다리는 것이 있다. CI를 더 고치지 않거나(CiFixStarter. 고치기를 시작하면 바로 PR_OPENED가 아니다), 기준 branch의 CI가 실패해 있거나, GitHub에서 PR을 읽지 못하고 있다.
+    // 읽지 못하고 있는 것은 한 시간 넘게 그 PR의 상태를 적지 못한 것으로 안다. 고치기가 막 끝났으면 다시 읽을 때까지 기다린다.
+    // 스스로 병합했는데 GitHub가 아직 열려 있다고 답한 PR은 할 일이 없다.
     // 일을 맡지 않는 프로젝트의 PR은 GitHub에서 읽지 않아(PullRequestRepository.findToTrack) 이미 병합했을 수 있으므로 넣지 않는다.
     private fun reviews(workspace: WorkspaceId?): String =
         """
         pull_request p join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id left join auto_merge progress on progress.task_id = t.id
          where p.state = 'OPEN' and (p.ci_status is null or p.ci_status <> 'RUNNING') and ${ProjectSql.active("t", workspace)}
            and ${if (workspace == null) "true" else "t.project_id in (${ProjectSql.READY_IDS})"}
+           and not coalesce(progress.status = 'MERGED', false)
            and (t.status = 'CANCELED' or (t.status = 'PR_OPENED' and (not coalesce(rule.enabled, false) or p.ci_status = 'FAILED'
-             or coalesce(progress.status = 'HELD' or progress.reason = '${AutoMergeState.BASE_FAILED}', p.opened_at < utc_timestamp(6) - interval 1 hour))))
+             or progress.status = 'HELD' or progress.reason = '${AutoMergeState.BASE_FAILED}'
+             or greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour)))
         """
 
-    // 막은 때는 프로젝트에 없어 마지막으로 막은 기록에서 찾는다.
+    // 막은 때와 자동 병합을 멈춘 때는 마지막으로 그렇게 한 기록에서 찾는다. 규칙의 updated_at은 멈춘 뒤에 사람이 규칙을 저장해도 바뀐다.
     private fun projects(workspace: WorkspaceId?): String =
         """
         (select b.id, 'BLOCKED' as stop, b.blocked_reason as reason,
                 coalesce((select max(done.created_at) from project_audit done where done.project_id = b.id and done.action = 'BLOCK'), b.created_at) as since
            from project b where b.state = 'BLOCKED' and ${owned("b", workspace)}
          union all
-         select h.id, 'AUTO_MERGE_HALTED', rule.halted_reason, rule.updated_at
+         select h.id, 'AUTO_MERGE_HALTED', rule.halted_reason,
+                coalesce((select max(done.created_at) from project_audit done where done.project_id = h.id and done.action = 'AUTO_MERGE_HALTED' and done.detail = rule.halted_reason), rule.updated_at)
            from project h join project_auto_merge rule on rule.project_id = h.id where rule.halted_reason is not null and h.state <> 'ARCHIVED' and ${owned("h", workspace)}) stopped
         """
 
     // 프로젝트는 app에만 있다.
     private fun owned(alias: String, workspace: WorkspaceId?): String = if (workspace == null) "false" else "$alias.workspace_id = :workspace"
 
-    // 멈춘 작업(stopped)의 일을 뒤에 맡은 작업. 옛 작업을 retry했을 수 있어 만든 때가 아니라 상태가 바뀐 때로 앞뒤를 가린다(TaskSequencer).
+    // 멈춘 작업(stopped)의 일을 대신 맡은 작업. TaskSequencer.replaces와 같아야 한다. 이슈 전체를 맡긴 작업의 scope는 비어 있다.
     private fun replacing(stopped: String): String =
-        "select 1 from task other where other.repo_key = $stopped.repo_key and other.issue_number = $stopped.issue_number and other.scope = $stopped.scope " +
-            "and other.base_branch = $stopped.base_branch and other.id <> $stopped.id and other.updated_at > $stopped.updated_at"
+        """
+        select 1 from task other left join pull_request other_pr on other_pr.task_id = other.id
+         where other.repo_key = $stopped.repo_key and other.issue_number = $stopped.issue_number and other.base_branch = $stopped.base_branch and other.id <> $stopped.id
+           and (other.scope = $stopped.scope or $stopped.scope = '' or (other.scope = '' and not $OTHER_STOPPED))
+           and (other.updated_at > $stopped.updated_at or not ($OTHER_STOPPED or other.status = 'NO_CHANGES' or coalesce(other_pr.state = 'MERGED', false)))
+        """
+
+    companion object {
+        // PriorTask.isStopped와 같아야 한다.
+        private const val OTHER_STOPPED = "coalesce(other_pr.state = 'CLOSED', other.status in ('FAILED', 'CANCELED'))"
+    }
 }

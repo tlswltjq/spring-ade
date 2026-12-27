@@ -17,7 +17,7 @@
       <button id="on" class="primary">Turn on</button>
     </form>
     <!--/* 켜거나 이 버튼을 누를 때까지 Inbox에 남는다. */-->
-    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" value="true"><button id="keep-off">Keep off</button></form>
+    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">Keep off</button></form>
   </div>
   <p class="hint" th:if="${!page.enabled and page.obstacle == null}">켜면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</p>
 

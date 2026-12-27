@@ -135,13 +135,22 @@ class InboxPageTest(
     fun showsPullRequestsThatStoppedMoving() {
         insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
         val base: String = insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
-        val unread: String = insert(3, "PR_OPENED", pullRequest = "OPEN")
+        val unread: String = insert(3, "PR_OPENED", pullRequest = "OPEN", minutesAgo = 90)
         insert(4, "PR_OPENED", pullRequest = "OPEN")
-        jdbcClient.sql("update pull_request set opened_at = utc_timestamp(6) - interval 2 hour where task_id = ?").param(unread).update()
+        val stale: String = insert(5, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        val fixed: String = insert(6, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        val checking: String = insert(7, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        // 병합했지만 GitHub가 아직 열린 PR이라고 답했다. 병합하면 이유가 없다.
+        val merged: String = insert(8, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
+        jdbcClient.sql("update pull_request set opened_at = utc_timestamp(6) - interval 2 hour where task_id in (:ids)").param("ids", listOf(unread, stale, fixed, checking, merged)).update()
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'ACTIVE', 'c', now(6), ?, 1, now(6))").params(base, AutoMergeState.BASE_FAILED).update()
+        listOf(Triple(stale, "WAITING", 70), Triple(fixed, "ACTIVE", 70), Triple(checking, "WAITING", 1), Triple(merged, "MERGED", 90)).forEach { (task, status, ago) ->
+            jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), ?, 1, utc_timestamp(6) - interval ? minute)")
+                .params(listOf(task, status, "앞의 PR을 기다립니다.".takeIf { status != "MERGED" }, ago)).update()
+        }
         val page: Page = client.get("/ui/inbox")
-        assertEquals(listOf("#3", "#1", "#2"), rows(page).map { it.substringBefore(' ') }, page.text)
+        assertEquals(setOf("#1", "#2", "#3", "#5"), rows(page).map { it.substringBefore(' ') }.toSet(), page.text)
         assertTrue(AutoMergeState.BASE_FAILED in page.line("#2 "))
     }
 
@@ -156,6 +165,49 @@ class InboxPageTest(
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) where id = ?").param(old).update()
         val retried: Page = client.get("/ui/inbox")
         assertEquals(listOf(old, new, waiting).map { "id=\"$it\"" in retried.html }, listOf(true, false, false), retried.text)
+    }
+
+    @Test
+    @DisplayName("이슈 전체를 맡긴 것과 나눠 맡긴 것도 서로의 일을 대신한다. 나눈 일이 멈춘 뒤에 맡긴 전체도 멈췄으면 둘 다 남는다")
+    fun treatsWholeIssueAndScopesAsSameWork() {
+        // 전체가 멈춘 뒤 나눠 맡겼다.
+        insert(1, "FAILED", minutesAgo = 30)
+        insert(1, "RUNNING", scope = "api")
+        // 나눈 일이 멈춘 뒤 전체를 맡겼다.
+        insert(2, "FAILED", minutesAgo = 30, scope = "api")
+        insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "RUNNING")
+        // 나눈 다른 일은 대신하지 않는다.
+        insert(3, "FAILED", minutesAgo = 30, scope = "api")
+        insert(3, "RUNNING", scope = "web")
+        assertEquals(listOf("#3"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+        insert(4, "FAILED", minutesAgo = 20, scope = "api")
+        insert(4, "FAILED", minutesAgo = 10)
+        // PR을 닫은 것도 멈춘 것이다.
+        insert(5, "FAILED", minutesAgo = 5, scope = "api")
+        insert(5, "PR_OPENED", pullRequest = "CLOSED")
+        assertEquals(listOf("#3", "#4", "#4", "#5"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+    }
+
+    @Test
+    @DisplayName("Keep off는 그 화면에서 본 이유만 지운다. 멈춘 뒤 규칙을 저장해도 멈춘 때는 그대로다")
+    fun keepsNewerHaltReason() {
+        fun halt(version: Int, reason: String, minutesAgo: Int) {
+            jdbcClient.sql(
+                "insert into project_auto_merge (project_id, enabled, halted_reason, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (:id, false, :reason, 'SQUASH', 10, 300, '', :version, utc_timestamp(6)) " +
+                    "on duplicate key update halted_reason = :reason, version = :version",
+            ).param("id", project.id.value).param("reason", reason).param("version", version).update()
+            jdbcClient.sql("insert into project_audit (action, detail, created_at, project_id) values ('AUTO_MERGE_HALTED', :reason, utc_timestamp(6) - interval :ago minute, :id)")
+                .param("reason", reason).param("ago", minutesAgo).param("id", project.id.value).update()
+        }
+        halt(1, "PR 8 때문에 멈췄습니다.", minutesAgo = 180)
+        assertTrue("3시간 전" in rows(client.get("/ui/inbox")).single())
+        val rules = "/ui/projects/${project.id.value}/auto-merge"
+        val old: Page = client.get(rules)
+        halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)
+        assertEquals(rules, click(old, "keep-off"))
+        assertTrue("PR 9 때문에 멈췄습니다." in client.get("/ui/inbox").text)
+        assertEquals(rules, click(client.get(rules), "keep-off"))
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
     }
 
     @Test
@@ -181,8 +233,8 @@ class InboxPageTest(
         assertEquals("QUEUED", statusOf(retried))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
 
-        assertEquals("/ui/inbox?error=ADE-081", click(before, "$retried-dismiss"))
-        assertTrue("실패한 작업만 그만둘 수 있습니다." in client.get("/ui/inbox?error=ADE-081").text)
+        assertEquals("/ui/inbox?error=ADE-086", click(before, "$retried-dismiss"))
+        assertTrue("실패한 작업만 그만둘 수 있습니다." in client.get("/ui/inbox?error=ADE-086").text)
         assertFalse("<b>" in client.get("/ui/inbox?error=%3Cb%3E").html)
         // 그만둔 작업은 나중에 다시 맡길 수 있다.
         assertEquals("/ui/tasks/$dismissed", click(client.get("/ui/tasks/$dismissed"), "retry"))
@@ -201,10 +253,10 @@ class InboxPageTest(
         assertTrue("Inbox 52" to true in page.menu)
     }
 
-    private fun insert(issue: Int, status: String, project: Project = this.project, pullRequest: String? = null, ci: String? = null, minutesAgo: Int = 0, after: String? = null, failure: String? = null): String {
+    private fun insert(issue: Int, status: String, project: Project = this.project, pullRequest: String? = null, ci: String? = null, minutesAgo: Int = 0, after: String? = null, failure: String? = null, scope: String = ""): String {
         val id: String = projects.insertTask(project, status, issue)
-        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after, failure_reason = :failure where id = :id")
-            .param("ago", minutesAgo).param("after", after).param("failure", failure).param("id", id).update()
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after, failure_reason = :failure, scope = :scope where id = :id")
+            .param("ago", minutesAgo).param("after", after).param("failure", failure).param("scope", scope).param("id", id).update()
         if (pullRequest != null) {
             jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at, ended_at) values (:id, :number, :state, :ci, 0, utc_timestamp(6), if(:state = 'OPEN', null, utc_timestamp(6)))")
                 .param("id", id).param("number", 1000 + issue).param("state", pullRequest).param("ci", ci).update()
