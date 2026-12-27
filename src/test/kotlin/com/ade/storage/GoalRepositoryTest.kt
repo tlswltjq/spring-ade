@@ -8,6 +8,7 @@ import com.ade.domain.GoalFinding
 import com.ade.domain.GoalId
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
+import com.ade.domain.GoalLimits
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalStatus
@@ -51,7 +52,7 @@ class GoalRepositoryTest(
         assertEquals(IssuePublication.NONE, created.issue)
 
         val changed: Goal = created.copy(
-            status = GoalStatus.STOPPED, round = 2, limits = created.limits.extendedBy(created.limits), requirements = listOf("이유를 보여 준다", "\"따옴표\"와\n줄바꿈"),
+            status = GoalStatus.STOPPED, round = 2, limits = GoalLimits(10, 40, BigDecimal(60)), requirements = listOf("이유를 보여 준다", "\"따옴표\"와\n줄바꿈"),
             issue = IssuePublication(12, NOW, 1, NOW), note = "멈췄다", updatedAt = NOW, endedAt = NOW,
         )
         goalRepository.update(changed)

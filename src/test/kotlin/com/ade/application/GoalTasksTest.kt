@@ -30,6 +30,7 @@ import com.ade.domain.GoalQuestions
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalSpending
 import com.ade.domain.GoalStatus
+import com.ade.domain.GoalStopper
 import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeConflict
 import com.ade.domain.MergeResult
@@ -88,6 +89,7 @@ class GoalTasksTest(
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val goalDesk: GoalDesk,
+    @param:Autowired private val goalStopper: GoalStopper,
     @param:Autowired private val goalQuestions: GoalQuestions,
     @param:Autowired private val goalSpending: GoalSpending,
     @param:Autowired private val goalAutoMerge: GoalAutoMerge,
@@ -263,7 +265,7 @@ class GoalTasksTest(
         // Goal이 아닌 작업은 앞의 것이 기다려도 한다.
         open(50)
 
-        val extended: Goal = checkNotNull(goalRepository.find(goal.id)).let { it.copy(limits = it.limits.extendedBy(it.limits)) }
+        val extended: Goal = checkNotNull(goalRepository.find(goal.id)).let { it.copy(limits = it.limits.copy(budgetUsd = BigDecimal("16"))) }
         goalRepository.update(extended)
         // agent를 띄우지 못했으면 쓰지 않은 것이다.
         workspaceManager.onRemove = {}
@@ -377,6 +379,28 @@ class GoalTasksTest(
         runNextTask.execute()
         track()
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰하다 멈춘 작업을 다시 맡겨 Goal에서 빠졌으면 사람에게 넘긴다. 다음 Goal의 PR이 병합될 자리를 쥐고 있지 않는다")
+    fun releasesSlotOfLeft() {
+        val goal: Goal = goalWithIssues(1)
+        goalAutoMerge.prepare(viewer, project)
+        val left: TaskId = open(1)
+        track()
+        goalStopper.stop(goal.id)
+        assertEquals("CANCELED", status(left))
+        retryTask.execute(left, viewer)
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED null", "${status(left)} ${read(left).goalId}")
+
+        testGoals.addIssue(testGoals.create(viewer, project, issueNumber = 200, round = 1), number = 1, issueNumber = 2)
+        val next: TaskId = open(2)
+        repeat(3) { track(); runNextTask.execute() }
+        assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
+        assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { "Goal에서 빠졌습니다" in it })
     }
 
     @Test

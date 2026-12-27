@@ -49,9 +49,9 @@ class AutoMerger(
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
         // 고치거나 리뷰하는 중이면 끝난 뒤에 본다. 실패했거나 취소한 작업은 사람의 차례다.
         if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
-        // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다.
-        if (policy.goalOnly && task.goalId == null) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
+        // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다. 이미 병합하려던 것이면 아래에서 사람에게 넘긴다.
+        if (policy.goalOnly && task.goalId == null && last?.status !in TRYING) return
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
@@ -100,6 +100,8 @@ class AutoMerger(
 
     // 값싼 것부터 본다. GitHub를 더 부르거나 AI를 쓰는 것은 뒤에 둔다.
     private fun decide(candidate: Candidate): Step = with(candidate) {
+        // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
+        if (policy.goalOnly && task.goalId == null) return Step.Hold(LEFT_GOAL)
         task.goalId?.let { goalGate.findStop(it) }?.let { return stop(it) }
         findProblem(this)?.let { return it }
         waitForCi(this)?.let { return it }
@@ -260,7 +262,9 @@ class AutoMerger(
         const val GOAL_LIMITED = "이 PR이 속한 Goal이 상한에 닿아 더 할지 답을 기다립니다."
         const val GOAL_SPENT = "이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
+        private const val LEFT_GOAL = "끝난 Goal의 작업을 다시 맡겨 Goal에서 빠졌습니다. 이 프로젝트에서는 Goal의 PR만 스스로 병합합니다."
 
+        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)

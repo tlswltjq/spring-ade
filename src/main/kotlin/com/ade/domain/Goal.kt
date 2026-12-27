@@ -60,8 +60,6 @@ data class GoalLimits(
     init {
         require(rounds > 0 && issues > 0 && budgetUsd.signum() > 0) { "ade.goal의 상한은 0보다 커야 합니다." }
     }
-
-    fun extendedBy(more: GoalLimits) = GoalLimits(rounds + more.rounds, issues + more.issues, budgetUsd + more.budgetUsd)
 }
 
 // GitHub에 이슈를 만드는 일이 어디까지 왔는지. Goal의 이슈와 나눈 이슈에 함께 쓴다.

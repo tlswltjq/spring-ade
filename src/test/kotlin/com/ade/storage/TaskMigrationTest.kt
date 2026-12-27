@@ -225,6 +225,44 @@ class TaskMigrationTest(
         }
     }
 
+    @Test
+    @DisplayName("V38 전의 작업과 고치기, 자동 병합의 규칙은 Goal과 상관없이 그대로다")
+    fun keepsRecordsFromBeforeV38() {
+        flyway("latest").clean()
+        try {
+            flyway("37").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, failure_reason, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', null, '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'FAILED', '멈췄다', '2026-01-01', '2026-01-02')",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at) values ('att_1', 'tsk_1', 1, 'SUCCEEDED', 'a', 'CLAUDE_CLI', 'm', 'r', 'SUBSCRIPTION', '2026-01-01')",
+            ).update()
+            jdbcClient.sql(
+                "insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, request_url, request_author, request_remarks, request_text, reviewer, created_at) values " +
+                    "('tsk_1', 1, 'CI', 'c1', 'build', 'log', null, null, null, null, null, '2026-01-01'), " +
+                    "('tsk_1', 2, 'REVIEW', 'c1', null, null, 'url', 'octo', 'url', '/ade', null, '2026-01-01'), " +
+                    "('tsk_1', 3, 'MERGE_REVIEW', 'c1', null, null, null, null, null, null, 'merge-reviewer', '2026-01-01')",
+            ).update()
+            // 규칙만 있으면 되어 프로젝트는 만들지 않는다.
+            jdbcClient.sql("alter table project_auto_merge drop foreign key fk_project_auto_merge_project").update()
+            jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values ('prj_1', true, 'merge-reviewer', 'SQUASH', 10, 100, '', 3, '2026-01-01')").update()
+
+            flyway("latest").migrate()
+
+            assertEquals(
+                listOf("tsk_1|CHANGE|-|-", "tsk_2|CHANGE|-|-"),
+                jdbcClient.sql("select concat_ws('|', id, kind, ifnull(goal_id, '-'), ifnull(failure_cause, '-')) from task order by id").query(String::class.java).list(),
+            )
+            assertEquals(1, jdbcClient.sql("select count(*) from task_attempt where limit_usd is null").query(Int::class.java).single())
+            assertEquals("CI,REVIEW,MERGE_REVIEW", jdbcClient.sql("select group_concat(kind order by fix_number) from task_fix").query(String::class.java).single())
+            assertEquals("1 0 3", jdbcClient.sql("select concat_ws(' ', enabled, goal_only, version) from project_auto_merge").query(String::class.java).single())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
     private fun flyway(target: String): Flyway =
         Flyway.configure().dataSource(dataSource).cleanDisabled(false).target(target).load()
 }

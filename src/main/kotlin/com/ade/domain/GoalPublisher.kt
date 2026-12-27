@@ -108,7 +108,7 @@ class GoalPublisher(
             val refusals: Int = slot.publication.refusals + 1
             change(target) { if (it.publication.isAskedAt(now)) it.publication.copy(requestedAt = null, refusals = refusals) else null }
             log.warn("GitHub가 이슈를 만들지 않았다: repo={}, {}, {}번째, {}", repository.name, target, refusals, e.reason)
-            return if (refusals >= MAX_REFUSALS) Publication.Refused(e.reason) else Publication.Pending
+            return if (refusals >= IssuePublication.MAX_REFUSALS) Publication.Refused(e.reason) else Publication.Pending
         } catch (e: GitHubUnavailableException) {
             rethrowIfInterrupted(e)
             // 요청이 늦게 나갔을 수 있다. 찾을 때까지 기다리는 것은 지금부터 센다.
@@ -163,7 +163,6 @@ class GoalPublisher(
     companion object {
         // 요청 하나는 길어야 1분이다(GitHubRestClient).
         private val LIST_LAG: Duration = Duration.ofMinutes(2)
-        private const val MAX_REFUSALS = 3
     }
 }
 

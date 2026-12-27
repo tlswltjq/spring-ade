@@ -5,7 +5,7 @@ import com.ade.storage.ProjectRepository
 import java.time.Instant
 import org.springframework.stereotype.Component
 
-// Goal이 사람에게 묻고 답을 읽는다. 화면과 API, Goal의 GitHub 이슈의 댓글로 온 답을 모두 InquiryDesk가 받아 적는다.
+// Goal이 사람에게 묻고 답을 읽는다. 답은 화면과 API로 오고 InquiryDesk가 받아 적는다. 이슈의 번호가 있으면 GitHub에도 알리지만 거기에 단 댓글은 답이 아니다.
 @Component
 @ConditionalOnAppMode
 class GoalQuestions(
