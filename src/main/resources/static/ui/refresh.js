@@ -48,18 +48,28 @@ function replace(current, next) {
   // 펼쳐 둔 것, 안에서 내려 읽던 자리, keyboard로 고른 자리를 그대로 둔다. 모두 id로 찾는다.
   for (const details of next.querySelectorAll('details[id]')) {
     const before = document.getElementById(details.id);
-    if (before) details.open = before.open;
+    // 같을 때도 적으면 글자가 달라져 바뀐 화면으로 보인다.
+    if (before && details.open !== before.open) details.open = before.open;
   }
   if (withoutTokens(current) === withoutTokens(next)) return copyTokens(current, next);
   const focused = document.activeElement?.id;
-  const scrolled = [...current.querySelectorAll('[id]')].filter(it => it.scrollTop || it.scrollLeft).map(it => [it.id, it.scrollTop, it.scrollLeft]);
+  const scrolled = [...current.querySelectorAll(`[id], ${WRITTEN}`)].filter(it => it.scrollTop || it.scrollLeft).map(it => [finderOf(it), it.scrollTop, it.scrollLeft]);
   // 위에 줄이 늘거나 줄어도 읽던 곳이 밀리지 않게, 바꾼 뒤에도 같은 높이에 둔다. 맨 위를 보고 있으면 새 것이 보이게 그대로 둔다.
   const anchor = scrollY > 0 ? anchorOf(current, next) : undefined;
   const top = anchor?.getBoundingClientRect().top;
   current.replaceWith(next);
   if (anchor) scrollBy(0, document.getElementById(anchor.id).getBoundingClientRect().top - top);
-  for (const [id, top, left] of scrolled) document.getElementById(id)?.scrollTo(left, top);
+  for (const [find, top, left] of scrolled) find()?.scrollTo(left, top);
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+// agent의 글에 든 code와 표에는 id가 없다. 몇 번째인지로 찾는다.
+const WRITTEN = '.markdown :is(pre, table)';
+function finderOf(element) {
+  if (element.id) return () => document.getElementById(element.id);
+  const id = element.closest('[id]').id;
+  const index = [...document.getElementById(id).querySelectorAll(WRITTEN)].indexOf(element);
+  return () => document.getElementById(id)?.querySelectorAll(WRITTEN)[index];
 }
 
 // 지금 보이는 것부터 아래로, 바꾼 뒤에도 제자리에 있는 것 가운데 첫 번째. 다른 자리로 옮겨 간 줄을 따라가면 화면이 튄다.

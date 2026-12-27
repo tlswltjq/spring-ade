@@ -209,10 +209,10 @@ th { padding: 9px 18px; text-align: left; font-size: 12px; font-weight: 510; col
 th:first-child { border-top-left-radius: 11px; }
 th:last-child { border-top-right-radius: 11px; }
 td { padding: 13px 18px; border-top: 1px solid var(--line); vertical-align: middle; }
-.tasks tbody tr:hover { background: var(--hover); }
-.tasks tbody tr:last-child:hover { border-radius: 0 0 11px 11px; }
+.tasks > tbody > tr:hover { background: var(--hover); }
+.tasks > tbody > tr:last-child:hover { border-radius: 0 0 11px 11px; }
 /* 사람이 답할 것. */
-.tasks .waiting td:first-child { box-shadow: inset 3px 0 var(--warning); }
+.tasks .waiting > td:first-child { box-shadow: inset 3px 0 var(--warning); }
 .tasks .what { position: relative; width: 48%; min-width: 14em; }
 /* 이름이 있는 칸은 이름 밖을 눌러도 열린다. */
 .cover::after { content: ""; position: absolute; inset: 0; }
@@ -310,7 +310,9 @@ pre { margin: 0; padding: 13px 16px; max-height: 480px; overflow: auto; white-sp
 pre.prose { font: inherit; }
 /* agent가 쓴 Markdown. 긴 낱말과 넓은 표와 code는 이 안에서만 넘친다. */
 .written { padding: 13px 16px; background: var(--soft); border-radius: 10px; white-space: normal; }
-.markdown { overflow-wrap: anywhere; }
+/* 표의 칸 안에서도 긴 code가 칸을 늘리지 않는다. 깊은 목록은 안에서 넘긴다. */
+.tasks .written { contain: inline-size; }
+.markdown { overflow-x: auto; overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
 .markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown table, .markdown blockquote { margin: 0 0 10px; }
@@ -468,15 +470,15 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* 표를 놓을 자리가 좁으면 한 줄을 묶음 하나로 쌓는다. 왼쪽 메뉴가 있어 화면이 아니라 main의 폭으로 정한다. */
 @container (max-width: 880px) {
-  .tasks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .tasks, .tasks tbody { display: block; }
-  .tasks tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 13px 15px; }
-  .tasks tr + tr { border-top: 1px solid var(--line); }
-  .tasks td { padding: 0; border: 0; }
+  .tasks > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tasks, .tasks > tbody { display: block; }
+  .tasks > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 13px 15px; }
+  .tasks > tbody > tr + tr { border-top: 1px solid var(--line); }
+  .tasks > tbody > tr > td { padding: 0; border: 0; }
   .tasks .none { display: none; }
   .tasks { overflow: hidden; }
   .tasks .waiting { box-shadow: inset 3px 0 var(--warning); }
-  .tasks .waiting td:first-child { box-shadow: none; }
+  .tasks .waiting > td:first-child { box-shadow: none; }
   .tasks .what { width: 100%; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
