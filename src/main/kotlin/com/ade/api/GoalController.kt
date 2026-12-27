@@ -136,7 +136,7 @@ class GoalResultsResponse(
     val failedAttempts: Int,
 ) {
     companion object {
-        fun from(view: GoalView) = with(view.results) { GoalResultsResponse(issues, merged, mergedByServer, view.questions.count { it.answer != null }, merged - mergedByServer, requests, failedAttempts) }
+        fun from(view: GoalView) = with(view.results) { GoalResultsResponse(issues, merged, mergedByServer, answers, merged - mergedByServer, requests, failedAttempts) }
     }
 }
 

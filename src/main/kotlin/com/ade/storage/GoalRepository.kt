@@ -162,10 +162,12 @@ class GoalRepository(
         select (select count(*) from goal_issue where goal_id = :id and issue_number is not null) as issues,
                (select count(*) from task t join pull_request p on p.task_id = t.id where t.goal_id = :id and p.state = 'MERGED') as merged,
                (select count(*) from task t join auto_merge a on a.task_id = t.id where t.goal_id = :id and a.status = 'MERGED') as by_server,
+               (select count(*) from inquiry q where q.subject_kind = 'GOAL' and q.subject_id = :id and q.status = 'ANSWERED')
+                   + (select count(*) from task t join inquiry q on q.subject_kind = 'TASK' and q.subject_id = t.id where t.goal_id = :id and q.status = 'ANSWERED') as answers,
                (select count(*) from task t join task_fix f on f.task_id = t.id where t.goal_id = :id and f.kind = 'REVIEW') as requests,
                (select count(*) from task t join task_attempt a on a.task_id = t.id where t.goal_id = :id and a.status not in ('RUNNING', 'SUCCEEDED')) as failed
         """,
-    ).param("id", id.value).query { row, _ -> GoalResults(row.getInt("issues"), row.getInt("merged"), row.getInt("by_server"), row.getInt("requests"), row.getInt("failed")) }.single()
+    ).param("id", id.value).query { row, _ -> GoalResults(row.getInt("issues"), row.getInt("merged"), row.getInt("by_server"), row.getInt("answers"), row.getInt("requests"), row.getInt("failed")) }.single()
 
     private fun toJson(value: List<*>): String? = value.ifEmpty { null }?.let { objectMapper.writeValueAsString(it) }
 
