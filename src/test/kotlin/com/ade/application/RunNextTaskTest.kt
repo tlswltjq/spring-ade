@@ -184,7 +184,7 @@ class RunNextTaskTest(
         assertEquals(2, models.size)
         assertTrue(models.last().startsWith("second-"))
         assertEquals(listOf("tsk_0|other|${second - 1}", "tsk_2|other|$second"), rows("select concat_ws('|', task_id, agent_name, agent_version) from task_attempt order by task_id"))
-        assertEquals("FAILED|에이전트 gone이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_1"))
+        assertEquals("FAILED|에이전트(gone)가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_1"))
     }
 
     @Test
@@ -313,7 +313,7 @@ class RunNextTaskTest(
 
         breakAgent("second")
         runNextTask.execute()
-        assertEquals("FAILED|에이전트 first, second이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_2"))
+        assertEquals("FAILED|에이전트(first, second)가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_2"))
         jdbcClient.sql("update agent_version set fallback = null").update()
     }
 
@@ -637,7 +637,7 @@ class RunNextTaskTest(
         runNextTask.execute()
 
         assertEquals("NO_CHANGES|-|-", task("tsk_1"))
-        assertEquals("FAILED|변경을 push하지 못했습니다.|-", task("tsk_2"))
+        assertEquals("FAILED|변경을 푸시하지 못했습니다.|-", task("tsk_2"))
         assertEquals("PUSHED|-|-", task("tsk_3"))
         // push하지 못한 작업은 agent가 고친 파일이 작업 공간에만 있어 남겨 둔다.
         assertEquals(setOf("tsk_2"), workspaceManager.remaining)

@@ -152,7 +152,7 @@ class CheckForm(
         fun reject(reason: String): Nothing = throw SettingsRejectedException("검증 $number: $reason")
         if (paths.isBlank()) reject("경로를 적습니다. 저장소 전체면 점(.)을 적습니다.")
         if (command.isBlank()) reject("명령을 적습니다.")
-        val limit: Duration = if (minutes.isBlank()) DEFAULT_LIMIT else limitOf(minutes) ?: reject("제한 시간은 0보다 큰 분으로 적습니다.")
+        val limit: Duration = if (minutes.isBlank()) DEFAULT_LIMIT else limitOf(minutes) ?: reject("제한 시간은 0보다 크고 ${MAX_LIMIT.toMinutes()}을 넘지 않는 분으로 적습니다.")
         return try {
             Check(lines(paths), checkNotNull(fromTextarea(command)), limit, lines(dependsOn))
         } catch (_: IllegalArgumentException) {

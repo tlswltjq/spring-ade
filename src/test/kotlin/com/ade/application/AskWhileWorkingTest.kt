@@ -164,7 +164,7 @@ class AskWhileWorkingTest(
 
         cancelTask.execute(TaskId("tsk_1"))
         assertEquals("CANCELED ${InquiryStatus.WITHDRAWN}", "${status()} ${inquiries().single().status}")
-        assertEquals(1, replies().count { it.startsWith("${asked.id.label}는 답하지 않아도 된다.") })
+        assertEquals(1, replies().count { it.startsWith("${asked.id.label}에는 답하지 않아도 된다.") })
         assertThrows(InquiryWithdrawnException::class.java) { answerInquiry.execute(asked.id, InquiryChoice.Option(1)) }
 
         retryTask.execute(TaskId("tsk_1"))

@@ -136,7 +136,7 @@ class GoalPageTest(
         saveAutoMerge(halted = null)
         client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
         jdbcClient.sql("delete from project_auto_merge").update()
-        saveAutoMerge(halted = "PR 3을 병합한 뒤 CI가 실패했습니다.")
+        saveAutoMerge(halted = "PR #3 병합 뒤 CI가 실패했습니다.")
         val halted: Page = client.get(home)
         halted.line("문제가 생겨 자동 병합을 멈춰 두었습니다.")
         assertEquals("$home/auto-merge", halted.href("auto-merge"))
@@ -229,7 +229,7 @@ class GoalPageTest(
 
         jdbcClient.sql("update goal set status = 'DONE', note = 'CI가 없어 확인하지 못했습니다.' where id = ?").param(goal.id.value).update()
         val late: String = client.send(stop.request(port)).location()
-        client.get(late).line("이미 끝난 지시입니다.")
+        client.get(late).line("이미 끝난 목표입니다.")
         client.get(path).line("CI가 없어 확인하지 못했습니다.")
         assertTrue("끝난 목표" in client.get(home).lines)
     }

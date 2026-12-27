@@ -23,7 +23,7 @@ class PullRequestWriter {
 
     // 고치기가 끝난 뒤 PR에 다는 댓글.
     fun fixReport(fix: TaskFix, result: FixResult, response: String?): String {
-        val changed: String = if (result == FixResult.PUSHED) "고쳐서 commit을 하나 더했다" else "보았고, 파일은 고치지 않았다"
+        val changed: String = if (result == FixResult.PUSHED) "고쳐서 커밋을 하나 더했다" else "보았고, 파일은 고치지 않았다"
         return "${describe(fix)} $changed.\n\n${quote(response)}"
     }
 
@@ -136,7 +136,7 @@ class PullRequestWriter {
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
 
-    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
+    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}에는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -150,7 +150,7 @@ class PullRequestWriter {
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            if (answer == null) "${id.label}은 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
@@ -245,10 +245,10 @@ class PullRequestWriter {
 
             appendLine("## 실행\n")
             appendLine("- 작업: `${task.id.value}`")
-            appendLine("- agent: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
+            appendLine("- 에이전트: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
             appendUsage(attempt.usage)
             val repairs: Int = history.attempts.count { it.checkFailure != null }
-            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 token은 마지막 시도의 것이다")
+            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 토큰은 마지막 시도의 것이다")
             appendLine()
 
             val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
@@ -266,13 +266,13 @@ class PullRequestWriter {
 
     private fun StringBuilder.appendUsage(usage: AgentUsage?) {
         if (usage == null) {
-            appendLine("- token: 읽지 못했다")
+            appendLine("- 토큰: 읽지 못했다")
             return
         }
         usage.models.forEach {
-            appendLine("- token(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, cache 읽기 ${it.cacheReadTokens}, cache 쓰기 ${it.cacheWriteTokens}")
+            appendLine("- 토큰(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, 캐시 읽기 ${it.cacheReadTokens}, 캐시 쓰기 ${it.cacheWriteTokens}")
         }
-        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 token은 더 많을 수 있다")
+        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 토큰은 더 많을 수 있다")
     }
 
     // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.

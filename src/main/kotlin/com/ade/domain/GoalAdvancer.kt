@@ -237,8 +237,8 @@ class GoalAdvancer(
     }
 
     private fun reasonOf(progress: GoalIssueProgress): String {
-        val open: String? = progress.pullRequest?.takeIf { it.state == PullRequestState.OPEN }?.let { "PR #${it.number}이 아직 열려 있어 사람이 병합할 수 있습니다. 같은 일을 다시 만들지 않습니다." }
-        return listOfNotNull(progress.reason ?: "끝내기 전에 바퀴를 닫았습니다.", open).joinToString(" ")
+        val open: String? = progress.pullRequest?.takeIf { it.state == PullRequestState.OPEN }?.let { "PR이 아직 열려 있어 사람이 병합할 수 있습니다(#${it.number}). 같은 일을 다시 만들지 않습니다." }
+        return listOfNotNull(progress.reason ?: "끝내기 전에 이 회차를 닫았습니다.", open).joinToString(" ")
     }
 
     // Goal을 잠그고, 고를 때와 상태나 바퀴가 달라지지 않았을 때만 한다.

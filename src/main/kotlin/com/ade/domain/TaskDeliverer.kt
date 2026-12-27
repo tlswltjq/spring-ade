@@ -64,7 +64,7 @@ class TaskDeliverer(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("변경을 push하지 못했다: task={}", task.id.value, e)
-            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 push하지 못했습니다."))
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 푸시하지 못했습니다."))
             return
         }
         if (fix != null) {

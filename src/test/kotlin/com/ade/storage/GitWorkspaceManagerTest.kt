@@ -739,7 +739,7 @@ class GitWorkspaceManagerTest(
 
         val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task, fix) }
 
-        assertEquals("저장소에서 PR의 branch(${task.branchName})를 받지 못했습니다.", e.reason)
+        assertEquals("저장소에서 PR의 브랜치(${task.branchName})를 받지 못했습니다.", e.reason)
     }
 
     // PR을 연 작업. file.txt를 고쳤다.
@@ -902,7 +902,7 @@ class GitWorkspaceManagerTest(
         hook.toFile().setExecutable(true)
 
         val refused: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "message") }
-        assertEquals("GitHub가 push를 거절했습니다(pre-receive hook declined).", refused.reason)
+        assertEquals("GitHub가 푸시를 거절했습니다(pre-receive hook declined).", refused.reason)
 
         // 원격 저장소가 잠깐 branch를 바꾸지 못했다.
         Files.delete(hook)

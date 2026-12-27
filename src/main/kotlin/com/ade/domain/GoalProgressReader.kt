@@ -49,7 +49,7 @@ class GoalProgressReader(
             issue.status == GoalIssueStatus.DONE -> progress(GoalIssueState.DONE)
             issue.status == GoalIssueStatus.DROPPED -> progress(GoalIssueState.FAILED, issue.reason)
             pullRequest?.state == PullRequestState.MERGED -> progress(GoalIssueState.DONE)
-            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR #${pullRequest.number}을 병합하지 않고 닫았습니다.")
+            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR을 병합하지 않고 닫았습니다(#${pullRequest.number}).")
             task == null -> if (prior?.state in SETTLED_UNDONE) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
             !task.status.isEnded -> when {
                 pullRequest != null || task.status != TaskStatus.QUEUED -> progress(GoalIssueState.RUNNING)

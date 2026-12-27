@@ -150,7 +150,7 @@ class SettingsSuggester(
 
     private fun javaOf(version: Int, profiles: List<String>) = Tool("Java $version", Regex("java[@-](temurin-)?$version(?![0-9])", RegexOption.IGNORE_CASE), profiles.filter { it in setupProfiles.all })
 
-    private fun jdkNote(java: Int?): String = if (java == null || java == DEFAULT_JAVA) "기본 환경의 JDK ${DEFAULT_JAVA}을 씁니다." else "빌드 파일에 적힌 Java $java 버전이 필요합니다."
+    private fun jdkNote(java: Int?): String = if (java == null || java == DEFAULT_JAVA) "기본 환경의 JDK ${DEFAULT_JAVA} 버전을 씁니다." else "빌드 파일에 적힌 Java $java 버전이 필요합니다."
 
     private fun findNode(tree: SourceTree, files: Map<String, RepositoryEntry>): Build? {
         val file: RepositoryEntry = files["package.json"] ?: return null
@@ -163,7 +163,7 @@ class SettingsSuggester(
         }
         val script: String = SCRIPTS.firstOrNull { name -> content?.path("scripts")?.path(name)?.takeIf { it.isString }?.asString()?.let { NO_TEST !in it } == true }
             ?: return Build(command = null, listOf(NODE), "package.json에 test나 build가 없습니다. 검증 명령을 직접 적어 주세요.")
-        return Build("$install\n${install.substringBefore(' ')} run $script", listOf(NODE), "package.json과 lock 파일이 있어 라이브러리를 받고 ${script}를 실행합니다.")
+        return Build("$install\n${install.substringBefore(' ')} run $script", listOf(NODE), "package.json과 lock 파일이 있어 라이브러리를 받고 $script 스크립트를 실행합니다.")
     }
 
     // yarn은 2부터 인자의 이름이 다르다. 예: "packageManager": "yarn@4.1.0"

@@ -147,7 +147,7 @@ class AutoMerger(
         when {
             now.isDraft -> Step.Hold("초안(draft) PR입니다.")
             now.baseBranch != task.baseBranch -> Step.Hold("PR의 기준 브랜치가 작업을 맡길 때와 다릅니다.")
-            pullRequest.personCommits > 0 -> Step.Hold("사람이 commit을 더했습니다.")
+            pullRequest.personCommits > 0 -> Step.Hold("사람이 커밋을 더했습니다.")
             pullRequest.conflicted -> Step.Hold("기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다.")
             else -> null
         }

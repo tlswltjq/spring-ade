@@ -333,7 +333,7 @@ class AutoMergeTest(
             jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
         }
         ciRuns.status = { CiStatus.PASSED }
-        expect("HELD 사람이 commit을 더했습니다") {
+        expect("HELD 사람이 커밋을 더했습니다") {
             pullRequests.personCommits = 1
             push(1)
         }
@@ -506,7 +506,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
         track(0)
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false PR 1을 병합한 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("false PR #1 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다.", "${policy.enabled} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
         assertEquals(1, pullRequests.opened.size)
         pullRequests.losesAnswer = false

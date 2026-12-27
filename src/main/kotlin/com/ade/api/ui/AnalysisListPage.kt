@@ -81,7 +81,7 @@ class EmptyAnalyses(
             val obstacle: WorkObstacle? = start.readiness.obstacle
             return when {
                 start.projects == null -> ofLocal(start.readiness)
-                start.projects.isEmpty() -> EmptyAnalyses("일을 맡길 프로젝트가 없습니다. 저장소를 가져오면 이슈를 골라 분석을 맡길 수 있습니다.", link = StepLink("Import repository", "/ui/projects/import"))
+                start.projects.isEmpty() -> EmptyAnalyses("일을 맡길 프로젝트가 없습니다. 저장소를 가져오면 이슈를 골라 분석을 맡길 수 있습니다.", link = StepLink("저장소 가져오기", "/ui/projects/import"))
                 // 프로젝트가 여럿이면 저마다 이유가 달라, 목록에서 보게 한다.
                 obstacle == WorkObstacle.PROJECT_NOT_READY && start.projects.size > 1 ->
                     EmptyAnalyses("일을 맡는 프로젝트가 없어 맡길 수 없습니다. 프로젝트 화면에서 상태를 보고 시작합니다.", link = linkOf(obstacle, ProjectState.PAUSED, projectId = null))

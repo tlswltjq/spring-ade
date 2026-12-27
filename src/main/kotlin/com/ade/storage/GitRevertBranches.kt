@@ -57,7 +57,7 @@ class GitRevertBranches(
             // GitHub에 닿지 않았거나 잠시 받지 못했다. 나중에 다시 한다.
             if (e is CommandTimeoutException || clones.isOutage(e) || GitWorkspaceManager.REMOTE_FAILURE.containsMatchIn(e.message.orEmpty())) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             log.warn("되돌리는 branch를 push하지 못했다: repo={}, branch={}", repository.name, branch, e)
-            return@locking RevertPush.Failed("GitHub가 `$branch`에 push하는 것을 거절했습니다.")
+            return@locking RevertPush.Failed("GitHub가 `$branch`에 푸시하는 것을 거절했습니다.")
         }
         RevertPush.Pushed
     }

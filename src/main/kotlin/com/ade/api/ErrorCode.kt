@@ -100,7 +100,7 @@ enum class ErrorCode(
     RESOURCE_BUDGET_TOO_SMALL("ADE-015", HttpStatus.UNPROCESSABLE_CONTENT, "자원의 예산이 한 번 실행할 때 예약하는 금액(budgetUsd의 1.2배)보다 작습니다."),
     TOOL_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 도구가 있습니다. SPRING_AI의 allowedTools에는 ${AnalysisToolNames.ALL.joinToString()}만, CODEX_CLI에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다. *는 끝에만 둡니다."),
     // SPRING_AI와 CODEX_CLI는 서버가 가격표로 비용을 계산한다.
-    MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 금액 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
+    MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 비용 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
     EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
     // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
     AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
@@ -131,7 +131,7 @@ enum class ErrorCode(
     RECORD_NOT_MIGRATED("ADE-041", HttpStatus.CONFLICT, "프로젝트로 옮기지 않은 기록은 볼 수만 있습니다. 먼저 프로젝트로 옮겨 주세요."),
     // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
     MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
-    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. Preview에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
     WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
     // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
     WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),
@@ -185,10 +185,10 @@ enum class ErrorCode(
     ANALYSIS_NOT_WAITING("ADE-087", HttpStatus.CONFLICT, "답을 기다리는 분석이 아닙니다. 그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼을 수 있습니다."),
 
     // 프로젝트에 지시를 적어 시작하는 Goal(/api/v1/projects/{id}/goals)의 것이다.
-    GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 지시가 없습니다."),
-    GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 지시입니다."),
+    GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 목표가 없습니다."),
+    GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 목표입니다."),
     INVALID_GOAL("ADE-083", HttpStatus.BAD_REQUEST, "instruction을 4000자까지 적어야 합니다."),
-    GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 지시의 작업은 시작할 수 없습니다."),
+    GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 목표의 작업은 시작할 수 없습니다."),
     GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.

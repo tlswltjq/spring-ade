@@ -440,6 +440,8 @@ summary.button::-webkit-details-marker { display: none; }
   .places { display: none; }
   .account { margin: 0 0 0 auto; padding: 0; border: 0; }
 }
+/* 휴대폰의 폭에서도 다섯 가지가 다 보이게 한다. 넘치면 마지막 것이 가려져 있는 줄 모른다. */
+@media (max-width: 420px) { .menu .icon { display: none; } }
 
 /* 표를 놓을 자리가 좁으면 한 줄을 묶음 하나로 쌓는다. 왼쪽 메뉴가 있어 화면이 아니라 main의 폭으로 정한다. */
 @container (max-width: 880px) {

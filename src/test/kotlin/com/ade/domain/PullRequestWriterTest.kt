@@ -31,12 +31,12 @@ class PullRequestWriterTest {
             ## 실행
 
             - 작업: `tsk_1`
-            - agent: backend 버전 2 (`big`)
-            - token(`big`): 입력 200, 출력 40, cache 읽기 60, cache 쓰기 14
-            - token(`small`): 입력 10, 출력 2, cache 읽기 0, cache 쓰기 0
-            - 일부 값이 빠져 실제 token은 더 많을 수 있다
+            - 에이전트: backend 버전 2 (`big`)
+            - 토큰(`big`): 입력 200, 출력 40, 캐시 읽기 60, 캐시 쓰기 14
+            - 토큰(`small`): 입력 10, 출력 2, 캐시 읽기 0, 캐시 쓰기 0
+            - 일부 값이 빠져 실제 토큰은 더 많을 수 있다
 
-            ## agent의 마지막 응답
+            ## 에이전트의 마지막 응답
 
             고쳤다
             """.trimIndent(),
@@ -58,7 +58,7 @@ class PullRequestWriterTest {
     fun writesMissing() {
         val body: String = writer.body(history(task(), null, usage = null))
 
-        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "token: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
 
     @Test
@@ -111,7 +111,7 @@ class PullRequestWriterTest {
         val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
         val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
 
-        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
+        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 커밋을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
         assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
