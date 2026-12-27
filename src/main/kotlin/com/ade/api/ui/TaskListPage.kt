@@ -1,8 +1,6 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
-import com.ade.domain.PriorTask
-import com.ade.domain.Task
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
 import com.ade.domain.TaskStage
@@ -58,6 +56,12 @@ class TaskListPage(
     }
 }
 
+// page는 1부터 센다. 돌아온 사이에 목록이 줄어 그 쪽이 없으면 첫 쪽을 보여 준다. 빈 쪽을 보이면 해당하는 작업이 하나도 없는 것으로 읽힌다.
+fun <T> readShownPage(page: Int, isEmpty: (T) -> Boolean, read: (Int) -> T): T {
+    val index: Int = maxOf(page, 1) - 1
+    return read(index).let { if (index > 0 && isEmpty(it)) read(0) else it }
+}
+
 class RepoRow(
     val name: String,
     val href: String,
@@ -95,7 +99,9 @@ class TaskRow(
     val instruction: String?,
     val agent: String?,
     val badge: Badge,
-    // 상태에 덧붙일 말. 예: 취소 중.
+    // 누구 차례인지. 끝난 작업이면 없다.
+    val who: String?,
+    // 상태에 덧붙일 말. 예: 취소 중. 기다리는 작업이면 그 이유다.
     val note: String?,
     val pullRequest: PullRequestLink?,
     val updated: Moment,
@@ -112,18 +118,20 @@ class TaskRow(
                 instruction = instruction?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 agent = agentName,
                 badge = Badge.of(this, summary.pullRequest?.state),
-                note = noteOf(this, summary.blocker),
+                who = summary.turn.turn.who,
+                note = noteOf(summary),
                 pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo, site) },
                 updated = times.moment(updatedAt),
             )
         }
 
-        private fun noteOf(task: Task, blocker: PriorTask?): String? = when {
-            task.cancelRequested -> "취소 중"
-            blocker != null -> if (blocker.isStopped) "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다." else "앞의 작업을 기다림"
-            task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
-            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR 후속 작업"
-            else -> null
+        private fun noteOf(summary: TaskSummary): String? = with(summary.task) {
+            listOfNotNull(
+                blockingOf(summary.turn.blocking),
+                "취소 중".takeIf { cancelRequested },
+                "PR 후속 작업".takeIf { fixNumber > 0 && (status == TaskStatus.QUEUED || status == TaskStatus.RUNNING || status == TaskStatus.ASKED) },
+                if (status == TaskStatus.FAILED) failureReason?.lineSequence()?.firstOrNull() else waitOf(summary),
+            ).joinToString(" · ").ifEmpty { null }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.TaskRepository
+import com.ade.storage.TurnRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -11,6 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class TaskCanceler(
     private val taskReader: TaskReader,
     private val taskRepository: TaskRepository,
+    private val turnRepository: TurnRepository,
     private val taskMover: TaskMover,
     private val cancelSignals: CancelSignals,
     private val transactionTemplate: TransactionTemplate,
@@ -43,6 +45,15 @@ class TaskCanceler(
         } catch (_: IllegalTaskTransitionException) {
             // 그사이 다른 요청이 먼저 옮겼다.
             dismiss(id)
+        }
+    }
+
+    // 멈춘 작업 때문에 시작하지 못하는 작업을 모두 취소한다. 누르는 때 다시 본다. 이미 취소했거나 그사이 멈춘 작업을 다시 맡겼으면 아무것도 하지 않는다.
+    fun cancelBlockedBy(id: TaskId) {
+        transactionTemplate.executeWithoutResult {
+            // 잠근 동안에는 다시 맡기지 못한다(TaskRetrier).
+            taskRepository.lock(id) ?: throw TaskNotFoundException()
+            turnRepository.findBlockedBy(id).mapNotNull { taskRepository.lock(it) }.filter { it.status == TaskStatus.QUEUED }.forEach { taskMover.move(it, TaskStatus.CANCELED) }
         }
     }
 

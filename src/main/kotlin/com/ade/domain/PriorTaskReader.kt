@@ -12,9 +12,6 @@ class PriorTaskReader(
     private val pullRequestRepository: PullRequestRepository,
     private val taskBoardRepository: TaskBoardRepository,
 ) {
-    // 그 작업이 끝나기를 기다리는 작업의 수. 그 뒤로 이어진 것은 세지 않는다.
-    fun countWaiting(id: TaskId): Int = taskRepository.findWaitingFor(listOf(id)).count { it.status == TaskStatus.QUEUED }
-
     // 바로 앞의 작업이 아니라 이어진 것의 맨 앞이다. 다른 작업을 기다리지 않는 작업은 결과에 없다.
     fun findBlockers(tasks: List<Task>): Map<TaskId, PriorTask> {
         val blocked: Set<TaskId> = taskBoardRepository.findBlocked(tasks.map { it.id })

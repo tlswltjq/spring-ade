@@ -83,7 +83,7 @@ class InboxPageTest(
         analysis("ana_1", issue = 2, minutesAgo = 5)
         analysis("ana_2", issue = 3, minutesAgo = 50)
         insert(4, "FAILED", minutesAgo = 10, failure = "<b>검증</b>에 실패")
-        val canceled: String = insert(5, "CANCELED")
+        val canceled: String = insert(5, "CANCELED", minutesAgo = 20)
         insert(6, "QUEUED", minutesAgo = 20, after = canceled)
         // 고치다 실패했거나 취소했어도 PR은 열려 있다.
         insert(7, "FAILED", pullRequest = "OPEN", minutesAgo = 1)
@@ -96,8 +96,9 @@ class InboxPageTest(
         assertEquals(200, page.response.statusCode())
         assertTrue("Q" in page.text && "무엇으로 할까요?" in page.text)
         assertEquals(listOf("질문 1", "분석 2", "멈춘 일 4", "PR 2"), groups(page))
-        assertEquals(listOf("#3", "#2", blocked.repository.name.substringAfter('/'), "#6", "#4", "#7", "#8", "#9"), rows(page).map { it.substringBefore(' ') })
-        assertTrue("앞의 작업(#5)을 취소했습니다" in page.text && "앞 작업 멈춤" in page.line("#6 "), page.text)
+        assertEquals(listOf("#3", "#2", blocked.repository.name.substringAfter('/'), "#5", "#4", "#7", "#8", "#9"), rows(page).map { it.substringBefore(' ') })
+        // 할 일은 멈춘 작업에 있다. 그것을 기다리는 작업은 따로 세지 않는다.
+        assertTrue("이 작업 때문에 1개가 시작하지 못합니다" in page.line("#5 ") && "취소한 지 20분" in page.line("#5 "), page.text)
         assertTrue("<b>검증</b>에 실패" in page.line("#4 "))
         assertFalse("<b>" in page.html)
         assertTrue("App의 설치가 지워졌습니다. " in page.text)
@@ -203,7 +204,7 @@ class InboxPageTest(
         val waiting: String = insert(2, "QUEUED", after = old)
         val new: String = insert(1, "CANCELED", minutesAgo = 20)
         // 새 작업이 옛 작업의 일을 가져갔는데, 뒤의 작업은 아직 옛것을 기다린다.
-        assertEquals(listOf("#2"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+        assertEquals(listOf(old), listOf(old, new, waiting).filter { "id=\"$it\"" in client.get("/ui/inbox").html })
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) where id = ?").param(old).update()
         val retried: Page = client.get("/ui/inbox")
         assertEquals(listOf(old, new, waiting).map { "id=\"$it\"" in retried.html }, listOf(true, false, false), retried.text)
@@ -267,7 +268,7 @@ class InboxPageTest(
                 .param("reason", reason).param("ago", minutesAgo).param("id", project.id.value).update()
         }
         halt(1, "PR 8 때문에 멈췄습니다.", minutesAgo = 180)
-        assertTrue("3시간 전" in rows(client.get("/ui/inbox")).single())
+        assertTrue("멈춘 지 3시간" in rows(client.get("/ui/inbox")).single())
         val rules = "/ui/projects/${project.id.value}/auto-merge"
         val old: Page = client.get(rules)
         halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)
@@ -284,7 +285,10 @@ class InboxPageTest(
         val question: Long = inquiry(asked, 1, "무엇으로 할까요?")
         val retried: String = insert(2, "FAILED")
         val dismissed: String = insert(3, "FAILED", minutesAgo = 10)
-        val stuck: String = insert(4, "QUEUED", after = insert(5, "CANCELED"))
+        val canceled: String = insert(5, "CANCELED")
+        // 뒤의 뒤까지 한꺼번에 취소한다.
+        val stuck: String = insert(4, "QUEUED", after = canceled)
+        val behind: String = insert(6, "QUEUED", after = stuck)
 
         assertEquals("/ui/inbox", click(client.get("/ui/inbox"), "inquiry-$question-send", "option" to "1"))
         assertEquals("QUEUED", statusOf(asked))
@@ -295,7 +299,10 @@ class InboxPageTest(
         assertEquals(1, jdbcClient.sql("select count(*) from task where id = ? and updated_at < utc_timestamp(6) - interval 9 minute").param(dismissed).query(Int::class.java).single())
         // 두 번 눌러도 된다.
         assertEquals("/ui/inbox", click(before, "$dismissed-dismiss"))
-        assertEquals("/ui/inbox", click(before, "$stuck-cancel"))
+        assertTrue("이 작업 때문에 2개가 시작하지 못합니다" in before.line("#5 "), before.line("#5 "))
+        assertEquals("/ui/inbox", click(before, "$canceled-cancel-blocked"))
+        assertEquals(listOf("CANCELED", "CANCELED"), listOf(stuck, behind).map { statusOf(it) })
+        assertEquals("/ui/inbox", click(before, "$canceled-cancel-blocked"))
         assertEquals("/ui/inbox", click(before, "$retried-retry"))
         assertEquals("QUEUED", statusOf(retried))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
@@ -310,7 +317,7 @@ class InboxPageTest(
     }
 
     @Test
-    @DisplayName("앞의 작업이 바꿀 것이 없는지 확인하지 못한 채 끝났으면 기다리는 작업을 보여 준다. 끝난 것으로 하면 사라진다. 누가 했는지 남긴다")
+    @DisplayName("앞의 작업이 바꿀 것이 없는지 확인하지 못한 채 끝났으면 그 작업을 보여 준다. 끝난 것으로 하면 사라진다. 누가 했는지 남긴다")
     fun showsWaitingForUnconfirmed() {
         val prior: String = insert(1, "NO_CHANGES")
         insert(2, "QUEUED", after = prior)
@@ -318,7 +325,10 @@ class InboxPageTest(
         jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다' where id = ?").param(prior).update()
         val page: Page = client.get("/ui/inbox")
         assertEquals(listOf("멈춘 일 1"), groups(page))
-        assertTrue("앞의 작업(#1)이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다." in page.text, page.text)
+        assertTrue("글로만 답했습니다." in page.line("#1 ") && "확인 필요" in page.line("#1 ") && "1개가 시작하지 못합니다" in page.line("#1 "), page.text)
+        assertEquals("/ui/tasks/$prior", page.href("$prior-confirm").substringBefore('?'))
+        assertFalse("$prior-retry" in page.html)
+        assertTrue("바꿀 것이 없었는지 확인해 주세요" in client.get("/ui/projects").text)
         // 실패한 작업을 대신 맡았지만 확인하지 못한 것이다. 나중에 끝난 것이 옛 실패를 대신한다.
         insert(1, "FAILED", minutesAgo = 5)
         assertEquals(listOf("멈춘 일 1"), groups(client.get("/ui/inbox")))
@@ -429,7 +439,7 @@ class InboxPageTest(
     private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("질문", "분석", "멈춘 일", "PR") }.map { "${it.first} ${it.second}" }
 
     // 표의 줄. 모두 언제부터인지가 있다.
-    private fun rows(page: Page): List<String> = page.lines.filter { Regex("(#|repo-)\\d+ .*(방금| 전) .*").matches(it) }
+    private fun rows(page: Page): List<String> = page.lines.filter { Regex("(#|repo-)\\d+ .* 지 (\\d+(분|시간|일)|1분 미만) .*").matches(it) }
 
     // 버튼을 누르고 옮겨 갈 곳을 돌려준다.
     private fun click(page: Page, button: String, vararg changes: Pair<String, String>): String = client.send(PageForm(page, button).request(port, *changes)).response.let {

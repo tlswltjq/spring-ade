@@ -143,7 +143,7 @@ class NoChangeTest(
             assertTrue(note in task.noChange!!.note, task.noChange.note)
             assertFalse(runNextTask.execute(), response)
             assertEquals(first, detail(second).wait?.stoppedBy?.task?.id)
-            assertEquals(1, detail(first).waitingTasks)
+            assertEquals(1, detail(first).turn.blocking)
         }
         assertEquals(emptyList<String>(), checkRunner.ran)
         assertEquals(emptySet<String>(), workspaceManager.remaining)

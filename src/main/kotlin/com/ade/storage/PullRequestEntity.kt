@@ -48,6 +48,9 @@ class PullRequestEntity(
     @Column(name = "after_status", length = 20, insertable = false, updatable = false)
     val afterStatus: String? = null,
 
+    @Column(name = "after_since", insertable = false, updatable = false)
+    val afterSince: Instant? = null,
+
     @Column(name = "after_recovered_at", insertable = false, updatable = false)
     val afterRecoveredAt: Instant? = null,
 )

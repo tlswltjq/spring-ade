@@ -4,12 +4,16 @@ import com.ade.domain.DefaultAgentProblem
 import com.ade.domain.DefaultAgents
 import com.ade.domain.GitHubSite
 import com.ade.domain.GoalBoard
+import com.ade.domain.InboxCounts
 import com.ade.domain.Project
 import com.ade.domain.ProjectOverview
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSetup
 import com.ade.domain.ProjectState
+import com.ade.domain.RecheckScope
+import com.ade.domain.StartPoint
 import com.ade.domain.TaskStage
+import com.ade.domain.Turn
 import com.ade.domain.VerificationStatus
 import com.ade.domain.WorkObstacle
 import com.ade.domain.WorkReadiness
@@ -57,19 +61,37 @@ class ProjectOverviewPage(
             val project: Project = overview.summary.project
             val base = "/ui/projects/${project.id.value}"
             return when (project.state) {
-                ProjectState.DRAFT -> listOf(draftStep(setup, "$base/settings"))
-                ProjectState.VERIFYING -> listOf(NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("진행 상황 보기", "$base/settings#verification")))
-                ProjectState.PAUSED -> listOf(pausedStep(setup, base)) + newSettings(setup, defaults, base)
-                ProjectState.BLOCKED -> listOf(
-                    NextStep(
-                        "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
-                        "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 일시 중지 상태가 되고, '다시 시작'을 눌러야 일을 맡습니다.",
-                        StepLink("GitHub App 설정", INSTALLATION), StepButton("다시 확인", "$base/recheck"),
-                        note = overview.recheckScope?.let { RecheckNotice.describe(it) },
-                    ),
-                )
-                ProjectState.ARCHIVED -> listOf(NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "복원하면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("복원", "$base/restore")))
                 ProjectState.READY -> readySteps(overview, base) + newSettings(setup, defaults, base)
+                ProjectState.PAUSED -> listOfNotNull(stateStep(setup)) + newSettings(setup, defaults, base)
+                else -> listOfNotNull(stateStep(setup, overview.recheckScope))
+            }
+        }
+
+        // 맡긴 일이 하나도 없을 때 할 일. 프로젝트의 목록에서도 쓴다.
+        fun startOf(start: StartPoint): NextStep = with(start) {
+            stateStep(setup)
+                ?: tasks.obstacle?.let { NextStep(messageOf(it, project.state, "작업"), link = linkOf(it, project.state, project.id)) }
+                ?: NextStep("끝나지 않은 작업이 없습니다.", "이슈를 골라 일을 맡깁니다.", issuesOf("/ui/projects/${project.id.value}"))
+        }
+
+        private fun issuesOf(base: String) = StepLink("이슈 보기", "$base/issues")
+
+        // 일을 맡지 않는 프로젝트를 다시 맡게 하는 것. 맡고 있으면 없다.
+        private fun stateStep(setup: ProjectSetup, recheckScope: RecheckScope? = null): NextStep? {
+            val project: Project = setup.project
+            val base = "/ui/projects/${project.id.value}"
+            return when (project.state) {
+                ProjectState.DRAFT -> draftStep(setup, "$base/settings")
+                ProjectState.VERIFYING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("진행 상황 보기", "$base/settings#verification"))
+                ProjectState.PAUSED -> pausedStep(setup, base)
+                ProjectState.BLOCKED -> NextStep(
+                    "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
+                    "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 일시 중지 상태가 되고, '다시 시작'을 눌러야 일을 맡습니다.",
+                    StepLink("GitHub App 설정", INSTALLATION), StepButton("다시 확인", "$base/recheck"),
+                    note = recheckScope?.let { RecheckNotice.describe(it) },
+                )
+                ProjectState.ARCHIVED -> NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "복원하면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("복원", "$base/restore"))
+                ProjectState.READY -> null
             }
         }
 
@@ -87,14 +109,19 @@ class ProjectOverviewPage(
             val project: Project = overview.summary.project
             if (overview.tasks.obstacle != null) steps += NextStep(messageOf(overview.tasks.obstacle, project.state, "작업"), link = linkOf(overview.tasks.obstacle, project.state, project.id))
             else defaultProblemOf(overview.tasks)?.let { steps += NextStep(it, CHOOSE, StepLink("에이전트 선택", "$base/settings")) }
-            fun count(stage: TaskStage): Int = overview.summary.counts[stage] ?: 0
-            if (count(TaskStage.QUESTION) > 0) {
-                steps += NextStep("답을 기다리는 작업이 ${count(TaskStage.QUESTION)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("질문 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
+            val counts: InboxCounts = overview.counts
+            fun count(turn: Turn): Int = counts.turns[turn] ?: 0
+            if (count(Turn.ANSWER) > 0) {
+                steps += NextStep("답을 기다리는 작업이 ${count(Turn.ANSWER)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("질문 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
             }
-            if (count(TaskStage.REVIEW) > 0) steps += NextStep("검토할 PR이 ${count(TaskStage.REVIEW)}개 있습니다.", link = StepLink("PR 보기", "$base/pulls"))
-            if (count(TaskStage.FAILED) > 0) {
-                steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("실패한 작업 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
+            if (count(Turn.BROKEN) > 0) steps += NextStep("PR을 병합한 뒤 기준 브랜치의 CI가 실패했습니다.", "고치거나 병합한 것을 되돌려 주세요.", StepLink("할 일 보기", "/ui/inbox"))
+            val reviews: Int = counts.reviews - count(Turn.BROKEN)
+            if (reviews > 0) steps += NextStep("검토할 PR이 ${reviews}개 있습니다.", link = StepLink("PR 보기", "$base/pulls"))
+            if (count(Turn.RETRY) > 0) {
+                steps += NextStep("실패한 작업이 ${count(Turn.RETRY)}개 있습니다.", link = StepLink("실패한 작업 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }
+            if (count(Turn.BLOCKS) > 0) steps += NextStep("뒤의 작업을 막고 있는 작업이 ${count(Turn.BLOCKS)}개 있습니다.", "다시 시도하거나 기다리는 작업을 취소합니다.", StepLink("할 일 보기", "/ui/inbox"))
+            if (count(Turn.CONFIRM) > 0) steps += NextStep("바꿀 것이 없었는지 확인할 작업이 ${count(Turn.CONFIRM)}개 있습니다.", "확인해야 기다리는 작업이 시작합니다.", StepLink("할 일 보기", "/ui/inbox"))
             if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석 보기", "#undecided"))
             issueStep(overview, base)?.let { steps += it }
             return steps
@@ -103,7 +130,7 @@ class ProjectOverviewPage(
         // 지금 맡길 수 있는 것만 말한다. 분석은 쓰지 않아도 되는 기능이라, 할 수 없는 이유를 따로 한 줄로 두지 않고 여기의 설명에 적는다.
         private fun issueStep(overview: ProjectOverview, base: String): NextStep? {
             val obstacle: WorkObstacle? = overview.analyses.obstacle
-            val issues = StepLink("이슈 보기", "$base/issues")
+            val issues: StepLink = issuesOf(base)
             if (obstacle != null) {
                 val project: Project = overview.summary.project
                 return if (overview.tasks.obstacle != null) null

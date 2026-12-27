@@ -36,7 +36,7 @@ class ProjectWorkPageController(
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
-    // page는 1부터 센다. 아래도 같다.
+    // page는 1부터 센다. 아래도 같다. 작업과 PR의 목록은 없는 쪽이면 첫 쪽을 보여 준다.
     @GetMapping("/ui/projects/{id}/issues")
     fun issues(viewer: Viewer, @PathVariable id: String, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
         model.addAttribute("page", ProjectIssuesPage.of(getProjectIssues.execute(viewer, ProjectId(id), maxOf(page, 1) - 1), gitHubSite, Times(clock)))
@@ -48,13 +48,15 @@ class ProjectWorkPageController(
 
     @GetMapping("/ui/projects/{id}/tasks")
     fun tasks(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) stage: TaskStage?, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
-        model.addAttribute("page", ProjectTasksPage.of(getProjectTasks.execute(viewer, ProjectId(id), stage, maxOf(page, 1) - 1), gitHubSite, Times(clock)))
+        val shown: ProjectTasksPage = readShownPage(page, { it.table.tasks.isEmpty() }) { ProjectTasksPage.of(getProjectTasks.execute(viewer, ProjectId(id), stage, it), gitHubSite, Times(clock)) }
+        model.addAttribute("page", shown)
         return "ui/project-tasks"
     }
 
     @GetMapping("/ui/projects/{id}/pulls")
     fun pullRequests(viewer: Viewer, @PathVariable id: String, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
-        model.addAttribute("page", ProjectPullRequestsPage.of(getProjectPullRequests.execute(viewer, ProjectId(id), maxOf(page, 1) - 1), gitHubSite, Times(clock)))
+        val shown: ProjectPullRequestsPage = readShownPage(page, { it.pullRequests.isEmpty() }) { ProjectPullRequestsPage.of(getProjectPullRequests.execute(viewer, ProjectId(id), it), gitHubSite, Times(clock)) }
+        model.addAttribute("page", shown)
         return "ui/project-pulls"
     }
 

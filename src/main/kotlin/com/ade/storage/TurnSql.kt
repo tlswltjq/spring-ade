@@ -1,0 +1,140 @@
+package com.ade.storage
+
+import com.ade.domain.AutoMergeState
+import com.ade.domain.Turn
+
+// 작업마다 지금 누구 차례인지(Turn)를 정하는 식. 화면마다 따로 정하면 서로 다른 말을 하므로 여기에만 둔다.
+// Turn을 더할 때는 rulesOf에 줄을 넣고, 끝난 작업에도 있을 수 있는 것이면 LIVE에서도 찾게 한다. since는 domain의 TaskSummary.since와 같아야 한다.
+object TurnSql {
+    // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 그래서 id마다 한 줄이다.
+    // queued의 distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
+    const val STUCK =
+        """
+        recursive queued (id, after_task_id, goal_id) as (select distinct t.id, t.after_task_id, t.goal_id from ${TaskSql.WAITING} and t.after_task_id is not null and not ${TaskSql.PRIOR_STOPPED}),
+        stuck (id, root, goal_id) as (
+          select t.id, prior.id, t.goal_id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_STOPPED}
+           union distinct
+          select t.id, stuck.root, t.goal_id from stuck join queued t on t.after_task_id = stuck.id
+        )
+        """
+
+    // ENDED가 아닐 수 있는 작업을 모두 정한 것. 끝난 작업은 쌓이기만 하므로 훑지 않는다. condition은 t를 거르는 조건이다.
+    fun turnsOf(local: Boolean, condition: String): String =
+        """
+        turns (id, project_id, turn, since) as (
+          select found.id, found.project_id, found.turn,
+                 case when found.turn = '${Turn.BROKEN}' then coalesce(found.after_since, found.updated_at) when found.turn in (${Turn.REVIEWS.joinToString { "'$it'" }}) then found.opened_at when found.turn = '${Turn.BLOCKS}' then coalesce(found.ended_at, found.updated_at) else found.updated_at end
+            from (select t.id, t.project_id, t.updated_at, p.opened_at, p.ended_at, p.after_since, ${turnOf(local)} as turn from ($LIVE) live join task t on t.id = live.id $JOINS where $condition) found
+        )
+        """
+
+    private const val LIVE =
+        """
+        select id from task where status in ('QUEUED', 'RUNNING', 'PUSHED', 'ASKED', 'FAILED')
+         union distinct select task_id from pull_request where state = 'OPEN'
+         union distinct select task_id from pull_request where after_status = 'FAILED' and after_next_check_at is not null
+         union distinct select root from stuck
+        """
+
+    // t에서 식에 쓸 것을 잇는다. 모두 작업마다 많아야 한 줄이다. 앞에 STUCK이 있어야 한다.
+    const val JOINS =
+        """
+        left join pull_request p on p.task_id = t.id
+        left join project_auto_merge rule on rule.project_id = t.project_id
+        left join auto_merge progress on progress.task_id = t.id
+        left join goal on goal.id = t.goal_id
+        left join task prior on prior.id = t.after_task_id
+        left join pull_request prior_pr on prior_pr.task_id = t.after_task_id
+        left join project place on place.id = t.project_id
+        left join github_repository place_repository on place_repository.id = place.repository_id
+        left join github_installation place_installation on place_installation.id = place_repository.installation_id
+        left join stuck on stuck.id = t.id
+        left join (select root, count(*) as tasks from stuck where goal_id is null group by root) behind on behind.root = t.id
+        """
+
+    // 기다리는 작업의 수. 목표의 작업은 목표가 정리하므로 세지 않는다.
+    const val BLOCKING = "coalesce(behind.tasks, 0)"
+
+    // 위에서부터 처음 맞는 것이다. 맞는 것이 없으면 ENDED다. local이면(ade.mode=local) 프로젝트가 없어 언제나 일을 맡는다.
+    fun turnOf(local: Boolean): String = rulesOf(local).joinToString(" ", "case ", " else '${Turn.ENDED}' end") { (condition, turn) -> "when $condition then '$turn'" }
+
+    // domain의 ProjectStanding.isWritable과 같아야 한다.
+    fun writable(local: Boolean): String = if (local) "true" else "coalesce(place.state in ('READY', 'PAUSED') and $ACCESSIBLE, false)"
+
+    private const val ACCESSIBLE = "place_repository.has_access and place_installation.status = 'ACTIVE'"
+
+    private fun rulesOf(local: Boolean): List<Pair<String, Turn>> {
+        // 보관한 프로젝트의 것과 프로젝트로 옮기지 않은 기록은 볼 수만 있다.
+        val frozen: String = if (local) "false" else "coalesce(place.state = 'ARCHIVED', true)"
+        // domain의 ProjectStanding.isReady와 같아야 한다.
+        val ready: String = if (local) "true" else "coalesce(place.state = 'READY' and $ACCESSIBLE, false)"
+        val writable: String = writable(local)
+        return listOf(
+            "$frozen and $OVER" to Turn.ENDED,
+            frozen to Turn.PAUSED,
+            // 읽지 않는 프로젝트의 것은 고쳐졌는지 알 수 없다. 스스로 병합해 자동 병합까지 멈춘 것은 그 프로젝트의 줄이 이미 알린다(InboxRepository.projects).
+            "$ready and ${PullRequestSql.BROKEN_BASE} and not (progress.after_status is not null and rule.halted_reason is not null)" to Turn.BROKEN,
+            // 일을 맡지 않는 프로젝트면 목표도 멈춰 있다(GoalAdvancer).
+            "$GOAL_FAILED and not $ready" to Turn.PAUSED,
+            GOAL_FAILED to Turn.GOAL,
+            // 고치다 실패했어도 PR이 이미 끝났거나, 실패한 뒤 같은 일을 다른 작업이 맡았으면 할 일이 없다. 목표의 작업은 목표가 끝난 뒤 PR이 남았을 때만 사람이 본다.
+            "t.status = 'FAILED' and not $PR_OVER and (($PR_OPEN and (t.goal_id is null or coalesce(goal.status not in ($UNENDED), true))) or (p.task_id is null and t.goal_id is null and not exists ($REPLACING)))" to Turn.RETRY,
+            "$BLOCKING > 0 and coalesce(p.state = 'CLOSED', t.status in ('FAILED', 'CANCELED'))" to Turn.BLOCKS,
+            "$BLOCKING > 0 and p.task_id is null and t.status = 'NO_CHANGES' and t.no_change_result in ${TaskSql.UNDECIDED}" to Turn.CONFIRM,
+            "($OVER or t.status = 'FAILED')" to Turn.ENDED,
+            "t.status = 'ASKED'" to Turn.ANSWER,
+            // 멈춰 둔 프로젝트도 하던 일은 끝낸다.
+            "(t.status = 'RUNNING' or (t.status = 'PUSHED' and $writable))" to Turn.WORK,
+            // 일을 맡지 않는 프로젝트의 PR은 GitHub에서 읽지 않아(PullRequestRepository.findToTrack) 이미 병합했을 수 있다.
+            "not $ready" to Turn.PAUSED,
+            "t.status = 'QUEUED' and not ${TaskSql.GOAL_READY} and not ${TaskSql.ASKED}" to Turn.LIMIT,
+            "t.status = 'QUEUED' and stuck.id is not null and t.goal_id is not null" to Turn.GOAL,
+            "t.status = 'QUEUED' and stuck.id is not null" to Turn.STUCK,
+            "t.status = 'QUEUED' and not ${TaskSql.PRIOR_ENDED}" to Turn.AFTER,
+            "t.status = 'QUEUED'" to Turn.QUEUE,
+            // 여기부터 열린 PR이다. 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
+            "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,
+            // 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합을 켰어도 사람이 시켜야 푼다.
+            "p.conflicted and not ($AUTO and t.goal_id is not null and not $HANDED)" to Turn.CONFLICT,
+            // 켜져 있어도 CI를 더 고치지 않으면 사람을 기다린다(CiFixStarter. 고치기를 시작하면 바로 PR_OPENED가 아니다).
+            "p.ci_status in ('FAILED', 'STOPPED')" to Turn.CI,
+            "$AUTO and not $HANDED and $UNREAD" to Turn.UNREAD,
+            "$AUTO and not $HANDED and not ${TaskSql.GOAL_READY}" to Turn.LIMIT,
+            "coalesce(p.ci_status = 'RUNNING', false)" to Turn.CHECK,
+            HANDED to Turn.HELD,
+            "$AUTO and coalesce(progress.reason = '${AutoMergeState.BASE_FAILED}', false)" to Turn.BASE,
+            AUTO to Turn.MERGE,
+            "true" to Turn.REVIEW,
+        )
+    }
+
+    private const val UNENDED = "'ACTIVE', 'ASKING', 'LIMITED'"
+
+    private const val PR_OPEN = "coalesce(p.state = 'OPEN', false)"
+
+    // 스스로 병합했는데 GitHub가 아직 열려 있다고 답한 것도 끝난 PR이다.
+    private const val PR_OVER = "(coalesce(p.state <> 'OPEN', false) or coalesce(progress.status = 'MERGED', false))"
+
+    private const val OVER = "($PR_OVER or t.status = 'NO_CHANGES' or (t.status in ('CANCELED', 'PR_OPENED') and p.task_id is null))"
+
+    // 목표가 아직 그 결과를 기다린다. 지난 회차의 것이거나 뺀 이슈면 다시 하지 않는다.
+    private const val IN_GOAL =
+        "(exists (select 1 from goal_issue i where i.task_id = t.id and i.status = 'OPEN') or exists (select 1 from goal_round r where r.task_id = t.id and r.round = goal.round and r.outcome is null and r.closed_at is null))"
+
+    private const val GOAL_FAILED = "(t.status = 'FAILED' and coalesce(goal.status in ($UNENDED), false) and not $PR_OVER and ($PR_OPEN or $IN_GOAL))"
+
+    // 자동 병합이 보는 PR. 고치다 취소한 것은 보지 않는다(AutoMerger).
+    private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and (not rule.goal_only or t.goal_id is not null), false))"
+
+    private const val HANDED = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and progress.status = 'HELD', false))"
+
+    private const val UNREAD = "greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour"
+
+    // 멈춘 작업(t)의 일을 대신 맡은 작업. TaskSequencer.replaces와 같아야 한다. 이슈 전체를 맡긴 작업의 scope는 비어 있다.
+    private const val OTHER_STOPPED = "coalesce(other_pr.state = 'CLOSED', other.status in ('FAILED', 'CANCELED') or coalesce(other.no_change_result in ${TaskSql.UNDECIDED}, false))"
+    private const val REPLACING =
+        "select 1 from task other left join pull_request other_pr on other_pr.task_id = other.id " +
+            "where other.repo_key = t.repo_key and other.issue_number = t.issue_number and other.base_branch = t.base_branch and other.id <> t.id " +
+            "and (other.scope = t.scope or t.scope = '' or (other.scope = '' and not $OTHER_STOPPED)) " +
+            "and (other.updated_at > t.updated_at or not ($OTHER_STOPPED or other.status = 'NO_CHANGES' or coalesce(other_pr.state = 'MERGED', false)))"
+}

@@ -3,7 +3,6 @@ package com.ade.application
 import com.ade.domain.AutoMergeReader
 import com.ade.domain.GoalGate
 import com.ade.domain.IssueTitles
-import com.ade.domain.PriorTaskReader
 import com.ade.domain.ProjectGate
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
@@ -13,6 +12,7 @@ import com.ade.domain.TaskFixReader
 import com.ade.domain.TaskHistory
 import com.ade.domain.TaskId
 import com.ade.domain.TaskReader
+import com.ade.domain.TaskSummaryReader
 import com.ade.domain.Viewer
 import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
@@ -24,11 +24,11 @@ class GetTask(
     private val recordAccess: RecordAccess,
     private val taskReader: TaskReader,
     private val waitReader: WaitReader,
-    private val priorTaskReader: PriorTaskReader,
     private val pullRequestReader: PullRequestReader,
     private val taskFixReader: TaskFixReader,
     private val autoMergeReader: AutoMergeReader,
     private val issueTitles: IssueTitles,
+    private val taskSummaryReader: TaskSummaryReader,
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
     private val retryPreviewReader: RetryPreviewReader,
@@ -38,9 +38,9 @@ class GetTask(
         recordAccess.requireVisible(viewer, id)
         val history: TaskHistory = taskReader.readHistory(id)
         return TaskDetail(
-            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id], projectGate.findHold(history.task.repository),
+            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id],
+            taskSummaryReader.readTurn(id), projectGate.findHold(history.task.repository),
             goalGate.isPlanOver(history.task), retryPreviewReader.find(history),
-            waitingTasks = priorTaskReader.countWaiting(id),
         )
     }
 }

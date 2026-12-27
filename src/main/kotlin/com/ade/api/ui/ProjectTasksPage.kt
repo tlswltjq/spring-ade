@@ -68,7 +68,7 @@ class PullRequestRow(
     companion object {
         fun of(summary: TaskSummary, pullRequest: PullRequest, site: GitHubSite, times: Times) = with(summary.task) {
             PullRequestRow(
-                id.value, issueNumber, summary.title, scope, PullRequestDetail.of(pullRequest, summary.autoMerge, this, site, times),
+                id.value, issueNumber, summary.title, scope, PullRequestDetail.of(pullRequest, summary.autoMerge, this, summary.turn.turn, site, times),
                 task = Badge.of(status, pullRequest.state).takeIf { summary.stage != TaskStage.REVIEW && summary.stage != TaskStage.ENDED }, times.moment(pullRequest.openedAt),
             )
         }

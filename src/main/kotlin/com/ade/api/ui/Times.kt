@@ -20,6 +20,12 @@ class Times(
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
     }
 
+    // 무엇을 한 지 얼마나 됐는지. 예: "실패한 지"를 넘기면 "실패한 지 5시간".
+    fun since(what: String, at: Instant): Moment {
+        val passed: Duration = Duration.between(at, now)
+        return Moment("$what ${if (passed < Duration.ofMinutes(1)) "1분 미만" else rough(passed)}", FULL.format(at.atZone(ZoneId.systemDefault())))
+    }
+
     fun isAhead(at: Instant): Boolean = at > now
 
     // 예: 2027-01-31

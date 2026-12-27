@@ -170,7 +170,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade 댓글을 쓰면 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 쓰면 ADE가 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
@@ -207,7 +207,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
         val running: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("지금 할 일은 없습니다." in running.text && "id=\"stopped-by\"" !in running.html, running.text)
+        assertTrue("앞 작업을 기다리는 중" in running.text && "id=\"stopped-by\"" !in running.html, running.text)
     }
 
     @Test
@@ -288,6 +288,36 @@ class TaskDetailPageTest(
     }
 
     @Test
+    @DisplayName("목록에서 열면 돌아갈 목록을 주소에 적고, 버튼을 누르거나 거절된 뒤에도 지킨다. 주소로 열면 그 저장소의 목록이다")
+    fun returnsToList() {
+        insert("tsk_1", 1, "FAILED", failureReason = "검증 실패")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        fun open(path: String, referer: String): String = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Referer", "http://127.0.0.1:$port$referer")).response
+            .let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+
+        val direct: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("← 작업 목록으로 octo/sample", direct.line("←"))
+        assertEquals("/ui/tasks?repo=octo%2Fsample#tsk_1 /ui/tasks?repo=octo%2Fsample", "${direct.href("back")} ${direct.href("repo")}")
+        assertEquals(direct.href("back"), client.get("/ui/tasks/tsk_1?back=//evil.example").href("back"))
+        // refresh.js가 같은 주소를 다시 읽는다. 옮겨 가면 로그인이 끝난 것으로 안다.
+        assertEquals("200 null", open("/ui/tasks/tsk_1", referer = "/ui/tasks/tsk_1"))
+
+        val address = "/ui/tasks/tsk_1?back=%2Fui%2Ftasks%3Fstage%3DFAILED%26page%3D2%23tsk_1"
+        assertEquals("302 $address", open("/ui/tasks/tsk_1", referer = "/ui/tasks?stage=FAILED&page=2"))
+        val page: Page = client.get(address)
+        assertEquals("← 실패 목록으로 octo/sample", page.line("←"))
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1", page.href("back"))
+        assertEquals("302 ${address.replace("tasks/tsk_1", "tasks/tsk_2")}", open("/ui/tasks/tsk_2", referer = address))
+
+        val retry = PageForm(page, "retry")
+        fun press(): String = client.send(retry.request(port)).response.let { "${it.statusCode()} ${it.headers().firstValue("Location").orElse(null)}" }
+        assertEquals("302 $address", press())
+        assertEquals("302 $address&error=ADE-006", press())
+        val rejected: Page = client.get("$address&error=ADE-006")
+        assertEquals("/ui/tasks?stage=FAILED&page=2#tsk_1 $address", "${rejected.href("back")} ${rejected.href("close-alert")}")
+    }
+
+    @Test
     @DisplayName("다시 맡기기 전에 지금까지 쓴 금액과 새 상한, 어디서 시작하는지, 이 작업을 기다리게 될 작업을 보여 준다. 다시 맡길 수 없으면 보이지 않는다")
     fun previewsRetry() {
         insert("tsk_1", 1, "FAILED")
@@ -344,7 +374,7 @@ class TaskDetailPageTest(
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         jdbcClient.sql("update task set no_change_result = 'UNCONFIRMED', no_change_note = '<b>검증</b>이 실패했습니다.', no_change_reason = '<i>이미</i> 있다', no_change_evidence = 'a.kt:1 하나\nb.kt' where id = 'tsk_1'").update()
         val page: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("변경 없음 확인 필요", page.lines.last { it.startsWith("변경 없음") })
+        assertTrue("변경 없음 확인 필요" in page.text && "내 차례" in page.lines, page.text)
         assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다" in page.lines && "바꿀 것이 없어 PR 없이 끝났습니다" !in page.text, page.text)
         listOf("바꿀 것이 없다는 것을 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
         assertFalse("<b>검증" in page.html || "<i>이미" in page.html)
@@ -365,7 +395,7 @@ class TaskDetailPageTest(
 
         repeat(2) { assertTrue(post("/ui/tasks/tsk_1/accept").endsWith("/ui/tasks/tsk_1")) }
         val accepted: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("변경 없음 사람이 확인함", accepted.lines.last { it.startsWith("변경 없음") })
+        assertTrue("변경 없음 사람이 확인함" in accepted.text && "내 차례" !in accepted.lines, accepted.text)
         assertTrue("방금 완료로 처리했습니다." in accepted.lines && "<b>검증</b>이 실패했습니다." in accepted.lines, accepted.text)
         assertEquals(emptyList<String>(), buttons(accepted))
         assertEquals("차례를 기다립니다.", client.get("/ui/tasks/tsk_2").line("차례"))
