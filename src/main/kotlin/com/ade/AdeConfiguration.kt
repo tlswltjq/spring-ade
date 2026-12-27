@@ -1,5 +1,6 @@
 package com.ade
 
+import com.ade.domain.AdeMode
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
 import com.ade.domain.AgentRuntime
@@ -11,6 +12,7 @@ import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
 import com.ade.domain.FixPolicy
 import com.ade.domain.FixedCredentialProvider
+import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubSite
@@ -24,6 +26,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WorkspaceRoot
+import com.ade.domain.readPrivateKey
 import java.time.Instant
 import java.time.ZoneId
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -61,11 +64,13 @@ class AdeConfiguration {
     fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)
 
     // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 이슈의 댓글을 읽는 것과 답을 다는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
+    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것이 더 있다.
     @Bean
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + 7 }
+        val others: Int = if (properties.mode == AdeMode.APP) 9 else 7
+        return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + others }
     }
 
     @Bean
@@ -105,14 +110,22 @@ class AdeConfiguration {
     @Bean
     fun notice(properties: AdeProperties): Notice = Notice(properties.notice?.ifBlank { null })
 
+    // worker를 꺼도 ade.mode=app이면 로그인한 사람과 App으로서 GitHub를 부른다.
     @Bean
-    @ConditionalOnWorker
     fun gitHubEndpoint(properties: AdeProperties): GitHubEndpoint = GitHubEndpoint(properties.github.apiUrl, properties.github.gitUrl)
 
     @Bean
+    @ConditionalOnLocalMode
     @ConditionalOnWorker
     fun gitHubCredentials(properties: AdeProperties): GitHubCredentialProvider =
         FixedCredentialProvider(requireNotNull(properties.github.token?.ifBlank { null }) { "ade.github.token을 적어야 합니다. $WITHOUT_WORKER" })
+
+    @Bean
+    @ConditionalOnAppMode
+    fun gitHubAppIdentity(properties: AdeProperties): GitHubAppIdentity = GitHubAppIdentity(
+        id = requireNotNull(properties.app.id) { "ade.app.id에 GitHub App의 숫자 id를 적어야 합니다." }.also { require(it > 0) { "ade.app.id는 0보다 커야 합니다." } },
+        privateKey = readPrivateKey(requireNotNull(properties.app.privateKeyPath) { "ade.app.private-key-path에 GitHub App의 private key 파일을 적어야 합니다." }),
+    )
 
     @Bean
     @ConditionalOnWorker

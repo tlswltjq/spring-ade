@@ -3,9 +3,9 @@ package com.ade.preflight
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import com.ade.UnknownSettings
-import java.nio.file.Files
+import com.ade.domain.AdeMode
+import com.ade.domain.isReadableByOthers
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.exists
 import org.springframework.boot.convert.DurationStyle
 import org.springframework.format.datetime.standard.DurationFormatterUtils
@@ -26,10 +26,7 @@ class SettingsCheck(
     private fun file(): List<Finding> {
         val file: Path = directory.resolve(Settings.LOCAL_SETTINGS)
         if (!file.exists()) return listOf(warn("$file 파일이 없습니다.", "cp ade-local.example.yml ade-local.yml && chmod 600 ade-local.yml"))
-        if ("posix" !in file.fileSystem.supportedFileAttributeViews()) return emptyList()
-        val permissions: Set<PosixFilePermission> = Files.getPosixFilePermissions(file)
-        val open: Boolean = permissions.any { it == PosixFilePermission.GROUP_READ || it == PosixFilePermission.OTHERS_READ }
-        return if (open) listOf(warn("token이 든 $file 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다.", "chmod 600 ade-local.yml")) else emptyList()
+        return if (isReadableByOthers(file)) listOf(warn("token이 든 $file 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다.", "chmod 600 ade-local.yml")) else emptyList()
     }
 
     private fun worker(): List<Finding> =
@@ -38,6 +35,8 @@ class SettingsCheck(
         else listOf(warn("worker가 꺼져 있습니다(ade.worker.enabled). 작업을 접수만 하고 실행하지 않습니다. 아래는 실행할 때를 기준으로 봅니다.", "실행하려면 그 줄을 지웁니다."))
 
     private fun repositories(): List<Finding> {
+        // 화면에서 등록한다.
+        if (properties.mode == AdeMode.APP) return emptyList()
         val fix = "ade-local.yml의 ade.repositories를 고칩니다."
         if (properties.repositories.isEmpty()) return listOf(fail("작업을 맡길 저장소가 없습니다.", fix))
         val each: List<Finding> = properties.repositories.mapNotNull { repository ->
@@ -67,7 +66,14 @@ class SettingsCheck(
         if (problem == null || each.any { it.level == Level.FAIL }) emptyList() else listOf(fail(problem, fix))
 
     private fun gitHub(): List<Finding> =
-        listOfNotNull(problemOf { gitHubCredentials(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+        if (properties.mode == AdeMode.APP) gitHubApp()
+        else listOfNotNull(problemOf { gitHubCredentials(properties) }?.let { fail(it, "GitHub의 fine-grained token을 ade-local.yml의 ade.github.token에 적습니다.") })
+
+    private fun gitHubApp(): List<Finding> {
+        problemOf { gitHubAppIdentity(properties) }?.let { return listOf(fail(it, "GitHub의 App 설정 화면에서 App ID를 보고, private key를 만들어 받은 파일의 자리를 적습니다.")) }
+        val key: Path = checkNotNull(properties.app.privateKeyPath)
+        return if (isReadableByOthers(key)) listOf(warn("GitHub App의 private key 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다: $key", "chmod 600 $key")) else emptyList()
+    }
 
     private fun others(): List<Finding> = listOfNotNull(
         problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },

@@ -70,6 +70,11 @@ class InstallationRepository(
         "select count(*) from github_repository r join github_installation i on i.id = r.installation_id where r.id = ? and r.has_access and i.status = 'ACTIVE'",
     ).param(repositoryId).query(Int::class.java).single() > 0
 
+    // 그 workspace가 연결한 설치로 지금 볼 수 있는지.
+    fun isAccessible(repositoryId: Long, workspaceId: WorkspaceId): Boolean = jdbcClient.sql(
+        "select count(*) from github_repository r join github_installation i on i.id = r.installation_id where r.id = ? and r.has_access and i.status = 'ACTIVE' and i.workspace_id = ?",
+    ).params(repositoryId, workspaceId.value).query(Int::class.java).single() > 0
+
     private fun toInstallation(row: ResultSet): GitHubInstallation {
         val permissions: Map<String, String> = json.readValue(row.getString("permissions"), Map::class.java).entries.associate { "${it.key}" to "${it.value}" }
         return GitHubInstallation(row.getLong("id"), row.getLong("account_id"), row.getString("account_login"), InstallationStatus.valueOf(row.getString("status")), permissions)
