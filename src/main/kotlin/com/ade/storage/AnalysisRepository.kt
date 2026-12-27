@@ -12,6 +12,8 @@ import com.ade.domain.AnalysisResult
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.AnalysisSummary
 import com.ade.domain.Answer
+import com.ade.domain.AnswerStanding
+import com.ade.domain.AnswerState
 import com.ade.domain.ModelUsage
 import com.ade.domain.Plan
 import com.ade.domain.ProjectId
@@ -93,27 +95,66 @@ class AnalysisRepository(
         return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, questions, proposals) }.optional().orElse(null)
     }
 
-    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 아직 정하지 않은 제안이 있는 것만이다. workspaceId가 있으면 그 작업 공간의 것만이다.
+    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 사람이 정할 것이 남은 것만이다. workspaceId가 있으면 그 작업 공간의 것만이다.
     fun findEntries(workspaceId: WorkspaceId?, undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
         """
         select a.*,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
-               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered
+               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered,
+               ${ProjectSql.ANSWER_STATE} as answer_state
           from (select owned.id from analysis owned where ${ProjectSql.visible("owned", workspaceId)} ${if (undecidedOnly) "and owned.id in ($UNDECIDED)" else ""}
                  order by owned.created_at desc, owned.id desc limit :size offset :offset) page
           join analysis a on a.id = page.id
          order by a.created_at desc, a.id desc
         """,
     ).param("size", size).param("offset", offset).param("workspace", workspaceId?.value).query { row, _ ->
-        AnalysisEntry(toAnalysis(row), row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
+        AnalysisEntry(toAnalysis(row), row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"), row.answerState())
     }.list()
 
-    // 아직 정하지 않은 제안이 있는 분석의 수.
+    // 사람이 정할 것이 남은 분석의 수.
     fun countUndecided(workspaceId: WorkspaceId?): Int = jdbcClient.sql(
         if (workspaceId == null) "select count(distinct analysis_id) from ($UNDECIDED) undecided"
         else "select count(*) from analysis a where a.id in ($UNDECIDED) and ${ProjectSql.visible("a", workspaceId)}",
     ).param("workspace", workspaceId?.value).query(Int::class.java).single()
+
+    // 제안 없이 질문만 낸 분석이 지금 어떤지. 다른 분석이면 null이다. 뒤에 온 것이 여럿이면 마지막 것이다.
+    fun findAnswerStanding(id: AnalysisId): AnswerStanding? = jdbcClient.sql(
+        """
+        select ${ProjectSql.ANSWER_STATE} as answer_state,
+               (select newer.id ${ProjectSql.NEWER_ANALYSIS} order by newer.created_at desc limit 1) as newer_analysis,
+               (select later.id ${ProjectSql.LATER_TASK} order by later.created_at desc limit 1) as later_task
+          from analysis a where a.id = ? and a.asks_only = true
+        """,
+    ).param(id.value).query { row, _ ->
+        AnswerStanding(checkNotNull(row.answerState()), row.getString("newer_analysis")?.let { AnalysisId(it) }, row.getString("later_task")?.let { TaskId(it) })
+    }.optional().orElse(null)
+
+    // 그 분석을 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 없으면 false다.
+    fun lock(id: AnalysisId): Boolean = jdbcClient.sql("select id from analysis where id = ? for update").param(id.value).query(String::class.java).optional().isPresent
+
+    // 답하지 않기로 한 때를 적는다. lock으로 잠그고 기다리는 분석인지 본 뒤에 부른다.
+    fun dismiss(id: AnalysisId, dismissedAt: Instant) {
+        jdbcClient.sql("update analysis set dismissed_at = ? where id = ? and dismissed_at is null").params(dismissedAt.toDateTime(), id.value).update()
+    }
+
+    // 답하지 않기로 한 것을 거둔다.
+    fun reopen(id: AnalysisId) {
+        jdbcClient.sql("update analysis set dismissed_at = null where id = ? and dismissed_at is not null").param(id.value).update()
+    }
+
+    // 같은 이슈를 앞서 분석하며 묻고 받은 답. 제안 없이 질문만 낸 분석의 것을 마지막 limit개에서 모은다. 먼저 답한 것부터다.
+    fun findEarlierAnswers(repository: RepositoryRef, issueNumber: Int, limit: Int): List<QuestionRecord> = jdbcClient.sql(
+        """
+        select q.*
+          from (select a.id, a.created_at from analysis a
+                 where a.repo_key = ? and a.issue_number = ? and a.asks_only = true and exists (select 1 from analysis_question given where given.analysis_id = a.id and given.answer is not null)
+                 order by a.created_at desc, a.id desc limit ?) asked
+          join analysis_question q on q.analysis_id = asked.id
+         where q.answer is not null
+         order by q.answered_at, asked.created_at, q.question_number
+        """,
+    ).params(repository.key, issueNumber, limit).query { row, _ -> toQuestion(row) }.list()
 
     // 그 분석이 QUEUED면 부르는 쪽의 트랜잭션이 끝날 때까지 잠근다. 아니면 false다.
     fun lockQueued(id: AnalysisId): Boolean =
@@ -163,14 +204,14 @@ class AnalysisRepository(
         val usage: ModelUsage? = result.usage?.models?.singleOrNull()
         jdbcClient.sql(
             """
-            update analysis set status = :status, commit_id = :commit, summary = :summary, failure_reason = :failureReason, model_calls = :modelCalls, tool_calls = :toolCalls,
+            update analysis set status = :status, asks_only = :asksOnly, commit_id = :commit, summary = :summary, failure_reason = :failureReason, model_calls = :modelCalls, tool_calls = :toolCalls,
                    usage_complete = :complete, input_tokens = :input, output_tokens = :output, cache_read_tokens = :cacheRead, cache_write_tokens = :cacheWrite,
                    estimated_cost_usd = :cost, charged_usd = :charged, finished_at = :finishedAt
              where id = :id and status = 'RUNNING'
             """,
         ).params(
             mapOf(
-                "status" to status.name, "commit" to result.commit,
+                "status" to status.name, "asksOnly" to if (status == AnalysisStatus.SUCCEEDED && result.plan?.asksOnly == true) true else null, "commit" to result.commit,
                 "summary" to result.plan?.summary.takeIf { status == AnalysisStatus.SUCCEEDED },
                 "failureReason" to result.failureReason?.take(1000).takeIf { status == AnalysisStatus.FAILED },
                 "modelCalls" to result.modelCalls, "toolCalls" to result.toolCalls, "complete" to result.usage?.complete,
@@ -335,3 +376,5 @@ class AnalysisRepository(
         private const val UNDECIDED = ProjectSql.UNDECIDED
     }
 }
+
+fun ResultSet.answerState(): AnswerState? = getString("answer_state")?.let { AnswerState.valueOf(it) }

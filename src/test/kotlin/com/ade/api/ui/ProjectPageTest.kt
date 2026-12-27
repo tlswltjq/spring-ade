@@ -68,7 +68,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -273,7 +273,7 @@ class ProjectPageTest(
         jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values ('ana_1', 1, '고친다', '이유', '[]')").update()
 
         val page: Page = client.get("/ui/projects/${project.id.value}")
-        assertTrue("고를 제안이 남은 분석이 1개 있습니다." in page.text && "<b>둘로</b> 나눴다" in page.text, page.text)
+        assertTrue("제안을 고르거나 질문에 답할 분석이 1개 있습니다." in page.text && "<b>둘로</b> 나눴다" in page.text, page.text)
         assertFalse("<b>" in page.html)
         // 첫 화면에서는 도는 작업보다 먼저 보인다.
         projects.insertTask(project, "RUNNING", issue = 8)
@@ -298,7 +298,17 @@ class ProjectPageTest(
         assertTrue("Needs decision 2" in later.lines, later.text)
 
         jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6)").update()
-        assertFalse("고를 제안이 남은 분석" in client.get("/ui/projects/${project.id.value}").text)
+        // 제안 없이 질문만 냈어도 정할 것이다. 카드와 첫 화면과 이슈의 화면이 같은 것을 말한다.
+        jdbcClient.sql("delete from analysis_proposal where analysis_id = 'ana_1'").update()
+        jdbcClient.sql("update analysis set asks_only = true where id = 'ana_1'").update()
+        jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values ('ana_1', 1, '무엇으로', '[\"가\",\"나\"]', 1, '이유')").update()
+        val asked: Page = client.get("/ui/projects")
+        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다. ${project.repository.name.substringAfter('/')} Needs answer 방금" in asked.line("#7 "), asked.text)
+        assertEquals(2, asked.lines.count { it == "Needs decision 1" || it.endsWith(" Needs decision 1") })
+        val overview: Page = client.get("/ui/projects/${project.id.value}")
+        assertTrue("제안을 고르거나 질문에 답할 분석이 1개 있습니다." in overview.text && "Analyses to decide" in overview.lines && "Needs answer" in overview.text, overview.text)
+        jdbcClient.sql("update analysis set dismissed_at = now(6) where id = 'ana_1'").update()
+        assertFalse("질문에 답할 분석" in client.get("/ui/projects/${project.id.value}").text)
     }
 
     @Test
