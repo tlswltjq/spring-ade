@@ -116,7 +116,7 @@ class ReviewFixStarter(
         val answeredUntil: Instant? = if (restoredAt == null) null else findAnsweredUntil(remarks.filter { it.isFromServer || it.isBefore(restoredAt) })
 
         // 서버가 단 답은 배경이다. 앞에서 물어본 것을 이어서 시킬 수 있다.
-        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted }.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
+        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted || isOwnReply(it) }.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
         val last: Remark = fresh.lastOrNull { it.isRequest && it.key !in started && !it.isBefore(restoredAt) } ?: return null
         val failure: FixCause.CiFailure? = findFailure()
         // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도, 풀 충돌도 없으면 무엇을 할지 알 수 없다.
@@ -130,6 +130,9 @@ class ReviewFixStarter(
         }
         return FixCause.ReviewRequest(last.url, last.author.login, fresh.map { it.url }, text)
     }
+
+    // GitHub App으로 단 답은 글쓴이가 bot이라 저장소에 권한이 없는 사람의 글처럼 보인다. 표시는 베낄 수 있어, 적어 둔 답과 글까지 같을 때만 믿는다.
+    private fun isOwnReply(remark: Remark): Boolean = Reply.idOf(remark.body)?.let { replyRepository.find(it) }?.matches(remark.body) == true
 
     // 길면 최근 것을 남긴다.
     private fun describe(remarks: List<Remark>, limit: Int): String = remarks.joinToString("\n") { describe(it) }.takeLast(limit).dropWhile { it.isLowSurrogate() }
