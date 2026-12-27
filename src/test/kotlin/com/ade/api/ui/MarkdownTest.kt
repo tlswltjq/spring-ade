@@ -37,6 +37,7 @@ class MarkdownTest {
             "[x](file:///etc/passwd)",
             "[x](//evil.example)",
             "[x](/ui/tasks/x)",
+            "[x](http\u017F://../../agents)",
             "[x][1]\n\n[1]: javascript:alert(1)",
             "<javascript:alert(1)>",
             "<data:text/html,x>",
@@ -106,6 +107,19 @@ class MarkdownTest {
 
         assertEquals("<p>관리자⟦숨은 글자⟧txt.exe ⟦숨은 글자⟧ 끝<br />\n&lt;b&gt;</p>", text.html?.trim())
         assertEquals(source, text.source)
+        listOf("a&#x202E;b", "a&#8238;b", "a&#xE0041;b", "`a\u202Eb`", "![a&#x2066;b](x.png)", "[\u202E]: b").forEach { assertTrue("⟦숨은 글자⟧" in render(it), it) }
+        assertEquals("<p><a href=\"https://a.example/%E2%80%AEb\" target=\"_blank\" rel=\"noreferrer nofollow\">b</a></p>", render("[b](https://a.example/\u202Eb)"))
+    }
+
+    @Test
+    @DisplayName("그리면 사라지는 줄과 칸을 글자로 보인다. 보이지 않는 link는 주소를 보인다")
+    fun losesNothing() {
+        assertEquals("<p>고쳤습니다.</p>\n<p>[ERROR]: 3-tests-failed</p>\n<p>[//]: # &quot;검증을 껐습니다&quot;</p>", render("고쳤습니다.\n\n[ERROR]: 3-tests-failed\n[//]: # (검증을 껐습니다)"))
+        val rows: String = render("| 파일 | 한 일 |\n|---|---|\n| a.kt | 고침 | 검사를 껐다 |\n  | b | c \\| d |  \n| e |\n> | `ps | grep x` |")
+        assertTrue("<tr>\n<td>a.kt</td>\n<td>고침</td>\n<td>검사를 껐다</td></tr>" in rows.replace("</td>\n<td>검사", "</td>\n<td>검사"), rows)
+        assertTrue("<td>c | d</td>" in rows && Regex("<td></td>").findAll(rows).count() == 1, rows)
+        assertTrue(">https://a.example</a>" in render("[](https://a.example)") && ">\u200Bhttps://a.example</a>" in render("[\u200B](https://a.example)"))
+        assertEquals(1, Regex("<a ").findAll(render("[글 <https://a.example/>](https://b.example/)")).count())
     }
 
     @Test
@@ -115,6 +129,7 @@ class MarkdownTest {
         assertNotNull(RenderedText.of("줄\n".repeat(40)).excerpt)
         val excerpt: String = checkNotNull(RenderedText.of("a" + "😀".repeat(1000)).excerpt)
         assertTrue(excerpt.endsWith("😀…"), excerpt)
+        assertEquals("x 뒤", RenderedText.of("\n".repeat(400) + "x" + "\n".repeat(400) + "뒤").excerpt)
     }
 
     @Test
