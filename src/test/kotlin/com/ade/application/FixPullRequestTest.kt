@@ -13,6 +13,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
+import com.ade.domain.FailedJob
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.FixResult
@@ -137,6 +138,23 @@ class FixPullRequestTest(
 
         assertEquals("PR_OPENED 1", state())
         assertEquals(listOf(FixResult.PUSHED), detail().fixes.map { it.result })
+    }
+
+    @Test
+    @DisplayName("실패한 job에 로그가 하나도 없으면 고치기를 시작하지 않는다. 로그가 생기거나 사람이 시키면 한다")
+    fun waitsForLog() {
+        ciRuns.failedJobs = listOf(FailedJob("build", step = null, log = null))
+        track()
+        assertEquals("PR_OPENED 0", state())
+        write("/ade", minute = 1)
+        touch()
+        fix()
+        assertEquals("PR_OPENED 1 REVIEW", "${state()} ${detail().fixes.last().cause.kind}")
+
+        head = "c2"
+        ciRuns.failedJobs += FailedJob("test", "테스트", "LoginTest 실패")
+        fix()
+        assertEquals("PR_OPENED 2 build, test", "${state()} ${(detail().fixes.last().cause as FixCause.CiFailure).jobs}")
     }
 
     @Test

@@ -5,7 +5,7 @@ interface CiRuns {
     // 그 commit의 CI가 지금 어떤지. 아직 없으면 null이다.
     fun readStatus(repo: String, commit: String): CiStatus?
 
-    // 실패한 job과 로그의 끝부분. CI가 FAILED일 때 부른다.
+    // 실패한 job과 그 로그. CI가 FAILED일 때 부른다.
     fun findFailedJobs(repo: String, commit: String): List<FailedJob>
 }
 
@@ -23,6 +23,6 @@ class FailedJob(
     val name: String,
     // 실패한 단계. 알 수 없으면 없다.
     val step: String?,
-    // 로그의 끝부분. 마지막 오류까지다.
-    val log: String,
+    // 실패한 테스트의 이름과 마지막 오류까지의 끝부분. runner가 도중에 사라졌거나 오래됐으면 없다.
+    val log: String?,
 )

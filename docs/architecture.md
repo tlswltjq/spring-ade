@@ -102,7 +102,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | class | 찾는 것 |
 | --- | --- |
 | `ReviewFixStarter` | 권한이 있는 사람이 `/ade`로 시킨 댓글. 아직 넘기지 않은 글을 모아 하나로 한다 |
-| `CiFixStarter` | 마지막 commit의 CI 실패. 로그의 끝부분을 읽는다 |
+| `CiFixStarter` | 마지막 commit의 CI 실패. 로그에서 실패한 테스트와 끝부분을 읽는다. 로그가 하나도 없으면 시작하지 않는다 |
 
 찾으면 `FixStarter`가 `task_fix`에 적고 작업을 `QUEUED`로 돌린다. 그 뒤는 위의 표와 같은 코드이고 다른 것은 셋이다.
 
@@ -322,10 +322,10 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ## 아직 모르는 것
 
-모두 가짜 agent, 가짜 모델 API, 가짜 GitHub로 확인했다. 실제 계정으로는 한 번도 돌리지 않았다([#7](https://github.com/tlswltjq/spring-ade/issues/7)). 처음 돌릴 때 틀릴 수 있는 것은 이렇다.
+모두 가짜 agent, 가짜 모델 API, 가짜 GitHub로 확인했다. GitHub에서 읽는 것은 진짜 기록과도 맞춰 보았다([#179](https://github.com/tlswltjq/spring-ade/issues/179)). 실제 계정으로는 한 번도 돌리지 않았다([#7](https://github.com/tlswltjq/spring-ade/issues/7)). 처음 돌릴 때 틀릴 수 있는 것은 이렇다.
 
-- Actions의 로그가 실제로 읽히는지, 로그의 끝 300줄에 실패한 이유가 들어 있는지(`HttpCiRuns`)
-- review를 제출하면 PR의 `updated_at`이 바뀌는지. 바뀌지 않으면 댓글을 10분 늦게 볼 수 있다(`ReviewFixStarter`)
+- PR을 열고, 댓글을 달고, push할 때와 호출 한도를 넘었을 때 GitHub가 실제로 어떻게 답하는지
+- Actions의 로그를 내려받는 주소(302)를 서버가 그대로 따라갈 수 있는지(`HttpCiRuns`). GitHub의 문서대로 만들었다
 - 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
 - 배분 규칙이 실제 한도에서도 나은지. 실험의 숫자는 가정이다

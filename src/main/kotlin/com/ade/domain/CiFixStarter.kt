@@ -26,7 +26,8 @@ class CiFixStarter(
         if (fixes.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
 
         val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repo, failedCommit)
-        if (jobs.isEmpty()) return
+        // 로그가 하나도 없으면 agent가 볼 것이 없다. runner가 도중에 사라진 것이면 코드의 잘못도 아니다. 나중에 로그가 생기면 그때 시작한다.
+        if (jobs.all { it.log == null }) return
         fixStarter.start(task, failedCommit, FixCause.CiFailure.of(jobs))
     }
 }

@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.CheckOutput
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
 import com.ade.domain.FailedJob
@@ -58,32 +59,36 @@ class HttpCiRuns(
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
-    private fun readLog(repo: String, jobId: Long): String {
+    private fun readLog(repo: String, jobId: Long): String? {
         val address: URI? = restClient.get().uri("/repos/$repo/actions/jobs/$jobId/logs").exchange { _, response ->
             // runner가 도중에 사라졌거나 오래된 job에는 로그가 없다. 다른 job의 로그로 고칠 수 있다.
             if (response.statusCode.value() in setOf(404, 410)) return@exchange null
             check(response.statusCode.value() == 302) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
             checkNotNull(response.headers.location) { "로그의 주소가 없다" }
         }
-        if (address == null) return "(로그가 없다)"
+        if (address == null) return null
         val log: String = logClient.get().uri(address).exchange { _, response ->
             check(response.statusCode.value() == 200) { "로그를 받지 못했다: status=${response.statusCode}" }
-            tail(response.body)
+            readUntilError(response.body)
         }
-        return credentials.mask(log)
+        return CheckOutput(credentials.mask(log)).summary(MAX_LOG_LENGTH)
     }
 
-    // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다.
-    private fun tail(body: InputStream): String {
-        val lines = ArrayDeque<String>()
-        var untilError: List<String>? = null
+    // 로그 전체를 memory에 올리지 않는다. 마지막 오류 뒤에는 정리하는 단계의 로그만 있어 버린다. 오류가 없으면 끝까지 읽는다.
+    private fun readUntilError(body: InputStream): String {
+        val untilError = OutputTail()
+        var rest = OutputTail()
+        var hasError = false
         body.bufferedReader().forEachLine { raw ->
             val line: String = raw.replace(NOISE, "").take(MAX_LINE_LENGTH)
-            lines += line
-            if (lines.size > MAX_LINES) lines.removeFirst()
-            if (line.startsWith(ERROR)) untilError = lines.toList()
+            rest.append("$line\n")
+            if (line.startsWith(ERROR)) {
+                untilError.append("${rest.text()}\n")
+                rest = OutputTail()
+                hasError = true
+            }
         }
-        return (untilError ?: lines).joinToString("\n").takeLast(MAX_LOG_LENGTH).dropWhile { it.isLowSurrogate() }
+        return (if (hasError) untilError else rest).text()
     }
 
     private fun <T : Any> get(path: String, type: ParameterizedTypeReference<T>): T = restClient.get().uri(path).exchange { _, response ->
@@ -125,7 +130,6 @@ class HttpCiRuns(
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
         private const val MAX_JOBS = 5
-        private const val MAX_LINES = 300
         private const val MAX_LINE_LENGTH = 1000
         private const val MAX_LOG_LENGTH = 20_000
     }

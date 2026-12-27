@@ -65,16 +65,29 @@ class HttpCiRunsTest {
     @DisplayName("실패한 job의 로그를 마지막 오류까지 읽는다. 로그를 둔 서버에는 token을 보내지 않고, 섞인 인증 정보를 가린다")
     fun readsFailedLog() {
         gitHub.ciOf = { "failure" }
-        val time = "2026-12-24T22:00:00.1234567Z "
-        val before: List<String> = (1..1000).map { "${time}줄 $it" }
-        gitHub.ciLog = (before + "$time\u001B[31mLoginTest\u001B[0m 실패 agent-secret" + "$time##[error]Process completed with exit code 1." + "${time}Post job cleanup.").joinToString("\n")
+        gitHub.ciLog = "\u001B[31mLoginTest\u001B[0m 실패 agent-secret\n##[error]Process completed with exit code 1.\n정리하는 단계\n##[error]Process completed with exit code 5.\nPost job cleanup."
 
         val job: FailedJob = ciRuns.findFailedJobs("octo/sample", "c1").single()
 
         assertEquals("build 테스트", "${job.name} ${job.step}")
-        assertTrue(job.log.startsWith("줄 703\n"), job.log.take(50))
-        assertTrue(job.log.endsWith("줄 1000\nLoginTest 실패 ***\n##[error]Process completed with exit code 1."), job.log.takeLast(200))
+        assertEquals("LoginTest 실패 ***\n##[error]Process completed with exit code 1.\n정리하는 단계\n##[error]Process completed with exit code 5.", job.log)
         assertEquals(setOf<String?>(null), gitHub.logAuthorizations)
+    }
+
+    // 게임 스토어의 e2e는 통과해도 90만 자를 쓴다.
+    @Test
+    @DisplayName("실패한 뒤의 로그가 아주 길어도 실패한 테스트의 이름과 이유는 남긴다")
+    fun keepsFailedTests() {
+        gitHub.ciOf = { "failure" }
+        fun noise(lines: Int): String = "테스트하는 프로그램의 log ${"x".repeat(80)}\n".repeat(lines)
+        gitHub.ciLog = "LoginTest > 로그인한다() FAILED\n    java.lang.AssertionError at LoginTest.java:12\n${noise(10_000)}" +
+            "##[error]Process completed with exit code 1.\nOrderTest > 주문한다() FAILED\n    java.lang.IllegalStateException at OrderTest.java:34\n${noise(500)}BUILD FAILED in 1m\n##[error]Process completed with exit code 1.\n${noise(10_000)}"
+
+        val log: String = ciRuns.findFailedJobs("octo/sample", "c1").single().log.orEmpty()
+
+        assertTrue(log.startsWith("LoginTest > 로그인한다() FAILED\n    java.lang.AssertionError at LoginTest.java:12\nOrderTest > 주문한다() FAILED\n    java.lang.IllegalStateException at OrderTest.java:34\n…\n"), log.take(300))
+        assertTrue(log.endsWith("BUILD FAILED in 1m\n##[error]Process completed with exit code 1."), log.takeLast(200))
+        assertTrue(log.length <= 20_000)
     }
 
     @Test
@@ -83,7 +96,7 @@ class HttpCiRunsTest {
         gitHub.ciOf = { "timed_out" }
         gitHub.ciLog = List(200) { "😀".repeat(2000) }.joinToString("\n") + "\n끝"
 
-        val log: String = ciRuns.findFailedJobs("octo/sample", "c1").single().log
+        val log: String = ciRuns.findFailedJobs("octo/sample", "c1").single().log.orEmpty()
 
         assertTrue(log.endsWith("\n끝"))
         assertTrue(log.length <= 20_000)
@@ -114,7 +127,7 @@ class HttpCiRunsTest {
 
         val jobs: List<FailedJob> = HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1")
 
-        assertEquals(listOf("job 101 (로그가 없다)", "job 103 (로그가 없다)"), jobs.map { "${it.name} ${it.log}" })
+        assertEquals(listOf("job 101 null", "job 103 null"), jobs.map { "${it.name} ${it.log}" })
     }
 
     private fun run(
