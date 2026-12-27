@@ -19,7 +19,23 @@
     <!--/* 켜거나 이 버튼을 누를 때까지 Inbox에 남는다. */-->
     <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">Keep off</button></form>
   </div>
-  <p class="hint" th:if="${!page.enabled and page.obstacle == null}">켜면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</p>
+  <section id="preview" th:if="${page.preview != null}">
+    <h2>Open PRs</h2>
+    <p class="muted" id="preview-summary" th:text="${page.preview.summary}">켜면 ADE가 main에 연 PR 3개가 바로 이 규칙을 따릅니다(Candidate 1, Needs you 1, Not yet known 1).</p>
+    <table class="tasks">
+      <thead><tr><th scope="col">PR</th><th scope="col">Expected</th><th scope="col">Task</th></tr></thead>
+      <tbody>
+        <tr th:each="row : ${page.preview.rows}">
+          <td class="what">
+            <a class="issue" th:id="|${row.taskId}-preview-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
+            <span class="line" th:id="|${row.taskId}-preview|" th:text="${row.reason}">규칙에 맞습니다. 리뷰를 통과하면 병합합니다.</span>
+          </td>
+          <td class="state"><span class="badge" th:classappend="|tone-${row.badge.tone}|" th:text="${row.badge.label}">Candidate</span></td>
+          <td class="agent"><a th:id="|${row.taskId}-preview-task|" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
 
   <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">살펴본 PR 가운데 10개가 병합됐고, 그 가운데 7개(70%)는 ADE가 스스로 병합했습니다.</p>
 

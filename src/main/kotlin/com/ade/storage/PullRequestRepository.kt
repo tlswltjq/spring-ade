@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.domain.AdeMode
 import com.ade.domain.CiStatus
+import com.ade.domain.ProjectId
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -42,6 +43,9 @@ class PullRequestRepository(
 
     // 그 작업들이 연 PR. 순서는 정해져 있지 않다.
     fun findAll(ids: List<TaskId>): List<PullRequest> = pullRequestJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
+
+    // 그 프로젝트의 작업이 연 PR 가운데 아직 열린 것. 먼저 연 것부터다.
+    fun findOpen(id: ProjectId): List<PullRequest> = pullRequestJpaRepository.findOpen(id.value).map { it.toDomain() }
 
     // 열린 PR과, 닫혔지만 그 병합을 기다리는 작업이 있는 PR. 읽은 지 오래된 것부터 limit개까지다.
     fun findToTrack(limit: Int): List<PullRequest> = when (mode) {
