@@ -441,7 +441,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
-| 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
+| 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 작업이나 분석을 맡길 수 있는지는 `WorkReadinessReader`가 판단하고 그 이유와 갈 곳은 `ProjectHead.kt`의 `messageOf`와 `linkOf`를 모든 화면이 함께 쓴다. 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
 | 지시를 나누는 방법, 물어볼 때 | `GoalPlanPromptWriter`, `GoalStepChooser`. 상한의 기본값은 `AdeProperties.Goal` | `AdvanceGoalsTest`, `GoalPlanReaderTest`, `GoalEndToEndTest`. 답의 모양을 바꾸면 `GoalPlanReader`도 고친다. 새로 묻는 까닭은 `GoalObstacle`에 더하고, 계속하라는 답을 받았을 때 막던 것을 치우는 일을 `GoalAdvancer.carryOn`에 넣는다. 빠뜨리면 같은 것을 다시 묻는다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ErrorCode.of`에 이어 준다. 잊으면 500이 된다. 화면도 여기의 문구를 쓴다 |
 

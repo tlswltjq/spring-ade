@@ -15,6 +15,7 @@ import com.ade.domain.AnalysisFilter
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisRecord
 import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectId
 import com.ade.domain.Proposal
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionRecord
@@ -45,10 +46,12 @@ class AnalysisPageController(
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
-    // page는 1부터 센다.
+    // page는 1부터 센다. project는 프로젝트의 id다. 볼 수 없는 프로젝트면 없는 것과 똑같이 404다.
     @GetMapping("/ui/analyses")
-    fun list(@RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model): String {
-        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1)
+    fun list(
+        @RequestParam(defaultValue = "false") undecided: Boolean, @RequestParam(required = false) project: String?, @RequestParam(defaultValue = "1") page: Int, viewer: Viewer?, model: Model,
+    ): String {
+        val filter = AnalysisFilter(undecided, maxOf(page, 1) - 1, project?.ifBlank { null }?.let { ProjectId(it) })
         model.addAttribute("page", AnalysisListPage.of(getAnalysisBoard.execute(viewer, filter), filter, Times(clock)))
         return "ui/analyses"
     }
