@@ -26,6 +26,9 @@ class PriorTaskRejectedException : RuntimeException()
 // 같은 저장소, 이슈, 범위의 작업이 이미 연 PR을 고치는 중이다. 새로 시킨 것을 조용히 버리지 않으려고 거절한다.
 class FixInProgressException : RuntimeException()
 
+// Goal 자신의 이슈다. 서버가 나눈 이슈로 하는 일이라 작업이나 분석으로 맡지 않는다.
+class GoalIssueException : RuntimeException()
+
 // 댓글에 적은 번호로는 먼저 끝나야 할 작업을 정할 수 없다. 화면과 API는 id로 고르므로 서로를 기다리게 되는 때(CIRCULAR)만 난다.
 class PriorTaskUnclearException(val problem: PriorTaskProblem) : RuntimeException(problem.name)
 

@@ -48,10 +48,10 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     // DB의 상태가 from이고 취소를 받지 않았을 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "update TaskEntity t set t.status = :status, t.cancelState = 'AVAILABLE', t.failureReason = :failureReason, t.prUrl = :prUrl, " +
+        "update TaskEntity t set t.status = :status, t.cancelState = 'AVAILABLE', t.failureReason = :failureReason, t.failureCause = :failureCause, t.prUrl = :prUrl, " +
             "t.fixNumber = :fixNumber, t.updatedAt = :updatedAt where t.taskId = :id and t.status = :from and t.cancelState <> 'REQUESTED'",
     )
-    fun updateStatus(id: String, from: String, status: String, failureReason: String?, prUrl: String?, fixNumber: Int, updatedAt: Instant): Int
+    fun updateStatus(id: String, from: String, status: String, failureReason: String?, failureCause: String?, prUrl: String?, fixNumber: Int, updatedAt: Instant): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
@@ -59,6 +59,14 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
         nativeQuery = true,
     )
     fun restartBudget(id: String): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.goalId = :goalId where t.taskId = :id and t.goalId is null")
+    fun joinGoal(id: String, goalId: String): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.goalId = null where t.taskId = :id")
+    fun leaveGoal(id: String): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update TaskEntity t set t.revisionId = :revisionId where t.taskId = :id and t.revisionId is null")

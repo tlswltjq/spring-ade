@@ -10,6 +10,7 @@ import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
+import com.ade.domain.GoalHold
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryStatus
 import com.ade.domain.ModelUsage
@@ -21,6 +22,7 @@ import com.ade.domain.QuotaUsage
 import com.ade.domain.Task
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskFix
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskWait
 import java.math.BigDecimal
@@ -154,13 +156,14 @@ class NowDetail(
                     if (detail.hold?.isWritable != false) NowDetail("PR을 여는 중입니다", "running", next = "변경은 push했습니다. $NOTHING_TO_DO")
                     else NowDetail("PR을 열지 못하고 있습니다", "warning", next = "변경은 push했지만 ${detail.hold.cause} PR을 열 수 없습니다. 프로젝트를 다시 쓸 수 있게 되면 이어서 엽니다.")
                 TaskStatus.PR_OPENED -> if (pullRequest == null) NowDetail("PR을 열었습니다", "review") else ofPullRequest(checkNotNull(detail.pullRequest), detail.autoMerge, detail.hold, pullRequest)
-                TaskStatus.NO_CHANGES -> NowDetail("바꿀 것이 없어 PR 없이 끝났습니다", "plain", next = "이유는 마지막 시도의 Final response에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
+                TaskStatus.NO_CHANGES -> NowDetail(if (task.kind == TaskKind.PLAN) "Goal에 남은 일을 살펴보고 끝났습니다" else "바꿀 것이 없어 PR 없이 끝났습니다", "plain", next = "${if (task.kind == TaskKind.PLAN) "결과" else "이유"}는 마지막 시도의 Final response에 있습니다.".takeIf { detail.history.attempts.lastOrNull()?.finalResponse != null })
                 TaskStatus.FAILED -> ofStopped(
                     when (cause) {
-                        null -> "작업이 실패했습니다"
+                        null -> if (task.kind == TaskKind.PLAN) "Goal을 이슈로 나누지 못했습니다" else "작업이 실패했습니다"
                         is FixCause.CiFailure -> "PR의 CI를 고치지 못했습니다"
                         is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 끝내지 못했습니다"
                         is FixCause.MergeReview -> "병합 전 리뷰를 끝내지 못했습니다"
+                        is FixCause.Conflict -> "PR의 충돌을 풀지 못했습니다"
                     },
                     "critical", detail.hold, pullRequest, "그만둘 것이면 Dismiss를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED },
                 )
@@ -216,7 +219,7 @@ class NowDetail(
             wait?.stoppedBy != null -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.task.id.value)
             wait?.after != null -> ofBlocked(wait.front ?: wait.after, wait.after)
             // 사람이 풀어야 시작한다.
-            wait != null && !wait.isRestored && (wait.hold != null || wait.disk != null || !wait.agentRegistered) -> NowDetail("시작하지 못하고 있습니다", "warning")
+            wait != null && !wait.isRestored && (wait.hold != null || wait.goal != null || wait.disk != null || !wait.agentRegistered) -> NowDetail("시작하지 못하고 있습니다", "warning")
             else -> NowDetail(
                 when (cause) {
                     null -> "시작을 기다립니다"
@@ -248,11 +251,12 @@ class NowDetail(
                 is FixCause.MergeReview -> "병합하기 전에 리뷰하고 있습니다"
                 is FixCause.CiFailure -> "PR의 CI 실패를 고치고 있습니다"
                 is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 하고 있습니다"
-                null -> if (finished) "agent가 끝나 결과를 확인하고 있습니다" else "agent가 이슈를 풀고 있습니다"
+                is FixCause.Conflict -> "PR의 충돌을 풀고 있습니다"
+                null -> if (detail.history.task.kind == TaskKind.PLAN) "Goal을 이슈로 나누고 있습니다" else if (finished) "agent가 끝나 결과를 확인하고 있습니다" else "agent가 이슈를 풀고 있습니다"
             }
             val next: String = when (cause) {
                 is FixCause.MergeReview -> "문제가 없으면 ADE가 병합하고, 있으면 여기서 알립니다."
-                null -> "끝나면 PR을 엽니다."
+                null -> if (detail.history.task.kind == TaskKind.PLAN) "끝나면 나눈 이슈마다 작업을 시작합니다." else "끝나면 PR을 엽니다."
                 else -> "끝나면 PR에 commit을 더합니다."
             }
             return NowDetail(title, "running", next = "$next $NOTHING_TO_DO")
@@ -301,7 +305,7 @@ class StepDetail(
                     // 지나갔다면 통과한 기록이 있을 때만 통과했다고 말할 수 있다.
                     Step.CHECK -> it == current || first.any { attempt -> attempt.checks.isNotEmpty() } || (current != null && current < it && first.any { attempt -> attempt.checkFailure != null })
                     Step.CI -> it == current || detail.pullRequest?.ciStatus != null
-                    Step.PULL_REQUEST, Step.MERGE -> task.status != TaskStatus.NO_CHANGES
+                    Step.PULL_REQUEST, Step.MERGE -> task.status != TaskStatus.NO_CHANGES && task.kind != TaskKind.PLAN
                 }
             }
             return shown.map { step ->
@@ -330,7 +334,7 @@ class StepDetail(
                 else -> when (detail.fix?.cause) {
                     is FixCause.CiFailure -> Step.CI
                     is FixCause.ReviewRequest -> Step.PULL_REQUEST
-                    is FixCause.MergeReview -> Step.MERGE
+                    is FixCause.MergeReview, is FixCause.Conflict -> Step.MERGE
                     null -> when {
                         last == null -> if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) Step.RUN else Step.QUEUE
                         task.status == TaskStatus.FAILED && last.checkFailure != null -> Step.CHECK
@@ -391,6 +395,7 @@ private enum class Step(val label: String) {
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
     wait.hold != null -> listOf(messageOf(wait.hold))
+    wait.goal != null -> listOf(messageOf(wait.goal))
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
     wait.disk != null -> listOf(messageOf(wait.disk))
     !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
@@ -402,6 +407,11 @@ fun messageOf(hold: ProjectHold): String = when (hold) {
     ProjectHold.BLOCKED -> "저장소를 볼 권한을 잃었거나 프로젝트를 보관했습니다. 권한을 되찾아 다시 시작할 때까지 기다립니다."
     ProjectHold.NOT_ACTIVE -> "프로젝트를 아직 활성화하지 않았습니다. 활성화하면 시작합니다."
     ProjectHold.NOT_MIGRATED -> "프로젝트로 옮기지 않은 기록입니다. 볼 수만 있고 시작하지 않습니다."
+}
+
+fun messageOf(hold: GoalHold): String = when (hold) {
+    GoalHold.LIMITED -> "이 작업이 속한 Goal이 상한에 닿았습니다. Goal을 더 하기로 하면 이어서 합니다."
+    GoalHold.ENDED -> "이 작업이 속한 Goal이 끝났거나 멈췄습니다. 따로 하려면 취소한 뒤 다시 맡깁니다."
 }
 
 // PR의 상태를 GitHub에서 읽지 않고 댓글로 시킨 것도 하지 않는 이유.
@@ -486,7 +496,8 @@ class PullRequestDetail(
                 conflict = when {
                     !open || !pullRequest.conflicted -> null
                     hold != null -> "기준 branch와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
-                    else -> "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade 댓글을 쓰면 풉니다."
+                    // Goal의 PR은 스스로 푼다(ConflictFixStarter).
+                    else -> "기준 branch와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "" else "ADE가 스스로 풀기 시작하지 않으면 "}PR에 /ade 댓글을 쓰면 풉니다."
                 },
                 autoMerge = when {
                     autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
@@ -593,6 +604,7 @@ private val FixCause.label: String
         is FixCause.CiFailure -> "Fix CI ($jobs)"
         is FixCause.ReviewRequest -> "Address comment from $author"
         is FixCause.MergeReview -> "Pre-merge review ($reviewer)"
+        is FixCause.Conflict -> "Resolve conflicts"
     }
 
 class UsageTotal(

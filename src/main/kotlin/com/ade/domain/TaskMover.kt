@@ -49,7 +49,7 @@ class TaskMover(
         }
         // 실패한 작업을 그만둬도 일이 끝난 때는 실패한 때다. 바꾸면 그 뒤에 끝난 작업보다 나중의 것으로 보인다(TaskSequencer).
         val at: Instant = if (task.status == TaskStatus.FAILED && to == TaskStatus.CANCELED) task.updatedAt else Instant.now(clock)
-        val moved: Task = task.movedTo(to, failure?.reason, prUrl, at, fixNumber)
+        val moved: Task = task.movedTo(to, failure?.reason, prUrl, at, fixNumber, failure?.cause)
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {

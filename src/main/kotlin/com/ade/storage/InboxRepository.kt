@@ -48,10 +48,12 @@ class InboxRepository(
 
     // 고치다 실패했어도 PR이 이미 끝났거나, 실패한 뒤 같은 일을 다른 작업이 맡았으면 할 일이 없다.
     // 앞의 작업이 실패해 여기에 있으면 뒤의 작업은 넣지 않는다. 앞의 것을 취소했거나, 그 PR이 닫혔거나, 앞의 일을 다른 작업이 맡았는데 아직 옛것을 기다리면 넣는다(PriorTask.isStopped).
+    // Goal의 작업은 실패해도 Goal이 다시 하거나 사람에게 묻는다(GoalAdvancer). Goal이 끝났거나 멈췄는데 PR이 열려 있을 때만 넣는다.
     private fun stoppedTasks(workspace: WorkspaceId?): String =
         """
         task t left join pull_request p on p.task_id = t.id left join task prior on prior.id = t.after_task_id left join pull_request prior_pr on prior_pr.task_id = t.after_task_id
          where ${ProjectSql.active("t", workspace)}
+           and (t.goal_id is null or (p.state = 'OPEN' and t.goal_id in (select g.id from goal g where g.status in ('DONE', 'STOPPED'))))
            and ((t.status = 'FAILED' and (p.state = 'OPEN' or (p.task_id is null and not exists (${replacing("t")}))))
              or (t.status = 'QUEUED' and (prior_pr.state = 'CLOSED' or (prior_pr.task_id is null and (prior.status = 'CANCELED' or (prior.status = 'FAILED' and exists (${replacing("prior")})))))))
         """
@@ -67,7 +69,7 @@ class InboxRepository(
          where p.state = 'OPEN' and (p.ci_status is null or p.ci_status <> 'RUNNING') and ${ProjectSql.active("t", workspace)}
            and ${if (workspace == null) "true" else "t.project_id in (${ProjectSql.READY_IDS})"}
            and not coalesce(progress.status = 'MERGED', false)
-           and (t.status = 'CANCELED' or (t.status = 'PR_OPENED' and (not coalesce(rule.enabled, false) or p.ci_status = 'FAILED'
+           and (t.status = 'CANCELED' or (t.status = 'PR_OPENED' and (not coalesce(rule.enabled, false) or (rule.goal_only and t.goal_id is null) or p.ci_status = 'FAILED'
              or progress.status = 'HELD' or progress.reason = '${AutoMergeState.BASE_FAILED}'
              or greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour)))
         """

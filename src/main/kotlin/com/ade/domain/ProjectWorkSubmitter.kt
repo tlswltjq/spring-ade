@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.storage.AnalysisRepository
+import com.ade.storage.GoalRepository
 import com.ade.storage.ProjectWorkRepository
 import com.ade.storage.SubmissionKeyRepository
 import com.ade.storage.TaskRepository
@@ -21,6 +22,8 @@ class ProjectWorkSubmitter(
     private val taskSubmitter: TaskSubmitter,
     private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
+    private val goalStarter: GoalStarter,
+    private val goalRepository: GoalRepository,
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
     private val submissionKeyRepository: SubmissionKeyRepository,
@@ -54,6 +57,13 @@ class ProjectWorkSubmitter(
             val name: String = agent ?: repository.analyst ?: agentReader.defaults.analysis ?: throw AgentNotRegisteredException()
             analysisSubmitter.submit(repository, issueNumber, agentReader.readForAnalysis(name).profile.name, after = { record(it.analysis.id.value) })
         },
+    )
+
+    fun submitGoal(viewer: Viewer, project: Project, key: SubmissionKey, instruction: String): GoalSubmission = once(
+        project, SubmissionAction.GOAL, key,
+        payload = listOf(instruction),
+        load = { GoalSubmission(checkNotNull(goalRepository.find(GoalId(it))), created = false) },
+        submit = { record -> GoalSubmission(goalStarter.start(viewer, project, findReady(project), instruction, after = { record(it.id.value) }), created = true) },
     )
 
     private fun findReady(project: Project): TargetRepository {
@@ -115,7 +125,7 @@ value class SubmissionKey(val value: String) {
     }
 }
 
-enum class SubmissionAction { TASK, ANALYSIS }
+enum class SubmissionAction { TASK, ANALYSIS, GOAL }
 
 // 전에 접수한 요청.
 class SubmittedRequest(

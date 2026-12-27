@@ -2,11 +2,14 @@ package com.ade.storage
 
 import com.ade.domain.ActiveTaskExistsException
 import com.ade.domain.AdeMode
+import com.ade.domain.FailureCause
+import com.ade.domain.GoalId
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RevisionId
 import com.ade.domain.Task
 import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import jakarta.persistence.EntityManager
 import java.time.Instant
@@ -29,6 +32,7 @@ class TaskRepository(
     fun append(task: Task) {
         val entity = TaskEntity(
             taskId = task.id.value,
+            kind = task.kind.name,
             repo = task.repo,
             issueNumber = task.issueNumber,
             scope = task.scope ?: WHOLE_ISSUE,
@@ -39,12 +43,14 @@ class TaskRepository(
             status = task.status.name,
             cancelState = "AVAILABLE",
             failureReason = task.failureReason,
+            failureCause = task.failureCause?.name,
             prUrl = task.prUrl,
             createdAt = task.createdAt,
             updatedAt = task.updatedAt,
             fixNumber = task.fixNumber,
             projectId = task.projectId?.value,
             revisionId = task.revisionId?.value,
+            goalId = task.goalId?.value,
         )
         rejectingDeadlock { insert(entity) }
     }
@@ -117,6 +123,7 @@ class TaskRepository(
             from = from.name,
             status = task.status.name,
             failureReason = task.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH),
+            failureCause = task.failureCause?.name,
             prUrl = task.prUrl,
             fixNumber = task.fixNumber,
             updatedAt = task.updatedAt,
@@ -126,6 +133,16 @@ class TaskRepository(
     // 지금까지의 시도가 쓴 금액을 작업의 상한에서 세지 않게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun restartBudget(id: TaskId) {
         taskJpaRepository.restartBudget(id.value)
+    }
+
+    // Goal이 나눈 이슈를 맡은 작업인데 Goal이 적혀 있지 않으면 적는다. 부르는 쪽이 연 트랜잭션 안에서, 작업을 잠근 뒤에 부른다.
+    fun joinGoal(id: TaskId, goalId: GoalId) {
+        taskJpaRepository.joinGoal(id.value, goalId.value)
+    }
+
+    // 끝난 Goal의 작업을 사람이 다시 맡겼다. 이제부터 따로 맡긴 작업과 같다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    fun leaveGoal(id: TaskId) {
+        taskJpaRepository.leaveGoal(id.value)
     }
 
     // 따를 설정이 없는(옮겨 온) 작업이 이제부터 이 설정을 따르게 한다. 이미 있으면 그대로 둔다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
@@ -177,6 +194,9 @@ class TaskRepository(
         cancelClosed = cancelState == "CLOSED",
         projectId = projectId?.let { ProjectId(it) },
         revisionId = revisionId?.let { RevisionId(it) },
+        kind = TaskKind.valueOf(kind),
+        goalId = goalId?.let { GoalId(it) },
+        failureCause = failureCause?.let { FailureCause.valueOf(it) },
     )
 
     companion object {

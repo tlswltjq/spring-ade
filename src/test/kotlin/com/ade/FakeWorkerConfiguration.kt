@@ -471,6 +471,8 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun get(task: Task) = Workspace(Path.of("/workspaces", task.id.value), task.branchName, Path.of("/git", task.id.value))
 
+    override fun startCommit(task: Task): String = FakeRepositorySnapshots.COMMIT
+
     override fun findConflict(task: Task): MergeConflict? = conflict
 
     override fun changedFiles(task: Task): List<String> = changedFiles

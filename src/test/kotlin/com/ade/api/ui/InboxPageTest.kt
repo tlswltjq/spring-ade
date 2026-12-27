@@ -41,7 +41,7 @@ class InboxPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "reply", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "reply", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -186,6 +186,31 @@ class InboxPageTest(
         insert(5, "FAILED", minutesAgo = 5, scope = "api")
         insert(5, "PR_OPENED", pullRequest = "CLOSED")
         assertEquals(listOf("#3", "#4", "#4", "#5"), rows(client.get("/ui/inbox")).map { it.substringBefore(' ') })
+    }
+
+    @Test
+    @DisplayName("Goal의 작업은 멈춰도 Goal이 다시 하거나 묻으므로 넣지 않는다. Goal이 끝났는데 PR이 열려 있으면 넣는다. Goal의 PR만 스스로 병합하면 다른 PR은 사람이 본다")
+    fun leavesGoalTasksToGoal() {
+        jdbcClient.sql(
+            "insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, created_at, updated_at) " +
+                "values ('gol_inbox', ?, '지시', 'main', 'ACTIVE', 1, 5, 20, 20, ?, utc_timestamp(6), utc_timestamp(6))",
+        ).params(project.id.value, viewer.userId.value).update()
+        val failed: List<String> = listOf(insert(1, "FAILED", failure = "실패"), insert(2, "FAILED", pullRequest = "OPEN", failure = "실패"))
+        val opened: String = insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        jdbcClient.sql("update task set goal_id = 'gol_inbox' where id in (:ids)").param("ids", failed + opened).update()
+        jdbcClient.sql(
+            "insert into project_auto_merge (project_id, enabled, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+        ).param(project.id.value).update()
+        insert(4, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+
+        val active: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Pull requests 1"), groups(active), active.text)
+        assertTrue(rows(active).single().startsWith("#4 "), active.text)
+
+        jdbcClient.sql("update goal set status = 'STOPPED', ended_at = utc_timestamp(6)").update()
+        val ended: Page = client.get("/ui/inbox")
+        assertEquals(listOf("Stopped 1", "Pull requests 1"), groups(ended), ended.text)
+        assertTrue(rows(ended).first().startsWith("#2 "), ended.text)
     }
 
     @Test

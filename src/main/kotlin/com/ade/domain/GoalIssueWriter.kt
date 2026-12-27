@@ -1,0 +1,77 @@
+package com.ade.domain
+
+import com.ade.ConditionalOnAppMode
+import org.springframework.stereotype.Component
+
+// Goal과 나눈 이슈를 GitHub에 만들 때의 제목과 본문을 쓴다. 지시와 agent의 글은 사람을 부르거나, 다른 이슈를 닫거나, 서버의 표시로 읽히지 않게 고친다.
+@Component
+@ConditionalOnAppMode
+class GoalIssueWriter(
+    private val pullRequestWriter: PullRequestWriter,
+) {
+    fun title(goal: Goal): String = cut(neutralize(goal.title), MAX_TITLE_LENGTH)
+
+    fun title(issue: GoalIssue): String = cut(neutralize(issue.title.replace(BLANKS, " ")), MAX_TITLE_LENGTH)
+
+    fun body(goal: Goal): String = listOf(
+        "${markOf(goal)}\nADE가 이 지시를 이슈로 나누고, 이슈마다 PR을 열어 끝낸다. 나눈 이슈는 이 이슈를 가리키므로 만들 때마다 아래에 보인다.",
+        "## 지시",
+        closeFence(neutralize(goal.instruction)),
+        "---",
+        "서버는 받은 지시를 따로 적어 둔다. 이 본문을 고쳐도 하는 일은 바뀌지 않는다. 물을 것이 있으면 여기에 댓글로 묻고, 답도 여기에서 받는다. 멈추는 것은 ADE의 화면에서 한다.",
+    ).joinToString("\n\n")
+
+    // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다.
+    fun body(issue: GoalIssue, goalNumber: Int): String = listOf(
+        "${markOf(issue)}\n${closeFence(neutralize(issue.body))}",
+        "Goal: #$goalNumber",
+        "---",
+        "ADE가 만든 이슈다. 작업에는 서버에 적어 둔 글을 쓰므로 이 본문을 고쳐도 반영되지 않는다. 바꾸거나 더할 것은 댓글로 적는다. 운영자의 댓글만 읽는다.",
+    ).joinToString("\n\n")
+
+    // 화면에 보이지 않는다. 이미 만들었는지 이것으로 찾는다.
+    fun markOf(goal: Goal): String = markOf(goal.id.value)
+
+    fun markOf(issue: GoalIssue): String = markOf(issue.id)
+
+    private fun markOf(id: String): String = "${Reply.MARK}$id -->"
+
+    // 보이지 않는 글은 agent에도 넘기지 않으므로(Issue.trustedText) 뺀다. 빼고 나서 이어져 새로 생긴 주석은 글자로 보이게 한다. 닫지 않은 주석은 뒤의 글을 모두 숨긴다.
+    private fun neutralize(text: String): String = pullRequestWriter.quote(text.visibleText().trim()).replace("<!--", "<$ZERO_WIDTH_SPACE!--")
+
+    // 닫지 않은 code block을 닫는다. 그대로 두면 뒤에 적은 Goal의 번호까지 code가 되어 이어지지 않는다.
+    private fun closeFence(text: String): String {
+        var open: String? = null
+        text.lineSequence().mapNotNull { FENCE.find(it) }.forEach {
+            val (fence: String, rest: String) = it.destructured
+            val before: String? = open
+            open = when {
+                // 여는 줄에 backtick이 더 있으면 code block이 아니다.
+                before == null -> fence.takeUnless { fence.startsWith("`") && "`" in rest }
+                fence.first() == before.first() && fence.length >= before.length && rest.isBlank() -> null
+                else -> before
+            }
+        }
+        return open?.let { "$text\n$it" } ?: text
+    }
+
+    companion object {
+        // GitHub는 제목을 256자까지, 본문을 65536자까지 받는다. 본문은 quote가 50000자로 자른다.
+        private const val MAX_TITLE_LENGTH = 256
+        private const val ZERO_WIDTH_SPACE = '\u200B'
+        private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
+    }
+}
+
+// Goal의 이름. 지시의 첫 줄이다. GitHub의 이슈의 제목으로도 쓴다.
+val Goal.title: String
+    get() {
+        val line: String = instruction.visibleText().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().replace(BLANKS, " ").trim()
+        return if (line.length <= MAX_NAME_LENGTH) line.ifEmpty { "Goal" } else cut(line, MAX_NAME_LENGTH) + "…"
+    }
+
+// 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
+private fun cut(text: String, length: Int): String = if (text.length <= length) text else text.take(length).dropLastWhile { it.isHighSurrogate() }
+
+private const val MAX_NAME_LENGTH = 100
+private val BLANKS = Regex("\\s+")

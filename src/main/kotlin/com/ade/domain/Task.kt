@@ -34,6 +34,11 @@ class Task(
     // DB에 등록한 프로젝트와, 접수할 때의 설정. 끝날 때까지 이 설정을 따른다. 설정 파일에 적은 저장소면 없다.
     val projectId: ProjectId? = null,
     val revisionId: RevisionId? = null,
+    val kind: TaskKind = TaskKind.CHANGE,
+    // 이 작업이 속한 Goal. 사람이 따로 맡긴 작업이면 없다.
+    val goalId: GoalId? = null,
+    // FAILED일 때의 종류. 적기 전에 실패한 것에는 없다.
+    val failureCause: FailureCause? = null,
 ) {
     val repository: RepositoryRef get() = RepositoryRef(repo, projectId)
 
@@ -43,7 +48,7 @@ class Task(
     val branchName: String = "ade/task-${id.value}"
 
     // 상태만 옮긴 새 값. 옮겨도 되는지는 TaskMover가 확인한다.
-    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant, fixNumber: Int = this.fixNumber): Task = Task(
+    fun movedTo(status: TaskStatus, failureReason: String?, prUrl: String?, now: Instant, fixNumber: Int = this.fixNumber, failureCause: FailureCause? = null): Task = Task(
         id = id,
         repo = repo,
         issueNumber = issueNumber,
@@ -61,7 +66,19 @@ class Task(
         after = after,
         projectId = projectId,
         revisionId = revisionId,
+        kind = kind,
+        goalId = goalId,
+        failureCause = failureCause,
     )
+}
+
+// 작업의 종류.
+enum class TaskKind {
+    // 이슈를 맡아 코드를 고치고 PR을 연다.
+    CHANGE,
+
+    // 코드를 읽고 Goal을 나누거나 끝났는지 본다. 고치지 않고 PR도 열지 않는다. 끝나면 NO_CHANGES다.
+    PLAN,
 }
 
 // 작업의 id. "tsk_" + 16진수 32자.
@@ -121,6 +138,9 @@ class TaskOrder(
     val instruction: String?,
     val agentName: String,
     val after: TaskId?,
+    val kind: TaskKind = TaskKind.CHANGE,
+    // 속한 Goal. 적지 않아도 Goal을 나눈 이슈면 TaskSubmitter가 채운다.
+    val goalId: GoalId? = null,
 ) {
     companion object {
         // 길이는 table의 column에 맞춘다.

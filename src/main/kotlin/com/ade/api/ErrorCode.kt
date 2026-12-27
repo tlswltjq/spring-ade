@@ -16,15 +16,20 @@ import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
 import com.ade.domain.FixInProgressException
+import com.ade.domain.GoalIssueException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryAlreadyAnsweredException
 import com.ade.domain.InquiryNotFoundException
 import com.ade.domain.InquiryOptionNotFoundException
 import com.ade.domain.InquiryWithdrawnException
+import com.ade.domain.GoalEndedException
+import com.ade.domain.GoalNotFoundException
+import com.ade.domain.GoalNotRunnableException
 import com.ade.domain.InstallationNotConfirmedException
 import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
 import com.ade.domain.InvalidWebhookException
+import com.ade.domain.InvalidGoalException
 import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.LoginExpiredException
 import com.ade.domain.LoginRefusedException
@@ -145,7 +150,7 @@ enum class ErrorCode(
     PROJECT_NOT_FOUND("ADE-055", HttpStatus.NOT_FOUND, "프로젝트가 없습니다."),
     PROJECT_CHANGED("ADE-056", HttpStatus.CONFLICT, "그사이 프로젝트가 바뀌었습니다. 다시 열어 확인해 주세요."),
     PROJECT_STATE_CONFLICT("ADE-057", HttpStatus.CONFLICT, "프로젝트의 지금 상태에서는 할 수 없습니다."),
-    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석이 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
+    PROJECT_BUSY("ADE-058", HttpStatus.CONFLICT, "진행 중인 작업이나 분석, Goal이 있습니다. 끝나거나 취소한 뒤 보관해 주세요."),
     REVISION_NOT_VERIFIED("ADE-059", HttpStatus.CONFLICT, "마지막으로 저장한 설정이 아니거나, 그 설정의 마지막 확인이 성공하지 않았습니다. 확인한 뒤 활성화해 주세요."),
     // 화면과 API에는 이 문구 대신 SettingsRejectedException의 이유를 보여 준다.
     SETTINGS_REJECTED("ADE-060", HttpStatus.UNPROCESSABLE_CONTENT, "저장할 수 없는 설정입니다."),
@@ -176,6 +181,13 @@ enum class ErrorCode(
     INQUIRY_WITHDRAWN("ADE-080", HttpStatus.CONFLICT, "물은 일이 끝나거나 취소되어 답이 필요 없습니다."),
     TASK_NOT_DISMISSIBLE("ADE-086", HttpStatus.CONFLICT, "실패한 작업만 그만둘 수 있습니다. 그사이 상태가 바뀌었습니다."),
 
+    // 프로젝트에 지시를 적어 시작하는 Goal(/api/v1/projects/{id}/goals)의 것이다.
+    GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 지시가 없습니다."),
+    GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 지시입니다."),
+    INVALID_GOAL("ADE-083", HttpStatus.BAD_REQUEST, "instruction을 4000자까지 적어야 합니다."),
+    GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 지시의 작업은 시작할 수 없습니다."),
+    GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 Goal의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -202,6 +214,7 @@ enum class ErrorCode(
             is DifferentAgentException -> DIFFERENT_AGENT
             is PriorTaskRejectedException -> PRIOR_TASK_REJECTED
             is DifferentPriorTaskException -> DIFFERENT_PRIOR_TASK
+            is GoalIssueException -> GOAL_ISSUE
             is FixInProgressException -> FIX_IN_PROGRESS
             is PriorTaskUnclearException -> PRIOR_TASK_CIRCULAR
             is InvalidAnalysisRequestException -> INVALID_ANALYSIS_REQUEST
@@ -251,6 +264,10 @@ enum class ErrorCode(
             is InquiryOptionNotFoundException -> INQUIRY_OPTION_NOT_FOUND
             is InquiryAlreadyAnsweredException -> INQUIRY_ALREADY_ANSWERED
             is InquiryWithdrawnException -> INQUIRY_WITHDRAWN
+            is GoalNotFoundException -> GOAL_NOT_FOUND
+            is GoalEndedException -> GOAL_ENDED
+            is InvalidGoalException -> INVALID_GOAL
+            is GoalNotRunnableException -> GOAL_NOT_RUNNABLE
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED

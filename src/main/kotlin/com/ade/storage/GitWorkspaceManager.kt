@@ -55,8 +55,8 @@ class GitWorkspaceManager(
         } else {
             remove(task)
             Files.createDirectories(worktreePath(task).parent)
-            // CI가 실패한 것은 충돌과 상관없이 고칠 수 있다. 기준 branch를 합치는 것은 사람이 시켰을 때만 한다.
-            val merges: Boolean = fix?.cause is FixCause.ReviewRequest
+            // CI가 실패한 것은 충돌과 상관없이 고칠 수 있다. 기준 branch를 합치는 것은 사람이 시켰을 때와, 서버가 충돌을 풀려고 시작했을 때만 한다.
+            val merges: Boolean = fix?.cause is FixCause.ReviewRequest || fix?.cause is FixCause.Conflict
             clones.loggedInGit(task.repository).run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
             if (merges) leavesConflict = !merge(task, base, checkNotNull(head))
         }
@@ -192,6 +192,8 @@ class GitWorkspaceManager(
         Files.isDirectory(worktreePath(task)) && Files.isDirectory(gitDirectory(task))
 
     override fun get(task: Task): Workspace = Workspace(worktreePath(task), task.branchName, agentGitPath(task))
+
+    override fun startCommit(task: Task): String = gitInWorktree(task, "rev-parse", "HEAD").trim()
 
     override fun changedFiles(task: Task): List<String> = changes(task).map { it.path }.distinct()
 

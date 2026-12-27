@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component
 class WaitReader(
     private val agentReader: AgentReader,
     private val projectGate: ProjectGate,
+    private val goalGate: GoalGate,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val priorTaskReader: PriorTaskReader,
@@ -29,6 +30,7 @@ class WaitReader(
     fun find(history: TaskHistory): TaskWait? {
         if (history.task.status != TaskStatus.QUEUED) return null
         projectGate.findHold(history.task.repository)?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), hold = it) }
+        goalGate.findHold(history.task)?.let { return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), goal = it) }
         if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.findAllFor(history.task).isNotEmpty(), emptyList(), isRestored = true)
         if (taskRepository.isBlocked(history.task.id)) {
             val prior: Task? = history.task.after?.let { taskRepository.find(it) }
@@ -84,6 +86,8 @@ class TaskWait(
     val hold: ProjectHold? = null,
     // 앞의 작업도 다른 작업을 기다리면 그 맨 앞의 작업. after가 있으면 있다.
     val front: PriorTask? = null,
+    // 속한 Goal이 멈췄거나 상한에 닿았다. 이것이 있으면 나머지는 아직 보지 않는다.
+    val goal: GoalHold? = null,
 )
 
 class TaskDetail(

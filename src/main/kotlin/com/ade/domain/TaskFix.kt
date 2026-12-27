@@ -2,7 +2,7 @@ package com.ade.domain
 
 import java.time.Instant
 
-// 이미 연 PR을 고치는 일. CI가 실패했거나 사람이 댓글로 시켰을 때 한다. 새 작업을 만들지 않고 PR을 연 작업이 다시 한다.
+// 이미 연 PR을 고치는 일. CI가 실패했거나, Goal의 PR이 충돌하거나, 사람이 댓글로 시켰을 때 한다. 새 작업을 만들지 않고 PR을 연 작업이 다시 한다.
 class TaskFix(
     val taskId: TaskId,
     // 이 작업의 몇 번째 고치기인지. 1부터 센다.
@@ -51,12 +51,16 @@ sealed class FixCause(
         // 리뷰할 에이전트. 다른 고치기와 달리 작업을 맡은 에이전트가 아니다.
         val reviewer: String,
     ) : FixCause(FixKind.MERGE_REVIEW)
+
+    // Goal의 PR이 기준 branch와 충돌한다. 사람이 시키지 않아도 기준 branch를 합치고 푼다.
+    data object Conflict : FixCause(FixKind.CONFLICT)
 }
 
 enum class FixKind {
     CI,
     REVIEW,
     MERGE_REVIEW,
+    CONFLICT,
 }
 
 enum class FixResult {
@@ -74,7 +78,7 @@ enum class FixResult {
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).
 class FixPolicy(
-    // 작업 하나에서 실패한 것을 스스로 고치는 횟수. PR을 열기 전의 검증(FailedCheckRecorder)과 연 뒤의 CI(CiFixStarter)를 따로 센다.
+    // 작업 하나에서 실패한 것을 스스로 고치는 횟수. PR을 열기 전의 검증(FailedCheckRecorder), 연 뒤의 CI(CiFixStarter), 충돌(ConflictFixStarter)을 따로 센다.
     // 사람이 댓글로 시키면 그 뒤부터 다시 센다. 다 쓰면 사람을 기다린다. 0이면 고치지 않는다.
     val maxFixes: Int,
 ) {

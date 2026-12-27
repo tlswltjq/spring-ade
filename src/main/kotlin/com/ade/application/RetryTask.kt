@@ -15,6 +15,6 @@ class RetryTask(
 ) {
     fun execute(id: TaskId, viewer: Viewer? = null): Task {
         recordAccess.requireChangeable(viewer, id)
-        return taskRetrier.retry(id)
+        return taskRetrier.retry(id, leavesGoal = true)
     }
 }

@@ -42,6 +42,9 @@ interface WorkspaceManager {
     // 만들어 둔 작업 공간을 돌려준다.
     fun get(task: Task): Workspace
 
+    // 만들어 둔 작업 공간이 시작한 commit. agent가 바꿀 수 없다.
+    fun startCommit(task: Task): String
+
     // 기준 branch와 합쳐 시작한 작업 공간이면 그 충돌을 돌려준다. 아니면 null이다.
     fun findConflict(task: Task): MergeConflict?
 

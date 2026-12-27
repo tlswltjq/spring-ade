@@ -26,11 +26,15 @@ class IssuePage(
 class ListedIssue(
     val number: Int,
     val title: String,
-    // 저장소에 권한이 없는 사람의 이슈는 맡지 않는다(IssueAuthor.trusted).
+    // 저장소에 권한이 없는 사람의 이슈는 맡지 않는다(IssueAuthor.trusted). 서버가 만든 이슈는 맡는다.
     val author: IssueAuthor,
     val isOpen: Boolean,
     val updatedAt: Instant,
-)
+    // Goal 자신의 이슈다. 나누는 것은 서버가 하므로 작업이나 분석을 맡지 않는다(GoalIssueException).
+    val isGoal: Boolean = false,
+) {
+    val isAssignable: Boolean get() = author.trusted && !isGoal
+}
 
 // GitHub에서 이슈를 읽지 못했다.
 class IssuesUnreadableException(
