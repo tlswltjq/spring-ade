@@ -13,6 +13,7 @@ class TaskPreparer(
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
     private val taskReader: TaskReader,
+    private val taskInquirer: TaskInquirer,
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
@@ -23,10 +24,11 @@ class TaskPreparer(
             ?: throw TaskPreparationException(if (claimed.task.projectId == null) "설정(ade.repositories)에서 빠진 저장소입니다." else ProjectBlockedException.REASON)
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
-        val checkFailure: CheckFailure? = taskReader.readHistory(claimed.task.id).findCheckFailureBefore(claimed.attempt)
-        val prompt: String = if (fix?.cause is FixCause.MergeReview) mergeReviewPromptWriter.write(claimed.task) else promptWriter.write(claimed.task, fix, checkFailure)
+        val history: TaskHistory = taskReader.readHistory(claimed.task.id)
+        val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
+        val prompt: String = if (fix?.cause is FixCause.MergeReview) mergeReviewPromptWriter.write(claimed.task) else promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
         agentContainers.prepare(repository.runtime, claimed.cancel)
-        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = checkFailure?.workspaceKept == true)
+        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.findAskedBefore(claimed.attempt) != null)
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
         val fullPrompt: String = when {

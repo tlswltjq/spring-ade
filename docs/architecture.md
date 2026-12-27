@@ -75,8 +75,9 @@ stateDiagram-v2
 | 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
-| 3 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행한다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |
-| 4 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
+| 3 | `TaskInquirer` | agent의 마지막 응답에 질문이 있으면 적고 멈춘다. 아래로 가지 않는다. [사람에게 물을 때](#사람에게-물을-때)에 적었다 |
+| 4 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행한다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |
+| 5 | `TaskDeliverer` | 취소를 닫고, commit해서 push하고, PR을 연다(`PullRequestOpener`) |
 
 앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 그 작업이 `NO_CHANGES`거나 연 PR이 `MERGED`면 끝난 것이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
@@ -164,13 +165,15 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 물은 것은 `inquiry`에 있다. 작업(`InquirySubject.OfTask`)만이 아니라 여러 작업을 이끄는 지시(`Goal`)도 물을 수 있어 작업의 table에 두지 않았다. 묻고 답하는 것은 모두 `InquiryDesk`를 거친다.
 
+- 작업의 agent는 마지막 응답에 정한 모양의 code block(` ```ade-question `)을 적어 묻는다. 언제 묻는지는 `PromptWriter`가 알려 준다. 읽는 것은 `AgentQuestion`이다. 모양이 틀려도 버리지 않고 적은 그대로 묻는다. 버리면 정하지 않은 채로 PR이 열린다.
+- 물은 시도는 `SUCCEEDED`이고 버린 것(`rejected`)이다. 답이 오면 그 결과를 push하지 않고 새 시도를 시작하고, 서버를 다시 켜도 작업 공간을 지우지 않는다. `TaskPreparer`가 그 작업 공간을 이어 쓰고, 질문과 답, 앞의 agent의 응답을 prompt에 넣는다(`TaskHistory.findAskedBefore`). 고친 것이 없으면 작업 공간을 바로 지운다.
 - 묻는 쪽은 자기 일을 멈추는 트랜잭션 안에서 `ask`를 부른다. 작업이면 `RUNNING`에서 `ASKED`로 바꾸는 것과 한 트랜잭션이다. 이슈에 달 댓글(`reply`)도 여기서 적는다.
 - `ASKED`는 worker가 꺼내지 않고, 시도가 끝난 뒤라 자원의 자리도 쥐지 않는다. 같은 범위의 작업을 새로 받지 않는 것은 `QUEUED`와 같다. 그래서 기한을 두지 않는다.
 - 화면, API, 댓글의 답이 모두 `answer`로 온다. 작업을 잠그고 질문을 잠근 뒤 보므로, 함께 온 답 가운데 하나만 받는다. 답이 다 모이면 같은 트랜잭션에서 작업을 `QUEUED`로 돌린다. 지시가 물은 것이면 답만 적고, 이어 가는 것은 물은 쪽이 한다.
 - 댓글이 답인지는 `InquiryRemark`가 글과 그 번호에 단 질문만 보고 정한다. 무엇이 먼저 기록됐는지는 보지 않는다. 그래서 `IssueRequestSubmitter`와 `ReviewFixStarter` 가운데 누가 먼저 읽어도, 질문이 이미 닫혔어도 답을 새로 시킨 것으로 보지 않는다. 질문은 댓글을 읽은 뒤에 읽는다.
 - 답을 받는 것은 `IssueRequestSubmitter`다. 답이나 거절한 이유를 댓글을 처리한 것(`issue_request`)과 한 트랜잭션에서 적는다. 읽은 뒤에 다른 곳에서 먼저 답했으면 되돌리고 다시 읽어 받은 답을 알린다.
 - `AutoMerger`는 받은 답을 남은 의견으로 세지 않는다. 받지 않은 다른 답은 의견이라 사람에게 넘긴다.
-- 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거둔다(`WITHDRAWN`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
+- 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거두고(`WITHDRAWN`), 질문을 단 곳에 답하지 않아도 된다고 남긴다(`InquiryWithdrawer`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
 
 ### 서버가 멈추면
 
@@ -405,6 +408,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
+| agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 멈춰 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |

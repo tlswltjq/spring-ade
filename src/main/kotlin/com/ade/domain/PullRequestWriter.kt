@@ -112,8 +112,10 @@ class PullRequestWriter {
         "서버의 기록을 백업에서 되살려, 맡은 일이 어떻게 됐는지 알 수 없다. 위에 결과를 답한 것이 있으면 그대로 맞다. 없으면 $command 새로 쓴다."
 
     // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
-    fun inquiryAsked(inquiry: Inquiry): String = buildString {
+    // mentions는 GitHub가 알려 줄 사람의 이름이다.
+    fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList()): String = buildString {
         val label: String = inquiry.id.label
+        if (mentions.isNotEmpty()) append(mentions.joinToString(" ", postfix = " ") { "@$it" })
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다.\n")
@@ -131,6 +133,8 @@ class PullRequestWriter {
 
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
+
+    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -244,6 +248,13 @@ class PullRequestWriter {
             if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 token은 마지막 시도의 것이다")
             appendLine()
 
+            val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
+            if (decided.isNotEmpty()) {
+                appendLine("## 사람이 정한 것\n")
+                decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text)}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
+                appendLine()
+            }
+
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
             appendLine("## agent의 마지막 응답\n")
             append(quote(attempt.finalResponse))
@@ -260,6 +271,9 @@ class PullRequestWriter {
         }
         if (!usage.complete) appendLine("- 일부 값이 빠져 실제 token은 더 많을 수 있다")
     }
+
+    // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.
+    private fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
 
     private fun quote(response: String?): String {
         if (response.isNullOrBlank()) return "(없음)"

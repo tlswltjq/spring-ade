@@ -100,7 +100,7 @@ class ProjectWorkTest(
     @BeforeEach
     fun clean() {
         listOf(
-            "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
             "analysis_question", "analysis_proposal", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
         // 앞의 테스트의 프로젝트는 이 테스트의 댓글을 읽지 않는다.
@@ -144,6 +144,21 @@ class ProjectWorkTest(
         submitIssueRequests.execute()
 
         assertEquals(listOf("other"), rows("select agent_name from task"))
+    }
+
+    @Test
+    @DisplayName("agent가 물으면 댓글에서 그 프로젝트를 쓰는 사람만 불러 GitHub가 알리게 한다. 모델이 쓴 이름은 부르지 않는다")
+    fun mentionsMembers() {
+        val project: Project = testProjects.create(viewer)
+        val task: Task = submit(project, issue = 1)
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "```ade-question\n{\"question\": \"@someone 에게 물을까?\"}\n```") }
+
+        runNextTask.execute()
+
+        assertEquals("ASKED", status(task.id))
+        val question: String = rows("select body from reply where body like '%답이 필요하다%'").single()
+        assertTrue("@${viewer.login} **Q" in question, question)
+        assertFalse(Regex("@someone") in question, question)
     }
 
     @Test

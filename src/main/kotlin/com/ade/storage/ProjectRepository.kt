@@ -30,6 +30,11 @@ class ProjectRepository(
     fun findByRepository(gitHubRepositoryId: Long): Project? =
         jdbcClient.sql("$SELECT where p.repository_id = ?").param(gitHubRepositoryId).query { row, _ -> toProject(row) }.optional().orElse(null)
 
+    // 그 프로젝트를 함께 쓰는 사람의 GitHub 이름. 마지막으로 로그인했을 때의 것이다.
+    fun findMembers(id: ProjectId): List<String> = jdbcClient.sql(
+        "select u.login from project p join workspace_member m on m.workspace_id = p.workspace_id join ade_user u on u.id = m.user_id where p.id = ? order by u.created_at, u.id",
+    ).param(id.value).query(String::class.java).list().filterNotNull()
+
     fun findAll(): List<Project> = jdbcClient.sql("$SELECT order by p.created_at, p.id").query { row, _ -> toProject(row) }.list()
 
     fun findAll(workspaceId: WorkspaceId): List<Project> =

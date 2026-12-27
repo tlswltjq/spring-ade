@@ -43,19 +43,30 @@ class AttemptRecord(
 class TaskHistory(
     val task: Task,
     val attempts: List<AttemptRecord>,
+    // 이 작업이 사람에게 물은 것. 물은 차례다.
+    val inquiries: List<Inquiry> = emptyList(),
 ) {
     // 이 시도가 이어서 고칠 실패. 같은 일을 한 앞의 시도에서 agent가 마지막으로 끝낸 것이 검증을 통과하지 못했을 때만 있다.
     fun findCheckFailureBefore(attempt: TaskAttempt): CheckFailure? {
-        val previous: List<AttemptRecord> = attempts.filter { it.number < attempt.number && it.fixNumber == attempt.fixNumber }
-        val output: String = previous.lastOrNull { it.status == AttemptStatus.SUCCEEDED }?.checkFailure ?: return null
-        return CheckFailure(output, workspaceKept = previous.last().checkFailure != null)
+        // 실패한 검증을 고치다가 물었으면 답을 듣고 마저 고친다.
+        val output: String = findSameWorkBefore(attempt).lastOrNull { it.status == AttemptStatus.SUCCEEDED && !isAsking(it) }?.checkFailure ?: return null
+        return CheckFailure(output)
     }
+
+    // 앞의 시도가 고친 것이 작업 공간에 있다. 묻고 멈췄거나 검증을 통과하지 못한 때다. 그 밖에는 도중에 끝나 작업 공간을 치웠다.
+    fun isWorkspaceKeptBefore(attempt: TaskAttempt): Boolean = findAskedBefore(attempt) != null || findSameWorkBefore(attempt).lastOrNull()?.checkFailure != null
+
+    // 바로 앞에서 사람에게 묻고 멈춰 답을 받은 시도. 답하지 않고 취소했다 다시 맡긴 것이면 처음부터 한다.
+    fun findAskedBefore(attempt: TaskAttempt): AttemptRecord? =
+        findSameWorkBefore(attempt).lastOrNull()?.takeIf { last -> inquiries.any { it.attemptId == last.id && it.answer != null } }
+
+    private fun findSameWorkBefore(attempt: TaskAttempt): List<AttemptRecord> = attempts.filter { it.number < attempt.number && it.fixNumber == attempt.fixNumber }
+
+    private fun isAsking(attempt: AttemptRecord): Boolean = inquiries.any { it.attemptId == attempt.id }
 }
 
 // 앞의 시도에서 통과하지 못한 검증.
 class CheckFailure(
     // 어느 폴더의 무슨 명령이었는지와 그 출력.
     val output: String,
-    // 그때 고친 것이 작업 공간에 있다. 그 뒤의 시도가 도중에 끝났으면 작업 공간을 치워 없다.
-    val workspaceKept: Boolean,
 )
