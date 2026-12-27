@@ -21,6 +21,8 @@ class AppModeDefaults : EnvironmentPostProcessor, Ordered {
         val defaults: Map<String, Any> = mapOf(
             "ade.app.id" to "4242", "ade.app.private-key-path" to "$KEY", "ade.github.api-url" to CLOSED, "ade.github.git-url" to CLOSED,
             "ade.app.base-url" to "http://localhost:8080", "ade.app.slug" to "ade", "ade.app.client-id" to "client", "ade.app.client-secret" to "secret", "ade.app.operator-id" to "1",
+            // 테스트가 만드는 설치와 겹치지 않게, 저절로는 맞추지 않는다.
+            "ade.app.first-sync-delay" to "1h",
         )
         environment.propertySources.addLast(MapPropertySource("app-mode-defaults", defaults))
     }

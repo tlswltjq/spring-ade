@@ -67,6 +67,8 @@ class AdeProperties(
         val clientSecret: String? = null,
         // 없으면 webhook을 받지 않고, 설치가 바뀐 것을 주기마다 읽어 안다.
         val webhookSecret: String? = null,
+        // 서버를 켠 뒤 설치를 처음 맞추기까지. 테스트만 늦춘다.
+        val firstSyncDelay: Duration = Duration.ZERO,
         // 로그인할 수 있는 한 사람. GitHub의 숫자 id다. 이름은 바뀌고 남이 다시 쓸 수 있다.
         val operatorId: Long? = null,
         // 사람이 여는 GitHub의 주소. 로그인하는 곳이다.

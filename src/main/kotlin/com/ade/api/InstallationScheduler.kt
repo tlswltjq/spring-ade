@@ -20,7 +20,7 @@ class InstallationScheduler(
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // webhook이 닿지 않는 서버도 있고, 서버가 꺼진 사이의 webhook은 다시 오지 않는다.
-    @Scheduled(initialDelayString = "0s", fixedDelayString = "5m")
+    @Scheduled(initialDelayString = "\${ade.app.first-sync-delay:0s}", fixedDelayString = "5m")
     fun synchronize() {
         try {
             synchronizeInstallations.execute()
