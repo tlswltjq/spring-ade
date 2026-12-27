@@ -45,12 +45,20 @@ ade:
   # 이슈에 "/ade 분석"이라고 댓글을 쓰면 분석할 에이전트. API key가 있어야 한다(README의 "분석"). 쓰려면 앞의 #을 지운다.
 #  default-analyst: issue-analyst
 
-  # 저장소를 화면에서 등록하고 GitHub App과 로그인을 쓰려면 앞의 #을 지운다. 그때 위의 repositories와 github.token은 쓰지 않는다.
+  # GitHub로 로그인해 화면에서 저장소를 등록하려면 앞의 #을 지운다(docs/running.md의 "GitHub App으로 켜기"). 그때 위의 repositories와 github.token은 쓰지 않는다.
 #  mode: app
 #  app:
+#    # browser로 여는 이 서버의 주소. https여야 한다. 이 컴퓨터에서만 쓰면 http://localhost:8080도 된다.
+#    base-url: https://ade.example.com
 #    # GitHub의 App 설정 화면에 있는 App ID.
 #    id:
-#    # 거기서 만든 private key 파일. 받은 뒤 chmod 600을 한다.
+#    # GitHub App의 주소(github.com/apps/<slug>)에 나오는 이름.
+#    slug:
+#    client-id:
+#    client-secret:
+#    # App 설정 화면에서 만든 private key 파일. 받은 뒤 chmod 600을 한다.
 #    private-key-path: ./ade-app.pem
-#    # App의 webhook에 적은 secret. GitHub가 이 서버에 닿지 않으면 지운다. 그때는 설치가 바뀐 것을 5분마다 읽어 안다.
+#    # 로그인할 수 있는 한 사람의 GitHub 숫자 id. gh api user --jq .id로 본다.
+#    operator-id:
+#    # App의 webhook에 적은 secret. GitHub가 이 서버에 닿을 때만 적는다. 없으면 설치가 바뀐 것을 5분마다 읽어 안다.
 #    webhook-secret:

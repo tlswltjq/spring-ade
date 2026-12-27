@@ -2,7 +2,6 @@ package com.ade.storage
 
 import com.ade.AppModeTest
 import com.ade.domain.FixedCredentialProvider
-import com.ade.domain.GitHubAccess
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubRepository
@@ -46,21 +45,15 @@ class AppCredentialsTest(
 ) : AppModeTest() {
     private val git = CommandLine("git", Duration.ofMinutes(1))
 
-    // 등록한 저장소. 작업(Task)은 프로젝트의 id를 들고 있지 않아 이름으로 찾아 넣는다.
-    private val registered: MutableMap<String, RepositoryRef> = mutableMapOf()
-    private val byTask: GitHubCredentialProvider = object : GitHubCredentialProvider {
-        override fun access(repository: RepositoryRef): GitHubAccess = credentials.access(registered.getValue(repository.name))
-        override fun discard(repository: RepositoryRef, token: String): Boolean = credentials.discard(registered.getValue(repository.name), token)
-    }
     private val root = WorkspaceRoot(temp.resolve("ade"))
-    private val pullRequests = HttpPullRequests(GitHubApi(endpoint, byTask))
-    private val workspaces = GitWorkspaceManager(GitClones(endpoint, byTask, root), ResourceCredentials(emptyMap()), root)
+    private val pullRequests = HttpPullRequests(GitHubApi(endpoint, credentials))
+    private val workspaces = GitWorkspaceManager(GitClones(endpoint, credentials, root), ResourceCredentials(emptyMap()), root)
 
     private val viewer: Viewer by lazy { testProjects.viewer().also { install(it) } }
 
     private fun create(name: String, isPrivate: Boolean = true): Pair<FakeGitHubApp.Repository, Project> {
         val repository: FakeGitHubApp.Repository = GITHUB.addRepository(viewer.gitHubUserId, "${viewer.login}/$name", isPrivate = isPrivate)
-        return repository to register(viewer, repository).also { registered[repository.name] = it.ref }
+        return repository to register(viewer, repository)
     }
 
     @Test
@@ -169,5 +162,5 @@ class AppCredentialsTest(
     }
 
     private fun task(project: Project): Task =
-        Task(TaskId("tsk_${project.id.value}"), project.repository.name, 1, null, null, "agent", "main", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH)
+        Task(TaskId("tsk_${project.id.value}"), project.repository.name, 1, null, null, "agent", "main", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH, projectId = project.id, revisionId = project.activeRevisionId)
 }

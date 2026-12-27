@@ -2,6 +2,7 @@ package com.ade.preflight
 
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
+import com.ade.LoginConfiguration
 import com.ade.UnknownSettings
 import com.ade.domain.AdeMode
 import com.ade.domain.isReadableByOthers
@@ -19,8 +20,8 @@ class SettingsCheck(
 
     fun run(): List<Finding> {
         if (settings.problem != null) return listOf(settings.problem)
-        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + others() + unknown()
-        return findings.ifEmpty { listOf(ok("저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + login() + others() + unknown()
+        return findings.ifEmpty { listOf(ok(if (properties.mode == AdeMode.APP) "GitHub로 로그인, 자원 ${properties.resources.size}개" else "저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
     }
 
     private fun file(): List<Finding> {
@@ -74,6 +75,9 @@ class SettingsCheck(
         val key: Path = checkNotNull(properties.app.privateKeyPath)
         return if (isReadableByOthers(key)) listOf(warn("GitHub App의 private key 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다: $key", "chmod 600 $key")) else emptyList()
     }
+
+    private fun login(): List<Finding> =
+        if (properties.mode == AdeMode.APP) LoginConfiguration().problems(properties).map { fail(it, "docs/running.md의 \"GitHub App으로 켜기\"를 보고 ade-local.yml의 ade.app을 고칩니다.") } else emptyList()
 
     private fun others(): List<Finding> = listOfNotNull(
         problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },

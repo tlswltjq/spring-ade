@@ -20,7 +20,7 @@ class InstallationSynchronizer(
     private val installationRepository: InstallationRepository,
     private val projectRepository: ProjectRepository,
     private val installationBlocker: InstallationBlocker,
-    private val accessLossHandler: AccessLossHandler,
+    private val projectBlocker: ProjectBlocker,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -73,7 +73,7 @@ class InstallationSynchronizer(
     // 저장소를 새 설치의 것으로 적기 전에 한다. 적은 뒤에는 옮긴 것을 알 수 없다.
     private fun blockMoved(installationId: Long, repositories: List<GitHubRepository>) = repositories.forEach { repository ->
         val project: Project = projectRepository.findByRepository(repository.id) ?: return@forEach
-        if (project.repository.installationId != installationId) accessLossHandler.block(project.id, "저장소가 다른 계정으로 옮겨졌거나 GitHub App을 다시 설치했습니다.")
+        if (project.repository.installationId != installationId) projectBlocker.block(project.id, "저장소가 다른 계정으로 옮겨졌거나 GitHub App을 다시 설치했습니다.")
     }
 
     // 저장소는 숫자 id로 가린다. 이름만 바뀌었으면 이름만 바꾸고, 같은 이름을 다시 쓰는 저장소는 다른 것으로 적는다.

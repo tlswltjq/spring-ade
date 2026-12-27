@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component
 class InstallationBlocker(
     private val projectRepository: ProjectRepository,
     private val installationRepository: InstallationRepository,
-    private val accessLossHandler: AccessLossHandler,
+    private val projectBlocker: ProjectBlocker,
     private val clock: Clock,
 ) {
     fun remove(installationId: Long) = lose(installationId, InstallationStatus.REMOVED, "GitHub App의 설치가 지워졌습니다.")
@@ -23,12 +23,12 @@ class InstallationBlocker(
     // 그 설치에서 볼 수 없게 된 저장소. 그사이 다른 설치로 옮겨 간 것은 그대로 둔다.
     fun loseRepositories(installationId: Long, repositoryIds: Collection<Long>) = repositoryIds.forEach { id ->
         if (installationRepository.findRepository(id)?.installationId != installationId) return@forEach
-        projectRepository.findByRepository(id)?.let { accessLossHandler.block(it.id, "GitHub App이 저장소를 볼 수 없게 되었습니다. 설치의 저장소 목록에서 빠졌거나, 저장소가 옮겨졌거나 지워졌습니다.") }
+        projectRepository.findByRepository(id)?.let { projectBlocker.block(it.id, "GitHub App이 저장소를 볼 수 없게 되었습니다. 설치의 저장소 목록에서 빠졌거나, 저장소가 옮겨졌거나 지워졌습니다.") }
         installationRepository.markInaccessible(id, Instant.now(clock))
     }
 
     private fun lose(installationId: Long, status: InstallationStatus, reason: String) {
-        projectRepository.findAll().filter { it.repository.installationId == installationId }.forEach { accessLossHandler.block(it.id, reason) }
+        projectRepository.findAll().filter { it.repository.installationId == installationId }.forEach { projectBlocker.block(it.id, reason) }
         installationRepository.markStatus(installationId, status, Instant.now(clock))
     }
 }

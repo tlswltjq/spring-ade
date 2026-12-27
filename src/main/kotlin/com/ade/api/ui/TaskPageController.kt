@@ -29,9 +29,6 @@ class TaskPageController(
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
-    @GetMapping("/", "/ui")
-    fun home(): String = "redirect:/ui/tasks"
-
     // page는 1부터 센다. 없는 저장소면 빈 목록이다.
     @GetMapping("/ui/tasks")
     fun list(
