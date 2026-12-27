@@ -274,6 +274,28 @@ class ProjectPageTest(
         }
         fake.rejection = SettingsRejectedException("없는 branch입니다.")
         assertTrue("없는 branch입니다." in click(page, "save", "baseBranch" to "none").text)
+
+        // 적는 사이에 막혔다. 저장할 수는 없어도 적은 값은 남는다.
+        jdbcClient.sql("update project set state = 'BLOCKED' where id = ?").param(project.id.value).update()
+        fake.rejection = ProjectChangedException()
+        val locked = PageForm(click(page, "save", "check-0-paths" to ".", "check-0-command" to "make check"), "save")
+        assertEquals("true make check", "${locked.isDisabled} ${locked.fields["check-0-command"]}")
+    }
+
+    @Test
+    @DisplayName("제안을 다시 받아도 고른 에이전트와 기준 branch는 그대로 두고, 확인하는 중이어도 스스로 새로 고치지 않는다")
+    fun keepsAgentOnSuggestion() {
+        val project: Project = projects.create(viewer)
+        val revision: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop")
+        fake.verification = verification(revision, VerificationStatus.RUNNING)
+        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, null, listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList())
+        val url = "/ui/projects/${project.id.value}/settings"
+
+        val page: Page = client.get("$url?suggest=true")
+        assertEquals("develop kotlin-backend npm test", PageForm(page, "save").fields.let { "${it["baseBranch"]} ${it["agent"]} ${it["check-0-command"]}" })
+        assertTrue("refresh.js" in client.get(url).html)
+        fake.rejection = GitHubUnavailableException("끊김")
+        assertFalse("refresh.js" in client.get("$url?suggest=true").html)
     }
 
     @Test
@@ -445,7 +467,11 @@ class ProjectPageTest(
             val rejected: Page = click(page, "task-submit", *changes)
             assertTrue(expected.substringAfter(" ") in rejected.text, "$expected: ${rejected.text}")
             assertEquals(expected.take(3).toInt(), rejected.response.statusCode())
-            assertEquals(key, PageForm(rejected, "task-submit").fields["key"])
+            val kept = PageForm(rejected, "task-submit")
+            assertEquals(key, kept.fields["key"])
+            // 고를 수 없게 된 값도 말없이 바꾸지 않는다.
+            changes.forEach { (name, value) -> assertEquals(value, kept.fields[name]) }
+            assertTrue("data-unsent=\"true\"" in rejected.html)
         }
         assertEquals(0, count("task", project, issue = 1))
     }

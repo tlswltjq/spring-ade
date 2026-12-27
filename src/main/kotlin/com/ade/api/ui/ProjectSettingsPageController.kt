@@ -51,7 +51,8 @@ class ProjectSettingsPageController(
             problem = "저장소를 읽지 못해 제안을 채우지 못했습니다. 직접 적거나 다시 제안을 받습니다. ${ProjectRejection.messageOf(e)}"
             null
         }
-        return show(viewer, id, suggestion?.let { SettingsForm.of(it.settings) }, suggestion?.notes.orEmpty(), problem, model)
+        // 제안을 받는 주소는 읽을 때마다 저장소를 새로 받으므로 스스로 새로 고치지 않는다.
+        return show(viewer, id, form = null, suggestion, problem, refreshable = !suggest, model)
     }
 
     // 저장한 뒤 확인하는 곳으로 간다. 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
@@ -64,7 +65,7 @@ class ProjectSettingsPageController(
         } catch (e: RuntimeException) {
             val reason: String = ProjectRejection.messageOf(e)
             response.status = ProjectRejection.codeOf(e).status.value()
-            show(viewer, id, form, emptyList(), reason, model)
+            show(viewer, id, form, suggestion = null, reason, refreshable = false, model)
         }
     }
 
@@ -90,13 +91,13 @@ class ProjectSettingsPageController(
         SETTINGS
     }
 
-    private fun show(viewer: Viewer, id: String, form: SettingsForm?, notes: List<String>, error: String?, model: Model): String {
+    private fun show(viewer: Viewer, id: String, form: SettingsForm?, suggestion: SettingsSuggestion?, error: String?, refreshable: Boolean, model: Model): String {
         val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
-        val page: ProjectSettingsPage = ProjectSettingsPage.of(setup, getDefaultAgents.execute(), form, notes, gitHubSite, Times(clock))
+        val page: ProjectSettingsPage = ProjectSettingsPage.of(setup, getDefaultAgents.execute(), form ?: suggestion?.let { SettingsForm.of(it.settings, setup.latest?.settings) }, suggestion?.notes.orEmpty(), gitHubSite, Times(clock))
         model.addAttribute("page", page)
         model.addAttribute("error", error)
         // 확인이 끝나기를 기다릴 때만 스스로 새로 고친다. 저장하지 않은 값을 채워 둔 화면은 다시 읽으면 사라진다.
-        model.addAttribute("live", !page.unsaved && page.plan?.result?.running == true)
+        model.addAttribute("live", refreshable && page.plan?.result?.running == true)
         return "ui/project-settings"
     }
 

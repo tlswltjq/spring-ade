@@ -19,6 +19,7 @@ class ProjectWorkSubmitter(
     private val projectCatalog: ProjectCatalog,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
+    private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
@@ -34,7 +35,12 @@ class ProjectWorkSubmitter(
             val repository: TargetRepository = findReady(project)
             if (request.after != null && !projectWorkRepository.hasTask(project.id, request.after)) throw PriorTaskRejectedException()
             val agent: String = agentReader.resolveName(repository, request.agent ?: repository.agent)
-            taskSubmitter.submit(TaskOrder(repository, request.issueNumber, request.scope, request.instruction, agent, request.after), after = { record(it.id.value) })
+            taskSubmitter.submit(TaskOrder(repository, request.issueNumber, request.scope, request.instruction, agent, request.after), after = { task ->
+                // 이슈의 댓글로 맡길 때와 같다(IssueRequestSubmitter). 이미 연 PR을 고치는 중이면 새로 시킨 것은 하지 않으므로 잇지 않고, 멈춘 작업을 기다리던 작업은 이것을 기다리게 한다.
+                if (task.fixNumber > 0) throw FixInProgressException()
+                record(task.id.value)
+                taskSequencer.follow(task) ?: throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR)
+            })
         },
     )
 

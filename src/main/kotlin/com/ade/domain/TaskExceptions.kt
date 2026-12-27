@@ -23,7 +23,10 @@ class DifferentPriorTaskException : RuntimeException()
 // 먼저 끝나야 할 작업으로 적을 수 없는 작업이다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같다.
 class PriorTaskRejectedException : RuntimeException()
 
-// 댓글에 적은 번호로는 먼저 끝나야 할 작업을 정할 수 없다.
+// 같은 저장소, 이슈, 범위의 작업이 이미 연 PR을 고치는 중이다. 새로 시킨 것을 조용히 버리지 않으려고 거절한다.
+class FixInProgressException : RuntimeException()
+
+// 댓글에 적은 번호로는 먼저 끝나야 할 작업을 정할 수 없다. 화면과 API는 id로 고르므로 서로를 기다리게 되는 때(CIRCULAR)만 난다.
 class PriorTaskUnclearException(val problem: PriorTaskProblem) : RuntimeException(problem.name)
 
 enum class PriorTaskProblem {

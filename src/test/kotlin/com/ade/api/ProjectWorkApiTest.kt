@@ -116,6 +116,22 @@ class ProjectWorkApiTest(
     }
 
     @Test
+    @DisplayName("이슈의 댓글로 맡길 때와 같은 검사를 한다. 멈춘 작업을 기다리던 작업은 새 작업을 기다리고, 서로를 기다리게 되거나 PR을 고치는 중이면 거절한다")
+    fun checksOrderLikeComments() {
+        val stopped: String = json(submit("tasks", "a", """{"issueNumber":1}"""))["id"].asString()
+        val waiting: String = json(submit("tasks", "b", """{"issueNumber":2,"after":"$stopped"}"""))["id"].asString()
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(stopped).update()
+
+        assertEquals("409 ADE-075", describe(submit("tasks", "c", """{"issueNumber":1,"after":"$waiting"}""")))
+        val replaced: String = json(submit("tasks", "d", """{"issueNumber":1}"""))["id"].asString()
+        assertEquals(replaced, jdbcClient.sql("select after_task_id from task where id = ?").param(waiting).query(String::class.java).single())
+
+        jdbcClient.sql("update task set fix_number = 1 where id = ?").param(replaced).update()
+        assertEquals("409 ADE-074", describe(submit("tasks", "e", """{"issueNumber":1}""")))
+        assertEquals(3, count("task"))
+    }
+
+    @Test
     @DisplayName("같은 key의 요청이 함께 와도 하나만 접수하고 모두 같은 결과를 받는다")
     fun acceptsOnceConcurrently() {
         listOf("tasks" to "task", "analyses" to "analysis").forEach { (path, table) ->

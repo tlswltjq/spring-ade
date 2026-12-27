@@ -47,7 +47,8 @@
       <p><strong>저장소의 파일을 읽어 채운 제안입니다. 아직 저장하지 않았습니다.</strong></p>
       <ul class="choices"><li th:each="note : ${page.notes}" th:text="${note}">Gradle을 씁니다.</li></ul>
     </div>
-    <form method="post" class="fields" th:if="${page.locked == null}" th:attr="data-unsent=${page.unsaved} ? 'true'" th:action="@{/ui/projects/{id}/settings(id=${page.head.id})}">
+    <!--/* 거절되는 사이에 고칠 수 없게 됐어도 적은 값은 보여 준다. */-->
+    <form method="post" class="fields" th:if="${page.locked == null or page.unsaved}" th:attr="data-unsent=${page.unsaved} ? 'true'" th:action="@{/ui/projects/{id}/settings(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.head.version}">
       <div class="short">
         <label for="baseBranch">기준 branch</label>
@@ -101,7 +102,7 @@
           <input type="number" min="0" step="any" th:id="|check-${each.index}-minutes|" th:name="|check-${each.index}-minutes|" placeholder="15" th:value="${check.minutes}">
         </div>
       </fieldset>
-      <div class="actions"><button id="save" class="primary">저장</button> <span class="hint">저장만으로는 아무것도 실행하지 않고, 하던 일의 설정도 바뀌지 않습니다.</span></div>
+      <div class="actions"><button id="save" class="primary" th:disabled="${page.locked != null}" th:attr="aria-describedby=${page.locked != null} ? 'locked'">저장</button> <span class="hint">저장만으로는 아무것도 실행하지 않고, 하던 일의 설정도 바뀌지 않습니다.</span></div>
     </form>
   </section>
 

@@ -100,6 +100,12 @@ class SettingsForm(
 
         fun of(settings: ProjectSettings) = with(settings) { SettingsForm(baseBranch, agent.orEmpty(), analyst.orEmpty(), setupProfile.orEmpty(), checks.map { CheckForm.of(it) }) }
 
+        // 저장소를 읽어 채운 제안. 저장소의 파일로는 알 수 없는 것(기준 branch와 에이전트)은 전에 저장한 것을 둔다.
+        fun of(suggested: ProjectSettings, saved: ProjectSettings?): SettingsForm {
+            val form: SettingsForm = of(suggested)
+            return if (saved == null) form else SettingsForm(saved.baseBranch, saved.agent.orEmpty(), saved.analyst.orEmpty(), form.setupProfile, form.checks)
+        }
+
         // 검증의 칸 이름은 check-<번호>-paths 같은 모양이다. 번호는 0부터 센다.
         fun read(fields: Map<String, String>) = SettingsForm(
             fields["baseBranch"].orEmpty(), fields["agent"].orEmpty(), fields["analyst"].orEmpty(), fields["setupProfile"].orEmpty(),

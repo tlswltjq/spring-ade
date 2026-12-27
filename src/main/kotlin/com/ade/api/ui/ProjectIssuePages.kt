@@ -117,7 +117,9 @@ class ProjectIssuePage(
                     blocked = blockedOf(found, found.taskReadiness, "작업"),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
                     priors = listOf(Choice("", "기다리지 않음", input.task?.after.isNullOrEmpty())) +
-                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) },
+                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) } +
+                        // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
+                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (끝났거나 멈춤)", true) }),
                     form = input.task ?: TaskInput(),
                     unsent = input.task != null,
                     key = input.key,
@@ -141,9 +143,11 @@ class ProjectIssuePage(
         }
 
         private fun agentsOf(readiness: WorkReadiness, chosen: String?): List<Choice> {
-            val selected: String? = chosen?.takeIf { it in readiness.agents } ?: readiness.defaultAgent
+            val selected: String? = chosen?.takeIf { it.isNotEmpty() } ?: readiness.defaultAgent
             return (if (selected == null) listOf(Choice("", "고르기", true)) else emptyList()) +
-                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (기본)" else it, it == selected) }
+                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (기본)" else it, it == selected) } +
+                // 고른 것이 없어졌어도 말없이 기본으로 바꾸지 않는다.
+                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (등록되지 않음)", true) })
         }
 
         private fun labelOf(summary: TaskSummary): String = with(summary.task) { "#$issueNumber${scope?.let { " $it" }.orEmpty()}" }

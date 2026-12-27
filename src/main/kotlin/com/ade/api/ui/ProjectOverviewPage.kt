@@ -18,6 +18,8 @@ class ProjectOverviewPage(
     val cells: List<StageCell>,
     val tasks: ProjectTaskTable,
     val analyses: List<AnalysisRow>,
+    // 고를 제안이 남은 분석이 여기에 다 보이지 않는지.
+    val hasMoreAnalyses: Boolean,
     val settings: ProjectFacts?,
 ) {
     companion object {
@@ -30,6 +32,7 @@ class ProjectOverviewPage(
                 cells = ProjectCard.cellsOf(overview.summary),
                 tasks = ProjectTaskTable(project.repository.name, overview.recentTasks.map { TaskRow.of(it, site, times) }),
                 analyses = overview.undecided.map { AnalysisRow.of(it, times) },
+                hasMoreAnalyses = overview.summary.undecided > overview.undecided.size,
                 settings = setup.active?.let {
                     ProjectFacts(it.settings.baseBranch, overview.tasks.defaultAgent, overview.analyses.defaultAgent, it.settings.checks.map { check -> CheckFact(check.command, placeOf(check)) })
                 },
@@ -46,7 +49,7 @@ class ProjectOverviewPage(
                 ProjectState.BLOCKED -> listOf(
                     NextStep(
                         "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
-                        "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. 되찾으면 멈춘 상태가 되고, 다시 시작해야 일을 맡습니다.",
+                        "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 멈춘 상태가 되고, 다시 시작해야 일을 맡습니다.",
                         StepLink("GitHub에서 App 설정 열기", INSTALLATION), StepButton("권한 다시 확인", "$base/recheck"),
                     ),
                 )
