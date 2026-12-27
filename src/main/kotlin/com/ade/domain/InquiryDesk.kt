@@ -1,0 +1,71 @@
+package com.ade.domain
+
+import com.ade.storage.InquiryRepository
+import com.ade.storage.ReplyRepository
+import com.ade.storage.TaskRepository
+import java.time.Clock
+import java.time.Instant
+import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+
+// 사람에게 묻고 답을 받는다. 화면, API, GitHub의 댓글로 온 답이 모두 여기로 온다. 먼저 온 답 하나만 받는다.
+@Component
+class InquiryDesk(
+    private val inquiryRepository: InquiryRepository,
+    private val taskRepository: TaskRepository,
+    private val taskMover: TaskMover,
+    private val replyRepository: ReplyRepository,
+    private val pullRequestWriter: PullRequestWriter,
+    private val clock: Clock,
+) {
+    fun read(id: InquiryId): Inquiry = inquiryRepository.find(id) ?: throw InquiryNotFoundException()
+
+    // 그것이 물은 것 모두. 물은 차례다.
+    fun findAll(subject: InquirySubject): List<Inquiry> = inquiryRepository.findAll(subject)
+
+    // 답을 기다리는 것. 오래 기다린 것부터다.
+    fun findOpen(workspaceId: WorkspaceId?): List<Inquiry> = inquiryRepository.findOpen(workspaceId)
+
+    // 물은 일을 멈추는 트랜잭션 안에서 부른다. 이슈의 번호가 있으면 거기에 달 댓글도 적는다. 다는 것은 ReplySender가 한다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun ask(draft: InquiryDraft): Inquiry {
+        val inquiry: Inquiry = inquiryRepository.append(draft, Instant.now(clock))
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry))
+        return inquiry
+    }
+
+    // 작업이 물은 것이고 남은 질문이 없으면 그 작업을 다시 기다리게 한다. 지시(GOAL)가 물은 것이면 답만 적는다. 이어 가는 것은 물은 쪽이 한다.
+    // 같은 답을 다시 보내면 그대로 두고, 이미 다르게 답했으면 InquiryAlreadyAnsweredException, 답이 필요 없어졌으면 InquiryWithdrawnException이다.
+    @Transactional
+    fun answer(id: InquiryId, choice: InquiryChoice, by: String?): Inquiry {
+        // 작업을 먼저 잠근다. 작업을 취소하는 쪽(TaskMover)도 작업, 질문의 차례로 잠근다. 다르면 서로를 기다린다.
+        // 바뀌는 값은 모두 잠그고 읽는다. MySQL은 그냥 읽으면 트랜잭션을 시작한 때의 값을 보여 준다.
+        val task: Task? = inquiryRepository.findSubject(id)?.let { it as? InquirySubject.OfTask }?.let { taskRepository.lock(it.taskId) }
+        val inquiry: Inquiry = inquiryRepository.lock(id) ?: throw InquiryNotFoundException()
+        val answer: InquiryAnswer = toAnswer(inquiry, choice, by)
+        when (inquiry.status) {
+            InquiryStatus.OPEN -> {}
+            InquiryStatus.ANSWERED -> return if (inquiry.answer?.text == answer.text) inquiry else throw InquiryAlreadyAnsweredException(inquiry)
+            InquiryStatus.WITHDRAWN -> throw InquiryWithdrawnException()
+        }
+        inquiryRepository.answer(id, answer)
+        val answered: Inquiry = checkNotNull(inquiryRepository.lock(id))
+        reply(answered, pullRequestWriter.inquiryAnswered(answered))
+        if (task?.status == TaskStatus.ASKED && !inquiryRepository.hasOpen(inquiry.subject)) taskMover.move(task, TaskStatus.QUEUED)
+        return answered
+    }
+
+    // 답이 필요 없어졌다. 작업은 상태를 바꿀 때 TaskMover가 거두므로 부르지 않아도 된다.
+    @Transactional
+    fun withdraw(subject: InquirySubject) = inquiryRepository.withdraw(subject, Instant.now(clock))
+
+    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer = when (choice) {
+        is InquiryChoice.Option -> InquiryAnswer(inquiry.content.options.getOrNull(choice.number - 1) ?: throw InquiryOptionNotFoundException(), choice.number, by, Instant.now(clock))
+        is InquiryChoice.Text -> InquiryAnswer(choice.text.trim(), option = null, by, Instant.now(clock))
+    }
+
+    private fun reply(inquiry: Inquiry, body: String) {
+        if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, Instant.now(clock)))
+    }
+}

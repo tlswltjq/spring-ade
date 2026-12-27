@@ -61,7 +61,7 @@ section + section { margin-top: 32px; }
 .repos > li + li { border-top: 1px solid var(--line); }
 .repos .name { font-weight: 600; color: var(--text); }
 .repos .selected .name::after { content: " (보는 중)"; font-weight: 400; color: var(--muted); }
-.counts { display: grid; grid-template-columns: repeat(4, 7.5em); gap: 4px 0; }
+.counts { display: grid; grid-template-columns: repeat(5, 7.5em); gap: 4px 0; }
 .counts a { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .counts .zero, .counts .zero strong { color: var(--muted); font-weight: 400; }
 .counts strong { font-variant-numeric: tabular-nums; min-width: 1.2em; }
@@ -241,7 +241,7 @@ button:disabled { color: var(--muted); background: var(--page); border-color: va
 .card-head .muted { white-space: nowrap; }
 .list-head.spaced { margin-bottom: 8px; }
 .cards .counts { grid-template-columns: repeat(2, 1fr); margin-top: 12px; }
-.counts.wide { grid-template-columns: repeat(5, 8.5em); margin-bottom: 12px; }
+.counts.wide { grid-template-columns: repeat(6, 8.5em); margin-bottom: 12px; }
 .steps { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 16px; }
 .steps > li + li { border-top: 1px solid var(--line); }

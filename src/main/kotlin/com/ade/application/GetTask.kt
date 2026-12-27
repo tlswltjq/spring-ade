@@ -1,6 +1,8 @@
 package com.ade.application
 
 import com.ade.domain.AutoMergeReader
+import com.ade.domain.InquiryDesk
+import com.ade.domain.InquirySubject
 import com.ade.domain.IssueTitles
 import com.ade.domain.PullRequestReader
 import com.ade.domain.RecordAccess
@@ -14,7 +16,7 @@ import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행 조회.
+// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행, 사람에게 물은 것의 조회.
 @Service
 class GetTask(
     private val recordAccess: RecordAccess,
@@ -23,6 +25,7 @@ class GetTask(
     private val pullRequestReader: PullRequestReader,
     private val taskFixReader: TaskFixReader,
     private val autoMergeReader: AutoMergeReader,
+    private val inquiryDesk: InquiryDesk,
     private val issueTitles: IssueTitles,
 ) {
     @Transactional(readOnly = true)
@@ -30,7 +33,8 @@ class GetTask(
         recordAccess.requireVisible(viewer, id)
         val history: TaskHistory = taskReader.readHistory(id)
         return TaskDetail(
-            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id],
+            history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task),
+            inquiryDesk.findAll(InquirySubject.OfTask(id)), issueTitles.findAll(listOf(history.task))[id],
         )
     }
 }

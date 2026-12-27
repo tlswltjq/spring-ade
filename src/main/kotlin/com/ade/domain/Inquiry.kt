@@ -1,0 +1,131 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 일을 하다가 사람에게 물은 것. 답할 때까지 물은 일만 멈춘다. 분석의 질문(Question)은 제안과 함께 정하는 것이라 따로 둔다.
+class Inquiry(
+    val id: InquiryId,
+    val subject: InquirySubject,
+    // 물은 시도. 작업이 물었을 때만 있다.
+    val attemptId: AttemptId?,
+    val repository: RepositoryRef,
+    // 질문을 달고 답을 받을 이슈나 PR의 번호. 없으면 화면에서만 답한다.
+    val issueNumber: Int?,
+    val content: InquiryContent,
+    val status: InquiryStatus,
+    // ANSWERED일 때만 있다. 한번 답하면 바꾸지 않는다.
+    val answer: InquiryAnswer?,
+    val askedAt: Instant,
+)
+
+// 물을 것. 부르는 쪽이 만들어 InquiryDesk에 넘긴다.
+class InquiryDraft(
+    val subject: InquirySubject,
+    val repository: RepositoryRef,
+    val issueNumber: Int?,
+    val content: InquiryContent,
+    val attemptId: AttemptId? = null,
+)
+
+// 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
+class InquiryContent private constructor(
+    // 무엇을 정해야 하는지.
+    val question: String,
+    // 무엇을 보았고 왜 스스로 정하지 못했는지.
+    val background: String?,
+    // 비어 있으면 글로만 답한다.
+    val options: List<String>,
+    // 추천하는 선택지의 번호. 1부터 센다.
+    val recommended: Int?,
+    val reason: String?,
+) {
+    companion object {
+        const val MAX_OPTIONS = 4
+        private const val MAX_QUESTION_LENGTH = 1000
+        private const val MAX_BACKGROUND_LENGTH = 4000
+        private const val MAX_OPTION_LENGTH = 300
+        private const val MAX_REASON_LENGTH = 1000
+
+        // 저장된 것을 읽을 때도 쓴다. 다시 만들어도 같다.
+        fun of(question: String, background: String? = null, options: List<String> = emptyList(), recommended: Int? = null, reason: String? = null): InquiryContent {
+            val asked: String = checkNotNull(clean(question, MAX_QUESTION_LENGTH)) { "질문이 비어 있습니다." }
+            val kept: List<String> = options.mapNotNull { clean(it, MAX_OPTION_LENGTH) }
+            check(kept.size == options.size && kept.size <= MAX_OPTIONS) { "선택지는 비어 있지 않은 글로 ${MAX_OPTIONS}개까지입니다." }
+            return InquiryContent(asked, clean(background, MAX_BACKGROUND_LENGTH), kept, recommended?.takeIf { it in 1..kept.size }, clean(reason, MAX_REASON_LENGTH))
+        }
+
+        // 글자 하나(surrogate pair)의 가운데를 자르지 않는다.
+        private fun clean(text: String?, limit: Int): String? = text?.trim()?.take(limit)?.dropLastWhile { it.isHighSurrogate() }?.trim()?.ifEmpty { null }
+    }
+}
+
+class InquiryAnswer(
+    // 선택지를 골랐으면 그 글이다.
+    val text: String,
+    // 고른 선택지의 번호. 글로 답했으면 없다.
+    val option: Int?,
+    // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
+    val by: String?,
+    val answeredAt: Instant,
+) {
+    companion object {
+        const val MAX_LENGTH = 2000
+    }
+}
+
+// 질문의 번호. 사람에게는 "Q12"로 보인다.
+@JvmInline
+value class InquiryId(val value: Long) {
+    val label: String get() = "Q$value"
+}
+
+// 무엇이 물었는지.
+sealed class InquirySubject {
+    abstract val kind: InquirySubjectKind
+    abstract val id: String
+
+    data class OfTask(val taskId: TaskId) : InquirySubject() {
+        override val kind: InquirySubjectKind get() = InquirySubjectKind.TASK
+        override val id: String get() = taskId.value
+    }
+
+    // 지시 하나를 이슈로 나눠 끝까지 하는 것.
+    data class Goal(override val id: String) : InquirySubject() {
+        override val kind: InquirySubjectKind get() = InquirySubjectKind.GOAL
+    }
+}
+
+enum class InquirySubjectKind {
+    TASK,
+    GOAL,
+}
+
+enum class InquiryStatus {
+    // 사람의 답을 기다린다.
+    OPEN,
+    ANSWERED,
+    // 물은 일이 끝나거나 취소되어 답이 필요 없다.
+    WITHDRAWN,
+}
+
+// 답. 선택지의 번호와 글 가운데 하나만 있다.
+sealed class InquiryChoice {
+    // 1부터 센다.
+    class Option(val number: Int) : InquiryChoice()
+
+    class Text(val text: String) : InquiryChoice() {
+        init {
+            require(text.isNotBlank() && text.length <= InquiryAnswer.MAX_LENGTH) { "답은 ${InquiryAnswer.MAX_LENGTH}자까지의 글이어야 합니다." }
+        }
+    }
+}
+
+class InquiryNotFoundException : RuntimeException()
+
+class InquiryOptionNotFoundException : RuntimeException()
+
+// 먼저 온 다른 답이 있다.
+class InquiryAlreadyAnsweredException(val inquiry: Inquiry) : RuntimeException()
+
+// 물은 일이 이미 끝났거나 취소됐다.
+class InquiryWithdrawnException : RuntimeException()

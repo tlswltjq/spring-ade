@@ -27,6 +27,8 @@ class TaskDetailResponse(
     val attempts: List<AttemptResponse>,
     // 자동 병합의 진행. 켜지 않았거나 아직 보지 않았으면 null이다.
     val autoMerge: AutoMergeStateResponse?,
+    // 사람에게 물은 것. 물은 차례다.
+    val inquiries: List<InquiryResponse>,
 ) {
     companion object {
         fun from(detail: TaskDetail) = TaskDetailResponse(
@@ -36,6 +38,7 @@ class TaskDetailResponse(
             detail.fixes.map { FixResponse.from(it) },
             detail.history.attempts.map { AttemptResponse.from(it) },
             detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.after?.name, it.revertUrl, it.revertFailure, it.updatedAt) },
+            detail.inquiries.map { InquiryResponse.from(it) },
         )
     }
 }

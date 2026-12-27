@@ -20,6 +20,7 @@ class RestorationSettler(
     private val analysisRepository: AnalysisRepository,
     private val autoMergeRepository: AutoMergeRepository,
     private val fixFinisher: FixFinisher,
+    private val taskMover: TaskMover,
     private val issueReporter: IssueReporter,
     private val agentContainers: AgentContainers,
     private val workspaceManager: WorkspaceManager,
@@ -35,6 +36,7 @@ class RestorationSettler(
         workspaceManager.removeAll()
         transactionTemplate.executeWithoutResult {
             taskRepository.find(TaskStatus.QUEUED).forEach { settle(it) }
+            taskRepository.find(TaskStatus.ASKED).forEach { settleAsked(it) }
             analysisRepository.find(AnalysisStatus.QUEUED).forEach {
                 analysisRepository.reject(it.id, UNKNOWN, Instant.now(clock))
                 issueReporter.ended(it.id)
@@ -51,6 +53,11 @@ class RestorationSettler(
         if (task.fixNumber > 0) fixFinisher.finish(task, FixResult.DROPPED)
         // PR을 열었는지는 GitHub에 묻는다. 닿지 않을 수 있어 여기서 하지 않는다(RestoredTaskChecker).
         else restorationRepository.appendUnconfirmed(task.id)
+    }
+
+    // 백업한 뒤에 답해 이미 이어 갔을 수 있다. 이어받을 작업 공간도 없다. 연 PR이 있으면 다시 맡길 때 찾는다(TaskPreparer).
+    private fun settleAsked(task: Task) {
+        if (task.fixNumber > 0) fixFinisher.finish(task, FixResult.DROPPED) else taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.RESTORED, UNKNOWN))
     }
 
     companion object {

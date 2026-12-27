@@ -183,8 +183,8 @@ class TaskRepository(
         // 범위가 없는 작업(이슈 전체)의 scope column 값.
         private const val WHOLE_ISSUE = ""
 
-        // V1__create_task.sql의 column active가 1이 되는 상태와 같아야 한다.
+        // V37__add_inquiry.sql의 column active가 1이 되는 상태와 같아야 한다.
         private val ACTIVE_STATUSES: List<String> =
-            listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED).map { it.name }
+            listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED).map { it.name }
     }
 }

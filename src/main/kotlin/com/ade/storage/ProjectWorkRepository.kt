@@ -111,7 +111,7 @@ class ProjectWorkRepository(
     companion object {
         private const val OPEN = "select task_id from pull_request where state = 'OPEN'"
         private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
-        private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.REVIEW)
+        private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.QUESTION, TaskStage.REVIEW)
 
         // 상태와 PR로 단계를 가리는 조건. TaskStage.of에서 만들어 어긋나지 않는다.
         private fun condition(stage: TaskStage): String = TaskStatus.entries.mapNotNull { status ->

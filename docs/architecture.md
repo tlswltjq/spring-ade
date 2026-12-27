@@ -56,6 +56,9 @@ stateDiagram-v2
     RUNNING --> PR_OPENED: 고친 commit을 push했거나 고칠 것이 없었다, 리뷰가 끝났다
     RUNNING --> NO_CHANGES: 바꿀 것이 없었다
     RUNNING --> QUEUED: 검증 실패, 사용 한도, 서버가 멈춤
+    RUNNING --> ASKED: 사람에게 물었다
+    ASKED --> QUEUED: 답을 받았다
+    ASKED --> CANCELED
     RUNNING --> FAILED
     QUEUED --> CANCELED
     RUNNING --> CANCELED
@@ -157,6 +160,15 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
 - 병합을 시키기 전에 `MERGING`이라고 적는다. 답을 받지 못했거나 서버가 멈췄으면, 다음에 PR을 읽어 병합됐는지 보고 정한다.
 
+### 사람에게 물을 때
+
+물은 것은 `inquiry`에 있다. 작업(`InquirySubject.OfTask`)만이 아니라 여러 작업을 이끄는 지시(`Goal`)도 물을 수 있어 작업의 table에 두지 않았다. 묻고 답하는 것은 모두 `InquiryDesk`를 거친다.
+
+- 묻는 쪽은 자기 일을 멈추는 트랜잭션 안에서 `ask`를 부른다. 작업이면 `RUNNING`에서 `ASKED`로 바꾸는 것과 한 트랜잭션이다. 이슈에 달 댓글(`reply`)도 여기서 적는다.
+- `ASKED`는 worker가 꺼내지 않고, 시도가 끝난 뒤라 자원의 자리도 쥐지 않는다. 같은 범위의 작업을 새로 받지 않는 것은 `QUEUED`와 같다. 그래서 기한을 두지 않는다.
+- 화면, API, 댓글의 답이 모두 `answer`로 온다. 작업을 잠그고 질문을 잠근 뒤 보므로, 함께 온 답 가운데 하나만 받는다. 답이 다 모이면 같은 트랜잭션에서 작업을 `QUEUED`로 돌린다. 지시가 물은 것이면 답만 적고, 이어 가는 것은 물은 쪽이 한다.
+- 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거둔다(`WITHDRAWN`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
+
 ### 서버가 멈추면
 
 어디까지 했는지는 memory가 아니라 DB와 작업 공간에 있다. 그래서 강제로 꺼도 이어 간다.
@@ -171,6 +183,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 - 기다리던 작업은 `restored_task`에 적고 꺼내지 않는다(`TaskSql`). `RestoredTaskChecker`가 이미 연 PR을 GitHub에서 찾아 잇고, 없으면 `FAILED`로 끝낸다. 저장소나 token의 문제로 확인할 수 없어도 끝낸다.
 - PR을 고치려고 기다리던 것은 그만두고, 기다리던 분석은 `FAILED`로 끝낸다. CI가 아직 실패한 채면 같은 commit에서도 다시 고친다.
+- 사람의 답을 기다리던 작업은 `FAILED`로 끝내고 질문을 거둔다. PR을 고치다가 물은 것이면 고치기를 그만둔다. 백업한 뒤에 답해 이미 이어 갔을 수 있고, 이어받을 작업 공간도 없다.
 - 되살리기 전에 쓴 댓글로는 시작하지 않는다. 이슈의 것은 `IssueRequestSubmitter`가, PR의 것은 `ReviewFixStarter`가 했는지 알 수 없다고 한 번 답한다. PR에서는 서버가 남긴 답으로 이미 한 것을 가려낸다.
 - 작업 공간은 백업보다 새것이라 모두 지운다. 남은 container가 거기에 쓰고 있을 수 있어 container부터 지운다.
 - 이 작업의 PR이 이미 있는데 처음부터 다시 맡겼으면 `TaskPreparer`가 agent를 실행하지 않고 그 PR을 잇는다. push하면 PR의 branch를 덮어쓴다.
@@ -326,6 +339,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 자원 순이고 자원끼리는 이름 순이다.** 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
+- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.

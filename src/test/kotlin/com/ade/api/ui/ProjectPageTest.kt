@@ -129,7 +129,7 @@ class ProjectPageTest(
         )
         assertEquals("가져온 저장소", page.lines[start + 5])
         assertFalse("<b>" in page.html)
-        assertEquals(listOf("실행 중 1", "검토할 PR 1", "실패 1", "대기 1"), page.lines.subList(start - 4, start))
+        assertEquals(listOf("실행 중 1", "답할 질문 0", "검토할 PR 1", "실패 1", "대기 1"), page.lines.subList(start - 5, start))
         assertEquals("/ui/tasks?stage=RUNNING", page.href("ongoing-실행 중"))
         assertEquals("/ui/projects/${blog.id.value}", page.href("$running-project"))
         assertTrue("#2 글 목록" in client.get(page.href(running)).text)
@@ -191,6 +191,7 @@ class ProjectPageTest(
         assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" 에이전트 등록"))
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY).substringBefore(" 이슈 고르기"))
+        assertEquals("답을 기다리는 작업이 1개 있습니다. 답하면 멈춘 일을 이어서 합니다.", step(ProjectState.READY) { projects.insertTask(it, "ASKED") })
         assertEquals("검토할 PR이 1개 있습니다.", step(ProjectState.READY) { pullRequest(projects.insertTask(it, "PR_OPENED"), 1, "OPEN") })
         assertTrue(step(ProjectState.DRAFT).startsWith("아직 시작하지 않았습니다."))
         assertTrue(step(ProjectState.VERIFYING).startsWith("검증이 도는지 확인하고 있습니다."))
@@ -469,7 +470,7 @@ class ProjectPageTest(
         val base = "/ui/projects/${project.id.value}"
 
         val tasks: Page = client.get("$base/tasks")
-        assertEquals("전체 3 대기 1 실행 중 0 검토할 PR 1 실패 0 끝남 1", tasks.line("전체"))
+        assertEquals("전체 3 대기 1 실행 중 0 답할 질문 0 검토할 PR 1 실패 0 끝남 1", tasks.line("전체"))
         assertTrue(client.get(tasks.href("stage-대기")).text.let { "#1" in it && "#2" !in it })
         assertTrue("여기에 해당하는 작업이 없습니다." in client.get(tasks.href("stage-실패")).text)
         val pulls: Page = client.get("$base/pulls")
