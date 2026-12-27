@@ -23,7 +23,7 @@ class Settings(
     val secrets: List<String> = properties.secrets + listOfNotNull(environment.getProperty("spring.datasource.password")?.takeIf { it.length >= MIN_SECRET })
 
     // 쓸 수 있게 적은 저장소만. 잘못 적은 것은 SettingsCheck가 알린다.
-    val repositories: List<AdeProperties.Repository> = properties.repositories.filter { problemOf { targetRepositories(AdeProperties(repositories = listOf(it))) } == null }
+    val repositories: List<AdeProperties.Repository> = properties.repositories.filter { problemOf { projectCatalog(AdeProperties(repositories = listOf(it))) } == null }
 
     companion object {
         // 짧은 비밀번호를 가리면 상관없는 글자까지 지워진다. 예시의 비밀번호는 "ade"다.

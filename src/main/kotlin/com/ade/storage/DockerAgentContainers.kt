@@ -5,7 +5,7 @@ import com.ade.domain.AgentContainers
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerSettings
-import com.ade.domain.TargetRepositories
+import com.ade.domain.ProjectCatalog
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
@@ -26,7 +26,7 @@ import org.springframework.web.util.HtmlUtils
 @ConditionalOnWorker
 class DockerAgentContainers(
     private val settings: ContainerSettings,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     workspaceRoot: WorkspaceRoot,
 ) : AgentContainers, AgentLauncher {
     private val docker = CommandLine("docker", Duration.ofMinutes(1))
@@ -45,7 +45,7 @@ class DockerAgentContainers(
 
     // 빠졌거나 잘못된 것 전부. 준비됐으면 비어 있다.
     fun environmentProblems(): List<String> = buildList {
-        for (image: String in targetRepositories.runtimes.map { it.image }.distinct()) {
+        for (image: String in projectCatalog.findRuntimes().map { it.image }.distinct()) {
             docker.inspect(root, "image", image, "{{.Id}}").onFailure { add("image ${image}를 찾지 못했다: ${it.message}") }
         }
         addAll(docker.networkProblems(root, settings.network, settings.proxyHost))
@@ -58,7 +58,7 @@ class DockerAgentContainers(
     // 저장소의 container를 띄울 곳. 없으면 만든다. 만들다 취소를 받았으면 null이다.
     fun findPlace(runtime: AgentRuntime, cancel: CancelSignal = CancelSignal()): ContainerPlace? = environments.prepare(runtime, cancel)
 
-    override fun removeUnused() = environments.removeUnused(targetRepositories.runtimes)
+    override fun removeUnused() = environments.removeUnused(projectCatalog.findRuntimes())
 
     // image 안에서 명령을 실행한다. 표준 입력과 출력은 돌려준 container의 process로 주고받는다.
     override fun start(

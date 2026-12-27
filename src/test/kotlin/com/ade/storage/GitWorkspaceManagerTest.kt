@@ -3,7 +3,6 @@ package com.ade.storage
 import com.ade.domain.ChangeRejectedException
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
-import com.ade.domain.GitHubConnection
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeConflict
 import com.ade.domain.ResourceCredentials
@@ -48,7 +47,7 @@ class GitWorkspaceManagerTest(
     private val origin: Path = temp.resolve("remote/octo/sample.git")
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
     private val manager = GitWorkspaceManager(
-        GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = "unused"),
+        testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade"))),
         ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")),
         WorkspaceRoot(temp.resolve("ade")),
     )
@@ -760,13 +759,14 @@ class GitWorkspaceManagerTest(
         }
         server.start()
         try {
-            val gitHub = GitHubConnection(apiUrl = "", gitUrl = "http://127.0.0.1:${server.address.port}", token = "github-token")
+            val gitUrl = "http://127.0.0.1:${server.address.port}"
+            val root = WorkspaceRoot(temp.resolve("ade"))
             // 받아 둔 clone에 다른 로그인을 저장하고, 주소만 그 서버로 바꾼다.
             manager.prepare(task("tsk_1"))
-            git.run(clone, "config", "remote.origin.url", "${gitHub.gitUrl}/octo/sample.git")
+            git.run(clone, "config", "remote.origin.url", "$gitUrl/octo/sample.git")
             git.run(clone, "config", "credential.helper", "!touch $marker; echo username=other; echo password=other; :")
             assertThrows(TaskPreparationException::class.java) {
-                GitWorkspaceManager(gitHub, ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")), WorkspaceRoot(temp.resolve("ade"))).prepare(task("tsk_2"))
+                GitWorkspaceManager(testClones(gitUrl, root, token = "github-token"), ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")), root).prepare(task("tsk_2"))
             }
         } finally {
             server.stop(0)
@@ -970,7 +970,7 @@ class GitWorkspaceManagerTest(
     @Test
     @DisplayName("git이 적은 오류의 문장으로, 기다리면 되는 실패를 가린다")
     fun readsOutageFromMessage() {
-        val clones = GitClones(GitHubConnection(apiUrl = "", gitUrl = "", token = "token"), WorkspaceRoot(temp.resolve("ade")))
+        val clones = testClones(gitUrl = "", WorkspaceRoot(temp.resolve("ade")))
         fun isOutage(message: String): Boolean = clones.isOutage(IllegalStateException("git push: exit 128\n$message"))
 
         listOf(

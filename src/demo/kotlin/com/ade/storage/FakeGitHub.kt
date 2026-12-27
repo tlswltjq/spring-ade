@@ -1,6 +1,5 @@
 package com.ade.storage
 
-import com.ade.domain.GitHubConnection
 import com.sun.net.httpserver.Filter
 import com.sun.net.httpserver.HttpContext
 import com.sun.net.httpserver.HttpExchange
@@ -252,8 +251,6 @@ class FakeGitHub(
     fun serve(path: String, handler: (HttpExchange) -> Unit) {
         server.createContext(path) { handler(it) }
     }
-
-    fun connection(gitUrl: String = ""): GitHubConnection = GitHubConnection(url, gitUrl, TOKEN)
 
     override fun close() = server.stop(0)
 

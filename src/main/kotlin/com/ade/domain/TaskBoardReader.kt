@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component
 // 여러 저장소의 작업을 한눈에 볼 수 있게 세고, 조건에 맞는 작업을 읽는다.
 @Component
 class TaskBoardReader(
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val taskBoardRepository: TaskBoardRepository,
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
@@ -24,7 +24,7 @@ class TaskBoardReader(
         val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(ids).associateBy { it.taskId }
         val blockers: Map<TaskId, PriorTask> = priorTaskReader.findBlockers(ids.map { tasks.getValue(it) })
         return TaskBoard(
-            repos = (targetRepositories.all.map { it.name } + counts.map { it.repo }).distinct().sorted(),
+            repos = (projectCatalog.findAll().map { it.name } + counts.map { it.repo }).distinct().sorted(),
             counts = counts,
             tasks = ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], blockers[it]) },
             diskShortage = diskGuard.ifAvailable?.findShortage(),

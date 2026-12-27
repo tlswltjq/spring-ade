@@ -13,6 +13,6 @@ class FixGuard(
     // 끝났으면 FixDroppedException이다.
     fun requireOpen(task: Task) {
         val number: Int = checkNotNull(pullRequestReader.find(task.id)) { "PR이 없는 작업입니다: ${task.id.value}" }.number
-        if (pullRequests.read(task.repo, number).state != PullRequestState.OPEN) throw FixDroppedException("PR이 끝나 고치지 않았습니다.")
+        if (pullRequests.read(task.repository, number).state != PullRequestState.OPEN) throw FixDroppedException("PR이 끝나 고치지 않았습니다.")
     }
 }

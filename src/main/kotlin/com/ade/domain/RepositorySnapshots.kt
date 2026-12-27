@@ -1,7 +1,7 @@
 package com.ade.domain
 
 // 저장소의 한 commit.
-class RepositorySnapshot(val repo: String, val commit: String)
+class RepositorySnapshot(val repository: RepositoryRef, val commit: String)
 
 // 저장소의 commit을 읽는다. 파일을 꺼내지 않고, 작업이 같은 저장소를 받는 중에도 기다리지 않는다. 구현은 storage에 둔다.
 // 경로는 저장소의 맨 위에서 시작하고 "/"로 나눈다. 폴더의 ""는 맨 위다. symbolic link는 따라가지 않는다.

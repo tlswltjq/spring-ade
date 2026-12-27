@@ -24,7 +24,7 @@ class ReviewFixStarter(
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
     private val ciRuns: CiRuns,
-    private val targetRepositories: TargetRepositories,
+    private val projectCatalog: ProjectCatalog,
     private val fixStarter: FixStarter,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -35,15 +35,15 @@ class ReviewFixStarter(
     fun start(task: Task, now: PullRequestSnapshot, ciStatus: CiStatus?, conflicted: Boolean): Boolean {
         // 고치지 못했거나 취소한 작업도 사람이 새로 시키면 다시 한다.
         if (task.status !in setOf(TaskStatus.PR_OPENED, TaskStatus.FAILED, TaskStatus.CANCELED)) return false
-        if (targetRepositories.find(task.repo) == null) return false
+        if (projectCatalog.findFor(task) == null) return false
         val readAt: Instant = Instant.now(clock)
         val lastReadAt: Instant? = pullRequestRepository.findCommentsReadAt(task.id)
         if (lastReadAt != null && !isStale(lastReadAt, now.updatedAt, readAt)) return false
 
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         // CI가 실패한 채면 그 로그도 넘긴다. "CI를 고쳐 줘"라고만 시켜도 된다.
-        val failure: FixCause.CiFailure? by lazy { if (ciStatus == CiStatus.FAILED) findFailure(task.repo, now.headCommit) else null }
-        val remarks: List<Remark> = pullRequestComments.findAll(task.repo, number)
+        val failure: FixCause.CiFailure? by lazy { if (ciStatus == CiStatus.FAILED) findFailure(task.repository, now.headCommit) else null }
+        val remarks: List<Remark> = pullRequestComments.findAll(task.repository, number)
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
@@ -62,7 +62,7 @@ class ReviewFixStarter(
         val answeredUntil: Instant? = findAnsweredUntil(remarks)
         val forgotten: List<Remark> = remarks.filter { it.author.trusted && it.isRequest && !it.isFromServer && it.isBefore(restoredAt) && !it.isBefore(answeredUntil) && it.url !in started }
         transactionTemplate.executeWithoutResult {
-            if (forgotten.isNotEmpty()) replyRepository.append(Reply.of(task.repo, number, pullRequestWriter.fixForgotten(forgotten.map { it.url }), readAt))
+            if (forgotten.isNotEmpty()) replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.fixForgotten(forgotten.map { it.url }), readAt))
             pullRequestRepository.markCommentsRead(task.id, readAt)
         }
     }
@@ -79,11 +79,11 @@ class ReviewFixStarter(
     }
 
     // 로그를 읽지 못해도 시킨 일은 한다.
-    private fun findFailure(repo: String, commit: String): FixCause.CiFailure? = try {
-        ciRuns.findFailedJobs(repo, commit).takeIf { it.isNotEmpty() }?.let { FixCause.CiFailure.of(it) }
+    private fun findFailure(repository: RepositoryRef, commit: String): FixCause.CiFailure? = try {
+        ciRuns.findFailedJobs(repository, commit).takeIf { it.isNotEmpty() }?.let { FixCause.CiFailure.of(it) }
     } catch (e: Exception) {
         rethrowIfInterrupted(e)
-        log.warn("CI의 로그를 읽지 못해 빼고 넘긴다: repo={}, commit={}, {}", repo, commit, e.toString())
+        log.warn("CI의 로그를 읽지 못해 빼고 넘긴다: repo={}, commit={}, {}", repository.name, commit, e.toString())
         null
     }
 

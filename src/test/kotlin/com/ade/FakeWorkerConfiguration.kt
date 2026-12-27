@@ -32,6 +32,7 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
 import com.ade.domain.Remark
 import com.ade.domain.RepositoryEntry
+import com.ade.domain.RepositoryRef
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.RepositorySnapshots
 import com.ade.domain.TargetRepository
@@ -173,9 +174,9 @@ class FakePullRequests : PullRequests {
         return open.invoke(task)
     }
 
-    override fun read(repo: String, number: Int): PullRequestSnapshot = read.invoke(number)
+    override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot = read.invoke(number)
 
-    override fun countPersonCommits(repo: String, number: Int): Int = personCommits
+    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = personCommits
 
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
@@ -201,6 +202,9 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
     // 댓글을 모두 읽은 횟수.
     val reads = AtomicInteger()
 
+    // 읽으려고 하면 실패하는 저장소.
+    val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     // 댓글을 단 뒤에 할 일.
     @Volatile
     lateinit var afterWrite: () -> Unit
@@ -215,21 +219,23 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         asked.clear()
         written.clear()
         reads.set(0)
+        broken.clear()
         afterWrite = {}
     }
 
-    override fun findAll(repo: String, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
+    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
 
-    override fun findSince(repo: String, since: Instant): List<PostedComment> {
+    override fun findSince(repository: RepositoryRef, since: Instant): List<PostedComment> {
+        check(repository.name !in broken) { "읽지 못했다" }
         asked += since
         return posted.filter { !it.updatedAt.isBefore(since) }.sortedBy { it.updatedAt }
     }
 
-    override fun currentTime(repo: String): Instant = Instant.parse("2026-01-02T03:04:05Z")
+    override fun currentTime(repository: RepositoryRef): Instant = Instant.parse("2026-01-02T03:04:05Z")
 
-    override fun contains(repo: String, number: Int, mark: String): Boolean = written.any { mark in it }
+    override fun contains(repository: RepositoryRef, number: Int, mark: String): Boolean = written.any { mark in it }
 
-    override fun write(repo: String, number: Int, body: String) {
+    override fun write(repository: RepositoryRef, number: Int, body: String) {
         written += body
         afterWrite()
     }
@@ -252,9 +258,9 @@ class FakeCiRuns : CiRuns {
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
     }
 
-    override fun readStatus(repo: String, commit: String): CiStatus? = status(commit)
+    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
-    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = failedJobs
+    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs
 }
 
 class FakeIssueReader : IssueReader {
@@ -266,7 +272,7 @@ class FakeIssueReader : IssueReader {
     @Volatile
     var onFind: () -> Unit = {}
 
-    override fun find(repo: String, number: Int): Issue {
+    override fun find(repository: RepositoryRef, number: Int): Issue {
         onFind()
         return Issue(number, "제목", "본문", IssueAuthor("octo", association), comments = emptyList())
     }
@@ -389,7 +395,7 @@ class FakeRepositorySnapshots : RepositorySnapshots {
 
     override fun take(repository: TargetRepository): RepositorySnapshot {
         onTake()
-        return RepositorySnapshot(repository.name, COMMIT)
+        return RepositorySnapshot(repository.ref, COMMIT)
     }
 
     override fun find(snapshot: RepositorySnapshot, path: String): RepositoryEntry? = when {

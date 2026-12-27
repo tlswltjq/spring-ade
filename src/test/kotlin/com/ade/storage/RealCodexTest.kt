@@ -10,7 +10,7 @@ import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
@@ -48,7 +48,7 @@ class RealCodexTest(
     private val name = "ade-test-${UUID.randomUUID()}"
     private val containers = DockerAgentContainers(
         testContainerSettings(name, memory = "2g"),
-        TargetRepositories(emptyList()),
+        LocalProjectCatalog(emptyList()),
         WorkspaceRoot(temp.resolve("ade")),
     )
     private lateinit var workspace: Workspace

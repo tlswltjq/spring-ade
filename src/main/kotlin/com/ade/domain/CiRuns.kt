@@ -3,10 +3,10 @@ package com.ade.domain
 // commit에서 돌린 CI. GitHub Actions만 본다. 호출은 storage의 구현이 한다. 테스트에서는 가짜 구현을 쓴다.
 interface CiRuns {
     // 그 commit의 CI가 지금 어떤지. 아직 없으면 null이다.
-    fun readStatus(repo: String, commit: String): CiStatus?
+    fun readStatus(repository: RepositoryRef, commit: String): CiStatus?
 
     // 실패한 job과 로그의 끝부분. CI가 FAILED일 때 부른다.
-    fun findFailedJobs(repo: String, commit: String): List<FailedJob>
+    fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob>
 }
 
 enum class CiStatus {

@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.Reply
+import com.ade.domain.RepositoryRef
 import jakarta.persistence.EntityManager
 import java.time.Instant
 import org.springframework.stereotype.Repository
@@ -12,13 +13,13 @@ class ReplyRepository(
     private val entityManager: EntityManager,
 ) {
     fun append(reply: Reply) {
-        entityManager.persist(ReplyEntity(reply.id, reply.repo, reply.number, reply.body, reply.createdAt, sentAt = null))
+        entityManager.persist(ReplyEntity(reply.id, reply.repository.name, reply.number, reply.body, reply.createdAt, sentAt = null))
         entityManager.flush()
     }
 
     // since 뒤에 적었고 아직 달지 않은 것. 적은 차례대로다.
     fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findBySentAtIsNullAndCreatedAtAfterOrderByCreatedAt(since)
-        .map { Reply(it.replyId, it.repo, it.issueNumber, it.body, it.createdAt) }
+        .map { Reply(it.replyId, RepositoryRef(it.repo), it.issueNumber, it.body, it.createdAt) }
 
     fun markSent(id: String, sentAt: Instant) {
         replyJpaRepository.findById(id).orElseThrow().sentAt = sentAt

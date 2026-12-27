@@ -1,6 +1,5 @@
 package com.ade.storage
 
-import com.ade.domain.GitHubConnection
 import com.ade.domain.Remark
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -15,7 +14,7 @@ class HttpPullRequestCommentsTest {
     // 주소마다 돌려줄 목록. 없으면 빈 목록이다.
     private val answers: MutableMap<String, List<String>> = ConcurrentHashMap()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val comments = HttpPullRequestComments(GitHubConnection("http://127.0.0.1:${server.address.port}", "", "token"))
+    private val comments = HttpPullRequestComments(testGitHubApi("http://127.0.0.1:${server.address.port}"))
 
     @BeforeEach
     fun start() {
@@ -43,7 +42,7 @@ class HttpPullRequestCommentsTest {
         )
         answers["/repos/octo/sample/pulls/3/comments"] = listOf(line("l1", review = 1, number = 12), line("l2", review = 2, number = 1), line("l3", review = 3, number = null))
 
-        val found: List<Remark> = comments.findAll("octo/sample", 3)
+        val found: List<Remark> = comments.findAll(SAMPLE, 3)
 
         assertEquals(
             listOf("c1 00:01 null", "r1 00:05 null", "l1 00:05 a.kt:12", "l3 00:07 a.kt:null", "c2 00:09 null"),

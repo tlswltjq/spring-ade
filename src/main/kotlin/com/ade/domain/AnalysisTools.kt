@@ -154,7 +154,7 @@ class AnalysisTools(
         val number: Int = arguments.positive("number") ?: reject("number가 없다.")
         val startLine: Int = arguments.positive("start_line") ?: 1
         val issue: Issue? = try {
-            issueReader.find(snapshot.repo, number)
+            issueReader.find(snapshot.repository, number)
         } catch (e: TaskPreparationException) {
             rethrowIfInterrupted(e)
             reject("지금은 GitHub에서 이슈를 읽지 못한다.")

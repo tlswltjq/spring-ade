@@ -1,13 +1,23 @@
 package com.ade.storage
 
-import com.ade.domain.GitHubConnection
+import com.ade.ConditionalOnWorker
+import com.ade.domain.GitHubCredentialProvider
+import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.RepositoryRef
 import java.io.IOException
 import java.net.http.HttpClient
 import java.time.Duration
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpRequest
+import org.springframework.http.client.ClientHttpRequestExecution
+import org.springframework.http.client.ClientHttpRequestFactory
+import org.springframework.http.client.ClientHttpRequestInterceptor
+import org.springframework.http.client.ClientHttpResponse
 import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.stereotype.Component
 import org.springframework.util.StreamUtils
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
@@ -15,14 +25,50 @@ import org.springframework.web.client.UnknownContentTypeException
 
 private val TIMEOUT: Duration = Duration.ofSeconds(30)
 
-// GitHub REST API를 부르는 client. 구현(Http…)마다 하나씩 만든다.
-fun gitHubRestClient(connection: GitHubConnection): RestClient = RestClient.builder()
-    .baseUrl(connection.apiUrl)
-    .requestFactory(requestFactory())
-    .defaultHeader(HttpHeaders.ACCEPT, "application/vnd.github+json")
-    .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
-    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer ${connection.token}")
-    .build()
+// GitHub REST API. 저장소마다 자기 token으로 부른다.
+@Component
+@ConditionalOnWorker
+class GitHubApi(
+    private val endpoint: GitHubEndpoint,
+    private val credentials: GitHubCredentialProvider,
+) {
+    private val requestFactory: ClientHttpRequestFactory = requestFactory()
+
+    // 저장소의 이름은 바뀔 수 있어 부를 일이 있을 때마다 새로 받는다.
+    fun open(repository: RepositoryRef): RepositoryApi {
+        val name: String = credentials.access(repository).name
+        val rest: RestClient = RestClient.builder()
+            .baseUrl("${endpoint.apiUrl}/repos/$name")
+            .requestFactory(requestFactory)
+            .requestInterceptor(Authorization(repository))
+            .defaultHeader(HttpHeaders.ACCEPT, "application/vnd.github+json")
+            .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
+            .build()
+        return RepositoryApi(name, rest)
+    }
+
+    // token은 여러 쪽을 읽는 사이에도 바뀔 수 있어 요청마다 넣는다.
+    private inner class Authorization(private val repository: RepositoryRef) : ClientHttpRequestInterceptor {
+        override fun intercept(request: HttpRequest, body: ByteArray, execution: ClientHttpRequestExecution): ClientHttpResponse {
+            val token: String = credentials.access(repository).token
+            request.headers.setBearerAuth(token)
+            val response: ClientHttpResponse = execution.execute(request, body)
+            if (response.statusCode.value() != 401 || !credentials.discard(repository, token)) return response
+            response.close()
+            // 쓰는 요청은 여기서 다시 보내지 않는다. GitHub에 닿지 못한 것처럼 알리면, 부르는 쪽이 이미 되었는지 찾아본 뒤에 다시 한다.
+            if (request.method != HttpMethod.GET) throw IOException("GitHub가 token을 거절했다. 새 token으로 다시 해야 한다.")
+            request.headers.setBearerAuth(credentials.access(repository).token)
+            return execution.execute(request, body)
+        }
+    }
+}
+
+// 저장소 하나를 부르는 client. rest에는 저장소의 주소 뒤부터 적는다. 예: "/issues/1"
+class RepositoryApi(
+    // 지금의 "owner/name".
+    val name: String,
+    val rest: RestClient,
+)
 
 // GitHub를 부르는 일 하나. 답을 받지 못했으면 GitHubUnavailableException이다.
 fun <T> callGitHub(action: () -> T): T = try {

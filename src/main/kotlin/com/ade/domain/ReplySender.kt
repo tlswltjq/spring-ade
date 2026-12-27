@@ -28,13 +28,13 @@ class ReplySender(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
-            log.warn("댓글을 달지 못했다. 나중에 다시 한다: repo={}, number={}, {}", it.repo, it.number, e.toString())
+            log.warn("댓글을 달지 못했다. 나중에 다시 한다: repo={}, number={}, {}", it.repository.name, it.number, e.toString())
         }
     }
 
     private fun send(reply: Reply) {
         // 단 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
-        if (!issueComments.contains(reply.repo, reply.number, reply.mark)) issueComments.write(reply.repo, reply.number, reply.markedBody)
+        if (!issueComments.contains(reply.repository, reply.number, reply.mark)) issueComments.write(reply.repository, reply.number, reply.markedBody)
         transactionTemplate.executeWithoutResult { replyRepository.markSent(reply.id, Instant.now(clock)) }
     }
 

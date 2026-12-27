@@ -1,6 +1,6 @@
 package com.ade.storage
 
-import com.ade.domain.TargetRepositories
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import com.ade.testRuntime
@@ -33,7 +33,7 @@ class TestDatabasesTest(
     private val volume = "ade-test-${UUID.randomUUID()}"
     private val containers = DockerAgentContainers(
         testContainerSettings(volume, memory = "2g"),
-        TargetRepositories(emptyList()),
+        LocalProjectCatalog(emptyList()),
         WorkspaceRoot(temp.resolve("ade")),
     )
     private lateinit var workspace: Workspace

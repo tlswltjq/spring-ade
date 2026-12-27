@@ -4,7 +4,7 @@ import com.ade.ConditionalOnWorker
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
 import com.ade.domain.FailedJob
-import com.ade.domain.GitHubConnection
+import com.ade.domain.RepositoryRef
 import com.ade.domain.ResourceCredentials
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.io.InputStream
@@ -17,14 +17,13 @@ import org.springframework.web.client.RestClient
 @Component
 @ConditionalOnWorker
 class HttpCiRuns(
-    gitHubConnection: GitHubConnection,
+    private val gitHubApi: GitHubApi,
     private val credentials: ResourceCredentials,
 ) : CiRuns {
-    private val restClient: RestClient = gitHubRestClient(gitHubConnection)
     private val logClient: RestClient = anonymousRestClient()
 
-    override fun readStatus(repo: String, commit: String): CiStatus? {
-        val runs: List<RunJson> = findRuns(repo, commit)
+    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? {
+        val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit)
         return when {
             runs.isEmpty() -> null
             // 배포의 승인을 기다리는 것(waiting)은 사람이 누를 때까지 끝나지 않는다. 다른 실행의 실패를 막지 않게 끝난 것으로 본다.
@@ -35,16 +34,19 @@ class HttpCiRuns(
         }
     }
 
-    override fun findFailedJobs(repo: String, commit: String): List<FailedJob> = findRuns(repo, commit).filter { it.conclusion in FAILURES }
-        .flatMap { findFailedJobs(repo, it.id) }
-        .take(MAX_JOBS)
-        .map { job -> FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(repo, job.id)) }
+    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> {
+        val gitHub: RepositoryApi = gitHubApi.open(repository)
+        return findRuns(gitHub, commit).filter { it.conclusion in FAILURES }
+            .flatMap { findFailedJobs(gitHub, it.id) }
+            .take(MAX_JOBS)
+            .map { job -> FailedJob(job.name, job.steps.orEmpty().firstOrNull { it.conclusion in FAILURES }?.name, readLog(gitHub, job.id)) }
+    }
 
-    private fun findFailedJobs(repo: String, runId: Long): List<JobJson> {
+    private fun findFailedJobs(gitHub: RepositoryApi, runId: Long): List<JobJson> {
         val failed: MutableList<JobJson> = mutableListOf()
         var page = 1
         do {
-            val jobs: List<JobJson> = get("/repos/$repo/actions/runs/$runId/jobs?filter=latest&per_page=$PAGE_SIZE&page=${page++}", object : ParameterizedTypeReference<JobsJson>() {}).jobs
+            val jobs: List<JobJson> = gitHub.get("/actions/runs/$runId/jobs?filter=latest&per_page=$PAGE_SIZE&page=${page++}", object : ParameterizedTypeReference<JobsJson>() {}).jobs
             failed += jobs.filter { it.conclusion in FAILURES }
         } while (jobs.size == PAGE_SIZE && failed.size < MAX_JOBS)
         return failed
@@ -52,14 +54,14 @@ class HttpCiRuns(
 
     // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
-    private fun findRuns(repo: String, commit: String): List<RunJson> =
-        get("/repos/$repo/actions/runs?head_sha=$commit&per_page=100", object : ParameterizedTypeReference<RunsJson>() {}).runs
-            .filter { it.headRepository?.fullName.equals(repo, ignoreCase = true) }
+    private fun findRuns(gitHub: RepositoryApi, commit: String): List<RunJson> =
+        gitHub.get("/actions/runs?head_sha=$commit&per_page=100", object : ParameterizedTypeReference<RunsJson>() {}).runs
+            .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
-    private fun readLog(repo: String, jobId: Long): String {
-        val address: URI? = restClient.get().uri("/repos/$repo/actions/jobs/$jobId/logs").exchange { _, response ->
+    private fun readLog(gitHub: RepositoryApi, jobId: Long): String {
+        val address: URI? = gitHub.rest.get().uri("/actions/jobs/$jobId/logs").exchange { _, response ->
             // runner가 도중에 사라졌거나 오래된 job에는 로그가 없다. 다른 job의 로그로 고칠 수 있다.
             if (response.statusCode.value() in setOf(404, 410)) return@exchange null
             check(response.statusCode.value() == 302) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
@@ -86,7 +88,7 @@ class HttpCiRuns(
         return (untilError ?: lines).joinToString("\n").takeLast(MAX_LOG_LENGTH).dropWhile { it.isLowSurrogate() }
     }
 
-    private fun <T : Any> get(path: String, type: ParameterizedTypeReference<T>): T = restClient.get().uri(path).exchange { _, response ->
+    private fun <T : Any> RepositoryApi.get(path: String, type: ParameterizedTypeReference<T>): T = rest.get().uri(path).exchange { _, response ->
         check(response.statusCode.value() == 200) { "status=${response.statusCode}, body=${response.bodyTo(String::class.java)?.take(500)}" }
         checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
     }

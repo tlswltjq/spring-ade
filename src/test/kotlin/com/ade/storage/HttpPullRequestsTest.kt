@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test
 
 class HttpPullRequestsTest {
     private val gitHub = FakeGitHub()
-    private val pullRequests = HttpPullRequests(gitHub.connection())
+    private val pullRequests = HttpPullRequests(testGitHubApi(gitHub.url, FakeGitHub.TOKEN))
 
     @AfterEach
     fun stop() = gitHub.close()
@@ -44,12 +44,12 @@ class HttpPullRequestsTest {
             gitHub.failure = status
             assertThrows(IllegalStateException::class.java, { pullRequests.find(task("tsk_1")) }, "$status")
             assertThrows(IllegalStateException::class.java, { pullRequests.open(task("tsk_1"), "제목", "본문") }, "$status")
-            assertThrows(IllegalStateException::class.java, { pullRequests.read("octo/sample", 1) }, "$status")
+            assertThrows(IllegalStateException::class.java, { pullRequests.read(SAMPLE, 1) }, "$status")
         }
         gitHub.failure = 500
         assertThrows(GitHubUnavailableException::class.java) { pullRequests.find(task("tsk_1")) }
         assertThrows(GitHubUnavailableException::class.java) { pullRequests.open(task("tsk_1"), "제목", "본문") }
-        assertThrows(GitHubUnavailableException::class.java) { pullRequests.read("octo/sample", 1) }
+        assertThrows(GitHubUnavailableException::class.java) { pullRequests.read(SAMPLE, 1) }
     }
 
     @Test
@@ -75,7 +75,7 @@ class HttpPullRequestsTest {
         gitHub.headOf = { "head of $it" }
         fun read(vararg changes: Pair<String, String>): String {
             gitHub.changes[1] = changes.toMap()
-            val found: PullRequestSnapshot = pullRequests.read("octo/sample", 1)
+            val found: PullRequestSnapshot = pullRequests.read(SAMPLE, 1)
             return "${found.state} ${found.headCommit} ${found.endedAt} from ${found.openedAt}"
         }
 
@@ -83,12 +83,12 @@ class HttpPullRequestsTest {
         // 병합한 PR에는 닫은 때도 함께 온다.
         assertEquals("MERGED head of ade/task-tsk_1 2026-01-01T00:00:00Z from 2026-01-01T00:00:00Z", read("merged_at" to "2026-01-01T00:00:00Z", "closed_at" to "2026-01-01T00:00:01Z"))
         assertEquals("CLOSED head of ade/task-tsk_1 2026-01-02T00:00:00Z from 2026-01-01T00:00:00Z", read("closed_at" to "2026-01-02T00:00:00Z"))
-        assertThrows(IllegalStateException::class.java) { pullRequests.read("octo/sample", 2) }
+        assertThrows(IllegalStateException::class.java) { pullRequests.read(SAMPLE, 2) }
 
         // 병합할 수 없으면 충돌한 것이다. 아직 계산하지 않았으면 모른다.
         fun conflicted(mergeable: Boolean?): Boolean? {
             gitHub.mergeableOf = { mergeable }
-            return pullRequests.read("octo/sample", 1).conflicted
+            return pullRequests.read(SAMPLE, 1).conflicted
         }
         assertEquals(listOf(false, true, null), listOf(true, false, null).map { conflicted(it) })
     }
@@ -96,10 +96,10 @@ class HttpPullRequestsTest {
     @Test
     @DisplayName("서버의 commit과 기준 branch를 합친 commit을 빼고 센다. 100개가 넘으면 이어서 읽는다")
     fun countsPersonCommits() {
-        assertEquals(0, pullRequests.countPersonCommits("octo/sample", 1))
+        assertEquals(0, pullRequests.countPersonCommits(SAMPLE, 1))
 
         gitHub.commits = listOf(SERVER_EMAIL to 1, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
-        assertEquals(120, pullRequests.countPersonCommits("octo/sample", 1))
+        assertEquals(120, pullRequests.countPersonCommits(SAMPLE, 1))
     }
 
     private fun task(id: String) =

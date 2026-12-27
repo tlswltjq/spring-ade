@@ -35,5 +35,5 @@ class FixReporter(
     private fun currentFix(task: Task): TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
 
     private fun append(task: Task, body: String) =
-        replyRepository.append(Reply.of(task.repo, checkNotNull(pullRequestRepository.find(task.id)).number, body, Instant.now(clock)))
+        replyRepository.append(Reply.of(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number, body, Instant.now(clock)))
 }

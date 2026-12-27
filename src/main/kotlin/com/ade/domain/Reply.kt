@@ -7,8 +7,7 @@ import java.util.UUID
 class Reply(
     // "cmt_" + 16진수 32자.
     val id: String,
-    // GitHub의 "owner/name".
-    val repo: String,
+    val repository: RepositoryRef,
     // 이슈나 PR의 번호. GitHub는 둘에 번호를 이어 매긴다.
     val number: Int,
     val body: String,
@@ -21,7 +20,7 @@ class Reply(
     val markedBody: String = "$mark\n$body"
 
     companion object {
-        fun of(repo: String, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repo, number, body, now)
+        fun of(repository: RepositoryRef, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repository, number, body, now)
 
         const val MARK = "<!-- ade:"
     }

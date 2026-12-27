@@ -2,7 +2,6 @@ package com.ade.storage
 
 import com.ade.domain.CiStatus
 import com.ade.domain.FailedJob
-import com.ade.domain.GitHubConnection
 import com.ade.domain.ResourceCredentials
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -17,7 +16,7 @@ import org.junit.jupiter.api.Test
 
 class HttpCiRunsTest {
     private val gitHub = FakeGitHub()
-    private val ciRuns = HttpCiRuns(gitHub.connection(), ResourceCredentials(mapOf("a" to "agent-secret")))
+    private val ciRuns = HttpCiRuns(testGitHubApi(gitHub.url, FakeGitHub.TOKEN), ResourceCredentials(mapOf("a" to "agent-secret")))
     private var server: HttpServer? = null
 
     @AfterEach
@@ -55,10 +54,10 @@ class HttpCiRunsTest {
         assertEquals(CiStatus.PASSED, status(own, run(2, number = 5, conclusion = "failure", repo = null)))
         assertNull(status(run(1, conclusion = "failure", repo = "outsider/sample")))
 
-        val connection: GitHubConnection = serve { address ->
+        val api: GitHubApi = serve { address ->
             200 to if (address.path.endsWith("/runs")) """{"workflow_runs":[$own,${run(2, conclusion = "failure", repo = "outsider/sample")}]}""" else error("fork의 실행을 읽었다: $address")
         }
-        assertEquals(emptyList<FailedJob>(), HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1"))
+        assertEquals(emptyList<FailedJob>(), HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedJobs(SAMPLE, "c1"))
     }
 
     @Test
@@ -69,7 +68,7 @@ class HttpCiRunsTest {
         val before: List<String> = (1..1000).map { "${time}줄 $it" }
         gitHub.ciLog = (before + "$time\u001B[31mLoginTest\u001B[0m 실패 agent-secret" + "$time##[error]Process completed with exit code 1." + "${time}Post job cleanup.").joinToString("\n")
 
-        val job: FailedJob = ciRuns.findFailedJobs("octo/sample", "c1").single()
+        val job: FailedJob = ciRuns.findFailedJobs(SAMPLE, "c1").single()
 
         assertEquals("build 테스트", "${job.name} ${job.step}")
         assertTrue(job.log.startsWith("줄 703\n"), job.log.take(50))
@@ -83,7 +82,7 @@ class HttpCiRunsTest {
         gitHub.ciOf = { "timed_out" }
         gitHub.ciLog = List(200) { "😀".repeat(2000) }.joinToString("\n") + "\n끝"
 
-        val log: String = ciRuns.findFailedJobs("octo/sample", "c1").single().log
+        val log: String = ciRuns.findFailedJobs(SAMPLE, "c1").single().log
 
         assertTrue(log.endsWith("\n끝"))
         assertTrue(log.length <= 20_000)
@@ -95,15 +94,15 @@ class HttpCiRunsTest {
     fun failsOnError() {
         val denied = HttpCiRuns(serve(403, "{}"), ResourceCredentials(emptyMap()))
 
-        assertThrows(IllegalStateException::class.java) { denied.readStatus("octo/sample", "c1") }
-        assertThrows(IllegalStateException::class.java) { denied.findFailedJobs("octo/sample", "c1") }
+        assertThrows(IllegalStateException::class.java) { denied.readStatus(SAMPLE, "c1") }
+        assertThrows(IllegalStateException::class.java) { denied.findFailedJobs(SAMPLE, "c1") }
     }
 
     @Test
     @DisplayName("실패한 job이 100개 뒤에 있어도 찾고, 로그가 없는 job이 있어도 나머지로 고친다")
     fun findsEveryFailedJob() {
         fun jobs(vararg conclusions: Pair<Int, String>): String = conclusions.joinToString(",", """{"jobs":[""", "]}") { (id, conclusion) -> """{"id":$id,"name":"job $id","conclusion":"$conclusion"}""" }
-        val connection: GitHubConnection = serve { address ->
+        val api: GitHubApi = serve { address ->
             when {
                 address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure")}]}"""
                 address.path.endsWith("/jobs") && "&page=1" in address.query -> 200 to jobs(*Array(100) { it + 1 to "success" })
@@ -112,7 +111,7 @@ class HttpCiRunsTest {
             }
         }
 
-        val jobs: List<FailedJob> = HttpCiRuns(connection, ResourceCredentials(emptyMap())).findFailedJobs("octo/sample", "c1")
+        val jobs: List<FailedJob> = HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedJobs(SAMPLE, "c1")
 
         assertEquals(listOf("job 101 (로그가 없다)", "job 103 (로그가 없다)"), jobs.map { "${it.name} ${it.log}" })
     }
@@ -129,12 +128,12 @@ class HttpCiRunsTest {
     }
 
     private fun status(vararg runs: String): CiStatus? =
-        HttpCiRuns(serve(200, """{"total_count":${runs.size},"workflow_runs":[${runs.joinToString(",")}]}"""), ResourceCredentials(emptyMap())).readStatus("octo/sample", "c1")
+        HttpCiRuns(serve(200, """{"total_count":${runs.size},"workflow_runs":[${runs.joinToString(",")}]}"""), ResourceCredentials(emptyMap())).readStatus(SAMPLE, "c1")
 
     // 어떤 요청에도 이렇게 답한다.
-    private fun serve(status: Int, body: String): GitHubConnection = serve { status to body }
+    private fun serve(status: Int, body: String): GitHubApi = serve { status to body }
 
-    private fun serve(answer: (URI) -> Pair<Int, String>): GitHubConnection {
+    private fun serve(answer: (URI) -> Pair<Int, String>): GitHubApi {
         server?.stop(0)
         val started: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { server = it }
         started.createContext("/") { exchange ->
@@ -144,6 +143,6 @@ class HttpCiRunsTest {
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
         started.start()
-        return GitHubConnection("http://127.0.0.1:${started.address.port}", "", "token")
+        return testGitHubApi("http://127.0.0.1:${started.address.port}")
     }
 }

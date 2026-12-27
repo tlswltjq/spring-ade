@@ -1,8 +1,8 @@
 package com.ade.storage
 
-import com.ade.domain.GitHubConnection
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
+import com.ade.domain.RepositoryRef
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
@@ -28,7 +28,7 @@ class HttpIssueReaderTest {
     private val authorizations: MutableList<String?> = mutableListOf()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
-    private val reader = HttpIssueReader(GitHubConnection("http://127.0.0.1:${server.address.port}", gitUrl = "", token = "secret"))
+    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"))
 
     @BeforeEach
     fun start() {
@@ -55,7 +55,7 @@ class HttpIssueReaderTest {
         responses["$COMMENTS&page=1"] = 200 to (1..100).joinToString(",", "[", "]") { comment("댓글 $it", "\"NONE\"") }
         responses["$COMMENTS&page=2"] = 200 to "[${comment("마지막", "\"MEMBER\"")}]"
 
-        val issue: Issue = reader.find("octo/sample", 12)!!
+        val issue: Issue = reader.find(SAMPLE, 12)!!
 
         assertEquals("제목", issue.title)
         assertEquals("", issue.body)
@@ -75,7 +75,7 @@ class HttpIssueReaderTest {
             200 to """{"number":12,"title":"제목","body":"본문","user":{"login":"someone","id":2},"author_association":"NONE"}"""
         responses["$COMMENTS&page=1"] = 200 to "[${comment("댓글", "\"MEMBER\"")}]"
 
-        val issue: Issue = reader.find("octo/sample", 12)!!
+        val issue: Issue = reader.find(SAMPLE, 12)!!
 
         assertEquals(false, issue.author.trusted)
         assertEquals(0, issue.comments.size)
@@ -85,14 +85,14 @@ class HttpIssueReaderTest {
     @Test
     @DisplayName("없거나 지워졌거나 옮겨진 이슈는 null이고, 그 밖의 오류는 예외다.")
     fun distinguishesMissingFromError() {
-        assertNull(reader.find("octo/sample", 1))
+        assertNull(reader.find(SAMPLE, 1))
         listOf(301, 410).forEach { status ->
             responses["/repos/octo/sample/issues/2"] = status to "{}"
-            assertNull(reader.find("octo/sample", 2))
+            assertNull(reader.find(SAMPLE, 2))
         }
         listOf(401, 403).forEach { status ->
             responses["/repos/octo/sample/issues/3"] = status to "{}"
-            assertEquals(TaskPreparationException::class.java, assertThrows(TaskPreparationException::class.java) { reader.find("octo/sample", 3) }.javaClass)
+            assertEquals(TaskPreparationException::class.java, assertThrows(TaskPreparationException::class.java) { reader.find(SAMPLE, 3) }.javaClass)
         }
     }
 
@@ -102,7 +102,7 @@ class HttpIssueReaderTest {
         fun retryAfter(status: Int, body: String = "{}", vararg extra: Pair<String, String>): Duration? {
             responses["/repos/octo/sample/issues/3"] = status to body
             headers = extra.toMap()
-            return assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }.retryAfter
+            return assertThrows(GitHubUnavailableException::class.java) { reader.find(SAMPLE, 3) }.retryAfter
         }
 
         assertNull(retryAfter(502))
@@ -115,9 +115,9 @@ class HttpIssueReaderTest {
         // 연결을 끊었거나 듣고 있지 않다.
         server.removeContext("/")
         server.createContext("/") { it.close() }
-        assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }
+        assertThrows(GitHubUnavailableException::class.java) { reader.find(SAMPLE, 3) }
         server.stop(0)
-        assertThrows(GitHubUnavailableException::class.java) { reader.find("octo/sample", 3) }
+        assertThrows(GitHubUnavailableException::class.java) { reader.find(SAMPLE, 3) }
     }
 
     @Test
@@ -133,7 +133,7 @@ class HttpIssueReaderTest {
         val worker: Thread = thread {
             thrown = runCatching {
                 try {
-                    reader.find("octo/slow", 1)
+                    reader.find(RepositoryRef("octo/slow"), 1)
                 } catch (e: Exception) {
                     rethrowIfInterrupted(e)
                 }

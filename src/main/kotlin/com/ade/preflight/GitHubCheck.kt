@@ -3,10 +3,12 @@ package com.ade.preflight
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import com.ade.domain.Check
-import com.ade.domain.GitHubConnection
+import com.ade.domain.GitHubCredentialProvider
+import com.ade.domain.GitHubEndpoint
+import com.ade.domain.RepositoryRef
 import com.ade.domain.WorkspaceRoot
 import com.ade.storage.GitClones
-import com.ade.storage.gitHubRestClient
+import com.ade.storage.GitHubApi
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -34,29 +36,31 @@ class GitHubCheck(
     private val clock: Clock,
 ) {
     fun run(): List<Finding> {
-        val connection: GitHubConnection = try {
-            AdeConfiguration().gitHubConnection(settings.properties)
+        val credentials: GitHubCredentialProvider = try {
+            AdeConfiguration().gitHubCredentials(settings.properties)
         } catch (e: IllegalArgumentException) {
             return listOf(skipped("쓸 수 있는 token이 없습니다."))
         }
         if (settings.repositories.isEmpty()) return listOf(skipped("확인할 저장소가 없습니다."))
         val kind: List<Finding> =
-            if (connection.token.startsWith("github_pat_")) emptyList()
+            if (settings.properties.github.token.orEmpty().startsWith("github_pat_")) emptyList()
             else listOf(warn("fine-grained token이 아닌 것 같습니다. 고르지 않은 저장소까지 고칠 수 있습니다.", CREATE_TOKEN))
         return try {
-            kind + settings.repositories.flatMap { Repository(connection, it).findings() }
+            kind + settings.repositories.flatMap { Repository(credentials, it).findings() }
         } catch (e: ResourceAccessException) {
             // 설명에 요청의 주소만 있다.
             kind + fail("GitHub에 연결하지 못했습니다: ${e.message}", "인터넷 연결을 확인하고 다시 실행합니다.")
         }
     }
 
-    private inner class Repository(private val connection: GitHubConnection, private val repository: AdeProperties.Repository) {
+    private inner class Repository(private val credentials: GitHubCredentialProvider, private val repository: AdeProperties.Repository) {
         private val name: String = repository.name
-        private val client: RestClient = gitHubRestClient(connection)
+        private val ref = RepositoryRef(name)
+        private val endpoint: GitHubEndpoint = AdeConfiguration().gitHubEndpoint(settings.properties)
+        private val client: RestClient = GitHubApi(endpoint, credentials).open(ref).rest
 
         fun findings(): List<Finding> {
-            val answer: Answer = get("/repos/$name")
+            val answer: Answer = get("")
             val problem: Finding? = when (answer.status) {
                 200 -> {
                     val actual: String = answer.body?.path("full_name")?.asString("").orEmpty()
@@ -75,7 +79,7 @@ class GitHubCheck(
             return if (found.any { it.level == Level.FAIL }) found else listOf(ok("$name: 이슈 읽기, ${repository.baseBranch} 받기, push, PR 열기를 할 수 있습니다.")) + found
         }
 
-        private fun issues(): Finding? = when (val status: Int = get("/repos/$name/issues?per_page=1").status) {
+        private fun issues(): Finding? = when (val status: Int = get("/issues?per_page=1").status) {
             200 -> null
             410 -> fail("${name}에서 이슈를 쓰지 않습니다.", "GitHub의 저장소 설정에서 Issues를 켭니다.")
             else -> fail("${name}의 이슈를 읽을 수 없습니다($status).", "token에 Issues 읽기 권한을 줍니다.")
@@ -85,10 +89,10 @@ class GitHubCheck(
         private fun git(): List<Finding> {
             val directory: Path = Files.createTempDirectory("ade-preflight")
             try {
-                val clones = GitClones(connection, WorkspaceRoot(directory))
+                val clones = GitClones(endpoint, credentials, WorkspaceRoot(directory))
                 val branch: String = repository.baseBranch
                 try {
-                    if (clones.runRemoteIn(directory, name, "ls-remote", clones.url(name), "refs/heads/$branch").isBlank()) {
+                    if (clones.runRemoteIn(directory, ref) { url -> listOf("ls-remote", url, "refs/heads/$branch") }.isBlank()) {
                         return listOf(fail("${name}에 $branch branch가 없습니다.", "ade-local.yml의 base-branch를 고칩니다."))
                     }
                 } catch (e: IllegalStateException) {
@@ -122,7 +126,7 @@ class GitHubCheck(
         private fun contents(path: String): Answer {
             val names: List<String> = path.split("/")
             return client.get().uri {
-                it.path("/repos/$name/contents").pathSegment(*Array(names.size) { index -> "{name$index}" }).queryParam("ref", "{branch}")
+                it.path("/contents").pathSegment(*Array(names.size) { index -> "{name$index}" }).queryParam("ref", "{branch}")
                     .build(*names.toTypedArray(), repository.baseBranch)
             }.exchange(::answer)
         }
@@ -134,7 +138,7 @@ class GitHubCheck(
             val tree: String = clones.git.run(directory, "hash-object", "-w", "-t", "tree", "--stdin").trim()
             val commit: String = clones.git.run(directory, "-c", "user.name=ade", "-c", "user.email=ade@localhost", "commit-tree", tree, "-m", "preflight").trim()
             return try {
-                clones.runRemoteIn(directory, name, "push", "--dry-run", "--quiet", clones.url(name), "$commit:refs/heads/$NO_BRANCH")
+                clones.runRemoteIn(directory, ref) { url -> listOf("push", "--dry-run", "--quiet", url, "$commit:refs/heads/$NO_BRANCH") }
                 null
             } catch (e: IllegalStateException) {
                 fail("${name}에 push할 수 없습니다: ${e.message}", "token에 Contents 쓰기(Read and write) 권한을 줍니다.")
@@ -143,7 +147,7 @@ class GitHubCheck(
 
         // 없는 branch로 요청한다. 권한이 있으면 GitHub가 branch를 찾지 못해 422로, 없으면 403으로 거절한다.
         private fun pullRequests(): Finding? {
-            val answer: Answer = client.post().uri("/repos/$name/pulls").contentType(MediaType.APPLICATION_JSON)
+            val answer: Answer = client.post().uri("/pulls").contentType(MediaType.APPLICATION_JSON)
                 .body(mapOf("title" to "ade preflight", "head" to NO_BRANCH, "base" to repository.baseBranch))
                 .exchange { _, response -> Answer(response.statusCode.value(), response.headers, null) }
             return if (answer.status == 422) null
@@ -153,7 +157,7 @@ class GitHubCheck(
         // 제목이 없는 이슈를 만들려고 한다. 권한이 있으면 제목이 없다고 거절하고(422), 없으면 그 전에 거절한다.
         // 없어도 이슈의 댓글로 맡길 수 있다. 답을 달지 못할 뿐이라 FAIL로 보지 않는다.
         private fun replies(): Finding? {
-            val status: Int = client.post().uri("/repos/$name/issues").contentType(MediaType.APPLICATION_JSON).body(emptyMap<String, String>()).exchange { _, response -> response.statusCode.value() }
+            val status: Int = client.post().uri("/issues").contentType(MediaType.APPLICATION_JSON).body(emptyMap<String, String>()).exchange { _, response -> response.statusCode.value() }
             return if (status == 422) null
             else warn("${name}의 이슈에 댓글을 달 권한이 없습니다($status). 이슈의 댓글로 맡기면 답을 받지 못합니다.", "token에 Issues 쓰기(Read and write) 권한을 줍니다.")
         }
@@ -163,12 +167,12 @@ class GitHubCheck(
         private fun ciLogs(): Finding? {
             val denied: Finding = warn("${name}의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다.", "token에 Actions 읽기 권한을 줍니다.")
             val unknown: Finding = skipped("${name}에서 끝난 GitHub Actions를 찾지 못해 CI 로그를 읽을 수 있는지 확인하지 못했습니다.")
-            val runs: Answer = get("/repos/$name/actions/runs?status=completed&per_page=1")
+            val runs: Answer = get("/actions/runs?status=completed&per_page=1")
             if (runs.status == 403) return denied
             val run: Long = runs.body?.path("workflow_runs")?.firstOrNull()?.path("id")?.asLong() ?: return unknown
-            val job: Long = get("/repos/$name/actions/runs/$run/jobs").body?.path("jobs")
+            val job: Long = get("/actions/runs/$run/jobs").body?.path("jobs")
                 ?.firstOrNull { it.path("conclusion").asString("") in setOf("success", "failure") }?.path("id")?.asLong() ?: return unknown
-            return if (get("/repos/$name/actions/jobs/$job/logs").status == 403) denied else null
+            return if (get("/actions/jobs/$job/logs").status == 403) denied else null
         }
 
         private fun expiry(answer: Answer): Finding? {

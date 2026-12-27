@@ -1,9 +1,9 @@
 package com.ade.storage
 
 import com.ade.domain.AnalysisTools
-import com.ade.domain.GitHubConnection
 import com.ade.domain.Issue
 import com.ade.domain.IssueReader
+import com.ade.domain.RepositoryRef
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskPreparationException
@@ -34,15 +34,12 @@ class GitRepositorySnapshotsTest(
     private val git = CommandLine("git", Duration.ofMinutes(1))
     private val json: JsonMapper = JsonMapper.builder().build()
     private val origin: Path = temp.resolve("remote/octo/sample.git")
-    private val clones = GitClones(
-        GitHubConnection(apiUrl = "", gitUrl = temp.resolve("remote").toUri().toString().trimEnd('/'), token = "unused"),
-        WorkspaceRoot(temp.resolve("ade")),
-    )
+    private val clones: GitClones = testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade")))
     private val snapshots = GitRepositorySnapshots(clones)
     private val tools = AnalysisTools(
         snapshots,
         object : IssueReader {
-            override fun find(repo: String, number: Int): Issue? = null
+            override fun find(repository: RepositoryRef, number: Int): Issue? = null
         },
         json,
     )
@@ -61,7 +58,7 @@ class GitRepositorySnapshotsTest(
     @DisplayName("기준 branch의 최신 commit을 받고, branch가 움직이거나 덮어써져도 먼저 받은 commit을 그대로 읽는다")
     fun readsTakenCommit() {
         val first: RepositorySnapshot = take()
-        assertEquals("octo/sample", first.repo)
+        assertEquals("octo/sample", first.repository.name)
         assertEquals(git.run(origin, "rev-parse", "main").trim(), first.commit)
 
         write("README.md", "바뀐 내용\n")
@@ -90,7 +87,7 @@ class GitRepositorySnapshotsTest(
         val done = CountDownLatch(1)
         Executors.newSingleThreadExecutor().use { executor ->
             executor.submit {
-                clones.locking("octo/sample") {
+                clones.locking(RepositoryRef("octo/sample")) {
                     locked.countDown()
                     done.await()
                 }

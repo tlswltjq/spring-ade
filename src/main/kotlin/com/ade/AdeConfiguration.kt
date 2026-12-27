@@ -10,14 +10,17 @@ import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
 import com.ade.domain.FixPolicy
-import com.ade.domain.GitHubConnection
+import com.ade.domain.FixedCredentialProvider
+import com.ade.domain.GitHubCredentialProvider
+import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubSite
+import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.Notice
+import com.ade.domain.ProjectCatalog
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.TargetRepositories
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WorkspaceRoot
@@ -33,8 +36,8 @@ import org.springframework.context.annotation.Configuration
 @EnableConfigurationProperties(AdeProperties::class)
 class AdeConfiguration {
     @Bean
-    fun targetRepositories(properties: AdeProperties): TargetRepositories =
-        TargetRepositories(
+    fun projectCatalog(properties: AdeProperties): ProjectCatalog =
+        LocalProjectCatalog(
             properties.repositories.map { repository ->
                 val checks: List<Check> = repository.checks.map { Check(it.paths, it.run, it.timeLimit, it.dependsOn) }
                 TargetRepository(repository.name, repository.baseBranch, runtimeOf(repository, properties.container), checks)
@@ -104,10 +107,12 @@ class AdeConfiguration {
 
     @Bean
     @ConditionalOnWorker
-    fun gitHubConnection(properties: AdeProperties): GitHubConnection =
-        with(properties.github) {
-            GitHubConnection(apiUrl, gitUrl, requireNotNull(token?.ifBlank { null }) { "ade.github.token을 적어야 합니다. $WITHOUT_WORKER" })
-        }
+    fun gitHubEndpoint(properties: AdeProperties): GitHubEndpoint = GitHubEndpoint(properties.github.apiUrl, properties.github.gitUrl)
+
+    @Bean
+    @ConditionalOnWorker
+    fun gitHubCredentials(properties: AdeProperties): GitHubCredentialProvider =
+        FixedCredentialProvider(requireNotNull(properties.github.token?.ifBlank { null }) { "ade.github.token을 적어야 합니다. $WITHOUT_WORKER" })
 
     @Bean
     @ConditionalOnWorker

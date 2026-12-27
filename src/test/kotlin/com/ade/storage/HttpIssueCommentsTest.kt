@@ -1,7 +1,7 @@
 package com.ade.storage
 
-import com.ade.domain.GitHubConnection
 import com.ade.domain.PostedComment
+import com.ade.domain.RepositoryRef
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.time.Duration
@@ -22,7 +22,7 @@ class HttpIssueCommentsTest {
     private var afterRead: () -> Unit = {}
     private val requests: MutableList<String> = CopyOnWriteArrayList()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val comments = HttpIssueComments(GitHubConnection("http://127.0.0.1:${server.address.port}", "", "token"))
+    private val comments = HttpIssueComments(testGitHubApi("http://127.0.0.1:${server.address.port}"))
 
     @BeforeEach
     fun start() {
@@ -50,7 +50,7 @@ class HttpIssueCommentsTest {
         answers = List(100) { comment("https://github.com/octo/sample/issues/3#issuecomment-$it", number = 3) } +
             comment("https://github.com/octo/sample/pull/4#issuecomment-100", number = 4, user = "null", association = "NONE")
 
-        val found: List<PostedComment> = comments.findSince("octo/sample", Instant.parse("2026-01-01T00:00:00Z"))
+        val found: List<PostedComment> = comments.findSince(SAMPLE, Instant.parse("2026-01-01T00:00:00Z"))
 
         assertEquals(
             listOf("00:00" to 1, "02:00" to 1, "02:00" to 2).map { (since, page) -> "/repos/octo/sample/issues/comments?since=2026-01-01T00:${since}Z&sort=updated&direction=asc&per_page=100&page=$page" },
@@ -74,7 +74,7 @@ class HttpIssueCommentsTest {
             answers = answers.drop(2) + comment("https://github.com/octo/sample/issues/3#issuecomment-1", number = 3, updatedAt = at(300))
         }
 
-        val found: List<PostedComment> = comments.findSince("octo/sample", Instant.parse("2026-01-01T00:00:00Z"))
+        val found: List<PostedComment> = comments.findSince(SAMPLE, Instant.parse("2026-01-01T00:00:00Z"))
 
         assertEquals(List(250) { it }.toSet(), found.map { it.remark.url.substringAfterLast('-').toInt() }.toSet())
         assertEquals("250 ${at(300)}", "${found.size} ${found.last().updatedAt}")
@@ -84,9 +84,9 @@ class HttpIssueCommentsTest {
     @DisplayName("이름이 pull인 저장소에서도 이슈와 PR을 가르고, 시각은 GitHub의 것을 쓴다")
     fun separatesByPath() {
         answers = listOf("issues", "pull").map { comment("https://github.com/octo/pull/$it/3#issuecomment-1$it", number = 3) }
-        assertEquals(listOf(false, true), comments.findSince("octo/pull", Instant.EPOCH).map { it.isPullRequest })
+        assertEquals(listOf(false, true), comments.findSince(RepositoryRef("octo/pull"), Instant.EPOCH).map { it.isPullRequest })
 
-        val now: Instant = comments.currentTime("octo/pull")
+        val now: Instant = comments.currentTime(RepositoryRef("octo/pull"))
         assertTrue(Duration.between(now, Instant.now()).abs() < Duration.ofSeconds(5), "$now")
     }
 
@@ -94,14 +94,14 @@ class HttpIssueCommentsTest {
     @DisplayName("100개가 넘는 댓글에서도 표시를 찾고, 댓글을 단다. 거절하면 예외다")
     fun writes() {
         answers = List(100) { comment("c$it", number = 3) } + comment("last", number = 3, body = "<!-- ade:cmt_1 -->\\n답")
-        assertTrue(comments.contains("octo/sample", 3, "<!-- ade:cmt_1 -->"))
-        assertFalse(comments.contains("octo/sample", 3, "<!-- ade:cmt_2 -->"))
+        assertTrue(comments.contains(SAMPLE, 3, "<!-- ade:cmt_1 -->"))
+        assertFalse(comments.contains(SAMPLE, 3, "<!-- ade:cmt_2 -->"))
 
-        comments.write("octo/sample", 3, "답")
+        comments.write(SAMPLE, 3, "답")
         assertEquals("""/repos/octo/sample/issues/3/comments {"body":"답"}""", requests.last())
 
         writeStatus = 403
-        assertThrows(IllegalStateException::class.java) { comments.write("octo/sample", 3, "답") }
+        assertThrows(IllegalStateException::class.java) { comments.write(SAMPLE, 3, "답") }
     }
 
     private fun comment(url: String, number: Int, body: String = "댓글", user: String = """{"login":"octo"}""", association: String = "OWNER", updatedAt: String = "2026-01-01T00:02:00Z"): String =
