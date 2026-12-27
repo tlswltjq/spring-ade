@@ -70,6 +70,8 @@ dependencies {
     // agent에게 보여 줄 글에서 화면에 보이지 않는 HTML 주석을 찾는다. Spring Boot BOM 밖이라 버전을 직접 적는다.
     implementation("org.commonmark:commonmark:0.33.0")
     implementation("org.commonmark:commonmark-ext-footnotes:0.33.0")
+    // agent의 글을 화면에 그릴 때 표를 읽는다(api/ui의 Markdown). agent에 넘길 글에는 쓰지 않는다(VisibleText).
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
 
     testImplementation(demo.output)
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
