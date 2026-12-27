@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('옛 기록 옮기기', false, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Migrate records', false, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.MigrationPage"*/-->
 <main>
-  <p class="crumb"><a id="projects" href="/ui/projects">프로젝트</a></p>
-  <h1>옛 기록 옮기기</h1>
+  <p class="crumb"><a id="projects" href="/ui/projects">Projects</a></p>
+  <h1>Migrate records</h1>
   <p>저장소를 설정 파일에 적어 쓰던 때의 기록입니다. 프로젝트로 옮기기 전에는 볼 수만 있습니다.</p>
   <p class="alert" role="alert" th:if="${error != null}" th:text="${error}">이유</p>
 
@@ -15,7 +15,7 @@
     <ul th:unless="${page.preview.notices.isEmpty()}"><li th:each="notice : ${page.preview.notices}" th:text="${notice}">이름이 다릅니다.</li></ul>
     <form method="post" th:if="${page.preview.problems.isEmpty()}" th:action="@{/ui/migration}" data-permanent>
       <input type="hidden" name="name" th:value="${page.preview.name}"><input type="hidden" name="project" th:value="${page.preview.projectId}">
-      <button id="apply" class="primary">옮기기</button> <span class="muted">되돌릴 수 없습니다.</span>
+      <button id="apply" class="primary">Migrate</button> <span class="muted">되돌릴 수 없습니다.</span>
     </form>
   </section>
 
@@ -28,9 +28,9 @@
         <p th:text="${record.summary}">작업 1개</p>
         <form method="get" action="/ui/migration" th:unless="${page.projects.isEmpty()}">
           <input type="hidden" name="name" th:value="${record.name}">
-          <label th:for="|project-${row.index}|">옮길 프로젝트</label>
+          <label th:for="|project-${row.index}|">Project</label>
           <select name="project" th:id="|project-${row.index}|"><option th:each="project : ${page.projects}" th:value="${project.id}" th:text="${project.name}" th:selected="${project.name == record.name}">octo/new</option></select>
-          <button th:id="|preview-${row.index}|">미리 보기</button>
+          <button th:id="|preview-${row.index}|">Preview</button>
         </form>
       </li>
     </ul>

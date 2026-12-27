@@ -95,9 +95,9 @@ class IssueWorkLink(
     val badge: Badge,
 ) {
     companion object {
-        fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, listOfNotNull("작업", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(status, summary.pullRequest?.state)) }
+        fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, listOfNotNull("Task", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(status, summary.pullRequest?.state)) }
 
-        fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "분석", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided)) }
+        fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "Analysis", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided)) }
     }
 }
 
@@ -126,7 +126,7 @@ class ProjectIssuePage(
                 head = ProjectHead.of(project, ProjectSection.ISSUES, site),
                 number = found.number,
                 title = found.issue?.title,
-                badge = found.issue?.let { if (it.isOpen) Badge("열려 있음", "good") else Badge("닫힘", "plain") },
+                badge = found.issue?.let { if (it.isOpen) Badge("Open", "good") else Badge("Closed", "plain") },
                 author = found.issue?.author?.login,
                 updated = found.issue?.let { times.moment(it.updatedAt) },
                 issueHref = site.issue(project.repository.name, found.number),
@@ -135,10 +135,10 @@ class ProjectIssuePage(
                     blocked = blockedOf(found, found.taskReadiness, "작업"),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
                     detailed = found.taskReadiness.defaultAgent.let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true,
-                    priors = listOf(Choice("", "기다리지 않음", input.task?.after.isNullOrEmpty())) +
+                    priors = listOf(Choice("", "None", input.task?.after.isNullOrEmpty())) +
                         found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) } +
                         // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
-                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (끝났거나 멈춤)", true) }),
+                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (끝났거나 실패)", true) }),
                     form = input.task ?: TaskInput(),
                     unsent = input.task != null,
                     key = input.key,
@@ -166,10 +166,10 @@ class ProjectIssuePage(
 
         private fun agentsOf(readiness: WorkReadiness, chosen: String?): List<Choice> {
             val selected: String? = chosen?.takeIf { it.isNotEmpty() } ?: readiness.defaultAgent
-            return (if (selected == null) listOf(Choice("", "고르기", true)) else emptyList()) +
-                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (기본)" else it, it == selected) } +
+            return (if (selected == null) listOf(Choice("", "Select", true)) else emptyList()) +
+                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (default)" else it, it == selected) } +
                 // 고른 것이 없어졌어도 말없이 기본으로 바꾸지 않는다.
-                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (등록되지 않음)", true) })
+                listOfNotNull(selected?.takeIf { it !in readiness.agents }?.let { Choice(it, "$it (not registered)", true) })
         }
 
         private fun labelOf(summary: TaskSummary): String = with(summary.task) { listOfNotNull("#$issueNumber", summary.title, scope).joinToString(" ") }

@@ -15,6 +15,8 @@ class TaskListPage(
     val repos: List<RepoRow>,
     // 고른 저장소. 없으면 모든 저장소다.
     val repo: String?,
+    // 고른 단계. 저장소를 바꿔도 이어서 거른다.
+    val stage: String?,
     val stages: List<StageTab>,
     val tasks: List<TaskRow>,
     // 없으면 처음이거나 마지막 쪽이다.
@@ -32,10 +34,11 @@ class TaskListPage(
             val total: Int = count(filter.repo, filter.stage)
             return TaskListPage(
                 repos = board.repos.map { repo ->
-                    RepoRow(repo, href(repo, null), repo == filter.repo, OPEN_STAGES.map { StageCell(it.label, it.tone, count(repo, it), href(repo, it)) })
+                    RepoRow(repo, href(repo, null), repo == filter.repo, OPEN_STAGES.map { StageCell(it.key, it.label, it.tone, count(repo, it), href(repo, it)) })
                 },
                 repo = filter.repo,
-                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.label ?: "전체", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
+                stage = filter.stage?.name,
+                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "All", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
                 tasks = board.tasks.map { TaskRow.of(it, site, times) },
                 previousHref = if (filter.page > 0) href(filter.repo, filter.stage, filter.page) else null,
                 nextHref = if ((filter.page + 1L) * TaskBoard.PAGE_SIZE < total) href(filter.repo, filter.stage, filter.page + 2) else null,
@@ -63,6 +66,8 @@ class RepoRow(
 )
 
 class StageCell(
+    // 화면의 id에 쓴다.
+    val key: String,
     val label: String,
     val tone: String,
     val count: Int,
@@ -70,6 +75,7 @@ class StageCell(
 )
 
 class StageTab(
+    val key: String,
     val label: String,
     val count: Int,
     val href: String,
@@ -79,6 +85,8 @@ class StageTab(
 class TaskRow(
     val id: String,
     val repo: String,
+    // 프로젝트의 것이 아니면 없다.
+    val projectId: String?,
     val issue: Int,
     // 이슈의 제목. 모르면 없다.
     val title: String?,
@@ -87,7 +95,7 @@ class TaskRow(
     val instruction: String?,
     val agent: String?,
     val badge: Badge,
-    // 상태에 덧붙일 말. 예: 취소하는 중.
+    // 상태에 덧붙일 말. 예: Canceling.
     val note: String?,
     val pullRequest: PullRequestLink?,
     val updated: Moment,
@@ -97,6 +105,7 @@ class TaskRow(
             TaskRow(
                 id = id.value,
                 repo = repo,
+                projectId = projectId?.value,
                 issue = issueNumber,
                 title = summary.title.takeIf { showsTitle },
                 scope = scope,
@@ -110,10 +119,10 @@ class TaskRow(
         }
 
         private fun noteOf(task: Task, blocker: PriorTask?): String? = when {
-            task.cancelRequested -> "취소하는 중"
-            blocker != null -> if (blocker.isStopped) "멈춤: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
+            task.cancelRequested -> "Canceling"
+            blocker != null -> if (blocker.isStopped) "Stuck: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
             task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
-            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR 고치기"
+            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR follow-up"
             else -> null
         }
     }

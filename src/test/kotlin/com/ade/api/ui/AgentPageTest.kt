@@ -70,28 +70,28 @@ class AgentPageTest(
         assertEquals(200, page.response.statusCode())
         assertEquals(listOf("kotlin-backend", "spare"), page.lines.filter { it == "kotlin-backend" || it == "spare" })
         assertTrue("<b>역할</b>" in page.lines)
-        assertTrue("모델 some-model" in page.lines)
-        assertTrue("버전 2 , 방금" in page.lines)
-        assertTrue("자원 차례대로 claude-main, anthropic-key 쓸 수 없으면 kotlin-backend에 넘김" in page.lines, page.text)
+        assertTrue("Model some-model" in page.lines)
+        assertTrue("Version v2 , 방금" in page.lines)
+        assertTrue("Resource claude-main → anthropic-key Fallback: kotlin-backend" in page.lines, page.text)
         assertFalse("기본 에이전트(kotlin-backend)를 아직 등록하지 않아" in page.text)
         assertTrue("분석을 맡을 에이전트(analyst)를 아직 등록하지 않아" in page.text)
         registerAgent.execute(testAnalyst())
         with(client.get("/ui/agents")) {
             assertFalse("아직 등록하지 않아" in text)
-            assertTrue("analyst 기본 분석 에이전트 고치기" in text.replace('\n', ' '), text)
+            assertTrue("analyst Analysis default Edit" in text.replace('\n', ' '), text)
         }
 
-        assertEquals("5시간 한도 31% 씀 / 2시간 뒤 초기화, 방금 읽음", meter(page, "5시간"))
-        assertEquals("7일 한도 99% 씀 / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))
-        assertEquals("예산 $100.00 $60.00 씀 / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음", meter(page, "예산 $100"))
-        assertTrue("실행 중 1 / 5" in page.lines)
-        assertTrue("쓰는 기간 2100-12-31까지" in page.lines)
+        assertEquals("5-hour limit 31% used / 2시간 뒤 초기화, 방금 읽음", meter(page, "5-hour"))
+        assertEquals("7-day limit 99% used / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7-day"))
+        assertEquals("Budget $100.00 $60.00 used / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음", meter(page, "Budget $100"))
+        assertTrue("Running 1 / 5" in page.lines)
+        assertTrue("Expires 2100-12-31" in page.lines)
         // 두 한도 가운데 늦게 초기화되는 것을 기다린다(ResourceChooser).
         assertTrue("한도를 거의 다 써 초기화를 기다립니다. 2일 뒤에 다시 봅니다." in page.lines)
 
         // 남은 예산이 35달러면 한 번에 상한의 1.2배인 36달러를 잡지 못한다.
         registerAgent.execute(testAgent(name = "big", resource = "anthropic-key", budgetUsd = BigDecimal(30)))
-        assertEquals("예산 $100.00 $60.00 씀 / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음. 한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "예산 $100"))
+        assertEquals("Budget $100.00 $60.00 used / 실행 중인 일이 $5.00을 잡아 둠. $35.00 남음. 한 번에 금액 상한의 1.2배를 잡으므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "Budget $100"))
         listOf("test-credential", "test-api-key").forEach { assertFalse(it in page.html) }
     }
 
@@ -126,11 +126,11 @@ class AgentPageTest(
         listOf(
             arrayOf("name" to "backend", "resources" to "claude-main") to "400 이미 있는 이름입니다.",
             arrayOf("name" to "new", "resources" to "none") to "422 등록하지 않은 자원",
-            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 시간 상한은 분 단위의 정수로 적습니다.",
+            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 Timeout은 분 단위의 정수로 적습니다.",
             arrayOf("name" to "New", "resources" to "claude-main") to "400 에이전트의 이름이 올바르지 않습니다.",
             arrayOf("name" to "new", "resources" to "") to "400 고정이면 자원을 하나만 적습니다.",
             arrayOf("name" to "new", "resources" to "claude-main", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
-            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(금액 상한의 1.2배)보다",
+            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 잡아 두는 금액(Budget의 1.2배)보다",
             arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원을 고르는 방식이",
         ).forEach { (values, expected) ->
             val page: Page = post("/ui/agents/new", *values, *input.filter { (name, _) -> values.none { it.first == name } }.toTypedArray())

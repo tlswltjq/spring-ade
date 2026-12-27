@@ -129,7 +129,7 @@ enum class ErrorCode(
     RECORD_NOT_MIGRATED("ADE-041", HttpStatus.CONFLICT, "프로젝트로 옮기지 않은 기록은 볼 수만 있습니다. 먼저 프로젝트로 옮겨 주세요."),
     // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
     MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
-    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. Preview에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
     WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
     // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
     WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),

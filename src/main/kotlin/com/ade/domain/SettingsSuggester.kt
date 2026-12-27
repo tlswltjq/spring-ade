@@ -142,7 +142,7 @@ class SettingsSuggester(
         val java: Int? = tree.read(pom)?.let(POM_JAVA::find)?.groupValues?.get(1)?.toInt()?.takeIf { it > DEFAULT_JAVA }
         val jdk: List<Tool> = listOfNotNull(java?.let { javaOf(it, listOf("java-$it")) })
         if ("mvnw" in files) return Build("./mvnw -B test", jdk, "mvnw가 있어 Maven으로 테스트합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
-        return Build("mvn -B test", jdk + MAVEN, "pom.xml이 있어 Maven으로 테스트합니다. mvnw가 없어 실행 환경에 Maven이 있어야 합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
+        return Build("mvn -B test", jdk + MAVEN, "pom.xml이 있어 Maven으로 테스트합니다. mvnw가 없어 Setup profile에 Maven이 있어야 합니다. ${jdkNote(java)}", java ?: DEFAULT_JAVA)
     }
 
     // Gradle은 기본 JDK로 돌고 toolchain만 그 버전을 쓰는 환경. 다른 버전을 쓰는 빌드와 함께 돌 수 있다. 낮은 버전에는 앞에 두지 않는다. 옛 Gradle은 JDK 21에서 돌지 못한다.
@@ -198,7 +198,7 @@ class SettingsSuggester(
         val names: String = tools.joinToString { it.name }
         val matched: List<String> = setupProfiles.configured.filter { (name, runtime) -> tools.all { it.pattern.containsMatchIn("$name\n${runtime.setup.orEmpty()}") } }.keys.toList()
         if (matched.size > 1) {
-            notes += "${names}에 맞는 실행 환경이 여럿입니다. 하나를 골라 주세요: ${matched.joinToString()}"
+            notes += "${names}에 맞는 Setup profile이 여럿입니다. 하나를 골라 주세요: ${matched.joinToString()}"
             return null
         }
         val found: String? = matched.singleOrNull() ?: joinProfiles(tools, isJavaMixed = builds.mapNotNull { it.java }.distinct().size > 1)

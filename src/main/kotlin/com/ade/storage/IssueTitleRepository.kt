@@ -23,12 +23,13 @@ class IssueTitleRepository(
             .param("key", repository.key).param("numbers", numbers)
             .query { row, _ -> row.getInt("issue_number") to row.getString("title") }.list().toMap()
 
-    // 작업을 맡겼는데 제목을 모르는 이슈. 아직 읽지 않은 것부터, 그 안에서는 번호가 큰 것부터다. 찾지 못했던 것은 retryBefore보다 먼저 찾아본 것만 다시 찾는다.
+    // 작업이나 분석을 맡겼는데 제목을 모르는 이슈. 아직 읽지 않은 것부터, 그 안에서는 번호가 큰 것부터다. 찾지 못했던 것은 retryBefore보다 먼저 찾아본 것만 다시 찾는다.
     fun findUnknown(repository: RepositoryRef, retryBefore: Instant, size: Int): List<Int> = jdbcClient.sql(
         """
-        select t.issue_number from task t left join issue_title i on i.repo_key = t.repo_key and i.issue_number = t.issue_number
-         where t.repo_key = :key and (i.issue_number is null or (i.title is null and i.read_at < :retryBefore))
-         group by t.issue_number, i.read_at
+        select t.issue_number
+          from (select repo_key, issue_number from task where repo_key = :key union select repo_key, issue_number from analysis where repo_key = :key) t
+          left join issue_title i on i.repo_key = t.repo_key and i.issue_number = t.issue_number
+         where i.issue_number is null or (i.title is null and i.read_at < :retryBefore)
          order by i.read_at is null desc, t.issue_number desc limit :size
         """,
     ).param("key", repository.key).param("retryBefore", retryBefore.toDateTime()).param("size", size).query(Int::class.java).list().filterNotNull()

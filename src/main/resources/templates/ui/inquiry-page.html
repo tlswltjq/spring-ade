@@ -6,8 +6,8 @@
   <p class="crumb"><a id="repo" th:text="${inquiry.repo}" th:href="${inquiry.issueHref ?: '/ui/tasks'}">owner/name</a></p>
   <div class="title">
     <h1 th:text="${inquiry.label}">Q12</h1>
-    <a id="issue" th:if="${inquiry.issue != null}" th:href="${inquiry.issueHref}" target="_blank" rel="noreferrer" th:text="|GitHub의 #${inquiry.issue}|">GitHub의 #12</a>
-    <a id="task" th:if="${inquiry.taskHref != null}" th:href="${inquiry.taskHref}">물은 작업 보기</a>
+    <a id="issue" th:if="${inquiry.issue != null}" th:href="${inquiry.issueHref}" target="_blank" rel="noreferrer" th:text="|GitHub #${inquiry.issue}|">GitHub #12</a>
+    <a id="task" th:if="${inquiry.taskHref != null}" th:href="${inquiry.taskHref}">View task</a>
   </div>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
   <th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block>
