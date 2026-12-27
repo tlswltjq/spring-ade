@@ -40,15 +40,15 @@ class SettingsSuggester(
         val name: String,
         // 서버의 설정에 적은 환경의 이름이나 명령에서 찾을 것.
         val pattern: Regex,
-        // 서버에 들어 있는 환경의 이름(BuiltInSetups). 없으면 서버의 설정에 적어야 한다.
-        val builtIn: String?,
+        // 그것만 설치하는 환경의 이름. 서버에 들어 있거나(BuiltInSetups) 설정에 같은 이름으로 적은 것이다. 없으면 서버의 설정에 적어야 한다.
+        val profile: String?,
     )
 
     private fun findGradle(snapshot: RepositorySnapshot, files: Map<String, RepositoryEntry>): Build? = when {
         "gradlew" in files -> {
             // toolchain에 적은 버전은 바로 그 JDK가 있어야 한다. 받아 오는 주소는 열려 있지 않다.
             val java: Int? = GRADLE_FILES.firstNotNullOfOrNull { files[it]?.let { file -> read(snapshot, file) }?.let(TOOLCHAIN::find) }?.groupValues?.get(1)?.toInt()
-            Build("./gradlew test", listOfNotNull(java?.takeIf { it != DEFAULT_JAVA }?.let(::javaOf)), listOf("gradlew가 있어 Gradle로 테스트합니다. ${jdkNote(java)}"))
+            Build("./gradlew test", listOfNotNull(java?.takeIf { it != DEFAULT_JAVA }?.let { javaOf(it, listOf("gradle-java-$it", "java-$it")) }), listOf("gradlew가 있어 Gradle로 테스트합니다. ${jdkNote(java)}"))
         }
         GRADLE_FILES.any { it in files } -> Build(command = null, emptyList(), listOf("Gradle의 빌드 파일은 있는데 gradlew가 없습니다. 저장소에 Gradle wrapper를 더해 주세요."))
         else -> null
@@ -58,12 +58,13 @@ class SettingsSuggester(
         val pom: RepositoryEntry = files["pom.xml"] ?: return null
         // 낮은 버전은 JDK 21로도 compile한다.
         val java: Int? = read(snapshot, pom)?.let(POM_JAVA::find)?.groupValues?.get(1)?.toInt()?.takeIf { it > DEFAULT_JAVA }
-        val jdk: List<Tool> = listOfNotNull(java?.let(::javaOf))
+        val jdk: List<Tool> = listOfNotNull(java?.let { javaOf(it, listOf("java-$it")) })
         if ("mvnw" in files) return Build("./mvnw -B test", jdk, listOf("mvnw가 있어 Maven으로 테스트합니다. ${jdkNote(java)}"))
         return Build("mvn -B test", jdk + MAVEN, listOf("pom.xml이 있어 Maven으로 테스트합니다. mvnw가 없어 실행 환경에 Maven이 있어야 합니다. ${jdkNote(java)}"))
     }
 
-    private fun javaOf(version: Int) = Tool("Java $version", Regex("java[@-](temurin-)?$version(?![0-9])", RegexOption.IGNORE_CASE), "java-$version".takeIf { it in setupProfiles.all })
+    // profiles는 앞의 것부터 서버에 있는지 본다.
+    private fun javaOf(version: Int, profiles: List<String>) = Tool("Java $version", Regex("java[@-](temurin-)?$version(?![0-9])", RegexOption.IGNORE_CASE), profiles.find { it in setupProfiles.all })
 
     private fun jdkNote(java: Int?): String = if (java == null || java == DEFAULT_JAVA) "기본 환경의 JDK ${DEFAULT_JAVA}을 씁니다." else "빌드 파일에 적힌 Java $java 버전이 필요합니다."
 
@@ -115,7 +116,7 @@ class SettingsSuggester(
             notes += "${names}에 맞는 실행 환경이 여럿입니다. 하나를 골라 주세요: ${matched.joinToString()}"
             return null
         }
-        val found: String? = matched.singleOrNull() ?: tools.map { it.builtIn }.takeIf { null !in it }?.let { setupProfiles.join(it.filterNotNull()) }
+        val found: String? = matched.singleOrNull() ?: tools.map { it.profile }.takeIf { null !in it }?.let { setupProfiles.join(it.filterNotNull()) }?.takeIf { setupProfiles.find(it) != null }
         notes += if (found != null) "$names 환경은 서버가 설치합니다: $found" else "$names 환경이 서버에 없습니다. 서버의 설정(ade.setup-profiles)에 더한 뒤 골라 주세요."
         return found
     }

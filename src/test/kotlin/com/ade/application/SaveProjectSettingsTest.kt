@@ -45,7 +45,7 @@ class SaveProjectSettingsTest(
         assertEquals("2 mise use --global node@24 [registry.npmjs.org]", "${saved.number} ${saved.runtime.setup} ${saved.runtime.allowedHosts}")
         val setup = getProjectSetup.execute(viewer, project.id)
         assertEquals("READY ${project.activeRevisionId} ${saved.id} null", "${setup.project.state} ${setup.active?.id} ${setup.latest?.id} ${setup.verification}")
-        assertEquals(listOf("node-24", "other-image", "python-3.14", "go-1.25", "java-17", "java-25", "maven-3.9"), setup.profiles.keys.toList())
+        assertEquals(listOf("node-24", "other-image", "python-3.14", "go-1.25", "java-17", "java-25", "gradle-java-25", "maven-3.9"), setup.profiles.keys.toList())
         assertEquals("[kotlin-backend] [analyst]", "${setup.taskAgents} ${setup.analysisAgents}")
         assertEquals(project.version + 1, setup.project.version)
     }
@@ -104,6 +104,7 @@ class SaveProjectSettingsTest(
         assertEquals("maven-3.9 mvn -B test", suggest("pom.xml" to "<java.version>17</java.version>"))
         assertEquals("java-25+maven-3.9 mvn -B test", suggest("pom.xml" to "<java.version>25</java.version>"))
         assertEquals("java-17 ./gradlew test", suggest("gradlew" to "", "build.gradle" to "java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }"))
+        assertEquals("gradle-java-25 ./gradlew test", suggest("gradlew" to "", "build.gradle" to "JavaLanguageVersion.of(25)"))
         assertEquals("null ./gradlew test", suggest("gradlew" to "", "build.gradle.kts" to "kotlin { jvmToolchain(21) }"))
         assertEquals("node-24 npm ci\nnpm run test", suggest("package.json" to """{"scripts":{"test":"vitest"}}""", "package-lock.json" to "{}"))
         assertEquals("node-24 pnpm install --frozen-lockfile\npnpm run build", suggest("package.json" to """{"scripts":{"test":"echo \"Error: no test specified\" && exit 1","build":"vite"}}""", "pnpm-lock.yaml" to ""))

@@ -3,8 +3,11 @@ package com.ade.preflight
 import com.ade.AdeConfiguration
 import com.ade.domain.AdeMode
 import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentWork
-import com.ade.domain.ResourceType
+import com.ade.domain.ModelPrices
+import com.ade.domain.StarterAgents
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
@@ -70,7 +73,7 @@ class DatabaseCheck(
             when (workOf(connection, name)) {
                 AgentWork.TASK -> ok("기본 에이전트가 등록되어 있습니다: $name")
                 AgentWork.ANALYSIS -> warn("기본 에이전트가 이슈 분석을 맡는 것입니다: $name. 작업이 접수되지 않습니다.", "ade.default-agent에 실행기가 SPRING_AI가 아닌 에이전트를 적습니다.")
-                null -> if (registersItself) ok("기본 에이전트는 서버를 켤 때 등록합니다: $name") else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
+                null -> if (registersItself) starter("기본 에이전트", name, StarterAgents::forTask) else warn("기본 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 작업이 접수되지 않습니다.", REGISTER)
             }
         }
 
@@ -79,8 +82,22 @@ class DatabaseCheck(
         return when (workOf(connection, name)) {
             AgentWork.ANALYSIS -> ok("분석을 맡을 에이전트가 등록되어 있습니다: $name")
             AgentWork.TASK -> warn("분석을 맡을 에이전트가 작업을 맡는 것입니다: $name. 이슈의 댓글로 분석할 수 없습니다.", "ade.default-analyst에 실행기가 SPRING_AI인 에이전트를 적습니다.")
-            null -> if (registersItself && settings.properties.resources.any { it.type == ResourceType.ANTHROPIC_API_KEY }) ok("분석을 맡을 에이전트는 서버를 켤 때 등록합니다: $name") else warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
+            null -> if (registersItself) starter("분석을 맡을 에이전트", name, StarterAgents::forAnalysis) else warn("분석을 맡을 에이전트가 아직 등록되지 않았습니다: $name. 등록할 때까지 이슈의 댓글로 분석할 수 없습니다.", REGISTER)
         }
+    }
+
+    // 서버를 켤 때 등록할 것. 맞는 자원과 가격이 있는지 등록할 때(AgentRegistrar)와 같게 본다.
+    private fun starter(label: String, name: String, choicesFor: (String) -> List<AgentProfile>): Finding {
+        val canRegister: Boolean = try {
+            val resources: AgentResources = AdeConfiguration().agentResources(settings.properties)
+            val prices: ModelPrices = AdeConfiguration().modelPrices(settings.properties)
+            choicesFor(name).any { agent -> (!agent.executor.pricedByServer || prices.find(agent.model) != null) && resources.all.any { it.type in agent.executor.resourceTypes && it.affords(agent) } }
+        } catch (e: IllegalArgumentException) {
+            // 이름이나 자원의 설정이 틀렸다.
+            false
+        }
+        return if (canRegister) ok("$label: 서버를 켤 때 등록합니다: $name")
+        else warn("$label: 서버가 등록할 수 없습니다: $name. 등록할 때까지 그 일을 맡지 않습니다.", "맞는 자원이 있는지, budget-usd가 상한(작업 5달러, 분석 1달러)의 1.2배보다 큰지 확인합니다. 아니면 상한을 낮춘 에이전트를 화면에서 등록합니다.")
     }
 
     // 그 에이전트가 맡는 일. 등록되어 있지 않으면 null이다.

@@ -15,6 +15,8 @@ object BuiltInSetups {
         "go-1.25" to AgentRuntime(image, "mise use --global go@1.25", DEFAULT_HOSTS + setOf("proxy.golang.org", "sum.golang.org")),
         "java-17" to AgentRuntime(image, "mise use --global java@temurin-17"),
         "java-25" to AgentRuntime(image, "mise use --global java@temurin-25"),
+        // Gradle은 JDK 21로 돌고 toolchain만 Java 25를 쓴다. Gradle 8은 Java 25에서 돌지 못한다.
+        "gradle-java-25" to AgentRuntime(image, "mise install java@temurin-25\nmkdir -p /usr/lib/jvm\nln -s \"$(mise where java@temurin-25)\" /usr/lib/jvm/25"),
         "maven-3.9" to AgentRuntime(image, "mise use --global maven@3.9.11"),
     )
 

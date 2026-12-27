@@ -29,7 +29,13 @@ class AgentForm(
 
     // 비운 것은 API에서 적지 않은 것과 같다. 기본값과 값의 규칙은 AgentRequest와 AgentProfile에 있다.
     // current는 고치는 에이전트의 지금 값이다. 역할을 고치지 않았으면 그대로 쓴다.
-    fun toRequest(current: AgentProfile?): AgentRequest = AgentRequest(
+    fun toRequest(current: AgentProfile?): AgentRequest {
+        // 모델을 채워 두므로 실행기만 바꾸고 보낼 수 있다. 다른 회사의 모델로 등록하면 맡은 작업이 모두 실패한다.
+        if (executor == AgentExecutor.CODEX_CLI.name && model.trim().startsWith("claude")) throw InvalidAgentRequestException("Codex에 맞는 모델을 적습니다. 예: gpt-6.2-sol")
+        return read(current)
+    }
+
+    private fun read(current: AgentProfile?) = AgentRequest(
         executor = written(executor)?.let { value -> AgentExecutor.entries.find { it.name == value } ?: throw InvalidAgentRequestException("실행기가 올바르지 않습니다.") },
         model = written(model),
         role = if (current != null && fromTextarea(role) == fromTextarea(current.role)) current.role else fromTextarea(role),

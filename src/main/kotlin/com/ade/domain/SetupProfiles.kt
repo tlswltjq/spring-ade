@@ -6,7 +6,7 @@ class SetupProfiles(
     // 고르지 않았을 때의 환경.
     val default: AgentRuntime,
     val configured: Map<String, AgentRuntime>,
-    private val builtIn: Map<String, AgentRuntime> = emptyMap(),
+    builtIn: Map<String, AgentRuntime> = emptyMap(),
 ) {
     init {
         // table의 column에 맞춘다.
@@ -16,15 +16,15 @@ class SetupProfiles(
     // 이름이 같으면 설정에 적은 것을 쓴다.
     val all: Map<String, AgentRuntime> = configured + (builtIn - configured.keys)
 
-    // 없는 이름이면 null이다. 들어 있는 것은 java-17+node-24처럼 이어 적으면 모두 설치한다.
+    // 없는 이름이면 null이다. java-17+node-24처럼 이어 적으면 모두 설치한다. image가 서로 다르면 함께 쓸 수 없다.
     fun find(name: String?): AgentRuntime? = when {
         name == null -> default
         name in all -> all[name]
         name.length > MAX_NAME_LENGTH || JOIN !in name -> null
-        else -> BuiltInSetups.join(name.split(JOIN).map { builtIn[it] ?: return null })
+        else -> name.split(JOIN).map { all[it] ?: return null }.takeIf { runtimes -> runtimes.distinctBy { it.image }.size == 1 }?.let { BuiltInSetups.join(it) }
     }
 
-    // 들어 있는 것을 함께 쓸 때의 이름.
+    // 함께 쓸 때의 이름.
     fun join(names: List<String>): String = names.joinToString(JOIN)
 
     companion object {

@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.AgentRuntime
+import com.ade.domain.BuiltInSetups
 import com.ade.domain.CancelSignal
 import com.ade.domain.CheckRun
 import com.ade.domain.ResourceCredentials
@@ -111,6 +112,13 @@ class DockerEnvironmentsTest(
         val output: String = run(runtime, version)
         assertTrue(output.startsWith("17."), output)
         assertEquals("maven-help-plugin\nOK", run(runtime, "ls ~/.downloads/maven/repository/org/apache/maven/plugins | grep help; curl -s --retry 20 --retry-connrefused --retry-delay 1 localhost:2375/_ping"))
+    }
+
+    @Test
+    @DisplayName("Gradle이 toolchain을 찾는 자리에 Java 25를 두고, 명령은 그대로 JDK 21로 돈다")
+    fun addsToolchain() {
+        val output: String = run(checkNotNull(BuiltInSetups.on("ade-agent")["gradle-java-25"]), "java -version 2>&1; /usr/lib/jvm/25/bin/java -version 2>&1")
+        assertEquals(listOf("21", "25"), Regex("version \"(\\d+)").findAll(output).map { it.groupValues[1] }.toList(), output)
     }
 
     @Test
