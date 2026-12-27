@@ -29,6 +29,11 @@ class ProjectGate(
     // 끊긴 일을 저절로 이어 가면 안 되는지.
     fun isBlocked(repository: RepositoryRef): Boolean = findHold(repository) == ProjectHold.BLOCKED
 
+    // 이 프로젝트에 작업을 접수하는 다른 트랜잭션이 끝나기를 기다린다. 서로 저장한 것을 못 보고 겹치는 작업을 함께 만들지 않게 한다. 다른 것을 잠그기 전에 부른다.
+    fun lockSubmissions(repository: RepositoryRef) {
+        if (mode == AdeMode.APP) repository.projectId?.let { projectRepository.lockSubmissions(it) }
+    }
+
     private fun lock(repository: RepositoryRef): ProjectStanding? = repository.projectId?.let { projectRepository.lockStanding(it) }
 }
 

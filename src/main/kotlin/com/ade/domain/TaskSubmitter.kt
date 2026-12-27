@@ -6,6 +6,8 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.springframework.stereotype.Component
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 // 작업을 접수한다. 같은 저장소, 이슈, 범위에 진행 중인 작업이 있으면 새로 만들지 않고 그 작업을 돌려준다.
@@ -22,12 +24,16 @@ class TaskSubmitter(
     private val goalGate: GoalGate,
     private val goalRepository: GoalRepository,
     private val clock: Clock,
-    private val transactionTemplate: TransactionTemplate,
+    transactionManager: PlatformTransactionManager,
 ) {
+    // 다른 접수를 기다린 뒤에는 그것이 저장한 것이 보여야 한다. 기본 격리 수준에서는 기다리기 전의 것이 보일 수 있다.
+    private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
+
     // before와 after는 작업의 저장과 한 트랜잭션에서, 그 앞과 뒤에 할 일이다. 여기서 예외가 나면 작업도 저장하지 않는다. 진행 중이던 작업을 돌려줄 때도 부른다.
+    // onCreated는 새로 저장했을 때만, 저장한 바로 뒤에 부른다.
     // 적은 Goal이 일을 맡지 않으면 GoalNotRunnableException이다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패하면 그 트랜잭션은 끝나고, 진행 중인 작업을 새로 읽어야 한다.
-    fun submit(order: TaskOrder, before: () -> Unit = {}, after: (Task) -> Unit = {}): Submission {
+    fun submit(order: TaskOrder, before: () -> Unit = {}, onCreated: (Task) -> Unit = {}, after: (Task) -> Unit = {}): Submission {
         // 나누는 작업(PLAN)만 Goal의 이슈로 접수한다.
         if (order.kind == TaskKind.CHANGE && goalRepository.isGoal(order.repository.ref, order.issueNumber)) throw GoalIssueException()
         if (order.after != null && !canFollow(order, order.after)) throw PriorTaskRejectedException()
@@ -58,10 +64,12 @@ class TaskSubmitter(
                     goalId = goalId,
                 )
                 transactionTemplate.executeWithoutResult {
+                    projectGate.lockSubmissions(order.repository.ref)
                     // 설정을 읽은 뒤에 멈추거나 막혔을 수 있다.
                     if (!projectGate.lockReady(order.repository.ref)) throw RepositoryNotAllowedException()
                     before()
                     taskRepository.append(task)
+                    onCreated(task)
                     after(task)
                     // 읽은 뒤에 Goal이 멈췄을 수 있다. after가 다른 작업을 잠글 수 있어, Goal은 맨 뒤에 잠근다.
                     if (goalId != null) requireOpen(goalId, order)

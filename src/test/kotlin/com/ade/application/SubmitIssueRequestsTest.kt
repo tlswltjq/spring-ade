@@ -8,8 +8,12 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
+import com.ade.domain.Mergeability
 import com.ade.domain.PostedComment
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.Submission
 import com.ade.domain.TargetRepository
@@ -57,7 +61,7 @@ class SubmitIssueRequestsTest(
 
     @BeforeEach
     fun watch() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "analysis_proposal", "analysis", "pull_request", "task_fix", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         workspaceManager.reset()
@@ -138,7 +142,7 @@ class SubmitIssueRequestsTest(
     }
 
     @Test
-    @DisplayName("연 PR을 고치는 중이면 맡지 않고 그렇게 답한다. 고치기가 끝난 뒤에 쓰면 새 작업이다")
+    @DisplayName("연 PR을 고치는 중이면 맡지 않고 그렇게 답한다. 고치기가 끝난 뒤에 따로 시키면 새 작업이다")
     fun refusesDuringFix() {
         post(1, "/ade", minute = 1)
         submitIssueRequests.execute()
@@ -147,7 +151,7 @@ class SubmitIssueRequestsTest(
         post(1, "/ade", minute = 2)
         submitIssueRequests.execute()
         jdbcClient.sql("update task set status = 'PR_OPENED'").update()
-        post(1, "/ade", minute = 3)
+        post(1, "/ade 별도 작업", minute = 3)
         repeat(2) { submitIssueRequests.execute() }
 
         sendReplies.execute()
@@ -156,6 +160,94 @@ class SubmitIssueRequestsTest(
         assertEquals(4, comments.written.size, comments.written.toString())
         assertTrue("고치는 중이다" in comments.written[2], comments.written[2])
         assertTrue("맡았다" in comments.written[3], comments.written[3])
+    }
+
+    @Test
+    @DisplayName("열린 PR이 있는 이슈에 다시 쓰면 맡지 않고, 그 PR에 쓰거나 따로 맡기는 법을 알린다. 첫 줄이 '/ade 별도 작업'이면 맡고 그 말은 지시에 넣지 않는다")
+    fun refusesOverlap() {
+        post(1, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        runNextTask.execute()
+        val number: String = rows("select pr_number from pull_request").single()
+        post(1, "/ade 문구도 바꾼다", minute = 2)
+        repeat(2) { submitIssueRequests.execute() }
+        assertEquals(listOf("1 PR_OPENED"), statuses())
+        val refusal: String = replies("맡지 못했다").single()
+        listOf("열린 PR #$number", "PR에 `/ade`로 시작하는 댓글", "`/ade 별도 작업`").forEach { assertTrue(it in refusal, refusal) }
+
+        post(1, "/ade 별도 작업\r\n문구도 바꾼다", minute = 3)
+        submitIssueRequests.execute()
+        assertEquals("문구도 바꾼다", rows("select instruction from task where status = 'QUEUED'").single())
+        assertEquals(2, replies("맡았다").size)
+    }
+
+    @Test
+    @DisplayName("PR을 병합하거나 닫고 서버가 알기 전에 쓴 댓글이면 GitHub에서 다시 읽고 맡는다. 닿지 않으면 거절하지 않고 나중에 다시 본다")
+    fun rechecksPullRequest() {
+        pullRequests.open = { "https://github.com/octo/sample/pull/${it.issueNumber}" }
+        listOf(1, 2).forEach { post(it, "/ade", minute = 1) }
+        submitIssueRequests.execute()
+        repeat(2) { runNextTask.execute() }
+        pullRequests.read = { throw GitHubUnavailableException("test") }
+        listOf(1, 2).forEach { post(it, "/ade 남은 것도 한다", minute = 2) }
+        submitIssueRequests.execute()
+        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+
+        pullRequests.read = {
+            val state: PullRequestState = if (it == 1) PullRequestState.MERGED else PullRequestState.CLOSED
+            PullRequestSnapshot(state, "c1", startedAt, endedAt = startedAt, updatedAt = startedAt, conflicted = false, baseBranch = "main", mergeability = Mergeability.READY)
+        }
+        repeat(2) { submitIssueRequests.execute() }
+        assertEquals(listOf("1 PR_OPENED", "1 QUEUED", "2 PR_OPENED", "2 QUEUED"), statuses())
+        assertEquals(listOf("CLOSED", "MERGED"), rows("select state from pull_request order by state"))
+        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+    }
+
+    @Test
+    @DisplayName("따로 맡긴 작업이 멈추면, 다른 일이 남아 있을 때는 그대로 하면 맡는 말로 다시 시키는 법을 알린다")
+    fun tellsHowToAskAgain() {
+        submitTask.execute("octo/sample", 1, "auth", null, null, null)
+        post(1, "/ade 별도 작업", minute = 1)
+        post(2, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        rows("select id from task where scope = ''").forEach { cancelTask.execute(TaskId(it)) }
+        val canceled: List<String> = rows("select concat(issue_number, ' ', body) from reply order by issue_number").filter { "취소했다" in it }
+        assertTrue("첫 줄에 `/ade 별도 작업`만 적은 댓글" in canceled[0] && canceled[1].endsWith("다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."), canceled.toString())
+
+        post(1, "/ade 별도 작업", minute = 2)
+        submitIssueRequests.execute()
+        assertEquals(1, rows("select id from task where issue_number = 1 and scope = '' and status = 'QUEUED'").size)
+    }
+
+    @Test
+    @DisplayName("병합된 PR은 막지 않는다. 범위를 나눠 진행 중인 작업, 도는 분석, 정하지 않은 제안은 막고 무엇인지 알린다")
+    fun refusesOnlyUnfinished() {
+        post(1, "/ade", minute = 1)
+        submitIssueRequests.execute()
+        runNextTask.execute()
+        merge(1)
+        post(1, "/ade 하나 더", minute = 2)
+        submitIssueRequests.execute()
+        assertEquals(listOf("1 PR_OPENED", "1 QUEUED"), statuses())
+        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+
+        val scoped: TaskId = submitTask.execute("octo/sample", 2, "auth", null, null, null).task.id
+        analysis("ana_running", issue = 3, status = "RUNNING")
+        analysis("ana_open", issue = 4, status = "SUCCEEDED", proposal = "auth")
+        listOf(2, 3, 4).forEach { post(it, "/ade", minute = 3) }
+        submitIssueRequests.execute()
+        val refusals: List<String> = replies("맡지 못했다")
+        assertEquals(3, refusals.size, refusals.toString())
+        listOf(scoped.value, "ana_running", "ana_open").forEachIndexed { index, id -> assertTrue(id in refusals[index], refusals[index]) }
+        assertTrue("모두 맡기거나 버리면" in refusals[2], refusals[2])
+        assertEquals(listOf("1 PR_OPENED", "1 QUEUED", "2 QUEUED"), statuses())
+
+        // 겹치는 그 작업 뒤에 시작하라고 시켰으면 이미 알고 시킨 것이다.
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 77, 'OPEN', 0, now(6))").param(scoped.value).update()
+        jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(scoped.value).update()
+        post(2, "/ade #77 뒤에", minute = 4)
+        submitIssueRequests.execute()
+        assertEquals(scoped.value, rows("select after_task_id from task where issue_number = 2 and scope = ''").single())
     }
 
     @Test
@@ -291,7 +383,7 @@ class SubmitIssueRequestsTest(
         runNextTask.execute()
         val first: String = rows("select after_task_id from task where issue_number = 2").single()
 
-        post(1, "/ade 하나 더", minute = 3)
+        post(1, "/ade 별도 작업\n하나 더", minute = 3)
         submitIssueRequests.execute()
         assertEquals(first, rows("select after_task_id from task where issue_number = 2").single())
 
@@ -389,6 +481,11 @@ class SubmitIssueRequestsTest(
     private fun post(issue: Int, body: String, minute: Long, updated: Long = minute, association: String = "OWNER", isPullRequest: Boolean = false) {
         val remark = Remark("url-${comments.posted.size}", IssueAuthor("octo", association), body, startedAt.plusSeconds(minute * 60))
         comments.posted += PostedComment(issue, isPullRequest, remark, startedAt.plusSeconds(updated * 60))
+    }
+
+    private fun analysis(id: String, issue: Int, status: String, proposal: String? = null) {
+        jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values (?, 'octo/sample', ?, 'kotlin-backend', ?, now(6))").params(id, issue, status).update()
+        if (proposal != null) jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) values (?, 1, ?, '고친다', '이유', '[]')").params(id, proposal).update()
     }
 
     private fun tasks(): List<String> = rows("select concat_ws('|', issue_number, if(scope = '', '-', scope), ifnull(instruction, '-'), agent_name, status) from task order by issue_number")

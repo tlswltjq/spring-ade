@@ -20,6 +20,7 @@ class ProjectWorkSubmitter(
     private val projectCatalog: ProjectCatalog,
     private val agentReader: AgentReader,
     private val taskSubmitter: TaskSubmitter,
+    private val workOverlaps: WorkOverlaps,
     private val taskSequencer: TaskSequencer,
     private val analysisSubmitter: AnalysisSubmitter,
     private val goalStarter: GoalStarter,
@@ -32,13 +33,15 @@ class ProjectWorkSubmitter(
 ) {
     fun submitTask(project: Project, key: SubmissionKey, request: ProjectTaskRequest): Submission = once(
         project, SubmissionAction.TASK, key,
+        // 본 것(acknowledged)은 맡길 내용이 아니라 넣지 않는다. 본 것이 달라도 같은 요청이다.
         payload = listOf(request.issueNumber.toString(), request.scope, request.instruction, request.agent, request.after?.value),
         load = { Submission(checkNotNull(taskRepository.find(TaskId(it))), created = false) },
         submit = { record ->
             val repository: TargetRepository = findReady(project)
             if (request.after != null && !projectWorkRepository.hasTask(project.id, request.after)) throw PriorTaskRejectedException()
             val agent: String = agentReader.resolveName(repository, request.agent ?: repository.agent)
-            taskSubmitter.submit(TaskOrder(repository, request.issueNumber, request.scope, request.instruction, agent, request.after), after = { task ->
+            val order = TaskOrder(repository, request.issueNumber, request.scope, request.instruction, agent, request.after)
+            taskSubmitter.submit(order, onCreated = { workOverlaps.requireSeen(it, request.acknowledged) }, after = { task ->
                 // 이슈의 댓글로 맡길 때와 같다(IssueRequestSubmitter). 이미 연 PR을 고치는 중이면 새로 시킨 것은 하지 않으므로 잇지 않고, 멈춘 작업을 기다리던 작업은 이것을 기다리게 한다.
                 if (task.fixNumber > 0) throw FixInProgressException()
                 record(task.id.value)
@@ -112,6 +115,8 @@ class ProjectTaskRequest(
     val agent: String?,
     // 먼저 끝나야 할 작업. 같은 프로젝트의 것이어야 한다.
     val after: TaskId?,
+    // 이 이슈에 이미 맡긴 일 가운데 사람이 보고도 맡기겠다고 한 것(WorkOverlap.mark). 겹치는 것이 여기에 없으면 WorkOverlapException이다.
+    val acknowledged: Set<String> = emptySet(),
 )
 
 // 요청마다 보내는 쪽이 정하는 값. 같은 요청을 다시 보낼 때는 같은 값을 쓴다(Idempotency-Key).

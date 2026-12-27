@@ -54,4 +54,28 @@ class RemarkTest {
         assertEquals(prior.orEmpty(), remark.priorNumbers.joinToString(","))
         assertEquals(instruction, remark.instruction)
     }
+
+    @ParameterizedTest
+    @DisplayName("첫 줄이 정확히 '/ade 별도 작업'일 때만 따로 맡기는 것이고, 그 말은 지시에 넣지 않는다")
+    // "~"는 줄바꿈이다.
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "/ade 별도 작업|true||''",
+            " /ade  별도  작업 ~화면만 고친다~API는 둔다|true||화면만 고친다~API는 둔다",
+            "/ade 별도 작업~~#12 뒤에~화면만 고친다|true|12|화면만 고친다",
+            "/ade 별도 작업을 만든다|false||별도 작업을 만든다",
+            "/ade 별도 작업 화면을 고친다|false||별도 작업 화면을 고친다",
+            "/ade~별도 작업|false||별도 작업",
+            "/ade 화면을 고친다~/ade 별도 작업|false||화면을 고친다~/ade 별도 작업",
+        ],
+    )
+    fun readsSeparate(body: String, separate: Boolean, prior: String?, instruction: String) {
+        listOf("\n", "\r\n").forEach { newline ->
+            val remark = Remark("url", IssueAuthor("octo", "OWNER"), body.replace("~", newline), Instant.EPOCH)
+            assertEquals(separate, remark.requestsSeparately)
+            assertEquals(prior.orEmpty(), remark.priorNumbers.joinToString(","))
+            assertEquals(instruction.replace("~", newline), remark.instruction)
+        }
+    }
 }
