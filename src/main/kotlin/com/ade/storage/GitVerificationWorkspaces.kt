@@ -8,10 +8,13 @@ import com.ade.domain.VerificationWorkspace
 import com.ade.domain.VerificationWorkspaces
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
-import org.springframework.util.FileSystemUtils
 
 // 저장소의 clone(GitClones)에서 확인마다 worktree를 만든다. 작업의 branch는 만들지 않는다.
 //   <root>/verifications/<확인 id>       확인의 worktree
@@ -23,11 +26,12 @@ class GitVerificationWorkspaces(
     private val clones: GitClones,
     workspaceRoot: WorkspaceRoot,
 ) : VerificationWorkspaces {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
     private val git: CommandLine = clones.git
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize().resolve("verifications")
 
     override fun prepare(id: VerificationId, repository: RepositoryRef, baseBranch: String): VerificationWorkspace = clones.locking(repository) {
-        FileSystemUtils.deleteRecursively(root)
+        cleanLeftovers()
         val fetched: String = clones.fetch(repository, baseBranch)
         val clone: Path = clones.path(repository)
         val commit: String = git.run(clone, "rev-parse", "--verify", "$fetched^{commit}").trim()
@@ -56,8 +60,29 @@ class GitVerificationWorkspaces(
 
     // 검증이 worktree의 .git을 바꿨을 수 있어 그 안에서 git을 실행하지 않는다. 폴더를 지우고 clone 쪽의 기록을 정리한다.
     override fun remove(id: VerificationId, repository: RepositoryRef) {
-        listOf(worktreePath(id), gitPath(id)).forEach { FileSystemUtils.deleteRecursively(it) }
+        listOf(worktreePath(id), gitPath(id)).forEach { delete(it) }
         clones.locking(repository) { if (Files.exists(clones.path(repository))) git.run(clones.path(repository), "worktree", "prune") }
+    }
+
+    // 서버가 멈췄거나 지우지 못해 남은 것. 이름이 확인마다 달라, 또 지우지 못해도 새 확인은 할 수 있다.
+    private fun cleanLeftovers() {
+        if (!Files.exists(root)) return
+        Files.newDirectoryStream(root).use { it.toList() }.forEach {
+            try {
+                delete(it)
+            } catch (e: IOException) {
+                log.warn("남은 확인의 작업 공간을 지우지 못했다: {}, {}", it, e.toString())
+            }
+        }
+    }
+
+    // 저장소의 명령이 쓰기 권한이 없는 폴더를 남길 수 있다(Go의 module cache 등). link는 따라가지 않는다.
+    private fun delete(path: Path) {
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            path.toFile().apply { setReadable(true); setWritable(true); setExecutable(true) }
+            Files.newDirectoryStream(path).use { it.toList() }.forEach { delete(it) }
+        }
+        Files.deleteIfExists(path)
     }
 
     private fun worktreePath(id: VerificationId): Path = root.resolve(id.value)

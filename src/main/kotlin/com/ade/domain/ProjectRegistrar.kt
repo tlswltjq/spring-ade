@@ -19,6 +19,7 @@ class ProjectRegistrar(
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
     private val projectMover: ProjectMover,
+    private val projectBlocker: ProjectBlocker,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -26,7 +27,10 @@ class ProjectRegistrar(
     fun register(viewer: Viewer, token: UserToken, installationId: Long, gitHubRepositoryId: Long): ProjectRegistration {
         val found: UserRepository? = installationReader.readRepositories(viewer, token, installationId).find { it.repository.id == gitHubRepositoryId }
         if (found == null || !found.isAdmin || installationRepository.find(installationId)?.status != InstallationStatus.ACTIVE) throw RepositoryNotRegistrableException()
-        requireMine(viewer, projectRepository.findByRepository(gitHubRepositoryId))
+        val existing: Project? = projectRepository.findByRepository(gitHubRepositoryId)
+        requireMine(viewer, existing)
+        // 저장소를 새 설치의 것으로 적기 전에 막는다(InstallationSynchronizer.blockMoved). 다시 확인해야 풀린다.
+        if (existing != null && existing.repository.installationId != installationId) projectBlocker.block(existing.id, InstallationSynchronizer.MOVED)
         return checkNotNull(transactionTemplate.execute { save(viewer, found.repository) })
     }
 

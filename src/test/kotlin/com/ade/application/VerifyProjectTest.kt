@@ -4,7 +4,9 @@ import com.ade.FakeVerificationWorkspaces
 import com.ade.ProjectAppTest
 import com.ade.domain.Check
 import com.ade.domain.CheckResult
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Project
+import com.ade.domain.ProjectBlocker
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectState
@@ -31,6 +33,7 @@ class VerifyProjectTest(
     @param:Autowired private val cancelVerification: CancelVerification,
     @param:Autowired private val finishInterruptedVerifications: FinishInterruptedVerifications,
     @param:Autowired private val activateProject: ActivateProject,
+    @param:Autowired private val projectBlocker: ProjectBlocker,
 ) : ProjectAppTest() {
     @Test
     @DisplayName("설정의 검증을 모든 폴더에서 실행하고, 통과하면 확인한 commit과 image를 적는다. 첫 확인이 끝나면 초안으로 돌아온다")
@@ -199,6 +202,34 @@ class VerifyProjectTest(
         assertEquals("BLOCKED CANCELED", describe(project, revision))
         assertEquals(emptyList<String>(), workspaces.prepared)
         assertNull(latestVerification(revision)?.startedAt)
+    }
+
+    @Test
+    @DisplayName("확인하는 중에 프로젝트가 막히면 그만두고, 늦게 나온 결과를 적지 않는다")
+    fun stopsWhenBlocked() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+        submit(project, revision)
+        workspaces.onPrepare = { projectBlocker.block(project.id, "이유") }
+
+        runNextVerification.execute()
+
+        assertEquals("BLOCKED CANCELED", describe(project, revision))
+        assertEquals("저장소를 볼 권한을 잃어 그만두었습니다.", latestVerification(revision)?.reason)
+        assertEquals(emptyList<String>(), checkRunner.ran)
+    }
+
+    @Test
+    @DisplayName("GitHub에 닿지 않아 확인하지 못했으면 그렇게 적는다")
+    fun tellsGitHubFailure() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+        submit(project, revision)
+        workspaces.onPrepare = { throw GitHubUnavailableException("닿지 않는다") }
+
+        runNextVerification.execute()
+
+        assertEquals("GitHub에 닿지 않거나 호출 한도에 걸려 그만두었습니다. 다시 맡겨 주세요.", latestVerification(revision)?.reason)
     }
 
     private fun describe(project: Project, revision: ProjectRevision): String = "${get(project).state} ${latestVerification(revision)?.status}"

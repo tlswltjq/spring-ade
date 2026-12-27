@@ -81,6 +81,20 @@ class RegisterProjectTest(
     }
 
     @Test
+    @DisplayName("다른 설치로 옮겨 간 저장소를 다시 등록하면, 일을 맡던 프로젝트를 막고 사람이 다시 확인하게 한다")
+    fun blocksMoved() {
+        val project: Project = createProject(ProjectState.READY)
+        val other: Long = viewer.gitHubUserId + 8_000_000
+        gitHub.install(other, "octo-org")
+        getInstallations.execute(viewer, token)
+        gitHub.add(GitHubRepository(project.repository.id, other, project.repository.name, "main", isPrivate = true))
+
+        val again: ProjectRegistration = registerProject.execute(viewer, token, other, project.repository.id)
+
+        assertEquals("${project.id} BLOCKED $other false", again.let { "${it.project.id} ${it.project.state} ${it.project.repository.installationId} ${it.created}" })
+    }
+
+    @Test
     @DisplayName("등록하기 바로 전에 GitHub에 다시 묻는다. 관리자가 아니거나, 볼 수 없게 되었거나, 설치가 멈췄으면 등록하지 않는다")
     fun checksPermissionAgain() {
         val notAdmin: GitHubRepository = addRepository(isAdmin = false)

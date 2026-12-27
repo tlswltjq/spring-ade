@@ -4,6 +4,7 @@ import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
 import java.time.Clock
 import java.time.Instant
+import java.util.UUID
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -54,6 +55,11 @@ class ProjectMover(
     fun restore(id: ProjectId, by: UserId) = transactionTemplate.executeWithoutResult {
         move(id, ProjectState.DRAFT, "RESTORE", detail = "보관한 것을 되살렸다", by)
         projectRepository.setActiveRevision(id, null)
+        // 전에 한 확인으로 활성화하지 못하게, 마지막 설정을 새 설정으로 한 번 더 적는다. 새 설정에는 확인한 기록이 없다.
+        projectRepository.findLatestRevision(id)?.let { last ->
+            val copyId = RevisionId("rev_" + UUID.randomUUID().toString().replace("-", ""))
+            projectRepository.append(ProjectRevision(copyId, id, last.number + 1, last.settings, last.runtime, by, Instant.now(clock)))
+        }
     }
 
     // 저장소를 볼 권한을 잃었다. 보관했거나 이미 막힌 것은 그대로 두고 false다.
