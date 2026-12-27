@@ -35,7 +35,7 @@ class InboxPage(
                 inbox.questions.map { QuestionItem.of(it, placeOf(it.inquiry.repository.projectId, it.inquiry.repository.name), site, times) },
                 inbox.counts.questions,
                 listOf(
-                    InboxGroup("proposals", "Analyses", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
+                    InboxGroup("proposals", "분석", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
                     InboxGroup("stopped", "Stopped", inbox.counts.projects + inbox.counts.tasks, stopped.sortedBy { it.first }.map { it.second }),
                     InboxGroup("pulls", "Pull requests", inbox.counts.reviews, inbox.reviews.map { reviewRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }),
                 ).filter { it.rows.isNotEmpty() },
@@ -47,7 +47,7 @@ class InboxPage(
             val href = "/ui/analyses/${row.id}"
             // 제안 없이 질문만 낸 분석이다. 답을 모두 적어 두었으면 다시 분석하기만 하면 된다.
             val actions: List<InboxAction> = if (undecided.entry.answerState == null) listOf(InboxAction.open("review", "Review", href)) else listOf(
-                InboxAction.open("answer", if (undecided.entry.unanswered > 0) "Answer" else "Review", href), InboxAction.post("dismiss", "Dismiss", "$href/dismiss"),
+                InboxAction.open("answer", if (undecided.entry.unanswered > 0) "답변" else "다시 분석", href), InboxAction.post("dismiss", "그만두기", "$href/dismiss"),
             )
             return InboxRow(
                 row.id, "#${row.issue}", undecided.title, scope = null, href, row.line, row.note, place, listOf(row.badge), times.moment(undecided.changedAt), actions,

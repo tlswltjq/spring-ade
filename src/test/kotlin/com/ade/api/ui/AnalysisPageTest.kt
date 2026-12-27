@@ -241,10 +241,10 @@ class AnalysisPageTest(
     @DisplayName("제안 없이 질문만 냈으면 할 일이다. 모두 답하면 저장하고 이어서 분석한다. 두 번 눌러도 분석은 하나다")
     fun answersAndContinues() {
         asking("ana_1", 7, questions = 2)
-        assertEquals(listOf("octo/sample #7 정해야 한다 답할 질문 2개. 답하면 이어서 분석합니다. Needs answer analyst 방금"), undecided())
+        assertEquals(listOf("octo/sample #7 정해야 한다 답할 질문 2개. 답하면 이어서 분석합니다. 답변 필요 analyst 방금"), undecided())
         val page: Page = client.get("/ui/analyses/ana_1")
         assertEquals(listOf("dismiss", "continue"), buttons(page))
-        assertTrue("Answer & analyze" in page.lines && "/ade 분석" in page.text, page.text)
+        assertTrue("답하고 분석" in page.lines && "/ade 분석" in page.text, page.text)
         assertFalse("아래의 제안을 맡길 때" in page.text)
 
         listOf(
@@ -269,7 +269,7 @@ class AnalysisPageTest(
         assertEquals("409 그사이 다르게 답한 질문이 있습니다. 먼저 저장한 답을 보고 다시 누릅니다.", "${other.response.statusCode()} ${alert(other)}")
         assertEquals(next.substringAfter(' '), other.href("next-work"))
         assertEquals(emptyList<String>(), buttons(other))
-        assertTrue("Superseded" in other.text)
+        assertTrue("대체됨" in other.text)
         assertEquals(emptyList<String>(), undecided())
     }
 
@@ -280,7 +280,7 @@ class AnalysisPageTest(
         jdbcClient.sql("update analysis set repo = 'octo/gone'").update()
         val rejected: Page = send("answers", "option-1" to "1")
         assertEquals("422 지금은 이 저장소의 분석을 맡길 수 없습니다. 멈췄거나 막힌 프로젝트면 다시 시작한 뒤 누릅니다.", "${rejected.response.statusCode()} ${alert(rejected)}")
-        assertTrue("Answer: 가" in rejected.text && "Analyze again" in rejected.lines && "답은 모두 저장했습니다." in rejected.text, rejected.text)
+        assertTrue("Answer: 가" in rejected.text && "다시 분석" in rejected.lines && "답은 모두 저장했습니다." in rejected.text, rejected.text)
         assertFalse("data-unsent" in rejected.html || "option-1" in rejected.html)
         assertEquals(1, undecided("octo/gone").size)
 
@@ -289,7 +289,7 @@ class AnalysisPageTest(
         val noAgent: Page = send("answers")
         assertEquals("422 분석을 맡을 에이전트가 없습니다. Agents에서 등록한 뒤 다시 누릅니다.", "${noAgent.response.statusCode()} ${alert(noAgent)}")
         jdbcClient.sql("update agent_version set executor = 'SPRING_AI' where agent_name = 'analyst'").update()
-        assertEquals(listOf("octo/sample #7 정해야 한다 답은 적었지만 아직 다시 분석하지 않았습니다. Needs answer analyst 방금"), undecided())
+        assertEquals(listOf("octo/sample #7 정해야 한다 답은 적었지만 아직 다시 분석하지 않았습니다. 답변 필요 analyst 방금"), undecided())
 
         assertTrue(post("answers").startsWith("302 /ui/analyses/ana_"))
         assertEquals(emptyList<String>(), undecided())
@@ -309,7 +309,7 @@ class AnalysisPageTest(
             assertEquals(count > 0, "id=\"continue\"" in client.get("/ui/analyses/ana_1").html, status)
         }
         assertEquals("/ui/analyses/ana_2", client.get("/ui/analyses/ana_1").href("next-work"))
-        assertTrue("octo/sample #7 정해야 한다 Superseded analyst 10분 전" in client.get("/ui/analyses").lines)
+        assertTrue("octo/sample #7 정해야 한다 대체됨 analyst 10분 전" in client.get("/ui/analyses").lines)
         // 열어 둔 화면에서 뒤늦게 답했다. 답은 남기지만, 이미 끝난 분석에 넘긴 것처럼 보이지 않게 한다.
         jdbcClient.sql("update analysis set started_at = created_at where id = 'ana_2'").update()
         val late: Page = send("answers", "option-1" to "1")
@@ -344,8 +344,8 @@ class AnalysisPageTest(
         assertEquals(emptyList<String>(), undecided())
         val page: Page = client.get("/ui/analyses/ana_1")
         assertEquals(listOf("continue"), buttons(page))
-        assertTrue("Dismissed" in page.text && "답하지 않기로 한 분석입니다." in page.text, page.text)
-        assertTrue("octo/sample #7 정해야 한다 Dismissed analyst 방금" in client.get("/ui/analyses").lines)
+        assertTrue("그만둠" in page.text && "답하지 않기로 한 분석입니다." in page.text, page.text)
+        assertTrue("octo/sample #7 정해야 한다 그만둠 analyst 방금" in client.get("/ui/analyses").lines)
 
         assertTrue(post("answers", "option-1" to "1").startsWith("302 /ui/analyses/ana_"))
         assertEquals(null, dismissedAt())
@@ -365,7 +365,7 @@ class AnalysisPageTest(
 
         assertEquals("302 /ui/analyses/ana_1?error=ADE-026", post("cancel"))
         val rejected: Page = client.get("/ui/analyses/ana_1?error=ADE-026")
-        assertEquals("이미 끝난 분석은 취소할 수 없습니다. Close", alert(rejected))
+        assertEquals("이미 끝난 분석은 취소할 수 없습니다. 닫기", alert(rejected))
         assertEquals(404, client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/analyses/none/cancel")).POST(HttpRequest.BodyPublishers.noBody())).response.statusCode())
 
         analysis("ana_2", 8, "RUNNING")

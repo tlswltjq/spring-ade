@@ -303,10 +303,10 @@ class ProjectPageTest(
         jdbcClient.sql("update analysis set asks_only = true where id = 'ana_1'").update()
         jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values ('ana_1', 1, '무엇으로', '[\"가\",\"나\"]', 1, '이유')").update()
         val asked: Page = client.get("/ui/projects")
-        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다. ${project.repository.name.substringAfter('/')} Needs answer 방금" in asked.line("#7 "), asked.text)
+        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다. ${project.repository.name.substringAfter('/')} 답변 필요 방금" in asked.line("#7 "), asked.text)
         assertEquals(2, asked.lines.count { it == "Needs decision 1" || it.endsWith(" Needs decision 1") })
         val overview: Page = client.get("/ui/projects/${project.id.value}")
-        assertTrue("제안을 고르거나 질문에 답할 분석이 1개 있습니다." in overview.text && "Analyses to decide" in overview.lines && "Needs answer" in overview.text, overview.text)
+        assertTrue("제안을 고르거나 질문에 답할 분석이 1개 있습니다." in overview.text && "정할 것이 남은 분석" in overview.lines && "Needs answer" in overview.text, overview.text)
         jdbcClient.sql("update analysis set dismissed_at = now(6) where id = 'ana_1'").update()
         assertFalse("질문에 답할 분석" in client.get("/ui/projects/${project.id.value}").text)
     }

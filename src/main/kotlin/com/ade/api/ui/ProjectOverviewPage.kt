@@ -90,7 +90,7 @@ class ProjectOverviewPage(
             if (count(TaskStage.FAILED) > 0) {
                 steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("Failed tasks", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }
-            if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("Analyses", "#undecided"))
+            if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석", "#undecided"))
             if (overview.tasks.obstacle == null) steps += NextStep("이슈를 골라 작업이나 분석을 맡깁니다.", link = StepLink("Issues", "$base/issues"))
             return steps
         }

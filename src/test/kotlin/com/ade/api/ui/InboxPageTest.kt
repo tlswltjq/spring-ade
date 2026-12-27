@@ -95,7 +95,7 @@ class InboxPageTest(
         val page: Page = client.get("/ui/inbox")
         assertEquals(200, page.response.statusCode())
         assertTrue("Q" in page.text && "무엇으로 할까요?" in page.text)
-        assertEquals(listOf("Questions 1", "Analyses 2", "Stopped 4", "Pull requests 2"), groups(page))
+        assertEquals(listOf("Questions 1", "분석 2", "Stopped 4", "Pull requests 2"), groups(page))
         assertEquals(listOf("#3", "#2", blocked.repository.name.substringAfter('/'), "#6", "#4", "#7", "#8", "#9"), rows(page).map { it.substringBefore(' ') })
         assertTrue("앞의 작업(#5)을 취소했습니다" in page.text && "Stuck" in page.line("#6 "), page.text)
         assertTrue("<b>검증</b>에 실패" in page.line("#4 "))
@@ -279,18 +279,18 @@ class InboxPageTest(
         projects.insertTask(strangers, "RUNNING")
 
         val page: Page = client.get("/ui/inbox")
-        assertEquals(listOf("Analyses 2"), groups(page), page.text)
-        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다." in page.text && "Needs answer" in page.text, page.text)
+        assertEquals(listOf("분석 2"), groups(page), page.text)
+        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다." in page.text && "답변 필요" in page.text, page.text)
         assertEquals("/ui/analyses/ana_1", page.href("ana_1-answer"))
         assertEquals("/ui/inbox", click(page, "ana_2-dismiss"))
         assertEquals("/ui/inbox", click(page, "ana_2-dismiss"))
-        assertEquals(listOf("Analyses 1"), groups(client.get("/ui/inbox")))
+        assertEquals(listOf("분석 1"), groups(client.get("/ui/inbox")))
 
         // 멈춘 프로젝트에는 맡기지 못하지만 답은 남는다.
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         val rejected: Page = client.send(PageForm(client.get("/ui/analyses/ana_1"), "continue").request(port, "option-1" to "2"))
         assertEquals(422, rejected.response.statusCode())
-        assertTrue("지금은 이 저장소의 분석을 맡길 수 없습니다." in rejected.text && "Answer: 나" in rejected.text && "Analyze again" in rejected.lines, rejected.text)
+        assertTrue("지금은 이 저장소의 분석을 맡길 수 없습니다." in rejected.text && "Answer: 나" in rejected.text && "다시 분석" in rejected.lines, rejected.text)
         assertTrue("답은 적었지만 아직 다시 분석하지 않았습니다." in client.get("/ui/inbox").text)
         jdbcClient.sql("update project set state = 'READY' where id = ?").param(project.id.value).update()
         val next: String = click(rejected, "continue").substringAfterLast('/')
@@ -354,7 +354,7 @@ class InboxPageTest(
     private fun statusOf(task: String): String? = jdbcClient.sql("select status from task where id = ?").param(task).query(String::class.java).single()
 
     // 묶음의 이름과 수.
-    private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("Questions", "Analyses", "Stopped", "Pull requests") }.map { "${it.first} ${it.second}" }
+    private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("Questions", "분석", "Stopped", "Pull requests") }.map { "${it.first} ${it.second}" }
 
     // 표의 줄. 모두 언제부터인지가 있다.
     private fun rows(page: Page): List<String> = page.lines.filter { Regex("(#|repo-)\\d+ .*(방금| 전) .*").matches(it) }

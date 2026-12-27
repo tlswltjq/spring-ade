@@ -50,9 +50,9 @@ class Badge(
             AnalysisStatus.SUCCEEDED -> when {
                 undecided > 0 -> Badge("Needs decision", "warning")
                 proposals > 0 -> Badge("Decided", "good")
-                answer == AnswerState.WAITING -> Badge("Needs answer", "warning")
-                answer == AnswerState.DISMISSED -> Badge("Dismissed", "plain")
-                answer == AnswerState.FOLLOWED_UP -> Badge("Superseded", "plain")
+                answer == AnswerState.WAITING -> Badge("답변 필요", "warning")
+                answer == AnswerState.DISMISSED -> Badge("그만둠", "plain")
+                answer == AnswerState.FOLLOWED_UP -> Badge("대체됨", "plain")
                 else -> Badge("No proposals", "plain")
             }
             AnalysisStatus.FAILED -> Badge("Failed", "critical")

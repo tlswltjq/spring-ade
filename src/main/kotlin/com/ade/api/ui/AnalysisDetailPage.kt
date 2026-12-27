@@ -115,9 +115,9 @@ class Answering(
                     else "답은 모두 저장했습니다. 그 답을 넘겨 새로 분석해야 제안이 나옵니다.",
                 ).joinToString(" ")
             },
-            button = if (standing.isOpen) (if (unanswered) "Answer & analyze" else "Analyze again") else null,
+            button = if (standing.isOpen) (if (unanswered) "답하고 분석" else "다시 분석") else null,
             dismissible = standing.state == AnswerState.WAITING,
-            next = standing.newerAnalysis?.let { StepLink("View analysis", "/ui/analyses/${it.value}") } ?: standing.laterTask?.let { StepLink("View task", "/ui/tasks/${it.value}") },
+            next = standing.newerAnalysis?.let { StepLink("분석 보기", "/ui/analyses/${it.value}") } ?: standing.laterTask?.let { StepLink("작업 보기", "/ui/tasks/${it.value}") },
         )
     }
 }
