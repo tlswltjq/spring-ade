@@ -246,7 +246,8 @@ setup() {
     echo "이제 서버에 들어오지 않아도 됩니다. 맡길 이슈에 /ade 라고 댓글을 쓰면 1분 안에 시작하고, 결과를 댓글로 답합니다."
 }
 
-running() { curl -fsS -m 5 "$URL/resources" 2> /dev/null | jq '[.[].running] | add // 0' 2> /dev/null || echo 0; }
+# 로그인이 있는 서버(ade.mode: app)는 curl에 답하지 않으므로 DB에서 센다. DB가 꺼져 있으면 서버도 일하지 못한다.
+running() { query "select (select count(*) from task where status = 'RUNNING') + (select count(*) from analysis where status = 'RUNNING')" 2> /dev/null || echo 0; }
 
 confirm_interrupt() {
     local count
@@ -520,7 +521,12 @@ status() {
     fi
     ! systemctl is-failed --quiet ade-backup || echo "백업이 실패하고 있습니다. sudo journalctl -u ade-backup을 봅니다."
     if healthy; then
-        curl -fsS -m 5 "$URL/resources" | jq .
+        local resources
+        if resources=$(curl -fsS -m 5 "$URL/resources" 2> /dev/null); then
+            jq . <<< "$resources"
+        else
+            echo "서버가 켜져 있습니다. 자원의 한도는 로그인한 화면의 '에이전트와 자원'에서 봅니다."
+        fi
     else
         echo "서버가 답하지 않습니다. sudo ade logs를 봅니다."
     fi

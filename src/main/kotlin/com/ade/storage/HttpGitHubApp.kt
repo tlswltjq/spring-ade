@@ -56,27 +56,29 @@ class HttpGitHubApp(
     }
 
     override fun issue(installationId: Long, repositoryId: Long): InstallationToken = callGitHub {
-        createToken(installationId, mapOf("repository_ids" to listOf(repositoryId), "permissions" to PERMISSIONS)) { failure ->
+        createToken(installationId, mapOf("repository_ids" to listOf(repositoryId), "permissions" to GitHubApp.PERMISSIONS)) { failure ->
             if (failure is IllegalStateException) RepositoryAccessLostException("GitHub App으로 저장소를 볼 수 없거나, App에 필요한 권한이 없습니다.").apply { initCause(failure) } else failure
         }
     }
 
-    // refuse는 GitHub가 설치나 저장소, App을 받아들이지 않았을 때의 예외를 바꾼다.
+    // refuse는 GitHub가 설치나 저장소를 받아들이지 않았을 때의 예외를 바꾼다.
     private fun createToken(installationId: Long, request: Map<String, Any>, refuse: (RuntimeException) -> RuntimeException): InstallationToken =
         rest.post().uri("/app/installations/$installationId/access_tokens").headers { it.setBearerAuth(createProof()) }.contentType(MediaType.APPLICATION_JSON).body(request)
             .exchange { _, response ->
                 when (response.statusCode.value()) {
                     201 -> response.json().let { InstallationToken(it.path("token").asString(), Instant.parse(it.path("expires_at").asString())) }
+                    // 저장소가 아니라 App의 설정이 틀렸다. 고치면 풀리므로 권한을 잃은 것으로 보지 않는다.
+                    401 -> throw GitHubUnavailableException("GitHub가 App을 받아들이지 않았다. ade.app.id와 private key가 같은 App의 것인지, 이 컴퓨터의 시계가 맞는지 확인한다")
                     // 멈춘 설치는 403, 지운 설치는 404, 볼 수 없는 저장소나 받지 않은 권한은 422다.
                     in REFUSED -> throw refuse(response.failure())
                     else -> throw response.failure()
                 }
             }
 
-    // GitHub는 10분까지만 받는다. 시계가 조금 어긋나도 되도록 1분 전에 만든 것으로 하고, 끝나는 때도 1분을 남긴다.
+    // GitHub는 끝나는 때가 10분 안인 것만 받는다. 시계가 어긋나도 되도록 1분 전에 만든 것으로 하고, 5분만 쓴다. 부를 때마다 새로 만든다.
     private fun createProof(): String {
         val now: Instant = Instant.now(clock)
-        val claims = """{"iat":${now.minus(SKEW).epochSecond},"exp":${now.plus(LIFETIME).minus(SKEW).epochSecond},"iss":"${identity.id}"}"""
+        val claims = """{"iat":${now.minus(SKEW).epochSecond},"exp":${now.plus(LIFETIME).epochSecond},"iss":"${identity.id}"}"""
         val content: String = listOf("""{"alg":"RS256","typ":"JWT"}""", claims).joinToString(".") { BASE64.encodeToString(it.toByteArray()) }
         val signature: ByteArray = Signature.getInstance("SHA256withRSA").apply {
             initSign(identity.privateKey)
@@ -87,11 +89,8 @@ class HttpGitHubApp(
 
     companion object {
         private val BASE64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
-        private val LIFETIME: Duration = Duration.ofMinutes(10)
+        private val LIFETIME: Duration = Duration.ofMinutes(5)
         private val SKEW: Duration = Duration.ofMinutes(1)
-        private val REFUSED: Set<Int> = setOf(401, 403, 404, 422)
-
-        // 서버가 하는 일에 필요한 것만 받는다: 이슈와 댓글, clone과 push, PR, CI의 로그.
-        private val PERMISSIONS: Map<String, String> = mapOf("metadata" to "read", "contents" to "write", "issues" to "write", "pull_requests" to "write", "actions" to "read")
+        private val REFUSED: Set<Int> = setOf(403, 404, 422)
     }
 }

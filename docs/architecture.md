@@ -161,7 +161,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 | class | 하는 일 |
 | --- | --- |
-| `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 10분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
+| `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 5분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
 | `InstallationTokens` | 받은 token을 저장소마다 하나씩 memory에 둔다. GitHub가 준 끝나는 때(`expires_at`)의 10분 전부터 새로 받는다. 함께 물어도 한 번만 받는다 |
 | `AppCredentialProvider` | `GitHubCredentialProvider`의 구현. 프로젝트의 지금 이름과 token을 준다. 막힌 프로젝트, 볼 수 없는 저장소, 다른 workspace의 설치, 프로젝트가 아닌 저장소에는 주지 않는다 |
 | `InstallationSynchronizer` | 설치와 저장소의 table을 GitHub의 지금 상태에 맞춘다. 켤 때와 5분마다, webhook을 받았을 때, 사람이 누를 때 같은 코드가 한다 |
@@ -171,7 +171,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 저장소는 GitHub의 숫자 id로 가린다. 이름이 바뀌면 이름만 바꾼다. 같은 이름을 다시 쓰는 저장소는 다른 저장소다. 맞추기 전이라 서버가 옛 이름을 알고 있어도, token이 다른 저장소에는 통하지 않는다.
 - 저장소가 다른 설치로 옮겨졌거나, 목록에서 빠졌거나, 설치가 멈추거나 지워지면 프로젝트를 `BLOCKED`로 만든다. 권한을 되찾아도 저절로 풀지 않는다. 기록은 지우지 않는다.
 - GitHub에서 끝까지 읽지 못했으면 아무것도 바꾸지 않는다. 설치가 없다는 답은 목록에서 한 번 더 확인하고, 저장소의 수가 GitHub가 말한 수와 다르면 읽는 사이에 바뀐 것으로 보고 다음에 다시 읽는다.
-- webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다.
+- webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다. 서명은 본문만 지키므로, 전에 받은 것을 이름만 바꿔 다시 보내면 또 받는다. 그래도 막히기만 하고, GitHub에 다시 묻기 때문에 권한이 늘지 않는다.
 - 테스트는 `FakeGitHubApp`(`src/demo`)을 쓴다. 저장소 여럿, 설치, token의 범위와 기한, 로그인, webhook을 흉내 낸다. `AppModeTest`를 상속하면 이것에 연결한 서버에서 돈다.
 
 ## 프로젝트로 등록한 저장소
@@ -181,7 +181,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **무엇을 따르나.** 작업과 분석은 접수할 때의 프로젝트(`project_id`)와 설정(`revision_id`)을 적고 끝까지 그 설정을 따른다. 저장소의 이름만은 지금의 것을 쓴다. `DatabaseProjectCatalog`가 준다. 같은 저장소인지는 이름이 아니라 `RepositoryRef.key`로 가린다. 이름은 바뀌고 다른 저장소가 다시 쓴다.
 - **언제 일하나.** `ProjectGate`가 한곳에서 정한다. 새로 접수하고 꺼내는 것은 `READY`일 때만이다. push하고 PR을 열고 댓글을 다는 것은 `PAUSED`여도 된다. 하던 일은 끝낸다. `BLOCKED`면 둘 다 안 된다. 꺼내는 SQL의 조건은 `ProjectSql.READY_IDS`이고, 꺼내는 트랜잭션에서 프로젝트를 잠그고 다시 본다.
 - **막히면.** `ProjectBlocker`가 실행 중인 작업과 분석을 취소하고 기다리는 것은 둔다. 끊긴 작업도 이어 가지 않고 `FAILED`로 끝낸다. push하기 바로 앞에서 알았으면 결과를 남겨 두어, 권한을 되찾은 뒤 다시 맡기면 검증부터 이어 간다. PR을 열거나 댓글을 다는 것은 권한을 되찾을 때까지 미룬다. 댓글은 하루가 지나면 그만둔다.
-- **댓글.** `ade.app.operator-id`에 적은 GitHub 사용자가 쓴 `/ade`만 받는다(`RequestPolicy`). 어디까지 읽었는지는 `project`에 있고, 다시 시작하면 그때부터 본다. 멈춘 사이의 댓글은 하지 않는다. 이미 한 댓글은 주소에서 저장소의 이름을 뺀 것(`Remark.key`)으로 가린다. 멈추거나 막힌 프로젝트의 이슈와 PR은 읽지 않는다.
+- **댓글.** `ade.app.operator-id`에 적은 GitHub 사용자가 쓴 `/ade`만 받는다(`RequestPolicy`). 어디까지 읽었는지는 `project`에 있고, 다시 시작하면 그때부터 본다. 멈춘 사이의 댓글은 하지 않는다. 멈추기 바로 전에 쓰고 아직 읽지 않은 것(1분 안쪽, PR을 고치는 중이었으면 그동안의 것)도 하지 않으므로 다시 쓴다. 이미 한 댓글은 주소에서 저장소의 이름을 뺀 것(`Remark.key`)으로 가린다. 멈추거나 막힌 프로젝트의 이슈와 PR은 읽지 않는다.
 - **누가 보나.** 화면과 API의 `application`은 먼저 `RecordAccess`에 묻는다. 남의 작업 공간의 것은 없는 것과 똑같이 답한다. 에이전트와 자원은 서버에 하나씩이라 함께 본다. worker는 이것을 거치지 않는다.
 - **옛 기록.** `local`로 쓰던 때의 기록은 이름만 안다. 사람이 이름과 프로젝트를 이어 주면 `RecordMigrator`가 한 트랜잭션에서 옮긴다. 옮기기 전에는 볼 수만 있고 실행하지 않는다. 실행 중인 일이 있거나 진행 중인 일이 겹치면 하나도 옮기지 않는다. 댓글을 읽던 곳도 이어받지만, 프로젝트를 멈춘 적이 있으면 그대로 둔다. clone의 자리가 바뀌므로, agent가 끝나고 push하지 않은 작업은 agent를 다시 실행한다.
 
@@ -324,7 +324,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | 저장소의 언어와 도구, 연결할 주소 | 고칠 코드가 없다. `ade.repositories`의 `setup`과 `allowed-hosts`에 적는다 | 설치하는 순서는 `docker/agent/setup/run.sh`, image와 proxy를 만들고 지우는 것은 `DockerEnvironments`다. mise의 버전은 `docker/agent/setup/bin/mise`에 있다. 고치면 `DockerEnvironmentsTest`를 돌린다 |
 | 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 설정 파일의 것은 `LocalProjectCatalog`와 `FixedCredentialProvider`, app의 것은 `DatabaseProjectCatalog`와 `AppCredentialProvider`다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
-| GitHub App이 받을 권한 | `HttpGitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
+| GitHub App이 받을 권한 | `GitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
 | 프로젝트가 고를 수 있는 실행 환경 | `ade-local.yml`의 `ade.setup-profiles` | 고친 뒤 서버를 다시 켜고, 프로젝트의 설정을 다시 저장해 확인해야 적용된다 |
 | 등록할 때 제안하는 설정 | `SettingsSuggester` | `SaveProjectSettingsTest`. 저장소의 파일은 읽기만 한다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |

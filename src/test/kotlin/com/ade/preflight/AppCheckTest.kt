@@ -34,6 +34,8 @@ class AppCheckTest(
 
         assertEquals(emptyList<String>(), describe(SettingsCheck(settings, temp).run()).filter { "저장소가" in it || "token" in it || "ade.app" in it })
         assertEquals(listOf("OK GitHub App으로 연결했습니다. 설치한 계정은 1개입니다."), describe(GitHubCheck(settings, Clock.systemUTC()).run()))
+        gitHub.withoutPermission(gitHub.install("other"), "actions")
+        assertEquals("FAIL other에 설치한 App에 권한이 모자랍니다: actions=read", describe(GitHubCheck(settings, Clock.systemUTC()).run()).last())
     }
 
     @Test

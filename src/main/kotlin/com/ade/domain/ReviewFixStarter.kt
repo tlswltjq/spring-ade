@@ -48,13 +48,14 @@ class ReviewFixStarter(
         val failure: FixCause.CiFailure? by lazy { if (ciStatus == CiStatus.FAILED) findFailure(task.repository, now.headCommit) else null }
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         val remarks: List<Remark> = usable(task, pullRequestComments.findAll(task.repository, number), fixes)
+        val ownReplies: Set<String> = remarks.filter { replyRepository.contains(task.repository, number, it.body) }.map { it.key }.toSet()
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
         val unseenSince: Instant = lastReadAt?.minus(READ_ANYWAY) ?: Instant.EPOCH
-        val request: FixCause.ReviewRequest? = findRequest(remarks, fixes, restoredAt, conflictedSince = unseenSince.takeIf { conflicted }) { failure }
+        val request: FixCause.ReviewRequest? = findRequest(remarks, ownReplies, fixes, restoredAt, conflictedSince = unseenSince.takeIf { conflicted }) { failure }
         if (request != null) return fixStarter.start(task, now.headCommit, request)
         // 충돌하는지 GitHub가 아직 모른다. "/ade"만 적은 것을 할 것이 없다고 지나치지 않고 다음에 다시 본다.
-        if (now.conflicted == null && findRequest(remarks, fixes, restoredAt, conflictedSince = unseenSince) { null } != null) return false
+        if (now.conflicted == null && findRequest(remarks, ownReplies, fixes, restoredAt, conflictedSince = unseenSince) { null } != null) return false
         transactionTemplate.executeWithoutResult { pullRequestRepository.markCommentsRead(task.id, readAt) }
         return false
     }
@@ -108,7 +109,7 @@ class ReviewFixStarter(
     // conflictedSince는 PR이 충돌할 때만 있다. 그전에 쓴 "/ade"는 할 것이 없어 지나친 것이라, 나중에 충돌했다고 시작하지 않는다.
     // 마지막으로 읽은 때보다 넉넉히 앞이다. GitHub와 시계가 어긋나거나 GitHub가 충돌을 늦게 계산해도 방금 쓴 것을 지나치지 않는다.
     // 아직 하지 않은 것을 모아 한 번에 한다. 없으면 null이다. 쓴 때가 아니라 주소(Remark.key)로 가린다. 읽는 사이에 쓴 글을 놓치지 않는다.
-    private fun findRequest(remarks: List<Remark>, fixes: List<TaskFix>, restoredAt: Instant?, conflictedSince: Instant?, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
+    private fun findRequest(remarks: List<Remark>, ownReplies: Set<String>, fixes: List<TaskFix>, restoredAt: Instant?, conflictedSince: Instant?, findFailure: () -> FixCause.CiFailure?): FixCause.ReviewRequest? {
         val started: Set<String> = startedIn(fixes)
         // 실패했거나 취소한 것은 다시 하지 않지만, "다시 해 줘"라고만 시켜도 알 수 있게 새 글로 넘긴다.
         val finished: Set<String> = remarksOf(fixes.filter { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES })
@@ -116,7 +117,7 @@ class ReviewFixStarter(
         val answeredUntil: Instant? = if (restoredAt == null) null else findAnsweredUntil(remarks.filter { it.isFromServer || it.isBefore(restoredAt) })
 
         // 서버가 단 답은 배경이다. 앞에서 물어본 것을 이어서 시킬 수 있다.
-        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted || isOwnReply(it) }.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
+        val (earlier: List<Remark>, fresh: List<Remark>) = remarks.filter { it.author.trusted || it.key in ownReplies }.partition { it.isFromServer || it.key in finished || it.isBefore(answeredUntil) }
         val last: Remark = fresh.lastOrNull { it.isRequest && it.key !in started && !it.isBefore(restoredAt) } ?: return null
         val failure: FixCause.CiFailure? = findFailure()
         // "/ade"만 있고 그때까지 다른 말도, 실패한 CI도, 풀 충돌도 없으면 무엇을 할지 알 수 없다.
@@ -130,9 +131,6 @@ class ReviewFixStarter(
         }
         return FixCause.ReviewRequest(last.url, last.author.login, fresh.map { it.url }, text)
     }
-
-    // GitHub App으로 단 답은 글쓴이가 bot이라 저장소에 권한이 없는 사람의 글처럼 보인다. 표시는 베낄 수 있어, 적어 둔 답과 글까지 같을 때만 믿는다.
-    private fun isOwnReply(remark: Remark): Boolean = Reply.idOf(remark.body)?.let { replyRepository.find(it) }?.matches(remark.body) == true
 
     // 길면 최근 것을 남긴다.
     private fun describe(remarks: List<Remark>, limit: Int): String = remarks.joinToString("\n") { describe(it) }.takeLast(limit).dropWhile { it.isLowSurrogate() }

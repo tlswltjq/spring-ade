@@ -28,6 +28,9 @@ class DatabaseProjectCatalog(
     // 서버의 기본 image는 프로젝트가 하나도 없어도 들지 않는다. 기본 환경에는 지울 것이 없다.
     override fun findRuntimes(): Set<AgentRuntime> = projectRepository.findRuntimesInUse().toSet()
 
+    // 프로젝트의 설정은 서버가 떠 있어야 고칠 수 있다. image가 없으면 그것을 쓰는 일만 준비하다 실패한다.
+    override fun findRequiredImages(): Set<String> = emptySet()
+
     // 접수할 때의 설정이지만 이름은 지금의 것이다. 옮겨 온 끝난 기록에는 설정 버전이 없어, 다시 맡기면 지금의 설정을 따른다.
     private fun findPinned(projectId: ProjectId?, revisionId: RevisionId?): TargetRepository? {
         val project: Project = projectId?.let { projectRepository.find(it) } ?: return null
