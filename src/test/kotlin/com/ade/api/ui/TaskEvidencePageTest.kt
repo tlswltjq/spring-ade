@@ -46,7 +46,7 @@ class TaskEvidencePageTest(
         pullRequest()
         attempt("att_1", 1)
 
-        assertEquals("알 수 없음 검증했는지 알 수 없습니다. 기록을 남기기 전의 작업입니다.", row("checks"))
+        assertEquals("알 수 없음 검증한 기록이 없어 알 수 없습니다.", row("checks"))
 
         // 기록을 남기기 전에는 통과한 것만 저장했다.
         checks("att_1", "auth" to "./gradlew unitTest")
@@ -56,9 +56,9 @@ class TaskEvidencePageTest(
         assertEquals("통과 방금 1개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다. 명령 1개 ./gradlew unitTest auth 통과", row("checks"))
 
         checks("att_1", "." to "test -f README.md", "docs" to "ls")
-        assertTrue(row("checks").startsWith("파일만 확인 방금 2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다. 파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다. 명령 2개"))
+        assertTrue(row("checks").startsWith("파일만 확인 방금 2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다. 파일만 봅니다. 코드를 실행해 보지는 않았습니다. 명령 2개"))
         checks("att_1", "." to "test -f README.md", "auth" to "make")
-        assertTrue(row("checks").startsWith("통과 방금 2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다. test -f README.md: 파일이 있는지만 봅니다. 명령 2개"))
+        assertTrue(row("checks").startsWith("통과 방금 2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다. test -f README.md: 파일만 봅니다. 명령 2개"))
 
         checks("att_1", "auth" to "make", outcome = "SKIPPED")
         assertEquals("실행 안 함 방금 검증을 실행할 폴더가 지워져 하나도 실행하지 않았습니다. 바뀐 파일은 4개입니다. 명령 1개 make auth 건너뜀: 폴더가 지워짐", row("checks"))
@@ -129,13 +129,20 @@ class TaskEvidencePageTest(
         assertTrue("PR을 고친 시도라 그때 바뀐 파일로 고른 검증입니다." in row("checks"))
         assertTrue("사람이 더한 커밋이 1개 있습니다. 이 검증 뒤에 더한 것은 보지 않았습니다." in row("checks"))
 
+        assertTrue(row("checks").startsWith("통과 "), row("checks"))
+
+        // 처음 만든 것을 검증하지 않았으면 PR 전체가 통과한 것이 아니다.
+        checks("att_1")
+        verified("att_1", changed = 9, skip = "NO_MATCH")
+        assertTrue(row("checks").startsWith("일부만 통과 ") && "PR에는 검증을 통과했다고 할 수 없는 것도 들어 있습니다: 1번째 실행(실행 안 함)" in row("checks"), row("checks"))
+
         fix(2, "CI", result = "NO_CHANGES")
         attempt("att_3", 3, fix = 2)
         verified("att_3", changed = 0, skip = "NO_CHANGES")
         fix(3, "MERGE_REVIEW", result = "APPROVED", report = "좋다")
         attempt("att_4", 4, fix = 3)
         assertTrue("make second" in row("checks"))
-        assertTrue("그 뒤의 고치기는 PR에 더하지 않았습니다." in row("checks"))
+        assertTrue("그 뒤의 고치기는 PR에 더했다는 기록이 없습니다." in row("checks"))
         // 리뷰한 시도에는 검증이 없다.
         assertEquals(3, page().lines.count { it == "검증" })
     }
@@ -159,6 +166,24 @@ class TaskEvidencePageTest(
     }
 
     @Test
+    @DisplayName("검증해 push한 commit과 PR의 마지막 commit이 다르면 앞의 commit을 검증한 것이라고 한다. 사람이 더한 commit이 없어도 그렇다")
+    fun showsStaleChecks() {
+        insert("PR_OPENED")
+        pullRequest()
+        attempt("att_1", 1)
+        verified("att_1", changed = 1)
+        checks("att_1", "." to "make")
+        jdbcClient.sql("update task_attempt set pushed_commit = 'c1'").update()
+        assertTrue(row("checks").startsWith("통과 "), row("checks"))
+
+        jdbcClient.sql("update pull_request set head_commit = 'c2'").update()
+        assertTrue(row("checks").startsWith("지난 커밋 ") && "앞의 커밋(c1)을 검증했습니다. 그 뒤에 바뀐 것은 보지 않았습니다." in row("checks"), row("checks"))
+
+        jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = utc_timestamp(6), ci_status = 'RUNNING'").update()
+        assertTrue(row("ci").startsWith("알 수 없음 ") && "그 뒤에 어떻게 끝났는지는 모릅니다." in row("ci"), row("ci"))
+    }
+
+    @Test
     @DisplayName("누가 병합했는지와, 병합한 뒤의 CI를 보았는지 보인다")
     fun showsMerge() {
         insert("PR_OPENED")
@@ -173,8 +198,11 @@ class TaskEvidencePageTest(
 
         baseCi("FAILED")
         assertEquals("실패 병합한 커밋에서 기준 브랜치의 CI가 실패했습니다.", row("after"))
+        // 맨 위와 근거가 다른 말을 하지 않는다.
+        assertTrue("병합한 뒤 CI가 실패했습니다" in page().text, page().text)
         jdbcClient.sql("update pull_request set after_recovered_at = utc_timestamp(6)").update()
         assertTrue(row("after").startsWith("복구됨 병합한 커밋에서"))
+        assertTrue("PR이 병합되어 끝났습니다" in page().text, page().text)
 
         baseCi("FAILED")
         autoMerge("MERGED", after = "FAILED", revert = "https://github.com/octo/sample/pull/9")

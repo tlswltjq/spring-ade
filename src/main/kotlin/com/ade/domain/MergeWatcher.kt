@@ -138,10 +138,7 @@ class MergeWatcher(
     private class Revert(val url: String? = null, val failure: String? = null)
 
     // 프로젝트를 멈췄거나 서버가 꺼져 있던 사이에 사람이 고쳤거나 CI를 다시 돌렸을 수 있다. 고친 것까지 되돌리지 않는다.
-    private fun isRecovered(task: Task, commit: String): Boolean {
-        val latest: String = pullRequests.compareToBase(task.repository, task.baseBranch, commit).baseCommit
-        return ciRuns.readPushStatus(task.repository, task.baseBranch, latest) == CiStatus.PASSED
-    }
+    private fun isRecovered(task: Task, commit: String): Boolean = ciRuns.findRecovered(task.repository, task.baseBranch, setOf(commit)).isNotEmpty()
 
     private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number

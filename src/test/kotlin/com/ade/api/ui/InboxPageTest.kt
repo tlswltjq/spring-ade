@@ -10,6 +10,8 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectState
 import com.ade.domain.Viewer
 import com.ade.testAnalyst
+import java.net.URI
+import java.net.http.HttpRequest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -41,7 +43,7 @@ class InboxPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "reply", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "reply", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -93,7 +95,7 @@ class InboxPageTest(
         val page: Page = client.get("/ui/inbox")
         assertEquals(200, page.response.statusCode())
         assertTrue("Q" in page.text && "무엇으로 할까요?" in page.text)
-        assertEquals(listOf("Questions 1", "Proposals 2", "Stopped 4", "Pull requests 2"), groups(page))
+        assertEquals(listOf("Questions 1", "분석 2", "Stopped 4", "Pull requests 2"), groups(page))
         assertEquals(listOf("#3", "#2", blocked.repository.name.substringAfter('/'), "#6", "#4", "#7", "#8", "#9"), rows(page).map { it.substringBefore(' ') })
         assertTrue("앞의 작업(#5)을 취소했습니다" in page.text && "Stuck" in page.line("#6 "), page.text)
         assertTrue("<b>검증</b>에 실패" in page.line("#4 "))
@@ -308,6 +310,49 @@ class InboxPageTest(
     }
 
     @Test
+    @DisplayName("제안 없이 질문만 낸 분석은 답하거나 그만둘 때까지 남는다. 다른 프로젝트의 같은 번호의 이슈와 섞이지 않고, 남의 것과 보관한 것은 없다")
+    fun answersAnalysis() {
+        registerAgent.execute(testAnalyst())
+        val twin: Project = projects.create(viewer)
+        val strangers: Project = projects.create(projects.viewer())
+        listOf("ana_1" to project, "ana_2" to twin, "ana_3" to strangers, "ana_4" to projects.create(viewer, ProjectState.ARCHIVED)).forEach { (id, owner) -> asking(id, owner) }
+        projects.insertTask(strangers, "RUNNING")
+
+        val page: Page = client.get("/ui/inbox")
+        assertEquals(listOf("분석 2"), groups(page), page.text)
+        assertTrue("답할 질문 1개. 답하면 이어서 분석합니다." in page.text && "답변 필요" in page.text, page.text)
+        assertEquals("/ui/analyses/ana_1", page.href("ana_1-answer"))
+        assertEquals("/ui/inbox", click(page, "ana_2-dismiss"))
+        assertEquals("/ui/inbox", click(page, "ana_2-dismiss"))
+        assertEquals(listOf("분석 1"), groups(client.get("/ui/inbox")))
+
+        // 멈춘 프로젝트에는 맡기지 못하지만 답은 남는다.
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        val rejected: Page = client.send(PageForm(client.get("/ui/analyses/ana_1"), "continue").request(port, "option-1" to "2"))
+        assertEquals(422, rejected.response.statusCode())
+        assertTrue("지금은 이 저장소의 분석을 맡길 수 없습니다." in rejected.text && "Answer: 나" in rejected.text && "다시 분석" in rejected.lines, rejected.text)
+        assertTrue("답은 적었지만 아직 다시 분석하지 않았습니다." in client.get("/ui/inbox").text)
+        jdbcClient.sql("update project set state = 'READY' where id = ?").param(project.id.value).update()
+        val next: String = click(rejected, "continue").substringAfterLast('/')
+        assertEquals("${project.id.value} ${project.activeRevisionId?.value} 1 QUEUED", jdbcClient.sql("select concat_ws(' ', project_id, revision_id, issue_number, status) from analysis where id = ?").param(next).query(String::class.java).single())
+        assertEquals("/ui/inbox?error=ADE-087", click(page, "ana_1-dismiss"))
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+
+        // 프로젝트로 옮기지 않은 옛 기록은 볼 수만 있어, 누르면 거절될 버튼을 두지 않는다.
+        jdbcClient.sql("update analysis set project_id = null, revision_id = null where id = 'ana_2'").update()
+        jdbcClient.sql("update analysis set dismissed_at = null where id = 'ana_2'").update()
+        val old: Page = client.get("/ui/analyses/ana_2")
+        assertTrue("옛 기록이라 볼 수만 있습니다." in old.text && "id=\"continue\"" !in old.html && "id=\"dismiss\"" !in old.html && "type=\"radio\"" !in old.html, old.text)
+
+        // 남의 것은 없는 것과 같다.
+        listOf("answers", "dismiss").forEach { path ->
+            val request: HttpRequest.Builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/analyses/ana_3/$path")).POST(HttpRequest.BodyPublishers.noBody())
+            assertEquals(404, client.send(request).response.statusCode())
+        }
+        assertEquals(0, jdbcClient.sql("select count(*) from analysis where dismissed_at is not null").query(Int::class.java).single())
+    }
+
+    @Test
     @DisplayName("50개까지만 보여 주고 수는 모두 센다")
     fun limitsRows() {
         (1..52).forEach { insert(it, "FAILED", minutesAgo = 100 - it) }
@@ -344,10 +389,18 @@ class InboxPageTest(
         jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
     }
 
+    // 1번 이슈에 제안 없이 질문만 낸 분석.
+    private fun asking(id: String, project: Project) {
+        jdbcClient.sql(
+            "insert into analysis (id, repo, project_id, issue_number, agent_name, status, asks_only, summary, created_at, finished_at) values (?, ?, ?, 1, 'analyst', 'SUCCEEDED', true, '정해야 한다', utc_timestamp(6), utc_timestamp(6))",
+        ).params(id, project.repository.name, project.id.value).update()
+        jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values (?, 1, '무엇으로', '[\"가\",\"나\"]', 1, '이유')").param(id).update()
+    }
+
     private fun statusOf(task: String): String? = jdbcClient.sql("select status from task where id = ?").param(task).query(String::class.java).single()
 
     // 묶음의 이름과 수.
-    private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("Questions", "Proposals", "Stopped", "Pull requests") }.map { "${it.first} ${it.second}" }
+    private fun groups(page: Page): List<String> = page.lines.zipWithNext().filter { it.first in listOf("Questions", "분석", "Stopped", "Pull requests") }.map { "${it.first} ${it.second}" }
 
     // 표의 줄. 모두 언제부터인지가 있다.
     private fun rows(page: Page): List<String> = page.lines.filter { Regex("(#|repo-)\\d+ .*(방금| 전) .*").matches(it) }

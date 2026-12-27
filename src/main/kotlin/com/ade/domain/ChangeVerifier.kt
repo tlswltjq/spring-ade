@@ -38,7 +38,7 @@ class ChangeVerifier(
         var editedFiles: List<String> = emptyList()
         var unresolved: List<String> = emptyList()
         val failed: FailedCheck? = try {
-            val repository: TargetRepository = projectCatalog.getFor(task)
+            val repository: TargetRepository = outageWaiter.run({ claimed.cancel.isReceived }) { projectCatalog.getFor(task) }
             changedFiles = workspaceManager.changedFiles(task)
             editedFiles = workspaceManager.editedFiles(task)
             // 표시가 남은 파일로는 검증해 볼 것이 없다. agent가 답만 했으면 충돌도 그대로 두고 push하지 않는다.

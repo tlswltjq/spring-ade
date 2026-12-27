@@ -10,10 +10,11 @@
     <span class="muted" th:if="${analysis.canceling}">Canceling</span>
     <div class="actions">
       <form method="post" th:if="${analysis.cancelable}" th:action="@{/ui/analyses/{id}/cancel(id=${analysis.id})}"><button id="cancel">Cancel</button></form>
+      <form method="post" th:if="${analysis.answering?.dismissible}" th:action="@{/ui/analyses/{id}/dismiss(id=${analysis.id})}"><button id="dismiss">그만두기</button></form>
     </div>
   </div>
 
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:if="${live}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}">Dismiss</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:if="${live}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}">닫기</a></p>
 
   <section th:if="${analysis.failureReason != null}">
     <h2>Reason</h2>
@@ -34,13 +35,14 @@
 
   <section th:unless="${analysis.questions.isEmpty()}">
     <h2>Questions</h2>
-    <p class="muted" th:if="${analysis.answerable}">답은 아래의 제안을 맡길 때 지시 뒤에 붙습니다. 한번 저장하면 바꿀 수 없습니다.</p>
-    <p class="muted" th:if="${analysis.proposals.isEmpty()}">답에 따라 할 일이 달라져 제안을 내지 않았습니다. 이슈에 답을 적고 새로 분석합니다.</p>
+    <p class="muted" th:if="${analysis.answerable and analysis.undecided}">답은 아래의 제안을 맡길 때 지시 뒤에 붙습니다. 한번 저장하면 바꿀 수 없습니다.</p>
+    <p class="muted" th:if="${analysis.answering != null}"><span th:text="${analysis.answering.guide}">모두 답하면 그 답을 넘겨 새로 분석합니다.</span> <a id="next-work" th:if="${analysis.answering.next != null}" th:href="${analysis.answering.next.href}" th:text="${analysis.answering.next.label}">분석 보기</a></p>
     <form method="post" data-permanent th:attr="data-unsent=${analysis.unsentAnswers} ? 'true'" th:action="@{/ui/analyses/{id}/answers(id=${analysis.id})}">
       <fieldset class="box" th:each="question : ${analysis.questions}" th:id="|question-${question.number}|">
         <legend th:text="|${question.number}. ${question.text}|">1. 무엇으로 할까요?</legend>
         <th:block th:if="${question.answer != null}">
           <p><strong th:text="|Answer: ${question.answer}|">Answer: 이것</strong> <time class="muted" th:title="${question.answered.full}" th:text="${question.answered.text}">방금</time></p>
+          <p class="muted" th:if="${question.refused != null}" th:text="|받지 않은 답: ${question.refused}|">받지 않은 답: 저것</p>
         </th:block>
         <th:block th:if="${question.answer == null and analysis.answerable}">
           <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.value}|" th:name="|option-${question.number}|" th:value="${option.value}" th:checked="${option.selected}"> <span th:text="${option.label}">이것 (recommended)</span></label>
@@ -52,7 +54,8 @@
         <ul th:if="${question.answer == null and !analysis.answerable}" class="choices"><li th:each="option : ${question.options}" th:text="${option.label}">이것 (recommended)</li></ul>
         <p class="line" th:text="|추천한 이유: ${question.reason}|">추천한 이유</p>
       </fieldset>
-      <div class="actions" th:if="${analysis.answerable}"><button id="answer" class="primary">Save answers</button></div>
+      <div class="actions" th:if="${analysis.answerable and analysis.undecided}"><button id="answer" class="primary">Save answers</button></div>
+      <div class="actions" th:if="${analysis.answering?.button != null}"><button id="continue" class="primary" th:text="${analysis.answering.button}">답하고 분석</button></div>
     </form>
   </section>
 

@@ -36,6 +36,8 @@ class AttemptRecord(
     val fixNumber: Int = 0,
     // 서버가 검증한 기록. 아직 검증하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
     val verification: Verification? = null,
+    // 이 시도의 결과를 push한 commit. push하지 않았거나, 이 기록을 남기기 전의 시도면 없다.
+    val pushedCommit: String? = null,
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber

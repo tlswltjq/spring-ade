@@ -17,7 +17,6 @@ class BaseCiWatcher(
     private val baseCiRepository: BaseCiRepository,
     private val taskReader: TaskReader,
     private val ciRuns: CiRuns,
-    private val pullRequests: PullRequests,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -64,18 +63,18 @@ class BaseCiWatcher(
     // CI를 다시 돌려 통과했거나 뒤에 고친 commit이 통과했으면 풀린 것이다. 아니면 실패한 채로 두고, 병합한 지 오래됐으면 더 보지 않는다.
     private fun checkRecovery(task: Task, merged: List<MergedPullRequest>) {
         val now: Instant = Instant.now(clock)
-        if (isRecovered(task, merged.first().commit)) baseCiRepository.recover(task, now)
-        else merged.forEach { baseCiRepository.markChecked(it.taskId, now.plus(RECOVERY_INTERVAL).takeIf { _ -> it.since.isAfter(now.minus(RECOVERY_LIMIT)) }) }
-    }
-
-    private fun isRecovered(task: Task, commit: String): Boolean = try {
-        val latest: String = pullRequests.compareToBase(task.repository, task.baseBranch, commit).baseCommit
-        ciRuns.readPushStatus(task.repository, task.baseBranch, latest) == CiStatus.PASSED
-    } catch (e: Exception) {
-        rethrowIfInterrupted(e)
-        // 읽지 못했으면 모르는 것이다. 고쳐졌다고 적지 않는다.
-        log.warn("기준 branch의 CI를 읽지 못했다. 나중에 다시 한다: task={}, {}", task.id.value, e.toString())
-        false
+        val recovered: Set<String> = try {
+            ciRuns.findRecovered(task.repository, task.baseBranch, merged.map { it.commit }.toSet())
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            // 읽지 못했으면 모르는 것이다. 고쳐졌다고 적지도, 그만 보지도 않는다.
+            log.warn("기준 branch의 CI를 읽지 못했다. 나중에 다시 한다: task={}, {}", task.id.value, e.toString())
+            return merged.forEach { baseCiRepository.markChecked(it.taskId, now.plus(RECOVERY_INTERVAL)) }
+        }
+        val (fixed: List<MergedPullRequest>, broken: List<MergedPullRequest>) = merged.partition { it.commit in recovered }
+        // 모두 풀렸으면 이번에 보지 않은 것도 풀린다. 보기를 그만둔 것이 실패로 남지 않는다.
+        if (broken.isEmpty()) baseCiRepository.recover(task, now) else fixed.forEach { baseCiRepository.recover(it.taskId, now) }
+        broken.forEach { baseCiRepository.markChecked(it.taskId, now.plus(RECOVERY_INTERVAL).takeIf { _ -> it.since.isAfter(now.minus(RECOVERY_LIMIT)) }) }
     }
 
     companion object {

@@ -44,7 +44,7 @@ class AnalysisPageTest(
     }
 
     @Test
-    @DisplayName("분석을 새 것부터 보여 주고, 사람이 할 일을 적는다. 고를 제안이 남은 것만 거를 수 있다")
+    @DisplayName("분석을 새 것부터 보여 주고, 사람이 할 일을 적는다. 정할 것이 남은 것만 거를 수 있다")
     fun lists() {
         assertTrue("여기에 보여 줄 분석이 없습니다." in client.get("/ui/analyses").text)
         assertTrue("고를 제안이 남은 분석이 없습니다." in client.get("/ui/analyses?undecided=true").text)
@@ -55,7 +55,6 @@ class AnalysisPageTest(
         jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = utc_timestamp(6) where proposal_number = 1").update()
         question("ana_1", 1)
         analysis("ana_2", 2, "SUCCEEDED", minutesAgo = 4, summary = "이미 됐다")
-        question("ana_2", 1)
         analysis("ana_3", 3, "FAILED", minutesAgo = 3, failure = "금액 상한")
         analysis("ana_4", 4, "RUNNING", minutesAgo = 2)
         jdbcClient.sql("update analysis set cancel_requested = true where id = 'ana_4'").update()
@@ -70,7 +69,7 @@ class AnalysisPageTest(
                 "octo/sample #5 하나로 맡긴다 Decided analyst 1분 전",
                 "octo/sample #4 Canceling Running analyst 2분 전",
                 "octo/sample #3 금액 상한 Failed analyst 3분 전",
-                "octo/sample #2 이미 됐다 이슈에 적을 답 1개 No proposals analyst 4분 전",
+                "octo/sample #2 이미 됐다 No proposals analyst 4분 전",
                 "octo/sample #1 <b>첫 줄</b> 제안 2개 가운데 1개가 남음, 답할 질문 1개 Needs decision analyst 5분 전",
             ),
             page.lines.filter { "octo/sample" in it },
@@ -239,14 +238,120 @@ class AnalysisPageTest(
     }
 
     @Test
-    @DisplayName("제안 없이 질문만 있으면 답을 적을 칸 대신 이슈에 적으라고 한다")
-    fun asksOnIssue() {
-        analysis("ana_1", 7, "SUCCEEDED", summary = "정해야 한다")
-        question("ana_1", 1)
+    @DisplayName("제안 없이 질문만 냈으면 할 일이다. 모두 답하면 저장하고 이어서 분석한다. 두 번 눌러도 분석은 하나다")
+    fun answersAndContinues() {
+        asking("ana_1", 7, questions = 2)
+        assertEquals(listOf("octo/sample #7 정해야 한다 답할 질문 2개. 답하면 이어서 분석합니다. 답변 필요 analyst 방금"), undecided())
         val page: Page = client.get("/ui/analyses/ana_1")
-        assertTrue("답에 따라 할 일이 달라져 제안을 내지 않았습니다. 이슈에 답을 적고 새로 분석합니다." in page.lines)
-        assertTrue("맡길 제안이 없습니다. 이유는 요약에 있습니다." in page.lines)
-        assertEquals(emptyList<String>(), buttons(page))
+        assertEquals(listOf("dismiss", "continue"), buttons(page))
+        assertTrue("답하고 분석" in page.lines && "/ade 분석" in page.text, page.text)
+        assertFalse("아래의 제안을 맡길 때" in page.text)
+
+        listOf(
+            emptyList<Pair<String, String>>() to "400 Question 1: 답을 고르거나 적습니다. 모두 답해야 이어서 분석합니다.",
+            listOf("option-1" to "2", "text-2" to " ") to "400 Question 2: 답을 고르거나 적습니다. 모두 답해야 이어서 분석합니다.",
+            listOf("text-2" to "가".repeat(501)) to "400 Question 2: 답은 500자까지 적습니다.",
+        ).forEach { (fields, expected) ->
+            val rejected: Page = send("answers", *fields.toTypedArray())
+            assertEquals(expected, "${rejected.response.statusCode()} ${alert(rejected)}")
+            assertFalse("refresh.js" in rejected.html)
+            assertEquals("option-1" in fields.map { it.first }, Regex("id=\"question-1-2\"[^>]*checked").containsMatchIn(rejected.html))
+        }
+        assertEquals(0, count("analysis_question where answer is not null"))
+
+        val answers: Array<Pair<String, String>> = arrayOf("option-1" to "2", "text-1" to "", "option-2" to "other", "text-2" to "가".repeat(500))
+        val next: String = post("answers", *answers)
+        assertTrue(Regex("302 /ui/analyses/ana_[0-9a-f]{32}").matches(next), next)
+        assertEquals(next, post("answers", *answers))
+        assertEquals("analyst 7 QUEUED", jdbcClient.sql("select concat_ws(' ', agent_name, issue_number, status) from analysis where id <> 'ana_1'").query(String::class.java).single())
+        // 다른 tab에서 다르게 답했다. 먼저 저장한 답이 남고, 이어진 분석을 알려 준다.
+        val other: Page = send("answers", "option-1" to "1", "option-2" to "1")
+        assertEquals("409 그사이 다르게 답한 질문이 있어 이번 답은 받지 않았습니다. 먼저 저장한 답을 따릅니다.", "${other.response.statusCode()} ${alert(other)}")
+        assertTrue("받지 않은 답: 가" in other.text, other.text)
+        assertEquals(next.substringAfter(' '), other.href("next-work"))
+        assertEquals(emptyList<String>(), buttons(other))
+        assertTrue("대체됨" in other.text)
+        assertEquals(emptyList<String>(), undecided())
+    }
+
+    @Test
+    @DisplayName("답은 저장했는데 분석을 맡기지 못하면 답이 남고 다시 분석할 수 있다. 앞의 에이전트가 분석을 맡지 못하게 됐으면 기본 분석 에이전트를 찾는다")
+    fun keepsAnswersWhenNotSubmitted() {
+        asking("ana_1", 7)
+        jdbcClient.sql("update analysis set repo = 'octo/gone'").update()
+        val rejected: Page = send("answers", "option-1" to "1")
+        assertEquals("422 지금은 이 저장소의 분석을 맡길 수 없습니다. 멈췄거나 막힌 프로젝트면 다시 시작한 뒤 누릅니다.", "${rejected.response.statusCode()} ${alert(rejected)}")
+        assertTrue("Answer: 가" in rejected.text && "다시 분석" in rejected.lines && "답은 모두 저장했습니다." in rejected.text, rejected.text)
+        assertFalse("data-unsent" in rejected.html || "option-1" in rejected.html)
+        assertEquals(1, undecided("octo/gone").size)
+
+        jdbcClient.sql("update analysis set repo = 'octo/sample'").update()
+        jdbcClient.sql("update agent_version set executor = 'CLAUDE_CLI' where agent_name = 'analyst'").update()
+        val noAgent: Page = send("answers")
+        assertEquals("422 분석을 맡을 에이전트가 없습니다. Agents에서 등록한 뒤 다시 누릅니다.", "${noAgent.response.statusCode()} ${alert(noAgent)}")
+        jdbcClient.sql("update agent_version set executor = 'SPRING_AI' where agent_name = 'analyst'").update()
+        assertEquals(listOf("octo/sample #7 정해야 한다 답은 적었지만 아직 다시 분석하지 않았습니다. 답변 필요 analyst 방금"), undecided())
+
+        assertTrue(post("answers").startsWith("302 /ui/analyses/ana_"))
+        assertEquals(emptyList<String>(), undecided())
+    }
+
+    @Test
+    @DisplayName("같은 이슈의 새 분석이 돌거나 성공하면 할 일에서 빠지고, 실패하거나 취소하면 다시 나온다. 끝난 뒤에 작업으로 맡겨도 빠진다")
+    fun waitsUntilFollowed() {
+        asking("ana_1", 7, minutesAgo = 10)
+        analysis("ana_other", 8, "SUCCEEDED")
+        analysis("ana_old", 7, "SUCCEEDED", minutesAgo = 20)
+        assertEquals(1, undecided().size)
+        analysis("ana_2", 7, "QUEUED", minutesAgo = 5)
+        mapOf("QUEUED" to 0, "RUNNING" to 0, "FAILED" to 1, "CANCELED" to 1, "INTERRUPTED" to 1, "SUCCEEDED" to 0).forEach { (status, count) ->
+            jdbcClient.sql("update analysis set status = ? where id = 'ana_2'").param(status).update()
+            assertEquals(count, undecided().size, status)
+            assertEquals(count > 0, "id=\"continue\"" in client.get("/ui/analyses/ana_1").html, status)
+        }
+        assertEquals("/ui/analyses/ana_2", client.get("/ui/analyses/ana_1").href("next-work"))
+        assertTrue("octo/sample #7 정해야 한다 대체됨 analyst 10분 전" in client.get("/ui/analyses").lines)
+        // 열어 둔 화면에서 뒤늦게 답했다. 답은 남기지만, 이미 끝난 분석에 넘긴 것처럼 보이지 않게 한다.
+        jdbcClient.sql("update analysis set started_at = created_at where id = 'ana_2'").update()
+        val late: Page = send("answers", "option-1" to "1")
+        assertEquals("409 그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼습니다. 이미 시작한 일에는 이 답이 전해지지 않습니다.", "${late.response.statusCode()} ${alert(late)}")
+        assertEquals("302 /ui/analyses/ana_1?error=ADE-087", post("dismiss"))
+        assertTrue("답을 기다리는 분석이 아닙니다." in alert(client.get("/ui/analyses/ana_1?error=ADE-087")))
+
+        // 분석하기 전에 맡긴 작업은 이것을 이은 것이 아니다.
+        jdbcClient.sql("update analysis set status = 'FAILED' where id = 'ana_2'").update()
+        task("tsk_1", 7, minutesAgo = 11)
+        task("tsk_2", 8, minutesAgo = 1)
+        assertEquals(1, undecided().size)
+        task("tsk_3", 7, minutesAgo = 1)
+        assertEquals(emptyList<String>(), undecided())
+        assertEquals("/ui/tasks/tsk_3", client.get("/ui/analyses/ana_1").href("next-work"))
+        assertEquals(409, send("answers", "option-1" to "1").response.statusCode())
+        // 질문도 제안도 없는 분석은 할 일이 아니다.
+        assertFalse("id=\"continue\"" in client.get("/ui/analyses/ana_other").html)
+        assertEquals("302 /ui/analyses/ana_other?error=ADE-087", post("dismiss", id = "ana_other"))
+        assertEquals(404, send("dismiss", id = "none").response.statusCode())
+    }
+
+    @Test
+    @DisplayName("답하지 않기로 하면 할 일에서 빠지고 기록은 남는다. 그 화면에서 답하고 이어서 분석하면 거둔 것이다")
+    fun dismisses() {
+        asking("ana_1", 7)
+        assertEquals("302 /ui/analyses/ana_1", post("dismiss"))
+        val first: String? = dismissedAt()
+        assertEquals("302 /ui/inbox", post("dismiss", "back" to "/ui/inbox"))
+        assertEquals("302 /ui/analyses/ana_1", post("dismiss", "back" to "https://evil.example/ui/"))
+        assertEquals(first, checkNotNull(dismissedAt()))
+        assertEquals(emptyList<String>(), undecided())
+        val page: Page = client.get("/ui/analyses/ana_1")
+        assertEquals(listOf("continue"), buttons(page))
+        assertTrue("그만둠" in page.text && "답하지 않기로 한 분석입니다." in page.text, page.text)
+        assertTrue("octo/sample #7 정해야 한다 그만둠 analyst 방금" in client.get("/ui/analyses").lines)
+
+        assertTrue(post("answers", "option-1" to "1").startsWith("302 /ui/analyses/ana_"))
+        assertEquals(null, dismissedAt())
+        jdbcClient.sql("update analysis set status = 'FAILED' where id <> 'ana_1'").update()
+        assertEquals(1, undecided().size)
     }
 
     @Test
@@ -261,7 +366,7 @@ class AnalysisPageTest(
 
         assertEquals("302 /ui/analyses/ana_1?error=ADE-026", post("cancel"))
         val rejected: Page = client.get("/ui/analyses/ana_1?error=ADE-026")
-        assertEquals("이미 끝난 분석은 취소할 수 없습니다. Dismiss", alert(rejected))
+        assertEquals("이미 끝난 분석은 취소할 수 없습니다. 닫기", alert(rejected))
         assertEquals(404, client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/analyses/none/cancel")).POST(HttpRequest.BodyPublishers.noBody())).response.statusCode())
 
         analysis("ana_2", 8, "RUNNING")
@@ -275,6 +380,28 @@ class AnalysisPageTest(
     private fun analysis(id: String, issue: Int, status: String, minutesAgo: Int = 0, summary: String? = null, failure: String? = null) = jdbcClient.sql(
         "insert into analysis (id, repo, issue_number, agent_name, status, created_at, summary, failure_reason) values (?, 'octo/sample', ?, 'analyst', ?, utc_timestamp(6) - interval ? minute, ?, ?)",
     ).params(listOf(id, issue, status, minutesAgo, summary, failure)).update()
+
+    // 제안 없이 질문만 낸 분석.
+    private fun asking(id: String, issue: Int, questions: Int = 1, minutesAgo: Int = 0) {
+        analysis(id, issue, "SUCCEEDED", minutesAgo, summary = "정해야 한다")
+        jdbcClient.sql("update analysis set asks_only = true, finished_at = created_at where id = ?").param(id).update()
+        (1..questions).forEach { question(id, it) }
+    }
+
+    private fun task(id: String, issue: Int, minutesAgo: Int) = jdbcClient.sql(
+        "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', ?, 'main', 'CANCELED', utc_timestamp(6) - interval ? minute, utc_timestamp(6))",
+    ).params(id, issue, minutesAgo).update()
+
+    // 목록에서 정할 것이 남은 것만 거른 줄. 센 수와 메뉴의 할 일의 수도 같아야 한다.
+    private fun undecided(repo: String = "octo/sample"): List<String> {
+        val page: Page = client.get("/ui/analyses?undecided=true")
+        val rows: List<String> = page.lines.filter { "$repo #" in it }
+        assertTrue("All Needs decision ${rows.size}" in page.lines, page.text)
+        assertEquals(if (rows.isEmpty()) "Inbox" else "Inbox ${rows.size}", page.menu.map { it.first }.single { it.startsWith("Inbox") })
+        return rows
+    }
+
+    private fun dismissedAt(): String? = jdbcClient.sql("select dismissed_at from analysis where id = 'ana_1'").query(String::class.java).optional().orElse(null)
 
     private fun proposal(analysis: String, number: Int, scope: String? = null, instruction: String = "고친다", files: String = "[]", after: Int? = null) = jdbcClient.sql(
         "insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files, after_number) values (?, ?, ?, ?, '이유', ?, ?)",

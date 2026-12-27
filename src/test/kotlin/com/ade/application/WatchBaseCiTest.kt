@@ -119,6 +119,16 @@ class WatchBaseCiTest(
     }
 
     @Test
+    @DisplayName("사람이 다른 branch로 돌려 병합한 것은 모르는 것으로 둔다")
+    fun leavesRetargeted() {
+        insertOpen(1)
+        pullRequests.read = { PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), FakePullRequests.OPENED_AT, mergedAt, updatedAt = mergedAt, baseBranch = "release", mergeCommit = "m1") }
+        track()
+        assertEquals("UNKNOWN false", baseCi(1))
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
     @DisplayName("전에 병합한 PR은 확인하지 않은 채로 두고 GitHub에 묻지 않는다. 닫힌 PR도 보지 않는다")
     fun leavesOldOnes() {
         insertOpen(1)

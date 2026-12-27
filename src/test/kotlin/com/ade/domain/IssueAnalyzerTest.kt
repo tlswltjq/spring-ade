@@ -14,6 +14,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -38,14 +39,14 @@ class IssueAnalyzerTest {
         snapshots.files["src/A.kt"] = "class A"
     }
 
-    private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150): AnalysisResult {
+    private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150, earlier: List<QuestionRecord> = emptyList()): AnalysisResult {
         val analyzer = IssueAnalyzer(
             issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
             ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls),
             OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock,
         )
         val repository = TargetRepository("octo/sample", "develop", testRuntime(), emptyList())
-        return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY))))
+        return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY)), earlier))
     }
 
     @Test
@@ -105,6 +106,23 @@ class IssueAnalyzerTest {
         assertTrue("questions에는 배열을" in model.received[1].single().text)
         assertEquals("무엇으로 할까 [가, 나] 2 쉽다", plan.questions.single().run { "$text $options $recommended $reason" })
         assertEquals(listOf(null, 1), plan.proposals.map { it.after })
+    }
+
+    @Test
+    @DisplayName("앞서 묻고 답한 것이 있으면 이슈 뒤에 차례대로 붙이고, 다시 묻지 말고 제안에 적으라고 한다. 없으면 말하지 않는다")
+    fun passesEarlierAnswers() {
+        fun answered(text: String, answer: String, second: Long) = QuestionRecord(1, Question(text, listOf("가", "나"), 1, "이유"), Answer(answer, Instant.ofEpochSecond(second)))
+        model.replies += reply(call("submit_plan", PLAN))
+        analyze(earlier = listOf(answered("무엇으로 할까", "가", 0), answered("언제 할까", "나중에", 60)))
+        assertTrue(
+            model.setup.message.endsWith("# 앞서 묻고 답한 것\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n- 무엇으로 할까\n  답(1970-01-01T00:00:00Z): 가\n- 언제 할까\n  답(1970-01-01T00:01:00Z): 나중에"),
+            model.setup.message,
+        )
+        assertTrue("다시 묻지 않고" in model.setup.instructions && "나중에 사람이 쓴 이슈의 댓글" in model.setup.instructions && "제안마다 instruction에 적는다" in model.setup.instructions)
+
+        model.replies += reply(call("submit_plan", PLAN))
+        analyze()
+        assertFalse("앞서 묻고 답한 것" in model.setup.message + model.setup.instructions)
     }
 
     @Test

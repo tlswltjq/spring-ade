@@ -31,6 +31,7 @@ class HttpCiRunsTest {
     fun readsStatus() {
         assertNull(status())
         assertEquals(CiStatus.PASSED, status(run(1, conclusion = "success"), run(2, conclusion = "skipped")))
+        assertNull(status(run(1, conclusion = "skipped"), run(2, conclusion = "neutral")), "아무것도 돌지 않았다")
         assertEquals(CiStatus.RUNNING, status(run(1, conclusion = "failure"), run(2, conclusion = null)))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "failure"), run(2, conclusion = "cancelled")))
         assertEquals(CiStatus.FAILED, status(run(1, conclusion = "timed_out")))
@@ -55,7 +56,38 @@ class HttpCiRunsTest {
             200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
         }
         assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "release/1&2", "c1"))
-        assertEquals("head_sha=c1&per_page=100&event=push&branch=release%2F1%262", queries.single())
+        assertEquals("per_page=100&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+    }
+
+    @Test
+    @DisplayName("기준 branch의 CI는 하나라도 실패하면 다른 것을 기다리지 않는다. 실패한 workflow가 다시 통과해야 고쳐진 것이다")
+    fun findsRecovered() {
+        // commit마다 돈 것과, branch에서 가장 최근에 끝난 것.
+        val failed: String = run(1, number = 1, conclusion = "failure", event = "push")
+        val docs: String = run(2, number = 9, conclusion = "success", event = "push")
+        var latest: List<String> = listOf(failed, docs)
+        val ciRuns = HttpCiRuns(
+            serve { address ->
+                val runs: List<String> = when {
+                    "status=completed" in address.rawQuery -> latest
+                    "head_sha=c1" in address.rawQuery -> listOf(failed, run(2, number = 1, conclusion = null, event = "push"))
+                    else -> listOf(docs)
+                }
+                200 to """{"workflow_runs":[${runs.joinToString()}]}"""
+            },
+            ResourceCredentials(emptyMap()),
+        )
+        fun recovered(): Set<String> = ciRuns.findRecovered(SAMPLE, "main", setOf("c1", "c2"))
+
+        assertEquals(CiStatus.FAILED, ciRuns.readPushStatus(SAMPLE, "main", "c1"))
+        // 문서만 고친 commit에서는 실패했던 것이 돌지 않았다. c2는 다시 돌려 통과한 것이다.
+        assertEquals(setOf("c2"), recovered())
+        listOf("cancelled", "skipped", "failure").forEach {
+            latest = listOf(failed, docs, run(1, number = 5, conclusion = it, event = "push"))
+            assertEquals(setOf("c2"), recovered(), it)
+        }
+        latest = listOf(failed, docs, run(1, number = 5, conclusion = "success", event = "push"))
+        assertEquals(setOf("c1", "c2"), recovered())
     }
 
     @Test

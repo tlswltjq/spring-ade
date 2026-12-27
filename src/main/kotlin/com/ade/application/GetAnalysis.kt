@@ -23,6 +23,6 @@ class GetAnalysis(
     fun execute(id: AnalysisId, viewer: Viewer? = null): AnalysisDetail {
         recordAccess.requireVisible(viewer, id)
         val record: AnalysisRecord = analysisReader.read(id)
-        return AnalysisDetail(record, waitReader.find(record.analysis), agentReader.defaultFor(record.analysis))
+        return AnalysisDetail(record, waitReader.find(record.analysis), agentReader.defaultFor(record.analysis), analysisReader.readAnswerStanding(id))
     }
 }

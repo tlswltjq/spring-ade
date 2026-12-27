@@ -44,6 +44,7 @@ import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import java.math.BigDecimal
 import java.nio.file.Path
+import java.sql.SQLNonTransientConnectionException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -70,6 +71,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
@@ -488,6 +490,7 @@ class RunNextTaskTest(
         runNextTask.execute()
         assertEquals(listOf("sample-image auth: ./gradlew unitTest", "sample-image gateway: ./gradlew test"), checkRunner.ran)
         assertEquals(listOf("auth: ./gradlew unitTest", "gateway: ./gradlew test"), pullRequests.checks)
+        assertEquals(FakeWorkspaceManager.PUSHED, getTask.execute(TaskId("tsk_1")).history.attempts.single().pushedCommit)
 
         checkRunner.reset()
         pullRequests.reset()
@@ -790,18 +793,23 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("GitHub를 기다리는 동안 취소하면 agent를 실행하지 않고 끝낸다")
+    @DisplayName("GitHub나 DB를 기다리는 동안 취소하면 agent를 실행하지 않고 끝낸다")
     fun cancelsWhileWaitingForGitHub() {
-        insertTask("tsk_1")
-        issueReader.onFind = {
-            cancelTask.execute(TaskId("tsk_1"))
-            throw GitHubUnavailableException("한도", retryAfter = Duration.ofMinutes(10))
+        mapOf(
+            "tsk_1" to GitHubUnavailableException("한도", retryAfter = Duration.ofMinutes(10)),
+            "tsk_2" to DataAccessResourceFailureException("끊겼다", SQLNonTransientConnectionException("Communications link failure", "08S01")),
+        ).forEach { (id, outage) ->
+            insertTask(id)
+            issueReader.onFind = {
+                cancelTask.execute(TaskId(id))
+                throw outage
+            }
+
+            runNextTask.execute()
+
+            assertEquals("CANCELED|-|-", task(id))
+            assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt(id))
         }
-
-        runNextTask.execute()
-
-        assertEquals("CANCELED|-|-", task("tsk_1"))
-        assertEquals("1|CANCELED|agent를 실행하기 전에 취소했습니다.|-", attempt("tsk_1"))
         assertEquals(emptyList<String>(), agentRunner.ran)
     }
 
