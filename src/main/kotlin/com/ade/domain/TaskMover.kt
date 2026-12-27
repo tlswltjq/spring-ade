@@ -47,7 +47,7 @@ class TaskMover(
         if (!task.status.canMoveTo(to)) {
             throw IllegalTaskTransitionException(task.id, task.status, to)
         }
-        val moved: Task = task.movedTo(to, failure?.reason, prUrl, Instant.now(clock), fixNumber)
+        val moved: Task = task.movedTo(to, failure?.reason, prUrl, Instant.now(clock), fixNumber, failure?.cause)
         val running: Boolean = task.status == TaskStatus.RUNNING
         // DB의 상태가 아직 task.status이고 취소를 받지 않았을 때만 바뀐다. 실행 중인 작업은 취소를 받았을 때만 CANCELED가 된다.
         if (!(running && to == TaskStatus.CANCELED) && taskRepository.update(moved, from = task.status)) {

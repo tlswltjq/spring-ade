@@ -38,7 +38,8 @@ class RestoredTaskChecker(
         // 확인하기 전에 사람이 취소했으면 할 것이 없다. 다시 맡기면 꺼낼 때 PR을 찾는다(TaskPreparer).
         var prUrl: String? = null
         var reason: String = RestorationSettler.UNKNOWN
-        if (task.status == TaskStatus.QUEUED) {
+        // Goal을 나누는 작업은 PR을 열지 않는다. 같은 이름의 branch로 연 PR이 있어도 이 작업의 것이 아니다.
+        if (task.status == TaskStatus.QUEUED && task.kind != TaskKind.PLAN) {
             try {
                 prUrl = pullRequests.find(task)
             } catch (e: IllegalStateException) {

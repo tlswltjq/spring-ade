@@ -16,6 +16,9 @@ class TaskEntity(
     @Column(name = "id", nullable = false, length = 36)
     val taskId: String,
 
+    @Column(name = "kind", nullable = false, length = 20)
+    val kind: String,
+
     @Column(name = "repo", nullable = false, length = 200)
     val repo: String,
 
@@ -48,6 +51,9 @@ class TaskEntity(
     @Column(name = "failure_reason", length = 1000)
     var failureReason: String?,
 
+    @Column(name = "failure_cause", length = 30)
+    var failureCause: String?,
+
     @Column(name = "pr_url", length = 500)
     var prUrl: String?,
 
@@ -65,6 +71,9 @@ class TaskEntity(
 
     @Column(name = "revision_id", length = 36)
     val revisionId: String?,
+
+    @Column(name = "goal_id", length = 36)
+    val goalId: String?,
 
     // 같은 저장소인지 가리는 값(RepositoryRef.key). DB가 계산한다. 새로 만든 Entity에는 없고 찾을 때만 쓴다.
     @Column(name = "repo_key", insertable = false, updatable = false)

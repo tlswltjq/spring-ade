@@ -82,6 +82,8 @@ dependencies {
 }
 
 tasks.withType<Test> {
+    // Spring의 context를 설정마다 하나씩 띄워 끝까지 다시 쓴다. 기본값(512MB)으로는 전체를 돌릴 때 모자란다.
+    maxHeapSize = "2g"
     // 테스트 클래스마다 몇 개가 돌았는지 로그에 남긴다. CI 로그만 보고 DB 테스트가 실제로 돌았는지 알 수 있다.
     addTestListener(object : TestListener {
         override fun beforeSuite(suite: TestDescriptor) {}

@@ -7,7 +7,7 @@ class TaskFailure(
     val reason: String,
 )
 
-// 실패의 종류. 지표에서 실패를 나눠 세는 데 쓴다. DB에는 저장하지 않는다.
+// 실패의 종류. 지표에서 실패를 나눠 세고, Goal이 같은 작업을 다시 할지 정하는 데 쓴다. 작업에 저장한다.
 enum class FailureCause {
     // 에이전트를 등록한 뒤에 자원의 설정이 바뀌어 실행할 수 없다.
     RESOURCE_SETTING,
@@ -39,4 +39,6 @@ enum class FailureCause {
     RESTORED,
     // 저장소를 볼 권한을 잃어 GitHub에 쓰지 않고 멈췄다.
     PROJECT_BLOCKED,
+    // Goal을 나눈 agent의 답이 정해 둔 형식이 아니다.
+    PLAN_UNREADABLE,
 }

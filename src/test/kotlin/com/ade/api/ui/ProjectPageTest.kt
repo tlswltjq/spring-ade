@@ -608,13 +608,14 @@ class ProjectPageTest(
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}/issues"
         assertTrue("열린 이슈가 없습니다." in client.get(base).text)
-        fake.issues.issues[project.repository.name] = listOf(testIssue(1, "<script>alert(1)</script>"), testIssue(2, association = "NONE")) + (3..31).map { testIssue(it) }
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1, "<script>alert(1)</script>"), testIssue(2, association = "NONE"), testIssue(3, isGoal = true)) + (4..31).map { testIssue(it) }
         projects.insertTask(project, "FAILED", issue = 1)
 
         val page: Page = client.get(base)
         assertTrue("<script>alert(1)</script> Task Failed" in page.line("#1 "), page.line("#1 "))
         assertFalse("<script>alert" in page.html)
         assertTrue("권한이 없는 사람이 쓴 이슈" in page.line("#2 "))
+        assertTrue("나눈 이슈에 맡깁니다." in page.line("#3 "))
         assertEquals("$base?page=2", page.href("next"))
         assertTrue("#31 " in client.get("$base?page=2").text)
         assertTrue("에이전트를 아직 등록하지 않았습니다." in page.text)
@@ -636,7 +637,8 @@ class ProjectPageTest(
         registerAgent.execute(testAgent(resource = "claude-main"))
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
-        fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2))
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3, isGoal = true))
+        assertTrue("Goal의 이슈라 따로 맡길 수 없습니다." in client.get("/ui/projects/${project.id.value}/issues/3").text)
         val prior: String = projects.insertTask(project, "QUEUED", issue = 2)
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
         val form = PageForm(page, "task-submit")

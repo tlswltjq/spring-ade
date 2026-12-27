@@ -20,25 +20,36 @@ import org.springframework.web.client.RestClient
 class HttpIssueList(
     // worker를 끈 서버에는 없을 수 있다. 그래도 다른 화면은 열려야 한다.
     private val gitHub: ObjectProvider<GitHubApi>,
+    private val goalRepository: GoalRepository,
 ) : IssueList {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // GitHub는 PR도 이슈로 세어 함께 준다. 서버가 PR을 많이 열어 두면 한 쪽이 모두 PR일 수 있어, 처음부터 읽으며 PR을 빼고 센다.
     override fun findOpen(repository: RepositoryRef, page: Int): IssuePage = read(repository) { rest ->
         val until: Long = (page + 1L) * IssuePage.SIZE
-        val found: MutableList<ListedIssue> = mutableListOf()
+        val found: MutableList<IssueJson> = mutableListOf()
         var number = 1
         do {
             val items: List<IssueJson> = rest.get("/issues?state=open&per_page=$PAGE_SIZE&page=$number", object : ParameterizedTypeReference<List<IssueJson>>() {}).orEmpty()
-            found += items.filter { it.pullRequest == null }.map { it.toIssue() }
+            found += items.filter { it.pullRequest == null }
             number++
             // 다음 쪽이 있는지 알려고 하나 더 찾는다.
         } while (items.size == PAGE_SIZE && found.size <= until && number <= MAX_READS)
-        IssuePage(found.drop((until - IssuePage.SIZE).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()).take(IssuePage.SIZE), hasNext = found.size > until)
+        val shown: List<IssueJson> = found.drop((until - IssuePage.SIZE).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()).take(IssuePage.SIZE)
+        IssuePage(toIssues(repository, shown), hasNext = found.size > until)
     }
 
     override fun find(repository: RepositoryRef, number: Int): ListedIssue? = read(repository) { rest ->
-        rest.get("/issues/$number", object : ParameterizedTypeReference<IssueJson>() {}, isMissing = { it == 404 || it == 410 || it == 301 })?.takeIf { it.pullRequest == null }?.toIssue()
+        rest.get("/issues/$number", object : ParameterizedTypeReference<IssueJson>() {}, isMissing = { it == 404 || it == 410 || it == 301 })?.takeIf { it.pullRequest == null }?.let { toIssues(repository, listOf(it)).single() }
+    }
+
+    // 서버가 만든 이슈의 글쓴이는 저장소에 권한이 없는 bot으로 보인다. 서버가 만들었다고 적어 둔 번호로 가린다.
+    private fun toIssues(repository: RepositoryRef, issues: List<IssueJson>): List<ListedIssue> {
+        val created: Map<Int, Boolean> = repository.projectId?.let { project -> goalRepository.findCreated(project, issues.map { it.number }) }.orEmpty()
+        return issues.map {
+            val author = IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation, isServer = it.number in created)
+            ListedIssue(it.number, it.title, author, isOpen = it.state == "open", it.updatedAt, isGoal = created[it.number] == true)
+        }
     }
 
     private fun <T> read(repository: RepositoryRef, action: (RestClient) -> T): T {
@@ -69,9 +80,7 @@ class HttpIssueList(
         @param:JsonProperty("updated_at") val updatedAt: Instant,
         // PR에만 있다.
         @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
-    ) {
-        fun toIssue() = ListedIssue(number, title, IssueAuthor(user?.login ?: "ghost", authorAssociation), isOpen = state == "open", updatedAt)
-    }
+    )
 
     private class UserJson(val login: String)
 

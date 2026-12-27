@@ -90,7 +90,7 @@ class ProjectApiTest(
         assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
-        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
+        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
         assertEquals("200 2", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
 

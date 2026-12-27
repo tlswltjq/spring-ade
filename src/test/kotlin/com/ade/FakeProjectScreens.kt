@@ -229,5 +229,5 @@ class FakeIssueList : IssueList {
     }
 }
 
-fun testIssue(number: Int, title: String = "이슈 $number", association: String = "OWNER", isOpen: Boolean = true) =
-    ListedIssue(number, title, IssueAuthor("octocat", association), isOpen, Instant.now())
+fun testIssue(number: Int, title: String = "이슈 $number", association: String = "OWNER", isOpen: Boolean = true, isGoal: Boolean = false) =
+    ListedIssue(number, title, IssueAuthor("octocat", association), isOpen, Instant.now(), isGoal)

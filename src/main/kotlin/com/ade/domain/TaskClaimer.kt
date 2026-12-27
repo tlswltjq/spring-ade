@@ -27,6 +27,8 @@ class TaskClaimer(
     private val cancelSignals: CancelSignals,
     private val agentReader: AgentReader,
     private val projectGate: ProjectGate,
+    private val goalGate: GoalGate,
+    private val goalSpending: GoalSpending,
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
@@ -50,12 +52,16 @@ class TaskClaimer(
         val resumable: Set<TaskId> = taskAttemptRepository.findResumable()
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
         val waiting: MutableSet<String?> = mutableSetOf()
+        // 새 시도에 쓸 금액이 남지 않은 Goal. 이어 갈 수 있는 작업은 금액이 들지 않는다.
+        val exhausted: MutableSet<GoalId> = mutableSetOf()
         for (task: Task in taskRepository.findReady()) {
             val agentName: String? = agentReader.findReviewer(task) ?: task.agentName
             if (agentName in waiting && task.id !in resumable) continue
+            if (task.goalId in exhausted && task.id !in resumable && !goalGate.isAsked(task)) continue
             when (val claim: Claim = tryClaim(task.id)) {
                 is Claim.Claimed -> return claim.task
                 Claim.NoResource -> waiting += agentName
+                is Claim.GoalExhausted -> exhausted += claim.id
                 Claim.Skipped -> {}
             }
         }
@@ -68,7 +74,10 @@ class TaskClaimer(
         // 자리나 예산, 맡을 에이전트가 없어 QUEUED로 남겼다.
         data object NoResource : Claim
 
-        // 다른 worker가 먼저 꺼냈거나, 프로젝트가 일을 맡지 않거나, 실행할 수 없어 끝냈다.
+        // 속한 Goal에 쓸 금액이 남지 않아 QUEUED로 남겼다. 실패가 아니다. 사람이 상한을 늘리면 그대로 이어 간다.
+        class GoalExhausted(val id: GoalId) : Claim
+
+        // 다른 worker가 먼저 꺼냈거나, 프로젝트나 Goal이 일을 맡지 않거나, 실행할 수 없어 끝냈다.
         data object Skipped : Claim
     }
 
@@ -80,12 +89,14 @@ class TaskClaimer(
                 transactionTemplate.execute {
                     val queued: Task? = taskRepository.lockQueued(id)
                     // 신호가 열려 있으면 앞의 실행이 작업 공간을 치우는 중이다. 끝난 뒤에 꺼낸다.
-                    // 목록을 읽은 뒤에 프로젝트가 멈추거나 막혔으면 기다리게 둔다.
-                    if (queued == null || cancelSignals.find(id) != null || !projectGate.lockReady(queued.repository)) {
-                        Claim.Skipped
-                    } else {
-                        claim(queued) { cancelSignals.open(id).also { opened = it } }
+                    // 목록을 읽은 뒤에 프로젝트나 Goal이 멈추거나 막혔으면 기다리게 둔다.
+                    if (queued == null || cancelSignals.find(id) != null || !projectGate.lockReady(queued.repository)) return@execute Claim.Skipped
+                    val goal: Goal? = when (val gate: GoalClaim = goalGate.lock(queued)) {
+                        GoalClaim.Free -> null
+                        GoalClaim.Stopped -> return@execute Claim.Skipped
+                        is GoalClaim.Ready -> gate.goal
                     }
+                    claim(queued, goal) { cancelSignals.open(id).also { opened = it } }
                 },
             )
         } catch (e: Exception) {
@@ -95,7 +106,8 @@ class TaskClaimer(
         }
     }
 
-    private fun claim(queued: Task, openSignal: () -> CancelSignal): Claim {
+    // goal은 이 작업이 상한을 따를 Goal이다. 없을 수 있다.
+    private fun claim(queued: Task, goal: Goal?, openSignal: () -> CancelSignal): Claim {
         val last: AttemptRecord? = taskAttemptRepository.findAll(queued.id).lastOrNull()
         if (last?.isReusableFor(queued) == true && workspaceManager.exists(queued)) {
             // agent는 다시 실행하지 않으므로 에이전트를 고르거나 자원을 예약하지 않는다.
@@ -103,13 +115,14 @@ class TaskClaimer(
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
             return Claim.Claimed(ClaimedTask(task, finished, assignment = null, openSignal()))
         }
-        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(queued.id))
+        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(queued.id), goal?.let { goalSpending.remainingUsd(it) })
         if (budget.isSpent) {
             // 검증에 실패해 이어서 고치려던 것이면 무엇이 실패했는지도 남긴다.
             val reason: String = listOfNotNull("${budget.description} 더 실행하지 않고 멈췄습니다.", last?.takeIf { it.checkFailure != null }?.failureReason).joinToString(" ")
             taskMover.move(queued, TaskStatus.FAILED, TaskFailure(FailureCause.BUDGET, reason))
             return Claim.Skipped
         }
+        if (goal != null && goalSpending.isExhausted(goal)) return Claim.GoalExhausted(goal.id)
         // 접수할 때 등록된 에이전트만 받으므로, 없는 것은 에이전트를 고를 수 없던 때에 접수한 작업뿐이다. 기본 에이전트를 등록할 때까지 기다린다.
         val agents: List<RegisteredAgent> = agentReader.findAllFor(queued).ifEmpty { return Claim.NoResource }
         val assignment: AgentAssignment = try {
@@ -133,10 +146,10 @@ class TaskClaimer(
         return Claim.Claimed(ClaimedTask(task, attempt, assignment, cancel))
     }
 
-    // 에이전트의 금액 상한을 작업에 쓸 수 있는 만큼으로 줄여 예약한다.
+    // 에이전트의 금액 상한을 작업과 Goal에 쓸 수 있는 만큼으로 줄여 예약한다.
     private fun reserve(agents: List<RegisteredAgent>, budget: TaskBudget): AgentAssignment? {
         val assignment: AgentAssignment = resourceReserver.reserve(agents.map { budget.limit(it) }) ?: return null
         val limited: Boolean = agents.any { it.profile.name == assignment.agent.profile.name && budget.limits(it) }
-        return if (limited) AgentAssignment(assignment.agent, assignment.reservation, budgetNote = "실행하기 전까지 ${budget.description}") else assignment
+        return if (limited) AgentAssignment(assignment.agent, assignment.reservation, budgetNote = "실행하기 전까지 ${budget.limitReason}") else assignment
     }
 }

@@ -80,7 +80,7 @@ class PullRequestResponse(
 
 class FixResponse(
     val number: Int,
-    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW, 서버가 병합하기 전에 한 리뷰면 MERGE_REVIEW다.
+    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW, 서버가 병합하기 전에 한 리뷰면 MERGE_REVIEW, Goal의 PR이 충돌해 서버가 풀기 시작했으면 CONFLICT다.
     val kind: String,
     // 고치기 시작한 commit.
     val headCommit: String,
@@ -187,6 +187,9 @@ class WaitResponse(
     // 프로젝트가 일을 맡지 않는 이유(ProjectHold). 이것이 있으면 나머지는 아직 보지 않는다. 설정 파일에 적은 저장소에는 없다.
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val project: String?,
+    // 속한 Goal이 끝났거나 멈췄으면 ENDED, 상한에 닿았으면 LIMITED다. 이것이 있으면 나머지는 아직 보지 않는다.
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val goal: String?,
 ) {
     companion object {
         fun from(wait: TaskWait) =
@@ -198,6 +201,7 @@ class WaitResponse(
                 wait.isRestored,
                 wait.disk?.let { DiskShortageResponse(it.free.toMegabytes(), it.required.toMegabytes()) },
                 wait.hold?.name,
+                wait.goal?.name,
             )
     }
 }

@@ -6,6 +6,7 @@ import com.ade.storage.InquiryRepository
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
+import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -27,6 +28,7 @@ class AutoMerger(
     private val pullRequestComments: PullRequestComments,
     private val pullRequestWriter: PullRequestWriter,
     private val ciRuns: CiRuns,
+    private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
     private val taskFixReader: TaskFixReader,
     private val inquiryRepository: InquiryRepository,
@@ -35,6 +37,7 @@ class AutoMerger(
     private val agentReader: AgentReader,
     private val fixStarter: FixStarter,
     private val projectGate: ProjectGate,
+    private val goalGate: GoalGate,
     private val replyRepository: ReplyRepository,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -49,6 +52,8 @@ class AutoMerger(
         // 고치거나 리뷰하는 중이면 끝난 뒤에 본다. 실패했거나 취소한 작업은 사람의 차례다.
         if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
+        // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다. 이미 병합하려던 것이면 아래에서 사람에게 넘긴다.
+        if (policy.goalOnly && task.goalId == null && last?.status !in TRYING) return
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
@@ -97,6 +102,9 @@ class AutoMerger(
 
     // 값싼 것부터 본다. GitHub를 더 부르거나 AI를 쓰는 것은 뒤에 둔다.
     private fun decide(candidate: Candidate): Step = with(candidate) {
+        // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
+        if (policy.goalOnly && task.goalId == null) return Step.Hold(LEFT_GOAL)
+        task.goalId?.let { goalGate.findStop(it) }?.let { return stop(it) }
         findProblem(this)?.let { return it }
         waitForCi(this)?.let { return it }
         when (now.mergeability) {
@@ -129,6 +137,12 @@ class AutoMerger(
         return if (review == null) startReview(this, fixes) else merge(this, review)
     }
 
+    // 상한에 닿은 것은 계속하라고 하면 이어 간다. 자리는 내준다.
+    private fun stop(hold: GoalHold): Step = when (hold) {
+        GoalHold.ENDED -> Step.Hold("이 PR이 속한 Goal이 끝났거나 멈췄습니다.")
+        GoalHold.LIMITED -> Step.Wait(GOAL_LIMITED, first = false)
+    }
+
     private fun findProblem(candidate: Candidate): Step.Hold? = with(candidate) {
         when {
             now.isDraft -> Step.Hold("초안(draft) PR입니다.")
@@ -154,7 +168,7 @@ class AutoMerger(
             CiStatus.PASSED -> null
             CiStatus.RUNNING -> Step.Wait("CI가 끝나기를 기다립니다.", wasFirst)
             // 고치기를 시작했거나 사람을 기다린다(CiFixStarter).
-            CiStatus.FAILED -> Step.Wait("CI가 실패했습니다.", first = false)
+            CiStatus.FAILED -> Step.Wait(CI_FAILED, first = false)
             CiStatus.STOPPED -> Step.Hold("CI가 취소됐거나 사람의 승인을 기다립니다.")
             null -> if (sinceOf(this).isBefore(Instant.now(clock).minus(CI_START_LIMIT))) Step.Hold("CI가 돌지 않습니다. GitHub Actions의 CI를 통과한 PR만 스스로 병합합니다.") else Step.Wait("CI가 시작되기를 기다립니다.", wasFirst)
         }
@@ -190,6 +204,7 @@ class AutoMerger(
         val reviews: Set<Int> = fixes.filter { it.cause is FixCause.MergeReview }.map { it.number }.toSet()
         // 작업을 맡길 때 다른 에이전트를 골랐거나, 이어 맡은(fallback) 에이전트일 수 있다.
         if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return Step.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 썼습니다.")
+        if (task.goalId != null && goalGate.findHold(task.goalId) != null) return Step.Wait(GOAL_SPENT, first = false)
         val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(task.id))
         if (budget.isSpent) return Step.Hold("${budget.description} 리뷰를 시작하지 않습니다.")
         // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
@@ -199,11 +214,13 @@ class AutoMerger(
 
     private fun merge(candidate: Candidate, review: TaskFix): Step = with(candidate) {
         autoMergeLock.locking {
-            // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트를 멈췄을 수 있다.
+            // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
             val merging: Boolean = checkNotNull(
                 transactionTemplate.execute {
+                    val isOpened: Boolean = taskRepository.lock(task.id)?.status == TaskStatus.PR_OPENED
+                    val isReady: Boolean = isOpened && projectGate.lockReady(repository) && (task.goalId == null || goalGate.lockStop(task.goalId) == null)
                     val current: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
-                    val ready: Boolean = current.enabled && current.version == policy.version && projectGate.lockReady(repository) && taskReader.read(task.id).status == TaskStatus.PR_OPENED
+                    val ready: Boolean = isReady && current.enabled && current.version == policy.version
                     if (ready) save(this, AutoMergeStatus.MERGING, "병합하고 있습니다.")
                     ready
                 },
@@ -246,6 +263,13 @@ class AutoMerger(
     }
 
     companion object {
+        // Goal이 이 이유를 보고 다음에 할 것을 고른다(GoalProgressReader).
+        const val GOAL_LIMITED = "이 PR이 속한 Goal이 상한에 닿아 더 할지 답을 기다립니다."
+        const val GOAL_SPENT = "이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다."
+        const val CI_FAILED = "CI가 실패했습니다."
+        private const val LEFT_GOAL = "끝난 Goal의 작업을 다시 맡겨 Goal에서 빠졌습니다. 이 프로젝트에서는 Goal의 PR만 스스로 병합합니다."
+
+        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
