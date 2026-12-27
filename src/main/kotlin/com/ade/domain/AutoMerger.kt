@@ -96,9 +96,11 @@ class AutoMerger(
         val refused: String = pullRequests.updateBranch(repository, number, head) ?: return MergeObstacle.Wait(UPDATING, first = true)
         // 앞에서 합치게 한 것이 늦게 끝났거나 사람이 commit을 더했다.
         if (pullRequests.read(repository, number).headCommit != head) return null
+        val refusal = MergeObstacle.Hold("기준 브랜치를 합치지 못했습니다($refused).")
         // 앞의 PR을 막 병합해 GitHub가 이 PR에 충돌을 아직 적지 않았다. 적으면 Goal의 PR은 서버가 풀고(ConflictFixStarter), 다른 PR은 사람에게 넘긴다(AutoMergeJudge).
-        if (CONFLICT in refused && !isWaitingForConflict) return MergeObstacle.Wait(CONFLICTING, first = true)
-        return MergeObstacle.Hold("기준 브랜치를 합치지 못했습니다($refused).")
+        // 기다려도 적지 않아 넘긴 commit이면 다시 기다리지 않는다. 볼 때마다 자리를 쥐어 다른 PR이 늦어진다.
+        val mayWait: Boolean = CONFLICT in refused && !isWaitingForConflict && last?.notified != noticeOf(head, refusal)
+        return if (mayWait) MergeObstacle.Wait(CONFLICTING, first = true) else refusal
     }
 
     private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle = with(candidate) {
@@ -147,13 +149,15 @@ class AutoMerger(
     }
 
     private fun hold(candidate: MergeCandidate, obstacle: MergeObstacle.Hold) = with(candidate) {
-        val notice: String = "$head ${obstacle.reason}".take(MAX_NOTICE_LENGTH)
+        val notice: String = noticeOf(head, obstacle)
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
             if (last?.notified != notice) replyRepository.append(Reply.of(repository, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail), Instant.now(clock)))
         }
     }
+
+    private fun noticeOf(head: String, obstacle: MergeObstacle.Hold): String = "$head ${obstacle.reason}".take(MAX_NOTICE_LENGTH)
 
     private fun save(candidate: MergeCandidate, status: AutoMergeStatus, reason: String, notified: String? = candidate.last?.notified) = with(candidate) {
         autoMergeRepository.save(AutoMergeState(task.id, status, head, headSince ?: Instant.now(clock), reason.take(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, Instant.now(clock)))

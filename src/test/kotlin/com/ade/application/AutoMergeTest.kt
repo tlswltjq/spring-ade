@@ -455,6 +455,16 @@ class AutoMergeTest(
         jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(next.value).update()
         trackPullRequests.execute()
         assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(next))
+        // 다시 봐도 새로 기다리며 자리를 쥐지 않는다. 다른 이유로 잠시 기다린 뒤에도 같다.
+        pullRequests.read = { snapshot(it, mergeability = Mergeability.UNKNOWN) }
+        jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(next.value).update()
+        trackPullRequests.execute()
+        assertEquals("WAITING 병합할 수 있는지 GitHub가 계산하고 있습니다.", autoMerge(next))
+        pullRequests.read = { snapshot(it, conflicted = it == 1) }
+        track(2)
+        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(next))
+        sendReplies.execute()
+        assertEquals(2, comments.written.count { "넘긴다" in it }, comments.written.toString())
     }
 
     @Test
