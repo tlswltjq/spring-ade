@@ -97,7 +97,7 @@
         <time class="muted" th:title="${round.started.full}" th:text="${round.started.text}">방금</time>
       </summary>
       <div class="body">
-        <pre class="prose" th:if="${round.summary != null}" th:id="|round-${round.number}-text|" th:text="${round.summary}">무엇이 남았는지</pre>
+        <th:block th:if="${round.summary != null}"><th:block th:replace="~{ui/markdown :: text(${round.summary}, |round-${round.number}-text|, true)}"></th:block></th:block>
         <pre th:if="${round.failure != null}" th:id="|round-${round.number}-failure|" th:text="${round.failure}">이유</pre>
         <p class="after"><a th:id="|round-${round.number}-task|" th:href="${round.taskHref}">계획 작업 보기</a></p>
       </div>

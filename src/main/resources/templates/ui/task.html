@@ -26,7 +26,7 @@
         <pre id="failure" th:if="${task.failureReason != null}" th:text="${task.failureReason}">이유</pre>
         <p th:if="${task.showsPrior}">앞의 작업 <a id="prior" th:href="@{/ui/tasks/{id}(id=${task.waitsFor.id})}" th:text="${task.waitsFor.label}">#11</a>의 PR이 병합되기를 기다립니다. 지금은 <span class="badge" th:classappend="|tone-${task.waitsFor.badge.tone}|" th:text="${task.waitsFor.badge.label}">실행 중</span></p>
         <th:block th:if="${task.stop != null}">
-          <p>멈춘 까닭: <span th:text="${task.stop.reason}">앞의 작업 #10의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다.</span></p>
+          <p>멈춘 이유: <span th:text="${task.stop.reason}">앞의 작업 #10의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다.</span></p>
           <p th:text="${task.stop.remedy}">그 PR을 다시 열어 병합하면 이어 갑니다.</p>
         </th:block>
         <ul th:unless="${task.waits.isEmpty()}"><li th:each="wait : ${task.waits}" th:text="${wait}">차례를 기다립니다.</li></ul>
@@ -47,6 +47,8 @@
           <li th:each="step : ${task.steps}" th:class="${step.todo} ? 'todo'" th:attr="aria-current=${step.current} ? 'step'"><span class="badge" th:classappend="|tone-${step.tone}|" th:text="${step.label}">실행</span> <span class="note" th:if="${step.note != null}" th:text="${step.note}">2회</span></li>
         </ol>
       </section>
+
+      <th:block th:replace="~{ui/evidence :: section(${task})}"></th:block>
 
       <section th:if="${task.instruction != null}">
         <h2>지시</h2>
@@ -110,8 +112,8 @@
       </summary>
       <div class="body">
         <th:block th:if="${attempt.failureReason != null}"><h3>이유</h3><pre th:id="|attempt-${attempt.number}-failure|" th:text="${attempt.failureReason}">이유</pre></th:block>
-        <th:block th:if="${attempt.finalResponse != null}"><h3>에이전트의 마지막 말</h3><pre th:id="|attempt-${attempt.number}-response|" class="prose" th:text="${attempt.finalResponse}">응답</pre></th:block>
-        <th:block th:unless="${attempt.checks.isEmpty()}"><h3>통과한 검증</h3><ul><li th:each="check : ${attempt.checks}"><code th:text="${check}">auth: ./gradlew unitTest</code></li></ul></th:block>
+        <th:block th:if="${attempt.finalResponse != null}"><h3>에이전트의 마지막 말</h3><th:block th:replace="~{ui/markdown :: text(${attempt.finalResponse}, |attempt-${attempt.number}-response|, true)}"></th:block></th:block>
+        <th:block th:if="${attempt.checks != null}"><h3>검증</h3><th:block th:replace="~{ui/evidence :: checks(${attempt.checks})}"></th:block></th:block>
         <th:block th:unless="${attempt.models.isEmpty()}">
           <h3>토큰</h3>
           <div th:id="|attempt-${attempt.number}-usage|" class="scroll">

@@ -71,16 +71,43 @@ class InquiryPageTest(
         reject(form.request(port, "option" to "other"), 400).line("다른 답을 고르고")
         reject(form.request(port, "option" to "9"), 400).line("그 번호의 선택지가")
         reject(form.request(port, "option" to "x"), 400).line("없는 선택지입니다")
-        reject(form.request(port, "option" to "other", "text" to "가".repeat(2001)), 400).line("답은 2000자까지")
-        val both: Page = reject(form.request(port, "option" to "1", "text" to "일주일만 </textarea> 둔다"), 400)
-        both.line("선택지를 고르고 다른 답도")
+        reject(form.request(port, "option" to "x", "text" to "적은 것"), 400).line("없는 선택지입니다")
+        assertEquals("답은 2000자까지 적습니다. 1자를 줄입니다.", reject(form.request(port, "option" to "other", "text" to "가".repeat(2001)), 400).line("답은 2000자까지"))
+        val typed: String = "일주일만 </textarea> 둔다" + "가".repeat(2000)
+        val long: Page = reject(form.request(port, "option" to "1", "text" to typed), 400)
+        assertEquals("답은 고른 선택지까지 합쳐 2000자까지 적습니다. ${"모두 버린다\n덧붙인 말: ".length + typed.length - 2000}자를 줄입니다.", long.line("답은 고른"))
         assertEquals("ASKED", status())
-        assertFalse("refresh.js" in both.html)
+        assertFalse("refresh.js" in long.html)
 
-        val again = PageForm(both, "inquiry-$id-send")
-        assertEquals("1 일주일만 </textarea> 둔다", "${again.fields["option"]} ${again.fields["text"]}")
-        assertEquals("302 /ui/tasks/tsk_1", send(again.request(port, "option" to "other")))
+        val again = PageForm(long, "inquiry-$id-send")
+        assertEquals("1 $typed", "${again.fields["option"]} ${again.fields["text"]}")
+        assertEquals("302 /ui/tasks/tsk_1", send(again.request(port, "option" to "other", "text" to "일주일만 </textarea> 둔다")))
         assertEquals("일주일만 </textarea> 둔다", answer())
+    }
+
+    @Test
+    @DisplayName("선택지를 고르고 적은 것은 조건으로 덧붙는다. 칸에 그렇다고 적혀 있고, 합쳐서 2000자까지 받는다. 고르지 않고 적으면 그것이 답이다")
+    fun addsCondition() {
+        val page: Page = client.get("/ui/tasks/tsk_1")
+        assertTrue("선택지를 골랐으면 여기에 적은 것이 그 답에 조건으로 덧붙습니다. ‘다른 답’을 골랐거나 고르지 않았으면" in page.text, page.text)
+        assertTrue("data-answer=\"기한까지 둔다\"" in page.html && "data-limit=\"2000\"" in page.html, page.html)
+        assertFalse("maxlength" in page.html)
+
+        val form = PageForm(page, "inquiry-$id-send")
+        val head = "기한까지 둔다\n덧붙인 말: "
+        reject(form.request(port, "option" to "2", "text" to "가".repeat(2001 - head.length)), 400).line("답은 고른 선택지까지 합쳐 2000자까지 적습니다. 1자를 줄입니다.")
+        assertEquals("302 /ui/tasks/tsk_1", send(form.request(port, "option" to "2", "text" to " 일주일만\r\n" + "가".repeat(1995 - head.length) + "\r\n")))
+        assertEquals(head + "일주일만\n" + "가".repeat(1995 - head.length), answer())
+        assertEquals("2", jdbcClient.sql("select answered_option from inquiry").query(String::class.java).single())
+
+        // 선택지가 없으면 덧붙일 것도 없다.
+        insertInquiry("무엇으로 할까?", "[]")
+        val free: Page = client.get("/ui/inquiries/$id")
+        assertFalse("조건" in free.text, free.text)
+        clean()
+        ask()
+        assertEquals("302 /ui/tasks/tsk_1", send(PageForm(client.get("/ui/tasks/tsk_1"), "inquiry-$id-send").request(port, "text" to "적기만 한 답")))
+        assertEquals("적기만 한 답", answer())
     }
 
     @Test
@@ -88,7 +115,9 @@ class InquiryPageTest(
     fun explainsLateAnswer() {
         val form = PageForm(client.get("/ui/inquiries/$id"), "inquiry-$id-send")
         assertEquals("200", api("$id/answer", """{"text":"먼저 온 답"}""").substringBefore(' '))
-        val late: Page = reject(form.request(port, "option" to "1"), 409)
+        val late: Page = reject(form.request(port, "option" to "2", "text" to "일주일만"), 409)
+        // 받지 않은 답도 사라지지 않는다. 더 보낼 것이 아니라 떠날 때 묻지는 않는다.
+        assertTrue("받지 않은 답: 기한까지 둔다\n덧붙인 말: 일주일만" in late.html && "data-unsent" !in late.html, late.html)
         late.line("먼저 온 다른 답이")
         assertEquals("답: 먼저 온 답 방금", late.line("답:"))
         assertFalse("보내지 못한 답" in late.text)
@@ -98,7 +127,7 @@ class InquiryPageTest(
 
         insertInquiry("다시 묻는다", "[]")
         jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()
-        reject(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/inquiries/$id/answer?text=1")).POST(HttpRequest.BodyPublishers.noBody()), 409).line("물은 일이 끝나거나")
+        reject(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/inquiries/$id/answer?text=1")).POST(HttpRequest.BodyPublishers.noBody()), 409).apply { line("물은 일이 끝나거나") }.line("받지 않은 답: 1")
         client.get("/ui/inquiries/$id").line("일이 끝났거나 달라져")
         assertEquals("404 질문이 없습니다.", client.get("/ui/inquiries/99999999").let { "${it.response.statusCode()} ${it.line("질문이")}" })
     }
@@ -124,17 +153,21 @@ class InquiryPageTest(
     }
 
     @Test
-    @DisplayName("API는 답을 기다리는 질문을 오래된 것부터 주고, 선택지의 번호나 글 하나만 받는다. 작업의 상세에도 질문이 있다")
+    @DisplayName("API는 답을 기다리는 질문을 오래된 것부터 주고, 선택지의 번호나 글, 또는 둘을 함께 받는다. 작업의 상세에도 질문이 있다")
     fun servesApi() {
         val first: String = id
         insertInquiry("둘째", "[]", minutesAgo = 5)
         assertEquals(listOf("\"label\":\"Q$id\"", "\"label\":\"Q$first\""), Regex("\"label\":\"Q\\d+\"").findAll(get("/inquiries")).map { it.value }.toList())
 
-        listOf("{}", """{"option":1,"text":"둘 다"}""", """{"text":"  "}""", """{"text":"${"가".repeat(2001)}"}""").forEach { assertTrue(api("$first/answer", it).let { got -> got.startsWith("400") && "ADE-076" in got }, it) }
+        listOf("{}", """{"option":1,"text":" "}""", """{"option":1,"text":"${"가".repeat(1990)}"}""", """{"text":"  "}""", """{"text":"${"가".repeat(2001)}"}""").forEach { assertTrue(api("$first/answer", it).let { got -> got.startsWith("400") && "ADE-076" in got }, it) }
         assertTrue("ADE-078" in api("$first/answer", """{"option":3}"""))
         assertTrue("ADE-077" in api("99999999/answer", """{"option":1}"""))
-        assertTrue(api("$first/answer", """{"option":1}""").let { it.startsWith("200") && "\"answer\":\"모두 버린다\"" in it })
-        assertTrue("ADE-079" in api("$first/answer", """{"option":2}"""))
+        val body = """{"option":1,"text":" 관리자는 뺀다 "}"""
+        repeat(2) { assertTrue(api("$first/answer", body).let { it.startsWith("200") && "\"answer\":\"모두 버린다\\n덧붙인 말: 관리자는 뺀다\",\"answeredOption\":1" in it }, api("$first/answer", body)) }
+        // 줄바꿈의 모양만 다른 답은 같은 답이다.
+        val second: String = id
+        listOf("a\\r\\nb", "a\\nb").forEach { text -> assertTrue(api("$second/answer", """{"text":"$text"}""").let { it.startsWith("200") && "\"answer\":\"a\\nb\"" in it }, text) }
+        listOf("""{"option":2}""", """{"option":1}""", """{"option":1,"text":"관리자도"}""", """{"text":"관리자는 뺀다"}""").forEach { assertTrue("ADE-079" in api("$first/answer", it), it) }
         assertTrue("\"question\":\"둘째\"" in get("/tasks/tsk_1"))
     }
 

@@ -68,7 +68,14 @@ class InquiryRemarkTest {
             listOf("Q12 1", "Q12 모두 버린다", "Q12 2", "Q12 9", "Q12").map { describe(remark("/ade $it"), answered) },
         )
         assertEquals("Q12 closed", describe(remark("/ade Q12 1"), listOf(inquiry(12, "WITHDRAWN"))))
+        // 화면에서 1번에 조건을 덧붙여 답했다. 번호만 쓴 것은 다른 답이다.
+        val added: List<Inquiry> = listOf(inquiry(12, "ANSWERED", addition = "관리자는 뺀다"))
+        assertEquals(listOf("Q12 closed", "Q12 closed same"), listOf("Q12 1", "Q12 모두 버린다\n덧붙인 말: 관리자는 뺀다").map { describe(remark("/ade $it"), added) })
     }
+
+    @Test
+    @DisplayName("댓글로는 고른 것에 조건을 덧붙이지 않는다. 번호로 시작해도 적은 말 전체가 답이다")
+    fun keepsGrammar() = assertEquals("Q12 text 2\n일주일만", describe(remark("/ade Q12 2\n일주일만"), listOf(inquiry(12))))
 
     @Test
     @DisplayName("묻기 전에 쓴 글은 번호가 맞을 때만 답이다. 시계의 차이는 1분까지 보고, 그것으로 닫힌 앞의 질문에 쓴 답을 뒤의 질문에 넣지 않는다")
@@ -151,9 +158,9 @@ class InquiryRemarkTest {
 
     private fun remark(body: String, seconds: Long = 60) = Remark("url", IssueAuthor("octo", "OWNER"), body, askedAt.plusSeconds(seconds))
 
-    // 답했으면 1번을 골랐다.
-    private fun inquiry(id: Long, status: String = "OPEN", options: List<String> = listOf("모두 버린다", "기한까지 둔다"), askedAt: Instant = this.askedAt): Inquiry {
-        val answer: InquiryAnswer? = if (status == "ANSWERED") InquiryAnswer(options.first(), 1, "octo", askedAt) else null
+    // 답했으면 1번을 골랐다. addition은 거기에 덧붙인 말이다.
+    private fun inquiry(id: Long, status: String = "OPEN", options: List<String> = listOf("모두 버린다", "기한까지 둔다"), askedAt: Instant = this.askedAt, addition: String? = null): Inquiry {
+        val answer: InquiryAnswer? = if (status == "ANSWERED") InquiryAnswer(AnswerText.join(options.first(), addition), 1, "octo", askedAt) else null
         return Inquiry(InquiryId(id), InquirySubject.Goal("gol_1"), null, RepositoryRef("octo/sample"), 7, InquiryContent.of("질문", options = options), InquiryStatus.valueOf(status), answer, askedAt)
     }
 }

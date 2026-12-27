@@ -162,7 +162,7 @@ class IssueRequestSubmitter(
     private fun submitTask(repository: TargetRepository, comment: PostedComment): String? {
         try {
             val instruction: String? = comment.remark.instruction.ifEmpty { null }
-            if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException()
+            if (instruction != null && instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InstructionTooLongException(instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH)
             val prior: TaskId? = findPrior(repository, comment)
             val order = TaskOrder(repository, comment.issueNumber, scope = null, instruction, agentReader.resolveName(repository, null), prior)
             taskSubmitter.submit(order, after = { task ->
@@ -190,7 +190,7 @@ class IssueRequestSubmitter(
         } catch (_: AgentNotRegisteredException) {
             return NO_AGENT
         } catch (_: AgentNotSuitableException) {
-            return NO_AGENT
+            return UNFIT_AGENT
         }
     }
 
@@ -236,6 +236,7 @@ class IssueRequestSubmitter(
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 다시 쓴다."
         private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val ANSWER_FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 받은 답인지 알 수 없다. 질문이 아직 열려 있으면 새로 답한다."
+        private const val UNFIT_AGENT = "기본 에이전트가 코드를 고치는 일을 맡지 않는다. 하는 일이 다르거나 코드를 고칠 도구가 없다. 기본 에이전트를 바꾸거나 도구를 더한 뒤에 새로 시킨다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
         private const val ANOTHER_ANALYST = "이 이슈를 다른 에이전트가 분석하는 중이다. 끝난 뒤에 새로 시킨다."
         private const val NO_ANALYST = "분석을 맡을 에이전트가 없다. 분석하는 에이전트를 등록하고, 서버의 설정 `ade.default-analyst`에 그 이름을 적은 뒤에 새로 시킨다."

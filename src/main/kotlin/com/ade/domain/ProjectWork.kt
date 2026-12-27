@@ -61,6 +61,8 @@ class ProjectOverview(
     val recentTasks: List<TaskSummary>,
     // 사람이 정할 것이 남은 분석 몇 개.
     val undecided: List<AnalysisEntry>,
+    // 막힌 프로젝트면 권한을 다시 확인할 때 함께 확인하는 것. 아니면 없다.
+    val recheckScope: RecheckScope?,
 )
 
 // 화면에서 작업이나 분석을 맡길 수 있는지.
@@ -76,13 +78,16 @@ class WorkReadiness(
     val configured: String?,
     // 그것을 프로젝트가 아니라 서버의 설정에서 가져왔는지.
     val isServerDefault: Boolean,
+    // 등록했지만 코드를 고칠 도구가 없어 고를 수 없는 것. 작업일 때만 있다.
+    private val readOnly: Set<String> = emptySet(),
 ) {
-    // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 등록하지 않았으면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
+    // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 그 일을 맡을 수 없는 것이면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
     val defaultAgent: String? = configured?.takeIf { it in agents }
 
     // 화면에서는 에이전트를 골라 맡길 수 있어도, 이슈의 댓글로 시킨 일은 할 수 없는 이유. 할 수 있으면 없다.
     val defaultProblem: DefaultAgentProblem? = when {
         configured == null -> DefaultAgentProblem.NOT_CHOSEN
+        configured in readOnly -> DefaultAgentProblem.READ_ONLY
         defaultAgent == null -> DefaultAgentProblem.NOT_REGISTERED
         defaultAgent in stuck -> DefaultAgentProblem.NO_RESOURCE
         else -> null
@@ -92,7 +97,7 @@ class WorkReadiness(
 enum class WorkObstacle {
     // 프로젝트가 READY가 아니다.
     PROJECT_NOT_READY,
-    // 그 일을 맡는 에이전트를 하나도 등록하지 않았다.
+    // 그 일을 맡을 수 있는 에이전트를 하나도 등록하지 않았다.
     NO_AGENT,
     // 등록한 에이전트가 쓸 수 있는 자원이 하나도 없다.
     NO_RESOURCE,
@@ -103,6 +108,8 @@ enum class DefaultAgentProblem {
     NOT_CHOSEN,
     // 정한 이름의 에이전트가 없거나, 다른 일을 맡는 것이다.
     NOT_REGISTERED,
+    // 코드를 고칠 도구가 없어 작업을 맡지 못한다.
+    READ_ONLY,
     NO_RESOURCE,
 }
 
@@ -138,6 +145,8 @@ class ProjectIssue(
     val analysisReadiness: WorkReadiness,
     // 먼저 끝나야 할 작업으로 고를 수 있는, 아직 끝나지 않은 작업.
     val priors: List<TaskSummary>,
+    // 고친 것을 확인할 명령. 지금 활성화한 설정의 것이고, 활성화하지 않았으면 없다.
+    val checks: List<Check>?,
 )
 
 // 프로젝트의 작업이나 PR의 목록 한 쪽.

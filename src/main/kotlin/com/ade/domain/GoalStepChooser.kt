@@ -52,7 +52,7 @@ class GoalStepChooser(
         // 나누는 도중에 닫은 바퀴면 나누는 작업도 멈춘다.
         val leftovers: List<TaskId> = (listOfNotNull(last?.taskId) + dropped).let { taskRepository.findAll(it) }.filter { it.prUrl == null && it.cancelable }.map { it.id }
         if (leftovers.isNotEmpty()) return GoalStep.CancelLeftovers(leftovers)
-        if (goal.round >= goal.limits.rounds) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}바퀴를 했습니다. ${history(goal)}")
+        if (goal.round >= goal.limits.rounds) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}회차까지 했습니다. ${history(goal)}")
         return checkBudget(goal) ?: withAgent({ goalPlannerRegistrar.prepare(project) }) { GoalStep.StartRound(it) }
     }
 
@@ -64,7 +64,7 @@ class GoalStepChooser(
         return when {
             task.status == TaskStatus.QUEUED -> checkBudget(goal) ?: GoalStep.Wait
             !task.status.isEnded -> GoalStep.Wait
-            task.status == TaskStatus.CANCELED -> GoalObstacle.PLAN_STOPPED.ask("${round.number}번째 바퀴에서 코드를 보고 이슈로 나누던 작업입니다.")
+            task.status == TaskStatus.CANCELED -> GoalObstacle.PLAN_STOPPED.ask("${round.number}회차에서 코드를 보고 이슈로 나누던 작업입니다.")
             task.status == TaskStatus.FAILED && GoalProgressReader.isRetryable(task.failureCause) && round.retries < GoalProgressReader.MAX_RETRIES -> GoalStep.Retry(task.id, issue = null)
             else -> closeRound(rounds, goalProgressReader.read(goal))
         }
@@ -72,7 +72,7 @@ class GoalStepChooser(
 
     // 요구 사항을 모두 채웠다는 것은 agent의 말이다. 본 commit의 CI가 통과했을 때만 끝낸다. CI가 없는 저장소면 말을 따른다.
     private fun confirmDone(repository: TargetRepository, round: GoalRound): GoalStep {
-        val commit: String = round.baseCommit ?: return GoalObstacle.BASE_CI.ask("나누는 작업이 어느 commit을 보았는지 알 수 없습니다.")
+        val commit: String = round.baseCommit ?: return GoalObstacle.BASE_CI.ask("나누는 작업이 어느 커밋을 보았는지 알 수 없습니다.")
         val since: Instant = round.plannedAt ?: round.createdAt
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         val status: CiStatus? = try {
@@ -80,13 +80,13 @@ class GoalStepChooser(
         } catch (e: IllegalStateException) {
             // GitHub가 보여 주지 않는다. 권한을 고칠 때까지 같은 답이라, 기다리기만 하면 아무도 모른다.
             log.warn("기준 branch의 CI를 읽지 못했다: repo={}, commit={}, {}", repository.name, commit, e.message)
-            return GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI를 읽지 못했습니다. App의 권한(Actions 읽기)을 확인합니다. 고치면 답하지 않아도 이어 갑니다.")
+            return GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI를 읽지 못했습니다. App의 권한(Actions 읽기)을 확인합니다. 고치면 답하지 않아도 이어 갑니다.")
         }
         return when (status) {
             CiStatus.PASSED -> GoalStep.Finish(isChecked = true)
-            CiStatus.RUNNING -> if (isPast(CI_LIMIT)) GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 하루 넘게 끝나지 않았습니다.") else GoalStep.Wait
-            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 실패했습니다.")
-            CiStatus.STOPPED -> GoalObstacle.BASE_CI.ask("commit ${commit.take(7)}의 CI가 취소됐거나 승인을 기다립니다.")
+            CiStatus.RUNNING -> if (isPast(CI_LIMIT)) GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 하루 넘게 끝나지 않았습니다.") else GoalStep.Wait
+            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 실패했습니다.")
+            CiStatus.STOPPED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 취소됐거나 승인을 기다립니다.")
             null -> if (isPast(CI_START_LIMIT)) GoalStep.Finish(isChecked = false) else GoalStep.Wait
         }
     }
@@ -102,7 +102,8 @@ class GoalStepChooser(
         val retry: List<GoalIssueProgress> = find(GoalIssueState.RETRY)
         // 이미 도는 것을 기다리기만 하면 되면 상한을 보지 않는다.
         if (todo.isNotEmpty() || retry.isNotEmpty() || issues.any { it.needsMoney || (it.task?.status == TaskStatus.QUEUED && it.state == GoalIssueState.RUNNING) }) checkBudget(goal)?.let { return it }
-        retry.firstOrNull()?.let { return GoalStep.Retry(checkNotNull(it.task).id, it.issue) }
+        // 맡을 에이전트가 없는데 다시 시키면 또 실패하고, 이슈를 버린 뒤에야 묻게 된다.
+        retry.firstOrNull()?.let { return withAgent({ agentReader.resolveName(repository, requested = null) }) { _ -> GoalStep.Retry(checkNotNull(it.task).id, it.issue) } }
         // 모두 만든 뒤에 맡긴다. 뒤의 이슈가 앞의 작업을 기다리게 하려면 앞의 것부터 맡겨야 한다.
         todo.firstOrNull { it.issue.issue.number == null }?.let {
             return when {
@@ -150,7 +151,7 @@ class GoalStepChooser(
     } catch (_: AgentNotRegisteredException) {
         GoalObstacle.AGENT.ask("맡을 에이전트가 등록되어 있지 않습니다. 에이전트의 화면과 프로젝트의 설정을 확인합니다.")
     } catch (_: AgentNotSuitableException) {
-        GoalObstacle.AGENT.ask("정해 둔 에이전트는 작업을 맡지 않습니다. 프로젝트의 설정을 확인합니다.")
+        GoalObstacle.AGENT.ask("정해 둔 에이전트는 코드를 고치는 일을 맡지 않습니다. 프로젝트의 설정에서 다른 에이전트를 고르거나, 그 에이전트에 코드를 고칠 도구를 더합니다.")
     } catch (e: SettingsRejectedException) {
         GoalObstacle.AGENT.ask("코드를 보고 나눌 에이전트를 만들 수 없습니다. ${e.reason}")
     } catch (e: AgentRejectedException) {

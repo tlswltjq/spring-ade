@@ -65,7 +65,7 @@ class VerificationRunner(
         return "$title ${run.directory}에서 ${run.command.take(MAX_COMMAND_LENGTH)}: ${result.reason}\n${output.summary(MAX_OUTPUT_LENGTH)}"
     }
 
-    private fun reasonOf(e: Exception): String = (e as? TaskPreparationException)?.reason ?: "확인을 실행하지 못했습니다. 까닭은 서버의 로그에 있습니다."
+    private fun reasonOf(e: Exception): String = (e as? TaskPreparationException)?.reason ?: "확인을 실행하지 못했습니다. 이유는 서버의 로그에 있습니다."
 
     // 지우지 못해도 결과는 바뀌지 않는다. 다음 확인이 지운다.
     private fun clean(id: VerificationId, repository: RepositoryRef) {

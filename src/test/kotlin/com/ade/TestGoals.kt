@@ -66,6 +66,12 @@ class TestGoals(
         inquiryDesk.answer(open.id, InquiryChoice.Text(text), "octocat")
     }
 
+    // 열린 질문에서 선택지를 고르고 조건을 덧붙인다.
+    fun choose(goal: Goal, option: String, addition: String) {
+        val open: Inquiry = inquiryDesk.findAll(InquirySubject.Goal(goal.id.value)).single { it.status == InquiryStatus.OPEN }
+        inquiryDesk.answer(open.id, InquiryChoice.Option(open.content.options.indexOf(option) + 1, addition), "octocat")
+    }
+
     fun clean() = listOf("inquiry", "goal_issue", "goal_round", "goal").forEach { jdbcClient.sql("delete from $it").update() }
 
     private fun randomId(): String = UUID.randomUUID().toString().replace("-", "")

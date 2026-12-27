@@ -92,7 +92,7 @@ class PlanReader(
 
     private fun question(json: JsonNode, prefix: String, problems: MutableList<String>): Question {
         val given: JsonNode? = json.get("options")?.takeIf { it.isArray }
-        val options: List<String> = given?.filter { it.isString }?.map { it.stringValue().trim() }.orEmpty()
+        val options: List<String> = given?.filter { it.isString }?.map { AnswerText.oneLine(it.stringValue()) }.orEmpty()
         when {
             given == null || options.size != given.size() || options.any { it.isEmpty() } -> problems += "${prefix}options에는 비어 있지 않은 문자열의 배열을 넣는다."
             options.distinct().size != options.size -> problems += "${prefix}options가 겹친다."

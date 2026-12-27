@@ -56,7 +56,7 @@ class AutoMergeRules(
             files.size > policy.maxFiles -> "바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다."
             lines > policy.maxLines -> "바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다."
             lostTests.isNotEmpty() -> "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}"
-            files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 commit을 바꿨습니다."
+            files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 커밋을 바꿨습니다."
             unreadable.isNotEmpty() -> "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}"
             files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH -> "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
             else -> null

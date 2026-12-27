@@ -264,7 +264,7 @@ class GoalRoundRow(
     val number: Int,
     val badge: Badge,
     // 나누는 agent가 쓴 글.
-    val summary: String?,
+    val summary: RenderedText?,
     // 나누지 못했으면 그 이유.
     val failure: String?,
     val taskHref: String,
@@ -281,7 +281,7 @@ class GoalRoundRow(
                     GoalOutcome.DONE -> Badge("모두 충족", "good")
                     null -> Badge.of(view.plan.task, null)
                 },
-                summary, view.plan.task.failureReason, "/ui/tasks/${taskId.value}", times.moment(createdAt),
+                summary?.let { RenderedText.of(it) }, view.plan.task.failureReason, "/ui/tasks/${taskId.value}", times.moment(createdAt),
             )
         }
     }

@@ -122,11 +122,11 @@ class InboxPageTest(
         assertEquals("https://github.com/${project.repository.name}/pull/1002", page.href("$held-pr"))
 
         // 서버가 끄면 모든 PR을 사람이 본다.
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR 8을 병합한 뒤 기준 branch의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val halted: Page = client.get("/ui/inbox")
         assertEquals(4, rows(halted).size)
         assertFalse("직접 봐 주세요" in halted.text)
-        assertTrue("PR 8을 병합한 뒤 기준 branch의 CI가 실패했습니다." in halted.text)
+        assertTrue("PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다." in halted.text)
         val rules: String = halted.href("${project.id.value}-auto_merge_halted-auto-merge")
         assertEquals(rules, click(client.get(rules), "keep-off"))
         assertEquals(3, rows(client.get("/ui/inbox")).size)

@@ -435,7 +435,7 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         assertEquals("ACTIVE 2", describe())
         assertEquals(
-            listOf("PR #201을 병합하지 않고 닫았습니다.", "작업을 취소했습니다.", "PR #203: 초안(draft) PR입니다. PR #203이 아직 열려 있어 사람이 병합할 수 있습니다. 같은 일을 다시 만들지 않습니다."),
+            listOf("PR을 병합하지 않고 닫았습니다(#201).", "작업을 취소했습니다.", "PR #203: 초안(draft) PR입니다. PR이 아직 열려 있어 사람이 병합할 수 있습니다(#203). 같은 일을 다시 만들지 않습니다."),
             issues().map { it.reason },
         )
         advanceGoals.execute()
@@ -505,6 +505,24 @@ class AdvanceGoalsTest(
         fakes.refusal = null
         answer(GoalObstacle.PUBLICATION.carryOn)
         stepUntilWaiting()
+        assertEquals("QUEUED", statusOf(101))
+    }
+
+    @Test
+    @DisplayName("맡은 에이전트에서 도구를 빼 실패했으면 다시 시키거나 이슈를 버리기 전에 묻고, 도구를 되돌리면 그 작업을 이어 간다")
+    fun asksWhenAuthorLosesTools() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        fail(101, "RESOURCE_SETTING")
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.AGENT.question, openQuestion())
+        assertEquals("FAILED OPEN", "${statusOf(101)} ${issues().single().status}")
+
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        stepUntilWaiting()
+        assertEquals("ACTIVE 1", describe())
         assertEquals("QUEUED", statusOf(101))
     }
 

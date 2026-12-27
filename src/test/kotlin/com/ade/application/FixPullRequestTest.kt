@@ -141,6 +141,28 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("push하고 저장하기 전에 서버가 멈춘 시도가 다시 한 검증에서 떨어지면, PR에 든 것은 다음 시도가 아니라 그 시도의 것으로 적는다")
+    fun keepsMakerOfPushedFix() {
+        track()
+        workspaceManager.push = {
+            workspaceManager.isPushed = true
+            throw IllegalStateException("서버가 멈췄다")
+        }
+        runNextTask.execute()
+        // 뒤의 시도보다 훨씬 앞의 일이다. commit의 때는 초까지만 안다.
+        jdbcClient.sql("update task_attempt set started_at = started_at - interval 2 minute").update()
+        workspaceManager.pushedAt = Instant.now().minusSeconds(60)
+        retryTask.execute(TaskId("tsk_1"))
+        var checked = 0
+        checkRunner.behavior = { CheckResult(passed = checked++ > 0, reason = "exit 1") }
+
+        repeat(2) { runNextTask.execute() }
+
+        assertEquals("PR_OPENED 1", state())
+        assertEquals(listOf("2 true pushed", "3 false null"), detail().history.attempts.filter { it.fixNumber == 1 }.map { "${it.number} ${it.rejected} ${it.pushedCommit?.let { _ -> "pushed" }}" })
+    }
+
+    @Test
     @DisplayName("실패한 job에 로그가 하나도 없으면 고치기를 시작하지 않는다. 1분마다 다시 읽지도 않는다. 사람이 시키면 한다")
     fun waitsForLog() {
         // 로그가 없던 commit은 서버가 기억한다. 다른 테스트의 commit과 겹치지 않게 한다.
@@ -255,7 +277,7 @@ class FixPullRequestTest(
     @Test
     @DisplayName("고치는 사이에 사람이 commit을 더했거나 PR이 끝났으면 push한 것으로 적지 않고 작업 공간을 지운다")
     fun dropsFixWhenMoved() {
-        workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }
+        workspaceManager.push = { throw FixDroppedException("PR에 다른 커밋이 더해져 고치지 않았습니다.") }
         fix()
         assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
         assertFalse(workspaceManager.exists(detail().history.task))
@@ -524,7 +546,7 @@ class FixPullRequestTest(
     fun repeatsDroppedRequest() {
         ciRuns.status = { CiStatus.PASSED }
         write("/ade 고친다", minute = 1)
-        workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }
+        workspaceManager.push = { throw FixDroppedException("PR에 다른 커밋이 더해져 고치지 않았습니다.") }
         fix()
         assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
 

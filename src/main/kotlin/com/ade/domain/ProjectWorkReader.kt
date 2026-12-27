@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.ProjectRepository
 import com.ade.storage.ProjectWorkRepository
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class ProjectWorkReader(
+    private val projectRepository: ProjectRepository,
     private val projectWorkRepository: ProjectWorkRepository,
     private val taskSummaryReader: TaskSummaryReader,
     private val workReadinessReader: WorkReadinessReader,
@@ -19,6 +21,7 @@ class ProjectWorkReader(
     private val autoMergeRepository: AutoMergeRepository,
     private val inboxReader: InboxReader,
     private val projectSetupReader: ProjectSetupReader,
+    private val recheckReader: RecheckReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
@@ -52,6 +55,7 @@ class ProjectWorkReader(
         analyses = workReadinessReader.read(project, AgentWork.ANALYSIS),
         recentTasks = taskSummaryReader.readAll(projectWorkRepository.findTasks(project.id, stage = null, RECENT, offset = 0)),
         undecided = projectWorkRepository.findUndecided(project.id, RECENT),
+        recheckScope = if (project.state == ProjectState.BLOCKED) recheckReader.readScope(project) else null,
     )
 
     // 마지막으로 바뀐 것부터다.
@@ -84,6 +88,7 @@ class ProjectWorkReader(
             taskReadiness = workReadinessReader.read(project, AgentWork.TASK),
             analysisReadiness = workReadinessReader.read(project, AgentWork.ANALYSIS),
             priors = taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, MAX_PRIORS)),
+            checks = settingsOf(project)?.checks,
         )
     }
 
@@ -94,6 +99,8 @@ class ProjectWorkReader(
     }
 
     private fun tasksOf(project: Project, numbers: List<Int>): List<TaskSummary> = taskSummaryReader.readAll(projectWorkRepository.findTasksOf(project.id, numbers))
+
+    private fun settingsOf(project: Project): ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
 
     // GitHub에 닿지 않아도 서버에 있는 것은 보여 줄 수 있게, 읽지 못한 이유를 돌려준다.
     private fun <T> readGitHub(read: () -> T): Pair<T?, IssuesUnreadableException?> = try {

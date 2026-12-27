@@ -49,7 +49,7 @@ class GoalProgressReader(
             issue.status == GoalIssueStatus.DONE -> progress(GoalIssueState.DONE)
             issue.status == GoalIssueStatus.DROPPED -> progress(GoalIssueState.FAILED, issue.reason)
             pullRequest?.state == PullRequestState.MERGED -> progress(GoalIssueState.DONE)
-            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR #${pullRequest.number}을 병합하지 않고 닫았습니다.")
+            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR을 병합하지 않고 닫았습니다(#${pullRequest.number}).")
             task == null -> if (prior?.state in SETTLED_UNDONE) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
             !task.status.isEnded -> when {
                 pullRequest != null || task.status != TaskStatus.QUEUED -> progress(GoalIssueState.RUNNING)
@@ -78,7 +78,7 @@ class GoalProgressReader(
         return when {
             state?.status == AutoMergeStatus.HELD -> state.reason ?: "사람이 봐야 합니다."
             // 자동 병합은 고칠 것이 아니라고 본 뒤에야 이렇게 적는다(PullRequestTracker). CI가 오래 돌다 막 실패했으면 아직 적지 않았다.
-            pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMerger.CI_FAILED) -> "CI가 실패했고, 스스로 더 고치지 않습니다."
+            pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMergeJudge.CI_FAILED) -> "CI가 실패했고, 스스로 더 고치지 않습니다."
             isPast(STALE) -> "오래 움직이지 않았습니다. ${state?.reason.orEmpty()}".trim()
             else -> null
         }
@@ -89,7 +89,7 @@ class GoalProgressReader(
         (work.pullRequest.conflicted || work.merge?.reason in SHORT_OF_MONEY)
 
     companion object {
-        private val SHORT_OF_MONEY: Set<String?> = setOf(AutoMerger.GOAL_SPENT, AutoMerger.GOAL_LIMITED, AutoMerger.CI_FAILED)
+        private val SHORT_OF_MONEY: Set<String?> = setOf(AutoMergeJudge.GOAL_SPENT, AutoMergeJudge.GOAL_LIMITED, AutoMergeJudge.CI_FAILED)
 
         // 이 뒤의 이슈는 시작하지 못한다.
         private val SETTLED_UNDONE: Set<GoalIssueState> = setOf(GoalIssueState.FAILED, GoalIssueState.STOPPED, GoalIssueState.BLOCKED)

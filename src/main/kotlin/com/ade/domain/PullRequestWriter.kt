@@ -23,7 +23,7 @@ class PullRequestWriter {
 
     // 고치기가 끝난 뒤 PR에 다는 댓글.
     fun fixReport(fix: TaskFix, result: FixResult, response: String?): String {
-        val changed: String = if (result == FixResult.PUSHED) "고쳐서 commit을 하나 더했다" else "보았고, 파일은 고치지 않았다"
+        val changed: String = if (result == FixResult.PUSHED) "고쳐서 커밋을 하나 더했다" else "보았고, 파일은 고치지 않았다"
         return "${describe(fix)} $changed.\n\n${quote(response)}"
     }
 
@@ -119,7 +119,7 @@ class PullRequestWriter {
         if (mentions.isNotEmpty()) append(mentions.joinToString(" ", postfix = " ") { "@$it" })
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
-        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다.\n")
+        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
         append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
@@ -136,7 +136,7 @@ class PullRequestWriter {
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
 
-    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
+    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}에는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -150,7 +150,7 @@ class PullRequestWriter {
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            if (answer == null) "${id.label}은 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
@@ -226,6 +226,13 @@ class PullRequestWriter {
     fun fixForgotten(urls: List<String>): String =
         "서버의 기록을 백업에서 되살려, 그전에 시킨 아래의 것을 했는지 알 수 없다. 하지 않은 것이 있으면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n" + urls.joinToString("\n") { "- $it" }
 
+    private fun reasonForNoChecks(verification: Verification?): String = when {
+        verification?.skip == CheckSkip.NONE_CONFIGURED -> "서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다."
+        verification?.skip == CheckSkip.NO_MATCH -> "서버가 실행한 검증이 없다. 바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 설정에 없다."
+        verification?.checks?.isNotEmpty() == true -> "서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다."
+        else -> "서버가 실행한 검증이 없다."
+    }
+
     fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
@@ -236,25 +243,26 @@ class PullRequestWriter {
 
             appendLine("## 검증\n")
             if (attempt.checks.isEmpty()) {
-                appendLine("서버가 실행한 검증이 없다. 바뀐 파일에 맞는 검증 명령이 설정에 없다.\n")
+                appendLine("${reasonForNoChecks(attempt.verification)}\n")
             } else {
                 appendLine("서버가 실행해 모두 통과했다.\n")
                 attempt.checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
+                if (attempt.checks.all { CheckCommands.runsNoCode(it.command) }) appendLine("\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.")
                 appendLine()
             }
 
             appendLine("## 실행\n")
             appendLine("- 작업: `${task.id.value}`")
-            appendLine("- agent: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
+            appendLine("- 에이전트: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
             appendUsage(attempt.usage)
             val repairs: Int = history.attempts.count { it.checkFailure != null }
-            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 token은 마지막 시도의 것이다")
+            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 토큰은 마지막 시도의 것이다")
             appendLine()
 
             val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
             if (decided.isNotEmpty()) {
                 appendLine("## 사람이 정한 것\n")
-                decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text)}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
+                decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text.replace("\n${AnswerText.ADDED}", ", ${AnswerText.ADDED}"))}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
                 appendLine()
             }
 
@@ -266,13 +274,13 @@ class PullRequestWriter {
 
     private fun StringBuilder.appendUsage(usage: AgentUsage?) {
         if (usage == null) {
-            appendLine("- token: 읽지 못했다")
+            appendLine("- 토큰: 읽지 못했다")
             return
         }
         usage.models.forEach {
-            appendLine("- token(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, cache 읽기 ${it.cacheReadTokens}, cache 쓰기 ${it.cacheWriteTokens}")
+            appendLine("- 토큰(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, 캐시 읽기 ${it.cacheReadTokens}, 캐시 쓰기 ${it.cacheWriteTokens}")
         }
-        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 token은 더 많을 수 있다")
+        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 토큰은 더 많을 수 있다")
     }
 
     // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.

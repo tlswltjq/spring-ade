@@ -21,7 +21,7 @@ class Inquiry(
 
     // 그렇게 답하면 남는 글. 없는 번호를 골랐으면 null이다.
     fun textOf(choice: InquiryChoice): String? = when (choice) {
-        is InquiryChoice.Option -> content.options.getOrNull(choice.number - 1)
+        is InquiryChoice.Option -> content.options.getOrNull(choice.number - 1)?.let { AnswerText.join(it, choice.addition?.trim()) }
         is InquiryChoice.Text -> choice.text.trim()
     }
 }
@@ -57,7 +57,7 @@ class InquiryContent private constructor(
         // 저장된 것을 읽을 때도 쓴다. 다시 만들어도 같다.
         fun of(question: String, background: String? = null, options: List<String> = emptyList(), recommended: Int? = null, reason: String? = null): InquiryContent {
             val asked: String = checkNotNull(clean(question, MAX_QUESTION_LENGTH)) { "질문이 비어 있습니다." }
-            val kept: List<String> = options.mapNotNull { clean(it, MAX_OPTION_LENGTH) }
+            val kept: List<String> = options.mapNotNull { clean(AnswerText.oneLine(it), MAX_OPTION_LENGTH) }
             check(kept.size == options.size && kept.size <= MAX_OPTIONS) { "선택지는 비어 있지 않은 글로 ${MAX_OPTIONS}개까지입니다." }
             return InquiryContent(asked, clean(background, MAX_BACKGROUND_LENGTH), kept, recommended?.takeIf { it in 1..kept.size }, clean(reason, MAX_REASON_LENGTH))
         }
@@ -68,7 +68,7 @@ class InquiryContent private constructor(
 }
 
 class InquiryAnswer(
-    // 선택지를 골랐으면 그 글이다.
+    // 선택지를 골랐으면 그 글이다. 덧붙인 말이 있으면 그 뒤에 있다(AnswerText).
     val text: String,
     // 고른 선택지의 번호. 글로 답했으면 없다.
     val option: Int?,
@@ -116,10 +116,14 @@ enum class InquiryStatus {
     WITHDRAWN,
 }
 
-// 답. 선택지의 번호와 글 가운데 하나만 있다.
+// 답. 선택지를 고르거나 글로 적는다.
 sealed class InquiryChoice {
-    // 1부터 센다.
-    class Option(val number: Int) : InquiryChoice()
+    // number는 1부터 센다. addition은 고른 것에 덧붙인 조건이다.
+    class Option(val number: Int, val addition: String? = null) : InquiryChoice() {
+        init {
+            require(addition == null || addition.isNotBlank()) { "덧붙인 말이 비어 있습니다." }
+        }
+    }
 
     class Text(val text: String) : InquiryChoice() {
         init {
@@ -131,6 +135,9 @@ sealed class InquiryChoice {
 class InquiryNotFoundException : RuntimeException()
 
 class InquiryOptionNotFoundException : RuntimeException()
+
+// 고른 선택지와 덧붙인 말을 합친 답이 InquiryAnswer.MAX_LENGTH를 넘는다.
+class InquiryAnswerTooLongException : RuntimeException()
 
 // 먼저 온 다른 답이 있다.
 class InquiryAlreadyAnsweredException(val inquiry: Inquiry) : RuntimeException()

@@ -6,6 +6,7 @@ import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeConflict
+import com.ade.domain.PushedCommit
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -20,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.springframework.stereotype.Component
@@ -182,7 +184,7 @@ class GitWorkspaceManager(
     }
 
     private fun readHead(task: Task): String =
-        git.run(clones.path(task.repository), "rev-parse", clones.fetch(task.repository, task.branchName, label = "PR의 branch")).trim()
+        git.run(clones.path(task.repository), "rev-parse", clones.fetch(task.repository, task.branchName, label = "PR의 브랜치")).trim()
 
     // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
     override fun findAll(): List<TaskId> = listOf("tasks", "git").map { root.resolve(it) }.filter { Files.isDirectory(it) }
@@ -271,13 +273,13 @@ class GitWorkspaceManager(
         gitInWorktree(task, "clean", "--quiet", "-ff", "-d", "-X")
     }
 
-    override fun push(task: Task, message: String, fix: TaskFix?): Boolean {
+    override fun push(task: Task, message: String, fix: TaskFix?): String? {
         // 검증 명령이 바꾼 파일도 들어가게 다시 찾는다.
         val changes: List<Change> = changes(task)
-        if (changes.isEmpty()) return false
+        if (changes.isEmpty()) return null
         // 폴더가 나오는 것은 그 안에 .git이 있을 때뿐이다. 그대로 넣으면 파일은 빠지고 빈 submodule이 된다.
         if (changes.any { it.path.endsWith("/") }) {
-            throw ChangeRejectedException("agent가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
+            throw ChangeRejectedException("에이전트가 작업 공간 안에 다른 git 저장소를 만들었습니다.")
         }
         val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
         // git은 1GB쯤부터 diff를 만들지 못하고 실패하며, 그 전에도 memory를 크게 쓴다. 넣기 전에 본다.
@@ -294,10 +296,10 @@ class GitWorkspaceManager(
         if (diff.cut) throw ChangeRejectedException(TOO_BIG)
         // 합칠 때 기준 branch의 것만 남겼으면 다른 것이 없어도 commit해야 충돌이 풀린다.
         val merge: Merge? = findMerge(task)
-        if (diff.text.isEmpty() && merge == null) return false
+        if (diff.text.isEmpty() && merge == null) return null
         // agent는 자기가 쓰는 token을 읽을 수 있다. 저장소에 올라가지 않게 막는다. 숨기려고 바꿔 적은 것까지 찾지는 못한다(ResourceCredentials).
         if (credentials.isIn(diff.text)) {
-            throw ChangeRejectedException("바뀐 파일에 agent의 token이 들어 있어 push하지 않았습니다. token을 새로 만들어 주세요.")
+            throw ChangeRejectedException("바뀐 파일에 에이전트의 토큰이 들어 있어 푸시하지 않았습니다. 토큰을 새로 만들어 주세요.")
         }
         val tree: String = gitInWorktree(task, "write-tree").trim()
         // PR에서 보면 자기 branch에 기준 branch를 합친 것이다. 첫 부모가 PR의 commit이다.
@@ -313,7 +315,7 @@ class GitWorkspaceManager(
             val stale: Boolean = STALE.containsMatchIn(e.message.orEmpty())
             // push를 받는 바로 그 사이에 사람이 commit을 더했으면 원격 저장소가 branch를 바꾸지 못했다고만 한다. 지금의 branch를 다시 본다.
             if (fix != null && (stale || REMOTE_FAILURE.containsMatchIn(e.message.orEmpty()))) {
-                if (isPushed(task, fix)) return true
+                findPushed(task, fix)?.let { return it.id }
                 if (stale || clones.locking(task.repository) { readHead(task) } != fix.headCommit) throw FixDroppedException(MOVED)
             }
             val refused: String? = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1)
@@ -321,22 +323,23 @@ class GitWorkspaceManager(
             if (isOutage) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             if (refused == null) throw e
             // GitHub가 내용을 보고 거절했다. 예: 권한 없이 .github/workflows를 고쳤다. 같은 것을 다시 push해도 같다.
-            throw ChangeRejectedException("GitHub가 push를 거절했습니다(${refused.take(300)}).")
+            throw ChangeRejectedException("GitHub가 푸시를 거절했습니다(${refused.take(300)}).")
         }
-        return true
+        return commit
     }
 
     // 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
-    override fun isPushed(task: Task, fix: TaskFix): Boolean = clones.locking(task.repository) {
+    override fun findPushed(task: Task, fix: TaskFix): PushedCommit? = clones.locking(task.repository) {
         val head: String = try {
             readHead(task)
         } catch (e: TaskPreparationException) {
             // PR을 병합하고 branch를 지웠으면 이제 알 수 없다. 다른 까닭으로 받지 못했으면 push하지 않은 것으로 보지 않는다.
             if (NO_BRANCH !in e.cause?.message.orEmpty()) throw e
-            return@locking false
+            return@locking null
         }
         // 기준 branch와 합친 것이면 부모가 둘이고, 고치려던 commit이 첫째다.
-        git.run(clones.path(task.repository), "log", "--format=%P %ae", "${fix.headCommit}..$head").lines().any { it.startsWith("${fix.headCommit} ") && it.endsWith(" $SERVER_EMAIL") }
+        git.run(clones.path(task.repository), "log", "--format=%ct %H %P %ae", "${fix.headCommit}..$head").lines().map { it.split(' ') }.find { it.getOrNull(2) == fix.headCommit && it.last() == SERVER_EMAIL }
+            ?.let { (time: String, commit: String) -> PushedCommit(commit, Instant.ofEpochSecond(time.toLong())) }
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.
@@ -434,7 +437,7 @@ class GitWorkspaceManager(
         // 여는 표시와 가운데 줄. 7은 git의 기본 길이다. 한쪽이 파일의 이름을 바꿨으면 그쪽의 경로가 붙는다.
         private val OPENING_MARKERS: List<Regex> = listOf(Regex("<{7,} HEAD(:.*)?"), Regex("={7}"))
 
-        private const val MOVED = "PR에 다른 commit이 더해져 고치지 않았습니다."
+        private const val MOVED = "PR에 다른 커밋이 더해져 고치지 않았습니다."
 
         private const val NO_BRANCH = "couldn't find remote ref"
 

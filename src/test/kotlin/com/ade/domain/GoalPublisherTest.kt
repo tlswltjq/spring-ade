@@ -105,7 +105,7 @@ class GoalPublisherTest(
         assertEquals(issue.id, goalRepository.findIssue(project.id, 102)?.id)
         assertEquals(goal.instruction, gitHub.titles[101])
         val body: String = gitHub.issues.getValue(102)
-        assertTrue(body.startsWith("<!-- ade:${issue.id} -->\n본문 1\n\nGoal: #101\n\n---\n\n"), body)
+        assertTrue(body.startsWith("<!-- ade:${issue.id} -->\n본문 1\n\n목표: #101\n\n---\n\n"), body)
 
         repeat(2) { assertTrue(publisher.close(goal, issue)) }
         assertEquals(setOf(102), gitHub.closedIssues.toSet())
@@ -300,7 +300,7 @@ class GoalPublisherTest(
             assertTrue("보임" in body)
         }
         // 닫지 않은 code block 뒤에 적은 것도 글로 보인다.
-        assertTrue(bodies.last().contains("\n```\n\nGoal: #9\n\n---\n"), bodies.last())
+        assertTrue(bodies.last().contains("\n```\n\n목표: #9\n\n---\n"), bodies.last())
         assertEquals("@\u200Boctocat #1", goalIssueWriter.title(issue))
 
         // GitHub의 상한 안이다. 글자의 가운데를 자르지 않는다.

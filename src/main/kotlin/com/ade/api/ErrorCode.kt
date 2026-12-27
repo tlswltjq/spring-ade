@@ -16,10 +16,12 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.DiscardEffectChangedException
 import com.ade.domain.FixInProgressException
 import com.ade.domain.GoalIssueException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryAlreadyAnsweredException
+import com.ade.domain.InquiryAnswerTooLongException
 import com.ade.domain.InquiryNotFoundException
 import com.ade.domain.InquiryOptionNotFoundException
 import com.ade.domain.InquiryWithdrawnException
@@ -46,6 +48,7 @@ import com.ade.domain.ProjectStateException
 import com.ade.domain.ProposalAlreadyDecidedException
 import com.ade.domain.ProposalNotFoundException
 import com.ade.domain.QuestionAlreadyAnsweredException
+import com.ade.domain.QuestionAnswerTooLongException
 import com.ade.domain.QuestionNotFoundException
 import com.ade.domain.QuestionsUnansweredException
 import com.ade.domain.RecordNotMigratedException
@@ -100,10 +103,11 @@ enum class ErrorCode(
     RESOURCE_BUDGET_TOO_SMALL("ADE-015", HttpStatus.UNPROCESSABLE_CONTENT, "자원의 예산이 한 번 실행할 때 예약하는 금액(budgetUsd의 1.2배)보다 작습니다."),
     TOOL_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 도구가 있습니다. SPRING_AI의 allowedTools에는 ${AnalysisToolNames.ALL.joinToString()}만, CODEX_CLI에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다. *는 끝에만 둡니다."),
     // SPRING_AI와 CODEX_CLI는 서버가 가격표로 비용을 계산한다.
-    MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 금액 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
+    MODEL_PRICE_NOT_REGISTERED("ADE-017", HttpStatus.UNPROCESSABLE_CONTENT, "모델의 가격이 없어 비용 상한을 지킬 수 없습니다. 설정(ade.model-prices)에 가격을 더해 주세요."),
+    AGENT_CHANGED("ADE-090", HttpStatus.CONFLICT, "그사이 에이전트의 새 버전이 생겼습니다. 다시 열어 확인해 주세요."),
     EXECUTOR_CHANGED("ADE-018", HttpStatus.CONFLICT, "이미 등록한 에이전트의 실행기는 바꿀 수 없습니다. 다른 이름으로 등록해 주세요."),
     // 작업이나 분석을 맡지 않는 실행기의 에이전트다. 적지 않아 고른 기본 에이전트일 수도 있다.
-    AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI인 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
+    AGENT_NOT_SUITABLE("ADE-019", HttpStatus.UNPROCESSABLE_CONTENT, "이 일을 맡을 수 없는 에이전트입니다. 작업은 실행기가 CLAUDE_CLI나 CODEX_CLI이고 allowedTools에 코드를 고칠 도구(예: Edit)가 있는 에이전트만, 분석은 SPRING_AI인 에이전트만 맡습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
     INVALID_ANALYSIS_REQUEST("ADE-020", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수여야 하고, agent는 반드시 적어야 합니다."),
     ANALYSIS_NOT_FOUND("ADE-021", HttpStatus.NOT_FOUND, "분석이 없습니다."),
     DIFFERENT_ANALYSIS_AGENT("ADE-022", HttpStatus.CONFLICT, "같은 이슈의 분석을 다른 에이전트가 하고 있습니다. 끝나거나 취소한 뒤 다시 맡겨 주세요."),
@@ -115,14 +119,16 @@ enum class ErrorCode(
     PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업이 없거나, 저장소나 기준 브랜치가 다르거나, 이슈와 scope가 같습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
     // 같은 범위의 작업이 다른 작업을 기다리거나, 기다리는 작업 없이 진행 중이다.
     DIFFERENT_PRIOR_TASK("ADE-032", HttpStatus.CONFLICT, "같은 범위의 작업이 다른 순서(after)로 진행 중입니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
-    INVALID_ANSWER("ADE-033", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를 적거나, text에 500자까지의 답을 적어야 합니다. 둘 가운데 하나만 적습니다."),
+    INVALID_ANSWER("ADE-033", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를, text에 답을 적어야 합니다. 둘 다 적으면 text는 고른 선택지에 덧붙인 조건이고, 합쳐서 500자까지입니다."),
     QUESTION_NOT_FOUND("ADE-034", HttpStatus.NOT_FOUND, "그 번호의 질문이나 선택지가 없습니다."),
     QUESTION_ALREADY_ANSWERED("ADE-035", HttpStatus.CONFLICT, "이미 다르게 답한 질문입니다. 답을 바꾸려면 제안을 맡길 때 instruction에 적거나 새로 분석해 주세요."),
     QUESTIONS_UNANSWERED("ADE-036", HttpStatus.CONFLICT, "답하지 않은 질문이 있습니다. questions에 모두 답한 뒤 맡겨 주세요."),
     // 제안의 after를 따라간 제안이 아직 정해지지 않았다.
     PRIOR_PROPOSAL_UNDECIDED("ADE-037", HttpStatus.CONFLICT, "먼저 할 제안(after)을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버리거나, after에 기다릴 작업의 id를 적어 주세요."),
     INSTRUCTION_TOO_LONG("ADE-038", HttpStatus.BAD_REQUEST, "질문과 답을 붙이면 instruction이 4000자를 넘습니다. instruction을 줄여 주세요."),
-    FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
+    // 화면에서만 난다. 버리기 전에 보여 준 순서가 그사이 달라졌다.
+    DISCARD_EFFECT_CHANGED("ADE-088", HttpStatus.CONFLICT, "그사이 다른 제안을 정해, 제외하면 달라지는 순서가 바뀌었습니다. 아직 제외하지 않았습니다. 다시 확인해 주세요."),
+    FALLBACK_NOT_SUITABLE("ADE-030", HttpStatus.UNPROCESSABLE_CONTENT, "fallback에는 이미 등록한, 작업을 맡는 다른 에이전트만 적을 수 있습니다. 코드를 고치는 에이전트에는 읽기만 하는 에이전트를 적을 수 없습니다. 따라가면 자기에게 돌아오는 연결은 안 됩니다. SPRING_AI에는 적을 수 없습니다."),
 
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
@@ -131,7 +137,7 @@ enum class ErrorCode(
     RECORD_NOT_MIGRATED("ADE-041", HttpStatus.CONFLICT, "프로젝트로 옮기지 않은 기록은 볼 수만 있습니다. 먼저 프로젝트로 옮겨 주세요."),
     // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
     MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
-    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. Preview에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+    MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
     WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
     // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
     WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),
@@ -174,7 +180,7 @@ enum class ErrorCode(
     FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 그 PR에 시킬 것이면 PR에 /ade로 시작하는 댓글을 쓰고, 새 작업이면 끝난 뒤에 다시 맡겨 주세요."),
     PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "먼저 끝나야 할 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
 
-    INVALID_INQUIRY_ANSWER("ADE-076", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를 적거나, text에 2000자까지의 답을 적어야 합니다. 둘 가운데 하나만 적습니다."),
+    INVALID_INQUIRY_ANSWER("ADE-076", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를, text에 답을 적어야 합니다. 둘 다 적으면 text는 고른 선택지에 덧붙인 조건이고, 합쳐서 2000자까지입니다."),
     INQUIRY_NOT_FOUND("ADE-077", HttpStatus.NOT_FOUND, "질문이 없습니다."),
     INQUIRY_OPTION_NOT_FOUND("ADE-078", HttpStatus.BAD_REQUEST, "그 번호의 선택지가 없습니다."),
     // 화면, API, GitHub의 댓글 가운데 먼저 온 답이 있다.
@@ -185,10 +191,10 @@ enum class ErrorCode(
     ANALYSIS_NOT_WAITING("ADE-087", HttpStatus.CONFLICT, "답을 기다리는 분석이 아닙니다. 그사이 같은 이슈를 새로 분석했거나 작업으로 맡겼을 수 있습니다."),
 
     // 프로젝트에 지시를 적어 시작하는 Goal(/api/v1/projects/{id}/goals)의 것이다.
-    GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 지시가 없습니다."),
-    GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 지시입니다."),
+    GOAL_NOT_FOUND("ADE-081", HttpStatus.NOT_FOUND, "이 프로젝트에 그 목표가 없습니다."),
+    GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 목표입니다."),
     INVALID_GOAL("ADE-083", HttpStatus.BAD_REQUEST, "instruction을 4000자까지 적어야 합니다."),
-    GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 지시의 작업은 시작할 수 없습니다."),
+    GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 목표의 작업은 시작할 수 없습니다."),
     GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
@@ -228,7 +234,8 @@ enum class ErrorCode(
             is AnalysisNotWaitingException -> ANALYSIS_NOT_WAITING
             is ProposalNotFoundException -> PROPOSAL_NOT_FOUND
             is ProposalAlreadyDecidedException -> PROPOSAL_ALREADY_DECIDED
-            is InvalidAnswerException -> INVALID_ANSWER
+            is DiscardEffectChangedException -> DISCARD_EFFECT_CHANGED
+            is InvalidAnswerException, is QuestionAnswerTooLongException -> INVALID_ANSWER
             is QuestionNotFoundException -> QUESTION_NOT_FOUND
             is QuestionAlreadyAnsweredException -> QUESTION_ALREADY_ANSWERED
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
@@ -263,7 +270,7 @@ enum class ErrorCode(
             is SubmissionKeyReusedException -> SUBMISSION_KEY_REUSED
             is IssuesUnreadableException -> if (e.isTemporary) GITHUB_UNAVAILABLE else ISSUES_UNREADABLE
             is InvalidProjectWorkException -> INVALID_PROJECT_WORK
-            is InvalidInquiryAnswerException -> INVALID_INQUIRY_ANSWER
+            is InvalidInquiryAnswerException, is InquiryAnswerTooLongException -> INVALID_INQUIRY_ANSWER
             is InquiryNotFoundException -> INQUIRY_NOT_FOUND
             is InquiryOptionNotFoundException -> INQUIRY_OPTION_NOT_FOUND
             is InquiryAlreadyAnsweredException -> INQUIRY_ALREADY_ANSWERED
@@ -278,6 +285,7 @@ enum class ErrorCode(
                 AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> RESOURCE_BUDGET_TOO_SMALL
                 AgentRejection.TOOL_NOT_SUPPORTED -> TOOL_NOT_SUPPORTED
                 AgentRejection.MODEL_PRICE_NOT_REGISTERED -> MODEL_PRICE_NOT_REGISTERED
+                AgentRejection.VERSION_CHANGED -> AGENT_CHANGED
                 AgentRejection.EXECUTOR_CHANGED -> EXECUTOR_CHANGED
                 AgentRejection.FALLBACK_NOT_SUITABLE -> FALLBACK_NOT_SUITABLE
             }

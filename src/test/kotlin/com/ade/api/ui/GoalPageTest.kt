@@ -13,6 +13,7 @@ import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalRound
+import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalStatus
 import com.ade.domain.InquiryContent
 import com.ade.domain.InquiryDesk
@@ -136,7 +137,7 @@ class GoalPageTest(
         saveAutoMerge(halted = null)
         client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
         jdbcClient.sql("delete from project_auto_merge").update()
-        saveAutoMerge(halted = "PR 3을 병합한 뒤 CI가 실패했습니다.")
+        saveAutoMerge(halted = "PR #3 병합 뒤 CI가 실패했습니다.")
         val halted: Page = client.get(home)
         halted.line("문제가 생겨 자동 병합을 멈춰 두었습니다.")
         assertEquals("$home/auto-merge", halted.href("auto-merge"))
@@ -208,6 +209,10 @@ class GoalPageTest(
         val answered: Page = client.get(path)
         assertFalse("inquiry-$question-send" in answered.html)
         answered.line("답: SMTP")
+        // 멈추는 선택지에 덧붙인 조건은 따르지 않는다고 보내기 전에 적는다.
+        assertFalse("덧붙인 조건은 따르지 않습니다." in page.text)
+        val limit: Long = ask(goal, "더 쓸까?", listOf("더 쓴다", GoalObstacle.STOP))
+        assertTrue("멈추거나 끝내는 선택지에 덧붙인 조건은 따르지 않습니다." in client.get("/ui/inquiries/$limit").text)
     }
 
     @Test
@@ -229,7 +234,7 @@ class GoalPageTest(
 
         jdbcClient.sql("update goal set status = 'DONE', note = 'CI가 없어 확인하지 못했습니다.' where id = ?").param(goal.id.value).update()
         val late: String = client.send(stop.request(port)).location()
-        client.get(late).line("이미 끝난 지시입니다.")
+        client.get(late).line("이미 끝난 목표입니다.")
         client.get(path).line("CI가 없어 확인하지 못했습니다.")
         assertTrue("끝난 목표" in client.get(home).lines)
     }
@@ -353,8 +358,8 @@ class GoalPageTest(
         return goals.addIssue(goal, number = number, after = after, taskId = task, status = if (pullRequest == "MERGED") GoalIssueStatus.DONE else GoalIssueStatus.OPEN)
     }
 
-    private fun ask(goal: Goal, question: String): Long = checkNotNull(
-        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, goal.issue.number, InquiryContent.of(question, "코드에 없다", listOf("SES", "SMTP"), 1, "이미 쓴다"))) },
+    private fun ask(goal: Goal, question: String, options: List<String> = listOf("SES", "SMTP")): Long = checkNotNull(
+        transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, goal.issue.number, InquiryContent.of(question, "코드에 없다", options, 1, "이미 쓴다"))) },
     ).id.value
 
     private fun saveAutoMerge(halted: String?) = jdbcClient.sql(

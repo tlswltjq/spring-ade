@@ -394,7 +394,7 @@ class FaultInjectionTest(
         for ((id: String, status: String, answer: String) in real.rows("select concat_ws('|', id, status, ifnull(answer, '-')) from inquiry")) {
             assertEquals(1, posted.count { "**Q$id. 답이 필요하다.**" in it }, "Q$id 질문")
             assertEquals(if (status == "ANSWERED") 1 else 0, posted.count { "\nQ${id}의 답을 받았다." in it }, "Q$id 답")
-            assertEquals(if (status == "WITHDRAWN") 1 else 0, posted.count { "\nQ${id}는 답하지 않아도 된다." in it }, "Q$id 거둠")
+            assertEquals(if (status == "WITHDRAWN") 1 else 0, posted.count { "\nQ${id}에는 답하지 않아도 된다." in it }, "Q$id 거둠")
             if (status == "ANSWERED") assertTrue(answer in answers[id.toLong()].orEmpty()) { "Q$id: 보낸 답 ${answers[id.toLong()]}, 받은 답 $answer" }
         }
     }

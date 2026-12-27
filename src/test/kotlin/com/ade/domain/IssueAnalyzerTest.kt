@@ -99,12 +99,12 @@ class IssueAnalyzerTest {
     fun readsQuestionsAndOrder() {
         val proposals = """[{"scope":"a","instruction":"A","reason":"이유","evidence_files":["src/A.kt"]},{"scope":"b","instruction":"B","reason":"이유","evidence_files":["src/A.kt"],"after":1}]"""
         model.replies += reply(call("submit_plan", """{"summary":"나눈다","proposals":$proposals}"""))
-        model.replies += reply(call("submit_plan", """{"summary":"나눈다","questions":[{"question":"무엇으로 할까","options":["가","나"],"recommended":2,"reason":"쉽다"}],"proposals":$proposals}"""))
+        model.replies += reply(call("submit_plan", """{"summary":"나눈다","questions":[{"question":"무엇으로 할까","options":["가\n 덧","나"],"recommended":2,"reason":"쉽다"}],"proposals":$proposals}"""))
 
         val plan: Plan = checkNotNull(analyze().plan)
 
         assertTrue("questions에는 배열을" in model.received[1].single().text)
-        assertEquals("무엇으로 할까 [가, 나] 2 쉽다", plan.questions.single().run { "$text $options $recommended $reason" })
+        assertEquals("무엇으로 할까 [가 덧, 나] 2 쉽다", plan.questions.single().run { "$text $options $recommended $reason" })
         assertEquals(listOf(null, 1), plan.proposals.map { it.after })
     }
 
@@ -113,9 +113,9 @@ class IssueAnalyzerTest {
     fun passesEarlierAnswers() {
         fun answered(text: String, answer: String, second: Long) = QuestionRecord(1, Question(text, listOf("가", "나"), 1, "이유"), Answer(answer, Instant.ofEpochSecond(second)))
         model.replies += reply(call("submit_plan", PLAN))
-        analyze(earlier = listOf(answered("무엇으로 할까", "가", 0), answered("언제 할까", "나중에", 60)))
+        analyze(earlier = listOf(answered("무엇으로 할까", "가", 0), answered("언제 할까", "나중에\n덧붙인 말: 관리자는 뺀다", 60)))
         assertTrue(
-            model.setup.message.endsWith("# 앞서 묻고 답한 것\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n- 무엇으로 할까\n  답(1970-01-01T00:00:00Z): 가\n- 언제 할까\n  답(1970-01-01T00:01:00Z): 나중에"),
+            model.setup.message.endsWith("# 앞서 묻고 답한 것\n\n이 이슈를 앞서 분석하며 사람에게 묻고 받은 답이다. 먼저 답한 것부터다.\n\n- 무엇으로 할까\n  답(1970-01-01T00:00:00Z): 가\n- 언제 할까\n  답(1970-01-01T00:01:00Z): 나중에\n  덧붙인 말: 관리자는 뺀다"),
             model.setup.message,
         )
         assertTrue("다시 묻지 않고" in model.setup.instructions && "나중에 사람이 쓴 이슈의 댓글" in model.setup.instructions && "제안마다 instruction에 적는다" in model.setup.instructions)

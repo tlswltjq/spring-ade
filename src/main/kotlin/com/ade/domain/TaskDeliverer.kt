@@ -1,9 +1,12 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.TaskAttemptRepository
+import java.time.temporal.ChronoUnit
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 검증을 통과한 작업을 PR로 내보낸다. 단계마다 상태를 저장해, 어디까지 했는지 DB만 보고 알 수 있게 한다.
 @Component
@@ -22,6 +25,8 @@ class TaskDeliverer(
     private val fixFinisher: FixFinisher,
     private val outageWaiter: OutageWaiter,
     private val projectGate: ProjectGate,
+    private val taskAttemptRepository: TaskAttemptRepository,
+    private val transactionTemplate: TransactionTemplate,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -34,18 +39,16 @@ class TaskDeliverer(
             return
         }
         val fix: TaskFix? = taskFixReader.findCurrent(task)
-        val hasChanges: Boolean = try {
+        var maker: AttemptId = claimed.attempt.id
+        val pushed: String? = try {
             // push는 두 번 해도 commit이 둘 생기지 않는다.
             outageWaiter.run {
                 requireWritable(task)
                 if (fix == null) {
                     workspaceManager.push(task, pullRequestWriter.title(task))
-                } else if (workspaceManager.isPushed(task, fix)) {
-                    // 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
-                    true
                 } else {
-                    fixGuard.requireOpen(task)
-                    workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix, merged = workspaceManager.findConflict(task) != null), fix)
+                    // 있으면 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
+                    workspaceManager.findPushed(task, fix)?.also { maker = findMaker(claimed, it) }?.id ?: pushFix(task, fix)
                 }
             }
         } catch (e: FixDroppedException) {
@@ -64,18 +67,30 @@ class TaskDeliverer(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("변경을 push하지 못했다: task={}", task.id.value, e)
-            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 push하지 못했습니다."))
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 푸시하지 못했습니다."))
             return
         }
+        if (pushed != null) transactionTemplate.executeWithoutResult { taskAttemptRepository.savePushed(maker, pushed) }
         if (fix != null) {
             // PR은 이미 열려 있다.
-            workspaceCleaner.clean(fixFinisher.finish(task, if (hasChanges) FixResult.PUSHED else FixResult.NO_CHANGES))
+            workspaceCleaner.clean(fixFinisher.finish(task, if (pushed != null) FixResult.PUSHED else FixResult.NO_CHANGES))
             return
         }
-        val moved: Task = taskMover.move(task, if (hasChanges) TaskStatus.PUSHED else TaskStatus.NO_CHANGES)
+        val moved: Task = taskMover.move(task, if (pushed != null) TaskStatus.PUSHED else TaskStatus.NO_CHANGES)
         // 결과는 GitHub에 있다. PR이 거절돼 FAILED가 된 뒤에 지우다 멈추면, 서버를 다시 켤 때 다시 쓸 결과로 보고 지우지 않는다.
         workspaceCleaner.clean(moved)
-        if (hasChanges) pullRequestOpener.open(moved)
+        if (pushed != null) pullRequestOpener.open(moved)
+    }
+
+    // 앞의 시도가 push하고 저장하기 전에 서버가 멈췄고, 다시 켠 뒤의 검증에서 떨어졌을 수 있다. 그때 PR에 든 것은 지금의 시도가 아니라 그 시도가 고친 것이다.
+    private fun findMaker(claimed: ClaimedTask, pushed: PushedCommit): AttemptId =
+        taskReader.readHistory(claimed.task.id).attempts
+            .lastOrNull { it.fixNumber == claimed.task.fixNumber && it.status == AttemptStatus.SUCCEEDED && !it.startedAt.truncatedTo(ChronoUnit.SECONDS).isAfter(pushed.at) }?.id
+            ?: claimed.attempt.id
+
+    private fun pushFix(task: Task, fix: TaskFix): String? {
+        fixGuard.requireOpen(task)
+        return workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix, merged = workspaceManager.findConflict(task) != null), fix)
     }
 
     // agent가 도는 사이에 저장소를 볼 권한을 잃었을 수 있다.

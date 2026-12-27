@@ -31,12 +31,12 @@ class PullRequestWriterTest {
             ## 실행
 
             - 작업: `tsk_1`
-            - agent: backend 버전 2 (`big`)
-            - token(`big`): 입력 200, 출력 40, cache 읽기 60, cache 쓰기 14
-            - token(`small`): 입력 10, 출력 2, cache 읽기 0, cache 쓰기 0
-            - 일부 값이 빠져 실제 token은 더 많을 수 있다
+            - 에이전트: backend 버전 2 (`big`)
+            - 토큰(`big`): 입력 200, 출력 40, 캐시 읽기 60, 캐시 쓰기 14
+            - 토큰(`small`): 입력 10, 출력 2, 캐시 읽기 0, 캐시 쓰기 0
+            - 일부 값이 빠져 실제 토큰은 더 많을 수 있다
 
-            ## agent의 마지막 응답
+            ## 에이전트의 마지막 응답
 
             고쳤다
             """.trimIndent(),
@@ -58,7 +58,7 @@ class PullRequestWriterTest {
     fun writesMissing() {
         val body: String = writer.body(history(task(), null, usage = null))
 
-        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "token: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
 
     @Test
@@ -111,12 +111,27 @@ class PullRequestWriterTest {
         val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
         val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
 
-        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
+        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 커밋을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
         assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
         assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
         assertEquals("기준 브랜치(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
+    }
+
+    @Test
+    @DisplayName("검증을 하나도 실행하지 않았으면 왜인지, 파일이 있는지만 봤으면 그렇다고 적는다")
+    fun writesWhyNothingRan() {
+        fun checksOf(skip: CheckSkip?, checks: List<CheckRecord> = emptyList(), passed: List<PassedCheck> = emptyList()): String =
+            writer.body(history(task(), "고쳤다", usage = null, passed, verification = Verification(Instant.EPOCH, 2, skip, checks))).substringAfter("## 검증\n\n").substringBefore("\n\n## 실행")
+
+        assertEquals("서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다.", checksOf(CheckSkip.NONE_CONFIGURED))
+        assertEquals("서버가 실행한 검증이 없다. 바뀐 파일 2개에 맞는 검증 명령이 설정에 없다.", checksOf(CheckSkip.NO_MATCH))
+        assertEquals("서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다.", checksOf(null, listOf(CheckRecord("auth", "make", CheckOutcome.SKIPPED))))
+        assertEquals(
+            "서버가 실행해 모두 통과했다.\n\n- `.`에서 `test -f README.md`\n\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.",
+            checksOf(null, passed = listOf(PassedCheck(".", "test -f README.md"))),
+        )
     }
 
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
@@ -127,12 +142,12 @@ class PullRequestWriterTest {
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)
 
-    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList(), checkFailure: String? = null) = TaskHistory(
+    private fun history(task: Task, response: String?, usage: AgentUsage?, checks: List<PassedCheck> = emptyList(), checkFailure: String? = null, verification: Verification? = null) = TaskHistory(
         task,
         listOf(
             AttemptRecord(
                 AttemptId("att_1"), 1, AttemptStatus.SUCCEEDED, "backend", 2, AgentExecutor.CLAUDE_CLI, "big", "r", "이유", BillingType.API_KEY,
-                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = checkFailure != null, checkFailure,
+                null, null, null, Instant.EPOCH, Instant.EPOCH, null, response, usage, emptyList(), checks, rejected = checkFailure != null, checkFailure, verification = verification,
             ),
         ),
     )
