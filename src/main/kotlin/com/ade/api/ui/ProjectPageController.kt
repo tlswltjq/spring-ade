@@ -2,6 +2,7 @@ package com.ade.api.ui
 
 import com.ade.ConditionalOnAppMode
 import com.ade.application.ArchiveProject
+import com.ade.application.GetDefaultAgents
 import com.ade.application.GetGoalBoard
 import com.ade.application.GetInstallations
 import com.ade.application.GetOngoingGoals
@@ -43,6 +44,7 @@ class ProjectPageController(
     private val getProjectOverview: GetProjectOverview,
     private val getProjectSetup: GetProjectSetup,
     private val getGoalBoard: GetGoalBoard,
+    private val getDefaultAgents: GetDefaultAgents,
     private val getInstallations: GetInstallations,
     private val getRepositoryCandidates: GetRepositoryCandidates,
     private val registerProject: RegisterProject,
@@ -99,7 +101,7 @@ class ProjectPageController(
     // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
     @GetMapping("/ui/projects/{id}")
     fun show(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
-        model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, ProjectId(id)), getProjectSetup.execute(viewer, ProjectId(id)), getGoalBoard.execute(viewer, ProjectId(id)), GoalInput(), gitHubSite, Times(clock)))
+        model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, ProjectId(id)), getProjectSetup.execute(viewer, ProjectId(id)), getGoalBoard.execute(viewer, ProjectId(id)), GoalInput(), getDefaultAgents.execute(), gitHubSite, Times(clock)))
         model.addAttribute("error", ProjectRejection.find(error))
         return "ui/project"
     }

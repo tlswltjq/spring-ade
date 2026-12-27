@@ -487,6 +487,87 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("멈춘 동안에는 새 설정이 확인을 통과해도 쓰던 설정이 적용 중이라고 보이고, 버튼마다 어느 버전으로 시작하는지 적혀 있다")
+    fun showsWhichSettingsApply() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED)
+        val home = "/ui/projects/${project.id.value}"
+        assertTrue("Resume with v1" in client.get(home).text)
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다.", client.get("$home/settings").line("멈춰"))
+
+        val latest: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop", command = "make <check>")
+        fake.verification = verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId)
+        val running: Page = client.get("$home/settings")
+        assertTrue("멈춘 동안에는 통과해도 이 설정을 쓰지 않습니다. 통과하면 Apply v2 & start 버튼이 나옵니다. 그전에 v1 설정으로 다시 시작하면" in running.text, running.text)
+        assertTrue("통과해도 저절로 바꾸지 않습니다. 달라진 것: Base branch, Task agent, Check." in client.get(home).text)
+
+        fake.verification = verification(latest, VerificationStatus.SUCCEEDED)
+        val settings: Page = client.get("$home/settings")
+        assertEquals("멈춰 있습니다. 적용 중인 설정은 v1입니다. 새로 저장한 v2 설정은 아직 쓰지 않습니다.", settings.line("멈춰"))
+        assertTrue("Settings v2 Not applied" in settings.lines && settings.lines.any { it.endsWith("Setting Now (v1) New (v2)") }, settings.text)
+        assertEquals("Base branch main develop", settings.lines.first { it.startsWith("Base branch ") })
+        assertEquals("Task agent Server default (kotlin-backend) kotlin-backend", settings.lines.first { it.startsWith("Task agent ") })
+        assertEquals("Check ./gradlew test Entire repository, 5 min make <check> Entire repository, 5 min", settings.lines.first { it.startsWith("Check ./") })
+        assertFalse("<check>" in settings.html || settings.lines.any { it.startsWith("Image ade-agent ade-agent") })
+        assertTrue("통과해도 멈춘 채로 두고" in settings.text)
+
+        // 누른 버튼에 적힌 버전으로 시작한다.
+        val overview: Page = client.get(home)
+        assertTrue("Resume with v1" in overview.text && "Apply v2 & start" in overview.text, overview.text)
+        assertEquals(home, click(overview, "step-2-button").location())
+        assertEquals("ActivateProject ${latest.id.value} ${project.version + 1}", fake.calls.last())
+        click(overview, "step-1-button")
+        assertEquals("ResumeProject ${project.version + 1}", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("일하는 중에 새 설정을 저장하면 언제 바뀌는지 상태마다 사실대로 말한다")
+    fun explainsNewSettingsWhileWorking() {
+        val project: Project = projects.create(viewer)
+        val latest: ProjectRevision = projects.addRevision(project)
+        val home = "/ui/projects/${project.id.value}"
+        fun shows(verification: ProjectVerification?, vararg expected: String) {
+            fake.verification = verification
+            val text: String = client.get(home).text + client.get("$home/settings").text
+            expected.forEach { assertTrue(it in text, "$it\n$text") }
+        }
+        shows(null, "v2 설정은 확인하지 않아 쓰지 않습니다. 지금은 v1 설정으로 일합니다. 달라진 것은 없습니다.", "v1에서 달라진 것이 없습니다.", "Verify & apply", "그때까지 v1 설정으로 일합니다.")
+        shows(verification(latest, VerificationStatus.RUNNING, activateBy = viewer.userId), "v2 설정을 확인하고 있습니다. 통과하면 바로 바꿉니다. 그때까지 v1 설정으로 일합니다.", "통과하면 바로 이 설정으로 바꿉니다.")
+        shows(verification(latest, VerificationStatus.RUNNING), "통과해도 저절로 바꾸지 않습니다. 지금은 v1 설정으로 일합니다.", "통과한 뒤에 Apply v2 버튼을 눌러야 이 설정을 씁니다.")
+        shows(verification(latest, VerificationStatus.FAILED, "exit 1"), "v2 설정이 확인을 통과하지 못해 쓰지 않습니다.")
+        shows(verification(latest, VerificationStatus.SUCCEEDED), "v2 설정이 확인을 통과했지만 아직 쓰지 않습니다.", "확인을 통과했습니다. Apply v2 버튼을 눌러야 이 설정을 씁니다.")
+    }
+
+    @Test
+    @DisplayName("있는 검증만 보이고 새 검증의 칸은 접혀 있다. 더해도 있던 검증은 그대로고, 접어 둔 칸의 값은 접은 채로도 보인다")
+    fun foldsRareSettings() {
+        val project: Project = projects.create(viewer)
+        fake.profiles = mapOf("node" to AgentRuntime("ade-agent", "mise install node"))
+        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, "node", listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList(), AgentRuntime("ade-agent"))
+        val url = "/ui/projects/${project.id.value}/settings"
+
+        val page: Page = client.get(url)
+        assertTrue(isFolded(page, "add-check") && isFolded(page, "add-check-2") && isFolded(page, "advanced"))
+        assertEquals(listOf("./gradlew test", "", ""), PageForm(page, "save").fields.let { fields -> List(3) { fields.getValue("check-$it-command") } })
+        click(page, "save")
+        assertEquals(listOf("./gradlew test"), fake.saved?.checks?.map { it.command })
+        click(page, "save", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertEquals(listOf("./gradlew test", "npm test"), fake.saved?.checks?.map { it.command })
+        assertTrue("Advanced (Setup profile: node)" in client.get("$url?suggest=true").text)
+
+        // 거절된 이유가 접어 둔 칸에 있을 수 있어 편다. 적은 검증은 더하는 칸이 아니라 위에 보인다.
+        fake.rejection = SettingsRejectedException("고른 Setup profile이 서버에 없습니다.")
+        val rejected: Page = click(page, "save", "analyst" to "analyst", "check-1-paths" to "web", "check-1-command" to "npm test")
+        assertFalse(isFolded(rejected, "advanced"))
+        assertTrue(rejected.html.indexOf("npm test") in 1..<rejected.html.indexOf("id=\"add-check\""))
+        assertTrue("Advanced (Analysis agent: analyst)" in rejected.text)
+
+        // 검증이 하나도 없으면 첫 칸은 열려 있다.
+        val empty: Page = click(page, "save", "check-0-paths" to "", "check-0-command" to "")
+        assertEquals(422, empty.response.statusCode())
+        assertTrue(!isFolded(empty, "add-check") && isFolded(empty, "add-check-2"))
+    }
+
+    @Test
     @DisplayName("고칠 수 없는 상태면 설정의 칸 대신 이유를 보여 준다")
     fun locksSettings() {
         mapOf(ProjectState.VERIFYING to "먼저 Cancel을 누릅니다", ProjectState.BLOCKED to "권한이 없어", ProjectState.ARCHIVED to "Restore를 누릅니다").forEach { (state, reason) ->

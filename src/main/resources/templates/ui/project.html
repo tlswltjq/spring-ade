@@ -52,7 +52,7 @@
         <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}" th:text="${step.detail}">설명</span></div>
         <div class="actions">
           <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">Issues</a>
-          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><button class="primary" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>
+          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><input type="hidden" name="revisionId" th:if="${step.button.revisionId != null}" th:value="${step.button.revisionId}"><button th:classappend="${step.button.primary} ? 'primary'" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>
         </div>
       </li>
     </ul>
@@ -74,7 +74,7 @@
   </section>
 
   <section th:if="${page.settings != null}">
-    <h2>Current settings</h2>
+    <h2 th:text="|Current settings: v${page.settings.number}|">Current settings: v1</h2>
     <dl class="facts">
       <div><dt>Base branch</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
       <div><dt>Task agent</dt><dd th:text="${page.settings.agent ?: 'None'}">backend</dd></div>
