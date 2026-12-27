@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} 작업|, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectTasksPage"*/-->
+<main>
+  <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
+  <h2>작업</h2>
+  <nav class="tabs" aria-label="상태로 거르기">
+    <th:block th:each="tab : ${page.stages}"><a th:id="|stage-${tab.label}|" th:href="${tab.href}" th:attr="aria-current=${tab.selected} ? 'true'"><span th:text="${tab.label}">전체</span> <span class="count" th:text="${tab.count}">0</span></a> </th:block>
+  </nav>
+  <p class="empty" th:if="${page.table.tasks.isEmpty()}">여기에 해당하는 작업이 없습니다. <a id="issues" th:href="@{/ui/projects/{id}/issues(id=${page.head.id})}">이슈를 골라 맡깁니다.</a></p>
+  <!--/* 표는 작업 현황의 것을 그대로 쓴다. page에 tasks와 repo가 있어야 한다. */-->
+  <th:block th:with="page=${page.table}"><table th:replace="~{ui/tasks :: table.tasks}"></table></th:block>
+  <nav class="pages" aria-label="쪽" th:if="${page.previousHref != null or page.nextHref != null}">
+    <a id="previous" th:if="${page.previousHref != null}" th:href="${page.previousHref}">이전</a>
+    <a id="next" th:if="${page.nextHref != null}" th:href="${page.nextHref}">다음</a>
+  </nav>
+</main>
+</body>
+</html>

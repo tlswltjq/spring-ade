@@ -1,0 +1,192 @@
+package com.ade.api.ui
+
+import com.ade.api.ProjectTaskBody
+import com.ade.domain.AnalysisEntry
+import com.ade.domain.GitHubSite
+import com.ade.domain.IssueWork
+import com.ade.domain.IssuesUnreadableException
+import com.ade.domain.ListedIssue
+import com.ade.domain.Project
+import com.ade.domain.ProjectIssue
+import com.ade.domain.ProjectIssues
+import com.ade.domain.TaskSummary
+import com.ade.domain.WorkReadiness
+import java.util.UUID
+
+// 프로젝트의 열린 이슈 목록에 보여 줄 것.
+class ProjectIssuesPage(
+    val head: ProjectHead,
+    // GitHub에서 읽지 못했으면 그 이유. issues는 비어 있다.
+    val failure: String?,
+    val issues: List<IssueRow>,
+    // 지금 보는 쪽의 주소. 다시 읽을 때 쓴다.
+    val href: String,
+    val previousHref: String?,
+    val nextHref: String?,
+) {
+    companion object {
+        fun of(found: ProjectIssues, site: GitHubSite, times: Times): ProjectIssuesPage {
+            val base = "/ui/projects/${found.project.id.value}/issues"
+            // number는 1부터 센다.
+            fun href(number: Int): String = if (number > 1) "$base?page=$number" else base
+            return ProjectIssuesPage(
+                ProjectHead.of(found.project, ProjectSection.ISSUES, site), found.failure?.let { messageOf(it) }, found.issues.map { IssueRow.of(it, base, times) },
+                href = href(found.page + 1),
+                previousHref = if (found.page > 0) href(found.page) else null,
+                nextHref = if (found.hasNext) href(found.page + 2) else null,
+            )
+        }
+
+        fun messageOf(failure: IssuesUnreadableException): String =
+            if (failure.isTemporary) "GitHub에 닿지 않거나 호출 한도에 걸려 이슈를 읽지 못했습니다. 잠시 뒤 다시 읽습니다."
+            else "GitHub에서 이슈를 읽을 수 없습니다. App이 이 저장소를 볼 수 있는지, 저장소가 이슈를 쓰는지 확인합니다."
+    }
+}
+
+class IssueRow(
+    val number: Int,
+    val title: String,
+    val href: String,
+    val author: String,
+    val updated: Moment,
+    // 맡길 수 없는 이슈면 그 이유.
+    val note: String?,
+    // 새로 맡긴 것 몇 개만이다.
+    val works: List<IssueWorkLink>,
+    // 보여 주지 않은 것의 수.
+    val more: Int,
+) {
+    companion object {
+        private const val MAX_WORKS = 3
+
+        fun of(work: IssueWork, base: String, times: Times): IssueRow = with(work.issue) {
+            val works: List<IssueWorkLink> = work.tasks.map { IssueWorkLink.of(it) } + work.analyses.take(1).map { IssueWorkLink.of(it) }
+            IssueRow(
+                number, title, "$base/$number", author.login, times.moment(updatedAt), "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { author.trusted },
+                works.take(MAX_WORKS), maxOf(works.size - MAX_WORKS, 0),
+            )
+        }
+    }
+}
+
+// 이슈에 맡긴 작업이나 분석 하나.
+class IssueWorkLink(
+    val id: String,
+    // 예: 작업 auth, 분석
+    val label: String,
+    val href: String,
+    val badge: Badge,
+) {
+    companion object {
+        fun of(summary: TaskSummary) = with(summary.task) { IssueWorkLink(id.value, listOfNotNull("작업", scope).joinToString(" "), "/ui/tasks/${id.value}", Badge.of(status, summary.pullRequest?.state)) }
+
+        fun of(entry: AnalysisEntry) = with(entry.analysis) { IssueWorkLink(id.value, "분석", "/ui/analyses/${id.value}", Badge.of(status, entry.proposals, entry.undecided)) }
+    }
+}
+
+// 이슈 하나에 맡긴 일을 보고 새로 맡기는 화면.
+class ProjectIssuePage(
+    val head: ProjectHead,
+    val number: Int,
+    // GitHub에서 읽지 못했으면 없다.
+    val title: String?,
+    val badge: Badge?,
+    val author: String?,
+    val updated: Moment?,
+    val issueHref: String,
+    val failure: String?,
+    val taskForm: TaskWorkForm,
+    val analysisForm: AnalysisWorkForm,
+    val tasks: ProjectTaskTable,
+    val analyses: List<AnalysisRow>,
+) {
+    companion object {
+        // input은 거절된 요청에 적었던 것이다.
+        fun of(found: ProjectIssue, input: WorkInput, site: GitHubSite, times: Times): ProjectIssuePage {
+            val project: Project = found.project
+            return ProjectIssuePage(
+                head = ProjectHead.of(project, ProjectSection.ISSUES, site),
+                number = found.number,
+                title = found.issue?.title,
+                badge = found.issue?.let { if (it.isOpen) Badge("열려 있음", "good") else Badge("닫힘", "plain") },
+                author = found.issue?.author?.login,
+                updated = found.issue?.let { times.moment(it.updatedAt) },
+                issueHref = site.issue(project.repository.name, found.number),
+                failure = found.failure?.let { ProjectIssuesPage.messageOf(it) },
+                taskForm = TaskWorkForm(
+                    blocked = blockedOf(found, found.taskReadiness, "작업"),
+                    agents = agentsOf(found.taskReadiness, input.task?.agent),
+                    priors = listOf(Choice("", "기다리지 않음", input.task?.after.isNullOrEmpty())) +
+                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${it.stage.label})", it.task.id.value == input.task?.after) },
+                    form = input.task ?: TaskInput(),
+                    unsent = input.task != null,
+                    key = input.key,
+                ),
+                analysisForm = AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
+                tasks = ProjectTaskTable(project.repository.name, found.tasks.map { TaskRow.of(it, site, times) }),
+                analyses = found.analyses.map { AnalysisRow.of(it, times) },
+            )
+        }
+
+        private fun blockedOf(found: ProjectIssue, readiness: WorkReadiness, work: String): String? {
+            val issue: ListedIssue? = found.issue
+            return when {
+                readiness.obstacle != null -> messageOf(readiness.obstacle, found.project.state, work)
+                issue == null && found.failure == null -> "이 번호의 이슈가 없거나, 이슈가 아니라 PR입니다."
+                issue != null && !issue.author.trusted -> "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다. 소유자, 조직 구성원, 협업자가 쓴 이슈만 맡습니다."
+                // 닿지 않는 것뿐이면 맡겨도 된다. 실행할 때 GitHub를 기다린다.
+                found.failure != null && !found.failure.isTemporary -> "이슈를 읽을 수 없어 맡길 수 없습니다."
+                else -> null
+            }
+        }
+
+        private fun agentsOf(readiness: WorkReadiness, chosen: String?): List<Choice> {
+            val selected: String? = chosen?.takeIf { it in readiness.agents } ?: readiness.defaultAgent
+            return (if (selected == null) listOf(Choice("", "고르기", true)) else emptyList()) +
+                readiness.agents.map { Choice(it, if (it == readiness.defaultAgent) "$it (기본)" else it, it == selected) }
+        }
+
+        private fun labelOf(summary: TaskSummary): String = with(summary.task) { "#$issueNumber${scope?.let { " $it" }.orEmpty()}" }
+    }
+}
+
+class TaskWorkForm(
+    // 맡길 수 없으면 그 이유. 버튼을 누를 수 없게 한다.
+    val blocked: String?,
+    val agents: List<Choice>,
+    // 먼저 끝나야 할 작업.
+    val priors: List<Choice>,
+    val form: TaskInput,
+    // 거절되어 다시 보여 주는 것이다.
+    val unsent: Boolean,
+    // 화면을 열 때마다 새로 만든다. 같은 화면에서 두 번 보내도 한 번만 접수한다.
+    val key: String,
+)
+
+class AnalysisWorkForm(
+    val blocked: String?,
+    val agents: List<Choice>,
+    val unsent: Boolean,
+    val key: String,
+)
+
+// 거절됐을 때 그대로 다시 보여 줄 것. 보내지 않은 form의 것은 없다.
+class WorkInput(
+    val task: TaskInput? = null,
+    val analyst: String? = null,
+    val key: String = UUID.randomUUID().toString(),
+)
+
+// 작업을 맡기는 칸. 적지 않은 것은 빈 글이다.
+class TaskInput(
+    val key: String = "",
+    val agent: String = "",
+    val instruction: String = "",
+    val scope: String = "",
+    val after: String = "",
+) {
+    // 범위와 순서까지 적었는지. 적었으면 그 칸을 펼쳐 둔다.
+    val isDetailed: Boolean get() = scope.isNotEmpty() || after.isNotEmpty()
+
+    fun toBody(issueNumber: Int) = ProjectTaskBody(issueNumber, scope.trim().ifEmpty { null }, fromTextarea(instruction), agent.ifEmpty { null }, after.ifEmpty { null })
+}

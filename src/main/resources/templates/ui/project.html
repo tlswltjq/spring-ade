@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.head.name}, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectOverviewPage"*/-->
+<main>
+  <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">닫기</a></p>
+
+  <section>
+    <h2>다음에 할 일</h2>
+    <ul class="steps">
+      <li th:each="step, each : ${page.steps}">
+        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}" th:text="${step.detail}">설명</span></div>
+        <div class="actions">
+          <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">이슈 고르기</a>
+          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><button class="primary" th:id="|step-${each.count}-button|" th:text="${step.button.label}">다시 시작</button></form>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>맡긴 일</h2>
+    <ul class="counts wide">
+      <li th:each="cell : ${page.cells}"><a th:id="|count-${cell.label}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|"><span class="label" th:text="${cell.label}">대기</span> <strong th:text="${cell.count}">0</strong></a></li>
+    </ul>
+    <!--/* 표는 작업 현황의 것을 그대로 쓴다. page에 tasks와 repo가 있어야 한다. */-->
+    <th:block th:with="page=${page.tasks}"><table th:replace="~{ui/tasks :: table.tasks}"></table></th:block>
+  </section>
+
+  <section id="undecided" th:unless="${page.analyses.isEmpty()}">
+    <h2>고를 제안이 남은 분석</h2>
+    <table th:replace="~{ui/analyses :: table.tasks}"></table>
+  </section>
+
+  <section th:if="${page.settings != null}">
+    <h2>지금 따르는 설정</h2>
+    <dl class="facts">
+      <div><dt>기준 branch</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
+      <div><dt>작업 에이전트</dt><dd th:text="${page.settings.agent ?: '없음'}">backend</dd></div>
+      <div><dt>분석 에이전트</dt><dd th:text="${page.settings.analyst ?: '없음'}">analyst</dd></div>
+      <div><dt>검증</dt><dd><ul><li th:each="check : ${page.settings.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">저장소 전체</span></li></ul></dd></div>
+    </dl>
+    <form method="post" class="after" th:if="${page.pausable}" th:action="@{/ui/projects/{id}/pause(id=${page.head.id})}">
+      <input type="hidden" name="version" th:value="${page.head.version}">
+      <button id="pause" aria-describedby="pause-hint">잠시 멈추기</button> <span id="pause-hint" class="hint">새 일을 시작하지 않습니다. 실행 중인 작업은 끝까지 합니다.</span>
+    </form>
+  </section>
+</main>
+</body>
+</html>
