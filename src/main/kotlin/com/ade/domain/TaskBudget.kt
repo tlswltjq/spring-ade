@@ -29,7 +29,7 @@ class TaskBudget(
     private val remainingUsd: BigDecimal = (limitUsd - spentUsd).setScale(2, RoundingMode.DOWN)
 
     // 이번 실행에 쓸 수 있는 금액. 작업과 Goal 가운데 적게 남은 쪽이다.
-    private val usableUsd: BigDecimal = goalRemainingUsd?.setScale(2, RoundingMode.DOWN)?.let { minOf(it, remainingUsd) } ?: remainingUsd
+    val usableUsd: BigDecimal = goalRemainingUsd?.setScale(2, RoundingMode.DOWN)?.let { minOf(it, remainingUsd) } ?: remainingUsd
 
     // 조금 남은 것으로 실행하면 일을 끝내지 못하고, 도중에 멈춰 앞에서 고친 것까지 버린다. 그럴 바에는 실행하지 않는다.
     val isSpent: Boolean = remainingUsd < limitUsd * MIN_REMAINING_RATIO || remainingUsd.signum() <= 0

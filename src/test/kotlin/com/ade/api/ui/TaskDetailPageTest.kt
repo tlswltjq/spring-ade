@@ -287,6 +287,51 @@ class TaskDetailPageTest(
         assertEquals("405", client.get("/ui/tasks/tsk_1/cancel").response.statusCode().toString())
     }
 
+    @Test
+    @DisplayName("다시 맡기기 전에 지금까지 쓴 금액과 새 상한, 어디서 시작하는지, 이 작업을 기다리게 될 작업을 보여 준다. 다시 맡길 수 없으면 보이지 않는다")
+    fun previewsRetry() {
+        insert("tsk_1", 1, "FAILED")
+        insert("tsk_2", 2, "QUEUED", after = "tsk_1")
+        insert("tsk_3", 1, "CANCELED")
+        insert("tsk_4", 4, "CANCELED", after = "tsk_3")
+        val fresh: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("쓴 비용 아직 쓴 것이 없습니다.", fresh.line("쓴 비용"))
+        assertEquals("새 상한 $5.00 (추정). 앞에서 쓴 것과 따로 새로 셉니다.", fresh.line("새 상한"))
+        assertEquals("시작 에이전트를 처음부터 다시 실행합니다.", fresh.line("시작 에이전트"))
+        assertTrue("이 작업이 끝나야 시작합니다." in fresh.text)
+        assertEquals("/ui/tasks/tsk_2", fresh.href("retry-next-tsk_2"))
+        assertFalse("retry-next-tsk_4" in fresh.html)
+
+        // 새로 맡긴 작업(tsk_1)이 멈춰 그것을 기다리던 작업은 옛 작업을 다시 맡기면 옛 작업을 기다린다.
+        val old: Page = client.get("/ui/tasks/tsk_3")
+        assertEquals("다음 작업 이 작업이 끝나야 시작합니다. #2 지금은 멈춘 다른 작업을 기다립니다. 다시 시도하면 이 작업을 기다립니다.", old.line("다음 작업"))
+        assertEquals("302 /ui/tasks/tsk_3", post("/ui/tasks/tsk_3/retry"))
+        assertEquals("tsk_3", jdbcClient.sql("select after_task_id from task where id = 'tsk_2'").query(String::class.java).single())
+
+        // 이 서버는 작업을 실행하지 않아, 끝낸 결과가 남아 있는지 모른다. 금액을 모르는 시도도 있다.
+        attempt("att_1", 1, "SUCCEEDED")
+        assertEquals("시작 남은 결과에서 이어 갈지 처음부터 할지는 시작할 때 정합니다.", client.get("/ui/tasks/tsk_1").line("시작 남은"))
+        jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 6.5)").update()
+        attempt("att_2", 2, "INTERRUPTED")
+        jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
+        assertEquals("쓴 비용 $6.50 (추정). 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("쓴 비용"))
+        jdbcClient.sql("delete from task_attempt_usage").update()
+        assertEquals("쓴 비용 쓴 비용을 알 수 없습니다.", client.get("/ui/tasks/tsk_1").line("쓴 비용"))
+
+        // 그사이 다른 곳에서 다시 맡겼으면 영향도 버튼도 없고, 누른 것은 받지 않는다.
+        assertFalse("쓴 비용" in client.get("/ui/tasks/tsk_3").text)
+        assertEquals("302 /ui/tasks/tsk_3?error=ADE-006", post("/ui/tasks/tsk_3/retry"))
+    }
+
+    @Test
+    @DisplayName("이 작업을 기다리게 될 작업이 많으면 다섯 개만 보여 주고 나머지는 수로 적는다")
+    fun limitsFollowers() {
+        insert("tsk_1", 1, "FAILED")
+        (2..8).forEach { insert("tsk_$it", it, "QUEUED", after = "tsk_1") }
+        val page: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("5 외 2개", "${Regex("id=\"retry-next-").findAll(page.html).count()} ${page.line("외 2")}")
+    }
+
     // 지금의 단계는 []로 묶는다.
     @Test
     @DisplayName("바꾼 것 없이 끝난 작업은 어디까지 확인했는지 보여 준다. 확인하지 못했으면 끝난 것으로 할 수 있고, 기다리는 작업의 화면은 왜 멈췄고 어떻게 이어 가는지 말한다")

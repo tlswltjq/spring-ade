@@ -35,13 +35,21 @@ class TaskSequencer(
     // 같은 이슈와 범위를 맡았다가 멈춘 작업을 기다리던 작업들이 이 작업을 기다리게 하고, 그 작업들을 돌려준다. 기다리다 취소한 것도 다시 맡길 수 있어 함께 바꾼다.
     // 이 작업도 그 작업들을 기다리고 있으면 서로를 기다리게 되므로 바꾸지 않고 null이다. 이 작업을 QUEUED로 저장하는 트랜잭션 안에서 부른다.
     fun follow(task: Task): List<Task>? {
+        val waiting: List<Task> = findFollowers(task) ?: return null
+        if (waiting.isNotEmpty()) taskRepository.changePrior(waiting.map { it.id }, task.id)
+        return waiting
+    }
+
+    // follow가 이 작업을 기다리게 할 작업들. 바꾸지 않고 찾기만 한다.
+    fun findFollowers(task: Task): List<Task>? {
         val stopped: List<Task> = withPullRequests(taskRepository.findAll(task.repository, task.issueNumber).filter { it.id != task.id && isSameWork(it, task) }).filter { it.isStopped }.map { it.task }
         val waiting: List<Task> = if (stopped.isEmpty()) emptyList() else taskRepository.findWaitingFor(stopped.map { it.id })
         if (waiting.isEmpty()) return waiting
-        val ahead: Set<TaskId> = generateSequence(task) { it.after?.let { prior -> taskRepository.find(prior) } }.map { it.id }.toSet()
-        if (waiting.any { it.id in ahead }) return null
-        taskRepository.changePrior(waiting.map { it.id }, task.id)
-        return waiting
+        val ahead: MutableSet<TaskId> = mutableSetOf()
+        var next: Task? = task
+        // 이미 돌고 도는 것이 있어도 멈춘다.
+        while (next != null && ahead.add(next.id)) next = next.after?.let { taskRepository.find(it) }
+        return waiting.takeIf { it.none { follower -> follower.id in ahead } }
     }
 
     // 접수할 때 requested를 기다리게 한 작업이 지금 actual을 기다리는지. follow가 바꿨어도 같은 순서로 본다.
