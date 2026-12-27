@@ -151,7 +151,7 @@ class NoChangeResponse(
     // CONFIRMED, UNCHECKED, EXPLAINED, UNCONFIRMED, ACCEPTED 가운데 하나. EXPLAINED와 UNCONFIRMED면 이 작업을 기다리는 작업을 시작하지 않는다.
     val result: String,
     val note: String,
-    // agent가 적은 까닭과, 근거로 든 것 가운데 저장소에 있는 것.
+    // 에이전트가 적은 이유과, 근거로 든 것 가운데 저장소에 있는 것.
     val reason: String?,
     val evidence: List<String>,
     val acceptedBy: String?,

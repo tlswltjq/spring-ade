@@ -14,7 +14,7 @@ class PromptWriter(
     // checkFailure가 있으면 앞의 시도가 고친 것을 이어받아 실패한 검증을 고치게 한다.
     fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation()): String {
         val issue: Issue = issueReader.find(task.repository, task.issueNumber)
-            ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub token의 권한을 확인해 주세요.")
+            ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         }

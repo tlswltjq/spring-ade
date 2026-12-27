@@ -74,7 +74,7 @@ class ProjectSettings(
     val checks: List<Check>,
 ) {
     init {
-        require(baseBranch.isNotBlank()) { "기준 branch가 비어 있습니다." }
+        require(baseBranch.isNotBlank()) { "기준 브랜치가 비어 있습니다." }
     }
 
     companion object {

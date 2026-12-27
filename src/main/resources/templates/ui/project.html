@@ -4,7 +4,7 @@
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectOverviewPage"*/-->
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
-  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">닫기</a></p>
   <section id="recheck" class="box" aria-label="권한을 다시 확인한 결과" th:if="${recheck != null}">
     <!--/*@thymesVar id="recheck" type="com.ade.api.ui.RecheckNotice"*/-->
     <p><strong>권한을 다시 확인했습니다.</strong> <span th:if="${recheck.lines.isEmpty()}">바뀐 프로젝트가 없습니다.</span> <a id="close-recheck" th:href="@{/ui/projects/{id}(id=${page.head.id})}">닫기</a></p>
@@ -22,54 +22,54 @@
       <textarea id="instruction" name="instruction" rows="4" required th:attr="maxlength=${page.goalForm.maxLength}" aria-describedby="run-notes" placeholder="예: 비밀번호를 잊은 회원이 메일로 다시 정할 수 있게 한다. 링크는 30분 뒤에 만료된다." th:text="${page.goalForm.instruction}"></textarea>
       <p class="blocked" id="run-blocked" th:if="${page.goalForm.blocked != null}"><span th:text="${page.goalForm.blocked}">맡길 수 없는 이유</span></p>
       <div class="ask-foot">
-        <button id="run" class="primary" th:disabled="${page.goalForm.blocked != null}" th:attr="aria-describedby=${page.goalForm.blocked != null} ? 'run-blocked'">Run</button>
+        <button id="run" class="primary" th:disabled="${page.goalForm.blocked != null}" th:attr="aria-describedby=${page.goalForm.blocked != null} ? 'run-blocked'">시작</button>
         <ul id="run-notes" class="hint">
           <li>ADE가 할 일을 GitHub 이슈로 나누고, 차례로 PR을 엽니다.<strong th:if="${page.goalForm.isPublic}"> 공개 저장소라 여기 적은 글과 이슈를 누구나 볼 수 있습니다.</strong></li>
-          <li th:if="${page.goalForm.willMerge}">안전한 PR은 스스로 병합하고, 나머지는 봐 달라고 넘깁니다.</li>
-          <li th:unless="${page.goalForm.willMerge}"><span th:text="${page.goalForm.isHalted} ? '문제가 생겨 자동 병합을 멈춰 두었습니다.' : '자동 병합이 꺼져 있습니다.'">자동 병합이 꺼져 있습니다.</span> PR을 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">Auto-merge</a></li>
-          <li th:text="|추정 비용 ${page.goalForm.budget}까지 씁니다. 다 쓰거나 스스로 정할 수 없는 것이 있으면 묻습니다.|">추정 비용 $30까지 씁니다.</li>
+          <li th:if="${page.goalForm.willMerge}">안전한 PR은 스스로 병합하고, 나머지는 검토를 요청합니다.</li>
+          <li th:unless="${page.goalForm.willMerge}"><span th:text="${page.goalForm.isHalted} ? '문제가 생겨 자동 병합을 멈춰 두었습니다.' : '자동 병합이 꺼져 있습니다.'">자동 병합이 꺼져 있습니다.</span> PR을 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">자동 병합</a></li>
+          <li th:text="|예상 비용 ${page.goalForm.budget}까지 씁니다. 다 쓰거나 스스로 정할 수 없는 것이 있으면 묻습니다.|">예상 비용 $30까지 씁니다.</li>
         </ul>
       </div>
     </form>
   </section>
 
   <section id="goals" th:unless="${page.goals.isEmpty() and page.endedGoals.isEmpty()}">
-    <h2>Goals</h2>
+    <h2>목표</h2>
     <table class="tasks" th:unless="${page.goals.isEmpty()}">
-      <thead><tr><th scope="col">Goal</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Est. cost</th><th scope="col">Started</th></tr></thead>
+      <thead><tr><th scope="col">목표</th><th scope="col">상태</th><th scope="col">진행 상황</th><th scope="col">예상 비용</th><th scope="col">시작</th></tr></thead>
       <tbody>
       <tr th:fragment="row(goals)" th:each="goal : ${goals ?: page.goals}" th:classappend="${goal.waitsForAnswer} ? 'waiting'">
         <td class="what"><a class="issue cover" th:id="${goal.link.id}" th:href="${goal.link.href}"><span class="name" th:text="${goal.link.title}">로그인에 실패하면 이유를 보여 준다</span></a></td>
-        <td class="state"><span class="badge" th:classappend="|tone-${goal.link.badge.tone}|" th:text="${goal.link.badge.label}">Running</span></td>
-        <td class="agent" th:text="${goal.progress}">3 of 5 issues done</td>
+        <td class="state"><span class="badge" th:classappend="|tone-${goal.link.badge.tone}|" th:text="${goal.link.badge.label}">실행 중</span></td>
+        <td class="agent" th:text="${goal.progress}">이슈 5개 중 3개 완료</td>
         <td class="agent" th:text="${goal.cost}">$3.20</td>
         <td class="when"><time th:title="${goal.started.full}" th:text="${goal.started.text}">방금</time></td>
       </tr>
       </tbody>
     </table>
     <details id="ended-goals" class="after" th:unless="${page.endedGoals.isEmpty()}">
-      <summary id="ended-goals-summary">Finished goals</summary>
-      <table class="tasks after"><thead><tr><th scope="col">Goal</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Est. cost</th><th scope="col">Started</th></tr></thead><tbody><tr th:replace="~{ui/project :: row(${page.endedGoals})}"></tr></tbody></table>
+      <summary id="ended-goals-summary">끝난 목표</summary>
+      <table class="tasks after"><thead><tr><th scope="col">목표</th><th scope="col">상태</th><th scope="col">진행 상황</th><th scope="col">예상 비용</th><th scope="col">시작</th></tr></thead><tbody><tr th:replace="~{ui/project :: row(${page.endedGoals})}"></tr></tbody></table>
     </details>
   </section>
 
   <section>
-    <h2>Next steps</h2>
+    <h2>다음 단계</h2>
     <ul class="steps">
       <li th:each="step, each : ${page.steps}">
-        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}"><span th:text="${step.detail}">설명</span><th:block th:if="${step.detailLink != null}"> <a th:id="|step-${each.count}-detail|" th:href="${step.detailLink.href}" th:text="${step.detailLink.label}">New agent</a></th:block></span><span class="line" th:if="${step.note != null}" th:text="${step.note}">버튼을 누르면 어디까지 미치는지</span></div>
+        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}"><span th:text="${step.detail}">설명</span><th:block th:if="${step.detailLink != null}"> <a th:id="|step-${each.count}-detail|" th:href="${step.detailLink.href}" th:text="${step.detailLink.label}">에이전트 추가</a></th:block></span><span class="line" th:if="${step.note != null}" th:text="${step.note}">버튼을 누르면 어디까지 미치는지</span></div>
         <div class="actions">
-          <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">Issues</a>
-          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><input type="hidden" name="revisionId" th:if="${step.button.revisionId != null}" th:value="${step.button.revisionId}"><button th:classappend="${step.button.primary} ? 'primary'" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>
+          <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">이슈 보기</a>
+          <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><input type="hidden" name="revisionId" th:if="${step.button.revisionId != null}" th:value="${step.button.revisionId}"><button th:classappend="${step.button.primary} ? 'primary'" th:id="|step-${each.count}-button|" th:text="${step.button.label}">다시 시작</button></form>
         </div>
       </li>
     </ul>
   </section>
 
   <section>
-    <h2>Tasks</h2>
+    <h2>작업</h2>
     <ul id="tabs" class="tabs">
-      <li th:each="cell : ${page.cells}"><a th:id="|count-${cell.key}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero'"><span class="label" th:classappend="|tone-${cell.tone}|" th:text="${cell.label}">Queued</span> <strong class="count" th:text="${cell.count}">0</strong></a></li>
+      <li th:each="cell : ${page.cells}"><a th:id="|count-${cell.key}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero'"><span class="label" th:classappend="|tone-${cell.tone}|" th:text="${cell.label}">대기 중</span> <strong class="count" th:text="${cell.count}">0</strong></a></li>
     </ul>
     <!--/* 표는 작업 현황의 것을 그대로 쓴다. page에 tasks와 repo가 있어야 한다. */-->
     <th:block th:with="page=${page.tasks}"><table th:replace="~{ui/tasks :: table.tasks}"></table></th:block>
@@ -78,20 +78,20 @@
   <section id="undecided" th:unless="${page.analyses.isEmpty()}">
     <h2>정할 것이 남은 분석</h2>
     <table th:replace="~{ui/analyses :: table.tasks}"></table>
-    <p class="after" th:if="${page.hasMoreAnalyses}"><a id="more-analyses" th:href="${page.moreAnalysesHref}">Show all</a></p>
+    <p class="after" th:if="${page.hasMoreAnalyses}"><a id="more-analyses" th:href="${page.moreAnalysesHref}">전체 보기</a></p>
   </section>
 
   <section th:if="${page.settings != null}">
     <h2 th:text="|적용 중인 설정: v${page.settings.number}|">적용 중인 설정: v1</h2>
     <dl class="facts">
-      <div><dt>Base branch</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
-      <div><dt>Task agent</dt><dd><span th:text="${page.settings.agent.name}">backend</span> <span class="muted" th:if="${page.settings.agent.note != null}" th:text="${page.settings.agent.note}">서버 기본값</span></dd></div>
-      <div><dt>Analysis agent</dt><dd><span th:text="${page.settings.analyst.name}">analyst</span> <span class="muted" th:if="${page.settings.analyst.note != null}" th:text="${page.settings.analyst.note}">서버 기본값</span></dd></div>
-      <div><dt>Checks</dt><dd><ul><li th:each="check : ${page.settings.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">Entire repository</span></li></ul></dd></div>
+      <div><dt>기준 브랜치</dt><dd th:text="${page.settings.baseBranch}">main</dd></div>
+      <div><dt>작업 에이전트</dt><dd><span th:text="${page.settings.agent.name}">backend</span> <span class="muted" th:if="${page.settings.agent.note != null}" th:text="${page.settings.agent.note}">서버 기본값</span></dd></div>
+      <div><dt>분석 에이전트</dt><dd><span th:text="${page.settings.analyst.name}">analyst</span> <span class="muted" th:if="${page.settings.analyst.note != null}" th:text="${page.settings.analyst.note}">서버 기본값</span></dd></div>
+      <div><dt>검증</dt><dd><ul><li th:each="check : ${page.settings.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">저장소 전체</span></li></ul></dd></div>
     </dl>
     <form method="post" class="after" th:if="${page.pausable}" th:action="@{/ui/projects/{id}/pause(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.head.version}">
-      <button id="pause" aria-describedby="pause-hint">Pause</button> <span id="pause-hint" class="hint">새 일을 시작하지 않습니다. 실행 중인 작업은 끝까지 합니다.</span>
+      <button id="pause" aria-describedby="pause-hint">일시 중지</button> <span id="pause-hint" class="hint">새 일을 시작하지 않습니다. 실행 중인 작업은 끝까지 합니다.</span>
     </form>
   </section>
 </main>

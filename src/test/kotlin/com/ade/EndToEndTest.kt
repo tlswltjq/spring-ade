@@ -158,7 +158,7 @@ class EndToEndTest(
         assertEquals("PR_OPENED 0", "${task["status"].asString()} ${task["pullRequest"]["personCommits"]}", task.toString())
         assertEquals(lines.toSet(), git.run(origin, "show", "ade/task-$second:fake-claude.txt").trim().lines().toSet())
         assertEquals(
-            listOf("기준 branch(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)", "이슈 #28 작업"),
+            listOf("기준 브랜치(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)", "이슈 #28 작업"),
             git.run(origin, "log", "--format=%s", "develop..ade/task-$second").trim().lines(),
         )
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$second^2"))

@@ -70,17 +70,17 @@ class AutoMergeWriter(
         )
     }
 
-    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, ${if (goalOnly) "Goal의 PR만, " else ""}리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 사람이 볼 파일의 모양 ${protectedPaths.size}개" }
+    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, ${if (goalOnly) "목표의 PR만, " else ""}리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 사람이 볼 파일의 모양 ${protectedPaths.size}개" }
 
     private fun requireValid(policy: AutoMergePolicy) {
-        if (policy.maxFiles !in 1..MAX_FILES || policy.maxLines !in 1..MAX_LINES) reject("Max files changed는 1부터 ${MAX_FILES}, Max lines changed는 1부터 ${MAX_LINES}까지 적을 수 있습니다.")
-        if (policy.protectedPaths.size > MAX_PATHS || policy.protectedPaths.any { it.length > MAX_PATH_LENGTH }) reject("Protected paths는 ${MAX_PATHS}개까지, 하나에 ${MAX_PATH_LENGTH}자까지 적을 수 있습니다.")
+        if (policy.maxFiles !in 1..MAX_FILES || policy.maxLines !in 1..MAX_LINES) reject("최대 변경 파일 수는 1부터 ${MAX_FILES}, 최대 변경 줄 수는 1부터 ${MAX_LINES}까지 적을 수 있습니다.")
+        if (policy.protectedPaths.size > MAX_PATHS || policy.protectedPaths.any { it.length > MAX_PATH_LENGTH }) reject("보호 경로는 ${MAX_PATHS}개까지, 하나에 ${MAX_PATH_LENGTH}자까지 적을 수 있습니다.")
     }
 
     private fun withReviewer(project: Project, policy: AutoMergePolicy): AutoMergePolicy {
         val author: String? = readOnlyAgentRegistrar.findAuthor(project)
         val reviewer: String = policy.reviewer ?: readOnlyAgentRegistrar.prepare(REVIEWER, REVIEWER_ROLE, author)
-        if (agentReader.findForTask(reviewer) == null) reject("Reviewer($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다.")
+        if (agentReader.findForTask(reviewer) == null) reject("검토자($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다.")
         if (reviewer == author) reject("코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다.")
         return policy.copy(reviewer = reviewer)
     }

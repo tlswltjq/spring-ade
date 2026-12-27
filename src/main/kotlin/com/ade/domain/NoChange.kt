@@ -7,7 +7,7 @@ class NoChange(
     val result: NoChangeResult,
     // 서버가 무엇을 확인했거나 확인하지 못했는지.
     val note: String,
-    // agent가 적은 까닭. 읽지 못했으면 없다.
+    // 에이전트가 적은 이유. 읽지 못했으면 없다.
     val reason: String? = null,
     // agent가 근거로 든 것 가운데 시작한 commit에 정말 있는 것. "경로:줄 설명"이다.
     val evidence: List<String> = emptyList(),

@@ -80,11 +80,11 @@ class GoalPageTest(
     }
 
     @Test
-    @DisplayName("프로젝트의 맨 위에 지시를 적고 Run을 누르면 그 Goal의 화면으로 간다. 같은 화면에서 두 번 눌러도 하나고, 첫 화면의 카드에도 보인다")
+    @DisplayName("프로젝트의 맨 위에 지시를 적고 시작을 누르면 그 Goal의 화면으로 간다. 같은 화면에서 두 번 눌러도 하나고, 첫 화면의 카드에도 보인다")
     fun starts() {
         val page: Page = client.get(home)
-        assertTrue(page.text.indexOf("무엇을 만들까요?") in 0 until page.text.indexOf("Next steps"), page.text)
-        assertTrue("추정 비용 $30까지 씁니다." in page.text && "안전한 PR은 스스로 병합하고" in page.text, page.text)
+        assertTrue(page.text.indexOf("무엇을 만들까요?") in 0 until page.text.indexOf("다음 단계"), page.text)
+        assertTrue("예상 비용 $30까지 씁니다." in page.text && "안전한 PR은 스스로 병합하고" in page.text, page.text)
         assertFalse("공개 저장소라" in page.text || "id=\"goals\"" in page.html)
         val form = PageForm(page, "run")
         val instruction = "로그인 <b>실패</b>를 고친다\r\n이유를 보여 준다"
@@ -93,9 +93,9 @@ class GoalPageTest(
 
         val goal: Page = client.get(target)
         assertEquals("로그인 <b>실패</b>를 고친다", goal.lines[1])
-        assertTrue("시작했습니다." in goal.text && "이유를 보여 준다" in goal.text && "Not started" in goal.text, goal.text)
+        assertTrue("시작했습니다." in goal.text && "이유를 보여 준다" in goal.text && "시작 전" in goal.text, goal.text)
         assertFalse("<b>" in goal.html)
-        client.get(home).line("로그인 <b>실패</b>를 고친다 Running Planning $0.00 방금")
+        client.get(home).line("로그인 <b>실패</b>를 고친다 실행 중 계획 중 $0.00 방금")
         val cards: Page = client.get("/ui/projects")
         assertEquals(target, cards.href("${project.id.value}-goal"))
         // 두 줄까지만 보이는 칸(line) 밖에 있어야 제목이 길어도 단계가 보인다.
@@ -133,11 +133,11 @@ class GoalPageTest(
     @DisplayName("누르기 전에 무엇이 일어나는지 적는다. 공개 저장소인지, 자동 병합이 꺼졌거나 멈췄는지, 맡을 에이전트가 있는지에 따라 다르다")
     fun explainsBeforeRun() {
         jdbcClient.sql("update github_repository set is_private = false where id = ?").param(project.repository.id).update()
-        client.get(home).line("Run ADE가 할 일을 GitHub 이슈로 나누고, 차례로 PR을 엽니다. 공개 저장소라 여기 적은 글과")
+        client.get(home).line("시작 ADE가 할 일을 GitHub 이슈로 나누고, 차례로 PR을 엽니다. 공개 저장소라 여기 적은 글과")
         saveAutoMerge(halted = null)
         client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
         jdbcClient.sql("delete from project_auto_merge").update()
-        saveAutoMerge(halted = "PR 3을 병합한 뒤 CI가 실패했습니다.")
+        saveAutoMerge(halted = "PR #3 병합 뒤 CI가 실패했습니다.")
         val halted: Page = client.get(home)
         halted.line("문제가 생겨 자동 병합을 멈춰 두었습니다.")
         assertEquals("$home/auto-merge", halted.href("auto-merge"))
@@ -164,27 +164,27 @@ class GoalPageTest(
         val page: Page = client.get("$home/goals/${goal.id.value}")
 
         assertEquals("로그인에 실패하면 이유를 보여 준다", page.lines[1])
-        page.line("Running Stop")
-        page.line("Round Round 2 of 5")
+        page.line("실행 중 중지")
+        page.line("회차 2차 / 최대 5차")
         page.line("코드를 읽고 할 일을 나누고 있습니다.")
-        assertTrue(page.lines.containsAll(listOf("1 of 4 issues done", "$3.20 of $30.00").map { value -> page.lines.first { value in it } }), page.text)
-        val rows: List<String> = page.lines.subList(page.lines.indexOf("Issue Status PR GitHub") + 1, page.lines.indexOf("Requirements"))
+        assertTrue(page.lines.containsAll(listOf("이슈 4개 중 1개 완료", "$3.20 / 최대 $30.00").map { value -> page.lines.first { value in it } }), page.text)
+        val rows: List<String> = page.lines.subList(page.lines.indexOf("이슈 상태 PR GitHub") + 1, page.lines.indexOf("완료 조건"))
         assertEquals(
-            listOf("#101 이슈 1 Merged PR #11 Issue #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. Needs you PR #12 Issue #102", "#103 이슈 3 검증 <i>실패</i> Failed Issue #103", "이슈 4 After #103 먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다. Blocked"), rows,
+            listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다. 막힘"), rows,
         )
         assertEquals("/ui/tasks/$failed", page.href(goalRepository.findIssues(goal.id)[2].id))
         assertEquals("https://github.com/${project.repository.name}/pull/12", page.href("${second.id}-pr"))
         page.line("이유를 <i>보여</i> 준다 src/Login.kt:12 <i>이유</i>")
-        assertTrue(page.text.contains("Not checked") && page.text.contains("Not yet") && page.text.contains("Met"))
-        page.line("Round 1 4 issues")
+        assertTrue(page.text.contains("미확인") && page.text.contains("미충족") && "충족" in page.lines)
+        page.line("1차 이슈 4개")
         page.line("셋으로 나눴다")
         assertFalse("<i>" in page.html || "id=\"results\"" in page.html)
-        // 작업의 화면에서 돌아온다. 나누는 작업은 이슈의 작업이 아니라 Plan이다.
+        // 작업의 화면에서 돌아온다. 나누는 작업은 이슈의 작업이 아니라 계획이다.
         val plan: Page = client.get(page.href("round-2-task"))
         assertEquals("$home/goals/${goal.id.value}", plan.href("goal"))
         assertEquals(planning, page.href("round-2-task").substringAfterLast('/'))
-        client.get(home).line("#100 Plan Running")
-        client.get(home).line("로그인에 실패하면 이유를 보여 준다 Running 1 of 4 issues done $3.20")
+        client.get(home).line("#100 계획 실행 중")
+        client.get(home).line("로그인에 실패하면 이유를 보여 준다 실행 중 이슈 4개 중 1개 완료 $3.20")
     }
 
     @Test
@@ -197,10 +197,10 @@ class GoalPageTest(
         assertEquals(path, client.get("/ui/inbox").href("inquiry-$question-goal"))
         val asked: Page = client.get(home)
         assertTrue("class=\"waiting\"" in asked.html)
-        asked.line("로그인에 실패하면 이유를 보여 준다 Needs answer")
+        asked.line("로그인에 실패하면 이유를 보여 준다 답변 필요")
 
         val page: Page = client.get(path)
-        assertTrue(page.text.indexOf("Q$question. <b>메일</b>을 무엇으로 보낼까?") in 0 until page.text.indexOf("Details"), page.text)
+        assertTrue(page.text.indexOf("Q$question. <b>메일</b>을 무엇으로 보낼까?") in 0 until page.text.indexOf("상세 정보"), page.text)
         assertFalse("<b>" in page.html)
         val form = PageForm(page, "inquiry-$question-send")
         val rejected: Page = client.send(form.request(port, "option" to "other"))
@@ -228,15 +228,15 @@ class GoalPageTest(
         assertEquals(path, client.send(stop.request(port)).location())
         assertEquals("CANCELED", jdbcClient.sql("select status from task where id = ?").param(task).query(String::class.java).single())
         val stopped: Page = client.get(path)
-        stopped.line("Stopped")
-        stopped.line("Results")
+        stopped.line("중지됨")
+        stopped.line("결과")
         assertFalse("id=\"stop\"" in stopped.html)
 
         jdbcClient.sql("update goal set status = 'DONE', note = 'CI가 없어 확인하지 못했습니다.' where id = ?").param(goal.id.value).update()
         val late: String = client.send(stop.request(port)).location()
-        client.get(late).line("이미 끝난 지시입니다.")
+        client.get(late).line("이미 끝난 목표입니다.")
         client.get(path).line("CI가 없어 확인하지 못했습니다.")
-        assertTrue("Finished goals" in client.get(home).lines)
+        assertTrue("끝난 목표" in client.get(home).lines)
     }
 
     @Test
@@ -265,7 +265,7 @@ class GoalPageTest(
 
         jdbcClient.sql("update project set state = 'ARCHIVED' where id = ?").param(project.id.value).update()
         val archived: Page = client.get("/ui/projects")
-        assertTrue("Archived" in archived.text, archived.text)
+        assertTrue("보관됨" in archived.text, archived.text)
         assertFalse("로그인에 실패하면" in archived.text, archived.text)
     }
 
@@ -278,8 +278,8 @@ class GoalPageTest(
         jdbcClient.sql("update task set goal_id = ?, failure_cause = 'PUSH_FAILED' where id = ?").params(goal.id.value, failed).update()
         goals.addIssue(goal, number = 2, taskId = failed)
         val page: Page = client.get("$home/goals/${goal.id.value}")
-        page.line("#101 이슈 1 Not started")
-        page.line("#102 이슈 2 Failed")
+        page.line("#101 이슈 1 시작 안 함")
+        page.line("#102 이슈 2 실패")
     }
 
     @Test
@@ -288,7 +288,7 @@ class GoalPageTest(
         val goal: Goal = goals.create(viewer, project, status = GoalStatus.LIMITED, round = 5)
         jdbcClient.sql("update goal set note = '정해 둔 비용을 거의 다 썼습니다.'").update()
         val page: Page = client.get("$home/goals/${goal.id.value}")
-        page.line("Limit reached")
+        page.line("한도 도달")
         page.line("정해 둔 비용을 거의 다 썼습니다.")
     }
 
@@ -311,18 +311,18 @@ class GoalPageTest(
         val goal: Goal = goals.create(viewer, project, round = 1)
         val planned: Page = client.get("/ui/tasks/${round(goal, 1, GoalOutcome.ISSUES, "하나로 나눴다")}")
         assertEquals("/ui/projects/${project.id.value}/goals/${goal.id.value}", planned.href("goal"))
-        assertTrue("Goal에 남은 일을 살펴보고 끝났습니다" in planned.text, planned.text)
-        assertFalse("PR" in planned.text || "No changes" in planned.text, planned.text)
+        assertTrue("목표에 남은 일을 살펴보고 끝났습니다" in planned.text, planned.text)
+        assertFalse("PR" in planned.text || "변경 없음" in planned.text, planned.text)
 
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
-        assertTrue("Goal이 진행 중이면 누르지 않아도 스스로 다시 하거나 Goal의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
+        assertTrue("목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)
     }
 
     @Test
-    @DisplayName("이슈로 나누는 작업은 Goal이 그 결과를 기다리는 동안만 다시 맡길 수 있다. 아니면 Retry를 보여 주지 않는다")
+    @DisplayName("이슈로 나누는 작업은 Goal이 그 결과를 기다리는 동안만 다시 맡길 수 있다. 아니면 다시 시도를 보여 주지 않는다")
     fun hidesUselessRetry() {
         val goal: Goal = goals.create(viewer, project, round = 1)
         val plan: String = round(goal, 1, outcome = null, summary = null, status = "FAILED")
@@ -332,8 +332,8 @@ class GoalPageTest(
         client.send(PageForm(client.get("$home/goals/${goal.id.value}"), "stop").request(port))
         val stopped: Page = client.get("/ui/tasks/$plan")
         assertFalse("id=\"retry\"" in stopped.html, stopped.text)
-        assertFalse("Retry를" in stopped.text, stopped.text)
-        stopped.line("Goal이 끝났거나 다음으로 넘어가 다시 하지 않습니다.")
+        assertFalse("다시 시도" in stopped.text, stopped.text)
+        stopped.line("목표가 끝났거나 다음 회차로 넘어가 다시 하지 않습니다.")
         assertTrue("ADE-006" in client.send(PageForm(waiting, "retry").request(port)).location())
     }
 

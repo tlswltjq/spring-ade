@@ -18,7 +18,7 @@ class ProjectSnapshots(
         } catch (e: GitHubUnavailableException) {
             throw e
         } catch (e: TaskPreparationException) {
-            throw SettingsRejectedException("저장소에서 기준 branch를 받지 못했습니다. branch의 이름과 App의 권한을 확인해 주세요.").apply { initCause(e) }
+            throw SettingsRejectedException("저장소에서 기준 브랜치를 받지 못했습니다. 브랜치의 이름과 App의 권한을 확인해 주세요.").apply { initCause(e) }
         }
     }
 

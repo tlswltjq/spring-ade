@@ -52,7 +52,7 @@ class ContainerCheckRunner(
 
         if (!finished && cancel.isReceived) return CheckResult(passed = false, reason = "취소했습니다.", output = output, image = running.image)
         if (!finished) {
-            return CheckResult(passed = false, reason = "시간 상한(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output, image = running.image)
+            return CheckResult(passed = false, reason = "제한 시간(${check.timeLimit.toSeconds()}초)을 넘겼습니다.", output = output, image = running.image)
         }
         val exitCode: Int = process.exitValue()
         check(exitCode != DOCKER_FAILED) { "container를 띄우지 못했다: ${errors.text()}" }

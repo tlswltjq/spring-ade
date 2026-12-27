@@ -33,7 +33,7 @@ class GitRevertBranches(
         val (major: Int, minor: Int) = version?.destructured?.toList()?.map { it.toInt() } ?: listOf(0, 0)
         if (major * 100 + minor < 240) return@locking RevertPush.Failed("ADE 서버의 git이 2.40보다 낮습니다.")
         // 병합 commit의 첫 부모가 병합하기 전의 기준 branch다. 하나로 합친(squash) commit도 같다.
-        // 병합한 뒤에서 앞으로 가는 변경을 지금의 기준 branch에 합친다. git revert와 같은 계산이다.
+        // 병합한 뒤에서 앞으로 가는 변경을 지금의 기준 브랜치에 합친다. git revert와 같은 계산이다.
         val merged: CommandOutput = try {
             clones.git.runBounded(
                 clone, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--no-messages", "--name-only", "--merge-base=$mergeCommit", base, "$mergeCommit^1",
@@ -57,7 +57,7 @@ class GitRevertBranches(
             // GitHub에 닿지 않았거나 잠시 받지 못했다. 나중에 다시 한다.
             if (e is CommandTimeoutException || clones.isOutage(e) || GitWorkspaceManager.REMOTE_FAILURE.containsMatchIn(e.message.orEmpty())) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
             log.warn("되돌리는 branch를 push하지 못했다: repo={}, branch={}", repository.name, branch, e)
-            return@locking RevertPush.Failed("GitHub가 `$branch`에 push하는 것을 거절했습니다.")
+            return@locking RevertPush.Failed("GitHub가 `$branch`에 푸시하는 것을 거절했습니다.")
         }
         RevertPush.Pushed
     }

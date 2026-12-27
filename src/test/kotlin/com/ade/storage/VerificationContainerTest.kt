@@ -88,7 +88,7 @@ class VerificationContainerTest(
         assertEquals("false 검증에 실패했습니다. .에서 echo LoginTest agent-secret; exit 3: exit 3\nLoginTest ***", "${failed.passed} ${failed.reason}")
 
         val slow: VerificationResult = checkNotNull(run(listOf(Check(listOf("."), "sleep 60", Duration.ofSeconds(2)))))
-        assertTrue("시간 상한(2초)" in slow.reason.orEmpty(), slow.reason)
+        assertTrue("제한 시간(2초)" in slow.reason.orEmpty(), slow.reason)
         assertEverythingRemoved()
     }
 

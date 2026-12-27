@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} settings|, ${live}, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} 설정|, ${live}, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectSettingsPage"*/-->
 <main>
@@ -11,7 +11,7 @@
     <h2><span th:text="|설정 v${page.plan.number}|">설정 v1</span> <span class="tag" id="use" th:if="${page.plan.used or page.plan.activeNumber != null}" th:text="${page.plan.used} ? '적용 중' : '적용 전'">적용 중</span></h2>
     <div class="box">
       <th:block th:if="${page.plan.result != null}">
-        <p><span class="badge" id="verification-state" th:classappend="|tone-${page.plan.result.badge.tone}|" th:text="${page.plan.result.badge.label}">Running</span>
+        <p><span class="badge" id="verification-state" th:classappend="|tone-${page.plan.result.badge.tone}|" th:text="${page.plan.result.badge.label}">실행 중</span>
           <span class="muted"><time th:title="${page.plan.result.requested.full}" th:text="${page.plan.result.requested.text}">방금</time><span th:if="${page.plan.result.took != null}" th:text="|, ${page.plan.result.took}|">, 3분</span><th:block th:if="${page.plan.result.commit != null}">, <a id="commit" th:href="${page.plan.result.commitHref}" target="_blank" rel="noreferrer"><code th:text="${page.plan.result.commit}">abc1234</code></a></th:block></span></p>
         <p id="verification-next" th:if="${page.plan.next != null}" th:text="${page.plan.next}">통과하면 바로 일하기 시작합니다.</p>
         <pre id="verification-reason" th:if="${page.plan.result.reason != null}" th:text="${page.plan.result.reason}">이유</pre>
@@ -23,7 +23,7 @@
           <thead><tr><th scope="col">설정</th><th scope="col" th:text="|지금 (v${page.plan.activeNumber})|">지금 (v1)</th><th scope="col" th:text="|새 설정 (v${page.plan.number})|">새 설정 (v2)</th></tr></thead>
           <tbody>
             <tr th:each="change : ${page.plan.changes}">
-              <th scope="row" th:text="${change.label}">Base branch</th>
+              <th scope="row" th:text="${change.label}">기준 브랜치</th>
               <td th:attr="data-label=|지금 (v${page.plan.activeNumber})|" th:classappend="${change.before == null} ? 'muted'" th:text="${change.before ?: '없음'}">main</td>
               <td th:attr="data-label=|새 설정 (v${page.plan.number})|" th:classappend="${change.after == null} ? 'muted'" th:text="${change.after ?: '없앰'}">develop</td>
             </tr>
@@ -34,88 +34,88 @@
       <!--/* 실행하기 전에는 무엇을 실행하고 어디에 연결하는지 펴서 보여 준다. */-->
       <details id="plan" class="after" th:open="${page.plan.startLabel != null and page.plan.activateLabel == null}">
         <summary id="plan-summary">실행할 명령과 환경</summary>
-        <h4>Commands</h4>
-        <p class="muted" th:text="|${page.plan.baseBranch}의 최신 코드를 격리한 container에 꺼내 아래의 명령을 실행합니다. 저장소에 쓰거나 PR과 댓글을 만들지 않습니다.|">main의 최신 코드를 격리한 container에 꺼내 아래의 명령을 실행합니다.</p>
+        <h4>명령</h4>
+        <p class="muted" th:text="|${page.plan.baseBranch}의 최신 코드를 격리한 컨테이너에 꺼내 아래의 명령을 실행합니다. 저장소에 쓰거나 PR과 댓글을 만들지 않습니다.|">main의 최신 코드를 격리한 컨테이너에 꺼내 아래의 명령을 실행합니다.</p>
         <ul class="commands">
-          <li th:each="command : ${page.plan.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">Entire repository, 15 min</span></li>
+          <li th:each="command : ${page.plan.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">저장소 전체, 15분</span></li>
           <li class="muted" th:if="${page.plan.commands.isEmpty()}">검증 명령이 없습니다. 환경만 준비해 보고, PR은 검증하지 않고 엽니다.</li>
         </ul>
         <th:block th:if="${page.plan.runtime.setup != null}">
-          <h4>Setup script</h4>
+          <h4>설치 스크립트</h4>
           <pre id="setup" th:text="${page.plan.runtime.setup}">mise install</pre>
         </th:block>
         <dl class="facts">
-          <div><dt>Image</dt><dd><code th:text="${page.plan.runtime.image}">ade-agent</code></dd></div>
-          <div><dt>Allowed hosts</dt><dd th:text="${page.plan.runtime.hosts}">registry.npmjs.org</dd></div>
+          <div><dt>이미지</dt><dd><code th:text="${page.plan.runtime.image}">ade-agent</code></dd></div>
+          <div><dt>허용 주소</dt><dd th:text="${page.plan.runtime.hosts}">registry.npmjs.org</dd></div>
         </dl>
       </details>
       <div class="actions row">
-        <form method="post" th:if="${page.plan.activateLabel != null}" th:action="@{/ui/projects/{id}/activate(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><input type="hidden" name="version" th:value="${page.head.version}"><button id="activate" class="primary" th:text="${page.plan.activateLabel}">Activate</button></form>
-        <form method="post" th:if="${page.plan.startLabel != null}" th:action="@{/ui/projects/{id}/verifications(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><input type="hidden" name="apply" th:value="${page.applies}"><button id="verify" th:classappend="${page.plan.activateLabel == null} ? 'primary'" th:text="${page.plan.startLabel}">Verify &amp; start</button></form>
-        <form method="post" th:if="${page.plan.result != null and page.plan.result.running}" th:action="@{/ui/projects/{id}/verifications/{verification}/cancel(id=${page.head.id},verification=${page.plan.result.id})}"><button id="cancel">Cancel</button></form>
+        <form method="post" th:if="${page.plan.activateLabel != null}" th:action="@{/ui/projects/{id}/activate(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><input type="hidden" name="version" th:value="${page.head.version}"><button id="activate" class="primary" th:text="${page.plan.activateLabel}">시작</button></form>
+        <form method="post" th:if="${page.plan.startLabel != null}" th:action="@{/ui/projects/{id}/verifications(id=${page.head.id})}"><input type="hidden" name="revisionId" th:value="${page.plan.revisionId}"><input type="hidden" name="apply" th:value="${page.applies}"><button id="verify" th:classappend="${page.plan.activateLabel == null} ? 'primary'" th:text="${page.plan.startLabel}">확인하고 시작</button></form>
+        <form method="post" th:if="${page.plan.result != null and page.plan.result.running}" th:action="@{/ui/projects/{id}/verifications/{verification}/cancel(id=${page.head.id},verification=${page.plan.result.id})}"><button id="cancel">취소</button></form>
       </div>
     </div>
   </section>
 
   <section>
     <div class="list-head">
-      <h2 th:text="${page.proposal != null} ? 'Detected settings' : 'Edit settings'">Edit settings</h2>
-      <a id="suggest" th:if="${page.locked == null}" th:href="@{/ui/projects/{id}/settings(id=${page.head.id},suggest=true)}" th:text="${page.proposal != null} ? 'Detect again' : 'Detect from repository'">Detect from repository</a>
+      <h2 th:text="${page.proposal != null} ? '저장소에서 찾은 설정' : '설정 수정'">설정 수정</h2>
+      <a id="suggest" th:if="${page.locked == null}" th:href="@{/ui/projects/{id}/settings(id=${page.head.id},suggest=true)}" th:text="${page.proposal != null} ? '다시 찾기' : '저장소에서 찾기'">저장소에서 찾기</a>
     </div>
     <p class="empty" id="locked" th:if="${page.locked != null}" th:text="${page.locked}">고칠 수 없습니다.</p>
     <div class="box" id="proposal" th:if="${page.proposal != null}">
       <p th:text="|${page.proposal.baseBranch}에서 작업을 시작하고 거기로 PR을 보냅니다.|">main에서 작업을 시작하고 거기로 PR을 보냅니다.</p>
-      <h4>Checks</h4>
+      <h4>검증</h4>
       <ul class="commands">
-        <li th:each="command : ${page.proposal.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">Entire repository, 15 min</span></li>
-        <li class="muted" th:if="${page.proposal.commands.isEmpty()}">None</li>
+        <li th:each="command : ${page.proposal.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">저장소 전체, 15분</span></li>
+        <li class="muted" th:if="${page.proposal.commands.isEmpty()}">없음</li>
       </ul>
       <th:block th:if="${page.proposal.runtime.setup != null}">
-        <h4>Setup script</h4>
+        <h4>설치 스크립트</h4>
         <pre th:text="${page.proposal.runtime.setup}">mise install</pre>
       </th:block>
-      <dl class="facts"><div><dt>Allowed hosts</dt><dd th:text="${page.proposal.runtime.hosts}">registry.npmjs.org</dd></div></dl>
+      <dl class="facts"><div><dt>허용 주소</dt><dd th:text="${page.proposal.runtime.hosts}">registry.npmjs.org</dd></div></dl>
       <ul class="choices" th:unless="${page.proposal.notes.isEmpty()}"><li th:each="note : ${page.proposal.notes}" th:text="${note}">Gradle을 씁니다.</li></ul>
     </div>
     <!--/* 거절되는 사이에 고칠 수 없게 됐어도 적은 값은 보여 준다. */-->
     <form method="post" class="fields" th:if="${page.locked == null or page.unsent}" th:attr="data-unsent=${page.unsent} ? 'true'" th:action="@{/ui/projects/{id}/settings(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.head.version}">
       <input type="hidden" name="apply" th:value="${page.applies}">
-      <!--/* 접어 둔 칸에 required를 두면 browser가 이유를 보이지 못하고 보내기만 막는다. 빈 branch는 서버가 거절한다. */-->
+      <!--/* 접어 둔 칸에 required를 두면 browser가 이유를 보이지 못하고 보내기만 막는다. 빈 브랜치는 서버가 거절한다. */-->
       <details id="edit" th:open="${page.proposal == null}">
-      <summary id="edit-summary">Edit</summary>
+      <summary id="edit-summary">수정</summary>
       <div class="short">
-        <label for="baseBranch">Base branch</label>
+        <label for="baseBranch">기준 브랜치</label>
         <input id="baseBranch" name="baseBranch" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="branch-hint" th:value="${page.form.baseBranch}">
         <p id="branch-hint" class="hint">여기서 작업을 시작하고 여기로 PR을 보냅니다.</p>
       </div>
       <div class="short">
-        <label for="agent">Task agent</label>
-        <select id="agent" name="agent"><option th:each="choice : ${page.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Server default</option></select>
+        <label for="agent">작업 에이전트</label>
+        <select id="agent" name="agent"><option th:each="choice : ${page.agents}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">서버 기본값</option></select>
       </div>
 
-      <h3 class="group">Checks</h3>
+      <h3 class="group">검증</h3>
       <p class="hint">에이전트가 끝나면 서버가 실행합니다. 적은 폴더의 파일이 바뀌었을 때만 하고, 모두 통과해야 PR을 엽니다.<th:block th:unless="${page.checks.isEmpty()}"> 칸을 모두 비우면 그 검증을 지웁니다.</th:block><th:block th:if="${page.checks.isEmpty()}"> 실행할 테스트가 없는 저장소면 고급 설정에서 "검증 없이 PR 열기"를 고릅니다.</th:block></p>
       <fieldset class="box" th:fragment="checks(fields)" th:each="field : ${fields ?: page.checks}" th:with="check=${field.value}" th:id="|check-${field.index}|">
-        <legend th:text="|Check ${field.index + 1}|">Check 1</legend>
+        <legend th:text="|검증 ${field.index + 1}|">검증 1</legend>
         <div>
-          <label th:for="|check-${field.index}-command|">Command</label>
+          <label th:for="|check-${field.index}-command|">명령</label>
           <textarea class="code" th:id="|check-${field.index}-command|" th:name="|check-${field.index}-command|" rows="2" maxlength="4000" autocapitalize="none" spellcheck="false" placeholder="./gradlew test" th:text="${check.command}"></textarea>
         </div>
         <div class="pair">
           <div>
-            <label th:for="|check-${field.index}-paths|">Paths</label>
+            <label th:for="|check-${field.index}-paths|">경로</label>
             <textarea class="code" th:id="|check-${field.index}-paths|" th:name="|check-${field.index}-paths|" rows="2" autocapitalize="none" spellcheck="false" th:attr="aria-describedby=|check-${field.index}-paths-hint|" th:text="${check.paths}"></textarea>
             <p class="hint" th:id="|check-${field.index}-paths-hint|">한 줄에 하나. 저장소 전체면 점(.)을 적습니다.</p>
           </div>
           <div>
-            <label th:for="|check-${field.index}-dependsOn|">Depends on</label>
+            <label th:for="|check-${field.index}-dependsOn|">의존 경로</label>
             <textarea class="code" th:id="|check-${field.index}-dependsOn|" th:name="|check-${field.index}-dependsOn|" rows="2" autocapitalize="none" spellcheck="false" th:attr="aria-describedby=|check-${field.index}-dependsOn-hint|" th:text="${check.dependsOn}"></textarea>
-            <p class="hint" th:id="|check-${field.index}-dependsOn-hint|">이것이 바뀌어도 실행합니다. 비워도 됩니다.</p>
+            <p class="hint" th:id="|check-${field.index}-dependsOn-hint|">여기 적은 폴더가 바뀌어도 실행합니다. 비워도 됩니다.</p>
           </div>
         </div>
         <div class="short">
-          <label th:for="|check-${field.index}-minutes|">Timeout (min)</label>
+          <label th:for="|check-${field.index}-minutes|">제한 시간(분)</label>
           <!--/* 접어 둔 칸을 browser가 거절하면 이유를 보이지 못하고 보내기만 막는다. 숫자인지는 서버가 본다. */-->
           <input inputmode="decimal" autocomplete="off" maxlength="20" th:id="|check-${field.index}-minutes|" th:name="|check-${field.index}-minutes|" placeholder="15" th:value="${check.minutes}">
         </div>
@@ -134,42 +134,42 @@
       <details id="advanced" class="after" th:open="${page.unsent}">
         <summary id="advanced-summary">고급 설정 <span class="muted" th:unless="${page.advanced.isEmpty()}" th:text="|(${page.advanced})|">(준비 방법: node)</span></summary>
         <div class="short">
-          <label for="analyst">Analysis agent</label>
-          <select id="analyst" name="analyst"><option th:each="choice : ${page.analysts}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Server default</option></select>
+          <label for="analyst">분석 에이전트</label>
+          <select id="analyst" name="analyst"><option th:each="choice : ${page.analysts}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">서버 기본값</option></select>
         </div>
         <div class="short">
-          <label for="setupProfile">Setup profile</label>
-          <select id="setupProfile" name="setupProfile" aria-describedby="profile-hint"><option th:each="choice : ${page.profiles}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">None</option></select>
+          <label for="setupProfile">실행 환경</label>
+          <select id="setupProfile" name="setupProfile" aria-describedby="profile-hint"><option th:each="choice : ${page.profiles}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">없음</option></select>
           <p id="profile-hint" class="hint">언어와 도구를 설치하는 방법입니다. 서버에 들어 있거나 서버의 설정(ade.setup-profiles)에 적은 것만 고를 수 있습니다.</p>
         </div>
         <details id="profiles" th:unless="${page.runtimes.isEmpty()}">
-          <summary id="profiles-summary">Show setup profiles</summary>
+          <summary id="profiles-summary">실행 환경 보기</summary>
           <div th:each="runtime : ${page.runtimes}">
             <h3 th:text="${runtime.name}">node</h3>
             <pre th:if="${runtime.setup != null}" th:id="|profile-${runtime.name}|" th:text="${runtime.setup}">mise install</pre>
-            <p class="hint" th:text="|Image: ${runtime.image}. Allowed hosts: ${runtime.hosts}|">Image: ade-agent. Allowed hosts: None</p>
+            <p class="hint" th:text="|이미지: ${runtime.image}. 허용 주소: ${runtime.hosts}|">이미지: ade-agent. 허용 주소: 없음</p>
           </div>
         </details>
         <p class="after"><label class="check"><input type="checkbox" id="unverified" name="unverified" value="true" th:checked="${page.form.unverified}"> 검증 없이 PR 열기</label></p>
         <p class="hint">실행할 테스트가 없는 저장소일 때만 고릅니다. 위에 적은 검증이 있으면 그대로 합니다.</p>
       </details>
       </details>
-      <div class="actions"><button id="save" class="primary" th:disabled="${page.locked != null}" th:attr="data-edited=${page.editedLabel},aria-describedby=${page.locked != null} ? 'locked'" th:text="${page.saveLabel}">Start</button> <span id="save-hint" class="hint" th:text="${page.saveHint}">격리한 container에서 검증을 한 번 실행해 봅니다.</span></div>
+      <div class="actions"><button id="save" class="primary" th:disabled="${page.locked != null}" th:attr="data-edited=${page.editedLabel},aria-describedby=${page.locked != null} ? 'locked'" th:text="${page.saveLabel}">시작</button> <span id="save-hint" class="hint" th:text="${page.saveHint}">격리한 container에서 검증을 한 번 실행해 봅니다.</span></div>
     </form>
     <details id="branch" class="after" th:if="${page.proposal != null}">
-      <summary id="branch-summary">Use another branch</summary>
+      <summary id="branch-summary">다른 브랜치 사용</summary>
       <form class="fields" th:action="@{/ui/projects/{id}/settings(id=${page.head.id})}">
         <input type="hidden" name="suggest" value="true">
-        <div class="short"><label for="suggest-branch">Branch</label><input id="suggest-branch" name="branch" required maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" th:value="${page.proposal.baseBranch}"></div>
-        <div class="actions"><button id="suggest-branch-submit">Detect</button></div>
+        <div class="short"><label for="suggest-branch">브랜치</label><input id="suggest-branch" name="branch" required maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" th:value="${page.proposal.baseBranch}"></div>
+        <div class="actions"><button id="suggest-branch-submit">찾기</button></div>
       </form>
     </details>
   </section>
 
   <section th:if="${page.archivable}">
-    <h2>Archive</h2>
-    <p class="muted">새 일을 맡지 않고 목록의 아래로 옮깁니다. 기록은 남고 언제든 되살릴 수 있습니다. 진행 중인 작업이 있으면 보관할 수 없습니다.</p>
-    <form method="post" th:action="@{/ui/projects/{id}/archive(id=${page.head.id})}"><input type="hidden" name="version" th:value="${page.head.version}"><button id="archive">Archive project</button></form>
+    <h2>보관</h2>
+    <p class="muted">새 일을 맡지 않고 목록의 아래로 옮깁니다. 기록은 남고 언제든 복원할 수 있습니다. 진행 중인 작업이 있으면 보관할 수 없습니다.</p>
+    <form method="post" th:action="@{/ui/projects/{id}/archive(id=${page.head.id})}"><input type="hidden" name="version" th:value="${page.head.version}"><button id="archive">프로젝트 보관</button></form>
   </section>
 </main>
 </body>

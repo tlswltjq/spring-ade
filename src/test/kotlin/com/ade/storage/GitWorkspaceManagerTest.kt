@@ -743,7 +743,7 @@ class GitWorkspaceManagerTest(
 
         val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task, fix) }
 
-        assertEquals("저장소에서 PR의 branch(${task.branchName})를 받지 못했습니다.", e.reason)
+        assertEquals("저장소에서 PR의 브랜치(${task.branchName})를 받지 못했습니다.", e.reason)
     }
 
     // PR을 연 작업. file.txt를 고쳤다.
@@ -906,7 +906,7 @@ class GitWorkspaceManagerTest(
         hook.toFile().setExecutable(true)
 
         val refused: ChangeRejectedException = assertThrows(ChangeRejectedException::class.java) { manager.push(task, "message") }
-        assertEquals("GitHub가 push를 거절했습니다(pre-receive hook declined).", refused.reason)
+        assertEquals("GitHub가 푸시를 거절했습니다(pre-receive hook declined).", refused.reason)
 
         // 원격 저장소가 잠깐 branch를 바꾸지 못했다.
         Files.delete(hook)
@@ -1009,7 +1009,7 @@ class GitWorkspaceManagerTest(
                 assertThrows(GitHubUnavailableException::class.java, { outside.push(task, "message") }, "$outage")
             }
             status = 403
-            assertEquals("저장소에서 기준 branch(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { outside.prepare(task("tsk_2")) }.reason)
+            assertEquals("저장소에서 기준 브랜치(develop)를 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { outside.prepare(task("tsk_2")) }.reason)
             assertThrows(IllegalStateException::class.java) { outside.push(task, "message") }
         } finally {
             server.stop(0)
@@ -1043,7 +1043,7 @@ class GitWorkspaceManagerTest(
     fun rejectsMissingBase() {
         listOf(task("tsk_1", base = "gone"), task("tsk_2", repo = "octo/gone")).forEach { task ->
             val e: TaskPreparationException = assertThrows(TaskPreparationException::class.java) { manager.prepare(task) }
-            assertEquals("저장소에서 기준 branch(${task.baseBranch})를 받지 못했습니다.", e.reason)
+            assertEquals("저장소에서 기준 브랜치(${task.baseBranch})를 받지 못했습니다.", e.reason)
         }
     }
 

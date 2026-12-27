@@ -57,7 +57,7 @@ class PullRequestSnapshot(
     // PR을 보낸 기준 branch. 사람이 바꿀 수 있다.
     val baseBranch: String? = null,
     val mergeability: Mergeability = Mergeability.UNKNOWN,
-    // 병합했으면 기준 branch에 생긴 commit.
+    // 병합했으면 기준 브랜치에 생긴 commit.
     val mergeCommit: String? = null,
 )
 

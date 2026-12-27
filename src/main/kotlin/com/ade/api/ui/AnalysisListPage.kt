@@ -81,12 +81,12 @@ class EmptyAnalyses(
             val obstacle: WorkObstacle? = start.readiness.obstacle
             return when {
                 start.projects == null -> ofLocal(start.readiness)
-                start.projects.isEmpty() -> EmptyAnalyses("일을 맡길 프로젝트가 없습니다. 저장소를 가져오면 이슈를 골라 분석을 맡길 수 있습니다.", link = StepLink("Import repository", "/ui/projects/import"))
+                start.projects.isEmpty() -> EmptyAnalyses("일을 맡길 프로젝트가 없습니다. 저장소를 가져오면 이슈를 골라 분석을 맡길 수 있습니다.", link = StepLink("저장소 가져오기", "/ui/projects/import"))
                 // 프로젝트가 여럿이면 저마다 이유가 달라, 목록에서 보게 한다.
                 obstacle == WorkObstacle.PROJECT_NOT_READY && start.projects.size > 1 ->
-                    EmptyAnalyses("일을 맡는 프로젝트가 없어 맡길 수 없습니다. Projects에서 상태를 보고 시작합니다.", link = linkOf(obstacle, ProjectState.PAUSED, projectId = null))
+                    EmptyAnalyses("일을 맡는 프로젝트가 없어 맡길 수 없습니다. 프로젝트 화면에서 상태를 보고 시작합니다.", link = linkOf(obstacle, ProjectState.PAUSED, projectId = null))
                 obstacle != null -> start.projects.first().let { EmptyAnalyses(messageOf(obstacle, it.state, "분석"), link = linkOf(obstacle, it.state, it.id)) }
-                project != null -> EmptyAnalyses("아직 분석한 이슈가 없습니다. 분석할 이슈를 고릅니다.", defaultProblemOf(start.readiness), issuesOf(project, "Issues"))
+                project != null -> EmptyAnalyses("아직 분석한 이슈가 없습니다. 분석할 이슈를 고릅니다.", defaultProblemOf(start.readiness), issuesOf(project, "이슈 보기"))
                 else -> start.projects.filter { it.state == ProjectState.READY }.let { ready ->
                     EmptyAnalyses(
                         "아직 분석한 이슈가 없습니다. 프로젝트를 골라 분석할 이슈를 고릅니다.", link = if (ready.size > MAX_PROJECTS) StepLink("모든 프로젝트", "/ui/projects") else null,
@@ -103,9 +103,9 @@ class EmptyAnalyses(
             if (readiness.obstacle != null) return EmptyAnalyses(messageOf(readiness.obstacle, ProjectState.READY, "분석"), link = linkOf(readiness.obstacle, ProjectState.READY, projectId = null))
             val problem: String = defaultProblemOf(readiness) ?: return EmptyAnalyses("아직 분석한 이슈가 없습니다.", byComment = true)
             return when (readiness.defaultProblem) {
-                DefaultAgentProblem.NOT_REGISTERED -> EmptyAnalyses(problem, "그 이름으로 등록하거나, 서버의 설정(ade.default-analyst)에 등록한 이름을 적고 서버를 다시 켭니다.", StepLink("New agent", "/ui/agents/new"))
-                DefaultAgentProblem.NO_RESOURCE -> EmptyAnalyses(problem, "서버의 설정(ade.resources)에 적고 서버를 다시 켭니다.", StepLink("Agents", "/ui/agents"))
-                else -> EmptyAnalyses(problem, "서버의 설정(ade.default-analyst)에 이름을 적고 서버를 다시 켭니다.", StepLink("Agents", "/ui/agents"))
+                DefaultAgentProblem.NOT_REGISTERED -> EmptyAnalyses(problem, "그 이름으로 등록하거나, 서버의 설정(ade.default-analyst)에 등록한 이름을 적고 서버를 다시 켭니다.", StepLink("에이전트 추가", "/ui/agents/new"))
+                DefaultAgentProblem.NO_RESOURCE -> EmptyAnalyses(problem, "서버의 설정(ade.resources)에 적고 서버를 다시 켭니다.", StepLink("에이전트 보기", "/ui/agents"))
+                else -> EmptyAnalyses(problem, "서버의 설정(ade.default-analyst)에 이름을 적고 서버를 다시 켭니다.", StepLink("에이전트 보기", "/ui/agents"))
             }
         }
     }
@@ -132,7 +132,7 @@ class AnalysisRow(
                 badge = Badge.of(status, entry.proposals, entry.undecided, entry.answerState),
                 line = (entry.summary ?: entry.failureReason)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 note = when {
-                    cancelRequested -> "Canceling"
+                    cancelRequested -> "취소 중"
                     entry.undecided > 0 -> "제안 ${entry.proposals}개 가운데 ${entry.undecided}개가 남음${if (entry.unanswered > 0) ", 답할 질문 ${entry.unanswered}개" else ""}"
                     entry.answerState == AnswerState.WAITING && entry.unanswered > 0 -> "답할 질문 ${entry.unanswered}개. 답하면 이어서 분석합니다."
                     entry.answerState == AnswerState.WAITING -> "답은 적었지만 아직 다시 분석하지 않았습니다."

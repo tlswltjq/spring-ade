@@ -17,13 +17,13 @@ class PullRequestWriter {
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
             is FixCause.Conflict -> "충돌을 푼다"
         }
-        val merge: String = if (merged) "기준 branch(${history.task.baseBranch})를 합치고 " else ""
+        val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch})를 합치고 " else ""
         return "$merge$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
     }
 
     // 고치기가 끝난 뒤 PR에 다는 댓글.
     fun fixReport(fix: TaskFix, result: FixResult, response: String?): String {
-        val changed: String = if (result == FixResult.PUSHED) "고쳐서 commit을 하나 더했다" else "보았고, 파일은 고치지 않았다"
+        val changed: String = if (result == FixResult.PUSHED) "고쳐서 커밋을 하나 더했다" else "보았고, 파일은 고치지 않았다"
         return "${describe(fix)} $changed.\n\n${quote(response)}"
     }
 
@@ -46,7 +46,7 @@ class PullRequestWriter {
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
-        "병합한 뒤($commit) 기준 branch의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
+        "병합한 뒤($commit) 기준 브랜치의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
             (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
 
     fun revertTitle(task: Task, number: Int): String = "되돌리기: ${mergeTitle(task, number)}"
@@ -57,7 +57,7 @@ class PullRequestWriter {
         "ADE가 #$number 을 스스로 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
             "- 병합한 것 때문이면 이 PR을 병합한다. ADE가 스스로 병합하지는 않는다.\n" +
             "- CI가 우연히 실패한 것이면 CI를 다시 돌리고 이 PR을 닫는다.\n" +
-            "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 Auto-merge를 다시 켠다."
+            "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
     fun taskAccepted(task: Task, prior: PriorTask?, followers: List<Task>, diskShort: Boolean): String {
@@ -108,8 +108,8 @@ class PullRequestWriter {
     private fun noChangeReport(task: Task, response: String?, isShared: Boolean): String {
         val noChange: NoChange = task.noChange ?: return "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
         val result: String = when (noChange.result) {
-            NoChangeResult.CONFIRMED -> "agent는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
-            NoChangeResult.UNCHECKED -> "agent는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일은 있지만, 맞는 검증이 없어 서버가 확인하지는 못했다."
+            NoChangeResult.CONFIRMED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
+            NoChangeResult.UNCHECKED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일은 있지만, 맞는 검증이 없어 서버가 확인하지는 못했다."
             NoChangeResult.EXPLAINED -> "코드는 바꾸지 않고 글로만 답했다. 맞는지는 사람이 본다."
             NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났는데, 정말 바꿀 것이 없는지 확인하지 못했다."
             NoChangeResult.ACCEPTED -> "사람이 보고 끝난 것으로 했다."
@@ -121,8 +121,8 @@ class PullRequestWriter {
             result,
             "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
             fenced(noChange.note),
-            noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "agent가 든 근거:\n\n") { "- ${inOneLine(it)}" },
-            reason?.let { "agent가 적은 까닭: ${inOneLine(it)}" },
+            noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 든 근거:\n\n") { "- ${inOneLine(it)}" },
+            reason?.let { "에이전트가 적은 이유: ${inOneLine(it)}" },
         ).joinToString("\n\n")
         return if (reason != null && said.isNullOrBlank()) report else "$report\n\n${quote(said, minOf(MAX_RESPONSE_LENGTH, MAX_REPORT_LENGTH - report.length))}"
     }
@@ -168,7 +168,7 @@ class PullRequestWriter {
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
 
-    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
+    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}에는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -182,7 +182,7 @@ class PullRequestWriter {
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            if (answer == null) "${id.label}은 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
@@ -245,7 +245,7 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
-        is FixCause.Conflict -> "기준 branch와의 충돌을"
+        is FixCause.Conflict -> "기준 브랜치와의 충돌을"
     }
 
     private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
@@ -285,10 +285,10 @@ class PullRequestWriter {
 
             appendLine("## 실행\n")
             appendLine("- 작업: `${task.id.value}`")
-            appendLine("- agent: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
+            appendLine("- 에이전트: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
             appendUsage(attempt.usage)
             val repairs: Int = history.attempts.count { it.checkFailure != null }
-            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 token은 마지막 시도의 것이다")
+            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 토큰은 마지막 시도의 것이다")
             appendLine()
 
             val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
@@ -299,20 +299,20 @@ class PullRequestWriter {
             }
 
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
-            appendLine("## agent의 마지막 응답\n")
+            appendLine("## 에이전트의 마지막 응답\n")
             append(quote(AgentNoChange.remove(attempt.finalResponse)))
         }
     }
 
     private fun StringBuilder.appendUsage(usage: AgentUsage?) {
         if (usage == null) {
-            appendLine("- token: 읽지 못했다")
+            appendLine("- 토큰: 읽지 못했다")
             return
         }
         usage.models.forEach {
-            appendLine("- token(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, cache 읽기 ${it.cacheReadTokens}, cache 쓰기 ${it.cacheWriteTokens}")
+            appendLine("- 토큰(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, 캐시 읽기 ${it.cacheReadTokens}, 캐시 쓰기 ${it.cacheWriteTokens}")
         }
-        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 token은 더 많을 수 있다")
+        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 토큰은 더 많을 수 있다")
     }
 
     // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.

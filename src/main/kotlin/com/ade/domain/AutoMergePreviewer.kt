@@ -151,7 +151,7 @@ class AutoMergePreviewer(
         return Outlook(
             MergeOutlook.CANDIDATE,
             when {
-                base.behind > 0 -> "기준 branch를 합치고 CI를 다시 통과하면 리뷰합니다."
+                base.behind > 0 -> "기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다."
                 review == null -> "규칙에 맞습니다. 리뷰를 통과하면 병합합니다."
                 else -> "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
             },

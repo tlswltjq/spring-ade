@@ -49,7 +49,7 @@ class GoalProgressReader(
             issue.status == GoalIssueStatus.DONE -> progress(GoalIssueState.DONE)
             issue.status == GoalIssueStatus.DROPPED -> progress(GoalIssueState.FAILED, issue.reason)
             pullRequest?.state == PullRequestState.MERGED -> progress(GoalIssueState.DONE)
-            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR #${pullRequest.number}을 병합하지 않고 닫았습니다.")
+            pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR을 병합하지 않고 닫았습니다(#${pullRequest.number}).")
             task == null -> if (prior?.state in SETTLED_UNDONE) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
             !task.status.isEnded -> when {
                 pullRequest != null || task.status != TaskStatus.QUEUED -> progress(GoalIssueState.RUNNING)
@@ -70,7 +70,7 @@ class GoalProgressReader(
     }
 
     private fun describe(noChange: NoChange): String =
-        listOfNotNull("바꾼 것 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "agent가 적은 까닭: $it" }).joinToString("\n")
+        listOfNotNull("바꾼 것 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "에이전트가 적은 이유: $it" }).joinToString("\n")
 
     // 열린 PR이 저절로 병합되지 않을 까닭. 서버가 더 할 것이 있으면 null이다.
     private fun findProblem(task: Task, pullRequest: PullRequest, state: AutoMergeState?, movedAt: Instant?): String? {

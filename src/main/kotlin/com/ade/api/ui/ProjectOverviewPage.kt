@@ -58,44 +58,44 @@ class ProjectOverviewPage(
             val base = "/ui/projects/${project.id.value}"
             return when (project.state) {
                 ProjectState.DRAFT -> listOf(draftStep(setup, "$base/settings"))
-                ProjectState.VERIFYING -> listOf(NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("View progress", "$base/settings#verification")))
+                ProjectState.VERIFYING -> listOf(NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다. 라이브러리를 처음 받느라 몇 분 걸립니다.", link = StepLink("진행 상황 보기", "$base/settings#verification")))
                 ProjectState.PAUSED -> listOf(pausedStep(setup, base)) + newSettings(setup, defaults, base)
                 ProjectState.BLOCKED -> listOf(
                     NextStep(
                         "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
-                        "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 Paused가 되고, Resume을 눌러야 일을 맡습니다.",
-                        StepLink("GitHub App settings", INSTALLATION), StepButton("Recheck access", "$base/recheck"),
+                        "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 일시 중지 상태가 되고, '다시 시작'을 눌러야 일을 맡습니다.",
+                        StepLink("GitHub App 설정", INSTALLATION), StepButton("다시 확인", "$base/recheck"),
                         note = overview.recheckScope?.let { RecheckNotice.describe(it) },
                     ),
                 )
-                ProjectState.ARCHIVED -> listOf(NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "되살리면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("Restore", "$base/restore")))
+                ProjectState.ARCHIVED -> listOf(NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "복원하면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("복원", "$base/restore")))
                 ProjectState.READY -> readySteps(overview, base) + newSettings(setup, defaults, base)
             }
         }
 
         // 첫 설정을 저장하고, 확인하고, 일을 맡기기 시작하는 차례다.
         private fun draftStep(setup: ProjectSetup, settings: String): NextStep = when (setup.latest?.let { setup.verification?.status ?: VerificationStatus.CANCELED }) {
-            null -> NextStep("아직 시작하지 않았습니다.", "저장소를 읽어 설정을 채워 줍니다. 보고 시작하면 됩니다.", StepLink("Set up", settings))
-            VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다.", link = StepLink("View progress", "$settings#verification"))
+            null -> NextStep("아직 시작하지 않았습니다.", "저장소를 읽어 설정을 채워 줍니다. 보고 시작하면 됩니다.", StepLink("설정하기", settings))
+            VerificationStatus.QUEUED, VerificationStatus.RUNNING -> NextStep("검증이 도는지 확인하고 있습니다.", "통과하면 이슈를 맡길 수 있습니다.", link = StepLink("진행 상황 보기", "$settings#verification"))
             VerificationStatus.SUCCEEDED -> NextStep("설정을 확인했습니다. 이제 일을 맡기기 시작할 수 있습니다.", link = StepLink("확인하고 시작", "$settings#verification"))
-            VerificationStatus.FAILED -> NextStep("저장한 설정으로 검증이 통과하지 못했습니다.", link = StepLink("View failure", "$settings#verification"))
-            VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 통과하면 시작합니다.", link = StepLink("Continue setup", "$settings#verification"))
+            VerificationStatus.FAILED -> NextStep("저장한 설정으로 검증이 통과하지 못했습니다.", link = StepLink("실패 이유 보기", "$settings#verification"))
+            VerificationStatus.CANCELED, VerificationStatus.INTERRUPTED -> NextStep("설정을 저장했습니다. 검증이 통과하면 시작합니다.", link = StepLink("설정 계속하기", "$settings#verification"))
         }
 
         private fun readySteps(overview: ProjectOverview, base: String): List<NextStep> {
             val steps: MutableList<NextStep> = mutableListOf()
             val project: Project = overview.summary.project
             if (overview.tasks.obstacle != null) steps += NextStep(messageOf(overview.tasks.obstacle, project.state, "작업"), link = linkOf(overview.tasks.obstacle, project.state, project.id))
-            else defaultProblemOf(overview.tasks)?.let { steps += NextStep(it, CHOOSE, StepLink("Choose agent", "$base/settings")) }
+            else defaultProblemOf(overview.tasks)?.let { steps += NextStep(it, CHOOSE, StepLink("에이전트 선택", "$base/settings")) }
             fun count(stage: TaskStage): Int = overview.summary.counts[stage] ?: 0
             if (count(TaskStage.QUESTION) > 0) {
-                steps += NextStep("답을 기다리는 작업이 ${count(TaskStage.QUESTION)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("Questions", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
+                steps += NextStep("답을 기다리는 작업이 ${count(TaskStage.QUESTION)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("질문 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
             }
-            if (count(TaskStage.REVIEW) > 0) steps += NextStep("검토할 PR이 ${count(TaskStage.REVIEW)}개 있습니다.", link = StepLink("Pull requests", "$base/pulls"))
+            if (count(TaskStage.REVIEW) > 0) steps += NextStep("검토할 PR이 ${count(TaskStage.REVIEW)}개 있습니다.", link = StepLink("PR 보기", "$base/pulls"))
             if (count(TaskStage.FAILED) > 0) {
-                steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("Failed tasks", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
+                steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("실패한 작업 보기", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }
-            if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석", "#undecided"))
+            if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석 보기", "#undecided"))
             issueStep(overview, base)?.let { steps += it }
             return steps
         }
@@ -103,7 +103,7 @@ class ProjectOverviewPage(
         // 지금 맡길 수 있는 것만 말한다. 분석은 쓰지 않아도 되는 기능이라, 할 수 없는 이유를 따로 한 줄로 두지 않고 여기의 설명에 적는다.
         private fun issueStep(overview: ProjectOverview, base: String): NextStep? {
             val obstacle: WorkObstacle? = overview.analyses.obstacle
-            val issues = StepLink("Issues", "$base/issues")
+            val issues = StepLink("이슈 보기", "$base/issues")
             if (obstacle != null) {
                 val project: Project = overview.summary.project
                 return if (overview.tasks.obstacle != null) null
@@ -112,7 +112,7 @@ class ProjectOverviewPage(
             val problem: String? = defaultProblemOf(overview.analyses)
             return NextStep(
                 if (overview.tasks.obstacle == null) "이슈를 골라 작업이나 분석을 맡깁니다." else "이슈를 골라 분석을 맡깁니다.",
-                problem?.let { "$it $CHOOSE" }, issues, detailLink = problem?.let { StepLink("Choose agent", "$base/settings") },
+                problem?.let { "$it $CHOOSE" }, issues, detailLink = problem?.let { StepLink("에이전트 선택", "$base/settings") },
             )
         }
 

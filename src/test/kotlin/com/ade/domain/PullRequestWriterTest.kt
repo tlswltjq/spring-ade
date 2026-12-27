@@ -31,12 +31,12 @@ class PullRequestWriterTest {
             ## 실행
 
             - 작업: `tsk_1`
-            - agent: backend 버전 2 (`big`)
-            - token(`big`): 입력 200, 출력 40, cache 읽기 60, cache 쓰기 14
-            - token(`small`): 입력 10, 출력 2, cache 읽기 0, cache 쓰기 0
-            - 일부 값이 빠져 실제 token은 더 많을 수 있다
+            - 에이전트: backend 버전 2 (`big`)
+            - 토큰(`big`): 입력 200, 출력 40, 캐시 읽기 60, 캐시 쓰기 14
+            - 토큰(`small`): 입력 10, 출력 2, 캐시 읽기 0, 캐시 쓰기 0
+            - 일부 값이 빠져 실제 토큰은 더 많을 수 있다
 
-            ## agent의 마지막 응답
+            ## 에이전트의 마지막 응답
 
             고쳤다
             """.trimIndent(),
@@ -58,7 +58,7 @@ class PullRequestWriterTest {
     fun writesMissing() {
         val body: String = writer.body(history(task(), null, usage = null))
 
-        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "token: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
 
     @Test
@@ -87,14 +87,14 @@ class PullRequestWriterTest {
     }
 
     @Test
-    @DisplayName("agent가 적은 까닭이 응답의 다른 곳에 없으면 따로 적는다. 댓글이 너무 길면 응답을 자른다")
+    @DisplayName("에이전트가 적은 이유이 응답의 다른 곳에 없으면 따로 적는다. 댓글이 너무 길면 응답을 자른다")
     fun reportsNoChangeReason() {
         fun report(response: String, reason: String, note: String = "서버가 본 것", evidence: List<String> = emptyList()): String =
             writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response, isShared = false)
 
         val only: String = report(AgentNoChange.EXAMPLE, "@octo가 `Login`에\n이미 넣었다. Fixes #12")
-        assertTrue(only.endsWith("\n\nagent가 적은 까닭: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
-        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("agent가 적은 까닭: 이미 있다\n\n보았다"))
+        assertTrue(only.endsWith("\n\n에이전트가 적은 이유: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
+        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("에이전트가 적은 이유: 이미 있다\n\n보았다"))
         assertFalse("까닭" in report("이미 있다\n\n${AgentNoChange.EXAMPLE}", "이미 있다"))
 
         val long: String = report("나".repeat(60_000), "@a ".repeat(1300) + "끝", "가".repeat(10_000), (1..10).map { "README.md:$it " + "@a ".repeat(160) })
@@ -161,12 +161,12 @@ class PullRequestWriterTest {
         val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
         val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
 
-        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 commit을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
+        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 커밋을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
         assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
         assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
-        assertEquals("기준 branch(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
+        assertEquals("기준 브랜치(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
 
     @Test
@@ -187,7 +187,7 @@ class PullRequestWriterTest {
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
 
     private fun quoted(response: String): String =
-        writer.body(history(task(), response, usage = null)).substringAfter("## agent의 마지막 응답\n\n")
+        writer.body(history(task(), response, usage = null)).substringAfter("## 에이전트의 마지막 응답\n\n")
 
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)

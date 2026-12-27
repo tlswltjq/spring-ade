@@ -24,7 +24,7 @@ class AutoMergeRulesTest {
         // 내용이 함께 바뀌었는지 알 수 없다.
         assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `libs/new.jar`", problem(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
         assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `logo.png`", problem(changed("logo.png", lines = 0, patch = null)))
-        assertEquals("submodule이 가리키는 commit을 바꿨습니다.", problem(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
+        assertEquals("submodule이 가리키는 커밋을 바꿨습니다.", problem(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
         assertEquals("바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다.", problem(changed("a.kt", patch = "+" + "a".repeat(100_000))))
     }
 

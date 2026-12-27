@@ -180,7 +180,7 @@ class ProjectWorkTest(
 
         assertEquals(listOf("51"), rows("select issue_number from task"))
         assertEquals(emptyList<String>(), rows("select id from analysis"))
-        assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 하는 Goal이라" in it }, comments.written.toString())
+        assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라" in it }, comments.written.toString())
         assertThrows(GoalIssueException::class.java) { submit(project, issue = 50) }
         // Goal이 물은 것의 답은 받는다.
         val asked: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, 50, InquiryContent.of("무엇으로 할까", null, listOf("이것", "저것"), 1, null))) })

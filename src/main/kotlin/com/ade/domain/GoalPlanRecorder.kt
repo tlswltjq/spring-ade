@@ -42,7 +42,7 @@ class GoalPlanRecorder(
             save(task, read(task))
         } catch (e: MalformedGoalPlanException) {
             log.warn("나눈 답을 읽지 못했다: task={}, {}", task.id.value, e.reason)
-            attemptRejecter.reject(task, TaskFailure(FailureCause.PLAN_UNREADABLE, "Goal을 나눈 답을 읽지 못했습니다. ${e.reason}"))
+            attemptRejecter.reject(task, TaskFailure(FailureCause.PLAN_UNREADABLE, "목표를 나눈 답을 읽지 못했습니다. ${e.reason}"))
             taskReader.read(task.id)
         }
         workspaceCleaner.clean(moved)

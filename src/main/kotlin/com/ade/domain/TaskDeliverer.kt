@@ -68,7 +68,7 @@ class TaskDeliverer(
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.error("변경을 push하지 못했다: task={}", task.id.value, e)
-            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 push하지 못했습니다."))
+            taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.PUSH_FAILED, "변경을 푸시하지 못했습니다."))
             return
         }
         if (pushed != null) transactionTemplate.executeWithoutResult { taskAttemptRepository.savePushed(claimed.attempt.id, pushed) }
@@ -95,6 +95,6 @@ class TaskDeliverer(
 
     companion object {
         // 바뀐 파일은 있었는데 commit할 것이 없었다. 예: 줄바꿈만 바꿨고 저장소의 설정이 되돌린다.
-        private val NOTHING_LEFT = NoChange(NoChangeResult.UNCONFIRMED, "agent가 파일을 고쳤지만 commit할 내용이 남지 않았습니다.")
+        private val NOTHING_LEFT = NoChange(NoChangeResult.UNCONFIRMED, "에이전트가 파일을 고쳤지만 커밋할 내용이 남지 않았습니다.")
     }
 }

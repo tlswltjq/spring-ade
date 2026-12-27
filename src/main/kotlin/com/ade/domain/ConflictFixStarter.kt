@@ -47,7 +47,7 @@ class ConflictFixStarter(
             return true
         }
         val started: Boolean = fixStarter.start(task, now.headCommit, FixCause.Conflict)
-        if (started && merging.enabled) save(task, now, merging, AutoMergeStatus.ACTIVE, "기준 branch와 충돌해 푸는 중입니다.")
+        if (started && merging.enabled) save(task, now, merging, AutoMergeStatus.ACTIVE, "기준 브랜치와 충돌해 푸는 중입니다.")
         return started
     }
 
