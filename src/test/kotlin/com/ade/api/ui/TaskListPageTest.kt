@@ -133,7 +133,7 @@ class TaskListPageTest(
         val page: Page = client.get("/ui/tasks")
         assertEquals(
             listOf("기준 CI 진행 중", "기준 CI 통과", "기준 CI 실패", "기준 CI 복구됨", "기준 CI 알 수 없음", ""),
-            (1..6).map { row(page, it).substringAfter("PR #10$it").substringBefore(" Default agent").trim() },
+            (1..6).map { row(page, it).substringAfter("PR #10$it").substringBefore("기본 에이전트").trim() },
         )
         assertEquals(
             listOf("진행 중" to "running", "통과" to "good", "실패" to "critical", "복구됨" to "plain", "알 수 없음" to "plain"),
