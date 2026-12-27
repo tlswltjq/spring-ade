@@ -50,9 +50,11 @@ class HttpIssueComments(
         }
     }
 
-    override fun currentTime(repository: RepositoryRef): Instant = gitHub.open(repository).rest.get().uri("").exchange { _, response ->
-        check(response.statusCode.value() == 200) { "status=${response.statusCode}" }
-        Instant.ofEpochMilli(response.headers.date).also { check(it.isAfter(Instant.EPOCH)) { "응답에 시각이 없다" } }
+    override fun currentTime(repository: RepositoryRef): Instant = callGitHub {
+        gitHub.open(repository).rest.get().uri("").exchange { _, response ->
+            if (response.statusCode.value() != 200) throw response.failure()
+            Instant.ofEpochMilli(response.headers.date).also { check(it.isAfter(Instant.EPOCH)) { "응답에 시각이 없다" } }
+        }
     }
 
     override fun contains(repository: RepositoryRef, number: Int, mark: String): Boolean = gitHub.open(repository).rest.getAll("/issues/$number/comments", LIST).any { mark in it.body.orEmpty() }

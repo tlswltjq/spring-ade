@@ -24,6 +24,7 @@ import com.ade.domain.ProjectCatalog
 import com.ade.domain.RecoveryPolicy
 import com.ade.domain.RequestPolicy
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.SetupProfiles
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WebhookSecret
@@ -58,6 +59,20 @@ class AdeConfiguration {
     fun runtimeOf(repository: AdeProperties.Repository, container: AdeProperties.Container) =
         AgentRuntime(repository.image ?: container.image, repository.setup?.trim(), repository.allowedHosts?.toSet())
 
+    // 프로젝트가 고를 수 있는 실행 환경. 적지 않은 것은 저장소(ade.repositories)와 같이 기본 image와 기본 주소다.
+    @Bean
+    @ConditionalOnAppMode
+    fun setupProfiles(properties: AdeProperties): SetupProfiles = SetupProfiles(
+        AgentRuntime(properties.container.image),
+        properties.setupProfiles.mapValues { (name, profile) ->
+            try {
+                AgentRuntime(profile.image ?: properties.container.image, profile.setup?.trim(), profile.allowedHosts?.toSet())
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException("ade.setup-profiles의 ${name}을 쓸 수 없습니다. ${e.message}", e)
+            }
+        },
+    )
+
     @Bean
     fun recoveryPolicy(properties: AdeProperties): RecoveryPolicy = RecoveryPolicy(properties.worker.maxInterruptions, properties.worker.outageLimit)
 
@@ -71,12 +86,12 @@ class AdeConfiguration {
     fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)
 
     // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 이슈의 댓글을 읽는 것과 답을 다는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
-    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것이 더 있다.
+    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것과 프로젝트의 설정을 확인하는 것이 더 있다.
     @Bean
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        val others: Int = if (properties.mode == AdeMode.APP) 9 else 7
+        val others: Int = if (properties.mode == AdeMode.APP) 10 else 7
         return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + others }
     }
 
@@ -149,8 +164,11 @@ class AdeConfiguration {
     @Bean
     @ConditionalOnWorker
     fun containerSettings(properties: AdeProperties): ContainerSettings = with(properties.container) {
-        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, properties.worker.concurrency, memory, mavenCentralMirror?.ifBlank { null })
+        ContainerSettings(network, proxyHost, proxyPort, gradleVolume, properties.worker.concurrency + verificationsOf(properties), memory, mavenCentralMirror?.ifBlank { null })
     }
+
+    // 작업과 함께 도는 프로젝트의 확인. 작업의 자리를 빼앗지 않게 자리를 하나 더 둔다. container 하나의 memory가 더 든다.
+    private fun verificationsOf(properties: AdeProperties): Int = if (properties.mode == AdeMode.APP) 1 else 0
 
     companion object {
         private const val WITHOUT_WORKER = "작업을 접수만 하려면 ade.worker.enabled를 false로 둡니다."

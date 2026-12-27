@@ -1,7 +1,7 @@
 package com.ade.application
 
 import com.ade.ConditionalOnAppMode
-import com.ade.domain.InstallationConnector
+import com.ade.domain.InstallationReader
 import com.ade.domain.UserToken
 import com.ade.domain.Viewer
 import org.springframework.stereotype.Service
@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service
 @Service
 @ConditionalOnAppMode
 class ConnectInstallation(
-    private val installationConnector: InstallationConnector,
+    private val installationReader: InstallationReader,
 ) {
-    fun execute(viewer: Viewer, token: UserToken, installationId: Long) = installationConnector.connect(viewer, token, installationId)
+    fun execute(viewer: Viewer, token: UserToken, installationId: Long) = installationReader.connect(viewer, token, installationId)
 }

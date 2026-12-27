@@ -24,6 +24,13 @@ ade:
         - paths: ["."]
           run: ./gradlew test
 
+  # ade.mode=app으로 저장소를 화면에서 등록할 때 고를 실행 환경. 적는 법은 위의 setup, allowed-hosts와 같다. README의 "실행 환경"에 설명이 있다.
+#  # setup은 프로젝트의 설정과 함께 DB와 화면에 남는다. token이나 비밀번호를 적지 않는다.
+#  setup-profiles:
+#    node-24:
+#      setup: mise use --global node@24
+#      allowed-hosts: [registry.npmjs.org]
+
   github:
     # fine-grained personal access token. 위의 저장소만 고르고 Actions 읽기, Issues와 Contents와 Pull requests 쓰기만 준다.
     token:             # 채운다.

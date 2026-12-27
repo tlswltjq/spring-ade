@@ -6,12 +6,12 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
+import com.ade.domain.ContainerOwner
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.LocalProjectCatalog
-import com.ade.domain.TaskAttempt
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import com.ade.testRuntime
@@ -156,9 +156,9 @@ class RealCodexTest(
 
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
     private val launcher = object : AgentLauncher {
-        override fun start(attempt: TaskAttempt, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+        override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
             containers.start(
-                attempt, workspace, runtime, command + listOf("-c", "model_providers.ade.base_url=\"http://$name:8000/v1\""),
+                owner, workspace, runtime, command + listOf("-c", "model_providers.ade.base_url=\"http://$name:8000/v1\""),
                 environment + mapOf("NO_PROXY" to name, "no_proxy" to name),
             )
     }
