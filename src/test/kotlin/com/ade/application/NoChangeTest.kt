@@ -123,14 +123,17 @@ class NoChangeTest(
     @DisplayName("까닭을 적지 않았거나, 확실하지 않거나, 근거가 저장소에 없으면 확인하지 못한 것이고 뒤의 작업을 시작하지 않는다")
     fun blocksUnconfirmed() {
         listOf(
-            "이미 되어 있다" to "정해진 모양으로 적지 않았습니다",
-            "```ade-no-change\n{깨졌다\n```" to "정해진 모양으로 적지 않았습니다",
+            "이미 되어 있다" to "정해진 모양으로 적지 않았거나",
+            "```ade-no-change\n{깨졌다\n```" to "정해진 모양으로 적지 않았거나",
+            "${answer("ALREADY_DONE", "auth/Login.kt")}\n\n${answer("UNSURE")}" to "서로 다르게 적었습니다",
             answer("UNSURE", "auth/Login.kt") to "확실하지 않다",
             answer("ALREADY_DONE") to "근거로 든 파일이 없습니다",
             // 없는 파일, 밖을 가리키는 경로, 파일의 끝을 넘은 줄, 폴더. 지어낸 것이다.
             answer("ALREADY_DONE", "auth/None.kt:1 있다") to "저장소에 없습니다: auth/None.kt:1 있다",
             answer("ALREADY_DONE", "../auth/Login.kt", "/etc/passwd", "auth/../auth/Login.kt") to "저장소에 없습니다",
             answer("ALREADY_DONE", "auth/Login.kt:3 있다", "auth/Login.kt:0", "auth") to "저장소에 없습니다",
+            // 있는 것도 있지만 지어낸 것이 섞였고, 맞는 검증이 없다.
+            answer("ALREADY_DONE", "docs/guide.md:1 적혀 있다", "docs/None.md:1 있다") to "뺐습니다: docs/None.md:1 있다",
         ).forEachIndexed { index, (response, note) ->
             val first: TaskId = submit(100 + index)
             val second: TaskId = submit(200 + index, after = first)
@@ -144,11 +147,11 @@ class NoChangeTest(
         }
         assertEquals(emptyList<String>(), checkRunner.ran)
         assertEquals(emptySet<String>(), workspaceManager.remaining)
-        assertEquals(7, runStateRepository.countBlocked())
+        assertEquals(9, runStateRepository.countBlocked())
     }
 
     @Test
-    @DisplayName("있는 근거와 지어낸 근거를 함께 들었으면 있는 것으로 확인하고, 뺀 것을 적는다")
+    @DisplayName("있는 근거와 지어낸 근거를 함께 들었어도 맞는 검증이 통과하면 확인한 것이고, 뺀 것을 적는다")
     fun dropsFakeEvidence() {
         val id: TaskId = submit(1)
         run(answer("ALREADY_DONE", "auth/None.kt", "auth/Login.kt:1"))

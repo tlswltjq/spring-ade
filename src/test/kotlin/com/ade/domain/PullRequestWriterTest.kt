@@ -79,7 +79,24 @@ class PullRequestWriterTest {
             assertEquals(!result.opensFollowers, "완료로 처리" in report, report)
             assertFalse(AgentNoChange.FENCE in report, report)
         }
+        assertTrue("이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다" in report(NoChangeResult.CONFIRMED))
         assertTrue(report(null).startsWith("보았고, 바꿀 것이 없었다."), report(null))
+    }
+
+    @Test
+    @DisplayName("agent가 적은 까닭이 응답의 다른 곳에 없으면 따로 적는다. 댓글이 너무 길면 응답을 자른다")
+    fun reportsNoChangeReason() {
+        fun report(response: String, reason: String, note: String = "서버가 본 것", evidence: List<String> = emptyList()): String =
+            writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response)
+
+        val only: String = report(AgentNoChange.EXAMPLE, "@octo가 `Login`에\n이미 넣었다. Fixes #12")
+        assertTrue(only.endsWith("\n\nagent가 적은 까닭: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
+        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("agent가 적은 까닭: 이미 있다\n\n보았다"))
+        assertFalse("까닭" in report("이미 있다\n\n${AgentNoChange.EXAMPLE}", "이미 있다"))
+
+        val long: String = report("나".repeat(60_000), "@a ".repeat(1300) + "끝", "가".repeat(10_000), (1..10).map { "README.md:$it " + "@a ".repeat(160) })
+        assertTrue(Reply.of(RepositoryRef("octo/sample"), 12, long, Instant.EPOCH).markedBody.length < 65_536)
+        listOf("가".repeat(10_000), "- README.md:10 ", " 끝\n\n나", "(길어서 뒤를 잘랐다)").forEach { assertTrue(it in long, it) }
     }
 
     @Test

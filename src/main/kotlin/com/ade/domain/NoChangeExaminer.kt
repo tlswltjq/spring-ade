@@ -29,7 +29,7 @@ class NoChangeExaminer(
             return null
         }
         val said: AgentNoChange = AgentNoChange.read(attempt.finalResponse, jsonMapper)
-            ?: return NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 왜 바꿀 것이 없는지 정해진 모양으로 적지 않았습니다. 마지막 응답을 읽어 봐야 합니다.")
+            ?: return NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 왜 바꿀 것이 없는지 정해진 모양으로 적지 않았거나, 서로 다르게 적었습니다. 마지막 응답을 읽어 봐야 합니다.")
         return when (said.claim) {
             AgentNoChange.Claim.EXPLAINED -> NoChangeCase.settled(NoChangeResult.EXPLAINED, "답은 마지막 응답에 있습니다.", said.reason, findReal(task, said.evidence).map { it.first })
             AgentNoChange.Claim.UNSURE -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트도 확실하지 않다고 했습니다.", said.reason, findReal(task, said.evidence).map { it.first })
@@ -70,9 +70,11 @@ class NoChangeCase(
     // failure는 통과하지 못한 검증이다. 검증이 실패한 것은 작업의 실패가 아니다. 바꾼 것이 없으므로 agent에게 고치라고 하지도 않는다.
     fun conclude(passed: List<CheckRecord>, failure: String?): NoChange = settled ?: when {
         failure != null -> of(NoChangeResult.UNCONFIRMED, "에이전트는 이미 되어 있다고 했지만, 근거로 든 파일의 검증이 실패했습니다. $failure")
+        passed.any { !CheckCommands.runsNoCode(it.command) } -> of(NoChangeResult.CONFIRMED, "통과한 검증: ${passed.joinToString("; ") { "${it.directory}에서 ${it.command}" }}")
+        // 하나라도 지어냈으면 나머지 말도 그대로 믿지 않는다.
+        fake.isNotEmpty() -> of(NoChangeResult.UNCONFIRMED, "에이전트가 근거로 든 것 가운데 저장소에 없는 것이 있고, 코드를 실행해 통과한 검증도 없습니다.")
         passed.isEmpty() -> of(NoChangeResult.UNCHECKED, "근거로 든 파일에 맞는 검증이 프로젝트의 설정에 없습니다.")
-        passed.all { CheckCommands.runsNoCode(it.command) } -> of(NoChangeResult.UNCHECKED, "근거로 든 파일에 맞는 검증은 파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다.")
-        else -> of(NoChangeResult.CONFIRMED, "통과한 검증: ${passed.joinToString("; ") { "${it.directory}에서 ${it.command}" }}")
+        else -> of(NoChangeResult.UNCHECKED, "근거로 든 파일에 맞는 검증은 파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다.")
     }
 
     private fun of(result: NoChangeResult, note: String): NoChange =

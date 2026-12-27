@@ -51,7 +51,7 @@ class GoalPlanReaderTest {
     @Test
     @DisplayName("끝났다고 하려면 요구 사항마다 저장소에 있는 파일을 근거로 대야 한다")
     fun requiresEvidence() {
-        listOf("src/Login.kt", "src/Login.kt:2 있다", "`src/Login.kt:1-2`: 있다", "docs/a guide.md 있다", "src/Login.kt, 있다").forEach { place ->
+        listOf("src/Login.kt", "src/Login.kt:2 있다", "`src/Login.kt:1-2`: 있다", "docs/a guide.md 있다", "src/Login.kt, 있다", "./src/Login.kt:2에서 확인한다").forEach { place ->
             val plan: GoalPlan = read(done("$place"), later)
             assertTrue(plan is GoalPlan.Done, place)
             assertEquals(listOf(place), plan.findings.first().evidence)

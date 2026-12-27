@@ -303,7 +303,13 @@ class TaskDetailPageTest(
         listOf("바꿀 것이 없다는 것을 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
         assertFalse("<b>검증" in page.html || "<i>이미" in page.html)
         assertTrue("작업 1개가 이 작업을 기다리느라 시작하지 못하고 있습니다." in page.text, page.text)
+        assertTrue("아니면 이슈에 /ade로 다시 맡겨 주세요." in page.text, page.text)
         assertEquals(listOf("accept"), buttons(page))
+        // 범위를 정한 작업은 이슈의 댓글로 다시 맡겨도 기다리는 작업이 이어지지 않는다.
+        jdbcClient.sql("update task set scope = 'auth' where id = 'tsk_1'").update()
+        val scoped: Page = client.get("/ui/tasks/tsk_1")
+        assertTrue("\"완료로 처리\"를 눌러 주세요." in scoped.text && "/ade로" !in scoped.text, scoped.text)
+        jdbcClient.sql("update task set scope = '' where id = 'tsk_1'").update()
 
         val waiting: Page = client.get("/ui/tasks/tsk_2")
         assertTrue("앞의 작업(#1)이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다. 그대로 두면 시작하지 않습니다." in waiting.line("멈춘 까닭"), waiting.text)

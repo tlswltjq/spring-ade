@@ -104,19 +104,23 @@ class PullRequestWriter {
     private fun noChangeReport(task: Task, response: String?): String {
         val noChange: NoChange = task.noChange ?: return "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
         val result: String = when (noChange.result) {
-            NoChangeResult.CONFIRMED -> "이미 되어 있어 바꾼 것이 없다. agent가 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다."
+            NoChangeResult.CONFIRMED -> "agent는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
             NoChangeResult.UNCHECKED -> "agent는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일은 있지만, 맞는 검증이 없어 서버가 확인하지는 못했다."
             NoChangeResult.EXPLAINED -> "코드는 바꾸지 않고 글로만 답했다. 맞는지는 사람이 본다."
             NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났는데, 정말 바꿀 것이 없는지 확인하지 못했다."
             NoChangeResult.ACCEPTED -> "사람이 보고 끝난 것으로 했다."
         }
-        return listOfNotNull(
+        val said: String? = AgentNoChange.remove(response)
+        // 정한 모양 안에만 적었으면 위에서 함께 빠졌다.
+        val reason: String? = noChange.reason?.takeUnless { it in said.orEmpty() }
+        val report: String = listOfNotNull(
             result,
             "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task)}".takeIf { task.isUndecided },
             fenced(noChange.note),
             noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "agent가 든 근거:\n\n") { "- ${inOneLine(it)}" },
-            quote(AgentNoChange.remove(response)),
+            reason?.let { "agent가 적은 까닭: ${inOneLine(it)}" },
         ).joinToString("\n\n")
+        return if (reason != null && said.isNullOrBlank()) report else "$report\n\n${quote(said, minOf(MAX_RESPONSE_LENGTH, MAX_REPORT_LENGTH - report.length))}"
     }
 
     fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
@@ -311,7 +315,7 @@ class PullRequestWriter {
     private fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
 
     // agent나 사람이 쓴 글이 사용자를 부르거나, 이슈를 닫거나, CI를 건너뛰게 하지 않도록 고친다. 너무 길면 자른다. Goal의 이슈(GoalIssueWriter)에도 쓴다.
-    fun quote(response: String?): String {
+    fun quote(response: String?, limit: Int = MAX_RESPONSE_LENGTH): String {
         if (response.isNullOrBlank()) return "(없음)"
         val safe: String = MENTION_OR_CODE.replace(removeClosingKeywords(allowCi(response))) {
             // 닫지 않은 code block은 GitHub가 글의 끝보다 먼저 끝낼 수 있다. 예: 목록 안에서 열었으면 그 항목이 끝날 때. 그 뒤의 글이 사용자를 부르지 않게 한다.
@@ -319,7 +323,7 @@ class PullRequestWriter {
             else MENTION.replace(it.value, "@$ZERO_WIDTH_SPACE")
         }
         // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
-        return if (safe.length <= MAX_RESPONSE_LENGTH) safe else safe.take(MAX_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
+        return if (safe.length <= limit) safe else safe.take(limit).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
     }
 
     // commit 메시지에 있으면 GitHub가 CI를 돌리지 않는 표시를 풀어 둔다. PR 본문도 병합할 때 commit 메시지가 될 수 있다.
@@ -334,8 +338,11 @@ class PullRequestWriter {
     companion object {
         private const val ANALYZE_AGAIN = "다시 하려면 `/ade 분석`이라고 새로 쓴다."
 
-        // PR 본문은 65536자까지다.
+        // PR 본문과 댓글은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+
+        // 서버가 본 것까지 더한 댓글. 앞에 붙는 표시(Reply)와 잘랐다는 말의 자리를 남긴다.
+        private const val MAX_REPORT_LENGTH = 65_000
         private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
