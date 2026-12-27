@@ -342,6 +342,32 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("서버가 물어 받은 답은 남은 의견이 아니다. 받지 않은 다른 답은 사람이 남긴 의견이다")
+    fun ignoresAcceptedAnswer() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        jdbcClient.sql(
+            "insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, answer, answered_option, asked_at, closed_at) " +
+                "values ('GOAL', 'gol_1', 'octo/x', ?, 1, '무엇', '[\"가\", \"나\"]', 'ANSWERED', '나', 2, '2026-01-01', now(6))",
+        ).param(project.id.value).update()
+        val id: String = rows("select id from inquiry").single()
+        try {
+            comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "/ade Q$id 1", Instant.now())
+            track(2)
+            assertTrue(autoMerge(task).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(task))
+
+            comments.remarks[0] = Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "/ade Q$id 2", Instant.now())
+            changedAt[1] = Instant.now()
+            track(2)
+            runNextTask.execute()
+            track()
+            assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.merged)
+        } finally {
+            jdbcClient.sql("delete from inquiry").update()
+        }
+    }
+
+    @Test
     @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
     fun refusesToReview() {
         val project: Project = testProjects.create(viewer)

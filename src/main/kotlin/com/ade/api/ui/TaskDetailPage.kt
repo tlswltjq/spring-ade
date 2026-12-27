@@ -85,11 +85,11 @@ class TaskDetailPage(
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
                 pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times) },
-                inquiries = detail.inquiries.sortedWith(compareByDescending<Inquiry> { it.status == InquiryStatus.OPEN }.thenByDescending { it.id.value }).map { InquiryCard.of(it, "/ui/tasks/${id.value}", site, times) },
+                inquiries = detail.history.inquiries.sortedWith(compareByDescending<Inquiry> { it.status == InquiryStatus.OPEN }.thenByDescending { it.id.value }).map { InquiryCard.of(it, "/ui/tasks/${id.value}", site, times) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
-                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, latest = index == 0, times)
+                    AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, asked = detail.history.inquiries.any { it.attemptId == attempt.id }, latest = index == 0, times)
                 },
             )
         }
@@ -203,13 +203,14 @@ class AttemptDetail(
     val quotas: List<String>,
 ) {
     companion object {
-        fun of(attempt: AttemptRecord, fix: TaskFix?, latest: Boolean, times: Times) = with(attempt) {
+        fun of(attempt: AttemptRecord, fix: TaskFix?, asked: Boolean, latest: Boolean, times: Times) = with(attempt) {
             AttemptDetail(
                 number = number,
                 fix = fix?.cause?.label,
                 // agent는 끝났지만 검증이나 push에서 걸렸다. 이유는 failureReason에 있다.
                 badge = when {
                     checkFailure != null -> Badge("Check failed", "critical")
+                    asked -> Badge("Asked", "warning")
                     rejected -> Badge("Rejected", "critical")
                     else -> Badge.of(status)
                 },

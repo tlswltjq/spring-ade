@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.InquiryRepository
 import com.ade.storage.IssueRequestRepository
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.ReplyRepository
@@ -14,7 +15,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// PR의 댓글로 시킨 것("/ade")이 있으면 그 일을 시작한다. 저장소에 권한이 있는 사람의 글만 본다.
+// PR의 댓글로 시킨 것("/ade")이 있으면 그 일을 시작한다. 저장소에 권한이 있는 사람의 글만 본다. 질문의 답으로 쓴 것(InquiryRemark)은 시킨 것이 아니다. IssueRequestSubmitter가 받는다.
 @Component
 @ConditionalOnWorker
 class ReviewFixStarter(
@@ -24,6 +25,7 @@ class ReviewFixStarter(
     private val restorationRepository: RestorationRepository,
     private val replyRepository: ReplyRepository,
     private val issueRequestRepository: IssueRequestRepository,
+    private val inquiryRepository: InquiryRepository,
     private val requestPolicy: RequestPolicy,
     private val pullRequestWriter: PullRequestWriter,
     private val ciRuns: CiRuns,
@@ -47,7 +49,7 @@ class ReviewFixStarter(
         // CI가 실패한 채면 그 로그도 넘긴다. "CI를 고쳐 줘"라고만 시켜도 된다.
         val failure: FixCause.CiFailure? by lazy { if (ciStatus == CiStatus.FAILED) findFailure(task.repository, now.headCommit) else null }
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
-        val remarks: List<Remark> = usable(task, pullRequestComments.findAll(task.repository, number), fixes)
+        val remarks: List<Remark> = usable(task, withoutAnswers(task, number, pullRequestComments.findAll(task.repository, number)), fixes)
         val ownReplies: Set<String> = remarks.filter { replyRepository.contains(task.repository, number, it.body) }.map { it.key }.toSet()
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
@@ -58,6 +60,13 @@ class ReviewFixStarter(
         if (now.conflicted == null && findRequest(remarks, ownReplies, fixes, restoredAt, conflictedSince = unseenSince) { null } != null) return false
         transactionTemplate.executeWithoutResult { pullRequestRepository.markCommentsRead(task.id, readAt) }
         return false
+    }
+
+    // 질문의 답은 이미 그 일을 이어 간 agent에 넘겼다. 다시 넘기지 않는다. 질문과 받은 답은 서버가 단 댓글에 남아 있다.
+    // 질문은 댓글을 읽은 뒤에 읽는다(InquiryRemark).
+    private fun withoutAnswers(task: Task, number: Int, remarks: List<Remark>): List<Remark> {
+        val inquiries: List<Inquiry> = inquiryRepository.findAll(task.repository, number)
+        return remarks.filterNot { it.author.trusted && !it.isFromServer && InquiryRemark.of(it, inquiries) != null }
     }
 
     // 저장소에 권한이 있어도 시킬 수 없는 사람(RequestPolicy)이 시켰거나, 프로젝트를 멈춘 사이에 시킨 것은 뺀다. 하지 않고 agent에 넘기지도 않는다.

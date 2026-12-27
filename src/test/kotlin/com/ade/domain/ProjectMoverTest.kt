@@ -3,6 +3,11 @@ package com.ade.domain
 import com.ade.MySqlTestConfiguration
 import com.ade.TestProjects
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -15,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 @Tag("db")
 @Import(MySqlTestConfiguration::class, TestProjects::class)
@@ -23,6 +29,7 @@ class ProjectMoverTest(
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val projectAccess: ProjectAccess,
     @param:Autowired private val testProjects: TestProjects,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val viewer: Viewer = testProjects.viewer()
@@ -89,6 +96,38 @@ class ProjectMoverTest(
         projectMover.block(project.id, "설치를 멈췄다")
         projectMover.unblock(project.id, viewer.userId)
         assertEquals(ProjectState.DRAFT, get(project).state)
+    }
+
+    // 댓글로 온 답은 프로젝트를 잠근 뒤 작업을, 작업을 꺼내는 쪽은 작업을 잠근 뒤 프로젝트를 잠근다.
+    @Test
+    @DisplayName("작업과 프로젝트를 다른 차례로 잠그는 둘 사이에 멈추기가 끼어 MySQL이 끊어도 다시 해서 멈춘다")
+    fun retriesOnDeadlock() {
+        val project: Project = testProjects.create(viewer)
+        val task: String = testProjects.insertTask(project, "QUEUED")
+        fun lockTask() = jdbcClient.sql("update task set updated_at = updated_at + interval 1 second where id = ?").param(task).update()
+        fun lockProject() = jdbcClient.sql("select id from project where id = ? for share").param(project.id.value).query(String::class.java).single()
+        val held = CountDownLatch(2)
+        val queued = CountDownLatch(1)
+        fun hold(first: () -> Any, second: () -> Any): Callable<Unit> = Callable {
+            transactionTemplate.executeWithoutResult {
+                first()
+                held.countDown()
+                check(queued.await(30, TimeUnit.SECONDS))
+                second()
+            }
+        }
+
+        Executors.newFixedThreadPool(3).use { pool ->
+            val others: List<Future<Unit>> = listOf(hold(::lockTask, ::lockProject), hold(::lockProject, ::lockTask)).map { pool.submit(it) }
+            held.await()
+            val pausing: Future<*> = pool.submit { projectMover.pause(project.id, version(project), viewer.userId) }
+            // 프로젝트를 기다리는 줄에 선 뒤에 나머지 둘이 서로의 것을 잠근다. 줄에 섰는지는 테스트의 권한으로 볼 수 없어 잠시 기다린다.
+            Thread.sleep(500)
+            queued.countDown()
+            (others + pausing).forEach { it.get(30, TimeUnit.SECONDS) }
+        }
+
+        assertEquals(ProjectState.PAUSED, get(project).state)
     }
 
     @Test

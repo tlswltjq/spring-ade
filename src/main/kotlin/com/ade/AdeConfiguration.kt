@@ -17,6 +17,7 @@ import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubSite
+import com.ade.domain.InquiryPolicy
 import com.ade.domain.LocalProjectCatalog
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
@@ -82,6 +83,9 @@ class AdeConfiguration {
 
     @Bean
     fun fixPolicy(properties: AdeProperties): FixPolicy = FixPolicy(properties.worker.maxFixes)
+
+    @Bean
+    fun inquiryPolicy(properties: AdeProperties): InquiryPolicy = InquiryPolicy(properties.worker.maxQuestions)
 
     @Bean
     fun taskBudgetPolicy(properties: AdeProperties): TaskBudgetPolicy = TaskBudgetPolicy(properties.worker.taskBudgetUsd)
