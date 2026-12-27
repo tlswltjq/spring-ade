@@ -30,7 +30,7 @@ class AppCheckTest(
     @DisplayName("저장소와 token을 적지 않아도 되고, GitHub가 App을 받아들이는지 본다")
     fun acceptsApp() {
         gitHub.install("octo")
-        val settings: Settings = settings(AdeProperties.App(id = gitHub.appId, privateKeyPath = key))
+        val settings: Settings = settings(app(gitHub.appId, key))
 
         assertEquals(emptyList<String>(), describe(SettingsCheck(settings, temp).run()).filter { "저장소가" in it || "token" in it || "ade.app" in it })
         assertEquals(listOf("OK GitHub App으로 연결했습니다. 설치한 계정은 1개입니다."), describe(GitHubCheck(settings, Clock.systemUTC()).run()))
@@ -42,13 +42,17 @@ class AppCheckTest(
         Files.setPosixFilePermissions(key, PosixFilePermissions.fromString("rw-r--r--"))
         fun settingsProblems(app: AdeProperties.App): List<String> = describe(SettingsCheck(settings(app), temp).run()).filter { "App" in it || "ade.app" in it }
 
-        assertEquals(listOf("WARN GitHub App의 private key 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다: $key"), settingsProblems(AdeProperties.App(id = gitHub.appId, privateKeyPath = key)))
-        assertEquals(listOf("FAIL ade.app.id에 GitHub App의 숫자 id를 적어야 합니다."), settingsProblems(AdeProperties.App(privateKeyPath = key)))
-        val none = AdeProperties.App(id = gitHub.appId, privateKeyPath = temp.resolve("none.pem"))
+        assertEquals(listOf("WARN GitHub App의 private key 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다: $key"), settingsProblems(app(gitHub.appId, key)))
+        assertEquals(listOf("FAIL ade.app.id에 GitHub App의 숫자 id를 적어야 합니다."), settingsProblems(app(null, key)))
+        val none: AdeProperties.App = app(gitHub.appId, temp.resolve("none.pem"))
         assertTrue(settingsProblems(none).single().startsWith("FAIL ade.app.private-key-path의 파일을 읽을 수 없습니다"))
         assertEquals(listOf("SKIPPED 쓸 수 있는 GitHub App의 설정이 없습니다."), describe(GitHubCheck(settings(none), Clock.systemUTC()).run()))
-        assertTrue(describe(GitHubCheck(settings(AdeProperties.App(id = 1, privateKeyPath = key)), Clock.systemUTC()).run()).single().startsWith("FAIL GitHub가 App을 받아들이지 않았습니다"))
+        assertTrue(describe(GitHubCheck(settings(app(1, key)), Clock.systemUTC()).run()).single().startsWith("FAIL GitHub가 App을 받아들이지 않았습니다"))
     }
+
+    // 로그인의 설정은 LoginConfigurationTest가 본다.
+    private fun app(id: Long?, key: Path) =
+        AdeProperties.App("https://ade.example.com", id = id, slug = "ade", clientId = "client", clientSecret = "secret", privateKeyPath = key, operatorId = 1)
 
     private fun settings(app: AdeProperties.App) = Settings(MockEnvironment(), AdeProperties(mode = AdeMode.APP, app = app, github = AdeProperties.GitHub(apiUrl = gitHub.url, gitUrl = gitHub.url)))
 

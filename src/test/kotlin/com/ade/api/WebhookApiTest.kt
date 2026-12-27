@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.MockMvc
@@ -148,7 +149,7 @@ class WebhookApiTest(
     }
 
     private fun send(id: String?, event: String, body: ByteArray, signature: String?): ResultActions {
-        val request: MockHttpServletRequestBuilder = post("/webhooks/github").contentType(MediaType.APPLICATION_JSON).content(body).header("X-GitHub-Event", event)
+        val request: MockHttpServletRequestBuilder = post("/webhooks/github").header(HttpHeaders.HOST, "localhost:8080").contentType(MediaType.APPLICATION_JSON).content(body).header("X-GitHub-Event", event)
         id?.let { request.header("X-GitHub-Delivery", it) }
         signature?.let { request.header("X-Hub-Signature-256", it) }
         return mockMvc.perform(request)

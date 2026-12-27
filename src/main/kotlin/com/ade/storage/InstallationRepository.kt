@@ -66,10 +66,6 @@ class InstallationRepository(
     fun findRepositories(installationId: Long): List<GitHubRepository> =
         jdbcClient.sql("select * from github_repository where installation_id = ? and has_access order by full_name").param(installationId).query { row, _ -> toRepository(row) }.list()
 
-    fun isAccessible(repositoryId: Long): Boolean = jdbcClient.sql(
-        "select count(*) from github_repository r join github_installation i on i.id = r.installation_id where r.id = ? and r.has_access and i.status = 'ACTIVE'",
-    ).param(repositoryId).query(Int::class.java).single() > 0
-
     // 그 workspace가 연결한 설치로 지금 볼 수 있는지.
     fun isAccessible(repositoryId: Long, workspaceId: WorkspaceId): Boolean = jdbcClient.sql(
         "select count(*) from github_repository r join github_installation i on i.id = r.installation_id where r.id = ? and r.has_access and i.status = 'ACTIVE' and i.workspace_id = ?",

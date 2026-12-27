@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 
 class LoginConfigurationTest {
@@ -26,8 +27,8 @@ class LoginConfigurationTest {
     @Test
     @DisplayName("app의 설정이 틀리면 서버가 뜨지 않는다. local이면 보지 않는다")
     fun stopsServer() {
-        val runner: ApplicationContextRunner = ApplicationContextRunner().withUserConfiguration(AdeConfiguration::class.java, LoginConfiguration::class.java)
-            .withPropertyValues("ade.worker.enabled=false", "ade.app.base-url=http://secret.example")
+        val runner: ApplicationContextRunner = ApplicationContextRunner().withUserConfiguration(PropertiesOnly::class.java, LoginConfiguration::class.java)
+            .withPropertyValues("ade.app.base-url=http://secret.example")
         runner.withPropertyValues("ade.mode=app").run { context ->
             val message: String = generateSequence(context.startupFailure) { it.cause }.last().message.orEmpty()
             assertTrue(message.startsWith("ade.app.base-url에는 https://") && "secret" !in message, message)
@@ -49,6 +50,9 @@ class LoginConfigurationTest {
         assertEquals(listOf(true, false, false), listOf("localhost:8080", "localhost", "127.0.0.1:8080").map(local::isHost))
         assertFalse(local.isSecure)
     }
+
+    @EnableConfigurationProperties(AdeProperties::class)
+    private class PropertiesOnly
 
     private fun problems(app: AdeProperties.App): List<String> = LoginConfiguration().problems(AdeProperties(mode = AdeMode.APP, app = app))
 }
