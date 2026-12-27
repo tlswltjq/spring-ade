@@ -122,7 +122,7 @@ class TaskRow(
             task.cancelRequested -> "Canceling"
             blocker != null -> if (blocker.isStopped) "Stuck: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
             task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
-            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) && task.fixNumber > 0 -> "PR follow-up"
+            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR follow-up"
             else -> null
         }
     }

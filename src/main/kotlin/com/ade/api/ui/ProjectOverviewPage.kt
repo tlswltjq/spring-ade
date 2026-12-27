@@ -74,6 +74,9 @@ class ProjectOverviewPage(
                 steps += NextStep("기본 에이전트를 정하지 않아 이슈의 /ade 댓글은 맡을 수 없습니다.", "화면에서는 에이전트를 골라 맡길 수 있습니다.", StepLink("Choose agent", "$base/settings"))
             }
             fun count(stage: TaskStage): Int = overview.summary.counts[stage] ?: 0
+            if (count(TaskStage.QUESTION) > 0) {
+                steps += NextStep("답을 기다리는 작업이 ${count(TaskStage.QUESTION)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("Questions", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
+            }
             if (count(TaskStage.REVIEW) > 0) steps += NextStep("검토할 PR이 ${count(TaskStage.REVIEW)}개 있습니다.", link = StepLink("Pull requests", "$base/pulls"))
             if (count(TaskStage.FAILED) > 0) {
                 steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("Failed tasks", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))

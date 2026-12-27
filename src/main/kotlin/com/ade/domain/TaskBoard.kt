@@ -6,6 +6,8 @@ enum class TaskStage {
     WAITING,
     // 실행하거나 검증하거나 push하고 있다.
     RUNNING,
+    // 사람에게 물었다. 사람이 답할 차례다.
+    QUESTION,
     // PR이 열려 있다. 사람이 검토할 차례다.
     REVIEW,
     // 실패했다. 사람이 다시 맡기거나 그만둘 차례다.
@@ -18,6 +20,7 @@ enum class TaskStage {
         fun of(status: TaskStatus, pullRequest: PullRequestState?): TaskStage = when (status) {
             TaskStatus.QUEUED -> WAITING
             TaskStatus.RUNNING, TaskStatus.PUSHED -> RUNNING
+            TaskStatus.ASKED -> QUESTION
             TaskStatus.PR_OPENED -> if (pullRequest == PullRequestState.OPEN) REVIEW else ENDED
             TaskStatus.FAILED -> FAILED
             TaskStatus.NO_CHANGES, TaskStatus.CANCELED -> ENDED
@@ -28,7 +31,7 @@ enum class TaskStage {
 // 끝나지 않은 작업을 첫 화면에 모아 보여 줄 때의 단계.
 object OngoingStages {
     // 지금 도는 것, 사람이 볼 것, 기다리는 것의 차례다.
-    val ORDER: List<TaskStage> = listOf(TaskStage.RUNNING, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
+    val ORDER: List<TaskStage> = listOf(TaskStage.QUESTION, TaskStage.RUNNING, TaskStage.REVIEW, TaskStage.FAILED, TaskStage.WAITING)
 
     // 단계마다 보여 줄 수. 정할 분석도 이만큼이다.
     const val MAX_TASKS = 10

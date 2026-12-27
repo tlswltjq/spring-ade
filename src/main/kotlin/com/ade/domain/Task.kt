@@ -37,7 +37,7 @@ class Task(
 ) {
     val repository: RepositoryRef get() = RepositoryRef(repo, projectId)
 
-    val cancelable: Boolean get() = status == TaskStatus.QUEUED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
+    val cancelable: Boolean get() = status == TaskStatus.QUEUED || status == TaskStatus.ASKED || (status == TaskStatus.RUNNING && !cancelRequested && !cancelClosed)
 
     // 서버가 이 작업의 변경을 commit하고 push하는 branch.
     val branchName: String = "ade/task-${id.value}"
@@ -70,6 +70,7 @@ value class TaskId(val value: String)
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
 // 기다리거나 실행 중일 때 사람이 멈추면 CANCELED다.
+// 스스로 정할 수 없는 것이 있으면 RUNNING -> ASKED로 멈추고, 사람이 답하면 QUEUED로 돌아가 이어서 한다.
 // 검증이 실패해 이어서 고치거나, 실행 중에 서버가 멈췄거나, 사용 한도에 걸렸으면 RUNNING -> QUEUED로, 사람이 다시 맡기면 FAILED나 CANCELED에서 QUEUED로 돌아가 다시 기다린다.
 // PR의 CI가 실패하거나 사람이 댓글로 시키면 PR_OPENED -> QUEUED로 돌아가 고치고, 끝나면 PUSHED를 거치지 않고 PR_OPENED가 된다. 고칠 필요가 없어졌으면 QUEUED에서 바로 돌아간다.
 enum class TaskStatus {
@@ -77,6 +78,8 @@ enum class TaskStatus {
     QUEUED,
     // worker가 맡아 agent를 실행하거나, 검증하거나, push하고 있다.
     RUNNING,
+    // 사람에게 물었고 답을 기다린다(Inquiry). worker도 자원도 쓰지 않는다.
+    ASKED,
     // 변경을 push했고 PR은 아직 없다.
     PUSHED,
     // PR이 열렸다. 끝난 상태지만, CI가 실패하거나 사람이 댓글로 시키면 서버가 다시 기다리게 한다(FixStarter).
@@ -94,7 +97,8 @@ enum class TaskStatus {
 
     fun canMoveTo(next: TaskStatus): Boolean = when (this) {
         QUEUED -> next == RUNNING || next == FAILED || next == CANCELED || next == PR_OPENED
-        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED || next == PR_OPENED
+        RUNNING -> next == PUSHED || next == NO_CHANGES || next == FAILED || next == QUEUED || next == CANCELED || next == PR_OPENED || next == ASKED
+        ASKED -> next == QUEUED || next == FAILED || next == CANCELED || next == PR_OPENED
         PUSHED -> next == PR_OPENED || next == FAILED
         FAILED, CANCELED, PR_OPENED -> next == QUEUED
         NO_CHANGES -> false

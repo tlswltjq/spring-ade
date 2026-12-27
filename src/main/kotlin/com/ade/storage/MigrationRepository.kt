@@ -85,6 +85,7 @@ class MigrationRepository(
         )
         val analyses: Int = update("update analysis set project_id = :id, revision_id = if(active = 1, :revision, null) where project_id is null and repo = :name", mapping, revisionId)
         update("update reply set project_id = :id where project_id is null and repo = :name", mapping, revisionId)
+        update("update inquiry set project_id = :id where project_id is null and repo = :name", mapping, revisionId)
         // 맡지 못한 댓글에는 작업이 없어 주소로 찾는다.
         update(
             """

@@ -210,7 +210,7 @@ td { padding: 13px 18px; border-top: 1px solid var(--line); vertical-align: midd
 .tasks tbody tr:hover { background: var(--hover); }
 .tasks tbody tr:last-child:hover { border-radius: 0 0 11px 11px; }
 /* 사람이 답할 것. */
-.tasks .undecided td:first-child { box-shadow: inset 3px 0 var(--warning); }
+.tasks .waiting td:first-child { box-shadow: inset 3px 0 var(--warning); }
 .tasks .what { position: relative; width: 48%; min-width: 14em; }
 /* 이름이 있는 칸은 이름 밖을 눌러도 열린다. */
 .cover::after { content: ""; position: absolute; inset: 0; }
@@ -282,7 +282,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .repos > li + li, .steps > li + li { border-top: 1px solid var(--line); }
 .repos .name { font-weight: 600; color: var(--text); }
 .repos .selected { background: var(--soft); border-radius: 11px; }
-.repos .counts { display: grid; grid-template-columns: repeat(4, 7.5em); }
+.repos .counts { display: grid; grid-template-columns: repeat(5, 8em); }
 .steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 13px 18px; }
 .steps > li > div:first-child { flex: 1 1 20em; }
 .steps strong { font-weight: 580; }
@@ -327,8 +327,8 @@ summary { cursor: pointer; }
 .fields > div { margin-bottom: 20px; }
 .fields label { display: block; margin-bottom: 5px; font-size: 13px; font-weight: 580; }
 .fields .check { font-weight: 400; }
-input[type="text"], input[type="search"], input[type="number"], .fields input:not([type="checkbox"], [type="radio"]), .fields textarea, select { font: inherit; color: var(--text); background: var(--surface); padding: 7px 11px; border: 1px solid var(--field); border-radius: 8px; }
-.fields input:not([type="checkbox"], [type="radio"]), .fields textarea, .fields select { width: 100%; }
+input[type="text"], input[type="search"], input[type="number"], .fields input:not([type="checkbox"], [type="radio"]), textarea, select { font: inherit; color: var(--text); background: var(--surface); padding: 7px 11px; border: 1px solid var(--field); border-radius: 8px; }
+.fields input:not([type="checkbox"], [type="radio"]), textarea, .fields select { width: 100%; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields textarea { display: block; resize: vertical; }
 .fields .code { font: 12.5px/1.65 var(--mono); }
@@ -353,6 +353,8 @@ select { max-width: 100%; }
 /* 묶음. 이슈 분석의 질문과 제안, 일을 맡기는 칸이 쓴다. */
 .box { min-width: 0; margin: 0; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
 .box + .box { margin-top: 12px; }
+.box > textarea { display: block; max-width: 46em; margin-top: 8px; }
+.box > .actions { margin-top: 12px; }
 .box:target { border-color: var(--focus); }
 .box legend { float: left; width: 100%; margin-bottom: 8px; padding: 0; font-weight: 600; }
 .box legend + * { clear: both; }
@@ -408,8 +410,8 @@ ol.choices { list-style: decimal; }
   .tasks td { padding: 0; border: 0; }
   .tasks .none { display: none; }
   .tasks { overflow: hidden; }
-  .tasks .undecided { box-shadow: inset 3px 0 var(--warning); }
-  .tasks .undecided td:first-child { box-shadow: none; }
+  .tasks .waiting { box-shadow: inset 3px 0 var(--warning); }
+  .tasks .waiting td:first-child { box-shadow: none; }
   .tasks .what { width: 100%; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }

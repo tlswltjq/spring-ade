@@ -48,6 +48,7 @@ class TaskListPageTest(
         insert(9, "CANCELED")
         insert(10, "FAILED", pullRequest = "OPEN")
         insert(11, "FAILED", repo = "octo/other")
+        insert(12, "ASKED", repo = "octo/other")
 
         val page: Page = client.get("/ui/tasks")
         assertEquals(200, page.response.statusCode())
@@ -61,17 +62,17 @@ class TaskListPageTest(
         // 저장소의 이름 뒤에 첫 단계가 이어진다. 끝난 것은 저장소의 줄에 없다.
         val rows: List<String> = page.lines.takeWhile { it != "All repositories" }
         assertEquals(
-            listOf("Tasks", "octo/other Queued 0", "Running 0", "In review 0", "Failed 1", "octo/sample Queued 1", "Running 2", "In review 2", "Failed 1"), rows,
+            listOf("Tasks", "octo/other Queued 0", "Running 0", "Needs answer 1", "In review 0", "Failed 1", "octo/sample Queued 1", "Running 2", "Needs answer 0", "In review 2", "Failed 1"), rows,
         )
-        assertEquals("All 11 Queued 1 Running 2 In review 2 Failed 2 Done 4", page.line("All 11"))
+        assertEquals("All 12 Queued 1 Running 2 Needs answer 1 In review 2 Failed 2 Done 4", page.line("All 12"))
         assertEquals(
             listOf("Merged", "Closed", "No changes", "Canceled"),
             (6..9).map { issue -> row(page, issue).substringAfter("octo/sample ").substringBefore(" Default agent").substringBefore(" PR #") },
         )
         // 센 것과 거른 것이 같다.
         assertEquals(
-            listOf("waiting" to listOf(1), "running" to listOf(2, 3), "review" to listOf(4, 5), "failed" to listOf(10, 11), "ended" to listOf(6, 7, 8, 9)),
-            listOf("waiting", "running", "review", "failed", "ended").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
+            listOf("waiting" to listOf(1), "running" to listOf(2, 3), "question" to listOf(12), "review" to listOf(4, 5), "failed" to listOf(10, 11), "ended" to listOf(6, 7, 8, 9)),
+            listOf("waiting", "running", "question", "review", "failed", "ended").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
         )
     }
 
@@ -83,7 +84,7 @@ class TaskListPageTest(
         insert(3, "FAILED", repo = "octo/other")
 
         val repo: Page = client.get(client.get("/ui/tasks").href("repo-octo/sample"))
-        assertEquals("All 2 Queued 1 Running 0 In review 0 Failed 1 Done 0", repo.line("All 2"))
+        assertEquals("All 2 Queued 1 Running 0 Needs answer 0 In review 0 Failed 1 Done 0", repo.line("All 2"))
         val failed: Page = client.get(repo.href("stage-failed"))
         assertEquals("#2 Failed Default agent 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))

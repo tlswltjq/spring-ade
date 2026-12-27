@@ -91,7 +91,7 @@ class PullRequestWriter {
         TaskStatus.NO_CHANGES -> "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
         TaskStatus.CANCELED -> "작업을 취소했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
         TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade`로 시작하는 댓글을") else "끝내지 못했다. 다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
-        TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
+        TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
     fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
@@ -110,6 +110,30 @@ class PullRequestWriter {
     // 백업한 뒤에 끝내고 이미 답했을 수 있다. 그 답을 뒤집는 말로 들리지 않게 한다.
     private fun forgotten(command: String): String =
         "서버의 기록을 백업에서 되살려, 맡은 일이 어떻게 됐는지 알 수 없다. 위에 결과를 답한 것이 있으면 그대로 맞다. 없으면 $command 새로 쓴다."
+
+    // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
+    fun inquiryAsked(inquiry: Inquiry): String = buildString {
+        val label: String = inquiry.id.label
+        append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
+        val recommended: Int = inquiry.content.recommended ?: 1
+        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다.\n")
+        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
+        append(quote(inquiryText(inquiry.content)))
+    }
+
+    // agent에게 넘길 때도 쓴다.
+    fun inquiryText(content: InquiryContent): String = buildString {
+        append("### ${content.question}")
+        content.background?.let { append("\n\n$it") }
+        if (content.options.isNotEmpty()) append("\n\n" + content.options.mapIndexed { index, option -> "${index + 1}. $option${if (index + 1 == content.recommended) " (추천)" else ""}" }.joinToString("\n"))
+        content.reason?.let { append("\n\n추천하는 이유: $it") }
+    }
+
+    // 어디에서 답했든 질문을 단 곳에 남긴다.
+    fun inquiryAnswered(inquiry: Inquiry): String {
+        val answer: InquiryAnswer = checkNotNull(inquiry.answer)
+        return "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${quote(listOfNotNull(answer.option?.let { "$it." }, answer.text).joinToString(" "))}"
+    }
 
     // 화면은 서버를 켠 컴퓨터에서만 열린다. 밖에서도 결과를 볼 수 있게 모두 적는다.
     private fun analysisResult(record: AnalysisRecord): String = buildString {

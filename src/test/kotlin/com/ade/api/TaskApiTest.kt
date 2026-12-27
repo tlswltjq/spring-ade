@@ -497,6 +497,7 @@ class TaskApiTest(
         putArray("fixes")
         putArray("attempts")
         putNull("autoMerge")
+        putArray("inquiries")
     }
 
     private fun get(path: String): HttpResponse<String> = http.send(

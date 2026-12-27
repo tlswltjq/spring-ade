@@ -9,6 +9,8 @@ import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
+import com.ade.domain.Inquiry
+import com.ade.domain.InquiryStatus
 import com.ade.domain.ModelUsage
 import com.ade.domain.PriorTask
 import com.ade.domain.ProjectHold
@@ -50,6 +52,8 @@ class TaskDetailPage(
     val submitted: Moment,
     val updated: Moment,
     val pullRequest: PullRequestDetail?,
+    // 사람에게 물은 것. 답할 것이 먼저고, 나머지는 새 것부터다.
+    val inquiries: List<InquiryCard>,
     // 모든 시도에서 쓴 것. 아직 쓴 것을 모르면 없다.
     val total: UsageTotal?,
     // 연 PR을 고친 일. 아직 시작하지 않은 것도 있다. 새 것부터다.
@@ -81,6 +85,7 @@ class TaskDetailPage(
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
                 pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times) },
+                inquiries = detail.inquiries.sortedWith(compareByDescending<Inquiry> { it.status == InquiryStatus.OPEN }.thenByDescending { it.id.value }).map { InquiryCard.of(it, "/ui/tasks/${id.value}", site, times) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
@@ -253,6 +258,7 @@ class FixDetail(
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "Not finished"
                     task.status == TaskStatus.QUEUED -> "Queued"
+                    task.status == TaskStatus.ASKED -> "Needs answer"
                     else -> if (fix.cause is FixCause.MergeReview) "Reviewing" else "Fixing"
                 }
             },

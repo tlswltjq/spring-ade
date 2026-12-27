@@ -25,7 +25,7 @@
       <tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Status</th><th scope="col">PR</th><th scope="col">Updated</th></tr>
       </thead>
       <tbody>
-      <tr class="undecided" th:each="row : ${page.ongoing.decisions}" th:with="analysis=${row.analysis}">
+      <tr class="waiting" th:each="row : ${page.ongoing.decisions}" th:with="analysis=${row.analysis}">
         <td class="what">
           <a class="issue cover" th:id="${analysis.id}" th:href="@{/ui/analyses/{id}(id=${analysis.id})}"><span class="number" th:text="|#${analysis.issue}|">#12</span><th:block th:if="${row.title != null}"> <span class="name" th:text="${row.title}">로그인 고치기</span></th:block></a>
           <span class="line" th:if="${analysis.line != null}" th:text="${analysis.line}">요약</span>
@@ -36,7 +36,7 @@
         <td class="pr none"></td>
         <td class="when"><time th:title="${row.updated.full}" th:text="${row.updated.text}">방금</time></td>
       </tr>
-      <tr th:each="row : ${page.ongoing.tasks}" th:with="task=${row.task}">
+      <tr th:each="row : ${page.ongoing.tasks}" th:classappend="${row.waitsForAnswer} ? 'waiting'" th:with="task=${row.task}">
         <td th:replace="~{ui/tasks :: what(${task})}"></td>
         <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
         <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">Running</span></td>

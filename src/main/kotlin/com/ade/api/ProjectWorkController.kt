@@ -129,6 +129,8 @@ class ProjectSummaryResponse(
     val blockedReason: String?,
     val waiting: Int,
     val running: Int,
+    // 사람의 답을 기다리는 작업의 수.
+    val question: Int,
     // 열려 있어 사람이 검토할 PR의 수.
     val review: Int,
     val failed: Int,
@@ -141,7 +143,7 @@ class ProjectSummaryResponse(
             fun count(stage: TaskStage): Int = summary.counts[stage] ?: 0
             ProjectSummaryResponse(
                 id.value, repository.name, repository.isPrivate, state.name, version, blockedReason,
-                count(TaskStage.WAITING), count(TaskStage.RUNNING), count(TaskStage.REVIEW), count(TaskStage.FAILED), summary.undecided, "/ui/projects/${id.value}",
+                count(TaskStage.WAITING), count(TaskStage.RUNNING), count(TaskStage.QUESTION), count(TaskStage.REVIEW), count(TaskStage.FAILED), summary.undecided, "/ui/projects/${id.value}",
             )
         }
     }

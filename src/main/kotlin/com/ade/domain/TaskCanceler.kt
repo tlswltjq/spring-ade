@@ -6,7 +6,7 @@ import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 작업을 취소한다. 기다리는 작업은 바로 CANCELED가 되고, 실행 중인 작업은 취소를 받아 두고 멈추게 한다.
+// 작업을 취소한다. 기다리거나 사람의 답을 기다리는 작업은 바로 CANCELED가 되고, 실행 중인 작업은 취소를 받아 두고 멈추게 한다.
 @Component
 class TaskCanceler(
     private val taskReader: TaskReader,
@@ -18,16 +18,16 @@ class TaskCanceler(
 ) {
     fun cancel(id: TaskId): Task {
         val task: Task = taskReader.read(id)
-        if (task.status == TaskStatus.QUEUED) {
+        if (task.status in WAITING) {
             try {
                 return taskMover.move(task, TaskStatus.CANCELED)
             } catch (e: IllegalTaskTransitionException) {
-                // 그사이 worker가 꺼냈다. 실행 중인 작업으로 취소한다.
+                // 그사이 worker가 꺼냈거나 사람이 답했다. 실행 중인 작업으로 취소한다.
             }
         }
         if (!cancelRunning(id)) {
-            // 그사이 검증에 실패했거나 한도에 걸려 다시 기다리게 됐으면 기다리는 작업으로 취소한다.
-            if (taskReader.read(id).status == TaskStatus.QUEUED) return cancel(id)
+            // 그사이 검증에 실패했거나 한도에 걸려 다시 기다리게 됐거나, 사람에게 물었으면 기다리는 작업으로 취소한다.
+            if (taskReader.read(id).status in WAITING) return cancel(id)
             throw TaskNotCancelableException()
         }
         return taskReader.read(id)
@@ -50,4 +50,8 @@ class TaskCanceler(
 
     // 실행 중인 작업의 취소를 이제부터 받지 않는다. 이미 받았으면 false다.
     fun close(task: Task): Boolean = checkNotNull(transactionTemplate.execute { taskRepository.closeCancel(task.id) })
+
+    companion object {
+        private val WAITING: Set<TaskStatus> = setOf(TaskStatus.QUEUED, TaskStatus.ASKED)
+    }
 }

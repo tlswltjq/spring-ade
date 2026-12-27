@@ -34,7 +34,7 @@ class OngoingTasks(
             return OngoingTasks(
                 cells,
                 work.undecided.mapNotNull { analysis -> marks[analysis.projectId]?.let { Decision.of(it, analysis, times) } },
-                work.tasks.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times)) } },
+                work.tasks.mapNotNull { summary -> marks[summary.task.projectId]?.let { OngoingTask(it, TaskRow.of(summary, site, times), summary.stage == TaskStage.QUESTION) } },
                 hasMore = cells.any { it.count > OngoingStages.MAX_TASKS },
             )
         }
@@ -57,6 +57,8 @@ class Decision(
 class OngoingTask(
     val project: ProjectMark,
     val task: TaskRow,
+    // 사람의 답을 기다린다.
+    val waitsForAnswer: Boolean,
 )
 
 // 여러 프로젝트를 함께 보여 줄 때 구분하는 이름과 색. 색은 이름과 늘 함께 쓴다.
