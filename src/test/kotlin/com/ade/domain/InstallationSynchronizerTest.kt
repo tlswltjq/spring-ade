@@ -36,7 +36,7 @@ class InstallationSynchronizerTest(
         assertEquals("newcomer", installationRepository.find(fresh)?.accountLogin)
         assertNull(jdbcClient.sql("select workspace_id from github_installation where id = ?").param(fresh).query(String::class.java).optional().orElse(null))
         assertEquals("newcomer/app", installationRepository.findRepository(added.id)?.name)
-        assertTrue(installationRepository.isAccessible(added.id))
+        assertEquals(listOf(added.id), installationRepository.findRepositories(fresh).map { it.id })
         assertFalse(installationRepository.isAccessible(added.id, viewer.workspaceId))
     }
 
@@ -87,12 +87,12 @@ class InstallationSynchronizerTest(
 
         synchronizer.synchronize(installation)
         assertEquals(listOf(ProjectState.BLOCKED, ProjectState.READY), listOf(removed, kept).map { get(it.id).state })
-        assertFalse(installationRepository.isAccessible(removed.repository.id))
+        assertFalse(installationRepository.isAccessible(removed.repository.id, viewer.workspaceId))
 
         GITHUB.addToInstallation(installation, removed.repository.id)
         synchronizer.synchronize(installation)
         assertEquals(ProjectState.BLOCKED, get(removed.id).state)
-        assertTrue(installationRepository.isAccessible(removed.repository.id))
+        assertTrue(installationRepository.isAccessible(removed.repository.id, viewer.workspaceId))
         projectMover.unblock(removed.id, viewer.userId)
         synchronizer.synchronize(installation)
         assertEquals(ProjectState.DRAFT, get(removed.id).state)
@@ -129,7 +129,7 @@ class InstallationSynchronizerTest(
         fun assertKept() {
             assertThrows(GitHubUnavailableException::class.java) { synchronizer.synchronize(installation) }
             assertEquals(ProjectState.READY, get(project.id).state)
-            assertTrue(installationRepository.isAccessible(project.repository.id))
+            assertTrue(installationRepository.isAccessible(project.repository.id, viewer.workspaceId))
         }
 
         GITHUB.intercept = { exchange -> false.also { exchange.sendResponseHeaders(503, -1) } }
