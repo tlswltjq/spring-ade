@@ -489,7 +489,7 @@ class PullRequestDetail(
             val open: Boolean = state == PullRequestState.OPEN
             val stale: Boolean = open && hold == null && autoMerge != null && autoMerge.status != AutoMergeStatus.HELD && maxOf(autoMerge.updatedAt, task.updatedAt) < times.now - STALE_AFTER
             return PullRequestDetail(
-                link = PullRequestLink.of(pullRequest, task.repo, site).let { if (open) it else PullRequestLink(it.number, it.href, ci = null, conflict = null) },
+                link = PullRequestLink.of(pullRequest, task.repo, site).let { if (open) it else PullRequestLink(it.number, it.href, ci = null, conflict = null, it.base) },
                 badge = Badge.of(TaskStatus.PR_OPENED, state).let { if (open) Badge("Open", it.tone) else it },
                 summary = listOfNotNull(
                     "${times.moment(pullRequest.openedAt).adverb} 열었습니다.",

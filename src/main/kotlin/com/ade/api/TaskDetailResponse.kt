@@ -72,9 +72,13 @@ class PullRequestResponse(
     val openedAt: Instant,
     // 병합했거나 닫은 때.
     val endedAt: Instant?,
+    // 병합한 commit이 기준 branch에서 돈 CI. WATCHING, PASSED, FAILED, UNKNOWN(없거나 취소돼 알 수 없다). null이면 확인하지 않은 것이다.
+    val afterMergeStatus: String?,
+    // FAILED인데 그 뒤 기준 branch의 CI가 다시 통과했다.
+    val afterMergeRecovered: Boolean,
 ) {
     companion object {
-        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, ciStatus?.name, conflicted, personCommits, openedAt, endedAt) }
+        fun from(pullRequest: PullRequest) = with(pullRequest) { PullRequestResponse(number, state.name, headCommit, ciStatus?.name, conflicted, personCommits, openedAt, endedAt, baseCi?.status?.name, baseCi?.isRecovered == true) }
     }
 }
 

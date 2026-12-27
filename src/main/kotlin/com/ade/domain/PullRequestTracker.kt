@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.BaseCiRepository
 import com.ade.storage.PullRequestRepository
 import java.time.Clock
 import java.time.Duration
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class PullRequestTracker(
     private val pullRequestRepository: PullRequestRepository,
+    private val baseCiRepository: BaseCiRepository,
     private val pullRequests: PullRequests,
     private val ciRuns: CiRuns,
     private val taskReader: TaskReader,
@@ -71,6 +73,8 @@ class PullRequestTracker(
         val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repository, known.number)
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, conflicted, personCommits)
+            // 누가 병합했든 그 뒤의 CI를 보기 시작한다. 서버가 병합한 것은 MergeWatcher가 이미 끝까지 보았을 수 있다. 그러면 바꾸지 않는다.
+            if (now.state == PullRequestState.MERGED) baseCiRepository.start(known.taskId, now.mergeCommit, since = now.endedAt ?: Instant.now(clock), now = Instant.now(clock))
             if (now.endedAt != null && now.state != known.state) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)
         }
     }

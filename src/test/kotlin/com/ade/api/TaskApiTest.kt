@@ -166,6 +166,12 @@ class TaskApiTest(
         assertEquals(first, waiting(id).get("stoppedBy").get("id").asString())
         jdbcClient.sql("update pull_request set state = 'MERGED'").update()
         assertTrue(waiting(id).isNull)
+
+        // 병합한 뒤의 CI. 확인하지 않은 것은 통과한 것과 다르다.
+        fun afterMerge(): String = json.readTree(get("/tasks/$first").body()).get("pullRequest").let { "${it.get("afterMergeStatus")} ${it.get("afterMergeRecovered")}" }
+        assertEquals("null false", afterMerge())
+        jdbcClient.sql("update pull_request set after_status = 'FAILED', after_since = utc_timestamp(6), after_recovered_at = utc_timestamp(6)").update()
+        assertEquals("\"FAILED\" true", afterMerge())
     }
 
     @Test
