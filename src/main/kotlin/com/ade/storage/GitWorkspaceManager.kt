@@ -6,7 +6,6 @@ import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeConflict
-import com.ade.domain.PushedCommit
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -21,7 +20,6 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.springframework.stereotype.Component
@@ -315,7 +313,7 @@ class GitWorkspaceManager(
             val stale: Boolean = STALE.containsMatchIn(e.message.orEmpty())
             // push를 받는 바로 그 사이에 사람이 commit을 더했으면 원격 저장소가 branch를 바꾸지 못했다고만 한다. 지금의 branch를 다시 본다.
             if (fix != null && (stale || REMOTE_FAILURE.containsMatchIn(e.message.orEmpty()))) {
-                findPushed(task, fix)?.let { return it.id }
+                findPushed(task, fix)?.let { return it }
                 if (stale || clones.locking(task.repository) { readHead(task) } != fix.headCommit) throw FixDroppedException(MOVED)
             }
             val refused: String? = REMOTE_REJECTED.find(e.message.orEmpty())?.groupValues?.get(1)
@@ -329,7 +327,7 @@ class GitWorkspaceManager(
     }
 
     // 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
-    override fun findPushed(task: Task, fix: TaskFix): PushedCommit? = clones.locking(task.repository) {
+    override fun findPushed(task: Task, fix: TaskFix): String? = clones.locking(task.repository) {
         val head: String = try {
             readHead(task)
         } catch (e: TaskPreparationException) {
@@ -338,8 +336,7 @@ class GitWorkspaceManager(
             return@locking null
         }
         // 기준 branch와 합친 것이면 부모가 둘이고, 고치려던 commit이 첫째다.
-        git.run(clones.path(task.repository), "log", "--format=%ct %H %P %ae", "${fix.headCommit}..$head").lines().map { it.split(' ') }.find { it.getOrNull(2) == fix.headCommit && it.last() == SERVER_EMAIL }
-            ?.let { (time: String, commit: String) -> PushedCommit(commit, Instant.ofEpochSecond(time.toLong())) }
+        git.run(clones.path(task.repository), "log", "--format=%H %P %ae", "${fix.headCommit}..$head").lines().find { it.split(' ').getOrNull(1) == fix.headCommit && it.endsWith(" $SERVER_EMAIL") }?.substringBefore(' ')
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.

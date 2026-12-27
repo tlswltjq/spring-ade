@@ -1,8 +1,10 @@
 package com.ade.api.ui
 
+import com.ade.domain.AfterMerge
 import com.ade.domain.AnalysisStatus
 import com.ade.domain.AnswerState
 import com.ade.domain.AttemptStatus
+import com.ade.domain.BaseCi
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.PullRequest
@@ -72,6 +74,8 @@ class PullRequestLink(
     val ci: Badge?,
     // 열려 있는 PR이 기준 브랜치와 충돌하면 있다.
     val conflict: Badge?,
+    // 병합한 PR이면 그 뒤 기준 branch의 CI. 확인한 적이 없으면 없다.
+    val base: Badge? = null,
 ) {
     companion object {
         fun of(pullRequest: PullRequest, repo: String, site: GitHubSite) = PullRequestLink(
@@ -86,7 +90,16 @@ class PullRequestLink(
                 }
             },
             conflict = if (pullRequest.conflicted && pullRequest.state == PullRequestState.OPEN) Badge("충돌", "critical") else null,
+            base = pullRequest.baseCi?.takeIf { pullRequest.state == PullRequestState.MERGED }?.let { badgeOf(it) },
         )
+
+        // 통과한 것을 본 때만 good이다. 없거나 취소된 것은 통과가 아니다.
+        private fun badgeOf(ci: BaseCi): Badge = when (ci.status) {
+            AfterMerge.WATCHING -> Badge("기준 CI 진행 중", "running")
+            AfterMerge.PASSED -> Badge("기준 CI 통과", "good")
+            AfterMerge.FAILED -> if (ci.isRecovered) Badge("기준 CI 복구됨", "plain") else Badge("기준 CI 실패", "critical")
+            AfterMerge.UNKNOWN -> Badge("기준 CI 알 수 없음", "plain")
+        }
     }
 }
 

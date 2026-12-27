@@ -88,6 +88,7 @@
             <span class="badge" th:classappend="|tone-${task.pullRequest.badge.tone}|" th:text="${task.pullRequest.badge.label}">열림</span>
             <span class="badge" th:if="${task.pullRequest.link.ci != null}" th:classappend="|tone-${task.pullRequest.link.ci.tone}|" th:text="${task.pullRequest.link.ci.label}">CI 통과</span>
             <span class="badge" th:if="${task.pullRequest.link.conflict != null}" th:classappend="|tone-${task.pullRequest.link.conflict.tone}|" th:text="${task.pullRequest.link.conflict.label}">충돌</span>
+            <span class="badge" th:if="${task.pullRequest.link.base != null}" th:classappend="|tone-${task.pullRequest.link.base.tone}|" th:text="${task.pullRequest.link.base.label}">기준 CI 통과</span>
             <span class="line" th:text="${task.pullRequest.summary}">2일 전 열었습니다.</span>
           </dd>
         </div>

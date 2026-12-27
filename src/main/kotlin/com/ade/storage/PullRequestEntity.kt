@@ -43,4 +43,11 @@ class PullRequestEntity(
 
     @Column(name = "comments_read_at")
     var commentsReadAt: Instant?,
+
+    // 병합한 뒤의 CI는 읽기만 한다. BaseCiRepository가 쓴다.
+    @Column(name = "after_status", length = 20, insertable = false, updatable = false)
+    val afterStatus: String? = null,
+
+    @Column(name = "after_recovered_at", insertable = false, updatable = false)
+    val afterRecoveredAt: Instant? = null,
 )

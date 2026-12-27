@@ -19,6 +19,8 @@ class PullRequest(
     val openedAt: Instant,
     // 병합했거나 닫은 때. 열려 있으면 없다.
     val endedAt: Instant?,
+    // 병합한 뒤 기준 branch에서 돈 CI. 병합하지 않았거나, 이것을 보기 전에 병합한 PR이면 없다. 없으면 확인하지 않은 것이지 통과한 것이 아니다.
+    val baseCi: BaseCi? = null,
 ) {
     companion object {
         // PR의 주소는 번호로 끝난다. 예: https://github.com/owner/name/pull/12
@@ -26,6 +28,12 @@ class PullRequest(
             PullRequest(taskId, url.substringAfterLast('/').toInt(), PullRequestState.OPEN, headCommit = null, ciStatus = null, conflicted = false, personCommits = 0, openedAt, endedAt = null)
     }
 }
+
+class BaseCi(
+    val status: AfterMerge,
+    // 실패한 뒤 기준 branch의 CI가 다시 통과했다. FAILED일 때만 true일 수 있다.
+    val isRecovered: Boolean = false,
+)
 
 enum class PullRequestState {
     OPEN,

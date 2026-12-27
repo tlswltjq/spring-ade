@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 
 // 프로젝트의 자동 병합 규칙. 저장하면 바로 따른다. 프로젝트의 설정(ProjectRevision)과 달리 이미 연 PR도 지금의 규칙을 따른다.
@@ -139,13 +140,32 @@ data class AutoMergeState(
     }
 }
 
-// 스스로 병합한 commit의 CI(MergeWatcher).
+// 병합한 commit이 기준 branch에서 돈 CI. 서버가 병합했으면 MergeWatcher가, 사람이 병합했으면 BaseCiWatcher가 본다.
 enum class AfterMerge {
     WATCHING,
     PASSED,
     FAILED,
     // CI가 없거나 취소돼 알 수 없다.
     UNKNOWN,
+    ;
+
+    companion object {
+        private val SETTLE_TIME: Duration = Duration.ofMinutes(10)
+
+        // 이만큼 지나도 시작하지 않으면 기준 branch에는 CI가 없는 저장소로 본다.
+        private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
+        private val CI_LIMIT: Duration = Duration.ofDays(1)
+
+        // 방금 읽은 CI로 정한다. 더 기다려야 하면 WATCHING이다. waited는 병합한 뒤 지난 시간이다.
+        fun of(status: CiStatus?, waited: Duration): AfterMerge = when (status) {
+            CiStatus.FAILED -> FAILED
+            // 다른 workflow가 아직 시작하지 않았을 수 있다.
+            CiStatus.PASSED -> if (waited > SETTLE_TIME) PASSED else WATCHING
+            CiStatus.STOPPED -> if (waited > SETTLE_TIME) UNKNOWN else WATCHING
+            null -> if (waited > CI_START_LIMIT) UNKNOWN else WATCHING
+            CiStatus.RUNNING -> if (waited > CI_LIMIT) UNKNOWN else WATCHING
+        }
+    }
 }
 
 enum class AutoMergeStatus {

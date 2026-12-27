@@ -32,7 +32,7 @@ class InboxRepository(
 
     fun findStoppedTasks(workspace: WorkspaceId?, limit: Int): List<TaskId> = tasks("${stoppedTasks(workspace)} order by t.updated_at, t.id", workspace, limit)
 
-    fun findReviews(workspace: WorkspaceId?, limit: Int): List<TaskId> = tasks("${reviews(workspace)} order by p.opened_at, t.id", workspace, limit)
+    fun findReviews(workspace: WorkspaceId?, limit: Int): List<TaskId> = tasks("${reviews(workspace)} order by coalesce(p.after_since, p.opened_at), t.id", workspace, limit)
 
     fun findStoppedProjects(workspace: WorkspaceId?, limit: Int): List<StoppedProject> =
         jdbcClient.sql("select * from ${projects(workspace)} order by stopped.since, stopped.id limit :limit").param("workspace", workspace?.value).param("limit", limit).query { row, _ ->
@@ -63,15 +63,17 @@ class InboxRepository(
     // 읽지 못하고 있는 것은 한 시간 넘게 그 PR의 상태를 적지 못한 것으로 안다. 고치기가 막 끝났으면 다시 읽을 때까지 기다린다.
     // 스스로 병합했는데 GitHub가 아직 열려 있다고 답한 PR은 할 일이 없다.
     // 일을 맡지 않는 프로젝트의 PR은 GitHub에서 읽지 않아(PullRequestRepository.findToTrack) 이미 병합했을 수 있으므로 넣지 않는다.
+    // 병합한 뒤 기준 branch의 CI가 깨진 PR도 넣는다. 스스로 병합해 자동 병합까지 멈춘 것은 그 프로젝트의 줄이 이미 알린다(projects).
     private fun reviews(workspace: WorkspaceId?): String =
         """
-        pull_request p join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id left join auto_merge progress on progress.task_id = t.id
-         where p.state = 'OPEN' and (p.ci_status is null or p.ci_status <> 'RUNNING') and ${ProjectSql.active("t", workspace)}
-           and ${if (workspace == null) "true" else "t.project_id in (${ProjectSql.READY_IDS})"}
-           and not coalesce(progress.status = 'MERGED', false)
+        (select task_id from pull_request where state = 'OPEN' union select task_id from pull_request where after_status = 'FAILED' and after_next_check_at is not null) candidate
+          join pull_request p on p.task_id = candidate.task_id join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id left join auto_merge progress on progress.task_id = t.id
+         where ${ProjectSql.active("t", workspace)} and ${if (workspace == null) "true" else "t.project_id in (${ProjectSql.READY_IDS})"}
+           and ((${PullRequestSql.BROKEN_BASE} and not (progress.after_status is not null and rule.halted_reason is not null))
+           or (p.state = 'OPEN' and (p.ci_status is null or p.ci_status <> 'RUNNING') and not coalesce(progress.status = 'MERGED', false)
            and (t.status = 'CANCELED' or (t.status = 'PR_OPENED' and (not coalesce(rule.enabled, false) or (rule.goal_only and t.goal_id is null) or p.ci_status = 'FAILED'
              or progress.status = 'HELD' or progress.reason = '${AutoMergeState.BASE_FAILED}'
-             or greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour)))
+             or greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour)))))
         """
 
     // 막은 때와 자동 병합을 멈춘 때는 마지막으로 그렇게 한 기록에서 찾는다. 규칙의 updated_at은 멈춘 뒤에 사람이 규칙을 저장해도 바뀐다.
