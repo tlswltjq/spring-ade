@@ -1,0 +1,490 @@
+package com.ade.application
+
+import com.ade.FakeAgentRunner
+import com.ade.FakeCheckRunner
+import com.ade.FakeCiRuns
+import com.ade.FakePullRequestComments
+import com.ade.FakePullRequests
+import com.ade.FakeWorkerConfiguration
+import com.ade.FakeWorkspaceManager
+import com.ade.MySqlTestConfiguration
+import com.ade.TestLogin
+import com.ade.TestProjects
+import com.ade.domain.AgentJob
+import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentProfile
+import com.ade.domain.AgentReader
+import com.ade.domain.AgentResult
+import com.ade.domain.AutoMergePolicy
+import com.ade.domain.ChangedFile
+import com.ade.domain.CiStatus
+import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeMethod
+import com.ade.domain.MergeResult
+import com.ade.domain.Mergeability
+import com.ade.domain.Project
+import com.ade.domain.ProjectBlocker
+import com.ade.domain.ProjectCatalog
+import com.ade.domain.ProjectChangedException
+import com.ade.domain.ProjectNotFoundException
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
+import com.ade.domain.Remark
+import com.ade.domain.SettingsRejectedException
+import com.ade.domain.TaskId
+import com.ade.domain.TaskOrder
+import com.ade.domain.TaskSubmitter
+import com.ade.domain.Viewer
+import com.ade.testAgent
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
+
+// 연 PR을 규칙에 따라 리뷰하고 병합하는 일. agent와 GitHub는 가짜다.
+@Tag("db")
+@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
+@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+class AutoMergeTest(
+    @param:Autowired private val testProjects: TestProjects,
+    @param:Autowired private val projectCatalog: ProjectCatalog,
+    @param:Autowired private val projectBlocker: ProjectBlocker,
+    @param:Autowired private val taskSubmitter: TaskSubmitter,
+    @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val agentReader: AgentReader,
+    @param:Autowired private val saveAutoMerge: SaveAutoMerge,
+    @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
+    @param:Autowired private val getAutoMerge: GetAutoMerge,
+    @param:Autowired private val getTask: GetTask,
+    @param:Autowired private val cancelTask: CancelTask,
+    @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val runNextTask: RunNextTask,
+    @param:Autowired private val trackPullRequests: TrackPullRequests,
+    @param:Autowired private val sendReplies: SendReplies,
+    @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val agentRunner: FakeAgentRunner,
+    @param:Autowired private val checkRunner: FakeCheckRunner,
+    @param:Autowired private val workspaceManager: FakeWorkspaceManager,
+    @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val ciRuns: FakeCiRuns,
+    @param:Autowired private val comments: FakePullRequestComments,
+    @param:Autowired private val jdbcClient: JdbcClient,
+) {
+    private val viewer: Viewer = testProjects.viewer()
+
+    // PR의 번호마다 지금의 마지막 commit과, 사람이 마지막으로 바꾼 때.
+    private val heads: MutableMap<Int, String> = mutableMapOf()
+    private val changedAt: MutableMap<Int, Instant> = mutableMapOf()
+    private val opened = AtomicInteger()
+    private val prompts: MutableList<String> = mutableListOf()
+
+    // 같은 DB를 쓰는 다른 테스트가 작업을 지울 수 있게 한다.
+    @AfterEach
+    fun forget() {
+        jdbcClient.sql("delete from auto_merge").update()
+    }
+
+    @BeforeEach
+    fun clean() {
+        listOf("auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task")
+            .forEach { jdbcClient.sql("delete from $it").update() }
+        jdbcClient.sql("update project set state = 'ARCHIVED'").update()
+        agentRunner.reset()
+        checkRunner.reset()
+        workspaceManager.reset()
+        pullRequests.reset()
+        ciRuns.reset()
+        comments.reset()
+        listOf(AUTHOR, REVIEWER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
+        pullRequests.read = { number -> snapshot(number) }
+        pullRequests.merge = { number -> heads[number] = "merged"; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        ciRuns.status = { CiStatus.PASSED }
+        answer("무엇을 바꿨다.\nVERDICT: MERGE")
+    }
+
+    @Test
+    @DisplayName("켜면 CI를 통과한 PR을 다른 에이전트가 리뷰하고, 그 commit을 병합하고, 기다리던 다음 작업을 시작한다")
+    fun reviewsAndMerges() {
+        val project: Project = turnOn()
+        val first: TaskId = submit(project, issue = 1)
+        val next: TaskId = submit(project, issue = 2, after = first)
+        runNextTask.execute()
+        track()
+
+        assertEquals("QUEUED", status(first))
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        runNextTask.execute()
+        assertEquals("PR_OPENED", status(first))
+        // 리뷰는 검증하지도 push하지도 않는다. 코드를 쓴 agent의 말은 넘기지 않는다.
+        assertEquals(1, checkRunner.ran.size)
+        assertTrue("+new" in prompts.last() && "VERDICT: MERGE" in prompts.last())
+        assertFalse("고쳤다" in prompts.last(), prompts.last())
+        assertEquals(listOf(AUTHOR, REVIEWER), rows("select agent_name from task_attempt order by started_at"))
+
+        track()
+        assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.merged)
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(first))
+        track()
+        sendReplies.execute()
+        assertTrue(comments.written.any { "`$REVIEWER`의 리뷰를 통과해 병합했다" in it && "무엇을 바꿨다." in it }, comments.written.toString())
+        runNextTask.execute()
+        assertEquals("PR_OPENED", status(next))
+        assertEquals("2 PR", rows("select concat(count(*), ' PR') from pull_request").single())
+    }
+
+    @Test
+    @DisplayName("켜지 않았으면 아무것도 하지 않는다. 끄면 리뷰를 통과한 PR도 병합하지 않는다")
+    fun doesNothingWhenOff() {
+        val project: Project = testProjects.create(viewer)
+        val task: TaskId = open(project, issue = 1)
+        track(3)
+        assertEquals("PR_OPENED", status(task))
+        assertNull(getTask.execute(task, viewer).autoMerge)
+        assertEquals(1, agentRunner.ran.size)
+
+        turnOn(project)
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("APPROVED"), rows("select result from task_fix"))
+        assertFalse(turnOffAutoMerge.execute(viewer, project.id).enabled)
+        track(3)
+
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        assertNull(getTask.execute(task, viewer).autoMerge)
+    }
+
+    @Test
+    @DisplayName("규칙에 어긋난 PR은 AI를 쓰지 않고 이유를 한 번만 적어 사람에게 넘긴다. 규칙을 고치면 다시 본다")
+    fun holdsByRules() {
+        val project: Project = turnOn()
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
+        val task: TaskId = open(project, issue = 1)
+        track(4)
+        sendReplies.execute()
+
+        assertEquals("HELD 사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`", autoMerge(task))
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals(1, comments.written.count { "스스로 병합하지 않고 사람에게 넘긴다" in it })
+
+        save(project, paths = emptyList())
+        track()
+        assertEquals("QUEUED", status(task))
+    }
+
+    @Test
+    @DisplayName("리뷰가 걱정하면 이유와 함께 넘기고, 같은 commit을 다시 리뷰하지 않는다. commit이 바뀌면 새로 리뷰한다")
+    fun holdsByReview() {
+        answer("동시에 부르면 틀린다.\nVERDICT: HOLD")
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+        assertTrue(comments.written.single { "넘긴다" in it }.contains("동시에 부르면 틀린다."))
+        assertEquals(2, agentRunner.ran.size)
+
+        push(1)
+        answer("고쳐졌다.\nVERDICT: MERGE")
+        track(2)
+        runNextTask.execute()
+        track()
+        assertEquals(listOf("1 ${commit(1, 2)}"), pullRequests.merged)
+        assertEquals(listOf("HELD", "APPROVED"), rows("select result from task_fix order by fix_number"))
+    }
+
+    @Test
+    @DisplayName("리뷰하던 agent가 실패하면 작업은 실패로 두지 않고 PR을 사람에게 넘긴다")
+    fun holdsWhenReviewFails() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        assertEquals("PR_OPENED https://github.com/octo/sample/pull/1", rows("select concat(status, ' ', pr_url) from task").single())
+        track(2)
+
+        assertTrue(autoMerge(task).startsWith("HELD 리뷰한 에이전트"), autoMerge(task))
+        assertTrue("모델이 답하지 않았다" in rows("select report from task_fix").single())
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰하는 중에 서버가 꺼졌으면 다시 켠 뒤 같은 commit을 리뷰한다")
+    fun resumesReview() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        jdbcClient.sql("update task set status = 'RUNNING' where id = ?").param(task.value).update()
+        recoverInterruptedTasks.execute()
+        runNextTask.execute()
+        track()
+
+        assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("기준 branch가 앞서 나갔으면 먼저 합치고, 합친 commit에서 CI를 다시 기다려 리뷰한다")
+    fun updatesBranch() {
+        pullRequests.behind = { if (it == commit(1, 1)) 2 else 0 }
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.updated)
+        assertEquals(1, agentRunner.ran.size)
+
+        push(1)
+        ciRuns.status = { if (it == commit(1, 2)) CiStatus.RUNNING else CiStatus.PASSED }
+        track(2)
+        assertTrue(autoMerge(task).startsWith("ACTIVE CI가 끝나기를"), autoMerge(task))
+        ciRuns.status = { CiStatus.PASSED }
+        track(2)
+        runNextTask.execute()
+        track()
+        assertEquals(listOf("1 ${commit(1, 2)}"), pullRequests.merged)
+
+        val refused: TaskId = open(turnOn(), issue = 1)
+        pullRequests.behind = { 1 }
+        pullRequests.refuseUpdate = "merge conflict between base and head"
+        track()
+        assertEquals("HELD 기준 branch를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
+    }
+
+    @Test
+    @DisplayName("한 프로젝트에서는 하나씩 병합하고, 앞의 PR을 사람에게 넘기면 다음 것이 이어 간다. 다른 프로젝트는 기다리지 않는다")
+    fun mergesOneByOne() {
+        val project: Project = turnOn()
+        val tasks: List<TaskId> = listOf(open(project, issue = 1), open(project, issue = 2))
+        val other: TaskId = open(turnOn(), issue = 1)
+        track()
+        assertEquals(1, tasks.count { status(it) == "QUEUED" })
+        assertEquals("QUEUED", status(other))
+        val waiting: TaskId = tasks.single { status(it) == "PR_OPENED" }
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(waiting))
+
+        answer("걱정된다.\nVERDICT: HOLD")
+        repeat(2) { runNextTask.execute() }
+        track(2)
+        assertEquals("QUEUED", status(waiting))
+    }
+
+    @Test
+    @DisplayName("사람의 손이 닿았거나 지금 병합할 수 없는 PR은 넘기거나 기다린다")
+    fun leavesToPerson() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        fun expect(expected: String, change: () -> Unit) {
+            change()
+            changedAt[1] = Instant.now()
+            track(2)
+            assertTrue(autoMerge(task).startsWith(expected), "$expected: ${autoMerge(task)}")
+            assertEquals("PR_OPENED", status(task))
+            pullRequests.read = { snapshot(it) }
+        }
+
+        expect("HELD 초안") { pullRequests.read = { snapshot(it, isDraft = true) } }
+        expect("HELD PR의 기준 branch") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
+        expect("HELD 기준 branch와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
+        expect("WAITING 다른 검사") { pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) } }
+        expect("HELD 저장소의 보호 규칙") {
+            jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
+            pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) }
+        }
+        expect("HELD 사람이 남긴 의견이 있습니다: https://github.com/octo/x/pull/1#issuecomment-1") {
+            comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이름이 어색하다", FakePullRequests.OPENED_AT)
+        }
+        comments.remarks.clear()
+        expect("ACTIVE 기준 branch의 CI가 실패") { ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED } }
+        expect("HELD CI가 취소") { ciRuns.status = { CiStatus.STOPPED } }
+        expect("HELD CI가 돌지 않습니다") {
+            ciRuns.status = { null }
+            jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
+        }
+        ciRuns.status = { CiStatus.PASSED }
+        expect("HELD 사람이 commit을 더했습니다") {
+            pullRequests.personCommits = 1
+            push(1)
+        }
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
+    fun refusesToReview() {
+        val project: Project = testProjects.create(viewer)
+        val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, null)).task.id
+        runNextTask.execute()
+        turnOn(project)
+        track(2)
+        assertEquals("HELD 리뷰할 에이전트($REVIEWER)가 이 PR의 코드를 썼습니다.", autoMerge(written))
+
+        val spent: TaskId = open(project, issue = 2)
+        jdbcClient.sql("insert into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 0, 0, 6 from task_attempt where task_id = ?").param(spent.value).update()
+        track(2)
+        assertTrue(autoMerge(spent).startsWith("HELD ") && "리뷰를 시작하지 않습니다" in autoMerge(spent), autoMerge(spent))
+    }
+
+    @Test
+    @DisplayName("병합을 시키고 답을 받지 못했으면 다시 읽어, 병합됐으면 서버가 한 것으로 적고 아니면 다시 한다")
+    fun confirmsUnknownMerge() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+        val sent: Int = pullRequests.merged.size
+        track()
+        assertTrue(pullRequests.merged.size > sent)
+
+        heads[1] = "merged"
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { "리뷰를 통과해 병합했다" in it })
+    }
+
+    @Test
+    @DisplayName("GitHub가 거절하면 넘기고, 그사이 바뀌었다고 하면 다시 본다. 막힌 프로젝트의 PR은 병합하지 않는다")
+    fun handlesRefusal() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        pullRequests.merge = { MergeResult.Moved }
+        track()
+        assertTrue(autoMerge(task).startsWith("ACTIVE 그사이"), autoMerge(task))
+        pullRequests.merge = { MergeResult.Refused("Merge commits are not allowed on this repository.") }
+        track()
+        assertEquals("HELD GitHub가 병합을 거절했습니다(Merge commits are not allowed on this repository.).", autoMerge(task))
+
+        val sent: Int = pullRequests.merged.size
+        projectBlocker.block(project.id, "설치를 지웠다")
+        changedAt[1] = Instant.now()
+        track(2)
+        assertEquals(sent, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("리뷰를 취소하면 취소한 작업으로 두고, 다시 맡기면 다시 리뷰한다")
+    fun cancelsReview() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        agentRunner.behavior = {
+            cancelTask.execute(task, viewer)
+            AgentResult(AgentOutcome.CANCELED)
+        }
+        runNextTask.execute()
+        track(2)
+        assertEquals("CANCELED", status(task))
+
+        answer("무엇을 바꿨다.\nVERDICT: MERGE")
+        retryTask.execute(task, viewer)
+        repeat(2) { track(); runNextTask.execute() }
+        track()
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("규칙은 화면을 연 뒤에 바뀌지 않았을 때만 저장한다. 코드를 쓰는 에이전트는 리뷰를 맡지 못하고, 남의 프로젝트는 보이지 않는다")
+    fun savesPolicy() {
+        val project: Project = testProjects.create(viewer)
+        assertEquals("0 false", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled" })
+        listOf(AUTHOR, "nobody").forEach { reviewer ->
+            assertThrows(SettingsRejectedException::class.java, { saveAutoMerge.execute(viewer, project.id, policy(reviewer = reviewer)) }, "$reviewer")
+        }
+        assertThrows(SettingsRejectedException::class.java) { saveAutoMerge.execute(viewer, project.id, policy(maxFiles = 0)) }
+
+        assertEquals(1, saveAutoMerge.execute(viewer, project.id, policy()).version)
+        assertThrows(ProjectChangedException::class.java) { saveAutoMerge.execute(viewer, project.id, policy()) }
+        assertEquals(2, turnOffAutoMerge.execute(viewer, project.id).version)
+        assertEquals("2 false reviewer 10", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled ${this.reviewer} $maxFiles" })
+        assertEquals(listOf("AUTO_MERGE_ON", "AUTO_MERGE_OFF"), rows("select action from project_audit where project_id = '${project.id.value}' and action like 'AUTO%' order by id"))
+
+        val stranger: Viewer = testProjects.viewer()
+        assertThrows(ProjectNotFoundException::class.java) { getAutoMerge.execute(stranger, project.id) }
+        assertThrows(ProjectNotFoundException::class.java) { saveAutoMerge.execute(stranger, project.id, policy()) }
+        assertThrows(ProjectNotFoundException::class.java) { turnOffAutoMerge.execute(stranger, project.id) }
+    }
+
+    @Test
+    @DisplayName("리뷰할 에이전트를 고르지 않고 켜면 코드를 쓰는 에이전트를 본떠 읽기만 하는 것을 만든다. 이미 있으면 그대로 쓴다")
+    fun preparesReviewer() {
+        jdbcClient.sql("delete from agent_version where agent_name = 'merge-reviewer'").update()
+        assertEquals("merge-reviewer", saveAutoMerge.execute(viewer, testProjects.create(viewer).id, policy(reviewer = null)).reviewer)
+        val reviewer: AgentProfile = agentReader.readVersions("merge-reviewer").single().profile
+        assertEquals("some-model null", "${reviewer.model} ${reviewer.fallback}")
+        assertFalse(reviewer.allowedTools.any { it.startsWith("Edit") || it.startsWith("Write") })
+
+        registerAgent.execute(reviewer.copy(model = "other-model"))
+        saveAutoMerge.execute(viewer, testProjects.create(viewer).id, policy(reviewer = null))
+        assertEquals(2, agentReader.readVersions("merge-reviewer").size)
+    }
+
+    private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
+
+    private fun save(project: Project, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
+        saveAutoMerge.execute(viewer, project.id, policy(paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
+    }
+
+    private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0) =
+        AutoMergePolicy(enabled = true, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version)
+
+    private fun submit(project: Project, issue: Int, after: TaskId? = null): TaskId =
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, AUTHOR, after)).task.id
+
+    // 작업을 맡겨 PR까지 연다.
+    private fun open(project: Project, issue: Int): TaskId = submit(project, issue).also { runNextTask.execute() }
+
+    // 리뷰를 맡은 agent의 답. 코드를 쓰는 agent는 늘 "고쳤다"고 한다.
+    private fun answer(review: String) {
+        agentRunner.behavior = { job: AgentJob ->
+            prompts += job.prompt
+            val isReview: Boolean = "VERDICT" in job.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = if (isReview) review else "고쳤다", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+    }
+
+    // 바뀐 CI와 commit은 처음 본 뒤 한 번 더 보아야 움직인다. 처음 읽은 때부터 2번 본다.
+    private fun track(times: Int = 1) = repeat(times + 1) { trackPullRequests.execute() }
+
+    private fun push(number: Int) {
+        heads[number] = commit(number, 2)
+        changedAt[number] = Instant.now()
+    }
+
+    private fun commit(number: Int, version: Int): String = "$number$version".padEnd(40, 'a')
+
+    private fun snapshot(number: Int, isDraft: Boolean = false, baseBranch: String = "main", conflicted: Boolean = false, mergeability: Mergeability = Mergeability.READY): PullRequestSnapshot {
+        val merged: Boolean = heads.getValue(number) == "merged"
+        val updated: Instant = changedAt[number] ?: FakePullRequests.OPENED_AT
+        return PullRequestSnapshot(
+            if (merged) PullRequestState.MERGED else PullRequestState.OPEN, if (merged) commit(number, 1) else heads.getValue(number), FakePullRequests.OPENED_AT, if (merged) updated else null, updated,
+            conflicted, isDraft, baseBranch, mergeability, mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { merged },
+        )
+    }
+
+    private fun status(id: TaskId): String = rows("select status from task where id = '${id.value}'").single()
+
+    private fun autoMerge(id: TaskId): String = checkNotNull(getTask.execute(id, viewer).autoMerge).let { "${it.status} ${it.reason ?: it.mergeCommit}" }
+
+    private fun rows(sql: String): List<String> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull()
+
+    companion object {
+        private const val AUTHOR = "kotlin-backend"
+        private const val REVIEWER = "reviewer"
+    }
+}

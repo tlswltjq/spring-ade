@@ -51,10 +51,11 @@ class TaskClaimer(
         // 자원이 없는 에이전트. 같은 에이전트의 뒤의 작업은 보지 않는다.
         val waiting: MutableSet<String?> = mutableSetOf()
         for (task: Task in taskRepository.findReady()) {
-            if (task.agentName in waiting && task.id !in resumable) continue
+            val agentName: String? = agentReader.findReviewer(task) ?: task.agentName
+            if (agentName in waiting && task.id !in resumable) continue
             when (val claim: Claim = tryClaim(task.id)) {
                 is Claim.Claimed -> return claim.task
-                Claim.NoResource -> waiting += task.agentName
+                Claim.NoResource -> waiting += agentName
                 Claim.Skipped -> {}
             }
         }

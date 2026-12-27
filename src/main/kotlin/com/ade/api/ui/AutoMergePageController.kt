@@ -1,0 +1,80 @@
+package com.ade.api.ui
+
+import com.ade.ConditionalOnAppMode
+import com.ade.application.GetAutoMerge
+import com.ade.application.GetDefaultAgents
+import com.ade.application.GetProjectSetup
+import com.ade.application.SaveAutoMerge
+import com.ade.application.TurnOffAutoMerge
+import com.ade.domain.AutoMergePolicy
+import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectId
+import com.ade.domain.ProjectSetup
+import com.ade.domain.Viewer
+import jakarta.servlet.http.HttpServletResponse
+import org.springframework.stereotype.Controller
+import org.springframework.ui.Model
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
+
+// 어떤 PR을 스스로 병합할지 정하고 바로 끄는 화면.
+@Controller
+@ConditionalOnAppMode
+class AutoMergePageController(
+    private val getProjectSetup: GetProjectSetup,
+    private val getDefaultAgents: GetDefaultAgents,
+    private val getAutoMerge: GetAutoMerge,
+    private val saveAutoMerge: SaveAutoMerge,
+    private val turnOffAutoMerge: TurnOffAutoMerge,
+    private val gitHubSite: GitHubSite,
+) {
+    @GetMapping("/ui/projects/{id}/auto-merge")
+    fun show(viewer: Viewer, @PathVariable id: String, model: Model): String = show(viewer, id, form = null, error = null, model)
+
+    // 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
+    @PostMapping("/ui/projects/{id}/auto-merge")
+    fun save(
+        viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam enabled: Boolean, @RequestParam reviewer: String, @RequestParam method: String,
+        @RequestParam maxFiles: String, @RequestParam maxLines: String, @RequestParam protectedPaths: String, response: HttpServletResponse, model: Model,
+    ): String {
+        val form = AutoMergeForm(enabled, reviewer, method, maxFiles, maxLines, protectedPaths)
+        return try {
+            saveAutoMerge.execute(viewer, ProjectId(id), form.toPolicy(version))
+            DONE
+        } catch (e: RuntimeException) {
+            response.status = ProjectRejection.codeOf(e).status.value()
+            show(viewer, id, form, ProjectRejection.messageOf(e), model)
+        }
+    }
+
+    // 고를 것 없이 지금의 규칙으로 켠다. 처음이면 기본값이다.
+    @PostMapping("/ui/projects/{id}/auto-merge/on")
+    fun turnOn(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, response: HttpServletResponse, model: Model): String = try {
+        val policy: AutoMergePolicy = with(getAutoMerge.execute(viewer, ProjectId(id))) { AutoMergePolicy(enabled = true, reviewer, method, maxFiles, maxLines, protectedPaths, version) }
+        saveAutoMerge.execute(viewer, ProjectId(id), policy)
+        DONE
+    } catch (e: RuntimeException) {
+        response.status = ProjectRejection.codeOf(e).status.value()
+        show(viewer, id, form = null, ProjectRejection.messageOf(e), model)
+    }
+
+    @PostMapping("/ui/projects/{id}/auto-merge/off")
+    fun turnOff(viewer: Viewer, @PathVariable id: String): String {
+        turnOffAutoMerge.execute(viewer, ProjectId(id))
+        return DONE
+    }
+
+    private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {
+        val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
+        val author: String? = setup.active?.settings?.agent ?: getDefaultAgents.execute().taskFor(setup.project.repository.name)
+        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, gitHubSite))
+        model.addAttribute("error", error)
+        return "ui/project-auto-merge"
+    }
+
+    companion object {
+        private const val DONE = "redirect:/ui/projects/{id}/auto-merge"
+    }
+}

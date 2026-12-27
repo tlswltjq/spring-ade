@@ -24,7 +24,7 @@ class CiFixStarter(
         // 그만둔 것은 고친 것이 아니다. 백업에서 되살릴 때 그만둔 것은 commit이 그대로다.
         if (fixes.any { it.result != FixResult.DROPPED && it.cause is FixCause.CiFailure && it.headCommit == failedCommit }) return
         // 사람이 새로 시킨 일 때문에 실패할 수 있어 그 뒤부터 다시 센다.
-        if (fixes.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
+        if (fixes.filter { it.cause !is FixCause.MergeReview }.takeLastWhile { it.cause is FixCause.CiFailure }.size >= policy.maxFixes) return
 
         if (missingLogs.isRecent(task.id, failedCommit)) return
         val jobs: List<FailedJob> = ciRuns.findFailedJobs(task.repository, failedCommit)

@@ -45,4 +45,21 @@ class PullRequestSnapshot(
     val updatedAt: Instant,
     // 기준 branch와 충돌하는지. GitHub가 아직 계산하지 않았으면 null이다. 조금 뒤에 읽으면 있다.
     val conflicted: Boolean? = null,
+    val isDraft: Boolean = false,
+    // PR을 보낸 기준 branch. 사람이 바꿀 수 있다.
+    val baseBranch: String? = null,
+    val mergeability: Mergeability = Mergeability.UNKNOWN,
+    // 병합했으면 기준 branch에 생긴 commit.
+    val mergeCommit: String? = null,
 )
+
+// 지금 병합할 수 있는지 GitHub가 본 것. 저장소의 보호 규칙까지 본다.
+enum class Mergeability {
+    READY,
+    // 보호 규칙이 막는다. 예: 사람의 승인이나 다른 검사가 필요하다.
+    BLOCKED,
+    // 병합할 수는 있지만 통과하지 못했거나 끝나지 않은 검사가 있다.
+    UNSTABLE,
+    // 아직 계산하지 않았다.
+    UNKNOWN,
+}

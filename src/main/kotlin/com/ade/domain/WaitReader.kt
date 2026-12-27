@@ -91,4 +91,6 @@ class TaskDetail(
     val pullRequest: PullRequest?,
     // 연 PR을 고친 기록. 번호 순서다.
     val fixes: List<TaskFix>,
+    // 자동 병합을 켠 프로젝트의 PR이거나 서버가 병합했으면 있다.
+    val autoMerge: AutoMergeState?,
 )

@@ -6,7 +6,9 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.AgentRuntime
+import com.ade.domain.BaseComparison
 import com.ade.domain.CancelSignal
+import com.ade.domain.ChangedFile
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
@@ -23,6 +25,9 @@ import com.ade.domain.IssueReader
 import com.ade.domain.Limited
 import com.ade.domain.LineMatch
 import com.ade.domain.MergeConflict
+import com.ade.domain.MergeMethod
+import com.ade.domain.MergeResult
+import com.ade.domain.Mergeability
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
@@ -155,6 +160,26 @@ class FakePullRequests : PullRequests {
     @Volatile
     var personCommits = 0
 
+    // PR의 번호마다 바뀐 파일.
+    @Volatile
+    lateinit var files: (Int) -> List<ChangedFile>
+
+    // PR의 commit이 기준 branch보다 뒤처진 commit의 수.
+    @Volatile
+    lateinit var behind: (String) -> Int
+
+    // 기준 branch를 합치게 한 PR의 번호와 commit. 거절할 이유가 있으면 refuseUpdate다.
+    val updated: MutableList<String> = CopyOnWriteArrayList()
+
+    @Volatile
+    var refuseUpdate: String? = null
+
+    // 병합을 시킨 PR의 번호와 commit.
+    val merged: MutableList<String> = CopyOnWriteArrayList()
+
+    @Volatile
+    lateinit var merge: (Int) -> MergeResult
+
     init {
         reset()
     }
@@ -162,8 +187,14 @@ class FakePullRequests : PullRequests {
     fun reset() {
         find = { null }
         open = { PR_URL }
-        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null, updatedAt = OPENED_AT) }
+        read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null, updatedAt = OPENED_AT, conflicted = false, baseBranch = "main", mergeability = Mergeability.READY) }
         personCommits = 0
+        files = { listOf(ChangedFile("src/Name.kt", previousPath = null, removed = false, lines = 2, patch = "@@ -1 +1 @@\n-old\n+new")) }
+        behind = { 0 }
+        updated.clear()
+        refuseUpdate = null
+        merged.clear()
+        merge = { MergeResult.Merged(MERGE_COMMIT) }
         bodies.clear()
     }
 
@@ -178,9 +209,25 @@ class FakePullRequests : PullRequests {
 
     override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = personCommits
 
+    override fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile> = files(number)
+
+    override fun compareToBase(repository: RepositoryRef, baseBranch: String, headCommit: String) = BaseComparison(BASE, behind(headCommit))
+
+    override fun updateBranch(repository: RepositoryRef, number: Int, headCommit: String): String? {
+        updated += "$number $headCommit"
+        return refuseUpdate
+    }
+
+    override fun merge(repository: RepositoryRef, number: Int, headCommit: String, method: MergeMethod, title: String, message: String): MergeResult {
+        merged += "$number $headCommit"
+        return merge.invoke(number)
+    }
+
     companion object {
         const val PR_URL = "https://github.com/octo/sample/pull/1"
         val HEAD: String = "a".repeat(40)
+        val BASE: String = "b".repeat(40)
+        val MERGE_COMMIT: String = "e".repeat(40)
         val OPENED_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
         private val CHECK = Regex("- `(.+)`에서 `(.+)`")
     }

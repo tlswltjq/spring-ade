@@ -1,0 +1,145 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 프로젝트의 자동 병합 규칙. 저장하면 바로 따른다. 프로젝트의 설정(ProjectRevision)과 달리 이미 연 PR도 지금의 규칙을 따른다.
+class AutoMergePolicy(
+    val enabled: Boolean,
+    // 병합하기 전에 리뷰할 에이전트. 켜져 있으면 있다.
+    val reviewer: String?,
+    val method: MergeMethod,
+    // 바뀐 파일과 줄이 이보다 많으면 사람에게 넘긴다.
+    val maxFiles: Int,
+    val maxLines: Int,
+    // 바뀌면 사람에게 넘길 파일의 모양(PathPattern).
+    val protectedPaths: List<String>,
+    // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다.
+    val version: Int,
+) {
+    companion object {
+        // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포를 건드리는 것이다.
+        val DEFAULT = AutoMergePolicy(
+            enabled = false, reviewer = null, MergeMethod.MERGE, maxFiles = 10, maxLines = 300,
+            protectedPaths = listOf(
+                "migration", "migrations", "*.sql",
+                "*auth*", "*login*", "*security*", "*permission*", "*secret*", "*.pem", ".env*",
+                "*payment*", "*billing*", "*refund*", "*settlement*",
+                "build.gradle*", "settings.gradle*", "gradle", "gradlew*", "gradle.properties", "pom.xml", "package.json", "*lock.json", "*.lock", "pnpm-lock.yaml", "requirements*.txt", "pyproject.toml", "go.mod",
+                "Dockerfile*", "*compose*.yml", "*compose*.yaml", "application*.yml", "application*.yaml", "application*.properties", "deploy", "*.tf",
+            ),
+            version = 0,
+        )
+    }
+}
+
+// 바뀐 파일만 보고 사람에게 넘길지 정한다. AI에 묻지 않는다.
+class AutoMergeRules(
+    private val policy: AutoMergePolicy,
+) {
+    // 넘길 이유. 규칙에 맞으면 null이다.
+    fun findProblem(files: List<ChangedFile>): String? {
+        val lines: Int = files.sumOf { it.lines }
+        val patterns: List<PathPattern> = (ALWAYS_PROTECTED + policy.protectedPaths).map { PathPattern(it) }
+        val touched: List<String> = files.filter { file -> listOfNotNull(file.path, file.previousPath).any { path -> patterns.any { it.matches(path) } } }.map { it.path }
+        // 이름만 바꾼 파일에는 바뀐 내용이 없는 것이 맞다.
+        val unreadable: List<String> = files.filter { it.patch == null && !(it.previousPath != null && it.lines == 0) }.map { it.path }
+        return when {
+            files.isEmpty() -> "바뀐 파일이 없습니다."
+            touched.isNotEmpty() -> "사람이 보기로 한 파일을 바꿨습니다: ${name(touched)}"
+            files.size > policy.maxFiles -> "바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다."
+            lines > policy.maxLines -> "바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다."
+            files.any { it.removed && isTest(it.path) } -> "테스트 파일을 지웠습니다: ${name(files.filter { it.removed && isTest(it.path) }.map { it.path })}"
+            files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 commit을 바꿨습니다."
+            unreadable.isNotEmpty() -> "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}"
+            files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH -> "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
+            else -> null
+        }
+    }
+
+    private fun isTest(path: String): Boolean = path.contains("test", ignoreCase = true) || path.contains("spec", ignoreCase = true)
+
+    private fun name(paths: List<String>): String = paths.joinToString(limit = MAX_NAMES) { "`${it.replace("`", "")}`" }
+
+    companion object {
+        // agent를 묶는 규칙과 CI, git의 설정. 설정으로 뺄 수 없다.
+        val ALWAYS_PROTECTED: List<String> = listOf(".github", ".claude", ".codex", "AGENTS.md", "CLAUDE.md", "CODEOWNERS", ".gitattributes", ".gitmodules", ".mcp.json")
+
+        private const val SUBMODULE = "Subproject commit "
+        private const val MAX_NAMES = 5
+
+        // 리뷰하는 agent의 prompt에 들어간다.
+        private const val MAX_PATCH_LENGTH = 100_000
+    }
+}
+
+// 파일의 모양. "/"가 없으면 경로의 어느 마디와도 견준다. 예: "*.sql", "migration"(그 이름의 폴더 아래 모두). 있으면 저장소의 처음부터 견준다. 예: "services/order"
+// "*"는 "/"가 아닌 글자, "**"는 모든 글자다. 대소문자를 가리지 않는다.
+class PathPattern(pattern: String) {
+    private val regex: Regex = run {
+        val body: String = TOKEN.replace(pattern.trim('/')) {
+            when (it.value) {
+                "**/" -> "(?:.*/)?"
+                "**" -> ".*"
+                "*" -> "[^/]*"
+                else -> Regex.escape(it.value)
+            }
+        }
+        Regex(if ('/' in pattern.trim('/')) "$body(?:/.*)?" else "(?:.*/)?$body(?:/.*)?", RegexOption.IGNORE_CASE)
+    }
+
+    fun matches(path: String): Boolean = regex.matches(path)
+
+    companion object {
+        private val TOKEN = Regex("""\*\*/|\*\*|\*|[^*]+""")
+    }
+}
+
+// PR 하나의 자동 병합이 어디까지 왔는지.
+class AutoMergeState(
+    val taskId: TaskId,
+    val status: AutoMergeStatus,
+    // 마지막으로 본 PR의 commit과 그것을 처음 본 때.
+    val headCommit: String,
+    val headSince: Instant,
+    // 왜 그 상태인지. 사람이 읽는다.
+    val reason: String?,
+    // PR에 마지막으로 알린 것.
+    val notified: String?,
+    val policyVersion: Int,
+    // MERGED일 때만 있다.
+    val mergeCommit: String?,
+    val updatedAt: Instant,
+)
+
+enum class AutoMergeStatus {
+    // CI나 앞의 PR을 기다린다.
+    WAITING,
+    // 이 프로젝트에서 지금 병합하려는 PR이다. 한 번에 하나다.
+    ACTIVE,
+    // 사람에게 넘겼다. 바뀐 것이 있으면 다시 본다.
+    HELD,
+    // GitHub에 병합을 시켰고 결과를 아직 모른다.
+    MERGING,
+    // 서버가 병합했다.
+    MERGED,
+}
+
+// 병합 전 리뷰의 답.
+class MergeVerdict(
+    val approved: Boolean,
+    // 답에서 마지막 줄을 뺀 것.
+    val report: String,
+) {
+    companion object {
+        const val APPROVED = "VERDICT: MERGE"
+        const val HELD = "VERDICT: HOLD"
+
+        // 마지막 줄이 정해 둔 글 그대로일 때만 병합한다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
+        fun read(response: String?): MergeVerdict {
+            val text: String = response.orEmpty().trimEnd()
+            val last: String = text.lines().last()
+            val report: String = if (last == APPROVED || last == HELD) text.dropLast(last.length).trimEnd() else text
+            return MergeVerdict(approved = last == APPROVED && report.isNotBlank(), report.ifBlank { "(리뷰한 글이 없다)" })
+        }
+    }
+}

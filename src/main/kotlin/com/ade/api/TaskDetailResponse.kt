@@ -25,6 +25,8 @@ class TaskDetailResponse(
     // 연 PR을 고친 기록.
     val fixes: List<FixResponse>,
     val attempts: List<AttemptResponse>,
+    // 자동 병합의 진행. 켜지 않았거나 아직 보지 않았으면 null이다.
+    val autoMerge: AutoMergeStateResponse?,
 ) {
     companion object {
         fun from(detail: TaskDetail) = TaskDetailResponse(
@@ -33,9 +35,19 @@ class TaskDetailResponse(
             detail.pullRequest?.let { PullRequestResponse.from(it) },
             detail.fixes.map { FixResponse.from(it) },
             detail.history.attempts.map { AttemptResponse.from(it) },
+            detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.updatedAt) },
         )
     }
 }
+
+class AutoMergeStateResponse(
+    // WAITING, ACTIVE, HELD, MERGING, MERGED 가운데 하나. HELD면 사람을 기다린다.
+    val status: String,
+    val reason: String?,
+    val headCommit: String,
+    val mergeCommit: String?,
+    val updatedAt: Instant,
+)
 
 // 서버가 1분마다 GitHub에서 읽은 것이다.
 class PullRequestResponse(
@@ -60,7 +72,7 @@ class PullRequestResponse(
 
 class FixResponse(
     val number: Int,
-    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW다.
+    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW, 서버가 병합하기 전에 한 리뷰면 MERGE_REVIEW다.
     val kind: String,
     // 고치기 시작한 commit.
     val headCommit: String,
@@ -69,6 +81,9 @@ class FixResponse(
     // 시킨 댓글의 주소와 쓴 사람. REVIEW일 때만 있다.
     val requestUrl: String?,
     val requestedBy: String?,
+    // 리뷰를 맡은 에이전트와 그 답. MERGE_REVIEW일 때만 있다. 답은 끝나야 있다.
+    val reviewer: String?,
+    val report: String?,
     val createdAt: Instant,
     // 아직 끝나지 않았거나 작업이 FAILED나 CANCELED로 끝났으면 null이다.
     val result: String?,
@@ -84,6 +99,8 @@ class FixResponse(
                 failedJobs = (fix.cause as? FixCause.CiFailure)?.jobs,
                 requestUrl = request?.url,
                 requestedBy = request?.author,
+                reviewer = (fix.cause as? FixCause.MergeReview)?.reviewer,
+                report = fix.report,
                 createdAt = fix.createdAt,
                 result = fix.result?.name,
                 finishedAt = fix.finishedAt,

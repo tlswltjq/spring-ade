@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.AgentRepository
+import com.ade.storage.TaskFixRepository
 import org.springframework.stereotype.Component
 
 // 등록한 에이전트를 읽는다.
@@ -8,6 +9,7 @@ import org.springframework.stereotype.Component
 class AgentReader(
     private val agentRepository: AgentRepository,
     private val projectCatalog: ProjectCatalog,
+    private val taskFixRepository: TaskFixRepository,
     // 설정한 기본 에이전트. 프로젝트의 설정에 적은 것이 이보다 먼저다.
     val defaults: DefaultAgents,
 ) {
@@ -39,14 +41,25 @@ class AgentReader(
 
     // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
     // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.
-    fun findAllFor(task: Task): List<RegisteredAgent> = nameOf(task)?.let { findChain(it) }.orEmpty()
+    // 병합 전 리뷰는 정해 둔 에이전트만 맡는다. fallback을 따라가면 코드를 쓴 에이전트가 자기 것을 리뷰할 수 있다.
+    fun findAllFor(task: Task): List<RegisteredAgent> {
+        val reviewer: String = findReviewer(task) ?: return nameOf(task)?.let { findChain(it) }.orEmpty()
+        return listOfNotNull(findForTask(reviewer))
+    }
+
+    // 지금 하는 일이 병합 전 리뷰면 그것을 맡을 에이전트의 이름. 아니면 null이다.
+    fun findReviewer(task: Task): String? =
+        if (task.fixNumber == 0) null else (taskFixRepository.findAll(task.id).find { it.number == task.fixNumber }?.cause as? FixCause.MergeReview)?.reviewer
+
+    // 작업을 맡는 에이전트의 마지막 버전. 등록되어 있지 않거나 작업을 맡지 않는 실행기면 null이다.
+    fun findForTask(name: String): RegisteredAgent? = agentRepository.findLatest(name)?.takeIf { it.profile.executor.work == AgentWork.TASK }
 
     // 그 이름부터 fallback을 따라간다. 등록할 때 막지만, 동시에 등록하면 돌고 도는 연결이 생길 수 있다. 본 이름이 다시 나오면 멈춘다.
     fun findChain(name: String): List<RegisteredAgent> {
         val chain: MutableMap<String, RegisteredAgent> = linkedMapOf()
         var next: String? = name
         while (next != null && next !in chain) {
-            val agent: RegisteredAgent = agentRepository.findLatest(next)?.takeIf { it.profile.executor.work == AgentWork.TASK } ?: break
+            val agent: RegisteredAgent = findForTask(next) ?: break
             chain[next] = agent
             next = agent.profile.fallback
         }
