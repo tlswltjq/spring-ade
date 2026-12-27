@@ -5,6 +5,14 @@
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+  <section id="recheck" class="box" aria-label="권한을 다시 확인한 결과" th:if="${recheck != null}">
+    <!--/*@thymesVar id="recheck" type="com.ade.api.ui.RecheckNotice"*/-->
+    <p><strong>권한을 다시 확인했습니다.</strong> <span th:if="${recheck.lines.isEmpty()}">바뀐 프로젝트가 없습니다.</span> <a id="close-recheck" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+    <ul class="choices" th:unless="${recheck.lines.isEmpty()}">
+      <li th:each="line : ${recheck.lines}"><span class="badge" th:classappend="|tone-${line.badge.tone}|" th:text="${line.badge.label}">Blocked</span> <a th:id="|recheck-${line.id}|" th:href="${line.href}" th:text="${line.name}">owner/name</a> <span th:text="${line.text}">무엇이 바뀌었는지</span></li>
+      <li th:if="${recheck.hidden > 0}" th:text="|외 ${recheck.hidden}개. Projects에서 모두 봅니다.|">외 3개</li>
+    </ul>
+  </section>
 
   <!--/* 지시 하나만 적으면 끝까지 한다. key가 같으면 두 번 눌러도 하나만 시작한다. */-->
   <section class="ask" th:if="${page.goalForm != null}">
@@ -49,7 +57,7 @@
     <h2>Next steps</h2>
     <ul class="steps">
       <li th:each="step, each : ${page.steps}">
-        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}" th:text="${step.detail}">설명</span></div>
+        <div><strong th:text="${step.text}">이슈를 골라 맡깁니다.</strong><span class="line" th:if="${step.detail != null}" th:text="${step.detail}">설명</span><span class="line" th:if="${step.note != null}" th:text="${step.note}">버튼을 누르면 어디까지 미치는지</span></div>
         <div class="actions">
           <a th:if="${step.link != null}" class="button" th:id="|step-${each.count}|" th:href="${step.link.href}" th:text="${step.link.label}">Issues</a>
           <form method="post" th:if="${step.button != null}" th:action="@{${step.button.action}}"><input type="hidden" name="version" th:value="${page.head.version}"><input type="hidden" name="revisionId" th:if="${step.button.revisionId != null}" th:value="${step.button.revisionId}"><button th:classappend="${step.button.primary} ? 'primary'" th:id="|step-${each.count}-button|" th:text="${step.button.label}">Resume</button></form>

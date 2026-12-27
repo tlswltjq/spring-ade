@@ -330,7 +330,7 @@ stateDiagram-v2
 - 확인하다가 서버가 멈추면 다시 켤 때 `INTERRUPTED`로 끝낸다. 다시 실행하지 않는다. 기다리던 것은 켠 뒤에 이어서 한다.
 - 확인은 작업의 자리와 상관없이 하나가 따로 돈다. container 하나의 memory(`ade.container.memory`)가 더 든다. 자원의 예산은 쓰지 않는다.
 - 확인의 작업 공간은 `<작업 폴더>/verifications/<확인 id>`다. 끝나면 지우고, 끊겨서 남은 것은 다음 확인이 지운다.
-- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 그 설치를 GitHub에 다시 맞춘 뒤(`InstallationSynchronizer`), 볼 수 있을 때만 푼다. 설치 전체를 맞추므로 같은 설치의 다른 프로젝트도 함께 막힌다.
+- 막힌 프로젝트는 권한을 되찾아도 저절로 풀지 않는다. 사람이 `recheck`를 부르면 `ProjectRechecker`가 그 설치를 GitHub에 다시 맞춘 뒤(`InstallationSynchronizer`), 볼 수 있을 때만 푼다. 설치 전체를 맞추므로 같은 설치의 다른 프로젝트도 함께 막힌다. 화면은 누르기 전에 그 범위를, 누른 뒤에 결과를 보여 준다(`RecheckReader`, [#241](https://github.com/tlswltjq/spring-ade/issues/241)). 결과는 따로 저장하지 않는다. 확인하는 동안 `project_audit`에 적은 기록의 범위를 주소(`rechecked`)에 두고, 보는 사람의 workspace에 있는 프로젝트의 것만 찾는다. 그래서 새로 고쳐도 남고, 주소를 고쳐도 남의 것은 나오지 않는다. 다른 workspace의 프로젝트가 함께 막힐 수 있어도 알리지 않는다.
 
 ## 코드의 배치
 

@@ -62,6 +62,7 @@ class ProjectOverviewPage(
                         "저장소를 볼 권한을 잃어 멈췄습니다. ${project.blockedReason.orEmpty()}".trim(),
                         "GitHub에서 App의 설치와 저장소의 권한을 되돌린 뒤 다시 확인합니다. " + if (project.activeRevisionId == null) "되찾으면 설정을 이어서 합니다." else "되찾으면 Paused가 되고, Resume을 눌러야 일을 맡습니다.",
                         StepLink("GitHub App settings", INSTALLATION), StepButton("Recheck access", "$base/recheck"),
+                        note = overview.recheckScope?.let { RecheckNotice.describe(it) },
                     ),
                 )
                 ProjectState.ARCHIVED -> listOf(NextStep("보관한 프로젝트입니다. 기록만 볼 수 있습니다.", "되살리면 설정을 다시 확인해야 일을 맡습니다.", button = StepButton("Restore", "$base/restore")))
@@ -144,6 +145,8 @@ class NextStep(
     val link: StepLink? = null,
     // 바로 상태를 바꾸는 버튼.
     val button: StepButton? = null,
+    // 버튼을 누르면 어디까지 미치는지.
+    val note: String? = null,
 )
 
 class StepLink(val label: String, val href: String)
