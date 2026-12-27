@@ -2,10 +2,10 @@ package com.ade.domain
 
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
+import com.ade.storage.isDeadlock
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
-import org.springframework.dao.CannotAcquireLockException
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -85,8 +85,8 @@ class ProjectMover(
         repeat(DEADLOCK_RETRIES) {
             try {
                 return runInTransaction(work)
-            } catch (e: CannotAcquireLockException) {
-                if (TransactionSynchronizationManager.isActualTransactionActive()) throw e
+            } catch (e: RuntimeException) {
+                if (TransactionSynchronizationManager.isActualTransactionActive() || !isDeadlock(e)) throw e
             }
         }
         return runInTransaction(work)

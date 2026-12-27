@@ -28,6 +28,8 @@ class AgentQuestion(
         private val CLOSING_LINE = Regex("""(?m)^[ \t]{0,20}+(?:`{3,}+|~{3,}+)[ \t]*+$""")
         private val MARK = Regex("`{3,}+|~{3,}+")
         private val CLOSING = Regex("""\s{0,20}+(?:`{3,}+|~{3,}+)""")
+        private val INLINE_MARK = Regex("`++")
+        private val FENCE_ONLY = Regex("""[ \t]*+`{3}""")
 
         // 목록이나 강조 안에 적은 것도 줄의 처음이다.
         private val LINE_START = Regex("""[\s*+\-.)0-9]*+""")
@@ -49,7 +51,7 @@ class AgentQuestion(
             }
             val tag: IntRange = tags.last()
             val lineEnd: Int = text.indexOf('\n', tag.last).let { if (it < 0) text.length else it }
-            val close: IntRange = MARK.find(text.substring(0, lineEnd), tag.last + 1)?.range ?: CLOSING_LINE.find(text, tag.last + 1)?.range ?: text.length..<text.length
+            val close: IntRange = MARK.findAll(text.substring(0, lineEnd), tag.last + 1).lastOrNull()?.range ?: CLOSING_LINE.find(text, tag.last + 1)?.range ?: text.length..<text.length
             val raw: String = text.substring(tag.last + 1, close.first).trim()
             val notes: String = notesOf(text, tag.first, close.last + 1)
             return AgentQuestion(InquiryContent.of(UNREADABLE, background = raw.ifEmpty { notes }), notes)
@@ -66,6 +68,7 @@ class AgentQuestion(
             val found: MutableList<IntRange> = mutableListOf()
             // 지금 들어 있는 code block의 여는 표시와, 그것을 열기 전까지 찾은 수.
             var opened: String? = null
+            var isDiff = false
             var foundBefore = 0
             var start = 0
             while (start < end) {
@@ -76,7 +79,9 @@ class AgentQuestion(
                 val rest: String = fence?.groupValues?.get(3).orEmpty()
                 val current: String? = opened
                 val couldClose: Boolean = mark != null && current != null && mark.first() == current.first() && mark.length >= current.length
-                val asking: List<IntRange> = TAG.findAll(line).map { it.range }.toList().takeLast(MAX_TAGS).filter { asks(text, line, it, lineEnd) }
+                // diff에서 더하거나 뺀 줄은 고친 파일의 글이다.
+                val isChangedLine: Boolean = current != null && isDiff && (line.startsWith("+") || line.startsWith("-"))
+                val asking: List<IntRange> = if (isChangedLine) emptyList() else TAG.findAll(line).map { it.range }.toList().takeLast(MAX_TAGS).filter { asks(text, line, it, lineEnd) }
                 when {
                     couldClose && rest.isBlank() && fence?.groupValues?.get(1).isNullOrBlank() -> {
                         if (lineEnd < end) while (found.size > foundBefore && wraps(current.orEmpty(), text, found.last())) found.removeLast()
@@ -87,11 +92,13 @@ class AgentQuestion(
                         // 앞의 code block을 닫지 않고 물은 것이다. 묻는 표시로 연 block을 닫을 때는 빼지 않는다.
                         if (mark != null && (current == null || couldClose)) {
                             opened = mark.takeIf { it.take(3) !in rest }
+                            isDiff = false
                             foundBefore = found.size
                         }
                     }
                     mark != null && current == null && !(mark.startsWith("`") && "`" in rest) -> {
                         opened = mark
+                        isDiff = rest.trim() == "diff"
                         foundBefore = found.size
                     }
                 }
@@ -106,13 +113,23 @@ class AgentQuestion(
         // 표시를 말하기만 한 것("```ade-question``` 블록은 쓰지 않았다")이면 아니다. 그것으로 멈추면 끝낸 일이 PR이 되지 못한다.
         private fun asks(text: String, line: String, tag: IntRange, lineEnd: Int): Boolean {
             val rest: String = line.substring(tag.last + 1).trim(' ', '\t', '*')
-            // 표시를 다시 `로 감싼 것은 말하는 것이다.
-            if (line.substring(0, tag.first).trimEnd().endsWith("`")) return false
-            if (rest.isEmpty() || rest.startsWith("{")) return true
+            val before: String = line.substring(0, tag.first).trimEnd()
+            // 표시를 다시 `로 감싼 것은 말하는 것이다. 앞의 `가 짝이 맞거나 앞의 block을 닫은 것이면 감싼 것이 아니다.
+            if (before.endsWith("`") && INLINE_MARK.findAll(before).count() % 2 == 1 && !FENCE_ONLY.matches(before)) return false
+            val isAtStart: Boolean = LINE_START.matches(before)
+            if (rest.startsWith("{") || (rest.isEmpty() && isAtStart)) return true
             if ("`" in rest) return false
-            // 질문을 여는 줄에 글로 적고 바로 닫았다.
-            if (LINE_START.matches(line.substring(0, tag.first)) && CLOSING.matchesAt(text, lineEnd)) return true
-            return text.substring(lineEnd, minOf(lineEnd + 100, text.length)).trimStart().startsWith("{")
+            if (text.substring(lineEnd, minOf(lineEnd + 100, text.length)).trimStart().startsWith("{")) return true
+            val body: String = textToClosing(text, lineEnd) ?: return false
+            // 여는 줄에 글로 물었으면 그 문단에서 닫아야 한다. 뒤에 나온 것은 다른 block일 수 있다.
+            return rest.isEmpty() || (isAtStart && (body.isBlank() || "\n\n" !in body))
+        }
+
+        // from부터 닫는 줄까지의 글. 그 앞에서 다른 block을 열었으면 null이다.
+        private fun textToClosing(text: String, from: Int): String? {
+            val mark: Int = MARK.find(text, from)?.range?.first ?: return null
+            val lineStart: Int = text.lastIndexOf('\n', mark) + 1
+            return if (lineStart > from && CLOSING_LINE.matchesAt(text, lineStart)) text.substring(from, lineStart) else null
         }
 
         // 표시 뒤에 처음 나오는 JSON object. 글 안에 든 괄호와 code block의 표시에 걸리지 않게 문자열을 가려 센다. 끝나지 않았으면 null이다.

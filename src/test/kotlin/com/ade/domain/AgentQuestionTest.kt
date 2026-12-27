@@ -50,6 +50,9 @@ class AgentQuestionTest {
             "물을 것이 없어 ```ade-question 은 쓰지 않았다.", "여는 줄을 ```` ```ade-question ```` 로 바꿨다", "```kotlin\nval OPEN = \"```ade-question\"\n```\n끝", "`val OPEN = \"```ade-question\"`를 지웠다",
             "- ````markdown\n  ${block(json).replace("\n", "\n  ")}\n  ````\n- 테스트를 통과했다.", "- ```sh\n  x\n  ```\n\n````markdown\n${block(json)}\n````\n\n끝",
             "한 줄로 적은 ` ```ade-question $json ``` ` 도 읽게 고쳤다.\n\n통과했다.",
+            "```ade-question 블록은 쓰지 않았다.\n\n```bash\n./gradlew test\n```\n\n모두 통과했다.", "- ```ade-question 읽는 코드를 고쳤다\n\n```bash\n./gradlew test\n```",
+            "이제 agent는 응답 끝에 ```ade-question\n블록을 붙여 묻는다.\n\n```bash\n./gradlew test\n```\n모두 통과했다.",
+            "```diff\n+${block(json).replace("\n", "\n+")}\n```\n\n통과했다.", "```diff\n- ${block(json).replace("\n", "\n- ")}\n```\n\n통과했다.",
             "| 파일 | 한 일 |\n|---|---|\n| a.kt | ```ade-question 을 찾는다 |", "> ````md\n> ${block(json).replace("\n", "\n> ")}\n> ````\n끝",
         ).forEach { assertNull(AgentQuestion.read(it, JsonMapper()), it) }
     }
@@ -72,7 +75,7 @@ class AgentQuestionTest {
         val length = 1_000_000
         listOf(
             "`".repeat(length), "~".repeat(length), "```" + " ".repeat(length), " ".repeat(length), "> ".repeat(length / 2), "\n".repeat(length), "```\nabc\n```\n".repeat(length / 12), "~~~\n".repeat(length / 4),
-            "```ade-question\n".repeat(length / 16), "```ade-question {".repeat(length / 17), "```ade-question\n{\n".repeat(length / 18), "~~~\n```ade-question\n~~~\nx\n".repeat(length / 26),
+            "```ade-question\n".repeat(length / 16), "```ade-question {".repeat(length / 17), "질문 ```ade-question\n".repeat(length / 19), "```ade-question 질문\n글\n".repeat(length / 21), "`a` ".repeat(length / 4) + "```ade-question", "```ade-question\n{\n".repeat(length / 18), "~~~\n```ade-question\n~~~\nx\n".repeat(length / 26),
         ).forEach { text ->
             assertTimeoutPreemptively(Duration.ofSeconds(5), { AgentQuestion.read(text, JsonMapper()) }, text.take(30))
         }
@@ -87,6 +90,8 @@ class AgentQuestionTest {
             "고쳤다\n> ```ade-question\n> $json\n> ```", "```ADE-QUESTION\n$json\n```", "```ade_question\n$json\n```", "```json ade-question\n$json\n```", "질문이다: ```ade-question\n$json\n```",
             "**```ade-question**\n$json\n```", "~~~\n로그\n```ade-question\n$json\n```", "````text\n로그\n```\n\n${block(json)}", "````markdown\n고쳤다\n${block(json)}\n````",
             "- ```kotlin\n  val a = 1\n  ```\n- ```ade-question\n  $json\n  ```\n\n답을 주면 이어 간다.", "로그: ```\nx\n```\n질문: ```ade-question\n$json\n```\n\n답을 주면 이어 간다.",
+            "저장소를 정해야 한다: `config.yml` ${block(json)}", "저장소를 정해야 한다: `config.yml` ```ade-question $json```", "```kotlin\nval a = 1\n``` ${block(json)}",
+            "```diff\n-a\n+b\n```\n- ```ade-question\n  $json\n  ```\n\n답을 주면 이어 간다.",
             "```ade-question $json\n```", "```ade-question\n${json.dropLast(1)}, \"etc\": \"```kotlin\\n```\"}\n```",
         ).forEach { assertEquals("지난 토큰을 어떻게 할까?", read(it).content.question, it) }
         assertEquals("고쳤다\n\n남았다", read("고쳤다\n```ade-question $json```\n남았다").notes)
@@ -109,6 +114,8 @@ class AgentQuestionTest {
         listOf("```ade-question 지난 토큰을 버릴까?\n```", "질문: ```ade-question\n지난 토큰을 버릴까?\n```", "```ade-question 지난 토큰을 버릴까?\n```\n끝").forEach {
             assertEquals("지난 토큰을 버릴까?", read("절반 했다.\n\n$it").content.background, it)
         }
+        assertEquals("무엇으로 할까?\n1. MySQL\n2. Postgres", read("절반 했다.\n```ade-question 무엇으로 할까?\n1. MySQL\n2. Postgres\n```\n끝").content.background)
+        assertEquals("""{"question": "블록(```)을 지울까 "둘"까?"}""", read("앞\n```ade-question {\"question\": \"블록(```)을 지울까 \"둘\"까?\"} ```\n뒤").content.background)
         val oneLine: AgentQuestion = read("앞\n```ade-question {\"question\": \"버릴까?\",}```\n중요한 뒤\n\n```kotlin\nval a = 1\n```")
         assertTrue("중요한 뒤" in oneLine.notes && "중요한 뒤" !in oneLine.content.background.orEmpty(), oneLine.notes)
         assertEquals("여기까지 했다", read("여기까지 했다\n${block("")}").content.background)

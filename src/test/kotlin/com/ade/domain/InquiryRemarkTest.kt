@@ -1,7 +1,9 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -101,6 +103,15 @@ class InquiryRemarkTest {
         assertEquals("Q12 option 2", describe(remark("/ade 2$quoted"), open))
         assertEquals("Q12 text 일주일만 둔다\n\n그 뒤에 버린다", describe(remark("/ade Q12 일주일만 둔다\n\n그 뒤에 버린다$quoted"), open))
         assertEquals("Q12 text > 1. 모두 버린다\n이것으로", describe(remark("/ade Q12\n> 1. 모두 버린다\n이것으로"), open))
+    }
+
+    @Test
+    @DisplayName("날짜와 시각이 끝없이 이어진 줄을 인용해 답해도 바로 읽는다")
+    fun readsLongQuote() {
+        listOf("On " + "2026-12-27 17:00 ".repeat(3500), "On " + "1111:11 ".repeat(7500)).forEach { line ->
+            assertTimeoutPreemptively(Duration.ofSeconds(5), { describe(remark("/ade Q12 본다\n> $line"), listOf(inquiry(12))) }, line.take(30))
+            assertTimeoutPreemptively(Duration.ofSeconds(5), { describe(remark("/ade Q12 본다\n$line\n> 글"), listOf(inquiry(12))) }, line.take(30))
+        }
     }
 
     @Test
