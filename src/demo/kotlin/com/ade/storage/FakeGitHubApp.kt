@@ -190,15 +190,21 @@ class FakeGitHubApp(
         fun commit(tree: String, message: String, vararg parents: String): String = run("commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), "-m", message)
         // 충돌하면 1로 끝난다.
         fun merged(branch: String): String? = git.runBounded(folder, "merge-tree", "--write-tree", "main", branch, maxBytes = 1_000_000, successCodes = setOf(0, 1)).takeIf { it.exitCode == 0 }?.text?.lines()?.first()
-        mergeableOf = { merged(it) != null }
-        mergeableStateOf = { if (merged(it) == null) "dirty" else "clean" }
+        // 기준 branch가 바뀌면 잠시 null이다. GitHub도 다시 계산하는 동안 그렇게 답한다.
+        var movedAt: Instant = Instant.EPOCH
+        fun isCalculating(): Boolean = Instant.now().isBefore(movedAt.plusMillis(800))
+        mergeableOf = { if (isCalculating()) null else merged(it) != null }
+        mergeableStateOf = { if (isCalculating()) "unknown" else if (merged(it) == null) "dirty" else "clean" }
         onUpdate = { branch ->
             val head: String = run("rev-parse", "refs/heads/$branch")
             merged(branch)?.let { run("update-ref", "refs/heads/$branch", commit(it, "Merge branch 'main'", head, "main"), head) }
         }
         onMerge = { branch, title ->
             val tree: String = run("merge-tree", "--write-tree", "main", branch).lines().first()
-            commit(tree, title.ifEmpty { "병합" }, "main", branch).also { run("update-ref", "refs/heads/main", it) }
+            commit(tree, title.ifEmpty { "병합" }, "main", branch).also {
+                run("update-ref", "refs/heads/main", it)
+                movedAt = Instant.now()
+            }
         }
     }
 

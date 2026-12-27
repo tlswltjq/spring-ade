@@ -274,6 +274,7 @@ class NowDetail(
             fun review(title: String, tone: String, next: String? = null) = NowDetail(title, tone, reasons, next, detail.link)
             return when {
                 hold != null -> review("PR을 직접 확인해 주세요", "review")
+                autoMerge?.reason == AutoMergeState.CONFLICT_WAITING && !detail.stale -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(detail.autoMerge), NOTHING_TO_DO, detail.link)
                 pullRequest.conflicted -> review("PR의 충돌을 풀어야 합니다", "critical")
                 pullRequest.ciStatus == CiStatus.FAILED -> review("PR의 CI가 실패했습니다", "critical", "ADE가 스스로 고치기를 시작하지 않으면 직접 고치거나, PR에 /ade 댓글을 써서 맡겨 주세요.")
                 pullRequest.ciStatus == CiStatus.STOPPED -> review("PR의 CI가 멈췄습니다", "warning", "취소됐거나 승인을 기다리는 검사가 있습니다. PR에서 확인해 주세요.")
