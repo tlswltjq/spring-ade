@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.InquiryRepository
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
@@ -30,6 +31,7 @@ class AutoMerger(
     private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
     private val taskFixReader: TaskFixReader,
+    private val inquiryRepository: InquiryRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val agentReader: AgentReader,
@@ -172,11 +174,14 @@ class AutoMerger(
         }
     }
 
-    // 사람이 의견을 남겼으면 읽고 판단하는 것도 사람이다. "/ade"로 시켜 이미 한 것까지는 끝난 대화다.
+    // 사람이 의견을 남겼으면 읽고 판단하는 것도 사람이다. "/ade"로 시켜 이미 한 것과 서버가 물어 받은 답까지는 끝난 대화다. 받지 않은 답은 남은 의견이다.
     private fun findRemark(candidate: Candidate, fixes: List<TaskFix>): Step.Hold? {
         val handled: Set<String> = fixes.filter { it.result != FixResult.DROPPED }.flatMap { (it.cause as? FixCause.ReviewRequest)?.remarks.orEmpty() }.map { Remark.keyOf(it) }.toSet()
-        val open: Remark = pullRequestComments.findAll(candidate.repository, candidate.number)
-            .firstOrNull { it.author.trusted && !it.isFromServer && it.key !in handled && !(it.isRequest && it.text.isEmpty()) } ?: return null
+        val remarks: List<Remark> = pullRequestComments.findAll(candidate.repository, candidate.number)
+        val inquiries: List<Inquiry> = inquiryRepository.findAll(candidate.repository, candidate.number)
+        val open: Remark = remarks.firstOrNull {
+            it.author.trusted && !it.isFromServer && it.key !in handled && !(it.isRequest && it.text.isEmpty()) && (InquiryRemark.of(it, inquiries) as? InquiryRemark.Closed)?.isSame != true
+        } ?: return null
         return Step.Hold("사람이 남긴 의견이 있습니다: ${open.url}")
     }
 

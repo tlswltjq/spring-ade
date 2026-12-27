@@ -14,6 +14,7 @@ class TaskPreparer(
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
     private val taskReader: TaskReader,
+    private val taskInquirer: TaskInquirer,
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
@@ -31,14 +32,15 @@ class TaskPreparer(
             fix != null -> fixGuard.requireOpen(claimed.task)
             !isPlan -> pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         }
-        val checkFailure: CheckFailure? = taskReader.readHistory(claimed.task.id).findCheckFailureBefore(claimed.attempt)
+        val history: TaskHistory = taskReader.readHistory(claimed.task.id)
+        val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
             fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task)
-            else -> promptWriter.write(claimed.task, fix, checkFailure)
+            else -> promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)
-        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = checkFailure?.workspaceKept == true)
+        val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
         val resolvesConflict: Boolean = fix?.cause is FixCause.Conflict

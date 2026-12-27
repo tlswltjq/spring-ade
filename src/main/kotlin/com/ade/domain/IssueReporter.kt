@@ -32,6 +32,10 @@ class IssueReporter(
 
     fun refused(repository: RepositoryRef, comment: PostedComment, reason: String) = append(repository, comment.issueNumber, pullRequestWriter.taskRefused(comment.remark.url, reason))
 
+    fun answerRefused(repository: RepositoryRef, comment: PostedComment, reason: String) = append(repository, comment.issueNumber, pullRequestWriter.answerRefused(comment.remark.url, reason))
+
+    fun answerNeeded(repository: RepositoryRef, comment: PostedComment, open: List<Inquiry>) = append(repository, comment.issueNumber, pullRequestWriter.answerNeeded(comment, open))
+
     // API로 맡긴 작업이면 하지 않는다.
     fun ended(task: Task) {
         if (issueRequestRepository.exists(task.id)) append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse))

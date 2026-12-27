@@ -167,6 +167,19 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("맡은 작업이 사람에게 물으면 답을 기다린다. 끝난 것으로 보고 다음 바퀴로 가지 않고, 멈추면 함께 취소한다")
+    fun waitsForAskedTask() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        jdbcClient.sql("update task set status = 'ASKED' where id = ?").param(taskOf(101)).update()
+        assertEquals(0, stepUntilWaiting())
+        assertEquals("ACTIVE 1", describe())
+        stopGoal.execute(viewer, project.id, goal.id)
+        assertEquals(listOf("CANCELED"), rows("select status from task where issue_number = 101"))
+    }
+
+    @Test
     @DisplayName("기다릴 것이 나올 때까지 한 번에 이어서 하고, 멈춘 프로젝트의 것은 그대로 둔다")
     fun advancesOnlyReadyProjects() {
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()

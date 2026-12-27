@@ -420,6 +420,9 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 앞의 시도가 고친 것을 이어받은 작업의 id.
     val keptChanges: MutableList<String> = CopyOnWriteArrayList()
 
+    // 기준 branch가 앞서갔어도 이어 쓰라고 한 작업의 id.
+    val movedBases: MutableList<String> = CopyOnWriteArrayList()
+
     // 실패한 검증이 남긴 것을 치울 때 할 일. 남겨 둘 파일을 받는다.
     @Volatile
     var onDiscard: (List<String>) -> Unit = {}
@@ -439,6 +442,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         remaining.clear()
         startedFrom.clear()
         keptChanges.clear()
+        movedBases.clear()
         changedFiles = listOf("auth/build.gradle.kts")
         push = { true }
         isPushed = false
@@ -451,9 +455,10 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     override fun isPushed(task: Task, fix: TaskFix): Boolean = isPushed
 
-    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace {
         fix?.let { startedFrom += it.headCommit }
         if (keepChanges && exists(task)) keptChanges += task.id.value
+        if (allowMovedBase) movedBases += task.id.value
         remaining += task.id.value
         return get(task)
     }

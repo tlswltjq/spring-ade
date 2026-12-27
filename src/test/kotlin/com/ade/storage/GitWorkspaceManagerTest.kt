@@ -189,6 +189,39 @@ class GitWorkspaceManagerTest(
     }
 
     @Test
+    @DisplayName("사람의 답을 기다리는 사이에 기준 branch가 앞서갔어도, 이어 쓰라고 하면 시작한 commit에서 이어 고친다")
+    fun keepsChangesOnMovedBase() {
+        val task: Task = task("tsk_1")
+        manager.prepare(task).directory.resolve("new.txt").writeText("새 파일")
+        commit("develop이 앞서갔다")
+
+        val kept: Workspace = manager.prepare(task, keepChanges = true, allowMovedBase = true)
+
+        assertEquals("새 파일", kept.directory.resolve("new.txt").readText())
+        assertEquals("?? new.txt\n", git.run(kept.directory, "--git-dir=${kept.gitDirectory}", "--work-tree=${kept.directory}", "status", "--porcelain"))
+        assertTrue(manager.push(task, "메시지"))
+        // 앞서간 것을 되돌리지 않는다.
+        assertEquals("new.txt", git.run(origin, "diff", "--name-only", "develop...${task.branchName}").trim())
+    }
+
+    @Test
+    @DisplayName("충돌을 풀다 물었으면 기준 branch가 앞서갔어도 풀던 것을 이어받는다. PR에 commit이 더해졌으면 그만둔다")
+    fun keepsConflictOnMovedBase() {
+        val task: Task = openPullRequest()
+        commit("develop에서 바꿨다")
+        val fix: TaskFix = reviewOf(task)
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("둘 다")
+        commit("develop이 또 앞서갔다")
+
+        val kept: Workspace = manager.prepare(task, fix, keepChanges = true, allowMovedBase = true)
+        assertEquals("둘 다", kept.directory.resolve("file.txt").readText())
+        assertTrue("Merge conflict in file.txt" in checkNotNull(manager.findConflict(task)).description)
+
+        commitTo(task.branchName, "person.txt", "사람의 commit")
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix, keepChanges = true, allowMovedBase = true) }
+    }
+
+    @Test
     @DisplayName("고친 것 말고는 되돌린다. 새로 생긴 파일과 폴더는 지우고, 바뀌거나 지워진 것은 되살린다")
     fun discardsChangesExcept() {
         listOf("*.txt", "gone.txt", "sub/deep.txt").forEach {

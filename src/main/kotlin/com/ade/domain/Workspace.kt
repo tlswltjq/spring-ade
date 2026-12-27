@@ -30,7 +30,8 @@ interface WorkspaceManager {
     // 사람이 시킨 것이고 PR이 기준 branch와 충돌하면, 둘을 합쳐 충돌한 곳을 표시한 채로 시작한다(findConflict).
     // 이때 PULL_REQUEST_BASE는 기준 branch의 최신 commit이고, PR의 마지막 commit은 branch PULL_REQUEST_HEAD다.
     // keepChanges면 남아 있는 작업 공간을 고친 것까지 그대로 쓴다. 시작할 commit이 그때와 다르거나 작업 공간이 없으면 새로 만든다.
-    fun prepare(task: Task, fix: TaskFix? = null, keepChanges: Boolean = false): Workspace
+    // allowMovedBase면 그사이 기준 branch가 앞서갔어도 시작한 commit에서 이어 쓴다. 사람의 답을 오래 기다린 때다.
+    fun prepare(task: Task, fix: TaskFix? = null, keepChanges: Boolean = false, allowMovedBase: Boolean = false): Workspace
 
     // 작업 공간이 남아 있는 작업.
     fun findAll(): List<TaskId>

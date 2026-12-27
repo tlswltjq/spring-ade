@@ -42,13 +42,14 @@ class GitWorkspaceManager(
     private val git: CommandLine = clones.git
     private val root: Path = workspaceRoot.path.toAbsolutePath().normalize()
 
-    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean): Workspace = clones.locking(task.repository) {
+    override fun prepare(task: Task, fix: TaskFix?, keepChanges: Boolean, allowMovedBase: Boolean): Workspace = clones.locking(task.repository) {
         val baseBranch: String = clones.fetch(task.repository, task.baseBranch)
         val clone: Path = clones.path(task.repository)
         val base: String = git.run(clone, "rev-parse", "$baseBranch^{commit}").trim()
         val head: String? = fix?.let { fetchPullRequest(task, it) }
         var leavesConflict = false
-        if (keepChanges && exists(task) && isStartedFrom(task, base, head)) {
+        val keptBase: String? = if (keepChanges && exists(task)) findKeptBase(task, base, head, allowMovedBase) else null
+        if (keptBase != null) {
             // agent가 바꿨을 수 있어 새로 만든다.
             FileSystemUtils.deleteRecursively(agentGitPath(task))
         } else {
@@ -59,12 +60,21 @@ class GitWorkspaceManager(
             clones.loggedInGit(task.repository).run(clone, "worktree", "add", "--no-track", "-b", task.branchName, worktreePath(task).toString(), if (merges) base else head ?: base)
             if (merges) leavesConflict = !merge(task, base, checkNotNull(head))
         }
-        createAgentGit(task, head, base)
+        createAgentGit(task, head, keptBase ?: base)
         Workspace(worktreePath(task), task.branchName, agentGitPath(task), leavesConflict)
     }
 
-    private fun isStartedFrom(task: Task, base: String, head: String?): Boolean =
-        findMerge(task)?.let { it.base == base && it.head == head } ?: (gitInWorktree(task, "rev-parse", "HEAD").trim() == (head ?: base))
+    // 남아 있는 작업 공간이 시작한 기준 branch의 commit. 이어 쓸 수 없으면 null이다. PR을 고치는 것이면 PR의 commit은 늘 그대로여야 한다.
+    private fun findKeptBase(task: Task, base: String, head: String?, allowMovedBase: Boolean): String? {
+        val merge: Merge? = findMerge(task)
+        val start: String = gitInWorktree(task, "rev-parse", "HEAD").trim()
+        val startedFrom: String = when {
+            merge != null -> merge.base.takeIf { merge.head == head }
+            head != null -> base.takeIf { start == head }
+            else -> start
+        } ?: return null
+        return startedFrom.takeIf { it == base || allowMovedBase }
+    }
 
     // 기준 branch의 commit에 있는 작업 공간에 PR을 합친다. 충돌하지 않으면 PR의 마지막 commit으로 옮긴다.
     // 충돌하면 표시가 든 그대로를 commit으로 만들어 ref에 두고(Merge), 작업 공간은 기준 branch의 commit에 둔다. 그러면 바뀐 것이 새 기준 branch에서 본 PR의 변경이 된다.

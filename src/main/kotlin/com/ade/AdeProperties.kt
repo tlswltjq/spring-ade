@@ -52,6 +52,8 @@ class AdeProperties(
         val maxFixes: Int = 2,
         // 작업 하나에 쓰는 추정 비용의 상한. 스스로 고치는 실행까지 모두 더한다. 사람이 다시 시키면 그때부터 새로 센다. 실행 한 번의 상한은 에이전트에 있다.
         val taskBudgetUsd: BigDecimal = BigDecimal(5),
+        // 맡은 일 하나에서 agent가 사람에게 물을 수 있는 수. 사람이 다시 맡기면 새로 센다. 0이면 묻지 않는다.
+        val maxQuestions: Int = 3,
         // 디스크에 이보다 적게 남으면 새 작업을 시작하지 않는다. 0이면 보지 않는다.
         val minFreeDisk: DataSize = DataSize.ofGigabytes(5),
     )

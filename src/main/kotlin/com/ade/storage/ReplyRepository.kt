@@ -25,8 +25,8 @@ class ReplyRepository(
         return reply.repository.key == repository.key && reply.number == number && reply.matches(body)
     }
 
-    // since 뒤에 적었고 아직 달지 않은 것. 적은 차례대로다.
-    fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findBySentAtIsNullAndCreatedAtAfterOrderByCreatedAt(since)
+    // since 뒤에 적었거나 열린 질문을 알리는 것 가운데 아직 달지 않은 것. 적은 차례대로다.
+    fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findUnsent(since)
         .map(::toReply)
 
     fun markSent(id: String, sentAt: Instant) {

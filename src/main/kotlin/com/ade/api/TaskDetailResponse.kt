@@ -38,7 +38,7 @@ class TaskDetailResponse(
             detail.fixes.map { FixResponse.from(it) },
             detail.history.attempts.map { AttemptResponse.from(it) },
             detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.after?.name, it.revertUrl, it.revertFailure, it.updatedAt) },
-            detail.inquiries.map { InquiryResponse.from(it) },
+            detail.history.inquiries.map { InquiryResponse.from(it) },
         )
     }
 }

@@ -12,6 +12,7 @@ import com.ade.domain.MergeReviewRecorder
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskDeliverer
 import com.ade.domain.TaskFixReader
+import com.ade.domain.TaskInquirer
 import com.ade.domain.TaskKind
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
@@ -27,6 +28,7 @@ class RunNextTask(
     private val taskDeliverer: TaskDeliverer,
     private val taskFixReader: TaskFixReader,
     private val mergeReviewRecorder: MergeReviewRecorder,
+    private val taskInquirer: TaskInquirer,
     private val cancelSignals: CancelSignals,
     // ade.mode=app에만 있다.
     private val goalPlanRecorder: ObjectProvider<GoalPlanRecorder>,
@@ -52,6 +54,8 @@ class RunNextTask(
         }
         // 병합 전 리뷰는 내보낼 것이 없다.
         if (taskFixReader.findCurrent(claimed.task)?.cause is FixCause.MergeReview) return mergeReviewRecorder.record(claimed.task)
+        // 정하지 못한 것이 있으면 고친 것을 내보내지 않고 사람의 답을 기다린다.
+        if (taskInquirer.ask(claimed.task)) return
         if (changeVerifier.verify(claimed)) taskDeliverer.deliver(claimed)
     }
 }

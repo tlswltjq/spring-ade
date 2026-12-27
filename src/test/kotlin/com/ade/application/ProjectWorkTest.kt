@@ -18,6 +18,11 @@ import com.ade.domain.AnalysisSubmitter
 import com.ade.domain.CheckResult
 import com.ade.domain.Goal
 import com.ade.domain.GoalIssueException
+import com.ade.domain.Inquiry
+import com.ade.domain.InquiryContent
+import com.ade.domain.InquiryDesk
+import com.ade.domain.InquiryDraft
+import com.ade.domain.InquirySubject
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
 import com.ade.domain.PriorTaskRejectedException
@@ -73,6 +78,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class ProjectWorkTest(
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val testGoals: TestGoals,
+    @param:Autowired private val inquiryDesk: InquiryDesk,
     @param:Autowired private val projectCatalog: ProjectCatalog,
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val projectMover: ProjectMover,
@@ -111,7 +117,7 @@ class ProjectWorkTest(
     @BeforeEach
     fun clean() {
         listOf(
-            "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
             "analysis_question", "analysis_proposal", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
         // 앞의 테스트의 프로젝트는 이 테스트의 댓글을 읽지 않는다.
@@ -176,9 +182,29 @@ class ProjectWorkTest(
         assertEquals(emptyList<String>(), rows("select id from analysis"))
         assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 하는 Goal이라" in it }, comments.written.toString())
         assertThrows(GoalIssueException::class.java) { submit(project, issue = 50) }
+        // Goal이 물은 것의 답은 받는다.
+        val asked: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, 50, InquiryContent.of("무엇으로 할까", null, listOf("이것", "저것"), 1, null))) })
+        post(50, "/ade ${asked.id.label} 2", url = "https://github.com/octo/x/issues/50#issuecomment-2")
+        submitIssueRequests.execute()
+        assertEquals(listOf("ANSWERED 저것"), rows("select concat(status, ' ', answer) from inquiry"))
         // 나누는 작업은 Goal의 이슈로 접수한다.
         val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, null, TaskKind.PLAN, goal.id) }
         assertEquals(TaskKind.PLAN, taskSubmitter.submit(plan).task.kind)
+    }
+
+    @Test
+    @DisplayName("agent가 물으면 댓글에서 그 프로젝트를 쓰는 사람만 불러 GitHub가 알리게 한다. 모델이 쓴 이름은 부르지 않는다")
+    fun mentionsMembers() {
+        val project: Project = testProjects.create(viewer)
+        val task: Task = submit(project, issue = 1)
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "```ade-question\n{\"question\": \"@someone 에게 물을까?\"}\n```") }
+
+        runNextTask.execute()
+
+        assertEquals("ASKED", status(task.id))
+        val question: String = rows("select body from reply where body like '%답이 필요하다%'").single()
+        assertTrue("@${viewer.login} **Q" in question, question)
+        assertFalse(Regex("@someone") in question, question)
     }
 
     @Test

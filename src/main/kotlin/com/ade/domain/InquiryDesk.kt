@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.InquiryRepository
+import com.ade.storage.ProjectRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -17,6 +18,8 @@ class InquiryDesk(
     private val taskMover: TaskMover,
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
+    private val inquiryWithdrawer: InquiryWithdrawer,
+    private val projectRepository: ProjectRepository,
     private val clock: Clock,
 ) {
     fun read(id: InquiryId): Inquiry = inquiryRepository.find(id) ?: throw InquiryNotFoundException()
@@ -31,7 +34,10 @@ class InquiryDesk(
     @Transactional(propagation = Propagation.MANDATORY)
     fun ask(draft: InquiryDraft): Inquiry {
         val inquiry: Inquiry = inquiryRepository.append(draft, Instant.now(clock))
-        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry))
+        // 댓글은 App이 달아, 이름을 불러야 GitHub가 알려 준다. 설정 파일에 적은 저장소면 댓글을 다는 token의 주인이 곧 답할 사람이라 부르지 않는다.
+        val members: List<String> = draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
+        // 댓글을 적은 때를 물은 때와 같게 둔다. 열린 질문의 댓글인지 이것으로 안다(ReplyRepository.findUnsent).
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, members), inquiry.askedAt)
         return inquiry
     }
 
@@ -52,20 +58,18 @@ class InquiryDesk(
         inquiryRepository.answer(id, answer)
         val answered: Inquiry = checkNotNull(inquiryRepository.lock(id))
         reply(answered, pullRequestWriter.inquiryAnswered(answered))
-        if (task?.status == TaskStatus.ASKED && !inquiryRepository.hasOpen(inquiry.subject)) taskMover.move(task, TaskStatus.QUEUED)
+        if (task?.status == TaskStatus.ASKED && inquiryRepository.lockOpen(inquiry.subject).isEmpty()) taskMover.move(task, TaskStatus.QUEUED)
         return answered
     }
 
     // 답이 필요 없어졌다. 작업은 상태를 바꿀 때 TaskMover가 거두므로 부르지 않아도 된다.
     @Transactional
-    fun withdraw(subject: InquirySubject) = inquiryRepository.withdraw(subject, Instant.now(clock))
+    fun withdraw(subject: InquirySubject) = inquiryWithdrawer.withdraw(subject, Instant.now(clock))
 
-    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer = when (choice) {
-        is InquiryChoice.Option -> InquiryAnswer(inquiry.content.options.getOrNull(choice.number - 1) ?: throw InquiryOptionNotFoundException(), choice.number, by, Instant.now(clock))
-        is InquiryChoice.Text -> InquiryAnswer(choice.text.trim(), option = null, by, Instant.now(clock))
-    }
+    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?) =
+        InquiryAnswer(inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException(), (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
 
-    private fun reply(inquiry: Inquiry, body: String) {
-        if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, Instant.now(clock)))
+    private fun reply(inquiry: Inquiry, body: String, now: Instant = Instant.now(clock)) {
+        if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, now))
     }
 }
