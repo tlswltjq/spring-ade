@@ -16,6 +16,7 @@
       <p class="from">
         <th:block th:replace="~{::place(|inquiry-${item.card.id}|, ${item.place})}"></th:block>
         <a th:id="|inquiry-${item.card.id}-task|" th:if="${item.issue != null}" th:href="${item.card.taskHref ?: item.card.issueHref}" th:text="|${item.issue}${item.title != null ? ' ' + item.title : ''}|">#12 로그인 고치기</a>
+        <a th:id="|inquiry-${item.card.id}-goal|" th:if="${item.card.goalHref != null}" th:href="${item.card.goalHref}">View goal</a>
       </p>
       <th:block th:replace="~{ui/inquiry :: card(${item.card})}"></th:block>
     </div>

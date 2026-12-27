@@ -145,7 +145,7 @@ class GoalPage(
                 question = view.question?.let { InquiryCard.of(it, link.href, site, times) },
                 pastQuestions = view.questions.filter { it.status != InquiryStatus.OPEN }.reversed().map { InquiryCard.of(it, link.href, site, times) },
                 notes = notesOf(detail, times),
-                autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge },
+                autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge && detail.hold == null },
                 progress = GoalRow.progressOf(view),
                 round = if (round == 0) "Not started" else "Round $round of ${limits.rounds}",
                 cost = "${usd(view.spentUsd)} of ${usd(limits.budgetUsd)}",
