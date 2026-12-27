@@ -42,17 +42,17 @@ class AutoMergeJudge(
         AutoMergeRules(policy).findProblem(files)?.let { return MergeObstacle.Hold(it) }
         findRemark(this, fixes)?.let { return it }
         // 사람이 충돌을 풀어 합친 commit에는 손으로 고친 것이 들어 있을 수 있다.
-        return if (pullRequests.countPersonMerges(repository, number) > 0) MergeObstacle.Hold("사람이 기준 branch를 합쳤습니다.") else null
+        return if (pullRequests.countPersonMerges(repository, number) > 0) MergeObstacle.Hold("사람이 기준 브랜치를 합쳤습니다.") else null
     }
 
     fun compareToBase(candidate: MergeCandidate): BaseComparison = with(candidate) { pullRequests.compareToBase(repository, task.baseBranch, head) }
 
     fun findBaseProblem(candidate: MergeCandidate, base: BaseComparison): MergeObstacle? = when (ciRuns.readPushStatus(candidate.repository, candidate.task.baseBranch, base.baseCommit)) {
-        CiStatus.RUNNING -> MergeObstacle.Wait("기준 branch의 CI가 끝나기를 기다립니다.", first = true)
+        CiStatus.RUNNING -> MergeObstacle.Wait("기준 브랜치의 CI가 끝나기를 기다립니다.", first = true)
         CiStatus.FAILED -> MergeObstacle.Wait(AutoMergeState.BASE_FAILED, first = true, needsPerson = true)
         CiStatus.PASSED, CiStatus.STOPPED -> null
         // 방금 병합한 commit의 CI가 아직 시작하지 않았을 수 있다. 실패할 것 위에 하나를 더 얹지 않는다.
-        null -> if (autoMergeRepository.isWatching(candidate.projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) MergeObstacle.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true) else null
+        null -> if (autoMergeRepository.isWatching(candidate.projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) MergeObstacle.Wait("기준 브랜치의 CI가 시작되기를 기다립니다.", first = true) else null
     }
 
     // 리뷰를 시작할 수 없는 이유. 규칙에 리뷰할 에이전트가 아직 없으면(미리보기) 켤 때 새로 만드므로 에이전트는 보지 않는다.
@@ -73,7 +73,7 @@ class AutoMergeJudge(
         if (policy.goalOnly && task.goalId == null) return MergeObstacle.Hold(LEFT_GOAL)
         when (task.goalId?.let { goalGate.findStop(it) }) {
             null -> null
-            GoalHold.ENDED -> MergeObstacle.Hold("이 PR이 속한 Goal이 끝났거나 멈췄습니다.")
+            GoalHold.ENDED -> MergeObstacle.Hold("이 PR이 속한 목표가 끝났거나 멈췄습니다.")
             // 상한에 닿은 것은 계속하라고 하면 이어 간다. 자리는 내준다.
             GoalHold.LIMITED -> MergeObstacle.Wait(GOAL_LIMITED, first = false, needsPerson = true)
         }
@@ -82,9 +82,9 @@ class AutoMergeJudge(
     private fun findPullRequestProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
         when {
             now.isDraft -> MergeObstacle.Hold("초안(draft) PR입니다.")
-            now.baseBranch != task.baseBranch -> MergeObstacle.Hold("PR의 기준 branch가 작업을 맡길 때와 다릅니다.")
-            pullRequest.personCommits > 0 -> MergeObstacle.Hold("사람이 commit을 더했습니다.")
-            pullRequest.conflicted -> MergeObstacle.Hold("기준 branch와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다.")
+            now.baseBranch != task.baseBranch -> MergeObstacle.Hold("PR의 기준 브랜치가 작업을 맡길 때와 다릅니다.")
+            pullRequest.personCommits > 0 -> MergeObstacle.Hold("사람이 커밋을 더했습니다.")
+            pullRequest.conflicted -> MergeObstacle.Hold("기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다.")
             else -> null
         }
     }
@@ -129,10 +129,10 @@ class AutoMergeJudge(
 
     companion object {
         // Goal이 이 이유를 보고 다음에 할 것을 고른다(GoalProgressReader).
-        const val GOAL_LIMITED = "이 PR이 속한 Goal이 상한에 닿아 더 할지 답을 기다립니다."
-        const val GOAL_SPENT = "이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다."
+        const val GOAL_LIMITED = "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다."
+        const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
-        private const val LEFT_GOAL = "끝난 Goal의 작업을 다시 맡겨 Goal에서 빠졌습니다. 이 프로젝트에서는 Goal의 PR만 스스로 병합합니다."
+        private const val LEFT_GOAL = "끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다. 이 프로젝트에서는 목표의 PR만 스스로 병합합니다."
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.

@@ -277,7 +277,7 @@ class FixPullRequestTest(
     @Test
     @DisplayName("고치는 사이에 사람이 commit을 더했거나 PR이 끝났으면 push한 것으로 적지 않고 작업 공간을 지운다")
     fun dropsFixWhenMoved() {
-        workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }
+        workspaceManager.push = { throw FixDroppedException("PR에 다른 커밋이 더해져 고치지 않았습니다.") }
         fix()
         assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
         assertFalse(workspaceManager.exists(detail().history.task))
@@ -546,7 +546,7 @@ class FixPullRequestTest(
     fun repeatsDroppedRequest() {
         ciRuns.status = { CiStatus.PASSED }
         write("/ade 고친다", minute = 1)
-        workspaceManager.push = { throw FixDroppedException("PR에 다른 commit이 더해져 고치지 않았습니다.") }
+        workspaceManager.push = { throw FixDroppedException("PR에 다른 커밋이 더해져 고치지 않았습니다.") }
         fix()
         assertEquals("PR_OPENED 1 DROPPED", "${state()} ${detail().fixes.single().result}")
 

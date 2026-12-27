@@ -112,7 +112,7 @@ class GoalEndToEndTest(
         assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') })
         assertEquals("2", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103) }
-        assertTrue("Goal: #101" in repository.issues.getValue(102) && "## 완료 조건" in repository.issues.getValue(102), repository.issues.getValue(102))
+        assertTrue("목표: #101" in repository.issues.getValue(102) && "## 완료 조건" in repository.issues.getValue(102), repository.issues.getValue(102))
     }
 
     @Test
@@ -133,7 +133,7 @@ class GoalEndToEndTest(
         assertEquals("2 1 0", done["results"].let { "${it["mergedByServer"].asInt()} ${it["answers"].asInt()} ${it["failedAttempts"].asInt()}" })
         assertEquals(3, repository.createdIssues.size)
         assertEquals(2, repository.pullRequests.size)
-        assertTrue(open(screen).lines.containsAll(listOf("Done", "Merged by ADE 2", "Merged by you 0", "Your answers 1")))
+        assertTrue(open(screen).lines.containsAll(listOf("완료", "ADE가 병합 2", "직접 병합 0", "내 답변 1")))
     }
 
     private fun start() {

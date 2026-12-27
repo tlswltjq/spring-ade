@@ -192,14 +192,14 @@ class GoalLimitsTest(
     fun asksWhenMergeNeedsMoney() {
         begin(null)
         openPullRequest(101)
-        merging(101, "WAITING", "이 PR이 속한 Goal에 리뷰할 금액이 남지 않았습니다.")
+        merging(101, "WAITING", "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다.")
         fakes.spentUsd = BigDecimal(31)
         advance()
         assertEquals("LIMITED 1", describe())
         assertEquals(GoalObstacle.BUDGET.question, openQuestion())
 
         // 상한에 닿은 뒤에는 병합도 기다린다. 밤새 답하지 않아도 다른 것을 묻지 않는다.
-        merging(101, "WAITING", "이 PR이 속한 Goal이 상한에 닿아 더 할지 답을 기다립니다.", since = "4 hour")
+        merging(101, "WAITING", "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다.", since = "4 hour")
         advance()
         // 그사이 사람이 댓글로 시킨 것을 하고 있어도 질문과 답이 사라지지 않는다.
         jdbcClient.sql("update task set status = 'RUNNING' where issue_number = 101").update()

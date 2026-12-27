@@ -81,7 +81,7 @@ class ChangeVerifier(
             return false
         }
         if (unresolved.isNotEmpty()) {
-            val reason = "기준 branch와의 충돌을 다 풀지 않았습니다. 충돌한 곳의 표시가 남아 있습니다: ${unresolved.joinToString(limit = MAX_FILES)}"
+            val reason = "기준 브랜치와의 충돌을 다 풀지 않았습니다. 충돌한 곳의 표시가 남아 있습니다: ${unresolved.joinToString(limit = MAX_FILES)}"
             failedCheckRecorder.record(claimed.attempt, task, reason.take(MAX_REASON_LENGTH), reason)
             return false
         }

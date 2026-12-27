@@ -38,7 +38,7 @@ class PullRequestOpener(
             findOrOpen(pushed)
         } catch (e: PullRequestRejectedException) {
             log.error("GitHub가 PR을 거절했다: task={}", pushed.id.value, e)
-            val reason = "GitHub가 PR을 거절했습니다(${e.reason}). 변경은 branch ${pushed.branchName}에 push되어 있습니다."
+            val reason = "GitHub가 PR을 거절했습니다(${e.reason}). 변경은 브랜치 ${pushed.branchName}에 푸시되어 있습니다."
             attemptRejecter.reject(pushed, TaskFailure(FailureCause.PULL_REQUEST_REJECTED, reason))
             return
         } catch (e: Exception) {

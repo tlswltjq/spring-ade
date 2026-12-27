@@ -76,10 +76,10 @@ class OpenPendingPullRequestsTest(
         assertEquals("PUSHED|-|-", task("unreachable"))
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("found"))
         assertEquals("PR_OPENED|-|https://github.com/octo/sample/pull/2", task("missing"))
-        assertEquals("FAILED|GitHub가 PR을 거절했습니다(No commits). 변경은 branch ade/task-rejected에 push되어 있습니다.|-", task("rejected"))
+        assertEquals("FAILED|GitHub가 PR을 거절했습니다(No commits). 변경은 브랜치 ade/task-rejected에 푸시되어 있습니다.|-", task("rejected"))
         // 작업에 적은 이유는 다시 맡기면 지워지므로 시도에도 남긴다.
         assertEquals(
-            listOf("att_rejected|GitHub가 PR을 거절했습니다(No commits). 변경은 branch ade/task-rejected에 push되어 있습니다."),
+            listOf("att_rejected|GitHub가 PR을 거절했습니다(No commits). 변경은 브랜치 ade/task-rejected에 푸시되어 있습니다."),
             jdbcClient.sql("select concat_ws('|', id, failure_reason) from task_attempt where rejected").query(String::class.java).list(),
         )
         assertEquals("RUNNING|-|-", task("running"))

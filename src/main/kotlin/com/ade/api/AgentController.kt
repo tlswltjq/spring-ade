@@ -66,7 +66,7 @@ class AgentRequest(
         throw InvalidAgentRequestException(e.message)
     } catch (e: ArithmeticException) {
         // Duration이 담을 수 없는 시간이다.
-        throw InvalidAgentRequestException("시간 상한이 올바르지 않습니다.")
+        throw InvalidAgentRequestException("제한 시간이 올바르지 않습니다.")
     }
 
     companion object {

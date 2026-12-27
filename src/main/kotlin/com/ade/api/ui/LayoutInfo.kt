@@ -36,11 +36,11 @@ class LayoutInfo(
 
     val menu: List<MenuItem>
         get() = MENU.filter { hasLogin || it.id != PROJECTS }.map { item ->
-            // 프로젝트의 화면에서는 아래의 그 프로젝트를 고른 것으로 보여 준다. 아래에 없으면(보관함, 가져오기, 옮기기) Projects다.
+            // 프로젝트의 화면에서는 아래의 그 프로젝트를 고른 것으로 보여 준다. 아래에 없으면(보관함, 가져오기, 옮기기) 프로젝트 메뉴다.
             MenuItem(item.id, item.label, item.href, if (item.id == PROJECTS) PROJECT_PAGES.any { isUnder(it) } && projects.none { it.selected } else isUnder(item.href))
         }
 
-    // Inbox에 있는 할 일의 수. 없거나 읽지 못했으면 빈 글이다. refresh.js가 메뉴의 것도 새로 고친다.
+    // 할 일의 수. 없거나 읽지 못했으면 빈 글이다. refresh.js가 메뉴의 것도 새로 고친다.
     val inboxCount: String
         get() {
             val count: Int = request?.let { read(it, INBOX, 0) { getInboxCount.execute(viewer).total } } ?: 0
@@ -95,8 +95,8 @@ class LayoutInfo(
         private val INBOX: String = "${LayoutInfo::class.java.name}.inbox"
         private const val MAX_COUNT = 99
         private val MENU: List<MenuItem> = listOf(
-            MenuItem(PROJECTS, "Projects", "/ui/projects"), MenuItem("inbox", "Inbox", InboxPage.PATH), MenuItem("tasks", "Tasks", "/ui/tasks"),
-            MenuItem("analyses", "Analyses", "/ui/analyses"), MenuItem("agents", "Agents", "/ui/agents"),
+            MenuItem(PROJECTS, "프로젝트", "/ui/projects"), MenuItem("inbox", "할 일", InboxPage.PATH), MenuItem("tasks", "작업", "/ui/tasks"),
+            MenuItem("analyses", "분석", "/ui/analyses"), MenuItem("agents", "에이전트", "/ui/agents"),
         )
 
         // 이번 요청의 메뉴에는 DB에서 읽는 것을 넣지 않는다.

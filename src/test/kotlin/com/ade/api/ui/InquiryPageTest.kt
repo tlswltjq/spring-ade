@@ -51,7 +51,7 @@ class InquiryPageTest(
     @DisplayName("작업 상세에서 선택지를 골라 답하면 그 화면으로 돌아오고, 작업은 다시 기다린다. 모델의 글에 든 HTML은 글자로만 보인다")
     fun answersOnTask() {
         val page: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("Needs answer", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" Cancel"))
+        assertEquals("답변 필요", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" 취소"))
         assertTrue("Q$id. 지난 <b>토큰</b>을 어떻게 할까?" in page.text, page.text)
         assertTrue("기한까지 둔다 (추천)" in page.text && "추천하는 이유: 끊기지 않는다" in page.text, page.text)
         assertFalse("<b>토큰" in page.html)
@@ -67,7 +67,7 @@ class InquiryPageTest(
     @DisplayName("보낼 수 없는 답이면 적은 것을 두고 이유를 보여 준다. 고친 뒤 보내면 처음의 화면으로 돌아간다")
     fun keepsTyped() {
         val form = PageForm(client.get("/ui/tasks/tsk_1"), "inquiry-$id-send")
-        assertEquals("답을 고르거나 적습니다.", reject(form.request(port), 400).line("답을 고르거나"))
+        assertEquals("답을 고르거나 적어 주세요.", reject(form.request(port), 400).line("답을 고르거나"))
         reject(form.request(port, "option" to "other"), 400).line("다른 답을 고르고")
         reject(form.request(port, "option" to "9"), 400).line("그 번호의 선택지가")
         reject(form.request(port, "option" to "x"), 400).line("없는 선택지입니다")

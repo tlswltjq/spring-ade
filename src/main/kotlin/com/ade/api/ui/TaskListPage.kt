@@ -38,7 +38,7 @@ class TaskListPage(
                 },
                 repo = filter.repo,
                 stage = filter.stage?.name,
-                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "All", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
+                stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "전체", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
                 tasks = board.tasks.map { TaskRow.of(it, site, times) },
                 previousHref = if (filter.page > 0) href(filter.repo, filter.stage, filter.page) else null,
                 nextHref = if ((filter.page + 1L) * TaskBoard.PAGE_SIZE < total) href(filter.repo, filter.stage, filter.page + 2) else null,
@@ -95,7 +95,7 @@ class TaskRow(
     val instruction: String?,
     val agent: String?,
     val badge: Badge,
-    // 상태에 덧붙일 말. 예: Canceling.
+    // 상태에 덧붙일 말. 예: 취소 중.
     val note: String?,
     val pullRequest: PullRequestLink?,
     val updated: Moment,
@@ -119,10 +119,10 @@ class TaskRow(
         }
 
         private fun noteOf(task: Task, blocker: PriorTask?): String? = when {
-            task.cancelRequested -> "Canceling"
-            blocker != null -> if (blocker.isStopped) "Stuck: ${stopReasonOf(blocker)}" else "앞의 작업을 기다림"
+            task.cancelRequested -> "취소 중"
+            blocker != null -> if (blocker.isStopped) "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다." else "앞의 작업을 기다림"
             task.status == TaskStatus.FAILED -> task.failureReason?.lineSequence()?.firstOrNull()
-            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR follow-up"
+            (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) && task.fixNumber > 0 -> "PR 후속 작업"
             else -> null
         }
     }

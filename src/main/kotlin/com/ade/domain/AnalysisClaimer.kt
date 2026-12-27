@@ -54,7 +54,7 @@ class AnalysisClaimer(
             resourceReserver.reserve(listOf(agent))
         } catch (e: AgentRejectedException) {
             // 기다려도 실행할 수 없다. 설정이나 에이전트를 고친 뒤 다시 맡기면 된다.
-            reject(queued.id, "에이전트 ${agent.profile.name}이 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.", now)
+            reject(queued.id, "에이전트(${agent.profile.name})가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.", now)
             return null
         }
         if (assignment == null) {

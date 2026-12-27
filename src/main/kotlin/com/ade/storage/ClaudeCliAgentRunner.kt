@@ -86,11 +86,11 @@ class ClaudeCliAgentRunner(
             // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다.
             result != null && !result.isError -> AgentOutcome.SUCCEEDED to null
             !finished && job.cancel.isReceived -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
-            !finished -> AgentOutcome.TIMED_OUT to "시간 상한(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
-            result == null -> AgentOutcome.FAILED to "agent가 결과를 남기지 않고 끝났습니다."
+            !finished -> AgentOutcome.TIMED_OUT to "제한 시간(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
+            result == null -> AgentOutcome.FAILED to "에이전트가 결과를 남기지 않고 끝났습니다."
             result.limitExceeded -> AgentOutcome.LIMIT_EXCEEDED to "사용 한도에 걸렸습니다: ${result.text}"
-            result.subtype == "error_max_budget_usd" -> AgentOutcome.BUDGET_EXCEEDED to "금액 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
-            else -> AgentOutcome.FAILED to "agent가 오류로 끝났습니다: ${result.text ?: result.subtype}"
+            result.subtype == "error_max_budget_usd" -> AgentOutcome.BUDGET_EXCEEDED to "비용 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
+            else -> AgentOutcome.FAILED to "에이전트가 오류로 끝났습니다: ${result.text ?: result.subtype}"
         }
         return AgentResult(
             outcome = outcome,
