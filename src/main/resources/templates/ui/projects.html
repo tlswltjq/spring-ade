@@ -23,6 +23,8 @@
     <ul class="cards" th:insert="~{::card(${page.archived})}"></ul>
   </section>
 
+  <p class="after" th:if="${page.hasOldRecords}">저장소를 설정 파일에 적어 쓰던 때의 기록이 남아 있습니다. <a id="migration" href="/ui/migration">프로젝트로 옮기기</a></p>
+
   <th:block th:remove="all">
     <li th:fragment="card(projects)" th:each="project : ${projects}">
       <div class="card-head">

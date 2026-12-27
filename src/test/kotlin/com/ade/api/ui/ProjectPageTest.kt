@@ -100,6 +100,29 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("설정 파일로 쓰던 때의 기록이 있으면 알려 주고, 미리 본 뒤 고른 프로젝트로 옮긴다. 옮길 수 없으면 이유만 보여 준다")
+    fun migratesOldRecords() {
+        assertFalse("/ui/migration" in client.get("/ui/projects").html)
+        val project: Project = projects.create(viewer)
+        fun insertOld(status: String) = jdbcClient.sql(
+            "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_old', 'octo/old', 1, 'main', ?, now(6), now(6))",
+        ).param(status).update()
+        fun preview(): Page = client.get("/ui/migration?name=octo/old&project=${project.id.value}")
+        insertOld("RUNNING")
+        assertEquals("/ui/migration", client.get("/ui/projects").href("migration"))
+        assertTrue("실행 중인 작업이나 분석이 있습니다." in preview().text)
+        assertFalse("id=\"apply\"" in preview().html)
+
+        jdbcClient.sql("update task set status = 'QUEUED'").update()
+        assertTrue("작업 1개, 분석 0개" in client.get("/ui/migration").text)
+        val page: Page = preview()
+        assertTrue("저장소의 이름이 다릅니다." in page.text)
+        assertEquals("/ui/migration", click(page, "apply").location())
+        assertEquals(project.id.value, jdbcClient.sql("select project_id from task").query(String::class.java).single())
+        assertTrue("옮길 기록이 없습니다." in client.get("/ui/migration").text)
+    }
+
+    @Test
     @DisplayName("상태마다 다음에 할 일과, 막혔으면 그 이유와 다시 연결하는 방법을 보여 준다")
     fun showsNextStep() {
         fun step(state: ProjectState, prepare: (Project) -> Unit = {}): String {

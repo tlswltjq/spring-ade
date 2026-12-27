@@ -9,11 +9,13 @@ class ProjectListPage(
     val projects: List<ProjectCard>,
     // 보관한 것. 따로 아래에 둔다.
     val archived: List<ProjectCard>,
+    // 설정 파일로 쓰던 때의 기록이 남아 있는지.
+    val hasOldRecords: Boolean,
 ) {
     companion object {
-        fun of(summaries: List<ProjectSummary>): ProjectListPage {
+        fun of(summaries: List<ProjectSummary>, hasOldRecords: Boolean): ProjectListPage {
             val (archived: List<ProjectSummary>, projects: List<ProjectSummary>) = summaries.partition { it.project.state == ProjectState.ARCHIVED }
-            return ProjectListPage(projects.map { ProjectCard.of(it) }, archived.map { ProjectCard.of(it) })
+            return ProjectListPage(projects.map { ProjectCard.of(it) }, archived.map { ProjectCard.of(it) }, hasOldRecords)
         }
     }
 }

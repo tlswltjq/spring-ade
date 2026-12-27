@@ -8,6 +8,7 @@ import com.ade.application.GetProjectOverview
 import com.ade.application.GetProjectSetup
 import com.ade.application.GetRepositoryCandidates
 import com.ade.application.PauseProject
+import com.ade.application.PreviewMigration
 import com.ade.application.RecheckProject
 import com.ade.application.RegisterProject
 import com.ade.application.RestoreProject
@@ -44,12 +45,13 @@ class ProjectPageController(
     private val archiveProject: ArchiveProject,
     private val restoreProject: RestoreProject,
     private val recheckProject: RecheckProject,
+    private val previewMigration: PreviewMigration,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
     @GetMapping("/ui/projects")
     fun list(viewer: Viewer, model: Model): String {
-        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer)))
+        model.addAttribute("page", ProjectListPage.of(getProjectBoard.execute(viewer), hasOldRecords = previewMigration.execute(viewer, emptyList()).unmapped.isNotEmpty()))
         return "ui/projects"
     }
 
