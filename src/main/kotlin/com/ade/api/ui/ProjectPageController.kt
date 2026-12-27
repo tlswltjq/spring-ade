@@ -9,6 +9,7 @@ import com.ade.application.GetOngoingTasks
 import com.ade.application.GetProjectBoard
 import com.ade.application.GetProjectOverview
 import com.ade.application.GetProjectSetup
+import com.ade.application.GetRecheckResult
 import com.ade.application.GetRepositoryCandidates
 import com.ade.application.PauseProject
 import com.ade.application.PreviewMigration
@@ -21,6 +22,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.InstallationStatus
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectRegistration
+import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidates
 import com.ade.domain.UserToken
 import com.ade.domain.Viewer
@@ -51,6 +53,7 @@ class ProjectPageController(
     private val archiveProject: ArchiveProject,
     private val restoreProject: RestoreProject,
     private val recheckProject: RecheckProject,
+    private val getRecheckResult: GetRecheckResult,
     private val previewMigration: PreviewMigration,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
@@ -96,11 +99,12 @@ class ProjectPageController(
         "redirect:/ui/projects/import"
     }
 
-    // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다.
+    // error는 바로 앞에 누른 버튼이 거절된 이유(ErrorCode)다. 아는 코드만 보여 준다. rechecked는 바로 앞에 권한을 다시 확인한 것(RecheckId)이다. 스스로 새로 고쳐도 결과가 남게 주소에 둔다.
     @GetMapping("/ui/projects/{id}")
-    fun show(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) error: String?, model: Model): String {
+    fun show(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) error: String?, @RequestParam(required = false) rechecked: String?, model: Model): String {
         model.addAttribute("page", ProjectOverviewPage.of(getProjectOverview.execute(viewer, ProjectId(id)), getProjectSetup.execute(viewer, ProjectId(id)), getGoalBoard.execute(viewer, ProjectId(id)), GoalInput(), gitHubSite, Times(clock)))
         model.addAttribute("error", ProjectRejection.find(error))
+        model.addAttribute("recheck", RecheckId.parse(rechecked)?.let { RecheckNotice.of(getRecheckResult.execute(viewer, ProjectId(id), it)) })
         return "ui/project"
     }
 
@@ -118,7 +122,7 @@ class ProjectPageController(
     fun restore(viewer: Viewer, @PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { restoreProject.execute(viewer, ProjectId(id)) }
 
     @PostMapping("/ui/projects/{id}/recheck")
-    fun recheck(viewer: Viewer, @PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { recheckProject.execute(viewer, ProjectId(id)) }
+    fun recheck(viewer: Viewer, @PathVariable id: String, redirect: RedirectAttributes): String = change(redirect) { redirect.addAttribute("rechecked", recheckProject.execute(viewer, ProjectId(id)).value) }
 
     // 바꾼 뒤 그 프로젝트의 첫 화면으로 돌아간다. {id}는 Spring이 이 요청의 주소에 있던 값으로 채운다.
     private fun change(redirect: RedirectAttributes, action: () -> Unit): String {

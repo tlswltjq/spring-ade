@@ -12,6 +12,8 @@ import com.ade.domain.ProjectNotFoundException
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectStateException
+import com.ade.domain.RecheckId
+import com.ade.domain.RecheckResult
 import com.ade.domain.RepositoryAccessLostException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.VerificationStatus
@@ -20,6 +22,7 @@ import com.ade.storage.InstallationRepository
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -34,6 +37,8 @@ class ActivateProjectTest(
     @param:Autowired private val archiveProject: ArchiveProject,
     @param:Autowired private val restoreProject: RestoreProject,
     @param:Autowired private val recheckProject: RecheckProject,
+    @param:Autowired private val getRecheckResult: GetRecheckResult,
+    @param:Autowired private val getProjectOverview: GetProjectOverview,
     @param:Autowired private val runNextVerification: RunNextVerification,
     @param:Autowired private val installationRepository: InstallationRepository,
 ) : ProjectAppTest() {
@@ -201,6 +206,62 @@ class ActivateProjectTest(
 
         attempts.forEach { attempt -> assertThrows(ProjectNotFoundException::class.java) { attempt() } }
         assertEquals("READY ${project.version}", get(project).let { "${it.state} ${it.version}" })
+    }
+
+    @Test
+    @DisplayName("다시 확인하면 같은 설치에서 풀린 것, 새로 막힌 것, 볼 수 있지만 막힌 채인 것을 나누어 알려 준다. 다른 설치와 다른 workspace의 것은 넣지 않는다")
+    fun reportsRecheck() {
+        val project: Project = createProject(ProjectState.READY)
+        val lost: Project = createProject(ProjectState.READY)
+        val waiting: Project = createProject(ProjectState.READY)
+        val kept: Project = createProject(ProjectState.READY)
+        createProject(ProjectState.ARCHIVED)
+        // 같은 workspace의 다른 설치와, 같은 설치에 있는 다른 workspace의 프로젝트.
+        val second: Viewer = testProjects.viewer().also { gitHub.install(it) }
+        val elsewhere: Project = createProject(ProjectState.READY, second)
+        jdbcClient.sql("update project set workspace_id = ? where id = ?").params(viewer.workspaceId.value, elsewhere.id.value).update()
+        val foreign: Project = createProject(ProjectState.READY)
+        jdbcClient.sql("update project set workspace_id = ? where id = ?").params(testProjects.viewer().workspaceId.value, foreign.id.value).update()
+        listOf(project, waiting).forEach { gitHub.remove(it.repository.id) }
+        recheck(project)
+        listOf(project, waiting).forEach { gitHub.add(it.repository) }
+        listOf(lost, foreign, elsewhere).forEach { gitHub.remove(it.repository.id) }
+
+        val scope = checkNotNull(getProjectOverview.execute(viewer, project.id).recheckScope)
+        assertEquals("${viewer.login} ${setOf(lost.id, waiting.id, kept.id)}", "${scope.account} ${scope.others.map { it.id }.toSet()}")
+        val id: RecheckId = recheckProject.execute(viewer, project.id)
+
+        fun describe(result: RecheckResult) = with(result) { "${result.project.state} $unblocked ${blocked.map { it.project.id to it.reason.substringBefore('.') }} ${reachable.map { it.id }}" }
+        val expected = "PAUSED true ${listOf(lost.id to "GitHub App이 저장소를 볼 수 없게 되었습니다")} ${listOf(waiting.id)}"
+        assertEquals(expected, describe(getRecheckResult.execute(viewer, project.id, id)))
+        assertEquals(ProjectState.BLOCKED, get(foreign).state)
+        assertNull(getProjectOverview.execute(viewer, project.id).recheckScope)
+        // 그 뒤에 바뀐 것은 이 확인의 결과가 아니다.
+        gitHub.remove(kept.repository.id)
+        recheck(lost)
+        assertEquals(expected, describe(getRecheckResult.execute(viewer, project.id, id)))
+        assertThrows(ProjectNotFoundException::class.java) { getRecheckResult.execute(second, project.id, id) }
+    }
+
+    @Test
+    @DisplayName("저장소가 다른 설치로 옮겨 갔으면 옮긴 설치를 확인한 결과를 보여 준다")
+    fun reportsMoved() {
+        val project: Project = createProject(ProjectState.READY)
+        val target: Viewer = testProjects.viewer().also { gitHub.install(it) }
+        jdbcClient.sql("update github_installation set workspace_id = ? where id = ?").params(viewer.workspaceId.value, target.gitHubUserId).update()
+        val moved = GitHubRepository(project.repository.id, target.gitHubUserId, project.repository.name, "main", isPrivate = true)
+        val sibling: Project = createProject(ProjectState.READY)
+        gitHub.add(moved)
+
+        // 옛 설치를 확인한다. 저장소가 거기에 없어 막힌다.
+        val first: RecheckId = recheckProject.execute(viewer, project.id)
+        assertEquals("BLOCKED ${viewer.gitHubUserId}", "${get(project).state} ${first.installationId}")
+        installationRepository.save(moved, Instant.EPOCH)
+        assertEquals("${target.login} []", checkNotNull(getProjectOverview.execute(viewer, project.id).recheckScope).let { "${it.account} ${it.others}" })
+        val result: RecheckResult = getRecheckResult.execute(viewer, project.id, recheckProject.execute(viewer, project.id))
+
+        assertEquals("PAUSED true 0 0", with(result) { "${result.project.state} $unblocked ${blocked.size} ${reachable.size}" })
+        assertEquals(ProjectState.READY, get(sibling).state)
     }
 
     private fun recheck(project: Project): String {

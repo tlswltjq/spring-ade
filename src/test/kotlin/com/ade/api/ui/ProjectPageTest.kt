@@ -15,11 +15,13 @@ import com.ade.domain.InstallationStatus
 import com.ade.domain.Project
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectId
+import com.ade.domain.ProjectMover
 import com.ade.domain.ProjectRegistration
 import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
+import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
 import com.ade.domain.RevisionNotVerifiedException
@@ -31,6 +33,7 @@ import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
 import com.ade.testAgent
 import com.ade.testAnalyst
+import com.ade.storage.ProjectAuditRepository
 import com.ade.testIssue
 import java.net.URI
 import java.net.http.HttpRequest
@@ -60,6 +63,8 @@ class ProjectPageTest(
     @param:Autowired private val projects: TestProjects,
     @param:Autowired private val fake: FakeProjectScreens,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val projectMover: ProjectMover,
+    @param:Autowired private val auditRepository: ProjectAuditRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val client = PageClient(port)
@@ -261,6 +266,62 @@ class ProjectPageTest(
 
         click(client.get("/ui/projects/${projects.create(viewer, ProjectState.ARCHIVED).id.value}"), "step-1-button")
         assertEquals("RestoreProject", fake.calls.last())
+    }
+
+    @Test
+    @DisplayName("다시 확인하기 전에 함께 확인할 프로젝트를, 한 뒤에는 풀리고 막힌 프로젝트를 보여 준다. 새로 고쳐도 남고, 닫으면 사라진다")
+    fun rechecksAccess() {
+        val project: Project = projects.create(viewer, ProjectState.PAUSED, "octo/shop")
+        projectMover.block(project.id, "권한이 없습니다.")
+        val url = "/ui/projects/${project.id.value}"
+        val alone: String = client.get(url).text
+        assertTrue("Recheck access는 ${viewer.login} 계정에 설치한 App을 확인합니다." in alone, alone)
+        val lost: Project = projects.create(viewer, name = "octo/<b>blog</b>")
+        listOf("octo/c", "octo/d", "octo/e").forEach { projects.create(viewer, name = it) }
+        val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
+
+        val before: Page = client.get(url)
+        assertTrue("같은 설치의 octo/<b>blog</b>, octo/c, octo/d 외 1개 프로젝트도 볼 수 없게 됐으면 바로 막고" in before.text, before.text)
+        fake.onRecheck = {
+            val last: Long = auditRepository.findLastId()
+            projectMover.block(lost.id, "<i>App</i>이 저장소를 볼 수 없습니다.")
+            projectMover.block(foreign.id, "남의 이유")
+            projectMover.unblock(project.id, viewer.userId)
+            RecheckId(viewer.gitHubUserId, last, auditRepository.findLastId())
+        }
+        val location: String = click(before, "step-1-button").location()
+
+        repeat(2) {
+            val after: Page = client.get(location)
+            assertTrue("Unblocked octo/shop 권한을 되찾았습니다. Resume을 눌러야 일을 맡습니다." in after.lines, after.text)
+            assertTrue("Blocked octo/<b>blog</b> <i>App</i>이 저장소를 볼 수 없습니다. 실행 중이던 일이 있으면 취소했습니다." in after.lines, after.text)
+            assertEquals("/ui/projects/${lost.id.value}", after.href("recheck-${lost.id.value}"))
+            assertFalse("<b>" in after.html || "<i>" in after.html || "vault" in after.html || "남의 이유" in after.html)
+            assertEquals(url, after.href("close-recheck"))
+        }
+        assertFalse("권한을 다시 확인했습니다." in client.get(url).text)
+
+        // 주소를 고쳐도 자기의 프로젝트만 나오고, 모양이 다르면 보이지 않는다.
+        val forged: Page = client.get("$url?rechecked=${foreign.repository.installationId}-0-999999999999999999")
+        assertTrue("바뀐 프로젝트가 없습니다." in forged.text && "vault" !in forged.html, forged.text)
+        listOf("", "x", "1-2", "1-2-3-4", "9999999999999999999-1-2", "-1-2-3", "%3Cb%3E").forEach {
+            val page: Page = client.get("$url?rechecked=$it")
+            assertEquals("200 false", "${page.response.statusCode()} ${"권한을 다시 확인했습니다." in page.text}", it)
+        }
+        assertEquals(404, client.get("/ui/projects/${foreign.id.value}?rechecked=1-0-9").response.statusCode())
+    }
+
+    @Test
+    @DisplayName("다시 확인해도 볼 수 없으면 막힌 채라고 하고, GitHub에 닿지 않으면 확인했다고 하지 않는다")
+    fun staysBlocked() {
+        val project: Project = projects.create(viewer, ProjectState.BLOCKED)
+        val page: Page = client.get("/ui/projects/${project.id.value}")
+        val still: Page = client.get(click(page, "step-1-button").location())
+        assertTrue(still.lines.any { it.startsWith("Still blocked ${project.repository.name} 아직 볼 수 없어") }, still.text)
+
+        fake.rejection = GitHubUnavailableException("닿지 않는다")
+        val failed: Page = client.get(click(page, "step-1-button").location())
+        assertTrue("Dismiss" in failed.text && "권한을 다시 확인했습니다." !in failed.text, failed.text)
     }
 
     @Test
