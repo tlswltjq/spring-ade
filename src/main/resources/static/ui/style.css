@@ -85,6 +85,8 @@ body {
 }
 /* 로그인하기 전에는 메뉴가 없다. */
 body.plain { display: block; }
+/* 메뉴가 화면보다 짧아도 왼쪽의 색은 아래까지 이어진다. */
+@media (min-width: 901px) { body:not(.plain) { background: linear-gradient(to right, var(--side) 223px, var(--line) 223px 224px, transparent 224px) var(--page); } }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
@@ -210,11 +212,11 @@ td { padding: 13px 18px; border-top: 1px solid var(--line); vertical-align: midd
 /* 사람이 답할 것. */
 .tasks .undecided td:first-child { box-shadow: inset 3px 0 var(--warning); }
 .tasks .what { position: relative; width: 48%; min-width: 14em; }
-/* 이름이 있는 칸은 어디를 눌러도 열린다. */
+/* 이름이 있는 칸은 이름 밖을 눌러도 열린다. */
 .cover::after { content: ""; position: absolute; inset: 0; }
 .what a:not(.cover), .card-body a:not(.cover), .what details { position: relative; z-index: 1; }
-/* 이유와 지시는 끌어서 복사할 수 있어야 한다. */
-.what .line { position: relative; z-index: 1; }
+/* 이유와 지시는 끌어서 복사할 수 있어야 한다. 그래서 그 글을 누르면 열리지 않는다. */
+.what .line, .what .scope, .card-body .line { position: relative; z-index: 1; }
 .issue { color: var(--text); font-weight: 580; }
 .issue:hover { text-decoration: none; }
 .issue:hover .name { text-decoration: underline; }
@@ -343,7 +345,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields .box > div:last-child { margin-bottom: 0; }
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
 .search label { font-size: 13px; color: var(--muted); }
-.search select { max-width: 100%; padding: 6px 9px; font-size: 13px; }
+.sections + h2 { margin-bottom: 12px; }
+select { max-width: 100%; }
+.search select { padding: 6px 9px; font-size: 13px; }
 .search input[type="search"] { flex: 0 1 20em; min-width: 0; }
 
 /* 묶음. 이슈 분석의 질문과 제안, 일을 맡기는 칸이 쓴다. */
@@ -403,6 +407,7 @@ ol.choices { list-style: decimal; }
   .tasks tr + tr { border-top: 1px solid var(--line); }
   .tasks td { padding: 0; border: 0; }
   .tasks .none { display: none; }
+  .tasks { overflow: hidden; }
   .tasks .undecided { box-shadow: inset 3px 0 var(--warning); }
   .tasks .undecided td:first-child { box-shadow: none; }
   .tasks .what { width: 100%; }
@@ -411,12 +416,10 @@ ol.choices { list-style: decimal; }
 }
 
 @media (max-width: 720px) {
-  main { padding: 20px 16px 48px; }
+  main { padding: 20px 16px 76px; }
   h1 { font-size: 22px; }
   button, .button { padding: 9px 14px; }
   .repos .counts { grid-template-columns: repeat(2, 8.5em); }
-  .tabs { flex-wrap: nowrap; margin-right: -16px; overflow-x: auto; scrollbar-width: none; }
-  .tabs > * { flex: none; }
   .tabs a { padding: 9px 10px; }
   .steps .actions { margin-left: 0; }
   .sections { flex-wrap: wrap; gap: 0 18px; }

@@ -47,9 +47,10 @@ class Decision(
     // 이슈의 제목. 모르면 없다.
     val title: String?,
     val analysis: AnalysisRow,
+    val updated: Moment,
 ) {
     companion object {
-        fun of(project: ProjectMark, analysis: UndecidedAnalysis, times: Times) = Decision(project, analysis.title, AnalysisRow.of(analysis.entry, times))
+        fun of(project: ProjectMark, analysis: UndecidedAnalysis, times: Times) = Decision(project, analysis.title, AnalysisRow.of(analysis.entry, times), times.moment(analysis.changedAt))
     }
 }
 

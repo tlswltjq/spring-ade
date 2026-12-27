@@ -80,9 +80,9 @@ class ProjectSettingsPage(
 
         private fun statusOf(setup: ProjectSetup): String = when {
             setup.latest == null -> "아직 시작하지 않은 프로젝트입니다."
-            setup.active == null -> "설정 v${setup.latest.number}을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
+            setup.active == null -> "v${setup.latest.number} 설정을 저장했습니다. 확인을 통과하면 일을 맡길 수 있습니다."
             setup.active.id == setup.latest.id -> "지금 v${setup.active.number} 설정으로 일합니다."
-            else -> "지금 v${setup.active.number} 설정으로 일합니다. 새로 저장한 v${setup.latest.number}은 확인하고 바꾸기 전까지 쓰지 않습니다."
+            else -> "지금 v${setup.active.number} 설정으로 일합니다. 새로 저장한 v${setup.latest.number} 설정은 확인하고 바꾸기 전까지 쓰지 않습니다."
         }
 
         // 등록하지 않은 에이전트가 적혀 있어도 저장할 때 조용히 바뀌지 않게 목록에 남긴다.

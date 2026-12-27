@@ -139,6 +139,8 @@ class ProjectPageTest(
         assertFalse("id=\"repo-" in page.html)
         // 옮기지 않은 옛 저장소도 골라 볼 수 있다.
         val old: Page = client.get("/ui/tasks?repo=octo/old")
+        assertEquals("octo/old", PageForm(old, "filter").fields["repo"])
+        assertEquals("FAILED", PageForm(client.get("/ui/tasks?stage=FAILED"), "filter").fields["stage"])
         assertTrue(old.lines.any { it.startsWith("#1 Failed") } && old.lines.none { it.startsWith("#7 ") }, old.text)
     }
 
@@ -147,7 +149,7 @@ class ProjectPageTest(
     fun showsOngoingTasks() {
         val shop: Project = projects.create(viewer, name = "octo/shop")
         val blog: Project = projects.create(viewer, name = "octo/blog")
-        assertTrue("지금 하는 일이 없습니다." in client.get("/ui/projects").text)
+        assertTrue("끝나지 않은 작업이 없습니다." in client.get("/ui/projects").text)
         projects.insertTask(shop, "QUEUED", issue = 1)
         val running: String = projects.insertTask(blog, "RUNNING", issue = 2)
         pullRequest(projects.insertTask(shop, "PR_OPENED", issue = 3), 30, "OPEN")
@@ -169,7 +171,7 @@ class ProjectPageTest(
             ),
             page.lines.subList(start + 1, start + 5),
         )
-        assertEquals("All projects", page.lines[start + 5])
+        assertEquals("My projects", page.lines[start + 5])
         assertFalse("<b>" in page.html)
         assertEquals(listOf("Needs decision 0", "Running 1", "In review 1", "Failed 1", "Queued 1"), page.lines.subList(start - 5, start))
         assertEquals("/ui/tasks?stage=RUNNING", page.href("ongoing-running"))
@@ -275,11 +277,23 @@ class ProjectPageTest(
         projects.insertTask(project, "RUNNING", issue = 8)
         val home: Page = client.get("/ui/projects")
         val first: Int = home.lines.indexOf("Task Project Status PR Updated") + 1
-        assertEquals("#7 제안 1개 가운데 1개가 남음 ${project.repository.name.substringAfter('/')} Needs decision 방금", home.lines[first])
+        assertEquals("#7 <b>둘로</b> 나눴다 제안 1개 가운데 1개가 남음 ${project.repository.name.substringAfter('/')} Needs decision 방금", home.lines[first])
         assertTrue(home.lines[first + 1].startsWith("#8 "), home.lines[first + 1])
         assertEquals(2, home.lines.count { it == "Needs decision 1" || it.endsWith(" Needs decision 1") })
         assertEquals("/ui/analyses?undecided=true", home.href("ongoing-undecided"))
         assertEquals("/ui/analyses/ana_1", home.href("ana_1"))
+
+        // 먼저 맡겼어도 나중에 끝난 분석이 위다. 다른 사람의 것과 보관한 프로젝트의 것은 없다.
+        listOf("ana_2" to project, "ana_3" to projects.create(viewer, ProjectState.ARCHIVED), "ana_4" to projects.create(projects.viewer())).forEach { (id, owner) ->
+            jdbcClient.sql(
+                "insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at, finished_at) values (?, ?, ?, 9, 'analyst', 'SUCCEEDED', now(6) - interval 3 hour, now(6) + interval 1 second)",
+            ).params(id, owner.repository.name, owner.id.value).update()
+            jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
+        }
+        val later: Page = client.get("/ui/projects")
+        assertTrue(later.html.indexOf("id=\"ana_2\"") in 1..<later.html.indexOf("id=\"ana_1\""))
+        assertFalse("ana_3" in later.html || "ana_4" in later.html)
+        assertTrue("Needs decision 2" in later.lines, later.text)
 
         jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6)").update()
         assertFalse("고를 제안이 남은 분석" in client.get("/ui/projects/${project.id.value}").text)

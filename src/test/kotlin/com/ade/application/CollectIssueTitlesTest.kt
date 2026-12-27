@@ -37,13 +37,15 @@ class CollectIssueTitlesTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("issue_title", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_title", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        jdbcClient.sql("delete from agent where name = 'title-analyst'").update()
     }
 
     @Test
-    @DisplayName("작업이 있는 이슈의 제목만 한 번 읽는다. 없는 이슈는 한 시간 뒤에 다시 찾고, GitHub에 닿지 않으면 다음에 다시 한다")
+    @DisplayName("작업이나 분석이 있는 이슈의 제목만 한 번 읽는다. 없는 이슈는 한 시간 뒤에 다시 찾고, GitHub에 닿지 않으면 다음에 다시 한다")
     fun readsOnce() {
-        listOf(1, 2, 3).forEach { insert(it) }
+        listOf(1, 2).forEach { insert(it) }
+        listOf(2, 3).forEach { insertAnalysis(it) }
         gitHub.issues["octo/sample"] = listOf(testIssue(1, "보이지\uDB40\uDC41 않는 글자 "), testIssue(2, "😀".repeat(400)), testIssue(9, "맡기지 않은 이슈"))
         gitHub.failure = GitHubUnavailableException("끊김")
         collectIssueTitles.execute()
@@ -78,6 +80,11 @@ class CollectIssueTitlesTest(
 
     private fun insert(issue: Int) {
         jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', ?, 'main', 'QUEUED', now(6), now(6))").params("tsk_$issue", issue).update()
+    }
+
+    private fun insertAnalysis(issue: Int) {
+        jdbcClient.sql("insert ignore into agent (name, created_at) values ('title-analyst', now(6))").update()
+        jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values (?, 'octo/sample', ?, 'title-analyst', 'QUEUED', now(6))").params("ana_$issue", issue).update()
     }
 
     private fun titles(): List<String> = jdbcClient.sql("select concat(issue_number, ' ', ifnull(title, 'null')) from issue_title order by issue_number").query(String::class.java).list().filterNotNull()

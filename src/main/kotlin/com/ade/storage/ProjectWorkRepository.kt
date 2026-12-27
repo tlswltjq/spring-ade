@@ -10,6 +10,8 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskStatus
+import com.ade.domain.UndecidedAnalysis
+import java.sql.ResultSet
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
@@ -85,17 +87,29 @@ class ProjectWorkRepository(
 
     private fun tasks(sql: String, params: Map<String, Any>): List<TaskId> = jdbcClient.sql(sql).params(params).query(String::class.java).list().filterNotNull().map { TaskId(it) }
 
+    // 여러 프로젝트에서 아직 정하지 않은 제안이 있는 분석. 마지막으로 끝난 것부터다. 이슈의 제목도 함께 찾는다.
+    fun findUndecided(ids: List<ProjectId>, size: Int): List<UndecidedAnalysis> =
+        if (ids.isEmpty()) emptyList()
+        else jdbcClient.sql(
+            """
+            select $ENTRY, coalesce(a.finished_at, a.created_at) as changed_at, i.title
+              from analysis a left join issue_title i on i.repo_key = a.repo_key and i.issue_number = a.issue_number
+             where a.project_id in (:ids) and a.id in ($UNDECIDED)
+             order by changed_at desc, a.id desc limit :size
+            """,
+        ).param("ids", ids.map { it.value }).param("size", size)
+            .query { row, _ -> UndecidedAnalysis(ProjectId(row.getString("project_id")), toEntry(row), row.getString("title"), checkNotNull(row.instant("changed_at"))) }.list()
+
     private fun analyses(condition: String, limit: String, params: Map<String, Any>): List<AnalysisEntry> = jdbcClient.sql(
         """
-        select a.*,
-               (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
-               (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
-               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered
+        select $ENTRY
           from analysis a
          where a.project_id = :id and $condition
          order by a.created_at desc, a.id desc $limit
         """,
-    ).params(params).query { row, _ ->
+    ).params(params).query { row, _ -> toEntry(row) }.list()
+
+    private fun toEntry(row: ResultSet): AnalysisEntry {
         val analysis = Analysis(
             id = AnalysisId(row.getString("id")),
             repo = row.getString("repo"),
@@ -105,11 +119,15 @@ class ProjectWorkRepository(
             cancelRequested = row.getBoolean("cancel_requested") && row.getString("status") == AnalysisStatus.RUNNING.name,
             createdAt = checkNotNull(row.instant("created_at")),
         )
-        AnalysisEntry(analysis, row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
-    }.list()
+        return AnalysisEntry(analysis, row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"))
+    }
 
     companion object {
         private const val OPEN = "select task_id from pull_request where state = 'OPEN'"
+        private const val ENTRY = """a.*,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
+               (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
+               (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered"""
         private const val UNDECIDED = "select analysis_id from analysis_proposal where decision is null"
         private val UNFINISHED: List<TaskStage> = listOf(TaskStage.WAITING, TaskStage.RUNNING, TaskStage.REVIEW)
 

@@ -17,8 +17,6 @@ class IssueTitles(
         group.mapNotNull { task -> titles[task.issueNumber]?.let { task.id to it } }
     }.toMap()
 
-    fun find(repository: RepositoryRef, numbers: Collection<Int>): Map<Int, String> = issueTitleRepository.findAll(repository, numbers.toSet())
-
     // GitHub에서 읽은 김에 적어 둔다. 바뀐 것만 적는다.
     fun remember(repository: RepositoryRef, issues: List<ListedIssue>) {
         val known: Map<Int, String> = issueTitleRepository.findAll(repository, issues.map { it.number })

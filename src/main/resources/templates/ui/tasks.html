@@ -27,7 +27,8 @@
     <!--/* 고르지 않으면 모든 저장소다. 옮기지 않은 옛 기록의 저장소도 여기에서 고른다. */-->
     <form method="get" class="search" action="/ui/tasks" th:if="${@layoutInfo.hasLogin and !page.repos.isEmpty()}">
       <label for="repo">Repository</label>
-      <select id="repo" name="repo"><option value="">All</option><option th:each="repo : ${page.repos}" th:value="${repo.name}" th:text="${repo.name}" th:selected="${repo.selected}">owner/name</option></select>
+      <select id="repo" name="repo"><option value="" th:selected="${page.repo == null}">All</option><option th:each="repo : ${page.repos}" th:value="${repo.name}" th:text="${repo.name}" th:selected="${repo.selected}">owner/name</option></select>
+      <input type="hidden" name="stage" th:if="${page.stage != null}" th:value="${page.stage}">
       <button id="filter">Filter</button>
     </form>
     <div class="list-head" th:unless="${@layoutInfo.hasLogin}">

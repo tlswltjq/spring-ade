@@ -22,7 +22,7 @@
     <div>
       <label for="model">Model</label>
       <input id="model" name="model" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="model-hint" th:value="${page.form.model}">
-      <p id="model-hint" class="hint">실행기에 맞는 모델을 적습니다. 예: Codex면 gpt-6.2-sol. Codex와 이슈 분석은 설정에 가격이 있는 모델만 됩니다.</p>
+      <p id="model-hint" class="hint">실행기에 맞는 모델을 적습니다. 예: Codex면 gpt-6.2-sol. Codex와 Issue analysis는 설정에 가격이 있는 모델만 됩니다.</p>
     </div>
     <div>
       <label for="role">Role</label>
@@ -44,7 +44,7 @@
       <div>
         <label for="fallback">Fallback agent</label>
         <select id="fallback" name="fallback" aria-describedby="fallback-hint"><option th:each="choice : ${page.fallbacks}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">None</option></select>
-        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. 이슈 분석에는 고를 수 없습니다.</p>
+        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. Issue analysis에는 고를 수 없습니다.</p>
       </div>
       <div class="pair">
         <div>

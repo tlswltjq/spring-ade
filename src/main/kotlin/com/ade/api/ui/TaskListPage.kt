@@ -15,6 +15,8 @@ class TaskListPage(
     val repos: List<RepoRow>,
     // 고른 저장소. 없으면 모든 저장소다.
     val repo: String?,
+    // 고른 단계. 저장소를 바꿔도 이어서 거른다.
+    val stage: String?,
     val stages: List<StageTab>,
     val tasks: List<TaskRow>,
     // 없으면 처음이거나 마지막 쪽이다.
@@ -35,6 +37,7 @@ class TaskListPage(
                     RepoRow(repo, href(repo, null), repo == filter.repo, OPEN_STAGES.map { StageCell(it.key, it.label, it.tone, count(repo, it), href(repo, it)) })
                 },
                 repo = filter.repo,
+                stage = filter.stage?.name,
                 stages = (listOf(null) + TaskStage.entries).map { StageTab(it?.key ?: "all", it?.label ?: "All", count(filter.repo, it), href(filter.repo, it), it == filter.stage) },
                 tasks = board.tasks.map { TaskRow.of(it, site, times) },
                 previousHref = if (filter.page > 0) href(filter.repo, filter.stage, filter.page) else null,

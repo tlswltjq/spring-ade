@@ -1,11 +1,11 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.OngoingStages
 import com.ade.domain.OngoingWork
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
-import com.ade.domain.TaskStage
 
 // 프로젝트의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
 class ProjectListPage(
@@ -57,13 +57,13 @@ class ProjectCard(
 
         fun undecidedCell(count: Int, href: String) = StageCell("undecided", "Needs decision", "warning", count, href)
 
-        // 단계마다의 수와, 고를 제안이 남은 분석의 수. 누르면 그 목록이 열린다.
+        // 고를 제안이 남은 분석의 수와, 단계마다의 수. 누르면 그 목록이 열린다.
         fun cellsOf(summary: ProjectSummary): List<StageCell> {
             val base = "/ui/projects/${summary.project.id.value}"
-            val stages: List<StageCell> = (TaskStage.entries - TaskStage.ENDED).map {
+            val stages: List<StageCell> = OngoingStages.ORDER.map {
                 StageCell(it.key, it.label, it.tone, summary.counts[it] ?: 0, ProjectTasksPage.href(summary.project.id.value, it))
             }
-            return stages + undecidedCell(summary.undecided, "$base#undecided")
+            return listOf(undecidedCell(summary.undecided, "$base#undecided")) + stages
         }
     }
 }
