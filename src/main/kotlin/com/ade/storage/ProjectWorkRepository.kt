@@ -13,6 +13,7 @@ import com.ade.domain.TaskStatus
 import com.ade.domain.UndecidedAnalysis
 import com.ade.domain.WorkspaceId
 import java.sql.ResultSet
+import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
@@ -43,6 +44,18 @@ class ProjectWorkRepository(
         if (ids.isEmpty()) emptyMap()
         else jdbcClient.sql("select a.project_id, count(*) as size from analysis a where a.project_id in (:ids) and a.id in ($UNDECIDED) group by a.project_id")
             .param("ids", ids.map { it.value }).query { row, _ -> ProjectId(row.getString("project_id")) to row.getInt("size") }.list().toMap()
+
+    // 맡긴 작업이나 분석이 마지막으로 바뀐 때. 맡긴 것이 없는 프로젝트는 나오지 않는다.
+    fun findLastChanges(ids: List<ProjectId>): Map<ProjectId, Instant> =
+        if (ids.isEmpty()) emptyMap()
+        else jdbcClient.sql(
+            """
+            select project_id, max(at) as at from (
+              select project_id, max(updated_at) as at from task where project_id in (:ids) group by project_id
+               union all select project_id, max(coalesce(finished_at, created_at)) from analysis where project_id in (:ids) group by project_id) changed
+             group by project_id
+            """,
+        ).param("ids", ids.map { it.value }).query { row, _ -> ProjectId(row.getString("project_id")) to checkNotNull(row.instant("at")) }.list().toMap()
 
     // 마지막으로 바뀐 것부터다.
     fun findTasks(id: ProjectId, stage: TaskStage?, size: Int, offset: Long): List<TaskId> = findTasks(listOf(id), stage, size, offset)
@@ -87,11 +100,6 @@ class ProjectWorkRepository(
         ProjectState.valueOf(checkNotNull(jdbcClient.sql("select state from project where id = ? for share").param(id.value).query(String::class.java).single()))
 
     private fun tasks(sql: String, params: Map<String, Any>): List<TaskId> = jdbcClient.sql(sql).params(params).query(String::class.java).list().filterNotNull().map { TaskId(it) }
-
-    // 여러 프로젝트에서 아직 정하지 않은 제안이 있는 분석. 마지막으로 끝난 것부터다. 이슈의 제목도 함께 찾는다.
-    fun findUndecided(ids: List<ProjectId>, size: Int): List<UndecidedAnalysis> =
-        if (ids.isEmpty()) emptyList()
-        else undecided("a.project_id in (:ids)", "changed_at desc, a.id desc", mapOf("ids" to ids.map { it.value }, "size" to size))
 
     // 사람을 기다리는 분석. 오래 기다린 것부터다. workspace가 없으면(ade.mode=local) 모두 찾는다.
     fun findUndecided(workspace: WorkspaceId?, size: Int): List<UndecidedAnalysis> =

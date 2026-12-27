@@ -13,8 +13,31 @@ class ProjectSummary(
 
 // 여러 프로젝트에서 끝나지 않은 일.
 class OngoingWork(
-    val tasks: List<TaskSummary>,
-    val undecided: List<UndecidedAnalysis>,
+    // 할 일은 묶음마다 오래 기다린 것부터 MAX_TODOS개까지, 다른 작업은 ADE가 하고 있는 것과 기다리는 것을 저마다 MAX_TASKS개까지다.
+    val inbox: Inbox,
+    // 할 일의 수를 모두 더하면 inbox의 수와 같다.
+    val activities: Map<ProjectId, ProjectActivity>,
+    // 할 일도 끝나지 않은 작업도 없을 때, 이어서 할 것이 있는 프로젝트. 모두 보관했으면 없다.
+    val start: StartPoint?,
+) {
+    companion object {
+        const val MAX_TODOS = 5
+        const val MAX_TASKS = 10
+    }
+}
+
+// 프로젝트 하나에서 지금 움직이는 것.
+class ProjectActivity(
+    val counts: InboxCounts,
+    // 맡긴 일이 마지막으로 바뀐 때. 맡긴 일이 없으면 없다.
+    val lastAt: Instant?,
+    val autoMerge: AutoMergePolicy,
+)
+
+class StartPoint(
+    val project: Project,
+    val setup: ProjectSetup,
+    val tasks: WorkReadiness,
 )
 
 // 사람이 정할 것이 남은 분석.
@@ -30,6 +53,8 @@ class UndecidedAnalysis(
 // 프로젝트의 첫 화면에 필요한 것.
 class ProjectOverview(
     val summary: ProjectSummary,
+    // 작업마다 누구 차례인지의 수.
+    val counts: InboxCounts,
     val tasks: WorkReadiness,
     val analyses: WorkReadiness,
     // 마지막으로 바뀐 작업 몇 개.

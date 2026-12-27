@@ -82,10 +82,11 @@ class ProjectPageTest(
     @Test
     @DisplayName("프로젝트마다 상태와 맡긴 일의 수를 보여 준다. 다른 사람의 것은 보이지 않고, 보관한 것은 따로 둔다")
     fun listsProjects() {
-        assertTrue("Import repository" in client.get("/ui/projects").text)
+        assertTrue("저장소 가져오기" in client.get("/ui/projects").text)
         val ready: Project = projects.create(viewer)
         projects.insertTask(ready, "QUEUED")
         projects.insertTask(ready, "FAILED", issue = 2)
+        projects.insertTask(ready, "RUNNING", issue = 3)
         val blocked: Project = projects.create(viewer, ProjectState.BLOCKED)
         jdbcClient.sql("update project set blocked_reason = 'App의 설치가 <b>지워졌습니다</b>.' where id = ?").param(blocked.id.value).update()
         val archived: Project = projects.create(viewer, ProjectState.ARCHIVED)
@@ -94,7 +95,12 @@ class ProjectPageTest(
         val page: Page = client.get("/ui/projects")
         assertEquals(200, page.response.statusCode())
         assertTrue("Projects" to true in page.menu, page.menu.toString())
-        assertEquals("/ui/projects/${ready.id.value}/tasks?stage=WAITING", page.href("${ready.id.value}-waiting"))
+        assertEquals("/ui/inbox", page.href("${ready.id.value}-todo"))
+        assertTrue("할 일 1건 · 실패 1" in page.lines && "ADE 진행 중 1건" in page.lines && "대기 중 1건" in page.lines, page.text)
+        assertTrue("마지막 활동 방금 자동 병합 꺼짐" in page.lines, page.text)
+        // 할 일이 없으면 link도 없다. 보관한 것은 접어 둔다.
+        assertFalse("${archived.id.value}-todo" in page.html)
+        assertTrue("보관됨 1" in page.lines && "<details id=\"archived\"" in page.html, page.text)
         assertTrue(page.text.contains("App의 설치가 <b>지워졌습니다</b>."), page.text)
         assertFalse("<b>" in page.html)
         assertTrue(page.text.indexOf(archived.repository.name) > page.text.indexOf(blocked.repository.name))
@@ -136,7 +142,7 @@ class ProjectPageTest(
         val page: Page = client.get("/ui/tasks")
 
         assertEquals("/ui/projects/${shop.id.value}", page.href("$task-project"))
-        assertTrue(page.lines.any { it.startsWith("#7 shop Queued") } && page.lines.any { it.startsWith("#1 octo/old Failed") }, page.text)
+        assertTrue(page.lines.any { it.startsWith("#7 차례를 기다립니다 shop Queued") } && page.lines.any { it.startsWith("#1 octo/old Failed") }, page.text)
         assertFalse("id=\"repo-" in page.html)
         // 옮기지 않은 옛 저장소도 골라 볼 수 있다.
         val old: Page = client.get("/ui/tasks?repo=octo/old")
@@ -146,10 +152,11 @@ class ProjectPageTest(
     }
 
     @Test
-    @DisplayName("첫 화면에 모든 프로젝트의 끝나지 않은 작업을 이슈의 제목과 함께 단계의 차례로 보여 준다. 끝난 것, 보관한 프로젝트의 것, 다른 사람의 것은 뺀다")
+    @DisplayName("첫 화면에 모든 프로젝트의 할 일과 진행 중인 작업을 나눠 이슈의 제목과 함께 보여 준다. 끝난 것, 보관한 프로젝트의 것, 다른 사람의 것은 뺀다")
     fun showsOngoingTasks() {
         val shop: Project = projects.create(viewer, name = "octo/shop")
         val blog: Project = projects.create(viewer, name = "octo/blog")
+        registerAgent.execute(testAgent(resource = "claude-main"))
         assertTrue("끝나지 않은 작업이 없습니다." in client.get("/ui/projects").text)
         projects.insertTask(shop, "QUEUED", issue = 1)
         val running: String = projects.insertTask(blog, "RUNNING", issue = 2)
@@ -165,16 +172,18 @@ class ProjectPageTest(
 
         val page: Page = client.get("/ui/projects")
 
-        val start: Int = page.lines.indexOf("Task Project Status PR Updated")
+        // 사람의 차례인 것은 위에, 나머지는 아래에 한 번씩만 보인다.
+        assertEquals(listOf("내 할 일 2건", "ADE 진행 중 1건", "대기 중 1건"), page.lines.dropWhile { it != "내 할 일 2건" }.take(3), page.text)
         assertEquals(
-            listOf(
-                "#2 글 목록 blog Running 방금", "#3 <b>결제</b> 고치기 shop In review PR #30 방금", "#1 <b>검증</b> 실패 blog Failed 방금", "#1 장바구니 비우기 shop Queued 방금",
-            ),
-            page.lines.subList(start + 1, start + 5),
+            setOf("PR을 검토하고 병합해 주세요 shop #3 <b>결제</b> 고치기 PR을 연 지 1분 미만", "실패한 작업을 다시 시도하거나 그만두세요 blog #1 실패한 지 1분 미만"),
+            page.lines.subList(page.lines.indexOf("내 할 일") + 1, page.lines.indexOf("진행 중인 작업")).toSet(),
         )
-        assertEquals("My projects", page.lines[start + 5])
+        val start: Int = page.lines.indexOf("작업 프로젝트 상태 PR 업데이트")
+        assertEquals(listOf("#2 글 목록 blog Running ADE 차례 작업 업데이트 방금", "#1 장바구니 비우기 차례를 기다립니다 shop Queued ADE 차례 작업 업데이트 방금"), page.lines.subList(start + 1, start + 3))
         assertFalse("<b>" in page.html)
-        assertEquals(listOf("Needs decision 0", "Needs answer 0", "Running 1", "In review 1", "Failed 1", "Queued 1"), page.lines.subList(start - 6, start))
+        assertEquals("/ui/inbox", page.href("todo-count"))
+        // 하나도 없는 상태는 나오지 않는다.
+        assertEquals(listOf("전체 작업 모든 상태", "Queued 1", "Running 1", "In review 1", "Failed 1", "Done 1", "내 프로젝트"), page.lines.dropWhile { it != "전체 작업 모든 상태" }.take(7))
         assertEquals("/ui/tasks?stage=RUNNING", page.href("ongoing-running"))
         assertEquals("/ui/projects/${blog.id.value}", page.href("$running-project"))
         assertTrue("#2 글 목록" in client.get(page.href(running)).text)
@@ -183,23 +192,57 @@ class ProjectPageTest(
         fake.issues.issues["octo/blog"] = listOf(testIssue(2, "글 목록 나누기"))
         client.get("/ui/projects/${blog.id.value}/issues/2")
         projects.create(viewer, name = "team/blog")
-        assertTrue("#2 글 목록 나누기 octo/blog Running 방금" in client.get("/ui/projects").lines)
+        assertTrue("#2 글 목록 나누기 octo/blog Running ADE 차례 작업 업데이트 방금" in client.get("/ui/projects").lines)
     }
 
     @Test
-    @DisplayName("한 단계에 작업이 많아도 다른 단계가 밀려나지 않고, 다 보이지 않으면 알린다")
+    @DisplayName("할 일은 오래 기다린 다섯 개까지 보여 주고 나머지는 할 일의 화면으로 잇는다. 기다리는 작업이 많아도 도는 작업이 밀려나지 않는다")
     fun limitsOngoingTasks() {
         val project: Project = projects.create(viewer)
-        repeat(10) { projects.insertTask(project, "FAILED", issue = it + 1) }
-        projects.insertTask(project, "QUEUED", issue = 20)
-        assertFalse("10개까지 보입니다." in client.get("/ui/projects").text)
-        projects.insertTask(project, "FAILED", issue = 11)
+        repeat(5) { projects.insertTask(project, "FAILED", issue = it + 1) }
+        projects.insertTask(project, "RUNNING", issue = 20)
+        assertFalse("more-todos" in client.get("/ui/projects").html)
+        val oldest: String = projects.insertTask(project, "FAILED", issue = 6)
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 5 hour where id = ?").param(oldest).update()
+        repeat(12) { projects.insertTask(project, "QUEUED", issue = it + 30) }
 
         val page: Page = client.get("/ui/projects")
 
-        assertTrue("10개까지 보입니다." in page.text)
-        assertEquals(10, page.lines.count { " Failed 방금" in it })
-        assertTrue(page.lines.any { it.startsWith("#20 ") && it.endsWith(" Queued 방금") })
+        assertEquals("/ui/inbox", page.href("more-todos"))
+        val todos: List<String> = page.lines.filter { it.startsWith("실패한 작업을 ") }
+        assertTrue(todos.size == 5 && " #6 실패한 지 5시간" in todos.first(), page.text)
+        assertTrue("할 일 6건 모두 보기" in page.text && "대기 중 12건" in page.lines, page.text)
+        assertEquals(listOf(1, 10), listOf(" Running ", " Queued ").map { badge -> page.lines.count { badge in it && it.endsWith("방금") } })
+    }
+
+    @Test
+    @DisplayName("할 일도 작업도 없으면 프로젝트의 상태로 다음에 할 것을 말한다. 맡길 수 있는 프로젝트가 있으면 그것이 먼저다")
+    fun guidesWhenIdle() {
+        projects.create(viewer, ProjectState.ARCHIVED)
+        val archived: Page = client.get("/ui/projects")
+        assertTrue("모든 프로젝트를 보관했습니다" in archived.lines && "저장소 가져오기" in archived.text, archived.text)
+
+        val paused: Project = projects.create(viewer, ProjectState.PAUSED)
+        click(client.get("/ui/projects"), "start-button")
+        assertEquals("ResumeProject ${paused.version}", fake.calls.last())
+        val verifying: Project = projects.create(viewer, ProjectState.VERIFYING)
+        assertEquals("/ui/projects/${verifying.id.value}/settings#verification", client.get("/ui/projects").href("start"))
+        val draft: Project = projects.create(viewer, ProjectState.DRAFT)
+        val setup: Page = client.get("/ui/projects")
+        assertEquals("/ui/projects/${draft.id.value}/settings", setup.href("start"))
+        assertFalse("맡깁니다" in setup.text, setup.text)
+
+        // 에이전트가 없으면 맡길 수 없다.
+        val ready: Project = projects.create(viewer)
+        assertEquals("/ui/agents/new", client.get("/ui/projects").href("start"))
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        assertEquals("/ui/projects/${ready.id.value}/issues", client.get("/ui/projects").href("start"))
+
+        // 접근을 잃은 것은 할 일이다.
+        val blocked: Project = projects.create(viewer, ProjectState.BLOCKED)
+        val lost: Page = client.get("/ui/projects")
+        assertEquals("/ui/projects/${blocked.id.value}", lost.href("todo-${blocked.id.value}-blocked"))
+        assertTrue("내 할 일 1건" in lost.lines && "id=\"start\"" !in lost.html, lost.text)
     }
 
     @Test
@@ -233,9 +276,9 @@ class ProjectPageTest(
             prepare(project)
             return client.get("/ui/projects/${project.id.value}").also { assertEquals(200, it.response.statusCode()) }.lines.let { lines -> lines[lines.indexOf("Next steps") + 1] }
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" New agent"))
+        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" 에이전트 추가"))
         registerAgent.execute(testAgent(resource = "claude-main"))
-        assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY).substringBefore(" Issues"))
+        assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY).substringBefore(" 이슈 보기"))
         assertEquals("답을 기다리는 작업이 1개 있습니다. 답하면 멈춘 일을 이어서 합니다.", step(ProjectState.READY) { projects.insertTask(it, "ASKED") })
         assertEquals("검토할 PR이 1개 있습니다.", step(ProjectState.READY) { pullRequest(projects.insertTask(it, "PR_OPENED"), 1, "OPEN") })
         assertTrue(step(ProjectState.DRAFT).startsWith("아직 시작하지 않았습니다."))
@@ -273,19 +316,20 @@ class ProjectPageTest(
         jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values ('ana_1', 1, '고친다', '이유', '[]')").update()
 
         val page: Page = client.get("/ui/projects/${project.id.value}")
-        assertTrue("고를 제안이 남은 분석이 1개 있습니다." in page.text && "<b>둘로</b> 나눴다" in page.text, page.text)
+        assertTrue("제안을 검토할 분석이 1개 있습니다." in page.text && "<b>둘로</b> 나눴다" in page.text, page.text)
         assertFalse("<b>" in page.html)
         // 첫 화면에서는 도는 작업보다 먼저 보인다.
         projects.insertTask(project, "RUNNING", issue = 8)
         val home: Page = client.get("/ui/projects")
-        val first: Int = home.lines.indexOf("Task Project Status PR Updated") + 1
-        assertEquals("#7 <b>둘로</b> 나눴다 제안 1개 가운데 1개가 남음 ${project.repository.name.substringAfter('/')} Needs decision 방금", home.lines[first])
-        assertTrue(home.lines[first + 1].startsWith("#8 "), home.lines[first + 1])
-        assertEquals(2, home.lines.count { it == "Needs decision 1" || it.endsWith(" Needs decision 1") })
-        assertEquals("/ui/analyses?undecided=true", home.href("ongoing-undecided"))
-        assertEquals("/ui/analyses/ana_1", home.href("ana_1"))
+        val name: String = project.repository.name.substringAfter('/')
+        val first: Int = home.lines.indexOf("내 할 일") + 1
+        assertTrue(home.lines[first].startsWith("제안 1개를 검토해 주세요 $name #7 제안한 지 "), home.lines[first])
+        assertTrue(home.lines.indexOfFirst { it.startsWith("#8 ") } > first, home.text)
+        assertTrue("할 일 1건 · 제안 1" in home.lines, home.text)
+        assertEquals("/ui/analyses?undecided=true&project=${project.id.value}", home.href("${project.id.value}-proposals"))
+        assertEquals("/ui/analyses/ana_1", home.href("todo-ana_1"))
 
-        // 먼저 맡겼어도 나중에 끝난 분석이 위다. 다른 사람의 것과 보관한 프로젝트의 것은 없다.
+        // 먼저 맡겼어도 나중에 끝난 분석이 아래다. 다른 사람의 것과 보관한 프로젝트의 것은 없다.
         listOf("ana_2" to project, "ana_3" to projects.create(viewer, ProjectState.ARCHIVED), "ana_4" to projects.create(projects.viewer())).forEach { (id, owner) ->
             jdbcClient.sql(
                 "insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at, finished_at) values (?, ?, ?, 9, 'analyst', 'SUCCEEDED', now(6) - interval 3 hour, now(6) + interval 1 second)",
@@ -293,12 +337,12 @@ class ProjectPageTest(
             jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
         }
         val later: Page = client.get("/ui/projects")
-        assertTrue(later.html.indexOf("id=\"ana_2\"") in 1..<later.html.indexOf("id=\"ana_1\""))
+        assertTrue(later.html.indexOf("id=\"todo-ana_1\"") in 1..<later.html.indexOf("id=\"todo-ana_2\""))
         assertFalse("ana_3" in later.html || "ana_4" in later.html)
-        assertTrue("Needs decision 2" in later.lines, later.text)
+        assertTrue("내 할 일 2건" in later.lines, later.text)
 
         jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6)").update()
-        assertFalse("고를 제안이 남은 분석" in client.get("/ui/projects/${project.id.value}").text)
+        assertFalse("제안을 검토할 분석" in client.get("/ui/projects/${project.id.value}").text)
     }
 
     @Test
@@ -616,7 +660,7 @@ class ProjectPageTest(
             "insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
         ).param(project.id.value).update()
 
-        assertTrue("기준 branch의 CI를 고쳐 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
+        assertTrue("기준 브랜치의 CI를 고쳐 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
         jdbcClient.sql("update auto_merge set reason = '앞의 PR을 기다립니다.'").update()
         assertTrue("ADE가 병합할 PR입니다" in show(opened).text)
         jdbcClient.sql("update auto_merge set updated_at = utc_timestamp(6) - interval 2 hour").update()
@@ -624,13 +668,13 @@ class ProjectPageTest(
         assertTrue("한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다." in show(opened).text, show(opened).text)
 
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
-        assertTrue("프로젝트를 멈춰 두어 Retry를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
-        assertTrue("PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
+        assertTrue("프로젝트를 멈춰 두어 '다시 시도'를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
+        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
         assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
 
         val pushed: String = projects.insertTask(project, "PUSHED", issue = 3)
-        assertTrue("PR을 열지 못하고 있습니다" in show(pushed).text && "지금 할 일은 없습니다." !in show(pushed).text, show(pushed).text)
+        assertTrue("PR을 열지 못하고 있습니다" in show(pushed).text && "할 일이 없습니다" !in show(pushed).text, show(pushed).text)
 
         // 병합한 뒤의 실패는 되돌리는 PR로 이어진다. GitHub에서 다시 읽기 전이라 PR이 아직 열려 있어도 병합한 것이다.
         jdbcClient.sql("update project set state = 'READY', blocked_reason = null where id = ?").param(project.id.value).update()

@@ -5,9 +5,10 @@ import com.ade.domain.Inbox
 import com.ade.domain.InboxQuestion
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectStop
+import com.ade.domain.PullRequestState
 import com.ade.domain.StoppedProject
-import com.ade.domain.TaskStatus
 import com.ade.domain.TaskSummary
+import com.ade.domain.Turn
 import com.ade.domain.UndecidedAnalysis
 import java.time.Instant
 
@@ -29,15 +30,15 @@ class InboxPage(
         // marks는 프로젝트의 id마다의 이름과 색이다. 프로젝트가 없는 서버면 비어 있고 저장소의 이름만 보여 준다.
         fun of(inbox: Inbox, marks: Map<String, ProjectMark>, site: GitHubSite, times: Times): InboxPage {
             fun placeOf(projectId: ProjectId?, repo: String) = Place(projectId?.let { marks[it.value] }, repo)
-            val stopped: List<Pair<Instant, InboxRow>> = inbox.projects.mapNotNull { project -> marks[project.projectId.value]?.let { project.since to projectRow(project, it, times) } } +
-                inbox.tasks.map { it.task.updatedAt to taskRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }
+            val stopped: List<InboxRow> = inbox.projects.mapNotNull { project -> marks[project.projectId.value]?.let { projectRow(project, it, times) } } +
+                inbox.tasks.map { taskRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }
             return InboxPage(
                 inbox.questions.map { QuestionItem.of(it, placeOf(it.inquiry.repository.projectId, it.inquiry.repository.name), site, times) },
                 inbox.counts.questions,
                 listOf(
-                    InboxGroup("proposals", "Proposals", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
-                    InboxGroup("stopped", "Stopped", inbox.counts.projects + inbox.counts.tasks, stopped.sortedBy { it.first }.map { it.second }),
-                    InboxGroup("pulls", "Pull requests", inbox.counts.reviews, inbox.reviews.map { reviewRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }),
+                    InboxGroup("proposals", "제안", inbox.counts.undecided, inbox.undecided.map { analysisRow(it, placeOf(it.projectId, it.entry.analysis.repo), times) }),
+                    InboxGroup("stopped", "멈춘 일", inbox.counts.projects + inbox.counts.tasks, stopped.sortedBy { it.at }),
+                    InboxGroup("pulls", "PR", inbox.counts.reviews, inbox.reviews.map { reviewRow(it, placeOf(it.task.projectId, it.task.repo), site, times) }),
                 ).filter { it.rows.isNotEmpty() },
             )
         }
@@ -46,44 +47,53 @@ class InboxPage(
             val row: AnalysisRow = AnalysisRow.of(undecided.entry, times)
             val href = "/ui/analyses/${row.id}"
             return InboxRow(
-                row.id, "#${row.issue}", undecided.title, scope = null, href, row.line, row.note, place, listOf(row.badge), times.moment(undecided.changedAt), listOf(InboxAction.open("review", "Review", href)),
+                row.id, "제안 ${undecided.entry.undecided}개를 검토해 주세요", "#${row.issue}", undecided.title, scope = null, href, row.line, row.note, place, listOf(row.badge),
+                undecided.changedAt, times.since("제안한 지", undecided.changedAt), listOf(InboxAction.open("review", "제안 검토", href)),
             )
         }
 
         private fun projectRow(project: StoppedProject, mark: ProjectMark, times: Times): InboxRow {
             val id: String = project.projectId.value
             val (badge: Badge, href: String, action: InboxAction) = when (project.stop) {
-                ProjectStop.BLOCKED -> Triple(Badge("Blocked", "critical"), mark.href, InboxAction.post("recheck", "Recheck access", "${mark.href}/recheck"))
-                ProjectStop.AUTO_MERGE_HALTED -> "${mark.href}/auto-merge".let { Triple(Badge("Auto-merge off", "warning"), it, InboxAction.open("auto-merge", "Review", it)) }
+                ProjectStop.BLOCKED -> Triple(Badge("접근 불가", "critical"), mark.href, InboxAction.post("recheck", "다시 확인", "${mark.href}/recheck"))
+                ProjectStop.AUTO_MERGE_HALTED -> "${mark.href}/auto-merge".let { Triple(Badge("자동 병합 멈춤", "warning"), it, InboxAction.open("auto-merge", "자동 병합 보기", it)) }
             }
-            return InboxRow("$id-${project.stop.name.lowercase()}", number = null, mark.name, scope = null, href, line = null, plain(project.reason), Place(mark, mark.fullName), listOf(badge), times.moment(project.since), listOf(action))
+            return InboxRow(
+                "$id-${project.stop.name.lowercase()}", askOf(project.stop), number = null, mark.name, scope = null, href, line = null, plain(project.reason), Place(mark, mark.fullName), listOf(badge),
+                project.since, times.since("멈춘 지", project.since), listOf(action),
+            )
         }
 
         private fun taskRow(summary: TaskSummary, place: Place, site: GitHubSite, times: Times): InboxRow {
             val base = "/ui/tasks/${summary.task.id.value}"
-            // 앞의 작업이 멈춰 시작하지 못하는 것은 아직 기다리는 작업이다.
-            val failed: Boolean = summary.task.status == TaskStatus.FAILED
+            val closed: PullRequestLink? = summary.pullRequest?.takeIf { it.state == PullRequestState.CLOSED }?.let { PullRequestLink.of(it, summary.task.repo, site) }
             return rowOf(
-                summary, place, site, times, times.moment(summary.task.updatedAt),
-                badges = { row -> listOf(if (failed) row.badge else Badge("Stuck", "warning")) },
-                note = { if (failed) it.note else summary.blocker?.let { blocker -> "${stopReasonOf(blocker)}. 그대로 두면 시작하지 않습니다." } },
-                if (failed) listOf(InboxAction.post("retry", "Retry", "$base/retry"), InboxAction.post("dismiss", "Dismiss", "$base/dismiss")) else listOf(InboxAction.post("cancel", "Cancel", "$base/cancel")),
+                summary, place, site, times, badges = { listOf(it.badge) }, note = { it.note },
+                listOfNotNull(
+                    if (closed == null) InboxAction.post("retry", "다시 시도", "$base/retry") else InboxAction("pr", "PR #${closed.number} 보기", closed.href, sends = false, external = true),
+                    // 같은 일을 새로 맡기면 기다리던 작업이 새 작업을 기다린다(TaskSequencer.follow).
+                    reassignOf(summary.task)?.takeIf { closed != null }?.let { InboxAction.open("reassign", "새로 맡기기", it) },
+                    InboxAction.post("dismiss", "그만두기", "$base/dismiss").takeIf { summary.turn.turn == Turn.RETRY },
+                    summary.turn.blocking.takeIf { it > 0 }?.let { InboxAction.post("cancel-blocked", cancelBlockedOf(it), "$base/cancel-blocked") },
+                ),
             )
         }
 
         private fun reviewRow(summary: TaskSummary, place: Place, site: GitHubSite, times: Times): InboxRow {
-            val pullRequest: PullRequestDetail = PullRequestDetail.of(checkNotNull(summary.pullRequest), summary.autoMerge, summary.task, site, times)
+            val pullRequest: PullRequestDetail = PullRequestDetail.of(checkNotNull(summary.pullRequest), summary.autoMerge, summary.task, summary.turn.turn, site, times)
             return rowOf(
-                summary, place, site, times, times.moment(checkNotNull(summary.pullRequest).openedAt),
+                summary, place, site, times,
                 badges = { listOfNotNull(pullRequest.link.ci, pullRequest.link.conflict).ifEmpty { listOf(pullRequest.badge) } },
                 note = { listOfNotNull(pullRequest.autoMerge, pullRequest.conflict).joinToString(" ").ifEmpty { null } },
-                listOf(InboxAction("pr", "Review PR #${pullRequest.link.number}", pullRequest.link.href, sends = false, external = true)),
+                listOf(InboxAction("pr", "PR #${pullRequest.link.number} 검토", pullRequest.link.href, sends = false, external = true)),
             )
         }
 
-        private fun rowOf(summary: TaskSummary, place: Place, site: GitHubSite, times: Times, since: Moment, badges: (TaskRow) -> List<Badge>, note: (TaskRow) -> String?, actions: List<InboxAction>): InboxRow {
+        private fun rowOf(summary: TaskSummary, place: Place, site: GitHubSite, times: Times, badges: (TaskRow) -> List<Badge>, note: (TaskRow) -> String?, actions: List<InboxAction>): InboxRow {
             val row: TaskRow = TaskRow.of(summary, site, times)
-            return InboxRow(row.id, "#${row.issue}", row.title, row.scope, "/ui/tasks/${row.id}", row.instruction, note(row), place, badges(row), since, actions)
+            return InboxRow(
+                row.id, askOf(summary), "#${row.issue}", row.title, row.scope, "/ui/tasks/${row.id}", row.instruction, note(row), place, badges(row), summary.since, times.since(sinceOf(summary), summary.since), actions,
+            )
         }
 
         // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
@@ -98,10 +108,12 @@ class QuestionItem(
     // 예: #12
     val issue: String?,
     val title: String?,
+    // 물은 때. 늘어놓을 때만 쓴다.
+    val askedAt: Instant,
 ) {
     companion object {
         fun of(question: InboxQuestion, place: Place, site: GitHubSite, times: Times) =
-            QuestionItem(InquiryCard.of(question.inquiry, InboxPage.PATH, site, times), place, (question.task?.task?.issueNumber ?: question.inquiry.issueNumber)?.let { "#$it" }, question.task?.title)
+            QuestionItem(InquiryCard.of(question.inquiry, InboxPage.PATH, site, times), place, (question.task?.task?.issueNumber ?: question.inquiry.issueNumber)?.let { "#$it" }, question.task?.title, question.inquiry.askedAt)
     }
 }
 
@@ -118,6 +130,8 @@ class InboxGroup(
 
 class InboxRow(
     val id: String,
+    // 무엇을 해야 하는지. 첫 화면에 보인다.
+    val ask: String,
     // 이슈의 번호. 프로젝트의 줄이면 없다.
     val number: String?,
     val title: String?,
@@ -129,6 +143,9 @@ class InboxRow(
     val note: String?,
     val place: Place,
     val badges: List<Badge>,
+    // 기다리기 시작한 때. 늘어놓을 때만 쓴다.
+    val at: Instant,
+    // 예: 실패한 지 3분.
     val since: Moment,
     val actions: List<InboxAction>,
 )

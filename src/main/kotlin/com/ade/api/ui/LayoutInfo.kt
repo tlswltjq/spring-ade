@@ -99,6 +99,11 @@ class LayoutInfo(
             MenuItem("analyses", "Analyses", "/ui/analyses"), MenuItem("agents", "Agents", "/ui/agents"),
         )
 
+        // 이번 화면이 이미 센 할 일의 수를 메뉴에도 쓴다. 따로 세면 그사이 바뀌어 한 화면에서 어긋날 수 있다.
+        fun countInbox(total: Int) {
+            RequestContextHolder.getRequestAttributes()?.setAttribute(INBOX, total, RequestAttributes.SCOPE_REQUEST)
+        }
+
         // 이번 요청의 메뉴에는 DB에서 읽는 것을 넣지 않는다.
         fun skipReads() {
             RequestContextHolder.getRequestAttributes()?.apply {

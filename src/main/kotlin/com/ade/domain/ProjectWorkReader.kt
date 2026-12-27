@@ -1,8 +1,10 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ProjectWorkRepository
+import java.time.Instant
 import org.springframework.stereotype.Component
 
 // 프로젝트에 맡긴 일을 읽는다. 볼 수 있는 프로젝트인지는 부르는 쪽이 ProjectAccess로 먼저 확인한다. 여기서는 그 프로젝트의 것만 찾는다.
@@ -17,6 +19,9 @@ class ProjectWorkReader(
     private val issueList: IssueList,
     private val issueTitles: IssueTitles,
     private val autoMergeReader: AutoMergeReader,
+    private val autoMergeRepository: AutoMergeRepository,
+    private val inboxReader: InboxReader,
+    private val projectSetupReader: ProjectSetupReader,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
@@ -25,18 +30,27 @@ class ProjectWorkReader(
         return projects.map { ProjectSummary(it, counts[it.id].orEmpty(), undecided[it.id] ?: 0) }
     }
 
-    // 여러 프로젝트의 끝나지 않은 작업과 사람이 정할 분석. 작업은 지금 도는 것부터 단계마다 모으고, 그 안에서는 마지막으로 바뀐 것부터다. 보관한 프로젝트의 것은 뺀다.
-    // 한 단계에 많이 쌓여도 다른 단계가 밀려나지 않게 단계마다 조금씩 읽는다. 모두 몇 개인지는 summarize가 센다.
-    fun readOngoing(projects: List<Project>): OngoingWork {
-        val ids: List<ProjectId> = projects.filter { it.state != ProjectState.ARCHIVED }.map { it.id }
+    // projects는 그 작업 공간의 모든 프로젝트다.
+    fun readOngoing(workspaceId: WorkspaceId, projects: List<Project>): OngoingWork {
+        val ids: List<ProjectId> = projects.map { it.id }
+        val counts: Map<ProjectId?, InboxCounts> = inboxReader.countByProject(workspaceId)
+        val total: InboxCounts = counts.values.fold(InboxCounts.EMPTY) { all, one -> all + one }
+        val changes: Map<ProjectId, Instant> = projectWorkRepository.findLastChanges(ids)
+        val policies: Map<ProjectId, AutoMergePolicy> = autoMergeRepository.findPolicies(ids)
         return OngoingWork(
-            tasks = taskSummaryReader.readAll(OngoingStages.ORDER.flatMap { projectWorkRepository.findTasks(ids, it, OngoingStages.MAX_TASKS, offset = 0) }),
-            undecided = projectWorkRepository.findUndecided(ids, OngoingStages.MAX_TASKS),
+            inbox = inboxReader.read(workspaceId, total, OngoingWork.MAX_TODOS, OngoingWork.MAX_TASKS),
+            activities = ids.associateWith { ProjectActivity(counts[it] ?: InboxCounts.EMPTY, changes[it], policies[it] ?: AutoMergePolicy.DEFAULT) },
+            start = if (total.total + total.working + total.waiting > 0) null else findStart(projects),
         )
     }
 
+    // 맡길 수 있는 프로젝트부터, 없으면 맡길 수 있게 되기까지 가까운 것부터 고른다. 접근을 잃은 것은 할 일에 이미 있다.
+    private fun findStart(projects: List<Project>): StartPoint? =
+        START_ORDER.firstNotNullOfOrNull { state -> projects.firstOrNull { it.state == state } }?.let { StartPoint(it, projectSetupReader.read(it), readiness(it, AgentWork.TASK)) }
+
     fun readOverview(project: Project) = ProjectOverview(
         summary = summarize(listOf(project)).single(),
+        counts = inboxReader.countByProject(project.workspaceId)[project.id] ?: InboxCounts.EMPTY,
         tasks = readiness(project, AgentWork.TASK),
         analyses = readiness(project, AgentWork.ANALYSIS),
         recentTasks = taskSummaryReader.readAll(projectWorkRepository.findTasks(project.id, stage = null, RECENT, offset = 0)),
@@ -121,6 +135,7 @@ class ProjectWorkReader(
 
     companion object {
         private const val RECENT = 5
+        private val START_ORDER: List<ProjectState> = listOf(ProjectState.READY, ProjectState.DRAFT, ProjectState.VERIFYING, ProjectState.PAUSED)
         private const val MAX_PRIORS = 100
     }
 }

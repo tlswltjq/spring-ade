@@ -22,6 +22,11 @@ class AutoMergeRepository(
     fun findPolicy(id: ProjectId): AutoMergePolicy =
         jdbcClient.sql("select * from project_auto_merge where project_id = ?").param(id.value).query { row, _ -> toPolicy(row) }.optional().orElse(AutoMergePolicy.DEFAULT)
 
+    // 저장한 적이 없는 프로젝트는 나오지 않는다.
+    fun findPolicies(ids: List<ProjectId>): Map<ProjectId, AutoMergePolicy> =
+        if (ids.isEmpty()) emptyMap()
+        else jdbcClient.sql("select * from project_auto_merge where project_id in (:ids)").param("ids", ids.map { it.value }).query { row, _ -> ProjectId(row.getString("project_id")) to toPolicy(row) }.list().toMap()
+
     fun savePolicy(id: ProjectId, policy: AutoMergePolicy, now: Instant) {
         jdbcClient.sql(
             """

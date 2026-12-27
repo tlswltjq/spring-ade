@@ -306,12 +306,13 @@ class GoalPageTest(
         val goal: Goal = goals.create(viewer, project, round = 1)
         val planned: Page = client.get("/ui/tasks/${round(goal, 1, GoalOutcome.ISSUES, "하나로 나눴다")}")
         assertEquals("/ui/projects/${project.id.value}/goals/${goal.id.value}", planned.href("goal"))
-        assertTrue("Goal에 남은 일을 살펴보고 끝났습니다" in planned.text, planned.text)
+        assertTrue("목표에 남은 일을 살펴보고 끝났습니다" in planned.text, planned.text)
         assertFalse("PR" in planned.text || "No changes" in planned.text, planned.text)
 
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
-        assertTrue("Goal이 진행 중이면 누르지 않아도 스스로 다시 하거나 Goal의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
+        goals.addIssue(goal, 101, taskId = failed)
+        assertTrue("목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)
     }
@@ -328,7 +329,7 @@ class GoalPageTest(
         val stopped: Page = client.get("/ui/tasks/$plan")
         assertFalse("id=\"retry\"" in stopped.html, stopped.text)
         assertFalse("Retry를" in stopped.text, stopped.text)
-        stopped.line("Goal이 끝났거나 다음으로 넘어가 다시 하지 않습니다.")
+        stopped.line("목표가 끝났거나 다음 회차로 넘어가 다시 하지 않습니다.")
         assertTrue("ADE-006" in client.send(PageForm(waiting, "retry").request(port)).location())
     }
 
