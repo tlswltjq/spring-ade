@@ -49,6 +49,33 @@ open class FakeRepository(
     @Volatile
     var mergeableOf: (String) -> Boolean? = { true }
 
+    // branch의 PR을 지금 병합할 수 있는지. 보호 규칙까지 본 것이다.
+    @Volatile
+    var mergeableStateOf: (String) -> String = { "clean" }
+
+    // PR이 바꾼 파일. GitHub의 답 그대로다.
+    @Volatile
+    var files: List<Map<String, Any?>> = listOf(mapOf("filename" to "README.md", "status" to "modified", "additions" to 1, "deletions" to 1, "patch" to "@@ -1 +1 @@\n-# old\n+# new"))
+
+    // 기준 branch의 마지막 commit과, PR의 commit에 없는 commit의 수.
+    @Volatile
+    var baseHead: String = "b".repeat(40)
+
+    @Volatile
+    var behindOf: (String) -> Int = { 0 }
+
+    // 받은 병합과 기준 branch 합치기 요청. "번호 본문"이다.
+    val merges: MutableList<String> = CopyOnWriteArrayList()
+    val updates: MutableList<String> = CopyOnWriteArrayList()
+
+    // 기준 branch를 합치게 했을 때 할 일. 예: headOf와 behindOf를 바꾼다.
+    @Volatile
+    var onUpdate: () -> Unit = {}
+
+    // 병합할 수 없을 때(mergeableOf) 병합을 거절하는 말.
+    @Volatile
+    var refusal: String = "Pull Request is not mergeable"
+
     // PR의 commit마다 글쓴이의 email과 부모의 수.
     @Volatile
     var commits: List<Pair<String, Int>> = emptyList()
@@ -119,6 +146,7 @@ open class FakeRepository(
             path == "/issues" -> openIssues(exchange)
             path.startsWith("/issues/") -> issue(exchange, path.removePrefix("/issues/"))
             path.startsWith("/pulls") -> pulls(exchange)
+            path.startsWith("/compare/") -> exchange.answer(200, mapOf("base_commit" to mapOf("sha" to baseHead), "behind_by" to behindOf(path.substringAfter("..."))))
             path.startsWith("/actions/") -> actions(exchange, path.removePrefix("/actions/"))
             else -> exchange.answer(404, mapOf("message" to "Not Found"))
         }
@@ -165,6 +193,9 @@ open class FakeRepository(
         failure != null -> exchange.answer(failure!!, mapOf("message" to "거절", "errors" to errors))
         exchange.requestMethod == "POST" -> open(exchange)
         exchange.requestURI.path.endsWith("/commits") -> commits(exchange)
+        exchange.requestURI.path.endsWith("/files") -> exchange.answer(200, files.drop((queryOf(exchange).getValue("page").toInt() - 1) * 100).take(100))
+        exchange.requestURI.path.endsWith("/merge") -> merge(exchange)
+        exchange.requestURI.path.endsWith("/update-branch") -> updateBranch(exchange)
         exchange.requestURI.path.endsWith("/reviews") || exchange.requestURI.path.endsWith("/comments") -> exchange.answer(200, emptyList<Any>())
         exchange.requestURI.path.substringAfterLast('/').toIntOrNull() != null -> read(exchange)
         else -> {
@@ -173,6 +204,32 @@ open class FakeRepository(
             val found = pullRequests.withIndex().filter { "$owner:${it.value["head"].asString()}" == query["head"] }
             exchange.answer(200, found.map { mapOf("html_url" to "$webUrl/$name/pull/${it.index + 1}") })
         }
+    }
+
+    // 보낸 commit이 지금의 마지막 commit일 때만 병합한다.
+    private fun merge(exchange: HttpExchange) {
+        val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
+        val request: JsonNode = json.readTree(exchange.requestBody)
+        val branch: String = pullRequests[number - 1]["head"].asString()
+        when {
+            request["sha"].asString() != headOf(branch) -> exchange.answer(409, mapOf("message" to "Head branch was modified. Review and try the merge again."))
+            mergeableOf(branch) != true || "closed_at" in changes[number].orEmpty() -> exchange.answer(405, mapOf("message" to refusal))
+            else -> {
+                val now = "${Instant.now().truncatedTo(ChronoUnit.SECONDS)}"
+                merges += "$number $request"
+                changes[number] = mapOf("merged_at" to now, "closed_at" to now)
+                exchange.answer(200, mapOf("sha" to MERGE_COMMIT, "merged" to true, "message" to "Pull Request successfully merged"))
+            }
+        }
+    }
+
+    private fun updateBranch(exchange: HttpExchange) {
+        val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
+        val request: JsonNode = json.readTree(exchange.requestBody)
+        if (request["expected_head_sha"].asString() != headOf(pullRequests[number - 1]["head"].asString())) return exchange.answer(422, mapOf("message" to "expected head sha didn't match current head ref."))
+        updates += "$number $request"
+        onUpdate()
+        exchange.answer(202, mapOf("message" to "Updating pull request branch.", "url" to "$webUrl/$name/pull/$number"))
     }
 
     // 실행의 번호는 commit이다. 실행마다 job이 하나다.
@@ -211,7 +268,8 @@ open class FakeRepository(
         exchange.answer(
             200,
             mapOf("html_url" to "$webUrl/$name/pull/$number", "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
-                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch)),
+                "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch),
+                "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to false, "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to MERGE_COMMIT),
         )
     }
 
@@ -286,6 +344,9 @@ open class FakeRepository(
 
     companion object {
         private const val BOT_ID = 900_000_001L
+
+        // 병합하면 기준 branch에 생기는 commit.
+        val MERGE_COMMIT: String = "e".repeat(40)
     }
 }
 

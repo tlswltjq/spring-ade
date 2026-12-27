@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component
 class TaskPreparer(
     private val projectCatalog: ProjectCatalog,
     private val promptWriter: PromptWriter,
+    private val mergeReviewPromptWriter: MergeReviewPromptWriter,
     private val workspaceManager: WorkspaceManager,
     private val taskFixReader: TaskFixReader,
     private val taskReader: TaskReader,
@@ -23,7 +24,7 @@ class TaskPreparer(
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         if (fix != null) fixGuard.requireOpen(claimed.task) else pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         val checkFailure: CheckFailure? = taskReader.readHistory(claimed.task.id).findCheckFailureBefore(claimed.attempt)
-        val prompt: String = promptWriter.write(claimed.task, fix, checkFailure)
+        val prompt: String = if (fix?.cause is FixCause.MergeReview) mergeReviewPromptWriter.write(claimed.task) else promptWriter.write(claimed.task, fix, checkFailure)
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = checkFailure?.workspaceKept == true)
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.

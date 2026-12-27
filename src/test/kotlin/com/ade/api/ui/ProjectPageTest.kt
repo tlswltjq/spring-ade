@@ -66,7 +66,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -351,9 +351,10 @@ class ProjectPageTest(
         val foreign: Project = projects.create(projects.viewer(), name = "secret/hidden")
         projects.insertTask(foreign, "QUEUED")
         fake.issues.issues["secret/hidden"] = listOf(testIssue(1, "비밀"))
-        val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/settings", "/settings?suggest=true")
+        val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
+            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/off" to "",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {
@@ -386,6 +387,54 @@ class ProjectPageTest(
         assertTrue(pulls.text.indexOf("PR 7") in 0..<pulls.text.indexOf("PR 8"), pulls.text)
         assertTrue("아직 연 PR이 없습니다." in client.get("/ui/projects/${projects.create(viewer).id.value}/pulls").text)
         assertEquals(400, client.get("$base/tasks?stage=none").response.statusCode())
+    }
+
+    @Test
+    @DisplayName("자동 병합은 꺼져 있고, 고를 것 없이 켜고 바로 끈다. 규칙은 따로 고치고, 거절되면 적은 값을 두고 이유를 보여 준다")
+    fun turnsAutoMergeOnAndOff() {
+        val project: Project = projects.create(viewer)
+        val url = "/ui/projects/${project.id.value}/auto-merge"
+        fake.taskAgents = emptyList()
+        val empty: Page = client.get(url)
+        assertTrue("꺼져 있습니다." in empty.text && "먼저 등록해야 켤 수 있습니다." in empty.text, empty.text)
+        assertFalse("id=\"off\"" in empty.html || "id=\"on\"" in empty.html)
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        fake.taskAgents = listOf("kotlin-backend", "other")
+
+        val page: Page = client.get(url)
+        assertEquals(url, click(page, "on").location())
+        val on: Page = client.get(url)
+        assertTrue("켜져 있습니다. 규칙에 맞는 PR은 merge-reviewer 에이전트가" in on.text && "파일 10개나 300줄" in on.text, on.text)
+        assertEquals(409, click(page, "on").response.statusCode())
+
+        val form = PageForm(on, "save")
+        // 코드를 쓰는 에이전트는 고를 수 없다.
+        assertEquals(listOf("", "other", "merge-reviewer"), form.choices("reviewer"))
+        assertTrue("*payment*" in form.fields.getValue("protectedPaths"))
+        val rejected: Page = click(on, "save", "protectedPaths" to "<b>a</b>", "maxLines" to "많이")
+        assertEquals(422, rejected.response.statusCode())
+        assertTrue("숫자로 적습니다" in rejected.text, rejected.text)
+        assertFalse("<b>" in rejected.html)
+        assertEquals("<b>a</b> 많이", PageForm(rejected, "save").fields.let { "${it["protectedPaths"]} ${it["maxLines"]}" })
+        assertEquals(url, click(rejected, "save", "maxLines" to "20", "protectedPaths" to "docs\r\n\r\n *.sql ").location())
+        val saved: Page = client.get(url)
+        assertEquals("true docs\n*.sql 20", PageForm(saved, "save").fields.let { "${it["enabled"]} ${it["protectedPaths"]} ${it["maxLines"]}" })
+
+        // 넘긴 이유와 스스로 병합한 것을 작업과 PR의 목록에서 본다.
+        val held: String = projects.insertTask(project, "PR_OPENED", issue = 2).also { pullRequest(it, 7, "OPEN") }
+        val merged: String = projects.insertTask(project, "PR_OPENED", issue = 3).also { pullRequest(it, 8, "MERGED") }
+        fun insert(task: String, status: String) = jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), '사람이 보기로 한 파일을 바꿨습니다: `<i>.sql`', 1, now(6))").params(task, status).update()
+        insert(held, "HELD")
+        insert(merged, "MERGED")
+        val pulls: Page = client.get("/ui/projects/${project.id.value}/pulls")
+        assertTrue("직접 봐 주세요: 사람이 보기로 한 파일을 바꿨습니다: <i>.sql" in pulls.text && "ADE가 스스로 병합했습니다." in pulls.text, pulls.text)
+        assertFalse("<i>" in pulls.html)
+        assertTrue("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
+
+        assertEquals(url, click(saved, "off").location())
+        assertTrue("꺼져 있습니다." in client.get(url).text)
+        assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
+        assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
     }
 
     @Test

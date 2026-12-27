@@ -30,6 +30,7 @@ class PromptWriter(
                 null -> {}
                 is FixCause.CiFailure -> appendCiFailure(cause)
                 is FixCause.ReviewRequest -> appendReviewRequest(cause)
+                is FixCause.MergeReview -> error("리뷰의 prompt는 MergeReviewPromptWriter가 쓴다")
             }
             if (task.scope != null) {
                 appendLine("# 범위\n\n이 작업은 이슈 가운데 `${task.scope}` 범위만 맡는다. 나머지는 다른 작업이 한다.\n")

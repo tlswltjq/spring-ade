@@ -39,6 +39,8 @@ class TaskSummary(
     val pullRequest: PullRequest?,
     // 이 작업을 막고 있는 작업(PriorTaskReader). 다른 작업을 기다리지 않으면 없다.
     val blocker: PriorTask?,
+    // 프로젝트의 화면에서만 채운다(AutoMergeReader).
+    val autoMerge: AutoMergeState? = null,
 ) {
     val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
 }

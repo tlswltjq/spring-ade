@@ -1,6 +1,10 @@
 package com.ade.storage
 
+import com.ade.domain.ChangedFile
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.MergeMethod
+import com.ade.domain.MergeResult
+import com.ade.domain.Mergeability
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.Task
@@ -103,6 +107,69 @@ class HttpPullRequestsTest {
 
         gitHub.commits = listOf(SERVER_EMAIL to 1, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
         assertEquals(120, pullRequests.countPersonCommits(SAMPLE, 1))
+
+        // 합친 commit은 서버와, 서버가 시킨 GitHub의 것만 뺀다.
+        gitHub.commits = listOf(SERVER_EMAIL to 2, "1+ade[bot]@users.noreply.github.com" to 2, "octo@example.com" to 2, "octo@example.com" to 1)
+        assertEquals(1, pullRequests.countPersonMerges(SAMPLE, 1))
+    }
+
+    @Test
+    @DisplayName("병합하는 데 볼 것을 읽는다: 초안, 기준 branch, 보호 규칙, 바뀐 파일, 뒤처진 commit의 수")
+    fun readsForMerge() {
+        pullRequests.open(task("tsk_1"), "제목", "본문")
+        val states: Map<String, Mergeability> = listOf("clean", "has_hooks", "behind", "blocked", "draft", "unstable", "dirty", "unknown").associateWith { state ->
+            gitHub.mergeableStateOf = { state }
+            pullRequests.read(SAMPLE, 1).mergeability
+        }
+        assertEquals("READY READY READY BLOCKED BLOCKED UNSTABLE UNKNOWN UNKNOWN", states.values.joinToString(" "))
+        val found: PullRequestSnapshot = pullRequests.read(SAMPLE, 1)
+        // 병합하기 전의 merge_commit_sha는 시험 삼아 합친 것이다.
+        assertEquals("false develop null", "${found.isDraft} ${found.baseBranch} ${found.mergeCommit}")
+
+        gitHub.files = List(100) { mapOf("filename" to "a$it.kt", "status" to "modified", "additions" to 2, "deletions" to 1, "patch" to "+a") } +
+            mapOf("filename" to "new.png", "previous_filename" to "old.png", "status" to "renamed", "additions" to 0, "deletions" to 0) + mapOf("filename" to "gone.kt", "status" to "removed", "additions" to 0, "deletions" to 4, "patch" to "-a")
+        val files: List<ChangedFile> = pullRequests.findFiles(SAMPLE, 1)
+        assertEquals(102, files.size)
+        assertEquals(listOf("a0.kt null false 3 +a", "new.png old.png false 0 null", "gone.kt null true 4 -a"), listOf(files[0], files[100], files[101]).map { "${it.path} ${it.previousPath} ${it.removed} ${it.lines} ${it.patch}" })
+
+        gitHub.behindOf = { if (it == "head") 3 else 0 }
+        assertEquals("${gitHub.baseHead} 3", pullRequests.compareToBase(SAMPLE, "release/1.0", "head").let { "${it.baseCommit} ${it.behind}" })
+    }
+
+    @Test
+    @DisplayName("본 commit일 때만 합치고 병합한다. 바뀌었으면 다시 보게 하고, 거절하면 이유를 돌려주고, 닿지 않으면 예외다")
+    fun merges() {
+        pullRequests.open(task("tsk_1"), "제목", "본문")
+        gitHub.headOf = { "head" }
+        fun merge(head: String = "head"): String = when (val result: MergeResult = pullRequests.merge(SAMPLE, 1, head, MergeMethod.SQUASH, "제목 (#1)", "설명")) {
+            is MergeResult.Merged -> "merged ${result.commit}"
+            MergeResult.Moved -> "moved"
+            is MergeResult.Refused -> result.reason
+        }
+
+        assertNull(pullRequests.updateBranch(SAMPLE, 1, "head"))
+        assertEquals("expected head sha didn't match current head ref.", pullRequests.updateBranch(SAMPLE, 1, "old"))
+        assertEquals(listOf("""1 {"expected_head_sha":"head"}"""), gitHub.updates.toList())
+
+        assertEquals("moved", merge(head = "old"))
+        gitHub.mergeableOf = { false }
+        assertEquals("Pull Request is not mergeable", merge())
+        gitHub.refusal = "Base branch was modified. Review and try the merge again."
+        assertEquals("moved", merge())
+        listOf(500, 429).forEach { status ->
+            gitHub.failure = status
+            assertThrows(GitHubUnavailableException::class.java, { merge() }, "$status")
+            assertThrows(GitHubUnavailableException::class.java, { pullRequests.updateBranch(SAMPLE, 1, "head") }, "$status")
+            assertThrows(GitHubUnavailableException::class.java, { pullRequests.findFiles(SAMPLE, 1) }, "$status")
+        }
+        gitHub.failure = 401
+        assertThrows(IllegalStateException::class.java) { merge() }
+        gitHub.failure = null
+        gitHub.mergeableOf = { true }
+
+        assertEquals("merged ${FakeRepository.MERGE_COMMIT}", merge())
+        assertEquals(listOf("""1 {"sha":"head","merge_method":"squash","commit_title":"제목 (#1)","commit_message":"설명"}"""), gitHub.merges.toList())
+        assertEquals("MERGED ${FakeRepository.MERGE_COMMIT}", pullRequests.read(SAMPLE, 1).let { "${it.state} ${it.mergeCommit}" })
     }
 
     private fun task(id: String) =

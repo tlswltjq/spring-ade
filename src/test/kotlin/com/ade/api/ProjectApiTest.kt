@@ -79,6 +79,26 @@ class ProjectApiTest(
     }
 
     @Test
+    @DisplayName("자동 병합의 규칙을 읽고 저장하고 끈다. 그사이 바뀌었으면 409, 틀렸으면 422, 빠졌으면 400이다")
+    fun savesAutoMerge() {
+        val url = "$BASE/${createProject().id.value}/auto-merge"
+        val default: JsonNode = read(get(url))
+        assertEquals("0 false MERGE 10 300", listOf("version", "enabled", "mergeMethod", "maxFiles", "maxLines").joinToString(" ") { default[it].asString() })
+        fun put(changes: String): MockHttpServletResponse =
+            send(HttpMethod.PUT, url, """{"expectedVersion":0,"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"," "]$changes}""")
+
+        assertEquals("422 ADE-060", answer(put(""","enabled":true""")))
+        assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
+        assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
+        assertEquals("""{"version":1,"enabled":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
+        assertEquals("409 ADE-056", answer(put("")))
+        assertEquals("200 2", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
+
+        val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
+        listOf(HttpMethod.GET to foreign, HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
+    }
+
+    @Test
     @DisplayName("없는 프로젝트와 남의 프로젝트는 모두 404다")
     fun hidesOthers() {
         val project: Project = createProject(ProjectState.READY, testProjects.viewer())

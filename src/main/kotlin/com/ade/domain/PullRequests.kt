@@ -13,4 +13,53 @@ interface PullRequests {
 
     // PR의 commit 가운데 서버가 만들지 않은 것의 수. 기준 branch를 합친 commit은 세지 않는다.
     fun countPersonCommits(repository: RepositoryRef, number: Int): Int
+
+    // PR의 commit 가운데 사람이 기준 branch를 합친 것의 수. 서버가 했거나 서버가 GitHub에 시킨 것은 세지 않는다.
+    fun countPersonMerges(repository: RepositoryRef, number: Int): Int
+
+    // PR이 바꾼 파일 모두.
+    fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile>
+
+    // PR의 commit이 기준 branch의 지금보다 얼마나 뒤처졌는지.
+    fun compareToBase(repository: RepositoryRef, baseBranch: String, headCommit: String): BaseComparison
+
+    // 기준 branch를 PR의 branch에 합치게 한다. GitHub가 뒤이어 commit을 더한다. PR의 마지막 commit이 headCommit이 아니면 하지 않는다. 거절했으면 그 이유, 아니면 null이다.
+    fun updateBranch(repository: RepositoryRef, number: Int, headCommit: String): String?
+
+    // PR의 마지막 commit이 headCommit일 때만 병합한다. 답을 받지 못했으면 GitHubUnavailableException이고, 병합했는지는 다시 읽어야 안다.
+    fun merge(repository: RepositoryRef, number: Int, headCommit: String, method: MergeMethod, title: String, message: String): MergeResult
+}
+
+class ChangedFile(
+    val path: String,
+    // 이름을 바꿨으면 전의 경로.
+    val previousPath: String?,
+    val removed: Boolean,
+    // 더한 줄과 지운 줄.
+    val lines: Int,
+    // 바뀐 내용. 이미지 같은 파일이거나 너무 크면 없다.
+    val patch: String?,
+)
+
+class BaseComparison(
+    // 기준 branch의 마지막 commit.
+    val baseCommit: String,
+    // 기준 branch에는 있고 PR에는 없는 commit의 수.
+    val behind: Int,
+)
+
+enum class MergeMethod {
+    // PR의 commit을 모두 남기고 병합 commit을 하나 더한다.
+    MERGE,
+    // PR을 commit 하나로 만든다.
+    SQUASH,
+}
+
+sealed interface MergeResult {
+    class Merged(val commit: String) : MergeResult
+
+    // 그사이 PR의 commit이나 기준 branch가 바뀌었다. 다시 보면 된다.
+    data object Moved : MergeResult
+
+    class Refused(val reason: String) : MergeResult
 }

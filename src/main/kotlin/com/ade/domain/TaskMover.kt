@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.TaskFixRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Duration
@@ -12,13 +13,27 @@ import org.springframework.transaction.annotation.Transactional
 @Component
 class TaskMover(
     private val taskRepository: TaskRepository,
+    private val taskFixRepository: TaskFixRepository,
     private val fixReporter: FixReporter,
     private val issueReporter: IssueReporter,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
 ) {
     @Transactional
-    fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null): Task = move(task, to, failure, prUrl, task.fixNumber)
+    fun move(task: Task, to: TaskStatus, failure: TaskFailure? = null, prUrl: String? = null): Task =
+        if (to == TaskStatus.FAILED && isMergeReview(task)) endReview(task, failure) else move(task, to, failure, prUrl, task.fixNumber)
+
+    private fun isMergeReview(task: Task): Boolean = task.fixNumber > 0 && taskFixRepository.findAll(task.id).any { it.number == task.fixNumber && it.cause is FixCause.MergeReview }
+
+    // 병합 전 리뷰를 끝내지 못한 것은 작업의 실패가 아니다. PR은 그대로 병합할 수 있다. 리뷰가 통과하지 않은 것으로 적어 사람에게 넘기게 한다(AutoMerger).
+    private fun endReview(task: Task, failure: TaskFailure?): Task {
+        val moved: Task = move(task, TaskStatus.PR_OPENED, failure = null, prUrl = null, task.fixNumber)
+        if (moved.status == TaskStatus.PR_OPENED) {
+            taskFixRepository.finish(task.id, task.fixNumber, FixResult.HELD, moved.updatedAt, "리뷰를 끝내지 못했다. ${failure?.reason.orEmpty()}".trim())
+            runMetrics.fixFinished(FixKind.MERGE_REVIEW, FixResult.HELD)
+        }
+        return moved
+    }
 
     // PR을 연 작업을, 그 PR을 고치는 일로 다시 기다리게 한다. 고치지 못했거나 취소한 작업도 다시 시작할 수 있다.
     @Transactional

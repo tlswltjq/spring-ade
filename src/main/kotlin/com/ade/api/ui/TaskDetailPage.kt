@@ -2,6 +2,8 @@ package com.ade.api.ui
 
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
+import com.ade.domain.AutoMergeState
+import com.ade.domain.AutoMergeStatus
 import com.ade.domain.DiskShortage
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
@@ -74,7 +76,7 @@ class TaskDetailPage(
                 baseBranch = baseBranch,
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
-                pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, this, site, times) },
+                pullRequest = detail.pullRequest?.let { PullRequestDetail.of(it, detail.autoMerge, this, site, times) },
                 total = UsageTotal.of(detail.history.attempts),
                 fixes = detail.fixes.sortedByDescending { it.number }.map { FixDetail.of(it, this, times) },
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
@@ -145,9 +147,11 @@ class PullRequestDetail(
     val badge: Badge,
     // 예: 2일 전에 열었습니다. 사람이 commit을 2개 더했습니다.
     val summary: String,
+    // 스스로 병합했거나 하지 않은 이유. 자동 병합과 관계없으면 없다.
+    val autoMerge: String?,
 ) {
     companion object {
-        fun of(pullRequest: PullRequest, task: Task, site: GitHubSite, times: Times) = PullRequestDetail(
+        fun of(pullRequest: PullRequest, autoMerge: AutoMergeState?, task: Task, site: GitHubSite, times: Times) = PullRequestDetail(
             link = PullRequestLink.of(pullRequest, task.repo, site),
             badge = Badge.of(TaskStatus.PR_OPENED, pullRequest.state).let { if (pullRequest.endedAt == null) Badge("열려 있음", it.tone) else it },
             summary = listOfNotNull(
@@ -156,7 +160,16 @@ class PullRequestDetail(
                 pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 commit을 ${it}개 더했습니다." },
                 "기준 branch와 충돌해 병합할 수 없습니다. PR에 /ade라고 댓글을 쓰면 풉니다.".takeIf { pullRequest.conflicted && pullRequest.endedAt == null },
             ).joinToString(" "),
+            autoMerge = autoMerge?.let { describe(it, pullRequest) },
         )
+
+        private fun describe(autoMerge: AutoMergeState, pullRequest: PullRequest): String? = when {
+            autoMerge.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
+            pullRequest.endedAt != null -> null
+            // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
+            autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
+            else -> "자동 병합: ${autoMerge.reason.orEmpty()}"
+        }
     }
 }
 
@@ -229,12 +242,14 @@ class FixDetail(
             result = when (fix.result) {
                 FixResult.PUSHED -> "고친 commit을 더함"
                 FixResult.NO_CHANGES -> "고칠 것 없음"
+                FixResult.APPROVED -> "병합해도 된다고 봄"
+                FixResult.HELD -> "사람에게 넘김"
                 FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 commit이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "끝내지 못함"
                     task.status == TaskStatus.QUEUED -> "차례를 기다림"
-                    else -> "고치는 중"
+                    else -> if (fix.cause is FixCause.MergeReview) "리뷰하는 중" else "고치는 중"
                 }
             },
             created = times.moment(fix.createdAt),
@@ -246,6 +261,7 @@ private val FixCause.label: String
     get() = when (this) {
         is FixCause.CiFailure -> "CI 실패 고치기 ($jobs)"
         is FixCause.ReviewRequest -> "${author}의 댓글에 대응"
+        is FixCause.MergeReview -> "병합 전 리뷰 ($reviewer)"
     }
 
 class UsageTotal(

@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나 사람이 댓글로 시켰으면 고치기를 시작한다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
+// 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나 사람이 댓글로 시켰으면 고치기를 시작한다. 고칠 것이 없으면 자동 병합의 다음 걸음을 뗀다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
 @Component
 @ConditionalOnWorker
 class PullRequestTracker(
@@ -20,6 +20,7 @@ class PullRequestTracker(
     private val taskReader: TaskReader,
     private val ciFixStarter: CiFixStarter,
     private val reviewFixStarter: ReviewFixStarter,
+    private val autoMerger: AutoMerger,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
@@ -51,12 +52,16 @@ class PullRequestTracker(
         val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
         // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
+        // 저장하면 다시 보지 않으므로 먼저 적는다.
+        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now.mergeCommit)
         if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task.repository)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
-        trackCi(task, now.headCommit, ciStatus)
+        val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
+        // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
+        if (status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
     }
 
     private fun save(known: PullRequest, now: PullRequestSnapshot, conflicted: Boolean, repository: RepositoryRef) {
@@ -69,10 +74,11 @@ class PullRequestTracker(
 
     // 지금의 마지막 commit만 본다. 앞의 commit에서 늦게 끝난 CI에는 움직이지 않는다.
     // 통과한 뒤에도 본다. 같은 commit에서 다른 workflow가 나중에 돌기도 한다.
-    private fun trackCi(task: Task, headCommit: String, known: CiStatus?) {
+    private fun trackCi(task: Task, headCommit: String, known: CiStatus?): CiStatus? {
         val status: CiStatus? = ciRuns.readStatus(task.repository, headCommit)
         if (status != known) transactionTemplate.executeWithoutResult { pullRequestRepository.updateCi(task.id, status) }
         if (status == CiStatus.FAILED) ciFixStarter.start(task, headCommit)
+        return status
     }
 
     // 고치기를 기다리는 사이에 PR이 끝났다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
