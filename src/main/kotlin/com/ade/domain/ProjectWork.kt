@@ -40,13 +40,29 @@ class ProjectOverview(
 
 // 화면에서 작업이나 분석을 맡길 수 있는지.
 class WorkReadiness(
+    val work: AgentWork,
     // 맡길 수 없으면 그 이유.
     val obstacle: WorkObstacle?,
     // 고를 수 있는 에이전트의 이름.
     val agents: List<String>,
+    // 그 가운데 쓸 자원이 없어, 맡겨도 실행할 수 없는 것.
+    val stuck: Set<String>,
+    // 설정에 적은 기본 에이전트의 이름. 등록하지 않은 이름일 수도 있다.
+    val configured: String?,
+    // 그것을 프로젝트가 아니라 서버의 설정에서 가져왔는지.
+    val isServerDefault: Boolean,
+) {
     // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 등록하지 않았으면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
-    val defaultAgent: String?,
-)
+    val defaultAgent: String? = configured?.takeIf { it in agents }
+
+    // 화면에서는 에이전트를 골라 맡길 수 있어도, 이슈의 댓글로 시킨 일은 할 수 없는 이유. 할 수 있으면 없다.
+    val defaultProblem: DefaultAgentProblem? = when {
+        configured == null -> DefaultAgentProblem.NOT_CHOSEN
+        defaultAgent == null -> DefaultAgentProblem.NOT_REGISTERED
+        defaultAgent in stuck -> DefaultAgentProblem.NO_RESOURCE
+        else -> null
+    }
+}
 
 enum class WorkObstacle {
     // 프로젝트가 READY가 아니다.
@@ -54,6 +70,14 @@ enum class WorkObstacle {
     // 그 일을 맡는 에이전트를 하나도 등록하지 않았다.
     NO_AGENT,
     // 등록한 에이전트가 쓸 수 있는 자원이 하나도 없다.
+    NO_RESOURCE,
+}
+
+enum class DefaultAgentProblem {
+    // 프로젝트에도 서버에도 정하지 않았다.
+    NOT_CHOSEN,
+    // 정한 이름의 에이전트가 없거나, 다른 일을 맡는 것이다.
+    NOT_REGISTERED,
     NO_RESOURCE,
 }
 

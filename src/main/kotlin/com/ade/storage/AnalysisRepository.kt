@@ -95,28 +95,38 @@ class AnalysisRepository(
         return jdbcClient.sql("select * from analysis where id = ?").param(id.value).query { row, _ -> toRecord(row, questions, proposals) }.optional().orElse(null)
     }
 
-    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 사람이 정할 것이 남은 것만이다. workspaceId가 있으면 그 작업 공간의 것만이다.
-    fun findEntries(workspaceId: WorkspaceId?, undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
+    // 새로 맡긴 것부터 한 쪽만 찾는다. undecidedOnly면 사람이 정할 것이 남은 것만이다. workspaceId가 있으면 그 작업 공간의 것만, projectId가 있으면 그 프로젝트의 것만이다.
+    // 프로젝트로 거르면 index를 정해 준다. 그 index에 볼 값이 모두 있다. MySQL은 다른 index를 골라 요약까지 든 긴 행을 모두 읽거나, 모든 프로젝트의 분석을 새것부터 훑을 때가 있다.
+    fun findEntries(workspaceId: WorkspaceId?, projectId: ProjectId?, undecidedOnly: Boolean, size: Int, offset: Long): List<AnalysisEntry> = jdbcClient.sql(
         """
         select a.*,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id) as proposals,
                (select count(*) from analysis_proposal p where p.analysis_id = a.id and p.decision is null) as undecided,
                (select count(*) from analysis_question q where q.analysis_id = a.id and q.answer is null) as unanswered,
                ${ProjectSql.ANSWER_STATE} as answer_state
-          from (select owned.id from analysis owned where ${ProjectSql.visible("owned", workspaceId)} ${if (undecidedOnly) "and owned.id in ($UNDECIDED)" else ""}
+          from (select owned.id from analysis owned ${if (projectId == null) "" else "force index (ix_analysis_project)"} where ${scope("owned", workspaceId, projectId)} ${if (undecidedOnly) "and owned.id in ($UNDECIDED)" else ""}
                  order by owned.created_at desc, owned.id desc limit :size offset :offset) page
           join analysis a on a.id = page.id
          order by a.created_at desc, a.id desc
         """,
-    ).param("size", size).param("offset", offset).param("workspace", workspaceId?.value).query { row, _ ->
+    ).param("size", size).param("offset", offset).param("workspace", workspaceId?.value).param("project", projectId?.value).query { row, _ ->
         AnalysisEntry(toAnalysis(row), row.getString("summary"), row.getString("failure_reason"), row.getInt("proposals"), row.getInt("undecided"), row.getInt("unanswered"), row.answerState())
     }.list()
 
     // 사람이 정할 것이 남은 분석의 수.
-    fun countUndecided(workspaceId: WorkspaceId?): Int = jdbcClient.sql(
-        if (workspaceId == null) "select count(distinct analysis_id) from ($UNDECIDED) undecided"
-        else "select count(*) from analysis a where a.id in ($UNDECIDED) and ${ProjectSql.visible("a", workspaceId)}",
-    ).param("workspace", workspaceId?.value).query(Int::class.java).single()
+    fun countUndecided(workspaceId: WorkspaceId?, projectId: ProjectId?): Int = jdbcClient.sql(
+        if (workspaceId == null && projectId == null) "select count(distinct analysis_id) from ($UNDECIDED) undecided"
+        else "select count(*) from analysis a where a.id in ($UNDECIDED) and ${scope("a", workspaceId, projectId)}",
+    ).param("workspace", workspaceId?.value).param("project", projectId?.value).query(Int::class.java).single()
+
+    // 보여 줄 분석이 하나라도 있는지.
+    fun exists(workspaceId: WorkspaceId?, projectId: ProjectId?): Boolean =
+        jdbcClient.sql("select exists(select 1 from analysis a where ${scope("a", workspaceId, projectId)})")
+            .param("workspace", workspaceId?.value).param("project", projectId?.value).query(Boolean::class.java).single()
+
+    // 목록에 보일 것만 남기는 조건. 작업 공간은 ProjectSql.visible이 거르고, projectId가 있으면 parameter :project로 그 프로젝트의 것만 남긴다.
+    private fun scope(alias: String, workspaceId: WorkspaceId?, projectId: ProjectId?): String =
+        ProjectSql.visible(alias, workspaceId) + if (projectId == null) "" else " and $alias.project_id = :project"
 
     // 제안 없이 질문만 낸 분석이 지금 어떤지. 다른 분석이면 null이다. 뒤에 온 것이 여럿이면 마지막 것이다.
     fun findAnswerStanding(id: AnalysisId): AnswerStanding? = jdbcClient.sql(

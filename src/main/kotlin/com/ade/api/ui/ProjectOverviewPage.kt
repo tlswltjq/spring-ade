@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import com.ade.domain.DefaultAgentProblem
 import com.ade.domain.GitHubSite
 import com.ade.domain.GoalBoard
 import com.ade.domain.Project
@@ -26,6 +27,7 @@ class ProjectOverviewPage(
     val analyses: List<AnalysisRow>,
     // 사람이 정할 것이 남은 분석이 여기에 다 보이지 않는지.
     val hasMoreAnalyses: Boolean,
+    val moreAnalysesHref: String,
     val settings: ProjectFacts?,
 ) {
     companion object {
@@ -42,8 +44,9 @@ class ProjectOverviewPage(
                 tasks = ProjectTaskTable(project.repository.name, overview.recentTasks.map { TaskRow.of(it, site, times) }),
                 analyses = overview.undecided.map { AnalysisRow.of(it, times) },
                 hasMoreAnalyses = overview.summary.undecided > overview.undecided.size,
+                moreAnalysesHref = AnalysisListPage.href(undecidedOnly = true, project.id),
                 settings = setup.active?.let {
-                    ProjectFacts(it.settings.baseBranch, overview.tasks.defaultAgent, overview.analyses.defaultAgent, it.settings.checks.map { check -> CheckFact(check.command, placeOf(check)) })
+                    ProjectFacts(it.settings.baseBranch, AgentFact.of(overview.tasks), AgentFact.of(overview.analyses), it.settings.checks.map { check -> CheckFact(check.command, placeOf(check)) })
                 },
             )
         }
@@ -78,10 +81,9 @@ class ProjectOverviewPage(
 
         private fun readySteps(overview: ProjectOverview, base: String): List<NextStep> {
             val steps: MutableList<NextStep> = mutableListOf()
-            listOf(overview.tasks to "작업", overview.analyses to "분석").forEach { (readiness, work) -> obstacleStep(readiness, overview.summary.project.state, work)?.let { steps += it } }
-            if (overview.tasks.obstacle == null && overview.tasks.defaultAgent == null) {
-                steps += NextStep("기본 에이전트를 정하지 않아 이슈의 /ade 댓글은 맡을 수 없습니다.", "화면에서는 에이전트를 골라 맡길 수 있습니다.", StepLink("Choose agent", "$base/settings"))
-            }
+            val project: Project = overview.summary.project
+            if (overview.tasks.obstacle != null) steps += NextStep(messageOf(overview.tasks.obstacle, project.state, "작업"), link = linkOf(overview.tasks.obstacle, project.state, project.id))
+            else defaultProblemOf(overview.tasks)?.let { steps += NextStep(it, CHOOSE, StepLink("Choose agent", "$base/settings")) }
             fun count(stage: TaskStage): Int = overview.summary.counts[stage] ?: 0
             if (count(TaskStage.QUESTION) > 0) {
                 steps += NextStep("답을 기다리는 작업이 ${count(TaskStage.QUESTION)}개 있습니다.", "답하면 멈춘 일을 이어서 합니다.", StepLink("Questions", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.QUESTION)))
@@ -91,20 +93,31 @@ class ProjectOverviewPage(
                 steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("Failed tasks", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }
             if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석", "#undecided"))
-            if (overview.tasks.obstacle == null) steps += NextStep("이슈를 골라 작업이나 분석을 맡깁니다.", link = StepLink("Issues", "$base/issues"))
+            issueStep(overview, base)?.let { steps += it }
             return steps
         }
 
-        // 분석을 맡을 에이전트가 없는 것은 쓰지 않는 것일 수 있어 알리지 않는다. 이슈의 화면에는 이유가 보인다.
-        private fun obstacleStep(readiness: WorkReadiness, state: ProjectState, work: String): NextStep? {
-            val obstacle: WorkObstacle = readiness.obstacle ?: return null
-            if (work == "분석" && obstacle == WorkObstacle.NO_AGENT) return null
-            return NextStep(messageOf(obstacle, state, work), link = if (obstacle == WorkObstacle.NO_AGENT) StepLink("New agent", "/ui/agents/new") else StepLink("Agents", "/ui/agents"))
+        // 지금 맡길 수 있는 것만 말한다. 분석은 쓰지 않아도 되는 기능이라, 할 수 없는 이유를 따로 한 줄로 두지 않고 여기의 설명에 적는다.
+        private fun issueStep(overview: ProjectOverview, base: String): NextStep? {
+            val obstacle: WorkObstacle? = overview.analyses.obstacle
+            val issues = StepLink("Issues", "$base/issues")
+            if (obstacle != null) {
+                val project: Project = overview.summary.project
+                return if (overview.tasks.obstacle != null) null
+                else NextStep("이슈를 골라 작업을 맡깁니다.", messageOf(obstacle, project.state, "분석"), issues, detailLink = linkOf(obstacle, project.state, project.id))
+            }
+            val problem: String? = defaultProblemOf(overview.analyses)
+            return NextStep(
+                if (overview.tasks.obstacle == null) "이슈를 골라 작업이나 분석을 맡깁니다." else "이슈를 골라 분석을 맡깁니다.",
+                problem?.let { "$it $CHOOSE" }, issues, detailLink = problem?.let { StepLink("Choose agent", "$base/settings") },
+            )
         }
 
         private fun newSettings(setup: ProjectSetup, base: String): List<NextStep> =
             if (setup.latest == null || setup.latest.id == setup.active?.id) emptyList()
             else listOf(NextStep("저장했지만 아직 쓰지 않는 설정이 있습니다. 확인하고 바꾸기 전까지는 전의 설정으로 일합니다.", link = StepLink("View settings", "$base/settings#verification")))
+
+        private const val CHOOSE = "화면에서는 에이전트를 골라 맡길 수 있습니다."
 
         // App을 설치하거나 볼 수 있는 저장소를 바꾸러 GitHub로 가는 주소.
         const val INSTALLATION = "/ui/installations/new"
@@ -118,6 +131,8 @@ class NextStep(
     val link: StepLink? = null,
     // 바로 상태를 바꾸는 버튼.
     val button: StepButton? = null,
+    // detail에 적은 것을 하러 가는 곳. link와 다를 때만 있다.
+    val detailLink: StepLink? = null,
 )
 
 class StepLink(val label: String, val href: String)
@@ -127,11 +142,26 @@ class StepButton(val label: String, val action: String)
 // 지금 따르는 설정.
 class ProjectFacts(
     val baseBranch: String,
-    // 정하지 않았거나 등록하지 않았으면 없다.
-    val agent: String?,
-    val analyst: String?,
+    val agent: AgentFact,
+    val analyst: AgentFact,
     val checks: List<CheckFact>,
 )
+
+// 고르지 않으면 맡을 에이전트.
+class AgentFact(
+    val name: String,
+    // 어디에서 정했는지, 또는 맡을 수 없는 이유.
+    val note: String?,
+) {
+    companion object {
+        fun of(readiness: WorkReadiness): AgentFact = when (readiness.defaultProblem) {
+            DefaultAgentProblem.NOT_CHOSEN -> if (readiness.agents.size == readiness.stuck.size) AgentFact("없음", null) else AgentFact("미설정", "이슈의 화면에서 골라 맡깁니다.")
+            DefaultAgentProblem.NOT_REGISTERED -> AgentFact(checkNotNull(readiness.configured), "미등록")
+            DefaultAgentProblem.NO_RESOURCE -> AgentFact(checkNotNull(readiness.configured), "자원 없음")
+            null -> AgentFact(checkNotNull(readiness.configured), if (readiness.isServerDefault) "서버 기본값" else null)
+        }
+    }
+}
 
 class CheckFact(
     val command: String,

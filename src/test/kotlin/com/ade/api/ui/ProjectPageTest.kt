@@ -235,7 +235,10 @@ class ProjectPageTest(
         }
         assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", step(ProjectState.READY).substringBefore(" New agent"))
         registerAgent.execute(testAgent(resource = "claude-main"))
-        assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY).substringBefore(" Issues"))
+        // 분석을 할 수 없으면 작업만 말하고, 그 이유와 갈 곳을 함께 적는다. 따로 한 줄을 두지 않는다.
+        assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 에이전트를 아직 등록하지 않았습니다. New agent", step(ProjectState.READY))
+        registerAgent.execute(testAnalyst())
+        assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY))
         assertEquals("답을 기다리는 작업이 1개 있습니다. 답하면 멈춘 일을 이어서 합니다.", step(ProjectState.READY) { projects.insertTask(it, "ASKED") })
         assertEquals("검토할 PR이 1개 있습니다.", step(ProjectState.READY) { pullRequest(projects.insertTask(it, "PR_OPENED"), 1, "OPEN") })
         assertTrue(step(ProjectState.DRAFT).startsWith("아직 시작하지 않았습니다."))
@@ -309,6 +312,207 @@ class ProjectPageTest(
         assertTrue("제안을 고르거나 질문에 답할 분석이 1개 있습니다." in overview.text && "정할 것이 남은 분석" in overview.lines && "Needs answer" in overview.text, overview.text)
         jdbcClient.sql("update analysis set dismissed_at = now(6) where id = 'ana_1'").update()
         assertFalse("질문에 답할 분석" in client.get("/ui/projects/${project.id.value}").text)
+    }
+
+    @Test
+    @DisplayName("분석의 목록을 프로젝트로 거른다. 번호가 같은 이슈가 있어도 그 프로젝트의 것만 세고 보여 주며, 쪽을 넘기거나 모두 보아도 이어진다")
+    fun filtersAnalysesByProject() {
+        registerAgent.execute(testAnalyst())
+        val shop: Project = projects.create(viewer, name = "octo/shop")
+        val blog: Project = projects.create(viewer, name = "octo/blog")
+        listOf("shop_1", "shop_2", "shop_3").forEach { analysis(it, shop, issue = 7) }
+        repeat(51) { analysis("blog_$it", blog, issue = 7) }
+        jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6) where analysis_id = 'shop_3'").update()
+        fun shown(page: Page): Set<String> = Regex("id=\"((shop|blog)_\\d+)\"").findAll(page.html).map { it.groupValues[1] }.toSet()
+
+        val all: Page = client.get("/ui/analyses?project=${shop.id.value}")
+        assertEquals(setOf("shop_1", "shop_2", "shop_3"), shown(all))
+        assertTrue("Analyses" in all.lines && "octo/shop 모든 프로젝트" in all.lines, all.text)
+        assertEquals("/ui/projects/${shop.id.value} /ui/analyses", "${all.href("project")} ${all.href("all-projects")}")
+        assertTrue("All Needs decision 2" in all.lines, all.text)
+        val undecided: Page = client.get(all.href("undecided"))
+        assertEquals(setOf("shop_1", "shop_2"), shown(undecided))
+        assertEquals("/ui/analyses?project=${shop.id.value} /ui/analyses?undecided=true", "${undecided.href("all")} ${undecided.href("all-projects")}")
+        // 제안 없이 질문만 냈어도 센다. 번호가 같아도 다른 프로젝트의 새 분석은 그 답을 기다리는 것을 끝내지 않는다.
+        asking("shop_4", shop, issue = 8, minutesAgo = 5)
+        analysis("blog_52", blog, issue = 8)
+        val asked: Page = client.get(all.href("undecided"))
+        assertEquals(setOf("shop_1", "shop_2", "shop_4"), shown(asked))
+        assertTrue("All Needs decision 3" in asked.lines, asked.text)
+        // 프로젝트의 첫 화면에는 몇 개만 있고, 나머지는 그 프로젝트의 정할 것만 모아 본다.
+        assertFalse("id=\"more-analyses\"" in client.get("/ui/projects/${shop.id.value}").html)
+        val more: String = client.get("/ui/projects/${blog.id.value}").href("more-analyses")
+        assertEquals("/ui/analyses?undecided=true&project=${blog.id.value}", more)
+        val next: String = client.get(more).href("next")
+        assertEquals("$more&page=2", next)
+        assertEquals(2, shown(client.get(next)).size)
+        assertEquals(more, client.get(next).href("previous"))
+        assertFalse("id=\"project\"" in client.get("/ui/analyses").html)
+
+        // 볼 수 없는 프로젝트는 없는 것과 똑같이 답한다.
+        val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
+        analysis("ana_secret", foreign, issue = 7)
+        val answers: List<String> = listOf(foreign.id.value, MISSING).map { id -> client.get("/ui/analyses?undecided=true&project=$id").let { "${it.response.statusCode()} ${it.html.replace(id, "")}" } }
+        assertTrue(answers[0].startsWith("404 ") && "vault" !in answers[0], answers[0])
+        assertEquals(answers[1], answers[0])
+    }
+
+    @Test
+    @DisplayName("분석을 할 수 없는 이유와 갈 곳을 첫 화면, 이슈의 화면, 분석의 목록이 똑같이 말한다. 할 수 있는데 이력이 없으면 이슈를 고르게 한다")
+    fun explainsAnalysisReadiness() {
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}"
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        fun issue(): Page = client.get("$base/issues/1")
+        fun step(): String = client.get(base).line("이슈를 골라")
+        fun fact(): String = client.get(base).line("Analysis agent")
+        fun lose(agent: String) = jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = ?").param(agent).update()
+        fun assertReason(reason: String, link: String) {
+            assertTrue("이슈를 골라 작업을 맡깁니다. $reason" in step(), step())
+            val lists: List<Page> = listOf("/ui/analyses", "/ui/analyses?project=${project.id.value}").map { client.get(it) }
+            (lists + issue()).forEach { assertTrue(reason in it.text, it.text) }
+            assertEquals(List(4) { link }, lists.map { it.href("next-step") } + issue().href("analysis-blocked-link") + client.get(base).href("step-1-detail"))
+        }
+
+        // 맡을 에이전트가 하나도 없으면 고를 칸 대신 이유만 있다.
+        assertReason("분석을 맡을 에이전트를 아직 등록하지 않았습니다.", "/ui/agents/new")
+        assertFalse("id=\"analysis-submit\"" in issue().html || "id=\"analysis-agent\"" in issue().html)
+        assertEquals("Analysis agent analyst 미등록", fact())
+
+        // 후보는 있지만 기본 분석 에이전트(analyst)는 아직 없다. 화면에서는 골라 맡긴다.
+        registerAgent.execute(testAnalyst(name = "another"))
+        val missing = "기본 분석 에이전트(analyst)를 등록하지 않아 이슈의 /ade 분석 댓글은 맡을 수 없습니다."
+        assertTrue("이슈를 골라 작업이나 분석을 맡깁니다. $missing 화면에서는 에이전트를 골라" in step(), step())
+        assertTrue("$missing 여기에서는 에이전트를 골라 맡길 수 있습니다." in issue().text, issue().text)
+        PageForm(issue(), "analysis-submit").let { assertEquals("false |another", "${it.isDisabled} ${it.choices("agent").joinToString("|")}") }
+        val history: Page = client.get("/ui/analyses?project=${project.id.value}")
+        assertTrue("아직 분석한 이슈가 없습니다. 분석할 이슈를 고릅니다." in history.text && missing in history.lines, history.text)
+        assertEquals("$base/issues", history.href("next-step"))
+
+        // 서버의 기본값이 맡는다.
+        registerAgent.execute(testAnalyst())
+        assertEquals("Analysis agent analyst 서버 기본값", fact())
+        assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step())
+        assertFalse("id=\"analysis-agent-hint\"" in issue().html)
+
+        // 기본 분석 에이전트만 자원을 잃었다. 골라 두지 않고 그렇다고 적는다.
+        lose("analyst")
+        val stuck: Page = issue()
+        assertTrue("analyst (default, 자원 없음)" in stuck.text && "댓글로 시킨 것은 실행할 수 없습니다." in stuck.text, stuck.text)
+        assertEquals("", PageForm(stuck, "analysis-submit").fields["agent"])
+        assertEquals("Analysis agent analyst 자원 없음", fact())
+        // 맡을 수 없는 이슈에서는 에이전트를 고르라고 하지 않는다.
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1, association = "NONE"))
+        issue().let { assertTrue("권한이 없는 사람이 쓴 이슈라" in it.text && "여기에서는 에이전트를 골라" !in it.text, it.text) }
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        assertEquals(null, stuck.lines.find { "아직 등록하지 않았습니다." in it })
+        lose("another")
+        assertReason("분석을 맡을 에이전트가 쓸 자원이 없습니다.", "/ui/agents")
+        assertTrue(PageForm(issue(), "analysis-submit").isDisabled)
+
+        // 프로젝트가 멈췄으면 그 이유가 먼저다.
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        listOf("/ui/analyses?project=${project.id.value}", "/ui/analyses", "$base/issues/1").map { client.get(it) }.forEach { assertTrue("프로젝트를 멈춰 두어 맡길 수 없습니다." in it.text, it.text) }
+        assertEquals(base, issue().href("analysis-blocked-link"))
+        assertTrue("정할 것이 남은 분석이 없습니다." in client.get("/ui/analyses?undecided=true&project=${project.id.value}").text)
+    }
+
+    @Test
+    @DisplayName("작업을 맡을 에이전트가 없어도 분석은 할 수 있으면 분석을 맡기라고 한다")
+    fun offersAnalysisOnly() {
+        registerAgent.execute(testAnalyst())
+        val project: Project = projects.create(viewer)
+        val lines: List<String> = client.get("/ui/projects/${project.id.value}").lines.let { it.drop(it.indexOf("Next steps") + 1).take(4) }
+        assertEquals(listOf("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", "New agent", "이슈를 골라 분석을 맡깁니다.", "Issues"), lines)
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
+        assertEquals(listOf(true, false), listOf("task-submit", "analysis-submit").map { PageForm(page, it).isDisabled })
+    }
+
+    @Test
+    @DisplayName("기본 에이전트가 자원을 잃어도 이어 맡을 에이전트가 있으면 그대로 맡긴다. 없으면 실행할 수 없다고 적는다")
+    fun marksStuckTaskAgent() {
+        registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
+        registerAgent.execute(testAgent(resource = "claude-main", fallback = "other"))
+        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'kotlin-backend'").update()
+        val project: Project = projects.create(viewer)
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        fun agent(): String? = PageForm(client.get("/ui/projects/${project.id.value}/issues/1"), "task-submit").fields["agent"]
+        fun list(): Page = client.get("/ui/projects/${project.id.value}/issues")
+        assertEquals("kotlin-backend", agent())
+        assertTrue("id=\"submit-1\"" in list().html)
+
+        jdbcClient.sql("update agent_version set fallback = null where agent_name = 'kotlin-backend'").update()
+        assertEquals("", agent())
+        assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 이슈의 /ade 댓글로 시킨 것은 실행할 수 없습니다." in client.get("/ui/projects/${project.id.value}").text)
+        // 이슈의 목록에서도 바로 맡기지 않는다. 까닭은 다른 화면과 같다.
+        assertFalse("id=\"submit-1\"" in list().html)
+        assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다." in list().text, list().text)
+        jdbcClient.sql("delete from agent_version where agent_name = 'kotlin-backend'").update()
+        jdbcClient.sql("delete from agent where name = 'kotlin-backend'").update()
+        assertTrue("기본 에이전트(kotlin-backend)를 등록하지 않아 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
+    }
+
+    @Test
+    @DisplayName("모든 프로젝트에 분석이 하나도 없으면, 일을 맡는 프로젝트 몇 개의 이슈로 보내거나 저장소를 가져오게 한다")
+    fun startsFromEmptyAnalyses() {
+        fun empty(): Page = client.get("/ui/analyses")
+        registerAgent.execute(testAnalyst())
+        projects.create(viewer, ProjectState.ARCHIVED)
+        assertEquals("/ui/projects/import", empty().href("next-step"))
+        val draft: Project = projects.create(viewer, ProjectState.DRAFT)
+        assertEquals("/ui/projects/${draft.id.value}/settings", empty().href("next-step"))
+        projects.create(viewer, ProjectState.PAUSED)
+        assertTrue("일을 맡는 프로젝트가 없어 맡길 수 없습니다." in empty().text, empty().text)
+        assertEquals("/ui/projects", empty().href("next-step"))
+
+        val ready: Project = projects.create(viewer, name = "octo/<b>shop</b>")
+        val page: Page = empty()
+        assertTrue("프로젝트를 골라 분석할 이슈를 고릅니다." in page.text && "octo/<b>shop</b>" in page.lines, page.text)
+        assertEquals("/ui/projects/${ready.id.value}/issues", page.href("issues-1"))
+        assertFalse("<b>" in page.html || "id=\"issues-2\"" in page.html || "id=\"next-step\"" in page.html)
+        repeat(5) { projects.create(viewer) }
+        assertTrue("id=\"issues-5\"" in empty().html && "id=\"issues-6\"" !in empty().html)
+        assertEquals("/ui/projects", empty().href("next-step"))
+    }
+
+    @Test
+    @DisplayName("이슈의 목록에 마지막 분석과 함께 모두 몇 개이고 몇 개에 정할 것이 남았는지 보여 준다. 센 분석을 more에서 또 세지 않는다")
+    fun countsAnalysesOnIssues() {
+        registerAgent.execute(testAnalyst())
+        val project: Project = projects.create(viewer)
+        val other: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        fake.issues.issues[project.repository.name] = (1..3).map { testIssue(it) }
+        listOf("ana_1", "ana_2", "ana_3").forEachIndexed { index, id -> analysis(id, project, issue = 1, minutesAgo = 9 - index) }
+        analysis("ana_other", other, issue = 1)
+        repeat(4) { projects.insertTask(project, "FAILED", issue = 2) }
+        analysis("ana_4", project, issue = 2)
+        // 마지막 분석은 모두 정했고 앞의 둘에 남아 있다.
+        jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6) where analysis_id in ('ana_3', 'ana_4')").update()
+
+        val page: Page = client.get(base)
+
+        val row: String = page.lines.subList(page.lines.indexOfFirst { it.startsWith("#1 ") }, page.lines.indexOfFirst { it.startsWith("#2 ") }).joinToString(" ")
+        assertTrue("Analysis Decided 분석 3개 정할 것 2개" in row && "more" !in row, row)
+        assertEquals("/ui/analyses/ana_3 $base/1#analyses", "${page.href("ana_3")} ${page.href("analyses-1")}")
+        assertTrue("id=\"analyses\"" in client.get("$base/1").html)
+        // 작업이 많아도 마지막 분석이 보이고, 하나뿐이면 수를 적지 않는다.
+        assertEquals("/ui/analyses/ana_4", page.href("ana_4"))
+        assertTrue("+2 more" in page.lines.drop(page.lines.indexOfFirst { it.startsWith("#2 ") }).joinToString(" ").substringBefore("#3 "), page.text)
+        assertFalse("id=\"analyses-2\"" in page.html || "ana_other" in page.html)
+        jdbcClient.sql("update analysis_proposal set decision = 'DISCARDED', decided_at = now(6)").update()
+        assertFalse(client.get(base).text.let { "Needs decision" in it || "정할 것" in it })
+
+        // 제안 없이 질문만 낸 분석도 정할 것이다. 뒤에 한 분석이 실패했으면 아직 답을 기다린다.
+        asking("ana_5", project, issue = 3, minutesAgo = 5)
+        analysis("ana_6", project, issue = 3)
+        jdbcClient.sql("delete from analysis_proposal where analysis_id = 'ana_6'").update()
+        jdbcClient.sql("update analysis set status = 'FAILED' where id = 'ana_6'").update()
+        assertEquals(1, client.get(base).text.split("분석 2개 정할 것 1개").size - 1, client.get(base).text)
+        jdbcClient.sql("update analysis set dismissed_at = now(6) where id = 'ana_5'").update()
+        assertFalse("정할 것" in client.get(base).text)
     }
 
     @Test
@@ -780,7 +984,7 @@ class ProjectPageTest(
             assertTrue(PageForm(page, "task-submit").isDisabled)
             return page.lines[page.lines.indexOf("에이전트가 코드를 고치고, 검증을 통과하면 PR을 엽니다.") + 1]
         }
-        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다.", reason(ready))
+        assertEquals("작업을 맡을 에이전트를 아직 등록하지 않았습니다. New agent", reason(ready))
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertTrue(reason(projects.create(viewer, ProjectState.PAUSED)).startsWith("프로젝트를 멈춰 두어"))
         assertTrue(reason(projects.create(viewer, ProjectState.BLOCKED)).startsWith("저장소를 볼 권한이 없어"))
@@ -810,6 +1014,20 @@ class ProjectPageTest(
     private fun pullRequest(taskId: String, number: Int, state: String) {
         jdbcClient.sql("update task set pr_url = concat('https://github.com/', repo, '/pull/', :number) where id = :id").param("number", number).param("id", taskId).update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (:id, :number, :state, 0, now(6), if(:state = 'OPEN', null, now(6)))").param("id", taskId).param("number", number).param("state", state).update()
+    }
+
+    // 정하지 않은 제안이 하나 있는 분석.
+    private fun analysis(id: String, project: Project, issue: Int, minutesAgo: Int = 0) {
+        jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at) values (?, ?, ?, ?, 'analyst', 'SUCCEEDED', now(6) - interval ? minute)")
+            .params(id, project.repository.name, project.id.value, issue, minutesAgo).update()
+        jdbcClient.sql("insert into analysis_proposal (analysis_id, proposal_number, instruction, reason, evidence_files) values (?, 1, '고친다', '이유', '[]')").param(id).update()
+    }
+
+    // 제안 없이 질문만 내고 답을 기다리는 분석.
+    private fun asking(id: String, project: Project, issue: Int, minutesAgo: Int) {
+        jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, asks_only, created_at) values (?, ?, ?, ?, 'analyst', 'SUCCEEDED', true, now(6) - interval ? minute)")
+            .params(id, project.repository.name, project.id.value, issue, minutesAgo).update()
+        jdbcClient.sql("insert into analysis_question (analysis_id, question_number, question, options, recommended, reason) values (?, 1, '무엇으로', '[\"가\",\"나\"]', 1, '이유')").param(id).update()
     }
 
     // 접수한 작업과 분석에는 아직 프로젝트의 id가 없을 수 있어 저장소의 이름으로 센다.
