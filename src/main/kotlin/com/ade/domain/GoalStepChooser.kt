@@ -37,7 +37,7 @@ class GoalStepChooser(
         val round: GoalRound? = rounds.lastOrNull()
         return when {
             round == null || round.closedAt != null -> startRound(goal, project, round)
-            round.outcome == null -> waitForPlan(goal, rounds)
+            round.outcome == null -> waitForPlan(goal, project, repository, rounds)
             round.outcome == GoalOutcome.QUESTION -> GoalStep.Ask(GoalObstacle.QUESTION, ask = null)
             round.outcome == GoalOutcome.DONE -> confirmDone(repository, round)
             else -> workOn(goal, repository, rounds)
@@ -56,9 +56,11 @@ class GoalStepChooser(
         return checkBudget(goal) ?: withAgent({ goalPlannerRegistrar.prepare(project) }) { GoalStep.StartRound(it) }
     }
 
-    private fun waitForPlan(goal: Goal, rounds: List<GoalRound>): GoalStep {
+    private fun waitForPlan(goal: Goal, project: Project, repository: TargetRepository, rounds: List<GoalRound>): GoalStep {
         val round: GoalRound = rounds.last()
         val task: Task = checkNotNull(taskRepository.find(round.taskId))
+        // 바퀴를 읽고 작업을 읽는 사이에 나눈 답을 저장했으면(GoalPlanRecorder) 작업만 끝나 보인다. 나누지 못한 것으로 보고 바퀴를 닫으면 방금 나눈 것을 버린다.
+        if (task.status.isEnded && goalRepository.findRound(task.id)?.outcome != null) return choose(goal, project, repository)
         return when {
             task.status == TaskStatus.QUEUED -> checkBudget(goal) ?: GoalStep.Wait
             !task.status.isEnded -> GoalStep.Wait

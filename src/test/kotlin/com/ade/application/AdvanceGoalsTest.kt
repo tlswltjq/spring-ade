@@ -7,6 +7,7 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.domain.AgentReader
 import com.ade.domain.AgentRejectedException
 import com.ade.domain.AgentRejection
 import com.ade.domain.CiStatus
@@ -19,18 +20,26 @@ import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalPlannerRegistrar
+import com.ade.domain.GoalProgressReader
 import com.ade.domain.GoalRound
+import com.ade.domain.GoalSpending
 import com.ade.domain.GoalStatus
+import com.ade.domain.GoalStep
+import com.ade.domain.GoalStepChooser
 import com.ade.domain.GoalView
 import com.ade.domain.GoalQuestions
 import com.ade.domain.Project
+import com.ade.domain.ProjectCatalog
 import com.ade.domain.Publication
 import com.ade.domain.SubmissionKey
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
 import com.ade.storage.GoalRepository
+import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import java.math.BigDecimal
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.junit.jupiter.api.AfterEach
@@ -43,6 +52,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -68,6 +78,12 @@ class AdvanceGoalsTest(
     @param:Autowired private val goalDesk: GoalDesk,
     @param:Autowired private val questions: GoalQuestions,
     @param:Autowired private val goalRepository: GoalRepository,
+    @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val goalProgressReader: GoalProgressReader,
+    @param:Autowired private val goalPlannerRegistrar: GoalPlannerRegistrar,
+    @param:Autowired private val goalSpending: GoalSpending,
+    @param:Autowired private val agentReader: AgentReader,
+    @param:Autowired private val projectCatalog: ProjectCatalog,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -132,6 +148,22 @@ class AdvanceGoalsTest(
         advanceGoals.execute()
         assertEquals(listOf(101, 102, 100), fakes.closed)
         assertEquals(4, tasks().size)
+    }
+
+    @Test
+    @DisplayName("바퀴를 읽고 작업을 읽는 사이에 나눈 답을 저장해도 방금 나눈 것을 버리지 않는다")
+    fun keepsPlanSavedWhileReading() {
+        stepUntilWaiting()
+        var isPlanned = false
+        // 작업을 처음 읽기 바로 전에 답을 저장한다.
+        val tasks: TaskRepository = mock(TaskRepository::class.java) { call ->
+            if (!isPlanned) plan(GoalOutcome.ISSUES, listOf(null)).also { isPlanned = true }
+            call.method.invoke(taskRepository, *call.arguments)
+        }
+        val chooser = GoalStepChooser(goalRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
+        val step: GoalStep = chooser.choose(checkNotNull(goalRepository.find(goal.id)), project, projectCatalog.getReady(project.ref))
+        assertTrue(isPlanned)
+        assertEquals("이슈 1", (step as? GoalStep.PublishIssue)?.issue?.title, "$step")
     }
 
     @Test
