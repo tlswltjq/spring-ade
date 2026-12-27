@@ -215,7 +215,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle과 `mvnw`의 문구로, `PackageInstallOutput`이 npm, pnpm, yarn, corepack, pip, uv, go, Maven의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. Gradle plugin 자체를 받지 못한 것은 없는 plugin을 적은 것과 문구가 같아 가리지 못하고, 검증 실패로 끝난다. 받은 plugin은 volume에 남으므로 처음 설치했을 때와 plugin의 버전을 바꿨을 때만 그렇다.
 - 그 밖의 단계를 저장하지 못하면 `RUNNING`으로 남고, `AbandonedTaskRecoverer`가 1분마다 찾아 검증부터 다시 하게 한다.
 - PR 열기, PR과 댓글 읽기, 답 달기는 기다리지 않는다. 1분마다 다시 돈다.
-- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
+- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 지시(Goal)는 `GoalFaultTest`가 본다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
 
 ### 취소하면
 
