@@ -5,6 +5,8 @@ import com.ade.storage.InstallationRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.VerificationRepository
 import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
@@ -21,15 +23,32 @@ class ProjectActivator(
     private val projectMover: ProjectMover,
     private val transactionTemplate: TransactionTemplate,
 ) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     // 마지막으로 저장한 설정의 마지막 확인이 성공했을 때만 활성화한다.
-    fun activate(viewer: Viewer, project: Project, revisionId: RevisionId, expectedVersion: Int) {
+    fun activate(viewer: Viewer, project: Project, revisionId: RevisionId, expectedVersion: Int) = activate(viewer.userId, project, revisionId, expectedVersion)
+
+    // 확인을 맡길 때 통과하면 시작하라고 했으면 활성화한다. 그사이 멈췄거나 막혔거나 새 설정을 저장했으면 하지 않는다.
+    // 하지 못해도 확인은 끝난 것이다. 화면에 시작하는 버튼이 남는다.
+    fun activateIfRequested(claimed: ClaimedVerification) {
+        val by: UserId = verificationRepository.find(claimed.project.id, claimed.id)?.takeIf { it.status == VerificationStatus.SUCCEEDED }?.activateBy ?: return
+        val project: Project = projectRepository.find(claimed.project.id)?.takeIf { it.state in STARTABLE } ?: return
+        try {
+            activate(by, project, claimed.revision.id, project.version)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("확인을 통과했지만 일을 맡기 시작하지 못했다. 화면에서 다시 시작한다: project={}", project.id.value, e)
+        }
+    }
+
+    private fun activate(by: UserId, project: Project, revisionId: RevisionId, expectedVersion: Int) {
         requireState(project, expectedVersion, setOf(ProjectState.DRAFT, ProjectState.READY, ProjectState.PAUSED))
         requireVerified(project.id, revisionId)
         val watchFrom: Instant = readGitHubTime(project)
         transactionTemplate.executeWithoutResult {
             projectRepository.lock(project.id)
             requireVerified(project.id, revisionId)
-            projectMover.activate(project.id, revisionId, expectedVersion, watchFrom, viewer.userId)
+            projectMover.activate(project.id, revisionId, expectedVersion, watchFrom, by)
         }
     }
 
@@ -60,5 +79,10 @@ class ProjectActivator(
             // GitHub가 답은 했다. 권한이 없거나 저장소가 없다.
             throw RepositoryAccessLostException("GitHub가 저장소를 보여 주지 않습니다.").apply { initCause(e) }
         }
+    }
+
+    companion object {
+        // 사람이 멈춘 프로젝트는 확인이 통과해도 저절로 시작하지 않는다.
+        private val STARTABLE: Set<ProjectState> = setOf(ProjectState.DRAFT, ProjectState.READY)
     }
 }

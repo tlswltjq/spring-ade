@@ -33,6 +33,7 @@ class VerifyProjectTest(
     @param:Autowired private val cancelVerification: CancelVerification,
     @param:Autowired private val finishInterruptedVerifications: FinishInterruptedVerifications,
     @param:Autowired private val activateProject: ActivateProject,
+    @param:Autowired private val pauseProject: PauseProject,
     @param:Autowired private val projectBlocker: ProjectBlocker,
 ) : ProjectAppTest() {
     @Test
@@ -43,7 +44,7 @@ class VerifyProjectTest(
         val revision: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings("develop", setupProfile = "other-image", checks = checks), project.version)
         checkRunner.behavior = { CheckResult(passed = true, image = "other-image@sha256:abc") }
 
-        startVerification.execute(viewer, project.id, revision.id)
+        startVerification.execute(viewer, project.id, revision.id, activate = false)
         assertEquals("VERIFYING QUEUED", describe(project, revision))
         runNextVerification.execute()
 
@@ -64,7 +65,7 @@ class VerifyProjectTest(
         val revision: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings(checks = listOf(Check(listOf("auth", "order"), "make test", Duration.ofMinutes(5)))), 0)
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 2", output = "LoginTest 실패") }
 
-        startVerification.execute(viewer, project.id, revision.id)
+        startVerification.execute(viewer, project.id, revision.id, activate = false)
         runNextVerification.execute()
 
         assertEquals("DRAFT FAILED", describe(project, revision))
@@ -72,7 +73,7 @@ class VerifyProjectTest(
         assertEquals(1, checkRunner.ran.size)
 
         checkRunner.behavior = { null }
-        startVerification.execute(viewer, project.id, revision.id)
+        startVerification.execute(viewer, project.id, revision.id, activate = false)
         runNextVerification.execute()
         assertEquals("기준 branch에 auth 폴더가 없거나 비어 있습니다.", latestVerification(revision)?.reason)
     }
@@ -161,16 +162,16 @@ class VerifyProjectTest(
         val project: Project = createProject(ProjectState.READY)
         val failed: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings("old"), project.version)
         checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
-        startVerification.execute(viewer, project.id, failed.id)
+        startVerification.execute(viewer, project.id, failed.id, activate = false)
         runNextVerification.execute()
         assertEquals("READY FAILED", describe(project, failed))
         assertThrows(RevisionNotVerifiedException::class.java) { activateProject.execute(viewer, project.id, failed.id, get(project).version) }
 
-        val late: ProjectVerification = startVerification.execute(viewer, project.id, failed.id)
+        val late: ProjectVerification = startVerification.execute(viewer, project.id, failed.id, activate = false)
         lateinit var newest: ProjectRevision
         checkRunner.behavior = {
             newest = saveProjectSettings.execute(viewer, project.id, settings("new"), get(project).version)
-            startVerification.execute(viewer, project.id, newest.id)
+            startVerification.execute(viewer, project.id, newest.id, activate = false)
             CheckResult(passed = true)
         }
         runNextVerification.execute()
@@ -230,6 +231,54 @@ class VerifyProjectTest(
         runNextVerification.execute()
 
         assertEquals("GitHub에 닿지 않거나 호출 한도에 걸려 그만두었습니다. 다시 맡겨 주세요.", latestVerification(revision)?.reason)
+    }
+
+    @Test
+    @DisplayName("통과하면 시작하라고 맡기면 통과한 뒤 바로 활성화한다. 확인만 맡긴 것에도 더할 수 있다. 통과하지 못하면 그대로 둔다")
+    fun activatesWhenPassed() {
+        val project: Project = createProject()
+        val revision: ProjectRevision = testProjects.addRevision(project)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        startVerification.execute(viewer, project.id, revision.id, activate = true)
+        runNextVerification.execute()
+        assertEquals("DRAFT FAILED", describe(project, revision))
+
+        checkRunner.behavior = { CheckResult(passed = true) }
+        val asked: ProjectVerification = startVerification.execute(viewer, project.id, revision.id, activate = false)
+        val added: ProjectVerification = startVerification.execute(viewer, project.id, revision.id, activate = true)
+        assertEquals("null ${asked.id} ${viewer.userId}", "${asked.activateBy} ${added.id} ${added.activateBy}")
+        runNextVerification.execute()
+        assertEquals("READY SUCCEEDED", describe(project, revision))
+        assertEquals(revision.id, get(project).activeRevisionId)
+        assertTrue("ACTIVATE" in audits(project), audits(project).toString())
+
+        // 쓰던 프로젝트도 새 설정이 통과하면 바꾼다.
+        val next: ProjectRevision = testProjects.addRevision(project)
+        startVerification.execute(viewer, project.id, next.id, activate = true)
+        assertEquals(revision.id, get(project).activeRevisionId)
+        runNextVerification.execute()
+        assertEquals(next.id, get(project).activeRevisionId)
+    }
+
+    @Test
+    @DisplayName("확인하는 사이에 멈췄거나, 새 설정을 저장했거나, GitHub에 닿지 않으면 통과해도 활성화하지 않는다. 결과는 남아 사람이 시작할 수 있다")
+    fun keepsWhenChanged() {
+        fun run(state: ProjectState, change: (Project) -> Unit): String {
+            val project: Project = createProject(state)
+            val revision: ProjectRevision = testProjects.addRevision(project)
+            startVerification.execute(viewer, project.id, revision.id, activate = true)
+            checkRunner.behavior = {
+                change(project)
+                CheckResult(passed = true)
+            }
+            runNextVerification.execute()
+            return "${describe(project, revision)} ${get(project).activeRevisionId == revision.id}"
+        }
+
+        assertEquals("PAUSED SUCCEEDED false", run(ProjectState.READY) { pauseProject.execute(viewer, it.id, get(it).version) })
+        assertEquals("READY SUCCEEDED false", run(ProjectState.READY) { testProjects.addRevision(it) })
+        comments.onCurrentTime = { throw GitHubUnavailableException("닿지 않는다") }
+        assertEquals("DRAFT SUCCEEDED false", run(ProjectState.DRAFT) {})
     }
 
     private fun describe(project: Project, revision: ProjectRevision): String = "${get(project).state} ${latestVerification(revision)?.status}"

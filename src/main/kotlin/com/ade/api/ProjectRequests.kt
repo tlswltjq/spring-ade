@@ -16,6 +16,8 @@ class VersionRequest(
 
 class VerificationRequest(
     val revisionId: String?,
+    // true면 통과한 뒤 바로 그 설정으로 일을 맡기 시작한다. 없으면 확인만 한다.
+    val activate: Boolean?,
 )
 
 class ActivateRequest(

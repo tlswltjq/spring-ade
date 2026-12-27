@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 // 저장소를 프로젝트로 등록하고, 설정을 확인하고, 일을 맡기거나 멈춘다. 화면과 같은 기능을 부른다.
@@ -63,9 +64,10 @@ class ProjectController(
     @GetMapping("/{id}")
     fun get(viewer: Viewer, @PathVariable id: String): ProjectResponse = read(viewer, id)
 
-    // 저장소의 파일을 읽어 만든 설정의 제안. 저장하지 않는다.
+    // 저장소의 파일을 읽어 만든 설정의 제안. 저장하지 않는다. branch가 없으면 저장한 설정의 기준 branch, 그것도 없으면 기본 branch를 읽는다.
     @GetMapping("/{id}/suggestion")
-    fun suggest(viewer: Viewer, @PathVariable id: String): SuggestionResponse = SuggestionResponse.from(suggestProjectSettings.execute(viewer, ProjectId(id)))
+    fun suggest(viewer: Viewer, @PathVariable id: String, @RequestParam(required = false) branch: String?): SuggestionResponse =
+        SuggestionResponse.from(suggestProjectSettings.execute(viewer, ProjectId(id), branch))
 
     // 새 설정을 저장한다. 확인하고 활성화하기 전까지는 전의 설정을 쓴다.
     @PostMapping("/{id}/revisions")
@@ -77,7 +79,7 @@ class ProjectController(
     // 저장소의 검증 명령을 container에서 실행해 본다. 접수만 하고 202다. 결과는 아래의 GET으로 본다.
     @PostMapping("/{id}/verifications")
     fun verify(viewer: Viewer, @PathVariable id: String, @RequestBody request: VerificationRequest): ResponseEntity<VerificationResponse> {
-        val verification: ProjectVerification = startVerification.execute(viewer, ProjectId(id), RevisionId(required(request.revisionId)))
+        val verification: ProjectVerification = startVerification.execute(viewer, ProjectId(id), RevisionId(required(request.revisionId)), request.activate == true)
         val body: VerificationResponse = VerificationResponse.from(verification)
         return ResponseEntity.accepted().location(URI("/api/v1/projects/$id/verifications/${body.verificationId}")).body(body)
     }

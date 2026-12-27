@@ -52,7 +52,7 @@ class ProjectApiTest(
         val project: String = "/${read(created)["id"].asString()}"
         assertEquals("201 $BASE$project", "${created.status} ${created.getHeader("Location")}")
         assertEquals("200 DRAFT", describe(post("", body)))
-        assertEquals(200, get("$BASE$project/suggestion").status)
+        assertEquals("200 develop", get("$BASE$project/suggestion?branch=develop").let { "${it.status} ${read(it)["settings"]["baseBranch"].asString()}" })
 
         val saved: MockHttpServletResponse = post("$project/revisions", SETTINGS)
         val revision: String = read(saved)["revisionId"].asString()
@@ -61,7 +61,7 @@ class ProjectApiTest(
 
         val verifying: MockHttpServletResponse = post("$project/verifications", """{"revisionId":"$revision"}""")
         val location: String = checkNotNull(verifying.getHeader("Location"))
-        assertEquals("202 QUEUED", "${verifying.status} ${read(verifying)["status"].asString()}")
+        assertEquals("202 QUEUED false", "${verifying.status} ${read(verifying)["status"].asString()} ${read(verifying)["activate"]}")
         runNextVerification.execute()
         assertEquals("SUCCEEDED", read(get(location))["status"].asString())
         assertEquals("200 SUCCEEDED", post(location.removePrefix(BASE) + "/cancel", "").let { "${it.status} ${read(it)["status"].asString()}" })
@@ -97,6 +97,19 @@ class ProjectApiTest(
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
         assertEquals("""{"merged":0,"mergedByServer":0,"passedAfterMerge":0,"failedAfterMerge":0,"unknownAfterMerge":0,"held":[],"recent":[]}""", get("$url/results").contentAsString)
         listOf(HttpMethod.GET to foreign, HttpMethod.GET to "$foreign/results", HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
+    }
+
+    @Test
+    @DisplayName("통과하면 시작하라고 확인을 맡기면 활성화를 따로 부르지 않아도 된다")
+    fun activatesAfterVerification() {
+        val project = "/${createProject().id.value}"
+        val revision: String = read(post("$project/revisions", SETTINGS))["revisionId"].asString()
+
+        val verifying: MockHttpServletResponse = post("$project/verifications", """{"revisionId":"$revision","activate":true}""")
+        runNextVerification.execute()
+
+        assertEquals("202 true", "${verifying.status} ${read(verifying)["activate"]}")
+        assertEquals("200 READY", describe(get("$BASE$project")))
     }
 
     @Test

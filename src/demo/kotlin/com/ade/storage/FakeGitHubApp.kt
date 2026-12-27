@@ -164,6 +164,8 @@ class FakeGitHubApp(
             val file: Path = work.resolve(path)
             Files.createDirectories(file.parent)
             Files.writeString(file, content)
+            // 예: gradlew
+            if (content.startsWith("#!")) file.toFile().setExecutable(true)
         }
         git.run(work, "add", "--all")
         git.run(work, "commit", "--quiet", "--message=처음")

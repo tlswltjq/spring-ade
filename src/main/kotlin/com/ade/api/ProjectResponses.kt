@@ -130,6 +130,8 @@ class VerificationResponse(
     val revisionId: String,
     // QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELED, INTERRUPTED
     val status: String,
+    // 통과하면 바로 그 설정으로 일을 맡기 시작하는지.
+    val activate: Boolean,
     // 확인한 commit과 image.
     val baseCommit: String?,
     val imageDigest: String?,
@@ -141,7 +143,7 @@ class VerificationResponse(
 ) {
     companion object {
         fun from(verification: ProjectVerification) = with(verification) {
-            VerificationResponse(id.value, revisionId.value, status.name, baseCommit, imageDigest, reason, createdAt, startedAt, endedAt)
+            VerificationResponse(id.value, revisionId.value, status.name, activateBy != null, baseCommit, imageDigest, reason, createdAt, startedAt, endedAt)
         }
     }
 }

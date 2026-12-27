@@ -83,7 +83,7 @@ class ProjectPageController(
     @PostMapping("/ui/projects/import")
     fun import(viewer: Viewer, token: UserToken, @RequestParam installationId: Long, @RequestParam repositoryId: Long, redirect: RedirectAttributes): String = try {
         val registration: ProjectRegistration = registerProject.execute(viewer, token, installationId, repositoryId)
-        "redirect:/ui/projects/${registration.project.id.value}${if (registration.created) "/settings?suggest=true" else ""}"
+        "redirect:/ui/projects/${registration.project.id.value}${if (registration.created) "/settings" else ""}"
     } catch (e: RuntimeException) {
         redirect.addAttribute("installation", installationId)
         redirect.addAttribute("error", ProjectRejection.codeOf(e).code)

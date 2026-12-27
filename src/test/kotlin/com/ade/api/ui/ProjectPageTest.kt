@@ -24,6 +24,7 @@ import com.ade.domain.RepositoryNotRegistrableException
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SettingsSuggestion
+import com.ade.domain.UserId
 import com.ade.domain.VerificationId
 import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
@@ -134,10 +135,10 @@ class ProjectPageTest(
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step(ProjectState.READY).substringBefore(" 이슈 고르기"))
         assertEquals("검토할 PR이 1개 있습니다.", step(ProjectState.READY) { pullRequest(projects.insertTask(it, "PR_OPENED"), 1, "OPEN") })
-        assertTrue(step(ProjectState.DRAFT).startsWith("기준 branch와 검증 명령을 정합니다."))
-        assertTrue(step(ProjectState.VERIFYING).startsWith("저장한 설정이 도는지 확인하고 있습니다."))
+        assertTrue(step(ProjectState.DRAFT).startsWith("아직 시작하지 않았습니다."))
+        assertTrue(step(ProjectState.VERIFYING).startsWith("검증이 도는지 확인하고 있습니다."))
         listOf(
-            VerificationStatus.SUCCEEDED to "설정을 확인했습니다.", VerificationStatus.FAILED to "저장한 설정으로 검증이 통과하지 못했습니다.", VerificationStatus.INTERRUPTED to "설정을 저장했습니다. 검증이 도는지 확인합니다.",
+            VerificationStatus.SUCCEEDED to "설정을 확인했습니다.", VerificationStatus.FAILED to "저장한 설정으로 검증이 통과하지 못했습니다.", VerificationStatus.INTERRUPTED to "설정을 저장했습니다. 검증이 통과하면 시작합니다.",
         ).forEach { (status, expected) ->
             assertTrue(step(ProjectState.DRAFT) { fake.verification = verification(projects.addRevision(it), status) }.startsWith(expected), expected)
         }
@@ -211,7 +212,7 @@ class ProjectPageTest(
         listOf(22, 23, 24).forEach { assertFalse("id=\"import-$it\"" in page.html) }
 
         fake.registration = ProjectRegistration(project, created = true)
-        assertEquals("/ui/projects/${project.id.value}/settings?suggest=true", click(page, "import-21").location())
+        assertEquals("/ui/projects/${project.id.value}/settings", click(page, "import-21").location())
         assertEquals("RegisterProject 12 21", fake.calls.last())
         fake.registration = ProjectRegistration(project, created = false)
         assertEquals("/ui/projects/${project.id.value}", click(page, "import-21").location())
@@ -230,25 +231,26 @@ class ProjectPageTest(
     }
 
     @Test
-    @DisplayName("제안을 채워 보여 주고, 적은 대로 저장한다. 빈 칸은 저장하지 않는다")
+    @DisplayName("새 프로젝트는 저장소를 읽은 제안을 보여 주고 시작하기 한 번으로 저장과 확인을 맡긴다. 고치면 고친 대로 하고 빈 칸은 저장하지 않는다")
     fun savesSettings() {
         val project: Project = projects.create(viewer, ProjectState.DRAFT)
         fake.profiles = mapOf("node" to AgentRuntime("ade-agent", "mise install node", setOf("registry.npmjs.org")))
         fake.suggestion = SettingsSuggestion(
             ProjectSettings("develop", null, null, "node", listOf(Check(listOf("auth", "order"), "npm test\nnpm run <lint>", Duration.ofSeconds(90), listOf("libs")))), listOf("package.json이 있습니다."),
+            AgentRuntime("ade-agent", "mise install node", setOf("registry.npmjs.org")),
         )
-        val page: Page = client.get("/ui/projects/${project.id.value}/settings?suggest=true")
-        assertTrue("package.json이 있습니다." in page.text && "mise install node" in page.text, page.text)
+        val page: Page = client.get("/ui/projects/${project.id.value}/settings")
+        // 무엇을 실행하고 어디에 연결하는지 누르기 전에 보여 준다. 고치는 칸은 접어 둔다.
+        assertTrue(listOf("package.json이 있습니다.", "mise install node", "폴더 auth, order, 1.5분까지", "연결할 주소 registry.npmjs.org").all { it in page.text }, page.text)
+        assertTrue("시작하기" in page.text && isFolded(page, "edit"))
         assertFalse("<lint>" in page.html)
-        // 채운 제안은 아직 저장하지 않았다. 새로 고치지 않는다.
-        assertTrue("data-unsent=\"true\"" in page.html)
         val form = PageForm(page, "save")
         assertEquals("develop node auth\norder npm test\nnpm run <lint> 1.5 libs", listOf("baseBranch", "setupProfile", "check-0-paths", "check-0-command", "check-0-minutes", "check-0-dependsOn").joinToString(" ") { form.fields.getValue(it) })
 
         val saved: Page = click(page, "save", "agent" to "kotlin-backend", "check-2-paths" to ".", "check-2-command" to "make check")
 
-        assertEquals("/ui/projects/${project.id.value}/settings#verification", saved.location())
-        assertEquals("SaveProjectSettings 0", fake.calls.last())
+        assertEquals("/ui/projects/${project.id.value}", saved.location())
+        assertEquals(listOf("SaveProjectSettings 0", "StartVerification rev_first true"), fake.calls.takeLast(2))
         val settings: ProjectSettings = checkNotNull(fake.saved)
         assertEquals("develop kotlin-backend null node", listOf(settings.baseBranch, settings.agent, settings.analyst, settings.setupProfile).joinToString(" "))
         assertEquals(
@@ -257,12 +259,28 @@ class ProjectPageTest(
     }
 
     @Test
+    @DisplayName("검증 명령이 없으면 검증 없이 열겠다고 골라야 저장한다. 테스트가 없는 저장소의 제안에는 골라져 있다")
+    fun asksBeforeUnverified() {
+        val project: Project = projects.create(viewer, ProjectState.DRAFT)
+        val url = "/ui/projects/${project.id.value}/settings"
+        fake.rejection = GitHubUnavailableException("끊김")
+        val rejected: Page = click(client.get(url), "save")
+        assertEquals(422, rejected.response.statusCode())
+        assertTrue("검증 명령을 적습니다." in rejected.text)
+        assertFalse(fake.calls.any { it.startsWith("SaveProjectSettings") })
+
+        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, null, emptyList()), listOf("실행할 테스트를 찾지 못했습니다."), AgentRuntime("ade-agent"))
+        assertEquals("/ui/projects/${project.id.value}", click(client.get(url), "save").location())
+        assertEquals(emptyList<Check>(), fake.saved?.checks)
+    }
+
+    @Test
     @DisplayName("설정이 거절되면 적은 값을 두고 이유를 보여 준다")
     fun keepsRejectedSettings() {
         val project: Project = projects.create(viewer, ProjectState.DRAFT)
         val page: Page = client.get("/ui/projects/${project.id.value}/settings")
         listOf(
-            arrayOf("check-1-paths" to "", "check-1-command" to "make <b>") to "검증 1: 폴더를 적습니다.",
+            arrayOf("check-0-paths" to "", "check-0-command" to "make <b>") to "검증 1: 폴더를 적습니다.",
             arrayOf("check-0-paths" to "../x", "check-0-command" to "make <b>") to "검증 1: 폴더는 저장소 안의 경로로",
             arrayOf("check-0-paths" to ".", "check-0-command" to "make <b>", "check-0-minutes" to "0") to "검증 1: 시간 상한은",
         ).forEach { (changes, reason) ->
@@ -272,6 +290,8 @@ class ProjectPageTest(
             assertEquals("make <b>", PageForm(rejected, "save").fields["check-0-command"])
             assertFalse("<b>" in rejected.html)
         }
+        fake.rejection = SettingsRejectedException("없는 branch입니다.")
+        assertFalse(isFolded(click(page, "save", "baseBranch" to "none"), "edit"))
         fake.rejection = SettingsRejectedException("없는 branch입니다.")
         assertTrue("없는 branch입니다." in click(page, "save", "baseBranch" to "none").text)
 
@@ -283,23 +303,32 @@ class ProjectPageTest(
     }
 
     @Test
-    @DisplayName("제안을 다시 받아도 고른 에이전트와 기준 branch는 그대로 두고, 확인하는 중이어도 스스로 새로 고치지 않는다")
+    @DisplayName("제안을 다시 받아도 고른 에이전트는 그대로 두고, 확인하는 중이어도 스스로 새로 고치지 않는다. 다른 branch도 읽을 수 있다")
     fun keepsAgentOnSuggestion() {
         val project: Project = projects.create(viewer)
         val revision: ProjectRevision = projects.addRevision(project, agent = "kotlin-backend", baseBranch = "develop")
         fake.verification = verification(revision, VerificationStatus.RUNNING)
-        fake.suggestion = SettingsSuggestion(ProjectSettings("main", null, null, null, listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList())
+        fake.suggestion = SettingsSuggestion(ProjectSettings("release", null, null, null, listOf(Check(listOf("."), "npm test", Duration.ofMinutes(5)))), emptyList(), AgentRuntime("ade-agent"))
         val url = "/ui/projects/${project.id.value}/settings"
 
-        val page: Page = client.get("$url?suggest=true")
-        assertEquals("develop kotlin-backend npm test", PageForm(page, "save").fields.let { "${it["baseBranch"]} ${it["agent"]} ${it["check-0-command"]}" })
+        val page: Page = client.get("$url?suggest=true&branch=release")
+        assertEquals("SuggestProjectSettings release", fake.calls.last())
+        assertTrue("name=\"branch\"" in page.html)
+        assertEquals("$url#verification", click(page, "save").location())
+        assertEquals("release kotlin-backend npm test", PageForm(page, "save").fields.let { "${it["baseBranch"]} ${it["agent"]} ${it["check-0-command"]}" })
         assertTrue("refresh.js" in client.get(url).html)
         fake.rejection = GitHubUnavailableException("끊김")
-        assertFalse("refresh.js" in client.get("$url?suggest=true").html)
+        assertTrue("GitHub에 닿지 않거나" in client.get("$url?suggest=true").text)
+        // 모르는 오류여도 직접 적을 수 있게 화면은 연다.
+        fake.rejection = IllegalStateException("비밀")
+        val failed: Page = client.get("$url?suggest=true")
+        assertTrue(failed.response.statusCode() == 200 && "비밀" !in failed.html)
+        assertFalse("refresh.js" in failed.html)
+        assertTrue("저장소를 읽지 못해" in failed.text && !isFolded(failed, "edit"))
     }
 
     @Test
-    @DisplayName("저장한 설정은 실행할 명령을 보여 주고 확인한다. 통과한 뒤에만 일을 맡기기 시작한다")
+    @DisplayName("저장한 설정은 실행할 명령을 보여 주고 확인한다. 통과하면 저절로 시작하고, 시작하지 못했으면 버튼을 보여 준다")
     fun verifiesAndActivates() {
         val project: Project = projects.create(viewer, ProjectState.DRAFT)
         val revision: ProjectRevision = projects.addRevision(project, command = "make <check>")
@@ -308,10 +337,13 @@ class ProjectPageTest(
         assertTrue("make <check>" in saved.text && "연결할 주소" in saved.text, saved.text)
         assertFalse("id=\"activate\"" in saved.html)
         assertEquals("$url#verification", click(saved, "verify").location())
-        assertEquals("StartVerification ${revision.id.value}", fake.calls.last())
+        assertEquals("StartVerification ${revision.id.value} true", fake.calls.last())
 
         fake.verification = verification(revision, VerificationStatus.RUNNING)
+        assertFalse("통과하면 바로" in client.get(url).text)
+        fake.verification = verification(revision, VerificationStatus.RUNNING, activateBy = viewer.userId)
         val running: Page = client.get(url)
+        assertTrue("통과하면 바로 이 설정으로 일하기 시작합니다." in running.text)
         assertFalse("id=\"verify\"" in running.html || "id=\"activate\"" in running.html)
         click(running, "cancel")
         assertEquals("CancelVerification ver_1", fake.calls.last())
@@ -463,6 +495,8 @@ class ProjectPageTest(
         assertTrue("권한이 없는 사람이 쓴 이슈" in page.line("#2 "))
         assertEquals("$base?page=2", page.href("next"))
         assertTrue("#31 " in client.get("$base?page=2").text)
+        assertTrue("에이전트를 아직 등록하지 않았습니다." in page.text)
+        assertFalse("id=\"submit-" in page.html)
 
         mapOf(GitHubUnavailableException("비밀") to "GitHub에 닿지 않거나", IllegalStateException("비밀") to "이슈를 읽을 수 없습니다").forEach { (failure, message) ->
             fake.issues.failure = failure
@@ -508,6 +542,32 @@ class ProjectPageTest(
         assertEquals(analysis, click(page, "analysis-submit").location())
         assertTrue(analysis.startsWith("/ui/analyses/"), analysis)
         assertEquals(1, count("analysis", project, issue = 1))
+    }
+
+    @Test
+    @DisplayName("이슈의 목록에서 바로 맡기고 보던 자리로 돌아온다. 이미 작업이 있거나 권한이 없는 사람이 쓴 이슈에는 버튼이 없다")
+    fun submitsFromList() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        fake.issues.issues[project.repository.name] = (1..31).map { testIssue(it, association = if (it == 3) "NONE" else "OWNER") }
+        projects.insertTask(project, "FAILED", issue = 2)
+        val page: Page = client.get(base)
+        assertEquals(listOf(true, false, false), listOf(1, 2, 3).map { "id=\"submit-$it\"" in page.html })
+
+        // 두 번 눌러도 한 번만 접수한다.
+        assertEquals(listOf("$base?page=1#issue-1", "$base?page=1#issue-1"), List(2) { click(page, "submit-1").location() })
+        assertEquals(1, count("task", project, issue = 1))
+        assertEquals("kotlin-backend", jdbcClient.sql("select agent_name from task where issue_number = 1").query(String::class.java).single())
+        assertTrue("작업 대기" in client.get(base).line("#1 "))
+        assertEquals("$base?page=2#issue-31", click(client.get("$base?page=2"), "submit-31").location())
+
+        // 그사이 멈췄으면 이슈의 화면에서 이유를 보여 준다.
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        val rejected: Page = click(page, "submit-4")
+        assertEquals(409, rejected.response.statusCode())
+        assertTrue("role=\"alert\"" in rejected.html && "#4 이슈 4" in rejected.text, rejected.text)
+        assertTrue("프로젝트를 멈춰 두어 맡길 수 없습니다." in client.get(base).text)
     }
 
     @Test
@@ -568,8 +628,10 @@ class ProjectPageTest(
     private fun candidate(id: Long, name: String, isAdmin: Boolean = true, projectId: ProjectId? = null, isTaken: Boolean = projectId != null) =
         RepositoryCandidate(GitHubRepository(id, 12, name, "main", isPrivate = true), isAdmin, projectId, isTaken)
 
-    private fun verification(revision: ProjectRevision, status: VerificationStatus, reason: String? = null) =
-        ProjectVerification(VerificationId("ver_1"), revision.id, status, "a".repeat(40), "sha256:1", reason, Instant.now(), Instant.now(), Instant.now().takeIf { status.isEnded })
+    private fun verification(revision: ProjectRevision, status: VerificationStatus, reason: String? = null, activateBy: UserId? = null) =
+        ProjectVerification(VerificationId("ver_1"), revision.id, status, "a".repeat(40), "sha256:1", reason, Instant.now(), Instant.now(), Instant.now().takeIf { status.isEnded }, activateBy)
+
+    private fun isFolded(page: Page, id: String): Boolean = " open" !in checkNotNull(Regex("<details id=\"$id\"[^>]*>").find(page.html)).value
 
     private fun pullRequest(taskId: String, number: Int, state: String) {
         jdbcClient.sql("update task set pr_url = concat('https://github.com/', repo, '/pull/', :number) where id = :id").param("number", number).param("id", taskId).update()

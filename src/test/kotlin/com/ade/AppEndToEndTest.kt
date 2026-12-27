@@ -51,9 +51,9 @@ class AppEndToEndTest(
     @DisplayName("로그인하고, 저장소를 가져와 설정을 확인하고, 화면에서 고른 이슈와 이슈에 쓴 댓글로 PR을 받는다. 그사이 서버를 다시 켜도 이어지고, 일하는 중에 다른 저장소를 더할 수 있다")
     fun goesFromLoginToPullRequest() {
         val installation: Long = gitHub.install("octo", accountId = OPERATOR)
-        val repository: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/first")
+        val repository: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/first", GRADLE)
         val hidden: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/not-chosen")
-        val second: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/second")
+        val second: FakeGitHubApp.Repository = gitHub.addRepository(installation, "octo/second", GRADLE)
         gitHub.addUser("octo", OPERATOR, admin = setOf(repository.id, hidden.id, second.id))
         repository.issues[1] = "첫 일\n\nfake-claude: success"
         repository.issues[2] = "둘째 일\n\nfake-claude: success"
@@ -67,17 +67,18 @@ class AppEndToEndTest(
         // 에이전트를 만들지 않아도 서버가 등록한 기본 에이전트가 맡는다.
         assertTrue("kotlin-backend" in open("/ui/agents").text)
 
-        // 저장소 하나만 가져와 설정을 저장한다. 여기까지는 저장소의 명령을 실행하지 않는다.
+        // 저장소 하나만 가져온다. 여기까지는 저장소의 명령을 실행하지 않는다.
         val home: String = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")
         assertTrue("octo/first" in open("/ui/projects").text)
-        press(open("$home/settings"), "save", "check-0-paths" to ".", "check-0-command" to "test -f README.md")
-        assertTrue("설정을 저장했습니다." in open(home).text)
+        assertTrue("아직 시작하지 않았습니다." in open(home).text)
 
         // 끄고 켜면 로그인은 다시 하지만 등록한 것은 그대로다.
         restart()
-        press(open("$home/settings"), "verify")
-        press(waitFor("$home/settings") { "id=\"activate\"" in it.html }, "activate")
-        assertTrue("이슈를 골라" in open(home).text)
+        // 저장소를 읽어 채운 설정 그대로 시작한다. 확인이 통과하면 저절로 일을 맡을 수 있다.
+        val settings: Page = open("$home/settings")
+        assertTrue("./gradlew test" in settings.text, settings.text)
+        assertEquals(home, press(settings, "save").response.uri().path)
+        waitFor(home) { "이슈를 골라" in it.text }
 
         // 이슈를 골라 맡긴다.
         val task: Page = press(open("$home/issues/1"), "task-submit", "instruction" to "README도 고친다")
@@ -104,10 +105,9 @@ class AppEndToEndTest(
         val slow: String = press(open("$home/issues/3"), "task-submit").response.uri().path
         waitFor(slow) { "실행 중" in it.text }
         val other: String = press(open("/ui/projects/import"), "import-${second.id}").response.uri().path.removeSuffix("/settings")
-        press(open("$other/settings"), "save", "check-0-paths" to ".", "check-0-command" to "test -f README.md")
-        press(open("$other/settings"), "verify")
-        press(waitFor("$other/settings") { "id=\"activate\"" in it.html }, "activate")
-        val next: String = press(open("$other/issues/1"), "task-submit").response.uri().path
+        press(open("$other/settings"), "save")
+        waitFor(other) { "이슈를 골라" in it.text }
+        val next: String = press(open("$other/issues"), "submit-1").href("issue-1").let { open(it) }.let { page -> checkNotNull(Regex("/ui/tasks/tsk_[0-9a-f]+").find(page.html)).value }
         assertTrue("실행 중" in open(slow).text)
         press(open(slow), "cancel")
         waitFor(next) { "/octo/second/pull/1" in it.html }
@@ -186,6 +186,9 @@ class AppEndToEndTest(
 
     companion object {
         private const val OPERATOR = 7L
+
+        // 서버가 읽고 ./gradlew test를 제안할 저장소. gradlew는 README가 있는지만 본다.
+        private val GRADLE: Map<String, String> = mapOf("build.gradle.kts" to "", "gradlew" to "#!/bin/sh\ntest \"$1\" = test && test -f README.md\n")
         private const val LOGIN = "/oauth2/authorization/github"
     }
 }
