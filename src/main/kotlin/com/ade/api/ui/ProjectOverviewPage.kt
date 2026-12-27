@@ -24,7 +24,7 @@ class ProjectOverviewPage(
     val cells: List<StageCell>,
     val tasks: ProjectTaskTable,
     val analyses: List<AnalysisRow>,
-    // 고를 제안이 남은 분석이 여기에 다 보이지 않는지.
+    // 사람이 정할 것이 남은 분석이 여기에 다 보이지 않는지.
     val hasMoreAnalyses: Boolean,
     val settings: ProjectFacts?,
 ) {
@@ -90,7 +90,7 @@ class ProjectOverviewPage(
             if (count(TaskStage.FAILED) > 0) {
                 steps += NextStep("실패한 작업이 ${count(TaskStage.FAILED)}개 있습니다.", link = StepLink("Failed tasks", ProjectTasksPage.href(overview.summary.project.id.value, TaskStage.FAILED)))
             }
-            if (overview.summary.undecided > 0) steps += NextStep("고를 제안이 남은 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("Proposals", "#undecided"))
+            if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("Analyses", "#undecided"))
             if (overview.tasks.obstacle == null) steps += NextStep("이슈를 골라 작업이나 분석을 맡깁니다.", link = StepLink("Issues", "$base/issues"))
             return steps
         }

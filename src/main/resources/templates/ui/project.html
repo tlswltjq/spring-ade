@@ -68,7 +68,7 @@
   </section>
 
   <section id="undecided" th:unless="${page.analyses.isEmpty()}">
-    <h2>Proposals to decide</h2>
+    <h2>Analyses to decide</h2>
     <table th:replace="~{ui/analyses :: table.tasks}"></table>
     <p class="after" th:if="${page.hasMoreAnalyses}"><a id="more-analyses" href="/ui/analyses?undecided=true">Show all</a></p>
   </section>
