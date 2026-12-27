@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.api.ErrorCode
+import com.ade.domain.LoginExpiredException
 import jakarta.servlet.http.HttpServletResponse
 import org.apache.tomcat.util.http.InvalidParameterException
 import org.slf4j.Logger
@@ -23,6 +24,10 @@ class PageExceptionHandler {
     // 주소의 값이 올바르지 않다. 예: 없는 stage, 깨진 percent-encoding(%zz).
     @ExceptionHandler(MethodArgumentTypeMismatchException::class, InvalidParameterException::class)
     fun badAddress(e: Exception, response: HttpServletResponse, model: Model): String = show(ErrorCode.REQUEST_REJECTED, response, model)
+
+    // 이유를 읽는 것보다 다시 로그인하는 것이 먼저다.
+    @ExceptionHandler(LoginExpiredException::class)
+    fun loginAgain(): String = "redirect:/login?error=${ErrorCode.LOGIN_REQUIRED.code}"
 
     @ExceptionHandler(Exception::class)
     fun handle(e: Exception, response: HttpServletResponse, model: Model): String {

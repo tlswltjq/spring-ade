@@ -34,9 +34,11 @@ spring:
           no-cache: true
 
 server:
-  # 이 서버는 요청을 받으면 이 컴퓨터에서 agent를 실행한다. 인증이 없으므로 같은 컴퓨터에서만 접속할 수 있게 한다.
+  # 이 서버는 요청을 받으면 이 컴퓨터에서 agent를 실행한다. 같은 컴퓨터에서만 접속할 수 있게 한다. 밖에서 쓰려면(ade.mode=app) 이 컴퓨터의 HTTPS proxy를 앞에 둔다.
   address: 127.0.0.1
   port: 8080
+  # 앞의 proxy가 붙이는 X-Forwarded-*는 누구나 적어 보낼 수 있어 읽지 않는다. 밖에서 여는 주소는 ade.app.base-url에 적는다.
+  forward-headers-strategy: none
   error:
     # 컨트롤러 밖에서 난 오류(/error)에도 예외 메시지, 스택 트레이스, 입력값을 싣지 않는다.
     include-message: never

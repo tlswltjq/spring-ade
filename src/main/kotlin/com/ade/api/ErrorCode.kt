@@ -15,7 +15,12 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InstallationNotConfirmedException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.InvalidWebhookException
+import com.ade.domain.LoginExpiredException
+import com.ade.domain.LoginRefusedException
 import com.ade.domain.MigrationConflictException
 import com.ade.domain.MigrationRunningException
 import com.ade.domain.PriorProposalUndecidedException
@@ -30,6 +35,8 @@ import com.ade.domain.RepositoryNotAllowedException
 import com.ade.domain.TaskNotCancelableException
 import com.ade.domain.TaskNotFoundException
 import com.ade.domain.TaskNotRetryableException
+import com.ade.domain.WebhookDisabledException
+import com.ade.domain.WebhookSignatureException
 import org.springframework.http.HttpStatus
 
 // 서버가 돌려주는 오류 코드의 전체 목록. 한번 내보낸 코드의 뜻은 바꾸지 않는다.
@@ -97,6 +104,21 @@ enum class ErrorCode(
     // 옮기려는 기록에 실행 중인 작업이나 분석이 있다.
     MIGRATION_RUNNING("ADE-042", HttpStatus.CONFLICT, "실행 중인 작업이나 분석이 있어 옮길 수 없습니다. 끝나거나 취소한 뒤 다시 옮겨 주세요."),
     MIGRATION_CONFLICT("ADE-043", HttpStatus.CONFLICT, "이 연결로는 옮길 수 없습니다. 미리 보기에서 겹치는 이름이나 작업, 프로젝트의 상태를 확인해 주세요."),
+    WEBHOOK_DISABLED("ADE-046", HttpStatus.NOT_FOUND, "webhook을 받지 않습니다. 받으려면 ade.app.webhook-secret을 적어 주세요."),
+    // GitHub App에 적은 secret과 설정(ade.app.webhook-secret)이 다르거나, GitHub가 보낸 것이 아니다.
+    WEBHOOK_SIGNATURE_INVALID("ADE-047", HttpStatus.UNAUTHORIZED, "webhook의 서명이 맞지 않습니다."),
+    WEBHOOK_TOO_LARGE("ADE-048", HttpStatus.CONTENT_TOO_LARGE, "webhook이 너무 큽니다."),
+    INVALID_WEBHOOK("ADE-049", HttpStatus.BAD_REQUEST, "GitHub의 webhook이 아닙니다. X-GitHub-Event와 X-GitHub-Delivery가 있고 본문이 JSON이어야 합니다."),
+    // 아래는 ade.mode=app에서만 나온다.
+    LOGIN_REQUIRED("ADE-050", HttpStatus.UNAUTHORIZED, "로그인하지 않았거나 로그인의 기한이 지났습니다. 다시 로그인해 주세요."),
+    // 설정(ade.app.operator-id)의 사람이 아니다.
+    LOGIN_REFUSED("ADE-051", HttpStatus.FORBIDDEN, "이 서버의 운영자만 로그인할 수 있습니다. GitHub에서 운영자의 계정으로 바꾼 뒤 다시 로그인해 주세요."),
+    // GitHub에 닿지 않았거나, 로그인을 그만두었거나, 로그인을 시작한 화면이 오래됐다.
+    GITHUB_NOT_CONFIRMED("ADE-052", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에서 확인하지 못했습니다. 잠시 뒤 다시 해 주세요."),
+    // 설정(ade.app.base-url)의 주소로 오지 않았거나, CSRF token이 없거나 다르다.
+    UNTRUSTED_REQUEST("ADE-053", HttpStatus.FORBIDDEN, "이 서버의 주소로 연 화면에서 보낸 요청만 받습니다. 화면을 새로 연 뒤 다시 해 주세요."),
+    // 설치의 id나 일회용 값(state)이 맞지 않거나, 그 사람이 볼 수 없는 설치거나, 다른 workspace의 것이다.
+    INSTALLATION_NOT_CONFIRMED("ADE-054", HttpStatus.FORBIDDEN, "GitHub App의 설치를 확인하지 못했습니다. 아무것도 연결하지 않았습니다. 저장소 연결을 처음부터 다시 해 주세요."),
 
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
@@ -139,6 +161,14 @@ enum class ErrorCode(
             is RecordNotMigratedException -> RECORD_NOT_MIGRATED
             is MigrationRunningException -> MIGRATION_RUNNING
             is MigrationConflictException -> MIGRATION_CONFLICT
+            is WebhookDisabledException -> WEBHOOK_DISABLED
+            is WebhookSignatureException -> WEBHOOK_SIGNATURE_INVALID
+            is WebhookTooLargeException -> WEBHOOK_TOO_LARGE
+            is InvalidWebhookException -> INVALID_WEBHOOK
+            is LoginExpiredException -> LOGIN_REQUIRED
+            is LoginRefusedException -> LOGIN_REFUSED
+            is GitHubUnavailableException -> GITHUB_NOT_CONFIRMED
+            is InstallationNotConfirmedException -> INSTALLATION_NOT_CONFIRMED
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
