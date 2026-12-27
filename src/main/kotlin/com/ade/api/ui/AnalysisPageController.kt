@@ -70,7 +70,7 @@ class AnalysisPageController(
         val questions: List<QuestionRecord> = getAnalysis.execute(AnalysisId(id), viewer).record.questions
         val answers: Map<Int, AnswerForm> = AnswerForm.read(questions, fields)
         val problem: String? = if (answers.isEmpty()) "답을 고르거나 적습니다." else questions.firstNotNullOfOrNull { record ->
-            answers[record.number]?.problem(record.question)?.let { "질문 ${record.number}: $it" }
+            answers[record.number]?.problem(record.question)?.let { "Question ${record.number}: $it" }
         }
         if (problem != null) return reject(id, viewer, problem, HttpStatus.BAD_REQUEST, AnalysisInput(answers = answers), response, model)
         return try {

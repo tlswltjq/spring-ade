@@ -1,72 +1,65 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('프로젝트', true, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('Projects', true, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectListPage"*/-->
 <main>
   <div class="title">
-    <h1>프로젝트</h1>
-    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a id="import" class="button" href="/ui/projects/import">저장소 가져오기</a></div>
+    <h1>Projects</h1>
+    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a id="import" class="button primary" href="/ui/projects/import"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> Import repository</a></div>
   </div>
 
   <section class="empty" th:if="${page.projects.isEmpty() and page.archived.isEmpty()}">
     <h2>아직 가져온 저장소가 없습니다</h2>
     <p>GitHub App을 설치해 저장소를 볼 수 있게 한 뒤, 일을 맡길 저장소를 가져옵니다. 가져오기만 해서는 아무 일도 시작하지 않습니다.</p>
-    <p><a id="connect" class="button primary" href="/ui/installations/new">GitHub 연결하기</a> <a id="import" class="button" href="/ui/projects/import">저장소 가져오기</a></p>
+    <p><a id="connect" class="button primary" href="/ui/installations/new">Connect GitHub</a> <a id="import" class="button" href="/ui/projects/import">Import repository</a></p>
+  </section>
+
+  <section th:unless="${page.projects.isEmpty()}" aria-label="Projects">
+    <ul id="project-cards" class="cards projects" th:insert="~{::card(${page.projects})}"></ul>
   </section>
 
   <section th:unless="${page.projects.isEmpty()}" aria-labelledby="ongoing">
-    <h2 id="ongoing">끝나지 않은 작업</h2>
-    <ul class="counts row">
-      <li th:each="cell : ${page.ongoing.cells}"><a th:id="|ongoing-${cell.label}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|"><span class="label" th:text="${cell.label}">대기</span> <strong th:text="${cell.count}">0</strong></a></li>
+    <div class="list-head"><h2 id="ongoing">Active tasks</h2> <a id="all-tasks" href="/ui/tasks">All tasks</a></div>
+    <ul id="ongoing-tabs" class="tabs">
+      <li th:each="cell : ${page.ongoing.cells}"><a th:id="|ongoing-${cell.key}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero'"><span class="label" th:classappend="|tone-${cell.tone}|" th:text="${cell.label}">Running</span> <strong class="count" th:text="${cell.count}">0</strong></a></li>
     </ul>
     <p class="empty" th:if="${page.ongoing.tasks.isEmpty()}">지금 하는 일이 없습니다. 프로젝트를 열어 이슈를 맡깁니다.</p>
     <table class="tasks" th:unless="${page.ongoing.tasks.isEmpty()}">
       <thead>
-      <tr><th scope="col">프로젝트</th><th scope="col">작업</th><th scope="col">상태</th><th scope="col">PR</th><th scope="col">작업이 바뀐 때</th></tr>
+      <tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Status</th><th scope="col">PR</th><th scope="col">Updated</th></tr>
       </thead>
       <tbody>
       <tr th:each="row : ${page.ongoing.tasks}" th:with="task=${row.task}">
+        <td th:replace="~{ui/tasks :: what(${task})}"></td>
         <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
-        <td class="what">
-          <a class="issue" th:id="${task.id}" th:href="@{/ui/tasks/{id}(id=${task.id})}"><span th:text="|#${task.issue}|">#12</span><th:block th:if="${task.title != null}"> <span class="name" th:text="${task.title}">로그인 고치기</span></th:block></a>
-          <span class="scope" th:if="${task.scope != null}" th:text="${task.scope}">auth</span>
-          <span class="line" th:if="${task.instruction != null}" th:text="${task.instruction}">지시</span>
-        </td>
-        <td class="state">
-          <span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">실행 중</span>
-          <span class="line" th:if="${task.note != null}" th:text="${task.note}">앞의 작업을 기다림</span>
-        </td>
+        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">Running</span></td>
         <td th:replace="~{ui/tasks :: pr(${task})}"></td>
         <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
       </tr>
       </tbody>
     </table>
-    <p class="after muted" th:if="${page.ongoing.hasMore}">단계마다 마지막으로 바뀐 10개까지 보입니다. 나머지는 위의 수를 눌러 봅니다.</p>
-  </section>
-
-  <section th:unless="${page.projects.isEmpty()}" aria-labelledby="projects">
-    <h2 id="projects">가져온 저장소</h2>
-    <ul class="cards" th:insert="~{::card(${page.projects})}"></ul>
+    <p class="after muted" th:if="${page.ongoing.hasMore}">상태마다 마지막으로 바뀐 10개까지 보입니다. 나머지는 위의 수를 눌러 봅니다.</p>
   </section>
 
   <section th:unless="${page.archived.isEmpty()}">
-    <h2>보관함</h2>
-    <ul class="cards" th:insert="~{::card(${page.archived})}"></ul>
+    <h2>Archived</h2>
+    <ul class="cards projects small" th:insert="~{::card(${page.archived})}"></ul>
   </section>
 
-  <p class="after" th:if="${page.hasOldRecords}">저장소를 설정 파일에 적어 쓰던 때의 기록이 남아 있습니다. <a id="migration" href="/ui/migration">프로젝트로 옮기기</a></p>
+  <p class="after" th:if="${page.hasOldRecords}">저장소를 설정 파일에 적어 쓰던 때의 기록이 남아 있습니다. <a id="migration" href="/ui/migration">Migrate records</a></p>
 
   <th:block th:remove="all">
-    <li th:fragment="card(projects)" th:each="project : ${projects}">
-      <div class="card-head">
-        <h3><a class="mark" th:id="${project.id}" th:classappend="|hue-${project.hue}|" th:href="${project.href}" th:text="${project.name}">owner/name</a></h3>
-        <span class="muted" th:text="${project.visibility}">비공개</span>
+    <li th:fragment="card(projects)" th:each="project : ${projects}" th:classappend="|hue-${project.hue}|">
+      <svg class="land" aria-hidden="true"><use th:href="|/ui/land.svg#land-${project.hue % 3}|"/></svg>
+      <div class="card-body">
+        <h3><a class="cover" th:id="${project.id}" th:href="${project.href}" th:text="${project.name}">owner/name</a></h3>
+        <p class="meta"><span class="badge small" th:classappend="|tone-${project.badge.tone}|" th:text="${project.badge.label}">Active</span> <span class="tag" th:text="${project.visibility}">Private</span></p>
+        <p class="line" th:if="${project.note != null}" th:text="${project.note}">설정을 확인해야 일을 맡습니다.</p>
+        <ul class="counts">
+          <li th:each="cell : ${project.cells}" th:unless="${cell.count == 0}"><a th:id="|${project.id}-${cell.key}|" th:href="${cell.href}" th:classappend="|tone-${cell.tone}|"><span class="label" th:text="${cell.label}">Running</span> <strong th:text="${cell.count}">1</strong></a></li>
+          <li class="muted" th:if="${project.idle}">No active tasks</li>
+        </ul>
       </div>
-      <p><span class="badge" th:classappend="|tone-${project.badge.tone}|" th:text="${project.badge.label}">일을 맡음</span></p>
-      <p class="line" th:if="${project.note != null}" th:text="${project.note}">설정을 확인해야 일을 맡습니다.</p>
-      <ul class="counts">
-        <li th:each="cell : ${project.cells}"><a th:id="|${project.id}-${cell.label}|" th:href="${cell.href}" th:classappend="${cell.count == 0} ? 'zero' : |tone-${cell.tone}|"><span class="label" th:text="${cell.label}">대기</span> <strong th:text="${cell.count}">0</strong></a></li>
-      </ul>
     </li>
   </th:block>
 </main>

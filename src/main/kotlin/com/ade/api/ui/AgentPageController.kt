@@ -43,7 +43,7 @@ class AgentPageController(
     fun register(form: AgentForm, response: HttpServletResponse, model: Model): String {
         // API는 있는 이름이면 고친다. 여기서는 새로 만들려다가 다른 에이전트를 고치지 않게 한다.
         if (getAgents.execute().any { it.profile.name == form.name.trim() }) {
-            return reject(form, null, "이미 있는 이름입니다. 고치려면 그 에이전트의 \"고치기\"를 누릅니다.", ErrorCode.INVALID_AGENT_REQUEST, response, model)
+            return reject(form, null, "이미 있는 이름입니다. 고치려면 그 에이전트의 Edit를 누릅니다.", ErrorCode.INVALID_AGENT_REQUEST, response, model)
         }
         return save(form, null, null, response, model)
     }

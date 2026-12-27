@@ -11,14 +11,20 @@
   <script src="/ui/form.js" defer></script>
   <script th:if="${live}" src="/ui/refresh.js" defer></script>
 </head>
-<body>
+<body th:classappend="${@layoutInfo.showsMenu} ? '' : 'plain'">
 <p class="notice" th:if="${@notice.text != null}" th:text="${@notice.text}">체험용 서버입니다.</p>
-<header class="top">
-  <a class="brand" href="/ui/tasks" th:unless="${@layoutInfo.hasLogin}">ADE</a>
-  <a class="brand" href="/ui/projects" th:if="${@layoutInfo.hasLogin}">ADE</a>
-  <nav th:if="${@layoutInfo.showsMenu}"><a href="/ui/projects" th:if="${@layoutInfo.hasLogin}">프로젝트</a> <a href="/ui/tasks">작업</a> <a href="/ui/analyses">이슈 분석</a> <a href="/ui/agents">에이전트와 자원</a></nav>
+<!--/* 좁은 화면에서는 같은 것이 위로 올라가고 프로젝트의 목록은 숨는다(style.css). JavaScript 없이도 되게 접는 버튼은 두지 않는다. */-->
+<header class="side">
+  <a class="brand" th:with="home=${@layoutInfo.home}" th:href="${home}"><img src="/ui/icon.svg" alt="" width="26" height="26"> ADE</a>
+  <nav class="menu" aria-label="메뉴" th:if="${@layoutInfo.showsMenu}">
+    <th:block th:each="item : ${@layoutInfo.menu}"><a th:href="${item.href}" th:attr="aria-current=${item.selected} ? 'page'"><svg class="icon" aria-hidden="true"><use th:href="|/ui/icons.svg#${item.id}|"/></svg> <span th:text="${item.label}">Tasks</span></a> </th:block>
+  </nav>
+  <th:block th:with="projects=${@layoutInfo.projects}"><nav class="menu places" aria-labelledby="places" th:unless="${projects.isEmpty()}">
+    <h2 id="places">My projects</h2>
+    <th:block th:each="project : ${projects}"><a class="mark" th:classappend="|hue-${project.mark.hue}|" th:href="${project.mark.href}" th:title="${project.mark.fullName}" th:attr="aria-current=${project.selected} ? 'page'"><span th:text="${project.mark.name}">name</span></a> </th:block>
+  </nav></th:block>
   <span id="refresh-status" class="muted" role="status"></span>
-  <form method="post" class="logout" th:if="${@layoutInfo.login != null}" th:action="@{/logout}"><span class="muted" th:text="${@layoutInfo.login}">octocat</span> <button>로그아웃</button></form>
+  <form method="post" class="account" th:if="${@layoutInfo.login != null}" th:action="@{/logout}"><span class="login" th:text="${@layoutInfo.login}">octocat</span> <button class="ghost">Sign out</button></form>
 </header>
 <main th:replace="${main}"></main>
 </body>

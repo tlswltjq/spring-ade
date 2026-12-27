@@ -43,8 +43,8 @@ class AgentForm(
         selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원을 고르는 방식이 올바르지 않습니다.") },
         resources = lines(resources),
         // browser의 숫자 칸은 30.0이나 3e1도 보낸다.
-        timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("시간 상한은 분 단위의 정수로 적습니다.") },
-        budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("금액 상한은 숫자로 적습니다.") },
+        timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("Timeout은 분 단위의 정수로 적습니다.") },
+        budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("Budget은 숫자로 적습니다.") },
         fallback = written(fallback),
     )
 
@@ -101,7 +101,7 @@ class AgentFormPage(
             executors = AgentExecutor.entries.filter { editing == null || it.name == form.executor }.map { Choice(it.name, "${it.label}: ${it.description}", it.name == form.executor) },
             selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
             fallbacks = (listOf("") + (agents.filter { it.profile.executor != AgentExecutor.SPRING_AI && it.profile.name != editing }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
-                .map { Choice(it, it.ifEmpty { "없음. 자원이 빌 때까지 기다린다" }, it == form.fallback) },
+                .map { Choice(it, it.ifEmpty { "None (자원이 빌 때까지 기다린다)" }, it == form.fallback) },
             resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
             detailed = editing != null || rejected,
         )

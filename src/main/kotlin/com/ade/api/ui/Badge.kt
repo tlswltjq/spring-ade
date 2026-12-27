@@ -19,35 +19,35 @@ class Badge(
             val stage: TaskStage = TaskStage.of(status, pullRequest)
             return when {
                 stage != TaskStage.ENDED -> Badge(stage.label, stage.tone)
-                status == TaskStatus.PR_OPENED && pullRequest == PullRequestState.MERGED -> Badge("병합됨", "good")
-                status == TaskStatus.PR_OPENED -> Badge("PR 닫힘", "plain")
-                status == TaskStatus.NO_CHANGES -> Badge("바꿀 것 없음", "plain")
-                else -> Badge("취소됨", "plain")
+                status == TaskStatus.PR_OPENED && pullRequest == PullRequestState.MERGED -> Badge("Merged", "good")
+                status == TaskStatus.PR_OPENED -> Badge("Closed", "plain")
+                status == TaskStatus.NO_CHANGES -> Badge("No changes", "plain")
+                else -> Badge("Canceled", "plain")
             }
         }
 
         fun of(status: AttemptStatus): Badge = when (status) {
-            AttemptStatus.RUNNING -> Badge("실행 중", "running")
-            AttemptStatus.SUCCEEDED -> Badge("agent가 끝냄", "good")
-            AttemptStatus.FAILED -> Badge("실패", "critical")
-            AttemptStatus.TIMED_OUT -> Badge("시간 초과", "critical")
-            AttemptStatus.LIMIT_EXCEEDED -> Badge("사용 한도에 걸림", "warning")
-            AttemptStatus.CANCELED -> Badge("취소됨", "plain")
-            AttemptStatus.INTERRUPTED -> Badge("서버가 멈춤", "warning")
+            AttemptStatus.RUNNING -> Badge("Running", "running")
+            AttemptStatus.SUCCEEDED -> Badge("Succeeded", "good")
+            AttemptStatus.FAILED -> Badge("Failed", "critical")
+            AttemptStatus.TIMED_OUT -> Badge("Timed out", "critical")
+            AttemptStatus.LIMIT_EXCEEDED -> Badge("Usage limit", "warning")
+            AttemptStatus.CANCELED -> Badge("Canceled", "plain")
+            AttemptStatus.INTERRUPTED -> Badge("Interrupted", "warning")
         }
 
         // proposals는 분석이 낸 제안의 수, undecided는 그 가운데 아직 정하지 않은 것이다.
         fun of(status: AnalysisStatus, proposals: Int, undecided: Int): Badge = when (status) {
-            AnalysisStatus.QUEUED -> Badge("대기", "plain")
-            AnalysisStatus.RUNNING -> Badge("분석 중", "running")
+            AnalysisStatus.QUEUED -> Badge("Queued", "plain")
+            AnalysisStatus.RUNNING -> Badge("Running", "running")
             AnalysisStatus.SUCCEEDED -> when {
-                undecided > 0 -> Badge("고를 제안", "warning")
-                proposals > 0 -> Badge("다 고름", "good")
-                else -> Badge("제안 없음", "plain")
+                undecided > 0 -> Badge("Needs decision", "warning")
+                proposals > 0 -> Badge("Decided", "good")
+                else -> Badge("No proposals", "plain")
             }
-            AnalysisStatus.FAILED -> Badge("실패", "critical")
-            AnalysisStatus.INTERRUPTED -> Badge("서버가 멈춤", "warning")
-            AnalysisStatus.CANCELED -> Badge("취소됨", "plain")
+            AnalysisStatus.FAILED -> Badge("Failed", "critical")
+            AnalysisStatus.INTERRUPTED -> Badge("Interrupted", "warning")
+            AnalysisStatus.CANCELED -> Badge("Canceled", "plain")
         }
     }
 }
@@ -66,30 +66,33 @@ class PullRequestLink(
             href = site.pullRequest(repo, pullRequest.number),
             ci = pullRequest.ciStatus?.takeIf { pullRequest.state == PullRequestState.OPEN }?.let {
                 when (it) {
-                    CiStatus.RUNNING -> Badge("CI 도는 중", "running")
-                    CiStatus.PASSED -> Badge("CI 통과", "good")
-                    CiStatus.FAILED -> Badge("CI 실패", "critical")
-                    CiStatus.STOPPED -> Badge("CI 멈춤", "warning")
+                    CiStatus.RUNNING -> Badge("CI running", "running")
+                    CiStatus.PASSED -> Badge("CI passed", "good")
+                    CiStatus.FAILED -> Badge("CI failed", "critical")
+                    CiStatus.STOPPED -> Badge("CI stopped", "warning")
                 }
             },
-            conflict = if (pullRequest.conflicted && pullRequest.state == PullRequestState.OPEN) Badge("충돌", "critical") else null,
+            conflict = if (pullRequest.conflicted && pullRequest.state == PullRequestState.OPEN) Badge("Conflict", "critical") else null,
         )
     }
 }
 
 val TaskStage.label: String
     get() = when (this) {
-        TaskStage.WAITING -> "대기"
-        TaskStage.RUNNING -> "실행 중"
-        TaskStage.REVIEW -> "검토할 PR"
-        TaskStage.FAILED -> "실패"
-        TaskStage.ENDED -> "끝남"
+        TaskStage.WAITING -> "Queued"
+        TaskStage.RUNNING -> "Running"
+        TaskStage.REVIEW -> "In review"
+        TaskStage.FAILED -> "Failed"
+        TaskStage.ENDED -> "Done"
     }
+
+// 화면의 id에 쓴다.
+val TaskStage.key: String get() = name.lowercase()
 
 val TaskStage.tone: String
     get() = when (this) {
         TaskStage.WAITING, TaskStage.ENDED -> "plain"
         TaskStage.RUNNING -> "running"
-        TaskStage.REVIEW -> "warning"
+        TaskStage.REVIEW -> "review"
         TaskStage.FAILED -> "critical"
     }

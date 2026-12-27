@@ -34,7 +34,7 @@ class AgentListPage(
         }
 
         // 저장소마다 다르면 어느 저장소의 것인지 적는다. 예: "octo/web의 "
-        fun whose(repositories: List<String>, defaults: DefaultAgents): String =
+        private fun whose(repositories: List<String>, defaults: DefaultAgents): String =
             if (defaults.repositoriesByTaskAgent.size == 1) "" else "${repositories.joinToString()}의 "
 
         private fun analysisWarning(agents: List<RegisteredAgent>, name: String?): String? {
@@ -49,15 +49,15 @@ class AgentListPage(
 
 class AgentRow(
     val name: String,
-    // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: 기본 에이전트
+    // 이슈의 댓글로 시킨 일을 맡는 것이면 그 이름. 예: Task default
     val duty: String?,
     val version: Int,
     val executor: String,
     val model: String,
     val role: String?,
-    // 예: claude-main 또는 차례대로 claude-main, anthropic-key
+    // 예: claude-main 또는 claude-main, anthropic-key
     val resources: String,
-    // 예: 한 번에 30분, $5.00까지
+    // 예: 30 min, $5.00 per run
     val limits: String,
     val fallback: String?,
     val registered: Moment,
@@ -66,18 +66,18 @@ class AgentRow(
         fun of(agent: RegisteredAgent, defaults: DefaultAgents, times: Times) = with(agent.profile) {
             AgentRow(
                 name = name,
-                duty = defaults.repositoriesByTaskAgent[name]?.let { "${AgentListPage.whose(it, defaults)}기본 에이전트" }
-                    ?: if (name == defaults.analysis) "기본 분석 에이전트" else null,
+                duty = defaults.repositoriesByTaskAgent[name]?.let { repositories -> if (defaults.repositoriesByTaskAgent.size == 1) "Task default" else "Task default: ${repositories.joinToString()}" }
+                    ?: if (name == defaults.analysis) "Analysis default" else null,
                 version = agent.version,
                 executor = executor.label,
                 model = model,
                 role = role,
                 resources = when (selection.mode) {
                     SelectionMode.FIXED -> selection.resources.single()
-                    SelectionMode.ORDERED -> "차례대로 ${selection.resources.joinToString()}"
-                    SelectionMode.AUTOMATIC -> "서버가 고름"
+                    SelectionMode.ORDERED -> "${selection.resources.joinToString()}"
+                    SelectionMode.AUTOMATIC -> "Automatic"
                 },
-                limits = "한 번에 ${timeLimit.toMinutes()}분, ${usd(budgetUsd)}까지",
+                limits = "${timeLimit.toMinutes()} min, ${usd(budgetUsd)} per run",
                 fallback = fallback,
                 registered = times.moment(agent.registeredAt),
             )
@@ -137,9 +137,9 @@ class Meter(
             val used: BigDecimal = state.usage.chargedUsd + state.usage.reservedUsd
             val left: BigDecimal = total - used
             return Meter(
-                label = "예산 ${usd(total)}",
+                label = "Budget ${usd(total)}",
                 percent = percentOf(used.divide(total, 4, RoundingMode.HALF_UP)),
-                value = "${usd(state.usage.chargedUsd)} 씀",
+                value = "${usd(state.usage.chargedUsd)} used",
                 note = listOfNotNull(
                     state.usage.reservedUsd.takeIf { it.signum() > 0 }?.let { "실행 중인 일이 ${usd(it)}을 잡아 둠" },
                     if (left.signum() > 0) "${usd(left)} 남음" else "남은 예산 없음",
@@ -153,13 +153,13 @@ class Meter(
             val used: BigDecimal? = last.quota.lastUtilization
             val read = "${times.moment(last.readAt).adverb} 읽음"
             // 읽은 뒤에 초기화됐으면 그 값은 옛것이다.
-            if (last.quota.resetsAt?.let { times.isAhead(it) } == false) return Meter(quotaName(last.quota.window), 0, "초기화됨", "$read. 다시 실행하면 새로 읽습니다", full = false)
+            if (last.quota.resetsAt?.let { times.isAhead(it) } == false) return Meter(quotaName(last.quota.window), 0, "Reset", "$read. 다시 실행하면 새로 읽습니다", full = false)
             // 언제 초기화되는지 모르면 한 시간 뒤에는 다시 써 본다(LastQuota).
             val full: Boolean = last.exceeds(maxUtilization) && times.isAhead(last.expectedReset)
             return Meter(
                 label = quotaName(last.quota.window),
                 percent = used?.let { percentOf(it) } ?: 0,
-                value = used?.let { "${percent(it)} 씀" } ?: "읽지 못함",
+                value = used?.let { "${percent(it)} used" } ?: "Unknown",
                 note = listOfNotNull(
                     "${percent(BigDecimal(maxUtilization))}를 넘어 초기화를 기다림".takeIf { full },
                     last.quota.resetsAt?.let { "${times.moment(it).text} 초기화" } ?: "초기화되는 때를 모름",
@@ -177,7 +177,7 @@ val AgentExecutor.label: String
     get() = when (this) {
         AgentExecutor.CLAUDE_CLI -> "Claude Code"
         AgentExecutor.CODEX_CLI -> "Codex"
-        AgentExecutor.SPRING_AI -> "이슈 분석"
+        AgentExecutor.SPRING_AI -> "Issue analysis"
     }
 
 val AgentExecutor.description: String
@@ -189,14 +189,14 @@ val AgentExecutor.description: String
 
 val SelectionMode.label: String
     get() = when (this) {
-        SelectionMode.FIXED -> "고정: 적은 자원 하나만 쓴다"
-        SelectionMode.ORDERED -> "순서: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다"
-        SelectionMode.AUTOMATIC -> "맡김: 서버가 고른다. 자원은 적지 않는다"
+        SelectionMode.FIXED -> "Fixed: 적은 자원 하나만 쓴다"
+        SelectionMode.ORDERED -> "Ordered: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다"
+        SelectionMode.AUTOMATIC -> "Automatic: 서버가 고른다. 자원은 적지 않는다"
     }
 
 val ResourceType.label: String
     get() = when (this) {
-        ResourceType.CLAUDE_SUBSCRIPTION -> "Claude 구독"
+        ResourceType.CLAUDE_SUBSCRIPTION -> "Claude subscription"
         ResourceType.ANTHROPIC_API_KEY -> "Anthropic API key"
         ResourceType.OPENAI_API_KEY -> "OpenAI API key"
     }

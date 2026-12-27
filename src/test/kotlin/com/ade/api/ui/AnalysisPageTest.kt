@@ -67,17 +67,17 @@ class AnalysisPageTest(
 
         assertEquals(
             listOf(
-                "다 고름 octo/sample #5 하나로 맡긴다 analyst 1분 전",
-                "분석 중 octo/sample #4 취소하는 중 analyst 2분 전",
-                "실패 octo/sample #3 금액 상한 analyst 3분 전",
-                "제안 없음 octo/sample #2 이미 됐다 이슈에 적을 답 1개 analyst 4분 전",
-                "고를 제안 octo/sample #1 <b>첫 줄</b> 제안 2개 가운데 1개가 남음, 답할 질문 1개 analyst 5분 전",
+                "octo/sample #5 하나로 맡긴다 Decided analyst 1분 전",
+                "octo/sample #4 Canceling Running analyst 2분 전",
+                "octo/sample #3 금액 상한 Failed analyst 3분 전",
+                "octo/sample #2 이미 됐다 이슈에 적을 답 1개 No proposals analyst 4분 전",
+                "octo/sample #1 <b>첫 줄</b> 제안 2개 가운데 1개가 남음, 답할 질문 1개 Needs decision analyst 5분 전",
             ),
             page.lines.filter { "octo/sample" in it },
         )
         assertEquals("/ui/analyses/ana_1", page.href("ana_1"))
-        assertTrue("전체 고를 제안 1" in page.lines)
-        assertEquals(listOf("고를 제안 octo/sample #1"), client.get("/ui/analyses?undecided=true").lines.filter { "octo/sample" in it }.map { it.substringBefore(" <b>") })
+        assertTrue("All Needs decision 1" in page.lines)
+        assertEquals(listOf("octo/sample #1"), client.get("/ui/analyses?undecided=true").lines.filter { "octo/sample" in it }.map { it.substringBefore(" <b>") })
         assertEquals(400, client.get("/ui/analyses?undecided=x").response.statusCode())
     }
 
@@ -92,7 +92,7 @@ class AnalysisPageTest(
         assertEquals(50, first.lines.count { "octo/sample" in it })
         assertEquals("/ui/analyses?undecided=true&page=2", first.href("next"))
         val second: Page = client.get(first.href("next"))
-        assertEquals("고를 제안 octo/sample #51 제안 1개 가운데 1개가 남음 analyst 51분 전", second.lines.single { "octo/sample" in it })
+        assertEquals("octo/sample #51 제안 1개 가운데 1개가 남음 Needs decision analyst 51분 전", second.lines.single { "octo/sample" in it })
         assertEquals("/ui/analyses?undecided=true", second.href("previous"))
         assertFalse("id=\"next\"" in second.html)
         assertEquals("/ui/analyses?page=2", client.get("/ui/analyses?page=0").href("next"))
@@ -115,18 +115,18 @@ class AnalysisPageTest(
         assertTrue("<script>alert(1)</script>" in page.lines)
         assertTrue("<b>고친다</b>" in page.lines)
         assertFalse("<script>alert" in page.html || "<b>고친다" in page.html)
-        assertTrue("이슈 전체" in page.text)
+        assertTrue("Entire issue" in page.text)
         assertEquals("https://github.com/octo/sample/blob/1234567890/src/%ED%95%9C%EA%B8%80%20%5Ba%5D.kt", page.href("proposal-1-file-1"))
-        assertEquals("쓴 token 1,001 , 추정 $0.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("쓴 token"))
-        assertEquals("예산에서 뺀 금액 $1.20", page.line("예산에서"))
-        assertEquals("에이전트 analyst 1번 버전, m1", page.line("에이전트"))
-        assertEquals("걸린 시간 1분", page.line("걸린 시간"))
-        assertTrue("제안 1의 PR이 병합된 뒤에 시작합니다." in page.lines)
-        assertTrue("제안 1부터 맡기거나 버려야 맡길 수 있습니다." in page.lines)
+        assertEquals("Tokens 1,001 , est. $0.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("Tokens"))
+        assertEquals("Charged $1.20", page.line("Charged"))
+        assertEquals("Agent analyst v1, m1", page.line("Agent analyst"))
+        assertEquals("Duration 1분", page.line("Duration"))
+        assertTrue("Proposal 1의 PR이 병합된 뒤에 시작합니다." in page.lines)
+        assertTrue("Proposal 1부터 맡기거나 버려야 맡길 수 있습니다." in page.lines)
         assertEquals(listOf("proposal-1-accept", "proposal-1-discard", "proposal-2-discard"), buttons(page))
         // 서버에서는 글자 browser(w3m)로 본다. form 속성을 몰라, 버튼이 form 안에 있어야 눌린다.
         assertTrue("proposal-1-accept" in page.html.substringAfter("proposals/1/accept").substringBefore("</form>"))
-        assertTrue("<option value=\"kotlin-backend\" selected=\"selected\">kotlin-backend (기본)</option>" in page.html)
+        assertTrue("<option value=\"kotlin-backend\" selected=\"selected\">kotlin-backend (default)</option>" in page.html)
         // 분석을 맡는 에이전트는 작업을 맡지 못한다.
         assertFalse("<option value=\"analyst\"" in page.html)
 
@@ -156,8 +156,8 @@ class AnalysisPageTest(
         )
         val page: Page = client.get("/ui/analyses/ana_1")
         assertEquals(emptyList<String>(), buttons(page))
-        assertEquals(listOf("제안 1", "제안 2", "제안 3", "제안 4"), page.lines.filter { Regex("제안 \\d").matches(it) })
-        assertEquals(listOf("a 맡김 방금 작업 보기", "b 고쳐서 맡김 방금 작업 보기"), page.lines.filter { it.endsWith("작업 보기") }.take(2))
+        assertEquals(listOf("Proposal 1", "Proposal 2", "Proposal 3", "Proposal 4"), page.lines.filter { Regex("Proposal \\d").matches(it) })
+        assertEquals(listOf("a Accepted 방금 View task", "b Accepted with edits 방금 View task"), page.lines.filter { it.endsWith("View task") }.take(2))
         assertEquals(200, client.get(page.href("proposal-1-task")).response.statusCode())
     }
 
@@ -181,12 +181,12 @@ class AnalysisPageTest(
             assertTrue(instruction.trim() in page.text)
             assertTrue(Regex("<details id=\"proposal-1-edit\" open").containsMatchIn(page.html))
             assertFalse("refresh.js" in page.html)
-            assertFalse("보내지 못한 내용" in page.text)
-            assertTrue("고친 대로 맡기기" in page.lines.last { "맡기기" in it })
+            assertFalse("Not submitted" in page.text)
+            assertTrue("Accept with edits" in page.lines.last { "Accept" in it })
         }
         assertEquals("409 먼저 할 제안을 아직 정하지 않았습니다. 그 제안부터 맡기거나 버립니다.", send("proposals/2/accept", "agent" to "other", "scope" to "b", "instruction" to "고친 지시").let {
             // 맡길 수 없는 제안이라 칸이 없다. 고친 것은 따로 보여 준다.
-            assertTrue("보내지 못한 내용 범위: b\n고친 지시" in it.text, it.text)
+            assertTrue("Not submitted Scope: b\n고친 지시" in it.text, it.text)
             "${it.response.statusCode()} ${alert(it)}"
         })
         assertEquals(0, count("task"))
@@ -196,7 +196,7 @@ class AnalysisPageTest(
         // 화면을 연 뒤에 다른 곳에서 버렸다.
         post("proposals/1/discard")
         assertEquals("409 이미 버렸거나 다른 내용으로 맡긴 제안입니다.", send("proposals/1/accept", "scope" to "a", "instruction" to "고친 지시").let {
-            assertTrue("보내지 못한 내용 범위: a\n고친 지시" in it.text, it.text)
+            assertTrue("Not submitted Scope: a\n고친 지시" in it.text, it.text)
             "${it.response.statusCode()} ${alert(it)}"
         })
         assertEquals(404, send("proposals/9/accept", "instruction" to "고친다").response.statusCode())
@@ -209,14 +209,14 @@ class AnalysisPageTest(
         proposal("ana_1", 1)
         (1..3).forEach { question("ana_1", it) }
         assertTrue("위의 질문에 모두 답하면 맡길 수 있습니다." in client.get("/ui/analyses/ana_1").lines)
-        assertTrue("가 (추천)" in client.get("/ui/analyses/ana_1").text)
+        assertTrue("가 (recommended)" in client.get("/ui/analyses/ana_1").text)
 
         listOf(
             emptyList<Pair<String, String>>() to "400 답을 고르거나 적습니다.",
-            listOf("option-1" to "1", "option-2" to "other", "text-2" to " ") to "400 질문 2: 다른 답을 고르고 답을 적지 않았습니다.",
-            listOf("option-1" to "1", "option-2" to "2", "text-2" to "적은 답") to "400 질문 2: 선택지를 고르고 다른 답도 적었습니다. 하나만 남깁니다.",
-            listOf("option-1" to "1", "text-2" to "가".repeat(501)) to "400 질문 2: 답은 500자까지 적습니다.",
-            listOf("option-1" to "1", "option-2" to "9") to "400 질문 2: 없는 선택지입니다. 다시 고릅니다.",
+            listOf("option-1" to "1", "option-2" to "other", "text-2" to " ") to "400 Question 2: Other를 고르고 답을 적지 않았습니다.",
+            listOf("option-1" to "1", "option-2" to "2", "text-2" to "적은 답") to "400 Question 2: 선택지를 고르고 Other에도 적었습니다. 하나만 남깁니다.",
+            listOf("option-1" to "1", "text-2" to "가".repeat(501)) to "400 Question 2: 답은 500자까지 적습니다.",
+            listOf("option-1" to "1", "option-2" to "9") to "400 Question 2: 없는 선택지입니다. 다시 고릅니다.",
         ).forEach { (fields, expected) ->
             val page: Page = send("answers", *fields.toTypedArray())
             assertEquals(expected, "${page.response.statusCode()} ${alert(page)}")
@@ -227,7 +227,7 @@ class AnalysisPageTest(
 
         assertEquals("302 /ui/analyses/ana_1", post("answers", "option-1" to "2", "text-1" to "", "text-2" to "", "text-3" to " <i>이렇게</i> "))
         val page: Page = client.get("/ui/analyses/ana_1")
-        assertEquals(listOf("답: 나 방금", "답: <i>이렇게</i> 방금"), page.lines.filter { it.contains("답: ") }.map { "답: " + it.substringAfter("답: ") })
+        assertEquals(listOf("Answer: 나 방금", "Answer: <i>이렇게</i> 방금"), page.lines.filter { it.contains("Answer: ") }.map { "Answer: " + it.substringAfter("Answer: ") })
         assertFalse("option-1" in page.html)
         assertTrue("option-2" in page.html)
 
@@ -261,14 +261,14 @@ class AnalysisPageTest(
 
         assertEquals("302 /ui/analyses/ana_1?error=ADE-026", post("cancel"))
         val rejected: Page = client.get("/ui/analyses/ana_1?error=ADE-026")
-        assertEquals("이미 끝난 분석은 취소할 수 없습니다. 닫기", alert(rejected))
+        assertEquals("이미 끝난 분석은 취소할 수 없습니다. Dismiss", alert(rejected))
         assertEquals(404, client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/analyses/none/cancel")).POST(HttpRequest.BodyPublishers.noBody())).response.statusCode())
 
         analysis("ana_2", 8, "RUNNING")
         assertTrue("이슈와 코드를 읽고 있습니다. 끝나면 여기에 제안이 보입니다." in client.get("/ui/analyses/ana_2").lines)
         post("cancel", id = "ana_2")
         val canceling: Page = client.get("/ui/analyses/ana_2")
-        assertTrue("취소하는 중" in canceling.text)
+        assertTrue("Canceling" in canceling.text)
         assertEquals(emptyList<String>(), buttons(canceling))
     }
 

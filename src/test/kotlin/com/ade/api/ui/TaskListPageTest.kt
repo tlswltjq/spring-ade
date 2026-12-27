@@ -56,20 +56,22 @@ class TaskListPageTest(
         // 프로젝트의 화면은 로그인이 있는 서버(ade.mode=app)에만 있다.
         assertFalse("/ui/projects" in page.html)
         assertEquals(404, client.get("/ui/projects").response.statusCode())
+        // 메뉴에는 지금 보는 곳을 표시한다.
+        assertEquals(listOf("Tasks" to true, "Analyses" to false, "Agents" to false), page.menu)
         // 저장소의 이름 뒤에 첫 단계가 이어진다. 끝난 것은 저장소의 줄에 없다.
-        val rows: List<String> = page.lines.takeWhile { it != "모든 저장소" }
+        val rows: List<String> = page.lines.takeWhile { it != "All repositories" }
         assertEquals(
-            listOf("작업", "octo/other 대기 0", "실행 중 0", "검토할 PR 0", "실패 1", "octo/sample 대기 1", "실행 중 2", "검토할 PR 2", "실패 1"), rows,
+            listOf("Tasks", "octo/other Queued 0", "Running 0", "In review 0", "Failed 1", "octo/sample Queued 1", "Running 2", "In review 2", "Failed 1"), rows,
         )
-        assertEquals("전체 11 대기 1 실행 중 2 검토할 PR 2 실패 2 끝남 4", page.line("전체"))
+        assertEquals("All 11 Queued 1 Running 2 In review 2 Failed 2 Done 4", page.line("All 11"))
         assertEquals(
-            listOf("병합됨", "PR 닫힘", "바꿀 것 없음", "취소됨"),
-            (6..9).map { issue -> page.lines.single { " #$issue " in it }.substringBefore(" octo/") },
+            listOf("Merged", "Closed", "No changes", "Canceled"),
+            (6..9).map { issue -> row(page, issue).substringAfter("octo/sample ").substringBefore(" default").substringBefore(" PR #") },
         )
         // 센 것과 거른 것이 같다.
         assertEquals(
-            listOf("대기" to listOf(1), "실행 중" to listOf(2, 3), "검토할 PR" to listOf(4, 5), "실패" to listOf(10, 11), "끝남" to listOf(6, 7, 8, 9)),
-            listOf("대기", "실행 중", "검토할 PR", "실패", "끝남").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
+            listOf("waiting" to listOf(1), "running" to listOf(2, 3), "review" to listOf(4, 5), "failed" to listOf(10, 11), "ended" to listOf(6, 7, 8, 9)),
+            listOf("waiting", "running", "review", "failed", "ended").map { it to issues(client.get(page.href("stage-$it"))).sorted() },
         )
     }
 
@@ -81,9 +83,9 @@ class TaskListPageTest(
         insert(3, "FAILED", repo = "octo/other")
 
         val repo: Page = client.get(client.get("/ui/tasks").href("repo-octo/sample"))
-        assertEquals("전체 2 대기 1 실행 중 0 검토할 PR 0 실패 1 끝남 0", repo.line("전체"))
-        val failed: Page = client.get(repo.href("stage-실패"))
-        assertEquals("실패 #2 기본 에이전트 방금", failed.lines.single { "#" in it })
+        assertEquals("All 2 Queued 1 Running 0 In review 0 Failed 1 Done 0", repo.line("All 2"))
+        val failed: Page = client.get(repo.href("stage-failed"))
+        assertEquals("#2 Failed default 방금", failed.lines.single { "#" in it })
         assertEquals("여기에 해당하는 작업이 없습니다. 등록한 저장소의 이슈에 /ade 댓글을 쓰면 맡길 수 있습니다.", client.get("/ui/tasks?repo=none%26x").line("여기에"))
         listOf("stage=none", "page=x", "repo=%FF").forEach {
             assertEquals(400, client.get("/ui/tasks?$it").also { page -> page.line("화면을 열 수 없습니다") }.response.statusCode(), it)
@@ -104,15 +106,15 @@ class TaskListPageTest(
         jdbcClient.sql("update task set instruction = '\n  첫 줄\n둘째 줄', scope = 'auth', agent_name = 'kotlin-backend' where issue_number = 5").update()
 
         val page: Page = client.get("/ui/tasks")
-        fun row(issue: Int): String = page.lines.single { " #$issue " in it }
-        assertEquals("검토할 PR octo/sample #1 <i>첫</i> 이슈 PR 101 CI 실패 기본 에이전트 방금", row(1))
-        assertEquals("대기 octo/sample #2 앞의 작업을 기다림 기본 에이전트 방금", row(2))
+        fun row(issue: Int): String = row(page, issue)
+        assertEquals("#1 <i>첫</i> 이슈 octo/sample In review PR #101 CI failed default 방금", row(1))
+        assertEquals("#2 앞의 작업을 기다림 octo/sample Queued default 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
-        assertEquals("병합됨 octo/sample #3 PR 103 기본 에이전트 방금", row(3))
-        assertEquals("대기 octo/sample #4 기본 에이전트 방금", row(4))
-        assertEquals("실패 octo/sample #5 auth 첫 줄 검증 실패: <b>auth</b> kotlin-backend 방금", row(5))
+        assertEquals("#3 octo/sample Merged PR #103 default 방금", row(3))
+        assertEquals("#4 octo/sample Queued default 방금", row(4))
+        assertEquals("#5 auth 첫 줄 검증 실패: <b>auth</b> octo/sample Failed kotlin-backend 방금", row(5))
         assertFalse("<b>" in page.html)
-        assertEquals("실행 중 octo/sample #6 PR 고치기 PR 106 기본 에이전트 방금", row(6))
+        assertEquals("#6 Fixing PR octo/sample Running PR #106 default 방금", row(6))
     }
 
     @Test
@@ -132,14 +134,14 @@ class TaskListPageTest(
         insert(10, "QUEUED", after = 9)
 
         val page: Page = client.get("/ui/tasks")
-        fun row(issue: Int): String = page.lines.single { " #$issue " in it }
-        assertEquals("검토할 PR octo/sample #1 PR 101 CI 통과 충돌 기본 에이전트 방금", row(1))
-        assertEquals("PR 닫힘 octo/sample #2 PR 102 기본 에이전트 방금", row(2))
-        assertEquals("대기 octo/sample #3 멈춤: 앞의 작업(#2)의 PR이 닫혔습니다 기본 에이전트 방금", row(3))
-        assertEquals("대기 octo/sample #4 멈춤: 앞의 작업(#2)의 PR이 닫혔습니다 기본 에이전트 방금", row(4))
-        assertEquals("대기 octo/sample #6 멈춤: 앞의 작업(#5)이 실패했습니다 기본 에이전트 방금", row(6))
-        assertEquals("대기 octo/sample #8 멈춤: 앞의 작업(#7)을 취소했습니다 기본 에이전트 방금", row(8))
-        assertEquals("대기 octo/sample #10 앞의 작업을 기다림 기본 에이전트 방금", row(10))
+        fun row(issue: Int): String = row(page, issue)
+        assertEquals("#1 octo/sample In review PR #101 CI passed Conflict default 방금", row(1))
+        assertEquals("#2 octo/sample Closed PR #102 default 방금", row(2))
+        assertEquals("#3 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued default 방금", row(3))
+        assertEquals("#4 Stuck: 앞의 작업(#2)의 PR이 닫혔습니다 octo/sample Queued default 방금", row(4))
+        assertEquals("#6 Stuck: 앞의 작업(#5)이 실패했습니다 octo/sample Queued default 방금", row(6))
+        assertEquals("#8 Stuck: 앞의 작업(#7)을 취소했습니다 octo/sample Queued default 방금", row(8))
+        assertEquals("#10 앞의 작업을 기다림 octo/sample Queued default 방금", row(10))
     }
 
     @Test
@@ -164,11 +166,14 @@ class TaskListPageTest(
     fun opensHome() {
         val home: Page = client.get("/")
         assertEquals("302 /ui/tasks", "${home.response.statusCode()} ${home.response.headers().firstValue("Location").orElse("")}")
-        listOf("/ui/style.css", "/ui/refresh.js", "/ui/icon.svg").forEach { assertEquals(200, client.get(it).response.statusCode(), it) }
+        listOf("/ui/style.css", "/ui/refresh.js", "/ui/icon.svg", "/ui/icons.svg", "/ui/land.svg").forEach { assertEquals(200, client.get(it).response.statusCode(), it) }
         assertTrue(client.get("/ui/tasks").html.startsWith("<!DOCTYPE html>"))
     }
 
-    private fun issues(page: Page): List<Int> = page.lines.mapNotNull { Regex(" #(\\d+) ").find(it)?.groupValues?.get(1)?.toInt() }
+    // 표에서 그 이슈의 줄.
+    private fun row(page: Page, issue: Int): String = page.lines.single { it.startsWith("#$issue ") }
+
+    private fun issues(page: Page): List<Int> = page.lines.mapNotNull { Regex("^#(\\d+) ").find(it)?.groupValues?.get(1)?.toInt() }
 
     // id와 PR의 번호는 이슈의 번호에서 만든다.
     private fun insert(

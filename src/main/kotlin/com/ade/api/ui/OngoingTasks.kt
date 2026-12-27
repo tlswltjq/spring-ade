@@ -23,7 +23,7 @@ class OngoingTasks(
             // 작업을 읽을 때와 같은 프로젝트의 것만 센다(ProjectWorkReader.readOngoing).
             val counted: List<ProjectSummary> = summaries.filter { it.project.state != ProjectState.ARCHIVED }
             val cells: List<StageCell> = OngoingStages.ORDER.map { stage ->
-                StageCell(stage.label, stage.tone, counted.sumOf { it.counts[stage] ?: 0 }, TaskListPage.href(null, stage))
+                StageCell(stage.key, stage.label, stage.tone, counted.sumOf { it.counts[stage] ?: 0 }, TaskListPage.href(null, stage))
             }
             return OngoingTasks(
                 cells,

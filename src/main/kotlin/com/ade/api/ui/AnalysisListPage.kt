@@ -50,7 +50,7 @@ class AnalysisRow(
                 badge = Badge.of(status, entry.proposals, entry.undecided),
                 line = (entry.summary ?: entry.failureReason)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
                 note = when {
-                    cancelRequested -> "취소하는 중"
+                    cancelRequested -> "Canceling"
                     entry.undecided > 0 -> "제안 ${entry.proposals}개 가운데 ${entry.undecided}개가 남음${if (entry.unanswered > 0) ", 답할 질문 ${entry.unanswered}개" else ""}"
                     entry.proposals == 0 && entry.unanswered > 0 -> "이슈에 적을 답 ${entry.unanswered}개"
                     else -> null

@@ -15,7 +15,7 @@ class ProjectHead(
     val id: String,
     val name: String,
     val gitHubHref: String,
-    // 공개나 비공개.
+    // Public이나 Private.
     val visibility: String,
     val badge: Badge,
     val version: Int,
@@ -39,33 +39,33 @@ class ProjectTab(
 )
 
 enum class ProjectSection(val label: String, val path: String) {
-    OVERVIEW("개요", ""),
-    ISSUES("이슈", "/issues"),
-    TASKS("작업", "/tasks"),
-    PULL_REQUESTS("PR", "/pulls"),
-    AUTO_MERGE("자동 병합", "/auto-merge"),
-    SETTINGS("설정", "/settings"),
+    OVERVIEW("Overview", ""),
+    ISSUES("Issues", "/issues"),
+    TASKS("Tasks", "/tasks"),
+    PULL_REQUESTS("Pull requests", "/pulls"),
+    AUTO_MERGE("Auto-merge", "/auto-merge"),
+    SETTINGS("Settings", "/settings"),
 }
 
-val GitHubRepository.visibility: String get() = if (isPrivate) "비공개" else "공개"
+val GitHubRepository.visibility: String get() = if (isPrivate) "Private" else "Public"
 
 val ProjectState.badge: Badge
     get() = when (this) {
-        ProjectState.DRAFT -> Badge("설정하는 중", "warning")
-        ProjectState.VERIFYING -> Badge("설정 확인 중", "running")
-        ProjectState.READY -> Badge("일을 맡음", "good")
-        ProjectState.PAUSED -> Badge("멈춤", "plain")
-        ProjectState.BLOCKED -> Badge("막힘", "critical")
-        ProjectState.ARCHIVED -> Badge("보관함", "plain")
+        ProjectState.DRAFT -> Badge("Setup", "warning")
+        ProjectState.VERIFYING -> Badge("Verifying", "running")
+        ProjectState.READY -> Badge("Active", "good")
+        ProjectState.PAUSED -> Badge("Paused", "plain")
+        ProjectState.BLOCKED -> Badge("Blocked", "critical")
+        ProjectState.ARCHIVED -> Badge("Archived", "plain")
     }
 
 // 맡기는 버튼을 누를 수 없는 이유.
 fun messageOf(obstacle: WorkObstacle, state: ProjectState, work: String): String = when (obstacle) {
     WorkObstacle.PROJECT_NOT_READY -> when (state) {
-        ProjectState.PAUSED -> "프로젝트를 멈춰 두어 맡길 수 없습니다. 개요에서 다시 시작합니다."
-        ProjectState.BLOCKED -> "저장소를 볼 권한이 없어 맡길 수 없습니다. 개요에서 이유를 봅니다."
+        ProjectState.PAUSED -> "프로젝트를 멈춰 두어 맡길 수 없습니다. Overview에서 Resume을 누릅니다."
+        ProjectState.BLOCKED -> "저장소를 볼 권한이 없어 맡길 수 없습니다. Overview에서 이유를 봅니다."
         ProjectState.ARCHIVED -> "보관한 프로젝트라 맡길 수 없습니다."
-        else -> "설정을 확인하고 일을 맡기기 시작해야 맡길 수 있습니다."
+        else -> "아직 Active가 아니라 맡길 수 없습니다. Settings에서 시작합니다."
     }
     WorkObstacle.NO_AGENT -> "${work}을 맡을 에이전트를 아직 등록하지 않았습니다."
     WorkObstacle.NO_RESOURCE -> "${work}을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고 서버를 다시 켭니다."

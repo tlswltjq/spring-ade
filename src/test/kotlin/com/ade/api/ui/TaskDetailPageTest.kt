@@ -59,17 +59,17 @@ class TaskDetailPageTest(
 
         assertEquals(200, page.response.statusCode())
         assertEquals("#1 <i>로그인</i> 고치기", page.lines[1])
-        assertEquals("PR PR 7 열려 있음 CI 통과 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
-        assertEquals("쓴 token 1,010 , 추정 $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("쓴 token 1"))
+        assertEquals("PR PR #7 Open CI passed 3시간 전에 열었습니다. 사람이 commit을 2개 더했습니다.", page.line("PR PR"))
+        assertEquals("Tokens 1,010 , est. $1.50 다 세지 못해 실제로는 더 썼을 수 있습니다.", page.line("Tokens 1"))
         assertEquals(
-            listOf("4번째 agent가 끝냄 CI 실패 고치기 (build) 1시간 전 , 1분", "3번째 사용 한도에 걸림 CI 실패 고치기 (build) 1시간 전 , 1분", "2번째 agent가 끝냄 1시간 전 , 1분 , $0.01 미만", "1번째 사용 한도에 걸림 1시간 전 , 1분 , $1.50"),
-            page.lines.filter { "번째" in it },
+            listOf("Attempt 4 Succeeded Fix CI (build) 1시간 전 , 1분", "Attempt 3 Usage limit Fix CI (build) 1시간 전 , 1분", "Attempt 2 Succeeded 1시간 전 , 1분 , <$0.01", "Attempt 1 Usage limit 1시간 전 , 1분 , $1.50"),
+            page.lines.filter { it.startsWith("Attempt ") },
         )
-        assertEquals(listOf("CI 실패 고치기 (build) . 고친 commit을 더함, 방금"), page.lines.filter { "고친 commit" in it })
+        assertEquals(listOf("Fix CI (build) . Pushed, 방금"), page.lines.filter { "Pushed" in it })
         assertTrue("<script>alert(1)</script> & <b>끝</b>" in page.text)
         assertFalse("<script>alert" in page.html)
-        assertEquals("5시간 한도 41%에서 43%, 2시간 뒤 초기화", page.line("5시간"))
-        assertEquals("m2 0 0 0 0 모름", page.line("m2"))
+        assertEquals("5-hour limit 41% → 43%, 2시간 뒤 초기화", page.line("5-hour"))
+        assertEquals("m2 0 0 0 0 —", page.line("m2"))
         assertEquals("auth: ./gradlew unitTest", page.line("auth"))
         // 끝난 작업에는 버튼이 없다.
         assertFalse("<button" in page.html)
@@ -85,9 +85,9 @@ class TaskDetailPageTest(
                 "values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6)), ('tsk_1', 2, 'CI', 'c2', 'test', 'log', utc_timestamp(6))",
         ).update()
 
-        val fixes: List<String> = client.get("/ui/tasks/tsk_1").lines.filter { it.startsWith("CI 실패 고치기") }
+        val fixes: List<String> = client.get("/ui/tasks/tsk_1").lines.filter { it.startsWith("Fix CI") }
 
-        assertEquals(listOf("CI 실패 고치기 (test) . 차례를 기다림, 방금", "CI 실패 고치기 (build) . 끝내지 못함, 방금"), fixes)
+        assertEquals(listOf("Fix CI (test) . Queued, 방금", "Fix CI (build) . Not finished, 방금"), fixes)
     }
 
     @Test
@@ -96,12 +96,12 @@ class TaskDetailPageTest(
         insert("tsk_1", 1, "RUNNING")
         attempt("att_1", 1, "SUCCEEDED")
         jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5)").update()
-        assertEquals("쓴 token 1,000 , 추정 $1.50", client.get("/ui/tasks/tsk_1").line("쓴 token 1"))
+        assertEquals("Tokens 1,000 , est. $1.50", client.get("/ui/tasks/tsk_1").line("Tokens 1"))
 
         attempt("att_2", 2, "INTERRUPTED")
         jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
         attempt("att_3", 3, "RUNNING")
-        assertEquals("쓴 token 1,000 , 추정 $1.50 실행 중인 시도는 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("쓴 token 1"))
+        assertEquals("Tokens 1,000 , est. $1.50 실행 중인 시도는 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("Tokens 1"))
     }
 
     @Test
@@ -112,7 +112,7 @@ class TaskDetailPageTest(
 
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         val blocked: Page = client.get("/ui/tasks/tsk_2")
-        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기", blocked.line("앞의 작업"))
+        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 Queued", blocked.line("앞의 작업"))
         assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
         assertFalse("멈춘 까닭" in blocked.text)
 
@@ -130,7 +130,7 @@ class TaskDetailPageTest(
         assertEquals("claude-main: 동시에 실행할 수 있는 만큼 실행 중입니다.", client.get("/ui/tasks/tsk_1").line("claude-main"))
 
         registerAgent.execute(testAgent(resource = "claude-main", name = "other"))
-        assertFalse("기다리는 이유" in client.get("/ui/tasks/tsk_3").text)
+        assertFalse("Waiting on" in client.get("/ui/tasks/tsk_3").text)
     }
 
     @Test
@@ -141,7 +141,7 @@ class TaskDetailPageTest(
 
         assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/cancel"))
         val canceled: Page = client.get("/ui/tasks/tsk_1")
-        assertEquals("#1 취소됨", "${canceled.line("#1")} ${canceled.lines[canceled.lines.indexOf("#1") + 1].substringBefore(" 다시")}")
+        assertEquals("#1 Canceled", "${canceled.line("#1")} ${canceled.lines[canceled.lines.indexOf("#1") + 1].substringBefore(" Retry")}")
         assertEquals(listOf("retry"), buttons(canceled))
 
         assertEquals("302 /ui/tasks/tsk_1", post("/ui/tasks/tsk_1/retry"))
@@ -151,7 +151,7 @@ class TaskDetailPageTest(
         insert("tsk_2", 2, "RUNNING")
         assertEquals("302 /ui/tasks/tsk_2", post("/ui/tasks/tsk_2/cancel"))
         val canceling: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("취소하는 중" in canceling.text)
+        assertTrue("Canceling" in canceling.text)
         assertEquals(emptyList<String>(), buttons(canceling))
 
         // push를 시작했으면 취소할 수 없다.
@@ -169,9 +169,9 @@ class TaskDetailPageTest(
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-008", post("/ui/tasks/tsk_1/cancel"))
         assertEquals("302 /ui/tasks/tsk_1?error=ADE-007", post("/ui/tasks/tsk_1/retry"))
         val page: Page = client.get("/ui/tasks/tsk_1?error=ADE-007")
-        assertEquals("같은 범위의 다른 작업이 진행 중입니다. 닫기", page.line("같은 범위"))
+        assertEquals("같은 범위의 다른 작업이 진행 중입니다. Dismiss", page.line("같은 범위"))
         assertTrue("검증 실패\n자세한 출력" in page.html)
-        assertFalse("닫기" in client.get("/ui/tasks/tsk_1?error=x").text)
+        assertFalse("Dismiss" in client.get("/ui/tasks/tsk_1?error=x").text)
 
         assertEquals("404", post("/ui/tasks/none/cancel"))
         val missing: Page = client.get("/ui/tasks/none")

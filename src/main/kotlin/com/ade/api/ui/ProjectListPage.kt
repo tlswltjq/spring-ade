@@ -32,13 +32,16 @@ class ProjectCard(
     val href: String,
     // 위의 작업과 같은 색(ProjectMark).
     val hue: Int,
-    // 공개나 비공개.
+    // Public이나 Private.
     val visibility: String,
     val badge: Badge,
     // 사람이 할 일이나 막힌 이유.
     val note: String?,
     val cells: List<StageCell>,
 ) {
+    // 끝나지 않은 작업도, 정할 제안도 없다.
+    val idle: Boolean get() = cells.all { it.count == 0 }
+
     companion object {
         fun of(summary: ProjectSummary, hue: Int): ProjectCard = with(summary.project) {
             ProjectCard(
@@ -57,9 +60,9 @@ class ProjectCard(
             val base = "/ui/projects/${summary.project.id.value}"
             val stages: List<StageCell> = (TaskStage.entries - TaskStage.ENDED).map {
                 val href: String = if (it == TaskStage.REVIEW) "$base/pulls" else ProjectTasksPage.href(summary.project.id.value, it)
-                StageCell(it.label, it.tone, summary.counts[it] ?: 0, href)
+                StageCell(it.key, it.label, it.tone, summary.counts[it] ?: 0, href)
             }
-            return stages + StageCell("고를 제안", "warning", summary.undecided, "$base#undecided")
+            return stages + StageCell("undecided", "Needs decision", "warning", summary.undecided, "$base#undecided")
         }
     }
 }
