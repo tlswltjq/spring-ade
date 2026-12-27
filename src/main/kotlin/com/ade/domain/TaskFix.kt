@@ -16,7 +16,10 @@ class TaskFix(
     val finishedAt: Instant?,
     // 병합 전 리뷰에서 agent가 쓴 글이나, 끝내지 못한 이유. 다른 고치기에는 없다.
     val report: String? = null,
-)
+) {
+    // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
+    val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
+}
 
 // 왜 고치는지.
 sealed class FixCause(

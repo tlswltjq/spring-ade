@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.MySqlTestConfiguration
 import com.ade.TestProjects
 import com.ade.application.RegisterAgent
+import com.ade.domain.FixResult
 import com.ade.domain.Project
 import com.ade.testAgent
 import org.junit.jupiter.api.AfterEach
@@ -167,6 +168,18 @@ class TaskEvidencePageTest(
         jdbcClient.sql("update task_fix set result = 'HELD'").update()
         autoMerge("HELD", reason = "리뷰가 `넘겼다`")
         assertTrue(row("review").startsWith("사람에게 넘김 방금 병합해도 된다고 하지 않고 사람에게 넘겼습니다. 리뷰한 에이전트: reviewer 사람에게 넘긴 이유: 리뷰가 넘겼다"))
+    }
+
+    @Test
+    @DisplayName("끝내지 못한 리뷰를 리뷰어가 병합하지 말라고 한 것처럼 적지 않는다")
+    fun showsUnfinishedReview() {
+        insert("PR_OPENED", fix = 1)
+        pullRequest()
+        attempt("att_1", 1)
+        fix(1, "MERGE_REVIEW", result = "HELD", report = "${FixResult.REVIEW_UNFINISHED} 병합할 커밋이 검증을 통과하지 못했습니다.")
+        autoMerge("HELD", reason = "병합 전 리뷰를 끝내지 못했습니다.")
+
+        assertTrue(row("review").startsWith("사람에게 넘김 방금 리뷰를 끝내지 못해 사람에게 넘겼습니다. 리뷰할 에이전트: reviewer"), row("review"))
     }
 
     @Test

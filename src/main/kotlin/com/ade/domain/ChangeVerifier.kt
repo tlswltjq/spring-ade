@@ -60,7 +60,7 @@ class ChangeVerifier(
 
             if (claimed.cancel.isReceived) null
             else runs.firstNotNullOfOrNull { run ->
-                val result: CheckResult? = taskChecks.run(claimed, repository, run)
+                val result: CheckResult? = taskChecks.run(claimed, repository, run, "다시 맡기면 검증부터 합니다.")
                 if (result?.passed != false) done += TaskChecks.recordOf(run, result)
                 if (result?.passed == false) FailedCheck(run, result) else null
             }

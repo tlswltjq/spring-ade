@@ -35,7 +35,7 @@ class AutoMergeJudge(
 
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?): MergeObstacle? = when {
         review == null || review.result == FixResult.APPROVED -> null
-        review.report?.startsWith(FixResult.REVIEW_UNFINISHED) == true -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
+        review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
 

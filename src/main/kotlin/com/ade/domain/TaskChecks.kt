@@ -15,16 +15,17 @@ class TaskChecks(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
+    // advice는 끝내 받지 못했을 때 사람이 할 수 있는 일이다.
     // 그 폴더가 없어 실행하지 않았으면 null이다. 라이브러리를 받는 곳에 닿지 않으면 기다렸다가 다시 하고, 끝내 받지 못했으면 DownloadUnavailableException이다. 코드가 잘못됐는지는 아직 모른다.
-    fun run(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? =
-        outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run) }
+    fun run(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun, advice: String): CheckResult? =
+        outageWaiter.run({ claimed.cancel.isReceived }) { runOnce(claimed, repository, run, advice) }
 
-    private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun): CheckResult? {
+    private fun runOnce(claimed: ClaimedTask, repository: TargetRepository, run: CheckRun, advice: String): CheckResult? {
         val task: Task = claimed.task
         val result: CheckResult? = checkRunner.run(claimed.attempt, workspaceManager.get(task), repository.runtime, run, claimed.cancel)
         log.info("검증: task={} {}에서 {} -> {}", task.id.value, run.directory, run.command, outcome(result))
         if (result?.passed == false && !claimed.cancel.isReceived && CheckOutput(result.output).isDownloadFailure) {
-            throw DownloadUnavailableException(describe("검증에 쓸 라이브러리를 받지 못했습니다. 다시 맡기면 검증부터 합니다.", run, result))
+            throw DownloadUnavailableException(describe("검증에 쓸 라이브러리를 받지 못했습니다. $advice", run, result))
         }
         return result
     }
