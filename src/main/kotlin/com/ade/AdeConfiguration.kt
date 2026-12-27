@@ -105,8 +105,8 @@ class AdeConfiguration {
     @Bean
     fun notice(properties: AdeProperties): Notice = Notice(properties.notice?.ifBlank { null })
 
+    // worker가 꺼져 있어도 로그인할 때 쓴다(ade.mode=app).
     @Bean
-    @ConditionalOnWorker
     fun gitHubEndpoint(properties: AdeProperties): GitHubEndpoint = GitHubEndpoint(properties.github.apiUrl, properties.github.gitUrl)
 
     @Bean

@@ -15,7 +15,11 @@ import com.ade.domain.DifferentAgentException
 import com.ade.domain.DifferentAnalysisAgentException
 import com.ade.domain.DifferentInstructionException
 import com.ade.domain.DifferentPriorTaskException
+import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InstallationNotConfirmedException
 import com.ade.domain.InstructionTooLongException
+import com.ade.domain.LoginExpiredException
+import com.ade.domain.LoginRefusedException
 import com.ade.domain.PriorProposalUndecidedException
 import com.ade.domain.PriorTaskRejectedException
 import com.ade.domain.ProposalAlreadyDecidedException
@@ -89,6 +93,17 @@ enum class ErrorCode(
     // 이 컴퓨터의 주소로 오지 않았거나, 다른 사이트의 화면에서 보낸 요청이다(LocalRequestFilter).
     FOREIGN_REQUEST("ADE-040", HttpStatus.FORBIDDEN, "이 컴퓨터에서 localhost나 127.0.0.1로 연 화면과 명령의 요청만 받습니다."),
 
+    // 아래는 ade.mode=app에서만 나온다.
+    LOGIN_REQUIRED("ADE-050", HttpStatus.UNAUTHORIZED, "로그인하지 않았거나 로그인의 기한이 지났습니다. 다시 로그인해 주세요."),
+    // 설정(ade.app.operator-id)의 사람이 아니다.
+    LOGIN_REFUSED("ADE-051", HttpStatus.FORBIDDEN, "이 서버의 운영자만 로그인할 수 있습니다. GitHub에서 운영자의 계정으로 바꾼 뒤 다시 로그인해 주세요."),
+    // GitHub에 닿지 않았거나, 로그인을 그만두었거나, 로그인을 시작한 화면이 오래됐다.
+    GITHUB_NOT_CONFIRMED("ADE-052", HttpStatus.SERVICE_UNAVAILABLE, "GitHub에서 확인하지 못했습니다. 잠시 뒤 다시 해 주세요."),
+    // 설정(ade.app.base-url)의 주소로 오지 않았거나, CSRF token이 없거나 다르다.
+    UNTRUSTED_REQUEST("ADE-053", HttpStatus.FORBIDDEN, "이 서버의 주소로 연 화면에서 보낸 요청만 받습니다. 화면을 새로 연 뒤 다시 해 주세요."),
+    // 설치의 id나 일회용 값(state)이 맞지 않거나, 그 사람이 볼 수 없는 설치거나, 다른 workspace의 것이다.
+    INSTALLATION_NOT_CONFIRMED("ADE-054", HttpStatus.FORBIDDEN, "GitHub App의 설치를 확인하지 못했습니다. 아무것도 연결하지 않았습니다. 저장소 연결을 처음부터 다시 해 주세요."),
+
     // Spring이 컨트롤러에 닿기 전에 거절한 요청(깨진 JSON, 없는 경로, 지원하지 않는 메서드 등). 상태 코드는 Spring이 정한 것을 쓴다.
     REQUEST_REJECTED("ADE-900", HttpStatus.BAD_REQUEST, "요청을 처리할 수 없습니다. 주소, 메서드, 본문 형식을 확인해 주세요."),
 
@@ -127,6 +142,10 @@ enum class ErrorCode(
             is QuestionsUnansweredException -> QUESTIONS_UNANSWERED
             is PriorProposalUndecidedException -> PRIOR_PROPOSAL_UNDECIDED
             is InstructionTooLongException -> INSTRUCTION_TOO_LONG
+            is LoginExpiredException -> LOGIN_REQUIRED
+            is LoginRefusedException -> LOGIN_REFUSED
+            is GitHubUnavailableException -> GITHUB_NOT_CONFIRMED
+            is InstallationNotConfirmedException -> INSTALLATION_NOT_CONFIRMED
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED

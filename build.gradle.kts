@@ -45,6 +45,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     // 현황 화면(/ui)의 HTML을 서버가 그린다.
     implementation("org.springframework.boot:spring-boot-starter-thymeleaf")
+    // GitHub로 로그인한다(ade.mode=app). session, CSRF, OAuth2를 맡는다. local에서는 켜지지 않는다.
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-client")
     // 기동 여부를 확인할 /actuator/health
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     // 지표를 Prometheus가 읽는 형식으로 내보낸다(/actuator/prometheus).
