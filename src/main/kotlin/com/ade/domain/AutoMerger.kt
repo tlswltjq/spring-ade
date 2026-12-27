@@ -91,9 +91,13 @@ class AutoMerger(
         if (last?.status == AutoMergeStatus.ACTIVE && last.headCommit == head && last.reason == UPDATING) {
             return if (last.updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) MergeObstacle.Hold("GitHub에 기준 브랜치를 합치게 했지만 합쳐지지 않았습니다. PR에서 직접 합칩니다.") else null
         }
+        val isWaitingForConflict: Boolean = last?.status == AutoMergeStatus.ACTIVE && last.headCommit == head && last.reason == CONFLICTING
+        if (isWaitingForConflict && !checkNotNull(last).updatedAt.isBefore(Instant.now(clock).minus(UPDATE_LIMIT))) return null
         val refused: String = pullRequests.updateBranch(repository, number, head) ?: return MergeObstacle.Wait(UPDATING, first = true)
         // 앞에서 합치게 한 것이 늦게 끝났거나 사람이 commit을 더했다.
         if (pullRequests.read(repository, number).headCommit != head) return null
+        // 앞의 PR을 막 병합해 GitHub가 이 PR에 충돌을 아직 적지 않았다. 적으면 Goal의 PR은 서버가 풀고(ConflictFixStarter), 다른 PR은 사람에게 넘긴다(AutoMergeJudge).
+        if (CONFLICT in refused && !isWaitingForConflict) return MergeObstacle.Wait(CONFLICTING, first = true)
         return MergeObstacle.Hold("기준 브랜치를 합치지 못했습니다($refused).")
     }
 
@@ -160,7 +164,11 @@ class AutoMerger(
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
+        private const val CONFLICTING = "기준 브랜치와 충돌합니다. GitHub가 PR에 충돌을 적기를 기다립니다."
         private val UPDATE_LIMIT: Duration = Duration.ofMinutes(10)
+
+        // GitHub가 기준 branch를 합치지 않은 이유. 예: merge conflict between base and head
+        private const val CONFLICT = "merge conflict"
 
         private const val MAX_REASON_LENGTH = 500
         private const val MAX_NOTICE_LENGTH = 600

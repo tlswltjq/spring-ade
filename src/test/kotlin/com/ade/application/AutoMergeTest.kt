@@ -18,6 +18,7 @@ import com.ade.domain.AgentReader
 import com.ade.domain.AgentResult
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeResults
+import com.ade.domain.AutoMergeState
 import com.ade.domain.ChangedFile
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckSkip
@@ -423,10 +424,37 @@ class AutoMergeTest(
         assertTrue(autoMerge(stuck).startsWith("HELD GitHub에 기준 브랜치를 합치게 했지만"), autoMerge(stuck))
 
         val refused: TaskId = open(turnOn(), issue = 1)
+        pullRequests.refuseUpdate = "head repository does not exist"
+        track()
+        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(head repository does not exist).", autoMerge(refused))
+    }
+
+    @Test
+    @DisplayName("충돌해 합치지 못했는데 GitHub가 아직 적지 않았으면 자리를 쥐고 기다린다. 적으면 충돌했다고 한 번만 알리고, 끝내 적지 않으면 넘긴다")
+    fun waitsForConflict() {
         pullRequests.behind = { 1 }
         pullRequests.refuseUpdate = "merge conflict between base and head"
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track(3)
+        assertEquals("ACTIVE 기준 브랜치와 충돌합니다. GitHub가 PR에 충돌을 적기를 기다립니다.", autoMerge(task))
+        assertEquals(1, pullRequests.updated.size)
+        val next: TaskId = open(project, issue = 2)
         track()
-        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(refused))
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(next))
+
+        pullRequests.read = { snapshot(it, conflicted = it == 1) }
+        trackPullRequests.execute()
+        assertEquals("HELD ${AutoMergeState.CONFLICTED}", autoMerge(task))
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { "넘긴다" in it }, comments.written.toString())
+
+        // 앞의 것이 넘어가 차례를 받았다. 이번에는 GitHub가 끝내 적지 않는다.
+        track(2)
+        assertTrue(autoMerge(next).startsWith("ACTIVE 기준 브랜치와 충돌합니다."), autoMerge(next))
+        jdbcClient.sql("update auto_merge set updated_at = '2026-01-01' where task_id = ?").param(next.value).update()
+        trackPullRequests.execute()
+        assertEquals("HELD 기준 브랜치를 합치지 못했습니다(merge conflict between base and head).", autoMerge(next))
     }
 
     @Test
