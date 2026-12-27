@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*@thymesVar id="text" type="com.ade.api.ui.RenderedText"*/-->
+<!--/* agent가 쓴 글. id는 화면에서 하나뿐이어야 한다. foldable이면 긴 글은 접어 둔다. html은 Markdown이 안전하게 만든 것이라 그대로 넣는다. */-->
+<th:block th:fragment="text(text, id, foldable)">
+  <pre class="prose" th:if="${text.html == null}" th:id="${id}" th:text="${text.source}">응답</pre>
+  <div class="written" th:if="${text.html != null}">
+    <div class="markdown" th:if="${!foldable or text.excerpt == null}" th:id="${id}" th:utext="${text.html}">응답</div>
+    <details class="fold" th:if="${foldable and text.excerpt != null}" th:id="|${id}-fold|">
+      <summary th:id="|${id}-fold-summary|"><span class="muted" th:text="|Full text (${text.length}자)|">Full text (2,000자)</span> <span class="excerpt" th:text="${text.excerpt}">앞부분</span></summary>
+      <div class="markdown" th:id="${id}" th:utext="${text.html}">응답</div>
+    </details>
+    <details class="raw" th:id="|${id}-raw|">
+      <summary class="muted" th:id="|${id}-raw-summary|">Raw</summary>
+      <pre th:id="|${id}-source|" th:text="${text.source}">원문</pre>
+    </details>
+  </div>
+</th:block>
+</body>
+</html>

@@ -85,7 +85,7 @@ class AutoMergeRow(
     val note: String,
     val revertHref: String?,
     // 리뷰한 에이전트가 쓴 글.
-    val report: String?,
+    val report: RenderedText?,
 ) {
     companion object {
         fun of(record: AutoMergeRecord, site: GitHubSite, times: Times) = with(record) {
@@ -99,7 +99,7 @@ class AutoMergeRow(
                     AfterMerge.UNKNOWN -> "병합한 뒤의 CI는 없거나 취소되어 알 수 없습니다."
                     AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
                 },
-                state.revertUrl, report,
+                state.revertUrl, report?.let { RenderedText.of(it) },
             )
         }
     }

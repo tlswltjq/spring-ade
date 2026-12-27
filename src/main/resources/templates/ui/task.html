@@ -104,7 +104,7 @@
       </summary>
       <div class="body">
         <th:block th:if="${attempt.failureReason != null}"><h3>Reason</h3><pre th:id="|attempt-${attempt.number}-failure|" th:text="${attempt.failureReason}">이유</pre></th:block>
-        <th:block th:if="${attempt.finalResponse != null}"><h3>Final response</h3><pre th:id="|attempt-${attempt.number}-response|" class="prose" th:text="${attempt.finalResponse}">응답</pre></th:block>
+        <th:block th:if="${attempt.finalResponse != null}"><h3>Final response</h3><th:block th:replace="~{ui/markdown :: text(${attempt.finalResponse}, |attempt-${attempt.number}-response|, true)}"></th:block></th:block>
         <th:block th:unless="${attempt.checks.isEmpty()}"><h3>Checks passed</h3><ul><li th:each="check : ${attempt.checks}"><code th:text="${check}">auth: ./gradlew unitTest</code></li></ul></th:block>
         <th:block th:unless="${attempt.models.isEmpty()}">
           <h3>Tokens</h3>

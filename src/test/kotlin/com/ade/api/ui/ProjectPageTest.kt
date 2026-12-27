@@ -68,7 +68,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -594,6 +594,13 @@ class ProjectPageTest(
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
         assertFalse("<i>" in results.html)
+        assertTrue("사람의 직접 승인 없이 ADE가 병합한 PR입니다." in results.text && "자동 리뷰 기록이 없습니다." in results.text, results.text)
+        jdbcClient.sql(
+            "insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at, result, finished_at, report) values (?, 1, 'MERGE_REVIEW', 'c', 'merge-reviewer', now(6), 'APPROVED', now(6), '**이름**만 바꿨다.\n<b>끝</b>')",
+        ).param(merged).update()
+        val reviewed: Page = client.get(url)
+        assertTrue("<strong>이름</strong>만 바꿨다." in reviewed.html && "<b>끝</b>" in reviewed.text && "id=\"$merged-review\"" in reviewed.html, reviewed.html)
+        assertFalse("<b>" in reviewed.html || "자동 리뷰 기록이 없습니다." in reviewed.text)
 
         assertEquals(url, click(client.get(url), "on").location())
         assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)

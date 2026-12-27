@@ -308,6 +308,33 @@ h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted);
 /* agent와 명령의 출력은 길 수 있다. 줄을 바꾸고, 너무 길면 안에서 넘긴다. */
 pre { margin: 0; padding: 13px 16px; max-height: 480px; overflow: auto; white-space: pre-wrap; background: var(--soft); border-radius: 10px; font: 12.5px/1.65 var(--mono); }
 pre.prose { font: inherit; }
+/* agent가 쓴 Markdown. 긴 낱말과 넓은 표와 code는 이 안에서만 넘친다. */
+.written { padding: 13px 16px; background: var(--soft); border-radius: 10px; white-space: normal; }
+.markdown { overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown table, .markdown blockquote { margin: 0 0 10px; }
+.markdown ul, .markdown ol { padding-left: 24px; }
+.markdown ul { list-style: disc; }
+.markdown ol { list-style: decimal; }
+.markdown li + li { margin-top: 3px; }
+.markdown li > :is(ul, ol) { margin: 3px 0 0; }
+.markdown h4, .markdown h5, .markdown h6 { margin: 16px 0 6px; font-size: 14px; font-weight: 640; color: var(--text); }
+.markdown h4 { font-size: 15px; }
+.markdown code { padding: 1px 5px; font: .9em/1.5 var(--mono); background: var(--track); border-radius: 5px; }
+.markdown pre { padding: 11px 13px; white-space: pre; overflow-wrap: normal; background: var(--surface); border: 1px solid var(--line); }
+.markdown pre code { padding: 0; font: inherit; background: none; }
+.markdown blockquote { padding-left: 12px; color: var(--sub); border-left: 3px solid var(--line); }
+.markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
+.markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; overflow-wrap: break-word; border-radius: 8px; }
+.markdown :is(th, td) { padding: 6px 12px; min-width: 9em; max-width: 28em; vertical-align: top; }
+.markdown a { text-decoration: underline; }
+.written details > summary { padding: 0; font-size: 13px; }
+.fold .excerpt { display: block; margin-top: 4px; font-size: 14px; }
+.fold[open] .excerpt { display: none; }
+.fold > .markdown { margin-top: 10px; }
+.raw { margin-top: 10px; }
+.raw pre { margin-top: 6px; background: var(--surface); border: 1px solid var(--line); }
 .facts { margin: 12px 0 0; }
 .facts > div { display: flex; gap: 16px; padding: 5px 0; }
 .facts dt { flex: 0 0 8em; color: var(--muted); }

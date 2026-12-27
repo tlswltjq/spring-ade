@@ -34,7 +34,7 @@
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
             <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">Revert PR</a></span>
-            <details th:if="${row.report != null}"><summary>Review</summary><pre class="prose" th:text="${row.report}">무엇이 달라졌는지</pre></details>
+            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">Review</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
           </td>
           <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
           <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
@@ -45,7 +45,7 @@
 
   <section id="merged" th:unless="${page.merged.isEmpty()}">
     <h2>Merged by ADE</h2>
-    <p class="muted">읽지 않고 들어간 코드입니다. 새 것부터 30개까지 보여 줍니다.</p>
+    <p class="muted">사람의 직접 승인 없이 ADE가 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 Review에 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
     <table class="tasks">
       <thead><tr><th scope="col">PR</th><th scope="col">Task</th><th scope="col">Merged</th></tr></thead>
       <tbody>
@@ -54,7 +54,8 @@
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
             <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">Revert PR</a></span>
-            <details th:if="${row.report != null}"><summary>Review</summary><pre class="prose" th:text="${row.report}">무엇이 달라졌는지</pre></details>
+            <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">Review</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
+            <span class="line" th:if="${row.report == null}">자동 리뷰 기록이 없습니다.</span>
           </td>
           <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
           <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
