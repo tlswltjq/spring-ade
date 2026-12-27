@@ -73,6 +73,7 @@ class ProjectWorkReader(
             taskReadiness = readiness(project, AgentWork.TASK),
             analysisReadiness = readiness(project, AgentWork.ANALYSIS),
             priors = taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, MAX_PRIORS)),
+            checks = settingsOf(project)?.checks,
         )
     }
 
@@ -84,9 +85,11 @@ class ProjectWorkReader(
 
     private fun tasksOf(project: Project, numbers: List<Int>): List<TaskSummary> = taskSummaryReader.readAll(projectWorkRepository.findTasksOf(project.id, numbers))
 
+    private fun settingsOf(project: Project): ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
+
     private fun readiness(project: Project, work: AgentWork): WorkReadiness {
         val agents: List<RegisteredAgent> = agentReader.readAll().filter { it.profile.executor.work == work }
-        val settings: ProjectSettings? = project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings
+        val settings: ProjectSettings? = settingsOf(project)
         val default: String? = when (work) {
             AgentWork.TASK -> settings?.agent ?: agentReader.defaults.taskFor(project.repository.name)
             AgentWork.ANALYSIS -> settings?.analyst ?: agentReader.defaults.analysis

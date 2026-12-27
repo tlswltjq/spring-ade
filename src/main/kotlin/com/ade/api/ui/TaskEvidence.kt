@@ -1,0 +1,295 @@
+package com.ade.api.ui
+
+import com.ade.domain.AfterMerge
+import com.ade.domain.AttemptRecord
+import com.ade.domain.AttemptStatus
+import com.ade.domain.AutoMergeState
+import com.ade.domain.AutoMergeStatus
+import com.ade.domain.CheckCommands
+import com.ade.domain.CheckOutcome
+import com.ade.domain.CheckRecord
+import com.ade.domain.CheckSkip
+import com.ade.domain.CiStatus
+import com.ade.domain.FailureCause
+import com.ade.domain.FixCause
+import com.ade.domain.FixResult
+import com.ade.domain.GitHubSite
+import com.ade.domain.PullRequest
+import com.ade.domain.PullRequestState
+import com.ade.domain.Task
+import com.ade.domain.TaskDetail
+import com.ade.domain.TaskFix
+import com.ade.domain.TaskKind
+import com.ade.domain.TaskStatus
+import com.ade.domain.Verification
+
+// 결과를 왜 믿을 수 있는지. 누가 무엇을 확인했고 무엇을 확인하지 않았는지를 일어난 순서로 모은다.
+class TaskEvidence(
+    val rows: List<EvidenceRow>,
+) {
+    companion object {
+        // 확인할 결과가 없으면 null이다. Goal을 나누는 작업이거나 아직 agent를 실행하지 않았다.
+        fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskEvidence? {
+            val task: Task = detail.history.task
+            if (task.kind == TaskKind.PLAN) return null
+            val choice: AttemptChoice = AttemptChoice.of(detail) ?: return null
+            val checks: ChecksDetail = ChecksDetail.of(choice.attempt, task, times)
+            val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail))
+            // PR 없이 끝났으면 뒤의 것은 오지 않는다.
+            if (detail.pullRequest == null && (task.status == TaskStatus.NO_CHANGES || task.status == TaskStatus.CANCELED)) return TaskEvidence(rows)
+            return TaskEvidence(rows + listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, detail.autoMerge?.after, site)))
+        }
+
+        // agent의 말은 확인한 것이 아니라, 끝났어도 통과한 것처럼 보이지 않게 한다.
+        private fun reported(attempt: AttemptRecord, checks: ChecksDetail, times: Times): EvidenceRow = when {
+            attempt.status == AttemptStatus.RUNNING -> EvidenceRow.todo("agent", "에이전트의 보고", "에이전트가 아직 일하고 있습니다.")
+            attempt.finalResponse == null -> EvidenceRow("agent", "에이전트의 보고", Badge("보고 없음", "plain"), "에이전트가 남긴 글이 없습니다.", at = attempt.finishedAt?.let { times.moment(it) })
+            else -> EvidenceRow(
+                "agent", "에이전트의 보고", Badge("보고함", "plain"),
+                "에이전트가 스스로 적은 말이고, ADE가 확인한 것이 아닙니다.${if (checks.ran) " 테스트에 대해 무엇이라고 적었든, 아래의 검증은 ADE가 따로 실행한 것입니다." else ""}",
+                link = EvidenceLink("마지막 말 보기(${attempt.number}번째 실행)", "#attempt-${attempt.number}-response", external = false),
+                at = attempt.finishedAt?.let { times.moment(it) },
+            )
+        }
+
+        private fun checked(choice: AttemptChoice, checks: ChecksDetail, detail: TaskDetail): EvidenceRow {
+            val added: Int = detail.pullRequest?.personCommits ?: 0
+            val notes: List<String> = checks.notes + listOfNotNull(
+                "PR을 고친 시도라 그때 바뀐 파일로 고른 검증입니다. 앞의 시도에서 한 검증은 실행 기록에 있습니다.".takeIf { choice.attempt.fixNumber > 0 && checks.ran },
+                choice.later,
+                when {
+                    added == 0 -> null
+                    // 고치기는 사람이 더한 commit에서 시작하기도 해, 언제 더한 것인지 모르면 보지 않았다고 할 수 없다.
+                    choice.attempt.fixNumber > 0 -> "사람이 더한 커밋이 ${added}개 있습니다. 이 검증 뒤에 더한 것은 보지 않았습니다."
+                    else -> "사람이 더한 커밋 ${added}개는 보지 않았습니다."
+                },
+            )
+            return EvidenceRow("checks", "ADE의 검증", checks.badge, checks.summary, notes, checks.runs, at = checks.at, todo = checks.todo)
+        }
+
+        // 늘 PR의 마지막 commit의 것이다. 끝난 PR이면 끝나기 전에 마지막으로 읽은 것이다.
+        private fun ci(detail: TaskDetail): EvidenceRow {
+            val pullRequest: PullRequest = detail.pullRequest ?: return EvidenceRow.todo("ci", "GitHub CI", "PR을 열면 GitHub의 CI가 확인합니다.")
+            val commit: String = "PR의 마지막 커밋${pullRequest.headCommit?.let { "(${it.take(COMMIT_LENGTH)})" }.orEmpty()}"
+            val ended: Boolean = detail.end != null
+            val (badge: Badge, summary: String) = when (pullRequest.ciStatus) {
+                CiStatus.PASSED -> Badge("통과", "good") to "${commit}의 CI가 통과했습니다."
+                CiStatus.FAILED -> Badge("실패", "critical") to "${commit}의 CI가 실패했습니다."
+                CiStatus.STOPPED -> Badge("중단", "warning") to "${commit}의 CI가 취소됐거나 승인을 기다리며 멈췄습니다."
+                CiStatus.RUNNING -> (if (ended) Badge("끝나지 않음", "plain") else Badge("진행 중", "running")) to if (ended) "${commit}의 CI가 끝나기 전에 PR이 끝났습니다." else "${commit}의 CI가 돌고 있습니다."
+                null -> Badge("결과 없음", "plain") to if (ended) "${commit}의 CI 기록이 없습니다." else "${commit}의 CI가 아직 없습니다. CI가 없는 저장소일 수도 있습니다."
+            }
+            val notes: List<String> = listOfNotNull(
+                "PR이 끝나기 전에 마지막으로 읽은 것입니다.".takeIf { ended && pullRequest.ciStatus != null && pullRequest.ciStatus != CiStatus.RUNNING },
+                "지금은 ADE가 이 PR을 읽지 않아 그사이 바뀌었을 수 있습니다.".takeIf { !ended && detail.hold != null },
+            )
+            return EvidenceRow("ci", "GitHub CI", badge, summary, notes)
+        }
+
+        private fun review(detail: TaskDetail, times: Times): EvidenceRow {
+            val state: AutoMergeState? = detail.autoMerge
+            val review: TaskFix? = detail.fixes.lastOrNull { it.cause is FixCause.MergeReview }
+            // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
+            val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "사람에게 넘긴 이유: ${it.replace("`", "")}" }
+            if (review == null) return when {
+                detail.pullRequest == null -> EvidenceRow.todo("review", "ADE의 리뷰", "PR을 열기 전입니다.")
+                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", "스스로 병합하기 전에 ADE가 리뷰합니다.")
+                else -> EvidenceRow("review", "ADE의 리뷰", Badge("기록 없음", "plain"), "ADE의 리뷰 기록이 없습니다.", listOfNotNull(handed, "GitHub에서 사람이 한 리뷰는 여기에 나오지 않습니다."))
+            }
+            val task: Task = detail.history.task
+            val current: Boolean = review.number == task.fixNumber && detail.end == null
+            val head: String? = detail.pullRequest?.headCommit
+            // 앞의 commit을 본 리뷰는 지금의 PR이 괜찮다는 말이 아니다.
+            val stale: Boolean = review.result in REVIEWED && head != null && head != review.headCommit
+            val (badge: Badge, summary: String) = when (review.result) {
+                FixResult.APPROVED -> Badge("승인", "good") to "병합해도 된다고 보았습니다."
+                FixResult.HELD -> Badge("사람에게 넘김", "warning") to "병합해도 된다고 하지 않고 사람에게 넘겼습니다."
+                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
+                null -> when {
+                    current && task.status == TaskStatus.RUNNING -> Badge("리뷰 중", "running") to "리뷰하고 있습니다."
+                    current && task.status == TaskStatus.QUEUED -> Badge("대기 중", "plain") to "리뷰할 차례를 기다립니다."
+                    else -> Badge("끝나지 않음", "plain") to "리뷰를 끝내지 못했습니다."
+                }
+            }
+            return EvidenceRow(
+                "review", "ADE의 리뷰", if (stale) Badge("지난 커밋", "warning") else badge,
+                if (stale) "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다." else summary,
+                listOfNotNull("그때는 $summary".takeIf { stale }, "리뷰한 에이전트: ${(review.cause as FixCause.MergeReview).reviewer}", handed),
+                report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
+            )
+        }
+
+        private fun merge(detail: TaskDetail, times: Times): EvidenceRow = when {
+            detail.pullRequest == null -> EvidenceRow.todo("merge", "병합", "PR을 열기 전입니다.")
+            detail.end == null -> EvidenceRow.todo("merge", "병합", "PR이 열려 있습니다.")
+            detail.end == PullRequestState.CLOSED -> EvidenceRow("merge", "병합", Badge("닫힘", "plain"), "병합하지 않고 PR을 닫았습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
+            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
+            else -> EvidenceRow("merge", "병합", Badge("사람이 병합", "good"), "ADE가 아니라 사람이 GitHub에서 병합했습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
+        }
+
+        // 병합하지 않고 닫았으면 없다.
+        private fun afterMerge(detail: TaskDetail, after: AfterMerge?, site: GitHubSite): EvidenceRow? {
+            if (detail.end == PullRequestState.CLOSED) return null
+            if (detail.end == null) return EvidenceRow.todo("after", "병합 뒤 CI", "병합한 뒤 기준 브랜치의 CI를 봅니다.".takeIf { detail.autoMerge != null } ?: "병합하기 전입니다.")
+            val recovered: Boolean = detail.autoMerge?.revertFailure == AutoMergeState.BASE_RECOVERED
+            val (badge: Badge, summary: String) = when (after) {
+                AfterMerge.WATCHING -> Badge("확인 중", "running") to "병합한 커밋에서 기준 브랜치의 CI가 끝나기를 기다립니다."
+                AfterMerge.PASSED -> Badge("통과", "good") to "병합한 커밋에서 기준 브랜치의 CI가 통과했습니다."
+                AfterMerge.FAILED -> if (recovered) Badge("복구됨", "warning") to "병합한 커밋에서 기준 브랜치의 CI가 실패했지만 그사이 다시 통과했습니다." else Badge("실패", "critical") to "병합한 커밋에서 기준 브랜치의 CI가 실패했습니다."
+                AfterMerge.UNKNOWN -> Badge("알 수 없음", "plain") to "병합한 커밋의 CI가 없거나 끝까지 돌지 않아 알 수 없습니다."
+                null -> Badge("확인 안 함", "plain") to if (detail.isMergedByAde) "병합한 뒤의 CI를 본 기록이 없습니다." else "ADE가 병합하지 않은 PR이라 병합한 뒤의 CI는 보지 않았습니다."
+            }
+            return EvidenceRow("after", "병합 뒤 CI", badge, summary, link = detail.autoMerge?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { EvidenceLink("되돌리는 PR #$it", site.pullRequest(detail.history.task.repo, it), external = true) })
+        }
+
+        private val TaskDetail.isMergedByAde: Boolean get() = autoMerge?.status == AutoMergeStatus.MERGED
+
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+        private const val COMMIT_LENGTH = 7
+    }
+}
+
+// 한 사람(agent, ADE, GitHub, 사람)이 말하거나 확인한 것 하나.
+class EvidenceRow(
+    // 화면의 id에 쓴다.
+    val key: String,
+    // 누가 말했거나 무엇을 확인했는지.
+    val label: String,
+    val badge: Badge,
+    val summary: String,
+    val notes: List<String> = emptyList(),
+    val runs: List<CheckRow> = emptyList(),
+    val link: EvidenceLink? = null,
+    // 리뷰한 agent가 쓴 글. 펼쳐야 보인다.
+    val report: RenderedText? = null,
+    val at: Moment? = null,
+    // 아직 하지 않았다.
+    val todo: Boolean = false,
+) {
+    // 짧거나, 무엇이 실패했는지 봐야 하면 처음부터 펼친다.
+    val opensRuns: Boolean get() = runs.size <= MAX_OPEN || runs.any { it.badge.tone != "good" }
+
+    companion object {
+        private const val MAX_OPEN = 3
+
+        fun todo(key: String, label: String, summary: String) = EvidenceRow(key, label, Badge("아직", "plain"), summary, todo = true)
+    }
+}
+
+class EvidenceLink(
+    val label: String,
+    val href: String,
+    // GitHub로 나간다.
+    val external: Boolean,
+)
+
+// 검증 하나.
+class CheckRow(
+    val command: String,
+    val place: String,
+    val badge: Badge,
+) {
+    companion object {
+        fun of(check: CheckRecord) = CheckRow(
+            check.command, placeOf(check.directory),
+            when (check.outcome) {
+                CheckOutcome.PASSED -> Badge("통과", "good")
+                CheckOutcome.FAILED -> Badge(check.reason?.let { "실패: $it" } ?: "실패", "critical")
+                CheckOutcome.SKIPPED -> Badge("건너뜀: 폴더가 지워짐", "plain")
+                CheckOutcome.NOT_RUN -> Badge("실행 안 함", "plain")
+            },
+        )
+
+        private fun placeOf(directory: String): String = if (directory == ".") "저장소 전체" else directory
+    }
+}
+
+// 시도 하나를 ADE가 어떻게 검증했는지. 하나도 실행하지 않은 것과 통과한 것이 같아 보이지 않게 한다.
+class ChecksDetail(
+    val badge: Badge,
+    val summary: String,
+    val notes: List<String> = emptyList(),
+    val runs: List<CheckRow> = emptyList(),
+    val at: Moment? = null,
+    // 아직 하지 않았다.
+    val todo: Boolean = false,
+    // 하나라도 실행했다.
+    val ran: Boolean = false,
+) {
+    companion object {
+        fun of(attempt: AttemptRecord, task: Task, times: Times): ChecksDetail {
+            val verification: Verification? = attempt.verification
+            return when {
+                attempt.status == AttemptStatus.RUNNING -> ChecksDetail(Badge("아직", "plain"), "에이전트가 끝나면 검증합니다.", todo = true)
+                attempt.status != AttemptStatus.SUCCEEDED -> ChecksDetail(Badge("실행 안 함", "plain"), "에이전트가 끝내지 못해 검증하지 않았습니다.")
+                verification != null -> of(verification, times)
+                // 명령을 실행하기 전에 걸렸거나, 무엇을 실행했는지 남기기 전의 시도다.
+                attempt.checkFailure != null -> ChecksDetail(Badge("실패", "critical"), "검증을 통과하지 못했습니다. 이유는 실행 기록에 있습니다.")
+                attempt.checks.isNotEmpty() -> ChecksDetail(PASSED, "${attempt.checks.size}개를 실행해 모두 통과했습니다.", notesOf(attempt.checks.map { it.command }), attempt.checks.map { CheckRow.of(CheckRecord(it.directory, it.command, CheckOutcome.PASSED)) }, ran = true)
+                attempt.isAsking -> ChecksDetail(Badge("실행 안 함", "plain"), "에이전트가 사람에게 묻고 멈춰 검증하지 않았습니다.")
+                attempt.isReusableFor(task) && task.status == TaskStatus.RUNNING -> ChecksDetail(Badge("검증 중", "running"), "ADE가 결과를 검증하고 있습니다.", todo = true)
+                attempt.isReusableFor(task) && task.status == TaskStatus.QUEUED -> ChecksDetail(Badge("아직", "plain"), "이어서 검증합니다.", todo = true)
+                attempt.isReusableFor(task) && (task.failureCause == FailureCause.CHECK_NOT_RUN || task.failureCause == FailureCause.RESULT_NOT_SAVED) -> ChecksDetail(Badge("끝나지 않음", "warning"), "검증을 끝내지 못했습니다.")
+                attempt.isReusableFor(task) && task.status == TaskStatus.CANCELED -> ChecksDetail(Badge("실행 안 함", "plain"), "취소해 검증을 끝내지 않았습니다.")
+                else -> ChecksDetail(Badge("알 수 없음", "plain"), "검증했는지 알 수 없습니다. 기록을 남기기 전의 작업입니다.")
+            }
+        }
+
+        private fun of(verification: Verification, times: Times): ChecksDetail {
+            val checks: List<CheckRecord> = verification.checks
+            val at: Moment = times.moment(verification.verifiedAt)
+            val changed: String = if (verification.changedFiles == 0) "바뀐 파일은 없습니다." else "바뀐 파일은 ${verification.changedFiles}개입니다."
+            fun count(outcome: CheckOutcome): Int = checks.count { it.outcome == outcome }
+            fun detail(badge: Badge, summary: String, notes: List<String> = emptyList(), ran: Boolean = false) = ChecksDetail(badge, summary, notes, checks.map { CheckRow.of(it) }, at, ran = ran)
+            val passed: List<CheckRecord> = checks.filter { it.outcome == CheckOutcome.PASSED }
+            val left: String = count(CheckOutcome.NOT_RUN).let { if (it == 0) "" else " ${it}개는 실행하지 않았습니다." }
+            return when {
+                verification.skip == CheckSkip.NONE_CONFIGURED -> detail(NOT_RUN, "프로젝트에 검증 명령이 없어 하나도 실행하지 않았습니다. $changed")
+                verification.skip == CheckSkip.NO_MATCH -> detail(NOT_RUN, "바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 없어 하나도 실행하지 않았습니다.")
+                verification.skip == CheckSkip.NO_CHANGES -> detail(Badge("실행 안 함", "plain"), "바뀐 파일이 없어 실행한 검증이 없습니다.")
+                count(CheckOutcome.FAILED) > 0 -> detail(Badge("실패", "critical"), "검증 ${checks.size}개 가운데 하나가 실패했습니다.$left $changed", ran = true)
+                count(CheckOutcome.NOT_RUN) > 0 -> detail(Badge("끝나지 않음", "warning"), "검증 ${checks.size}개를 끝까지 실행하지 못했습니다.$left $changed", ran = passed.isNotEmpty())
+                passed.isEmpty() -> detail(NOT_RUN, "검증을 실행할 폴더가 지워져 하나도 실행하지 않았습니다. $changed")
+                // 통과했어도 코드가 맞는지는 아무것도 말해 주지 않는다.
+                passed.all { CheckCommands.runsNoCode(it.command) } -> detail(Badge("파일만 확인", "warning"), "${passed.size}개를 실행해 모두 통과했습니다. $changed", notesOf(passed.map { it.command }), ran = true)
+                else -> detail(PASSED, "${passed.size}개를 실행해 모두 통과했습니다. $changed", notesOf(passed.map { it.command }), ran = true)
+            }
+        }
+
+        private fun notesOf(commands: List<String>): List<String> {
+            val trivial: List<String> = commands.filter { CheckCommands.runsNoCode(it) }.distinct()
+            return when {
+                trivial.isEmpty() -> emptyList()
+                trivial.size == commands.distinct().size -> listOf("파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다.")
+                else -> trivial.map { "$it: 파일이 있는지만 봅니다." }
+            }
+        }
+
+        private val PASSED = Badge("통과", "good")
+        private val NOT_RUN = Badge("실행 안 함", "warning")
+    }
+}
+
+// PR에 들어 있는 것을 만든 시도. 아직 push한 것이 없으면 마지막 시도다.
+private class AttemptChoice(
+    val attempt: AttemptRecord,
+    // 뒤에 다른 시도가 있으면 그것이 왜 여기에 없는지.
+    val later: String?,
+) {
+    companion object {
+        fun of(detail: TaskDetail): AttemptChoice? {
+            val task: Task = detail.history.task
+            fun fixOf(attempt: AttemptRecord): TaskFix? = detail.fixes.find { it.number == attempt.fixNumber }
+            // 병합 전 리뷰는 PR을 고치지 않는다.
+            val attempts: List<AttemptRecord> = detail.history.attempts.filter { fixOf(it)?.cause !is FixCause.MergeReview }
+            val pushed: AttemptRecord? = attempts.lastOrNull { attempt ->
+                attempt.status == AttemptStatus.SUCCEEDED && !attempt.rejected &&
+                    if (attempt.fixNumber == 0) detail.pullRequest != null || task.status == TaskStatus.PUSHED else fixOf(attempt)?.result == FixResult.PUSHED
+            }
+            val last: AttemptRecord = attempts.lastOrNull() ?: return null
+            if (pushed == null || pushed.id == last.id) return AttemptChoice(last, null)
+            val working: Boolean = last.fixNumber == task.fixNumber && !task.status.isEnded && detail.end == null && fixOf(last)?.result == null
+            return AttemptChoice(pushed, if (working) "지금 하는 고치기는 아직 PR에 들어 있지 않습니다." else "그 뒤의 고치기는 PR에 더하지 않았습니다.")
+        }
+    }
+}

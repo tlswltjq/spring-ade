@@ -114,6 +114,8 @@ class ProjectIssuePage(
     val issueHref: String,
     val failure: String?,
     val taskForm: TaskWorkForm,
+    // 고친 것을 ADE가 확인할 명령. 아직 모르면 없고, 하나도 정하지 않았으면 비어 있다.
+    val checks: List<CheckFact>?,
     // 분석을 맡을 에이전트가 없으면 없다.
     val analysisForm: AnalysisWorkForm?,
     val tasks: ProjectTaskTable,
@@ -144,6 +146,7 @@ class ProjectIssuePage(
                     unsent = input.task != null,
                     key = input.key,
                 ),
+                checks = found.checks?.map { CheckFact(it.command, placeOf(it)) },
                 analysisForm = if (found.analysisReadiness.agents.isEmpty() && input.analyst == null) null
                 else AnalysisWorkForm(blockedOf(found, found.analysisReadiness, "분석"), agentsOf(found.analysisReadiness, input.analyst), unsent = input.analyst != null, input.key),
                 // 제목은 화면의 맨 위에 있다.

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*@thymesVar id="task" type="com.ade.api.ui.TaskDetailPage"*/-->
+<!--/* 누가 무엇을 확인했는지. 지금 있는 곳(Progress)과 달리 확인하지 않은 것도 말한다. */-->
+<section th:fragment="section(task)" th:if="${task.evidence != null}" aria-labelledby="evidence">
+  <h2 id="evidence">근거</h2>
+  <ol class="evidence">
+    <li th:each="row : ${task.evidence.rows}" th:id="|evidence-${row.key}|" th:class="${row.todo} ? 'todo'">
+      <h3 th:text="${row.label}">ADE의 검증</h3>
+      <div>
+        <p class="state"><span class="badge" th:classappend="|tone-${row.badge.tone}|" th:text="${row.badge.label}">통과</span> <time class="muted" th:if="${row.at != null}" th:title="${row.at.full}" th:text="${row.at.text}">3분 전</time></p>
+        <p th:text="${row.summary}">2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다.</p>
+        <p class="sub" th:each="note : ${row.notes}" th:text="${note}">파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다.</p>
+        <p th:if="${row.link != null}"><a th:if="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" target="_blank" rel="noreferrer" th:text="${row.link.label}">되돌리는 PR #9</a><a th:unless="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" th:text="${row.link.label}">마지막 말 보기</a></p>
+        <details th:unless="${row.runs.isEmpty()}" th:id="|evidence-${row.key}-runs|" th:open="${row.opensRuns}">
+          <summary th:id="|evidence-${row.key}-runs-summary|" th:text="|명령 ${row.runs.size()}개|">명령 2개</summary>
+          <ul th:replace="~{ui/evidence :: runs(${row.runs})}"></ul>
+        </details>
+        <details th:if="${row.report != null}" th:id="|evidence-${row.key}-report|">
+          <summary th:id="|evidence-${row.key}-report-summary|">리뷰한 글</summary>
+          <th:block th:replace="~{ui/markdown :: text(${row.report}, |evidence-${row.key}-report-text|, false)}"></th:block>
+        </details>
+      </div>
+    </li>
+  </ol>
+  <p class="muted">검증과 CI가 통과해도 이슈의 요구를 모두 채웠다는 뜻은 아닙니다.<th:block th:if="${task.goalHref != null}"> 요구를 채웠는지는 <a id="evidence-goal" th:href="${task.goalHref}">목표의 완료 조건</a>에서 봅니다.</th:block></p>
+</section>
+
+<!--/* 시도 하나의 검증. checks는 ChecksDetail이다. */-->
+<div class="checks" th:fragment="checks(checks)">
+  <p><span class="badge" th:classappend="|tone-${checks.badge.tone}|" th:text="${checks.badge.label}">통과</span> <span th:text="${checks.summary}">2개를 실행해 모두 통과했습니다.</span></p>
+  <p class="sub" th:each="note : ${checks.notes}" th:text="${note}">파일이 있는지만 봅니다.</p>
+  <th:block th:unless="${checks.runs.isEmpty()}"><ul th:replace="~{ui/evidence :: runs(${checks.runs})}"></ul></th:block>
+</div>
+
+<ul class="commands" th:fragment="runs(runs)">
+  <li th:each="run : ${runs}"><code th:text="${run.command}">./gradlew unitTest</code> <span class="muted" th:text="${run.place}">auth</span> <span class="badge small" th:classappend="|tone-${run.badge.tone}|" th:text="${run.badge.label}">통과</span></li>
+</ul>
+</body>
+</html>

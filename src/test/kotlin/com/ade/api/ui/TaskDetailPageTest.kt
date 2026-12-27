@@ -54,7 +54,7 @@ class TaskDetailPageTest(
         attempt("att_4", 4, "SUCCEEDED", fix = 1)
         jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm1', 1000, 0, 0, 0, 1.5), ('att_2', 'm1', 1, 2, 3, 4, 0.004), ('att_2', 'm2', 0, 0, 0, 0, null)").update()
         jdbcClient.sql("insert into task_attempt_quota values ('att_2', 'five_hour', 0.41, 0.43, 'allowed', utc_timestamp(6) + interval 150 minute, 'claude-main', utc_timestamp(6))").update()
-        jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', './gradlew unitTest')").update()
+        jdbcClient.sql("insert into task_attempt_check (attempt_id, check_order, directory, command) values ('att_2', 0, 'auth', './gradlew unitTest')").update()
 
         val page: Page = client.get("/ui/tasks/tsk_1")
 
@@ -71,7 +71,7 @@ class TaskDetailPageTest(
         assertFalse("<script>alert" in page.html)
         assertEquals("5-hour limit 41% → 43%, 2시간 뒤 초기화", page.line("5-hour"))
         assertEquals("m2 0 0 0 0 —", page.line("m2"))
-        assertEquals("auth: ./gradlew unitTest", page.line("auth"))
+        assertEquals("./gradlew unitTest auth 통과", page.line("./gradlew"))
         // 끝난 작업에는 버튼이 없다.
         assertFalse("<button" in page.html)
     }
@@ -223,7 +223,7 @@ class TaskDetailPageTest(
 
         // 검증까지 통과했는데 실패했으면 push하거나 PR을 열다 실패했다.
         jdbcClient.sql("update task_attempt set rejected = false, check_failure = null").update()
-        jdbcClient.sql("insert into task_attempt_check values ('att_1', 0, '.', './gradlew test')").update()
+        jdbcClient.sql("insert into task_attempt_check (attempt_id, check_order, directory, command) values ('att_1', 0, '.', './gradlew test')").update()
         assertEquals(listOf("Checks Passed", "[PR Failed]", "Merge"), steps(client.get("/ui/tasks/tsk_1")).takeLast(3))
 
         // PR을 고치는 시도는 처음 맡은 일의 시도로 세지 않는다.
