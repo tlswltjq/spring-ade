@@ -5,6 +5,8 @@ import com.ade.domain.AgentNotRegisteredException
 import com.ade.domain.AgentNotSuitableException
 import com.ade.domain.AgentReader
 import com.ade.domain.RegisteredAgent
+import com.ade.domain.TaskId
+import com.ade.domain.TaskReader
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -35,6 +37,7 @@ class AgentApiTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val agentReader: AgentReader,
+    @param:Autowired private val taskReader: TaskReader,
 ) {
     private val http: HttpClient = HttpClient.newHttpClient()
     private val json = ObjectMapper()
@@ -235,6 +238,23 @@ class AgentApiTest(
         assertProblem(send("c", coder("None!")), 400, "ADE-009")
         assertProblem(send("analyst", ANALYST.dropLast(1) + ""","fallback":"c"}"""), 422, "ADE-030")
         assertEquals("1", json.readTree(get("/agents/c").body()).single()["version"].toString())
+    }
+
+    @Test
+    @DisplayName("코드를 고치는 에이전트는 읽기만 하는 에이전트에 이을 수 없다. 이은 뒤에 도구를 빼면 실행할 때 건너뛴다")
+    fun rejectsReadOnlyFallback() {
+        fun body(tools: String, fallback: String? = null) = """{"model":"m1","resources":["claude-main"],"allowedTools":[$tools],"fallback":${fallback?.let { "\"$it\"" }}}"""
+        put("reader", body("\"Read\",\"Bash(git diff *)\""))
+        put("c", CODER)
+        assertProblem(send("a", body("\"Edit\"", "reader")), 422, "ADE-030")
+        assertEquals("reader", put("other-reader", body("\"Read\"", "reader"))["fallback"].asString())
+        put("b", body("\"Edit\"", "c"))
+        put("a", body("\"Edit\"", "b"))
+
+        val id = TaskId(json.readTree(submit("""{"repo":"octo/sample","issue":1,"agent":"a"}""").body())["id"].asString())
+        put("b", body("\"Read\"", "c"))
+        assertEquals(listOf("a", "c"), agentReader.findAllFor(taskReader.read(id)).map { it.profile.name })
+        assertProblem(submit("""{"repo":"octo/sample","issue":2,"agent":"b"}"""), 422, "ADE-019")
     }
 
     @Test

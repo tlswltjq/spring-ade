@@ -509,6 +509,24 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("맡은 에이전트에서 도구를 빼 실패했으면 다시 시키거나 이슈를 버리기 전에 묻고, 도구를 되돌리면 그 작업을 이어 간다")
+    fun asksWhenAuthorLosesTools() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        fail(101, "RESOURCE_SETTING")
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.AGENT.question, openQuestion())
+        assertEquals("FAILED OPEN", "${statusOf(101)} ${issues().single().status}")
+
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        stepUntilWaiting()
+        assertEquals("ACTIVE 1", describe())
+        assertEquals("QUEUED", statusOf(101))
+    }
+
+    @Test
     @DisplayName("사람이 나눈 이슈를 먼저 맡겼으면 그 작업을 삼고 새로 만들지 않는다")
     fun adoptsTaskOfPerson() {
         stepUntilWaiting()

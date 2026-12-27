@@ -47,6 +47,8 @@ class ProjectSetup(
     // 고를 수 있는 에이전트의 이름.
     val taskAgents: List<String>,
     val analysisAgents: List<String>,
+    // 병합 전 리뷰를 맡을 수 있는 것. 읽기만 하는 에이전트도 있다.
+    val reviewAgents: List<String>,
 )
 
 // 저장할 수 없는 설정이다. reason을 사람에게 그대로 보여 준다.
