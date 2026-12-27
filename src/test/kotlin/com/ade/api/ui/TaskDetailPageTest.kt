@@ -178,6 +178,8 @@ class TaskDetailPageTest(
         insert("tsk_3", 3, "QUEUED", after = "tsk_2")
         val asked: Page = client.get("/ui/tasks/tsk_3")
         assertEquals("앞의 작업(#1)이 답을 기다립니다 /ui/tasks/tsk_1", "${asked.line("앞의 작업(#1)")} ${asked.href("stopped-by")}")
+        assertTrue("PR이 병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다." in asked.text, asked.text)
+        assertTrue("PR이 병합되면 스스로 시작합니다." in client.get("/ui/tasks/tsk_2").text)
 
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패' where id = 'tsk_1'").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()

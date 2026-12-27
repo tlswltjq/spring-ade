@@ -629,10 +629,13 @@ class ProjectPageTest(
         jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
         assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
 
+        val pushed: String = projects.insertTask(project, "PUSHED", issue = 3)
+        assertTrue("PR을 열지 못하고 있습니다" in show(pushed).text && "지금 할 일은 없습니다." !in show(pushed).text, show(pushed).text)
+
         // 병합한 뒤의 실패는 되돌리는 PR로 이어진다. GitHub에서 다시 읽기 전이라 PR이 아직 열려 있어도 병합한 것이다.
         jdbcClient.sql("update project set state = 'READY', blocked_reason = null where id = ?").param(project.id.value).update()
         jdbcClient.sql("update auto_merge set status = 'MERGED', reason = null, after_status = 'WATCHING'").update()
-        assertTrue("PR이 병합되어 끝났습니다" in show(opened).text, show(opened).text)
+        assertTrue("PR이 병합되어 끝났습니다" in show(opened).text && "In review" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/${project.repository.name}/pull/9'").update()
         assertEquals("https://github.com/${project.repository.name}/pull/9", show(opened).href("review"))
         jdbcClient.sql("update auto_merge set revert_url = null, revert_failure = '충돌해 되돌리지 못했습니다.'").update()

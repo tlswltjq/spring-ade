@@ -7,9 +7,9 @@ let running = false;
 
 // 글을 골라 복사하려는 중이다. 또는 버튼을 누르려는 중이다. 이때 바꾸면 "취소"를 누르려던 자리에 "다시 맡기기"가 올 수 있다.
 // 칸을 고르거나 고친 뒤에도 바꾸지 않는다. 적은 것이 사라진다(hasChanged는 form.js에 있다).
-// link는 새 tab에서 연 뒤에도 초점이 남아, 초점으로는 보지 않는다. 손가락으로 누르는 기기에서는 누른 뒤에도 :hover가 남는다.
+// 누르다 만 버튼에도 초점이 남으므로 keyboard로 고른 것(:focus-visible)만 본다. link는 새 tab에서 연 뒤에도 초점이 남아, 초점으로는 보지 않는다. 손가락으로 누르는 기기에서는 누른 뒤에도 :hover가 남는다.
 const HOVER = matchMedia('(hover: hover)').matches ? ':hover, ' : '';
-const PRESSING = `main button:is(${HOVER}:focus, :active), main .button:is(${HOVER}:active), main :is(input, textarea, select):focus`;
+const PRESSING = `main button:is(${HOVER}:focus-visible, :active), main .button:is(${HOVER}:active), main :is(input, textarea, select):focus`;
 const busy = () =>
   !document.getSelection().isCollapsed ||
   document.querySelector(PRESSING) !== null ||
@@ -62,21 +62,30 @@ function replace(current, next) {
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
 
-// 지금 보이는 것부터 아래로, 바꾼 뒤에도 있고 서로의 순서가 그대로인 것 가운데 첫 번째. 다른 자리로 옮겨 간 줄을 따라가면 화면이 튄다.
+// 지금 보이는 것부터 아래로, 바꾼 뒤에도 제자리에 있는 것 가운데 첫 번째. 다른 자리로 옮겨 간 줄을 따라가면 화면이 튄다.
 function anchorOf(current, next) {
   const places = new Map([...next.querySelectorAll('[id]')].map((it, index) => [it.id, index]));
-  const shown = [...current.querySelectorAll('[id]')].filter(it => places.has(it.id) && it.getBoundingClientRect().bottom > 0);
+  const kept = unmoved([...current.querySelectorAll('[id]')].filter(it => places.has(it.id)), it => places.get(it.id));
+  const shown = kept.filter(it => it.getBoundingClientRect().bottom > 0);
   // 위로 넘어간 것은 안에 id가 있는 것이 없을 때만 본다. 긴 묶음의 시작은 읽던 곳이 아니다.
-  const candidates = shown.filter(it => it.getBoundingClientRect().top >= 0 || !shown.some(other => other !== it && it.contains(other)));
-  // 뒤에서부터, 그것으로 시작해 순서가 그대로인 것이 가장 많이 이어지는 것을 찾는다.
+  return shown.find(it => it.getBoundingClientRect().top >= 0 || !shown.some(other => other !== it && it.contains(other)));
+}
+
+// 서로의 순서가 그대로인 것을 가장 많이 남긴다. 빠진 것이 자리를 옮긴 것이다. 보이지 않는 위쪽까지 함께 보아야 맨 위로 올라간 줄을 알 수 있다.
+function unmoved(items, placeOf) {
   const lengths = [];
-  for (let i = candidates.length - 1; i >= 0; i--) {
+  for (let i = items.length - 1; i >= 0; i--) {
     lengths[i] = 1;
-    for (let j = i + 1; j < candidates.length; j++) {
-      if (places.get(candidates[j].id) > places.get(candidates[i].id)) lengths[i] = Math.max(lengths[i], lengths[j] + 1);
-    }
+    for (let j = i + 1; j < items.length; j++) if (placeOf(items[j]) > placeOf(items[i])) lengths[i] = Math.max(lengths[i], lengths[j] + 1);
   }
-  return candidates[lengths.indexOf(Math.max(...lengths))];
+  let left = Math.max(...lengths);
+  let last = -1;
+  return items.filter((it, index) => {
+    if (lengths[index] !== left || placeOf(it) < last) return false;
+    last = placeOf(it);
+    left--;
+    return true;
+  });
 }
 
 // 로그인이 있는 서버의 form에는 CSRF token이 숨어 있다. 같은 token이라도 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
