@@ -130,9 +130,46 @@ class PullRequestWriter {
     }
 
     // 어디에서 답했든 질문을 단 곳에 남긴다.
-    fun inquiryAnswered(inquiry: Inquiry): String {
+    fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
+
+    private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
-        return "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${quote(listOfNotNull(answer.option?.let { "$it." }, answer.text).joinToString(" "))}"
+        return quote(listOfNotNull(answer.option?.let { "$it." }, answer.text).joinToString(" "))
+    }
+
+    // 답을 받지 않은 댓글에 단다. answers가 시킨 것에 답한 것으로 보지 않게 다르게 적는다.
+    fun answerRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)의 답을 받지 않았다. $reason"
+
+    // 답을 받지 않은 이유. 받았으면 부르지 않는다.
+    fun answerRefusal(remark: InquiryRemark): String = when (remark) {
+        is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
+        is InquiryRemark.Closed -> with(remark.inquiry) {
+            if (answer == null) "${id.label}은 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+        }
+        is InquiryRemark.Unusable -> with(remark.inquiry) {
+            when (remark.problem) {
+                AnswerProblem.EMPTY -> "답이 비어 있다. ${howToAnswer(this)}"
+                AnswerProblem.NO_SUCH_OPTION -> "${id.label}의 선택지는 1번부터 ${content.options.size}번까지다. ${howToAnswer(this)}"
+                AnswerProblem.TOO_LONG -> "답은 ${InquiryAnswer.MAX_LENGTH}자까지다. 줄여서 새로 쓴다."
+            }
+        }
+        is InquiryRemark.NotHere -> listOfNotNull("그 번호의 질문이 여기에 없다.", openQuestions(remark.open)).joinToString(" ")
+        is InquiryRemark.Unclear -> listOfNotNull("어느 질문의 답인지 알 수 없다.", openQuestions(remark.open)).joinToString(" ")
+    }
+
+    // 답을 기다리는 곳에 답이 아닌 것을 시킨 댓글에 단다. PR에 시킨 것은 뒤에 하므로(ReviewFixStarter) answers가 답한 것으로 보지 않게 적는다.
+    fun answerNeeded(comment: PostedComment, open: List<Inquiry>): String =
+        "[댓글](${comment.remark.url})은 질문의 답으로 받지 않았다. ${openQuestions(open)}\n\n" +
+            if (comment.isPullRequest) "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
+
+    private fun openQuestions(open: List<Inquiry>): String? {
+        val first: Inquiry = open.firstOrNull() ?: return null
+        return "여기에서 답을 기다리는 질문은 ${open.joinToString(", ") { it.id.label }}이다. ${howToAnswer(first)}"
+    }
+
+    private fun howToAnswer(inquiry: Inquiry): String {
+        val label: String = inquiry.id.label
+        return if (inquiry.content.options.isEmpty()) "`/ade $label`에 이어서 답을 적어 새로 쓴다." else "`/ade $label ${inquiry.content.recommended ?: 1}`처럼 번호를 적거나 `/ade $label`에 이어서 하고 싶은 말을 적어 새로 쓴다."
     }
 
     // 화면은 서버를 켠 컴퓨터에서만 열린다. 밖에서도 결과를 볼 수 있게 모두 적는다.

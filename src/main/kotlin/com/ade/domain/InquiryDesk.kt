@@ -60,10 +60,8 @@ class InquiryDesk(
     @Transactional
     fun withdraw(subject: InquirySubject) = inquiryRepository.withdraw(subject, Instant.now(clock))
 
-    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer = when (choice) {
-        is InquiryChoice.Option -> InquiryAnswer(inquiry.content.options.getOrNull(choice.number - 1) ?: throw InquiryOptionNotFoundException(), choice.number, by, Instant.now(clock))
-        is InquiryChoice.Text -> InquiryAnswer(choice.text.trim(), option = null, by, Instant.now(clock))
-    }
+    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?) =
+        InquiryAnswer(inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException(), (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
 
     private fun reply(inquiry: Inquiry, body: String) {
         if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, body, Instant.now(clock)))
