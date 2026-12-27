@@ -569,6 +569,27 @@ summary.button::-webkit-details-marker { display: none; }
 .flow .note { font-size: 13px; color: var(--muted); }
 .flow [aria-current] .note { font-weight: 580; color: var(--text); }
 .flow .todo .badge { color: var(--muted); background: none; }
+
+/* 누가 무엇을 확인했는지. 한 줄에 하나씩, 일어난 순서다. */
+.evidence { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 11px; }
+.evidence > li { display: grid; gap: 4px 16px; padding: 14px 18px; }
+.evidence > li + li { border-top: 1px solid var(--line); }
+.evidence h3 { margin: 0; font-size: 14px; line-height: 24px; }
+.evidence p { margin: 0 0 4px; }
+.evidence .state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.evidence .state .muted { font-size: 13px; }
+.evidence .sub, .checks .sub { color: var(--sub); font-size: 13px; }
+.evidence code, .checks code { overflow-wrap: anywhere; }
+.evidence details { margin-top: 6px; }
+.evidence details pre { margin-top: 8px; }
+.evidence .commands, .checks .commands { margin: 4px 0 0; }
+.evidence > .todo { padding-block: 10px; color: var(--muted); }
+.evidence .todo h3 { font-weight: 400; }
+.evidence .todo .badge { color: var(--muted); background: none; }
+.evidence .todo div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.evidence .todo p { margin: 0; }
+.evidence + p { margin-top: 10px; font-size: 13px; }
+@container (min-width: 620px) { .evidence > li { grid-template-columns: 9em minmax(0, 1fr); } }
 @container (min-width: 620px) {
   .flow { flex-wrap: nowrap; gap: 0; }
   .flow li { flex: 1; flex-wrap: wrap; align-content: flex-start; gap: 4px 0; padding-right: 8px; }

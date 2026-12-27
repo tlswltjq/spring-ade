@@ -5,6 +5,7 @@ import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeConflict
+import com.ade.domain.PushedCommit
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -31,6 +32,8 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -72,7 +75,7 @@ class GitWorkspaceManagerTest(
                     barrier.await()
                     repeat(3) { round ->
                         manager.prepare(task).directory.resolve("file.txt").writeText("$number $round")
-                        assertTrue(manager.push(task, "commit"))
+                        assertNotNull(manager.push(task, "commit"))
                         manager.remove(task)
                     }
                 }
@@ -161,7 +164,7 @@ class GitWorkspaceManagerTest(
 
         assertEquals("고친 내용", second.directory.resolve("file.txt").readText())
         assertEquals(" M file.txt\n?? new.txt\n", git.run(second.directory, "--git-dir=${second.gitDirectory}", "--work-tree=${second.directory}", "status", "--porcelain"))
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
         assertEquals("file.txt\nnew.txt", git.run(origin, "diff", "--name-only", "develop", task.branchName).trim())
 
         commit("develop이 앞서갔다")
@@ -199,7 +202,7 @@ class GitWorkspaceManagerTest(
 
         assertEquals("새 파일", kept.directory.resolve("new.txt").readText())
         assertEquals("?? new.txt\n", git.run(kept.directory, "--git-dir=${kept.gitDirectory}", "--work-tree=${kept.directory}", "status", "--porcelain"))
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
         // 앞서간 것을 되돌리지 않는다.
         assertEquals("new.txt", git.run(origin, "diff", "--name-only", "develop...${task.branchName}").trim())
     }
@@ -322,7 +325,7 @@ class GitWorkspaceManagerTest(
     fun pushesChanges() {
         val task: Task = task("tsk_1")
         val directory: Path = manager.prepare(task).directory
-        assertFalse(manager.push(task, "바꾼 것이 없다"))
+        assertNull(manager.push(task, "바꾼 것이 없다"))
         assertEquals("", git.run(origin, "branch", "--list", task.branchName))
 
         val marker: Path = temp.resolve("ran")
@@ -344,7 +347,7 @@ class GitWorkspaceManagerTest(
         git.run(clone, "config", "core.hooksPath", ".githooks")
         git.run(clone, "config", "url.file:///nowhere/.insteadOf", temp.resolve("remote").toUri().toString())
 
-        assertTrue(manager.push(task, "이슈 #1 작업"))
+        assertNotNull(manager.push(task, "이슈 #1 작업"))
 
         assertEquals("이슈 #1 작업|spring-ade|spring-ade", git.run(origin, "log", "-1", "--format=%s|%an|%cn", task.branchName).trim())
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
@@ -366,7 +369,7 @@ class GitWorkspaceManagerTest(
         assertTrue(manager.exists(task))
 
         Files.delete(directory.resolve("new.txt"))
-        assertTrue(manager.push(task, "다시"))
+        assertNotNull(manager.push(task, "다시"))
 
         assertEquals("다시", git.run(origin, "log", "-1", "--format=%s", task.branchName).trim())
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
@@ -392,7 +395,7 @@ class GitWorkspaceManagerTest(
         assertEquals("", agentGit("status", "--porcelain"))
 
         workspace.directory.resolve("file.txt").writeText("고쳤다")
-        assertTrue(manager.push(task, "CI를 고친다", fix))
+        assertNotNull(manager.push(task, "CI를 고친다", fix))
 
         assertEquals(fix.headCommit, git.run(origin, "rev-parse", "${task.branchName}^").trim())
         assertEquals("CI를 고친다", git.run(origin, "log", "-1", "--format=%s", task.branchName).trim())
@@ -406,24 +409,26 @@ class GitWorkspaceManagerTest(
         val task: Task = openPullRequest()
         val fix: TaskFix = fixOf(task)
         manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
-        assertFalse(manager.isPushed(task, fix))
+        assertNull(manager.findPushed(task, fix))
         manager.push(task, "처음", fix)
         val pushed: String = git.run(origin, "rev-parse", task.branchName)
 
-        assertTrue(manager.push(task, "다시", fix))
+        assertNotNull(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", task.branchName))
 
         // 그 뒤에 사람이 commit을 더했어도 이미 push한 것을 안다.
         commitTo(task.branchName, "person.txt", "사람")
-        assertTrue(manager.isPushed(task, fix))
-        assertTrue(manager.push(task, "다시", fix))
+        val found: PushedCommit = checkNotNull(manager.findPushed(task, fix))
+        assertEquals(pushed.trim(), found.id)
+        assertTrue(Duration.between(found.at, Instant.now()).abs() < Duration.ofMinutes(5), found.at.toString())
+        assertNotNull(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", "${task.branchName}~1"))
 
         // branch를 지웠으면 모른다. 저장소를 받지 못한 것은 모르는 것과 다르다.
         git.run(origin, "branch", "-D", task.branchName)
-        assertFalse(manager.isPushed(task, fix))
+        assertNull(manager.findPushed(task, fix))
         Files.move(origin, origin.resolveSibling("moved.git"))
-        assertThrows(TaskPreparationException::class.java) { manager.isPushed(task, fix) }
+        assertThrows(TaskPreparationException::class.java) { manager.findPushed(task, fix) }
         Files.move(origin.resolveSibling("moved.git"), origin)
         git.run(origin, "branch", task.branchName, pushed.trim())
 
@@ -497,7 +502,7 @@ class GitWorkspaceManagerTest(
         assertEquals("M file.txt", agentGit("status", "--porcelain"))
         // 기준 branch만 바꾼 파일은 이 PR의 변경이 아니다.
         assertEquals(listOf("file.txt", "person.txt"), manager.changedFiles(task))
-        assertTrue(manager.push(task, "충돌을 푼다", fix))
+        assertNotNull(manager.push(task, "충돌을 푼다", fix))
 
         assertEquals("${fix.headCommit} ${git.run(origin, "rev-parse", "develop").trim()}", git.run(origin, "log", "-1", "--format=%P", task.branchName).trim())
         assertEquals("file.txt\nperson.txt", git.run(origin, "diff", "--name-only", "develop", task.branchName).trim())
@@ -507,8 +512,8 @@ class GitWorkspaceManagerTest(
 
         // push한 뒤 저장하기 전에 서버가 멈췄어도 commit이 늘지 않는다.
         val pushed: String = git.run(origin, "rev-parse", task.branchName)
-        assertTrue(manager.isPushed(task, fix))
-        assertTrue(manager.push(task, "다시", fix))
+        assertNotNull(manager.findPushed(task, fix))
+        assertNotNull(manager.push(task, "다시", fix))
         assertEquals(pushed, git.run(origin, "rev-parse", task.branchName))
 
         manager.remove(task)
@@ -524,7 +529,7 @@ class GitWorkspaceManagerTest(
         val workspace: Workspace = manager.prepare(task, fix)
 
         assertEquals(emptyList<String>(), manager.changedFiles(task))
-        assertFalse(manager.push(task, "답만 했다", fix))
+        assertNull(manager.push(task, "답만 했다", fix))
         assertEquals(fix.headCommit, git.run(origin, "rev-parse", task.branchName).trim())
 
         workspace.directory.resolve("file.txt").writeText("둘 다")
@@ -533,7 +538,7 @@ class GitWorkspaceManagerTest(
         assertThrows(GitHubUnavailableException::class.java) { manager.push(task, "충돌을 푼다", fix) }
         Files.delete(lock)
         assertEquals(listOf("file.txt"), manager.changedFiles(task))
-        assertTrue(manager.push(task, "충돌을 푼다", fix))
+        assertNotNull(manager.push(task, "충돌을 푼다", fix))
     }
 
     @Test
@@ -570,7 +575,7 @@ class GitWorkspaceManagerTest(
         val moved: Workspace = manager.prepare(task, fix, keepChanges = true)
         assertTrue("develop이 또 앞서갔다" in moved.directory.resolve("file.txt").readText())
         moved.directory.resolve("file.txt").writeText("셋 다")
-        assertTrue(manager.push(task, "충돌을 푼다", fix))
+        assertNotNull(manager.push(task, "충돌을 푼다", fix))
         assertEquals("jar", git.run(origin, "show", "${task.branchName}:kept.jar"))
 
         // 그사이 사람이 commit을 더했으면 덮어쓰지 않는다.
@@ -598,7 +603,7 @@ class GitWorkspaceManagerTest(
         workspace.directory.resolve("moved.txt").writeText("PR")
         Files.delete(workspace.directory.resolve("file.txt"))
         assertEquals(setOf("file.txt", "moved.txt"), manager.changedFiles(task).toSet())
-        assertTrue(manager.push(task, "충돌을 푼다", fix))
+        assertNotNull(manager.push(task, "충돌을 푼다", fix))
         assertEquals("moved.txt", git.run(origin, "diff", "--name-only", "develop", task.branchName).trim())
     }
 
@@ -664,7 +669,7 @@ class GitWorkspaceManagerTest(
         val fix: TaskFix = reviewOf(task)
         manager.prepare(task, fix).directory.resolve("file.txt").writeText("develop이 앞서갔다")
 
-        assertTrue(manager.push(task, "충돌을 푼다", fix))
+        assertNotNull(manager.push(task, "충돌을 푼다", fix))
 
         assertEquals("", git.run(origin, "diff", "--name-only", "develop", task.branchName))
         assertEquals(fix.headCommit, git.run(origin, "rev-parse", "${task.branchName}^1").trim())
@@ -709,7 +714,7 @@ class GitWorkspaceManagerTest(
         assertTrue(workspace.leavesConflict)
         assertEquals(null, manager.findConflict(task))
         directory.resolve("file.txt").writeText("고쳤다")
-        assertTrue(manager.push(task, "고친다", fix))
+        assertNotNull(manager.push(task, "고친다", fix))
         assertEquals("file.txt", git.run(origin, "diff", "--name-only", fix.headCommit, task.branchName).trim())
     }
 
@@ -781,7 +786,7 @@ class GitWorkspaceManagerTest(
         directory.resolve("other/x.txt").writeText("other")
         Files.createSymbolicLink(directory.resolve("dir"), Path.of("other"))
 
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
 
         assertEquals(
             listOf("dir", "file.txt", "image.png", "other/x.txt"),
@@ -852,7 +857,7 @@ class GitWorkspaceManagerTest(
 
         assertEquals(listOf("settings.local"), manager.changedFiles(task))
         manager.removeIgnoredFiles(task)
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
         assertEquals("새 파일\r\n", git.run(origin, "show", "${task.branchName}:settings.local"))
     }
 
@@ -887,7 +892,7 @@ class GitWorkspaceManagerTest(
         val directory: Path = manager.prepare(task).directory
         names.forEach { Files.delete(directory.resolve(it)) }
 
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
         assertFalse(git.run(origin, "ls-tree", "--name-only", task.branchName).contains("one.bin"))
     }
 
@@ -962,7 +967,7 @@ class GitWorkspaceManagerTest(
         manager.cleanUp()
 
         assertEquals(emptyList<Path>(), (locks + partial).filter { it.exists() })
-        assertTrue(manager.push(task, "메시지"))
+        assertNotNull(manager.push(task, "메시지"))
         assertTrue(manager.prepare(task("tsk_2")).directory.exists())
     }
 

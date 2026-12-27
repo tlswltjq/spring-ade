@@ -32,6 +32,16 @@
         <textarea id="task-instruction" name="instruction" rows="4" maxlength="4000" aria-describedby="task-instruction-hint" th:text="${page.taskForm.form.instruction}"></textarea>
         <p id="task-instruction-hint" class="hint">이슈의 내용과 함께 넘깁니다. 비우면 이슈의 내용대로 합니다. 4000자까지.</p>
       </div>
+      <th:block th:if="${page.checks != null}">
+        <p class="hint" id="task-checks" th:if="${page.checks.isEmpty()}">검증: 정해 둔 검증 명령이 없습니다. 고친 것을 확인하지 않은 채 PR을 엽니다.</p>
+        <details id="task-checks" th:unless="${page.checks.isEmpty()}">
+          <summary id="task-checks-summary" th:text="|검증 (${page.checks.size()})|">검증 (2)</summary>
+          <div>
+            <p class="hint">에이전트가 끝나면 바뀐 파일에 맞는 것을 ADE가 실행합니다. 맞는 것이 없으면 확인하지 않은 채 PR을 엽니다.</p>
+            <ul class="commands"><li th:each="check : ${page.checks}"><code th:text="${check.command}">./gradlew test</code> <span class="muted" th:text="${check.place}">저장소 전체</span></li></ul>
+          </div>
+        </details>
+      </th:block>
       <details id="task-more" th:open="${page.taskForm.detailed}">
         <summary id="task-more-summary">Options</summary>
         <div>
