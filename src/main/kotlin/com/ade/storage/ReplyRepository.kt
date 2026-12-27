@@ -18,12 +18,16 @@ class ReplyRepository(
         entityManager.flush()
     }
 
+    fun find(id: String): Reply? = replyJpaRepository.findById(id).orElse(null)?.let(::toReply)
+
     // since 뒤에 적었고 아직 달지 않은 것. 적은 차례대로다.
     fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findBySentAtIsNullAndCreatedAtAfterOrderByCreatedAt(since)
-        .map { Reply(it.replyId, RepositoryRef(it.repo, it.projectId?.let { id -> ProjectId(id) }), it.issueNumber, it.body, it.createdAt) }
+        .map(::toReply)
 
     fun markSent(id: String, sentAt: Instant) {
         replyJpaRepository.findById(id).orElseThrow().sentAt = sentAt
         entityManager.flush()
     }
+
+    private fun toReply(entity: ReplyEntity): Reply = Reply(entity.replyId, RepositoryRef(entity.repo, entity.projectId?.let { ProjectId(it) }), entity.issueNumber, entity.body, entity.createdAt)
 }
