@@ -6,6 +6,7 @@
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
   <h2>자동 병합</h2>
+  <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR 3을 병합한 뒤 기준 branch의 CI가 실패했습니다.</span> 고치거나 되돌린 뒤 다시 켭니다.</p>
   <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
   <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
   <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">에이전트 등록</a></p>
@@ -14,6 +15,48 @@
     <input type="hidden" name="version" th:value="${page.version}">
     <button id="on" class="primary">켜기</button> <span class="hint">이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</span>
   </form>
+
+  <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">켜 둔 동안 병합된 PR 10개 가운데 7개(70%)를 스스로 병합했습니다.</p>
+
+  <section id="held" th:unless="${page.held.isEmpty()}">
+    <h2>직접 볼 PR</h2>
+    <p class="muted">ADE가 병합하지 않고 넘긴 PR입니다.</p>
+    <table class="tasks">
+      <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">마지막 commit</th></tr></thead>
+      <tbody>
+        <tr th:each="row : ${page.held}">
+          <td class="what">
+            <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR ${row.number}|">PR 1</a>
+            <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
+            <a class="line" th:id="|${row.taskId}-revert|" th:if="${row.revertHref != null}" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a>
+            <details th:if="${row.report != null}"><summary>리뷰한 글</summary><pre class="prose" th:text="${row.report}">무엇이 달라졌는지</pre></details>
+          </td>
+          <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">이슈 #12</a></td>
+          <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="merged" th:unless="${page.merged.isEmpty()}">
+    <h2>스스로 병합한 PR</h2>
+    <p class="muted">읽지 않고 들어간 코드입니다. 새 것부터 30개까지 보여 줍니다.</p>
+    <table class="tasks">
+      <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">병합한 때</th></tr></thead>
+      <tbody>
+        <tr th:each="row : ${page.merged}">
+          <td class="what">
+            <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR ${row.number}|">PR 1</a>
+            <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
+            <a class="line" th:id="|${row.taskId}-revert|" th:if="${row.revertHref != null}" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a>
+            <details th:if="${row.report != null}"><summary>리뷰한 글</summary><pre class="prose" th:text="${row.report}">무엇이 달라졌는지</pre></details>
+          </td>
+          <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">이슈 #12</a></td>
+          <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
 
   <section>
     <h2>병합하는 차례</h2>

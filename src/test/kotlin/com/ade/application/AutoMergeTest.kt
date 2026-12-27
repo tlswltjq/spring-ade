@@ -5,6 +5,7 @@ import com.ade.FakeCheckRunner
 import com.ade.FakeCiRuns
 import com.ade.FakePullRequestComments
 import com.ade.FakePullRequests
+import com.ade.FakeRevertBranches
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
@@ -16,6 +17,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReader
 import com.ade.domain.AgentResult
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeResults
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
@@ -31,6 +33,7 @@ import com.ade.domain.ProjectNotFoundException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.RevertPush
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
@@ -38,6 +41,8 @@ import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.testAgent
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -80,6 +85,8 @@ class AutoMergeTest(
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val ciRuns: FakeCiRuns,
+    @param:Autowired private val revertBranches: FakeRevertBranches,
+    @param:Autowired private val getAutoMergeResults: GetAutoMergeResults,
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
@@ -107,6 +114,7 @@ class AutoMergeTest(
         workspaceManager.reset()
         pullRequests.reset()
         ciRuns.reset()
+        revertBranches.reset()
         comments.reset()
         listOf(AUTHOR, REVIEWER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
@@ -460,6 +468,104 @@ class AutoMergeTest(
         saveAutoMerge.execute(viewer, testProjects.create(viewer).id, policy(reviewer = null))
         assertEquals(2, agentReader.readVersions("merge-reviewer").size)
     }
+
+    @Test
+    @DisplayName("병합한 commit의 CI가 실패하면 자동 병합을 멈추고 되돌리는 PR을 하나만 연다. 사람이 다시 켜기 전에는 병합하지 않는다")
+    fun haltsAndReverts() {
+        val project: Project = turnOn()
+        val broken: TaskId = merge(project, issue = 1)
+        open(project, issue = 2)
+        // 연 답을 받지 못했다. 다음에는 새로 열지 않고 그 PR을 찾는다.
+        pullRequests.losesAnswer = true
+        ciRuns.status = { if (it == FakePullRequests.MERGE_COMMIT) CiStatus.FAILED else CiStatus.PASSED }
+        track(0)
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertEquals("false PR 1을 병합한 뒤 기준 branch의 CI가 실패했습니다.", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("FAILED", after(broken))
+        assertEquals(1, pullRequests.opened.size)
+        pullRequests.losesAnswer = false
+        track(3)
+        sendReplies.execute()
+
+        val branch = "ade/revert-${broken.value}"
+        assertEquals(setOf(branch), pullRequests.opened.keys)
+        assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted)
+        assertEquals(pullRequests.opened[branch], getTask.execute(broken, viewer).autoMerge?.revertUrl)
+        assertEquals(1, comments.written.count { "자동 병합을 멈췄다" in it && pullRequests.opened.getValue(branch) in it })
+        assertEquals(1, pullRequests.merged.size)
+        assertEquals(listOf("AUTO_MERGE_HALTED"), rows("select action from project_audit where project_id = '${project.id.value}' and action = 'AUTO_MERGE_HALTED'"))
+        val results: AutoMergeResults = getAutoMergeResults.execute(viewer, project.id)
+        assertEquals("1 1 1", with(results.counts) { "$merged $mergedByServer $failedAfter" })
+        assertTrue("무엇을 바꿨다." in results.merged.single().report.orEmpty())
+
+        save(project)
+        assertNull(getAutoMerge.execute(viewer, project.id).haltedReason)
+        track()
+        runNextTask.execute()
+        track()
+        // 가짜 GitHub는 늘 같은 commit으로 병합한다. 켠 뒤에는 다음 PR을 병합한다.
+        assertEquals(2, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("되돌릴 수 없으면 이유만 남기고 다시 하지 않는다. 사람이 이미 껐으면 멈춘 이유를 적지 않는다")
+    fun explainsFailedRevert() {
+        val project: Project = turnOn()
+        val task: TaskId = merge(project, issue = 1)
+        turnOffAutoMerge.execute(viewer, project.id)
+        revertBranches.result = RevertPush.Failed("그 뒤에 병합한 것과 충돌합니다(`a.txt`).")
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+        sendReplies.execute()
+
+        assertEquals(1, revertBranches.reverted.size)
+        assertEquals("그 뒤에 병합한 것과 충돌합니다(`a.txt`).", getTask.execute(task, viewer).autoMerge?.revertFailure)
+        assertEquals(1, comments.written.count { "되돌리는 PR은 만들지 못했다. 그 뒤에 병합한 것과 충돌합니다" in it })
+        assertNull(getAutoMerge.execute(viewer, project.id).haltedReason)
+    }
+
+    @Test
+    @DisplayName("병합한 뒤의 CI는 통과하거나 알 수 없게 될 때까지 본다. 방금 병합했으면 기준 branch의 CI가 시작되기를 기다린다")
+    fun watchesAfterMerge() {
+        val project: Project = turnOn()
+        val first: TaskId = merge(project, issue = 1)
+        fun merged(task: TaskId, minutesAgo: Int) = jdbcClient.sql("update auto_merge set updated_at = ? where task_id = ?").params(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(minutesAgo.toLong()), task.value).update()
+        track()
+        assertEquals("WATCHING", after(first))
+        merged(first, minutesAgo = 11)
+        track(0)
+        assertEquals("PASSED", after(first))
+
+        merged(first, minutesAgo = 1)
+        ciRuns.status = { if (it == FakePullRequests.BASE) null else CiStatus.PASSED }
+        val second: TaskId = open(project, issue = 2)
+        track()
+        assertEquals("ACTIVE 기준 branch의 CI가 시작되기를 기다립니다.", autoMerge(second))
+        merged(first, minutesAgo = 6)
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals("WATCHING", after(second))
+        ciRuns.status = { null }
+        merged(second, minutesAgo = 29)
+        track(0)
+        assertEquals("WATCHING", after(second))
+        merged(second, minutesAgo = 31)
+        track(0)
+        assertEquals("UNKNOWN", after(second))
+        assertTrue(getAutoMerge.execute(viewer, project.id).enabled)
+        assertEquals("2 2 0", with(getAutoMergeResults.execute(viewer, project.id).counts) { "$merged $mergedByServer $failedAfter" })
+    }
+
+    // 맡긴 일을 스스로 병합하는 데까지 한다.
+    private fun merge(project: Project, issue: Int): TaskId = open(project, issue).also {
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(it))
+    }
+
+    private fun after(id: TaskId): String = getTask.execute(id, viewer).autoMerge?.after.toString()
 
     private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
 

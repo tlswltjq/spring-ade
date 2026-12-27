@@ -118,7 +118,9 @@ class AutoMerger(
         when (ciRuns.readStatus(repository, base.baseCommit)) {
             CiStatus.RUNNING -> return Step.Wait("기준 branch의 CI가 끝나기를 기다립니다.", first = true)
             CiStatus.FAILED -> return Step.Wait("기준 branch의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다.", first = true)
-            CiStatus.PASSED, CiStatus.STOPPED, null -> {}
+            CiStatus.PASSED, CiStatus.STOPPED -> {}
+            // 방금 병합한 commit의 CI가 아직 시작하지 않았을 수 있다. 실패할 것 위에 하나를 더 얹지 않는다.
+            null -> if (autoMergeRepository.hasMergedSince(projectId, Instant.now(clock).minus(BASE_CI_START_LIMIT))) return Step.Wait("기준 branch의 CI가 시작되기를 기다립니다.", first = true)
         }
         return if (review == null) startReview(this, fixes) else merge(this, review)
     }
@@ -218,7 +220,7 @@ class AutoMerger(
         val now: Instant = Instant.now(clock)
         val review: TaskFix? = taskFixReader.findAll(task.id).lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
         transactionTemplate.executeWithoutResult {
-            autoMergeRepository.save(with(state) { AutoMergeState(taskId, AutoMergeStatus.MERGED, headCommit, headSince, reason = null, notified, policyVersion, mergeCommit, now) })
+            autoMergeRepository.save(state.copy(status = AutoMergeStatus.MERGED, reason = null, mergeCommit = mergeCommit, updatedAt = now, after = AfterMerge.WATCHING.takeIf { mergeCommit != null }))
             replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report), now))
         }
     }
@@ -245,6 +247,9 @@ class AutoMerger(
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
+
+        // 기준 branch에는 CI가 없는 저장소가 많아 짧게 기다린다.
+        private val BASE_CI_START_LIMIT: Duration = Duration.ofMinutes(5)
         private const val MAX_REASON_LENGTH = 500
         private const val MAX_NOTICE_LENGTH = 600
     }

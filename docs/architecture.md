@@ -136,6 +136,20 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 통과하지 못했으면 넘긴다 |
 | 7 | 병합 | GitHub가 거절하면 넘긴다. commit이 바뀌었으면 처음부터 다시 본다 |
 
+병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다.
+
+| `after_status` | 언제 | 하는 일 |
+| --- | --- | --- |
+| `WATCHING` | 병합했다 | 병합한 commit의 CI를 1분마다 읽는다 |
+| `PASSED` | CI가 통과했고 10분이 지났다 | 없다 |
+| `FAILED` | CI가 실패했다 | 한 트랜잭션에서 규칙을 끄고 이유를 적는다. 그다음 되돌리는 PR을 연다 |
+| `UNKNOWN` | CI가 30분 안에 시작하지 않았거나, 취소됐거나, 하루가 지나도 끝나지 않는다 | 없다 |
+
+- 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 되돌리는 PR의 주소나 만들지 못한 이유를 저장할 때까지 1분마다 다시 한다.
+- 되돌리는 branch의 이름은 `ade/revert-<작업 id>`로 정해져 있다. PR을 연 뒤 저장하기 전에 멈췄으면 그 branch의 PR을 찾아 하나만 연다.
+- 되돌린 commit은 `GitRevertBranches`가 clone 안에서 `git merge-tree`로 만든다. 병합한 commit에서 그 첫 부모로 가는 변경을 지금의 기준 branch에 합친 것이라 `git revert`와 같다. 작업 공간이 필요 없고, 저장소의 코드나 hook을 실행하지 않는다.
+- 기준 branch의 CI가 도는 중이거나 실패해 있으면 다음 PR을 병합하지 않으므로, 실패한 commit 하나가 어느 PR의 것인지 헷갈리지 않는다.
+
 - 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 넷이다. 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
@@ -371,6 +385,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
+| 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 멈춰 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |

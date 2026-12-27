@@ -18,6 +18,7 @@ import com.ade.domain.ContainerOwner
 import com.ade.domain.ConversationSetup
 import com.ade.domain.EntryType
 import com.ade.domain.FailedJob
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComments
@@ -41,6 +42,8 @@ import com.ade.domain.RepositoryEntry
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.RepositorySnapshots
+import com.ade.domain.RevertBranches
+import com.ade.domain.RevertPush
 import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
@@ -74,6 +77,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeCiRuns(): FakeCiRuns = FakeCiRuns()
+
+    @Bean
+    @Primary
+    fun fakeRevertBranches(): FakeRevertBranches = FakeRevertBranches()
 
     @Bean
     @Primary
@@ -183,6 +190,13 @@ class FakePullRequests : PullRequests {
     @Volatile
     lateinit var merge: (Int) -> MergeResult
 
+    // 작업의 branch가 아닌, 서버가 만든 branch로 연 PR. branch마다 주소다.
+    val opened: MutableMap<String, String> = ConcurrentHashMap()
+
+    // PR을 연 뒤 답을 받지 못하게 한다.
+    @Volatile
+    var losesAnswer = false
+
     init {
         reset()
     }
@@ -200,6 +214,8 @@ class FakePullRequests : PullRequests {
         merged.clear()
         merge = { MergeResult.Merged(MERGE_COMMIT) }
         bodies.clear()
+        opened.clear()
+        losesAnswer = false
     }
 
     override fun find(task: Task): String? = find.invoke(task)
@@ -207,6 +223,17 @@ class FakePullRequests : PullRequests {
     override fun open(task: Task, title: String, body: String): String {
         bodies += body
         return open.invoke(task)
+    }
+
+    override fun find(repository: RepositoryRef, branch: String): String? = opened[branch]
+
+    override fun open(repository: RepositoryRef, branch: String, baseBranch: String, title: String, body: String): String {
+        check(branch !in opened) { "이미 열린 PR이 있다: $branch" }
+        val url = "https://github.com/octo/sample/pull/9${opened.size}"
+        opened[branch] = url
+        bodies += body
+        if (losesAnswer) throw GitHubUnavailableException("답을 받지 못했다")
+        return url
     }
 
     override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot = read.invoke(number)
@@ -303,6 +330,24 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
 
     companion object {
         val CURRENT_TIME: Instant = Instant.parse("2026-01-02T03:04:05Z")
+    }
+}
+
+class FakeRevertBranches : RevertBranches {
+    // 되돌린 commit.
+    val reverted: MutableList<String> = CopyOnWriteArrayList()
+
+    @Volatile
+    var result: RevertPush = RevertPush.Pushed
+
+    fun reset() {
+        reverted.clear()
+        result = RevertPush.Pushed
+    }
+
+    override fun push(repository: RepositoryRef, baseBranch: String, mergeCommit: String, branch: String, message: String): RevertPush {
+        reverted += mergeCommit
+        return result
     }
 }
 

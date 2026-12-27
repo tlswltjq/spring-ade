@@ -2,13 +2,17 @@ package com.ade.api
 
 import com.ade.ConditionalOnAppMode
 import com.ade.application.GetAutoMerge
+import com.ade.application.GetAutoMergeResults
 import com.ade.application.SaveAutoMerge
 import com.ade.application.TurnOffAutoMerge
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeRecord
+import com.ade.domain.AutoMergeResults
 import com.ade.domain.MergeMethod
 import com.ade.domain.ProjectId
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.Viewer
+import java.time.Instant
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -25,6 +29,7 @@ class AutoMergeController(
     private val getAutoMerge: GetAutoMerge,
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
+    private val getAutoMergeResults: GetAutoMergeResults,
 ) {
     // 저장한 적이 없으면 version이 0이고 꺼져 있다.
     @GetMapping
@@ -32,6 +37,10 @@ class AutoMergeController(
 
     @PutMapping
     fun save(viewer: Viewer, @PathVariable id: String, @RequestBody request: AutoMergeRequest): AutoMergeResponse = AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy()))
+
+    // 스스로 병합한 것과 넘긴 것. 켜 둔 동안 본 PR만 센다.
+    @GetMapping("/results")
+    fun getResults(viewer: Viewer, @PathVariable id: String): AutoMergeResultsResponse = AutoMergeResultsResponse.from(getAutoMergeResults.execute(viewer, ProjectId(id)))
 
     // 지금의 version을 몰라도 끌 수 있다.
     @PostMapping("/off")
@@ -58,6 +67,8 @@ class AutoMergeRequest(
 class AutoMergeResponse(
     val version: Int,
     val enabled: Boolean,
+    // 서버가 멈췄으면 그 이유.
+    val haltedReason: String?,
     val reviewer: String?,
     val mergeMethod: String,
     val maxFiles: Int,
@@ -65,6 +76,43 @@ class AutoMergeResponse(
     val protectedPaths: List<String>,
 ) {
     companion object {
-        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, reviewer, method.name, maxFiles, maxLines, protectedPaths) }
+        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, reviewer, method.name, maxFiles, maxLines, protectedPaths) }
+    }
+}
+
+class AutoMergeResultsResponse(
+    // 병합된 PR과, 그 가운데 스스로 병합한 것, 그 뒤 기준 branch의 CI가 실패한 것.
+    val merged: Int,
+    val mergedByServer: Int,
+    val failedAfterMerge: Int,
+    // 사람을 기다리는 PR과 스스로 병합한 PR. 30개까지다.
+    val held: List<AutoMergeRecordResponse>,
+    val recent: List<AutoMergeRecordResponse>,
+) {
+    companion object {
+        fun from(results: AutoMergeResults) = with(results) {
+            AutoMergeResultsResponse(counts.merged, counts.mergedByServer, counts.failedAfter, held.map { AutoMergeRecordResponse.from(it) }, merged.map { AutoMergeRecordResponse.from(it) })
+        }
+    }
+}
+
+class AutoMergeRecordResponse(
+    val taskId: String,
+    val issueNumber: Int,
+    val pullRequestNumber: Int,
+    // 넘긴 이유. 병합한 것이면 null이다.
+    val reason: String?,
+    val report: String?,
+    val mergeCommit: String?,
+    // WATCHING, PASSED, FAILED, UNKNOWN 가운데 하나. 병합한 것에만 있다.
+    val afterMerge: String?,
+    val revertUrl: String?,
+    // 병합했거나 마지막으로 본 때.
+    val at: Instant,
+) {
+    companion object {
+        fun from(record: AutoMergeRecord) = with(record) {
+            AutoMergeRecordResponse(task.id.value, task.issueNumber, pullRequest.number, state.reason, report, state.mergeCommit, state.after?.name, state.revertUrl, state.updatedAt)
+        }
     }
 }

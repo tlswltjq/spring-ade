@@ -3,7 +3,7 @@ package com.ade.domain
 import java.time.Instant
 
 // 프로젝트의 자동 병합 규칙. 저장하면 바로 따른다. 프로젝트의 설정(ProjectRevision)과 달리 이미 연 PR도 지금의 규칙을 따른다.
-class AutoMergePolicy(
+data class AutoMergePolicy(
     val enabled: Boolean,
     // 병합하기 전에 리뷰할 에이전트. 켜져 있으면 있다.
     val reviewer: String?,
@@ -15,6 +15,8 @@ class AutoMergePolicy(
     val protectedPaths: List<String>,
     // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다.
     val version: Int,
+    // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 저장하면 없어진다.
+    val haltedReason: String? = null,
 ) {
     companion object {
         // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포를 건드리는 것이다.
@@ -100,7 +102,7 @@ class PathPattern(pattern: String) {
 }
 
 // PR 하나의 자동 병합이 어디까지 왔는지.
-class AutoMergeState(
+data class AutoMergeState(
     val taskId: TaskId,
     val status: AutoMergeStatus,
     // 마지막으로 본 PR의 commit과 그것을 처음 본 때.
@@ -113,8 +115,23 @@ class AutoMergeState(
     val policyVersion: Int,
     // MERGED일 때만 있다.
     val mergeCommit: String?,
+    // 마지막으로 본 때. MERGED면 병합한 때다.
     val updatedAt: Instant,
+    // MERGED일 때만 있다.
+    val after: AfterMerge? = null,
+    // 되돌리는 PR의 주소나, 만들지 못한 이유. 병합한 뒤 CI가 실패했을 때만 있다.
+    val revertUrl: String? = null,
+    val revertFailure: String? = null,
 )
+
+// 스스로 병합한 commit의 CI(MergeWatcher).
+enum class AfterMerge {
+    WATCHING,
+    PASSED,
+    FAILED,
+    // CI가 없거나 취소돼 알 수 없다.
+    UNKNOWN,
+}
 
 enum class AutoMergeStatus {
     // CI나 앞의 PR을 기다린다.

@@ -34,7 +34,7 @@ class AutoMergeWriter(
 
     // 화면을 연 뒤에 규칙이 바뀌었어도 끈다. 나머지는 그대로 둔다.
     fun turnOff(viewer: Viewer, project: Project): AutoMergePolicy =
-        save(viewer, project) { with(it) { AutoMergePolicy(enabled = false, reviewer, method, maxFiles, maxLines, protectedPaths, version) } }
+        save(viewer, project) { it.copy(enabled = false) }
 
     private fun save(viewer: Viewer, project: Project, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
         checkNotNull(
@@ -43,7 +43,7 @@ class AutoMergeWriter(
                 val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
                 val next: AutoMergePolicy = change(autoMergeRepository.findPolicy(project.id))
                 if (next.enabled && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
-                val saved = with(next) { AutoMergePolicy(enabled, reviewer, method, maxFiles, maxLines, protectedPaths, version + 1) }
+                val saved: AutoMergePolicy = next.copy(version = next.version + 1, haltedReason = null)
                 val now: Instant = Instant.now(clock)
                 autoMergeRepository.savePolicy(project.id, saved, now)
                 auditRepository.append(if (saved.enabled) "AUTO_MERGE_ON" else "AUTO_MERGE_OFF", describe(saved), now, viewer.userId, project.id)
@@ -64,7 +64,7 @@ class AutoMergeWriter(
         val reviewer: String = policy.reviewer ?: prepareReviewer(author)
         if (agentReader.findForTask(reviewer) == null) reject("리뷰할 에이전트($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다.")
         if (reviewer == author) reject("코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다.")
-        return with(policy) { AutoMergePolicy(enabled, reviewer, method, maxFiles, maxLines, protectedPaths, version) }
+        return policy.copy(reviewer = reviewer)
     }
 
     // 사람이 에이전트를 하나 더 만들지 않아도 켤 수 있게 한다. 코드를 쓰는 에이전트와 모델, 자원, 상한이 같고 읽기만 한다. 이미 있으면 사람이 고쳤을 수 있어 그대로 쓴다.

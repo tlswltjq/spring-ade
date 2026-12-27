@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import com.ade.domain.AfterMerge
 import com.ade.domain.AttemptRecord
 import com.ade.domain.AttemptStatus
 import com.ade.domain.AutoMergeState
@@ -164,7 +165,7 @@ class PullRequestDetail(
         )
 
         private fun describe(autoMerge: AutoMergeState, pullRequest: PullRequest): String? = when {
-            autoMerge.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
+            autoMerge.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다.${" 그 뒤 기준 branch의 CI가 실패했습니다.".takeIf { autoMerge.after == AfterMerge.FAILED }.orEmpty()}"
             pullRequest.endedAt != null -> null
             // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
             autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
