@@ -204,11 +204,15 @@ class FakeIssueList : IssueList {
     // 저장소의 이름마다의 이슈.
     val issues: MutableMap<String, List<ListedIssue>> = mutableMapOf()
 
+    // 하나씩 찾은 이슈의 번호.
+    val asked: MutableList<Int> = CopyOnWriteArrayList()
+
     @Volatile
     var failure: RuntimeException? = null
 
     fun reset() {
         issues.clear()
+        asked.clear()
         failure = null
     }
 
@@ -219,6 +223,7 @@ class FakeIssueList : IssueList {
     }
 
     override fun find(repository: RepositoryRef, number: Int): ListedIssue? {
+        asked += number
         failure?.let { throw it }
         return issues[repository.name].orEmpty().find { it.number == number }
     }

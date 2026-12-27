@@ -9,6 +9,7 @@ import com.ade.domain.IssueTitles
 import com.ade.domain.ProjectCatalog
 import com.ade.storage.IssueTitleRepository
 import com.ade.testIssue
+import java.time.Clock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
@@ -31,7 +32,7 @@ class CollectIssueTitlesTest(
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val gitHub = FakeIssueList()
-    private val collectIssueTitles = CollectIssueTitles(IssueTitleCollector(projectCatalog, issueTitleRepository, issueTitles, gitHub))
+    private val collectIssueTitles = CollectIssueTitles(IssueTitleCollector(projectCatalog, issueTitleRepository, issueTitles, gitHub, Clock.systemUTC()))
 
     @BeforeEach
     @AfterEach
@@ -40,7 +41,7 @@ class CollectIssueTitlesTest(
     }
 
     @Test
-    @DisplayName("작업이 있는 이슈의 제목만 한 번 읽는다. 없는 이슈는 다시 묻지 않고, GitHub에 닿지 않으면 다음에 다시 한다")
+    @DisplayName("작업이 있는 이슈의 제목만 한 번 읽는다. 없는 이슈는 한 시간 뒤에 다시 찾고, GitHub에 닿지 않으면 다음에 다시 한다")
     fun readsOnce() {
         listOf(1, 2, 3).forEach { insert(it) }
         gitHub.issues["octo/sample"] = listOf(testIssue(1, "보이지\uDB40\uDC41 않는 글자 "), testIssue(2, "😀".repeat(400)), testIssue(9, "맡기지 않은 이슈"))
@@ -52,10 +53,15 @@ class CollectIssueTitlesTest(
         collectIssueTitles.execute()
 
         assertEquals(listOf("1 보이지 않는 글자", "2 ${"😀".repeat(300)}", "3 null"), titles())
-        // 다시 읽으면 실패하게 해도 읽을 것이 없다.
-        jdbcClient.sql("update issue_title set title = '적어 둔 것' where issue_number = 1").update()
+        gitHub.asked.clear()
         collectIssueTitles.execute()
-        assertEquals("1 적어 둔 것", titles().first())
+        assertEquals(emptyList<Int>(), gitHub.asked)
+
+        jdbcClient.sql("update issue_title set read_at = read_at - interval 61 minute").update()
+        gitHub.issues["octo/sample"] = listOf(testIssue(3, "이름이 바뀐 저장소의 이슈"))
+        collectIssueTitles.execute()
+        assertEquals(listOf(3), gitHub.asked)
+        assertEquals("3 이름이 바뀐 저장소의 이슈", titles().last())
     }
 
     @Test

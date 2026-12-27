@@ -4,7 +4,8 @@ create table issue_title (
     -- task.repo_key와 같다. 프로젝트의 id이거나 저장소의 이름이다.
     repo_key     varchar(200) not null,
     issue_number int          not null,
-    -- GitHub에 그 이슈가 없으면 null이다. 다시 묻지 않게 하려는 것이다.
+    -- GitHub에서 그 이슈를 찾지 못했으면 null이다. 저장소의 이름이 바뀐 동안이거나 볼 권한이 잠시 없었을 수 있어 나중에 다시 찾는다.
     title        varchar(300),
+    read_at      datetime(6)  not null,
     constraint pk_issue_title primary key (repo_key, issue_number)
 ) engine = InnoDB default charset = utf8mb4 collate = utf8mb4_0900_bin;

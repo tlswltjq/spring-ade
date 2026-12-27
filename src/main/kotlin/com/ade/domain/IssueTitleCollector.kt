@@ -2,6 +2,9 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.IssueTitleRepository
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -14,6 +17,7 @@ class IssueTitleCollector(
     private val issueTitleRepository: IssueTitleRepository,
     private val issueTitles: IssueTitles,
     private val issueList: IssueList,
+    private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -27,7 +31,7 @@ class IssueTitleCollector(
         }
     }
 
-    private fun collect(repository: RepositoryRef) = issueTitleRepository.findUnread(repository, MAX_READS).forEach { number ->
+    private fun collect(repository: RepositoryRef) = issueTitleRepository.findUnknown(repository, retryBefore = Instant.now(clock).minus(RETRY), MAX_READS).forEach { number ->
         val issue: ListedIssue? = issueList.find(repository, number)
         if (issue == null) issueTitles.rememberMissing(repository, number) else issueTitles.remember(repository, listOf(issue))
     }
@@ -35,5 +39,8 @@ class IssueTitleCollector(
     companion object {
         // 저장소마다 한 번에 이만큼만 읽는다. 옛 작업이 많아도 GitHub의 호출 한도를 한꺼번에 쓰지 않는다.
         private const val MAX_READS = 20
+
+        // 저장소의 이름이 바뀐 동안에도 이슈가 없다고 나온다. 조금 뒤에 다시 찾는다.
+        private val RETRY: Duration = Duration.ofHours(1)
     }
 }

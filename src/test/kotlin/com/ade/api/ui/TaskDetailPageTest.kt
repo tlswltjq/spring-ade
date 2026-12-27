@@ -46,7 +46,7 @@ class TaskDetailPageTest(
         jdbcClient.sql(
             "insert into task_fix (task_id, fix_number, kind, head_commit, failed_jobs, failure_log, created_at, result, finished_at) values ('tsk_1', 1, 'CI', 'c1', 'build', 'log', utc_timestamp(6), 'PUSHED', utc_timestamp(6))",
         ).update()
-        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title) values ('octo/sample', 1, '<i>로그인</i> 고치기')").update()
+        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title, read_at) values ('octo/sample', 1, '<i>로그인</i> 고치기', now(6))").update()
         attempt("att_1", 1, "LIMIT_EXCEEDED", complete = false)
         attempt("att_2", 2, "SUCCEEDED", finalResponse = "<script>alert(1)</script> & <b>끝</b>")
         attempt("att_3", 3, "LIMIT_EXCEEDED", fix = 1)

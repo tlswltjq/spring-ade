@@ -93,7 +93,7 @@ class TaskListPageTest(
     @Test
     @DisplayName("앞의 작업을 기다리는 것, 실패한 이유, CI, PR을 고치는 것을 함께 보여 준다")
     fun showsNotes() {
-        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title) values ('octo/sample', 1, '<i>첫</i> 이슈'), ('octo/other', 3, '다른 저장소의 것')").update()
+        jdbcClient.sql("insert into issue_title (repo_key, issue_number, title, read_at) values ('octo/sample', 1, '<i>첫</i> 이슈', now(6)), ('octo/other', 3, '다른 저장소의 것', now(6))").update()
         insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "FAILED")
         insert(2, "QUEUED", after = 1)
         insert(3, "PR_OPENED", pullRequest = "MERGED", ci = "PASSED")
