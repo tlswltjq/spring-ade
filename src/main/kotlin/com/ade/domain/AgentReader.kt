@@ -31,7 +31,11 @@ class AgentReader(
     fun nameOf(task: Task): String? = task.agentName ?: projectCatalog.findFor(task)?.agent ?: defaults.taskFor(task.repo)
 
     // 그 분석의 제안을 맡길 때 고르지 않으면 맡을 에이전트의 이름. 설정하지 않았으면 없다.
-    fun defaultFor(analysis: Analysis): String? = projectCatalog.findFor(analysis)?.agent ?: defaults.taskFor(analysis.repo)
+    // 제안을 맡기는 작업은 분석할 때가 아니라 지금의 설정을 따른다.
+    fun defaultFor(analysis: Analysis): String? {
+        val repository: TargetRepository? = projectCatalog.findAll().find { it.ref.key == analysis.repository.key }
+        return repository?.agent ?: defaults.taskFor(analysis.repo)
+    }
 
     // 그 작업을 맡을 수 있는 에이전트의 마지막 버전. 맡긴 에이전트가 처음이고, 그 뒤는 앞의 것이 실행할 수 없을 때 이어 맡을(fallback) 차례다.
     // 맡긴 에이전트가 등록되어 있지 않으면 비어 있다. 에이전트를 적지 않은 옛 작업은 접수한 뒤에 바뀐 기본 에이전트가 맡는다. 그것이 작업을 맡지 않는 실행기여도 비어 있다.

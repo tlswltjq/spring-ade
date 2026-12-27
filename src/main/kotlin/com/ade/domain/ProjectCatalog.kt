@@ -18,6 +18,9 @@ interface ProjectCatalog {
 
     // 지우면 안 되는 실행 환경.
     fun findRuntimes(): Set<AgentRuntime>
+
+    // 없으면 서버를 띄우지 않을 image.
+    fun findRequiredImages(): Set<String>
 }
 
 // 이미 접수한 작업이 따를 설정. 더 해서는 안 되는 저장소면 RepositoryNotAllowedException이다.
@@ -45,4 +48,6 @@ class LocalProjectCatalog(
     override fun findFor(analysis: Analysis): TargetRepository? = byName[analysis.repo]
 
     override fun findRuntimes(): Set<AgentRuntime> = all.map { it.runtime }.toSet()
+
+    override fun findRequiredImages(): Set<String> = all.map { it.runtime.image }.toSet()
 }

@@ -47,7 +47,7 @@ class DockerAgentContainers(
 
     // 빠졌거나 잘못된 것 전부. 준비됐으면 비어 있다.
     fun environmentProblems(): List<String> = buildList {
-        for (image: String in projectCatalog.findRuntimes().map { it.image }.distinct()) {
+        for (image: String in projectCatalog.findRequiredImages()) {
             docker.inspect(root, "image", image, "{{.Id}}").onFailure { add("image ${image}를 찾지 못했다: ${it.message}") }
         }
         addAll(docker.networkProblems(root, settings.network, settings.proxyHost))

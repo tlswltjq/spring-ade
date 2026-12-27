@@ -71,8 +71,8 @@ class ProjectRepository(
         jdbcClient.sql("update project set state = ?, blocked_reason = ?, version = version + 1 where id = ?").params(listOf(state.name, blockedReason, id.value)).update()
     }
 
-    fun setActiveRevision(id: ProjectId, revisionId: RevisionId) {
-        jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(revisionId.value, id.value).update()
+    fun setActiveRevision(id: ProjectId, revisionId: RevisionId?) {
+        jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(listOf(revisionId?.value, id.value)).update()
     }
 
     // 이때보다 먼저 쓴 댓글에는 움직이지 않는다.
