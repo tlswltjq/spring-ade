@@ -18,7 +18,7 @@
       <th:block th:unless="${inquiry.open}">
         <ul class="choices" th:if="${inquiry.answer == null and !inquiry.options.isEmpty()}"><li th:each="option : ${inquiry.options}" th:text="${option.label}">이것 (추천)</li></ul>
         <p th:if="${inquiry.answer != null}"><strong th:text="|답: ${inquiry.answer}|">답: 이것</strong> <span class="muted" th:text="${inquiry.answered}">octocat, 방금</span></p>
-        <p class="muted" th:if="${inquiry.answer == null}">일이 끝나거나 취소되어 답하지 않아도 됩니다.</p>
+        <p class="muted" th:if="${inquiry.answer == null}">일이 끝났거나 달라져 답하지 않아도 됩니다.</p>
       </th:block>
       <p class="line" th:if="${inquiry.reason != null}" th:text="|추천하는 이유: ${inquiry.reason}|">추천하는 이유</p>
       <div class="actions" th:if="${inquiry.open}"><button class="primary" th:id="|inquiry-${inquiry.id}-send|">Send answer</button> <span class="hint">한번 보내면 바꿀 수 없습니다. 모든 질문에 답하면 멈춘 일을 이어서 합니다.</span></div>

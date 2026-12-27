@@ -95,7 +95,7 @@ class InquiryPageTest(
         insertInquiry("다시 묻는다", "[]")
         jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()
         reject(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/inquiries/$id/answer?text=1")).POST(HttpRequest.BodyPublishers.noBody()), 409).line("물은 일이 끝나거나")
-        client.get("/ui/inquiries/$id").line("일이 끝나거나 취소되어")
+        client.get("/ui/inquiries/$id").line("일이 끝났거나 달라져")
         assertEquals("404 질문이 없습니다.", client.get("/ui/inquiries/99999999").let { "${it.response.statusCode()} ${it.line("질문이")}" })
     }
 
