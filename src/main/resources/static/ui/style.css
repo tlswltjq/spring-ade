@@ -178,6 +178,7 @@ button + .hint, button + .muted { margin-left: 6px; }
 .empty { margin: 0; padding: 24px; background: var(--soft); border-radius: 11px; color: var(--sub); }
 .empty h2 { margin-bottom: 8px; color: var(--text); }
 .empty .button { margin: 8px 8px 0 0; }
+.empty .choices { margin-top: 8px; }
 section.empty { padding: 40px 24px; text-align: center; }
 section.empty p { max-width: 520px; margin-inline: auto; }
 .alert { padding: 11px 15px; background: var(--critical-bg); color: var(--critical); border-radius: 9px; }
@@ -302,6 +303,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 13px 18px; }
 .steps > li > div:first-child { flex: 1 1 20em; }
 .steps strong { font-weight: 580; }
+.steps .line { display: block; }
 .steps .actions { flex-wrap: wrap; }
 /* 버튼을 누르기 전에 읽을 것이라 자르지 않는다. */
 .steps .line { display: block; overflow: visible; }
