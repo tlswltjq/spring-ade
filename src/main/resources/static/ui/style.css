@@ -404,6 +404,28 @@ ol.choices { list-style: decimal; }
 .actions.row { margin: 16px 0 0; }
 .after { margin: 16px 0 0; }
 
+/* 지시 하나를 적는 칸과 그 Goal의 화면. */
+.ask h2 { margin-bottom: 10px; }
+.ask .box > textarea { max-width: none; margin: 0; padding: 11px 14px; font-size: 15px; resize: vertical; }
+.ask-foot { display: flex; align-items: flex-start; gap: 10px 22px; margin-top: 14px; }
+.ask-foot button { flex: none; min-width: 92px; padding: 9px 20px; font-size: 14px; }
+.ask-foot ul { margin: 0; }
+.ask-foot li + li { margin-top: 3px; }
+.ask .blocked { padding: 0; border: 0; margin: 12px 0 0; color: var(--text); }
+summary.button { list-style: none; }
+summary.button::-webkit-details-marker { display: none; }
+.confirm { position: relative; margin-left: auto; }
+.confirm .box { position: absolute; z-index: 2; top: calc(100% + 6px); right: 0; width: min(330px, calc(100vw - 32px)); box-shadow: 0 8px 28px rgb(30 30 20 / .16); }
+.confirm .box p { margin: 0 0 12px; }
+#now .empty { padding: 14px 18px; }
+#now .empty > p:last-child { margin: 0; }
+#issues .scope { display: inline-block; }
+.facts .hint { margin: 2px 0 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.stats { display: flex; flex-wrap: wrap; gap: 14px 36px; margin: 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 11px; }
+.stats dt { font-size: 12px; color: var(--muted); }
+.stats dd { margin: 0; font-size: 18px; font-weight: 640; letter-spacing: -.02em; }
+
 /* 메뉴를 위로 올린다. 프로젝트의 목록은 첫 화면의 카드로 대신한다. */
 @media (max-width: 900px) {
   body { display: block; }
@@ -444,6 +466,12 @@ ol.choices { list-style: decimal; }
   .sections { flex-wrap: wrap; gap: 0 18px; }
   .sections a { padding: 7px 1px 8px; margin: 0; }
   .pair { grid-template-columns: 1fr; }
+  .ask-foot { flex-direction: column; }
+  .ask-foot button { width: 100%; }
+  /* 버튼이 왼쪽에 와도 화면 밖으로 나가지 않게 제목의 폭에 맞춘다. */
+  .title:has(.confirm) { position: relative; }
+  .confirm { position: static; margin-left: 0; }
+  .confirm .box { left: 0; width: auto; }
 }
 
 /* 작업 상세. 지금 필요한 것(now)이 먼저고, 넓으면 짧은 사실을 오른쪽에 둔다. */

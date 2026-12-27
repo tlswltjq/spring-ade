@@ -1,10 +1,49 @@
 <!DOCTYPE html>
-<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.head.name}, true, ~{::main})}">
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(${page.head.name}, ${live ?: true}, ~{::main})}">
 <body>
 <!--/*@thymesVar id="page" type="com.ade.api.ui.ProjectOverviewPage"*/-->
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="@{/ui/projects/{id}(id=${page.head.id})}">Dismiss</a></p>
+
+  <!--/* 지시 하나만 적으면 끝까지 한다. key가 같으면 두 번 눌러도 하나만 시작한다. */-->
+  <section class="ask" th:if="${page.goalForm != null}">
+    <form method="post" class="box" data-permanent th:attr="data-unsent=${page.goalForm.unsent} ? 'true'" th:action="@{/ui/projects/{id}/goals(id=${page.head.id})}">
+      <input type="hidden" name="key" th:value="${page.goalForm.key}">
+      <h2><label for="instruction">무엇을 만들까요?</label></h2>
+      <textarea id="instruction" name="instruction" rows="4" required th:attr="maxlength=${page.goalForm.maxLength}" aria-describedby="run-notes" placeholder="예: 비밀번호를 잊은 회원이 메일로 다시 정할 수 있게 한다. 링크는 30분 뒤에 만료된다." th:text="${page.goalForm.instruction}"></textarea>
+      <p class="blocked" id="run-blocked" th:if="${page.goalForm.blocked != null}"><span th:text="${page.goalForm.blocked}">맡길 수 없는 이유</span></p>
+      <div class="ask-foot">
+        <button id="run" class="primary" th:disabled="${page.goalForm.blocked != null}" th:attr="aria-describedby=${page.goalForm.blocked != null} ? 'run-blocked'">Run</button>
+        <ul id="run-notes" class="hint">
+          <li>ADE가 할 일을 GitHub 이슈로 나누고, 차례로 PR을 엽니다.<strong th:if="${page.goalForm.isPublic}"> 공개 저장소라 여기 적은 글과 이슈를 누구나 볼 수 있습니다.</strong></li>
+          <li th:if="${page.goalForm.willMerge}">안전한 PR은 스스로 병합하고, 나머지는 봐 달라고 넘깁니다.</li>
+          <li th:unless="${page.goalForm.willMerge}"><span th:text="${page.goalForm.isHalted} ? '문제가 생겨 자동 병합을 멈춰 두었습니다.' : '자동 병합이 꺼져 있습니다.'">자동 병합이 꺼져 있습니다.</span> PR을 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">Auto-merge</a></li>
+          <li th:text="|추정 비용 ${page.goalForm.budget}까지 씁니다. 다 쓰거나 스스로 정할 수 없는 것이 있으면 묻습니다.|">추정 비용 $30까지 씁니다.</li>
+        </ul>
+      </div>
+    </form>
+  </section>
+
+  <section id="goals" th:unless="${page.goals.isEmpty() and page.endedGoals.isEmpty()}">
+    <h2>Goals</h2>
+    <table class="tasks" th:unless="${page.goals.isEmpty()}">
+      <thead><tr><th scope="col">Goal</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Est. cost</th><th scope="col">Started</th></tr></thead>
+      <tbody>
+      <tr th:fragment="row(goals)" th:each="goal : ${goals ?: page.goals}" th:classappend="${goal.waitsForAnswer} ? 'waiting'">
+        <td class="what"><a class="issue cover" th:id="${goal.link.id}" th:href="${goal.link.href}"><span class="name" th:text="${goal.link.title}">로그인에 실패하면 이유를 보여 준다</span></a></td>
+        <td class="state"><span class="badge" th:classappend="|tone-${goal.link.badge.tone}|" th:text="${goal.link.badge.label}">Running</span></td>
+        <td class="agent" th:text="${goal.progress}">3 of 5 issues done</td>
+        <td class="agent" th:text="${goal.cost}">$3.20</td>
+        <td class="when"><time th:title="${goal.started.full}" th:text="${goal.started.text}">방금</time></td>
+      </tr>
+      </tbody>
+    </table>
+    <details id="ended-goals" class="after" th:unless="${page.endedGoals.isEmpty()}">
+      <summary id="ended-goals-summary">Finished goals</summary>
+      <table class="tasks after"><thead><tr><th scope="col">Goal</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Est. cost</th><th scope="col">Started</th></tr></thead><tbody><tr th:replace="~{ui/project :: row(${page.endedGoals})}"></tr></tbody></table>
+    </details>
+  </section>
 
   <section>
     <h2>Next steps</h2>

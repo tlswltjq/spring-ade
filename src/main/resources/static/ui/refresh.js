@@ -88,9 +88,9 @@ function unmoved(items, placeOf) {
   });
 }
 
-// 로그인이 있는 서버의 form에는 CSRF token이 숨어 있다. 같은 token이라도 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
-const TOKENS = 'input[name=_csrf]';
-const withoutTokens = main => main.innerHTML.replaceAll(/(name="_csrf" value=")[^"]*/g, '$1');
+// 로그인이 있는 서버의 form에는 CSRF token이, 일을 맡기는 form에는 한 번만 접수하게 하는 key가 숨어 있다. 그릴 때마다 글자가 다르다. 그것만 바뀌었으면 화면을 그대로 두고 값만 옮긴다.
+const TOKENS = 'input[type=hidden]:is([name=_csrf], [name=key])';
+const withoutTokens = main => main.innerHTML.replaceAll(/(name="(?:_csrf|key)" value=")[^"]*/g, '$1');
 function copyTokens(current, next) {
   const tokens = next.querySelectorAll(TOKENS);
   current.querySelectorAll(TOKENS).forEach((input, index) => { input.value = tokens[index].value; });

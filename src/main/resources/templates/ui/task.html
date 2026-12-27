@@ -51,6 +51,7 @@
     <section class="aside">
       <h2>Details</h2>
       <dl class="facts">
+        <div th:if="${task.goalHref != null}"><dt>Goal</dt><dd><a id="goal" th:href="${task.goalHref}">View goal</a> <span class="line">지시 하나를 나누어 하는 작업입니다.</span></dd></div>
         <div><dt>Repository</dt><dd th:text="${task.repo}">owner/name</dd></div>
         <div><dt>Issue</dt><dd><a id="issue" th:href="${task.issueHref}" target="_blank" rel="noreferrer" th:text="|#${task.issue}|">#12</a></dd></div>
         <div th:if="${task.pullRequest != null}">

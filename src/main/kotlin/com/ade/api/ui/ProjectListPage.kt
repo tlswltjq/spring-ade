@@ -1,6 +1,8 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.Goal
+import com.ade.domain.GoalStatus
 import com.ade.domain.OngoingStages
 import com.ade.domain.OngoingWork
 import com.ade.domain.ProjectId
@@ -17,10 +19,12 @@ class ProjectListPage(
     val hasOldRecords: Boolean,
 ) {
     companion object {
-        fun of(summaries: List<ProjectSummary>, work: OngoingWork, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
+        fun of(summaries: List<ProjectSummary>, work: OngoingWork, goals: List<Goal>, hasOldRecords: Boolean, site: GitHubSite, times: Times): ProjectListPage {
             val marks: Map<ProjectId, ProjectMark> = ProjectMark.of(summaries.map { it.project })
             val (archived: List<ProjectSummary>, projects: List<ProjectSummary>) = summaries.partition { it.project.state == ProjectState.ARCHIVED }
-            fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, marks.getValue(summary.project.id).hue)
+            // 사람의 답을 기다리는 것부터 하나만 보여 준다.
+            val shown: Map<ProjectId, Goal> = goals.sortedByDescending { it.status != GoalStatus.ACTIVE }.distinctBy { it.projectId }.associateBy { it.projectId }
+            fun cardOf(summary: ProjectSummary) = ProjectCard.of(summary, shown[summary.project.id], marks.getValue(summary.project.id).hue)
             return ProjectListPage(OngoingTasks.of(summaries, work, site, times), projects.map { cardOf(it) }, archived.map { cardOf(it) }, hasOldRecords)
         }
     }
@@ -37,13 +41,15 @@ class ProjectCard(
     val badge: Badge,
     // 사람이 할 일이나 막힌 이유.
     val note: String?,
+    // 하고 있는 Goal. 없으면 없다.
+    val goal: GoalLink?,
     val cells: List<StageCell>,
 ) {
     // 끝나지 않은 작업도, 정할 제안도 없다.
     val idle: Boolean get() = cells.all { it.count == 0 }
 
     companion object {
-        fun of(summary: ProjectSummary, hue: Int): ProjectCard = with(summary.project) {
+        fun of(summary: ProjectSummary, goal: Goal?, hue: Int): ProjectCard = with(summary.project) {
             ProjectCard(
                 id.value, repository.name, "/ui/projects/${id.value}", hue, repository.visibility, state.badge,
                 note = when (state) {
@@ -51,6 +57,7 @@ class ProjectCard(
                     ProjectState.BLOCKED -> blockedReason
                     else -> null
                 },
+                goal = goal?.let { GoalLink.of(it) },
                 cells = cellsOf(summary),
             )
         }
