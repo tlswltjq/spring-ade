@@ -151,6 +151,17 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 `POST /tasks/<id>/cancel`은 DB에 취소를 적고(`task.cancel_state`), 돌고 있는 worker에 신호를 보낸다(`CancelSignals`). 정하는 것은 DB다. 신호는 빨리 멈추는 데만 쓴다. 신호를 놓쳐도 작업은 `CANCELED`로 끝난다(`TaskMover`).
 
+## 프로젝트로 등록한 저장소
+
+`ade.mode=app`이면 저장소를 설정 파일이 아니라 DB의 프로젝트로 등록한다([#184](https://github.com/tlswltjq/spring-ade/issues/184)). 적지 않으면(`local`) 앞에 적은 그대로 돈다.
+
+- **무엇을 따르나.** 작업과 분석은 접수할 때의 프로젝트(`project_id`)와 설정(`revision_id`)을 적고 끝까지 그 설정을 따른다. 저장소의 이름만은 지금의 것을 쓴다. `DatabaseProjectCatalog`가 준다. 같은 저장소인지는 이름이 아니라 `RepositoryRef.key`로 가린다. 이름은 바뀌고 다른 저장소가 다시 쓴다.
+- **언제 일하나.** `ProjectGate`가 한곳에서 정한다. 새로 접수하고 꺼내는 것은 `READY`일 때만이다. push하고 PR을 열고 댓글을 다는 것은 `PAUSED`여도 된다. 하던 일은 끝낸다. `BLOCKED`면 둘 다 안 된다. 꺼내는 SQL의 조건은 `ProjectSql.READY_IDS`이고, 꺼내는 트랜잭션에서 프로젝트를 잠그고 다시 본다.
+- **막히면.** `ProjectBlocker`가 실행 중인 작업과 분석을 취소하고 기다리는 것은 둔다. 끊긴 작업도 이어 가지 않고 `FAILED`로 끝낸다. push하기 바로 앞에서 알았으면 결과를 남겨 두어, 권한을 되찾은 뒤 다시 맡기면 검증부터 이어 간다. PR을 열거나 댓글을 다는 것은 권한을 되찾을 때까지 미룬다. 댓글은 하루가 지나면 그만둔다.
+- **댓글.** `ade.app.operator-id`에 적은 GitHub 사용자가 쓴 `/ade`만 받는다(`RequestPolicy`). 어디까지 읽었는지는 `project`에 있고, 다시 시작하면 그때부터 본다. 멈춘 사이의 댓글은 하지 않는다. 이미 한 댓글은 주소에서 저장소의 이름을 뺀 것(`Remark.key`)으로 가린다. 멈추거나 막힌 프로젝트의 이슈와 PR은 읽지 않는다.
+- **누가 보나.** 화면과 API의 `application`은 먼저 `RecordAccess`에 묻는다. 남의 작업 공간의 것은 없는 것과 똑같이 답한다. 에이전트와 자원은 서버에 하나씩이라 함께 본다. worker는 이것을 거치지 않는다.
+- **옛 기록.** `local`로 쓰던 때의 기록은 이름만 안다. 사람이 이름과 프로젝트를 이어 주면 `RecordMigrator`가 한 트랜잭션에서 옮긴다. 옮기기 전에는 볼 수만 있고 실행하지 않는다. 실행 중인 일이 있거나 진행 중인 일이 겹치면 하나도 옮기지 않는다. 댓글을 읽던 곳도 이어받지만, 프로젝트를 멈춘 적이 있으면 그대로 둔다. clone의 자리가 바뀌므로, agent가 끝나고 push하지 않은 작업은 agent를 다시 실행한다.
+
 ## 이슈 분석
 
 `RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
@@ -211,6 +222,9 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
 - **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
 - **GitHub에 연결할 때는 저장소(`RepositoryRef`)를 대고 token을 받는다.** REST는 `GitHubApi.open`, git은 `GitClones.runRemote`가 부를 때마다 `GitHubCredentialProvider`에 묻는다. token이나 저장소의 이름을 들고 있으면, 바뀐 뒤에 옛것을 쓰거나 다른 저장소의 것을 쓴다.
+- **화면과 API의 새 기능은 먼저 `RecordAccess`나 `ProjectAccess`에 묻는다.** 묻지 않으면 남의 작업이 보인다. `Viewer?`가 null인 것은 `local`뿐이고, `app`에서 null이면 거절된다.
+- **GitHub에 새로 쓰는 곳은 쓰기 바로 앞에서 `ProjectGate.isWritable`을 본다.** agent가 도는 사이에 권한을 잃었을 수 있다.
+- **프로젝트를 잠그는 것은 작업을 넣거나 바꾸는 트랜잭션 안에서다.** 상태를 바꾸는 쪽은 작업을 잠그지 않는다. 막은 뒤 따로 취소한다(`ProjectBlocker`). 한 트랜잭션에서 둘 다 하면 worker와 서로를 기다린다.
 - **이미 적용한 migration은 고치지 않는다.** 새 번호의 파일을 더한다.
 
 ## 자주 고칠 곳
@@ -228,7 +242,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
 | 저장소의 언어와 도구, 연결할 주소 | 고칠 코드가 없다. `ade.repositories`의 `setup`과 `allowed-hosts`에 적는다 | 설치하는 순서는 `docker/agent/setup/run.sh`, image와 proxy를 만들고 지우는 것은 `DockerEnvironments`다. mise의 버전은 `docker/agent/setup/bin/mise`에 있다. 고치면 `DockerEnvironmentsTest`를 돌린다 |
-| 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 지금은 설정 파일로 만드는 `LocalProjectCatalog`와 `FixedCredentialProvider`뿐이다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
+| 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 저장소는 설정 파일의 `LocalProjectCatalog`와 DB의 `DatabaseProjectCatalog`가 있다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
 | 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
@@ -294,7 +308,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |
 | 분석의 결과를 이슈에 모두 적는다. 고르는 것은 화면에서 한다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | 화면은 서버를 켠 컴퓨터에서만 열린다. 댓글로 고르게 하면 번호와 답을 적는 문법이 생긴다 | `PullRequestWriter`, `IssueReporter` |
-| 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다 | `issue_watch` |
+| 서버가 저장소를 처음 본 때부터 쓴 댓글만 본다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 쌓여 있던 댓글로 여러 작업이 한꺼번에 시작되지 않는다 | `issue_watch`. 프로젝트면 `project`의 `watch_from` |
 | webhook을 받지 않고 1분마다 읽는다 | 서버가 밖에서 접속되지 않는다 | `WorkerScheduler` |
 
 ### 자원과 실행기
