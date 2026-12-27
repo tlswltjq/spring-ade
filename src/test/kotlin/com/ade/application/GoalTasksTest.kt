@@ -16,6 +16,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeState
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.Goal
@@ -515,6 +516,32 @@ class GoalTasksTest(
         assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
         sendReplies.execute()
         assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
+    @DisplayName("충돌을 막 풀었는데 읽어 둔 PR이 그전의 것이면 사람에게 넘기지 않고 다시 읽는다. 끝내 그대로면 넘긴다")
+    fun waitsForPushedCommit() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        conflicted += 1
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track()
+        assertEquals("QUEUED", status(task))
+        // 앞의 commit을 읽은 뒤에 다 풀었다.
+        pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
+        trackPullRequests.execute()
+        assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        // GitHub의 답이 늦어도 같다.
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 1 hour").update()
+        track()
+        assertEquals("HELD ${AutoMergeState.CONFLICTED}", autoMerge(task))
     }
 
     @Test
