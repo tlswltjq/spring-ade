@@ -42,14 +42,14 @@ class SubmitDeadlockTest(
     }
 
     @AfterEach
-    fun clean() = listOf("analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("작업의 접수가 deadlock으로 끊기면 다시 넣어 보고, 먼저 들어간 작업을 돌려준다")
     fun submitsTasks() = assertOneCreated(
         "insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_0', 'octo/sample', 1, 'develop', 'QUEUED', utc_timestamp(6), utc_timestamp(6))",
         waiting = "insert into task %",
-    ) { submitTask.execute("octo/sample", 1, null, null, null, null).run { "$created ${task.id.value}" } }
+    ) { submitTask.execute("octo/sample", 1, null, null, null, emptyList()).run { "$created ${task.id.value}" } }
 
     @Test
     @DisplayName("분석의 접수도 같다")

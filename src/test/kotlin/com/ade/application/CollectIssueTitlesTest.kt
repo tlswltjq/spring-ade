@@ -37,7 +37,7 @@ class CollectIssueTitlesTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("issue_title", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_title", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("delete from agent where name = 'title-analyst'").update()
     }
 

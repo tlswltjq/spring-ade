@@ -62,7 +62,7 @@ class SubmitIssueRequestsTest(
 
     @BeforeEach
     fun watch() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "analysis_proposal", "analysis", "pull_request", "task_fix", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "analysis_proposal", "analysis", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         workspaceManager.reset()
@@ -129,7 +129,7 @@ class SubmitIssueRequestsTest(
     @Test
     @DisplayName("같은 이슈를 다른 지시로 맡은 작업이 진행 중이거나 지시가 너무 길면 맡지 않고 이유를 답한다. 같은 지시면 그 작업이 맡는다")
     fun refuses() {
-        submitTask.execute("octo/sample", 1, null, "가", null, null)
+        submitTask.execute("octo/sample", 1, null, "가", null, emptyList())
         post(1, "/ade 나", minute = 1)
         post(1, "/ade 가", minute = 2)
         post(2, "/ade ${"가".repeat(4001)}", minute = 3)
@@ -207,7 +207,7 @@ class SubmitIssueRequestsTest(
     @Test
     @DisplayName("따로 맡긴 작업이 멈추면, 다른 일이 남아 있을 때는 그대로 하면 맡는 말로 다시 시키는 법을 알린다")
     fun tellsHowToAskAgain() {
-        submitTask.execute("octo/sample", 1, "auth", null, null, null)
+        submitTask.execute("octo/sample", 1, "auth", null, null, emptyList())
         post(1, "/ade 별도 작업", minute = 1)
         post(2, "/ade", minute = 1)
         submitIssueRequests.execute()
@@ -232,7 +232,7 @@ class SubmitIssueRequestsTest(
         assertEquals(listOf("1 PR_OPENED", "1 QUEUED"), statuses())
         assertEquals(emptyList<String>(), replies("맡지 못했다"))
 
-        val scoped: TaskId = submitTask.execute("octo/sample", 2, "auth", null, null, null).task.id
+        val scoped: TaskId = submitTask.execute("octo/sample", 2, "auth", null, null, emptyList()).task.id
         analysis("ana_running", issue = 3, status = "RUNNING")
         analysis("ana_open", issue = 4, status = "SUCCEEDED", proposal = "auth")
         listOf(2, 3, 4).forEach { post(it, "/ade", minute = 3) }
@@ -248,13 +248,13 @@ class SubmitIssueRequestsTest(
         jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(scoped.value).update()
         post(2, "/ade #77 뒤에", minute = 4)
         submitIssueRequests.execute()
-        assertEquals(scoped.value, rows("select after_task_id from task where issue_number = 2 and scope = ''").single())
+        assertEquals(scoped.value, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2 and scope = ''").single())
     }
 
     @Test
     @DisplayName("진행 중인 작업에 이으려는 순간에 그 작업이 끝나면 새 작업을 만든다")
     fun submitsAgainWhenActiveEnds() {
-        val order = TaskOrder(TargetRepository("octo/sample", "develop", testRuntime("none"), checks = emptyList()), 1, scope = null, instruction = null, "kotlin-backend", after = null)
+        val order = TaskOrder(TargetRepository("octo/sample", "develop", testRuntime("none"), checks = emptyList()), 1, scope = null, instruction = null, "kotlin-backend", after = emptyList())
         val first: Task = taskSubmitter.submit(order).task
         var calls = 0
 
@@ -283,7 +283,7 @@ class SubmitIssueRequestsTest(
         post(2, "/ade", minute = 2)
         submitIssueRequests.execute()
         cancelTask.execute(TaskId(rows("select id from task where issue_number = 2").single()))
-        submitTask.execute("octo/sample", 3, null, null, null, null)
+        submitTask.execute("octo/sample", 3, null, null, null, emptyList())
         run(AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "이미 되어 있다"))
 
         sendReplies.execute()
@@ -322,10 +322,10 @@ class SubmitIssueRequestsTest(
     @DisplayName("기다릴 작업이 없거나, 여럿이거나, 같은 이슈의 작업이면 바로 시작하지 않고 어떻게 적을지 답한다")
     fun refusesUnclearPrior() {
         post(1, "/ade #99 뒤에", minute = 1)
-        submitTask.execute("octo/sample", 2, "a", null, null, null)
-        submitTask.execute("octo/sample", 2, "b", null, null, null)
+        submitTask.execute("octo/sample", 2, "a", null, null, emptyList())
+        submitTask.execute("octo/sample", 2, "b", null, null, emptyList())
         post(3, "/ade #2 뒤에", minute = 2)
-        submitTask.execute("octo/sample", 4, null, null, null, null)
+        submitTask.execute("octo/sample", 4, null, null, null, emptyList())
         post(4, "/ade #4 뒤에", minute = 3)
         // 진행 중인 작업의 순서는 바꾸지 않는다.
         jdbcClient.sql("update task set status = 'NO_CHANGES' where scope = 'a'").update()
@@ -382,17 +382,17 @@ class SubmitIssueRequestsTest(
         post(2, "/ade #1 뒤에", minute = 2)
         submitIssueRequests.execute()
         runNextTask.execute()
-        val first: String = rows("select after_task_id from task where issue_number = 2").single()
+        val first: String = rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single()
 
         post(1, "/ade 별도 작업\n하나 더", minute = 3)
         submitIssueRequests.execute()
-        assertEquals(first, rows("select after_task_id from task where issue_number = 2").single())
+        assertEquals(first, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
 
         jdbcClient.sql("update task set status = 'CANCELED' where instruction = '하나 더'").update()
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6)").update()
         post(1, "/ade 새로", minute = 4)
         submitIssueRequests.execute()
-        assertEquals("새로", rows("select p.instruction from task t join task p on p.id = t.after_task_id where t.issue_number = 2").single())
+        assertEquals("새로", rows("select p.instruction from task t join task_prior link on link.task_id = t.id join task p on p.id = link.prior_id where t.issue_number = 2").single())
     }
 
     @Test
@@ -415,9 +415,9 @@ class SubmitIssueRequestsTest(
     @Test
     @DisplayName("멈춘 작업을 나눠서 다시 맡겨 끝냈으면 그 멈춘 작업은 기다리지 않는다. 나눈 것 가운데 하나가 멈춰 있으면 그것을 기다린다")
     fun ignoresReplacedPrior() {
-        submitTask.execute("octo/sample", 1, null, null, null, null)
+        submitTask.execute("octo/sample", 1, null, null, null, emptyList())
         jdbcClient.sql("update task set status = 'CANCELED'").update()
-        listOf("a", "b").forEach { submitTask.execute("octo/sample", 1, it, null, null, null) }
+        listOf("a", "b").forEach { submitTask.execute("octo/sample", 1, it, null, null, emptyList()) }
         jdbcClient.sql("update task set status = 'NO_CHANGES' where scope <> ''").update()
         post(2, "/ade #1 뒤에", minute = 1)
         submitIssueRequests.execute()
@@ -426,56 +426,71 @@ class SubmitIssueRequestsTest(
         jdbcClient.sql("update task set status = 'FAILED' where scope = 'a'").update()
         post(3, "/ade #1 뒤에", minute = 2)
         submitIssueRequests.execute()
-        assertEquals("a", rows("select p.scope from task t join task p on p.id = t.after_task_id where t.issue_number = 3").single())
+        assertEquals("a", rows("select p.scope from task t join task_prior link on link.task_id = t.id join task p on p.id = link.prior_id where t.issue_number = 3").single())
 
         // 그 뒤에 전체를 맡긴 것도 멈췄고 b만 다시 끝냈다. a는 아직 남아 있다.
-        val whole: TaskId = submitTask.execute("octo/sample", 1, null, null, null, null).task.id
+        val whole: TaskId = submitTask.execute("octo/sample", 1, null, null, null, emptyList()).task.id
         cancelTask.execute(whole)
-        submitTask.execute("octo/sample", 1, "b", null, null, null)
+        submitTask.execute("octo/sample", 1, "b", null, null, emptyList())
         jdbcClient.sql("update task set status = 'NO_CHANGES', updated_at = now(6) where issue_number = 1 and status = 'QUEUED'").update()
         post(4, "/ade #1 뒤에", minute = 3)
         submitIssueRequests.execute()
-        assertEquals("a", rows("select p.scope from task t join task p on p.id = t.after_task_id where t.issue_number = 4").single())
+        assertEquals("a", rows("select p.scope from task t join task_prior link on link.task_id = t.id join task p on p.id = link.prior_id where t.issue_number = 4").single())
     }
 
     @Test
     @DisplayName("새로 맡긴 작업도 멈춰 옛 작업을 다시 맡기면 기다리던 작업도 옛 작업으로 돌아온다. 기다리다 취소한 작업도 함께 바뀐다")
     fun followsRetriedTask() {
-        val first: TaskId = submitTask.execute("octo/sample", 1, null, null, null, null).task.id
-        val waiting: TaskId = submitTask.execute("octo/sample", 2, null, null, null, first).task.id
+        val first: TaskId = submitTask.execute("octo/sample", 1, null, null, null, emptyList()).task.id
+        val waiting: TaskId = submitTask.execute("octo/sample", 2, null, null, null, listOf(first)).task.id
         cancelTask.execute(waiting)
         jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(first.value).update()
         post(1, "/ade", minute = 1)
         submitIssueRequests.execute()
         val second: String = rows("select id from task where issue_number = 1 and status = 'QUEUED'").single()
-        assertEquals(second, rows("select after_task_id from task where issue_number = 2").single())
+        assertEquals(second, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
         assertTrue("이제 이 작업을 기다린다" !in replies("맡았다").single())
         retryTask.execute(waiting)
         // 처음에 적은 순서로 다시 요청해도 같은 작업이다.
-        assertEquals("false ${waiting.value}", submitTask.execute("octo/sample", 2, null, null, null, first).let { "${it.created} ${it.task.id.value}" })
+        assertEquals("false ${waiting.value}", submitTask.execute("octo/sample", 2, null, null, null, listOf(first)).let { "${it.created} ${it.task.id.value}" })
 
         jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(second).update()
         retryTask.execute(first)
-        assertEquals(first.value, rows("select after_task_id from task where issue_number = 2").single())
+        assertEquals(first.value, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
         // 나중에 만든 것이 멈춰 있어도 다시 맡긴 옛 작업을 기다린다. 끝난 뒤에도 같다.
         post(3, "/ade #1 뒤에", minute = 2)
         submitIssueRequests.execute()
         jdbcClient.sql("update task set status = 'NO_CHANGES', updated_at = now(6) where id = ?").param(first.value).update()
         post(4, "/ade #1 뒤에", minute = 3)
         submitIssueRequests.execute()
-        assertEquals(listOf(first.value, first.value), rows("select after_task_id from task where issue_number in (3, 4)"))
+        assertEquals(listOf(first.value, first.value), rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number in (3, 4)"))
     }
 
     @Test
-    @DisplayName("앞의 이슈의 댓글이 늦게 읽혀도 먼저 접수한다. 번호를 둘 적으면 맡지 않는다")
+    @DisplayName("순서를 읽지 못했거나 번호가 너무 많으면 바로 시작하지 않고 쓰는 법을 답한다. 지시에 나온 번호면 그대로 맡는다")
+    fun refusesUnreadOrder() {
+        (1..51).forEach { submitTask.execute("octo/sample", it, null, null, null, emptyList()) }
+        post(101, "/ade #1이 끝난 뒤에 고친다", minute = 1)
+        post(102, "/ade ${(1..51).joinToString { "#$it" }} 뒤에", minute = 2)
+        post(103, "/ade ${(1..50).joinToString { "#$it" }} 뒤에", minute = 3)
+        post(104, "/ade #1 화면 뒤에 버튼을 넣는다", minute = 4)
+        submitIssueRequests.execute()
+        assertEquals(listOf("103 QUEUED", "104 QUEUED"), statuses().filter { it.substringBefore(' ').toInt() > 100 })
+        assertEquals(50, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where t.issue_number = 103").size)
+        assertEquals(1, replies("`/ade #12, #13 뒤에`처럼").size)
+        assertEquals(1, replies("50개까지").size)
+    }
+
+    @Test
+    @DisplayName("앞의 이슈의 댓글이 늦게 읽혀도 먼저 접수한다. 번호를 둘 적으면 둘 다 기다린다")
     fun submitsPriorFirst() {
         post(2, "/ade #1 뒤에", minute = 2)
         post(1, "/ade", minute = 1, updated = 3)
         post(3, "/ade #1, #2 뒤에", minute = 3)
         submitIssueRequests.execute()
-        assertEquals(listOf("2 1"), priors())
-        assertEquals(1, replies("하나만 적는다").size)
-        assertEquals(2, tasks().size)
+        assertEquals(listOf("2 1", "3 1", "3 2"), priors())
+        val accepted: String = replies("이것이 모두 끝나야 시작한다.").single()
+        assertTrue("#1의 작업이 연 PR이 병합된 뒤에 시작한다." in accepted && "#2의 작업이 연 PR이 병합된 뒤에 시작한다." in accepted, accepted)
     }
 
     // minute은 서버가 처음 본 뒤로 지난 시간이다.
@@ -493,14 +508,14 @@ class SubmitIssueRequestsTest(
         val first: String = rows("select id from task").single()
         post(2, "/ade #1 뒤에", minute = 2)
         submitIssueRequests.execute()
-        assertEquals(first, rows("select after_task_id from task where issue_number = 2").single())
+        assertEquals(first, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
         assertFalse(runNextTask.execute())
         assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못해 멈춰 있다. 보고 끝난 것이 맞으면" in replies("맡았다").last(), replies("맡았다").last())
 
         post(1, "/ade", minute = 3)
         submitIssueRequests.execute()
         val again: String = rows("select id from task where issue_number = 1 and status = 'QUEUED'").single()
-        assertEquals(again, rows("select after_task_id from task where issue_number = 2").single())
+        assertEquals(again, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
         run("보았다\n\n```ade-no-change\n{\"result\": \"ALREADY_DONE\", \"evidence\": [\"README.md:1 @octo 이미 있다\"]}\n```")
         assertTrue(runNextTask.execute())
         assertEquals("2", rows("select t.issue_number from task_attempt a join task t on t.id = a.task_id order by a.started_at desc limit 1").single())
@@ -526,7 +541,7 @@ class SubmitIssueRequestsTest(
     private fun statuses(): List<String> = rows("select concat(issue_number, ' ', status) from task order by issue_number, created_at")
 
     // 이슈마다 기다리는 작업의 이슈.
-    private fun priors(): List<String> = rows("select concat(t.issue_number, ' ', p.issue_number) from task t join task p on p.id = t.after_task_id order by t.issue_number")
+    private fun priors(): List<String> = rows("select concat(t.issue_number, ' ', p.issue_number) from task t join task_prior link on link.task_id = t.id join task p on p.id = link.prior_id order by t.issue_number, p.issue_number")
 
     private fun merge(issue: Int) {
         jdbcClient.sql("update pull_request p join task t on t.id = p.task_id set p.state = 'MERGED', p.ended_at = now(6) where t.issue_number = ?").param(issue).update()

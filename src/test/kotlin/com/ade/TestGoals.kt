@@ -53,7 +53,7 @@ class TestGoals(
 
     fun addIssue(goal: Goal, number: Int = 1, after: Int? = null, issueNumber: Int? = 100 + number, taskId: String? = null, round: Int = 1, status: GoalIssueStatus = GoalIssueStatus.OPEN): GoalIssue {
         val issue = GoalIssue(
-            id = "gis_" + randomId(), goalId = goal.id, number = number, round = round, title = "이슈 $number", body = "본문 $number", after = after,
+            id = "gis_" + randomId(), goalId = goal.id, number = number, round = round, title = "이슈 $number", body = "본문 $number", after = listOfNotNull(after),
             issue = IssuePublication(issueNumber, null, 0, null), taskId = taskId?.let { TaskId(it) }, retries = 0, status = status, reason = null, createdAt = Instant.now(),
         )
         goalRepository.appendIssue(issue)

@@ -65,7 +65,7 @@ class TurnTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task_attempt", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         goals.clean()
     }
 
@@ -204,14 +204,20 @@ class TurnTest(
         val outside: String = unchanged(active.first, "UNCONFIRMED")
         val waiting: String = add(active, "QUEUED", 18, after = outside)
         val canceled: String = insert(active.first, "CANCELED")
+        // 사람이 PR을 닫았고, 목표가 뺀 이슈를 사람이 다시 맡겼다. 목표는 이번 회차의 것만 본다.
+        val left: String = add(active, "PR_OPENED", 23, issueStatus = GoalIssueStatus.DROPPED).also { pullRequest(it, state = "CLOSED") }
+        val again: String = add(active, "QUEUED", 24, after = left, issueStatus = GoalIssueStatus.DROPPED)
         val inside: String = unchanged(active.first, "UNCONFIRMED").also { jdbcClient.sql("update task set goal_id = ? where id = ?").params(active.second.id.value, it).update() }
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(paused.first.id.value).update()
         return listOf(
             Case("목표가 다시 시킨다", failed, Turn.GOAL),
             Case("목표 밖의 작업이 확인되지 않아 목표의 작업이 멈췄다", outside, Turn.CONFIRM), Case("목표 밖의 것을 기다린다", waiting, Turn.STUCK), Case("그 뒤의 것", add(active, "QUEUED", 19, after = waiting), Turn.STUCK),
             Case("목표 밖의 작업을 취소해 목표의 작업이 멈췄다", canceled, Turn.BLOCKS), Case("취소한 것을 기다린다", add(active, "QUEUED", 20, after = canceled), Turn.STUCK),
+            Case("목표가 뺀 이슈의 닫은 PR", left, Turn.BLOCKS), Case("뺀 이슈를 다시 맡긴 것이 닫은 PR을 기다린다", again, Turn.STUCK), Case("뺀 이슈를 거쳐 기다린다", add(active, "QUEUED", 25, after = again), Turn.STUCK),
             Case("목표의 작업이 확인되지 않았다", inside, Turn.ENDED), Case("목표가 다시 정한다", add(active, "QUEUED", 21, after = inside), Turn.GOAL),
             Case("목표의 앞의 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
+            // 하나라도 목표가 풀지 못하는 것이면 사람이 풀어야 한다.
+            Case("목표의 것과 목표 밖의 것이 함께 멈췄다", add(active, "QUEUED", 22, after = failed).also { jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(it, canceled).update() }, Turn.STUCK),
             Case("멈춘 프로젝트의 목표", add(paused, "FAILED", 1), Turn.PAUSED), Case("목표가 뺀 이슈", add(active, "FAILED", 3, issueStatus = GoalIssueStatus.DROPPED), Turn.ENDED),
             Case("목표의 PR", add(active, "PR_OPENED", 4).also { pullRequest(it, ci = "PASSED") }, Turn.MERGE),
             Case("목표의 PR의 충돌은 ADE가 푼다", add(active, "PR_OPENED", 5).also { pullRequest(it, conflicted = true) }, Turn.MERGE),
@@ -393,6 +399,34 @@ class TurnTest(
     }
 
     @Test
+    @DisplayName("갈라졌다 다시 만나는 작업은 한 번만 센다. 멈춘 것이 여럿이면 저마다 그 작업을 막고 있다고 센다")
+    fun countsSeveralPriorsOnce() {
+        val project: Project = projects.create(viewer)
+        fun wait(task: String, prior: String) = jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(task, prior).update()
+        fun blocking(task: String): Int = turnRepository.findAll(listOf(TaskId(task))).getValue(TaskId(task)).blocking
+        val root: String = insert(project, "CANCELED")
+        val left: String = insert(project, "QUEUED", after = root)
+        val right: String = insert(project, "QUEUED", after = root)
+        val bottom: String = insert(project, "QUEUED", after = left).also { wait(it, right) }
+        assertEquals(3, blocking(root))
+        assertEquals(3, inboxReader.count(viewer.workspaceId).turns[Turn.STUCK])
+        assertEquals(1, Regex("id=\"$bottom\"").findAll(client.get("/ui/projects").html).count())
+
+        val other: String = insert(project, "FAILED")
+        wait(bottom, other)
+        assertEquals("3 1", "${blocking(root)} ${blocking(other)}")
+        assertEquals(3, inboxReader.count(viewer.workspaceId).turns[Turn.STUCK])
+        assertEquals(setOf(root, other), listOf(root, other).filter { TaskId(bottom) in turnRepository.findBlockedBy(TaskId(it)) }.toSet())
+
+        // 하나를 풀어도 다른 하나 때문에 여전히 멈춰 있다.
+        jdbcClient.sql("update task set status = 'NO_CHANGES' where id = ?").param(root).update()
+        assertEquals("0 1", "${blocking(root)} ${blocking(other)}")
+        assertEquals(1, inboxReader.count(viewer.workspaceId).turns[Turn.STUCK])
+        jdbcClient.sql("update task set status = 'NO_CHANGES' where id = ?").param(other).update()
+        assertEquals(Turn.AFTER, turnRepository.findAll(listOf(TaskId(bottom))).getValue(TaskId(bottom)).turn)
+    }
+
+    @Test
     @DisplayName("닫은 PR을 기다리는 작업이 있으면 PR을 다시 열거나 새로 맡기는 길을 보여 준다. 나눠 맡긴 작업이면 새로 맡기는 길은 없다")
     fun leadsFromClosedPullRequest() {
         val project: Project = projects.create(viewer)
@@ -456,7 +490,8 @@ class TurnTest(
     }
 
     private fun insert(project: Project, status: String, after: String? = null, minutesAgo: Int = 0, issue: Int = ++this.issue): String = projects.insertTask(project, status, issue).also {
-        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after where id = :id").param("ago", minutesAgo).param("after", after).param("id", it).update()
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute where id = :id").param("ago", minutesAgo).param("id", it).update()
+        if (after != null) jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(it, after).update()
     }
 
     private fun unchanged(project: Project, result: String): String = insert(project, "NO_CHANGES").also {

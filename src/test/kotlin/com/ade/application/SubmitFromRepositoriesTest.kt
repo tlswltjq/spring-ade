@@ -37,7 +37,7 @@ class SubmitFromRepositoriesTest(
     @Test
     @DisplayName("저장소 하나의 댓글을 읽지 못해도 다른 저장소의 일은 접수하고, 읽게 되면 그 저장소의 일도 접수한다")
     fun continuesWithOthers() {
-        listOf("issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         comments.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
         submitIssueRequests.execute()

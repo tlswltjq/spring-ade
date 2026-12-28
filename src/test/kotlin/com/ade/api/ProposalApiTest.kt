@@ -51,7 +51,7 @@ class ProposalApiTest(
     }
 
     @AfterEach
-    fun clean() = listOf("analysis_question", "analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("analysis_question", "analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("그대로 맡기면 작업을 만들고 제안에 적는다. 다시 맡기면 작업이 끝났어도 같은 작업이다")
@@ -230,7 +230,7 @@ class ProposalApiTest(
 
         val first: String = json.readTree(post("1/accept").body())["id"].asString()
         val last: JsonNode = json.readTree(post("3/accept").body())
-        assertEquals(first, last["after"].asString())
+        assertEquals(first, last["after"].single().asString())
         assertEquals("200 ${last["id"].asString()}", answer(post("3/accept")))
     }
 
@@ -240,18 +240,19 @@ class ProposalApiTest(
         jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
         post("1/discard")
 
-        assertTrue(json.readTree(post("2/accept").body())["after"].isNull)
+        assertTrue(json.readTree(post("2/accept").body())["after"].isEmpty)
     }
 
     @Test
-    @DisplayName("기다릴 작업을 직접 적으면 제안의 순서 대신 그것을 기다린다")
+    @DisplayName("기다릴 작업을 직접 적으면 제안의 순서 대신 그것을 기다린다. 여럿이면 모두 기다린다")
     fun replacesOrder() {
         jdbcClient.sql("update analysis_proposal set after_number = 1 where proposal_number = 2").update()
         val again: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"auth-again"}""").body())["id"].asString()
+        val other: String = json.readTree(send("/tasks", """{"repo":"octo/sample","issue":7,"scope":"other"}""").body())["id"].asString()
 
-        val task: JsonNode = json.readTree(post("2/accept", """{"after":"$again"}""").body())
-        assertEquals(again, task["after"].asString())
-        assertEquals(listOf("200", "409"), listOf(again, "tsk_other").map { post("2/accept", """{"after":"$it"}""").statusCode().toString() })
+        val task: JsonNode = json.readTree(post("2/accept", """{"after":["$again","$other"]}""").body())
+        assertEquals(setOf(again, other), task["after"].values().map { it.asString() }.toSet())
+        assertEquals(listOf(200, 409, 409), listOf("[\"$other\",\"$again\"]", "\"$again\"", "\"tsk_other\"").map { post("2/accept", """{"after":$it}""").statusCode() })
         assertEquals("ACCEPTED", decisions()[1].substringBefore('|'))
     }
 

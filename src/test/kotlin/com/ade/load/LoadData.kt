@@ -9,7 +9,7 @@ class LoadData(
     // 앞서 넣은 것을 지우고 새로 넣는다.
     fun insert(size: LoadSize) {
         execute("set foreign_key_checks = 0")
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { execute("truncate table $it") }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { execute("truncate table $it") }
         execute("set foreign_key_checks = 1")
         execute(
             """
@@ -47,8 +47,8 @@ class LoadData(
             "insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) " +
                 "select id, issue_number, if(issue_number % 2 = 0, 'MERGED', 'CLOSED'), 0, updated_at, updated_at from task where status = 'PR_OPENED'",
         )
-        execute("update task set after_task_id = concat('tsk_', md5(issue_number % 50 * 2 + if(issue_number % 8 < 2, 2, 1))) where status = 'QUEUED' and issue_number % 8 < 4")
-        execute("analyze table task, task_attempt, task_attempt_quota, task_attempt_usage, pull_request")
+        execute("insert into task_prior (task_id, prior_id) select id, concat('tsk_', md5(issue_number % 50 * 2 + if(issue_number % 8 < 2, 2, 1))) from task where status = 'QUEUED' and issue_number % 8 < 4")
+        execute("analyze table task, task_prior, task_attempt, task_attempt_quota, task_attempt_usage, pull_request")
     }
 
     // 1부터 count까지.

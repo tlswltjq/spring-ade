@@ -16,6 +16,7 @@ import com.ade.domain.ProposalRecord
 import com.ade.domain.QuestionRecord
 import com.ade.domain.TaskId
 import com.ade.domain.Viewer
+import com.fasterxml.jackson.annotation.JsonFormat
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Instant
@@ -87,7 +88,7 @@ class AnalysisController(
     ): ResponseEntity<TaskResponse> {
         TaskController.validate(request?.scope, request?.instruction)
         return TaskController.respond(
-            acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let(::TaskId), viewer),
+            acceptProposal.execute(AnalysisId(id), number, request?.scope, request?.instruction, request?.agent, request?.after?.let { TaskController.readPriors(it) ?: throw InvalidTaskRequestException() }, viewer),
         )
     }
 
@@ -120,8 +121,9 @@ class AcceptRequest(
     val instruction: String?,
     // 작업을 맡을 에이전트의 이름. 없으면 기본 에이전트다.
     val agent: String?,
-    // 제안의 순서 대신 기다릴 작업의 id. 앞의 제안을 다른 작업으로 다시 맡겼을 때 적는다.
-    val after: String?,
+    // 제안의 순서 대신 기다릴 작업의 id. 하나면 글로, 여럿이면 배열로 적는다. 앞의 제안을 다른 작업으로 다시 맡겼을 때 적는다.
+    @param:JsonFormat(with = [JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY])
+    val after: List<String?>?,
 )
 
 // 아직 정해지지 않은 값은 null이다.

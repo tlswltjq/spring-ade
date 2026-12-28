@@ -58,7 +58,7 @@ class DownloadOutageTest(
         checkRunner.reset()
         pullRequests.reset()
         workspaceManager.reset()
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
     }
 

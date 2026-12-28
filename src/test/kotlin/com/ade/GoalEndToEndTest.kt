@@ -99,7 +99,7 @@ class GoalEndToEndTest(
 
         assertEquals("DONE", done["status"].asString(), "$done")
         assertEquals(listOf("ISSUES", "DONE"), done["rounds"].values().map { it["outcome"].asString() })
-        assertEquals(listOf("첫 줄을 더한다 DONE null", "둘째 줄을 더한다 DONE 1"), done["issues"].values().map { "${it["title"].asString()} ${it["state"].asString()} ${it["after"].takeUnless { after -> after.isNull }?.asInt()}" })
+        assertEquals(listOf("첫 줄을 더한다 DONE []", "둘째 줄을 더한다 DONE [1]"), done["issues"].values().map { "${it["title"].asString()} ${it["state"].asString()} ${it["after"]}" })
         assertEquals("true fake-claude.txt:2 둘째 줄이 있다", done["requirements"].values().single().let { "${it["isMet"].asBoolean()} ${it["evidence"].values().single().asString()}" })
         // 사람은 지시만 적었다.
         assertEquals("2 2 2 0 0 0", done["results"].let { results -> listOf("issues", "merged", "mergedByServer", "answers", "mergedByPerson", "requests").joinToString(" ") { results[it].asString() } })

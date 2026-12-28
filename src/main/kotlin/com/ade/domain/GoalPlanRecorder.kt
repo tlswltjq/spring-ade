@@ -151,7 +151,7 @@ class GoalPlanRecorder(
                 round = round.number,
                 title = issue.title,
                 body = issue.body,
-                after = issue.after?.let { last + it },
+                after = issue.after.map { last + it },
                 issue = IssuePublication.NONE,
                 taskId = null,
                 retries = 0,

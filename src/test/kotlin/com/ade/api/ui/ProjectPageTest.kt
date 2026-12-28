@@ -84,7 +84,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -1254,7 +1254,7 @@ class ProjectPageTest(
         // 읽기만 하는 에이전트는 고를 수 없다.
         assertEquals(listOf("kotlin-backend"), form.choices("agent"))
         assertFalse("reader" in client.get("/ui/projects/${project.id.value}/settings").html)
-        assertEquals(listOf("", prior), form.choices("after"))
+        assertEquals(listOf(prior), form.checks("after"))
 
         val submitted: String = click(page, "task-submit", "instruction" to "첫 줄\r\n둘째 줄", "scope" to "auth").location()
         assertTrue(Regex("/ui/tasks/tsk_[0-9a-f]{32}").matches(submitted), submitted)
@@ -1391,21 +1391,41 @@ class ProjectPageTest(
         // 이 이슈의 멈춘 작업을 기다린다. 새 작업이 그 뒤에 시작하면 서로를 기다리게 된다.
         val old: String = projects.insertTask(project, "CANCELED", issue = 1)
         val circular: String = projects.insertTask(project, "QUEUED", issue = 9)
-        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(old, circular).update()
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(old, circular).update()
         jdbcClient.sql("update pull_request set conflicted = true where task_id in (?, ?)").params(conflicted, halted).update()
         jdbcClient.sql("update pull_request set ci_status = 'FAILED' where task_id = ?").param(failing).update()
-        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(stopped, stuck).update()
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(stopped, stuck).update()
         jdbcClient.sql("update task set base_branch = 'release' where id = ?").param(other).update()
 
         val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
-        assertEquals(listOf("", same, conflicted, failing, asked, stuck, halted), PageForm(page, "task-submit").choices("after"))
-        fun label(id: String): String = checkNotNull(Regex("<option[^>]*value=\"$id\"[^>]*>([^<]*)<").find(page.html)).groupValues[1]
+        assertEquals(listOf(same, conflicted, failing, asked, stuck, halted), PageForm(page, "task-submit").checks("after"))
+        fun label(id: String): String = checkNotNull(Regex("<input[^>]*value=\"$id\"[^>]*> <span>([^<]*)<").find(page.html)).groupValues[1]
         assertEquals(
             listOf("#1 이슈 1 (대기 중, 범위가 달라야 함)", "#2 (검토 중, 충돌)", "#3 (검토 중, CI 실패)", "#4 (답변 필요)", "#6 (대기 중, 앞의 작업이 멈춤)", "#8 (PR 열림, 충돌)"),
             listOf(same, conflicted, failing, asked, stuck, halted).map { label(it) },
         )
         // 적은 범위에 따라 고를 수 있는지는 browser가 바꾼다(form.js).
         assertEquals(1, Regex("data-scope=\"").findAll(page.html).count())
+    }
+
+    @Test
+    @DisplayName("선행 작업을 여럿 고르면 모두 기다린다. 거절되면 고른 것이 모두 남는다")
+    fun waitsForSeveral() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        val project: Project = projects.create(viewer)
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3))
+        val priors: List<String> = listOf(2, 3, 4).map { projects.insertTask(project, "QUEUED", issue = it) }
+        val page: Page = client.get("/ui/projects/${project.id.value}/issues/1")
+        assertEquals(priors, PageForm(page, "task-submit").checks("after"))
+        assertEquals(emptyList<String>(), PageForm(page, "task-submit").valuesOf("after"))
+
+        val rejected: Page = click(page, "task-submit", "scope" to "Auth!", "after" to priors[0], "after" to priors[2])
+        assertEquals(400, rejected.response.statusCode())
+        assertEquals(listOf(priors[0], priors[2]), PageForm(rejected, "task-submit").valuesOf("after"))
+
+        val submitted: String = click(rejected, "task-submit", "scope" to "").location()
+        assertEquals(listOf(priors[0], priors[2]), jdbcClient.sql("select prior.id from task_prior link join task prior on prior.id = link.prior_id where link.task_id = ? order by prior.issue_number").param(submitted.substringAfterLast("/")).query(String::class.java).list())
+        assertEquals(listOf(priors[0], priors[2]).map { "/ui/tasks/$it" }, listOf(priors[0], priors[2]).map { client.get(submitted).href("prior-$it") })
     }
 
     @Test
@@ -1424,7 +1444,7 @@ class ProjectPageTest(
             arrayOf("instruction" to "가".repeat(4001)) to "400 범위는 영문 소문자",
             arrayOf("agent" to "none") to "422 맡을 에이전트를 고릅니다.",
             arrayOf("agent" to "reader") to "422 이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나",
-            arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 뒤에는 이을 수 없습니다.",
+            arrayOf("after" to projects.insertTask(projects.create(projects.viewer()), "QUEUED")) to "422 고른 작업 가운데 뒤에 이을 수 없는 것이 있습니다.",
         ).forEach { (changes, expected) ->
             val rejected: Page = click(page, "task-submit", *changes)
             assertTrue(expected.substringAfter(" ") in rejected.text, "$expected: ${rejected.text}")

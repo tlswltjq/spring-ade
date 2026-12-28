@@ -296,7 +296,7 @@ class FaultInjectionTest(
         }.filter { it !in requested }
         return missed.map { "접수 안 됨 $it" } + unasked.map { "PR 댓글 안 봄 $it" } + unread.map { "PR의 답 안 봄 $it" } +
             // 앞의 작업이 멈췄거나 PR이 열려 있으면 계속 기다리는 것이 맞다.
-            real.rows("select concat(t.id, ' ', t.status) from task t $PRIOR where t.active = 1 and not (t.status = 'QUEUED' and t.after_task_id is not null and not $PRIOR_ENDED)").map { "작업 ${it.single()}" } +
+            real.rows("select concat(t.id, ' ', t.status) from task t where t.active = 1 and not (t.status = 'QUEUED' and $BLOCKED)").map { "작업 ${it.single()}" } +
             real.rows("select concat(id, ' ', status) from analysis where active = 1").map { "분석 ${it.single()}" } +
             real.rows("select id from reply where sent_at is null").map { "답 ${it.single()}" } +
             real.rows("select id from task_attempt where status = 'RUNNING'").map { "시도 ${it.single()}" } +
@@ -334,7 +334,7 @@ class FaultInjectionTest(
         assertEquals(emptySet<Int>(), failedChecks - broken)
 
         // 앞의 작업이 끝나기 전에 시작한 것은 없다. 앞의 PR을 나중에 병합했을 수도 있어 때도 견준다.
-        assertEquals(emptyList<Any>(), real.rows("select t.id from task t $PRIOR where t.after_task_id is not null and not $PRIOR_ENDED and exists (select 1 from task_attempt a where a.task_id = t.id)"))
+        assertEquals(emptyList<Any>(), real.rows("select t.id from task t where $BLOCKED and exists (select 1 from task_attempt a where a.task_id = t.id)"))
         real.rows("select concat_ws('|', t.id, pr.pr_number, date_format(min(a.started_at), '%Y-%m-%dT%H:%i:%s.%fZ')) from task t $PRIOR join task_attempt a on a.task_id = t.id where pr.pr_number is not null group by t.id, pr.pr_number")
             .forEach { (id, number, startedAt) -> assertTrue(Instant.parse(startedAt) >= merged.getValue(number.toInt())) { "$id: 앞의 PR $number 병합 ${merged[number.toInt()]}, 시작 $startedAt" } }
 
@@ -437,8 +437,9 @@ class FaultInjectionTest(
         private val AGENT_FAILURES: List<String> = listOf("사람에게 물을 수 있는 횟수(3번)를 다 썼는데", "에이전트가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
 
         // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
-        private const val PRIOR = "left join task prior on prior.id = t.after_task_id left join pull_request pr on pr.task_id = t.after_task_id"
+        private const val PRIOR = "left join task_prior link on link.task_id = t.id left join task prior on prior.id = link.prior_id left join pull_request pr on pr.task_id = link.prior_id"
         private const val PRIOR_ENDED = "ifnull((prior.status = 'NO_CHANGES' and ifnull(prior.no_change_result, 'CONFIRMED') in ('CONFIRMED', 'UNCHECKED', 'ACCEPTED')) or pr.state = 'MERGED', false)"
+        private const val BLOCKED = "exists (select 1 from task_prior link left join task prior on prior.id = link.prior_id left join pull_request pr on pr.task_id = link.prior_id where link.task_id = t.id and not $PRIOR_ENDED)"
 
         private val READ: Map<String, Any> = FakeAnthropic.toolUse("t1", "read_file", mapOf("path" to "README.md"))
 

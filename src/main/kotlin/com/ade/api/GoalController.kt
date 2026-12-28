@@ -189,8 +189,8 @@ class GoalIssueResponse(
     val number: Int,
     val round: Int,
     val title: String,
-    // 먼저 끝나야 할 이슈의 number.
-    val after: Int?,
+    // 먼저 끝나야 할 이슈의 number. 없으면 비어 있다.
+    val after: List<Int>,
     // TODO, RUNNING, DONE, RETRY, PERSON, STOPPED, FAILED, BLOCKED, WITHDRAWN
     val state: String,
     val reason: String?,

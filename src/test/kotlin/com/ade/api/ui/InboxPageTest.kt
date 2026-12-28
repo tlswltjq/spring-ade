@@ -44,7 +44,7 @@ class InboxPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "reply", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "reply", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_prior", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -407,8 +407,9 @@ class InboxPageTest(
 
     private fun insert(issue: Int, status: String, project: Project = this.project, pullRequest: String? = null, ci: String? = null, minutesAgo: Int = 0, after: String? = null, failure: String? = null, scope: String = ""): String {
         val id: String = projects.insertTask(project, status, issue)
-        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, after_task_id = :after, failure_reason = :failure, scope = :scope where id = :id")
-            .param("ago", minutesAgo).param("after", after).param("failure", failure).param("scope", scope).param("id", id).update()
+        jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval :ago minute, failure_reason = :failure, scope = :scope where id = :id")
+            .param("ago", minutesAgo).param("failure", failure).param("scope", scope).param("id", id).update()
+        if (after != null) jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(id, after).update()
         if (pullRequest != null) {
             jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at, ended_at) values (:id, :number, :state, :ci, 0, utc_timestamp(6), if(:state = 'OPEN', null, utc_timestamp(6)))")
                 .param("id", id).param("number", 1000 + issue).param("state", pullRequest).param("ci", ci).update()

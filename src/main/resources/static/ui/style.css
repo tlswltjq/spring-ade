@@ -451,6 +451,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .fields details { margin-bottom: 20px; }
 .fields details > div { margin: 16px 0 20px; }
 .fields details > fieldset { margin-top: 12px; }
+.fields .choices { min-width: 0; margin: 16px 0 20px; padding: 0; border: 0; }
+.choices legend { margin-bottom: 5px; padding: 0; font-size: 13px; font-weight: 580; }
+.choices > div { max-height: 15em; overflow-y: auto; padding: 7px 11px; border: 1px solid var(--field); border-radius: 8px; }
+.choices .check { display: flex; gap: 8px; align-items: baseline; margin: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.choices .check:has(:disabled) { color: var(--muted); }
 .fields .hint + .box, .fields details details { margin: 12px 0 0; }
 .fields .box > div { margin-bottom: 16px; }
 .fields .box > div:last-child { margin-bottom: 0; }

@@ -24,11 +24,16 @@ class Remark(
     // 따로 맡긴다는 말을 뺀 것.
     private val order: String by lazy { if (requestsSeparately) text.substringAfter('\n', "").trim() else text }
 
-    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"로 시작하면 있다. 하나만 기다릴 수 있지만, 여럿을 적었으면 알려 줄 수 있게 모두 읽는다. 이슈의 댓글에서만 쓴다.
-    val priorNumbers: Set<Int> by lazy { PRIOR.find(order)?.let { found -> NUMBER.findAll(found.value).map { it.groupValues[1].toInt() }.toSet() }.orEmpty() }
+    private val priorOrder: PriorOrder by lazy { PriorOrder.of(order) }
+
+    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"나 "#12, #13 뒤에"로 시작하면 있다. 이슈의 댓글에서만 쓴다.
+    val priorNumbers: Set<Int> get() = priorOrder.numbers
+
+    // 순서를 적으려던 것 같은데 읽지 못했다. 모르고 바로 시작하지 않게 한다.
+    val hasUnreadOrder: Boolean get() = priorOrder.hasUnread
 
     // 시킨 말에서 순서를 뺀 것.
-    val instruction: String by lazy { order.replaceFirst(PRIOR, "").trim() }
+    val instruction: String get() = priorOrder.rest
 
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
     val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
@@ -54,11 +59,6 @@ class Remark(
         // 빈칸을 두 곳에서 나누어 읽지 않게 한다. 나누면 빈칸이 길게 이어진 댓글에서 글자 수의 제곱만큼 걸린다.
         private val GOAL_REQUEST = Regex("""/ade\s+목표(?:로)?(?:\s*시작)?(?:\s*해(?:\s*(?:줘|주세요))?)?[\s\u00A0.!:~]*""")
         private val SEPARATE_REQUEST = Regex("""/ade\s+별도\s+작업\s*""")
-
-        // int를 넘는 번호는 순서로 보지 않는다.
-        private val NUMBER = Regex("""#(\d{1,9})""")
-        // 되풀이에 상한을 두고(StackOverflowError), 되짚지 않게 한다(+). 없으면 번호나 빈칸이 길게 이어진 댓글에서 끝나지 않는다.
-        private val PRIOR = Regex("""^#\d{1,9}(?:[\s,]{0,9}+(?:이?랑|와|과|하고|및)?+[\s,]{0,9}+#\d{1,9}+){0,50}+\s*+뒤에[,.:;!]?(?=\s|$)""")
 
         // 예: "pull/12#discussion_r345". table issue_request의 comment_key와 같아야 한다.
         fun keyOf(url: String): String = url.split('/').takeLast(2).joinToString("/")

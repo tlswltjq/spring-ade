@@ -47,7 +47,7 @@ class DiskShortageTest(
     @AfterEach
     fun clean() {
         workspaceManager.reset()
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task", "analysis")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_prior", "task", "analysis")
             .forEach { jdbcClient.sql("delete from $it").update() }
     }
 

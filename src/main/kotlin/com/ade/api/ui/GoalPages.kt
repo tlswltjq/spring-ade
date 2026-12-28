@@ -258,7 +258,7 @@ class GoalIssueRow(
     // 작업의 화면. 아직 맡기지 않았으면 GitHub의 이슈다. 그것도 없으면 없다.
     val href: String?,
     val issueHref: String?,
-    // 아직 끝나지 않은 앞의 이슈. 예: 앞 이슈 #12
+    // 아직 끝나지 않은 앞의 이슈들. 예: 앞 이슈 #12, #13
     val after: String?,
     val badge: Badge,
     // 실패했거나, 사람이 봐야 하거나, 기다리는 이유.
@@ -273,7 +273,7 @@ class GoalIssueRow(
         fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, activity: AttemptActivity?, check: CheckProgress?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
             val repository: String = goal.project.repository.name
             val issueHref: String? = issue.issue.number?.let { site.issue(repository, it) }
-            val prior: GoalIssueView? = issue.after?.let { number -> goal.issues.find { it.progress.issue.number == number } }
+            val priors: List<GoalIssueView> = if (state == GoalIssueState.DONE) emptyList() else goal.issues.filter { it.progress.issue.number in issue.after && it.progress.state != GoalIssueState.DONE }
             GoalIssueRow(
                 // 작업의 상세에서 이 줄로 돌아온다(ReturnLink).
                 id = task?.id?.value ?: issue.id,
@@ -281,10 +281,10 @@ class GoalIssueRow(
                 title = issue.title,
                 href = task?.let { "/ui/tasks/${it.id.value}" } ?: issueHref,
                 issueHref = issueHref,
-                after = prior?.takeIf { state != GoalIssueState.DONE && it.progress.state != GoalIssueState.DONE }?.progress?.let { before -> "앞 이슈 ${before.issue.issue.number?.let { "#$it" } ?: before.issue.title}" },
+                after = priors.map { it.progress.issue }.ifEmpty { null }?.joinToString(prefix = "앞 이슈 ") { before -> before.issue.number?.let { "#$it" } ?: before.title },
                 badge = badgeOf(view, goal.goal.status.isEnded),
                 // 앞의 이슈를 기다리는 것은 after에 있다. 끝난 Goal에서는 다시 하지 않으므로 기다리는 이유가 뜻이 없다.
-                reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after != null || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
+                reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after.isNotEmpty() || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
                 activity = activity?.let { ActivityLine.of(it, times, MAX_TARGET) },
                 check = check?.let { CheckLine.of(it, times) },
                 pullRequest = view.task?.pullRequest?.let { PullRequestLink.of(it, repository, site) },

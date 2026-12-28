@@ -45,7 +45,7 @@ class InquiryPageTest(
     }
 
     @AfterEach
-    fun clean() = listOf("inquiry", "reply", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("inquiry", "reply", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("작업 상세에서 선택지를 골라 답하면 그 화면으로 돌아오고, 작업은 다시 기다린다. 모델의 글에 든 HTML은 글자로만 보인다")

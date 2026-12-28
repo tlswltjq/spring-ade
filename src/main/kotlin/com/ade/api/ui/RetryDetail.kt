@@ -44,7 +44,7 @@ class RetryDetail(
                 holds = listOfNotNull(
                     "프로젝트를 멈춰 두어, 다시 시작한 뒤에 실행합니다.".takeIf { detail.hold == ProjectHold.PAUSED },
                     "속한 목표가 상한에 닿았거나 바뀐 지시에 맞추는 중이라, 목표를 이어 갈 때 실행합니다.".takeIf { preview.waitsForGoal },
-                    preview.after?.let { afterOf(it) },
+                ) + preview.after.map { afterOf(it) } + listOfNotNull(
                     preview.refusedAgent?.takeIf { !preview.start.keepsResult }?.let { "맡긴 에이전트($it)에 코드를 고칠 도구가 없어 그대로는 또 실패합니다. 에이전트에 Edit과 Write를 더한 뒤 다시 시도합니다." },
                     "맡을 에이전트가 등록되어 있지 않아, 등록한 뒤에 실행합니다.".takeIf { preview.isAgentMissing && !preview.start.keepsResult },
                 ),

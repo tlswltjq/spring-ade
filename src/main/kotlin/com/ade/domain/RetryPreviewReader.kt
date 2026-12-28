@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component
 class RetryPreviewReader(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
+    private val priorTaskReader: PriorTaskReader,
     private val taskSequencer: TaskSequencer,
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val goalRepository: GoalRepository,
@@ -48,7 +49,7 @@ class RetryPreviewReader(
             start = start,
             followers = findFollowers(task),
             leavesGoal = leavesGoal,
-            after = findPrior(task),
+            after = priorTaskReader.read(task.after).filterNot { it.isDone },
             others = workOverlaps.findOthers(task),
             // agent를 실행하지 않으면 금액이 남지 않은 Goal의 것도 꺼낸다.
             waitsForGoal = limiting != null && (if (start.keepsResult) goalGate.findStop(limiting.id) else goalGate.findHold(limiting.id)) != null,
@@ -80,11 +81,6 @@ class RetryPreviewReader(
         }
     }
 
-    private fun findPrior(task: Task): PriorTask? {
-        val prior: Task = task.after?.let { taskRepository.find(it) } ?: return null
-        return PriorTask(prior, pullRequestRepository.find(prior.id)?.state).takeUnless { it.isDone }
-    }
-
     // 취소하거나 실패한 것은 다시 맡겨야 기다리므로 뺀다.
     private fun findFollowers(task: Task): List<RetryFollower> {
         val waiting: List<RetryFollower> = taskRepository.findWaitingFor(listOf(task.id)).map { RetryFollower(it, moves = false) }
@@ -111,7 +107,7 @@ class RetryPreview(
     // 이 작업이 끝나기를 기다리게 될 작업.
     val followers: List<RetryFollower>,
     // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 이 작업이 기다리던 것이다.
-    val after: PriorTask?,
+    val after: List<PriorTask>,
     // 같은 이슈에 맡긴 다른 일. 다시 맡기면 같은 일을 두 번 할 수 있다.
     val others: List<WorkOverlap>,
     // 속한 Goal이 끝났다. 거기서 빠져 따로 맡긴 작업이 된다.

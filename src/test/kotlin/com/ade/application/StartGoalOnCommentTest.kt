@@ -85,7 +85,7 @@ class StartGoalOnCommentTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("auto_merge", "project_auto_merge", "issue_request", "reply", "pull_request", "task_fix", "task_attempt", "task", "analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "project_auto_merge", "issue_request", "reply", "pull_request", "task_fix", "task_attempt", "task_prior", "task", "analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
         issues.issue = null
         setGitHubId(viewer.gitHubUserId)
@@ -264,6 +264,19 @@ class StartGoalOnCommentTest(
     }
 
     @Test
+    @DisplayName("목표의 이슈 뒤에 하라고 하면 맡지 않는다. 목표를 나누는 작업은 목표보다 먼저 끝난다")
+    fun refusesToWaitForGoal() {
+        begin(12)
+        val planned: String = testProjects.insertTask(project, "NO_CHANGES", issue = 13)
+        jdbcClient.sql("update task set kind = 'PLAN' where id = ?").param(planned).update()
+        listOf(12, 13).forEach { post(30 + it, "/ade #$it 뒤에") }
+        submitIssueRequests.execute()
+
+        listOf(12, 13).forEach { assertTrue("#${it}의 목표는 기다리게 할 수 없다" in replies(30 + it).single(), "${replies(30 + it)}") }
+        assertEquals(emptyList<String>(), rows("select id from task where issue_number > 30"))
+    }
+
+    @Test
     @DisplayName("이슈를 읽지 못했으면 나중에 다시 한다. 남이 쓴 댓글로는 시작하지 않는다")
     fun retries() {
         issues.issue = { throw TaskPreparationException("닿지 않는다") }
@@ -281,7 +294,7 @@ class StartGoalOnCommentTest(
     @DisplayName("작업을 접수하는 사이에 시작하면 기다렸다가 거절한다. 시작하는 사이에 분석을 접수하거나 작업을 다시 시켜도 그렇다")
     fun takesTurns() {
         post(30, "/ade 목표")
-        val order = TaskOrder(projectCatalog.getReady(project.ref), 30, null, null, AUTHOR, after = null)
+        val order = TaskOrder(projectCatalog.getReady(project.ref), 30, null, null, AUTHOR, after = emptyList())
         val starting: CompletableFuture<*> = meanwhile { run -> taskSubmitter.submit(order, after = { run { submitIssueRequests.execute() } }) }
         starting.join()
         assertEquals("0 1", "${goals().size} ${rows("select id from task").size}")
@@ -397,7 +410,7 @@ class StartGoalOnCommentTest(
 
     private fun goals(): List<Goal> = goalRepository.findAll(project.id, 10)
 
-    private fun submit(number: Int): Task = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), number, null, null, AUTHOR, after = null)).task
+    private fun submit(number: Int): Task = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), number, null, null, AUTHOR, after = emptyList())).task
 
     private fun openPullRequest(task: Task, number: Int) {
         jdbcClient.sql("update task set status = 'PR_OPENED', pr_url = ? where id = ?").params("https://github.com/octo/x/pull/$number", task.id.value).update()

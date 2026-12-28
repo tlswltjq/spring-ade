@@ -25,13 +25,13 @@ class GoalPlanReaderTest {
         val plan: GoalPlan.Issues = read(
             """{"requirements": [" 이유를 보여 준다 ", "기록한다"], "summary": "아직 없다", "outcome": "ISSUES",
                 "findings": [{"requirement": 2, "met": false}, {"requirement": 1, "met": true, "evidence": ["src/Login.kt:1 있다"]}],
-                "issues": [{"title": "하나", "body": "본문", "doneWhen": ["c"]}, {"title": "둘", "body": "본문\n둘", "doneWhen": ["c"], "after": 1}, {"title": "셋", "body": "본문", "doneWhen": ["c"], "after": null}]}""",
+                "issues": [{"title": "하나", "body": "본문", "doneWhen": ["c"]}, {"title": "둘", "body": "본문\n둘", "doneWhen": ["c"], "after": 1}, {"title": "셋", "body": "본문", "doneWhen": ["c"], "after": null}, {"title": "넷", "body": "본문", "doneWhen": ["c"], "after": [3, 1, 3]}]}""",
             first,
         ) as GoalPlan.Issues
 
         assertEquals(listOf("이유를 보여 준다", "기록한다"), plan.requirements)
         assertEquals(listOf(GoalFinding(1, true, listOf("src/Login.kt:1 있다")), GoalFinding(2, false, emptyList())), plan.findings)
-        assertEquals(listOf("하나 null", "둘 1", "셋 null"), plan.issues.map { "${it.title} ${it.after}" })
+        assertEquals(listOf("하나 []", "둘 [1]", "셋 []", "넷 [3, 1]"), plan.issues.map { "${it.title} ${it.after}" })
         assertEquals("본문\n\n## 완료 조건\n\n- c", plan.issues.first().body)
     }
 
@@ -108,7 +108,7 @@ class GoalPlanReaderTest {
         malformed("한 줄이어야", withIssues("""{"title": "a\nb", "body": "b", "doneWhen": ["c"]}"""), first)
         malformed("쓸 수 없는 글자", withIssues("""{"title": "t", "body": "a\u0000b", "doneWhen": ["c"]}"""), first)
         malformed("body에 글이 없습니다", withIssues("""{"title": "t", "body": "  ", "doneWhen": ["c"]}"""), first)
-        listOf("1", "2", "0", "\"1\"").forEach { malformed("after에는", withIssues("""{"title": "t", "body": "b", "doneWhen": ["c"], "after": $it}"""), first) }
+        listOf("1", "2", "0", "\"1\"", "[1]", "[\"1\"]", "{}").forEach { malformed("after에는", withIssues("""{"title": "t", "body": "b", "doneWhen": ["c"], "after": $it}"""), first) }
 
         // 더 만들 수 있는 이슈가 없는 것은 답의 잘못이 아니다. 사람에게 물을 수 있게 읽는다.
         assertEquals(3, (read(withIssues((1..3).joinToString { issue }), GoalPlanTerms(emptyList(), true, issuesLeft = 0)) as GoalPlan.Issues).issues.size)
@@ -120,8 +120,8 @@ class GoalPlanReaderTest {
         fun answer(stop: String, issues: String = "", outcome: String = "ISSUES", met: Boolean = false): String =
             """{"summary": "s", "outcome": "$outcome", "findings": [{"requirement": 1, "met": $met, "evidence": ["README.md"]}, {"requirement": 2, "met": true, "evidence": ["README.md"]}], "stop": [$stop], "issues": [$issues]}"""
         fun stop(issue: Any, reason: String = "어긋난다"): String = """{"issue": $issue, "reason": "$reason"}"""
-        // 3은 2를 기다리고, 5는 이미 PR이 있다. 4는 방금 병합됐다.
-        val carried: List<GoalIssueProgress> = listOf(progress(2, GoalIssueState.RUNNING), progress(3, GoalIssueState.TODO, after = 2), progress(4, GoalIssueState.DONE), progress(5, GoalIssueState.TODO, after = 4))
+        // 3은 4와 2를 기다리고, 5는 이미 PR이 있다. 4는 방금 병합됐다.
+        val carried: List<GoalIssueProgress> = listOf(progress(2, GoalIssueState.RUNNING), progress(3, GoalIssueState.TODO, after = listOf(4, 2)), progress(4, GoalIssueState.DONE), progress(5, GoalIssueState.TODO, after = listOf(4)))
         val terms = GoalPlanTerms(later.requirements, canWriteRequirements = false, issuesLeft = 20, carried = carried)
 
         val plan: GoalPlan.Issues = read(answer("${stop(2)}, ${stop(3, "둘을 기다린다")}"), terms) as GoalPlan.Issues
@@ -155,7 +155,7 @@ class GoalPlanReaderTest {
         assertEquals(listOf("바뀐 것"), read(kept.replaceFirst("{", """{"requirements": ["바뀐 것"], """), terms(40, null)).requirements)
     }
 
-    private fun progress(number: Int, state: GoalIssueState, after: Int? = null, round: Int = 1) = GoalIssueProgress(
+    private fun progress(number: Int, state: GoalIssueState, after: List<Int> = emptyList(), round: Int = 1) = GoalIssueProgress(
         GoalIssue("gis_$number", GoalId("gol_1"), number, round, "이슈 $number", "본문", after, IssuePublication.NONE, null, 0, GoalIssueStatus.OPEN, null, Instant.EPOCH), task = null, pullRequest = null, state, reason = null,
     )
 

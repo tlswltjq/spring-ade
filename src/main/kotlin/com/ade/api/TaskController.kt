@@ -11,6 +11,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.Viewer
+import com.fasterxml.jackson.annotation.JsonFormat
 import java.net.URI
 import java.time.Instant
 import org.springframework.http.HttpStatus
@@ -37,7 +38,7 @@ class TaskController(
         val issue: Int = request.issue?.takeIf { it > 0 } ?: throw InvalidTaskRequestException()
 
         validate(request.scope, request.instruction)
-        return respond(submitTask.execute(repo, issue, request.scope, request.instruction, request.agent, request.after?.let { TaskId(it) }, readAcknowledged(request.acknowledged) ?: throw InvalidTaskRequestException()))
+        return respond(submitTask.execute(repo, issue, request.scope, request.instruction, request.agent, readPriors(request.after) ?: throw InvalidTaskRequestException(), readAcknowledged(request.acknowledged) ?: throw InvalidTaskRequestException()))
     }
 
     @GetMapping("/tasks/{id}")
@@ -72,6 +73,12 @@ class TaskController(
             }
         }
 
+        // 적지 않았으면 비어 있다. null이 섞였거나 너무 많으면 null이다. 있는 작업인지는 접수할 때 본다.
+        fun readPriors(ids: List<String?>?): List<TaskId>? {
+            val found: List<TaskId> = ids.orEmpty().filterNotNull().map { TaskId(it) }
+            return found.distinct().takeIf { found.size == ids.orEmpty().size && it.size <= TaskOrder.MAX_PRIORS }
+        }
+
         // 적지 않았으면 비어 있다. 이 서버가 알려 준 모양(WorkOverlap.mark)이 아닌 것이 있거나 너무 많으면 null이다.
         fun readAcknowledged(marks: List<String?>?): Set<String>? {
             val found: List<String> = marks.orEmpty().filterNotNull().filter { MARK.matches(it) }
@@ -101,8 +108,9 @@ class TaskRequest(
     val instruction: String?,
     // 맡을 에이전트의 이름. 없으면 기본 에이전트다.
     val agent: String?,
-    // 먼저 끝나야 할 작업의 id. 그 작업의 PR이 병합되면 시작한다. 없으면 바로 시작할 수 있다.
-    val after: String?,
+    // 먼저 끝나야 할 작업의 id. 하나면 글로, 여럿이면 배열로 적는다. 그 작업들의 PR이 모두 병합되면 시작한다. 없으면 바로 시작할 수 있다.
+    @param:JsonFormat(with = [JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY])
+    val after: List<String?>?,
     // 이 이슈에 이미 맡긴 일 가운데 보고도 따로 맡기려는 것. 409(ADE-089)의 답에 나온 값 그대로다. 겹치는 것이 여기에 없으면 409다.
     val acknowledged: List<String?>?,
 )
@@ -114,7 +122,8 @@ class TaskResponse(
     val scope: String?,
     val instruction: String?,
     val agent: String?,
-    val after: String?,
+    // 먼저 끝나야 할 작업의 id. 없으면 비어 있다.
+    val after: List<String>,
     val baseBranch: String,
     val status: String,
     // 취소를 받아 멈추는 중이다.
@@ -134,7 +143,7 @@ class TaskResponse(
             scope = task.scope,
             instruction = task.instruction,
             agent = task.agentName,
-            after = task.after?.value,
+            after = task.after.map { it.value },
             baseBranch = task.baseBranch,
             status = task.status.name,
             cancelRequested = task.cancelRequested,

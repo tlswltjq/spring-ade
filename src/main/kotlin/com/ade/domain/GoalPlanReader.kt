@@ -110,9 +110,10 @@ class GoalPlanReader(
         val numbers: List<Int> = stops.map { it.issue }
         if (numbers.distinct().size != numbers.size) reject("stop에 같은 이슈가 두 번 있습니다.")
         // 앞의 것이 병합되어야 시작하는 이슈는 앞의 것을 그만두면 끝내 시작하지 못한다.
-        terms.carried.filter { it.pullRequest == null && it.state.isLive && it.issue.number !in numbers }
-            .find { waiting -> waiting.issue.after in numbers && terms.carried.any { it.issue.number == waiting.issue.after && it.state != GoalIssueState.DONE } }
-            ?.let { reject("${it.issue.after}번 이슈를 그만두면 그것을 기다리는 ${it.issue.number}번도 stop에 있어야 합니다.") }
+        val gone: List<Int> = numbers.filter { number -> terms.carried.any { it.issue.number == number && it.state != GoalIssueState.DONE } }
+        terms.carried.filter { it.pullRequest == null && it.state.isLive && it.issue.number !in numbers }.forEach { waiting ->
+            waiting.issue.after.find { it in gone }?.let { reject("${it}번 이슈를 그만두면 그것을 기다리는 ${waiting.issue.number}번도 stop에 있어야 합니다.") }
+        }
         return stops
     }
 
@@ -126,11 +127,12 @@ class GoalPlanReader(
             val prefix = "issues의 ${number}번 "
             val title: String = text(item, "title", prefix, MAX_TITLE_LENGTH)
             if (title.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) reject("${prefix}title은 한 줄이어야 합니다.")
-            val after: JsonNode? = item.get("after")?.takeUnless { it.isNull }
-            if (after != null && !(after.isInt && after.intValue() in 1..<number)) reject("${prefix}after에는 자기보다 앞에 적은 이슈의 번호만 적습니다.")
+            // 하나면 배열로 묶지 않고 번호만 적어도 된다.
+            val after: List<JsonNode> = item.get("after")?.takeUnless { it.isNull }?.let { if (it.isArray) it.toList() else listOf(it) }.orEmpty()
+            if (after.any { !(it.isInt && it.intValue() in 1..<number) }) reject("${prefix}after에는 자기보다 앞에 적은 이슈의 번호만 적습니다.")
             val conditions: List<String> = array(item, "doneWhen", prefix).mapIndexed { at, value -> text(value, "${prefix}doneWhen의 ${at + 1}번", MAX_REQUIREMENT_LENGTH) }
             if (conditions.size !in 1..MAX_CONDITIONS) reject("${prefix}doneWhen에는 끝났는지 가릴 조건을 1개부터 ${MAX_CONDITIONS}개까지 적습니다.")
-            PlannedIssue(title, "${text(item, "body", prefix, MAX_BODY_LENGTH)}\n\n## 완료 조건\n\n${conditions.joinToString("\n") { "- ${it.replace("\n", "\n  ")}" }}", after?.intValue())
+            PlannedIssue(title, "${text(item, "body", prefix, MAX_BODY_LENGTH)}\n\n## 완료 조건\n\n${conditions.joinToString("\n") { "- ${it.replace("\n", "\n  ")}" }}", after.map { it.intValue() }.distinct())
         }
     }
 

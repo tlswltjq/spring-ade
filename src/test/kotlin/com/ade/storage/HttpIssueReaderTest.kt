@@ -230,6 +230,6 @@ class HttpIssueReaderTest {
         private val GOAL = Goal(
             GoalId("gol_1"), ProjectId("prj_1"), "지시의 첫 줄\n둘째 줄", "main", GoalStatus.ACTIVE, 1, GoalLimits(5, 20, BigDecimal(30)), emptyList(), IssuePublication.NONE, null, UserId("usr_1"), Instant.EPOCH, Instant.EPOCH, null,
         )
-        private val GOAL_ISSUE = GoalIssue("gis_1", GOAL.id, 1, 1, "나눈 제목", "나눈 본문", null, IssuePublication.NONE, null, 0, GoalIssueStatus.OPEN, null, Instant.EPOCH)
+        private val GOAL_ISSUE = GoalIssue("gis_1", GOAL.id, 1, 1, "나눈 제목", "나눈 본문", emptyList(), IssuePublication.NONE, null, 0, GoalIssueStatus.OPEN, null, Instant.EPOCH)
     }
 }

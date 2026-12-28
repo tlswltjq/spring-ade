@@ -46,7 +46,7 @@ class AgentApiTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -283,7 +283,7 @@ class AgentApiTest(
 
         val id: String = json.readTree(submit("""{"repo":"octo/sample","issue":1,"agent":"backend"}""").body())["id"].asString()
         jdbcClient.sql("update task set agent_name = null").update()
-        assertEquals("""{"agentRegistered":false,"resources":[],"after":null,"stoppedBy":null,"restored":false,"disk":null}""", json.readTree(get("/tasks/$id").body())["waiting"].toString())
+        assertEquals("""{"agentRegistered":false,"resources":[],"after":[],"stoppedBy":[],"restored":false,"disk":null}""", json.readTree(get("/tasks/$id").body())["waiting"].toString())
     }
 
     @Test

@@ -45,7 +45,7 @@ class ConflictPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test
@@ -55,7 +55,7 @@ class ConflictPageTest(
         insertTask("tsk_2", "PR_OPENED")
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values ('tsk_2', 8, 'MERGED', 0, utc_timestamp(6), utc_timestamp(6) - interval 3 hour)").update()
         insertTask("tsk_3", "QUEUED", issue = 3)
-        jdbcClient.sql("update task set after_task_id = 'tsk_1' where id = 'tsk_3'").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_3', 'tsk_1')").update()
         val intro: List<String> = listOf("소개다")
         save(changes(listOf(ConflictedFile("README.md", ConflictKind.BOTH_CHANGED, listOf(region(intro + "더 자세한 설명이다", emptyList(), intro)), 0, patch = null, contained = true)), contained = true))
 

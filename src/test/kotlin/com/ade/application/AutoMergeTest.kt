@@ -116,7 +116,7 @@ class AutoMergeTest(
 
     @BeforeEach
     fun clean() {
-        listOf("auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task")
+        listOf("auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
         agentRunner.reset()
@@ -1237,7 +1237,7 @@ class AutoMergeTest(
         // 코드를 고칠 도구도 있으면 구현도 맡을 수 있다.
         registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main"))
         val project: Project = testProjects.create(viewer)
-        val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, null)).task.id
+        val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, emptyList())).task.id
         runNextTask.execute()
         turnOn(project)
         track(2)
@@ -1877,7 +1877,7 @@ class AutoMergeTest(
         AutoMergePolicy(enabled = true, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version)
 
     private fun submit(project: Project, issue: Int, after: TaskId? = null): TaskId =
-        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, AUTHOR, after)).task.id
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, AUTHOR, listOfNotNull(after))).task.id
 
     // 작업을 맡겨 PR까지 연다.
     private fun open(project: Project, issue: Int): TaskId = submit(project, issue).also { runNextTask.execute() }

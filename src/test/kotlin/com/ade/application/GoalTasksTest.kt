@@ -172,7 +172,7 @@ class GoalTasksTest(
         testGoals.clean()
         listOf(
             "restored_task", "restoration", "auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt",
-            "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task",
         ).forEach { jdbcClient.sql("delete from $it").update() }
     }
 
@@ -1089,7 +1089,7 @@ class GoalTasksTest(
     )
 
     private fun submit(issue: Int, goal: Goal? = null, kind: TaskKind = TaskKind.CHANGE, scope: String? = null): TaskId =
-        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, scope, null, "kotlin-backend", null, kind, goal?.id)).task.id
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, scope, null, "kotlin-backend", emptyList(), kind, goal?.id)).task.id
 
     // 작업을 맡겨 PR까지 연다.
     private fun open(issue: Int): TaskId = submit(issue).also {

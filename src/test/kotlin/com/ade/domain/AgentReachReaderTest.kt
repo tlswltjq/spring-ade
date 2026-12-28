@@ -26,7 +26,7 @@ class AgentReachReaderTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("project_auto_merge", "task_attempt", "auto_merge", "pull_request", "task_fix", "task", "analysis", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("project_auto_merge", "task_attempt", "auto_merge", "pull_request", "task_fix", "task_prior", "task", "analysis", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test

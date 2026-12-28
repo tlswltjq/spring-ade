@@ -1,5 +1,6 @@
 package com.ade.application
 
+import com.ade.FakeCiRuns
 import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
@@ -15,6 +16,7 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -37,6 +39,7 @@ class TrackPullRequestsTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val ciRuns: FakeCiRuns,
     @param:Autowired private val registry: MeterRegistry,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val pullRequestRepository: PullRequestRepository,
@@ -44,8 +47,10 @@ class TrackPullRequestsTest(
 ) {
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
+        // 앞에 돈 테스트가 CI를 실패로 두었으면 열린 PR을 고치기 시작한다.
+        ciRuns.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
 
@@ -113,7 +118,8 @@ class TrackPullRequestsTest(
     fun followsClosedPullRequestWhileAnotherTaskWaits() {
         listOf(1, 2).forEach { insertOpen(it) }
         jdbcClient.sql("update pull_request set state = 'CLOSED', head_commit = ?, ended_at = '2026-01-01 03:00:00'").param("b".repeat(40)).update()
-        jdbcClient.sql("update task set status = 'QUEUED', pr_url = null, after_task_id = 'tsk_1' where id = 'tsk_2'").update()
+        jdbcClient.sql("update task set status = 'QUEUED', pr_url = null where id = 'tsk_2'").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_2', 'tsk_1')").update()
         jdbcClient.sql("delete from pull_request where task_id = 'tsk_2'").update()
         insertOpen(3)
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = '2026-01-01 03:00:00' where task_id = 'tsk_3'").update()
@@ -137,6 +143,31 @@ class TrackPullRequestsTest(
 
         assertEquals("1|MERGED|${"b".repeat(40)}|0|2026-01-01 04:00:00", pullRequest("tsk_1"))
         assertEquals(List(4) { 1 }, read)
+        assertTrue(runNextTask.execute())
+    }
+
+    @Test
+    @DisplayName("PR이 닫혀도 기다리던 작업을 같은 이슈의 다른 작업으로 스스로 잇지 않는다. 따로 맡긴 것이면 시킨 일이 병합된 적이 없는데 시작하게 된다. 다시 열어 병합하면 시작한다")
+    fun keepsWaitingForClosed() {
+        // 이슈 5에 따로 맡긴 작업 둘이다. tsk_9는 먼저 맡긴 tsk_1을 기다린다.
+        listOf(1, 2).forEach { insertOpen(it) }
+        jdbcClient.sql("update task set issue_number = 5, instruction = if(id = 'tsk_2', '문구만 바꾼다', null), created_at = date_add('2026-01-01', interval right(id, 1) hour)").update()
+        jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_9', 'octo/sample', 9, 'develop', 'QUEUED', utc_timestamp(6), utc_timestamp(6))").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_9', 'tsk_1')").update()
+        fun track(first: PullRequestState, second: PullRequestState) {
+            pullRequests.read = { number ->
+                val state: PullRequestState = if (number == 1) first else second
+                PullRequestSnapshot(state, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z").takeIf { state != PullRequestState.OPEN }, updatedAt = FakePullRequests.OPENED_AT)
+            }
+            trackPullRequests.execute()
+            assertEquals(listOf("tsk_1"), jdbcClient.sql("select prior_id from task_prior where task_id = 'tsk_9'").query(String::class.java).list())
+        }
+
+        track(PullRequestState.CLOSED, PullRequestState.OPEN)
+        track(PullRequestState.CLOSED, PullRequestState.MERGED)
+        assertFalse(runNextTask.execute())
+        track(PullRequestState.OPEN, PullRequestState.MERGED)
+        track(PullRequestState.MERGED, PullRequestState.MERGED)
         assertTrue(runNextTask.execute())
     }
 
@@ -165,14 +196,15 @@ class TrackPullRequestsTest(
     @DisplayName("읽을 PR을 고를 때, 닫힌 PR마다 기다리는 작업을 모두 훑지 않는다")
     fun findsWithoutScanningQueueForEachClosed() {
         val numbers = "with recursive numbers as (select 1 as n union all select n + 1 from numbers where n < 500)"
-        listOf("'PR_OPENED', null" to "tsk_", "'QUEUED', if(n = 500, 'tsk_1', null)" to "tsk_later_").forEach { (values, prefix) ->
+        listOf("PR_OPENED" to "tsk_", "QUEUED" to "tsk_later_").forEach { (status, prefix) ->
             jdbcClient.sql(
-                "insert into task (id, repo, issue_number, scope, base_branch, status, after_task_id, created_at, updated_at) $numbers " +
-                    "select concat('$prefix', n), 'octo/sample', n, '$prefix', 'develop', $values, utc_timestamp(6), utc_timestamp(6) from numbers",
+                "insert into task (id, repo, issue_number, scope, base_branch, status, created_at, updated_at) $numbers " +
+                    "select concat('$prefix', n), 'octo/sample', n, '$prefix', 'develop', '$status', utc_timestamp(6), utc_timestamp(6) from numbers",
             ).update()
         }
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_later_500', 'tsk_1')").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) select id, issue_number, 'CLOSED', 0, updated_at, updated_at from task where status = 'PR_OPENED'").update()
-        jdbcClient.sql("analyze table task, pull_request").query().listOfRows()
+        jdbcClient.sql("analyze table task, task_prior, pull_request").query().listOfRows()
 
         // 읽은 행의 수는 연결마다 센다. 한 트랜잭션은 한 연결을 쓴다.
         val (found: List<String>, rows: Long) = checkNotNull(

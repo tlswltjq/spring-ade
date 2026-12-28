@@ -95,7 +95,7 @@ class RetryPreviewTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
     }
 
@@ -121,7 +121,7 @@ class RetryPreviewTest(
         val followers: Map<TaskId, Boolean> = preview.followers.associate { it.task.id to it.moves }
         assertEquals(mapOf(waiting to false, moving to true), followers)
         // 읽기만 하고 바꾸지 않는다.
-        assertEquals(replacing, read(moving).after)
+        assertEquals(listOf(replacing), read(moving).after)
 
         retryTask.execute(task, viewer)
         assertEquals(followers.keys, waitingFor(task))
@@ -195,10 +195,10 @@ class RetryPreviewTest(
         val prior: TaskId = submit(1)
         val task: TaskId = submit(2, after = prior)
         cancelTask.execute(task, viewer)
-        assertEquals(prior, preview(task).after?.task?.id)
+        assertEquals(prior, preview(task).after.single().task.id)
         assertEquals(listOf("앞의 작업(#1)이 끝난 뒤에 시작합니다."), shown(task).holds)
         cancelTask.execute(prior, viewer)
-        assertNull(preview(prior).after)
+        assertEquals(emptyList<Any>(), preview(prior).after)
 
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         val detail: TaskDetail = getTask.execute(prior, viewer)
@@ -334,7 +334,7 @@ class RetryPreviewTest(
         val replacing: TaskId = submit(1)
         val waiting: TaskId = submit(3, after = replacing)
         cancelTask.execute(replacing, viewer)
-        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(task.value, prior.value).update()
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(task.value, prior.value).update()
         assertEquals(listOf(waiting), preview(prior).followers.map { it.task.id })
     }
 
@@ -344,7 +344,7 @@ class RetryPreviewTest(
     private fun shown(id: TaskId): RetryDetail = checkNotNull(RetryDetail.of(getTask.execute(id, viewer), site))
 
     private fun submit(issue: Int, after: TaskId? = null): TaskId =
-        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, "kotlin-backend", after, TaskKind.CHANGE, null)).task.id
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, "kotlin-backend", listOfNotNull(after), TaskKind.CHANGE, null)).task.id
 
     private fun answer(cost: String, outcome: AgentOutcome = AgentOutcome.SUCCEEDED) {
         agentRunner.behavior = {
@@ -358,7 +358,7 @@ class RetryPreviewTest(
 
     // 실제로 기다리는 작업. 취소한 것은 뺀다.
     private fun waitingFor(id: TaskId): Set<TaskId> =
-        jdbcClient.sql("select id from task where after_task_id = ? and status = 'QUEUED'").param(id.value).query(String::class.java).list().filterNotNull().map { TaskId(it) }.toSet()
+        jdbcClient.sql("select id from task where id in (select task_id from task_prior where prior_id = ?) and status = 'QUEUED'").param(id.value).query(String::class.java).list().filterNotNull().map { TaskId(it) }.toSet()
 
     private fun read(id: TaskId): Task = checkNotNull(taskRepository.find(id))
 

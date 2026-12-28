@@ -61,7 +61,7 @@ class RecordActivityTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("attempt_activity", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
+        listOf("attempt_activity", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "anthropic-key"))
         agentRunner.reset()

@@ -169,7 +169,7 @@ class GoalCrashTest(
         testGoals.clean()
         listOf(
             "restored_task", "restoration", "submission_key", "auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt",
-            "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task",
         ).forEach { jdbcClient.sql("delete from $it").update() }
     }
 
@@ -311,7 +311,7 @@ class GoalCrashTest(
         val before: Int = deadlocks()
         // 사람의 작업을 넣고 Goal을 잠그기 전이다.
         val advanced: MutableList<CompletableFuture<Boolean>> = mutableListOf()
-        val order = TaskOrder(projectCatalog.getReady(project.ref), 101, scope = null, instruction = "이렇게 한다", agentName = "kotlin-backend", after = null)
+        val order = TaskOrder(projectCatalog.getReady(project.ref), 101, scope = null, instruction = "이렇게 한다", agentName = "kotlin-backend", after = emptyList())
         taskSubmitter.submit(order, after = {
             advanced += CompletableFuture.supplyAsync { goalAdvancer.advance(goal.id) }
             Thread.sleep(500)

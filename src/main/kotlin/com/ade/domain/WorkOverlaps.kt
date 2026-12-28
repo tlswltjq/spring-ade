@@ -41,7 +41,7 @@ class WorkOverlaps(
     // 이 작업 말고 같은 일을 했거나 하는 것. 병합된 것도 있다.
     // 앞의 작업(after)은 그 뒤에 시작하라고 했으므로 이미 알고 맡기는 것이다.
     fun findOthers(task: Task): List<WorkOverlap> =
-        findAll(task.repository, listOf(task.issueNumber))[task.issueNumber].orEmpty().filter { it.kind.isBlocking && it.overlaps(task.scope) && it.id != task.id.value && it.id != task.after?.value }
+        findAll(task.repository, listOf(task.issueNumber))[task.issueNumber].orEmpty().filter { it.kind.isBlocking && it.overlaps(task.scope) && it.id != task.id.value && task.after.none { prior -> prior.value == it.id } }
 }
 
 // 이미 맡긴 일 하나.

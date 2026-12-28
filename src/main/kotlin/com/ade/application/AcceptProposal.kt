@@ -14,7 +14,7 @@ class AcceptProposal(
     private val recordAccess: RecordAccess,
     private val proposalDecider: ProposalDecider,
 ) {
-    fun execute(id: AnalysisId, number: Int, scope: String?, instruction: String?, agent: String?, after: TaskId?, viewer: Viewer? = null): Submission {
+    fun execute(id: AnalysisId, number: Int, scope: String?, instruction: String?, agent: String?, after: List<TaskId>?, viewer: Viewer? = null): Submission {
         recordAccess.requireChangeable(viewer, id)
         return proposalDecider.accept(id, number, scope, instruction, agent, after)
     }

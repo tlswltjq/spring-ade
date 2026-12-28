@@ -170,10 +170,9 @@ class ProjectIssuePage(
                     blockedLink = blockedLinkOf(found, found.taskReadiness),
                     agents = agentsOf(found.taskReadiness, input.task?.agent),
                     detailed = usableDefaultOf(found.taskReadiness).let { default -> default == null || input.task?.agent.orEmpty().ifEmpty { default } != default } || input.task?.isDetailed == true || needsScope,
-                    priors = listOf(Choice("", "없음", input.task?.after.isNullOrEmpty())) +
-                        found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${conditionOf(it, found.number)})", it.task.id.value == input.task?.after, scope = if (it.task.issueNumber == found.number) it.task.scope ?: "*" else null) } +
+                    priors = found.priors.map { Choice(it.task.id.value, "${labelOf(it)} (${conditionOf(it, found.number)})", it.task.id.value in input.task?.after.orEmpty(), scope = if (it.task.issueNumber == found.number) it.task.scope ?: "*" else null) } +
                         // 거절되는 사이에 목록에서 빠졌어도 남긴다. 빼면 말없이 "기다리지 않음"이 된다.
-                        listOfNotNull(input.task?.after?.takeIf { after -> after.isNotEmpty() && found.priors.none { it.task.id.value == after } }?.let { Choice(it, "고른 작업 (이미 끝났거나 고를 수 없음)", true) }),
+                        input.task?.after.orEmpty().filter { after -> found.priors.none { it.task.id.value == after } }.map { Choice(it, "고른 작업 (이미 끝났거나 고를 수 없음)", true) },
                     overlaps = found.overlaps.map { OverlapRow.of(it, project.repository.name, site) },
                     isSeparate = found.overlaps.any { it.kind.isBlocking },
                     needsScope = needsScope,
@@ -241,7 +240,7 @@ class ProjectIssuePage(
                 if (summary.task.status == TaskStatus.FAILED || summary.task.status == TaskStatus.CANCELED) "PR 열림" else summary.stage.label,
                 "충돌".takeIf { opened?.conflicted == true },
                 "CI 실패".takeIf { opened?.ciStatus == CiStatus.FAILED },
-                "앞의 작업이 멈춤".takeIf { summary.blocker?.isStopped == true },
+                "앞의 작업이 멈춤".takeIf { summary.blockers.any { it.isStopped } },
                 "범위가 달라야 함".takeIf { summary.task.issueNumber == issueNumber },
             ).joinToString()
         }
@@ -258,7 +257,7 @@ class TaskWorkForm(
     val agents: List<Choice>,
     // 고르거나 고른 것이 있으면 그 칸을 펼쳐 둔다.
     val detailed: Boolean,
-    // 먼저 끝나야 할 작업.
+    // 먼저 끝나야 할 작업으로 고를 수 있는 것. 여럿을 고를 수 있다.
     val priors: List<Choice>,
     // 이 이슈에 이미 맡긴 일. 없으면 비어 있고 화면에도 없다.
     val overlaps: List<OverlapRow>,
@@ -299,14 +298,15 @@ class TaskInput(
     val agent: String = "",
     val instruction: String = "",
     val scope: String = "",
-    val after: String = "",
+    // 먼저 끝나야 할 작업의 id. 고른 만큼 온다.
+    val after: List<String> = emptyList(),
     // 화면에 보여 준 이미 맡긴 일(WorkOverlap.mark). ","로 잇는다.
     val acknowledged: String = "",
 ) {
     // 범위와 순서까지 적었는지. 적었으면 그 칸을 펼쳐 둔다.
     val isDetailed: Boolean get() = scope.isNotEmpty() || after.isNotEmpty()
 
-    fun toBody(issueNumber: Int) = ProjectTaskBody(issueNumber, scope.trim().ifEmpty { null }, fromTextarea(instruction), agent.ifEmpty { null }, after.ifEmpty { null }, acknowledged.split(',').filter { it.isNotEmpty() })
+    fun toBody(issueNumber: Int) = ProjectTaskBody(issueNumber, scope.trim().ifEmpty { null }, fromTextarea(instruction), agent.ifEmpty { null }, after, acknowledged.split(',').filter { it.isNotEmpty() })
 }
 
 // 이 이슈에 이미 맡긴 일 하나와, 새로 맡기는 대신 할 수 있는 것.

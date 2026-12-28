@@ -77,7 +77,7 @@ class TaskMover(
 
     // 기다리는 동안에는 updatedAt이 바뀌지 않는다. 기다리기 시작한 때다. 앞의 작업을 기다린 시간은 넣지 않는다.
     private fun waited(task: Task, now: Instant): Duration {
-        val priorEndedAt: Instant = task.after?.let { taskRepository.findEndedAt(it) } ?: task.updatedAt
+        val priorEndedAt: Instant = taskRepository.findEndedAt(task.after) ?: task.updatedAt
         return maxOf(Duration.between(maxOf(task.updatedAt, priorEndedAt), now), Duration.ZERO)
     }
 

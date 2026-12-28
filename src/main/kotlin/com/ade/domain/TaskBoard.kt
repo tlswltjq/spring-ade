@@ -47,8 +47,8 @@ class TaskSummary(
     val task: Task,
     // 아직 열지 않았으면 없다.
     val pullRequest: PullRequest?,
-    // 이 작업을 막고 있는 작업(PriorTaskReader). 다른 작업을 기다리지 않으면 없다.
-    val blocker: PriorTask?,
+    // 이 작업을 막고 있는 작업들(PriorTaskReader). 사람이 먼저 볼 것부터다. 다른 작업을 기다리지 않으면 비어 있다.
+    val blockers: List<PriorTask>,
     // 프로젝트의 화면에서만 채운다(AutoMergeReader).
     val autoMerge: AutoMergeState?,
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.

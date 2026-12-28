@@ -68,7 +68,7 @@ class AnalyzeOnCommentTest(
     @AfterEach
     fun clean() = listOf(
         "issue_request", "issue_watch", "reply", "analysis_question", "analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "pull_request",
-        "task_fix", "task",
+        "task_fix", "task_prior", "task",
     ).forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test

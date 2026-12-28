@@ -34,11 +34,11 @@ class ProjectWorkSubmitter(
     fun submitTask(project: Project, key: SubmissionKey, request: ProjectTaskRequest): Submission = once(
         project, SubmissionAction.TASK, key,
         // 본 것(acknowledged)은 맡길 내용이 아니라 넣지 않는다. 본 것이 달라도 같은 요청이다.
-        payload = listOf(request.issueNumber.toString(), request.scope, request.instruction, request.agent, request.after?.value),
+        payload = listOf(request.issueNumber.toString(), request.scope, request.instruction, request.agent) + priorsOf(request),
         load = { Submission(checkNotNull(taskRepository.find(TaskId(it))), created = false) },
         submit = { record ->
             val repository: TargetRepository = findReady(project)
-            if (request.after != null && !projectWorkRepository.hasTask(project.id, request.after)) throw PriorTaskRejectedException()
+            if (request.after.any { !projectWorkRepository.hasTask(project.id, it) }) throw PriorTaskRejectedException()
             val agent: String = agentReader.resolveName(repository, request.agent ?: repository.agent)
             val order = TaskOrder(repository, request.issueNumber, request.scope, request.instruction, agent, request.after)
             taskSubmitter.submit(order, onCreated = { workOverlaps.requireSeen(it, request.acknowledged) }, after = { task ->
@@ -98,6 +98,9 @@ class ProjectWorkSubmitter(
         return submitted.resultId
     }
 
+    // 적은 차례는 뜻이 없다. 하나도 없거나 하나면 하나만 적을 수 있던 때와 같은 값이라, 그때 보낸 요청을 다시 보내도 같은 요청으로 본다.
+    private fun priorsOf(request: ProjectTaskRequest): List<String?> = request.after.map { it.value }.distinct().sorted().ifEmpty { listOf(null) }
+
     // 길이를 함께 적어, 값을 다르게 나눈 두 본문이 같아지지 않게 한다. 적지 않은 것과 빈 글도 다르다.
     private fun hash(payload: List<String?>): String {
         val text: String = payload.joinToString("") { if (it == null) "-;" else "${it.length}:$it;" }
@@ -113,8 +116,8 @@ class ProjectTaskRequest(
     val scope: String?,
     val instruction: String?,
     val agent: String?,
-    // 먼저 끝나야 할 작업. 같은 프로젝트의 것이어야 한다.
-    val after: TaskId?,
+    // 먼저 끝나야 할 작업들. 모두 같은 프로젝트의 것이어야 한다. 없으면 비어 있다.
+    val after: List<TaskId>,
     // 이 이슈에 이미 맡긴 일 가운데 사람이 보고도 맡기겠다고 한 것(WorkOverlap.mark). 겹치는 것이 여기에 없으면 WorkOverlapException이다.
     val acknowledged: Set<String> = emptySet(),
 )

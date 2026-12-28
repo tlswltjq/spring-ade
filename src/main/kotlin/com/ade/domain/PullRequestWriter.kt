@@ -76,9 +76,9 @@ class PullRequestWriter {
             "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
-    fun taskAccepted(task: Task, prior: PriorTask?, followers: List<Task>, diskShort: Boolean): String {
+    fun taskAccepted(task: Task, priors: List<PriorTask>, followers: List<Task>, diskShort: Boolean): String {
         // 앞의 작업을 기다리는 동안에는 디스크가 모자란지 아직 상관없다.
-        val wait: String = prior?.let { waitingFor(it) }.orEmpty() + waiting(diskShort && prior?.isDone != false)
+        val wait: String = priors.joinToString("") { waitingFor(it) } + (if (priors.count { !it.isDone } > 1) "이것이 모두 끝나야 시작한다. " else "") + waiting(diskShort && priors.all { it.isDone })
         val moved: String = if (followers.isEmpty()) "" else "멈춘 앞의 작업을 기다리던 ${followers.map { "#${it.issueNumber}" }.distinct().joinToString(", ")}의 작업도 이제 이 작업을 기다린다. "
         return "맡았다. $wait${moved}끝나면 여기에 답한다. (작업 `${task.id.value}`)"
     }

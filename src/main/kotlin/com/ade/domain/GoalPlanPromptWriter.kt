@@ -118,7 +118,7 @@ class GoalPlanPromptWriter(
               "outcome": "ISSUES",
               "issues": [
                 {"title": "로그인 실패의 이유를 돌려준다", "body": "무엇을 왜 바꾸는지, 어디를 볼지", "doneWhen": ["틀린 비밀번호로 로그인하면 이유가 담긴 결과를 돌려주고, 그것을 확인하는 테스트가 통과한다"]},
-                {"title": "로그인 화면에 실패한 이유를 보여 준다", "body": "...", "doneWhen": ["..."], "after": 1}
+                {"title": "로그인 화면에 실패한 이유를 보여 준다", "body": "...", "doneWhen": ["..."], "after": [1]}
               ]
             }
             ```
@@ -128,7 +128,7 @@ class GoalPlanPromptWriter(
             - `evidence`: 근거. "경로 설명"이나 "경로:줄 설명"으로 적는다. 경로는 저장소의 맨 위에서 시작하고, 뒤에 빈칸을 둔다. 지금 폴더의 commit에 있는 파일만 근거로 친다. 확인하는 테스트가 있으면 그 테스트를 함께 적는다. 하나에 ${GoalPlanReader.MAX_EVIDENCE_LENGTH}자까지다.
             - `summary`: ${GoalPlanReader.MAX_SUMMARY_LENGTH}자까지. 사람이 읽는다.
             ${stops(terms)}- `outcome`: 아래의 셋 가운데 하나다.
-              - `ISSUES`: 채우지 못한 요구 사항이 있다. `issues`에 이번에 할 이슈를 적는다. `title`은 한 줄에 ${GoalPlanReader.MAX_TITLE_LENGTH}자까지, `body`는 ${GoalPlanReader.MAX_BODY_LENGTH}자까지다. 맡은 agent는 이 Goal을 모른다. 본문만 읽고 할 수 있게 적는다. GitHub에 그대로 올라가므로 비밀 값은 적지 않는다. `doneWhen`은 그 이슈가 끝났는지 가릴 조건으로 1개부터 ${GoalPlanReader.MAX_CONDITIONS}개까지, 하나에 ${GoalPlanReader.MAX_REQUIREMENT_LENGTH}자까지다. "잘 된다"처럼 적지 않고, 테스트나 명령이나 눈에 보이는 결과로 확인할 수 있게 적는다. `after`는 먼저 병합되어야 할 이슈의 번호로, 이 목록에서 1부터 세고 자기보다 앞의 것 하나만 된다.
+              - `ISSUES`: 채우지 못한 요구 사항이 있다. `issues`에 이번에 할 이슈를 적는다. `title`은 한 줄에 ${GoalPlanReader.MAX_TITLE_LENGTH}자까지, `body`는 ${GoalPlanReader.MAX_BODY_LENGTH}자까지다. 맡은 agent는 이 Goal을 모른다. 본문만 읽고 할 수 있게 적는다. GitHub에 그대로 올라가므로 비밀 값은 적지 않는다. `doneWhen`은 그 이슈가 끝났는지 가릴 조건으로 1개부터 ${GoalPlanReader.MAX_CONDITIONS}개까지, 하나에 ${GoalPlanReader.MAX_REQUIREMENT_LENGTH}자까지다. "잘 된다"처럼 적지 않고, 테스트나 명령이나 눈에 보이는 결과로 확인할 수 있게 적는다. `after`는 먼저 병합되어야 할 이슈의 번호를 모두 적은 배열로, 이 목록에서 1부터 세고 자기보다 앞의 것만 된다. 적은 것이 모두 병합된 뒤에 시작한다. 앞의 것을 거쳐 어차피 기다리는 것은 적지 않아도 된다.
               - `DONE`: 요구 사항을 모두 채웠다.${if (terms.carried.isEmpty()) "" else " 이어 가는 이슈가 남아 있으면 모두 `stop`에 적어야 한다."} 모든 `met`이 true이고, 저마다 `evidence`가 하나 이상 있어야 한다. 이슈를 병합했다는 것만으로는 근거가 되지 않는다.
               - `QUESTION`: 지시와 코드만으로는 정할 수 없고, 잘못 정하면 되돌리기 어려운 것이 있다. `issues` 대신 `"question": {"text": "무엇을 정해야 하는지", "options": ["2개부터 ${GoalPlanReader.MAX_OPTIONS}개까지"], "recommended": 1, "reason": "추천하는 이유"}`를 적는다. 스스로 정해도 되는 것은 묻지 않고 정해 `summary`에 적는다.
 
@@ -159,7 +159,7 @@ class GoalPlanPromptWriter(
         if (carried.isEmpty()) return
         appendLine("# 이어 가는 이슈\n\n앞의 바퀴에서 나눴고 아직 끝나지 않은 것이다. 지금 폴더의 코드에는 아직 없을 수 있다. 그만두지 않으면 서버가 이어서 한다.\n")
         carried.forEach {
-            appendLine("## ${it.issue.number}. ${it.issue.title.replace(BLANKS, " ")}\n\n- 지금: ${label(it.state)}${it.pullRequest?.let { open -> ", PR #${open.number}" }.orEmpty()}${it.issue.after?.let { after -> ", ${after}번을 기다린다" }.orEmpty()}")
+            appendLine("## ${it.issue.number}. ${it.issue.title.replace(BLANKS, " ")}\n\n- 지금: ${label(it.state)}${it.pullRequest?.let { open -> ", PR #${open.number}" }.orEmpty()}${it.issue.after.ifEmpty { null }?.joinToString(prefix = ", ", postfix = "을 기다린다") { after -> "${after}번" }.orEmpty()}")
             it.reason?.let { reason -> appendLine("- 까닭:\n\n${fenced(reason)}") }
             appendLine("- 내용:\n\n${fenced(cut(it.issue.body))}\n")
         }

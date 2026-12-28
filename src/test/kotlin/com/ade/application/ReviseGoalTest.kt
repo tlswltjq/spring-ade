@@ -83,7 +83,7 @@ class ReviseGoalTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task_attempt", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
     }
 

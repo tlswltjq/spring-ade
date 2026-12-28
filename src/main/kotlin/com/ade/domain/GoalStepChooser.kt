@@ -138,7 +138,7 @@ class GoalStepChooser(
             }
         }
         todo.firstOrNull()?.let {
-            val after: TaskId? = it.issue.after?.let { number -> all.single { prior -> prior.issue.number == number }.task?.id }
+            val after: List<TaskId> = it.issue.after.mapNotNull { number -> all.single { prior -> prior.issue.number == number }.task?.id }
             return withAgent({ agentReader.resolveName(repository, requested = null) }) { agent -> GoalStep.Submit(it.issue, after, agent) }
         }
         if (find(GoalIssueState.RUNNING).isNotEmpty()) return GoalStep.Wait

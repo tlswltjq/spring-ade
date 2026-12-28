@@ -27,8 +27,8 @@ class Task(
     val updatedAt: Instant,
     // 지금 하는(또는 마지막으로 한) 일. 0이면 이슈를 맡은 첫 일이고, 아니면 연 PR을 고치는 몇 번째 일(TaskFix)인지다.
     val fixNumber: Int = 0,
-    // 먼저 끝나야 할 작업. 그 작업의 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 확인하지 못한 것(isUndecided)은 사람이 정할 때까지 기다린다. 없으면 바로 꺼낼 수 있다.
-    val after: TaskId? = null,
+    // 먼저 끝나야 할 작업들. 모두 PR이 병합되거나 바꿀 것이 없었어야(NO_CHANGES) 꺼낸다. 확인하지 못한 것(isUndecided)은 사람이 정할 때까지 기다린다. 없으면 바로 꺼낼 수 있다.
+    val after: List<TaskId> = emptyList(),
     // push를 시작해 더는 취소할 수 없다. RUNNING일 때만 true일 수 있다.
     val cancelClosed: Boolean = false,
     // DB에 등록한 프로젝트와, 접수할 때의 설정. 끝날 때까지 이 설정을 따른다. 설정 파일에 적은 저장소면 없다.
@@ -143,7 +143,8 @@ class TaskOrder(
     val scope: String?,
     val instruction: String?,
     val agentName: String,
-    val after: TaskId?,
+    // 먼저 끝나야 할 작업들. 없으면 비어 있다.
+    val after: List<TaskId>,
     val kind: TaskKind = TaskKind.CHANGE,
     // 속한 Goal. 적지 않아도 Goal을 나눈 이슈면 TaskSubmitter가 채운다.
     val goalId: GoalId? = null,
@@ -152,5 +153,8 @@ class TaskOrder(
         // 길이는 table의 column에 맞춘다.
         val SCOPE = Regex("[a-z0-9-]{1,50}")
         const val MAX_INSTRUCTION_LENGTH = 4000
+
+        // 화면과 API, 이슈의 댓글에서 한 작업에 적을 수 있는 앞의 작업의 수.
+        const val MAX_PRIORS = 50
     }
 }

@@ -9,16 +9,19 @@ import com.ade.domain.Turn
 // 작업마다 지금 누구 차례인지(Turn)를 정하는 식. 화면마다 따로 정하면 서로 다른 말을 하므로 여기에만 둔다.
 // Turn을 더할 때는 rulesOf에 줄을 넣고, 끝난 작업에도 있을 수 있는 것이면 LIVE에서도 찾게 한다. since는 domain의 TaskSummary.since와 같아야 한다.
 object TurnSql {
-    // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 그래서 id마다 한 줄이다.
-    // in_goal은 멈춘 작업부터 여기까지 모두 같은 목표의 것인지다. 그러면 목표가 정리한다(GoalProgressReader). 목표 밖의 작업에 막힌 것은 목표가 풀지 못해 사람이 푼다.
-    // queued의 distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
+    // 작업(t)의 이슈를 아직 보고 있는 목표. 사람이 이슈를 다시 맡겼으면 목표가 적어 둔 작업(task_id)과 다르므로 이슈의 번호로도 찾는다.
+    private const val WATCHING_GOAL = "(select t.goal_id from goal_issue i where i.goal_id = t.goal_id and i.status = 'OPEN' and (i.task_id = t.id or i.issue_number = t.issue_number) limit 1)"
+
+    // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 앞의 작업이 여럿이면 root도, 거기까지 가는 길(in_goal)도 여럿일 수 있어 id마다 한 줄이 아니다.
+    // in_goal은 멈춘 작업부터 여기까지 모두 같은 목표의 것이고, 기다리는 것이 모두 목표가 아직 보는 이슈의 것인지다. 그러면 목표가 정리한다(GoalProgressReader). 목표 밖의 작업에 막혔거나, 뺀 이슈를 사람이 다시 맡긴 것은 목표가 풀지 못해 사람이 푼다.
+    // queued는 기다리는 작업과, 멈추지 않은 앞의 작업 하나마다 한 줄이다. distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
     const val STUCK =
         """
-        recursive queued (id, after_task_id, goal_id) as (select distinct t.id, t.after_task_id, t.goal_id from ${TaskSql.WAITING} and t.after_task_id is not null and not ${TaskSql.PRIOR_STOPPED}),
+        recursive queued (id, prior_id, goal_id) as (select distinct t.id, link.prior_id, $WATCHING_GOAL as goal_id from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and not ${TaskSql.PRIOR_STOPPED}),
         stuck (id, root, root_goal, in_goal) as (
-          select t.id, prior.id, prior.goal_id, coalesce(t.goal_id = prior.goal_id, false) from ${TaskSql.WAITING} and ${TaskSql.PRIOR_STOPPED}
+          select t.id, prior.id, prior.goal_id, coalesce($WATCHING_GOAL = prior.goal_id, false) from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and ${TaskSql.PRIOR_STOPPED}
            union distinct
-          select t.id, stuck.root, stuck.root_goal, stuck.in_goal and coalesce(t.goal_id = stuck.root_goal, false) from stuck join queued t on t.after_task_id = stuck.id
+          select t.id, stuck.root, stuck.root_goal, stuck.in_goal and coalesce(t.goal_id = stuck.root_goal, false) from stuck join queued t on t.prior_id = stuck.id
         )
         """
 
@@ -47,16 +50,14 @@ object TurnSql {
         left join project_auto_merge rule on rule.project_id = t.project_id
         left join auto_merge progress on progress.task_id = t.id
         left join goal on goal.id = t.goal_id
-        left join task prior on prior.id = t.after_task_id
-        left join pull_request prior_pr on prior_pr.task_id = t.after_task_id
         left join project place on place.id = t.project_id
         left join github_repository place_repository on place_repository.id = place.repository_id
         left join github_installation place_installation on place_installation.id = place_repository.installation_id
-        left join stuck on stuck.id = t.id
-        left join (select root, count(*) as tasks from stuck where not in_goal group by root) behind on behind.root = t.id
+        left join (select id, min(in_goal) as in_goal from stuck group by id) stopped on stopped.id = t.id
+        left join (select root, count(distinct id) as tasks from stuck where not in_goal group by root) behind on behind.root = t.id
         """
 
-    // 기다리는 작업의 수. 목표가 정리할 것(in_goal)은 세지 않는다.
+    // 기다리는 작업의 수. 목표가 정리할 것(in_goal)은 세지 않는다. 멈춘 앞의 작업이 여럿이면 하나라도 목표 밖의 것이 있을 때 사람이 풀어야 한다(stopped.in_goal).
     const val BLOCKING = "coalesce(behind.tasks, 0)"
 
     // 위에서부터 처음 맞는 것이다. 맞는 것이 없으면 ENDED다. local이면(ade.mode=local) 프로젝트가 없어 언제나 일을 맡는다.
@@ -92,8 +93,8 @@ object TurnSql {
             // 일을 맡지 않는 프로젝트의 PR은 GitHub에서 읽지 않아(PullRequestRepository.findToTrack) 이미 병합했을 수 있다.
             "not $ready" to Turn.PAUSED,
             "t.status = 'QUEUED' and not ${TaskSql.GOAL_READY} and not ${TaskSql.ASKED}" to Turn.LIMIT,
-            "t.status = 'QUEUED' and stuck.id is not null and stuck.in_goal" to Turn.GOAL,
-            "t.status = 'QUEUED' and stuck.id is not null" to Turn.STUCK,
+            "t.status = 'QUEUED' and stopped.id is not null and stopped.in_goal" to Turn.GOAL,
+            "t.status = 'QUEUED' and stopped.id is not null" to Turn.STUCK,
             "t.status = 'QUEUED' and not ${TaskSql.PRIOR_ENDED}" to Turn.AFTER,
             // 코드를 고칠 도구가 없는 에이전트의 것은 꺼낼 때 실패로 끝나므로(TaskClaimer) 여기에 들지 않는다.
             "t.status = 'QUEUED' and not $PROCEEDS and not ${registered(local, defaultAgent)}" to Turn.AGENT,

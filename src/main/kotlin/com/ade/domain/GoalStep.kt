@@ -22,7 +22,7 @@ sealed interface GoalStep {
     // 사람이 이미 맡긴 작업을 그 이슈의 작업으로 삼는다.
     class Adopt(val issue: GoalIssue, val task: TaskId) : GoalStep
 
-    class Submit(val issue: GoalIssue, val after: TaskId?, val agent: String) : GoalStep
+    class Submit(val issue: GoalIssue, val after: List<TaskId>, val agent: String) : GoalStep
 
     // 끝난 이슈를 DONE으로 적는다.
     class Settle(val done: List<GoalIssue>) : GoalStep

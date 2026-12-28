@@ -76,7 +76,7 @@ class NoChangeTest(
 
     @AfterEach
     fun clean() {
-        listOf("issue_request", "reply", "pull_request", "task_fix", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_request", "reply", "pull_request", "task_fix", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         checkRunner.reset()
         workspaceManager.reset()
@@ -142,7 +142,7 @@ class NoChangeTest(
             assertEquals("NO_CHANGES UNCONFIRMED", "${task.status} ${task.noChange?.result}", response)
             assertTrue(note in task.noChange!!.note, task.noChange.note)
             assertFalse(runNextTask.execute(), response)
-            assertEquals(first, detail(second).wait?.stoppedBy?.task?.id)
+            assertEquals(first, detail(second).wait?.stoppedBy?.singleOrNull()?.task?.id)
             assertEquals(1, detail(first).turn.blocking)
         }
         assertEquals(emptyList<String>(), checkRunner.ran)
@@ -251,7 +251,7 @@ class NoChangeTest(
         assertEquals(listOf("docs/guide.md"), again.noChange.evidence)
         assertEquals(endedAt, value("select updated_at from task where id = '${first.value}'"))
         assertEquals("1", value("select ${TaskSql.READY_SINCE} > utc_timestamp(6) - interval 1 minute from ${TaskSql.WAITING}"))
-        assertEquals(accepted.noChange.acceptedAt, taskRepository.findEndedAt(first))
+        assertEquals(accepted.noChange.acceptedAt, taskRepository.findEndedAt(listOf(first)))
         assertStarts(second)
         // 끝난 것으로 한 뒤에 맡긴 것도 바로 시작한다.
         assertNull(detail(submit(3, after = first)).wait)
@@ -292,11 +292,11 @@ class NoChangeTest(
             assertEquals(!opens, taskRepository.isBlocked(second), "$result")
             assertEquals(!opens, task(first).isUndecided, "$result")
             assertEquals(opens, taskRepository.findReady().any { it.id == second }, "$result")
-            assertEquals(if (opens) null else first, detail(second).wait?.stoppedBy?.task?.id, "$result")
+            assertEquals(if (opens) null else first, detail(second).wait?.stoppedBy?.singleOrNull()?.task?.id, "$result")
         }
     }
 
-    private fun submit(issue: Int, after: TaskId? = null): TaskId = submitTask.execute("octo/sample", issue, null, null, null, after).task.id
+    private fun submit(issue: Int, after: TaskId? = null): TaskId = submitTask.execute("octo/sample", issue, null, null, null, listOfNotNull(after)).task.id
 
     private fun submitTwo(): Pair<TaskId, TaskId> = submit(1).let { it to submit(2, after = it) }
 

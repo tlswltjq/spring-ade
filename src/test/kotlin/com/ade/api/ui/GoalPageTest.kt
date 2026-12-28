@@ -66,7 +66,7 @@ class GoalPageTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("check_progress", "attempt_activity", "task_attempt", "reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("check_progress", "attempt_activity", "task_attempt", "reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach

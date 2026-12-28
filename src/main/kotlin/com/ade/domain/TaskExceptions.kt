@@ -20,7 +20,7 @@ class DifferentAgentException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 먼저 끝나야 할 작업(after)이 다르다. 새로 적은 순서를 조용히 버리지 않으려고 거절한다.
 class DifferentPriorTaskException : RuntimeException()
 
-// 먼저 끝나야 할 작업으로 적을 수 없는 작업이다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같다.
+// 먼저 끝나야 할 작업으로 적은 것 가운데 적을 수 없는 작업이 있다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같다.
 class PriorTaskRejectedException : RuntimeException()
 
 // 같은 저장소, 이슈, 범위의 작업이 이미 연 PR을 고치는 중이다. 새로 시킨 것을 조용히 버리지 않으려고 거절한다.
@@ -30,7 +30,8 @@ class FixInProgressException : RuntimeException()
 class GoalIssueException : RuntimeException()
 
 // 댓글에 적은 번호로는 먼저 끝나야 할 작업을 정할 수 없다. 화면과 API는 id로 고르므로 서로를 기다리게 되는 때(CIRCULAR)만 난다.
-class PriorTaskUnclearException(val problem: PriorTaskProblem) : RuntimeException(problem.name)
+// number는 댓글에 적은 번호 가운데 문제가 된 것이다. 하나로 가릴 수 없으면(CIRCULAR) 없다.
+class PriorTaskUnclearException(val problem: PriorTaskProblem, val number: Int? = null) : RuntimeException(problem.name)
 
 enum class PriorTaskProblem {
     // 그 이슈에 맡은 작업도, 그 번호의 PR을 연 작업도 없다.
@@ -41,8 +42,8 @@ enum class PriorTaskProblem {
     SAME_ISSUE,
     // 그 작업이 이 이슈를 기다리고 있다.
     CIRCULAR,
-    // 번호를 둘 이상 적었다.
-    MANY,
+    // 목표의 이슈다. 목표를 나눈 작업은 이슈를 나누면 끝나므로, 기다려도 목표가 끝나기를 기다리는 것이 아니다.
+    GOAL,
 }
 
 // 그 이름의 에이전트가 없다.

@@ -34,7 +34,7 @@ class TaskSubmitter(
     // 적은 Goal이 일을 맡지 않으면 GoalNotRunnableException이다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패하면 그 트랜잭션은 끝나고, 진행 중인 작업을 새로 읽어야 한다.
     fun submit(order: TaskOrder, before: () -> Unit = {}, onCreated: (Task) -> Unit = {}, after: (Task) -> Unit = {}): Submission {
-        if (order.after != null && !canFollow(order, order.after)) throw PriorTaskRejectedException()
+        if (!canFollow(order)) throw PriorTaskRejectedException()
         // 먼저 넣어 보고, 겹치면 진행 중인 작업을 읽는다. 동시에 온 요청은 유일 제약이 하나만 통과시킨다.
         // 겹쳤는데 읽을 때는 없을 수 있다(그 사이에 그 작업이 끝났다). 그때는 한 번 더 넣어 본다.
         repeat(2) {
@@ -48,7 +48,7 @@ class TaskSubmitter(
                     scope = order.scope,
                     instruction = order.instruction,
                     agentName = order.agentName,
-                    after = order.after,
+                    after = order.after.distinct(),
                     baseBranch = order.repository.baseBranch,
                     status = TaskStatus.QUEUED,
                     cancelRequested = false,
@@ -91,6 +91,8 @@ class TaskSubmitter(
                     }
                     // 읽은 뒤에 끝났을 수 있다. 잠그고 다시 보아, 끝난 작업에 잇지 않는다.
                     val joined: Task? = transactionTemplate.execute {
+                        // after가 다른 작업의 순서를 바꿀 수 있다. 그것을 못 본 접수가 서로를 기다리는 작업을 만들지 않게 한다.
+                        projectGate.lockSubmissions(order.repository.ref)
                         before()
                         taskRepository.lock(active.id)?.takeUnless { it.status.isEnded }?.also(after)?.also { if (order.goalId != null) requireOpen(order.goalId, order) }
                     }
@@ -117,11 +119,15 @@ class TaskSubmitter(
 
     private class GoalEndedMeanwhileException : RuntimeException()
 
+    // 적은 것이 모두 앞의 작업이 될 수 있는지. 이미 있는 작업만 적을 수 있어 새 작업이 서로를 기다리게 되지는 않는다. 멈춘 작업을 대신하면서 그렇게 되는 것은 TaskSequencer.follow가 막는다.
     // 기준 branch가 다르면 병합돼도 다음 작업에 들어오지 않는다.
     // 이슈와 범위가 같으면 진행 중인 작업이 하나여야 한다는 제약 때문에, 뒤의 작업이 기다리는 동안 앞의 작업을 고치거나 다시 맡길 수 없다.
-    private fun canFollow(order: TaskOrder, after: TaskId): Boolean {
-        val prior: Task = taskRepository.find(after) ?: return false
-        return prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
-            (prior.issueNumber != order.issueNumber || prior.scope != order.scope)
+    private fun canFollow(order: TaskOrder): Boolean {
+        val ids: List<TaskId> = order.after.distinct()
+        val priors: List<Task> = if (ids.isEmpty()) emptyList() else taskRepository.findAll(ids)
+        return priors.size == ids.size && priors.all { prior ->
+            prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
+                (prior.issueNumber != order.issueNumber || prior.scope != order.scope)
+        }
     }
 }

@@ -78,8 +78,8 @@ fun blockingOf(count: Int): String? = if (count == 0) null else "이 작업 때�
 // 사람의 차례가 아닌 작업이 무엇을 기다리는지 한 줄로. 하고 있는 일이면 없다.
 fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     Turn.QUEUE -> "순서가 되면 시작합니다"
-    Turn.AFTER -> "앞 작업(${nameOf(summary)})이 끝나면 시작합니다"
-    Turn.STUCK -> summary.blocker?.let { "${stopReasonOf(it)}. 그대로 두면 시작하지 않습니다." }
+    Turn.AFTER -> namesOf(summary).let { "앞 작업(${it.joinToString()})이 ${if (it.size > 1) "모두 " else ""}끝나면 시작합니다" }
+    Turn.STUCK -> summary.blockers.filter { it.isStopped }.ifEmpty { null }?.let { "${it.joinToString(". ") { blocker -> stopReasonOf(blocker) }}. 그대로 두면 시작하지 않습니다." }
     Turn.LIMIT -> "목표가 이어 가면 다시 합니다"
     Turn.PAUSED -> "프로젝트가 멈춰 있어 기다립니다"
     Turn.CHECK -> "CI가 끝나기를 기다립니다"
@@ -88,7 +88,7 @@ fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     else -> null
 }
 
-private fun nameOf(summary: TaskSummary): String = summary.blocker?.task?.let { "#${it.issueNumber}" } ?: "작업"
+private fun namesOf(summary: TaskSummary): List<String> = summary.blockers.map { "#${it.task.issueNumber}" }.distinct().ifEmpty { listOf("작업") }
 
 // 할 일이 무엇인지 줄인 말과 저마다의 수. 하나도 없는 것은 나오지 않고, 모두 더하면 InboxCounts.total이다.
 fun reasonsOf(counts: InboxCounts): List<Pair<String, Int>> =

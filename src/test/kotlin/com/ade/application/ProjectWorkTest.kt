@@ -27,11 +27,14 @@ import com.ade.domain.InquiryDraft
 import com.ade.domain.InquirySubject
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
+import com.ade.domain.PriorTaskProblem
 import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.PriorTaskUnclearException
 import com.ade.domain.Project
 import com.ade.domain.ProjectBlockedException
 import com.ade.domain.ProjectBlocker
 import com.ade.domain.ProjectCatalog
+import com.ade.domain.ProjectGate
 import com.ade.domain.ProjectHold
 import com.ade.domain.ProjectMover
 import com.ade.domain.ProjectRevision
@@ -47,6 +50,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskKind
 import com.ade.domain.TaskOrder
+import com.ade.domain.TaskSequencer
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.storage.GoalRepository
@@ -57,6 +61,10 @@ import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -85,7 +93,9 @@ class ProjectWorkTest(
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val projectBlocker: ProjectBlocker,
+    @param:Autowired private val projectGate: ProjectGate,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
+    @param:Autowired private val taskSequencer: TaskSequencer,
     @param:Autowired private val analysisSubmitter: AnalysisSubmitter,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val goalRepository: GoalRepository,
@@ -94,6 +104,7 @@ class ProjectWorkTest(
     @param:Autowired private val submitTask: SubmitTask,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val runNextAnalysis: RunNextAnalysis,
     @param:Autowired private val openPendingPullRequests: OpenPendingPullRequests,
@@ -119,7 +130,7 @@ class ProjectWorkTest(
     @BeforeEach
     fun clean() {
         listOf(
-            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task",
             "analysis_question", "analysis_proposal", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
         // 앞의 테스트의 프로젝트는 이 테스트의 댓글을 읽지 않는다.
@@ -216,6 +227,11 @@ class ProjectWorkTest(
         post(70, "/ade 중지해 주세요$quoted", url = "https://github.com/octo/x/issues/70#issuecomment-3")
         submitIssueRequests.execute()
         assertEquals("1 STOPPED", "${goalRepository.findInstructions(mailed.id).size} ${goalRepository.find(mailed.id)?.status}")
+        // 읽지 못한 순서로 시작해도 목표에는 글 그대로 지시가 된다.
+        val ordered: Goal = testGoals.create(viewer, project, issueNumber = 75)
+        post(75, "/ade #12가 끝난 뒤에 버튼을 넣는다", url = "https://github.com/octo/x/issues/75#issuecomment-1")
+        submitIssueRequests.execute()
+        assertEquals(listOf("#12가 끝난 뒤에 버튼을 넣는다"), goalRepository.findInstructions(ordered.id).map { it.text })
         // 너무 많이 더했으면 더는 받지 않는다고 답한다.
         val full: Goal = testGoals.create(viewer, project, issueNumber = 80)
         transactionTemplate.executeWithoutResult { repeat(GoalReviser.MAX_INSTRUCTIONS) { goalRepository.appendInstruction(GoalInstruction(full.id, it + 1, "$it", "octocat", Instant.now(), round = 1)) } }
@@ -223,7 +239,7 @@ class ProjectWorkTest(
         submitIssueRequests.execute()
         assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 80 and body like '%더는 받지 않는다%'"))
         // 나누는 작업은 Goal의 이슈로 접수한다.
-        val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, null, TaskKind.PLAN, goal.id) }
+        val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, emptyList(), TaskKind.PLAN, goal.id) }
         assertEquals(TaskKind.PLAN, taskSubmitter.submit(plan).task.kind)
     }
 
@@ -399,12 +415,12 @@ class ProjectWorkTest(
     fun rejectsRawName() {
         val project: Project = testProjects.create(viewer)
         val target: TargetRepository = ready(project)
-        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute(project.repository.name, 1, null, null, null, null) }
-        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute("octo/sample", 1, null, null, null, null) }
+        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute(project.repository.name, 1, null, null, null, emptyList()) }
+        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute("octo/sample", 1, null, null, null, emptyList()) }
 
         // 설정을 읽은 뒤에 멈춰도 접수하지 않는다.
         pause(project)
-        assertThrows(RepositoryNotAllowedException::class.java) { taskSubmitter.submit(TaskOrder(target, 1, null, null, "kotlin-backend", null)) }
+        assertThrows(RepositoryNotAllowedException::class.java) { taskSubmitter.submit(TaskOrder(target, 1, null, null, "kotlin-backend", emptyList())) }
         assertThrows(RepositoryNotAllowedException::class.java) { analysisSubmitter.submit(target, 1, "analyst") }
         assertNull(projectCatalog.findReady().find { it.projectId == project.id })
     }
@@ -499,9 +515,110 @@ class ProjectWorkTest(
         assertFalse(AgentRuntime("pinned") in projectCatalog.findRuntimes())
     }
 
+    @Test
+    @DisplayName("다시 맡기기와 접수가 함께 와도 서로를 기다리는 작업들이 생기지 않는다")
+    fun keepsOrderWhenRetriedTogether() {
+        val project: Project = testProjects.create(viewer)
+        repeat(20) { round ->
+            // 하나는 1을 기다리고, 하나는 2를 기다린다. 1과 2는 멈췄다. 2를 다시 맡긴 것은 앞의 것을 기다리고, 1을 새로 맡기는 것은 뒤의 것을 기다린다.
+            val (first: Int, second: Int, third: Int, fourth: Int) = List(4) { round * 10 + it + 1 }
+            val waitsFirst: TaskId = taskSubmitter.submit(order(project, third, after = submit(project, first).id.also { cancelTask.execute(it, viewer) })).task.id
+            val waitsSecond: TaskId = taskSubmitter.submit(order(project, fourth, after = submit(project, second).id.also { cancelTask.execute(it, viewer) })).task.id
+            val again: TaskId = taskSubmitter.submit(TaskOrder(ready(project), second, null, "다시", "kotlin-backend", listOf(waitsFirst))).task.id.also { cancelTask.execute(it, viewer) }
+            val barrier = CyclicBarrier(2)
+            val retried: CompletableFuture<Unit> = CompletableFuture.supplyAsync {
+                barrier.await()
+                retryTask.execute(again, viewer)
+            }.thenApply { }
+            barrier.await()
+            try {
+                replace(order(project, first, after = waitsSecond))
+            } catch (e: PriorTaskUnclearException) {
+                assertEquals(PriorTaskProblem.CIRCULAR, e.problem)
+            }
+            retried.get(30, TimeUnit.SECONDS)
+
+            fun waitsForItself(id: TaskId): Boolean {
+                val seen: MutableSet<TaskId> = mutableSetOf()
+                var next: List<TaskId> = checkNotNull(taskRepository.find(id)).after
+                while (next.isNotEmpty()) next = taskRepository.findAll(next.filter { seen.add(it) }).flatMap { it.after }
+                return id in seen
+            }
+            assertEquals(emptyList<TaskId>(), listOf(waitsFirst, waitsSecond, again).filter { waitsForItself(it) }, "$round")
+            jdbcClient.sql("update task set status = 'CANCELED'").update()
+        }
+    }
+
+    @Test
+    @DisplayName("멈춘 작업의 이슈를 새로 맡길 때, 그것을 기다리던 작업을 취소하는 쪽이 끝나기를 기다리지 않는다. 기다리면 취소가 deadlock으로 끊긴다")
+    fun replacesWithoutLockingFollowers() {
+        val project: Project = testProjects.create(viewer)
+        val stopped: TaskId = submit(project, issue = 1).id.also { cancelTask.execute(it, viewer) }
+        val waiting: TaskId = taskSubmitter.submit(order(project, 2, after = stopped)).task.id
+        val replaced: TaskId = checkNotNull(
+            transactionTemplate.execute {
+                taskRepository.lock(waiting)
+                CompletableFuture.supplyAsync { replace(order(project, 1)) }.get(10, TimeUnit.SECONDS)
+            },
+        )
+        assertEquals(listOf(replaced), checkNotNull(taskRepository.find(waiting)).after)
+    }
+
+    @Test
+    @DisplayName("진행 중인 작업에 잇는 접수가 순서를 바꾸는 동안 다른 접수는 기다린다. 못 보고 맡으면 서로를 기다리는 작업들이 생긴다")
+    fun joinsInTurn() {
+        val project: Project = testProjects.create(viewer)
+        // 이슈 1의 새 작업은 멈춘 이슈 2의 작업을 기다리고, 이슈 3의 작업은 이슈 1의 옛 작업을 기다린다.
+        val old: TaskId = submit(project, 1).id.also { cancelTask.execute(it, viewer) }
+        val waiting: TaskId = taskSubmitter.submit(order(project, 3, after = old)).task.id
+        val stopped: TaskId = submit(project, 2).id.also { cancelTask.execute(it, viewer) }
+        val active: TaskId = taskSubmitter.submit(order(project, 1, after = stopped)).task.id
+
+        val other: CompletableFuture<PriorTaskProblem?> = CompletableFuture()
+        taskSubmitter.submit(order(project, 1, after = stopped), after = { task ->
+            assertEquals(active, task.id)
+            taskSequencer.follow(task)
+            CompletableFuture.runAsync {
+                try {
+                    replace(order(project, 2, after = waiting))
+                    other.complete(null)
+                } catch (e: PriorTaskUnclearException) {
+                    other.complete(e.problem)
+                }
+            }
+            assertThrows(TimeoutException::class.java) { other.get(1, TimeUnit.SECONDS) }
+        })
+
+        assertEquals(PriorTaskProblem.CIRCULAR, other.get(30, TimeUnit.SECONDS))
+        assertEquals(listOf(active), checkNotNull(taskRepository.find(waiting)).after)
+        assertEquals(listOf(stopped), checkNotNull(taskRepository.find(active)).after)
+    }
+
+    @Test
+    @DisplayName("다시 맡기기가 접수를 기다리는 사이에 작업이 실패에서 취소로 바뀌었어도 다시 맡긴다")
+    fun retriesWhatItReadsAfterWaiting() {
+        val project: Project = testProjects.create(viewer)
+        val task: TaskId = submit(project, 1).id
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(task.value).update()
+        val retried: CompletableFuture<Task> = checkNotNull(
+            transactionTemplate.execute {
+                projectGate.lockSubmissions(project.ref)
+                CompletableFuture.supplyAsync { retryTask.execute(task, viewer) }.also {
+                    assertThrows(TimeoutException::class.java) { it.get(1, TimeUnit.SECONDS) }
+                    jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(task.value).update()
+                }
+            },
+        )
+        assertEquals("QUEUED", retried.get(30, TimeUnit.SECONDS).status.name)
+    }
+
+    // 화면과 댓글로 맡길 때처럼, 멈춘 작업을 기다리던 작업들이 새 작업을 기다리게 한다.
+    private fun replace(order: TaskOrder): TaskId =
+        taskSubmitter.submit(order, after = { taskSequencer.follow(it) ?: throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR) }).task.id
+
     private fun ready(project: Project): TargetRepository = projectCatalog.getReady(project.ref)
 
-    private fun order(project: Project, issue: Int, after: TaskId? = null) = TaskOrder(ready(project), issue, null, null, "kotlin-backend", after)
+    private fun order(project: Project, issue: Int, after: TaskId? = null) = TaskOrder(ready(project), issue, null, null, "kotlin-backend", listOfNotNull(after))
 
     private fun submit(project: Project, issue: Int): Task = taskSubmitter.submit(order(project, issue)).task
 
