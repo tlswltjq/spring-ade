@@ -43,7 +43,7 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
-            isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, checkNotNull(fix).headCommit, assignment.agent.profile, decisionWriter.writeOutside(history.inquiries))
+            isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, checkNotNull(fix).headCommit, assignment.agent.profile, decisionWriter.writeOutside(claimed.task, history.inquiries))
             fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries))
             else -> {
                 val consultation: Consultation = taskInquirer.consult(history, claimed.attempt)

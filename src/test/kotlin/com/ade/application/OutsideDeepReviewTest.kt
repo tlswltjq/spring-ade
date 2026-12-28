@@ -168,7 +168,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 쓴 말(잠깐, 기본값을") && "앞의 리뷰가 매긴 등급이 T3" in state(task), state(task))
         assertTrue("여전히 기본값이 바뀐다." in comments.written.last(), comments.written.last())
         // 답하지 않았으면 CI를 다시 돌려도 병합하지 않는다.
         listOf(CiStatus.FAILED, CiStatus.PASSED).forEach { status ->
@@ -206,7 +206,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 쓴 말(잠깐, 기본값을") && "앞의 리뷰가 매긴 등급이 T3" in state(task), state(task))
     }
 
     @Test

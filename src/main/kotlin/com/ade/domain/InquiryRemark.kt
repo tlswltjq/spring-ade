@@ -92,8 +92,8 @@ sealed class InquiryRemark {
         private val NUMBER = Regex("([0-9]+)번?")
         private val CHOICE = Regex("(?:[Qq][0-9]+[.,:)]?\\s+)?[0-9]+번?")
 
-        // AI가 대신 쓴 댓글에 붙는, 기울임꼴로만 쓴 줄.
-        private val SIGNATURE = Regex("""\n---[ \t]*(?:\r?\n[ \t]*(?:(?:_[^\n]+_|\*[^\n]+\*)[ \t]*)?)+$""")
+        // AI가 대신 쓴 댓글에 붙는, 기울임꼴로만 쓴 줄. Claude Code가 PR의 본문에 붙이는 줄도 든다.
+        private val SIGNATURE = Regex("""(?:^|\n)---[ \t]*(?:\r?\n[ \t]*(?:(?:_[^\n]+_|\*[^\n]+\*)[ \t]*)?)+$|(?:^|\n)🤖 Generated with \[[^\n]+$""")
         private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+번?")
     }
 }

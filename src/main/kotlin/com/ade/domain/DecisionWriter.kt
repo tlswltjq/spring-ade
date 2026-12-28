@@ -29,9 +29,12 @@ class DecisionWriter(
 
     // 밖에서 연 PR을 병합할지 물어 받은 답. 리뷰어에 넘긴다. 없으면 null이다.
     // PR에 쓴 다른 말은 PullRequestStoryWriter가 넣는다.
-    fun writeOutside(inquiries: List<Inquiry>): String? {
-        val decisions: List<Decision> = inquiries.filter { it.decider != null }.mapNotNull { describe(it) }.sortedBy { it.at }
-        if (decisions.isEmpty()) return null
+    fun writeOutside(task: Task, inquiries: List<Inquiry>): String? {
+        val answered: List<Inquiry> = inquiries.filter { it.decider != null && it.answer != null }
+        if (answered.isEmpty()) return null
+        // 서버는 댓글을 쓰고 1분쯤 뒤에 읽는다. 그사이에 쓴 말이 답보다 먼저 쓴 것으로 보이지 않게, 댓글을 쓴 때를 적는다.
+        val posted: List<Remark> = if (answered.any { it.answer?.url != null }) findPosted(task) else emptyList()
+        val decisions: List<Decision> = answered.mapNotNull { inquiry -> describe(inquiry, posted.find { it.isAt(inquiry.answer?.url) }?.writtenAt) }.sortedBy { it.at }
         return buildString {
             appendLine("# 최종 결정권자가 정한 것\n")
             appendLine(
@@ -51,20 +54,23 @@ class DecisionWriter(
         val handled: Map<String, FixResult> = taskFixReader.findAll(task.id).filter { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES }
             .flatMap { fix -> (fix.cause as? FixCause.ReviewRequest)?.remarks.orEmpty().map { Remark.keyOf(it) to checkNotNull(fix.result) } }.toMap()
         if (handled.isEmpty()) return emptyList()
-        return pullRequestComments.findAll(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number)
+        return findPosted(task)
             .filter { it.author.trusted && !it.isFromServer && it.key in handled && it.text.isNotEmpty() }
             .map { describe(it, handled.getValue(it.key)) }
     }
+
+    private fun findPosted(task: Task): List<Remark> = pullRequestComments.findAll(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number)
 
     private fun describe(remark: Remark, result: FixResult): Decision {
         val place: String = remark.line?.let { " (`${it.path}`${it.number?.let { number -> " ${number}번째 줄" }.orEmpty()}에 단 댓글)" }.orEmpty()
         return Decision(remark.writtenAt, "## 댓글$place\n\n${if (result == FixResult.PUSHED) "이것을 보고 PR을 고쳤다." else "이것을 보고 PR을 바꾸지는 않았다."}\n\n${fenced(shorten(remark.text))}")
     }
 
-    private fun describe(inquiry: Inquiry): Decision? {
+    private fun describe(inquiry: Inquiry, writtenAt: Instant? = null): Decision? {
         val answer: InquiryAnswer = inquiry.answer ?: return null
+        val at: Instant = writtenAt?.coerceAtMost(answer.answeredAt) ?: answer.answeredAt
         val options: String? = inquiry.content.options.mapIndexed { index, option -> "${index + 1}. $option" }.joinToString("\n").ifEmpty { null }
-        return Decision(answer.answeredAt, "## 질문 ${inquiry.id.label}의 답, ${answer.answeredAt}\n\n질문:\n\n${fenced(listOfNotNull(inquiry.content.question, options).joinToString("\n\n"))}\n\n답:\n\n${fenced(answer.text)}")
+        return Decision(at, "## 질문 ${inquiry.id.label}의 답, $at\n\n질문:\n\n${fenced(listOfNotNull(inquiry.content.question, options).joinToString("\n\n"))}\n\n답:\n\n${fenced(answer.text)}")
     }
 
     // 댓글 하나가 길어 다른 것을 밀어내지 않게 한다.
