@@ -37,7 +37,7 @@ flowchart LR
 | 말 | 뜻 | table |
 | --- | --- | --- |
 | 작업(task) | PR 하나로 끝낼 일 | `task` |
-| 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check` |
+| 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check`. 실행 중에 마지막으로 한 일은 `attempt_activity` |
 | 에이전트(agent) | 역할, 실행기, 모델, 도구, 자원, 상한을 묶은 등록 정보. 고치면 새 버전이 생긴다 | `agent`, `agent_version` |
 | PR | 작업이 GitHub에 연 PR과 그 뒤의 일(병합, 닫힘, 사람의 commit). GitHub에서 읽어 적는다 | `pull_request` |
 | 고치기(fix) | 이미 연 PR에서 agent를 다시 실행하는 일. CI가 실패했거나 사람이 댓글로 시켰을 때 고쳐 commit을 더하고, 병합하기 전에 리뷰한다. 작업의 `fix_number`가 0이 아니면 고치는 중이거나 고친 적이 있다 | `task_fix` |
@@ -87,6 +87,8 @@ stateDiagram-v2
 앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
 agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
+
+agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에 넘긴다. 모르는 모양은 넘어간다. `ActivityTrail`은 시도마다 thread 하나를 두고, 새로 한 일이 있을 때만 3초에 한 번 `attempt_activity`에 마지막 것을 적는다. 출력을 읽는 thread는 DB를 기다리지 않고, 적지 못해도 실행은 그대로 한다. 외래 키가 없는 것은 일부러다. 있으면 적을 때마다 `task_attempt`의 행을 잠가 시도를 끝내는 트랜잭션과 서로 기다린다. 그래서 늦게 적힐 수 있고, 읽을 때 `RUNNING`인 시도의 것만 본다.
 
 정해진 때에 도는 일은 `WorkerScheduler`에 있다(지표는 `MetricsScheduler`, 프로젝트의 확인은 `VerificationScheduler`). 저마다 다른 thread를 쓴다.
 
@@ -169,6 +171,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | `FAILED` | CI가 실패했다 | 한 트랜잭션에서 규칙을 끄고 이유를 적는다. 그다음 되돌리는 PR을 연다 |
 | `UNKNOWN` | CI가 30분 안에 시작하지 않았거나, 취소됐거나, 하루가 지나도 끝나지 않는다 | 없다 |
 
+- 되돌리는 PR을 열면 멈춘 이유에 그 번호를 더한다. 할 일과 자동 병합의 화면이 이 이유를 그대로 보여 준다. Goal이 이미 물어 둔 질문이면 새로 묻지 않고 화면의 배경과 추천만 고친다. GitHub의 댓글은 그대로다.
+- Goal은 병합된 이슈를 끝난 것으로 세고 다음 회차에서 코드를 다시 본다. 나누는 agent에게 되돌리는 PR과 CI가 실패한 까닭을 알려, 되돌린 일을 그대로 다시 내지 않게 한다(`GoalPlanPromptWriter`).
 - 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 되돌리는 PR의 주소나 만들지 못한 이유를 저장할 때까지 다시 한다. 하지 못했으면 10분 뒤로 미뤄(`next_check_at`) 다른 것을 막지 않고, 하루 동안 하지 못하면 그만둔다.
 - 되돌리는 branch의 이름은 `ade/revert-<작업 id>`로 정해져 있다. PR을 연 뒤 저장하기 전에 멈췄으면 그 branch의 PR을 찾아 하나만 연다.
 - 되돌린 commit은 `GitRevertBranches`가 clone 안에서 `git merge-tree`로 만든다. 병합한 commit에서 그 첫 부모로 가는 변경을 지금의 기준 branch에 합친 것이라 `git revert`와 같다. 작업 공간이 필요 없고, 저장소의 코드나 hook을 실행하지 않는다.

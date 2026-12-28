@@ -84,7 +84,7 @@ class MergeWatcher(
         val projectId: ProjectId = checkNotNull(task.projectId)
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val now: Instant = Instant.now(clock)
-        val reason = "PR #$number 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        val reason: String = haltReason(number)
         log.warn("병합한 뒤 CI가 실패해 자동 병합을 멈춘다: task={}, pr={}", task.id.value, number)
         autoMergeLock.locking {
             transactionTemplate.executeWithoutResult {
@@ -141,15 +141,30 @@ class MergeWatcher(
     private fun isRecovered(task: Task, commit: String): Boolean = ciRuns.findRecovered(task.repository, task.baseBranch, setOf(commit)).isNotEmpty()
 
     private fun finishRevert(task: Task, commit: String, url: String?, failure: String?) = transactionTemplate.executeWithoutResult {
+        // 가장 먼저 잠근다. 다른 것을 먼저 읽으면 기다리는 사이에 사람이 저장한 규칙을 보지 못하고 옛것으로 덮는다.
+        projectRepository.lock(checkNotNull(task.projectId))
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        if (url != null) addRevertToReason(checkNotNull(task.projectId), url)
         autoMergeRepository.saveRevert(task.id, url, failure?.take(MAX_REASON_LENGTH))
         // 풀렸다고 적는 것은 BaseCiWatcher가 한다. 바로 다음에 보게 한다.
         if (failure == AutoMergeState.BASE_RECOVERED) baseCiRepository.markChecked(task.id, Instant.now(clock))
         replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeFailed(commit, url, failure), Instant.now(clock)))
     }
 
+    // 화면은 멈춘 이유를 그대로 보여 준다. 무엇을 병합하면 되는지 바로 알게 한다. 그사이 사람이 다시 켰거나 다른 이유로 멈췄으면 그대로 둔다. 잇달아 병합한 것이 함께 실패하면 PR이 여럿이다.
+    private fun addRevertToReason(projectId: ProjectId, url: String) {
+        val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
+        val reason: String = policy.haltedReason?.takeIf { HALTED in it } ?: return
+        val added: String = reason + (if (REVERTS in reason) ", " else REVERTS) + "#${url.substringAfterLast('/')}"
+        if (added.length <= MAX_REASON_LENGTH) autoMergeRepository.savePolicy(projectId, policy.copy(haltedReason = added), Instant.now(clock))
+    }
+
+    private fun haltReason(number: Int): String = "PR #$number $HALTED"
+
     companion object {
         private const val BATCH = 50
+        private const val HALTED = "병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        private const val REVERTS = " 되돌리는 PR: "
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)
         private const val MAX_REASON_LENGTH = 500

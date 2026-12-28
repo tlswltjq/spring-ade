@@ -24,10 +24,11 @@
     <th:block th:replace="~{ui/inquiry :: card(${page.question})}"></th:block>
   </section>
 
-  <section id="now" th:if="${!page.notes.isEmpty() or page.autoMergeHref != null}">
+  <section id="now" th:if="${!page.notes.isEmpty() or page.activity != null or page.autoMergeHref != null}">
     <h2 class="hidden">상태</h2>
     <div class="empty">
       <p th:each="note : ${page.notes}" th:text="${note}">코드를 읽고 할 일을 나누고 있습니다.</p>
+      <p id="activity" class="activity" th:if="${page.activity != null}">마지막으로 한 일: <th:block th:replace="~{ui/activity :: text(${page.activity})}"></th:block></p>
       <p th:if="${page.autoMergeHref != null}">지금은 PR을 스스로 병합하지 않습니다. 직접 병합해야 다음 일을 합니다. <a id="auto-merge" th:href="${page.autoMergeHref}">자동 병합</a></p>
     </div>
   </section>
@@ -68,6 +69,7 @@
           <span class="issue" th:if="${issue.href == null}" th:text="${issue.title}">로그인 고치기</span>
           <span class="scope" th:if="${issue.after != null}" th:text="${issue.after}">앞 이슈 #11</span>
           <span class="line note" th:each="reason : ${issue.reasons}" th:text="${reason}">CI가 실패했습니다.</span>
+          <span class="line note activity" th:if="${issue.activity != null}"><th:block th:replace="~{ui/activity :: text(${issue.activity})}"></th:block></span>
         </td>
         <td class="state"><span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">대기 중</span></td>
         <td th:replace="~{ui/tasks :: pr(${issue})}"></td>

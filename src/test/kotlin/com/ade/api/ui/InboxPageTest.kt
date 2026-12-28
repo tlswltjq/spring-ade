@@ -272,6 +272,9 @@ class InboxPageTest(
         }
         halt(1, "PR 8 때문에 멈췄습니다.", minutesAgo = 180)
         assertTrue("멈춘 지 3시간" in rows(client.get("/ui/inbox")).single())
+        // 되돌리는 PR을 열면 이유의 뒤에 더한다.
+        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
+        assertTrue(rows(client.get("/ui/inbox")).single().let { "되돌리는 PR: #10" in it && "멈춘 지 3시간" in it })
         val rules = "/ui/projects/${project.id.value}/auto-merge"
         val old: Page = client.get(rules)
         halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)

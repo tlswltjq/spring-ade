@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.FakeAgentRunner
 import com.ade.FakeCheckRunner
+import com.ade.FakeCiRuns
 import com.ade.FakePullRequests
 import com.ade.FakeRepositorySnapshots
 import com.ade.FakeWorkerConfiguration
@@ -16,6 +17,7 @@ import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReader
 import com.ade.domain.AgentResult
 import com.ade.domain.FailureCause
+import com.ade.domain.FailedJob
 import com.ade.domain.Goal
 import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalAsk
@@ -57,6 +59,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.ResourceAccessException
 
 // Goal을 나누는 작업을 실행해 답을 저장하는 일. agent와 git은 가짜다.
 @Tag("db")
@@ -82,6 +85,7 @@ class GoalPlanTest(
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val ciRuns: FakeCiRuns,
     @param:Autowired private val snapshots: FakeRepositorySnapshots,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
@@ -104,6 +108,7 @@ class GoalPlanTest(
         checkRunner.reset()
         workspaceManager.reset()
         pullRequests.reset()
+        ciRuns.reset()
         snapshots.reset()
         registerAgent.execute(testAgent(resource = "claude-main", fallback = null))
         workspaceManager.push = { error("나누는 작업은 push하지 않는다") }
@@ -330,8 +335,45 @@ class GoalPlanTest(
             "### 1. 이슈 1", "PR: https://github.com/octo/x/pull/7 (병합됨)", "### 2. 이슈 2", "검증을 통과하지 못했다",
             "이슈를 18개 더 만들 수 있다. 이번에는 8개까지다", "4번 남았다", "파일은 10개", "300줄", "`AGENTS.md`", "`*.sql`", "PR은 사람이 읽고 병합한다", "  - 이슈 5",
         ).forEach { assertTrue(it in prompt, "빠졌다: $it\n$prompt") }
+        assertFalse("CI가 실패했다" in prompt)
         // 본문은 FakeIssueReader가 늘 돌려주는 글이다.
         listOf("이슈 6", "이슈 7", "/ade", "# 사람의 답").forEach { assertFalse(it in prompt, "들어 있다: $it\n$prompt") }
+    }
+
+    @Test
+    @DisplayName("병합한 뒤 CI가 실패한 PR이면 되돌리는 PR과 실패한 까닭을 알려, 같은 일을 그대로 다시 내지 않게 한다")
+    fun tellsWhyReverted() {
+        val project: Project = testProjects.create(viewer)
+        val goal: Goal = goal(project, round = 2, requirements = listOf("이유를 보여 준다"))
+        val worked: String = testProjects.insertTask(project, "PR_OPENED", issue = 101)
+        jdbcClient.sql("update task set pr_url = 'https://github.com/octo/x/pull/7' where id = ?").param(worked).update()
+        jdbcClient.sql(
+            "insert into pull_request (task_id, pr_number, state, conflicted, person_commits, opened_at, ended_at, merge_commit, after_status, after_since, after_recovered_at) " +
+                "values (?, 7, 'MERGED', false, 0, now(6), now(6), 'c7', 'FAILED', now(6), now(6))",
+        ).param(worked).update()
+        jdbcClient.sql(
+            "insert into auto_merge (task_id, status, head_commit, head_since, policy_version, merge_commit, after_status, revert_url, updated_at) " +
+                "values (?, 'MERGED', 'h7', now(6), 1, 'c7', 'FAILED', 'https://github.com/octo/x/pull/8', now(6))",
+        ).param(worked).update()
+        ciRuns.failedJobs = listOf(FailedJob("release", "앱과 견주기", "앞부분".repeat(1000) + "없어졌다: renew(loan, today)"))
+        testGoals.addIssue(goal, number = 1, status = GoalIssueStatus.DONE, taskId = worked)
+        goalRepository.appendRound(GoalRound(goal.id, 1, TaskId("tsk_first"), GoalOutcome.ISSUES, "하나로 나눴다", emptyList(), null, Instant.now(), Instant.now(), Instant.now()))
+        // 되돌린 뒤 같은 이슈를 다시 맡겼다가 취소했다.
+        testProjects.insertTask(project, "CANCELED", issue = 101)
+        plan(goal, project)
+        answer(ISSUES)
+        runNextTask.execute()
+
+        val prompt: String = prompts.single()
+        assertTrue("- https://github.com/octo/x/pull/7을 병합한 뒤 기준 branch의 CI가 실패했다. 서버가 되돌리는 PR을 열었다(https://github.com/octo/x/pull/8). 그 뒤에 다시 통과했다." in prompt, prompt)
+        assertTrue("없어졌다: renew(loan, today)\n```" in prompt, prompt)
+
+        // 로그를 읽지 못해도 나눈다.
+        ciRuns.onReadPushJobs = { throw ResourceAccessException("끊겼다") }
+        jdbcClient.sql("delete from goal_round where task_id <> 'tsk_first'").update()
+        plan(goal, project)
+        runNextTask.execute()
+        assertTrue("기준 branch의 CI가 실패했다." in prompts.last() && "없어졌다" !in prompts.last(), prompts.last())
     }
 
     @Test

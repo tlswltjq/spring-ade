@@ -20,6 +20,12 @@ class Times(
         return Moment(text, FULL.format(at.atZone(ZoneId.systemDefault())))
     }
 
+    // moment와 같되 1분이 안 되면 초로 센다. 예: 20초 전.
+    fun ago(at: Instant): Moment {
+        val seconds: Long = Duration.between(at, now).toSeconds()
+        return if (seconds in 1..59) Moment("${seconds}초 전", FULL.format(at.atZone(ZoneId.systemDefault()))) else moment(at)
+    }
+
     // 무엇을 한 지 얼마나 됐는지. 예: "실패한 지"를 넘기면 "실패한 지 5시간".
     fun since(what: String, at: Instant): Moment {
         val passed: Duration = Duration.between(at, now)

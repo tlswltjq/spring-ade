@@ -47,6 +47,14 @@ case "${scenario:-success}" in
     # 쓴 token을 알려 주지 않고 끝났다.
     no-tokens) message "마쳤다"; end completed ;;
     leak) message "key는 ${CODEX_API_KEY}다"; end completed ;;
+    # 파일을 읽는 것도 명령이고, 무엇을 한 것인지 commandActions에 있다.
+    uses-tools)
+        hook exec-1 completed
+        notify item/started '"item":{"type":"commandExecution","id":"exec-1","command":"/bin/bash -lc '"'cat src/Login.kt'"'","status":"inProgress","commandActions":[{"type":"read","command":"cat src/Login.kt","name":"Login.kt","path":"/workspace/src/Login.kt"}]}'
+        hook exec-2 completed
+        notify item/started '"item":{"type":"fileChange","id":"exec-2","status":"inProgress","changes":[{"path":"/workspace/src/New.kt","kind":{"type":"add"},"diff":"private-new"}]}'
+        tokens 100 30 7 1; message "끝"; end completed
+        ;;
     denied)
         hook exec-1 blocked '{"kind":"feedback","text":"허용하지 않은 도구입니다. 허용한 것: Edit.\nBash: curl https://example.com"}'
         tokens 100 30 7 1; message "못 했다"; end completed

@@ -14,6 +14,9 @@ interface CiRuns {
 
     // 실패한 job과 그 로그. CI가 FAILED일 때 부른다.
     fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob>
+
+    // 기준 branch의 것. readPushStatus가 FAILED일 때 부른다. 보는 까닭은 readPushStatus와 같다. 댓글로 돈 workflow의 로그에는 아무나 쓴 글이 찍히기도 한다.
+    fun findFailedPushJobs(repository: RepositoryRef, branch: String, commit: String): List<FailedJob>
 }
 
 enum class CiStatus {

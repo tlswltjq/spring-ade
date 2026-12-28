@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAction
 import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentNotStartedException
@@ -121,6 +122,17 @@ class ClaudeCliAgentRunnerTest(
 
         assertEquals(AgentOutcome.SUCCEEDED, result.outcome)
         assertFalse(directory.resolve("fake-claude.txt").exists())
+    }
+
+    @Test
+    @DisplayName("도구를 쓸 때마다 알린다. 인증 정보는 가려져 있다")
+    fun reportsActions() {
+        val actions: MutableList<String> = mutableListOf()
+
+        val result: AgentResult = run("uses-tools", onAction = { actions += "${it.kind} ${it.target}" })
+
+        assertEquals("SUCCEEDED 끝", "${result.outcome} ${result.finalResponse}")
+        assertEquals(listOf("READ src/Login.kt", "EDIT src/Login.kt", "COMMAND echo ***\n./gradlew test"), actions)
     }
 
     @Test
@@ -317,6 +329,7 @@ class ClaudeCliAgentRunnerTest(
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
         runner: ClaudeCliAgentRunner = this.runner,
+        onAction: (AgentAction) -> Unit = {},
     ): AgentResult {
         val agent = testAgent(role = role, allowedTools = listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit = timeLimit)
         return runner.run(
@@ -327,6 +340,7 @@ class ClaudeCliAgentRunnerTest(
                 testRuntime("some-image"),
                 "fake-claude: $scenario$more",
                 cancel,
+                onAction,
             ),
         )
     }

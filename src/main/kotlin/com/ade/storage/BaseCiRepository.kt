@@ -43,6 +43,9 @@ class BaseCiRepository(
             .params(now.toDateTime(), limit)
             .query { row, _ -> readMerged(row) }.list()
 
+    // 병합하며 기준 branch에 생긴 commit. 모르면 null이다.
+    fun findCommit(id: TaskId): String? = jdbcClient.sql("select merge_commit from pull_request where task_id = ?").param(id.value).query { row, _ -> row.getString("merge_commit") }.list().firstOrNull()
+
     // GitHub에 닿았다. 다음에 볼 때를 적는다. 없으면 더 보지 않는다.
     fun markChecked(id: TaskId, nextCheckAt: Instant?) {
         jdbcClient.sql("update pull_request set after_next_check_at = ?, after_failing_since = null where task_id = ?").params(listOf(nextCheckAt?.toDateTime(), id.value)).update()

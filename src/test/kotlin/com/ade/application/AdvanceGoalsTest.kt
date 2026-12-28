@@ -37,6 +37,7 @@ import com.ade.domain.SubmissionKey
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
@@ -81,6 +82,7 @@ class AdvanceGoalsTest(
     @param:Autowired private val goalDesk: GoalDesk,
     @param:Autowired private val goalFinisher: GoalFinisher,
     @param:Autowired private val questions: GoalQuestions,
+    @param:Autowired private val autoMergeRepository: AutoMergeRepository,
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val goalProgressReader: GoalProgressReader,
@@ -164,7 +166,7 @@ class AdvanceGoalsTest(
             if (!isPlanned) plan(GoalOutcome.ISSUES, listOf(null)).also { isPlanned = true }
             call.method.invoke(taskRepository, *call.arguments)
         }
-        val chooser = GoalStepChooser(goalRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
+        val chooser = GoalStepChooser(goalRepository, autoMergeRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
         val step: GoalStep = chooser.choose(checkNotNull(goalRepository.find(goal.id)), project, projectCatalog.getReady(project.ref))
         assertTrue(isPlanned)
         assertEquals("이슈 1", (step as? GoalStep.PublishIssue)?.issue?.title, "$step")
@@ -420,6 +422,49 @@ class AdvanceGoalsTest(
         assertEquals("ACTIVE 1", describe())
         assertNull(openQuestion())
         assertEquals("QUEUED", statusOf(102))
+    }
+
+    @Test
+    @DisplayName("자동 병합이 멈췄으면 열린 PR을 병합하라고 하지 않고 멈춘 까닭부터 풀라고 한다. 이미 물었으면 새로 묻지 않고 그 질문의 글을 고친다")
+    fun asksToFixBaseWhenHalted() {
+        fun asked(): Pair<String, String> = jdbcClient.sql("select background, reason from inquiry where status = 'OPEN'").query { row, _ -> row.getString(1) to row.getString(2) }.single()
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        openPullRequest(101, "OPEN")
+        hold(101, "사람이 봐야 합니다.")
+        assertEquals(1, stepUntilWaiting())
+        assertEquals(GoalObstacle.PERSON.reason, asked().second)
+        val reason = "PR #9 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?").param(reason).update()
+        assertEquals(0, stepUntilWaiting())
+        assertTrue(reason in asked().first, asked().first)
+        assertEquals(GoalObstacle.HALTED, asked().second)
+        assertEquals("null", rows("select coalesce(recommended, 'null') from inquiry where status = 'OPEN'").single())
+        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
+        assertEquals(0, stepUntilWaiting())
+        assertTrue("되돌리는 PR: #10" in asked().first, asked().first)
+
+        jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null").update()
+        assertEquals(0, stepUntilWaiting())
+        assertEquals(GoalObstacle.PERSON.reason, asked().second)
+        assertEquals(1, questions.findAll(goal.id).size)
+        merge(101)
+        stepUntilWaiting()
+        assertNull(openQuestion())
+    }
+
+    @Test
+    @DisplayName("취소한 작업만 남았으면 자동 병합이 멈췄어도 그 까닭을 풀라고 하지 않는다")
+    fun doesNotBlameHaltForCanceled() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        jdbcClient.sql("update task set status = 'CANCELED' where issue_number = 101").update()
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '멈춘 까닭'").update()
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+        assertEquals(GoalObstacle.PERSON.reason, rows("select reason from inquiry where status = 'OPEN'").single())
     }
 
     @Test
