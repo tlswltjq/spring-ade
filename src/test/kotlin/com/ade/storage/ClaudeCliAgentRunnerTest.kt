@@ -233,12 +233,13 @@ class ClaudeCliAgentRunnerTest(
     @Test
     @DisplayName("서버가 멈추면(interrupt) agent를 끝내고 그때까지의 사용량을 담아 InterruptedException을 던진다. 신호를 듣지 않으면 받은 만큼만 담는다")
     fun stopsWhenInterrupted() {
-        fun runAndInterrupt(scenario: String): AgentResult {
+        fun runAndInterrupt(scenario: String, timeLimit: Duration = Duration.ofSeconds(30), after: Duration = Duration.ZERO): AgentResult {
             val started: Path = directory.resolve("fake-claude.started").apply { deleteIfExists() }
             launcher.started.clear()
             val failure = CompletableFuture<Throwable>()
-            val worker: Thread = Thread.ofPlatform().start { failure.complete(runCatching { run(scenario) }.exceptionOrNull()) }
+            val worker: Thread = Thread.ofPlatform().start { failure.complete(runCatching { run(scenario, timeLimit = timeLimit) }.exceptionOrNull()) }
             while (!started.exists()) Thread.sleep(10)
+            Thread.sleep(after)
             worker.interrupt()
             return assertInstanceOf(AgentInterruptedException::class.java, failure.get(10, TimeUnit.SECONDS)).result
         }
@@ -248,6 +249,12 @@ class ClaudeCliAgentRunnerTest(
         assertTrue(interrupted.usage!!.complete)
         assertEquals(2, interrupted.usage.models.size)
         assertFalse(launcher.started.single().process.isAlive)
+
+        // 멈추라는 사이에 일을 마쳤으면 다시 하지 않는다.
+        assertEquals("SUCCEEDED 마쳤다", runAndInterrupt("finishes-late").let { "${it.outcome} ${it.finalResponse}" })
+
+        // 시간을 넘겨 멈추는 중에 서버가 멈춰도 받은 양을 버리지 않는다.
+        assertEquals(listOf("some-model 200/2/60/14 null"), usage(runAndInterrupt("stuck", timeLimit = Duration.ofSeconds(1), after = Duration.ofMillis(1300))))
 
         val stuck: AgentResult = runAndInterrupt("stuck")
         assertEquals(listOf("some-model 200/2/60/14 null"), usage(stuck))

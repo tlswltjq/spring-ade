@@ -42,21 +42,25 @@ class ClaudeCliAgentRunner(
         // 시간 안에 스스로 끝났는지. 서버가 멈추면서 끊었으면 null이다.
         val finished: Boolean? = running.use {
             streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(promptWithRole(job)) } }
-            val exited: Boolean = try {
-                running.waitFor(agent.timeLimit, job.cancel)
+            try {
+                val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
+                // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
+                if (exited || stop(running)) {
+                    streams.join(grace)
+                }
+                exited
             } catch (e: InterruptedException) {
                 awaitUsage(running, streams)
-                return@use null
+                null
             }
-            // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
-            if (exited || stop(running)) {
-                streams.join(grace)
-            }
-            exited
         }
         streams.join()
 
-        if (finished == null) throw AgentInterruptedException(toResult(output, AgentOutcome.INTERRUPTED to AgentResult.SERVER_STOPPED, sessionId, running.image))
+        if (finished == null) {
+            // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다. 다시 켜면 이어서 검증한다.
+            val end: Pair<AgentOutcome, String?> = if (output.result?.isError == false) AgentOutcome.SUCCEEDED to null else AgentOutcome.INTERRUPTED to AgentResult.SERVER_STOPPED
+            throw AgentInterruptedException(toResult(output, end, sessionId, running.image))
+        }
         return toResult(output, judge(job, output.result, finished), sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
     }
 
@@ -97,8 +101,7 @@ class ClaudeCliAgentRunner(
     private fun awaitUsage(running: RunningAgent, streams: AgentStreams) {
         try {
             running.signal("INT")
-            running.process.waitFor(shutdownGrace.toMillis(), TimeUnit.MILLISECONDS)
-            streams.join(READ_LIMIT)
+            if (running.process.waitFor(shutdownGrace.toMillis(), TimeUnit.MILLISECONDS)) streams.join(READ_LIMIT)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.warn("멈추는 agent가 쓴 양을 받지 못했다: {}", e.toString())

@@ -44,7 +44,7 @@ class AgentResult(
     }
 }
 
-// 서버가 멈추는 중이라 agent를 끊었다. 그때까지 쓴 양과 함께 던진다. 버리면 얼마를 썼는지 몰라 쓸 수 있던 금액을 모두 쓴 것으로 센다(GoalSpending).
+// 서버가 멈추는 중이라 agent를 끊었다. 그때까지의 결과와 쓴 양을 함께 던진다. 끊는 사이에 일을 마쳤으면 결과는 성공이다. 버리면 얼마를 썼는지 몰라 쓸 수 있던 금액을 모두 쓴 것으로 센다(GoalSpending).
 class AgentInterruptedException(val result: AgentResult) : InterruptedException("서버가 멈추는 중이라 agent를 끊었다")
 
 // 한 번 실행하며 쓴 token.

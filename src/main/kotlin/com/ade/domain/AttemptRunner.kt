@@ -77,7 +77,7 @@ class AttemptRunner(
         return result
     }
 
-    // 시도만 끝낸다. 작업은 RUNNING으로 두어 다시 켤 때 이어 간다(InterruptedTaskRecoverer). 서버가 멈추는 중이라 DB를 기다리지 않는다. 저장하지 못하면 그때 쓴 양을 모르는 채로 끝낸다.
+    // 시도만 끝낸다. 작업은 RUNNING으로 두어 다시 켤 때 이어 간다(InterruptedTaskRecoverer). 서버가 멈추는 중이라 저장은 한 번만 해 본다. 하지 못하면 쓴 양을 모르는 시도로 남는다.
     private fun saveInterrupted(claimed: ClaimedTask, assignment: AgentAssignment, result: AgentResult) {
         try {
             transactionTemplate.executeWithoutResult {
@@ -120,7 +120,11 @@ class AttemptRunner(
             throw e
         } catch (e: Exception) {
             // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
-            rethrowIfInterrupted(e)
+            try {
+                rethrowIfInterrupted(e)
+            } catch (interrupted: InterruptedException) {
+                throw if (agentStarted) interrupted else AgentInterruptedException(INTERRUPTED_BEFORE_START)
+            }
             // GitHub나 DB를 기다리다 취소를 받았다.
             if ((e is GitHubUnavailableException || isDatabaseOutage(e)) && claimed.cancel.isReceived) return CANCELED_BEFORE_START
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
@@ -142,6 +146,7 @@ class AttemptRunner(
 
     companion object {
         private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "에이전트를 실행하기 전에 취소했습니다.", agentStarted = false)
+        private val INTERRUPTED_BEFORE_START = AgentResult(AgentOutcome.INTERRUPTED, failureReason = AgentResult.SERVER_STOPPED, agentStarted = false)
         private const val NO_REASON = "에이전트가 이유를 남기지 않고 실패했습니다."
     }
 }

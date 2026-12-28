@@ -216,7 +216,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 - 켤 때 `InterruptedTaskRecoverer`가 `RUNNING`으로 남은 작업을 `QUEUED`로 돌린다. 어디부터 이을지는 꺼낼 때 `TaskClaimer`가 마지막 시도를 보고 정한다. 마지막 시도에서 agent가 성공했고, 그 결과를 버리지 않았고(검증 실패 등), 작업 공간이 남아 있으면 agent를 다시 실행하지 않고 검증부터 한다.
 - Ctrl+C나 `SIGTERM`이면 `WorkerScheduler.stop`이 일을 바로 끊고, container를 지운 뒤 끝난다. 다시 켠 뒤의 복구는 강제로 껐을 때와 같은 코드다.
-- 이때 `ClaudeCliAgentRunner`는 agent에게 멈추라고 하고 쓴 양을 8초까지 기다린다. 받은 것은 `AgentInterruptedException`에 담겨 `AttemptRunner`가 시도에 적는다. 받지 못했거나 강제로 껐으면 쓴 양을 모르는 것으로 센다. Codex는 멈춘 호출의 token을 알려 주지 않아 기다리지 않는다.
+- 이때 `ClaudeCliAgentRunner`는 agent에게 멈추라고 하고 쓴 양을 8초까지 기다린다. 받은 것은 `AgentInterruptedException`에 담겨 `AttemptRunner`가 시도에 적는다. 그사이 일을 마쳤으면 성공으로 적어 다시 켠 뒤 검증부터 한다. agent를 띄우기 전이었으면 쓰지 않은 것으로 적는다. 받지 못했거나 강제로 껐으면 쓴 양을 모르는 것으로 센다. Codex는 멈춘 호출의 token을 알려 주지 않아 기다리지 않는다.
 - `CrashRecoveryTest`가 진짜 서버를 임의의 순간에 죽이고 다시 켜면서 확인한다. `./gradlew test`에는 들지 않으므로, 이 부분을 고치면 `./gradlew crashTest`를 돌린다.
 
 ### 백업에서 되살리면
