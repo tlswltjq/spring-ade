@@ -24,12 +24,19 @@ class FindingsReporter(
         }
     }
 
-    // 다른 댓글을 달면서, 남은 지적을 아직 알리지 않았으면 뒤에 붙인다. body가 없으면 남은 지적이 있을 때만 단다.
-    fun append(task: Task, number: Int, body: String?) {
+    // 남은 지적을 알린 적이 없으면 그것만 단다. 1분마다 불러도 한 번이다. 달지 못해 그만둔 것도 새로 달지 않는다.
+    fun remind(task: Task, number: Int) {
+        val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
+        val review: TaskFix = fixes.findOpenFindings() ?: return
+        replyRepository.appendIfAbsent(Reply.once(keyOf(review), task.repository, number, pullRequestWriter.openFindings(review, fixes.isFixedAfter(review)), Instant.now(clock)))
+    }
+
+    // 다른 댓글을 달면서, 남은 지적을 아직 알리지 않았으면 뒤에 붙인다.
+    fun append(task: Task, number: Int, body: String) {
         val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
         val review: TaskFix? = fixes.findOpenFindings()?.takeUnless { isTold(it) }
         val text: String = listOfNotNull(body, review?.let { pullRequestWriter.openFindings(it, fixes.isFixedAfter(it)) }).joinToString("\n\n")
-        if (text.isNotEmpty()) replyRepository.append(create(task, number, text, review))
+        replyRepository.append(create(task, number, text, review))
     }
 
     // 하루 동안 달지 못해 그만둔 댓글은 알린 것이 아니다.

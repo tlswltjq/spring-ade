@@ -26,6 +26,9 @@ class TaskFix(
     // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
     val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
 
+    // 사람이 댓글로 시켰다. 실패했거나 바꾼 것 없이 끝난 것도 든다.
+    val isRequested: Boolean get() = cause is FixCause.ReviewRequest && result != FixResult.DROPPED
+
     // 사람이 댓글로 시켜 고친 commit을 더했다.
     val isRequestedChange: Boolean get() = cause is FixCause.ReviewRequest && result == FixResult.PUSHED
 

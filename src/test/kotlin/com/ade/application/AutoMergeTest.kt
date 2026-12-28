@@ -514,6 +514,31 @@ class AutoMergeTest(
         assertEquals("CI NO_CHANGES", fixes(waiting).last())
         assertTrue(autoMerge(waiting).startsWith("WAITING CI가 실패했습니다"), autoMerge(waiting))
         assertEquals(1, told(), comments.written.toString())
+        // 하루 동안 달지 못했어도 볼 때마다 새로 적지 않는다.
+        jdbcClient.sql("update reply set sent_at = null, created_at = created_at - interval 25 hour").update()
+        track(3)
+        assertEquals(1, rows("select body from reply").count { "1. 동시에 부르면 틀린다." in it })
+    }
+
+    @Test
+    @DisplayName("리뷰를 통과한 뒤에 사람이 기다리라고 하면, 바꾼 것 없이 끝났어도 앞의 통과로 병합하지 않고 그 말을 보이며 다시 리뷰한다")
+    fun reviewsAgainAfterRequest() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        request("아직 병합하지 말고 기다려 줘")
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES"), fixes(task))
+        answer("기다리라고 했다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        track(2)
+        assertTrue("아직 병합하지 말고 기다려 줘" in prompts.last() && "기다리라는 말이 있고" in prompts.last(), prompts.last())
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+        assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
     @Test
