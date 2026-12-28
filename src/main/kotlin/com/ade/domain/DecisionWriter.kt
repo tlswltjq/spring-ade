@@ -38,7 +38,7 @@ class DecisionWriter(
                 "앞의 리뷰나 서버가 이 PR을 사람에게 넘겨, 병합할지 정할 권한이 있는 사람에게 물어 받은 답이다. 쓴 차례대로이고, 서로 다르거나 PR의 다른 글과 다르면 나중에 쓴 답이 맞다. 같은 말이 아래의 \"PR에서 오간 말\"에 있어도 이 절을 따른다.\n\n" +
                     "- 여기에서 정한 것은 그대로 따르고, 그것만으로 다시 넘기거나 고칠 것으로 적지 않는다. 앞의 리뷰가 넘긴 이유가 여기에서 정해졌으면 풀린 것이다.\n" +
                     "- 하라고 한 것이 코드에 되어 있지 않으면 고칠 것이다. 정하지 않은 것은 처음 보는 것처럼 본다.\n" +
-                    "- 병합하지 않는다거나, 병합하지 말라거나, 기다리라는 답이 있고 나중의 답이 거두지 않았으면 사람에게 넘긴다.\n" +
+                    "- 병합하지 않는다거나, 병합하지 말라거나, 기다리라는 답이 있고 나중의 답이 거두지 않았으면 사람에게 넘긴다. 답한 때보다 나중에 쓴 그런 말이 \"PR에서 오간 말\"에 있을 때도 그렇다. 병합한다는 답이 그 말보다 앞서지 않는다.\n" +
                     "- 답은 물은 때의 코드를 보고 한 것이다. 그 뒤에 코드가 바뀌었을 수 있다. 바뀐 것까지 괜찮다고 한 것으로 보지 않는다.\n",
             )
             takeRecent(decisions).forEach { appendLine("${it.text}\n") }
@@ -64,7 +64,7 @@ class DecisionWriter(
     private fun describe(inquiry: Inquiry): Decision? {
         val answer: InquiryAnswer = inquiry.answer ?: return null
         val options: String? = inquiry.content.options.mapIndexed { index, option -> "${index + 1}. $option" }.joinToString("\n").ifEmpty { null }
-        return Decision(answer.answeredAt, "## 질문 ${inquiry.id.label}의 답\n\n질문:\n\n${fenced(listOfNotNull(inquiry.content.question, options).joinToString("\n\n"))}\n\n답:\n\n${fenced(answer.text)}")
+        return Decision(answer.answeredAt, "## 질문 ${inquiry.id.label}의 답, ${answer.answeredAt}\n\n질문:\n\n${fenced(listOfNotNull(inquiry.content.question, options).joinToString("\n\n"))}\n\n답:\n\n${fenced(answer.text)}")
     }
 
     // 댓글 하나가 길어 다른 것을 밀어내지 않게 한다.

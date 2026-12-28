@@ -53,10 +53,13 @@ sealed class InquiryRemark {
         // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
         fun textOf(remark: Remark): String = read(remark).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
 
+        // 다른 글에 옮겨 적을 때 쓴다. 뜻을 읽을 때는 쓰지 않는다. 서명처럼 쓴 조건을 놓칠 수 있다.
+        fun withoutSignature(text: String): String = SIGNATURE.replace(text, "").trimEnd()
+
         // 번호만 쓴 답이면 뒤에 붙은 서명을 뗀다. 두면 고른 것이 아니라 글로 읽는다. "---" 아래에 조건을 덧붙인 것일 수도 있어, 서명처럼 보이는 것만 뗀다. 글로 쓴 답은 그대로 둔다.
         private fun read(remark: Remark): String {
             val text: String = QuotedMail.remove(remark.text)
-            return SIGNATURE.replace(text, "").trimEnd().takeIf { CHOICE.matches(it) } ?: text
+            return withoutSignature(text).takeIf { CHOICE.matches(it) } ?: text
         }
 
         // "Q12의 답은 2번"처럼 이어 적었으면 글 전체가 답이다.

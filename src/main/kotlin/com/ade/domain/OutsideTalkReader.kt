@@ -87,6 +87,15 @@ class OutsideTalk(
     // 번호로 답한 댓글을 나중에 고치거나 지웠다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
     val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.stillSays(it) != true } == true
 
+    // 답한 사람이 듣지 못한, 정할 수 있는 사람의 말. 병합한다고 답한 뒤에 "/ade" 없이 멈추라고 쓴 것일 수 있다. 정말 그런 뜻인지는 서버도 리뷰어도 확실히 가릴 수 없어 다시 묻는다. readAt은 마지막 리뷰가 댓글을 읽은 때다.
+    fun findUnheard(readAt: Instant?): List<SentAnswer> = posted.filter { it.remark in decisive && it.remark in remarks && !it.isBlank && it.decision != MergeDecision.MERGE && !isHeard(it, readAt) }
+
+    // 지금의 변경을 두고 받은 답까지 답한 사람이나 리뷰어가 읽은 말의 끝. PR에서 답한 사람은 그 앞에 달린 댓글을 본 것이다. 화면에서 답한 사람은 질문만 보았으므로 리뷰어가 읽은 데까지다.
+    fun findHeardUntil(readAt: Instant?): Instant? {
+        val time: Instant = answeredAt ?: return null
+        return if (answered?.answer?.url != null) maxOf(time, readAt ?: time) else readAt ?: answered?.askedAt
+    }
+
     // 지금의 변경을 두고 받은 답을 한 때.
     val answeredAt: Instant? = lastAnsweredAt?.takeIf { question?.id == answered?.id }
 
@@ -131,6 +140,14 @@ class OutsideTalk(
     private fun findSource(answer: InquiryAnswer): SentAnswer? = answer.url?.let { url -> posted.find { it.remark.url.substringAfterLast('#') == url.substringAfterLast('#') } }
 
     private fun findWrittenAt(answer: InquiryAnswer): Instant = findSource(answer)?.remark?.writtenAt?.coerceAtMost(answer.answeredAt) ?: answer.answeredAt
+
+    // 답한 사람이 자기가 쓴 말은 안다. 질문에 함께 적은 것도 들었다. 화면에서 답했으면, 리뷰하는 동안 쓴 말은 묻기 전의 것이어도 아무도 읽지 않았다.
+    private fun isHeard(sent: SentAnswer, readAt: Instant?): Boolean {
+        val question: Inquiry = answered ?: return false
+        val answer: InquiryAnswer = checkNotNull(question.answer)
+        val until: Instant = if (answer.url != null || sent.remark.author.login.equals(answer.by, ignoreCase = true)) checkNotNull(lastAnsweredAt) else minOf(question.askedAt, readAt ?: question.askedAt)
+        return sent.key in question.told || !sent.remark.writtenAt.isAfter(until)
+    }
 
     // 받은 답이거나 그것을 되풀이한 것이다. 받은 뒤에 고쳐 뜻이 달라졌거나 다른 질문에 답하는 글로 바꿨으면 받은 것이 아니다. 그 뒤에 새로 물었으면 새 질문의 답을 앞의 번호로 쓴 것일 수 있다.
     private fun isAccepted(sent: SentAnswer): Boolean {

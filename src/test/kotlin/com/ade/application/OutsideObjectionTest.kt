@@ -212,7 +212,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         post("/ade ${question().label} 1")
         say("잠깐만요", login = me, association = "OWNER")
         track(2)
-        assertTrue("새로 달린 의견을 보고 다시 리뷰하려 했지만 하지 못했습니다." in state(task), state(task))
+        assertTrue("${me}가 쓴 말: 잠깐만요" in state(task), state(task))
         post("/ade ${question().label} 1")
         say("/ade 확인했습니다", login = AUTHOR, association = "NONE")
         say("감사합니다!")
