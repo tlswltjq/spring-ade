@@ -500,7 +500,7 @@ class GoalCrashTest(
     }
 
     companion object {
-        private const val EXPECTED = "DONE 3 이슈 3 작업 3+2 PR 2 질문 1 답글 2"
+        private const val EXPECTED = "DONE 3 이슈 3 작업 3+2 PR 2 질문 1 답글 3"
         private const val QUESTION = """{"requirements": ["보여 준다"], "summary": "정할 것이 있다", "outcome": "QUESTION", "question": {"text": "어디에 알릴까?", "options": ["화면", "메일"], "recommended": 1, "reason": "쉽다"}}"""
         private const val ISSUES =
             """{"requirements": ["보여 준다"], "summary": "둘로 나눴다", "outcome": "ISSUES", "findings": [{"requirement": 1, "met": false}],

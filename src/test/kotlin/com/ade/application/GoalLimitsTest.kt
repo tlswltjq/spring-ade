@@ -26,8 +26,11 @@ import com.ade.domain.GoalRound
 import com.ade.domain.Project
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SubmissionKey
-import com.ade.domain.TaskKind
+import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
+import com.ade.domain.TaskWait
+import com.ade.domain.UnavailableReason
 import com.ade.domain.Viewer
 import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
@@ -65,6 +68,8 @@ class GoalLimitsTest(
     @param:Autowired private val startGoal: StartGoal,
     @param:Autowired private val stopGoal: StopGoal,
     @param:Autowired private val runNextTask: RunNextTask,
+    @param:Autowired private val taskClaimer: TaskClaimer,
+    @param:Autowired private val getTask: GetTask,
     @param:Autowired private val goalAdvancer: GoalAdvancer,
     @param:Autowired private val goalDesk: GoalDesk,
     @param:Autowired private val questions: GoalQuestions,
@@ -217,6 +222,23 @@ class GoalLimitsTest(
     }
 
     @Test
+    @DisplayName("기다리는 이유도 Goal에 남은 금액까지 줄인 상한으로 본다. 바로 실행되는 작업을 예산이 모자라다고 하지 않는다")
+    fun tellsWaitWithGoalMoney() {
+        begin(null)
+        registerAgent.execute(testAgent(name = AUTHOR, resource = "anthropic-key", fallback = null))
+        // 자원에 4달러가 남았다. 작업의 상한(5달러)으로는 6달러를 예약해야 하고, Goal에 남은 2달러로는 2.4달러면 된다.
+        jdbcClient.sql(
+            "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, finished_at, charged_usd) " +
+                "values ('att_spent', ?, 1, 'FAILED', 'a', 'CLAUDE_CLI', 'm', 'anthropic-key', 'API_KEY', now(6), now(6), 96)",
+        ).param(goalRepository.findRounds(goal.id).first().taskId.value).update()
+        fun wait(): TaskWait? = getTask.execute(TaskId(taskOf(101)), viewer).wait
+        assertEquals(listOf(UnavailableReason.BUDGET), wait()?.resources?.map { it.reason })
+        fakes.spentUsd = read().limits.budgetUsd - BigDecimal(2)
+        assertNull(wait())
+        assertEquals(0, BigDecimal("2.4").compareTo(checkNotNull(taskClaimer.claim()?.assignment?.reservation?.usd)))
+    }
+
+    @Test
     @DisplayName("앞의 PR이 병합되기를 오래 기다린 PR은 차례가 오자마자 묻지 않고, 그 뒤로도 오래 움직이지 않으면 묻는다")
     fun countsFromLastMerge() {
         begin(null, null)
@@ -283,7 +305,7 @@ class GoalLimitsTest(
         testGoals.choose(goal, GoalObstacle.FINISH, "CI는 내가 고친다")
         advance()
         assertEquals("DONE 2", describe())
-        assertEquals("사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
+        assertEquals("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAction
 import com.ade.domain.AgentUsage
 import com.ade.domain.ModelUsage
 import com.ade.domain.QuotaUsage
@@ -14,6 +15,8 @@ import tools.jackson.databind.json.JsonMapper
 // 모르는 종류와 빠진 값은 넘어간다. CLI의 버전에 따라 달라질 수 있고, 그것 때문에 작업이 실패하면 안 된다.
 class ClaudeOutput(
     private val jsonMapper: JsonMapper,
+    // agent가 도구를 쓸 때마다 부른다.
+    private val onAction: (AgentAction) -> Unit = {},
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -27,6 +30,8 @@ class ClaudeOutput(
 
     // 메시지의 id마다 마지막에 읽은 사용량. 메시지 하나가 여러 줄로 나뉘어 오고, 줄마다 같은 사용량이 붙는다.
     private val messages: MutableMap<String, ModelUsage> = linkedMapOf()
+    // 이미 알린 도구 호출의 id. 같은 메시지가 다시 와도 한 번만 센다.
+    private val reportedTools: MutableSet<String> = mutableSetOf()
     private val quotaByWindow: MutableMap<String, QuotaUsage> = linkedMapOf()
 
     val quotas: List<QuotaUsage>
@@ -55,6 +60,10 @@ class ClaudeOutput(
     private fun readMessage(message: JsonNode) {
         // result 뒤에 agent가 다시 일하기 시작했다. 앞의 result는 끝난 결과가 아니다.
         result = null
+        message.path("content").values().filter { it.text("type") == "tool_use" }.forEach { use ->
+            val isNew: Boolean = use.text("id")?.let { reportedTools.add(it) } ?: true
+            if (isNew) onAction(claudeActionOf(use))
+        }
         val id: String = message.text("id") ?: return
         val usage: JsonNode = message.path("usage")
         // CLI가 스스로 만든 메시지(예: 로그인하지 않았다는 안내)의 model은 <synthetic>이다.

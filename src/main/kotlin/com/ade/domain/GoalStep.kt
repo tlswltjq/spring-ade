@@ -61,13 +61,16 @@ enum class GoalObstacle(
     BUDGET("정해 둔 비용을 거의 다 썼습니다. 더 쓸까요?", "더 쓴다", "지금까지 병합한 것은 그대로 있습니다.", isLimit = true),
     ;
 
-    fun ask(background: String, carryOn: String = this.carryOn): GoalStep.Ask =
-        GoalStep.Ask(this, GoalAsk(question, background, listOfNotNull(carryOn, FINISH.takeIf { this == BASE_CI }, STOP), recommended = 1, reason))
+    fun ask(background: String, carryOn: String = this.carryOn, recommended: Int? = 1, reason: String = this.reason): GoalStep.Ask =
+        GoalStep.Ask(this, GoalAsk(question, background, listOfNotNull(carryOn, FINISH.takeIf { this == BASE_CI }, STOP), recommended, reason))
 
     companion object {
         // 이대로 답하면 멈추거나 끝낸다. 그 밖의 답은 계속하라는 것이고, 다음 바퀴의 나누는 agent가 읽는다.
         const val STOP = "여기서 멈춘다"
         const val FINISH = "끝난 것으로 한다"
+
+        // 자동 병합이 스스로 멈췄을 때 PERSON의 이유. 병합한 뒤 CI가 실패했으면, 열린 PR을 병합할 때 깨진 것 위에 더 쌓인다.
+        const val HALTED = "먼저 자동 병합을 멈춘 까닭을 풀고 다시 켭니다. 그 뒤에 남은 PR이 병합되면 답하지 않아도 이어 갑니다."
 
         // 나눈 이슈가 상한을 넘었을 때의 계속하라는 선택지(GoalPlanRecorder).
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"

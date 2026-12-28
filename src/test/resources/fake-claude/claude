@@ -25,6 +25,8 @@ scenario="$(sed -n 's/^fake-claude: *//p' <<<"$prompt" | head -1)"
 resets=1798066578
 init() { echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"$model\",\"claude_code_version\":\"2.1.357\"}"; }
 message() { echo "{\"type\":\"assistant\",\"message\":{\"id\":\"$1\",\"model\":\"$model\",\"content\":[{\"type\":\"text\",\"text\":\"일하는 중\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":1,\"cache_read_input_tokens\":30,\"cache_creation_input_tokens\":7}},\"session_id\":\"$session\"}"; }
+# 도구 호출의 id, 이름, 받은 값.
+tool() { echo "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_$1\",\"model\":\"$model\",\"content\":[{\"type\":\"tool_use\",\"id\":\"$1\",\"name\":\"$2\",\"input\":$3}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}},\"session_id\":\"$session\"}"; }
 # 사용률과 상태.
 quota() { echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"$2\",\"resetsAt\":$resets,\"rateLimitType\":\"five_hour\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":$1,\"resetsAt\":$resets,\"status\":\"$2\"},\"seven_day\":{\"utilization\":0.17,\"resetsAt\":$((resets + 400000)),\"status\":\"allowed\"}}}}"; }
 # subtype, is_error, 그 밖의 값.
@@ -136,6 +138,15 @@ case "${scenario:-success}" in
         for _ in {1..5000}; do echo "$line"; done
         result success false ',"result":"끝"'
         ;;
+    # 도구를 쓴다. 같은 호출이 두 번 온다.
+    uses-tools)
+        begin
+        tool toolu_1 Read '{"file_path":"/workspace/src/Login.kt"}'
+        tool toolu_1 Read '{"file_path":"/workspace/src/Login.kt"}'
+        tool toolu_2 Edit '{"file_path":"/workspace/src/Login.kt","old_string":"private-old","new_string":"private-new"}'
+        tool toolu_3 Bash "{\"command\":\"echo ${CLAUDE_CODE_OAUTH_TOKEN:-${ANTHROPIC_API_KEY:-}}\\n./gradlew test\",\"description\":\"run\"}"
+        result success false ',"result":"끝"'
+        ;;
     denied)
         begin
         result success false ',"result":"막힌 명령이 있었다"' '[{"tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"curl https://example.com"}}]'
@@ -207,6 +218,7 @@ case "${scenario:-success}" in
     stuck)
         trap '' INT TERM
         begin; message msg_1; message msg_2
+        touch fake-claude.started
         while :; do sleep 0.05; done
         ;;
     # 도중에 죽는다. result가 없다.

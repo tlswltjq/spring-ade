@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<!-- 지금 도는 에이전트가 마지막으로 한 일. 작업과 목표의 화면이 쓴다. activity는 ActivityLine이다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/* 몇 초마다 바뀐다. 제목이나 badge로 만들면 쉬는 동안 화면이 바뀌었다고 알린다(refresh.js). */-->
+<th:block th:fragment="text(activity)"><!--/*@thymesVar id="activity" type="com.ade.api.ui.ActivityLine"*/--><code th:if="${activity.target != null}" th:text="${activity.target}">src/Login.kt</code> <span th:text="|${activity.verb},|">읽기,</span> <time th:title="${activity.at.full}" th:text="${activity.at.text}">20초 전</time> <span class="muted" th:text="|(지금까지 ${activity.count}번)|">(지금까지 37번)</span></th:block>
+</body>
+</html>

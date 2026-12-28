@@ -1,5 +1,6 @@
 package com.ade.api.ui
 
+import com.ade.domain.AttemptActivity
 import com.ade.domain.GitHubSite
 import com.ade.domain.Goal
 import com.ade.domain.GoalBoard
@@ -19,6 +20,7 @@ import com.ade.domain.ProjectOverview
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskWait
+import com.ade.domain.shorten
 import java.util.UUID
 
 // 지시를 적는 칸에 보낸 것. 거절되면 적은 그대로 다시 보여 준다.
@@ -67,9 +69,8 @@ class GoalLink(
 
         fun href(project: ProjectId, goal: GoalId): String = "/ui/projects/${project.value}/goals/${goal.value}"
 
-        // 글자 하나(surrogate pair)의 가운데를 자르지 않는다.
         private fun titleOf(instruction: String): String =
-            instruction.lineSequence().first { it.isNotBlank() }.trim().let { if (it.length <= MAX_TITLE) it else it.take(MAX_TITLE).dropLastWhile { last -> last.isHighSurrogate() } + "…" }
+            instruction.lineSequence().first { it.isNotBlank() }.trim().shorten(MAX_TITLE)
     }
 }
 
@@ -114,6 +115,8 @@ class GoalPage(
     val pastQuestions: List<InquiryCard>,
     // 지금 하는 일이나, 나아가지 못하는 이유. 질문이 있으면 그것이 이유다. 다만 프로젝트를 멈췄으면 답해도 움직이지 않으므로 함께 알린다.
     val notes: List<String>,
+    // 할 일을 나누는 agent가 돌고 있으면 마지막으로 한 일.
+    val activity: ActivityLine?,
     // 사람이 병합해야 나아가면 자동 병합의 화면.
     val autoMergeHref: String?,
     val progress: String,
@@ -145,6 +148,7 @@ class GoalPage(
                 question = view.question?.let { InquiryCard.of(it, link.href, site, times) },
                 pastQuestions = view.questions.filter { it.status != InquiryStatus.OPEN }.reversed().map { InquiryCard.of(it, link.href, site, times) },
                 notes = notesOf(detail, times),
+                activity = view.rounds.lastOrNull()?.let { detail.activities[it.plan.task.id] }?.let { ActivityLine.of(it, times) },
                 autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge && detail.hold == null },
                 progress = GoalRow.progressOf(view),
                 round = if (round == 0) "시작 전" else "${round}차 / 최대 ${limits.rounds}차",
@@ -154,7 +158,7 @@ class GoalPage(
                 started = times.moment(createdAt),
                 results = endedAt?.let { GoalOutcomeFacts.of(view, times.took(createdAt, it)) },
                 requirements = requirements.mapIndexed { index, text -> GoalRequirementRow.of(text, findings[index + 1]) },
-                issues = view.issues.map { GoalIssueRow.of(it, view, it.task?.let { task -> detail.waits[task.task.id] }, site, times) },
+                issues = view.issues.map { GoalIssueRow.of(it, view, it.task?.let { task -> detail.waits[task.task.id] }, it.task?.let { task -> detail.activities[task.task.id] }, site, times) },
                 rounds = view.rounds.reversed().map { GoalRoundRow.of(it, view, times) },
             )
         }
@@ -220,10 +224,12 @@ class GoalIssueRow(
     val badge: Badge,
     // 실패했거나, 사람이 봐야 하거나, 기다리는 이유.
     val reasons: List<String>,
+    // 이 이슈를 맡은 agent가 돌고 있으면 마지막으로 한 일.
+    val activity: ActivityLine?,
     val pullRequest: PullRequestLink?,
 ) {
     companion object {
-        fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
+        fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, activity: AttemptActivity?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
             val repository: String = goal.project.repository.name
             val issueHref: String? = issue.issue.number?.let { site.issue(repository, it) }
             val prior: GoalIssueView? = issue.after?.let { number -> goal.issues.find { it.progress.issue.number == number } }
@@ -238,9 +244,13 @@ class GoalIssueRow(
                 badge = badgeOf(view, goal.goal.status.isEnded),
                 // 앞의 이슈를 기다리는 것은 after에 있다. 끝난 Goal에서는 다시 하지 않으므로 기다리는 이유가 뜻이 없다.
                 reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after != null || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
+                activity = activity?.let { ActivityLine.of(it, times, MAX_TARGET) },
                 pullRequest = view.task?.pullRequest?.let { PullRequestLink.of(it, repository, site) },
             )
         }
+
+        // 두 줄까지만 보이는 칸이라, 명령이 길어도 그 뒤의 때가 보이게 줄인다.
+        private const val MAX_TARGET = 60
 
         private fun badgeOf(view: GoalIssueView, isEnded: Boolean): Badge {
             val task: Badge? = view.task?.let { Badge.of(it.task, it.pullRequest?.state) }

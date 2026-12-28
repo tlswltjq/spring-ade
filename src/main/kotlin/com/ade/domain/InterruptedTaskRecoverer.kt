@@ -25,7 +25,7 @@ class InterruptedTaskRecoverer(
     // 서버를 켤 때 부른다. RUNNING인 것은 모두 서버가 멈출 때 끊긴 것이다.
     @Transactional
     fun recover(): Recovery {
-        taskAttemptRepository.finishRunning(AttemptStatus.INTERRUPTED, "실행 중에 서버가 멈췄습니다.", Instant.now(clock))
+        taskAttemptRepository.finishRunning(AttemptStatus.INTERRUPTED, AgentResult.SERVER_STOPPED, Instant.now(clock))
         // 백업에서 되살린 것은 끊긴 횟수를 세지 않는다. 그사이 PR을 열었는지부터 확인한다(RestorationSettler).
         val restored: Boolean = !restorationRepository.isSettled()
         val moved: List<Task> = taskRepository.find(TaskStatus.RUNNING).map { if (restored) taskMover.move(it, TaskStatus.QUEUED) else requeue(it) }

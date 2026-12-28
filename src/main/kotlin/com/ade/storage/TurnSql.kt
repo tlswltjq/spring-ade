@@ -122,11 +122,14 @@ object TurnSql {
     private fun registered(local: Boolean, defaultAgent: DefaultAgent): String {
         val reviewer = "(select f.reviewer from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'MERGE_REVIEW')"
         val ofProject: String = if (local) "null" else "(select r.agent from project_revision r where r.id = coalesce(t.revision_id, place.active_revision_id))"
-        return "exists (select 1 from agent_version v where v.agent_name = coalesce($reviewer, t.agent_name, $ofProject, ${defaultAgent.expression}) and v.executor in ($TASK_EXECUTORS) " +
-            "and v.version = (select max(newer.version) from agent_version newer where newer.agent_name = v.agent_name))"
+        return "coalesce($reviewer, t.agent_name, $ofProject, ${defaultAgent.expression}, '') in ($TASK_AGENTS)"
     }
 
     private val TASK_EXECUTORS: String = AgentExecutor.entries.filter { it.work == AgentWork.TASK }.joinToString { "'$it'" }
+
+    // 마지막 버전이 작업용 실행기를 쓰는 에이전트의 이름. t를 보지 않으므로 MySQL이 한 번만 구해 두고 작업마다 찾는다. 앞의 이름이 null이면 그러지 못해 빈 글로 바꾼다.
+    private val TASK_AGENTS: String =
+        "select v.agent_name from agent_version v join (select agent_name, max(version) as version from agent_version group by agent_name) latest on latest.agent_name = v.agent_name and latest.version = v.version where v.executor in ($TASK_EXECUTORS)"
 
     // 에이전트를 적지 않은 옛 작업을 맡을, 설정에 적은 에이전트. 설정의 글은 식에 넣지 않고 params로 넘긴다. 식을 쓰는 query마다 함께 넘긴다.
     class DefaultAgent(defaults: DefaultAgents) {

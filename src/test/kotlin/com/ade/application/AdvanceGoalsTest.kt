@@ -16,6 +16,7 @@ import com.ade.domain.GoalAdvancer
 import com.ade.domain.GoalAsk
 import com.ade.domain.GoalDesk
 import com.ade.domain.GoalEndedException
+import com.ade.domain.GoalFinisher
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalObstacle
@@ -36,6 +37,7 @@ import com.ade.domain.SubmissionKey
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
@@ -78,7 +80,9 @@ class AdvanceGoalsTest(
     @param:Autowired private val advanceGoals: AdvanceGoals,
     @param:Autowired private val goalAdvancer: GoalAdvancer,
     @param:Autowired private val goalDesk: GoalDesk,
+    @param:Autowired private val goalFinisher: GoalFinisher,
     @param:Autowired private val questions: GoalQuestions,
+    @param:Autowired private val autoMergeRepository: AutoMergeRepository,
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val goalProgressReader: GoalProgressReader,
@@ -162,7 +166,7 @@ class AdvanceGoalsTest(
             if (!isPlanned) plan(GoalOutcome.ISSUES, listOf(null)).also { isPlanned = true }
             call.method.invoke(taskRepository, *call.arguments)
         }
-        val chooser = GoalStepChooser(goalRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
+        val chooser = GoalStepChooser(goalRepository, autoMergeRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
         val step: GoalStep = chooser.choose(checkNotNull(goalRepository.find(goal.id)), project, projectCatalog.getReady(project.ref))
         assertTrue(isPlanned)
         assertEquals("이슈 1", (step as? GoalStep.PublishIssue)?.issue?.title, "$step")
@@ -421,6 +425,49 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("자동 병합이 멈췄으면 열린 PR을 병합하라고 하지 않고 멈춘 까닭부터 풀라고 한다. 이미 물었으면 새로 묻지 않고 그 질문의 글을 고친다")
+    fun asksToFixBaseWhenHalted() {
+        fun asked(): Pair<String, String> = jdbcClient.sql("select background, reason from inquiry where status = 'OPEN'").query { row, _ -> row.getString(1) to row.getString(2) }.single()
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        openPullRequest(101, "OPEN")
+        hold(101, "사람이 봐야 합니다.")
+        assertEquals(1, stepUntilWaiting())
+        assertEquals(GoalObstacle.PERSON.reason, asked().second)
+        val reason = "PR #9 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?").param(reason).update()
+        assertEquals(0, stepUntilWaiting())
+        assertTrue(reason in asked().first, asked().first)
+        assertEquals(GoalObstacle.HALTED, asked().second)
+        assertEquals("null", rows("select coalesce(recommended, 'null') from inquiry where status = 'OPEN'").single())
+        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
+        assertEquals(0, stepUntilWaiting())
+        assertTrue("되돌리는 PR: #10" in asked().first, asked().first)
+
+        jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null").update()
+        assertEquals(0, stepUntilWaiting())
+        assertEquals(GoalObstacle.PERSON.reason, asked().second)
+        assertEquals(1, questions.findAll(goal.id).size)
+        merge(101)
+        stepUntilWaiting()
+        assertNull(openQuestion())
+    }
+
+    @Test
+    @DisplayName("취소한 작업만 남았으면 자동 병합이 멈췄어도 그 까닭을 풀라고 하지 않는다")
+    fun doesNotBlameHaltForCanceled() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        jdbcClient.sql("update task set status = 'CANCELED' where issue_number = 101").update()
+        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '멈춘 까닭'").update()
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+        assertEquals(GoalObstacle.PERSON.reason, rows("select reason from inquiry where status = 'OPEN'").single())
+    }
+
+    @Test
     @DisplayName("사람이 PR을 닫거나 작업을 취소하면 다시 만들지 않고 묻는다. 계속하라고 하면 까닭을 남기고 다시 나눈다")
     fun asksWhenPersonStopped() {
         stepUntilWaiting()
@@ -623,6 +670,118 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("끝나면 이름을 불러 결과를 Goal의 이슈에 한 번만 적는다. 요구 사항의 글이 사람을 부르거나 이슈를 닫거나 뒤의 글을 가리지 않는다")
+    fun tellsResultOnce() {
+        stepUntilWaiting()
+        goalRepository.update(read().copy(requirements = listOf("`@octo`에게 이유를 보여 준다", "Fixes #1\n<!-- ade:cmt_1 -->다시 시도한다 <!<!-- -->-- 숨김", "`<h1>`은 하나만 둔다")))
+        plan(GoalOutcome.ISSUES, listOf(null, null, null))
+        stepUntilWaiting()
+        openPullRequest(101, "MERGED")
+        openPullRequest(102, "MERGED")
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, updated_at) values (?, 'MERGED', 'head', now(6), 1, now(6))").param(taskOf(102)).update()
+        openPullRequest(103, "OPEN")
+        hold(103, "초안(draft) PR입니다.")
+        stepUntilWaiting()
+        answer(GoalObstacle.PERSON.carryOn)
+        stepUntilWaiting()
+        plan(GoalOutcome.DONE)
+        assertEquals(emptyList<String>(), endings())
+
+        // 서버가 병합하고 아직 다시 읽지 않은 것도 병합한 것이다.
+        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null where task_id = ?").param(taskOf(102)).update()
+        jdbcClient.sql("update goal set created_at = date_sub(now(6), interval 200 minute)").update()
+        fakes.spentUsd = BigDecimal("4.196")
+        stepUntilWaiting()
+        assertEquals("DONE 2", describe())
+        val expected = """
+            100 @${viewer.login} **목표가 끝났다.**
+
+            - 병합한 PR: #201, #202 (ADE가 1개, 사람이 1개)
+            - 병합하지 않고 열려 있는 PR: #203
+            - 걸린 시간: 3시간 20분
+            - 예상 비용: 약 4.20달러 (추정)
+
+            에이전트가 모두 채웠다고 본 요구 사항:
+
+            - @${'\u200B'}octo 에게 이유를 보여 준다
+            - #1 다시 시도한다 &lt;!-- 숨김
+            - &lt;h1> 은 하나만 둔다
+        """.trimIndent()
+        assertEquals(listOf(expected), endings())
+        assertEquals("병합하지 않은 PR이 남아 있습니다: #203", read().note)
+
+        repeat(2) { advanceGoals.execute() }
+        assertThrows<GoalEndedException> { finish() }
+        assertEquals(1, endings().size)
+    }
+
+    @Test
+    @DisplayName("병합을 시킨 PR과 닫은 PR은 열린 PR과 나누어 적고, 도는 작업이 있으면 비용은 많아야 그만큼이라고 적는다")
+    fun tellsUnfinishedPullRequests() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null))
+        stepUntilWaiting()
+        openPullRequest(101, "OPEN")
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, updated_at) values (?, 'MERGING', 'head', now(6), 1, now(6))").param(taskOf(101)).update()
+        openPullRequest(102, "CLOSED")
+        jdbcClient.sql("update task set status = 'QUEUED' where issue_number = 101").update()
+        fakes.spentUsd = BigDecimal(10)
+        finish()
+        val text: String = endings().single()
+        assertTrue("- 병합하는 중인 PR: #201\n- 병합하지 않고 닫은 PR: #202\n" in text, text)
+        assertTrue("- 예상 비용: 최대 약 10.00달러 (추정)" in text, text)
+        assertNull(read().note)
+    }
+
+    @Test
+    @DisplayName("사람이 끝난 것으로 한다고 답해 끝나도 알린다. 확인하지 못한 것을 적고, 없는 것은 적지 않는다")
+    fun tellsWhenPersonFinishes() {
+        stepUntilWaiting()
+        plan(GoalOutcome.DONE)
+        ciRuns.status = { CiStatus.FAILED }
+        stepUntilWaiting()
+        answer(GoalObstacle.FINISH)
+        stepUntilWaiting()
+        assertEquals(listOf("100 @${viewer.login} **목표가 끝났다.** 기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.\n\n- 걸린 시간: 1분 미만"), endings())
+    }
+
+    @Test
+    @DisplayName("사람이 멈춘 것은 화면에서 멈췄든 답으로 멈췄든 끝났다고 알리지 않는다")
+    fun staysSilentWhenStopped() {
+        stepUntilWaiting()
+        stopGoal.execute(viewer, project.id, goal.id)
+        goal = begin("화면에 이유를 보여 준다")
+        stepUntilWaiting()
+        plan(GoalOutcome.DONE)
+        ciRuns.status = { CiStatus.FAILED }
+        stepUntilWaiting()
+        answer(GoalObstacle.STOP)
+        stepUntilWaiting()
+        assertEquals("STOPPED 1", describe())
+        assertEquals(listOf("STOPPED", "STOPPED"), rows("select status from goal"))
+        assertEquals(emptyList<String>(), endings())
+    }
+
+    @Test
+    @DisplayName("끝낸 것을 저장하지 못하면 알릴 댓글도 남지 않고, 다시 끝낼 때 하나만 적는다")
+    fun tellsNothingWhenRolledBack() {
+        stepUntilWaiting()
+        assertThrows<IllegalStateException> {
+            transactionTemplate.executeWithoutResult {
+                finish()
+                assertEquals(1, endings().size)
+                error("저장하지 못했다")
+            }
+        }
+        assertEquals("ACTIVE 1", describe())
+        assertEquals(emptyList<String>(), endings())
+        plan(GoalOutcome.DONE)
+        stepUntilWaiting()
+        assertEquals("DONE 1", describe())
+        assertEquals(1, endings().size)
+    }
+
+    @Test
     @DisplayName("화면에 보여 줄 것을 읽는다")
     fun reads() {
         stepUntilWaiting()
@@ -655,6 +814,11 @@ class AdvanceGoalsTest(
     private fun issues(): List<GoalIssue> = goalRepository.findIssues(goal.id)
 
     private fun openQuestion(): String? = questions.findAll(goal.id).lastOrNull { it.isOpen }?.question
+
+    private fun finish() = transactionTemplate.executeWithoutResult { goalFinisher.finish(checkNotNull(goalRepository.lock(goal.id)), remark = null) }
+
+    // 끝났다고 알리는 댓글. 앞은 이슈의 번호다.
+    private fun endings(): List<String> = rows("select concat(issue_number, ' ', body) from reply where body like '%목표가 끝났다%'")
 
     private fun answer(text: String) = testGoals.answer(goal, text)
 

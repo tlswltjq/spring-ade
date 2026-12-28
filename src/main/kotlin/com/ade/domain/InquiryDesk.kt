@@ -62,6 +62,13 @@ class InquiryDesk(
         return answered
     }
 
+    // 묻는 것과 선택지는 그대로 두고 배경과 추천만 고친다.
+    @Transactional
+    fun refresh(inquiry: Inquiry, content: InquiryContent) {
+        val isSame: Boolean = with(inquiry.content) { background == content.background && recommended == content.recommended && reason == content.reason }
+        if (!isSame) inquiryRepository.refresh(inquiry.id, content)
+    }
+
     // 답이 필요 없어졌다. 작업은 상태를 바꿀 때 TaskMover가 거두므로 부르지 않아도 된다.
     @Transactional
     fun withdraw(subject: InquirySubject) = inquiryWithdrawer.withdraw(subject, Instant.now(clock))

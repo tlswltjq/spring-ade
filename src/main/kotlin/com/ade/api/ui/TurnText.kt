@@ -37,7 +37,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
         else -> "취소한 작업을 다시 시도하거나 기다리는 작업도 취소해 주세요"
     }
     Turn.CONFIRM -> if (summary.turn.writable) "바꿀 것이 없었는지 확인해 주세요" else "프로젝트를 다시 쓸 수 있게 하거나 기다리는 작업을 취소해 주세요"
-    Turn.AGENT -> "맡을 에이전트를 등록하거나 작업을 취소해 주세요"
+    Turn.AGENT -> if (summary.missingAgent?.isAnalyst == true) "기본 에이전트를 바꾸거나 작업을 취소해 주세요" else "맡을 에이전트를 등록하거나 작업을 취소해 주세요"
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"

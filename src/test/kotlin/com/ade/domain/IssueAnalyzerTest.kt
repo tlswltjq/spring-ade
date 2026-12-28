@@ -278,6 +278,29 @@ class IssueAnalyzerTest {
     }
 
     @Test
+    @DisplayName("cache가 지워졌는지는 쉰 시간이 아니라 마지막으로 답을 받은 때부터 본다. 바쁘다는 답을 늦게 받아도 지난 시간이다")
+    fun countsTimeSinceLastReply() {
+        price = ModelPrice(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal(1000))
+        agent = agent.copy(budgetUsd = BigDecimal(5), timeLimit = Duration.ofHours(1))
+        fun run(failures: Int): AnalysisResult {
+            model.reset()
+            var sent = 0
+            model.onSend = {
+                if (++sent in 2..failures + 1) {
+                    clock.now += Duration.ofSeconds(100)
+                    throw busy()
+                }
+            }
+            model.replies += ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 10_000, 0, 0, 0, null))
+            model.replies += reply(call("submit_plan", PLAN))
+            return analyze()
+        }
+        // 100초씩 기다려 바쁘다는 답을 받고 2, 4, 8초를 쉰다. 두 번이면 206초, 세 번이면 314초다.
+        assertNull(run(2).failureReason)
+        assertEquals("비용 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", run(3).failureReason)
+    }
+
+    @Test
     @DisplayName("맡을 수 없는 이슈나 가격을 모르는 모델이면 모델을 부르지 않는다")
     fun failsBeforeModelCall() {
         agent = agent.copy(model = "unknown")

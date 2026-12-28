@@ -25,6 +25,7 @@ class GoalAdvancer(
     private val goalStepChooser: GoalStepChooser,
     private val goalProgressReader: GoalProgressReader,
     private val goalDesk: GoalDesk,
+    private val goalFinisher: GoalFinisher,
     private val goalQuestions: GoalQuestions,
     private val goalPublisher: GoalPublisher,
     private val goalSpending: GoalSpending,
@@ -70,7 +71,7 @@ class GoalAdvancer(
         val asked: GoalAnswer? = goalQuestions.findAll(goal.id).lastOrNull()
         val answer: String? = asked?.takeIf { !it.isOpen }?.answer
         if (answer != null && asked.chosen == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question) {
-            return change(goal) { goalDesk.end(it, GoalStatus.DONE, listOfNotNull("사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
+            return change(goal) { goalFinisher.finish(it, listOfNotNull("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
         }
         // 기록이 옛것이라 물을 까닭이 없어졌는지 기록으로 알 수 없다. 답을 받을 때까지 기다린다.
         if (goal.note == GoalObstacle.RESTORED.question) return answer != null && change(goal) { carryOn(it, GoalObstacle.RESTORED, repository) }
@@ -79,7 +80,11 @@ class GoalAdvancer(
         if (step is GoalStep.Settle) return perform(goal, repository, step)
         val obstacle: GoalObstacle? = findStanding(goal, step)
         return when {
-            obstacle != null && asked?.isOpen == true -> false
+            obstacle != null && asked?.isOpen == true -> {
+                // 묻는 것은 같고 까닭이나 권하는 것만 달라졌을 수 있다(예: 그사이 자동 병합이 멈췄다). 새로 물으면 앞의 번호로 온 답을 버리게 되어 글만 고친다.
+                (step as? GoalStep.Ask)?.ask?.let { goalQuestions.refresh(goal.id, it) }
+                false
+            }
             obstacle != null && answer != null -> change(goal) { carryOn(it, obstacle, repository) }
             else -> change(goal) { goalDesk.resume(it) }
         }
@@ -145,14 +150,9 @@ class GoalAdvancer(
         is GoalStep.Ask -> change(goal) { if (step.ask == null) closeRound(it) else goalDesk.ask(it, step.ask, step.obstacle.isLimit) }
         is GoalStep.Finish -> change(goal) {
             log.info("Goal을 끝냈다: goal={}, round={}", it.id.value, it.round)
-            goalDesk.end(it, GoalStatus.DONE, listOfNotNull(UNCHECKED.takeUnless { step.isChecked }, describeOpen(it)).joinToString(" ").ifEmpty { null })
+            goalFinisher.finish(it, UNCHECKED.takeUnless { step.isChecked })
         }
     }
-
-    // 사람이 두기로 한 PR은 요구 사항을 채우는 데 필요하지 않았을 뿐이다. 모두 병합한 것으로 알지 않게 적는다. 끝난 Goal의 PR은 서버가 병합하지 않는다.
-    private fun describeOpen(goal: Goal): String? =
-        goalProgressReader.read(goal).mapNotNull { it.pullRequest }.filter { it.state == PullRequestState.OPEN }.ifEmpty { null }
-            ?.joinToString(", ", prefix = "병합하지 않은 PR이 남아 있습니다: ") { "#${it.number}" }
 
     // 이슈의 번호를 적기 전에 사람이 맡긴 작업에는 Goal이 없다. 상한과 멈춤을 따르게 Goal의 것으로 한다. 작업을 먼저 잠근다.
     private fun adopt(goal: Goal, step: GoalStep.Adopt): Boolean = checkNotNull(

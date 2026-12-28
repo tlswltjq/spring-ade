@@ -61,10 +61,14 @@ class HttpCiRuns(
             else -> CiStatus.STOPPED
         }
 
+    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = gitHubApi.open(repository).let { readFailedJobs(it, findRuns(it, commit)) }
+
+    override fun findFailedPushJobs(repository: RepositoryRef, branch: String, commit: String): List<FailedJob> =
+        gitHubApi.open(repository).let { readFailedJobs(it, findRuns(it, commit, PUSHED, branch)) }
+
     // 로그가 없는 job이 앞에 많아도 로그가 있는 것을 먼저 넘긴다.
-    override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> {
-        val gitHub: RepositoryApi = gitHubApi.open(repository)
-        val jobs: List<JobJson> = findRuns(gitHub, commit).filter { it.conclusion in FAILURES }.flatMap { findFailedJobs(gitHub, it.id) }.take(MAX_LOG_READS)
+    private fun readFailedJobs(gitHub: RepositoryApi, runs: List<RunJson>): List<FailedJob> {
+        val jobs: List<JobJson> = runs.filter { it.conclusion in FAILURES }.flatMap { findFailedJobs(gitHub, it.id) }.take(MAX_LOG_READS)
         val found: MutableList<FailedJob> = mutableListOf()
         for (job in jobs) {
             if (found.count { it.log != null } == MAX_JOBS) break

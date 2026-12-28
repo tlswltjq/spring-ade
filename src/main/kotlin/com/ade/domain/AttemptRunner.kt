@@ -9,6 +9,7 @@ import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
 // 연 PR을 고칠 필요가 없어졌거나 맡은 일의 PR이 이미 있으면 agent를 실행하지 않고 PR_OPENED로 간다.
@@ -26,7 +27,9 @@ class AttemptRunner(
     private val pullRequestLinker: PullRequestLinker,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
+    private val activityRecorder: ActivityRecorder,
     private val outageWaiter: OutageWaiter,
+    private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -45,6 +48,9 @@ class AttemptRunner(
         } catch (e: PullRequestExistsException) {
             prUrl = e.prUrl
             AgentResult(AgentOutcome.CANCELED, failureReason = e.message, agentStarted = false)
+        } catch (e: AgentInterruptedException) {
+            saveInterrupted(claimed, assignment, e.result)
+            throw e
         }
         // DB를 기다린 시간은 실행한 시간이 아니다. 한도에 걸린 때를 늦게 적으면 이미 초기화된 자원을 한 시간 더 쉬게 한다(LastLimit).
         val finishedAt: Instant = Instant.now(clock)
@@ -72,6 +78,17 @@ class AttemptRunner(
         return result
     }
 
+    // 시도만 끝낸다. 작업은 RUNNING으로 두어 다시 켤 때 이어 간다(InterruptedTaskRecoverer). 서버가 멈추는 중이라 저장은 한 번만 해 본다. 하지 못하면 쓴 양을 모르는 시도로 남는다.
+    private fun saveInterrupted(claimed: ClaimedTask, assignment: AgentAssignment, result: AgentResult) {
+        try {
+            transactionTemplate.executeWithoutResult {
+                taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
+            }
+        } catch (e: Exception) {
+            log.warn("끊긴 실행이 쓴 양을 저장하지 못했다: attempt={}, {}", claimed.attempt.id.value, e.toString())
+        }
+    }
+
     // 앞의 시도가 push하고 저장하기 전에 서버가 멈췄고, 다시 켠 뒤의 검증에서 떨어졌다. PR의 commit이 달라져 더 고칠 수 없지만, 그것은 그 시도가 고친 것이다.
     private fun findEarlierPush(claimed: ClaimedTask): EarlierPush? {
         val fix: TaskFix = taskFixReader.findCurrent(claimed.task)?.takeIf { it.cause !is FixCause.MergeReview } ?: return null
@@ -96,7 +113,7 @@ class AttemptRunner(
                 CANCELED_BEFORE_START
             } else {
                 agentStarted = true
-                agentRunner.run(job)
+                activityRecorder.open(claimed.attempt.id).use { agentRunner.run(job.reporting(it::add)) }
             }
         } catch (e: FixDroppedException) {
             throw e
@@ -104,7 +121,11 @@ class AttemptRunner(
             throw e
         } catch (e: Exception) {
             // RUNNING으로 두면 다음에 시작할 때 다시 기다리게 한다(InterruptedTaskRecoverer).
-            rethrowIfInterrupted(e)
+            try {
+                rethrowIfInterrupted(e)
+            } catch (interrupted: InterruptedException) {
+                throw if (agentStarted) interrupted else AgentInterruptedException(INTERRUPTED_BEFORE_START)
+            }
             // GitHub나 DB를 기다리다 취소를 받았다.
             if ((e is GitHubUnavailableException || isDatabaseOutage(e)) && claimed.cancel.isReceived) return CANCELED_BEFORE_START
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다.
@@ -126,6 +147,7 @@ class AttemptRunner(
 
     companion object {
         private val CANCELED_BEFORE_START = AgentResult(AgentOutcome.CANCELED, failureReason = "에이전트를 실행하기 전에 취소했습니다.", agentStarted = false)
+        private val INTERRUPTED_BEFORE_START = AgentResult(AgentOutcome.INTERRUPTED, failureReason = AgentResult.SERVER_STOPPED, agentStarted = false)
         private const val NO_REASON = "에이전트가 이유를 남기지 않고 실패했습니다."
     }
 }

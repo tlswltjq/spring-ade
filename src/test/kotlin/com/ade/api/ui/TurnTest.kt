@@ -263,11 +263,21 @@ class TurnTest(
         val inbox: Page = client.get("/ui/inbox")
         assertEquals("/ui/agents/new", inbox.href("$task-agent"))
         assertFalse("id=\"$task-retry\"" in inbox.html)
-        assertTrue("에이전트 없음" in inbox.text, inbox.text)
+        val reason = "맡을 에이전트(late-agent)가 등록되어 있지 않습니다. 등록하면 시작합니다."
+        assertTrue("에이전트 없음" in inbox.text && reason in inbox.text, inbox.text)
         val home: Page = client.get("/ui/projects")
         assertTrue("내 할 일 1건" in home.lines && "대기 중 0건" in home.lines && home.lines.any { it.endsWith("에이전트 없음 1") }, home.text)
         assertTrue("맡을 에이전트가 없어 시작하지 못한 작업이 1개 있습니다." in client.get("/ui/projects/${project.id.value}").text)
-        client.get("/ui/tasks/$task").let { assertTrue("내 차례" in it.lines && "맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다." in it.text && "지금 할 일은 없습니다" !in it.text, it.text) }
+        client.get("/ui/tasks/$task").let { assertTrue("내 차례" in it.lines && reason in it.text && "지금 할 일은 없습니다" !in it.text, it.text) }
+
+        // 분석만 하는 에이전트는 등록되어 있다. 실행기는 바꿀 수 없어 등록하라고 하지 않는다.
+        registerAgent.execute(testAnalyst())
+        jdbcClient.sql("update project_revision set agent = 'analyst' where id = ?").param(project.activeRevisionId?.value).update()
+        listOf("/ui/inbox", "/ui/tasks/$task").map { client.get(it).text }.forEach {
+            assertTrue("맡을 에이전트(analyst)가 분석만 하는 에이전트라 작업을 맡지 못합니다. 기본 에이전트를 작업을 맡는 것으로 바꾸면 시작합니다." in it && "등록되어 있지 않습니다" !in it, it)
+        }
+        assertTrue("기본 에이전트를 바꾸거나 작업을 취소해 주세요" in client.get("/ui/projects").text)
+        jdbcClient.sql("update project_revision set agent = 'late-agent' where id = ?").param(project.activeRevisionId?.value).update()
 
         registerAgent.execute(testAgent(name = "late-agent", resource = "claude-main"))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)

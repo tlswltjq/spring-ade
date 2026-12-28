@@ -6,6 +6,7 @@ import com.ade.domain.ResourceCredentials
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -194,6 +195,23 @@ class HttpCiRunsTest {
 
         assertThrows(IllegalStateException::class.java) { denied.readStatus(SAMPLE, "c1") }
         assertThrows(IllegalStateException::class.java) { denied.findFailedJobs(SAMPLE, "c1") }
+    }
+
+    @Test
+    @DisplayName("기준 branch의 실패한 job은 그 branch에 push해 돌린 것만 읽는다")
+    fun findsPushedFailedJobs() {
+        val paths: MutableList<String> = CopyOnWriteArrayList()
+        val api: GitHubApi = serve { address ->
+            paths += "${address.path.substringAfter("/actions/")}?${address.rawQuery.orEmpty()}"
+            when {
+                address.path.endsWith("/runs") -> 200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
+                address.path.endsWith("/jobs") -> 200 to """{"jobs":[{"id":7,"name":"release","conclusion":"failure"}]}"""
+                else -> 404 to "{}"
+            }
+        }
+
+        assertEquals(listOf("release"), HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedPushJobs(SAMPLE, "main", "c1").map { it.name })
+        assertEquals("runs?per_page=100&head_sha=c1&event=push&branch=main", paths.first())
     }
 
     @Test

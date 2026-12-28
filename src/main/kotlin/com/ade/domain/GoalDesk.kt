@@ -28,7 +28,7 @@ class GoalDesk(
         return change(goal, GoalStatus.ACTIVE, null)
     }
 
-    // DONE이나 STOPPED로 끝낸다.
+    // DONE이나 STOPPED로 끝낸다. DONE으로 끝낼 때는 GoalFinisher를 부른다. 여기서 바로 끝내면 사용자에게 알리지 않는다.
     fun end(goal: Goal, status: GoalStatus, note: String?): Goal {
         goalQuestions.withdraw(goal.id)
         return change(goal, status, note)

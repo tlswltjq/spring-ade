@@ -60,7 +60,7 @@ class InboxRepository(
 
     private fun analyses(workspace: WorkspaceId?): String = "analysis a where a.id in (${ProjectSql.UNDECIDED}) and ${ProjectSql.active("a", workspace)}"
 
-    // 막은 때와 자동 병합을 멈춘 때는 마지막으로 그렇게 한 기록에서 찾는다. 규칙의 updated_at은 멈춘 뒤에 사람이 규칙을 저장해도 바뀐다.
+    // 막은 때와 자동 병합을 멈춘 때는 마지막으로 그렇게 한 기록에서 찾는다. 규칙의 updated_at은 멈춘 뒤에 사람이 규칙을 저장해도 바뀐다. 이유의 뒤에는 되돌리는 PR이 더해진다(MergeWatcher).
     private fun projects(workspace: WorkspaceId?): String =
         """
         (select b.id, 'BLOCKED' as stop, b.blocked_reason as reason,
@@ -68,7 +68,7 @@ class InboxRepository(
            from project b where b.state = 'BLOCKED' and ${owned("b", workspace)}
          union all
          select h.id, 'AUTO_MERGE_HALTED', rule.halted_reason,
-                coalesce((select max(done.created_at) from project_audit done where done.project_id = h.id and done.action = 'AUTO_MERGE_HALTED' and done.detail = rule.halted_reason), rule.updated_at)
+                coalesce((select max(done.created_at) from project_audit done where done.project_id = h.id and done.action = 'AUTO_MERGE_HALTED' and rule.halted_reason like concat(done.detail, '%')), rule.updated_at)
            from project h join project_auto_merge rule on rule.project_id = h.id where rule.halted_reason is not null and h.state <> 'ARCHIVED' and ${owned("h", workspace)}) stopped
         """
 

@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.storage.ProjectRepository
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -13,6 +14,7 @@ class WorkReadinessReader(
     private val agentResources: AgentResources,
     private val resourceReader: ResourceReader,
     private val projectRepository: ProjectRepository,
+    private val taskBudgetPolicy: TaskBudgetPolicy,
     private val clock: Clock,
 ) {
     fun read(project: Project, work: AgentWork): WorkReadiness {
@@ -50,7 +52,7 @@ class WorkReadinessReader(
     // 맡겨도 실행할 수 없는 이유(NO_RESOURCE, RESOURCE_OVER). 실행할 수 있으면 null이다.
     // 등록한 뒤에 자원의 설정이 바뀌면 실행할 수 없다. 이어 맡을(fallback) 에이전트가 실행할 수 있으면 된다. 코드를 고칠 도구가 없는 것은 건너뛴다(AgentReader.findAllFor). 돌고 도는 연결이 있어도 에이전트의 수만큼만 따라간다.
     private fun findProblem(agent: RegisteredAgent, all: Map<String, RegisteredAgent>, work: AgentWork, now: Instant, stateOf: (AgentResource) -> ResourceState): WorkObstacle? {
-        val chain: List<RegisteredAgent> = generateSequence(agent) { it.profile.fallback?.let { name -> all[name] } }.take(all.size).filter { it.profile.takes(work) }.toList()
+        val chain: List<RegisteredAgent> = generateSequence(agent) { it.profile.fallback?.let { name -> all[name] } }.take(all.size).filter { it.profile.takes(work) }.map { limit(it, work) }.toList()
         val candidates: Map<RegisteredAgent, List<AgentResource>> = try {
             agentResources.candidatesOfEach(chain)
         } catch (_: AgentRejectedException) {
@@ -58,5 +60,11 @@ class WorkReadinessReader(
         }
         val canRun: Boolean = candidates.any { (each, resources) -> resources.any { it.lasts(now, each.profile.timeLimit) && stateOf(it).canAfford(each.profile) } }
         return if (canRun) null else WorkObstacle.RESOURCE_OVER
+    }
+
+    // 작업은 작업 하나의 상한까지만 예약한다(TaskClaimer). 새로 맡기는 것을 보므로 아직 쓴 것이 없다.
+    private fun limit(agent: RegisteredAgent, work: AgentWork): RegisteredAgent = when (work) {
+        AgentWork.TASK -> TaskBudget(taskBudgetPolicy.limitUsd, BigDecimal.ZERO).limit(agent)
+        AgentWork.ANALYSIS -> agent
     }
 }

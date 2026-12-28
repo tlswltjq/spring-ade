@@ -69,7 +69,7 @@ class InquiryCard(
                 },
                 otherSelected = form.option == InquiryForm.OTHER,
                 typed = form.text,
-                reason = content.reason,
+                reason = content.reason?.let { if (content.recommended != null) "추천하는 이유: $it" else it },
                 asked = times.moment(askedAt),
                 open = status == InquiryStatus.OPEN,
                 answer = answer?.text,
