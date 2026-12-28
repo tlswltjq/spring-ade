@@ -150,6 +150,34 @@ class OutsideDecisionTest(
     }
 
     @Test
+    @DisplayName("고칠 것이 있어 돌려보내는 사이에 화면에서 답해도 그 답을 잃지 않는다. 다시 리뷰해 통과하면 또 묻지 않는다")
+    fun answersWhileReturning() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        review("src/Name.kt:3 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        runNextTask.execute()
+        // 질문을 읽은 뒤, 본 것을 저장하기 전이다.
+        comments.onRead = { answerInquiry.execute(asked, InquiryChoice.Option(1), viewer) }
+        trackPullRequests.execute()
+        comments.onRead = {}
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        track(2)
+        assertEquals("RETURNED ${asked.value}", rows("select concat_ws(' ', status, inquiry_id) from auto_merge").single())
+
+        pass()
+        say("/ade 고칠 것이 아닙니다", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertEquals("MERGED null", state(task))
+        assertEquals(1, rows("select id from inquiry").size)
+    }
+
+    @Test
     @DisplayName("병합하기 전에 같은 질문에 다른 답을 또 쓰면 마음이 바뀐 것으로 보고 다시 묻는다")
     fun asksAgainWhenMindChanges() {
         turnOn()

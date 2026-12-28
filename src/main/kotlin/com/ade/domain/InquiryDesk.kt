@@ -65,6 +65,7 @@ class InquiryDesk(
     }
 
     // 앞에서 읽었을 때 열려 있던 질문이 아직 그런지. 부른 트랜잭션이 끝날 때까지 답을 받지 않는다. answer와 같은 차례로 잠근다.
+    // 프로젝트를 잠근 채 부르면, 그때 화면에서 온 답과 서로 기다릴 수 있다. DB가 한쪽을 끊으므로 다음에 다시 보는 쪽에서만 부른다.
     @Transactional(propagation = Propagation.MANDATORY)
     fun isStillOpen(inquiry: Inquiry): Boolean {
         (inquiry.subject as? InquirySubject.OfTask)?.let { taskRepository.lock(it.taskId) }
