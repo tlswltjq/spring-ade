@@ -31,6 +31,7 @@ import com.ade.domain.ResourceReader
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SettingsSuggestion
+import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.UserId
 import com.ade.domain.VerificationId
 import com.ade.domain.VerificationStatus
@@ -601,6 +602,7 @@ class ProjectPageTest(
     @DisplayName("쓸 자원의 예산을 다 썼거나 기간이 끝났으면 자원이 없는 것과 갈라 무엇을 고칠지 말한다. 돌고 있는 일이 맡아 둔 금액은 돌아오므로 다 쓴 것으로 보지 않는다")
     fun explainsOverResource(
         @Autowired agentReader: AgentReader, @Autowired agentResources: AgentResources, @Autowired resourceReader: ResourceReader, @Autowired projectRepository: ProjectRepository,
+        @Autowired taskBudgetPolicy: TaskBudgetPolicy,
     ) {
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}"
@@ -609,7 +611,7 @@ class ProjectPageTest(
         registerAgent.execute(testAnalyst())
         fun issue(): Page = client.get("$base/issues/1")
         fun canAnalyze(): Boolean = !PageForm(issue(), "analysis-submit").isDisabled
-        fun readAt(now: String): WorkObstacle? = WorkReadinessReader(agentReader, agentResources, resourceReader, projectRepository, Clock.fixed(Instant.parse(now), ZoneOffset.UTC)).read(project, AgentWork.ANALYSIS).obstacle
+        fun readAt(now: String): WorkObstacle? = WorkReadinessReader(agentReader, agentResources, resourceReader, projectRepository, taskBudgetPolicy, Clock.fixed(Instant.parse(now), ZoneOffset.UTC)).read(project, AgentWork.ANALYSIS).obstacle
 
         // 예산 100달러 가운데 99달러를 돌고 있는 분석이 맡아 두었다.
         analysis("ana_1", project, issue = 7)
@@ -632,6 +634,27 @@ class ProjectPageTest(
 
         // anthropic-key는 2100-12-31까지 쓴다.
         assertEquals(listOf(null, WorkObstacle.RESOURCE_OVER), listOf("2100-12-30T00:00:00Z", "2101-01-02T00:00:00Z").map { readAt(it) })
+    }
+
+    @Test
+    @DisplayName("작업은 작업 하나의 상한까지만 쓰므로, 에이전트의 상한이 커도 남은 예산으로 실행할 수 있으면 막지 않는다")
+    fun judgesTaskWithReducedBudget(@Autowired workReadinessReader: WorkReadinessReader) {
+        registerAgent.execute(testAnalyst())
+        val project: Project = projects.create(viewer)
+        fun obstacle(): WorkObstacle? = workReadinessReader.read(project, AgentWork.TASK).obstacle
+        analysis("ana_1", project, issue = 7)
+        fun charge(usd: String) = jdbcClient.sql("update analysis set status = 'SUCCEEDED', resource_name = 'anthropic-key', charged_usd = ? where id = 'ana_1'").param(BigDecimal(usd)).update()
+        registerAgent.execute(testAgent(resource = "anthropic-key", budgetUsd = BigDecimal(20)))
+        // 예산 100달러 가운데 80달러를 썼다. 작업의 상한이 5달러라 6달러만 예약한다.
+        charge("80")
+        assertEquals(null, obstacle())
+        charge("94.01")
+        assertEquals(WorkObstacle.RESOURCE_OVER, obstacle())
+
+        // 등록한 뒤에 자원의 예산이 에이전트의 상한보다 작아졌다.
+        charge("80")
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'kotlin-backend'").update()
+        assertEquals(null, obstacle())
     }
 
     @Test

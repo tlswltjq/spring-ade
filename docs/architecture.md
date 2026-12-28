@@ -75,6 +75,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
+| | `TaskBudgetReader`, `TaskBudget` | 작업과 속한 목표에 남은 금액으로 에이전트의 상한을 줄인다. 꺼내는 쪽(`TaskClaimer`)과 기다리는 이유를 말하는 쪽(`WaitReader`)이 함께 쓴다. 새로 맡길 수 있는지(`WorkReadinessReader`)도 같은 식으로 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
 | 3 | `TaskInquirer` | agent의 마지막 응답에 질문이 있으면 적고 멈춘다. 아래로 가지 않는다. [사람에게 물을 때](#사람에게-물을-때)에 적었다 |
 | 4 | `ChangeVerifier` | 바뀐 폴더와 거기에 기대는 폴더(`depends-on`)의 검증 명령을 새 container에서 실행하고, 무엇이 통과했고 무엇을 왜 실행하지 않았는지를 시도에 남긴다(`Verification`). 화면의 근거(`TaskEvidence`)가 이것을 쓴다. 실패하면 `FailedCheckRecorder`가 출력을 시도에 적고 작업을 `QUEUED`로 돌린다. 다음 시도의 `TaskPreparer`가 그 출력을 prompt에 넣고 작업 공간을 그대로 이어 쓴다 |

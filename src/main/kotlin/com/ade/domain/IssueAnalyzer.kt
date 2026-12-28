@@ -119,6 +119,9 @@ class IssueAnalyzer(
         private var complete = true
         private var last: ModelUsage? = null
 
+        // 마지막으로 답을 받은 때. cache는 그때부터 쓰지 않은 것이다.
+        private var lastReplyAt: Instant? = null
+
         // API를 다시 부를 수 있기를 기다린 시간을 모두 합친 것.
         private var waited: Duration = Duration.ZERO
 
@@ -146,6 +149,7 @@ class IssueAnalyzer(
                 remaining()
                 throw e
             }
+            lastReplyAt = Instant.now(clock)
             if (reply.usage == null) complete = false else add(reply.usage, price)
             return reply
         }
@@ -153,7 +157,6 @@ class IssueAnalyzer(
         // API가 바쁘다고 답한 것은 답이 올 때까지 기다렸다가 다시 보낸다. token을 받지 않으므로 부른 횟수에 더하지 않는다.
         private fun sendUntilAnswered(newLength: Int, price: ModelPrice, send: (Duration) -> ModelReply): ModelReply {
             var delay: Duration = FIRST_DELAY
-            val waitedBefore: Duration = waited
             while (true) {
                 val busy: ModelBusyException = try {
                     return send(remaining())
@@ -165,7 +168,7 @@ class IssueAnalyzer(
                 if (waited + wait > MAX_WAIT) stop("${busy.reason} ${MAX_WAIT.toMinutes()}분 안에 다시 부를 수 없어 멈췄습니다.")
                 log.warn("모델의 API가 바쁘다. {}초 뒤에 다시 부른다: {}", wait.toSeconds(), busy.reason)
                 waitFor(wait)
-                if (waited - waitedBefore >= CACHE_LIFE) checkReservation(newLength, price, isCached = false)
+                checkReservation(newLength, price)
                 delay = minOf(delay.multipliedBy(2), MAX_DELAY)
             }
         }
@@ -186,8 +189,9 @@ class IssueAnalyzer(
         }
 
         // 금액은 모델을 부른 뒤에야 안다. 많이 들 때를 어림해, 예약한 금액을 넘길 수 있으면 부르지 않는다.
-        // 앞의 대화는 cache에서 읽고, 글자 하나는 token 하나이고, 답은 끝까지 채운다고 본다. 오래 기다려 cache가 없어졌으면 앞의 대화도 새로 보내는 것과 같다.
-        private fun checkReservation(newLength: Int, price: ModelPrice, isCached: Boolean = true) {
+        // 앞의 대화는 cache에서 읽고, 글자 하나는 token 하나이고, 답은 끝까지 채운다고 본다. 답을 받은 지 오래돼 cache가 없어졌으면 앞의 대화도 새로 보내는 것과 같다.
+        private fun checkReservation(newLength: Int, price: ModelPrice) {
+            val isCached: Boolean = lastReplyAt?.let { Duration.between(it, Instant.now(clock)) < CACHE_LIFE } ?: true
             val before: Long = last?.run { inputTokens + cacheReadTokens + cacheWriteTokens } ?: 0
             val added: Long = (last?.outputTokens ?: 0) + newLength
             val next = ModelUsage(agent.model, 0, MAX_OUTPUT_TOKENS.toLong(), if (isCached) before else 0, if (isCached) added else before + added, null)

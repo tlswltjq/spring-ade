@@ -9,6 +9,7 @@ import com.ade.domain.AutoMergeState
 import com.ade.domain.Project
 import com.ade.domain.ProjectState
 import com.ade.domain.Viewer
+import com.ade.testAgent
 import com.ade.testAnalyst
 import java.net.URI
 import java.net.http.HttpRequest
@@ -49,6 +50,8 @@ class InboxPageTest(
     @BeforeEach
     fun reset() {
         clean()
+        // 같은 DB를 쓰는 다른 테스트가 기본 에이전트를 지웠을 수 있다.
+        registerAgent.execute(testAgent(resource = "claude-main"))
         viewer = projects.viewer()
         login.viewer = viewer
         project = projects.create(viewer)

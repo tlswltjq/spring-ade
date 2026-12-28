@@ -122,7 +122,7 @@ class ProjectOverviewPage(
             }
             if (count(Turn.BLOCKS) > 0) steps += NextStep("뒤의 작업을 막고 있는 작업이 ${count(Turn.BLOCKS)}개 있습니다.", "다시 시도하거나 기다리는 작업을 취소합니다.", StepLink("할 일 보기", "/ui/inbox"))
             if (count(Turn.CONFIRM) > 0) steps += NextStep("바꿀 것이 없었는지 확인할 작업이 ${count(Turn.CONFIRM)}개 있습니다.", "확인해야 기다리는 작업이 시작합니다.", StepLink("할 일 보기", "/ui/inbox"))
-            if (count(Turn.AGENT) > 0) steps += NextStep("맡을 에이전트가 없어 시작하지 못한 작업이 ${count(Turn.AGENT)}개 있습니다.", "에이전트를 등록하면 시작합니다.", StepLink("할 일 보기", "/ui/inbox"))
+            if (count(Turn.AGENT) > 0) steps += NextStep("맡을 에이전트가 없어 시작하지 못한 작업이 ${count(Turn.AGENT)}개 있습니다.", "어떤 에이전트가 필요한지 할 일에 적혀 있습니다.", StepLink("할 일 보기", "/ui/inbox"))
             if (overview.summary.undecided > 0) steps += NextStep("제안을 고르거나 질문에 답할 분석이 ${overview.summary.undecided}개 있습니다.", link = StepLink("분석 보기", "#undecided"))
             issueStep(overview, base)?.let { steps += it }
             return steps

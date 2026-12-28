@@ -14,6 +14,7 @@ import com.ade.domain.GitHubSite
 import com.ade.domain.GoalHold
 import com.ade.domain.Inquiry
 import com.ade.domain.InquiryStatus
+import com.ade.domain.MissingAgent
 import com.ade.domain.ModelUsage
 import com.ade.domain.NoChangeResult
 import com.ade.domain.PriorTask
@@ -494,17 +495,22 @@ private enum class Step(val label: String) {
     MERGE("병합"),
 }
 
-private const val NO_AGENT = "맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다."
-
 // 기다리는 작업이나 분석이 지금 실행되지 않는 이유.
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
     wait.hold != null -> listOf(messageOf(wait.hold))
     wait.goal != null -> listOf(messageOf(wait.goal))
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
-    wait.disk != null -> listOfNotNull(messageOf(wait.disk), NO_AGENT.takeIf { !wait.agentRegistered })
-    !wait.agentRegistered -> listOf(NO_AGENT)
+    wait.disk != null -> listOfNotNull(messageOf(wait.disk), wait.missingAgent?.let { messageOf(it) })
+    wait.missingAgent != null -> listOf(messageOf(wait.missingAgent))
     else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
+}
+
+fun messageOf(missing: MissingAgent): String {
+    val name: String = missing.name?.let { "($it)" }.orEmpty()
+    // 실행기는 바꿀 수 없어 같은 이름으로 다시 등록하라고 하지 않는다.
+    return if (missing.isAnalyst) "맡을 에이전트${name}가 분석만 하는 에이전트라 작업을 맡지 못합니다. 기본 에이전트를 작업을 맡는 것으로 바꾸면 시작합니다."
+    else "맡을 에이전트${name}가 등록되어 있지 않습니다. 등록하면 시작합니다."
 }
 
 fun messageOf(hold: ProjectHold): String = when (hold) {
