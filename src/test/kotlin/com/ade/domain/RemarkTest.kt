@@ -1,7 +1,9 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -14,6 +16,9 @@ class RemarkTest {
         listOf("\n", ", ", " #1").forEach { filler ->
             val remark = Remark("url", IssueAuthor("octo", "OWNER"), "/ade #12" + filler.repeat(20_000) + "고친다", Instant.EPOCH)
             assertEquals(emptySet<Int>(), remark.priorNumbers)
+        }
+        assertTimeoutPreemptively(Duration.ofSeconds(3)) {
+            listOf("/ade 목표", "/ade 목표로 시작", "/ade 목표 해", "/ade 목표 해 줘").forEach { assertEquals(false, Remark("url", IssueAuthor("octo", "OWNER"), it + " ".repeat(65_000) + "x", Instant.EPOCH).requestsGoal) }
         }
     }
 
@@ -53,6 +58,22 @@ class RemarkTest {
         val remark = Remark("url", IssueAuthor("octo", "OWNER"), body.replace("~", "\n"), Instant.EPOCH)
         assertEquals(prior.orEmpty(), remark.priorNumbers.joinToString(","))
         assertEquals(instruction, remark.instruction)
+    }
+
+    @ParameterizedTest
+    @DisplayName("첫 줄이 '/ade 목표'뿐이면 목표로 시작하게 한 것이다. 끝의 부호와 '시작해 줘'는 된다. 말이 이어지면 작업이다")
+    // "~"는 줄바꿈이다.
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "/ade 목표|true|''", "/ade  목표.|true|''", "/ade 목표!\u00A0~API부터 한다|true|API부터 한다", "/ade 목표로 시작해 주세요.|true|''", "/ade 목표로 시작해 줘|true|''", "/ade 목표로 해줘~~둘째 줄~셋째 줄|true|둘째 줄~셋째 줄", "/ade 목표 시작|true|''",
+            "/ade 목표를 바꾼다|false|''", "/ade 목표 화면을 고친다|false|''", "/ade 목표 #12 뒤에|false|''", "/ade~목표|false|''", "/ade|false|''",
+        ],
+    )
+    fun readsGoal(body: String, requested: Boolean, addition: String) {
+        val remark = Remark("url", IssueAuthor("octo", "OWNER"), body.replace("~", "\n"), Instant.EPOCH)
+        assertEquals(requested, remark.requestsGoal)
+        assertEquals(addition.replace("~", "\n"), remark.goalAddition)
     }
 
     @ParameterizedTest

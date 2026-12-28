@@ -38,14 +38,14 @@ class GoalRepository(
         jdbcClient.sql(
             """
             insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, requirements,
-                              issue_number, issue_requested_at, issue_refusals, issue_closed_at, note, created_by, created_at, updated_at, ended_at, revising_since)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              issue_number, issue_requested_at, issue_refusals, issue_closed_at, issue_adopted, note, created_by, created_at, updated_at, ended_at, revising_since)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             with(goal) {
                 listOf(
                     id.value, projectId.value, instruction, baseBranch, status.name, round, limits.rounds, limits.issues, limits.budgetUsd, toJson(requirements),
-                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), note, createdBy.value, createdAt.toDateTime(), updatedAt.toDateTime(), endedAt?.toDateTime(), revisingSince?.toDateTime(),
+                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), isIssueAdopted, note, createdBy.value, createdAt.toDateTime(), updatedAt.toDateTime(), endedAt?.toDateTime(), revisingSince?.toDateTime(),
                 )
             },
         ).update()
@@ -80,7 +80,7 @@ class GoalRepository(
     fun findToClean(since: Instant): List<Goal> = jdbcClient.sql(
         """
         select * from goal g where g.ended_at > ?
-           and (((g.issue_number is not null or g.issue_requested_at is not null) and g.issue_closed_at is null)
+           and ((not (g.issue_adopted and g.status = 'STOPPED') and (g.issue_number is not null or g.issue_requested_at is not null) and g.issue_closed_at is null)
                 or exists (select 1 from goal_issue i where i.goal_id = g.id and (i.issue_number is not null or i.issue_requested_at is not null) and i.issue_closed_at is null and i.status <> 'OPEN')
                 or exists (select 1 from task t where t.goal_id = g.id and t.status in ('QUEUED', 'RUNNING', 'ASKED')))
          order by g.ended_at
@@ -95,9 +95,22 @@ class GoalRepository(
     fun findAll(projectId: ProjectId, limit: Int): List<Goal> =
         jdbcClient.sql("select * from goal where project_id = ? order by created_at desc, id limit ?").params(projectId.value, limit).query { row, _ -> toGoal(row) }.list()
 
-    // 그 번호가 Goal 자신의 이슈이면 그 Goal. 나눈 이슈는 findIssue로 찾는다.
+    // 그 번호가 Goal 자신의 이슈이면 그 Goal. 나눈 이슈는 findIssue로 찾는다. 사람이 쓴 이슈에서 시작한 Goal은 끝나거나 멈출 때까지만이다. 그 뒤에는 보통 이슈라, 작업을 맡기거나 새 Goal을 시작할 수 있다.
     fun findByIssue(projectId: ProjectId, issueNumber: Int): Goal? =
-        jdbcClient.sql("select * from goal where project_id = ? and issue_number = ?").params(projectId.value, issueNumber).query { row, _ -> toGoal(row) }.optional().orElse(null)
+        jdbcClient.sql("select * from goal where project_id = ? and issue_number = ? and $OWNS_ISSUE").params(projectId.value, issueNumber).query { row, _ -> toGoal(row) }.optional().orElse(null)
+
+    // 사람이 쓴 그 이슈에서 시작했다가 끝나거나 멈춘 Goal이 있는지.
+    fun hasEndedOn(projectId: ProjectId, issueNumber: Int): Boolean =
+        jdbcClient.sql("select exists (select 1 from goal where project_id = ? and issue_number = ? and issue_adopted and ended_at is not null)").params(projectId.value, issueNumber).query(Boolean::class.java).single()
+
+    // 사람이 쓴 이슈에서 시작한 Goal이 끝난 뒤에, 사람이 그 이슈에 일을 새로 맡겼는지. 그 일이 멈췄어도 그렇다. 앞서 맡겼던 작업을 다시 시킨 것도 든다.
+    fun isIssueReused(goal: Goal): Boolean = goal.isIssueAdopted && goal.endedAt != null && jdbcClient.sql(
+        """
+        select exists (select 1 from goal where project_id = :project and issue_number = :issue and id <> :id and created_at >= :ended)
+            or exists (select 1 from task where project_id = :project and issue_number = :issue and kind = 'CHANGE' and updated_at >= :ended)
+            or exists (select 1 from analysis where project_id = :project and issue_number = :issue and created_at >= :ended)
+        """,
+    ).param("project", goal.projectId.value).param("issue", goal.issue.number).param("id", goal.id.value).param("ended", goal.endedAt.toDateTime()).query(Boolean::class.java).single()
 
     // Goal 자신의 이슈인지. 프로젝트가 아니면(ade.mode=local) Goal이 없다.
     fun isGoal(repository: RepositoryRef, issueNumber: Int): Boolean = repository.projectId?.let { findByIssue(it, issueNumber) } != null
@@ -169,7 +182,7 @@ class GoalRepository(
     // numbers 가운데 서버가 만든 이슈. 값은 Goal 자신의 이슈인지다. false면 나눈 이슈다.
     fun findCreated(projectId: ProjectId, numbers: Collection<Int>): Map<Int, Boolean> = if (numbers.isEmpty()) emptyMap() else jdbcClient.sql(
         """
-        select issue_number, true as is_goal from goal where project_id = :project and issue_number in (:numbers)
+        select issue_number, true as is_goal from goal where project_id = :project and issue_number in (:numbers) and $OWNS_ISSUE
         union all
         select i.issue_number, false from goal_issue i join goal g on g.id = i.goal_id where g.project_id = :project and i.issue_number in (:numbers)
         """,
@@ -224,6 +237,7 @@ class GoalRepository(
         updatedAt = checkNotNull(row.instant("updated_at")),
         endedAt = row.instant("ended_at"),
         revisingSince = row.instant("revising_since"),
+        isIssueAdopted = row.getBoolean("issue_adopted"),
     )
 
     private fun toRound(row: ResultSet) = GoalRound(
@@ -260,5 +274,8 @@ class GoalRepository(
         // column의 길이.
         private const val MAX_NOTE_LENGTH = 500
         private const val MAX_REASON_LENGTH = 1000
+
+        // 그 GitHub 이슈가 지금 Goal의 것인지.
+        private const val OWNS_ISSUE = "not (issue_adopted and ended_at is not null)"
     }
 }
