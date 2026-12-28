@@ -64,6 +64,16 @@ class InquiryPageTest(
     }
 
     @Test
+    @DisplayName("묻는 까닭은 Markdown으로 그리고, 길어도 접지 않는다. 거기에 든 HTML은 글자로만 보인다")
+    fun showsBackground() {
+        jdbcClient.sql("update inquiry set background = ?").param("**결제** 규칙이 바뀐다. <b>둘</b>을 본다.\n\n- `Pay.kt`\n${"- 줄\n".repeat(40)}- 끝").update()
+        listOf("/ui/tasks/tsk_1", "/ui/inbox").map { client.get(it) }.forEach { page ->
+            assertTrue("<strong>결제</strong> 규칙이 바뀐다." in page.html && "<code>Pay.kt</code>" in page.html && "<b>둘</b>을 본다." in page.text, page.html)
+            assertFalse("<b>둘" in page.html || "inquiry-$id-background-fold" in page.html)
+        }
+    }
+
+    @Test
     @DisplayName("보낼 수 없는 답이면 적은 것을 두고 이유를 보여 준다. 고친 뒤 보내면 처음의 화면으로 돌아간다")
     fun keepsTyped() {
         val form = PageForm(client.get("/ui/tasks/tsk_1"), "inquiry-$id-send")

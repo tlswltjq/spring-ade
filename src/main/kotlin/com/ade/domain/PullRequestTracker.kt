@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.BaseCiRepository
 import com.ade.storage.PullRequestRepository
 import java.time.Clock
@@ -18,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class PullRequestTracker(
     private val pullRequestRepository: PullRequestRepository,
+    private val autoMergeRepository: AutoMergeRepository,
     private val baseCiRepository: BaseCiRepository,
     private val pullRequests: PullRequests,
     private val ciRuns: CiRuns,
@@ -44,7 +46,9 @@ class PullRequestTracker(
     fun track() {
         val own: List<PullRequest> = pullRequestRepository.findToTrack(BATCH)
         own.forEach { trackSafely(it) }
-        pullRequestRepository.findOutsideToTrack(maxOf(BATCH - own.size, MIN_OUTSIDE)).forEach { trackSafely(it) }
+        // 앞의 PR을 병합하면 바로 뒤에 보는 PR이 차례를 얻는다. 기다리던 것부터 보지 않으면, PR이 이어서 들어올 때 먼저 온 것이 계속 밀린다.
+        val line: List<TaskId> = autoMergeRepository.findOutsideLine()
+        pullRequestRepository.findOutsideToTrack(maxOf(BATCH - own.size, MIN_OUTSIDE)).sortedBy { line.indexOf(it.taskId).takeIf { place -> place >= 0 } ?: line.size }.forEach { trackSafely(it) }
         dropNeedless()
     }
 

@@ -24,7 +24,8 @@ class InquiryCard(
     // 물은 Goal의 화면. Goal이 물은 것이 아니면 없다.
     val goalHref: String?,
     val question: String,
-    val background: String?,
+    // 에이전트가 Markdown으로 쓴 것이거나, 그 글을 옮긴 것이다. 답하기 전에 다 보게 접지 않는다.
+    val background: RenderedText?,
     // 비어 있으면 글로만 답한다.
     val options: List<InquiryOption>,
     val otherSelected: Boolean,
@@ -63,7 +64,7 @@ class InquiryCard(
                 taskHref = (subject as? InquirySubject.OfTask)?.let { "/ui/tasks/${it.taskId.value}" }?.let { if (back.substringBefore('?') == it) back else it },
                 goalHref = (subject as? InquirySubject.Goal)?.let { goal -> repository.projectId?.let { GoalLink.href(it, GoalId(goal.id)) } },
                 question = content.question,
-                background = content.background,
+                background = content.background?.let { RenderedText.of(it) },
                 options = content.options.mapIndexed { index, option ->
                     InquiryOption(index + 1, option, option + if (index + 1 == content.recommended) " (추천)" else "", form.option == "${index + 1}")
                 },

@@ -98,6 +98,15 @@ class AutoMergeRepository(
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
+    // 밖에서 연 PR 가운데 병합하는 중인 것과, 그 뒤에서 차례를 기다리는 것. 기다리는 것은 지금의 commit을 먼저 본 것부터다.
+    fun findOutsideLine(): List<TaskId> = jdbcClient.sql(
+        """
+        select a.task_id from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
+         where t.kind = 'REVIEW' and p.state = 'OPEN' and (a.status in ('ACTIVE', 'MERGING') or (a.status = 'WAITING' and a.reason = ?))
+         order by a.status = 'WAITING', a.head_since, a.task_id
+        """,
+    ).param(AutoMergeState.MERGE_NEXT).query { row, _ -> TaskId(row.getString("task_id")) }.list()
+
     // since 뒤에 병합해 그 뒤의 CI를 아직 모르는 것이 있는지.
     fun isWatching(id: ProjectId, since: Instant): Boolean =
         jdbcClient.sql("select count(*) from auto_merge a join task t on t.id = a.task_id where t.project_id = ? and a.after_status = 'WATCHING' and a.updated_at > ?")
@@ -131,15 +140,16 @@ class AutoMergeRepository(
         jdbcClient.sql("update auto_merge set revert_url = ?, revert_failure = ? where task_id = ?").params(listOf(url, failure, id.value)).update()
     }
 
-    // 밖에서 연 PR은 빼고 센다. 판정만 하고 사람이 병합한 것이 들면, ADE가 연 PR을 얼마나 스스로 병합했는지 알 수 없다.
+    // 밖에서 연 PR은 따로 센다. 판정만 하고 사람이 병합한 것이 들면, ADE가 연 PR을 얼마나 스스로 병합했는지 알 수 없다.
     fun count(id: ProjectId): AutoMergeCounts = jdbcClient.sql(
         """
-        select count(*) as merged, count(case when a.status = 'MERGED' then 1 end) as by_server, count(case when a.after_status = 'PASSED' then 1 end) as passed,
-               count(case when a.after_status = 'FAILED' then 1 end) as failed, count(case when a.after_status = 'UNKNOWN' then 1 end) as not_known
+        select count(case when t.kind <> 'REVIEW' then 1 end) as merged, count(case when t.kind <> 'REVIEW' and a.status = 'MERGED' then 1 end) as by_server,
+               count(case when t.kind <> 'REVIEW' and a.after_status = 'PASSED' then 1 end) as passed, count(case when t.kind <> 'REVIEW' and a.after_status = 'FAILED' then 1 end) as failed,
+               count(case when t.kind <> 'REVIEW' and a.after_status = 'UNKNOWN' then 1 end) as not_known, count(case when t.kind = 'REVIEW' and a.status = 'MERGED' then 1 end) as outside
           from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
-         where t.project_id = ? and t.kind <> 'REVIEW' and (p.state = 'MERGED' or a.status = 'MERGED')
+         where t.project_id = ? and (p.state = 'MERGED' or a.status = 'MERGED')
         """,
-    ).param(id.value).query { row, _ -> AutoMergeCounts(row.getInt("merged"), row.getInt("by_server"), row.getInt("passed"), row.getInt("failed"), row.getInt("not_known")) }.single()
+    ).param(id.value).query { row, _ -> AutoMergeCounts(row.getInt("merged"), row.getInt("by_server"), row.getInt("passed"), row.getInt("failed"), row.getInt("not_known"), row.getInt("outside")) }.single()
 
     // 사람에게 넘긴 열린 PR. 먼저 넘긴 것부터다. 밖에서 연 PR은 맡지 않기로 했으면 할 일이 아니다(TurnSql과 같다).
     fun findHeld(id: ProjectId, limit: Int): List<AutoMergeState> = jdbcClient.sql(

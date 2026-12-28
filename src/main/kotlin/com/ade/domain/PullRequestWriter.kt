@@ -92,7 +92,7 @@ class PullRequestWriter {
     fun revertMessage(task: Task, issueTitle: String?, number: Int, commit: String): String = "${revertTitle(task, issueTitle, number)}\n\n$commit 을 되돌린다."
 
     fun revertBody(task: Task, number: Int, commit: String): String =
-        "ADE가 #$number 을 스스로 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
+        "ADE가 #$number PR을 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
             "- 병합한 것 때문이면 이 PR을 병합한다. ADE가 스스로 병합하지는 않는다.\n" +
             "- CI가 우연히 실패한 것이면 CI를 다시 돌리고 이 PR을 닫는다.\n" +
             "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."

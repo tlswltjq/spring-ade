@@ -9,7 +9,7 @@ class AutoMergeResults(
     val merged: List<AutoMergeRecord>,
 )
 
-// 켜 둔 동안 살펴본 PR만 센다.
+// 켜 둔 동안 살펴본 PR만 센다. outside 말고는 ADE가 연 PR이다.
 class AutoMergeCounts(
     // 병합된 PR. 사람이 병합한 것도 든다.
     val merged: Int,
@@ -19,6 +19,8 @@ class AutoMergeCounts(
     val passedAfter: Int,
     val failedAfter: Int,
     val unknownAfter: Int,
+    // 밖에서 연 PR 가운데 ADE가 병합한 것. 최종 결정권자의 답을 받은 것도 든다.
+    val outside: Int,
 ) {
     // 백분율. 병합된 것이 없으면 없다.
     val share: Int? get() = if (merged == 0) null else mergedByServer * 100 / merged

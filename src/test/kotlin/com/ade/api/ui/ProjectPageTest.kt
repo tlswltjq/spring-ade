@@ -1153,7 +1153,7 @@ class ProjectPageTest(
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val results: Page = client.get(url)
-        listOf("자동 병합을 멈췄습니다. PR #8 병합 뒤", "1개가 병합됐고, 그 가운데 1개(100%)는 ADE가 스스로 병합했습니다. 병합한 뒤의 CI는 통과 0개, 실패 1개, 알 수 없음 0개입니다.", "직접 검토할 PR", "사람이 보기로 한 파일을 바꿨습니다: <i>.sql", "병합한 뒤 CI가 실패했습니다.")
+        listOf("자동 병합을 멈췄습니다. PR #8 병합 뒤", "살펴본 ADE의 PR 가운데 1개가 병합됐고, 그 가운데 1개(100%)는 ADE가 스스로 병합했습니다. 병합한 뒤의 CI는 통과 0개, 실패 1개, 알 수 없음 0개입니다.", "직접 검토할 PR", "사람이 보기로 한 파일을 바꿨습니다: <i>.sql", "병합한 뒤 CI가 실패했습니다.")
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
         assertFalse("<i>" in results.html)
@@ -1161,6 +1161,10 @@ class ProjectPageTest(
         jdbcClient.sql(
             "insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at, result, finished_at, report) values (?, 1, 'MERGE_REVIEW', 'c', 'merge-reviewer', now(6), 'APPROVED', now(6), '**이름**만 바꿨다.\n<b>끝</b>')",
         ).param(merged).update()
+        // 밖에서 연 PR은 ADE의 PR과 섞지 않고 따로 센다.
+        jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(merged).update()
+        assertTrue("살펴본 ADE의 PR" !in client.get(url).text && "밖에서 연 PR은 ADE가 1개를 병합했습니다." in client.get(url).text, client.get(url).text)
+        jdbcClient.sql("update task set kind = 'CHANGE' where id = ?").param(merged).update()
         val reviewed: Page = client.get(url)
         assertTrue("<strong>이름</strong>만 바꿨다." in reviewed.html && "<b>끝</b>" in reviewed.text && "id=\"$merged-review\"" in reviewed.html, reviewed.html)
         assertFalse("<b>" in reviewed.html || "자동 리뷰 기록이 없습니다." in reviewed.text)
@@ -1221,7 +1225,7 @@ class ProjectPageTest(
         assertTrue("id=\"missing-paths\"" !in client.get(url).html && "Makefile" in PageForm(client.get(url), "save").fields.getValue("protectedPaths"), client.get(url).text)
         assertTrue("최종 결정권자에는 GitHub 이름 하나를 적습니다." in click(client.get(url), "outside-save", "decisionMaker" to "a b").text)
         jdbcClient.sql("update task_fix set base_branch = 'main' where task_id = ?").param(task).update()
-        jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at, decider) values ('TASK', ?, ?, ?, 12, 'PR #12을 지금 코드로 병합할까요?', '[\"지금 코드를 병합한다\", \"병합하지 않는다\"]', 'OPEN', utc_timestamp(6), 'lead-dev')")
+        jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at, decider) values ('TASK', ?, ?, ?, 12, '#12 PR을 지금 코드로 병합할까요?', '[\"지금 코드를 병합한다\", \"병합하지 않는다\"]', 'OPEN', utc_timestamp(6), 'lead-dev')")
             .params(task, project.repository.name, project.id.value).update()
         assertTrue("질문에 답해 주세요" in show().text && "지금 코드를 병합한다" in show().text, show().text)
         // 기준 branch만 합친 commit이면 앞의 리뷰를 그대로 쓴다.
