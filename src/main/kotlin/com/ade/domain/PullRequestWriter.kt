@@ -165,7 +165,7 @@ class PullRequestWriter {
         append("### ${content.question}")
         content.background?.let { append("\n\n$it") }
         if (content.options.isNotEmpty()) append("\n\n" + content.options.mapIndexed { index, option -> "${index + 1}. $option${if (index + 1 == content.recommended) " (추천)" else ""}" }.joinToString("\n"))
-        content.reason?.let { append("\n\n추천하는 이유: $it") }
+        content.reason?.let { append("\n\n${if (content.recommended != null) "추천하는 이유: " else ""}$it") }
     }
 
     // 어디에서 답했든 질문을 단 곳에 남긴다.

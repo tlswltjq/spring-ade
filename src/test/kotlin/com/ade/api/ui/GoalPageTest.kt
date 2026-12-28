@@ -66,7 +66,7 @@ class GoalPageTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("attempt_activity", "task_attempt", "reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -312,6 +312,28 @@ class GoalPageTest(
     }
 
     @Test
+    @DisplayName("agent가 도는 이슈와 나누는 작업에 마지막으로 한 일을 보여 준다. 긴 명령은 때가 보이게 줄이고, 돌지 않는 것에는 없다")
+    fun showsActivity() {
+        val goal: Goal = goals.create(viewer, project, round = 1)
+        saveAutoMerge(halted = null)
+        val plan: String = round(goal, 1, outcome = null, summary = null, status = "RUNNING")
+        val running: String = projects.insertTask(project, "RUNNING", issue = 101)
+        val checking: String = projects.insertTask(project, "RUNNING", issue = 102)
+        listOf(running, checking).forEachIndexed { index, task -> goals.addIssue(goal, number = index + 1, taskId = task) }
+        activity(plan, "RUNNING", "READ", "docs/<b>a</b>.md")
+        activity(running, "RUNNING", "COMMAND", "./gradlew test " + "x".repeat(150))
+        activity(checking, "SUCCEEDED", "READ", "done.kt")
+
+        val page: Page = client.get("$home/goals/${goal.id.value}")
+
+        assertEquals("마지막으로 한 일: docs/<b>a</b>.md 읽기, 3분 전 (지금까지 5번)", page.line("마지막으로"))
+        assertEquals("#101 이슈 1 ./gradlew test ${"x".repeat(45)}… 실행, 3분 전 (지금까지 5번) 실행 중 이슈 #101", page.line("#101"))
+        assertEquals("#102 이슈 2 실행 중 이슈 #102", page.line("#102"))
+        assertFalse("<b>" in page.html)
+        assertTrue("docs/<b>a</b>.md 읽기, 3분 전" in client.get("/ui/tasks/$plan").text)
+    }
+
+    @Test
     @DisplayName("다른 사람의 Goal과 다른 프로젝트의 Goal은 없는 것과 같다")
     fun hidesOthers() {
         val goal: Goal = goals.create(viewer, project)
@@ -375,6 +397,16 @@ class GoalPageTest(
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (:id, :number, :state, 0, now(6), if(:state = 'OPEN', null, now(6)))")
             .param("id", task).param("number", 10 + number).param("state", pullRequest).update()
         return goals.addIssue(goal, number = number, after = after, taskId = task, status = if (pullRequest == "MERGED") GoalIssueStatus.DONE else GoalIssueStatus.OPEN)
+    }
+
+    // 그 작업의 시도와, 3분 전에 한 일.
+    private fun activity(task: String, status: String, kind: String, target: String) {
+        val attempt: String = task.replace("tsk_", "att_")
+        jdbcClient.sql(
+            "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, finished_at) " +
+                "values (?, ?, 1, ?, 'a', 'CLAUDE_CLI', 'm', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6), if(? = 'RUNNING', null, utc_timestamp(6)))",
+        ).params(attempt, task, status, status).update()
+        jdbcClient.sql("insert into attempt_activity values (?, ?, ?, 5, utc_timestamp(6) - interval 190 second)").params(attempt, kind, target).update()
     }
 
     private fun ask(goal: Goal, question: String, options: List<String> = listOf("SES", "SMTP")): Long = checkNotNull(

@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.ConversationSetup
+import com.ade.domain.ModelBusyException
 import com.ade.domain.ModelCallException
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
@@ -73,7 +74,7 @@ class SpringAiConversations(
         val emptyAnswers = EmptyAnswers(json)
         val chatModel: AnthropicChatModel = AnthropicChatModel.builder().options(options)
             .httpClientBuilderCustomizer { it.interceptor(SendOnce()).interceptor(emptyAnswers) }.build()
-        return SpringAiConversation(chatModel, emptyAnswers, options, connection.retryDelays, setup)
+        return SpringAiConversation(chatModel, emptyAnswers, options, setup)
     }
 }
 
@@ -81,20 +82,20 @@ private class SpringAiConversation(
     private val chatModel: AnthropicChatModel,
     private val emptyAnswers: EmptyAnswers,
     private val options: AnthropicChatOptions,
-    private val retryDelays: List<Duration>,
     setup: ConversationSetup,
 ) : ModelConversation {
     // 뒤에 더하기만 한다. 모델은 자기가 생각한 것(thinking)을 받은 그대로 돌려받지 못하면 요청을 거절한다.
-    private val messages: MutableList<Message> = mutableListOf(SystemMessage(setup.instructions), UserMessage(setup.message))
+    // 답을 받은 뒤에 더한다. 받지 못해 다시 보낼 때 도구의 결과가 두 번 들어가지 않게 한다.
+    private var messages: List<Message> = listOf(SystemMessage(setup.instructions), UserMessage(setup.message))
 
     override fun send(results: List<ToolResult>, timeout: Duration): ModelReply {
-        if (results.isNotEmpty()) {
-            messages += ToolResponseMessage.builder().responses(results.map { ToolResponseMessage.ToolResponse(it.call.id, it.call.name, it.text) }).build()
-        }
-        val response: ChatResponse = call(Prompt(messages.toList(), options.mutate().timeout(timeout).build()), timeout)
+        val sent: List<Message> =
+            if (results.isEmpty()) messages
+            else messages + ToolResponseMessage.builder().responses(results.map { ToolResponseMessage.ToolResponse(it.call.id, it.call.name, it.text) }).build()
+        val response: ChatResponse = call(Prompt(sent, options.mutate().timeout(timeout).build()), timeout)
         val generation: Generation = response.result ?: return emptyAnswers.read(options.model)
         val reply: AssistantMessage = generation.output
-        messages += reply
+        messages = sent + reply
         return ModelReply(
             ending = when (generation.metadata.finishReasonCategory) {
                 FinishReasonCategory.TOOL_CALL -> ReplyEnding.TOOL_CALLS
@@ -108,9 +109,9 @@ private class SpringAiConversation(
         )
     }
 
-    // 다시 부르는 것까지 전체 시간을 지키려고 따로 띄워 기다린다.
+    // 전체 시간을 지키려고 따로 띄워 기다린다.
     private fun call(prompt: Prompt, timeout: Duration): ChatResponse {
-        val call = FutureTask { callWithRetry(prompt) }
+        val call = FutureTask { chatModel.call(prompt) }
         val thread: Thread = Thread.ofVirtual().name("anthropic-call").start(call)
         try {
             return call.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
@@ -124,26 +125,20 @@ private class SpringAiConversation(
         }
     }
 
-    // API가 오류로 답한 것만 다시 부른다. 답 없이 끊긴 요청은 token을 썼을 수 있어 다시 부르지 않는다.
-    private fun callWithRetry(prompt: Prompt): ChatResponse {
-        retryDelays.forEach { delay ->
-            try {
-                return chatModel.call(prompt)
-            } catch (e: AnthropicServiceException) {
-                if (e.statusCode() !in RETRYABLE && e.statusCode() < 500) throw e
-            }
-            Thread.sleep(delay)
-        }
-        return chatModel.call(prompt)
-    }
-
-    // API가 오류로 답한 요청에는 token을 받지 않는다. 답이 없으면 알 수 없다.
+    // API가 오류로 답한 요청에는 token을 받지 않는다. 답이 없으면 알 수 없어 다시 부르게 하지 않는다.
     private fun toCallException(e: Exception): ModelCallException = when (e) {
         is UnauthorizedException, is PermissionDeniedException -> ModelCallException("Anthropic API가 key를 거절했습니다. 자원의 credential을 확인해 주세요.", false, e)
-        is RateLimitException -> ModelCallException("Anthropic API의 사용 한도에 걸렸습니다.", false, e)
-        is AnthropicServiceException -> ModelCallException("Anthropic API가 요청을 처리하지 못했습니다(HTTP ${e.statusCode()}).", false, e)
+        is RateLimitException -> ModelBusyException("Anthropic API의 사용 한도에 걸렸습니다.", e.retryAfter, e)
+        is AnthropicServiceException -> "Anthropic API가 요청을 처리하지 못했습니다(HTTP ${e.statusCode()}).".let {
+            // 408은 요청이 늦게 도착한 것이다.
+            if (e.statusCode() == 408 || e.statusCode() >= 500) ModelBusyException(it, e.retryAfter, e) else ModelCallException(it, false, e)
+        }
         else -> ModelCallException("Anthropic API의 답을 받지 못했습니다.", true, e)
     }
+
+    // 초로 적은 것만 읽는다.
+    private val AnthropicServiceException.retryAfter: Duration?
+        get() = headers().values("retry-after").firstOrNull()?.toLongOrNull()?.takeIf { it in 1..MAX_RETRY_AFTER_SECONDS }?.let { Duration.ofSeconds(it) }
 
     // Spring AI의 promptTokens에는 cache를 읽고 쓴 것까지 들어 있다.
     private fun toUsage(usage: Usage): ModelUsage {
@@ -158,8 +153,8 @@ private class SpringAiConversation(
     }
 
     companion object {
-        // 500 아래에서 다시 부를 것. 요청이 늦게 도착했거나(408) 한도에 걸렸다(429).
-        private val RETRYABLE: Set<Int> = setOf(408, 429)
+        // 이보다 큰 수는 시간으로 읽지 않는다.
+        private const val MAX_RETRY_AFTER_SECONDS = 366 * 24 * 3600L
     }
 }
 

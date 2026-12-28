@@ -34,7 +34,7 @@ class ClaudeCliAgentRunner(
         val resource: AgentResource = job.assignment.reservation.resource
         val credential: String = credentials.get(resource)
         val sessionId: String = UUID.randomUUID().toString()
-        val output = ClaudeOutput(jsonMapper)
+        val output = ClaudeOutput(jsonMapper, job.onAction)
 
         val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(agent, resource, credential))
         val process: Process = running.process

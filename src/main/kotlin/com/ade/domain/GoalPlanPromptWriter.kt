@@ -1,15 +1,20 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
+import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.BaseCiRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskRepository
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 
-// Goal을 이슈로 나누는 agent의 prompt를 쓴다. 서버의 DB에 있는 것만 넣는다. GitHub의 이슈와 댓글은 저장소의 다른 구성원이 고칠 수 있어, 읽으면 그 사람이 일을 시킬 수 있다.
+// Goal을 이슈로 나누는 agent의 prompt를 쓴다. 서버의 DB에 있는 것과, 병합한 뒤 실패한 CI의 로그만 넣는다. GitHub의 이슈와 댓글은 저장소의 다른 구성원이 고칠 수 있어, 읽으면 그 사람이 일을 시킬 수 있다.
 @Component
 @ConditionalOnAppMode
+@ConditionalOnWorker
 class GoalPlanPromptWriter(
     private val goalRepository: GoalRepository,
     private val goalQuestions: GoalQuestions,
@@ -17,7 +22,11 @@ class GoalPlanPromptWriter(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val taskReader: TaskReader,
+    private val baseCiRepository: BaseCiRepository,
+    private val ciRuns: CiRuns,
 ) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     fun write(task: Task, attempt: TaskAttempt): String {
         val goal: Goal = task.goalId?.let { goalRepository.find(it) } ?: throw TaskPreparationException("이 작업의 Goal을 찾지 못했습니다.")
         val rounds: List<GoalRound> = goalRepository.findRounds(goal.id)
@@ -52,6 +61,7 @@ class GoalPlanPromptWriter(
         - 시키지 않은 일을 더하지 않는다. 지시가 말하지 않은 개선은 이슈로 만들지 않는다.
         - 이미 이 Goal에서 했거나, 다른 Goal이 맡은 일은 다시 만들지 않는다.
         - 하지 못한 이슈는 이유를 보고 더 작게, 또는 다르게 나눈다. 사람이 취소하거나 닫은 일은 다시 만들지 않는다. 그래도 필요하면 묻는다.
+        - 병합한 뒤 CI가 실패해 되돌린 일은, 실패한 까닭이 되풀이되지 않게 바꿔서만 다시 나눈다. 까닭을 모르거나 이 저장소의 코드로 없앨 수 없으면 묻는다. 그대로 다시 내면 또 되돌리게 된다.
 
         """.trimIndent()
 
@@ -149,12 +159,36 @@ class GoalPlanPromptWriter(
         appendLine("- 결과: ${label(issue.status)}")
         // 검증의 출력처럼 agent의 코드가 적은 글이 들 수 있다.
         issue.reason?.let { appendLine("- 까닭:\n\n${fenced(it)}\n") }
-        val worked: Task = issue.issue.number?.let { number -> taskRepository.findAll(task.repository, number).lastOrNull { it.kind == TaskKind.CHANGE } }
-            ?: issue.taskId?.let { taskRepository.find(it) } ?: return@buildString
+        val tasks: List<Task> = issue.issue.number?.let { number -> taskRepository.findAll(task.repository, number).filter { it.kind == TaskKind.CHANGE } }?.ifEmpty { null }
+            ?: listOfNotNull(issue.taskId?.let { taskRepository.find(it) })
+        val worked: Task = tasks.lastOrNull() ?: return@buildString
         worked.prUrl?.let { appendLine("- PR: $it (${label(pullRequestRepository.find(worked.id)?.state)})") }
+        // 되돌린 뒤에 같은 이슈를 다시 맡겼을 수 있다.
+        tasks.forEach { merged -> pullRequestRepository.find(merged.id)?.baseCi?.takeIf { it.status == AfterMerge.FAILED }?.let { appendBroken(merged, it) } }
         // 그 뒤에 CI를 고치거나 리뷰한 시도의 답에는 이슈의 일이 적혀 있지 않다.
         val response: String = taskReader.readHistory(worked.id).attempts.lastOrNull { it.status == AttemptStatus.SUCCEEDED && it.fixNumber == 0 }?.finalResponse ?: return@buildString
         appendLine("- 맡은 agent의 마지막 말:\n\n${fenced(cut(response))}")
+    }
+
+    // 되돌렸는지는 적어 두지 않는다. 사람이 다른 방법으로 고쳤을 수도 있어 코드를 보고 정하게 한다.
+    private fun StringBuilder.appendBroken(worked: Task, baseCi: BaseCi) {
+        val revert: String = autoMergeRepository.find(worked.id)?.revertUrl?.let { " 서버가 되돌리는 PR을 열었다($it)." }.orEmpty()
+        val now: String = if (baseCi.isRecovered) "그 뒤에 다시 통과했다." else "아직 다시 통과하지 않았다."
+        appendLine("- ${worked.prUrl}을 병합한 뒤 기준 branch의 CI가 실패했다.$revert $now 이 PR이 바꾼 것이 지금의 코드에 없으면 되돌린 것이다.")
+        readFailure(worked)?.let { appendLine("- 그때 CI가 실패한 까닭:\n\n${fenced(it)}\n") }
+    }
+
+    // 없어도 나눌 수 있다. 무엇 때문이든 읽지 못하면 없이 쓴다.
+    private fun readFailure(worked: Task): String? {
+        val commit: String = baseCiRepository.findCommit(worked.id) ?: return null
+        val jobs: List<FailedJob> = try {
+            ciRuns.findFailedPushJobs(worked.repository, worked.baseBranch, commit)
+        } catch (e: RuntimeException) {
+            rethrowIfInterrupted(e)
+            log.warn("병합한 뒤 실패한 CI의 로그를 읽지 못했다: task={}, {}", worked.id.value, e.message)
+            return null
+        }
+        return jobs.takeIf { it.isNotEmpty() }?.let { CheckOutput(FixCause.CiFailure.of(it).log).summary(MAX_QUOTE_LENGTH) }
     }
 
     private fun label(status: GoalIssueStatus): String = when (status) {
@@ -192,6 +226,6 @@ class GoalPlanPromptWriter(
         private const val MAX_QUOTE_LENGTH = 1500
 
         // 모두 채웠다고 하면서 이슈를 내면 답을 버린다(GoalPlanReader). CI는 요구 사항에 없어 이렇게 하지 않으면 낼 수 없다.
-        private const val FIX_CI = "마지막 물음은 서버가 확인한 것이고 지금도 맞다. 고치는 이슈를 낼 수 있게, 기준 branch의 CI가 통과하는 것을 `requirements`에 더해 바뀌지 않는 것까지 모두 다시 적고 채우지 못했다고 적는다. 왜 실패했는지는 여기에 없다. 맡은 agent가 검증 명령을 실행해 찾게 이슈에 적는다.\n"
+        private const val FIX_CI = "마지막 물음은 서버가 확인한 것이고 지금도 맞다. 고치는 이슈를 낼 수 있게, 기준 branch의 CI가 통과하는 것을 `requirements`에 더해 바뀌지 않는 것까지 모두 다시 적고 채우지 못했다고 적는다. 왜 실패했는지 아래에 적혀 있지 않으면, 맡은 agent가 검증 명령을 실행해 찾게 이슈에 적는다.\n"
     }
 }

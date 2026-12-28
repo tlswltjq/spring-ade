@@ -1,5 +1,6 @@
 package com.ade.api
 
+import com.ade.domain.AttemptActivity
 import com.ade.domain.AttemptRecord
 import com.ade.domain.FixCause
 import com.ade.domain.ModelUsage
@@ -30,6 +31,8 @@ class TaskDetailResponse(
     val autoMerge: AutoMergeStateResponse?,
     // 사람에게 물은 것. 물은 차례다.
     val inquiries: List<InquiryResponse>,
+    // 지금 도는 agent가 마지막으로 한 일. agent가 돌고 있지 않거나 아직 한 일이 없으면 null이다.
+    val activity: ActivityResponse?,
 ) {
     companion object {
         fun from(detail: TaskDetail) = TaskDetailResponse(
@@ -40,7 +43,23 @@ class TaskDetailResponse(
             detail.history.attempts.map { AttemptResponse.from(it) },
             detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.after?.name, it.revertUrl, it.revertFailure, it.updatedAt) },
             detail.history.inquiries.map { InquiryResponse.from(it) },
+            detail.activity?.let { ActivityResponse.from(it) },
         )
+    }
+}
+
+class ActivityResponse(
+    // READ, EDIT, WRITE, SEARCH, COMMAND, OTHER 가운데 하나.
+    val kind: String,
+    // 파일의 경로, 찾은 말, 명령. OTHER면 도구의 이름이다. 한 줄로 줄이고 비밀 값을 가린 것이다. 알 수 없으면 null이다.
+    val target: String?,
+    // 이 시도에서 지금까지 한 일의 수.
+    val count: Int,
+    // 그 일을 시작한 때.
+    val at: Instant,
+) {
+    companion object {
+        fun from(activity: AttemptActivity) = with(activity) { ActivityResponse(kind.name, target, count, at) }
     }
 }
 

@@ -37,6 +37,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
         else -> "취소한 작업을 다시 시도하거나 기다리는 작업도 취소해 주세요"
     }
     Turn.CONFIRM -> if (summary.turn.writable) "바꿀 것이 없었는지 확인해 주세요" else "프로젝트를 다시 쓸 수 있게 하거나 기다리는 작업을 취소해 주세요"
+    Turn.AGENT -> if (summary.missingAgent?.isAnalyst == true) "기본 에이전트를 바꾸거나 작업을 취소해 주세요" else "맡을 에이전트를 등록하거나 작업을 취소해 주세요"
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
@@ -65,6 +66,7 @@ fun sinceOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.RETRY -> "실패한 지"
     Turn.BLOCKS -> if (summary.pullRequest?.state == PullRequestState.CLOSED) "PR을 닫은 지" else if (summary.task.status == TaskStatus.FAILED) "실패한 지" else "취소한 지"
     Turn.CONFIRM -> "끝난 지"
+    Turn.AGENT -> "기다린 지"
     Turn.BROKEN -> "병합한 지"
     in Turn.REVIEWS -> "PR을 연 지"
     else -> "작업을 업데이트한 지"
@@ -99,6 +101,7 @@ private val Turn.reason: String
         Turn.RETRY -> "실패"
         Turn.BLOCKS -> "뒤 작업 막힘"
         Turn.CONFIRM -> "변경 없음 확인"
+        Turn.AGENT -> "에이전트 없음"
         Turn.CONFLICT -> "충돌"
         Turn.CI -> "CI"
         Turn.BASE -> "기준 브랜치 CI"
@@ -115,7 +118,7 @@ fun reassignOf(task: Task): String? = task.projectId?.takeIf { task.scope == nul
 
 // 작업 상세의 맨 위에서 할 일이 있는지부터 말한다.
 fun badgeOf(turn: Turn): Badge? = when (turn) {
-    // 차례만 기다리는지, 에이전트를 등록해야 하는지는 그 아래에서 말한다(WaitReader).
+    // 차례만 기다리는지, 자원이나 디스크를 기다리는지는 그 아래에서 말한다(WaitReader).
     Turn.QUEUE -> Badge("대기 중", "plain")
     Turn.GOAL -> Badge("목표가 맡고 있어 할 일이 없습니다", "plain")
     Turn.LIMIT -> Badge("목표를 기다리는 중", "plain")

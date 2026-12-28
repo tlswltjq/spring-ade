@@ -52,8 +52,15 @@ class AgentReader(
     fun findReviewer(task: Task): String? =
         if (task.fixNumber == 0) null else (taskFixRepository.findAll(task.id).find { it.number == task.fixNumber }?.cause as? FixCause.MergeReview)?.reviewer
 
-    // 그 일을 맡긴 에이전트가 등록되어 있고 작업용 실행기를 쓰는지. 도구 때문에 맡지 못하는 것도 등록은 되어 있다.
-    fun isRegistered(task: Task): Boolean = (findReviewer(task) ?: nameOf(task))?.let { findForTask(it) } != null
+    // 그 일을 맡긴 에이전트가 등록되어 있고 작업용 실행기를 쓰는지. TurnSql의 UNREGISTERED와 같아야 한다. 도구 때문에 맡지 못하는 것도 등록은 되어 있다.
+    fun isRegistered(task: Task): Boolean = findMissing(task) == null
+
+    // 그 일을 맡을 에이전트가 없으면 그 에이전트. 있으면(isRegistered) null이다.
+    fun findMissing(task: Task): MissingAgent? {
+        val name: String = findReviewer(task) ?: nameOf(task) ?: return MissingAgent(name = null, isAnalyst = false)
+        if (findForTask(name) != null) return null
+        return MissingAgent(name, isAnalyst = agentRepository.findLatest(name) != null)
+    }
 
     // 지금 하는 일이 코드를 고치는 일인지. 병합 전 리뷰와 Goal을 나누는 일은 읽기만 한다.
     fun needsCodeChange(task: Task): Boolean = task.kind == TaskKind.CHANGE && findReviewer(task) == null
@@ -79,3 +86,11 @@ class AgentReader(
         return agent
     }
 }
+
+// 작업을 맡을 수 없는, 맡기기로 한 에이전트.
+class MissingAgent(
+    // 기본 에이전트를 설정하지 않았으면 없다.
+    val name: String?,
+    // 등록했지만 분석만 하는 실행기를 쓴다. 실행기는 바꿀 수 없어, 같은 이름으로는 풀리지 않는다.
+    val isAnalyst: Boolean,
+)

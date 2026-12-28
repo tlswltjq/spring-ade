@@ -28,6 +28,7 @@ import com.ade.domain.RecoveryPolicy
 import com.ade.domain.RequestPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
+import com.ade.domain.ServerSecrets
 import com.ade.domain.SetupProfiles
 import com.ade.domain.StarterAgents
 import com.ade.domain.TargetRepository
@@ -116,6 +117,12 @@ class AdeConfiguration {
     @Bean
     fun resourceCredentials(properties: AdeProperties): ResourceCredentials =
         ResourceCredentials(properties.resources.associate { it.name to it.credential })
+
+    // 화면에 보여 줄 글에서 가릴 것. App이 받는 token은 바뀌므로 모양으로 찾는다.
+    @Bean
+    @ConditionalOnWorker
+    fun serverSecrets(properties: AdeProperties, credentials: ResourceCredentials): ServerSecrets =
+        ServerSecrets(credentials, listOfNotNull(properties.github.token, properties.app.clientSecret, properties.app.webhookSecret).filter { it.isNotBlank() })
 
     @Bean
     fun modelPrices(properties: AdeProperties): ModelPrices =

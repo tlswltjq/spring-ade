@@ -48,7 +48,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
     }
 
@@ -102,7 +102,12 @@ class TaskApiTest(
         jdbcClient.sql("update task_attempt set verified_at = '2026-01-01 00:02:00', changed_files = 3 where id = 'att_2'").update()
         jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', 'make a', 'PASSED', null), ('att_2', 1, 'auth', 'make b', 'FAILED', 'exit 1')").update()
 
-        val attempts: JsonNode = json.readTree(get("/tasks/$id").body()).get("attempts")
+        val detail: JsonNode = json.readTree(get("/tasks/$id").body())
+        // 도는 시도(att_2)의 것만 준다.
+        assertTrue(detail.get("activity").isNull)
+        jdbcClient.sql("insert into attempt_activity values ('att_1', 'READ', 'a.kt', 9, '2026-01-01 00:00:20'), ('att_2', 'COMMAND', './gradlew test', 3, '2026-01-01 00:01:30')").update()
+        assertEquals(json.readTree("""{"kind":"COMMAND","target":"./gradlew test","count":3,"at":"2026-01-01T00:01:30Z"}"""), json.readTree(get("/tasks/$id").body()).get("activity"))
+        val attempts: JsonNode = detail.get("attempts")
 
         assertEquals(
             json.readTree(
@@ -525,6 +530,13 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("이슈 번호를 소수로 적으면 400 ADE-900이고 작업을 만들지 않는다. 번호를 잘라 다른 이슈를 맡지 않는다")
+    fun rejectsFraction() {
+        listOf("1.9", "1.0", "\"1.9\"").forEach { assertProblem(post("""{"repo":"octo/sample","issue":$it}"""), 400, "ADE-900") }
+        assertEquals(0, count())
+    }
+
+    @Test
     @DisplayName("없는 작업을 조회하면 404 ADE-003이다")
     fun respondsNotFoundForUnknownTask() {
         assertProblem(get("/tasks/tsk_none"), 404, "ADE-003")
@@ -554,6 +566,7 @@ class TaskApiTest(
         putArray("attempts")
         putNull("autoMerge")
         putArray("inquiries")
+        putNull("activity")
     }
 
     private fun get(path: String): HttpResponse<String> = http.send(

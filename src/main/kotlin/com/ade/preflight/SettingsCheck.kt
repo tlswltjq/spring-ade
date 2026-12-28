@@ -3,6 +3,8 @@ package com.ade.preflight
 import com.ade.AdeConfiguration
 import com.ade.AdeProperties
 import com.ade.LoginConfiguration
+import com.ade.UnitlessSetting
+import com.ade.UnitlessSettings
 import com.ade.UnknownSettings
 import com.ade.domain.AdeMode
 import com.ade.domain.isReadableByOthers
@@ -17,10 +19,11 @@ class SettingsCheck(
     private val directory: Path,
 ) {
     private val properties: AdeProperties = settings.properties
+    private val unitless: List<UnitlessSetting> = UnitlessSettings.find(settings.environment)
 
     fun run(): List<Finding> {
         if (settings.problem != null) return listOf(settings.problem)
-        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + login() + others() + unknown()
+        val findings: List<Finding> = file() + worker() + repositories() + resources() + gitHub() + login() + others() + unitless.map { fail("${it.name}에 단위를 적지 않았습니다.", "숫자 뒤에 단위를 붙입니다. 예: ${it.example}") } + unknown()
         return findings.ifEmpty { listOf(ok(if (properties.mode == AdeMode.APP) "GitHub로 로그인, 자원 ${properties.resources.size}개" else "저장소 ${properties.repositories.size}개, 자원 ${properties.resources.size}개")) }
     }
 
@@ -82,7 +85,7 @@ class SettingsCheck(
     private fun others(): List<Finding> = listOfNotNull(
         problemOf { workspaceRoot(properties) }, problemOf { schedulerThreads(properties) }, problemOf { recoveryPolicy(properties) }, problemOf { fixPolicy(properties) }, problemOf { inquiryPolicy(properties) }, problemOf { taskBudgetPolicy(properties) }, problemOf { diskPolicy(properties) },
         problemOf { modelPrices(properties) }, problemOf { analysisLimits(properties) }, problemOf { anthropicConnection(properties) },
-    ).plus(INTERVALS.filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
+    ).plus((INTERVALS - unitless.map { it.name }.toSet()).filterNot(::isPositiveInterval).map { "${it}이 0보다 큰 시간이 아닙니다." }).map { fail(it, "ade-local.yml에서 그 설정을 고칩니다.") } +
         if (null in AdeConfiguration().defaultAgents(properties).repositoriesByTaskAgent) listOf(warn("ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.", "등록할 에이전트의 이름을 적습니다.")) else emptyList()
 
     // 적지 않았으면 기본값을 쓴다. 이 설정들은 AdeProperties에 없고, 서버가 읽는 방법이 달라 받는 모양도 다르다. 1m30s는 @Scheduled로 읽는 것만 받는다.

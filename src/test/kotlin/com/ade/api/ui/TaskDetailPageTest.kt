@@ -34,7 +34,7 @@ class TaskDetailPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title")
+        listOf("attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title")
             .forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
@@ -122,6 +122,33 @@ class TaskDetailPageTest(
         jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
         attempt("att_3", 3, "RUNNING")
         assertEquals("토큰 1,000 , 예상 $1.50 실행 중인 것은 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("토큰 1"))
+    }
+
+    @Test
+    @DisplayName("agent가 도는 동안 마지막으로 한 일과 그때를 보여 준다. 오래 조용하면 언제부터인지 보이고, 끝난 시도의 것은 보이지 않는다. 명령에 든 HTML은 글자다")
+    fun showsActivity() {
+        insert("tsk_1", 1, "RUNNING")
+        attempt("att_1", 1, "RUNNING")
+        assertFalse("마지막으로 한 일" in client.get("/ui/tasks/tsk_1").text)
+
+        activity("att_1", "READ", "src/Login.kt", count = 37, secondsAgo = 20)
+        val recent: Page = client.get("/ui/tasks/tsk_1")
+        assertTrue(Regex("마지막으로 한 일: src/Login.kt 읽기, 2\\d초 전 \\(지금까지 37번\\)").matches(recent.line("마지막으로")), recent.line("마지막으로"))
+        // 제목이나 badge가 아니라야, 화면을 새로 고치지 않고 쉬는 동안 바뀌었다고 알리지 않는다(refresh.js).
+        assertFalse(Regex("<(h1|h2|legend|button)[^>]*>[^<]*Login\\.kt|badge[^>]*>[^<]*Login\\.kt").containsMatchIn(recent.html))
+
+        activity("att_1", "COMMAND", "echo <script>alert(1)</script> & ./gradlew test", count = 38, secondsAgo = 185)
+        val quiet: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("마지막으로 한 일: echo <script>alert(1)</script> & ./gradlew test 실행, 3분 전 (지금까지 38번)", quiet.line("마지막으로"))
+        assertFalse("<script>alert" in quiet.html || "멈췄" in quiet.text)
+        activity("att_1", "OTHER", "WebFetch", count = 39, secondsAgo = 7200)
+        assertEquals("마지막으로 한 일: WebFetch 사용, 2시간 전 (지금까지 39번)", client.get("/ui/tasks/tsk_1").line("마지막으로"))
+        activity("att_1", "READ", null, count = 40, secondsAgo = 0)
+        assertTrue("마지막으로 한 일: 읽기, " in client.get("/ui/tasks/tsk_1").text)
+
+        // agent는 끝났고 서버가 검증하고 있다.
+        jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
+        assertFalse("마지막으로 한 일" in client.get("/ui/tasks/tsk_1").text)
     }
 
     @Test
@@ -433,6 +460,11 @@ class TaskDetailPageTest(
                 "values (:id, 'octo/sample', :issue, '', 'kotlin-backend', 'develop', :status, :reason, utc_timestamp(6), utc_timestamp(6))",
         ).param("id", id).param("issue", issue).param("status", status).param("reason", failureReason).update()
         if (after != null) jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(id, after).update()
+    }
+
+    private fun activity(attempt: String, kind: String, target: String?, count: Int, secondsAgo: Int) {
+        jdbcClient.sql("replace into attempt_activity (attempt_id, kind, target, action_count, acted_at) values (:attempt, :kind, :target, :count, utc_timestamp(6) - interval :ago second)")
+            .param("attempt", attempt).param("kind", kind).param("target", target).param("count", count).param("ago", secondsAgo).update()
     }
 
     // 한 시간 전에 시작해 1분 동안 실행했다.

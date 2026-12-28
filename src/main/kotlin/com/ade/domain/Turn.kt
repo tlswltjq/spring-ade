@@ -32,6 +32,9 @@ enum class Turn(val mover: Mover) {
     // 바꾼 것 없이 끝났는데 바꿀 것이 없었는지 확인하지 못했고, 이것을 기다리는 작업이 있다. 보고 끝난 것으로 하면 이어 간다.
     CONFIRM(Mover.PERSON),
 
+    // 맡을 에이전트가 등록되어 있지 않아 시작하지 못한다. 등록하거나 취소한다.
+    AGENT(Mover.PERSON),
+
     // 열린 PR이 기준 branch와 충돌했고 ADE가 스스로 풀지 않는다.
     CONFLICT(Mover.PERSON),
 
@@ -87,7 +90,7 @@ enum class Turn(val mover: Mover) {
     val isWorking: Boolean get() = mover == Mover.ADE && !isWaiting
 
     companion object {
-        val TASKS: List<Turn> = listOf(RETRY, BLOCKS, CONFIRM)
+        val TASKS: List<Turn> = listOf(RETRY, BLOCKS, CONFIRM, AGENT)
 
         // 사람이 PR을 볼 차례.
         val REVIEWS: List<Turn> = entries.filter { it.mover == Mover.PERSON } - TASKS - ANSWER

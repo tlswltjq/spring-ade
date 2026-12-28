@@ -27,6 +27,7 @@ class AttemptRunner(
     private val pullRequestLinker: PullRequestLinker,
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
+    private val activityRecorder: ActivityRecorder,
     private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -112,7 +113,7 @@ class AttemptRunner(
                 CANCELED_BEFORE_START
             } else {
                 agentStarted = true
-                agentRunner.run(job)
+                activityRecorder.open(claimed.attempt.id).use { agentRunner.run(job.reporting(it::add)) }
             }
         } catch (e: FixDroppedException) {
             throw e

@@ -50,6 +50,10 @@ class ResourceChooserTest {
         assertEquals("a", choose(SelectionMode.FIXED, state("a", ResourceType.ANTHROPIC_API_KEY, spent = "94")))
         assertEquals("- a:BUDGET", choose(SelectionMode.FIXED, state("a", ResourceType.ANTHROPIC_API_KEY, spent = "94.01", running = 1)))
         assertEquals("- a:QUOTA:${hours(5)}", choose(SelectionMode.FIXED, state("a", quotas = listOf(quota(0.95, hours(5))), running = 1)))
+        // 맡아 둔 금액이 돌아와도 모자라면 다 쓴 것이다. 기다리라고 하지 않는다.
+        assertEquals("a", choose(SelectionMode.FIXED, state("a", ResourceType.ANTHROPIC_API_KEY, spent = "88", reserved = "6")))
+        assertEquals("- a:RESERVED", choose(SelectionMode.FIXED, state("a", ResourceType.ANTHROPIC_API_KEY, spent = "94", reserved = "0.01", running = 1)))
+        assertEquals("- a:BUDGET", choose(SelectionMode.FIXED, state("a", ResourceType.ANTHROPIC_API_KEY, spent = "94.01", reserved = "3", running = 1)))
     }
 
     @Test
@@ -97,13 +101,14 @@ class ResourceChooserTest {
         type: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION,
         expiresAt: Instant? = null,
         spent: String = "0",
+        reserved: String = "0",
         running: Int = 0,
         quotas: List<LastQuota> = emptyList(),
         maxUtilization: Double = 0.9,
         lastLimit: LastLimit? = null,
     ) = ResourceState(
         AgentResource(name, type, 1, expiresAt, BigDecimal(100).takeIf { type.billing == BillingType.API_KEY }, maxUtilization),
-        ResourceUsage(running, BigDecimal.ZERO, spent.toBigDecimal()),
+        ResourceUsage(running, reserved.toBigDecimal(), spent.toBigDecimal()),
         quotas,
         lastLimit,
     )

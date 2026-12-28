@@ -37,7 +37,7 @@ class CodexCliAgentRunner(
         // 사람이 취소했거나, 세션이 더 실행하면 안 된다고 보았을 때 온다.
         val stop = CancelSignal()
         job.cancel.received.thenRun(stop::send)
-        val session = CodexSession(running.process.outputStream, jsonMapper, agent.model, price, agent.budgetUsd, promptWithRole(job), onViolation = stop::send)
+        val session = CodexSession(running.process.outputStream, jsonMapper, agent.model, price, agent.budgetUsd, promptWithRole(job), onViolation = stop::send, onAction = job.onAction)
         val streams = AgentStreams(running.process, credentials, session::accept)
         // 시간 안에 스스로 끝났는지.
         val finished: Boolean = running.use {

@@ -15,8 +15,17 @@ class GoalQuestions(
     // 부르는 쪽의 트랜잭션 안에서 부른다.
     fun ask(goal: Goal, ask: GoalAsk) {
         val project: Project = checkNotNull(projectRepository.find(goal.projectId))
-        inquiryDesk.ask(InquiryDraft(subject(goal.id), project.ref, goal.issue.number, InquiryContent.of(ask.question, ask.background, ask.options, ask.recommended, ask.reason)))
+        inquiryDesk.ask(InquiryDraft(subject(goal.id), project.ref, goal.issue.number, contentOf(ask)))
     }
+
+    // 답을 기다리는 같은 질문의 배경과 추천을 지금의 것으로 고친다. 그사이 답이 왔으면 그대로 둔다. GitHub에 단 댓글은 고치지 않는다.
+    fun refresh(id: GoalId, ask: GoalAsk) {
+        val content: InquiryContent = contentOf(ask)
+        inquiryDesk.findAll(subject(id)).lastOrNull()?.takeIf { it.status == InquiryStatus.OPEN && it.content.question == content.question && it.content.options == content.options }
+            ?.let { inquiryDesk.refresh(it, content) }
+    }
+
+    private fun contentOf(ask: GoalAsk): InquiryContent = InquiryContent.of(ask.question, ask.background, ask.options, ask.recommended, ask.reason)
 
     // 물은 차례대로다.
     fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, chosenOf(it)) }
@@ -38,8 +47,8 @@ class GoalAsk(
     val background: String,
     // 2개부터 4개까지.
     val options: List<String>,
-    // 추천하는 선택지. 1부터 센다.
-    val recommended: Int,
+    // 추천하는 선택지. 1부터 센다. 고르기 전에 할 것이 있으면 없다.
+    val recommended: Int?,
     val reason: String,
 )
 

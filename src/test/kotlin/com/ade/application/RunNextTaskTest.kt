@@ -742,6 +742,46 @@ class RunNextTaskTest(
     }
 
     @Test
+    @DisplayName("기다리는 이유는 실제로 꺼낼 때처럼 작업에 남은 금액까지 줄인 상한으로 본다. 에이전트의 상한이 커도 바로 실행되는 작업을 예산이 모자라다고 하지 않는다")
+    fun tellsWaitWithReducedBudget() {
+        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key", budgetUsd = BigDecimal(20)))
+        listOf("tsk_0" to "FAILED", "tsk_1" to "QUEUED").forEachIndexed { index, (id, status) -> insertTask(id, issue = index + 1, status = status) }
+        jdbcClient.sql("update task set agent_name = 'api'").update()
+        insertAttempt("att_0", "tsk_0", number = 1, status = "FAILED")
+        fun charge(usd: String) = jdbcClient.sql("update task_attempt set resource_name = 'anthropic-key', charged_usd = ? where id = 'att_0'").param(BigDecimal(usd)).update()
+        fun wait(): String? = getTask.execute(TaskId("tsk_1")).wait?.resources?.joinToString { "${it.resource.name} ${it.reason}" }
+
+        // 예산은 100달러다. 작업의 상한이 5달러라 6달러만 예약한다.
+        charge("80")
+        assertNull(wait())
+        charge("95")
+        assertEquals("anthropic-key BUDGET", wait())
+        assertNull(taskClaimer.claim())
+
+        // 앞에서 3달러를 써 2달러만 더 쓴다.
+        insertAttempt("att_1", "tsk_1", number = 1, status = "FAILED")
+        jdbcClient.sql("insert into task_attempt_usage values ('att_1', 'm', 1, 1, 0, 0, 3)").update()
+        assertNull(wait())
+        assertEquals(0, BigDecimal("2.4").compareTo(checkNotNull(taskClaimer.claim()?.assignment?.reservation?.usd)))
+    }
+
+    @Test
+    @DisplayName("등록한 뒤에 자원의 예산이 에이전트의 상한보다 작아져도, 줄인 상한으로 쓸 수 있는 자원이면 그 자원이 비기를 기다린다고 말한다")
+    fun tellsWaitOfSmallResource() {
+        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'api'").update()
+        insertTask("tsk_0", issue = 1, status = "FAILED")
+        insertTask("tsk_1", issue = 2)
+        jdbcClient.sql("update task set agent_name = 'api'").update()
+        insertAttempt("att_0", "tsk_0", number = 1, status = "FAILED")
+        jdbcClient.sql("update task_attempt set resource_name = 'anthropic-key', charged_usd = 95").update()
+
+        assertEquals(listOf("BUDGET"), getTask.execute(TaskId("tsk_1")).wait?.resources?.map { it.reason.name })
+        assertNull(taskClaimer.claim())
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+    }
+
+    @Test
     @DisplayName("앞의 실행이 아직 끝나지 않은 작업은 다시 맡겨도 그 실행이 끝난 뒤에 꺼낸다")
     fun waitsForPreviousRunOfTask() {
         insertTask("tsk_1")

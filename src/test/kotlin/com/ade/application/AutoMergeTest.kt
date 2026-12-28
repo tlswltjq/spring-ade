@@ -62,6 +62,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 // 연 PR을 규칙에 따라 리뷰하고 병합하는 일. agent와 GitHub는 가짜다.
 @Tag("db")
@@ -95,6 +96,7 @@ class AutoMergeTest(
     @param:Autowired private val pauseProject: PauseProject,
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
     private val viewer: Viewer = testProjects.viewer()
 
@@ -714,6 +716,13 @@ class AutoMergeTest(
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted)
         assertEquals(pullRequests.opened[branch], getTask.execute(broken, viewer).autoMerge?.revertUrl)
         assertEquals(1, comments.written.count { "자동 병합을 멈췄다" in it && pullRequests.opened.getValue(branch) in it })
+        val number: String = pullRequests.opened.getValue(branch).substringAfterLast('/')
+        assertEquals("false ${policy.haltedReason} 되돌리는 PR: #$number", getAutoMerge.execute(viewer, project.id).let { "${it.enabled} ${it.haltedReason}" })
+        // 잇달아 병합한 것이 함께 실패했으면 PR을 모두 적는다.
+        jdbcClient.sql("update auto_merge set revert_url = null, next_check_at = updated_at where task_id = ?").param(broken.value).update()
+        jdbcClient.sql("update project_auto_merge set halted_reason = replace(halted_reason, '#$number', '#990')").update()
+        track()
+        assertEquals("${policy.haltedReason} 되돌리는 PR: #990, #$number", getAutoMerge.execute(viewer, project.id).haltedReason)
         assertEquals(1, pullRequests.merged.size)
         assertEquals(listOf("AUTO_MERGE_HALTED"), rows("select action from project_audit where project_id = '${project.id.value}' and action = 'AUTO_MERGE_HALTED'"))
         val results: AutoMergeResults = getAutoMergeResults.execute(viewer, project.id)
@@ -730,6 +739,30 @@ class AutoMergeTest(
         track()
         // 가짜 GitHub는 늘 같은 commit으로 병합한다. 켠 뒤에는 다음 PR을 병합한다.
         assertEquals(2, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("되돌리는 PR을 적는 사이에 사람이 저장한 규칙을 옛것으로 덮지 않는다")
+    fun keepsPolicySavedDuringRevert() {
+        val project: Project = turnOn()
+        merge(project, issue = 1)
+        // 멈추기는 했지만 되돌리는 PR을 연 답을 받지 못했다.
+        pullRequests.losesAnswer = true
+        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
+        track(0)
+        pullRequests.losesAnswer = false
+        jdbcClient.sql("update auto_merge set next_check_at = updated_at").update()
+        val watching = Thread { trackPullRequests.execute() }
+        transactionTemplate.executeWithoutResult {
+            jdbcClient.sql("select id from project where id = ? for update").param(project.id.value).query(String::class.java).single()
+            watching.start()
+            // 규칙을 고치려고 기다릴 때까지.
+            watching.join(1500)
+            jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null, max_files = 7 where project_id = ?").param(project.id.value).update()
+        }
+        watching.join()
+        assertEquals("true null 7", getAutoMerge.execute(viewer, project.id).let { "${it.enabled} ${it.haltedReason} ${it.maxFiles}" })
+        assertEquals(1, pullRequests.opened.size)
     }
 
     @Test
