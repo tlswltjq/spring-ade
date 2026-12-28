@@ -315,7 +315,7 @@ flowchart TD
 
 - **다음 걸음은 DB와 GitHub만 보고 고른다.** 어디까지 했는지 memory에 두지 않는다. 서버가 언제 멈춰도 다시 켜면 같은 걸음을 고르고, 걸음마다 Goal을 잠그고 상태와 바퀴가 그대로인지 다시 본 뒤 저장한다.
 - **이슈는 만들기 전에 적는다.** `issue_requested_at`을 적고 만들라고 하고, 답을 받으면 번호를 적는다. 때만 있고 번호가 없으면 만들어졌는지 모르는 것이다. 2분을 기다려 본문의 보이지 않는 표시로 찾고, 없을 때만 다시 만든다. 방금 만든 이슈는 GitHub의 목록에 늦게 나온다.
-- **사람이 쓴 이슈에서 시작한 Goal은 하는 동안만 그 이슈를 가진다.** `goal.issue_adopted`가 켜진 Goal은 끝나거나 멈추면 이슈를 놓아(`GoalRepository.OWNS_ISSUE`) 다시 작업이나 Goal을 시작할 수 있다. 서버가 만든 이슈가 아니라 멈췄을 때 닫지 않는다. 겹치는 일이 있는지는 `TaskSubmitter`와 같은 자리(`projectGate.lockSubmissions`)를 잠그고 본다.
+- **사람이 쓴 이슈에서 시작한 Goal은 하는 동안만 그 이슈를 가진다.** `goal.issue_adopted`가 켜진 Goal은 끝나거나 멈추면 이슈를 놓아(`GoalRepository.OWNS_ISSUE`) 다시 작업이나 Goal을 시작할 수 있다. 서버가 만든 이슈가 아니라 멈췄을 때 닫지 않는다. 겹치는 일이 있는지는 `TaskSubmitter`와 같은 자리(`projectGate.lockSubmissions`)를 잠그고 본다. 기다린 뒤에 앞의 접수가 저장한 것이 보이려면 트랜잭션이 READ COMMITTED여야 한다. 이슈에 일을 접수하는 곳(`TaskSubmitter`, `AnalysisSubmitter`, `TaskRetrier`, `GoalStarter`)은 모두 그렇다. 끝난 뒤에 그 이슈에 새로 맡긴 일이 있으면 이슈를 닫지 않는다(`GoalRepository.isIssueReused`).
 - **지시는 시작할 때 읽은 이슈를 서버에 적은 것이다.** 사람이 읽지 않고 병합하는 일이라, 그 뒤에 고친 본문은 보지 않고 `GoalReviser`로만 바꾼다. 같은 까닭으로 운영자가 쓴 이슈와 댓글만 넣는다.
 - **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.

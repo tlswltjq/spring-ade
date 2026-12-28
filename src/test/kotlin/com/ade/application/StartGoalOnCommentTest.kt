@@ -14,6 +14,7 @@ import com.ade.domain.Goal
 import com.ade.domain.GoalCleaner
 import com.ade.domain.GoalFinisher
 import com.ade.domain.GoalIssueException
+import com.ade.domain.GoalIssueStarter
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComment
@@ -25,14 +26,18 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.Reply
 import com.ade.domain.Task
+import com.ade.domain.TargetRepository
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
+import com.ade.domain.title
 import com.ade.storage.GoalRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -65,6 +70,7 @@ class StartGoalOnCommentTest(
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val analysisSubmitter: AnalysisSubmitter,
+    @param:Autowired private val goalIssueStarter: GoalIssueStarter,
     @param:Autowired private val goalCleaner: GoalCleaner,
     @param:Autowired private val goalFinisher: GoalFinisher,
     @param:Autowired private val goalRepository: GoalRepository,
@@ -169,7 +175,7 @@ class StartGoalOnCommentTest(
         assertEquals("STOPPED", goalRepository.find(first.id)?.status?.name)
         assertEquals(emptyList<Int>(), fakes.closed)
         assertEquals(emptyList<String>(), goalRepository.findToClean(Instant.EPOCH).map { it.id.value })
-        assertEquals(1, replies(30).count { "이 이슈는 열어 둔다" in it })
+        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it })
         assertEquals(1, replies(30).count { "이미 끝났거나 멈춘 목표다. 다시 하려면" in it })
         assertEquals(emptyList<String>(), rows("select id from task"))
         assertNull(goalRepository.findByIssue(project.id, 30))
@@ -254,6 +260,107 @@ class StartGoalOnCommentTest(
         assertEquals(listOf(30), goals().map { it.issue.number })
     }
 
+    @Test
+    @DisplayName("작업을 접수하는 사이에 시작하면 기다렸다가 거절한다. 시작하는 사이에 분석을 접수하거나 작업을 다시 시켜도 그렇다")
+    fun takesTurns() {
+        post(30, "/ade 목표")
+        val order = TaskOrder(projectCatalog.getReady(project.ref), 30, null, null, AUTHOR, after = null)
+        val starting: CompletableFuture<*> = meanwhile { run -> taskSubmitter.submit(order, after = { run { submitIssueRequests.execute() } }) }
+        starting.join()
+        assertEquals("0 1", "${goals().size} ${rows("select id from task").size}")
+        assertTrue("끝나지 않은 작업" in replies(30).single(), "${replies(30)}")
+
+        val old: Task = submit(31)
+        jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(old.id.value).update()
+        listOf<() -> Unit>({ analysisSubmitter.submit(projectCatalog.getReady(project.ref), 31, "analyst") }, { retryTask.execute(old.id, viewer) }).forEach { other ->
+            val repository: TargetRepository = projectCatalog.getReady(project.ref)
+            val waiting: CompletableFuture<*> = meanwhile { run -> goalIssueStarter.start(repository, posted(31, "/ade 목표"), after = { run(other) }) }
+            assertEquals(GoalIssueException::class.java, assertThrows<CompletionException> { waiting.join() }.cause?.javaClass)
+            assertEquals("1 CANCELED 0", "${goals().size} ${rows("select status from task where issue_number = 31").single()} ${rows("select id from analysis").size}")
+            testGoals.clean()
+        }
+    }
+
+    @Test
+    @DisplayName("그 이슈에서 시작한 목표가 이미 있으면 다른 댓글로 둘을 시작하지 않는다")
+    fun startsOnlyOne() {
+        val repository: TargetRepository = projectCatalog.getReady(project.ref)
+        goalIssueStarter.start(repository, posted(30, "/ade 목표", id = 1), after = {})
+        assertThrows<GoalIssueException> { goalIssueStarter.start(repository, posted(30, "/ade 목표", id = 2), after = {}) }
+        assertEquals(1, goals().size)
+    }
+
+    @Test
+    @DisplayName("이슈를 읽지 못해 시작을 미뤘으면 같은 이슈에 뒤이어 쓴 것도 미룬다. 바꿀 지시가 작업이 되지 않는다")
+    fun postpones() {
+        issues.issue = { if (it == 30) throw TaskPreparationException("닿지 않는다") else issue(it) }
+        post(30, "/ade 목표")
+        post(30, "/ade 결제는 건드리지 않는다", id = 2)
+        post(31, "/ade 목표")
+        submitIssueRequests.execute()
+        assertEquals("[31] 0", "${goals().map { it.issue.number }} ${rows("select id from task").size}")
+
+        issues.issue = { issue(it) }
+        submitIssueRequests.execute()
+        assertEquals("[30, 31] 0 [결제는 건드리지 않는다]", "${goals().mapNotNull { it.issue.number }.sorted()} ${rows("select id from task").size} ${rows("select text from goal_instruction")}")
+    }
+
+    @Test
+    @DisplayName("끝난 뒤에 그 이슈에 새로 맡긴 일이 있으면 이슈를 닫지 않는다. 새로 시작했다가 멈춘 목표여도 그렇다. 남은 작업이 있는데 멈추라고 하면 그 작업을 알린다")
+    fun keepsReusedIssue() {
+        finish(begin(30))
+        post(30, "/ade 하나만 더 고친다", id = 2)
+        post(30, "/ade 중지", id = 3)
+        finish(begin(31))
+        post(31, "/ade 목표", id = 2)
+        post(31, "/ade 중지", id = 3)
+        submitIssueRequests.execute()
+        goalCleaner.cleanAll()
+
+        assertEquals(emptyList<Int>(), fakes.closed)
+        val task: String = rows("select id from task where kind = 'CHANGE'").single()
+        assertEquals(1, replies(30).count { "따로 맡긴 일은 멈추지 않았다: 끝나지 않은 작업 `$task`" in it }, "${replies(30)}")
+        assertEquals(1, replies(31).count { "이 이슈는 닫지 않는다" in it })
+    }
+
+    @Test
+    @DisplayName("제목은 주석처럼 생겨도 뺀 것 없이 넣는다. 앞의 댓글을 고쳐 시켰으면 고친 때까지 쓴 것을 넣는다. 빈 이슈면 까닭을 답한다")
+    fun readsIssue() {
+        issues.issue = {
+            when (it) {
+                30 -> issue(it, title = "<!-- TODO 주석을 모두 지운다", body = "본문", comments = listOf(comment("고치기 전에 쓴 글", minute = 7), comment("그 뒤에 쓴 글", minute = 9)))
+                else -> issue(it, title = " ", body = "<!-- 숨긴 글 -->")
+            }
+        }
+        comments.posted += posted(30, "/ade 목표").let { PostedComment(it.issueNumber, it.isPullRequest, it.remark, updatedAt = at(8)) }
+        post(31, "/ade 목표")
+        submitIssueRequests.execute()
+
+        val goal: Goal = goals().single()
+        assertEquals("<\u200B!-- TODO 주석을 모두 지운다\n\n본문\n\n고치기 전에 쓴 글", goal.instruction)
+        assertEquals("<\u200B!-- TODO 주석을 모두 지운다", goal.title)
+        assertTrue("이슈가 비어 있어" in replies(31).single(), "${replies(31)}")
+    }
+
+    // work가 자기 트랜잭션 안에서 run을 부르면, 다른 thread에서 시작하게 하고 잠금을 기다리는 것까지 본 뒤에 work를 끝낸다.
+    private fun meanwhile(work: (run: (() -> Unit) -> Unit) -> Unit): CompletableFuture<*> {
+        var other: CompletableFuture<*>? = null
+        work { task ->
+            other = CompletableFuture.runAsync(task)
+            waitForLockWait()
+        }
+        return checkNotNull(other)
+    }
+
+    // 접수를 차례로 하는 잠금(ProjectRepository.lockSubmissions)을 기다리는 연결이 생길 때까지 기다린다.
+    private fun waitForLockWait() {
+        val deadline: Instant = Instant.now().plusSeconds(10)
+        while (jdbcClient.sql("select count(*) from information_schema.processlist where id <> connection_id() and info like 'select r.id from project p %for update of r'").query(Int::class.java).single() == 0) {
+            assertTrue(Instant.now().isBefore(deadline), "잠금을 기다리지 않는다")
+            Thread.sleep(20)
+        }
+    }
+
     private fun setGitHubId(id: Long) = jdbcClient.sql("update ade_user set github_user_id = ? where id = ?").params(id, viewer.userId.value).update()
 
     private fun begin(number: Int): Goal {
@@ -279,8 +386,11 @@ class StartGoalOnCommentTest(
     private fun comment(body: String, minute: Long, author: Long = 7) = IssueComment(body, IssueAuthor("octo", "OWNER", author), at(minute))
 
     private fun post(issue: Int, body: String, id: Int = 1, author: Long = 7) {
-        comments.posted += PostedComment(issue, isPullRequest = false, Remark("https://github.com/octo/x/issues/$issue#issuecomment-$issue$id", IssueAuthor("octo", "OWNER", author), body, at(5)), at(5))
+        comments.posted += posted(issue, body, id, author)
     }
+
+    private fun posted(issue: Int, body: String, id: Int = 1, author: Long = 7) =
+        PostedComment(issue, isPullRequest = false, Remark("https://github.com/octo/x/issues/$issue#issuecomment-$issue$id", IssueAuthor("octo", "OWNER", author), body, at(5)), at(5))
 
     private fun at(minute: Long): Instant = Instant.parse("2026-01-01T00:00:00Z").plusSeconds(minute * 60)
 

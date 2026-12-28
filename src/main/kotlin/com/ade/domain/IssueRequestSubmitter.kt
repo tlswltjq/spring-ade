@@ -68,7 +68,8 @@ class IssueRequestSubmitter(
         val failed: MutableSet<Int> = mutableSetOf()
         priorFirst(comments.filter { isNewRequest(repository, it, watch) }).forEach {
             // 먼저 끝나야 할 이슈를 아직 접수하지 못했으면 이것도 미룬다. 기다릴 작업이 없다고 거절하지 않는다.
-            val postponed: Boolean = it.remark.priorNumbers.any { number -> number in failed }
+            // 같은 이슈의 앞 댓글을 하지 못했어도 미룬다. 목표를 시작하지 못한 채로 하면 바꿀 지시가 작업이 되고, 앞의 "/ade 중지"를 나중에 하면 그 뒤에 시작한 목표를 멈춘다.
+            val postponed: Boolean = it.issueNumber in failed || it.remark.priorNumbers.any { number -> number in failed }
             if (postponed || !submitSafely(repository, it)) failed += it.issueNumber
         }
         val last: Instant? = comments.maxOfOrNull { it.updatedAt }
@@ -168,7 +169,7 @@ class IssueRequestSubmitter(
             // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다. 순서나 "별도 작업"을 적었으면 답이 아니다.
             open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
             goal != null -> return revise(repository, comment, goal)
-            else -> goalCommander.ifAvailable?.refuseLateStop(repository.ref, comment.issueNumber, comment.remark) ?: submitTask(repository, comment)
+            else -> refuseLateStop(repository, comment) ?: submitTask(repository, comment)
         } ?: return
         record(repository, comment) { issueReporter.refused(repository.ref, comment, refusal) }
     }
@@ -178,6 +179,13 @@ class IssueRequestSubmitter(
     private fun stop(repository: TargetRepository, comment: PostedComment, goal: Goal) {
         val refusal: String? = goalCommander.getObject().stop(goal)
         record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: if (goal.isIssueAdopted) "$STOPPED $RESTARTABLE" else STOPPED) }
+    }
+
+    // 멈출 Goal이 없는데 멈추라고 했으면 답할 말. 그 이슈에 남은 일이 있으면 그것을 멈췄다고 읽지 않게 알린다.
+    private fun refuseLateStop(repository: TargetRepository, comment: PostedComment): String? {
+        val refusal: String = goalCommander.ifAvailable?.refuseLateStop(repository.ref, comment.issueNumber, comment.remark) ?: return null
+        val open: List<WorkOverlap> = workOverlaps.findOpen(repository.ref, comment.issueNumber)
+        return if (open.isEmpty()) refusal else "$refusal 이 이슈에 따로 맡긴 일은 멈추지 않았다: ${describe(open)}. 그만두려면 ADE의 화면에서 취소한다."
     }
 
     // 받았으면 GoalReviser가 답까지 적는다.
@@ -194,7 +202,9 @@ class IssueRequestSubmitter(
         })
     } catch (e: WorkOverlapException) {
         if (!rechecked && recheckAll(e.overlaps)) startGoal(repository, comment, rechecked = true)
-        else "이 이슈에 이미 맡긴 일이 있다: ${describe(e.overlaps)}. 그 일을 끝내거나 그만둔 뒤에 `/ade 목표`라고 새로 쓴다."
+        else "이 이슈에 이미 맡긴 일이 있다: ${describe(e.overlaps)}.${choiceOf(e.overlaps)} 그 일을 끝내거나 그만둔 뒤에 `/ade 목표`라고 새로 쓴다."
+    } catch (_: GoalIssueException) {
+        GOAL_ACTIVE
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. rechecked는 열린 PR 때문에 맡지 못해 그 PR을 다시 읽은 뒤라는 뜻이다.
@@ -258,9 +268,10 @@ class IssueRequestSubmitter(
     // 고치려던 것이면 PR에, 따로 맡기려던 것이면 다시 쓰는 법을 함께 알린다.
     private fun refusalOf(overlaps: List<WorkOverlap>): String {
         val fix: String = if (overlaps.any { it.kind == OverlapKind.PULL_REQUEST }) " 그 PR을 고치려면 PR에 `/ade`로 시작하는 댓글을 쓴다." else ""
-        val choice: String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " 제안은 ADE의 화면에서 모두 맡기거나 버리면 더 막지 않는다." else ""
-        return "이 이슈에 이미 맡긴 일이 있다: ${describe(overlaps)}.$fix$choice 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
+        return "이 이슈에 이미 맡긴 일이 있다: ${describe(overlaps)}.$fix${choiceOf(overlaps)} 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
     }
+
+    private fun choiceOf(overlaps: List<WorkOverlap>): String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " 제안은 ADE의 화면에서 모두 맡기거나 버리면 더 막지 않는다." else ""
 
     private fun describe(overlaps: List<WorkOverlap>): String = overlaps.joinToString {
         when (it.kind) {
@@ -306,7 +317,7 @@ class IssueRequestSubmitter(
 
         private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 목표의 지시를 바꾸려면 `/ade ` 뒤에 바꿀 것만 적고, 멈추려면 `/ade 중지`라고 쓴다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓴다."
         private const val STOPPED = "목표를 멈췄다. 기다리거나 실행 중이던 작업을 취소한다. 병합한 것과 열린 PR은 그대로 둔다."
-        private const val RESTARTABLE = "이 이슈는 열어 둔다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
+        private const val RESTARTABLE = "이 이슈는 닫지 않는다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
         private const val GOAL_ACTIVE = "이미 하고 있는 목표다. 바꿀 것이 있으면 `/ade ` 뒤에 적는다."
         private const val GOAL_ENDED = "끝났거나 멈춘 목표의 이슈다. ADE가 만든 이슈라 여기서는 다시 시작하지 않는다. 새 이슈에 적고 거기에 `/ade 목표`라고 쓴다."
         private const val NO_GOALS = "이 서버는 목표를 맡지 않는다. GitHub App으로 연결한 서버(`ade.mode=app`)에서만 된다. 이슈 하나를 작업으로 맡기려면 `/ade`라고 쓴다."

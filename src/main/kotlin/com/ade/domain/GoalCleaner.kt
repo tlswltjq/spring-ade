@@ -42,11 +42,8 @@ class GoalCleaner(
             // 사람이 병합할 수 있는 PR이 남아 있으면 그 이슈도 둔다. 하지 않기로 한 것은 그 이슈의 PR을 모두 닫을 때까지도 둔다. 이슈를 닫은 뒤에는 PR을 닫지 않는다(GoalIssue.isWithdrawing).
             .filter { it.pullRequest?.state != PullRequestState.OPEN && (it.issue.status != GoalIssueStatus.WITHDRAWN || (it.task?.status?.isEnded != false && (goal.revisingSince == null || goal.status.isEnded))) }
             .all { goalPublisher.close(goal, it.issue) }
-        if (done && goal.closesIssue && isOpen(goal.issue) && !isTakenOver(goal)) goalPublisher.close(goal)
+        if (done && goal.closesIssue && isOpen(goal.issue) && !goalRepository.isIssueReused(goal)) goalPublisher.close(goal)
     }
-
-    // 닫기 전에 사람이 그 이슈에서 새 Goal을 시작했다.
-    private fun isTakenOver(goal: Goal): Boolean = goal.isIssueAdopted && goal.issue.number?.let { goalRepository.findByIssue(goal.projectId, it) } != null
 
     // 만들어졌는지 모르는 것도 든다. 찾아서 닫는다(GoalPublisher).
     private fun isOpen(issue: IssuePublication): Boolean = (issue.number != null || issue.requestedAt != null) && issue.closedAt == null

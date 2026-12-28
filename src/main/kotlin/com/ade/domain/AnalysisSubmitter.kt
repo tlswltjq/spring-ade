@@ -6,6 +6,8 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.springframework.stereotype.Component
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 // 분석을 접수한다. 같은 이슈의 분석이 진행 중이면 새로 만들지 않고 그것을 돌려준다. 그 분석의 에이전트가 다르면 DifferentAnalysisAgentException이다. Goal 자신의 이슈면 GoalIssueException이다.
@@ -15,8 +17,11 @@ class AnalysisSubmitter(
     private val goalRepository: GoalRepository,
     private val projectGate: ProjectGate,
     private val clock: Clock,
-    private val transactionTemplate: TransactionTemplate,
+    transactionManager: PlatformTransactionManager,
 ) {
+    // 다른 접수를 기다린 뒤에는 그것이 저장한 것이 보여야 한다(TaskSubmitter와 같다).
+    private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
+
     // after는 분석의 저장과 한 트랜잭션에서 그 뒤에 할 일이다. 여기서 예외가 나면 분석도 저장하지 않는다. 진행 중이던 분석을 돌려줄 때도 부른다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패한 뒤에 진행 중인 분석을 새로 읽어야 한다(TaskSubmitter와 같다).
     fun submit(repository: TargetRepository, issueNumber: Int, agentName: String, after: (AnalysisSubmission) -> Unit = {}): AnalysisSubmission {

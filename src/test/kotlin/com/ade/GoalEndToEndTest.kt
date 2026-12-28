@@ -191,7 +191,7 @@ class GoalEndToEndTest(
         repository.comment(6, "/ade 목표")
         waitUntil("묻지 않았다") { repository.comments[6].orEmpty().any { "파일의 이름을 무엇으로 할까" in it } }
         repository.comment(6, "/ade 중지")
-        waitUntil("멈추지 않았다") { repository.comments[6].orEmpty().any { "이 이슈는 열어 둔다" in it } }
+        waitUntil("멈추지 않았다") { repository.comments[6].orEmpty().any { "이 이슈는 닫지 않는다" in it } }
         repository.comment(6, "/ade 목표")
         waitUntil("다시 시작하지 않았다") { repository.comments[6].orEmpty().count { "이 이슈를 목표로 맡았다" in it } == 2 }
         assertTrue(6 !in repository.closedIssues)

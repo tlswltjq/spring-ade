@@ -33,7 +33,7 @@ class Remark(
     // 작업이 아니라 이슈의 분석을 시킨 것. 첫 줄이 "/ade 분석"뿐이다. "/ade 분석 화면을 고친다"처럼 말이 이어지면 작업이다.
     val requestsAnalysis: Boolean = ANALYSIS_REQUEST.matches(body.trimStart().lineSequence().first())
 
-    // 이슈를 작업 하나가 아니라 목표로 시작하게 한 것. 첫 줄이 "/ade 목표"뿐이다. "/ade 목표 화면을 고친다"처럼 말이 이어지면 작업이다. 이슈의 댓글에서만 쓴다.
+    // 이슈를 작업 하나가 아니라 목표로 시작하게 한 것. 첫 줄이 "/ade 목표"뿐이다. "목표로 시작해 줘"나 끝의 마침표도 된다. "/ade 목표 화면을 고친다"처럼 말이 이어지면 작업이다. 이슈의 댓글에서만 쓴다.
     val requestsGoal: Boolean = GOAL_REQUEST.matches(body.trimStart().lineSequence().first())
 
     // 목표로 시작하게 하면서 다음 줄부터 덧붙인 말. email로 답해 뒤에 붙은 글은 뺀다.
@@ -51,7 +51,7 @@ class Remark(
     companion object {
         private val REQUEST = Regex("""^\s*/ade(?=\s|$)""")
         private val ANALYSIS_REQUEST = Regex("""/ade\s+분석\s*""")
-        private val GOAL_REQUEST = Regex("""/ade\s+목표(?:로)?(?:\s*시작)?\s*""")
+        private val GOAL_REQUEST = Regex("""/ade\s+목표(?:로)?(?:\s*시작)?(?:\s*해\s*(?:줘|주세요)?)?[\s\u00A0.!:~]*""")
         private val SEPARATE_REQUEST = Regex("""/ade\s+별도\s+작업\s*""")
 
         // int를 넘는 번호는 순서로 보지 않는다.
