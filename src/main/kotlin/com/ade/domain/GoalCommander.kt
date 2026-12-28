@@ -22,8 +22,9 @@ class GoalCommander(
     // 시킨 말. email로 답해 뒤에 붙은 남의 글은 뺀다. 두면 다른 사람이나 agent가 쓴 것이 사람의 지시가 되고, 멈추라는 말도 알아보지 못한다.
     fun read(remark: Remark): String = QuotedMail.remove(remark.instruction)
 
-    // 멈추라는 말뿐이면 true다. "중지 버튼을 고친다"처럼 말이 이어지면 지시다.
-    fun isStop(text: String): Boolean = GoalObstacle.isStopCommand(text)
+    // 첫 줄이 멈추라는 말뿐이면 true다. "중지 버튼을 고친다"처럼 말이 이어지면 지시다.
+    // 다음 줄부터는 까닭이나 서명이다. 지시로 읽으면 나누는 agent가 하던 것을 모두 그만두고, 목표가 끝난 것으로 적고 이슈를 닫는다.
+    fun isStop(text: String): Boolean = GoalObstacle.isStopCommand(text.trim().lineSequence().first())
 
     // 작업을 취소하므로 트랜잭션 밖에서 부른다. 이미 멈췄으면 그대로다. 하지 못했으면 그 이유를 돌려준다.
     fun stop(goal: Goal): String? = try {

@@ -166,9 +166,14 @@ class StartGoalOnCommentTest(
     @DisplayName("멈추면 이슈를 닫지 않고 보통 이슈로 돌아간다. 고쳐서 다시 시작하거나 작업을 맡길 수 있고, 뒤늦게 또 멈추라고 하면 작업으로 맡지 않는다")
     fun restarts() {
         val first: Goal = begin(30)
-        post(30, "/ade 중지", id = 2)
+        // 첫 줄에 말이 이어지면 지시다. 멈추라는 말 다음 줄에 적은 까닭이나 서명은 지시가 아니다.
+        post(30, "/ade 중지 버튼을 고친다\n중지", id = 6)
         submitIssueRequests.execute()
-        post(30, "/ade 중지해 줘", id = 3)
+        assertEquals(listOf("중지 버튼을 고친다\n중지"), rows("select text from goal_instruction"))
+        post(30, "/ade 중지\n\n---\n_서명_", id = 2)
+        submitIssueRequests.execute()
+        assertEquals(1, rows("select text from goal_instruction").size)
+        post(30, "/ade 중지해 줘\n다시 생각해 본다", id = 3)
         submitIssueRequests.execute()
         goalCleaner.cleanAll()
 
