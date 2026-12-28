@@ -59,6 +59,33 @@ class VerifyProjectTest(
     }
 
     @Test
+    @DisplayName("실행하는 동안 모든 폴더 가운데 몇 번째인지 보이고, 끝나거나 실패하면 없다")
+    fun showsProgress() {
+        val project: Project = createProject()
+        val checks: List<Check> = listOf(Check(listOf("auth", "order"), "make test", Duration.ofMinutes(5)), Check(listOf("web"), "npm test", Duration.ofMinutes(5)))
+        val revision: ProjectRevision = saveProjectSettings.execute(viewer, project.id, settings(checks = checks), project.version)
+        fun progress(): String? = latestVerification(revision)?.progress?.let { "${it.number}/${it.total} ${it.directory}" }
+        val seen: MutableList<String?> = mutableListOf()
+        fun run(passed: (Int) -> Boolean) {
+            seen.clear()
+            startVerification.execute(viewer, project.id, revision.id, activate = false)
+            seen += progress()
+            checkRunner.behavior = {
+                seen += progress()
+                CheckResult(passed = passed(seen.size), reason = "exit 1")
+            }
+            runNextVerification.execute()
+            seen += progress()
+        }
+
+        run { true }
+        assertEquals(listOf(null, "1/3 auth", "2/3 order", "3/3 web", null), seen)
+        run { it < 3 }
+        assertEquals(listOf(null, "1/3 auth", "2/3 order", null), seen)
+        assertEquals(0, jdbcClient.sql("select count(*) from check_progress").query(Int::class.java).single())
+    }
+
+    @Test
     @DisplayName("검증이 실패하면 남은 것을 실행하지 않고 폴더와 이유, 출력의 끝을 적는다. 폴더가 없어도 실패다")
     fun fails() {
         val project: Project = createProject()

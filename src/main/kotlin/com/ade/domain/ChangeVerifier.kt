@@ -17,6 +17,7 @@ class ChangeVerifier(
     private val workspaceManager: WorkspaceManager,
     private val agentContainers: AgentContainers,
     private val taskChecks: TaskChecks,
+    private val checkProgressRecorder: CheckProgressRecorder,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
     private val failedCheckRecorder: FailedCheckRecorder,
@@ -59,7 +60,8 @@ class ChangeVerifier(
             }
 
             if (claimed.cancel.isReceived) null
-            else runs.firstNotNullOfOrNull { run ->
+            else runs.withIndex().firstNotNullOfOrNull { (index: Int, run: CheckRun) ->
+                checkProgressRecorder.start(claimed.attempt, runs, index)
                 val result: CheckResult? = taskChecks.run(claimed, repository, run, "다시 맡기면 검증부터 합니다.")
                 if (result?.passed != false) done += TaskChecks.recordOf(run, result)
                 if (result?.passed == false) FailedCheck(run, result) else null
@@ -80,6 +82,8 @@ class ChangeVerifier(
             log.error("검증을 실행하지 못했다: task={}", task.id.value, e)
             giveUp(claimed, changedFiles, runs, done, "검증을 실행하지 못했습니다.")
             return null
+        } finally {
+            checkProgressRecorder.clear(claimed.attempt)
         }
         // 멈춘 검증은 agent의 결과가 잘못된 것이 아니다. 다시 맡기면 검증부터 한다.
         if (claimed.cancel.isReceived) {

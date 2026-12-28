@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnAppMode
 import com.ade.domain.AgentRuntime
+import com.ade.domain.CheckProgress
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectVerification
 import com.ade.domain.RevisionId
@@ -13,7 +14,7 @@ import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
-// Data Access 레이어. 프로젝트의 설정을 확인한 것의 저장소다. table project_verification을 읽고 쓴다.
+// Data Access 레이어. 프로젝트의 설정을 확인한 것의 저장소다. table project_verification을 읽고 쓰고, 실행 중이면 check_progress를 함께 읽는다.
 @Repository
 @ConditionalOnAppMode
 class VerificationRepository(
@@ -73,10 +74,12 @@ class VerificationRepository(
         startedAt = row.instant("started_at"),
         endedAt = row.instant("ended_at"),
         activateBy = row.getString("activate_by")?.let { UserId(it) },
+        progress = row.instant("check_started_at")?.let { CheckProgress(row.getInt("check_number"), row.getInt("check_total"), row.getString("check_directory"), it) },
     )
 
     companion object {
-        private const val SELECT = "select v.* from project_verification v join project_revision r on r.id = v.revision_id"
+        private const val SELECT = "select v.*, p.number check_number, p.total check_total, p.directory check_directory, p.started_at check_started_at " +
+            "from project_verification v join project_revision r on r.id = v.revision_id left join check_progress p on p.owner_id = v.id and v.status = 'RUNNING'"
         private const val MAX_DIGEST = 200
     }
 }
