@@ -26,8 +26,8 @@ object TaskSql {
     // 일을 맡는 프로젝트의 것만 꺼낸다. 설정 파일에 적은 저장소를 쓰면(ade.mode=local) 가리지 않는다. parameter :local을 넣는다.
     private const val PROJECT_READY = "(:local or t.project_id in (${ProjectSql.READY_IDS}))"
 
-    // 속한 Goal이 멈추거나 상한에 닿지 않았다. domain의 GoalStatus.isRunnable과 같아야 한다. t만 있으면 된다.
-    const val GOAL_READY = "(t.goal_id is null or t.goal_id in (select g.id from goal g where g.status in ('ACTIVE', 'ASKING')))"
+    // 속한 Goal이 멈추거나 상한에 닿지 않았다. 바뀐 지시에 맞추는 동안에는 나누는 작업만 한다. domain의 GoalGate와 같아야 한다. t만 있으면 된다.
+    const val GOAL_READY = "(t.goal_id is null or t.goal_id in (select g.id from goal g where g.status in ('ACTIVE', 'ASKING') and (g.revising_since is null or t.kind = 'PLAN')))"
 
     // 사람이 PR에 댓글로 시킨 것. Goal이 멈췄어도 한다. domain의 GoalGate와 같아야 한다.
     const val ASKED = "exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'REVIEW')"

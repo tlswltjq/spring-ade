@@ -138,6 +138,40 @@ class GoalEndToEndTest(
         assertTrue(open(screen).lines.containsAll(listOf("완료", "ADE가 병합 2", "직접 병합 0", "내 답변 1")))
     }
 
+    @Test
+    @DisplayName("PR이 열린 뒤 이슈의 댓글로 지시를 바꾸면 그 PR을 닫고 까닭을 적는다. 새로 나눈 것만 병합하고 끝낸다. 다른 목표는 댓글로 멈춘다")
+    fun revisesByComment() {
+        // 첫 PR이 병합되지 않게 둔다.
+        repository.mergeableStateOf = { "blocked" }
+        val goal: String = "$goals/${call(post(goals, """{"instruction":"fake-claude.txt에 두 줄을 더한다\nfake-claude: goal-revised"}""", "Idempotency-Key" to "one"), 201)["id"].asString()}"
+        waitUntil("PR을 열지 않았다") { repository.pullRequests.size == 1 }
+
+        repository.comment(101, "/ade 한 줄만 둔다")
+        waitUntil("앞의 PR을 닫지 않았다") { "closed_at" in repository.changes[1].orEmpty() }
+        // 이슈를 만드는 사이에 끄면 만들어졌는지 몰라 2분을 기다린다.
+        waitUntil("새로 나눈 이슈를 만들지 않았다") { get(goal)["issues"].values().any { it["title"].asString() == "한 줄만 더한다" && !it["issueUrl"].isNull } }
+        restart()
+        repository.mergeableStateOf = { "clean" }
+        val done: JsonNode = waitFor(goal) { it["status"].asString() !in setOf("ACTIVE") }
+
+        assertEquals("DONE", done["status"].asString(), "$done")
+        assertEquals(listOf("첫 줄을 더한다 WITHDRAWN", "둘째 줄을 더한다 WITHDRAWN", "한 줄만 더한다 DONE"), done["issues"].values().map { "${it["title"].asString()} ${it["state"].asString()}" })
+        assertEquals("한 줄만 둔다 2", done["addedInstructions"].values().single().let { "${it["text"].asString()} ${it["round"].asInt()}" })
+        assertEquals(listOf("fake-claude.txt에 한 줄이 있다"), done["requirements"].values().map { it["text"].asString() })
+        assertEquals(listOf("2"), repository.merges.map { it.substringBefore(' ') })
+        assertEquals("1", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
+        waitUntil("나눈 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103, 104) }
+        assertEquals(setOf(102, 103), repository.notPlannedIssues.toSet())
+        waitUntil("닫은 까닭을 적지 않았다") { repository.comments[1].orEmpty().any { "한 줄만 둔다" in it } }
+        assertEquals(1, repository.comments[1].orEmpty().size, "${repository.comments[1]}")
+        assertEquals(1, repository.comments[101].orEmpty().count { "**지시를 더했다**" in it }, "${repository.comments[101]}")
+
+        val other: String = "$goals/${call(post(goals, """{"instruction":"fake-claude.txt의 이름을 정한다\nfake-claude: goal-asks"}""", "Idempotency-Key" to "two"), 201)["id"].asString()}"
+        val issue: Int = waitFor(other) { !it["issueUrl"].isNull }["issueUrl"].asString().substringAfterLast('/').toInt()
+        repository.comment(issue, "/ade 중지")
+        waitFor(other) { it["status"].asString() == "STOPPED" }
+    }
+
     private fun start() {
         val settings: Map<String, String> = mapOf(
             "server.port" to "$port",

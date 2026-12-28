@@ -34,6 +34,9 @@ interface PullRequests {
 
     // PR의 마지막 commit이 headCommit일 때만 병합한다. 답을 받지 못했으면 GitHubUnavailableException이고, 병합했는지는 다시 읽어야 안다.
     fun merge(repository: RepositoryRef, number: Int, headCommit: String, method: MergeMethod, title: String, message: String): MergeResult
+
+    // 병합하지 않고 닫는다. 이미 닫았으면 그대로다. branch는 지우지 않는다.
+    fun close(repository: RepositoryRef, number: Int)
 }
 
 class ChangedFile(

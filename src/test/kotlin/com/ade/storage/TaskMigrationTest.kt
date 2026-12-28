@@ -408,11 +408,11 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V48 전에 하나만 기다리던 작업은 V48 뒤에도 그 작업을 기다리고, Goal의 이슈가 적은 앞의 이슈도 그대로다")
-    fun movesPriorsInV48() {
+    @DisplayName("V49 전에 하나만 기다리던 작업은 V49 뒤에도 그 작업을 기다리고, Goal의 이슈가 적은 앞의 이슈도 그대로다")
+    fun movesPriorsInV49() {
         flyway("latest").clean()
         try {
-            flyway("47").migrate()
+            flyway("48").migrate()
             jdbcClient.sql(
                 "insert into task (id, repo, issue_number, base_branch, status, after_task_id, created_at, updated_at) values " +
                     "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', null, '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'FAILED', 'tsk_1', '2026-01-01', '2026-01-02'), " +
@@ -427,7 +427,7 @@ class TaskMigrationTest(
                     "('gis_1', 'gol_1', 1, 1, '하나', '본문', null, 'OPEN', '2026-01-01'), ('gis_2', 'gol_1', 2, 1, '둘', '본문', 1, 'OPEN', '2026-01-01')",
             ).update()
 
-            flyway("48").migrate()
+            flyway("49").migrate()
 
             assertEquals(listOf("tsk_2 tsk_1", "tsk_3 tsk_1", "tsk_4 tsk_2"), jdbcClient.sql("select concat_ws(' ', task_id, prior_id) from task_prior order by task_id").query(String::class.java).list())
             assertEquals(listOf("1 []", "2 [1]"), jdbcClient.sql("select concat_ws(' ', number, after_numbers) from goal_issue order by number").query(String::class.java).list())

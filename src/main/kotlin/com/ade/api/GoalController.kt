@@ -3,11 +3,13 @@ package com.ade.api
 import com.ade.ConditionalOnAppMode
 import com.ade.application.GetGoal
 import com.ade.application.GetGoals
+import com.ade.application.ReviseGoal
 import com.ade.application.StartGoal
 import com.ade.application.StopGoal
 import com.ade.domain.GitHubSite
 import com.ade.domain.GoalFinding
 import com.ade.domain.GoalId
+import com.ade.domain.GoalInstruction
 import com.ade.domain.GoalIssueView
 import com.ade.domain.GoalRoundView
 import com.ade.domain.GoalSubmission
@@ -37,6 +39,7 @@ class GoalController(
     private val getGoals: GetGoals,
     private val getGoal: GetGoal,
     private val stopGoal: StopGoal,
+    private val reviseGoal: ReviseGoal,
     private val gitHubSite: GitHubSite,
 ) {
     // 새로 시작했으면 201, 같은 key로 이미 시작했으면 200이다.
@@ -56,6 +59,11 @@ class GoalController(
     @GetMapping("/api/v1/projects/{id}/goals/{goalId}")
     fun get(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String): GoalResponse = GoalResponse.from(getGoal.execute(viewer, ProjectId(id), GoalId(goalId)), gitHubSite)
 
+    // 진행 중인 목표에 지시를 더한다. 앞의 지시와 어긋나면 나중 것을 따른다. 아직 반영하지 않은 마지막 지시와 같은 글이면 더하지 않는다.
+    @PostMapping("/api/v1/projects/{id}/goals/{goalId}/instructions")
+    fun revise(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String, @RequestBody request: GoalBody): GoalResponse =
+        GoalResponse.from(reviseGoal.execute(viewer, ProjectId(id), GoalId(goalId), request.instruction ?: throw InvalidGoalException()), gitHubSite)
+
     // 기다리거나 실행 중인 작업도 취소한다. 이미 연 PR은 그대로 둔다. 이미 멈췄으면 그대로다.
     @PostMapping("/api/v1/projects/{id}/goals/{goalId}/cancel")
     fun cancel(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String): GoalResponse = GoalResponse.from(stopGoal.execute(viewer, ProjectId(id), GoalId(goalId)), gitHubSite)
@@ -68,6 +76,8 @@ class GoalBody(
 class GoalResponse(
     val id: String,
     val instruction: String,
+    // 도중에 더한 지시. 더한 차례다.
+    val addedInstructions: List<GoalInstructionResponse>,
     // ACTIVE, ASKING, LIMITED, DONE, STOPPED
     val status: String,
     // 지금 왜 나아가지 못하는지.
@@ -97,12 +107,25 @@ class GoalResponse(
             // 요구 사항을 본 마지막 바퀴의 것이다.
             val findings: Map<Int, GoalFinding> = view.rounds.lastOrNull { it.round.findings.isNotEmpty() }?.round?.findings.orEmpty().associateBy { it.requirement }
             GoalResponse(
-                id.value, instruction, status.name, note, round, limits.rounds, view.spentUsd.setScale(2, RoundingMode.HALF_UP), limits.budgetUsd.setScale(2, RoundingMode.HALF_UP), limits.issues,
+                id.value, instruction, view.instructions.map { GoalInstructionResponse.from(it) }, status.name, note, round, limits.rounds, view.spentUsd.setScale(2, RoundingMode.HALF_UP), limits.budgetUsd.setScale(2, RoundingMode.HALF_UP), limits.issues,
                 issue.number?.let { site.issue(repository, it) }, view.willMerge, view.questions.map { GoalQuestionResponse.from(it) }, GoalResultsResponse.from(view),
                 requirements.mapIndexed { index, text -> GoalRequirementResponse(text, findings[index + 1]?.isMet, findings[index + 1]?.evidence.orEmpty()) },
                 view.rounds.map { GoalRoundResponse.from(it) }, view.issues.map { GoalIssueResponse.from(it, repository, site) }, createdAt, endedAt,
             )
         }
+    }
+}
+
+class GoalInstructionResponse(
+    val text: String,
+    // 더한 사람의 GitHub 이름.
+    val addedBy: String,
+    val addedAt: Instant,
+    // 이것을 반영해 나눈 회차. 아직 반영하지 않았으면 null이다.
+    val round: Int?,
+) {
+    companion object {
+        fun from(instruction: GoalInstruction) = with(instruction) { GoalInstructionResponse(text, by, createdAt, round) }
     }
 }
 
@@ -168,7 +191,7 @@ class GoalIssueResponse(
     val title: String,
     // 먼저 끝나야 할 이슈의 number. 없으면 비어 있다.
     val after: List<Int>,
-    // TODO, RUNNING, DONE, RETRY, PERSON, STOPPED, FAILED, BLOCKED
+    // TODO, RUNNING, DONE, RETRY, PERSON, STOPPED, FAILED, BLOCKED, WITHDRAWN
     val state: String,
     val reason: String?,
     val issueUrl: String?,

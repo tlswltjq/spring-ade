@@ -90,6 +90,8 @@ class GoalProgressReader(
             issue.status == GoalIssueStatus.DONE -> progress(GoalIssueState.DONE)
             issue.status == GoalIssueStatus.DROPPED -> progress(GoalIssueState.FAILED, issue.reason)
             pullRequest?.state == PullRequestState.MERGED -> progress(GoalIssueState.DONE)
+            // 그만두기 전에 이미 병합했으면 위에서 끝난 것이다.
+            issue.status == GoalIssueStatus.WITHDRAWN -> progress(GoalIssueState.WITHDRAWN, issue.reason)
             pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR을 병합하지 않고 닫았습니다(#${pullRequest.number}).")
             task == null -> if (blocked) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
             !task.status.isEnded -> when {
@@ -141,7 +143,7 @@ class GoalProgressReader(
         private val SHORT_OF_MONEY: Set<String?> = setOf(AutoMergeJudge.GOAL_SPENT, AutoMergeJudge.GOAL_LIMITED, AutoMergeJudge.CI_FAILED)
 
         // 이 뒤의 이슈는 시작하지 못한다.
-        private val SETTLED_UNDONE: Set<GoalIssueState> = setOf(GoalIssueState.FAILED, GoalIssueState.STOPPED, GoalIssueState.BLOCKED)
+        private val SETTLED_UNDONE: Set<GoalIssueState> = setOf(GoalIssueState.FAILED, GoalIssueState.STOPPED, GoalIssueState.BLOCKED, GoalIssueState.WITHDRAWN)
         private const val BLOCKED = "먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다."
         const val MAX_RETRIES = 1
         private val CI_FIX_LIMIT: Duration = Duration.ofMinutes(10)
@@ -201,4 +203,11 @@ enum class GoalIssueState {
 
     // 앞의 이슈가 끝나지 않아 시작하지 못한다.
     BLOCKED,
+
+    // 지시가 바뀌어 하지 않기로 했다.
+    WITHDRAWN,
+    ;
+
+    // 아직 할 것이 있어, 지시가 바뀌어도 다음 바퀴로 이어 갈 수 있다.
+    val isLive: Boolean get() = this == TODO || this == RUNNING || this == RETRY || this == PERSON
 }

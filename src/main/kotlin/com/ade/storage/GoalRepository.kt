@@ -4,6 +4,7 @@ import com.ade.domain.AutoMergeStatus
 import com.ade.domain.Goal
 import com.ade.domain.GoalFinding
 import com.ade.domain.GoalId
+import com.ade.domain.GoalInstruction
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalLimits
@@ -25,7 +26,7 @@ import tools.jackson.module.kotlin.readValue
 import java.sql.ResultSet
 import java.time.Instant
 
-// Data Access 레이어. Goal과 그 바퀴, 나눈 이슈의 저장소다. table goal, goal_round, goal_issue를 읽고 쓴다.
+// Data Access 레이어. Goal과 그 바퀴, 나눈 이슈, 도중에 더한 지시의 저장소다. table goal, goal_round, goal_issue, goal_instruction을 읽고 쓴다.
 // 바꿀 때는 트랜잭션 안에서 lock으로 Goal을 잠그고 읽은 값을 고쳐 update한다. 바퀴와 이슈도 그 Goal을 잠그고 고친다.
 // 잠그는 차례는 작업, 프로젝트, Goal이다. Goal을 잠근 채로 작업을 잠그지 않는다.
 @Repository
@@ -37,14 +38,14 @@ class GoalRepository(
         jdbcClient.sql(
             """
             insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, requirements,
-                              issue_number, issue_requested_at, issue_refusals, issue_closed_at, note, created_by, created_at, updated_at, ended_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              issue_number, issue_requested_at, issue_refusals, issue_closed_at, note, created_by, created_at, updated_at, ended_at, revising_since)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             with(goal) {
                 listOf(
                     id.value, projectId.value, instruction, baseBranch, status.name, round, limits.rounds, limits.issues, limits.budgetUsd, toJson(requirements),
-                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), note, createdBy.value, createdAt.toDateTime(), updatedAt.toDateTime(), endedAt?.toDateTime(),
+                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), note, createdBy.value, createdAt.toDateTime(), updatedAt.toDateTime(), endedAt?.toDateTime(), revisingSince?.toDateTime(),
                 )
             },
         ).update()
@@ -54,14 +55,14 @@ class GoalRepository(
         jdbcClient.sql(
             """
             update goal set base_branch = ?, status = ?, round = ?, round_limit = ?, issue_limit = ?, budget_usd = ?, requirements = ?,
-                            issue_number = ?, issue_requested_at = ?, issue_refusals = ?, issue_closed_at = ?, note = ?, updated_at = ?, ended_at = ?
+                            issue_number = ?, issue_requested_at = ?, issue_refusals = ?, issue_closed_at = ?, note = ?, updated_at = ?, ended_at = ?, revising_since = ?
              where id = ?
             """,
         ).params(
             with(goal) {
                 listOf(
                     baseBranch, status.name, round, limits.rounds, limits.issues, limits.budgetUsd, toJson(requirements),
-                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), note?.take(MAX_NOTE_LENGTH), updatedAt.toDateTime(), endedAt?.toDateTime(), id.value,
+                    issue.number, issue.requestedAt?.toDateTime(), issue.refusals, issue.closedAt?.toDateTime(), note?.take(MAX_NOTE_LENGTH), updatedAt.toDateTime(), endedAt?.toDateTime(), revisingSince?.toDateTime(), id.value,
                 )
             },
         ).update()
@@ -119,6 +120,21 @@ class GoalRepository(
     // 그 작업(TaskKind.PLAN)이 정하는 바퀴.
     fun findRound(taskId: TaskId): GoalRound? = jdbcClient.sql("select * from goal_round where task_id = ?").param(taskId.value).query { row, _ -> toRound(row) }.optional().orElse(null)
 
+    fun appendInstruction(instruction: GoalInstruction) {
+        jdbcClient.sql("insert into goal_instruction (goal_id, number, text, added_by, created_at, round) values (?, ?, ?, ?, ?, ?)")
+            .params(with(instruction) { listOf(goalId.value, number, text, by, createdAt.toDateTime(), round) }).update()
+    }
+
+    // 그 바퀴가 아직 보지 않은 지시를 모두 보고 나눴다.
+    fun markInstructionsSeen(id: GoalId, round: Int) {
+        jdbcClient.sql("update goal_instruction set round = ? where goal_id = ? and round is null").params(round, id.value).update()
+    }
+
+    // 더한 차례다.
+    fun findInstructions(id: GoalId): List<GoalInstruction> = jdbcClient.sql("select * from goal_instruction where goal_id = ? order by number").param(id.value).query { row, _ ->
+        GoalInstruction(GoalId(row.getString("goal_id")), row.getInt("number"), row.getString("text"), row.getString("added_by"), checkNotNull(row.instant("created_at")), row.getObject("round") as Int?)
+    }.list()
+
     fun appendIssue(issue: GoalIssue) {
         jdbcClient.sql(
             """
@@ -134,9 +150,9 @@ class GoalRepository(
     }
 
     fun updateIssue(issue: GoalIssue) {
-        jdbcClient.sql("update goal_issue set issue_number = ?, issue_requested_at = ?, issue_refusals = ?, issue_closed_at = ?, task_id = ?, retries = ?, status = ?, reason = ? where id = ?").params(
+        jdbcClient.sql("update goal_issue set round = ?, issue_number = ?, issue_requested_at = ?, issue_refusals = ?, issue_closed_at = ?, task_id = ?, retries = ?, status = ?, reason = ? where id = ?").params(
             listOf(
-                issue.issue.number, issue.issue.requestedAt?.toDateTime(), issue.issue.refusals, issue.issue.closedAt?.toDateTime(),
+                issue.round, issue.issue.number, issue.issue.requestedAt?.toDateTime(), issue.issue.refusals, issue.issue.closedAt?.toDateTime(),
                 issue.taskId?.value, issue.retries, issue.status.name, issue.reason?.take(MAX_REASON_LENGTH), issue.id,
             ),
         ).update()
@@ -207,6 +223,7 @@ class GoalRepository(
         createdAt = checkNotNull(row.instant("created_at")),
         updatedAt = checkNotNull(row.instant("updated_at")),
         endedAt = row.instant("ended_at"),
+        revisingSince = row.instant("revising_since"),
     )
 
     private fun toRound(row: ResultSet) = GoalRound(

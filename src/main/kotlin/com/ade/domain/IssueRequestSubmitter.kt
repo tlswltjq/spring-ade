@@ -9,11 +9,13 @@ import java.time.Duration
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"나 "/ade #12, #13 뒤에"로 시작하면 그 작업이 모두 끝난 뒤에 시작하게 한다. 시킬 수 있는 사람(RequestPolicy)의 글만 본다.
 // 그 이슈에 맡긴 일이 이미 있으면(WorkOverlaps) 맡지 않고 알린다. 첫 줄이 "/ade 별도 작업"이면 그래도 맡는다.
+// Goal의 이슈에 쓴 것이면 진행 중인 Goal의 지시를 더하거나 멈춘다(GoalCommander).
 // 사람에게 물은 것의 답("/ade Q12 2")이면 답으로 받는다. PR의 댓글에서는 답만 보고, 고치라고 시킨 것은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
@@ -30,6 +32,8 @@ class IssueRequestSubmitter(
     private val analysisSubmitter: AnalysisSubmitter,
     private val inquiryRepository: InquiryRepository,
     private val inquiryDesk: InquiryDesk,
+    // 프로젝트를 쓸 때만(ade.mode=app) 있다.
+    private val goalCommander: ObjectProvider<GoalCommander>,
     private val pullRequestWriter: PullRequestWriter,
     private val issueReporter: IssueReporter,
     private val requestPolicy: RequestPolicy,
@@ -150,17 +154,34 @@ class IssueRequestSubmitter(
     // 맡았으면 그 트랜잭션에서 댓글을 처리한 것과 답도 적는다. 맡지 못했으면 따로 적는다.
     private fun submitRequest(repository: TargetRepository, comment: PostedComment, inquiries: List<Inquiry>) {
         val open: List<Inquiry> = inquiries.filter { it.isOpen }
+        // 순서나 "별도 작업"을 적었으면 작업을 맡기려던 것이다. 맡지 않는 까닭을 알린다.
+        val goal: Goal? = if (comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately) goalCommander.ifAvailable?.find(repository.ref, comment.issueNumber) else null
+        // 목표에는 읽지 못한 순서도 지시의 글로 전해진다.
+        val isOrderUnread: Boolean = goal == null && comment.remark.hasUnreadOrder
         val refusal: String = when {
             // 백업한 뒤에 맡아 PR까지 열었을 수 있다. 다시 하면 PR이 둘이 된다.
             comment.remark.isBefore(restorationRepository.findLast()) -> FORGOTTEN
             comment.remark.requestsAnalysis -> submitAnalysis(repository, comment)
+            goal != null && with(goalCommander.getObject()) { isStop(read(comment.remark)) } -> return stop(repository, comment, goal)
             // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다. 순서나 "별도 작업"을 적었으면 답이 아니다.
-            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.hasUnreadOrder && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
-            comment.remark.hasUnreadOrder -> UNREAD_ORDER
+            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !isOrderUnread && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
+            goal != null -> return revise(repository, comment, goal)
+            isOrderUnread -> UNREAD_ORDER
             comment.remark.priorNumbers.size > TaskOrder.MAX_PRIORS -> TOO_MANY_PRIORS
             else -> submitTask(repository, comment)
         } ?: return
         record(repository, comment) { issueReporter.refused(repository.ref, comment, refusal) }
+    }
+
+    // 멈춘 뒤에 서버가 꺼지면 다시 읽어 답만 한다. 이미 멈춘 것은 그대로다. 질문이 열려 있어도 멈춘다.
+    private fun stop(repository: TargetRepository, comment: PostedComment, goal: Goal) {
+        val refusal: String? = goalCommander.getObject().stop(goal)
+        record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: STOPPED) }
+    }
+
+    // 받았으면 GoalReviser가 답까지 적는다.
+    private fun revise(repository: TargetRepository, comment: PostedComment, goal: Goal) = record(repository, comment) {
+        with(goalCommander.getObject()) { revise(goal, read(comment.remark), comment.remark.author.login) }?.let { issueReporter.goalCommanded(repository.ref, comment, it) }
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. rechecked는 열린 PR 때문에 맡지 못해 그 PR을 다시 읽은 뒤라는 뜻이다.
@@ -263,7 +284,8 @@ class IssueRequestSubmitter(
         // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
         private val OVERLAP: Duration = Duration.ofMinutes(1)
 
-        private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓰고, 목표를 중지하는 것은 ADE의 화면에서 한다."
+        private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 목표의 지시를 바꾸려면 `/ade ` 뒤에 바꿀 것만 적고, 멈추려면 `/ade 중지`라고 쓴다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓴다."
+        private const val STOPPED = "목표를 멈췄다. 기다리거나 실행 중이던 작업을 취소한다. 병합한 것과 열린 PR은 그대로 둔다."
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
         private const val UNREAD_ORDER = "순서를 적은 것 같은데 읽지 못했다. `/ade #12, #13 뒤에`처럼 번호를 적고 바로 `뒤에`를 붙여 새로 쓴다. 지시는 그다음에 적는다. 순서가 아니면 번호 앞에 다른 말을 둔다."

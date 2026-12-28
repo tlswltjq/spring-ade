@@ -141,7 +141,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 
 작업의 `goal_id`는 접수할 때 정한다. Goal이 나눈 이슈(`goal_issue`)면 누가 맡겼든 그 Goal의 것이다. 끝나거나 멈춘 Goal의 이슈를 사람이 새로 맡기거나 다시 시키면 Goal과 상관없는 보통 작업이 된다.
 
-- **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
+- **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 지시가 바뀐 동안(`goal.revising_since`)에는 나누는 작업만 한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
 - **얼마까지 쓰나.** `GoalSpending`이 그 Goal의 모든 시도를 더한다. 실행 중이거나 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액(`task_attempt.limit_usd`)만큼 쓴 것으로 센다. 시도에는 작업과 Goal 가운데 적게 남은 만큼만 준다. 1달러가 남지 않으면 작업을 실패로 끝내지 않고 `QUEUED`로 둔다.
 - **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다. 스스로 병합하는 프로젝트면 앞의 PR이 병합되기를 기다렸다가, [병합할 차례](#스스로-병합할-때)를 잡고 푼다. 푸는 사이에 다른 Goal의 PR이 병합되면 또 충돌하기 때문이다.
 - **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 사람이 저장하면 모든 PR의 규칙이 된다.
@@ -308,6 +308,7 @@ flowchart TD
 | 고른 걸음을 하고, 답을 따른다 | `GoalAdvancer` |
 | 이슈를 만들고 닫는다 | `GoalPublisher`, `HttpGoalIssues`. 다 끝난 것은 `GoalCleaner` |
 | 나누는 agent에게 하는 말, 답을 읽고 적는 것 | `GoalPlanPromptWriter`, `GoalPlanReader`, `GoalPlanRecorder` |
+| 도중에 바꾼 지시를 받고, 하지 않기로 한 작업을 취소하고 PR을 닫는다 | `GoalReviser`, `GoalWithdrawer`. 이슈의 댓글은 `GoalCommander` |
 | 묻기, 멈추기, 상태 바꾸기 | `GoalDesk`, `GoalQuestions`([사람에게 물을 때](#사람에게-물을-때)), `GoalStopper` |
 | 끝내고, 이슈에 결과를 알린다 | `GoalFinisher`. 글은 `GoalIssueWriter` |
 | 작업의 실행과 병합에서 Goal의 상한과 멈춤을 지킨다 | [Goal에 속한 작업](#goal에-속한-작업) |
@@ -318,6 +319,10 @@ flowchart TD
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
 - **확인하지 못한 "바꿀 것이 없다"는 이룬 것이 아니다.** `GoalProgressReader`가 실패로 읽어 뒤의 이슈를 막고, 다음 바퀴의 나누는 agent가 그 이유를 읽는다. 이루지 못한 이슈는 `not_planned`로 닫는다.
 - **기다리는 작업이 이슈의 마지막 작업이 아닐 수 있다.** 사람이 이슈를 따로 다시 맡기면 그렇다. 먼저 끝나야 할 이슈의 상태는 이슈의 번호로 찾아 읽는다. 이슈는 끝났는데 기다리던 옛 작업이 멈췄거나 사람을 기다리면, 목표가 끝없이 기다리지 않게 사람에게 묻는다.
+- **지시를 바꾸면 하던 것을 버리지 않고 바퀴만 끊는다.** `GoalReviser`는 지시를 `goal_instruction`에 더하고 `revising_since`를 적기만 한다. 다음 걸음에서 `GoalAdvancer`가 바퀴를 닫고 새로 나눈다. 끝나지 않은 이슈는 `OPEN`으로 이어지고, 나누는 agent가 `stop`에 적은 것만 `WITHDRAWN`이 된다. 이 바퀴는 상한에 세지 않는다.
+- **agent가 시작한 뒤에 바뀐 지시는 그 agent가 보지 못했다.** `GoalPlanRecorder`가 답을 버리고 바퀴를 닫는다. 볼 수 있었는지는 시도의 `started_at`과 지시의 `created_at`으로 가른다(`GoalPlanTerms`).
+- **그만둔 PR을 모두 닫아야 다시 병합한다.** `revising_since`는 `GoalWithdrawer`가 끝나야 지운다. 까닭을 PR에 적은 뒤에 닫으므로 그사이 서버가 멈춰도 빠지지 않고, `Reply.once`라 다시 해도 하나다. GitHub가 닫지 못하게 하면 목표가 멈춘 채 1분마다 다시 하고, 화면이 어느 PR인지 알린다. 사람이 닫아도 이어 간다.
+- **끝났다는 답은 본 코드 뒤에 병합한 것이 없을 때만 받는다.** 나누는 사이에 병합한 것이 있으면 바퀴를 닫고 다시 본다.
 - **`DONE`으로 끝내는 것은 `GoalFinisher`만 한다.** 끝내는 트랜잭션에서 결과의 댓글(`reply`)도 적으므로 둘 가운데 하나만 남지 않고, 이미 끝난 Goal은 다시 끝낼 수 없어 두 번 알리지 않는다. 질문과 달리 답을 기다리는 일이 없어, 다른 댓글처럼 하루 동안 달지 못하면 그만둔다.
 
 ## 이슈 분석
@@ -498,6 +503,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
+| 지시를 바꾸면 하던 이슈를 모두 멈추지 않고, 이어 갈지 그만둘지 나누는 agent가 정한다. 그만둔 PR은 서버가 닫고, 병합한 것은 되돌리지 않는다. 20번까지 바꾼다 ([#289](https://github.com/tlswltjq/spring-ade/issues/289)) | 맞는 일까지 그만두거나, 어긋난 일을 이어 갈 때 | 하는 말은 `GoalPlanPromptWriter.stops`, 횟수는 `GoalReviser` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |

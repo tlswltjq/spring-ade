@@ -26,6 +26,7 @@ class GoalPlanReader(
         val requirements: List<String> = readRequirements(json, terms)
         val summary: String = text(json, "summary", "", MAX_SUMMARY_LENGTH)
         val findings: List<GoalFinding> = readFindings(json, requirements.ifEmpty { terms.requirements }.size, isFirst = terms.requirements.isEmpty(), snapshot)
+        val stops: List<PlannedStop> = readStops(json, terms)
         val issues: List<JsonNode> = array(json, "issues", "")
         val question: JsonNode? = json.get("question")?.takeUnless { it.isNull }
         // 말이 어긋난 답은 어느 쪽이 맞는지 알 수 없다.
@@ -34,13 +35,14 @@ class GoalPlanReader(
         return when (outcome) {
             GoalOutcome.DONE -> {
                 requireAllMet(findings)
-                GoalPlan.Done(requirements, summary, findings)
+                terms.carried.find { it.state.isLive && it.issue.number !in stops.map { stop -> stop.issue } }?.let { reject("outcome이 DONE인데 이어 가는 이슈 ${it.issue.number}번이 stop에 없습니다.") }
+                GoalPlan.Done(requirements, summary, findings, stops)
             }
             GoalOutcome.ISSUES -> {
                 if (findings.isNotEmpty() && findings.all { it.isMet }) reject("요구 사항을 모두 채웠다고 했는데 issues가 있습니다.")
-                GoalPlan.Issues(requirements, summary, findings, readIssues(issues, terms))
+                GoalPlan.Issues(requirements, summary, findings, stops, readIssues(issues, terms, isOptional = terms.carried.size > stops.size))
             }
-            GoalOutcome.QUESTION -> GoalPlan.Ask(requirements, summary, findings, readQuestion(question ?: reject("outcome이 QUESTION인데 question이 없습니다.")))
+            GoalOutcome.QUESTION -> GoalPlan.Ask(requirements, summary, findings, stops, readQuestion(question ?: reject("outcome이 QUESTION인데 question이 없습니다.")))
         }
     }
 
@@ -69,6 +71,7 @@ class GoalPlanReader(
     private fun readRequirements(json: JsonNode, terms: GoalPlanTerms): List<String> {
         if (!terms.canWriteRequirements) return emptyList()
         val items: List<JsonNode> = array(json, "requirements", "")
+        if (items.isEmpty() && terms.mustWriteRequirements) reject("사람이 지시를 바꿨으므로 requirements를 모두 다시 적어야 합니다.")
         if (items.isEmpty() && terms.requirements.isNotEmpty()) return emptyList()
         if (items.size !in 1..MAX_REQUIREMENTS) reject("requirements는 1개부터 ${MAX_REQUIREMENTS}개까지입니다.")
         return items.mapIndexed { index, item -> text(item, "requirements의 ${index + 1}번", MAX_REQUIREMENT_LENGTH) }
@@ -97,8 +100,26 @@ class GoalPlanReader(
         findings.find { it.evidence.isEmpty() }?.let { reject("${it.requirement}번 요구 사항을 채웠다는 근거에 저장소에 있는 파일이 없습니다.") }
     }
 
-    // 더 만들 수 있는 이슈가 하나도 없으면 답이 틀린 것이 아니다. 사람에게 더 할지 묻는다(GoalPlanRecorder).
-    private fun readIssues(items: List<JsonNode>, terms: GoalPlanTerms): List<PlannedIssue> {
+    private fun readStops(json: JsonNode, terms: GoalPlanTerms): List<PlannedStop> {
+        val stops: List<PlannedStop> = array(json, "stop", "").mapIndexed { index, item ->
+            val prefix = "stop의 ${index + 1}번 "
+            val number: Int = item.get("issue")?.takeIf { it.isInt }?.intValue() ?: reject("${prefix}issue가 숫자가 아닙니다.")
+            if (terms.carried.none { it.issue.number == number }) reject("${prefix}issue($number)가 이어 가는 이슈의 번호가 아닙니다.")
+            PlannedStop(number, text(item, "reason", prefix, MAX_REASON_LENGTH))
+        }
+        val numbers: List<Int> = stops.map { it.issue }
+        if (numbers.distinct().size != numbers.size) reject("stop에 같은 이슈가 두 번 있습니다.")
+        // 앞의 것이 병합되어야 시작하는 이슈는 앞의 것을 그만두면 끝내 시작하지 못한다.
+        val gone: List<Int> = numbers.filter { number -> terms.carried.any { it.issue.number == number && it.state != GoalIssueState.DONE } }
+        terms.carried.filter { it.pullRequest == null && it.state.isLive && it.issue.number !in numbers }.forEach { waiting ->
+            waiting.issue.after.find { it in gone }?.let { reject("${it}번 이슈를 그만두면 그것을 기다리는 ${waiting.issue.number}번도 stop에 있어야 합니다.") }
+        }
+        return stops
+    }
+
+    // 더 만들 수 있는 이슈가 하나도 없으면 답이 틀린 것이 아니다. 사람에게 더 할지 묻는다(GoalPlanRecorder). isOptional이면 이어 가는 이슈만으로 되어 새로 만들지 않아도 된다.
+    private fun readIssues(items: List<JsonNode>, terms: GoalPlanTerms, isOptional: Boolean): List<PlannedIssue> {
+        if (items.isEmpty() && isOptional) return emptyList()
         val max: Int = if (terms.issuesLeft == 0) GoalPlanTerms.MAX_ISSUES else terms.maxIssues
         if (items.size !in 1..max) reject("issues는 1개부터 ${max}개까지인데 ${items.size}개입니다.")
         return items.mapIndexed { index, item ->
@@ -146,7 +167,7 @@ class GoalPlanReader(
 
     companion object {
         const val MAX_CONDITIONS = 5
-        const val MAX_REQUIREMENTS = 10
+        const val MAX_REQUIREMENTS = 20
         const val MAX_OPTIONS = 4
         const val MAX_SUMMARY_LENGTH = 3000
         const val MAX_REQUIREMENT_LENGTH = 500
@@ -174,12 +195,26 @@ class GoalPlanTerms(
     val canWriteRequirements: Boolean,
     // 이 Goal에서 더 만들 수 있는 이슈의 수.
     val issuesLeft: Int,
+    // 요구 사항을 꼭 다시 적어야 하는지. 사람이 지시를 바꿨는데 앞의 것을 그대로 두면, 바뀐 지시를 하지 않고도 끝났다고 할 수 있다.
+    val mustWriteRequirements: Boolean = false,
+    // 앞의 바퀴에서 이어 온 이슈. 끝난 것도 들어 있을 수 있다.
+    val carried: List<GoalIssueProgress> = emptyList(),
 ) {
     val maxIssues: Int get() = minOf(issuesLeft, MAX_ISSUES)
 
     companion object {
         // 한 바퀴에 나눌 수 있는 이슈의 수.
         const val MAX_ISSUES = 8
+
+        // progress는 그 Goal의 이슈 모두다(GoalProgressReader).
+        fun of(goal: Goal, rounds: List<GoalRound>, progress: List<GoalIssueProgress>, answers: List<GoalAnswer>, instructions: List<GoalInstruction>, startedAt: Instant): GoalPlanTerms {
+            val terms: GoalPlanTerms = of(goal, rounds, progress.map { it.issue }, answers, startedAt)
+            val isRevised: Boolean = instructions.any { it.isPending && !it.createdAt.isAfter(startedAt) }
+            return GoalPlanTerms(goal.requirements, terms.canWriteRequirements || isRevised, terms.issuesLeft, mustWriteRequirements = isRevised, carried = carriedOf(goal, progress))
+        }
+
+        // 지시가 바뀌거나 물은 뒤에 앞의 바퀴에서 이어 온 이슈.
+        private fun carriedOf(goal: Goal, progress: List<GoalIssueProgress>): List<GoalIssueProgress> = progress.filter { it.issue.status == GoalIssueStatus.OPEN && it.issue.round < goal.round }
 
         // startedAt은 agent를 실행한 시도가 시작한 때다. 그 뒤에 온 답은 agent가 보지 못했으므로 다음에 센다.
         fun of(goal: Goal, rounds: List<GoalRound>, issues: List<GoalIssue>, answers: List<GoalAnswer>, startedAt: Instant): GoalPlanTerms {

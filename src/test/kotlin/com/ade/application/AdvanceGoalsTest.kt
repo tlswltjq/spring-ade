@@ -35,6 +35,7 @@ import com.ade.domain.ProjectCatalog
 import com.ade.domain.Publication
 import com.ade.domain.SubmissionKey
 import com.ade.domain.TaskId
+import com.ade.domain.TaskReader
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
 import com.ade.storage.AutoMergeRepository
@@ -85,6 +86,7 @@ class AdvanceGoalsTest(
     @param:Autowired private val autoMergeRepository: AutoMergeRepository,
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val taskReader: TaskReader,
     @param:Autowired private val goalProgressReader: GoalProgressReader,
     @param:Autowired private val goalPlannerRegistrar: GoalPlannerRegistrar,
     @param:Autowired private val goalSpending: GoalSpending,
@@ -166,7 +168,7 @@ class AdvanceGoalsTest(
             if (!isPlanned) plan(GoalOutcome.ISSUES, listOf(null)).also { isPlanned = true }
             call.method.invoke(taskRepository, *call.arguments)
         }
-        val chooser = GoalStepChooser(goalRepository, autoMergeRepository, tasks, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
+        val chooser = GoalStepChooser(goalRepository, autoMergeRepository, tasks, taskReader, goalProgressReader, goalPlannerRegistrar, goalSpending, agentReader, ciRuns, Clock.systemUTC())
         val step: GoalStep = chooser.choose(checkNotNull(goalRepository.find(goal.id)), project, projectCatalog.getReady(project.ref))
         assertTrue(isPlanned)
         assertEquals("이슈 1", (step as? GoalStep.PublishIssue)?.issue?.title, "$step")
