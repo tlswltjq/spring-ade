@@ -23,6 +23,7 @@ import com.ade.domain.AutoMergeState
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Goal
 import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalAsk
@@ -408,6 +409,45 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("병합을 시키고 답을 받지 못한 PR이 있을 때 Goal의 PR만으로 바꾸면, 잠시 병합되기를 기다렸다가 사람에게 넘긴다. Goal의 PR이 끝없이 기다리지 않는다")
+    fun yieldsUnknownMergeToGoals() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        fun setGoalOnly(goalOnly: Boolean) = saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(goalOnly = goalOnly))
+        setGoalOnly(false)
+        val merge: (Int) -> MergeResult = pullRequests.merge
+        fun openWithoutAnswer(issue: Int): TaskId = open(issue).also {
+            track()
+            runNextTask.execute()
+            pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+            track()
+            assertEquals("MERGING 병합하고 있습니다.", autoMerge(it))
+        }
+        val merged: TaskId = openWithoutAnswer(50)
+        setGoalOnly(true)
+        // 시킨 병합은 늦게 끝날 수 있다. 끝나면 서버가 한 것으로 적어 그 뒤의 CI를 본다.
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(merged))
+        merge(1)
+        track()
+        assertEquals("MERGED", autoMerge(merged).substringBefore(' '))
+
+        setGoalOnly(false)
+        pullRequests.merge = merge
+        val stuck: TaskId = openWithoutAnswer(51)
+        setGoalOnly(true)
+        pullRequests.merge = merge
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 6 minute where task_id = ?").param(stuck.value).update()
+        track()
+        assertTrue(autoMerge(stuck).startsWith("HELD 이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다."), autoMerge(stuck))
+        val task: TaskId = open(1)
+        track()
+        runNextTask.execute()
+        track(2)
+        assertEquals("MERGED", autoMerge(task).substringBefore(' '))
+    }
+
+    @Test
     @DisplayName("리뷰를 통과한 뒤나 병합하기 바로 앞에서 Goal을 멈춰도 병합하지 않는다. 상한에 닿은 것은 계속하면 병합한다")
     fun neverMergesStopped() {
         val goal: Goal = goalWithIssues(1)
@@ -766,6 +806,32 @@ class GoalTasksTest(
         val created: Project = testProjects.create(viewer)
         assertTrue(goalReader.readBoard(created).willMerge)
         assertTrue(goalAutoMerge.prepare(viewer, created))
+    }
+
+    @Test
+    @DisplayName("리뷰할 에이전트를 마련할 수 없으면 지시를 적는 화면도 스스로 병합한다고 하지 않는다. 보기만 해서는 에이전트를 등록하지 않는다")
+    fun foretellsWithoutReviewer() {
+        val reviewer = "merge-reviewer"
+        fun agents(): List<String> = rows("select concat(agent_name, ' ', version) from agent_version order by 1")
+        fun author(name: String) = jdbcClient.sql("update project_revision set agent = '$name' where project_id = ?").param(project.id.value).update()
+        fun expect(willMerge: Boolean) {
+            val before: List<String> = agents()
+            assertEquals(willMerge, goalReader.readBoard(project).willMerge)
+            assertEquals(before, agents())
+            assertEquals(willMerge, goalAutoMerge.prepare(viewer, project))
+        }
+        listOf("agent_version where agent_name", "agent where name").forEach { jdbcClient.sql("delete from $it = '$reviewer'").update() }
+
+        // 본뜰 에이전트가 없다.
+        author("nobody")
+        expect(willMerge = false)
+        author("kotlin-backend")
+        assertTrue(goalReader.readBoard(project).willMerge)
+        assertFalse(agents().any { reviewer in it })
+        assertTrue(goalAutoMerge.prepare(viewer, testProjects.create(viewer)))
+        // 자기가 쓴 코드는 리뷰하지 않는다.
+        author(reviewer)
+        expect(willMerge = false)
     }
 
     @Test

@@ -26,10 +26,10 @@ class AutoMergeJudge(
     private val goalGate: GoalGate,
     private val clock: Clock,
 ) {
-    // 이미 읽은 것만으로 본다. GitHub를 더 부르지 않는다.
+    // 이미 읽은 것만으로 본다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
     fun findProblem(candidate: MergeCandidate): MergeObstacle? = findGoalProblem(candidate) ?: findPullRequestProblem(candidate) ?: waitForCi(candidate) ?: findGitHubProblem(candidate)
 
-    // 지금 commit의 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다.
+    // 지금 commit에서 볼 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다.
     fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>): TaskFix? {
         val reviews: List<TaskFix> = findReviews(candidate, fixes)
         return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
@@ -45,8 +45,9 @@ class AutoMergeJudge(
     }
 
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
+    // 리뷰어의 답은 그 commit의 것만 친다. 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
     private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> =
-        fixes.filter { it.headCommit == candidate.head && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
+        fixes.afterLastPush().filter { (it.headCommit == candidate.head || it.isReviewUnfinished) && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
 
     // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
     private fun mayRepeat(reviews: List<TaskFix>): Boolean = reviews.count { it.isReviewUnfinished } == 1 && reviews.last().isReviewRepeatable
@@ -119,15 +120,15 @@ class AutoMergeJudge(
     }
 
     private fun findGitHubProblem(candidate: MergeCandidate): MergeObstacle? = when (candidate.now.mergeability) {
-        Mergeability.BLOCKED -> waitOrHold(candidate, "저장소의 보호 규칙이 병합을 막고 있습니다. 필요한 승인이나 검사를 GitHub에서 확인합니다.")
-        Mergeability.UNSTABLE -> waitOrHold(candidate, "GitHub Actions 말고도 통과하지 못한 검사가 있습니다.")
+        Mergeability.BLOCKED -> waitOrHold(candidate) { "저장소의 보호 규칙이 병합을 막고 있습니다. 필요한 승인이나 검사를 GitHub에서 확인합니다." }
+        Mergeability.UNSTABLE -> waitOrHold(candidate) { if (ciRuns.hasReplacedRun(candidate.repository, candidate.head)) CANCELED_RUN_LEFT else "GitHub Actions 말고도 통과하지 못한 검사가 있습니다." }
         Mergeability.UNKNOWN -> MergeObstacle.Wait("병합할 수 있는지 GitHub가 계산하고 있습니다.", first = false)
         Mergeability.READY -> null
     }
 
     // 다른 검사가 아직 돌고 있을 수 있다. 기다려도 그대로면 넘긴다.
-    private fun waitOrHold(candidate: MergeCandidate, problem: String): MergeObstacle =
-        if (isOlderThan(candidate, CI_START_LIMIT)) MergeObstacle.Hold(problem) else MergeObstacle.Wait("다른 검사가 끝나기를 기다립니다.", candidate.last?.status == AutoMergeStatus.ACTIVE)
+    private fun waitOrHold(candidate: MergeCandidate, findProblem: () -> String): MergeObstacle =
+        if (isOlderThan(candidate, CI_START_LIMIT)) MergeObstacle.Hold(findProblem()) else MergeObstacle.Wait("다른 검사가 끝나기를 기다립니다.", candidate.last?.status == AutoMergeStatus.ACTIVE)
 
     private fun isOlderThan(candidate: MergeCandidate, limit: Duration): Boolean = candidate.headSince?.isBefore(Instant.now(clock).minus(limit)) == true
 
@@ -148,6 +149,10 @@ class AutoMergeJudge(
         const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
         private const val LEFT_GOAL = "이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다. 이 PR은 목표의 것이 아니거나, 끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다."
+
+        // 그 실행을 다시 돌려 통과하면 풀린다. 다른 검사 때문일 수도 있지만 App의 권한으로는 가릴 수 없다.
+        private const val CANCELED_RUN_LEFT = "취소된 앞의 CI 실행이 남아 GitHub가 통과로 보지 않습니다. GitHub에서 그 실행을 다시 돌려 통과하면 이어서 봅니다. " +
+            "되풀이되면 workflow의 concurrency를 push와 pull_request가 서로 취소하지 않게 고칩니다. 그래도 그대로면 GitHub Actions 말고 통과하지 못한 검사가 있는지 봅니다."
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
 
         // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간. 잠깐 닿지 않던 것이 풀리기를 기다린다.

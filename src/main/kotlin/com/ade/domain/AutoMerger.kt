@@ -46,7 +46,7 @@ class AutoMerger(
         if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
         // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다. 이미 병합하려던 것이면 아래에서 사람에게 넘긴다.
-        if (policy.goalOnly && task.goalId == null && last?.status !in TRYING) return
+        if (policy.goalOnly && task.goalId == null && (last?.status !in TRYING || isMergeSent(checkNotNull(last)))) return
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
@@ -63,6 +63,9 @@ class AutoMerger(
         val state: AutoMergeState = autoMergeRepository.find(id)?.takeIf { it.status == AutoMergeStatus.MERGING } ?: return
         finish(taskReader.read(id), checkNotNull(pullRequestRepository.find(id)).number, state, mergeCommit)
     }
+
+    // 병합을 시키고 답을 받지 못했다. 늦게 끝날 수 있어, 넘기기 전에 잠시 기다린다. 넘긴 뒤에 병합되면 서버가 한 것으로 적지 않아(confirmMerged) 그 뒤의 CI가 실패해도 되돌리지 않는다.
+    private fun isMergeSent(last: AutoMergeState): Boolean = last.status == AutoMergeStatus.MERGING && last.updatedAt.isAfter(Instant.now(clock).minus(MERGE_LIMIT))
 
     // 넘긴 PR은 무언가 바뀌었을 때만 다시 본다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
     private fun isUnchanged(last: AutoMergeState, now: PullRequestSnapshot, policy: AutoMergePolicy): Boolean =
@@ -164,7 +167,8 @@ class AutoMerger(
     }
 
     companion object {
-        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
+        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING, AutoMergeStatus.MERGING)
+        private val MERGE_LIMIT: Duration = Duration.ofMinutes(5)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."

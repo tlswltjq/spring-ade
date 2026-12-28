@@ -23,12 +23,22 @@ class HttpCiRuns(
 ) : CiRuns {
     private val logClient: RestClient = anonymousRestClient()
 
-    // push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두면(concurrency) 같은 commit에 취소된 것이 남는다. 뒤의 실행이 그것을 대신한다.
-    // 뒤의 것이 건너뛰었으면 대신한 것이 아니다. 승인을 기다리는 것은 사람이 아직 정하지 않은 것이라 그대로 센다.
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? {
         val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit)
-        return statusOf(runs.filterNot { run -> run.conclusion == "cancelled" && runs.any { it.workflowId == run.workflowId && it.runNumber > run.runNumber && it.conclusion !in SKIPPED } })
+        return statusOf(runs.filterNot { isReplaced(it, runs) })
     }
+
+    override fun hasReplacedRun(repository: RepositoryRef, commit: String): Boolean {
+        // 같은 event로 다시 돌아 취소된 것도 GitHub에는 남는다. findRuns는 그것을 이미 뺐다.
+        val runs: List<RunJson> = readRuns(gitHubApi.open(repository), "head_sha=$commit")
+        return runs.any { isReplaced(it, runs) }
+    }
+
+    // push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두면(concurrency) 같은 commit에 취소된 것이 남는다. 뒤의 실행이 그것을 대신한다.
+    // 뒤의 것이 건너뛰었으면 대신한 것이 아니다. 손으로 돌렸거나 정해 둔 시각에 돈 것은 하는 일이 다를 수 있어 대신하지 않는다.
+    // 승인을 기다리는 것은 사람이 아직 정하지 않은 것이라 그대로 센다.
+    private fun isReplaced(run: RunJson, runs: List<RunJson>): Boolean = run.conclusion == "cancelled" &&
+        runs.any { it.workflowId == run.workflowId && (it.event == run.event || (it.event in REPLACEABLE && run.event in REPLACEABLE)) && it.runNumber > run.runNumber && it.conclusion !in SKIPPED }
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? {
         val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit, PUSHED, branch)
@@ -89,9 +99,10 @@ class HttpCiRuns(
 
     // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
+    // 마지막 것이 건너뛰었으면 앞에서 정말 돈 것을 본다. 예: label을 붙여 다시 돌았지만 if로 걸렀다. 그것이 앞의 실패나 취소를 가리지 않는다.
     private fun findRuns(gitHub: RepositoryApi, commit: String, filter: String = "", vararg values: String): List<RunJson> =
         readRuns(gitHub, "head_sha=$commit$filter", *values)
-            .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
+            .groupBy { it.workflowId to it.event }.values.map { runs -> runs.filter { it.conclusion !in SKIPPED }.ifEmpty { runs }.maxBy { it.runNumber } }
 
     private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> =
         gitHub.get("/actions/runs?per_page=$PAGE_SIZE&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
@@ -166,6 +177,9 @@ class HttpCiRuns(
         private val NO_LOG: Set<Int> = setOf(404, 410)
         private val SKIPPED: Set<String?> = setOf("neutral", "skipped")
         private val SUCCESSES: Set<String?> = SKIPPED + "success"
+
+        // 취소됐을 때 서로 대신할 수 있는 event.
+        private val REPLACEABLE: Set<String> = setOf("push", "pull_request")
 
         // 줄 앞의 시각과 색을 바꾸는 글자.
         private val NOISE = Regex("""^\uFEFF?\d{4}-\d{2}-\d{2}T[\d:.]+Z |\u001B\[[\d;]*[A-Za-z]""")

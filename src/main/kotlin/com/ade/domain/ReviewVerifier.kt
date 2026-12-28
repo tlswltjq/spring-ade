@@ -111,7 +111,7 @@ class ReviewVerifier(
 
     companion object {
         // 다시 하는 것은 AutoMergeJudge가 정한다. 작업은 실패한 것이 아니라 다시 맡길 수 없다.
-        private const val NEXT_REVIEW = "같은 커밋은 두 번까지 리뷰하고, 그 뒤에는 PR에 새 커밋이 올라오면 다시 리뷰합니다."
+        private const val NEXT_REVIEW = "두 번까지 리뷰하고, 그 뒤에는 고친 커밋이 PR에 올라오면 다시 리뷰합니다."
     }
 }
 

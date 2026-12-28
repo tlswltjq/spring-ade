@@ -18,8 +18,7 @@ class AutoMergeWriter(
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
     private val autoMergeReader: AutoMergeReader,
-    private val agentReader: AgentReader,
-    private val readOnlyAgentRegistrar: ReadOnlyAgentRegistrar,
+    private val mergeReviewerChooser: MergeReviewerChooser,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -27,7 +26,7 @@ class AutoMergeWriter(
     // keepsGoalOnly면 policy의 goalOnly를 보지 않고 지금의 값을 지킨다.
     fun write(viewer: Viewer, project: Project, policy: AutoMergePolicy, keepsGoalOnly: Boolean = false): AutoMergePolicy {
         requireValid(policy)
-        val next: AutoMergePolicy = if (policy.enabled) withReviewer(project, policy) else policy
+        val next: AutoMergePolicy = if (policy.enabled) mergeReviewerChooser.choose(project, policy) else policy
         return save(viewer, project) { current ->
             if (current.version != policy.version) throw ProjectChangedException()
             if (keepsGoalOnly) next.copy(goalOnly = current.goalOnly) else next
@@ -38,7 +37,7 @@ class AutoMergeWriter(
     fun turnOnForGoals(viewer: Viewer, project: Project): AutoMergePolicy {
         val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
         if (!autoMergeReader.turnsOnForGoals(project, known)) return known
-        val next: AutoMergePolicy = withReviewer(project, known.copy(enabled = true, goalOnly = true))
+        val next: AutoMergePolicy = mergeReviewerChooser.choose(project, known.copy(enabled = true, goalOnly = true))
         return try {
             save(viewer, project) { current -> if (current.version == 0) next else throw ProjectChangedException() }
         } catch (_: ProjectChangedException) {
@@ -76,19 +75,9 @@ class AutoMergeWriter(
         if (policy.protectedPaths.size > MAX_PATHS || policy.protectedPaths.any { it.length > MAX_PATH_LENGTH }) reject("보호 경로는 ${MAX_PATHS}개까지, 하나에 ${MAX_PATH_LENGTH}자까지 적을 수 있습니다.")
     }
 
-    private fun withReviewer(project: Project, policy: AutoMergePolicy): AutoMergePolicy {
-        val author: String? = readOnlyAgentRegistrar.findAuthor(project)
-        val reviewer: String = policy.reviewer ?: readOnlyAgentRegistrar.prepare(REVIEWER, REVIEWER_ROLE, author)
-        if (agentReader.findForTask(reviewer) == null) reject("검토자($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다.")
-        if (reviewer == author) reject("코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다.")
-        return policy.copy(reviewer = reviewer)
-    }
-
     private fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
 
     companion object {
-        const val REVIEWER = "merge-reviewer"
-        private const val REVIEWER_ROLE = "다른 AI가 쓴 코드를 병합하기 전에 리뷰한다. 코드를 고치지 않는다."
         private const val MAX_FILES = 100
         private const val MAX_LINES = 3000
         private const val MAX_PATHS = 200

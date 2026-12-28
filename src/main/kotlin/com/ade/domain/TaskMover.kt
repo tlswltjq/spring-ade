@@ -31,7 +31,7 @@ class TaskMover(
     private fun endReview(task: Task, failure: TaskFailure?): Task {
         val moved: Task = move(task, TaskStatus.PR_OPENED, failure = null, prUrl = null, task.fixNumber)
         if (moved.status == TaskStatus.PR_OPENED) {
-            taskFixRepository.finish(task.id, task.fixNumber, FixResult.HELD, moved.updatedAt, "${if (failure?.cause in REPEATABLE) FixResult.REVIEW_UNFINISHED else FixResult.REVIEW_NOT_REPEATED} ${failure?.reason.orEmpty()}".trim())
+            taskFixRepository.finish(task.id, task.fixNumber, FixResult.HELD, moved.updatedAt, "${if (failure?.cause in REPEATABLE) FixResult.REVIEW_REPEATABLE else FixResult.REVIEW_NOT_REPEATED} ${failure?.reason.orEmpty()}".trim())
             runMetrics.fixFinished(FixKind.MERGE_REVIEW, FixResult.HELD)
         }
         return moved

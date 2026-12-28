@@ -48,7 +48,7 @@ class AutoMergePreviewer(
         val tasks: Map<TaskId, Task> = taskRepository.findAll(opened.map { it.taskId }).associateBy { it.id }
         val states: Map<TaskId, AutoMergeState> = autoMergeRepository.findAll(opened.map { it.taskId }).associateBy { it.taskId }
         // 리뷰할 에이전트를 고르지 않았으면 켤 때 정해지는 것을 넣는다. 전에 끝낸 리뷰가 있으면 그것을 따른다. 아직 없으면 켤 때 만든다.
-        val reviewer: String? = policy.reviewer ?: AutoMergeWriter.REVIEWER.takeIf { agentReader.findForTask(it) != null }
+        val reviewer: String? = policy.reviewer ?: MergeReviewerChooser.REVIEWER.takeIf { agentReader.findForTask(it) != null }
         val applied: AutoMergePolicy = policy.copy(enabled = true, goalOnly = policy.goalOnly && !policy.enabled, reviewer = reviewer)
         val candidates: List<MergeCandidate> = opened.map { MergeCandidate(tasks.getValue(it.taskId), project.id, it, lastKnown(it, tasks.getValue(it.taskId)), applied, states[it.taskId]) }
             .filter { !policy.goalOnly || (it.task.goalId == null) == policy.enabled }

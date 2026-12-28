@@ -5,6 +5,9 @@ interface CiRuns {
     // 그 commit의 CI가 지금 어떤지. 아직 없으면 null이다.
     fun readStatus(repository: RepositoryRef, commit: String): CiStatus?
 
+    // 그 commit에 뒤의 실행이 대신한 취소된 실행이 남아 있는지. readStatus는 그것을 세지 않지만, GitHub는 통과하지 못한 검사로 본다.
+    fun hasReplacedRun(repository: RepositoryRef, commit: String): Boolean
+
     // 그 branch에 push해 돌린 CI만 본다. 정해 둔 시각이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록되는데, 그 코드와 상관없이 실패한다.
     fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus?
 

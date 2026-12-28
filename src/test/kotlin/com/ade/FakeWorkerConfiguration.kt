@@ -407,12 +407,16 @@ class FakeCiRuns : CiRuns {
     // 기준 branch가 통과해도 아직 풀리지 않은 commit. 다른 workflow가 실패한 것이다.
     val unrecovered: MutableSet<String> = CopyOnWriteArraySet()
 
+    // 뒤의 실행이 대신한 취소된 실행이 남은 commit.
+    val replaced: MutableSet<String> = CopyOnWriteArraySet()
+
     init {
         reset()
     }
 
     fun reset() {
         status = { null }
+        replaced.clear()
         unrecovered.clear()
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
         reads = 0
@@ -422,6 +426,8 @@ class FakeCiRuns : CiRuns {
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? = status(commit)
+
+    override fun hasReplacedRun(repository: RepositoryRef, commit: String): Boolean = commit in replaced
 
     // 기준 branch의 마지막 commit이 통과했으면 unrecovered가 아닌 것은 모두 고쳐진 것으로 한다.
     override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> = if (status(FakePullRequests.BASE) == CiStatus.PASSED) commits - unrecovered else emptySet()
