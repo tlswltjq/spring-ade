@@ -30,13 +30,17 @@ class PullRequestWriter {
 
     fun fixFailure(fix: TaskFix, reason: String?): String =
         "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}" +
-            (fix.cause as? FixCause.Findings)?.let { "\n\n리뷰한 에이전트가 적은 것:\n\n${quote(it.text)}" }.orEmpty()
+            (fix.cause as? FixCause.Findings)?.let { "\n\n리뷰한 에이전트가 적은 것:\n\n${quote(it.text, MAX_FINDINGS_LENGTH)}" }.orEmpty()
 
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
 
     // 서버가 병합하지 않고 사람에게 넘기는 댓글. detail은 리뷰한 agent가 쓴 글이다.
     fun mergeHeld(reason: String, detail: String?): String =
         "이 PR은 스스로 병합하지 않고 사람에게 넘긴다. $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
+
+    // 넘기는 댓글의 뒤에 붙인다. isFixed면 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
+    fun openFindings(review: TaskFix, isFixed: Boolean): String =
+        "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "아직 고치지 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
     // isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
@@ -358,6 +362,9 @@ class PullRequestWriter {
 
         // PR 본문과 댓글은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+
+        // 다른 글의 뒤에 붙일 때. 둘을 더해도 GitHub의 한도(65,536자)를 넘지 않는다.
+        private const val MAX_FINDINGS_LENGTH = 10_000
 
         // 서버가 본 것까지 더한 댓글. 앞에 붙는 표시(Reply)와 잘랐다는 말의 자리를 남긴다.
         private const val MAX_REPORT_LENGTH = 65_000

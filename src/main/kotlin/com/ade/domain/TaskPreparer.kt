@@ -37,7 +37,7 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
-            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile)
+            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, history.inquiries)
             else -> promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)

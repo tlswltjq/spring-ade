@@ -24,6 +24,7 @@ import com.ade.domain.CheckResult
 import com.ade.domain.CheckSkip
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InquiryChoice
 import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
@@ -81,6 +82,7 @@ class AutoMergeTest(
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val answerInquiry: AnswerInquiry,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val sendReplies: SendReplies,
@@ -109,7 +111,7 @@ class AutoMergeTest(
     // 같은 DB를 쓰는 다른 테스트가 작업을 지울 수 있게 한다.
     @AfterEach
     fun forget() {
-        jdbcClient.sql("delete from auto_merge").update()
+        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -347,6 +349,87 @@ class AutoMergeTest(
         track(3)
         assertEquals("PR_OPENED", status(off))
         assertEquals("UNKNOWN 앞의 리뷰에서 지적받은 것을 고친 뒤에 다시 리뷰합니다.", preview(project)[off])
+    }
+
+    @Test
+    @DisplayName("고친 commit을 리뷰할 때 앞서 실패한 검증과, 고치다가 사람에게 물어 받은 답을 알린다")
+    fun tellsReviewerAfterFixing() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        passReviewDelay()
+        answer("1. 0을 돌려주면 안 된다.\nVERDICT: FIX", fix = "```ade-question\n{\"question\": \"0을 돌려줄까\", \"background\": \"내가 보기에는 맞다\"}\n```")
+        track(2)
+        runNextTask.execute()
+        track()
+        runNextTask.execute()
+        assertEquals("ASKED", status(task))
+        answerInquiry.execute(getTask.execute(task, viewer).history.inquiries.single().id, InquiryChoice.Text("0이 맞다"), viewer)
+        answer("고쳐졌다.\nVERDICT: MERGE")
+        runNextTask.execute()
+        push(1)
+        track(2)
+        runNextTask.execute()
+
+        val prompt: String = prompts.last()
+        assertTrue("VERDICT" in prompt && "LoginTest FAILED" in prompt && "코드를 쓴 AI가 고친 지금의 commit" in prompt, prompt)
+        assertTrue("# 사람이 정한 것" in prompt && "0을 돌려줄까" in prompt && "답: 0이 맞다" in prompt && "내가 보기에는 맞다" !in prompt, prompt)
+        assertTrue("1. 0을 돌려주면 안 된다." in prompt && "코드를 쓴 AI가 고친 commit을 더했다" in prompt, prompt)
+    }
+
+    @Test
+    @DisplayName("리뷰가 아닌 까닭으로 넘겨도, 앞의 리뷰가 지적한 것과 고친 commit을 다시 리뷰했는지를 함께 알린다. 스스로 고치지 않았으면 까닭을 적는다")
+    fun tellsPersonOpenFindings() {
+        val fixed: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        spend(fixed)
+        track(3)
+        sendReplies.execute()
+        assertTrue("리뷰를 시작하지 않습니다" in autoMerge(fixed), autoMerge(fixed))
+        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "고친 커밋을 더했지만 다시 리뷰하지는 못했다" in it }, comments.written.toString())
+
+        comments.reset()
+        val commented: TaskId = openReturned(issue = 2)
+        comments.remarks += Remark("https://github.com/octo/x/pull/2#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now())
+        track(3)
+        sendReplies.execute()
+        assertTrue(autoMerge(commented).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(commented))
+        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "아직 고치지 않았다" in it }, comments.written.toString())
+
+        comments.reset()
+        val spent: TaskId = openReturned(issue = 3)
+        spend(spent)
+        track(3)
+        sendReplies.execute()
+        assertTrue("달러를 썼습니다. 스스로 고치지 않습니다." in autoMerge(spent), autoMerge(spent))
+        assertEquals(1, comments.written.single().split("1. 동시에 부르면 틀린다.").size - 1)
+    }
+
+    @Test
+    @DisplayName("고친 뒤 같은 commit을 다른 에이전트가 다시 리뷰하거나 CI를 고친 뒤 리뷰해도, 앞에서 지적한 것을 사실대로 알린다")
+    fun tellsFindingsAsTheyAre() {
+        val project: Project = turnOn()
+        val task: TaskId = openReturned(project = project)
+        registerAgent.execute(testAgent(name = "second-reviewer", resource = "claude-main", allowedTools = listOf("Read")))
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer = "second-reviewer", version = getAutoMerge.execute(viewer, project.id).version))
+        track(2)
+        runNextTask.execute()
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "지금의 commit은 그때와 같다." in prompts.last(), prompts.last())
+
+        ciRuns.status = { CiStatus.FAILED }
+        changedAt[1] = Instant.now()
+        track(2)
+        runNextTask.execute()
+        assertEquals("CI PUSHED", fixes(task).last())
+        push(1)
+        ciRuns.status = { CiStatus.PASSED }
+        track(2)
+        runNextTask.execute()
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "고친 commit을 더했다" in prompts.last(), prompts.last())
     }
 
     @Test

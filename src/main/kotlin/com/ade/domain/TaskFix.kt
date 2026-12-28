@@ -23,6 +23,9 @@ class TaskFix(
     // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
     val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
 
+    // 리뷰어가 읽고 사람에게 넘겼다.
+    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
+
     // 리뷰어를 띄우기 전에 서버가 한 검증이 실패했다.
     val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
 }
@@ -65,7 +68,7 @@ sealed class FixCause(
         val reviewer: String,
     ) : FixCause(FixKind.MERGE_REVIEW)
 
-    // 병합 전 리뷰어가 고치면 된다고 한 것(FixResult.RETURNED)을 코드를 쓴 에이전트가 고친다. 사람이 시키지 않아도 한 번만 한다(AutoMergeJudge.mayFix).
+    // 병합 전 리뷰어가 고치면 된다고 한 것(FixResult.RETURNED)을 코드를 쓴 에이전트가 고친다. 사람이 시키지 않아도 한 번만 한다(AutoMergeJudge.findUnfixable).
     class Findings(
         // 리뷰한 글.
         val text: String,
@@ -112,6 +115,13 @@ enum class FixResult {
 
 // 사람이 댓글로 마지막으로 시킨 뒤의 것. 서버가 스스로 고친 횟수는 그 뒤부터 센다.
 fun List<TaskFix>.sinceRequest(): List<TaskFix> = takeLastWhile { it.cause !is FixCause.ReviewRequest }
+
+// 리뷰어가 마지막으로 준 답이 고치라는 것이면 그 리뷰. 고쳤어도 다시 리뷰를 마치지 못했으면 남아 있다.
+fun List<TaskFix>.findOpenFindings(): TaskFix? =
+    sinceRequest().lastOrNull { it.cause is FixCause.MergeReview && (it.result == FixResult.APPROVED || it.result == FixResult.RETURNED || it.isReviewHeld) }?.takeIf { it.result == FixResult.RETURNED }
+
+// 그 뒤에 PR의 코드를 고친 commit을 더했는지. 서버가 기준 branch를 합치거나 충돌을 푼 것은 고친 것이 아니다.
+fun List<TaskFix>.isChangedAfter(fix: TaskFix): Boolean = any { it.number > fix.number && it.result == FixResult.PUSHED && it.cause !is FixCause.Conflict }
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).
 class FixPolicy(

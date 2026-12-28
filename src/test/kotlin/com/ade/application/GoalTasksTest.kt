@@ -609,6 +609,24 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("앞의 리뷰가 사람에게 넘긴 PR은, 충돌을 푼 뒤의 리뷰가 고칠 것만 있다고 해도 스스로 고치지 않고 넘긴다")
+    fun leavesHeldAcrossConflicts() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        review("남의 주문이 보인다.", MergeVerdict.HELD)
+        track()
+        resolveConflict(1)
+        track(2)
+        review("1. 테스트가 없다.", MergeVerdict.RETURNED)
+        assertTrue("# 앞의 리뷰가 넘긴 이유" in prompts.last() && "남의 주문이 보인다." in prompts.last(), prompts.last())
+        track(3)
+        assertEquals("PR_OPENED", status(task))
+        assertTrue("앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))
+    }
+
+    @Test
     @DisplayName("리뷰가 고칠 것을 적은 뒤 고치기 전에 충돌하면, 충돌을 풀고 다시 리뷰할 때 앞에서 지적한 것을 알린다. 멈춘 목표의 PR은 고치지 않는다")
     fun tellsFindingsAcrossConflicts() {
         val goal: Goal = goalWithIssues(1)

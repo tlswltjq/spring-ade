@@ -36,34 +36,36 @@ class AutoMergeJudge(
         return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
     }
 
-    // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면(mayFix) null이다.
+    // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면 null이다.
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
-        review == null || review.result == FixResult.APPROVED || mayFix(review, fixes) -> null
-        review.result == FixResult.RETURNED -> {
-            val tried: String = if (fixes.sinceRequest().any { it.isFindings }) " 지적한 것을 한 번 고치게 한 뒤입니다." else ""
-            MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다.$tried", review.report)
-        }
+        review == null || review.result == FixResult.APPROVED -> null
+        review.result == FixResult.RETURNED ->
+            findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다. $it", review.report) }
         // 기다리는 동안 자리는 다른 PR에 내준다.
         mayRepeat(findReviews(candidate, fixes)) -> MergeObstacle.Wait("병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
         review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
 
-    // 리뷰어가 적은 것을 서버가 고치게 해도 되는지. 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켰으면 그 뒤의 리뷰부터 다시 한 번이다.
-    // 금액을 다 썼으면 고치기 시작해도 작업이 실패로 끝나, 리뷰한 글과 함께 사람에게 넘기는 것이 낫다.
-    fun mayFix(review: TaskFix, fixes: List<TaskFix>): Boolean {
-        if (review.result != FixResult.RETURNED || fixPolicy.maxFixes == 0) return false
+    // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
+    // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켰으면 그 뒤의 리뷰부터 다시 한 번이다.
+    private fun findUnfixable(review: TaskFix, fixes: List<TaskFix>): String? {
         val recent: List<TaskFix> = fixes.sinceRequest()
-        return recent.any { it.number == review.number } && recent.none { it.isFindings } && !budgetOf(review.taskId).isSpent
+        return when {
+            recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
+            fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
+            recent.none { it.number == review.number } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다."
+            // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
+            recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
+            // 고치기 시작해도 작업이 실패로 끝난다.
+            else -> budgetOf(review.taskId).takeIf { budget -> budget.isSpent }?.let { "${it.description} 스스로 고치지 않습니다." }
+        }
     }
 
     // 고치기를 시작할 수 없는 이유.
     fun findFixProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
         if (task.goalId != null && goalGate.findHold(task.goalId) != null) MergeObstacle.Wait(GOAL_SPENT, first = false, needsPerson = true) else null
     }
-
-    // 그만둔 것은 고친 것이 아니다.
-    private val TaskFix.isFindings: Boolean get() = cause is FixCause.Findings && result != FixResult.DROPPED
 
     private fun budgetOf(id: TaskId) = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(id))
 
