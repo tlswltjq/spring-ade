@@ -139,15 +139,14 @@ class OutsidePullRequestReviewer(
         val last: TaskFix? = reviews.last
         val answer: InquiryAnswer? = findAnswer(candidate)
         val decision: MergeDecision? = answer?.let { MergeDecision.of(it) }
-        // 병합한다고 답했고, 그 뒤에 새로 볼 판정이 없다. 마지막 리뷰가 통과했어도, 그 앞의 리뷰가 넘긴 것을 답한 사람이 듣지 못했을 수 있다.
-        val isSettled: Boolean = decision == MergeDecision.MERGE && isAnswerAfter(last, checkNotNull(candidate.question)) && findUndecidedHolds(scene).isEmpty()
+        val isSettled: Boolean = decision == MergeDecision.MERGE && isSettledBy(scene, checkNotNull(candidate.question))
         val request: Remark? = findRequest(scene, scene.talk.answeredAt.takeIf { answer != null }, isDeclined = decision == MergeDecision.DECLINE)
         val isDecisive: Boolean = request != null && scene.talk.isDecisive(request)
         // 운영자가 다시 시켰으면 쓴 금액을 새로 센다. 다른 사람이나 PR을 올린 쪽의 말만으로는 상한을 늘리지 않는다. 올린 쪽은 AI일 수도 있다.
         if (request != null && requestPolicy.accepts(request.author)) restartBudget(candidate.task)
         return when {
             answer != null && scene.talk.isAnswerEdited -> ask(scene, "${candidate.question?.id?.label}의 답으로 받은 댓글을 고쳤거나 지웠습니다. 다시 묻습니다.", last)
-            answer != null && scene.talk.unheard != null -> ask(scene, "${candidate.question?.id?.label}의 답을 받은 뒤 ${scene.talk.unheard.remark.author.login}가 다른 답을 또 적었습니다. 처음 온 답만 받으므로 다시 묻습니다.", last)
+            answer != null && scene.talk.unheard != null -> ask(scene, "${scene.talk.unheard.remark.author.login}가 ${candidate.question?.id?.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다.", last)
             // 병합한다고 정한 뒤에 정할 수 없는 사람이 시킨 것은 새 의견이다. 아래의 proceed가 본다.
             request != null && (isDecisive || !isSettled) -> if (reviews.isExhausted && !isDecisive) holdUnread(scene, reviews.exhaustion) else start(scene, keepsQuestion = !isDecisive)
             decision == MergeDecision.DECLINE -> OutsideStep(AutoMergeStatus.RETURNED, "${answer.by ?: "최종 결정권자"}가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 보고, 병합할지 또 묻습니다.", "declined ${candidate.question?.id?.value}")
@@ -157,6 +156,8 @@ class OutsidePullRequestReviewer(
                 start(scene)
             }
             isSettled -> proceed(scene, checkNotNull(scene.talk.answeredAt), candidate.question)
+            // 글로 받은 답을 넘겨 하던 리뷰를 그만뒀거나, 그 답을 받기 전의 commit으로 되돌아왔다. 아무도 읽지 않은 채로 앞의 판정을 쓰지 않는다.
+            last != null && scene.talk.reviewAskedAt?.isAfter(last.createdAt) == true -> start(scene)
             last == null || reviews.isOutdated -> if (reviews.isExhausted) holdUnread(scene, reviews.exhaustion) else start(scene)
             // 알린 것이 아니어도 적는다. 그래야 PR이 그대로인 동안 댓글을 다시 읽지 않는다.
             last.result == null -> OutsideStep(AutoMergeStatus.HELD, "리뷰를 취소했습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", last.reviewKey)
@@ -169,12 +170,11 @@ class OutsidePullRequestReviewer(
         }
     }
 
-    // 병합한다는 답이 그 리뷰의 판정까지 알고 한 것인지. 물은 뒤에 끝난 리뷰가 고칠 것을 적거나 사람에게 넘겼으면 답한 사람은 그것을 모른다. 통과시키며 등급을 빠뜨린 것도 그렇다.
-    // 등급 때문에만 넘긴 것은 여기서 가리지 않는다. 그 등급을 이미 정했을 수 있다(findUndecidedHolds). 나머지는 답한 뒤에 시작한 리뷰면 그 판정을 본다.
-    private fun isAnswerAfter(review: TaskFix?, question: Inquiry): Boolean = when {
-        review == null -> true
-        review.result == FixResult.RETURNED || review.isReviewUngraded || (review.isReviewHeld && review.result != FixResult.ESCALATED) -> review.finishedAt?.isAfter(question.askedAt) != true
-        else -> !review.createdAt.isAfter(checkNotNull(question.answer).answeredAt)
+    // 병합한다는 답이 지금까지의 판정을 모두 알고 한 것이라 새로 볼 판정이 없는지. 리뷰가 고칠 것을 적었거나 사람에게 넘겼거나 등급을 빠뜨렸으면 그것을 듣고 답한 것이어야 한다. 마지막 리뷰만 보면 그 앞의 것을 놓친다.
+    // 나머지는 답한 뒤에 시작한 리뷰면 그 판정을 본다.
+    private fun isSettledBy(scene: Scene, question: Inquiry): Boolean = with(scene.reviews) {
+        findUndecidedHolds(scene).isEmpty() && unsolved.all { it.reviewKey in question.told } &&
+            (last == null || last.reviewKey in question.told || !last.createdAt.isAfter(checkNotNull(question.answer).answeredAt))
     }
 
     // 알리거나 물은 뒤와 차례를 기다릴 때는 무언가 바뀌었을 때만 다시 읽는다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
@@ -254,13 +254,15 @@ class OutsidePullRequestReviewer(
         }
     }
 
-    // 결정권자에게 묻는다. 리뷰어가 넘긴 것을 아직 정하지 않았으면, 다른 까닭으로 묻더라도 그 리뷰를 함께 알린다. 그 뒤의 리뷰가 통과해도 답할 사람은 넘긴 까닭을 알아야 한다.
-    // 규칙에 걸렸거나 리뷰어가 넘긴 것뿐이면 reason이 없다. review는 정하지 않은 것이 없을 때 보일 리뷰다.
+    // 결정권자에게 묻는다. 리뷰어가 넘긴 것을 아직 정하지 않았거나 고칠 것을 적었으면, 다른 까닭으로 묻더라도 그 리뷰를 함께 알린다. 넘긴 것은 그 뒤의 리뷰가 통과해도 답할 사람이 까닭을 알아야 한다.
+    // 규칙에 걸렸거나 리뷰어가 넘긴 것뿐이면 reason이 없다. review는 풀리지 않은 것이 없을 때 보일 리뷰다.
     private fun ask(scene: Scene, reason: String?, review: TaskFix?, isFinal: Boolean = false): OutsideStep = with(scene) {
         val held: List<TaskFix> = (findUndecidedHolds(this) + listOfNotNull(review?.takeIf { it.isReviewHeld && reason == null })).distinctBy { it.number }
         // 등급 때문에 넘긴 것이 여럿이면 가장 높은 것만 보인다.
-        val shown: List<TaskFix> = held.filter { it.result == FixResult.HELD } + listOfNotNull(findHighest(held))
-        val isNew: Boolean = candidate.question?.let { question -> held.any { review -> (reviews.findSameGrade(review) + review).none { it.reviewKey in question.told } } } == true
+        val shown: List<TaskFix> = (held.filter { it.result == FixResult.HELD } + listOfNotNull(findHighest(held)) + reviews.unsolved).distinctBy { it.number }.sortedBy { it.number }
+        val isNew: Boolean = candidate.question?.let { question ->
+            reviews.unsolved.any { it.reviewKey !in question.told } || held.any { review -> (reviews.findSameGrade(review) + review).none { it.reviewKey in question.told } }
+        } == true
         outsidePullRequestMerger.ask(candidate, OutsideAsking(reason, held, describe(this, held), shown.ifEmpty { listOfNotNull(review) }, isNew, isFinal))
     }
 
@@ -268,11 +270,12 @@ class OutsidePullRequestReviewer(
     private fun findUndecidedHolds(scene: Scene): List<TaskFix> = with(scene) {
         reviews.held.filterNot { held ->
             talk.findQuestionsOn(held).any { it.answer != null || isRequestedAfter(this, it) } ||
-                // 같은 등급을 이미 알렸으면, 병합한다고 답했거나 이 리뷰를 시작한 뒤에 정한 것도 친다. 그전에 글로 답한 것은 리뷰어가 보고도 높은 등급을 매겼다.
+                // 같은 등급을 이미 알렸으면, 병합한다고 답한 뜻이 그대로거나 이 리뷰를 시작한 뒤에 정한 것도 친다. 그전에 글로 답한 것은 리뷰어가 보고도 높은 등급을 매겼다.
                 reviews.findSameGrade(held).flatMap { talk.findQuestionsOn(it) }.any { question ->
-                    question.answer?.let { MergeDecision.of(it) == MergeDecision.MERGE || it.answeredAt.isAfter(held.createdAt) } == true || isRequestedAfter(this, question, held.createdAt)
+                    talk.isApproval(question) || question.answer?.answeredAt?.isAfter(held.createdAt) == true || isRequestedAfter(this, question, held.createdAt)
                 } ||
-                findReply(candidate, held.reviewKey)?.sentAt?.let { sentAt -> talk.findDecisiveRequests(sentAt).any { requestPolicy.accepts(it.author) } } == true
+                // 고칠 것을 적은 댓글은 올린 쪽에 한 말이다. 거기에 적힌 높은 등급을 사람이 정한 것으로 치지 않는다.
+                held.isReviewHeld && findReply(candidate, held.reviewKey)?.sentAt?.let { sentAt -> talk.findDecisiveRequests(sentAt).any { requestPolicy.accepts(it.author) } } == true
         }
     }
 
@@ -287,6 +290,7 @@ class OutsidePullRequestReviewer(
         listOfNotNull(
             handed?.let { if (it.number == reviews.last?.number) "리뷰한 에이전트가 사람이 정해야 한다고 했습니다." else "앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다." },
             graded?.let { "${if (it.number == reviews.last?.number) "" else "앞의 리뷰가 매긴 "}${autoMergeJudge.findGradeProblem(candidate.task, it)}" },
+            reviews.findings?.let { "마지막으로 끝낸 리뷰가 고칠 것을 적었습니다." },
         ).joinToString(" ").ifEmpty { null }
     }
 

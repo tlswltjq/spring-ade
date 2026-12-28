@@ -4,6 +4,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.ChangedFile
+import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
 import com.ade.domain.OutsideReview
@@ -141,6 +142,88 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
             track(2)
             assertEquals("MERGED null $questions", "${state(task)} ${rows("select id from inquiry").size}")
         }
+    }
+
+    @Test
+    @DisplayName("병합한다고 답한 결정권자가 다시 보라고 시켰으면, 그 뒤에 나온 같은 등급을 앞의 답으로 정한 것으로 치지 않는다")
+    fun withdrawsAnswerWhenDeciderAsksAgain() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        ciRuns.status = { CiStatus.RUNNING }
+        change(12) { it }
+        track()
+        post("/ade ${question().label} 1")
+        track()
+        post("/ade 잠깐, 기본값을 꼭 바꿔야 하는지 다시 봐 줘")
+        ciRuns.status = { CiStatus.PASSED }
+        change(12) { it }
+        track(2)
+        say("/ade 까닭을 본문에 적었습니다", login = AUTHOR, association = "NONE")
+        review("여전히 기본값이 바뀐다.\nGRADE: T3\nVERDICT: MERGE")
+        runNextTask.execute()
+        track()
+        pass()
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue("여전히 기본값이 바뀐다." in comments.written.last(), comments.written.last())
+        // 답하지 않았으면 CI를 다시 돌려도 병합하지 않는다.
+        listOf(CiStatus.FAILED, CiStatus.PASSED).forEach { status ->
+            ciRuns.status = { status }
+            change(12) { it }
+            track(2)
+        }
+        assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("더 높은 등급을 알리는 질문에 글로 반대했으면, 그 뒤에 나온 낮은 등급도 앞의 답으로 정한 것으로 치지 않는다")
+    fun withdrawsAnswerWhenDeciderObjects() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        post("/ade ${question().label} 1")
+        say("감사합니다!", login = AUTHOR)
+        review("새 구조가 생긴다.\nGRADE: T4\nVERDICT: MERGE")
+        runReview()
+        track(2)
+        post("/ade ${question().label} 새 기본값도 원하지 않는다. 예전 방식이 남는지 봐 줘")
+        track(2)
+        say("/ade 예전 방식은 설정으로 남습니다", login = AUTHOR, association = "NONE")
+        review(HIGH)
+        runNextTask.execute()
+        track()
+        pass()
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+    }
+
+    @Test
+    @DisplayName("고칠 것과 함께 매긴 높은 등급은, 운영자가 다른 말로 다시 시켜 낮은 등급이 나와도 알리고 묻는다")
+    fun asksForGradeReturnedWithFindings() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review("1. 이름이 틀리다.\nGRADE: T3\nVERDICT: FIX")
+        val task: TaskId = open(12)
+        track()
+        post("/ade 이름은 이대로 둔다")
+        pass()
+        runReview()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue("- 판정: 고칠 것이 있다\n- 등급: T3(쓰던 방식이 바뀜)" in comments.written.last(), comments.written.last())
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
     }
 
     @Test

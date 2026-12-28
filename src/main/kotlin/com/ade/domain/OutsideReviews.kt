@@ -22,6 +22,12 @@ class OutsideReviews(
     // 리뷰어가 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
     val held: List<TaskFix> = tried.filter { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
 
+    // 마지막으로 끝낸 리뷰가 고칠 것을 적었으면 그 리뷰. 다시 했지만 끝내지 못했으면 남아 있다.
+    val findings: TaskFix? = tried.findOpenFindings()
+
+    // 병합한다고 정할 사람이 꼭 읽어야 하는 리뷰. 고칠 것을 적은 것과, 통과시켰지만 등급을 알아볼 수 없는 것이다. 넘긴 것(held)은 이미 정했을 수 있어 따로 본다.
+    val unsolved: List<TaskFix> = listOfNotNull(findings, last?.takeIf { it.isReviewUngraded })
+
     // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다.
     val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }
 

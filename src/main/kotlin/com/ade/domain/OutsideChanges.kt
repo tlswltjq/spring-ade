@@ -12,6 +12,6 @@ class OutsideChanges(
     // 지금의 commit에서 바뀐 것. 읽는 사이에 PR에 새 commit이 더해져도 섞이지 않는다.
     fun read(candidate: MergeCandidate): List<ChangedFile> = with(candidate) { pullRequests.findChanges(repository, task.baseBranch, head) }
 
-    // 규칙으로는 사람이 볼 PR이면 그 까닭 모두.
-    fun findRuleProblems(candidate: MergeCandidate, files: List<ChangedFile> = read(candidate)): List<RuleProblem> = AutoMergeRules(candidate.policy).findProblems(files)
+    // 규칙으로는 사람이 볼 PR이면 그 까닭 모두. 앞에서 물으며 알린 것은 뒤에 적는다.
+    fun findRuleProblems(candidate: MergeCandidate, files: List<ChangedFile> = read(candidate)): List<RuleProblem> = AutoMergeRules(candidate.policy).findProblems(files, known = candidate.question?.told.orEmpty())
 }
