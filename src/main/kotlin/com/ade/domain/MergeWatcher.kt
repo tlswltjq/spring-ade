@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 스스로 병합한 commit의 CI를 본다. 실패하면 그 프로젝트의 자동 병합을 멈추고, 되돌리는 PR을 연다. 되돌릴지와 다시 켤지는 사람이 정한다.
+// 스스로 병합한 commit의 CI를 본다. 실패하면 그 프로젝트의 자동 병합을 멈추고(밖에서 연 PR은 판정만 한다), 되돌리는 PR을 연다. 되돌릴지와 다시 켤지는 사람이 정한다.
 @Component
 @ConditionalOnWorker
 class MergeWatcher(
@@ -33,6 +33,7 @@ class MergeWatcher(
     private val issueTitles: IssueTitles,
     private val replyRepository: ReplyRepository,
     private val projectGate: ProjectGate,
+    private val inquiryDesk: InquiryDesk,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -85,15 +86,17 @@ class MergeWatcher(
         val projectId: ProjectId = checkNotNull(task.projectId)
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
         val now: Instant = Instant.now(clock)
-        val reason: String = haltReason(number)
         log.warn("병합한 뒤 CI가 실패해 자동 병합을 멈춘다: task={}, pr={}", task.id.value, number)
         autoMergeLock.locking {
             transactionTemplate.executeWithoutResult {
                 projectRepository.lock(projectId)
                 val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
                 // 사람이 이미 껐으면 그대로 둔다.
-                if (policy.enabled) {
-                    autoMergeRepository.savePolicy(projectId, policy.copy(enabled = false, version = policy.version + 1, haltedReason = reason), now)
+                val mergesOutside: Boolean = policy.outside == OutsideReview.MERGE
+                val reason: String = haltReason(number) + if (mergesOutside) OUTSIDE_HALTED else ""
+                if (policy.enabled || mergesOutside) {
+                    autoMergeRepository.savePolicy(projectId, policy.copy(enabled = false, version = policy.version + 1, haltedReason = reason, outside = if (mergesOutside) OutsideReview.REVIEW else policy.outside), now)
+                    if (mergesOutside) inquiryDesk.withdrawMergeQuestions(projectId)
                     auditRepository.append("AUTO_MERGE_HALTED", reason, now, projectId = projectId)
                 }
                 save(state, AfterMerge.FAILED)
@@ -166,6 +169,7 @@ class MergeWatcher(
     companion object {
         private const val BATCH = 50
         private const val HALTED = "병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        private const val OUTSIDE_HALTED = " 밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면 '밖에서 연 PR'에서 '판정하고 병합'을 고릅니다."
         private const val REVERTS = " 되돌리는 PR: "
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)

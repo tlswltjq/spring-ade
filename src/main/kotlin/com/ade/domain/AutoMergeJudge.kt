@@ -154,7 +154,8 @@ class AutoMergeJudge(
         }
     }
 
-    private fun findGitHubProblem(candidate: MergeCandidate): MergeObstacle? = when (candidate.now.mergeability) {
+    // GitHub가 병합할 수 있다고 하지 않는 까닭.
+    fun findGitHubProblem(candidate: MergeCandidate): MergeObstacle? = when (candidate.now.mergeability) {
         Mergeability.BLOCKED -> waitOrHold(candidate) { "저장소의 보호 규칙이 병합을 막고 있습니다. 필요한 승인이나 검사를 GitHub에서 확인합니다." }
         Mergeability.UNSTABLE -> waitOrHold(candidate) { if (ciRuns.hasReplacedRun(candidate.repository, candidate.head)) CANCELED_RUN_LEFT else "GitHub Actions 말고도 통과하지 못한 검사가 있습니다." }
         Mergeability.UNKNOWN -> MergeObstacle.Wait("병합할 수 있는지 GitHub가 계산하고 있습니다.", first = false)
@@ -211,8 +212,15 @@ class MergeCandidate(
     val policy: AutoMergePolicy,
     // 전에 본 결과. 처음이면 없다.
     val last: AutoMergeState?,
+    // 마지막 commit이 기준 branch를 합치기만 한 것이면 그전의 commit들(AutoMergeState.earlierHeads). 밖에서 연 PR에만 있다.
+    val earlierHeads: List<String> = emptyList(),
+    // 지금의 변경을 병합할지 물은 것. 밖에서 연 PR에만 있다.
+    val question: Inquiry? = null,
 ) {
     val head: String = now.headCommit
+
+    // 지금의 변경을 처음 본 commit. 기준 branch를 합치기만 한 commit은 같은 변경이다.
+    val change: String = earlierHeads.firstOrNull() ?: head
     val repository: RepositoryRef = task.repository
     val number: Int = pullRequest.number
 
@@ -221,6 +229,9 @@ class MergeCandidate(
 
     // 이 commit의 병합을 처음 시키고 아직 답을 받지 못한 때. 시키지 않았으면 없다.
     val mergeSince: Instant? = last?.takeIf { it.headCommit == head && it.status == AutoMergeStatus.MERGING }?.updatedAt
+
+    // 지금의 commit만으로 처음부터 본다.
+    fun asNewChange() = MergeCandidate(task, projectId, pullRequest, now, policy, last)
 }
 
 // 지금 스스로 병합하지 않는 이유.

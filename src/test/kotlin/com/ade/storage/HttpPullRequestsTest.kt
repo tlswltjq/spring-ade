@@ -179,6 +179,8 @@ class HttpPullRequestsTest {
 
         gitHub.behindOf = { if (it == "head") 3 else 0 }
         assertEquals("${gitHub.baseHead} 3", pullRequests.compareToBase(SAMPLE, "release/1.0", "head").let { "${it.baseCommit} ${it.behind}" })
+        // commit으로 읽은 것도 같다. 쪽을 넘기지 않아도 모두 온다.
+        assertEquals(files.map { "${it.path} ${it.previousPath} ${it.removed} ${it.lines} ${it.patch}" }, pullRequests.findChanges(SAMPLE, "release/1.0", "head").map { "${it.path} ${it.previousPath} ${it.removed} ${it.lines} ${it.patch}" })
     }
 
     @Test

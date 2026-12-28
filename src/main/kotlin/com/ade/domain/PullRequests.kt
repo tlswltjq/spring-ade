@@ -29,6 +29,9 @@ interface PullRequests {
     // PR이 바꾼 파일 모두.
     fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile>
 
+    // 기준 branch와 갈라진 뒤 그 commit까지 바뀐 파일. findFiles와 달리 읽는 사이에 PR의 commit이 바뀌어도 그 commit의 것이다. MAX_CHANGES개까지만 온다.
+    fun findChanges(repository: RepositoryRef, baseBranch: String, headCommit: String): List<ChangedFile>
+
     // PR의 commit이 기준 branch의 지금보다 얼마나 뒤처졌는지.
     fun compareToBase(repository: RepositoryRef, baseBranch: String, headCommit: String): BaseComparison
 
@@ -40,6 +43,11 @@ interface PullRequests {
 
     // 병합하지 않고 닫는다. 이미 닫았으면 그대로다. branch는 지우지 않는다.
     fun close(repository: RepositoryRef, number: Int)
+
+    companion object {
+        // GitHub가 commit 둘을 견줄 때 알려 주는 파일의 수.
+        const val MAX_CHANGES = 300
+    }
 }
 
 class ChangedFile(

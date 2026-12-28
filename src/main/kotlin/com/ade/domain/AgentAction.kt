@@ -29,5 +29,8 @@ class AttemptActivity(
     val at: Instant,
 )
 
+// 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 자르면 DB에 "?"로 남아 저장한 것과 견줄 수 없다.
+fun String.cutTo(limit: Int): String = take(limit).dropLastWhile { it.isHighSurrogate() }
+
 // limit보다 길면 거기서 자르고 "…"를 붙인다. 글자 하나(surrogate pair)의 가운데를 자르지 않는다.
 fun String.shorten(limit: Int): String = if (length <= limit) this else take(limit).dropLastWhile { it.isHighSurrogate() } + "…"

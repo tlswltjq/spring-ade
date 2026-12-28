@@ -16,8 +16,19 @@ class Inquiry(
     // ANSWERED일 때만 있다. 한번 답하면 바꾸지 않는다.
     val answer: InquiryAnswer?,
     val askedAt: Instant,
+    // 답할 수 있는 사람의 GitHub 이름. 있으면 GitHub에서는 이 사람의 답만 받는다. 밖에서 연 PR을 병합할지 물을 때만 있다.
+    val decider: String? = null,
+    // 답했거나 거둔 때. 열려 있으면 없다.
+    val closedAt: Instant? = null,
+    // 병합할지 물으며 함께 알린 것(OutsidePullRequestMerger). 답한 사람이 무엇을 알고 정했는지 본다.
+    val told: Set<String> = emptySet(),
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
+
+    fun isOpenAt(time: Instant): Boolean = !askedAt.isAfter(time) && (closedAt == null || closedAt.isAfter(time))
+
+    // GitHub의 이름은 대소문자를 가리지 않는다.
+    fun mayBeAnsweredBy(login: String): Boolean = decider == null || decider.equals(login, ignoreCase = true)
 
     // 그렇게 답하면 남는 글. 없는 번호를 골랐으면 null이다.
     fun textOf(choice: InquiryChoice): String? = when (choice) {
@@ -33,6 +44,8 @@ class InquiryDraft(
     val issueNumber: Int?,
     val content: InquiryContent,
     val attemptId: AttemptId? = null,
+    val decider: String? = null,
+    val told: Set<String> = emptySet(),
 )
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
@@ -50,7 +63,7 @@ class InquiryContent private constructor(
     companion object {
         const val MAX_OPTIONS = 4
         private const val MAX_QUESTION_LENGTH = 1000
-        private const val MAX_BACKGROUND_LENGTH = 4000
+        const val MAX_BACKGROUND_LENGTH = 4000
         private const val MAX_OPTION_LENGTH = 300
         private const val MAX_REASON_LENGTH = 1000
 
@@ -75,6 +88,8 @@ class InquiryAnswer(
     // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
     val by: String?,
     val answeredAt: Instant,
+    // 답한 댓글의 주소. 화면에서 답했으면 없다.
+    val url: String? = null,
 ) {
     companion object {
         const val MAX_LENGTH = 2000

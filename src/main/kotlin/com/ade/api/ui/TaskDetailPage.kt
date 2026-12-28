@@ -212,7 +212,7 @@ class NowDetail(
             }
         }
 
-        // 밖에서 연 PR에는 판정만 한다. 다른 작업과 같은 말이면 null이다.
+        // 밖에서 연 PR은 판정하거나 병합까지 한다. 다른 작업과 같은 말이면 null이다.
         private fun ofOutside(detail: TaskDetail, pullRequest: PullRequestDetail?): NowDetail? {
             val reasons: List<String> = listOfNotNull(pullRequest?.autoMerge)
             return when (detail.turn.turn) {

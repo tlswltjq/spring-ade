@@ -26,7 +26,12 @@
       <div class="short">
         <label for="outside-choice">맡을 일</label>
         <select id="outside-choice" name="outside" aria-describedby="outside-hint"><option th:each="choice : ${page.outsideChoices}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">판정만</option></select>
-        <p id="outside-hint" class="hint">프로젝트의 기준 브랜치로 보낸 PR을 커밋마다 CI가 통과한 뒤 리뷰합니다. 이미 열려 있는 PR도 봅니다. 초안과 fork에서 보낸 PR은 보지 않습니다. 코드를 고치거나 이 서버에서 실행하지 않습니다. 리뷰할 때마다 에이전트의 비용이 듭니다.</p>
+        <p id="outside-hint" class="hint">프로젝트의 기준 브랜치로 보낸 PR을 커밋마다 CI가 통과한 뒤 리뷰합니다. 기준은 아래의 규칙과 같습니다. 이미 열려 있는 PR도 봅니다. 초안과 fork에서 보낸 PR은 보지 않습니다. 코드를 고치거나 이 서버에서 실행하지 않습니다. 리뷰할 때마다 에이전트의 비용이 듭니다.</p>
+      </div>
+      <div class="short">
+        <label for="decision-maker">최종 결정권자의 GitHub 이름</label>
+        <input id="decision-maker" name="decisionMaker" maxlength="40" autocapitalize="none" autocomplete="off" spellcheck="false" th:value="${page.decisionMaker}" th:placeholder="${page.defaultDecisionMaker}" aria-describedby="decision-maker-hint">
+        <p id="decision-maker-hint" class="hint">'판정하고 병합'에서 사람이 정할 것이 있으면 PR에서 이 사람을 부릅니다. GitHub에서는 이 사람의 답만 받습니다. 저장소에 권한이 있는 사람이어야 합니다. 비워 두면 <span th:text="${page.defaultDecisionMaker}">tlswltjq</span>입니다.</p>
       </div>
       <div class="actions"><button id="outside-save">저장</button></div>
     </form>
@@ -73,7 +78,7 @@
 
   <section id="merged" th:unless="${page.merged.isEmpty()}">
     <h2>ADE가 병합한 PR</h2>
-    <p class="muted">사람의 직접 승인 없이 ADE가 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 펼쳐 볼 수 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
+    <p class="muted">ADE가 스스로 병합했거나, 최종 결정권자의 답을 받아 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 펼쳐 볼 수 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
     <table class="tasks">
       <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">병합 시각</th></tr></thead>
       <tbody>
@@ -100,7 +105,7 @@
       <li>코드를 쓰지 않은 에이전트가 새로 리뷰합니다. 걱정되는 것이 있으면 사람에게 넘깁니다. 검증이나 리뷰를 끝내지 못했으면 5분 뒤 한 번 더 합니다.</li>
       <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
-    <p class="muted">사람이 커밋을 더했거나 의견을 남긴 PR은 스스로 병합하지 않습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
+    <p class="muted">ADE가 연 PR에 사람이 커밋을 더했거나 의견을 남기면 스스로 병합하지 않습니다. 밖에서 연 PR은 리뷰를 먼저 하고, 사람이 정할 것은 최종 결정권자에게 묻습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
   </section>
 
   <details id="rules" th:open="${page.unsaved}">

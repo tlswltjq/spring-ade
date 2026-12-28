@@ -9,12 +9,17 @@ class PullRequestWriter {
     // issueTitle은 아직 읽지 않았으면 없다.
     fun title(task: Task, issueTitle: String?): String {
         val scope: String = task.scope?.let { " $it" }.orEmpty()
-        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
-        val line: String = issueTitle.orEmpty().replace(BLANKS, " ")
-        // commit 메시지에서는 code 안의 것도 사용자를 부른다.
-        val subject: String = MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim()
+        val subject: String = subjectOf(issueTitle)
         // 번호 앞에 "이슈"를 적는다. 제목이 "fix"로 끝나도 이슈를 닫는 말이 되지 않는다.
-        return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "${subject.shorten(MAX_TITLE_LENGTH)} (이슈 #${task.issueNumber}$scope)"
+        return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "$subject (이슈 #${task.issueNumber}$scope)"
+    }
+
+    // commit의 제목에 쓸 수 있게 고친 이슈나 PR의 제목.
+    private fun subjectOf(title: String?): String {
+        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
+        val line: String = title.orEmpty().replace(BLANKS, " ")
+        // commit 메시지에서는 code 안의 것도 사용자를 부른다.
+        return MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim().shorten(MAX_TITLE_LENGTH)
     }
 
     // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다. merged는 기준 branch를 합친 commit인지다.
@@ -56,9 +61,19 @@ class PullRequestWriter {
         "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.${if (isFixed) " 앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." else ""}\n\n${quote(report)}"
 
     // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
-    fun mergeTitle(task: Task, issueTitle: String?, number: Int): String = "${title(task, issueTitle)} (#$number)"
+    // 밖에서 연 PR이면 issueTitle은 PR의 제목이다.
+    fun mergeTitle(task: Task, issueTitle: String?, number: Int): String =
+        if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "밖에서 연 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
 
     fun mergeMessage(task: Task, reviewer: String): String = "ADE가 규칙에 따라 병합했다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
+
+    // 밖에서 연 PR을 병합한 commit. question은 최종 결정권자가 병합한다고 답한 질문이다. 묻지 않고 병합했으면 없다.
+    fun outsideMergeMessage(task: Task, reviewer: String?, question: Inquiry?): String = listOfNotNull(
+        if (question == null) "ADE가 판정하고 규칙에 따라 병합했다.\n" else "ADE가 최종 결정권자의 답을 받아 병합했다.\n",
+        "작업: ${task.id.value}",
+        reviewer?.let { "리뷰: $it" },
+        question?.let { "결정: ${it.answer?.by ?: it.decider} (${it.id.label})" },
+    ).joinToString("\n")
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
@@ -174,7 +189,7 @@ class PullRequestWriter {
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
-        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
+        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.${inquiry.decider?.let { " 여기에서는 `$it`의 답만 받는다." }.orEmpty()}\n- ADE의 화면에서도 답할 수 있다.\n\n")
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
@@ -193,7 +208,8 @@ class PullRequestWriter {
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
 
-    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}에는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
+    fun inquiryWithdrawn(inquiry: Inquiry): String =
+        "${inquiry.id.label}에는 답하지 않아도 된다. " + if (inquiry.decider == null) "물은 일이 끝났거나 취소됐다." else "그사이 PR이나 맡은 일이 바뀌었다. 정할 것이 남아 있으면 새로 묻는다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -207,7 +223,8 @@ class PullRequestWriter {
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            val refused: String = if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            listOfNotNull(refused, openQuestions(remark.open)).joinToString("\n\n")
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
@@ -223,7 +240,7 @@ class PullRequestWriter {
     // 답을 기다리는 곳에 답이 아닌 것을 시킨 댓글에 단다. PR에 시킨 것은 뒤에 하므로(ReviewFixStarter) answers가 답한 것으로 보지 않게 적는다.
     fun answerNeeded(comment: PostedComment, open: List<Inquiry>): String =
         "[댓글](${comment.remark.url})은 질문의 답으로 받지 않았다. ${openQuestions(open)}\n\n" +
-            if (comment.isPullRequest) "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
+            if (comment.isPullRequest) if (open.all { it.decider != null }) "다시 리뷰하게 하려면 그 말을 답으로 적는다." else "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
 
     private fun openQuestions(open: List<Inquiry>): String? {
         val first: Inquiry = open.firstOrNull() ?: return null

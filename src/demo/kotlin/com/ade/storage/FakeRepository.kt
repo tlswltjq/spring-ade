@@ -190,10 +190,16 @@ open class FakeRepository(
             path == "/issues" -> if (exchange.requestMethod == "POST") createIssue(exchange) else listIssues(exchange)
             path.startsWith("/issues/") -> issue(exchange, path.removePrefix("/issues/"))
             path.startsWith("/pulls") -> pulls(exchange)
-            path.startsWith("/compare/") -> exchange.answer(200, mapOf("base_commit" to mapOf("sha" to baseHeadOf()), "behind_by" to behindOf(path.substringAfter("..."))))
+            path.startsWith("/compare/") -> compare(exchange, path.substringAfter("..."))
             path.startsWith("/actions/") -> actions(exchange, path.removePrefix("/actions/"))
             else -> exchange.answer(404, mapOf("message" to "Not Found"))
         }
+    }
+
+    // 바뀐 파일은 첫 쪽에만 300개까지 온다. GitHub도 그렇다.
+    private fun compare(exchange: HttpExchange, head: String) {
+        val files: List<Map<String, Any?>> = if (queryOf(exchange)["page"] == "1") filesOf(head).take(300) else emptyList()
+        exchange.answer(200, mapOf("base_commit" to mapOf("sha" to baseHeadOf()), "behind_by" to behindOf(head), "files" to files))
     }
 
     // 로그를 둔 다른 서버의 답.

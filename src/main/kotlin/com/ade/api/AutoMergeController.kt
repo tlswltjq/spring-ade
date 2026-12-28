@@ -45,7 +45,7 @@ class AutoMergeController(
     // 밖에서 연 PR을 어디까지 맡을지. 나머지 규칙과 version은 그대로다.
     @PutMapping("/outside")
     fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestBody request: OutsideRequest): AutoMergeResponse =
-        AutoMergeResponse.from(chooseOutsideReview.execute(viewer, ProjectId(id), request.toReview()))
+        AutoMergeResponse.from(chooseOutsideReview.execute(viewer, ProjectId(id), request.toReview(), request.decisionMaker))
 
     // 스스로 병합한 것과 넘긴 것. 켜 둔 동안 살펴본 PR만 센다.
     @GetMapping("/results")
@@ -74,9 +74,10 @@ class AutoMergeRequest(
     }
 }
 
-// OFF면 맡지 않고, REVIEW면 판정과 이유를 댓글로 단다.
+// OFF면 맡지 않고, REVIEW면 판정과 이유를 댓글로 달고, MERGE면 통과한 PR을 병합까지 한다. decisionMaker는 적지 않으면 그대로고, 비워 보내면 기본으로 돌아간다.
 class OutsideRequest(
     val outside: String?,
+    val decisionMaker: String?,
 ) {
     fun toReview(): OutsideReview = OutsideReview.entries.find { it.name == outside } ?: throw SettingsRejectedException("outside는 ${OutsideReview.entries.joinToString()} 가운데 하나여야 합니다.")
 }
@@ -93,11 +94,13 @@ class AutoMergeResponse(
     val maxFiles: Int,
     val maxLines: Int,
     val protectedPaths: List<String>,
-    // 밖에서 연 PR을 어디까지 맡는지. OFF나 REVIEW다.
+    // 밖에서 연 PR을 어디까지 맡는지. OFF, REVIEW, MERGE 가운데 하나다.
     val outside: String,
+    // 정해 둔 최종 결정권자의 GitHub 이름. 정하지 않았으면 null이고, 저장소의 주인을 부른다.
+    val decisionMaker: String?,
 ) {
     companion object {
-        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths, outside.name) }
+        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths, outside.name, decisionMaker) }
     }
 }
 

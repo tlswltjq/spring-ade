@@ -4,6 +4,7 @@ import com.ade.ConditionalOnAppMode
 import com.ade.application.ChooseOutsideReview
 import com.ade.application.GetAutoMerge
 import com.ade.application.GetAutoMergeResults
+import com.ade.application.GetDecisionMaker
 import com.ade.application.GetDefaultAgents
 import com.ade.application.GetProjectSetup
 import com.ade.application.PreviewAutoMerge
@@ -34,6 +35,7 @@ class AutoMergePageController(
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
     private val chooseOutsideReview: ChooseOutsideReview,
+    private val getDecisionMaker: GetDecisionMaker,
     private val getAutoMergeResults: GetAutoMergeResults,
     private val previewAutoMerge: PreviewAutoMerge,
     private val gitHubSite: GitHubSite,
@@ -76,8 +78,8 @@ class AutoMergePageController(
     }
 
     @PostMapping("/ui/projects/{id}/auto-merge/outside")
-    fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestParam outside: OutsideReview, response: HttpServletResponse, model: Model): String = try {
-        chooseOutsideReview.execute(viewer, ProjectId(id), outside)
+    fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestParam outside: OutsideReview, @RequestParam decisionMaker: String?, response: HttpServletResponse, model: Model): String = try {
+        chooseOutsideReview.execute(viewer, ProjectId(id), outside, decisionMaker)
         "$DONE#outside"
     } catch (e: RuntimeException) {
         response.status = ProjectRejection.codeOf(e).status.value()
@@ -87,7 +89,7 @@ class AutoMergePageController(
     private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {
         val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
         val author: String? = setup.active?.settings?.agent ?: getDefaultAgents.execute().taskFor(setup.project.repository.name)
-        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), form, getAutoMergeResults.execute(viewer, ProjectId(id)), previewAutoMerge.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
+        model.addAttribute("page", AutoMergePage.of(setup, author, getAutoMerge.execute(viewer, ProjectId(id)), getDecisionMaker.execute(viewer, ProjectId(id)), form, getAutoMergeResults.execute(viewer, ProjectId(id)), previewAutoMerge.execute(viewer, ProjectId(id)), gitHubSite, Times(clock)))
         model.addAttribute("error", error)
         return "ui/project-auto-merge"
     }

@@ -24,13 +24,15 @@ class MergeReviewPromptWriter(
             appendLine("# 이 PR이 맡은 이슈 #${issue.number}\n")
             appendLine(issue.trustedText())
         }
-        return write(task, checkNotNull(pullRequestRepository.find(task.id)).number, reviewer, OWN, purpose)
+        val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        return write(task, number, reviewer, OWN, purpose, pullRequests.findFiles(task.repository, number))
     }
 
-    // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다.
-    fun writeOutside(task: Task, reviewer: AgentProfile): String {
+    // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다. decisions는 최종 결정권자가 글로 답한 것이다(DecisionWriter).
+    // headCommit은 리뷰할 commit이다. PR의 commit이 그사이 바뀌었을 수 있어 그 commit에서 바뀐 것을 읽는다.
+    fun writeOutside(task: Task, headCommit: String, reviewer: AgentProfile, decisions: String?): String {
         val pullRequest: PullRequest = checkNotNull(pullRequestRepository.find(task.id))
-        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, pullRequestStoryWriter.write(task, pullRequest.number))
+        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number), pullRequests.findChanges(task.repository, task.baseBranch, headCommit))
     }
 
     // 누가 연 PR인지에 따라 달라지는 말. 모두 한 줄이다.
@@ -49,8 +51,7 @@ class MergeReviewPromptWriter(
     )
 
     // purpose는 무엇을 하려는 PR인지 알리는 글이다.
-    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, purpose: String): String {
-        val files: List<ChangedFile> = pullRequests.findFiles(task.repository, number)
+    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, purpose: String, files: List<ChangedFile>): String {
         return buildString {
             appendLine(
                 """
@@ -135,7 +136,7 @@ class MergeReviewPromptWriter(
         NONE("지금의 commit은 그때와 같다."),
         REVERTED("지금의 commit은 사람이 그보다 앞의 commit으로 되돌린 것이고, 지적한 것을 고친 commit은 없다."),
         BASE("지금의 commit은 그 뒤에 서버가 기준 branch만 합친 것이고, 지적한 것을 고친 commit은 없다."),
-        AUTHOR("그 뒤에 PR을 올린 쪽이 commit을 더하거나 바꿨다. 이것을 고치려고 한 것인지는 모른다."),
+        AUTHOR("그 뒤에 commit이 바뀌었다. PR을 올린 쪽이 고친 것일 수도 있고, 기준 branch만 합친 것일 수도 있다."),
         CONFLICT("지금의 commit은 그 뒤에 서버가 기준 branch와의 충돌을 푼 것이고, 지적한 것을 고친 commit은 없다."),
         FIXED("그 뒤에 코드를 쓴 AI가 이것을 보고 고친 commit을 더했다."),
         REQUEST("그 뒤에 사람이 댓글로 시킨 것을 한 commit을 더했다. 시킨 말이 있으면 위의 \"사람이 정한 것\"에 있다. 거기에서 이것을 정하지 않았으면 그대로 남아 있는 것이다."),

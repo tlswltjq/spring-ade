@@ -7,10 +7,41 @@ import org.springframework.stereotype.Component
 class VerdictWriter(
     private val pullRequestWriter: PullRequestWriter,
 ) {
-    // ruleProblem은 자동 병합의 규칙으로는 사람이 볼 PR인 까닭이다.
-    fun approved(candidate: MergeCandidate, review: TaskFix, ruleProblem: String?): String = write(
+    // 규칙과 CI, 리뷰를 모두 통과해 ADE가 병합한다. PR만 보고도 왜 병합됐는지 알게 통과한 것을 모두 적는다.
+    fun approvedToMerge(candidate: MergeCandidate, review: TaskFix, files: List<ChangedFile>): String = write(
+        "**판정: 병합해도 된다.** ${scopeOf(candidate)} 차례가 되면 ADE가 병합한다. 병합하기 전에 댓글을 쓰면 그 말을 보고 다시 리뷰한다.",
+        listOf("GitHub CI", "`${(review.cause as FixCause.MergeReview).reviewer}`의 리뷰", "프로젝트의 규칙(바뀐 파일 ${files.size}개, ${files.sumOf { it.lines }}줄이고 사람이 보기로 한 파일은 없다)").joinToString("\n", prefix = "통과한 것:\n") { "- $it" },
+        pullRequestWriter.quote(review.report),
+    )
+
+    // 최종 결정권자에게 물을 것. 답은 MergeDecision으로 읽는다.
+    // 규칙에 걸려 묻는 것이면 reason이 없다. reviews는 함께 보일 리뷰다. isFinal이면 다시 리뷰할 수 없다.
+    fun question(candidate: MergeCandidate, reason: String?, reviews: List<TaskFix>, problems: List<RuleProblem>, isFinal: Boolean): InquiryContent {
+        val known: String = listOfNotNull(
+            reason,
+            problems.filterNot { it.reason in reason.orEmpty() }.ifEmpty { null }?.let { (if (reason == null) "" else "프로젝트의 규칙에도 걸렸습니다. ") + it.describe() },
+            FINAL.takeIf { isFinal },
+            "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
+        ).joinToString("\n\n")
+        // 리뷰한 글은 길어서 맨 뒤에 둔다. 여럿이면 자리를 나눠, 뒤의 것이 말없이 잘리지 않게 한다.
+        val reports: List<String> = reviews.mapNotNull { it.report }
+        val room: Int = if (reports.isEmpty()) 0 else (InquiryContent.MAX_BACKGROUND_LENGTH - known.length).coerceAtMost(MAX_REPORTS_LENGTH) / reports.size - REPORT_MARGIN
+        return InquiryContent.of(
+            "PR #${candidate.number}을 지금 코드로 병합할까요?",
+            (listOf(known) + reports.map { "리뷰한 에이전트가 쓴 글:\n\n${shorten(it, room.coerceAtLeast(REPORT_MARGIN))}" }).joinToString("\n\n"),
+            listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
+            reason = "1번이면 병합합니다. 기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. 2번이면 새 커밋을 기다립니다. " +
+                "글로 답하면 그 말을 리뷰어에게 넘겨 다시 리뷰하고, 사람이 정할 것이 남아 있으면 또 묻습니다. 새 커밋이 올라오면 1번과 2번은 쓰지 않고 새로 봅니다.",
+        )
+    }
+
+    // 정한 대로 병합하지 못하고 있다.
+    fun blocked(decider: String, reason: String): String = "${pullRequestWriter.mention(listOf(decider))}**병합해도 되지만 아직 하지 못했다.** $reason 풀리면 이어서 병합한다."
+
+    // problems는 자동 병합의 규칙으로는 사람이 볼 PR인 까닭이다.
+    fun approved(candidate: MergeCandidate, review: TaskFix, problems: List<RuleProblem>): String = write(
         "**판정: 병합해도 된다.** ${scopeOf(candidate)} 판정만 하고, 병합은 사람이 한다.",
-        ruleProblem?.let { "병합하기 전에 직접 볼 것이 있다. $it" },
+        problems.ifEmpty { null }?.let { "병합하기 전에 직접 볼 것이 있다. ${it.describe()}" },
         pullRequestWriter.quote(review.report),
     )
 
@@ -28,6 +59,8 @@ class VerdictWriter(
 
     fun unread(reason: String): String = "**판정하지 못했다.** $reason"
 
+    private fun shorten(report: String, length: Int): String = if (report.length <= length) report else report.cutTo(length) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"
+
     private fun write(vararg parts: String?): String = parts.filterNotNull().joinToString("\n\n")
 
     private fun scopeOf(candidate: MergeCandidate): String {
@@ -39,6 +72,11 @@ class VerdictWriter(
     private fun mention(candidate: MergeCandidate): String = pullRequestWriter.mention(listOfNotNull(candidate.now.author?.takeUnless { candidate.now.isByBot }))
 
     companion object {
+        private const val FINAL = "지금은 다시 리뷰할 수 없어, 1번으로 답하면 그 뒤에 달리는 다른 사람의 의견을 기다리지 않고 병합합니다."
+        private const val WITHOUT_CI = "이 커밋에는 CI가 돌지 않았습니다."
         private const val COMMIT_LENGTH = 7
+        private const val MAX_REPORTS_LENGTH = 3000
+        // 리뷰한 글마다 앞뒤에 붙는 말의 자리.
+        private const val REPORT_MARGIN = 100
     }
 }

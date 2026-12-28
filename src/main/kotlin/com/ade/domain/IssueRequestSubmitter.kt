@@ -97,7 +97,16 @@ class IssueRequestSubmitter(
     }
 
     private fun isNewRequest(repository: TargetRepository, comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
-        isRequest && requestPolicy.accepts(author) && !isFromServer && !writtenAt.isBefore(watch.startedAt) && !issueRequestRepository.exists(repository.ref, url)
+        isRequest && !isFromServer && !writtenAt.isBefore(watch.startedAt) && (requestPolicy.accepts(author) || isForDecider(repository, comment)) && !issueRequestRepository.exists(repository.ref, url)
+    }
+
+    // 답할 사람이 정해진 질문(Inquiry.decider)의 답이면, 일을 시킬 수 없는 사람의 것도 읽는다. 그 사람이 아니면 받지 않는다고 알린다.
+    // 그 사람이 쓴 것은 답이 아니거나 저장소에 권한이 없어도 읽는다. 답했다고 믿고 기다리지 않게 까닭을 알린다.
+    private fun isForDecider(repository: TargetRepository, comment: PostedComment): Boolean {
+        if (!comment.isPullRequest) return false
+        val inquiries: List<Inquiry> = inquiryRepository.findAll(repository.ref, comment.issueNumber)
+        val answered: Inquiry? = InquiryRemark.of(comment.remark, inquiries)?.inquiry
+        return inquiries.any { (it.isOpen || it == answered) && it.decider.equals(comment.remark.author.login, ignoreCase = true) } || (comment.remark.author.trusted && answered?.decider != null)
     }
 
     private fun submitSafely(repository: TargetRepository, comment: PostedComment): Boolean = try {
@@ -122,9 +131,11 @@ class IssueRequestSubmitter(
     private fun submitAnswer(repository: TargetRepository, comment: PostedComment, answer: InquiryRemark) {
         // 백업한 뒤에 이미 받아 이어 갔을 수 있다.
         if (comment.remark.isBefore(restorationRepository.findLast())) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, ANSWER_FORGOTTEN) }
+        answer.inquiry?.takeUnless { it.mayBeAnsweredBy(comment.remark.author.login) }?.let { return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, "${it.id.label}에는 최종 결정권자(`${it.decider}`)만 답할 수 있다.") } }
+        if (!comment.remark.author.trusted) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, NOT_TRUSTED) }
         when (answer) {
             is InquiryRemark.Answer -> try {
-                record(repository, comment) { inquiryDesk.answer(answer.inquiry.id, answer.choice, comment.remark.author.login) }
+                record(repository, comment) { inquiryDesk.answer(answer.inquiry.id, answer.choice, comment.remark.author.login, comment.remark.url) }
             } catch (_: InquiryAlreadyAnsweredException) {
                 // 읽은 뒤에 다른 곳에서 먼저 답했다. 닫힌 질문은 다시 열리지 않으므로 다시 읽으면 그렇게 답한다.
                 submit(repository, comment)
@@ -141,7 +152,8 @@ class IssueRequestSubmitter(
     // 질문이 열려 있는 PR에 답이 아닌 것을 시켰으면 답하는 법을 알린다. 시킨 것은 ReviewFixStarter가 나중에 한다.
     // 묻기 전에 시킨 것이면 알리지 않는다. 그것을 하다가 물은 것일 수 있다.
     private fun remind(repository: TargetRepository, comment: PostedComment, inquiries: List<Inquiry>) {
-        val open: List<Inquiry> = inquiries.filter { it.isOpen && !it.askedAt.isAfter(comment.remark.writtenAt) }
+        // 밖에서 연 PR을 병합할지 물은 것이면, 답할 사람이 아닌 쪽이 시킨 것은 바로 한다(OutsidePullRequestReviewer). 다시 리뷰하고 질문은 거둔다.
+        val open: List<Inquiry> = inquiries.filter { it.isOpen && (it.decider == null || it.mayBeAnsweredBy(comment.remark.author.login)) && !it.askedAt.isAfter(comment.remark.writtenAt) }
         if (open.isEmpty() || comment.remark.isBefore(restorationRepository.findLast())) return
         record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
     }
@@ -340,6 +352,7 @@ class IssueRequestSubmitter(
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 첫 줄에 `/ade 별도 작업`만 적어 새로 쓴다."
         private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val ANSWER_FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 받은 답인지 알 수 없다. 질문이 아직 열려 있으면 새로 답한다."
+        private const val NOT_TRUSTED = "최종 결정권자지만 이 저장소에 권한이 없어 답을 받지 않는다. 저장소의 주인이 협력자(collaborator)로 더한 뒤에 새로 답하거나, ADE의 화면에서 답한다."
         private const val UNFIT_AGENT = "기본 에이전트가 코드를 고치는 일을 맡지 않는다. 하는 일이 다르거나 코드를 고칠 도구가 없다. 기본 에이전트를 바꾸거나 도구를 더한 뒤에 새로 시킨다."
         private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
         private const val ANOTHER_ANALYST = "이 이슈를 다른 에이전트가 분석하는 중이다. 끝난 뒤에 새로 시킨다."
