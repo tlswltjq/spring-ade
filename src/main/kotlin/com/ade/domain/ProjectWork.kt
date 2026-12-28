@@ -72,7 +72,7 @@ class WorkReadiness(
     val obstacle: WorkObstacle?,
     // 고를 수 있는 에이전트의 이름.
     val agents: List<String>,
-    // 그 가운데 쓸 자원이 없어, 맡겨도 실행할 수 없는 것.
+    // 그 가운데 쓸 자원이 없거나 더 쓸 수 없어, 맡겨도 실행할 수 없는 것.
     val stuck: Set<String>,
     // 설정에 적은 기본 에이전트의 이름. 등록하지 않은 이름일 수도 있다.
     val configured: String?,
@@ -80,6 +80,8 @@ class WorkReadiness(
     val isServerDefault: Boolean,
     // 등록했지만 코드를 고칠 도구가 없어 고를 수 없는 것. 작업일 때만 있다.
     private val readOnly: Set<String> = emptySet(),
+    // stuck 가운데 자원은 있지만 모두 기간이 끝났거나 예산을 다 쓴 것.
+    val over: Set<String> = emptySet(),
 ) {
     // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 그 일을 맡을 수 없는 것이면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
     val defaultAgent: String? = configured?.takeIf { it in agents }
@@ -89,6 +91,7 @@ class WorkReadiness(
         configured == null -> DefaultAgentProblem.NOT_CHOSEN
         configured in readOnly -> DefaultAgentProblem.READ_ONLY
         defaultAgent == null -> DefaultAgentProblem.NOT_REGISTERED
+        defaultAgent in over -> DefaultAgentProblem.RESOURCE_OVER
         defaultAgent in stuck -> DefaultAgentProblem.NO_RESOURCE
         else -> null
     }
@@ -101,6 +104,8 @@ enum class WorkObstacle {
     NO_AGENT,
     // 등록한 에이전트가 쓸 수 있는 자원이 하나도 없다.
     NO_RESOURCE,
+    // 쓸 자원은 있지만 모두 기간이 끝났거나 예산을 다 썼다. 설정을 바꾸기 전에는 맡겨도 시작하지 않는다.
+    RESOURCE_OVER,
 }
 
 enum class DefaultAgentProblem {
@@ -111,6 +116,7 @@ enum class DefaultAgentProblem {
     // 코드를 고칠 도구가 없어 작업을 맡지 못한다.
     READ_ONLY,
     NO_RESOURCE,
+    RESOURCE_OVER,
 }
 
 // 이슈와 거기에 맡긴 일.

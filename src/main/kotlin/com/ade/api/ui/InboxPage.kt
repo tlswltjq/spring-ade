@@ -75,6 +75,10 @@ class InboxPage(
 
         private fun taskRow(summary: TaskSummary, place: Place, site: GitHubSite, times: Times): InboxRow {
             val base = "/ui/tasks/${summary.task.id.value}"
+            // 다시 맡길 것이 없다. 등록하면 저절로 시작한다.
+            if (summary.turn.turn == Turn.AGENT) {
+                return rowOf(summary, place, site, times, badges = { listOf(Badge("에이전트 없음", "warning")) }, note = { it.note }, listOf(InboxAction.open("agent", "에이전트 추가", "/ui/agents/new"), InboxAction.post("cancel", "취소", "$base/cancel")))
+            }
             val closed: PullRequestLink? = summary.pullRequest?.takeIf { it.state == PullRequestState.CLOSED }?.let { PullRequestLink.of(it, summary.task.repo, site) }
             return rowOf(
                 summary, place, site, times, badges = { listOf(if (summary.turn.turn == Turn.CONFIRM) Badge("확인 필요", "warning") else it.badge) },

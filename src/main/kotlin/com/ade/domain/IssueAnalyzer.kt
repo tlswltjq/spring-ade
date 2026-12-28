@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component
 
 // 이슈 하나를 분석한다. 모델을 부르고, 모델이 고른 도구를 실행해 결과를 돌려주기를 제안이 나올 때까지 되풀이한다.
 // 모델 호출 수, 도구 호출 수, 시간, 금액 가운데 하나라도 상한에 닿거나 취소를 받으면 멈춘다.
+// API가 바쁘거나 사용 한도에 걸렸다고 답하면 대화를 쥔 채 기다렸다가 이어 간다. 처음부터 다시 하면 그때까지 쓴 token을 또 쓴다.
+// 기다리는 동안 자원의 자리와 맡아 둔 금액도 쥐고 있다. 분석은 하나씩 하고, 같은 key를 쓰는 작업을 시작해도 같은 한도에 걸린다.
 @Component
 @ConditionalOnWorker
 class IssueAnalyzer(
@@ -23,6 +25,7 @@ class IssueAnalyzer(
     private val limits: AnalysisLimits,
     private val outageWaiter: OutageWaiter,
     private val clock: Clock,
+    private val pauser: Pauser,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -116,6 +119,9 @@ class IssueAnalyzer(
         private var complete = true
         private var last: ModelUsage? = null
 
+        // API를 다시 부를 수 있기를 기다린 시간을 모두 합친 것.
+        private var waited: Duration = Duration.ZERO
+
         // 저장소를 받고 GitHub를 기다린 시간은 시간의 상한에 넣지 않는다.
         fun start(snapshot: RepositorySnapshot) {
             commit = snapshot.commit
@@ -128,10 +134,10 @@ class IssueAnalyzer(
             if (price == null) stop("모델 ${agent.model}의 가격이 설정(ade.model-prices)에 없습니다.")
             if (modelCalls == limits.modelCalls) stop("모델 호출 상한 ${limits.modelCalls}번에 닿아 멈췄습니다.")
             checkReservation(newLength, price)
-            val timeout: Duration = remaining()
+            remaining()
             modelCalls++
             val reply: ModelReply = try {
-                send(timeout)
+                sendUntilAnswered(newLength, price, send)
             } catch (e: ModelCallException) {
                 if (e.mayHaveUsedTokens) complete = false
                 rethrowIfInterrupted(e)
@@ -144,11 +150,47 @@ class IssueAnalyzer(
             return reply
         }
 
+        // API가 바쁘다고 답한 것은 답이 올 때까지 기다렸다가 다시 보낸다. token을 받지 않으므로 부른 횟수에 더하지 않는다.
+        private fun sendUntilAnswered(newLength: Int, price: ModelPrice, send: (Duration) -> ModelReply): ModelReply {
+            var delay: Duration = FIRST_DELAY
+            val waitedBefore: Duration = waited
+            while (true) {
+                val busy: ModelBusyException = try {
+                    return send(remaining())
+                } catch (e: ModelBusyException) {
+                    e
+                }
+                val wait: Duration = maxOf(delay, busy.retryAfter ?: Duration.ZERO)
+                // 더 기다려도 그 안에 풀리지 않는다.
+                if (waited + wait > MAX_WAIT) stop("${busy.reason} ${MAX_WAIT.toMinutes()}분 안에 다시 부를 수 없어 멈췄습니다.")
+                log.warn("모델의 API가 바쁘다. {}초 뒤에 다시 부른다: {}", wait.toSeconds(), busy.reason)
+                waitFor(wait)
+                if (waited - waitedBefore >= CACHE_LIFE) checkReservation(newLength, price, isCached = false)
+                delay = minOf(delay.multipliedBy(2), MAX_DELAY)
+            }
+        }
+
+        // 기다린 시간은 시간의 상한에 넣지 않는다.
+        private fun waitFor(wait: Duration) {
+            val startedAt: Instant = Instant.now(clock)
+            val end: Instant = startedAt.plus(wait)
+            while (true) {
+                checkCanceled()
+                val left: Duration = Duration.between(Instant.now(clock), end)
+                if (!left.isPositive) break
+                pauser.pause(minOf(CANCEL_CHECK, left))
+            }
+            val spent: Duration = Duration.between(startedAt, Instant.now(clock))
+            waited += spent
+            deadline = deadline.plus(spent)
+        }
+
         // 금액은 모델을 부른 뒤에야 안다. 많이 들 때를 어림해, 예약한 금액을 넘길 수 있으면 부르지 않는다.
-        // 앞의 대화는 cache에서 읽고, 글자 하나는 token 하나이고, 답은 끝까지 채운다고 본다.
-        private fun checkReservation(newLength: Int, price: ModelPrice) {
+        // 앞의 대화는 cache에서 읽고, 글자 하나는 token 하나이고, 답은 끝까지 채운다고 본다. 오래 기다려 cache가 없어졌으면 앞의 대화도 새로 보내는 것과 같다.
+        private fun checkReservation(newLength: Int, price: ModelPrice, isCached: Boolean = true) {
             val before: Long = last?.run { inputTokens + cacheReadTokens + cacheWriteTokens } ?: 0
-            val next = ModelUsage(agent.model, 0, MAX_OUTPUT_TOKENS.toLong(), before, (last?.outputTokens ?: 0) + newLength, null)
+            val added: Long = (last?.outputTokens ?: 0) + newLength
+            val next = ModelUsage(agent.model, 0, MAX_OUTPUT_TOKENS.toLong(), if (isCached) before else 0, if (isCached) added else before + added, null)
             if ((usage?.estimatedCostUsd ?: BigDecimal.ZERO) + price.costOf(next) > reservedUsd) {
                 stop("비용 상한 ${agent.budgetUsd.toPlainString()}달러로는 모델을 더 부를 수 없어 멈췄습니다.")
             }
@@ -240,6 +282,16 @@ class IssueAnalyzer(
         private const val EARLIER = "앞서 묻고 답한 것"
 
         private const val MAX_OUTPUT_TOKENS = 16_000
+
+        private val FIRST_DELAY: Duration = Duration.ofSeconds(2)
+        private val MAX_DELAY: Duration = Duration.ofMinutes(1)
+        private val CANCEL_CHECK: Duration = Duration.ofSeconds(1)
+
+        // 분석 하나에서 기다리는 시간을 모두 합친 것의 상한.
+        private val MAX_WAIT: Duration = Duration.ofHours(1)
+
+        // 이만큼 쓰지 않은 cache는 API가 지운다.
+        private val CACHE_LIFE: Duration = Duration.ofMinutes(5)
 
         // 한 답에서 부른 도구의 결과를 합친 길이. 도구 하나의 결과(AnalysisTools)보다 길어서 적어도 하나는 돌려준다.
         private const val MAX_RESULTS_LENGTH = 60_000

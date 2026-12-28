@@ -2,18 +2,20 @@ package com.ade.preflight
 
 import com.ade.storage.CommandLine
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 
-// 서버가 직접 쓰는 것: git, 파일 이름의 문자 집합, 작업 폴더.
+// 서버가 직접 쓰는 것: git, 파일 이름의 문자 집합, 요청을 받을 port, 작업 폴더.
 class MachineCheck(
     private val settings: Settings,
     private val directory: Path,
     // 테스트가 바꾼다.
     private val fileNameEncoding: String = System.getProperty("sun.jnu.encoding").orEmpty(),
 ) {
-    fun run(): List<Finding> = listOf(git(), encoding()) + workspace() + listOfNotNull(windowsDrive())
+    fun run(): List<Finding> = listOf(git(), encoding()) + listOfNotNull(port()) + workspace() + listOfNotNull(windowsDrive())
 
     private fun git(): Finding {
         val fix = "git 2.31 이상을 설치합니다. Ubuntu면 sudo apt install git입니다."
@@ -28,6 +30,23 @@ class MachineCheck(
     private fun encoding(): Finding =
         if (fileNameEncoding.equals("UTF-8", ignoreCase = true)) ok("파일 이름의 문자 집합은 UTF-8입니다.")
         else fail("파일 이름의 문자 집합이 UTF-8이 아닙니다: $fileNameEncoding. 한글이 든 파일 이름을 다루지 못합니다.", "export LANG=C.UTF-8을 실행하고 ~/.bashrc에도 적습니다. ./gradlew --stop 뒤에 다시 합니다.")
+
+    // 서버를 켠 채로 점검할 수도 있어(sudo ade check) 쓰고 있어도 실패로 보지 않는다. 쓰는 것이 ADE인지는 알 수 없다.
+    private fun port(): Finding? {
+        val port: Int = settings.environment.getProperty("server.port", "8080").trim().toIntOrNull()?.takeIf { it in 0..65535 }
+            ?: return fail("server.port가 port의 번호가 아닙니다.", "0부터 65535 사이의 수를 적습니다.")
+        // 0이면 켤 때마다 비어 있는 것을 고른다.
+        if (port == 0) return null
+        return try {
+            ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port)) }
+            ok("요청을 받을 port ${port}이 비어 있습니다.")
+        } catch (e: IOException) {
+            warn(
+                "port ${port}을 이미 다른 것이 쓰고 있거나 쓸 권한이 없습니다.",
+                "ADE를 켜 둔 채로 점검했으면 그대로 둡니다. 아니면 서버가 뜨지 않습니다. 그것을 끄거나(ss -ltnp로 찾습니다) ade-local.yml의 server.port에 다른 번호를 적습니다.",
+            )
+        }
+    }
 
     private fun workspace(): List<Finding> {
         val root: Path = settings.properties.workspace?.root?.toAbsolutePath() ?: return emptyList()

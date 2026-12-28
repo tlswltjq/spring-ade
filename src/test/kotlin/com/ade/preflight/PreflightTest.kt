@@ -8,6 +8,8 @@ import com.ade.testRuntime
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.math.BigDecimal
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
@@ -160,6 +162,32 @@ class PreflightTest(
             listOf("ade.worker.interval이 0보다 큰 시간이 아닙니다.", "ade.metrics.interval이 0보다 큰 시간이 아닙니다."),
             SettingsCheck(others, temp).run().map { it.message }.filter { "interval" in it },
         )
+    }
+
+    @Test
+    @DisplayName("단위 없이 적은 시간과 크기를 모두 알려 주고 적는 예를 보인다. 같은 설정을 두 번 말하지 않는다")
+    fun findsUnitlessSettings() {
+        val settings: Settings = load("ade:\n  worker:\n    outage-limit: 2\n    interval: -5\n    initial-delay: 0\n    min-free-disk: 5\n    pull-request-interval: 1m\n")
+
+        val found: List<Finding> = SettingsCheck(settings, temp).run().filter { "단위" in it.message || "시간이 아닙니다" in it.message }
+
+        assertEquals(listOf("interval", "min-free-disk", "outage-limit").map { "ade.worker.${it}에 단위를 적지 않았습니다." }, found.map { it.message })
+        assertTrue(found.all { it.level == Level.FAIL } && "2h" in found.last().fix.orEmpty() && "5GB" in found[1].fix.orEmpty(), found.map { it.fix }.toString())
+    }
+
+    @Test
+    @DisplayName("요청을 받을 port를 이미 쓰고 있으면 알린다. 서버를 켠 채로 점검한 것일 수 있어 실패로 보지 않는다")
+    fun warnsAboutUsedPort() {
+        fun portOf(port: String): Finding? = MachineCheck(Settings(MockEnvironment().withProperty("server.port", port), AdeProperties()), temp).run().singleOrNull { "port" in it.message }
+        val used: Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket ->
+            val finding: Finding = checkNotNull(portOf(socket.localPort.toString()))
+            assertEquals(Level.WARN, finding.level)
+            assertTrue("${socket.localPort}" in finding.message && "server.port" in finding.fix.orEmpty(), finding.message)
+            socket.localPort
+        }
+        assertEquals(Level.OK, portOf(used.toString())?.level)
+        assertEquals(Level.FAIL, portOf("secret-1")?.also { assertFalse("secret-1" in it.message) }?.level)
+        assertEquals(null, portOf("0"))
     }
 
     @Test

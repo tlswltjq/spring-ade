@@ -194,6 +194,7 @@ class NowDetail(
                     task.cancelRequested -> NowDetail("작업을 멈추고 있습니다", "plain", next = "하던 것이 멈추면 '취소됨'으로 끝납니다.")
                     else -> ofRunning(detail, cause)
                 }
+                Turn.AGENT -> NowDetail("시작하지 못하고 있습니다", "warning", next = "하지 않을 것이면 작업을 취소해 주세요.")
                 Turn.QUEUE, Turn.AFTER, Turn.STUCK -> ofQueued(detail.wait, cause)
                 Turn.LIMIT -> if (task.status == TaskStatus.QUEUED) ofQueued(detail.wait, cause) else ofPullRequest(detail, checkNotNull(pullRequest))
                 Turn.CONFLICT, Turn.CI, Turn.BASE, Turn.HELD, Turn.UNREAD, Turn.REVIEW, Turn.CHECK, Turn.MERGE -> ofPullRequest(detail, checkNotNull(pullRequest))
@@ -493,14 +494,16 @@ private enum class Step(val label: String) {
     MERGE("병합"),
 }
 
+private const val NO_AGENT = "맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다."
+
 // 기다리는 작업이나 분석이 지금 실행되지 않는 이유.
 fun waitsOf(wait: TaskWait?, times: Times): List<String> = when {
     wait == null -> listOf("차례를 기다립니다.")
     wait.hold != null -> listOf(messageOf(wait.hold))
     wait.goal != null -> listOf(messageOf(wait.goal))
     wait.isRestored -> listOf("백업에서 되살린 작업입니다. 이미 연 PR이 있는지 GitHub에서 확인하고 있습니다.")
-    wait.disk != null -> listOf(messageOf(wait.disk))
-    !wait.agentRegistered -> listOf("맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다.")
+    wait.disk != null -> listOfNotNull(messageOf(wait.disk), NO_AGENT.takeIf { !wait.agentRegistered })
+    !wait.agentRegistered -> listOf(NO_AGENT)
     else -> wait.resources.map { "${it.resource.name}: ${it.reason.description}.${it.until?.let { until -> " ${times.moment(until).adverb} 다시 봅니다." }.orEmpty()}" }
 }
 

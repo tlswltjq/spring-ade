@@ -5,7 +5,10 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.application.RegisterAgent
+import com.ade.domain.AdeMode
 import com.ade.domain.AutoMergeState
+import com.ade.domain.DefaultAgents
 import com.ade.domain.Goal
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalStatus
@@ -18,7 +21,10 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskTurn
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
+import com.ade.storage.ProjectRepository
 import com.ade.storage.TurnRepository
+import com.ade.testAgent
+import com.ade.testAnalyst
 import java.net.URI
 import java.net.http.HttpRequest
 import org.junit.jupiter.api.AfterEach
@@ -45,7 +51,9 @@ class TurnTest(
     @param:Autowired private val projects: TestProjects,
     @param:Autowired private val goals: TestGoals,
     @param:Autowired private val turnRepository: TurnRepository,
+    @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val inboxReader: InboxReader,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     private val client = PageClient(port)
@@ -57,13 +65,15 @@ class TurnTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
         goals.clean()
     }
 
     @BeforeEach
     fun reset() {
         clean()
+        // 같은 DB를 쓰는 다른 테스트가 기본 에이전트를 지웠을 수 있다.
+        registerAgent.execute(testAgent(resource = "claude-main"))
         viewer = projects.viewer()
         login.viewer = viewer
     }
@@ -74,7 +84,7 @@ class TurnTest(
         val manual: Project = projects.create(viewer)
         val auto: Project = projects.create(viewer).also { autoMerge(it) }
         val paused: Project = projects.create(viewer, ProjectState.PAUSED)
-        val cases: List<Case> = manualCases(manual) + autoCases(auto) + goalCases() + pausedCases(paused)
+        val cases: List<Case> = manualCases(manual) + autoCases(auto) + goalCases() + pausedCases(paused) + agentCases()
         assertEquals(emptySet<Turn>(), Turn.entries.toSet() - cases.map { it.turn }.toSet(), "모든 차례를 한 번씩은 본다")
         undecided("ana_1", manual)
         jdbcClient.sql("update project set blocked_reason = '설치를 지웠습니다.' where id = ?").param(projects.create(viewer, ProjectState.BLOCKED).id.value).update()
@@ -212,6 +222,76 @@ class TurnTest(
             Case("상한에 닿은 목표의 작업", add(limited, "QUEUED", 1), Turn.LIMIT), Case("상한에 닿은 목표의 PR", add(limited, "PR_OPENED", 2).also { pullRequest(it, ci = "PASSED") }, Turn.LIMIT),
             Case("멈춘 목표에 PR이 남았다", add(stopped, "FAILED", 1).also { pullRequest(it) }, Turn.RETRY), Case("멈춘 목표의 실패", add(stopped, "FAILED", 2), Turn.ENDED),
         )
+    }
+
+    // 프로젝트의 설정에 적은 기본 에이전트가 맡을 작업.
+    private fun agentCases(): List<Case> {
+        registerAgent.execute(testAnalyst())
+        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        fun projectOf(agent: String?): Project = projects.create(viewer).also { project ->
+            if (agent != null) jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(projects.addRevision(project, agent).id.value, project.id.value).update()
+        }.let { checkNotNull(projectRepository.find(it.id)) }
+        val missing: Project = projectOf("nobody")
+        fun waiting(): String = insert(missing, "QUEUED")
+        fun attempted(status: String, rejected: Boolean): String = waiting().also { task ->
+            jdbcClient.sql("insert into task_attempt (id, task_id, attempt_number, status, rejected, agent_name, executor, model, resource_name, billing, started_at, finished_at) values (?, ?, 1, ?, ?, 'kotlin-backend', 'CLAUDE_CLI', 'm', 'claude-main', 'SUBSCRIPTION', utc_timestamp(6), utc_timestamp(6))")
+                .params("att_${task.takeLast(32)}", task, status, rejected).update()
+        }
+        val review: String = insert(projectOf(null), "QUEUED").also { task ->
+            pullRequest(task, ci = "PASSED")
+            jdbcClient.sql("update task set fix_number = 1 where id = ?").param(task).update()
+            jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at) values (?, 1, 'MERGE_REVIEW', 'c1', 'nobody', utc_timestamp(6))").param(task).update()
+        }
+        return listOf(
+            Case("맡을 에이전트를 등록하지 않았다", waiting(), Turn.AGENT), Case("작업을 맡지 않는 실행기다", insert(projectOf("analyst"), "QUEUED"), Turn.AGENT),
+            Case("병합 전에 리뷰할 에이전트를 등록하지 않았다", review, Turn.AGENT), Case("에이전트가 실패해 처음부터 다시 한다", attempted("INTERRUPTED", rejected = false), Turn.AGENT),
+            // 맡긴 에이전트가 적혀 있으면 프로젝트의 설정은 보지 않는다.
+            Case("등록한 에이전트에 맡겼다", waiting().also { jdbcClient.sql("update task set agent_name = 'kotlin-backend' where id = ?").param(it).update() }, Turn.QUEUE),
+            Case("코드를 고칠 도구가 없으면 꺼낼 때 실패한다", insert(projectOf("reader"), "QUEUED"), Turn.QUEUE),
+            Case("에이전트가 끝나 검증부터 한다", attempted("SUCCEEDED", rejected = false), Turn.QUEUE), Case("고친 것을 쓸 수 없다", attempted("SUCCEEDED", rejected = true), Turn.AGENT),
+            Case("백업에서 되살려 PR부터 찾는다", waiting().also { jdbcClient.sql("insert into restored_task (task_id) values (?)").param(it).update() }, Turn.QUEUE),
+        )
+    }
+
+    @Test
+    @DisplayName("맡을 에이전트가 없는 작업은 할 일에서 다시 시도가 아니라 에이전트를 추가하거나 취소하게 한다. 등록하면 할 일에서 사라진다")
+    fun asksForMissingAgent() {
+        val project: Project = projects.create(viewer)
+        val task: String = insert(project, "QUEUED")
+        jdbcClient.sql("update project_revision set agent = 'late-agent' where id = ?").param(project.activeRevisionId?.value).update()
+
+        val inbox: Page = client.get("/ui/inbox")
+        assertEquals("/ui/agents/new", inbox.href("$task-agent"))
+        assertFalse("id=\"$task-retry\"" in inbox.html)
+        assertTrue("에이전트 없음" in inbox.text, inbox.text)
+        val home: Page = client.get("/ui/projects")
+        assertTrue("내 할 일 1건" in home.lines && "대기 중 0건" in home.lines && home.lines.any { it.endsWith("에이전트 없음 1") }, home.text)
+        assertTrue("맡을 에이전트가 없어 시작하지 못한 작업이 1개 있습니다." in client.get("/ui/projects/${project.id.value}").text)
+        client.get("/ui/tasks/$task").let { assertTrue("내 차례" in it.lines && "맡을 에이전트가 등록되어 있지 않습니다. 등록하면 시작합니다." in it.text && "지금 할 일은 없습니다" !in it.text, it.text) }
+
+        registerAgent.execute(testAgent(name = "late-agent", resource = "claude-main"))
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
+        assertTrue("대기 중 1건" in client.get("/ui/projects").lines)
+
+        jdbcClient.sql("update project_revision set agent = 'nobody' where id = ?").param(project.activeRevisionId?.value).update()
+        assertEquals(302, client.send(PageForm(client.get("/ui/inbox"), "$task-cancel").request(port)).response.statusCode())
+        assertEquals(1, count("CANCELED"))
+    }
+
+    @Test
+    @DisplayName("설정에 적은 저장소를 쓰는 서버에서는 저장소마다의 기본 에이전트를 먼저 본다. 기본 에이전트가 없으면 맡을 에이전트가 없는 것이다")
+    fun readsDefaultAgentOfSettings() {
+        fun turnsOf(defaults: DefaultAgents): List<Turn> {
+            val ids: List<TaskId> = listOf("octo/api", "octo/web").map { repo ->
+                TaskId("tsk_${repo.takeLast(3)}").also {
+                    jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, ?, 1, 'main', 'QUEUED', now(6), now(6)) on duplicate key update status = 'QUEUED'").params(it.value, repo).update()
+                }
+            }
+            return TurnRepository(jdbcClient, AdeMode.LOCAL, defaults).findAll(ids).let { found -> ids.map { found.getValue(it).turn } }
+        }
+        assertEquals(listOf(Turn.QUEUE, Turn.AGENT), turnsOf(DefaultAgents("kotlin-backend", null, mapOf("octo/web" to "it's"))))
+        assertEquals(listOf(Turn.AGENT, Turn.QUEUE), turnsOf(DefaultAgents(null, null, mapOf("octo/web" to "kotlin-backend"))))
+        assertEquals(listOf(Turn.AGENT, Turn.AGENT), turnsOf(DefaultAgents(null, null)))
     }
 
     private fun pausedCases(project: Project): List<Case> = listOf(

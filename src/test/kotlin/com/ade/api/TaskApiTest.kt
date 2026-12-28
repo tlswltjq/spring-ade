@@ -501,6 +501,13 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("이슈 번호를 소수로 적으면 400 ADE-900이고 작업을 만들지 않는다. 번호를 잘라 다른 이슈를 맡지 않는다")
+    fun rejectsFraction() {
+        listOf("1.9", "1.0", "\"1.9\"").forEach { assertProblem(post("""{"repo":"octo/sample","issue":$it}"""), 400, "ADE-900") }
+        assertEquals(0, count())
+    }
+
+    @Test
     @DisplayName("없는 작업을 조회하면 404 ADE-003이다")
     fun respondsNotFoundForUnknownTask() {
         assertProblem(get("/tasks/tsk_none"), 404, "ADE-003")

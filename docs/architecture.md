@@ -316,7 +316,7 @@ flowchart TD
 `RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
 
 1. `AnalysisClaimer`가 작업과 같은 방법으로 자원을 예약한다.
-2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
+2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다. API가 바쁘거나 사용 한도에 걸렸다고 답하면(`ModelBusyException`) 대화를 쥔 채 한 시간까지 기다렸다가 이어 간다. 처음부터 다시 하면 그때까지 쓴 token을 또 쓴다. 5분 넘게 기다렸으면 앞의 대화가 cache에서 지워진 것으로 보고 예약한 금액을 넘지 않는지 다시 본다.
 3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일, 제안의 순서를 확인한다. 사람이 정할 것(질문)도 함께 낸다. 틀리면 이유를 돌려주고 다시 내게 한다.
 4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`). 제안 없이 질문만 낸 분석이면 그 답으로 새 분석을 맡기거나 답하지 않기로 한다(`AnalysisContinuer`). 앞서 묻고 답한 것은 새 분석을 꺼낼 때 읽어 이슈 뒤에 붙인다.
 5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다. 붙이는 글과 길이는 `AnalysisRecord.instructionOf`와 `excessOf`가 정하고, 화면도 이것으로 미리 보여 준다. 적는 동안 세는 `form.js`는 서버와 같게 고친다.
@@ -504,7 +504,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 서버를 멈추면 하던 일을 기다리지 않고 바로 끊는다 ([#84](https://github.com/tlswltjq/spring-ade/issues/84)) | 거의 끝난 작업을 잃는 것이 아까울 때 | `WorkerScheduler.stop`과 Spring의 종료 대기 시간(기본 30초) | 중간 |
 | 바뀐 내용이 100MB를 넘으면 push하지 않고 실패로 끝낸다 ([#111](https://github.com/tlswltjq/spring-ade/issues/111)) | 큰 파일을 다루는 저장소를 맡길 때. 살피는 동안 그 크기의 여섯 배까지 memory를 쓴다 | `GitWorkspaceManager.MAX_CHANGE_BYTES` | 낮다 |
 | `ade` 아래에 모르는 이름이 있으면 서버가 뜨지 않는다 ([#112](https://github.com/tlswltjq/spring-ade/issues/112)) | 옛 버전의 설정 파일을 그대로 쓰고 싶을 때 | `UnknownSettings` | 낮다 |
-| 요청 본문에 모르는 이름이 있으면 400이다 ([#113](https://github.com/tlswltjq/spring-ade/issues/113)) | 새 버전에 맞춘 도구로 옛 서버를 부를 때 | `RequestBodies` | 낮다 |
+| `ade` 아래의 시간과 크기를 단위 없이 적으면 서버가 뜨지 않는다. 0은 받는다 ([#287](https://github.com/tlswltjq/spring-ade/issues/287)) | 단위 없이 적은 예전 설정 파일을 그대로 쓰고 싶을 때. `outage-limit: 2`는 두 시간이 아니라 2ms로 읽힌다 | `UnitlessSettings` | 낮다 |
+| 요청 본문에 모르는 이름이 있거나 정수 자리에 소수가 있으면 400이다 ([#113](https://github.com/tlswltjq/spring-ade/issues/113), [#287](https://github.com/tlswltjq/spring-ade/issues/287)) | 새 버전에 맞춘 도구로 옛 서버를 부를 때 | `RequestBodies` | 낮다 |
 
 ### 작업의 순서
 
@@ -547,7 +548,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 저장하는 것은 전처럼 작업의 id 하나다 | `Remark`, `TaskSequencer` |
 | 열린 PR이나 끝나지 않은 일이 있는 이슈에 다시 시키면 맡지 않고 알린다. 첫 줄이 정확히 `/ade 별도 작업`이면 맡는다. 병합된 PR은 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 대개 연 PR을 고치려고 쓴 것이라, 그대로 맡기면 PR이 둘이 된다 | `Remark`, `WorkOverlaps` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
-| 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
+| 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자(`2`, `2번`)만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
 | 바꿀 것이 없다고 끝난 작업은 근거로 든 파일이 있고 맞는 검증이 실패하지 않아야 뒤의 작업을 시작한다. 맞는 검증이 없으면 시작하되 확인하지 못했다고 적는다. 지어낸 근거가 섞였으면 코드를 실행한 검증이 통과해야 시작한다 ([#237](https://github.com/tlswltjq/spring-ade/issues/237)) | 검증이 없는 저장소에서 늘 사람을 기다리게 하면 이어서 맡기는 뜻이 없다. agent의 말뿐이면 틀린 앞의 일 위에 뒤의 일을 쌓는다 | `NoChangeExaminer`, `NoChangeResult`, `TaskSql.UNDECIDED` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |
 | 분석의 결과를 이슈에 모두 적는다. 고르는 것은 화면에서 한다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | 화면은 서버를 켠 컴퓨터에서만 열린다. 댓글로 고르게 하면 번호와 답을 적는 문법이 생긴다 | `PullRequestWriter`, `IssueReporter` |
@@ -576,6 +577,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 백업에서 되살린 뒤 어떻게 됐는지 알 수 없는 일은 다시 하지 않는다 ([#141](https://github.com/tlswltjq/spring-ade/issues/141)) | token을 두 번 쓰거나 취소한 일을 되살리지 않는다. 기다리던 작업이 많았으면 하나씩 다시 맡겨야 한다 | `RestorationSettler`, `RestoredTaskChecker` |
 | DB 하나에 서버 하나다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)) | `RUNNING`으로 남은 것을 모두 끊긴 것으로 볼 수 있어 단순하다 | `InterruptedTaskRecoverer`. 바꾸는 비용이 크다 |
 | 분석은 한 번에 하나, 끊기면 다시 하지 않는다. 모델 호출 40번, 도구 호출 150번까지다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 몇 분이면 끝나고 기다리는 사람이 있다 | `ade.analysis`, `AnalysisFinisher` |
+| 분석은 API의 사용 한도가 풀리기를 자리를 쥔 채 한 시간까지 기다린다 ([#287](https://github.com/tlswltjq/spring-ade/issues/287)) | 한 번에 하나씩 하고, 같은 key를 쓰는 작업을 먼저 시작해도 같은 한도에 걸린다. 다른 key를 쓰는 분석도 그동안 기다리는 것이 단점이다 | `IssueAnalyzer.MAX_WAIT` |
 | 제안이 있으면 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
 | 제안 없이 질문만 낸 분석은 다음 일이 시작될 때까지 할 일이다. 화면에서 답하고 이어서 분석하거나 그만둔다 ([#243](https://github.com/tlswltjq/spring-ade/issues/243)) | 답만 적고 다시 분석하지 않으면 아무것도 이어지지 않는다 | `ProjectSql.UNDECIDED`, `AnalysisContinuer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
