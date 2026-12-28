@@ -621,6 +621,8 @@ class GoalTasksTest(
         track(2)
         review("1. 테스트가 없다.", MergeVerdict.RETURNED)
         assertTrue("# 앞의 리뷰가 넘긴 이유" in prompts.last() && "남의 주문이 보인다." in prompts.last(), prompts.last())
+        // 묻기만 한 것은 사람이 다르게 정한 것이 아니다.
+        jdbcClient.sql("update task_fix set kind = 'REVIEW', result = 'NO_CHANGES', request_url = 'https://github.com/octo/x/pull/1#issuecomment-1', request_author = 'octo', request_remarks = '[]', request_text = '왜?' where kind = 'CONFLICT'").update()
         track(3)
         assertEquals("PR_OPENED", status(task))
         assertTrue("앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))

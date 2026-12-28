@@ -38,9 +38,9 @@ class PullRequestWriter {
     fun mergeHeld(reason: String, detail: String?): String =
         "이 PR은 스스로 병합하지 않고 사람에게 넘긴다. $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
 
-    // 넘기는 댓글의 뒤에 붙인다. isFixed면 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
+    // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
     fun openFindings(review: TaskFix, isFixed: Boolean): String =
-        "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "아직 고치지 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
+        "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "스스로 고치지는 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
     // isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.

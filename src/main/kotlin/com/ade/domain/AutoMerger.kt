@@ -25,6 +25,7 @@ class AutoMerger(
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
+    private val findingsReporter: FindingsReporter,
     private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
     private val taskFixReader: TaskFixReader,
@@ -167,15 +168,8 @@ class AutoMerger(
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice) replyRepository.append(Reply.of(repository, number, describe(task, obstacle), Instant.now(clock)))
+            if (last?.notified != notice) replyRepository.append(Reply.of(repository, number, findingsReporter.describeHold(task, number, obstacle), Instant.now(clock)))
         }
-    }
-
-    // 리뷰가 아닌 까닭으로 넘겨도, 앞의 리뷰가 고치라고 한 것이 남아 있으면 함께 알린다. 스스로 고치는 동안에는 댓글을 달지 않아 사람은 아직 모른다.
-    private fun describe(task: Task, obstacle: MergeObstacle.Hold): String {
-        val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
-        val review: TaskFix? = fixes.findOpenFindings()?.takeIf { it.report != obstacle.detail }
-        return listOfNotNull(pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail), review?.let { pullRequestWriter.openFindings(it, fixes.isChangedAfter(it)) }).joinToString("\n\n")
     }
 
     private fun noticeOf(head: String, obstacle: MergeObstacle.Hold): String = "$head ${obstacle.reason}".take(MAX_NOTICE_LENGTH)

@@ -16,6 +16,7 @@ class TaskPreparer(
     private val taskFixReader: TaskFixReader,
     private val taskReader: TaskReader,
     private val taskInquirer: TaskInquirer,
+    private val decisionWriter: DecisionWriter,
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
@@ -37,8 +38,12 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
-            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, history.inquiries)
-            else -> promptWriter.write(claimed.task, fix, checkFailure, taskInquirer.consult(history, claimed.attempt))
+            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries))
+            else -> {
+                val consultation: Consultation = taskInquirer.consult(history, claimed.attempt)
+                val decisions: String? = if (fix?.cause is FixCause.Findings) decisionWriter.write(claimed.task, consultation.answeredBefore) else null
+                promptWriter.write(claimed.task, fix, checkFailure, consultation, decisions)
+            }
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))

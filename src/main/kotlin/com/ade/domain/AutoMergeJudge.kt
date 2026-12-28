@@ -48,13 +48,13 @@ class AutoMergeJudge(
     }
 
     // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
-    // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켰으면 그 뒤의 리뷰부터 다시 한 번이다.
+    // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켜 고쳤으면 그 뒤의 리뷰부터 다시 한 번이다.
     private fun findUnfixable(review: TaskFix, fixes: List<TaskFix>): String? {
-        val recent: List<TaskFix> = fixes.sinceRequest()
+        val recent: List<TaskFix> = fixes.afterRequestedChange()
         return when {
             recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
             fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
-            recent.none { it.number == review.number } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다."
+            recent.none { it.number == review.number } -> "그 뒤에 사람이 시켜 고친 것이 있어 스스로 고치지 않습니다."
             // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
             recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
             // 고치기 시작해도 작업이 실패로 끝난다.

@@ -12,7 +12,8 @@ class PromptWriter(
 ) {
     // fix가 있으면 이슈의 일이 아니라 이미 연 PR을 고치는 일을 시킨다. 이슈는 배경으로 넣는다.
     // checkFailure가 있으면 앞의 시도가 고친 것을 이어받아 실패한 검증을 고치게 한다.
-    fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation()): String {
+    // decisions는 병합 전 리뷰의 지적을 고칠 때만 있다. 사람이 정한 것이다(DecisionWriter).
+    fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation(), decisions: String? = null): String {
         val issue: Issue = issueReader.find(task.repository, task.issueNumber)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
@@ -27,7 +28,7 @@ class PromptWriter(
             appendLine(rules(task, hasNoChange = fix == null))
             if (fix == null) appendNoChange()
             appendAsking(consultation)
-            appendAnswers(consultation)
+            appendAnswers(consultation, decisions)
             // "아래의 일"은 이어서 나오는 CI 고치기나 댓글로 시킨 것, 이슈의 일이다.
             if (checkFailure != null) appendCheckFailure(checkFailure)
             when (val cause: FixCause? = fix?.cause) {
@@ -164,8 +165,10 @@ class PromptWriter(
         appendLine("${AgentQuestion.EXAMPLE}\n")
     }
 
-    private fun StringBuilder.appendAnswers(consultation: Consultation) {
-        if (consultation.answeredBefore.isNotEmpty()) {
+    private fun StringBuilder.appendAnswers(consultation: Consultation, decisions: String?) {
+        if (decisions != null) {
+            appendLine(decisions)
+        } else if (consultation.answeredBefore.isNotEmpty()) {
             appendLine("# 배경: 이 PR을 만들며 사람이 정한 것\n\n지금 PR이 따르는 답이다. 이번에 시킨 것이 답과 다르면 나중에 한 말인 이번에 시킨 것을 따른다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
             consultation.answeredBefore.forEach { appendLine("${describe(it)}\n") }
         }
@@ -251,7 +254,7 @@ class PromptWriter(
 
             - PR이 지금까지 바꾼 것은 `git diff ${WorkspaceManager.PULL_REQUEST_BASE} HEAD`로 본다.
             - 지적마다 코드를 읽어 맞는지 먼저 확인한다. 맞는 것만 고친다. 이슈의 일을 처음부터 다시 하거나, 지적하지 않은 것을 함께 고치지 않는다.
-            - 이슈와 지시에 어긋나는 지적은 따르지 않는다. 이슈만으로 알 수 없는 방향을 정해야 하면 스스로 정하지 않고 묻는다.
+            - 이슈와 지시, 사람이 정한 것에 어긋나는 지적은 따르지 않는다. 이슈만으로 알 수 없는 방향을 정해야 하면 스스로 정하지 않고 묻는다.
             - 틀린 동작을 고쳤으면 그 동작을 확인하는 테스트를 함께 고치거나 더한다. 테스트를 지우거나, 건너뛰게 하거나, 확인하는 것을 줄이지 않는다.
             - 고칠 것이 하나도 없으면 파일을 고치지 않고 그 이유를 적는다. 그러면 사람이 보고 정한다.
             - 마지막 응답에는 지적마다 어떻게 했는지 적는다. 고치지 않은 것은 이유를 적는다.

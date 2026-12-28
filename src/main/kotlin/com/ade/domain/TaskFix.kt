@@ -26,6 +26,9 @@ class TaskFix(
     // 리뷰어가 읽고 사람에게 넘겼다.
     val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
 
+    // 사람이 댓글로 시켜 고친 commit을 더했다.
+    val isRequestedChange: Boolean get() = cause is FixCause.ReviewRequest && result == FixResult.PUSHED
+
     // 리뷰어를 띄우기 전에 서버가 한 검증이 실패했다.
     val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
 }
@@ -113,15 +116,15 @@ enum class FixResult {
     }
 }
 
-// 사람이 댓글로 마지막으로 시킨 뒤의 것. 서버가 스스로 고친 횟수는 그 뒤부터 센다.
-fun List<TaskFix>.sinceRequest(): List<TaskFix> = takeLastWhile { it.cause !is FixCause.ReviewRequest }
+// 사람이 댓글로 시켜 마지막으로 고친 뒤의 것. 묻기만 했거나 하지 못한 것은 PR을 바꾸지 않아 앞의 일을 이어서 본다.
+fun List<TaskFix>.afterRequestedChange(): List<TaskFix> = takeLastWhile { !it.isRequestedChange }
 
 // 리뷰어가 마지막으로 준 답이 고치라는 것이면 그 리뷰. 고쳤어도 다시 리뷰를 마치지 못했으면 남아 있다.
 fun List<TaskFix>.findOpenFindings(): TaskFix? =
-    sinceRequest().lastOrNull { it.cause is FixCause.MergeReview && (it.result == FixResult.APPROVED || it.result == FixResult.RETURNED || it.isReviewHeld) }?.takeIf { it.result == FixResult.RETURNED }
+    afterRequestedChange().lastOrNull { it.cause is FixCause.MergeReview && (it.result == FixResult.APPROVED || it.result == FixResult.RETURNED || it.isReviewHeld) }?.takeIf { it.result == FixResult.RETURNED }
 
-// 그 뒤에 PR의 코드를 고친 commit을 더했는지. 서버가 기준 branch를 합치거나 충돌을 푼 것은 고친 것이 아니다.
-fun List<TaskFix>.isChangedAfter(fix: TaskFix): Boolean = any { it.number > fix.number && it.result == FixResult.PUSHED && it.cause !is FixCause.Conflict }
+// 그 리뷰가 지적한 것을 보고 고친 commit을 더했는지. CI 실패나 충돌을 고친 것은 아니다.
+fun List<TaskFix>.isFixedAfter(review: TaskFix): Boolean = any { it.number > review.number && it.result == FixResult.PUSHED && (it.cause as? FixCause.Findings)?.text == review.report }
 
 // 설정 ade.worker에서 만든다(AdeConfiguration).
 class FixPolicy(

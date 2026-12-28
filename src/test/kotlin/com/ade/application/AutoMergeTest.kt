@@ -375,8 +375,8 @@ class AutoMergeTest(
 
         val prompt: String = prompts.last()
         assertTrue("VERDICT" in prompt && "LoginTest FAILED" in prompt && "코드를 쓴 AI가 고친 지금의 commit" in prompt, prompt)
-        assertTrue("# 사람이 정한 것" in prompt && "0을 돌려줄까" in prompt && "답: 0이 맞다" in prompt && "내가 보기에는 맞다" !in prompt, prompt)
-        assertTrue("1. 0을 돌려주면 안 된다." in prompt && "코드를 쓴 AI가 고친 commit을 더했다" in prompt, prompt)
+        assertTrue("# 사람이 정한 것" in prompt && "0을 돌려줄까" in prompt && "답:\n\n```\n0이 맞다" in prompt && "내가 보기에는 맞다" !in prompt, prompt)
+        assertTrue("1. 0을 돌려주면 안 된다." in prompt && "이것을 보고 고친 commit을 더했다" in prompt, prompt)
     }
 
     @Test
@@ -398,7 +398,7 @@ class AutoMergeTest(
         track(3)
         sendReplies.execute()
         assertTrue(autoMerge(commented).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(commented))
-        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "아직 고치지 않았다" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "스스로 고치지는 않았다" in it }, comments.written.toString())
 
         comments.reset()
         val spent: TaskId = openReturned(issue = 3)
@@ -429,7 +429,60 @@ class AutoMergeTest(
         ciRuns.status = { CiStatus.PASSED }
         track(2)
         runNextTask.execute()
-        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "고친 commit을 더했다" in prompts.last(), prompts.last())
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "이것을 고치려고 한 것은 아니다" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("사람이 PR에 댓글로 시킨 것을 리뷰어와 지적을 고칠 에이전트에게 알린다. 코드를 쓴 에이전트가 단 답은 넘기지 않는다")
+    fun tellsWhatPersonAsked() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        answer("1. 시키지 않은 로그의 이름을 바꿨다.\nVERDICT: FIX", fix = "내 생각에는 완벽하다")
+        request("로그의 이름도 abc로 바꿔 줘")
+        track()
+        runNextTask.execute()
+        push(1)
+        track(2)
+        repeat(2) { runNextTask.execute(); track() }
+        assertEquals(listOf("REVIEW PUSHED", "MERGE_REVIEW RETURNED", "FINDINGS PUSHED"), fixes(task))
+        val (review: String, fix: String) = prompts.takeLast(2)
+        assertTrue("VERDICT" in review && "# 할 일: 리뷰에서 지적받은 것 고치기" in fix)
+        listOf(review, fix).forEach { assertTrue("# 사람이 정한 것" in it && "로그의 이름도 abc로 바꿔 줘" in it && "내 생각에는 완벽하다" !in it, it) }
+    }
+
+    @Test
+    @DisplayName("리뷰가 지적한 글은 PR에 한 번만 단다. 사람이 commit을 더하거나 질문해 다시 넘겨도 되풀이하지 않는다. 다른 것을 고치다 실패해도 알린다")
+    fun tellsFindingsOnce() {
+        fun told(): Int = comments.written.sumOf { it.split("1. 동시에 부르면 틀린다.").size - 1 }
+        val task: TaskId = openReturned()
+        spend(task)
+        track(3)
+        request("이게 무슨 뜻이야?")
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        track()
+        runNextTask.execute()
+        // 금액은 사람이 부른 때부터 새로 센다.
+        spend(task)
+        track(3)
+        pullRequests.personCommits = 1
+        listOf(2, 3).forEach { push(1, it); track(3) }
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD 사람이 커밋을 더했습니다"), autoMerge(task))
+        assertEquals(1, told(), comments.written.toString())
+
+        clean()
+        opened.set(0)
+        val failed: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        sendReplies.execute()
+        assertEquals("FAILED", status(failed))
+        assertTrue(comments.written.single().let { "CI 실패(build)를 고치지 못했다" in it && "1. 동시에 부르면 틀린다." in it && "다시 리뷰하지는 못했다" in it }, comments.written.toString())
     }
 
     @Test
@@ -1595,9 +1648,15 @@ class AutoMergeTest(
         }
     }
 
+    // 사람이 PR에 댓글로 시킨다.
+    private fun request(text: String) {
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-${100 + comments.remarks.size}", IssueAuthor("octo", "OWNER", 7), "/ade $text", Instant.now())
+        changedAt[1] = Instant.now()
+    }
+
     // 작업의 금액 상한을 넘게 쓴 것으로 한다.
     private fun spend(id: TaskId) {
-        jdbcClient.sql("insert into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 0, 0, 6 from task_attempt where task_id = ?").param(id.value).update()
+        jdbcClient.sql("insert ignore into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 0, 0, 6 from task_attempt where task_id = ?").param(id.value).update()
     }
 
     private fun fixes(id: TaskId): List<String> = rows("select concat(kind, ' ', coalesce(result, '-')) from task_fix where task_id = '${id.value}' order by fix_number")
