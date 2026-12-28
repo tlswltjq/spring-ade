@@ -95,30 +95,102 @@ echo y | ade restore
 systemctl start ade-backup.timer
 ade status
 
-# 켜지지 않는 버전으로 올렸으면 올리기 전의 버전과 기록으로 돌아간다. 원격 저장소 대신 여기에 commit을 만들어 올린다.
-commit() { as_ade git -C "$DIR" add -A && as_ade git -C "$DIR" -c user.name=test -c user.email=test@example.com commit -qm "$1"; }
+# GitHub 대신 이 서버에 저장소를 두고 release를 만든다. 최신 release의 주소는 GitHub처럼 그 태그의 주소로 넘긴다.
 as_ade() { runuser -u ade -- env HOME=/home/ade "$@"; }
-good=$(as_ade git -C "$DIR" rev-parse HEAD)
+current() { as_ade git -C "$DIR" rev-parse HEAD; }
+ORIGIN=/home/ade/test-origin
+WORK=$ORIGIN/work
+github=$(as_ade git -C "$DIR" remote get-url origin)
+as_ade mkdir "$ORIGIN"
+as_ade git clone -q --bare "$DIR" "$ORIGIN/ade.git"
+as_ade git clone -q "$ORIGIN/ade.git" "$WORK"
+as_ade tee "$ORIGIN/server.py" > /dev/null <<'EOF'
+import http.server, os
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/ade/releases/latest":
+            self.send_response(302)
+            self.send_header("Location", "/ade/releases/tag/" + open("latest").read().strip() if os.path.exists("latest") else "/ade/releases")
+            self.end_headers()
+        elif self.path.startswith("/ade/releases"):
+            self.send_response(200)
+            self.end_headers()
+        else:
+            super().do_GET()
+    def log_message(self, *args): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Handler).serve_forever()
+EOF
+(cd "$ORIGIN" && exec runuser -u ade -- python3 server.py) &
+trap 'pkill -f "^python3 server.py" || true' EXIT
+as_ade git -C "$DIR" remote set-url origin http://127.0.0.1:8099/ade.git
+# main에 commit을 하나 더한다.
+merge() {
+    as_ade git -C "$WORK" add -A
+    as_ade git -C "$WORK" -c user.name=test -c user.email=test@example.com commit -qm "$1"
+    as_ade git -C "$WORK" push -q origin HEAD:main
+    as_ade git -C "$ORIGIN/ade.git" update-server-info
+}
+# 지금의 main으로 release를 만든다.
+release() {
+    as_ade git -C "$WORK" push -q origin "HEAD:refs/tags/$1"
+    as_ade git -C "$ORIGIN/ade.git" update-server-info
+    latest "$1"
+}
+latest() { as_ade tee "$ORIGIN/latest" <<< "$1" > /dev/null; }
+for _ in {1..30}; do curl -fsS -o /dev/null http://127.0.0.1:8099/ade/releases 2> /dev/null && break; sleep 1; done
+
+# release가 없으면 바꾸지 않는다. 이미 최신이면 서버를 끊지 않는다.
+good=$(current)
+as_ade git -C "$ORIGIN/ade.git" update-server-info
+! output=$(ade update 2>&1) || fail "release가 없는데 올렸다"
+[[ $output == *"아직 release가 없습니다"* && $(current) == "$good" ]] || fail "release가 없을 때의 안내가 다르다: $output"
+release v0.0.1
+before=$(systemctl show -p MainPID --value ade)
+output=$(ade update)
+[[ $output == *"이미 최신 버전입니다: v0.0.1"* && $(systemctl show -p MainPID --value ade) == "$before" ]] || fail "이미 최신인데 다시 올렸다: $output"
+
+# 켜지지 않는 버전으로 올렸으면 올리기 전의 버전과 기록으로 돌아간다.
 agent=$(docker image inspect -f '{{.Id}}' ade-agent)
 ! ade rollback || fail "돌아갈 버전이 없는데 돌아갔다"
-as_ade tee "$DIR/src/main/resources/db/migration/V9999__broken.sql" <<< 'create table broken (id int); select broken;' > /dev/null
-echo 'LABEL broken=1' | as_ade tee -a "$DIR/docker/agent/Dockerfile" > /dev/null
-commit "켜지지 않는 버전"
-! bash "$DIR/deploy/install.sh" || fail "켜지지 않는 버전으로 올렸는데 성공했다고 한다"
+as_ade tee "$WORK/src/main/resources/db/migration/V9999__broken.sql" <<< 'create table broken (id int); select broken;' > /dev/null
+echo 'LABEL broken=1' | as_ade tee -a "$WORK/docker/agent/Dockerfile" > /dev/null
+merge "켜지지 않는 버전"
+release v0.0.2
+! ade update || fail "켜지지 않는 버전으로 올렸는데 성공했다고 한다"
 [[ $(db "show tables like 'broken'") == broken && $(docker image inspect -f '{{.Id}}' ade-agent) != "$agent" ]] || fail "새 버전을 켜 보지 않았다"
 echo y | ade rollback
 health "전의 버전으로 돌아간 뒤"
-[[ $(as_ade git -C "$DIR" rev-parse HEAD) == "$good" && $(docker image inspect -f '{{.Id}}' ade-agent) == "$agent" ]] || fail "전의 버전이 아니다"
+[[ $(current) == "$good" && $(docker image inspect -f '{{.Id}}' ade-agent) == "$agent" ]] || fail "전의 버전이 아니다"
 [[ -z $(db "show tables like 'broken'") && $(db "select group_concat(id) from task") == tsk_before ]] || fail "올리기 전의 기록이 아니다"
 
-# DB의 모양이 그대로면 올린 뒤의 기록을 잃지 않는다.
-echo | as_ade tee -a "$DIR/README.md" > /dev/null
-commit "켜지는 버전"
+# GitHub에 없는 commit이 있으면 버리지 않고 멈춘다.
+as_ade git -C "$DIR" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m "서버에서 만든 commit"
+! bash "$DIR/deploy/install.sh" || fail "서버에서 만든 commit을 버렸다"
+as_ade git -C "$DIR" reset -q --keep "$good"
+
+# release를 모르던 버전의 ade update는 main을 받고 거기의 install.sh를 부른다. main이 앞서 있어도 release로 올린다.
+as_ade git -C "$WORK" revert -n HEAD
+merge "켜지는 버전"
+release v0.0.3
+released=$(as_ade git -C "$WORK" rev-parse HEAD)
+echo | as_ade tee -a "$WORK/README.md" > /dev/null
+merge "아직 release가 아닌 버전"
+as_ade git -C "$DIR" pull -q --ff-only
+[[ $(current) != "$released" ]] || fail "main이 release보다 앞서지 않는다"
 bash "$DIR/deploy/install.sh"
+[[ $(current) == "$released" && $(< /home/ade/server.commit) == "$released" ]] || fail "최신 release가 아니다"
+status=$(ade status)
+[[ $status == *"버전: v0.0.3"* ]] || fail "버전이 다르다: $status"
+
+# Latest를 옛 release로 바꿔도 내려가지 않는다. DB의 모양이 그대로면 rollback은 올린 뒤의 기록을 잃지 않는다.
+latest v0.0.1
+! ade update || fail "옛 버전으로 내려갔다"
+[[ $(current) == "$released" ]] || fail "올리지 않았는데 저장소가 바뀌었다"
 task tsk_updated 3 FAILED
 echo y | ade rollback
-[[ $(as_ade git -C "$DIR" rev-parse HEAD) == "$good" ]] || fail "전의 버전이 아니다"
+[[ $(current) == "$good" ]] || fail "전의 버전이 아니다"
 [[ $(db "select group_concat(id order by id) from task") == tsk_before,tsk_updated ]] || fail "올린 뒤의 기록을 잃었다"
+as_ade git -C "$DIR" remote set-url origin "$github"
 
 ade stop
 [[ $(systemctl show -p Result --value ade) == success ]] || fail "멈춘 것을 실패로 본다"

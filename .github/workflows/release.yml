@@ -1,0 +1,37 @@
+name: Release
+
+# main의 CI가 통과하면 태그와 release를 만든다. 서버에서 sudo ade update를 하면 그것을 받는다.
+# ci.yml에 넣지 않는다. release를 만들지 못한 것을 main의 CI가 깨진 것으로 보면 안 된다.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # 둘이 같은 버전을 만들지 않게 한 번에 하나씩 한다.
+  group: release
+
+jobs:
+  release:
+    # fork의 branch 이름도 main일 수 있다. PR에서 돈 것은 보지 않는다.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # 앞의 release와 그 뒤에 병합한 것을 본다.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 태그와 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: bash deploy/release.sh "$COMMIT"
