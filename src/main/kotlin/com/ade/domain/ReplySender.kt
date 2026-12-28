@@ -3,7 +3,6 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.ReplyRepository
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -24,7 +23,7 @@ class ReplySender(
 
     // 하루가 지난 것은 그만둔다. 저장소가 없어졌거나 token에 권한이 없거나 대화를 잠갔으면 다시 해도 같다.
     // 답을 기다리는 질문은 그만두지 않는다. 달지 못하면 사람이 물은 줄 모르고, 작업은 끝없이 기다린다.
-    fun sendPending() = replyRepository.findUnsent(Instant.now(clock).minus(GIVE_UP_AFTER)).forEach {
+    fun sendPending() = replyRepository.findUnsent(Instant.now(clock).minus(Reply.GIVE_UP_AFTER)).forEach {
         try {
             send(it)
         } catch (e: Exception) {
@@ -40,9 +39,5 @@ class ReplySender(
         // 단 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
         if (!issueComments.contains(reply.repository, reply.number, reply.mark)) issueComments.write(reply.repository, reply.number, reply.markedBody)
         transactionTemplate.executeWithoutResult { replyRepository.markSent(reply.id, Instant.now(clock)) }
-    }
-
-    companion object {
-        private val GIVE_UP_AFTER: Duration = Duration.ofDays(1)
     }
 }

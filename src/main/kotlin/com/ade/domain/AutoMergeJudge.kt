@@ -24,6 +24,7 @@ class AutoMergeJudge(
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val agentReader: AgentReader,
     private val goalGate: GoalGate,
+    private val fixPolicy: FixPolicy,
     private val clock: Clock,
 ) {
     // 이미 읽은 것만으로 본다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
@@ -35,24 +36,49 @@ class AutoMergeJudge(
         return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
     }
 
-    // review는 findReview가 준 것이다.
+    // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면 null이다.
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
         review == null || review.result == FixResult.APPROVED -> null
+        review.result == FixResult.RETURNED ->
+            findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다. $it", review.report) }
         // 기다리는 동안 자리는 다른 PR에 내준다.
         mayRepeat(findReviews(candidate, fixes)) -> MergeObstacle.Wait("병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
         review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
 
+    // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
+    // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켜 고쳤으면 그 뒤의 리뷰부터 다시 한 번이다.
+    private fun findUnfixable(review: TaskFix, fixes: List<TaskFix>): String? {
+        val recent: List<TaskFix> = fixes.afterRequestedChange()
+        return when {
+            recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
+            fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
+            // 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"처럼 멈추라는 말일 수 있다.
+            fixes.any { it.number > review.number && it.isRequested } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다. 고치게 하려면 PR에 `/ade 지적한 것을 고쳐 줘`라고 씁니다."
+            // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
+            recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
+            // 고치기 시작해도 작업이 실패로 끝난다.
+            else -> budgetOf(review.taskId).takeIf { budget -> budget.isSpent }?.let { "${it.description} 스스로 고치지 않습니다." }
+        }
+    }
+
+    // 고치기를 시작할 수 없는 이유.
+    fun findFixProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
+        if (task.goalId != null && goalGate.findHold(task.goalId) != null) MergeObstacle.Wait(GOAL_SPENT, first = false, needsPerson = true) else null
+    }
+
+    private fun budgetOf(id: TaskId) = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(id))
+
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
-    // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 넘긴 것은 언제 것이든 친다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
-    // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘긴 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다.
+    // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 넘기거나 지적한 것은 언제 것이든 친다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
+    // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘기거나 지적한 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다. 사람이 시킨 것이 있어도 다시 리뷰한다. 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"일 수 있어, 그 말을 리뷰어에게 보인다.
     // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
     private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> {
         fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
         val recent: List<TaskFix> = fixes.afterLastChange()
-        val held: TaskFix? = fixes.lastOrNull { isReview(it) && it.isReviewHeld && it.headCommit == candidate.head }
-        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
+        val held: TaskFix? = fixes.lastOrNull { isReview(it) && (it.isReviewHeld || it.result == FixResult.RETURNED) && it.headCommit == candidate.head }
+        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
         return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished }
     }
 
@@ -86,8 +112,8 @@ class AutoMergeJudge(
             // 작업을 맡길 때 다른 에이전트를 골랐거나, 이어 맡은(fallback) 에이전트일 수 있다.
             if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return MergeObstacle.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 썼습니다.")
         }
-        if (task.goalId != null && goalGate.findHold(task.goalId) != null) return MergeObstacle.Wait(GOAL_SPENT, first = false, needsPerson = true)
-        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(task.id))
+        findFixProblem(this)?.let { return it }
+        val budget: TaskBudget = budgetOf(task.id)
         return if (budget.isSpent) MergeObstacle.Hold("${budget.description} 리뷰를 시작하지 않습니다.") else null
     }
 
@@ -162,7 +188,7 @@ class AutoMergeJudge(
         // 그 실행을 다시 돌려 통과하면 풀린다. 다른 검사 때문일 수도 있지만 App의 권한으로는 가릴 수 없다.
         private const val CANCELED_RUN_LEFT = "취소된 앞의 CI 실행이 남아 GitHub가 통과로 보지 않습니다. GitHub에서 그 실행을 다시 돌려 통과하면 이어서 봅니다. " +
             "되풀이되면 workflow의 concurrency를 push와 pull_request가 서로 취소하지 않게 고칩니다. 그래도 그대로면 GitHub Actions 말고 통과하지 못한 검사가 있는지 봅니다."
-        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.RETURNED, FixResult.HELD)
 
         // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간. 잠깐 닿지 않던 것이 풀리기를 기다린다.
         private val REVIEW_AGAIN_DELAY: Duration = Duration.ofMinutes(5)

@@ -609,6 +609,50 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("앞의 리뷰가 사람에게 넘긴 PR은, 충돌을 푼 뒤의 리뷰가 고칠 것만 있다고 해도 스스로 고치지 않고 넘긴다")
+    fun leavesHeldAcrossConflicts() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        review("남의 주문이 보인다.", MergeVerdict.HELD)
+        track()
+        resolveConflict(1)
+        track(2)
+        review("1. 테스트가 없다.", MergeVerdict.RETURNED)
+        assertTrue("# 앞의 리뷰가 넘긴 이유" in prompts.last() && "남의 주문이 보인다." in prompts.last(), prompts.last())
+        // 묻기만 한 것은 사람이 다르게 정한 것이 아니다.
+        jdbcClient.sql("update task_fix set kind = 'REVIEW', result = 'NO_CHANGES', request_url = 'https://github.com/octo/x/pull/1#issuecomment-1', request_author = 'octo', request_remarks = '[]', request_text = '왜?' where kind = 'CONFLICT'").update()
+        track(3)
+        assertEquals("PR_OPENED", status(task))
+        assertTrue("앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("리뷰가 고칠 것을 적은 뒤 고치기 전에 충돌하면, 충돌을 풀고 다시 리뷰할 때 앞에서 지적한 것을 알린다. 멈춘 목표의 PR은 고치지 않는다")
+    fun tellsFindingsAcrossConflicts() {
+        val goal: Goal = goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        review("1. 두 번 뺀다.", MergeVerdict.RETURNED)
+        resolveConflict(1)
+        track(2)
+        review("1. 아직 두 번 뺀다.", MergeVerdict.RETURNED)
+        assertTrue("# 앞의 리뷰가 지적한 것" in prompts.last() && "1. 두 번 뺀다." in prompts.last() && "고친 commit은 없다" in prompts.last(), prompts.last())
+
+        move(goal, GoalStatus.STOPPED)
+        track(3)
+        assertEquals("PR_OPENED", status(task))
+        assertEquals(listOf("MERGE_REVIEW", "CONFLICT", "MERGE_REVIEW"), fixes(task).map { it.substringBefore(' ') })
+        move(goal, GoalStatus.ACTIVE)
+        changedAt[1] = Instant.now().plusSeconds(1)
+        track(2)
+        assertEquals("QUEUED", status(task))
+        assertEquals("FINDINGS", fixes(task).last().substringBefore(' '))
+    }
+
+    @Test
     @DisplayName("충돌을 푼 commit을 리뷰할 때 앞의 commit에서 실패한 검증과 리뷰어가 넘긴 이유를 알린다. 무엇이 바뀐 commit인지 사실대로 적는다")
     fun tellsEarlierReviewsAcrossConflicts() {
         goalWithIssues(1)

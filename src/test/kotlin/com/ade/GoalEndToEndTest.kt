@@ -176,6 +176,24 @@ class GoalEndToEndTest(
     }
 
     @Test
+    @DisplayName("병합 전 리뷰가 고칠 것을 적으면 코드를 쓴 에이전트가 같은 PR에서 고치고, CI와 리뷰를 다시 받아 병합한다. 고치는 중에 껐다 켜도 한 번만 고치고 사람을 부르지 않는다")
+    fun fixesFindings() {
+        val goal: String = "$goals/${call(post(goals, """{"instruction":"fake-claude.txt에 두 줄을 더한다\nfake-claude: goal-returned"}""", "Idempotency-Key" to "one"), 201)["id"].asString()}"
+        waitUntil("지적한 것을 고치지 않았다") { "RUNNING" in query("select t.status from task t join task_fix f on f.task_id = t.id and f.fix_number = t.fix_number where f.kind = 'FINDINGS'") }
+        restart()
+        val done: JsonNode = waitFor(goal) { it["status"].asString() !in setOf("ACTIVE") }
+
+        assertEquals("DONE", done["status"].asString(), "$done")
+        assertEquals("2 2 0 0", done["results"].let { results -> listOf("merged", "mergedByServer", "answers", "requests").joinToString(" ") { results[it].asString() } })
+        assertEquals(listOf("바르게 고쳤다", "바르게 고쳤다"), git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines())
+        assertEquals(2, repository.pullRequests.size)
+        assertEquals(listOf("RETURNED PUSHED APPROVED", "RETURNED PUSHED APPROVED"), query("select group_concat(result order by fix_number separator ' ') from task_fix group by task_id"))
+        waitUntil("병합한 것을 알리지 않았다") { (1..2).all { "앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." in repository.comments[it].orEmpty().joinToString() } }
+        // 넘기거나 고쳤다고 알리지 않는다.
+        assertEquals(listOf(1, 1), (1..2).map { repository.comments[it].orEmpty().size })
+    }
+
+    @Test
     @DisplayName("사람이 쓴 이슈에 /ade 목표라고 쓰면 그 이슈에서 시작해 나누고 병합하고, 결과를 적고 닫는다. 화면을 쓰지 않는다. 멈춘 것은 이슈를 열어 두고 고쳐서 다시 시작한다")
     fun startsFromIssue() {
         repository.issues[5] = "fake-claude.txt에 두 줄을 더한다\nfake-claude: goal"
@@ -199,6 +217,9 @@ class GoalEndToEndTest(
         waitUntil("다시 시작하지 않았다") { repository.comments[6].orEmpty().count { "이 이슈를 목표로 맡았다" in it } == 2 }
         assertTrue(6 !in repository.closedIssues)
     }
+
+    private fun query(sql: String): List<String> =
+        mysql.execInContainer("mysql", "--user=${mysql.username}", "--password=${mysql.password}", "--default-character-set=utf8mb4", "--batch", "--skip-column-names", mysql.databaseName, "--execute=$sql").stdout.lines().filter { it.isNotBlank() }
 
     private fun start() {
         val settings: Map<String, String> = mapOf(

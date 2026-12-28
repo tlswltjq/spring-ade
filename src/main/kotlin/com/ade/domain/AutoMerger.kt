@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 규칙(AutoMergePolicy)에 맞는 PR을 병합까지 한 걸음씩 옮긴다. PullRequestTracker가 PR을 볼 때마다 부르고, 한 번에 한 걸음만 한다.
-// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
+// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
 // 리뷰와 CI는 지금의 마지막 commit에서 통과한 것만 친다. 병합해도 되는지는 AutoMergeJudge가 보고, 여기서는 합치기, 리뷰, 병합을 시키고 진행을 저장한다.
 @Component
 @ConditionalOnWorker
@@ -25,6 +25,7 @@ class AutoMerger(
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
+    private val findingsReporter: FindingsReporter,
     private val issueTitles: IssueTitles,
     private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
@@ -54,7 +55,11 @@ class AutoMerger(
         val candidate = MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last)
         when (val obstacle: MergeObstacle? = advance(candidate)) {
             is MergeObstacle.Hold -> if (!isMergeSent(candidate)) hold(candidate, obstacle)
-            is MergeObstacle.Wait -> if (!isMergeSent(candidate)) transactionTemplate.executeWithoutResult { save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason) }
+            is MergeObstacle.Wait -> if (!isMergeSent(candidate)) transactionTemplate.executeWithoutResult {
+                save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason)
+                // 넘긴다고 적지 않고 사람을 기다린다. 지적한 것이 남아 있으면 그것만은 알린다.
+                if (obstacle.reason == AutoMergeJudge.CI_FAILED) findingsReporter.remind(task, candidate.number)
+            }
             null -> {}
         }
     }
@@ -85,6 +90,8 @@ class AutoMerger(
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
         autoMergeJudge.findContentProblem(candidate, fixes)?.let { return it }
+        // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
+        if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
         val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
         // 시킨 병합이 끝나는 중일 수 있다. commit을 바꾸거나 새로 리뷰하지 않는다.
         if ((base.behind > 0 || review == null) && isMergeSent(candidate)) return null
@@ -120,6 +127,12 @@ class AutoMerger(
         return MergeObstacle.Wait("$reviewer 에이전트가 리뷰합니다.", first = true)
     }
 
+    private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {
+        autoMergeJudge.findFixProblem(this)?.let { return it }
+        if (!fixStarter.start(task, head, FixCause.Findings(review.report.orEmpty()))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰에서 지적받은 것을 고칩니다.", first = false)
+        return MergeObstacle.Wait("리뷰에서 지적받은 것을 고칩니다.", first = true)
+    }
+
     private fun merge(candidate: MergeCandidate, review: TaskFix): MergeObstacle? = with(candidate) {
         // 시킨 병합의 답이 오래 없다. 차례를 쥔 채 끝없이 되풀이하면 이 프로젝트의 다른 PR이 모두 기다린다. 넘긴 뒤에도 가끔 다시 본다.
         // 시키기 전에 본다. 시킨 뒤에 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
@@ -153,10 +166,12 @@ class AutoMerger(
     // PR이 병합된 것은 다음에 PR을 읽을 때 저장한다(PullRequestTracker). 이 작업을 기다리던 작업은 그때 시작한다.
     private fun finish(task: Task, number: Int, state: AutoMergeState, mergeCommit: String?) {
         val now: Instant = Instant.now(clock)
-        val review: TaskFix? = taskFixReader.findAll(task.id).lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
+        val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
+        val isFixed: Boolean = fixes.any { it.cause is FixCause.Findings && it.result == FixResult.PUSHED }
+        val review: TaskFix? = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
         transactionTemplate.executeWithoutResult {
             autoMergeRepository.save(state.copy(status = AutoMergeStatus.MERGED, reason = null, mergeCommit = mergeCommit, updatedAt = now, after = AfterMerge.WATCHING.takeIf { mergeCommit != null }))
-            replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report), now))
+            replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report, isFixed), now))
         }
     }
 
@@ -165,7 +180,7 @@ class AutoMerger(
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice) replyRepository.append(Reply.of(repository, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail), Instant.now(clock)))
+            if (last?.notified != notice) findingsReporter.hold(task, number, obstacle)
         }
     }
 

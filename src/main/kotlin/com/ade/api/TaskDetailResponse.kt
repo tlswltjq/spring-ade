@@ -120,7 +120,7 @@ class PullRequestResponse(
 
 class FixResponse(
     val number: Int,
-    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW, 서버가 병합하기 전에 한 리뷰면 MERGE_REVIEW, Goal의 PR이 충돌해 서버가 풀기 시작했으면 CONFLICT다.
+    // CI가 실패했으면 CI, 사람이 댓글로 시켰으면 REVIEW, 서버가 병합하기 전에 한 리뷰면 MERGE_REVIEW, 그 리뷰가 지적한 것을 고치면 FINDINGS, Goal의 PR이 충돌해 서버가 풀기 시작했으면 CONFLICT다.
     val kind: String,
     // 고치기 시작한 commit.
     val headCommit: String,
