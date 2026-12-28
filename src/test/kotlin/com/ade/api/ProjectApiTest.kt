@@ -106,7 +106,7 @@ class ProjectApiTest(
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertEquals("200 6 REVIEW merge-reviewer", outside("""{"outside":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["outside"].asString()} ${read(it)["reviewer"].asString()}" })
         assertEquals("REVIEW", read(get(url))["outside"].asString())
-        listOf("{}", """{"outside":"MERGE"}""").forEach { assertEquals("422 ADE-060", answer(outside(it))) }
+        listOf("{}", """{"outside":"ALL"}""", """{"outside":"MERGE","decisionMaker":"a b"}""").forEach { assertEquals("422 ADE-060", answer(outside(it))) }
 
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
         assertEquals("404 ADE-055", answer(send(HttpMethod.PUT, "$foreign/outside", """{"outside":"REVIEW"}""")))
