@@ -81,22 +81,26 @@ class GoalFaultTest(
         // 병합하지 않는다고 답한다.
         DECLINED("declined.sh", RIGHT),
 
-        // 리뷰하거나 병합하는 도중에 틀린 commit을 더하고, 돌아오면 고친다.
+        // 열자마자 틀린 commit을 더하고, 돌아오면 고친다.
         WAVERING("wavering.txt", RIGHT),
+
+        // 리뷰를 통과한 뒤 병합하기 전에 그렇게 한다. 늦어서 먼저 병합됐으면 그대로 둔다.
+        WAVERING_AFTER_REVIEW("reviewed.txt", RIGHT),
         ;
 
         val branch: String = "feature/$name"
         val isAsked: Boolean get() = file.endsWith(".sh")
+        val isWavering: Boolean get() = this == WAVERING || this == WAVERING_AFTER_REVIEW
     }
 
     private inner class OutsidePullRequest(val repository: FakeGitHubApp.Repository, val project: String, val kind: Outside) {
         // 올린 사람의 작업 폴더. PR마다 따로 둔다.
         private val folder: Path = Files.createTempDirectory(root, "person")
         val number: Int
-        private val changesAt: Instant = Instant.now().plusMillis(random.nextLong(15_000))
 
         // 틀린 commit을 더했으면 그 commit.
-        private var wrong: String? = null
+        var wrong: String? = null
+            private set
         private var isFixed = false
 
         init {
@@ -112,11 +116,17 @@ class GoalFaultTest(
         val last: String get() = if (wrong == null) kind.content else kind.content + RIGHT
 
         fun attend() {
-            if (kind != Outside.WAVERING || isMerged || isFixed || Instant.now().isBefore(changesAt)) return
+            if (!kind.isWavering || isMerged || isFixed) return
             val seen: String? = wrong
-            if (seen == null) wrong = push(kind.content + WRONG)
-            else if (real.rows("select a.head_commit from auto_merge a join task t on t.id = a.task_id where t.project_id = '$project' and t.issue_number = $number and a.status = 'RETURNED'").any { it.single() == seen }) isFixed = push(last) != null
+            when {
+                seen != null -> if (has("auto_merge a", "a.status = 'RETURNED' and a.head_commit = '$seen'")) isFixed = push(last) != null
+                kind == Outside.WAVERING || has("task_fix a", "a.result = 'APPROVED'") -> wrong = push(kind.content + WRONG)
+            }
         }
+
+        // 서버가 이 PR을 두고 적은 것이 있는지.
+        private fun has(table: String, condition: String): Boolean =
+            real.rows("select t.id from $table join task t on t.id = a.task_id where t.project_id = '$project' and t.issue_number = $number and $condition").isNotEmpty()
 
         // 병합과 겹치지 않는다. 이미 병합했으면 더하지 않는다. 서버가 기준 branch를 합쳤으면 그 위에 더한다.
         private fun push(content: String): String? = synchronized(repository) {
@@ -176,7 +186,8 @@ class GoalFaultTest(
             opened.forEach { it.attend() }
             decide(opened)
         }
-        disturb(projects.map { it.first }, FAULTS, steps, ::attendAll, { unsettledOutside(opened) }, { reportOutside(opened) })
+        // 병합을 시키고 답을 잃으면 5분 동안 다시 시키지 않는다(MergeSender.isSent). 그동안 같은 저장소의 다른 PR도 기다린다.
+        disturb(projects.map { it.first }, FAULTS, steps, ::attendAll, { unsettledOutside(opened) }, { reportOutside(opened) }, limit = Duration.ofMinutes(12))
         verifyOutside(opened)
     }
 
@@ -207,7 +218,7 @@ class GoalFaultTest(
     }
 
     // 장애를 일으키는 동안 steps를 차례로 하고, 남은 것이 없기를 기다린다. attend는 그동안 사람이 할 일이다.
-    private fun disturb(repositories: List<FakeGitHubApp.Repository>, faults: List<String>, steps: List<() -> Unit>, attend: () -> Unit, findUnsettled: () -> List<String>, report: () -> Unit) {
+    private fun disturb(repositories: List<FakeGitHubApp.Repository>, faults: List<String>, steps: List<() -> Unit>, attend: () -> Unit, findUnsettled: () -> List<String>, report: () -> Unit, limit: Duration = Duration.ofMinutes(5)) {
         repositories.forEach { loseMergeAnswers(it) }
         val deadline: Instant = Instant.now().plusSeconds(seconds)
         val injector: Thread = Thread.ofPlatform().start {
@@ -232,7 +243,7 @@ class GoalFaultTest(
         }
         println("일으킨 장애: $injected, 잃은 답: $lost")
         try {
-            real.waitUntil(Duration.ofMinutes(5), "끝나지 않았다") {
+            real.waitUntil(limit, "끝나지 않았다") {
                 attend()
                 findUnsettled().isEmpty()
             }
@@ -486,11 +497,15 @@ class GoalFaultTest(
         works.groupBy { it.repository }.forEach { (repository, goals) -> verify(repository, goals) }
         // 장애 때문에 실패한 작업은 없다. 나눈 것은 한 번씩만 실행했다.
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', id, kind, failure_reason) from task where status in ('FAILED', 'CANCELED')"))
-        assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
+        verifyAttempts()
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', goal_id, round, retries) from goal_round where retries > 0"))
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', goal_id, number, retries) from goal_issue where retries > 0 or issue_refusals > 0"))
         real.waitUntil(Duration.ofSeconds(15), "container가 남았다") { real.containers().isEmpty() }
     }
+
+    // 끝낸 것을 또 실행하지 않았다.
+    private fun verifyAttempts() =
+        assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', task_id, fix_number) from task_attempt where status = 'SUCCEEDED' group by task_id, fix_number having count(*) > 1"))
 
     // 저장소 하나에 Goal마다 이슈 셋과 PR 둘이 있고, 두 줄씩 병합했다.
     private fun verify(repository: FakeGitHubApp.Repository, works: List<Work>) {
@@ -517,7 +532,7 @@ class GoalFaultTest(
     } + real.rows("select id from reply where sent_at is null").map { "답 ${it.single()}" }
 
     private fun reportOutside(opened: List<OutsidePullRequest>) {
-        opened.forEach { println("${it.repository.name} ${it.number} ${it.kind}: 병합 ${it.isMerged}, 댓글 ${it.repository.comments[it.number].orEmpty().size}") }
+        opened.forEach { println("${it.repository.name} ${it.number} ${it.kind}: 병합 ${it.isMerged}, 틀린 commit ${it.wrong?.take(8)}, 댓글 ${it.repository.comments[it.number].orEmpty().size}") }
         print("PR", "select concat_ws(' ', t.repo, t.issue_number, t.status, a.status, left(a.reason, 200)) from task t left join auto_merge a on a.task_id = t.id order by t.repo, t.issue_number")
         print("리뷰", "select concat_ws(' ', t.repo, t.issue_number, f.fix_number, left(f.head_commit, 8), f.result, f.grade, f.deep_for is not null, left(f.report, 100)) from task_fix f join task t on t.id = f.task_id order by t.repo, t.issue_number, f.fix_number")
         print("질문", "select concat_ws(' ', i.id, t.repo, t.issue_number, i.status, i.answer) from inquiry i join task t on t.id = i.subject_id")
@@ -527,6 +542,8 @@ class GoalFaultTest(
     private fun verifyOutside(opened: List<OutsidePullRequest>) {
         assertEquals(opened.map { "${it.repository.name} ${it.number} REVIEW" }.sorted(), real.rows("select concat_ws(' ', repo, issue_number, kind) from task").map { it.single() }.sorted()) { "PR마다 작업이 하나다" }
         assertEquals(emptyList<Any>(), real.rows("select concat_ws(' ', id, failure_reason) from task where status in ('FAILED', 'CANCELED')"))
+        verifyAttempts()
+        assertTrue(opened.filter { it.kind == Outside.WAVERING }.all { it.wrong != null }, "틀린 commit을 더하기 전에 병합했다")
         opened.groupBy { it.repository }.forEach { (repository, all) ->
             assertEquals(all.filter { it.kind != Outside.DECLINED }.map { it.number }.sorted(), repository.merges.map { it.substringBefore(' ').toInt() }.sorted()) { "${repository.name}: 병합" }
             val files: List<String> = git.run(gitHub.folderOf(repository.name), "ls-tree", "--name-only", "main").trim().lines()
@@ -538,11 +555,15 @@ class GoalFaultTest(
         }
         opened.forEach { pullRequest ->
             val where = "from task t %s where t.project_id = '${pullRequest.project}' and t.issue_number = ${pullRequest.number}"
+            val name = "${pullRequest.repository.name} ${pullRequest.kind}"
             // 끊긴 리뷰는 같은 것을 이어서 한다. 새로 리뷰하지 않는다.
-            val reviews: List<String> = real.rows("select f.result ${where.format("join task_fix f on f.task_id = t.id")} order by f.fix_number").map { it.single() }
-            if (pullRequest.kind != Outside.WAVERING) assertEquals(List(if (pullRequest.kind == Outside.LARGE) 2 else 1) { "APPROVED" }, reviews) { "${pullRequest.repository.name} ${pullRequest.kind}: 리뷰" }
+            val reviews: List<List<String>> = real.rows("select concat_ws('|', coalesce(f.result, '-'), f.head_commit) ${where.format("join task_fix f on f.task_id = t.id")} order by f.fix_number")
+            if (!pullRequest.kind.isWavering) assertEquals(List(if (pullRequest.kind == Outside.LARGE) 2 else 1) { "APPROVED" }, reviews.map { it.first() }) { "$name: 리뷰" }
+            // 병합한 내용은 마지막으로 통과시킨 리뷰가 본 것이다.
+            val approved: String = reviews.last { it.first() == "APPROVED" }.last()
+            if (pullRequest.isMerged) assertEquals(pullRequest.last, git.run(gitHub.folderOf(pullRequest.repository.name), "show", "$approved:${pullRequest.kind.file}")) { "$name: 리뷰한 내용" }
             val questions: List<String> = real.rows("select i.status ${where.format("join inquiry i on i.subject_id = t.id")}").map { it.single() }
-            assertEquals(if (pullRequest.kind.isAsked) listOf("ANSWERED") else emptyList(), questions) { "${pullRequest.repository.name} ${pullRequest.kind}: 질문" }
+            assertEquals(if (pullRequest.kind.isAsked) listOf("ANSWERED") else emptyList(), questions) { "$name: 질문" }
         }
         real.waitUntil(Duration.ofSeconds(15), "container가 남았다") { real.containers().isEmpty() }
     }
