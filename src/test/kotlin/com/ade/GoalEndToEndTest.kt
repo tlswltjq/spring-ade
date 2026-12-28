@@ -172,6 +172,31 @@ class GoalEndToEndTest(
         waitFor(other) { it["status"].asString() == "STOPPED" }
     }
 
+    @Test
+    @DisplayName("사람이 쓴 이슈에 /ade 목표라고 쓰면 그 이슈에서 시작해 나누고 병합하고, 결과를 적고 닫는다. 화면을 쓰지 않는다. 멈춘 것은 이슈를 열어 두고 고쳐서 다시 시작한다")
+    fun startsFromIssue() {
+        repository.issues[5] = "fake-claude.txt에 두 줄을 더한다\nfake-claude: goal"
+        repository.comment(5, "/ade 목표")
+        waitUntil("시작하지 않았다") { repository.comments[5].orEmpty().any { "이 이슈를 목표로 맡았다" in it && "규칙에 맞는 PR은 ADE가 병합하고" in it } }
+        restart()
+        waitUntil("끝난 것을 알리지 않았다") { repository.comments[5].orEmpty().any { "**목표가 끝났다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
+        waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(5, 101, 102) }
+        assertEquals(setOf(101, 102), repository.createdIssues.toSet())
+        assertEquals(emptyList<Int>(), repository.notPlannedIssues.toList())
+        assertTrue("목표: #5" in repository.issues.getValue(101), repository.issues.getValue(101))
+        val goal: String = "$goals/${get(goals).values().single()["id"].asString()}"
+        assertTrue(get(goal)["issueUrl"].asString().endsWith("/issues/5"), "${get(goal)}")
+
+        repository.issues[6] = "fake-claude.txt의 이름을 정한다\nfake-claude: goal-asks"
+        repository.comment(6, "/ade 목표")
+        waitUntil("묻지 않았다") { repository.comments[6].orEmpty().any { "파일의 이름을 무엇으로 할까" in it } }
+        repository.comment(6, "/ade 중지")
+        waitUntil("멈추지 않았다") { repository.comments[6].orEmpty().any { "이 이슈는 닫지 않는다" in it } }
+        repository.comment(6, "/ade 목표")
+        waitUntil("다시 시작하지 않았다") { repository.comments[6].orEmpty().count { "이 이슈를 목표로 맡았다" in it } == 2 }
+        assertTrue(6 !in repository.closedIssues)
+    }
+
     private fun start() {
         val settings: Map<String, String> = mapOf(
             "server.port" to "$port",

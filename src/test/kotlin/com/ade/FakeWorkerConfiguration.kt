@@ -461,8 +461,13 @@ class FakeIssueReader : IssueReader {
     @Volatile
     var onFind: () -> Unit = {}
 
-    override fun find(repository: RepositoryRef, number: Int): Issue {
+    // 있으면 이것을 돌려준다.
+    @Volatile
+    var issue: ((Int) -> Issue?)? = null
+
+    override fun find(repository: RepositoryRef, number: Int): Issue? {
         onFind()
+        issue?.let { return it(number) }
         return Issue(number, "제목", "본문", IssueAuthor("octo", association), comments = emptyList())
     }
 }

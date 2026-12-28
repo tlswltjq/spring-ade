@@ -34,8 +34,6 @@ class TaskSubmitter(
     // 적은 Goal이 일을 맡지 않으면 GoalNotRunnableException이다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패하면 그 트랜잭션은 끝나고, 진행 중인 작업을 새로 읽어야 한다.
     fun submit(order: TaskOrder, before: () -> Unit = {}, onCreated: (Task) -> Unit = {}, after: (Task) -> Unit = {}): Submission {
-        // 나누는 작업(PLAN)만 Goal의 이슈로 접수한다.
-        if (order.kind == TaskKind.CHANGE && goalRepository.isGoal(order.repository.ref, order.issueNumber)) throw GoalIssueException()
         if (order.after != null && !canFollow(order, order.after)) throw PriorTaskRejectedException()
         // 먼저 넣어 보고, 겹치면 진행 중인 작업을 읽는다. 동시에 온 요청은 유일 제약이 하나만 통과시킨다.
         // 겹쳤는데 읽을 때는 없을 수 있다(그 사이에 그 작업이 끝났다). 그때는 한 번 더 넣어 본다.
@@ -67,6 +65,8 @@ class TaskSubmitter(
                     projectGate.lockSubmissions(order.repository.ref)
                     // 설정을 읽은 뒤에 멈추거나 막혔을 수 있다.
                     if (!projectGate.lockReady(order.repository.ref)) throw RepositoryNotAllowedException()
+                    // 나누는 작업(PLAN)만 Goal의 이슈로 접수한다. 이 이슈에서 Goal을 시작하는 것(GoalIssueStarter)과 차례로 하게 잠근 뒤에 본다.
+                    if (order.kind == TaskKind.CHANGE && goalRepository.isGoal(order.repository.ref, order.issueNumber)) throw GoalIssueException()
                     before()
                     taskRepository.append(task)
                     onCreated(task)

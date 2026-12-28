@@ -12,8 +12,12 @@ class GoalCommander(
     private val goalStopper: GoalStopper,
     private val goalReviser: GoalReviser,
 ) {
-    // 그 이슈가 Goal의 것이 아니면 null이다.
+    // 그 이슈가 Goal의 것이 아니면 null이다. 사람이 쓴 이슈에서 시작한 Goal은 끝나거나 멈추면 없다.
     fun find(repository: RepositoryRef, issueNumber: Int): Goal? = repository.projectId?.let { goalRepository.findByIssue(it, issueNumber) }
+
+    // 사람이 쓴 이슈에서 시작한 Goal이 끝났거나 멈췄으면 거기에 다시 멈추라고 쓴 것에 답할 말. 그 밖이면 null이다.
+    fun refuseLateStop(repository: RepositoryRef, issueNumber: Int, remark: Remark): String? =
+        ENDED_ADOPTED.takeIf { isStop(read(remark)) && repository.projectId?.let { goalRepository.hasEndedOn(it, issueNumber) } == true }
 
     // 시킨 말. email로 답해 뒤에 붙은 남의 글은 뺀다. 두면 다른 사람이나 agent가 쓴 것이 사람의 지시가 되고, 멈추라는 말도 알아보지 못한다.
     fun read(remark: Remark): String = QuotedMail.remove(remark.instruction)
@@ -41,6 +45,7 @@ class GoalCommander(
     }
 
     companion object {
-        private const val ENDED = "이미 끝났거나 멈춘 목표다. 더 할 것이 있으면 ADE의 화면에서 새로 시작한다."
+        private const val ENDED = "이미 끝났거나 멈춘 목표다. 더 할 것이 있으면 새 이슈에 적고 거기에 `/ade 목표`라고 쓰거나, ADE의 화면에서 새로 시작한다."
+        private const val ENDED_ADOPTED = "이미 끝났거나 멈춘 목표다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
     }
 }

@@ -137,6 +137,17 @@ class AnalyzeOnCommentTest(
     }
 
     @Test
+    @DisplayName("설정 파일에 적은 저장소에서는 목표를 시작하지 못한다고 답한다. 작업으로 맡지 않는다")
+    fun refusesGoal() {
+        post(1, "/ade 목표")
+
+        submitIssueRequests.execute()
+
+        assertEquals(emptyList<String>(), rows("select id from task"))
+        assertEquals(1, rows("select body from reply").count { "이 서버는 목표를 맡지 않는다" in it })
+    }
+
+    @Test
     @DisplayName("제안이 없으면 다음에 할 일을 답한다")
     fun reportsWithoutProposals() {
         post(1, "/ade 분석")
