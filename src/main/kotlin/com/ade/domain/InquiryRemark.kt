@@ -53,14 +53,28 @@ sealed class InquiryRemark {
         // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
         fun textOf(remark: Remark): String = read(remark).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
 
-        // 다른 글에 옮겨 적을 때 쓴다. 뜻을 읽을 때는 쓰지 않는다. 서명처럼 쓴 조건을 놓칠 수 있다.
-        fun withoutSignature(text: String): String = SIGNATURE.replace(text, "").trimEnd()
+        // Claude Code가 붙인 서명을 뗀 것. 다른 글에 옮겨 적을 때 쓴다. 다른 줄은 서명처럼 보여도 하려던 말일 수 있어 둔다.
+        fun withoutSignature(text: String): String = cutSignature(text) { GENERATED.matches(it) }
 
         // 번호만 쓴 답이면 뒤에 붙은 서명을 뗀다. 두면 고른 것이 아니라 글로 읽는다. "---" 아래에 조건을 덧붙인 것일 수도 있어, 서명처럼 보이는 것만 뗀다. 글로 쓴 답은 그대로 둔다.
         private fun read(remark: Remark): String {
             val text: String = QuotedMail.remove(remark.text)
-            return withoutSignature(text).takeIf { CHOICE.matches(it) } ?: text
+            return cutSignature(text) { ITALIC.matches(it) || GENERATED.matches(it) }.takeIf { CHOICE.matches(it) } ?: text
         }
+
+        // 끝에 있는, "---" 아래에 서명만 있는 것을 뗀다. Claude Code의 것은 "---"가 없어도 뗀다. 댓글은 6만 자까지 쓸 수 있어 줄마다 따로 읽는다.
+        private fun cutSignature(text: String, isSignature: (String) -> Boolean): String {
+            val lines: List<String> = text.lines()
+            var end: Int = lines.size
+            while (true) {
+                val rule: Int = lines.lastIndexBefore(end) { it.isNotBlank() && !isSignature(it) }
+                if (rule < 0 || rule == end - 1 || !RULE.matches(lines[rule])) break
+                end = rule
+            }
+            return lines.take(lines.lastIndexBefore(end) { it.isNotBlank() && !GENERATED.matches(it) } + 1).joinToString("\n")
+        }
+
+        private inline fun List<String>.lastIndexBefore(end: Int, predicate: (String) -> Boolean): Int = (end - 1 downTo 0).firstOrNull { predicate(this[it]) } ?: -1
 
         // "Q12의 답은 2번"처럼 이어 적었으면 글 전체가 답이다.
         private fun textAfter(named: MatchResult, text: String): String {
@@ -92,8 +106,12 @@ sealed class InquiryRemark {
         private val NUMBER = Regex("([0-9]+)번?")
         private val CHOICE = Regex("(?:[Qq][0-9]+[.,:)]?\\s+)?[0-9]+번?")
 
-        // AI가 대신 쓴 댓글에 붙는, 기울임꼴로만 쓴 줄. Claude Code가 PR의 본문에 붙이는 줄도 든다.
-        private val SIGNATURE = Regex("""(?:^|\n)---[ \t]*(?:\r?\n[ \t]*(?:(?:_[^\n]+_|\*[^\n]+\*)[ \t]*)?)+$|(?:^|\n)🤖 Generated with \[[^\n]+$""")
+        // AI가 대신 쓴 댓글에 붙는, 기울임꼴로만 쓴 줄. 굵게 쓴 것은 하려던 말이다.
+        private val RULE = Regex("""---[ \t]*""")
+        private val ITALIC = Regex("""[ \t]*(?:_(?!_).+_|\*(?!\*).+\*)[ \t]*""")
+
+        // Claude Code가 댓글이나 PR의 본문에 붙이는 줄.
+        private val GENERATED = Regex("""[ \t]*[_*]?(?:🤖 )?Generated (?:by|with) \[[^\]]*]\([^)\s]*\)[_*]?[ \t]*""")
         private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+번?")
     }
 }

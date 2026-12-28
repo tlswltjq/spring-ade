@@ -44,11 +44,12 @@ class OutsideUnheardTest : OutsidePullRequestAppTest() {
         val task: TaskId = open(12)
         track()
         val address = "https://github.com/octo/sample/issues/12345"
-        say("아직 하지 마세요. ${"가".repeat(80)} $address", login = LEAD)
+        say("확인했습니다. ${"가".repeat(80)} $address ${"나".repeat(80)} $address ${"다".repeat(30)} 그러니 아직 하지 마세요.\n\n---\n**회원에게 먼저 묻겠습니다**", login = LEAD)
         click()
         track(2)
         assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
-        assertTrue("lead-dev가 쓴 말(아직 하지 마세요. ${"가".repeat(80)}…" in comments.written.last(), comments.written.last())
+        val quoted = "lead-dev가 쓴 말(확인했습니다. ${"가".repeat(80)} … ${"다".repeat(30)} 그러니 아직 하지 마세요. --- **회원에게 먼저 묻겠습니다**)이 있습니다. 전체: ${comments.remarks.last().url}"
+        assertTrue(quoted in comments.written.last(), comments.written.last())
         post("읽었습니다. 괜찮습니다")
         click()
         track(2)

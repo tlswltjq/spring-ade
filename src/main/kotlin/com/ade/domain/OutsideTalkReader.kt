@@ -24,8 +24,11 @@ class OutsideTalkReader(
         fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }
-        // 그때 답할 사람이던 결정권자. 사람을 바꿔도 그가 하지 말라고 한 것은 새 사람이 들어야 한다.
-        fun wasDecider(remark: Remark): Boolean = remark.author.trusted && inquiries.lastOrNull { it.decider != null && !it.askedAt.isAfter(remark.writtenAt) }?.decider.equals(remark.author.login, ignoreCase = true)
+        // 그때 답할 사람이던 결정권자. 사람을 바꿔도 그가 하지 말라고 한 것은 새 사람이 들어야 한다. 바로 뒤에 그 사람에게 물었으면 그전에 결정권자가 된 것일 수 있다.
+        fun wasDecider(remark: Remark): Boolean {
+            val (before: List<Inquiry>, after: List<Inquiry>) = inquiries.filter { it.decider != null }.partition { !it.askedAt.isAfter(remark.writtenAt) }
+            return remark.author.trusted && listOf(before.lastOrNull(), after.firstOrNull()).any { it?.decider.equals(remark.author.login, ignoreCase = true) }
+        }
         // 물은 적이 있는 PR에 "/ade 2 까닭"이라고 쓴 것은 답을 기다리는 질문이 없어도 거절일 수 있다. 시킨 것으로도 읽어 리뷰어에게 넘긴다.
         fun mayRefuse(sent: SentAnswer): Boolean = sent.remark.isRequest && sent.decision == MergeDecision.DECLINE && inquiries.any { it.decider != null && !it.askedAt.isAfter(sent.remark.writtenAt) }
         val all: List<SentAnswer> = posted.map { SentAnswer(it, InquiryRemark.of(it, inquiries)) }
@@ -172,6 +175,8 @@ class OutsideTalk(
         fun isLater(time: Instant): Boolean = time.isAfter(sent.remark.writtenAt)
         return statements.any { it.decision == MergeDecision.MERGE && isByAuthor(it.remark.author.login) && isLater(it.remark.writtenAt) } || questions.any { question ->
             val answer: InquiryAnswer = question.answer ?: return@any false
+            // 답을 고쳐 뜻이 달라졌으면 그 답으로 풀린 것도 되돌아온다.
+            if (findSource(answer)?.stillSays(answer) == false) return@any false
             // 답한 댓글을 지웠으면 언제 썼는지 알 수 없다. 물은 뒤에 쓴 거절은 듣지 못한 것으로 본다.
             val isAfter: Boolean = isLater(if (answer.url != null && findSource(answer) == null) question.askedAt else findWrittenAt(answer))
             (isAfter && isByAuthor(answer.by) && (MergeDecision.of(answer) != MergeDecision.REVIEW || sent.decision != MergeDecision.DECLINE)) || (MergeDecision.of(answer) == MergeDecision.MERGE && (sent.key in question.told || (isAfter && answer.url != null)))

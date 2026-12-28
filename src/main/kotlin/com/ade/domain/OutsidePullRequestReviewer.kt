@@ -273,7 +273,7 @@ class OutsidePullRequestReviewer(
         // 답하는 사람이 결정권자가 아닐 수도 있어, 결정권자가 한 말 가운데 쓰지 못한 것을 알린다. 다 적지 못한 것이 있으면 이 답을 받은 뒤에 또 묻는다.
         val refusals: List<SentAnswer> = talk.refusals.take(MAX_REFUSALS)
         val unheard: List<SentAnswer> = findUntold(this)
-        val told: String? = listOfNotNull(reason, describeDeclined(talk), describeWords(talk.findWordsAfter(reviews.lastRead)), describe(refusals), describeUnheard(unheard)).distinct().joinToString(" ").ifEmpty { null }
+        val told: String? = listOfNotNull(reason, describeDeclined(talk), describeWords(talk.findWordsAfter(reviews.lastRead)), describe(refusals), describeUnheard(unheard)).distinct().filter { it == reason || it !in reason.orEmpty() }.joinToString(" ").ifEmpty { null }
         outsidePullRequestMerger.ask(candidate, OutsideAsking(told, held, describe(this, held), shown.ifEmpty { listOfNotNull(review) }, refusals + unheard, isNew, isFinal))
     }
 
@@ -377,20 +377,31 @@ class OutsidePullRequestReviewer(
     private fun describeDeclined(talk: OutsideTalk): String? = talk.declined?.let { "앞에서 ${it.by ?: "최종 결정권자"}가 병합하지 않기로 한 PR입니다." }
 
     private fun describe(refusals: List<SentAnswer>): String? =
-        refusals.ifEmpty { null }?.joinToString(" ") { "${it.remark.author.login}가 앞에서 쓴 답(${shorten(InquiryRemark.textOf(it.remark))})을 받지 못했습니다." }
+        refusals.ifEmpty { null }?.joinToString(" ") { "${it.remark.author.login}가 앞에서 쓴 답(${shorten(InquiryRemark.textOf(it.remark))})을 받지 못했습니다.${linkToFull(it.remark)}" }
 
     private fun describeWords(words: List<Inquiry>): String? =
         words.takeLast(MAX_REFUSALS).ifEmpty { null }?.joinToString(" ") { "${it.id.label}에 글로 한 답(${shorten(checkNotNull(it.answer).text)})은 아직 리뷰어가 읽지 않았습니다." }
 
     private fun describeUnheard(words: List<SentAnswer>): String? =
-        words.ifEmpty { null }?.joinToString(" ") { "${it.remark.author.login}가 쓴 말(${shorten(InquiryRemark.textOf(it.remark))})이 있습니다." }
+        words.ifEmpty { null }?.joinToString(" ") { "${it.remark.author.login}가 쓴 말(${shorten(InquiryRemark.textOf(it.remark))})이 있습니다.${linkToFull(it.remark)}" }
 
-    // 주소의 가운데에서 자르면 다른 곳을 가리켜, 그 앞에서 자른다. 접는 표시는 닫히지 않으면 그 뒤의 선택지까지 접혀 뺀다.
+    // 길면 가운데를 뺀다. "그래서 병합하지 마세요"처럼 하려던 말은 끝에 적기 쉽다. 주소의 가운데에서 자르면 다른 곳을 가리켜, 걸친 주소는 통째로 뺀다.
     private fun shorten(text: String): String {
-        val line: String = AnswerText.oneLine(FOLD.replace(InquiryRemark.withoutSignature(text), " "))
-        val address: MatchResult? = if (line.length <= MAX_QUOTE_LENGTH) null else ADDRESS.findAll(line).find { MAX_QUOTE_LENGTH in it.range }
-        return if (address == null) line.shorten(MAX_QUOTE_LENGTH) else "${line.take(address.range.first).trimEnd().ifEmpty { "(긴 주소)" }}…"
+        val line: String = inOneLine(text)
+        if (!isLong(line)) return line
+        val addresses: List<IntRange> = ADDRESS.findAll(line).map { it.range }.toList()
+        val head: Int = MAX_QUOTE_LENGTH.let { end -> addresses.find { end in it }?.first ?: end }
+        val tail: Int = (line.length - MAX_QUOTE_LENGTH).let { start -> addresses.find { start in it }?.let { it.last + 1 } ?: start }
+        return "${line.take(head).dropLastWhile { it.isHighSurrogate() }.trimEnd()} … ${line.drop(tail).dropWhile { it.isLowSurrogate() }.trimStart()}".trim()
     }
+
+    // 가운데를 뺐으면 전체를 볼 곳.
+    private fun linkToFull(remark: Remark): String = if (isLong(inOneLine(InquiryRemark.textOf(remark)))) " 전체: ${remark.url}" else ""
+
+    private fun isLong(line: String): Boolean = line.length > MAX_QUOTE_LENGTH * 2
+
+    // 접는 표시는 닫히지 않으면 그 뒤의 선택지까지 접혀 뺀다.
+    private fun inOneLine(text: String): String = AnswerText.oneLine(FOLD.replace(InquiryRemark.withoutSignature(text), " "))
 
     // 그것을 알린 댓글. CI를 다시 돌리면 알린 것(AutoMergeState.notified)이 지워졌다가 같은 것으로 돌아온다. 그때 또 달지 않게 댓글로 찾는다.
     private fun findReply(candidate: MergeCandidate, notice: String): Reply? = replyRepository.find(Reply.idFor(keyOf(candidate, notice)))
@@ -434,6 +445,7 @@ class OutsidePullRequestReviewer(
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
         private const val UNREADABLE = "새 커밋이나 기준 브랜치를 받지 못했습니다. 1분마다 다시 받습니다. 계속 이러면 프로젝트의 기준 브랜치와 서버의 로그를 확인해 주세요."
         private const val MAX_NOTICE_LENGTH = 600
+        // 길면 앞과 뒤를 이만큼씩 옮긴다.
         private const val MAX_QUOTE_LENGTH = 100
         private val ADDRESS = Regex("https?://\\S+")
         private val FOLD = Regex("(?i)</?(?:details|summary)[^<>]*>")
