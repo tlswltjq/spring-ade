@@ -302,6 +302,7 @@ flowchart TD
 
 | 하는 일 | 곳 |
 | --- | --- |
+| 사람이 쓴 이슈의 `/ade 목표`로 시작한다 | `GoalIssueStarter`. 저장은 화면과 같은 `GoalStarter` |
 | 다음 걸음을 고른다. 묻는 까닭도 여기서 정한다 | `GoalStepChooser`. 걸음과 물음의 글은 `GoalStep`, `GoalObstacle` |
 | 이슈마다 어디까지 왔는지 PR과 작업에서 읽는다 | `GoalProgressReader` |
 | 고른 걸음을 하고, 답을 따른다 | `GoalAdvancer` |
@@ -314,6 +315,8 @@ flowchart TD
 
 - **다음 걸음은 DB와 GitHub만 보고 고른다.** 어디까지 했는지 memory에 두지 않는다. 서버가 언제 멈춰도 다시 켜면 같은 걸음을 고르고, 걸음마다 Goal을 잠그고 상태와 바퀴가 그대로인지 다시 본 뒤 저장한다.
 - **이슈는 만들기 전에 적는다.** `issue_requested_at`을 적고 만들라고 하고, 답을 받으면 번호를 적는다. 때만 있고 번호가 없으면 만들어졌는지 모르는 것이다. 2분을 기다려 본문의 보이지 않는 표시로 찾고, 없을 때만 다시 만든다. 방금 만든 이슈는 GitHub의 목록에 늦게 나온다.
+- **사람이 쓴 이슈에서 시작한 Goal은 하는 동안만 그 이슈를 가진다.** `goal.issue_adopted`가 켜진 Goal은 끝나거나 멈추면 이슈를 놓아(`GoalRepository.OWNS_ISSUE`) 다시 작업이나 Goal을 시작할 수 있다. 서버가 만든 이슈가 아니라 멈췄을 때 닫지 않는다. 겹치는 일이 있는지는 `TaskSubmitter`와 같은 자리(`projectGate.lockSubmissions`)를 잠그고 본다. 기다린 뒤에 앞의 접수가 저장한 것이 보이려면 트랜잭션이 READ COMMITTED여야 한다. 이슈에 일을 접수하는 곳(`TaskSubmitter`, `AnalysisSubmitter`, `TaskRetrier`, `GoalStarter`)은 모두 그렇다. 끝난 뒤에 그 이슈에 새로 맡긴 일이 있으면 이슈를 닫지 않는다(`GoalRepository.isIssueReused`).
+- **지시는 시작할 때 읽은 이슈를 서버에 적은 것이다.** 사람이 읽지 않고 병합하는 일이라, 그 뒤에 고친 본문은 보지 않고 `GoalReviser`로만 바꾼다. 같은 까닭으로 운영자가 쓴 이슈와 댓글만 넣는다.
 - **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
 - **확인하지 못한 "바꿀 것이 없다"는 이룬 것이 아니다.** `GoalProgressReader`가 실패로 읽어 뒤의 이슈를 막고, 다음 바퀴의 나누는 agent가 그 이유를 읽는다. 이루지 못한 이슈는 `not_planned`로 닫는다.
@@ -502,6 +505,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
 | 지시를 바꾸면 하던 이슈를 모두 멈추지 않고, 이어 갈지 그만둘지 나누는 agent가 정한다. 그만둔 PR은 서버가 닫고, 병합한 것은 되돌리지 않는다. 20번까지 바꾼다 ([#289](https://github.com/tlswltjq/spring-ade/issues/289)) | 맞는 일까지 그만두거나, 어긋난 일을 이어 갈 때 | 하는 말은 `GoalPlanPromptWriter.stops`, 횟수는 `GoalReviser` | 낮다 |
+| 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |

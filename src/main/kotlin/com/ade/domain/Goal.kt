@@ -30,7 +30,12 @@ data class Goal(
     val endedAt: Instant?,
     // 지시가 바뀌어 하던 것을 맞추고 있으면 그것을 시작한 때. 맞출 때까지 새로 실행하거나 병합하지 않는다.
     val revisingSince: Instant? = null,
+    // 사람이 쓴 이슈에서 시작했다(GoalIssueStarter). 끝나거나 멈추면 그 이슈는 보통 이슈로 돌아간다(GoalRepository.findByIssue).
+    val isIssueAdopted: Boolean = false,
 ) {
+    // 이 Goal의 이슈를 닫을지. 사람이 쓴 이슈는 다 했을 때만 닫는다.
+    val closesIssue: Boolean get() = status == GoalStatus.DONE || (status == GoalStatus.STOPPED && !isIssueAdopted)
+
     // 서버의 사정으로 한 바퀴를 더 한다. 사람이 정한 횟수를 쓰지 않는다.
     fun withOneMoreRound(now: Instant): Goal = copy(limits = limits.copy(rounds = limits.rounds + 1), updatedAt = now)
 }
