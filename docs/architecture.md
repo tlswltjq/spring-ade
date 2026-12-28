@@ -223,8 +223,10 @@ flowchart LR
 - PR을 올린 쪽의 `/ade`는 이름이 PR의 `user`와 같으면 듣는다. 저장소에 쓸 수 있어야 PR을 올릴 수 있지만, bot은 권한이 있어도 GitHub가 관계를 `NONE`으로 답한다. 운영자의 말(`RequestPolicy`)이 아니면 비용의 상한을 새로 세지 않는다. 서로 답하는 bot 둘이 끝없이 돈을 쓰는 것을 막는다. 운영자의 계정으로 일하는 AI는 운영자와 가릴 수 없어 막지 못한다.
 - 병합까지 맡았으면(`OutsideReview.MERGE`) 판정한 뒤의 일을 `OutsidePullRequestMerger`가 정한다. 병합하거나(`MergeSender`), 결정권자에게 묻는다. `AutoMerger`와 같은 차례와 잠금을 나눠 써서 한 프로젝트에서는 누가 연 PR이든 하나씩 병합한다. 병합한 뒤의 CI와 되돌리기도 `MergeWatcher`가 함께 본다. 실패하면 `outside`를 `REVIEW`로 내린다.
 - 묻는 것은 `Inquiry`다. 답할 사람(`inquiry.decider`)을 적어 두고 GitHub에서는 그 사람의 답만 받는다(`IssueRequestSubmitter`). 답의 뜻은 `MergeDecision`이 읽는다. 물은 변경에서만 쓰도록 질문의 번호를 `auto_merge.inquiry_id`에 둔다.
-- 기준 branch를 합치기만 한 commit은 같은 변경으로 보고 리뷰와 답을 이어 쓴다. commit의 제목이나 만든 사람은 누구나 꾸밀 수 있어 믿지 않는다. clone에서 `git merge-tree`로 다시 합쳐 tree가 같은지 견준다(`GitBaseMerges`). 병합을 시키기 바로 전에도 한 번 더 견준다. 그사이 기준 branch를 되돌려 썼으면 합친 것이 더는 기준 branch의 코드가 아니다.
-- 올린 쪽의 말만으로는 사람이 정할 것이 풀리지 않는다. 리뷰어가 넘긴 뒤에 올린 쪽이 `/ade`로 다시 시켜 통과했어도, 결정권자나 운영자가 답하거나 시킨 것이 없으면 묻는다(`OutsidePullRequestReviewer.findUndecided`). 병합하지 않는다는 답은 그 PR에 새 답이 올 때까지 남는다.
+- 기준 branch를 합치기만 한 commit은 같은 변경으로 보고 리뷰와 답을 이어 쓴다. commit의 제목이나 만든 사람은 누구나 꾸밀 수 있어 믿지 않는다. clone에서 `git merge-tree`로 다시 합쳐 tree가 같은지 견준다(`GitBaseMerges`). 아무것도 바꾸지 않은 commit도 같은 변경이다. 빈 commit으로 다시 리뷰받아 사람이 정할 것을 비켜 가지 못하게 한다. 병합을 시키기 바로 전에도 한 번 더 견준다. 그사이 기준 branch를 되돌려 썼으면 합친 것이 더는 기준 branch의 코드가 아니다.
+- 올린 쪽의 말만으로는 사람이 정할 것이 풀리지 않는다. 리뷰어가 넘긴 뒤에 올린 쪽이 `/ade`로 다시 시켜 통과했어도, 넘긴 까닭을 PR에 알린 뒤에 결정권자나 운영자가 답하거나 시킨 것이 없으면 묻는다(`OutsidePullRequestReviewer.findUndecided`). 병합하지 않는다는 답은 그 PR에 새 답이 올 때까지 남는다. 새 commit을 push하면 앞에서 넘긴 까닭이 풀렸는지는 리뷰어가 정한다.
+- 질문마다 처음 온 답만 받으므로, 결정권자나 운영자가 쓰고도 받지 않은 답이 생긴다. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀린 것이다. 뜻이 "병합한다"가 아니면 잊지 않고 다음 답을 받을 때까지 병합을 막는다(`OutsideTalk.unheard`). 다른 사람이 답의 모양으로 쓴 것은 새 의견으로 본다.
+- 병합한다는 답은 답한 사람이 들은 것에만 쓴다. 물은 뒤에 끝난 리뷰가 고칠 것을 적거나 넘겼거나(`isAnswerAfter`), 규칙을 바꿔 새로 걸렸으면(`findNews`) 다시 묻거나 돌려보낸다.
 - 바뀐 파일은 PR의 번호가 아니라 commit으로 읽는다(`PullRequests.findChanges`). 번호로 읽으면 읽는 사이에 push했다가 되돌린 것을 알아채지 못해, 다른 commit의 파일로 규칙을 본다. 병합도 본 commit일 때만 한다.
 - PR의 설명은 올린 쪽이 자기 PR에 대해 하는 말이다. 리뷰어에게 근거로 쓰지 말라고 알리고, 리뷰를 통과시키라는 말이 있으면 넘기게 한다(`PullRequestStoryWriter`).
 

@@ -18,8 +18,12 @@ class Inquiry(
     val askedAt: Instant,
     // 답할 수 있는 사람의 GitHub 이름. 있으면 GitHub에서는 이 사람의 답만 받는다. 밖에서 연 PR을 병합할지 물을 때만 있다.
     val decider: String? = null,
+    // 답했거나 거둔 때. 열려 있으면 없다.
+    val closedAt: Instant? = null,
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
+
+    fun isOpenAt(time: Instant): Boolean = !askedAt.isAfter(time) && (closedAt == null || closedAt.isAfter(time))
 
     // GitHub의 이름은 대소문자를 가리지 않는다.
     fun mayBeAnsweredBy(login: String): Boolean = decider == null || decider.equals(login, ignoreCase = true)

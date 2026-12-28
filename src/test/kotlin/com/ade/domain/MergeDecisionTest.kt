@@ -26,5 +26,15 @@ class MergeDecisionTest {
         listOf("20줄만 보면 된다", "2번째 커밋은 괜찮다", "2FA를 켠 뒤에 병합한다").forEach { assertEquals(MergeDecision.REVIEW, read(it), it) }
     }
 
+    @Test
+    @DisplayName("답으로 받지 않은 댓글도 같은 뜻으로 읽는다. 질문의 번호는 빼고 본다")
+    fun readsRemarks() {
+        listOf("/ade Q12 1", "/ade 1번", "/ade q7: 1").forEach { assertEquals(MergeDecision.MERGE, readRemark(it), it) }
+        listOf("/ade Q12 2", "/ade 2", "/ade Q99999 2 병합하지 마세요").forEach { assertEquals(MergeDecision.DECLINE, readRemark(it), it) }
+        listOf("/ade Q12 12", "/ade Q12", "/ade Q12의 답은 1번").forEach { assertEquals(MergeDecision.REVIEW, readRemark(it), it) }
+    }
+
+    private fun readRemark(body: String): MergeDecision = MergeDecision.of(InquiryRemark.textOf(Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), body, Instant.EPOCH)))
+
     private fun read(text: String, option: Int? = null): MergeDecision = MergeDecision.of(InquiryAnswer(text, option, by = "octo", answeredAt = Instant.EPOCH))
 }

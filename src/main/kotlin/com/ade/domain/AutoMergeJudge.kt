@@ -229,6 +229,9 @@ class MergeCandidate(
 
     // 이 commit의 병합을 처음 시키고 아직 답을 받지 못한 때. 시키지 않았으면 없다.
     val mergeSince: Instant? = last?.takeIf { it.headCommit == head && it.status == AutoMergeStatus.MERGING }?.updatedAt
+
+    // 지금의 commit만으로 처음부터 본다.
+    fun asNewChange() = MergeCandidate(task, projectId, pullRequest, now, policy, last)
 }
 
 // 지금 스스로 병합하지 않는 이유.

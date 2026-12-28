@@ -86,13 +86,13 @@ class AutoMergeRepository(
     // 충돌을 푸는 중이면 CI를 보지 않는다. 풀기 전의 commit에서 돈 것이다.
     // 속한 Goal이 멈췄거나 상한에 닿았어도 그렇다. 병합하지 않기로 규칙을 바꿔 더는 보지 않는 것도 그렇다. 다만 이미 병합을 시켰으면(MERGING) 끝났는지 알 때까지 센다.
     // 그 병합을 다시 시키지 않으므로, 오래 답이 없으면 하지 못한 것으로 본다(MergeSender.MERGE_FORGOTTEN).
-    // 밖에서 연 PR은 볼 때마다 때를 새로 적으므로, 오래 그대로면 읽다가 거듭 실패하는 것이다. 그 하나가 다른 PR을 모두 막지 않게 세지 않는다.
+    // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있어 작업의 상태를 보지 않는다. 볼 때마다 때를 새로 적으므로, 오래 그대로면 읽다가 거듭 실패하는 것이다. 그 하나가 다른 PR을 모두 막지 않게 세지 않는다.
     fun hasOtherActive(id: ProjectId, except: TaskId): Boolean = jdbcClient.sql(
         """
         select count(*) from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id join project_auto_merge rule on rule.project_id = t.project_id
          where t.project_id = ? and a.task_id <> ? and a.status in ('ACTIVE', 'MERGING') and p.state = 'OPEN'
            and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')
-             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and t.status in ('PR_OPENED', 'QUEUED', 'RUNNING')
+             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and (t.kind = 'REVIEW' or t.status in ('PR_OPENED', 'QUEUED', 'RUNNING'))
            and ((a.status = 'MERGING' and a.updated_at > utc_timestamp(6) - interval 1 hour)
              or (${TaskSql.GOAL_READY} and case when t.kind = 'REVIEW' then rule.outside = 'MERGE' and a.updated_at > utc_timestamp(6) - interval 1 hour else rule.enabled end))
         """,

@@ -60,7 +60,7 @@ class AutoMergePage(
                 enabled = policy.enabled,
                 status = when {
                     !policy.enabled -> "꺼져 있습니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 연 PR은 사람이 병합합니다. 밖에서 연 PR은 아래에서 따로 정합니다." else "모든 PR을 사람이 병합합니다."}${if (policy.goalOnly) " 켜면 목표로 연 PR만 스스로 병합합니다." else ""}"
-                    policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 다른 PR은 사람이 병합합니다."
+                    policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 연 다른 PR은 사람이 병합합니다. 밖에서 연 PR은 아래에서 따로 정합니다." else "다른 PR은 사람이 병합합니다."}"
                     else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
                 },
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",

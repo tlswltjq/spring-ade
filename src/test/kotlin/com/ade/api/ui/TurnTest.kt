@@ -490,6 +490,12 @@ class TurnTest(
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '병합한 뒤 CI가 실패했습니다.'").update()
         assertEquals("자동 병합 멈춤", card())
+        // 밖에서 연 PR만 맡았어도 같다.
+        jdbcClient.sql("update project_auto_merge set outside = 'MERGE', halted_reason = null").update()
+        jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(task).update()
+        assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
+        jdbcClient.sql("update auto_merge set status = 'HELD'").update()
+        assertEquals("밖에서 연 PR만 자동 병합 · PR 1건은 직접 확인", card())
     }
 
     @Test
