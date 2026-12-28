@@ -55,7 +55,7 @@ class AutoMergeJudge(
             recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
             fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
             // 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"처럼 멈추라는 말일 수 있다.
-            fixes.any { it.number > review.number && it.cause is FixCause.ReviewRequest && it.result != FixResult.DROPPED } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다. 고치게 하려면 PR에 `/ade 지적한 것을 고쳐 줘`라고 씁니다."
+            fixes.any { it.number > review.number && it.isRequested } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다. 고치게 하려면 PR에 `/ade 지적한 것을 고쳐 줘`라고 씁니다."
             // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
             recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
             // 고치기 시작해도 작업이 실패로 끝난다.
@@ -72,13 +72,13 @@ class AutoMergeJudge(
 
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
     // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 넘기거나 지적한 것은 언제 것이든 친다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
-    // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘기거나 지적한 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다.
+    // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘기거나 지적한 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다. 사람이 시킨 것이 있어도 다시 리뷰한다. 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"일 수 있어, 그 말을 리뷰어에게 보인다.
     // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
     private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> {
         fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
         val recent: List<TaskFix> = fixes.afterLastChange()
         val held: TaskFix? = fixes.lastOrNull { isReview(it) && (it.isReviewHeld || it.result == FixResult.RETURNED) && it.headCommit == candidate.head }
-        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
+        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
         return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished }
     }
 

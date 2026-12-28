@@ -58,7 +58,7 @@ class AutoMerger(
             is MergeObstacle.Wait -> if (!isMergeSent(candidate)) transactionTemplate.executeWithoutResult {
                 save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason)
                 // 넘긴다고 적지 않고 사람을 기다린다. 지적한 것이 남아 있으면 그것만은 알린다.
-                if (obstacle.reason == AutoMergeJudge.CI_FAILED) findingsReporter.append(task, candidate.number, body = null)
+                if (obstacle.reason == AutoMergeJudge.CI_FAILED) findingsReporter.remind(task, candidate.number)
             }
             null -> {}
         }
