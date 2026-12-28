@@ -5,7 +5,7 @@ import java.time.Instant
 
 // agent를 한 번 실행하고 결과를 돌려준다. 끝날 때까지 기다린다.
 // DB, 작업의 상태, GitHub를 모른다. 구현은 storage에 둔다.
-// 서버가 멈추는 중이면 agent를 멈추고 InterruptedException을, agent를 띄우지 못했으면 AgentNotStartedException을 던진다.
+// 서버가 멈추는 중이면 agent를 멈추고 AgentInterruptedException(쓴 양을 받을 새가 없었으면 InterruptedException)을, agent를 띄우지 못했으면 AgentNotStartedException을 던진다.
 interface AgentRunner {
     fun run(job: AgentJob): AgentResult
 }
@@ -38,7 +38,14 @@ class AgentResult(
     val quotas: List<QuotaUsage> = emptyList(),
     // false면 agent가 일을 시작하지 않아 token을 쓰지 않은 것이 확실하다.
     val agentStarted: Boolean = true,
-)
+) {
+    companion object {
+        const val SERVER_STOPPED = "실행 중에 서버가 멈췄습니다."
+    }
+}
+
+// 서버가 멈추는 중이라 agent를 끊었다. 그때까지의 결과와 쓴 양을 함께 던진다. 끊는 사이에 일을 마쳤으면 결과는 성공이다. 버리면 얼마를 썼는지 몰라 쓸 수 있던 금액을 모두 쓴 것으로 센다(GoalSpending).
+class AgentInterruptedException(val result: AgentResult) : InterruptedException("서버가 멈추는 중이라 agent를 끊었다")
 
 // 한 번 실행하며 쓴 token.
 class AgentUsage(
@@ -78,4 +85,6 @@ enum class AgentOutcome(val attemptStatus: AttemptStatus) {
     BUDGET_EXCEEDED(AttemptStatus.FAILED),
     LIMIT_EXCEEDED(AttemptStatus.LIMIT_EXCEEDED),
     CANCELED(AttemptStatus.CANCELED),
+    // 서버가 멈추면서 끊었다. AgentInterruptedException에만 든다.
+    INTERRUPTED(AttemptStatus.INTERRUPTED),
 }

@@ -207,6 +207,7 @@ case "${scenario:-success}" in
     stuck)
         trap '' INT TERM
         begin; message msg_1; message msg_2
+        touch fake-claude.started
         while :; do sleep 0.05; done
         ;;
     # 도중에 죽는다. result가 없다.
