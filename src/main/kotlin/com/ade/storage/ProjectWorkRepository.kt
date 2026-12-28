@@ -78,9 +78,9 @@ class ProjectWorkRepository(
         if (issueNumbers.isEmpty()) emptyList()
         else tasks("select t.id from task t where t.project_id = :id and t.issue_number in (:issues) order by t.created_at desc, t.id desc", mapOf("id" to id.value, "issues" to issueNumbers))
 
-    // 기준 branch가 baseBranch이고, 기다리거나 실행 중이거나 PR이 열려 있는 작업. 고치다 실패했거나 취소했어도 PR은 병합할 수 있다. 이슈의 차례다.
+    // 기준 branch가 baseBranch이고, 기다리거나 실행 중이거나 PR이 열려 있는 작업. 고치다 실패했거나 취소했어도 PR은 병합할 수 있다. 이슈의 차례다. 밖에서 연 PR은 다른 작업이 기다릴 수 없어(TaskSubmitter) 뺀다.
     fun findUnfinishedTasks(id: ProjectId, baseBranch: String, size: Int): List<TaskId> = tasks(
-        "select t.id from task t where t.project_id = :id and t.base_branch = :branch and (t.id in ($OPEN) or ${UNFINISHED.joinToString(" or ") { "(${condition(it)})" }}) order by t.issue_number, t.created_at limit :size",
+        "select t.id from task t where t.project_id = :id and t.base_branch = :branch and t.kind <> 'REVIEW' and (t.id in ($OPEN) or ${UNFINISHED.joinToString(" or ") { "(${condition(it)})" }}) order by t.issue_number, t.created_at limit :size",
         mapOf("id" to id.value, "branch" to baseBranch, "size" to size),
     )
 

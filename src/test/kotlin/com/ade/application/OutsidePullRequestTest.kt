@@ -29,6 +29,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
+import com.ade.storage.ProjectWorkRepository
 import com.ade.testAgent
 import java.time.Instant
 import org.junit.jupiter.api.AfterEach
@@ -66,6 +67,7 @@ class OutsidePullRequestTest(
     @param:Autowired private val sendReplies: SendReplies,
     @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
     @param:Autowired private val projectRepository: ProjectRepository,
+    @param:Autowired private val projectWorkRepository: ProjectWorkRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
@@ -145,6 +147,8 @@ class OutsidePullRequestTest(
         assertEquals(Turn.HELD, turn(task))
         assertEquals(listOf(task), getInbox.execute(viewer).reviews.map { it.task.id })
         assertEquals(project.id, getTask.execute(task, viewer).history.task.projectId)
+        // 다른 작업이 기다릴 것으로 내놓지 않는다.
+        assertEquals(emptyList<TaskId>(), projectWorkRepository.findUnfinishedTasks(project.id, "main", 10))
     }
 
     @Test
@@ -490,6 +494,60 @@ class OutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("기준 branch를 바꾼 뒤의 리뷰를 그만뒀으면 옛 기준 branch로 한 판정을 쓰지 않고 다시 리뷰한다")
+    fun forgetsVerdictOfOldBase() {
+        val project: Project = turnOn()
+        open(12)
+        val task: TaskId = review()
+        track()
+        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
+        change(12) { it.copy(baseBranch = "trunk") }
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        track()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW DROPPED"), fixes(task))
+
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+    }
+
+    @Test
+    @DisplayName("기준 branch가 바뀌었는데 리뷰를 시작하지 못하는 PR도 그대로면 GitHub에서 다시 읽지 않는다. 병합되면 새 기준 branch의 CI를 본다")
+    fun staysQuietAfterBaseChange() {
+        val project: Project = turnOn()
+        open(12)
+        var files = 0
+        pullRequests.files = { files++; listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
+        track(3)
+        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
+        change(12) { it.copy(baseBranch = "trunk") }
+        track(3)
+        val before: Pair<Int, Int> = files to comments.reads.get()
+        track(5)
+        assertEquals(before, files to comments.reads.get())
+
+        change(12) { it.copy(state = PullRequestState.MERGED) }
+        trackPullRequests.execute()
+        assertEquals(FakePullRequests.MERGE_COMMIT, rows("select merge_commit from pull_request").single())
+    }
+
+    @Test
+    @DisplayName("바뀐 파일이 없는 PR은 그대로면 다시 읽지 않는다")
+    fun staysQuietWithoutFiles() {
+        turnOn()
+        open(12)
+        var files = 0
+        pullRequests.files = { files++; emptyList() }
+        track(3)
+        val task = TaskId(rows("select id from task").single())
+        assertEquals("PR_OPENED RETURNED 바뀐 파일이 없습니다.", state(task))
+        track(5)
+        assertEquals(1, files)
+    }
+
+    @Test
     @DisplayName("저장소에 권한이 있는 동료의 /ade도 듣는다. 비용의 상한은 새로 세지 않는다. 운영자의 것이면 새로 센다")
     fun letsColleagueAsk() {
         turnOn()
@@ -540,6 +598,16 @@ class OutsidePullRequestTest(
         assertEquals(4, read.count { it == 90 })
         // 밖에서 연 것도 남는 자리에서 차례로 읽는다.
         assertEquals((101..140).toSet(), read.filter { it != 90 }.toSet())
+
+        // ADE가 연 PR이 자리를 다 써도 조금씩 읽는다.
+        (201..225).forEach { number ->
+            val id: String = testProjects.insertTask(project, "PR_OPENED", issue = number)
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, ?, 'OPEN', 0, now(6))").params(id, number).update()
+            pulls[number] = Pull(commit(number, 1))
+        }
+        read.clear()
+        trackPullRequests.execute()
+        assertEquals("20 5", "${read.count { it == 90 || it > 200 }} ${read.count { it in 101..140 }}")
     }
 
     @Test

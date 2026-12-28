@@ -20,7 +20,7 @@ class DifferentAgentException : RuntimeException()
 // 같은 저장소, 이슈, 범위에 진행 중인 작업이 있는데 먼저 끝나야 할 작업(after)이 다르다. 새로 적은 순서를 조용히 버리지 않으려고 거절한다.
 class DifferentPriorTaskException : RuntimeException()
 
-// 먼저 끝나야 할 작업으로 적은 것 가운데 적을 수 없는 작업이 있다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같다.
+// 먼저 끝나야 할 작업으로 적은 것 가운데 적을 수 없는 작업이 있다. 없거나, 저장소나 기준 branch가 다르거나, 이슈와 범위가 같거나, 밖에서 연 PR이다.
 class PriorTaskRejectedException : RuntimeException()
 
 // 같은 저장소, 이슈, 범위의 작업이 이미 연 PR을 고치는 중이다. 새로 시킨 것을 조용히 버리지 않으려고 거절한다.

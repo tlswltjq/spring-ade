@@ -12,6 +12,10 @@ alter table project_auto_merge
     drop constraint ck_project_auto_merge_reviewer,
     add constraint ck_project_auto_merge_reviewer check ((not enabled and outside = 'OFF') or reviewer is not null);
 
+alter table task_fix
+    -- 밖에서 연 PR을 리뷰할 때 견준 기준 branch. 지금의 기준 branch(task.base_branch)와 다르면 그 판정을 쓰지 않는다. 다른 고치기에는 없다.
+    add column base_branch varchar(200) after reviewer;
+
 alter table auto_merge
     drop constraint ck_auto_merge_status,
     --   RETURNED(PR을 올린 쪽이 고치기를 기다린다. 밖에서 연 PR에만 있다)

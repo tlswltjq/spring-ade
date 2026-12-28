@@ -125,7 +125,7 @@ class TaskSubmitter(
         val ids: List<TaskId> = order.after.distinct()
         val priors: List<Task> = if (ids.isEmpty()) emptyList() else taskRepository.findAll(ids)
         return priors.size == ids.size && priors.all { prior ->
-            prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
+            prior.kind != TaskKind.REVIEW && prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
                 (prior.issueNumber != order.issueNumber || prior.scope != order.scope)
         }
     }

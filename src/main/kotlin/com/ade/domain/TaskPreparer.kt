@@ -53,7 +53,8 @@ class TaskPreparer(
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
             val checks: ReviewChecks = if (isOutside) reviewVerifier.skipOutside(claimed) else reviewVerifier.verify(claimed, repository, fix)
-            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }
+            // 다른 기준 branch와 견준 지적은 지금의 것이 아니다. ADE가 연 PR은 모두 같다.
+            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number && (it.cause !is FixCause.MergeReview || it.cause.baseBranch == fix.cause.baseBranch) }
             val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit, isOutside)
             return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
         }

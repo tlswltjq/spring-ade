@@ -52,6 +52,11 @@ class AutoMergeRepository(
     fun findAll(ids: List<TaskId>): List<AutoMergeState> =
         if (ids.isEmpty()) emptyList() else jdbcClient.sql("select * from auto_merge where task_id in (:ids)").param("ids", ids.map { it.value }).query { row, _ -> toState(row) }.list()
 
+    // 앞에서 알린 것을 잊는다. 같은 commit이어도 다시 보게 한다.
+    fun forgetNotified(id: TaskId) {
+        jdbcClient.sql("update auto_merge set notified = null where task_id = ?").param(id.value).update()
+    }
+
     fun save(state: AutoMergeState) {
         jdbcClient.sql(
             """

@@ -161,7 +161,7 @@ class TaskRepository(
         taskJpaRepository.restartBudget(id.value)
     }
 
-    // 밖에서 연 PR(TaskKind.REVIEW)을 다른 기준 branch와 견주게 한다. 다른 작업의 기준 branch는 접수한 뒤 바꾸지 않는다. 부르는 쪽이 연 트랜잭션 안에서, 작업을 잠근 뒤에 부른다.
+    // 밖에서 연 PR(TaskKind.REVIEW)을 다른 기준 branch와 견주게 한다. 다른 작업의 기준 branch는 접수한 뒤 바꾸지 않는다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun changeBase(id: TaskId, repository: TargetRepository) {
         taskJpaRepository.changeBase(id.value, repository.baseBranch, repository.revisionId?.value)
     }

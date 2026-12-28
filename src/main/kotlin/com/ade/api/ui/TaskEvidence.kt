@@ -134,7 +134,7 @@ class TaskEvidence(
                     // 한 번 더 하거나, 그사이 자동 병합을 껐다.
                     else -> Badge("끝나지 않음", "warning") to "리뷰를 끝내지 못했습니다."
                 }
-                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
+                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to if (isOutside) "그사이 PR이 끝났거나 바뀌었거나, 밖에서 연 PR을 맡지 않기로 해 리뷰를 그만두었습니다." else "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
                 null -> when {
                     current && task.status == TaskStatus.RUNNING -> Badge("리뷰 중", "running") to "리뷰하고 있습니다."
                     current && task.status == TaskStatus.QUEUED -> Badge("대기 중", "plain") to "리뷰할 차례를 기다립니다."

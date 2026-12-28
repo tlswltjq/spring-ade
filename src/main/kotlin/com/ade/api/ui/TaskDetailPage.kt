@@ -731,7 +731,7 @@ class FixDetail(
                 FixResult.APPROVED -> "승인함"
                 FixResult.RETURNED -> "고칠 것 있음"
                 FixResult.HELD -> "사람에게 넘김"
-                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 커밋이 더해졌거나, 백업에서 되살림"
+                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 커밋이 더해졌거나, ${if (task.kind == TaskKind.REVIEW) "밖에서 연 PR을 맡지 않기로 했거나, " else ""}백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "미완료"

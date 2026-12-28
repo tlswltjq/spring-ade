@@ -48,7 +48,9 @@ class PullRequestTracker(
     }
 
     // 그 작업의 PR이 어떻게 됐는지만 지금 읽어 저장한다. 고치기나 병합은 시작하지 않는다. GitHub에 닿지 않으면 GitHubUnavailableException이다.
-    fun refresh(id: TaskId) = reading.withLock { findUnmerged(id)?.let { refresh(it, taskReader.read(id)) } }
+    fun refresh(id: TaskId) = reading.withLock { findUnmerged(id)?.let { refresh(it, readTask(id)) } }
+
+    private fun readTask(id: TaskId): Task = taskReader.read(id).let { if (it.kind == TaskKind.REVIEW) outsidePullRequestReviewer.followBase(it) else it }
 
     // 그사이 병합된 것을 저장했으면 null이다. 닫힌 것은 다시 열 수 있어 본다.
     private fun findUnmerged(id: TaskId): PullRequest? = pullRequestRepository.find(id)?.takeIf { it.state != PullRequestState.MERGED }
@@ -66,7 +68,7 @@ class PullRequestTracker(
     }
 
     private fun track(known: PullRequest) {
-        val task: Task = taskReader.read(known.taskId)
+        val task: Task = readTask(known.taskId)
         val (now: PullRequestSnapshot, conflicted: Boolean) = refresh(known, task)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
