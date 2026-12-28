@@ -121,7 +121,7 @@ fun List<TaskFix>.afterRequestedChange(): List<TaskFix> = takeLastWhile { !it.is
 
 // 리뷰어가 마지막으로 준 답이 고치라는 것이면 그 리뷰. 고쳤어도 다시 리뷰를 마치지 못했으면 남아 있다.
 fun List<TaskFix>.findOpenFindings(): TaskFix? =
-    afterRequestedChange().lastOrNull { it.cause is FixCause.MergeReview && (it.result == FixResult.APPROVED || it.result == FixResult.RETURNED || it.isReviewHeld) }?.takeIf { it.result == FixResult.RETURNED }
+    lastOrNull { it.cause is FixCause.MergeReview && (it.result == FixResult.APPROVED || it.result == FixResult.RETURNED || it.isReviewHeld) }?.takeIf { it.result == FixResult.RETURNED }
 
 // 그 리뷰가 지적한 것을 보고 고친 commit을 더했는지. CI 실패나 충돌을 고친 것은 아니다.
 fun List<TaskFix>.isFixedAfter(review: TaskFix): Boolean = any { it.number > review.number && it.result == FixResult.PUSHED && (it.cause as? FixCause.Findings)?.text == review.report }

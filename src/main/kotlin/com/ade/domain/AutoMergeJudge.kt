@@ -54,7 +54,8 @@ class AutoMergeJudge(
         return when {
             recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
             fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
-            recent.none { it.number == review.number } -> "그 뒤에 사람이 시켜 고친 것이 있어 스스로 고치지 않습니다."
+            // 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"처럼 멈추라는 말일 수 있다.
+            fixes.any { it.number > review.number && it.cause is FixCause.ReviewRequest && it.result != FixResult.DROPPED } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다. 고치게 하려면 PR에 `/ade 지적한 것을 고쳐 줘`라고 씁니다."
             // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
             recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
             // 고치기 시작해도 작업이 실패로 끝난다.

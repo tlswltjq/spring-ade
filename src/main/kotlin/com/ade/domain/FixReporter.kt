@@ -27,12 +27,8 @@ class FixReporter(
         append(task, pullRequestWriter.fixReport(fix, result, taskAttemptRepository.findAll(task.id).last().finalResponse))
     }
 
-    // 다른 것을 고치다 실패했어도, 앞의 리뷰가 지적한 것이 남아 있으면 함께 알린다. 실패한 작업은 자동 병합이 더 보지 않는다.
-    fun failed(task: Task) {
-        val fix: TaskFix = currentFix(task)
-        val findings: String? = if (fix.cause is FixCause.Findings) null else findingsReporter.findUntold(task, numberOf(task))
-        append(task, listOfNotNull(pullRequestWriter.fixFailure(fix, task.failureReason), findings).joinToString("\n\n"))
-    }
+    // 앞의 리뷰가 지적한 것이 남아 있으면 함께 알린다. 실패한 작업은 자동 병합이 더 보지 않는다.
+    fun failed(task: Task) = findingsReporter.append(task, numberOf(task), pullRequestWriter.fixFailure(currentFix(task), task.failureReason))
 
     // 취소한 사람과 댓글로 시킨 사람은 다를 수 있다. CI 실패나 리뷰의 지적, 충돌은 시킨 사람이 없어 답하지 않는다.
     fun canceled(task: Task) {

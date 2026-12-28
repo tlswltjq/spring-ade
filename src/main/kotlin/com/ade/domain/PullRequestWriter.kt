@@ -29,8 +29,7 @@ class PullRequestWriter {
     }
 
     fun fixFailure(fix: TaskFix, reason: String?): String =
-        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}" +
-            (fix.cause as? FixCause.Findings)?.let { "\n\n리뷰한 에이전트가 적은 것:\n\n${quote(it.text, MAX_FINDINGS_LENGTH)}" }.orEmpty()
+        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
 
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
 

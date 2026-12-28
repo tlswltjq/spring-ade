@@ -54,7 +54,11 @@ class AutoMerger(
         val candidate = MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last)
         when (val obstacle: MergeObstacle? = advance(candidate)) {
             is MergeObstacle.Hold -> if (!isMergeSent(candidate)) hold(candidate, obstacle)
-            is MergeObstacle.Wait -> transactionTemplate.executeWithoutResult { save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason) }
+            is MergeObstacle.Wait -> transactionTemplate.executeWithoutResult {
+                save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason)
+                // 넘긴다고 적지 않고 사람을 기다린다. 지적한 것이 남아 있으면 그것만은 알린다.
+                if (obstacle.reason == AutoMergeJudge.CI_FAILED) findingsReporter.append(task, candidate.number, body = null)
+            }
             null -> {}
         }
     }
@@ -168,7 +172,7 @@ class AutoMerger(
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice) replyRepository.append(Reply.of(repository, number, findingsReporter.describeHold(task, number, obstacle), Instant.now(clock)))
+            if (last?.notified != notice) findingsReporter.hold(task, number, obstacle)
         }
     }
 

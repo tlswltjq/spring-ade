@@ -16,7 +16,4 @@ interface ReplyJpaRepository : JpaRepository<ReplyEntity, String> {
         nativeQuery = true,
     )
     fun findUnsent(since: Instant): List<ReplyEntity>
-
-    @Query("select count(r) from ReplyEntity r where r.repo = :repo and r.issueNumber = :number and locate(:text, r.body) > 0")
-    fun countContaining(repo: String, number: Int, text: String): Long
 }

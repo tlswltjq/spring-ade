@@ -289,8 +289,8 @@ class AutoMergeTest(
         track(2)
         prompts.clear()
         runNextTask.execute()
-        // 사람이 새로 시켰으므로 그 앞의 지적은 넘기지 않는다.
-        assertTrue("# 앞의 리뷰가 지적한 것" !in prompts.single(), prompts.single())
+        // 사람이 시킨 것이 앞의 지적과 상관없을 수 있다.
+        assertTrue("2. 아직 틀린다." in prompts.single() && "그 뒤에 사람이 댓글로 시킨 것을 한 commit을 더했다" in prompts.single(), prompts.single())
         track()
         assertEquals("QUEUED", status(task))
         assertEquals(listOf("REVIEW PUSHED", "MERGE_REVIEW RETURNED", "FINDINGS -"), fixes(task).drop(3))
@@ -461,9 +461,9 @@ class AutoMergeTest(
         workspaceManager.push = { false }
         track()
         runNextTask.execute()
-        // 금액은 사람이 부른 때부터 새로 센다.
-        spend(task)
+        // 사람이 부른 때부터 금액을 새로 세지만 스스로 고치지 않는다. "병합하지 말고 기다려 줘"일 수도 있다.
         track(3)
+        assertTrue("그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))
         pullRequests.personCommits = 1
         listOf(2, 3).forEach { push(1, it); track(3) }
         sendReplies.execute()
@@ -483,6 +483,23 @@ class AutoMergeTest(
         sendReplies.execute()
         assertEquals("FAILED", status(failed))
         assertTrue(comments.written.single().let { "CI 실패(build)를 고치지 못했다" in it && "1. 동시에 부르면 틀린다." in it && "다시 리뷰하지는 못했다" in it }, comments.written.toString())
+
+        clean()
+        opened.set(0)
+        val waiting: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("CI NO_CHANGES", fixes(waiting).last())
+        assertTrue(autoMerge(waiting).startsWith("WAITING CI가 실패했습니다"), autoMerge(waiting))
+        assertEquals(1, told(), comments.written.toString())
     }
 
     @Test
