@@ -89,7 +89,7 @@ class GoalEndToEndTest(
         restart()
         assertEquals(2, repository.createdIssues.size)
         waitUntil("만든 이슈를 찾지 못했다") {
-            mysql.execInContainer("mysql", "--user=${mysql.username}", "--password=${mysql.password}", mysql.databaseName, "--execute=update goal_issue set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at > now(6) - interval 2 minute")
+            mysql.openClient().sql("update goal_issue set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at > now(6) - interval 2 minute").update()
             repository.createdIssues.size == 3
         }
 
@@ -218,8 +218,8 @@ class GoalEndToEndTest(
         assertTrue(6 !in repository.closedIssues)
     }
 
-    private fun query(sql: String): List<String> =
-        mysql.execInContainer("mysql", "--user=${mysql.username}", "--password=${mysql.password}", "--default-character-set=utf8mb4", "--batch", "--skip-column-names", mysql.databaseName, "--execute=$sql").stdout.lines().filter { it.isNotBlank() }
+    // 줄마다 첫 칸의 값.
+    private fun query(sql: String): List<String> = mysql.openClient().sql(sql).query(String::class.java).list().filterNotNull()
 
     private fun start() {
         val settings: Map<String, String> = mapOf(

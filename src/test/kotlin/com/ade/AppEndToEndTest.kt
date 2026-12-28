@@ -117,7 +117,7 @@ class AppEndToEndTest(
 
         // App의 token은 그때그때 받은 것만 쓰고, 기록과 작업 공간에 남기지 않는다.
         assertTrue(repository.authorizations.all { it.orEmpty().startsWith("Bearer ghs_") }, "${repository.authorizations.size}")
-        val dump: String = mysql.execInContainer("sh", "-c", "exec mysqldump --user=${mysql.username} --password=${mysql.password} --no-tablespaces ${mysql.databaseName}").stdout
+        val dump: String = mysql.dump()
         assertTrue("octo/first" in dump)
         val left: List<Path> = Files.walk(root.resolve("ade")).use { paths -> paths.filter { Files.isRegularFile(it) }.toList() }
         gitHub.issuedTokens.forEach { token ->

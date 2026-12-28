@@ -86,6 +86,8 @@ dependencies {
 tasks.withType<Test> {
     // Spring의 context를 설정마다 하나씩 띄워 끝까지 다시 쓴다. 기본값(512MB)으로는 전체를 돌릴 때 모자란다.
     maxHeapSize = "2g"
+    // context마다 MySQL이 하나씩 뜬다. 다 남겨 두면 끝에는 6GB를 넘어 ADE의 container에서 process가 죽는다. 오래 쓰지 않은 것부터 닫는다.
+    systemProperty("spring.test.context.cache.maxSize", 4)
     // 테스트 클래스마다 몇 개가 돌았는지 로그에 남긴다. CI 로그만 보고 DB 테스트가 실제로 돌았는지 알 수 있다.
     addTestListener(object : TestListener {
         override fun beforeSuite(suite: TestDescriptor) {}
