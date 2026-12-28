@@ -24,6 +24,7 @@ class AutoMergeJudge(
     private val taskBudgetPolicy: TaskBudgetPolicy,
     private val agentReader: AgentReader,
     private val goalGate: GoalGate,
+    private val fixPolicy: FixPolicy,
     private val clock: Clock,
 ) {
     // 이미 읽은 것만으로 본다. GitHub를 더 부르지 않는다.
@@ -33,11 +34,34 @@ class AutoMergeJudge(
     fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>): TaskFix? =
         fixes.lastOrNull { it.headCommit == candidate.head && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
 
-    fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?): MergeObstacle? = when {
-        review == null || review.result == FixResult.APPROVED -> null
+    // 고칠 것이 있어도 서버가 고치게 할 수 있으면(mayFix) null이다.
+    fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
+        review == null || review.result == FixResult.APPROVED || mayFix(review, fixes) -> null
+        review.result == FixResult.RETURNED -> {
+            val tried: String = if (fixes.sinceRequest().any { it.isFindings }) " 지적한 것을 한 번 고치게 한 뒤입니다." else ""
+            MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다.$tried", review.report)
+        }
         review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
+
+    // 리뷰어가 적은 것을 서버가 고치게 해도 되는지. 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켰으면 그 뒤의 리뷰부터 다시 한 번이다.
+    // 금액을 다 썼으면 고치기 시작해도 작업이 실패로 끝나, 리뷰한 글과 함께 사람에게 넘기는 것이 낫다.
+    fun mayFix(review: TaskFix, fixes: List<TaskFix>): Boolean {
+        if (review.result != FixResult.RETURNED || fixPolicy.maxFixes == 0) return false
+        val recent: List<TaskFix> = fixes.sinceRequest()
+        return recent.any { it.number == review.number } && recent.none { it.isFindings } && !budgetOf(review.taskId).isSpent
+    }
+
+    // 고치기를 시작할 수 없는 이유.
+    fun findFixProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
+        if (task.goalId != null && goalGate.findHold(task.goalId) != null) MergeObstacle.Wait(GOAL_SPENT, first = false, needsPerson = true) else null
+    }
+
+    // 그만둔 것은 고친 것이 아니다.
+    private val TaskFix.isFindings: Boolean get() = cause is FixCause.Findings && result != FixResult.DROPPED
+
+    private fun budgetOf(id: TaskId) = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(id))
 
     // 바뀐 파일과 사람이 남긴 것을 GitHub에서 읽어 본다.
     fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle? = with(candidate) {
@@ -66,8 +90,8 @@ class AutoMergeJudge(
             // 작업을 맡길 때 다른 에이전트를 골랐거나, 이어 맡은(fallback) 에이전트일 수 있다.
             if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return MergeObstacle.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 썼습니다.")
         }
-        if (task.goalId != null && goalGate.findHold(task.goalId) != null) return MergeObstacle.Wait(GOAL_SPENT, first = false, needsPerson = true)
-        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(task.id))
+        findFixProblem(this)?.let { return it }
+        val budget: TaskBudget = budgetOf(task.id)
         return if (budget.isSpent) MergeObstacle.Hold("${budget.description} 리뷰를 시작하지 않습니다.") else null
     }
 
@@ -138,7 +162,7 @@ class AutoMergeJudge(
         const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
         private const val LEFT_GOAL = "끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다. 이 프로젝트에서는 목표의 PR만 스스로 병합합니다."
-        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.RETURNED, FixResult.HELD)
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)

@@ -15,6 +15,7 @@ class PullRequestWriter {
             is FixCause.CiFailure -> "CI 실패를 고친다"
             is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
+            is FixCause.Findings -> "리뷰에서 지적받은 것을 고친다"
             is FixCause.Conflict -> "충돌을 푼다"
         }
         val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch})를 합치고 " else ""
@@ -28,7 +29,8 @@ class PullRequestWriter {
     }
 
     fun fixFailure(fix: TaskFix, reason: String?): String =
-        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
+        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}" +
+            (fix.cause as? FixCause.Findings)?.let { "\n\n리뷰한 에이전트가 적은 것:\n\n${quote(it.text)}" }.orEmpty()
 
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
 
@@ -37,7 +39,9 @@ class PullRequestWriter {
         "이 PR은 스스로 병합하지 않고 사람에게 넘긴다. $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
-    fun merged(reviewer: String, report: String?): String = "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.\n\n${quote(report)}"
+    // isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
+    fun merged(reviewer: String, report: String?, isFixed: Boolean): String =
+        "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.${if (isFixed) " 앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." else ""}\n\n${quote(report)}"
 
     // 서버가 병합한 commit. agent가 쓴 글은 넣지 않는다.
     fun mergeTitle(task: Task, number: Int): String = "${title(task)} (#$number)"
@@ -254,6 +258,7 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
+        is FixCause.Findings -> "병합 전 리뷰가 지적한 것을"
         is FixCause.Conflict -> "기준 브랜치와의 충돌을"
     }
 

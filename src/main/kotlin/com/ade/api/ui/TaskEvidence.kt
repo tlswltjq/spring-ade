@@ -124,6 +124,7 @@ class TaskEvidence(
             val stale: Boolean = review.result in REVIEWED && head != null && head != review.headCommit
             val (badge: Badge, summary: String) = when (review.result) {
                 FixResult.APPROVED -> Badge("승인", "good") to "병합해도 된다고 보았습니다."
+                FixResult.RETURNED -> Badge("고칠 것 있음", "warning") to "고칠 것이 있다고 보았습니다."
                 FixResult.HELD ->
                     if (review.isReviewUnfinished) Badge("사람에게 넘김", "warning") to "리뷰를 끝내지 못해 사람에게 넘겼습니다."
                     else Badge("사람에게 넘김", "warning") to "병합해도 된다고 하지 않고 사람에게 넘겼습니다."
@@ -166,7 +167,7 @@ class TaskEvidence(
 
         private val TaskDetail.isMergedByAde: Boolean get() = autoMerge?.status == AutoMergeStatus.MERGED
 
-        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.RETURNED, FixResult.HELD)
         private const val COMMIT_LENGTH = 7
 
         // push한 PR을 다시 읽는 데 걸릴 수 있는 시간. 보통은 1분이다.

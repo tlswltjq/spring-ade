@@ -183,20 +183,23 @@ enum class AutoMergeStatus {
 
 // 병합 전 리뷰의 답.
 class MergeVerdict(
-    val approved: Boolean,
+    // APPROVED나 RETURNED, HELD다.
+    val result: FixResult,
     // 답에서 마지막 줄을 뺀 것.
     val report: String,
 ) {
     companion object {
         const val APPROVED = "VERDICT: MERGE"
+        const val RETURNED = "VERDICT: FIX"
         const val HELD = "VERDICT: HOLD"
+        private val RESULTS: Map<String, FixResult> = mapOf(APPROVED to FixResult.APPROVED, RETURNED to FixResult.RETURNED, HELD to FixResult.HELD)
 
-        // 마지막 줄이 정해 둔 글 그대로일 때만 병합한다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
+        // 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고친다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
         fun read(response: String?): MergeVerdict {
             val text: String = response.orEmpty().trimEnd()
             val last: String = text.lines().last()
-            val report: String = if (last == APPROVED || last == HELD) text.dropLast(last.length).trimEnd() else text
-            return MergeVerdict(approved = last == APPROVED && report.isNotBlank(), report.ifBlank { "(리뷰한 글이 없다)" })
+            val report: String = if (last in RESULTS) text.dropLast(last.length).trimEnd() else text
+            return MergeVerdict(RESULTS[last]?.takeIf { report.isNotBlank() } ?: FixResult.HELD, report.ifBlank { "(리뷰한 글이 없다)" })
         }
     }
 }

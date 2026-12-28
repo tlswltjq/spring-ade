@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 규칙(AutoMergePolicy)에 맞는 PR을 병합까지 한 걸음씩 옮긴다. PullRequestTracker가 PR을 볼 때마다 부르고, 한 번에 한 걸음만 한다.
-// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
+// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
 // 리뷰와 CI는 지금의 마지막 commit에서 통과한 것만 친다. 병합해도 되는지는 AutoMergeJudge가 보고, 여기서는 합치기, 리뷰, 병합을 시키고 진행을 저장한다.
 @Component
 @ConditionalOnWorker
@@ -74,10 +74,12 @@ class AutoMerger(
         autoMergeJudge.findProblem(candidate)?.let { return it }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes)
-        autoMergeJudge.findReviewProblem(candidate, review)?.let { return it }
+        autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
         autoMergeJudge.findContentProblem(candidate, fixes)?.let { return it }
+        // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
+        if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
         val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
         if (base.behind > 0) return updateBranch(candidate)
         autoMergeJudge.findBaseProblem(candidate, base)?.let { return it }
@@ -111,6 +113,12 @@ class AutoMerger(
         return MergeObstacle.Wait("$reviewer 에이전트가 리뷰합니다.", first = true)
     }
 
+    private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {
+        autoMergeJudge.findFixProblem(this)?.let { return it }
+        if (!fixStarter.start(task, head, FixCause.Findings(review.report.orEmpty()))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰에서 지적받은 것을 고칩니다.", first = false)
+        return MergeObstacle.Wait("리뷰에서 지적받은 것을 고칩니다.", first = true)
+    }
+
     private fun merge(candidate: MergeCandidate, review: TaskFix): MergeObstacle? = with(candidate) {
         autoMergeLock.locking {
             // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
@@ -141,10 +149,12 @@ class AutoMerger(
     // PR이 병합된 것은 다음에 PR을 읽을 때 저장한다(PullRequestTracker). 이 작업을 기다리던 작업은 그때 시작한다.
     private fun finish(task: Task, number: Int, state: AutoMergeState, mergeCommit: String?) {
         val now: Instant = Instant.now(clock)
-        val review: TaskFix? = taskFixReader.findAll(task.id).lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
+        val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
+        val isFixed: Boolean = fixes.any { it.cause is FixCause.Findings && it.result == FixResult.PUSHED }
+        val review: TaskFix? = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
         transactionTemplate.executeWithoutResult {
             autoMergeRepository.save(state.copy(status = AutoMergeStatus.MERGED, reason = null, mergeCommit = mergeCommit, updatedAt = now, after = AfterMerge.WATCHING.takeIf { mergeCommit != null }))
-            replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report), now))
+            replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report, isFixed), now))
         }
     }
 

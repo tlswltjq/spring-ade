@@ -255,6 +255,7 @@ class NowDetail(
             is FixCause.CiFailure -> "PR의 CI를 고치지 못했습니다"
             is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 끝내지 못했습니다"
             is FixCause.MergeReview -> "병합 전 리뷰를 끝내지 못했습니다"
+            is FixCause.Findings -> "리뷰에서 지적받은 것을 고치지 못했습니다"
             is FixCause.Conflict -> "PR의 충돌을 풀지 못했습니다"
         }
 
@@ -349,11 +350,13 @@ class NowDetail(
                 is FixCause.MergeReview -> "병합하기 전에 리뷰하고 있습니다"
                 is FixCause.CiFailure -> "PR의 CI 실패를 고치고 있습니다"
                 is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 하고 있습니다"
+                is FixCause.Findings -> "리뷰에서 지적받은 것을 고치고 있습니다"
                 is FixCause.Conflict -> "PR의 충돌을 풀고 있습니다"
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "목표를 이슈로 나누고 있습니다" else if (finished) "에이전트가 끝나 결과를 확인하고 있습니다" else "에이전트가 이슈를 풀고 있습니다"
             }
             val next: String = when (cause) {
-                is FixCause.MergeReview -> "문제가 없으면 ADE가 병합하고, 있으면 여기서 알립니다."
+                is FixCause.MergeReview -> "문제가 없으면 ADE가 병합합니다. 고칠 것이 있으면 한 번 고쳐 보고, 그래도 남으면 여기서 알립니다."
+                is FixCause.Findings -> "끝나면 PR에 커밋을 더하고, CI와 리뷰를 다시 합니다."
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "끝나면 나눈 이슈마다 작업을 시작합니다." else "끝나면 PR을 엽니다."
                 else -> "끝나면 PR에 커밋을 더합니다."
             }
@@ -439,7 +442,7 @@ class StepDetail(
                 else -> when (detail.fix?.cause) {
                     is FixCause.CiFailure -> Step.CI
                     is FixCause.ReviewRequest -> Step.PULL_REQUEST
-                    is FixCause.MergeReview, is FixCause.Conflict -> Step.MERGE
+                    is FixCause.MergeReview, is FixCause.Findings, is FixCause.Conflict -> Step.MERGE
                     null -> when {
                         last == null -> if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.ASKED) Step.RUN else Step.QUEUE
                         task.status == TaskStatus.FAILED && last.checkFailure != null -> Step.CHECK
@@ -692,6 +695,7 @@ class FixDetail(
                 FixResult.PUSHED -> "푸시함"
                 FixResult.NO_CHANGES -> "변경 없음"
                 FixResult.APPROVED -> "승인함"
+                FixResult.RETURNED -> "고칠 것 있음"
                 FixResult.HELD -> "사람에게 넘김"
                 FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 커밋이 더해졌거나, 백업에서 되살림"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
@@ -712,6 +716,7 @@ private val FixCause.label: String
         is FixCause.CiFailure -> "CI 수정 ($jobs)"
         is FixCause.ReviewRequest -> "댓글 반영 ($author)"
         is FixCause.MergeReview -> "병합 전 리뷰 ($reviewer)"
+        is FixCause.Findings -> "리뷰 지적 수정"
         is FixCause.Conflict -> "충돌 해결"
     }
 

@@ -142,8 +142,9 @@ class AutoMergePreviewer(
         }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = judge.findReview(candidate, fixes)
-        judge.findReviewProblem(candidate, review)?.let { return outlookOf(it) }
+        judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
         judge.findContentProblem(candidate, fixes)?.let { return outlookOf(it) }
+        if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("앞의 리뷰에서 지적받은 것을 고친 뒤에 다시 리뷰합니다.")
         val base: BaseComparison = judge.compareToBase(candidate)
         // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다.
         if (base.behind == 0) judge.findBaseProblem(candidate, base)?.let { return outlookOf(it) }
