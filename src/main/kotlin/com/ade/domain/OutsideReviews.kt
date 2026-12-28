@@ -20,7 +20,10 @@ class OutsideReviews(
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
 
     // 리뷰어가 끝까지 읽은 마지막 리뷰. 다른 변경을 읽은 것도 든다.
-    val lastRead: TaskFix? = all.lastOrNull { it.result != null && (!it.isReviewUnfinished || it.isReviewUngraded) }
+    val lastRead: TaskFix? = all.lastOrNull { isRead(it) }
+
+    // 리뷰어가 끝까지 읽은 리뷰마다, 댓글을 읽은 때.
+    val readings: List<Instant> = all.filter { isRead(it) }.map { it.createdAt }
 
     // 리뷰어가 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
     val held: List<TaskFix> = tried.filter { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
@@ -47,6 +50,8 @@ class OutsideReviews(
 
     // 그 리뷰가 매긴 등급을 이미 알리거나 정했는지 볼 때 함께 볼 리뷰. 같은 변경에 같거나 더 높은 등급을 매긴 것이다. 리뷰어가 스스로 넘긴 것은 등급이 같아도 까닭이 달라 없다.
     fun findSameGrade(review: TaskFix): List<TaskFix> = if (review.result == FixResult.HELD) emptyList() else held.filter { it.grade != null && it.grade >= checkNotNull(review.grade) }
+
+    private fun isRead(review: TaskFix): Boolean = review.result != null && (!review.isReviewUnfinished || review.isReviewUngraded)
 
     companion object {
         private const val MAX_REVIEWS = 5

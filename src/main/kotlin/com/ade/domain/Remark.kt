@@ -15,6 +15,9 @@ class Remark(
     // 서버에 시킨 것. "/ade"로 시작한다.
     val isRequest: Boolean = isRequest(body)
 
+    // 그 주소의 댓글인지. 저장소의 이름을 바꾸면 주소가 달라져 댓글의 번호만 견준다.
+    fun isAt(address: String?): Boolean = address != null && url.substringAfterLast('#') == address.substringAfterLast('#')
+
     // 시킨 말. "/ade"만 적었으면 비어 있다. 화면에 보이지 않는 글은 뺀다. 아무나 쓴 글까지 해석하지 않게, 볼 때 만든다.
     val text: String by lazy { body.visibleText().replaceFirst(REQUEST, "").trim() }
 

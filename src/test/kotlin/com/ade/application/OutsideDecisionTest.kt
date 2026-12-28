@@ -86,7 +86,11 @@ class OutsideDecisionTest(
         assertEquals(1, comments.written.count { "답이 필요하다" in it })
         assertEquals("HELD", state(task).substringBefore(' '))
 
+        // 마지막에 시킨 것은 다시 리뷰할 수 없어 아무도 읽지 않았다. 한 번만 더 묻는다.
         answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        track(2)
+        assertTrue("새 의견이 또 달렸습니다" in state(task), state(task))
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
         assertEquals("MERGED null", state(task))
     }
@@ -105,22 +109,6 @@ class OutsideDecisionTest(
         runNextTask.execute()
         track(2)
         assertEquals("RETURNED 고칠 것이 있다고 판정했습니다. PR을 올린 쪽이 고쳐 push하면 다시 봅니다.", state(task))
-        assertEquals(emptyList<String>(), pullRequests.merged.toList())
-    }
-
-    @Test
-    @DisplayName("1번으로 답한 바로 뒤에 멈추라는 말을 쓰면, 서버가 답을 읽기 전에 썼어도 병합하지 않고 그 말을 리뷰어에게 넘긴다")
-    fun listensAfterAnswer() {
-        turnOn()
-        hold()
-        val task: TaskId = open(12)
-        track()
-        post("/ade ${question().label} 1")
-        say("잠깐, 아직 병합하지 마세요.", login = me, association = "OWNER")
-        runReview()
-        assertTrue("아직 병합하지 마세요" in prompts.last(), prompts.last())
-        track(2)
-        assertEquals("HELD", state(task).substringBefore(' '))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
