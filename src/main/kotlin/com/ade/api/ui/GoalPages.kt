@@ -7,16 +7,19 @@ import com.ade.domain.GoalBoard
 import com.ade.domain.GoalDetail
 import com.ade.domain.GoalFinding
 import com.ade.domain.GoalId
+import com.ade.domain.GoalInstruction
 import com.ade.domain.GoalIssueState
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalIssueView
 import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalReviser
 import com.ade.domain.GoalRoundView
 import com.ade.domain.GoalStatus
 import com.ade.domain.GoalView
 import com.ade.domain.InquiryStatus
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectOverview
+import com.ade.domain.PullRequestState
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskWait
@@ -94,9 +97,9 @@ class GoalRow(
     companion object {
         fun of(view: GoalView, times: Times) = GoalRow(GoalLink.of(view.goal), progressOf(view), usd(view.spentUsd), waitsForAnswer = view.question != null, times.moment(view.goal.createdAt))
 
-        // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다.
+        // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다. 하지 않기로 한 것도 세지 않는다.
         fun progressOf(view: GoalView): String {
-            val counted: List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED }
+            val counted: List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED && it.progress.state != GoalIssueState.WITHDRAWN }
             return if (counted.isEmpty()) (if (view.goal.status.isEnded) "이슈 없음" else "계획 중") else "이슈 ${counted.size}개 중 ${counted.count { it.progress.state == GoalIssueState.DONE }}개 완료"
         }
     }
@@ -109,6 +112,10 @@ class GoalPage(
     val projectHref: String,
     // 제목에 다 보이지 않으면 있다.
     val instruction: String?,
+    // 도중에 더한 지시. 더한 차례다.
+    val addedInstructions: List<GoalInstructionRow>,
+    // 지시를 더할 수 있는지.
+    val revisable: Boolean,
     val stoppable: Boolean,
     val question: InquiryCard?,
     // 답하거나 거둔 질문. 새 것부터다.
@@ -132,6 +139,8 @@ class GoalPage(
     // 새 것부터다.
     val rounds: List<GoalRoundRow>,
 ) {
+    val maxLength: Int get() = TaskOrder.MAX_INSTRUCTION_LENGTH
+
     companion object {
         fun of(detail: GoalDetail, site: GitHubSite, times: Times): GoalPage = with(detail.view.goal) {
             val view: GoalView = detail.view
@@ -144,6 +153,8 @@ class GoalPage(
                 projectName = repository,
                 projectHref = "/ui/projects/${projectId.value}",
                 instruction = instruction.takeIf { it != link.title },
+                addedInstructions = view.instructions.map { GoalInstructionRow.of(it, status.isEnded, times) },
+                revisable = !status.isEnded && view.instructions.size < GoalReviser.MAX_INSTRUCTIONS,
                 stoppable = !status.isEnded,
                 question = view.question?.let { InquiryCard.of(it, link.href, site, times) },
                 pastQuestions = view.questions.filter { it.status != InquiryStatus.OPEN }.reversed().map { InquiryCard.of(it, link.href, site, times) },
@@ -173,12 +184,35 @@ class GoalPage(
                 !goal.status.isEnded && goal.status != GoalStatus.ACTIVE && detail.view.questions.lastOrNull()?.status == InquiryStatus.ANSWERED -> listOf("답을 받았습니다. 곧 반영합니다.")
                 goal.note != null -> listOf(goal.note)
                 goal.status.isEnded -> emptyList()
+                goal.revisingSince != null -> listOfNotNull(REVISING, closingOf(detail.view)) + planningOf(plan, detail, times)
                 goal.round == 0 -> listOf("시작했습니다. 곧 GitHub 이슈를 만들고 할 일을 나눕니다.")
-                plan == null -> emptyList()
-                plan.plan.task.status == TaskStatus.QUEUED -> listOf("할 일을 나누려고 기다립니다.") + waitsOf(detail.waits[plan.plan.task.id], times)
-                plan.plan.task.status == TaskStatus.RUNNING -> listOf("코드를 읽고 할 일을 나누고 있습니다. 몇 분 걸립니다.")
-                else -> emptyList()
+                else -> planningOf(plan, detail, times)
             }
+        }
+
+        // GitHub가 닫지 못하게 하면 여기서 멈춰 있다. 사람이 닫으면 이어 간다.
+        private fun closingOf(view: GoalView): String? = view.issues.map { it.progress }.filter { it.issue.isWithdrawing && it.pullRequest?.state == PullRequestState.OPEN }.mapNotNull { it.pullRequest?.number }.ifEmpty { null }
+            ?.let { numbers -> "그만두기로 한 PR을 닫고 있습니다: ${numbers.joinToString { "#$it" }}. 오래 걸리면 GitHub에서 직접 닫습니다." }
+
+        private fun planningOf(plan: GoalRoundView?, detail: GoalDetail, times: Times): List<String> = when (plan?.plan?.task?.status) {
+            TaskStatus.QUEUED -> listOf("할 일을 나누려고 기다립니다.") + waitsOf(detail.waits[plan.plan.task.id], times)
+            TaskStatus.RUNNING -> listOf("코드를 읽고 할 일을 나누고 있습니다. 몇 분 걸립니다.")
+            else -> emptyList()
+        }
+
+        private const val REVISING = "바뀐 지시에 맞추고 있습니다. 이어 갈 것과 그만둘 것을 정할 때까지 새로 시작하거나 병합하지 않습니다."
+    }
+}
+
+class GoalInstructionRow(
+    val text: String,
+    val by: String,
+    val at: Moment,
+    val badge: Badge,
+) {
+    companion object {
+        fun of(instruction: GoalInstruction, isEnded: Boolean, times: Times) = with(instruction) {
+            GoalInstructionRow(text, by, times.moment(createdAt), if (round != null) Badge("${round}차에 반영", "good") else if (isEnded) Badge("반영 안 됨", "plain") else Badge("반영 중", "running"))
         }
     }
 }
@@ -265,6 +299,7 @@ class GoalIssueRow(
                 GoalIssueState.STOPPED -> Badge("중지됨", "plain")
                 GoalIssueState.FAILED -> Badge("실패", "critical")
                 GoalIssueState.BLOCKED -> Badge("막힘", "critical")
+                GoalIssueState.WITHDRAWN -> Badge("제외됨", "plain")
             }
         }
     }

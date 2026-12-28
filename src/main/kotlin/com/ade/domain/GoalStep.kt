@@ -27,7 +27,10 @@ sealed interface GoalStep {
     // 끝난 이슈를 DONE으로 적는다.
     class Settle(val done: List<GoalIssue>) : GoalStep
 
-    // 바퀴를 끝낸다. 하지 못한 이슈는 다음 바퀴가 다시 정한다.
+    // 바뀐 지시를 보고 다시 나눴다. 하지 않기로 한 이슈의 작업을 취소하고 PR을 닫은 뒤, 멈춰 둔 실행과 병합을 다시 하게 한다. issues가 비어 있으면 다시 하게 하기만 한다.
+    class Withdraw(val issues: List<GoalIssueProgress>) : GoalStep
+
+    // 바퀴를 끝낸다. 하지 못한 이슈는 다음 바퀴가 다시 정한다. 지시가 바뀌어 끝내는 것이면 아직 할 수 있는 이슈는 다음 바퀴로 이어 간다.
     data object CloseRound : GoalStep
 
     // 사람에게 묻는다. ask가 없으면 이미 물어 둔 것(GoalPlanRecorder)이다.
@@ -76,12 +79,16 @@ enum class GoalObstacle(
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"
 
         // 직접 쓴 답도 뜻이 뚜렷하면 멈춘다. 그대로 넘기면 계속하라는 답이 된다. 고른 것이면 STOP만 본다. 나누는 agent가 낸 선택지가 "취소"일 수 있다.
-        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
+        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.let { isStop(it) } == true)
+
+        // 사람이 직접 쓴 말이 멈추라는 것뿐인지.
+        fun isStop(text: String): Boolean = text.trim().trimEnd('.', '!', '~').let { it == STOP || STOPS.matches(it) }
 
         // 더 하라고만 한 답이라 시킨 일은 달라지지 않았다. 조건을 덧붙였으면 달라졌을 수 있다.
         fun isOnlyMore(answer: String?): Boolean = answer in ONLY_MORE
 
-        private val STOPS: Set<String> = setOf(STOP, "멈춘다", "멈춰", "멈춰줘", "멈춰 줘", "그만", "그만해", "그만둬", "중단", "중단해", "취소", "stop", "Stop")
+        // "중지해 주세요", "이제 그만", "목표를 멈춰 줘"처럼 멈추라고만 한 말.
+        private val STOPS = Regex("""(?:이제\s+|여기서\s+|이?\s*목표를?\s+)?(?:(?:중지|중단|정지|취소|그만)(?:해요?|하자|하세요|한다|합니다)?|멈춰요?|멈추자|멈추세요|멈춘다|그만둬요?|그만두자|그만두세요|그만둔다|stop)(?:\s*(?:줘요?|주세요|주십시오))?""", RegexOption.IGNORE_CASE)
         private val ONLY_MORE: Set<String> = setOf(ROUND_LIMIT, ISSUE_LIMIT, BUDGET, PUBLICATION, AGENT, PLAN_STOPPED, STUCK, RESTORED).map { it.carryOn }.toSet() + MORE_ISSUES
     }
 }

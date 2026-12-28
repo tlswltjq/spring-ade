@@ -30,6 +30,7 @@ class GoalAdvancer(
     private val goalPublisher: GoalPublisher,
     private val goalSpending: GoalSpending,
     private val goalStopper: GoalStopper,
+    private val goalWithdrawer: GoalWithdrawer,
     private val taskSubmitter: TaskSubmitter,
     private val taskRetrier: TaskRetrier,
     // 답을 받아 늘릴 때 더하는 값.
@@ -70,14 +71,16 @@ class GoalAdvancer(
     private fun reconsider(goal: Goal, project: Project, repository: TargetRepository): Boolean {
         val asked: GoalAnswer? = goalQuestions.findAll(goal.id).lastOrNull()
         val answer: String? = asked?.takeIf { !it.isOpen }?.answer
-        if (answer != null && asked.chosen == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question) {
+        if (answer != null && asked.chosen == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question && goal.revisingSince == null) {
             return change(goal) { goalFinisher.finish(it, listOfNotNull("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
         }
         // 기록이 옛것이라 물을 까닭이 없어졌는지 기록으로 알 수 없다. 답을 받을 때까지 기다린다.
         if (goal.note == GoalObstacle.RESTORED.question) return answer != null && change(goal) { carryOn(it, GoalObstacle.RESTORED, repository) }
+        // 답한 뒤에 지시도 바꿨다. 지시 때문에 할 걸음이 달라져, 물은 까닭이 그대로인지 견줄 수 없다. 답부터 따른다.
+        if (goal.revisingSince != null && answer != null) return change(goal) { carryOn(it, GoalObstacle.entries.find { obstacle -> obstacle.question == goal.note } ?: GoalObstacle.QUESTION, repository) }
         val step: GoalStep = goalStepChooser.choose(goal, project, repository)
         // 끝난 것을 적기만 한다. 여기서 질문을 거두면 남은 것 때문에 같은 것을 다시 묻고, 방금 온 답은 버리게 된다.
-        if (step is GoalStep.Settle) return perform(goal, repository, step)
+        if (step is GoalStep.Settle || step is GoalStep.Withdraw) return perform(goal, repository, step)
         val obstacle: GoalObstacle? = findStanding(goal, step)
         return when {
             obstacle != null && asked?.isOpen == true -> {
@@ -111,10 +114,10 @@ class GoalAdvancer(
             GoalObstacle.PUBLICATION -> goal.copy(issue = goal.issue.copy(refusals = 0)).also {
                 goalRepository.findIssues(goal.id).filter { issue -> issue.issue.isRefused }.forEach { issue -> goalRepository.updateIssue(issue.copy(issue = issue.issue.copy(refusals = 0))) }
             }
-            GoalObstacle.BASE_BRANCH -> goal.copy(baseBranch = repository.baseBranch).also { closeRound(goal) }
+            GoalObstacle.BASE_BRANCH -> goal.copy(baseBranch = repository.baseBranch).also { closeRound(goal, dropsAll = true) }
             // 다시 나누라는 답이다. 나눌 횟수가 남지 않았다고 곧바로 또 묻지 않는다.
             GoalObstacle.QUESTION, GoalObstacle.PLAN_STOPPED, GoalObstacle.PERSON, GoalObstacle.STUCK, GoalObstacle.BASE_CI, GoalObstacle.RESTORED -> {
-                closeRound(goal)
+                closeRound(goal, dropsAll = obstacle == GoalObstacle.RESTORED)
                 val enough: Goal = when {
                     // 나눈 것을 만들 이슈가 모자라 물었다(GoalPlanRecorder).
                     obstacle == GoalObstacle.QUESTION && goal.status == GoalStatus.LIMITED -> goal.withMoreIssues()
@@ -145,12 +148,24 @@ class GoalAdvancer(
         is GoalStep.Adopt -> adopt(goal, step)
         is GoalStep.Submit -> submit(goal, repository, step)
         is GoalStep.Settle -> change(goal) { step.done.forEach { issue -> goalRepository.updateIssue(issue.copy(status = GoalIssueStatus.DONE)) } }
+        is GoalStep.Withdraw -> withdraw(goal, repository, step.issues)
         GoalStep.CloseRound -> change(goal) { closeRound(it) }
         // 이미 물었으면 GoalPlanRecorder가 상태도 바꿨다. 백업에서 되살린 것처럼 어긋나 있으면 답을 받을 길이 없으므로 다시 나눈다.
         is GoalStep.Ask -> change(goal) { if (step.ask == null) closeRound(it) else goalDesk.ask(it, step.ask, step.obstacle.isLimit) }
         is GoalStep.Finish -> change(goal) {
             log.info("Goal을 끝냈다: goal={}, round={}", it.id.value, it.round)
             goalFinisher.finish(it, UNCHECKED.takeUnless { step.isChecked })
+        }
+    }
+
+    // 하나라도 남으면 멈춰 둔 채로 다음에 다시 한다. 풀면 그 PR을 병합할 수 있다.
+    private fun withdraw(goal: Goal, repository: TargetRepository, issues: List<GoalIssueProgress>): Boolean {
+        val results: List<Withdrawal> = issues.map { goalWithdrawer.withdraw(goal, repository.ref, it.issue) }
+        if (Withdrawal.PENDING in results) return false
+        return change(goal) {
+            // 그만두기 전에 사람이 병합했다. 끝났다고 본 코드에는 없던 것이라 다시 보게 한다.
+            if (Withdrawal.MERGED in results && goalRepository.findRounds(goal.id).last().outcome == GoalOutcome.DONE) closeRound(it)
+            goalRepository.update(it.copy(revisingSince = null, updatedAt = Instant.now(clock)))
         }
     }
 
@@ -180,7 +195,9 @@ class GoalAdvancer(
             if (goalRepository.findRound(task.id) != null) throw GoalNotRunnableException()
             val now: Instant = Instant.now(clock)
             goalRepository.appendRound(GoalRound(goal.id, current.round + 1, task.id, outcome = null, summary = null, findings = emptyList(), baseCommit = null, createdAt = now, plannedAt = null, closedAt = null))
-            goalRepository.update(current.copy(round = current.round + 1, updatedAt = now))
+            // 바뀐 지시를 보려고 하는 바퀴다. 사람이 바꿀 때마다 할 수 있는 횟수가 줄지 않게 한다.
+            val limits: GoalLimits = if (current.round > 0 && goalRepository.findInstructions(goal.id).any { it.isPending }) current.limits.copy(rounds = current.limits.rounds + 1) else current.limits
+            goalRepository.update(current.copy(round = current.round + 1, limits = limits, updatedAt = now))
         })
     }
 
@@ -208,7 +225,7 @@ class GoalAdvancer(
 
     // 고른 뒤에 멈췄거나 바뀌었으면 맡기지 않는다. 작업을 넣거나 잠근 뒤에 부른다. 먼저 부르면 그 작업을 꺼내는 worker나 같은 이슈를 맡기는 사람과 서로를 기다린다.
     private fun lockActive(goal: Goal): Goal =
-        goalRepository.lock(goal.id)?.takeIf { it.status == GoalStatus.ACTIVE && it.round == goal.round } ?: throw GoalNotRunnableException()
+        goalRepository.lock(goal.id)?.takeIf { it.status == GoalStatus.ACTIVE && it.round == goal.round && it.revisingSince == goal.revisingSince } ?: throw GoalNotRunnableException()
 
     // 횟수를 먼저 적는다. 적고 나서 서버가 멈추면 다시 하지 않은 채 실패로 남지만, 끝없이 다시 하지는 않는다.
     private fun retry(goal: Goal, step: GoalStep.Retry): Boolean {
@@ -227,15 +244,17 @@ class GoalAdvancer(
         return true
     }
 
-    // 하지 못한 이슈는 까닭과 함께 남겨 다음 바퀴의 나누는 agent에게 알린다.
-    private fun closeRound(goal: Goal) {
+    // 하지 못한 이슈는 까닭과 함께 남겨 다음 바퀴의 나누는 agent에게 알린다. 지시가 바뀌어 닫는 것이면 아직 할 수 있는 이슈는 OPEN으로 두고, 이어 갈지 그 agent가 정하게 한다.
+    // 앞에서 이어 온 이슈는 이 바퀴의 답을 받을 때까지 앞 바퀴의 것이라 그대로 둔다. dropsAll이면 그것까지 모두 그만둔다.
+    private fun closeRound(goal: Goal, dropsAll: Boolean = false) {
         val now: Instant = Instant.now(clock)
-        val round: GoalRound = goalRepository.findRounds(goal.id).lastOrNull()?.takeIf { it.closedAt == null } ?: return
-        goalProgressReader.read(goal).filter { it.issue.round == round.number && it.issue.status == GoalIssueStatus.OPEN }.forEach {
+        val round: GoalRound = goalRepository.findRounds(goal.id).lastOrNull()?.takeIf { it.closedAt == null || dropsAll } ?: return
+        val carries: Boolean = goal.revisingSince != null && !dropsAll
+        goalProgressReader.read(goal).filter { (it.issue.round == round.number || dropsAll) && it.issue.status == GoalIssueStatus.OPEN && !(carries && it.state.isLive) }.forEach {
             val done: Boolean = it.state == GoalIssueState.DONE
-            goalRepository.updateIssue(it.issue.copy(status = if (done) GoalIssueStatus.DONE else GoalIssueStatus.DROPPED, reason = if (done) null else reasonOf(it)))
+            goalRepository.updateIssue(it.issue.copy(round = round.number, status = if (done) GoalIssueStatus.DONE else GoalIssueStatus.DROPPED, reason = if (done) null else reasonOf(it)))
         }
-        goalRepository.updateRound(round.copy(closedAt = now))
+        if (round.closedAt == null) goalRepository.updateRound(round.copy(closedAt = now))
     }
 
     private fun reasonOf(progress: GoalIssueProgress): String {
@@ -243,11 +262,11 @@ class GoalAdvancer(
         return listOfNotNull(progress.reason ?: "끝내기 전에 이 회차를 닫았습니다.", open).joinToString(" ")
     }
 
-    // Goal을 잠그고, 고를 때와 상태나 바퀴가 달라지지 않았을 때만 한다.
+    // Goal을 잠그고, 고를 때와 상태나 바퀴나 지시가 달라지지 않았을 때만 한다.
     private fun change(goal: Goal, write: (Goal) -> Unit): Boolean = checkNotNull(
         transactionTemplate.execute {
             val current: Goal? = goalRepository.lock(goal.id)
-            if (current == null || current.status != goal.status || current.round != goal.round) return@execute false
+            if (current == null || current.status != goal.status || current.round != goal.round || current.revisingSince != goal.revisingSince) return@execute false
             write(current)
             true
         },

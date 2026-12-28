@@ -28,7 +28,24 @@ data class Goal(
     val createdAt: Instant,
     val updatedAt: Instant,
     val endedAt: Instant?,
+    // 지시가 바뀌어 하던 것을 맞추고 있으면 그것을 시작한 때. 맞출 때까지 새로 실행하거나 병합하지 않는다.
+    val revisingSince: Instant? = null,
 )
+
+// 진행 중인 Goal에 사람이 도중에 더한 지시. 앞의 지시와 어긋나면 나중 것을 따른다.
+class GoalInstruction(
+    val goalId: GoalId,
+    // Goal마다 1부터 센다.
+    val number: Int,
+    val text: String,
+    // 더한 사람의 GitHub 이름.
+    val by: String,
+    val createdAt: Instant,
+    // 이것을 보고 나눈 바퀴. 아직 보지 않았으면 없다.
+    val round: Int?,
+) {
+    val isPending: Boolean get() = round == null
+}
 
 enum class GoalStatus {
     ACTIVE,
@@ -137,7 +154,10 @@ data class GoalIssue(
     val status: GoalIssueStatus,
     val reason: String?,
     val createdAt: Instant,
-)
+) {
+    // 하지 않기로 했고, 작업이나 PR이 아직 남았을 수 있다. GitHub의 이슈까지 닫았으면 끝난 것이다. 그 뒤에 사람이 다시 연 PR은 닫지 않는다.
+    val isWithdrawing: Boolean get() = status == GoalIssueStatus.WITHDRAWN && issue.closedAt == null
+}
 
 enum class GoalIssueStatus {
     OPEN,
@@ -147,6 +167,9 @@ enum class GoalIssueStatus {
 
     // 하지 못한 채 바퀴가 끝났다. 다음 바퀴가 다시 정한다.
     DROPPED,
+
+    // 지시가 바뀌어 하지 않기로 했다. 작업을 취소하고 PR을 닫는다(GoalWithdrawer).
+    WITHDRAWN,
 }
 
 // 나누는 agent의 답(GoalPlanReader).
@@ -156,12 +179,21 @@ sealed interface GoalPlan {
     val summary: String
     val findings: List<GoalFinding>
 
-    class Issues(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>, val issues: List<PlannedIssue>) : GoalPlan
+    // 앞의 바퀴에서 이어 온 이슈 가운데 하지 않기로 한 것.
+    val stops: List<PlannedStop>
 
-    class Done(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>) : GoalPlan
+    class Issues(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>, override val stops: List<PlannedStop>, val issues: List<PlannedIssue>) : GoalPlan
 
-    class Ask(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>, val question: Question) : GoalPlan
+    class Done(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>, override val stops: List<PlannedStop>) : GoalPlan
+
+    class Ask(override val requirements: List<String>, override val summary: String, override val findings: List<GoalFinding>, override val stops: List<PlannedStop>, val question: Question) : GoalPlan
 }
+
+class PlannedStop(
+    // GoalIssue의 number.
+    val issue: Int,
+    val reason: String,
+)
 
 class PlannedIssue(
     val title: String,
@@ -178,6 +210,9 @@ class GoalEndedException : RuntimeException()
 
 // 비었거나 너무 긴 지시.
 class InvalidGoalException : RuntimeException()
+
+// 도중에 더한 지시가 너무 많다.
+class GoalInstructionLimitException : RuntimeException()
 
 // 시작한 Goal. created가 false면 같은 key로 이미 시작한 것이다.
 class GoalSubmission(

@@ -21,6 +21,7 @@ class GoalStepChooser(
     private val goalRepository: GoalRepository,
     private val autoMergeRepository: AutoMergeRepository,
     private val taskRepository: TaskRepository,
+    private val taskReader: TaskReader,
     private val goalProgressReader: GoalProgressReader,
     private val goalPlannerRegistrar: GoalPlannerRegistrar,
     private val goalSpending: GoalSpending,
@@ -37,6 +38,7 @@ class GoalStepChooser(
         if (goal.issue.number == null) return if (goal.issue.isRefused) refused() else GoalStep.PublishGoal
         val rounds: List<GoalRound> = goalRepository.findRounds(goal.id)
         val round: GoalRound? = rounds.lastOrNull()
+        if (goal.revisingSince != null) return revise(goal, project, repository, rounds)
         return when {
             round == null || round.closedAt != null -> startRound(goal, project, round)
             round.outcome == null -> waitForPlan(goal, project, repository, rounds)
@@ -44,6 +46,26 @@ class GoalStepChooser(
             round.outcome == GoalOutcome.DONE -> confirmDone(goal, repository, round)
             else -> workOn(goal, repository, rounds)
         }
+    }
+
+    // 지시가 바뀌었다. 바뀐 지시를 본 agent의 답이 올 때까지 다른 일은 하지 않는다. 실행 중인 다른 작업은 그대로 둔다.
+    private fun revise(goal: Goal, project: Project, repository: TargetRepository, rounds: List<GoalRound>): GoalStep {
+        val pending: List<GoalInstruction> = goalRepository.findInstructions(goal.id).filter { it.isPending }
+        val round: GoalRound? = rounds.lastOrNull()
+        return when {
+            // 답까지 받아 저장했다(GoalPlanRecorder). 이슈를 닫았으면 이미 그만둔 것이다. 그 뒤에 사람이 다시 연 PR은 닫지 않는다.
+            pending.isEmpty() -> GoalStep.Withdraw(goalProgressReader.read(goal).filter { it.issue.isWithdrawing })
+            round == null || round.closedAt != null -> startRound(goal, project, round)
+            round.outcome == null && canSee(round, pending) -> waitForPlan(goal, project, repository, rounds)
+            else -> GoalStep.CloseRound
+        }
+    }
+
+    // 지시를 모두 더한 뒤에 시작한 바퀴거나, 나누는 agent가 아직 시작하지 않았거나, 더한 뒤에 시작했다. 먼저 시작했으면 답을 기다리지 않는다. 닫으면 다음 바퀴를 시작하며 취소한다.
+    private fun canSee(round: GoalRound, pending: List<GoalInstruction>): Boolean {
+        if (pending.none { it.createdAt.isAfter(round.createdAt) }) return true
+        val history: TaskHistory = taskReader.readHistory(round.taskId)
+        return history.task.status == TaskStatus.QUEUED || history.attempts.lastOrNull()?.let { last -> pending.none { it.createdAt.isAfter(last.startedAt) } } == true
     }
 
     private fun refused(): GoalStep = GoalObstacle.PUBLICATION.ask("App의 권한(Issues 쓰기)과, 저장소가 이슈를 쓰는지 확인합니다.")
@@ -54,7 +76,8 @@ class GoalStepChooser(
         // 나누는 도중에 닫은 바퀴면 나누는 작업도 멈춘다.
         val leftovers: List<TaskId> = (listOfNotNull(last?.taskId) + dropped).let { taskRepository.findAll(it) }.filter { it.prUrl == null && it.cancelable }.map { it.id }
         if (leftovers.isNotEmpty()) return GoalStep.CancelLeftovers(leftovers)
-        if (goal.round >= goal.limits.rounds) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}회차까지 했습니다. ${history(goal)}")
+        // 지시가 바뀌어 하는 바퀴는 상한에 세지 않는다(GoalAdvancer).
+        if (goal.round >= goal.limits.rounds && goal.revisingSince == null) return GoalObstacle.ROUND_LIMIT.ask("${goal.limits.rounds}회차까지 했습니다. ${history(goal)}")
         return checkBudget(goal) ?: withAgent({ goalPlannerRegistrar.prepare(project) }) { GoalStep.StartRound(it) }
     }
 
@@ -133,13 +156,17 @@ class GoalStepChooser(
     // 두 바퀴를 잇달아 병합한 것 없이 끝내면, 같은 일을 되풀이하며 비용만 쓰는 것일 수 있다.
     private fun closeRound(rounds: List<GoalRound>, all: List<GoalIssueProgress>): GoalStep {
         val fruitless: Boolean = rounds.size > 1 && rounds.takeLast(2).all { round -> round.outcome != GoalOutcome.QUESTION && round.outcome != GoalOutcome.DONE && all.none { it.issue.round == round.number && it.isMerged } }
-        if (!fruitless) return GoalStep.CloseRound
+        if (!fruitless || rounds.takeLast(2).any { isInterrupted(it) }) return GoalStep.CloseRound
         val failures: List<String> = rounds.takeLast(2).flatMap { round ->
             val plan: String? = if (round.outcome == null) taskRepository.find(round.taskId)?.failureReason else null
             listOfNotNull(plan?.let { "- 나누기: $it" }) + all.filter { it.issue.round == round.number && it.reason != null }.map { "- ${it.label}: ${it.reason}" }
         }
         return GoalObstacle.STUCK.ask(failures.ifEmpty { listOf("맡은 작업마다 바꿀 것이 없다고 보았습니다.") }.joinToString("\n"))
     }
+
+    // 도중에 지시가 바뀌어 끊긴 바퀴. 병합한 것이 없어도 되풀이한 것이 아니다.
+    private fun isInterrupted(round: GoalRound): Boolean =
+        goalRepository.findInstructions(round.goalId).any { !it.createdAt.isBefore(round.createdAt) && round.closedAt?.isBefore(it.createdAt) != true }
 
     // 실행 중인 작업은 상한만큼 쓴 것으로 센다. 끝나면 줄 수 있어 그때까지 묻지 않는다.
     private fun checkBudget(goal: Goal): GoalStep? = when {

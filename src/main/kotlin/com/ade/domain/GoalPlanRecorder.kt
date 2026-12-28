@@ -5,6 +5,7 @@ import com.ade.ConditionalOnWorker
 import com.ade.storage.GoalRepository
 import java.time.Clock
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -21,6 +22,7 @@ class GoalPlanRecorder(
     private val goalRepository: GoalRepository,
     private val goalQuestions: GoalQuestions,
     private val goalDesk: GoalDesk,
+    private val goalProgressReader: GoalProgressReader,
     private val goalPlanReader: GoalPlanReader,
     private val taskReader: TaskReader,
     private val taskMover: TaskMover,
@@ -49,16 +51,16 @@ class GoalPlanRecorder(
         return moved
     }
 
-    private class ReadPlan(val plan: GoalPlan, val baseCommit: String)
+    private class ReadPlan(val plan: GoalPlan, val baseCommit: String, val startedAt: Instant)
 
     // 근거를 git으로 찾으므로 트랜잭션 밖에서 읽는다. 기다리는 답이 아니면 읽지 않고 null이다.
     private fun read(task: Task): ReadPlan? {
         val goal: Goal = goalRepository.find(goalId(task)) ?: return null
         if (findAwaited(goal, task) == null) return null
         val attempt: AttemptRecord = taskReader.readHistory(task.id).attempts.last()
-        val terms: GoalPlanTerms = GoalPlanTerms.of(goal, goalRepository.findRounds(goal.id), goalRepository.findIssues(goal.id), goalQuestions.findAll(goal.id), attempt.startedAt)
+        val terms: GoalPlanTerms = GoalPlanTerms.of(goal, goalRepository.findRounds(goal.id), goalProgressReader.read(goal), goalQuestions.findAll(goal.id), goalRepository.findInstructions(goal.id), attempt.startedAt)
         val baseCommit: String = workspaceManager.startCommit(task)
-        return ReadPlan(goalPlanReader.read(attempt.finalResponse, terms, RepositorySnapshot(task.repository, baseCommit)), baseCommit)
+        return ReadPlan(goalPlanReader.read(attempt.finalResponse, terms, RepositorySnapshot(task.repository, baseCommit)), baseCommit, attempt.startedAt)
     }
 
     // 잠그는 차례는 작업, Goal이다. 작업은 상태를 옮기면서 잠긴다.
@@ -82,11 +84,22 @@ class GoalPlanRecorder(
 
     private fun store(goal: Goal, round: GoalRound, read: ReadPlan) {
         val now: Instant = Instant.now(clock)
+        // agent가 시작한 뒤에 사람이 지시를 바꿨다. 앞의 지시만 보고 낸 답은 쓰지 않는다. 바뀐 지시는 다음 바퀴가 본다.
+        if (goalRepository.findInstructions(goal.id).any { it.isPending && it.createdAt.isAfter(read.startedAt) }) {
+            log.info("그사이 지시가 바뀌어 나눈 답을 쓰지 않는다: goal={}, 바퀴={}", goal.id.value, round.number)
+            return goalRepository.updateRound(round.copy(closedAt = now))
+        }
         val plan: GoalPlan = read.plan
-        val issues: List<GoalIssue> = goalRepository.findIssues(goal.id)
+        val progress: List<GoalIssueProgress> = goalProgressReader.read(goal)
+        // 끝났다고 본 코드에 없던 것이 그 뒤에 병합됐다. 그만두기로 한 것일 수도 있다. 병합한 코드를 다시 보게 한다.
+        if (plan is GoalPlan.Done && progress.any { it.pullRequest?.state == PullRequestState.MERGED && it.pullRequest.endedAt?.isAfter(read.startedAt) == true }) {
+            log.info("그사이 병합한 것이 있어 끝났다는 답을 쓰지 않는다: goal={}, 바퀴={}", goal.id.value, round.number)
+            return goalRepository.updateRound(round.copy(closedAt = now))
+        }
+        val issues: List<GoalIssue> = progress.map { it.issue }
         val ask: GoalAsk? = when (plan) {
             is GoalPlan.Ask -> with(plan.question) { GoalAsk(text, plan.summary, options, recommended, reason) }
-            is GoalPlan.Issues -> if (issues.size + plan.issues.size > goal.limits.issues) askForMore(goal, plan) else null
+            is GoalPlan.Issues -> if (plan.issues.isNotEmpty() && issues.size + plan.issues.size > goal.limits.issues) askForMore(goal, plan) else null
             is GoalPlan.Done -> null
         }
         val outcome: GoalOutcome = when {
@@ -95,13 +108,35 @@ class GoalPlanRecorder(
             else -> GoalOutcome.DONE
         }
         goalRepository.updateRound(round.copy(outcome = outcome, summary = plan.summary, findings = plan.findings, baseCommit = read.baseCommit, plannedAt = now))
-        val updated: Goal = if (plan.requirements.isEmpty()) goal else goal.copy(requirements = plan.requirements, updatedAt = now).also { goalRepository.update(it) }
+        goalRepository.markInstructionsSeen(goal.id, round.number)
+        settleCarried(progress.filter { it.issue.status == GoalIssueStatus.OPEN && it.issue.round < round.number }, plan.stops, round, outcome)
+        // 앞의 바퀴에서 그만두기로 했지만 아직 PR을 닫지 못한 것도 든다. GoalStepChooser와 같은 것을 본다.
+        val isWithdrawing: Boolean = goalRepository.findIssues(goal.id).any { it.isWithdrawing }
+        val updated: Goal = goal.copy(
+            requirements = plan.requirements.ifEmpty { goal.requirements },
+            // 하지 않기로 한 PR을 닫을 때까지는 병합하지 않는다. 다 닫으면 GoalAdvancer가 푼다.
+            revisingSince = if (isWithdrawing) goal.revisingSince ?: now.truncatedTo(ChronoUnit.MICROS) else null,
+            updatedAt = now,
+        ).also { goalRepository.update(it) }
         when {
             // 이미 상한에 닿아 멈춘 Goal을 다시 실행할 수 있는 상태로 바꾸지 않는다.
             ask != null -> goalDesk.ask(updated, ask, limited = plan is GoalPlan.Issues || goal.status == GoalStatus.LIMITED)
             plan is GoalPlan.Issues -> append(updated, round, plan.issues, last = issues.maxOfOrNull { it.number } ?: 0, now)
         }
         log.info("Goal을 나눈 답을 저장했다: goal={}, 바퀴={}, 결과={}", goal.id.value, round.number, outcome)
+    }
+
+    // 앞의 바퀴에서 이어 온 이슈를 답에 따라 옮긴다. 물었으면 답을 받을 때까지 그대로 이어 가고, 그 뒤의 바퀴가 다시 정한다.
+    private fun settleCarried(carried: List<GoalIssueProgress>, stops: List<PlannedStop>, round: GoalRound, outcome: GoalOutcome) {
+        val stopped: Map<Int, PlannedStop> = stops.associateBy { it.issue }
+        val (withdrawn: List<GoalIssueProgress>, kept: List<GoalIssueProgress>) = carried.partition { it.issue.number in stopped && it.state != GoalIssueState.DONE }
+        withdrawn.forEach { goalRepository.updateIssue(it.issue.copy(status = GoalIssueStatus.WITHDRAWN, reason = stopped.getValue(it.issue.number).reason)) }
+        when (outcome) {
+            GoalOutcome.ISSUES -> kept.forEach { goalRepository.updateIssue(it.issue.copy(round = round.number)) }
+            // 할 수 있는 것은 모두 그만두기로 했다(GoalPlanReader). 이미 끝났거나 하지 못한 것만 남았다.
+            GoalOutcome.DONE -> kept.forEach { goalRepository.updateIssue(it.issue.copy(status = if (it.state == GoalIssueState.DONE) GoalIssueStatus.DONE else GoalIssueStatus.DROPPED, reason = it.reason)) }
+            GoalOutcome.QUESTION -> {}
+        }
     }
 
     // 번호는 앞의 바퀴에서 이어 센다. 답에 적은 순서(after)도 그만큼 옮긴다.
