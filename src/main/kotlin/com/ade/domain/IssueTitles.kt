@@ -5,12 +5,14 @@ import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
 
-// 적어 둔 이슈의 제목을 읽고 적는다. 제목은 누구나 지을 수 있는 글이다. 보여 주는 데만 쓰고 agent에 넘기지 않는다.
+// 적어 둔 이슈의 제목을 읽고 적는다. 제목은 누구나 지을 수 있는 글이다. 보여 주는 데와 PR의 제목에만 쓰고 agent의 prompt에 넣지 않는다.
 @Component
 class IssueTitles(
     private val issueTitleRepository: IssueTitleRepository,
     private val clock: Clock,
 ) {
+    fun find(task: Task): String? = findAll(listOf(task))[task.id]
+
     // 아직 모르는 것은 나오지 않는다.
     fun findAll(tasks: Collection<Task>): Map<TaskId, String> = tasks.groupBy { it.repository.key }.values.flatMap { group ->
         val titles: Map<Int, String> = issueTitleRepository.findAll(group.first().repository, group.map { it.issueNumber }.toSet())

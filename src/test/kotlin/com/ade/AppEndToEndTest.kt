@@ -84,7 +84,7 @@ class AppEndToEndTest(
         val task: Page = press(open("$home/issues/1"), "task-submit", "instruction" to "README도 고친다")
         val first: String = task.response.uri().path
         waitFor(first) { "/octo/first/pull/1" in it.html }
-        assertEquals("main 이슈 #1", repository.pullRequests.single().let { "${it["base"].asString()} ${it["title"].asString().take(5)}" })
+        assertEquals("main true", repository.pullRequests.single().let { "${it["base"].asString()} ${"이슈 #1" in it["title"].asString()}" })
 
         // 이슈의 댓글로도 맡긴다. 통지를 받지 않으므로 서버가 스스로 읽는다. 맡긴 뒤 서버를 다시 켜도 한 번만 한다.
         repository.comment(2, "/ade")
