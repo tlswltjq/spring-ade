@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
@@ -8,9 +9,12 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.BillingType
 import com.ade.domain.ResourceCredentials
+import com.ade.domain.rethrowIfInterrupted
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.json.JsonMapper
 
 // Claude Code의 CLI(claude -p)를 한 번 실행한다. prompt는 표준 입력으로 넣고 결과는 표준 출력에서 읽는다.
@@ -20,7 +24,11 @@ class ClaudeCliAgentRunner(
     private val jsonMapper: JsonMapper,
     // 시간을 넘겼거나 취소한 agent에 멈추라는 신호를 보내고 기다리는 시간.
     private val grace: Duration = Duration.ofSeconds(20),
+    // 서버가 멈추는 중에 쓴 양을 받으려고 기다리는 시간. Spring은 container를 지우는 것까지 30초만 기다린다.
+    private val shutdownGrace: Duration = Duration.ofSeconds(8),
 ) : AgentRunner {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     override fun run(job: AgentJob): AgentResult {
         val agent: AgentProfile = job.assignment.agent.profile
         val resource: AgentResource = job.assignment.reservation.resource
@@ -31,19 +39,29 @@ class ClaudeCliAgentRunner(
         val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(agent, resource, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credentials, output::accept)
-        // 시간 안에 스스로 끝났는지.
-        val finished: Boolean = running.use {
+        // 시간 안에 스스로 끝났는지. 서버가 멈추면서 끊었으면 null이다.
+        val finished: Boolean? = running.use {
             streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(promptWithRole(job)) } }
-            val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
-            // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
-            if (exited || stop(running)) {
-                streams.join(grace)
+            try {
+                val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
+                // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
+                if (exited || stop(running)) {
+                    streams.join(grace)
+                }
+                exited
+            } catch (e: InterruptedException) {
+                awaitUsage(running, streams)
+                null
             }
-            exited
         }
         streams.join()
 
-        return toResult(job, output, finished, sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
+        if (finished == null) {
+            // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다. 다시 켜면 이어서 검증한다.
+            val end: Pair<AgentOutcome, String?> = if (output.result?.isError == false) AgentOutcome.SUCCEEDED to null else AgentOutcome.INTERRUPTED to AgentResult.SERVER_STOPPED
+            throw AgentInterruptedException(toResult(output, end, sessionId, running.image))
+        }
+        return toResult(output, judge(job, output.result, finished), sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
     }
 
     private fun command(agent: AgentProfile, sessionId: String): List<String> = buildList {
@@ -79,10 +97,21 @@ class ClaudeCliAgentRunner(
         running.process.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS)
     }
 
-    private fun toResult(job: AgentJob, output: ClaudeOutput, finished: Boolean, sessionId: String, image: String): AgentResult {
+    // 서버가 멈추는 중이다. 쓴 양을 담은 result가 오기를 잠깐 기다린다. 신호를 보내지 못했으면 받은 것만 쓴다. 다른 예외를 던지면 agent의 실패로 적힌다.
+    private fun awaitUsage(running: RunningAgent, streams: AgentStreams) {
+        try {
+            running.signal("INT")
+            if (running.process.waitFor(shutdownGrace.toMillis(), TimeUnit.MILLISECONDS)) streams.join(READ_LIMIT)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("멈추는 agent가 쓴 양을 받지 못했다: {}", e.toString())
+        }
+    }
+
+    // 어떻게 끝났는지와 그 이유.
+    private fun judge(job: AgentJob, result: ClaudeResult?, finished: Boolean): Pair<AgentOutcome, String?> {
         val agent: AgentProfile = job.assignment.agent.profile
-        val result: ClaudeResult? = output.result
-        val (outcome: AgentOutcome, reason: String?) = when {
+        return when {
             // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다.
             result != null && !result.isError -> AgentOutcome.SUCCEEDED to null
             !finished && job.cancel.isReceived -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
@@ -92,6 +121,11 @@ class ClaudeCliAgentRunner(
             result.subtype == "error_max_budget_usd" -> AgentOutcome.BUDGET_EXCEEDED to "비용 상한 ${agent.budgetUsd.toPlainString()}달러를 넘겨 멈췄습니다."
             else -> AgentOutcome.FAILED to "에이전트가 오류로 끝났습니다: ${result.text ?: result.subtype}"
         }
+    }
+
+    private fun toResult(output: ClaudeOutput, end: Pair<AgentOutcome, String?>, sessionId: String, image: String): AgentResult {
+        val (outcome: AgentOutcome, reason: String?) = end
+        val result: ClaudeResult? = output.result
         return AgentResult(
             outcome = outcome,
             finalResponse = result?.text.takeIf { outcome == AgentOutcome.SUCCEEDED },
@@ -107,6 +141,7 @@ class ClaudeCliAgentRunner(
     }
 
     companion object {
+        private val READ_LIMIT: Duration = Duration.ofSeconds(2)
         private val COMMAND_LIMIT: Duration = Duration.ofMinutes(10)
     }
 }

@@ -12,6 +12,9 @@ class LocalLauncher : AgentLauncher {
     // 띄운 차례대로다.
     val started: MutableList<Started> = CopyOnWriteArrayList()
 
+    // Docker가 답하지 않는 때처럼 신호를 보내지 못한다.
+    var signalFails = false
+
     override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent {
         val local: List<String> = SCRIPTS[command.first()]?.let { listOf("bash", it.path) + command.drop(1) } ?: command
         val process: Process = ProcessBuilder(local)
@@ -24,8 +27,9 @@ class LocalLauncher : AgentLauncher {
 
     class Started(val command: List<String>, val environment: Map<String, String>, val process: Process)
 
-    private class LocalAgent(override val image: String, override val process: Process) : RunningAgent {
+    private inner class LocalAgent(override val image: String, override val process: Process) : RunningAgent {
         override fun signal(signal: String) {
+            check(!signalFails) { "docker kill이 실패했다" }
             ProcessBuilder("kill", "-$signal", process.pid().toString()).start().waitFor(10, TimeUnit.SECONDS)
         }
 
