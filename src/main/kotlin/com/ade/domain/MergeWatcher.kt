@@ -30,6 +30,7 @@ class MergeWatcher(
     private val pullRequests: PullRequests,
     private val revertBranches: RevertBranches,
     private val pullRequestWriter: PullRequestWriter,
+    private val issueTitles: IssueTitles,
     private val replyRepository: ReplyRepository,
     private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
@@ -113,10 +114,11 @@ class MergeWatcher(
         // 연 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
         pullRequests.find(task.repository, branch)?.let { return Revert(url = it) }
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        val issueTitle: String? = issueTitles.find(task)
         return try {
             if (isRecovered(task, commit)) return Revert(failure = AutoMergeState.BASE_RECOVERED)
-            when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, number, commit))) {
-                RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, number), pullRequestWriter.revertBody(task, number, commit)))
+            when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, issueTitle, number, commit))) {
+                RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, issueTitle, number), pullRequestWriter.revertBody(task, number, commit)))
                 is RevertPush.Failed -> Revert(failure = pushed.reason)
             }
         } catch (e: GitHubUnavailableException) {

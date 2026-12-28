@@ -52,7 +52,8 @@ class GitConflictComparisonsTest(
     @DisplayName("둘 다 바꾼 줄을 공통 조상, 기준 branch, PR로 나눠 보여 주고, 그 뒤 들어온 commit을 PR 번호와 함께 찾는다")
     fun separatesBothSides() {
         commit("b만 바꾼다 (#4)", "b.txt" to "b2\n")
-        val landed: String = commit("쓰는 법 (#5)", "README.md" to "# 이름\n\n## 쓰기\n./run\n\n가\n나\n다\n라\n마\n끝\n")
+        val title = "Merge pull request #9 from octo/other (이슈 #3) (#5)"
+        val landed: String = commit(title, "README.md" to "# 이름\n\n## 쓰기\n./run\n\n가\n나\n다\n라\n마\n끝\n")
         onPullRequest { commit("work", "README.md" to "# 이름\n\n## 쓰기\nmake run\n\n가\n나\n다\n라\n마\n새 끝\n") }
 
         val changes: ComparedChanges = compare()
@@ -63,7 +64,8 @@ class GitConflictComparisonsTest(
         assertEquals(listOf("+./run", " 실행한다", "+make run"), listOf(region.base, region.ancestor, region.head).flatMap { marked(it) })
         // 부딪히지 않은 곳의 변경도 PR을 닫으면 사라진다.
         assertEquals(listOf("-끝", "+새 끝"), checkNotNull(file.patch).lines.filter { it.only }.map { it.text })
-        assertEquals(listOf("쓰는 법 (#5) 5 $landed [README.md]"), changes.landed.map { "${it.title} ${it.pullRequest} ${it.commit} ${it.paths}" })
+        // 병합 commit처럼 지은 제목에 속지 않고 끝의 번호를 읽는다.
+        assertEquals(listOf("$title 5 $landed [README.md]"), changes.landed.map { "${it.title} ${it.pullRequest} ${it.commit} ${it.paths}" })
         assertEquals("1 1 false false", "${region.baseOnly} ${region.headOnly} ${region.contained} ${changes.contained}")
         assertEquals(emptyList<String>(), changes.others.map { it.path })
     }

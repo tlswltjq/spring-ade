@@ -108,7 +108,10 @@ class GoalEndToEndTest(
         // Goal의 이슈 하나와 나눈 이슈 둘, PR 둘뿐이다.
         assertEquals(setOf(101, 102, 103), repository.createdIssues.toSet())
         assertEquals(3, asked.get())
-        assertEquals(listOf("이슈 #102 작업", "이슈 #103 작업"), repository.pullRequests.map { it["title"].asString() })
+        // 이슈의 제목은 따로 읽어, 그 전에 PR을 열면 번호만 있다.
+        val titles: List<String> = repository.pullRequests.map { it["title"].asString() }
+        assertEquals(2, titles.size)
+        assertTrue(titles[0] in setOf("첫 줄을 더한다 (이슈 #102)", "이슈 #102 작업") && titles[1] in setOf("둘째 줄을 더한다 (이슈 #103)", "이슈 #103 작업"), "$titles")
         assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') })
         assertEquals("2", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103) }

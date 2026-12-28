@@ -25,6 +25,7 @@ class AutoMerger(
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
+    private val issueTitles: IssueTitles,
     private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
     private val taskFixReader: TaskFixReader,
@@ -120,6 +121,9 @@ class AutoMerger(
     }
 
     private fun merge(candidate: MergeCandidate, review: TaskFix): MergeObstacle? = with(candidate) {
+        // 시킨 병합의 답이 오래 없다. 차례를 쥔 채 끝없이 되풀이하면 이 프로젝트의 다른 PR이 모두 기다린다. 넘긴 뒤에도 가끔 다시 본다.
+        // 시키기 전에 본다. 시킨 뒤에 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
+        if (sentSince(this)?.isBefore(Instant.now(clock).minus(MERGE_GIVE_UP)) == true) return MergeObstacle.Hold("GitHub에 시킨 병합의 답을 오래 받지 못했습니다.")
         autoMergeLock.locking {
             // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
             val merging: Boolean = checkNotNull(
@@ -134,14 +138,7 @@ class AutoMerger(
             )
             if (!merging) return@locking null
             val reviewer: String = checkNotNull(policy.reviewer)
-            val result: MergeResult = try {
-                pullRequests.merge(repository, number, head, policy.method, pullRequestWriter.mergeTitle(task, number), pullRequestWriter.mergeMessage(task, reviewer))
-            } catch (e: GitHubUnavailableException) {
-                // 시킬 때마다 답이 없다. 차례를 쥔 채 끝없이 되풀이하면 이 프로젝트의 다른 PR이 모두 기다린다. 넘긴 뒤에도 가끔 다시 본다.
-                if (sentSince(this)?.isBefore(Instant.now(clock).minus(MERGE_GIVE_UP)) != true) throw e
-                return@locking MergeObstacle.Hold("GitHub에 병합을 거듭 시켰지만 답을 받지 못했습니다.")
-            }
-            when (result) {
+            when (val result: MergeResult = pullRequests.merge(repository, number, head, policy.method, pullRequestWriter.mergeTitle(task, issueTitles.find(task), number), pullRequestWriter.mergeMessage(task, reviewer))) {
                 is MergeResult.Merged -> {
                     log.info("PR을 병합했다: task={}, pr={}, commit={}", task.id.value, number, result.commit)
                     finish(task, number, checkNotNull(autoMergeRepository.find(task.id)), result.commit)
