@@ -6,7 +6,7 @@ COPY gradle gradle
 COPY src/main src/main
 COPY src/demo src/demo
 RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar demoGitHub \
-    && cp build/libs/*-SNAPSHOT.jar /ade.jar
+    && cp build/libs/spring-ade-*.jar /ade.jar
 
 # agent의 container에 필요한 것은 bash와 가짜 claude뿐이다.
 FROM bash:5.3@sha256:86e6fc84d9b6aee1501da6eeaf3b5c89b7c3dc2b57de12fa4c642d02f8b66fd1 AS agent

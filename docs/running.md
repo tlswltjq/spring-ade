@@ -221,8 +221,8 @@ sudo ade setup
 
 - 끝자리(`v0.1.3`의 3)는 release마다 저절로 하나 오른다. 크게 바뀌었을 때는 PR에서 `build.gradle.kts`의 `version = "0.1"`을 `"0.2"`로 고친다. 병합하면 `v0.2.0`이 된다.
 - CI가 도는 동안 여럿을 병합하면 마지막 것만 이어서 돌고, 그 release에 모두 들어간다. release를 만드는 것만 실패했으면 GitHub의 Actions에서 Release를 다시 돌린다. 그냥 두어도 다음 release에 들어간다.
-- 문제가 있는 release는 GitHub에서 앞의 release를 고쳐 "Set as the latest release"를 고른다. 그러면 다른 서버가 받지 않는다. 이미 올린 서버는 그것으로 내려가지 않는다. `sudo ade rollback`으로 돌아간다.
-- release가 아닌 branch나 태그를 시험하려면 `sudo ADE_REF=<이름> ade update`를 한다. 다음 `sudo ade update`는 다시 최신 release로 올린다. 그 branch가 최신 release보다 앞서 있으면 새 release가 나올 때까지 그대로 있다. DB의 모양을 바꾸는 branch는 기록이 있는 서버에서 시험하지 않는다. release로 올린 뒤 서버가 켜지지 않을 수 있다.
+- 문제가 있는 release는 GitHub에서 앞의 release를 고쳐 "Set as the latest release"를 고른다. 그러면 아직 올리지 않은 서버가 받지 않는다. 다음에 병합하면 새 release가 다시 Latest가 되므로, 문제를 고치거나 되돌리는 PR부터 병합한다. 이미 올린 서버는 그것으로 내려가지 않는다. `sudo ade rollback`으로 돌아간다.
+- release가 아닌 branch나 태그를 시험하려면 `sudo ADE_REF=<이름> ade update`를 한다. 첫 release(`v0.1.0`)보다 앞의 것은 되지 않는다. 다음 `sudo ade update`는 다시 최신 release로 올린다. 그 branch가 최신 release보다 앞서 있으면 새 release가 나올 때까지 그대로 있다. DB의 모양을 바꾸는 branch는 기록이 있는 서버에서 시험하지 않는다. release로 올린 뒤 서버가 켜지지 않을 수 있다.
 - release가 없던 때에 설치한 서버도 `sudo ade update`를 한 번 하면 이 방식이 된다. "아직 release가 없습니다"가 나오면 CI가 끝난 뒤에 다시 한다. 돌던 서버는 그대로다.
 
 ### 올린 버전을 되돌리기

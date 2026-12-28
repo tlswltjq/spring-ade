@@ -63,13 +63,15 @@ for old in HEAD "$first"; do
 done
 
 # 끝자리는 글자가 아니라 숫자로 센다. release의 모양이 아닌 태그는 보지 않는다.
-git tag v0.1.9 HEAD~1
-git tag v0.1.10 HEAD
+git tag v0.1.9 HEAD
 git tag v0.1.99-rc1 HEAD
 git tag v9 HEAD
-commit "열 다음 (#4)"
+commit "열 번째 (#4)"
 release
-made v0.1.11 "- 열 다음 (#4)"
+made v0.1.10 "- 열 번째 (#4)"
+commit "열 다음 (#8)"
+release
+made v0.1.11 "- 열 다음 (#8)"
 
 # 앞자리를 올리면 0부터 다시 센다. 내리면 서버의 최신이 옛 버전이 되므로 실패한다.
 version 0.2

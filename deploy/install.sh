@@ -79,6 +79,9 @@ choose() {
     fi
     as_ade git fetch -q origin "$ref" >&2 || fail "저장소에서 ${tag:-$REF}을(를) 받지 못했습니다."
     CHOSEN=$(as_ade git rev-parse --verify 'FETCH_HEAD^{commit}')
+    # 그 전의 script는 고른 commit이 아니라 main을 받으려 한다. 그것이 $DIR 에 남으면 다음 업데이트도 하지 못한다.
+    as_ade git grep -q 'install.sh chosen' "$CHOSEN" -- deploy/install.sh \
+        || fail "${tag:-$REF}은(는) release로 올리는 방식이 생기기 전의 것이라 설치하지 못합니다. main을 합친 뒤 다시 합니다."
     # DB의 모양은 앞으로만 바뀐다. 전의 코드로는 서버가 켜지지 않을 수 있다.
     current=$(cat "$HOME_DIR/server.commit" 2> /dev/null || true)
     if [[ -n $current && $current != "$CHOSEN" ]] && as_ade git merge-base --is-ancestor "$CHOSEN" "$current"; then
@@ -88,11 +91,12 @@ choose() {
 
 # 고른 commit으로 저장소의 파일을 바꾼다. branch는 그대로 둔다. release를 모르는 버전으로 돌아갔을 때 그 버전의 ade update가 git pull을 한다.
 check_out() {
-    # GitHub에 없는 commit은 옮기고 나면 찾기 어렵다.
-    [[ -z $(as_ade git rev-list -n 1 HEAD --not --remotes --tags "$CHOSEN") ]] \
+    # GitHub에 없는 commit은 옮기고 나면 찾기 어렵다. 시험하려고 받은 것은 GitHub에서 지워졌어도 여기서 만든 것이 아니다.
+    [[ -z $(as_ade git rev-list -n 1 HEAD --not --remotes --tags --glob='refs/ade/*' "$CHOSEN") ]] \
         || fail "$DIR 에 GitHub에 없는 commit이 있어 바꾸지 않습니다. 다른 곳에 옮긴 뒤 다시 합니다."
     # 시각만 바뀐 파일을 고친 것으로 보지 않게 한다.
     as_ade git update-index -q --refresh > /dev/null || true
+    [[ -z $REF ]] || as_ade git update-ref "refs/ade/$CHOSEN" "$CHOSEN"
     as_ade git reset -q --keep "$CHOSEN" || fail "저장소에 고친 파일이 있어 바꾸지 못했습니다. $DIR 에서 git status를 봅니다."
 }
 

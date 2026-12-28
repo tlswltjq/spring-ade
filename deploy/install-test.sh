@@ -168,6 +168,16 @@ as_ade git -C "$DIR" -c user.name=test -c user.email=test@example.com commit -q 
 ! bash "$DIR/deploy/install.sh" || fail "서버에서 만든 commit을 버렸다"
 as_ade git -C "$DIR" reset -q --keep "$good"
 
+# 고른 commit을 받지 못하는 옛 install.sh는 설치하지 않는다.
+as_ade git -C "$WORK" checkout -q -b old
+as_ade tee "$WORK/deploy/install.sh" <<< 'git pull --ff-only' > /dev/null
+as_ade git -C "$WORK" -c user.name=test -c user.email=test@example.com commit -qam "옛 install.sh"
+as_ade git -C "$WORK" push -q origin old
+as_ade git -C "$WORK" checkout -q -
+as_ade git -C "$ORIGIN/ade.git" update-server-info
+! ADE_REF=old ade update || fail "옛 install.sh로 설치했다"
+[[ $(current) == "$good" ]] || fail "올리지 않았는데 저장소가 바뀌었다"
+
 # release를 모르던 버전의 ade update는 main을 받고 거기의 install.sh를 부른다. main이 앞서 있어도 release로 올린다.
 as_ade git -C "$WORK" revert -n HEAD
 merge "켜지는 버전"

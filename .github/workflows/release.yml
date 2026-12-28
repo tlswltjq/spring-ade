@@ -11,14 +11,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # 둘이 같은 버전을 만들지 않게 한 번에 하나씩 한다.
-  group: release
-
 jobs:
   release:
     # fork의 branch 이름도 main일 수 있다. PR에서 돈 것은 보지 않는다.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    # 둘이 같은 버전을 만들지 않게 한 번에 하나씩 한다. 건너뛰는 실행이 기다리는 것을 밀어내지 않게 job에 둔다.
+    concurrency: release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
