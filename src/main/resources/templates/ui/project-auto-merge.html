@@ -85,7 +85,7 @@
     <ol class="choices">
       <li>CI를 통과한 PR의 바뀐 파일을 규칙과 견줍니다. 하나라도 어긋나면 이유를 PR에 적고 사람에게 넘깁니다.</li>
       <li>기준 브랜치가 앞서 나갔으면 합치고 CI를 다시 기다립니다.</li>
-      <li>코드를 쓰지 않은 에이전트가 새로 리뷰합니다. 걱정되는 것이 있으면 사람에게 넘깁니다.</li>
+      <li>코드를 쓰지 않은 에이전트가 새로 리뷰합니다. 걱정되는 것이 있으면 사람에게 넘깁니다. 검증이나 리뷰를 끝내지 못했으면 5분 뒤 한 번 더 합니다.</li>
       <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
     <p class="muted">사람이 커밋을 더했거나 의견을 남긴 PR은 스스로 병합하지 않습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
@@ -96,6 +96,11 @@
     <form method="post" class="fields" th:attr="data-unsent=${page.unsaved} ? 'true'" th:action="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">
       <input type="hidden" name="enabled" th:value="${page.enabled}">
+      <div class="short">
+        <label for="goalOnly">병합할 PR</label>
+        <select id="goalOnly" name="goalOnly" aria-describedby="target-hint"><option th:each="choice : ${page.targets}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">모든 PR</option></select>
+        <p id="target-hint" class="hint">'목표로 연 PR만'이면 이슈를 직접 맡겨 연 PR은 사람이 병합합니다.</p>
+      </div>
       <div class="short">
         <label for="reviewer">검토자</label>
         <select id="reviewer" name="reviewer" aria-describedby="reviewer-hint"><option th:each="choice : ${page.reviewers}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">자동</option></select>
@@ -120,7 +125,7 @@
         <label for="method">병합 방식</label>
         <select id="method" name="method"><option th:each="choice : ${page.methods}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">Merge commit</option></select>
       </div>
-      <div class="actions"><button id="save" class="primary">저장</button> <span class="hint">저장하면 이미 열려 있는 PR도 바로 이 규칙을 따릅니다.</span></div>
+      <div class="actions"><button id="save" class="primary">저장</button> <span class="hint">저장하면 이미 열려 있는 PR에도 바로 적용합니다.</span></div>
     </form>
   </details>
 </main>

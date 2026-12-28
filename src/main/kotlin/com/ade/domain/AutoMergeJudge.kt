@@ -29,15 +29,27 @@ class AutoMergeJudge(
     // 이미 읽은 것만으로 본다. GitHub를 더 부르지 않는다.
     fun findProblem(candidate: MergeCandidate): MergeObstacle? = findGoalProblem(candidate) ?: findPullRequestProblem(candidate) ?: waitForCi(candidate) ?: findGitHubProblem(candidate)
 
-    // 지금 commit을 끝까지 리뷰한 것. 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
-    fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>): TaskFix? =
-        fixes.lastOrNull { it.headCommit == candidate.head && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
+    // 지금 commit의 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다.
+    fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>): TaskFix? {
+        val reviews: List<TaskFix> = findReviews(candidate, fixes)
+        return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
+    }
 
-    fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?): MergeObstacle? = when {
+    // review는 findReview가 준 것이다.
+    fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
         review == null || review.result == FixResult.APPROVED -> null
+        // 기다리는 동안 자리는 다른 PR에 내준다.
+        mayRepeat(findReviews(candidate, fixes)) -> MergeObstacle.Wait("병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
         review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
+
+    // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
+    private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> =
+        fixes.filter { it.headCommit == candidate.head && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
+
+    // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
+    private fun mayRepeat(reviews: List<TaskFix>): Boolean = reviews.count { it.isReviewUnfinished } == 1 && reviews.last().isReviewRepeatable
 
     // 바뀐 파일과 사람이 남긴 것을 GitHub에서 읽어 본다.
     fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle? = with(candidate) {
@@ -72,7 +84,7 @@ class AutoMergeJudge(
     }
 
     private fun findGoalProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
-        // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
+        // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이거나, 모든 PR을 병합하던 것을 사람이 바꿨다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
         if (policy.goalOnly && task.goalId == null) return MergeObstacle.Hold(LEFT_GOAL)
         when (task.goalId?.let { goalGate.findStop(it) }) {
             null -> null
@@ -101,7 +113,7 @@ class AutoMergeJudge(
             CiStatus.RUNNING -> MergeObstacle.Wait("CI가 끝나기를 기다립니다.", wasFirst)
             // 고치기를 시작했거나 사람을 기다린다(CiFixStarter).
             CiStatus.FAILED -> MergeObstacle.Wait(CI_FAILED, first = false, needsPerson = true)
-            CiStatus.STOPPED -> MergeObstacle.Hold("CI가 취소됐거나 사람의 승인을 기다립니다.")
+            CiStatus.STOPPED -> MergeObstacle.Hold("CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 CI를 다시 돌리거나 승인해 통과하면 이어서 봅니다.")
             null -> if (isOlderThan(this, CI_START_LIMIT)) MergeObstacle.Hold("CI가 돌지 않습니다. GitHub Actions의 CI를 통과한 PR만 스스로 병합합니다.") else MergeObstacle.Wait("CI가 시작되기를 기다립니다.", wasFirst)
         }
     }
@@ -135,8 +147,11 @@ class AutoMergeJudge(
         const val GOAL_LIMITED = "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다."
         const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
         const val CI_FAILED = "CI가 실패했습니다."
-        private const val LEFT_GOAL = "끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다. 이 프로젝트에서는 목표의 PR만 스스로 병합합니다."
+        private const val LEFT_GOAL = "이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다. 이 PR은 목표의 것이 아니거나, 끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다."
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.HELD)
+
+        // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간. 잠깐 닿지 않던 것이 풀리기를 기다린다.
+        private val REVIEW_AGAIN_DELAY: Duration = Duration.ofMinutes(5)
 
         // push한 뒤 이만큼 지나도 CI가 없으면 CI가 없는 저장소로 본다. 다른 검사도 이만큼만 기다린다.
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)

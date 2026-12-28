@@ -141,7 +141,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 - **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
 - **얼마까지 쓰나.** `GoalSpending`이 그 Goal의 모든 시도를 더한다. 실행 중이거나 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액(`task_attempt.limit_usd`)만큼 쓴 것으로 센다. 시도에는 작업과 Goal 가운데 적게 남은 만큼만 준다. 1달러가 남지 않으면 작업을 실패로 끝내지 않고 `QUEUED`로 둔다.
 - **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다. 스스로 병합하는 프로젝트면 앞의 PR이 병합되기를 기다렸다가, [병합할 차례](#스스로-병합할-때)를 잡고 푼다. 푸는 사이에 다른 Goal의 PR이 병합되면 또 충돌하기 때문이다.
-- **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 사람이 저장하면 모든 PR의 규칙이 된다.
+- **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 규칙의 다른 것을 고치거나 껐다 켜도 그대로이고, 사람이 "병합할 PR"을 바꾸면 모든 PR의 규칙이 된다. 켤지는 `AutoMergeReader.turnsOnForGoals`가 정하고, 지시를 적는 화면도 이것을 보고 스스로 병합할지를 미리 말한다.
 
 ### 스스로 병합할 때
 
@@ -156,7 +156,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 | 3 | 바뀐 파일의 규칙(`AutoMergeRules`), 사람이 남긴 의견 | 넘긴다 |
 | 4 | 기준 branch보다 뒤처졌는지 | GitHub에 합치게 하고 새 commit의 CI를 기다린다. 10분이 지나도 합쳐지지 않으면 넘긴다 |
 | 5 | 기준 branch의 CI | 끝나거나 고쳐질 때까지 기다린다 |
-| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 검증이나 리뷰를 통과하지 못했으면 넘긴다 |
+| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다 |
 | 7 | 병합 | GitHub가 거절하면 넘긴다. commit이 바뀌었으면 처음부터 다시 본다 |
 
 스스로 병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다. 사람이 병합한 PR은 [`BaseCiWatcher`](#병합한-뒤의-ci)가 보고, 적기만 한다.
@@ -176,6 +176,8 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 - 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 다섯이다. agent를 띄우기 전에 검증하고(아래), 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
 - 리뷰어에게는 테스트를 실행할 권한을 주지 않는다. PR의 코드가 리뷰어와 같은 container에서 같은 사용자로 돌면, 리뷰어의 process나 읽을 파일을 바꿔 답을 지어낼 수 있다. 대신 `ReviewVerifier`가 리뷰할 commit을 검증 container에서 실행해 출력까지 prompt에 넣고, 작업 공간을 새로 만든 뒤 리뷰어를 띄운다. 바뀐 파일만 치우면 git이 알려 주지 않는 것(폴더 안의 `.git` 등)이 남아, 거기 적힌 명령이 리뷰어의 container에서 돌 수 있다. 실패하면 리뷰어를 띄우지 않는다. push하기 전에 통과한 것도 다시 한다. push한 commit에는 그 검증이 바꾼 파일까지 들어 있다. 검증하는 동안 리뷰어가 쓸 자원의 자리는 쥐고 있다.
+- 끝내지 못한 리뷰(`TaskFix.isReviewUnfinished`)는 같은 commit과 리뷰어에서 한 번만 더 한다(`AutoMergeJudge.findReview`). 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있다. 기다리는 동안 차례는 다른 PR에 내준다. 금액의 상한, 설정, 막힌 프로젝트, 거듭 끊긴 실행이면 다시 하지 않는다. 이것은 `TaskMover`가 정해 `report`의 처음에 적는다(`FixResult.REVIEW_NOT_REPEATED`). 앞의 리뷰가 검증에서 실패했으면 이번에 통과했어도 그 기록을 리뷰어에게 넘긴다. PR이 가끔 실패하는 코드를 만들었을 수 있다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
+- PR의 CI는 그 commit에서 workflow와 event마다 마지막 실행을 본다(`CiRuns.readStatus`). push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두었으면(`concurrency`), 같은 workflow의 뒤의 실행이 취소된 것을 대신한다. 뒤의 것도 취소됐거나 건너뛰었으면 넘긴다. ADE는 CI를 다시 돌리지 않는다. App에 Actions를 쓸 권한이 없다. 사람이 GitHub에서 다시 돌려 통과하면 10분 안에 이어서 본다.
 - 리뷰어가 쓸 도구는 `ReadOnlyAgentRegistrar.TOOLS`다. Claude Code는 읽기만 하는 git 명령을 스스로 허용하지만 container에서는 `.git`이 작업 공간 밖을 가리켜 그러지 않으므로, 쓸 것을 모두 적는다. 더하면 서버를 켤 때 이미 만든 에이전트에도 준다(`addMissingTools`). 사람이 도구를 고친 것은 빼고 준다.
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.
 - 옛 PR을 보고 정하지 않는다(`PullRequestTracker`). 서버가 commit을 막 더했는데 GitHub가 그전의 commit을 답하면 스스로 고치지도 병합하지도 않고 다음에 다시 본다. 사람이 시킨 것은 시작한다. 고칠 commit이 다르면 agent를 실행하기 전에 그만두고 새 commit에서 다시 한다. 5분이 지나도 그대로면 GitHub의 답을 믿는다. PR을 읽기 전에 하던 고치기가 읽는 사이에 끝났어도 병합의 걸음은 다음에 뗀다. 그대로 보면 이미 푼 충돌 때문에 사람에게 넘기고 Goal이 묻게 된다.
@@ -486,7 +488,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
 | --- | --- | --- | --- |
 | 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
-| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다 ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
+| 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다. 병합 전 리뷰는 사람이 다시 시킬 수 없어, 금액의 상한이 아니면 한 번 더 한다([#285](https://github.com/tlswltjq/spring-ade/issues/285)) ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. 작업 하나에 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |

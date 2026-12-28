@@ -49,6 +49,23 @@ class HttpCiRunsTest {
     }
 
     @Test
+    @DisplayName("같은 commit에서 같은 workflow가 다시 돌아 취소된 앞의 실행은 세지 않는다. 뒤의 것도 취소됐거나 건너뛰었거나, 다른 workflow면 센다")
+    fun ignoresReplacedRun() {
+        fun canceled(number: Int): String = run(1, number = number, conclusion = "cancelled", event = "push")
+
+        assertEquals(CiStatus.PASSED, status(canceled(4), run(1, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.RUNNING, status(canceled(4), run(1, number = 5, conclusion = null)))
+        assertEquals(CiStatus.FAILED, status(canceled(4), run(1, number = 5, conclusion = "failure")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "cancelled")))
+        assertEquals(CiStatus.STOPPED, status(canceled(6), run(1, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(2, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "skipped"), run(2, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "success", repo = "outsider/sample")))
+        // 승인을 기다리거나 시작하지 못한 것은 뒤의 실행이 대신하지 않는다.
+        assertEquals(CiStatus.STOPPED, status(run(1, number = 4, conclusion = "action_required", event = "push"), run(1, number = 5, conclusion = "success")))
+    }
+
+    @Test
     @DisplayName("기준 branch의 CI는 push로 돈 것만 본다. 예약이나 댓글로 돈 것이 실패해도 상관없다")
     fun readsPushRuns() {
         val queries: MutableList<String> = mutableListOf()

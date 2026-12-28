@@ -18,7 +18,7 @@ data class AutoMergePolicy(
     val version: Int,
     // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 다시 켜면 없어진다.
     val haltedReason: String? = null,
-    // Goal을 시작하며 서버가 켠 것이면 true다. Goal의 PR만 병합한다. 사람이 저장하면 false가 된다.
+    // true면 Goal의 PR만 병합한다. Goal을 시작하며 서버가 켜면 true다. 끄거나 서버가 멈춰도 남아, 다시 켜면 그대로 따른다. 바꾸는 것은 사람이다.
     val goalOnly: Boolean = false,
 ) {
     companion object {

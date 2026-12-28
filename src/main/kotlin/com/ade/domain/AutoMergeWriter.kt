@@ -4,7 +4,6 @@ import com.ade.ConditionalOnAppMode
 import com.ade.storage.AutoMergeRepository
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
-import com.ade.storage.RestorationRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -18,27 +17,27 @@ class AutoMergeWriter(
     private val autoMergeLock: AutoMergeLock,
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
-    private val restorationRepository: RestorationRepository,
+    private val autoMergeReader: AutoMergeReader,
     private val agentReader: AgentReader,
     private val readOnlyAgentRegistrar: ReadOnlyAgentRegistrar,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
     // policy의 version은 화면을 열 때의 것이다. 그사이 바뀌었으면 ProjectChangedException이다. 켜면서 리뷰할 에이전트를 고르지 않았으면 만들어 채운다.
-    fun write(viewer: Viewer, project: Project, policy: AutoMergePolicy): AutoMergePolicy {
+    // keepsGoalOnly면 policy의 goalOnly를 보지 않고 지금의 값을 지킨다.
+    fun write(viewer: Viewer, project: Project, policy: AutoMergePolicy, keepsGoalOnly: Boolean = false): AutoMergePolicy {
         requireValid(policy)
         val next: AutoMergePolicy = if (policy.enabled) withReviewer(project, policy) else policy
         return save(viewer, project) { current ->
             if (current.version != policy.version) throw ProjectChangedException()
-            next.copy(goalOnly = false)
+            if (keepsGoalOnly) next.copy(goalOnly = current.goalOnly) else next
         }
     }
 
     // Goal을 시작할 때 부른다. 사람이 이 프로젝트의 규칙을 정한 적이 없을 때만 Goal의 PR을 병합하게 켜고, 그 뒤의 규칙을 돌려준다.
-    // 백업에서 되살린 뒤에는 그전에 있던 프로젝트를 켜지 않는다. 백업한 뒤에 사람이 껐는데 그 기록이 없을 수 있다.
     fun turnOnForGoals(viewer: Viewer, project: Project): AutoMergePolicy {
         val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-        if (known.version > 0 || restorationRepository.findLast()?.isAfter(project.createdAt) == true) return known
+        if (!autoMergeReader.turnsOnForGoals(project, known)) return known
         val next: AutoMergePolicy = withReviewer(project, known.copy(enabled = true, goalOnly = true))
         return try {
             save(viewer, project) { current -> if (current.version == 0) next else throw ProjectChangedException() }
@@ -51,7 +50,7 @@ class AutoMergeWriter(
     // 화면을 연 뒤에 규칙이 바뀌었어도 끈다. 나머지는 그대로 둔다. 서버가 멈춘 이유를 사람이 보고 꺼 두기로 했으면 그 이유를 지운다.
     // seen은 그 화면의 version이다. 그사이 바뀌었으면 새로 멈춘 이유일 수 있어 남긴다.
     fun turnOff(viewer: Viewer, project: Project, seen: Int? = null): AutoMergePolicy =
-        save(viewer, project, seen) { it.copy(enabled = false, goalOnly = false) }
+        save(viewer, project, seen) { it.copy(enabled = false) }
 
     private fun save(viewer: Viewer, project: Project, seen: Int? = null, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
         checkNotNull(

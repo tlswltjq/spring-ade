@@ -29,7 +29,7 @@ class ReviewVerifier(
 
     // 리뷰할 작업 공간과 실행 환경을 준비한 뒤에 부른다. 끝나면 작업 공간은 PR의 commit 그대로다.
     // push하기 전에 통과한 것도 다시 한다. push한 commit에는 그 검증이 바꾼 파일까지 들어 있어, 그대로 통과한다고 할 수 없다.
-    // 하나라도 통과하지 못하면 TaskPreparationException이다. AI에 묻지 않고 사람에게 넘긴다. 취소를 받으면 하던 것을 멈추고 돌아온다.
+    // 하나라도 통과하지 못하면 TaskPreparationException이다. AI에 묻지 않고 리뷰를 끝낸다. 취소를 받으면 하던 것을 멈추고 돌아온다.
     // 검증하는 사이에 PR이 끝났거나 마지막 commit이 바뀌었으면 FixDroppedException이다.
     fun verify(claimed: ClaimedTask, repository: TargetRepository, fix: TaskFix): ReviewChecks {
         val changedFiles: List<String> = readChangedFiles(claimed.task)
@@ -66,7 +66,7 @@ class ReviewVerifier(
             // 취소해 멈춘 검증은 실패한 것이 아니다.
             if (claimed.cancel.isReceived) return
             done += ReviewCheck(TaskChecks.recordOf(run, result), result?.output.orEmpty())
-            if (result?.passed == false) throw TaskPreparationException(TaskChecks.describe("병합할 커밋이 검증을 통과하지 못했습니다. $NEXT_REVIEW", run, result))
+            if (result?.passed == false) throw TaskPreparationException(TaskChecks.describe("${FixResult.REVIEW_CHECK_FAILED} $NEXT_REVIEW", run, result))
         }
     }
 
@@ -110,8 +110,8 @@ class ReviewVerifier(
     }
 
     companion object {
-        // 같은 commit은 한 번만 리뷰한다. 작업은 실패한 것이 아니라 다시 맡길 수 없다.
-        private const val NEXT_REVIEW = "PR에 새 커밋이 올라오면 다시 리뷰합니다."
+        // 다시 하는 것은 AutoMergeJudge가 정한다. 작업은 실패한 것이 아니라 다시 맡길 수 없다.
+        private const val NEXT_REVIEW = "같은 커밋은 두 번까지 리뷰하고, 그 뒤에는 PR에 새 커밋이 올라오면 다시 리뷰합니다."
     }
 }
 

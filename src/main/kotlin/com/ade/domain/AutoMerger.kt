@@ -74,7 +74,7 @@ class AutoMerger(
         autoMergeJudge.findProblem(candidate)?.let { return it }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes)
-        autoMergeJudge.findReviewProblem(candidate, review)?.let { return it }
+        autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
         autoMergeJudge.findContentProblem(candidate, fixes)?.let { return it }

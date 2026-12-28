@@ -23,7 +23,12 @@ class HttpCiRuns(
 ) : CiRuns {
     private val logClient: RestClient = anonymousRestClient()
 
-    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit))
+    // push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두면(concurrency) 같은 commit에 취소된 것이 남는다. 뒤의 실행이 그것을 대신한다.
+    // 뒤의 것이 건너뛰었으면 대신한 것이 아니다. 승인을 기다리는 것은 사람이 아직 정하지 않은 것이라 그대로 센다.
+    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? {
+        val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit)
+        return statusOf(runs.filterNot { run -> run.conclusion == "cancelled" && runs.any { it.workflowId == run.workflowId && it.runNumber > run.runNumber && it.conclusion !in SKIPPED } })
+    }
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? {
         val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit, PUSHED, branch)
@@ -155,7 +160,8 @@ class HttpCiRuns(
         // workflow 파일이 잘못돼 시작하지 못한 것도 통과한 것이 아니다. 로그가 없어 고칠 것(FAILURES)으로는 세지 않는다.
         private val BROKEN: Set<String?> = FAILURES + "startup_failure"
         private val NO_LOG: Set<Int> = setOf(404, 410)
-        private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
+        private val SKIPPED: Set<String?> = setOf("neutral", "skipped")
+        private val SUCCESSES: Set<String?> = SKIPPED + "success"
 
         // 줄 앞의 시각과 색을 바꾸는 글자.
         private val NOISE = Regex("""^\uFEFF?\d{4}-\d{2}-\d{2}T[\d:.]+Z |\u001B\[[\d;]*[A-Za-z]""")

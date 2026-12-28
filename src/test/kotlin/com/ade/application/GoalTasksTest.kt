@@ -17,6 +17,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
+import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.Goal
@@ -29,6 +30,7 @@ import com.ade.domain.GoalNotRunnableException
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalProgressReader
 import com.ade.domain.GoalQuestions
+import com.ade.domain.GoalReader
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalSpending
 import com.ade.domain.GoalStatus
@@ -96,12 +98,14 @@ class GoalTasksTest(
     @param:Autowired private val goalProgressReader: GoalProgressReader,
     @param:Autowired private val goalSpending: GoalSpending,
     @param:Autowired private val goalAutoMerge: GoalAutoMerge,
+    @param:Autowired private val goalReader: GoalReader,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val taskRetrier: TaskRetrier,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val saveAutoMerge: SaveAutoMerge,
     @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
     @param:Autowired private val getAutoMerge: GetAutoMerge,
+    @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val archiveProject: ArchiveProject,
@@ -329,11 +333,28 @@ class GoalTasksTest(
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged)
         assertNull(getTask.execute(other, viewer).autoMerge)
 
-        // 사람이 저장하면 모든 PR의 규칙이 된다.
-        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertFalse(saveAutoMerge.execute(viewer, project.id, policy).goalOnly)
+        // 규칙의 다른 것을 고치거나 껐다 켜도 Goal의 PR만 병합한다. 켜면 병합된다고 미리 보여 주는 것도 같다.
+        fun policy(): AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertTrue(saveAutoMerge.execute(viewer, project.id, policy().copy(maxLines = 200)).goalOnly)
+        assertEquals(listOf(other), previewAutoMerge.execute(viewer, project.id).map { it.task.id })
+        assertTrue(turnOffAutoMerge.execute(viewer, project.id).goalOnly)
+        assertEquals(emptyList<TaskId>(), previewAutoMerge.execute(viewer, project.id).map { it.task.id })
+        assertTrue(saveAutoMerge.execute(viewer, project.id, policy().copy(enabled = true)).goalOnly)
+        track(2)
+        assertEquals("PR_OPENED", status(other))
+        assertNull(getTask.execute(other, viewer).autoMerge)
+
+        // 사람이 모든 PR로 바꿨다.
+        assertFalse(saveAutoMerge.execute(viewer, project.id, policy().copy(goalOnly = false)).goalOnly)
         track()
         assertEquals("QUEUED", status(other))
+
+        // 병합하려던 중에 되돌리면 사람에게 넘긴다.
+        saveAutoMerge.execute(viewer, project.id, policy().copy(goalOnly = true))
+        runNextTask.execute()
+        track()
+        assertTrue(autoMerge(other).startsWith("HELD 이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다."), autoMerge(other))
+        assertEquals(1, pullRequests.merged.size)
     }
 
     @Test
@@ -675,17 +696,49 @@ class GoalTasksTest(
 
         turnOffAutoMerge.execute(viewer, project.id)
         assertFalse(goalAutoMerge.prepare(viewer, project))
-        assertEquals("2 false false", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled $goalOnly" })
+        assertEquals("2 false true", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled $goalOnly" })
 
         val halted: Project = testProjects.create(viewer)
         goalAutoMerge.prepare(viewer, halted)
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'CI가 실패했다', version = 2 where project_id = ?").param(halted.id.value).update()
         assertFalse(goalAutoMerge.prepare(viewer, halted))
+        // 시작하기 전의 화면도 켜질지를 같게 말한다.
+        assertFalse(goalReader.readBoard(halted).willMerge)
 
         val restored: Project = testProjects.create(viewer)
+        assertTrue(goalReader.readBoard(restored).willMerge)
         jdbcClient.sql("insert into restoration (restored_at, settled_at) values (now(6), now(6))").update()
+        assertFalse(goalReader.readBoard(restored).willMerge)
         assertFalse(goalAutoMerge.prepare(viewer, restored))
         assertEquals(0, getAutoMerge.execute(viewer, restored.id).version)
+        // 되살린 뒤에 만든 프로젝트는 켠다. 테스트의 프로젝트는 모두 1970년에 만든 것이다.
+        jdbcClient.sql("update restoration set restored_at = '1969-01-01'").update()
+        val created: Project = testProjects.create(viewer)
+        assertTrue(goalReader.readBoard(created).willMerge)
+        assertTrue(goalAutoMerge.prepare(viewer, created))
+    }
+
+    @Test
+    @DisplayName("끝내지 못한 리뷰를 다시 하기를 기다리는 동안에는 Goal이 사람에게 묻지 않는다. 다시 해도 끝내지 못하면 묻는다")
+    fun waitsForReviewAgain() {
+        val goal: Goal = goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "FAILED") }
+        // 앞의 PR을 오래 기다리다 이제 리뷰했다.
+        jdbcClient.sql("update auto_merge set head_since = head_since - interval 5 hour").update()
+        runNextTask.execute()
+        track()
+        assertEquals("PR_OPENED RUNNING", "${status(task)} ${progress(goal)}")
+        assertTrue(autoMerge(task).startsWith("WAITING 병합 전 리뷰를"), autoMerge(task))
+
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        track()
+        assertEquals("QUEUED RUNNING", "${status(task)} ${progress(goal)}")
+        runNextTask.execute()
+        track()
+        assertEquals("PR_OPENED PERSON", "${status(task)} ${progress(goal)}")
     }
 
     @Test

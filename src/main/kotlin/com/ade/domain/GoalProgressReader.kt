@@ -88,8 +88,10 @@ class GoalProgressReader(
         if (task.status == TaskStatus.CANCELED) return "고치기를 취소했습니다."
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
         if (!policy.enabled) return policy.haltedReason ?: "자동 병합이 꺼져 있어 직접 병합해야 합니다."
-        val pushedAt: Instant? = taskFixReader.findAll(task.id).filter { it.result == FixResult.PUSHED }.mapNotNull { it.finishedAt }.maxOrNull()
-        val since: Instant = listOfNotNull(state?.headSince ?: task.updatedAt, movedAt, pushedAt).max()
+        val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
+        val pushedAt: Instant? = fixes.filter { it.result == FixResult.PUSHED }.mapNotNull { it.finishedAt }.maxOrNull()
+        // 방금 끝난 리뷰도 움직인 것이다. 끝내지 못했으면 한 번 더 한다.
+        val since: Instant = (fixes.mapNotNull { it.finishedAt } + listOfNotNull(state?.headSince ?: task.updatedAt, movedAt)).max()
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         return when {
             // 넘긴 뒤에 사람이 "/ade"로 시켜 고쳤으면 앞의 commit을 보고 적은 것이다. 새 commit을 보고 다시 적는다.
