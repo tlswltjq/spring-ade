@@ -62,7 +62,7 @@ class SubmitIssueRequestsTest(
 
     @BeforeEach
     fun watch() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "analysis_proposal", "analysis", "pull_request", "task_fix", "task")
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "analysis_proposal", "analysis", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         workspaceManager.reset()
@@ -464,6 +464,21 @@ class SubmitIssueRequestsTest(
         post(4, "/ade #1 뒤에", minute = 3)
         submitIssueRequests.execute()
         assertEquals(listOf(first.value, first.value), rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number in (3, 4)"))
+    }
+
+    @Test
+    @DisplayName("순서를 읽지 못했거나 번호가 너무 많으면 바로 시작하지 않고 쓰는 법을 답한다. 지시에 나온 번호면 그대로 맡는다")
+    fun refusesUnreadOrder() {
+        (1..51).forEach { submitTask.execute("octo/sample", it, null, null, null, emptyList()) }
+        post(101, "/ade #1이 끝난 뒤에 고친다", minute = 1)
+        post(102, "/ade ${(1..51).joinToString { "#$it" }} 뒤에", minute = 2)
+        post(103, "/ade ${(1..50).joinToString { "#$it" }} 뒤에", minute = 3)
+        post(104, "/ade #1 화면 뒤에 버튼을 넣는다", minute = 4)
+        submitIssueRequests.execute()
+        assertEquals(listOf("103 QUEUED", "104 QUEUED"), statuses().filter { it.substringBefore(' ').toInt() > 100 })
+        assertEquals(50, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where t.issue_number = 103").size)
+        assertEquals(1, replies("`/ade #12, #13 뒤에`처럼").size)
+        assertEquals(1, replies("50개까지").size)
     }
 
     @Test

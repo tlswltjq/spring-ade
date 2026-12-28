@@ -48,7 +48,7 @@ class GoalApiTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("submission_key", "pull_request", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "pull_request", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach

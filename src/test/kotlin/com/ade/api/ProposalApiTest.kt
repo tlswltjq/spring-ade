@@ -51,7 +51,7 @@ class ProposalApiTest(
     }
 
     @AfterEach
-    fun clean() = listOf("analysis_question", "analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("analysis_question", "analysis_proposal", "analysis", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("그대로 맡기면 작업을 만들고 제안에 적는다. 다시 맡기면 작업이 끝났어도 같은 작업이다")

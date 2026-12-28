@@ -73,7 +73,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach

@@ -43,7 +43,7 @@ class InboxPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "reply", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "reply", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_prior", "task", "goal", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach

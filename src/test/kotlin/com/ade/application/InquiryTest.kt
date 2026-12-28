@@ -64,7 +64,7 @@ class InquiryTest(
     }
 
     @AfterEach
-    fun clean() = listOf("inquiry", "task_attempt", "reply", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("inquiry", "task_attempt", "reply", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
 
     @Test
     @DisplayName("작업이 물으면 이슈에 질문을 달고, 선택지를 고르면 그 글이 답이 되고 작업이 다시 기다린다. 같은 답을 또 보내면 그대로다")

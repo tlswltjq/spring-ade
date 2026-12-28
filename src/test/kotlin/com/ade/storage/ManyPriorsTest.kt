@@ -39,7 +39,7 @@ class ManyPriorsTest(
 
     @AfterEach
     fun clean() {
-        listOf("pull_request", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("pull_request", "task_attempt", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test

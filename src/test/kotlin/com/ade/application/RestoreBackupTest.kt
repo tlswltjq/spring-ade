@@ -72,7 +72,7 @@ class RestoreBackupTest(
     fun clean() {
         listOf(
             "inquiry", "restored_task", "restoration", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch",
-            "reply", "pull_request", "task_fix", "task", "analysis",
+            "reply", "pull_request", "task_fix", "task_prior", "task", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
     }
 

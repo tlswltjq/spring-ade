@@ -46,7 +46,7 @@ class ApplyMigrationTest(
 
     @BeforeEach
     fun insertOldRecords() {
-        listOf("issue_request", "issue_watch", "reply", "pull_request", "task", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_request", "issue_watch", "reply", "pull_request", "task_prior", "task", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAnalyst())
         task("tsk_queued", "octo/old", 1, "QUEUED")
         task("tsk_opened", "octo/old", 2, "PR_OPENED")

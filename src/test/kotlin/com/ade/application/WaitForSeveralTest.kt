@@ -71,7 +71,7 @@ class WaitForSeveralTest(
 
     @AfterEach
     fun clean() {
-        listOf("issue_request", "reply", "pull_request", "task_fix", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_request", "reply", "pull_request", "task_fix", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         agentRunner.reset()
         workspaceManager.reset()
         pullRequests.reset()

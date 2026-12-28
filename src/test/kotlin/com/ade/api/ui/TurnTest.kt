@@ -57,7 +57,7 @@ class TurnTest(
 
     @AfterEach
     fun clean() {
-        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "analysis_proposal", "analysis", "pull_request", "auto_merge", "project_auto_merge", "task_fix", "restored_task", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         goals.clean()
     }
 

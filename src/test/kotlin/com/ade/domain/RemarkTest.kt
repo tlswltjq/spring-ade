@@ -1,11 +1,16 @@
 package com.ade.domain
 
+import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 
 class RemarkTest {
     @Test
@@ -42,6 +47,21 @@ class RemarkTest {
             "/ade #12 뒤에!|12|''",
             "/ade #12, #13 뒤에 화면만 고친다|12,13|화면만 고친다",
             "/ade #12랑 #13 뒤에|12,13|''",
+            "/ade #12, 13 뒤에|12,13|''",
+            "/ade #12와 13 뒤에|12,13|''",
+            "/ade #12와 #13 뒤에|12,13|''",
+            "/ade #12/#13 뒤에|12,13|''",
+            "/ade #12·#13 뒤에|12,13|''",
+            "/ade #12 & #13 뒤에|12,13|''",
+            "/ade #12 그리고 #13 뒤에|12,13|''",
+            "/ade #12, 그리고 #13, 14 뒤에|12,13,14|''",
+            "/ade #12, #13, 뒤에 화면만|12,13|화면만",
+            "/ade #12 뒤에, #13 뒤에|12,13|''",
+            "/ade #12 뒤에~#13, 14 뒤에~화면만|12,13,14|화면만",
+            "/ade #12 뒤에 #13을 고친다|12|#13을 고친다",
+            "/ade #12 뒤에, #13 뒤에서 나는 오류를 고친다|12|#13 뒤에서 나는 오류를 고친다",
+            "/ade #12 뒤에 30초 뒤에 닫히게 한다|12|30초 뒤에 닫히게 한다",
+            "/ade #12 13 뒤에|-|#12 13 뒤에",
             "/ade|-|''",
             "/ade #12 뒤에서 나는 오류를 고친다|-|#12 뒤에서 나는 오류를 고친다",
             "/ade #12를 고친다|-|#12를 고친다",
@@ -78,4 +98,40 @@ class RemarkTest {
             assertEquals(instruction.replace("~", newline), remark.instruction)
         }
     }
+
+    @ParameterizedTest
+    @DisplayName("순서를 적으려던 것인데 읽지 못했으면 알아챈다. 번호와 '뒤에' 사이에 순서를 적을 때 쓰는 말만 있을 때다")
+    @ValueSource(
+        strings = [
+            "#12 13 뒤에", "#99999999999 뒤에", "#12 또는 #13 뒤에", "#12~#14 뒤에", "#12번 뒤에", "#12 이슈 뒤에 고친다", "#12 PR 뒤에", "#12(로그인 고치기) 뒤에",
+            "#12가 끝난 뒤에 화면만 고친다", "#12, #13이 모두 끝난 뒤에", "#12와 #13 둘 다 병합된 뒤에", "#12의 작업이 완료된 뒤에", "#12\n끝난 뒤에",
+            "#12 뒤에, #13이 끝난 뒤에 고친다",
+        ],
+    )
+    fun noticesUnreadOrder(text: String) = assertTrue(remark("/ade $text").hasUnreadOrder)
+
+    @ParameterizedTest
+    @DisplayName("번호로 시작하고 '뒤에'가 있어도 평범한 지시면 순서로 보지 않는다")
+    @ValueSource(
+        strings = [
+            "#12 화면 뒤에 버튼을 넣어줘", "#12의 목록 뒤에 합계를 붙인다", "#12를 고친 뒤에 테스트를 더한다", "#12를 뒤에 둔다", "#12는 뒤에 한다", "#12 뒤에서 나는 오류를 고친다",
+            "#12, #13 화면 뒤에 붙은 번호를 지운다", "#12에서 이름 뒤에 온 빈칸을 지운다", "#12처럼 3초 뒤에 닫는다", "#12", "#12를 고친다", "화면을 #12 뒤에 고친다", "#12 뒤에", "#12 뒤에 버튼 뒤에 빈칸을 둔다",
+            "#12를 고친다. 알림은 저장한 뒤에 보낸다",
+        ],
+    )
+    fun leavesInstruction(text: String) = assertFalse(remark("/ade $text").hasUnreadOrder)
+
+    @Test
+    @DisplayName("번호가 아주 많아도 모두 읽고, 길게 이어진 댓글에서도 오래 걸리지 않는다")
+    fun readsLongOrder() {
+        assertEquals((1..5_000).toSet(), remark("/ade ${(1..5_000).joinToString { "#$it" }} 뒤에").priorNumbers)
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) {
+            listOf("\n", ", ", " #1", "와 ", "#12 뒤에 ", " 이슈", "(", "()", "12", "·", "이 끝난 ").forEach { filler ->
+                val long: Remark = remark("/ade #12" + filler.repeat(60_000 / filler.length) + "고친다")
+                "${long.priorNumbers} ${long.instruction.length} ${long.hasUnreadOrder}".length
+            }
+        }
+    }
+
+    private fun remark(body: String) = Remark("url", IssueAuthor("octo", "OWNER"), body, Instant.EPOCH)
 }

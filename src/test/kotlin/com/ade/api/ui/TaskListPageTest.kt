@@ -31,7 +31,7 @@ class TaskListPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test

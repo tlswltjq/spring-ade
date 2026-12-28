@@ -48,7 +48,7 @@ class WatchBaseCiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
         ciRuns.reset()
         pullRequests.read = { number -> PullRequestSnapshot(PullRequestState.MERGED, "b".repeat(40), FakePullRequests.OPENED_AT, mergedAt, updatedAt = mergedAt, mergeCommit = "m$number") }

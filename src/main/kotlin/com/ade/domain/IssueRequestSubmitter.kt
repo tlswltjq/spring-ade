@@ -155,7 +155,9 @@ class IssueRequestSubmitter(
             comment.remark.isBefore(restorationRepository.findLast()) -> FORGOTTEN
             comment.remark.requestsAnalysis -> submitAnalysis(repository, comment)
             // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다. 순서나 "별도 작업"을 적었으면 답이 아니다.
-            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
+            open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.hasUnreadOrder && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
+            comment.remark.hasUnreadOrder -> UNREAD_ORDER
+            comment.remark.priorNumbers.size > TaskOrder.MAX_PRIORS -> TOO_MANY_PRIORS
             else -> submitTask(repository, comment)
         } ?: return
         record(repository, comment) { issueReporter.refused(repository.ref, comment, refusal) }
@@ -264,6 +266,8 @@ class IssueRequestSubmitter(
         private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓰고, 목표를 중지하는 것은 ADE의 화면에서 한다."
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
+        private const val UNREAD_ORDER = "순서를 적은 것 같은데 읽지 못했다. `/ade #12, #13 뒤에`처럼 번호를 적고 바로 `뒤에`를 붙여 새로 쓴다. 지시는 그다음에 적는다. 순서가 아니면 번호 앞에 다른 말을 둔다."
+        private const val TOO_MANY_PRIORS = "먼저 끝나야 할 이슈나 PR은 ${TaskOrder.MAX_PRIORS}개까지 적는다. 번호를 줄여 새로 쓴다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 첫 줄에 `/ade 별도 작업`만 적어 새로 쓴다."
         private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
         private const val ANSWER_FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 받은 답인지 알 수 없다. 질문이 아직 열려 있으면 새로 답한다."

@@ -154,7 +154,7 @@ class TaskOrder(
         val SCOPE = Regex("[a-z0-9-]{1,50}")
         const val MAX_INSTRUCTION_LENGTH = 4000
 
-        // 화면과 API에서 한 작업에 적을 수 있는 앞의 작업의 수. 이슈의 댓글도 이만큼만 읽는다(Remark).
+        // 화면과 API, 이슈의 댓글에서 한 작업에 적을 수 있는 앞의 작업의 수.
         const val MAX_PRIORS = 50
     }
 }

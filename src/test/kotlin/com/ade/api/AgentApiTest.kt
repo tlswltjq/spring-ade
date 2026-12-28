@@ -46,7 +46,7 @@ class AgentApiTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @Test

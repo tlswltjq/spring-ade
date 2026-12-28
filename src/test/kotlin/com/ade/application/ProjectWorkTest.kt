@@ -25,7 +25,9 @@ import com.ade.domain.InquiryDraft
 import com.ade.domain.InquirySubject
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PostedComment
+import com.ade.domain.PriorTaskProblem
 import com.ade.domain.PriorTaskRejectedException
+import com.ade.domain.PriorTaskUnclearException
 import com.ade.domain.Project
 import com.ade.domain.ProjectBlockedException
 import com.ade.domain.ProjectBlocker
@@ -45,6 +47,7 @@ import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskKind
 import com.ade.domain.TaskOrder
+import com.ade.domain.TaskSequencer
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.storage.GoalRepository
@@ -55,6 +58,9 @@ import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -84,6 +90,7 @@ class ProjectWorkTest(
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val projectBlocker: ProjectBlocker,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
+    @param:Autowired private val taskSequencer: TaskSequencer,
     @param:Autowired private val analysisSubmitter: AnalysisSubmitter,
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val goalRepository: GoalRepository,
@@ -92,6 +99,7 @@ class ProjectWorkTest(
     @param:Autowired private val submitTask: SubmitTask,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val runNextAnalysis: RunNextAnalysis,
     @param:Autowired private val openPendingPullRequests: OpenPendingPullRequests,
@@ -117,7 +125,7 @@ class ProjectWorkTest(
     @BeforeEach
     fun clean() {
         listOf(
-            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task",
+            "inquiry", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task",
             "analysis_question", "analysis_proposal", "analysis",
         ).forEach { jdbcClient.sql("delete from $it").update() }
         // 앞의 테스트의 프로젝트는 이 테스트의 댓글을 읽지 않는다.
@@ -463,6 +471,60 @@ class ProjectWorkTest(
         jdbcClient.sql("update task set status = 'CANCELED'").update()
         assertFalse(AgentRuntime("pinned") in projectCatalog.findRuntimes())
     }
+
+    @Test
+    @DisplayName("다시 맡기기와 접수가 함께 와도 서로를 기다리는 작업들이 생기지 않는다")
+    fun keepsOrderWhenRetriedTogether() {
+        val project: Project = testProjects.create(viewer)
+        repeat(20) { round ->
+            // 하나는 1을 기다리고, 하나는 2를 기다린다. 1과 2는 멈췄다. 2를 다시 맡긴 것은 앞의 것을 기다리고, 1을 새로 맡기는 것은 뒤의 것을 기다린다.
+            val (first: Int, second: Int, third: Int, fourth: Int) = List(4) { round * 10 + it + 1 }
+            val waitsFirst: TaskId = taskSubmitter.submit(order(project, third, after = submit(project, first).id.also { cancelTask.execute(it, viewer) })).task.id
+            val waitsSecond: TaskId = taskSubmitter.submit(order(project, fourth, after = submit(project, second).id.also { cancelTask.execute(it, viewer) })).task.id
+            val again: TaskId = taskSubmitter.submit(TaskOrder(ready(project), second, null, "다시", "kotlin-backend", listOf(waitsFirst))).task.id.also { cancelTask.execute(it, viewer) }
+            val barrier = CyclicBarrier(2)
+            val retried: CompletableFuture<Unit> = CompletableFuture.supplyAsync {
+                barrier.await()
+                retryTask.execute(again, viewer)
+            }.thenApply { }
+            barrier.await()
+            try {
+                replace(order(project, first, after = waitsSecond))
+            } catch (e: PriorTaskUnclearException) {
+                assertEquals(PriorTaskProblem.CIRCULAR, e.problem)
+            }
+            retried.get(30, TimeUnit.SECONDS)
+
+            fun waitsForItself(id: TaskId): Boolean {
+                val seen: MutableSet<TaskId> = mutableSetOf()
+                var next: List<TaskId> = checkNotNull(taskRepository.find(id)).after
+                while (next.isNotEmpty()) next = taskRepository.findAll(next.filter { seen.add(it) }).flatMap { it.after }
+                return id in seen
+            }
+            assertEquals(emptyList<TaskId>(), listOf(waitsFirst, waitsSecond, again).filter { waitsForItself(it) }, "$round")
+            jdbcClient.sql("update task set status = 'CANCELED'").update()
+        }
+    }
+
+    @Test
+    @DisplayName("멈춘 작업의 이슈를 새로 맡길 때, 그것을 기다리던 작업을 취소하는 쪽이 끝나기를 기다리지 않는다. 기다리면 취소가 deadlock으로 끊긴다")
+    fun replacesWithoutLockingFollowers() {
+        val project: Project = testProjects.create(viewer)
+        val stopped: TaskId = submit(project, issue = 1).id.also { cancelTask.execute(it, viewer) }
+        val waiting: TaskId = taskSubmitter.submit(order(project, 2, after = stopped)).task.id
+        val replaced: TaskId = checkNotNull(
+            transactionTemplate.execute {
+                taskRepository.lock(waiting)
+                CompletableFuture.supplyAsync { replace(order(project, 1)) }.get(10, TimeUnit.SECONDS)
+            },
+        )
+        assertEquals(listOf(replaced), checkNotNull(taskRepository.find(waiting)).after)
+    }
+
+
+    // 화면과 댓글로 맡길 때처럼, 멈춘 작업을 기다리던 작업들이 새 작업을 기다리게 한다.
+    private fun replace(order: TaskOrder): TaskId =
+        taskSubmitter.submit(order, after = { taskSequencer.follow(it) ?: throw PriorTaskUnclearException(PriorTaskProblem.CIRCULAR) }).task.id
 
     private fun ready(project: Project): TargetRepository = projectCatalog.getReady(project.ref)
 

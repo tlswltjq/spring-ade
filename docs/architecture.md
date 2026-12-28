@@ -312,6 +312,7 @@ flowchart TD
 - **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
 - **확인하지 못한 "바꿀 것이 없다"는 이룬 것이 아니다.** `GoalProgressReader`가 실패로 읽어 뒤의 이슈를 막고, 다음 바퀴의 나누는 agent가 그 이유를 읽는다. 이루지 못한 이슈는 `not_planned`로 닫는다.
+- **기다리는 작업이 이슈의 마지막 작업이 아닐 수 있다.** 사람이 이슈를 따로 다시 맡기면 그렇다. 먼저 끝나야 할 이슈의 상태는 이슈의 번호로 찾아 읽는다. 이슈는 끝났는데 기다리던 옛 작업이 멈췄거나 사람을 기다리면, 목표가 끝없이 기다리지 않게 사람에게 묻는다.
 - **`DONE`으로 끝내는 것은 `GoalFinisher`만 한다.** 끝내는 트랜잭션에서 결과의 댓글(`reply`)도 적으므로 둘 가운데 하나만 남지 않고, 이미 끝난 Goal은 다시 끝낼 수 없어 두 번 알리지 않는다. 질문과 달리 답을 기다리는 일이 없어, 다른 댓글처럼 하루 동안 달지 못하면 그만둔다.
 
 ## 이슈 분석
@@ -514,7 +515,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
-| 앞의 작업을 여럿 적을 수 있고, 모두 끝나야 시작한다. 새 작업은 이미 있는 작업만 적을 수 있고, 멈춘 작업을 대신할 때만 서로를 기다리게 되는지 거슬러 올라가 본다 ([#225](https://github.com/tlswltjq/spring-ade/issues/225)) | 하나만 적게 하면 상관없는 둘도 한 줄로 이어야 해, 함께 할 수 있는 일을 차례로 한다 | `task_prior`, `Task.after`, `TaskSql`, `TaskSequencer` |
+| 앞의 작업을 여럿 적을 수 있고, 모두 끝나야 시작한다. 새 작업은 이미 있는 작업만 적을 수 있고, 멈춘 작업을 대신할 때만 서로를 기다리게 되는지 거슬러 올라가 본다. 보는 사이에 순서가 바뀌지 않게, 접수와 다시 맡기기, PR이 닫힌 것을 적는 일은 프로젝트마다 하나씩 한다(`ProjectGate.lockSubmissions`). `ade.mode=local`에는 잠글 행이 없어, 똑같은 때에 하면 서로를 기다리는 작업이 생길 수 있다 ([#225](https://github.com/tlswltjq/spring-ade/issues/225)) | 하나만 적게 하면 상관없는 둘도 한 줄로 이어야 해, 함께 할 수 있는 일을 차례로 한다 | `task_prior`, `Task.after`, `TaskSql`, `TaskSequencer` |
 | 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)). 화면에 멈춘 이유를 보인다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer`, 이유는 `PriorTaskReader` |
 | 같은 파일을 고칠 작업들을 미리 막지 않는다. 충돌한 것을 알리고, 시키면 푼다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 무엇을 고칠지는 agent가 실행된 뒤에야 안다 | `PullRequestTracker`, `ReviewFixStarter` |
 | 열린 PR의 수를 막지 않는다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 며칠 자리를 비워도 작업마다 PR이 하나다. 늘어나는 것은 맡긴 수까지다 | `TaskClaimer` |
@@ -549,7 +550,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 댓글로는 이슈 전체만, 설정에 적은 에이전트에 맡긴다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
 | `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 번호를 여럿 적었으면 하나라도 정할 수 없을 때 모두 맡지 않는다. 저장하는 것은 번호가 아니라 작업의 id다 | `Remark`, `TaskSequencer` |
 | 열린 PR이나 끝나지 않은 일이 있는 이슈에 다시 시키면 맡지 않고 알린다. 첫 줄이 정확히 `/ade 별도 작업`이면 맡는다. 병합된 PR은 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 대개 연 PR을 고치려고 쓴 것이라, 그대로 맡기면 PR이 둘이 된다 | `Remark`, `WorkOverlaps` |
-| 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
+| 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다. PR이 열려 있을 때 다시 시켰으면 그 PR이 닫힐 때 바꾼다 | `TaskSequencer`, `PullRequestTracker` |
 | 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |
 | 바꿀 것이 없다고 끝난 작업은 근거로 든 파일이 있고 맞는 검증이 실패하지 않아야 뒤의 작업을 시작한다. 맞는 검증이 없으면 시작하되 확인하지 못했다고 적는다. 지어낸 근거가 섞였으면 코드를 실행한 검증이 통과해야 시작한다 ([#237](https://github.com/tlswltjq/spring-ade/issues/237)) | 검증이 없는 저장소에서 늘 사람을 기다리게 하면 이어서 맡기는 뜻이 없다. agent의 말뿐이면 틀린 앞의 일 위에 뒤의 일을 쌓는다 | `NoChangeExaminer`, `NoChangeResult`, `TaskSql.UNDECIDED` |
 | 첫 줄이 정확히 `/ade 분석`일 때만 분석이다 ([#126](https://github.com/tlswltjq/spring-ade/issues/126)) | "분석 화면을 고친다"처럼 분석으로 시작하는 지시도 작업으로 맡길 수 있어야 한다 | `Remark` |

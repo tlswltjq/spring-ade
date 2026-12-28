@@ -97,6 +97,7 @@ class TaskRepository(
         val tasks: List<String> = ids.map { it.value }
         val stopped: List<String> = old.map { it.value }
         // old의 여럿을 함께 기다렸거나 prior도 이미 기다리면 겹친다(ignore).
+        // 격리 수준이 READ COMMITTED라 task를 읽으며 잠그지 않는다. 잠그면 그 작업을 취소하는 쪽과 서로를 기다린다.
         jdbcClient.sql("insert ignore into task_prior (task_id, prior_id) select t.id, :prior from task t where t.id in (:tasks)").param("prior", prior.value).param("tasks", tasks).update()
         jdbcClient.sql("delete from task_prior where task_id in (:tasks) and prior_id in (:stopped)").param("tasks", tasks).param("stopped", stopped).update()
     }

@@ -123,6 +123,7 @@ class RunNextTaskTest(
             ).forEach { jdbcClient.sql(it).update() }
         }
         listOf("issue_request", "reply", "pull_request", "task_fix").forEach { jdbcClient.sql("delete from $it").update() }
+        jdbcClient.sql("delete from task_prior").update()
         jdbcClient.sql("delete from task").update()
         agentVersion = registerAgent.execute(testAgent(resource = "claude-main")).version
         agentRunner.reset()

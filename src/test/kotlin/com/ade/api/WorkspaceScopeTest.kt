@@ -54,7 +54,7 @@ class WorkspaceScopeTest(
 
     @BeforeEach
     fun clean() {
-        listOf("inquiry", "analysis_question", "analysis_proposal", "analysis", "reply", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "analysis_question", "analysis_proposal", "analysis", "reply", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "claude-main"))
         registerAgent.execute(testAnalyst())
         testLogin.viewer = mine

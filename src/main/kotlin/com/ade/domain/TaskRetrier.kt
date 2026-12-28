@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
 import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 // 실패했거나 취소한 작업을 다시 기다리게 한다. 새 작업을 만들지 않아 branch와 PR이 하나로 유지된다. 어디부터 할지는 꺼낼 때 정한다(TaskClaimer).
@@ -19,8 +20,12 @@ class TaskRetrier(
 ) {
     // 동시에 여러 번 와도 하나만 옮긴다. TaskMover가 DB의 상태를 보고 옮긴다.
     // leavesGoal은 사람이 다시 맡겼다는 뜻이다. Goal이 끝났거나 멈췄으면 거기서 빼, 따로 맡긴 작업으로 한다. 서버가 다시 시키는 것이면 받지 않는다.
-    @Transactional
+    // 접수를 기다린 뒤에는 그것이 저장한 것이 보여야 한다(TaskSubmitter와 같다).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     fun retry(id: TaskId, leavesGoal: Boolean = false): Task {
+        // 접수와 차례로 한다. 함께 하면 서로 바꾼 순서를 못 보고, 서로를 기다리는 작업들을 만들 수 있다(TaskSequencer.follow). 작업을 잠그기 전에 부른다.
+        projectGate.lockSubmissions(taskReader.read(id).repository)
+        // 기다리는 사이에 순서가 바뀌었을 수 있어 다시 읽는다.
         val task: Task = taskReader.read(id)
         // 실행 중인 작업도 QUEUED로 옮길 수 있다(InterruptedTaskRecoverer). 그래서 여기서 따로 막는다.
         if (task.status != TaskStatus.FAILED && task.status != TaskStatus.CANCELED) throw TaskNotRetryableException()

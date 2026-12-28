@@ -41,6 +41,13 @@ class TaskSequencer(
         return waiting
     }
 
+    // 방금 PR이 닫혀 멈춘 작업(stopped)을 기다리던 작업들이, 같은 일을 나중에 맡은 작업을 기다리게 한다. PR이 열려 있을 때 새로 맡겼으면 그때는 follow가 옮기지 않았다.
+    // 나중에 맡은 것이 없거나 그것도 멈췄으면 그대로 둔다. projectGate.lockSubmissions로 접수를 막은 READ COMMITTED 트랜잭션 안에서 부른다.
+    fun handOver(stopped: Task) {
+        val later: List<Task> = taskRepository.findAll(stopped.repository, stopped.issueNumber).filter { isSameWork(it, stopped) && it.createdAt.isAfter(stopped.createdAt) }
+        withPullRequests(later).lastOrNull { !it.isStopped }?.let { follow(it.task) }
+    }
+
     // follow가 이 작업을 기다리게 할 작업들. 바꾸지 않고 찾기만 한다.
     fun findFollowers(task: Task): List<Task>? = findFollowers(task, findStopped(task))
 

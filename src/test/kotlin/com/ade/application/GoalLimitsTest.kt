@@ -81,7 +81,7 @@ class GoalLimitsTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task")
+        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
     }

@@ -71,7 +71,7 @@ class RunNextAnalysisTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("analysis_question", "analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task")
+        listOf("analysis_question", "analysis_proposal", "analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         model.reset()
         snapshots.reset()

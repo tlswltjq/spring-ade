@@ -99,7 +99,7 @@ class AdvanceGoalsTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "auto_merge", "project_auto_merge", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
     }
 
@@ -503,6 +503,49 @@ class AdvanceGoalsTest(
         assertEquals(listOf("BLOCKED", "FAILED"), goalProgressReader.read(read()).map { it.state.name })
         stepUntilWaiting()
         assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(101)}")
+    }
+
+    @Test
+    @DisplayName("기다리던 작업 하나의 이슈를 사람이 따로 다시 맡겨 실패했으면, 그것을 빼고 보지 않고 막힌 것으로 보아 다음 바퀴로 간다")
+    fun blocksWhenResubmittedPriorFails() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null, 1))
+        jdbcClient.sql("update goal_issue set after_numbers = '[1, 2]' where number = 3 and goal_id = ?").param(goal.id.value).update()
+        stepUntilWaiting()
+        openPullRequest(101, "MERGED")
+        openPullRequest(102, "CLOSED")
+        testProjects.insertTask(project, "FAILED", issue = 102)
+        assertEquals(listOf("DONE", "FAILED", "BLOCKED"), goalProgressReader.read(read()).map { it.state.name })
+        stepUntilWaiting()
+        assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(103)}")
+    }
+
+    @Test
+    @DisplayName("이슈는 끝났는데 작업이 기다리는 것이 멈췄거나 사람을 기다리면, 끝없이 기다리지 않고 묻는다. 아직 하고 있으면 기다린다")
+    fun asksWhenPriorNeverEnds() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        fun progress(): String = goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" }
+        // 사람이 101을 따로 맡긴 것이 먼저 병합됐다. 102는 첫 작업을 기다린다.
+        val first: String = taskOf(101)
+        openPullRequest(101, "OPEN")
+        testProjects.insertTask(project, "QUEUED", issue = 101)
+        jdbcClient.sql("update pull_request set pr_number = 301 where task_id = ?").param(first).update()
+        openPullRequest(101, "MERGED")
+        assertEquals("RUNNING null", progress())
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'HELD', 'head', now(6), '초안(draft) PR입니다.', 1, now(6))").param(first).update()
+        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #301: 초안(draft) PR입니다.", progress())
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6) where task_id = ?").param(first).update()
+        assertEquals("PERSON 먼저 끝나야 할 이슈 #101의 작업이 멈춰 시작하지 못합니다.", progress())
+        // 사람이 이 Goal 밖의 작업을 기다리게 했어도 같다.
+        val outside: String = testProjects.insertTask(project, "QUEUED", issue = 7)
+        jdbcClient.sql("update task_prior set prior_id = ? where task_id = ?").params(outside, taskOf(102)).update()
+        assertEquals("RUNNING null", progress())
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(outside).update()
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+        assertTrue("먼저 끝나야 할 이슈 #7의 작업이 멈춰" in checkNotNull(rows("select background from inquiry order by id desc limit 1").single()))
     }
 
     @Test

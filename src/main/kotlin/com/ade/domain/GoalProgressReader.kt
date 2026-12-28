@@ -20,6 +20,7 @@ class GoalProgressReader(
     private val autoMergeRepository: AutoMergeRepository,
     private val taskFixReader: TaskFixReader,
     private val goalQuestions: GoalQuestions,
+    private val priorTaskReader: PriorTaskReader,
     private val clock: Clock,
 ) {
     // number의 차례다. 지난 바퀴의 것도 든다.
@@ -34,18 +35,44 @@ class GoalProgressReader(
             if (work.issue.number in found) return found[work.issue.number]
             // 서로를 기다리는 모양이면 여기서 그친다.
             found[work.issue.number] = null
-            return assess(work, findPriors(work, works).mapNotNull { progressOf(it) }, movedAt).also { found[work.issue.number] = it }
+            val priors: List<GoalIssueProgress> = findPriors(work, works).mapNotNull { progressOf(it) }
+            val halt: String? = findHalt(work, works, movedAt) { progressOf(it)?.state }
+            return assess(work, priors, halt, movedAt).also { found[work.issue.number] = it }
         }
         return works.mapNotNull { progressOf(it) }
     }
 
     // 먼저 끝나야 할 이슈들. 사람이 순서를 바꿔 맡겼으면 나눈 순서가 아니라 작업이 정말 기다리는 것이다.
     private fun findPriors(work: Work, works: List<Work>): List<Work> {
-        val waited: List<TaskId> = work.task?.after.orEmpty()
-        return works.filter { it.task != null && it.task.id in waited }.ifEmpty { works.filter { it.issue.number in work.issue.after } }
+        if (work.task == null) return works.filter { it.issue.number in work.issue.after }
+        if (!work.isWaiting) return emptyList()
+        // 그 이슈를 사람이 다시 맡겼으면 기다리는 작업이 이슈의 마지막 작업과 다르다. 작업이 아니라 이슈로 찾아야 빠지는 것이 없다.
+        val waited: Set<Int> = priorTaskReader.read(work.task.after).filterNot { it.isDone }.map { it.task.issueNumber }.toSet()
+        return works.filter { it.issue.issue.number in waited }
     }
 
-    private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?)
+    // 작업이 기다리는 것 가운데 이 Goal의 이슈로는 보이지 않는 것이 저절로 끝나지 않을 까닭. 사람이 다시 맡긴 이슈의 옛 작업이거나, 사람이 Goal 밖의 작업을 기다리게 한 것이다.
+    // 이것을 보지 않으면 이슈는 모두 끝났는데 작업 하나가 언제까지나 기다린다.
+    private fun findHalt(work: Work, works: List<Work>, movedAt: Instant?, stateOf: (Work) -> GoalIssueState?): String? {
+        val task: Task = work.task?.takeIf { work.isWaiting && it.after.isNotEmpty() } ?: return null
+        return priorTaskReader.findBlockers(listOf(task))[task.id].orEmpty().filter { front ->
+            // 그 이슈가 아직 끝나지 않았으면 이슈의 상태를 따른다.
+            val current: Work? = works.find { it.issue.issue.number == front.task.issueNumber }
+            current == null || stateOf(current).let { it == GoalIssueState.DONE || it in SETTLED_UNDONE }
+        }.firstNotNullOfOrNull { front ->
+            val pullRequest: PullRequest? = pullRequestRepository.find(front.task.id)
+            when {
+                front.isStopped -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}의 작업이 멈춰 시작하지 못합니다."
+                pullRequest == null || !front.task.status.isEnded -> null
+                else -> findProblem(front.task, pullRequest, autoMergeRepository.find(front.task.id), movedAt)?.let { "먼저 끝나야 할 작업의 PR #${pullRequest.number}: $it" }
+            }
+        }
+    }
+
+    private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?) {
+        // 맡겼지만 아직 시작하지 않았다. 먼저 끝나야 할 것은 이때만 상관있다.
+        val isWaiting: Boolean get() = task?.status == TaskStatus.QUEUED && pullRequest == null
+    }
 
     private fun read(repository: RepositoryRef, issue: GoalIssue): Work {
         // 사람이 이슈에 "/ade"로 다시 맡겼을 수 있어 마지막 것을 본다.
@@ -53,7 +80,7 @@ class GoalProgressReader(
         return Work(issue, task, task?.let { pullRequestRepository.find(it.id) }, task?.let { autoMergeRepository.find(it.id) })
     }
 
-    private fun assess(work: Work, priors: List<GoalIssueProgress>, movedAt: Instant?): GoalIssueProgress {
+    private fun assess(work: Work, priors: List<GoalIssueProgress>, halt: String?, movedAt: Instant?): GoalIssueProgress {
         // 하나라도 끝나지 못하면 시작하지 못한다.
         val blocked: Boolean = priors.any { it.state in SETTLED_UNDONE }
         val (issue: GoalIssue, task: Task?, pullRequest: PullRequest?) = work
@@ -68,6 +95,7 @@ class GoalProgressReader(
             !task.status.isEnded -> when {
                 pullRequest != null || task.status != TaskStatus.QUEUED -> progress(GoalIssueState.RUNNING)
                 blocked -> progress(GoalIssueState.BLOCKED, BLOCKED)
+                halt != null -> progress(GoalIssueState.PERSON, halt)
                 priors.any { it.state == GoalIssueState.PERSON } -> progress(GoalIssueState.PERSON)
                 else -> progress(GoalIssueState.RUNNING)
             }
