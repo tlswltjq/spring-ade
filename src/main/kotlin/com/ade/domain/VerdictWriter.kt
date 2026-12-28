@@ -15,8 +15,8 @@ class VerdictWriter(
     )
 
     // 최종 결정권자에게 물을 것. 답은 MergeDecision으로 읽는다.
-    // 규칙에 걸려 묻는 것이면 reason이 없다. isFinal이면 다시 리뷰할 수 없다.
-    fun question(candidate: MergeCandidate, reason: String?, review: TaskFix?, problems: List<RuleProblem>, isFinal: Boolean): InquiryContent = InquiryContent.of(
+    // 규칙에 걸려 묻는 것이면 reason이 없다. reviews는 함께 보일 리뷰다. isFinal이면 다시 리뷰할 수 없다.
+    fun question(candidate: MergeCandidate, reason: String?, reviews: List<TaskFix>, problems: List<RuleProblem>, isFinal: Boolean): InquiryContent = InquiryContent.of(
         "PR #${candidate.number}을 지금 코드로 병합할까요?",
         listOfNotNull(
             reason,
@@ -24,7 +24,7 @@ class VerdictWriter(
             problems.filterNot { it.reason in reason.orEmpty() }.ifEmpty { null }?.let { (if (reason == null) "" else "프로젝트의 규칙에도 걸렸습니다. ") + it.describe() },
             FINAL.takeIf { isFinal },
             "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
-            review?.report?.let { "리뷰한 에이전트가 쓴 글:\n\n${if (it.length <= MAX_REPORT_LENGTH) it else it.cutTo(MAX_REPORT_LENGTH) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"}" },
+            reviews.mapNotNull { it.report }.ifEmpty { null }?.let { reports -> reports.joinToString("\n\n") { "리뷰한 에이전트가 쓴 글:\n\n${shorten(it, MAX_REPORTS_LENGTH / reports.size)}" } },
         ).joinToString("\n\n"),
         listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
         reason = "1번이면 병합합니다. 기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. 2번이면 새 커밋을 기다립니다. " +
@@ -55,6 +55,8 @@ class VerdictWriter(
 
     fun unread(reason: String): String = "**판정하지 못했다.** $reason"
 
+    private fun shorten(report: String, length: Int): String = if (report.length <= length) report else report.cutTo(length) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"
+
     private fun write(vararg parts: String?): String = parts.filterNotNull().joinToString("\n\n")
 
     private fun scopeOf(candidate: MergeCandidate): String {
@@ -69,6 +71,6 @@ class VerdictWriter(
         private const val FINAL = "지금은 다시 리뷰할 수 없어, 1번으로 답하면 그 뒤에 달리는 다른 사람의 의견을 기다리지 않고 병합합니다."
         private const val WITHOUT_CI = "이 커밋에는 CI가 돌지 않았습니다."
         private const val COMMIT_LENGTH = 7
-        private const val MAX_REPORT_LENGTH = 3000
+        private const val MAX_REPORTS_LENGTH = 3000
     }
 }

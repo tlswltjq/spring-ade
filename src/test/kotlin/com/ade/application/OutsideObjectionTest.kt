@@ -447,6 +447,94 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         assertEquals("MERGED null 1", "${state(task)} ${rows("select id from inquiry").size}")
     }
 
+    @Test
+    @DisplayName("넘긴 리뷰를 알리기 전에 다음 리뷰가 시작돼 통과했으면, 그사이 앞의 질문에 1번으로 답했어도 넘긴 까닭을 알리고 묻는다")
+    fun tellsHoldBetweenReviews() {
+        turnOn()
+        pullRequests.files = { files(12) }
+        val task: TaskId = open(12)
+        track()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        say("/ade 하나 더 봐 주세요", login = AUTHOR, association = "NONE")
+        hold()
+        runNextTask.execute()
+        track()
+        post("/ade ${question().label} 1")
+        submitIssueRequests.execute()
+        pass()
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '))
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("알리지 못한 리뷰 둘이 넘겼으면 까닭을 모두 알린다")
+    fun tellsEveryHold() {
+        turnOn()
+        list(12)
+        track(2)
+        say("/ade 하나 더 봐 주세요", login = AUTHOR, association = "NONE")
+        hold()
+        runNextTask.execute()
+        track()
+        review("개인정보를 로그에 싣는다.\nVERDICT: HOLD")
+        runNextTask.execute()
+        track(2)
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last() && "개인정보를 로그에 싣는다" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("다른 commit을 두고 물은 것에 답한 것은, 되돌아온 앞의 commit을 넘긴 까닭을 정한 것이 아니다")
+    fun keepsHoldOfOtherCommit() {
+        turnOn()
+        pullRequests.changes = { if (it == commit(12, 2)) files(12) else files(1) }
+        hold()
+        val task: TaskId = open(12)
+        track()
+        push(12, 2)
+        pass()
+        runReview()
+        track()
+        post("/ade ${question().label} 파일을 나눠 주세요")
+        runReview()
+        push(12, 1)
+        say("/ade 되돌렸습니다", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '))
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("질문을 PR에 달기 전에 운영자가 시킨 것과, 결정권자가 되기 전에 시킨 것은 넘긴 까닭을 정한 것이 아니다")
+    fun ignoresWordsBeforeHearing() {
+        listOf(false, true).forEach { becomesDecider ->
+            clean()
+            forget()
+            val project: Project = turnOn()
+            chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+            hold()
+            val task: TaskId = open(12)
+            if (becomesDecider) track() else trackPullRequests.execute()
+            if (becomesDecider) post("/ade 이름을 다시 봐 주세요", login = "other-dev", association = "COLLABORATOR", id = 55) else post("/ade 테스트도 봐 줘")
+            pass()
+            repeat(2) { trackPullRequests.execute() }
+            runNextTask.execute()
+            if (becomesDecider) {
+                chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "other-dev")
+                change(12) { it }
+            }
+            track(3)
+            assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}", "$becomesDecider")
+            assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+        }
+    }
+
     // 리뷰어가 넘긴 PR에 답한 뒤 기준 branch의 CI를 기다린다.
     private fun answer(text: String): Pair<TaskId, InquiryId> {
         turnOn()

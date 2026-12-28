@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.Inquiry
 import com.ade.domain.ProjectId
 import com.ade.domain.Reply
 import com.ade.domain.RepositoryRef
@@ -31,6 +32,9 @@ class ReplyRepository(
     }
 
     fun find(id: String): Reply? = replyJpaRepository.findById(id).orElse(null)?.let(::toReply)
+
+    // 질문을 PR이나 이슈에 단 때. 아직 달지 않았으면 없다. 질문과 그 댓글은 같은 때에 적는다(InquiryDesk).
+    fun findSentAt(question: Inquiry): Instant? = question.issueNumber?.let { replyJpaRepository.findByIssueNumberAndCreatedAt(it, question.askedAt) }?.firstNotNullOfOrNull { it.sentAt }
 
     // since 뒤에 적었거나 열린 질문을 알리는 것 가운데 아직 달지 않은 것. 적은 차례대로다.
     fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findUnsent(since)

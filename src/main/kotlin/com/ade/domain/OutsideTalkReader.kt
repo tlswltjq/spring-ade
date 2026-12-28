@@ -81,10 +81,13 @@ class OutsideTalk(
     fun findOpinions(since: Instant): List<Remark> = opinions.filter { it.writtenAt.isAfter(since) }
 
     // 운영자나 최종 결정권자가 그 뒤에 답하거나 시켰는지.
-    fun isDecidedAfter(time: Instant): Boolean = questions.any { it.answer?.answeredAt?.isAfter(time) == true } || remarks.any { it in decisive && it.isRequest && it.writtenAt.isAfter(time) }
+    fun isDecidedAfter(time: Instant): Boolean = questions.any { it.answer?.answeredAt?.isAfter(time) == true } || findDecisiveRequests(time).isNotEmpty()
 
-    // 그 뒤에 처음 물은 때. 묻지 않았으면 없다.
-    fun findAskedAt(since: Instant): Instant? = questions.map { it.askedAt }.filterNot { it.isBefore(since) }.minOrNull()
+    // 그 리뷰를 알리며 물은 것. 거둔 것도 든다.
+    fun findQuestionsOn(review: TaskFix): List<Inquiry> = questions.filter { review.reviewKey in it.told }
+
+    // 운영자나 최종 결정권자가 그 뒤에 "/ade"로 시킨 것.
+    fun findDecisiveRequests(since: Instant): List<Remark> = remarks.filter { it in decisive && it.isRequest && it.writtenAt.isAfter(since) }
 
     fun isDecisive(remark: Remark): Boolean = remark in decisive
 

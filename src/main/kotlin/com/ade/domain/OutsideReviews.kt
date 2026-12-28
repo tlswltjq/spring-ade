@@ -19,8 +19,8 @@ class OutsideReviews(
     val last: TaskFix? = tried.lastOrNull()
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
 
-    // 리뷰어가 마지막으로 사람에게 넘긴 것.
-    val lastHeld: TaskFix? = tried.lastOrNull { it.isReviewHeld }
+    // 리뷰어가 사람에게 넘긴 것 모두.
+    val held: List<TaskFix> = tried.filter { it.isReviewHeld }
 
     // 이 변경을 통과시킨 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다.
     val isOutdated: Boolean = last?.result == FixResult.APPROVED && all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) }
