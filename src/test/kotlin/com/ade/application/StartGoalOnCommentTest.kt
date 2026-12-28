@@ -314,12 +314,19 @@ class StartGoalOnCommentTest(
         finish(begin(31))
         post(31, "/ade 목표", id = 2)
         post(31, "/ade 중지", id = 3)
+        val old: Task = submit(32)
+        jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(old.id.value).update()
+        finish(begin(32))
+        retryTask.execute(old.id, viewer)
+        openPullRequest(old, 132)
+        post(32, "/ade 중지", id = 2)
         submitIssueRequests.execute()
         goalCleaner.cleanAll()
 
         assertEquals(emptyList<Int>(), fakes.closed)
-        val task: String = rows("select id from task where kind = 'CHANGE'").single()
-        assertEquals(1, replies(30).count { "따로 맡긴 일은 멈추지 않았다: 끝나지 않은 작업 `$task`" in it }, "${replies(30)}")
+        assertEquals(1, replies(32).count { "열린 PR #132. 그만두려면 PR은 GitHub에서 닫는다." in it }, "${replies(32)}")
+        val task: String = rows("select id from task where kind = 'CHANGE' and issue_number = 30").single()
+        assertEquals(1, replies(30).count { "따로 맡긴 일은 멈추지 않았다: 끝나지 않은 작업 `$task`. 그만두려면 작업과 분석은 ADE의 화면에서 취소한다." in it }, "${replies(30)}")
         assertEquals(1, replies(31).count { "이 이슈는 닫지 않는다" in it })
     }
 

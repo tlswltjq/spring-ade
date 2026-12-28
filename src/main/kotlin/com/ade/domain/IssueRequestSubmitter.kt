@@ -185,8 +185,16 @@ class IssueRequestSubmitter(
     private fun refuseLateStop(repository: TargetRepository, comment: PostedComment): String? {
         val refusal: String = goalCommander.ifAvailable?.refuseLateStop(repository.ref, comment.issueNumber, comment.remark) ?: return null
         val open: List<WorkOverlap> = workOverlaps.findOpen(repository.ref, comment.issueNumber)
-        return if (open.isEmpty()) refusal else "$refusal 이 이슈에 따로 맡긴 일은 멈추지 않았다: ${describe(open)}. 그만두려면 ADE의 화면에서 취소한다."
+        return if (open.isEmpty()) refusal else "$refusal 이 이슈에 따로 맡긴 일은 멈추지 않았다: ${describe(open)}. 그만두려면 ${waysToStop(open)}."
     }
+
+    private fun waysToStop(works: List<WorkOverlap>): String = works.map {
+        when (it.kind) {
+            OverlapKind.PULL_REQUEST, OverlapKind.MERGED -> "PR은 GitHub에서 닫는다"
+            OverlapKind.TASK, OverlapKind.ANALYSIS -> "작업과 분석은 ADE의 화면에서 취소한다"
+            OverlapKind.PROPOSALS, OverlapKind.QUESTIONS -> "제안은 ADE의 화면에서 버린다"
+        }
+    }.distinct().joinToString(", ")
 
     // 받았으면 GoalReviser가 답까지 적는다.
     private fun revise(repository: TargetRepository, comment: PostedComment, goal: Goal) = record(repository, comment) {

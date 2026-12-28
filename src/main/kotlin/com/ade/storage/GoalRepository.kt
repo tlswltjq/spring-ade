@@ -103,11 +103,11 @@ class GoalRepository(
     fun hasEndedOn(projectId: ProjectId, issueNumber: Int): Boolean =
         jdbcClient.sql("select exists (select 1 from goal where project_id = ? and issue_number = ? and issue_adopted and ended_at is not null)").params(projectId.value, issueNumber).query(Boolean::class.java).single()
 
-    // 사람이 쓴 이슈에서 시작한 Goal이 끝난 뒤에, 사람이 그 이슈에 일을 새로 맡겼는지. 그 일이 멈췄어도 그렇다. 앞서 맡겼다가 다시 시킨 작업은 하는 동안만 안다.
+    // 사람이 쓴 이슈에서 시작한 Goal이 끝난 뒤에, 사람이 그 이슈에 일을 새로 맡겼는지. 그 일이 멈췄어도 그렇다. 앞서 맡겼던 작업을 다시 시킨 것도 든다.
     fun isIssueReused(goal: Goal): Boolean = goal.isIssueAdopted && goal.endedAt != null && jdbcClient.sql(
         """
         select exists (select 1 from goal where project_id = :project and issue_number = :issue and id <> :id and created_at >= :ended)
-            or exists (select 1 from task where project_id = :project and issue_number = :issue and kind = 'CHANGE' and (created_at >= :ended or status in ('QUEUED', 'RUNNING', 'ASKED')))
+            or exists (select 1 from task where project_id = :project and issue_number = :issue and kind = 'CHANGE' and updated_at >= :ended)
             or exists (select 1 from analysis where project_id = :project and issue_number = :issue and created_at >= :ended)
         """,
     ).param("project", goal.projectId.value).param("issue", goal.issue.number).param("id", goal.id.value).param("ended", goal.endedAt.toDateTime()).query(Boolean::class.java).single()
