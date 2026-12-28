@@ -184,6 +184,7 @@ class GoalPlanPromptWriter(
         val jobs: List<FailedJob> = try {
             ciRuns.findFailedPushJobs(worked.repository, worked.baseBranch, commit)
         } catch (e: RuntimeException) {
+            rethrowIfInterrupted(e)
             log.warn("병합한 뒤 실패한 CI의 로그를 읽지 못했다: task={}, {}", worked.id.value, e.message)
             return null
         }

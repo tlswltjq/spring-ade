@@ -425,7 +425,7 @@ class AdvanceGoalsTest(
     }
 
     @Test
-    @DisplayName("자동 병합이 멈췄으면 열린 PR을 병합하라고 하지 않고 멈춘 까닭부터 풀라고 한다. 이미 물었으면 다시 묻고, 같은 것을 되풀이해 묻지는 않는다")
+    @DisplayName("자동 병합이 멈췄으면 열린 PR을 병합하라고 하지 않고 멈춘 까닭부터 풀라고 한다. 이미 물었으면 새로 묻지 않고 그 질문의 글을 고친다")
     fun asksToFixBaseWhenHalted() {
         fun asked(): Pair<String, String> = jdbcClient.sql("select background, reason from inquiry where status = 'OPEN'").query { row, _ -> row.getString(1) to row.getString(2) }.single()
         stepUntilWaiting()
@@ -437,15 +437,18 @@ class AdvanceGoalsTest(
         assertEquals(GoalObstacle.PERSON.reason, asked().second)
         val reason = "PR #9 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?").param(reason).update()
-        assertEquals(1, stepUntilWaiting())
+        assertEquals(0, stepUntilWaiting())
         assertTrue(reason in asked().first, asked().first)
         assertEquals(GoalObstacle.HALTED, asked().second)
+        assertEquals("null", rows("select coalesce(recommended, 'null') from inquiry where status = 'OPEN'").single())
         jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
         assertEquals(0, stepUntilWaiting())
+        assertTrue("되돌리는 PR: #10" in asked().first, asked().first)
 
         jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null").update()
-        assertEquals(1, stepUntilWaiting())
+        assertEquals(0, stepUntilWaiting())
         assertEquals(GoalObstacle.PERSON.reason, asked().second)
+        assertEquals(1, questions.findAll(goal.id).size)
         merge(101)
         stepUntilWaiting()
         assertNull(openQuestion())
@@ -461,7 +464,7 @@ class AdvanceGoalsTest(
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '멈춘 까닭'").update()
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
-        assertEquals(GoalObstacle.PERSON.reason, questions.findAll(goal.id).last().reason)
+        assertEquals(GoalObstacle.PERSON.reason, rows("select reason from inquiry where status = 'OPEN'").single())
     }
 
     @Test

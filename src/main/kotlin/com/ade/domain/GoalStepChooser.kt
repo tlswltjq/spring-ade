@@ -123,7 +123,9 @@ class GoalStepChooser(
         if (left.isNotEmpty()) {
             // 취소하거나 닫은 것만 남았으면 자동 병합과 상관이 없다.
             val isHalted: Boolean = find(GoalIssueState.PERSON).isNotEmpty() && autoMergeRepository.findPolicy(goal.projectId).haltedReason != null
-            return GoalObstacle.PERSON.ask(left.joinToString("\n") { "- ${it.label}: ${it.reason ?: "앞의 이슈를 기다립니다."}" }, reason = if (isHalted) GoalObstacle.HALTED else GoalObstacle.PERSON.reason)
+            val background: String = left.joinToString("\n") { "- ${it.label}: ${it.reason ?: "앞의 이슈를 기다립니다."}" }
+            // 깨진 것 위에서 새 회차를 시작하라고 권하지 않는다.
+            return if (isHalted) GoalObstacle.PERSON.ask(background, recommended = null, reason = GoalObstacle.HALTED) else GoalObstacle.PERSON.ask(background)
         }
         return closeRound(rounds, all)
     }

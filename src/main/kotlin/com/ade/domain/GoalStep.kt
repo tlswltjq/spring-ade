@@ -61,8 +61,8 @@ enum class GoalObstacle(
     BUDGET("정해 둔 비용을 거의 다 썼습니다. 더 쓸까요?", "더 쓴다", "지금까지 병합한 것은 그대로 있습니다.", isLimit = true),
     ;
 
-    fun ask(background: String, carryOn: String = this.carryOn, reason: String = this.reason): GoalStep.Ask =
-        GoalStep.Ask(this, GoalAsk(question, background, listOfNotNull(carryOn, FINISH.takeIf { this == BASE_CI }, STOP), recommended = 1, reason))
+    fun ask(background: String, carryOn: String = this.carryOn, recommended: Int? = 1, reason: String = this.reason): GoalStep.Ask =
+        GoalStep.Ask(this, GoalAsk(question, background, listOfNotNull(carryOn, FINISH.takeIf { this == BASE_CI }, STOP), recommended, reason))
 
     companion object {
         // 이대로 답하면 멈추거나 끝낸다. 그 밖의 답은 계속하라는 것이고, 다음 바퀴의 나누는 agent가 읽는다.
