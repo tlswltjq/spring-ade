@@ -81,7 +81,7 @@ class ClaudeCliAgentRunnerTest(
         assertEquals(
             mapOf(
                 "CLAUDE_CODE_OAUTH_TOKEN" to TOKEN, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
-                "BASH_DEFAULT_TIMEOUT_MS" to "30000", "BASH_MAX_TIMEOUT_MS" to "30000",
+                "BASH_DEFAULT_TIMEOUT_MS" to "30000", "BASH_MAX_TIMEOUT_MS" to "30000", "BASH_ENV" to "/opt/no-input.sh",
             ),
             started.environment,
         )

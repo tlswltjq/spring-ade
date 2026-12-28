@@ -128,6 +128,16 @@ class RealClaudeTest(
     }
 
     @Test
+    @DisplayName("입력을 읽는 명령이 멈춰 있지 않게 입력을 닫아 둔다. pipe로 받는 script의 입력은 그대로다")
+    fun closesInputOfCommands() {
+        // claude가 명령에 붙이는 것이 아니라, 명령을 도는 bash의 입력을 본다. heredoc이 든 명령에는 붙이지 않는다.
+        val result: AgentResult = run("fake-api: run readlink /proc/$$/fd/0; echo piped | bash -c cat", tools = listOf("Edit", "Bash"))
+
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        assertTrue("/dev/null" in result.finalResponse!! && "piped" in result.finalResponse, result.finalResponse)
+    }
+
+    @Test
     @DisplayName("막는 인자를 빼면 저장소의 MCP 서버와 환경 변수가 적용된다. 위 테스트가 무엇을 막는지 보인다")
     fun repositorySettingsApplyWithoutFlags() {
         val command = listOf("claude", "-p", "--model", "claude-sonnet-5-6", "--allowedTools", "Bash(printenv *)", "--", "fake-api: run printenv FROM_REPOSITORY")
