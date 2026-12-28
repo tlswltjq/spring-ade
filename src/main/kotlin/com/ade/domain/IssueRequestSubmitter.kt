@@ -178,7 +178,9 @@ class IssueRequestSubmitter(
     // 사람이 쓴 이슈에서 시작한 Goal이면 다시 읽을 때는 보통 이슈다. 그때는 이미 멈췄다고 답한다(refuseLateStop).
     private fun stop(repository: TargetRepository, comment: PostedComment, goal: Goal) {
         val refusal: String? = goalCommander.getObject().stop(goal)
-        record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: if (goal.isIssueAdopted) "$STOPPED $RESTARTABLE" else STOPPED) }
+        // 다음 줄에 적은 것이 까닭이 아니라 시킬 일이었을 수 있다.
+        val ignored: String? = IGNORED.takeUnless { with(goalCommander.getObject()) { isOnlyStop(read(comment.remark)) } }
+        record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: listOfNotNull(STOPPED, RESTARTABLE.takeIf { goal.isIssueAdopted }, ignored).joinToString(" ")) }
     }
 
     // 멈출 Goal이 없는데 멈추라고 했으면 답할 말. 그 이슈에 남은 일이 있으면 그것을 멈췄다고 읽지 않게 알린다.
@@ -325,6 +327,7 @@ class IssueRequestSubmitter(
 
         private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 목표의 지시를 바꾸려면 `/ade ` 뒤에 바꿀 것만 적고, 멈추려면 `/ade 중지`라고 쓴다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓴다."
         private const val STOPPED = "목표를 멈췄다. 기다리거나 실행 중이던 작업을 취소한다. 병합한 것과 열린 PR은 그대로 둔다."
+        private const val IGNORED = "멈추라는 말 다음 줄에 적은 것은 지시로 받지 않았다."
         private const val RESTARTABLE = "이 이슈는 닫지 않는다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
         private const val GOAL_ACTIVE = "이미 하고 있는 목표다. 바꿀 것이 있으면 `/ade ` 뒤에 적는다."
         private const val GOAL_ENDED = "끝났거나 멈춘 목표의 이슈다. ADE가 만든 이슈라 여기서는 다시 시작하지 않는다. 새 이슈에 적고 거기에 `/ade 목표`라고 쓴다."
