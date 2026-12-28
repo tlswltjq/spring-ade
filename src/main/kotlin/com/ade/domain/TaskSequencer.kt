@@ -33,19 +33,13 @@ class TaskSequencer(
     }
 
     // 같은 이슈와 범위를 맡았다가 멈춘 작업을 기다리던 작업들이 이 작업을 기다리게 하고, 그 작업들을 돌려준다. 기다리다 취소한 것도 다시 맡길 수 있어 함께 바꾼다. 멈춘 작업과 함께 기다리던 다른 작업은 그대로 기다린다.
+    // 사람이 새로 맡기거나 다시 맡길 때만 부른다. PR이 닫혔다고 스스로 옮기지 않는다. 나란히 맡긴 것은 같은 일이 아닐 수 있고, 닫은 PR을 다시 열어 병합할 수도 있다. 그때는 멈춘 것을 사람에게 보인다(Turn.BLOCKS, GoalProgressReader).
     // 이 작업도 그 작업들을 기다리고 있으면 서로를 기다리게 되므로 바꾸지 않고 null이다. 이 작업을 QUEUED로 저장하는 트랜잭션 안에서 부른다.
     fun follow(task: Task): List<Task>? {
         val stopped: List<TaskId> = findStopped(task)
         val waiting: List<Task> = findFollowers(task, stopped) ?: return null
         if (waiting.isNotEmpty()) taskRepository.changePrior(waiting.map { it.id }, stopped, task.id)
         return waiting
-    }
-
-    // 방금 PR이 닫혀 멈춘 작업(stopped)을 기다리던 작업들이, 같은 일을 나중에 맡은 작업을 기다리게 한다. PR이 열려 있을 때 새로 맡겼으면 그때는 follow가 옮기지 않았다.
-    // 나중에 맡은 것이 없거나 그것도 멈췄으면 그대로 둔다. projectGate.lockSubmissions로 접수를 막은 READ COMMITTED 트랜잭션 안에서 부른다.
-    fun handOver(stopped: Task) {
-        val later: List<Task> = taskRepository.findAll(stopped.repository, stopped.issueNumber).filter { isSameWork(it, stopped) && it.createdAt.isAfter(stopped.createdAt) }
-        withPullRequests(later).lastOrNull { !it.isStopped }?.let { follow(it.task) }
     }
 
     // follow가 이 작업을 기다리게 할 작업들. 바꾸지 않고 찾기만 한다.

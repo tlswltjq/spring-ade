@@ -596,6 +596,48 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("사이에 Goal 밖의 작업이 있어도, 맨 앞의 이슈가 사람을 기다리면 끝없이 기다리지 않고 묻는다")
+    fun asksThroughOutsideTask() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null))
+        stepUntilWaiting()
+        // 102는 이슈 7의 작업을 기다리고, 그것은 101의 작업을 기다린다.
+        val outside: String = testProjects.insertTask(project, "QUEUED", issue = 7)
+        listOf(taskOf(101) to outside, outside to taskOf(102)).forEach { (prior, task) -> jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(prior, task).update() }
+        openPullRequest(101, "OPEN")
+        assertEquals(listOf("RUNNING null", "RUNNING null"), goalProgressReader.read(read()).map { "${it.state} ${it.reason}" })
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'HELD', 'head', now(6), '초안(draft) PR입니다.', 1, now(6))").param(taskOf(101)).update()
+        assertEquals("PERSON 먼저 끝나야 할 이슈 #101에 사람이 할 일이 있습니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+    }
+
+    @Test
+    @DisplayName("사람이 이슈를 따로 다시 맡겨 나눈 이슈끼리 엇갈려 기다리거나, 같은 이슈의 나눈 작업을 기다리다 그것이 멈춰도 묻는다")
+    fun asksWhenIssueWaitsForItself() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        // 101의 PR이 열린 사이에 101을 102 뒤로 따로 맡기고, 첫 PR을 닫았다. 102는 첫 작업을 기다린다.
+        val first: String = taskOf(101)
+        openPullRequest(101, "OPEN")
+        val again: String = testProjects.insertTask(project, "QUEUED", issue = 101)
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(taskOf(102), again).update()
+        assertEquals(listOf("RUNNING", "RUNNING"), goalProgressReader.read(read()).map { it.state.name })
+        jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6) where task_id = ?").param(first).update()
+        assertEquals(List(2) { "PERSON 먼저 끝나야 할 이슈 #101의 작업이 멈춰 시작하지 못합니다." }, goalProgressReader.read(read()).map { "${it.state} ${it.reason}" })
+
+        // 이번에는 101 전체를 맡은 작업이 같은 이슈의 나눈 작업을 기다린다.
+        val part: String = testProjects.insertTask(project, "FAILED", issue = 101)
+        jdbcClient.sql("update task set status = 'QUEUED', scope = 'a', created_at = created_at - interval 1 day where id = ?").param(part).update()
+        jdbcClient.sql("update task_prior set prior_id = ? where task_id = ?").params(part, again).update()
+        assertEquals("RUNNING null", goalProgressReader.read(read()).first().let { "${it.state} ${it.reason}" })
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(part).update()
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+    }
+
+    @Test
     @DisplayName("Goal의 이슈도 확인했거나, 확인하지 못한 것을 바퀴가 끝나기 전에 사람이 끝난 것으로 했으면 뒤의 이슈로 간다")
     fun passesConfirmed() {
         stepUntilWaiting()

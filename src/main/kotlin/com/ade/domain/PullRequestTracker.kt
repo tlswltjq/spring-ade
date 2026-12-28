@@ -11,8 +11,6 @@ import kotlin.concurrent.withLock
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 // 열린 PR과 그 CI가 어떻게 됐는지 GitHub에서 읽어 저장하고, CI가 실패했거나, Goal의 PR이 충돌하거나, 사람이 댓글로 시켰으면 고치기를 시작한다. 고칠 것이 없으면 자동 병합의 다음 걸음을 뗀다. 서버가 꺼져 있던 사이의 일도 켠 뒤에 읽는다.
@@ -31,16 +29,10 @@ class PullRequestTracker(
     private val autoMerger: AutoMerger,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
-    private val taskSequencer: TaskSequencer,
-    private val projectGate: ProjectGate,
     private val runMetrics: RunMetrics,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
-    transactionManager: PlatformTransactionManager,
 ) {
-    // 접수를 기다린 뒤에는 그것이 저장한 것이 보여야 한다(TaskSubmitter와 같다).
-    private val savingTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
-
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     // 이슈의 댓글을 보는 일(IssueRequestSubmitter)도 PR을 읽어 저장한다. 함께 하면 병합된 것을 두 번 세거나 옛 상태로 되돌리므로 PR 하나씩 차례로 한다.
@@ -108,12 +100,8 @@ class PullRequestTracker(
         // 사람이 다른 branch로 돌려 병합했으면 기준 branch에 없는 commit이다. 거기서 찾으면 CI가 없는 것으로 보일 뿐이다.
         val mergeCommit: String? = now.mergeCommit?.takeIf { now.baseBranch == null || now.baseBranch == task.baseBranch }
         val personCommits: Int = if (now.headCommit == known.headCommit) known.personCommits else pullRequests.countPersonCommits(repository, known.number)
-        val closed: Boolean = now.state == PullRequestState.CLOSED && known.state != PullRequestState.CLOSED
-        savingTemplate.executeWithoutResult {
-            // 다른 것을 잠그기 전에 부른다.
-            if (closed) projectGate.lockSubmissions(repository)
+        transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, conflicted, personCommits)
-            if (closed) taskSequencer.handOver(task)
             // 누가 병합했든 그 뒤의 CI를 보기 시작한다. 서버가 병합한 것은 MergeWatcher가 이미 끝까지 보았을 수 있다. 그러면 바꾸지 않는다.
             if (now.state == PullRequestState.MERGED) baseCiRepository.start(known.taskId, mergeCommit, since = now.endedAt ?: Instant.now(clock), now = Instant.now(clock))
             if (now.endedAt != null && now.state != known.state) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)

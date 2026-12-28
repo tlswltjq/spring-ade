@@ -51,21 +51,27 @@ class GoalProgressReader(
         return works.filter { it.issue.issue.number in waited }
     }
 
-    // 작업이 기다리는 것 가운데 이 Goal의 이슈로는 보이지 않는 것이 저절로 끝나지 않을 까닭. 사람이 다시 맡긴 이슈의 옛 작업이거나, 사람이 Goal 밖의 작업을 기다리게 한 것이다.
-    // 이것을 보지 않으면 이슈는 모두 끝났는데 작업 하나가 언제까지나 기다린다.
+    // 작업이 저절로 시작하지 못할 까닭. 이어진 것의 맨 앞을 본다. 이슈의 순서만 보면 사람이 다시 맡긴 이슈의 옛 작업이나, 사람이 Goal 밖의 작업을 기다리게 한 것이 빠져 작업 하나가 언제까지나 기다린다.
     private fun findHalt(work: Work, works: List<Work>, movedAt: Instant?, stateOf: (Work) -> GoalIssueState?): String? {
         val task: Task = work.task?.takeIf { work.isWaiting && it.after.isNotEmpty() } ?: return null
-        return priorTaskReader.findBlockers(listOf(task))[task.id].orEmpty().filter { front ->
-            // 그 이슈가 아직 끝나지 않았으면 이슈의 상태를 따른다.
-            val current: Work? = works.find { it.issue.issue.number == front.task.issueNumber }
-            current == null || stateOf(current).let { it == GoalIssueState.DONE || it in SETTLED_UNDONE }
-        }.firstNotNullOfOrNull { front ->
-            val pullRequest: PullRequest? = pullRequestRepository.find(front.task.id)
+        return priorTaskReader.findBlockers(listOf(task))[task.id].orEmpty().firstNotNullOfOrNull { front ->
+            // 이슈의 마지막 작업이면 Goal이 하는 일이라 이슈의 상태를 따른다. 다시 시킬 것이면 실패했어도 멈춘 것이 아니다.
+            val state: GoalIssueState? = works.find { it.task?.id == front.task.id }?.let { stateOf(it) }
             when {
-                front.isStopped -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}의 작업이 멈춰 시작하지 못합니다."
-                pullRequest == null || !front.task.status.isEnded -> null
-                else -> findProblem(front.task, pullRequest, autoMergeRepository.find(front.task.id), movedAt)?.let { "먼저 끝나야 할 작업의 PR #${pullRequest.number}: $it" }
+                state == null || state == GoalIssueState.DONE || state in SETTLED_UNDONE -> findHalt(front, movedAt)
+                // 바로 앞의 이슈면 그것을 기다린다고만 적는다(assess). 사이에 Goal 밖의 작업이 있으면 무엇 때문인지 여기서 적는다.
+                state == GoalIssueState.PERSON && front.task.id !in task.after -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}에 사람이 할 일이 있습니다."
+                else -> null
             }
+        }
+    }
+
+    private fun findHalt(front: PriorTask, movedAt: Instant?): String? {
+        val pullRequest: PullRequest? = pullRequestRepository.find(front.task.id)
+        return when {
+            front.isStopped -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}의 작업이 멈춰 시작하지 못합니다."
+            pullRequest == null || !front.task.status.isEnded -> null
+            else -> findProblem(front.task, pullRequest, autoMergeRepository.find(front.task.id), movedAt)?.let { "먼저 끝나야 할 작업의 PR #${pullRequest.number}: $it" }
         }
     }
 

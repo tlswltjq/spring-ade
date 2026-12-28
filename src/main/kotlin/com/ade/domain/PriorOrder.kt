@@ -7,9 +7,8 @@ class PriorOrder private constructor(
     // 순서를 뺀 나머지.
     val rest: String,
 ) {
-    // 순서를 적으려던 것인데 읽지 못했다. 번호로 시작하고, 그 번호와 "뒤에" 사이에 순서를 적을 때 쓰는 말만 있다. 예: "#12가 끝난 뒤에"
-    // 다른 말이 있으면 지시다. 예: "#12 화면 뒤에 버튼을 넣는다"
-    val hasUnread: Boolean by lazy { looksLikeOrder(rest) }
+    // 순서인지 지시인지 알 수 없다. 짐작하지 않고 다시 쓰게 한다. 나머지가 순서를 적으려던 것 같거나, 읽은 순서가 자리를 가리킨 말일 수 있다. 예: "#12가 끝난 뒤에", "#12 뒤에 있는 버튼을 지운다"
+    val hasUnread: Boolean by lazy { looksLikeOrder(rest) || (numbers.isNotEmpty() && PLACED.matchesAt(rest, 0)) }
 
     companion object {
         private const val MARKS = """\s,，、/·ㆍ・&+"""
@@ -24,9 +23,11 @@ class PriorOrder private constructor(
         private val NEXT = Regex("[$MARKS]*+$WORDS?+[$MARKS]*+#$NUMBER")
         private val NEXT_BARE = Regex("""\s*+(?:[$MARKS&&[^\s]][$MARKS]*+$WORDS?+|$WORDS)[$MARKS]*+$NUMBER""")
 
-        // 순서를 이어 적은 것의 첫 번호. 예: "#12 뒤에, #13 뒤에"
-        private val AGAIN = Regex("[$MARKS]*+$WORDS?+[$MARKS]*+#?$NUMBER")
-        private val END = Regex("""[$MARKS]*+뒤에[,.:;!]?(?=\s|$)""")
+        // 순서를 이어 적은 것의 첫 번호. 예: "#12 뒤에, #13 뒤에". 빈칸만으로는 잇지 않는다. "#12 뒤에 #13 뒤에 있는 버튼"의 #13은 지시일 수 있다.
+        private val AGAIN = Regex("""[^\S\n]*+(?:[$MARKS&&[^ \t]][$MARKS]*+$WORDS?+|$WORDS)[$MARKS]*+#?$NUMBER""")
+
+        // 쉼표는 남겨 두어 AGAIN이 본다.
+        private val END = Regex("""[$MARKS]*+뒤에[.:;!]?(?=,?(?:\s|$))""")
 
         fun of(text: String): PriorOrder {
             val numbers: MutableSet<Int> = linkedSetOf()
@@ -46,28 +47,51 @@ class PriorOrder private constructor(
                 numbers += found
                 first = AGAIN.matchAt(text, end)
             }
-            return PriorOrder(numbers, text.substring(end).trim())
+            return PriorOrder(numbers, if (end == 0) text.trim() else text.substring(end).removePrefix(",").trim())
         }
 
-        private val LINK = Regex("""[$MARKS~\-–]++|#?\d++|\([^()\n]{0,100}+\)|(?:그리고|또는|혹은|이랑|랑|하고|와|과|및|이나|의|번|이슈|작업|PR|pr|둘|모두|전부|다|먼저)""")
+        // 자리를 가리키는 말. "뒤에" 바로 다음에 오면 지시일 수 있다.
+        private val PLACED = Regex("(?:있는|있던|붙은|붙는|놓인|남은|남는|숨은|생긴|생기는|나온|나오는|온|오는|뜨는)\\s")
+
+        // 아래는 순서를 적으려던 것인지 짐작할 때만 쓴다. 번호로 시작하고, 순서를 적을 때 쓰는 말만 지나 순서를 맺는 말이 오면 그렇게 본다. 다른 말이 있으면 지시다. 예: "#12 화면 뒤에 버튼을 넣는다"
+        private val NUMBERED = Regex("""#\d++|https?://github\.com/[^\s/]++/[^\s/]++/(?:issues|pull)/\d++""")
+        private val LINK = Regex("""[$MARKS~\-–;:*_`()\[\]]++|\d++|(?:그리고|또는|혹은|이랑|랑|하고|와|과|및|이나|나|의|번|이슈|작업|둘|모두|전부|다|먼저|완전히)|(?i:and|or|issue|pr)""")
+
+        // 번호 뒤에 붙인 설명. 예: "#12(로그인 고치기)"
+        private val NOTE = Regex("""\([^()\n]{0,100}+\)""")
         private val PARTICLE = Regex("[이가은는을를도]")
-        private val ENDED = Regex("끝난|끝나고|끝낸|끝내고|(?:완료|종료|병합|머지)(?:하고|되고|한|된)?+|닫힌|닫은")
-        private val AFTER = Regex("""뒤에(?=[\s,.:;!]|$)""")
+
+        // 앞의 작업이 끝났다는 말. "된"처럼 이어지는 말도 하나씩 읽는다. 예: "병합이 된"
+        private val ENDED = Regex("끝난|끝낸|끝내고|닫힌|닫은|마친|완료|종료|병합|머지|(?i:merged?)|해결|처리|반영|된|한")
+
+        // 이 말만으로 앞의 작업이 끝나기를 기다린다는 뜻이다.
+        private val WHEN_ENDED = Regex("(?:끝나면|끝나고|되면|되고|닫히면)(?![가-힣])")
+        private val AFTER = Regex("(?:뒤에|후에|이후에|다음에)요?(?![가-힣\\w])")
+
+        // 끝났다는 말이 앞에 있을 때만 본다. "#12 다음 화면"은 지시다.
+        private val AFTER_ENDED = Regex("(?:뒤|후|다음)(?![가-힣\\w])")
 
         private fun looksLikeOrder(text: String): Boolean {
-            if (!text.startsWith('#') || text.getOrNull(1)?.isDigit() != true) return false
             var at = 0
+            var hasNumber = false
             // "#12를 뒤에 둔다"는 지시고 "#12를 병합한 뒤에"는 순서다.
             var needsEnded = false
-            while (AFTER.matchAt(text, at) == null) {
-                val link: MatchResult? = LINK.matchAt(text, at)
-                val ended: MatchResult? = if (link == null) ENDED.matchAt(text, at) else null
-                val particle: MatchResult? = if (link == null && ended == null) PARTICLE.matchAt(text, at) else null
-                if (ended != null) needsEnded = false
+            var ended = false
+            while (true) {
+                if (WHEN_ENDED.matchesAt(text, at)) return hasNumber
+                if (AFTER.matchesAt(text, at) || (ended && AFTER_ENDED.matchesAt(text, at))) return hasNumber && !needsEnded
+                val number: MatchResult? = NUMBERED.matchAt(text, at)
+                val finish: MatchResult? = if (number == null) ENDED.matchAt(text, at) else null
+                val link: MatchResult? = if (number == null && finish == null) (if (hasNumber) NOTE.matchAt(text, at) else null) ?: LINK.matchAt(text, at) else null
+                val particle: MatchResult? = if (number == null && finish == null && link == null) PARTICLE.matchAt(text, at) else null
+                hasNumber = hasNumber || number != null
+                if (finish != null) {
+                    ended = true
+                    needsEnded = false
+                }
                 if (particle != null) needsEnded = true
-                at = (link ?: ended ?: particle ?: return false).range.last + 1
+                at = (number ?: finish ?: link ?: particle ?: return false).range.last + 1
             }
-            return !needsEnded
         }
     }
 }

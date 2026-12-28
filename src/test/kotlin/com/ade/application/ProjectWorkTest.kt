@@ -34,6 +34,7 @@ import com.ade.domain.Project
 import com.ade.domain.ProjectBlockedException
 import com.ade.domain.ProjectBlocker
 import com.ade.domain.ProjectCatalog
+import com.ade.domain.ProjectGate
 import com.ade.domain.ProjectHold
 import com.ade.domain.ProjectMover
 import com.ade.domain.ProjectRevision
@@ -63,6 +64,7 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -91,6 +93,7 @@ class ProjectWorkTest(
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val projectBlocker: ProjectBlocker,
+    @param:Autowired private val projectGate: ProjectGate,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val taskSequencer: TaskSequencer,
     @param:Autowired private val analysisSubmitter: AnalysisSubmitter,
@@ -561,6 +564,53 @@ class ProjectWorkTest(
         assertEquals(listOf(replaced), checkNotNull(taskRepository.find(waiting)).after)
     }
 
+    @Test
+    @DisplayName("진행 중인 작업에 잇는 접수가 순서를 바꾸는 동안 다른 접수는 기다린다. 못 보고 맡으면 서로를 기다리는 작업들이 생긴다")
+    fun joinsInTurn() {
+        val project: Project = testProjects.create(viewer)
+        // 이슈 1의 새 작업은 멈춘 이슈 2의 작업을 기다리고, 이슈 3의 작업은 이슈 1의 옛 작업을 기다린다.
+        val old: TaskId = submit(project, 1).id.also { cancelTask.execute(it, viewer) }
+        val waiting: TaskId = taskSubmitter.submit(order(project, 3, after = old)).task.id
+        val stopped: TaskId = submit(project, 2).id.also { cancelTask.execute(it, viewer) }
+        val active: TaskId = taskSubmitter.submit(order(project, 1, after = stopped)).task.id
+
+        val other: CompletableFuture<PriorTaskProblem?> = CompletableFuture()
+        taskSubmitter.submit(order(project, 1, after = stopped), after = { task ->
+            assertEquals(active, task.id)
+            taskSequencer.follow(task)
+            CompletableFuture.runAsync {
+                try {
+                    replace(order(project, 2, after = waiting))
+                    other.complete(null)
+                } catch (e: PriorTaskUnclearException) {
+                    other.complete(e.problem)
+                }
+            }
+            assertThrows(TimeoutException::class.java) { other.get(1, TimeUnit.SECONDS) }
+        })
+
+        assertEquals(PriorTaskProblem.CIRCULAR, other.get(30, TimeUnit.SECONDS))
+        assertEquals(listOf(active), checkNotNull(taskRepository.find(waiting)).after)
+        assertEquals(listOf(stopped), checkNotNull(taskRepository.find(active)).after)
+    }
+
+    @Test
+    @DisplayName("다시 맡기기가 접수를 기다리는 사이에 작업이 실패에서 취소로 바뀌었어도 다시 맡긴다")
+    fun retriesWhatItReadsAfterWaiting() {
+        val project: Project = testProjects.create(viewer)
+        val task: TaskId = submit(project, 1).id
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(task.value).update()
+        val retried: CompletableFuture<Task> = checkNotNull(
+            transactionTemplate.execute {
+                projectGate.lockSubmissions(project.ref)
+                CompletableFuture.supplyAsync { retryTask.execute(task, viewer) }.also {
+                    assertThrows(TimeoutException::class.java) { it.get(1, TimeUnit.SECONDS) }
+                    jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(task.value).update()
+                }
+            },
+        )
+        assertEquals("QUEUED", retried.get(30, TimeUnit.SECONDS).status.name)
+    }
 
     // 화면과 댓글로 맡길 때처럼, 멈춘 작업을 기다리던 작업들이 새 작업을 기다리게 한다.
     private fun replace(order: TaskOrder): TaskId =

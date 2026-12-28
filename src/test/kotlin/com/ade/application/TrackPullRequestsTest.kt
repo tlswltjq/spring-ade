@@ -147,42 +147,27 @@ class TrackPullRequestsTest(
     }
 
     @Test
-    @DisplayName("PR이 닫히면 그것을 기다리던 작업이, 같은 이슈를 나중에 맡은 작업을 기다린다. 먼저 맡은 것이나 범위가 다른 것, 이미 멈춘 것으로는 옮기지 않는다")
-    fun handsOverWhenClosed() {
-        // 이슈 5의 작업 넷. tsk_3의 PR이 닫힌다.
-        (1..4).forEach { insertOpen(it) }
-        jdbcClient.sql("update task set issue_number = 5, created_at = date_add('2026-01-01', interval right(id, 1) hour)").update()
-        jdbcClient.sql("update pull_request set state = 'MERGED', ended_at = now(6) where task_id in ('tsk_1', 'tsk_4')").update()
+    @DisplayName("PR이 닫혀도 기다리던 작업을 같은 이슈의 다른 작업으로 스스로 잇지 않는다. 따로 맡긴 것이면 시킨 일이 병합된 적이 없는데 시작하게 된다. 다시 열어 병합하면 시작한다")
+    fun keepsWaitingForClosed() {
+        // 이슈 5에 따로 맡긴 작업 둘이다. tsk_9는 먼저 맡긴 tsk_1을 기다린다.
+        listOf(1, 2).forEach { insertOpen(it) }
+        jdbcClient.sql("update task set issue_number = 5, instruction = if(id = 'tsk_2', '문구만 바꾼다', null), created_at = date_add('2026-01-01', interval right(id, 1) hour)").update()
         jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values ('tsk_9', 'octo/sample', 9, 'develop', 'QUEUED', utc_timestamp(6), utc_timestamp(6))").update()
-        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_9', 'tsk_3'), ('tsk_9', 'tsk_2')").update()
-        fun close(vararg numbers: Int) {
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_9', 'tsk_1')").update()
+        fun track(first: PullRequestState, second: PullRequestState) {
             pullRequests.read = { number ->
-                val state: PullRequestState = if (number in numbers) PullRequestState.CLOSED else PullRequestState.OPEN
-                PullRequestSnapshot(state, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z").takeIf { number in numbers }, updatedAt = FakePullRequests.OPENED_AT)
+                val state: PullRequestState = if (number == 1) first else second
+                PullRequestSnapshot(state, "b".repeat(40), FakePullRequests.OPENED_AT, Instant.parse("2026-01-01T03:00:00Z").takeIf { state != PullRequestState.OPEN }, updatedAt = FakePullRequests.OPENED_AT)
             }
             trackPullRequests.execute()
+            assertEquals(listOf("tsk_1"), jdbcClient.sql("select prior_id from task_prior where task_id = 'tsk_9'").query(String::class.java).list())
         }
-        fun priors(): List<String?> = jdbcClient.sql("select prior_id from task_prior where task_id = 'tsk_9' order by prior_id").query(String::class.java).list()
 
-        // 나중에 맡은 tsk_4의 범위가 다르면 대신한 것인지 알 수 없다.
-        jdbcClient.sql("update task set scope = 'a' where id = 'tsk_4'").update()
-        close(3)
-        assertEquals(listOf("tsk_2", "tsk_3"), priors())
-
-        jdbcClient.sql("update task set scope = '' where id = 'tsk_4'").update()
-        jdbcClient.sql("update pull_request set state = 'CLOSED' where task_id = 'tsk_4'").update()
-        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null where task_id = 'tsk_3'").update()
-        close(3)
-        assertEquals(listOf("tsk_2", "tsk_3"), priors())
-
-        jdbcClient.sql("update pull_request set state = 'MERGED' where task_id = 'tsk_4'").update()
-        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null where task_id = 'tsk_3'").update()
-        close(3)
-        // 아직 열린 tsk_2의 PR은 그대로 기다린다.
-        assertEquals(listOf("tsk_2", "tsk_4"), priors())
+        track(PullRequestState.CLOSED, PullRequestState.OPEN)
+        track(PullRequestState.CLOSED, PullRequestState.MERGED)
         assertFalse(runNextTask.execute())
-        close(2, 3)
-        assertEquals(listOf("tsk_4"), priors())
+        track(PullRequestState.OPEN, PullRequestState.MERGED)
+        track(PullRequestState.MERGED, PullRequestState.MERGED)
         assertTrue(runNextTask.execute())
     }
 

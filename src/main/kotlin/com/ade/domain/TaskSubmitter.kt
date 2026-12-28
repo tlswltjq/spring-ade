@@ -91,6 +91,8 @@ class TaskSubmitter(
                     }
                     // 읽은 뒤에 끝났을 수 있다. 잠그고 다시 보아, 끝난 작업에 잇지 않는다.
                     val joined: Task? = transactionTemplate.execute {
+                        // after가 다른 작업의 순서를 바꿀 수 있다. 그것을 못 본 접수가 서로를 기다리는 작업을 만들지 않게 한다.
+                        projectGate.lockSubmissions(order.repository.ref)
                         before()
                         taskRepository.lock(active.id)?.takeUnless { it.status.isEnded }?.also(after)?.also { if (order.goalId != null) requireOpen(order.goalId, order) }
                     }
