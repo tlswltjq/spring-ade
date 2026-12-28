@@ -2,6 +2,7 @@ package com.ade.api
 
 import com.ade.domain.AttemptActivity
 import com.ade.domain.AttemptRecord
+import com.ade.domain.CheckProgress
 import com.ade.domain.FixCause
 import com.ade.domain.ModelUsage
 import com.ade.domain.PriorTask
@@ -33,6 +34,8 @@ class TaskDetailResponse(
     val inquiries: List<InquiryResponse>,
     // 지금 도는 agent가 마지막으로 한 일. agent가 돌고 있지 않거나 아직 한 일이 없으면 null이다.
     val activity: ActivityResponse?,
+    // 서버가 지금 실행하는 검증. 검증하고 있지 않으면 null이다.
+    val check: CheckProgressResponse?,
 ) {
     companion object {
         fun from(detail: TaskDetail) = TaskDetailResponse(
@@ -44,7 +47,20 @@ class TaskDetailResponse(
             detail.autoMerge?.let { AutoMergeStateResponse(it.status.name, it.reason, it.headCommit, it.mergeCommit, it.after?.name, it.revertUrl, it.revertFailure, it.updatedAt) },
             detail.history.inquiries.map { InquiryResponse.from(it) },
             detail.activity?.let { ActivityResponse.from(it) },
+            detail.check?.let { CheckProgressResponse.from(it) },
         )
+    }
+}
+
+class CheckProgressResponse(
+    // 몇 번째인지. 1부터 센다.
+    val number: Int,
+    val total: Int,
+    val directory: String,
+    val startedAt: Instant,
+) {
+    companion object {
+        fun from(progress: CheckProgress) = with(progress) { CheckProgressResponse(number, total, directory, startedAt) }
     }
 }
 

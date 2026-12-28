@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.CheckProgressRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskAttemptRepository
 import com.ade.storage.TaskRepository
@@ -16,6 +17,7 @@ class InterruptedTaskRecoverer(
     private val taskRepository: TaskRepository,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val restorationRepository: RestorationRepository,
+    private val checkProgressRepository: CheckProgressRepository,
     private val taskMover: TaskMover,
     private val projectGate: ProjectGate,
     private val policy: RecoveryPolicy,
@@ -26,6 +28,7 @@ class InterruptedTaskRecoverer(
     @Transactional
     fun recover(): Recovery {
         taskAttemptRepository.finishRunning(AttemptStatus.INTERRUPTED, AgentResult.SERVER_STOPPED, Instant.now(clock))
+        checkProgressRepository.deleteAll()
         // 백업에서 되살린 것은 끊긴 횟수를 세지 않는다. 그사이 PR을 열었는지부터 확인한다(RestorationSettler).
         val restored: Boolean = !restorationRepository.isSettled()
         val moved: List<Task> = taskRepository.find(TaskStatus.RUNNING).map { if (restored) taskMover.move(it, TaskStatus.QUEUED) else requeue(it) }

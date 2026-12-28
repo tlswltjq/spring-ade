@@ -37,7 +37,7 @@ flowchart LR
 | 말 | 뜻 | table |
 | --- | --- | --- |
 | 작업(task) | PR 하나로 끝낼 일 | `task` |
-| 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check`. 실행 중에 마지막으로 한 일은 `attempt_activity` |
+| 시도(attempt) | 작업을 위해 agent를 한 번 실행한 것. token과 비용은 여기에 남는다 | `task_attempt`와 `_usage`, `_quota`, `_check`. 실행 중에 마지막으로 한 일은 `attempt_activity`, 서버가 지금 실행하는 검증은 `check_progress`(설정을 확인하는 검증도 여기에 적는다) |
 | 에이전트(agent) | 역할, 실행기, 모델, 도구, 자원, 상한을 묶은 등록 정보. 고치면 새 버전이 생긴다 | `agent`, `agent_version` |
 | PR | 작업이 GitHub에 연 PR과 그 뒤의 일(병합, 닫힘, 사람의 commit). GitHub에서 읽어 적는다 | `pull_request` |
 | 고치기(fix) | 이미 연 PR에서 agent를 다시 실행하는 일. CI가 실패했거나 사람이 댓글로 시켰을 때 고쳐 commit을 더하고, 병합하기 전에 리뷰한다. 작업의 `fix_number`가 0이 아니면 고치는 중이거나 고친 적이 있다 | `task_fix` |

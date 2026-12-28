@@ -314,6 +314,41 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("PR을 열기 전과 리뷰하기 전에 검증하는 동안 몇 번째인지 보인다. 리뷰어가 도는 동안에는 없고, 적지 못해도 검증과 리뷰는 그대로 한다")
+    fun showsCheckProgress() {
+        val project: Project = turnOn()
+        val checks: String = listOf("one", "two").joinToString(prefix = "[", postfix = "]") { """{"paths":["."],"command":"$it","timeLimitSeconds":60,"dependsOn":[]}""" }
+        jdbcClient.sql("update project_revision set checks = ? where project_id = ?").params(checks, project.id.value).update()
+        val seen: MutableList<String> = mutableListOf()
+        fun look(where: String) {
+            val id: TaskId = TaskId(rows("select id from task where status = 'RUNNING'").single())
+            seen += "$where ${getTask.execute(id, viewer).check?.let { "${it.number}/${it.total}" }}"
+        }
+        checkRunner.behavior = { look(it.command); CheckResult(passed = true) }
+        val task: TaskId = open(project, issue = 1)
+        val review: (AgentJob) -> AgentResult = agentRunner.behavior
+        agentRunner.behavior = { look("agent"); review(it) }
+        // 앞의 시도에서 지우지 못하고 남은 것은 보이지 않는다.
+        jdbcClient.sql("insert into check_progress select id, 9, 9, 'left', started_at from task_attempt").update()
+        track()
+        runNextTask.execute()
+
+        assertEquals(listOf("one 1/2", "two 2/2", "one 1/2", "two 2/2", "agent null"), seen)
+        assertEquals("APPROVED", rows("select result from task_fix where task_id = '${task.value}'").single())
+        assertEquals(listOf("0"), rows("select concat(count(*), '') from check_progress where directory <> 'left'"))
+
+        jdbcClient.sql("rename table check_progress to check_progress_gone").update()
+        try {
+            checkRunner.behavior = { CheckResult(passed = true) }
+            agentRunner.behavior = review
+            val other: TaskId = open(project, issue = 2)
+            assertEquals("PR_OPENED", status(other))
+        } finally {
+            jdbcClient.sql("rename table check_progress_gone to check_progress").update()
+        }
+    }
+
+    @Test
     @DisplayName("라이브러리를 받지 못해 끝내지 못한 리뷰는, 다시 맡기라고 하지 않고 할 수 있는 일을 알린다")
     fun explainsUnavailableDownload() {
         val task: TaskId = open(turnOn(), issue = 1)

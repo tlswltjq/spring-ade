@@ -119,4 +119,6 @@ class TaskDetail(
     val retry: RetryPreview? = null,
     // 지금 도는 agent가 마지막으로 한 일. agent가 돌고 있지 않거나 아직 한 일이 없으면 없다.
     val activity: AttemptActivity? = null,
+    // 서버가 지금 실행하는 검증. 검증하고 있지 않으면 없다.
+    val check: CheckProgress? = null,
 )
