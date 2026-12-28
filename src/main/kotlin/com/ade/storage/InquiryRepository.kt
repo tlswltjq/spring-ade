@@ -83,6 +83,11 @@ class InquiryRepository(
         check(updated == 1) { "열려 있지 않은 질문입니다: ${id.label}" }
     }
 
+    // 그사이 답했거나 거뒀으면 고치지 않는다. 답한 사람이 본 것이 남아야 한다.
+    fun refresh(id: InquiryId, content: InquiryContent) {
+        jdbcClient.sql("update inquiry set background = ?, recommended = ?, reason = ? where id = ? and status = 'OPEN'").params(listOf(content.background, content.recommended, content.reason, id.value)).update()
+    }
+
     fun withdraw(ids: List<InquiryId>, closedAt: Instant) {
         if (ids.isEmpty()) return
         jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = :now where id in (:ids) and status = 'OPEN'").param("now", closedAt.toDateTime()).param("ids", ids.map { it.value }).update()

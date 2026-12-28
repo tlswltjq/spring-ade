@@ -80,7 +80,11 @@ class GoalAdvancer(
         if (step is GoalStep.Settle) return perform(goal, repository, step)
         val obstacle: GoalObstacle? = findStanding(goal, step)
         return when {
-            obstacle != null && asked?.isOpen == true -> false
+            obstacle != null && asked?.isOpen == true -> {
+                // 묻는 것은 같고 까닭이나 권하는 것만 달라졌을 수 있다(예: 그사이 자동 병합이 멈췄다). 새로 물으면 앞의 번호로 온 답을 버리게 되어 글만 고친다.
+                (step as? GoalStep.Ask)?.ask?.let { goalQuestions.refresh(goal.id, it) }
+                false
+            }
             obstacle != null && answer != null -> change(goal) { carryOn(it, obstacle, repository) }
             else -> change(goal) { goalDesk.resume(it) }
         }
