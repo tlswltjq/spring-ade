@@ -469,6 +469,7 @@ class GoalPlanTest(
         val stops: List<String> = listOf("중지", "중지해 주세요", "중지 해줘", "이제 그만", "목표를 멈춰 줘", "작업 중지", "중지하십시오", "멈춰라", "종료", "Stop.", "cancel")
         val instructions: List<String> = listOf("중지 버튼을 고친다", "멈춤 버튼", "취소하면 이유를 묻는다", "그만큼만 한다", "종료 화면", "")
         assertEquals(stops, (stops + instructions).filter { GoalObstacle.isStopCommand(it) })
+        assertFalse(GoalObstacle.isStopCommand("이 ".repeat(5_000) + "중지"))
     }
 
     @Test

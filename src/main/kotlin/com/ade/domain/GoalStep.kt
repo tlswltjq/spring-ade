@@ -82,11 +82,13 @@ enum class GoalObstacle(
         fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
 
         // "/ade" 뒤에 쓴 말이 목표를 멈추라는 것뿐인지. 질문의 답보다 넓게 본다. 답에서 "취소해 주세요"는 물은 것을 취소하라는 말일 수 있고, 멈추면 되돌릴 수 없다.
-        fun isStopCommand(text: String): Boolean = text.trim().trimEnd('.', '!', '~').let { it in STOPS || STOP_COMMAND.matches(it) }
+        // 긴 글에서는 정규식이 stack을 다 쓴다. 멈추라고만 한 말은 짧다.
+        fun isStopCommand(text: String): Boolean = text.length <= MAX_STOP_LENGTH && text.trim().trimEnd('.', '!', '~').let { it in STOPS || STOP_COMMAND.matches(it) }
 
         // 더 하라고만 한 답이라 시킨 일은 달라지지 않았다. 조건을 덧붙였으면 달라졌을 수 있다.
         fun isOnlyMore(answer: String?): Boolean = answer in ONLY_MORE
 
+        private const val MAX_STOP_LENGTH = 100
         private val STOPS: Set<String> = setOf(STOP, "멈춘다", "멈춰", "멈춰줘", "멈춰 줘", "그만", "그만해", "그만둬", "중단", "중단해", "취소", "stop", "Stop")
 
         // "중지해 주세요", "이제 그만", "목표를 멈춰 줘"처럼 멈추라고만 한 말.

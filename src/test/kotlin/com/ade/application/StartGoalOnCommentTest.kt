@@ -173,14 +173,14 @@ class StartGoalOnCommentTest(
         post(30, "/ade 중지\n\n---\n_서명_", id = 2)
         submitIssueRequests.execute()
         assertEquals(1, rows("select text from goal_instruction").size)
-        post(30, "/ade 중지해 줘\n다시 생각해 본다", id = 3)
+        post(30, "/ade 중지해 줘\n\n--\n서명", id = 3)
         submitIssueRequests.execute()
         goalCleaner.cleanAll()
 
         assertEquals("STOPPED", goalRepository.find(first.id)?.status?.name)
         assertEquals(emptyList<Int>(), fakes.closed)
         assertEquals(emptyList<String>(), goalRepository.findToClean(Instant.EPOCH).map { it.id.value })
-        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it })
+        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it && "지시로 받지 않았다" !in it })
         assertEquals(1, replies(30).count { "이미 끝났거나 멈춘 목표다. 다시 하려면" in it })
         assertEquals(emptyList<String>(), rows("select id from task"))
         assertNull(goalRepository.findByIssue(project.id, 30))
@@ -194,9 +194,21 @@ class StartGoalOnCommentTest(
         assertEquals(mapOf(30 to true), goalRepository.findCreated(project.id, listOf(30)))
 
         finish(second)
-        post(30, "/ade 하나만 더 고친다", id = 5)
+        // 멈출 목표가 없으면 다음 줄에 적은 것은 맡기는 일이다.
+        post(30, "/ade 취소\n결제 취소 버튼을 만든다", id = 5)
         submitIssueRequests.execute()
-        assertEquals(listOf("하나만 더 고친다"), rows("select instruction from task"))
+        assertEquals(listOf("취소\n결제 취소 버튼을 만든다"), rows("select instruction from task"))
+    }
+
+    @Test
+    @DisplayName("멈추라는 말 다음 줄에 말을 덧붙여도 멈추고, 그것은 지시로 받지 않았다고 알린다")
+    fun stopsWithReason() {
+        val goal: Goal = begin(30)
+        post(30, "/ade 멈춰 줘\n12번만 그만두고 나머지는 계속한다", id = 2)
+        submitIssueRequests.execute()
+
+        assertEquals("STOPPED", goalRepository.find(goal.id)?.status?.name)
+        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it && "다음 줄에 적은 것은 지시로 받지 않았다" in it })
     }
 
     @Test
