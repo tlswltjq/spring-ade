@@ -216,7 +216,7 @@ start() {
     fi
     journalctl -u ade -n 40 --no-pager
     [[ ! -f $PREVIOUS/migrations ]] || cmp -s "$HOME_DIR/server.commit" "$HOME_DIR/server.good" \
-        || echo "새 버전이 아직 켜진 적이 없습니다. sudo ade rollback으로 올리기 전의 버전으로 돌아갑니다." >&2
+        || echo "새 버전이 아직 켜진 적이 없습니다. 로그가 설정이 틀렸다고 하면 sudo ade edit로 고치고 sudo ade restart를 합니다. 아니면 sudo ade rollback으로 올리기 전의 버전으로 돌아갑니다." >&2
     fail "서버가 켜지지 않았습니다. 위의 로그를 봅니다. sudo ade check가 원인을 찾아 줄 때도 있습니다."
 }
 
@@ -224,7 +224,7 @@ register_agent() {
     if curl -fsS -m 10 -o /dev/null "$URL/agents/$AGENT" 2> /dev/null; then
         return
     fi
-    jq -n --arg model "$MODEL" '{model: $model, resources: ["claude-main"], timeLimitMinutes: 30}' \
+    jq -n --arg model "$MODEL" '{model: $model, timeLimitMinutes: 30}' \
         | curl -fsS -m 10 -o /dev/null -X PUT "$URL/agents/$AGENT" -H 'Content-Type: application/json' --data-binary @- \
         || fail "에이전트를 등록하지 못했습니다. sudo ade logs를 봅니다."
     echo "에이전트 $AGENT 를 등록했습니다($MODEL). sudo ade ui의 에이전트 화면에서 고칩니다."

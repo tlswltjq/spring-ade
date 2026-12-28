@@ -8,6 +8,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.testAgent
+import com.ade.testCodex
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -35,14 +36,17 @@ class ConcurrentWorkerTest {
             val context: ConfigurableApplicationContext = SpringApplicationBuilder(AdeApplication::class.java, FakeWorkerConfiguration::class.java).run(
                 "--server.port=0", "--spring.datasource.url=${mysql.jdbcUrl}", "--spring.datasource.username=${mysql.username}",
                 "--spring.datasource.password=${mysql.password}", "--ade.worker.enabled=true", "--ade.worker.interval=10ms", "--ade.worker.concurrency=3",
+                "--ade.resources[0].name=claude-main", "--ade.resources[0].type=claude-subscription", "--ade.resources[0].credential=unused-token",
+                "--ade.resources[1].name=openai-key", "--ade.resources[1].type=openai-api-key", "--ade.resources[1].credential=unused-key",
+                "--ade.resources[1].concurrency=5", "--ade.resources[1].budget-usd=100",
             )
             val interrupted = AtomicInteger()
             context.use {
                 val jdbcClient: JdbcClient = it.getBean(JdbcClient::class.java)
                 val agentRunner: FakeAgentRunner = it.getBean(FakeAgentRunner::class.java)
                 it.getBean(RegisterAgent::class.java).apply {
-                    execute(testAgent(name = "subscription", resource = "claude-main"))
-                    execute(testAgent(name = "api", resource = "anthropic-key"))
+                    execute(testAgent(name = "subscription"))
+                    execute(testCodex(name = "api"))
                 }
 
                 // 함께 실행된 수의 최댓값.
@@ -64,7 +68,7 @@ class ConcurrentWorkerTest {
                 waitUntil { count(jdbcClient, "PR_OPENED") == 30 }
                 assertEquals(3, running.peak("all"))
                 assertEquals(1, running.peak("claude-main"))
-                assertTrue(running.peak("anthropic-key") >= 2)
+                assertTrue(running.peak("openai-key") >= 2)
                 assertEquals(30, agentRunner.ran.distinct().size)
                 assertEquals(30, agentRunner.ran.size)
 

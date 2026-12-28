@@ -34,9 +34,6 @@ class Times(
 
     fun isAhead(at: Instant): Boolean = at > now
 
-    // 예: 2027-01-31
-    fun date(at: Instant): String = at.atZone(ZoneId.systemDefault()).toLocalDate().toString()
-
     // 시작한 때부터 끝난 때까지. 아직 끝나지 않았으면 지금까지다.
     fun took(startedAt: Instant, finishedAt: Instant?): String {
         val duration: Duration = Duration.between(startedAt, finishedAt ?: now)

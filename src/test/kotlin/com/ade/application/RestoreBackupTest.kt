@@ -64,7 +64,7 @@ class RestoreBackupTest(
         pullRequests.reset()
         comments.reset()
         ciRuns.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     // 되살린 기록이 남으면 같은 DB를 쓰는 다른 테스트의 댓글이 모두 되살리기 전의 것이 된다.

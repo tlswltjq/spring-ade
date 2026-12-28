@@ -6,8 +6,6 @@ import com.ade.application.RegisterAgent
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.RegisteredAgent
-import com.ade.domain.ResourceSelection
-import com.ade.domain.SelectionMode
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
@@ -41,9 +39,6 @@ class AgentRequest(
     val model: String?,
     val role: String?,
     val allowedTools: List<String>?,
-    val selection: SelectionMode?,
-    // 자원의 이름.
-    val resources: List<String>?,
     val timeLimitMinutes: Long?,
     val budgetUsd: BigDecimal?,
     // 자원을 지금 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름.
@@ -57,7 +52,6 @@ class AgentRequest(
             model = requireNotNull(model) { "모델을 적지 않았습니다." },
             role = role,
             allowedTools = allowedTools ?: executor.defaultTools,
-            selection = ResourceSelection(selection ?: SelectionMode.FIXED, resources.orEmpty()),
             timeLimit = timeLimitMinutes?.let { Duration.ofMinutes(it) } ?: DEFAULT_TIME_LIMIT,
             budgetUsd = budgetUsd ?: DEFAULT_BUDGET,
             fallback = fallback,
@@ -82,8 +76,6 @@ class AgentResponse(
     val model: String,
     val role: String?,
     val allowedTools: List<String>,
-    val selection: String,
-    val resources: List<String>,
     val timeLimitMinutes: Long,
     val budgetUsd: BigDecimal,
     val fallback: String?,
@@ -98,8 +90,6 @@ class AgentResponse(
                 model = model,
                 role = role,
                 allowedTools = allowedTools,
-                selection = selection.mode.name,
-                resources = selection.resources,
                 timeLimitMinutes = timeLimit.toMinutes(),
                 budgetUsd = budgetUsd,
                 fallback = fallback,

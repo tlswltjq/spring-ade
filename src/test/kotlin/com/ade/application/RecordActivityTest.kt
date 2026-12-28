@@ -6,6 +6,7 @@ import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.WithoutSubscription
 import com.ade.domain.ActionKind
 import com.ade.domain.AgentAction
 import com.ade.domain.AgentJob
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -47,6 +49,7 @@ import tools.jackson.databind.json.JsonMapper
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+@ExtendWith(WithoutSubscription::class)
 class RecordActivityTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val registerAgent: RegisterAgent,
@@ -63,7 +66,7 @@ class RecordActivityTest(
     fun clean() {
         listOf("attempt_activity", "task_attempt_usage", "task_attempt_quota", "task_attempt_check", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        registerAgent.execute(testAgent())
         agentRunner.reset()
         pullRequests.reset()
         checkRunner.reset()

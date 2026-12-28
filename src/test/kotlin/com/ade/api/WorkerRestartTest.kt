@@ -30,7 +30,7 @@ class WorkerRestartTest {
             mysql.start()
             val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
             // worker를 끈 서버가 table을 만들고 꺼진다. 실행하다 멈춘 흔적은 직접 넣는다.
-            start(mysql).use { it.getBean(RegisterAgent::class.java).execute(testAgent(resource = "claude-main")) }
+            start(mysql).use { it.getBean(RegisterAgent::class.java).execute(testAgent()) }
             jdbcClient.sql(
                 """
                 insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values

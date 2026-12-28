@@ -4,6 +4,7 @@ import com.ade.FakeModelConversations
 import com.ade.FakeRepositorySnapshots
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
+import com.ade.WithoutSubscription
 import com.ade.cutConnections
 import com.ade.domain.AnalysisId
 import com.ade.domain.AnalysisNotCancelableException
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
@@ -51,6 +53,7 @@ import org.testcontainers.mysql.MySQLContainer
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+@ExtendWith(WithoutSubscription::class)
 class RunNextAnalysisTest(
     @param:Autowired private val submitAnalysis: SubmitAnalysis,
     @param:Autowired private val getAnalysis: GetAnalysis,
@@ -76,7 +79,7 @@ class RunNextAnalysisTest(
         model.reset()
         snapshots.reset()
         registerAgent.execute(testAnalyst())
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        registerAgent.execute(testAgent())
     }
 
     @Test
@@ -374,7 +377,7 @@ class RunNextAnalysisTest(
         val fine: AnalysisId = submit(3)
         jdbcClient.sql("update analysis set repo = 'octo/gone' where id = ?").param(gone.value).update()
         registerAgent.execute(testAnalyst(name = "broken"))
-        jdbcClient.sql("update agent_version set resources = '[\"none\"]' where agent_name = 'broken'").update()
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'broken'").update()
         jdbcClient.sql("update analysis set agent_name = 'broken' where id = ?").param(broken.value).update()
         model.replies += reply("submit_plan", PLAN)
 

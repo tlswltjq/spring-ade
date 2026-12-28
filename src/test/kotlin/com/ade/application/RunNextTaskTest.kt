@@ -10,9 +10,9 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.cutConnections
 import com.ade.domain.AgentAssignment
-import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.domain.CancelSignal
@@ -26,8 +26,6 @@ import com.ade.domain.QuotaUsage
 import com.ade.domain.Recovery
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceCredentials
-import com.ade.domain.ResourceSelection
-import com.ade.domain.SelectionMode
 import com.ade.domain.Task
 import com.ade.domain.TaskClaimer
 import com.ade.domain.TaskId
@@ -42,6 +40,8 @@ import com.ade.storage.ClaudeCliAgentRunner
 import com.ade.storage.LocalLauncher
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
+import com.ade.testCodex
+import com.ade.without
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.sql.SQLNonTransientConnectionException
@@ -92,6 +92,7 @@ class RunNextTaskTest(
     @param:Autowired private val recoverAbandonedTasks: RecoverAbandonedTasks,
     @param:Autowired private val cancelSignals: CancelSignals,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val agentResources: AgentResources,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val taskClaimer: TaskClaimer,
     @param:Autowired private val taskRepository: TaskRepository,
@@ -125,7 +126,7 @@ class RunNextTaskTest(
         listOf("issue_request", "reply", "pull_request", "task_fix").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("delete from task_prior").update()
         jdbcClient.sql("delete from task").update()
-        agentVersion = registerAgent.execute(testAgent(resource = "claude-main")).version
+        agentVersion = registerAgent.execute(testAgent()).version
         agentRunner.reset()
         pullRequests.reset()
         issueReader.association = "OWNER"
@@ -164,10 +165,8 @@ class RunNextTaskTest(
     @Test
     @DisplayName("작업에 적은 에이전트의 마지막 버전으로 실행하고, 시도에 버전을 남긴다. 실행할 수 없는 에이전트면 FAILED로 끝내고 다음 작업을 한다")
     fun runsWithAgentOfTask() {
-        registerAgent.execute(testAgent(name = "other", model = "first", resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "gone", resource = "claude-main"))
-        // 등록한 뒤에 자원의 설정이 빠졌다.
-        jdbcClient.sql("""update agent_version set resources = '["removed"]' where agent_name = 'gone'""").update()
+        registerAgent.execute(testAgent(name = "other", model = "first"))
+        registerAgent.execute(testCodex(name = "gone"))
         listOf("other", "gone", "other").forEachIndexed { index, agent ->
             insertTask("tsk_$index", issue = index + 1, waitedSeconds = 10 - index)
             jdbcClient.sql("update task set agent_name = ? where id = ?").params(agent, "tsk_$index").update()
@@ -179,8 +178,9 @@ class RunNextTaskTest(
             AgentResult(AgentOutcome.SUCCEEDED)
         }
         runNextTask.execute()
-        val second: Int = registerAgent.execute(testAgent(name = "other", model = "second-${System.nanoTime()}", resource = "claude-main")).version
-        repeat(2) { runNextTask.execute() }
+        val second: Int = registerAgent.execute(testAgent(name = "other", model = "second-${System.nanoTime()}")).version
+        // 등록한 뒤에 자원의 설정이 빠졌다.
+        agentResources.without("openai-key") { repeat(2) { runNextTask.execute() } }
 
         assertEquals("first", models.first())
         assertEquals(2, models.size)
@@ -198,7 +198,7 @@ class RunNextTaskTest(
         assertFalse(runNextTask.execute())
         assertEquals("QUEUED|-|-", task("tsk_1"))
 
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         assertTrue(runNextTask.execute())
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
     }
@@ -240,46 +240,28 @@ class RunNextTaskTest(
     }
 
     @Test
-    @DisplayName("한도에 걸린 작업은 다시 맡기지 않아도 다른 자원에서 처음부터 실행한다")
-    fun movesToAnotherResourceAfterLimit() {
-        registerAgent.execute(testAgent(name = "ordered", selection = ResourceSelection(SelectionMode.ORDERED, listOf("claude-main", "anthropic-key"))))
-        insertTask("tsk_1")
-        jdbcClient.sql("update task set agent_name = 'ordered'").update()
-        agentRunner.behavior = { limited(resetsAt = Instant.now().plusSeconds(3600)) }
-
-        runNextTask.execute()
-
-        assertEquals("QUEUED|-|-", task("tsk_1"))
-        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_1"))
-        assertEquals(emptySet<String>(), workspaceManager.remaining)
-
-        agentRunner.reset()
-        runNextTask.execute()
-
-        assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
-        assertEquals(listOf("claude-main", "anthropic-key"), rows("select resource_name from task_attempt order by attempt_number"))
-    }
-
-    @Test
-    @DisplayName("쓸 자원이 하나도 없으면 다음 에이전트(fallback)가 처음부터 이어 맡고, 한도가 풀리면 다음 작업은 다시 원래 에이전트가 맡는다")
+    @DisplayName("자원을 쓸 수 없으면 다음 에이전트(fallback)가 처음부터 이어 맡고, 한도가 풀리면 다음 작업은 다시 원래 에이전트가 맡는다")
     fun handsOverToFallback() {
-        registerAgent.execute(testAgent(name = "codex", model = "gpt-6.2-sol", resource = "openai-key", executor = AgentExecutor.CODEX_CLI))
-        registerAgent.execute(testAgent(name = "claude", resource = "claude-main", fallback = "codex"))
+        registerAgent.execute(testCodex())
+        registerAgent.execute(testAgent(name = "claude", fallback = "codex"))
         listOf("tsk_1", "tsk_2", "tsk_3").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
         jdbcClient.sql("update task set agent_name = 'claude'").update()
         agentRunner.behavior = { limited(resetsAt = Instant.now().plusSeconds(3600)) }
         runNextTask.execute()
+        assertEquals("QUEUED|-|-", task("tsk_1"))
+        assertEquals("1|LIMIT_EXCEEDED|한도|-", attempt("tsk_1"))
+        assertEquals(emptySet<String>(), workspaceManager.remaining)
         agentRunner.reset()
 
         runNextTask.execute()
 
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
         assertEquals(
-            listOf("claude 1 CLAUDE_CLI claude-main", "codex 1 CODEX_CLI openai-key"),
-            rows("select concat_ws(' ', agent_name, agent_version, executor, resource_name) from task_attempt order by attempt_number"),
+            listOf("claude 1 CLAUDE_CLI claude-main LIMIT_EXCEEDED", "codex 1 CODEX_CLI openai-key SUCCEEDED"),
+            rows("select concat_ws(' ', agent_name, agent_version, executor, resource_name, status) from task_attempt order by attempt_number"),
         )
         assertEquals(
-            "앞의 에이전트가 실행할 수 없어 이어 맡았습니다. claude(claude-main: 사용 한도에 걸려 초기화를 기다립니다). 에이전트에 적은 자원입니다.",
+            "앞의 에이전트가 실행할 수 없어 이어 맡았습니다. claude(claude-main: 사용 한도에 걸려 초기화를 기다립니다).",
             rows("select resource_reason from task_attempt where attempt_number = 2").single(),
         )
 
@@ -301,28 +283,28 @@ class RunNextTaskTest(
     @Test
     @DisplayName("자원의 설정이 바뀌어 실행할 수 없는 에이전트는 건너뛰고 다음 에이전트가 맡는다. 둘 다 그러면 FAILED로 끝낸다. 돌고 도는 연결이 있어도 멈추지 않는다")
     fun skipsBrokenAgent() {
-        registerAgent.execute(testAgent(name = "second", resource = "anthropic-key"))
-        registerAgent.execute(testAgent(name = "first", resource = "claude-main", fallback = "second"))
-        fun breakAgent(name: String) = jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = ?").param(name).update()
-        jdbcClient.sql("update agent_version set fallback = 'first' where agent_name = 'second'").update()
+        registerAgent.execute(testCodex())
+        registerAgent.execute(testAgent(name = "first", fallback = "codex"))
+        jdbcClient.sql("update agent_version set fallback = 'first' where agent_name = 'codex'").update()
         listOf("tsk_1", "tsk_2").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
         jdbcClient.sql("update task set agent_name = 'first'").update()
 
-        breakAgent("first")
-        runNextTask.execute()
+        agentResources.without("claude-main", "anthropic-key") { runNextTask.execute() }
         assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_1"))
-        assertEquals(listOf("second anthropic-key"), rows("select concat_ws(' ', agent_name, resource_name) from task_attempt"))
+        assertEquals(
+            listOf("codex openai-key 앞의 에이전트가 실행할 수 없어 이어 맡았습니다. first(자원의 설정이 바뀌어 실행할 수 없습니다)."),
+            rows("select concat_ws(' ', agent_name, resource_name, resource_reason) from task_attempt"),
+        )
 
-        breakAgent("second")
-        runNextTask.execute()
-        assertEquals("FAILED|에이전트(first, second)가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_2"))
+        agentResources.without("claude-main", "anthropic-key", "openai-key") { runNextTask.execute() }
+        assertEquals("FAILED|에이전트(first, codex)가 쓰는 자원의 설정이 바뀌어 실행할 수 없습니다. 자원의 설정(ade.resources)을 확인해 주세요.|-", task("tsk_2"))
         jdbcClient.sql("update agent_version set fallback = null").update()
     }
 
     @Test
-    @DisplayName("다른 자원이 없으면 초기화될 때까지 기다렸다가 실행한다. 시각을 모르면 한 시간이다. 그동안 다른 자원을 쓰는 뒤의 작업은 먼저 실행한다")
+    @DisplayName("구독이 한도에 걸리면 API key가 있어도 초기화될 때까지 기다렸다가 실행한다. 시각을 모르면 한 시간이다. 그동안 다른 자원을 쓰는 뒤의 작업은 먼저 실행한다")
     fun waitsForResetAfterLimit() {
-        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        registerAgent.execute(testCodex())
         for (resetsAt: Instant? in listOf(Instant.now().plusSeconds(7200), null)) {
             val id = "tsk_$resetsAt".take(36)
             insertTask(id, waitedSeconds = 1)
@@ -335,7 +317,7 @@ class RunNextTaskTest(
             assertEquals("claude-main LIMIT", "${waiting.resource.name} ${waiting.reason}")
             assertEquals(if (resetsAt == null) 60L else 120L, Duration.between(Instant.now(), waiting.until).plusSeconds(30).toMinutes())
             insertTask("tsk_later", issue = 2)
-            jdbcClient.sql("update task set agent_name = 'api' where id = 'tsk_later'").update()
+            jdbcClient.sql("update task set agent_name = 'codex' where id = 'tsk_later'").update()
             runNextTask.execute()
             assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task("tsk_later"))
             assertEquals("QUEUED|-|-", task(id))
@@ -346,7 +328,7 @@ class RunNextTaskTest(
             runNextTask.execute()
             assertEquals("PR_OPENED|-|${FakePullRequests.PR_URL}", task(id))
             clean()
-            registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+            registerAgent.execute(testCodex())
         }
     }
 
@@ -730,9 +712,9 @@ class RunNextTaskTest(
     @Test
     @DisplayName("자원이 없는 에이전트의 작업은 기다리게 두고 뒤의 작업을 먼저 꺼낸다. agent가 이미 끝난 작업은 자원이 없어도 꺼낸다")
     fun skipsTaskWithoutResource() {
-        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
+        registerAgent.execute(testCodex())
         listOf("tsk_1", "tsk_2", "tsk_3", "tsk_4").forEachIndexed { index, id -> insertTask(id, issue = index + 1, waitedSeconds = 10 - index) }
-        jdbcClient.sql("update task set agent_name = 'api' where id = 'tsk_3'").update()
+        jdbcClient.sql("update task set agent_name = 'codex' where id = 'tsk_3'").update()
         insertAttempt("att_4", "tsk_4", number = 1, status = "SUCCEEDED")
         workspaceManager.remaining += "tsk_4"
 
@@ -744,18 +726,18 @@ class RunNextTaskTest(
     @Test
     @DisplayName("기다리는 이유는 실제로 꺼낼 때처럼 작업에 남은 금액까지 줄인 상한으로 본다. 에이전트의 상한이 커도 바로 실행되는 작업을 예산이 모자라다고 하지 않는다")
     fun tellsWaitWithReducedBudget() {
-        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key", budgetUsd = BigDecimal(20)))
+        registerAgent.execute(testCodex(budgetUsd = BigDecimal(20)))
         listOf("tsk_0" to "FAILED", "tsk_1" to "QUEUED").forEachIndexed { index, (id, status) -> insertTask(id, issue = index + 1, status = status) }
-        jdbcClient.sql("update task set agent_name = 'api'").update()
+        jdbcClient.sql("update task set agent_name = 'codex'").update()
         insertAttempt("att_0", "tsk_0", number = 1, status = "FAILED")
-        fun charge(usd: String) = jdbcClient.sql("update task_attempt set resource_name = 'anthropic-key', charged_usd = ? where id = 'att_0'").param(BigDecimal(usd)).update()
+        fun charge(usd: String) = jdbcClient.sql("update task_attempt set resource_name = 'openai-key', charged_usd = ? where id = 'att_0'").param(BigDecimal(usd)).update()
         fun wait(): String? = getTask.execute(TaskId("tsk_1")).wait?.resources?.joinToString { "${it.resource.name} ${it.reason}" }
 
         // 예산은 100달러다. 작업의 상한이 5달러라 6달러만 예약한다.
         charge("80")
         assertNull(wait())
         charge("95")
-        assertEquals("anthropic-key BUDGET", wait())
+        assertEquals("openai-key BUDGET", wait())
         assertNull(taskClaimer.claim())
 
         // 앞에서 3달러를 써 2달러만 더 쓴다.
@@ -768,13 +750,13 @@ class RunNextTaskTest(
     @Test
     @DisplayName("등록한 뒤에 자원의 예산이 에이전트의 상한보다 작아져도, 줄인 상한으로 쓸 수 있는 자원이면 그 자원이 비기를 기다린다고 말한다")
     fun tellsWaitOfSmallResource() {
-        registerAgent.execute(testAgent(name = "api", resource = "anthropic-key"))
-        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'api'").update()
+        registerAgent.execute(testCodex())
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'codex'").update()
         insertTask("tsk_0", issue = 1, status = "FAILED")
         insertTask("tsk_1", issue = 2)
-        jdbcClient.sql("update task set agent_name = 'api'").update()
+        jdbcClient.sql("update task set agent_name = 'codex'").update()
         insertAttempt("att_0", "tsk_0", number = 1, status = "FAILED")
-        jdbcClient.sql("update task_attempt set resource_name = 'anthropic-key', charged_usd = 95").update()
+        jdbcClient.sql("update task_attempt set resource_name = 'openai-key', charged_usd = 95").update()
 
         assertEquals(listOf("BUDGET"), getTask.execute(TaskId("tsk_1")).wait?.resources?.map { it.reason.name })
         assertNull(taskClaimer.claim())

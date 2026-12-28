@@ -39,7 +39,7 @@ class SubmitFromRepositoriesTest(
     fun continuesWithOthers() {
         listOf("issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         comments.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         submitIssueRequests.execute()
         // 앞의 저장소를 읽지 못한다.
         comments.broken += "octo/first"

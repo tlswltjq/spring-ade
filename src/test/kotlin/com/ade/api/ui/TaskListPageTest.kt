@@ -38,7 +38,7 @@ class TaskListPageTest(
     @DisplayName("작업과 PR의 상태를 함께 보고 저장소마다 단계별로 센다")
     fun countsByStage() {
         // 맡을 에이전트가 없으면 기다리는 작업도 내 차례다.
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         insert(1, "QUEUED")
         insert(2, "RUNNING")
         insert(3, "PUSHED")
@@ -109,7 +109,7 @@ class TaskListPageTest(
         insert(4, "QUEUED", after = 3)
         insert(5, "FAILED", failureReason = "검증 실패: <b>auth</b>\n출력")
         insert(6, "RUNNING", pullRequest = "OPEN", fixNumber = 1)
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         jdbcClient.sql("update task set instruction = '\n  첫 줄\n둘째 줄', scope = 'auth', agent_name = 'kotlin-backend' where issue_number = 5").update()
 
         val page: Page = client.get("/ui/tasks")

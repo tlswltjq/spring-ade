@@ -23,7 +23,7 @@ class LoadData(
             insert into task_attempt (id, task_id, attempt_number, status, agent_name, agent_version, executor, model, resource_name, resource_reason, billing,
                                       started_at, finished_at, final_response, usage_complete, reserved_usd, charged_usd)
             select concat('att_', md5(n)), concat('tsk_', md5(n)), 1, 'SUCCEEDED', if(n % 10 < 7, 'subscription', 'api'), 1, 'CLAUDE_CLI', 'some-model',
-                   if(n % 10 < 7, '${LoadRun.SUBSCRIPTION}', '${LoadRun.API_KEY}'), '에이전트에 적은 자원입니다.', if(n % 10 < 7, 'SUBSCRIPTION', 'API_KEY'),
+                   if(n % 10 < 7, '${LoadRun.SUBSCRIPTION}', '${LoadRun.API_KEY}'), null, if(n % 10 < 7, 'SUBSCRIPTION', 'API_KEY'),
                    ${ago(size.history)}, ${ago(size.history)} + interval 10 minute, repeat('응답 ', 300), true, if(n % 10 < 7, null, 1.2), if(n % 10 < 7, null, 0.5)
               from (${numbers(size.history)}) numbers
             """,

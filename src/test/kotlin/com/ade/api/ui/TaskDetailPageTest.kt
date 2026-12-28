@@ -36,7 +36,7 @@ class TaskDetailPageTest(
     fun clean() {
         listOf("check_progress", "attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title")
             .forEach { jdbcClient.sql("delete from $it").update() }
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @Test
@@ -209,7 +209,7 @@ class TaskDetailPageTest(
         attempt("att_1", 1, "RUNNING", task = "tsk_3")
         assertEquals("claude-main: 동시에 실행할 수 있는 만큼 실행 중입니다.", client.get("/ui/tasks/tsk_1").line("claude-main"))
 
-        registerAgent.execute(testAgent(resource = "claude-main", name = "other"))
+        registerAgent.execute(testAgent(name = "other"))
         val running: Page = client.get("/ui/tasks/tsk_3")
         assertEquals("에이전트가 이슈를 풀고 있습니다", running.line("에이전트가"))
         assertFalse("기다립니다" in running.text || "claude-main: " in running.text, running.text)

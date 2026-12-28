@@ -140,7 +140,7 @@ class ProjectWorkTest(
         workspaceManager.reset()
         pullRequests.reset()
         comments.reset()
-        listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it)) }
         registerAgent.execute(testAnalyst())
     }
 

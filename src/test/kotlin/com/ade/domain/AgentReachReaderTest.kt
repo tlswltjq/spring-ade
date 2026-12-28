@@ -98,8 +98,8 @@ class AgentReachReaderTest(
     }
 
     private fun registerAll() {
-        listOf("kotlin-backend", "reviewer", "spare", GoalPlannerRegistrar.PLANNER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
-        registerAgent.execute(testAgent(name = "special", resource = "claude-main", fallback = "kotlin-backend"))
+        listOf("kotlin-backend", "reviewer", "spare", GoalPlannerRegistrar.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
+        registerAgent.execute(testAgent(name = "special", fallback = "kotlin-backend"))
         registerAgent.execute(testAnalyst())
     }
 

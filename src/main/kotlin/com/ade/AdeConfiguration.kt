@@ -36,9 +36,10 @@ import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
-import java.time.Instant
-import java.time.ZoneId
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -47,6 +48,8 @@ import org.springframework.context.annotation.Configuration
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AdeProperties::class)
 class AdeConfiguration {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     @Bean
     fun adeMode(properties: AdeProperties): AdeMode = properties.mode
 
@@ -107,12 +110,14 @@ class AdeConfiguration {
 
     @Bean
     fun agentResources(properties: AdeProperties): AgentResources =
-        AgentResources(
-            properties.resources.map {
-                val expiresAt: Instant? = it.lastDay?.plusDays(1)?.atStartOfDay(ZoneId.systemDefault())?.toInstant()
-                AgentResource(it.name, it.type, it.concurrency, expiresAt, it.budgetUsd, it.maxUtilization)
-            },
-        )
+        AgentResources(properties.resources.map { AgentResource(it.name, it.type, it.concurrency, it.budgetUsd, it.maxUtilization) })
+
+    // 자원의 설정이 맞지 않으면 DB의 모양을 바꾸기 전에 멈춘다. 새 버전이 전에 받던 설정을 받지 않아도, 설정만 고쳐 다시 켜면 된다.
+    @Bean
+    fun checkResourcesFirst(properties: AdeProperties, resources: AgentResources, credentials: ResourceCredentials): FlywayConfigurationCustomizer {
+        properties.resources.filter { it.lastDay != null }.forEach { log.warn("자원 {}의 last-day는 더는 보지 않는다. {} 뒤에도 쓴다. 쓰지 않으려면 설정에서 자원을 지운다.", it.name, it.lastDay) }
+        return FlywayConfigurationCustomizer { }
+    }
 
     @Bean
     fun resourceCredentials(properties: AdeProperties): ResourceCredentials =

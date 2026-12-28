@@ -103,7 +103,7 @@ class ProjectApiTest(
 
         // 밖에서 연 PR을 맡을지는 따로 정하고, version은 그대로다. 리뷰할 에이전트가 비어 있으면 채운다.
         fun outside(body: String): MockHttpServletResponse = send(HttpMethod.PUT, "$url/outside", body)
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         assertEquals("200 6 REVIEW merge-reviewer", outside("""{"outside":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["outside"].asString()} ${read(it)["reviewer"].asString()}" })
         assertEquals("REVIEW", read(get(url))["outside"].asString())
         // 병합까지 맡기며 최종 결정권자를 정한다. 적지 않으면 그대로고, 비우면 기본이다.

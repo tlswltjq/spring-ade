@@ -4,8 +4,8 @@ import com.ade.FakeProjectScreens
 import com.ade.MySqlTestConfiguration
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.WithoutSubscription
 import com.ade.application.RegisterAgent
-import com.ade.domain.AgentReader
 import com.ade.domain.AgentResources
 import com.ade.domain.AgentRuntime
 import com.ade.domain.AgentWork
@@ -27,29 +27,26 @@ import com.ade.domain.ProjectVerification
 import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
-import com.ade.domain.ResourceReader
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SettingsSuggestion
-import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.UserId
 import com.ade.domain.VerificationId
 import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
 import com.ade.domain.WorkObstacle
 import com.ade.domain.WorkReadinessReader
+import com.ade.storage.ProjectAuditRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
-import com.ade.storage.ProjectAuditRepository
-import com.ade.storage.ProjectRepository
+import com.ade.testCodex
 import com.ade.testIssue
+import com.ade.without
 import java.math.BigDecimal
 import java.net.URI
 import java.net.http.HttpRequest
-import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -58,6 +55,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -100,7 +98,7 @@ class ProjectPageTest(
     fun listsProjects() {
         assertTrue("저장소 가져오기" in client.get("/ui/projects").text)
         // 맡을 에이전트가 없으면 기다리는 작업이 내 차례다.
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val ready: Project = projects.create(viewer)
         projects.insertTask(ready, "QUEUED")
         projects.insertTask(ready, "FAILED", issue = 2)
@@ -151,7 +149,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("에이전트의 화면에는 내 작업 공간의 프로젝트만 쓰는 곳으로 보인다. 남의 것은 이름도, 기다리는 작업의 수도 없다")
     fun showsOwnProjectsOnAgents() {
-        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "kotlin-backend"))
         val shop: Project = projects.create(viewer, name = "octo/shop")
         projects.insertTask(shop, "QUEUED")
         val pages: List<String> = listOf("/ui/agents", "/ui/agents/kotlin-backend", "/ui/agents/kotlin-backend/edit")
@@ -172,7 +170,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("작업의 화면에는 프로젝트의 이름과 링크가 줄마다 있고, 저장소의 목록은 메뉴와 겹쳐 뺀다. 프로젝트가 아닌 저장소는 이름만 보인다")
     fun marksProjectsOnTasks() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val shop: Project = projects.create(viewer, name = "octo/shop")
         val task: String = projects.insertTask(shop, "QUEUED", issue = 7)
         jdbcClient.sql(
@@ -196,7 +194,7 @@ class ProjectPageTest(
     fun showsOngoingTasks() {
         val shop: Project = projects.create(viewer, name = "octo/shop")
         val blog: Project = projects.create(viewer, name = "octo/blog")
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         assertTrue("끝나지 않은 작업이 없습니다." in client.get("/ui/projects").text)
         projects.insertTask(shop, "QUEUED", issue = 1)
         val running: String = projects.insertTask(blog, "RUNNING", issue = 2)
@@ -238,7 +236,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("할 일은 오래 기다린 다섯 개까지 보여 주고 나머지는 할 일의 화면으로 잇는다. 기다리는 작업이 많아도 도는 작업이 밀려나지 않는다")
     fun limitsOngoingTasks() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val project: Project = projects.create(viewer)
         repeat(5) { projects.insertTask(project, "FAILED", issue = it + 1) }
         projects.insertTask(project, "RUNNING", issue = 20)
@@ -276,7 +274,7 @@ class ProjectPageTest(
         // 에이전트가 없으면 맡길 수 없다.
         val ready: Project = projects.create(viewer)
         assertEquals("/ui/agents/new", client.get("/ui/projects").href("start"))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         assertEquals("/ui/projects/${ready.id.value}/issues", client.get("/ui/projects").href("start"))
 
         // 접근을 잃은 것은 할 일이다.
@@ -318,7 +316,7 @@ class ProjectPageTest(
             return client.get("/ui/projects/${project.id.value}").also { assertEquals(200, it.response.statusCode()) }.lines.let { lines -> lines[lines.indexOf("다음 단계") + 1] }
         }
         assertEquals("작업을 맡을 수 있는 에이전트가 없습니다.", step(ProjectState.READY).substringBefore(" 에이전트 추가"))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         // 분석을 할 수 없으면 작업만 말하고, 그 이유와 갈 곳을 함께 적는다. 따로 한 줄을 두지 않는다.
         assertEquals("이슈를 골라 작업을 맡깁니다. 분석을 맡을 수 있는 에이전트가 없습니다. 에이전트 추가", step(ProjectState.READY))
         registerAgent.execute(testAnalyst())
@@ -500,15 +498,16 @@ class ProjectPageTest(
 
     @Test
     @DisplayName("분석을 할 수 없는 이유와 갈 곳을 첫 화면, 이슈의 화면, 분석의 목록이 똑같이 말한다. 할 수 있는데 이력이 없으면 이슈를 고르게 한다")
-    fun explainsAnalysisReadiness() {
+    fun explainsAnalysisReadiness(@Autowired agentResources: AgentResources) {
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}"
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         fun issue(): Page = client.get("$base/issues/1")
         fun step(): String = client.get(base).line("이슈를 골라")
         fun fact(): String = client.get(base).line("분석 에이전트")
-        fun lose(agent: String) = jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = ?").param(agent).update()
+        // 등록한 뒤에 자원의 예산(100달러)이 한 번 실행할 만큼도 안 되게 됐다.
+        fun lose(agent: String) = jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = ?").param(agent).update()
         fun assertReason(reason: String, link: String) {
             assertTrue("이슈를 골라 작업을 맡깁니다. $reason" in step(), step())
             val lists: List<Page> = listOf("/ui/analyses", "/ui/analyses?project=${project.id.value}").map { client.get(it) }
@@ -537,19 +536,21 @@ class ProjectPageTest(
         assertEquals("이슈를 골라 작업이나 분석을 맡깁니다.", step())
         assertFalse("id=\"analysis-agent-hint\"" in issue().html)
 
-        // 기본 분석 에이전트만 자원을 잃었다. 골라 두지 않고 그렇다고 적는다.
+        // 기본 분석 에이전트만 맡지 못한다. 골라 두지 않고 그렇다고 적는다.
         lose("analyst")
         val stuck: Page = issue()
-        assertTrue("analyst (기본, 자원 없음)" in stuck.text && "댓글로 시킨 것은 실행할 수 없습니다." in stuck.text, stuck.text)
+        assertTrue("analyst (기본, 예산 부족)" in stuck.text && "댓글로 시킨 것은 실행할 수 없습니다." in stuck.text, stuck.text)
         assertEquals("", PageForm(stuck, "analysis-submit").fields["agent"])
-        assertEquals("분석 에이전트 analyst 자원 없음", fact())
+        assertEquals("분석 에이전트 analyst 예산 부족", fact())
+        agentResources.without("anthropic-key") { assertEquals("분석 에이전트 analyst 자원 없음", fact()) }
         // 맡을 수 없는 이슈에서는 에이전트를 고르라고 하지 않는다.
         fake.issues.issues[project.repository.name] = listOf(testIssue(1, association = "NONE"))
         issue().let { assertTrue("권한이 없는 사람이 쓴 이슈라" in it.text && "여기에서는 에이전트를 골라" !in it.text, it.text) }
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         assertEquals(null, stuck.lines.find { "맡을 수 있는 에이전트가 없습니다." in it })
         lose("another")
-        assertReason("분석을 맡을 에이전트가 쓸 자원이 없습니다.", "/ui/agents")
+        assertReason("분석을 맡을 에이전트가 쓸 자원의 남은 예산이 한 번 실행할 만큼 안 됩니다.", "/ui/agents")
+        agentResources.without("anthropic-key") { assertReason("분석을 맡을 에이전트가 쓸 자원이 없습니다.", "/ui/agents") }
         assertTrue(PageForm(issue(), "analysis-submit").isDisabled)
 
         // 프로젝트가 멈췄으면 그 이유가 먼저다.
@@ -573,45 +574,42 @@ class ProjectPageTest(
 
     @Test
     @DisplayName("기본 에이전트가 자원을 잃어도 이어 맡을 에이전트가 있으면 그대로 맡긴다. 없으면 실행할 수 없다고 적는다")
-    fun marksStuckTaskAgent() {
-        registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
-        registerAgent.execute(testAgent(resource = "claude-main", fallback = "other"))
-        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'kotlin-backend'").update()
+    fun marksStuckTaskAgent(@Autowired agentResources: AgentResources) {
+        registerAgent.execute(testCodex(name = "other"))
+        registerAgent.execute(testAgent(fallback = "other"))
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         fun agent(): String? = PageForm(client.get("/ui/projects/${project.id.value}/issues/1"), "task-submit").fields["agent"]
         fun list(): Page = client.get("/ui/projects/${project.id.value}/issues")
-        assertEquals("kotlin-backend", agent())
-        assertTrue("id=\"submit-1\"" in list().html)
+        agentResources.without("claude-main", "anthropic-key") {
+            assertEquals("kotlin-backend", agent())
+            assertTrue("id=\"submit-1\"" in list().html)
 
-        jdbcClient.sql("update agent_version set fallback = null where agent_name = 'kotlin-backend'").update()
-        assertEquals("", agent())
-        assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 이슈의 /ade 댓글로 시킨 것은 실행할 수 없습니다." in client.get("/ui/projects/${project.id.value}").text)
-        // 이슈의 목록에서도 바로 맡기지 않는다. 까닭은 다른 화면과 같다.
-        assertFalse("id=\"submit-1\"" in list().html)
-        assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다." in list().text, list().text)
+            jdbcClient.sql("update agent_version set fallback = null where agent_name = 'kotlin-backend'").update()
+            assertEquals("", agent())
+            assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 이슈의 /ade 댓글로 시킨 것은 실행할 수 없습니다." in client.get("/ui/projects/${project.id.value}").text)
+            // 이슈의 목록에서도 바로 맡기지 않는다. 까닭은 다른 화면과 같다.
+            assertFalse("id=\"submit-1\"" in list().html)
+            assertTrue("기본 에이전트(kotlin-backend)가 쓸 자원이 없어 여기에서 바로 맡길 수 없습니다. 이슈를 열어 에이전트를 고릅니다." in list().text, list().text)
+        }
         jdbcClient.sql("delete from agent_version where agent_name = 'kotlin-backend'").update()
         jdbcClient.sql("delete from agent where name = 'kotlin-backend'").update()
         assertTrue("기본 에이전트(kotlin-backend)를 등록하지 않아 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
-        registerAgent.execute(testAgent(resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(allowedTools = listOf("Read")))
         assertTrue("기본 에이전트(kotlin-backend)에 코드를 고칠 도구가 없어 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
         assertTrue("kotlin-backend 읽기 전용" in client.get("/ui/projects/${project.id.value}").text)
     }
 
     @Test
-    @DisplayName("쓸 자원의 예산을 다 썼거나 기간이 끝났으면 자원이 없는 것과 갈라 무엇을 고칠지 말한다. 돌고 있는 일이 맡아 둔 금액은 돌아오므로 다 쓴 것으로 보지 않는다")
-    fun explainsOverResource(
-        @Autowired agentReader: AgentReader, @Autowired agentResources: AgentResources, @Autowired resourceReader: ResourceReader, @Autowired projectRepository: ProjectRepository,
-        @Autowired taskBudgetPolicy: TaskBudgetPolicy,
-    ) {
+    @DisplayName("쓸 자원의 예산을 다 썼으면 자원이 없는 것과 갈라 무엇을 고칠지 말한다. 돌고 있는 일이 맡아 둔 금액은 돌아오므로 다 쓴 것으로 보지 않는다")
+    fun explainsOverResource() {
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}"
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
         fun issue(): Page = client.get("$base/issues/1")
         fun canAnalyze(): Boolean = !PageForm(issue(), "analysis-submit").isDisabled
-        fun readAt(now: String): WorkObstacle? = WorkReadinessReader(agentReader, agentResources, resourceReader, projectRepository, taskBudgetPolicy, Clock.fixed(Instant.parse(now), ZoneOffset.UTC)).read(project, AgentWork.ANALYSIS).obstacle
 
         // 예산 100달러 가운데 99달러를 돌고 있는 분석이 맡아 두었다.
         analysis("ana_1", project, issue = 7)
@@ -621,22 +619,20 @@ class ProjectPageTest(
         assertTrue(canAnalyze())
 
         jdbcClient.sql("update analysis set charged_usd = 98.81 where id = 'ana_1'").update()
-        val reason = "분석을 맡을 에이전트가 쓸 자원의 기간이 끝났거나, 남은 예산이 한 번 실행할 만큼 안 됩니다. 서버의 설정(ade.resources)에서 last-day나 budget-usd를 고치고 서버를 다시 켭니다."
+        val reason = "분석을 맡을 에이전트가 쓸 자원의 남은 예산이 한 번 실행할 만큼 안 됩니다. 서버의 설정(ade.resources)에서 budget-usd를 고치고 서버를 다시 켭니다."
         assertFalse(canAnalyze())
         listOf(issue(), client.get(base)).forEach { assertTrue(reason in it.text && "쓸 자원이 없" !in it.text, it.text) }
         assertEquals("/ui/agents", issue().href("analysis-blocked-link"))
-        assertEquals("분석 에이전트 analyst 자원 만료나 예산 부족", client.get(base).line("분석 에이전트"))
+        assertEquals("분석 에이전트 analyst 예산 부족", client.get(base).line("분석 에이전트"))
 
         // 비용 상한이 낮은 다른 에이전트는 남은 예산으로 실행할 수 있다.
         registerAgent.execute(testAnalyst(name = "another", budgetUsd = BigDecimal("0.5")))
-        issue().let { assertTrue("analyst (기본, 자원 만료나 예산 부족)" in it.text && "기본 분석 에이전트(analyst)가 쓸 자원의 기간이 끝났거나 예산이 모자라 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in it.text, it.text) }
+        issue().let { assertTrue("analyst (기본, 예산 부족)" in it.text && "기본 분석 에이전트(analyst)가 쓸 자원의 예산이 모자라 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in it.text, it.text) }
         assertTrue(canAnalyze())
-
-        // anthropic-key는 2100-12-31까지 쓴다.
-        assertEquals(listOf(null, WorkObstacle.RESOURCE_OVER), listOf("2100-12-30T00:00:00Z", "2101-01-02T00:00:00Z").map { readAt(it) })
     }
 
     @Test
+    @ExtendWith(WithoutSubscription::class)
     @DisplayName("작업은 작업 하나의 상한까지만 쓰므로, 에이전트의 상한이 커도 남은 예산으로 실행할 수 있으면 막지 않는다")
     fun judgesTaskWithReducedBudget(@Autowired workReadinessReader: WorkReadinessReader) {
         registerAgent.execute(testAnalyst())
@@ -644,7 +640,7 @@ class ProjectPageTest(
         fun obstacle(): WorkObstacle? = workReadinessReader.read(project, AgentWork.TASK).obstacle
         analysis("ana_1", project, issue = 7)
         fun charge(usd: String) = jdbcClient.sql("update analysis set status = 'SUCCEEDED', resource_name = 'anthropic-key', charged_usd = ? where id = 'ana_1'").param(BigDecimal(usd)).update()
-        registerAgent.execute(testAgent(resource = "anthropic-key", budgetUsd = BigDecimal(20)))
+        registerAgent.execute(testAgent(budgetUsd = BigDecimal(20)))
         // 예산 100달러 가운데 80달러를 썼다. 작업의 상한이 5달러라 6달러만 예약한다.
         charge("80")
         assertEquals(null, obstacle())
@@ -1013,7 +1009,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("다른 사람의 프로젝트는 없는 것과 똑같이 답하고 아무것도 바꾸지 않는다")
     fun hidesForeignProjects() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
         projects.insertTask(foreign, "QUEUED")
         fake.issues.issues["secret/vault"] = listOf(testIssue(1, "비밀"))
@@ -1086,7 +1082,7 @@ class ProjectPageTest(
         val empty: Page = client.get(url)
         assertTrue("꺼져 있습니다." in empty.text && "정해야 켤 수 있습니다." in empty.text, empty.text)
         assertFalse("id=\"off\"" in empty.html || "id=\"on\"" in empty.html)
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         fake.taskAgents = listOf("kotlin-backend", "other")
 
         val page: Page = client.get(url)
@@ -1186,7 +1182,7 @@ class ProjectPageTest(
     fun reviewsOutsidePullRequests() {
         val project: Project = projects.create(viewer)
         val url = "/ui/projects/${project.id.value}/auto-merge"
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         fake.taskAgents = listOf("kotlin-backend")
         assertTrue("사람이나 다른 AI가 연 PR은 읽지 않습니다." in client.get(url).text)
         assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "REVIEW").location())
@@ -1316,8 +1312,8 @@ class ProjectPageTest(
     @Test
     @DisplayName("이슈의 화면에서 작업과 분석을 맡긴다. 같은 화면에서 두 번 보내면 한 번만 접수한다")
     fun submitsFromIssue() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent())
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read")))
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3, isGoal = true))
@@ -1358,7 +1354,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("이슈의 목록에서 바로 맡기고 보던 자리로 돌아온다. 이미 작업이 있거나 권한이 없는 사람이 쓴 이슈에는 버튼이 없다")
     fun submitsFromList() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}/issues"
         fake.issues.issues[project.repository.name] = (1..31).map { testIssue(it, association = if (it == 3) "NONE" else "OWNER") }
@@ -1384,7 +1380,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("겹치는 일이 없으면 이슈의 화면은 전과 같다. 있으면 무엇인지와 갈 곳을 버튼 앞에 보여 주고, 보여 준 뒤에 생긴 것이 있으면 한 번 더 보여 준다")
     fun showsOverlaps() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
         val project: Project = projects.create(viewer)
         val base = "/ui/projects/${project.id.value}/issues"
@@ -1450,7 +1446,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("먼저 끝날 작업에는 기준 branch가 같은 것만 두고, 언제 시작할 수 있는지와 범위가 달라야 하는지 적는다")
     fun describesPriors() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
         val same: String = projects.insertTask(project, "QUEUED", issue = 1)
@@ -1488,7 +1484,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("선행 작업을 여럿 고르면 모두 기다린다. 거절되면 고른 것이 모두 남는다")
     fun waitsForSeveral() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val project: Project = projects.create(viewer)
         fake.issues.issues[project.repository.name] = listOf(testIssue(1), testIssue(2), testIssue(3))
         val priors: List<String> = listOf(2, 3, 4).map { projects.insertTask(project, "QUEUED", issue = it) }
@@ -1508,8 +1504,8 @@ class ProjectPageTest(
     @Test
     @DisplayName("거절되면 적은 값과 key를 두고 이유를 보여 준다")
     fun keepsRejectedWork() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent())
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read")))
         val project: Project = projects.create(viewer)
         jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(projects.addRevision(project, command = null).id.value, project.id.value).update()
         fake.issues.issues[project.repository.name] = listOf(testIssue(1))
@@ -1546,7 +1542,7 @@ class ProjectPageTest(
             return page.lines[page.lines.indexOf("에이전트가 코드를 고치고, 검증을 통과하면 PR을 엽니다.") + 1]
         }
         assertEquals("작업을 맡을 수 있는 에이전트가 없습니다. 에이전트 추가", reason(ready))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         assertTrue(reason(projects.create(viewer, ProjectState.PAUSED)).startsWith("프로젝트를 멈춰 두어"))
         assertTrue(reason(projects.create(viewer, ProjectState.BLOCKED)).startsWith("저장소를 볼 권한이 없어"))
         assertTrue(reason(ready, issue = 2).startsWith("저장소에 권한이 없는 사람이 쓴 이슈라"))

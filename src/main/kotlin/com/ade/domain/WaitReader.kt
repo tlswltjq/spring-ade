@@ -7,7 +7,7 @@ import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
-// 기다리는 작업이나 분석이 무엇을 기다리는지 읽는다. 저장해 둔 것이 아니라 지금 고른다면 어떻게 될지를 본다.
+// 기다리는 작업이나 분석이 무엇을 기다리는지 읽는다. 저장해 둔 것이 아니라 지금 시작한다면 어떻게 될지를 본다.
 @Component
 class WaitReader(
     private val agentReader: AgentReader,
@@ -19,7 +19,6 @@ class WaitReader(
     private val restorationRepository: RestorationRepository,
     private val agentResources: AgentResources,
     private val resourceReader: ResourceReader,
-    private val resourceChooser: ResourceChooser,
     // worker를 끈 서버에는 없다. 그 서버는 작업을 실행하지 않는다.
     private val workspaceManager: ObjectProvider<WorkspaceManager>,
     private val diskGuard: ObjectProvider<DiskGuard>,
@@ -57,17 +56,17 @@ class WaitReader(
     }
 
     private fun find(agents: List<RegisteredAgent>): TaskWait? {
-        val candidates: Map<RegisteredAgent, List<AgentResource>> = try {
-            agentResources.candidatesOfEach(agents)
+        val resources: Map<RegisteredAgent, AgentResource> = try {
+            agentResources.findForEach(agents)
         } catch (e: AgentRejectedException) {
             // 꺼낼 때 FAILED로 끝난다(TaskClaimer, AnalysisClaimer).
             return null
         }
         val now: Instant = Instant.now(clock)
-        val choices: List<ResourceChoice> = candidates.map { (agent, resources) -> resourceChooser.choose(agent.profile, resources.map { resourceReader.read(it) }, now) }
-        if (choices.any { it.resource != null }) return null
+        // 실행할 수 있는 에이전트가 있으면 기다릴 것이 없다.
+        val obstacles: List<UnavailableResource> = resources.map { (agent, resource) -> resourceReader.read(resource).findObstacle(agent.profile, now) ?: return null }
         // 이어 맡을 에이전트가 같은 자원을 쓸 수 있다. 이유까지 같으면 한 번만 보여 준다.
-        return TaskWait(missingAgent = null, choices.flatMap { it.unavailable }.distinctBy { it.resource.name to it.reason })
+        return TaskWait(missingAgent = null, obstacles.distinctBy { it.resource.name to it.reason })
     }
 }
 
@@ -75,7 +74,7 @@ class WaitReader(
 class TaskWait(
     // 맡을 에이전트가 없으면 그 에이전트. 있으면 null이다.
     val missingAgent: MissingAgent?,
-    // 맡을 에이전트와 이어 맡을 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
+    // 맡을 에이전트와 이어 맡을 에이전트가 쓰는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResource>,
     // 먼저 끝나야 하는데 아직 끝나지 않은 작업들. 이것이 있으면 자원은 아직 보지 않는다.
     val after: List<PriorTask> = emptyList(),

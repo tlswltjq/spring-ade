@@ -1,15 +1,13 @@
 package com.ade.domain
 
 import com.ade.testAgent
+import com.ade.testCodex
 import com.ade.testResource
 import java.math.BigDecimal
-import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -24,62 +22,45 @@ class AgentResourceTest {
             { resource(ResourceType.ANTHROPIC_API_KEY, budget = "0") },
             { resource(ResourceType.ANTHROPIC_API_KEY, budget = "10", concurrency = 0) },
             { AgentResources(listOf(testResource(name = "a"), testResource(name = "b"))) },
+            { AgentResources(listOf(testResource(ResourceType.ANTHROPIC_API_KEY, "a"), testResource(ResourceType.ANTHROPIC_API_KEY, "b"))) },
             { AgentResources(listOf(testResource(name = "a"), testResource(ResourceType.ANTHROPIC_API_KEY, name = "a"))) },
         ).forEachIndexed { index, create -> assertThrows(IllegalArgumentException::class.java, { create() }, "$index") }
 
-        AgentResources(listOf(testResource(name = "a"), testResource(ResourceType.ANTHROPIC_API_KEY, "b"), testResource(ResourceType.ANTHROPIC_API_KEY, "c")))
+        AgentResources(listOf(testResource(name = "a"), testResource(ResourceType.ANTHROPIC_API_KEY, "b"), testResource(ResourceType.OPENAI_API_KEY, "c")))
     }
 
     @Test
-    @DisplayName("에이전트의 자원은 등록했고, 실행기에 맞고, 한 번 실행할 예산이 있어야 한다. 순서면 하나라도 맞지 않으면 거절한다")
-    fun findsCandidates() {
-        val resources = AgentResources(
-            listOf(
-                testResource(name = "claude"), testResource(ResourceType.ANTHROPIC_API_KEY, "key"),
-                AgentResource("small", ResourceType.ANTHROPIC_API_KEY, 1, null, BigDecimal("5.9")), testResource(ResourceType.OPENAI_API_KEY, "openai"),
-            ),
-        )
-        fun candidates(mode: SelectionMode, vararg names: String): List<String> =
-            resources.candidates(testAgent(selection = ResourceSelection(mode, names.toList()))).map { it.name }
-        fun rejection(mode: SelectionMode, vararg names: String): AgentRejection =
-            assertThrows(AgentRejectedException::class.java) { candidates(mode, *names) }.rejection
-
-        assertEquals(listOf("claude"), candidates(SelectionMode.FIXED, "claude"))
-        assertEquals(listOf("key", "claude"), candidates(SelectionMode.ORDERED, "key", "claude"))
-        assertEquals(listOf("claude", "key"), candidates(SelectionMode.AUTOMATIC))
-        assertEquals(AgentRejection.RESOURCE_NOT_REGISTERED, rejection(SelectionMode.FIXED, "none"))
-        assertEquals(AgentRejection.RESOURCE_BUDGET_TOO_SMALL, rejection(SelectionMode.ORDERED, "claude", "small"))
-        assertEquals(AgentRejection.RESOURCE_NOT_SUPPORTED, rejection(SelectionMode.ORDERED, "claude", "openai"))
-    }
-
-    @Test
-    @DisplayName("실행기마다 정한 종류의 자원만 받는다")
-    fun rejectsEveryUnsupportedType() {
-        val supported = mapOf(
-            AgentExecutor.CLAUDE_CLI to setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY),
-            AgentExecutor.CODEX_CLI to setOf(ResourceType.OPENAI_API_KEY),
-            AgentExecutor.SPRING_AI to setOf(ResourceType.ANTHROPIC_API_KEY),
-        )
-        for (executor: AgentExecutor in AgentExecutor.entries) {
-            for (type: ResourceType in ResourceType.entries) {
-                val resources = AgentResources(listOf(testResource(type)))
-                val agent: AgentProfile = testAgent().copy(executor = executor)
-                val accepted: Boolean = runCatching { resources.candidates(agent) }
-                    .onFailure { assertEquals(AgentRejection.RESOURCE_NOT_SUPPORTED, (it as AgentRejectedException).rejection) }.isSuccess
-                assertEquals(type in supported.getValue(executor), accepted, "$executor $type")
+    @DisplayName("실행기마다 쓰는 자원이 정해져 있다. Claude Code는 구독이 있으면 구독을, 없으면 Anthropic의 API key를 쓴다. 나머지는 API key만 쓴다")
+    fun findsByExecutor() {
+        fun find(vararg types: ResourceType): String {
+            val resources = AgentResources(types.map { testResource(it, it.name) })
+            return AgentExecutor.entries.joinToString { executor ->
+                try {
+                    resources.findFor(testAgent(executor = executor)).name
+                } catch (e: AgentRejectedException) {
+                    "${e.rejection}"
+                }
             }
         }
+
+        assertEquals("CLAUDE_SUBSCRIPTION, OPENAI_API_KEY, ANTHROPIC_API_KEY", find(ResourceType.OPENAI_API_KEY, ResourceType.ANTHROPIC_API_KEY, ResourceType.CLAUDE_SUBSCRIPTION))
+        assertEquals("ANTHROPIC_API_KEY, RESOURCE_NOT_REGISTERED, ANTHROPIC_API_KEY", find(ResourceType.ANTHROPIC_API_KEY))
+        assertEquals("CLAUDE_SUBSCRIPTION, RESOURCE_NOT_REGISTERED, RESOURCE_NOT_REGISTERED", find(ResourceType.CLAUDE_SUBSCRIPTION))
+        assertEquals("RESOURCE_NOT_REGISTERED, OPENAI_API_KEY, RESOURCE_NOT_REGISTERED", find(ResourceType.OPENAI_API_KEY))
     }
 
     @Test
-    @DisplayName("쓸 수 있는 기간이 끝나기 전에 시간 상한까지 실행할 수 있어야 한다")
-    fun checksExpiry() {
-        val end: Instant = Instant.parse("2026-01-31T15:00:00Z")
-        val expiring = AgentResource("a", ResourceType.CLAUDE_SUBSCRIPTION, 1, end, null)
+    @DisplayName("한 번 실행할 예산도 안 되는 자원을 쓰는 에이전트는 거절한다. 여럿이면 맞는 것만 남기고, 하나도 없으면 첫 번째의 이유로 거절한다")
+    fun rejectsSmallBudget() {
+        // 상한이 5달러면 6달러를 예약한다.
+        val resources = AgentResources(listOf(AgentResource("small", ResourceType.ANTHROPIC_API_KEY, 1, BigDecimal("5.9"))))
+        val big = RegisteredAgent(1, testAgent(name = "big"), Instant.EPOCH)
+        val small = RegisteredAgent(1, testAgent(name = "small", budgetUsd = BigDecimal(4)), Instant.EPOCH)
+        val codex = RegisteredAgent(1, testCodex(), Instant.EPOCH)
 
-        assertTrue(expiring.lasts(end.minusSeconds(1800), Duration.ofMinutes(30)))
-        assertFalse(expiring.lasts(end.minusSeconds(1799), Duration.ofMinutes(30)))
-        assertTrue(testResource().lasts(end, Duration.ofMinutes(30)))
+        assertEquals(mapOf("small" to "small"), resources.findForEach(listOf(big, codex, small)).map { (agent, resource) -> agent.profile.name to resource.name }.toMap())
+        assertEquals(AgentRejection.RESOURCE_BUDGET_TOO_SMALL, assertThrows(AgentRejectedException::class.java) { resources.findForEach(listOf(big, codex)) }.rejection)
+        assertEquals(AgentRejection.RESOURCE_NOT_REGISTERED, assertThrows(AgentRejectedException::class.java) { resources.findForEach(listOf(codex, big)) }.rejection)
     }
 
     @Test
@@ -103,5 +84,5 @@ class AgentResourceTest {
     private fun result(usage: AgentUsage?) = AgentResult(AgentOutcome.SUCCEEDED, usage = usage)
 
     private fun resource(type: ResourceType, budget: String? = null, concurrency: Int = 1) =
-        AgentResource("resource", type, concurrency, expiresAt = null, budgetUsd = budget?.toBigDecimal())
+        AgentResource("resource", type, concurrency, budgetUsd = budget?.toBigDecimal())
 }

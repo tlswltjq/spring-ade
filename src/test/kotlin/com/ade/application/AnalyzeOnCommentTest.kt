@@ -59,7 +59,7 @@ class AnalyzeOnCommentTest(
         model.reset()
         snapshots.reset()
         comments.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
         submitIssueRequests.execute()
         jdbcClient.sql("update issue_watch set started_at = :at, read_until = :at").param("at", startedAt.toString().removeSuffix("Z")).update()

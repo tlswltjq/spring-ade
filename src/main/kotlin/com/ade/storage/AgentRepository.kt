@@ -3,8 +3,6 @@ package com.ade.storage
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.RegisteredAgent
-import com.ade.domain.ResourceSelection
-import com.ade.domain.SelectionMode
 import java.sql.ResultSet
 import java.time.Duration
 import java.time.Instant
@@ -28,14 +26,13 @@ class AgentRepository(
         val profile: AgentProfile = agent.profile
         jdbcClient.sql(
             """
-            insert into agent_version (agent_name, version, executor, model, role, allowed_tools, selection, resources, fallback, time_limit_seconds, budget_usd, created_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            insert into agent_version (agent_name, version, executor, model, role, allowed_tools, fallback, time_limit_seconds, budget_usd, created_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             listOf(
                 profile.name, agent.version, profile.executor.name, profile.model, profile.role, json.writeValueAsString(profile.allowedTools),
-                profile.selection.mode.name, json.writeValueAsString(profile.selection.resources), profile.fallback, profile.timeLimit.toSeconds(),
-                profile.budgetUsd, agent.registeredAt.toDateTime(),
+                profile.fallback, profile.timeLimit.toSeconds(), profile.budgetUsd, agent.registeredAt.toDateTime(),
             ),
         ).update()
     }
@@ -63,7 +60,6 @@ class AgentRepository(
             model = row.getString("model"),
             role = row.getString("role"),
             allowedTools = row.strings("allowed_tools"),
-            selection = ResourceSelection(SelectionMode.valueOf(row.getString("selection")), row.strings("resources")),
             timeLimit = Duration.ofSeconds(row.getLong("time_limit_seconds")),
             budgetUsd = row.getBigDecimal("budget_usd"),
             fallback = row.getString("fallback"),

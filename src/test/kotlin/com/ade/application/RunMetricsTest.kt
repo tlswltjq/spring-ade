@@ -6,6 +6,7 @@ import com.ade.FakeIssueReader
 import com.ade.FakeModelConversations
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
+import com.ade.WithoutSubscription
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -41,6 +43,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
     // 테스트에서는 Spring Boot가 지표를 내보내지 않게 꺼 둔다.
     properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.max-fixes=0", "ade.metrics.interval=1h", "management.prometheus.metrics.export.enabled=true"],
 )
+@ExtendWith(WithoutSubscription::class)
 class RunMetricsTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val runNextTask: RunNextTask,
@@ -64,7 +67,7 @@ class RunMetricsTest(
     @BeforeEach
     fun clean() {
         listOf("analysis", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
         agentRunner.reset()
         checkRunner.reset()

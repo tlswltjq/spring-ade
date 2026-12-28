@@ -13,7 +13,7 @@ class AttemptRecord(
     val executor: AgentExecutor,
     val model: String,
     val resourceName: String,
-    // 그 자원을 고른 이유. 이유를 남기기 전의 시도면 없다.
+    // 앞의 에이전트 대신 이어 맡았으면 그 이유. V56 전의 시도에는 자원을 고른 이유가 있다.
     val resourceReason: String?,
     val billing: BillingType,
     val image: String?,

@@ -3,12 +3,13 @@ package com.ade.api.ui
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReach
+import com.ade.domain.AgentResource
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentWork
 import com.ade.domain.DefaultAgents
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.RepositoryDuties
 import com.ade.domain.RepositoryDuty
-import com.ade.domain.SelectionMode
 
 // 에이전트 하나의 화면에 보여 줄 것. 읽기만 한다.
 class AgentDetailPage(
@@ -18,7 +19,8 @@ class AgentDetailPage(
     val reach: AgentReachInfo,
     val executor: String,
     val model: String,
-    val resources: String,
+    // 실행에 쓰는 구독이나 API key. 예: claude-main (Claude 구독). 등록하지 않았으면 없다.
+    val resource: String?,
     val fallback: AgentLink?,
     val limits: String,
     val role: String?,
@@ -36,8 +38,9 @@ class AgentDetailPage(
         private const val MAX_VERSIONS = 20
 
         // versions는 새 것부터고 하나 이상 있다.
-        fun of(versions: List<RegisteredAgent>, reach: AgentReach, defaults: DefaultAgents, times: Times): AgentDetailPage {
+        fun of(versions: List<RegisteredAgent>, reach: AgentReach, defaults: DefaultAgents, resources: AgentResources, times: Times): AgentDetailPage {
             val agent: AgentProfile = versions.first().profile
+            val resource: AgentResource? = resources.find(agent.executor)
             return AgentDetailPage(
                 name = agent.name,
                 duty = AgentRow.dutyOf(agent.name, defaults),
@@ -45,7 +48,7 @@ class AgentDetailPage(
                 reach = AgentReachInfo.of(reach),
                 executor = agent.executor.label,
                 model = agent.model,
-                resources = agent.resourceText,
+                resource = resource?.let { "${it.name} (${it.type.label})" },
                 fallback = agent.fallback?.let { AgentLink(it) },
                 limits = agent.limitText,
                 role = agent.role,
@@ -148,7 +151,6 @@ class AgentChange(
         fun between(old: AgentProfile, new: AgentProfile): List<AgentChange> = listOfNotNull(
             change("모델", old.model, new.model),
             change("역할", old.role, new.role),
-            change("자원", old.resourceText, new.resourceText),
             change("대체 에이전트", old.fallback, new.fallback),
             change("상한", old.limitText, new.limitText),
         ) + ToolChange.between(old.allowedTools, new.allowedTools).let { tools ->
@@ -174,15 +176,6 @@ class ToolChange(
             if (old.toSet() == new.toSet()) null else ToolChange(added = (new - old.toSet()).distinct().joinToString(), removed = (old - new.toSet()).distinct().joinToString())
     }
 }
-
-// 예: claude-main 또는 claude-main → anthropic-key
-val AgentProfile.resourceText: String
-    get() = when (selection.mode) {
-        SelectionMode.FIXED -> selection.resources.single()
-        // 하나뿐이면 FIXED와 똑같이 보인다.
-        SelectionMode.ORDERED -> selection.resources.singleOrNull()?.let { "$it (차례대로)" } ?: selection.resources.joinToString(" → ")
-        SelectionMode.AUTOMATIC -> "자동"
-    }
 
 // 예: 실행마다 30분, $5.00
 val AgentProfile.limitText: String get() = "실행마다 ${timeLimit.toMinutes()}분, ${usd(budgetUsd)}"

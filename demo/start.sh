@@ -25,7 +25,7 @@ export ADE_DEMO_RUN
 # 서버가 뜨면 에이전트를 등록한다. 내용이 같으면 다시 보내도 버전이 늘지 않는다.
 (
     until curl --fail --silent --output /dev/null -X PUT localhost:8080/agents/fake-agent -H 'Content-Type: application/json' \
-        -d '{"model": "fake-model", "resources": ["fake-subscription"], "role": "체험에만 쓰는 가짜 agent다.", "timeLimitMinutes": 5}'; do
+        -d '{"model": "fake-model", "role": "체험에만 쓰는 가짜 agent다.", "timeLimitMinutes": 5}'; do
         sleep 1
     done
 ) &

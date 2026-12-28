@@ -14,13 +14,11 @@ data class AgentProfile(
     val role: String?,
     // 묻지 않고 쓰게 할 도구. 여기에 없는 것은 거절한다. CLAUDE_CLI와 CODEX_CLI면 Claude Code의 표기다. 예: Edit, Bash(./gradlew *).
     val allowedTools: List<String>,
-    // 실행에 쓸 자원을 고르는 방식.
-    val selection: ResourceSelection,
     // 한 번 실행하는 시간의 상한. 넘기면 멈춘다.
     val timeLimit: Duration,
     // 한 번 실행하는 추정 비용의 상한. 구독이면 실제 청구액이 아니라 가격표로 계산한 값이다.
     val budgetUsd: BigDecimal,
-    // 자원을 지금 하나도 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름. 없으면 기다린다.
+    // 실행기의 자원을 지금 쓸 수 없을 때 작업을 이어 맡을 에이전트의 이름. 없으면 기다린다.
     val fallback: String? = null,
 ) {
     init {
@@ -59,20 +57,21 @@ data class AgentProfile(
 // 에이전트를 실행하는 프로그램과, 그 프로그램에 쓸 수 있는 자원의 종류와 도구.
 enum class AgentExecutor(
     val work: AgentWork,
-    val resourceTypes: Set<ResourceType>,
+    // 여럿이면 앞의 것을 쓴다. 앞의 것이 등록되어 있으면 한도에 걸려도 뒤의 것으로 넘어가지 않는다. 구독으로 하던 일에 말없이 돈이 들지 않게 한다.
+    val resourceTypes: List<ResourceType>,
     // 프로그램이 비용을 알려 주지 않아 서버가 모델의 가격으로 계산하는지.
     val pricedByServer: Boolean,
     // 허용할 수 있는 도구의 이름 전부. 서버가 정해 두지 않았으면 없다.
     val tools: List<String>? = null,
 ) {
     // Claude Code CLI(claude -p).
-    CLAUDE_CLI(AgentWork.TASK, setOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), pricedByServer = false),
+    CLAUDE_CLI(AgentWork.TASK, listOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), pricedByServer = false),
 
     // Codex CLI(codex app-server).
-    CODEX_CLI(AgentWork.TASK, setOf(ResourceType.OPENAI_API_KEY), pricedByServer = true),
+    CODEX_CLI(AgentWork.TASK, listOf(ResourceType.OPENAI_API_KEY), pricedByServer = true),
 
     // 서버가 Spring AI로 모델을 부른다(IssueAnalyzer).
-    SPRING_AI(AgentWork.ANALYSIS, setOf(ResourceType.ANTHROPIC_API_KEY), pricedByServer = true, AnalysisToolNames.ALL),
+    SPRING_AI(AgentWork.ANALYSIS, listOf(ResourceType.ANTHROPIC_API_KEY), pricedByServer = true, AnalysisToolNames.ALL),
     ;
 
     // 허용할 도구를 적지 않았을 때의 값.
@@ -108,30 +107,6 @@ enum class AgentWork {
     TASK,
     // 이슈를 읽기만 하는 분석.
     ANALYSIS,
-}
-
-// 자원(AgentResource)을 고르는 방식과 후보의 이름.
-data class ResourceSelection(
-    val mode: SelectionMode,
-    val resources: List<String>,
-) {
-    init {
-        require(resources.distinct().size == resources.size) { "같은 자원을 두 번 적었습니다." }
-        when (mode) {
-            SelectionMode.FIXED -> require(resources.size == 1) { "고정이면 자원을 하나만 적습니다." }
-            SelectionMode.ORDERED -> require(resources.isNotEmpty()) { "순서면 자원을 하나 이상 적습니다." }
-            SelectionMode.AUTOMATIC -> require(resources.isEmpty()) { "자동이면 자원을 적지 않습니다." }
-        }
-    }
-}
-
-enum class SelectionMode {
-    // 적은 자원 하나만 쓴다.
-    FIXED,
-    // 적은 차례대로 본다.
-    ORDERED,
-    // 실행기에 맞는 자원 가운데 배분 규칙으로 고른다.
-    AUTOMATIC,
 }
 
 // 등록한 에이전트의 한 버전. 고치면 새 버전이 되고 앞의 버전은 바뀌지 않는다.

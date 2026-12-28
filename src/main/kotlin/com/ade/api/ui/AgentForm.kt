@@ -4,11 +4,10 @@ import com.ade.api.AgentRequest
 import com.ade.api.InvalidAgentRequestException
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentWork
 import com.ade.domain.AnswerText
 import com.ade.domain.RegisteredAgent
-import com.ade.domain.ResourceState
-import com.ade.domain.SelectionMode
 import com.ade.domain.StarterAgents
 import java.math.BigDecimal
 
@@ -20,20 +19,17 @@ class AgentForm(
     val role: String = "",
     // 한 줄에 하나.
     val allowedTools: String = "",
-    val selection: String = "",
-    // 고르는 차례대로 한 줄에 하나.
-    val resources: String = "",
     val timeLimitMinutes: String = "",
     val budgetUsd: String = "",
     val fallback: String = "",
     // 고치는 화면을 열 때의 버전. 새로 등록하면 비어 있다.
     val version: String = "",
 ) {
-    fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback, version)
+    fun withName(name: String) = AgentForm(name, executor, model, role, allowedTools, timeLimitMinutes, budgetUsd, fallback, version)
 
-    fun withVersion(version: Int) = AgentForm(name, executor, model, role, allowedTools, selection, resources, timeLimitMinutes, budgetUsd, fallback, "$version")
+    fun withVersion(version: Int) = AgentForm(name, executor, model, role, allowedTools, timeLimitMinutes, budgetUsd, fallback, "$version")
 
-    fun withTools(tools: List<String>) = AgentForm(name, executor, model, role, tools.joinToString("\n"), selection, resources, timeLimitMinutes, budgetUsd, fallback, version)
+    fun withTools(tools: List<String>) = AgentForm(name, executor, model, role, tools.joinToString("\n"), timeLimitMinutes, budgetUsd, fallback, version)
 
     // 지금 버전과 견준 도구. 같으면 null이다.
     fun toolChange(current: AgentProfile): ToolChange? = ToolChange.between(current.allowedTools, lines(allowedTools).orEmpty())
@@ -54,8 +50,6 @@ class AgentForm(
         model = written(model),
         role = if (current != null && fromTextarea(role) == fromTextarea(current.role)) current.role else fromTextarea(role),
         allowedTools = lines(allowedTools),
-        selection = written(selection)?.let { value -> SelectionMode.entries.find { it.name == value } ?: throw InvalidAgentRequestException("자원 선택이 올바르지 않습니다.") },
-        resources = lines(resources),
         // browser의 숫자 칸은 30.0이나 3e1도 보낸다.
         timeLimitMinutes = written(timeLimitMinutes)?.let { numberOf(it)?.let { minutes -> runCatching { minutes.longValueExact() }.getOrNull() } ?: throw InvalidAgentRequestException("제한 시간은 분 단위의 정수로 적습니다.") },
         budgetUsd = written(budgetUsd)?.let { numberOf(it) ?: throw InvalidAgentRequestException("비용 상한은 숫자로 적습니다.") },
@@ -64,7 +58,7 @@ class AgentForm(
 
     companion object {
         // 이름만 적으면 등록할 수 있게, 지금 쓸 자원이 있는 실행기로 채워 둔다.
-        fun empty(usable: Set<AgentExecutor>): AgentForm = with(StarterAgents.forTask(StarterAgents.TASK_NAME).let { all -> all.find { it.executor in usable } ?: all.first() }) { AgentForm(executor = executor.name, model = model, selection = selection.mode.name) }
+        fun empty(usable: Set<AgentExecutor>): AgentForm = with(StarterAgents.forTask(StarterAgents.TASK_NAME).let { all -> all.find { it.executor in usable } ?: all.first() }) { AgentForm(executor = executor.name, model = model) }
 
         fun of(agent: AgentProfile) = with(agent) {
             AgentForm(
@@ -73,8 +67,6 @@ class AgentForm(
                 model = model,
                 role = role.orEmpty(),
                 allowedTools = allowedTools.joinToString("\n"),
-                selection = selection.mode.name,
-                resources = selection.resources.joinToString("\n"),
                 timeLimitMinutes = timeLimit.toMinutes().toString(),
                 budgetUsd = budgetUsd.stripTrailingZeros().toPlainString(),
                 fallback = fallback.orEmpty(),
@@ -101,10 +93,7 @@ class AgentFormPage(
     // 취소하면 돌아갈 화면.
     val back: String,
     val executors: List<Choice>,
-    val selections: List<Choice>,
     val fallbacks: List<Choice>,
-    // 등록한 자원. 예: claude-main (Claude 구독)
-    val resources: List<String>,
     // 고르거나 고칠 수 있는 실행기의 기본 도구.
     val defaultTools: List<DefaultTools>,
     // 접어 둔 칸을 펴 둔다. 고칠 때와, 거절된 이유가 그 안에 있을 수 있을 때다.
@@ -116,27 +105,28 @@ class AgentFormPage(
 ) {
     companion object {
         // unsent면 거절됐거나 도구를 채우기만 한 것이다.
-        fun of(form: AgentForm, current: CurrentAgent?, agents: List<RegisteredAgent>, resources: List<ResourceState>, usable: Set<AgentExecutor>, unsent: Boolean) = AgentFormPage(
+        fun of(form: AgentForm, current: CurrentAgent?, agents: List<RegisteredAgent>, resources: AgentResources, unsent: Boolean) = AgentFormPage(
             form = form,
             editing = current?.name,
             action = current?.let { AgentLink.editOf(it.name) } ?: "/ui/agents/new",
             back = current?.takeIf { it.name != "new" }?.let { AgentLink(it.name).href } ?: "/ui/agents",
             // 등록한 뒤에는 실행기를 바꿀 수 없다. 새로 등록하면 지금 쓸 자원이 있는 것이 먼저다.
-            executors = AgentExecutor.entries.filter { current == null || it.name == form.executor }.sortedBy { it !in usable }
-                .map { Choice(it.name, "${it.label}: ${it.description}${if (current == null && it !in usable) " (쓸 수 있는 자원 없음)" else ""}", it.name == form.executor) },
-            selections = SelectionMode.entries.map { Choice(it.name, it.label, it.name == form.selection) },
+            executors = AgentExecutor.entries.filter { current == null || it.name == form.executor }.sortedBy { it !in usable(resources) }
+                .map { Choice(it.name, "${it.label}: ${it.description} (${resources.find(it)?.name ?: "쓸 수 있는 자원 없음"})", it.name == form.executor) },
             fallbacks = (listOf("") + (agents.filter { it.profile.takes(AgentWork.TASK) && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
-                .map { Choice(it, it.ifEmpty { "없음 (자원이 빌 때까지 기다립니다)" }, it == form.fallback) },
-            resources = resources.map { "${it.resource.name} (${it.resource.type.label})" },
+                .map { name -> Choice(name, if (name.isEmpty()) "없음 (자원이 빌 때까지 기다립니다)" else name + resourceOf(name, agents, resources), name == form.fallback) },
             defaultTools = AgentExecutor.entries.filter { current == null || it.name == form.executor }.map { DefaultTools.of(it) },
             detailed = current != null || unsent,
             unsent = unsent,
             current = current,
         )
 
-        // 등록한 자원 가운데 쓰는 기간이 남은 것이 있는 실행기. 한도와 예산은 보지 않는다.
-        fun usable(resources: List<ResourceState>, times: Times): Set<AgentExecutor> =
-            AgentExecutor.entries.filter { executor -> resources.any { state -> state.resource.type in executor.resourceTypes && state.resource.expiresAt?.let { times.isAhead(it) } != false } }.toSet()
+        // 같은 자원을 쓰는 것을 고르면 함께 기다린다.
+        private fun resourceOf(name: String, agents: List<RegisteredAgent>, resources: AgentResources): String =
+            agents.find { it.profile.name == name }?.let { " (${resources.find(it.profile.executor)?.name ?: "자원 없음"})" }.orEmpty()
+
+        // 쓸 자원을 등록한 실행기. 한도와 예산은 보지 않는다.
+        fun usable(resources: AgentResources): Set<AgentExecutor> = AgentExecutor.entries.filter { resources.find(it) != null }.toSet()
     }
 }
 

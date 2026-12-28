@@ -67,7 +67,7 @@ class AttemptRunner(
                 }
                 prUrl != null -> pullRequestLinker.link(claimed.task, prUrl)
                 result.outcome == AgentOutcome.SUCCEEDED -> {}
-                // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 고르지 않으므로(ResourceChooser), 다른 자원으로 가거나 초기화를 기다린다.
+                // 작업의 문제가 아니다. 그 자원은 초기화될 때까지 쓰지 않으므로(ResourceState), 이어 맡을 에이전트가 있으면 넘어가고 없으면 초기화를 기다린다.
                 result.outcome == AgentOutcome.LIMIT_EXCEEDED -> taskMover.move(claimed.task, TaskStatus.QUEUED)
                 else -> taskMover.move(claimed.task, TaskStatus.FAILED, TaskFailure(causeOf(result), reasonOf(result, assignment)))
             }

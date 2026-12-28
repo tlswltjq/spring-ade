@@ -212,16 +212,6 @@ tasks.register<Test>("faultTest") {
     outputs.upToDateWhen { false }
 }
 
-// 자원을 고르는 배분 규칙을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이라 agent도 DB도 쓰지 않는다.
-tasks.register<JavaExec>("allocationReport") {
-    description = "배분 규칙을 선착순과 비교한다."
-    group = "verification"
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass = "com.ade.simulation.AllocationReportKt"
-    // 표가 한글이다.
-    systemProperty("stdout.encoding", "UTF-8")
-}
-
 // 가짜 agent로 부하를 걸고 서버가 얼마나 느려지는지 표로 출력한다. Docker로 MySQL을 띄운다. 컴퓨터마다 숫자가 달라 CI에서는 돌리지 않는다.
 //   ./gradlew loadReport -Psizes=20000x1000
 tasks.register<JavaExec>("loadReport") {

@@ -10,9 +10,9 @@ import com.ade.application.RegisterAgent
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReach
+import com.ade.domain.AgentResources
 import com.ade.domain.AnalysisToolNames
 import com.ade.domain.RegisteredAgent
-import com.ade.domain.ResourceState
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Clock
@@ -46,7 +46,7 @@ class AgentPageController(
     @GetMapping("/ui/agents/{name}")
     fun show(viewer: Viewer?, @PathVariable name: String, model: Model): String {
         val versions: List<RegisteredAgent> = getAgentVersions.execute(name)
-        model.addAttribute("page", AgentDetailPage.of(versions, reachOf(viewer, name), getDefaultAgents.execute(), Times(clock)))
+        model.addAttribute("page", AgentDetailPage.of(versions, reachOf(viewer, name), getDefaultAgents.execute(), registeredResources(), Times(clock)))
         return "ui/agent"
     }
 
@@ -111,12 +111,11 @@ class AgentPageController(
 
     // form이 없으면 지금의 값을 채운다.
     private fun showForm(viewer: Viewer?, form: AgentForm?, versions: List<RegisteredAgent>?, model: Model): String {
-        val resources: List<ResourceState> = getResources.execute()
-        val usable: Set<AgentExecutor> = AgentFormPage.usable(resources, Times(clock))
+        val usable: Set<AgentExecutor> = AgentFormPage.usable(registeredResources())
         val current: RegisteredAgent? = versions?.first()
         val shown: AgentForm = form ?: current?.let { AgentForm.of(it.profile).withVersion(it.version) } ?: AgentForm.empty(usable)
         val editing: CurrentAgent? = current?.let { CurrentAgent(it.profile.name, it.version, AgentReachInfo.of(reachOf(viewer, it.profile.name)), shown.toolChange(it.profile), shown.losesTasks(it.profile), otherChanges(shown, it.profile)) }
-        model.addAttribute("page", AgentFormPage.of(shown, editing, getAgents.execute(), resources, usable, unsent = form != null))
+        model.addAttribute("page", AgentFormPage.of(shown, editing, getAgents.execute(), registeredResources(), unsent = form != null))
         return "ui/agent-form"
     }
 
@@ -126,6 +125,8 @@ class AgentPageController(
         if (ErrorCode.of(e) == null) throw e
         null
     }
+
+    private fun registeredResources() = AgentResources(getResources.execute().map { it.resource })
 
     private fun reachOf(viewer: Viewer?, name: String): AgentReach = getAgentReaches.execute(viewer).getValue(name)
 }

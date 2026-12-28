@@ -2,11 +2,13 @@ package com.ade.api.ui
 
 import com.ade.MySqlTestConfiguration
 import com.ade.application.RegisterAgent
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentWork
 import com.ade.domain.AnalysisStart
 import com.ade.domain.WorkReadiness
 import com.ade.testAgent
 import com.ade.testAnalyst
+import com.ade.without
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpRequest
@@ -44,8 +46,8 @@ class AnalysisPageTest(
         listOf("analysis_question", "analysis_proposal", "analysis", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAnalyst())
-        registerAgent.execute(testAgent(resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
+        registerAgent.execute(testAgent())
+        registerAgent.execute(testAgent(name = "other"))
     }
 
     @Test
@@ -114,19 +116,21 @@ class AnalysisPageTest(
 
     @Test
     @DisplayName("프로젝트가 없는 서버에서는 프로젝트로 거를 수 없고, 빈 목록은 이슈의 댓글로 분석할 수 있는지와 고칠 곳을 알린다")
-    fun explainsEmptyList() {
+    fun explainsEmptyList(@Autowired agentResources: AgentResources) {
         assertEquals(listOf(404, 200), listOf("prj_none", "").map { client.get("/ui/analyses?project=$it").response.statusCode() })
         fun empty(link: String): String = client.get("/ui/analyses").let { "${it.lines.drop(2).joinToString(" ")} ${it.href("next-step")}" }.also { assertTrue(it.endsWith(link), it) }
 
         // 같은 DB를 쓰는 다른 테스트가 등록한 것이 남아 있으면 그것이 분석을 맡을 수 있다.
         jdbcClient.sql("delete from agent_version where executor = 'SPRING_AI'").update()
         listOf("analyst", "another").forEach { registerAgent.execute(testAnalyst(name = it)) }
-        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'analyst'").update()
-        assertTrue("기본 분석 에이전트(analyst)가 쓸 자원이 없어 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in empty("에이전트 보기 /ui/agents"))
+        // 등록한 뒤에 자원의 예산(100달러)이 한 번 실행할 만큼도 안 되게 됐다.
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'analyst'").update()
+        assertTrue("기본 분석 에이전트(analyst)가 쓸 자원의 예산이 모자라 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in empty("에이전트 보기 /ui/agents"))
         jdbcClient.sql("delete from agent_version where agent_name = 'analyst'").update()
         assertTrue("기본 분석 에이전트(analyst)를 등록하지 않아 이슈의 /ade 분석 댓글은 맡을 수 없습니다." in empty("에이전트 추가 /ui/agents/new"))
-        jdbcClient.sql("update agent_version set resources = '[\"gone\"]' where agent_name = 'another'").update()
-        assertTrue("분석을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고" in empty("에이전트 보기 /ui/agents"))
+        agentResources.without("anthropic-key") {
+            assertTrue("분석을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고" in empty("에이전트 보기 /ui/agents"))
+        }
         jdbcClient.sql("delete from agent_version where agent_name = 'another'").update()
         assertTrue("분석을 맡을 수 있는 에이전트가 없습니다." in empty("에이전트 추가 /ui/agents/new"))
 

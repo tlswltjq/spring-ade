@@ -37,7 +37,7 @@ class SubmitDeadlockTest(
     @BeforeEach
     fun registerAgents() {
         clean()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
     }
 

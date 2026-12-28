@@ -87,8 +87,8 @@ class CrashRecoveryTest(
         // schema는 죽이기 전에 만들어 둔다. MySQL은 하다 만 migration을 되돌리지 못해, 그때 죽으면 사람이 고쳐야 한다.
         real.start()
         real.waitUntilUp()
-        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
-        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
+        real.registerAgent("crash", """{"model":"some-model"}""")
+        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}""")
         real.waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { rows("select repo from issue_watch").size == 1 }
         real.kill(withChildren = true)
         repeat(kills) { round ->
@@ -133,7 +133,7 @@ class CrashRecoveryTest(
     fun stopsAgentsAndResumes() {
         real.start()
         real.waitUntilUp()
-        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
+        real.registerAgent("crash", """{"model":"some-model"}""")
         repeat(RealServer.WORKERS) { submit("slow") }
         // terminal과 Gradle은 서버가 띄운 docker 명령에도 신호를 보낸다. kill은 서버에만 보낸다.
         val stops: List<Pair<String, Boolean>> = listOf("TERM" to true, "HUP" to true, "TERM" to false)

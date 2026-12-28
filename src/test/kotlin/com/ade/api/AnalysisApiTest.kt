@@ -44,7 +44,7 @@ class AnalysisApiTest(
         listOf("analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAnalyst())
         registerAgent.execute(testAnalyst(name = "other-analyst"))
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @Test

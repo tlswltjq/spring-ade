@@ -4,10 +4,8 @@ import com.ade.AdeProperties
 import com.ade.domain.ResourceType
 import com.ade.domain.isHeaderValue
 import java.net.http.HttpClient
-import java.time.Clock
 import java.time.Duration
 import java.time.LocalDate
-import java.time.ZoneId
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
@@ -16,7 +14,6 @@ import org.springframework.web.client.RestClient
 // 구독의 token으로는 요청하지 않는다. 구독은 Claude Code로만 쓸 수 있다(https://code.claude.com/docs/en/legal-and-compliance).
 class ResourceCheck(
     private val settings: Settings,
-    private val clock: Clock,
     private val openAiUrl: String = "https://api.openai.com",
 ) {
     fun run(): List<Finding> {
@@ -59,7 +56,7 @@ class ResourceCheck(
 
     private fun lastDay(resource: AdeProperties.Resource): Finding? {
         val lastDay: LocalDate = resource.lastDay ?: return null
-        return if (lastDay.isBefore(LocalDate.ofInstant(clock.instant(), ZoneId.systemDefault()))) warn("${resource.name}: last-day($lastDay)가 지나 쓰지 않습니다.", "날짜를 고치거나 이 자원을 지웁니다.") else null
+        return warn("${resource.name}: last-day는 더는 보지 않습니다. $lastDay 뒤에도 씁니다.", "그 줄을 지웁니다. 쓰지 않으려면 이 자원을 지웁니다.")
     }
 
     companion object {

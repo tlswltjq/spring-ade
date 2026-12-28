@@ -81,8 +81,8 @@ class FaultInjectionTest(
         real.anthropic.behavior = { request -> FakeAnthropic.message("tool_use", if (request["messages"].size() == 1) listOf(READ, READ_ISSUE).random() else SUBMIT) }
         start()
         real.waitUntilUp()
-        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
-        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
+        real.registerAgent("crash", """{"model":"some-model"}""")
+        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}""")
         real.waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { real.rows("select repo from issue_watch").size == 1 }
 
         val deadline: Instant = Instant.now().plusSeconds(seconds)
