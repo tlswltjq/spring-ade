@@ -24,6 +24,7 @@ class PullRequestWriter {
             is FixCause.CiFailure -> "CI 실패를 고친다"
             is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
+            is FixCause.Findings -> "리뷰에서 지적받은 것을 고친다"
             is FixCause.Conflict -> "충돌을 푼다"
         }
         val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch})를 합치고 " else ""
@@ -45,8 +46,14 @@ class PullRequestWriter {
     fun mergeHeld(reason: String, detail: String?): String =
         "이 PR은 스스로 병합하지 않고 사람에게 넘긴다. $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
 
+    // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
+    fun openFindings(review: TaskFix, isFixed: Boolean): String =
+        "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "스스로 고치지는 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
+
     // 서버가 병합한 뒤 PR에 다는 댓글.
-    fun merged(reviewer: String, report: String?): String = "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.\n\n${quote(report)}"
+    // isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
+    fun merged(reviewer: String, report: String?, isFixed: Boolean): String =
+        "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.${if (isFixed) " 앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." else ""}\n\n${quote(report)}"
 
     // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
     fun mergeTitle(task: Task, issueTitle: String?, number: Int): String = "${title(task, issueTitle)} (#$number)"
@@ -263,6 +270,7 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
+        is FixCause.Findings -> "병합 전 리뷰가 지적한 것을"
         is FixCause.Conflict -> "기준 브랜치와의 충돌을"
     }
 
@@ -362,6 +370,9 @@ class PullRequestWriter {
 
         // PR 본문과 댓글은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
+
+        // 다른 글의 뒤에 붙일 때. 둘을 더해도 GitHub의 한도(65,536자)를 넘지 않는다.
+        private const val MAX_FINDINGS_LENGTH = 10_000
 
         // 서버가 본 것까지 더한 댓글. 앞에 붙는 표시(Reply)와 잘랐다는 말의 자리를 남긴다.
         private const val MAX_REPORT_LENGTH = 65_000

@@ -24,6 +24,7 @@ import com.ade.domain.CheckResult
 import com.ade.domain.CheckSkip
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.InquiryChoice
 import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
@@ -81,6 +82,7 @@ class AutoMergeTest(
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val answerInquiry: AnswerInquiry,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val sendReplies: SendReplies,
@@ -109,7 +111,7 @@ class AutoMergeTest(
     // 같은 DB를 쓰는 다른 테스트가 작업을 지울 수 있게 한다.
     @AfterEach
     fun forget() {
-        jdbcClient.sql("delete from auto_merge").update()
+        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -240,6 +242,326 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("리뷰가 고칠 것을 적으면 코드를 쓴 에이전트가 같은 PR에서 고친다. 고친 commit은 CI와 리뷰를 처음부터 다시 받고, 사람에게는 병합한 뒤에만 알린다")
+    fun fixesFindings() {
+        // 그사이 기준 branch가 앞서갔어도 먼저 고친다.
+        pullRequests.behind = { if (it == commit(1, 1) && agentRunner.ran.size > 1) 3 else 0 }
+        val task: TaskId = openReturned()
+        track()
+        assertEquals("QUEUED ACTIVE 리뷰에서 지적받은 것을 고칩니다.", "${status(task)} ${autoMerge(task)}")
+        runNextTask.execute()
+        val prompt: String = prompts.last()
+        assertTrue("# 할 일: 리뷰에서 지적받은 것 고치기" in prompt && "1. 동시에 부르면 틀린다." in prompt && "VERDICT" !in prompt, prompt)
+        assertEquals(AUTHOR, rows("select agent_name from task_attempt order by attempt_number desc limit 1").single())
+        assertEquals(commit(1, 1), workspaceManager.startedFrom.last())
+        assertEquals("PR_OPENED", status(task))
+
+        // GitHub가 아직 앞의 commit을 준다. 또 고치거나 넘기지 않는다.
+        track(2)
+        assertEquals("ACTIVE", autoMerge(task).substringBefore(' '))
+        push(1)
+        ciRuns.status = { CiStatus.RUNNING }
+        track(2)
+        assertEquals("PR_OPENED", status(task))
+        ciRuns.status = { CiStatus.PASSED }
+        answer("고쳐졌다.\nVERDICT: MERGE")
+        track(2)
+        runNextTask.execute()
+        // 앞에서 지적한 것은 넘기고, 고친 쪽의 말은 넘기지 않는다.
+        assertTrue("# 앞의 리뷰가 지적한 것" in prompts.last() && "1. 동시에 부르면 틀린다." in prompts.last() && "고쳤다고 한다" !in prompts.last(), prompts.last())
+        track()
+        sendReplies.execute()
+
+        assertEquals(listOf("1 ${commit(1, 2)}"), pullRequests.merged)
+        assertEquals(emptyList<String>(), pullRequests.updated.toList())
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue("앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." in comments.written.single(), comments.written.toString())
+        assertEquals("1. 동시에 부르면 틀린다.", getTask.execute(task, viewer).fixes.first().report)
+    }
+
+    @Test
+    @DisplayName("고친 뒤에도 고칠 것이 남았으면 또 고치지 않고 사람에게 넘긴다. 사람이 /ade로 시킨 뒤의 리뷰에서는 다시 한 번 고친다")
+    fun fixesFindingsOnce() {
+        val task: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        answer("2. 아직 틀린다.\nVERDICT: FIX")
+        track(2)
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("PR_OPENED HELD 리뷰한 에이전트($REVIEWER)가 고칠 것이 있다고 했습니다. 지적한 것을 한 번 고치게 한 뒤입니다.", "${status(task)} ${autoMerge(task)}")
+        assertTrue("2. 아직 틀린다." in comments.written.single(), comments.written.toString())
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED", "MERGE_REVIEW RETURNED"), fixes(task))
+
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-9", IssueAuthor("octo", "OWNER", 7), "/ade 이름만 바꿔 줘", Instant.now().plusSeconds(1))
+        changedAt[1] = Instant.now()
+        track()
+        runNextTask.execute()
+        push(1, version = 3)
+        track(2)
+        prompts.clear()
+        runNextTask.execute()
+        // 사람이 시킨 것이 앞의 지적과 상관없을 수 있다.
+        assertTrue("2. 아직 틀린다." in prompts.single() && "그 뒤에 사람이 댓글로 시킨 것을 한 commit을 더했다" in prompts.single(), prompts.single())
+        track()
+        assertEquals("QUEUED", status(task))
+        assertEquals(listOf("REVIEW PUSHED", "MERGE_REVIEW RETURNED", "FINDINGS -"), fixes(task).drop(3))
+    }
+
+    @Test
+    @DisplayName("고칠 것이 없다고 하거나 고치지 못하면 리뷰한 글과 함께 사람에게 넘긴다. 같은 commit을 다시 리뷰하거나 다시 고치지 않는다")
+    fun handsUnfixedFindings() {
+        val refused: TaskId = openReturned()
+        track()
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("PR_OPENED HELD 리뷰한 에이전트($REVIEWER)가 고칠 것이 있다고 했습니다. 지적한 것을 한 번 고치게 한 뒤입니다.", "${status(refused)} ${autoMerge(refused)}")
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS NO_CHANGES"), fixes(refused))
+        assertTrue(comments.written.any { "고쳤다고 한다" in it } && comments.written.any { "넘긴다" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+
+        workspaceManager.reset()
+        comments.written.clear()
+        val failed: TaskId = openReturned(issue = 2)
+        track()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("FAILED", status(failed))
+        assertTrue(comments.written.any { "병합 전 리뷰가 지적한 것을 고치지 못했다" in it && "모델이 답하지 않았다" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("사람이 볼 까닭이 있거나, 껐거나, 금액을 다 썼으면 고치기 시작하지 않는다")
+    fun leavesFindingsToPerson() {
+        fun expect(expected: String, change: (TaskId) -> Unit) {
+            clean()
+            opened.set(0)
+            val task: TaskId = openReturned()
+            change(task)
+            changedAt[1] = Instant.now()
+            track(3)
+            assertTrue(autoMerge(task).startsWith(expected), autoMerge(task))
+            assertEquals(listOf("MERGE_REVIEW RETURNED"), fixes(task))
+            assertEquals("PR_OPENED", status(task))
+        }
+        expect("HELD 사람이 남긴 의견이 있습니다") { comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now()) }
+        expect("HELD 사람이 보기로 한 파일") { pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) } }
+        expect("HELD 사람이 커밋을 더했습니다") { pullRequests.personCommits = 1; push(1) }
+        expect("HELD 리뷰한 에이전트($REVIEWER)가 고칠 것이 있다고 했습니다.") { spend(it) }
+
+        clean()
+        opened.set(0)
+        val project: Project = turnOn()
+        val off: TaskId = openReturned(project = project)
+        turnOffAutoMerge.execute(viewer, project.id)
+        track(3)
+        assertEquals("PR_OPENED", status(off))
+        assertEquals("UNKNOWN 앞의 리뷰에서 지적받은 것을 고친 뒤에 다시 리뷰합니다.", preview(project)[off])
+    }
+
+    @Test
+    @DisplayName("고친 commit을 리뷰할 때 앞서 실패한 검증과, 고치다가 사람에게 물어 받은 답을 알린다")
+    fun tellsReviewerAfterFixing() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        passReviewDelay()
+        answer("1. 0을 돌려주면 안 된다.\nVERDICT: FIX", fix = "```ade-question\n{\"question\": \"0을 돌려줄까\", \"background\": \"내가 보기에는 맞다\"}\n```")
+        track(2)
+        runNextTask.execute()
+        track()
+        runNextTask.execute()
+        assertEquals("ASKED", status(task))
+        answerInquiry.execute(getTask.execute(task, viewer).history.inquiries.single().id, InquiryChoice.Text("0이 맞다"), viewer)
+        answer("고쳐졌다.\nVERDICT: MERGE")
+        runNextTask.execute()
+        push(1)
+        track(2)
+        runNextTask.execute()
+
+        val prompt: String = prompts.last()
+        assertTrue("VERDICT" in prompt && "LoginTest FAILED" in prompt && "코드를 쓴 AI가 고친 지금의 commit" in prompt, prompt)
+        assertTrue("# 사람이 정한 것" in prompt && "0을 돌려줄까" in prompt && "답:\n\n```\n0이 맞다" in prompt && "내가 보기에는 맞다" !in prompt, prompt)
+        assertTrue("1. 0을 돌려주면 안 된다." in prompt && "이것을 보고 고친 commit을 더했다" in prompt, prompt)
+    }
+
+    @Test
+    @DisplayName("리뷰가 아닌 까닭으로 넘겨도, 앞의 리뷰가 지적한 것과 고친 commit을 다시 리뷰했는지를 함께 알린다. 스스로 고치지 않았으면 까닭을 적는다")
+    fun tellsPersonOpenFindings() {
+        val fixed: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        spend(fixed)
+        track(3)
+        sendReplies.execute()
+        assertTrue("리뷰를 시작하지 않습니다" in autoMerge(fixed), autoMerge(fixed))
+        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "고친 커밋을 더했지만 다시 리뷰하지는 못했다" in it }, comments.written.toString())
+
+        comments.reset()
+        val commented: TaskId = openReturned(issue = 2)
+        comments.remarks += Remark("https://github.com/octo/x/pull/2#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now())
+        track(3)
+        sendReplies.execute()
+        assertTrue(autoMerge(commented).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(commented))
+        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "스스로 고치지는 않았다" in it }, comments.written.toString())
+
+        comments.reset()
+        val spent: TaskId = openReturned(issue = 3)
+        spend(spent)
+        track(3)
+        sendReplies.execute()
+        assertTrue("달러를 썼습니다. 스스로 고치지 않습니다." in autoMerge(spent), autoMerge(spent))
+        assertEquals(1, comments.written.single().split("1. 동시에 부르면 틀린다.").size - 1)
+    }
+
+    @Test
+    @DisplayName("고친 뒤 같은 commit을 다른 에이전트가 다시 리뷰하거나 CI를 고친 뒤 리뷰해도, 앞에서 지적한 것을 사실대로 알린다")
+    fun tellsFindingsAsTheyAre() {
+        val project: Project = turnOn()
+        val task: TaskId = openReturned(project = project)
+        registerAgent.execute(testAgent(name = "second-reviewer", resource = "claude-main", allowedTools = listOf("Read")))
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer = "second-reviewer", version = getAutoMerge.execute(viewer, project.id).version))
+        track(2)
+        runNextTask.execute()
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "지금의 commit은 그때와 같다." in prompts.last(), prompts.last())
+
+        ciRuns.status = { CiStatus.FAILED }
+        changedAt[1] = Instant.now()
+        track(2)
+        runNextTask.execute()
+        assertEquals("CI PUSHED", fixes(task).last())
+        push(1)
+        ciRuns.status = { CiStatus.PASSED }
+        track(2)
+        runNextTask.execute()
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "이것을 고치려고 한 것은 아니다" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("사람이 PR에 댓글로 시킨 것을 리뷰어와 지적을 고칠 에이전트에게 알린다. 코드를 쓴 에이전트가 단 답은 넘기지 않는다")
+    fun tellsWhatPersonAsked() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        answer("1. 시키지 않은 로그의 이름을 바꿨다.\nVERDICT: FIX", fix = "내 생각에는 완벽하다")
+        request("로그의 이름도 abc로 바꿔 줘")
+        track()
+        runNextTask.execute()
+        push(1)
+        track(2)
+        repeat(2) { runNextTask.execute(); track() }
+        assertEquals(listOf("REVIEW PUSHED", "MERGE_REVIEW RETURNED", "FINDINGS PUSHED"), fixes(task))
+        val (review: String, fix: String) = prompts.takeLast(2)
+        assertTrue("VERDICT" in review && "# 할 일: 리뷰에서 지적받은 것 고치기" in fix)
+        listOf(review, fix).forEach { assertTrue("# 사람이 정한 것" in it && "로그의 이름도 abc로 바꿔 줘" in it && "내 생각에는 완벽하다" !in it, it) }
+    }
+
+    @Test
+    @DisplayName("리뷰가 지적한 글은 PR에 한 번만 단다. 사람이 commit을 더하거나 질문해 다시 넘겨도 되풀이하지 않는다. 다른 것을 고치다 실패해도 알린다")
+    fun tellsFindingsOnce() {
+        fun told(): Int = comments.written.sumOf { it.split("1. 동시에 부르면 틀린다.").size - 1 }
+        val task: TaskId = openReturned()
+        spend(task)
+        track(3)
+        request("이게 무슨 뜻이야?")
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        track()
+        runNextTask.execute()
+        // 사람이 부른 때부터 금액을 새로 세지만 스스로 고치지 않는다. "병합하지 말고 기다려 줘"일 수도 있다.
+        track(3)
+        assertTrue("그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))
+        pullRequests.personCommits = 1
+        listOf(2, 3).forEach { push(1, it); track(3) }
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD 사람이 커밋을 더했습니다"), autoMerge(task))
+        assertEquals(1, told(), comments.written.toString())
+
+        clean()
+        opened.set(0)
+        val failed: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        sendReplies.execute()
+        assertEquals("FAILED", status(failed))
+        assertTrue(comments.written.single().let { "CI 실패(build)를 고치지 못했다" in it && "1. 동시에 부르면 틀린다." in it && "다시 리뷰하지는 못했다" in it }, comments.written.toString())
+
+        clean()
+        opened.set(0)
+        val waiting: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1)
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("CI NO_CHANGES", fixes(waiting).last())
+        assertTrue(autoMerge(waiting).startsWith("WAITING CI가 실패했습니다"), autoMerge(waiting))
+        assertEquals(1, told(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("고칠 것이 있다고 한 commit으로 사람이 되돌리면 다시 리뷰하지 않고 넘긴다. 앞에서 통과한 commit이어도 그 뒤에 지적받았으면 앞의 답으로 병합하지 않는다")
+    fun keepsFindingsOfRevertedCommit() {
+        val task: TaskId = openReturned()
+        track()
+        runNextTask.execute()
+        push(1, version = 1)
+        // 서버가 막 push했으면 GitHub가 옛 commit을 답한 것일 수 있어 기다린다.
+        passReviewDelay()
+        track(3)
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED"), fixes(task))
+        assertTrue("지적한 것을 한 번 고치게 한 뒤입니다." in autoMerge(task), autoMerge(task))
+
+        clean()
+        opened.set(0)
+        answer("맞다.\nVERDICT: MERGE")
+        val reverted: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        push(1)
+        track()
+        runNextTask.execute()
+        push(1, version = 1)
+        passReviewDelay()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        assertEquals("MERGE_REVIEW APPROVED", fixes(reverted).first())
+    }
+
+    @Test
+    @DisplayName("고치는 중에 서버가 꺼졌으면 다시 켠 뒤 이어서 한 번만 고친다. 고친 뒤 CI가 실패하면 CI를 고치는 횟수는 그대로 남아 있다")
+    fun resumesFixingFindings() {
+        val task: TaskId = openReturned()
+        track()
+        jdbcClient.sql("update task set status = 'RUNNING' where id = ?").param(task.value).update()
+        recoverInterruptedTasks.execute()
+        runNextTask.execute()
+        push(1)
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        assertEquals("QUEUED", status(task))
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED", "CI -"), fixes(task))
+    }
+
+    @Test
     @DisplayName("리뷰하던 agent가 실패하면 작업은 실패로 두지 않고 5분 뒤 한 번 더 한다. 또 실패하면 PR을 사람에게 넘기고 더 하지 않는다")
     fun holdsWhenReviewFails() {
         val task: TaskId = open(turnOn(), issue = 1)
@@ -346,7 +668,7 @@ class AutoMergeTest(
         track()
         assertEquals(emptyList<String>(), pullRequests.merged)
         runNextTask.execute()
-        assertTrue("돈을 두 번 뺀다." in prompts.last() && "이 commit을 앞서 리뷰한" in prompts.last() && "그 뒤에 바뀐 코드는 없다" in prompts.last(), prompts.last())
+        assertTrue("돈을 두 번 뺀다." in prompts.last() && "지금의 commit은 그때와 같다." in prompts.last(), prompts.last())
         assertFalse("합친 것" in prompts.last(), prompts.last())
         track()
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
@@ -405,7 +727,7 @@ class AutoMergeTest(
         track()
         runNextTask.execute()
         // 시킨 것이 충돌만 풀라는 것이었을 수 있다.
-        assertTrue("LoginTest FAILED" in prompts.last() && "걱정된다." in prompts.last() && "서버가 고친 것이 있는" in prompts.last(), prompts.last())
+        assertTrue("LoginTest FAILED" in prompts.last() && "걱정된다." in prompts.last() && "사람이 댓글로 시킨 것을 한 commit을 더했다" in prompts.last(), prompts.last())
         assertFalse("고친 commit은 없다" in prompts.last() || "PR이 바꾼 코드는 같다" in prompts.last(), prompts.last())
         track()
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
@@ -897,7 +1219,7 @@ class AutoMergeTest(
         assertEquals("HELD 리뷰할 에이전트($REVIEWER)가 이 PR의 코드를 썼습니다.", autoMerge(written))
 
         val spent: TaskId = open(project, issue = 2)
-        jdbcClient.sql("insert into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 0, 0, 6 from task_attempt where task_id = ?").param(spent.value).update()
+        spend(spent)
         track(2)
         assertTrue(autoMerge(spent).startsWith("HELD ") && "리뷰를 시작하지 않습니다" in autoMerge(spent), autoMerge(spent))
     }
@@ -1547,17 +1869,39 @@ class AutoMergeTest(
     // 병합을 시킨 지 시간이 지난 것으로 한다.
     private fun pass(minutes: Int) = jdbcClient.sql("update auto_merge set updated_at = updated_at - interval $minutes minute").update()
 
-    // 리뷰를 맡은 agent의 답. 코드를 쓰는 agent는 늘 "고쳤다"고 한다.
-    private fun answer(review: String) {
+    // 리뷰를 맡은 agent의 답과 코드를 쓰는 agent의 답.
+    private fun answer(review: String, fix: String = "고쳤다") {
         agentRunner.behavior = { job: AgentJob ->
             prompts += job.prompt
             val isReview: Boolean = "VERDICT" in job.prompt
-            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = if (isReview) review else "고쳤다", sessionId = "session-1", cliVersion = "1.2.3")
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = if (isReview) review else fix, sessionId = "session-1", cliVersion = "1.2.3")
         }
     }
 
     // 바뀐 CI와 commit은 처음 본 뒤 한 번 더 보아야 움직인다. 처음 읽은 때부터 2번 본다.
     private fun track(times: Int = 1) = repeat(times + 1) { trackPullRequests.execute() }
+
+    // 리뷰어가 고칠 것이 있다고 한 PR.
+    private fun openReturned(issue: Int = 1, project: Project = turnOn()): TaskId {
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX", fix = "고쳤다고 한다")
+        return open(project, issue).also {
+            track()
+            runNextTask.execute()
+        }
+    }
+
+    // 사람이 PR에 댓글로 시킨다.
+    private fun request(text: String) {
+        comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-${100 + comments.remarks.size}", IssueAuthor("octo", "OWNER", 7), "/ade $text", Instant.now())
+        changedAt[1] = Instant.now()
+    }
+
+    // 작업의 금액 상한을 넘게 쓴 것으로 한다.
+    private fun spend(id: TaskId) {
+        jdbcClient.sql("insert ignore into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 0, 0, 6 from task_attempt where task_id = ?").param(id.value).update()
+    }
+
+    private fun fixes(id: TaskId): List<String> = rows("select concat(kind, ' ', coalesce(result, '-')) from task_fix where task_id = '${id.value}' order by fix_number")
 
     // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간이 지난 것으로 한다.
     private fun passReviewDelay() = jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()

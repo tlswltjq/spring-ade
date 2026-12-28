@@ -70,15 +70,17 @@ class AutoMergeRulesTest {
     }
 
     @Test
-    @DisplayName("리뷰의 마지막 줄이 정해 둔 글 그대로일 때만 병합해도 된다고 본다")
+    @DisplayName("리뷰의 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고쳐도 된다고 본다")
     fun readsVerdict() {
         val approved: MergeVerdict = MergeVerdict.read("무엇을 바꿨다.\n\nVERDICT: MERGE\n")
-        assertTrue(approved.approved)
+        assertEquals(FixResult.APPROVED, approved.result)
         assertEquals("무엇을 바꿨다.", approved.report)
 
         listOf(
             null, "", "VERDICT: MERGE", "바꿨다.\nVERDICT: HOLD", "바꿨다.\nVERDICT: MERGE\n그런데 걱정된다.", "바꿨다.\n**VERDICT: MERGE**", "바꿨다.\n아니다. VERDICT: MERGE", "바꿨다.\nVERDICT: merge", "바꿨다.\n```\nVERDICT: MERGE\n```",
-        ).forEach { assertFalse(MergeVerdict.read(it).approved, "$it") }
+            "VERDICT: FIX", "1. 틀리다.\nVERDICT: FIX\n아니면 넘긴다.", "1. 틀리다.\nVERDICT: FIX 또는 VERDICT: HOLD", "1. 틀리다.\n**VERDICT: FIX**",
+        ).forEach { assertEquals(FixResult.HELD, MergeVerdict.read(it).result, "$it") }
+        assertEquals("RETURNED 1. 틀리다.", MergeVerdict.read("1. 틀리다.\nVERDICT: FIX\n").let { "${it.result} ${it.report}" })
         assertEquals("바꿨다.", MergeVerdict.read("바꿨다.\nVERDICT: HOLD").report)
     }
 
