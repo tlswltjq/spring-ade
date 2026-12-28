@@ -43,7 +43,7 @@ class AgentReachReader(
     private fun dutiesOf(repository: TargetRepository): Map<RepositoryDuty, String> = listOfNotNull(
         (repository.agent ?: agentReader.defaults.taskFor(repository.name))?.let { RepositoryDuty.TASK to it },
         (repository.analyst ?: agentReader.defaults.analysis)?.let { RepositoryDuty.ANALYSIS to it },
-        repository.projectId?.let { autoMergeRepository.findPolicy(it) }?.takeIf { it.enabled }?.reviewer?.let { RepositoryDuty.MERGE_REVIEW to it },
+        repository.projectId?.let { autoMergeRepository.findPolicy(it) }?.takeIf { it.needsReviewer }?.reviewer?.let { RepositoryDuty.MERGE_REVIEW to it },
     ).toMap()
 
     // 작업은 시작할 때의 마지막 버전을 쓴다(TaskClaimer). agent가 이미 끝나 검증부터 이어 가는 것은 에이전트를 다시 실행하지 않아 뺀다.

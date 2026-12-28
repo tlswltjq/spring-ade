@@ -20,11 +20,14 @@ class IssueTitles(
     }.toMap()
 
     // GitHub에서 읽은 김에 적어 둔다. 바뀐 것만 적는다.
-    fun remember(repository: RepositoryRef, issues: List<ListedIssue>) {
-        val known: Map<Int, String> = issueTitleRepository.findAll(repository, issues.map { it.number })
-        issues.forEach {
-            val title: String? = shorten(it.title).ifEmpty { null }
-            if (title == null || known[it.number] != title) issueTitleRepository.save(repository, it.number, title, Instant.now(clock))
+    fun remember(repository: RepositoryRef, issues: List<ListedIssue>) = remember(repository, issues.associate { it.number to it.title })
+
+    // 번호마다의 제목. GitHub는 이슈와 PR에 번호를 이어 매겨, PR의 제목도 함께 적는다.
+    fun remember(repository: RepositoryRef, titles: Map<Int, String>) {
+        val known: Map<Int, String> = issueTitleRepository.findAll(repository, titles.keys)
+        titles.forEach { (number, read) ->
+            val title: String? = shorten(read).ifEmpty { null }
+            if (title == null || known[number] != title) issueTitleRepository.save(repository, number, title, Instant.now(clock))
         }
     }
 

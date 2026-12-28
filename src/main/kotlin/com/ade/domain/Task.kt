@@ -1,12 +1,14 @@
 package com.ade.domain
 
 import java.time.Instant
+import java.util.UUID
 
 // 작업. PR 하나로 끝낼 일이다. 이슈 하나를 통째로 맡기거나, 범위(scope)로 나눠 작업 여럿으로 맡긴다.
 class Task(
     val id: TaskId,
     // GitHub의 "owner/name". 접수할 때의 이름이다.
     val repo: String,
+    // 맡은 이슈의 번호. 밖에서 연 PR을 판정하는 작업(TaskKind.REVIEW)이면 그 PR의 번호다. GitHub는 이슈와 PR에 번호를 이어 매긴다.
     val issueNumber: Int,
     // 범위의 짧은 이름. 없으면 이슈 전체다.
     val scope: String?,
@@ -85,11 +87,18 @@ enum class TaskKind {
 
     // 코드를 읽고 Goal을 나누거나 끝났는지 본다. 고치지 않고 PR도 열지 않는다. 끝나면 NO_CHANGES다.
     PLAN,
+
+    // 밖에서 연 PR(ADE의 작업이 열지 않은 것)을 판정한다. 코드를 고치지 않는다. 처음부터 PR_OPENED고, 하는 일은 병합 전 리뷰(FixCause.MergeReview)뿐이다(OutsidePullRequestReviewer).
+    REVIEW,
 }
 
 // 작업의 id. "tsk_" + 16진수 32자.
 @JvmInline
-value class TaskId(val value: String)
+value class TaskId(val value: String) {
+    companion object {
+        fun next() = TaskId("tsk_" + UUID.randomUUID().toString().replace("-", ""))
+    }
+}
 
 // QUEUED -> RUNNING -> PUSHED -> PR_OPENED. 바꿀 것이 없으면 RUNNING -> NO_CHANGES다. 어느 단계에서든 FAILED로 끝날 수 있다.
 // 기다리거나 실행 중일 때 사람이 멈추면 CANCELED다.

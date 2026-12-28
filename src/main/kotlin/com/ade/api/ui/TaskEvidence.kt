@@ -33,6 +33,8 @@ class TaskEvidence(
         fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskEvidence? {
             val task: Task = detail.history.task
             if (task.kind == TaskKind.PLAN) return null
+            // 밖에서 연 PR은 ADE가 만들지도 실행하지도 않았다.
+            if (task.kind == TaskKind.REVIEW) return TaskEvidence(listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, site)))
             val choice: AttemptChoice = AttemptChoice.of(detail, times) ?: return null
             val checks: ChecksDetail = ChecksDetail.of(choice.attempt, task, times)
             val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail, times))
@@ -109,12 +111,13 @@ class TaskEvidence(
 
         private fun review(detail: TaskDetail, times: Times): EvidenceRow {
             val state: AutoMergeState? = detail.autoMerge
+            val isOutside: Boolean = detail.history.task.kind == TaskKind.REVIEW
             val review: TaskFix? = detail.fixes.lastOrNull { it.cause is FixCause.MergeReview }
             // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
-            val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "사람에게 넘긴 이유: ${it.replace("`", "")}" }
+            val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "${if (isOutside) "" else "사람에게 넘긴 이유: "}${it.replace("`", "")}" }
             if (review == null) return when {
                 detail.pullRequest == null -> EvidenceRow.todo("review", "ADE의 리뷰", "PR을 열기 전입니다.")
-                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", "스스로 병합하기 전에 ADE가 리뷰합니다.")
+                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", if (isOutside) state.reason.orEmpty() else "스스로 병합하기 전에 ADE가 리뷰합니다.")
                 else -> EvidenceRow("review", "ADE의 리뷰", Badge("기록 없음", "plain"), "ADE의 리뷰 기록이 없습니다.", listOfNotNull(handed, "GitHub에서 사람이 한 리뷰는 여기에 나오지 않습니다."))
             }
             val task: Task = detail.history.task
@@ -138,7 +141,7 @@ class TaskEvidence(
                     else -> Badge("끝나지 않음", "plain") to "리뷰를 끝내지 못했습니다."
                 }
             }
-            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && !stale && detail.end == null }?.reason?.let { "자동 병합: $it" }
+            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && !stale && detail.end == null }?.reason?.let { if (isOutside) it else "자동 병합: $it" }
             return EvidenceRow(
                 "review", "ADE의 리뷰", if (stale) Badge("지난 커밋", "warning") else badge,
                 if (stale) "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다." else summary,
@@ -279,6 +282,7 @@ class ChecksDetail(
             return when {
                 verification.skip == CheckSkip.NONE_CONFIGURED -> detail(NOT_RUN, "프로젝트에 검증 명령이 없어 하나도 실행하지 않았습니다. $changed")
                 verification.skip == CheckSkip.NO_MATCH -> detail(NOT_RUN, "바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 없어 하나도 실행하지 않았습니다.")
+                verification.skip == CheckSkip.OUTSIDE -> detail(Badge("실행 안 함", "plain"), "밖에서 연 PR이라 이 서버에서 코드를 실행하지 않습니다. 테스트는 GitHub의 CI가 합니다.")
                 verification.skip == CheckSkip.NO_CHANGES -> detail(Badge("실행 안 함", "plain"), "바뀐 파일이 없어 실행한 검증이 없습니다.")
                 count(CheckOutcome.FAILED) > 0 -> detail(Badge("실패", "critical"), "검증 ${checks.size}개 가운데 하나가 실패했습니다.$left $changed", ran = true)
                 count(CheckOutcome.NOT_RUN) > 0 -> detail(Badge("끝나지 않음", "warning"), "검증 ${checks.size}개를 끝까지 실행하지 못했습니다.$left $changed", ran = passed.isNotEmpty())

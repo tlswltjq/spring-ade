@@ -61,6 +61,23 @@ class PullRequestSnapshot(
     val mergeability: Mergeability = Mergeability.UNKNOWN,
     // 병합했으면 기준 브랜치에 생긴 commit.
     val mergeCommit: String? = null,
+    val title: String = "",
+    val body: String = "",
+    // PR을 연 사람이나 bot의 이름. 지워진 계정이면 없다.
+    val author: String? = null,
+)
+
+// GitHub에 열려 있는 PR의 목록에서 읽은 것.
+class OpenPullRequest(
+    val number: Int,
+    val url: String,
+    val title: String,
+    // PR을 보낸 branch.
+    val headBranch: String,
+    // 같은 저장소의 branch에서 보냈는지. 그러려면 저장소에 쓸 수 있어야 한다. fork에서 보낸 것은 누구나 열 수 있다.
+    val isFromSameRepository: Boolean,
+    val isDraft: Boolean,
+    val openedAt: Instant,
 )
 
 // 지금 병합할 수 있는지 GitHub가 본 것. 저장소의 보호 규칙까지 본다.

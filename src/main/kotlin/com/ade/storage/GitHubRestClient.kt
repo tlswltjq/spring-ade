@@ -114,20 +114,20 @@ fun anonymousRestClient(): RestClient = RestClient.builder().requestFactory(requ
 internal fun requestFactory() =
     JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()).apply { setReadTimeout(TIMEOUT) }
 
-// 목록을 끝까지 읽는다. path에 다른 조건이 있으면 "?"부터 적는다.
-fun <T : Any> RestClient.getAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T> {
+// 목록을 끝까지 읽는다. path에 다른 조건이 있으면 "?"부터 적는다. 주소에 쓸 수 없는 글자가 들 수 있는 값은 "{이름}"으로 적고 variables로 넘긴다.
+fun <T : Any> RestClient.getAll(path: String, type: ParameterizedTypeReference<List<T>>, vararg variables: Any): List<T> {
     val found: MutableList<T> = mutableListOf()
     val separator: String = if ('?' in path) "&" else "?"
     do {
-        val page: List<T> = getPage("$path$separator", found.size / PAGE_SIZE + 1, type)
+        val page: List<T> = getPage("$path$separator", found.size / PAGE_SIZE + 1, type, *variables)
         found += page
     } while (page.size == PAGE_SIZE)
     return found
 }
 
 // 목록의 한 쪽. 번호는 1부터다. path는 "?"나 "&"로 끝난다. PAGE_SIZE개보다 적으면 마지막 쪽이다.
-fun <T : Any> RestClient.getPage(path: String, number: Int, type: ParameterizedTypeReference<List<T>>): List<T> =
-    get().uri("${path}per_page=$PAGE_SIZE&page=$number").exchange { _, response ->
+fun <T : Any> RestClient.getPage(path: String, number: Int, type: ParameterizedTypeReference<List<T>>, vararg variables: Any): List<T> =
+    get().uri("${path}per_page=$PAGE_SIZE&page=$number", *variables).exchange { _, response ->
         if (response.statusCode.value() != 200) throw response.failure()
         checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
     }

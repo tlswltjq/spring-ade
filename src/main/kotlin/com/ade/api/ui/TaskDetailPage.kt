@@ -43,7 +43,8 @@ class TaskDetailPage(
     // 이 화면의 주소. 버튼을 누른 뒤 여기로 돌아온다.
     val href: String,
     val issue: Int,
-    val issueHref: String,
+    // 밖에서 연 PR이면 없다.
+    val issueHref: String?,
     // 이슈의 제목. 모르면 없다.
     val title: String?,
     val scope: String?,
@@ -119,7 +120,7 @@ class TaskDetailPage(
                 back = back ?: ReturnLink.default(this, projectHref),
                 href = href,
                 issue = issueNumber,
-                issueHref = site.issue(repo, issueNumber),
+                issueHref = if (kind == TaskKind.REVIEW) null else site.issue(repo, issueNumber),
                 title = detail.title,
                 scope = shownScope,
                 goalHref = goalId?.let { goal -> projectId?.let { GoalLink.href(it, goal) } },
@@ -142,7 +143,7 @@ class TaskDetailPage(
                 stops = detail.wait?.stoppedBy.orEmpty().filter { detail.turn.turn == Turn.STUCK }.map { StopDetail.of(it) },
                 noChange = noChange?.let { NoChangePanel.of(this, it, detail.turn.blocking, detail.hold, times) },
                 instruction = instruction,
-                agent = agentName,
+                agent = agentName ?: "없음. 이 PR을 리뷰만 합니다.".takeIf { kind == TaskKind.REVIEW },
                 baseBranch = baseBranch,
                 submitted = times.moment(createdAt),
                 updated = times.moment(updatedAt),
@@ -188,6 +189,7 @@ class NowDetail(
         fun of(detail: TaskDetail, pullRequest: PullRequestDetail?, site: GitHubSite): NowDetail {
             val task: Task = detail.history.task
             val cause: FixCause? = detail.fix?.cause
+            if (task.kind == TaskKind.REVIEW) ofOutside(detail, pullRequest)?.let { return it }
             return when (detail.turn.turn) {
                 Turn.ANSWER -> ofAsked(detail)
                 Turn.RETRY -> ofFailed(detail, cause, pullRequest, "더 하지 않을 것이면 '그만두기'를 눌러 주세요.".takeIf { detail.hold != ProjectHold.NOT_MIGRATED })
@@ -204,9 +206,22 @@ class NowDetail(
                 Turn.AGENT -> NowDetail("시작하지 못하고 있습니다", "warning", next = "하지 않을 것이면 작업을 취소해 주세요.")
                 Turn.QUEUE, Turn.AFTER, Turn.STUCK -> ofQueued(detail.wait, cause)
                 Turn.LIMIT -> if (task.status == TaskStatus.QUEUED) ofQueued(detail.wait, cause) else ofPullRequest(detail, checkNotNull(pullRequest))
-                Turn.CONFLICT, Turn.CI, Turn.BASE, Turn.HELD, Turn.UNREAD, Turn.REVIEW, Turn.CHECK, Turn.MERGE -> ofPullRequest(detail, checkNotNull(pullRequest))
+                Turn.CONFLICT, Turn.CI, Turn.BASE, Turn.HELD, Turn.UNREAD, Turn.AUTHOR, Turn.REVIEW, Turn.CHECK, Turn.MERGE -> ofPullRequest(detail, checkNotNull(pullRequest))
                 Turn.PAUSED -> ofPaused(detail, cause, pullRequest)
                 Turn.BROKEN, Turn.ENDED -> ofEnded(detail, cause, pullRequest, site)
+            }
+        }
+
+        // 밖에서 연 PR에는 판정만 한다. 다른 작업과 같은 말이면 null이다.
+        private fun ofOutside(detail: TaskDetail, pullRequest: PullRequestDetail?): NowDetail? {
+            val reasons: List<String> = listOfNotNull(pullRequest?.autoMerge)
+            return when (detail.turn.turn) {
+                Turn.WORK -> NowDetail("PR을 리뷰하고 있습니다", "running", next = "끝나면 판정과 이유를 PR에 댓글로 답니다.").takeUnless { detail.history.task.cancelRequested }
+                Turn.CHECK -> NowDetail("PR을 리뷰할 때를 기다립니다", "running", reasons, "지금 할 일은 없습니다.")
+                Turn.AUTHOR -> NowDetail("PR을 올린 쪽을 기다립니다", "plain", reasons, "ADE는 이 PR의 코드를 고치지 않습니다. 지금 할 일은 없습니다.", pullRequest?.link)
+                Turn.HELD -> NowDetail("판정을 보고 병합할지 정해 주세요", "review", reasons, "다시 보게 하려면 PR에 /ade로 시작하는 댓글을 써 주세요.", pullRequest?.link)
+                Turn.ENDED -> NowDetail("이 프로젝트에서는 밖에서 연 PR을 맡지 않습니다", "plain", next = "맡기려면 프로젝트의 '자동 병합'에서 바꿔 주세요.").takeIf { detail.end == null }
+                else -> null
             }
         }
 
@@ -418,7 +433,8 @@ class StepDetail(
             val current: Step? = currentOf(detail)
             val shown: List<Step> = Step.entries.filter {
                 when (it) {
-                    Step.QUEUE, Step.RUN -> true
+                    // 밖에서 연 PR에는 ADE가 한 일이 없다.
+                    Step.QUEUE, Step.RUN -> task.kind != TaskKind.REVIEW
                     // 지나갔다면 통과한 기록이 있을 때만 통과했다고 말할 수 있다.
                     Step.CHECK -> it == current || first.any { attempt -> attempt.checks.isNotEmpty() } || (current != null && current < it && first.any { attempt -> attempt.checkFailure != null })
                     Step.CI -> it == current || detail.pullRequest?.ciStatus != null
@@ -615,7 +631,8 @@ class PullRequestDetail(
                     pullRequest.personCommits.takeIf { it > 0 }?.let { "사람이 커밋을 ${it}개 더했습니다." },
                 ).joinToString(" "),
                 conflict = when {
-                    !open || !pullRequest.conflicted -> null
+                    // 밖에서 연 PR이면 판정하지 않는 까닭(autoMerge)에 나온다.
+                    !open || !pullRequest.conflicted || task.kind == TaskKind.REVIEW -> null
                     hold != null -> "기준 브랜치와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
                     // Goal의 PR은 스스로 푼다(ConflictFixStarter).
                     else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "PR에 /ade 댓글을 쓰면 ADE가 풉니다." else "ADE가 스스로 풀기 시작하지 않으면 PR에 /ade 댓글을 써서 맡겨 주세요."}"
@@ -625,6 +642,7 @@ class PullRequestDetail(
                     !open || hold != null -> null
                     turn == Turn.UNREAD -> "한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다. PR에서 직접 확인해 주세요."
                     autoMerge == null -> null
+                    task.kind == TaskKind.REVIEW -> autoMerge.reason.orEmpty().replace("`", "")
                     // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
                     autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
                     else -> "자동 병합: ${autoMerge.reason.orEmpty()}"

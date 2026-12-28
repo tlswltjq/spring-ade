@@ -57,6 +57,12 @@ class ReviewVerifier(
         return ReviewChecks(done, skip = null)
     }
 
+    // 밖에서 연 PR이면 실행하지 않고, 하지 않았다는 것만 적는다. 저장소에 쓸 수 있는 사람이 올렸어도 서버의 컴퓨터까지 맡긴 것은 아니다. 테스트는 GitHub의 CI가 한다.
+    fun skipOutside(claimed: ClaimedTask): ReviewChecks {
+        save(claimed, Verification(Instant.now(clock), readChangedFiles(claimed.task).size, CheckSkip.OUTSIDE, emptyList()))
+        return ReviewChecks(emptyList(), CheckSkip.OUTSIDE)
+    }
+
     // 실행한 것을 done에 더한다. 하나라도 통과하지 못했거나 취소를 받으면 멈춘다.
     private fun runAll(claimed: ClaimedTask, repository: TargetRepository, runs: List<CheckRun>, done: MutableList<ReviewCheck>) {
         for ((index: Int, run: CheckRun) in runs.withIndex()) {

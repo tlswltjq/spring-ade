@@ -8,6 +8,9 @@ interface PullRequests {
     // 작업의 branch에서 기준 branch로 PR을 열고 주소를 돌려준다. GitHub가 거절하면 PullRequestRejectedException이다. 다시 해도 같다.
     fun open(task: Task, title: String, body: String): String
 
+    // 그 기준 branch로 보낸 열린 PR 모두. 누가 연 것이든 든다.
+    fun findOpen(repository: RepositoryRef, baseBranch: String): List<OpenPullRequest>
+
     // 지금의 PR을 읽는다.
     fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot
 

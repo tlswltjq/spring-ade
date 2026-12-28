@@ -23,12 +23,14 @@ class AutoMergeWriter(
     private val transactionTemplate: TransactionTemplate,
 ) {
     // policy의 version은 화면을 열 때의 것이다. 그사이 바뀌었으면 ProjectChangedException이다. 켜면서 리뷰할 에이전트를 고르지 않았으면 만들어 채운다.
-    // keepsGoalOnly면 policy의 goalOnly를 보지 않고 지금의 값을 지킨다.
+    // keepsGoalOnly면 policy의 goalOnly를 보지 않고 지금의 값을 지킨다. policy의 outside는 보지 않는다. 따로 정한다(chooseOutside).
     fun write(viewer: Viewer, project: Project, policy: AutoMergePolicy, keepsGoalOnly: Boolean = false): AutoMergePolicy {
         requireValid(policy)
-        val next: AutoMergePolicy = if (policy.enabled) mergeReviewerChooser.choose(project, policy) else policy
+        val asked: AutoMergePolicy = policy.copy(outside = autoMergeRepository.findPolicy(project.id).outside)
+        val next: AutoMergePolicy = if (asked.needsReviewer) mergeReviewerChooser.choose(project, asked) else asked
         return save(viewer, project) { current ->
-            if (current.version != policy.version) throw ProjectChangedException()
+            // 에이전트를 고르는 사이에 밖에서 연 PR을 맡기로 했으면, 리뷰할 에이전트가 비어 있을 수 있다.
+            if (current.version != policy.version || current.outside != next.outside) throw ProjectChangedException()
             if (keepsGoalOnly) next.copy(goalOnly = current.goalOnly) else next
         }
     }
@@ -39,7 +41,7 @@ class AutoMergeWriter(
         if (!autoMergeReader.turnsOnForGoals(project, known)) return known
         val next: AutoMergePolicy = mergeReviewerChooser.choose(project, known.copy(enabled = true, goalOnly = true))
         return try {
-            save(viewer, project) { current -> if (current.version == 0) next else throw ProjectChangedException() }
+            save(viewer, project) { current -> if (current.version == 0) next.copy(outside = current.outside) else throw ProjectChangedException() }
         } catch (_: ProjectChangedException) {
             // 그사이 사람이 정했다.
             autoMergeRepository.findPolicy(project.id)
@@ -50,6 +52,24 @@ class AutoMergeWriter(
     // seen은 그 화면의 version이다. 그사이 바뀌었으면 새로 멈춘 이유일 수 있어 남긴다.
     fun turnOff(viewer: Viewer, project: Project, seen: Int? = null): AutoMergePolicy =
         save(viewer, project, seen) { it.copy(enabled = false) }
+
+    // 밖에서 연 PR을 어디까지 맡을지 정한다. 스스로 병합하는 규칙은 그대로 두고 version도 올리지 않는다. 맡기로 했는데 리뷰할 에이전트가 없으면 만들어 채운다.
+    fun chooseOutside(viewer: Viewer, project: Project, outside: OutsideReview): AutoMergePolicy {
+        val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+        val reviewer: String? = if (outside == OutsideReview.OFF) known.reviewer else mergeReviewerChooser.choose(project, known).reviewer
+        return checkNotNull(
+            transactionTemplate.execute {
+                val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
+                if (outside != OutsideReview.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
+                val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+                val saved: AutoMergePolicy = current.copy(outside = outside, reviewer = current.reviewer ?: reviewer)
+                val now: Instant = Instant.now(clock)
+                autoMergeRepository.savePolicy(project.id, saved, now)
+                auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}", now, viewer.userId, project.id)
+                saved
+            },
+        )
+    }
 
     private fun save(viewer: Viewer, project: Project, seen: Int? = null, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
         checkNotNull(

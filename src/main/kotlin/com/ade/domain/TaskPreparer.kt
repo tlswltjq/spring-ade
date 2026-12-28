@@ -30,6 +30,9 @@ class TaskPreparer(
         val fix: TaskFix? = taskFixReader.findCurrent(claimed.task)
         // Goal을 나누는 작업은 PR을 열지 않는다. 같은 이름의 branch로 연 PR이 있어도 이 작업의 것이 아니다.
         val isPlan: Boolean = claimed.task.kind == TaskKind.PLAN
+        // 밖에서 연 PR은 리뷰만 한다. 그 코드를 서버에서 실행하지 않는다.
+        val isOutside: Boolean = claimed.task.kind == TaskKind.REVIEW
+        check(!isOutside || fix?.cause is FixCause.MergeReview) { "밖에서 연 PR에는 리뷰 말고 할 일이 없습니다: ${claimed.task.id.value}" }
         when {
             fix != null -> fixGuard.requireOpen(claimed.task)
             !isPlan -> pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
@@ -38,6 +41,7 @@ class TaskPreparer(
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
+            isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, assignment.agent.profile)
             fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries))
             else -> {
                 val consultation: Consultation = taskInquirer.consult(history, claimed.attempt)
@@ -48,9 +52,9 @@ class TaskPreparer(
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
-            val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix)
+            val checks: ReviewChecks = if (isOutside) reviewVerifier.skipOutside(claimed) else reviewVerifier.verify(claimed, repository, fix)
             val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }
-            val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit)
+            val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit, isOutside)
             return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.

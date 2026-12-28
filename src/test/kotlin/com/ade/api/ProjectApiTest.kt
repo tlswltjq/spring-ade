@@ -2,12 +2,14 @@ package com.ade.api
 
 import com.ade.ProjectAppTest
 import com.ade.TestLogin
+import com.ade.application.RegisterAgent
 import com.ade.application.RunNextVerification
 import com.ade.domain.GitHubRepository
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Project
 import com.ade.domain.ProjectState
 import com.ade.domain.TaskPreparationException
+import com.ade.testAgent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -28,6 +30,7 @@ import tools.jackson.databind.ObjectMapper
 class ProjectApiTest(
     @param:Autowired private val testLogin: TestLogin,
     @param:Autowired private val runNextVerification: RunNextVerification,
+    @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired context: WebApplicationContext,
 ) : ProjectAppTest() {
     private val mvc: MockMvc = MockMvcBuilders.webAppContextSetup(context).build()
@@ -90,7 +93,7 @@ class ProjectApiTest(
         assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
-        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
+        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"],"outside":"OFF"}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
         // 병합할 PR은 적었을 때만 바뀐다.
         listOf(""","goalOnly":true""" to true, "" to true, ""","goalOnly":false""" to false, "" to false).forEachIndexed { index, (changes, expected) ->
@@ -98,7 +101,15 @@ class ProjectApiTest(
         }
         assertEquals("200 6", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
 
+        // 밖에서 연 PR을 맡을지는 따로 정하고, version은 그대로다. 리뷰할 에이전트가 비어 있으면 채운다.
+        fun outside(body: String): MockHttpServletResponse = send(HttpMethod.PUT, "$url/outside", body)
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        assertEquals("200 6 REVIEW merge-reviewer", outside("""{"outside":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["outside"].asString()} ${read(it)["reviewer"].asString()}" })
+        assertEquals("REVIEW", read(get(url))["outside"].asString())
+        listOf("{}", """{"outside":"MERGE"}""").forEach { assertEquals("422 ADE-060", answer(outside(it))) }
+
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
+        assertEquals("404 ADE-055", answer(send(HttpMethod.PUT, "$foreign/outside", """{"outside":"REVIEW"}""")))
         assertEquals("""{"merged":0,"mergedByServer":0,"passedAfterMerge":0,"failedAfterMerge":0,"unknownAfterMerge":0,"held":[],"recent":[]}""", get("$url/results").contentAsString)
         listOf(HttpMethod.GET to foreign, HttpMethod.GET to "$foreign/results", HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
     }

@@ -36,6 +36,7 @@ import com.ade.domain.Mergeability
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
+import com.ade.domain.OpenPullRequest
 import com.ade.domain.PostedComment
 import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
@@ -172,6 +173,10 @@ class FakePullRequests : PullRequests {
     @Volatile
     lateinit var open: (Task) -> String
 
+    // 저장소에 열려 있는 PR의 목록.
+    @Volatile
+    var listed: List<OpenPullRequest> = emptyList()
+
     // PR의 번호로 지금의 PR을 돌려준다.
     @Volatile
     lateinit var read: (Int) -> PullRequestSnapshot
@@ -223,6 +228,7 @@ class FakePullRequests : PullRequests {
     fun reset() {
         find = { null }
         open = { PR_URL }
+        listed = emptyList()
         read = { PullRequestSnapshot(PullRequestState.OPEN, HEAD, OPENED_AT, endedAt = null, updatedAt = OPENED_AT, conflicted = false, baseBranch = "main", mergeability = Mergeability.READY) }
         personCommits = 0
         personMerges = 0
@@ -249,6 +255,8 @@ class FakePullRequests : PullRequests {
     }
 
     override fun find(repository: RepositoryRef, branch: String): String? = opened[branch]
+
+    override fun findOpen(repository: RepositoryRef, baseBranch: String): List<OpenPullRequest> = listed
 
     override fun open(repository: RepositoryRef, branch: String, baseBranch: String, title: String, body: String): String {
         check(branch !in opened) { "이미 열린 PR이 있다: $branch" }

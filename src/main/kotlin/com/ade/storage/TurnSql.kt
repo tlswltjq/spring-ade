@@ -99,7 +99,13 @@ object TurnSql {
             // 코드를 고칠 도구가 없는 에이전트의 것은 꺼낼 때 실패로 끝나므로(TaskClaimer) 여기에 들지 않는다.
             "t.status = 'QUEUED' and not $PROCEEDS and not ${registered(local, defaultAgent)}" to Turn.AGENT,
             "t.status = 'QUEUED'" to Turn.QUEUE,
-            // 여기부터 열린 PR이다. 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
+            // 여기부터 열린 PR이다. 밖에서 연 것은 판정만 한다(OutsidePullRequestReviewer). 충돌이나 CI의 실패도 올린 쪽이 고치고, 맡지 않기로 했으면 할 일이 없다.
+            "$OUTSIDE and coalesce(rule.outside = 'OFF', true)" to Turn.ENDED,
+            "$OUTSIDE and $UNREAD" to Turn.UNREAD,
+            "$OUTSIDE and coalesce(progress.status = 'RETURNED', false)" to Turn.AUTHOR,
+            "$OUTSIDE and coalesce(progress.status = 'HELD', false)" to Turn.HELD,
+            OUTSIDE to Turn.CHECK,
+            // 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
             "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,
             // 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합을 켰어도 사람이 시켜야 푼다.
             "p.conflicted and not ($AUTO and t.goal_id is not null and not $HANDED)" to Turn.CONFLICT,
@@ -155,6 +161,8 @@ object TurnSql {
         "(exists (select 1 from goal_issue i where i.task_id = t.id and i.status = 'OPEN') or exists (select 1 from goal_round r where r.task_id = t.id and r.round = goal.round and r.outcome is null and r.closed_at is null))"
 
     private const val GOAL_FAILED = "(t.status = 'FAILED' and coalesce(goal.status in ($UNENDED), false) and not $PR_OVER and ($PR_OPEN or $IN_GOAL))"
+
+    private const val OUTSIDE = "t.kind = 'REVIEW'"
 
     // 자동 병합이 보는 PR. 고치다 취소한 것은 보지 않는다(AutoMerger).
     private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and (not rule.goal_only or t.goal_id is not null), false))"

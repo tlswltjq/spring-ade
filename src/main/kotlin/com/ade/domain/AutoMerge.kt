@@ -14,13 +14,18 @@ data class AutoMergePolicy(
     val maxLines: Int,
     // 바뀌면 사람에게 넘길 파일의 모양(PathPattern).
     val protectedPaths: List<String>,
-    // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다.
+    // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다. outside만 정한 것은 세지 않는다. 스스로 병합할지는 아직 정하지 않은 것이다(AutoMergeReader.turnsOnForGoals).
     val version: Int,
     // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 다시 켜면 없어진다.
     val haltedReason: String? = null,
     // true면 Goal의 PR만 병합한다. Goal을 시작하며 서버가 켜면 true다. 끄거나 서버가 멈춰도 남아, 다시 켜면 그대로 따른다. 바꾸는 것은 사람이다.
     val goalOnly: Boolean = false,
+    // 밖에서 연 PR을 어디까지 맡는지. enabled와 따로 정한다. 맡으면 reviewer가 있다.
+    val outside: OutsideReview = OutsideReview.OFF,
 ) {
+    // 리뷰를 맡을 에이전트가 있어야 하는지.
+    val needsReviewer: Boolean get() = enabled || outside != OutsideReview.OFF
+
     companion object {
         // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포를 건드리는 것이다.
         val DEFAULT = AutoMergePolicy(
@@ -35,6 +40,15 @@ data class AutoMergePolicy(
             version = 0,
         )
     }
+}
+
+// 밖에서 연 PR(ADE의 작업이 열지 않은 것)을 어디까지 맡는지.
+enum class OutsideReview {
+    // 맡지 않는다.
+    OFF,
+
+    // 판정과 이유를 PR에 댓글로 단다. 병합은 사람이 한다.
+    REVIEW,
 }
 
 // 바뀐 파일만 보고 사람에게 넘길지 정한다. AI에 묻지 않는다.
@@ -59,7 +73,7 @@ class AutoMergeRules(
             lostTests.isNotEmpty() -> "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}"
             files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 커밋을 바꿨습니다."
             unreadable.isNotEmpty() -> "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}"
-            files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH -> "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
+            isTooLong(files) -> TOO_LONG
             else -> null
         }
     }
@@ -79,6 +93,9 @@ class AutoMergeRules(
 
         // 리뷰하는 agent의 prompt에 들어간다.
         private const val MAX_PATCH_LENGTH = 100_000
+        const val TOO_LONG = "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
+
+        fun isTooLong(files: List<ChangedFile>): Boolean = files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
     }
 }
 
@@ -175,6 +192,8 @@ enum class AutoMergeStatus {
     ACTIVE,
     // 사람에게 넘겼다. 바뀐 것이 있으면 다시 본다.
     HELD,
+    // PR을 올린 쪽이 고치기를 기다린다. 밖에서 연 PR에만 있다. ADE가 연 PR은 ADE가 고친다.
+    RETURNED,
     // GitHub에 병합을 시켰고 결과를 아직 모른다.
     MERGING,
     // 서버가 병합했다.

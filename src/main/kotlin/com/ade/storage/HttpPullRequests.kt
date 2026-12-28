@@ -7,6 +7,7 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
 import com.ade.domain.Mergeability
+import com.ade.domain.OpenPullRequest
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -51,6 +52,13 @@ class HttpPullRequests(
         }
         .htmlUrl
 
+    override fun findOpen(repository: RepositoryRef, baseBranch: String): List<OpenPullRequest> = callGitHub {
+        gitHubApi.open(repository).rest.getAll("/pulls?state=open&base={base}", object : ParameterizedTypeReference<List<ListedPullRequestJson>>() {}, baseBranch)
+    }.map {
+        // fork를 지웠으면 head의 저장소가 없다.
+        OpenPullRequest(it.number, it.htmlUrl, it.title, it.head.ref, isFromSameRepository = it.head.repo != null && it.head.repo.id == it.base.repo?.id, it.draft ?: false, it.createdAt)
+    }
+
     override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot {
         val found: PullRequestDetailJson = callGitHub {
             gitHubApi.open(repository).rest.get().uri("/pulls/$number")
@@ -74,6 +82,9 @@ class HttpPullRequests(
                 else -> Mergeability.UNKNOWN
             },
             mergeCommit = found.mergeCommitSha.takeIf { state == PullRequestState.MERGED },
+            title = found.title.orEmpty(),
+            body = found.body.orEmpty(),
+            author = found.user?.login,
         )
     }
 
@@ -173,9 +184,26 @@ class HttpPullRequests(
         val base: BranchJson?,
         // 병합하기 전에는 GitHub가 시험 삼아 합친 commit이다.
         @param:JsonProperty("merge_commit_sha") val mergeCommitSha: String?,
+        val title: String?,
+        val body: String?,
+        val user: UserJson?,
     )
 
-    private class BranchJson(val ref: String)
+    private class ListedPullRequestJson(
+        val number: Int,
+        @param:JsonProperty("html_url") val htmlUrl: String,
+        val title: String,
+        val head: BranchJson,
+        val base: BranchJson,
+        val draft: Boolean?,
+        @param:JsonProperty("created_at") val createdAt: Instant,
+    )
+
+    private class BranchJson(val ref: String, val repo: RepositoryJson?)
+
+    private class RepositoryJson(val id: Long)
+
+    private class UserJson(val login: String)
 
     private class FileJson(
         val filename: String,

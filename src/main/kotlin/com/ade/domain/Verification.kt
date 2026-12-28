@@ -46,6 +46,9 @@ enum class CheckSkip {
 
     // 바뀐 파일이 없다.
     NO_CHANGES,
+
+    // 밖에서 연 PR의 코드다. 서버에서 실행하지 않고 GitHub의 CI가 확인한 것을 본다.
+    OUTSIDE,
     ;
 
     companion object {

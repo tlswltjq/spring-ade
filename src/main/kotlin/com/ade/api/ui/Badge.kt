@@ -64,8 +64,13 @@ class Badge(
     }
 }
 
-// 사람에게 보일 범위. 나누는 작업의 범위는 서버가 정한 이름이라 계획이라고 적는다.
-val Task.shownScope: String? get() = if (kind == TaskKind.PLAN) "계획" else scope
+// 사람에게 보일 범위. 나누는 작업의 범위는 서버가 정한 이름이라 계획이라고 적는다. 밖에서 연 PR의 번호는 이슈의 것이 아니라서 함께 적는다.
+val Task.shownScope: String?
+    get() = when (kind) {
+        TaskKind.CHANGE -> scope
+        TaskKind.PLAN -> "계획"
+        TaskKind.REVIEW -> "밖에서 연 PR"
+    }
 
 class PullRequestLink(
     val number: Int,

@@ -6,6 +6,7 @@ import com.ade.domain.Mover
 import com.ade.domain.ProjectStop
 import com.ade.domain.PullRequestState
 import com.ade.domain.Task
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskSummary
 import com.ade.domain.Turn
@@ -19,6 +20,7 @@ val Turn.who: String?
         else -> when (mover) {
             Mover.PERSON -> "내 차례"
             Mover.ADE -> "ADE 차례"
+            Mover.AUTHOR -> "올린 쪽 차례"
             Mover.PRIOR -> "앞 작업 차례"
             Mover.PROJECT -> "프로젝트 멈춤"
             Mover.NONE -> null
@@ -42,7 +44,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
     Turn.BROKEN -> "병합한 뒤 실패한 CI를 고쳐 주세요"
-    Turn.HELD -> "자동 병합이 넘긴 PR을 확인해 주세요"
+    Turn.HELD -> if (summary.task.kind == TaskKind.REVIEW) "ADE의 판정을 보고 PR을 병합할지 정해 주세요" else "자동 병합이 넘긴 PR을 확인해 주세요"
     Turn.UNREAD -> "GitHub에서 읽지 못한 PR을 확인해 주세요"
     else -> "PR을 검토하고 병합해 주세요"
 }
@@ -84,6 +86,7 @@ fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     Turn.PAUSED -> "프로젝트가 멈춰 있어 기다립니다"
     Turn.CHECK -> "CI가 끝나기를 기다립니다"
     Turn.MERGE -> "ADE가 병합합니다"
+    Turn.AUTHOR -> "PR을 올린 쪽이 고치기를 기다립니다"
     Turn.GOAL -> "목표가 다시 시키거나 화면에서 묻습니다"
     else -> null
 }
@@ -114,7 +117,7 @@ private val Turn.reason: String
 fun cancelBlockedOf(count: Int): String = "기다리는 작업 ${count}개 취소"
 
 // 같은 일을 새로 맡길 이슈의 화면. 나눠 맡긴 작업은 같은 범위를 다시 적어야 이어지므로 없고, 프로젝트가 없는 서버에도 없다.
-fun reassignOf(task: Task): String? = task.projectId?.takeIf { task.scope == null }?.let { "/ui/projects/${it.value}/issues/${task.issueNumber}" }
+fun reassignOf(task: Task): String? = task.projectId?.takeIf { task.scope == null && task.kind != TaskKind.REVIEW }?.let { "/ui/projects/${it.value}/issues/${task.issueNumber}" }
 
 // 작업 상세의 맨 위에서 할 일이 있는지부터 말한다.
 fun badgeOf(turn: Turn): Badge? = when (turn) {
@@ -125,6 +128,7 @@ fun badgeOf(turn: Turn): Badge? = when (turn) {
     else -> when (turn.mover) {
         Mover.PERSON -> Badge("내 차례", "warning")
         Mover.ADE -> Badge("ADE가 하고 있어 할 일이 없습니다", "running")
+        Mover.AUTHOR -> Badge("PR을 올린 쪽을 기다리는 중", "plain")
         Mover.PRIOR -> Badge("앞 작업을 기다리는 중", "plain")
         Mover.PROJECT -> Badge("프로젝트가 멈춰 있음", "plain")
         Mover.NONE -> null

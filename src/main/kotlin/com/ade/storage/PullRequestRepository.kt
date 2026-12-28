@@ -8,6 +8,7 @@ import com.ade.domain.ProjectId
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
+import com.ade.domain.RepositoryRef
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
 import java.time.Instant
@@ -44,6 +45,10 @@ class PullRequestRepository(
 
     // 그 작업들이 연 PR. 순서는 정해져 있지 않다.
     fun findAll(ids: List<TaskId>): List<PullRequest> = pullRequestJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
+
+    // 그 번호의 PR 가운데 작업이 있는 것. 순서는 정해져 있지 않다.
+    fun findAll(repository: RepositoryRef, numbers: Collection<Int>): List<PullRequest> =
+        if (numbers.isEmpty()) emptyList() else pullRequestJpaRepository.findAll(repository.key, numbers).map { it.toDomain() }
 
     // 그 프로젝트의 작업이 연 PR 가운데 아직 열린 것. 먼저 연 것부터다.
     fun findOpen(id: ProjectId): List<PullRequest> = pullRequestJpaRepository.findOpen(id.value).map { it.toDomain() }

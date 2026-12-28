@@ -9,6 +9,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
 import com.ade.domain.Workspace
@@ -768,6 +769,30 @@ class GitWorkspaceManagerTest(
         assertEquals("저장소에서 PR의 브랜치(${task.branchName})를 받지 못했습니다.", e.reason)
     }
 
+    @Test
+    @DisplayName("밖에서 연 PR은 branch의 이름을 몰라도 번호로 받는다. 그사이 commit이 바뀌었으면 그만두고, 치우면 받은 기록도 지운다")
+    fun preparesOutsidePullRequest() {
+        git.run(origin, "branch", "fix/login", "develop")
+        commitTo("fix/login", "file.txt", "밖에서 고쳤다")
+        git.run(origin, "update-ref", "refs/pull/12/head", "fix/login")
+        git.run(origin, "branch", "-D", "fix/login")
+        val head: String = git.run(origin, "rev-parse", "refs/pull/12/head").trim()
+        val task: Task = task("tsk_1", issue = 12, kind = TaskKind.REVIEW)
+        val fix = TaskFix(task.id, 1, head, FixCause.MergeReview("reviewer"), Instant.EPOCH, result = null, finishedAt = null)
+
+        val workspace: Workspace = manager.prepare(task, fix)
+
+        assertEquals("밖에서 고쳤다", workspace.directory.resolve("file.txt").readText())
+        assertEquals(head, manager.startCommit(task))
+        manager.remove(task)
+        assertEquals("", git.run(clone, "for-each-ref", "refs/ade"))
+
+        git.run(origin, "update-ref", "refs/pull/12/head", "develop")
+        assertThrows(FixDroppedException::class.java) { manager.prepare(task, fix) }
+        git.run(origin, "update-ref", "-d", "refs/pull/12/head")
+        assertEquals("저장소에서 PR #12의 커밋을 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { manager.prepare(task, fix) }.reason)
+    }
+
     // PR을 연 작업. file.txt를 고쳤다.
     private fun openPullRequest(): Task {
         val task: Task = task("tsk_1")
@@ -1075,8 +1100,8 @@ class GitWorkspaceManagerTest(
         git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", content)
     }
 
-    private fun task(id: String, repo: String = "octo/sample", base: String = "develop"): Task = Task(
-        TaskId(id), repo, 1, null, null, "agent", base, TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH,
+    private fun task(id: String, repo: String = "octo/sample", base: String = "develop", issue: Int = 1, kind: TaskKind = TaskKind.CHANGE): Task = Task(
+        TaskId(id), repo, issue, null, null, "agent", base, TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH, kind = kind,
     )
 
     companion object {
