@@ -7,11 +7,13 @@ import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalLimits
 import com.ade.domain.GoalOutcome
+import com.ade.domain.GoalPullRequest
 import com.ade.domain.GoalResults
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalStatus
 import com.ade.domain.IssuePublication
 import com.ade.domain.ProjectId
+import com.ade.domain.PullRequestState
 import com.ade.domain.RepositoryRef
 import com.ade.domain.TaskId
 import com.ade.domain.UserId
@@ -168,6 +170,16 @@ class GoalRepository(
                (select count(*) from task t join task_attempt a on a.task_id = t.id where t.goal_id = :id and a.status not in ('RUNNING', 'SUCCEEDED')) as failed
         """,
     ).param("id", id.value).query { row, _ -> GoalResults(row.getInt("issues"), row.getInt("merged"), row.getInt("by_server"), row.getInt("answers"), row.getInt("requests"), row.getInt("failed")) }.single()
+
+    // Goal의 작업이 연 PR. 번호의 차례다. countResults와 같은 작업을 센다.
+    // 서버가 병합한 PR은 다음에 읽을 때까지 OPEN으로 남아 있어(AutoMerger) 병합했다고 적은 것도 본다.
+    fun findPullRequests(id: GoalId): List<GoalPullRequest> = jdbcClient.sql(
+        """
+        select p.pr_number, p.state, ifnull(a.status = 'MERGED', false) as by_server
+          from task t join pull_request p on p.task_id = t.id left join auto_merge a on a.task_id = t.id
+         where t.goal_id = ? order by p.pr_number
+        """,
+    ).param(id.value).query { row, _ -> GoalPullRequest(row.getInt("pr_number"), PullRequestState.valueOf(row.getString("state")), row.getBoolean("by_server")) }.list()
 
     private fun toJson(value: List<*>): String? = value.ifEmpty { null }?.let { objectMapper.writeValueAsString(it) }
 

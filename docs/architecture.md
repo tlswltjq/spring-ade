@@ -303,6 +303,7 @@ flowchart TD
 | 이슈를 만들고 닫는다 | `GoalPublisher`, `HttpGoalIssues`. 다 끝난 것은 `GoalCleaner` |
 | 나누는 agent에게 하는 말, 답을 읽고 적는 것 | `GoalPlanPromptWriter`, `GoalPlanReader`, `GoalPlanRecorder` |
 | 묻기, 멈추기, 상태 바꾸기 | `GoalDesk`, `GoalQuestions`([사람에게 물을 때](#사람에게-물을-때)), `GoalStopper` |
+| 끝내고, 이슈에 결과를 알린다 | `GoalFinisher`. 글은 `GoalIssueWriter` |
 | 작업의 실행과 병합에서 Goal의 상한과 멈춤을 지킨다 | [Goal에 속한 작업](#goal에-속한-작업) |
 
 - **다음 걸음은 DB와 GitHub만 보고 고른다.** 어디까지 했는지 memory에 두지 않는다. 서버가 언제 멈춰도 다시 켜면 같은 걸음을 고르고, 걸음마다 Goal을 잠그고 상태와 바퀴가 그대로인지 다시 본 뒤 저장한다.
@@ -310,6 +311,7 @@ flowchart TD
 - **나누는 agent의 말을 그대로 믿지 않는다.** 답은 정해 둔 모양의 JSON이어야 하고, 근거로 댄 파일은 읽기 시작한 commit에 있어야 한다. 끝났다는 답은 그 commit의 CI까지 통과해야 받아들인다. 근거가 정말 요구 사항을 채우는지는 확인하지 못한다.
 - **묻는 까닭이 사라지면 답이 없어도 이어 간다.** 물어 둔 Goal도 1분마다 다시 고른다. 사람이 넘겨받은 PR을 병합하면 질문을 거두고 계속한다. 지금 물어 둔 것과 같은지는 `goal.note`로 견주므로, 이미 쓰고 있는 `GoalObstacle`의 `question`을 고치면 기다리던 질문을 거두고 새로 묻는다.
 - **확인하지 못한 "바꿀 것이 없다"는 이룬 것이 아니다.** `GoalProgressReader`가 실패로 읽어 뒤의 이슈를 막고, 다음 바퀴의 나누는 agent가 그 이유를 읽는다. 이루지 못한 이슈는 `not_planned`로 닫는다.
+- **`DONE`으로 끝내는 것은 `GoalFinisher`만 한다.** 끝내는 트랜잭션에서 결과의 댓글(`reply`)도 적으므로 둘 가운데 하나만 남지 않고, 이미 끝난 Goal은 다시 끝낼 수 없어 두 번 알리지 않는다. 질문과 달리 답을 기다리는 일이 없어, 다른 댓글처럼 하루 동안 달지 못하면 그만둔다.
 
 ## 이슈 분석
 
