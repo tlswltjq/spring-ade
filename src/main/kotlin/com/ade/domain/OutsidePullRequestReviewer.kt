@@ -269,19 +269,18 @@ class OutsidePullRequestReviewer(
     // 리뷰어가 사람에게 넘겼거나 높은 등급을 매겼는데 아직 정하지 않은 것. 그 리뷰를 듣고 정한 것만 친다. 다른 것을 물은 질문의 답이나, 리뷰하는 동안 다른 뜻으로 시킨 것은 치지 않는다.
     private fun findUndecidedHolds(scene: Scene): List<TaskFix> = with(scene) {
         reviews.held.filterNot { held ->
-            talk.findQuestionsOn(held).any { it.answer != null || isRequestedAfter(this, it) } ||
-                // 같은 등급을 이미 알렸으면, 병합한다고 답한 뜻이 그대로거나 이 리뷰를 시작한 뒤에 정한 것도 친다. 그전에 글로 답한 것은 리뷰어가 보고도 높은 등급을 매겼다.
-                reviews.findSameGrade(held).flatMap { talk.findQuestionsOn(it) }.any { question ->
-                    talk.isApproval(question) || question.answer?.answeredAt?.isAfter(held.createdAt) == true || isRequestedAfter(this, question, held.createdAt)
-                } ||
+            talk.findQuestionsOn(held).any { isDecided(this, it) } ||
+                // 같은 등급을 이미 알렸으면, 병합한다고 답한 뜻이 그대로거나 이 리뷰가 끝난 뒤에 정한 것도 친다. 그전에 다른 말로 답했으면 리뷰어가 그것을 보고도 높은 등급을 매긴 것이다.
+                reviews.findSameGrade(held).flatMap { talk.findQuestionsOn(it) }.any { talk.isApproval(it) || isDecided(this, it, since = checkNotNull(held.finishedAt)) } ||
                 // 고칠 것을 적은 댓글은 올린 쪽에 한 말이다. 거기에 적힌 높은 등급을 사람이 정한 것으로 치지 않는다.
                 held.isReviewHeld && findReply(candidate, held.reviewKey)?.sentAt?.let { sentAt -> talk.findDecisiveRequests(sentAt).any { requestPolicy.accepts(it.author) } } == true
         }
     }
 
-    // 물은 것을 PR에 단 뒤에, 답할 사람이나 운영자가 답 대신 "/ade"로 시켰는지. 물을 때 결정권자가 아니었던 사람의 말은 정한 것이 아니다. since가 있으면 그 뒤의 것만 본다.
-    private fun isRequestedAfter(scene: Scene, question: Inquiry, since: Instant = Instant.MIN): Boolean =
-        replyRepository.findSentAt(question)?.let { scene.talk.findDecisiveRequests(maxOf(it, since)) }.orEmpty().any { requestPolicy.accepts(it.author) || question.mayBeAnsweredBy(it.author.login) }
+    // 물은 것에 답했거나, PR에 단 뒤 거두기 전에 운영자가 답 대신 "/ade"로 시켰는지. 결정권자가 그렇게 쓴 것은 번호 없이 답한 것이라 여기서 보지 않는다(OutsideTalk.unheard). 거둔 뒤의 말은 그사이에 나온 다른 판정을 두고 한 것일 수 있다.
+    private fun isDecided(scene: Scene, question: Inquiry, since: Instant = Instant.MIN): Boolean =
+        question.answer?.answeredAt?.isAfter(since) == true ||
+            replyRepository.findSentAt(question)?.let { scene.talk.findDecisiveRequests(maxOf(it, since)) }.orEmpty().any { question.isOpenAt(it.writtenAt) && requestPolicy.accepts(it.author) }
 
     // 넘긴 리뷰를 사람에게 알리는 말.
     private fun describe(scene: Scene, held: List<TaskFix>): String? = with(scene) {
@@ -322,7 +321,7 @@ class OutsidePullRequestReviewer(
             if (last.isReviewUnfinished) "깊은 리뷰를 끝내지 못했습니다." else unreadable?.let { "깊은 리뷰를 하지 못했습니다. $it" }, doubt,
         ).joinToString(" ").ifEmpty { null }
         // 깊은 리뷰가 등급을 빠뜨린 것이면 거기에 적은 것도 사람이 보아야 한다.
-        val shown: TaskFix = if (last.isReviewUngraded) last else passed
+        val shown: TaskFix = reviews.unsolved.lastOrNull() ?: passed
         if (candidate.policy.outside == OutsideReview.REVIEW) {
             val told: List<String> = listOfNotNull(reason, describe(this, (held + listOfNotNull(passed.takeIf { it.isReviewHeld })).distinctBy { it.number }))
             return OutsideStep(

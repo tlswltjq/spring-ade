@@ -25,14 +25,15 @@ class OutsideReviews(
     // 마지막으로 끝낸 리뷰가 고칠 것을 적었으면 그 리뷰. 다시 했지만 끝내지 못했으면 남아 있다.
     val findings: TaskFix? = tried.findOpenFindings()
 
-    // 병합한다고 정할 사람이 꼭 읽어야 하는 리뷰. 고칠 것을 적은 것과, 통과시켰지만 등급을 알아볼 수 없는 것이다. 넘긴 것(held)은 이미 정했을 수 있어 따로 본다.
-    val unsolved: List<TaskFix> = listOfNotNull(findings, last?.takeIf { it.isReviewUngraded })
+    // 병합한다고 정할 사람이 꼭 읽어야 하는 리뷰. 고칠 것을 적은 것과, 통과시켰지만 등급을 알아볼 수 없는 것이다. 다시 한 리뷰를 끝내지 못했으면 남아 있다. 넘긴 것(held)은 이미 정했을 수 있어 따로 본다.
+    val unsolved: List<TaskFix> = listOfNotNull(findings, tried.takeLastWhile { it.result == null || it.isReviewUnfinished }.lastOrNull { it.isReviewUngraded })
 
     // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다.
     val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }
 
-    // 이 변경을 통과시킨 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다. 등급을 매기기 전의 통과도 다시 리뷰한다.
-    val isOutdated: Boolean = (last?.result == FixResult.APPROVED || last?.result == FixResult.ESCALATED) && (last.grade == null || all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) })
+    // 이 변경을 통과시키거나 사람에게 넘긴 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다. 등급을 매기기 전의 통과도 다시 리뷰한다.
+    val isOutdated: Boolean = last != null && (last.result == FixResult.APPROVED || last.isReviewHeld) &&
+        ((last.result == FixResult.APPROVED && last.grade == null) || all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) })
 
     // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
     val mayRepeat: Boolean = last?.isReviewRepeatable == true && tried.count { it.isReviewUnfinished } == 1

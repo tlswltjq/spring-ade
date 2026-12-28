@@ -89,10 +89,11 @@ class OutsideTalk(
     // 그 리뷰를 알리며 물은 것. 거둔 것도 든다.
     fun findQuestionsOn(review: TaskFix): List<Inquiry> = questions.filter { review.reviewKey in it.told }
 
-    // 병합한다고 답했고 그 뜻이 그대로인 질문인지. 그 뒤에 병합한다는 것 말고 다르게 답했거나, 운영자나 최종 결정권자가 "/ade"로 다시 보게 했으면 그 답으로 더 정하지 않는다.
+    // 병합한다고 답했고 그 뜻이 그대로인 질문인지. 그 뒤에 병합한다는 것 말고 다르게 답했거나, 운영자나 결정권자가 "/ade"로 다시 보게 했으면 그 답으로 더 정하지 않는다. 결정권자를 바꿨어도 답할 때의 결정권자가 거둔 것은 거둔 것이다.
     fun isApproval(question: Inquiry): Boolean {
         val answer: InquiryAnswer = question.answer?.takeIf { MergeDecision.of(it) == MergeDecision.MERGE } ?: return false
-        return questions.mapNotNull { it.answer }.none { it.answeredAt.isAfter(answer.answeredAt) && MergeDecision.of(it) != MergeDecision.MERGE } && findDecisiveRequests(findWrittenAt(answer)).isEmpty()
+        return questions.mapNotNull { it.answer }.none { it.answeredAt.isAfter(answer.answeredAt) && MergeDecision.of(it) != MergeDecision.MERGE } &&
+            remarks.none { it.isRequest && it.writtenAt.isAfter(findWrittenAt(answer)) && (it in decisive || question.mayBeAnsweredBy(it.author.login)) }
     }
 
     // 운영자나 최종 결정권자가 그 뒤에 "/ade"로 시킨 것.

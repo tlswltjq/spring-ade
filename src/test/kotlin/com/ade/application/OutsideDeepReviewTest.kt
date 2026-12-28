@@ -183,6 +183,76 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("거둔 답과, 리뷰하는 동안 쓴 다른 말로는 그 리뷰가 매긴 높은 등급을 정한 것으로 치지 않는다")
+    fun ignoresRemarkDuringReview() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        ciRuns.status = { CiStatus.RUNNING }
+        change(12) { it }
+        track()
+        post("/ade ${question().label} 1")
+        track()
+        post("/ade 잠깐, 기본값을 꼭 바꿔야 하는지 다시 봐 줘")
+        ciRuns.status = { CiStatus.PASSED }
+        change(12) { it }
+        track(2)
+        post("/ade 그리고 함수 이름도 봐 줘")
+        review(HIGH)
+        runNextTask.execute()
+        track()
+        pass()
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+    }
+
+    @Test
+    @DisplayName("등급을 물은 질문을 거둔 뒤에 운영자가 다른 판정을 두고 시킨 것은 그 등급을 정한 것이 아니다")
+    fun keepsGradeOfWithdrawnQuestion() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        chooseOutsideReview.execute(viewer, turnOn().id, OutsideReview.MERGE, "lead-dev")
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        review("1. 이름이 틀리다.\nGRADE: T1\nVERDICT: FIX")
+        runReview()
+        track()
+        post("/ade 이름은 이대로 둔다")
+        pass()
+        runReview()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+    }
+
+    @Test
+    @DisplayName("등급을 빠뜨린 통과는 그 뒤의 리뷰를 끝내지 못했어도 결정권자가 읽어야 병합한다")
+    fun keepsUngradedAfterFailure() {
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
+        turnOn()
+        val task: TaskId = open(12)
+        track()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        review("기본값이 바뀐다.\nVERDICT: MERGE")
+        runReview()
+        track()
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        track()
+        post("/ade ${question().label} 1")
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 리뷰를 끝내지 못했습니다."), state(task))
+        assertTrue("기본값이 바뀐다." in comments.written.last(), comments.written.last())
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
     @DisplayName("더 높은 등급을 알리는 질문에 글로 반대했으면, 그 뒤에 나온 낮은 등급도 앞의 답으로 정한 것으로 치지 않는다")
     fun withdrawsAnswerWhenDeciderObjects() {
         pullRequests.files = { MANY_FILES.take(1) }
