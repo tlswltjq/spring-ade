@@ -591,8 +591,10 @@ class AdvanceGoalsTest(
         jdbcClient.sql("delete from auto_merge").update()
         jdbcClient.sql("delete from pull_request where task_id <> ?").param(first).update()
         jdbcClient.sql("delete from task where issue_number = 101 and id <> ?").param(first).update()
-        jdbcClient.sql("update goal_issue set status = 'DROPPED', reason = '사람이 봐야 합니다.' where number = 1").update()
-        assertEquals("RUNNING null", progress())
+        listOf("WITHDRAWN", "DROPPED").forEach { status ->
+            jdbcClient.sql("update goal_issue set status = ?, reason = '사람이 봐야 합니다.' where number = 1").param(status).update()
+            assertEquals("RUNNING null", progress(), status)
+        }
         hold(101, "초안(draft) PR입니다.")
         assertEquals("PERSON 먼저 끝나야 할 작업의 PR #201: 초안(draft) PR입니다.", progress())
     }

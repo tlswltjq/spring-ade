@@ -79,8 +79,8 @@ class GoalProgressReader(
         // 맡겼지만 아직 시작하지 않았다. 먼저 끝나야 할 것은 이때만 상관있다.
         val isWaiting: Boolean get() = task?.status == TaskStatus.QUEUED && pullRequest == null
 
-        // 멈추지 않은 작업이 끝날지를 이 이슈의 상태로 말할 수 있다. 다른 작업을 다시 맡겼거나 앞의 바퀴에서 뺀 이슈면, 이슈는 하지 못한 것이어도 그 작업의 PR은 병합할 수 있다.
-        fun decides(prior: Task): Boolean = task?.id == prior.id && issue.status != GoalIssueStatus.DROPPED
+        // 멈추지 않은 작업이 끝날지를 이 이슈의 상태로 말할 수 있다. 다른 작업을 다시 맡겼거나 앞의 바퀴나 바꾼 지시에서 뺀 이슈면, 이슈는 하지 못한 것이어도 그 작업의 PR은 병합할 수 있다.
+        fun decides(prior: Task): Boolean = task?.id == prior.id && issue.status != GoalIssueStatus.DROPPED && issue.status != GoalIssueStatus.WITHDRAWN
     }
 
     private fun read(repository: RepositoryRef, issue: GoalIssue): Work {

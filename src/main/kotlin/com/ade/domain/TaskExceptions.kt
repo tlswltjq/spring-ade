@@ -42,6 +42,8 @@ enum class PriorTaskProblem {
     SAME_ISSUE,
     // 그 작업이 이 이슈를 기다리고 있다.
     CIRCULAR,
+    // 목표의 이슈다. 목표를 나눈 작업은 이슈를 나누면 끝나므로, 기다려도 목표가 끝나기를 기다리는 것이 아니다.
+    GOAL,
 }
 
 // 그 이름의 에이전트가 없다.

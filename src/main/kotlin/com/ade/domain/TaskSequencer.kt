@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.GoalRepository
 import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskRepository
 import org.springframework.stereotype.Component
@@ -9,13 +10,16 @@ import org.springframework.stereotype.Component
 class TaskSequencer(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
+    private val goalRepository: GoalRepository,
 ) {
     // number가 가리키는 작업. issueNumber의 이슈 전체를 맡는 작업이 기다릴 것이다. 하나로 정할 수 없으면 짐작하지 않고 PriorTaskUnclearException이다.
     fun choose(repository: TargetRepository, issueNumber: Int, number: Int): TaskId {
         // GitHub는 이슈와 PR에 번호를 이어 매겨 겹치지 않는다.
         val found: List<Task> = taskRepository.findByPullRequest(repository.ref, number)?.let { listOf(it) } ?: taskRepository.findAll(repository.ref, number)
+        val changes: List<Task> = found.filter { it.kind == TaskKind.CHANGE }
+        if (goalRepository.isGoal(repository.ref, number) || (changes.isEmpty() && found.isNotEmpty())) throw PriorTaskUnclearException(PriorTaskProblem.GOAL, number)
         // 기준 branch가 다르면 병합돼도 이 작업에 들어오지 않는다.
-        val reachable: List<Task> = found.filter { it.baseBranch == repository.baseBranch }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.NOT_FOUND, number) }
+        val reachable: List<Task> = changes.filter { it.baseBranch == repository.baseBranch }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.NOT_FOUND, number) }
         // 같은 이슈 전체를 맡은 작업은 기다릴 수 없다(TaskSubmitter). 나눠 맡긴 작업은 된다.
         val candidates: List<PriorTask> = withPullRequests(reachable.filterNot { it.issueNumber == issueNumber && it.scope == null }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.SAME_ISSUE, number) })
         val unfinished: List<PriorTask> = candidates.filter { prior -> !prior.isDone && !(prior.isStopped && candidates.any { replaces(it, prior) }) }

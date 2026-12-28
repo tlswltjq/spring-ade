@@ -49,8 +49,8 @@ class PriorOrder private constructor(
                 }
                 // "뒤에"로 끝나지 않으면 순서가 아니다. 앞에서 읽은 데까지만 순서다.
                 val ended: Int = (END.matchAt(text, at) ?: break).range.last + 1
-                // 다음 줄의 "#13 뒤에 있는 버튼을 지운다"는 순서가 아니라 지시다.
-                if (endsLine && PLACED.matchesAt(text, ended)) break
+                // 다음 줄은 그 줄에 순서만 있을 때만 잇는다. "#13 뒤에 있는 버튼을 지운다"나 "#13 뒤에 버튼을 넣는다"는 지시다.
+                if (endsLine && !LINE_END.matchesAt(text, ended) && text.substring(ended).isNotBlank()) break
                 end = ended
                 endsLine = LINE_END.matchesAt(text, end)
                 numbers += found

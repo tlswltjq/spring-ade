@@ -247,6 +247,19 @@ class StartGoalOnCommentTest(
     }
 
     @Test
+    @DisplayName("목표의 이슈 뒤에 하라고 하면 맡지 않는다. 목표를 나누는 작업은 목표보다 먼저 끝난다")
+    fun refusesToWaitForGoal() {
+        begin(12)
+        val planned: String = testProjects.insertTask(project, "NO_CHANGES", issue = 13)
+        jdbcClient.sql("update task set kind = 'PLAN' where id = ?").param(planned).update()
+        listOf(12, 13).forEach { post(30 + it, "/ade #$it 뒤에") }
+        submitIssueRequests.execute()
+
+        listOf(12, 13).forEach { assertTrue("#${it}의 목표는 기다리게 할 수 없다" in replies(30 + it).single(), "${replies(30 + it)}") }
+        assertEquals(emptyList<String>(), rows("select id from task where issue_number > 30"))
+    }
+
+    @Test
     @DisplayName("이슈를 읽지 못했으면 나중에 다시 한다. 남이 쓴 댓글로는 시작하지 않는다")
     fun retries() {
         issues.issue = { throw TaskPreparationException("닿지 않는다") }
