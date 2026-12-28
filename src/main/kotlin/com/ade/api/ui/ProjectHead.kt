@@ -91,7 +91,7 @@ fun linkOf(obstacle: WorkObstacle, state: ProjectState, projectId: ProjectId?): 
         else -> StepLink("개요 보기", "/ui/projects/${projectId.value}")
     }
     WorkObstacle.NO_AGENT -> StepLink("에이전트 추가", "/ui/agents/new")
-    // 자원마다의 기간과 남은 예산도 거기에 있다.
+    // 자원마다 남은 예산도 거기에 있다.
     WorkObstacle.NO_RESOURCE, WorkObstacle.RESOURCE_OVER -> StepLink("에이전트 보기", "/ui/agents")
 }
 

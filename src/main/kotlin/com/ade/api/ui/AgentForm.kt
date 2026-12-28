@@ -112,7 +112,7 @@ class AgentFormPage(
             back = current?.takeIf { it.name != "new" }?.let { AgentLink(it.name).href } ?: "/ui/agents",
             // 등록한 뒤에는 실행기를 바꿀 수 없다. 새로 등록하면 지금 쓸 자원이 있는 것이 먼저다.
             executors = AgentExecutor.entries.filter { current == null || it.name == form.executor }.sortedBy { it !in usable(resources) }
-                .map { Choice(it.name, "${it.label}: ${it.description}${if (current == null && it !in usable(resources)) " (쓸 수 있는 자원 없음)" else ""}", it.name == form.executor) },
+                .map { Choice(it.name, "${it.label}: ${it.description} (${resources.find(it)?.name ?: "쓸 수 있는 자원 없음"})", it.name == form.executor) },
             fallbacks = (listOf("") + (agents.filter { it.profile.takes(AgentWork.TASK) && it.profile.name != current?.name }.map { it.profile.name } + form.fallback).filter { it.isNotEmpty() }.distinct())
                 .map { name -> Choice(name, if (name.isEmpty()) "없음 (자원이 빌 때까지 기다립니다)" else name + resourceOf(name, agents, resources), name == form.fallback) },
             defaultTools = AgentExecutor.entries.filter { current == null || it.name == form.executor }.map { DefaultTools.of(it) },

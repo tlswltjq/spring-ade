@@ -112,7 +112,7 @@ class AdeConfiguration {
     fun agentResources(properties: AdeProperties): AgentResources =
         AgentResources(properties.resources.map { AgentResource(it.name, it.type, it.concurrency, it.budgetUsd, it.maxUtilization) })
 
-    // 자원의 설정이 맞지 않으면 DB의 모양을 바꾸기 전에 멈춘다. 새 버전이 전에 받던 설정을 받지 않아도, 백업을 되살리지 않고 이전 버전으로 돌아갈 수 있다.
+    // 자원의 설정이 맞지 않으면 DB의 모양을 바꾸기 전에 멈춘다. 새 버전이 전에 받던 설정을 받지 않아도, 설정만 고쳐 다시 켜면 된다.
     @Bean
     fun checkResourcesFirst(properties: AdeProperties, resources: AgentResources, credentials: ResourceCredentials): FlywayConfigurationCustomizer {
         properties.resources.filter { it.lastDay != null }.forEach { log.warn("자원 {}의 last-day는 더는 보지 않는다. {} 뒤에도 쓴다. 쓰지 않으려면 설정에서 자원을 지운다.", it.name, it.lastDay) }

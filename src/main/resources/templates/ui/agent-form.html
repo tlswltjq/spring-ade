@@ -39,7 +39,7 @@
       <div>
         <label for="fallback">대체 에이전트</label>
         <select id="fallback" name="fallback" aria-describedby="fallback-hint"><option th:each="choice : ${page.fallbacks}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">없음</option></select>
-        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. 괄호 안의 자원이 같으면 넘어가지 못하고 함께 기다립니다. 이슈 분석에는 고를 수 없습니다.</p>
+        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. 괄호 안은 그 에이전트가 쓸 자원입니다. 위의 실행기 옆에 적힌 것과 같으면 한도에 걸렸을 때 넘어가지 못하고 함께 기다립니다. 이슈 분석에는 고를 수 없습니다.</p>
       </div>
       <div class="pair">
         <div>
