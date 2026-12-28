@@ -108,7 +108,7 @@ class GoalEndToEndTest(
         // Goal의 이슈 하나와 나눈 이슈 둘, PR 둘뿐이다.
         assertEquals(setOf(101, 102, 103), repository.createdIssues.toSet())
         assertEquals(3, asked.get())
-        assertEquals(listOf("이슈 #102 작업", "이슈 #103 작업"), repository.pullRequests.map { it["title"].asString() })
+        assertEquals(listOf("첫 줄을 더한다 (이슈 #102)", "둘째 줄을 더한다 (이슈 #103)"), repository.pullRequests.map { it["title"].asString() })
         assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') })
         assertEquals("2", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103) }

@@ -25,6 +25,7 @@ class AutoMerger(
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequests: PullRequests,
     private val pullRequestWriter: PullRequestWriter,
+    private val issueTitles: IssueTitles,
     private val taskRepository: TaskRepository,
     private val taskReader: TaskReader,
     private val taskFixReader: TaskFixReader,
@@ -126,7 +127,7 @@ class AutoMerger(
             )
             if (!merging) return@locking null
             val reviewer: String = checkNotNull(policy.reviewer)
-            when (val result: MergeResult = pullRequests.merge(repository, number, head, policy.method, pullRequestWriter.mergeTitle(task, number), pullRequestWriter.mergeMessage(task, reviewer))) {
+            when (val result: MergeResult = pullRequests.merge(repository, number, head, policy.method, pullRequestWriter.mergeTitle(task, issueTitles.find(task), number), pullRequestWriter.mergeMessage(task, reviewer))) {
                 is MergeResult.Merged -> {
                     log.info("PR을 병합했다: task={}, pr={}, commit={}", task.id.value, number, result.commit)
                     finish(task, number, checkNotNull(autoMergeRepository.find(task.id)), result.commit)
