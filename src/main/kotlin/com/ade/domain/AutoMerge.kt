@@ -240,16 +240,20 @@ class MergeVerdict(
         // 앞의 번호나 굵은 글씨, 뒤의 괄호("GRADE: T2 (작은 추가)")는 뜻이 달라지지 않아 받는다. 다른 말이 있으면 등급으로 읽지 않는다.
         private val GRADE = Regex("""(?:[-*]\s+|\d+[.)]\s+)?[*_`]*GRADE:[*_`]*\s*[*_`]*(T[1-4])[*_`]*(?:\s*\([^()\d]*\))?[*_`]*\.?""")
 
+        // 정해 둔 모양이 아니어도 높은 등급을 적으려던 줄. 예: "GRADE: T3 - 쓰던 방식이 바뀜".
+        private val HIGH_GRADE = Regex("""(?<![a-z])grade(?![a-z]).*(?<![a-z\d])(T[34])(?!\d)""", RegexOption.IGNORE_CASE)
+
         fun gradeLine(grade: MergeGrade): String = "GRADE: ${grade.name}"
 
         // 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고친다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
         fun read(response: String?): MergeVerdict {
             val lines: List<String> = response.orEmpty().trimEnd().lines()
             val result: FixResult = RESULTS[lines.last()] ?: return MergeVerdict(FixResult.HELD, grade = null, lines.joinToString("\n").ifBlank { EMPTY })
-            // 등급을 잇달아 여럿 적었으면 높은 쪽이다.
             val graded: List<String> = lines.dropLast(1).takeLastWhile { it.isBlank() || findGrade(it) != null }
             val report: String = lines.dropLast(1 + graded.size).joinToString("\n").trimEnd()
-            val grade: MergeGrade? = graded.mapNotNull { findGrade(it) }.maxOrNull()
+            // 등급을 여럿 적었으면 높은 쪽이다. 정해 둔 모양으로 적지 않았어도 높은 등급이라고 했으면 그것으로 본다. 다시 물어 낮은 등급을 받지 않는다.
+            val last: MergeGrade? = graded.mapNotNull { findGrade(it) }.maxOrNull()
+            val grade: MergeGrade? = if (last == null) lines.mapNotNull { line -> HIGH_GRADE.find(line)?.let { MergeGrade.valueOf(it.groupValues[1].uppercase()) } }.maxOrNull() else (lines.mapNotNull { findGrade(it) } + last).max()
             return if (report.isBlank()) MergeVerdict(FixResult.HELD, grade, EMPTY) else MergeVerdict(result, grade, report)
         }
 

@@ -92,6 +92,23 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("고칠 것과 함께 높은 등급을 매긴 PR을 올린 쪽이 고치지 않고 다시 시켜 통과해도 사람이 정한다")
+    fun keepsGradeOfReturned() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review("1. 이름이 틀리다.\nGRADE: T3\nVERDICT: FIX")
+        val task: TaskId = open(12)
+        track()
+        assertEquals("RETURNED", state(task).substringBefore(' '))
+        pass()
+        say("/ade 이름은 맞습니다", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다."), state(task))
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+    }
+
+    @Test
     @DisplayName("등급 때문에 물은 것에 글로 답하면 그 말을 넘겨 다시 리뷰한다. 정한 것을 빼고 매긴 등급이 낮으면 병합하고, 그래도 높으면 또 묻는다")
     fun reviewsAfterWrittenAnswer() {
         pullRequests.files = { MANY_FILES.take(1) }

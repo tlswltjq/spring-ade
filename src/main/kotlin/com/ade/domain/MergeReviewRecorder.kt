@@ -28,15 +28,11 @@ class MergeReviewRecorder(
         }
         log.info("병합 전 리뷰를 마쳤다: task={}, 답={}, 등급={}, 결과={}", task.id.value, verdict.result, verdict.grade, result)
         val report: String = when {
-            isUngraded -> "${FixResult.REVIEW_REPEATABLE} $UNGRADED\n\n${verdict.report}"
+            isUngraded -> "${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_UNGRADED}\n\n${verdict.report}"
             // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
             verdict.report.startsWith(FixResult.REVIEW_UNFINISHED) -> "리뷰어의 답: ${verdict.report}"
             else -> verdict.report
         }
         workspaceCleaner.clean(fixFinisher.finish(task, result, report, verdict.grade))
-    }
-
-    companion object {
-        private const val UNGRADED = "리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다."
     }
 }

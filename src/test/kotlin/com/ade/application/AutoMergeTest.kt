@@ -466,6 +466,7 @@ class AutoMergeTest(
         passReviewDelay()
         track()
         runNextTask.execute()
+        assertTrue("무엇을 바꿨다." in prompts.last().substringAfter("# 앞의 리뷰가 등급을 빠뜨린 것"), prompts.last())
         passReviewDelay()
         track(3)
         sendReplies.execute()

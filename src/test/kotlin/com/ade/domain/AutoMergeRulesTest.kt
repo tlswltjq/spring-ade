@@ -97,15 +97,19 @@ class AutoMergeRulesTest {
     }
 
     @Test
-    @DisplayName("등급은 바로 앞줄에 하나만 적었을 때 읽는다. 번호나 굵은 글씨, 뒤의 괄호는 봐주고, 여럿 적었으면 높은 쪽이다")
+    @DisplayName("등급은 바로 앞줄에 적은 것만 읽는다. 번호나 굵은 글씨, 뒤의 괄호는 봐준다. 여럿 적었거나 모양이 달라도 T3이나 T4라고 했으면 높은 쪽이다")
     fun readsGrade() {
-        listOf("바꿨다.", "GRADE: T1\n바꿨다.", "바꿨다.\nGRADE: T5", "바꿨다.\ngrade: T1", "바꿨다.\nGRADE: T1 또는 T3", "바꿨다.\nGRADE: T1~T3", "바꿨다.\nGRADE: T1 (T3일 수도 있다)", "바꿨다.\n등급은 GRADE: T1", "바꿨다.\nGRADE: T12").forEach {
+        listOf("바꿨다.", "GRADE: T1\n바꿨다.", "바꿨다.\nGRADE: T5", "바꿨다.\ngrade: T1", "바꿨다.\nGRADE: T1 또는 T2", "바꿨다.\n등급은 GRADE: T1", "바꿨다.\nGRADE: T12", "바꿨다.\nGRADE: T31", "upgrade T3을 바꿨다.").forEach {
             assertEquals("APPROVED null $it", read("$it\nVERDICT: MERGE"))
         }
         listOf("**GRADE: T3**", "**GRADE:** T3", "`GRADE: T3`", "3. GRADE: T3", "- GRADE: T3", "GRADE: T3 (쓰던 방식이 바뀜)", "GRADE: T3.", "  GRADE: T3", "GRADE: T3\r").forEach {
             assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\n$it\nVERDICT: MERGE"))
         }
         assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\nGRADE: T3\n\nGRADE: T1\nVERDICT: MERGE"))
+        assertEquals("APPROVED T3 바꿨다.\nGRADE: T3\n근거를 적는다.", read("바꿨다.\nGRADE: T3\n근거를 적는다.\nGRADE: T1\nVERDICT: MERGE"))
+        listOf("GRADE: T3 - 쓰던 방식이 바뀜", "GRADE: T1 또는 T3", "GRADE: T1 (T3일 수도 있다)", "### GRADE: T3", "> GRADE: T3", "Grade : t3", "GRADE: T3이다", "```\nGRADE: T3\n```").forEach {
+            assertEquals("APPROVED T3", read("바꿨다.\n$it\nVERDICT: MERGE").take(11))
+        }
         assertEquals("T3 T4", MergeGrade.entries.filter { it.needsPerson }.joinToString(" "))
     }
 

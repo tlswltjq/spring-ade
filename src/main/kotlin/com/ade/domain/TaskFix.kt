@@ -40,6 +40,9 @@ class TaskFix(
     // 사람이 댓글로 시켜 고친 commit을 더했다.
     val isRequestedChange: Boolean get() = cause is FixCause.ReviewRequest && result == FixResult.PUSHED
 
+    // 리뷰어가 통과시켰지만 등급을 알아볼 수 없어 다시 리뷰한다.
+    val isReviewUngraded: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_UNGRADED}") == true
+
     // 리뷰어를 띄우기 전에 서버가 한 검증이 실패했다.
     val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
 }
@@ -130,6 +133,9 @@ enum class FixResult {
         // 다시 하면 될 수 있는 까닭과, 다시 해도 같은 까닭의 처음. 까닭을 따로 저장하지 않아 이 글로 가린다.
         const val REVIEW_REPEATABLE = "$REVIEW_UNFINISHED 다시 하면 될 수 있다."
         const val REVIEW_NOT_REPEATED = "$REVIEW_UNFINISHED 스스로 다시 하지 않는다."
+
+        // 통과시켰지만 등급을 알아볼 수 없다는 이유의 처음.
+        const val REVIEW_UNGRADED = "리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다."
 
         // 검증을 통과하지 못한 이유의 처음.
         const val REVIEW_CHECK_FAILED = "병합할 커밋이 검증을 통과하지 못했습니다."

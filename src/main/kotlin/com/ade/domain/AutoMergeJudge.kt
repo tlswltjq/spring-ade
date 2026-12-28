@@ -97,7 +97,7 @@ class AutoMergeJudge(
     // 규칙에 걸렸지만 첫 리뷰 뒤의 깊은 리뷰까지 통과하면 되는 까닭. files는 findFiles가 준 것이다.
     // 이 commit에서 깊은 리뷰를 이미 시작했으면, 그사이 규칙을 고쳐 걸리지 않게 됐어도 끝까지 한다. 끝내지 못했거나 넘긴 것을 잊고 첫 리뷰만으로 병합하지 않는다.
     fun findDoubt(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): String? = AutoMergeRules(candidate.policy).findDoubt(files)
-        ?: fixes.lastOrNull { it.isDeepReview && (it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads) && it.result != FixResult.DROPPED }?.let { (it.cause as FixCause.MergeReview).deepFor }
+        ?: fixes.lastOrNull { it.isDeepReview && (it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads) && it.result != FixResult.DROPPED }?.let { it.cause as FixCause.MergeReview }?.takeIf { it.isAgainst(candidate.task) }?.deepFor
 
     // 바뀐 파일(findFiles)과, GitHub에서 읽은 사람이 남긴 것을 본다.
     fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): MergeObstacle? = with(candidate) {
