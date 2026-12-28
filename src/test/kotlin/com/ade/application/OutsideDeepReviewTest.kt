@@ -141,7 +141,7 @@ class OutsideDeepReviewTest(
         merged = false
         clean()
         turnOn(OutsideReview.MERGE)
-        pullRequests.files = { MANY_FILES + ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a") }
+        pullRequests.files = { MANY_FILES.drop(1) + ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a") }
         val risky: TaskId = review()
         track(3)
         assertTrue(state(risky).startsWith("PR_OPENED HELD $TOO_MANY 사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`"), state(risky))

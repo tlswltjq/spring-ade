@@ -120,7 +120,7 @@ class MergeOutsidePullRequestTest(
             }
         }
         ciRuns.status = { CiStatus.PASSED }
-        review("무엇을 바꿨다.\nVERDICT: MERGE")
+        review("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
     }
 
     @Test
@@ -210,7 +210,7 @@ class MergeOutsidePullRequestTest(
         val task: TaskId = open(12)
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(1, "단, 환불 규칙이 그대로일 때만이다"), viewer)
-        review("환불 규칙은 그대로다.\nVERDICT: MERGE")
+        review("환불 규칙은 그대로다.\nGRADE: T2\nVERDICT: MERGE")
         runReview()
         val prompt: String = prompts.last()
         assertTrue("# 최종 결정권자가 정한 것" in prompt && "환불 규칙이 그대로일 때만이다" in prompt && prompt.indexOf("최종 결정권자가 정한 것") < prompt.indexOf("# PR #12"), prompt)
@@ -269,7 +269,7 @@ class MergeOutsidePullRequestTest(
         assertEquals("ACTIVE", state(task).substringBefore(' '))
 
         // 기다리는 사이에 다른 PR이 먼저 병합되지 않는다.
-        review("무엇을 바꿨다.\nVERDICT: MERGE")
+        review("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
         val other: TaskId = open(13)
         track(2)
         assertEquals("WAITING 병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다.", state(other))
