@@ -7,6 +7,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.AgentRuntime
 import com.ade.domain.BaseComparison
+import com.ade.domain.BaseMerges
 import com.ade.domain.CancelSignal
 import com.ade.domain.ChangedFile
 import com.ade.domain.CheckResult
@@ -87,6 +88,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeRevertBranches(): FakeRevertBranches = FakeRevertBranches()
+
+    @Bean
+    @Primary
+    fun fakeBaseMerges(): FakeBaseMerges = FakeBaseMerges()
 
     @Bean
     @Primary
@@ -415,6 +420,13 @@ class FakeRevertBranches : RevertBranches {
         reverted += mergeCommit
         return result
     }
+}
+
+class FakeBaseMerges : BaseMerges {
+    // 기준 branch를 합치기만 한 commit.
+    val merged: MutableSet<String> = CopyOnWriteArraySet()
+
+    override fun isOnlyBase(task: Task, number: Int, from: String, to: String): Boolean = to in merged
 }
 
 class FakeCiRuns : CiRuns {

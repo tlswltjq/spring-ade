@@ -188,7 +188,7 @@ class OutsidePullRequestTest(
         ciRuns.status = { CiStatus.PASSED }
         answer("고쳐졌다.\nGRADE: T2\nVERDICT: MERGE")
         review()
-        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "PR을 올린 쪽이 commit을 더하거나 바꿨다" in prompts.last(), prompts.last())
+        assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "그 뒤에 commit이 바뀌었다" in prompts.last(), prompts.last())
         track()
         sendReplies.execute()
         assertEquals(listOf("MERGE_REVIEW RETURNED", "MERGE_REVIEW APPROVED"), fixes(task))
