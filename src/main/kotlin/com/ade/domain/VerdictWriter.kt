@@ -32,7 +32,7 @@ class VerdictWriter(
 
     private fun scopeOf(candidate: MergeCandidate): String {
         val ci: String = if (candidate.pullRequest.ciStatus == null) "이 커밋에는 CI가 돌지 않아 코드만 읽었다." else "CI를 통과한 커밋이다."
-        return "커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았다. $ci"
+        return "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았다. $ci"
     }
 
     // bot은 부르지 않는다. 부르면 답하느라 일을 새로 시작하는 bot이 있다.

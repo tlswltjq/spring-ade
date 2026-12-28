@@ -48,9 +48,7 @@ class PullRequestTracker(
     }
 
     // 그 작업의 PR이 어떻게 됐는지만 지금 읽어 저장한다. 고치기나 병합은 시작하지 않는다. GitHub에 닿지 않으면 GitHubUnavailableException이다.
-    fun refresh(id: TaskId) = reading.withLock { findUnmerged(id)?.let { refresh(it, readTask(id)) } }
-
-    private fun readTask(id: TaskId): Task = taskReader.read(id).let { if (it.kind == TaskKind.REVIEW) outsidePullRequestReviewer.followBase(it) else it }
+    fun refresh(id: TaskId) = reading.withLock { findUnmerged(id)?.let { refresh(it, taskReader.read(id)) } }
 
     // 그사이 병합된 것을 저장했으면 null이다. 닫힌 것은 다시 열 수 있어 본다.
     private fun findUnmerged(id: TaskId): PullRequest? = pullRequestRepository.find(id)?.takeIf { it.state != PullRequestState.MERGED }
@@ -68,7 +66,7 @@ class PullRequestTracker(
     }
 
     private fun track(known: PullRequest) {
-        val task: Task = readTask(known.taskId)
+        val task: Task = taskReader.read(known.taskId)
         val (now: PullRequestSnapshot, conflicted: Boolean) = refresh(known, task)
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
@@ -103,9 +101,10 @@ class PullRequestTracker(
         val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
         // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
+        val followed: Task = if (task.kind == TaskKind.REVIEW) outsidePullRequestReviewer.followBase(task, now) else task
         // 저장하면 다시 보지 않으므로 먼저 적는다.
         if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now)
-        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task)
+        if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, followed)
         return now to conflicted
     }
 

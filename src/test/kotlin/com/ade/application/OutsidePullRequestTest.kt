@@ -479,7 +479,7 @@ class OutsidePullRequestTest(
         open(12)
         val task: TaskId = review()
         track()
-        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
+        changeBase(project, "trunk")
         track()
         assertEquals("PR_OPENED RETURNED 프로젝트의 기준 브랜치(`trunk`)로 보낸 PR만 봅니다. 이 PR은 `main`로 보냈습니다.", state(task))
 
@@ -500,8 +500,9 @@ class OutsidePullRequestTest(
         open(12)
         val task: TaskId = review()
         track()
-        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
-        change(12) { it.copy(baseBranch = "trunk") }
+        // GitHub에서 branch의 이름을 바꾸면 PR의 기준 branch도 바뀐다. updated_at은 그대로일 수 있다.
+        changeBase(project, "trunk")
+        pulls[12] = pulls.getValue(12).copy(baseBranch = "trunk")
         track()
         assertEquals("QUEUED", state(task).substringBefore(' '))
         chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
@@ -514,6 +515,88 @@ class OutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("리뷰를 기다리는 사이에 기준 branch가 바뀌면 에이전트를 실행하지 않고 새 기준 branch로 다시 시작한다")
+    fun restartsWaitingReviewOnNewBase() {
+        val project: Project = turnOn()
+        open(12)
+        track()
+        val task = TaskId(rows("select id from task").single())
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+        changeBase(project, "trunk")
+        change(12) { it.copy(baseBranch = "trunk") }
+        trackPullRequests.execute()
+        runNextTask.execute()
+        assertEquals(emptyList<String>(), agentRunner.ran.toList())
+        assertEquals(listOf("main DROPPED"), rows("select concat(base_branch, ' ', result) from task_fix"))
+
+        review()
+        assertEquals(listOf("main DROPPED", "trunk APPROVED"), rows("select concat(base_branch, ' ', result) from task_fix order by fix_number"))
+    }
+
+    @Test
+    @DisplayName("기준 branch를 바꿨다가 되돌리면 다시 리뷰한다. 판정에 견준 branch를 적는다. 새 기준 branch의 리뷰어에게 옛 지적을 넘기지 않는다")
+    fun reviewsAgainAfterBaseReturns() {
+        val project: Project = turnOn()
+        open(12)
+        answer("1. main에서 틀린다.\nVERDICT: FIX")
+        val task: TaskId = review()
+        track()
+        answer("2. trunk에서 틀린다.\nVERDICT: FIX")
+        changeBase(project, "trunk")
+        change(12) { it.copy(baseBranch = "trunk") }
+        review()
+        assertFalse("1. main에서 틀린다." in prompts.last(), prompts.last())
+        track()
+        answer("다 맞다.\nVERDICT: MERGE")
+        changeBase(project, "main")
+        change(12) { it.copy(baseBranch = "main") }
+        review()
+        track()
+        sendReplies.execute()
+        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals(listOf("main", "trunk", "main"), comments.written.map { it.substringAfter("** ").substringAfter('`').substringBefore('`') })
+    }
+
+    @Test
+    @DisplayName("기준 branch가 바뀌어도 이미 들은 /ade를 새로 시킨 것으로 보지 않는다. 상한을 쓴 PR은 새로 시킬 때까지 기다린다")
+    fun doesNotHearTwiceAfterBaseChange() {
+        val project: Project = turnOn()
+        open(12)
+        val task: TaskId = review()
+        track()
+        say(12, remark("octo", "OWNER", "/ade 한 번 더", id = 7))
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals(2, agentRunner.ran.size)
+        jdbcClient.sql("insert into task_attempt_usage select id, 'm', 1, 1, 0, 0, 100 from task_attempt").update()
+
+        changeBase(project, "trunk")
+        change(12) { it.copy(baseBranch = "trunk") }
+        track()
+        assertTrue(state(task).startsWith("PR_OPENED HELD") && "운영하는 사람이" in state(task), state(task))
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 20 minute").update()
+        track(2)
+        assertTrue(state(task).startsWith("PR_OPENED HELD"), state(task))
+        say(12, remark("octo", "OWNER", "/ade 이어서", id = 7))
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+    }
+
+    @Test
+    @DisplayName("옛 기준 branch로 병합한 뒤에 프로젝트의 기준 branch를 바꿔도 병합한 commit의 CI를 본다")
+    fun watchesMergeIntoOldBase() {
+        val project: Project = turnOn()
+        open(12)
+        review()
+        track()
+        change(12) { it.copy(state = PullRequestState.MERGED) }
+        changeBase(project, "trunk")
+        trackPullRequests.execute()
+        assertEquals("main ${FakePullRequests.MERGE_COMMIT}", rows("select concat(t.base_branch, ' ', p.merge_commit) from pull_request p join task t on t.id = p.task_id").single())
+    }
+
+    @Test
     @DisplayName("기준 branch가 바뀌었는데 리뷰를 시작하지 못하는 PR도 그대로면 GitHub에서 다시 읽지 않는다. 병합되면 새 기준 branch의 CI를 본다")
     fun staysQuietAfterBaseChange() {
         val project: Project = turnOn()
@@ -521,7 +604,7 @@ class OutsidePullRequestTest(
         var files = 0
         pullRequests.files = { files++; listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
         track(3)
-        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
+        changeBase(project, "trunk")
         change(12) { it.copy(baseBranch = "trunk") }
         track(3)
         val before: Pair<Int, Int> = files to comments.reads.get()
@@ -665,6 +748,8 @@ class OutsidePullRequestTest(
         assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW RETURNED"), fixes(task))
         assertTrue("판정: 고칠 것이 있다" in comments.written.last(), comments.written.toString())
     }
+
+    private fun changeBase(project: Project, baseBranch: String) = projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = baseBranch).id)
 
     private fun turnOn(): Project = testProjects.create(viewer).also {
         saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER))

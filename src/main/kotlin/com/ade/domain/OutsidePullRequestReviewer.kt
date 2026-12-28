@@ -43,9 +43,10 @@ class OutsidePullRequestReviewer(
     fun isOn(task: Task): Boolean = task.projectId?.let { autoMergeRepository.findPolicy(it).outside != OutsideReview.OFF } == true
 
     // 프로젝트의 기준 branch가 바뀌었으면 작업도 그것을 따르게 하고, 앞에서 한 판정은 쓰지 않게 한다. 바꾸는 것이 같은 commit이어도 다르기 때문이다. 다른 작업의 기준 branch는 접수한 뒤 바뀌지 않는다.
-    fun followBase(task: Task): Task {
+    // now는 방금 읽은 PR이다. 옛 기준 branch로 이미 병합했으면 그대로 둔다. 병합한 뒤의 CI는 거기서 돈다.
+    fun followBase(task: Task, now: PullRequestSnapshot): Task {
         val repository: TargetRepository = projectCatalog.findReady().find { it.projectId == task.projectId } ?: return task
-        if (task.baseBranch == repository.baseBranch) return task
+        if (task.baseBranch == repository.baseBranch || (now.state == PullRequestState.MERGED && now.baseBranch == task.baseBranch)) return task
         transactionTemplate.executeWithoutResult {
             taskRepository.changeBase(task.id, repository)
             autoMergeRepository.forgetNotified(task.id)
@@ -89,12 +90,14 @@ class OutsidePullRequestReviewer(
     private fun judge(candidate: MergeCandidate): Step? {
         if (isUnchanged(candidate)) return null
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
-        // 이 commit을 지금의 기준 branch와 견주어 리뷰하려 한 것. 그만둔 것(DROPPED)은 하지 않은 것이다.
-        val tried: List<TaskFix> = fixes.filter { (it.cause as? FixCause.MergeReview)?.baseBranch == candidate.task.baseBranch && it.headCommit == candidate.head && it.result != FixResult.DROPPED }
+        // 이 commit을 리뷰하려 한 것. 그만둔 것(DROPPED)은 하지 않은 것이다.
+        val seen: List<TaskFix> = fixes.filter { it.cause is FixCause.MergeReview && it.headCommit == candidate.head && it.result != FixResult.DROPPED }
+        // 그 가운데 지금의 기준 branch와 견준 것. 다른 branch와 견준 뒤에 되돌아왔으면 그전의 것도 쓰지 않는다. 그사이 기준 branch도 바뀌었고, PR의 마지막 댓글은 다른 판정이다.
+        val tried: List<TaskFix> = seen.takeLastWhile { (it.cause as FixCause.MergeReview).isAgainst(candidate.task) }
         val last: TaskFix? = tried.lastOrNull()
         // 처음 보는 commit이면 바로 리뷰한다. 리뷰했거나, 리뷰하지 못한다고 알린 뒤에 시킨 것만 찾는다.
         // 백업에서 되살리기 전에 시킨 것은 이미 했는지 알 수 없어 듣지 않는다.
-        val asked: Instant? = (last?.createdAt ?: candidate.headSince?.takeIf { candidate.last?.notified != null })?.let { maxOf(it, restorationRepository.findLast() ?: it) }
+        val asked: Instant? = (seen.lastOrNull()?.createdAt ?: candidate.headSince?.takeIf { candidate.last?.notified != null })?.let { maxOf(it, restorationRepository.findLast() ?: it) }
         val request: Remark? = asked?.let { findRequest(candidate, since = it) }
         // 운영자가 다시 시켰으면 쓴 금액을 새로 센다. 다른 사람이나 PR을 올린 쪽의 말만으로는 상한을 늘리지 않는다. 올린 쪽은 AI일 수도 있다.
         if (request != null && requestPolicy.accepts(request.author)) transactionTemplate.executeWithoutResult { taskRepository.restartBudget(candidate.task.id) }

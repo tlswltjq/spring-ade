@@ -124,7 +124,14 @@ class TaskEvidence(
             val current: Boolean = review.number == task.fixNumber && detail.end == null
             val head: String? = detail.pullRequest?.headCommit
             // 앞의 commit을 본 리뷰는 지금의 PR이 괜찮다는 말이 아니다.
-            val stale: Boolean = review.result in REVIEWED && head != null && head != review.headCommit
+            val cause: FixCause.MergeReview = review.cause as FixCause.MergeReview
+            val old: String? = when {
+                review.result !in REVIEWED -> null
+                head != null && head != review.headCommit -> "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다."
+                // 밖에서 연 PR은 프로젝트의 기준 branch가 바뀌면 다시 리뷰한다.
+                !cause.isAgainst(task) -> "기준 브랜치가 바뀌기 전에 ${cause.baseBranch}에 견준 리뷰입니다. 지금의 기준 브랜치(${task.baseBranch})에는 견주지 않았습니다."
+                else -> null
+            }
             val (badge: Badge, summary: String) = when (review.result) {
                 FixResult.APPROVED -> Badge("승인", "good") to "병합해도 된다고 보았습니다."
                 FixResult.RETURNED -> Badge("고칠 것 있음", "warning") to "고칠 것이 있다고 보았습니다."
@@ -141,11 +148,11 @@ class TaskEvidence(
                     else -> Badge("끝나지 않음", "plain") to "리뷰를 끝내지 못했습니다."
                 }
             }
-            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && !stale && detail.end == null }?.reason?.let { if (isOutside) it else "자동 병합: $it" }
+            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && old == null && detail.end == null }?.reason?.let { if (isOutside) it else "자동 병합: $it" }
             return EvidenceRow(
-                "review", "ADE의 리뷰", if (stale) Badge("지난 커밋", "warning") else badge,
-                if (stale) "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다." else summary,
-                listOfNotNull("그때는 $summary".takeIf { stale }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${(review.cause as FixCause.MergeReview).reviewer}", handed, next),
+                "review", "ADE의 리뷰", if (old == null) badge else if (cause.isAgainst(task)) Badge("지난 커밋", "warning") else Badge("지난 기준 브랜치", "warning"),
+                old ?: summary,
+                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", handed, next),
                 report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
             )
         }

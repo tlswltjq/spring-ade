@@ -33,6 +33,8 @@ class TaskPreparer(
         // 밖에서 연 PR은 리뷰만 한다. 그 코드를 서버에서 실행하지 않는다.
         val isOutside: Boolean = claimed.task.kind == TaskKind.REVIEW
         check(!isOutside || fix?.cause is FixCause.MergeReview) { "밖에서 연 PR에는 리뷰 말고 할 일이 없습니다: ${claimed.task.id.value}" }
+        // 지금의 기준 branch와 견주게 된다. 그대로 하면 옛 기준 branch의 판정으로 적힌다.
+        if (isOutside && (fix?.cause as? FixCause.MergeReview)?.isAgainst(claimed.task) != true) throw FixDroppedException("기다리는 사이에 기준 브랜치가 바뀌어 리뷰하지 않았습니다.")
         when {
             fix != null -> fixGuard.requireOpen(claimed.task)
             !isPlan -> pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
@@ -54,7 +56,7 @@ class TaskPreparer(
         if (fix?.cause is FixCause.MergeReview) {
             val checks: ReviewChecks = if (isOutside) reviewVerifier.skipOutside(claimed) else reviewVerifier.verify(claimed, repository, fix)
             // 다른 기준 branch와 견준 지적은 지금의 것이 아니다. ADE가 연 PR은 모두 같다.
-            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number && (it.cause !is FixCause.MergeReview || it.cause.baseBranch == fix.cause.baseBranch) }
+            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number && (it.cause !is FixCause.MergeReview || it.cause.isAgainst(claimed.task)) }
             val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit, isOutside)
             return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
         }

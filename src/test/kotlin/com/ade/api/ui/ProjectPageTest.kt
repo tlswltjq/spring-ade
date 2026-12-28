@@ -1191,6 +1191,8 @@ class ProjectPageTest(
         val held: Page = show()
         assertTrue("내 차례" in held.text && "이 PR을 어떻게 할지 정해 주세요" in held.text && "밖에서 연 PR" in held.text && "없음. 이 PR을 리뷰만 합니다." in held.text, held.text)
         assertFalse("id=\"issue\"" in held.html || "ADE의 검증" in held.text || "에이전트의 보고" in held.text, held.text)
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, head_commit, kind, reviewer, base_branch, created_at, result, finished_at, report) values (?, 1, 'c', 'MERGE_REVIEW', 'merge-reviewer', 'old', utc_timestamp(6), 'APPROVED', utc_timestamp(6), '좋다')").param(task).update()
+        assertTrue("지난 기준 브랜치" in show().text && "기준 브랜치가 바뀌기 전에 old에 견준 리뷰입니다." in show().text, show().text)
         val pulls: Page = client.get("/ui/projects/${project.id.value}/pulls")
         assertTrue("사람이 정해야 한다고 판정했습니다." in pulls.text, pulls.text)
         assertTrue("#12 밖에서 연 PR 사람이 정해야 한다고 판정했습니다." in client.get("/ui/inbox").text, client.get("/ui/inbox").text)

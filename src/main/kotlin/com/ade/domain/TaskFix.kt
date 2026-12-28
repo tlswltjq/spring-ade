@@ -74,7 +74,10 @@ sealed class FixCause(
         val reviewer: String,
         // 견준 기준 branch. 밖에서 연 PR에만 적는다. ADE가 연 PR의 기준 branch는 바뀌지 않는다.
         val baseBranch: String? = null,
-    ) : FixCause(FixKind.MERGE_REVIEW)
+    ) : FixCause(FixKind.MERGE_REVIEW) {
+        // 지금의 기준 branch와 견준 것인지.
+        fun isAgainst(task: Task): Boolean = baseBranch == null || baseBranch == task.baseBranch
+    }
 
     // 병합 전 리뷰어가 고치면 된다고 한 것(FixResult.RETURNED)을 코드를 쓴 에이전트가 고친다. 사람이 시키지 않아도 한 번만 한다(AutoMergeJudge.findUnfixable).
     class Findings(

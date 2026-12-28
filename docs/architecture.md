@@ -213,7 +213,7 @@ flowchart LR
 - PR의 코드는 검증 container에서도 실행하지 않는다(`ReviewVerifier.skipOutside`). 남이 쓴 build script가 서버의 network와 디스크를 쓰지 못하게 하려는 것이다. 대신 리뷰어에게 CI의 결과만 있고 출력은 없다고 알린다.
 - branch의 이름을 서버가 정하지 않으므로 `refs/pull/<번호>/head`를 받아 리뷰한다. 작업 공간을 치울 때 받은 ref도 지운다.
 - `auto_merge.notified`에는 댓글로 알린 것을 적는다. 같은 commit에서 CI를 다시 돌리면 지워졌다가 돌아오므로, 댓글은 `Reply.once`로 한 번만 단다. 리뷰의 번호는 백업에서 되살리면 되감기므로 만든 때를 함께 적어 가린다.
-- 프로젝트의 기준 branch가 바뀌면 PR을 다음에 읽을 때 작업의 것(`task.base_branch`)도 바꾼다(`followBase`). 다른 작업의 기준 branch는 접수한 뒤 바뀌지 않는다. 리뷰마다 견준 기준 branch를 적어 두고(`task_fix.base_branch`), 지금의 것과 다른 리뷰의 판정은 쓰지 않는다. 작업의 것만 보면, 기준 branch를 바꾼 뒤의 리뷰를 그만뒀을 때 옛 판정이 새 기준 branch의 것으로 남는다.
+- 프로젝트의 기준 branch가 바뀌면 PR을 다음에 읽을 때 작업의 것(`task.base_branch`)도 바꾼다(`followBase`). 다른 작업의 기준 branch는 접수한 뒤 바뀌지 않는다. 리뷰마다 견준 기준 branch를 적어 두고(`task_fix.base_branch`), 지금의 것과 다른 리뷰의 판정은 쓰지 않는다. 되돌아와도 그전의 판정을 다시 쓰지 않는다. 작업의 것만 보면, 기준 branch를 바꾼 뒤의 리뷰를 그만뒀을 때 옛 판정이 새 기준 branch의 것으로 남는다.
 - `PullRequestTracker`는 ADE가 연 PR을 먼저 읽고 남는 자리에서 밖에서 연 PR을 읽는다. 밖에서 연 PR이 많아도 ADE의 고치기와 병합이 늦어지지 않는다.
 - PR을 올린 쪽의 `/ade`는 이름이 PR의 `user`와 같으면 듣는다. 저장소에 쓸 수 있어야 PR을 올릴 수 있지만, bot은 권한이 있어도 GitHub가 관계를 `NONE`으로 답한다. 운영자의 말(`RequestPolicy`)이 아니면 비용의 상한을 새로 세지 않는다. 서로 답하는 bot 둘이 끝없이 돈을 쓰는 것을 막는다. 운영자의 계정으로 일하는 AI는 운영자와 가릴 수 없어 막지 못한다.
 - PR의 설명은 올린 쪽이 자기 PR에 대해 하는 말이다. 리뷰어에게 근거로 쓰지 말라고 알리고, 리뷰를 통과시키라는 말이 있으면 넘기게 한다(`PullRequestStoryWriter`).
