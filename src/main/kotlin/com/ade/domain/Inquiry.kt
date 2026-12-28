@@ -20,6 +20,8 @@ class Inquiry(
     val decider: String? = null,
     // 답했거나 거둔 때. 열려 있으면 없다.
     val closedAt: Instant? = null,
+    // 병합할지 물으며 함께 알린 것(OutsidePullRequestMerger). 답한 사람이 무엇을 알고 정했는지 본다.
+    val told: Set<String> = emptySet(),
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
 
@@ -43,6 +45,7 @@ class InquiryDraft(
     val content: InquiryContent,
     val attemptId: AttemptId? = null,
     val decider: String? = null,
+    val told: Set<String> = emptySet(),
 )
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
@@ -85,6 +88,8 @@ class InquiryAnswer(
     // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
     val by: String?,
     val answeredAt: Instant,
+    // 답한 댓글의 주소. 화면에서 답했으면 없다.
+    val url: String? = null,
 ) {
     companion object {
         const val MAX_LENGTH = 2000

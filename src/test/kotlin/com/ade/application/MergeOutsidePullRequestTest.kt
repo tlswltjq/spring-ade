@@ -485,7 +485,8 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         track(2)
         val other: TaskId = open(13)
         track(2)
-        baseMerges.fails = true
+        val read: (Int) -> PullRequestSnapshot = pullRequests.read
+        pullRequests.read = { if (it == 12) error("읽지 못했다") else read(it) }
         push(12, 2)
         track(2)
         assertEquals("ACTIVE WAITING", "${state(task).substringBefore(' ')} ${state(other).substringBefore(' ')}")

@@ -44,13 +44,14 @@ class InquiryDesk(
 
     // 작업이 물은 것이고 남은 질문이 없으면 그 작업을 다시 기다리게 한다. 지시(GOAL)가 물은 것이면 답만 적는다. 이어 가는 것은 물은 쪽이 한다.
     // 같은 답을 다시 보내면 그대로 두고, 이미 다르게 답했으면 InquiryAlreadyAnsweredException, 답이 필요 없어졌으면 InquiryWithdrawnException이다.
+    // url은 답한 댓글의 주소다.
     @Transactional
-    fun answer(id: InquiryId, choice: InquiryChoice, by: String?): Inquiry {
+    fun answer(id: InquiryId, choice: InquiryChoice, by: String?, url: String? = null): Inquiry {
         // 작업을 먼저 잠근다. 작업을 취소하는 쪽(TaskMover)도 작업, 질문의 차례로 잠근다. 다르면 서로를 기다린다.
         // 바뀌는 값은 모두 잠그고 읽는다. MySQL은 그냥 읽으면 트랜잭션을 시작한 때의 값을 보여 준다.
         val task: Task? = inquiryRepository.findSubject(id)?.let { it as? InquirySubject.OfTask }?.let { taskRepository.lock(it.taskId) }
         val inquiry: Inquiry = inquiryRepository.lock(id) ?: throw InquiryNotFoundException()
-        val answer: InquiryAnswer = toAnswer(inquiry, choice, by)
+        val answer: InquiryAnswer = toAnswer(inquiry, choice, by, url)
         when (inquiry.status) {
             InquiryStatus.OPEN -> {}
             InquiryStatus.ANSWERED -> return if (inquiry.answer?.text == answer.text) inquiry else throw InquiryAlreadyAnsweredException(inquiry)
@@ -79,10 +80,10 @@ class InquiryDesk(
     fun withdrawMergeQuestions(id: ProjectId? = null) =
         inquiryRepository.findOpen(workspaceId = null).filter { it.decider != null && (id == null || it.repository.projectId == id) }.map { it.subject }.distinct().forEach { withdraw(it) }
 
-    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer {
+    private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?, url: String?): InquiryAnswer {
         val text: String = inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException()
         if (text.length > InquiryAnswer.MAX_LENGTH) throw InquiryAnswerTooLongException()
-        return InquiryAnswer(text, (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock))
+        return InquiryAnswer(text, (choice as? InquiryChoice.Option)?.number, by, Instant.now(clock), url)
     }
 
     private fun reply(inquiry: Inquiry, body: String, now: Instant = Instant.now(clock)) {

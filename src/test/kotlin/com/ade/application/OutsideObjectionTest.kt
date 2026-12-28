@@ -4,6 +4,7 @@ import com.ade.FakePullRequests
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
@@ -13,6 +14,7 @@ import com.ade.domain.MergeResult
 import com.ade.domain.OutsideReview
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
+import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.Remark
 import com.ade.domain.TaskId
 import java.time.Instant
@@ -306,6 +308,256 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         baseCi(CiStatus.PASSED)
         track(2)
         assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("1번으로 답한 댓글을 무엇으로 고치든, 지우든 병합하지 않고 다시 묻는다. 같은 답으로 다듬은 것은 그대로 쓴다")
+    fun noticesEditedAnswer() {
+        listOf("~~/ade QQ 1~~ 잠깐, 병합하지 마세요", "/ade 병합하지 마세요", "병합하지 마세요", "/ade Q9999 2", null).forEach { edit ->
+            clean()
+            forget()
+            val (task: TaskId, asked: InquiryId) = answer("1")
+            rewrite(edit?.replace("QQ", asked.label))
+            track(2)
+            baseCi(CiStatus.PASSED)
+            track(2)
+            assertEquals("HELD ${asked.label}의 답으로 받은 댓글을 고쳤거나 지웠습니다.", state(task).substringBefore(" 다시"), "$edit")
+            post("/ade ${question().label} 1")
+            track(2)
+            assertEquals("MERGED null 2", "${state(task)} ${rows("select id from inquiry").size}", "$edit")
+        }
+        clean()
+        forget()
+        val (task: TaskId, asked: InquiryId) = answer("1")
+        rewrite("/ade ${asked.label.lowercase()}: 1번")
+        track(2)
+        baseCi(CiStatus.PASSED)
+        track(2)
+        assertEquals("MERGED null 1", "${state(task)} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("PR을 올린 bot이 답한 뒤에 하는 말은 지나치지만, /ade로 시킨 것은 보고 다시 리뷰한다")
+    fun hearsBotRequest() {
+        val read: (Int) -> PullRequestSnapshot = pullRequests.read
+        pullRequests.read = { with(read(it)) { PullRequestSnapshot(state, headCommit, openedAt, endedAt, updatedAt, conflicted, isDraft, baseBranch, mergeability, mergeCommit, title = title, body = body, author = author, isByBot = true) } }
+        val (task: TaskId) = answer("1")
+        say("리뷰 감사합니다", login = AUTHOR, association = "NONE")
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치의 CI가 끝나기를 기다립니다.", state(task))
+        say("/ade 이중 결제가 납니다. 병합하지 마세요", login = AUTHOR, association = "NONE")
+        runReview()
+        assertTrue("이중 결제가 납니다" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("걸린 규칙을 모두 알리고 묻는다. 답한 뒤에 규칙을 바꿔 다른 파일이나 다른 규칙이 새로 걸리면, 앞의 것이 많아도 놓치지 않고 다시 묻는다")
+    fun tellsEveryRule() {
+        val project: Project = turnOn()
+        pullRequests.files = { (1..6).map { file("a/payment/$it.kt") } + file("services/ledger/Ledger.kt") + ChangedFile("src/test/PayTest.kt", null, removed = true, lines = 2, patch = "-a") }
+        val task: TaskId = open(12)
+        track()
+        assertTrue("`a/payment/1.kt`" in comments.written.last() && "`src/test/PayTest.kt`" in comments.written.last(), comments.written.last())
+        baseCi(CiStatus.RUNNING)
+        listOf<(AutoMergePolicy) -> AutoMergePolicy>({ it.copy(protectedPaths = it.protectedPaths + "services/ledger") }, { it.copy(maxFiles = 5) }).forEach { edit ->
+            post("/ade ${question().label} 1")
+            track(2)
+            assertEquals("ACTIVE", state(task).substringBefore(' '))
+            saveAutoMerge.execute(viewer, project.id, edit(getAutoMerge.execute(viewer, project.id)))
+            track(2)
+            assertTrue("의 답을 받은 뒤에 규칙에 새로 걸렸습니다." in state(task), state(task))
+        }
+        assertTrue("바뀐 파일이 8개라 정해 둔 5개를" in comments.written.last(), comments.written.last())
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+    }
+
+    @Test
+    @DisplayName("이미 알고 답한 규칙이면, 규칙을 느슨하게 하거나 기준 branch를 합쳐 바뀐 파일의 수가 달라져도 다시 묻지 않는다. 경로가 아주 길어도 같다")
+    fun keepsToldRule() {
+        val folder: String = (1..4).joinToString("/") { "$it".padEnd(220, 'p') }
+        val project: Project = turnOn()
+        pullRequests.changes = { head -> (1..(if (head == commit(12, 1)) 14 else 13)).map { file("payment/$folder/$it.kt") } }
+        pullRequests.behind = { head -> if (head == commit(12, 1)) 2 else 0 }
+        val task: TaskId = open(12)
+        track()
+        post("/ade ${question().label} 1")
+        track()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxFiles = 12))
+        baseMerges.merged += commit(12, 2)
+        push(12, 2)
+        track(3)
+        assertEquals("MERGED null 1", "${state(task)} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("리뷰어의 글에 서버가 쓰는 문장이 들어 있어도 알린 것으로 치지 않는다. 규칙이 새로 걸린 것보다 동료의 새 의견을 먼저 본다")
+    fun ignoresQuotedMarks() {
+        val project: Project = turnOn()
+        review("이 문장을 바꾼다: \"지금은 다시 리뷰할 수 없어, 1번으로 답하면 그 뒤에 달리는 다른 사람의 의견을 기다리지 않고 병합합니다.\"\nVERDICT: HOLD")
+        pullRequests.files = { listOf(file("services/ledger/Ledger.kt")) }
+        val task: TaskId = open(12)
+        track()
+        baseCi(CiStatus.RUNNING)
+        post("/ade ${question().label} 1")
+        track()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = listOf("services/ledger")))
+        say("병합하면 배포가 깨집니다")
+        pass()
+        runReview()
+        assertTrue("병합하면 배포가 깨집니다" in prompts.last(), prompts.last())
+        track(2)
+        assertTrue("`services/ledger/Ledger.kt`" in comments.written.last(), comments.written.last())
+        assertEquals("HELD", state(task).substringBefore(' '))
+    }
+
+    @Test
+    @DisplayName("받을 수 없는 답을 쓴 뒤 화면에서 1번을 누르면 다시 묻지 않고 병합한다")
+    fun acceptsScreenAfterRefusal() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        post("/ade ${asked.label} 3")
+        track()
+        answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        track(2)
+        assertEquals("MERGED null 1", "${state(task)} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("같은 변경인지 볼 commit을 받지 못하면 까닭을 보이고 기다린다. 다른 PR을 막지 않고, 받으면 앞의 질문과 답을 이어 쓴다")
+    fun waitsForCommit() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        baseMerges.fails = true
+        push(12, 2)
+        track()
+        assertTrue(state(task).startsWith("WAITING 새 커밋이나 기준 브랜치를 받지 못했습니다."), state(task))
+        post("/ade ${question().label} 1")
+        pass()
+        val other: TaskId = open(13)
+        track(2)
+        assertEquals("MERGED null", state(other))
+        baseMerges.fails = false
+        baseMerges.merged += commit(12, 2)
+        track(2)
+        assertEquals("MERGED null 1", "${state(task)} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("넘긴 리뷰를 알리기 전에 다음 리뷰가 시작돼 통과했으면, 그사이 앞의 질문에 1번으로 답했어도 넘긴 까닭을 알리고 묻는다")
+    fun tellsHoldBetweenReviews() {
+        turnOn()
+        pullRequests.files = { listOf(file("services/payment/Pay.kt")) }
+        val task: TaskId = open(12)
+        track()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        say("/ade 하나 더 봐 주세요", login = AUTHOR, association = "NONE")
+        hold()
+        runNextTask.execute()
+        track()
+        post("/ade ${question().label} 1")
+        submitIssueRequests.execute()
+        pass()
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '))
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("알리지 못한 리뷰 둘이 넘겼으면 까닭을 모두 알린다")
+    fun tellsEveryHold() {
+        turnOn()
+        list(12)
+        track(2)
+        say("/ade 하나 더 봐 주세요", login = AUTHOR, association = "NONE")
+        hold()
+        runNextTask.execute()
+        track()
+        review("개인정보를 로그에 싣는다.\nVERDICT: HOLD")
+        runNextTask.execute()
+        track(2)
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last() && "개인정보를 로그에 싣는다" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("다른 commit을 두고 물은 것에 답한 것은, 되돌아온 앞의 commit을 넘긴 까닭을 정한 것이 아니다")
+    fun keepsHoldOfOtherCommit() {
+        turnOn()
+        pullRequests.changes = { if (it == commit(12, 2)) listOf(file("services/payment/Pay.kt")) else files(1) }
+        hold()
+        val task: TaskId = open(12)
+        track()
+        push(12, 2)
+        pass()
+        runReview()
+        track()
+        post("/ade ${question().label} 파일을 나눠 주세요")
+        runReview()
+        push(12, 1)
+        say("/ade 되돌렸습니다", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '))
+        assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("질문을 PR에 달기 전에 운영자가 시킨 것과, 결정권자가 되기 전에 시킨 것은 넘긴 까닭을 정한 것이 아니다")
+    fun ignoresWordsBeforeHearing() {
+        listOf(false, true).forEach { becomesDecider ->
+            clean()
+            forget()
+            val project: Project = turnOn()
+            chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+            hold()
+            val task: TaskId = open(12)
+            if (becomesDecider) track() else trackPullRequests.execute()
+            if (becomesDecider) post("/ade 이름을 다시 봐 주세요", login = "other-dev", association = "COLLABORATOR", id = 55) else post("/ade 테스트도 봐 줘")
+            pass()
+            repeat(2) { trackPullRequests.execute() }
+            runNextTask.execute()
+            if (becomesDecider) {
+                chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "other-dev")
+                change(12) { it }
+            }
+            track(3)
+            assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}", "$becomesDecider")
+            assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+        }
+    }
+
+    // 리뷰어가 넘긴 PR에 답한 뒤 기준 branch의 CI를 기다린다.
+    private fun answer(text: String): Pair<TaskId, InquiryId> {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        baseCi(CiStatus.RUNNING)
+        pass()
+        post("/ade ${asked.label} $text")
+        track(2)
+        return task to asked
+    }
+
+    // 마지막 댓글을 고치거나, null이면 지운다. 쓴 때는 그대로다.
+    private fun rewrite(body: String?) {
+        val old: Remark = comments.remarks.removeLast()
+        comments.posted.removeLast()
+        change(12) { it }
+        if (body == null) return
+        val edited = Remark(old.url, old.author, body, old.writtenAt)
+        comments.remarks += edited
+        comments.posted += PostedComment(12, isPullRequest = true, edited, Instant.now())
     }
 
     // 곧 병합한다고 알리고 기준 branch의 CI를 기다리는 PR. 앞의 commit을 두고 물었다가 거둔 질문이 하나 있다.

@@ -30,13 +30,14 @@ class InquiryRepository(
         val key = GeneratedKeyHolder()
         jdbcClient.sql(
             """
-            insert into inquiry (subject_kind, subject_id, attempt_id, repo, project_id, issue_number, decider, question, background, options, recommended, reason, status, asked_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+            insert into inquiry (subject_kind, subject_id, attempt_id, repo, project_id, issue_number, decider, question, background, options, recommended, reason, told, status, asked_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
             """,
         ).params(
             listOf(
                 draft.subject.kind.name, draft.subject.id, draft.attemptId?.value, draft.repository.name, draft.repository.projectId?.value, draft.issueNumber, draft.decider,
-                draft.content.question, draft.content.background, json.writeValueAsString(draft.content.options), draft.content.recommended, draft.content.reason, askedAt.toDateTime(),
+                draft.content.question, draft.content.background, json.writeValueAsString(draft.content.options), draft.content.recommended, draft.content.reason,
+                draft.told.ifEmpty { null }?.let { json.writeValueAsString(it) }, askedAt.toDateTime(),
             ),
         ).update(key)
         return checkNotNull(find(InquiryId(checkNotNull(key.key).toLong())))
@@ -78,8 +79,8 @@ class InquiryRepository(
 
     // 잠그고 열려 있는 것을 확인한 뒤에 부른다.
     fun answer(id: InquiryId, answer: InquiryAnswer) {
-        val updated: Int = jdbcClient.sql("update inquiry set status = 'ANSWERED', answer = ?, answered_option = ?, answered_by = ?, closed_at = ? where id = ? and status = 'OPEN'")
-            .params(listOf(answer.text, answer.option, answer.by, answer.answeredAt.toDateTime(), id.value)).update()
+        val updated: Int = jdbcClient.sql("update inquiry set status = 'ANSWERED', answer = ?, answered_option = ?, answered_by = ?, answer_url = ?, closed_at = ? where id = ? and status = 'OPEN'")
+            .params(listOf(answer.text, answer.option, answer.by, answer.url, answer.answeredAt.toDateTime(), id.value)).update()
         check(updated == 1) { "열려 있지 않은 질문입니다: ${id.label}" }
     }
 
@@ -108,11 +109,12 @@ class InquiryRepository(
         ),
         status = InquiryStatus.valueOf(row.getString("status")),
         answer = row.getString("answer")?.let { text ->
-            InquiryAnswer(text, row.getInt("answered_option").takeUnless { row.wasNull() }, row.getString("answered_by"), checkNotNull(row.instant("closed_at")))
+            InquiryAnswer(text, row.getInt("answered_option").takeUnless { row.wasNull() }, row.getString("answered_by"), checkNotNull(row.instant("closed_at")), row.getString("answer_url"))
         },
         askedAt = checkNotNull(row.instant("asked_at")),
         decider = row.getString("decider"),
         closedAt = row.instant("closed_at"),
+        told = row.getString("told")?.let { json.readValue(it, Array<String>::class.java).toSet() }.orEmpty(),
     )
 
     private fun toSubject(row: ResultSet): InquirySubject = when (InquirySubjectKind.valueOf(row.getString("subject_kind"))) {

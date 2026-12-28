@@ -62,37 +62,40 @@ class AutoMergeRules(
     private val policy: AutoMergePolicy,
 ) {
     // 사람만 풀 수 있는 까닭. 사람이 보기로 한 파일이거나, 읽어도 무엇이 바뀌는지 다 알 수 없다. 없으면 null이다.
-    fun findBlocker(files: List<ChangedFile>): String? {
+    fun findBlocker(files: List<ChangedFile>): String? = findProblems(files).firstOrNull { !it.byDeepReview }?.reason
+
+    // 더 깊이 읽으면 풀리는 까닭. 첫 리뷰를 통과한 뒤 깊은 리뷰(FixCause.MergeReview.deepFor)까지 통과하면 병합한다. 여럿이면 모두 잇고, 없으면 null이다.
+    fun findDoubt(files: List<ChangedFile>): String? = findProblems(files).filter { it.byDeepReview }.ifEmpty { null }?.describe()
+
+    // 걸린 것 모두. 먼저 알릴 것부터다.
+    fun findProblems(files: List<ChangedFile>): List<RuleProblem> {
+        if (files.isEmpty()) return listOf(RuleProblem("바뀐 파일이 없습니다.", setOf("empty")))
+        val odd: List<String> = files.map { it.path }.filter { ODD_NAME.containsMatchIn(it) }
+        val lines: Int = files.sumOf { it.lines }
         val patterns: List<PathPattern> = (ALWAYS_PROTECTED + policy.protectedPaths).map { PathPattern(it) }
         val touched: List<String> = files.filter { file -> listOfNotNull(file.path, file.previousPath).any { path -> patterns.any { it.matches(path) } } }.map { it.path }
         // 이름만 바꾼 파일도 든다. GitHub는 이미지나 jar의 내용을 함께 바꿔도 바뀐 줄이 0이라고 답해 가릴 수 없다.
         val unreadable: List<String> = files.filter { it.patch == null }.map { it.path }
-        return when {
-            files.isEmpty() -> "바뀐 파일이 없습니다."
-            files.any { ODD_NAME.containsMatchIn(it.path) } -> "이름에 보이지 않는 글자가 든 파일이 있습니다."
-            touched.isNotEmpty() -> "사람이 보기로 한 파일을 바꿨습니다: ${name(touched)}"
-            files.any { it.patch.orEmpty().contains(SUBMODULE) } -> "submodule이 가리키는 커밋을 바꿨습니다."
-            unreadable.isNotEmpty() -> "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}"
-            isTooLong(files) -> TOO_LONG
-            else -> null
-        }
-    }
-
-    // 더 깊이 읽으면 풀리는 까닭. 첫 리뷰를 통과한 뒤 깊은 리뷰(FixCause.MergeReview.deepFor)까지 통과하면 병합한다. 여럿이면 모두 잇고, 없으면 null이다.
-    fun findDoubt(files: List<ChangedFile>): String? {
-        val lines: Int = files.sumOf { it.lines }
         // 테스트가 아닌 곳으로 옮겨도 돌지 않게 된다.
         val lostTests: List<String> = files.mapNotNull { file -> (if (file.removed) file.path else file.previousPath?.takeIf { !isTest(file.path) })?.takeIf { isTest(it) } }
+        val submodules: List<String> = files.filter { it.patch.orEmpty().contains(SUBMODULE) }.map { it.path }
+        fun problemOf(rule: String, paths: List<String>, byDeepReview: Boolean = false, reason: () -> String): RuleProblem? =
+            if (paths.isEmpty()) null else RuleProblem(reason(), paths.map { "$rule $it" }.toSet(), byDeepReview)
         return listOfNotNull(
-            "바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.".takeIf { files.size > policy.maxFiles },
-            "바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.".takeIf { lines > policy.maxLines },
-            "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}".takeIf { lostTests.isNotEmpty() },
-        ).joinToString(" ").ifEmpty { null }
+            problemOf("odd", odd) { "이름에 보이지 않는 글자가 든 파일이 있습니다." },
+            problemOf("protected", touched) { "사람이 보기로 한 파일을 바꿨습니다: ${name(touched)}" },
+            if (files.size > policy.maxFiles) RuleProblem("바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.", setOf("files"), byDeepReview = true) else null,
+            if (lines > policy.maxLines) RuleProblem("바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.", setOf("lines"), byDeepReview = true) else null,
+            problemOf("lost-test", lostTests, byDeepReview = true) { "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}" },
+            problemOf("submodule", submodules) { "submodule이 가리키는 커밋을 바꿨습니다." },
+            problemOf("unreadable", unreadable) { "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}" },
+            if (isTooLong(files)) RuleProblem(TOO_LONG, setOf("long")) else null,
+        )
     }
 
     private fun isTest(path: String): Boolean = path.contains("test", ignoreCase = true) || path.contains("spec", ignoreCase = true)
 
-    private fun name(paths: List<String>): String = paths.joinToString(limit = MAX_NAMES) { "`${it.replace("`", "")}`" }
+    private fun name(paths: List<String>): String = paths.joinToString(limit = MAX_NAMES) { path -> "`${path.replace("`", "").let { if (it.length <= MAX_PATH_LENGTH) it else it.cutTo(MAX_PATH_LENGTH) + "…" }}`" }
 
     companion object {
         // agent를 묶는 규칙과 CI, git의 설정. 설정으로 뺄 수 없다.
@@ -102,6 +105,7 @@ class AutoMergeRules(
         private val ODD_NAME = Regex("""[\p{Cntrl}\p{Cf}\u0085\u2028\u2029]""")
         private const val SUBMODULE = "Subproject commit "
         private const val MAX_NAMES = 5
+        private const val MAX_PATH_LENGTH = 200
 
         // 리뷰하는 agent의 prompt에 들어간다.
         private const val MAX_PATCH_LENGTH = 100_000
@@ -110,6 +114,12 @@ class AutoMergeRules(
         fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
     }
 }
+
+// 규칙에 걸린 것 하나. keys는 어느 규칙에 어느 파일이 걸렸는지다. 사람이 이미 듣고 정한 것인지 이것으로 견준다(Inquiry.told). 개수는 기준 branch를 합치기만 해도 달라져 넣지 않는다.
+// byDeepReview면 깊은 리뷰로 풀린다.
+class RuleProblem(val reason: String, val keys: Set<String>, val byDeepReview: Boolean = false)
+
+fun List<RuleProblem>.describe(): String = joinToString(" ") { it.reason }
 
 // 파일의 모양. "/"가 없으면 경로의 어느 마디와도 견준다. 예: "*.sql", "migration"(그 이름의 폴더 아래 모두). 있으면 저장소의 처음부터 견준다. 예: "services/order"
 // "*"는 "/"가 아닌 글자, "**"는 모든 글자다. 대소문자를 가리지 않는다.

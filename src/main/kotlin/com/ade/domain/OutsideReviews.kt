@@ -19,9 +19,6 @@ class OutsideReviews(
     val last: TaskFix? = tried.lastOrNull()
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
 
-    // 이 변경을 처음 리뷰한 때.
-    val firstSeenAt: Instant? = seen.firstOrNull()?.createdAt
-
     // 리뷰어가 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
     val held: List<TaskFix> = tried.filter { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
 
@@ -29,7 +26,7 @@ class OutsideReviews(
     val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }
 
     // 이 변경을 통과시킨 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다. 등급을 매기기 전의 통과도 다시 리뷰한다.
-    val isOutdated: Boolean = last?.result == FixResult.APPROVED && (last.grade == null || all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) })
+    val isOutdated: Boolean = (last?.result == FixResult.APPROVED || last?.result == FixResult.ESCALATED) && (last.grade == null || all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) })
 
     // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
     val mayRepeat: Boolean = last?.isReviewRepeatable == true && tried.count { it.isReviewUnfinished } == 1
@@ -37,6 +34,9 @@ class OutsideReviews(
     // 정할 수 있는 사람이 시킨 것이 아니면 더는 스스로 리뷰하지 않고 묻는다. 댓글에 저절로 답하는 agent와 끝없이 주고받지 않게 한다.
     val isExhausted: Boolean = seen.size >= MAX_REVIEWS
     val exhaustion: String = "같은 코드를 이미 ${seen.size}번 리뷰했습니다."
+
+    // 그 리뷰가 매긴 등급을 이미 알리거나 정했는지 볼 때 함께 볼 리뷰. 같은 변경에 같거나 더 높은 등급을 매긴 것이다. 리뷰어가 스스로 넘긴 것은 등급이 같아도 까닭이 달라 없다.
+    fun findSameGrade(review: TaskFix): List<TaskFix> = if (review.result == FixResult.HELD) emptyList() else held.filter { it.grade != null && it.grade >= checkNotNull(review.grade) }
 
     companion object {
         private const val MAX_REVIEWS = 5

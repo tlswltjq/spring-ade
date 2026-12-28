@@ -21,46 +21,30 @@ class VerdictWriter(
     )
 
     // 최종 결정권자에게 물을 것. 답은 MergeDecision으로 읽는다.
-    // ruleProblem은 reason과 따로 규칙에 걸린 까닭이다. isFinal이면 다시 리뷰할 수 없다.
-    fun question(candidate: MergeCandidate, reason: String, review: TaskFix?, ruleProblem: String?, isFinal: Boolean): InquiryContent = InquiryContent.of(
+    // 규칙에 걸려 묻는 것이면 reason이 없다. reviews는 함께 보일 리뷰다. isFinal이면 다시 리뷰할 수 없다.
+    fun question(candidate: MergeCandidate, reason: String?, reviews: List<TaskFix>, problems: List<RuleProblem>, isFinal: Boolean): InquiryContent = InquiryContent.of(
         "PR #${candidate.number}을 지금 코드로 병합할까요?",
         listOfNotNull(
             reason,
-            // 뒤에서 잘리지 않게 리뷰한 글보다 앞에 둔다. 답한 뒤에 무엇을 알고 답했는지 여기서 찾는다(isAskedWith).
-            ruleProblem?.takeUnless { it in reason }?.let { "프로젝트의 규칙에도 걸렸습니다. $it" },
+            // 뒤에서 잘리지 않게 리뷰한 글보다 앞에 둔다.
+            problems.filterNot { it.reason in reason.orEmpty() }.ifEmpty { null }?.let { (if (reason == null) "" else "프로젝트의 규칙에도 걸렸습니다. ") + it.describe() },
             FINAL.takeIf { isFinal },
             "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
-            review?.let { gradeOf(it) },
-            review?.report?.let { "$REPORT\n\n${if (it.length <= MAX_REPORT_LENGTH) it else it.cutTo(MAX_REPORT_LENGTH) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"}" },
+            *reviews.flatMap { review -> listOfNotNull(gradeOf(review), review.report?.let { "리뷰한 에이전트가 쓴 글:\n\n${shorten(it, MAX_REPORTS_LENGTH / reviews.size)}" }) }.toTypedArray(),
         ).joinToString("\n\n"),
         listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
         reason = "1번이면 병합합니다. 기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. 2번이면 새 커밋을 기다립니다. " +
             "글로 답하면 그 말을 리뷰어에게 넘겨 다시 리뷰하고, 사람이 정할 것이 남아 있으면 또 묻습니다. 새 커밋이 올라오면 1번과 2번은 쓰지 않고 새로 봅니다.",
     )
 
-    // 규칙에 걸린 그 까닭을 알고 답했는지.
-    fun isAskedWith(question: Inquiry, ruleProblem: String): Boolean = ruleProblem in reasonOf(question)
-
-    // 그 등급이나 더 높은 등급을 알고 답했는지.
-    fun isAskedWith(question: Inquiry, grade: MergeGrade): Boolean = reasonOf(question).let { reason -> MergeGrade.entries.any { it >= grade && it.description in reason } }
-
-    // 물은 글에서 ADE가 적은 부분. 뒤에 붙인 리뷰에는 PR에서 옮긴 글이 섞여 있을 수 있다.
-    private fun reasonOf(question: Inquiry): String = question.content.background.orEmpty().substringBefore(REPORT)
-
-    // 답한 뒤에 달리는 다른 사람의 의견을 기다리지 않는다고 알렸는지.
-    fun isFinal(question: Inquiry): Boolean = question.content.background?.contains(FINAL) == true
-
-    // CI가 없는 것을 알고 답했는지.
-    fun isAskedWithoutCi(question: Inquiry): Boolean = question.content.background?.contains(WITHOUT_CI) == true
-
     // 정한 대로 병합하지 못하고 있다.
     fun blocked(decider: String, reason: String): String = "${pullRequestWriter.mention(listOf(decider))}**병합해도 되지만 아직 하지 못했다.** $reason 풀리면 이어서 병합한다."
 
-    // problems는 자동 병합의 규칙으로는 사람이 볼 PR인 까닭이다.
-    fun approved(candidate: MergeCandidate, review: TaskFix, problems: List<String>): String = write(
+    // 병합하기 전에 사람이 볼 것이 있으면 적는다. problems는 규칙에 걸린 것이고, reason은 그 밖의 까닭이다.
+    fun approved(candidate: MergeCandidate, review: TaskFix, reason: String?, problems: List<RuleProblem>): String = write(
         "**판정: 병합해도 된다.** ${scopeOf(candidate)} 판정만 하고, 병합은 사람이 한다.",
         gradeOf(review),
-        problems.joinToString(" ").ifEmpty { null }?.let { "병합하기 전에 직접 볼 것이 있다. $it" },
+        (listOfNotNull(reason) + problems.map { it.reason }.filterNot { it in reason.orEmpty() }).ifEmpty { null }?.let { "병합하기 전에 직접 볼 것이 있다. ${it.joinToString(" ")}" },
         pullRequestWriter.quote(review.report),
     )
 
@@ -86,6 +70,8 @@ class VerdictWriter(
         (review.cause as? FixCause.MergeReview)?.deepFor?.let { "깊은 리뷰까지 했다. 그렇게 한 까닭: $it" },
     ).joinToString("\n") { "- $it" }.ifEmpty { null }
 
+    private fun shorten(report: String, length: Int): String = if (report.length <= length) report else report.cutTo(length) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"
+
     private fun write(vararg parts: String?): String = parts.filterNotNull().joinToString("\n\n")
 
     private fun scopeOf(candidate: MergeCandidate): String {
@@ -99,8 +85,7 @@ class VerdictWriter(
     companion object {
         private const val FINAL = "지금은 다시 리뷰할 수 없어, 1번으로 답하면 그 뒤에 달리는 다른 사람의 의견을 기다리지 않고 병합합니다."
         private const val WITHOUT_CI = "이 커밋에는 CI가 돌지 않았습니다."
-        private const val REPORT = "리뷰한 에이전트가 쓴 글:"
         private const val COMMIT_LENGTH = 7
-        private const val MAX_REPORT_LENGTH = 3000
+        private const val MAX_REPORTS_LENGTH = 3000
     }
 }

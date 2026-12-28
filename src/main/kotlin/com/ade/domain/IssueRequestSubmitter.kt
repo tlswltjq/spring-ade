@@ -135,7 +135,7 @@ class IssueRequestSubmitter(
         if (!comment.remark.author.trusted) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, NOT_TRUSTED) }
         when (answer) {
             is InquiryRemark.Answer -> try {
-                record(repository, comment) { inquiryDesk.answer(answer.inquiry.id, answer.choice, comment.remark.author.login) }
+                record(repository, comment) { inquiryDesk.answer(answer.inquiry.id, answer.choice, comment.remark.author.login, comment.remark.url) }
             } catch (_: InquiryAlreadyAnsweredException) {
                 // 읽은 뒤에 다른 곳에서 먼저 답했다. 닫힌 질문은 다시 열리지 않으므로 다시 읽으면 그렇게 답한다.
                 submit(repository, comment)

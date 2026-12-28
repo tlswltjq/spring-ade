@@ -16,4 +16,6 @@ interface ReplyJpaRepository : JpaRepository<ReplyEntity, String> {
         nativeQuery = true,
     )
     fun findUnsent(since: Instant): List<ReplyEntity>
+
+    fun findByIssueNumberAndCreatedAt(issueNumber: Int, createdAt: Instant): List<ReplyEntity>
 }

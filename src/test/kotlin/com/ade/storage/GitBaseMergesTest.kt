@@ -65,6 +65,29 @@ class GitBaseMergesTest(
     }
 
     @Test
+    @DisplayName("코드는 그대로 두고 마지막 commit만 다시 썼으면 같은 변경이다. 부모가 다르면 코드가 같아도 다른 변경이다")
+    fun acceptsAmend() {
+        assertTrue(isOnlyBase(head))
+        run(*AUTHOR, "commit", "--quiet", "--amend", "-m", "제목만 고친다")
+        assertTrue(isOnlyBase(tip()))
+        onMain("b.txt" to "b2\n")
+        assertTrue(isOnlyBase(merge("main")))
+
+        run("reset", "--quiet", "--hard", head)
+        origin.resolve("b.txt").writeText("몰래 바꾼 것\n")
+        run("add", "--all")
+        run(*AUTHOR, "commit", "--quiet", "--amend", "-m", "work")
+        assertFalse(isOnlyBase(tip()))
+
+        run("checkout", "--quiet", "-b", "other", "$head~1")
+        commit("other", "c.txt" to "c\n")
+        run("checkout", "--quiet", "work")
+        run("reset", "--quiet", "--hard", head)
+        run(*AUTHOR, "merge", "--quiet", "-s", "ours", "-m", "merge", "other")
+        assertFalse(isOnlyBase(tip()))
+    }
+
+    @Test
     @DisplayName("PR의 commit을 받지 못하면 다른 변경으로 보지 않고 던진다")
     fun throwsWithoutCommit() {
         assertThrows<TaskPreparationException> { baseMerges.isOnlyBase(task, 7, from = head, to = head) }

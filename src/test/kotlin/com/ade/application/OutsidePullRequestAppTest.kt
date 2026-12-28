@@ -121,6 +121,7 @@ abstract class OutsidePullRequestAppTest {
     // GitHub에 있는 PR의 지금 모습.
     protected val pulls: MutableMap<Int, Pull> = mutableMapOf()
     protected val prompts: MutableList<String> = mutableListOf()
+    private var commentNumber: Int = 0
 
     protected data class Pull(val head: String, val state: PullRequestState = PullRequestState.OPEN, val mergeability: Mergeability = Mergeability.READY, val updatedAt: Instant = FakePullRequests.OPENED_AT)
 
@@ -204,17 +205,20 @@ abstract class OutsidePullRequestAppTest {
     protected fun push(number: Int, version: Int) = change(number) { it.copy(head = commit(number, version)) }
 
     protected fun say(body: String, login: String = "colleague", association: String = "COLLABORATOR") {
-        comments.remarks += Remark("https://github.com/octo/x/pull/12#issuecomment-${comments.remarks.size}", IssueAuthor(login, association, 99), body, Instant.now())
+        comments.remarks += Remark(nextUrl(), IssueAuthor(login, association, 99), body, Instant.now())
         change(12) { it }
     }
 
     // PR 12의 댓글로 답한다. 두 가지로 읽힌다.
     protected fun post(body: String, login: String = me, association: String = "OWNER", id: Long = 7) {
-        val remark = Remark("https://github.com/octo/x/pull/12#issuecomment-${comments.remarks.size}", IssueAuthor(login, association, id), body, Instant.now())
+        val remark = Remark(nextUrl(), IssueAuthor(login, association, id), body, Instant.now())
         comments.remarks += remark
         comments.posted += PostedComment(12, isPullRequest = true, remark, Instant.now())
         change(12) { it }
     }
+
+    // 댓글을 지워도 그 번호를 다시 쓰지 않는다.
+    private fun nextUrl(): String = "https://github.com/octo/x/pull/12#issuecomment-${++commentNumber}"
 
     protected fun question(): InquiryId = InquiryId(rows("select concat(id) from inquiry where status = 'OPEN'").single().toLong())
 
