@@ -12,8 +12,8 @@ sealed class InquiryRemark {
     // 열린 질문의 답. 받을지는 InquiryDesk가 정한다.
     class Answer(override val inquiry: Inquiry, val choice: InquiryChoice) : InquiryRemark()
 
-    // 이미 답했거나 거둔 질문의 답. isSame이면 받은 답과 같다.
-    class Closed(override val inquiry: Inquiry, val isSame: Boolean) : InquiryRemark()
+    // 이미 답했거나 거둔 질문의 답. isSame이면 받은 답과 같다. open은 여기에 열려 있는 다른 질문이다.
+    class Closed(override val inquiry: Inquiry, val isSame: Boolean, val open: List<Inquiry>) : InquiryRemark()
 
     // 질문은 열려 있지만 받을 수 없는 답.
     class Unusable(override val inquiry: Inquiry, val problem: AnswerProblem) : InquiryRemark()
@@ -40,13 +40,13 @@ sealed class InquiryRemark {
                 named != null -> {
                     // 번호는 물은 뒤에야 알 수 있어 쓴 때를 보지 않는다. 먼저 쓴 댓글을 고쳐 답할 수도 있다.
                     val target: Inquiry? = inquiries.find { it.id.value == named.groupValues[1].toLongOrNull() }
-                    if (target != null) read(target, textAfter(named, text)) else if (asked.isEmpty() && !MISPLACED.matches(text)) null else NotHere(open)
+                    if (target != null) read(target, textAfter(named, text), open) else if (asked.isEmpty() && !MISPLACED.matches(text)) null else NotHere(open)
                 }
                 asked.isEmpty() || !NUMBER.matches(text) -> null
-                open.isEmpty() -> read(asked.last(), text)
+                open.isEmpty() -> read(asked.last(), text, open)
                 // 하나뿐이어도, 시계의 차이로만 뒤에 쓴 것이 되는 답은 바로 앞에 닫힌 질문에 쓴 것일 수 있다.
                 open.size > 1 || (asked.size > 1 && open.single().askedAt.isAfter(remark.writtenAt)) -> Unclear(open)
-                else -> read(open.single(), text)
+                else -> read(open.single(), text, open)
             }
         }
 
@@ -56,7 +56,7 @@ sealed class InquiryRemark {
             return if (named.groupValues[2].isEmpty() && rest.firstOrNull()?.isWhitespace() == false) text else rest.trim()
         }
 
-        private fun read(inquiry: Inquiry, text: String): InquiryRemark {
+        private fun read(inquiry: Inquiry, text: String, open: List<Inquiry>): InquiryRemark {
             // 선택지가 없는 질문이면 숫자도 글이다.
             val number: String? = if (inquiry.content.options.isEmpty()) null else NUMBER.matchEntire(text)?.groupValues?.get(1)
             val problem: AnswerProblem? = when {
@@ -67,7 +67,7 @@ sealed class InquiryRemark {
             }
             val choice: InquiryChoice? = if (problem != null) null else if (number != null) InquiryChoice.Option(number.toInt()) else InquiryChoice.Text(text)
             return when {
-                !inquiry.isOpen -> Closed(inquiry, isSame = choice != null && inquiry.answer?.text == inquiry.textOf(choice))
+                !inquiry.isOpen -> Closed(inquiry, isSame = choice != null && inquiry.answer?.text == inquiry.textOf(choice), open)
                 choice != null -> Answer(inquiry, choice)
                 else -> Unusable(inquiry, checkNotNull(problem))
             }

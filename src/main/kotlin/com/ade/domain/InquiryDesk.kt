@@ -74,10 +74,10 @@ class InquiryDesk(
     @Transactional
     fun withdraw(subject: InquirySubject) = inquiryWithdrawer.withdraw(subject, Instant.now(clock))
 
-    // 그 프로젝트에서 밖에서 연 PR을 병합할지 물은 것(Inquiry.decider)을 모두 거둔다. 더는 스스로 병합하지 않기로 했을 때 부른다.
+    // 밖에서 연 PR을 병합할지 물은 것(Inquiry.decider)을 모두 거둔다. 더는 스스로 병합하지 않기로 했을 때 부른다. id가 없으면 모든 프로젝트의 것이다.
     @Transactional
-    fun withdrawMergeQuestions(id: ProjectId) =
-        inquiryRepository.findOpen(workspaceId = null).filter { it.decider != null && it.repository.projectId == id }.map { it.subject }.distinct().forEach { withdraw(it) }
+    fun withdrawMergeQuestions(id: ProjectId? = null) =
+        inquiryRepository.findOpen(workspaceId = null).filter { it.decider != null && (id == null || it.repository.projectId == id) }.map { it.subject }.distinct().forEach { withdraw(it) }
 
     private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer {
         val text: String = inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException()

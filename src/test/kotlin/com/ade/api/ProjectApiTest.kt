@@ -93,7 +93,7 @@ class ProjectApiTest(
         assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
-        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"],"outside":"OFF"}""", put("").contentAsString)
+        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"],"outside":"OFF","decisionMaker":null}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
         // 병합할 PR은 적었을 때만 바뀐다.
         listOf(""","goalOnly":true""" to true, "" to true, ""","goalOnly":false""" to false, "" to false).forEachIndexed { index, (changes, expected) ->
@@ -106,6 +106,8 @@ class ProjectApiTest(
         registerAgent.execute(testAgent(resource = "claude-main"))
         assertEquals("200 6 REVIEW merge-reviewer", outside("""{"outside":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["outside"].asString()} ${read(it)["reviewer"].asString()}" })
         assertEquals("REVIEW", read(get(url))["outside"].asString())
+        // 병합까지 맡기며 최종 결정권자를 정한다. 적지 않으면 그대로고, 비우면 기본이다.
+        assertEquals(listOf("MERGE lead", "MERGE lead", "MERGE null"), listOf(""","decisionMaker":"@lead"""", "", ""","decisionMaker":""""").map { read(outside("""{"outside":"MERGE"$it}""")).let { body -> "${body["outside"].asString()} ${body["decisionMaker"].let { name -> if (name.isNull) null else name.asString() }}" } })
         listOf("{}", """{"outside":"ALL"}""", """{"outside":"MERGE","decisionMaker":"a b"}""").forEach { assertEquals("422 ADE-060", answer(outside(it))) }
 
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"

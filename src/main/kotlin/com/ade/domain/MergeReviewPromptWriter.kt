@@ -24,13 +24,15 @@ class MergeReviewPromptWriter(
             appendLine("# 이 PR이 맡은 이슈 #${issue.number}\n")
             appendLine(issue.trustedText())
         }
-        return write(task, checkNotNull(pullRequestRepository.find(task.id)).number, reviewer, OWN, purpose)
+        val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
+        return write(task, number, reviewer, OWN, purpose, pullRequests.findFiles(task.repository, number))
     }
 
     // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다. decisions는 최종 결정권자가 글로 답한 것이다(DecisionWriter).
-    fun writeOutside(task: Task, reviewer: AgentProfile, decisions: String?): String {
+    // headCommit은 리뷰할 commit이다. PR의 commit이 그사이 바뀌었을 수 있어 그 commit에서 바뀐 것을 읽는다.
+    fun writeOutside(task: Task, headCommit: String, reviewer: AgentProfile, decisions: String?): String {
         val pullRequest: PullRequest = checkNotNull(pullRequestRepository.find(task.id))
-        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number))
+        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number), pullRequests.findChanges(task.repository, task.baseBranch, headCommit))
     }
 
     // 누가 연 PR인지에 따라 달라지는 말. 모두 한 줄이다.
@@ -49,8 +51,7 @@ class MergeReviewPromptWriter(
     )
 
     // purpose는 무엇을 하려는 PR인지 알리는 글이다.
-    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, purpose: String): String {
-        val files: List<ChangedFile> = pullRequests.findFiles(task.repository, number)
+    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, purpose: String, files: List<ChangedFile>): String {
         return buildString {
             appendLine(
                 """

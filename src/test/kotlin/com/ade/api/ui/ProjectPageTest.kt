@@ -1146,7 +1146,7 @@ class ProjectPageTest(
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
         assertFalse("<i>" in results.html)
-        assertTrue("사람의 직접 승인 없이 ADE가 병합한 PR입니다." in results.text && "자동 리뷰 기록이 없습니다." in results.text, results.text)
+        assertTrue("ADE가 스스로 병합했거나, 최종 결정권자의 답을 받아 병합한 PR입니다." in results.text && "자동 리뷰 기록이 없습니다." in results.text, results.text)
         jdbcClient.sql(
             "insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at, result, finished_at, report) values (?, 1, 'MERGE_REVIEW', 'c', 'merge-reviewer', now(6), 'APPROVED', now(6), '**이름**만 바꿨다.\n<b>끝</b>')",
         ).param(merged).update()
@@ -1197,6 +1197,26 @@ class ProjectPageTest(
         assertTrue("사람이 정해야 한다고 판정했습니다." in pulls.text, pulls.text)
         assertTrue("#12 밖에서 연 PR 사람이 정해야 한다고 판정했습니다." in client.get("/ui/inbox").text, client.get("/ui/inbox").text)
         assertTrue("밖에서 연 PR" in client.get(url).text && "$task-pr" in client.get(url).html, client.get(url).text)
+
+        // 병합까지 맡기면 누구에게 묻는지 말하고, 고른 사람을 채워 둔다. GitHub의 이름이 아니면 까닭을 보인다.
+        assertTrue("비워 두면 ${viewer.login} 입니다." in client.get(url).text, client.get(url).text)
+        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "MERGE", "decisionMaker" to "@lead-dev").location())
+        val merging: Page = client.get(url)
+        assertTrue("기준을 통과하면 ADE가 병합하고, 사람이 정할 것은 최종 결정권자(lead-dev)에게 PR에서 묻습니다." in merging.text, merging.text)
+        assertEquals("MERGE lead-dev", PageForm(merging, "outside-save").fields.let { "${it["outside"]} ${it["decisionMaker"]}" })
+        assertTrue("최종 결정권자에는 GitHub 이름 하나를 적습니다." in click(client.get(url), "outside-save", "decisionMaker" to "a b").text)
+        jdbcClient.sql("update task_fix set base_branch = 'main' where task_id = ?").param(task).update()
+        jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at, decider) values ('TASK', ?, ?, ?, 12, 'PR #12을 지금 코드로 병합할까요?', '[\"지금 코드를 병합한다\", \"병합하지 않는다\"]', 'OPEN', utc_timestamp(6), 'lead-dev')")
+            .params(task, project.repository.name, project.id.value).update()
+        assertTrue("질문에 답해 주세요" in show().text && "지금 코드를 병합한다" in show().text, show().text)
+        // 기준 branch만 합친 commit이면 앞의 리뷰를 그대로 쓴다.
+        jdbcClient.sql("update inquiry set status = 'ANSWERED', answer = '지금 코드를 병합한다', answered_option = 1, answered_by = 'lead-dev', closed_at = utc_timestamp(6)").update()
+        jdbcClient.sql("update pull_request set head_commit = 'd', state = 'MERGED', ended_at = utc_timestamp(6) where task_id = ?").param(task).update()
+        jdbcClient.sql("update auto_merge set status = 'MERGED', head_commit = 'd', earlier_heads = 'c', inquiry_id = (select max(id) from inquiry) where task_id = ?").param(task).update()
+        val merged: String = show().text
+        assertTrue("에 병합한다고 답해 ADE가 병합했습니다." in merged && "lead-dev가 Q" in merged && "그 뒤에 기준 브랜치를 합친 커밋은 GitHub CI로만 확인합니다." in merged && "지난 커밋" !in merged, merged)
+        jdbcClient.sql("update pull_request set state = 'OPEN', ended_at = null where task_id = ?").param(task).update()
+        judge("HELD", "사람이 정해야 한다고 판정했습니다.")
 
         // 맡지 않기로 하면 할 일이 아니다.
         assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "OFF").location())

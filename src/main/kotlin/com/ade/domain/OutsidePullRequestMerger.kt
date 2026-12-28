@@ -35,11 +35,11 @@ class OutsidePullRequestMerger(
         }
     }
 
-    // 사람이 정할 것이다. 같은 변경에 물은 것이 열려 있으면 답을 기다린다. review는 이 변경의 마지막 리뷰고, 리뷰하지 못했으면 없다.
+    // 사람이 정할 것이다. 같은 변경에 물은 것이 열려 있으면 답을 기다린다. 그사이 규칙을 바꿔 까닭이 달라졌으면 새로 묻는다. PR에 단 질문은 고치지 않아, 두면 답하는 사람이 까닭을 모른다. review는 이 변경의 마지막 리뷰고, 리뷰하지 못했으면 없다.
     fun ask(candidate: MergeCandidate, reason: String, review: TaskFix?): OutsideStep = with(candidate) {
         val decider: String = deciderOf(this)
         val told = "$reason 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
-        val isAsked: Boolean = question?.isOpen == true && question.decider.equals(decider, ignoreCase = true)
+        val isAsked: Boolean = question?.isOpen == true && question.decider.equals(decider, ignoreCase = true) && (last?.policyVersion == policy.version || question.content.background?.startsWith(reason) == true)
         OutsideStep(
             AutoMergeStatus.HELD, told, "question $change",
             question = if (isAsked) null else InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, reason, review), decider = decider),

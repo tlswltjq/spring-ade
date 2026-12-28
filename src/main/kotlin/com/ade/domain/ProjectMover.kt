@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class ProjectMover(
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
+    private val inquiryDesk: InquiryDesk,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -50,6 +51,7 @@ class ProjectMover(
     fun archive(id: ProjectId, expectedVersion: Int, by: UserId) = change {
         lock(id, expectedVersion)
         if (projectRepository.countActive(id) > 0) throw ProjectBusyException()
+        inquiryDesk.withdrawMergeQuestions(id)
         move(id, ProjectState.ARCHIVED, "ARCHIVE", detail = "보관했다", by)
     }
 

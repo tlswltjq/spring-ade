@@ -59,7 +59,7 @@ class AutoMergePage(
                 head = ProjectHead.of(setup.project, ProjectSection.AUTO_MERGE, site),
                 enabled = policy.enabled,
                 status = when {
-                    !policy.enabled -> "꺼져 있습니다. 모든 PR을 사람이 병합합니다.${if (policy.goalOnly) " 켜면 목표로 연 PR만 스스로 병합합니다." else ""}"
+                    !policy.enabled -> "꺼져 있습니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 연 PR은 사람이 병합합니다. 밖에서 연 PR은 아래에서 따로 정합니다." else "모든 PR을 사람이 병합합니다."}${if (policy.goalOnly) " 켜면 목표로 연 PR만 스스로 병합합니다." else ""}"
                     policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 다른 PR은 사람이 병합합니다."
                     else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
                 },

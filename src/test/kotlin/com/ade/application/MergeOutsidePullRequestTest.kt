@@ -1,128 +1,31 @@
 package com.ade.application
 
-import com.ade.FakeAgentRunner
-import com.ade.FakeBaseMerges
-import com.ade.FakeCheckRunner
-import com.ade.FakeCiRuns
-import com.ade.FakeIssueReader
-import com.ade.FakePullRequestComments
 import com.ade.FakePullRequests
-import com.ade.FakeRevertBranches
-import com.ade.FakeWorkerConfiguration
-import com.ade.FakeWorkspaceManager
-import com.ade.MySqlTestConfiguration
-import com.ade.TestLogin
-import com.ade.TestProjects
-import com.ade.domain.AgentJob
-import com.ade.domain.AgentOutcome
-import com.ade.domain.AgentResult
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
-import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeResult
-import com.ade.domain.Mergeability
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.OutsideReview
-import com.ade.domain.PostedComment
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
-import com.ade.domain.Remark
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
-import com.ade.domain.Viewer
-import com.ade.testAgent
-import java.time.Instant
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.context.annotation.Import
-import org.springframework.jdbc.core.simple.JdbcClient
 
-// 밖에서 연 PR을 병합까지 맡았을 때. 판정만 하는 일은 OutsidePullRequestTest가 본다. agent와 GitHub는 가짜다.
-@Tag("db")
-@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
-@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
-class MergeOutsidePullRequestTest(
-    @param:Autowired private val testProjects: TestProjects,
-    @param:Autowired private val registerAgent: RegisterAgent,
-    @param:Autowired private val chooseOutsideReview: ChooseOutsideReview,
-    @param:Autowired private val saveAutoMerge: SaveAutoMerge,
-    @param:Autowired private val getAutoMerge: GetAutoMerge,
-    @param:Autowired private val getTask: GetTask,
-    @param:Autowired private val getInbox: GetInbox,
-    @param:Autowired private val runNextTask: RunNextTask,
-    @param:Autowired private val trackPullRequests: TrackPullRequests,
-    @param:Autowired private val submitIssueRequests: SubmitIssueRequests,
-    @param:Autowired private val answerInquiry: AnswerInquiry,
-    @param:Autowired private val sendReplies: SendReplies,
-    @param:Autowired private val agentRunner: FakeAgentRunner,
-    @param:Autowired private val checkRunner: FakeCheckRunner,
-    @param:Autowired private val workspaceManager: FakeWorkspaceManager,
-    @param:Autowired private val pullRequests: FakePullRequests,
-    @param:Autowired private val revertBranches: FakeRevertBranches,
-    @param:Autowired private val baseMerges: FakeBaseMerges,
-    @param:Autowired private val ciRuns: FakeCiRuns,
-    @param:Autowired private val issues: FakeIssueReader,
-    @param:Autowired private val comments: FakePullRequestComments,
-    @param:Autowired private val jdbcClient: JdbcClient,
-) {
-    private val viewer: Viewer = testProjects.viewer()
-    private val me: String = viewer.login
-
-    // GitHub에 있는 PR의 지금 모습.
-    private val pulls: MutableMap<Int, Pull> = mutableMapOf()
-    private val prompts: MutableList<String> = mutableListOf()
-
-    private data class Pull(val head: String, val state: PullRequestState = PullRequestState.OPEN, val mergeability: Mergeability = Mergeability.READY, val updatedAt: Instant = FakePullRequests.OPENED_AT)
-
-    @AfterEach
-    fun forget() {
-        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
-    }
-
-    @BeforeEach
-    fun clean() {
-        listOf("auto_merge", "inquiry", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
-            .forEach { jdbcClient.sql("delete from $it").update() }
-        jdbcClient.sql("update project set state = 'ARCHIVED'").update()
-        agentRunner.reset()
-        checkRunner.reset()
-        workspaceManager.reset()
-        pullRequests.reset()
-        revertBranches.reset()
-        baseMerges.merged.clear()
-        ciRuns.reset()
-        comments.reset()
-        issues.issue = null
-        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
-        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
-        pullRequests.read = { number ->
-            with(pulls.getValue(number)) {
-                PullRequestSnapshot(
-                    state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted = false, isDraft = false, baseBranch = "main", mergeability,
-                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body = "로그인 화면을 고친다.", author = AUTHOR,
-                )
-            }
-        }
-        ciRuns.status = { CiStatus.PASSED }
-        review("무엇을 바꿨다.\nVERDICT: MERGE")
-    }
-
+// 밖에서 연 PR을 병합까지 맡았을 때. 판정만 하는 일은 OutsidePullRequestTest가, 최종 결정권자의 답은 OutsideDecisionTest가 본다.
+class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("통과하면 무엇을 통과했는지 먼저 댓글로 달고, 그다음에 병합한다. 아무도 부르지 않는다. 병합한 뒤의 CI를 본다")
     fun mergesApproved() {
@@ -133,8 +36,11 @@ class MergeOutsidePullRequestTest(
         assertEquals(Turn.MERGE, turn(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
 
+        // 댓글을 달기 전에는 병합하지 않는다.
         trackPullRequests.execute()
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
         sendReplies.execute()
+        trackPullRequests.execute()
         assertEquals("MERGED null", state(task))
         assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged.toList())
         assertEquals("로그인 고치기 (#12)", pullRequests.titles.single())
@@ -155,7 +61,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("사람이 정할 것이면 저장소의 주인을 PR에서 불러 묻고 기다린다. 다른 동료의 답은 받지 않는다. 병합한다고 답하면 다시 리뷰하지 않고 병합한다")
     fun asksDecisionMaker() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track(3)
         sendReplies.execute()
@@ -185,12 +91,12 @@ class MergeOutsidePullRequestTest(
     @DisplayName("병합하지 않는다고 답하면 새 commit을 기다린다. 앞의 답은 새 commit에 쓰지 않는다")
     fun respectsDecline() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(2, "다음 분기에 한다"), viewer)
         track(3)
-        assertEquals("RETURNED 최종 결정권자(`$me`)가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 봅니다.", state(task))
+        assertEquals("RETURNED ${me}가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 보고, 병합할지 또 묻습니다.", state(task))
         assertEquals(Turn.AUTHOR, turn(task))
         assertEquals(1, agentRunner.ran.size)
 
@@ -206,7 +112,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("글로 답하면 그 말을 리뷰어에게 넘겨 다시 리뷰하고, 통과하면 병합한다. 병합하라는 조건이 붙은 답도 그렇게 한다")
     fun reviewsWithDecision() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(1, "단, 환불 규칙이 그대로일 때만이다"), viewer)
@@ -259,7 +165,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("기준 branch보다 뒤처졌으면 합치고 CI만 다시 본 뒤 병합한다. 합치기만 한 commit은 다시 리뷰하지 않고, 받은 답도 그대로 쓴다")
     fun updatesBranch() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
@@ -269,7 +175,7 @@ class MergeOutsidePullRequestTest(
         assertEquals("ACTIVE", state(task).substringBefore(' '))
 
         // 기다리는 사이에 다른 PR이 먼저 병합되지 않는다.
-        review("무엇을 바꿨다.\nVERDICT: MERGE")
+        pass()
         val other: TaskId = open(13)
         track(2)
         assertEquals("WAITING 병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다.", state(other))
@@ -295,7 +201,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("합친 commit에 다른 변경이 섞였으면 새로 리뷰하고, 앞의 통과와 답을 쓰지 않는다")
     fun reviewsChangedMerge() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
@@ -323,7 +229,7 @@ class MergeOutsidePullRequestTest(
         }
         say("또 있다")
         track(2)
-        assertTrue("같은 코드를 5번 리뷰했는데" in state(task), state(task))
+        assertTrue("같은 코드를 이미 5번 리뷰했습니다." in state(task), state(task))
         assertEquals("5 []", "${agentRunner.ran.size} ${pullRequests.merged}")
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
@@ -337,7 +243,7 @@ class MergeOutsidePullRequestTest(
         val task: TaskId = open(12)
         trackPullRequests.execute()
         say("병합하지 마세요", login = "stranger", association = "NONE")
-        trackPullRequests.execute()
+        track()
         assertEquals("MERGED null", state(task))
     }
 
@@ -366,7 +272,7 @@ class MergeOutsidePullRequestTest(
         val project: Project = turnOn()
         val task: TaskId = open(12)
         track()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val other: TaskId = open(13)
         track()
         assertEquals(Turn.ANSWER, turn(other))
@@ -375,7 +281,7 @@ class MergeOutsidePullRequestTest(
 
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertEquals("false REVIEW", "${policy.enabled} ${policy.outside}")
-        assertTrue("밖에서 연 PR도 병합하지 않습니다" in policy.haltedReason.orEmpty(), policy.haltedReason)
+        assertTrue("밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면" in policy.haltedReason.orEmpty(), policy.haltedReason)
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
@@ -392,7 +298,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("결정권자를 바꾸면 새 사람에게 다시 묻는다. 판정만 하기로 하거나 PR이 닫히면 질문을 거둔다. GitHub의 이름이 아니면 받지 않는다")
     fun changesDecisionMaker() {
         val project: Project = turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "@lead-dev")
@@ -418,7 +324,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("저장소의 주인이 이 프로젝트를 쓰는 사람이 아니면 프로젝트를 쓰는 사람에게 묻는다")
     fun asksMemberOfOrganization() {
         turnOn(owner = "some-company")
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         open(12)
         track()
         assertEquals(me, rows("select decider from inquiry").single())
@@ -442,7 +348,7 @@ class MergeOutsidePullRequestTest(
     fun obeysLastMinuteChange() {
         val project: Project = turnOn()
         val task: TaskId = open(12)
-        trackPullRequests.execute()
+        track(0)
         pullRequests.behind = { chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW); 0 }
         trackPullRequests.execute()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
@@ -454,7 +360,7 @@ class MergeOutsidePullRequestTest(
     @DisplayName("CI를 다시 돌리거나 충돌하면 받은 답을 지킨다. 올린 쪽이 고쳐야 하면 열린 질문은 거둔다")
     fun keepsAnswerWhileCiReruns() {
         turnOn()
-        review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        hold()
         val task: TaskId = open(12)
         track()
         ciRuns.status = { CiStatus.RUNNING }
@@ -478,76 +384,221 @@ class MergeOutsidePullRequestTest(
         assertEquals(1, agentRunner.ran.size)
     }
 
-    private fun turnOn(outside: OutsideReview = OutsideReview.MERGE, owner: String = me): Project = testProjects.create(viewer, name = "$owner/sample").also {
-        saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER))
-        chooseOutsideReview.execute(viewer, it.id, outside)
-    }
-
-    // PR을 열고 리뷰까지 한다.
-    private fun open(number: Int): TaskId {
-        pulls[number] = Pull(commit(number, 1))
-        pullRequests.listed += OpenPullRequest(number, "https://github.com/octo/sample/pull/$number", "로그인 고치기", "fix/login", isFromSameRepository = true, isDraft = false, FakePullRequests.OPENED_AT)
+    @Test
+    @DisplayName("다른 commit을 넘기거나 고치라고 한 뒤에 앞서 통과한 commit으로 되돌리면 다시 리뷰한다. 병합하지 않기로 한 PR이면 통과해도 묻는다")
+    fun reviewsRestoredCommit() {
+        turnOn()
+        val task: TaskId = open(12)
+        hold()
+        push(12, 2)
         runReview()
-        return TaskId(rows("select id from task where issue_number = $number").single())
-    }
-
-    private fun runReview() {
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(2), viewer)
         track(2)
-        assertEquals(1, rows("select id from task where status = 'QUEUED'").size)
-        runNextTask.execute()
+        pass()
+        push(12, 1)
+        runReview()
+        assertTrue("결제 규칙이 바뀐다." in prompts.last() && "병합하지 않는다" in prompts.last(), prompts.last())
+        track(2)
+        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track()
+        assertEquals("MERGED null", state(task))
     }
 
-    // 댓글로 시킨 것도 읽는다.
-    private fun track(times: Int = 1) = repeat(times + 1) {
-        submitIssueRequests.execute()
+    @Test
+    @DisplayName("답을 받은 뒤 합친 commit에 CI가 돌지 않으면 다시 묻는다")
+    fun asksAgainWithoutCi() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        pullRequests.behind = { head -> if (head == commit(12, 1)) 2 else 0 }
+        track()
+        baseMerges.merged += commit(12, 2)
+        ciRuns.status = { if (it == commit(12, 2)) null else CiStatus.PASSED }
+        push(12, 2)
+        track()
+        jdbcClient.sql("update auto_merge set head_since = head_since - interval 31 minute").update()
+        track(2)
+        assertTrue("답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다." in state(task), state(task))
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track()
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("기준 branch를 합친 commit을 되돌려도 답을 지킨다. 기준 branch를 되돌려 써서 합친 것이 달라졌으면 새로 리뷰한다")
+    fun checksMergedBaseAgain() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        pullRequests.behind = { 2 }
+        track()
+        baseMerges.merged += commit(12, 2)
+        ciRuns.status = { if (it == commit(12, 2)) CiStatus.RUNNING else CiStatus.PASSED }
+        push(12, 2)
+        track(2)
+        push(12, 1)
+        track(2)
+        assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
+        assertEquals("ACTIVE", state(task).substringBefore(' '))
+
+        push(12, 2)
+        track(2)
+        baseMerges.merged.clear()
+        ciRuns.status = { CiStatus.PASSED }
+        pullRequests.behind = { 0 }
+        track()
+        assertEquals("QUEUED", getTask.execute(task, viewer).history.task.status.name)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+    }
+
+    @Test
+    @DisplayName("바뀐 파일은 보고 있는 commit의 것으로 읽는다. 읽는 사이에 다른 commit으로 바뀌어도 섞이지 않는다. 300개가 넘으면 묻는다")
+    fun readsFilesOfCommit() {
+        turnOn()
+        fun file(path: String) = ChangedFile(path, null, removed = false, lines = 2, patch = "+$path")
+        pullRequests.files = { listOf(file("src/Other.kt")) }
+        pullRequests.changes = { listOf(file(if (it == commit(12, 1)) "services/payment/Pay.kt" else "src/A.kt")) }
+        val task: TaskId = open(12)
+        assertTrue("+services/payment/Pay.kt" in prompts.last() && "src/Other.kt" !in prompts.last(), prompts.last())
+        track(2)
+        assertTrue("services/payment/Pay.kt" in state(task), state(task))
+
+        pullRequests.changes = { (1..300).map { number -> file("src/$number.kt") } }
+        push(12, 2)
+        track(2)
+        assertTrue("나누어 올리면" in state(task), state(task))
+    }
+
+    @Test
+    @DisplayName("한 PR을 읽다가 거듭 실패해도 한 시간이 지나면 다른 PR을 병합한다")
+    fun skipsBroken() {
+        turnOn()
+        val task: TaskId = open(12)
+        pullRequests.behind = { head -> if (head == commit(12, 1)) 2 else 0 }
+        track(2)
+        val other: TaskId = open(13)
+        track(2)
+        baseMerges.fails = true
+        push(12, 2)
+        track(2)
+        assertEquals("ACTIVE WAITING", "${state(task).substringBefore(' ')} ${state(other).substringBefore(' ')}")
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 61 minute").update()
+        track()
+        assertEquals("MERGED null", state(other))
+    }
+
+    @Test
+    @DisplayName("차례를 기다리는 동안에는 바뀐 것이 없으면 파일과 댓글을 다시 읽지 않는다")
+    fun waitsQuietly() {
+        turnOn()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED }
+        (12..14).forEach { open(it) }
+        track(3)
+        val before: Int = comments.reads.get()
         trackPullRequests.execute()
+        // 맨 앞의 것만 읽는다.
+        assertEquals(1, comments.reads.get() - before)
     }
 
-    // GitHub에서 병합된 것을 알아채고 그 뒤의 CI까지 본다.
-    private fun merged(number: Int) {
-        change(number) { it.copy(state = PullRequestState.MERGED) }
-        pullRequests.listed = pullRequests.listed.filter { it.number != number }
+    @Test
+    @DisplayName("리뷰를 취소한 뒤에도 병합한다고 답하면 병합한다")
+    fun mergesAfterCancel() {
+        turnOn()
+        list(12)
         track(2)
+        cancelTask.execute(taskOf(12), viewer)
+        pullRequests.files = { listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
+        push(12, 2)
+        track(2)
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track()
+        assertEquals("MERGED null", state(taskOf(12)))
     }
 
-    private fun change(number: Int, edit: (Pull) -> Pull) {
-        pulls[number] = edit(pulls.getValue(number)).copy(updatedAt = Instant.now())
+    @Test
+    @DisplayName("병합의 답을 받은 뒤 저장하기 전에 맡지 않기로 했으면, 병합하는 중으로 남기지 않는다. 사람이 병합한 것을 되돌리지 않는다")
+    fun forgetsRefusedMerge() {
+        turnOn()
+        open(12)
+        pullRequests.merge = {
+            jdbcClient.sql("update project_auto_merge set outside = 'OFF'").update()
+            MergeResult.Refused("At least 1 approving review is required")
+        }
+        track(2)
+        assertEquals(listOf("WAITING"), rows("select status from auto_merge"))
+        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
+        merged(12)
+        assertEquals(emptyList<String>(), revertBranches.reverted.toList())
     }
 
-    private fun push(number: Int, version: Int) = change(number) { it.copy(head = commit(number, version)) }
+    @Test
+    @DisplayName("닫았다가 다시 연 PR은 통과했어도 묻는다. 닫기 전에 받은 답은 쓰지 않는다")
+    fun asksReopened() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        val listed: List<OpenPullRequest> = pullRequests.listed
+        pullRequests.listed = emptyList()
+        change(12) { it.copy(state = PullRequestState.CLOSED) }
+        track()
+        pullRequests.listed = listed
+        change(12) { it.copy(state = PullRequestState.OPEN) }
+        track(2)
+        assertEquals(listOf("ANSWERED", "OPEN"), rows("select status from inquiry order by id"))
+        assertEquals("HELD", state(task).substringBefore(' '))
 
-    private fun say(body: String, login: String = "colleague", association: String = "COLLABORATOR") {
-        comments.remarks += Remark("https://github.com/octo/x/pull/12#issuecomment-${comments.remarks.size}", IssueAuthor(login, association, 99), body, Instant.now())
-        change(12) { it }
+        pass()
+        say("/ade 다시 봐 주세요", login = AUTHOR)
+        runReview()
+        track(2)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track()
+        assertEquals("MERGED null", state(task))
     }
 
-    // PR 12의 댓글로 답한다. 두 가지로 읽힌다.
-    private fun post(body: String, login: String = me, association: String = "OWNER", id: Long = 7) {
-        val remark = Remark("https://github.com/octo/x/pull/12#issuecomment-${comments.remarks.size}", IssueAuthor(login, association, id), body, Instant.now())
-        comments.remarks += remark
-        comments.posted += PostedComment(12, isPullRequest = true, remark, Instant.now())
-        change(12) { it }
-    }
-
-    private fun question(): InquiryId = InquiryId(rows("select concat(id) from inquiry where status = 'OPEN'").single().toLong())
-
-    private fun review(report: String) {
-        agentRunner.behavior = { job: AgentJob ->
-            prompts += job.prompt
-            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = report, sessionId = "session-1", cliVersion = "1.2.3")
+    @Test
+    @DisplayName("거절한 이유가 길어 잘라도 글자를 깨뜨리지 않는다. 깨지면 같은 댓글을 거듭 단다")
+    fun cutsBetweenCharacters() {
+        turnOn()
+        val task: TaskId = open(12)
+        // 이모지 하나는 char 둘이다. 어디서 잘라도 한쪽은 가운데에 걸린다.
+        listOf("", "a").forEachIndexed { index, prefix ->
+            pullRequests.merge = { MergeResult.Refused(prefix + "\uD83D\uDE00".repeat(400)) }
+            push(12, index + 2)
+            runReview()
+            track(3)
+            val written: Int = comments.written.size
+            jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 11 minute").update()
+            track(2)
+            assertEquals("HELD", state(task).substringBefore(' '))
+            assertFalse("?" in state(task), state(task))
+            assertEquals(written, comments.written.size)
         }
     }
 
-    private fun commit(number: Int, version: Int): String = "$number$version".padEnd(40, 'a')
-
-    private fun turn(id: TaskId): Turn = getTask.execute(id, viewer).turn.turn
-
-    private fun state(id: TaskId): String = getTask.execute(id, viewer).autoMerge.let { "${it?.status} ${it?.reason}" }
-
-    private fun rows(sql: String): List<String> = jdbcClient.sql(sql).query(String::class.java).list().filterNotNull()
-
-    companion object {
-        private const val AUTHOR = "teammate"
-        private const val REVIEWER = "reviewer"
+    @Test
+    @DisplayName("PR을 다른 branch로 돌렸으면 병합하기 바로 전에 알아채 병합하지 않는다")
+    fun noticesMovedBase() {
+        turnOn()
+        val task: TaskId = open(12)
+        track(0)
+        val read: (Int) -> PullRequestSnapshot = pullRequests.read
+        // 기준 branch와 견준 뒤에 돌렸다.
+        pullRequests.behind = { pullRequests.read = { number -> read(number).on("release") }; 0 }
+        track()
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals("RETURNED 프로젝트의 기준 브랜치(`main`)로 보낸 PR만 봅니다. 이 PR은 `release`로 보냈습니다.", state(task))
     }
+
+    private fun PullRequestSnapshot.on(branch: String) = PullRequestSnapshot(state, headCommit, openedAt, endedAt, updatedAt, conflicted, isDraft, branch, mergeability, mergeCommit, title, body, author)
 }

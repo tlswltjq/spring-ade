@@ -74,7 +74,8 @@ class AutoMergeWriter(
                     )
                     val now: Instant = Instant.now(clock)
                     autoMergeRepository.savePolicy(project.id, saved, now)
-                    if (outside != OutsideReview.MERGE) inquiryDesk.withdrawMergeQuestions(project.id)
+                    // 사람을 바꿨으면 옛 사람이 답하기 전에 거둔다. 다음에 PR을 볼 때 새 사람에게 묻는다.
+                    if (outside != OutsideReview.MERGE || saved.decisionMaker != current.decisionMaker) inquiryDesk.withdrawMergeQuestions(project.id)
                     autoMergeRepository.forgetNotifiedOutside(project.id)
                     auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}, 최종 결정권자 ${saved.decisionMaker ?: "기본"}", now, viewer.userId, project.id)
                     saved
@@ -89,7 +90,8 @@ class AutoMergeWriter(
                 // 처음 저장할 때는 잠글 규칙의 행이 없다.
                 val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
                 val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-                val next: AutoMergePolicy = change(current)
+                // 최종 결정권자는 따로 정한다(chooseOutside). 규칙을 저장하는 쪽은 모를 수 있다.
+                val next: AutoMergePolicy = change(current).copy(decisionMaker = current.decisionMaker)
                 if (next.enabled && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
                 val saved: AutoMergePolicy = next.copy(version = next.version + 1, haltedReason = current.haltedReason.takeIf { !next.enabled && current.version != seen })
                 val now: Instant = Instant.now(clock)
@@ -114,6 +116,6 @@ class AutoMergeWriter(
         private const val MAX_LINES = 3000
         private const val MAX_PATHS = 200
         private const val MAX_PATH_LENGTH = 200
-        private val GITHUB_LOGIN = Regex("[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}")
+        private val GITHUB_LOGIN = Regex("[A-Za-z0-9](?:[-_]?[A-Za-z0-9]){0,38}")
     }
 }
