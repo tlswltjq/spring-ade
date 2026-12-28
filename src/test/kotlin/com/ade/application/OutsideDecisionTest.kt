@@ -158,7 +158,7 @@ class OutsideDecisionTest(
         track()
         ciRuns.status = { CiStatus.PASSED }
         track(2)
-        assertEquals("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
+        assertEquals("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다. ${me}가 앞에서 쓴 답(잠깐 멈춰 주세요. 배포 중입니다.)을 받지 못했습니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         post("/ade ${question().label} 1")
         track(2)

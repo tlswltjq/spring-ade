@@ -1020,7 +1020,7 @@ class ProjectPageTest(
         val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
-            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW",
+            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/paths" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {
@@ -1106,7 +1106,15 @@ class ProjectPageTest(
         assertEquals("<b>a</b> 많이", PageForm(rejected, "save").fields.let { "${it["protectedPaths"]} ${it["maxLines"]}" })
         assertEquals(url, click(rejected, "save", "maxLines" to "20", "protectedPaths" to "docs\r\n\r\n *.sql ").location())
         val saved: Page = client.get(url)
+        // 저장한 규칙에 없는 기본값을 알리고, 누르면 더한다. 적어 둔 것과 다른 규칙은 그대로다.
+        assertTrue("규칙에 없는 보호 경로" in saved.text && "Makefile, *.sh" in saved.text && "migrations, *auth*" in saved.text && "id=\"missing-paths\"" !in on.html, saved.text)
         assertEquals("true docs\n*.sql 20", PageForm(saved, "save").fields.let { "${it["enabled"]} ${it["protectedPaths"]} ${it["maxLines"]}" })
+
+        assertEquals(url, click(saved, "add-paths").location())
+        val added: Page = client.get(url)
+        assertTrue("id=\"missing-paths\"" !in added.html && PageForm(added, "save").fields.let { it.getValue("protectedPaths").startsWith("docs\n*.sql\nmigration\n") && "${it["enabled"]} ${it["maxLines"]}" == "true 20" }, added.html)
+        assertEquals(409, click(saved, "add-paths").response.statusCode())
+        jdbcClient.sql("update project_auto_merge set version = version - 1, protected_paths = 'docs\\n*.sql'").update()
 
         // 병합할 PR은 지금의 값이 채워져 있고, 다른 것을 고치거나 껐다 켜도 그대로다.
         fun target(page: Page): String? = PageForm(page, "save").fields["goalOnly"]
@@ -1196,6 +1204,7 @@ class ProjectPageTest(
         assertFalse("id=\"issue\"" in held.html || "ADE의 검증" in held.text || "에이전트의 보고" in held.text, held.text)
         jdbcClient.sql("insert into task_fix (task_id, fix_number, head_commit, kind, reviewer, base_branch, created_at, result, finished_at, report) values (?, 1, 'c', 'MERGE_REVIEW', 'merge-reviewer', 'old', utc_timestamp(6), 'APPROVED', utc_timestamp(6), '좋다')").param(task).update()
         assertTrue("지난 기준 브랜치" in show().text && "기준 브랜치가 바뀌기 전에 old에 견준 리뷰입니다." in show().text, show().text)
+        assertTrue("리뷰만" in client.get("/ui/tasks").text && "기본 에이전트" !in client.get("/ui/tasks").text, client.get("/ui/tasks").text)
         val pulls: Page = client.get("/ui/projects/${project.id.value}/pulls")
         assertTrue("사람이 정해야 한다고 판정했습니다." in pulls.text, pulls.text)
         assertTrue("#12 밖에서 연 PR 사람이 정해야 한다고 판정했습니다." in client.get("/ui/inbox").text, client.get("/ui/inbox").text)
@@ -1207,6 +1216,9 @@ class ProjectPageTest(
         val merging: Page = client.get(url)
         assertTrue("기준을 통과하면 ADE가 병합하고, 사람이 정할 것은 최종 결정권자(lead-dev)에게 PR에서 묻습니다." in merging.text, merging.text)
         assertEquals("MERGE lead-dev", PageForm(merging, "outside-save").fields.let { "${it["outside"]} ${it["decisionMaker"]}" })
+        // 규칙을 정한 적이 없으면 밖에서 연 PR을 맡길 때 적어 둔 것이 아니라 지금의 기본값을 쓴다. 더할 것도 없다.
+        jdbcClient.sql("update project_auto_merge set protected_paths = 'docs' where project_id = ? and version = 0").param(project.id.value).update()
+        assertTrue("id=\"missing-paths\"" !in client.get(url).html && "Makefile" in PageForm(client.get(url), "save").fields.getValue("protectedPaths"), client.get(url).text)
         assertTrue("최종 결정권자에는 GitHub 이름 하나를 적습니다." in click(client.get(url), "outside-save", "decisionMaker" to "a b").text)
         jdbcClient.sql("update task_fix set base_branch = 'main' where task_id = ?").param(task).update()
         jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at, decider) values ('TASK', ?, ?, ?, 12, 'PR #12을 지금 코드로 병합할까요?', '[\"지금 코드를 병합한다\", \"병합하지 않는다\"]', 'OPEN', utc_timestamp(6), 'lead-dev')")

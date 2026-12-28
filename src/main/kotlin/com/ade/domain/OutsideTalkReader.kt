@@ -24,10 +24,17 @@ class OutsideTalkReader(
         fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }
+        // 그때 답할 사람이던 결정권자. 사람을 바꿔도 그가 하지 말라고 한 것은 새 사람이 들어야 한다.
+        fun wasDecider(remark: Remark): Boolean = remark.author.trusted && inquiries.lastOrNull { it.decider != null && !it.askedAt.isAfter(remark.writtenAt) }?.decider.equals(remark.author.login, ignoreCase = true)
+        // 물은 적이 있는 PR에 "/ade 2 까닭"이라고 쓴 것은 답을 기다리는 질문이 없어도 거절일 수 있다. 시킨 것으로도 읽어 리뷰어에게 넘긴다.
+        fun mayRefuse(sent: SentAnswer): Boolean = sent.remark.isRequest && sent.decision == MergeDecision.DECLINE && inquiries.any { it.decider != null && !it.askedAt.isAfter(sent.remark.writtenAt) }
         val all: List<SentAnswer> = posted.map { SentAnswer(it, InquiryRemark.of(it, inquiries)) }
         val heard: List<SentAnswer> = all.filter { !it.remark.isFromServer && (it.remark.author.trusted || it.remark.author.login == now.author) }
         val (answers: List<SentAnswer>, remarks: List<SentAnswer>) = heard.partition { it.answer != null || isUnnumbered(it.remark) }
-        OutsideTalk(remarks.map { it.remark }, answers, heard.map { it.remark }.filter { mayDecide(it.author) }.toSet(), inquiries.filter { it.decider != null }, question, all)
+        OutsideTalk(
+            remarks.map { it.remark }, answers, heard.filter { (it in answers || mayRefuse(it)) && (mayDecide(it.remark.author) || wasDecider(it.remark)) },
+            heard.map { it.remark }.filter { mayDecide(it.author) }.toSet(), inquiries.filter { it.decider != null }, question, all,
+        )
     }
 }
 
@@ -35,8 +42,14 @@ class OutsideTalkReader(
 class SentAnswer(val remark: Remark, val answer: InquiryRemark?) {
     val decision: MergeDecision = MergeDecision.of(InquiryRemark.textOf(remark))
 
-    // 그 질문에 받은 답이 이것이거나 이것과 같다.
-    fun isAccepted(inquiry: Inquiry): Boolean = answer is InquiryRemark.Closed && answer.isSame && answer.inquiry.id == inquiry.id
+    // 질문의 번호만 있고 답이 없다. 서버가 알렸다.
+    val isBlank: Boolean = InquiryRemark.textOf(remark).isBlank()
+
+    // 묻는 글에 이 말을 함께 알렸는지 가리는 값(Inquiry.told).
+    val key: String = "answer ${remark.key}"
+
+    // 받은 답을 쓴 댓글이면, 지금도 그 답으로 읽히는지. 번호 없이 쓴 것은 그 뒤에 물은 질문의 답으로 읽힐 수도 있어(InquiryRemark) 뜻만 견준다.
+    fun stillSays(accepted: InquiryAnswer): Boolean = remark.isRequest && decision == MergeDecision.of(accepted)
 }
 
 class OutsideTalk(
@@ -44,6 +57,8 @@ class OutsideTalk(
     private val remarks: List<Remark>,
     // 답으로 쓴 것 모두. 거둔 질문이나 없는 번호에 쓴 것, 번호 없이 글로 쓴 것도 든다.
     private val answers: List<SentAnswer>,
+    // 정할 수 있는 사람이 병합할지를 두고 쓴 것 모두. 물을 때 결정권자였던 사람의 것도 든다.
+    private val statements: List<SentAnswer>,
     // 운영자나 최종 결정권자의 말. PR을 올린 쪽은 AI일 수도 있어, 자기 PR을 두고 한 말만으로 사람이 정할 것을 정하지 못한다.
     private val decisive: Set<Remark>,
     // 이 PR을 병합할지 물은 것 모두. 물은 차례다.
@@ -62,18 +77,24 @@ class OutsideTalk(
     // 그 답을 한 때. 서버는 댓글을 쓰고 1분쯤 뒤에 읽는다. 그사이에 쓴 말을 놓치지 않게, GitHub에서 답했으면 그 댓글을 쓴 때다.
     private val lastAnsweredAt: Instant? = answered?.answer?.let { findWrittenAt(it) }
 
-    // 운영자나 최종 결정권자가 답으로 썼지만 받지 않은 것 가운데, 받은 답과 뜻이 다른 마지막 것. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않았다.
-    // ADE는 질문마다 처음 온 답만 받는다. 그렇다고 병합하지 말라는 말을 지나치면 안 된다. 다음 답을 받을 때까지 남는다.
-    val unheard: SentAnswer? = answers.lastOrNull { it.remark in decisive && isDifferent(it) && (lastAnsweredAt == null || it.remark.writtenAt.isAfter(lastAnsweredAt) || isOvertaken(it)) }
+    // 받은 답 뒤에 운영자나 최종 결정권자가 뜻이 다르게 쓴 답. 마음이 바뀐 것이다. 여럿이면 마지막 것만 본다.
+    val changed: SentAnswer? = lastAnsweredAt?.let { time -> answers.lastOrNull { !it.isBlank && it.remark in decisive && it.remark.writtenAt.isAfter(time) } }?.takeIf { isDifferent(it) }
+
+    // 정할 수 있는 사람이 병합하지 말라고 했거나 다른 말을 했지만 답으로 받지 않았고, 그 말을 들은 사람이 병합한다고 정한 적도 없는 것. 쓴 차례다.
+    // ADE는 질문마다 처음 온 답만 받는다. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않으면 받지 못한다. 그렇다고 지나치면 안 된다.
+    val refusals: List<SentAnswer> = statements.filterNot { it.isBlank || it.decision == MergeDecision.MERGE || isAccepted(it) || isResolved(it) }
 
     // 번호로 답한 댓글을 나중에 고치거나 지웠다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
-    val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.isAccepted(answered) != true } == true
+    val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.stillSays(it) != true } == true
 
     // 지금의 변경을 두고 받은 답을 한 때.
     val answeredAt: Instant? = lastAnsweredAt?.takeIf { question?.id == answered?.id }
 
-    // 마지막으로 받은 답이 글이면 그것을 받은 때. 그 말을 넘겨 다시 리뷰해야 한다. 코드가 바뀐 뒤에도 남는다.
-    val reviewAskedAt: Instant? = answered?.answer?.takeIf { MergeDecision.of(it) == MergeDecision.REVIEW }?.answeredAt
+    // 마지막으로 받은 답이 글이면 그 질문과, 그 앞에 잇달아 글로 답한 질문. 받은 차례다. 그 말을 넘겨 다시 리뷰해야 한다. 코드가 바뀐 뒤에도 남는다.
+    private val words: List<Inquiry> = questions.filter { it.answer != null }.sortedBy { checkNotNull(it.answer).answeredAt }.takeLastWhile { MergeDecision.of(checkNotNull(it.answer)) == MergeDecision.REVIEW }
+
+    // 그 말들 가운데, 받은 뒤에 시작한 리뷰가 없는 것. review는 마지막 리뷰다.
+    fun findWordsAfter(review: TaskFix?): List<Inquiry> = words.filter { review == null || checkNotNull(it.answer).answeredAt.isAfter(review.createdAt) }
 
     // 마지막으로 받은 답이 병합하지 않는다는 것이었는지. 코드가 바뀐 뒤에도 남는다.
     val isDeclined: Boolean = answered?.answer?.let { MergeDecision.of(it) } == MergeDecision.DECLINE
@@ -96,8 +117,8 @@ class OutsideTalk(
             remarks.none { it.isRequest && it.writtenAt.isAfter(findWrittenAt(answer)) && (it in decisive || question.mayBeAnsweredBy(it.author.login)) }
     }
 
-    // 운영자나 최종 결정권자가 그 뒤에 "/ade"로 시킨 것.
-    fun findDecisiveRequests(since: Instant): List<Remark> = remarks.filter { it in decisive && it.isRequest && it.writtenAt.isAfter(since) }
+    // 운영자나 최종 결정권자가 그 뒤에 "/ade"로 시킨 것. "/ade 2 까닭"은 거절일 수 있어, 앞에서 넘긴 것을 정한 것으로 치지 않는다.
+    fun findDecisiveRequests(since: Instant): List<Remark> = remarks.filter { remark -> remark in decisive && remark.isRequest && remark.writtenAt.isAfter(since) && statements.none { it.remark === remark } }
 
     fun isDecisive(remark: Remark): Boolean = remark in decisive
 
@@ -111,15 +132,27 @@ class OutsideTalk(
 
     private fun findWrittenAt(answer: InquiryAnswer): Instant = findSource(answer)?.remark?.writtenAt?.coerceAtMost(answer.answeredAt) ?: answer.answeredAt
 
-    // 서버가 그 댓글을 읽기 전에 다른 사람이 화면에서 먼저 답했다. 같은 사람이면 화면에서 한 것이 나중의 뜻이다.
-    private fun isOvertaken(sent: SentAnswer): Boolean {
-        val author: String = sent.remark.author.login
-        return answered?.answer?.url == null && (sent.answer as? InquiryRemark.Closed)?.inquiry?.id == answered?.id && answered?.mayBeAnsweredBy(author) == true && !author.equals(answered.answer?.by, ignoreCase = true)
+    // 받은 답이거나 그것을 되풀이한 것이다. 받은 뒤에 고쳐 병합하지 않는다는 말로 바꿨으면 받은 것이 아니다. 그 뒤에 새로 물었으면 새 질문의 답을 앞의 번호로 쓴 것일 수 있다.
+    private fun isAccepted(sent: SentAnswer): Boolean {
+        val repeated: Inquiry? = (sent.answer as? InquiryRemark.Closed)?.takeIf { it.isSame }?.inquiry
+        return questions.any { question -> question.answer?.let { findSource(it) === sent && (sent.decision != MergeDecision.DECLINE || sent.stillSays(it)) } == true } ||
+            (repeated != null && questions.none { it.askedAt.isAfter(repeated.askedAt) && !it.askedAt.isAfter(sent.remark.writtenAt) })
     }
 
-    // 받은 답이 없으면 그대로 병합해도 되는 "1"만 같은 뜻이다.
+    // 쓴 사람이 그 뒤에 다시 정했거나(거절한 뒤에 글로 답한 것은 물린 것이 아니다), 누구든 그 말을 듣고 병합한다고 정했다. PR에서 답한 사람은 그 앞에 달린 댓글을 본 것이다. 화면에서 답한 사람은 질문에 적은 것만 들었다.
+    private fun isResolved(sent: SentAnswer): Boolean {
+        fun isByAuthor(login: String?): Boolean = sent.remark.author.login.equals(login, ignoreCase = true)
+        fun isLater(time: Instant): Boolean = time.isAfter(sent.remark.writtenAt)
+        return statements.any { it.decision == MergeDecision.MERGE && isByAuthor(it.remark.author.login) && isLater(it.remark.writtenAt) } || questions.any { question ->
+            val answer: InquiryAnswer = question.answer ?: return@any false
+            // 답한 댓글을 지웠으면 언제 썼는지 알 수 없다. 물은 뒤에 쓴 거절은 듣지 못한 것으로 본다.
+            val isAfter: Boolean = isLater(if (answer.url != null && findSource(answer) == null) question.askedAt else findWrittenAt(answer))
+            (isAfter && isByAuthor(answer.by) && (MergeDecision.of(answer) != MergeDecision.REVIEW || sent.decision != MergeDecision.DECLINE)) || (MergeDecision.of(answer) == MergeDecision.MERGE && (sent.key in question.told || (isAfter && answer.url != null)))
+        }
+    }
+
     private fun isDifferent(sent: SentAnswer): Boolean {
-        val answer: InquiryAnswer = answered?.answer ?: return sent.decision != MergeDecision.MERGE
+        val answer: InquiryAnswer = answered?.answer ?: return false
         val last: MergeDecision = MergeDecision.of(answer)
         return sent.decision != last || (last == MergeDecision.REVIEW && InquiryRemark.textOf(sent.remark) != answer.text)
     }

@@ -86,6 +86,17 @@ class AutoMergePageController(
         show(viewer, id, form = null, ProjectRejection.messageOf(e), model)
     }
 
+    // 규칙을 저장한 뒤에 늘어난 기본값의 보호 경로를 더한다. 나머지는 그대로 둔다.
+    @PostMapping("/ui/projects/{id}/auto-merge/paths")
+    fun addMissingPaths(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, response: HttpServletResponse, model: Model): String = try {
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, ProjectId(id))
+        saveAutoMerge.execute(viewer, ProjectId(id), policy.copy(protectedPaths = policy.protectedPaths + policy.missingPaths, version = version))
+        DONE
+    } catch (e: RuntimeException) {
+        response.status = ProjectRejection.codeOf(e).status.value()
+        show(viewer, id, form = null, ProjectRejection.messageOf(e), model)
+    }
+
     private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {
         val setup: ProjectSetup = getProjectSetup.execute(viewer, ProjectId(id))
         val author: String? = setup.active?.settings?.agent ?: getDefaultAgents.execute().taskFor(setup.project.repository.name)

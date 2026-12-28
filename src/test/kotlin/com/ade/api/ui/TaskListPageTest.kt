@@ -37,6 +37,8 @@ class TaskListPageTest(
     @Test
     @DisplayName("작업과 PR의 상태를 함께 보고 저장소마다 단계별로 센다")
     fun countsByStage() {
+        // 맡을 에이전트가 없으면 기다리는 작업도 내 차례다.
+        registerAgent.execute(testAgent(resource = "claude-main"))
         insert(1, "QUEUED")
         insert(2, "RUNNING")
         insert(3, "PUSHED")

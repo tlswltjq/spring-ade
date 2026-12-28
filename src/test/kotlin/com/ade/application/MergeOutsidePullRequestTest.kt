@@ -153,6 +153,8 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         runReview()
         track(2)
         assertTrue("CI가 돌지 않습니다." in state(task), state(task))
+        // 확인할 CI가 없어 기준 branch를 합치지 않고 바로 병합한다.
+        assertTrue("1번이면 병합합니다. 2번이면" in comments.written.last(), comments.written.last())
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         // CI가 없으면 기준 branch를 합쳐도 새로 알 수 있는 것이 없어 바로 병합한다.
         pullRequests.behind = { 3 }

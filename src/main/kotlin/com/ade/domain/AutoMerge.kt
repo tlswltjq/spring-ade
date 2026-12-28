@@ -28,6 +28,9 @@ data class AutoMergePolicy(
     // 리뷰를 맡을 에이전트가 있어야 하는지.
     val needsReviewer: Boolean get() = enabled || outside != OutsideReview.OFF
 
+    // 기본값에는 있지만 이 규칙에는 없는 보호 경로. 규칙을 저장한 뒤에 기본값이 늘었거나 사람이 뺀 것이다. 저장한 규칙은 저절로 바꾸지 않는다.
+    val missingPaths: List<String> get() = DEFAULT.protectedPaths.filter { path -> protectedPaths.none { it.equals(path, ignoreCase = true) } }
+
     companion object {
         // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포, 스스로 병합하는 기준을 건드리는 것이다.
         val DEFAULT = AutoMergePolicy(

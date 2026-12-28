@@ -3,6 +3,7 @@ package com.ade.api.ui
 import com.ade.domain.GitHubSite
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskSummary
@@ -97,7 +98,8 @@ class TaskRow(
     val scope: String?,
     // 지시의 첫 줄. 없으면 이슈 전체를 지시 없이 맡겼다.
     val instruction: String?,
-    val agent: String?,
+    // 정하지 않았으면 서버의 기본 에이전트가 맡고, 밖에서 연 PR이면 맡을 에이전트가 없다.
+    val agent: String,
     val badge: Badge,
     // 누구 차례인지. 끝난 작업이면 없다.
     val who: String?,
@@ -116,7 +118,7 @@ class TaskRow(
                 title = summary.title.takeIf { showsTitle },
                 scope = shownScope,
                 instruction = instruction?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(),
-                agent = agentName,
+                agent = agentName ?: if (kind == TaskKind.REVIEW) "리뷰만" else "기본 에이전트",
                 badge = Badge.of(this, summary.pullRequest?.state),
                 who = summary.turn.turn.who,
                 note = noteOf(summary),

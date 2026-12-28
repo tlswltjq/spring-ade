@@ -161,7 +161,8 @@ class AutoMergeRepository(
         method = MergeMethod.valueOf(row.getString("merge_method")),
         maxFiles = row.getInt("max_files"),
         maxLines = row.getInt("max_lines"),
-        protectedPaths = row.getString("protected_paths").lines().filter { it.isNotEmpty() },
+        // version이 0이면 밖에서 연 PR만 맡겼고 규칙은 사람이 정한 적이 없다. 그때 적어 둔 기본값이 아니라 지금의 기본값을 쓴다.
+        protectedPaths = if (row.getInt("version") == 0) AutoMergePolicy.DEFAULT.protectedPaths else row.getString("protected_paths").lines().filter { it.isNotEmpty() },
         version = row.getInt("version"),
         haltedReason = row.getString("halted_reason"),
         goalOnly = row.getBoolean("goal_only"),
