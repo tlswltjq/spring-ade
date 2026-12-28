@@ -204,12 +204,16 @@ class TurnTest(
         val outside: String = unchanged(active.first, "UNCONFIRMED")
         val waiting: String = add(active, "QUEUED", 18, after = outside)
         val canceled: String = insert(active.first, "CANCELED")
+        // 사람이 PR을 닫았고, 목표가 뺀 이슈를 사람이 다시 맡겼다. 목표는 이번 회차의 것만 본다.
+        val left: String = add(active, "PR_OPENED", 23, issueStatus = GoalIssueStatus.DROPPED).also { pullRequest(it, state = "CLOSED") }
+        val again: String = add(active, "QUEUED", 24, after = left, issueStatus = GoalIssueStatus.DROPPED)
         val inside: String = unchanged(active.first, "UNCONFIRMED").also { jdbcClient.sql("update task set goal_id = ? where id = ?").params(active.second.id.value, it).update() }
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(paused.first.id.value).update()
         return listOf(
             Case("목표가 다시 시킨다", failed, Turn.GOAL),
             Case("목표 밖의 작업이 확인되지 않아 목표의 작업이 멈췄다", outside, Turn.CONFIRM), Case("목표 밖의 것을 기다린다", waiting, Turn.STUCK), Case("그 뒤의 것", add(active, "QUEUED", 19, after = waiting), Turn.STUCK),
             Case("목표 밖의 작업을 취소해 목표의 작업이 멈췄다", canceled, Turn.BLOCKS), Case("취소한 것을 기다린다", add(active, "QUEUED", 20, after = canceled), Turn.STUCK),
+            Case("목표가 뺀 이슈의 닫은 PR", left, Turn.BLOCKS), Case("뺀 이슈를 다시 맡긴 것이 닫은 PR을 기다린다", again, Turn.STUCK), Case("뺀 이슈를 거쳐 기다린다", add(active, "QUEUED", 25, after = again), Turn.STUCK),
             Case("목표의 작업이 확인되지 않았다", inside, Turn.ENDED), Case("목표가 다시 정한다", add(active, "QUEUED", 21, after = inside), Turn.GOAL),
             Case("목표의 앞의 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
             // 하나라도 목표가 풀지 못하는 것이면 사람이 풀어야 한다.

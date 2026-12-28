@@ -46,9 +46,9 @@ class GoalProgressReader(
     private fun findPriors(work: Work, works: List<Work>): List<Work> {
         if (work.task == null) return works.filter { it.issue.number in work.issue.after }
         if (!work.isWaiting) return emptyList()
-        // 그 이슈를 사람이 다시 맡겼으면 기다리는 작업이 이슈의 마지막 작업과 다르다. 작업이 아니라 이슈로 찾아야 빠지는 것이 없다.
-        val waited: Set<Int> = priorTaskReader.read(work.task.after).filterNot { it.isDone }.map { it.task.issueNumber }.toSet()
-        return works.filter { it.issue.issue.number in waited }
+        // 그 이슈를 사람이 다시 맡겼으면 기다리는 작업이 이슈의 마지막 작업과 다르다. 기다리는 것이 멈췄으면 그래도 이슈로 찾아, 다음 바퀴가 다시 정하게 한다.
+        val waited: List<PriorTask> = priorTaskReader.read(work.task.after).filterNot { it.isDone }
+        return works.filter { prior -> waited.any { it.task.issueNumber == prior.issue.issue.number && (it.isStopped || prior.decides(it.task)) } }
     }
 
     // 작업이 저절로 시작하지 못할 까닭. 이어진 것의 맨 앞을 본다. 이슈의 순서만 보면 사람이 다시 맡긴 이슈의 옛 작업이나, 사람이 Goal 밖의 작업을 기다리게 한 것이 빠져 작업 하나가 언제까지나 기다린다.
@@ -56,7 +56,7 @@ class GoalProgressReader(
         val task: Task = work.task?.takeIf { work.isWaiting && it.after.isNotEmpty() } ?: return null
         return priorTaskReader.findBlockers(listOf(task))[task.id].orEmpty().firstNotNullOfOrNull { front ->
             // 이슈의 마지막 작업이면 Goal이 하는 일이라 이슈의 상태를 따른다. 다시 시킬 것이면 실패했어도 멈춘 것이 아니다.
-            val state: GoalIssueState? = works.find { it.task?.id == front.task.id }?.let { stateOf(it) }
+            val state: GoalIssueState? = works.find { it.decides(front.task) }?.let { stateOf(it) }
             when {
                 state == null || state == GoalIssueState.DONE || state in SETTLED_UNDONE -> findHalt(front, movedAt)
                 // 바로 앞의 이슈면 그것을 기다린다고만 적는다(assess). 사이에 Goal 밖의 작업이 있으면 무엇 때문인지 여기서 적는다.
@@ -78,6 +78,9 @@ class GoalProgressReader(
     private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?) {
         // 맡겼지만 아직 시작하지 않았다. 먼저 끝나야 할 것은 이때만 상관있다.
         val isWaiting: Boolean get() = task?.status == TaskStatus.QUEUED && pullRequest == null
+
+        // 멈추지 않은 작업이 끝날지를 이 이슈의 상태로 말할 수 있다. 다른 작업을 다시 맡겼거나 앞의 바퀴에서 뺀 이슈면, 이슈는 하지 못한 것이어도 그 작업의 PR은 병합할 수 있다.
+        fun decides(prior: Task): Boolean = task?.id == prior.id && issue.status != GoalIssueStatus.DROPPED
     }
 
     private fun read(repository: RepositoryRef, issue: GoalIssue): Work {
@@ -128,6 +131,8 @@ class GoalProgressReader(
         if (task.status == TaskStatus.CANCELED) return "고치기를 취소했습니다."
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
         if (!policy.enabled) return policy.haltedReason ?: "자동 병합이 꺼져 있어 직접 병합해야 합니다."
+        // 자동 병합이 보지 않는다(AutoMerger).
+        if (policy.goalOnly && task.goalId == null) return "자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다."
         val pushedAt: Instant? = taskFixReader.findAll(task.id).filter { it.result == FixResult.PUSHED }.mapNotNull { it.finishedAt }.maxOrNull()
         val since: Instant = listOfNotNull(state?.headSince ?: task.updatedAt, movedAt, pushedAt).max()
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))

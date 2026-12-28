@@ -565,7 +565,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 댓글로는 이슈 전체만, 설정에 적은 에이전트에 맡긴다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
-| `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 번호를 여럿 적었으면 하나라도 정할 수 없을 때 모두 맡지 않는다. 순서로 읽는 모양은 하나로 좁게 두고, 순서인지 지시인지 알 수 없는 말은 맡지 않고 다시 쓰게 한다(`PriorOrder.hasUnread`). 저장하는 것은 번호가 아니라 작업의 id다 | `Remark`, `TaskSequencer` |
+| `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 번호를 여럿 적었으면 하나라도 정할 수 없을 때 모두 맡지 않는다. 순서로 읽는 모양은 하나로 좁게 두고, 순서인지 지시인지 알 수 없는 말은 맡지 않고 다시 쓰게 한다(`PriorOrder.hasUnread`). 순서만 첫 줄에 적으면 다음 줄부터는 지시로 확정해, 다시 쓴 것을 또 묻지 않는다. 저장하는 것은 번호가 아니라 작업의 id다 | `Remark`, `TaskSequencer` |
 | 열린 PR이나 끝나지 않은 일이 있는 이슈에 다시 시키면 맡지 않고 알린다. 첫 줄이 정확히 `/ade 별도 작업`이면 맡는다. 병합된 PR은 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 대개 연 PR을 고치려고 쓴 것이라, 그대로 맡기면 PR이 둘이 된다 | `Remark`, `WorkOverlaps` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다. PR이 열려 있을 때 다시 시켰으면 그 PR이 닫힐 때 바꾼다 | `TaskSequencer`, `PullRequestTracker` |
 | 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자(`2`, `2번`)만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |

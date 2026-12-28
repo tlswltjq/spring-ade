@@ -9,14 +9,17 @@ import com.ade.domain.Turn
 // 작업마다 지금 누구 차례인지(Turn)를 정하는 식. 화면마다 따로 정하면 서로 다른 말을 하므로 여기에만 둔다.
 // Turn을 더할 때는 rulesOf에 줄을 넣고, 끝난 작업에도 있을 수 있는 것이면 LIVE에서도 찾게 한다. since는 domain의 TaskSummary.since와 같아야 한다.
 object TurnSql {
+    // 작업(t)의 이슈를 아직 보고 있는 목표. 사람이 이슈를 다시 맡겼으면 목표가 적어 둔 작업(task_id)과 다르므로 이슈의 번호로도 찾는다.
+    private const val WATCHING_GOAL = "(select t.goal_id from goal_issue i where i.goal_id = t.goal_id and i.status = 'OPEN' and (i.task_id = t.id or i.issue_number = t.issue_number) limit 1)"
+
     // 앞의 작업이 멈춰 시작하지 못하는 작업(id)과, 거슬러 올라가 처음 만나는 멈춘 작업(root). 뒤의 뒤까지 있다. 멈춘 작업도 다른 멈춘 작업을 기다릴 수 있어 거기서 그친다. 앞의 작업이 여럿이면 root도, 거기까지 가는 길(in_goal)도 여럿일 수 있어 id마다 한 줄이 아니다.
-    // in_goal은 멈춘 작업부터 여기까지 모두 같은 목표의 것인지다. 그러면 목표가 정리한다(GoalProgressReader). 목표 밖의 작업에 막힌 것은 목표가 풀지 못해 사람이 푼다.
+    // in_goal은 멈춘 작업부터 여기까지 모두 같은 목표의 것이고, 기다리는 것이 모두 목표가 아직 보는 이슈의 것인지다. 그러면 목표가 정리한다(GoalProgressReader). 목표 밖의 작업에 막혔거나, 뺀 이슈를 사람이 다시 맡긴 것은 목표가 풀지 못해 사람이 푼다.
     // queued는 기다리는 작업과, 멈추지 않은 앞의 작업 하나마다 한 줄이다. distinct는 MySQL이 따로 저장해 index를 만들게 한다. 그러지 않으면 멈춘 작업마다 기다리는 작업을 모두 훑어, 천 개가 멈추면 몇 초가 걸린다.
     const val STUCK =
         """
-        recursive queued (id, prior_id, goal_id) as (select distinct t.id, link.prior_id, t.goal_id from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and not ${TaskSql.PRIOR_STOPPED}),
+        recursive queued (id, prior_id, goal_id) as (select distinct t.id, link.prior_id, $WATCHING_GOAL as goal_id from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and not ${TaskSql.PRIOR_STOPPED}),
         stuck (id, root, root_goal, in_goal) as (
-          select t.id, prior.id, prior.goal_id, coalesce(t.goal_id = prior.goal_id, false) from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and ${TaskSql.PRIOR_STOPPED}
+          select t.id, prior.id, prior.goal_id, coalesce($WATCHING_GOAL = prior.goal_id, false) from task t join (${TaskSql.PRIORS}) on link.task_id = t.id where t.status = 'QUEUED' and ${TaskSql.PRIOR_STOPPED}
            union distinct
           select t.id, stuck.root, stuck.root_goal, stuck.in_goal and coalesce(t.goal_id = stuck.root_goal, false) from stuck join queued t on t.prior_id = stuck.id
         )

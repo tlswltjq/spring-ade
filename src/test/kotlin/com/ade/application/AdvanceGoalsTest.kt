@@ -568,6 +568,52 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("기다리는 PR은 그대로 병합될 것이면, 그 이슈에 따로 맡긴 작업이 실패하거나 앞의 바퀴에서 뺀 이슈여도 뒤의 작업을 버리지 않는다")
+    fun keepsWaitingForLivePrior() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, 1))
+        stepUntilWaiting()
+        fun progress(): String = goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" }
+        val first: String = taskOf(101)
+        openPullRequest(101, "OPEN")
+        listOf("FAILED", "CANCELED").forEach { status ->
+            testProjects.insertTask(project, status, issue = 101)
+            assertEquals("RUNNING null", progress(), status)
+        }
+        stepUntilWaiting()
+        assertEquals("ACTIVE 1 QUEUED", "${describe()} ${statusOf(102)}")
+        // 따로 맡긴 작업의 PR만 사람을 기다린다.
+        testProjects.insertTask(project, "QUEUED", issue = 101)
+        openPullRequest(101, "OPEN", number = 301)
+        hold(101, "초안(draft) PR입니다.")
+        assertEquals("RUNNING null", progress())
+
+        jdbcClient.sql("delete from auto_merge").update()
+        jdbcClient.sql("delete from pull_request where task_id <> ?").param(first).update()
+        jdbcClient.sql("delete from task where issue_number = 101 and id <> ?").param(first).update()
+        jdbcClient.sql("update goal_issue set status = 'DROPPED', reason = '사람이 봐야 합니다.' where number = 1").update()
+        assertEquals("RUNNING null", progress())
+        hold(101, "초안(draft) PR입니다.")
+        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #201: 초안(draft) PR입니다.", progress())
+    }
+
+    @Test
+    @DisplayName("목표의 PR만 병합하는데 목표 밖의 PR을 기다리면, 오래 기다리지 않고 직접 병합하라고 묻는다")
+    fun asksToMergeOutsidePullRequest() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null))
+        stepUntilWaiting()
+        val outside: String = testProjects.insertTask(project, "QUEUED", issue = 7)
+        openPullRequest(7, "OPEN")
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(outside, taskOf(101)).update()
+        assertEquals("RUNNING null", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        jdbcClient.sql("update project_auto_merge set goal_only = true").update()
+        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #107: 자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        stepUntilWaiting()
+        assertEquals(GoalObstacle.PERSON.question, openQuestion())
+    }
+
+    @Test
     @DisplayName("이슈는 끝났는데 작업이 기다리는 것이 멈췄거나 사람을 기다리면, 끝없이 기다리지 않고 묻는다. 아직 하고 있으면 기다린다")
     fun asksWhenPriorNeverEnds() {
         stepUntilWaiting()
@@ -940,11 +986,11 @@ class AdvanceGoalsTest(
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패한 까닭', failure_cause = ? where id = ?").params(cause, taskOf(issue)).update()
     }
 
-    // PR의 번호는 이슈의 번호에 100을 더한 것이다.
-    private fun openPullRequest(issue: Int, state: String) {
+    // PR의 번호는 따로 적지 않으면 이슈의 번호에 100을 더한 것이다.
+    private fun openPullRequest(issue: Int, state: String, number: Int = issue + 100) {
         val task: String = taskOf(issue)
-        jdbcClient.sql("update task set status = 'PR_OPENED', pr_url = ?, updated_at = now(6) where id = ?").params("https://github.com/octo/sample/pull/${issue + 100}", task).update()
-        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, head_commit, conflicted, person_commits, opened_at, ended_at) values (?, ?, ?, 'head', false, 0, now(6), if(? = 'OPEN', null, now(6)))").params(task, issue + 100, state, state).update()
+        jdbcClient.sql("update task set status = 'PR_OPENED', pr_url = ?, updated_at = now(6) where id = ?").params("https://github.com/octo/sample/pull/$number", task).update()
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, head_commit, conflicted, person_commits, opened_at, ended_at) values (?, ?, ?, 'head', false, 0, now(6), if(? = 'OPEN', null, now(6)))").params(task, number, state, state).update()
     }
 
     private fun merge(issue: Int) {
