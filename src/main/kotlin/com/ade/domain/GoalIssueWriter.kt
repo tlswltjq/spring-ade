@@ -32,9 +32,9 @@ class GoalIssueWriter(
         "ADE가 만든 이슈다. 작업에는 서버에 적어 둔 글을 쓰므로 이 본문을 고쳐도 반영되지 않는다. 바꾸거나 더할 것은 댓글로 적는다. 운영자의 댓글만 읽는다.",
     ).joinToString("\n\n")
 
-    // 끝난 Goal의 이슈에 다는 댓글. remark는 확인하지 못한 것처럼 사람이 알아야 할 말이고, mentions는 GitHub가 알려 줄 사람의 이름이다. 없는 것은 적지 않는다.
+    // 끝난 Goal의 이슈에 다는 댓글. isRunning이면 아직 도는 작업이 있어 비용은 쓸 수 있는 만큼 센 것이다. remark는 확인하지 못한 것처럼 사람이 알아야 할 말이고, mentions는 GitHub가 알려 줄 사람의 이름이다. 없는 것은 적지 않는다.
     // agent가 쓴 요구 사항은 맨 뒤에 둔다.
-    fun finished(goal: Goal, pullRequests: List<GoalPullRequest>, spentUsd: BigDecimal, remark: String?, mentions: List<String>): String {
+    fun finished(goal: Goal, pullRequests: List<GoalPullRequest>, spentUsd: BigDecimal, isRunning: Boolean, remark: String?, mentions: List<String>): String {
         val (byServer: List<GoalPullRequest>, byPerson: List<GoalPullRequest>) = pullRequests.filter { it.isMerged }.partition { it.isMergedByServer }
         val merged: List<GoalPullRequest> = byServer + byPerson
         val whoMerged: String = listOfNotNull("ADE가 ${byServer.size}개".takeIf { byServer.isNotEmpty() }, "사람이 ${byPerson.size}개".takeIf { byPerson.isNotEmpty() }).joinToString(", ")
@@ -43,13 +43,18 @@ class GoalIssueWriter(
             "${pullRequestWriter.mention(mentions)}**목표가 끝났다.**${remark?.let { " $it" }.orEmpty()}",
             listOfNotNull(
                 "- 병합한 PR: ${numbersOf(merged)} ($whoMerged)".takeIf { merged.isNotEmpty() },
+                pullRequests.filter { it.isMerging }.ifEmpty { null }?.let { "- 병합하는 중인 PR: ${numbersOf(it)}" },
                 pullRequests.filter { it.isOpen }.ifEmpty { null }?.let { "- 병합하지 않고 열려 있는 PR: ${numbersOf(it)}" },
+                pullRequests.filter { it.isClosed }.ifEmpty { null }?.let { "- 병합하지 않고 닫은 PR: ${numbersOf(it)}" },
                 goal.endedAt?.let { "- 걸린 시간: ${describe(Duration.between(goal.createdAt, it))}" },
-                "- 예상 비용: 약 ${cost}달러 (추정)".takeIf { cost.signum() > 0 },
+                "- 예상 비용: ${if (isRunning) "최대 " else ""}약 ${cost}달러 (추정)".takeIf { cost.signum() > 0 },
             ).joinToString("\n"),
-            goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 채웠다고 본 요구 사항:\n\n") { "- ${showComments(pullRequestWriter.inOneLine(it.visibleText()))}" },
+            goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 채웠다고 본 요구 사항:\n\n") { "- ${inOneLine(it)}" },
         ).joinToString("\n\n")
     }
+
+    // code의 표시를 떼면 "`<h1>`"이 태그가 되어 사라지거나 뒤의 글을 바꾼다. 모두 글자로 보이게 한다.
+    private fun inOneLine(text: String): String = pullRequestWriter.inOneLine(text.visibleText()).replace("<", "&lt;").replace("~~~", "~$ZERO_WIDTH_SPACE~~")
 
     private fun numbersOf(pullRequests: List<GoalPullRequest>): String = pullRequests.map { it.number }.sorted().joinToString(", ") { "#$it" }
 
@@ -66,9 +71,7 @@ class GoalIssueWriter(
     private fun markOf(id: String): String = "${Reply.MARK}$id -->"
 
     // 보이지 않는 글은 agent에도 넘기지 않으므로(Issue.trustedText) 뺀다. 빼고 나서 이어져 새로 생긴 주석은 글자로 보이게 한다. 닫지 않은 주석은 뒤의 글을 모두 숨긴다.
-    private fun neutralize(text: String): String = showComments(pullRequestWriter.quote(text.visibleText().trim()))
-
-    private fun showComments(text: String): String = text.replace("<!--", "<$ZERO_WIDTH_SPACE!--")
+    private fun neutralize(text: String): String = pullRequestWriter.quote(text.visibleText().trim()).replace("<!--", "<$ZERO_WIDTH_SPACE!--")
 
     // 닫지 않은 code block을 닫는다. 그대로 두면 뒤에 적은 Goal의 번호까지 code가 되어 이어지지 않는다.
     private fun closeFence(text: String): String {

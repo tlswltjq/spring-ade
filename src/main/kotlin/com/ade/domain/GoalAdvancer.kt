@@ -71,7 +71,7 @@ class GoalAdvancer(
         val asked: GoalAnswer? = goalQuestions.findAll(goal.id).lastOrNull()
         val answer: String? = asked?.takeIf { !it.isOpen }?.answer
         if (answer != null && asked.chosen == GoalObstacle.FINISH && goal.note == GoalObstacle.BASE_CI.question) {
-            return change(goal) { goalFinisher.finish(it, listOfNotNull("사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
+            return change(goal) { goalFinisher.finish(it, listOfNotNull("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.", NOT_FOLLOWED.takeIf { asked.hasAddition }).joinToString(" ")) }
         }
         // 기록이 옛것이라 물을 까닭이 없어졌는지 기록으로 알 수 없다. 답을 받을 때까지 기다린다.
         if (goal.note == GoalObstacle.RESTORED.question) return answer != null && change(goal) { carryOn(it, GoalObstacle.RESTORED, repository) }

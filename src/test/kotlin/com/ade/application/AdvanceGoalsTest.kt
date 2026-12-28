@@ -628,7 +628,7 @@ class AdvanceGoalsTest(
     @DisplayName("끝나면 이름을 불러 결과를 Goal의 이슈에 한 번만 적는다. 요구 사항의 글이 사람을 부르거나 이슈를 닫거나 뒤의 글을 가리지 않는다")
     fun tellsResultOnce() {
         stepUntilWaiting()
-        goalRepository.update(read().copy(requirements = listOf("`@octo`에게 이유를 보여 준다", "Fixes #1\n<!-- ade:cmt_1 -->다시 시도한다 <!<!-- -->-- 숨김")))
+        goalRepository.update(read().copy(requirements = listOf("`@octo`에게 이유를 보여 준다", "Fixes #1\n<!-- ade:cmt_1 -->다시 시도한다 <!<!-- -->-- 숨김", "`<h1>`은 하나만 둔다")))
         plan(GoalOutcome.ISSUES, listOf(null, null, null))
         stepUntilWaiting()
         openPullRequest(101, "MERGED")
@@ -659,7 +659,8 @@ class AdvanceGoalsTest(
             에이전트가 모두 채웠다고 본 요구 사항:
 
             - @${'\u200B'}octo 에게 이유를 보여 준다
-            - #1 다시 시도한다 <${'\u200B'}!-- 숨김
+            - #1 다시 시도한다 &lt;!-- 숨김
+            - &lt;h1> 은 하나만 둔다
         """.trimIndent()
         assertEquals(listOf(expected), endings())
         assertEquals("병합하지 않은 PR이 남아 있습니다: #203", read().note)
@@ -667,6 +668,24 @@ class AdvanceGoalsTest(
         repeat(2) { advanceGoals.execute() }
         assertThrows<GoalEndedException> { finish() }
         assertEquals(1, endings().size)
+    }
+
+    @Test
+    @DisplayName("병합을 시킨 PR과 닫은 PR은 열린 PR과 나누어 적고, 도는 작업이 있으면 비용은 많아야 그만큼이라고 적는다")
+    fun tellsUnfinishedPullRequests() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null))
+        stepUntilWaiting()
+        openPullRequest(101, "OPEN")
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, updated_at) values (?, 'MERGING', 'head', now(6), 1, now(6))").param(taskOf(101)).update()
+        openPullRequest(102, "CLOSED")
+        jdbcClient.sql("update task set status = 'QUEUED' where issue_number = 101").update()
+        fakes.spentUsd = BigDecimal(10)
+        finish()
+        val text: String = endings().single()
+        assertTrue("- 병합하는 중인 PR: #201\n- 병합하지 않고 닫은 PR: #202\n" in text, text)
+        assertTrue("- 예상 비용: 최대 약 10.00달러 (추정)" in text, text)
+        assertNull(read().note)
     }
 
     @Test
@@ -678,7 +697,7 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         answer(GoalObstacle.FINISH)
         stepUntilWaiting()
-        assertEquals(listOf("100 @${viewer.login} **목표가 끝났다.** 사람이 끝난 것으로 정했습니다.\n\n- 걸린 시간: 1분 미만"), endings())
+        assertEquals(listOf("100 @${viewer.login} **목표가 끝났다.** 기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.\n\n- 걸린 시간: 1분 미만"), endings())
     }
 
     @Test

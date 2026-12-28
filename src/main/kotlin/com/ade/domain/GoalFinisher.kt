@@ -26,7 +26,9 @@ class GoalFinisher(
         val pullRequests: List<GoalPullRequest> = goalRepository.findPullRequests(goal.id)
         val ended: Goal = goalDesk.end(goal, GoalStatus.DONE, listOfNotNull(remark, describeOpen(pullRequests)).joinToString(" ").ifEmpty { null })
         val number: Int = ended.issue.number ?: return ended
-        val body: String = goalIssueWriter.finished(ended, pullRequests, goalSpending.spentUsd(ended.id), remark, projectRepository.findMembers(ended.projectId))
+        // 두기로 한 PR을 사람이 시켜 고치는 중일 수 있다.
+        val isRunning: Boolean = goalRepository.findActiveTasks(ended.id).isNotEmpty()
+        val body: String = goalIssueWriter.finished(ended, pullRequests, goalSpending.spentUsd(ended.id), isRunning, remark, projectRepository.findMembers(ended.projectId))
         replyRepository.append(Reply.of(checkNotNull(projectRepository.find(ended.projectId)).ref, number, body, Instant.now(clock)))
         return ended
     }
@@ -40,10 +42,18 @@ class GoalFinisher(
 class GoalPullRequest(
     val number: Int,
     private val state: PullRequestState,
-    // 서버가 스스로 병합했다.
-    val isMergedByServer: Boolean,
+    // 서버가 스스로 병합하는 PR이면 어디까지 왔는지.
+    private val merge: AutoMergeStatus?,
 ) {
+    val isMergedByServer: Boolean get() = merge == AutoMergeStatus.MERGED
+
+    // 서버가 병합하고 아직 다시 읽지 않은 것은 OPEN으로 남아 있다(AutoMerger).
     val isMerged: Boolean get() = isMergedByServer || state == PullRequestState.MERGED
 
-    val isOpen: Boolean get() = !isMerged && state == PullRequestState.OPEN
+    // 병합을 시켰고 결과를 아직 모른다.
+    val isMerging: Boolean get() = state == PullRequestState.OPEN && merge == AutoMergeStatus.MERGING
+
+    val isOpen: Boolean get() = state == PullRequestState.OPEN && !isMerged && !isMerging
+
+    val isClosed: Boolean get() = state == PullRequestState.CLOSED
 }

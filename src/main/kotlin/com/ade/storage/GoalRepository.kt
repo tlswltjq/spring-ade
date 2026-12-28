@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AutoMergeStatus
 import com.ade.domain.Goal
 import com.ade.domain.GoalFinding
 import com.ade.domain.GoalId
@@ -172,14 +173,13 @@ class GoalRepository(
     ).param("id", id.value).query { row, _ -> GoalResults(row.getInt("issues"), row.getInt("merged"), row.getInt("by_server"), row.getInt("answers"), row.getInt("requests"), row.getInt("failed")) }.single()
 
     // Goal의 작업이 연 PR. 번호의 차례다. countResults와 같은 작업을 센다.
-    // 서버가 병합한 PR은 다음에 읽을 때까지 OPEN으로 남아 있어(AutoMerger) 병합했다고 적은 것도 본다.
     fun findPullRequests(id: GoalId): List<GoalPullRequest> = jdbcClient.sql(
         """
-        select p.pr_number, p.state, ifnull(a.status = 'MERGED', false) as by_server
+        select p.pr_number, p.state, a.status as merge_status
           from task t join pull_request p on p.task_id = t.id left join auto_merge a on a.task_id = t.id
          where t.goal_id = ? order by p.pr_number
         """,
-    ).param(id.value).query { row, _ -> GoalPullRequest(row.getInt("pr_number"), PullRequestState.valueOf(row.getString("state")), row.getBoolean("by_server")) }.list()
+    ).param(id.value).query { row, _ -> GoalPullRequest(row.getInt("pr_number"), PullRequestState.valueOf(row.getString("state")), row.getString("merge_status")?.let { AutoMergeStatus.valueOf(it) }) }.list()
 
     private fun toJson(value: List<*>): String? = value.ifEmpty { null }?.let { objectMapper.writeValueAsString(it) }
 

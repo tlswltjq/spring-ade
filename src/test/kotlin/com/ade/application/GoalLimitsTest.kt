@@ -283,7 +283,7 @@ class GoalLimitsTest(
         testGoals.choose(goal, GoalObstacle.FINISH, "CI는 내가 고친다")
         advance()
         assertEquals("DONE 2", describe())
-        assertEquals("사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
+        assertEquals("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
     }
 
     @Test
