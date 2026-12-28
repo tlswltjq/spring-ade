@@ -1,0 +1,41 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 밖에서 연 PR의 지금 변경을 리뷰한 것. 기준 branch를 합치기만 한 commit은 같은 변경이다(MergeCandidate.earlierHeads).
+class OutsideReviews(
+    candidate: MergeCandidate,
+    val fixes: List<TaskFix>,
+) {
+    // 그만둔 것(DROPPED)은 하지 않은 것이다.
+    private val all: List<TaskFix> = fixes.filter { it.cause is FixCause.MergeReview && it.result != FixResult.DROPPED }
+
+    // 이 변경을 리뷰하려 한 것.
+    private val seen: List<TaskFix> = all.filter { it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads }
+
+    // 그 가운데 지금의 기준 branch와 견준 것. 다른 branch와 견준 뒤에 되돌아왔으면 그전의 것도 쓰지 않는다. 그사이 기준 branch도 바뀌었고, PR의 마지막 댓글은 다른 판정이다.
+    private val tried: List<TaskFix> = seen.takeLastWhile { (it.cause as FixCause.MergeReview).isAgainst(candidate.task) }
+
+    val last: TaskFix? = tried.lastOrNull()
+    val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
+
+    // 리뷰어가 마지막으로 사람에게 넘긴 것.
+    val lastHeld: TaskFix? = tried.lastOrNull { it.isReviewHeld }
+
+    // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다.
+    val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }
+
+    // 이 변경을 통과시킨 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다. 등급을 매기기 전의 통과도 다시 리뷰한다.
+    val isOutdated: Boolean = last?.result == FixResult.APPROVED && (last.grade == null || all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) })
+
+    // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
+    val mayRepeat: Boolean = last?.isReviewRepeatable == true && tried.count { it.isReviewUnfinished } == 1
+
+    // 정할 수 있는 사람이 시킨 것이 아니면 더는 스스로 리뷰하지 않고 묻는다. 댓글에 저절로 답하는 agent와 끝없이 주고받지 않게 한다.
+    val isExhausted: Boolean = seen.size >= MAX_REVIEWS
+    val exhaustion: String = "같은 코드를 이미 ${seen.size}번 리뷰했습니다."
+
+    companion object {
+        private const val MAX_REVIEWS = 5
+    }
+}

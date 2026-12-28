@@ -109,7 +109,15 @@ class HttpPullRequests(
 
     override fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile> = callGitHub {
         gitHubApi.open(repository).rest.getAll("/pulls/$number/files", object : ParameterizedTypeReference<List<FileJson>>() {})
-    }.map { ChangedFile(it.filename, it.previousFilename, it.status == "removed", it.additions + it.deletions, it.patch) }
+    }.map { toChangedFile(it) }
+
+    private fun toChangedFile(file: FileJson) = with(file) { ChangedFile(filename, previousFilename, status == "removed", additions + deletions, patch) }
+
+    // 바뀐 파일은 첫 쪽에 모두 온다.
+    override fun findChanges(repository: RepositoryRef, baseBranch: String, headCommit: String): List<ChangedFile> = callGitHub {
+        gitHubApi.open(repository).rest.get().uri("/compare/{range}?per_page=1&page=1", "$baseBranch...$headCommit")
+            .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<ChangesJson>() {}) }
+    }.files.map { toChangedFile(it) }
 
     // 바뀐 파일은 첫 쪽에만 온다. 필요 없어 둘째 쪽을 읽는다.
     override fun compareToBase(repository: RepositoryRef, baseBranch: String, headCommit: String): BaseComparison {
@@ -215,6 +223,8 @@ class HttpPullRequests(
         // 이미지 같은 파일이거나 너무 크면 없다.
         val patch: String?,
     )
+
+    private class ChangesJson(val files: List<FileJson>)
 
     private class ComparisonJson(@param:JsonProperty("base_commit") val baseCommit: HeadJson, @param:JsonProperty("behind_by") val behindBy: Int)
 

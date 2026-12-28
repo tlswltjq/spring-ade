@@ -85,6 +85,16 @@ class GitBaseMergesTest(
         assertFalse(baseMerges.isOnlyBase(task, 7, from = head, to = "f".repeat(40)))
     }
 
+    @Test
+    @DisplayName("공통 조상이 없는 것을 합쳤으면 다른 변경이다. git이 합치지 못한다고 해도 실패하지 않는다")
+    fun refusesUnrelatedHistory() {
+        run("checkout", "--quiet", "--orphan", "unrelated")
+        run("rm", "-rfq", ".")
+        commit("unrelated", "x.txt" to "x\n")
+        run(*AUTHOR, "merge", "--quiet", "--allow-unrelated-histories", "--no-ff", "-m", "merge", "main")
+        assertFalse(isOnlyBase(tip()))
+    }
+
     private fun isOnlyBase(to: String): Boolean {
         publish(to)
         return baseMerges.isOnlyBase(task, 7, from = head, to)

@@ -355,14 +355,28 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("등급이 높아 넘긴 PR은 사람이 묻거나, 규칙을 고치거나, 그 commit으로 되돌려도 다시 리뷰해 병합하지 않는다")
+    @DisplayName("등급이 높아 넘긴 PR은 그 commit으로 되돌리거나 규칙을 고쳐도 다시 리뷰해 병합하지 않는다")
     fun keepsHighGrade() {
         val project: Project = turnOn()
         val grade = "HELD 등급이 T3(쓰던 방식이 바뀜)입니다."
         fun state(id: TaskId): String = autoMerge(id).substringBefore(" 이렇게")
 
+        // 고친 뒤 앞의 commit으로 되돌렸다.
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        val reverted: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track(2)
+        fixByRequest(1, version = 2)
+        push(1, version = 1)
+        answer("맞다.\nGRADE: T1\nVERDICT: MERGE")
+        track(3)
+        assertEquals("PR_OPENED $grade", "${status(reverted)} ${state(reverted)}")
+        comments.remarks.clear()
+        answer("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
+
         // 깊은 리뷰가 매긴 것을, 크기의 규칙을 올려 잊지 않는다.
-        val large: TaskId = openLarge(project = project)
+        val large: TaskId = openLarge(issue = 2, project = project)
         track()
         answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
         runNextTask.execute()
@@ -372,18 +386,6 @@ class AutoMergeTest(
         answer("맞다.\nGRADE: T1\nVERDICT: MERGE")
         track(3)
         assertEquals("PR_OPENED $grade", "${status(large)} ${state(large)}")
-
-        // 고친 뒤 앞의 commit으로 되돌렸다. 그사이 사람이 묻기만 해도 같다.
-        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
-        val reverted: TaskId = open(project, issue = 2)
-        track()
-        runNextTask.execute()
-        track(2)
-        fixByRequest(2, version = 2)
-        push(2, version = 1)
-        answer("맞다.\nGRADE: T1\nVERDICT: MERGE")
-        track(3)
-        assertEquals("PR_OPENED $grade", "${status(reverted)} ${state(reverted)}")
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
 

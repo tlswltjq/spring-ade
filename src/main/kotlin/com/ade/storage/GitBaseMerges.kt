@@ -44,10 +44,10 @@ class GitBaseMerges(
 
     // 기준 branch에 이미 들어간 commit을 합쳤는지. 아니면 리뷰하지 않은 코드가 함께 들어온다.
     private fun isOnBase(clone: Path, commit: String, base: String): Boolean =
-        git.runBounded(clone, "rev-list", "--max-count=1", commit, "^$base", "--", maxBytes = MAX_BYTES).text.isBlank()
+        git.runBounded(clone, "rev-list", "--count", "--max-count=1", commit, "^$base", "--", maxBytes = MAX_BYTES, successCodes = setOf(0, MISSING)).text.trim() == "0"
 
     private fun isClean(clone: Path, commit: String, parents: List<String>): Boolean {
-        val merged: CommandOutput = git.runBounded(clone, "merge-tree", "--write-tree", "--no-messages", parents[0], parents[1], maxBytes = MAX_BYTES, successCodes = setOf(0, CONFLICTED))
+        val merged: CommandOutput = git.runBounded(clone, "merge-tree", "--write-tree", "--no-messages", parents[0], parents[1], maxBytes = MAX_BYTES, successCodes = setOf(0, CONFLICTED, MISSING))
         return merged.text.trim() == git.run(clone, "rev-parse", "$commit^{tree}").trim()
     }
 
@@ -58,6 +58,7 @@ class GitBaseMerges(
 
         // git merge-tree가 충돌했을 때의 exit code. 그때의 출력에는 충돌한 파일도 있어 tree와 같지 않다.
         private const val CONFLICTED = 1
+        // 없는 commit이거나, 공통 조상이 없어 합칠 수 없다.
         private const val MISSING = 128
     }
 }

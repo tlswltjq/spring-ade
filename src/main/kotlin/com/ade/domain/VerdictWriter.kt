@@ -20,18 +20,22 @@ class VerdictWriter(
         pullRequestWriter.quote(review.report),
     )
 
-    // 최종 결정권자에게 물을 것. 선택지의 글(MERGE, DECLINE)이 답으로 저장된다.
+    // 최종 결정권자에게 물을 것. 답은 MergeDecision으로 읽는다.
     fun question(candidate: MergeCandidate, reason: String, review: TaskFix?): InquiryContent = InquiryContent.of(
         "PR #${candidate.number}을 지금 코드로 병합할까요?",
         listOfNotNull(
             reason,
-            "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았습니다.${if (candidate.pullRequest.ciStatus == null) " 이 커밋에는 CI가 돌지 않았습니다." else " CI는 통과했습니다."}",
+            "`${candidate.task.baseBranch}`에 견주어 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 보았습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
             review?.let { gradeOf(it) },
-            review?.report?.let { "리뷰한 에이전트가 쓴 글:\n\n${if (it.length <= MAX_REPORT_LENGTH) it else it.take(MAX_REPORT_LENGTH).dropLastWhile { last -> last.isHighSurrogate() } + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"}" },
+            review?.report?.let { "리뷰한 에이전트가 쓴 글:\n\n${if (it.length <= MAX_REPORT_LENGTH) it else it.cutTo(MAX_REPORT_LENGTH) + "\n\n(길어서 뒤는 뺐습니다. ADE의 작업 화면에 모두 있습니다.)"}" },
         ).joinToString("\n\n"),
-        listOf(MERGE, DECLINE),
-        reason = "1번이면 기준 브랜치를 합쳐 CI를 다시 확인한 뒤 병합합니다. 2번이면 새 커밋을 기다립니다. 글로 답하면 그 말을 보고 다시 리뷰합니다. 새 커밋이 올라오면 이 답은 쓰지 않고 새로 봅니다.",
+        listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
+        reason = "1번이면 병합합니다. 기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. 2번이면 새 커밋을 기다립니다. " +
+            "글로 답하면 그 말을 리뷰어에게 넘겨 다시 리뷰하고, 사람이 정할 것이 남아 있으면 또 묻습니다. 새 커밋이 올라오면 1번과 2번은 쓰지 않고 새로 봅니다.",
     )
+
+    // CI가 없는 것을 알고 답했는지.
+    fun isAskedWithoutCi(question: Inquiry): Boolean = question.content.background?.contains(WITHOUT_CI) == true
 
     // 정한 대로 병합하지 못하고 있다.
     fun blocked(decider: String, reason: String): String = "${pullRequestWriter.mention(listOf(decider))}**병합해도 되지만 아직 하지 못했다.** $reason 풀리면 이어서 병합한다."
@@ -77,10 +81,7 @@ class VerdictWriter(
     private fun mention(candidate: MergeCandidate): String = pullRequestWriter.mention(listOfNotNull(candidate.now.author?.takeUnless { candidate.now.isByBot }))
 
     companion object {
-        // 최종 결정권자의 답. 이 글 그대로일 때만 그렇게 한다. 덧붙인 말이 있으면 글로 답한 것이다.
-        const val MERGE = "지금 코드를 병합한다"
-        const val DECLINE = "병합하지 않는다"
-
+        private const val WITHOUT_CI = "이 커밋에는 CI가 돌지 않았습니다."
         private const val COMMIT_LENGTH = 7
         private const val MAX_REPORT_LENGTH = 3000
     }

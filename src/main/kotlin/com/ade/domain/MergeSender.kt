@@ -71,11 +71,14 @@ class MergeSender(
         // 시킨 병합의 답이 오래 없다. 차례를 쥔 채 끝없이 되풀이하면 이 프로젝트의 다른 PR이 모두 기다린다. 넘긴 뒤에도 가끔 다시 본다.
         // 시키기 전에 본다. 시킨 뒤에 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
         if (sentSince(this)?.isBefore(Instant.now(clock).minus(MERGE_GIVE_UP)) == true) return MergeObstacle.Hold("GitHub에 시킨 병합의 답을 오래 받지 못했습니다.")
+        // GitHub는 병합할 때 commit만 견준다. 그사이 PR을 다른 branch로 돌렸으면 엉뚱한 곳에 병합된다.
+        if (pullRequests.read(repository, number).let { it.baseBranch != now.baseBranch || it.headCommit != head }) return MergeObstacle.Wait(MOVED, first = true)
         autoMergeLock.locking {
             // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
             val merging: Boolean = checkNotNull(
                 transactionTemplate.execute {
-                    val isOpened: Boolean = taskRepository.lock(task.id)?.status == TaskStatus.PR_OPENED
+                    // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있다.
+                    val isOpened: Boolean = taskRepository.lock(task.id)?.status?.let { it == TaskStatus.PR_OPENED || (task.kind == TaskKind.REVIEW && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
                     val isReady: Boolean = isOpened && projectGate.lockReady(repository) && (task.goalId == null || goalGate.lockStop(task.goalId) == null)
                     val ready: Boolean = isReady && isAllowed(autoMergeRepository.findPolicy(projectId))
                     if (ready) save(this, AutoMergeStatus.MERGING, "병합하고 있습니다.")
@@ -89,7 +92,7 @@ class MergeSender(
                     finish(task, number, checkNotNull(autoMergeRepository.find(task.id)), result.commit)
                     null
                 }
-                MergeResult.Moved -> MergeObstacle.Wait("그사이 PR이나 기준 브랜치가 바뀌어 다시 봅니다.", first = true)
+                MergeResult.Moved -> MergeObstacle.Wait(MOVED, first = true)
                 is MergeResult.Refused -> MergeObstacle.Hold("GitHub가 병합을 거절했습니다(${result.reason}).")
             }
         }
@@ -116,14 +119,14 @@ class MergeSender(
     private fun sentSince(candidate: MergeCandidate): Instant? = with(candidate) { mergeSince?.takeIf { last?.policyVersion == policy.version && it.isAfter(Instant.now(clock).minus(MERGE_FORGOTTEN)) } }
 
     // 넘긴 것을 PR에 알렸는지 가리는 값.
-    fun noticeOf(candidate: MergeCandidate, obstacle: MergeObstacle.Hold): String = "${candidate.head} ${obstacle.reason}".take(MAX_NOTICE_LENGTH)
+    fun noticeOf(candidate: MergeCandidate, obstacle: MergeObstacle.Hold): String = "${candidate.head} ${obstacle.reason}".cutTo(MAX_NOTICE_LENGTH)
 
     fun save(candidate: MergeCandidate, status: AutoMergeStatus, reason: String, notified: String? = candidate.last?.notified, inquiryId: InquiryId? = candidate.question?.id) = with(candidate) {
         val now: Instant = Instant.now(clock)
         // 병합은 답을 받을 때까지 다시 시킨다. 처음 시킨 때를 지켜야 넘기기를 기다리는 것이 끝난다.
         val updatedAt: Instant = sentSince(this).takeIf { status == AutoMergeStatus.MERGING } ?: now
         autoMergeRepository.save(
-            AutoMergeState(task.id, status, head, headSince ?: now, reason.take(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, updatedAt, earlierHeads = earlierHeads, inquiryId = inquiryId),
+            AutoMergeState(task.id, status, head, headSince ?: now, reason.cutTo(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, updatedAt, earlierHeads = earlierHeads, inquiryId = inquiryId),
         )
     }
 
@@ -136,6 +139,7 @@ class MergeSender(
         // 처음 시킨 지 이만큼 지난 병합은 끝난 일로 본다. AutoMergeRepository.hasOtherActive와 같아야 한다.
         private val MERGE_FORGOTTEN: Duration = Duration.ofHours(1)
 
+        private const val MOVED = "그사이 PR이나 기준 브랜치가 바뀌어 다시 봅니다."
         private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."
         private const val CONFLICTING = "기준 브랜치와 충돌합니다. GitHub가 PR에 충돌을 적기를 기다립니다."
         private val UPDATE_LIMIT: Duration = Duration.ofMinutes(10)

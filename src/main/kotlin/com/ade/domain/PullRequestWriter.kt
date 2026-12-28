@@ -196,7 +196,7 @@ class PullRequestWriter {
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
-        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.\n- ADE의 화면에서도 답할 수 있다.\n\n")
+        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.${inquiry.decider?.let { " 여기에서는 `$it`의 답만 받는다." }.orEmpty()}\n- ADE의 화면에서도 답할 수 있다.\n\n")
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
@@ -230,7 +230,8 @@ class PullRequestWriter {
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            val refused: String = if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            listOfNotNull(refused, openQuestions(remark.open)).joinToString("\n\n")
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
@@ -246,7 +247,7 @@ class PullRequestWriter {
     // 답을 기다리는 곳에 답이 아닌 것을 시킨 댓글에 단다. PR에 시킨 것은 뒤에 하므로(ReviewFixStarter) answers가 답한 것으로 보지 않게 적는다.
     fun answerNeeded(comment: PostedComment, open: List<Inquiry>): String =
         "[댓글](${comment.remark.url})은 질문의 답으로 받지 않았다. ${openQuestions(open)}\n\n" +
-            if (comment.isPullRequest) "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
+            if (comment.isPullRequest) if (open.all { it.decider != null }) "다시 리뷰하게 하려면 그 말을 답으로 적는다." else "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
 
     private fun openQuestions(open: List<Inquiry>): String? {
         val first: Inquiry = open.firstOrNull() ?: return null

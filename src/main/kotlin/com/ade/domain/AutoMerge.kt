@@ -107,7 +107,7 @@ class AutoMergeRules(
         private const val MAX_PATCH_LENGTH = 100_000
         const val TOO_LONG = "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
 
-        fun isTooLong(files: List<ChangedFile>): Boolean = files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
+        fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
     }
 }
 
@@ -158,6 +158,8 @@ data class AutoMergeState(
     val earlierHeads: List<String> = emptyList(),
     // 지금의 변경을 병합할지 물은 것. 밖에서 연 PR에만 있다.
     val inquiryId: InquiryId? = null,
+    // 병합하지 않고 닫은 때. 다시 열어도 남는다. 밖에서 연 PR에만 있다.
+    val closedAt: Instant? = null,
 ) {
     companion object {
         // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.

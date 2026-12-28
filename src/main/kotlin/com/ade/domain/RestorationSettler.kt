@@ -26,6 +26,7 @@ class RestorationSettler(
     private val goalDesk: ObjectProvider<GoalDesk>,
     private val fixFinisher: FixFinisher,
     private val taskMover: TaskMover,
+    private val inquiryDesk: InquiryDesk,
     private val issueReporter: IssueReporter,
     private val agentContainers: AgentContainers,
     private val workspaceManager: WorkspaceManager,
@@ -48,6 +49,7 @@ class RestorationSettler(
             }
             // 백업한 뒤에 사람이 껐거나 좁혔을 수 있다. 다시 켜는 것은 사람이 한다.
             autoMergeRepository.turnOffAll("서버의 기록을 백업에서 되살려 껐습니다.", Instant.now(clock))
+            inquiryDesk.withdrawMergeQuestions()
             goalDesk.ifAvailable { desk -> goalRepository.findUnended().forEach { askToContinue(desk, it.id) } }
             restorationRepository.markSettled(Instant.now(clock))
         }

@@ -196,6 +196,10 @@ class FakePullRequests : PullRequests {
     @Volatile
     lateinit var files: (Int) -> List<ChangedFile>
 
+    // commit마다 바뀐 파일. 따로 정하지 않으면 files와 같고, 번호는 0으로 묻는다.
+    @Volatile
+    lateinit var changes: (String) -> List<ChangedFile>
+
     // PR의 commit이 기준 branch보다 뒤처진 commit의 수.
     @Volatile
     lateinit var behind: (String) -> Int
@@ -238,6 +242,7 @@ class FakePullRequests : PullRequests {
         personCommits = 0
         personMerges = 0
         files = { listOf(ChangedFile("src/Name.kt", previousPath = null, removed = false, lines = 2, patch = "@@ -1 +1 @@\n-old\n+new")) }
+        changes = { files(0) }
         behind = { 0 }
         updated.clear()
         refuseUpdate = null
@@ -285,6 +290,8 @@ class FakePullRequests : PullRequests {
     override fun countPersonMerges(repository: RepositoryRef, number: Int): Int = personMerges
 
     override fun findFiles(repository: RepositoryRef, number: Int): List<ChangedFile> = files(number)
+
+    override fun findChanges(repository: RepositoryRef, baseBranch: String, headCommit: String): List<ChangedFile> = changes(headCommit)
 
     override fun compareToBase(repository: RepositoryRef, baseBranch: String, headCommit: String) = BaseComparison(BASE, behind(headCommit))
 
@@ -426,7 +433,11 @@ class FakeBaseMerges : BaseMerges {
     // 기준 branch를 합치기만 한 commit.
     val merged: MutableSet<String> = CopyOnWriteArraySet()
 
-    override fun isOnlyBase(task: Task, number: Int, from: String, to: String): Boolean = to in merged
+    // clone을 읽지 못한다.
+    @Volatile
+    var fails = false
+
+    override fun isOnlyBase(task: Task, number: Int, from: String, to: String): Boolean = if (fails) error("git merge-tree: exit 1") else to in merged
 }
 
 class FakeCiRuns : CiRuns {

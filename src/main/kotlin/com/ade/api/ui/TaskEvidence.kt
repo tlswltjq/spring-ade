@@ -165,7 +165,7 @@ class TaskEvidence(
             detail.pullRequest == null -> EvidenceRow.todo("merge", "병합", "PR을 열기 전입니다.")
             detail.end == null -> EvidenceRow.todo("merge", "병합", "PR이 열려 있습니다.")
             detail.end == PullRequestState.CLOSED -> EvidenceRow("merge", "병합", Badge("닫힘", "plain"), "병합하지 않고 PR을 닫았습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
-            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), detail.mergeAnswer?.let { "최종 결정권자(${it.answer?.by ?: it.decider})가 ${it.id.label}에 병합한다고 답해 ADE가 병합했습니다." } ?: "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
+            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), detail.mergeAnswer?.let { "${it.answer?.by ?: it.decider}가 ${it.id.label}에 병합한다고 답해 ADE가 병합했습니다." } ?: "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
             else -> EvidenceRow("merge", "병합", Badge("사람이 병합", "good"), "ADE가 아니라 사람이 GitHub에서 병합했습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
         }
 
