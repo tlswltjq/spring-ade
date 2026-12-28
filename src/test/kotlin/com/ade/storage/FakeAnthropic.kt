@@ -9,7 +9,7 @@ import tools.jackson.databind.json.JsonMapper
 
 // 이 컴퓨터에 띄운 가짜 Anthropic API. 받은 요청을 기억하고, 정해 둔 답을 돌려준다.
 class FakeAnthropic : AutoCloseable {
-    class Answer(val status: Int, val body: Any)
+    class Answer(val status: Int, val body: Any, val headers: Map<String, String> = emptyMap())
 
     val requests: MutableList<JsonNode> = CopyOnWriteArrayList()
     val keys: MutableList<String?> = CopyOnWriteArrayList()
@@ -31,6 +31,7 @@ class FakeAnthropic : AutoCloseable {
             val answer: Answer = behavior(request)
             val bytes: ByteArray = json.writeValueAsBytes(answer.body)
             exchange.responseHeaders.add("Content-Type", "application/json")
+            answer.headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
             exchange.sendResponseHeaders(answer.status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -53,7 +54,7 @@ class FakeAnthropic : AutoCloseable {
 
         fun toolUse(id: String, name: String, input: Any): Map<String, Any> = mapOf("type" to "tool_use", "id" to id, "name" to name, "input" to input)
 
-        fun failure(status: Int, type: String) =
-            Answer(status, mapOf("type" to "error", "error" to mapOf("type" to type, "message" to "비밀이 섞일 수 있는 설명")))
+        fun failure(status: Int, type: String, retryAfter: String? = null) =
+            Answer(status, mapOf("type" to "error", "error" to mapOf("type" to type, "message" to "비밀이 섞일 수 있는 설명")), listOfNotNull(retryAfter?.let { "retry-after" to it }).toMap())
     }
 }

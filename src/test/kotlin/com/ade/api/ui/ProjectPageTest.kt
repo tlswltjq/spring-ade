@@ -5,7 +5,10 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestLogin
 import com.ade.TestProjects
 import com.ade.application.RegisterAgent
+import com.ade.domain.AgentReader
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentRuntime
+import com.ade.domain.AgentWork
 import com.ade.domain.AutoMergeState
 import com.ade.domain.Check
 import com.ade.domain.GitHubInstallation
@@ -24,21 +27,29 @@ import com.ade.domain.ProjectVerification
 import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
+import com.ade.domain.ResourceReader
 import com.ade.domain.RevisionNotVerifiedException
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.SettingsSuggestion
+import com.ade.domain.TaskBudgetPolicy
 import com.ade.domain.UserId
 import com.ade.domain.VerificationId
 import com.ade.domain.VerificationStatus
 import com.ade.domain.Viewer
+import com.ade.domain.WorkObstacle
+import com.ade.domain.WorkReadinessReader
 import com.ade.testAgent
 import com.ade.testAnalyst
 import com.ade.storage.ProjectAuditRepository
+import com.ade.storage.ProjectRepository
 import com.ade.testIssue
+import java.math.BigDecimal
 import java.net.URI
 import java.net.http.HttpRequest
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -88,6 +99,8 @@ class ProjectPageTest(
     @DisplayName("프로젝트마다 상태와 맡긴 일의 수를 보여 준다. 다른 사람의 것은 보이지 않고, 보관한 것은 따로 둔다")
     fun listsProjects() {
         assertTrue("저장소 가져오기" in client.get("/ui/projects").text)
+        // 맡을 에이전트가 없으면 기다리는 작업이 내 차례다.
+        registerAgent.execute(testAgent(resource = "claude-main"))
         val ready: Project = projects.create(viewer)
         projects.insertTask(ready, "QUEUED")
         projects.insertTask(ready, "FAILED", issue = 2)
@@ -159,6 +172,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("작업의 화면에는 프로젝트의 이름과 링크가 줄마다 있고, 저장소의 목록은 메뉴와 겹쳐 뺀다. 프로젝트가 아닌 저장소는 이름만 보인다")
     fun marksProjectsOnTasks() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
         val shop: Project = projects.create(viewer, name = "octo/shop")
         val task: String = projects.insertTask(shop, "QUEUED", issue = 7)
         jdbcClient.sql(
@@ -224,6 +238,7 @@ class ProjectPageTest(
     @Test
     @DisplayName("할 일은 오래 기다린 다섯 개까지 보여 주고 나머지는 할 일의 화면으로 잇는다. 기다리는 작업이 많아도 도는 작업이 밀려나지 않는다")
     fun limitsOngoingTasks() {
+        registerAgent.execute(testAgent(resource = "claude-main"))
         val project: Project = projects.create(viewer)
         repeat(5) { projects.insertTask(project, "FAILED", issue = it + 1) }
         projects.insertTask(project, "RUNNING", issue = 20)
@@ -581,6 +596,65 @@ class ProjectPageTest(
         registerAgent.execute(testAgent(resource = "claude-main", allowedTools = listOf("Read")))
         assertTrue("기본 에이전트(kotlin-backend)에 코드를 고칠 도구가 없어 여기에서 바로 맡길 수 없습니다." in list().text, list().text)
         assertTrue("kotlin-backend 읽기 전용" in client.get("/ui/projects/${project.id.value}").text)
+    }
+
+    @Test
+    @DisplayName("쓸 자원의 예산을 다 썼거나 기간이 끝났으면 자원이 없는 것과 갈라 무엇을 고칠지 말한다. 돌고 있는 일이 맡아 둔 금액은 돌아오므로 다 쓴 것으로 보지 않는다")
+    fun explainsOverResource(
+        @Autowired agentReader: AgentReader, @Autowired agentResources: AgentResources, @Autowired resourceReader: ResourceReader, @Autowired projectRepository: ProjectRepository,
+        @Autowired taskBudgetPolicy: TaskBudgetPolicy,
+    ) {
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}"
+        fake.issues.issues[project.repository.name] = listOf(testIssue(1))
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAnalyst())
+        fun issue(): Page = client.get("$base/issues/1")
+        fun canAnalyze(): Boolean = !PageForm(issue(), "analysis-submit").isDisabled
+        fun readAt(now: String): WorkObstacle? = WorkReadinessReader(agentReader, agentResources, resourceReader, projectRepository, taskBudgetPolicy, Clock.fixed(Instant.parse(now), ZoneOffset.UTC)).read(project, AgentWork.ANALYSIS).obstacle
+
+        // 예산 100달러 가운데 99달러를 돌고 있는 분석이 맡아 두었다.
+        analysis("ana_1", project, issue = 7)
+        jdbcClient.sql("update analysis set status = 'RUNNING', resource_name = 'anthropic-key', reserved_usd = 99 where id = 'ana_1'").update()
+        assertTrue(canAnalyze())
+        jdbcClient.sql("update analysis set status = 'SUCCEEDED', reserved_usd = null, charged_usd = 98.8 where id = 'ana_1'").update()
+        assertTrue(canAnalyze())
+
+        jdbcClient.sql("update analysis set charged_usd = 98.81 where id = 'ana_1'").update()
+        val reason = "분석을 맡을 에이전트가 쓸 자원의 기간이 끝났거나, 남은 예산이 한 번 실행할 만큼 안 됩니다. 서버의 설정(ade.resources)에서 last-day나 budget-usd를 고치고 서버를 다시 켭니다."
+        assertFalse(canAnalyze())
+        listOf(issue(), client.get(base)).forEach { assertTrue(reason in it.text && "쓸 자원이 없" !in it.text, it.text) }
+        assertEquals("/ui/agents", issue().href("analysis-blocked-link"))
+        assertEquals("분석 에이전트 analyst 자원 만료나 예산 부족", client.get(base).line("분석 에이전트"))
+
+        // 비용 상한이 낮은 다른 에이전트는 남은 예산으로 실행할 수 있다.
+        registerAgent.execute(testAnalyst(name = "another", budgetUsd = BigDecimal("0.5")))
+        issue().let { assertTrue("analyst (기본, 자원 만료나 예산 부족)" in it.text && "기본 분석 에이전트(analyst)가 쓸 자원의 기간이 끝났거나 예산이 모자라 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in it.text, it.text) }
+        assertTrue(canAnalyze())
+
+        // anthropic-key는 2100-12-31까지 쓴다.
+        assertEquals(listOf(null, WorkObstacle.RESOURCE_OVER), listOf("2100-12-30T00:00:00Z", "2101-01-02T00:00:00Z").map { readAt(it) })
+    }
+
+    @Test
+    @DisplayName("작업은 작업 하나의 상한까지만 쓰므로, 에이전트의 상한이 커도 남은 예산으로 실행할 수 있으면 막지 않는다")
+    fun judgesTaskWithReducedBudget(@Autowired workReadinessReader: WorkReadinessReader) {
+        registerAgent.execute(testAnalyst())
+        val project: Project = projects.create(viewer)
+        fun obstacle(): WorkObstacle? = workReadinessReader.read(project, AgentWork.TASK).obstacle
+        analysis("ana_1", project, issue = 7)
+        fun charge(usd: String) = jdbcClient.sql("update analysis set status = 'SUCCEEDED', resource_name = 'anthropic-key', charged_usd = ? where id = 'ana_1'").param(BigDecimal(usd)).update()
+        registerAgent.execute(testAgent(resource = "anthropic-key", budgetUsd = BigDecimal(20)))
+        // 예산 100달러 가운데 80달러를 썼다. 작업의 상한이 5달러라 6달러만 예약한다.
+        charge("80")
+        assertEquals(null, obstacle())
+        charge("94.01")
+        assertEquals(WorkObstacle.RESOURCE_OVER, obstacle())
+
+        // 등록한 뒤에 자원의 예산이 에이전트의 상한보다 작아졌다.
+        charge("80")
+        jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'kotlin-backend'").update()
+        assertEquals(null, obstacle())
     }
 
     @Test

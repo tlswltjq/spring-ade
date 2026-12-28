@@ -8,7 +8,7 @@ class Inbox(
     val questions: List<InboxQuestion>,
     val undecided: List<UndecidedAnalysis>,
     val projects: List<StoppedProject>,
-    // 실패했거나, 멈춰서 다른 작업을 막고 있는 작업(Turn.TASKS).
+    // 실패했거나, 멈춰서 다른 작업을 막고 있거나, 맡을 에이전트가 없는 작업(Turn.TASKS).
     val tasks: List<TaskSummary>,
     // 사람이 볼 PR을 연 작업(Turn.REVIEWS).
     val reviews: List<TaskSummary>,

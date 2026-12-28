@@ -2,7 +2,7 @@ package com.ade.domain
 
 import java.time.Duration
 
-// 사람에게 물은 것(Inquiry)의 답으로 쓴 글. "/ade Q12 2", "/ade Q12 이렇게 한다", "/ade 2"다.
+// 사람에게 물은 것(Inquiry)의 답으로 쓴 글. "/ade Q12 2", "/ade Q12 이렇게 한다", "/ade 2"다. 숫자 뒤에 "번"을 붙여도 같다.
 // 답인지 아닌지는 글과, 그 번호(이슈나 PR)에 단 질문만으로 정한다. 질문이 닫혔는지는 보지 않는다.
 // 그래서 IssueRequestSubmitter와 ReviewFixStarter 가운데 누가 먼저 읽어도 답을 새로 시킨 것으로 보지 않는다.
 sealed class InquiryRemark {
@@ -54,14 +54,15 @@ sealed class InquiryRemark {
         }
 
         private fun read(inquiry: Inquiry, text: String): InquiryRemark {
-            val isNumber: Boolean = inquiry.content.options.isNotEmpty() && NUMBER.matches(text)
+            // 선택지가 없는 질문이면 숫자도 글이다.
+            val number: String? = if (inquiry.content.options.isEmpty()) null else NUMBER.matchEntire(text)?.groupValues?.get(1)
             val problem: AnswerProblem? = when {
                 text.isEmpty() -> AnswerProblem.EMPTY
-                isNumber && text.toIntOrNull() !in 1..inquiry.content.options.size -> AnswerProblem.NO_SUCH_OPTION
+                number != null && number.toIntOrNull() !in 1..inquiry.content.options.size -> AnswerProblem.NO_SUCH_OPTION
                 text.length > InquiryAnswer.MAX_LENGTH -> AnswerProblem.TOO_LONG
                 else -> null
             }
-            val choice: InquiryChoice? = if (problem != null) null else if (isNumber) InquiryChoice.Option(text.toInt()) else InquiryChoice.Text(text)
+            val choice: InquiryChoice? = if (problem != null) null else if (number != null) InquiryChoice.Option(number.toInt()) else InquiryChoice.Text(text)
             return when {
                 !inquiry.isOpen -> Closed(inquiry, isSame = choice != null && inquiry.answer?.text == inquiry.textOf(choice))
                 choice != null -> Answer(inquiry, choice)
@@ -73,8 +74,8 @@ sealed class InquiryRemark {
 
         // 번호 바로 뒤의 "."이나 ":"은 답에 넣지 않는다.
         private val NAMED = Regex("""^[Qq]([0-9]+)(?![0-9A-Za-z_])([.,:)])?""")
-        private val NUMBER = Regex("[0-9]+")
-        private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+")
+        private val NUMBER = Regex("([0-9]+)번?")
+        private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+번?")
     }
 }
 
