@@ -216,7 +216,8 @@ class ProjectIssuePage(
         // 이슈의 댓글로는 되지 않는 이유와, 고르면 안 되는 에이전트가 있는지.
         private fun noteOf(readiness: WorkReadiness): String? = listOfNotNull(
             defaultProblemOf(readiness)?.let { "$it 여기에서는 에이전트를 골라 맡길 수 있습니다." },
-            if (readiness.stuck.isEmpty()) null else "자원 없음이라고 적힌 에이전트는 쓸 자원이 없어 맡겨도 실행하지 못합니다.",
+            if ((readiness.stuck - readiness.over).isEmpty()) null else "자원 없음이라고 적힌 에이전트는 쓸 자원이 없어 맡겨도 실행하지 못합니다.",
+            if (readiness.over.isEmpty()) null else "${RESOURCE_OVER}이라고 적힌 에이전트는 맡겨도 시작하지 않습니다. $EXTEND_RESOURCE",
         ).joinToString(" ").ifEmpty { null }
 
         // 실행할 수 없는 기본 에이전트를 골라 두지 않는다. 사람이 고르게 한다.
@@ -224,7 +225,7 @@ class ProjectIssuePage(
 
         private fun agentsOf(readiness: WorkReadiness, chosen: String?): List<Choice> {
             fun labelOf(name: String): String =
-                listOfNotNull("기본".takeIf { name == readiness.defaultAgent }, "자원 없음".takeIf { name in readiness.stuck }).let { if (it.isEmpty()) name else "$name (${it.joinToString()})" }
+                listOfNotNull("기본".takeIf { name == readiness.defaultAgent }, if (name in readiness.over) RESOURCE_OVER else "자원 없음".takeIf { name in readiness.stuck }).let { if (it.isEmpty()) name else "$name (${it.joinToString()})" }
             val selected: String? = chosen?.takeIf { it.isNotEmpty() } ?: usableDefaultOf(readiness)
             return (if (selected == null) listOf(Choice("", "선택", true)) else emptyList()) +
                 readiness.agents.map { Choice(it, labelOf(it), it == selected) } +

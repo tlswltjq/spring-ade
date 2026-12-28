@@ -145,15 +145,15 @@ class RegisteredAgent(
 // 에이전트를 적지 않은 일을 맡을 에이전트의 이름. 설정하지 않았으면 없고, 등록되어 있지 않을 수 있다. AdeConfiguration에서 만든다.
 class DefaultAgents(
     // 작업. API로 에이전트를 적지 않고 맡겼거나 이슈의 댓글로 맡긴 것이다. 설정 ade.default-agent다.
-    private val task: String?,
+    val task: String?,
     // 이슈의 댓글로 시작한 분석. 설정 ade.default-analyst다.
     val analysis: String?,
     // 저장소마다 작업을 맡을 이름. 저장소에 적은 것이 task보다 먼저다. 설정 ade.repositories의 default-agent다.
-    private val byRepository: Map<String, String> = emptyMap(),
+    val byRepository: Map<String, String> = emptyMap(),
     // 설정한 모든 저장소.
     private val repositories: List<String> = emptyList(),
 ) {
-    // 저장소의 작업을 맡을 이름.
+    // 저장소의 작업을 맡을 이름. 같은 것을 DB에서도 고른다(TurnSql.DefaultAgent).
     fun taskFor(repository: String): String? = byRepository[repository] ?: task
 
     // 이름마다 그것이 맡는 저장소. 맡을 에이전트가 없는 저장소는 null에 모은다. 저장소를 하나도 설정하지 않았으면 기본값만 있다.

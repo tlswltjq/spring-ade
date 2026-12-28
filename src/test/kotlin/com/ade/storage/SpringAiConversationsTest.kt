@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.ConversationSetup
+import com.ade.domain.ModelBusyException
 import com.ade.domain.ModelCallException
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelReply
@@ -30,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper
 class SpringAiConversationsTest {
     private val api = FakeAnthropic()
     private val conversations = SpringAiConversations(
-        AnthropicConnection(api.url, retryDelays = listOf(Duration.ofMillis(1), Duration.ofMillis(1))),
+        AnthropicConnection(api.url),
         ResourceCredentials(mapOf("resource" to "api-key")), JsonMapper.builder().build(),
     )
 
@@ -114,17 +115,33 @@ class SpringAiConversationsTest {
     }
 
     @Test
-    @DisplayName("API가 바쁘다고 답하면 다시 부른다. 답 없이 끊기면 token을 썼을 수 있으므로 다시 부르지 않는다")
-    fun retriesAnsweredFailuresOnly() {
-        val busy = ArrayDeque(listOf(529, 429))
-        api.behavior = { busy.removeFirstOrNull()?.let { status -> failure(status, "error") } ?: message("end_turn", mapOf("type" to "text", "text" to "끝")) }
-        assertEquals(ReplyEnding.FINISHED, open().use { it.send(emptyList(), TIMEOUT) }.ending)
-        assertEquals(3, api.requests.size)
+    @DisplayName("API가 바쁘다고 답하면 기다릴 시간과 함께 알리고, 다시 보내면 도구의 결과가 한 번만 들어간 같은 요청이다")
+    fun resendsSameRequest() {
+        val busy = ArrayDeque(listOf(failure(529, "error"), failure(429, "error", retryAfter = "7"), failure(500, "error", retryAfter = "Wed, 21 Oct 2026 07:28:00 GMT")))
+        api.behavior = {
+            if (it["messages"].size() == 1) message("tool_use", toolUse("t1", "read_file", mapOf("path" to "가.kt")))
+            else busy.removeFirstOrNull() ?: message("end_turn", mapOf("type" to "text", "text" to "끝"))
+        }
+        open().use { conversation ->
+            val results: List<ToolResult> = conversation.send(emptyList(), TIMEOUT).toolCalls.map { ToolResult(it, "내용") }
+            val waits: List<Duration?> = List(3) { assertThrows(ModelBusyException::class.java) { conversation.send(results, TIMEOUT) }.also { assertFalse(it.mayHaveUsedTokens) }.retryAfter }
+            assertEquals(listOf(null, Duration.ofSeconds(7), null), waits)
+            assertEquals(ReplyEnding.FINISHED, conversation.send(results, TIMEOUT).ending)
+        }
+        assertEquals(5, api.requests.size)
+        assertEquals(1, api.requests.drop(1).toSet().size)
+        assertEquals(3, api.requests.last()["messages"].size())
+    }
 
-        api.requests.clear()
-        api.behavior = { failure(400, "error") }
-        assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }
-        assertEquals(1, api.requests.size)
+    @Test
+    @DisplayName("기다려도 같은 오류는 바쁜 것으로 보지 않는다. 답 없이 끊기면 token을 썼을 수 있고, 어느 것도 스스로 다시 보내지 않는다")
+    fun sendsOnce() {
+        listOf(400, 401, 403).forEach { status ->
+            api.requests.clear()
+            api.behavior = { failure(status, "error", retryAfter = "1") }
+            assertFalse(assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } } is ModelBusyException)
+            assertEquals(1, api.requests.size)
+        }
 
         // 요청을 다 받은 뒤에 연결을 끊는다.
         api.requests.clear()

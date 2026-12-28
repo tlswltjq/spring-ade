@@ -29,7 +29,7 @@ class TaskClaimer(
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
     private val goalSpending: GoalSpending,
-    private val taskBudgetPolicy: TaskBudgetPolicy,
+    private val taskBudgetReader: TaskBudgetReader,
     private val resourceReserver: ResourceReserver,
     private val runMetrics: RunMetrics,
     private val clock: Clock,
@@ -116,7 +116,7 @@ class TaskClaimer(
             val task: Task = taskMover.move(queued, TaskStatus.RUNNING)
             return Claim.Claimed(ClaimedTask(task, finished, assignment = null, openSignal()))
         }
-        val budget = TaskBudget(taskBudgetPolicy.limitUsd, taskAttemptRepository.sumCosts(queued.id), goal?.let { goalSpending.remainingUsd(it) })
+        val budget: TaskBudget = taskBudgetReader.read(queued, goal)
         if (budget.isSpent) {
             // 검증에 실패해 이어서 고치려던 것이면 무엇이 실패했는지도 남긴다.
             val reason: String = listOfNotNull("${budget.description} 더 실행하지 않고 멈췄습니다.", last?.takeIf { it.checkFailure != null }?.failureReason).joinToString(" ")

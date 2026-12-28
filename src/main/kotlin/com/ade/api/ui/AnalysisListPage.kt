@@ -105,6 +105,7 @@ class EmptyAnalyses(
             return when (readiness.defaultProblem) {
                 DefaultAgentProblem.NOT_REGISTERED -> EmptyAnalyses(problem, "그 이름으로 등록하거나, 서버의 설정(ade.default-analyst)에 등록한 이름을 적고 서버를 다시 켭니다.", StepLink("에이전트 추가", "/ui/agents/new"))
                 DefaultAgentProblem.NO_RESOURCE -> EmptyAnalyses(problem, "서버의 설정(ade.resources)에 적고 서버를 다시 켭니다.", StepLink("에이전트 보기", "/ui/agents"))
+                DefaultAgentProblem.RESOURCE_OVER -> EmptyAnalyses(problem, EXTEND_RESOURCE, StepLink("에이전트 보기", "/ui/agents"))
                 else -> EmptyAnalyses(problem, "서버의 설정(ade.default-analyst)에 이름을 적고 서버를 다시 켭니다.", StepLink("에이전트 보기", "/ui/agents"))
             }
         }

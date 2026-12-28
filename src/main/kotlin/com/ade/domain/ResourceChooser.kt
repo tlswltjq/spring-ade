@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -30,7 +31,7 @@ class ResourceChooser {
     private fun findReason(state: ResourceState, agent: AgentProfile, now: Instant): UnavailableResource? {
         val resource: AgentResource = state.resource
         if (!resource.lasts(now, agent.timeLimit)) return UnavailableResource(resource, UnavailableReason.LAST_DAY)
-        if (!state.affords(agent)) return UnavailableResource(resource, UnavailableReason.BUDGET)
+        if (!state.affords(agent)) return UnavailableResource(resource, if (state.canAfford(agent)) UnavailableReason.RESERVED else UnavailableReason.BUDGET)
         state.findPause(now)?.let { return it }
         if (state.usage.running >= resource.concurrency) return UnavailableResource(resource, UnavailableReason.CONCURRENCY)
         return null
@@ -57,6 +58,9 @@ enum class UnavailableReason(
 ) {
     CONCURRENCY("동시에 실행할 수 있는 만큼 실행 중입니다"),
     BUDGET("남은 예산이 한 번 실행할 만큼 안 됩니다"),
+
+    // 돌고 있는 실행이 맡아 둔 금액 때문에 모자란다. 그 실행이 끝나면 쓰지 않은 만큼 돌아온다.
+    RESERVED("다른 실행이 맡아 둔 금액이 돌아와야 한 번 실행할 만큼 남습니다"),
     LAST_DAY("마지막 날이 끝나기 전에 제한 시간만큼 실행할 수 없습니다"),
     LIMIT("사용 한도에 걸려 초기화를 기다립니다"),
     QUOTA("한도를 거의 다 써 초기화를 기다립니다"),
@@ -71,9 +75,14 @@ class ResourceState(
     val lastLimit: LastLimit? = null,
 ) {
     // 남은 예산으로 그 에이전트를 한 번 실행할 수 있는지. 예산이 없는 자원이면 늘 그렇다.
-    fun affords(agent: AgentProfile): Boolean {
-        val budget = resource.budgetUsd ?: return true
-        return usage.reservedUsd + usage.chargedUsd + checkNotNull(resource.reservationFor(agent)) <= budget
+    fun affords(agent: AgentProfile): Boolean = affords(agent, usage.reservedUsd + usage.chargedUsd)
+
+    // 돌고 있는 실행이 맡아 둔 금액이 모두 돌아온다면 한 번 실행할 수 있는지. 아니면 다 쓴 것이라 기다려도 풀리지 않는다.
+    fun canAfford(agent: AgentProfile): Boolean = affords(agent, usage.chargedUsd)
+
+    private fun affords(agent: AgentProfile, usedUsd: BigDecimal): Boolean {
+        val budget: BigDecimal = resource.budgetUsd ?: return true
+        return usedUsd + checkNotNull(resource.reservationFor(agent)) <= budget
     }
 
     // 한도 때문에 쉬는 중이면 그 이유와 다시 쓸 때. 기간이나 예산은 보지 않는다.

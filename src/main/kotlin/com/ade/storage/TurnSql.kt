@@ -1,6 +1,9 @@
 package com.ade.storage
 
+import com.ade.domain.AgentExecutor
+import com.ade.domain.AgentWork
 import com.ade.domain.AutoMergeState
+import com.ade.domain.DefaultAgents
 import com.ade.domain.Turn
 
 // 작업마다 지금 누구 차례인지(Turn)를 정하는 식. 화면마다 따로 정하면 서로 다른 말을 하므로 여기에만 둔다.
@@ -20,12 +23,12 @@ object TurnSql {
         """
 
     // ENDED가 아닐 수 있는 작업을 모두 정한 것. 끝난 작업은 쌓이기만 하므로 훑지 않는다. condition은 t를 거르는 조건이다.
-    fun turnsOf(local: Boolean, condition: String): String =
+    fun turnsOf(local: Boolean, defaultAgent: DefaultAgent, condition: String): String =
         """
         turns (id, project_id, turn, since) as (
           select found.id, found.project_id, found.turn,
                  case when found.turn = '${Turn.BROKEN}' then coalesce(found.after_since, found.updated_at) when found.turn in (${Turn.REVIEWS.joinToString { "'$it'" }}) then found.opened_at when found.turn = '${Turn.BLOCKS}' then coalesce(found.ended_at, found.updated_at) else found.updated_at end
-            from (select t.id, t.project_id, t.updated_at, p.opened_at, p.ended_at, p.after_since, ${turnOf(local)} as turn from ($LIVE) live join task t on t.id = live.id $JOINS where $condition) found
+            from (select t.id, t.project_id, t.updated_at, p.opened_at, p.ended_at, p.after_since, ${turnOf(local, defaultAgent)} as turn from ($LIVE) live join task t on t.id = live.id $JOINS where $condition) found
         )
         """
 
@@ -57,14 +60,14 @@ object TurnSql {
     const val BLOCKING = "coalesce(behind.tasks, 0)"
 
     // 위에서부터 처음 맞는 것이다. 맞는 것이 없으면 ENDED다. local이면(ade.mode=local) 프로젝트가 없어 언제나 일을 맡는다.
-    fun turnOf(local: Boolean): String = rulesOf(local).joinToString(" ", "case ", " else '${Turn.ENDED}' end") { (condition, turn) -> "when $condition then '$turn'" }
+    fun turnOf(local: Boolean, defaultAgent: DefaultAgent): String = rulesOf(local, defaultAgent).joinToString(" ", "case ", " else '${Turn.ENDED}' end") { (condition, turn) -> "when $condition then '$turn'" }
 
     // domain의 ProjectStanding.isWritable과 같아야 한다.
     fun writable(local: Boolean): String = if (local) "true" else "coalesce(place.state in ('READY', 'PAUSED') and $ACCESSIBLE, false)"
 
     private const val ACCESSIBLE = "place_repository.has_access and place_installation.status = 'ACTIVE'"
 
-    private fun rulesOf(local: Boolean): List<Pair<String, Turn>> {
+    private fun rulesOf(local: Boolean, defaultAgent: DefaultAgent): List<Pair<String, Turn>> {
         // 보관한 프로젝트의 것과 프로젝트로 옮기지 않은 기록은 볼 수만 있다.
         val frozen: String = if (local) "false" else "coalesce(place.state = 'ARCHIVED', true)"
         // domain의 ProjectStanding.isReady와 같아야 한다.
@@ -92,6 +95,8 @@ object TurnSql {
             "t.status = 'QUEUED' and stuck.id is not null and stuck.in_goal" to Turn.GOAL,
             "t.status = 'QUEUED' and stuck.id is not null" to Turn.STUCK,
             "t.status = 'QUEUED' and not ${TaskSql.PRIOR_ENDED}" to Turn.AFTER,
+            // 코드를 고칠 도구가 없는 에이전트의 것은 꺼낼 때 실패로 끝나므로(TaskClaimer) 여기에 들지 않는다.
+            "t.status = 'QUEUED' and not $PROCEEDS and not ${registered(local, defaultAgent)}" to Turn.AGENT,
             "t.status = 'QUEUED'" to Turn.QUEUE,
             // 여기부터 열린 PR이다. 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
             "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,
@@ -107,6 +112,32 @@ object TurnSql {
             AUTO to Turn.MERGE,
             "true" to Turn.REVIEW,
         )
+    }
+
+    // 에이전트가 없어도 나아간다. 백업에서 되살려 PR이 있는지부터 확인하거나, 에이전트가 이미 끝나 검증부터 한다(AttemptRecord.isReusableFor). 작업 공간이 지워졌는지는 알 수 없다.
+    private const val PROCEEDS =
+        "(exists (select 1 from restored_task r where r.task_id = t.id) or coalesce((select a.status = 'SUCCEEDED' and not a.rejected and a.fix_number = t.fix_number from task_attempt a where a.task_id = t.id order by a.attempt_number desc limit 1), false))"
+
+    // 지금 하는 일을 맡을 에이전트의 마지막 버전이 작업용 실행기를 쓰는지. domain의 AgentReader.isRegistered와 같아야 한다. 병합 전 리뷰면 정해 둔 에이전트가 맡는다.
+    private fun registered(local: Boolean, defaultAgent: DefaultAgent): String {
+        val reviewer = "(select f.reviewer from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'MERGE_REVIEW')"
+        val ofProject: String = if (local) "null" else "(select r.agent from project_revision r where r.id = coalesce(t.revision_id, place.active_revision_id))"
+        return "coalesce($reviewer, t.agent_name, $ofProject, ${defaultAgent.expression}, '') in ($TASK_AGENTS)"
+    }
+
+    private val TASK_EXECUTORS: String = AgentExecutor.entries.filter { it.work == AgentWork.TASK }.joinToString { "'$it'" }
+
+    // 마지막 버전이 작업용 실행기를 쓰는 에이전트의 이름. t를 보지 않으므로 MySQL이 한 번만 구해 두고 작업마다 찾는다. 앞의 이름이 null이면 그러지 못해 빈 글로 바꾼다.
+    private val TASK_AGENTS: String =
+        "select v.agent_name from agent_version v join (select agent_name, max(version) as version from agent_version group by agent_name) latest on latest.agent_name = v.agent_name and latest.version = v.version where v.executor in ($TASK_EXECUTORS)"
+
+    // 에이전트를 적지 않은 옛 작업을 맡을, 설정에 적은 에이전트. 설정의 글은 식에 넣지 않고 params로 넘긴다. 식을 쓰는 query마다 함께 넘긴다.
+    class DefaultAgent(defaults: DefaultAgents) {
+        private val each: List<Pair<String, String>> = defaults.byRepository.toList()
+
+        val expression: String = (each.indices.map { "when t.repo = :defaultRepo$it then :defaultAgent$it" } + "when true then :defaultAgent").joinToString(" ", "case ", " end")
+
+        val params: Map<String, String?> = each.flatMapIndexed { index, (repo, agent) -> listOf("defaultRepo$index" to repo, "defaultAgent$index" to agent) }.toMap() + ("defaultAgent" to defaults.task)
     }
 
     private const val UNENDED = "'ACTIVE', 'ASKING', 'LIMITED'"

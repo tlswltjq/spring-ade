@@ -14,6 +14,9 @@ class GoalGate(
     // 기다리는 작업을 시작할 수 없는 이유. 시작해도 되면 null이다.
     fun findHold(waiting: Task): GoalHold? = goalOf(waiting)?.let { findHold(it, waiting.kind) }
 
+    // 기다리는 작업이 상한을 따를 Goal. 따르지 않으면 null이다.
+    fun findLimiting(waiting: Task): Goal? = goalOf(waiting)?.let { goalRepository.find(it) }
+
     // Goal이 끝났거나 멈췄거나, 상한에 닿았거나, 새 시도에 쓸 금액이 없으면 그 이유. 실행 중인 시도가 끝나면 금액이 다시 남을 수 있다.
     fun findHold(id: GoalId, kind: TaskKind = TaskKind.CHANGE): GoalHold? {
         val goal: Goal? = goalRepository.find(id)

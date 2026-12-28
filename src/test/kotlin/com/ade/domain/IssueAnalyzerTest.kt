@@ -39,14 +39,14 @@ class IssueAnalyzerTest {
         snapshots.files["src/A.kt"] = "class A"
     }
 
-    private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150, earlier: List<QuestionRecord> = emptyList()): AnalysisResult {
+    private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150, earlier: List<QuestionRecord> = emptyList(), canceled: () -> Boolean = { false }): AnalysisResult {
         val analyzer = IssueAnalyzer(
             issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
             ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls),
-            OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock,
+            OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock, { clock.now += it },
         )
         val repository = TargetRepository("octo/sample", "develop", testRuntime(), emptyList())
-        return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY)), earlier))
+        return analyzer.analyze(AnalysisJob(repository, 12, testAssignment(agent, testResource(ResourceType.ANTHROPIC_API_KEY)), earlier, canceled))
     }
 
     @Test
@@ -208,6 +208,96 @@ class IssueAnalyzerTest {
         assertEquals("이슈를 분석하는 중에 오류가 났습니다.", analyze().failureReason)
         model.endless = { throw InterruptedException() }
         assertThrows(InterruptedException::class.java) { analyze() }
+    }
+
+    private fun busy(retryAfter: Duration? = null) = ModelBusyException("바쁩니다.", retryAfter, RuntimeException())
+
+    @Test
+    @DisplayName("API가 바쁘다고 답하면 간격을 늘리며 기다렸다가 같은 결과를 다시 보낸다. API가 말한 시간은 지키고, 기다린 시간은 제한 시간에 넣지 않으며, 부른 횟수와 쓴 양에도 세지 않는다")
+    fun waitsWhileBusy() {
+        agent = agent.copy(timeLimit = Duration.ofSeconds(60))
+        val failures: MutableList<ModelBusyException?> = mutableListOf(null, busy(), busy(Duration.ofMinutes(10)), busy())
+        val sentAt: MutableList<Instant> = mutableListOf()
+        model.onSend = {
+            sentAt += clock.now
+            failures.removeFirstOrNull()?.let { throw it }
+        }
+        model.replies += reply(call("read_file", """{"path":"src/A.kt"}"""))
+        model.replies += reply(call("submit_plan", PLAN))
+
+        val result: AnalysisResult = analyze()
+
+        assertNull(result.failureReason)
+        assertEquals("2 1 2 true", "${result.modelCalls} ${result.toolCalls} ${result.usage?.models?.single()?.inputTokens} ${result.usage?.complete}")
+        assertEquals(listOf(1, 1, 1, 1), model.received.drop(1).map { it.size })
+        // 2초, 10분, 8초를 기다렸다.
+        assertEquals(listOf(2L, 600L, 8L), sentAt.drop(1).zipWithNext { a, b -> Duration.between(a, b).toSeconds() })
+        assertEquals(List(5) { 60L }, model.timeouts.map { it.toSeconds() })
+    }
+
+    @Test
+    @DisplayName("기다린 시간을 합쳐 한 시간이 되도록 바쁘거나 그보다 오래 기다려야 하면 실패로 끝낸다. 기다리는 동안 취소를 받으면 바로 멈춘다")
+    fun givesUpWaiting() {
+        model.endless = { throw busy() }
+        val startedAt: Instant = clock.now
+        analyze().let {
+            assertEquals("바쁩니다. 60분 안에 다시 부를 수 없어 멈췄습니다.", it.failureReason)
+            assertEquals("1 true", "${it.modelCalls} ${it.usage?.complete}")
+        }
+        val waited: Duration = Duration.between(startedAt, clock.now)
+        assertTrue(waited > Duration.ofMinutes(58) && waited <= Duration.ofHours(1), waited.toString())
+
+        model.reset()
+        model.endless = { throw busy(Duration.ofMinutes(61)) }
+        assertEquals("바쁩니다. 60분 안에 다시 부를 수 없어 멈췄습니다.", analyze().failureReason)
+        assertEquals(1, model.received.size)
+
+        model.reset()
+        model.endless = { throw busy(Duration.ofMinutes(30)) }
+        val cancelAt: Instant = clock.now + Duration.ofSeconds(100)
+        assertEquals("취소를 받아 멈췄습니다.", analyze { clock.now >= cancelAt }.failureReason)
+        assertEquals(cancelAt, clock.now)
+    }
+
+    @Test
+    @DisplayName("기다리는 사이에 앞의 대화가 cache에서 지워졌으면 다시 보내는 값으로 어림해, 예약한 금액을 넘길 수 있으면 부르지 않는다")
+    fun checksReservationAfterWait() {
+        // 예약은 6달러다. 앞의 대화 10,000 token은 cache에서 읽으면 0.01달러, 새로 보내면 10달러다.
+        price = ModelPrice(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal(1000))
+        agent = agent.copy(budgetUsd = BigDecimal(5))
+        fun run(retryAfter: Duration): AnalysisResult {
+            model.reset()
+            val failures: MutableList<ModelBusyException?> = mutableListOf(null, busy(retryAfter))
+            model.onSend = { failures.removeFirstOrNull()?.let { throw it } }
+            model.replies += ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 10_000, 0, 0, 0, null))
+            model.replies += reply(call("submit_plan", PLAN))
+            return analyze()
+        }
+        assertNull(run(Duration.ofMinutes(4)).failureReason)
+        assertEquals("비용 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", run(Duration.ofMinutes(5)).failureReason)
+    }
+
+    @Test
+    @DisplayName("cache가 지워졌는지는 쉰 시간이 아니라 마지막으로 답을 받은 때부터 본다. 바쁘다는 답을 늦게 받아도 지난 시간이다")
+    fun countsTimeSinceLastReply() {
+        price = ModelPrice(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal(1000))
+        agent = agent.copy(budgetUsd = BigDecimal(5), timeLimit = Duration.ofHours(1))
+        fun run(failures: Int): AnalysisResult {
+            model.reset()
+            var sent = 0
+            model.onSend = {
+                if (++sent in 2..failures + 1) {
+                    clock.now += Duration.ofSeconds(100)
+                    throw busy()
+                }
+            }
+            model.replies += ModelReply(ReplyEnding.TOOL_CALLS, listOf(call("list_files", "{}")), ModelUsage("some-model", 10_000, 0, 0, 0, null))
+            model.replies += reply(call("submit_plan", PLAN))
+            return analyze()
+        }
+        // 100초씩 기다려 바쁘다는 답을 받고 2, 4, 8초를 쉰다. 두 번이면 206초, 세 번이면 314초다.
+        assertNull(run(2).failureReason)
+        assertEquals("비용 상한 5달러로는 모델을 더 부를 수 없어 멈췄습니다.", run(3).failureReason)
     }
 
     @Test

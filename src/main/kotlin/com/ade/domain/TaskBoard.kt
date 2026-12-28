@@ -54,6 +54,8 @@ class TaskSummary(
     // 이슈의 제목. 아직 읽지 않았거나 GitHub에 없으면 없다.
     val title: String?,
     val turn: TaskTurn,
+    // Turn.AGENT면 등록해야 하는 에이전트. 아니면 없다.
+    val missingAgent: MissingAgent? = null,
 ) {
     val stage: TaskStage get() = TaskStage.of(task.status, pullRequest?.state)
 

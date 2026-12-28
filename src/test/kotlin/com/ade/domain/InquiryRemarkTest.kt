@@ -24,6 +24,10 @@ class InquiryRemarkTest {
             "/ade Q12: 2|Q12 option 2",
             "/ade~~Q12~2|Q12 option 2",
             "/ade Q12 둘 다 아니고~- 이렇게 한다|Q12 text 둘 다 아니고~- 이렇게 한다",
+            "/ade Q12 2번|Q12 option 2",
+            "/ade Q12 3번|Q12 NO_SUCH_OPTION",
+            "/ade Q13 2번|Q13 text 2번",
+            "/ade Q14 2번|NotHere Q12,Q13",
             "/ade Q12 2번이 낫다|Q12 text 2번이 낫다",
             "/ade Q12의 답은 2번|Q12 text Q12의 답은 2번",
             "/ade Q13 2|Q13 text 2",
@@ -36,7 +40,8 @@ class InquiryRemarkTest {
             "/ade Q99999999999999999999 2|NotHere Q12,Q13",
             "/ade 2|Unclear Q12,Q13",
             "/ade|-",
-            "/ade 2번|-",
+            "/ade 2번|Unclear Q12,Q13",
+            "/ade 2번이 낫다|-",
             "/ade 2 3|-",
             "/ade #12 뒤에 2|-",
             "/ade 분석|-",
@@ -55,6 +60,9 @@ class InquiryRemarkTest {
         assertEquals("-", describe(remark("/ade 2"), emptyList()))
         assertEquals("Q12 option 2", describe(remark("/ade 2"), listOf(inquiry(11, "ANSWERED"), inquiry(12))))
         assertEquals("Q13 text 2", describe(remark("/ade 2"), listOf(inquiry(13, options = emptyList()))))
+        assertEquals("Q12 option 2", describe(remark("/ade 2번"), listOf(inquiry(11, "ANSWERED"), inquiry(12))))
+        assertEquals("Q13 text 2번", describe(remark("/ade 2번"), listOf(inquiry(13, options = emptyList()))))
+        assertEquals("-", describe(remark("/ade 2번이 낫다"), listOf(inquiry(12))))
         assertEquals("Q12 NO_SUCH_OPTION", describe(remark("/ade 3"), listOf(inquiry(12))))
         assertEquals("Q12 closed", describe(remark("/ade 2"), listOf(inquiry(11, "WITHDRAWN"), inquiry(12, "ANSWERED"))))
     }
@@ -64,8 +72,8 @@ class InquiryRemarkTest {
     fun readsClosed() {
         val answered: List<Inquiry> = listOf(inquiry(12, "ANSWERED"))
         assertEquals(
-            listOf("Q12 closed same", "Q12 closed same", "Q12 closed", "Q12 closed", "Q12 closed"),
-            listOf("Q12 1", "Q12 모두 버린다", "Q12 2", "Q12 9", "Q12").map { describe(remark("/ade $it"), answered) },
+            listOf("Q12 closed same", "Q12 closed same", "Q12 closed same", "Q12 closed", "Q12 closed", "Q12 closed"),
+            listOf("Q12 1", "Q12 1번", "Q12 모두 버린다", "Q12 2", "Q12 9", "Q12").map { describe(remark("/ade $it"), answered) },
         )
         assertEquals("Q12 closed", describe(remark("/ade Q12 1"), listOf(inquiry(12, "WITHDRAWN"))))
         // 화면에서 1번에 조건을 덧붙여 답했다. 번호만 쓴 것은 다른 답이다.
@@ -124,7 +132,7 @@ class InquiryRemarkTest {
     @Test
     @DisplayName("질문과 선택지의 번호뿐이면 물은 적이 없는 곳에 썼어도 시킨 말로 보지 않는다")
     fun refusesMisplaced() {
-        assertEquals(listOf("NotHere ", "NotHere ", "-"), listOf("Q12 2", "q12: 2", "Q3 보고서를 고친다").map { describe(remark("/ade $it"), emptyList()) })
+        assertEquals(listOf("NotHere ", "NotHere ", "NotHere ", "-", "-"), listOf("Q12 2", "q12: 2", "Q12 2번", "Q12 2번이 낫다", "Q3 보고서를 고친다").map { describe(remark("/ade $it"), emptyList()) })
     }
 
     @Test
