@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.FakePullRequests
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeState
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
@@ -67,7 +68,7 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         sendReplies.execute()
         val asked: InquiryId = question()
         val comment: String = comments.written.single()
-        assertTrue("@$me" in comment && "PR #12을 지금 코드로 병합할까요?" in comment && "결제 규칙이 바뀐다." in comment && "1. 지금 코드를 병합한다" in comment && "2. 병합하지 않는다" in comment && "/ade ${asked.label}" in comment, comment)
+        assertTrue("@$me" in comment && "#12 PR을 지금 코드로 병합할까요?" in comment && "결제 규칙이 바뀐다." in comment && "1. 지금 코드를 병합한다" in comment && "2. 병합하지 않는다" in comment && "/ade ${asked.label}" in comment, comment)
         assertEquals(Turn.ANSWER, turn(task))
         assertEquals(listOf(asked), getInbox.execute(viewer).questions.map { it.inquiry.id })
         assertEquals(emptyList<TaskId>(), getInbox.execute(viewer).reviews.map { it.task.id })
@@ -200,6 +201,40 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("여럿이 차례를 기다리면 먼저 온 것부터 병합한다. 나중에 온 것이 먼저 읽힐 차례여도 그렇다")
+    fun mergesInOrder() {
+        turnOn()
+        pullRequests.behind = { head -> if (head == commit(12, 1)) 2 else 0 }
+        open(12)
+        track(2)
+        assertEquals("ACTIVE", state(taskOf(12)).substringBefore(' '))
+        open(13)
+        open(14)
+        track(2)
+        assertEquals(listOf("WAITING", "WAITING"), listOf(13, 14).map { state(taskOf(it)).substringBefore(' ') })
+        jdbcClient.sql("update pull_request set checked_at = case pr_number when 12 then '2026-01-01' when 14 then '2026-01-02' else '2026-01-03' end").update()
+        change(12) { it.copy(state = PullRequestState.MERGED) }
+        trackPullRequests.execute()
+        assertEquals("13 ${commit(13, 1)}", pullRequests.merged.first())
+    }
+
+    @Test
+    @DisplayName("여럿이 함께 통과했어도 먼저 온 것부터 병합한다")
+    fun mergesTogetherInOrder() {
+        turnOn()
+        listOf(12, 13).forEach { list(it) }
+        repeat(3) { submitIssueRequests.execute(); trackPullRequests.execute() }
+        repeat(2) { runNextTask.execute() }
+        trackPullRequests.execute()
+        assertEquals(List(2) { "WAITING ${AutoMergeState.MERGE_SOON}" }, listOf(12, 13).map { state(taskOf(it)) })
+        sendReplies.execute()
+        jdbcClient.sql("update auto_merge a join pull_request p on p.task_id = a.task_id set a.head_since = if(p.pr_number = 12, '2026-01-01', '2026-01-02')").update()
+        jdbcClient.sql("update pull_request set checked_at = if(pr_number = 12, '2026-01-02', '2026-01-01')").update()
+        track()
+        assertEquals("12 ${commit(12, 1)}", pullRequests.merged.first())
+    }
+
+    @Test
     @DisplayName("합친 commit에 다른 변경이 섞였으면 새로 리뷰하고, 앞의 통과와 답을 쓰지 않는다")
     fun reviewsChangedMerge() {
         turnOn()
@@ -287,6 +322,8 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+        // 올린 쪽은 ADE의 화면을 보지 못한다. 그 PR에 알린다.
+        assertEquals(1, comments.written.count { "기준 브랜치의 CI가 실패해" in it && "되돌리는 PR을 열었다. ${pullRequests.opened.getValue("ade/revert-${task.value}")}" in it })
         track()
         assertEquals("HELD 사람이 정해야 한다고 판정했습니다.", state(other))
 

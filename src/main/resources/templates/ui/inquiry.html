@@ -9,7 +9,7 @@
     <fieldset class="box">
       <legend th:text="|${inquiry.label}. ${inquiry.question}|">Q12. 무엇으로 할까요?</legend>
       <p class="muted"><time th:title="${inquiry.asked.full}" th:text="|${inquiry.asked.adverb} 물었습니다.|">3분 전에 물었습니다.</time></p>
-      <pre class="prose" th:if="${inquiry.background != null}" th:id="|inquiry-${inquiry.id}-background|" th:text="${inquiry.background}">무엇을 보았고 왜 스스로 정하지 못했는지</pre>
+      <th:block th:if="${inquiry.background != null}"><th:block th:replace="~{ui/markdown :: text(${inquiry.background}, |inquiry-${inquiry.id}-background|, false)}"></th:block></th:block>
       <th:block th:if="${inquiry.open}">
         <label class="option" th:each="option : ${inquiry.options}"><input type="radio" name="option" th:id="|inquiry-${inquiry.id}-${option.number}|" th:value="${option.number}" th:checked="${option.selected}" th:attr="data-answer=${option.text}"> <span th:text="${option.label}">이것 (추천)</span></label>
         <label class="option" th:unless="${inquiry.options.isEmpty()}"><input type="radio" name="option" value="other" th:id="|inquiry-${inquiry.id}-other|" th:checked="${inquiry.otherSelected}"> <span>다른 답</span></label>

@@ -123,6 +123,22 @@ class MarkdownTest {
     }
 
     @Test
+    @DisplayName("code를 여는 줄의 글과 link의 설명을 글자로 보인다. 다른 주소처럼 보이게 쓴 link는 진짜 주소를 보인다")
+    fun showsWhatLinksHide() {
+        assertEquals("<p>경고: 검증을 껐다</p>\n<pre><code>val a = 1\n</code></pre>", render("```경고: 검증을 껐다\nval a = 1\n```"))
+        assertEquals("<p>관리자 &lt;b&gt;</p>\n<pre><code></code></pre>", render("~~~ 관리자 <b>\n~~~"))
+        assertTrue(render("[통과](https://ci.example/1 \"실제로는 3개 실패\")").endsWith(">통과</a> &quot;실제로는 3개 실패&quot;</p>"))
+        assertEquals("<p>Pay.kt (src/Pay.kt) &quot;검사를 지웠다&quot;</p>", render("[Pay.kt](src/Pay.kt \"검사를 지웠다\")"))
+        assertTrue(render("![화면](https://a.example/x.png \"검사를 지웠다\")").endsWith("</a> &quot;검사를 지웠다&quot;</p>"))
+        listOf("[https://github.com/octo](https://evil.example/a)", "[github.com/octo](https://evil.example/a)", "![https://ok.example](https://evil.example/a)").forEach {
+            assertTrue("</a> (https://evil.example/a)" in render(it), it)
+        }
+        listOf("[PR 12](https://a.example/12)", "[https://a.example/12](https://a.example/12)", "<https://a.example/12>", "![](https://a.example/12)").forEach {
+            assertTrue(render(it).endsWith("</a></p>"), it)
+        }
+    }
+
+    @Test
     @DisplayName("긴 글만 접는다. 앞부분은 글자를 반으로 자르지 않는다")
     fun foldsLongText() {
         assertNull(RenderedText.of("짧다").excerpt)

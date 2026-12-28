@@ -371,6 +371,8 @@ pre.prose + p { margin-top: 12px; }
 .markdown h4 { font-size: 15px; }
 .markdown code { padding: 1px 5px; font: .9em/1.5 var(--mono); background: var(--track); border-radius: 5px; }
 .markdown pre { padding: 11px 13px; white-space: pre; overflow-wrap: normal; background: var(--surface); border: 1px solid var(--line); }
+/* 정하기 전에 읽는 글은 줄의 끝까지 바로 보인다. */
+.box .markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown pre code { padding: 0; font: inherit; background: none; }
 .markdown blockquote { padding-left: 12px; color: var(--sub); border-left: 3px solid var(--line); }
 .markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
@@ -507,9 +509,9 @@ select { max-width: 100%; }
 .option { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
 .option input { flex: none; }
 /* 선택지에 덧붙일 조건이나 다른 답을 적는 칸. */
-.box > .written { display: block; margin-top: 10px; font-size: 13px; font-weight: 580; }
-.box > .written + input { width: 100%; max-width: 46em; margin-top: 5px; }
-.box > .written + textarea { margin-top: 5px; }
+.box > label.written { display: block; margin-top: 10px; font-size: 13px; font-weight: 580; }
+.box > label.written + input { width: 100%; max-width: 46em; margin-top: 5px; }
+.box > label.written + textarea { margin-top: 5px; }
 .box > p.hint { margin: 4px 0 0; }
 /* 적는 동안 form.js가 채운다. 남은 글자 수는 한 줄이라 자리를 비워 두어, 적기 시작해도 아래가 밀리지 않게 한다. */
 output.hint { display: block; min-height: 1.55em; }

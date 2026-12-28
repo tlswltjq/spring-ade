@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.AfterMerge
+import com.ade.domain.AutoMergeCounts
 import com.ade.domain.AutoMergeForecast
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeRecord
@@ -67,10 +68,7 @@ class AutoMergePage(
                 },
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
                 halted = policy.haltedReason,
-                counts = results.counts.share?.let { share ->
-                    val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }
-                    "살펴본 PR 가운데 ${results.counts.merged}개가 병합됐고, 그 가운데 ${results.counts.mergedByServer}개($share%)는 ADE가 스스로 병합했습니다.$after"
-                },
+                counts = describe(results.counts),
                 outsideStatus = when (policy.outside) {
                     OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 연 PR은 읽지 않습니다."
                     OutsideReview.REVIEW -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 병합은 사람이 합니다."
@@ -94,6 +92,14 @@ class AutoMergePage(
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
                 missingPaths = policy.missingPaths.takeIf { it.isNotEmpty() && (policy.enabled || policy.outside == OutsideReview.MERGE) }?.joinToString(),
             )
+        }
+
+        private fun describe(counts: AutoMergeCounts): String? = with(counts) {
+            val after: String = if (mergedByServer == 0) "" else " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다."
+            listOfNotNull(
+                share?.let { "살펴본 ADE의 PR 가운데 ${merged}개가 병합됐고, 그 가운데 ${mergedByServer}개($it%)는 ADE가 스스로 병합했습니다.$after" },
+                "밖에서 연 PR은 ADE가 ${outside}개를 병합했습니다.".takeIf { outside > 0 },
+            ).joinToString(" ").ifEmpty { null }
         }
 
         private fun labelOf(outside: OutsideReview): String = when (outside) {

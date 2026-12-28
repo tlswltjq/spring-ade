@@ -34,7 +34,7 @@ class VerdictWriter(
         val titles: List<String> = written.map { review -> write(listOfNotNull("- 판정: 고칠 것이 있다".takeIf { review.result == FixResult.RETURNED }, gradeOf(review)).joinToString("\n").ifEmpty { null }, "리뷰한 에이전트가 쓴 글:") }
         val room: Int = if (written.isEmpty()) 0 else (InquiryContent.MAX_BACKGROUND_LENGTH - known.length - titles.sumOf { it.length }).coerceAtMost(MAX_REPORTS_LENGTH) / written.size - REPORT_MARGIN
         return InquiryContent.of(
-            "PR #${candidate.number}을 지금 코드로 병합할까요?",
+            "#${candidate.number} PR을 지금 코드로 병합할까요?",
             (listOf(known) + written.zip(titles) { review, title -> "$title\n\n${shorten(review.report.orEmpty(), room.coerceAtLeast(REPORT_MARGIN))}" }).joinToString("\n\n"),
             listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
             // CI가 없으면 합쳐 보아도 확인할 것이 없어 바로 병합한다.
