@@ -85,6 +85,7 @@
           <span class="scope" th:if="${issue.after != null}" th:text="${issue.after}">앞 이슈 #11</span>
           <span class="line note" th:each="reason : ${issue.reasons}" th:text="${reason}">CI가 실패했습니다.</span>
           <span class="line note activity" th:if="${issue.activity != null}"><th:block th:replace="~{ui/activity :: text(${issue.activity})}"></th:block></span>
+          <span class="line note" th:if="${issue.check != null}"><th:block th:replace="~{ui/check :: text(${issue.check})}"></th:block></span>
         </td>
         <td class="state"><span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">대기 중</span></td>
         <td th:replace="~{ui/tasks :: pr(${issue})}"></td>

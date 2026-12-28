@@ -66,7 +66,7 @@ class GoalPageTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("attempt_activity", "task_attempt", "reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("check_progress", "attempt_activity", "task_attempt", "reply", "submission_key", "project_auto_merge", "auto_merge", "pull_request", "task", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -333,7 +333,7 @@ class GoalPageTest(
     }
 
     @Test
-    @DisplayName("agent가 도는 이슈와 나누는 작업에 마지막으로 한 일을 보여 준다. 긴 명령은 때가 보이게 줄이고, 돌지 않는 것에는 없다")
+    @DisplayName("agent가 도는 이슈와 나누는 작업에 마지막으로 한 일을, 검증하는 이슈에 몇 번째인지를 보여 준다. 긴 명령은 때가 보이게 줄이고, 돌지 않는 것에는 없다")
     fun showsActivity() {
         val goal: Goal = goals.create(viewer, project, round = 1)
         saveAutoMerge(halted = null)
@@ -344,12 +344,13 @@ class GoalPageTest(
         activity(plan, "RUNNING", "READ", "docs/<b>a</b>.md")
         activity(running, "RUNNING", "COMMAND", "./gradlew test " + "x".repeat(150))
         activity(checking, "SUCCEEDED", "READ", "done.kt")
+        jdbcClient.sql("insert into check_progress values (?, 3, 7, 'order', utc_timestamp(6) - interval 190 second)").param(checking.replace("tsk_", "att_")).update()
 
         val page: Page = client.get("$home/goals/${goal.id.value}")
 
         assertEquals("마지막으로 한 일: docs/<b>a</b>.md 읽기, 3분 전 (지금까지 5번)", page.line("마지막으로"))
         assertEquals("#101 이슈 1 ./gradlew test ${"x".repeat(45)}… 실행, 3분 전 (지금까지 5번) 실행 중 이슈 #101", page.line("#101"))
-        assertEquals("#102 이슈 2 실행 중 이슈 #102", page.line("#102"))
+        assertEquals("#102 이슈 2 검증 7개 중 3번째 (3분 전 시작) order 실행 중 이슈 #102", page.line("#102"))
         assertFalse("<b>" in page.html)
         assertTrue("docs/<b>a</b>.md 읽기, 3분 전" in client.get("/ui/tasks/$plan").text)
     }

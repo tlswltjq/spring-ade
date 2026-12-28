@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.domain.ActivityReader
 import com.ade.domain.AutoMergeReader
+import com.ade.domain.CheckProgressReader
 import com.ade.domain.GoalGate
 import com.ade.domain.IssueTitles
 import com.ade.domain.ProjectGate
@@ -19,7 +20,7 @@ import com.ade.domain.WaitReader
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행, 사람에게 물은 것, 다시 맡기면 어떻게 되는지, 지금 도는 agent가 마지막으로 한 일의 조회.
+// 기능: 작업과 그 시도, 기다리는 이유, 연 PR과 그것을 고친 기록, 자동 병합의 진행, 사람에게 물은 것, 다시 맡기면 어떻게 되는지, 지금 도는 agent가 마지막으로 한 일, 지금 실행하는 검증의 조회.
 @Service
 class GetTask(
     private val recordAccess: RecordAccess,
@@ -34,6 +35,7 @@ class GetTask(
     private val goalGate: GoalGate,
     private val retryPreviewReader: RetryPreviewReader,
     private val activityReader: ActivityReader,
+    private val checkProgressReader: CheckProgressReader,
 ) {
     @Transactional(readOnly = true)
     fun execute(id: TaskId, viewer: Viewer? = null): TaskDetail {
@@ -42,7 +44,7 @@ class GetTask(
         return TaskDetail(
             history, waitReader.find(history), pullRequestReader.find(id), taskFixReader.findAll(id), autoMergeReader.find(history.task), issueTitles.findAll(listOf(history.task))[id],
             taskSummaryReader.readTurn(id), projectGate.findHold(history.task.repository),
-            goalGate.isPlanOver(history.task), retryPreviewReader.find(history), activityReader.find(id),
+            goalGate.isPlanOver(history.task), retryPreviewReader.find(history), activityReader.find(id), checkProgressReader.find(id),
         )
     }
 }

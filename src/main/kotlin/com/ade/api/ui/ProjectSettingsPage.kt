@@ -343,6 +343,8 @@ class VerificationDetail(
     val commitHref: String?,
     val requested: Moment,
     val took: String?,
+    // 지금 실행하는 검증. 없으면 없다.
+    val check: CheckLine?,
 ) {
     companion object {
         fun of(verification: ProjectVerification, project: Project, site: GitHubSite, times: Times) = with(verification) {
@@ -362,6 +364,7 @@ class VerificationDetail(
                 commitHref = baseCommit?.let { site.commit(project.repository.name, it) },
                 requested = times.moment(createdAt),
                 took = startedAt?.let { times.took(it, endedAt) },
+                check = progress?.let { CheckLine.of(it, times) },
             )
         }
     }
