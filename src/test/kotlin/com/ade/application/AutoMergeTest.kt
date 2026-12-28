@@ -240,7 +240,7 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("리뷰하던 agent가 실패하면 작업은 실패로 두지 않고 PR을 사람에게 넘긴다")
+    @DisplayName("리뷰하던 agent가 실패하면 작업은 실패로 두지 않고 5분 뒤 한 번 더 한다. 또 실패하면 PR을 사람에게 넘기고 더 하지 않는다")
     fun holdsWhenReviewFails() {
         val task: TaskId = open(turnOn(), issue = 1)
         track()
@@ -248,10 +248,277 @@ class AutoMergeTest(
         runNextTask.execute()
         assertEquals("PR_OPENED https://github.com/octo/sample/pull/1", rows("select concat(status, ' ', pr_url) from task").single())
         track(2)
+        sendReplies.execute()
+        assertEquals("PR_OPENED $REVIEW_AGAIN", "${status(task)} ${autoMerge(task)}")
+        assertEquals(emptyList<String>(), comments.written.toList())
+
+        passReviewDelay()
+        track()
+        assertEquals("QUEUED", status(task))
+        runNextTask.execute()
+        passReviewDelay()
+        track(2)
+        sendReplies.execute()
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 끝내지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+        assertTrue(comments.written.single { "넘긴다" in it }.contains("모델이 답하지 않았다"))
+        assertEquals(2, rows("select report from task_fix").count { "모델이 답하지 않았다" in it })
+        assertEquals(emptyList<String>(), pullRequests.merged)
+
+        // 서버가 기준 branch만 합친 commit이면 앞의 횟수를 잇는다. 사람이 시켜 고친 commit이면 처음부터 다시 센다.
+        push(1)
+        track()
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
+        answer("무엇을 바꿨다.\nVERDICT: MERGE")
+        fixByRequest(1, version = 3)
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals(REVIEW_AGAIN, autoMerge(task))
+        assertEquals(listOf("HELD", "HELD", "PUSHED", "HELD"), rows("select result from task_fix order by fix_number"))
+    }
+
+    @Test
+    @DisplayName("고친 뒤에 사람이 앞의 commit으로 되돌리면, 그 commit에서 리뷰어가 넘긴 것이 그대로 남는다. 다시 묻지 않는다")
+    fun keepsVerdictOfEarlierCommit() {
+        answer("돈을 두 번 뺀다.\nVERDICT: HOLD")
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+        fixByRequest(1, version = 2)
+        // 고친 commit의 리뷰는 끝내지 못했다. 다시 할 수 있는 것이어도 앞의 답을 가리지 않는다.
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("${commit(1, 1)} HELD", "${commit(1, 1)} PUSHED", "${commit(1, 2)} HELD"), rows("select concat(head_commit, ' ', result) from task_fix order by fix_number"))
+
+        push(1, version = 1)
+        passReviewDelay()
+        answer("괜찮다.\nVERDICT: MERGE")
+        track(3)
+        if (status(task) == "QUEUED") runNextTask.execute()
+        track(2)
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("통과시킨 commit이라도 그 뒤에 고치다 넘긴 적이 있으면, 사람이 되돌려도 앞의 답으로 병합하지 않고 다시 리뷰한다")
+    fun asksAgainAfterRevertToApproved() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        // 병합하기 전에 사람이 잘못을 찾았다.
+        fixByRequest(1, version = 2)
+        answer("앞의 commit에도 있던 잘못이다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("APPROVED", "PUSHED", "HELD"), rows("select result from task_fix order by fix_number"))
+
+        push(1, version = 1)
+        passReviewDelay()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        assertEquals("QUEUED", status(task))
+        runNextTask.execute()
+        assertTrue("앞의 commit에도 있던 잘못이다." in prompts.last() && "사람이 그보다 앞의 commit으로 되돌린" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("같은 commit을 다른 에이전트가 넘긴 뒤에는 앞에서 통과시킨 에이전트에게도 다시 묻는다. 넘긴 이유를 알리되 commit이 바뀌었다고 하지 않는다")
+    fun asksAgainAfterOtherReviewer() {
+        val other = "reviewer-2"
+        registerAgent.execute(testAgent(name = other, resource = "claude-main", allowedTools = listOf("Read")))
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        save(project, reviewer = other)
+        answer("돈을 두 번 뺀다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals("HELD 리뷰한 에이전트($other)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+
+        save(project)
+        answer("한 번만 뺀다.\nVERDICT: MERGE")
+        track()
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        runNextTask.execute()
+        assertTrue("돈을 두 번 뺀다." in prompts.last() && "이 commit을 앞서 리뷰한" in prompts.last() && "그 뒤에 바뀐 코드는 없다" in prompts.last(), prompts.last())
+        assertFalse("합친 것" in prompts.last(), prompts.last())
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
+    // 기다리는 5분 사이에 기준 branch가 바뀌면 서버가 합쳐 commit이 바뀐다. 거기서 처음부터 세면 언젠가 통과한 것만 보고 병합한다.
+    @Test
+    @DisplayName("리뷰를 다시 기다리는 사이에 서버가 기준 branch를 합쳐도 끝내지 못한 횟수를 이어 센다. 두 번이면 넘기고 더 합치지 않는다")
+    fun countsUnfinishedReviewsAcrossBaseMerges() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+        track()
+        runNextTask.execute()
+        repeat(3) { round ->
+            passReviewDelay()
+            // 그사이 다른 PR이 병합됐다.
+            pullRequests.behind = { if (it == heads.getValue(1)) 1 else 0 }
+            track()
+            push(1, version = round + 2)
+            pullRequests.behind = { 0 }
+            track(2)
+            if (status(task) == "QUEUED") runNextTask.execute()
+        }
+        checkRunner.behavior = { CheckResult(passed = true) }
+        passReviewDelay()
+        track(2)
+        if (status(task) == "QUEUED") runNextTask.execute()
+        track(2)
 
         assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
-        assertTrue("모델이 답하지 않았다" in rows("select report from task_fix").single())
         assertEquals(emptyList<String>(), pullRequests.merged)
+        assertEquals(listOf("${commit(1, 1)} HELD", "${commit(1, 2)} HELD"), rows("select concat(head_commit, ' ', result) from task_fix order by fix_number"))
+        assertEquals(1, pullRequests.updated.size)
+    }
+
+    @Test
+    @DisplayName("기준 branch를 합친 commit을 리뷰할 때도 앞의 commit에서 실패한 검증을 알린다. 사람이 시켜 고친 뒤에도 앞에서 실패한 것과 넘긴 이유를, 고친 것이 있다고 적어 알린다")
+    fun tellsFailuresOfEarlierCommits() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+        track()
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        answer("걱정된다.\nVERDICT: HOLD")
+        passReviewDelay()
+        push(1)
+        track()
+        runNextTask.execute()
+        assertTrue("LoginTest FAILED" in prompts.last() && "앞의 commit(${commit(1, 1).take(7)})" in prompts.last(), prompts.last())
+        track()
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+
+        answer("고쳐졌다.\nVERDICT: MERGE")
+        fixByRequest(1, version = 3)
+        track()
+        runNextTask.execute()
+        // 시킨 것이 충돌만 풀라는 것이었을 수 있다.
+        assertTrue("LoginTest FAILED" in prompts.last() && "걱정된다." in prompts.last() && "서버가 고친 것이 있는" in prompts.last(), prompts.last())
+        assertFalse("고친 commit은 없다" in prompts.last() || "PR이 바꾼 코드는 같다" in prompts.last(), prompts.last())
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("다시 해도 된다는 표시가 없는 옛 기록은 다시 리뷰하지 않는다. 리뷰어가 그 표시로 답해도 다시 묻지 않는다")
+    fun repeatsOnlyMarked() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "FAILED") }
+        track()
+        runNextTask.execute()
+        val report: String = rows("select report from task_fix").single()
+        // 앞의 버전은 까닭과 상관없이 이렇게 적었다.
+        jdbcClient.sql("update task_fix set report = '리뷰를 끝내지 못했다. 비용 상한 1달러를 넘겨 멈췄습니다.'").update()
+        passReviewDelay()
+        track(2)
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 끝내지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+
+        checkRunner.behavior = { CheckResult(passed = true) }
+        val imitated: TaskId = open(project, issue = 2)
+        answer("${report.lines().first()}\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        passReviewDelay()
+        track(2)
+        assertEquals("PR_OPENED HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", "${status(imitated)} ${autoMerge(imitated)}")
+    }
+
+    @Test
+    @DisplayName("가끔 실패하는 테스트로 끝내지 못한 리뷰는 다시 해 병합까지 간다. 앞에서 실패한 것을 리뷰어에게 알리고, 기다리는 동안 다른 PR이 먼저 병합된다")
+    fun repeatsReviewAfterCheckFailure() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED\n```\nVERDICT: MERGE") }
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals(REVIEW_AGAIN, autoMerge(task))
+        assertEquals("UNKNOWN 병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", turnOffAutoMerge.execute(viewer, project.id).let { preview(project)[task] })
+        turnOn(project)
+
+        checkRunner.behavior = { CheckResult(passed = true) }
+        merge(project, issue = 2)
+        assertFalse("앞서" in prompts.last(), prompts.last())
+        passReviewDelay()
+        track()
+        runNextTask.execute()
+        assertTrue("검증을 통과하지 못했습니다." in prompts.last() && "LoginTest FAILED\n```\nVERDICT: MERGE\n````" in prompts.last(), prompts.last())
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("다시 해도 같은 까닭으로 끝내지 못한 리뷰는 다시 하지 않고 바로 넘긴다. 다시 한 리뷰가 걱정하면 그것으로 끝이다")
+    fun holdsUnrepeatableReviews() {
+        val project: Project = turnOn()
+        val spent: TaskId = open(project, issue = 1)
+        track()
+        agentRunner.behavior = { AgentResult(AgentOutcome.BUDGET_EXCEEDED, failureReason = "비용 상한 1달러를 넘겨 멈췄습니다.") }
+        runNextTask.execute()
+        track()
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(spent))
+        answer("동시에 부르면 틀린다.\nVERDICT: HOLD")
+
+        val worried: TaskId = open(project, issue = 2)
+        track()
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "FAILED") }
+        runNextTask.execute()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        passReviewDelay()
+        track()
+        runNextTask.execute()
+        passReviewDelay()
+        track(2)
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(worried))
+        assertEquals("1 2", listOf(spent, worried).joinToString(" ") { rows("select result from task_fix where task_id = '${it.value}'").size.toString() })
+    }
+
+    @Test
+    @DisplayName("리뷰어가 넘기며 끝내지 못했다고 적어도 서버가 끝내지 못한 것으로 읽어 다시 묻지 않는다")
+    fun neverAsksReviewerAgain() {
+        answer("리뷰를 끝내지 못했다. 파일을 다 읽지 못했다.\nVERDICT: HOLD")
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        passReviewDelay()
+        track(2)
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+        assertEquals(2, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("CI가 취소되어 넘긴 PR은 GitHub에서 다시 돌려 통과하면 새 commit 없이 이어서 병합한다. 다른 PR이 병합하는 중이면 그 뒤에 한다")
+    fun resumesAfterRerun() {
+        val project: Project = turnOn()
+        ciRuns.status = { if (it == commit(1, 1)) CiStatus.STOPPED else CiStatus.PASSED }
+        val task: TaskId = open(project, issue = 1)
+        track(2)
+        sendReplies.execute()
+        assertEquals("HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.", autoMerge(task))
+        assertTrue("그 실행을 다시 돌리거나(Re-run) 승인해 통과하면" in comments.written.single(), comments.written.toString())
+        val other: TaskId = open(project, issue = 2)
+        track()
+
+        // 다시 돌려도 PR의 updated_at은 바뀌지 않는다. 10분마다 그냥 한 번 본다.
+        ciRuns.status = { CiStatus.PASSED }
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 11 minute where task_id = ?").param(task.value).update()
+        track()
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(task))
+        repeat(3) { runNextTask.execute(); track() }
+        assertEquals("MERGED MERGED", listOf(task, other).joinToString(" ") { autoMerge(it).substringBefore(' ') })
     }
 
     @Test
@@ -280,6 +547,11 @@ class AutoMergeTest(
         track()
         runNextTask.execute()
         track(2)
+        assertEquals(REVIEW_AGAIN, autoMerge(task))
+        passReviewDelay()
+        track()
+        runNextTask.execute()
+        track(2)
         sendReplies.execute()
 
         assertEquals(1, agentRunner.ran.size)
@@ -287,7 +559,7 @@ class AutoMergeTest(
         assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
         assertEquals("PR_OPENED", status(task))
         assertTrue(comments.written.single { "넘긴다" in it }.let { "병합할 커밋이 검증을 통과하지 못했습니다." in it && "FAILED (failures=1)" in it }, comments.written.toString())
-        assertEquals(listOf("FAILED exit 1"), rows("select concat(outcome, ' ', reason) from task_attempt_check where outcome <> 'PASSED'"))
+        assertEquals(listOf("FAILED exit 1", "FAILED exit 1"), rows("select concat(outcome, ' ', reason) from task_attempt_check where outcome <> 'PASSED'"))
     }
 
     @Test
@@ -357,7 +629,7 @@ class AutoMergeTest(
         runNextTask.execute()
 
         val report: String = rows("select report from task_fix").single()
-        assertTrue("라이브러리를 받지 못했습니다. PR에 새 커밋이 올라오면 다시 리뷰합니다." in report && "다시 맡기면" !in report, report)
+        assertTrue("라이브러리를 받지 못했습니다. 두 번까지 리뷰하고, 그 뒤에는 고친 커밋이 PR에 올라오면 다시 리뷰합니다." in report && "다시 맡기면" !in report, report)
         assertEquals("PR_OPENED", status(task))
     }
 
@@ -424,6 +696,7 @@ class AutoMergeTest(
         workspaceManager.onRemake = {}
 
         push(1)
+        passReviewDelay()
         track(2)
         checkRunner.behavior = { cancelTask.execute(task, viewer); CheckResult(passed = false, reason = "취소했습니다.") }
         runNextTask.execute()
@@ -554,9 +827,15 @@ class AutoMergeTest(
         expect("HELD PR의 기준 브랜치") { pullRequests.read = { snapshot(it, baseBranch = "release") } }
         expect("HELD 기준 브랜치와 충돌") { pullRequests.read = { snapshot(it, conflicted = true) } }
         expect("WAITING 다른 검사") { pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) } }
+        expect("WAITING 다른 검사") { pullRequests.read = { snapshot(it, mergeability = Mergeability.UNSTABLE) } }
         expect("HELD 저장소의 보호 규칙") {
             jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
             pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) }
+        }
+        expect("HELD GitHub Actions 말고도") { pullRequests.read = { snapshot(it, mergeability = Mergeability.UNSTABLE) } }
+        expect("HELD 취소된 앞의 CI 실행이 남아") {
+            ciRuns.replaced += commit(1, 1)
+            pullRequests.read = { snapshot(it, mergeability = Mergeability.UNSTABLE) }
         }
         expect("HELD 사람이 남긴 의견이 있습니다: https://github.com/octo/x/pull/1#issuecomment-1") {
             comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이름이 어색하다", FakePullRequests.OPENED_AT)
@@ -641,6 +920,126 @@ class AutoMergeTest(
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
         sendReplies.execute()
         assertEquals(1, comments.written.count { "리뷰를 통과해 병합했다" in it })
+    }
+
+    @Test
+    @DisplayName("병합을 시키고 답을 받지 못한 PR은 다른 까닭으로 넘길 때도 처음 시킨 때부터 5분을 기다린다. 그사이 병합되면 서버가 한 것으로 적어 그 뒤의 CI를 본다")
+    fun waitsForSentMerge() {
+        val project: Project = turnOn()
+        // 바뀐 파일이 보호 경로가 됐다.
+        val protected: TaskId = openWithoutAnswer(project, 1)
+        save(project, paths = listOf("**"))
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(protected))
+        heads[1] = "merged"
+        track()
+        assertEquals("MERGED WATCHING", "${autoMerge(protected).substringBefore(' ')} ${after(protected)}")
+        save(project)
+        ciRuns.status = { CiStatus.PASSED }
+        jdbcClient.sql("update auto_merge set after_status = 'PASSED'").update()
+
+        // 다시 시켰더니 거절했다. 앞의 것이 병합하는 중이어서일 수 있다. 다시 시킬 때마다 새로 기다리지는 않는다.
+        val refused: TaskId = openWithoutAnswer(project, 2)
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(refused))
+        pass(minutes = 3)
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(refused))
+        pass(minutes = 3)
+        track()
+        assertEquals("HELD GitHub가 병합을 거절했습니다(Pull Request is not mergeable).", autoMerge(refused))
+    }
+
+    @Test
+    @DisplayName("병합의 답을 기다리는 5분 동안은 다시 기다릴 까닭이 생겨도 병합을 시킨 기록을 지우지 않고 기준 branch도 합치지 않는다. 5분이 지나면 이어 간다")
+    fun keepsSentMergeWhileWaiting() {
+        val project: Project = turnOn()
+        var mergeability: Mergeability = Mergeability.READY
+        pullRequests.read = { number -> snapshot(number, mergeability = mergeability) }
+        val changes: List<() -> Unit> = listOf(
+            { mergeability = Mergeability.UNKNOWN },
+            { pullRequests.merge = { MergeResult.Moved } },
+            { pullRequests.behind = { 1 } },
+        )
+        changes.forEachIndexed { index, change ->
+            val number: Int = index + 1
+            val task: TaskId = openWithoutAnswer(project, number)
+            change()
+            track(2)
+            assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+            heads[number] = "merged"
+            track()
+            assertEquals("$number MERGED WATCHING", "$number ${autoMerge(task).substringBefore(' ')} ${after(task)}")
+            jdbcClient.sql("update auto_merge set after_status = 'PASSED'").update()
+            mergeability = Mergeability.READY
+            pullRequests.behind = { 0 }
+        }
+        assertEquals(emptyList<String>(), pullRequests.updated)
+
+        val late: TaskId = openWithoutAnswer(project, 4)
+        pullRequests.behind = { 1 }
+        pass(minutes = 6)
+        track()
+        assertEquals("ACTIVE GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다.", autoMerge(late))
+        assertEquals(1, pullRequests.updated.size)
+    }
+
+    @Test
+    @DisplayName("병합을 시킨 commit이 아니거나 시킨 지 오래된 뒤에 병합됐으면 사람이 병합한 것이다. 그 뒤의 CI가 실패해도 되돌리지 않는다")
+    fun leavesMergeOfPerson() {
+        val project: Project = turnOn()
+        fun mergeByPerson(number: Int, version: Int, at: Instant) {
+            pullRequests.read = { if (it == number) PullRequestSnapshot(PullRequestState.MERGED, commit(it, version), FakePullRequests.OPENED_AT, at, at, mergeCommit = "person$it") else snapshot(it) }
+            track()
+        }
+        val changed: TaskId = openWithoutAnswer(project, 1)
+        mergeByPerson(1, version = 2, Instant.now())
+        val old: TaskId = openWithoutAnswer(project, 2)
+        mergeByPerson(2, version = 1, Instant.now().plusSeconds(7200))
+        sendReplies.execute()
+
+        assertEquals("MERGING null MERGING null", listOf(changed, old).joinToString(" ") { "${autoMerge(it).substringBefore(' ')} ${after(it)}" })
+        assertEquals(listOf("MERGED", "MERGED"), rows("select state from pull_request"))
+        assertEquals(emptyList<String>(), comments.written.filter { "리뷰를 통과해 병합했다" in it })
+    }
+
+    @Test
+    @DisplayName("껐다 켜고 새로 시킨 병합은 그때부터 5분을 기다린다. 30분 동안 답이 없으면 또 시키지 않고 넘기고 다른 PR에 차례를 준다")
+    fun givesUpUnansweredMerge() {
+        val project: Project = turnOn()
+        val task: TaskId = openWithoutAnswer(project, 1)
+        turnOffAutoMerge.execute(viewer, project.id)
+        pass(minutes = 1440)
+        turnOn(project)
+        track()
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+
+        val next: TaskId = open(project, issue = 2)
+        track()
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(next))
+        var sent = 0
+        pullRequests.merge = { number ->
+            if (number == 1) {
+                sent++
+                throw GitHubUnavailableException("끊겼다")
+            }
+            MergeResult.Merged(FakePullRequests.MERGE_COMMIT)
+        }
+        // 규칙을 바꾸지 않았어도 서버가 오래 멈춰 있었으면 새로 시킨 것이다.
+        pass(minutes = 1440)
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+        val sentBefore: Int = sent
+        pass(minutes = 31)
+        track()
+        // 또 시키고 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
+        assertEquals("$sentBefore HELD GitHub에 시킨 병합의 답을 오래 받지 못했습니다.", "$sent ${autoMerge(task)}")
+        runNextTask.execute()
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(next))
     }
 
     @Test
@@ -947,7 +1346,7 @@ class AutoMergeTest(
             checking to "UNKNOWN CI가 끝나기를 기다립니다.",
             candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.",
             behind to "CANDIDATE 기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다.",
-            broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다.",
+            broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.",
             draft to "HELD 초안(draft) PR입니다.",
             canceled to "HELD 작업을 취소해 사람이 볼 차례입니다.",
         )
@@ -1123,8 +1522,8 @@ class AutoMergeTest(
 
     private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
 
-    private fun save(project: Project, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
-        saveAutoMerge.execute(viewer, project.id, policy(paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
+    private fun save(project: Project, reviewer: String = REVIEWER, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer, paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
     }
 
     private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0) =
@@ -1135,6 +1534,18 @@ class AutoMergeTest(
 
     // 작업을 맡겨 PR까지 연다.
     private fun open(project: Project, issue: Int): TaskId = submit(project, issue).also { runNextTask.execute() }
+
+    // 리뷰를 통과한 PR의 병합을 시켰지만 답을 받지 못한다.
+    private fun openWithoutAnswer(project: Project, issue: Int): TaskId = open(project, issue).also {
+        track()
+        runNextTask.execute()
+        pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(it))
+    }
+
+    // 병합을 시킨 지 시간이 지난 것으로 한다.
+    private fun pass(minutes: Int) = jdbcClient.sql("update auto_merge set updated_at = updated_at - interval $minutes minute").update()
 
     // 리뷰를 맡은 agent의 답. 코드를 쓰는 agent는 늘 "고쳤다"고 한다.
     private fun answer(review: String) {
@@ -1148,9 +1559,23 @@ class AutoMergeTest(
     // 바뀐 CI와 commit은 처음 본 뒤 한 번 더 보아야 움직인다. 처음 읽은 때부터 2번 본다.
     private fun track(times: Int = 1) = repeat(times + 1) { trackPullRequests.execute() }
 
-    private fun push(number: Int) {
-        heads[number] = commit(number, 2)
+    // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간이 지난 것으로 한다.
+    private fun passReviewDelay() = jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+
+    // 서버가 기준 branch를 합쳤거나 고친 commit이 PR에 보인다.
+    private fun push(number: Int, version: Int = 2) {
+        heads[number] = commit(number, version)
         changedAt[number] = Instant.now()
+    }
+
+    // 사람이 댓글로 시켜 고친다.
+    private fun fixByRequest(number: Int, version: Int) {
+        comments.remarks += Remark("https://github.com/octo/x/pull/$number#issuecomment-$version", IssueAuthor("octo", "OWNER", 7), "/ade 고친다", Instant.now())
+        changedAt[number] = Instant.now()
+        track()
+        runNextTask.execute()
+        assertEquals("PUSHED", rows("select result from task_fix order by fix_number desc limit 1").single())
+        push(number, version)
     }
 
     private fun commit(number: Int, version: Int): String = "$number$version".padEnd(40, 'a')
@@ -1173,5 +1598,6 @@ class AutoMergeTest(
     companion object {
         private const val AUTHOR = "kotlin-backend"
         private const val REVIEWER = "reviewer"
+        private const val REVIEW_AGAIN = "WAITING 병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다."
     }
 }

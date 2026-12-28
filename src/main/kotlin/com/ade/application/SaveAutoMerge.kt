@@ -15,6 +15,7 @@ class SaveAutoMerge(
     private val projectAccess: ProjectAccess,
     private val autoMergeWriter: AutoMergeWriter,
 ) {
-    // policy의 version은 화면을 열 때의 것이다.
-    fun execute(viewer: Viewer, projectId: ProjectId, policy: AutoMergePolicy): AutoMergePolicy = autoMergeWriter.write(viewer, projectAccess.get(viewer, projectId), policy)
+    // policy의 version은 화면을 열 때의 것이다. 병합할 PR을 정하지 않은 요청이면 keepsGoalOnly로 지금의 값을 지킨다.
+    fun execute(viewer: Viewer, projectId: ProjectId, policy: AutoMergePolicy, keepsGoalOnly: Boolean = false): AutoMergePolicy =
+        autoMergeWriter.write(viewer, projectAccess.get(viewer, projectId), policy, keepsGoalOnly)
 }

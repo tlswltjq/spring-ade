@@ -92,7 +92,11 @@ class ProjectApiTest(
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
         assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"]}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
-        assertEquals("200 2", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
+        // 병합할 PR은 적었을 때만 바뀐다.
+        listOf(""","goalOnly":true""" to true, "" to true, ""","goalOnly":false""" to false, "" to false).forEachIndexed { index, (changes, expected) ->
+            assertEquals(expected, read(send(HttpMethod.PUT, url, """{"expectedVersion":${index + 1},"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":[]$changes}"""))["goalOnly"].asBoolean())
+        }
+        assertEquals("200 6", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
 
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
         assertEquals("""{"merged":0,"mergedByServer":0,"passedAfterMerge":0,"failedAfterMerge":0,"unknownAfterMerge":0,"held":[],"recent":[]}""", get("$url/results").contentAsString)

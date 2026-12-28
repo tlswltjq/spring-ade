@@ -50,6 +50,70 @@ class HttpCiRunsTest {
     }
 
     @Test
+    @DisplayName("같은 commit에서 같은 workflow가 다시 돌아 취소된 앞의 실행은 세지 않는다. 뒤의 것도 취소됐거나 건너뛰었거나, 다른 workflow면 센다")
+    fun ignoresReplacedRun() {
+        fun canceled(number: Int): String = run(1, number = number, conclusion = "cancelled", event = "push")
+
+        assertEquals(CiStatus.PASSED, status(canceled(4), run(1, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.RUNNING, status(canceled(4), run(1, number = 5, conclusion = null)))
+        assertEquals(CiStatus.FAILED, status(canceled(4), run(1, number = 5, conclusion = "failure")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "cancelled")))
+        assertEquals(CiStatus.STOPPED, status(canceled(6), run(1, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(2, number = 5, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "skipped"), run(2, conclusion = "success")))
+        assertEquals(CiStatus.STOPPED, status(canceled(4), run(1, number = 5, conclusion = "success", repo = "outsider/sample")))
+        // 승인을 기다리거나 시작하지 못한 것은 뒤의 실행이 대신하지 않는다.
+        assertEquals(CiStatus.STOPPED, status(run(1, number = 4, conclusion = "action_required", event = "push"), run(1, number = 5, conclusion = "success")))
+    }
+
+    @Test
+    @DisplayName("취소된 실행은 push와 pull_request끼리만 대신한다. 사람이 손으로 돌렸거나 정해 둔 시각에 돈 것은 하는 일이 다를 수 있다")
+    fun replacesOnlyBetweenPushAndPullRequest() {
+        fun replaced(canceled: String, later: String): CiStatus? =
+            status(run(1, number = 4, conclusion = "cancelled", event = canceled), run(1, number = 5, conclusion = "success", event = later))
+
+        assertEquals(CiStatus.PASSED, replaced("push", "pull_request"))
+        assertEquals(CiStatus.PASSED, replaced("pull_request", "push"))
+        listOf("workflow_dispatch", "schedule", "pull_request_target", "issue_comment").forEach {
+            assertEquals(CiStatus.STOPPED, replaced("pull_request", it), it)
+            assertEquals(CiStatus.STOPPED, replaced(it, "pull_request"), it)
+        }
+    }
+
+    @Test
+    @DisplayName("뒤의 실행이 대신한 취소된 실행이 남았는지 안다")
+    fun knowsReplacedRun() {
+        fun isLeft(vararg runs: String): Boolean = HttpCiRuns(serve(200, """{"workflow_runs":[${runs.joinToString()}]}"""), ResourceCredentials(emptyMap())).hasReplacedRun(SAMPLE, "c1")
+        val canceled: String = run(1, number = 4, conclusion = "cancelled", event = "push")
+
+        assertTrue(isLeft(canceled, run(1, number = 5, conclusion = "success")))
+        assertTrue(isLeft(canceled, run(1, number = 5, conclusion = "success", event = "push")))
+        // 다시 돌려 통과하면 그 자리가 바뀐다.
+        assertFalse(isLeft(run(1, number = 4, conclusion = "success", event = "push"), run(1, number = 5, conclusion = "success")))
+        assertFalse(isLeft(canceled, run(2, number = 5, conclusion = "success")))
+        assertFalse(isLeft())
+    }
+
+    // label을 붙일 때마다 도는 workflow는 if로 걸러 건너뛴다. 그 실행이 같은 commit에서 가장 뒤의 것이 된다.
+    @Test
+    @DisplayName("뒤의 실행이 건너뛰었으면 앞에서 정말 돈 것을 본다. 모두 건너뛰었으면 돌지 않은 것이다")
+    fun looksBehindSkippedRuns() {
+        listOf("skipped", "neutral").forEach { skipped ->
+            fun after(conclusion: String?): CiStatus? = status(run(1, number = 4, conclusion = conclusion), run(1, number = 5, conclusion = skipped), run(2, conclusion = "success"))
+            assertEquals(CiStatus.PASSED, after("success"))
+            assertEquals(CiStatus.RUNNING, after(null))
+            assertEquals(CiStatus.FAILED, after("failure"))
+            assertEquals(CiStatus.STOPPED, after("cancelled"))
+            assertEquals(CiStatus.STOPPED, after("action_required"))
+            assertEquals(CiStatus.PASSED, after(skipped))
+        }
+        assertNull(status(run(1, number = 4, conclusion = "skipped"), run(1, number = 5, conclusion = "skipped")))
+        // 앞의 것이 취소됐어도 다시 돌아 통과한 뒤에 건너뛴 것이면 막지 않는다.
+        assertEquals(CiStatus.PASSED, status(run(1, number = 3, conclusion = "cancelled"), run(1, number = 4, conclusion = "success"), run(1, number = 5, conclusion = "skipped")))
+        assertEquals(CiStatus.PASSED, status(run(1, number = 3, conclusion = "cancelled", event = "push"), run(1, number = 4, conclusion = "success"), run(1, number = 5, conclusion = "skipped")))
+    }
+
+    @Test
     @DisplayName("기준 branch의 CI는 push로 돈 것만 본다. 예약이나 댓글로 돈 것이 실패해도 상관없다")
     fun readsPushRuns() {
         val queries: MutableList<String> = mutableListOf()
@@ -58,7 +122,18 @@ class HttpCiRunsTest {
             200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
         }
         assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "release/1&2", "c1"))
-        assertEquals("per_page=100&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+        assertEquals("per_page=100&page=1&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+    }
+
+    @Test
+    @DisplayName("한 commit의 실행이 한 쪽을 넘으면 다음 쪽까지 본다. 뒤에 건너뛴 것이 많아도 앞의 실패를 놓치지 않는다")
+    fun readsEveryRunOfCommit() {
+        val pages: List<List<String>> = listOf((2..101).map { run(1, number = it, conclusion = "skipped") }, listOf(run(1, number = 1, conclusion = "failure"), run(2, conclusion = "success")))
+        val api: GitHubApi = serve { address ->
+            val page: Int = checkNotNull(Regex("""[?&]page=(\d+)""").find("?${address.rawQuery}")?.groupValues?.get(1)?.toInt()) { address.rawQuery }
+            200 to """{"workflow_runs":[${pages[page - 1].joinToString()}]}"""
+        }
+        assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readStatus(SAMPLE, "c1"))
     }
 
     @Test
@@ -112,6 +187,10 @@ class HttpCiRunsTest {
         assertFalse(recovered(listOf(push(1, 5, "cancelled")), listOf(push(1, 4, "success"))))
         assertFalse(recovered(emptyList(), emptyList()))
         assertFalse(recovered(listOf(push(1, 5, "skipped")), emptyList()))
+        // 건너뛴 것이 앞의 실패를 가리지 않는다.
+        val hidden: List<String> = listOf(push(1, 5, "failure"), push(1, 6, "skipped"), push(2, 6, "success"))
+        assertFalse(recovered(hidden, emptyList()))
+        assertTrue(recovered(hidden, listOf(push(1, 7, "success"))))
     }
 
     @Test
@@ -194,7 +273,7 @@ class HttpCiRunsTest {
         }
 
         assertEquals(listOf("release"), HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedPushJobs(SAMPLE, "main", "c1").map { it.name })
-        assertEquals("runs?per_page=100&head_sha=c1&event=push&branch=main", paths.first())
+        assertEquals("runs?per_page=100&page=1&head_sha=c1&event=push&branch=main", paths.first())
     }
 
     @Test

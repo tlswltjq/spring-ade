@@ -18,8 +18,14 @@ class GoalAutoMerge(
     fun prepare(viewer: Viewer, project: Project): Boolean = try {
         autoMergeWriter.turnOnForGoals(viewer, project).enabled
     } catch (e: SettingsRejectedException) {
-        // 리뷰를 맡을 에이전트를 만들 수 없다. Goal은 할 수 있고, PR은 사람이 병합한다.
-        log.info("Goal의 PR을 스스로 병합하지 않는다: project={}, {}", project.id.value, e.reason)
-        false
+        withoutReviewer(project, e.reason)
+    } catch (e: AgentRejectedException) {
+        withoutReviewer(project, e.rejection.name)
+    }
+
+    // 리뷰를 맡을 에이전트를 만들 수 없다. Goal은 할 수 있고, PR은 사람이 병합한다.
+    private fun withoutReviewer(project: Project, reason: String): Boolean {
+        log.info("Goal의 PR을 스스로 병합하지 않는다: project={}, {}", project.id.value, reason)
+        return false
     }
 }

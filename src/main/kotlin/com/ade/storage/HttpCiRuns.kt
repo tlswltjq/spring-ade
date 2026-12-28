@@ -23,7 +23,22 @@ class HttpCiRuns(
 ) : CiRuns {
     private val logClient: RestClient = anonymousRestClient()
 
-    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = statusOf(findRuns(gitHubApi.open(repository), commit))
+    override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? {
+        val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit)
+        return statusOf(runs.filterNot { isReplaced(it, runs) })
+    }
+
+    override fun hasReplacedRun(repository: RepositoryRef, commit: String): Boolean {
+        // 같은 event로 다시 돌아 취소된 것도 GitHub에는 남는다. findRuns는 그것을 이미 뺐다.
+        val runs: List<RunJson> = readAllRuns(gitHubApi.open(repository), "head_sha=$commit")
+        return runs.any { isReplaced(it, runs) }
+    }
+
+    // push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두면(concurrency) 같은 commit에 취소된 것이 남는다. 뒤의 실행이 그것을 대신한다.
+    // 뒤의 것이 건너뛰었으면 대신한 것이 아니다. 손으로 돌렸거나 정해 둔 시각에 돈 것은 하는 일이 다를 수 있어 대신하지 않는다.
+    // 승인을 기다리는 것은 사람이 아직 정하지 않은 것이라 그대로 센다.
+    private fun isReplaced(run: RunJson, runs: List<RunJson>): Boolean = run.conclusion == "cancelled" &&
+        runs.any { it.workflowId == run.workflowId && (it.event == run.event || (it.event in REPLACEABLE && run.event in REPLACEABLE)) && it.runNumber > run.runNumber && it.conclusion !in SKIPPED }
 
     override fun readPushStatus(repository: RepositoryRef, branch: String, commit: String): CiStatus? {
         val runs: List<RunJson> = findRuns(gitHubApi.open(repository), commit, PUSHED, branch)
@@ -84,13 +99,29 @@ class HttpCiRuns(
 
     // 공개 저장소에서는 누구나 fork에서 같은 commit으로 PR을 열 수 있고, 그 PR의 실행도 같은 commit으로 나온다. PR의 제목과 본문이 로그에 찍히기도 하므로 보지 않는다.
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
+    // 마지막 것이 건너뛰었으면 앞에서 정말 돈 것을 본다. 예: label을 붙여 다시 돌았지만 if로 걸렀다. 그것이 앞의 실패나 취소를 가리지 않는다.
     private fun findRuns(gitHub: RepositoryApi, commit: String, filter: String = "", vararg values: String): List<RunJson> =
-        readRuns(gitHub, "head_sha=$commit$filter", *values)
-            .groupBy { it.workflowId to it.event }.values.map { runs -> runs.maxBy { it.runNumber } }
+        readAllRuns(gitHub, "head_sha=$commit$filter", *values)
+            .groupBy { it.workflowId to it.event }.values.map { runs -> runs.filter { it.conclusion !in SKIPPED }.ifEmpty { runs }.maxBy { it.runNumber } }
 
-    private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> =
-        gitHub.get("/actions/runs?per_page=$PAGE_SIZE&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
-            .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
+    // 뒤에 건너뛴 것이 많이 쌓여도 앞의 실패를 놓치지 않게 끝까지 읽는다. GitHub는 조건을 붙이면 1,000개까지만 준다.
+    private fun readAllRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> {
+        val found: MutableList<RunJson> = mutableListOf()
+        for (page: Int in 1..MAX_RUN_PAGES) {
+            val runs: List<RunJson> = readPage(gitHub, page, filter, *values)
+            found += runs
+            if (runs.size < PAGE_SIZE) break
+        }
+        return found.filter { it.isFrom(gitHub) }
+    }
+
+    // 새 것부터 한 쪽만 읽는다.
+    private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> = readPage(gitHub, page = 1, filter, *values).filter { it.isFrom(gitHub) }
+
+    private fun readPage(gitHub: RepositoryApi, page: Int, filter: String, vararg values: String): List<RunJson> =
+        gitHub.get("/actions/runs?per_page=$PAGE_SIZE&page=$page&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
+
+    private fun RunJson.isFrom(gitHub: RepositoryApi): Boolean = headRepository?.fullName.equals(gitHub.name, ignoreCase = true)
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
     private fun readLog(gitHub: RepositoryApi, jobId: Long): String? {
@@ -159,13 +190,18 @@ class HttpCiRuns(
         // workflow 파일이 잘못돼 시작하지 못한 것도 통과한 것이 아니다. 로그가 없어 고칠 것(FAILURES)으로는 세지 않는다.
         private val BROKEN: Set<String?> = FAILURES + "startup_failure"
         private val NO_LOG: Set<Int> = setOf(404, 410)
-        private val SUCCESSES: Set<String?> = setOf("success", "neutral", "skipped")
+        private val SKIPPED: Set<String?> = setOf("neutral", "skipped")
+        private val SUCCESSES: Set<String?> = SKIPPED + "success"
+
+        // 취소됐을 때 서로 대신할 수 있는 event.
+        private val REPLACEABLE: Set<String> = setOf("push", "pull_request")
 
         // 줄 앞의 시각과 색을 바꾸는 글자.
         private val NOISE = Regex("""^\uFEFF?\d{4}-\d{2}-\d{2}T[\d:.]+Z |\u001B\[[\d;]*[A-Za-z]""")
         private const val ERROR = "##[error]"
 
         private const val PAGE_SIZE = 100
+        private const val MAX_RUN_PAGES = 10
         private const val PUSHED = "&event=push&branch={branch}"
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.
