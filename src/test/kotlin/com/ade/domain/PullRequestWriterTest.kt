@@ -59,7 +59,8 @@ class PullRequestWriterTest {
     fun writesSafeTitle() {
         assertEquals("#7 다시 고친다 (이슈 #12)", writer.title(task(), "Fixes #7 다시 고친다"))
         assertEquals("Login quick fix (이슈 #12)", writer.title(task(), "Login quick fix"))
-        assertFalse("[skip ci]" in writer.title(task(), "[skip ci] 문서를 고친다"))
+        listOf("[skip ci]", "[skip  ci]", "[skip\nci]", "[skip\u00A0ci]").forEach { assertFalse("[skip ci]" in writer.title(task(), "$it 문서를 고친다"), it) }
+        assertEquals("가 나 (이슈 #12)", writer.title(task(), "\u3000가\u0000나 "))
         assertFalse("@T" in writer.title(task(), "`@Transactional`을 옮긴다"))
     }
 

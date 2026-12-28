@@ -327,11 +327,11 @@ class EndToEndTest(
         gitHub.changes[task["pullRequest"]["number"].asInt()] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
     }
 
-    // 접수하고 끝난 상태가 될 때까지 조회한다.
     // commit의 제목과 쓴 사람. 첫 commit의 제목은 번호만 남긴다. 이슈의 제목은 따로 읽어, 그 전에 push하면 없다.
     private fun subjects(vararg range: String): List<String> =
         git.run(origin, "log", "--format=%s|%an", *range).trim().lines().map { it.replace(Regex("""^(?:제목 \(이슈 #(\d+)\)|이슈 #(\d+) 작업)"""), "이슈 #$1$2") }
 
+    // 접수하고 끝난 상태가 될 때까지 조회한다.
     private fun runToEnd(issue: Int): JsonNode = waitFor("/tasks/${submit(issue)["id"].asString()}", ENDED)
 
     private fun submit(issue: Int): JsonNode = post("/tasks", """{"repo":"octo/sample","issue":$issue}""")

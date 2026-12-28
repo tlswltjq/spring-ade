@@ -9,8 +9,10 @@ class PullRequestWriter {
     // issueTitle은 아직 읽지 않았으면 없다.
     fun title(task: Task, issueTitle: String?): String {
         val scope: String = task.scope?.let { " $it" }.orEmpty()
+        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
+        val line: String = issueTitle.orEmpty().replace(BLANKS, " ")
         // commit 메시지에서는 code 안의 것도 사용자를 부른다.
-        val subject: String = MENTION.replace(removeClosingKeywords(allowCi(issueTitle.orEmpty())), "@$ZERO_WIDTH_SPACE").replace(BLANKS, " ").trim()
+        val subject: String = MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim()
         // 번호 앞에 "이슈"를 적는다. 제목이 "fix"로 끝나도 이슈를 닫는 말이 되지 않는다.
         return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "${subject.shorten(MAX_TITLE_LENGTH)} (이슈 #${task.issueNumber}$scope)"
     }
@@ -367,7 +369,8 @@ class PullRequestWriter {
 
         // GitHub의 목록에서 한 줄에 보일 만큼. PR의 제목은 256자까지다.
         private const val MAX_TITLE_LENGTH = 100
-        private val BLANKS = Regex("\\s+")
+        // 특수한 빈칸과 제어 문자도 센다. git은 NUL이 든 메시지를 받지 않는다.
+        private val BLANKS = Regex("[\\s\\p{Z}\\p{Cc}]+")
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'
