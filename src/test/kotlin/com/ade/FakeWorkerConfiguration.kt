@@ -343,6 +343,10 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
     @Volatile
     lateinit var onCurrentTime: () -> Unit
 
+    // PR의 댓글을 읽을 때 함께 할 일.
+    @Volatile
+    lateinit var onRead: () -> Unit
+
     init {
         reset()
     }
@@ -356,9 +360,13 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         broken.clear()
         afterWrite = {}
         onCurrentTime = {}
+        onRead = {}
     }
 
-    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = remarks.toList().also { reads.incrementAndGet() }
+    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = remarks.toList().also {
+        reads.incrementAndGet()
+        onRead()
+    }
 
     override fun findSince(repository: RepositoryRef, since: Instant): List<PostedComment> {
         check(repository.name !in broken) { "읽지 못했다" }

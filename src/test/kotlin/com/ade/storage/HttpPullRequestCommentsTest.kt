@@ -1,11 +1,14 @@
 package com.ade.storage
 
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Remark
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -13,6 +16,10 @@ import org.junit.jupiter.api.Test
 class HttpPullRequestCommentsTest {
     // 주소마다 돌려줄 목록. 없으면 빈 목록이다.
     private val answers: MutableMap<String, List<String>> = ConcurrentHashMap()
+
+    // 본문을 보내다가 연결이 끊긴다.
+    @Volatile
+    private var isCut = false
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val comments = HttpPullRequestComments(testGitHubApi("http://127.0.0.1:${server.address.port}"))
 
@@ -22,6 +29,11 @@ class HttpPullRequestCommentsTest {
             val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
             val body: String = answers[exchange.requestURI.path].orEmpty().drop((page - 1) * 100).take(100).joinToString(",", "[", "]")
             exchange.responseHeaders.add("Content-Type", "application/json")
+            if (isCut) {
+                exchange.sendResponseHeaders(200, 1000)
+                exchange.responseBody.write(body.toByteArray())
+                throw IOException("끊겼다")
+            }
             exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
@@ -50,6 +62,15 @@ class HttpPullRequestCommentsTest {
         )
         assertEquals("ghost false null", found[3].author.let { "${it.login} ${it.trusted} ${it.id}" })
         assertEquals(7, found.first { it.url == "r1" }.author.id)
+    }
+
+    @Test
+    @DisplayName("본문을 받다가 끊기거나 닿지 않으면 기다리면 풀리는 것으로 알린다")
+    fun distinguishesOutage() {
+        isCut = true
+        assertThrows(GitHubUnavailableException::class.java) { comments.findAll(SAMPLE, 3) }
+        server.stop(0)
+        assertThrows(GitHubUnavailableException::class.java) { comments.findAll(SAMPLE, 3) }
     }
 
     private fun comment(url: String, body: String, time: String): String =

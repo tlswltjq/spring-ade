@@ -19,7 +19,10 @@ class HttpPullRequestComments(
     private val gitHub: GitHubApi,
 ) : PullRequestComments {
 
-    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> {
+    // agent를 준비하면서도 읽는다. 잠깐 끊긴 것이면 실패로 치지 않고 기다렸다가 다시 하게 한다(OutageWaiter).
+    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = callGitHub { read(repository, number) }
+
+    private fun read(repository: RepositoryRef, number: Int): List<Remark> {
         val rest: RestClient = gitHub.open(repository).rest
         // review를 먼저 읽는다. 그사이 제출한 review의 줄 댓글은 짝이 없어 빠지고, 다음에 함께 읽는다.
         val reviews: List<ReviewJson> = rest.getAll("/pulls/$number/reviews", object : ParameterizedTypeReference<List<ReviewJson>>() {}).filter { it.submittedAt != null }

@@ -1,10 +1,12 @@
 package com.ade.application
 
+import com.ade.FakePullRequests
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
+import com.ade.domain.MergeResult
 import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.ProjectMover
@@ -125,6 +127,82 @@ class OutsideDecisionTest(
         track(2)
         assertEquals("MERGED null", state(task))
         assertEquals(1, rows("select id from inquiry").size)
+    }
+
+    @Test
+    @DisplayName("PR을 다시 보는 사이에 화면에서 답해도 다음에 볼 때 그 답을 따른다")
+    fun answersWhileLooking() {
+        turnOn()
+        val files: List<ChangedFile> = listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a"))
+        pullRequests.files = { files }
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        // 질문을 읽은 뒤, 본 것을 저장하기 전이다.
+        pullRequests.files = {
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            files
+        }
+        change(12) { it }
+        trackPullRequests.execute()
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        pullRequests.files = { files }
+        track()
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("고칠 것이 있어 돌려보내는 사이에 화면에서 답해도 그 답을 잃지 않는다. 다시 리뷰해 통과하면 또 묻지 않는다")
+    fun answersWhileReturning() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        review("src/Name.kt:3 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        runNextTask.execute()
+        // 질문을 읽은 뒤, 본 것을 저장하기 전이다.
+        comments.onRead = { answerInquiry.execute(asked, InquiryChoice.Option(1), viewer) }
+        trackPullRequests.execute()
+        comments.onRead = {}
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        track(2)
+        assertEquals("RETURNED ${asked.value}", rows("select concat_ws(' ', status, inquiry_id) from auto_merge").single())
+
+        pass()
+        say("/ade 고칠 것이 아닙니다", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertEquals("MERGED null", state(task))
+        assertEquals(1, rows("select id from inquiry").size)
+    }
+
+    @Test
+    @DisplayName("GitHub가 병합을 거절하는 사이에 답해도 병합하는 중으로 남지 않는다")
+    fun answersWhileRefused() {
+        val project: Project = turnOn()
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        val task: TaskId = open(12)
+        trackPullRequests.execute()
+        sendReplies.execute()
+        assertTrue("곧 병합" in state(task), state(task))
+        // 묻게 했다가 되돌린다. 이미 알린 것이 있어 질문이 열린 채로 병합을 시킨다.
+        saveAutoMerge.execute(viewer, project.id, policy.copy(protectedPaths = listOf("src")))
+        trackPullRequests.execute()
+        val asked: InquiryId = question()
+        saveAutoMerge.execute(viewer, project.id, policy.copy(version = getAutoMerge.execute(viewer, project.id).version))
+        pullRequests.merge = {
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            MergeResult.Refused("Base branch was modified")
+        }
+        trackPullRequests.execute()
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        assertEquals("WAITING", state(task).substringBefore(' '))
+        pullRequests.merge = { MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        track()
+        assertEquals("MERGED null", state(task))
     }
 
     @Test

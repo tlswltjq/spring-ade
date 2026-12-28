@@ -307,8 +307,8 @@ open class FakeRepository(
     // "/pulls/번호/무엇"의 PR의 branch.
     private fun branchOf(exchange: HttpExchange): String = pullRequests[exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt() - 1]["head"].asString()
 
-    // 보낸 commit이 지금의 마지막 commit일 때만 병합한다.
-    private fun merge(exchange: HttpExchange) {
+    // 보낸 commit이 지금의 마지막 commit일 때만 병합한다. 견주고 병합하는 사이에 commit이 더해지지 않게, 더하는 쪽도 이 저장소를 잠근다.
+    private fun merge(exchange: HttpExchange) = synchronized(this) {
         val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
         val request: JsonNode = json.readTree(exchange.requestBody)
         val branch: String = pullRequests[number - 1]["head"].asString()
@@ -333,11 +333,11 @@ open class FakeRepository(
         read(exchange)
     }
 
-    private fun updateBranch(exchange: HttpExchange) {
+    private fun updateBranch(exchange: HttpExchange) = synchronized(this) {
         val number: Int = exchange.requestURI.path.substringBeforeLast('/').substringAfterLast('/').toInt()
         val request: JsonNode = json.readTree(exchange.requestBody)
         val branch: String = pullRequests[number - 1]["head"].asString()
-        if (request["expected_head_sha"].asString() != headOf(branch)) return exchange.answer(422, mapOf("message" to "expected head sha didn't match current head ref."))
+        if (request["expected_head_sha"].asString() != headOf(branch)) return@synchronized exchange.answer(422, mapOf("message" to "expected head sha didn't match current head ref."))
         updates += "$number $request"
         onUpdate(branch)
         exchange.answer(202, mapOf("message" to "Updating pull request branch.", "url" to "$webUrl/$name/pull/$number"))
@@ -389,10 +389,11 @@ open class FakeRepository(
     private fun lastChange(number: Int, change: Map<String, String>): Instant =
         (listOf(updatedAt.getValue(number)) + listOfNotNull(change["merged_at"], change["closed_at"]).map { Instant.parse(it) }).max()
 
-    // GitHub의 시각은 초 단위다.
-    fun comment(number: Int, body: String) {
+    // GitHub의 시각은 초 단위다. 사람과 bot이 함께 써도 누가 쓴 것인지 바뀌지 않게, 자리를 정하면서 적는다.
+    fun comment(number: Int, body: String, isByBot: Boolean = false) {
         comments.compute(number) { _, before ->
             times["$number-${before.orEmpty().size}"] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            if (isByBot) botComments += "$number-${before.orEmpty().size}"
             before.orEmpty() + body
         }
         updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
@@ -420,8 +421,7 @@ open class FakeRepository(
     // PR의 댓글을 쓴 때는 차례대로 1초씩 늘어난다.
     private fun comments(exchange: HttpExchange, number: Int) {
         if (exchange.requestMethod == "POST") {
-            if (bot != null) botComments += "$number-${comments[number].orEmpty().size}"
-            comment(number, json.readTree(exchange.requestBody)["body"].asString())
+            comment(number, json.readTree(exchange.requestBody)["body"].asString(), isByBot = bot != null)
             return if (afterComment()) exchange.answer(201, emptyMap<String, Any>()) else exchange.close()
         }
         val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
