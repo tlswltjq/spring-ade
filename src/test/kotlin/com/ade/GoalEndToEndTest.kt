@@ -112,6 +112,8 @@ class GoalEndToEndTest(
         assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') })
         assertEquals("2", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103) }
+        waitUntil("끝난 것을 알리지 않았다") { repository.comments[101].orEmpty().any { "**목표가 끝났다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
+        assertEquals(1, repository.comments[101].orEmpty().size)
         assertTrue("목표: #101" in repository.issues.getValue(102) && "## 완료 조건" in repository.issues.getValue(102), repository.issues.getValue(102))
     }
 

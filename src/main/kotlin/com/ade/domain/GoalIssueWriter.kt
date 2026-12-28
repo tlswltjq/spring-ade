@@ -1,6 +1,9 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Duration
 import org.springframework.stereotype.Component
 
 // Goal과 나눈 이슈를 GitHub에 만들 때의 제목과 본문을 쓴다. 지시와 agent의 글은 사람을 부르거나, 다른 이슈를 닫거나, 서버의 표시로 읽히지 않게 고친다.
@@ -28,6 +31,37 @@ class GoalIssueWriter(
         "---",
         "ADE가 만든 이슈다. 작업에는 서버에 적어 둔 글을 쓰므로 이 본문을 고쳐도 반영되지 않는다. 바꾸거나 더할 것은 댓글로 적는다. 운영자의 댓글만 읽는다.",
     ).joinToString("\n\n")
+
+    // 끝난 Goal의 이슈에 다는 댓글. isRunning이면 아직 도는 작업이 있어 비용은 쓸 수 있는 만큼 센 것이다. remark는 확인하지 못한 것처럼 사람이 알아야 할 말이고, mentions는 GitHub가 알려 줄 사람의 이름이다. 없는 것은 적지 않는다.
+    // agent가 쓴 요구 사항은 맨 뒤에 둔다.
+    fun finished(goal: Goal, pullRequests: List<GoalPullRequest>, spentUsd: BigDecimal, isRunning: Boolean, remark: String?, mentions: List<String>): String {
+        val (byServer: List<GoalPullRequest>, byPerson: List<GoalPullRequest>) = pullRequests.filter { it.isMerged }.partition { it.isMergedByServer }
+        val merged: List<GoalPullRequest> = byServer + byPerson
+        val whoMerged: String = listOfNotNull("ADE가 ${byServer.size}개".takeIf { byServer.isNotEmpty() }, "사람이 ${byPerson.size}개".takeIf { byPerson.isNotEmpty() }).joinToString(", ")
+        val cost: BigDecimal = spentUsd.setScale(2, RoundingMode.HALF_UP)
+        return listOfNotNull(
+            "${pullRequestWriter.mention(mentions)}**목표가 끝났다.**${remark?.let { " $it" }.orEmpty()}",
+            listOfNotNull(
+                "- 병합한 PR: ${numbersOf(merged)} ($whoMerged)".takeIf { merged.isNotEmpty() },
+                pullRequests.filter { it.isMerging }.ifEmpty { null }?.let { "- 병합하는 중인 PR: ${numbersOf(it)}" },
+                pullRequests.filter { it.isOpen }.ifEmpty { null }?.let { "- 병합하지 않고 열려 있는 PR: ${numbersOf(it)}" },
+                pullRequests.filter { it.isClosed }.ifEmpty { null }?.let { "- 병합하지 않고 닫은 PR: ${numbersOf(it)}" },
+                goal.endedAt?.let { "- 걸린 시간: ${describe(Duration.between(goal.createdAt, it))}" },
+                "- 예상 비용: ${if (isRunning) "최대 " else ""}약 ${cost}달러 (추정)".takeIf { cost.signum() > 0 },
+            ).joinToString("\n"),
+            goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 채웠다고 본 요구 사항:\n\n") { "- ${inOneLine(it)}" },
+        ).joinToString("\n\n")
+    }
+
+    // code의 표시를 떼면 "`<h1>`"이 태그가 되어 사라지거나 뒤의 글을 바꾼다. 모두 글자로 보이게 한다.
+    private fun inOneLine(text: String): String = pullRequestWriter.inOneLine(text.visibleText()).replace("<", "&lt;").replace("~~~", "~$ZERO_WIDTH_SPACE~~")
+
+    private fun numbersOf(pullRequests: List<GoalPullRequest>): String = pullRequests.map { it.number }.sorted().joinToString(", ") { "#$it" }
+
+    // 큰 단위 둘까지만 적는다. 예: 3시간 20분, 2일 5시간
+    private fun describe(duration: Duration): String =
+        listOf("${duration.toDays()}일", "${duration.toHoursPart()}시간", "${duration.toMinutesPart()}분")
+            .dropWhile { it.startsWith("0") }.take(2).filterNot { it.startsWith("0") }.joinToString(" ").ifEmpty { "1분 미만" }
 
     // 화면에 보이지 않는다. 이미 만들었는지 이것으로 찾는다.
     fun markOf(goal: Goal): String = markOf(goal.id.value)

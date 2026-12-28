@@ -148,7 +148,7 @@ class PullRequestWriter {
     // mentions는 GitHub가 알려 줄 사람의 이름이다.
     fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList()): String = buildString {
         val label: String = inquiry.id.label
-        if (mentions.isNotEmpty()) append(mentions.joinToString(" ", postfix = " ") { "@$it" })
+        append(mention(mentions))
         append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
@@ -156,6 +156,9 @@ class PullRequestWriter {
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
+
+    // 댓글의 맨 앞에서 이름을 부른다. 부를 사람이 없으면 빈 글이다.
+    fun mention(names: List<String>): String = if (names.isEmpty()) "" else names.joinToString(" ", postfix = " ") { "@$it" }
 
     // agent에게 넘길 때도 쓴다.
     fun inquiryText(content: InquiryContent): String = buildString {
@@ -315,8 +318,8 @@ class PullRequestWriter {
         if (!usage.complete) appendLine("- 일부 값이 빠져 실제 토큰은 더 많을 수 있다")
     }
 
-    // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다.
-    private fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
+    // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다. 끝난 Goal의 요구 사항(GoalIssueWriter)에도 쓴다.
+    fun inOneLine(text: String): String = quote(text.replace(Regex("[`*\\s]+"), " ").trim())
 
     // agent나 사람이 쓴 글이 사용자를 부르거나, 이슈를 닫거나, CI를 건너뛰게 하지 않도록 고친다. 너무 길면 자른다. Goal의 이슈(GoalIssueWriter)에도 쓴다.
     fun quote(response: String?, limit: Int = MAX_RESPONSE_LENGTH): String {
