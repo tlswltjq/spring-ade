@@ -18,8 +18,8 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
-// 실제 docker 명령을 가짜 Docker에 연결한다. container는 띄우지 않는다.
-@Tag("db")
+// 실제 docker 명령을 가짜 Docker에 연결한다. container는 띄우지 않는다. docker 명령이 없는 곳(ADE의 검증 container)에서는 돌 수 없어 container 테스트에 넣는다.
+@Tag("container")
 class AgentContainerTest(
     @param:TempDir private val temp: Path,
 ) {

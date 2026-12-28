@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.dao.PessimisticLockingFailureException
 import org.testcontainers.mysql.MySQLContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -89,7 +90,12 @@ class GoalEndToEndTest(
         restart()
         assertEquals(2, repository.createdIssues.size)
         waitUntil("만든 이슈를 찾지 못했다") {
-            mysql.execInContainer("mysql", "--user=${mysql.username}", "--password=${mysql.password}", mysql.databaseName, "--execute=update goal_issue set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at > now(6) - interval 2 minute")
+            // 서버가 같은 줄을 고치고 있으면 교착으로 실패할 수 있다. 다음 번에 다시 한다.
+            try {
+                mysql.openClient().sql("update goal_issue set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at > now(6) - interval 2 minute").update()
+            } catch (e: PessimisticLockingFailureException) {
+                return@waitUntil false
+            }
             repository.createdIssues.size == 3
         }
 
@@ -218,8 +224,8 @@ class GoalEndToEndTest(
         assertTrue(6 !in repository.closedIssues)
     }
 
-    private fun query(sql: String): List<String> =
-        mysql.execInContainer("mysql", "--user=${mysql.username}", "--password=${mysql.password}", "--default-character-set=utf8mb4", "--batch", "--skip-column-names", mysql.databaseName, "--execute=$sql").stdout.lines().filter { it.isNotBlank() }
+    // 칸 하나를 읽는다. 값이 없는 줄도 센다.
+    private fun query(sql: String): List<String> = mysql.openClient().sql(sql).query(String::class.java).list().map { it ?: "NULL" }
 
     private fun start() {
         val settings: Map<String, String> = mapOf(
