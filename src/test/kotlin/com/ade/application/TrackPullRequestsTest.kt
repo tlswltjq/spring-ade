@@ -1,5 +1,6 @@
 package com.ade.application
 
+import com.ade.FakeCiRuns
 import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.MySqlTestConfiguration
@@ -38,6 +39,7 @@ class TrackPullRequestsTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val pullRequests: FakePullRequests,
+    @param:Autowired private val ciRuns: FakeCiRuns,
     @param:Autowired private val registry: MeterRegistry,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val pullRequestRepository: PullRequestRepository,
@@ -47,6 +49,8 @@ class TrackPullRequestsTest(
     fun clean() {
         listOf("task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         pullRequests.reset()
+        // 앞에 돈 테스트가 CI를 실패로 두었으면 열린 PR을 고치기 시작한다.
+        ciRuns.reset()
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
 
