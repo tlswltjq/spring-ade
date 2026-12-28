@@ -25,6 +25,7 @@ import com.ade.domain.GoalId
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalLimits
+import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalPlannerRegistrar
 import com.ade.domain.GoalReviser
@@ -447,6 +448,27 @@ class GoalPlanTest(
         runNextTask.execute()
         with(round(goal)) { assertTrue(outcome == null && closedAt != null) }
         assertTrue(read(goal).revisingSince != null && goalRepository.findInstructions(goal.id).single().isPending)
+        assertEquals(goal.limits.rounds, read(goal).limits.rounds)
+
+        // 바뀐 지시가 없으면 버린 바퀴를 횟수에서 빼지 않는다. 있으면 다음 바퀴를 시작할 때 는다.
+        val other: Goal = goal(project, round = 2, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(other, number = 1, issueNumber = 111)
+        plan(other)
+        answer("""{"summary": "있다", "outcome": "DONE", "findings": [{"requirement": 1, "met": true, "evidence": ["README.md"]}], "stop": [{"issue": 1, "reason": "이미 있다"}]}""") {
+            val merged: String = testProjects.insertTask(project, "PR_OPENED", issue = 111)
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, conflicted, person_commits, opened_at, ended_at) values (?, 8, 'MERGED', false, 0, now(6), now(6))").param(merged).update()
+        }
+        runNextTask.execute()
+        with(round(other)) { assertTrue(outcome == null && closedAt != null) }
+        assertEquals(other.limits.rounds + 1, read(other).limits.rounds)
+    }
+
+    @Test
+    @DisplayName("멈추라는 말만 알아본다. 말이 이어지면 지시다")
+    fun recognizesStop() {
+        val stops: List<String> = listOf("중지", "중지해 주세요", "중지 해줘", "이제 그만", "목표를 멈춰 줘", "작업 중지", "중지하십시오", "멈춰라", "종료", "Stop.", "cancel")
+        val instructions: List<String> = listOf("중지 버튼을 고친다", "멈춤 버튼", "취소하면 이유를 묻는다", "그만큼만 한다", "종료 화면", "")
+        assertEquals(stops, (stops + instructions).filter { GoalObstacle.isStopCommand(it) })
     }
 
     @Test

@@ -30,30 +30,30 @@ class GoalWithdrawer(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    // 한 이슈에 작업이 여럿일 수 있다(별도 작업). 모두 본다. 여러 번 불러도 된다.
-    fun withdraw(goal: Goal, repository: RepositoryRef, issue: GoalIssue): Withdrawal {
+    // 한 이슈에 작업이 여럿일 수 있다(별도 작업). 모두 본다. 여러 번 불러도 된다. since보다 먼저 병합한 것은 MERGED로 보지 않는다.
+    fun withdraw(goal: Goal, repository: RepositoryRef, issue: GoalIssue, since: Instant): Withdrawal {
         val tasks: List<Task> = issue.issue.number?.let { taskRepository.findAll(repository, it) }.orEmpty().filter { it.kind == TaskKind.CHANGE && (it.goalId == goal.id || it.id == issue.taskId) }
-        val results: List<Withdrawal> = tasks.map { withdrawSafely(repository, issue, it.id) }
+        val results: List<Withdrawal> = tasks.map { withdrawSafely(repository, issue, it.id, since) }
         return listOf(Withdrawal.PENDING, Withdrawal.MERGED).find { it in results } ?: Withdrawal.CLOSED
     }
 
     // 하나를 닫지 못해도 나머지는 닫는다.
-    private fun withdrawSafely(repository: RepositoryRef, issue: GoalIssue, id: TaskId): Withdrawal = try {
-        withdraw(repository, issue, id)
+    private fun withdrawSafely(repository: RepositoryRef, issue: GoalIssue, id: TaskId, since: Instant): Withdrawal = try {
+        withdraw(repository, issue, id, since)
     } catch (e: Exception) {
         rethrowIfInterrupted(e)
         log.warn("하지 않기로 한 PR을 닫지 못했다. 나중에 다시 한다: task={}, {}", id.value, e.toString())
         Withdrawal.PENDING
     }
 
-    private fun withdraw(repository: RepositoryRef, issue: GoalIssue, id: TaskId): Withdrawal {
+    private fun withdraw(repository: RepositoryRef, issue: GoalIssue, id: TaskId, since: Instant): Withdrawal {
         goalStopper.cancel(id)
         // 아직 멈추지 않은 작업은 PR을 열 수 있다.
         if (taskRepository.find(id)?.status?.isEnded == false) return Withdrawal.PENDING
         // 그사이 사람이 병합하거나 닫았으면 닫지 않는다.
         if (stateOf(id) == PullRequestState.OPEN) pullRequestTracker.refresh(id)
         if (stateOf(id) == PullRequestState.OPEN) close(repository, issue, id)
-        return if (stateOf(id) == PullRequestState.MERGED) Withdrawal.MERGED else Withdrawal.CLOSED
+        return if (pullRequestRepository.find(id)?.takeIf { it.state == PullRequestState.MERGED }?.endedAt?.isAfter(since) == true) Withdrawal.MERGED else Withdrawal.CLOSED
     }
 
     private fun close(repository: RepositoryRef, issue: GoalIssue, id: TaskId) {

@@ -79,16 +79,21 @@ enum class GoalObstacle(
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"
 
         // 직접 쓴 답도 뜻이 뚜렷하면 멈춘다. 그대로 넘기면 계속하라는 답이 된다. 고른 것이면 STOP만 본다. 나누는 agent가 낸 선택지가 "취소"일 수 있다.
-        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.let { isStop(it) } == true)
+        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
 
-        // 사람이 직접 쓴 말이 멈추라는 것뿐인지.
-        fun isStop(text: String): Boolean = text.trim().trimEnd('.', '!', '~').let { it == STOP || STOPS.matches(it) }
+        // "/ade" 뒤에 쓴 말이 목표를 멈추라는 것뿐인지. 질문의 답보다 넓게 본다. 답에서 "취소해 주세요"는 물은 것을 취소하라는 말일 수 있고, 멈추면 되돌릴 수 없다.
+        fun isStopCommand(text: String): Boolean = text.trim().trimEnd('.', '!', '~').let { it in STOPS || STOP_COMMAND.matches(it) }
 
         // 더 하라고만 한 답이라 시킨 일은 달라지지 않았다. 조건을 덧붙였으면 달라졌을 수 있다.
         fun isOnlyMore(answer: String?): Boolean = answer in ONLY_MORE
 
+        private val STOPS: Set<String> = setOf(STOP, "멈춘다", "멈춰", "멈춰줘", "멈춰 줘", "그만", "그만해", "그만둬", "중단", "중단해", "취소", "stop", "Stop")
+
         // "중지해 주세요", "이제 그만", "목표를 멈춰 줘"처럼 멈추라고만 한 말.
-        private val STOPS = Regex("""(?:이제\s+|여기서\s+|이?\s*목표를?\s+)?(?:(?:중지|중단|정지|취소|그만)(?:해요?|하자|하세요|한다|합니다)?|멈춰요?|멈추자|멈추세요|멈춘다|그만둬요?|그만두자|그만두세요|그만둔다|stop)(?:\s*(?:줘요?|주세요|주십시오))?""", RegexOption.IGNORE_CASE)
+        private val STOP_COMMAND = Regex(
+            """(?:(?:이제|여기서|이|목표를?|작업을?)\s+)*(?:(?:중지|중단|정지|취소|종료|그만)(?:\s*(?:해요?|해라|하자|하세요|하십시오|한다|합니다))?|멈춰요?|멈춰라|멈추자|멈추세요|멈추십시오|멈춘다|멈춤|그만둬요?|그만두자|그만두세요|그만둔다|stop|cancel)(?:\s*(?:줘요?|주세요|주십시오))?""",
+            RegexOption.IGNORE_CASE,
+        )
         private val ONLY_MORE: Set<String> = setOf(ROUND_LIMIT, ISSUE_LIMIT, BUDGET, PUBLICATION, AGENT, PLAN_STOPPED, STUCK, RESTORED).map { it.carryOn }.toSet() + MORE_ISSUES
     }
 }

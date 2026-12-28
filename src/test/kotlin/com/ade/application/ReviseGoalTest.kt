@@ -17,6 +17,7 @@ import com.ade.domain.GoalHold
 import com.ade.domain.GoalInstructionLimitException
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
+import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalQuestions
@@ -233,6 +234,9 @@ class ReviseGoalTest(
         assertEquals("ACTIVE 3", describe())
         assertNull(read().revisingSince)
         assertEquals(emptyList<Int>(), pullRequests.closed)
+        // 한 일로 적는다. GitHub의 이슈를 닫지 못해도 되풀이하지 않는다. 버린 바퀴는 횟수에서 빼지 않는다.
+        assertEquals(listOf("1 1 DONE"), states())
+        assertEquals(5, read().limits.rounds)
     }
 
     @Test
@@ -349,6 +353,8 @@ class ReviseGoalTest(
         stepUntilWaiting()
         openPullRequest(101, "CLOSED")
         stepUntilWaiting()
+        // 물은 것을 취소하라는 답일 수 있다. 되돌릴 수 없으므로 뚜렷할 때만 멈춘다.
+        assertEquals(listOf(true, false, false), listOf("그만", "취소해 주세요", "정지합니다").map { GoalObstacle.isStop(GoalAnswer("무엇으로 할까", it, isOpen = false)) })
         answer("그만")
         assertThrows<GoalEndedException> { revise("바꾼다") }
         stopGoal.execute(viewer, project.id, goal.id)

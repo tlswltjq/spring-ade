@@ -156,13 +156,17 @@ class GoalStepChooser(
     // 두 바퀴를 잇달아 병합한 것 없이 끝내면, 같은 일을 되풀이하며 비용만 쓰는 것일 수 있다.
     private fun closeRound(rounds: List<GoalRound>, all: List<GoalIssueProgress>): GoalStep {
         val fruitless: Boolean = rounds.size > 1 && rounds.takeLast(2).all { round -> round.outcome != GoalOutcome.QUESTION && round.outcome != GoalOutcome.DONE && all.none { it.issue.round == round.number && it.isMerged } }
-        if (!fruitless || rounds.takeLast(2).any { isInterrupted(it) }) return GoalStep.CloseRound
+        if (!fruitless || rounds.takeLast(2).any { round -> isInterrupted(round) || all.any { it.isMergedDuring(round) } }) return GoalStep.CloseRound
         val failures: List<String> = rounds.takeLast(2).flatMap { round ->
             val plan: String? = if (round.outcome == null) taskRepository.find(round.taskId)?.failureReason else null
             listOfNotNull(plan?.let { "- 나누기: $it" }) + all.filter { it.issue.round == round.number && it.reason != null }.map { "- ${it.label}: ${it.reason}" }
         }
         return GoalObstacle.STUCK.ask(failures.ifEmpty { listOf("맡은 작업마다 바꿀 것이 없다고 보았습니다.") }.joinToString("\n"))
     }
+
+    // 앞의 바퀴에서 나눈 것이 이 바퀴에 병합됐다. 나누는 사이에 병합되어 답을 버린 바퀴(GoalPlanRecorder)에는 이 바퀴의 이슈가 없다.
+    private fun GoalIssueProgress.isMergedDuring(round: GoalRound): Boolean =
+        isMerged && pullRequest?.endedAt?.let { it.isAfter(round.createdAt) && round.closedAt?.isBefore(it) != true } == true
 
     // 도중에 지시가 바뀌어 끊긴 바퀴. 병합한 것이 없어도 되풀이한 것이 아니다.
     private fun isInterrupted(round: GoalRound): Boolean =

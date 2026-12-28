@@ -160,12 +160,19 @@ class GoalAdvancer(
 
     // 하나라도 남으면 멈춰 둔 채로 다음에 다시 한다. 풀면 그 PR을 병합할 수 있다.
     private fun withdraw(goal: Goal, repository: TargetRepository, issues: List<GoalIssueProgress>): Boolean {
-        val results: List<Withdrawal> = issues.map { goalWithdrawer.withdraw(goal, repository.ref, it.issue) }
+        val last: GoalRound = goalRepository.findRounds(goal.id).last()
+        // 나누는 agent가 보기 전에 병합한 것은 이미 보고 정했다.
+        val since: Instant = last.createdAt
+        val results: List<Withdrawal> = issues.map { goalWithdrawer.withdraw(goal, repository.ref, it.issue, since) }
         if (Withdrawal.PENDING in results) return false
         return change(goal) {
-            // 그만두기 전에 사람이 병합했다. 끝났다고 본 코드에는 없던 것이라 다시 보게 한다.
-            if (Withdrawal.MERGED in results && goalRepository.findRounds(goal.id).last().outcome == GoalOutcome.DONE) closeRound(it)
-            goalRepository.update(it.copy(revisingSince = null, updatedAt = Instant.now(clock)))
+            val now: Instant = Instant.now(clock)
+            // 그만두기 전에 사람이 병합했으면 한 일이다. 하지 않은 것으로 두면 GitHub의 이슈를 닫을 때까지 되풀이해 그만두려 한다.
+            issues.zip(results).filter { (_, result) -> result == Withdrawal.MERGED }.forEach { (issue, _) -> goalRepository.updateIssue(issue.issue.copy(status = GoalIssueStatus.DONE, reason = null)) }
+            // 끝났다고 본 코드에는 없던 것이라 다시 보게 한다. 서버가 버린 바퀴라 사람이 정한 횟수에서 빼지 않는다.
+            val isOutdated: Boolean = Withdrawal.MERGED in results && last.outcome == GoalOutcome.DONE
+            if (isOutdated) closeRound(it)
+            goalRepository.update((if (isOutdated) it.withOneMoreRound(now) else it).copy(revisingSince = null, updatedAt = now))
         }
     }
 

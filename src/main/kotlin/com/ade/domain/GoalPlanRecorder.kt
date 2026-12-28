@@ -94,6 +94,8 @@ class GoalPlanRecorder(
         // 끝났다고 본 코드에 없던 것이 그 뒤에 병합됐다. 그만두기로 한 것일 수도 있다. 병합한 코드를 다시 보게 한다.
         if (plan is GoalPlan.Done && progress.any { it.pullRequest?.state == PullRequestState.MERGED && it.pullRequest.endedAt?.isAfter(read.startedAt) == true }) {
             log.info("그사이 병합한 것이 있어 끝났다는 답을 쓰지 않는다: goal={}, 바퀴={}", goal.id.value, round.number)
+            // 서버가 버린 것이라 사람이 정한 횟수에서 빼지 않는다. 바뀐 지시가 있으면 다음 바퀴를 시작할 때 는다(GoalAdvancer).
+            if (goalRepository.findInstructions(goal.id).none { it.isPending }) goalRepository.update(goal.withOneMoreRound(now))
             return goalRepository.updateRound(round.copy(closedAt = now))
         }
         val issues: List<GoalIssue> = progress.map { it.issue }

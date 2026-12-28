@@ -19,7 +19,7 @@ class GoalCommander(
     fun read(remark: Remark): String = QuotedMail.remove(remark.instruction)
 
     // 멈추라는 말뿐이면 true다. "중지 버튼을 고친다"처럼 말이 이어지면 지시다.
-    fun isStop(text: String): Boolean = GoalObstacle.isStop(text)
+    fun isStop(text: String): Boolean = GoalObstacle.isStopCommand(text)
 
     // 작업을 취소하므로 트랜잭션 밖에서 부른다. 이미 멈췄으면 그대로다. 하지 못했으면 그 이유를 돌려준다.
     fun stop(goal: Goal): String? = try {

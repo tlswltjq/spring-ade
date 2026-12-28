@@ -30,7 +30,10 @@ data class Goal(
     val endedAt: Instant?,
     // 지시가 바뀌어 하던 것을 맞추고 있으면 그것을 시작한 때. 맞출 때까지 새로 실행하거나 병합하지 않는다.
     val revisingSince: Instant? = null,
-)
+) {
+    // 서버의 사정으로 한 바퀴를 더 한다. 사람이 정한 횟수를 쓰지 않는다.
+    fun withOneMoreRound(now: Instant): Goal = copy(limits = limits.copy(rounds = limits.rounds + 1), updatedAt = now)
+}
 
 // 진행 중인 Goal에 사람이 도중에 더한 지시. 앞의 지시와 어긋나면 나중 것을 따른다.
 class GoalInstruction(
