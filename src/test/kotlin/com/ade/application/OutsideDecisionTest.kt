@@ -238,8 +238,7 @@ class OutsideDecisionTest(
     @DisplayName("물은 뒤에 까닭이 저절로 사라져도 부른 사람의 답을 기다린다. 규칙을 바꿨으면 다시 보고 병합한다")
     fun waitsForAskedPerson() {
         val project: Project = turnOn()
-        pullRequests.files = { (1..12).map { ChangedFile("src/$it.kt", null, removed = false, lines = 1, patch = "+a") } }
-        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxFiles = 10))
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 1, patch = "+a")) }
         val task: TaskId = open(12)
         track()
         val asked: InquiryId = question()
@@ -259,10 +258,10 @@ class OutsideDecisionTest(
     @DisplayName("규칙을 바꿔 물은 까닭이 달라졌으면 새로 묻는다. 까닭이 같으면 그대로 둔다")
     fun asksWithNewReason() {
         val project: Project = turnOn()
-        pullRequests.files = { (1..12).map { ChangedFile("src/$it.kt", null, removed = false, lines = 1, patch = "+a") } }
+        pullRequests.files = { listOf("services/payment/Pay.kt", "src/3.kt").map { ChangedFile(it, null, removed = false, lines = 1, patch = "+a") } }
         val task: TaskId = open(12)
         track()
-        assertTrue("바뀐 파일이 12개라" in comments.written.last(), comments.written.last())
+        assertTrue("사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`" in comments.written.last(), comments.written.last())
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 200))
         track(2)
         assertEquals(1, rows("select id from inquiry").size)

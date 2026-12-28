@@ -43,7 +43,7 @@ answer() { local text="${1//\\/\\\\}"; text="${text//\"/\\\"}"; begin; result su
 if grep -q 'VERDICT: MERGE' <<<"$prompt"; then
     case "$allowed" in *Edit*|*Write*) echo "리뷰하는데 고치는 도구를 받았다: $allowed" >&2; exit 1 ;; esac
     if grep -q '^+틀리게 고쳤다' <<<"$prompt"; then answer $'1. fake-claude.txt에 틀린 줄이 있다. 바르게 적는다.\nVERDICT: FIX'; exit; fi
-    answer $'이슈대로 고쳤다.\nVERDICT: MERGE'
+    answer $'이슈대로 고쳤다.\nGRADE: T2\nVERDICT: MERGE'
     exit
 fi
 

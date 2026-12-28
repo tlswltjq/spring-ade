@@ -16,15 +16,23 @@ class TaskFix(
     val finishedAt: Instant?,
     // 병합 전 리뷰에서 agent가 쓴 글이나, 끝내지 못한 이유. 다른 고치기에는 없다.
     val report: String? = null,
+    // 병합 전 리뷰어가 매긴 등급. 적지 않았거나 등급을 매기기 전의 리뷰면 없다.
+    val grade: MergeGrade? = null,
 ) {
+    // 규칙에 걸려 한 번 더 하는 깊은 리뷰다.
+    val isDeepReview: Boolean get() = (cause as? FixCause.MergeReview)?.deepFor != null
+
     // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
     val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
 
     // 리뷰를 가리는 값. 번호만으로는 모자란다. 백업에서 되살리면 번호가 되감겨, 다른 리뷰의 판정을 이미 알린 것으로 본다.
     val reviewKey: String get() = "review $number $createdAt"
 
-    // 병합 전 리뷰를 끝낸 리뷰어가 사람에게 넘겼다.
-    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
+    // 병합 전 리뷰를 끝내고 사람에게 넘겼다. 리뷰어가 넘긴 것과, 코드는 맞지만 등급이 높은 것이다.
+    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && (result == FixResult.ESCALATED || (result == FixResult.HELD && !isReviewUnfinished))
+
+    // 병합 전 리뷰어가 코드는 맞다고 했다. 등급이 높아 사람에게 넘긴 것도 든다. 등급을 매기기 전의 통과는 치지 않는다.
+    val isReviewPassed: Boolean get() = (result == FixResult.APPROVED || result == FixResult.ESCALATED) && grade != null
 
     // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
     val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
@@ -34,6 +42,9 @@ class TaskFix(
 
     // 사람이 댓글로 시켜 고친 commit을 더했다.
     val isRequestedChange: Boolean get() = cause is FixCause.ReviewRequest && result == FixResult.PUSHED
+
+    // 리뷰어가 통과시켰지만 등급을 알아볼 수 없어 다시 리뷰한다.
+    val isReviewUngraded: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_UNGRADED}") == true
 
     // 리뷰어를 띄우기 전에 서버가 한 검증이 실패했다.
     val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
@@ -77,6 +88,8 @@ sealed class FixCause(
         val reviewer: String,
         // 견준 기준 branch. 밖에서 연 PR에만 적는다. ADE가 연 PR의 기준 branch는 바뀌지 않는다.
         val baseBranch: String? = null,
+        // 첫 리뷰를 통과했지만 규칙에 걸려(AutoMergeRules.findDoubt) 더 깊이 보게 된 까닭. 첫 리뷰면 없다.
+        val deepFor: String? = null,
     ) : FixCause(FixKind.MERGE_REVIEW) {
         // 지금의 기준 branch와 견준 것인지.
         fun isAgainst(task: Task): Boolean = baseBranch == null || baseBranch == task.baseBranch
@@ -109,6 +122,8 @@ enum class FixResult {
     DROPPED,
     // 병합 전 리뷰가 병합해도 된다고 보았다.
     APPROVED,
+    // 병합 전 리뷰가 코드는 맞다고 보았지만, 매긴 등급이 높아 사람에게 넘겼다(MergeGrade.needsPerson).
+    ESCALATED,
     // 병합 전 리뷰가 고치면 병합해도 된다고 보고 고칠 것을 적었다.
     RETURNED,
     // 병합 전 리뷰가 사람에게 넘겼거나, 끝나지 못했다. 끝나지 못한 것의 report는 REVIEW_UNFINISHED로 시작한다.
@@ -121,6 +136,9 @@ enum class FixResult {
         // 다시 하면 될 수 있는 까닭과, 다시 해도 같은 까닭의 처음. 까닭을 따로 저장하지 않아 이 글로 가린다.
         const val REVIEW_REPEATABLE = "$REVIEW_UNFINISHED 다시 하면 될 수 있다."
         const val REVIEW_NOT_REPEATED = "$REVIEW_UNFINISHED 스스로 다시 하지 않는다."
+
+        // 통과시켰지만 등급을 알아볼 수 없다는 이유의 처음.
+        const val REVIEW_UNGRADED = "리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다."
 
         // 검증을 통과하지 못한 이유의 처음.
         const val REVIEW_CHECK_FAILED = "병합할 커밋이 검증을 통과하지 못했습니다."

@@ -51,16 +51,16 @@ class OutsideTalk(
     // 지금의 변경을 두고 물은 것.
     question: Inquiry?,
     // PR에 있는 댓글 모두.
-    posted: List<SentAnswer>,
+    private val posted: List<SentAnswer>,
 ) {
     // 이 PR에서 마지막으로 받은 답.
     private val answered: Inquiry? = questions.filter { it.answer != null }.maxByOrNull { checkNotNull(it.answer).answeredAt }
 
     // 그 답을 쓴 댓글. 화면에서 답했거나 댓글을 지웠으면 없다. 저장소의 이름을 바꾸면 주소가 달라져 댓글의 번호만 견준다.
-    private val source: SentAnswer? = answered?.answer?.url?.let { url -> posted.find { it.remark.url.substringAfterLast('#') == url.substringAfterLast('#') } }
+    private val source: SentAnswer? = answered?.answer?.let { findSource(it) }
 
     // 그 답을 한 때. 서버는 댓글을 쓰고 1분쯤 뒤에 읽는다. 그사이에 쓴 말을 놓치지 않게, GitHub에서 답했으면 그 댓글을 쓴 때다.
-    private val lastAnsweredAt: Instant? = answered?.answer?.answeredAt?.let { source?.remark?.writtenAt?.coerceAtMost(it) ?: it }
+    private val lastAnsweredAt: Instant? = answered?.answer?.let { findWrittenAt(it) }
 
     // 운영자나 최종 결정권자가 답으로 썼지만 받지 않은 것 가운데, 받은 답과 뜻이 다른 마지막 것. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않았다.
     // ADE는 질문마다 처음 온 답만 받는다. 그렇다고 병합하지 말라는 말을 지나치면 안 된다. 다음 답을 받을 때까지 남는다.
@@ -89,6 +89,13 @@ class OutsideTalk(
     // 그 리뷰를 알리며 물은 것. 거둔 것도 든다.
     fun findQuestionsOn(review: TaskFix): List<Inquiry> = questions.filter { review.reviewKey in it.told }
 
+    // 병합한다고 답했고 그 뜻이 그대로인 질문인지. 그 뒤에 병합한다는 것 말고 다르게 답했거나, 운영자나 결정권자가 "/ade"로 다시 보게 했으면 그 답으로 더 정하지 않는다. 결정권자를 바꿨어도 답할 때의 결정권자가 거둔 것은 거둔 것이다.
+    fun isApproval(question: Inquiry): Boolean {
+        val answer: InquiryAnswer = question.answer?.takeIf { MergeDecision.of(it) == MergeDecision.MERGE } ?: return false
+        return questions.mapNotNull { it.answer }.none { it.answeredAt.isAfter(answer.answeredAt) && MergeDecision.of(it) != MergeDecision.MERGE } &&
+            remarks.none { it.isRequest && it.writtenAt.isAfter(findWrittenAt(answer)) && (it in decisive || question.mayBeAnsweredBy(it.author.login)) }
+    }
+
     // 운영자나 최종 결정권자가 그 뒤에 "/ade"로 시킨 것.
     fun findDecisiveRequests(since: Instant): List<Remark> = remarks.filter { it in decisive && it.isRequest && it.writtenAt.isAfter(since) }
 
@@ -99,6 +106,10 @@ class OutsideTalk(
         val requests: List<Remark> = remarks.filter { it.isRequest && it.writtenAt.isAfter(since) }
         return requests.lastOrNull { isDecisive(it) } ?: requests.lastOrNull()
     }
+
+    private fun findSource(answer: InquiryAnswer): SentAnswer? = answer.url?.let { url -> posted.find { it.remark.url.substringAfterLast('#') == url.substringAfterLast('#') } }
+
+    private fun findWrittenAt(answer: InquiryAnswer): Instant = findSource(answer)?.remark?.writtenAt?.coerceAtMost(answer.answeredAt) ?: answer.answeredAt
 
     // 서버가 그 댓글을 읽기 전에 다른 사람이 화면에서 먼저 답했다. 같은 사람이면 화면에서 한 것이 나중의 뜻이다.
     private fun isOvertaken(sent: SentAnswer): Boolean {

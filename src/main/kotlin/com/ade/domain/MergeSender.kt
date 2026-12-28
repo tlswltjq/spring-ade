@@ -112,7 +112,7 @@ class MergeSender(
         val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
         val isFixed: Boolean = fixes.any { it.cause is FixCause.Findings && it.result == FixResult.PUSHED }
         val review: TaskFix? = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
-        return pullRequestWriter.merged((review?.cause as? FixCause.MergeReview)?.reviewer.orEmpty(), review?.report, isFixed)
+        return pullRequestWriter.merged(review, isFixed)
     }
 
     // 지금 다시 시키는 병합을 처음 시킨 때. 그사이 규칙을 저장했거나, 서버가 멈춰 있었거나, 충돌을 푸느라 오래 시키지 않았으면 새로 시키는 것이라 없다.

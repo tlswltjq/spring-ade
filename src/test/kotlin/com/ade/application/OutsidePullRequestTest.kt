@@ -123,7 +123,7 @@ class OutsidePullRequestTest(
             }
         }
         ciRuns.status = { CiStatus.PASSED }
-        answer("무엇을 바꿨다.\nVERDICT: MERGE")
+        answer("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
     }
 
     @Test
@@ -186,7 +186,7 @@ class OutsidePullRequestTest(
         track(2)
         assertEquals("PR_OPENED WAITING CI가 끝나기를 기다립니다.", state(task))
         ciRuns.status = { CiStatus.PASSED }
-        answer("고쳐졌다.\nVERDICT: MERGE")
+        answer("고쳐졌다.\nGRADE: T2\nVERDICT: MERGE")
         review()
         assertTrue("1. 동시에 부르면 틀린다." in prompts.last() && "그 뒤에 commit이 바뀌었다" in prompts.last(), prompts.last())
         track()
@@ -213,7 +213,7 @@ class OutsidePullRequestTest(
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
 
         say(12, remark("octo", "OWNER", "/ade 결제 규칙은 바꾸기로 했다", id = 7))
-        answer("정한 대로다.\nVERDICT: MERGE")
+        answer("정한 대로다.\nGRADE: T2\nVERDICT: MERGE")
         track()
         assertEquals("QUEUED", state(task).substringBefore(' '))
         runNextTask.execute()
@@ -547,7 +547,7 @@ class OutsidePullRequestTest(
         review()
         assertFalse("1. main에서 틀린다." in prompts.last(), prompts.last())
         track()
-        answer("다 맞다.\nVERDICT: MERGE")
+        answer("다 맞다.\nGRADE: T2\nVERDICT: MERGE")
         changeBase(project, "main")
         change(12) { it.copy(baseBranch = "main") }
         review()

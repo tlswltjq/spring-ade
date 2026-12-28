@@ -371,7 +371,7 @@ class NowDetail(
             // agent는 끝났고 서버가 검증하거나 푸시하고 있다.
             val finished: Boolean = detail.history.attempts.lastOrNull()?.isReusableFor(detail.history.task) == true
             val title: String = when (cause) {
-                is FixCause.MergeReview -> "병합하기 전에 리뷰하고 있습니다"
+                is FixCause.MergeReview -> if (detail.fix?.isDeepReview == true) "병합하기 전에 한 번 더 깊이 리뷰하고 있습니다" else "병합하기 전에 리뷰하고 있습니다"
                 is FixCause.CiFailure -> "PR의 CI 실패를 고치고 있습니다"
                 is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 하고 있습니다"
                 is FixCause.Findings -> "리뷰에서 지적받은 것을 고치고 있습니다"
@@ -379,7 +379,7 @@ class NowDetail(
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "목표를 이슈로 나누고 있습니다" else if (finished) "에이전트가 끝나 결과를 확인하고 있습니다" else "에이전트가 이슈를 풀고 있습니다"
             }
             val next: String = when (cause) {
-                is FixCause.MergeReview -> "문제가 없으면 ADE가 병합합니다. 고칠 것이 있으면 한 번 고쳐 보고, 그래도 남으면 여기서 알립니다."
+                is FixCause.MergeReview -> "문제가 없${if (detail.history.task.goalId == null) "고 등급이 T1이나 T2면" else "으면"} ADE가 병합합니다. 고칠 것이 있으면 한 번 고쳐 보고, 그래도 남으면 여기서 알립니다."
                 is FixCause.Findings -> "끝나면 PR에 커밋을 더하고, CI와 리뷰를 다시 합니다."
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "끝나면 나눈 이슈마다 작업을 시작합니다." else "끝나면 PR을 엽니다."
                 else -> "끝나면 PR에 커밋을 더합니다."
@@ -729,6 +729,7 @@ class FixDetail(
                 FixResult.PUSHED -> "푸시함"
                 FixResult.NO_CHANGES -> "변경 없음"
                 FixResult.APPROVED -> "승인함"
+                FixResult.ESCALATED -> "통과, 등급이 높아 사람에게 넘김"
                 FixResult.RETURNED -> "고칠 것 있음"
                 FixResult.HELD -> "사람에게 넘김"
                 FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 커밋이 더해졌거나, ${if (task.kind == TaskKind.REVIEW) "밖에서 연 PR을 맡지 않기로 했거나, " else ""}백업에서 되살림"
@@ -749,7 +750,7 @@ private val FixCause.label: String
     get() = when (this) {
         is FixCause.CiFailure -> "CI 수정 ($jobs)"
         is FixCause.ReviewRequest -> "댓글 반영 ($author)"
-        is FixCause.MergeReview -> "병합 전 리뷰 ($reviewer)"
+        is FixCause.MergeReview -> if (deepFor == null) "병합 전 리뷰 ($reviewer)" else "깊은 리뷰 ($reviewer)"
         is FixCause.Findings -> "리뷰 지적 수정"
         is FixCause.Conflict -> "충돌 해결"
     }

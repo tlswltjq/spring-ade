@@ -83,7 +83,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("1번 뒤에 2번으로 마음을 바꾼 것은 규칙을 저장하거나 새 commit을 push해도 남는다. 답한 댓글을 고쳐도 알아챈다")
     fun keepsChangedMind() {
         val project: Project = turnOn()
-        pullRequests.files = { files(12) }
+        pullRequests.files = { listOf(file("services/payment/Pay.kt")) }
         val task: TaskId = open(12)
         track()
         baseCi(CiStatus.RUNNING)
@@ -98,7 +98,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         assertEquals("OPEN", rows("select status from inquiry order by id desc limit 1").single())
 
         baseCi(CiStatus.PASSED)
-        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxFiles = 20))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = listOf("services/ledger")))
         track(2)
         assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
         push(12, 2)
@@ -137,7 +137,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             clean()
             forget()
             turnOn()
-            pullRequests.files = { files(12) }
+            pullRequests.files = { files(11) + file("services/payment/Pay.kt") }
             val task: TaskId = open(12)
             track()
             val asked: InquiryId = question()
@@ -455,7 +455,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("넘긴 리뷰를 알리기 전에 다음 리뷰가 시작돼 통과했으면, 그사이 앞의 질문에 1번으로 답했어도 넘긴 까닭을 알리고 묻는다")
     fun tellsHoldBetweenReviews() {
         turnOn()
-        pullRequests.files = { files(12) }
+        pullRequests.files = { listOf(file("services/payment/Pay.kt")) }
         val task: TaskId = open(12)
         track()
         say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
@@ -498,7 +498,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("다른 commit을 두고 물은 것에 답한 것은, 되돌아온 앞의 commit을 넘긴 까닭을 정한 것이 아니다")
     fun keepsHoldOfOtherCommit() {
         turnOn()
-        pullRequests.changes = { if (it == commit(12, 2)) files(12) else files(1) }
+        pullRequests.changes = { if (it == commit(12, 2)) listOf(file("services/payment/Pay.kt")) else files(1) }
         hold()
         val task: TaskId = open(12)
         track()
@@ -580,7 +580,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("마지막으로 끝낸 리뷰가 고칠 것을 적었으면, 다른 까닭으로 묻더라도 그 글을 함께 보인다. 그것을 모르고 한 1번으로는 병합하지 않는다")
     fun tellsFindings() {
         turnOn()
-        pullRequests.files = { files(12) }
+        pullRequests.files = { listOf(file("services/payment/Pay.kt")) }
         val task: TaskId = open(12)
         track()
         baseCi(CiStatus.RUNNING)

@@ -225,7 +225,7 @@ abstract class OutsidePullRequestAppTest {
     // 리뷰어가 사람에게 넘기거나 통과시키게 한다.
     protected fun hold() = review("결제 규칙이 바뀐다.\nVERDICT: HOLD")
 
-    protected fun pass() = review("무엇을 바꿨다.\nVERDICT: MERGE")
+    protected fun pass() = review("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
 
     protected fun review(report: String) {
         agentRunner.behavior = { job: AgentJob ->

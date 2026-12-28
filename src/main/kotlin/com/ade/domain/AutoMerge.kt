@@ -9,7 +9,7 @@ data class AutoMergePolicy(
     // 병합하기 전에 리뷰할 에이전트. 켜져 있으면 있다.
     val reviewer: String?,
     val method: MergeMethod,
-    // 바뀐 파일과 줄이 이보다 많으면 사람에게 넘긴다.
+    // 바뀐 파일과 줄이 이보다 많으면 깊은 리뷰를 한 번 더 한다.
     val maxFiles: Int,
     val maxLines: Int,
     // 바뀌면 사람에게 넘길 파일의 모양(PathPattern).
@@ -29,7 +29,7 @@ data class AutoMergePolicy(
     val needsReviewer: Boolean get() = enabled || outside != OutsideReview.OFF
 
     companion object {
-        // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포를 건드리는 것이다.
+        // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포, 스스로 병합하는 기준을 건드리는 것이다.
         val DEFAULT = AutoMergePolicy(
             enabled = false, reviewer = null, MergeMethod.MERGE, maxFiles = 10, maxLines = 300,
             protectedPaths = listOf(
@@ -38,6 +38,7 @@ data class AutoMergePolicy(
                 "*payment*", "*billing*", "*refund*", "*settlement*",
                 "*.gradle", "*.gradle.kts", "gradle", "gradlew*", "gradle.properties", "buildSrc", "pom.xml", "mvnw*", ".mvn", "package.json", "*lock.json", "*.lock", "pnpm-lock.yaml", "requirements*.txt", "pyproject.toml", "go.mod",
                 "Makefile", "*.sh", "Jenkinsfile", ".gitlab-ci.yml", ".husky", ".npmrc", "conftest.py", "Cargo.toml", "Dockerfile*", "*compose*.yml", "*compose*.yaml", "application*.yml", "application*.yaml", "application*.properties", "deploy", "*.tf",
+                "*automerge*", "*auto-merge*", "*mergereview*", "*merge-review*", "*mergegrade*", "*verdict*", "allowed-hosts*",
             ),
             version = 0,
         )
@@ -56,12 +57,15 @@ enum class OutsideReview {
     MERGE,
 }
 
-// 바뀐 파일만 보고 사람에게 넘길지 정한다. AI에 묻지 않는다.
+// 바뀐 파일만 보고, 첫 리뷰만으로 병합하지 않을 까닭을 찾는다. AI에 묻지 않는다.
 class AutoMergeRules(
     private val policy: AutoMergePolicy,
 ) {
-    // 넘길 이유 하나. 규칙에 맞으면 null이다.
-    fun findProblem(files: List<ChangedFile>): String? = findProblems(files).firstOrNull()?.reason
+    // 사람만 풀 수 있는 까닭. 사람이 보기로 한 파일이거나, 읽어도 무엇이 바뀌는지 다 알 수 없다. 없으면 null이다.
+    fun findBlocker(files: List<ChangedFile>): String? = findProblems(files).firstOrNull { !it.byDeepReview }?.reason
+
+    // 더 깊이 읽으면 풀리는 까닭. 첫 리뷰를 통과한 뒤 깊은 리뷰(FixCause.MergeReview.deepFor)까지 통과하면 병합한다. 여럿이면 모두 잇고, 없으면 null이다.
+    fun findDoubt(files: List<ChangedFile>): String? = findProblems(files).filter { it.byDeepReview }.ifEmpty { null }?.describe()
 
     // 걸린 것 모두. 먼저 알릴 것부터다. known은 이미 알린 것의 RuleProblem.keys다. 이름은 몇 개만 적으므로 처음 알리는 파일을 앞에 둔다.
     fun findProblems(files: List<ChangedFile>, known: Set<String> = emptySet()): List<RuleProblem> {
@@ -75,14 +79,14 @@ class AutoMergeRules(
         // 테스트가 아닌 곳으로 옮겨도 돌지 않게 된다.
         val lostTests: List<String> = files.mapNotNull { file -> (if (file.removed) file.path else file.previousPath?.takeIf { !isTest(file.path) })?.takeIf { isTest(it) } }
         val submodules: List<String> = files.filter { it.patch.orEmpty().contains(SUBMODULE) }.map { it.path }
-        fun problemOf(rule: String, paths: List<String>, reason: (List<String>) -> String): RuleProblem? =
-            if (paths.isEmpty()) null else RuleProblem(reason(paths.sortedBy { "$rule $it" in known }), paths.map { "$rule $it" }.toSet())
+        fun problemOf(rule: String, paths: List<String>, byDeepReview: Boolean = false, reason: (List<String>) -> String): RuleProblem? =
+            if (paths.isEmpty()) null else RuleProblem(reason(paths.sortedBy { "$rule $it" in known }), paths.map { "$rule $it" }.toSet(), byDeepReview)
         return listOfNotNull(
             problemOf("odd", odd) { "이름에 보이지 않는 글자가 든 파일이 있습니다." },
             problemOf("protected", touched) { "사람이 보기로 한 파일을 바꿨습니다: ${name(it)}" },
-            if (files.size > policy.maxFiles) RuleProblem("바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.", setOf("files")) else null,
-            if (lines > policy.maxLines) RuleProblem("바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.", setOf("lines")) else null,
-            problemOf("lost-test", lostTests) { "테스트 파일을 지우거나 옮겼습니다: ${name(it)}" },
+            if (files.size > policy.maxFiles) RuleProblem("바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.", setOf("files"), byDeepReview = true) else null,
+            if (lines > policy.maxLines) RuleProblem("바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.", setOf("lines"), byDeepReview = true) else null,
+            problemOf("lost-test", lostTests, byDeepReview = true) { "테스트 파일을 지우거나 옮겼습니다: ${name(it)}" },
             problemOf("submodule", submodules) { "submodule이 가리키는 커밋을 바꿨습니다." },
             problemOf("unreadable", unreadable) { "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(it)}" },
             if (isTooLong(files)) RuleProblem(TOO_LONG, setOf("long")) else null,
@@ -112,7 +116,8 @@ class AutoMergeRules(
 }
 
 // 규칙에 걸린 것 하나. keys는 어느 규칙에 어느 파일이 걸렸는지다. 사람이 이미 듣고 정한 것인지 이것으로 견준다(Inquiry.told). 개수는 기준 branch를 합치기만 해도 달라져 넣지 않는다.
-class RuleProblem(val reason: String, val keys: Set<String>)
+// byDeepReview면 깊은 리뷰로 풀린다.
+class RuleProblem(val reason: String, val keys: Set<String>, val byDeepReview: Boolean = false)
 
 fun List<RuleProblem>.describe(): String = joinToString(" ") { it.reason }
 
@@ -231,7 +236,9 @@ enum class AutoMergeStatus {
 class MergeVerdict(
     // APPROVED나 RETURNED, HELD다.
     val result: FixResult,
-    // 답에서 마지막 줄을 뺀 것.
+    // 마지막 줄 바로 앞에 적은 등급. 적지 않았거나 알아볼 수 없으면 없다.
+    val grade: MergeGrade?,
+    // 답에서 판정과 등급을 뺀 것.
     val report: String,
 ) {
     companion object {
@@ -240,12 +247,28 @@ class MergeVerdict(
         const val HELD = "VERDICT: HOLD"
         private val RESULTS: Map<String, FixResult> = mapOf(APPROVED to FixResult.APPROVED, RETURNED to FixResult.RETURNED, HELD to FixResult.HELD)
 
+        // 앞의 번호나 굵은 글씨, 뒤의 괄호("GRADE: T2 (작은 추가)")는 뜻이 달라지지 않아 받는다. 다른 말이 있으면 등급으로 읽지 않는다.
+        private val GRADE = Regex("""(?:[-*]\s+|\d+[.)]\s+)?[*_`]*GRADE:[*_`]*\s*[*_`]*(T[1-4])[*_`]*(?:\s*\([^()\d]*\))?[*_`]*\.?""")
+
+        // 정해 둔 모양이 아니어도 높은 등급을 적으려던 줄. 예: "GRADE: T3 - 쓰던 방식이 바뀜".
+        private val HIGH_GRADE = Regex("""(?<![a-z])grade(?![a-z]).*(?<![a-z\d])(T[34])(?!\d)""", RegexOption.IGNORE_CASE)
+
+        fun gradeLine(grade: MergeGrade): String = "GRADE: ${grade.name}"
+
         // 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고친다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
         fun read(response: String?): MergeVerdict {
-            val text: String = response.orEmpty().trimEnd()
-            val last: String = text.lines().last()
-            val report: String = if (last in RESULTS) text.dropLast(last.length).trimEnd() else text
-            return MergeVerdict(RESULTS[last]?.takeIf { report.isNotBlank() } ?: FixResult.HELD, report.ifBlank { "(리뷰한 글이 없다)" })
+            val lines: List<String> = response.orEmpty().trimEnd().lines()
+            val result: FixResult = RESULTS[lines.last()] ?: return MergeVerdict(FixResult.HELD, grade = null, lines.joinToString("\n").ifBlank { EMPTY })
+            val graded: List<String> = lines.dropLast(1).takeLastWhile { it.isBlank() || findGrade(it) != null }
+            val report: String = lines.dropLast(1 + graded.size).joinToString("\n").trimEnd()
+            // 등급을 여럿 적었으면 높은 쪽이다. 정해 둔 모양으로 적지 않았어도 높은 등급이라고 했으면 그것으로 본다. 다시 물어 낮은 등급을 받지 않는다.
+            val last: MergeGrade? = graded.mapNotNull { findGrade(it) }.maxOrNull()
+            val grade: MergeGrade? = if (last == null) lines.mapNotNull { line -> HIGH_GRADE.find(line)?.let { MergeGrade.valueOf(it.groupValues[1].uppercase()) } }.maxOrNull() else (lines.mapNotNull { findGrade(it) } + last).max()
+            return if (report.isBlank()) MergeVerdict(FixResult.HELD, grade, EMPTY) else MergeVerdict(result, grade, report)
         }
+
+        private fun findGrade(line: String): MergeGrade? = GRADE.matchEntire(line.trim())?.let { MergeGrade.valueOf(it.groupValues[1]) }
+
+        private const val EMPTY = "(리뷰한 글이 없다)"
     }
 }

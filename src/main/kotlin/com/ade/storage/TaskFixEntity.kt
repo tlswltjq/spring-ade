@@ -45,11 +45,17 @@ class TaskFixEntity(
     @Column(name = "base_branch", length = 200)
     val baseBranch: String?,
 
+    @Column(name = "deep_for", length = 1000)
+    val deepFor: String?,
+
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant,
 
     @Column(name = "result", length = 20)
     var result: String?,
+
+    @Column(name = "grade", length = 2)
+    var grade: String?,
 
     @Column(name = "finished_at")
     var finishedAt: Instant?,
@@ -60,6 +66,9 @@ class TaskFixEntity(
     companion object {
         // failed_jobs column의 길이. 넘으면 잘라서 저장한다.
         const val MAX_FAILED_JOBS_LENGTH = 1000
+
+        // deep_for column의 길이. 파일의 이름이 길면 넘을 수 있다.
+        const val MAX_DEEP_FOR_LENGTH = 1000
     }
 }
 

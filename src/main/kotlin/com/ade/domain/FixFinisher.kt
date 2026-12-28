@@ -17,10 +17,10 @@ class FixFinisher(
 ) {
     // 그사이 취소를 받았으면 CANCELED로 끝나고 결과는 적지 않는다.
     @Transactional
-    fun finish(task: Task, result: FixResult, report: String? = null): Task {
+    fun finish(task: Task, result: FixResult, report: String? = null, grade: MergeGrade? = null): Task {
         val moved: Task = taskMover.move(task, TaskStatus.PR_OPENED)
         if (moved.status == TaskStatus.PR_OPENED) {
-            taskFixRepository.finish(task.id, task.fixNumber, result, Instant.now(clock), report)
+            taskFixRepository.finish(task.id, task.fixNumber, result, Instant.now(clock), report, grade)
             val fix: TaskFix = taskFixRepository.findAll(task.id).single { it.number == task.fixNumber }
             fixReporter.finished(moved, fix, result)
             runMetrics.fixFinished(fix.cause.kind, result)

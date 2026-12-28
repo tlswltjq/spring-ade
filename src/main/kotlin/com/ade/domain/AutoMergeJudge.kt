@@ -30,22 +30,28 @@ class AutoMergeJudge(
     // 이미 읽은 것만으로 본다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
     fun findProblem(candidate: MergeCandidate): MergeObstacle? = findGoalProblem(candidate) ?: findPullRequestProblem(candidate) ?: waitForCi(candidate) ?: findGitHubProblem(candidate)
 
-    // 지금 commit에서 볼 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다.
-    fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>): TaskFix? {
-        val reviews: List<TaskFix> = findReviews(candidate, fixes)
+    // 지금 commit에서 볼 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다. isDeep이면 깊은 리뷰만, 아니면 첫 리뷰만 찾는다. 넘기거나 지적한 것은 어느 쪽이든 찾는다.
+    fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>, isDeep: Boolean = false): TaskFix? {
+        val reviews: List<TaskFix> = findReviews(candidate, fixes, isDeep)
         return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
     }
 
     // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면 null이다.
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
-        review == null || review.result == FixResult.APPROVED -> null
+        review == null -> null
+        review.isReviewPassed -> findGradeProblem(candidate.task, review)?.let { MergeObstacle.Hold("$it 읽고 맞으면 직접 병합합니다.", review.report) }
         review.result == FixResult.RETURNED ->
             findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다. $it", review.report) }
         // 기다리는 동안 자리는 다른 PR에 내준다.
-        mayRepeat(findReviews(candidate, fixes)) -> MergeObstacle.Wait("병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
-        review.isReviewUnfinished -> MergeObstacle.Hold("병합 전 리뷰를 끝내지 못했습니다.", review.report)
+        mayRepeat(findReviews(candidate, fixes, review.isDeepReview)) -> MergeObstacle.Wait("${nameOf(review)}를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
+        review.isReviewUnfinished -> MergeObstacle.Hold("${nameOf(review)}를 끝내지 못했습니다.", review.report)
         else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
     }
+
+    private fun nameOf(review: TaskFix): String = if (review.isDeepReview) "깊은 리뷰" else "병합 전 리뷰"
+
+    // 코드가 맞아도 그렇게 바꾸기로 하는 것은 사람이 정할 등급이면 그 까닭. 목표의 PR은 사람이 목표로 시킨 것이라 다시 묻지 않는다(MergeReviewRecorder). 그 뒤에 목표에서 빠졌으면 묻는다.
+    fun findGradeProblem(task: Task, review: TaskFix): String? = review.grade?.takeIf { it.needsPerson && (review.result == FixResult.ESCALATED || task.goalId == null) }?.let { "등급이 ${it.description}입니다. 이렇게 바꿀지는 사람이 정합니다." }
 
     // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
     // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켜 고쳤으면 그 뒤의 리뷰부터 다시 한 번이다.
@@ -73,22 +79,29 @@ class AutoMergeJudge(
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
     // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 넘기거나 지적한 것은 언제 것이든 친다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
     // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘기거나 지적한 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다. 사람이 시킨 것이 있어도 다시 리뷰한다. 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"일 수 있어, 그 말을 리뷰어에게 보인다.
-    // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
-    private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> {
+    // 등급을 매기기 전의 통과도 다시 리뷰한다.
+    // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도, 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
+    private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>, isDeep: Boolean): List<TaskFix> {
         fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
         val recent: List<TaskFix> = fixes.afterLastChange()
         val held: TaskFix? = fixes.lastOrNull { isReview(it) && (it.isReviewHeld || it.result == FixResult.RETURNED) && it.headCommit == candidate.head }
-        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
+        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.isDeepReview == isDeep && it.result == FixResult.APPROVED && it.grade != null && it.headCommit == candidate.head }
         return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished }
     }
 
     // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
     private fun mayRepeat(reviews: List<TaskFix>): Boolean = reviews.count { it.isReviewUnfinished } == 1 && reviews.last().isReviewRepeatable
 
-    // 바뀐 파일과 사람이 남긴 것을 GitHub에서 읽어 본다.
-    fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle? = with(candidate) {
-        val files: List<ChangedFile> = pullRequests.findFiles(repository, number)
-        AutoMergeRules(policy).findProblem(files)?.let { return MergeObstacle.Hold(it) }
+    fun findFiles(candidate: MergeCandidate): List<ChangedFile> = pullRequests.findFiles(candidate.repository, candidate.number)
+
+    // 규칙에 걸렸지만 첫 리뷰 뒤의 깊은 리뷰까지 통과하면 되는 까닭. files는 findFiles가 준 것이다.
+    // 이 commit에서 깊은 리뷰를 이미 시작했으면, 그사이 규칙을 고쳐 걸리지 않게 됐어도 끝까지 한다. 끝내지 못했거나 넘긴 것을 잊고 첫 리뷰만으로 병합하지 않는다.
+    fun findDoubt(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): String? = AutoMergeRules(candidate.policy).findDoubt(files)
+        ?: fixes.lastOrNull { it.isDeepReview && (it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads) && it.result != FixResult.DROPPED }?.let { it.cause as FixCause.MergeReview }?.takeIf { it.isAgainst(candidate.task) }?.deepFor
+
+    // 바뀐 파일(findFiles)과, GitHub에서 읽은 사람이 남긴 것을 본다.
+    fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): MergeObstacle? = with(candidate) {
+        AutoMergeRules(policy).findBlocker(files)?.let { return MergeObstacle.Hold(it) }
         findRemark(this, fixes)?.let { return it }
         // 사람이 충돌을 풀어 합친 commit에는 손으로 고친 것이 들어 있을 수 있다.
         return if (pullRequests.countPersonMerges(repository, number) > 0) MergeObstacle.Hold("사람이 기준 브랜치를 합쳤습니다.") else null
@@ -189,7 +202,7 @@ class AutoMergeJudge(
         // 그 실행을 다시 돌려 통과하면 풀린다. 다른 검사 때문일 수도 있지만 App의 권한으로는 가릴 수 없다.
         private const val CANCELED_RUN_LEFT = "취소된 앞의 CI 실행이 남아 GitHub가 통과로 보지 않습니다. GitHub에서 그 실행을 다시 돌려 통과하면 이어서 봅니다. " +
             "되풀이되면 workflow의 concurrency를 push와 pull_request가 서로 취소하지 않게 고칩니다. 그래도 그대로면 GitHub Actions 말고 통과하지 못한 검사가 있는지 봅니다."
-        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.RETURNED, FixResult.HELD)
+        private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.ESCALATED, FixResult.RETURNED, FixResult.HELD)
 
         // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간. 잠깐 닿지 않던 것이 풀리기를 기다린다.
         private val REVIEW_AGAIN_DELAY: Duration = Duration.ofMinutes(5)

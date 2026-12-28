@@ -8,7 +8,7 @@
   <h2>자동 병합</h2>
   <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR #3 병합 뒤 기준 브랜치의 CI가 실패했습니다.</span></p>
   <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
-  <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
+  <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
   <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">에이전트 추가</a></p>
   <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">끄기</button></form>
   <div class="actions row" th:unless="${page.enabled}">
@@ -100,9 +100,11 @@
   <section>
     <h2>작동 방식</h2>
     <ol class="choices">
-      <li>CI를 통과한 PR의 바뀐 파일을 규칙과 견줍니다. 하나라도 어긋나면 이유를 PR에 적고 사람에게 넘깁니다.</li>
+      <li>CI를 통과한 PR의 바뀐 파일을 규칙과 견줍니다. 보호 경로를 바꿨거나 바뀐 내용을 글로 볼 수 없으면 이유를 PR에 적고 사람에게 넘깁니다.</li>
       <li>기준 브랜치가 앞서 나갔으면 합치고 CI를 다시 기다립니다.</li>
-      <li>코드를 쓰지 않은 에이전트가 새로 리뷰합니다. 걱정되는 것이 있으면 사람에게 넘깁니다. 검증이나 리뷰를 끝내지 못했으면 5분 뒤 한 번 더 합니다.</li>
+      <li>코드를 쓰지 않은 에이전트가 새로 리뷰하고 등급을 매깁니다. 걱정되는 것이 있으면 사람에게 넘깁니다. 검증이나 리뷰를 끝내지 못했으면 5분 뒤 한 번 더 합니다.</li>
+      <li>등급이 T1(설계가 그대로인 수정)이나 T2(작은 추가)면 이어 갑니다. T3(쓰던 방식이 바뀜)과 T4(새 개념)는 사람에게 넘깁니다. 목표로 연 PR은 이미 시킨 일이라 등급만 적고 이어 갑니다.</li>
+      <li>정해 둔 크기를 넘었거나 테스트 파일을 지웠으면 한 번 더 깊이 리뷰합니다. 이 리뷰도 통과해야 병합합니다.</li>
       <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
     <p class="muted">ADE가 연 PR에 사람이 커밋을 더했거나 의견을 남기면 스스로 병합하지 않습니다. 밖에서 연 PR은 리뷰를 먼저 하고, 사람이 정할 것은 최종 결정권자에게 묻습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
@@ -125,7 +127,8 @@
       </div>
       <div class="short">
         <label for="maxFiles">최대 변경 파일 수</label>
-        <input id="maxFiles" name="maxFiles" type="number" min="1" max="100" required th:value="${page.form.maxFiles}">
+        <input id="maxFiles" name="maxFiles" type="number" min="1" max="100" required aria-describedby="files-hint" th:value="${page.form.maxFiles}">
+        <p id="files-hint" class="hint">파일이나 줄이 이보다 많으면 깊은 리뷰를 한 번 더 합니다.</p>
       </div>
       <div class="short">
         <label for="maxLines">최대 변경 줄 수</label>

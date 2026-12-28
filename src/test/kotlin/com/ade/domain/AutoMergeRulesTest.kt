@@ -11,21 +11,30 @@ class AutoMergeRulesTest {
     @Test
     @DisplayName("작고 정해 둔 파일을 건드리지 않은 PR만 규칙에 맞는다")
     fun acceptsOnlySmall() {
-        assertNull(problem(changed("src/Name.kt", lines = 300)))
-        assertNull(problem(*Array(10) { changed("src/Name$it.kt") }))
-        assertNull(problem(changed("src/New.kt", previousPath = "src/Old.kt")))
+        listOf(
+            arrayOf(changed("src/Name.kt", lines = 300)), Array(10) { changed("src/Name$it.kt") }, arrayOf(changed("src/New.kt", previousPath = "src/Old.kt")),
+            arrayOf(changed("src/test/OtherTest.kt", previousPath = "src/test/NameTest.kt")),
+        ).forEach { assertEquals("null null", "${blocker(*it)} ${doubt(*it)}") }
 
-        assertEquals("바뀐 파일이 없습니다.", problem())
-        assertEquals("바뀐 파일이 11개라 정해 둔 10개를 넘습니다.", problem(*Array(11) { changed("src/Name$it.kt") }))
-        assertEquals("바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다.", problem(changed("a.kt", lines = 300), changed("b.kt", lines = 1)))
-        assertEquals("테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`", problem(changed("src/test/NameTest.kt", removed = true)))
-        assertEquals("테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`", problem(changed("docs/name.txt", previousPath = "src/test/NameTest.kt")))
-        assertNull(problem(changed("src/test/OtherTest.kt", previousPath = "src/test/NameTest.kt")))
+        assertEquals("바뀐 파일이 없습니다.", blocker())
         // 내용이 함께 바뀌었는지 알 수 없다.
-        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `libs/new.jar`", problem(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
-        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `logo.png`", problem(changed("logo.png", lines = 0, patch = null)))
-        assertEquals("submodule이 가리키는 커밋을 바꿨습니다.", problem(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
-        assertEquals("바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다.", problem(changed("a.kt", patch = "+" + "a".repeat(100_000))))
+        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `libs/new.jar`", blocker(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
+        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `logo.png`", blocker(changed("logo.png", lines = 0, patch = null)))
+        assertEquals("submodule이 가리키는 커밋을 바꿨습니다.", blocker(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
+        assertEquals("바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다.", blocker(changed("a.kt", patch = "+" + "a".repeat(100_000))))
+    }
+
+    @Test
+    @DisplayName("크거나 테스트를 지운 것은 사람이 아니라 깊은 리뷰로 푼다. 까닭이 여럿이면 모두 알린다")
+    fun doubtsLarge() {
+        val lostTest = "테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`"
+        listOf(
+            "바뀐 파일이 11개라 정해 둔 10개를 넘습니다." to Array(11) { changed("src/Name$it.kt") },
+            "바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다." to arrayOf(changed("a.kt", lines = 300), changed("b.kt", lines = 1)),
+            lostTest to arrayOf(changed("src/test/NameTest.kt", removed = true)),
+            lostTest to arrayOf(changed("docs/name.txt", previousPath = "src/test/NameTest.kt")),
+            "바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다. $lostTest" to arrayOf(changed("src/test/NameTest.kt", removed = true, lines = 301)),
+        ).forEach { (expected: String, files: Array<ChangedFile>) -> assertEquals("null $expected", "${blocker(*files)} ${doubt(*files)}") }
     }
 
     @Test
@@ -36,9 +45,10 @@ class AutoMergeRulesTest {
         val rules = AutoMergeRules(policy(listOf("payment")).copy(maxFiles = 5))
         val problems: List<RuleProblem> = rules.findProblems(files)
         assertEquals(setOf("files", "lost-test src/test/PayTest.kt", "protected $long") + (1..6).map { "protected payment/$it.kt" }, problems.flatMap { it.keys }.toSet())
-        assertEquals(problems.first().reason, rules.findProblem(files))
+        assertEquals(problems.filter { it.byDeepReview }.describe(), rules.findDoubt(files))
+        assertEquals(problems.single { !it.byDeepReview }.reason, rules.findBlocker(files))
         assertTrue("바뀐 파일이 8개라 정해 둔 5개를 넘습니다. 테스트 파일을 지우거나 옮겼습니다: `src/test/PayTest.kt`" in problems.describe(), problems.describe())
-        assertTrue(checkNotNull(problem(changed(long))).length < 300)
+        assertTrue(checkNotNull(blocker(changed(long))).length < 300)
     }
 
     @Test
@@ -47,18 +57,20 @@ class AutoMergeRulesTest {
         listOf(
             "src/main/resources/db/migration/V2__add.sql", "services/auth/src/Token.kt", "web/LoginForm.tsx", "SecurityConfig.java", "services/payment/src/Refund.kt", "order/PaymentClient.kt",
             "build.gradle.kts", "auth/build.gradle", "gradle-plugins/src/main/kotlin/java-conventions.gradle.kts", "buildSrc/src/A.kt", ".mvn/wrapper/a.jar", "gradle/libs.versions.toml", "package-lock.json", "Dockerfile", "docker-compose.prod.yml", "src/main/resources/application-prod.yml", ".env.local",
-        ).forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", problem(changed(it))) }
-        assertEquals("사람이 보기로 한 파일을 바꿨습니다: `src/Plain.kt`", problem(changed("src/Plain.kt", previousPath = "src/payment/Pay.kt", lines = 0, patch = null)))
-        assertTrue(checkNotNull(problem(changed("db/migration/V1.sql", removed = true))).startsWith("사람이 보기로 한"))
+            // 스스로 병합하는 기준.
+            "domain/AutoMergeJudge.kt", "domain/MergeReviewPromptWriter.kt", "domain/MergeGrade.kt", "domain/VerdictWriter.kt", "docker/proxy/allowed-hosts.txt",
+        ).forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", blocker(changed(it))) }
+        assertEquals("사람이 보기로 한 파일을 바꿨습니다: `src/Plain.kt`", blocker(changed("src/Plain.kt", previousPath = "src/payment/Pay.kt", lines = 0, patch = null)))
+        assertTrue(checkNotNull(blocker(changed("db/migration/V1.sql", removed = true))).startsWith("사람이 보기로 한"))
     }
 
     @Test
     @DisplayName("CI와 agent를 묶는 규칙은 설정에서 모두 지워도 사람에게 넘긴다")
     fun alwaysHoldsRules() {
         listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md", "AGENTS.override.md", "CLAUDE.local.md")
-            .forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", AutoMergeRules(policy(emptyList())).findProblem(listOf(changed(it)))) }
-        listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 글자가 든 파일이 있습니다.", problem(changed(".github/workflows/a${it}.yml"))) }
-        assertNull(AutoMergeRules(policy(emptyList())).findProblem(listOf(changed("services/payment/Refund.kt"))))
+            .forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed(it)))) }
+        listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 글자가 든 파일이 있습니다.", blocker(changed(".github/workflows/a${it}.yml"))) }
+        assertNull(AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed("services/payment/Refund.kt"))))
     }
 
     @Test
@@ -85,19 +97,41 @@ class AutoMergeRulesTest {
     @Test
     @DisplayName("리뷰의 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고쳐도 된다고 본다")
     fun readsVerdict() {
-        val approved: MergeVerdict = MergeVerdict.read("무엇을 바꿨다.\n\nVERDICT: MERGE\n")
-        assertEquals(FixResult.APPROVED, approved.result)
-        assertEquals("무엇을 바꿨다.", approved.report)
+        assertEquals("APPROVED T2 무엇을 바꿨다.", read("무엇을 바꿨다.\n\nGRADE: T2\nVERDICT: MERGE\n"))
+        assertEquals("APPROVED T4 무엇을 바꿨다.", read("무엇을 바꿨다.\nGRADE: T4\n\nVERDICT: MERGE"))
 
         listOf(
-            null, "", "VERDICT: MERGE", "바꿨다.\nVERDICT: HOLD", "바꿨다.\nVERDICT: MERGE\n그런데 걱정된다.", "바꿨다.\n**VERDICT: MERGE**", "바꿨다.\n아니다. VERDICT: MERGE", "바꿨다.\nVERDICT: merge", "바꿨다.\n```\nVERDICT: MERGE\n```",
-            "VERDICT: FIX", "1. 틀리다.\nVERDICT: FIX\n아니면 넘긴다.", "1. 틀리다.\nVERDICT: FIX 또는 VERDICT: HOLD", "1. 틀리다.\n**VERDICT: FIX**",
+            null, "", "VERDICT: MERGE", "GRADE: T1\nVERDICT: MERGE", "GRADE: T1\nGRADE: T2\nVERDICT: MERGE", "바꿨다.\nVERDICT: HOLD", "바꿨다.\nGRADE: T1\nVERDICT: MERGE\n그런데 걱정된다.", "바꿨다.\nGRADE: T1\n**VERDICT: MERGE**", "바꿨다.\nGRADE: T1\n아니다. VERDICT: MERGE",
+            "바꿨다.\nGRADE: T1\nVERDICT: merge", "바꿨다.\n```\nGRADE: T1\nVERDICT: MERGE\n```", "VERDICT: FIX", "1. 틀리다.\nVERDICT: FIX\n아니면 넘긴다.", "1. 틀리다.\nVERDICT: FIX 또는 VERDICT: HOLD", "1. 틀리다.\n**VERDICT: FIX**",
         ).forEach { assertEquals(FixResult.HELD, MergeVerdict.read(it).result, "$it") }
-        assertEquals("RETURNED 1. 틀리다.", MergeVerdict.read("1. 틀리다.\nVERDICT: FIX\n").let { "${it.result} ${it.report}" })
-        assertEquals("바꿨다.", MergeVerdict.read("바꿨다.\nVERDICT: HOLD").report)
+        assertEquals("RETURNED null 1. 틀리다.", read("1. 틀리다.\nVERDICT: FIX\n"))
+        assertEquals("RETURNED T1 1. 틀리다.", read("1. 틀리다.\nGRADE: T1\nVERDICT: FIX\n"))
+        assertEquals("HELD null 바꿨다.", read("바꿨다.\nVERDICT: HOLD"))
+        assertEquals("HELD T3 바꿨다.", read("바꿨다.\nGRADE: T3\nVERDICT: HOLD"))
     }
 
-    private fun problem(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findProblem(files.toList())
+    @Test
+    @DisplayName("등급은 바로 앞줄에 적은 것만 읽는다. 번호나 굵은 글씨, 뒤의 괄호는 봐준다. 여럿 적었거나 모양이 달라도 T3이나 T4라고 했으면 높은 쪽이다")
+    fun readsGrade() {
+        listOf("바꿨다.", "GRADE: T1\n바꿨다.", "바꿨다.\nGRADE: T5", "바꿨다.\ngrade: T1", "바꿨다.\nGRADE: T1 또는 T2", "바꿨다.\n등급은 GRADE: T1", "바꿨다.\nGRADE: T12", "바꿨다.\nGRADE: T31", "upgrade T3을 바꿨다.").forEach {
+            assertEquals("APPROVED null $it", read("$it\nVERDICT: MERGE"))
+        }
+        listOf("**GRADE: T3**", "**GRADE:** T3", "`GRADE: T3`", "3. GRADE: T3", "- GRADE: T3", "GRADE: T3 (쓰던 방식이 바뀜)", "GRADE: T3.", "  GRADE: T3", "GRADE: T3\r").forEach {
+            assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\n$it\nVERDICT: MERGE"))
+        }
+        assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\nGRADE: T3\n\nGRADE: T1\nVERDICT: MERGE"))
+        assertEquals("APPROVED T3 바꿨다.\nGRADE: T3\n근거를 적는다.", read("바꿨다.\nGRADE: T3\n근거를 적는다.\nGRADE: T1\nVERDICT: MERGE"))
+        listOf("GRADE: T3 - 쓰던 방식이 바뀜", "GRADE: T1 또는 T3", "GRADE: T1 (T3일 수도 있다)", "### GRADE: T3", "> GRADE: T3", "Grade : t3", "GRADE: T3이다", "```\nGRADE: T3\n```").forEach {
+            assertEquals("APPROVED T3", read("바꿨다.\n$it\nVERDICT: MERGE").take(11))
+        }
+        assertEquals("T3 T4", MergeGrade.entries.filter { it.needsPerson }.joinToString(" "))
+    }
+
+    private fun read(response: String): String = MergeVerdict.read(response).let { "${it.result} ${it.grade} ${it.report}" }
+
+    private fun blocker(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findBlocker(files.toList())
+
+    private fun doubt(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findDoubt(files.toList())
 
     private fun policy(paths: List<String>) = AutoMergePolicy(enabled = true, "reviewer", MergeMethod.MERGE, maxFiles = 10, maxLines = 300, paths, version = 1)
 
