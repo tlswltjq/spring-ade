@@ -19,7 +19,17 @@ class TaskFix(
 ) {
     // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
     val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
+
+    // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
+    val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
+
+    // 리뷰어를 띄우기 전에 서버가 한 검증이 실패했다.
+    val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
 }
+
+// 마지막으로 PR의 코드를 고친 뒤의 것. 서버가 기준 branch를 합치거나 충돌을 풀어도 PR의 commit은 바뀌지만, 고친 것은 아니라 앞의 일을 이어서 본다.
+// 사람이 더한 commit은 여기서 가리지 않는다. 그런 PR은 스스로 병합하지 않는다(AutoMergeJudge).
+fun List<TaskFix>.afterLastChange(): List<TaskFix> = takeLastWhile { it.result != FixResult.PUSHED || it.cause is FixCause.Conflict }
 
 // 왜 고치는지.
 sealed class FixCause(
@@ -90,6 +100,13 @@ enum class FixResult {
 
     companion object {
         const val REVIEW_UNFINISHED = "리뷰를 끝내지 못했다."
+
+        // 다시 하면 될 수 있는 까닭과, 다시 해도 같은 까닭의 처음. 까닭을 따로 저장하지 않아 이 글로 가린다.
+        const val REVIEW_REPEATABLE = "$REVIEW_UNFINISHED 다시 하면 될 수 있다."
+        const val REVIEW_NOT_REPEATED = "$REVIEW_UNFINISHED 스스로 다시 하지 않는다."
+
+        // 검증을 통과하지 못한 이유의 처음.
+        const val REVIEW_CHECK_FAILED = "병합할 커밋이 검증을 통과하지 못했습니다."
     }
 }
 

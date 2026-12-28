@@ -125,9 +125,12 @@ class TaskEvidence(
             val (badge: Badge, summary: String) = when (review.result) {
                 FixResult.APPROVED -> Badge("승인", "good") to "병합해도 된다고 보았습니다."
                 FixResult.RETURNED -> Badge("고칠 것 있음", "warning") to "고칠 것이 있다고 보았습니다."
-                FixResult.HELD ->
-                    if (review.isReviewUnfinished) Badge("사람에게 넘김", "warning") to "리뷰를 끝내지 못해 사람에게 넘겼습니다."
-                    else Badge("사람에게 넘김", "warning") to "병합해도 된다고 하지 않고 사람에게 넘겼습니다."
+                FixResult.HELD -> when {
+                    !review.isReviewUnfinished -> Badge("사람에게 넘김", "warning") to "병합해도 된다고 하지 않고 사람에게 넘겼습니다."
+                    state?.status == AutoMergeStatus.HELD -> Badge("사람에게 넘김", "warning") to "리뷰를 끝내지 못해 사람에게 넘겼습니다."
+                    // 한 번 더 하거나, 그사이 자동 병합을 껐다.
+                    else -> Badge("끝나지 않음", "warning") to "리뷰를 끝내지 못했습니다."
+                }
                 FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
                 null -> when {
                     current && task.status == TaskStatus.RUNNING -> Badge("리뷰 중", "running") to "리뷰하고 있습니다."
@@ -135,10 +138,11 @@ class TaskEvidence(
                     else -> Badge("끝나지 않음", "plain") to "리뷰를 끝내지 못했습니다."
                 }
             }
+            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && !stale && detail.end == null }?.reason?.let { "자동 병합: $it" }
             return EvidenceRow(
                 "review", "ADE의 리뷰", if (stale) Badge("지난 커밋", "warning") else badge,
                 if (stale) "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다." else summary,
-                listOfNotNull("그때는 $summary".takeIf { stale }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${(review.cause as FixCause.MergeReview).reviewer}", handed),
+                listOfNotNull("그때는 $summary".takeIf { stale }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${(review.cause as FixCause.MergeReview).reviewer}", handed, next),
                 report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
             )
         }

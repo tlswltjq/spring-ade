@@ -52,7 +52,7 @@ class AutoMerger(
         if (last != null && isUnchanged(last, now, policy)) return
         val candidate = MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last)
         when (val obstacle: MergeObstacle? = advance(candidate)) {
-            is MergeObstacle.Hold -> hold(candidate, obstacle)
+            is MergeObstacle.Hold -> if (!isMergeSent(candidate)) hold(candidate, obstacle)
             is MergeObstacle.Wait -> transactionTemplate.executeWithoutResult { save(candidate, if (obstacle.first) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, obstacle.reason) }
             null -> {}
         }
@@ -63,6 +63,10 @@ class AutoMerger(
         val state: AutoMergeState = autoMergeRepository.find(id)?.takeIf { it.status == AutoMergeStatus.MERGING } ?: return
         finish(taskReader.read(id), checkNotNull(pullRequestRepository.find(id)).number, state, mergeCommit)
     }
+
+    // 병합을 시키고 답을 받지 못했다. 늦게 끝날 수 있어, 어떤 까닭이든 넘기기 전에 처음 시킨 때부터 잠시 기다린다. 다시 시켜 거절당한 것도 앞의 것이 병합하는 중이어서일 수 있다.
+    // 넘긴 뒤에 병합되면 서버가 한 것으로 적지 않아(confirmMerged) 그 뒤의 CI가 실패해도 되돌리지 않는다. commit이 바뀌었으면 시킨 것은 병합되지 않는다.
+    private fun isMergeSent(candidate: MergeCandidate): Boolean = candidate.mergeSince?.isAfter(Instant.now(clock).minus(MERGE_LIMIT)) == true
 
     // 넘긴 PR은 무언가 바뀌었을 때만 다시 본다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
     private fun isUnchanged(last: AutoMergeState, now: PullRequestSnapshot, policy: AutoMergePolicy): Boolean =
@@ -170,11 +174,15 @@ class AutoMerger(
     private fun noticeOf(head: String, obstacle: MergeObstacle.Hold): String = "$head ${obstacle.reason}".take(MAX_NOTICE_LENGTH)
 
     private fun save(candidate: MergeCandidate, status: AutoMergeStatus, reason: String, notified: String? = candidate.last?.notified) = with(candidate) {
-        autoMergeRepository.save(AutoMergeState(task.id, status, head, headSince ?: Instant.now(clock), reason.take(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, Instant.now(clock)))
+        val now: Instant = Instant.now(clock)
+        // 병합은 답을 받을 때까지 다시 시킨다. 처음 시킨 때를 지켜야 넘기기를 기다리는 것이 끝난다.
+        val updatedAt: Instant = mergeSince.takeIf { status == AutoMergeStatus.MERGING } ?: now
+        autoMergeRepository.save(AutoMergeState(task.id, status, head, headSince ?: now, reason.take(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, updatedAt))
     }
 
     companion object {
-        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING)
+        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING, AutoMergeStatus.MERGING)
+        private val MERGE_LIMIT: Duration = Duration.ofMinutes(5)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
 
         private const val UPDATING = "GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다."

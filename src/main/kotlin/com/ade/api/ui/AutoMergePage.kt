@@ -35,6 +35,8 @@ class AutoMergePage(
     val form: AutoMergeForm,
     // 저장하지 않은 값을 채워 둔 것이다.
     val unsaved: Boolean,
+    // 어떤 PR을 병합할지.
+    val targets: List<Choice>,
     val reviewers: List<Choice>,
     val methods: List<Choice>,
     // 설정으로 뺄 수 없는 것.
@@ -49,8 +51,8 @@ class AutoMergePage(
                 head = ProjectHead.of(setup.project, ProjectSection.AUTO_MERGE, site),
                 enabled = policy.enabled,
                 status = when {
-                    !policy.enabled -> "꺼져 있습니다. 모든 PR을 사람이 병합합니다."
-                    policy.goalOnly -> "목표를 시작하며 켰습니다. 목표로 연 PR만 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 규칙을 저장하면 다른 PR도 따릅니다."
+                    !policy.enabled -> "꺼져 있습니다. 모든 PR을 사람이 병합합니다.${if (policy.goalOnly) " 켜면 목표로 연 PR만 스스로 병합합니다." else ""}"
+                    policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 다른 PR은 사람이 병합합니다."
                     else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
                 },
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
@@ -68,6 +70,7 @@ class AutoMergePage(
                 version = policy.version,
                 form = shown,
                 unsaved = form != null,
+                targets = listOf(true to "목표로 연 PR만", false to "모든 PR").map { (goalOnly, label) -> Choice("$goalOnly", label, goalOnly == (shown.goalOnly ?: policy.goalOnly)) },
                 reviewers = listOf(Choice("", "자동", shown.reviewer.isEmpty())) + (reviewers + shown.reviewer).filter { it.isNotEmpty() }.distinct().map { Choice(it, it, it == shown.reviewer) },
                 methods = MergeMethod.entries.map { Choice(it.name, labelOf(it), it.name == shown.method) },
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
@@ -90,8 +93,10 @@ class AutoMergePreview(
         fun of(forecasts: List<AutoMergeForecast>, policy: AutoMergePolicy, site: GitHubSite): AutoMergePreview {
             val counts: String = MergeOutlook.entries.map { outlook -> outlook to forecasts.count { it.outlook == outlook } }.filter { it.second > 0 }.joinToString(", ") { (outlook, count) -> "${outlook.label} $count" }
             val branches: String = forecasts.map { it.task.baseBranch }.distinct().joinToString()
+            // 켜져 있는데 따르지 않는 PR이 있으면 목표로 연 PR만 병합하는 것이다.
+            val change: String = if (policy.enabled) "규칙의 '병합할 PR'을 '모든 PR'로 바꾸면" else "켜면"
             return AutoMergePreview(
-                summary = "${if (policy.enabled) "규칙을 저장하면" else "켜면"} ADE가 ${branches}에 연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 5분 안에 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
+                summary = "$change ADE가 ${branches}에 ${if (!policy.enabled && policy.goalOnly) "목표로 " else ""}연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 5분 안에 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
                 rows = forecasts.sortedBy { it.outlook }.map { AutoMergePreviewRow.of(it, site) },
             )
         }
@@ -162,6 +167,8 @@ class AutoMergeRow(
 // 화면에 적은 규칙. 거절됐을 때 그대로 다시 보여 주려고 적은 글을 그대로 둔다.
 class AutoMergeForm(
     val enabled: Boolean,
+    // 이 칸이 없던 화면에서 보냈으면 없다. 지금의 값을 지킨다.
+    val goalOnly: Boolean?,
     val reviewer: String,
     val method: String,
     val maxFiles: String,
@@ -178,10 +185,11 @@ class AutoMergeForm(
             maxLines.trim().toIntOrNull() ?: reject("최대 변경 줄 수는 숫자로 적습니다."),
             protectedPaths.lines().map { it.trim() }.filter { it.isNotEmpty() },
             version,
+            goalOnly = goalOnly ?: false,
         )
     }
 
     companion object {
-        fun of(policy: AutoMergePolicy) = with(policy) { AutoMergeForm(enabled, reviewer.orEmpty(), method.name, "$maxFiles", "$maxLines", protectedPaths.joinToString("\n")) }
+        fun of(policy: AutoMergePolicy) = with(policy) { AutoMergeForm(enabled, goalOnly, reviewer.orEmpty(), method.name, "$maxFiles", "$maxLines", protectedPaths.joinToString("\n")) }
     }
 }

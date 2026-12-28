@@ -19,6 +19,8 @@ class MergeReviewRecorder(
     fun record(task: Task) {
         val verdict: MergeVerdict = MergeVerdict.read(taskReader.readHistory(task.id).attempts.last().finalResponse)
         log.info("병합 전 리뷰를 마쳤다: task={}, 답={}", task.id.value, verdict.result)
-        workspaceCleaner.clean(fixFinisher.finish(task, verdict.result, verdict.report))
+        // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
+        val report: String = if (verdict.report.startsWith(FixResult.REVIEW_UNFINISHED)) "리뷰어의 답: ${verdict.report}" else verdict.report
+        workspaceCleaner.clean(fixFinisher.finish(task, verdict.result, report))
     }
 }

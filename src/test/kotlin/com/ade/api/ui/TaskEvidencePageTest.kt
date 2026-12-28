@@ -180,6 +180,12 @@ class TaskEvidencePageTest(
         autoMerge("HELD", reason = "병합 전 리뷰를 끝내지 못했습니다.")
 
         assertTrue(row("review").startsWith("사람에게 넘김 방금 리뷰를 끝내지 못해 사람에게 넘겼습니다. 리뷰할 에이전트: reviewer"), row("review"))
+
+        // 한 번 더 할 것이면 아직 넘긴 것이 아니다.
+        jdbcClient.sql("update auto_merge set status = 'WAITING', reason = '잠시 뒤 한 번 더 리뷰합니다.'").update()
+        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 끝내지 못했습니다. 리뷰할 에이전트: reviewer 자동 병합: 잠시 뒤 한 번 더 리뷰합니다."), row("review"))
+        jdbcClient.sql("delete from auto_merge").update()
+        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 끝내지 못했습니다. 리뷰할 에이전트: reviewer 리뷰한 글"), row("review"))
     }
 
     @Test
