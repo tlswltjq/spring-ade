@@ -38,21 +38,37 @@ class OutsidePullRequestMerger(
     }
 
     // 사람이 정할 것이다. 같은 변경에 물은 것이 열려 있으면 답을 기다린다. 그사이 규칙을 바꿔 까닭이 달라졌으면 새로 묻는다. PR에 단 질문은 고치지 않아, 두면 답하는 사람이 까닭을 모른다.
-    // review는 함께 보일 리뷰고, 리뷰하지 못했으면 없다. isNew면 열린 질문에 없는 것을 알리려는 것이다. isFinal이면 다시 리뷰할 수 없다.
-    fun ask(candidate: MergeCandidate, reason: String, review: TaskFix?, isNew: Boolean, isFinal: Boolean): OutsideStep = with(candidate) {
+    // 규칙에 걸린 것뿐이면 reason이 없다. 규칙에 걸린 것은 언제나 함께 알린다. review는 함께 보일 리뷰고, 리뷰하지 못했으면 없다. isNew면 열린 질문에 없는 것을 알리려는 것이다. isFinal이면 다시 리뷰할 수 없다.
+    fun ask(candidate: MergeCandidate, reason: String?, review: TaskFix?, isNew: Boolean, isFinal: Boolean): OutsideStep = with(candidate) {
         val decider: String = deciderOf(this)
-        val told = "$reason 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
+        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(this)
+        val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
         val open: Inquiry? = question?.takeIf { it.isOpen && !isNew && it.decider.equals(decider, ignoreCase = true) }
-        if (open != null && last?.policyVersion == policy.version) return OutsideStep(AutoMergeStatus.HELD, told, noticeOf(this))
-        // 규칙에도 걸렸으면 함께 알린다. 답한 사람이 모르는 것을 병합하지 않는다.
-        val ruleProblem: String? = outsideChanges.findRuleProblem(this)
-        if (open != null && open.content.background?.startsWith(reason) == true && ruleProblem?.let { verdictWriter.isAskedWith(open, it) } != false) return OutsideStep(AutoMergeStatus.HELD, told, noticeOf(this))
-        OutsideStep(AutoMergeStatus.HELD, told, noticeOf(this), question = InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, reason, review, ruleProblem, isFinal), decider = decider))
+        val isAsked: Boolean = open != null && (last?.policyVersion == policy.version || (open.told.containsAll(problems.flatMap { it.keys }) && (reason == null || open.content.background?.startsWith(reason) == true)))
+        val told: Set<String> = problems.flatMap { it.keys }.toSet() + listOfNotNull(FINAL.takeIf { isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
+        OutsideStep(
+            AutoMergeStatus.HELD, status, "question $change",
+            question = if (isAsked) null else InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, reason, review, problems, isFinal), decider = decider, told = told),
+        )
     }
 
-    private fun noticeOf(candidate: MergeCandidate): String = "question ${candidate.change}"
+    // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
+    fun findNews(candidate: MergeCandidate, decision: Inquiry): String? {
+        if (candidate.pullRequest.ciStatus == null && WITHOUT_CI !in decision.told) return "${decision.id.label}의 답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다."
+        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { decision.told.containsAll(it.keys) }
+        return if (problems.isEmpty()) null else "${decision.id.label}의 답을 받은 뒤에 규칙에 새로 걸렸습니다. ${problems.describe()}"
+    }
+
+    // 답한 뒤에 달리는 다른 사람의 의견을 기다리지 않는다고 알리고 받은 답인지.
+    fun isFinal(decision: Inquiry): Boolean = FINAL in decision.told
 
     private fun deciderOf(candidate: MergeCandidate): String = with(candidate) { decisionMakers.find(projectId, repository, policy) }
+
+    companion object {
+        // Inquiry.told에 규칙에 걸린 것(RuleProblem.keys)과 함께 적는다.
+        private const val FINAL = "final"
+        private const val WITHOUT_CI = "without-ci"
+    }
 }
 
 // 밖에서 연 PR을 보고 정한 한 걸음.

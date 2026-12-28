@@ -17,4 +17,8 @@ alter table auto_merge
 
 alter table inquiry
     -- 답할 수 있는 사람의 GitHub 이름. 있으면 GitHub에서는 이 사람의 답만 받는다. 없으면 일을 시킬 수 있는 사람이면 된다.
-    add column decider varchar(100) after issue_number;
+    add column decider varchar(100) after issue_number,
+    -- 병합할지 물으며 함께 알린 것(규칙에 걸린 것, CI가 없는 것)을 가리는 값의 배열. 답한 뒤에 새로 생긴 것이 있는지 이것과 견준다. 글에는 에이전트가 쓴 것도 들어 있어 거기서 찾지 않는다. 다른 질문이면 null이다.
+    add column told mediumtext after reason,
+    -- 답한 댓글의 주소. 화면에서 답했으면 null이다.
+    add column answer_url varchar(500) after answered_by;

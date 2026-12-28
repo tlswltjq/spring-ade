@@ -29,6 +29,19 @@ class AutoMergeRulesTest {
     }
 
     @Test
+    @DisplayName("걸린 규칙을 모두 알리고, 무엇이 걸렸는지는 이름을 줄이지 않고 남긴다. 개수가 달라져도 같은 것이 걸린 것이다")
+    fun findsAll() {
+        val long: String = "payment/" + "p".repeat(400)
+        val files: List<ChangedFile> = (1..6).map { changed("payment/$it.kt") } + changed(long) + changed("src/test/PayTest.kt", removed = true)
+        val rules = AutoMergeRules(policy(listOf("payment")).copy(maxFiles = 5))
+        val problems: List<RuleProblem> = rules.findProblems(files)
+        assertEquals(setOf("files", "lost-test src/test/PayTest.kt", "protected $long") + (1..6).map { "protected payment/$it.kt" }, problems.flatMap { it.keys }.toSet())
+        assertEquals(problems.first().reason, rules.findProblem(files))
+        assertTrue("바뀐 파일이 8개라 정해 둔 5개를 넘습니다. 테스트 파일을 지우거나 옮겼습니다: `src/test/PayTest.kt`" in problems.describe(), problems.describe())
+        assertTrue(checkNotNull(problem(changed(long))).length < 300)
+    }
+
+    @Test
     @DisplayName("데이터, 로그인, 돈, 빌드와 배포를 건드리면 이름을 바꾸거나 지웠어도 사람에게 넘긴다")
     fun holdsRisky() {
         listOf(
