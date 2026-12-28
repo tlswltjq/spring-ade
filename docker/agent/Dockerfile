@@ -80,6 +80,7 @@ ENV npm_config_cache=/home/agent/.downloads/npm \
     GOMODCACHE=/home/agent/.downloads/go-mod \
     GOCACHE=/home/agent/.downloads/go-build
 COPY setup /opt/setup
+COPY no-input.sh /opt/no-input.sh
 WORKDIR /workspace
 RUN claude --version && codex --version
 ENTRYPOINT ["/opt/test-database/entrypoint.sh"]
