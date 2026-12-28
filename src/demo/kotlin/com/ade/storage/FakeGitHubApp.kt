@@ -208,6 +208,12 @@ class FakeGitHubApp(
         }
     }
 
+    // 이미 push한 branch로 PR을 열고 번호를 돌려준다. GitHub처럼 refs/pull/번호/head로도 받을 수 있고, branch에 더한 commit을 따라간다.
+    fun openPullRequest(repository: Repository, branch: String, title: String): Int = synchronized(repository.pullRequests) {
+        repository.pullRequests.add(json.valueToTree(mapOf("title" to title, "head" to branch, "base" to "main", "body" to "밖에서 열었다.")))
+        repository.pullRequests.size.also { git.run(folderOf(repository.name), "symbolic-ref", "refs/pull/$it/head", "refs/heads/$branch") }
+    }
+
     // 설치의 저장소 목록에서 뺀다. 저장소는 그대로 있다.
     fun removeFromInstallation(repositoryId: Long) {
         repositories.getValue(repositoryId).installationId = null
