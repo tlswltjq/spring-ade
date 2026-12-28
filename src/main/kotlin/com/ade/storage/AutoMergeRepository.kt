@@ -98,14 +98,14 @@ class AutoMergeRepository(
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
-    // 밖에서 연 PR 가운데 병합하는 중인 것과, 그 뒤에서 차례를 기다리는 것. 기다리는 것은 지금의 commit을 먼저 본 것부터다.
+    // 밖에서 연 PR 가운데 병합하는 중인 것과, 병합할 차례를 기다리는 것. 기다리는 것은 지금의 commit을 먼저 본 것부터다.
     fun findOutsideLine(): List<TaskId> = jdbcClient.sql(
         """
         select a.task_id from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
-         where t.kind = 'REVIEW' and p.state = 'OPEN' and (a.status in ('ACTIVE', 'MERGING') or (a.status = 'WAITING' and a.reason = ?))
+         where t.kind = 'REVIEW' and p.state = 'OPEN' and (a.status in ('ACTIVE', 'MERGING') or (a.status = 'WAITING' and a.reason in (?, ?)))
          order by a.status = 'WAITING', a.head_since, a.task_id
         """,
-    ).param(AutoMergeState.MERGE_NEXT).query { row, _ -> TaskId(row.getString("task_id")) }.list()
+    ).params(AutoMergeState.MERGE_SOON, AutoMergeState.MERGE_NEXT).query { row, _ -> TaskId(row.getString("task_id")) }.list()
 
     // since 뒤에 병합해 그 뒤의 CI를 아직 모르는 것이 있는지.
     fun isWatching(id: ProjectId, since: Instant): Boolean =

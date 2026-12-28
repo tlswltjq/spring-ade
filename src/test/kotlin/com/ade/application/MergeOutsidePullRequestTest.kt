@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.FakePullRequests
 import com.ade.domain.AutoMergePolicy
+import com.ade.domain.AutoMergeState
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
@@ -215,6 +216,22 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         change(12) { it.copy(state = PullRequestState.MERGED) }
         trackPullRequests.execute()
         assertEquals("13 ${commit(13, 1)}", pullRequests.merged.first())
+    }
+
+    @Test
+    @DisplayName("여럿이 함께 통과했어도 먼저 온 것부터 병합한다")
+    fun mergesTogetherInOrder() {
+        turnOn()
+        listOf(12, 13).forEach { list(it) }
+        repeat(3) { submitIssueRequests.execute(); trackPullRequests.execute() }
+        repeat(2) { runNextTask.execute() }
+        trackPullRequests.execute()
+        assertEquals(List(2) { "WAITING ${AutoMergeState.MERGE_SOON}" }, listOf(12, 13).map { state(taskOf(it)) })
+        sendReplies.execute()
+        jdbcClient.sql("update auto_merge a join pull_request p on p.task_id = a.task_id set a.head_since = if(p.pr_number = 12, '2026-01-01', '2026-01-02')").update()
+        jdbcClient.sql("update pull_request set checked_at = if(pr_number = 12, '2026-01-02', '2026-01-01')").update()
+        track()
+        assertEquals("12 ${commit(12, 1)}", pullRequests.merged.first())
     }
 
     @Test

@@ -17,7 +17,6 @@ import org.commonmark.node.Text
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.NodeRenderer
-import org.commonmark.renderer.html.AttributeProvider
 import org.commonmark.renderer.html.HtmlNodeRendererContext
 import org.commonmark.renderer.html.HtmlRenderer
 import org.commonmark.renderer.html.HtmlWriter
@@ -61,7 +60,8 @@ class RenderedText(
 // - 글에 든 HTML은 글자로 보인다.
 // - http와 https가 아닌 주소는 link로 만들지 않고 글자로 보인다.
 // - 그림은 불러오지 않고 link로 바꾼다. 화면을 여는 것만으로 밖에 요청하지 않는다.
-// - 그리면 사라지는 것(link의 주소를 따로 적은 줄, 머리보다 많은 표의 칸)도 글자로 보인다.
+// - 그리면 사라지는 것(link의 주소를 따로 적은 줄, link의 설명, code를 여는 줄의 글, 머리보다 많은 표의 칸)도 글자로 보인다.
+// - 다른 주소처럼 보이게 쓴 link는 진짜 주소를 함께 보인다.
 // - id와 class를 만들지 않는다. 화면의 것과 섞이지 않는다.
 private object Markdown {
     // 짧은 글로도 결과를 아주 크게 만들 수 있다(예: 칸이 많은 표, 긴 주소를 되풀이해 가리키기). 넘으면 원문만 보여 준다.
@@ -92,7 +92,6 @@ private object Markdown {
         .percentEncodeUrls(true)
         // GitHub의 댓글처럼 줄을 바꾼 곳에서 바꾼다.
         .softbreak("<br />\n")
-        .attributeProviderFactory { CodeAttributes }
         .build()
 
     // 그리지 않기로 했으면 null이다.
@@ -133,26 +132,22 @@ private class LimitedOutput(
     private fun checked(): Appendable = if (written.length > limit) throw OutputTooLongException() else this
 }
 
-// code block의 언어를 class로 적지 않는다.
-private object CodeAttributes : AttributeProvider {
-    override fun setAttributes(node: Node, tagName: String, attributes: MutableMap<String, String>) {
-        if (node is FencedCodeBlock) attributes.remove("class")
-    }
-}
-
 private class SafeNodes(
     private val context: HtmlNodeRendererContext,
     private val source: String,
 ) : NodeRenderer {
     private val html: HtmlWriter = context.writer
 
-    override fun getNodeTypes(): Set<Class<out Node>> = setOf(Heading::class.java, Link::class.java, Image::class.java, LinkReferenceDefinition::class.java, TableRow::class.java)
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(
+        Heading::class.java, Link::class.java, Image::class.java, LinkReferenceDefinition::class.java, FencedCodeBlock::class.java, TableRow::class.java,
+    )
 
     override fun render(node: Node) = when (node) {
         is Heading -> renderHeading(node)
         is Link -> renderLink(node)
         is Image -> renderImage(node)
         is LinkReferenceDefinition -> renderDefinition(node)
+        is FencedCodeBlock -> renderCode(node)
         is TableRow -> renderRow(node)
         else -> error("맡지 않은 것이다: $node")
     }
@@ -177,11 +172,20 @@ private class SafeNodes(
         if (isOpenable) {
             // 보이지 않는 link를 만들지 않는다.
             if (text.replace(INVISIBLE, "").isEmpty()) html.text(address)
-            return html.tag("/a")
+            html.tag("/a")
+            if (isDisguised(text, address)) html.text(" ($address)")
+        } else if (address.isNotEmpty() && address != text && address != "mailto:$text") {
+            // 저장소의 파일을 가리키는 것이 많다. 어디인지는 보인다.
+            html.text(" ($address)")
         }
-        // 저장소의 파일을 가리키는 것이 많다. 어디인지는 보인다.
-        if (address.isNotEmpty() && address != text && address != "mailto:$text") html.text(" ($address)")
+        html.text(titleOf(link.title))
     }
+
+    // 다른 주소처럼 보이는 글인지. 예: [https://github.com](https://evil.example)
+    private fun isDisguised(text: String, address: String): Boolean = ADDRESS.containsMatchIn(text) && text.trim() != address
+
+    // 마우스를 올려야 보이는 설명.
+    private fun titleOf(title: String?): String = if (title.isNullOrBlank()) "" else " \"$title\""
 
     private fun renderImage(image: Image) {
         val address: String = image.destination
@@ -196,13 +200,33 @@ private class SafeNodes(
             }
             else -> html.text(if (address.isEmpty() || address in label) label else "$label ($address)")
         }
+        if (isWeb(address) && isDisguised(plainText(image).ifBlank { address }, address)) html.text(" ($address)")
+        html.text(titleOf(image.title))
+    }
+
+    // 언어의 이름은 적지 않는다. class로도 적지 않는다.
+    private fun renderCode(block: FencedCodeBlock) {
+        val info: String = block.info.orEmpty().trim()
+        html.line()
+        if (info.isNotEmpty() && !LANGUAGE.matches(info)) {
+            html.tag("p")
+            html.text(info)
+            html.tag("/p")
+            html.line()
+        }
+        html.tag("pre")
+        html.tag("code")
+        html.text(block.literal)
+        html.tag("/code")
+        html.tag("/pre")
+        html.line()
     }
 
     // "[이름]: 주소"는 그리면 사라진다. "[경고]: 검증을-건너뜀" 같은 줄도 이렇게 읽힌다.
     private fun renderDefinition(definition: LinkReferenceDefinition) {
         html.line()
         html.tag("p")
-        html.text("[${definition.label}]: ${definition.destination}${definition.title?.let { " \"$it\"" }.orEmpty()}")
+        html.text("[${definition.label}]: ${definition.destination}${titleOf(definition.title)}")
         html.tag("/p")
         html.line()
     }
@@ -264,6 +288,8 @@ private class SafeNodes(
 
         // 대소문자를 가리지 않는 option은 s와 모양이 비슷한 다른 글자(ſ)도 받는다.
         private val WEB = Regex("[hH][tT][tT][pP][sS]?://[^\\s\\p{Cntrl}]+")
+        private val ADDRESS = Regex("//|\\w\\.[a-zA-Z]{2,}/")
+        private val LANGUAGE = Regex("[A-Za-z0-9+#._-]{1,15}")
         private val INVISIBLE = Regex("[\\s\\p{Cf}\\p{Z}]+")
         private val CELL_BAR = Regex("(?<!\\\\)\\|")
         private val LAST_BAR = Regex("(?<!\\\\)\\|$")
