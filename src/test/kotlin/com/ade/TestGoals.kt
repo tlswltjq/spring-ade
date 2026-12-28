@@ -72,7 +72,7 @@ class TestGoals(
         inquiryDesk.answer(open.id, InquiryChoice.Option(open.content.options.indexOf(option) + 1, addition), "octocat")
     }
 
-    fun clean() = listOf("inquiry", "goal_issue", "goal_round", "goal").forEach { jdbcClient.sql("delete from $it").update() }
+    fun clean() = listOf("inquiry", "goal_instruction", "goal_issue", "goal_round", "goal").forEach { jdbcClient.sql("delete from $it").update() }
 
     private fun randomId(): String = UUID.randomUUID().toString().replace("-", "")
 }

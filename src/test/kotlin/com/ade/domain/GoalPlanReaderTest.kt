@@ -70,7 +70,7 @@ class GoalPlanReaderTest {
     @DisplayName("요구 사항은 첫 바퀴에 꼭 적고, 그 뒤에는 사람이 답했을 때만 다시 적는다. 평가는 요구 사항마다 꼭 하나다")
     fun fixesRequirements() {
         malformed("requirements는 1개부터", issues("s").replace("\"요구\"", ""), first)
-        malformed("requirements는 1개부터", issues("s").replace("\"요구\"", (1..11).joinToString { "\"$it\"" }), first)
+        malformed("requirements는 1개부터", issues("s").replace("\"요구\"", (1..21).joinToString { "\"$it\"" }), first)
         malformed("requirements의 1번에 글이 없습니다", issues("s").replace("\"요구\"", "\" \""), first)
 
         val rewritten: String = done("src/Login.kt").replaceFirst("{", """{"requirements": ["하나", "둘"], """)
@@ -113,6 +113,51 @@ class GoalPlanReaderTest {
         // 더 만들 수 있는 이슈가 없는 것은 답의 잘못이 아니다. 사람에게 물을 수 있게 읽는다.
         assertEquals(3, (read(withIssues((1..3).joinToString { issue }), GoalPlanTerms(emptyList(), true, issuesLeft = 0)) as GoalPlan.Issues).issues.size)
     }
+
+    @Test
+    @DisplayName("이어 가는 이슈는 그만둘 것만 까닭과 함께 적는다. 적지 않은 것은 이어 가므로 새 이슈가 없어도 된다. 끝났다고 하려면 모두 그만둬야 한다")
+    fun readsStops() {
+        fun answer(stop: String, issues: String = "", outcome: String = "ISSUES", met: Boolean = false): String =
+            """{"summary": "s", "outcome": "$outcome", "findings": [{"requirement": 1, "met": $met, "evidence": ["README.md"]}, {"requirement": 2, "met": true, "evidence": ["README.md"]}], "stop": [$stop], "issues": [$issues]}"""
+        fun stop(issue: Any, reason: String = "어긋난다"): String = """{"issue": $issue, "reason": "$reason"}"""
+        // 3은 2를 기다리고, 5는 이미 PR이 있다. 4는 방금 병합됐다.
+        val carried: List<GoalIssueProgress> = listOf(progress(2, GoalIssueState.RUNNING), progress(3, GoalIssueState.TODO, after = 2), progress(4, GoalIssueState.DONE), progress(5, GoalIssueState.TODO, after = 4))
+        val terms = GoalPlanTerms(later.requirements, canWriteRequirements = false, issuesLeft = 20, carried = carried)
+
+        val plan: GoalPlan.Issues = read(answer("${stop(2)}, ${stop(3, "둘을 기다린다")}"), terms) as GoalPlan.Issues
+        assertEquals("[2 어긋난다, 3 둘을 기다린다] 0", "${plan.stops.map { "${it.issue} ${it.reason}" }} ${plan.issues.size}")
+        assertEquals(emptyList<PlannedStop>(), read(answer(""), terms).stops)
+        // 이미 끝난 것을 그만둬도 뒤의 것은 할 수 있다.
+        assertEquals(listOf(4), read(answer(stop(4)), terms).stops.map { it.issue })
+        malformed("그것을 기다리는 3번도", answer(stop(2)), terms)
+        malformed("이어 가는 이슈의 번호가 아닙니다", answer(stop(1)), terms)
+        malformed("이어 가는 이슈의 번호가 아닙니다", answer(stop(2)), later)
+        malformed("두 번", answer("${stop(3)}, ${stop(3)}"), terms)
+        malformed("숫자가 아닙니다", answer(stop("\"3\"")), terms)
+        malformed("reason에 글이 없습니다", answer(stop(3, " ")), terms)
+        malformed("1개부터 8개까지인데 0개", answer(listOf(2, 3, 4, 5).joinToString { stop(it) }), terms)
+
+        malformed("5번이 stop에 없습니다", answer("${stop(2)}, ${stop(3)}", outcome = "DONE", met = true), terms)
+        assertTrue(read(answer(listOf(2, 3, 5).joinToString { stop(it) }, outcome = "DONE", met = true), terms) is GoalPlan.Done)
+    }
+
+    @Test
+    @DisplayName("agent가 본 지시 가운데 아직 반영하지 않은 것이 있으면 요구 사항을 꼭 다시 적게 한다")
+    fun requiresRewritingAfterInstruction() {
+        fun terms(createdAt: Long, seenBy: Int?): GoalPlanTerms = GoalPlanTerms.of(
+            goal(listOf("요구")), emptyList(), listOf(progress(1, GoalIssueState.RUNNING, round = 1), progress(2, GoalIssueState.RUNNING, round = 2)), emptyList(),
+            listOf(GoalInstruction(GoalId("gol_1"), 1, "바꾼다", "octocat", Instant.ofEpochSecond(createdAt), seenBy)), startedAt = Instant.ofEpochSecond(40),
+        )
+        assertEquals(listOf("true true", "false false", "false false"), listOf(terms(40, null), terms(41, null), terms(40, 1)).map { "${it.canWriteRequirements} ${it.mustWriteRequirements}" })
+        assertEquals(listOf(1), terms(40, null).carried.map { it.issue.number })
+        val kept = """{"summary": "s", "outcome": "ISSUES", "findings": [{"requirement": 1, "met": false}], "issues": []}"""
+        malformed("requirements를 모두 다시", kept, terms(40, null))
+        assertEquals(listOf("바뀐 것"), read(kept.replaceFirst("{", """{"requirements": ["바뀐 것"], """), terms(40, null)).requirements)
+    }
+
+    private fun progress(number: Int, state: GoalIssueState, after: Int? = null, round: Int = 1) = GoalIssueProgress(
+        GoalIssue("gis_$number", GoalId("gol_1"), number, round, "이슈 $number", "본문", after, IssuePublication.NONE, null, 0, GoalIssueStatus.OPEN, null, Instant.EPOCH), task = null, pullRequest = null, state, reason = null,
+    )
 
     @Test
     @DisplayName("사람에게 물을 것과 선택지를 읽는다")

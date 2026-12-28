@@ -379,7 +379,7 @@ class NowDetail(
                 Turn.HELD, Turn.UNREAD -> of("PR을 검토하고 병합해 주세요", "review")
                 Turn.CHECK -> of("PR의 CI가 끝나기를 기다립니다", "running", if (detail.autoMerge == null || detail.autoMerge.status == AutoMergeStatus.HELD) "통과하면 검토할 차례입니다. 먼저 봐도 됩니다." else "통과하면 ADE가 이어서 봅니다.")
                 Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
-                Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표를 계속하기로 하면 이어서 합니다.", pullRequest.link)
+                Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표가 이어 가면 다시 합니다.", pullRequest.link)
                 else -> of("PR을 검토하고 병합해 주세요", "review", "고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 써서 맡겨 주세요.")
             }
         }
@@ -526,6 +526,7 @@ fun messageOf(hold: ProjectHold): String = when (hold) {
 fun messageOf(hold: GoalHold): String = when (hold) {
     GoalHold.LIMITED -> "이 작업이 속한 목표가 상한에 닿았습니다. 목표를 계속하기로 하면 이어서 합니다."
     GoalHold.ENDED -> "이 작업이 속한 목표가 끝났거나 멈췄습니다. 따로 하려면 취소한 뒤 다시 맡깁니다."
+    GoalHold.REVISING -> "목표의 지시가 바뀌어, 이 작업을 이어 갈지 다시 정하고 있습니다. 정하면 이어서 합니다."
 }
 
 // PR의 상태를 GitHub에서 읽지 않고 댓글로 시킨 것도 하지 않는 이유.

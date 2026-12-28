@@ -8,6 +8,7 @@ import com.ade.application.GetGoalBoard
 import com.ade.application.GetGoalDetail
 import com.ade.application.GetProjectOverview
 import com.ade.application.GetProjectSetup
+import com.ade.application.ReviseGoal
 import com.ade.application.StartGoal
 import com.ade.application.StopGoal
 import com.ade.domain.GitHubSite
@@ -25,12 +26,13 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 
-// 지시 하나를 적어 시작하고, 어디까지 왔는지 보고, 멈추는 화면. 규칙은 API(GoalController)와 같다. 질문의 답은 InquiryPageController가 받는다.
+// 지시 하나를 적어 시작하고, 어디까지 왔는지 보고, 지시를 바꾸고, 멈추는 화면. 규칙은 API(GoalController)와 같다. 질문의 답은 InquiryPageController가 받는다.
 @Controller
 @ConditionalOnAppMode
 class GoalPageController(
     private val startGoal: StartGoal,
     private val stopGoal: StopGoal,
+    private val reviseGoal: ReviseGoal,
     private val getGoalDetail: GetGoalDetail,
     private val getGoalBoard: GetGoalBoard,
     private val getDefaultAgents: GetDefaultAgents,
@@ -58,9 +60,16 @@ class GoalPageController(
 
     // {id}와 {goalId}는 Spring이 이 요청의 주소에 있던 값으로 채운다.
     @PostMapping("/ui/projects/{id}/goals/{goalId}/stop")
-    fun stop(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String, redirect: RedirectAttributes): String {
+    fun stop(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String, redirect: RedirectAttributes): String =
+        change(redirect) { stopGoal.execute(viewer, ProjectId(id), GoalId(goalId)) }
+
+    @PostMapping("/ui/projects/{id}/goals/{goalId}/instructions")
+    fun revise(viewer: Viewer, @PathVariable id: String, @PathVariable goalId: String, @RequestParam(defaultValue = "") instruction: String, redirect: RedirectAttributes): String =
+        change(redirect) { reviseGoal.execute(viewer, ProjectId(id), GoalId(goalId), fromTextarea(instruction) ?: throw InvalidGoalException()) }
+
+    private fun change(redirect: RedirectAttributes, work: () -> Unit): String {
         try {
-            stopGoal.execute(viewer, ProjectId(id), GoalId(goalId))
+            work()
         } catch (e: RuntimeException) {
             val errorCode: ErrorCode = ProjectRejection.codeOf(e).takeIf { it != ErrorCode.GOAL_NOT_FOUND } ?: throw e
             redirect.addAttribute("error", errorCode.code)

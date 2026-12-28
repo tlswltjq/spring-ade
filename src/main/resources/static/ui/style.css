@@ -345,6 +345,7 @@ h1 .number, h2 .number { font-size: .72em; }
 .steps .actions { flex-wrap: wrap; }
 /* 버튼을 누르기 전에 읽을 것이라 자르지 않는다. */
 .steps .line { display: block; overflow: visible; }
+.steps .added { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 상세 */
 h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 550; color: var(--muted); }

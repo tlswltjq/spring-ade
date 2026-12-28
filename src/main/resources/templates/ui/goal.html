@@ -49,6 +49,21 @@
   <section>
     <h2>상세 정보</h2>
     <pre id="instruction" class="prose" th:if="${page.instruction != null}" th:text="${page.instruction}">지시</pre>
+    <ul id="added-instructions" class="steps" th:unless="${page.addedInstructions.isEmpty()}">
+      <li th:each="added : ${page.addedInstructions}">
+        <div><span class="line">더한 지시, <span th:text="${added.by}">octocat</span>, <time th:title="${added.at.full}" th:text="${added.at.text}">방금</time></span><strong class="added" th:text="${added.text}">기록은 남기지 않는다</strong></div>
+        <span class="badge" th:classappend="|tone-${added.badge.tone}|" th:text="${added.badge.label}">반영 중</span>
+      </li>
+    </ul>
+    <details id="revise" class="after" th:if="${page.revisable}">
+      <summary id="revise-open">지시 바꾸기</summary>
+      <form method="post" class="box" data-permanent th:action="@{|${page.link.href}/instructions|}">
+        <label for="added">바꾸거나 더할 것</label>
+        <textarea id="added" name="instruction" rows="4" required th:attr="maxlength=${page.maxLength}" aria-describedby="revise-notes" placeholder="예: 실패한 이유를 기록하는 것은 뺀다. 대신 화면에 다시 시도하는 버튼을 넣는다."></textarea>
+        <p id="revise-notes" class="hint">앞의 지시와 다르면 새로 적은 것을 따릅니다. 코드를 다시 보고 하던 일을 이어 갈지 정합니다. 그만두는 일의 PR은 닫고, 이미 병합한 것은 필요하면 되돌리는 이슈를 만듭니다.</p>
+        <button id="revise-send" class="primary">지시 더하기</button>
+      </form>
+    </details>
     <dl class="facts">
       <div><dt>진행 상황</dt><dd th:text="${page.progress}">이슈 5개 중 3개 완료</dd></div>
       <div><dt>회차</dt><dd><span th:text="${page.round}">2차 / 최대 5차</span> <p class="hint" th:if="${page.stoppable}">이슈를 마치면 코드를 다시 보고, 남은 일이 있으면 다음 회차에서 또 나눕니다.</p></dd></div>

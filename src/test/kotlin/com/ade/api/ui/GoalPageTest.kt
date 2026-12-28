@@ -302,6 +302,27 @@ class GoalPageTest(
     }
 
     @Test
+    @DisplayName("목표의 화면에서 지시를 더한다. 언제 누가 더했고 반영했는지 보이고, 끝난 목표에는 더하는 칸이 없다")
+    fun revises() {
+        val goal: Goal = goals.create(viewer, project, round = 1)
+        goals.addIssue(goal, number = 1, status = GoalIssueStatus.WITHDRAWN)
+        val href = "$home/goals/${goal.id.value}"
+        assertEquals(href, client.send(PageForm(client.get(href), "revise-send").request(port, "instruction" to "<b>기록</b>은 뺀다\r\n버튼을 넣는다")).location())
+        val page: Page = client.get(href)
+        assertFalse("<b>" in page.html)
+        assertTrue("더한 지시, ${viewer.login} , 방금" in page.text && "<b>기록</b>은 뺀다" in page.text && "반영 중" in page.text && "바뀐 지시에 맞추고 있습니다." in page.text, page.text)
+        assertTrue("제외됨" in page.text && "계획 중" in page.text, page.text)
+        goalRepository.markInstructionsSeen(goal.id, 2)
+        assertTrue("2차에 반영" in client.get(href).text)
+
+        val form = PageForm(page, "revise-send")
+        assertTrue("error=ADE-083" in client.send(form.request(port, "instruction" to "  ")).location())
+        client.send(PageForm(page, "stop").request(port))
+        assertFalse("id=\"revise\"" in client.get(href).html)
+        assertTrue("error=ADE-082" in client.send(form.request(port, "instruction" to "늦었다")).location())
+    }
+
+    @Test
     @DisplayName("상한에 닿았는데 질문을 거뒀으면 그 이유를 보여 준다")
     fun showsNote() {
         val goal: Goal = goals.create(viewer, project, status = GoalStatus.LIMITED, round = 5)
