@@ -50,6 +50,9 @@ sealed class InquiryRemark {
             }
         }
 
+        // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
+        fun textOf(remark: Remark): String = QuotedMail.remove(remark.text).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
+
         // "Q12의 답은 2번"처럼 이어 적었으면 글 전체가 답이다.
         private fun textAfter(named: MatchResult, text: String): String {
             val rest: String = text.substring(named.range.last + 1)

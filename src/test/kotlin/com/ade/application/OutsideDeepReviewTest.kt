@@ -50,8 +50,8 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         review(HIGH)
         val task: TaskId = open(12)
         track(3)
-        assertEquals("HELD 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. $TOO_MANY 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
-        assertTrue(comments.written.single().let { "지금 코드로 병합할까요?" in it && "- 등급: T3(쓰던 방식이 바뀜)" in it && "기본값이 달라진다." in it }, comments.written.toString())
+        assertEquals("HELD 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
+        assertTrue(comments.written.single().let { "지금 코드로 병합할까요?" in it && "- 등급: T3(쓰던 방식이 바뀜)" in it && "프로젝트의 규칙에도 걸렸습니다. $TOO_MANY" in it && "기본값이 달라진다." in it }, comments.written.toString())
 
         post("/ade ${question().label} 1")
         say("감사합니다!", login = AUTHOR)
@@ -70,6 +70,49 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("다른 까닭으로 물은 것에 답하는 동안 끝난 리뷰가 높은 등급을 매기면 그 등급으로 다시 묻는다. 물을 때 알린 등급보다 높아져도 그렇다")
+    fun asksForNewGrade() {
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
+        turnOn()
+        val task: TaskId = open(12)
+        track()
+        listOf("T3(쓰던 방식이 바뀜)", "T4(새 개념)").forEach { grade ->
+            say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+            track(2)
+            post("/ade ${question().label} 1")
+            track()
+            review("달라진다.\nGRADE: ${grade.take(2)}\nVERDICT: MERGE")
+            runNextTask.execute()
+            track(2)
+            assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
+            assertTrue("등급이 ${grade}입니다." in comments.written.last(), comments.written.last())
+        }
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("등급을 알고 병합한다고 답한 PR은 그 뒤의 리뷰가 낮은 등급을 매겨도 또 묻지 않는다")
+    fun keepsAnswerForLowerGrade() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        post("/ade ${question().label} 1")
+        say("감사합니다!", login = AUTHOR)
+        track(2)
+        say("저도 확인했습니다")
+        runNextTask.execute()
+        pass()
+        runReview()
+        track(2)
+        assertEquals("MERGED null", state(task))
+        assertEquals("3 1", "${reviews(task).size} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
     @DisplayName("등급이 높아 물은 PR은 올린 쪽이 다시 시켜 낮은 등급이 나와도 사람이 정한다. 새 commit의 리뷰어에게는 앞의 등급을 알린다")
     fun keepsHighGrade() {
         pullRequests.files = { MANY_FILES.take(1) }
@@ -83,7 +126,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         runReview()
         assertTrue("# 앞의 리뷰가 매긴 높은 등급" in prompts.last() && "기본값이 달라진다." in prompts.last(), prompts.last())
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다."), state(task))
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
         assertEquals("$asked []", "${question()} ${pullRequests.merged}")
 
         push(12, 2)
@@ -104,7 +147,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         say("/ade 이름은 맞습니다", login = AUTHOR, association = "NONE")
         runReview()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다."), state(task))
+        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -128,6 +171,43 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         assertTrue("기본값은 이미 정했다" in prompts.last(), prompts.last())
         track(2)
         assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("올린 쪽이 다시 시켜 같은 높은 등급이 또 나와도 결정권자를 다시 부르지 않는다. 그 질문에 답하면 두 리뷰의 등급을 모두 정한 것이다")
+    fun asksOnceForSameGrade() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn()
+        review(HIGH)
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        runReview()
+        track(2)
+        assertEquals(asked, question())
+
+        answerInquiry.execute(asked, InquiryChoice.Option(1, "기본값은 바꾸기로 했다"), viewer)
+        pass()
+        runReview()
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("깊은 리뷰가 등급을 두 번 빠뜨리면 그 리뷰가 쓴 글을 보이고 묻는다")
+    fun showsUngradedDeepReview() {
+        turnOn()
+        val task: TaskId = open(12)
+        track()
+        review("깊이 보니 기본값이 바뀐다.\nVERDICT: MERGE")
+        runNextTask.execute()
+        track()
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        runReview()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 깊은 리뷰를 끝내지 못했습니다. $TOO_MANY"), state(task))
+        assertTrue("깊이 보니 기본값이 바뀐다." in comments.written.single(), comments.written.toString())
     }
 
     @Test
@@ -192,6 +272,23 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         track(3)
         assertTrue("병합하기 전에 직접 볼 것이 있다. 등급이 T3(쓰던 방식이 바뀜)입니다." in comments.written.last(), comments.written.toString())
         assertEquals("3 []", "${agentRunner.ran.size} ${pullRequests.merged}")
+    }
+
+    @Test
+    @DisplayName("판정만 하는 프로젝트에서 올린 쪽이 다시 시켜 통과하면, 앞에서 넘긴 것과 높은 등급을 직접 볼 것으로 적는다")
+    fun reportsEarlierHold() {
+        pullRequests.files = { MANY_FILES.take(1) }
+        turnOn(OutsideReview.REVIEW)
+        listOf("결제 규칙이 바뀐다.\nVERDICT: HOLD" to "앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다.", HIGH to "앞의 리뷰가 매긴 등급이 T3(쓰던 방식이 바뀜)입니다.").forEachIndexed { index, (report, told) ->
+            review(report)
+            if (index == 0) open(12) else push(12, 2).also { runReview() }
+            track()
+            pass()
+            say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+            runReview()
+            track(2)
+            assertTrue(comments.written.last().let { "**판정: 병합해도 된다.**" in it && "병합하기 전에 직접 볼 것이 있다. $told" in it }, comments.written.last())
+        }
     }
 
     // 리뷰의 결과와 깊은 리뷰를 한 까닭.

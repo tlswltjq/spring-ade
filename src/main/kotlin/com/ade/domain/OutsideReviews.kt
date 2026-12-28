@@ -19,8 +19,11 @@ class OutsideReviews(
     val last: TaskFix? = tried.lastOrNull()
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
 
-    // 리뷰어가 마지막으로 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
-    val lastHeld: TaskFix? = tried.lastOrNull { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
+    // 이 변경을 처음 리뷰한 때.
+    val firstSeenAt: Instant? = seen.firstOrNull()?.createdAt
+
+    // 리뷰어가 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
+    val held: List<TaskFix> = tried.filter { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
 
     // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다.
     val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }

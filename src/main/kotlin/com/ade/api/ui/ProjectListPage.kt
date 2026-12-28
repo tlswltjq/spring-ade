@@ -82,11 +82,12 @@ class ProjectCard(
         private fun autoMergeOf(activity: ProjectActivity): String {
             fun count(vararg turns: Turn): Int = turns.sumOf { activity.counts.turns[it] ?: 0 }
             val handed: Int = count(Turn.HELD, Turn.CONFLICT, Turn.CI, Turn.UNREAD)
+            val mergesOutside: Boolean = activity.autoMerge.outside == OutsideReview.MERGE
             return when {
                 activity.autoMerge.haltedReason != null -> "자동 병합 멈춤"
-                !activity.autoMerge.enabled -> if (activity.autoMerge.outside == OutsideReview.MERGE) "밖에서 연 PR만 자동 병합" else "자동 병합 꺼짐"
+                !activity.autoMerge.enabled && !mergesOutside -> "자동 병합 꺼짐"
                 count(Turn.BASE) > 0 -> "자동 병합 멈춤 · 기준 브랜치의 CI 실패"
-                else -> "자동 병합 켜짐" + if (handed > 0) " · PR ${handed}건은 직접 확인" else ""
+                else -> (if (activity.autoMerge.enabled) "자동 병합 켜짐" else "밖에서 연 PR만 자동 병합") + if (handed > 0) " · PR ${handed}건은 직접 확인" else ""
             }
         }
 

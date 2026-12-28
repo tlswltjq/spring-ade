@@ -112,6 +112,7 @@ class InquiryRepository(
         },
         askedAt = checkNotNull(row.instant("asked_at")),
         decider = row.getString("decider"),
+        closedAt = row.instant("closed_at"),
     )
 
     private fun toSubject(row: ResultSet): InquirySubject = when (InquirySubjectKind.valueOf(row.getString("subject_kind"))) {

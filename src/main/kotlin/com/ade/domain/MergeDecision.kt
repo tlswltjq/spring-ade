@@ -20,9 +20,14 @@ enum class MergeDecision {
         // GitHub에서 "2" 뒤에 까닭을 적으면 고른 것이 아니라 글이 된다(InquiryRemark). 병합하지 않는 쪽으로 읽는다.
         private val DECLINED = Regex("""^2번?(?:[\s.,:)].*)?$""", RegexOption.DOT_MATCHES_ALL)
 
-        fun of(answer: InquiryAnswer): MergeDecision = when {
-            answer.text == MERGE_OPTION -> MERGE
-            answer.option == 2 || answer.text.startsWith(DECLINE_OPTION) || DECLINED.matches(answer.text) -> DECLINE
+        private val MERGED = Regex("1번?")
+
+        fun of(answer: InquiryAnswer): MergeDecision = if (answer.option == 2) DECLINE else of(answer.text)
+
+        // 답으로 받지 않은 글도 읽는다. 앞의 번호("Q12")는 뺀 것이다.
+        fun of(text: String): MergeDecision = when {
+            text == MERGE_OPTION || MERGED.matches(text) -> MERGE
+            text.startsWith(DECLINE_OPTION) || DECLINED.matches(text) -> DECLINE
             else -> REVIEW
         }
     }

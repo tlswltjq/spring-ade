@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskKind
+import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskStatus
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 // 임시 폴더의 git 저장소를 GitHub 대신 쓴다. PR의 commit은 GitHub처럼 refs/pull/7/head에 둔다.
@@ -48,6 +50,24 @@ class GitBaseMergesTest(
         onMain("b.txt" to "b3\n")
         assertTrue(isOnlyBase(twice))
         assertFalse(baseMerges.isOnlyBase(task, 7, from = twice, to = head.also { publish(it) }))
+    }
+
+    @Test
+    @DisplayName("아무것도 바꾸지 않은 commit을 더했으면 같은 변경이다. 기준 branch를 합친 것과 섞여 있어도 같다")
+    fun acceptsEmptyCommits() {
+        run(*AUTHOR, "commit", "--quiet", "--allow-empty", "-m", "CI를 다시 돌린다")
+        assertTrue(isOnlyBase(tip()))
+        onMain("b.txt" to "b2\n")
+        merge("main")
+        run(*AUTHOR, "commit", "--quiet", "--allow-empty", "-m", "한 번 더")
+        assertTrue(isOnlyBase(tip()))
+        assertFalse(isOnlyBase(commit("바꾼다", "a.txt" to "1\n2\n3\n4\n여섯\n")))
+    }
+
+    @Test
+    @DisplayName("PR의 commit을 받지 못하면 다른 변경으로 보지 않고 던진다")
+    fun throwsWithoutCommit() {
+        assertThrows<TaskPreparationException> { baseMerges.isOnlyBase(task, 7, from = head, to = head) }
     }
 
     @Test

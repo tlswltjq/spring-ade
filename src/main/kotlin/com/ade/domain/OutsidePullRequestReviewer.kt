@@ -29,7 +29,7 @@ class OutsidePullRequestReviewer(
     private val projectRepository: ProjectRepository,
     private val autoMergeRepository: AutoMergeRepository,
     private val pullRequestRepository: PullRequestRepository,
-    private val pullRequests: PullRequests,
+    private val outsideChanges: OutsideChanges,
     private val outsideTalkReader: OutsideTalkReader,
     private val verdictWriter: VerdictWriter,
     private val taskRepository: TaskRepository,
@@ -124,36 +124,50 @@ class OutsidePullRequestReviewer(
     // 바꿀 것이 없으면 null이다.
     private fun judge(candidate: MergeCandidate): OutsideStep? {
         if (isUnchanged(candidate)) return null
-        val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
-        val reviews = OutsideReviews(candidate, fixes)
+        val reviews = OutsideReviews(candidate, taskFixReader.findAll(candidate.task.id))
+        val scene = Scene(candidate, reviews, outsideTalkReader.read(candidate))
         val last: TaskFix? = reviews.last
-        val talk: OutsideTalk = outsideTalkReader.read(candidate)
         val answer: InquiryAnswer? = findAnswer(candidate)
         val decision: MergeDecision? = answer?.let { MergeDecision.of(it) }
-        val request: Remark? = findRequest(candidate, reviews, talk, talk.answeredAt.takeIf { answer != null }, isDeclined = decision == MergeDecision.DECLINE)
+        // 병합한다고 답했고, 그 뒤에 새로 볼 판정이 없다.
+        val isSettled: Boolean = decision == MergeDecision.MERGE && isAnswerAfter(last, checkNotNull(candidate.question))
+        val request: Remark? = findRequest(scene, scene.talk.answeredAt.takeIf { answer != null }, isDeclined = decision == MergeDecision.DECLINE)
+        val isDecisive: Boolean = request != null && scene.talk.isDecisive(request)
         // 운영자가 다시 시켰으면 쓴 금액을 새로 센다. 다른 사람이나 PR을 올린 쪽의 말만으로는 상한을 늘리지 않는다. 올린 쪽은 AI일 수도 있다.
         if (request != null && requestPolicy.accepts(request.author)) restartBudget(candidate.task)
         return when {
-            answer != null && talk.isAnswerChanged -> outsidePullRequestMerger.ask(candidate, "${answer.by}가 ${candidate.question?.id?.label}에 답한 뒤 다른 답을 또 적었습니다. 처음 온 답만 받으므로 다시 묻습니다.", last)
-            request != null -> if (reviews.isExhausted && !talk.isDecisive(request)) holdUnread(candidate, reviews.exhaustion) else start(candidate, fixes, keepsQuestion = !talk.isDecisive(request))
+            answer != null && scene.talk.unheard != null -> ask(scene, "${candidate.question?.id?.label}의 답을 받은 뒤 ${scene.talk.unheard.remark.author.login}가 다른 답을 또 적었습니다. 처음 온 답만 받으므로 다시 묻습니다.", last)
+            // 병합한다고 정한 뒤에 정할 수 없는 사람이 시킨 것은 새 의견이다. 아래의 proceed가 본다.
+            request != null && (isDecisive || !isSettled) -> if (reviews.isExhausted && !isDecisive) holdUnread(scene, reviews.exhaustion) else start(scene, keepsQuestion = !isDecisive)
             decision == MergeDecision.DECLINE -> OutsideStep(AutoMergeStatus.RETURNED, "${answer.by ?: "최종 결정권자"}가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 보고, 병합할지 또 묻습니다.", "declined ${candidate.question?.id?.value}")
             decision == MergeDecision.REVIEW -> {
                 // 화면이나 PR에서 운영자가 답했으면 "/ade"로 시킨 것과 같다.
                 if (projectRepository.findMembers(candidate.projectId).any { it.equals(answer.by, ignoreCase = true) }) restartBudget(candidate.task)
-                start(candidate, fixes)
+                start(scene)
             }
-            // 답한 뒤에 다시 리뷰했으면 아래에서 그 리뷰를 본다. 답할 때 하고 있던 리뷰에서 고칠 것이 나왔어도 그렇다.
-            decision == MergeDecision.MERGE && last?.let { it.createdAt.isAfter(answer.answeredAt) || (it.result == FixResult.RETURNED && it.finishedAt?.isAfter(answer.answeredAt) == true) } != true -> proceed(candidate, reviews, talk, checkNotNull(talk.answeredAt), candidate.question)
-            last == null || reviews.isOutdated -> if (reviews.isExhausted) holdUnread(candidate, reviews.exhaustion) else start(candidate, fixes)
+            isSettled -> proceed(scene, checkNotNull(scene.talk.answeredAt), candidate.question)
+            last == null || reviews.isOutdated -> if (reviews.isExhausted) holdUnread(scene, reviews.exhaustion) else start(scene)
             // 알린 것이 아니어도 적는다. 그래야 PR이 그대로인 동안 댓글을 다시 읽지 않는다.
             last.result == null -> OutsideStep(AutoMergeStatus.HELD, "리뷰를 취소했습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", noticeOf(last))
-            reviews.mayRepeat -> if (last.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true) start(candidate, fixes, deepFor = (last.cause as FixCause.MergeReview).deepFor) else OutsideStep(AutoMergeStatus.WAITING, "리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.")
+            // 에이전트가 답하지 않은 것뿐이라 물은 것과 받은 답을 지킨다.
+            reviews.mayRepeat -> if (last.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true) start(scene, keepsQuestion = true, deepFor = (last.cause as FixCause.MergeReview).deepFor) else OutsideStep(AutoMergeStatus.WAITING, "리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.")
             last.result == FixResult.RETURNED -> OutsideStep(AutoMergeStatus.RETURNED, "고칠 것이 있다고 판정했습니다. PR을 올린 쪽이 고쳐 push하면 다시 봅니다.", noticeOf(last), verdictWriter.returned(candidate, last))
-            reviews.passed != null -> approve(candidate, reviews, talk, last, reviews.passed, candidate.question.takeIf { decision == MergeDecision.MERGE })
+            reviews.passed != null -> approve(scene, last, reviews.passed, candidate.question.takeIf { decision == MergeDecision.MERGE })
             candidate.policy.outside == OutsideReview.REVIEW -> report(candidate, last)
-            else -> outsidePullRequestMerger.ask(candidate, if (last.isReviewUnfinished) "리뷰를 끝내지 못했습니다." else "리뷰한 에이전트가 사람이 정해야 한다고 했습니다.", last)
+            else -> ask(scene, if (last.isReviewUnfinished) "리뷰를 끝내지 못했습니다." else HELD, last)
         }
     }
+
+    // 병합한다는 답이 그 리뷰의 판정까지 알고 한 것인지. 물은 뒤에 끝난 리뷰가 고칠 것을 적거나 사람에게 넘겼으면 답한 사람은 그것을 모른다. 나머지는 답한 뒤에 시작한 리뷰면 그 판정을 본다.
+    private fun isAnswerAfter(review: TaskFix?, question: Inquiry): Boolean = when {
+        review == null -> true
+        (review.result == FixResult.RETURNED || review.isReviewHeld) && !isGradeAccepted(review, question) -> review.finishedAt?.isAfter(question.askedAt) != true
+        else -> !review.createdAt.isAfter(checkNotNull(question.answer).answeredAt)
+    }
+
+    // 등급 때문에만 넘긴 것이고, 병합한다고 답한 사람이 그 등급을 알고 답했는지. 같은 변경을 다시 리뷰해 같은 등급이 나왔다고 또 묻지 않는다.
+    private fun isGradeAccepted(review: TaskFix, question: Inquiry?): Boolean =
+        review.result == FixResult.ESCALATED && question?.answer?.let { MergeDecision.of(it) } == MergeDecision.MERGE && verdictWriter.isAskedWith(question, checkNotNull(review.grade))
 
     // 알리거나 물은 뒤와 차례를 기다릴 때는 무언가 바뀌었을 때만 다시 읽는다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
     private fun isUnchanged(candidate: MergeCandidate): Boolean = with(candidate) {
@@ -168,24 +182,34 @@ class OutsidePullRequestReviewer(
 
     // 처음 보는 변경이면 바로 리뷰한다. 리뷰했거나, 리뷰하지 못한다고 알렸거나, 답을 받은 뒤에 시킨 것만 찾는다.
     // 병합하지 않는다고 답한 변경은 운영자나 최종 결정권자가 시켰을 때만 다시 본다.
-    private fun findRequest(candidate: MergeCandidate, reviews: OutsideReviews, talk: OutsideTalk, answeredAt: Instant?, isDeclined: Boolean): Remark? {
-        val seenAt: Instant = reviews.lastSeenAt ?: candidate.headSince?.takeIf { candidate.last?.notified != null } ?: return null
+    private fun findRequest(scene: Scene, answeredAt: Instant?, isDeclined: Boolean): Remark? = with(scene) {
+        val seenAt: Instant = reviews.lastSeenAt ?: candidate.headSince?.takeIf { candidate.last?.notified != null } ?: return@with null
         // 백업에서 되살리기 전에 시킨 것은 이미 했는지 알 수 없어 듣지 않는다.
         val since: Instant = listOfNotNull(seenAt, answeredAt, restorationRepository.findLast()).max()
-        return talk.findRequest(since)?.takeIf { !isDeclined || talk.isDecisive(it) }
+        talk.findRequest(since)?.takeIf { !isDeclined || talk.isDecisive(it) }
     }
 
     // 병합하기로 정한 뒤에 달린 의견이 있으면 그것을 보고 다시 리뷰한다. 없으면 병합한다. decision은 병합한다고 답한 질문이다.
-    private fun proceed(candidate: MergeCandidate, reviews: OutsideReviews, talk: OutsideTalk, approvedAt: Instant, decision: Inquiry?): OutsideStep? = when {
-        // CI를 통과했다고 물은 것이면, CI가 없는 commit을 병합해도 된다는 답이 아니다.
-        candidate.pullRequest.ciStatus == null && decision != null && !verdictWriter.isAskedWithoutCi(decision) -> outsidePullRequestMerger.ask(candidate, "답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다.", reviews.last)
-        // 앞에서 확인한 뒤에 기준 branch를 되돌렸으면, 합쳐진 것이 더는 기준 branch의 코드가 아니다.
-        candidate.earlierHeads.isNotEmpty() && !isStillSame(candidate, reviews.last) -> start(with(candidate) { MergeCandidate(task, projectId, pullRequest, now, policy, last) }, reviews.fixes)
-        talk.remarks.none { it.writtenAt.isAfter(approvedAt) && !(candidate.now.isByBot && it.author.login == candidate.now.author) } -> outsidePullRequestMerger.merge(candidate, reviews.last, decision)
-        // 병합한다는 답은 남긴다. 리뷰가 통과하면 다시 묻지 않는다.
-        !reviews.isExhausted -> start(candidate, reviews.fixes, keepsQuestion = decision != null)
-        else -> outsidePullRequestMerger.ask(candidate, "새 의견이 또 달렸습니다. ${reviews.exhaustion}", reviews.last)
+    private fun proceed(scene: Scene, approvedAt: Instant, decision: Inquiry?): OutsideStep? = with(scene) {
+        val news: String? = decision?.let { findNews(candidate, it) }
+        // 다시 리뷰할 수 없어 물은 것이면 답이 끝이다. 댓글마다 저절로 답하는 쪽 때문에 결정권자를 끝없이 부르지 않는다.
+        val isFinal: Boolean = decision != null && verdictWriter.isFinal(decision)
+        val opinions: List<Remark> = talk.findOpinions(approvedAt).filter { talk.isDecisive(it) || !(isFinal || (candidate.now.isByBot && it.author.login == candidate.now.author)) }
+        when {
+            // 앞에서 확인한 뒤에 기준 branch를 되돌렸으면, 합쳐진 것이 더는 기준 branch의 코드가 아니다. 지금의 commit을 새 변경으로 본다.
+            candidate.earlierHeads.isNotEmpty() && !isStillSame(candidate, reviews.last) -> start(Scene(candidate.asNewChange(), reviews, talk)).startingOver()
+            news != null -> ask(scene, news, reviews.last)
+            opinions.isEmpty() -> outsidePullRequestMerger.merge(candidate, reviews.last, decision)
+            // 병합한다는 답은 남긴다. 리뷰가 통과하면 다시 묻지 않는다.
+            !reviews.isExhausted -> start(scene, keepsQuestion = decision != null)
+            else -> ask(scene, "새 의견이 또 달렸습니다. ${reviews.exhaustion}", reviews.last, isFinal = true)
+        }
     }
+
+    // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
+    private fun findNews(candidate: MergeCandidate, decision: Inquiry): String? =
+        if (candidate.pullRequest.ciStatus == null && !verdictWriter.isAskedWithoutCi(decision)) "답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다."
+        else outsideChanges.findRuleProblem(candidate)?.takeUnless { verdictWriter.isAskedWith(decision, it) }
 
     private fun isStillSame(candidate: MergeCandidate, review: TaskFix?): Boolean = with(candidate) {
         val from: String = review?.headCommit ?: change
@@ -196,25 +220,56 @@ class OutsidePullRequestReviewer(
     private fun restartBudget(task: Task) = transactionTemplate.executeWithoutResult { taskRepository.restartBudget(task.id) }
 
     // keepsQuestion이면 물은 것을 거두지 않는다. PR을 올린 쪽이 거듭 시킬 때마다 결정권자를 새로 부르지 않게 하고, 받은 답도 지킨다. deepFor가 있으면 깊은 리뷰다.
-    private fun start(candidate: MergeCandidate, fixes: List<TaskFix>, keepsQuestion: Boolean = false, deepFor: String? = null): OutsideStep = with(candidate) {
-        val files: List<ChangedFile> = findFiles(this)
+    private fun start(scene: Scene, keepsQuestion: Boolean = false, deepFor: String? = null): OutsideStep = with(scene.candidate) {
+        val files: List<ChangedFile> = outsideChanges.read(this)
         if (files.isEmpty()) return OutsideStep(AutoMergeStatus.RETURNED, "바뀐 파일이 없습니다.", "$change empty")
-        if (AutoMergeRules.isTooLong(files)) return holdUnread(this, "${AutoMergeRules.TOO_LONG} 나누어 올리면 봅니다.")
+        if (AutoMergeRules.isTooLong(files)) return holdUnread(scene, "${AutoMergeRules.TOO_LONG} 나누어 올리면 봅니다.")
         // 에이전트가 없거나 쓸 금액이 남지 않았다.
-        autoMergeJudge.findReviewerProblem(this, fixes)?.let { return holdUnread(this, "${it.reason} ADE를 운영하는 사람이 PR에 `/ade`로 시작하는 댓글을 쓰면 다시 합니다.") }
+        autoMergeJudge.findReviewerProblem(this, scene.reviews.fixes)?.let { return holdUnread(scene, "${it.reason} ADE를 운영하는 사람이 PR에 `/ade`로 시작하는 댓글을 쓰면 다시 합니다.") }
         val reviewer: String = checkNotNull(policy.reviewer)
         if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, task.baseBranch, deepFor))) return OutsideStep(AutoMergeStatus.WAITING, "곧 리뷰를 시작합니다.")
         OutsideStep(AutoMergeStatus.WAITING, if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 한 번 더 깊이 리뷰합니다. $deepFor", forgetsQuestion = !keepsQuestion)
     }
 
     // 리뷰를 시작하지 못했다.
-    private fun holdUnread(candidate: MergeCandidate, reason: String): OutsideStep = with(candidate) {
+    private fun holdUnread(scene: Scene, reason: String): OutsideStep = with(scene.candidate) {
+        val answer: InquiryAnswer? = question?.answer
         when {
             policy.outside == OutsideReview.REVIEW -> OutsideStep(AutoMergeStatus.HELD, reason, "$change $reason".cutTo(MAX_NOTICE_LENGTH), verdictWriter.unread(reason))
+            answer == null -> ask(scene, reason, review = null, isFinal = true)
+            MergeDecision.of(answer) == MergeDecision.MERGE -> ask(scene, "${question.id.label}의 답을 받은 뒤에 새로 달린 의견을 보고 다시 리뷰하려 했지만 하지 못했습니다. $reason", review = null, isFinal = true)
             // 글로 답해 다시 리뷰하려던 것이다. 또 글로 답하면 같은 데서 막힌다.
-            question?.answer != null -> outsidePullRequestMerger.ask(this, "${question.id.label}의 답을 받았지만 다시 리뷰하지 못했습니다. 지금은 글로 답해도 이어 갈 수 없으니 1번이나 2번으로 답해 주세요. $reason", review = null)
-            else -> outsidePullRequestMerger.ask(this, reason, review = null)
+            else -> ask(scene, "${question.id.label}의 답을 받았지만 다시 리뷰하지 못했습니다. 지금은 글로 답해도 이어 갈 수 없으니 1번이나 2번으로 답해 주세요. $reason", review = null, isFinal = true)
         }
+    }
+
+    // 결정권자에게 묻는다. 리뷰어가 넘긴 것을 아직 정하지 않았으면, 다른 까닭으로 묻더라도 그 리뷰를 함께 알린다. 그 뒤의 리뷰가 통과해도 답할 사람은 넘긴 까닭을 알아야 한다.
+    private fun ask(scene: Scene, reason: String, review: TaskFix?, isFinal: Boolean = false): OutsideStep {
+        val undecided: List<TaskFix> = findUndecidedReviews(scene)
+        val held: TaskFix? = undecided.lastOrNull { it.result == FixResult.HELD }
+        val told: List<String> = listOfNotNull(reason, HELD.takeIf { held != null && HELD !in reason && HELD_BEFORE !in reason }, describeGrade(scene, undecided)?.takeUnless { it in reason })
+        return outsidePullRequestMerger.ask(scene.candidate, told.joinToString(" "), held ?: undecided.lastOrNull() ?: review, isNew = undecided.any { findToldAt(scene, it) == null }, isFinal)
+    }
+
+    // 리뷰어가 사람에게 넘겼거나 높은 등급을 매겼는데 아직 정하지 않은 것. 알린 뒤에 정한 것만 친다. 리뷰하는 동안 다른 뜻으로 시킨 사람은 넘긴 까닭을 모른다.
+    private fun findUndecidedReviews(scene: Scene): List<TaskFix> =
+        scene.reviews.held.filter { held -> !isGradeAccepted(held, scene.candidate.question) && findToldAt(scene, held)?.let { scene.talk.isDecidedAfter(it) } != true }
+
+    // 그 가운데 등급 때문에 넘긴 것. 여럿이면 가장 높은 것이다.
+    private fun describeGrade(scene: Scene, undecided: List<TaskFix>): String? {
+        val graded: TaskFix = undecided.filter { it.result != FixResult.HELD }.maxWithOrNull(compareBy({ it.grade }, { it.number })) ?: return null
+        val problem: String? = autoMergeJudge.findGradeProblem(scene.candidate.task, graded)
+        return if (graded.number == scene.reviews.last?.number) problem else "앞의 리뷰가 매긴 $problem"
+    }
+
+    // 리뷰어가 넘긴 까닭을 PR에 알린 때. 물었거나, 판정만 할 때 댓글로 달았다.
+    private fun findToldAt(scene: Scene, held: TaskFix): Instant? = with(scene) {
+        listOfNotNull(
+            talk.findAskedAt(since = checkNotNull(held.finishedAt)),
+            // 등급 때문에만 넘긴 것이면, 같은 등급을 이미 물어 둔 것도 알린 것이다. 그 뒤에 다시 리뷰했으면 그전에 정한 것은 치지 않는다.
+            if (held.result == FixResult.ESCALATED) talk.findAskedAt(since = checkNotNull(reviews.firstSeenAt)) { verdictWriter.isAskedWith(it, checkNotNull(held.grade)) }?.coerceAtLeast(held.createdAt) else null,
+            findReply(candidate, noticeOf(held))?.sentAt,
+        ).minOrNull()
     }
 
     // 판정만 하기로 한 PR을 리뷰어가 통과시키지 않았다.
@@ -224,53 +279,50 @@ class OutsidePullRequestReviewer(
     }
 
     // 리뷰어가 통과시켰다. 사람이 정할 것이 남았으면 묻고, 크기 같은 규칙에만 걸렸으면 깊은 리뷰를 한 번 더 한다. 걸린 것이 없으면 판정을 알린 다음에 병합한다. 알린 뒤에 다른 사람이 멈추게 할 틈이 있다.
-    // passed는 통과시킨 리뷰고, last는 이 변경의 마지막 리뷰다. 깊은 리뷰를 끝내지 못했을 때만 다르다. decision은 이 리뷰 전에 병합한다고 답한 질문이다. 규칙과 등급 때문에 물은 것은 이미 정했다.
-    private fun approve(candidate: MergeCandidate, reviews: OutsideReviews, talk: OutsideTalk, last: TaskFix, passed: TaskFix, decision: Inquiry?): OutsideStep? {
-        val isReportOnly: Boolean = candidate.policy.outside == OutsideReview.REVIEW
-        // 물은 뒤에 저절로 풀려 보여도 부른 사람의 답을 기다린다. 규칙을 바꿨으면 다시 본다.
-        val isWaiting: Boolean = !isReportOnly && candidate.question?.isOpen == true && candidate.last?.policyVersion == candidate.policy.version
-        val files: List<ChangedFile> = findFiles(candidate)
-        val doubt: String? = if (decision == null) autoMergeJudge.findDoubt(candidate, reviews.fixes, files) else null
+    // passed는 통과시킨 리뷰고, last는 이 변경의 마지막 리뷰다. 깊은 리뷰를 끝내지 못했을 때만 다르다. decision은 이 리뷰 전에 병합한다고 답한 질문이다. 등급과 규칙 때문에 물은 것은 이미 정했다.
+    private fun approve(scene: Scene, last: TaskFix, passed: TaskFix, decision: Inquiry?): OutsideStep? = with(scene) {
+        val undecided: String? = findUndecided(this)
+        if (decision != null) return if (undecided == null) proceed(this, maxOf(passed.createdAt, checkNotNull(talk.answeredAt)), decision) else ask(this, undecided, passed)
+        val files: List<ChangedFile> = outsideChanges.read(candidate)
         // 이런 것이 있으면 깊은 리뷰를 하지 않는다. 그 결과가 어떻든 사람에게 간다.
-        val forPerson: List<String> = listOfNotNull(if (isReportOnly) null else findUndecided(candidate, reviews, talk, passed)) + if (decision == null) findRuleProblems(candidate, passed, files) else emptyList()
-        val needsDeep: Boolean = doubt != null && !passed.isDeepReview && forPerson.isEmpty()
-        val deepProblem: String? = when {
-            !needsDeep -> null
-            last.isReviewUnfinished -> "깊은 리뷰를 끝내지 못했습니다."
-            else -> autoMergeJudge.findReviewerProblem(candidate, reviews.fixes)?.let { "깊은 리뷰를 하지 못했습니다. ${it.reason}" }
-        }
-        if (needsDeep && deepProblem == null && !isWaiting) return start(candidate, reviews.fixes, deepFor = doubt)
-        val problems: List<String> = (forPerson + listOfNotNull(deepProblem)).ifEmpty { listOfNotNull("앞에서 사람에게 넘긴 PR입니다.".takeIf { isWaiting }) }
-        // 길면 뒤가 잘린다. 사람이 정할 것을 앞에 둔다.
-        val problem: String? = if (problems.isEmpty()) null else (problems + listOfNotNull(doubt)).joinToString(" ")
-        val notice = "${noticeOf(last)} merge"
+        val forPerson: List<String> = listOfNotNull(
+            undecided, autoMergeJudge.findGradeProblem(candidate.task, passed), outsideChanges.findRuleProblem(candidate, files)?.takeIf { outsideChanges.isBlocked(candidate, files) }, "CI가 돌지 않습니다.".takeIf { candidate.pullRequest.ciStatus == null },
+        ).distinct()
+        val doubt: String? = autoMergeJudge.findDoubt(candidate, reviews.fixes, files).takeIf { !passed.isDeepReview && forPerson.isEmpty() }
+        val unreadable: String? = if (doubt == null || last.isReviewUnfinished) null else autoMergeJudge.findReviewerProblem(candidate, reviews.fixes)?.reason
+        // 물은 뒤에 저절로 풀려 보여도 부른 사람의 답을 기다린다. 규칙을 바꿨으면 다시 본다.
+        val isWaiting: Boolean = candidate.question?.isOpen == true && candidate.last?.policyVersion == candidate.policy.version
+        if (doubt != null && !last.isReviewUnfinished && unreadable == null && !isWaiting) return start(this, deepFor = doubt)
+        val problems: List<String> = forPerson + listOfNotNull(
+            "깊은 리뷰를 끝내지 못했습니다. $doubt".takeIf { doubt != null && last.isReviewUnfinished },
+            unreadable?.let { "깊은 리뷰를 하지 못했습니다. $it $doubt" },
+        )
+        // 깊은 리뷰가 등급을 빠뜨린 것이면 거기에 적은 것도 사람이 보아야 한다.
+        val shown: TaskFix = if (last.isReviewUngraded) last else passed
+        if (candidate.policy.outside == OutsideReview.REVIEW) return OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", noticeOf(last), verdictWriter.approved(candidate, shown, problems))
+        if (problems.isNotEmpty() || isWaiting) return ask(this, problems.joinToString(" ").ifEmpty { "앞에서 사람에게 넘긴 PR입니다." }, shown, isFinal = unreadable != null)
+        val notice = "${noticeOf(passed)} merge"
         val announced: Reply? = findReply(candidate, notice)
-        return when {
-            isReportOnly -> OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", noticeOf(last), verdictWriter.approved(candidate, passed, problem))
-            problem != null -> outsidePullRequestMerger.ask(candidate, problem, passed)
-            decision != null || announced?.sentAt != null -> proceed(candidate, reviews, talk, passed.createdAt, decision)
+        when {
+            announced?.sentAt != null -> proceed(this, passed.createdAt, decision = null)
             announced?.isGivenUp(Instant.now(clock)) == true -> OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했지만 PR에 댓글을 달지 못해 병합하지 않습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", notice)
             else -> OutsideStep(AutoMergeStatus.WAITING, AutoMergeState.MERGE_SOON, notice, verdictWriter.approvedToMerge(candidate, passed, files), forgetsQuestion = true)
         }
     }
 
-    // 깊은 리뷰로 풀리지 않는 규칙과 등급.
-    private fun findRuleProblems(candidate: MergeCandidate, passed: TaskFix, files: List<ChangedFile>): List<String> =
-        listOfNotNull(AutoMergeRules(candidate.policy).findBlocker(files), autoMergeJudge.findGradeProblem(candidate.task, passed), "CI가 돌지 않습니다.".takeIf { candidate.pullRequest.ciStatus == null })
-
-    // 리뷰어가 통과시켰어도 사람이 정해야 하는 까닭. PR을 올린 쪽의 말을 보고 통과시켰을 수 있어, 사람이 한 말로만 풀린다. passed가 등급이 높아 넘긴 것이면 그 까닭은 findRuleProblems가 준다.
-    private fun findUndecided(candidate: MergeCandidate, reviews: OutsideReviews, talk: OutsideTalk, passed: TaskFix): String? = with(candidate) {
-        fun isDecidedAfter(time: Instant): Boolean = talk.decidedAt?.isAfter(time) == true
+    // 리뷰어가 통과시켰어도 사람이 정해야 하는 까닭. PR을 올린 쪽의 말을 보고 통과시켰을 수 있어, 사람이 한 말로만 풀린다.
+    private fun findUndecided(scene: Scene): String? = with(scene) {
+        val last: AutoMergeState? = candidate.last
+        val undecided: List<TaskFix> = findUndecidedReviews(this)
+        val unheard: SentAnswer? = talk.unheard?.takeUnless { it.decision == MergeDecision.MERGE }
         when {
-            reviews.lastHeld?.takeIf { it.number != passed.number }?.let { isDecidedAfter(it.createdAt) } == false -> "앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다."
+            undecided.isNotEmpty() -> listOfNotNull(HELD_BEFORE.takeIf { undecided.any { it.result == FixResult.HELD } }, describeGrade(this, undecided)).joinToString(" ")
+            unheard != null -> "${unheard.remark.author.login}가 앞에서 쓴 답(${AnswerText.oneLine(InquiryRemark.textOf(unheard.remark)).cutTo(MAX_QUOTE_LENGTH)})을 받지 못했습니다."
             talk.isDeclined -> "앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다."
-            last?.closedAt?.let { isDecidedAfter(it) } == false -> "닫았다가 다시 연 PR입니다."
+            last?.closedAt?.let { talk.isDecidedAfter(it) } == false -> "닫았다가 다시 연 PR입니다."
             else -> null
         }
     }
-
-    // 지금의 commit에서 바뀐 것. 읽는 사이에 PR에 새 commit이 더해져도 섞이지 않는다.
-    private fun findFiles(candidate: MergeCandidate): List<ChangedFile> = with(candidate) { pullRequests.findChanges(repository, task.baseBranch, head) }
 
     // 번호만으로는 모자란다. 백업에서 되살리면 번호가 되감겨, 다른 리뷰의 판정을 이미 단 것으로 본다.
     private fun noticeOf(review: TaskFix): String = "review ${review.number} ${review.createdAt}"
@@ -290,7 +342,7 @@ class OutsidePullRequestReviewer(
             val kept: Inquiry? = question?.takeUnless { policy.outside != OutsideReview.MERGE || step.forgetsQuestion || step.question != null || (it.isOpen && step.status == AutoMergeStatus.RETURNED) }
             if (kept == null && last?.inquiryId != null) withdrawQuestion(task.id)
             val current: Inquiry? = step.question?.let { inquiryDesk.ask(it) } ?: kept
-            mergeSender.save(this, step.status, step.reason, step.notice, current?.id)
+            mergeSender.save(if (step.startsOver) asNewChange() else this, step.status, step.reason, step.notice, current?.id)
             if (step.comment != null && step.notice != null) replyRepository.appendIfAbsent(Reply.once(keyOf(this, step.notice), repository, number, step.comment, Instant.now(clock)))
         }
     }
@@ -299,6 +351,9 @@ class OutsidePullRequestReviewer(
     private fun endMerging(candidate: MergeCandidate, step: OutsideStep) {
         autoMergeRepository.find(candidate.task.id)?.takeIf { it.status == AutoMergeStatus.MERGING }?.let { autoMergeRepository.save(it.copy(status = AutoMergeStatus.WAITING, reason = step.reason, updatedAt = Instant.now(clock))) }
     }
+
+    // 지금의 변경과, 그것을 리뷰하고 두고 한 말.
+    private class Scene(val candidate: MergeCandidate, val reviews: OutsideReviews, val talk: OutsideTalk)
 
     companion object {
         // 리뷰를 시작할 수 있는 상태. 취소한 뒤에도 새 commit이나 "/ade"는 본다.
@@ -310,6 +365,9 @@ class OutsidePullRequestReviewer(
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
         private val REVIEW_AGAIN_DELAY: Duration = Duration.ofMinutes(5)
         private val CI_START_LIMIT: Duration = Duration.ofMinutes(30)
+        private const val HELD = "리뷰한 에이전트가 사람이 정해야 한다고 했습니다."
+        private const val HELD_BEFORE = "앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다."
         private const val MAX_NOTICE_LENGTH = 600
+        private const val MAX_QUOTE_LENGTH = 100
     }
 }
