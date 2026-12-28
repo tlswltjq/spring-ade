@@ -11,10 +11,12 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
+import com.ade.domain.AttemptRecord
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
 import com.ade.domain.CiStatus
@@ -313,6 +315,30 @@ class GoalTasksTest(
 
         jdbcClient.sql("update task_attempt set status = 'INTERRUPTED', usage_complete = null where limit_usd = 2").update()
         assertAmount("3", goalSpending.spentUsd(goal.id))
+    }
+
+    @Test
+    @DisplayName("서버가 멈추며 끊은 실행은 그때까지 쓴 만큼만 센다. 작업은 다시 켤 때 이어 간다")
+    fun countsInterruptedByUsage() {
+        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        val goal: Goal = goalWithIssues(1, budget = "7")
+        val task: TaskId = submit(1)
+        val usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal("0.25"))), complete = true)
+        agentRunner.behavior = { throw AgentInterruptedException(AgentResult(AgentOutcome.INTERRUPTED, failureReason = AgentResult.SERVER_STOPPED, usage = usage)) }
+        assertThrows(InterruptedException::class.java) { runNextTask.execute() }
+
+        val interrupted: AttemptRecord = getTask.execute(task, viewer).history.attempts.single()
+        assertEquals("RUNNING INTERRUPTED 실행 중에 서버가 멈췄습니다.", "${status(task)} ${interrupted.status} ${interrupted.failureReason}")
+        assertAmount("0.25", goalSpending.spentUsd(goal.id))
+        // 자원의 예산에서도 예약한 만큼이 아니라 쓴 만큼 뺀다.
+        assertAmount("0.25", jdbcClient.sql("select charged_usd from task_attempt").query(BigDecimal::class.java).single())
+
+        assertEquals(1, recoverInterruptedTasks.execute().resumed)
+        assertAmount("0.25", goalSpending.spentUsd(goal.id))
+        answer(cost = "1")
+        runNextTask.execute()
+        assertEquals("PR_OPENED", status(task))
+        assertAmount("1.25", goalSpending.spentUsd(goal.id))
     }
 
     @Test

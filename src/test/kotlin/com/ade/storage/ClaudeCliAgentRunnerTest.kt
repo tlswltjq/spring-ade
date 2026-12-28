@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentNotStartedException
 import com.ade.domain.AgentOutcome
@@ -39,7 +40,7 @@ class ClaudeCliAgentRunnerTest(
     @param:TempDir private val directory: Path,
 ) {
     private val launcher = LocalLauncher()
-    private val runner = ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build(), grace = Duration.ofMillis(500))
+    private val runner = ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build(), grace = Duration.ofMillis(500), shutdownGrace = Duration.ofSeconds(2))
 
     @Test
     @DisplayName("성공하면 마지막 응답과 모델별 사용량, 한도의 처음 값과 마지막 값을 돌려준다")
@@ -230,14 +231,46 @@ class ClaudeCliAgentRunnerTest(
     }
 
     @Test
-    @DisplayName("서버가 멈추면(interrupt) agent를 끝내고 InterruptedException을 던진다")
+    @DisplayName("서버가 멈추면(interrupt) agent를 끝내고 그때까지의 사용량을 담아 InterruptedException을 던진다. 신호를 듣지 않으면 받은 만큼만 담는다")
     fun stopsWhenInterrupted() {
-        val failure = CompletableFuture<Throwable>()
-        val worker: Thread = Thread.ofPlatform().start {
-            failure.complete(runCatching { run("stuck") }.exceptionOrNull())
+        fun runAndInterrupt(scenario: String): AgentResult {
+            val started: Path = directory.resolve("fake-claude.started").apply { deleteIfExists() }
+            launcher.started.clear()
+            val failure = CompletableFuture<Throwable>()
+            val worker: Thread = Thread.ofPlatform().start { failure.complete(runCatching { run(scenario) }.exceptionOrNull()) }
+            while (!started.exists()) Thread.sleep(10)
+            worker.interrupt()
+            return assertInstanceOf(AgentInterruptedException::class.java, failure.get(10, TimeUnit.SECONDS)).result
         }
-        while (launcher.started.isEmpty()) Thread.sleep(10)
 
+        val interrupted: AgentResult = runAndInterrupt("slow")
+        assertEquals("INTERRUPTED 실행 중에 서버가 멈췄습니다.", "${interrupted.outcome} ${interrupted.failureReason}")
+        assertTrue(interrupted.usage!!.complete)
+        assertEquals(2, interrupted.usage.models.size)
+        assertFalse(launcher.started.single().process.isAlive)
+
+        val stuck: AgentResult = runAndInterrupt("stuck")
+        assertEquals(listOf("some-model 200/2/60/14 null"), usage(stuck))
+        assertFalse(stuck.usage!!.complete)
+        assertFalse(launcher.started.single().process.isAlive)
+
+        // 신호를 보내지 못한 것은 agent의 실패가 아니다.
+        launcher.signalFails = true
+        assertFalse(runAndInterrupt("slow").usage!!.complete)
+        assertFalse(launcher.started.single().process.isAlive)
+    }
+
+    @Test
+    @DisplayName("쓴 양을 기다리는 중에 다시 interrupt되면 기다리지 않고 바로 끝낸다")
+    fun stopsAtOnceWhenInterruptedTwice() {
+        val started: Path = directory.resolve("fake-claude.started").apply { deleteIfExists() }
+        val patient = ClaudeCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to TOKEN)), JsonMapper.builder().build(), shutdownGrace = Duration.ofMinutes(1))
+        val failure = CompletableFuture<Throwable>()
+        val worker: Thread = Thread.ofPlatform().start { failure.complete(runCatching { run("stuck", runner = patient) }.exceptionOrNull()) }
+        while (!started.exists()) Thread.sleep(10)
+        worker.interrupt()
+        while (worker.isInterrupted) Thread.sleep(10)
+        Thread.sleep(200)
         worker.interrupt()
 
         assertInstanceOf(InterruptedException::class.java, failure.get(10, TimeUnit.SECONDS))
@@ -276,6 +309,7 @@ class ClaudeCliAgentRunnerTest(
         resource: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION,
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
+        runner: ClaudeCliAgentRunner = this.runner,
     ): AgentResult {
         val agent = testAgent(role = role, allowedTools = listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit = timeLimit)
         return runner.run(

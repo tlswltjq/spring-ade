@@ -9,6 +9,7 @@ import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 시도 하나를 준비하고 실행해 결과를 저장한다. 성공하지 못했으면 작업도 FAILED나 CANCELED로 끝내고, 사용 한도에 걸렸으면 다시 기다리게 한다.
 // 연 PR을 고칠 필요가 없어졌거나 맡은 일의 PR이 이미 있으면 agent를 실행하지 않고 PR_OPENED로 간다.
@@ -27,6 +28,7 @@ class AttemptRunner(
     private val workspaceCleaner: WorkspaceCleaner,
     private val runMetrics: RunMetrics,
     private val outageWaiter: OutageWaiter,
+    private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -45,6 +47,9 @@ class AttemptRunner(
         } catch (e: PullRequestExistsException) {
             prUrl = e.prUrl
             AgentResult(AgentOutcome.CANCELED, failureReason = e.message, agentStarted = false)
+        } catch (e: AgentInterruptedException) {
+            saveInterrupted(claimed, assignment, e.result)
+            throw e
         }
         // DB를 기다린 시간은 실행한 시간이 아니다. 한도에 걸린 때를 늦게 적으면 이미 초기화된 자원을 한 시간 더 쉬게 한다(LastLimit).
         val finishedAt: Instant = Instant.now(clock)
@@ -70,6 +75,17 @@ class AttemptRunner(
             workspaceCleaner.clean(claimed.task)
         }
         return result
+    }
+
+    // 시도만 끝낸다. 작업은 RUNNING으로 두어 다시 켤 때 이어 간다(InterruptedTaskRecoverer). 서버가 멈추는 중이라 DB를 기다리지 않는다. 저장하지 못하면 그때 쓴 양을 모르는 채로 끝낸다.
+    private fun saveInterrupted(claimed: ClaimedTask, assignment: AgentAssignment, result: AgentResult) {
+        try {
+            transactionTemplate.executeWithoutResult {
+                taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
+            }
+        } catch (e: Exception) {
+            log.warn("끊긴 실행이 쓴 양을 저장하지 못했다: attempt={}, {}", claimed.attempt.id.value, e.toString())
+        }
     }
 
     // 앞의 시도가 push하고 저장하기 전에 서버가 멈췄고, 다시 켠 뒤의 검증에서 떨어졌다. PR의 commit이 달라져 더 고칠 수 없지만, 그것은 그 시도가 고친 것이다.
