@@ -44,7 +44,9 @@ class TaskPreparer(
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
             val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix)
-            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n${mergeReviewPromptWriter.writeChecks(checks)}", claimed.cancel)
+            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }
+            val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit)
+            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)

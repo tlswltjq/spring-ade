@@ -27,11 +27,11 @@ class TaskMover(
 
     private fun isMergeReview(task: Task): Boolean = task.fixNumber > 0 && taskFixRepository.findAll(task.id).any { it.number == task.fixNumber && it.cause is FixCause.MergeReview }
 
-    // 병합 전 리뷰를 끝내지 못한 것은 작업의 실패가 아니다. PR은 그대로 병합할 수 있다. 리뷰가 통과하지 않은 것으로 적어 사람에게 넘기게 한다(AutoMerger).
+    // 병합 전 리뷰를 끝내지 못한 것은 작업의 실패가 아니다. PR은 그대로 병합할 수 있다. 리뷰가 통과하지 않은 것으로 적어, 한 번 더 하거나 사람에게 넘기게 한다(AutoMergeJudge).
     private fun endReview(task: Task, failure: TaskFailure?): Task {
         val moved: Task = move(task, TaskStatus.PR_OPENED, failure = null, prUrl = null, task.fixNumber)
         if (moved.status == TaskStatus.PR_OPENED) {
-            taskFixRepository.finish(task.id, task.fixNumber, FixResult.HELD, moved.updatedAt, "${FixResult.REVIEW_UNFINISHED} ${failure?.reason.orEmpty()}".trim())
+            taskFixRepository.finish(task.id, task.fixNumber, FixResult.HELD, moved.updatedAt, "${if (failure?.cause in REPEATABLE) FixResult.REVIEW_REPEATABLE else FixResult.REVIEW_NOT_REPEATED} ${failure?.reason.orEmpty()}".trim())
             runMetrics.fixFinished(FixKind.MERGE_REVIEW, FixResult.HELD)
         }
         return moved
@@ -88,5 +88,10 @@ class TaskMover(
         // 실패한 작업을 그만둔 것은 실패했을 때 이미 세었다.
         TaskStatus.NO_CHANGES, TaskStatus.FAILED, TaskStatus.CANCELED -> if (from.status == TaskStatus.FAILED) Unit else runMetrics.taskEnded(moved.status, failure?.cause)
         TaskStatus.QUEUED, TaskStatus.ASKED, TaskStatus.PUSHED -> {}
+    }
+
+    companion object {
+        // 같은 commit을 다시 리뷰하면 끝낼 수 있는 까닭. 검증의 실패와 라이브러리를 받지 못한 것은 PREPARATION이다. 금액 상한, 설정, 막힌 프로젝트는 다시 해도 같고, 거듭 끊긴 것은 그 리뷰가 서버를 멈추게 한 것일 수 있다.
+        private val REPEATABLE: Set<FailureCause?> = setOf(FailureCause.PREPARATION, FailureCause.AGENT, FailureCause.TIME_LIMIT)
     }
 }

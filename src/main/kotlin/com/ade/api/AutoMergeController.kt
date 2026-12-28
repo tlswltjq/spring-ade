@@ -36,7 +36,8 @@ class AutoMergeController(
     fun get(viewer: Viewer, @PathVariable id: String): AutoMergeResponse = AutoMergeResponse.from(getAutoMerge.execute(viewer, ProjectId(id)))
 
     @PutMapping
-    fun save(viewer: Viewer, @PathVariable id: String, @RequestBody request: AutoMergeRequest): AutoMergeResponse = AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy()))
+    fun save(viewer: Viewer, @PathVariable id: String, @RequestBody request: AutoMergeRequest): AutoMergeResponse =
+        AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy(), keepsGoalOnly = request.goalOnly == null))
 
     // 스스로 병합한 것과 넘긴 것. 켜 둔 동안 살펴본 PR만 센다.
     @GetMapping("/results")
@@ -47,10 +48,11 @@ class AutoMergeController(
     fun turnOff(viewer: Viewer, @PathVariable id: String): AutoMergeResponse = AutoMergeResponse.from(turnOffAutoMerge.execute(viewer, ProjectId(id)))
 }
 
-// 모두 적는다. 끌 때는 reviewer를 적지 않아도 된다.
+// 모두 적는다. 끌 때는 reviewer를 적지 않아도 된다. goalOnly는 적지 않으면 그대로다.
 class AutoMergeRequest(
     val expectedVersion: Int?,
     val enabled: Boolean?,
+    val goalOnly: Boolean?,
     val reviewer: String?,
     val mergeMethod: String?,
     val maxFiles: Int?,
@@ -60,7 +62,7 @@ class AutoMergeRequest(
     fun toPolicy(): AutoMergePolicy {
         if (expectedVersion == null || enabled == null || mergeMethod == null || maxFiles == null || maxLines == null || protectedPaths == null) throw InvalidProjectRequestException()
         val method: MergeMethod = MergeMethod.entries.find { it.name == mergeMethod } ?: throw SettingsRejectedException("mergeMethod는 ${MergeMethod.entries.joinToString()} 가운데 하나여야 합니다.")
-        return AutoMergePolicy(enabled, reviewer?.ifBlank { null }, method, maxFiles, maxLines, protectedPaths.map { it.trim() }.filter { it.isNotEmpty() }, expectedVersion)
+        return AutoMergePolicy(enabled, reviewer?.ifBlank { null }, method, maxFiles, maxLines, protectedPaths.map { it.trim() }.filter { it.isNotEmpty() }, expectedVersion, goalOnly = goalOnly ?: false)
     }
 }
 
@@ -69,7 +71,7 @@ class AutoMergeResponse(
     val enabled: Boolean,
     // 서버가 멈췄으면 그 이유.
     val haltedReason: String?,
-    // Goal을 시작하며 서버가 켠 것이면 true다. Goal의 PR만 병합한다. 저장하면 false가 된다.
+    // true면 Goal의 PR만 병합한다. Goal을 시작하며 서버가 켜면 true다.
     val goalOnly: Boolean,
     val reviewer: String?,
     val mergeMethod: String,

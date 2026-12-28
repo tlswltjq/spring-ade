@@ -142,6 +142,16 @@ class GoalPageTest(
         halted.line("문제가 생겨 자동 병합을 멈춰 두었습니다.")
         assertEquals("$home/auto-merge", halted.href("auto-merge"))
 
+        // 백업에서 되살린 뒤에는 그전에 있던 프로젝트의 자동 병합을 켜지 않는다.
+        jdbcClient.sql("delete from project_auto_merge").update()
+        client.get(home).line("안전한 PR은 스스로 병합하고")
+        jdbcClient.sql("insert into restoration (restored_at, settled_at) values (utc_timestamp(6) + interval 1 second, utc_timestamp(6))").update()
+        try {
+            client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
+        } finally {
+            jdbcClient.sql("delete from restoration").update()
+        }
+
         listOf("agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
         assertTrue(PageForm(client.get(home), "run").isDisabled)
     }

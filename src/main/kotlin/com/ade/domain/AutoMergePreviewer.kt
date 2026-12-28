@@ -40,7 +40,7 @@ class AutoMergePreviewer(
     // GitHub에서 읽으려고 한 것. 화면을 열 때마다 읽은 지 오래된 것부터 새로 읽는다. 답을 받지 못했어도 적어, 늦은 PR이 뒤의 것을 막지 않게 한다.
     private val seen: ConcurrentHashMap<TaskId, Seen> = ConcurrentHashMap()
 
-    // 지금은 규칙을 따르지 않지만 켜면 따를 PR. 오래된 것부터다. 이미 모든 PR이 따르고 있으면 비어 있다.
+    // 지금은 규칙을 따르지 않지만 켜면 따를 PR. 오래된 것부터다. Goal의 PR만 병합하고 있으면 모든 PR로 바꿨을 때 따를 것이다. 이미 모든 PR이 따르고 있으면 비어 있다.
     fun preview(project: Project): List<AutoMergeForecast> {
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
         if (policy.enabled && !policy.goalOnly) return emptyList()
@@ -48,11 +48,10 @@ class AutoMergePreviewer(
         val tasks: Map<TaskId, Task> = taskRepository.findAll(opened.map { it.taskId }).associateBy { it.id }
         val states: Map<TaskId, AutoMergeState> = autoMergeRepository.findAll(opened.map { it.taskId }).associateBy { it.taskId }
         // 리뷰할 에이전트를 고르지 않았으면 켤 때 정해지는 것을 넣는다. 전에 끝낸 리뷰가 있으면 그것을 따른다. 아직 없으면 켤 때 만든다.
-        val reviewer: String? = policy.reviewer ?: AutoMergeWriter.REVIEWER.takeIf { agentReader.findForTask(it) != null }
-        val applied: AutoMergePolicy = policy.copy(enabled = true, goalOnly = false, reviewer = reviewer)
+        val reviewer: String? = policy.reviewer ?: MergeReviewerChooser.REVIEWER.takeIf { agentReader.findForTask(it) != null }
+        val applied: AutoMergePolicy = policy.copy(enabled = true, goalOnly = policy.goalOnly && !policy.enabled, reviewer = reviewer)
         val candidates: List<MergeCandidate> = opened.map { MergeCandidate(tasks.getValue(it.taskId), project.id, it, lastKnown(it, tasks.getValue(it.taskId)), applied, states[it.taskId]) }
-            // Goal의 PR은 이미 따르고 있다.
-            .filter { !policy.enabled || it.task.goalId == null }
+            .filter { !policy.goalOnly || (it.task.goalId == null) == policy.enabled }
         val known: Map<TaskId, Outlook> = candidates.mapNotNull { candidate -> findKnown(candidate)?.let { candidate.task.id to it } }.toMap()
         val read: Map<TaskId, Outlook> = readGitHub(candidates.filter { it.task.id !in known })
         return candidates.map { candidate ->
@@ -142,7 +141,7 @@ class AutoMergePreviewer(
         }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = judge.findReview(candidate, fixes)
-        judge.findReviewProblem(candidate, review)?.let { return outlookOf(it) }
+        judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
         judge.findContentProblem(candidate, fixes)?.let { return outlookOf(it) }
         val base: BaseComparison = judge.compareToBase(candidate)
         // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다.

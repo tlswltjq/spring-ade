@@ -90,7 +90,7 @@ class PullRequestTracker(
         // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
         // 저장하면 다시 보지 않으므로 먼저 적는다.
-        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now.mergeCommit)
+        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now)
         if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, task)
         return now to conflicted
     }

@@ -1108,6 +1108,23 @@ class ProjectPageTest(
         val saved: Page = client.get(url)
         assertEquals("true docs\n*.sql 20", PageForm(saved, "save").fields.let { "${it["enabled"]} ${it["protectedPaths"]} ${it["maxLines"]}" })
 
+        // 병합할 PR은 지금의 값이 채워져 있고, 다른 것을 고치거나 껐다 켜도 그대로다.
+        fun target(page: Page): String? = PageForm(page, "save").fields["goalOnly"]
+        assertEquals("false", target(saved))
+        assertEquals(url, click(saved, "save", "goalOnly" to "true").location())
+        val goalOnly: Page = client.get(url)
+        assertTrue("켜져 있습니다. 목표로 연 PR은 merge-reviewer 에이전트가 리뷰한 뒤 스스로 병합합니다. 다른 PR은 사람이 병합합니다." in goalOnly.text, goalOnly.text)
+        assertEquals("true", target(goalOnly))
+        assertEquals(url, click(goalOnly, "save", "maxFiles" to "9").location())
+        assertEquals("true true", target(click(client.get(url), "save", "maxFiles" to "많이")) + " " + target(client.get(url)))
+        assertEquals(url, click(client.get(url), "off").location())
+        assertTrue("꺼져 있습니다. 모든 PR을 사람이 병합합니다. 켜면 목표로 연 PR만 스스로 병합합니다." in client.get(url).text, client.get(url).text)
+        assertEquals(url, click(client.get(url), "on").location())
+        val again: Page = client.get(url)
+        assertEquals("true", target(again))
+        assertEquals(url, click(again, "save", "goalOnly" to "false").location())
+        assertTrue("규칙에 맞는 PR은 merge-reviewer 에이전트가" in client.get(url).text)
+
         // 넘긴 이유와 스스로 병합한 것을 작업과 PR의 목록에서 본다.
         val held: String = projects.insertTask(project, "PR_OPENED", issue = 2).also { pullRequest(it, 7, "OPEN") }
         val merged: String = projects.insertTask(project, "PR_OPENED", issue = 3).also { pullRequest(it, 8, "MERGED") }
