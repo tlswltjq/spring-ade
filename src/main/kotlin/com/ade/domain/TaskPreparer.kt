@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.PullRequestRepository
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
@@ -20,6 +21,8 @@ class TaskPreparer(
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
+    private val pictureCollector: PictureCollector,
+    private val pullRequestRepository: PullRequestRepository,
     // ade.mode=app에만 있다.
     private val goalPlanPromptWriter: ObjectProvider<GoalPlanPromptWriter>,
 ) {
@@ -45,13 +48,14 @@ class TaskPreparer(
                 promptWriter.write(claimed.task, fix, checkFailure, consultation, decisions)
             }
         }
+        val attached: AttachedPictures = pictureCollector.collect(claimed.task.repository, claimed.task.issueNumber, pullRequestRepository.find(claimed.task.id)?.number, prompt)
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
             val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix)
             val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }
             val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit)
-            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
+            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, attached.describeAfter("$prompt\n$results"), claimed.cancel, pictures = attached.pictures)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)
@@ -63,6 +67,6 @@ class TaskPreparer(
             workspace.leavesConflict -> "$prompt\n${promptWriter.writeLeftConflict(claimed.task)}"
             else -> prompt
         }
-        return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, fullPrompt, claimed.cancel)
+        return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, attached.describeAfter(fullPrompt), claimed.cancel, pictures = attached.pictures)
     }
 }

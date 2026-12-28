@@ -36,12 +36,12 @@ class ClaudeCliAgentRunner(
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper, job.onAction)
 
-        val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(agent, resource, credential))
+        val running: RunningAgent = launcher.start(job, command(job, sessionId), environment(agent, resource, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credentials, output::accept)
         // 시간 안에 스스로 끝났는지. 서버가 멈추면서 끊었으면 null이다.
         val finished: Boolean? = running.use {
-            streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(promptWithRole(job)) } }
+            streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(input(job)) } }
             try {
                 val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
                 // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
@@ -64,8 +64,21 @@ class ClaudeCliAgentRunner(
         return toResult(output, judge(job, output.result, finished), sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
     }
 
-    private fun command(agent: AgentProfile, sessionId: String): List<String> = buildList {
+    // 그림은 글로 넘길 수 없다. 있을 때만 메시지 하나를 JSON 한 줄로 쓴다.
+    private fun input(job: AgentJob): String {
+        if (job.pictures.isEmpty()) return promptWithRole(job)
+        val pictures: List<Map<String, Any>> = job.pictures.flatMap {
+            listOf(textBlock(it.label), mapOf("type" to "image", "source" to mapOf("type" to "base64", "media_type" to it.type.mediaType, "data" to it.base64())))
+        }
+        return jsonMapper.writeValueAsString(mapOf("type" to "user", "message" to mapOf("role" to "user", "content" to listOf(textBlock(promptWithRole(job))) + pictures))) + "\n"
+    }
+
+    private fun textBlock(text: String): Map<String, String> = mapOf("type" to "text", "text" to text)
+
+    private fun command(job: AgentJob, sessionId: String): List<String> = buildList {
+        val agent: AgentProfile = job.assignment.agent.profile
         addAll(listOf("claude", "-p", "--output-format", "stream-json", "--verbose"))
+        if (job.pictures.isNotEmpty()) addAll(listOf("--input-format", "stream-json"))
         // 대상 저장소에 든 hook, 환경 변수, MCP 서버를 쓰지 않는다. 빼면 묻지 않고 적용된다.
         addAll(listOf("--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"))
         // 쓸 수 있는 도구와, 그 가운데 묻지 않고 쓰는 것. "Bash(./gradlew *)"의 도구 이름은 Bash다.

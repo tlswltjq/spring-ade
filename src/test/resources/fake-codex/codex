@@ -44,6 +44,8 @@ case "${scenario:-success}" in
         end completed
         ;;
     echo) message "$prompt"; end completed ;;
+    # 받은 그림을 응답에 적는다.
+    sees-pictures) message "$(grep -o '"text":"그림 [0-9]*"},{"type":"image","url":"[^"]*"' <<<"$line" | sed 's/"text":"\([^"]*\)".*"url":"\([^"]*\)"/\1 \2/' | paste -sd,)"; end completed ;;
     # 쓴 token을 알려 주지 않고 끝났다.
     no-tokens) message "마쳤다"; end completed ;;
     leak) message "key는 ${CODEX_API_KEY}다"; end completed ;;

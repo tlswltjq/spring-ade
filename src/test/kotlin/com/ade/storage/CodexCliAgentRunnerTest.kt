@@ -10,6 +10,8 @@ import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerOwner
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelPrices
+import com.ade.domain.Picture
+import com.ade.domain.PictureType
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.Workspace
@@ -75,6 +77,14 @@ class CodexCliAgentRunnerTest(
     @DisplayName("역할을 prompt의 앞에 붙인다")
     fun writesPrompt() {
         assertEquals("# 역할\n\n\"Kotlin\" 개발자\n\nfake-codex: echo\n이슈를 고친다", run("echo", role = "\"Kotlin\" 개발자", more = "\n이슈를 고친다").finalResponse)
+    }
+
+    @Test
+    @DisplayName("그림은 글 뒤에 붙인다. 도구를 알릴 곳을 바꿔도 그대로다")
+    fun writesPictures() {
+        val job: AgentJob = job("sees-pictures", pictures = listOf(Picture(1, PictureType.JPEG, byteArrayOf(1, 1, 1)), Picture(2, PictureType.GIF, byteArrayOf(2, 2, 2))))
+
+        assertEquals("그림 1 data:image/jpeg;base64,AQEB,그림 2 data:image/gif;base64,AgIC", runner.run(job.reporting {}).finalResponse)
     }
 
     @Test
@@ -262,6 +272,7 @@ class CodexCliAgentRunnerTest(
         model: String = MODEL,
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
+        pictures: List<Picture> = emptyList(),
     ): AgentJob {
         val agent = testAgent(model, role = role, allowedTools = listOf("Read", "Edit", "Bash(./gradlew *)"), timeLimit = timeLimit, executor = AgentExecutor.CODEX_CLI)
         return AgentJob(
@@ -271,6 +282,7 @@ class CodexCliAgentRunnerTest(
             testRuntime("some-image"),
             "fake-codex: $scenario",
             cancel,
+            pictures = pictures,
         )
     }
 

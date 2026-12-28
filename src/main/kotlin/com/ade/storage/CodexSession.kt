@@ -22,7 +22,8 @@ class CodexSession(
     private val model: String,
     private val price: ModelPrice,
     private val budgetUsd: BigDecimal,
-    private val prompt: String,
+    // turn/start의 input. 글과 그림이다.
+    private val input: List<Map<String, String>>,
     // 더 실행하면 안 되는 것을 처음 보았을 때 부른다. 부른 쪽이 멈춘다.
     private val onViolation: () -> Unit,
     // agent가 도구를 쓸 때마다 부른다.
@@ -118,7 +119,7 @@ class CodexSession(
             START_THREAD -> {
                 threadId = result.path("thread").text("id")
                 turnStarted = true
-                request(START_TURN, "turn/start", mapOf("threadId" to threadId, "input" to listOf(mapOf("type" to "text", "text" to prompt))))
+                request(START_TURN, "turn/start", mapOf("threadId" to threadId, "input" to input))
             }
             START_TURN -> turnId = result.path("turn").text("id")
         }

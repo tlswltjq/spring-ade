@@ -9,6 +9,8 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.ContainerOwner
+import com.ade.domain.Picture
+import com.ade.domain.PictureType
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
 import com.ade.domain.Workspace
@@ -113,6 +115,17 @@ class ClaudeCliAgentRunnerTest(
     fun writesPrompt() {
         assertEquals("# 역할\n\n\"Kotlin\" 개발자\n\nfake-claude: echo\n이슈를 고친다", run("echo", role = "\"Kotlin\" 개발자", more = "\n이슈를 고친다").finalResponse)
         assertEquals("fake-claude: echo", run("echo").finalResponse)
+    }
+
+    @Test
+    @DisplayName("그림이 있으면 글과 함께 메시지 하나로 넣는다")
+    fun writesPictures() {
+        val pictures: List<Picture> = listOf(Picture(1, PictureType.PNG, ByteArray(9) { 1 }), Picture(2, PictureType.WEBP, ByteArray(9) { 2 }))
+
+        assertEquals("본 그림: 그림 1 image/png AQEBAQEB,그림 2 image/webp AgICAgIC", run("sees-pictures", role = "\"Kotlin\" 개발자", pictures = pictures).finalResponse)
+        assertEquals(listOf("--input-format", "stream-json"), launcher.started.last().command.let { it.subList(it.indexOf("--input-format"), it.indexOf("--input-format") + 2) })
+        assertEquals("본 그림: 없음", run("sees-pictures").finalResponse)
+        assertFalse("--input-format" in launcher.started.last().command)
     }
 
     @Test
@@ -330,6 +343,7 @@ class ClaudeCliAgentRunnerTest(
         cancel: CancelSignal = CancelSignal(),
         runner: ClaudeCliAgentRunner = this.runner,
         onAction: (AgentAction) -> Unit = {},
+        pictures: List<Picture> = emptyList(),
     ): AgentResult {
         val agent = testAgent(role = role, allowedTools = listOf("Edit", "Bash(./gradlew *)", "Bash(git diff *)"), timeLimit = timeLimit)
         return runner.run(
@@ -341,6 +355,7 @@ class ClaudeCliAgentRunnerTest(
                 "fake-claude: $scenario$more",
                 cancel,
                 onAction,
+                pictures,
             ),
         )
     }

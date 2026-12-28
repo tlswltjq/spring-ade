@@ -9,6 +9,7 @@ import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
 import com.ade.domain.ModelUsage
+import com.ade.domain.Picture
 import com.ade.domain.ReplyEnding
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ToolCall
@@ -29,6 +30,8 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okio.BufferedSink
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.ai.anthropic.AnthropicCacheOptions
 import org.springframework.ai.anthropic.AnthropicCacheStrategy
 import org.springframework.ai.anthropic.AnthropicChatModel
@@ -43,9 +46,11 @@ import org.springframework.ai.chat.metadata.Usage
 import org.springframework.ai.chat.model.ChatResponse
 import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.prompt.Prompt
+import org.springframework.ai.content.Media
 import org.springframework.ai.tool.ToolCallback
 import org.springframework.ai.tool.definition.ToolDefinition
 import org.springframework.stereotype.Component
+import org.springframework.util.MimeType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -82,17 +87,26 @@ private class SpringAiConversation(
     private val chatModel: AnthropicChatModel,
     private val emptyAnswers: EmptyAnswers,
     private val options: AnthropicChatOptions,
-    setup: ConversationSetup,
+    private val setup: ConversationSetup,
 ) : ModelConversation {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     // 뒤에 더하기만 한다. 모델은 자기가 생각한 것(thinking)을 받은 그대로 돌려받지 못하면 요청을 거절한다.
     // 답을 받은 뒤에 더한다. 받지 못해 다시 보낼 때 도구의 결과가 두 번 들어가지 않게 한다.
-    private var messages: List<Message> = listOf(SystemMessage(setup.instructions), UserMessage(setup.message))
+    private var messages: List<Message> = listOf(SystemMessage(setup.instructions), UserMessage.builder().text(setup.message).media(setup.pictures.map(::toMedia)).build())
 
     override fun send(results: List<ToolResult>, timeout: Duration): ModelReply {
-        val sent: List<Message> =
+        var sent: List<Message> =
             if (results.isEmpty()) messages
             else messages + ToolResponseMessage.builder().responses(results.map { ToolResponseMessage.ToolResponse(it.call.id, it.call.name, it.text) }).build()
-        val response: ChatResponse = call(Prompt(sent, options.mutate().timeout(timeout).build()), timeout)
+        val response: ChatResponse = try {
+            call(Prompt(sent, options.mutate().timeout(timeout).build()), timeout)
+        } catch (e: ModelCallException) {
+            if (results.isNotEmpty() || !isRefusedWithPictures(e)) throw e
+            log.warn("그림을 빼고 다시 부른다", e)
+            sent = listOf(SystemMessage(setup.instructions), UserMessage("${setup.message}\n\n$PICTURES_REFUSED"))
+            call(Prompt(sent, options.mutate().timeout(timeout).build()), timeout)
+        }
         val generation: Generation = response.result ?: return emptyAnswers.read(options.model)
         val reply: AssistantMessage = generation.output
         messages = sent + reply
@@ -108,6 +122,12 @@ private class SpringAiConversation(
             usage = toUsage(response.metadata.usage),
         )
     }
+
+    private fun toMedia(picture: Picture): Media = Media.builder().mimeType(MimeType.valueOf(picture.type.mediaType)).data(picture.bytes).build()
+
+    // 파일이 깨졌거나 가로나 세로가 8,000px을 넘는 그림이 하나라도 있으면 API가 요청을 모두 거절한다. 그림 때문에 분석을 못 하게 하지 않는다.
+    private fun isRefusedWithPictures(e: ModelCallException): Boolean =
+        setup.pictures.isNotEmpty() && (e.cause as? AnthropicServiceException)?.statusCode() in REFUSED
 
     // 전체 시간을 지키려고 따로 띄워 기다린다.
     private fun call(prompt: Prompt, timeout: Duration): ChatResponse {
@@ -155,6 +175,10 @@ private class SpringAiConversation(
     companion object {
         // 이보다 큰 수는 시간으로 읽지 않는다.
         private const val MAX_RETRY_AFTER_SECONDS = 366 * 24 * 3600L
+
+        // 잘못된 요청과 너무 큰 요청.
+        private val REFUSED: Set<Int?> = setOf(400, 413)
+        private const val PICTURES_REFUSED = "그림은 모델의 API가 받지 않아 하나도 붙이지 못했다. 그림에 무엇이 있는지 짐작하지 않는다."
     }
 }
 

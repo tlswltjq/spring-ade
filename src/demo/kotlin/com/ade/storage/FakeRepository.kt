@@ -130,6 +130,16 @@ open class FakeRepository(
     // 로그를 둔 다른 서버가 받은 Authorization header.
     val logAuthorizations: MutableSet<String?> = CopyOnWriteArraySet()
 
+    // 이슈나 댓글에 붙인 그림의 id와 내용. 글에는 "https://github.com/user-attachments/assets/<id>"로 적는다.
+    val pictures: MutableMap<String, ByteArray> = ConcurrentHashMap()
+
+    // 그림을 잠깐 받을 수 있는 주소. 뒤에 그림의 이름과 서명이 붙는다.
+    @Volatile
+    var pictureUrl: String = ""
+
+    // 그림을 둔 다른 서버가 받은 Authorization header.
+    val pictureAuthorizations: MutableSet<String?> = CopyOnWriteArraySet()
+
     // 받은 Authorization header.
     val authorizations: MutableSet<String?> = CopyOnWriteArraySet()
 
@@ -200,6 +210,21 @@ open class FakeRepository(
         exchange.responseBody.use { it.write(bytes) }
     }
 
+    // 그림을 둔 다른 서버의 답.
+    fun answerPicture(exchange: HttpExchange) {
+        pictureAuthorizations += exchange.requestHeaders.getFirst("Authorization")
+        val bytes: ByteArray? = pictures[exchange.requestURI.path.substringAfterLast("/1-").substringBefore(".")].takeIf { exchange.requestURI.rawQuery == "jwt=signed&size=full" }
+        exchange.sendResponseHeaders(if (bytes == null) 404 else 200, bytes?.size?.toLong() ?: -1)
+        exchange.responseBody.use { if (bytes != null) it.write(bytes) }
+    }
+
+    // GitHub는 글을 HTML로 달라고 하면 그림의 주소를 잠깐 쓸 수 있는 것으로 바꿔 준다. HTML에서는 &를 &amp;로 적는다.
+    private fun Map<String, Any?>.inAskedFormat(exchange: HttpExchange): Map<String, Any?> {
+        if (exchange.requestHeaders.getFirst("Accept") != "application/vnd.github.html+json") return this
+        val html: String = PICTURE_LINK.replace(get("body").toString()) { """<img src="$pictureUrl/1/1-${it.groupValues[1]}.png?jwt=signed&amp;size=full">""" }
+        return this - "body" + ("body_html" to html)
+    }
+
     // PR과 겹치지 않게 큰 번호부터 준다.
     private fun createIssue(exchange: HttpExchange) {
         val request: JsonNode = json.readTree(exchange.requestBody)
@@ -252,7 +277,7 @@ open class FakeRepository(
                 if (asked.path("state_reason").asString("") == "not_planned") notPlannedIssues += number else notPlannedIssues -= number
                 exchange.answer(200, describeIssue(number))
             }
-            else -> exchange.answer(200, describeIssue(number))
+            else -> exchange.answer(200, describeIssue(number).inAskedFormat(exchange))
         }
     }
 
@@ -395,7 +420,7 @@ open class FakeRepository(
             return if (afterComment()) exchange.answer(201, emptyMap<String, Any>()) else exchange.close()
         }
         val page: Int = exchange.requestURI.query.substringAfter("&page=").toInt()
-        val found: List<Map<String, Any>> = describe(number)
+        val found: List<Map<String, Any?>> = describe(number).map { it.inAskedFormat(exchange) }
         exchange.answer(200, found.drop((page - 1) * 100).take(100))
     }
 
@@ -426,6 +451,7 @@ open class FakeRepository(
     private fun HttpExchange.answer(status: Int, body: Any) = answerJson(json, status, body)
 
     companion object {
+        private val PICTURE_LINK = Regex("""!\[[^\]]*]\(https://github\.com/user-attachments/assets/([0-9a-f-]{36})\)""")
         private const val BOT_ID = 900_000_001L
 
         // API로 만든 이슈의 첫 번호.

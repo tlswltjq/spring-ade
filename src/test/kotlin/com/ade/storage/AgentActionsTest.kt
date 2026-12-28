@@ -127,6 +127,6 @@ class AgentActionsTest {
 
     private fun session(): CodexSession {
         val price = ModelPrice(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
-        return CodexSession(ByteArrayOutputStream(), json, "m", price, BigDecimal.ONE, "prompt", onViolation = {}, onAction = { seen += it })
+        return CodexSession(ByteArrayOutputStream(), json, "m", price, BigDecimal.ONE, input = emptyList(), onViolation = {}, onAction = { seen += it })
     }
 }

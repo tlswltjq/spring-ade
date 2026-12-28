@@ -37,7 +37,7 @@ class CodexCliAgentRunner(
         // 사람이 취소했거나, 세션이 더 실행하면 안 된다고 보았을 때 온다.
         val stop = CancelSignal()
         job.cancel.received.thenRun(stop::send)
-        val session = CodexSession(running.process.outputStream, jsonMapper, agent.model, price, agent.budgetUsd, promptWithRole(job), onViolation = stop::send, onAction = job.onAction)
+        val session = CodexSession(running.process.outputStream, jsonMapper, agent.model, price, agent.budgetUsd, input(job), onViolation = stop::send, onAction = job.onAction)
         val streams = AgentStreams(running.process, credentials, session::accept)
         // 시간 안에 스스로 끝났는지.
         val finished: Boolean = running.use {
@@ -52,6 +52,11 @@ class CodexCliAgentRunner(
 
         return toResult(job, session, finished, running.image).also { streams.logProblems(job, it, running.process.exitValue()) }
     }
+
+    private fun input(job: AgentJob): List<Map<String, String>> = listOf(textInput(promptWithRole(job))) +
+        job.pictures.flatMap { listOf(textInput(it.label), mapOf("type" to "image", "url" to "data:${it.type.mediaType};base64,${it.base64()}")) }
+
+    private fun textInput(text: String): Map<String, String> = mapOf("type" to "text", "text" to text)
 
     private fun environment(agent: AgentProfile, credential: String): Map<String, String> = mapOf(
         "CODEX_API_KEY" to credential,

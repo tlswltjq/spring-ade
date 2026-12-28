@@ -37,6 +37,7 @@ import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
 import com.ade.domain.PostedComment
+import com.ade.domain.GitHubPictures
 import com.ade.domain.PullRequestComments
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -56,6 +57,7 @@ import com.ade.domain.ToolResult
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.pathProblem
+import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -98,6 +100,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeIssueReader(): FakeIssueReader = FakeIssueReader()
+
+    @Bean
+    @Primary
+    fun fakeGitHubPictures(): FakeGitHubPictures = FakeGitHubPictures()
 
     @Bean
     @Primary
@@ -456,6 +462,29 @@ class FakeCiRuns : CiRuns {
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
 
     override fun findFailedPushJobs(repository: RepositoryRef, branch: String, commit: String): List<FailedJob> = findFailedJobs(repository, commit).also { onReadPushJobs() }
+}
+
+class FakeGitHubPictures : GitHubPictures {
+    // 그림의 id와 내용. 없는 것은 주소를 찾지 못한다.
+    val contents: MutableMap<String, ByteArray> = ConcurrentHashMap()
+
+    // 주소를 찾은 이슈와 PR의 번호.
+    val located: MutableList<Pair<Int, Int?>> = CopyOnWriteArrayList()
+
+    // 그림을 받을 때마다 함께 할 일.
+    @Volatile
+    var onDownload: (String) -> Unit = {}
+
+    override fun locate(repository: RepositoryRef, issue: Int, pullRequest: Int?, ids: Set<String>): Map<String, URI> {
+        located += issue to pullRequest
+        return ids.filter { it in contents }.associateWith { URI("https://pictures.example/$it") }
+    }
+
+    override fun download(address: URI, limit: Int): ByteArray {
+        val id: String = address.path.removePrefix("/")
+        onDownload(id)
+        return contents.getValue(id).let { it.copyOf(minOf(it.size, limit + 1)) }
+    }
 }
 
 class FakeIssueReader : IssueReader {

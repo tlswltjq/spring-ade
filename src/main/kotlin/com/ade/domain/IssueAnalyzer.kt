@@ -19,6 +19,7 @@ class IssueAnalyzer(
     private val issueReader: IssueReader,
     private val snapshots: RepositorySnapshots,
     private val conversations: ModelConversations,
+    private val pictureCollector: PictureCollector,
     private val tools: AnalysisTools,
     private val planReader: PlanReader,
     private val prices: ModelPrices,
@@ -54,6 +55,8 @@ class IssueAnalyzer(
         val issue: Issue = outageWaiter.run(progress::isCanceled) { issueReader.find(job.repository.ref, job.issueNumber) }
             ?: stop("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) stop("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
+        val message: String = "# 이슈 #${issue.number}\n\n${issue.trustedText()}" + earlierText(job.earlier)
+        val attached: AttachedPictures = outageWaiter.run(progress::isCanceled) { pictureCollector.collect(job.repository.ref, job.issueNumber, pullRequest = null, message) }
         val snapshot: RepositorySnapshot = outageWaiter.run(progress::isCanceled) { snapshots.take(job.repository) }
         progress.start(snapshot)
 
@@ -61,9 +64,10 @@ class IssueAnalyzer(
             resource = job.assignment.reservation.resource,
             model = agent.model,
             instructions = instructions(job.repository, agent, hasEarlier = job.earlier.isNotEmpty()),
-            message = "# 이슈 #${issue.number}\n\n${issue.trustedText()}" + earlierText(job.earlier),
+            message = attached.describeAfter(message),
             tools = tools.specs.filter { it.name in agent.allowedTools } + planReader.spec,
             maxOutputTokens = MAX_OUTPUT_TOKENS,
+            pictures = attached.pictures,
         )
         return conversations.open(setup).use { converse(it, setup, snapshot, progress) }
     }
@@ -71,7 +75,7 @@ class IssueAnalyzer(
     private fun converse(conversation: ModelConversation, setup: ConversationSetup, snapshot: RepositorySnapshot, progress: Progress): Plan {
         var results: List<ToolResult> = emptyList()
         // 다음에 부를 때 새로 보낼 글자 수.
-        var newLength: Int = setup.instructions.length + setup.message.length + setup.tools.sumOf { it.description.length + it.inputSchema.length }
+        var newLength: Int = setup.instructions.length + setup.message.length + setup.tools.sumOf { it.description.length + it.inputSchema.length } + setup.pictures.size * MAX_PICTURE_TOKENS
         while (true) {
             val reply: ModelReply = progress.call(newLength) { conversation.send(results, it) }
             when (reply.ending) {
@@ -286,6 +290,9 @@ class IssueAnalyzer(
         private const val EARLIER = "앞서 묻고 답한 것"
 
         private const val MAX_OUTPUT_TOKENS = 16_000
+
+        // 큰 그림은 API가 줄여서 읽는다. 그래도 한 장이 이보다 많은 token이 되지 않는다.
+        private const val MAX_PICTURE_TOKENS = 4_784
 
         private val FIRST_DELAY: Duration = Duration.ofSeconds(2)
         private val MAX_DELAY: Duration = Duration.ofMinutes(1)

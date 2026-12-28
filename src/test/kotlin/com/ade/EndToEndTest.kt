@@ -137,6 +137,24 @@ class EndToEndTest(
     }
 
     @Test
+    @DisplayName("이슈와 PR의 댓글에 붙인 그림을 agent가 본다. 그림을 둔 서버에는 token을 보내지 않는다")
+    fun showsPictures() {
+        val (first: String, second: String) = listOf(1, 2).map { "00000000-0000-4000-8000-00000000000$it" }
+        gitHub.pictures[first] = "GIF89a-first".toByteArray()
+        gitHub.pictures[second] = "GIF87a-second".toByteArray()
+        gitHub.issues[29] = "이렇게 나온다\n\n![화면](https://github.com/user-attachments/assets/$first)\n\nfake-claude: sees-pictures"
+        val id: String = submit(issue = 29)["id"].asString()
+        val number: Int = waitFor("/tasks/$id") { it["pullRequest"]["number"] != null }["pullRequest"]["number"].asInt()
+        assertTrue("본 그림: 그림 1 image/gif R0lGODlh" in gitHub.pullRequests.single()["body"].asString(), gitHub.pullRequests.toString())
+
+        gitHub.comment(number, "/ade 이렇게 바꿔 줘 ![그린 것](https://github.com/user-attachments/assets/$second)")
+        waitFor("/tasks/$id") { it["fixes"].any { fix -> fix["result"].asString("") == "PUSHED" } && gitHub.comments[number]?.size == 2 }
+
+        assertTrue("본 그림: 그림 1 image/gif R0lGODdh,그림 2 image/gif R0lGODlh" in gitHub.comments.getValue(number).last(), gitHub.comments.toString())
+        assertEquals(setOf<String?>(null), gitHub.pictureAuthorizations)
+    }
+
+    @Test
     @DisplayName("다른 PR이 먼저 병합되어 충돌하면 알아채고, PR에 /ade라고 쓰면 기준 branch를 합쳐 충돌을 푼다")
     fun resolvesConflict() {
         gitHub.datesPullRequestComments = true
@@ -429,6 +447,7 @@ class EndToEndTest(
                 "ade.workspace.root" to root.resolve("ade").toString(),
                 "ade.anthropic.api-url" to anthropic.url,
                 "ade.github.api-url" to gitHub.url,
+                "ade.github.picture-url" to gitHub.pictureUrl,
                 "ade.github.git-url" to root.resolve("remote").toUri().toString().trimEnd('/'),
                 "ade.github.token" to FakeGitHub.TOKEN,
                 "ade.repositories[0].name" to "octo/sample",

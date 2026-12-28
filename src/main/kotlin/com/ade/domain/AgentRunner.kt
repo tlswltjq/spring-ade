@@ -21,8 +21,10 @@ class AgentJob(
     val cancel: CancelSignal,
     // agent가 도구를 쓸 때마다 부른다. 출력을 읽는 thread에서 부르므로 바로 돌아와야 한다.
     val onAction: (AgentAction) -> Unit = {},
+    // prompt 뒤에 붙일 그림. 무엇인지는 prompt에 적혀 있다(PictureCollector).
+    val pictures: List<Picture> = emptyList(),
 ) {
-    fun reporting(onAction: (AgentAction) -> Unit) = AgentJob(attempt, assignment, workspace, runtime, prompt, cancel, onAction)
+    fun reporting(onAction: (AgentAction) -> Unit) = AgentJob(attempt, assignment, workspace, runtime, prompt, cancel, onAction, pictures)
 }
 
 class AgentResult(

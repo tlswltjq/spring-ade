@@ -6,6 +6,8 @@ import com.ade.domain.ModelBusyException
 import com.ade.domain.ModelCallException
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelReply
+import com.ade.domain.Picture
+import com.ade.domain.PictureType
 import com.ade.domain.ReplyEnding
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
@@ -38,9 +40,9 @@ class SpringAiConversationsTest {
     @AfterEach
     fun stop() = api.close()
 
-    private fun open(): ModelConversation {
+    private fun open(pictures: List<Picture> = emptyList()): ModelConversation {
         val tool = ToolSpec("read_file", "파일을 읽는다", """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}""")
-        return conversations.open(ConversationSetup(testResource(ResourceType.ANTHROPIC_API_KEY), "claude-opus-5-6", "지시", "이슈", listOf(tool), maxOutputTokens = 1000))
+        return conversations.open(ConversationSetup(testResource(ResourceType.ANTHROPIC_API_KEY), "claude-opus-5-6", "지시", "이슈", listOf(tool), maxOutputTokens = 1000, pictures))
     }
 
     @Test
@@ -78,6 +80,34 @@ class SpringAiConversationsTest {
         assertEquals(listOf("t1" to "t1의 내용", "t2" to "t2의 내용"), messages[2]["content"].toList().map { it["tool_use_id"].asString() to it["content"].asString() })
         // 마지막 도구의 결과까지 cache에 남긴다.
         assertEquals("ephemeral", messages[2]["content"][1]["cache_control"]["type"].asString())
+    }
+
+    @Test
+    @DisplayName("그림을 첫 메시지에 붙인다. API가 그림 때문에 거절하면 빼고 한 번 더 부르고, 그 뒤로도 붙이지 않는다")
+    fun sendsPictures() {
+        val pictures: List<Picture> = listOf(Picture(1, PictureType.PNG, byteArrayOf(1, 1, 1)), Picture(2, PictureType.WEBP, byteArrayOf(2, 2, 2)))
+        val asks: FakeAnthropic.Answer = message("tool_use", toolUse("t1", "read_file", mapOf("path" to "가.kt")))
+        fun picturesOf(request: JsonNode): List<String> = request["messages"][0]["content"].toList().filter { it["type"].asString() == "image" }.map { "${it["source"]["media_type"].asString()} ${it["source"]["data"].asString()}" }
+
+        api.behavior = { asks }
+        open(pictures).use { it.send(emptyList(), TIMEOUT) }
+        assertEquals(listOf("image/png AQEB", "image/webp AgIC"), picturesOf(api.requests.single()))
+
+        api.requests.clear()
+        api.behavior = { if (picturesOf(it).isEmpty()) asks else failure(400, "invalid_request_error") }
+        open(pictures).use { conversation ->
+            val first: ModelReply = conversation.send(emptyList(), TIMEOUT)
+            conversation.send(first.toolCalls.map { ToolResult(it, "내용") }, TIMEOUT)
+        }
+        assertEquals(listOf(2, 0, 0), api.requests.map { picturesOf(it).size })
+        assertTrue("그림은 모델의 API가 받지 않아" in api.requests.last()["messages"][0].toString())
+
+        // 그림이 없으면 다시 부르지 않는다. 그림 때문이 아니면 뺀 것도 거절한다.
+        api.requests.clear()
+        api.behavior = { failure(400, "invalid_request_error") }
+        assertThrows(ModelCallException::class.java) { open().use { it.send(emptyList(), TIMEOUT) } }
+        assertThrows(ModelCallException::class.java) { open(pictures).use { it.send(emptyList(), TIMEOUT) } }
+        assertEquals(3, api.requests.size)
     }
 
     @Test

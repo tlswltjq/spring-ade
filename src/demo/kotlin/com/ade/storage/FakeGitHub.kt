@@ -22,6 +22,8 @@ class FakeGitHub private constructor(
     init {
         server.createContext("/repos/octo/sample") { exchange -> if (intercept(exchange)) answer(exchange, exchange.requestURI.path.removePrefix("/repos/octo/sample")) }
         server.createContext("/logs/") { exchange -> if (intercept(exchange)) answerLog(exchange) }
+        pictureUrl = "$url/pictures"
+        server.createContext("/pictures/") { exchange -> answerPicture(exchange) }
         // 요청 하나가 기다려도 다른 요청에 답한다.
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.start()

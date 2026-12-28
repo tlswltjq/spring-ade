@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.domain.AdeMode
 import com.ade.domain.AgentResource
+import com.ade.domain.GitHubEndpoint
 import com.ade.domain.ResourceType
 import java.math.BigDecimal
 import java.nio.file.Path
@@ -129,6 +130,8 @@ class AdeProperties(
         val apiUrl: String = "https://api.github.com",
         // clone하고 push하는 주소의 앞부분. 화면의 이슈와 PR link도 이 주소로 연다.
         val gitUrl: String = "https://github.com",
+        // 이슈와 PR에 붙인 그림을 받는 서버. 이 서버의 주소로만 받는다.
+        val pictureUrl: String = GitHubEndpoint.PICTURE_URL,
         // 이슈 쓰기, 코드 쓰기, PR 쓰기, Actions 읽기 권한이 필요하다. worker를 끄지 않으면 적는다.
         val token: String? = null,
     )

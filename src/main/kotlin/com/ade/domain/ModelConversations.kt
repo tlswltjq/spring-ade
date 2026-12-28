@@ -18,6 +18,8 @@ class ConversationSetup(
     val tools: List<ToolSpec>,
     // 답 한 번의 길이. 모델이 생각하는 데 쓰는 token도 든다.
     val maxOutputTokens: Int,
+    // 첫 메시지 뒤에 붙일 그림.
+    val pictures: List<Picture> = emptyList(),
 )
 
 // 대화 하나. 지금까지 주고받은 것을 모두 들고 있다가, 부를 때마다 함께 보낸다.

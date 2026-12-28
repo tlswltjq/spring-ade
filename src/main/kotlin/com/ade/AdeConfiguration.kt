@@ -160,7 +160,7 @@ class AdeConfiguration {
 
     // worker를 꺼도 ade.mode=app이면 로그인한 사람과 App으로서 GitHub를 부른다.
     @Bean
-    fun gitHubEndpoint(properties: AdeProperties): GitHubEndpoint = GitHubEndpoint(properties.github.apiUrl, properties.github.gitUrl)
+    fun gitHubEndpoint(properties: AdeProperties): GitHubEndpoint = GitHubEndpoint(properties.github.apiUrl, properties.github.gitUrl, properties.github.pictureUrl)
 
     @Bean
     @ConditionalOnLocalMode

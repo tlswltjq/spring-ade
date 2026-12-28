@@ -1,18 +1,17 @@
 package com.ade.domain
 
+import com.ade.FakeGitHubPictures
 import com.ade.FakeIssueReader
 import com.ade.FakeModelConversations
 import com.ade.FakeRepositorySnapshots
+import com.ade.TestClock
 import com.ade.testRuntime
 import com.ade.testAgent
 import com.ade.testAssignment
 import com.ade.testResource
 import java.math.BigDecimal
-import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -31,6 +30,7 @@ class IssueAnalyzerTest {
     private val snapshots = FakeRepositorySnapshots()
     private val model = FakeModelConversations()
     private val clock = TestClock()
+    private val pictures = FakeGitHubPictures()
     private var price = ModelPrice(BigDecimal(1_000_000), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)
     private var agent: AgentProfile = testAgent(allowedTools = listOf("list_files", "read_file"), budgetUsd = BigDecimal(1000))
 
@@ -41,7 +41,7 @@ class IssueAnalyzerTest {
 
     private fun analyze(modelCalls: Int = 40, toolCalls: Int = 150, earlier: List<QuestionRecord> = emptyList(), canceled: () -> Boolean = { false }): AnalysisResult {
         val analyzer = IssueAnalyzer(
-            issueReader, snapshots, model, AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
+            issueReader, snapshots, model, PictureCollector(pictures, clock), AnalysisTools(snapshots, issueReader, json), PlanReader(snapshots, json),
             ModelPrices(mapOf("some-model" to price)), AnalysisLimits(modelCalls, toolCalls),
             OutageWaiter(RecoveryPolicy(maxInterruptions = 1, outageLimit = Duration.ofMinutes(1)), TransactionTemplate()), clock, { clock.now += it },
         )
@@ -69,6 +69,26 @@ class IssueAnalyzerTest {
         assertEquals(listOf("list_files", "read_file", "submit_plan"), model.setup.tools.map { it.name })
         assertTrue("octo/sample" in model.setup.instructions && "제목" in model.setup.message)
         assertTrue(model.closed)
+    }
+
+    @Test
+    @DisplayName("이슈에 붙은 그림을 첫 메시지와 함께 보낸다. 금액에는 그림이 쓸 token도 넣는다")
+    fun sendsPictures() {
+        val id = "00000000-0000-4000-8000-000000000001"
+        pictures.contents[id] = "GIF89a".toByteArray()
+        issueReader.issue = { Issue(it, "제목", "![화면](https://github.com/user-attachments/assets/$id)", IssueAuthor("octo", "OWNER"), comments = emptyList()) }
+        model.replies += reply(call("submit_plan", PLAN))
+
+        assertNull(analyze().failureReason)
+        assertEquals(PictureType.GIF, model.setup.pictures.single().type)
+        assertTrue("1. https://github.com/user-attachments/assets/$id" in model.setup.message, model.setup.message)
+
+        agent = testAgent(allowedTools = listOf("list_files"), budgetUsd = BigDecimal(22_000))
+        issueReader.issue = null
+        model.replies += reply(call("submit_plan", PLAN))
+        assertNull(analyze().failureReason)
+        issueReader.issue = { Issue(it, "제목", "![화면](https://github.com/user-attachments/assets/$id)", IssueAuthor("octo", "OWNER"), comments = emptyList()) }
+        assertTrue("비용 상한" in analyze().failureReason.orEmpty())
     }
 
     @Test
@@ -322,16 +342,6 @@ class IssueAnalyzerTest {
     private fun reply(vararg calls: ToolCall) = ModelReply(ReplyEnding.TOOL_CALLS, calls.toList(), usage())
 
     private fun usage() = ModelUsage("some-model", 1, 0, 0, 0, null)
-
-    private class TestClock : Clock() {
-        var now: Instant = Instant.EPOCH
-
-        override fun instant(): Instant = now
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
 
     companion object {
         private const val PLAN = """{"summary":"나눈다","questions":[],"proposals":[{"scope":"a","instruction":"A를 고친다","reason":"작다","evidence_files":["src/A.kt"]}]}"""
