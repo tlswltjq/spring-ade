@@ -22,6 +22,9 @@ class OutsideReviews(
     // 리뷰어가 사람에게 넘긴 것 모두.
     val held: List<TaskFix> = tried.filter { it.isReviewHeld }
 
+    // 마지막으로 끝낸 리뷰가 고칠 것을 적었으면 그 리뷰. 다시 했지만 끝내지 못했으면 남아 있다.
+    val findings: TaskFix? = tried.findOpenFindings()
+
     // 이 변경을 통과시킨 뒤에 다른 commit이 통과하지 못했다. 되돌린 commit이면 그 까닭이 그대로 남아 있을 수 있다.
     val isOutdated: Boolean = last?.result == FixResult.APPROVED && all.any { it.number > last.number && it !in seen && (it.isReviewHeld || it.result == FixResult.RETURNED) }
 

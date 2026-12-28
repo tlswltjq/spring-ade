@@ -38,14 +38,14 @@ class OutsidePullRequestMerger(
     }
 
     // 사람이 정할 것이다. 같은 변경에 물은 것이 열려 있으면 답을 기다린다. 그사이 규칙을 바꿔 까닭이 달라졌으면 새로 묻는다. PR에 단 질문은 고치지 않아, 두면 답하는 사람이 까닭을 모른다.
-    // 규칙에 걸린 것뿐이면 reason이 없다. 규칙에 걸린 것은 언제나 함께 알린다. held는 리뷰어가 넘겼는데 아직 정하지 않은 리뷰고, 없으면 review를 보인다. 리뷰하지 못했으면 둘 다 없다. isFinal이면 다시 리뷰할 수 없다.
-    fun ask(candidate: MergeCandidate, reason: String?, review: TaskFix?, held: List<TaskFix>, isFinal: Boolean): OutsideStep = with(candidate) {
+    // 규칙에 걸린 것뿐이면 reason이 없다. 규칙에 걸린 것은 언제나 함께 알린다. unsolved는 넘기거나 고칠 것을 적은 리뷰 가운데 아직 풀리지 않은 것이고, 없으면 review를 보인다. 리뷰하지 못했으면 둘 다 없다. isFinal이면 다시 리뷰할 수 없다.
+    fun ask(candidate: MergeCandidate, reason: String?, review: TaskFix?, unsolved: List<TaskFix>, isFinal: Boolean): OutsideStep = with(candidate) {
         val decider: String = deciderOf(this)
         val problems: List<RuleProblem> = outsideChanges.findRuleProblems(this)
         val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
-        val open: Inquiry? = question?.takeIf { it.isOpen && it.told.containsAll(held.map { review -> review.reviewKey }) && it.decider.equals(decider, ignoreCase = true) }
+        val open: Inquiry? = question?.takeIf { it.isOpen && it.told.containsAll(unsolved.map { review -> review.reviewKey }) && it.decider.equals(decider, ignoreCase = true) }
         val isAsked: Boolean = open != null && (last?.policyVersion == policy.version || (open.told.containsAll(problems.flatMap { it.keys }) && (reason == null || open.content.background?.startsWith(reason) == true)))
-        val reviews: List<TaskFix> = held.ifEmpty { listOfNotNull(review) }
+        val reviews: List<TaskFix> = unsolved.ifEmpty { listOfNotNull(review) }
         val told: Set<String> = problems.flatMap { it.keys }.toSet() + reviews.map { it.reviewKey } + listOfNotNull(FINAL.takeIf { isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
         OutsideStep(
             AutoMergeStatus.HELD, status, "question $change",

@@ -62,15 +62,18 @@ class OutsideTalk(
     // 그 답을 한 때. 서버는 댓글을 쓰고 1분쯤 뒤에 읽는다. 그사이에 쓴 말을 놓치지 않게, GitHub에서 답했으면 그 댓글을 쓴 때다.
     private val lastAnsweredAt: Instant? = answered?.answer?.answeredAt?.let { source?.remark?.writtenAt?.coerceAtMost(it) ?: it }
 
-    // 운영자나 최종 결정권자가 답으로 썼지만 받지 않은 것 가운데, 받은 답보다 나중이고 뜻이 다른 마지막 것. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않았다.
+    // 운영자나 최종 결정권자가 답으로 썼지만 받지 않은 것 가운데, 받은 답과 뜻이 다른 마지막 것. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않았다.
     // ADE는 질문마다 처음 온 답만 받는다. 그렇다고 병합하지 말라는 말을 지나치면 안 된다. 다음 답을 받을 때까지 남는다.
-    val unheard: SentAnswer? = answers.lastOrNull { it.remark in decisive && isDifferent(it) && (lastAnsweredAt == null || it.remark.writtenAt.isAfter(lastAnsweredAt)) }
+    val unheard: SentAnswer? = answers.lastOrNull { it.remark in decisive && isDifferent(it) && (lastAnsweredAt == null || it.remark.writtenAt.isAfter(lastAnsweredAt) || isOvertaken(it)) }
 
     // 번호로 답한 댓글을 나중에 고치거나 지웠다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
     val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.isAccepted(answered) != true } == true
 
     // 지금의 변경을 두고 받은 답을 한 때.
     val answeredAt: Instant? = lastAnsweredAt?.takeIf { question?.id == answered?.id }
+
+    // 마지막으로 받은 답이 글이면 그것을 받은 때. 그 말을 넘겨 다시 리뷰해야 한다. 코드가 바뀐 뒤에도 남는다.
+    val reviewAskedAt: Instant? = answered?.answer?.takeIf { MergeDecision.of(it) == MergeDecision.REVIEW }?.answeredAt
 
     // 마지막으로 받은 답이 병합하지 않는다는 것이었는지. 코드가 바뀐 뒤에도 남는다.
     val isDeclined: Boolean = answered?.answer?.let { MergeDecision.of(it) } == MergeDecision.DECLINE
@@ -95,6 +98,12 @@ class OutsideTalk(
     fun findRequest(since: Instant): Remark? {
         val requests: List<Remark> = remarks.filter { it.isRequest && it.writtenAt.isAfter(since) }
         return requests.lastOrNull { isDecisive(it) } ?: requests.lastOrNull()
+    }
+
+    // 서버가 그 댓글을 읽기 전에 다른 사람이 화면에서 먼저 답했다. 같은 사람이면 화면에서 한 것이 나중의 뜻이다.
+    private fun isOvertaken(sent: SentAnswer): Boolean {
+        val author: String = sent.remark.author.login
+        return answered?.answer?.url == null && (sent.answer as? InquiryRemark.Closed)?.inquiry?.id == answered?.id && answered?.mayBeAnsweredBy(author) == true && !author.equals(answered.answer?.by, ignoreCase = true)
     }
 
     // 받은 답이 없으면 그대로 병합해도 되는 "1"만 같은 뜻이다.

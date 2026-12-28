@@ -7,6 +7,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
+import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
@@ -74,7 +75,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         track()
         baseCi(CiStatus.PASSED)
         track(2)
-        assertTrue(state(task).startsWith("HELD ${asked.label}의 답을 받은 뒤 ${me}가 다른 답을 또 적었습니다."), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -359,15 +360,18 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         track()
         assertTrue("`a/payment/1.kt`" in comments.written.last() && "`src/test/PayTest.kt`" in comments.written.last(), comments.written.last())
         baseCi(CiStatus.RUNNING)
-        listOf<(AutoMergePolicy) -> AutoMergePolicy>({ it.copy(protectedPaths = it.protectedPaths + "services/ledger") }, { it.copy(maxFiles = 5) }).forEach { edit ->
+        // 처음 알리는 파일을 앞에 적는다.
+        listOf<Pair<String, (AutoMergePolicy) -> AutoMergePolicy>>(
+            "사람이 보기로 한 파일을 바꿨습니다: `services/ledger/Ledger.kt`" to { it.copy(protectedPaths = it.protectedPaths + "services/ledger") },
+            "바뀐 파일이 8개라 정해 둔 5개를" to { it.copy(maxFiles = 5) },
+        ).forEach { (expected, edit) ->
             post("/ade ${question().label} 1")
             track(2)
             assertEquals("ACTIVE", state(task).substringBefore(' '))
             saveAutoMerge.execute(viewer, project.id, edit(getAutoMerge.execute(viewer, project.id)))
             track(2)
-            assertTrue("의 답을 받은 뒤에 규칙에 새로 걸렸습니다." in state(task), state(task))
+            assertTrue("의 답을 받은 뒤에 규칙에 새로 걸렸습니다. $expected" in comments.written.last(), comments.written.last())
         }
-        assertTrue("바뀐 파일이 8개라 정해 둔 5개를" in comments.written.last(), comments.written.last())
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -479,10 +483,12 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         list(12)
         track(2)
         say("/ade 하나 더 봐 주세요", login = AUTHOR, association = "NONE")
-        hold()
+        // 규칙의 까닭과 앞의 리뷰가 길어도 뒤의 리뷰가 잘리지 않는다.
+        pullRequests.files = { (1..6).flatMap { listOf(file("payment/${"p".repeat(190)}$it.kt"), ChangedFile("src/${"t".repeat(190)}${it}Test.kt", null, removed = true, lines = 2, patch = null)) } }
+        review("결제 규칙이 바뀐다. ${"자세히 적는다. ".repeat(500)}\nVERDICT: HOLD")
         runNextTask.execute()
         track()
-        review("개인정보를 로그에 싣는다.\nVERDICT: HOLD")
+        review("개인정보를 로그에 싣는다. ${"자세히 적는다. ".repeat(500)}\nVERDICT: HOLD")
         runNextTask.execute()
         track(2)
         assertTrue("결제 규칙이 바뀐다" in comments.written.last() && "개인정보를 로그에 싣는다" in comments.written.last(), comments.written.last())
@@ -533,6 +539,84 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}", "$becomesDecider")
             assertTrue("결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
         }
+    }
+
+    @Test
+    @DisplayName("결정권자가 글로 반대한 뒤 그 말을 넘긴 리뷰를 그만두게 되면, 앞의 리뷰가 통과했어도 병합하지 않고 다시 리뷰한다")
+    fun keepsUnreadWords() {
+        listOf(false, true).forEach { turnsOff ->
+            clean()
+            forget()
+            val project: Project = turnOn()
+            hold()
+            open(12)
+            track()
+            say("/ade 확인했습니다", login = AUTHOR, association = "NONE")
+            pass()
+            runReview()
+            track(2)
+            post("/ade ${question().label} 환불이 두 번 나갑니다. 고치기 전에는 안 됩니다")
+            track(2)
+            if (turnsOff) {
+                chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+                track(2)
+                chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+                change(12) { it }
+            } else {
+                baseMerges.merged += commit(12, 2)
+                push(12, 2)
+                workspaceManager.onRemake = { throw FixDroppedException("PR이 바뀌었다") }
+                runNextTask.execute()
+                workspaceManager.onRemake = {}
+            }
+            val before: Int = prompts.size
+            runReview()
+            assertTrue(prompts.size == before + 1 && "환불이 두 번 나갑니다" in prompts.last(), prompts.last())
+            assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        }
+    }
+
+    @Test
+    @DisplayName("마지막으로 끝낸 리뷰가 고칠 것을 적었으면, 다른 까닭으로 묻더라도 그 글을 함께 보인다. 그것을 모르고 한 1번으로는 병합하지 않는다")
+    fun tellsFindings() {
+        turnOn()
+        pullRequests.files = { files(12) }
+        val task: TaskId = open(12)
+        track()
+        baseCi(CiStatus.RUNNING)
+        post("/ade ${question().label} 1")
+        track(2)
+        review("이중 결제가 난다.\nVERDICT: FIX")
+        repeat(4) {
+            say("/ade 다시 봐 주세요 $it", login = AUTHOR, association = "NONE")
+            runReview()
+            track()
+        }
+        baseCi(CiStatus.PASSED)
+        track(2)
+        assertEquals("RETURNED []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
+        say("/ade 지적이 틀렸습니다", login = AUTHOR, association = "NONE")
+        track(2)
+        assertTrue("마지막으로 끝낸 리뷰가 고칠 것을 적었습니다." in comments.written.last() && "이중 결제가 난다" in comments.written.last(), comments.written.last())
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
+    @DisplayName("결정권자가 2번이라고 쓴 것을 서버가 읽기 전에 다른 사람이 화면에서 1번을 눌렀으면 다시 묻는다")
+    fun hearsOvertakenAnswer() {
+        val project: Project = turnOn()
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        hold()
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        post("/ade ${asked.label} 2", login = "lead-dev", association = "COLLABORATOR", id = 55)
+        answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        track(2)
+        assertTrue(state(task).startsWith("HELD lead-dev가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), state(task))
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
     // 리뷰어가 넘긴 PR에 답한 뒤 기준 branch의 CI를 기다린다.

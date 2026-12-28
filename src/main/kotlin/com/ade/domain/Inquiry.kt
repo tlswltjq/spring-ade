@@ -63,7 +63,7 @@ class InquiryContent private constructor(
     companion object {
         const val MAX_OPTIONS = 4
         private const val MAX_QUESTION_LENGTH = 1000
-        private const val MAX_BACKGROUND_LENGTH = 4000
+        const val MAX_BACKGROUND_LENGTH = 4000
         private const val MAX_OPTION_LENGTH = 300
         private const val MAX_REASON_LENGTH = 1000
 

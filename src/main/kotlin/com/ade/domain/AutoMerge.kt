@@ -63,8 +63,8 @@ class AutoMergeRules(
     // 넘길 이유 하나. 규칙에 맞으면 null이다.
     fun findProblem(files: List<ChangedFile>): String? = findProblems(files).firstOrNull()?.reason
 
-    // 걸린 것 모두. 먼저 알릴 것부터다.
-    fun findProblems(files: List<ChangedFile>): List<RuleProblem> {
+    // 걸린 것 모두. 먼저 알릴 것부터다. known은 이미 알린 것의 RuleProblem.keys다. 이름은 몇 개만 적으므로 처음 알리는 파일을 앞에 둔다.
+    fun findProblems(files: List<ChangedFile>, known: Set<String> = emptySet()): List<RuleProblem> {
         if (files.isEmpty()) return listOf(RuleProblem("바뀐 파일이 없습니다.", setOf("empty")))
         val odd: List<String> = files.map { it.path }.filter { ODD_NAME.containsMatchIn(it) }
         val lines: Int = files.sumOf { it.lines }
@@ -75,15 +75,16 @@ class AutoMergeRules(
         // 테스트가 아닌 곳으로 옮겨도 돌지 않게 된다.
         val lostTests: List<String> = files.mapNotNull { file -> (if (file.removed) file.path else file.previousPath?.takeIf { !isTest(file.path) })?.takeIf { isTest(it) } }
         val submodules: List<String> = files.filter { it.patch.orEmpty().contains(SUBMODULE) }.map { it.path }
-        fun problemOf(rule: String, paths: List<String>, reason: () -> String): RuleProblem? = if (paths.isEmpty()) null else RuleProblem(reason(), paths.map { "$rule $it" }.toSet())
+        fun problemOf(rule: String, paths: List<String>, reason: (List<String>) -> String): RuleProblem? =
+            if (paths.isEmpty()) null else RuleProblem(reason(paths.sortedBy { "$rule $it" in known }), paths.map { "$rule $it" }.toSet())
         return listOfNotNull(
             problemOf("odd", odd) { "이름에 보이지 않는 글자가 든 파일이 있습니다." },
-            problemOf("protected", touched) { "사람이 보기로 한 파일을 바꿨습니다: ${name(touched)}" },
+            problemOf("protected", touched) { "사람이 보기로 한 파일을 바꿨습니다: ${name(it)}" },
             if (files.size > policy.maxFiles) RuleProblem("바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.", setOf("files")) else null,
             if (lines > policy.maxLines) RuleProblem("바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.", setOf("lines")) else null,
-            problemOf("lost-test", lostTests) { "테스트 파일을 지우거나 옮겼습니다: ${name(lostTests)}" },
+            problemOf("lost-test", lostTests) { "테스트 파일을 지우거나 옮겼습니다: ${name(it)}" },
             problemOf("submodule", submodules) { "submodule이 가리키는 커밋을 바꿨습니다." },
-            problemOf("unreadable", unreadable) { "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(unreadable)}" },
+            problemOf("unreadable", unreadable) { "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(it)}" },
             if (isTooLong(files)) RuleProblem(TOO_LONG, setOf("long")) else null,
         )
     }
