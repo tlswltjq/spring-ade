@@ -45,12 +45,15 @@ class AutoMergeJudge(
     }
 
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
-    // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
+    // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 넘긴 것은 언제 것이든 친다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
+    // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘긴 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다.
     // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
     private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> {
         fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
-        val answered: TaskFix? = fixes.lastOrNull { isReview(it) && !it.isReviewUnfinished && it.headCommit == candidate.head }
-        return answered?.let { listOf(it) } ?: fixes.afterLastChange().filter { isReview(it) && it.isReviewUnfinished }
+        val recent: List<TaskFix> = fixes.afterLastChange()
+        val held: TaskFix? = fixes.lastOrNull { isReview(it) && it.isReviewHeld && it.headCommit == candidate.head }
+        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld }.lastOrNull { isReview(it) && it.result == FixResult.APPROVED && it.headCommit == candidate.head }
+        return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished }
     }
 
     // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.

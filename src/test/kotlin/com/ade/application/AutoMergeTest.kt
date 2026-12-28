@@ -289,6 +289,55 @@ class AutoMergeTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
+    @Test
+    @DisplayName("통과시킨 commit이라도 그 뒤에 고치다 넘긴 적이 있으면, 사람이 되돌려도 앞의 답으로 병합하지 않고 다시 리뷰한다")
+    fun asksAgainAfterRevertToApproved() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        // 병합하기 전에 사람이 잘못을 찾았다.
+        fixByRequest(1, version = 2)
+        answer("앞의 commit에도 있던 잘못이다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("APPROVED", "PUSHED", "HELD"), rows("select result from task_fix order by fix_number"))
+
+        push(1, version = 1)
+        passReviewDelay()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        assertEquals("QUEUED", status(task))
+        runNextTask.execute()
+        assertTrue("앞의 commit에도 있던 잘못이다." in prompts.last() && "사람이 그보다 앞의 commit으로 되돌린" in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("같은 commit을 다른 에이전트가 넘긴 뒤에는 앞에서 통과시킨 에이전트에게도 다시 묻는다. 넘긴 이유를 알리되 commit이 바뀌었다고 하지 않는다")
+    fun asksAgainAfterOtherReviewer() {
+        val other = "reviewer-2"
+        registerAgent.execute(testAgent(name = other, resource = "claude-main", allowedTools = listOf("Read")))
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        save(project, reviewer = other)
+        answer("돈을 두 번 뺀다.\nVERDICT: HOLD")
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals("HELD 리뷰한 에이전트($other)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+
+        save(project)
+        answer("한 번만 뺀다.\nVERDICT: MERGE")
+        track()
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        runNextTask.execute()
+        assertTrue("돈을 두 번 뺀다." in prompts.last() && "이 commit을 앞서 리뷰한" in prompts.last() && "그 뒤에 바뀐 코드는 없다" in prompts.last(), prompts.last())
+        assertFalse("합친 것" in prompts.last(), prompts.last())
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
     // 기다리는 5분 사이에 기준 branch가 바뀌면 서버가 합쳐 commit이 바뀐다. 거기서 처음부터 세면 언젠가 통과한 것만 보고 병합한다.
     @Test
     @DisplayName("리뷰를 다시 기다리는 사이에 서버가 기준 branch를 합쳐도 끝내지 못한 횟수를 이어 센다. 두 번이면 넘기고 더 합치지 않는다")
@@ -320,7 +369,7 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("기준 branch를 합친 commit을 리뷰할 때도 앞의 commit에서 실패한 검증을 알린다. 고친 뒤의 commit이면 알리지 않는다")
+    @DisplayName("기준 branch를 합친 commit을 리뷰할 때도 앞의 commit에서 실패한 검증을 알린다. 사람이 시켜 고친 뒤에도 앞에서 실패한 것과 넘긴 이유를, 고친 것이 있다고 적어 알린다")
     fun tellsFailuresOfEarlierCommits() {
         val project: Project = turnOn()
         val task: TaskId = open(project, issue = 1)
@@ -341,7 +390,9 @@ class AutoMergeTest(
         fixByRequest(1, version = 3)
         track()
         runNextTask.execute()
-        assertFalse("LoginTest" in prompts.last(), prompts.last())
+        // 시킨 것이 충돌만 풀라는 것이었을 수 있다.
+        assertTrue("LoginTest FAILED" in prompts.last() && "걱정된다." in prompts.last() && "서버가 고친 것이 있는" in prompts.last(), prompts.last())
+        assertFalse("고친 commit은 없다" in prompts.last() || "PR이 바꾼 코드는 같다" in prompts.last(), prompts.last())
         track()
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
     }
@@ -826,16 +877,8 @@ class AutoMergeTest(
     @DisplayName("병합을 시키고 답을 받지 못한 PR은 다른 까닭으로 넘길 때도 처음 시킨 때부터 5분을 기다린다. 그사이 병합되면 서버가 한 것으로 적어 그 뒤의 CI를 본다")
     fun waitsForSentMerge() {
         val project: Project = turnOn()
-        fun openWithoutAnswer(issue: Int): TaskId = open(project, issue).also {
-            track()
-            runNextTask.execute()
-            pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
-            track()
-            assertEquals("MERGING 병합하고 있습니다.", autoMerge(it))
-        }
-        fun pass(minutes: Int) = jdbcClient.sql("update auto_merge set updated_at = updated_at - interval $minutes minute").update()
         // 바뀐 파일이 보호 경로가 됐다.
-        val protected: TaskId = openWithoutAnswer(1)
+        val protected: TaskId = openWithoutAnswer(project, 1)
         save(project, paths = listOf("**"))
         track(2)
         assertEquals("MERGING 병합하고 있습니다.", autoMerge(protected))
@@ -847,7 +890,7 @@ class AutoMergeTest(
         jdbcClient.sql("update auto_merge set after_status = 'PASSED'").update()
 
         // 다시 시켰더니 거절했다. 앞의 것이 병합하는 중이어서일 수 있다. 다시 시킬 때마다 새로 기다리지는 않는다.
-        val refused: TaskId = openWithoutAnswer(2)
+        val refused: TaskId = openWithoutAnswer(project, 2)
         pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
         track(2)
         assertEquals("MERGING 병합하고 있습니다.", autoMerge(refused))
@@ -857,6 +900,88 @@ class AutoMergeTest(
         pass(minutes = 3)
         track()
         assertEquals("HELD GitHub가 병합을 거절했습니다(Pull Request is not mergeable).", autoMerge(refused))
+    }
+
+    @Test
+    @DisplayName("병합의 답을 기다리는 5분 동안은 다시 기다릴 까닭이 생겨도 병합을 시킨 기록을 지우지 않고 기준 branch도 합치지 않는다. 5분이 지나면 이어 간다")
+    fun keepsSentMergeWhileWaiting() {
+        val project: Project = turnOn()
+        var mergeability: Mergeability = Mergeability.READY
+        pullRequests.read = { number -> snapshot(number, mergeability = mergeability) }
+        val changes: List<() -> Unit> = listOf(
+            { mergeability = Mergeability.UNKNOWN },
+            { pullRequests.merge = { MergeResult.Moved } },
+            { pullRequests.behind = { 1 } },
+        )
+        changes.forEachIndexed { index, change ->
+            val number: Int = index + 1
+            val task: TaskId = openWithoutAnswer(project, number)
+            change()
+            track(2)
+            assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+            heads[number] = "merged"
+            track()
+            assertEquals("$number MERGED WATCHING", "$number ${autoMerge(task).substringBefore(' ')} ${after(task)}")
+            jdbcClient.sql("update auto_merge set after_status = 'PASSED'").update()
+            mergeability = Mergeability.READY
+            pullRequests.behind = { 0 }
+        }
+        assertEquals(emptyList<String>(), pullRequests.updated)
+
+        val late: TaskId = openWithoutAnswer(project, 4)
+        pullRequests.behind = { 1 }
+        pass(minutes = 6)
+        track()
+        assertEquals("ACTIVE GitHub가 기준 브랜치를 합치고 있습니다. 합친 뒤 CI를 다시 기다립니다.", autoMerge(late))
+        assertEquals(1, pullRequests.updated.size)
+    }
+
+    @Test
+    @DisplayName("병합을 시킨 commit이 아니거나 시킨 지 오래된 뒤에 병합됐으면 사람이 병합한 것이다. 그 뒤의 CI가 실패해도 되돌리지 않는다")
+    fun leavesMergeOfPerson() {
+        val project: Project = turnOn()
+        fun mergeByPerson(number: Int, version: Int, at: Instant) {
+            pullRequests.read = { if (it == number) PullRequestSnapshot(PullRequestState.MERGED, commit(it, version), FakePullRequests.OPENED_AT, at, at, mergeCommit = "person$it") else snapshot(it) }
+            track()
+        }
+        val changed: TaskId = openWithoutAnswer(project, 1)
+        mergeByPerson(1, version = 2, Instant.now())
+        val old: TaskId = openWithoutAnswer(project, 2)
+        mergeByPerson(2, version = 1, Instant.now().plusSeconds(7200))
+        sendReplies.execute()
+
+        assertEquals("MERGING null MERGING null", listOf(changed, old).joinToString(" ") { "${autoMerge(it).substringBefore(' ')} ${after(it)}" })
+        assertEquals(listOf("MERGED", "MERGED"), rows("select state from pull_request"))
+        assertEquals(emptyList<String>(), comments.written.filter { "리뷰를 통과해 병합했다" in it })
+    }
+
+    @Test
+    @DisplayName("껐다 켜고 새로 시킨 병합은 그때부터 5분을 기다린다. 30분 동안 시킬 때마다 답이 없으면 넘기고 다른 PR에 차례를 준다")
+    fun givesUpUnansweredMerge() {
+        val project: Project = turnOn()
+        val task: TaskId = openWithoutAnswer(project, 1)
+        turnOffAutoMerge.execute(viewer, project.id)
+        pass(minutes = 1440)
+        turnOn(project)
+        track()
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+
+        val next: TaskId = open(project, issue = 2)
+        track()
+        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(next))
+        pullRequests.merge = { number -> if (number == 1) throw GitHubUnavailableException("끊겼다") else MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        // 규칙을 바꾸지 않았어도 서버가 오래 멈춰 있었으면 새로 시킨 것이다.
+        pass(minutes = 1440)
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+        pass(minutes = 31)
+        track()
+        assertEquals("HELD GitHub에 병합을 거듭 시켰지만 답을 받지 못했습니다.", autoMerge(task))
+        runNextTask.execute()
+        track()
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(next))
     }
 
     @Test
@@ -1339,8 +1464,8 @@ class AutoMergeTest(
 
     private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
 
-    private fun save(project: Project, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
-        saveAutoMerge.execute(viewer, project.id, policy(paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
+    private fun save(project: Project, reviewer: String = REVIEWER, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer, paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
     }
 
     private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0) =
@@ -1351,6 +1476,18 @@ class AutoMergeTest(
 
     // 작업을 맡겨 PR까지 연다.
     private fun open(project: Project, issue: Int): TaskId = submit(project, issue).also { runNextTask.execute() }
+
+    // 리뷰를 통과한 PR의 병합을 시켰지만 답을 받지 못한다.
+    private fun openWithoutAnswer(project: Project, issue: Int): TaskId = open(project, issue).also {
+        track()
+        runNextTask.execute()
+        pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(it))
+    }
+
+    // 병합을 시킨 지 시간이 지난 것으로 한다.
+    private fun pass(minutes: Int) = jdbcClient.sql("update auto_merge set updated_at = updated_at - interval $minutes minute").update()
 
     // 리뷰를 맡은 agent의 답. 코드를 쓰는 agent는 늘 "고쳤다"고 한다.
     private fun answer(review: String) {
