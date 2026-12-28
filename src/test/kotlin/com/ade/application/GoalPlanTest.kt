@@ -131,7 +131,7 @@ class GoalPlanTest(
             assertTrue(plannedAt != null && closedAt == null)
         }
         val issues: List<GoalIssue> = goalRepository.findIssues(goal.id)
-        assertEquals(listOf("1 1 하나 null OPEN", "2 1 둘 1 OPEN"), issues.map { with(it) { "$number $round $title $after $status" } })
+        assertEquals(listOf("1 1 하나 [] OPEN", "2 1 둘 [1] OPEN"), issues.map { with(it) { "$number $round $title $after $status" } })
         assertTrue(issues.all { Regex("gis_[0-9a-f]{32}").matches(it.id) && it.issue.number == null && it.taskId == null })
         assertEquals(0, count("reply"))
         assertFalse(runNextTask.execute())
@@ -148,7 +148,7 @@ class GoalPlanTest(
         runNextTask.execute()
 
         assertEquals(listOf("이유를 보여 준다", "기록한다"), read(goal).requirements)
-        assertEquals(listOf("3 2 null", "4 2 3"), goalRepository.findIssues(goal.id).drop(2).map { "${it.number} ${it.round} ${it.after}" })
+        assertEquals(listOf("3 2 []", "4 2 [3]"), goalRepository.findIssues(goal.id).drop(2).map { "${it.number} ${it.round} ${it.after}" })
     }
 
     @Test
@@ -362,7 +362,7 @@ class GoalPlanTest(
 
     // 바퀴와 그것을 나누는 작업을 함께 만든다.
     private fun plan(goal: Goal, project: Project = projects.getValue(goal.id)): TaskId {
-        val order = TaskOrder(projectCatalog.getReady(project.ref), checkNotNull(goal.issue.number), "goal-plan", null, goalPlannerRegistrar.prepare(project), null, TaskKind.PLAN, goal.id)
+        val order = TaskOrder(projectCatalog.getReady(project.ref), checkNotNull(goal.issue.number), "goal-plan", null, goalPlannerRegistrar.prepare(project), emptyList(), TaskKind.PLAN, goal.id)
         val task: Task = taskSubmitter.submit(order).task
         goalRepository.appendRound(GoalRound(goal.id, goal.round, task.id, null, null, emptyList(), null, Instant.now(), null, null))
         return task.id

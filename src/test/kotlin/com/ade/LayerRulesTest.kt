@@ -8,6 +8,7 @@ import com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage
 import com.tngtech.archunit.core.domain.JavaClass.Predicates.simpleNameEndingWith
 import com.tngtech.archunit.core.domain.JavaClass.Predicates.simpleNameStartingWith
 import com.tngtech.archunit.core.domain.JavaClasses
+import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.domain.properties.CanBeAnnotated.Predicates.annotatedWith
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
@@ -94,7 +95,8 @@ class LayerRulesTest {
     @Test
     @DisplayName("Business 클래스의 공개 메서드는 execute 하나다 (기능 하나에 클래스 하나)")
     fun businessHasSingleEntryPoint() {
-        methods().that().areDeclaredInClassesThat().resideInAPackage(APPLICATION).and().arePublic()
+        // 기본값이 있는 인자를 채우려고 컴파일러가 만든 것(execute$default)은 세지 않는다.
+        methods().that().areDeclaredInClassesThat().resideInAPackage(APPLICATION).and().arePublic().and().doNotHaveModifier(JavaModifier.SYNTHETIC)
             // 값 클래스(TaskId)를 받거나 돌려주는 메서드는 바이트코드에서 이름 뒤에 해시가 붙는다(execute-xxxx).
             .should().haveNameMatching("execute(-.+)?")
             .check(classes)

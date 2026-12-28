@@ -113,7 +113,8 @@ class TrackPullRequestsTest(
     fun followsClosedPullRequestWhileAnotherTaskWaits() {
         listOf(1, 2).forEach { insertOpen(it) }
         jdbcClient.sql("update pull_request set state = 'CLOSED', head_commit = ?, ended_at = '2026-01-01 03:00:00'").param("b".repeat(40)).update()
-        jdbcClient.sql("update task set status = 'QUEUED', pr_url = null, after_task_id = 'tsk_1' where id = 'tsk_2'").update()
+        jdbcClient.sql("update task set status = 'QUEUED', pr_url = null where id = 'tsk_2'").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_2', 'tsk_1')").update()
         jdbcClient.sql("delete from pull_request where task_id = 'tsk_2'").update()
         insertOpen(3)
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = '2026-01-01 03:00:00' where task_id = 'tsk_3'").update()
@@ -165,14 +166,15 @@ class TrackPullRequestsTest(
     @DisplayName("읽을 PR을 고를 때, 닫힌 PR마다 기다리는 작업을 모두 훑지 않는다")
     fun findsWithoutScanningQueueForEachClosed() {
         val numbers = "with recursive numbers as (select 1 as n union all select n + 1 from numbers where n < 500)"
-        listOf("'PR_OPENED', null" to "tsk_", "'QUEUED', if(n = 500, 'tsk_1', null)" to "tsk_later_").forEach { (values, prefix) ->
+        listOf("PR_OPENED" to "tsk_", "QUEUED" to "tsk_later_").forEach { (status, prefix) ->
             jdbcClient.sql(
-                "insert into task (id, repo, issue_number, scope, base_branch, status, after_task_id, created_at, updated_at) $numbers " +
-                    "select concat('$prefix', n), 'octo/sample', n, '$prefix', 'develop', $values, utc_timestamp(6), utc_timestamp(6) from numbers",
+                "insert into task (id, repo, issue_number, scope, base_branch, status, created_at, updated_at) $numbers " +
+                    "select concat('$prefix', n), 'octo/sample', n, '$prefix', 'develop', '$status', utc_timestamp(6), utc_timestamp(6) from numbers",
             ).update()
         }
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_later_500', 'tsk_1')").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) select id, issue_number, 'CLOSED', 0, updated_at, updated_at from task where status = 'PR_OPENED'").update()
-        jdbcClient.sql("analyze table task, pull_request").query().listOfRows()
+        jdbcClient.sql("analyze table task, task_prior, pull_request").query().listOfRows()
 
         // 읽은 행의 수는 연결마다 센다. 한 트랜잭션은 한 연결을 쓴다.
         val (found: List<String>, rows: Long) = checkNotNull(

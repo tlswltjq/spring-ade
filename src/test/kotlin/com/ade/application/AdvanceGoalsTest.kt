@@ -128,7 +128,7 @@ class AdvanceGoalsTest(
         assertEquals(4, stepUntilWaiting())
         assertEquals(listOf("Goal", "이슈 1", "이슈 2"), fakes.published)
         assertEquals(listOf("PLAN NO_CHANGES 100 goal-plan ${FakeGoalConfiguration.PLANNER}", "CHANGE QUEUED 101  $AUTHOR", "CHANGE QUEUED 102  $AUTHOR"), tasks())
-        assertEquals(taskOf(101), rows("select after_task_id from task where issue_number = 102").single())
+        assertEquals(taskOf(101), rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 102").single())
         assertEquals(listOf(goal.id.value), rows("select distinct goal_id from task"))
 
         openPullRequest(101, "OPEN")
@@ -281,6 +281,24 @@ class AdvanceGoalsTest(
         assertEquals(listOf("DROPPED", "DROPPED", "DONE"), issues().map { it.status.name })
         assertTrue(checkNotNull(issues()[1].reason).startsWith("먼저 끝나야 할"))
         assertNull(openQuestion())
+    }
+
+    @Test
+    @DisplayName("이슈 둘을 기다리는 이슈는 둘을 모두 기다리게 맡긴다. 하나만 병합하고 다른 하나가 실패하면 맡긴 것을 취소하고 다음 바퀴로 간다")
+    fun waitsForSeveralIssues() {
+        stepUntilWaiting()
+        plan(GoalOutcome.ISSUES, listOf(null, null, 1))
+        jdbcClient.sql("update goal_issue set after_numbers = '[1, 2]' where number = 3 and goal_id = ?").param(goal.id.value).update()
+        stepUntilWaiting()
+        assertEquals(setOf(taskOf(101), taskOf(102)), rows("select prior_id from task_prior where task_id = '${taskOf(103)}'").toSet())
+        openPullRequest(101, "MERGED")
+        stepUntilWaiting()
+        assertEquals(listOf("DONE", "RUNNING", "RUNNING"), goalProgressReader.read(read()).map { it.state.name })
+        fail(102, "AGENT")
+        assertEquals("BLOCKED", goalProgressReader.read(read()).last().state.name)
+        stepUntilWaiting()
+        assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(103)}")
+        assertEquals(listOf("DONE", "DROPPED", "DROPPED"), issues().map { it.status.name })
     }
 
     @Test
@@ -479,7 +497,7 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         // 앞의 이슈가 뒤의 이슈를 기다린다.
         jdbcClient.sql("update task set status = 'NO_CHANGES', no_change_result = 'UNCONFIRMED', no_change_note = '근거가 없습니다.' where id = ?").param(taskOf(102)).update()
-        jdbcClient.sql("update task set after_task_id = ? where id = ?").params(taskOf(102), taskOf(101)).update()
+        jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(taskOf(102), taskOf(101)).update()
         assertEquals(listOf("BLOCKED", "FAILED"), goalProgressReader.read(read()).map { it.state.name })
         stepUntilWaiting()
         assertEquals("ACTIVE 2 CANCELED", "${describe()} ${statusOf(101)}")

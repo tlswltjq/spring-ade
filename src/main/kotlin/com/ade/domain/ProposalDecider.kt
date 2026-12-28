@@ -21,9 +21,9 @@ class ProposalDecider(
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
-    // scope나 instruction이 null이면 제안의 것을 그대로 쓴다. agentName이 null이면 기본 에이전트다. after가 null이면 제안의 순서대로 기다린다.
+    // scope나 instruction이 null이면 제안의 것을 그대로 쓴다. agentName이 null이면 기본 에이전트다. after가 null이면 제안의 순서대로 기다리고, 적었으면 그 대신 그 작업들을 기다린다.
     // 트랜잭션을 열지 않는다. 작업의 저장과 제안에 적는 것을 TaskSubmitter가 한 트랜잭션으로 묶는다.
-    fun accept(id: AnalysisId, number: Int, scope: String?, instruction: String?, agentName: String?, after: TaskId?): Submission {
+    fun accept(id: AnalysisId, number: Int, scope: String?, instruction: String?, agentName: String?, after: List<TaskId>?): Submission {
         val record: AnalysisRecord = analysisReader.read(id)
         val analysis: Analysis = record.analysis
         val found: ProposalRecord = record.find(number)
@@ -37,7 +37,7 @@ class ProposalDecider(
         if (excess > 0) throw InstructionTooLongException(excess)
 
         val repository: TargetRepository = projectCatalog.getReady(analysis.repository)
-        val order = TaskOrder(repository, analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(repository, agentName), after ?: findPriorTask(record, found))
+        val order = TaskOrder(repository, analysis.issueNumber, chosenScope, chosenInstruction, agentReader.resolveName(repository, agentName), after ?: listOfNotNull(findPriorTask(record, found)))
         val same: Boolean = chosenScope == found.proposal.scope && (instruction == null || instruction == found.proposal.instruction)
         val type: ProposalDecisionType = if (same) ProposalDecisionType.ACCEPTED else ProposalDecisionType.EDITED
         return try {
@@ -80,7 +80,7 @@ class ProposalDecider(
     }
 
     // 작업이 이미 끝났어도 새로 만들지 않는다. 에이전트와 순서는 적었을 때만 비교한다. 기본 에이전트는 그사이 바뀌었을 수 있다.
-    private fun acceptedBefore(decision: ProposalDecision, scope: String?, instruction: String, agentName: String?, after: TaskId?): Submission {
+    private fun acceptedBefore(decision: ProposalDecision, scope: String?, instruction: String, agentName: String?, after: List<TaskId>?): Submission {
         val task: Task = decision.taskId?.let { taskRepository.find(it) } ?: throw ProposalAlreadyDecidedException()
         val same: Boolean = task.scope == scope && task.instruction == instruction && (agentName == null || agentReader.nameOf(task) == agentName) && (after == null || taskSequencer.isSameOrder(after, task.after))
         if (!same) throw ProposalAlreadyDecidedException()

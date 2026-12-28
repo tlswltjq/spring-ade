@@ -224,10 +224,11 @@ class TaskListPageTest(
         failureReason: String? = null, fixNumber: Int = 0, secondsAgo: Int = 0,
     ) {
         jdbcClient.sql(
-            "insert into task (id, repo, issue_number, scope, after_task_id, base_branch, status, failure_reason, fix_number, created_at, updated_at) " +
-                "select :id, :repo, :issue, '', :after, 'develop', :status, :reason, :fix, now6, now6 from (select utc_timestamp(6) - interval :ago second as now6) t",
-        ).param("id", "tsk_$issue").param("repo", repo).param("issue", issue).param("after", after?.let { "tsk_$it" }).param("status", status)
+            "insert into task (id, repo, issue_number, scope, base_branch, status, failure_reason, fix_number, created_at, updated_at) " +
+                "select :id, :repo, :issue, '', 'develop', :status, :reason, :fix, now6, now6 from (select utc_timestamp(6) - interval :ago second as now6) t",
+        ).param("id", "tsk_$issue").param("repo", repo).param("issue", issue).param("status", status)
             .param("reason", failureReason).param("fix", fixNumber).param("ago", secondsAgo).update()
+        if (after != null) jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params("tsk_$issue", "tsk_$after").update()
         if (pullRequest != null) {
             jdbcClient.sql(
                 "insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at, ended_at) " +

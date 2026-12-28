@@ -173,7 +173,7 @@ class GoalAdvancer(
 
     // 작업의 저장과 바퀴의 저장이 한 트랜잭션이라, 바퀴 없이 작업만 남거나 그 반대가 되지 않는다.
     private fun startRound(goal: Goal, repository: TargetRepository, planner: String): Boolean = submitting(goal) {
-        val order = TaskOrder(repository, checkNotNull(goal.issue.number), PLAN_SCOPE, goal.instruction, planner, after = null, TaskKind.PLAN, goal.id)
+        val order = TaskOrder(repository, checkNotNull(goal.issue.number), PLAN_SCOPE, goal.instruction, planner, after = emptyList(), TaskKind.PLAN, goal.id)
         taskSubmitter.submit(order, after = { task ->
             val current: Goal = lockActive(goal)
             // 앞 바퀴의 나누는 작업을 사람이 다시 시켰다. 끝난 뒤에 시작한다.

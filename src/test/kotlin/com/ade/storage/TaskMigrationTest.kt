@@ -399,7 +399,45 @@ class TaskMigrationTest(
 
             flyway("latest").migrate()
 
-            assertEquals("tsk_2", jdbcClient.sql("select t.id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_ENDED} and not ${TaskSql.PRIOR_STOPPED}").query(String::class.java).single())
+            assertEquals("tsk_2", jdbcClient.sql("select t.id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_ENDED}").query(String::class.java).single())
+            assertEquals(0, jdbcClient.sql("select count(*) from ${TaskSql.PRIORS} where ${TaskSql.PRIOR_STOPPED}").query(Int::class.java).single())
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V47 전에 하나만 기다리던 작업은 V47 뒤에도 그 작업을 기다리고, Goal의 이슈가 적은 앞의 이슈도 그대로다")
+    fun movesPriorsInV47() {
+        flyway("latest").clean()
+        try {
+            flyway("46").migrate()
+            jdbcClient.sql(
+                "insert into task (id, repo, issue_number, base_branch, status, after_task_id, created_at, updated_at) values " +
+                    "('tsk_1', 'octo/sample', 1, 'develop', 'PR_OPENED', null, '2026-01-01', '2026-01-02'), ('tsk_2', 'octo/sample', 2, 'develop', 'FAILED', 'tsk_1', '2026-01-01', '2026-01-02'), " +
+                    "('tsk_3', 'octo/sample', 3, 'develop', 'QUEUED', 'tsk_1', '2026-01-01', '2026-01-02'), ('tsk_4', 'octo/sample', 4, 'develop', 'QUEUED', 'tsk_2', '2026-01-01', '2026-01-02'), " +
+                    "('tsk_5', 'octo/sample', 5, 'develop', 'QUEUED', null, '2026-01-01', '2026-01-02')",
+            ).update()
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values ('tsk_1', 1, 'MERGED', 0, '2026-01-01', '2026-01-02')").update()
+            // 이슈만 있으면 되어 Goal은 만들지 않는다.
+            jdbcClient.sql("alter table goal_issue drop foreign key fk_goal_issue_goal").update()
+            jdbcClient.sql(
+                "insert into goal_issue (id, goal_id, number, round, title, body, after_number, status, created_at) values " +
+                    "('gis_1', 'gol_1', 1, 1, '하나', '본문', null, 'OPEN', '2026-01-01'), ('gis_2', 'gol_1', 2, 1, '둘', '본문', 1, 'OPEN', '2026-01-01')",
+            ).update()
+
+            flyway("47").migrate()
+
+            assertEquals(listOf("tsk_2 tsk_1", "tsk_3 tsk_1", "tsk_4 tsk_2"), jdbcClient.sql("select concat_ws(' ', task_id, prior_id) from task_prior order by task_id").query(String::class.java).list())
+            assertEquals(listOf("1 []", "2 [1]"), jdbcClient.sql("select concat_ws(' ', number, after_numbers) from goal_issue order by number").query(String::class.java).list())
+            // 옮긴 것으로도 전과 같은 작업을 꺼낸다. 앞의 작업이 멈춘 것은 막혀 있다.
+            assertEquals(listOf("tsk_3", "tsk_5"), jdbcClient.sql("select t.id from ${TaskSql.WAITING} and ${TaskSql.PRIOR_ENDED} order by t.id").query(String::class.java).list())
+            assertEquals("tsk_4 tsk_2", jdbcClient.sql("with ${TurnSql.STUCK} select concat_ws(' ', id, root) from stuck").query(String::class.java).single())
+            assertEquals(
+                0,
+                jdbcClient.sql("select count(*) from information_schema.columns where table_schema = database() and column_name in ('after_task_id', 'after_number') and table_name in ('task', 'goal_issue')").query(Int::class.java).single(),
+            )
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

@@ -35,9 +35,6 @@ class TaskEntity(
     @Column(name = "agent_name", length = 50)
     val agentName: String?,
 
-    @Column(name = "after_task_id", length = 36)
-    val afterTaskId: String?,
-
     @Column(name = "base_branch", nullable = false, length = 200)
     val baseBranch: String,
 

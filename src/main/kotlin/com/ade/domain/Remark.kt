@@ -24,7 +24,7 @@ class Remark(
     // 따로 맡긴다는 말을 뺀 것.
     private val order: String by lazy { if (requestsSeparately) text.substringAfter('\n', "").trim() else text }
 
-    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"로 시작하면 있다. 하나만 기다릴 수 있지만, 여럿을 적었으면 알려 줄 수 있게 모두 읽는다. 이슈의 댓글에서만 쓴다.
+    // 먼저 끝나야 할 이슈나 PR의 번호. 시킨 말이 "#12 뒤에"나 "#12, #13 뒤에"로 시작하면 있다. 이슈의 댓글에서만 쓴다.
     val priorNumbers: Set<Int> by lazy { PRIOR.find(order)?.let { found -> NUMBER.findAll(found.value).map { it.groupValues[1].toInt() }.toSet() }.orEmpty() }
 
     // 시킨 말에서 순서를 뺀 것.

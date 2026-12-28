@@ -174,11 +174,45 @@ class ProjectWorkApiTest(
 
         assertEquals("409 ADE-075", describe(submit("tasks", "c", """{"issueNumber":1,"afterTaskId":"$waiting"}""")))
         val replaced: String = json(submit("tasks", "d", """{"issueNumber":1}"""))["id"].asString()
-        assertEquals(replaced, jdbcClient.sql("select after_task_id from task where id = ?").param(waiting).query(String::class.java).single())
+        assertEquals(replaced, jdbcClient.sql("select prior_id from task_prior where task_id = ?").param(waiting).query(String::class.java).single())
 
         jdbcClient.sql("update task set fix_number = 1 where id = ?").param(replaced).update()
         assertEquals("409 ADE-074", describe(submit("tasks", "e", """{"issueNumber":1}""")))
         assertEquals(3, count("task"))
+    }
+
+    @Test
+    @DisplayName("여럿을 기다리게 맡긴다. 적은 차례가 달라도 같은 요청이고, 다른 프로젝트의 것이나 서로를 기다리게 되는 것이 하나라도 있으면 저장하기 전에 거절한다")
+    fun waitsForSeveral() {
+        fun submitAfter(issue: Int, key: String, vararg after: String): HttpResponse<String> = submit("tasks", key, """{"issueNumber":$issue,"afterTaskId":[${after.joinToString(",") { "\"$it\"" }}]}""")
+        fun priorsOf(id: String): Set<String?> = jdbcClient.sql("select prior_id from task_prior where task_id = ?").param(id).query(String::class.java).list().toSet()
+        fun saved(): String = listOf("task", "task_prior", "submission_key").joinToString(" ") { "$it ${count(it)}" }
+        val (a: String, b: String) = (1..2).map { json(submit("tasks", "$it", """{"issueNumber":$it}"""))["id"].asString() }
+        val c: String = json(submitAfter(3, "c", a, b))["id"].asString()
+        assertEquals(setOf(a, b), priorsOf(c))
+        assertEquals("200 $c", describe(submitAfter(3, "c", b, a)))
+        assertEquals("200 $c", describe(submitAfter(3, "c2", b, a)))
+        assertEquals("409 ADE-071", describe(submitAfter(3, "c", a)))
+        assertEquals("409 ADE-032", describe(submitAfter(3, "c3", a)))
+        val behind: String = json(submitAfter(4, "d", b, c))["id"].asString()
+
+        val before: String = saved()
+        val foreign: String = projects.insertTask(projects.create(projects.viewer()), "QUEUED")
+        assertEquals("422 ADE-031", describe(submitAfter(5, "e", a, foreign)))
+        jdbcClient.sql("delete from task where id = ?").param(foreign).update()
+        assertEquals("400 ADE-073", describe(submit("tasks", "e", """{"issueNumber":5,"afterTaskId":["$a",null]}""")))
+        // A가 멈췄다. A를 다시 맡기면 C가 새 A를 기다리는데, 새 A가 기다릴 것 가운데 하나가 C의 뒤에 있다.
+        jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(a).update()
+        assertEquals("409 ADE-075", describe(submitAfter(1, "f", b, behind)))
+        assertEquals(before, saved())
+        assertEquals(setOf(a, b), priorsOf(c))
+
+        // 멈춘 것만 바꾸고, 함께 기다리던 것은 그대로 기다린다.
+        val again: String = json(submitAfter(1, "f", b))["id"].asString()
+        assertEquals(setOf(again, b), priorsOf(c))
+        assertEquals(setOf(b, c), priorsOf(behind))
+        // 처음에 적은 대로 다시 요청해도 같은 작업이다.
+        assertEquals("200 $c", describe(submitAfter(3, "c4", a, b)))
     }
 
     @Test

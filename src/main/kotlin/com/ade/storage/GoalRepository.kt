@@ -119,12 +119,12 @@ class GoalRepository(
     fun appendIssue(issue: GoalIssue) {
         jdbcClient.sql(
             """
-            insert into goal_issue (id, goal_id, number, round, title, body, after_number, issue_number, issue_requested_at, issue_refusals, issue_closed_at, task_id, retries, status, reason, created_at)
+            insert into goal_issue (id, goal_id, number, round, title, body, after_numbers, issue_number, issue_requested_at, issue_refusals, issue_closed_at, task_id, retries, status, reason, created_at)
             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             listOf(
-                issue.id, issue.goalId.value, issue.number, issue.round, issue.title, issue.body, issue.after,
+                issue.id, issue.goalId.value, issue.number, issue.round, issue.title, issue.body, objectMapper.writeValueAsString(issue.after),
                 issue.issue.number, issue.issue.requestedAt?.toDateTime(), issue.issue.refusals, issue.issue.closedAt?.toDateTime(), issue.taskId?.value, issue.retries, issue.status.name, issue.reason, issue.createdAt.toDateTime(),
             ),
         ).update()
@@ -218,7 +218,7 @@ class GoalRepository(
         round = row.getInt("round"),
         title = row.getString("title"),
         body = row.getString("body"),
-        after = row.getObject("after_number") as Int?,
+        after = fromJson(row.getString("after_numbers")),
         issue = toPublication(row),
         taskId = row.getString("task_id")?.let { TaskId(it) },
         retries = row.getInt("retries"),

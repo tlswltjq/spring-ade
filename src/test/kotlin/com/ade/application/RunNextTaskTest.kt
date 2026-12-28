@@ -890,7 +890,7 @@ class RunNextTaskTest(
         insertTask("tsk_first", issue = 1, waitedSeconds = 1)
         insertTask("tsk_second", issue = 2, waitedSeconds = 3)
         insertTask("tsk_other", issue = 3)
-        jdbcClient.sql("update task set after_task_id = 'tsk_first' where id = 'tsk_second'").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_second', 'tsk_first')").update()
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "실패") }
         assertTrue(runNextTask.execute())
         agentRunner.reset()
@@ -916,7 +916,7 @@ class RunNextTaskTest(
     fun startsAfterPriorTaskWithoutChanges() {
         insertTask("tsk_first", issue = 1, status = "NO_CHANGES")
         insertTask("tsk_second", issue = 2)
-        jdbcClient.sql("update task set after_task_id = 'tsk_first' where id = 'tsk_second'").update()
+        jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_second', 'tsk_first')").update()
 
         assertTrue(runNextTask.execute())
         assertEquals(listOf("tsk_second"), agentRunner.ran)

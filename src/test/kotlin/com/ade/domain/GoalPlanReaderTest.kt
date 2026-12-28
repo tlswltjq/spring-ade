@@ -25,13 +25,13 @@ class GoalPlanReaderTest {
         val plan: GoalPlan.Issues = read(
             """{"requirements": [" 이유를 보여 준다 ", "기록한다"], "summary": "아직 없다", "outcome": "ISSUES",
                 "findings": [{"requirement": 2, "met": false}, {"requirement": 1, "met": true, "evidence": ["src/Login.kt:1 있다"]}],
-                "issues": [{"title": "하나", "body": "본문", "doneWhen": ["c"]}, {"title": "둘", "body": "본문\n둘", "doneWhen": ["c"], "after": 1}, {"title": "셋", "body": "본문", "doneWhen": ["c"], "after": null}]}""",
+                "issues": [{"title": "하나", "body": "본문", "doneWhen": ["c"]}, {"title": "둘", "body": "본문\n둘", "doneWhen": ["c"], "after": 1}, {"title": "셋", "body": "본문", "doneWhen": ["c"], "after": null}, {"title": "넷", "body": "본문", "doneWhen": ["c"], "after": [3, 1, 3]}]}""",
             first,
         ) as GoalPlan.Issues
 
         assertEquals(listOf("이유를 보여 준다", "기록한다"), plan.requirements)
         assertEquals(listOf(GoalFinding(1, true, listOf("src/Login.kt:1 있다")), GoalFinding(2, false, emptyList())), plan.findings)
-        assertEquals(listOf("하나 null", "둘 1", "셋 null"), plan.issues.map { "${it.title} ${it.after}" })
+        assertEquals(listOf("하나 []", "둘 [1]", "셋 []", "넷 [3, 1]"), plan.issues.map { "${it.title} ${it.after}" })
         assertEquals("본문\n\n## 완료 조건\n\n- c", plan.issues.first().body)
     }
 
@@ -108,7 +108,7 @@ class GoalPlanReaderTest {
         malformed("한 줄이어야", withIssues("""{"title": "a\nb", "body": "b", "doneWhen": ["c"]}"""), first)
         malformed("쓸 수 없는 글자", withIssues("""{"title": "t", "body": "a\u0000b", "doneWhen": ["c"]}"""), first)
         malformed("body에 글이 없습니다", withIssues("""{"title": "t", "body": "  ", "doneWhen": ["c"]}"""), first)
-        listOf("1", "2", "0", "\"1\"").forEach { malformed("after에는", withIssues("""{"title": "t", "body": "b", "doneWhen": ["c"], "after": $it}"""), first) }
+        listOf("1", "2", "0", "\"1\"", "[1]", "[\"1\"]", "{}").forEach { malformed("after에는", withIssues("""{"title": "t", "body": "b", "doneWhen": ["c"], "after": $it}"""), first) }
 
         // 더 만들 수 있는 이슈가 없는 것은 답의 잘못이 아니다. 사람에게 물을 수 있게 읽는다.
         assertEquals(3, (read(withIssues((1..3).joinToString { issue }), GoalPlanTerms(emptyList(), true, issuesLeft = 0)) as GoalPlan.Issues).issues.size)

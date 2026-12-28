@@ -128,8 +128,8 @@ data class GoalIssue(
     val round: Int,
     val title: String,
     val body: String,
-    // 먼저 끝나야 할 이슈의 number.
-    val after: Int?,
+    // 먼저 끝나야 할 이슈들의 number. 없으면 비어 있다.
+    val after: List<Int>,
     val issue: IssuePublication,
     // 서버가 맡긴 작업. 지금의 작업은 이슈의 번호로 찾는다.
     val taskId: TaskId?,
@@ -167,8 +167,8 @@ class PlannedIssue(
     val title: String,
     // 끝에 완료 조건이 있다.
     val body: String,
-    // 먼저 병합되어야 하는 이슈의 번호. 이번 답에서 1부터 세고, 언제나 자기보다 앞이다.
-    val after: Int?,
+    // 먼저 병합되어야 하는 이슈들의 번호. 이번 답에서 1부터 세고, 언제나 자기보다 앞이다. 없으면 비어 있다.
+    val after: List<Int>,
 )
 
 class GoalNotFoundException : RuntimeException()

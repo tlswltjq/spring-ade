@@ -188,7 +188,7 @@ class ProjectWorkTest(
         submitIssueRequests.execute()
         assertEquals(listOf("ANSWERED 저것"), rows("select concat(status, ' ', answer) from inquiry"))
         // 나누는 작업은 Goal의 이슈로 접수한다.
-        val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, null, TaskKind.PLAN, goal.id) }
+        val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, emptyList(), TaskKind.PLAN, goal.id) }
         assertEquals(TaskKind.PLAN, taskSubmitter.submit(plan).task.kind)
     }
 
@@ -364,12 +364,12 @@ class ProjectWorkTest(
     fun rejectsRawName() {
         val project: Project = testProjects.create(viewer)
         val target: TargetRepository = ready(project)
-        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute(project.repository.name, 1, null, null, null, null) }
-        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute("octo/sample", 1, null, null, null, null) }
+        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute(project.repository.name, 1, null, null, null, emptyList()) }
+        assertThrows(RepositoryNotAllowedException::class.java) { submitTask.execute("octo/sample", 1, null, null, null, emptyList()) }
 
         // 설정을 읽은 뒤에 멈춰도 접수하지 않는다.
         pause(project)
-        assertThrows(RepositoryNotAllowedException::class.java) { taskSubmitter.submit(TaskOrder(target, 1, null, null, "kotlin-backend", null)) }
+        assertThrows(RepositoryNotAllowedException::class.java) { taskSubmitter.submit(TaskOrder(target, 1, null, null, "kotlin-backend", emptyList())) }
         assertThrows(RepositoryNotAllowedException::class.java) { analysisSubmitter.submit(target, 1, "analyst") }
         assertNull(projectCatalog.findReady().find { it.projectId == project.id })
     }
@@ -466,7 +466,7 @@ class ProjectWorkTest(
 
     private fun ready(project: Project): TargetRepository = projectCatalog.getReady(project.ref)
 
-    private fun order(project: Project, issue: Int, after: TaskId? = null) = TaskOrder(ready(project), issue, null, null, "kotlin-backend", after)
+    private fun order(project: Project, issue: Int, after: TaskId? = null) = TaskOrder(ready(project), issue, null, null, "kotlin-backend", listOfNotNull(after))
 
     private fun submit(project: Project, issue: Int): Task = taskSubmitter.submit(order(project, issue)).task
 

@@ -11,7 +11,6 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.TaskId
 import jakarta.persistence.EntityManager
 import java.time.Instant
-import org.springframework.data.domain.Limit
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 
@@ -51,7 +50,7 @@ class PullRequestRepository(
 
     // 열린 PR과, 닫혔지만 그 병합을 기다리는 작업이 있는 PR. 읽은 지 오래된 것부터 limit개까지다.
     fun findToTrack(limit: Int): List<PullRequest> = when (mode) {
-        AdeMode.LOCAL -> pullRequestJpaRepository.findToTrack(Limit.of(limit))
+        AdeMode.LOCAL -> pullRequestJpaRepository.findToTrack(limit)
         AdeMode.APP -> pullRequestJpaRepository.findOfReadyProjects(limit)
     }.map { it.toDomain() }
 

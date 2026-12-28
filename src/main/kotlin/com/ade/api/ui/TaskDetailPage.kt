@@ -67,9 +67,9 @@ class TaskDetailPage(
     val failureReason: String?,
     // 기다리는 작업일 때만 있다. 앞의 작업을 기다리면 waitsFor에, 아니면 이유가 waits에 있다.
     val waits: List<String>,
-    val waitsFor: PriorTaskLink?,
-    // 앞의 작업이 멈춰 시작할 수 없으면 있다.
-    val stop: StopDetail?,
+    val waitsFor: List<PriorTaskLink>,
+    // 앞의 작업이 멈춰 시작할 수 없으면 있다. 멈춘 것마다 하나다.
+    val stops: List<StopDetail>,
     // 바꾼 것 없이 끝났으면 서버가 어디까지 확인했는지. 확인하기 전에 끝난 작업이면 없다.
     val noChange: NoChangePanel?,
     val instruction: String?,
@@ -91,8 +91,8 @@ class TaskDetailPage(
     // 새 것부터다.
     val attempts: List<AttemptDetail>,
 ) {
-    // 앞의 작업이 멈춘 그 작업이면 stop에서 한 번만 말한다.
-    val showsPrior: Boolean get() = waitsFor != null && waitsFor.id != stop?.id
+    // 앞의 작업이 멈춘 그 작업이면 stops에서 한 번만 말한다.
+    val shownPriors: List<PriorTaskLink> get() = waitsFor.filter { prior -> stops.none { it.id == prior.id } }
 
     companion object {
         // back은 이 작업을 연 화면이다. 모르면 없다. hasProjects는 프로젝트의 화면이 있는 서버인지다(ade.mode=app).
@@ -131,8 +131,8 @@ class TaskDetailPage(
                 dismissible = status == TaskStatus.FAILED && changeable,
                 failureReason = failureReason,
                 waits = if (waits) waitsOf(detail.wait, times) else emptyList(),
-                waitsFor = detail.wait?.after?.takeIf { waits }?.let { PriorTaskLink.of(it) },
-                stop = detail.wait?.stoppedBy?.takeIf { detail.turn.turn == Turn.STUCK }?.let { StopDetail.of(it) },
+                waitsFor = detail.wait?.after.orEmpty().filter { waits }.map { PriorTaskLink.of(it) },
+                stops = detail.wait?.stoppedBy.orEmpty().filter { detail.turn.turn == Turn.STUCK }.map { StopDetail.of(it) },
                 noChange = noChange?.let { NoChangePanel.of(this, it, detail.turn.blocking, detail.hold, times) },
                 instruction = instruction,
                 agent = agentName,
@@ -187,7 +187,7 @@ class NowDetail(
                 Turn.BLOCKS -> ofBlocking(detail, cause, pullRequest)
                 Turn.CONFIRM -> ofUnchanged(detail, if (detail.turn.writable) "아래의 근거를 보고 맞으면 '완료로 처리'를 눌러 주세요. 아니면 ${if (task.scope == null) "이슈에 /ade로 다시 맡기거나 " else ""}기다리는 작업을 취소해 주세요." else "${detail.hold?.cause.orEmpty()} 지금은 완료로 처리할 수 없습니다. 기다리는 작업은 취소할 수 있습니다.")
                 Turn.GOAL ->
-                    if (task.status == TaskStatus.QUEUED) NowDetail("앞의 작업이 멈췄습니다", "plain", next = "목표가 그 작업을 다시 시키거나 목표의 화면에서 묻습니다.", prior = detail.wait?.stoppedBy?.task?.id?.value)
+                    if (task.status == TaskStatus.QUEUED) NowDetail("앞의 작업이 멈췄습니다", "plain", next = "목표가 그 작업을 다시 시키거나 목표의 화면에서 묻습니다.", prior = detail.wait?.stoppedBy?.firstOrNull()?.task?.id?.value)
                     else ofFailed(detail, cause, pullRequest, "목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다.")
                 Turn.WORK -> when {
                     task.status == TaskStatus.PUSHED -> NowDetail("PR을 여는 중입니다", "running", next = "변경은 푸시했습니다.")
@@ -311,8 +311,8 @@ class NowDetail(
         }
 
         private fun ofQueued(wait: TaskWait?, cause: FixCause?): NowDetail = when {
-            wait?.stoppedBy != null -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.task.id.value)
-            wait?.after != null -> ofBlocked(wait.front ?: wait.after, wait.after)
+            wait != null && wait.stoppedBy.isNotEmpty() -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.first().task.id.value)
+            wait != null && wait.after.isNotEmpty() -> ofBlocked(wait.fronts.firstOrNull() ?: wait.after.first(), wait.after)
             // 사람이 풀어야 시작한다.
             wait != null && !wait.isRestored && (wait.hold != null || wait.goal != null || wait.disk != null || !wait.agentRegistered) -> NowDetail("시작하지 못하고 있습니다", "warning")
             else -> NowDetail(
@@ -326,10 +326,14 @@ class NowDetail(
         }
 
         // 맨 앞의 작업이 사람을 기다리면 이 작업도 그 사람을 기다린다.
-        private fun ofBlocked(front: PriorTask, after: PriorTask): NowDetail {
+        private fun ofBlocked(front: PriorTask, after: List<PriorTask>): NowDetail {
             val name: String = "#${front.task.issueNumber}${front.task.scope?.let { " $it" }.orEmpty()}"
             // 사이에 다른 작업이 있으면 맨 앞의 것이 병합돼도 바로 시작하지 않는다.
-            val start: String = if (front.task.id == after.task.id) "병합되면 스스로 시작합니다." else "병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다."
+            val start: String = when {
+                after.size > 1 -> "병합되고 나머지 앞의 작업도 모두 끝나면 스스로 시작합니다."
+                front.task.id == after.single().task.id -> "병합되면 스스로 시작합니다."
+                else -> "병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다."
+            }
             return when (front.task.status) {
                 TaskStatus.ASKED -> NowDetail("앞의 작업($name)이 답을 기다립니다", "warning", next = "그 질문에 답해야 이어 갑니다. PR이 $start", prior = front.task.id.value)
                 TaskStatus.FAILED, TaskStatus.CANCELED -> NowDetail("앞의 작업($name)의 PR을 끝내야 시작합니다", "warning", next = "그 PR을 고치던 일이 멈췄습니다. PR이 $start", prior = front.task.id.value)

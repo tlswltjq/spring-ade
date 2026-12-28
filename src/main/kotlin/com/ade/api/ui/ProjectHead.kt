@@ -127,14 +127,14 @@ object ProjectRejection {
 
     private fun messageOf(errorCode: ErrorCode): String = when (errorCode) {
         ErrorCode.INVALID_GOAL -> "무엇을 만들지 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 적습니다."
-        ErrorCode.INVALID_PROJECT_WORK -> "범위는 영문 소문자, 숫자, -로 50자까지, 지시는 4000자까지 적습니다."
+        ErrorCode.INVALID_PROJECT_WORK -> "범위는 영문 소문자, 숫자, -로 50자까지, 지시는 4000자까지 적습니다. 선행 작업은 50개까지 고릅니다."
         ErrorCode.SUBMISSION_KEY_REQUIRED -> "보낸 내용이 온전하지 않습니다. 다시 맡깁니다."
         ErrorCode.SUBMISSION_KEY_REUSED -> "이 화면에서 이미 다른 내용으로 맡겼습니다. 아래의 작업과 분석을 보고, 새로 맡기려면 버튼을 한 번 더 누릅니다."
         ErrorCode.DIFFERENT_INSTRUCTION -> "범위가 같은 작업이 다른 지시로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
         ErrorCode.DIFFERENT_AGENT -> "범위가 같은 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
         ErrorCode.DIFFERENT_PRIOR_TASK -> "범위가 같은 작업이 다른 순서로 진행 중입니다. 끝난 뒤 맡기거나 범위를 다르게 적습니다."
         ErrorCode.WORK_OVERLAP -> "이 이슈에 이미 맡긴 일이 있어 접수하지 않았습니다. 아래에서 보고, 따로 맡기려면 버튼을 한 번 더 누릅니다."
-        ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 뒤에는 이을 수 없습니다. 이슈와 범위가 같거나, 기준 브랜치가 다릅니다. 같은 이슈의 작업을 이으려면 범위를 나눕니다."
+        ErrorCode.PRIOR_TASK_REJECTED -> "고른 작업 가운데 뒤에 이을 수 없는 것이 있습니다. 이슈와 범위가 같거나, 기준 브랜치가 다릅니다. 같은 이슈의 작업을 이으려면 범위를 나눕니다."
         ErrorCode.AGENT_NOT_REGISTERED -> "맡을 에이전트를 고릅니다."
         ErrorCode.AGENT_NOT_SUITABLE -> "이 일을 맡을 수 없는 에이전트입니다. 코드를 고칠 도구가 없거나 하는 일이 다릅니다. 다른 에이전트를 고릅니다."
         else -> errorCode.detail

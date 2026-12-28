@@ -20,7 +20,7 @@ class SubmitTask(
     private val taskSubmitter: TaskSubmitter,
     private val workOverlaps: WorkOverlaps,
 ) {
-    fun execute(repo: String, issueNumber: Int, scope: String?, instruction: String?, agent: String?, after: TaskId?, acknowledged: Set<String> = emptySet()): Submission {
+    fun execute(repo: String, issueNumber: Int, scope: String?, instruction: String?, agent: String?, after: List<TaskId>, acknowledged: Set<String> = emptySet()): Submission {
         val repository: TargetRepository = projectCatalog.getReady(RepositoryRef(repo))
         val order = TaskOrder(repository, issueNumber, scope, instruction, agentReader.resolveName(repository, agent), after)
         return taskSubmitter.submit(order, onCreated = { workOverlaps.requireSeen(it, acknowledged) })

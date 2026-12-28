@@ -761,7 +761,7 @@ class GoalTasksTest(
     )
 
     private fun submit(issue: Int, goal: Goal? = null, kind: TaskKind = TaskKind.CHANGE, scope: String? = null): TaskId =
-        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, scope, null, "kotlin-backend", null, kind, goal?.id)).task.id
+        taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, scope, null, "kotlin-backend", emptyList(), kind, goal?.id)).task.id
 
     // 작업을 맡겨 PR까지 연다.
     private fun open(issue: Int): TaskId = submit(issue).also {

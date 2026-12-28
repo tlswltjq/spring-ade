@@ -184,10 +184,10 @@ class WaitResponse(
     val agentRegistered: Boolean,
     // 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResourceResponse>,
-    // 먼저 끝나야 하는 작업. 다 끝났거나 없으면 null이다.
-    val after: PriorTaskResponse?,
-    // 앞의 작업이나 그 앞의 작업이 실패하거나 PR이 닫혀 멈춰 있으면 그 작업. 저절로는 풀리지 않는다.
-    val stoppedBy: PriorTaskResponse?,
+    // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 모두 끝났거나 없으면 비어 있다.
+    val after: List<PriorTaskResponse>,
+    // 앞의 작업이나 그 앞의 작업 가운데 실패하거나 PR이 닫혀 멈춰 있는 것. 하나라도 있으면 저절로는 풀리지 않는다.
+    val stoppedBy: List<PriorTaskResponse>,
     // true면 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다.
     val restored: Boolean,
     // 디스크가 모자라 새로 시작하지 않는다. 모자라지 않으면 null이다.
@@ -204,8 +204,8 @@ class WaitResponse(
             WaitResponse(
                 wait.agentRegistered,
                 wait.resources.map { UnavailableResourceResponse(it.resource.name, it.reason.name, it.until) },
-                wait.after?.let { PriorTaskResponse.from(it) },
-                wait.stoppedBy?.let { PriorTaskResponse.from(it) },
+                wait.after.map { PriorTaskResponse.from(it) },
+                wait.stoppedBy.map { PriorTaskResponse.from(it) },
                 wait.isRestored,
                 wait.disk?.let { DiskShortageResponse(it.free.toMegabytes(), it.required.toMegabytes()) },
                 wait.hold?.name,

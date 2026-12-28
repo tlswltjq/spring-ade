@@ -20,6 +20,7 @@ import com.ade.domain.TaskOrder
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskSummary
 import com.ade.domain.Viewer
+import com.fasterxml.jackson.annotation.JsonFormat
 import java.net.URI
 import java.time.Instant
 import org.springframework.http.HttpStatus
@@ -94,8 +95,9 @@ class ProjectTaskBody(
     val instruction: String?,
     // 맡을 에이전트의 이름. 없으면 프로젝트의 설정에 적은 것이나 서버의 기본 에이전트다.
     val agent: String?,
-    // 먼저 끝나야 할 작업의 id. 같은 프로젝트의 것이어야 한다.
-    val afterTaskId: String?,
+    // 먼저 끝나야 할 작업의 id. 하나면 글로, 여럿이면 배열로 적는다. 모두 같은 프로젝트의 것이어야 한다.
+    @param:JsonFormat(with = [JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY])
+    val afterTaskId: List<String?>?,
     // 이 이슈에 이미 맡긴 일 가운데 보고도 따로 맡기려는 것. 409(ADE-089)의 답에 나온 값 그대로다. 겹치는 것이 여기에 없으면 409다.
     val acknowledged: List<String?>?,
 ) {
@@ -104,7 +106,8 @@ class ProjectTaskBody(
         if (scope != null && !TaskOrder.SCOPE.matches(scope)) throw InvalidProjectWorkException()
         if (instruction != null && (instruction.isBlank() || instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH)) throw InvalidProjectWorkException()
         val seen: Set<String> = TaskController.readAcknowledged(acknowledged) ?: throw InvalidProjectWorkException()
-        return ProjectTaskRequest(ProjectWorkController.readIssueNumber(issueNumber), scope, instruction, agent, afterTaskId?.let { TaskId(it) }, seen)
+        val after: List<TaskId> = TaskController.readPriors(afterTaskId) ?: throw InvalidProjectWorkException()
+        return ProjectTaskRequest(ProjectWorkController.readIssueNumber(issueNumber), scope, instruction, agent, after, seen)
     }
 }
 

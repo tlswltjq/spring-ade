@@ -405,7 +405,7 @@ class AnalysisPageTest(
         assertEquals(listOf("제안 3은 이미 맡긴 제안 1의 PR이 병합되기를 기다립니다. 벌써 병합됐으면 맡기는 대로 시작하고, 그 작업이 실패했거나 취소됐거나 PR이 닫혔으면 시작하지 않습니다."), effect(page, 2))
         click(page, "proposal-2-discard")
         assertEquals("302 /ui/analyses/ana_1#proposal-3", click(client.get("/ui/analyses/ana_1"), "proposal-3-accept"))
-        assertEquals(listOf("a null", "c a"), jdbcClient.sql("select concat(t.scope, ' ', ifnull(p.scope, 'null')) from task t left join task p on p.id = t.after_task_id order by t.scope").query(String::class.java).list())
+        assertEquals(listOf("a null", "c a"), jdbcClient.sql("select concat(t.scope, ' ', ifnull(p.scope, 'null')) from task t left join task_prior link on link.task_id = t.id left join task p on p.id = link.prior_id order by t.scope").query(String::class.java).list())
     }
 
     @Test

@@ -80,7 +80,7 @@ enum class ErrorCode(
     val detail: String,
 ) {
     // repo, issue, scope, instruction 가운데 모양이나 길이가 올바르지 않은 것이 있다.
-    INVALID_TASK_REQUEST("ADE-001", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지여야 합니다."),
+    INVALID_TASK_REQUEST("ADE-001", HttpStatus.BAD_REQUEST, "repo는 owner/name, issue는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지, after는 작업의 id 50개까지여야 합니다."),
     // 설정(ade.repositories)에 없는 저장소다.
     REPOSITORY_NOT_ALLOWED("ADE-002", HttpStatus.UNPROCESSABLE_CONTENT, "작업이나 분석을 맡길 수 있는 저장소가 아닙니다."),
     TASK_NOT_FOUND("ADE-003", HttpStatus.NOT_FOUND, "작업이 없습니다."),
@@ -118,7 +118,7 @@ enum class ErrorCode(
     PROPOSAL_NOT_FOUND("ADE-024", HttpStatus.NOT_FOUND, "제안이 없습니다."),
     PROPOSAL_ALREADY_DECIDED("ADE-025", HttpStatus.CONFLICT, "이미 제외했거나 다른 내용으로 맡긴 제안입니다."),
     ANALYSIS_NOT_CANCELABLE("ADE-026", HttpStatus.CONFLICT, "이미 끝난 분석은 취소할 수 없습니다."),
-    PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업이 없거나, 저장소나 기준 브랜치가 다르거나, 이슈와 scope가 같습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
+    PRIOR_TASK_REJECTED("ADE-031", HttpStatus.UNPROCESSABLE_CONTENT, "after에 적은 작업 가운데 없거나, 저장소나 기준 브랜치가 다르거나, 이슈와 scope가 같은 것이 있습니다. 같은 이슈의 작업을 이으려면 scope를 나눠 주세요."),
     // 같은 범위의 작업이 다른 작업을 기다리거나, 기다리는 작업 없이 진행 중이다.
     DIFFERENT_PRIOR_TASK("ADE-032", HttpStatus.CONFLICT, "같은 범위의 작업이 다른 순서(after)로 진행 중입니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
     INVALID_ANSWER("ADE-033", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를, text에 답을 적어야 합니다. 둘 다 적으면 text는 고른 선택지에 덧붙인 조건이고, 합쳐서 500자까지입니다."),
@@ -178,7 +178,7 @@ enum class ErrorCode(
     SUBMISSION_KEY_REQUIRED("ADE-070", HttpStatus.BAD_REQUEST, "Idempotency-Key header에 요청마다 다른 값을 빈칸 없는 영문·숫자·기호 100자까지로 적어야 합니다. 같은 요청을 다시 보낼 때는 같은 값을 씁니다."),
     SUBMISSION_KEY_REUSED("ADE-071", HttpStatus.CONFLICT, "같은 Idempotency-Key로 다른 내용을 이미 접수했습니다. 새 요청이면 새 값을 적어 주세요."),
     ISSUES_UNREADABLE("ADE-072", HttpStatus.UNPROCESSABLE_CONTENT, "GitHub에서 이슈를 읽을 수 없습니다. App의 권한과 저장소가 이슈를 쓰는지 확인해 주세요."),
-    INVALID_PROJECT_WORK("ADE-073", HttpStatus.BAD_REQUEST, "issueNumber는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지여야 합니다."),
+    INVALID_PROJECT_WORK("ADE-073", HttpStatus.BAD_REQUEST, "issueNumber는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지, afterTaskId는 작업의 id 50개까지여야 합니다."),
     FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 그 PR에 시킬 것이면 PR에 /ade로 시작하는 댓글을 쓰고, 새 작업이면 끝난 뒤에 다시 맡겨 주세요."),
     PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "먼저 끝나야 할 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
 

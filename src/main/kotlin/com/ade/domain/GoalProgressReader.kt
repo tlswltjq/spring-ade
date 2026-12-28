@@ -34,14 +34,16 @@ class GoalProgressReader(
             if (work.issue.number in found) return found[work.issue.number]
             // 서로를 기다리는 모양이면 여기서 그친다.
             found[work.issue.number] = null
-            return assess(work, findPrior(work, works)?.let { progressOf(it) }, movedAt).also { found[work.issue.number] = it }
+            return assess(work, findPriors(work, works).mapNotNull { progressOf(it) }, movedAt).also { found[work.issue.number] = it }
         }
         return works.mapNotNull { progressOf(it) }
     }
 
-    // 먼저 끝나야 할 이슈. 사람이 순서를 바꿔 맡겼으면 나눈 순서가 아니라 작업이 정말 기다리는 것이다.
-    private fun findPrior(work: Work, works: List<Work>): Work? =
-        work.task?.after?.let { after -> works.find { it.task?.id == after } } ?: works.find { it.issue.number == work.issue.after }
+    // 먼저 끝나야 할 이슈들. 사람이 순서를 바꿔 맡겼으면 나눈 순서가 아니라 작업이 정말 기다리는 것이다.
+    private fun findPriors(work: Work, works: List<Work>): List<Work> {
+        val waited: List<TaskId> = work.task?.after.orEmpty()
+        return works.filter { it.task != null && it.task.id in waited }.ifEmpty { works.filter { it.issue.number in work.issue.after } }
+    }
 
     private data class Work(val issue: GoalIssue, val task: Task?, val pullRequest: PullRequest?, val merge: AutoMergeState?)
 
@@ -51,7 +53,9 @@ class GoalProgressReader(
         return Work(issue, task, task?.let { pullRequestRepository.find(it.id) }, task?.let { autoMergeRepository.find(it.id) })
     }
 
-    private fun assess(work: Work, prior: GoalIssueProgress?, movedAt: Instant?): GoalIssueProgress {
+    private fun assess(work: Work, priors: List<GoalIssueProgress>, movedAt: Instant?): GoalIssueProgress {
+        // 하나라도 끝나지 못하면 시작하지 못한다.
+        val blocked: Boolean = priors.any { it.state in SETTLED_UNDONE }
         val (issue: GoalIssue, task: Task?, pullRequest: PullRequest?) = work
         val needsMoney: Boolean = issue.status == GoalIssueStatus.OPEN && needsMoney(work)
         fun progress(state: GoalIssueState, reason: String? = null) = GoalIssueProgress(issue, task, pullRequest, state, reason, needsMoney)
@@ -60,11 +64,11 @@ class GoalProgressReader(
             issue.status == GoalIssueStatus.DROPPED -> progress(GoalIssueState.FAILED, issue.reason)
             pullRequest?.state == PullRequestState.MERGED -> progress(GoalIssueState.DONE)
             pullRequest?.state == PullRequestState.CLOSED -> progress(GoalIssueState.STOPPED, "PR을 병합하지 않고 닫았습니다(#${pullRequest.number}).")
-            task == null -> if (prior?.state in SETTLED_UNDONE) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
+            task == null -> if (blocked) progress(GoalIssueState.BLOCKED, BLOCKED) else progress(GoalIssueState.TODO)
             !task.status.isEnded -> when {
                 pullRequest != null || task.status != TaskStatus.QUEUED -> progress(GoalIssueState.RUNNING)
-                prior?.state in SETTLED_UNDONE -> progress(GoalIssueState.BLOCKED, BLOCKED)
-                prior?.state == GoalIssueState.PERSON -> progress(GoalIssueState.PERSON)
+                blocked -> progress(GoalIssueState.BLOCKED, BLOCKED)
+                priors.any { it.state == GoalIssueState.PERSON } -> progress(GoalIssueState.PERSON)
                 else -> progress(GoalIssueState.RUNNING)
             }
             // 확인하지 못한 것을 끝난 것으로 보고 뒤의 이슈를 시작하지 않는다. 까닭을 보고 다음 바퀴가 다시 정한다. 그전에 사람이 끝난 것으로 하면 끝난 것이다.

@@ -73,7 +73,7 @@ stateDiagram-v2
 
 | 순서 | class | 하는 일 |
 | --- | --- | --- |
-| 1 | `TaskClaimer` | 앞의 작업(`after`)이 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
+| 1 | `TaskClaimer` | 앞의 작업(`after`)이 모두 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
 | | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
 | 3 | `TaskInquirer` | agent의 마지막 응답에 질문이 있으면 적고 멈춘다. 아래로 가지 않는다. [사람에게 물을 때](#사람에게-물을-때)에 적었다 |
@@ -83,7 +83,7 @@ stateDiagram-v2
 
 바뀐 파일이 없다는 것은 검증을 돌리기 전에 시도에 적는다(`task_attempt.found_no_changes`). 검증하다 서버가 멈췄다 켜지면 검증이 남긴 파일을 agent가 고친 것으로 보지 않고 지운 뒤 다시 확인하고, push하지 않는다. 확인한 결과는 `NO_CHANGES`로 옮기는 transaction에서 함께 적는다.
 
-앞의 작업이 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
+앞의 작업은 여럿일 수 있고(`task_prior`), 모두 끝나야 꺼낸다. 하나라도 멈추면 그것이 풀릴 때까지 시작하지 않는다. 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
 agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
 
@@ -107,7 +107,7 @@ agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행�
 
 ### 이슈에 댓글로 맡길 때
 
-`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12 뒤에`처럼 적은 번호로 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 이 이슈에 이미 맡긴 일이 있으면(`WorkOverlaps`) 그 PR을 GitHub에서 한 번 다시 읽어 본 뒤에도 열려 있을 때만 맡지 않고 알리고, 첫 줄이 `/ade 별도 작업`뿐이면 그래도 맡는다. 질문의 답이면 접수하지 않고 [답으로 받는다](#사람에게-물을-때). PR의 댓글도 함께 읽히지만 답만 보고, 나머지는 `ReviewFixStarter`에 둔다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
+`IssueRequestSubmitter`가 저장소마다 지난번에 읽은 뒤의 댓글을 한 번에 읽는다(`issue_watch`). 읽은 곳은 GitHub가 알려 준 시각으로 적어, 이 컴퓨터의 시계와 어긋나도 놓치지 않는다. 처음 본 때도 GitHub의 시각이다. 겹쳐 읽은 댓글은 주소로 가린다. 접수는 API와 같은 `TaskSubmitter`가 하고, `/ade #12, #13 뒤에`처럼 적은 번호마다 앞의 작업을 찾는 것은 `TaskSequencer`가 한다. 첫 줄이 `/ade 분석`뿐이면 `AnalysisSubmitter`가 한다. 이 이슈에 이미 맡긴 일이 있으면(`WorkOverlaps`) 그 PR을 GitHub에서 한 번 다시 읽어 본 뒤에도 열려 있을 때만 맡지 않고 알리고, 첫 줄이 `/ade 별도 작업`뿐이면 그래도 맡는다. 질문의 답이면 접수하지 않고 [답으로 받는다](#사람에게-물을-때). PR의 댓글도 함께 읽히지만 답만 보고, 나머지는 `ReviewFixStarter`에 둔다. 같은 트랜잭션에서 댓글을 처리한 것(`issue_request`)과 답(`reply`)을 적는다. 끝난 결과는 `TaskMover`가, 분석은 끝내는 곳(`AnalysisFinisher`, `AnalysisClaimer`, `AnalysisCanceler`)이 상태를 바꾸면서 `IssueReporter`로 적는다.
 
 ### PR을 연 뒤에 고칠 때
 
@@ -319,7 +319,7 @@ flowchart TD
 2. `IssueAnalyzer`가 모델에게 읽기 도구를 주고 답을 받기를 되풀이한다. 도구는 `AnalysisTools`에 있고, 저장소는 git으로 commit을 직접 읽는다(`GitRepositorySnapshots`). 호출마다 시간, 금액, 횟수의 상한을 본다.
 3. 모델이 제안을 내면 `PlanReader`가 형식과 근거 파일, 제안의 순서를 확인한다. 사람이 정할 것(질문)도 함께 낸다. 틀리면 이유를 돌려주고 다시 내게 한다.
 4. 사람이 화면(`/ui/analyses/<id>`)이나 API로 질문에 답한다(`QuestionAnswerer`). 제안 없이 질문만 낸 분석이면 그 답으로 새 분석을 맡기거나 답하지 않기로 한다(`AnalysisContinuer`). 앞서 묻고 답한 것은 새 분석을 꺼낼 때 읽어 이슈 뒤에 붙인다.
-5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다. 붙이는 글과 길이는 `AnalysisRecord.instructionOf`와 `excessOf`가 정하고, 화면도 이것으로 미리 보여 준다. 적는 동안 세는 `form.js`는 서버와 같게 고친다.
+5. 사람이 제안을 맡기면(`ProposalDecider`) 그때 작업이 생긴다. 답은 지시 뒤에 붙고, 제안의 순서는 작업의 `after`가 된다. 제안에는 앞의 제안을 하나만 적는다. 제안을 버리면 뒤의 제안이 그 앞의 것을 이어받는데, 여럿이면 무엇을 이어받는지 사람이 알아보기 어렵다. 붙이는 글과 길이는 `AnalysisRecord.instructionOf`와 `excessOf`가 정하고, 화면도 이것으로 미리 보여 준다. 적는 동안 세는 `form.js`는 서버와 같게 고친다.
 6. 뒤의 제안이 기다리는 제안을 버리면 순서가 바뀐다(`AnalysisRecord.findDiscardEffect`). 화면은 보여 준 순서를 함께 보내고, `ProposalDecider`는 그 분석의 제안을 모두 잠근 뒤 다시 견주어 달라졌으면 버리지 않는다.
 
 사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, 할 일 화면, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
@@ -511,7 +511,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 앞의 PR이 병합된 뒤에 시작한다. 열린 PR 위에 쌓지 않는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 앞의 PR을 고칠 때마다 뒤의 것이 어긋난다 | `TaskSql`. 바꾸는 비용이 크다 |
-| 앞의 작업은 하나만 적는다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 여럿을 기다리려면 한 줄로 이으면 된다 | `Task.after`, `TaskSql` |
+| 앞의 작업을 여럿 적을 수 있고, 모두 끝나야 시작한다. 새 작업은 이미 있는 작업만 적을 수 있고, 멈춘 작업을 대신할 때만 서로를 기다리게 되는지 거슬러 올라가 본다 ([#225](https://github.com/tlswltjq/spring-ade/issues/225)) | 하나만 적게 하면 상관없는 둘도 한 줄로 이어야 해, 함께 할 수 있는 일을 차례로 한다 | `task_prior`, `Task.after`, `TaskSql`, `TaskSequencer` |
 | 앞의 작업이 실패해도 뒤의 작업은 기다린다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)). 화면에 멈춘 이유를 보인다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 앞의 것을 다시 맡기면 이어진다 | `TaskClaimer`, 이유는 `PriorTaskReader` |
 | 같은 파일을 고칠 작업들을 미리 막지 않는다. 충돌한 것을 알리고, 시키면 푼다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 무엇을 고칠지는 agent가 실행된 뒤에야 안다 | `PullRequestTracker`, `ReviewFixStarter` |
 | 열린 PR의 수를 막지 않는다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 며칠 자리를 비워도 작업마다 PR이 하나다. 늘어나는 것은 맡긴 수까지다 | `TaskClaimer` |
@@ -544,7 +544,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | 댓글로는 이슈 전체만, 설정에 적은 에이전트에 맡긴다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 범위와 에이전트까지 댓글로 적게 하면 문법이 생긴다 | `IssueRequestSubmitter` |
-| `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 저장하는 것은 전처럼 작업의 id 하나다 | `Remark`, `TaskSequencer` |
+| `/ade #12 뒤에`로 시작하면 순서로 읽는다. 번호로 작업 하나를 정할 수 없으면 맡지 않는다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 순서를 적었는데 조용히 바로 시작하면 충돌하고 token을 쓴다. 번호를 여럿 적었으면 하나라도 정할 수 없을 때 모두 맡지 않는다. 저장하는 것은 번호가 아니라 작업의 id다 | `Remark`, `TaskSequencer` |
 | 열린 PR이나 끝나지 않은 일이 있는 이슈에 다시 시키면 맡지 않고 알린다. 첫 줄이 정확히 `/ade 별도 작업`이면 맡는다. 병합된 PR은 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 대개 연 PR을 고치려고 쓴 것이라, 그대로 맡기면 PR이 둘이 된다 | `Remark`, `WorkOverlaps` |
 | 멈춘 작업의 이슈에 다시 시키면, 그것을 기다리던 작업들이 새 작업을 기다리게 바꾼다 ([#173](https://github.com/tlswltjq/spring-ade/issues/173)) | 실패하면 새로 시키라고 답하는데, 그대로 하면 뒤의 작업은 옛 작업을 끝없이 기다린다 | `TaskSequencer` |
 | 질문의 답은 `/ade Q12`로 시작하거나, 물은 적이 있는 곳에 숫자만 적은 것이다. 답을 기다리는 이슈에 다른 말을 쓰면 새로 맡지 않고 답하는 법을 알린다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 답하려고 쓴 숫자가 지시로 읽히면 token을 쓰고 엉뚱한 일을 한다. 물은 적이 없는 곳에서는 전처럼 지시다 | `InquiryRemark`, `IssueRequestSubmitter` |

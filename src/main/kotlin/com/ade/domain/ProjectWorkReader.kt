@@ -100,7 +100,7 @@ class ProjectWorkReader(
     private fun findPriors(project: Project, issueNumber: Int): List<TaskSummary> {
         val baseBranch: String = settingsOf(project)?.baseBranch ?: return emptyList()
         return taskSummaryReader.readAll(projectWorkRepository.findUnfinishedTasks(project.id, baseBranch, MAX_PRIORS))
-            .filterNot { it.blocker?.isStopped == true && it.blocker.task.issueNumber == issueNumber }
+            .filterNot { it.blockers.any { blocker -> blocker.isStopped && blocker.task.issueNumber == issueNumber } }
     }
 
     private fun readPage(project: Project, stage: TaskStage?, page: Int, find: (Int, Long) -> List<TaskId>): ProjectTasks {

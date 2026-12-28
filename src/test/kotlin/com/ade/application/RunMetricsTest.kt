@@ -174,7 +174,7 @@ class RunMetricsTest(
     @DisplayName("앞의 작업을 기다리는 작업은 따로 세고, 기다린 시간은 앞의 작업이 끝난 때부터 잰다")
     fun exportsBlocked() {
         val first: TaskId = submit(1).task.id
-        submitTask.execute("octo/sample", 2, null, null, null, first)
+        submitTask.execute("octo/sample", 2, null, null, null, listOf(first))
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 9 hour").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 3, 'OPEN', 0, utc_timestamp(6))").param(first.value).update()
         jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(first.value).update()
@@ -214,7 +214,7 @@ class RunMetricsTest(
         assertEquals(1.0, read("ade_queue_size", "task"))
     }
 
-    private fun submit(issue: Int) = submitTask.execute("octo/sample", issue, null, null, null, null)
+    private fun submit(issue: Int) = submitTask.execute("octo/sample", issue, null, null, null, emptyList())
 
     private fun read(name: String, vararg labels: String): Double = valueOf(scrape(), name, *labels)
 

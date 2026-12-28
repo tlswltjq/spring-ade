@@ -19,11 +19,8 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     @Query("select t from TaskEntity t join PullRequestEntity p on p.taskId = t.taskId where t.repoKey = :repoKey and p.prNumber = :number")
     fun findByPullRequest(repoKey: String, number: Int): TaskEntity?
 
-    fun findByAfterTaskIdInOrderByCreatedAt(ids: Collection<String>): List<TaskEntity>
-
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update TaskEntity t set t.afterTaskId = :prior where t.taskId in :ids")
-    fun changePrior(ids: Collection<String>, prior: String): Int
+    @Query("select t.* from task t where t.id in (select link.task_id from task_prior link where link.prior_id in (:ids)) order by t.created_at", nativeQuery = true)
+    fun findWaitingFor(ids: Collection<String>): List<TaskEntity>
 
     // 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛴다(skip locked).
     @Query("select * from task where id = :id and status = 'QUEUED' for update skip locked", nativeQuery = true)
@@ -42,8 +39,8 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     @Query("select count(*) from ${TaskSql.WAITING} and not ${TaskSql.PRIOR_ENDED} and t.id = :id", nativeQuery = true)
     fun countBlocked(id: String): Int
 
-    @Query("select coalesce(p.endedAt, t.noChangeAcceptedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId = :id")
-    fun findEndedAt(id: String): Instant?
+    @Query("select coalesce(p.endedAt, t.noChangeAcceptedAt, t.updatedAt) from TaskEntity t left join PullRequestEntity p on p.taskId = t.taskId where t.taskId in :ids")
+    fun findEndedAt(ids: Collection<String>): List<Instant>
 
     // DB의 상태가 from이고 취소를 받지 않았을 때만 바꾸고, 바꾼 행의 수를 돌려준다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)

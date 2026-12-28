@@ -17,10 +17,10 @@ class TaskSummaryReader(
     fun readAll(ids: List<TaskId>, autoMerges: Map<TaskId, AutoMergeState> = emptyMap()): List<TaskSummary> {
         val tasks: Map<TaskId, Task> = taskRepository.findAll(ids).associateBy { it.id }
         val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(ids).associateBy { it.taskId }
-        val blockers: Map<TaskId, PriorTask> = priorTaskReader.findBlockers(ids.map { tasks.getValue(it) })
+        val blockers: Map<TaskId, List<PriorTask>> = priorTaskReader.findBlockers(ids.map { tasks.getValue(it) })
         val titles: Map<TaskId, String> = issueTitles.findAll(tasks.values)
         val turns: Map<TaskId, TaskTurn> = turnRepository.findAll(ids)
-        return ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], blockers[it], autoMerges[it], titles[it], turns.getValue(it)) }
+        return ids.map { TaskSummary(tasks.getValue(it), pullRequests[it], blockers[it].orEmpty(), autoMerges[it], titles[it], turns.getValue(it)) }
     }
 
     fun readTurn(id: TaskId): TaskTurn = turnRepository.findAll(listOf(id)).getValue(id)

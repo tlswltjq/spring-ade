@@ -1,6 +1,5 @@
 package com.ade.domain
 
-import com.ade.storage.PullRequestRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -15,7 +14,6 @@ class WaitReader(
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
     private val taskRepository: TaskRepository,
-    private val pullRequestRepository: PullRequestRepository,
     private val priorTaskReader: PriorTaskReader,
     private val restorationRepository: RestorationRepository,
     private val agentResources: AgentResources,
@@ -33,10 +31,8 @@ class WaitReader(
         goalGate.findHold(history.task)?.let { return TaskWait(agentReader.isRegistered(history.task), emptyList(), goal = it) }
         if (restorationRepository.isUnconfirmed(history.task.id)) return TaskWait(agentReader.isRegistered(history.task), emptyList(), isRestored = true)
         if (taskRepository.isBlocked(history.task.id)) {
-            val prior: Task? = history.task.after?.let { taskRepository.find(it) }
-            val state: PullRequestState? = prior?.let { pullRequestRepository.find(it.id)?.state }
-            val blocker: PriorTask? = priorTaskReader.findBlockers(listOf(history.task))[history.task.id]
-            return TaskWait(agentReader.isRegistered(history.task), emptyList(), prior?.let { PriorTask(it, state) }, stoppedBy = blocker?.takeIf { it.isStopped }, front = blocker)
+            val blockers: List<PriorTask> = priorTaskReader.findBlockers(listOf(history.task))[history.task.id].orEmpty()
+            return TaskWait(agentReader.isRegistered(history.task), emptyList(), priorTaskReader.read(history.task.after).filterNot { it.isDone }, blockers)
         }
         diskGuard.ifAvailable?.findShortage()?.let { return TaskWait(agentReader.isRegistered(history.task), emptyList(), disk = it) }
         // agent가 이미 끝났고 작업 공간이 남아 있으면 자원 없이 검증부터 이어 간다(TaskClaimer).
@@ -77,21 +73,22 @@ class TaskWait(
     val agentRegistered: Boolean,
     // 맡을 에이전트와 이어 맡을 에이전트가 쓸 수 있는 자원과, 저마다 지금 쓸 수 없는 이유.
     val resources: List<UnavailableResource>,
-    // 먼저 끝나야 하는데 아직 끝나지 않은 작업. 이것이 있으면 자원은 아직 보지 않는다.
-    val after: PriorTask? = null,
-    // 앞의 작업이나 그 앞의 작업이 실패하거나 PR이 닫혀 멈춰 있으면 그 작업. 사람이 손대야 이어진다.
-    val stoppedBy: PriorTask? = null,
+    // 먼저 끝나야 하는데 아직 끝나지 않은 작업들. 이것이 있으면 자원은 아직 보지 않는다.
+    val after: List<PriorTask> = emptyList(),
+    // 앞의 작업도 다른 작업을 기다리면 그 맨 앞의 작업들(PriorTaskReader.findBlockers). after가 있으면 있다.
+    val fronts: List<PriorTask> = emptyList(),
     // 백업에서 되살린 작업이라, 이미 연 PR이 있는지 GitHub에서 확인하기를 기다린다. true면 나머지는 아직 보지 않는다.
     val isRestored: Boolean = false,
     // 디스크가 모자라 새로 시작하지 않는다. 이것이 있으면 자원은 아직 보지 않는다.
     val disk: DiskShortage? = null,
     // 프로젝트가 일을 맡지 않는다. 이것이 있으면 나머지는 아직 보지 않는다.
     val hold: ProjectHold? = null,
-    // 앞의 작업도 다른 작업을 기다리면 그 맨 앞의 작업. after가 있으면 있다.
-    val front: PriorTask? = null,
     // 속한 Goal이 멈췄거나 상한에 닿았다. 이것이 있으면 나머지는 아직 보지 않는다.
     val goal: GoalHold? = null,
-)
+) {
+    // 앞의 작업이나 그 앞의 작업 가운데 실패하거나 PR이 닫혀 멈춘 것. 하나라도 있으면 사람이 손대야 이어진다.
+    val stoppedBy: List<PriorTask> get() = fronts.filter { it.isStopped }
+}
 
 class TaskDetail(
     val history: TaskHistory,

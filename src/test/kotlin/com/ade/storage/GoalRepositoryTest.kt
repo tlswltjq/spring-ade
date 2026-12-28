@@ -77,7 +77,7 @@ class GoalRepositoryTest(
         val done: GoalIssue = issue.copy(issue = IssuePublication(13, NOW, 2, NOW), taskId = TaskId("tsk_2"), retries = 1, status = GoalIssueStatus.DROPPED, reason = "닫혔다")
         goalRepository.updateIssue(done)
         assertEquals(done, goalRepository.findIssue(project.id, 13))
-        assertEquals(listOf(null, 1), goalRepository.findIssues(created.id).map { it.after })
+        assertEquals(listOf(emptyList(), listOf(1)), goalRepository.findIssues(created.id).map { it.after })
         assertNull(goalRepository.findIssue(testProjects.create(viewer).id, 13))
     }
 

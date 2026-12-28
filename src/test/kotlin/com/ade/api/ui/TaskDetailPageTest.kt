@@ -133,16 +133,30 @@ class TaskDetailPageTest(
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         val blocked: Page = client.get("/ui/tasks/tsk_2")
         assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기 중", blocked.line("앞의 작업 #1"))
-        assertEquals("/ui/tasks/tsk_1", blocked.href("prior"))
+        assertEquals("/ui/tasks/tsk_1", blocked.href("prior-tsk_1"))
         assertFalse("멈춘 이유" in blocked.text)
 
         insert("tsk_4", 4, "FAILED")
         insert("tsk_5", 5, "QUEUED", after = "tsk_4")
         insert("tsk_6", 6, "QUEUED", after = "tsk_5")
         val stopped: Page = client.get("/ui/tasks/tsk_6")
-        assertEquals("/ui/tasks/tsk_5 /ui/tasks/tsk_4", "${stopped.href("prior")} ${stopped.href("stopped-by")}")
+        assertEquals("/ui/tasks/tsk_5 /ui/tasks/tsk_4", "${stopped.href("prior-tsk_5")} ${stopped.href("stopped-by")}")
         assertTrue("멈춘 이유: 앞의 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 이유"), stopped.text)
         assertTrue("그 작업을 다시 맡겨 끝나면 이어 갑니다." in stopped.text, stopped.text)
+
+        // 앞의 작업이 여럿이면 저마다 보여 준다. 멈춘 것은 까닭으로만 말한다.
+        insert("tsk_7", 7, "QUEUED", after = "tsk_1")
+        fun wait(prior: String): Page = jdbcClient.sql("insert into task_prior (task_id, prior_id) values ('tsk_7', ?)").param(prior).update().let { client.get("/ui/tasks/tsk_7") }
+        val several: Page = wait("tsk_2")
+        assertEquals(2, several.lines.count { it.endsWith("의 PR이 병합되기를 기다립니다. 지금은 대기 중") }, several.text)
+        val halted: Page = wait("tsk_4")
+        assertEquals(listOf(true, true, false), listOf("tsk_1", "tsk_2", "tsk_4").map { "id=\"prior-$it\"" in halted.html })
+        assertEquals("/ui/tasks/tsk_4", halted.href("stopped-by"))
+        assertFalse("id=\"stop-tsk_4\"" in halted.html)
+        insert("tsk_8", 8, "CANCELED")
+        val both: Page = wait("tsk_8")
+        assertEquals(2, both.lines.count { "멈춘 이유: 앞의 작업(#" in it }, both.text)
+        assertEquals("/ui/tasks/tsk_4 /ui/tasks/tsk_8", "${both.href("stop-tsk_4")} ${both.href("stop-tsk_8")}")
 
         // 구독은 한 번에 하나만 실행한다.
         insert("tsk_3", 3, "RUNNING")
@@ -336,7 +350,7 @@ class TaskDetailPageTest(
         val old: Page = client.get("/ui/tasks/tsk_3")
         assertEquals("다음 작업 이 작업이 끝나야 시작합니다. #2 지금은 멈춘 다른 작업을 기다립니다. 다시 시도하면 이 작업을 기다립니다.", old.line("다음 작업"))
         assertEquals("302 /ui/tasks/tsk_3", post("/ui/tasks/tsk_3/retry"))
-        assertEquals("tsk_3", jdbcClient.sql("select after_task_id from task where id = 'tsk_2'").query(String::class.java).single())
+        assertEquals("tsk_3", jdbcClient.sql("select prior_id from task_prior where task_id = 'tsk_2'").query(String::class.java).single())
 
         // 이 서버는 작업을 실행하지 않아, 끝낸 결과가 남아 있는지 모른다. 금액을 모르는 시도도 있다.
         attempt("att_1", 1, "SUCCEEDED")
@@ -415,9 +429,10 @@ class TaskDetailPageTest(
 
     private fun insert(id: String, issue: Int, status: String, after: String? = null, failureReason: String? = null) {
         jdbcClient.sql(
-            "insert into task (id, repo, issue_number, scope, agent_name, after_task_id, base_branch, status, failure_reason, created_at, updated_at) " +
-                "values (:id, 'octo/sample', :issue, '', 'kotlin-backend', :after, 'develop', :status, :reason, utc_timestamp(6), utc_timestamp(6))",
-        ).param("id", id).param("issue", issue).param("after", after).param("status", status).param("reason", failureReason).update()
+            "insert into task (id, repo, issue_number, scope, agent_name, base_branch, status, failure_reason, created_at, updated_at) " +
+                "values (:id, 'octo/sample', :issue, '', 'kotlin-backend', 'develop', :status, :reason, utc_timestamp(6), utc_timestamp(6))",
+        ).param("id", id).param("issue", issue).param("status", status).param("reason", failureReason).update()
+        if (after != null) jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(id, after).update()
     }
 
     // 한 시간 전에 시작해 1분 동안 실행했다.
