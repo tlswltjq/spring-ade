@@ -99,6 +99,17 @@ class CodexCliAgentRunnerTest(
     }
 
     @Test
+    @DisplayName("도구를 쓸 때마다 알린다")
+    fun reportsActions() {
+        val actions: MutableList<String> = mutableListOf()
+
+        val result: AgentResult = runner.run(job("uses-tools").reporting { actions += "${it.kind} ${it.target}" })
+
+        assertEquals("SUCCEEDED 끝", "${result.outcome} ${result.finalResponse}")
+        assertEquals(listOf("READ src/Login.kt", "WRITE src/New.kt"), actions)
+    }
+
+    @Test
     @DisplayName("hook이 막은 명령을 돌려준다. 실행은 계속된다")
     fun reportsDeniedTools() {
         val result: AgentResult = run("denied")

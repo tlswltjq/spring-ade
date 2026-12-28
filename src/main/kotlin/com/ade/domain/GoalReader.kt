@@ -26,7 +26,7 @@ class GoalReader(
     fun read(project: Project, id: GoalId): GoalView = toView(project, find(project, id))
 
     // 기다리는 작업마다 지금 실행되지 않는 이유. 차례만 기다리는 것은 나오지 않는다.
-    fun readWaits(view: GoalView): Map<TaskId, TaskWait> = (view.rounds.map { it.plan } + view.issues.mapNotNull { it.task }).map { it.task }
+    fun readWaits(view: GoalView): Map<TaskId, TaskWait> = view.tasks
         .filter { it.status == TaskStatus.QUEUED }.distinctBy { it.id }.mapNotNull { task -> waitReader.find(taskReader.readHistory(task.id))?.let { task.id to it } }.toMap()
 
     // 프로젝트의 첫 화면에 보여 줄 것. 끝나지 않은 것은 모두, 끝난 것은 마지막 몇 개만이다.
@@ -86,6 +86,8 @@ class GoalDetail(
     val waits: Map<TaskId, TaskWait>,
     // 프로젝트를 멈췄거나 막혀 Goal이 움직이지 않는 이유(GoalAdvancer).
     val hold: ProjectHold?,
+    // 지금 도는 agent가 마지막으로 한 일.
+    val activities: Map<TaskId, AttemptActivity>,
 )
 
 class GoalView(
@@ -103,6 +105,9 @@ class GoalView(
     // 서버가 Goal의 PR을 스스로 병합하는지. 아니면 사람이 병합해야 나아간다.
     val willMerge: Boolean,
 ) {
+    // 나누는 작업과, 이슈마다의 마지막 작업.
+    val tasks: List<Task> get() = (rounds.map { it.plan } + issues.mapNotNull { it.task }).map { it.task }
+
     // 답을 기다리는 질문.
     val question: Inquiry? get() = questions.lastOrNull { it.status == InquiryStatus.OPEN }
 }

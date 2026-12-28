@@ -125,8 +125,8 @@ class ResourceCredentials(
         }
     }
 
-    // 글에서 찾을 것. 긴 것을 먼저 둔다. 앞에서부터 가리면 조각은 잘린 것에만 쓰인다.
-    private val traces: List<String> = byName.values.flatMap { traces(it) }.distinct().sortedByDescending { it.length }
+    // 글에서 찾을 것.
+    private val traces: List<String> = findTraces(byName.values)
 
     // 저장하거나 보여 줄 글에 섞인 인증 정보를 가린다. base64나 16진수로 바꿔 적은 것과, 줄을 바꾸거나 잘려 일부만 있는 것도 가린다.
     // 실수로 섞이는 것을 막는다. agent가 숨기려고 다르게 바꾼 것까지 찾지는 못한다.
@@ -140,6 +140,9 @@ class ResourceCredentials(
     companion object {
         // 조각의 길이. 인증 정보의 앞부분은 종류마다 같으므로(sk-ant-oat01-), 그것만으로는 채울 수 없게 길게 잡는다.
         private const val PIECE = 24
+
+        // 이 값들이 섞인 글에서 찾을 것. 긴 것을 먼저 둔다. 앞에서부터 가리면 조각은 잘린 것에만 쓰인다.
+        fun findTraces(credentials: Collection<String>): List<String> = credentials.flatMap { traces(it) }.distinct().sortedByDescending { it.length }
 
         private fun traces(credential: String): List<String> {
             if (credential.length < PIECE) return listOf(credential)
