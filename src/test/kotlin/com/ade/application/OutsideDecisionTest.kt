@@ -128,6 +128,28 @@ class OutsideDecisionTest(
     }
 
     @Test
+    @DisplayName("PR을 다시 보는 사이에 화면에서 답해도 다음에 볼 때 그 답을 따른다")
+    fun answersWhileLooking() {
+        turnOn()
+        val files: List<ChangedFile> = listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a"))
+        pullRequests.files = { files }
+        val task: TaskId = open(12)
+        track()
+        val asked: InquiryId = question()
+        // 질문을 읽은 뒤, 본 것을 저장하기 전이다.
+        pullRequests.files = {
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            files
+        }
+        change(12) { it }
+        trackPullRequests.execute()
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        pullRequests.files = { files }
+        track()
+        assertEquals("MERGED null", state(task))
+    }
+
+    @Test
     @DisplayName("병합하기 전에 같은 질문에 다른 답을 또 쓰면 마음이 바뀐 것으로 보고 다시 묻는다")
     fun asksAgainWhenMindChanges() {
         turnOn()

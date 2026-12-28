@@ -64,6 +64,13 @@ class InquiryDesk(
         return answered
     }
 
+    // 앞에서 읽었을 때 열려 있던 질문이 아직 그런지. 부른 트랜잭션이 끝날 때까지 답을 받지 않는다. answer와 같은 차례로 잠근다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun isStillOpen(inquiry: Inquiry): Boolean {
+        (inquiry.subject as? InquirySubject.OfTask)?.let { taskRepository.lock(it.taskId) }
+        return inquiryRepository.lock(inquiry.id)?.isOpen == true
+    }
+
     // 묻는 것과 선택지는 그대로 두고 배경과 추천만 고친다.
     @Transactional
     fun refresh(inquiry: Inquiry, content: InquiryContent) {
