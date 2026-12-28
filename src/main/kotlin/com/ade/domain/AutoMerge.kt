@@ -22,6 +22,8 @@ data class AutoMergePolicy(
     val goalOnly: Boolean = false,
     // 밖에서 연 PR을 어디까지 맡는지. enabled와 따로 정한다. 맡으면 reviewer가 있다.
     val outside: OutsideReview = OutsideReview.OFF,
+    // 밖에서 연 PR을 병합할지 정할 사람의 GitHub 이름. 정하지 않았으면 없다. 그때 누구인지는 DecisionMakers가 정한다.
+    val decisionMaker: String? = null,
 ) {
     // 리뷰를 맡을 에이전트가 있어야 하는지.
     val needsReviewer: Boolean get() = enabled || outside != OutsideReview.OFF
@@ -49,6 +51,9 @@ enum class OutsideReview {
 
     // 판정과 이유를 PR에 댓글로 단다. 병합은 사람이 한다.
     REVIEW,
+
+    // 판정하고, 기준을 통과하면 병합한다. 사람이 정할 것은 최종 결정권자에게 PR에서 묻는다.
+    MERGE,
 }
 
 // 바뀐 파일만 보고 사람에게 넘길지 정한다. AI에 묻지 않는다.
@@ -142,6 +147,10 @@ data class AutoMergeState(
     // 되돌리는 PR의 주소나, 만들지 못한 이유. 병합한 뒤 CI가 실패했을 때만 있다.
     val revertUrl: String? = null,
     val revertFailure: String? = null,
+    // headCommit이 기준 branch를 합치기만 한 것이면 그전의 commit들. 먼저 본 것부터다. 밖에서 연 PR에만 있다.
+    val earlierHeads: List<String> = emptyList(),
+    // 지금의 변경을 병합할지 물은 것. 밖에서 연 PR에만 있다.
+    val inquiryId: InquiryId? = null,
 ) {
     companion object {
         // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.
@@ -151,6 +160,10 @@ data class AutoMergeState(
 
         // 사람이 할 것이 없다. 차례가 오면 서버가 푼다(ConflictFixStarter).
         const val CONFLICT_WAITING = "앞의 PR이 병합되면 충돌을 풉니다."
+
+        // 밖에서 연 PR을 병합해도 된다고 정했다. 할 것은 ADE의 병합뿐이다(TurnSql).
+        const val MERGE_SOON = "병합해도 된다고 판정했습니다. 곧 병합합니다."
+        const val MERGE_NEXT = "병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다."
 
         // 되돌리는 PR을 만들지 않은 이유지만 문제는 풀렸다.
         const val BASE_RECOVERED = "그사이 기준 브랜치의 CI가 다시 통과했습니다."

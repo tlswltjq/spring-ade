@@ -27,6 +27,7 @@ class PullRequestTracker(
     private val reviewFixStarter: ReviewFixStarter,
     private val conflictFixStarter: ConflictFixStarter,
     private val autoMerger: AutoMerger,
+    private val mergeSender: MergeSender,
     private val outsidePullRequestReviewer: OutsidePullRequestReviewer,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
@@ -103,7 +104,7 @@ class PullRequestTracker(
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
         val followed: Task = if (task.kind == TaskKind.REVIEW) outsidePullRequestReviewer.followBase(task, now) else task
         // 저장하면 다시 보지 않으므로 먼저 적는다.
-        if (now.state == PullRequestState.MERGED) autoMerger.confirmMerged(task.id, now)
+        if (now.state == PullRequestState.MERGED) mergeSender.confirmMerged(task.id, now)
         if (now.state != known.state || now.headCommit != known.headCommit || conflicted != known.conflicted) save(known, now, conflicted, followed)
         return now to conflicted
     }
@@ -120,6 +121,8 @@ class PullRequestTracker(
         }
         transactionTemplate.executeWithoutResult {
             pullRequestRepository.update(known.taskId, now, conflicted, personCommits)
+            // 끝난 PR은 더 읽지 않는다. 병합할지 물은 것이 남아 있으면 거둔다.
+            if (task.kind == TaskKind.REVIEW && now.state != PullRequestState.OPEN) outsidePullRequestReviewer.withdrawQuestion(task.id)
             // 누가 병합했든 그 뒤의 CI를 보기 시작한다. 서버가 병합한 것은 MergeWatcher가 이미 끝까지 보았을 수 있다. 그러면 바꾸지 않는다.
             if (now.state == PullRequestState.MERGED) baseCiRepository.start(known.taskId, mergeCommit, since = now.endedAt ?: Instant.now(clock), now = Instant.now(clock))
             if (now.endedAt != null && now.state != known.state && task.kind != TaskKind.REVIEW) runMetrics.pullRequestEnded(now.state, Duration.between(now.openedAt, now.endedAt), personCommits > 0)

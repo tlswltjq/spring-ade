@@ -30,12 +30,12 @@ class InquiryRepository(
         val key = GeneratedKeyHolder()
         jdbcClient.sql(
             """
-            insert into inquiry (subject_kind, subject_id, attempt_id, repo, project_id, issue_number, question, background, options, recommended, reason, status, asked_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+            insert into inquiry (subject_kind, subject_id, attempt_id, repo, project_id, issue_number, decider, question, background, options, recommended, reason, status, asked_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
             """,
         ).params(
             listOf(
-                draft.subject.kind.name, draft.subject.id, draft.attemptId?.value, draft.repository.name, draft.repository.projectId?.value, draft.issueNumber,
+                draft.subject.kind.name, draft.subject.id, draft.attemptId?.value, draft.repository.name, draft.repository.projectId?.value, draft.issueNumber, draft.decider,
                 draft.content.question, draft.content.background, json.writeValueAsString(draft.content.options), draft.content.recommended, draft.content.reason, askedAt.toDateTime(),
             ),
         ).update(key)
@@ -111,6 +111,7 @@ class InquiryRepository(
             InquiryAnswer(text, row.getInt("answered_option").takeUnless { row.wasNull() }, row.getString("answered_by"), checkNotNull(row.instant("closed_at")))
         },
         askedAt = checkNotNull(row.instant("asked_at")),
+        decider = row.getString("decider"),
     )
 
     private fun toSubject(row: ResultSet): InquirySubject = when (InquirySubjectKind.valueOf(row.getString("subject_kind"))) {

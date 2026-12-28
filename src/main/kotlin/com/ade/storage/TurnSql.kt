@@ -99,11 +99,14 @@ object TurnSql {
             // 코드를 고칠 도구가 없는 에이전트의 것은 꺼낼 때 실패로 끝나므로(TaskClaimer) 여기에 들지 않는다.
             "t.status = 'QUEUED' and not $PROCEEDS and not ${registered(local, defaultAgent)}" to Turn.AGENT,
             "t.status = 'QUEUED'" to Turn.QUEUE,
-            // 여기부터 열린 PR이다. 밖에서 연 것은 판정만 한다(OutsidePullRequestReviewer). 충돌이나 CI의 실패도 올린 쪽이 고치고, 맡지 않기로 했으면 할 일이 없다.
+            // 여기부터 열린 PR이다. 밖에서 연 것은 판정하거나 병합까지 한다(OutsidePullRequestReviewer). 충돌이나 CI의 실패도 올린 쪽이 고치고, 맡지 않기로 했으면 할 일이 없다.
             "$OUTSIDE and coalesce(rule.outside = 'OFF', true)" to Turn.ENDED,
             "$OUTSIDE and $UNREAD" to Turn.UNREAD,
+            "$OUTSIDE and exists (select 1 from inquiry asked where asked.subject_kind = 'TASK' and asked.subject_id = t.id and asked.status = 'OPEN')" to Turn.ANSWER,
             "$OUTSIDE and coalesce(progress.status = 'RETURNED', false)" to Turn.AUTHOR,
             "$OUTSIDE and coalesce(progress.status = 'HELD', false)" to Turn.HELD,
+            "$OUTSIDE and coalesce(progress.reason = '${AutoMergeState.BASE_FAILED}', false)" to Turn.BASE,
+            "$OUTSIDE and coalesce(progress.status in ('ACTIVE', 'MERGING') or progress.reason in ('${AutoMergeState.MERGE_SOON}', '${AutoMergeState.MERGE_NEXT}'), false)" to Turn.MERGE,
             OUTSIDE to Turn.CHECK,
             // 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
             "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,

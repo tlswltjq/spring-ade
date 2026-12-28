@@ -13,6 +13,7 @@ import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
+import com.ade.domain.Inquiry
 import com.ade.domain.GitHubSite
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
@@ -125,9 +126,11 @@ class TaskEvidence(
             val head: String? = detail.pullRequest?.headCommit
             // 앞의 commit을 본 리뷰는 지금의 PR이 괜찮다는 말이 아니다.
             val cause: FixCause.MergeReview = review.cause as FixCause.MergeReview
+            // 밖에서 연 PR에 기준 branch를 합치기만 했으면 다시 리뷰하지 않는다.
+            val isBaseMerged: Boolean = state != null && head == state.headCommit && review.headCommit in state.earlierHeads
             val old: String? = when {
                 review.result !in REVIEWED -> null
-                head != null && head != review.headCommit -> "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다."
+                head != null && head != review.headCommit && !isBaseMerged -> "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다."
                 // 밖에서 연 PR은 프로젝트의 기준 branch가 바뀌면 다시 리뷰한다.
                 !cause.isAgainst(task) -> "기준 브랜치가 바뀌기 전에 ${cause.baseBranch}에 견준 리뷰입니다. 지금의 기준 브랜치(${task.baseBranch})에는 견주지 않았습니다."
                 else -> null
@@ -152,7 +155,7 @@ class TaskEvidence(
             return EvidenceRow(
                 "review", "ADE의 리뷰", if (old == null) badge else if (cause.isAgainst(task)) Badge("지난 커밋", "warning") else Badge("지난 기준 브랜치", "warning"),
                 old ?: summary,
-                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", handed, next),
+                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", "그 뒤에 기준 브랜치를 합친 커밋은 GitHub CI로만 확인합니다.".takeIf { isBaseMerged && old == null && review.result in REVIEWED }, handed, next),
                 report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
             )
         }
@@ -161,7 +164,7 @@ class TaskEvidence(
             detail.pullRequest == null -> EvidenceRow.todo("merge", "병합", "PR을 열기 전입니다.")
             detail.end == null -> EvidenceRow.todo("merge", "병합", "PR이 열려 있습니다.")
             detail.end == PullRequestState.CLOSED -> EvidenceRow("merge", "병합", Badge("닫힘", "plain"), "병합하지 않고 PR을 닫았습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
-            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
+            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), detail.mergeAnswer?.let { "최종 결정권자(${it.answer?.by ?: it.decider})가 ${it.id.label}에 병합한다고 답해 ADE가 병합했습니다." } ?: "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
             else -> EvidenceRow("merge", "병합", Badge("사람이 병합", "good"), "ADE가 아니라 사람이 GitHub에서 병합했습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
         }
 
@@ -178,6 +181,9 @@ class TaskEvidence(
             }
             return EvidenceRow("after", "병합 뒤 CI", badge, summary, listOfNotNull("${detail.hold?.cause} 지금은 ADE가 이 CI를 보지 않습니다.".takeIf { detail.hold != null && detail.pullRequest?.baseCi?.status == AfterMerge.WATCHING }), link = detail.autoMerge?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { EvidenceLink("되돌리는 PR #$it", site.pullRequest(detail.history.task.repo, it), external = true) })
         }
+
+        // 밖에서 연 PR을 병합한 근거가 된 답. 묻지 않고 병합했으면 없다.
+        private val TaskDetail.mergeAnswer: Inquiry? get() = history.inquiries.find { it.id == autoMerge?.inquiryId && it.answer != null }
 
         private val TaskDetail.isMergedByAde: Boolean get() = autoMerge?.status == AutoMergeStatus.MERGED
 

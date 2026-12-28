@@ -9,12 +9,17 @@ class PullRequestWriter {
     // issueTitle은 아직 읽지 않았으면 없다.
     fun title(task: Task, issueTitle: String?): String {
         val scope: String = task.scope?.let { " $it" }.orEmpty()
-        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
-        val line: String = issueTitle.orEmpty().replace(BLANKS, " ")
-        // commit 메시지에서는 code 안의 것도 사용자를 부른다.
-        val subject: String = MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim()
+        val subject: String = subjectOf(issueTitle)
         // 번호 앞에 "이슈"를 적는다. 제목이 "fix"로 끝나도 이슈를 닫는 말이 되지 않는다.
-        return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "${subject.shorten(MAX_TITLE_LENGTH)} (이슈 #${task.issueNumber}$scope)"
+        return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "$subject (이슈 #${task.issueNumber}$scope)"
+    }
+
+    // commit의 제목에 쓸 수 있게 고친 이슈나 PR의 제목.
+    private fun subjectOf(title: String?): String {
+        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
+        val line: String = title.orEmpty().replace(BLANKS, " ")
+        // commit 메시지에서는 code 안의 것도 사용자를 부른다.
+        return MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim().shorten(MAX_TITLE_LENGTH)
     }
 
     // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다. merged는 기준 branch를 합친 commit인지다.
@@ -56,9 +61,19 @@ class PullRequestWriter {
         "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.${if (isFixed) " 앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." else ""}\n\n${quote(report)}"
 
     // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
-    fun mergeTitle(task: Task, issueTitle: String?, number: Int): String = "${title(task, issueTitle)} (#$number)"
+    // 밖에서 연 PR이면 issueTitle은 PR의 제목이다.
+    fun mergeTitle(task: Task, issueTitle: String?, number: Int): String =
+        if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "밖에서 연 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
 
     fun mergeMessage(task: Task, reviewer: String): String = "ADE가 규칙에 따라 병합했다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
+
+    // 밖에서 연 PR을 병합한 commit. question은 최종 결정권자가 병합한다고 답한 질문이다. 묻지 않고 병합했으면 없다.
+    fun outsideMergeMessage(task: Task, reviewer: String?, question: Inquiry?): String = listOfNotNull(
+        if (question == null) "ADE가 판정하고 규칙에 따라 병합했다.\n" else "ADE가 최종 결정권자의 답을 받아 병합했다.\n",
+        "작업: ${task.id.value}",
+        reviewer?.let { "리뷰: $it" },
+        question?.let { "결정: ${it.answer?.by ?: it.decider} (${it.id.label})" },
+    ).joinToString("\n")
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
@@ -193,7 +208,8 @@ class PullRequestWriter {
     // 어디에서 답했든 질문을 단 곳에 남긴다.
     fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
 
-    fun inquiryWithdrawn(inquiry: Inquiry): String = "${inquiry.id.label}에는 답하지 않아도 된다. 물은 일이 끝났거나 취소됐다."
+    fun inquiryWithdrawn(inquiry: Inquiry): String =
+        "${inquiry.id.label}에는 답하지 않아도 된다. " + if (inquiry.decider == null) "물은 일이 끝났거나 취소됐다." else "그사이 PR이나 맡은 일이 바뀌었다. 정할 것이 남아 있으면 새로 묻는다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)

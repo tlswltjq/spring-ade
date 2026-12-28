@@ -27,6 +27,22 @@ class DecisionWriter(
         }
     }
 
+    // 밖에서 연 PR을 병합할지 물어 글로 받은 답. 리뷰어에 넘긴다. 병합한다거나 하지 않는다고만 한 답은 리뷰할 것이 없어 넣지 않는다. 없으면 null이다.
+    // PR에 쓴 다른 말은 PullRequestStoryWriter가 넣는다.
+    fun writeOutside(inquiries: List<Inquiry>): String? {
+        val decisions: List<Decision> = inquiries.filter { it.decider != null && it.answer?.text !in setOf(VerdictWriter.MERGE, VerdictWriter.DECLINE) }.mapNotNull { describe(it) }.sortedBy { it.at }
+        if (decisions.isEmpty()) return null
+        return buildString {
+            appendLine("# 최종 결정권자가 정한 것\n")
+            appendLine(
+                "앞의 리뷰나 서버가 이 PR을 사람에게 넘겨, 병합할지 정할 권한이 있는 사람에게 물어 받은 답이다. 쓴 차례대로이고, 서로 다르거나 PR의 다른 글과 다르면 나중에 쓴 답이 맞다. " +
+                    "여기에서 정한 것은 그대로 따르고, 그것만으로 다시 넘기거나 고칠 것으로 적지 않는다. 앞의 리뷰가 넘긴 이유가 여기에서 정해졌으면 풀린 것이다. " +
+                    "하라고 한 것이 코드에 되어 있지 않으면 고칠 것이다. 정하지 않은 것은 처음 보는 것처럼 본다. 답한 뒤에 코드가 바뀌었을 수 있다.\n",
+            )
+            takeRecent(decisions).forEach { appendLine("${it.text}\n") }
+        }
+    }
+
     // 끝난 요청에 든 댓글만 넣는다. 아직 하지 않은 것은 정한 것으로 보지 않는다.
     private fun findRemarks(task: Task): List<Decision> {
         // 실패한 것은 다음에 시킨 것과 함께 다시 넘어간다. 마지막 결과를 쓴다.

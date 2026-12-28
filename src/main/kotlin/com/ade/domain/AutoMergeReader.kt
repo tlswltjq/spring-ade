@@ -30,7 +30,7 @@ class AutoMergeReader(
         val tasks: Map<TaskId, Task> = taskRepository.findAll(ids).associateBy { it.id }
         val pullRequests: Map<TaskId, PullRequest> = pullRequestRepository.findAll(ids).associateBy { it.taskId }
         fun toRecord(state: AutoMergeState): AutoMergeRecord {
-            val review: TaskFix? = taskFixRepository.findAll(state.taskId).lastOrNull { it.cause is FixCause.MergeReview && it.cause.isAgainst(tasks.getValue(state.taskId)) && it.headCommit == state.headCommit && it.report != null }
+            val review: TaskFix? = taskFixRepository.findAll(state.taskId).lastOrNull { it.cause is FixCause.MergeReview && it.cause.isAgainst(tasks.getValue(state.taskId)) && (it.headCommit == state.headCommit || it.headCommit in state.earlierHeads) && it.report != null }
             return AutoMergeRecord(tasks.getValue(state.taskId), pullRequests.getValue(state.taskId), state, review?.report)
         }
         return AutoMergeResults(autoMergeRepository.count(project.id), held.map { toRecord(it) }, merged.map { toRecord(it) })

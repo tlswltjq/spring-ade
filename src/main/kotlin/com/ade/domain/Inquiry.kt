@@ -16,8 +16,13 @@ class Inquiry(
     // ANSWERED일 때만 있다. 한번 답하면 바꾸지 않는다.
     val answer: InquiryAnswer?,
     val askedAt: Instant,
+    // 답할 수 있는 사람의 GitHub 이름. 있으면 GitHub에서는 이 사람의 답만 받는다. 밖에서 연 PR을 병합할지 물을 때만 있다.
+    val decider: String? = null,
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
+
+    // GitHub의 이름은 대소문자를 가리지 않는다.
+    fun mayBeAnsweredBy(login: String): Boolean = decider == null || decider.equals(login, ignoreCase = true)
 
     // 그렇게 답하면 남는 글. 없는 번호를 골랐으면 null이다.
     fun textOf(choice: InquiryChoice): String? = when (choice) {
@@ -33,6 +38,7 @@ class InquiryDraft(
     val issueNumber: Int?,
     val content: InquiryContent,
     val attemptId: AttemptId? = null,
+    val decider: String? = null,
 )
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.

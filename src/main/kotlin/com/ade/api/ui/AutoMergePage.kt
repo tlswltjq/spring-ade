@@ -30,6 +30,9 @@ class AutoMergePage(
     // ADE의 작업이 열지 않은 PR을 어디까지 맡는지.
     val outsideStatus: String,
     val outsideChoices: List<Choice>,
+    // 정해 둔 최종 결정권자. 정하지 않았으면 비어 있고, 그때 부르는 사람이 defaultDecisionMaker다.
+    val decisionMaker: String,
+    val defaultDecisionMaker: String,
     // 켜면 규칙을 따를 열린 PR. 없거나 이미 따르고 있으면 없다.
     val preview: AutoMergePreview?,
     val held: List<AutoMergeRow>,
@@ -49,7 +52,7 @@ class AutoMergePage(
 ) {
     companion object {
         // form이 없으면 저장한 규칙을 채운다.
-        fun of(setup: ProjectSetup, author: String?, policy: AutoMergePolicy, form: AutoMergeForm?, results: AutoMergeResults, forecasts: List<AutoMergeForecast>, site: GitHubSite, times: Times): AutoMergePage {
+        fun of(setup: ProjectSetup, author: String?, policy: AutoMergePolicy, defaultDecisionMaker: String, form: AutoMergeForm?, results: AutoMergeResults, forecasts: List<AutoMergeForecast>, site: GitHubSite, times: Times): AutoMergePage {
             val shown: AutoMergeForm = form ?: AutoMergeForm.of(policy)
             val reviewers: List<String> = setup.reviewAgents.filter { it != author }
             return AutoMergePage(
@@ -69,8 +72,11 @@ class AutoMergePage(
                 outsideStatus = when (policy.outside) {
                     OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 연 PR은 읽지 않습니다."
                     OutsideReview.REVIEW -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 병합은 사람이 합니다."
+                    OutsideReview.MERGE -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 기준을 통과하면 ADE가 병합하고, 사람이 정할 것은 최종 결정권자(${policy.decisionMaker ?: defaultDecisionMaker})에게 PR에서 묻습니다."
                 },
                 outsideChoices = OutsideReview.entries.map { Choice(it.name, labelOf(it), it == policy.outside) },
+                decisionMaker = policy.decisionMaker.orEmpty(),
+                defaultDecisionMaker = defaultDecisionMaker,
                 // 켤 수 없으면 켠 뒤의 일을 말하지 않는다.
                 preview = if (forecasts.isEmpty() || author !in setup.taskAgents) null else AutoMergePreview.of(forecasts, policy, site),
                 // 위의 표에 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다. 리뷰한 글은 여기에만 있어 남긴다.
@@ -90,6 +96,7 @@ class AutoMergePage(
         private fun labelOf(outside: OutsideReview): String = when (outside) {
             OutsideReview.OFF -> "맡지 않음"
             OutsideReview.REVIEW -> "판정만"
+            OutsideReview.MERGE -> "판정하고 병합"
         }
 
         private fun labelOf(method: MergeMethod): String = when (method) {

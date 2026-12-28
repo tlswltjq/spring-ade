@@ -27,10 +27,10 @@ class MergeReviewPromptWriter(
         return write(task, checkNotNull(pullRequestRepository.find(task.id)).number, reviewer, OWN, purpose)
     }
 
-    // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다.
-    fun writeOutside(task: Task, reviewer: AgentProfile): String {
+    // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다. decisions는 최종 결정권자가 글로 답한 것이다(DecisionWriter).
+    fun writeOutside(task: Task, reviewer: AgentProfile, decisions: String?): String {
         val pullRequest: PullRequest = checkNotNull(pullRequestRepository.find(task.id))
-        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, pullRequestStoryWriter.write(task, pullRequest.number))
+        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number))
     }
 
     // 누가 연 PR인지에 따라 달라지는 말. 모두 한 줄이다.
@@ -135,7 +135,7 @@ class MergeReviewPromptWriter(
         NONE("지금의 commit은 그때와 같다."),
         REVERTED("지금의 commit은 사람이 그보다 앞의 commit으로 되돌린 것이고, 지적한 것을 고친 commit은 없다."),
         BASE("지금의 commit은 그 뒤에 서버가 기준 branch만 합친 것이고, 지적한 것을 고친 commit은 없다."),
-        AUTHOR("그 뒤에 PR을 올린 쪽이 commit을 더하거나 바꿨다. 이것을 고치려고 한 것인지는 모른다."),
+        AUTHOR("그 뒤에 commit이 바뀌었다. PR을 올린 쪽이 고친 것일 수도 있고, 기준 branch만 합친 것일 수도 있다."),
         CONFLICT("지금의 commit은 그 뒤에 서버가 기준 branch와의 충돌을 푼 것이고, 지적한 것을 고친 commit은 없다."),
         FIXED("그 뒤에 코드를 쓴 AI가 이것을 보고 고친 commit을 더했다."),
         REQUEST("그 뒤에 사람이 댓글로 시킨 것을 한 commit을 더했다. 시킨 말이 있으면 위의 \"사람이 정한 것\"에 있다. 거기에서 이것을 정하지 않았으면 그대로 남아 있는 것이다."),

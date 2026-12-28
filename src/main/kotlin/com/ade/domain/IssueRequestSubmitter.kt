@@ -97,8 +97,12 @@ class IssueRequestSubmitter(
     }
 
     private fun isNewRequest(repository: TargetRepository, comment: PostedComment, watch: IssueWatch): Boolean = with(comment.remark) {
-        isRequest && requestPolicy.accepts(author) && !isFromServer && !writtenAt.isBefore(watch.startedAt) && !issueRequestRepository.exists(repository.ref, url)
+        isRequest && !isFromServer && !writtenAt.isBefore(watch.startedAt) && (requestPolicy.accepts(author) || isForDecider(repository, comment)) && !issueRequestRepository.exists(repository.ref, url)
     }
+
+    // 답할 사람이 정해진 질문(Inquiry.decider)의 답이면, 일을 시킬 수 없는 사람의 것도 읽는다. 그 사람이 아니면 받지 않는다고 알린다.
+    private fun isForDecider(repository: TargetRepository, comment: PostedComment): Boolean =
+        comment.isPullRequest && comment.remark.author.trusted && InquiryRemark.of(comment.remark, inquiryRepository.findAll(repository.ref, comment.issueNumber))?.inquiry?.decider != null
 
     private fun submitSafely(repository: TargetRepository, comment: PostedComment): Boolean = try {
         submit(repository, comment)
@@ -122,6 +126,7 @@ class IssueRequestSubmitter(
     private fun submitAnswer(repository: TargetRepository, comment: PostedComment, answer: InquiryRemark) {
         // 백업한 뒤에 이미 받아 이어 갔을 수 있다.
         if (comment.remark.isBefore(restorationRepository.findLast())) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, ANSWER_FORGOTTEN) }
+        answer.inquiry?.takeUnless { it.mayBeAnsweredBy(comment.remark.author.login) }?.let { return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, "${it.id.label}에는 최종 결정권자(`${it.decider}`)만 답할 수 있다.") } }
         when (answer) {
             is InquiryRemark.Answer -> try {
                 record(repository, comment) { inquiryDesk.answer(answer.inquiry.id, answer.choice, comment.remark.author.login) }
@@ -141,7 +146,8 @@ class IssueRequestSubmitter(
     // 질문이 열려 있는 PR에 답이 아닌 것을 시켰으면 답하는 법을 알린다. 시킨 것은 ReviewFixStarter가 나중에 한다.
     // 묻기 전에 시킨 것이면 알리지 않는다. 그것을 하다가 물은 것일 수 있다.
     private fun remind(repository: TargetRepository, comment: PostedComment, inquiries: List<Inquiry>) {
-        val open: List<Inquiry> = inquiries.filter { it.isOpen && !it.askedAt.isAfter(comment.remark.writtenAt) }
+        // 밖에서 연 PR을 병합할지 물은 것이면 시킨 것을 바로 한다(OutsidePullRequestReviewer). 다시 리뷰하고 질문은 거둔다.
+        val open: List<Inquiry> = inquiries.filter { it.isOpen && it.decider == null && !it.askedAt.isAfter(comment.remark.writtenAt) }
         if (open.isEmpty() || comment.remark.isBefore(restorationRepository.findLast())) return
         record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
     }

@@ -6,14 +6,17 @@ import java.time.Duration
 // 답인지 아닌지는 글과, 그 번호(이슈나 PR)에 단 질문만으로 정한다. 질문이 닫혔는지는 보지 않는다.
 // 그래서 IssueRequestSubmitter와 ReviewFixStarter 가운데 누가 먼저 읽어도 답을 새로 시킨 것으로 보지 않는다.
 sealed class InquiryRemark {
+    // 답하려던 질문. 어느 것인지 알 수 없으면 없다.
+    open val inquiry: Inquiry? get() = null
+
     // 열린 질문의 답. 받을지는 InquiryDesk가 정한다.
-    class Answer(val inquiry: Inquiry, val choice: InquiryChoice) : InquiryRemark()
+    class Answer(override val inquiry: Inquiry, val choice: InquiryChoice) : InquiryRemark()
 
     // 이미 답했거나 거둔 질문의 답. isSame이면 받은 답과 같다.
-    class Closed(val inquiry: Inquiry, val isSame: Boolean) : InquiryRemark()
+    class Closed(override val inquiry: Inquiry, val isSame: Boolean) : InquiryRemark()
 
     // 질문은 열려 있지만 받을 수 없는 답.
-    class Unusable(val inquiry: Inquiry, val problem: AnswerProblem) : InquiryRemark()
+    class Unusable(override val inquiry: Inquiry, val problem: AnswerProblem) : InquiryRemark()
 
     // 적은 번호의 질문이 여기에 없다. 다른 곳에는 있는지 보지 않는다. open은 여기에 열려 있는 질문이다.
     class NotHere(val open: List<Inquiry>) : InquiryRemark()

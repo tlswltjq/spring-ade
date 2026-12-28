@@ -19,6 +19,7 @@ class AutoMergeWriter(
     private val auditRepository: ProjectAuditRepository,
     private val autoMergeReader: AutoMergeReader,
     private val mergeReviewerChooser: MergeReviewerChooser,
+    private val inquiryDesk: InquiryDesk,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -54,21 +55,32 @@ class AutoMergeWriter(
         save(viewer, project, seen) { it.copy(enabled = false) }
 
     // 밖에서 연 PR을 어디까지 맡을지 정한다. 스스로 병합하는 규칙은 그대로 두고 version도 올리지 않는다. 맡기로 했는데 리뷰할 에이전트가 없으면 만들어 채운다.
-    fun chooseOutside(viewer: Viewer, project: Project, outside: OutsideReview): AutoMergePolicy {
+    // decisionMaker는 최종 결정권자의 GitHub 이름이다. null이면 그대로 두고, 비어 있으면 기본(DecisionMakers)으로 되돌린다. 저장소에 권한이 있는 사람인지는 답할 때 본다.
+    fun chooseOutside(viewer: Viewer, project: Project, outside: OutsideReview, decisionMaker: String? = null): AutoMergePolicy {
+        val named: String? = decisionMaker?.trim()?.removePrefix("@")
+        if (!named.isNullOrEmpty() && !GITHUB_LOGIN.matches(named)) reject("최종 결정권자에는 GitHub 이름 하나를 적습니다.")
         val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
         val reviewer: String? = if (outside == OutsideReview.OFF) known.reviewer else mergeReviewerChooser.choose(project, known).reviewer
-        return checkNotNull(
-            transactionTemplate.execute {
-                val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
-                if (outside != OutsideReview.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
-                val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-                val saved: AutoMergePolicy = current.copy(outside = outside, reviewer = current.reviewer ?: reviewer)
-                val now: Instant = Instant.now(clock)
-                autoMergeRepository.savePolicy(project.id, saved, now)
-                auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}", now, viewer.userId, project.id)
-                saved
-            },
-        )
+        return autoMergeLock.locking {
+            checkNotNull(
+                transactionTemplate.execute {
+                    val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
+                    if (outside != OutsideReview.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
+                    val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+                    // 서버가 멈춘 뒤에 사람이 병합까지 다시 맡겼으면 그 이유를 본 것이다.
+                    val saved: AutoMergePolicy = current.copy(
+                        outside = outside, reviewer = current.reviewer ?: reviewer, decisionMaker = if (named == null) current.decisionMaker else named.ifEmpty { null },
+                        haltedReason = current.haltedReason.takeUnless { outside == OutsideReview.MERGE },
+                    )
+                    val now: Instant = Instant.now(clock)
+                    autoMergeRepository.savePolicy(project.id, saved, now)
+                    if (outside != OutsideReview.MERGE) inquiryDesk.withdrawMergeQuestions(project.id)
+                    autoMergeRepository.forgetNotifiedOutside(project.id)
+                    auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}, 최종 결정권자 ${saved.decisionMaker ?: "기본"}", now, viewer.userId, project.id)
+                    saved
+                },
+            )
+        }
     }
 
     private fun save(viewer: Viewer, project: Project, seen: Int? = null, change: (AutoMergePolicy) -> AutoMergePolicy): AutoMergePolicy = autoMergeLock.locking {
@@ -102,5 +114,6 @@ class AutoMergeWriter(
         private const val MAX_LINES = 3000
         private const val MAX_PATHS = 200
         private const val MAX_PATH_LENGTH = 200
+        private val GITHUB_LOGIN = Regex("[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}")
     }
 }

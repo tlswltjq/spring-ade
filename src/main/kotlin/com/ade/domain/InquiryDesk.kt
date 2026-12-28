@@ -35,9 +35,10 @@ class InquiryDesk(
     fun ask(draft: InquiryDraft): Inquiry {
         val inquiry: Inquiry = inquiryRepository.append(draft, Instant.now(clock))
         // 댓글은 App이 달아, 이름을 불러야 GitHub가 알려 준다. 설정 파일에 적은 저장소면 댓글을 다는 token의 주인이 곧 답할 사람이라 부르지 않는다.
-        val members: List<String> = draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
+        // 답할 사람이 정해져 있으면 그 사람만 부른다.
+        val called: List<String> = draft.decider?.let { listOf(it) } ?: draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
         // 댓글을 적은 때를 물은 때와 같게 둔다. 열린 질문의 댓글인지 이것으로 안다(ReplyRepository.findUnsent).
-        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, members), inquiry.askedAt)
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, called), inquiry.askedAt)
         return inquiry
     }
 
@@ -72,6 +73,11 @@ class InquiryDesk(
     // 답이 필요 없어졌다. 작업은 상태를 바꿀 때 TaskMover가 거두므로 부르지 않아도 된다.
     @Transactional
     fun withdraw(subject: InquirySubject) = inquiryWithdrawer.withdraw(subject, Instant.now(clock))
+
+    // 그 프로젝트에서 밖에서 연 PR을 병합할지 물은 것(Inquiry.decider)을 모두 거둔다. 더는 스스로 병합하지 않기로 했을 때 부른다.
+    @Transactional
+    fun withdrawMergeQuestions(id: ProjectId) =
+        inquiryRepository.findOpen(workspaceId = null).filter { it.decider != null && it.repository.projectId == id }.map { it.subject }.distinct().forEach { withdraw(it) }
 
     private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?): InquiryAnswer {
         val text: String = inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException()
