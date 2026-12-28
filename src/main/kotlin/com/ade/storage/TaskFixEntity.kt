@@ -42,6 +42,9 @@ class TaskFixEntity(
     @Column(name = "reviewer", length = 50)
     val reviewer: String?,
 
+    @Column(name = "base_branch", length = 200)
+    val baseBranch: String?,
+
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant,
 

@@ -10,6 +10,7 @@ import com.ade.domain.ResourceCredentials
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
@@ -181,8 +182,11 @@ class GitWorkspaceManager(
         return fix.headCommit
     }
 
-    private fun readHead(task: Task): String =
-        git.run(clones.path(task.repository), "rev-parse", clones.fetch(task.repository, task.branchName, label = "PR의 브랜치")).trim()
+    // 밖에서 연 PR은 branch의 이름을 서버가 정하지 않아 번호로 받는다.
+    private fun readHead(task: Task): String {
+        val fetched: String = if (task.kind == TaskKind.REVIEW) clones.fetchPullRequest(task.repository, task.issueNumber) else clones.fetch(task.repository, task.branchName, label = "PR의 브랜치")
+        return git.run(clones.path(task.repository), "rev-parse", fetched).trim()
+    }
 
     // 지우다 멈췄으면 agent의 git 저장소만 남아 있을 수 있다(remove).
     override fun findAll(): List<TaskId> = listOf("tasks", "git").map { root.resolve(it) }.filter { Files.isDirectory(it) }
@@ -412,6 +416,7 @@ class GitWorkspaceManager(
         Files.deleteIfExists(gitDirectory(task).resolve("locked"))
         git.run(clone, "worktree", "prune")
         git.run(clone, "update-ref", "-d", mergeRef(task))
+        if (task.kind == TaskKind.REVIEW) git.run(clone, "update-ref", "-d", clones.pullRequestRef(task.issueNumber))
         if (git.run(clone, "branch", "--list", task.branchName).isNotBlank()) {
             git.run(clone, "branch", "-D", task.branchName)
         }

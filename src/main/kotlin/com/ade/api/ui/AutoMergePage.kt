@@ -10,9 +10,11 @@ import com.ade.domain.AutoMergeStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeOutlook
+import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectSetup
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.Task
+import com.ade.domain.TaskKind
 
 // 프로젝트의 자동 병합에 보여 줄 것.
 class AutoMergePage(
@@ -25,6 +27,9 @@ class AutoMergePage(
     val halted: String?,
     // 켜 둔 동안 살펴본 PR을 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
     val counts: String?,
+    // ADE의 작업이 열지 않은 PR을 어디까지 맡는지.
+    val outsideStatus: String,
+    val outsideChoices: List<Choice>,
     // 켜면 규칙을 따를 열린 PR. 없거나 이미 따르고 있으면 없다.
     val preview: AutoMergePreview?,
     val held: List<AutoMergeRow>,
@@ -61,6 +66,11 @@ class AutoMergePage(
                     val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }
                     "살펴본 PR 가운데 ${results.counts.merged}개가 병합됐고, 그 가운데 ${results.counts.mergedByServer}개($share%)는 ADE가 스스로 병합했습니다.$after"
                 },
+                outsideStatus = when (policy.outside) {
+                    OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 연 PR은 읽지 않습니다."
+                    OutsideReview.REVIEW -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 병합은 사람이 합니다."
+                },
+                outsideChoices = OutsideReview.entries.map { Choice(it.name, labelOf(it), it == policy.outside) },
                 // 켤 수 없으면 켠 뒤의 일을 말하지 않는다.
                 preview = if (forecasts.isEmpty() || author !in setup.taskAgents) null else AutoMergePreview.of(forecasts, policy, site),
                 // 위의 표에 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다. 리뷰한 글은 여기에만 있어 남긴다.
@@ -75,6 +85,11 @@ class AutoMergePage(
                 methods = MergeMethod.entries.map { Choice(it.name, labelOf(it), it.name == shown.method) },
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
             )
+        }
+
+        private fun labelOf(outside: OutsideReview): String = when (outside) {
+            OutsideReview.OFF -> "맡지 않음"
+            OutsideReview.REVIEW -> "판정만"
         }
 
         private fun labelOf(method: MergeMethod): String = when (method) {
@@ -130,7 +145,7 @@ private val MergeOutlook.label: String
         MergeOutlook.UNKNOWN -> "확인 전"
     }
 
-private fun issueOf(task: Task): String = "#${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}"
+private fun issueOf(task: Task): String = if (task.kind == TaskKind.REVIEW) "밖에서 연 PR" else "#${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}"
 
 // 스스로 병합했거나 사람에게 넘긴 PR 하나.
 class AutoMergeRow(

@@ -298,6 +298,7 @@ class IssueRequestSubmitter(
         PriorTaskProblem.NOT_FOUND -> "먼저 끝나야 할 작업을 ${prior}에서 찾지 못했다. 그 이슈에 먼저 시킨 뒤에 새로 쓴다."
         PriorTaskProblem.AMBIGUOUS -> "${prior}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다. 멈춘 작업뿐이면 ${prior}에 `/ade`를 다시 쓴 뒤에 시킨다."
         PriorTaskProblem.GOAL -> "${prior}의 목표는 기다리게 할 수 없다. 목표가 나눈 이슈나 PR의 번호를 적어 새로 쓴다."
+        PriorTaskProblem.OUTSIDE -> "${prior}은 ADE가 연 PR이 아니라 기다리게 할 수 없다. 그 PR이 병합된 뒤에 순서를 빼고 새로 쓴다."
         PriorTaskProblem.SAME_ISSUE -> "${prior}의 작업은 이 이슈를 맡은 작업이라 기다리게 할 수 없다. 순서를 빼거나 다른 번호를 적어 새로 쓴다."
         PriorTaskProblem.CIRCULAR -> "${prior}의 작업이${if (',' in prior) " (모두 또는 일부가)" else ""} 이 이슈의 작업을 기다리고 있어, 맡으면 서로를 기다리게 된다. 순서를 빼고 새로 쓴다."
     }

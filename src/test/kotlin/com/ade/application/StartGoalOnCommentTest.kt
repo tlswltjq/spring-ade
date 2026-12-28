@@ -264,14 +264,17 @@ class StartGoalOnCommentTest(
     }
 
     @Test
-    @DisplayName("목표의 이슈 뒤에 하라고 하면 맡지 않는다. 목표를 나누는 작업은 목표보다 먼저 끝난다")
+    @DisplayName("목표의 이슈나 밖에서 연 PR 뒤에 하라고 하면 맡지 않는다. 목표를 나누는 작업은 목표보다 먼저 끝난다")
     fun refusesToWaitForGoal() {
         begin(12)
         val planned: String = testProjects.insertTask(project, "NO_CHANGES", issue = 13)
         jdbcClient.sql("update task set kind = 'PLAN' where id = ?").param(planned).update()
-        listOf(12, 13).forEach { post(30 + it, "/ade #$it 뒤에") }
+        val outside: String = testProjects.insertTask(project, "PR_OPENED", issue = 14)
+        jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(outside).update()
+        listOf(12, 13, 14).forEach { post(30 + it, "/ade #$it 뒤에") }
         submitIssueRequests.execute()
 
+        assertTrue("#14은 ADE가 연 PR이 아니라 기다리게 할 수 없다" in replies(44).single(), "${replies(44)}")
         listOf(12, 13).forEach { assertTrue("#${it}의 목표는 기다리게 할 수 없다" in replies(30 + it).single(), "${replies(30 + it)}") }
         assertEquals(emptyList<String>(), rows("select id from task where issue_number > 30"))
     }

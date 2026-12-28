@@ -6,6 +6,7 @@ import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
 import com.ade.domain.AutoMergeStatus
 import com.ade.domain.MergeMethod
+import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.TaskId
 import java.sql.ResultSet
@@ -30,24 +31,31 @@ class AutoMergeRepository(
     fun savePolicy(id: ProjectId, policy: AutoMergePolicy, now: Instant) {
         jdbcClient.sql(
             """
-            insert into project_auto_merge (project_id, enabled, goal_only, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
-            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
+            insert into project_auto_merge (project_id, enabled, goal_only, outside, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
+            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, outside = new.outside, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
                 protected_paths = new.protected_paths, version = new.version, updated_at = new.updated_at
             """,
         ).params(
-            listOf(id.value, policy.enabled, policy.goalOnly, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
+            listOf(id.value, policy.enabled, policy.goalOnly, policy.outside.name, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
         ).update()
     }
 
-    // 모든 프로젝트에서 끈다. 끈 수를 돌려준다.
-    fun turnOffAll(reason: String, now: Instant): Int =
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?, version = version + 1, updated_at = ? where enabled").params(reason, now.toDateTime()).update()
+    // 모든 프로젝트에서 끈다. 밖에서 연 PR도 맡지 않는다. 스스로 병합하던 프로젝트의 수를 돌려준다.
+    fun turnOffAll(reason: String, now: Instant): Int {
+        jdbcClient.sql("update project_auto_merge set outside = 'OFF', updated_at = ? where outside <> 'OFF'").param(now.toDateTime()).update()
+        return jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?, version = version + 1, updated_at = ? where enabled").params(reason, now.toDateTime()).update()
+    }
 
     fun find(id: TaskId): AutoMergeState? = jdbcClient.sql("select * from auto_merge where task_id = ?").param(id.value).query { row, _ -> toState(row) }.optional().orElse(null)
 
     fun findAll(ids: List<TaskId>): List<AutoMergeState> =
         if (ids.isEmpty()) emptyList() else jdbcClient.sql("select * from auto_merge where task_id in (:ids)").param("ids", ids.map { it.value }).query { row, _ -> toState(row) }.list()
+
+    // 앞에서 알린 것을 잊는다. 같은 commit이어도 다시 보게 한다.
+    fun forgetNotified(id: TaskId) {
+        jdbcClient.sql("update auto_merge set notified = null where task_id = ?").param(id.value).update()
+    }
 
     fun save(state: AutoMergeState) {
         jdbcClient.sql(
@@ -108,18 +116,23 @@ class AutoMergeRepository(
         jdbcClient.sql("update auto_merge set revert_url = ?, revert_failure = ? where task_id = ?").params(listOf(url, failure, id.value)).update()
     }
 
+    // 밖에서 연 PR은 빼고 센다. 판정만 하고 사람이 병합한 것이 들면, ADE가 연 PR을 얼마나 스스로 병합했는지 알 수 없다.
     fun count(id: ProjectId): AutoMergeCounts = jdbcClient.sql(
         """
         select count(*) as merged, count(case when a.status = 'MERGED' then 1 end) as by_server, count(case when a.after_status = 'PASSED' then 1 end) as passed,
                count(case when a.after_status = 'FAILED' then 1 end) as failed, count(case when a.after_status = 'UNKNOWN' then 1 end) as not_known
           from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id
-         where t.project_id = ? and (p.state = 'MERGED' or a.status = 'MERGED')
+         where t.project_id = ? and t.kind <> 'REVIEW' and (p.state = 'MERGED' or a.status = 'MERGED')
         """,
     ).param(id.value).query { row, _ -> AutoMergeCounts(row.getInt("merged"), row.getInt("by_server"), row.getInt("passed"), row.getInt("failed"), row.getInt("not_known")) }.single()
 
-    // 사람에게 넘긴 열린 PR. 먼저 넘긴 것부터다.
+    // 사람에게 넘긴 열린 PR. 먼저 넘긴 것부터다. 밖에서 연 PR은 맡지 않기로 했으면 할 일이 아니다(TurnSql과 같다).
     fun findHeld(id: ProjectId, limit: Int): List<AutoMergeState> = jdbcClient.sql(
-        "select a.* from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id where t.project_id = ? and a.status = 'HELD' and p.state = 'OPEN' order by a.head_since, a.task_id limit ?",
+        """
+        select a.* from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id left join project_auto_merge rule on rule.project_id = t.project_id
+         where t.project_id = ? and a.status = 'HELD' and p.state = 'OPEN' and (t.kind <> 'REVIEW' or coalesce(rule.outside <> 'OFF', false))
+         order by a.head_since, a.task_id limit ?
+        """,
     ).params(id.value, limit).query { row, _ -> toState(row) }.list()
 
     // 스스로 병합한 것. 새 것부터다.
@@ -137,6 +150,7 @@ class AutoMergeRepository(
         version = row.getInt("version"),
         haltedReason = row.getString("halted_reason"),
         goalOnly = row.getBoolean("goal_only"),
+        outside = OutsideReview.valueOf(row.getString("outside")),
     )
 
     private fun toState(row: ResultSet) = AutoMergeState(

@@ -9,6 +9,7 @@ import com.ade.domain.NoChangeResult
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RevisionId
+import com.ade.domain.TargetRepository
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskKind
@@ -158,6 +159,11 @@ class TaskRepository(
     // 지금까지의 시도가 쓴 금액을 작업의 상한에서 세지 않게 한다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
     fun restartBudget(id: TaskId) {
         taskJpaRepository.restartBudget(id.value)
+    }
+
+    // 밖에서 연 PR(TaskKind.REVIEW)을 다른 기준 branch와 견주게 한다. 다른 작업의 기준 branch는 접수한 뒤 바꾸지 않는다. 부르는 쪽이 연 트랜잭션 안에서 부른다.
+    fun changeBase(id: TaskId, repository: TargetRepository) {
+        taskJpaRepository.changeBase(id.value, repository.baseBranch, repository.revisionId?.value)
     }
 
     // Goal이 나눈 이슈를 맡은 작업인데 Goal이 적혀 있지 않으면 적는다. 부르는 쪽이 연 트랜잭션 안에서, 작업을 잠근 뒤에 부른다.

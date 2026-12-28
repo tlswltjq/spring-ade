@@ -8,6 +8,9 @@ enum class Mover {
     // 가만히 두면 ADE가 이어서 한다.
     ADE,
 
+    // 밖에서 연 PR을 올린 쪽이 고쳐야 한다. ADE를 보는 사람이 아닐 수 있다.
+    AUTHOR,
+
     // 다른 작업이나 목표가 먼저 풀려야 한다. 사람이 풀 것이면 그쪽이 PERSON이다.
     PRIOR,
 
@@ -71,6 +74,9 @@ enum class Turn(val mover: Mover) {
     // 실행할 차례를 기다린다. 자원이나 디스크를 기다리는 것도 든다.
     QUEUE(Mover.ADE),
 
+    // 밖에서 연 PR에 고칠 것이 있어, 올린 쪽이 push하기를 기다린다.
+    AUTHOR(Mover.AUTHOR),
+
     // 앞의 작업이 끝나면 시작한다.
     AFTER(Mover.PRIOR),
 
@@ -84,8 +90,8 @@ enum class Turn(val mover: Mover) {
     ENDED(Mover.NONE),
     ;
 
-    // 시작하기를 기다린다. ADE가 지금 하고 있는 것과 따로 센다.
-    val isWaiting: Boolean get() = this == QUEUE || mover == Mover.PRIOR || mover == Mover.PROJECT
+    // 다시 시작할 때까지 기다린다. ADE가 지금 하고 있는 것과 따로 센다.
+    val isWaiting: Boolean get() = this == QUEUE || mover == Mover.PRIOR || mover == Mover.PROJECT || mover == Mover.AUTHOR
 
     val isWorking: Boolean get() = mover == Mover.ADE && !isWaiting
 

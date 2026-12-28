@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.ConditionalOnAppMode
+import com.ade.application.ChooseOutsideReview
 import com.ade.application.GetAutoMerge
 import com.ade.application.GetAutoMergeResults
 import com.ade.application.GetDefaultAgents
@@ -10,6 +11,7 @@ import com.ade.application.SaveAutoMerge
 import com.ade.application.TurnOffAutoMerge
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.GitHubSite
+import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectSetup
 import com.ade.domain.Viewer
@@ -22,7 +24,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
 
-// 어떤 PR을 스스로 병합할지 정하고 바로 끄는 화면.
+// 어떤 PR을 스스로 병합할지, 밖에서 연 PR을 어디까지 맡을지 정하고 바로 끄는 화면.
 @Controller
 @ConditionalOnAppMode
 class AutoMergePageController(
@@ -31,6 +33,7 @@ class AutoMergePageController(
     private val getAutoMerge: GetAutoMerge,
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
+    private val chooseOutsideReview: ChooseOutsideReview,
     private val getAutoMergeResults: GetAutoMergeResults,
     private val previewAutoMerge: PreviewAutoMerge,
     private val gitHubSite: GitHubSite,
@@ -70,6 +73,15 @@ class AutoMergePageController(
     fun turnOff(viewer: Viewer, @PathVariable id: String, @RequestParam seen: Int?): String {
         turnOffAutoMerge.execute(viewer, ProjectId(id), seen)
         return DONE
+    }
+
+    @PostMapping("/ui/projects/{id}/auto-merge/outside")
+    fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestParam outside: OutsideReview, response: HttpServletResponse, model: Model): String = try {
+        chooseOutsideReview.execute(viewer, ProjectId(id), outside)
+        "$DONE#outside"
+    } catch (e: RuntimeException) {
+        response.status = ProjectRejection.codeOf(e).status.value()
+        show(viewer, id, form = null, ProjectRejection.messageOf(e), model)
     }
 
     private fun show(viewer: Viewer, id: String, form: AutoMergeForm?, error: String?, model: Model): String {

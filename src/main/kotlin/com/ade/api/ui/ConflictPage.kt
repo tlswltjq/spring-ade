@@ -20,6 +20,7 @@ import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
 import com.ade.domain.Task
 import com.ade.domain.TaskFix
+import com.ade.domain.TaskKind
 import com.ade.domain.TaskStatus
 import com.ade.domain.UnmergedFile
 import java.time.Duration
@@ -67,7 +68,7 @@ class ConflictPage(
 
         // 이 화면의 주소. 열린 PR이 충돌했을 때만 있다. 견준 것이 아직 없어도 왜 없는지를 보여 준다.
         fun hrefOf(task: Task, pullRequest: PullRequest?): String? =
-            if (pullRequest != null && pullRequest.state == PullRequestState.OPEN && pullRequest.conflicted) "/ui/tasks/${task.id.value}/conflict" else null
+            if (task.kind != TaskKind.REVIEW && pullRequest != null && pullRequest.state == PullRequestState.OPEN && pullRequest.conflicted) "/ui/tasks/${task.id.value}/conflict" else null
 
         // back과 hasProjects는 TaskDetailPage.of와 같다.
         fun of(detail: ConflictDetail, site: GitHubSite, times: Times, back: ReturnLink?, hasProjects: Boolean): ConflictPage {

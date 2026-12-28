@@ -44,8 +44,10 @@ class AutoMergePreviewer(
     fun preview(project: Project): List<AutoMergeForecast> {
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
         if (policy.enabled && !policy.goalOnly) return emptyList()
-        val opened: List<PullRequest> = pullRequestRepository.findOpen(project.id)
-        val tasks: Map<TaskId, Task> = taskRepository.findAll(opened.map { it.taskId }).associateBy { it.id }
+        val found: List<PullRequest> = pullRequestRepository.findOpen(project.id)
+        // 밖에서 연 PR은 이 규칙을 따르지 않는다.
+        val tasks: Map<TaskId, Task> = taskRepository.findAll(found.map { it.taskId }).filter { it.kind != TaskKind.REVIEW }.associateBy { it.id }
+        val opened: List<PullRequest> = found.filter { it.taskId in tasks }
         val states: Map<TaskId, AutoMergeState> = autoMergeRepository.findAll(opened.map { it.taskId }).associateBy { it.taskId }
         // 리뷰할 에이전트를 고르지 않았으면 켤 때 정해지는 것을 넣는다. 전에 끝낸 리뷰가 있으면 그것을 따른다. 아직 없으면 켤 때 만든다.
         val reviewer: String? = policy.reviewer ?: MergeReviewerChooser.REVIEWER.takeIf { agentReader.findForTask(it) != null }

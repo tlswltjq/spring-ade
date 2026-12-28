@@ -97,7 +97,8 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
-| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합(`PullRequestTracker`) | 1분마다 |
+| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합, 밖에서 연 PR의 판정(`PullRequestTracker`) | 1분마다 |
+| 밖에서 연 PR을 찾아 작업을 붙이기(`OutsidePullRequestFinder`) | 1분마다. 맡기로 한 프로젝트만 |
 | 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
@@ -189,6 +190,33 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 - 옛 PR을 보고 정하지 않는다(`PullRequestTracker`). 서버가 commit을 막 더했는데 GitHub가 그전의 commit을 답하면 스스로 고치지도 병합하지도 않고 다음에 다시 본다. 사람이 시킨 것은 시작한다. 고칠 commit이 다르면 agent를 실행하기 전에 그만두고 새 commit에서 다시 한다. 5분이 지나도 그대로면 GitHub의 답을 믿는다. PR을 읽기 전에 하던 고치기가 읽는 사이에 끝났어도 병합의 걸음은 다음에 뗀다. 그대로 보면 이미 푼 충돌 때문에 사람에게 넘기고 Goal이 묻게 된다.
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
 - 병합을 시키기 전에 `MERGING`이라고 적는다. 답을 받지 못했거나 서버가 멈췄으면, 다음에 PR을 읽어 병합됐는지 보고 정한다. 그사이 규칙을 바꾸거나 목표를 멈추거나 GitHub가 거절하거나 다시 계산하느라 넘기거나 기다리게 되면, 처음 시킨 때부터 5분까지는 이 기록을 바꾸지 않고 기준 branch도 합치지 않는다. 바로 바꾸면 늦게 끝난 병합을 서버가 한 것으로 적지 못해 그 뒤의 CI를 보고 되돌리지 못하고, 그대로 두면 차례를 쥐어 다른 PR이 모두 기다린다. 30분 동안 답이 없으면 또 시키지 않고 넘긴다. 시킨 뒤에 넘기면 방금 시킨 것이 병합됐을 때 놓친다. 병합된 commit이 시킨 commit이 아니거나, 처음 시킨 지 한 시간이 지나 병합됐으면 사람이 병합한 것으로 본다(`AutoMerger.confirmMerged`).
+
+### 밖에서 연 PR
+
+ADE의 작업이 열지 않은 PR이다. PR마다 `TaskKind.REVIEW`인 작업을 하나 붙여, 예약과 취소와 복구, 비용의 상한, 화면을 다른 작업과 함께 쓴다. 맡을지는 `project_auto_merge.outside`에 있고 `enabled`와 따로다. 진행은 `auto_merge`에 적는다.
+
+```mermaid
+flowchart LR
+    find[OutsidePullRequestFinder가 작업을 붙인다] --> ci{마지막 commit의 CI}
+    ci -->|통과, 30분 동안 없음| review[리뷰어가 읽기만 한다]
+    ci -->|실패, 충돌, 초안| author[올린 쪽을 기다린다]
+    review --> comment[판정과 이유를 댓글로 단다]
+    comment -->|고칠 것이 있다| author
+    comment -->|병합해도 된다, 사람이 정한다| person[사람을 기다린다]
+    author -->|push| ci
+    person -->|push| ci
+    person -->|/ade| review
+```
+
+- 처음부터 `PR_OPENED`이고 `issue_number`는 PR의 번호다. GitHub는 이슈와 PR에 번호를 함께 매겨 겹치지 않는다. 맡은 에이전트는 없다. 하는 일은 `FixCause.MergeReview`뿐이다.
+- 판정은 `OutsidePullRequestReviewer`가 한 번에 한 걸음씩 한다. `AutoMerger`는 이 작업을 보지 않는다. 고치기를 시작하는 것(`CiFixStarter`, `ConflictFixStarter`, `ReviewFixStarter`)도 부르지 않는다(`PullRequestTracker.trackOutside`).
+- PR의 코드는 검증 container에서도 실행하지 않는다(`ReviewVerifier.skipOutside`). 남이 쓴 build script가 서버의 network와 디스크를 쓰지 못하게 하려는 것이다. 대신 리뷰어에게 CI의 결과만 있고 출력은 없다고 알린다.
+- branch의 이름을 서버가 정하지 않으므로 `refs/pull/<번호>/head`를 받아 리뷰한다. 작업 공간을 치울 때 받은 ref도 지운다.
+- `auto_merge.notified`에는 댓글로 알린 것을 적는다. 같은 commit에서 CI를 다시 돌리면 지워졌다가 돌아오므로, 댓글은 `Reply.once`로 한 번만 단다. 리뷰의 번호는 백업에서 되살리면 되감기므로 만든 때를 함께 적어 가린다.
+- 프로젝트의 기준 branch가 바뀌면 PR을 다음에 읽을 때 작업의 것(`task.base_branch`)도 바꾼다(`followBase`). 다른 작업의 기준 branch는 접수한 뒤 바뀌지 않는다. 리뷰마다 견준 기준 branch를 적어 두고(`task_fix.base_branch`), 지금의 것과 다른 리뷰의 판정은 쓰지 않는다. 되돌아와도 그전의 판정을 다시 쓰지 않는다. 작업의 것만 보면, 기준 branch를 바꾼 뒤의 리뷰를 그만뒀을 때 옛 판정이 새 기준 branch의 것으로 남는다.
+- `PullRequestTracker`는 ADE가 연 PR을 먼저 읽고 남는 자리에서 밖에서 연 PR을 읽는다. 밖에서 연 PR이 많아도 ADE의 고치기와 병합이 늦어지지 않는다.
+- PR을 올린 쪽의 `/ade`는 이름이 PR의 `user`와 같으면 듣는다. 저장소에 쓸 수 있어야 PR을 올릴 수 있지만, bot은 권한이 있어도 GitHub가 관계를 `NONE`으로 답한다. 운영자의 말(`RequestPolicy`)이 아니면 비용의 상한을 새로 세지 않는다. 서로 답하는 bot 둘이 끝없이 돈을 쓰는 것을 막는다. 운영자의 계정으로 일하는 AI는 운영자와 가릴 수 없어 막지 못한다.
+- PR의 설명은 올린 쪽이 자기 PR에 대해 하는 말이다. 리뷰어에게 근거로 쓰지 말라고 알리고, 리뷰를 통과시키라는 말이 있으면 넘기게 한다(`PullRequestStoryWriter`).
 
 ### 병합한 뒤의 CI
 
@@ -420,6 +448,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
 | 서버는 `main`이 아니라 최신 release로 올린다. release는 `main`의 CI가 통과한 뒤 별도의 workflow가 만든다 ([#321](https://github.com/tlswltjq/spring-ade/issues/321)) | 합친 뒤에 깨진 것이 서버에 올라가지 않고, 도는 버전에 이름이 생긴다. CI의 job으로 두면 release를 만들지 못한 것이 `main`의 CI 실패로 보여 ADE가 되돌리는 PR을 연다 | `main`을 그대로 받기. CI가 도는 동안의 것도 올라간다. 태그 하나를 옮기기. 무엇이 돌았는지 알 수 없다. 병합하면 서버에 저절로 올리기. 도는 작업이 끊길 때를 사람이 고르지 못한다 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 켜고 기본은 꺼져 있다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
+| 밖에서 연 PR은 판정만 하고 코드를 고치거나 서버에서 실행하지 않는다. 저장소마다 켜고 기본은 꺼져 있다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 누가 어떤 도구로 만들었든 같은 기준으로 본다. 올린 쪽이 일하고 있는 branch에 서버가 commit을 더하면 서로 덮어쓴다. 남의 코드를 실행하지 않으면 서버를 지킬 것이 줄어든다 | 서버의 검증을 같이 돌리기. 준비 명령과 cache를 남의 코드와 나눠 쓰게 된다. ADE가 스스로 고치기. 누가 고치는 중인지 알 수 없다 |
 | 병합 전 리뷰의 테스트는 서버가 실행하고 결과만 리뷰어에게 넘긴다 ([#274](https://github.com/tlswltjq/spring-ade/issues/274)) | PR의 코드가 자기를 병합할지 정하는 리뷰어를 바꾸지 못한다. 기준 branch를 합친 commit도 병합하기 전에 검증한다 | 리뷰어에게 테스트 명령을 허용하기. 필요한 테스트를 골라 돌릴 수 있지만, 리뷰가 문이 되지 못한다 |
 | 병합 전 리뷰가 고칠 것만 적었으면 코드를 쓴 agent가 한 번 고치고 다시 리뷰받는다 ([#304](https://github.com/tlswltjq/spring-ade/issues/304)) | 빠뜨린 테스트나 놓친 경우까지 사람이 읽고 다시 시키면 사람이 줄의 끝이 된다. 로그인이나 결제, 방향처럼 사람이 정할 것은 그대로 넘긴다 | 통과할 때까지 고치기. 리뷰어를 설득하는 셈이 되고 끝이 없다. 리뷰어가 스스로 고치기. 자기가 고친 것을 자기가 통과시킨다 |
 | 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다. Goal의 PR만 스스로 푼다. 시킬 사람을 기다리지 않아야 하고, 쓸 금액에 상한이 있다 |
@@ -515,6 +544,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
+| 밖에서 연 PR은 CI를 통과한 commit마다 한 번 리뷰한다. fork에서 보낸 것은 보지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 조금씩 자주 push해 리뷰의 비용이 많이 들거나, 공개 저장소에서 남의 기여를 받을 때 | 때는 `OutsidePullRequestReviewer.judge`, 고르는 것은 `OutsidePullRequestFinder.mayReview` | 낮다. fork는 누구나 비용을 쓰게 할 수 있어 막을 것을 먼저 정해야 한다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |

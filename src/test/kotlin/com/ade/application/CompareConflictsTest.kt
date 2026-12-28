@@ -81,6 +81,10 @@ class CompareConflictsTest(
         trackPullRequests.execute()
         compareConflicts.execute()
         assertEquals(commits("f", "b"), find(1)?.commits)
+
+        // 밖에서 연 PR의 충돌은 올린 쪽이 푼다.
+        jdbcClient.sql("update task set kind = 'REVIEW' where id = 'tsk_1'").update()
+        assertEquals(emptyList<TaskId>(), repository.findConflicted())
     }
 
     @Test

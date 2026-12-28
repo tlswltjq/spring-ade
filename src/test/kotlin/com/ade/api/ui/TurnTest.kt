@@ -84,7 +84,7 @@ class TurnTest(
         val manual: Project = projects.create(viewer)
         val auto: Project = projects.create(viewer).also { autoMerge(it) }
         val paused: Project = projects.create(viewer, ProjectState.PAUSED)
-        val cases: List<Case> = manualCases(manual) + autoCases(auto) + goalCases() + pausedCases(paused) + agentCases()
+        val cases: List<Case> = manualCases(manual) + autoCases(auto) + goalCases() + pausedCases(paused) + agentCases() + outsideCases()
         assertEquals(emptySet<Turn>(), Turn.entries.toSet() - cases.map { it.turn }.toSet(), "모든 차례를 한 번씩은 본다")
         undecided("ana_1", manual)
         jdbcClient.sql("update project set blocked_reason = '설치를 지웠습니다.' where id = ?").param(projects.create(viewer, ProjectState.BLOCKED).id.value).update()
@@ -186,6 +186,26 @@ class TurnTest(
             Case("넘긴 지 오래됐다", opened(status = "HELD", minutesAgo = 90), Turn.HELD),
             Case("병합할 PR", opened(status = "WAITING"), Turn.MERGE), Case("막 연 PR", opened(ci = null), Turn.MERGE), Case("CI가 돈다", opened(ci = "RUNNING", status = "WAITING"), Turn.CHECK),
             Case("병합했지만 아직 열려 보인다", opened(status = "MERGED", minutesAgo = 90), Turn.ENDED), Case("자동 병합도 CI 실패는 사람이 본다", opened(ci = "FAILED", status = "WAITING"), Turn.CI),
+        )
+    }
+
+    // 밖에서 연 PR. 충돌이나 CI의 실패는 올린 쪽이 고치고, 자동 병합을 끈 것과 상관없다.
+    private fun outsideCases(): List<Case> {
+        fun projectOf(outside: String): Project = projects.create(viewer).also {
+            autoMerge(it)
+            jdbcClient.sql("update project_auto_merge set enabled = false, outside = ? where project_id = ?").params(outside, it.id.value).update()
+        }
+        val project: Project = projectOf("REVIEW")
+        fun opened(status: String?, ci: String? = "PASSED", conflicted: Boolean = false, minutesAgo: Int = 0, of: Project = project, task: String = "PR_OPENED"): String = insert(of, task, minutesAgo = minutesAgo).also {
+            jdbcClient.sql("update task set kind = 'REVIEW', agent_name = null where id = ?").param(it).update()
+            pullRequest(it, ci = ci, conflicted = conflicted, minutesAgo = minutesAgo)
+            if (status != null) progress(it, status, "이유", minutesAgo)
+        }
+        return listOf(
+            Case("밖에서 연 PR을 막 붙였다", opened(null, ci = null), Turn.CHECK), Case("밖에서 연 PR의 CI가 돈다", opened("WAITING", ci = "RUNNING"), Turn.CHECK),
+            Case("올린 쪽이 CI를 고친다", opened("RETURNED", ci = "FAILED"), Turn.AUTHOR), Case("올린 쪽이 충돌을 푼다", opened("RETURNED", conflicted = true), Turn.AUTHOR),
+            Case("판정했다", opened("HELD"), Turn.HELD), Case("리뷰를 취소했다", opened("HELD", task = "CANCELED"), Turn.HELD), Case("밖에서 연 PR을 읽지 못한다", opened("WAITING", minutesAgo = 90), Turn.UNREAD),
+            Case("더는 맡지 않는다", opened("HELD", of = projectOf("OFF")), Turn.ENDED),
         )
     }
 

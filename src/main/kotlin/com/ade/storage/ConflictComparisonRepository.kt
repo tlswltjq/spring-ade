@@ -18,11 +18,11 @@ class ConflictComparisonRepository(
     private val objectMapper: ObjectMapper,
     private val mode: AdeMode,
 ) {
-    // 충돌한 채 열려 있는 PR의 작업. 본 지 오래된 것부터고, 일을 맡지 않는 프로젝트의 것은 뺀다(PullRequestRepository.findToTrack과 같다).
+    // 충돌한 채 열려 있는 PR의 작업. 본 지 오래된 것부터고, 일을 맡지 않는 프로젝트의 것은 뺀다(PullRequestRepository.findToTrack과 같다). 밖에서 연 PR의 충돌은 올린 쪽이 풀어 견줄 까닭이 없다.
     fun findConflicted(): List<TaskId> = jdbcClient.sql(
         """
         select p.task_id from pull_request p join task t on t.id = p.task_id left join conflict_comparison c on c.task_id = p.task_id
-         where p.state = 'OPEN' and p.conflicted and (:local or t.project_id in (${ProjectSql.READY_IDS})) order by c.checked_at, p.task_id
+         where p.state = 'OPEN' and p.conflicted and t.kind <> 'REVIEW' and (:local or t.project_id in (${ProjectSql.READY_IDS})) order by c.checked_at, p.task_id
         """,
     ).param("local", mode == AdeMode.LOCAL).query(String::class.java).list().filterNotNull().map { TaskId(it) }
 

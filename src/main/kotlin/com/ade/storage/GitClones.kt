@@ -59,19 +59,26 @@ class GitClones(
     }
 
     // branch의 최신 commit을 받고, 그 commit을 가리키는 ref를 돌려준다. clone이 없으면 먼저 받는다.
-    fun fetch(repository: RepositoryRef, branch: String, label: String = "기준 브랜치"): String = locking(repository) {
-        val fetched = "refs/remotes/origin/$branch"
+    fun fetch(repository: RepositoryRef, branch: String, label: String = "기준 브랜치"): String = fetch(repository, "refs/heads/$branch", "refs/remotes/origin/$branch", "$label($branch)를")
+
+    // PR의 마지막 commit을 받고, 그 commit을 가리키는 ref를 돌려준다. branch의 이름을 몰라도 되고, branch를 지운 뒤에도 GitHub에 남아 있다.
+    fun fetchPullRequest(repository: RepositoryRef, number: Int): String = fetch(repository, "refs/pull/$number/head", pullRequestRef(number), "PR #${number}의 커밋을")
+
+    // clone에서 그 PR의 commit을 가리키는 ref.
+    fun pullRequestRef(number: Int): String = "refs/ade/pulls/$number"
+
+    private fun fetch(repository: RepositoryRef, source: String, fetched: String, target: String): String = locking(repository) {
         try {
             if (!Files.exists(path(repository))) {
                 clone(repository)
             }
             // 지워진 branch의 기록을 먼저 없앤다. release가 남아 있으면 release/1.0을 받지 못한다.
             runRemote(repository, "remote", "prune", "origin")
-            runRemote(repository, "fetch", "--no-tags", "origin", "+refs/heads/$branch:$fetched")
+            runRemote(repository, "fetch", "--no-tags", "origin", "+$source:$fetched")
         } catch (e: IllegalStateException) {
             if (isOutage(e)) throw GitHubUnavailableException(e.message.orEmpty(), cause = e)
-            log.error("저장소를 받지 못했다: repo={}, branch={}", repository.name, branch, e)
-            throw TaskPreparationException("저장소에서 $label($branch)를 받지 못했습니다.", cause = e)
+            log.error("저장소를 받지 못했다: repo={}, ref={}", repository.name, source, e)
+            throw TaskPreparationException("저장소에서 $target 받지 못했습니다.", cause = e)
         }
         fetched
     }

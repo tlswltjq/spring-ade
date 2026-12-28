@@ -30,6 +30,7 @@ class TaskFixRepository(
                 requestRemarks = request?.remarks?.joinToString("\n"),
                 requestText = request?.text ?: (fix.cause as? FixCause.Findings)?.text,
                 reviewer = (fix.cause as? FixCause.MergeReview)?.reviewer,
+                baseBranch = (fix.cause as? FixCause.MergeReview)?.baseBranch,
                 createdAt = fix.createdAt,
                 result = fix.result?.name,
                 finishedAt = fix.finishedAt,
@@ -54,7 +55,7 @@ class TaskFixRepository(
     private fun TaskFixEntity.cause(): FixCause = when (FixKind.valueOf(kind)) {
         FixKind.CI -> FixCause.CiFailure(checkNotNull(failedJobs), checkNotNull(failureLog))
         FixKind.REVIEW -> FixCause.ReviewRequest(checkNotNull(requestUrl), checkNotNull(requestAuthor), checkNotNull(requestRemarks).lines(), checkNotNull(requestText))
-        FixKind.MERGE_REVIEW -> FixCause.MergeReview(checkNotNull(reviewer))
+        FixKind.MERGE_REVIEW -> FixCause.MergeReview(checkNotNull(reviewer), baseBranch)
         FixKind.FINDINGS -> FixCause.Findings(checkNotNull(requestText))
         FixKind.CONFLICT -> FixCause.Conflict
     }

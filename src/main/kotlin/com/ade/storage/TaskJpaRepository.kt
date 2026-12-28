@@ -81,6 +81,10 @@ interface TaskJpaRepository : JpaRepository<TaskEntity, String> {
     fun pinRevision(id: String, revisionId: String): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update TaskEntity t set t.baseBranch = :baseBranch, t.revisionId = :revisionId where t.taskId = :id")
+    fun changeBase(id: String, baseBranch: String, revisionId: String?): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update TaskEntity t set t.cancelState = 'REQUESTED', t.updatedAt = :updatedAt where t.taskId = :id and t.status = 'RUNNING' and t.cancelState <> 'CLOSED'")
     fun requestCancel(id: String, updatedAt: Instant): Int
 

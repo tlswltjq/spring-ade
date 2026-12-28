@@ -1,6 +1,7 @@
 package com.ade.api
 
 import com.ade.ConditionalOnAppMode
+import com.ade.application.ChooseOutsideReview
 import com.ade.application.GetAutoMerge
 import com.ade.application.GetAutoMergeResults
 import com.ade.application.SaveAutoMerge
@@ -9,6 +10,7 @@ import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeRecord
 import com.ade.domain.AutoMergeResults
 import com.ade.domain.MergeMethod
+import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.Viewer
@@ -29,6 +31,7 @@ class AutoMergeController(
     private val getAutoMerge: GetAutoMerge,
     private val saveAutoMerge: SaveAutoMerge,
     private val turnOffAutoMerge: TurnOffAutoMerge,
+    private val chooseOutsideReview: ChooseOutsideReview,
     private val getAutoMergeResults: GetAutoMergeResults,
 ) {
     // 저장한 적이 없으면 version이 0이고 꺼져 있다.
@@ -38,6 +41,11 @@ class AutoMergeController(
     @PutMapping
     fun save(viewer: Viewer, @PathVariable id: String, @RequestBody request: AutoMergeRequest): AutoMergeResponse =
         AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy(), keepsGoalOnly = request.goalOnly == null))
+
+    // 밖에서 연 PR을 어디까지 맡을지. 나머지 규칙과 version은 그대로다.
+    @PutMapping("/outside")
+    fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestBody request: OutsideRequest): AutoMergeResponse =
+        AutoMergeResponse.from(chooseOutsideReview.execute(viewer, ProjectId(id), request.toReview()))
 
     // 스스로 병합한 것과 넘긴 것. 켜 둔 동안 살펴본 PR만 센다.
     @GetMapping("/results")
@@ -66,6 +74,13 @@ class AutoMergeRequest(
     }
 }
 
+// OFF면 맡지 않고, REVIEW면 판정과 이유를 댓글로 단다.
+class OutsideRequest(
+    val outside: String?,
+) {
+    fun toReview(): OutsideReview = OutsideReview.entries.find { it.name == outside } ?: throw SettingsRejectedException("outside는 ${OutsideReview.entries.joinToString()} 가운데 하나여야 합니다.")
+}
+
 class AutoMergeResponse(
     val version: Int,
     val enabled: Boolean,
@@ -78,9 +93,11 @@ class AutoMergeResponse(
     val maxFiles: Int,
     val maxLines: Int,
     val protectedPaths: List<String>,
+    // 밖에서 연 PR을 어디까지 맡는지. OFF나 REVIEW다.
+    val outside: String,
 ) {
     companion object {
-        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths) }
+        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths, outside.name) }
     }
 }
 

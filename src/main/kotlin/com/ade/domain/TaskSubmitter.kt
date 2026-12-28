@@ -4,7 +4,6 @@ import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
-import java.util.UUID
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -42,7 +41,7 @@ class TaskSubmitter(
                 val now: Instant = Instant.now(clock)
                 val goalId: GoalId? = order.goalId ?: findGoal(order)
                 val task = Task(
-                    id = TaskId("tsk_" + UUID.randomUUID().toString().replace("-", "")),
+                    id = TaskId.next(),
                     repo = order.repository.name,
                     issueNumber = order.issueNumber,
                     scope = order.scope,
@@ -126,7 +125,7 @@ class TaskSubmitter(
         val ids: List<TaskId> = order.after.distinct()
         val priors: List<Task> = if (ids.isEmpty()) emptyList() else taskRepository.findAll(ids)
         return priors.size == ids.size && priors.all { prior ->
-            prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
+            prior.kind != TaskKind.REVIEW && prior.repository.key == order.repository.ref.key && prior.baseBranch == order.repository.baseBranch &&
                 (prior.issueNumber != order.issueNumber || prior.scope != order.scope)
         }
     }

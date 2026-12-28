@@ -67,6 +67,11 @@ open class FakeRepository(
     // PR의 번호마다 바뀐 값. 없으면 열려 있다. 예: "merged_at" to "2026-01-01T00:00:00Z". 연 때(created_at)도 바꿀 수 있다.
     val changes: MutableMap<Int, Map<String, String>> = ConcurrentHashMap()
 
+    // fork에서 보낸 PR과 초안인 PR, bot이 연 PR의 번호.
+    val forks: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    val drafts: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    val bots: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
     // branch의 마지막 commit.
     @Volatile
     var headOf: (String) -> String = { "0".repeat(40) }
@@ -268,10 +273,29 @@ open class FakeRepository(
         exchange.requestURI.path.substringAfterLast('/').toIntOrNull() != null -> read(exchange)
         else -> {
             val query: Map<String, String> = queryOf(exchange)
-            check(query["state"] == "all")
-            val found = pullRequests.withIndex().filter { "$owner:${it.value["head"].asString()}" == query["head"] }
-            exchange.answer(200, found.map { mapOf("html_url" to "$webUrl/$name/pull/${it.index + 1}") })
+            if (query["state"] == "open") listOpen(exchange, query)
+            else {
+                check(query["state"] == "all")
+                val found = pullRequests.withIndex().filter { "$owner:${it.value["head"].asString()}" == query["head"] }
+                exchange.answer(200, found.map { mapOf("html_url" to "$webUrl/$name/pull/${it.index + 1}") })
+            }
         }
+    }
+
+    // 기준 branch로 보낸 열린 PR의 한 쪽.
+    private fun listOpen(exchange: HttpExchange, query: Map<String, String>) {
+        val opened: List<Int> = pullRequests.indices.map { it + 1 }.filter { "closed_at" !in changes[it].orEmpty() && pullRequests[it - 1]["base"].asString() == query["base"] }
+        val size: Int = query.getValue("per_page").toInt()
+        exchange.answer(
+            200,
+            opened.drop((query.getValue("page").toInt() - 1) * size).take(size).map { number ->
+                val request: JsonNode = pullRequests[number - 1]
+                mapOf(
+                    "number" to number, "html_url" to "$webUrl/$name/pull/$number", "title" to request["title"].asString(), "draft" to (number in drafts), "created_at" to "2026-01-01T00:00:00Z",
+                    "head" to mapOf("ref" to request["head"].asString(), "repo" to mapOf("id" to if (number in forks) 2 else 1)), "base" to mapOf("ref" to request["base"].asString(), "repo" to mapOf("id" to 1)),
+                )
+            },
+        )
     }
 
     // "/pulls/번호/무엇"의 PR의 branch.
@@ -350,9 +374,9 @@ open class FakeRepository(
         if (heads.put(number, head) != head) updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
         exchange.answer(
             200,
-            mapOf("html_url" to "$webUrl/$name/pull/$number", "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
+            mapOf("html_url" to "$webUrl/$name/pull/$number", "title" to pullRequests[number - 1]["title"].asString(), "body" to pullRequests[number - 1]["body"]?.asString(), "user" to if (number in bots) mapOf("login" to "Copilot", "type" to "Bot") else ownerJson(), "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch),
-                "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to false, "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to (mergeCommits[number] ?: MERGE_COMMIT)),
+                "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to (number in drafts), "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to (mergeCommits[number] ?: MERGE_COMMIT)),
         )
     }
 

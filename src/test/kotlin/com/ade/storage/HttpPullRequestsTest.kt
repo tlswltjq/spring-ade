@@ -5,6 +5,7 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
 import com.ade.domain.Mergeability
+import com.ade.domain.OpenPullRequest
 import com.ade.domain.PullRequestRejectedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.Task
@@ -48,6 +49,28 @@ class HttpPullRequestsTest {
         assertEquals("""{"title":"되돌리기","head":"ade/revert-tsk_1","base":"main","body":"본문"}""", gitHub.pullRequests.single().toString())
         assertEquals("${FakeGitHub.PR_URL}/1", pullRequests.find(SAMPLE, "ade/revert-tsk_1"))
         assertNull(pullRequests.find(task("tsk_1")))
+    }
+
+    @Test
+    @DisplayName("기준 branch로 보낸 열린 PR을 끝까지 읽는다. fork에서 보낸 것과 초안을 가린다. branch의 이름에 주소로 쓸 수 없는 글자가 있어도 된다")
+    fun listsOpen() {
+        val base = "release/1.0&state=all"
+        (1..101).forEach { pullRequests.open(SAMPLE, "fix/$it", base, "제목 $it", "본문") }
+        pullRequests.open(SAMPLE, "other", "main", "제목", "본문")
+        gitHub.changes[1] = mapOf("closed_at" to "2026-01-02T00:00:00Z")
+        gitHub.forks += 2
+        gitHub.drafts += 3
+
+        val found: List<OpenPullRequest> = pullRequests.findOpen(SAMPLE, base)
+
+        assertEquals((2..101).toList(), found.map { it.number })
+        assertEquals(listOf("fix/2 제목 2 false false", "fix/3 제목 3 true true", "fix/4 제목 4 true false"), found.take(3).map { "${it.headBranch} ${it.title} ${it.isFromSameRepository} ${it.isDraft}" })
+        assertEquals("${FakeGitHub.PR_URL}/2 2026-01-01T00:00:00Z", "${found.first().url} ${found.first().openedAt}")
+        assertEquals("제목 2 본문 octo false", pullRequests.read(SAMPLE, 2).let { "${it.title} ${it.body} ${it.author} ${it.isByBot}" })
+        gitHub.bots += 3
+        assertEquals(true, pullRequests.read(SAMPLE, 3).isByBot)
+        gitHub.failure = 404
+        assertThrows(IllegalStateException::class.java) { pullRequests.findOpen(SAMPLE, base) }
     }
 
     @Test

@@ -33,6 +33,8 @@ class TaskEvidence(
         fun of(detail: TaskDetail, site: GitHubSite, times: Times): TaskEvidence? {
             val task: Task = detail.history.task
             if (task.kind == TaskKind.PLAN) return null
+            // 밖에서 연 PR은 ADE가 만들지도 실행하지도 않았다.
+            if (task.kind == TaskKind.REVIEW) return TaskEvidence(listOfNotNull(ci(detail), review(detail, times), merge(detail, times), afterMerge(detail, site)))
             val choice: AttemptChoice = AttemptChoice.of(detail, times) ?: return null
             val checks: ChecksDetail = ChecksDetail.of(choice.attempt, task, times)
             val rows: List<EvidenceRow> = listOf(reported(choice.attempt, checks, times), checked(choice, checks, detail, times))
@@ -109,19 +111,27 @@ class TaskEvidence(
 
         private fun review(detail: TaskDetail, times: Times): EvidenceRow {
             val state: AutoMergeState? = detail.autoMerge
+            val isOutside: Boolean = detail.history.task.kind == TaskKind.REVIEW
             val review: TaskFix? = detail.fixes.lastOrNull { it.cause is FixCause.MergeReview }
             // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
-            val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "사람에게 넘긴 이유: ${it.replace("`", "")}" }
+            val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "${if (isOutside) "" else "사람에게 넘긴 이유: "}${it.replace("`", "")}" }
             if (review == null) return when {
                 detail.pullRequest == null -> EvidenceRow.todo("review", "ADE의 리뷰", "PR을 열기 전입니다.")
-                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", "스스로 병합하기 전에 ADE가 리뷰합니다.")
+                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", if (isOutside) state.reason.orEmpty() else "스스로 병합하기 전에 ADE가 리뷰합니다.")
                 else -> EvidenceRow("review", "ADE의 리뷰", Badge("기록 없음", "plain"), "ADE의 리뷰 기록이 없습니다.", listOfNotNull(handed, "GitHub에서 사람이 한 리뷰는 여기에 나오지 않습니다."))
             }
             val task: Task = detail.history.task
             val current: Boolean = review.number == task.fixNumber && detail.end == null
             val head: String? = detail.pullRequest?.headCommit
             // 앞의 commit을 본 리뷰는 지금의 PR이 괜찮다는 말이 아니다.
-            val stale: Boolean = review.result in REVIEWED && head != null && head != review.headCommit
+            val cause: FixCause.MergeReview = review.cause as FixCause.MergeReview
+            val old: String? = when {
+                review.result !in REVIEWED -> null
+                head != null && head != review.headCommit -> "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다."
+                // 밖에서 연 PR은 프로젝트의 기준 branch가 바뀌면 다시 리뷰한다.
+                !cause.isAgainst(task) -> "기준 브랜치가 바뀌기 전에 ${cause.baseBranch}에 견준 리뷰입니다. 지금의 기준 브랜치(${task.baseBranch})에는 견주지 않았습니다."
+                else -> null
+            }
             val (badge: Badge, summary: String) = when (review.result) {
                 FixResult.APPROVED -> Badge("승인", "good") to "병합해도 된다고 보았습니다."
                 FixResult.RETURNED -> Badge("고칠 것 있음", "warning") to "고칠 것이 있다고 보았습니다."
@@ -131,18 +141,18 @@ class TaskEvidence(
                     // 한 번 더 하거나, 그사이 자동 병합을 껐다.
                     else -> Badge("끝나지 않음", "warning") to "리뷰를 끝내지 못했습니다."
                 }
-                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
+                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to if (isOutside) "그사이 PR이 끝났거나 바뀌었거나, 밖에서 연 PR을 맡지 않기로 해 리뷰를 그만두었습니다." else "그사이 PR이 끝났거나 바뀌어 리뷰를 그만두었습니다."
                 null -> when {
                     current && task.status == TaskStatus.RUNNING -> Badge("리뷰 중", "running") to "리뷰하고 있습니다."
                     current && task.status == TaskStatus.QUEUED -> Badge("대기 중", "plain") to "리뷰할 차례를 기다립니다."
                     else -> Badge("끝나지 않음", "plain") to "리뷰를 끝내지 못했습니다."
                 }
             }
-            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && !stale && detail.end == null }?.reason?.let { "자동 병합: $it" }
+            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && old == null && detail.end == null }?.reason?.let { if (isOutside) it else "자동 병합: $it" }
             return EvidenceRow(
-                "review", "ADE의 리뷰", if (stale) Badge("지난 커밋", "warning") else badge,
-                if (stale) "앞의 커밋(${review.headCommit.take(COMMIT_LENGTH)})을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다." else summary,
-                listOfNotNull("그때는 $summary".takeIf { stale }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${(review.cause as FixCause.MergeReview).reviewer}", handed, next),
+                "review", "ADE의 리뷰", if (old == null) badge else if (cause.isAgainst(task)) Badge("지난 커밋", "warning") else Badge("지난 기준 브랜치", "warning"),
+                old ?: summary,
+                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", handed, next),
                 report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
             )
         }
@@ -279,6 +289,7 @@ class ChecksDetail(
             return when {
                 verification.skip == CheckSkip.NONE_CONFIGURED -> detail(NOT_RUN, "프로젝트에 검증 명령이 없어 하나도 실행하지 않았습니다. $changed")
                 verification.skip == CheckSkip.NO_MATCH -> detail(NOT_RUN, "바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 없어 하나도 실행하지 않았습니다.")
+                verification.skip == CheckSkip.OUTSIDE -> detail(Badge("실행 안 함", "plain"), "밖에서 연 PR이라 이 서버에서 코드를 실행하지 않습니다. 테스트는 GitHub의 CI가 합니다.")
                 verification.skip == CheckSkip.NO_CHANGES -> detail(Badge("실행 안 함", "plain"), "바뀐 파일이 없어 실행한 검증이 없습니다.")
                 count(CheckOutcome.FAILED) > 0 -> detail(Badge("실패", "critical"), "검증 ${checks.size}개 가운데 하나가 실패했습니다.$left $changed", ran = true)
                 count(CheckOutcome.NOT_RUN) > 0 -> detail(Badge("끝나지 않음", "warning"), "검증 ${checks.size}개를 끝까지 실행하지 못했습니다.$left $changed", ran = passed.isNotEmpty())

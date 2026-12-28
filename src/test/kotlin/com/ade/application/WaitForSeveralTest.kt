@@ -217,11 +217,14 @@ class WaitForSeveralTest(
     }
 
     @Test
-    @DisplayName("여럿 가운데 하나라도 없는 작업이거나 같은 일이면 접수하지 않는다. 같은 것을 두 번 적은 것은 한 번 적은 것이다")
+    @DisplayName("여럿 가운데 하나라도 없는 작업이거나 같은 일이거나 밖에서 연 PR이면 접수하지 않는다. 같은 것을 두 번 적은 것은 한 번 적은 것이다")
     fun rejectsAnyWrong() {
         val a: TaskId = submit(1)
         assertThrows(PriorTaskRejectedException::class.java) { submit(2, listOf(a, TaskId("tsk_none"))) }
-        assertThrows(PriorTaskRejectedException::class.java) { submit(1, listOf(submit(5), a)) }
+        val outside: TaskId = submit(5)
+        assertThrows(PriorTaskRejectedException::class.java) { submit(1, listOf(outside, a)) }
+        jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(outside.value).update()
+        assertThrows(PriorTaskRejectedException::class.java) { submit(2, listOf(a, outside)) }
         assertEquals(2, jdbcClient.sql("select count(*) from task").query(Int::class.java).single())
         assertEquals(0, jdbcClient.sql("select count(*) from task_prior").query(Int::class.java).single())
 

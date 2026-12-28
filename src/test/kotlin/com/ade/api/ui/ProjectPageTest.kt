@@ -1020,7 +1020,7 @@ class ProjectPageTest(
         val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
-            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/off" to "",
+            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {
@@ -1164,6 +1164,44 @@ class ProjectPageTest(
         assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
         assertFalse("직접 봐 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 스스로 병합했습니다." in client.get("/ui/tasks/$merged").text)
+    }
+
+    @Test
+    @DisplayName("밖에서 연 PR을 맡을지 자동 병합 화면에서 정한다. 그 PR의 작업은 누구 차례인지와 판정을 말하고, 이슈나 ADE의 검증은 말하지 않는다")
+    fun reviewsOutsidePullRequests() {
+        val project: Project = projects.create(viewer)
+        val url = "/ui/projects/${project.id.value}/auto-merge"
+        registerAgent.execute(testAgent(resource = "claude-main"))
+        fake.taskAgents = listOf("kotlin-backend")
+        assertTrue("사람이나 다른 AI가 연 PR은 읽지 않습니다." in client.get(url).text)
+        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "REVIEW").location())
+        val on: Page = client.get(url)
+        assertTrue("사람이나 다른 AI가 연 PR을 merge-reviewer 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다." in on.text && "꺼져 있습니다." in on.text, on.text)
+        assertEquals("REVIEW", PageForm(on, "outside-save").fields["outside"])
+
+        val task: String = projects.insertTask(project, "PR_OPENED", issue = 12).also { pullRequest(it, 12, "OPEN") }
+        jdbcClient.sql("update task set kind = 'REVIEW', agent_name = null where id = ?").param(task).update()
+        fun judge(status: String, reason: String) = jdbcClient.sql("replace into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', utc_timestamp(6), ?, 0, utc_timestamp(6))").params(task, status, reason).update()
+        fun show(): Page = client.get("/ui/tasks/$task")
+        judge("RETURNED", "고칠 것이 있다고 판정했습니다.")
+        assertTrue("PR을 올린 쪽을 기다립니다" in show().text && "고칠 것이 있다고 판정했습니다." in show().text, show().text)
+        judge("WAITING", "CI가 끝나기를 기다립니다.")
+        assertTrue("PR을 리뷰할 때를 기다립니다" in show().text, show().text)
+        judge("HELD", "사람이 정해야 한다고 판정했습니다.")
+        val held: Page = show()
+        assertTrue("내 차례" in held.text && "이 PR을 어떻게 할지 정해 주세요" in held.text && "밖에서 연 PR" in held.text && "없음. 이 PR을 리뷰만 합니다." in held.text, held.text)
+        assertFalse("id=\"issue\"" in held.html || "ADE의 검증" in held.text || "에이전트의 보고" in held.text, held.text)
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, head_commit, kind, reviewer, base_branch, created_at, result, finished_at, report) values (?, 1, 'c', 'MERGE_REVIEW', 'merge-reviewer', 'old', utc_timestamp(6), 'APPROVED', utc_timestamp(6), '좋다')").param(task).update()
+        assertTrue("지난 기준 브랜치" in show().text && "기준 브랜치가 바뀌기 전에 old에 견준 리뷰입니다." in show().text, show().text)
+        val pulls: Page = client.get("/ui/projects/${project.id.value}/pulls")
+        assertTrue("사람이 정해야 한다고 판정했습니다." in pulls.text, pulls.text)
+        assertTrue("#12 밖에서 연 PR 사람이 정해야 한다고 판정했습니다." in client.get("/ui/inbox").text, client.get("/ui/inbox").text)
+        assertTrue("밖에서 연 PR" in client.get(url).text && "$task-pr" in client.get(url).html, client.get(url).text)
+
+        // 맡지 않기로 하면 할 일이 아니다.
+        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "OFF").location())
+        assertTrue("이 프로젝트에서는 밖에서 연 PR을 맡지 않습니다" in show().text, show().text)
+        assertFalse("$task-pr" in client.get(url).html)
     }
 
     @Test
