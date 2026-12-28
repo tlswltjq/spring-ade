@@ -173,14 +173,7 @@ class RealServer(private val root: Path) : AutoCloseable {
     }
 
     // agent가 도는 container의 수.
-    fun runningAgents(): Int = containers().count {
-        try {
-            "claude" in docker.run(root, "top", it)
-        } catch (e: IllegalStateException) {
-            // 목록을 읽은 뒤에 끝났거나 아직 뜨지 않았다.
-            false
-        }
-    }
+    fun runningAgents(): Int = containers().count { "claude" in docker.run(root, "top", it) }
 
     fun containers(): List<String> {
         val serverId: Path = ade.resolve("server-id")
