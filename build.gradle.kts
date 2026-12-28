@@ -11,7 +11,8 @@ plugins {
 }
 
 group = "com.ade"
-version = "0.0.1-SNAPSHOT"
+// release의 앞자리. 끝자리는 deploy/release.sh가 release마다 올린다. 크게 바뀌었을 때만 "0.2"처럼 고친다.
+version = "0.1"
 
 // Hibernate는 지연 로딩을 위해 엔티티를 상속한 프록시를 만든다. Kotlin 클래스는 기본이 final이라 열어 준다.
 allOpen {

@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 40
     env:
       ADE_REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}
+      # release 대신 이 PR의 것을 설치한다. release로 올리는 것은 install-test.sh가 확인한다.
       ADE_REF: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,10 +41,6 @@ jobs:
         run: curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/deploy/install.sh" | sudo -E bash
       - name: 설치한 서버 확인
         run: sudo bash deploy/install-test.sh --overwrite
-      - name: 다시 설치하면 새 버전으로 올린다
-        run: |
-          sudo ade update
-          curl -fsS localhost:8080/actuator/health
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: ${{ !cancelled() }}
         with:

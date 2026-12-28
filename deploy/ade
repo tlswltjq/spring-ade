@@ -23,12 +23,12 @@ usage() {
     cat <<'EOF'
 sudo ade setup     저장소와 token을 묻고, 점검하고, 서버를 켠다
 sudo ade check     설정, Docker, GitHub 권한을 점검한다. 돈도 한도도 쓰지 않는다
-sudo ade status    서버와 자원의 상태
+sudo ade status    버전, 서버와 자원의 상태
 sudo ade ui        현황 화면을 이 창에서 연다. 화살표와 Enter로 움직이고 q로 나온다
 sudo ade logs      서버의 로그. Ctrl+C로 나온다
 sudo ade edit      설정(ade-local.yml)을 고친다. 고친 뒤에 restart를 한다
 sudo ade restart   서버를 다시 켠다. start와 stop도 있다
-sudo ade update    새 버전으로 올린다
+sudo ade update    최신 release로 올린다
 sudo ade rollback  새 버전에 문제가 있을 때, 올리기 전의 버전으로 돌아간다
 sudo ade backup    기록을 지금 백업한다. 한 시간마다 저절로도 한다
 sudo ade restore   마지막 백업으로 기록을 되돌린다. 뒤에 파일을 적으면 그 백업으로 한다
@@ -392,13 +392,26 @@ replace_records() {
     echo "기록을 되살렸습니다."
 }
 
+# 돌고 있는 버전의 commit. install.sh로 설치하기 전에는 없다.
+installed() { cat "$HOME_DIR/server.commit" 2> /dev/null || true; }
+# release면 v0.1.2다. 아니면 앞의 release 뒤로 몇 번째 commit인지가 붙거나(v0.1.2-3-g1b9b86b), commit만 나온다.
+version_of() { as_ade git describe --tags --match 'v*' --always "$1"; }
+
 update() {
+    local target current
     # 남겨 둔 버전과 되살리던 백업을 새것으로 바꾸게 된다.
     no_rollback_left
     no_restore_left
+    target=$(bash deploy/install.sh choose)
+    current=$(installed)
+    # 서버가 꺼졌거나 image가 지워졌으면 같은 버전이라도 다시 설치한다.
+    if [[ $target == "$current" && $target == "$(as_ade git rev-parse HEAD)" ]] && healthy \
+        && docker image inspect ade-agent ade-proxy > /dev/null 2>&1; then
+        echo "이미 최신 버전입니다: $(version_of "$target")"
+        return
+    fi
+    echo "올립니다: ${current:+$(version_of "$current")에서 }$(version_of "$target")"
     confirm_interrupt
-    as_ade git pull --ff-only
-    # 방금 받은 새 script로 설치한다.
     exec bash deploy/install.sh
 }
 
@@ -464,7 +477,7 @@ rollback() {
     { [[ -f $PREVIOUS/server.jar ]] && docker image inspect ade-agent:previous ade-proxy:previous > /dev/null 2>&1; } \
         || fail "올리기 전의 image나 jar가 지워져 돌아갈 수 없습니다. 고친 버전이 나오면 sudo ade update로 올립니다."
     wait_db
-    echo "올리기 전의 버전으로 돌아갑니다: $(as_ade git log -1 --format='%cs %s' "$commit")"
+    echo "올리기 전의 버전으로 돌아갑니다: $(version_of "$commit") $(as_ade git log -1 --format='(%cs %s)' "$commit")"
     if schema_changed "$commit"; then
         records=$(find "$PREVIOUS" -name 'ade-*Z.sql.gz')
         { [[ -n $records ]] && is_complete "$records"; } || fail "새 버전이 DB의 모양을 바꿨는데, 올리기 전의 기록을 백업한 것이 없어 돌아갈 수 없습니다."
@@ -504,6 +517,9 @@ rollback() {
 }
 
 status() {
+    local current
+    current=$(installed)
+    [[ -z $current ]] || printf '버전: %s\n' "$(version_of "$current")"
     printf '서버: %s\n' "$(systemctl is-active ade || true)"
     df -h --output=avail "$HOME_DIR" | awk 'NR == 2 { print "남은 디스크: " $1 }'
     # 서버가 새 작업을 멈추기 전에 알린다.
