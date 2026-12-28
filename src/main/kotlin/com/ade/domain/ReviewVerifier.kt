@@ -19,6 +19,7 @@ class ReviewVerifier(
     private val fixGuard: FixGuard,
     private val pullRequestRepository: PullRequestRepository,
     private val taskChecks: TaskChecks,
+    private val checkProgressRecorder: CheckProgressRecorder,
     private val workspaceManager: WorkspaceManager,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val outageWaiter: OutageWaiter,
@@ -48,6 +49,8 @@ class ReviewVerifier(
             rethrowIfInterrupted(e)
             saveAfterFailure(claimed, recordOf(changedFiles, runs, done), e)
             throw if (e is DownloadUnavailableException) TaskPreparationException(e.message.orEmpty(), cause = e) else e
+        } finally {
+            checkProgressRecorder.clear(claimed.attempt)
         }
         save(claimed, recordOf(changedFiles, runs, done))
         if (!claimed.cancel.isReceived) startOver(claimed, fix)
@@ -56,8 +59,9 @@ class ReviewVerifier(
 
     // 실행한 것을 done에 더한다. 하나라도 통과하지 못했거나 취소를 받으면 멈춘다.
     private fun runAll(claimed: ClaimedTask, repository: TargetRepository, runs: List<CheckRun>, done: MutableList<ReviewCheck>) {
-        for (run: CheckRun in runs) {
+        for ((index: Int, run: CheckRun) in runs.withIndex()) {
             if (claimed.cancel.isReceived) return
+            checkProgressRecorder.start(claimed.attempt, runs, index)
             val result: CheckResult? = try {
                 taskChecks.run(claimed, repository, run, NEXT_REVIEW)
             } catch (e: DownloadUnavailableException) {

@@ -33,6 +33,7 @@
         <ul th:unless="${task.waits.isEmpty()}"><li th:each="wait : ${task.waits}" th:text="${wait}">차례를 기다립니다.</li></ul>
         <p th:each="reason : ${task.now.reasons}" th:text="${reason}">직접 봐 주세요: 바뀐 줄이 많습니다.</p>
         <p id="activity" class="activity" th:if="${task.activity != null}">마지막으로 한 일: <th:block th:replace="~{ui/activity :: text(${task.activity})}"></th:block></p>
+        <p id="check" th:if="${task.check != null}"><th:block th:replace="~{ui/check :: text(${task.check})}"></th:block></p>
         <p th:if="${task.now.next != null}" th:text="${task.now.next}">지금 할 일은 없습니다.</p>
         <p class="go" th:if="${task.now.prior != null}"><a id="stopped-by" class="button" th:href="@{/ui/tasks/{id}(id=${task.now.prior})}">작업 보기</a></p>
         <div class="go actions" th:if="${task.compareHref != null or task.now.review != null}">

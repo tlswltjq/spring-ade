@@ -13,6 +13,7 @@
       <th:block th:if="${page.plan.result != null}">
         <p><span class="badge" id="verification-state" th:classappend="|tone-${page.plan.result.badge.tone}|" th:text="${page.plan.result.badge.label}">실행 중</span>
           <span class="muted"><time th:title="${page.plan.result.requested.full}" th:text="${page.plan.result.requested.text}">방금</time><span th:if="${page.plan.result.took != null}" th:text="|, ${page.plan.result.took}|">, 3분</span><th:block th:if="${page.plan.result.commit != null}">, <a id="commit" th:href="${page.plan.result.commitHref}" target="_blank" rel="noreferrer"><code th:text="${page.plan.result.commit}">abc1234</code></a></th:block></span></p>
+        <p id="check" th:if="${page.plan.result.check != null}"><th:block th:replace="~{ui/check :: text(${page.plan.result.check})}"></th:block></p>
         <p id="verification-next" th:if="${page.plan.next != null}" th:text="${page.plan.next}">통과하면 바로 일하기 시작합니다.</p>
         <pre id="verification-reason" th:if="${page.plan.result.reason != null}" th:text="${page.plan.result.reason}">이유</pre>
       </th:block>

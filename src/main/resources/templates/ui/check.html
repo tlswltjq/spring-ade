@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<!-- 서버가 지금 실행하는 검증. 설정, 작업, 목표의 화면이 쓴다. check는 CheckLine이다. -->
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<th:block th:fragment="text(check)"><!--/*@thymesVar id="check" type="com.ade.api.ui.CheckLine"*/--><span th:text="|검증 ${check.total}개 중 ${check.number}번째 |">검증 11개 중 8번째 </span><time class="muted" th:title="${check.started.full}" th:text="|(${check.started.text} 시작)|">(1분 전 시작)</time><th:block th:if="${check.directory != null}"> <code th:text="${check.directory}">order</code></th:block></th:block>
+</body>
+</html>

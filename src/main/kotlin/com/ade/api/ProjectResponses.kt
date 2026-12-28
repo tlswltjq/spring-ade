@@ -140,10 +140,12 @@ class VerificationResponse(
     val createdAt: Instant,
     val startedAt: Instant?,
     val endedAt: Instant?,
+    // 지금 실행하는 검증. 실행 중이 아니면 null이다.
+    val check: CheckProgressResponse?,
 ) {
     companion object {
         fun from(verification: ProjectVerification) = with(verification) {
-            VerificationResponse(id.value, revisionId.value, status.name, activateBy != null, baseCommit, imageDigest, reason, createdAt, startedAt, endedAt)
+            VerificationResponse(id.value, revisionId.value, status.name, activateBy != null, baseCommit, imageDigest, reason, createdAt, startedAt, endedAt, progress?.let { CheckProgressResponse.from(it) })
         }
     }
 }

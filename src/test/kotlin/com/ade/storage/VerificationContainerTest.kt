@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.domain.Check
+import com.ade.domain.CheckProgressRecorder
 import com.ade.domain.ClaimedVerification
 import com.ade.domain.GitHubRepository
 import com.ade.domain.LocalProjectCatalog
@@ -21,6 +22,7 @@ import com.ade.domain.WorkspaceRoot
 import com.ade.testContainerSettings
 import com.ade.testRuntime
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -37,6 +39,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 
 // 프로젝트의 설정을 실제 container에서 확인한다. GitHub 대신 임시 폴더의 git 저장소를 쓴다.
 @Tag("container")
@@ -56,6 +60,8 @@ class VerificationContainerTest(
         GitVerificationWorkspaces(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), root, token = "github-secret"), root),
         containers,
         ContainerCheckRunner(containers, ResourceCredentials(mapOf("a" to "agent-secret"))),
+        // DB가 없다. 어디까지 갔는지 적지 못해도 검증은 그대로 한다.
+        CheckProgressRecorder(CheckProgressRepository(JdbcClient.create(DriverManagerDataSource("jdbc:none"))), Clock.systemUTC()),
     )
 
     @AfterEach

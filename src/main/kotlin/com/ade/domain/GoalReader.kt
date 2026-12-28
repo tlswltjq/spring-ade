@@ -89,6 +89,8 @@ class GoalDetail(
     val hold: ProjectHold?,
     // 지금 도는 agent가 마지막으로 한 일.
     val activities: Map<TaskId, AttemptActivity>,
+    // 서버가 지금 실행하는 검증.
+    val checks: Map<TaskId, CheckProgress>,
 )
 
 class GoalView(

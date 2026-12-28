@@ -34,7 +34,7 @@ class TaskDetailPageTest(
     @BeforeEach
     @AfterEach
     fun clean() {
-        listOf("attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title")
+        listOf("check_progress", "attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task", "issue_title")
             .forEach { jdbcClient.sql("delete from $it").update() }
         registerAgent.execute(testAgent(resource = "claude-main"))
     }
@@ -122,6 +122,25 @@ class TaskDetailPageTest(
         jdbcClient.sql("update task_attempt set usage_complete = null where id = 'att_2'").update()
         attempt("att_3", 3, "RUNNING")
         assertEquals("토큰 1,000 , 예상 $1.50 실행 중인 것은 끝난 뒤에 더합니다. 다 세지 못해 실제로는 더 썼을 수 있습니다.", client.get("/ui/tasks/tsk_1").line("토큰 1"))
+    }
+
+    @Test
+    @DisplayName("서버가 검증하는 동안 몇 번째 폴더를 언제부터 실행하는지 보여 준다. 저장소 전체면 폴더를 적지 않고, 끝난 작업에는 없다")
+    fun showsCheck() {
+        insert("tsk_1", 1, "RUNNING")
+        attempt("att_1", 1, "SUCCEEDED")
+        assertFalse("개 중" in client.get("/ui/tasks/tsk_1").text)
+
+        jdbcClient.sql("insert into check_progress values ('att_1', 8, 11, 'order<b>', utc_timestamp(6) - interval 190 second)").update()
+        val page: Page = client.get("/ui/tasks/tsk_1")
+        assertEquals("검증 11개 중 8번째 (3분 전 시작) order<b>", page.line("검증 11개"))
+        assertFalse("order<b>" in page.html)
+
+        jdbcClient.sql("update check_progress set directory = '.', number = 1, total = 1").update()
+        assertEquals("검증 1개 중 1번째 (3분 전 시작)", client.get("/ui/tasks/tsk_1").line("검증 1개"))
+
+        jdbcClient.sql("update task set status = 'FAILED'").update()
+        assertFalse("개 중" in client.get("/ui/tasks/tsk_1").text)
     }
 
     @Test

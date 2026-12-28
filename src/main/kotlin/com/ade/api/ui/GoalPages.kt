@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.AttemptActivity
+import com.ade.domain.CheckProgress
 import com.ade.domain.GitHubSite
 import com.ade.domain.Goal
 import com.ade.domain.GoalBoard
@@ -20,6 +21,7 @@ import com.ade.domain.InquiryStatus
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectOverview
 import com.ade.domain.PullRequestState
+import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskStatus
 import com.ade.domain.TaskWait
@@ -169,7 +171,10 @@ class GoalPage(
                 started = times.moment(createdAt),
                 results = endedAt?.let { GoalOutcomeFacts.of(view, times.took(createdAt, it)) },
                 requirements = requirements.mapIndexed { index, text -> GoalRequirementRow.of(text, findings[index + 1]) },
-                issues = view.issues.map { GoalIssueRow.of(it, view, it.task?.let { task -> detail.waits[task.task.id] }, it.task?.let { task -> detail.activities[task.task.id] }, site, times) },
+                issues = view.issues.map { issue ->
+                    val task: TaskId? = issue.task?.task?.id
+                    GoalIssueRow.of(issue, view, detail.waits[task], detail.activities[task], detail.checks[task], site, times)
+                },
                 rounds = view.rounds.reversed().map { GoalRoundRow.of(it, view, times) },
             )
         }
@@ -260,10 +265,12 @@ class GoalIssueRow(
     val reasons: List<String>,
     // 이 이슈를 맡은 agent가 돌고 있으면 마지막으로 한 일.
     val activity: ActivityLine?,
+    // 서버가 이 이슈의 결과를 검증하고 있으면 지금 실행하는 것.
+    val check: CheckLine?,
     val pullRequest: PullRequestLink?,
 ) {
     companion object {
-        fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, activity: AttemptActivity?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
+        fun of(view: GoalIssueView, goal: GoalView, wait: TaskWait?, activity: AttemptActivity?, check: CheckProgress?, site: GitHubSite, times: Times): GoalIssueRow = with(view.progress) {
             val repository: String = goal.project.repository.name
             val issueHref: String? = issue.issue.number?.let { site.issue(repository, it) }
             val priors: List<GoalIssueView> = if (state == GoalIssueState.DONE) emptyList() else goal.issues.filter { it.progress.issue.number in issue.after && it.progress.state != GoalIssueState.DONE }
@@ -279,6 +286,7 @@ class GoalIssueRow(
                 // 앞의 이슈를 기다리는 것은 after에 있다. 끝난 Goal에서는 다시 하지 않으므로 기다리는 이유가 뜻이 없다.
                 reasons = listOfNotNull(reason?.replace("`", "")).ifEmpty { if (wait == null || wait.after.isNotEmpty() || goal.goal.status.isEnded) emptyList() else waitsOf(wait, times) },
                 activity = activity?.let { ActivityLine.of(it, times, MAX_TARGET) },
+                check = check?.let { CheckLine.of(it, times) },
                 pullRequest = view.task?.pullRequest?.let { PullRequestLink.of(it, repository, site) },
             )
         }

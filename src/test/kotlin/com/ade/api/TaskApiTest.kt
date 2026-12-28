@@ -48,7 +48,7 @@ class TaskApiTest(
 
     @BeforeEach
     fun clean() {
-        listOf("attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("check_progress", "attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
         listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
     }
 
@@ -107,6 +107,10 @@ class TaskApiTest(
         assertTrue(detail.get("activity").isNull)
         jdbcClient.sql("insert into attempt_activity values ('att_1', 'READ', 'a.kt', 9, '2026-01-01 00:00:20'), ('att_2', 'COMMAND', './gradlew test', 3, '2026-01-01 00:01:30')").update()
         assertEquals(json.readTree("""{"kind":"COMMAND","target":"./gradlew test","count":3,"at":"2026-01-01T00:01:30Z"}"""), json.readTree(get("/tasks/$id").body()).get("activity"))
+        assertTrue(detail.get("check").isNull)
+        jdbcClient.sql("update task set status = 'RUNNING'").update()
+        jdbcClient.sql("insert into check_progress values ('att_2', 3, 7, 'order', '2026-01-01 00:03:00')").update()
+        assertEquals(json.readTree("""{"number":3,"total":7,"directory":"order","startedAt":"2026-01-01T00:03:00Z"}"""), json.readTree(get("/tasks/$id").body()).get("check"))
         val attempts: JsonNode = detail.get("attempts")
 
         assertEquals(
@@ -567,6 +571,7 @@ class TaskApiTest(
         putNull("autoMerge")
         putArray("inquiries")
         putNull("activity")
+        putNull("check")
     }
 
     private fun get(path: String): HttpResponse<String> = http.send(

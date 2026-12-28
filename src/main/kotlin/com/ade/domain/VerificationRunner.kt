@@ -15,6 +15,7 @@ class VerificationRunner(
     private val verificationWorkspaces: VerificationWorkspaces,
     private val agentContainers: AgentContainers,
     private val checkRunner: CheckRunner,
+    private val checkProgressRecorder: CheckProgressRecorder,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -32,6 +33,7 @@ class VerificationRunner(
             log.warn("설정을 확인하지 못했다: verification={}", claimed.id.value, e)
             VerificationResult(passed = false, baseCommit, imageDigest = null, reasonOf(e))
         } finally {
+            checkProgressRecorder.clear(claimed)
             clean(claimed.id, repository)
         }
         return if (claimed.cancel.isReceived) null else result
@@ -47,8 +49,10 @@ class VerificationRunner(
 
     private fun runChecks(claimed: ClaimedVerification, prepared: VerificationWorkspace): VerificationResult {
         var imageDigest: String? = null
-        for (run: CheckRun in claimed.revision.settings.checks.flatMap { it.allRuns() }) {
+        val runs: List<CheckRun> = claimed.revision.settings.checks.flatMap { it.allRuns() }
+        for ((index: Int, run: CheckRun) in runs.withIndex()) {
             if (claimed.cancel.isReceived) break
+            checkProgressRecorder.start(claimed, runs, index)
             val result: CheckResult? = checkRunner.run(claimed, prepared.workspace, claimed.revision.runtime, run, claimed.cancel)
             imageDigest = result?.image?.substringAfterLast('@') ?: imageDigest
             log.info("설정 확인: verification={} {}에서 {} -> {}", claimed.id.value, run.directory, run.command, if (result?.passed == true) "통과" else result?.reason ?: "폴더 없음")
