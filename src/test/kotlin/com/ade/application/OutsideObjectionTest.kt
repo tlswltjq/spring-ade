@@ -338,6 +338,34 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("답한 직후 규칙을 더했다가 빼도, 번호를 적었든 아니든 고친 적 없는 댓글을 고쳤다고 하지 않는다")
+    fun keepsUnnumberedAnswer() {
+        listOf("/ade QQ 1", "/ade 1").forEach { body ->
+            clean()
+            forget()
+            val project: Project = turnOn()
+            pullRequests.files = { listOf(file("services/payment/Payment.kt")) }
+            val task: TaskId = open(12)
+            track()
+            baseCi(CiStatus.RUNNING)
+            post(body.replace("QQ", question().label))
+            track()
+            saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 1))
+            track(2)
+            assertEquals("ANSWERED OPEN", rows("select status from inquiry order by id").joinToString(" "), body)
+            saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 300))
+            track(2)
+            baseCi(CiStatus.PASSED)
+            track(2)
+            assertTrue(comments.written.none { "고쳤거나 지웠습니다" in it }, "$body: ${comments.written.last()}")
+            // 규칙을 더했을 때 물은 것이 남아 있다. 그 답을 기다린다.
+            post("/ade ${question().label} 1")
+            track(2)
+            assertEquals("MERGED null 2", "${state(task)} ${rows("select id from inquiry").size}", body)
+        }
+    }
+
+    @Test
     @DisplayName("PR을 올린 bot이 답한 뒤에 하는 말은 지나치지만, /ade로 시킨 것은 보고 다시 리뷰한다")
     fun hearsBotRequest() {
         val read: (Int) -> PullRequestSnapshot = pullRequests.read
@@ -604,19 +632,89 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     }
 
     @Test
-    @DisplayName("결정권자가 2번이라고 쓴 것을 서버가 읽기 전에 다른 사람이 화면에서 1번을 눌렀으면 다시 묻는다")
-    fun hearsOvertakenAnswer() {
-        val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
-        hold()
+    @DisplayName("결정권자의 거절을 받지 못한 채로 다른 사람이 화면에서 1번을 눌렀으면, 어떻게 썼든 그 말을 알리고 다시 묻는다. 듣고 다시 누른 1번은 따른다")
+    fun hearsOvertakenRefusal() {
+        listOf("/ade QQ 2" to false, "/ade QQ 2 환불이 두 번 나갑니다" to false, "/ade 2 환불이 두 번 나갑니다" to false, "/ade 2 환불이 두 번 나갑니다" to true, "/ade Q99999 2" to true, "/ade 병합하지 마세요" to false).forEach { (body, isRefused) ->
+            clean()
+            forget()
+            chooseOutsideReview.execute(viewer, turnOn().id, OutsideReview.MERGE, "lead-dev")
+            hold()
+            val task: TaskId = open(12)
+            track()
+            val asked: InquiryId = question()
+            post(body.replace("QQ", asked.label), login = "lead-dev", association = "COLLABORATOR", id = 55)
+            // 서버가 읽고 받지 않는다고 알렸다.
+            if (isRefused) track()
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            track(2)
+            assertTrue(state(task).startsWith("HELD lead-dev가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), "$body: ${state(task)}")
+            assertTrue("lead-dev가 앞에서 쓴 답(" in comments.written.last(), "$body: ${comments.written.last()}")
+            answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+            track(2)
+            assertEquals("MERGED null 2", "${state(task)} ${rows("select id from inquiry").size}", body)
+        }
+    }
+
+    @Test
+    @DisplayName("글로 답한 뒤 리뷰가 시작되기 전에 2번으로 바꾸면 한 번만 다시 묻는다. 물은 것을 거두고 리뷰하지 않는다")
+    fun waitsForLastWord() {
+        listOf(false, true).forEach { edits ->
+            clean()
+            forget()
+            turnOn()
+            hold()
+            val task: TaskId = open(12)
+            track()
+            val asked: InquiryId = question()
+            say("/ade 확인했습니다", login = AUTHOR, association = "NONE")
+            track(2)
+            post("/ade ${asked.label} 환불만 확인해 주세요")
+            track()
+            if (edits) rewrite("/ade ${asked.label} 2") else post("/ade ${asked.label} 2")
+            pass()
+            runNextTask.execute()
+            repeat(3) {
+                track()
+                change(12) { it }
+            }
+            assertEquals("HELD PR_OPENED 2", "${state(task).substringBefore(' ')} ${rows("select status from task").single()} ${rows("select id from inquiry").size}")
+            post("/ade ${question().label} 2")
+            track(2)
+            assertEquals("RETURNED PR_OPENED 2", "${state(task).substringBefore(' ')} ${rows("select status from task").single()} ${rows("select id from inquiry").size}")
+        }
+    }
+
+    @Test
+    @DisplayName("다섯 번 리뷰한 PR이어도 글로 답한 것은 리뷰어가 읽는다. 쓸 금액이 없어 읽지 못하면 그 말을 질문에 적는다")
+    fun tellsUnreadWords() {
+        turnOn()
+        review("이중 결제가 난다.\nVERDICT: FIX")
         val task: TaskId = open(12)
         track()
-        val asked: InquiryId = question()
-        post("/ade ${asked.label} 2", login = "lead-dev", association = "COLLABORATOR", id = 55)
-        answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        repeat(5) {
+            say("/ade 지적이 틀렸습니다 $it", login = AUTHOR, association = "NONE")
+            if (it < 4) runReview() else track(2)
+            track()
+        }
+        post("/ade ${question().label} 결제번호로 한 번만 하는지 봐 주세요")
+        say("/ade 봐 주셔서 감사합니다", login = AUTHOR, association = "NONE")
         track(2)
-        assertTrue(state(task).startsWith("HELD lead-dev가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), state(task))
-        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals("QUEUED", rows("select status from task").single())
+        baseMerges.merged += commit(12, 2)
+        push(12, 2)
+        workspaceManager.onRemake = { throw FixDroppedException("PR이 바뀌었다") }
+        runNextTask.execute()
+        workspaceManager.onRemake = {}
+        runReview()
+        assertTrue("결제번호로 한 번만 하는지" in prompts.last(), prompts.last())
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        post("/ade ${question().label} 환불이 두 번 나갑니다")
+        jdbcClient.sql("insert into task_attempt_usage (attempt_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) select id, 'm', 1, 1, 1, 1, 9000 from task_attempt").update()
+        submitIssueRequests.execute()
+        push(12, 3)
+        track(2)
+        assertTrue("글로 한 답(환불이 두 번 나갑니다)은 아직 리뷰어가 읽지 않았습니다." in comments.written.last(), "${state(task)} ${comments.written.last()}")
     }
 
     // 리뷰어가 넘긴 PR에 답한 뒤 기준 branch의 CI를 기다린다.

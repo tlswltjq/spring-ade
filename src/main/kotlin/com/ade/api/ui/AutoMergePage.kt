@@ -49,6 +49,8 @@ class AutoMergePage(
     val methods: List<Choice>,
     // 설정으로 뺄 수 없는 것.
     val alwaysProtected: String,
+    // ADE가 스스로 병합하는데, 기본값에는 있고 이 규칙에는 없는 보호 경로. 없으면 null이다.
+    val missingPaths: String?,
 ) {
     companion object {
         // form이 없으면 저장한 규칙을 채운다.
@@ -90,6 +92,7 @@ class AutoMergePage(
                 reviewers = listOf(Choice("", "자동", shown.reviewer.isEmpty())) + (reviewers + shown.reviewer).filter { it.isNotEmpty() }.distinct().map { Choice(it, it, it == shown.reviewer) },
                 methods = MergeMethod.entries.map { Choice(it.name, labelOf(it), it.name == shown.method) },
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
+                missingPaths = policy.missingPaths.takeIf { it.isNotEmpty() && (policy.enabled || policy.outside == OutsideReview.MERGE) }?.joinToString(),
             )
         }
 

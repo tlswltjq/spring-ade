@@ -44,7 +44,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("보안 검토가 끝날 때까지" in prompts.last().substringBefore("# PR #12"), prompts.last())
         track(2)
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -62,7 +62,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("병합하지 않는다" in prompts.last(), prompts.last())
         track(2)
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -158,7 +158,7 @@ class OutsideDecisionTest(
         track()
         ciRuns.status = { CiStatus.PASSED }
         track(2)
-        assertEquals("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
+        assertEquals("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다. ${me}가 앞에서 쓴 답(잠깐 멈춰 주세요. 배포 중입니다.)을 받지 못했습니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         post("/ade ${question().label} 1")
         track(2)

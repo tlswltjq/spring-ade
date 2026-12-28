@@ -19,6 +19,9 @@ class OutsideReviews(
     val last: TaskFix? = tried.lastOrNull()
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
 
+    // 리뷰어가 끝까지 읽은 마지막 리뷰. 다른 변경을 읽은 것도 든다.
+    val lastRead: TaskFix? = all.lastOrNull { it.result != null && (!it.isReviewUnfinished || it.isReviewUngraded) }
+
     // 리뷰어가 사람에게 넘긴 것. 고칠 것과 함께 높은 등급을 매긴 것도 든다. 올린 쪽이 고치지 않고 다시 시켜 낮은 등급을 받을 수 있다.
     val held: List<TaskFix> = tried.filter { it.isReviewHeld || (it.result == FixResult.RETURNED && it.grade?.needsPerson == true) }
 

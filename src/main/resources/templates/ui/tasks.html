@@ -64,7 +64,7 @@
             <span class="badge small" th:if="${task.pullRequest.base != null}" th:classappend="|tone-${task.pullRequest.base.tone}|" th:text="${task.pullRequest.base.label}">기준 CI 통과</span>
           </th:block>
         </td>
-        <td class="agent" th:text="${task.agent ?: '기본 에이전트'}">backend</td>
+        <td class="agent" th:text="${task.agent}">backend</td>
         <td class="when"><time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
       </tr>
       </tbody>

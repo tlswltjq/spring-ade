@@ -37,7 +37,8 @@ class VerdictWriter(
             "PR #${candidate.number}을 지금 코드로 병합할까요?",
             (listOf(known) + written.zip(titles) { review, title -> "$title\n\n${shorten(review.report.orEmpty(), room.coerceAtLeast(REPORT_MARGIN))}" }).joinToString("\n\n"),
             listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
-            reason = "1번이면 병합합니다. 기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. 2번이면 새 커밋을 기다립니다. " +
+            // CI가 없으면 합쳐 보아도 확인할 것이 없어 바로 병합한다.
+            reason = "1번이면 병합합니다. ${if (candidate.pullRequest.ciStatus == null) "" else "기준 브랜치가 앞서 있으면 합치고 CI를 다시 확인한 뒤에 합니다. "}2번이면 새 커밋을 기다립니다. " +
                 "글로 답하면 그 말을 리뷰어에게 넘겨 다시 리뷰하고, 사람이 정할 것이 남아 있으면 또 묻습니다. 새 커밋이 올라오면 1번과 2번은 쓰지 않고 새로 봅니다.",
         )
     }

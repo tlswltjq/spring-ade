@@ -46,7 +46,7 @@ class OutsidePullRequestMerger(
         val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
         val open: Inquiry? = question?.takeIf { it.isOpen && !asking.isNew && it.decider.equals(decider, ignoreCase = true) }
         val isAsked: Boolean = open != null && (last?.policyVersion == policy.version || (open.told.containsAll(problems.flatMap { it.keys }) && (asking.reason == null || open.content.background?.startsWith(asking.reason) == true)))
-        val told: Set<String> = problems.flatMap { it.keys }.toSet() + (asking.held + asking.shown).map { it.reviewKey } + listOfNotNull(FINAL.takeIf { asking.isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
+        val told: Set<String> = problems.flatMap { it.keys }.toSet() + (asking.held + asking.shown).map { it.reviewKey } + asking.refusals.map { it.key } + listOfNotNull(FINAL.takeIf { asking.isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
         OutsideStep(
             AutoMergeStatus.HELD, status, "question $change",
             question = if (isAsked) null else InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, reason, asking.shown, problems, asking.isFinal), decider = decider, told = told),
@@ -81,6 +81,8 @@ class OutsideAsking(
     val heldReason: String?,
     // 글까지 보일 리뷰. 리뷰하지 못했으면 비어 있다.
     val shown: List<TaskFix>,
+    // reason에 함께 적은, 답으로 받지 않은 말들.
+    val refusals: List<SentAnswer>,
     // held 가운데 열린 질문에 없는 것이 있다.
     val isNew: Boolean,
     // 다시 리뷰할 수 없다.

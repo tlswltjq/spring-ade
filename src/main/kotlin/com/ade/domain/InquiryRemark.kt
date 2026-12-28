@@ -29,7 +29,7 @@ sealed class InquiryRemark {
         // 답이 아니면 null이다.
         fun of(remark: Remark, inquiries: List<Inquiry>): InquiryRemark? {
             if (!remark.isRequest) return null
-            val text: String = QuotedMail.remove(remark.text)
+            val text: String = read(remark)
             // 번호 둘뿐이면 물은 적이 없는 곳에 써도 답이다. 다른 이슈의 질문에 답하려던 것이고, 시킬 말이 없다.
             if (inquiries.isEmpty()) return if (MISPLACED.matches(text)) NotHere(emptyList()) else null
             // 묻기 전에 쓴 글은 그 질문의 답이 아니다. 물은 때는 이 컴퓨터의 시계고 쓴 때는 GitHub의 시계라 조금 겹쳐 본다.
@@ -51,7 +51,13 @@ sealed class InquiryRemark {
         }
 
         // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
-        fun textOf(remark: Remark): String = QuotedMail.remove(remark.text).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
+        fun textOf(remark: Remark): String = read(remark).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
+
+        // 번호만 쓴 답이면 뒤에 붙은 서명을 뗀다. 두면 고른 것이 아니라 글로 읽는다. "---" 아래에 조건을 덧붙인 것일 수도 있어, 서명처럼 보이는 것만 뗀다. 글로 쓴 답은 그대로 둔다.
+        private fun read(remark: Remark): String {
+            val text: String = QuotedMail.remove(remark.text)
+            return SIGNATURE.replace(text, "").trimEnd().takeIf { CHOICE.matches(it) } ?: text
+        }
 
         // "Q12의 답은 2번"처럼 이어 적었으면 글 전체가 답이다.
         private fun textAfter(named: MatchResult, text: String): String {
@@ -81,6 +87,10 @@ sealed class InquiryRemark {
         // 번호 바로 뒤의 "."이나 ":"은 답에 넣지 않는다.
         private val NAMED = Regex("""^[Qq]([0-9]+)(?![0-9A-Za-z_])([.,:)])?""")
         private val NUMBER = Regex("([0-9]+)번?")
+        private val CHOICE = Regex("(?:[Qq][0-9]+[.,:)]?\\s+)?[0-9]+번?")
+
+        // AI가 대신 쓴 댓글에 붙는, 기울임꼴로만 쓴 줄.
+        private val SIGNATURE = Regex("""\n---[ \t]*(?:\r?\n[ \t]*(?:(?:_[^\n]+_|\*[^\n]+\*)[ \t]*)?)+$""")
         private val MISPLACED = Regex("[Qq][0-9]+[.,:)]?\\s+[0-9]+번?")
     }
 }
