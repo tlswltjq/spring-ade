@@ -26,6 +26,8 @@ class TaskRetrier(
         if (task.status != TaskStatus.FAILED && task.status != TaskStatus.CANCELED) throw TaskNotRetryableException()
         // 멈춰 둔 프로젝트면 기다리게 해 두고, 다시 시작하면 꺼낸다. 막힌 것은 받지 않는다.
         if (!projectGate.lockWritable(task.repository)) throw RepositoryNotAllowedException()
+        // 작업이 멈춘 뒤에 그 이슈에서 Goal을 시작했다. 같은 일을 둘이 하지 않게 한다.
+        if (task.kind == TaskKind.CHANGE && goalRepository.isGoal(task.repository, task.issueNumber)) throw GoalIssueException()
         // 접수한 뒤 설정에서 뺀 저장소일 수 있다.
         val repository: TargetRepository = projectCatalog.getFor(task)
         try {

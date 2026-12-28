@@ -20,7 +20,6 @@ class AnalysisSubmitter(
     // after는 분석의 저장과 한 트랜잭션에서 그 뒤에 할 일이다. 여기서 예외가 나면 분석도 저장하지 않는다. 진행 중이던 분석을 돌려줄 때도 부른다.
     // 전체를 한 트랜잭션으로 묶지 않는다. 저장이 유일 제약으로 실패한 뒤에 진행 중인 분석을 새로 읽어야 한다(TaskSubmitter와 같다).
     fun submit(repository: TargetRepository, issueNumber: Int, agentName: String, after: (AnalysisSubmission) -> Unit = {}): AnalysisSubmission {
-        if (goalRepository.isGoal(repository.ref, issueNumber)) throw GoalIssueException()
         // 겹쳤는데 읽을 때는 없을 수 있다(그 사이에 끝났다). 그때는 한 번 더 넣어 본다.
         repeat(2) {
             val analysis = Analysis(
@@ -37,8 +36,10 @@ class AnalysisSubmitter(
             try {
                 val submission = AnalysisSubmission(analysis, created = true)
                 transactionTemplate.executeWithoutResult {
+                    projectGate.lockSubmissions(repository.ref)
                     // 설정을 읽은 뒤에 멈추거나 막혔을 수 있다.
                     if (!projectGate.lockReady(repository.ref)) throw RepositoryNotAllowedException()
+                    if (goalRepository.isGoal(repository.ref, issueNumber)) throw GoalIssueException()
                     analysisRepository.append(analysis)
                     after(submission)
                 }

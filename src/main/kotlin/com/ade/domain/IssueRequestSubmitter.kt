@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.InquiryRepository
 import com.ade.storage.IssueRequestRepository
 import com.ade.storage.RestorationRepository
@@ -15,7 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 
 // 이슈에 "/ade"로 시작하는 댓글이 있으면 그 이슈를 작업으로, "/ade 분석"이면 분석으로 접수한다. "/ade #12 뒤에"로 시작하면 그 작업이 끝난 뒤에 시작하게 한다. 시킬 수 있는 사람(RequestPolicy)의 글만 본다.
 // 그 이슈에 맡긴 일이 이미 있으면(WorkOverlaps) 맡지 않고 알린다. 첫 줄이 "/ade 별도 작업"이면 그래도 맡는다.
-// Goal의 이슈에 쓴 것이면 진행 중인 Goal의 지시를 더하거나 멈춘다(GoalCommander).
+// "/ade 목표"면 그 이슈에서 Goal을 시작한다(GoalIssueStarter). Goal의 이슈에 쓴 것이면 진행 중인 Goal의 지시를 더하거나 멈춘다(GoalCommander).
 // 사람에게 물은 것의 답("/ade Q12 2")이면 답으로 받는다. PR의 댓글에서는 답만 보고, 고치라고 시킨 것은 ReviewFixStarter가 본다.
 @Component
 @ConditionalOnWorker
@@ -34,6 +35,8 @@ class IssueRequestSubmitter(
     private val inquiryDesk: InquiryDesk,
     // 프로젝트를 쓸 때만(ade.mode=app) 있다.
     private val goalCommander: ObjectProvider<GoalCommander>,
+    private val goalIssueStarter: ObjectProvider<GoalIssueStarter>,
+    private val autoMergeRepository: AutoMergeRepository,
     private val pullRequestWriter: PullRequestWriter,
     private val issueReporter: IssueReporter,
     private val requestPolicy: RequestPolicy,
@@ -159,25 +162,39 @@ class IssueRequestSubmitter(
         val refusal: String = when {
             // 백업한 뒤에 맡아 PR까지 열었을 수 있다. 다시 하면 PR이 둘이 된다.
             comment.remark.isBefore(restorationRepository.findLast()) -> FORGOTTEN
+            comment.remark.requestsGoal -> if (goal == null) startGoal(repository, comment) else if (goal.status.isEnded) GOAL_ENDED else GOAL_ACTIVE
             comment.remark.requestsAnalysis -> submitAnalysis(repository, comment)
             goal != null && with(goalCommander.getObject()) { isStop(read(comment.remark)) } -> return stop(repository, comment, goal)
             // 답하려고 쓴 것일 수 있다. 새로 맡거나 진행 중이라고만 답하지 않고 답하는 법을 알린다. 순서나 "별도 작업"을 적었으면 답이 아니다.
             open.isNotEmpty() && comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately -> return record(repository, comment) { issueReporter.answerNeeded(repository.ref, comment, open) }
             goal != null -> return revise(repository, comment, goal)
-            else -> submitTask(repository, comment)
+            else -> goalCommander.ifAvailable?.refuseLateStop(repository.ref, comment.issueNumber, comment.remark) ?: submitTask(repository, comment)
         } ?: return
         record(repository, comment) { issueReporter.refused(repository.ref, comment, refusal) }
     }
 
     // 멈춘 뒤에 서버가 꺼지면 다시 읽어 답만 한다. 이미 멈춘 것은 그대로다. 질문이 열려 있어도 멈춘다.
+    // 사람이 쓴 이슈에서 시작한 Goal이면 다시 읽을 때는 보통 이슈다. 그때는 이미 멈췄다고 답한다(refuseLateStop).
     private fun stop(repository: TargetRepository, comment: PostedComment, goal: Goal) {
         val refusal: String? = goalCommander.getObject().stop(goal)
-        record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: STOPPED) }
+        record(repository, comment) { issueReporter.goalCommanded(repository.ref, comment, refusal ?: if (goal.isIssueAdopted) "$STOPPED $RESTARTABLE" else STOPPED) }
     }
 
     // 받았으면 GoalReviser가 답까지 적는다.
     private fun revise(repository: TargetRepository, comment: PostedComment, goal: Goal) = record(repository, comment) {
         with(goalCommander.getObject()) { revise(goal, read(comment.remark), comment.remark.author.login) }?.let { issueReporter.goalCommanded(repository.ref, comment, it) }
+    }
+
+    // 시작하지 못했으면 그 이유를 돌려준다. rechecked는 submitTask와 같다.
+    private fun startGoal(repository: TargetRepository, comment: PostedComment, rechecked: Boolean = false): String? = try {
+        val starter: GoalIssueStarter? = goalIssueStarter.ifAvailable
+        if (starter == null) NO_GOALS else starter.start(repository, comment, after = { goal ->
+            issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock))
+            issueReporter.goalStarted(repository.ref, comment, goal, mergesByServer = autoMergeRepository.findPolicy(goal.projectId).enabled)
+        })
+    } catch (e: WorkOverlapException) {
+        if (!rechecked && recheckAll(e.overlaps)) startGoal(repository, comment, rechecked = true)
+        else "이 이슈에 이미 맡긴 일이 있다: ${describe(e.overlaps)}. 그 일을 끝내거나 그만둔 뒤에 `/ade 목표`라고 새로 쓴다."
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. rechecked는 열린 PR 때문에 맡지 못해 그 PR을 다시 읽은 뒤라는 뜻이다.
@@ -198,10 +215,7 @@ class IssueRequestSubmitter(
         } catch (_: GoalIssueException) {
             return GOAL_ISSUE
         } catch (e: WorkOverlapException) {
-            // 병합하거나 닫고 바로 쓴 댓글이면 서버가 아직 모를 수 있다. 한번 거절한 댓글은 다시 보지 않으므로 지금 읽어 본다.
-            val open: List<TaskId> = e.overlaps.filter { it.kind == OverlapKind.PULL_REQUEST }.map { TaskId(it.id) }
-            if (rechecked || open.isEmpty()) return refusalOf(e.overlaps)
-            open.forEach { recheck(it) }
+            if (rechecked || !recheckAll(e.overlaps)) return refusalOf(e.overlaps)
             return submitTask(repository, comment, rechecked = true)
         } catch (_: InstructionTooLongException) {
             return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
@@ -222,6 +236,10 @@ class IssueRequestSubmitter(
         }
     }
 
+    // 병합하거나 닫고 바로 쓴 댓글이면 서버가 아직 모를 수 있다. 한번 거절한 댓글은 다시 보지 않으므로 지금 읽어 본다. 열린 PR이 없으면 false다.
+    private fun recheckAll(overlaps: List<WorkOverlap>): Boolean =
+        overlaps.filter { it.kind == OverlapKind.PULL_REQUEST }.onEach { recheck(TaskId(it.id)) }.isNotEmpty()
+
     // GitHub에 닿지 않으면 던져, 댓글을 나중에 다시 보게 한다. PR이 없어졌거나 볼 수 없으면 아는 대로 한다.
     private fun recheck(id: TaskId) {
         try {
@@ -239,19 +257,20 @@ class IssueRequestSubmitter(
 
     // 고치려던 것이면 PR에, 따로 맡기려던 것이면 다시 쓰는 법을 함께 알린다.
     private fun refusalOf(overlaps: List<WorkOverlap>): String {
-        val works: String = overlaps.joinToString {
-            when (it.kind) {
-                OverlapKind.PULL_REQUEST -> "열린 PR #${it.pullRequestNumber}"
-                OverlapKind.MERGED -> "병합된 PR #${it.pullRequestNumber}"
-                OverlapKind.TASK -> "끝나지 않은 작업 `${it.id}`"
-                OverlapKind.ANALYSIS -> "하고 있는 분석 `${it.id}`"
-                OverlapKind.PROPOSALS -> "정하지 않은 제안이 있는 분석 `${it.id}`"
-                OverlapKind.QUESTIONS -> "답을 기다리는 분석 `${it.id}`"
-            }
-        }
         val fix: String = if (overlaps.any { it.kind == OverlapKind.PULL_REQUEST }) " 그 PR을 고치려면 PR에 `/ade`로 시작하는 댓글을 쓴다." else ""
         val choice: String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " 제안은 ADE의 화면에서 모두 맡기거나 버리면 더 막지 않는다." else ""
-        return "이 이슈에 이미 맡긴 일이 있다: $works.$fix$choice 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
+        return "이 이슈에 이미 맡긴 일이 있다: ${describe(overlaps)}.$fix$choice 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
+    }
+
+    private fun describe(overlaps: List<WorkOverlap>): String = overlaps.joinToString {
+        when (it.kind) {
+            OverlapKind.PULL_REQUEST -> "열린 PR #${it.pullRequestNumber}"
+            OverlapKind.MERGED -> "병합된 PR #${it.pullRequestNumber}"
+            OverlapKind.TASK -> "끝나지 않은 작업 `${it.id}`"
+            OverlapKind.ANALYSIS -> "하고 있는 분석 `${it.id}`"
+            OverlapKind.PROPOSALS -> "정하지 않은 제안이 있는 분석 `${it.id}`"
+            OverlapKind.QUESTIONS -> "답을 기다리는 분석 `${it.id}`"
+        }
     }
 
     private fun refusalOf(problem: PriorTaskProblem, number: Int): String = when (problem) {
@@ -287,6 +306,10 @@ class IssueRequestSubmitter(
 
         private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 목표의 지시를 바꾸려면 `/ade ` 뒤에 바꿀 것만 적고, 멈추려면 `/ade 중지`라고 쓴다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓴다."
         private const val STOPPED = "목표를 멈췄다. 기다리거나 실행 중이던 작업을 취소한다. 병합한 것과 열린 PR은 그대로 둔다."
+        private const val RESTARTABLE = "이 이슈는 열어 둔다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
+        private const val GOAL_ACTIVE = "이미 하고 있는 목표다. 바꿀 것이 있으면 `/ade ` 뒤에 적는다."
+        private const val GOAL_ENDED = "끝났거나 멈춘 목표의 이슈다. ADE가 만든 이슈라 여기서는 다시 시작하지 않는다. 새 이슈에 적고 거기에 `/ade 목표`라고 쓴다."
+        private const val NO_GOALS = "이 서버는 목표를 맡지 않는다. GitHub App으로 연결한 서버(`ade.mode=app`)에서만 된다. 이슈 하나를 작업으로 맡기려면 `/ade`라고 쓴다."
         private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
         private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
         private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 첫 줄에 `/ade 별도 작업`만 적어 새로 쓴다."

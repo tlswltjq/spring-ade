@@ -18,8 +18,9 @@ class GoalStarter(
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
 ) {
-    // after는 Goal의 저장과 한 트랜잭션에서 한다. 여기서 예외가 나면 Goal도 저장하지 않는다.
-    fun start(viewer: Viewer, project: Project, repository: TargetRepository, instruction: String, after: (Goal) -> Unit): Goal {
+    // before와 after는 Goal의 저장과 한 트랜잭션에서, 그 앞과 뒤에 한다. 여기서 예외가 나면 Goal도 저장하지 않는다.
+    // issueNumber는 사람이 쓴 이슈에서 시작할 때 그 번호다. 없으면 이슈를 새로 만든다.
+    fun start(viewer: Viewer, project: Project, repository: TargetRepository, instruction: String, issueNumber: Int? = null, before: () -> Unit = {}, after: (Goal) -> Unit): Goal {
         val text: String = instruction.trim()
         if (text.isEmpty() || text.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InvalidGoalException()
         // Goal의 PR만 병합하게 켜므로, 켠 뒤에 시작하지 못해도 달라지는 것이 없다.
@@ -34,14 +35,16 @@ class GoalStarter(
             round = 0,
             limits = limits,
             requirements = emptyList(),
-            issue = IssuePublication.NONE,
+            issue = IssuePublication.NONE.copy(number = issueNumber),
             note = null,
             createdBy = viewer.userId,
             createdAt = now,
             updatedAt = now,
             endedAt = null,
+            isIssueAdopted = issueNumber != null,
         )
         transactionTemplate.executeWithoutResult {
+            before()
             goalRepository.append(goal)
             after(goal)
         }
