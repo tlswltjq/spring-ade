@@ -166,6 +166,20 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("이슈의 제목을 알면 commit과 PR, 병합한 commit의 제목에 적는다")
+    fun writesIssueTitle() {
+        val project: Project = turnOn()
+        jdbcClient.sql("replace into issue_title (repo_key, issue_number, title, read_at) values (?, 1, '로그인 화면을 고친다', now(6))").param(project.ref.key).update()
+        open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+
+        assertEquals(listOf("로그인 화면을 고친다 (이슈 #1)"), workspaceManager.messages)
+        assertEquals(listOf("로그인 화면을 고친다 (이슈 #1)", "로그인 화면을 고친다 (이슈 #1) (#1)"), pullRequests.titles)
+    }
+
+    @Test
     @DisplayName("켜지 않았으면 아무것도 하지 않는다. 끄면 리뷰를 통과한 PR도 병합하지 않는다")
     fun doesNothingWhenOff() {
         val project: Project = testProjects.create(viewer)
@@ -1278,7 +1292,7 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("껐다 켜고 새로 시킨 병합은 그때부터 5분을 기다린다. 30분 동안 시킬 때마다 답이 없으면 넘기고 다른 PR에 차례를 준다")
+    @DisplayName("껐다 켜고 새로 시킨 병합은 그때부터 5분을 기다린다. 30분 동안 답이 없으면 또 시키지 않고 넘기고 다른 PR에 차례를 준다")
     fun givesUpUnansweredMerge() {
         val project: Project = turnOn()
         val task: TaskId = openWithoutAnswer(project, 1)
@@ -1293,14 +1307,23 @@ class AutoMergeTest(
         val next: TaskId = open(project, issue = 2)
         track()
         assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(next))
-        pullRequests.merge = { number -> if (number == 1) throw GitHubUnavailableException("끊겼다") else MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        var sent = 0
+        pullRequests.merge = { number ->
+            if (number == 1) {
+                sent++
+                throw GitHubUnavailableException("끊겼다")
+            }
+            MergeResult.Merged(FakePullRequests.MERGE_COMMIT)
+        }
         // 규칙을 바꾸지 않았어도 서버가 오래 멈춰 있었으면 새로 시킨 것이다.
         pass(minutes = 1440)
         track()
         assertEquals("MERGING 병합하고 있습니다.", autoMerge(task))
+        val sentBefore: Int = sent
         pass(minutes = 31)
         track()
-        assertEquals("HELD GitHub에 병합을 거듭 시켰지만 답을 받지 못했습니다.", autoMerge(task))
+        // 또 시키고 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
+        assertEquals("$sentBefore HELD GitHub에 시킨 병합의 답을 오래 받지 못했습니다.", "$sent ${autoMerge(task)}")
         runNextTask.execute()
         track()
         assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(next))

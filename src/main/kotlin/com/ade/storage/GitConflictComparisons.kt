@@ -427,7 +427,7 @@ class GitConflictComparisons(
         private const val HEAD = "ade-head"
 
         // GitHub가 병합하며 만드는 제목. 하나로 합쳤으면(squash) 뒤에 번호가 붙는다.
-        private val MERGE_TITLE = Regex("^Merge pull request #(\\d{1,9}) from ")
+        private val MERGE_TITLE = Regex("^Merge pull request #(\\d{1,9}) from \\S+$")
         private val SQUASH_TITLE = Regex("\\(#(\\d{1,9})\\)$")
     }
 }

@@ -17,7 +17,6 @@ class PullRequestWriterTest {
         val usage = AgentUsage(listOf(ModelUsage("big", 200, 40, 60, 14, BigDecimal.ONE), ModelUsage("small", 10, 2, 0, 0, null)), complete = false)
         val task: Task = task(scope = "auth")
 
-        assertEquals("이슈 #12 작업 (auth)", writer.title(task))
         assertEquals(
             """
             이슈 #12의 `auth` 범위를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.
@@ -45,6 +44,27 @@ class PullRequestWriterTest {
     }
 
     @Test
+    @DisplayName("제목은 이슈의 제목과 번호다. 모르면 번호만 적고, 길면 줄인다")
+    fun writesTitle() {
+        assertEquals("로그인 화면을 고친다 (이슈 #12)", writer.title(task(), "로그인  화면을\t고친다 "))
+        assertEquals("로그인 화면을 고친다 (이슈 #12 auth)", writer.title(task(scope = "auth"), "로그인 화면을 고친다"))
+        assertEquals(listOf("이슈 #12 작업", "이슈 #12 auth 작업"), listOf(writer.title(task(), null), writer.title(task(scope = "auth"), " ")))
+        assertEquals("가".repeat(99) + "… (이슈 #12)", writer.title(task(), "가".repeat(99) + "😀".repeat(10)))
+        assertEquals("로그인 화면을 고친다 (이슈 #12) (#34)", writer.mergeTitle(task(), "로그인 화면을 고친다", 34))
+        assertEquals("되돌리기: 로그인 화면을 고친다 (이슈 #12) (#34)", writer.revertTitle(task(), "로그인 화면을 고친다", 34))
+    }
+
+    @Test
+    @DisplayName("이슈의 제목에 든 말이 다른 이슈를 닫거나, CI를 건너뛰거나, 사용자를 부르지 않는다")
+    fun writesSafeTitle() {
+        assertEquals("#7 다시 고친다 (이슈 #12)", writer.title(task(), "Fixes #7 다시 고친다"))
+        assertEquals("Login quick fix (이슈 #12)", writer.title(task(), "Login quick fix"))
+        listOf("[skip ci]", "[skip  ci]", "[skip\nci]", "[skip\u00A0ci]").forEach { assertFalse("[skip ci]" in writer.title(task(), "$it 문서를 고친다"), it) }
+        assertEquals("가 나 (이슈 #12)", writer.title(task(), "\u3000가\u0000나 "))
+        assertFalse("@T" in writer.title(task(), "`@Transactional`을 옮긴다"))
+    }
+
+    @Test
     @DisplayName("검증에 실패해 이어서 고쳤으면 몇 번인지 적는다")
     fun writesRepairs() {
         val attempts: List<AttemptRecord> = listOf("auth에서 실패", "auth에서 또 실패", null).flatMap { history(task(), "고쳤다", usage = null, checkFailure = it).attempts }
@@ -58,7 +78,7 @@ class PullRequestWriterTest {
     fun writesMissing() {
         val body: String = writer.body(history(task(), null, usage = null))
 
-        listOf("이슈 #12를 맡은", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+        listOf("이슈 #12의 작업이다", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
 
     @Test

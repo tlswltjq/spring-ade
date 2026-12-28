@@ -86,7 +86,7 @@ class EndToEndTest(
         }
 
         // 기준 branch의 commit 위에 commit 하나가 있고, agent가 고친 파일만 들었다.
-        assertEquals("이슈 #12 작업|spring-ade", git.run(origin, "log", "-1", "--format=%s|%an", branch).trim())
+        assertEquals("이슈 #12|spring-ade", subjects(branch, "-1").single())
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "$branch^"))
         assertEquals("fake-claude.txt", git.run(origin, "diff", "--name-only", "develop", branch).trim())
         assertFalse(root.resolve("ade/tasks/${task["id"].asString()}").exists())
@@ -113,8 +113,8 @@ class EndToEndTest(
         assertEquals("build PUSHED", task["fixes"].single().let { "${it["failedJobs"].asString()} ${it["result"].asString()}" })
         assertEquals(1, gitHub.pullRequests.size)
         assertEquals(
-            listOf("CI 실패를 고친다 (이슈 #18)|spring-ade", "이슈 #18 작업|spring-ade"),
-            git.run(origin, "log", "--format=%s|%an", "develop..ade/task-$id").trim().lines(),
+            listOf("CI 실패를 고친다 (이슈 #18)|spring-ade", "이슈 #18|spring-ade"),
+            subjects("develop..ade/task-$id"),
         )
         assertEquals("0", task["pullRequest"]["personCommits"].toString())
         assertEquals(setOf<String?>(null), gitHub.logAuthorizations)
@@ -132,7 +132,7 @@ class EndToEndTest(
         val task: JsonNode = waitFor("/tasks/$id") { it["fixes"].any { fix -> fix["result"].asString("") == "PUSHED" } && gitHub.comments[number]?.size == 2 }
 
         assertEquals("REVIEW ${FakeGitHub.PR_URL}/$number#issuecomment-0 octo", task["fixes"].single().let { "${it["kind"].asString()} ${it["requestUrl"].asString()} ${it["requestedBy"].asString()}" })
-        assertEquals(listOf("댓글로 시킨 것을 고친다 (이슈 #19)", "이슈 #19 작업"), git.run(origin, "log", "--format=%s", "develop..ade/task-$id").trim().lines())
+        assertEquals(listOf("댓글로 시킨 것을 고친다 (이슈 #19)|spring-ade", "이슈 #19|spring-ade"), subjects("develop..ade/task-$id"))
         assertTrue("fake-claude.txt를 고쳤다" in gitHub.comments.getValue(number).last(), gitHub.comments.toString())
     }
 
@@ -158,8 +158,8 @@ class EndToEndTest(
         assertEquals("PR_OPENED 0", "${task["status"].asString()} ${task["pullRequest"]["personCommits"]}", task.toString())
         assertEquals(lines.toSet(), git.run(origin, "show", "ade/task-$second:fake-claude.txt").trim().lines().toSet())
         assertEquals(
-            listOf("기준 브랜치(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)", "이슈 #28 작업"),
-            git.run(origin, "log", "--format=%s", "develop..ade/task-$second").trim().lines(),
+            listOf("기준 브랜치(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)|spring-ade", "이슈 #28|spring-ade"),
+            subjects("develop..ade/task-$second"),
         )
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$second^2"))
         assertFalse(root.resolve("ade/tasks/$second").exists())
@@ -326,6 +326,10 @@ class EndToEndTest(
         git.run(origin, "update-ref", "refs/heads/develop", "ade/task-$id")
         gitHub.changes[task["pullRequest"]["number"].asInt()] = mapOf("merged_at" to "2100-01-01T00:00:00Z")
     }
+
+    // commit의 제목과 쓴 사람. 첫 commit의 제목은 번호만 남긴다. 이슈의 제목은 따로 읽어, 그 전에 push하면 없다.
+    private fun subjects(vararg range: String): List<String> =
+        git.run(origin, "log", "--format=%s|%an", *range).trim().lines().map { it.replace(Regex("""^(?:제목 \(이슈 #(\d+)\)|이슈 #(\d+) 작업)"""), "이슈 #$1$2") }
 
     // 접수하고 끝난 상태가 될 때까지 조회한다.
     private fun runToEnd(issue: Int): JsonNode = waitFor("/tasks/${submit(issue)["id"].asString()}", ENDED)
