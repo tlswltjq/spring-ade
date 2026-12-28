@@ -1,10 +1,12 @@
 package com.ade.application
 
+import com.ade.FakePullRequests
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
+import com.ade.domain.MergeResult
 import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.ProjectMover
@@ -175,6 +177,32 @@ class OutsideDecisionTest(
         track(2)
         assertEquals("MERGED null", state(task))
         assertEquals(1, rows("select id from inquiry").size)
+    }
+
+    @Test
+    @DisplayName("GitHub가 병합을 거절하는 사이에 답해도 병합하는 중으로 남지 않는다")
+    fun answersWhileRefused() {
+        val project: Project = turnOn()
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        val task: TaskId = open(12)
+        trackPullRequests.execute()
+        sendReplies.execute()
+        assertTrue("곧 병합" in state(task), state(task))
+        // 묻게 했다가 되돌린다. 이미 알린 것이 있어 질문이 열린 채로 병합을 시킨다.
+        saveAutoMerge.execute(viewer, project.id, policy.copy(protectedPaths = listOf("src")))
+        trackPullRequests.execute()
+        val asked: InquiryId = question()
+        saveAutoMerge.execute(viewer, project.id, policy.copy(version = getAutoMerge.execute(viewer, project.id).version))
+        pullRequests.merge = {
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            MergeResult.Refused("Base branch was modified")
+        }
+        trackPullRequests.execute()
+        assertEquals("ANSWERED", rows("select status from inquiry").single())
+        assertEquals("WAITING", state(task).substringBefore(' '))
+        pullRequests.merge = { MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
+        track()
+        assertEquals("MERGED null", state(task))
     }
 
     @Test
