@@ -68,7 +68,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
             lead("/ade ${asked.label} 1")
             settle()
             val asking: String = rows("select background from inquiry order by id").last()
-            assertTrue("받은 답은 second-op가 병합하지 않기로 한 것입니다." in asking, "$body: $asking")
+            assertTrue("앞에서 second-op가 병합하지 않기로 한 PR입니다." in asking, "$body: $asking")
         }
     }
 
@@ -199,7 +199,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
         hold()
         push(12, 2)
         settle()
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in comments.written.last(), comments.written.last())
+        assertTrue("앞에서 lead-dev가 병합하지 않기로 한 PR입니다." in comments.written.last(), comments.written.last())
         lead("/ade ${first.label} 2")
         track()
         answer(1)
@@ -257,12 +257,56 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
         hold()
         settle()
         pass()
-        val old: Remark = comments.remarks.last()
-        comments.remarks[comments.remarks.lastIndex] = Remark(old.url, old.author, "/ade ${first.label} 2 환불이 두 번 나갑니다", old.writtenAt)
-        change(12) { it }
+        edit("/ade ${first.label} 2 환불이 두 번 나갑니다")
         answer(1)
         settle()
         assertTrue(isAsking() && "환불이 두 번 나갑니다" in comments.written.last(), comments.written.last())
+        answer(1)
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("받은 답이나 질문에 적은 말을 다른 말로 고치면 고친 글을 알린다. 화면의 1번으로 바로 병합하지 않는다")
+    fun tellsEditedWords() {
+        listOf("%s 1", "%s 문구만 확인해 주세요", "화면 문구도 봐 주세요").forEach { first ->
+            clean()
+            forget()
+            start()
+            lead("/ade ${first.format(question().label)}")
+            if (first == "%s 1") ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+            hold()
+            if (first.startsWith("화면")) answer(1) else settle()
+            pass()
+            edit("/ade ${rows("select concat('Q', max(id)) from inquiry").single()} 환불이 두 번 나갑니다")
+            ciRuns.status = { CiStatus.PASSED }
+            settle()
+            while (isAsking() && "환불이 두 번 나갑니다" !in comments.written.last()) {
+                assertEquals(0, pullRequests.merged.size, first)
+                answer(1)
+                settle()
+            }
+            assertEquals("true 0", "${isAsking()} ${pullRequests.merged.size}", first)
+            answer(1)
+            assertEquals(1, pullRequests.merged.size, first)
+        }
+    }
+
+    @Test
+    @DisplayName("받은 거절은 그 뒤에 다른 말을 쓰거나 글로 답해도 남는다. 병합한다는 답이 없으면 묻는다")
+    fun tellsAcceptedRefusal() {
+        val declined = "앞에서 lead-dev가 병합하지 않기로 한 PR입니다."
+        start()
+        val first: InquiryId = question()
+        lead("/ade ${first.label} 2")
+        track()
+        lead("/ade ${first.label} 화면 문구도 봐 주세요")
+        push(12, 2)
+        settle()
+        assertTrue(declined in comments.written.last() && "화면 문구도 봐 주세요" in comments.written.last(), comments.written.last())
+        answerInquiry.execute(question(), InquiryChoice.Text("문구를 확인해 주세요"), viewer)
+        settle()
+        assertEquals("true 0", "${isAsking()} ${pullRequests.merged.size}")
+        assertTrue(declined in comments.written.last(), comments.written.last())
         answer(1)
         assertEquals(1, pullRequests.merged.size)
     }
@@ -293,6 +337,13 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
     private fun answer(number: Int) {
         answerInquiry.execute(question(), InquiryChoice.Option(number), other)
         settle()
+    }
+
+    // 마지막에 쓴 댓글을 고친다. 쓴 때는 그대로다.
+    private fun edit(body: String) {
+        val old: Remark = comments.remarks.last()
+        comments.remarks[comments.remarks.lastIndex] = Remark(old.url, old.author, body, old.writtenAt)
+        change(12) { it }
     }
 
     private fun isAsking(): Boolean = rows("select status from inquiry").any { it == "OPEN" }

@@ -45,8 +45,8 @@ class SentAnswer(val remark: Remark, val answer: InquiryRemark?) {
     // 질문의 번호만 있고 답이 없다. 서버가 알렸다.
     val isBlank: Boolean = InquiryRemark.textOf(remark).isBlank()
 
-    // 묻는 글에 이 말을 함께 알렸는지 가리는 값(Inquiry.told).
-    val key: String = "answer ${remark.key}"
+    // 묻는 글에 이 말을 함께 알렸는지 가리는 값(Inquiry.told). 알린 뒤에 고쳤으면 다시 알려야 한다.
+    val key: String = "answer ${remark.key} ${InquiryRemark.textOf(remark).hashCode()}"
 
     // 받은 답을 쓴 댓글이면, 지금도 그 답으로 읽히는지. 번호 없이 쓴 것은 그 뒤에 물은 질문의 답으로 읽힐 수도 있어(InquiryRemark) 뜻만 견준다.
     fun stillSays(accepted: InquiryAnswer): Boolean = remark.isRequest && decision == MergeDecision.of(accepted)
@@ -96,8 +96,8 @@ class OutsideTalk(
     // 그 말들 가운데, 받은 뒤에 시작한 리뷰가 없는 것. review는 마지막 리뷰다.
     fun findWordsAfter(review: TaskFix?): List<Inquiry> = words.filter { review == null || checkNotNull(it.answer).answeredAt.isAfter(review.createdAt) }
 
-    // 마지막으로 받은 답이 병합하지 않는다는 것이었는지. 코드가 바뀐 뒤에도 남는다.
-    val isDeclined: Boolean = answered?.answer?.let { MergeDecision.of(it) } == MergeDecision.DECLINE
+    // 병합하지 않는다고 답했고, 그 뒤에 누구도 병합한다고 답하지 않은 것. 여럿이면 마지막 것이다. 코드가 바뀌거나 글로 답한 뒤에도 남는다.
+    val declined: InquiryAnswer? = questions.mapNotNull { it.answer }.sortedBy { it.answeredAt }.takeLastWhile { MergeDecision.of(it) != MergeDecision.MERGE }.lastOrNull { MergeDecision.of(it) == MergeDecision.DECLINE }
 
     // 병합한다고 정한 뒤에 나왔으면 다시 보아야 하는 말. 정할 수 없는 사람이 답으로 쓴 것도 의견이다.
     private val opinions: List<Remark> = remarks + answers.filter { it.remark !in decisive && it.decision != MergeDecision.MERGE }.map { it.remark }
@@ -132,10 +132,10 @@ class OutsideTalk(
 
     private fun findWrittenAt(answer: InquiryAnswer): Instant = findSource(answer)?.remark?.writtenAt?.coerceAtMost(answer.answeredAt) ?: answer.answeredAt
 
-    // 받은 답이거나 그것을 되풀이한 것이다. 받은 뒤에 고쳐 병합하지 않는다는 말로 바꿨으면 받은 것이 아니다. 그 뒤에 새로 물었으면 새 질문의 답을 앞의 번호로 쓴 것일 수 있다.
+    // 받은 답이거나 그것을 되풀이한 것이다. 받은 뒤에 고쳐 뜻이 달라졌거나 다른 질문에 답하는 글로 바꿨으면 받은 것이 아니다. 그 뒤에 새로 물었으면 새 질문의 답을 앞의 번호로 쓴 것일 수 있다.
     private fun isAccepted(sent: SentAnswer): Boolean {
         val repeated: Inquiry? = (sent.answer as? InquiryRemark.Closed)?.takeIf { it.isSame }?.inquiry
-        return questions.any { question -> question.answer?.let { findSource(it) === sent && (sent.decision != MergeDecision.DECLINE || sent.stillSays(it)) } == true } ||
+        return questions.any { question -> question.answer?.let { findSource(it) === sent && sent.stillSays(it) && (sent.decision != MergeDecision.REVIEW || sent.answer?.inquiry?.id == question.id) } == true } ||
             (repeated != null && questions.none { it.askedAt.isAfter(repeated.askedAt) && !it.askedAt.isAfter(sent.remark.writtenAt) })
     }
 

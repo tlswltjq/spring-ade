@@ -27,7 +27,7 @@ class GoalCommander(
     fun isStop(text: String): Boolean = GoalObstacle.isStopCommand(text.trim().lineSequence().first())
 
     // 서명 말고는 멈추라는 말뿐인지. 멈출 목표가 없는 이슈에서는 "취소" 다음 줄에 적은 것이 새로 맡기는 일일 수 있다.
-    fun isOnlyStop(text: String): Boolean = GoalObstacle.isStopCommand(CommentSignature.remove(text))
+    fun isOnlyStop(text: String): Boolean = GoalObstacle.isStopCommand(SIGNATURE.split(text.trim(), limit = 2).first())
 
     // 작업을 취소하므로 트랜잭션 밖에서 부른다. 이미 멈췄으면 그대로다. 하지 못했으면 그 이유를 돌려준다.
     fun stop(goal: Goal): String? = try {
@@ -49,6 +49,8 @@ class GoalCommander(
     }
 
     companion object {
+        // "---"나 "--"만 있는 줄부터.
+        private val SIGNATURE = Regex("""\n---?[ \t]*\r?(?=\n|$)""")
         private const val ENDED = "이미 끝났거나 멈춘 목표다. 더 할 것이 있으면 새 이슈에 적고 거기에 `/ade 목표`라고 쓰거나, ADE의 화면에서 새로 시작한다."
         private const val ENDED_ADOPTED = "이미 끝났거나 멈춘 목표다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
     }

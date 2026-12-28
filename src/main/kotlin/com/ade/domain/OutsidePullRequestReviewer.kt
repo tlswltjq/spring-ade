@@ -266,7 +266,7 @@ class OutsidePullRequestReviewer(
         } == true
         // 답하는 사람이 결정권자가 아닐 수도 있어, 결정권자가 한 말 가운데 쓰지 못한 것을 알린다. 다 적지 못한 것이 있으면 이 답을 받은 뒤에 또 묻는다.
         val refusals: List<SentAnswer> = talk.refusals.take(MAX_REFUSALS)
-        val told: String? = listOfNotNull(reason, DECLINED.takeIf { talk.isDeclined && talk.changed == null }, describeWords(talk.findWordsAfter(reviews.lastRead)), describe(refusals)).distinct().joinToString(" ").ifEmpty { null }
+        val told: String? = listOfNotNull(reason, describeDeclined(talk), describeWords(talk.findWordsAfter(reviews.lastRead)), describe(refusals)).distinct().joinToString(" ").ifEmpty { null }
         outsidePullRequestMerger.ask(candidate, OutsideAsking(told, held, describe(this, held), shown.ifEmpty { listOfNotNull(review) }, refusals, isNew, isFinal))
     }
 
@@ -350,7 +350,7 @@ class OutsidePullRequestReviewer(
             // 마음이 바뀌었다고 물은 것을 CI가 다시 돌아 거뒀다.
             talk.changed != null && talk.findWordsAfter(reviews.last).isNotEmpty() -> describeWords(talk.findWordsAfter(reviews.last))
             talk.isAnswerEdited -> "앞에서 답으로 받은 댓글을 고쳤거나 지웠습니다."
-            talk.isDeclined -> DECLINED
+            talk.declined != null -> describeDeclined(talk)
             candidate.last?.closedAt?.let { talk.isDecidedAfter(it) } == false -> "닫았다가 다시 연 PR입니다."
             else -> null
         }
@@ -359,9 +359,10 @@ class OutsidePullRequestReviewer(
     // question에 받은 답과 다른 말이 있다.
     private fun describeChange(scene: Scene, question: Inquiry): String {
         val other: SentAnswer = scene.talk.changed ?: scene.talk.refusals.last()
-        val declined: String? = question.answer?.takeIf { MergeDecision.of(it) == MergeDecision.DECLINE }?.let { "받은 답은 ${it.by ?: "최종 결정권자"}가 병합하지 않기로 한 것입니다." }
-        return listOfNotNull("${other.remark.author.login}가 ${question.id.label}에 받은 답과 다른 답을 적었습니다.", declined, "답은 하나만 받으므로 다시 묻습니다.").joinToString(" ")
+        return "${other.remark.author.login}가 ${question.id.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다."
     }
+
+    private fun describeDeclined(talk: OutsideTalk): String? = talk.declined?.let { "앞에서 ${it.by ?: "최종 결정권자"}가 병합하지 않기로 한 PR입니다." }
 
     private fun describe(refusals: List<SentAnswer>): String? =
         refusals.ifEmpty { null }?.joinToString(" ") { "${it.remark.author.login}가 앞에서 쓴 답(${shorten(InquiryRemark.textOf(it.remark))})을 받지 못했습니다." }
@@ -415,6 +416,5 @@ class OutsidePullRequestReviewer(
         private const val MAX_NOTICE_LENGTH = 600
         private const val MAX_QUOTE_LENGTH = 100
         private const val MAX_REFUSALS = 5
-        private const val DECLINED = "앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다."
     }
 }

@@ -44,7 +44,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("보안 검토가 끝날 때까지" in prompts.last().substringBefore("# PR #12"), prompts.last())
         track(2)
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -62,7 +62,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("병합하지 않는다" in prompts.last(), prompts.last())
         track(2)
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 

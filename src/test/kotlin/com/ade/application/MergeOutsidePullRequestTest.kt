@@ -402,7 +402,7 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         runReview()
         assertTrue("결제 규칙이 바뀐다." in prompts.last() && "병합하지 않는다" in prompts.last(), prompts.last())
         track(2)
-        assertTrue("앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
