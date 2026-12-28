@@ -20,11 +20,11 @@ class TaskFix(
     // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
     val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
 
+    // 병합 전 리뷰를 끝낸 리뷰어가 사람에게 넘겼다.
+    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
+
     // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
     val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
-
-    // 리뷰어가 읽고 사람에게 넘겼다.
-    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
 
     // 사람이 댓글로 시켜 고친 commit을 더했다.
     val isRequestedChange: Boolean get() = cause is FixCause.ReviewRequest && result == FixResult.PUSHED
