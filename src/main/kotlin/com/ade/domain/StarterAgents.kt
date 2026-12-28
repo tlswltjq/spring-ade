@@ -19,5 +19,5 @@ object StarterAgents {
         listOf(profile(name, AgentExecutor.SPRING_AI, "claude-sonnet-5-6", Duration.ofMinutes(15), BigDecimal(1)))
 
     private fun profile(name: String, executor: AgentExecutor, model: String, timeLimit: Duration, budgetUsd: BigDecimal) =
-        AgentProfile(name, executor, model, role = null, executor.defaultTools, ResourceSelection(SelectionMode.AUTOMATIC, emptyList()), timeLimit, budgetUsd)
+        AgentProfile(name, executor, model, role = null, executor.defaultTools, timeLimit, budgetUsd)
 }

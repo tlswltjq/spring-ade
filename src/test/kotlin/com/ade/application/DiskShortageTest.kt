@@ -57,7 +57,7 @@ class DiskShortageTest(
         clean()
         agentRunner.reset()
         comments.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         jdbcClient.sql("insert into issue_watch (repo, started_at, read_until) values ('octo/sample', '2026-01-01', '2026-01-01')").update()
         jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values ('ana_1', 'octo/sample', 9, 'kotlin-backend', 'QUEUED', utc_timestamp(6))").update()
         workspaceManager.freeSpace = DataSize.ofMegabytes(5 * 1024 - 1)

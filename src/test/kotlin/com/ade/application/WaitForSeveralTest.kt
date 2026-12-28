@@ -5,6 +5,7 @@ import com.ade.FakePullRequests
 import com.ade.FakeWorkerConfiguration
 import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
+import com.ade.WithoutSubscription
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -45,6 +47,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 @Tag("db")
 @Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class)
 @SpringBootTest(properties = ["ade.worker.enabled=true", "ade.worker.initial-delay=1h"])
+@ExtendWith(WithoutSubscription::class)
 class WaitForSeveralTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val submitTask: SubmitTask,
@@ -65,7 +68,7 @@ class WaitForSeveralTest(
     fun prepare() {
         clean()
         // 다섯 개까지 함께 실행하는 자원이다(test의 application.yml).
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
+        registerAgent.execute(testAgent())
         pullRequests.open = { "https://github.com/octo/sample/pull/${it.issueNumber}" }
     }
 

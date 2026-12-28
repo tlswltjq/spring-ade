@@ -5,8 +5,6 @@ import com.ade.application.GetAgents
 import com.ade.application.RegisterAgent
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
-import com.ade.domain.ResourceSelection
-import com.ade.domain.SelectionMode
 import com.ade.testAgent
 import com.ade.testAnalyst
 import java.math.BigDecimal
@@ -53,9 +51,9 @@ class AgentPageTest(
     fun showsAgentsAndResources() {
         assertTrue("기본 에이전트(kotlin-backend)를 아직 등록하지 않아" in client.get("/ui/agents").text)
 
-        registerAgent.execute(testAgent(model = "old", resource = "claude-main"))
-        registerAgent.execute(testAgent(resource = "claude-main", role = "<b>역할</b>"))
-        registerAgent.execute(testAgent(name = "spare", selection = ResourceSelection(SelectionMode.ORDERED, listOf("claude-main", "anthropic-key")), fallback = "kotlin-backend"))
+        registerAgent.execute(testAgent(model = "old"))
+        registerAgent.execute(testAgent(role = "<b>역할</b>"))
+        registerAgent.execute(testAgent(name = "spare", fallback = "kotlin-backend"))
         jdbcClient.sql("insert into task (id, repo, issue_number, scope, agent_name, base_branch, status, created_at, updated_at) values ('tsk_1', 'octo/sample', 1, '', 'spare', 'develop', 'RUNNING', utc_timestamp(6), utc_timestamp(6))").update()
         attempt("att_1", 1, "claude-main", "SUCCEEDED")
         attempt("att_2", 2, "anthropic-key", "SUCCEEDED", charged = "60")
@@ -85,12 +83,11 @@ class AgentPageTest(
         assertEquals("7일 한도 99% 사용 / 90%를 넘어 초기화를 기다림, 2일 뒤 초기화, 방금 읽음", meter(page, "7일"))
         assertEquals("예산 $100.00 $60.00 사용 / 실행 중인 일에 $5.00 예약. $35.00 남음", meter(page, "예산 $100"))
         assertTrue("실행 중 1 / 5" in page.lines)
-        assertTrue("만료일 2100-12-31" in page.lines)
-        // 두 한도 가운데 늦게 초기화되는 것을 기다린다(ResourceChooser).
+        // 두 한도 가운데 늦게 초기화되는 것을 기다린다(ResourceState).
         assertTrue("한도를 거의 다 써 초기화를 기다립니다. 2일 뒤에 다시 봅니다." in page.lines)
 
         // 남은 예산이 35달러면 한 번에 상한의 1.2배인 36달러를 잡지 못한다.
-        registerAgent.execute(testAgent(name = "big", resource = "anthropic-key", budgetUsd = BigDecimal(30)))
+        registerAgent.execute(testAnalyst(name = "big", budgetUsd = BigDecimal(30)))
         assertEquals("예산 $100.00 $60.00 사용 / 실행 중인 일에 $5.00 예약. $35.00 남음. 한 번에 비용 상한의 1.2배를 예약하므로 지금 시작하지 못하는 에이전트: big", meter(client.get("/ui/agents"), "예산 $100"))
         listOf("test-credential", "test-api-key").forEach { assertFalse(it in page.html) }
     }
@@ -98,14 +95,14 @@ class AgentPageTest(
     @Test
     @DisplayName("등록하면 비운 값은 API와 같은 기본값이 된다. 고치는 화면에는 지금의 값이 채워져 있고, 그대로 저장하면 버전이 늘지 않는다")
     fun registersAndEdits() {
-        assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "timeLimitMinutes" to "3e1", "model" to " m1 ", "selection" to "FIXED", "resources" to "claude-main\r\n", "role" to "")))
+        assertEquals("302 /ui/agents", describe(post("/ui/agents/new", "name" to "backend", "executor" to "CLAUDE_CLI", "timeLimitMinutes" to "3e1", "model" to " m1 ", "role" to "")))
         val first: AgentProfile = getAgents.execute().single().profile
-        assertEquals("backend m1 null 30 5 [claude-main] null 25", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} ${selection.resources} $fallback ${allowedTools.size}" })
+        assertEquals("backend m1 null 30 5 null 25", with(first) { "$name $model $role ${timeLimit.toMinutes()} ${budgetUsd.toInt()} $fallback ${allowedTools.size}" })
 
-        registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "other"))
         val full = AgentProfile(
             "backend", AgentExecutor.CLAUDE_CLI, "m2", "\n첫 줄\r\n<둘째> \"줄\"\n", listOf("Edit", "Bash(./gradlew *)"),
-            ResourceSelection(SelectionMode.ORDERED, listOf("anthropic-key", "claude-main")), Duration.ofMinutes(7), BigDecimal("1.50"), "other",
+            Duration.ofMinutes(7), BigDecimal("1.50"), "other",
         )
         registerAgent.execute(full)
         val edit: Page = client.get("/ui/agents/backend/edit")
@@ -121,7 +118,7 @@ class AgentPageTest(
     @Test
     @DisplayName("도구를 비운 채 고치면 거절한다. 기본 도구로 되돌리기는 저장하지 않고 적은 값을 둔 채 도구만 채워, 늘고 주는 것을 보여 준다")
     fun doesNotWidenToolsSilently() {
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
         registerAgent.execute(testAnalyst())
         fun with(page: Page, vararg changed: Pair<String, String>): Array<Pair<String, String>> = (fields(page).toMap() + changed).toList().toTypedArray()
         val edit: Page = client.get("/ui/agents/reader/edit")
@@ -166,10 +163,10 @@ class AgentPageTest(
     @Test
     @DisplayName("화면을 연 뒤에 새 버전이 생겼으면 저장하지 않는다. 적은 값을 둔 채 지금 버전에서 바뀌는 것을 보여 주고, 다시 저장하면 받는다")
     fun refusesStaleEdit() {
-        registerAgent.execute(testAgent(name = "reader", model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
+        registerAgent.execute(testAgent(name = "reader", model = "m1", allowedTools = listOf("Read", "Bash(git rev-parse *)")))
         fun with(page: Page, vararg changed: Pair<String, String>): Array<Pair<String, String>> = (fields(page).toMap() + changed).toList().toTypedArray()
         val stale: Page = client.get("/ui/agents/reader/edit")
-        registerAgent.execute(testAgent(name = "reader", model = "m2", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = "reader", model = "m2", allowedTools = listOf("Read")))
 
         val rejected: Page = post("/ui/agents/reader/edit", *with(stale, "timeLimitMinutes" to "7"))
         assertEquals(409, rejected.response.statusCode())
@@ -193,12 +190,12 @@ class AgentPageTest(
     @Test
     @DisplayName("에이전트의 화면에 지금의 내용과 쓰는 곳, 기다리는 작업의 수, 버전마다 바뀐 것이 보인다. 고치는 화면에도 쓰는 곳과 수가 보인다")
     fun showsAgent() {
-        registerAgent.execute(testAgent(model = "m1", resource = "claude-main", allowedTools = listOf("Read", "Edit")))
-        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Read", "Bash(make *)"), role = "<b>역할</b>"))
-        registerAgent.execute(testAgent(model = "m2", resource = "claude-main", allowedTools = listOf("Bash(make *)", "Read"), role = "<b>역할</b>"))
-        registerAgent.execute(testAgent(name = "front", resource = "claude-main", fallback = "kotlin-backend"))
+        registerAgent.execute(testAgent(model = "m1", allowedTools = listOf("Read", "Edit")))
+        registerAgent.execute(testAgent(model = "m2", allowedTools = listOf("Read", "Bash(make *)"), role = "<b>역할</b>"))
+        registerAgent.execute(testAgent(model = "m2", allowedTools = listOf("Bash(make *)", "Read"), role = "<b>역할</b>"))
+        registerAgent.execute(testAgent(name = "front", fallback = "kotlin-backend"))
         // 이 주소는 등록하는 화면이라 고치는 화면으로 보낸다.
-        registerAgent.execute(testAgent(name = "new", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "new"))
         insertTask("tsk_1", 1, agent = null)
         insertTask("tsk_2", 2, agent = "front")
 
@@ -226,26 +223,22 @@ class AgentPageTest(
     @Test
     @DisplayName("거절되면 적은 값이 남은 채 이유가 보이고, 저장하지 않는다")
     fun keepsInputWhenRejected() {
-        registerAgent.execute(testAgent(name = "backend", resource = "claude-main"))
-        val input: Array<Pair<String, String>> = arrayOf("executor" to "CLAUDE_CLI", "model" to "m9", "role" to "<b>적은 역할</b>", "selection" to "FIXED")
+        registerAgent.execute(testAgent(name = "backend"))
+        val input: Array<Pair<String, String>> = arrayOf("executor" to "CLAUDE_CLI", "model" to "m9", "role" to "<b>적은 역할</b>")
         listOf(
-            arrayOf("name" to "backend", "resources" to "claude-main") to "400 이미 있는 이름입니다.",
-            arrayOf("name" to "new", "resources" to "none") to "422 등록하지 않은 자원",
-            arrayOf("name" to "new", "resources" to "claude-main", "timeLimitMinutes" to "열") to "400 제한 시간은 분 단위의 정수로 적습니다.",
-            arrayOf("name" to "New", "resources" to "claude-main") to "400 에이전트의 이름이 올바르지 않습니다.",
-            arrayOf("name" to "new", "resources" to "") to "400 고정이면 자원을 하나만 적습니다.",
-            arrayOf("name" to "new", "resources" to "claude-main", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
-            arrayOf("name" to "new", "resources" to "anthropic-key", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 예약하는 금액(비용 상한의 1.2배)보다",
-            arrayOf("name" to "new", "resources" to "claude-main", "selection" to "none") to "400 자원 선택이",
+            arrayOf("name" to "backend") to "400 이미 있는 이름입니다.",
+            arrayOf("name" to "new", "timeLimitMinutes" to "열") to "400 제한 시간은 분 단위의 정수로 적습니다.",
+            arrayOf("name" to "New") to "400 에이전트의 이름이 올바르지 않습니다.",
+            arrayOf("name" to "new", "allowedTools" to "git status") to "400 허용할 도구가 올바르지 않습니다.",
+            arrayOf("name" to "new", "executor" to "SPRING_AI", "model" to "claude-opus-5-6", "budgetUsd" to "90") to "422 자원의 예산이 한 번 실행할 때 예약하는 금액(비용 상한의 1.2배)보다",
         ).forEach { (values, expected) ->
             val page: Page = post("/ui/agents/new", *values, *input.filter { (name, _) -> values.none { it.first == name } }.toTypedArray())
             assertTrue("${page.response.statusCode()} ${page.lines[2]}".startsWith(expected), "$expected != ${page.response.statusCode()} ${page.lines.take(4)}")
             val fields: Map<String, String> = fields(page).toMap()
-            values.filter { it.first != "selection" }.forEach { (name, value) -> assertEquals(value, fields[name]) }
-            assertEquals("m9 <b>적은 역할</b>", "${fields["model"]} ${fields["role"]}")
+            (input.toMap() + values).forEach { (name, value) -> assertEquals(value, fields[name], name) }
         }
         // 채워 둔 모델을 두고 실행기만 바꿨다.
-        val mismatched: Page = post("/ui/agents/new", "name" to "codex", "executor" to "CODEX_CLI", "model" to "claude-sonnet-5-6", "role" to "", "selection" to "AUTOMATIC")
+        val mismatched: Page = post("/ui/agents/new", "name" to "codex", "executor" to "CODEX_CLI", "model" to "claude-sonnet-5-6", "role" to "")
         assertTrue(mismatched.response.statusCode() == 400 && "Codex에 맞는 모델을 적습니다." in mismatched.text, mismatched.text)
         assertEquals(listOf("backend 1"), getAgents.execute().map { "${it.profile.name} ${it.version}" })
 

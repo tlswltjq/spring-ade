@@ -10,6 +10,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
 import com.ade.testAgent
+import com.ade.testCodex
 import java.math.BigDecimal
 import java.net.URI
 import java.net.http.HttpClient
@@ -83,8 +84,8 @@ class LoadRun(
         // table을 만들고 에이전트를 등록한다. 자료를 넣는 동안에는 worker를 켜지 않는다.
         start(worker = false).use {
             it.getBean(RegisterAgent::class.java).apply {
-                execute(testAgent(name = "subscription", resource = SUBSCRIPTION))
-                execute(testAgent(name = "api", resource = API_KEY, budgetUsd = BigDecimal.ONE))
+                execute(testAgent(name = "subscription"))
+                execute(testCodex(name = "api", budgetUsd = BigDecimal.ONE))
             }
             DriverManager.getConnection(mysql.jdbcUrl, "test", mysql.password).use { connection -> LoadData(connection).insert(size) }
         }
@@ -171,14 +172,14 @@ class LoadRun(
             "--ade.worker.enabled=$worker", "--ade.worker.concurrency=$WORKERS", "--ade.worker.interval=100ms",
             // 목록의 한 자리만 바꿀 수 없어 모두 적는다.
             "--ade.resources[0].name=$SUBSCRIPTION", "--ade.resources[0].type=claude-subscription", "--ade.resources[0].credential=unused-subscription",
-            "--ade.resources[1].name=$API_KEY", "--ade.resources[1].type=anthropic-api-key", "--ade.resources[1].credential=unused-key",
+            "--ade.resources[1].name=$API_KEY", "--ade.resources[1].type=openai-api-key", "--ade.resources[1].credential=unused-key",
             "--ade.resources[1].concurrency=$WORKERS", "--ade.resources[1].budget-usd=10000000",
         )
 
     companion object {
         const val WORKERS = 10
         const val SUBSCRIPTION = "claude-main"
-        const val API_KEY = "anthropic-key"
+        const val API_KEY = "openai-key"
         val AGENT_TIME: Duration = Duration.ofMillis(500)
         private val MEASURE_TIME: kotlin.time.Duration = 15.seconds
         private val REQUEST_INTERVAL: Duration = Duration.ofMillis(40)

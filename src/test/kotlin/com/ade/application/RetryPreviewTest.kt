@@ -87,7 +87,7 @@ class RetryPreviewTest(
         checkRunner.reset()
         workspaceManager.reset()
         pullRequests.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         answer("1")
     }
 
@@ -249,7 +249,7 @@ class RetryPreviewTest(
         runNextTask.execute()
         assertEquals("아직 쓴 것이 없습니다.", shown(task).spent)
 
-        registerAgent.execute(testAgent(resource = "claude-main", budgetUsd = BigDecimal("2")))
+        registerAgent.execute(testAgent(budgetUsd = BigDecimal("2")))
         retryTask.execute(task, viewer)
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "끊겼다") }
         runNextTask.execute()
@@ -257,12 +257,12 @@ class RetryPreviewTest(
         assertEquals("\$5.00 (추정). 앞에서 쓴 것과 따로 새로 셉니다. 한 번 실행할 때는 에이전트의 상한에 따라 많아야 \$2.00까지 씁니다.", shown(task).limit)
 
         // 이어 맡을 에이전트가 더 쓸 수 있으면 그만큼까지다.
-        registerAgent.execute(testAgent(name = "backup", resource = "anthropic-key", budgetUsd = BigDecimal("4")))
-        registerAgent.execute(testAgent(resource = "claude-main", budgetUsd = BigDecimal("2"), fallback = "backup"))
+        registerAgent.execute(testAgent(name = "backup", budgetUsd = BigDecimal("4")))
+        registerAgent.execute(testAgent(budgetUsd = BigDecimal("2"), fallback = "backup"))
         assertTrue("많아야 \$4.00까지" in shown(task).limit)
 
         // 다시 맡겨도 실행할 수 없는 에이전트면 그렇게 말하고, 실제로 실패한다.
-        registerAgent.execute(testAgent(resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(allowedTools = listOf("Read")))
         assertTrue("코드를 고칠 도구가 없어 그대로는 또 실패합니다." in shown(task).holds.single())
         retryTask.execute(task, viewer)
         runNextTask.execute()

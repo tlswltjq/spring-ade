@@ -22,7 +22,6 @@ class ResourceResponse(
     val concurrency: Int,
     // 지금 실행 중인 시도와 분석의 수.
     val running: Int,
-    val expiresAt: Instant?,
     // 구독이면 null이다.
     val budget: BudgetResponse?,
     // 마지막으로 읽은 한도. 읽은 적이 없으면 비어 있다.
@@ -37,7 +36,6 @@ class ResourceResponse(
                 type = resource.type.name,
                 concurrency = resource.concurrency,
                 running = usage.running,
-                expiresAt = resource.expiresAt,
                 budget = resource.budgetUsd?.let { total ->
                     BudgetResponse(total, usage.reservedUsd, usage.chargedUsd, total - usage.reservedUsd - usage.chargedUsd)
                 },

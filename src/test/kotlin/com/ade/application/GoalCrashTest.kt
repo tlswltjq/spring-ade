@@ -138,7 +138,7 @@ class GoalCrashTest(
         gitHub.reset()
         opened.clear()
         goalId = null
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         project = testProjects.create(viewer)
         key = SubmissionKey(UUID.randomUUID().toString())
         ciRuns.status = { CiStatus.PASSED }

@@ -12,6 +12,7 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.WithoutSubscription
 import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
@@ -83,6 +84,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -158,7 +160,7 @@ class GoalTasksTest(
         pullRequests.reset()
         ciRuns.reset()
         comments.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { versions[it] = 1 }}" }
         pullRequests.read = { snapshot(it) }
         pullRequests.merge = { merged += it; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
@@ -303,9 +305,9 @@ class GoalTasksTest(
     }
 
     @Test
+    @ExtendWith(WithoutSubscription::class)
     @DisplayName("함께 시작한 두 시도가 Goal에 남은 금액을 저마다 다 쓰지 않는다. 도중에 끊긴 것은 상한만큼 쓴 것으로 센다")
     fun sharesRemaining() {
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
         val goal: Goal = goalWithIssues(1, 2, 3, budget = "7")
         (1..3).forEach { submit(it) }
         val running = CountDownLatch(2)
@@ -328,9 +330,9 @@ class GoalTasksTest(
     }
 
     @Test
+    @ExtendWith(WithoutSubscription::class)
     @DisplayName("서버가 멈추며 끊은 실행은 그때까지 쓴 만큼만 센다. 작업은 다시 켤 때 이어 간다")
     fun countsInterruptedByUsage() {
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
         val goal: Goal = goalWithIssues(1, budget = "7")
         val task: TaskId = submit(1)
         val usage = AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal("0.25"))), complete = true)
@@ -352,9 +354,9 @@ class GoalTasksTest(
     }
 
     @Test
+    @ExtendWith(WithoutSubscription::class)
     @DisplayName("agent를 띄우기 전에 서버가 멈췄으면 쓴 것이 없다")
     fun countsNothingBeforeStart() {
-        registerAgent.execute(testAgent(resource = "anthropic-key"))
         val goal: Goal = goalWithIssues(1, budget = "7")
         val task: TaskId = submit(1)
         containers.onPrepare = { throw InterruptedException() }

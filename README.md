@@ -131,7 +131,7 @@ ade:
 ```
 
 - 시간을 넘기면 멈추라는 신호를 먼저 보내 그때까지의 사용량을 받고, 듣지 않으면 container를 지운다. 시도는 `TIMED_OUT`이다. 작업은 `FAILED`로 끝나고 자동으로 다시 하지 않는다. 사람이 [다시 맡길 수 있다](#api). `budgetUsd`를 넘겨 멈춘 것도 같다.
-- 계정의 사용 한도에 걸리면 시도는 `LIMIT_EXCEEDED`로 끝나고 작업은 `QUEUED`로 돌아간다. 다시 맡기지 않아도 다른 자원으로 가거나 [초기화를 기다려](#자원) 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. 기다리지 않으려면 취소한다.
+- 계정의 사용 한도에 걸리면 시도는 `LIMIT_EXCEEDED`로 끝나고 작업은 `QUEUED`로 돌아간다. 다시 맡기지 않아도 이어 맡을 에이전트(`fallback`)로 가거나 [초기화를 기다려](#자원) 새 시도로 처음부터 실행한다. 하다 만 파일은 쓰지 않는다. 기다리지 않으려면 취소한다.
 
 - 이슈를 읽거나, 저장소를 받거나, push하다 GitHub에 닿지 않거나 호출 한도에 걸리면 작업을 실패로 끝내지 않고 기다렸다가 다시 한다. 그동안 작업은 `RUNNING`이고 취소할 수 있다. push를 시작한 뒤에는 취소를 받지 않는다. `outage-limit`이 넘으면 `FAILED`로 끝낸다. 권한이 없거나 저장소가 없는 것처럼 기다려도 같은 실패는 바로 끝낸다.
 
@@ -485,12 +485,11 @@ agent나 분석이 끝난 순간에 DB에 닿지 않으면 `outage-limit`까지 
 
 ## 에이전트
 
-역할, 실행기, 모델, 도구, 자원, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다. [로그인을 켠 서버](#로그인)(`ade.mode=app`)는 `default-agent`의 이름으로 등록한 에이전트가 없으면 켜질 때 스스로 등록하므로 하지 않아도 된다([기본 에이전트](#기본-에이전트)).
+역할, 실행기, 모델, 도구, 상한을 묶어 이름을 붙인다. 작업을 맡길 때 이름으로 고른다. 서버를 처음 켠 뒤에 하나 이상 등록한다. [로그인을 켠 서버](#로그인)(`ade.mode=app`)는 `default-agent`의 이름으로 등록한 에이전트가 없으면 켜질 때 스스로 등록하므로 하지 않아도 된다([기본 에이전트](#기본-에이전트)).
 
 ```
 curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/json' -d '{
   "model": "<모델 이름>",
-  "resources": ["claude-main"],
   "role": "Kotlin과 Spring으로 서버를 만드는 개발자다.",
   "allowedTools": ["Read", "Edit", "Write", "Bash(./gradlew *)", "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git ls-files *)", "Bash(git blame *)", "Bash(rm *)", "Bash(mv *)"],
   "timeLimitMinutes": 30,
@@ -499,24 +498,21 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 curl -X PUT localhost:8080/agents/issue-analyst -H 'Content-Type: application/json' -d '{
   "executor": "SPRING_AI",
   "model": "claude-opus-5-6",
-  "resources": ["anthropic-key"],
   "budgetUsd": 1
 }'
 curl -X PUT localhost:8080/agents/codex-backend -H 'Content-Type: application/json' -d '{
   "executor": "CODEX_CLI",
-  "model": "gpt-6.2-sol",
-  "resources": ["openai-key"]
+  "model": "gpt-6.2-sol"
 }'
 curl -X PUT localhost:8080/agents/claude-then-codex -H 'Content-Type: application/json' -d '{
   "model": "<모델 이름>",
-  "resources": ["claude-main"],
   "fallback": "codex-backend"
 }'
 curl localhost:8080/agents                  # 에이전트마다 마지막 버전
 curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전. 새 것부터다.
 ```
 
-- `model`은 반드시 적는다. `resources`는 아래의 [자원](#자원)의 `name`이고, `selection`이 `AUTOMATIC`일 때만 적지 않는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. `allowedTools`의 기본값에는 [다른 언어](#실행-환경)의 `npm`, `npx`, `node`, `pnpm`, `yarn`, `python`, `python3`, `pip`, `pytest`, `uv`, `go`, `mvn`, `./mvnw`도 있다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
+- `model`은 반드시 적는다. `role`은 prompt의 맨 앞에 넣고, 없어도 된다. 나머지를 적지 않으면 첫째 예의 값이 기본값이다. `allowedTools`의 기본값에는 [다른 언어](#실행-환경)의 `npm`, `npx`, `node`, `pnpm`, `yarn`, `python`, `python3`, `pip`, `pytest`, `uv`, `go`, `mvn`, `./mvnw`도 있다. 다만 `executor`는 `CLAUDE_CLI`이고, `SPRING_AI`의 `allowedTools`는 아래의 도구 전부다. `timeLimitMinutes`는 1440(하루)까지, `budgetUsd`는 1000까지 소수점 아래 두 자리로 적는다.
 - 같은 이름으로 다시 보내면 새 버전이 되고 앞의 버전은 남는다. 적지 않은 값은 앞의 버전에서 가져오지 않는다. 내용이 같으면 버전이 늘지 않는다.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 셋이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
@@ -524,15 +520,12 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
   - `CODEX_CLI`: 코드를 고치는 작업을 맡는다. `openai-api-key`만 쓸 수 있다. ChatGPT 구독으로는 실행하지 않는다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. `allowedTools`에는 [아래의 표기](#codex의-도구)만 적을 수 있다.
   - `SPRING_AI`: 이슈를 읽기만 하는 [분석](#분석)을 맡는다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. `CODEX_CLI`처럼 모델의 가격이 있어야 한다.
   - 도구나 가격이 맞지 않으면 422다.
-- 등록하지 않았거나, 실행기가 쓸 수 없거나, 예산이 한 번 실행할 만큼도 안 되는 자원을 적으면 422다.
+- 어느 구독이나 API key로 실행할지는 적지 않는다. 서버가 [자원](#자원)에서 실행기에 맞는 것을 쓴다. 맞는 자원이 없거나 그 예산이 한 번 실행할 만큼도 안 되면 422다.
 - `timeLimitMinutes`와 `budgetUsd`는 실행 한 번의 상한이다. 작업 하나는 여러 번 실행할 수 있어 [상한이 하나 더 있다](#작업-하나에-쓰는-돈).
 - 에이전트를 설정 파일(`ade.agent`)에 적던 때에 접수한 작업은 기본 에이전트가 맡는다. `default-agent`를 적고 그 이름의 에이전트를 등록할 때까지 `QUEUED`로 기다린다.
-- `selection`은 자원을 고르는 방식이다. 적지 않으면 `FIXED`다. 왜 그 자원을 골랐는지는 시도의 `resourceReason`에 남는다.
-  - `FIXED`: `resources`에 적은 하나만 쓴다.
-  - `ORDERED`: `resources`에 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 쓴다.
-  - `AUTOMATIC`: `resources`를 적지 않는다. 실행기가 쓸 수 있는 자원 가운데 구독을 API key보다 먼저 쓴다. 그 안에서는 언제 초기화될지 모르는 구독을 먼저 한 번 쓰고, 그다음은 한도의 초기화나 `last-day`가 가까운 것부터 쓴다. 5시간 한도는 쓰던 구독의 것이 늘 가장 가까워 차례를 정할 때 보지 않는다.
-- `fallback`에는 다른 에이전트의 이름을 적는다. 자원을 지금 하나도 쓸 수 없으면(한도, 예산, 마지막 날, 자리) 기다리지 않고 그 에이전트가 작업을 처음부터 실행한다. 예를 들어 구독으로 Claude를 쓰다가 한도에 걸리면 Codex가 이어 맡는다. 거기에도 없으면 그 에이전트의 `fallback`을 본다.
+- `fallback`에는 다른 에이전트의 이름을 적는다. 에이전트의 자원을 지금 쓸 수 없으면(한도, 예산, 자리) 기다리지 않고 그 에이전트가 작업을 처음부터 실행한다. 예를 들어 구독으로 Claude를 쓰다가 한도에 걸리면 Codex가 이어 맡는다. 거기에도 없으면 그 에이전트의 `fallback`을 본다.
   - 작업을 꺼낼 때마다 맡긴 에이전트부터 다시 본다. 한도가 풀리면 원래 에이전트로 돌아온다. 실제로 실행한 에이전트와 이유는 시도의 `agent`, `resourceReason`에 남는다.
+  - 같은 자원을 쓰는 에이전트를 적으면 한도와 예산도 함께 써서 넘어가지 못하고 기다린다.
   - 구독에 다른 작업이 돌고 있어 자리가 없을 때도 넘어간다. API key에 돈을 쓰기보다 기다리는 것이 나으면 적지 않는다.
   - 먼저 등록한, 작업을 맡는 에이전트만 적을 수 있다. 따라가면 자기에게 돌아오는 연결은 422다.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `fallback`이 맡고, 없으면 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
@@ -551,7 +544,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 | 작업 | OpenAI의 API key만 있다 | `CODEX_CLI`, `gpt-6.2-sol` | 60분, 5달러 |
 | 분석 | Anthropic의 API key가 있다 | `SPRING_AI`, `claude-sonnet-5-6` | 15분, 1달러 |
 
-자원은 서버가 고르고(`AUTOMATIC`), 도구는 기본값이고, 역할은 비워 둔다. 자원의 예산이 한 번 실행할 만큼도 안 되면 등록하지 못한다. 그래도 서버는 켜지고, 무엇이 없는지 로그와 화면에 나온다.
+도구는 기본값이고, 역할은 비워 둔다. 자원의 예산이 한 번 실행할 만큼도 안 되면 등록하지 못한다. 그래도 서버는 켜지고, 무엇이 없는지 로그와 화면에 나온다.
 
 ### Codex의 도구
 
@@ -576,7 +569,6 @@ ade:
     - name: claude-main
       type: claude-subscription   # claude-subscription, anthropic-api-key, openai-api-key
       credential: <token>         # 구독이면 아래의 setup-token, API key면 그 key
-      last-day: 2027-01-31        # 쓸 수 있는 마지막 날. 없어도 된다.
       max-utilization: 0.9        # 마지막으로 읽은 사용률이 이보다 크면 초기화될 때까지 새로 시작하지 않는다. 기본값이다.
     - name: anthropic-key
       type: anthropic-api-key
@@ -589,9 +581,11 @@ ade:
       budget-usd: 20
 ```
 
-- 구독은 회사마다 하나만 등록하고, 동시에 하나만 실행한다.
+- `type`마다 하나만 등록한다. 둘을 적으면 서버가 뜨지 않는다. 구독은 동시에 하나만 실행한다.
+- `CLAUDE_CLI`는 구독이 있으면 구독만 쓰고, 없으면 Anthropic의 API key를 쓴다. 구독이 한도에 걸려도 스스로 API key로 넘어가 돈을 쓰지 않고 기다린다. 넘어가게 하려면 Codex 에이전트를 `fallback`에 적는다.
+- 쓸 수 있는 마지막 날(`last-day`)은 더는 보지 않는다. 적어 둔 파일로도 서버는 뜬다. 기간이 끝난 구독은 지운다. 그대로 두면 끝난 token으로 실행해 실패한다.
 - 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. 금액 상한을 넘긴 것은 모델의 답을 받은 뒤에야 알기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 강제로 꺼졌다, Codex를 도중에 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
-- 자리나 예산이 없거나, `last-day`가 끝나기 전에 에이전트의 `timeLimitMinutes`까지 실행할 수 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 이어 맡을 에이전트(`fallback`)까지 쓸 수 있는 자원이 하나도 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 에이전트의 `budgetUsd`가 커도 작업은 작업 하나(`task-budget-usd`)와 속한 목표에 남은 만큼으로 줄인 금액으로 예약하고, 이유도 그 금액으로 본다. 이유가 `BUDGET`이면 예산을 다 써 `budget-usd`를 올려야 하고, `RESERVED`면 다른 실행이 예약한 금액이 돌아오기를 기다리는 것이다. 화면은 쓸 자원이 모두 기간이 끝났거나 예산을 다 쓴 에이전트를 자원이 없는 것과 갈라 말한다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
+- 자리나 예산이 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 이어 맡을 에이전트(`fallback`)의 자원도 쓸 수 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 에이전트의 `budgetUsd`가 커도 작업은 작업 하나(`task-budget-usd`)와 속한 목표에 남은 만큼으로 줄인 금액으로 예약하고, 이유도 그 금액으로 본다. 이유가 `BUDGET`이면 예산을 다 써 `budget-usd`를 올려야 하고, `RESERVED`면 다른 실행이 예약한 금액이 돌아오기를 기다리는 것이다. 화면은 예산을 다 쓴 에이전트를 자원이 없는 것과 갈라 말한다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
 - 사용 한도에 걸린 자원은 초기화 시각까지 쓰지 않는다. 시각을 읽지 못했으면 한 시간 뒤에 다시 쓰고, 또 걸리면 다시 한 시간을 기다린다. 횟수는 제한하지 않는다.
 - OpenAI의 API key는 잔액이 없거나 지출 상한에 닿은 것을 한도에 걸린 것으로 본다. 잠깐의 요청 제한은 Codex가 몇 분 동안 다시 시도하고, 그래도 안 되면 `FAILED`다.
 - 사용률은 구독으로 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
@@ -1098,7 +1092,6 @@ curl -X POST localhost:8080/analyses/<id>/proposals/3/discard
 ./gradlew containerTest   # agent의 container를 실제로 띄운다. 위의 image와 proxy를 먼저 준비한다.
 ./gradlew crashTest -Pkills=100   # 서버를 임의의 순간에 강제로 끝내고 다시 켜기를 되풀이한다. 준비할 것은 containerTest와 같다.
 ./gradlew faultTest -Pseconds=600 -Pseed=7   # 켜 둔 서버에 DB와 GitHub의 장애를 겹쳐 일으킨다. 준비할 것은 containerTest와 같다.
-./gradlew allocationReport   # 자원을 고르는 배분 규칙(AUTOMATIC)을 선착순과 비교한 표를 출력한다. 시간을 빨리 감는 실험이다.
 ./gradlew loadReport   # 가짜 agent로 부하를 걸어, 쌓인 기록과 기다리는 작업의 수에 따라 얼마나 느려지는지 표로 출력한다. 5분쯤 걸린다.
 ```
 

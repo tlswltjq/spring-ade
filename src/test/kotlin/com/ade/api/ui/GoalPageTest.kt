@@ -76,7 +76,7 @@ class GoalPageTest(
         screens.reset()
         login.viewer = viewer
         project = projects.create(viewer)
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @Test

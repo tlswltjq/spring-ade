@@ -9,6 +9,7 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.WithoutSubscription
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.CiStatus
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -99,7 +101,7 @@ class GoalLimitsTest(
         agentRunner.reset()
         snapshots.reset()
         ciRuns.status = { CiStatus.PASSED }
-        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main", fallback = null)) }
+        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it, fallback = null)) }
         project = testProjects.create(viewer)
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         goal = startGoal.execute(viewer, project.id, SubmissionKey(UUID.randomUUID().toString()), "로그인에 실패하면 이유를 보여 준다").goal
@@ -222,10 +224,10 @@ class GoalLimitsTest(
     }
 
     @Test
+    @ExtendWith(WithoutSubscription::class)
     @DisplayName("기다리는 이유도 Goal에 남은 금액까지 줄인 상한으로 본다. 바로 실행되는 작업을 예산이 모자라다고 하지 않는다")
     fun tellsWaitWithGoalMoney() {
         begin(null)
-        registerAgent.execute(testAgent(name = AUTHOR, resource = "anthropic-key", fallback = null))
         // 자원에 4달러가 남았다. 작업의 상한(5달러)으로는 6달러를 예약해야 하고, Goal에 남은 2달러로는 2.4달러면 된다.
         jdbcClient.sql(
             "insert into task_attempt (id, task_id, attempt_number, status, agent_name, executor, model, resource_name, billing, started_at, finished_at, charged_usd) " +

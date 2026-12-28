@@ -85,7 +85,7 @@ class FixPullRequestTest(
         pullRequests.reset()
         comments.reset()
         pullRequests.read = { snapshot(PullRequestState.OPEN) }
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         insertTask("tsk_1", issue = 1)
         runNextTask.execute()
         assertEquals("PR_OPENED 0", state())

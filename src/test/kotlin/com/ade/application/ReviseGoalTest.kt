@@ -94,7 +94,7 @@ class ReviseGoalTest(
         ciRuns.reset()
         ciRuns.status = { CiStatus.PASSED }
         pullRequests.reset()
-        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
         project = testProjects.create(viewer)
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         goal = begin("로그인에 실패하면 이유를 보여 준다")

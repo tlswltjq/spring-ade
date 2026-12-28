@@ -45,6 +45,7 @@ import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.testAgent
+import com.ade.testCodex
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -127,9 +128,9 @@ class AutoMergeTest(
         ciRuns.reset()
         revertBranches.reset()
         comments.reset()
-        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        registerAgent.execute(testAgent(name = AUTHOR))
         // ReadOnlyAgentRegistrar가 만드는 것처럼 읽기만 한다.
-        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
+        registerAgent.execute(testAgent(name = REVIEWER, allowedTools = listOf("Read", "Bash(git diff *)")))
         pullRequests.open = { "https://github.com/octo/sample/pull/${opened.incrementAndGet().also { number -> heads[number] = commit(number, 1) }}" }
         pullRequests.read = { number -> snapshot(number) }
         pullRequests.merge = { number -> heads[number] = "merged"; MergeResult.Merged(FakePullRequests.MERGE_COMMIT) }
@@ -702,7 +703,7 @@ class AutoMergeTest(
     fun tellsFindingsAsTheyAre() {
         val project: Project = turnOn()
         val task: TaskId = openReturned(project = project)
-        registerAgent.execute(testAgent(name = "second-reviewer", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = "second-reviewer", allowedTools = listOf("Read")))
         saveAutoMerge.execute(viewer, project.id, policy(reviewer = "second-reviewer", version = getAutoMerge.execute(viewer, project.id).version))
         track(2)
         runNextTask.execute()
@@ -950,7 +951,7 @@ class AutoMergeTest(
     @DisplayName("같은 commit을 다른 에이전트가 넘긴 뒤에는 앞에서 통과시킨 에이전트에게도 다시 묻는다. 넘긴 이유를 알리되 commit이 바뀌었다고 하지 않는다")
     fun asksAgainAfterOtherReviewer() {
         val other = "reviewer-2"
-        registerAgent.execute(testAgent(name = other, resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = other, allowedTools = listOf("Read")))
         val project: Project = turnOn()
         val task: TaskId = open(project, issue = 1)
         track()
@@ -1509,7 +1510,7 @@ class AutoMergeTest(
     @DisplayName("리뷰할 에이전트가 그 PR의 코드를 썼거나 작업의 금액 상한을 다 썼으면 리뷰하지 않고 넘긴다")
     fun refusesToReview() {
         // 코드를 고칠 도구도 있으면 구현도 맡을 수 있다.
-        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main"))
+        registerAgent.execute(testAgent(name = REVIEWER))
         val project: Project = testProjects.create(viewer)
         val written: TaskId = taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), 1, null, null, REVIEWER, emptyList())).task.id
         runNextTask.execute()
@@ -2088,13 +2089,15 @@ class AutoMergeTest(
     @Test
     @DisplayName("구현은 이어 맡을 에이전트만 할 수 있는데 그 자원이 쉬지 않아도, 자기 자원으로 하는 리뷰는 한다")
     fun reviewsWhileFallbackIsBusy() {
-        val project: Project = turnOn()
+        // 실행기가 다르면 자원도 다르다.
+        val codex = "codex-reviewer"
+        registerAgent.execute(testCodex(name = codex).copy(fallback = AUTHOR, allowedTools = listOf("Read")))
+        val project: Project = testProjects.create(viewer).also { save(it, reviewer = codex) }
         val reviewed: TaskId = open(project, issue = 1)
-        registerAgent.execute(testAgent(name = REVIEWER, resource = "anthropic-key", fallback = AUTHOR, allowedTools = listOf("Read")))
         track()
         assertEquals("QUEUED", status(reviewed))
         val refused: TaskId = submit(project, issue = 2)
-        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(REVIEWER, refused.value).update()
+        jdbcClient.sql("update task set agent_name = ?, created_at = '2026-01-02' where id = ?").params(codex, refused.value).update()
         val busy: TaskId = submit(project, issue = 3)
         jdbcClient.sql("update task set created_at = '2026-01-01' where id = ?").param(busy.value).update()
         // busy를 하는 동안 다른 worker가 다음 작업을 찾는다.
@@ -2116,7 +2119,7 @@ class AutoMergeTest(
         val project: Project = turnOn()
         val first: TaskId = open(project, issue = 1)
         val next: TaskId = open(project, issue = 2)
-        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = AUTHOR, allowedTools = listOf("Read")))
         jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, created_at) values (?, 1, 'CONFLICT', ?, now(6))").params(first.value, "c".repeat(40)).update()
         jdbcClient.sql("update task set status = 'QUEUED', fix_number = 1, updated_at = '2026-01-01' where id = ?").param(first.value).update()
 

@@ -71,7 +71,7 @@ class AnswerOnCommentTest(
         comments.reset()
         ciRuns.reset()
         ciRuns.status = { CiStatus.PASSED }
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         jdbcClient.sql("insert into issue_watch (repo, started_at, read_until) values ('octo/sample', :at, :at)").param("at", now.minusSeconds(3600).toString().removeSuffix("Z")).update()
     }
 

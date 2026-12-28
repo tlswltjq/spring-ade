@@ -107,12 +107,11 @@ unset CLAUDE_CODE_OAUTH_TOKEN
 ```
 curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/json' -d '{
   "model": "claude-sonnet-5-6",
-  "resources": ["claude-main"],
   "timeLimitMinutes": 30
 }'
 ```
 
-`resources`는 `ade-local.yml`에 적은 자원의 `name`이다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 Anthropic의 API key가 있어야 한다.
+구독이나 API key는 `ade-local.yml`에 적은 것을 서버가 [실행기에 맞게](../README.md#자원) 쓴다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 Anthropic의 API key가 있어야 한다.
 
 ## 6. 첫 작업을 맡긴다
 

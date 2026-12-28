@@ -10,8 +10,6 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.time.LocalDate
-import java.time.ZoneId
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
@@ -49,7 +47,7 @@ class TaskApiTest(
     @BeforeEach
     fun clean() {
         listOf("check_progress", "attempt_activity", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "reply", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
-        listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        listOf("kotlin-backend", "other").forEach { registerAgent.execute(testAgent(name = it)) }
     }
 
     @Test
@@ -253,15 +251,14 @@ class TaskApiTest(
         assertEquals(
             json.readTree(
                 """
-                [{"name":"claude-main","type":"CLAUDE_SUBSCRIPTION","concurrency":1,"running":0,"expiresAt":null,"budget":null,"quotas":[
+                [{"name":"claude-main","type":"CLAUDE_SUBSCRIPTION","concurrency":1,"running":0,"budget":null,"quotas":[
                     {"window":"five_hour","utilization":0.600000,"status":"allowed","resetsAt":"2026-01-02T05:00:00Z","readAt":"2026-01-02T00:00:00Z"},
                     {"window":"seven_day","utilization":0.400000,"status":"allowed","resetsAt":null,"readAt":"2026-01-01T00:00:00Z"},
                     {"window":"seven_day_opus","utilization":0.900000,"status":"rejected","resetsAt":"2026-01-02T06:00:00Z","readAt":"2026-01-02T00:00:00Z"}],
                   "lastLimit":{"hitAt":"2026-01-02T00:00:00Z","pausedUntil":"2026-01-02T06:00:00Z"}},
                  {"name":"anthropic-key","type":"ANTHROPIC_API_KEY","concurrency":5,"running":1,
-                  "expiresAt":"${LocalDate.of(2101, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant()}",
                   "budget":{"totalUsd":100,"reservedUsd":6.000000,"usedUsd":1.500000,"remainingUsd":92.500000},"quotas":[],"lastLimit":null},
-                 {"name":"openai-key","type":"OPENAI_API_KEY","concurrency":1,"running":0,"expiresAt":null,
+                 {"name":"openai-key","type":"OPENAI_API_KEY","concurrency":1,"running":0,
                   "budget":{"totalUsd":100,"reservedUsd":0.0,"usedUsd":0.0,"remainingUsd":100.0},"quotas":[],"lastLimit":null}]
                 """,
             ),

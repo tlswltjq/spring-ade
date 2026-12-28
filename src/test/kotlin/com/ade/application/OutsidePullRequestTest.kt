@@ -112,8 +112,8 @@ class OutsidePullRequestTest(
         ciRuns.reset()
         comments.reset()
         issues.issue = null
-        registerAgent.execute(testAgent(name = "kotlin-backend", resource = "claude-main"))
-        registerAgent.execute(testAgent(name = REVIEWER, resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
+        registerAgent.execute(testAgent(name = "kotlin-backend"))
+        registerAgent.execute(testAgent(name = REVIEWER, allowedTools = listOf("Read", "Bash(git diff *)")))
         pullRequests.read = { number ->
             with(pulls.getValue(number)) {
                 PullRequestSnapshot(

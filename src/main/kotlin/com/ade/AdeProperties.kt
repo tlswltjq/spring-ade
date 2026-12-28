@@ -117,7 +117,7 @@ class AdeProperties(
         // 구독이면 `claude setup-token`이 만든 token, API key면 그 key. DB와 로그에 남기지 않는다.
         val credential: String,
         val concurrency: Int = 1,
-        // 쓸 수 있는 마지막 날. 서버의 시간대로 그날이 끝날 때까지 쓴다.
+        // 쓰지 않는다. 앞의 버전에서 적어 둔 파일로도 서버가 뜨게 이름만 받는다(UnknownSettings).
         val lastDay: LocalDate? = null,
         // API key에만 적는다.
         val budgetUsd: BigDecimal? = null,

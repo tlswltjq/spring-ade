@@ -24,6 +24,7 @@ ade:
       credential: test-api-key
       concurrency: 5
       budget-usd: 100
+      # 쓰지 않지만, 앞의 버전에서 적어 둔 파일로도 서버가 뜬다.
       last-day: 2100-12-31
     - name: openai-key
       type: openai-api-key

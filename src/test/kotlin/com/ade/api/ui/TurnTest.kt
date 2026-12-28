@@ -73,7 +73,7 @@ class TurnTest(
     fun reset() {
         clean()
         // 같은 DB를 쓰는 다른 테스트가 기본 에이전트를 지웠을 수 있다.
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         viewer = projects.viewer()
         login.viewer = viewer
     }
@@ -259,7 +259,7 @@ class TurnTest(
     // 프로젝트의 설정에 적은 기본 에이전트가 맡을 작업.
     private fun agentCases(): List<Case> {
         registerAgent.execute(testAnalyst())
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read")))
         fun projectOf(agent: String?): Project = projects.create(viewer).also { project ->
             if (agent != null) jdbcClient.sql("update project set active_revision_id = ? where id = ?").params(projects.addRevision(project, agent).id.value, project.id.value).update()
         }.let { checkNotNull(projectRepository.find(it.id)) }
@@ -311,7 +311,7 @@ class TurnTest(
         assertTrue("기본 에이전트를 바꾸거나 작업을 취소해 주세요" in client.get("/ui/projects").text)
         jdbcClient.sql("update project_revision set agent = 'late-agent' where id = ?").param(project.activeRevisionId?.value).update()
 
-        registerAgent.execute(testAgent(name = "late-agent", resource = "claude-main"))
+        registerAgent.execute(testAgent(name = "late-agent"))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
         assertTrue("대기 중 1건" in client.get("/ui/projects").lines)
 

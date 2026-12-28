@@ -51,7 +51,7 @@ class TrackPullRequestsTest(
         pullRequests.reset()
         // 앞에 돈 테스트가 CI를 실패로 두었으면 열린 PR을 고치기 시작한다.
         ciRuns.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @Test

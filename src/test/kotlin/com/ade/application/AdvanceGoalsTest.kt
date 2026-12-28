@@ -113,7 +113,7 @@ class AdvanceGoalsTest(
         fakes.reset()
         ciRuns.reset()
         ciRuns.status = { CiStatus.PASSED }
-        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
         project = testProjects.create(viewer)
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         goal = begin("로그인에 실패하면 이유를 보여 준다")
@@ -775,13 +775,13 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         plan(GoalOutcome.ISSUES, listOf(null))
         stepUntilWaiting()
-        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = AUTHOR, allowedTools = listOf("Read")))
         fail(101, "RESOURCE_SETTING")
         stepUntilWaiting()
         assertEquals(GoalObstacle.AGENT.question, openQuestion())
         assertEquals("FAILED OPEN", "${statusOf(101)} ${issues().single().status}")
 
-        registerAgent.execute(testAgent(name = AUTHOR, resource = "claude-main"))
+        registerAgent.execute(testAgent(name = AUTHOR))
         stepUntilWaiting()
         assertEquals("ACTIVE 1", describe())
         assertEquals("QUEUED", statusOf(101))

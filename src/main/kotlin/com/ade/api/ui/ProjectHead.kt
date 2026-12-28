@@ -74,14 +74,14 @@ fun messageOf(obstacle: WorkObstacle, state: ProjectState, work: String): String
     }
     WorkObstacle.NO_AGENT -> "${work}을 맡을 수 있는 에이전트가 없습니다."
     WorkObstacle.NO_RESOURCE -> "${work}을 맡을 에이전트가 쓸 자원이 없습니다. 서버의 설정(ade.resources)에 적고 서버를 다시 켭니다."
-    WorkObstacle.RESOURCE_OVER -> "${work}을 맡을 에이전트가 쓸 자원의 기간이 끝났거나, 남은 예산이 한 번 실행할 만큼 안 됩니다. $EXTEND_RESOURCE"
+    WorkObstacle.RESOURCE_OVER -> "${work}을 맡을 에이전트가 쓸 자원의 남은 예산이 한 번 실행할 만큼 안 됩니다. $EXTEND_RESOURCE"
 }
 
 // 에이전트의 이름 옆에 붙이는 말.
-const val RESOURCE_OVER = "자원 만료나 예산 부족"
+const val RESOURCE_OVER = "예산 부족"
 
-// 기간이 끝났거나 예산을 다 쓴 자원을 다시 쓰는 법.
-const val EXTEND_RESOURCE = "서버의 설정(ade.resources)에서 last-day나 budget-usd를 고치고 서버를 다시 켭니다."
+// 예산을 다 쓴 자원을 다시 쓰는 법.
+const val EXTEND_RESOURCE = "서버의 설정(ade.resources)에서 budget-usd를 고치고 서버를 다시 켭니다."
 
 // 그 이유를 풀러 갈 곳. projectId는 프로젝트가 멈춘 것일 때만 쓴다. 없으면 프로젝트의 목록이다.
 fun linkOf(obstacle: WorkObstacle, state: ProjectState, projectId: ProjectId?): StepLink = when (obstacle) {
@@ -119,7 +119,7 @@ fun defaultCauseOf(readiness: WorkReadiness): String? {
         DefaultAgentProblem.NOT_REGISTERED -> "$agent(${readiness.configured})를 등록하지 않아"
         DefaultAgentProblem.READ_ONLY -> "$agent(${readiness.configured})에 코드를 고칠 도구가 없어"
         DefaultAgentProblem.NO_RESOURCE -> "$agent(${readiness.configured})가 쓸 자원이 없어"
-        DefaultAgentProblem.RESOURCE_OVER -> "$agent(${readiness.configured})가 쓸 자원의 기간이 끝났거나 예산이 모자라"
+        DefaultAgentProblem.RESOURCE_OVER -> "$agent(${readiness.configured})가 쓸 자원의 예산이 모자라"
         null -> null
     }
 }

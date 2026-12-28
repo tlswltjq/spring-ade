@@ -224,7 +224,7 @@ register_agent() {
     if curl -fsS -m 10 -o /dev/null "$URL/agents/$AGENT" 2> /dev/null; then
         return
     fi
-    jq -n --arg model "$MODEL" '{model: $model, resources: ["claude-main"], timeLimitMinutes: 30}' \
+    jq -n --arg model "$MODEL" '{model: $model, timeLimitMinutes: 30}' \
         | curl -fsS -m 10 -o /dev/null -X PUT "$URL/agents/$AGENT" -H 'Content-Type: application/json' --data-binary @- \
         || fail "에이전트를 등록하지 못했습니다. sudo ade logs를 봅니다."
     echo "에이전트 $AGENT 를 등록했습니다($MODEL). sudo ade ui의 에이전트 화면에서 고칩니다."

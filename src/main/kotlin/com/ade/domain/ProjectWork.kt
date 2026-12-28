@@ -80,7 +80,7 @@ class WorkReadiness(
     val isServerDefault: Boolean,
     // 등록했지만 코드를 고칠 도구가 없어 고를 수 없는 것. 작업일 때만 있다.
     private val readOnly: Set<String> = emptySet(),
-    // stuck 가운데 자원은 있지만 모두 기간이 끝났거나 예산을 다 쓴 것.
+    // stuck 가운데 자원은 있지만 모두 예산을 다 쓴 것.
     val over: Set<String> = emptySet(),
 ) {
     // 에이전트를 고르지 않았을 때 맡을 것. 정하지 않았거나 그 일을 맡을 수 없는 것이면 없다. 이슈의 댓글로 시킨 일도 이것이 맡는다.
@@ -104,7 +104,7 @@ enum class WorkObstacle {
     NO_AGENT,
     // 등록한 에이전트가 쓸 수 있는 자원이 하나도 없다.
     NO_RESOURCE,
-    // 쓸 자원은 있지만 모두 기간이 끝났거나 예산을 다 썼다. 설정을 바꾸기 전에는 맡겨도 시작하지 않는다.
+    // 쓸 자원은 있지만 모두 예산을 다 썼다. 설정을 바꾸기 전에는 맡겨도 시작하지 않는다.
     RESOURCE_OVER,
 }
 

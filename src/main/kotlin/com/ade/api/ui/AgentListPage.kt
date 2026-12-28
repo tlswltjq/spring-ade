@@ -2,7 +2,7 @@ package com.ade.api.ui
 
 import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
-import com.ade.domain.AgentResource
+import com.ade.domain.AgentResources
 import com.ade.domain.AgentReach
 import com.ade.domain.AgentWork
 import com.ade.domain.DefaultAgents
@@ -10,7 +10,6 @@ import com.ade.domain.LastQuota
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.ResourceState
 import com.ade.domain.ResourceType
-import com.ade.domain.SelectionMode
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -26,7 +25,9 @@ class AgentListPage(
         fun of(agents: List<RegisteredAgent>, reaches: Map<String, AgentReach>, defaults: DefaultAgents, resources: List<ResourceState>, times: Times) = AgentListPage(
             agents = agents.map { AgentRow.of(it, reaches[it.profile.name], defaults) },
             warnings = defaults.repositoriesByTaskAgent.mapNotNull { (name, repositories) -> taskWarning(agents, name, whose(repositories, defaults)) } + listOfNotNull(analysisWarning(agents, defaults.analysis)),
-            resources = resources.map { ResourceRow.of(it, agents.map { agent -> agent.profile }, times) },
+            resources = AgentResources(resources.map { it.resource }).let { all ->
+                resources.map { state -> ResourceRow.of(state, agents.map { it.profile }.filter { all.find(it.executor) == state.resource }, times) }
+            },
         )
 
         private fun taskWarning(agents: List<RegisteredAgent>, name: String?, whose: String): String? {
@@ -81,8 +82,6 @@ class ResourceRow(
     val type: String,
     val running: Int,
     val concurrency: Int,
-    // 쓸 수 있는 마지막 날. 끝나는 날이 없으면 없다.
-    val lastDay: String?,
     // 지금 새로 시작하지 않는 이유. 시작할 수 있으면 없다.
     val stopped: String?,
     val meters: List<Meter>,
@@ -90,25 +89,18 @@ class ResourceRow(
     val unread: Boolean,
 ) {
     companion object {
+        // agents는 이 자원을 쓰는 것이다.
         fun of(state: ResourceState, agents: List<AgentProfile>, times: Times): ResourceRow = with(state.resource) {
             ResourceRow(
                 name = name,
                 type = type.label,
                 running = state.usage.running,
                 concurrency = concurrency,
-                // expiresAt은 마지막 날의 다음 날 0시다.
-                lastDay = expiresAt?.let { times.date(it.minusSeconds(1)) },
-                stopped = when {
-                    expiresAt != null && !times.isAhead(expiresAt) -> "쓰는 기간이 끝나 쓰지 않습니다."
-                    else -> state.findPause(times.now)?.let { "${it.reason.description}. ${times.moment(checkNotNull(it.until)).adverb} 다시 봅니다." }
-                },
-                meters = listOfNotNull(budgetUsd?.let { Meter.budget(it, state, agents.filter { agent -> canChoose(agent) && !state.affords(agent) }) }) + state.quotas.map { Meter.quota(it, maxUtilization, times) },
+                stopped = state.findPause(times.now)?.let { "${it.reason.description}. ${times.moment(checkNotNull(it.until)).adverb} 다시 봅니다." },
+                meters = listOfNotNull(budgetUsd?.let { Meter.budget(it, state, agents.filter { agent -> !state.affords(agent) }) }) + state.quotas.map { Meter.quota(it, maxUtilization, times) },
                 unread = budgetUsd == null && state.quotas.isEmpty(),
             )
         }
-
-        private fun AgentResource.canChoose(agent: AgentProfile): Boolean =
-            type in agent.executor.resourceTypes && (agent.selection.mode == SelectionMode.AUTOMATIC || name in agent.selection.resources)
     }
 }
 
@@ -173,16 +165,9 @@ val AgentExecutor.label: String
 
 val AgentExecutor.description: String
     get() = when (this) {
-        AgentExecutor.CLAUDE_CLI -> "코드를 고칩니다. Claude 구독이나 Anthropic API key"
+        AgentExecutor.CLAUDE_CLI -> "코드를 고칩니다. Claude 구독, 없으면 Anthropic API key"
         AgentExecutor.CODEX_CLI -> "코드를 고칩니다. OpenAI API key"
         AgentExecutor.SPRING_AI -> "이슈를 읽고 작업으로 나눕니다. Anthropic API key"
-    }
-
-val SelectionMode.label: String
-    get() = when (this) {
-        SelectionMode.FIXED -> "고정: 적은 자원 하나만 씁니다"
-        SelectionMode.ORDERED -> "순서: 적은 차례대로 보고, 지금 쓸 수 있는 첫 자원을 씁니다"
-        SelectionMode.AUTOMATIC -> "자동: 서버가 고릅니다. 자원은 적지 않습니다"
     }
 
 val ResourceType.label: String

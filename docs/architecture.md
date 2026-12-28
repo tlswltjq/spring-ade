@@ -74,7 +74,7 @@ stateDiagram-v2
 | 순서 | class | 하는 일 |
 | --- | --- | --- |
 | 1 | `TaskClaimer` | 앞의 작업(`after`)이 모두 끝난 것만, 오래 기다린 작업부터 보고, 지금 자원이 있는 것을 꺼낸다. 이어 쓸 결과가 있는 작업이면(아래의 "서버가 멈추면") 예약하지 않고 3번부터 한다 |
-| | `ResourceReserver`, `ResourceChooser` | 자원을 잠그고 골라 자리와 예산을 예약한다. 맡긴 에이전트의 자원이 없으면 `fallback`을 본다 |
+| | `ResourceReserver`, `ResourceState` | 자원을 잠그고 쓸 수 있는지 본 뒤 자리와 예산을 예약한다. 맡긴 에이전트의 자원을 쓸 수 없으면 `fallback`을 본다 |
 | | `TaskBudgetReader`, `TaskBudget` | 작업과 속한 목표에 남은 금액으로 에이전트의 상한을 줄인다. 꺼내는 쪽(`TaskClaimer`)과 기다리는 이유를 말하는 쪽(`WaitReader`)이 함께 쓴다. 새로 맡길 수 있는지(`WorkReadinessReader`)도 같은 식으로 본다 |
 | 2 | `AttemptRunner` | 작업 공간과 prompt를 준비하고(`TaskPreparer`, `PromptWriter`), container에서 agent를 실행하고, 결과와 쓴 양을 저장한다 |
 | 3 | `TaskInquirer` | agent의 마지막 응답에 질문이 있으면 적고 멈춘다. 아래로 가지 않는다. [사람에게 물을 때](#사람에게-물을-때)에 적었다 |
@@ -550,7 +550,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | PR의 제목과 본문 | `PullRequestWriter` | 이슈를 닫는 단어를 지우고 `@` 뒤에 보이지 않는 글자를 넣는 부분은 남긴다. 빼면 이슈가 닫히거나 모르는 사람에게 알림이 간다 |
 | 지시를 적는 칸, 목표 화면 | `GoalPages`, `GoalPageController`, `templates/ui/goal.html`. 적는 칸은 `project.html`에 있다 | `GoalPageTest`. 질문의 답은 `InquiryPageController`가 받는다 |
 | 모델의 가격 | `application.yml`의 `ade.model-prices` | 가격이 틀리면 예산도 틀린다. Claude Code는 스스로 계산하므로 해당하지 않는다 |
-| 어떤 구독부터 쓸지 | `ResourceChooser` | 고른 이유의 문장은 `ResourceReserver.describe`에 있다. `./gradlew allocationReport`로 앞뒤를 비교한다 |
+| 실행기가 어떤 구독이나 API key를 쓸지 | `AgentExecutor.resourceTypes` | 적은 차례에서 등록한 첫 자원을 쓴다. 쓸 수 없는 때는 `ResourceState.findObstacle`이 정한다 |
 | 자동으로 다시 할 실패의 종류 | `AttemptRunner.run`의 `when` | 지금은 사용 한도만 다시 기다린다. 횟수의 상한이 없으므로 더할 때 함께 정한다 |
 | Claude Code나 Codex의 버전 | `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. 출력의 형식이 바뀌면 `ClaudeOutput`이나 `CodexSession`을 고친다 |
 | 테스트가 띄울 수 있는 DB | `docker/agent/test-database`. MySQL의 버전은 `docker/agent/Dockerfile` | image를 다시 만들고 `./gradlew containerTest`. `TestDatabasesTest`가 진짜 Testcontainers로 확인한다. Testcontainers가 새로 부르는 API가 있으면 container의 `/tmp/ade-test-databases.log`에 501로 남는다 |
@@ -582,7 +582,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 | 정한 것 | 바꾸고 싶어질 때 | 바꿀 곳 | 비용 |
 | --- | --- | --- | --- |
-| 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceChooser`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
+| 구독의 한도 가운데 하나라도 90%를 넘으면 그 구독 전체를 쉰다. 모델 하나에만 걸린 한도여도 그렇다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)의 4번, [PR 54](https://github.com/tlswltjq/spring-ade/pull/54)) | 다른 모델은 쓸 수 있는데 쉬는 일이 잦을 때 | 비율은 자원의 `max-utilization`. 모델마다 나누는 것은 `ResourceState`와 `ResourceRepository.findLastLimit` | 비율은 설정, 나누는 것은 중간 |
 | 자동으로 다시 하는 것은 서버가 멈춘 것, GitHub나 DB, 라이브러리를 받는 곳에 닿지 않은 것, 사용 한도, 검증 실패, PR의 CI 실패, 병합 전 리뷰의 지적 한 번, 목표의 PR의 충돌뿐이다. 댓글로 시킨 것은 사람이 시작한 것이다. agent의 오류와 시간, 금액의 상한은 사람이 `retry`한다. 병합 전 리뷰는 사람이 다시 시킬 수 없어, 금액의 상한이 아니면 한 번 더 한다([#285](https://github.com/tlswltjq/spring-ade/issues/285)) ([#27](https://github.com/tlswltjq/spring-ade/issues/27)의 2번, [#36](https://github.com/tlswltjq/spring-ade/issues/36)의 6번) | agent의 오류도 스스로 다시 하게 하고 싶을 때 | `AttemptRunner` | 중간 |
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. PR을 열고 CI를 통과할 때까지 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다. 병합 전 리뷰와 그 지적을 고치는 것, 충돌을 푸는 것은 따로다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
@@ -665,12 +665,12 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | --- | --- | --- |
 | `ade.mode=app`이면 기본 에이전트가 없을 때 서버가 등록한다. 이미 있으면 고치지 않는다 ([#197](https://github.com/tlswltjq/spring-ade/issues/197)) | 처음 쓰는 사람이 모델과 상한을 정하지 않아도 첫 작업을 맡길 수 있다 | `DefaultAgentRegistrar`, `StarterAgents` |
 | Codex를 넣었고, OpenAI API key로만 쓴다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. OpenAI가 자동화에는 API key를 권하고, 공개 저장소에서 ChatGPT 로그인을 쓰지 말라고 한다 | `ResourceType`, `CodexCliAgentRunner` |
-| 구독은 회사마다 하나, 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
+| 자원은 `type`마다 하나다. 구독은 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36), [#334](https://github.com/tlswltjq/spring-ade/issues/334)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
 | 코드를 고칠 도구가 없는 에이전트는 구현을 맡지 못한다. 용도를 적는 칸을 두지 않고 허용한 도구로 정한다. 모르는 도구가 있으면 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 고를 것이 늘지 않고, 적은 용도와 실제 도구가 어긋나지 않는다. 잘못 막으면 맡긴 일이 멈춘다 | `AgentProfile.takes`, `AgentReader.findAllFor` |
-| `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 에이전트 안에서 자원을 고르는 규칙과 같다 | `ResourceReserver` |
-| `AUTOMATIC`은 구독을 API key보다 먼저, 그 가운데 언제 초기화될지 모르는 것, 먼저 사라질 한도의 차례로 쓴다. 5시간 한도는 보지 않는다. 지금은 구독을 하나만 등록할 수 있어 구독끼리의 차례는 아직 쓰이지 않는다 ([#57](https://github.com/tlswltjq/spring-ade/issues/57)) | 가정한 값으로 돌린 실험에서 버리는 한도가 대부분의 경우 줄었다 | `ResourceChooser` |
+| `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 기다리지 않으려고 적는 것이다 | `ResourceReserver` |
+| 여러 구독의 한도를 나눠 쓰는 규칙(`selection`, `last-day`)을 없앴다. Claude Code는 구독이 있으면 구독만 쓰고, 한도에 걸려도 API key로 스스로 넘어가지 않는다 ([#334](https://github.com/tlswltjq/spring-ade/issues/334)) | 구독 관리는 ADE가 푸는 문제에서 뺐다. 자원이 하나면 고를 것이 없다. 시키지 않은 돈을 쓰지 않는다 | `AgentExecutor`, `AgentResources` |
 | API key는 상한의 1.2배를 예약한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36)) | 상한은 넘긴 뒤에야 멈춘다 | `AgentResource.kt` |
-| 한도의 초기화 시각을 모르면 한 시간 뒤에 다시 써 본다 | 걸린 구독으로 되풀이해 실행하지 않는다 | `ResourceChooser` |
+| 한도의 초기화 시각을 모르면 한 시간 뒤에 다시 써 본다 | 걸린 구독으로 되풀이해 실행하지 않는다 | `ResourceState` |
 
 ### 복구와 분석, 지표
 
@@ -696,5 +696,4 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - Actions의 로그를 내려받는 주소(302)를 서버가 그대로 따라갈 수 있는지(`HttpCiRuns`). GitHub의 문서대로 만들었다
 - 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
-- 배분 규칙이 실제 한도에서도 나은지. 실험의 숫자는 가정이다
 - Windows와 macOS의 Docker Desktop에서 network 격리가 Linux와 같은지. 켜기 전에 `./gradlew preflight`로 확인한다

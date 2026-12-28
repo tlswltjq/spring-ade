@@ -37,7 +37,7 @@ class TaskEvidencePageTest(
     @AfterEach
     fun clean() {
         listOf("task_attempt_check", "task_attempt", "auto_merge", "pull_request", "task_fix", "task_prior", "task").forEach { jdbcClient.sql("delete from $it").update() }
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @Test

@@ -61,10 +61,8 @@ class AgentNotSuitableException : RuntimeException()
 class AgentRejectedException(val rejection: AgentRejection) : RuntimeException(rejection.name)
 
 enum class AgentRejection {
-    // 설정(ade.resources)에 없는 자원을 적었거나, 고를 수 있는 자원이 하나도 없다.
+    // 실행기가 쓸 자원이 설정(ade.resources)에 없다.
     RESOURCE_NOT_REGISTERED,
-    // 실행기가 쓸 수 없는 종류의 자원이다.
-    RESOURCE_NOT_SUPPORTED,
     // 자원의 예산이 한 번 실행할 때 예약하는 금액보다 작다.
     RESOURCE_BUDGET_TOO_SMALL,
     // 실행기에 없는 도구를 적었다.

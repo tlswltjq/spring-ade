@@ -41,8 +41,8 @@ class ProposalApiTest(
     fun saveAnalysis() {
         clean()
         registerAgent.execute(testAnalyst())
-        registerAgent.execute(testAgent(resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "other", resource = "claude-main"))
+        registerAgent.execute(testAgent())
+        registerAgent.execute(testAgent(name = "other"))
         jdbcClient.sql("insert into analysis (id, repo, issue_number, agent_name, status, created_at) values ('ana_1', 'octo/sample', 7, 'analyst', 'SUCCEEDED', utc_timestamp(6))").update()
         jdbcClient.sql(
             "insert into analysis_proposal (analysis_id, proposal_number, scope, instruction, reason, evidence_files) " +

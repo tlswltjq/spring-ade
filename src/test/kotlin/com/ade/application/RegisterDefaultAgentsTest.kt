@@ -48,8 +48,8 @@ class RegisterDefaultAgentsTest(
     @DisplayName("없으면 자원에 맞는 실행기로 등록하고, 이미 있으면 건드리지 않는다")
     fun registersOnce() {
         assertEquals("[$task, $analyst] []", register(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY))
-        assertEquals("CLAUDE_CLI claude-sonnet-5-6 AUTOMATIC 60 5", describe(task))
-        assertEquals("SPRING_AI claude-sonnet-5-6 AUTOMATIC 15 1", describe(analyst))
+        assertEquals("CLAUDE_CLI claude-sonnet-5-6 60 5", describe(task))
+        assertEquals("SPRING_AI claude-sonnet-5-6 15 1", describe(analyst))
 
         assertEquals("[] []", register(ResourceType.OPENAI_API_KEY))
         assertEquals(1, agentRepository.findVersions(task).size)
@@ -59,7 +59,7 @@ class RegisterDefaultAgentsTest(
     @DisplayName("OpenAI의 key만 있으면 Codex로 등록하고, 맞는 자원이 없거나 쓸 수 없는 이름이면 알리기만 한다")
     fun fitsResources() {
         assertEquals("[$task] [$analyst]", register(ResourceType.OPENAI_API_KEY))
-        assertEquals("CODEX_CLI gpt-6.2-sol AUTOMATIC 60 5", describe(task))
+        assertEquals("CODEX_CLI gpt-6.2-sol 60 5", describe(task))
         assertEquals("[] [Not A Name]", register(ResourceType.CLAUDE_SUBSCRIPTION, defaults = DefaultAgents("Not A Name", null)))
         assertEquals("[] [other]", register(defaults = DefaultAgents("other", null)))
     }
@@ -80,8 +80,8 @@ class RegisterDefaultAgentsTest(
     fun addsMissingTools() {
         val first: List<String> = listOf("Read", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(ls *)", "Bash(grep *)")
         try {
-            registerAgent.execute(testAgent(name = "merge-reviewer", model = "m1", resource = "claude-main", allowedTools = first, role = "사람이 고친 역할"))
-            registerAgent.execute(testAgent(name = "goal-planner", resource = "claude-main", allowedTools = first - "Bash(ls *)"))
+            registerAgent.execute(testAgent(name = "merge-reviewer", model = "m1", allowedTools = first, role = "사람이 고친 역할"))
+            registerAgent.execute(testAgent(name = "goal-planner", allowedTools = first - "Bash(ls *)"))
             repeat(2) { registerDefaultAgents.execute() }
 
             val reviewer: RegisteredAgent = checkNotNull(agentRepository.findLatest("merge-reviewer"))
@@ -91,7 +91,7 @@ class RegisterDefaultAgentsTest(
             assertEquals(1, agentRepository.findVersions("goal-planner").size)
 
             // 준 도구를 사람이 다시 뺐다.
-            registerAgent.execute(testAgent(name = "merge-reviewer", resource = "claude-main", allowedTools = first))
+            registerAgent.execute(testAgent(name = "merge-reviewer", allowedTools = first))
             registerDefaultAgents.execute()
             assertEquals(3, agentRepository.findVersions("merge-reviewer").size)
         } finally {
@@ -105,5 +105,5 @@ class RegisterDefaultAgentsTest(
         return DefaultAgentRegistrar(agentRepository, registrar, defaults).registerMissing().let { result -> "${result.registered.map { it.profile.name }} ${result.failed}" }
     }
 
-    private fun describe(name: String): String = with(checkNotNull(agentRepository.findLatest(name)).profile) { "$executor $model ${selection.mode} ${timeLimit.toMinutes()} ${budgetUsd.toInt()}" }
+    private fun describe(name: String): String = with(checkNotNull(agentRepository.findLatest(name)).profile) { "$executor $model ${timeLimit.toMinutes()} ${budgetUsd.toInt()}" }
 }

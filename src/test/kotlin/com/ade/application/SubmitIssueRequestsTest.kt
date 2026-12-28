@@ -68,7 +68,7 @@ class SubmitIssueRequestsTest(
         workspaceManager.reset()
         pullRequests.reset()
         comments.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         submitIssueRequests.execute()
         // 이 컴퓨터의 시계가 아니라 GitHub의 시계로 적는다.
         assertEquals("2026-01-02 03:04:05", rows("select date_format(started_at, '%Y-%m-%d %H:%i:%s') from issue_watch").single())

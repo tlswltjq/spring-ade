@@ -4,9 +4,11 @@ import com.ade.MySqlTestConfiguration
 import com.ade.domain.AgentNotRegisteredException
 import com.ade.domain.AgentNotSuitableException
 import com.ade.domain.AgentReader
+import com.ade.domain.AgentResources
 import com.ade.domain.RegisteredAgent
 import com.ade.domain.TaskId
 import com.ade.domain.TaskReader
+import com.ade.without
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -36,6 +38,7 @@ import tools.jackson.databind.node.ObjectNode
 class AgentApiTest(
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val agentResources: AgentResources,
     @param:Autowired private val agentReader: AgentReader,
     @param:Autowired private val taskReader: TaskReader,
 ) {
@@ -52,28 +55,28 @@ class AgentApiTest(
     @Test
     @DisplayName("등록하면 1번 버전이고, 고치면 버전이 하나 는다. 같은 내용을 다시 보내면 그대로다")
     fun registersVersions() {
-        val first: JsonNode = put("backend", """{"model":"m1","resources":["claude-main"]}""")
+        val first: JsonNode = put("backend", """{"model":"m1"}""")
         assertEquals(
             json.readTree(
                 """
                 {"name":"backend","version":1,"executor":"CLAUDE_CLI","model":"m1","role":null,
                  "allowedTools":[${DEFAULT_TOOLS.joinToString { "\"$it\"" }}],
-                 "selection":"FIXED","resources":["claude-main"],"timeLimitMinutes":30,"budgetUsd":5,"fallback":null}
+                 "timeLimitMinutes":30,"budgetUsd":5,"fallback":null}
                 """,
             ),
             withoutTime(first),
         )
-        assertEquals(1, put("backend", """{"model":"m1","resources":["claude-main"],"budgetUsd":5.00}""")["version"].asInt())
+        assertEquals(1, put("backend", """{"model":"m1","budgetUsd":5.00}""")["version"].asInt())
 
-        val changed = """{"executor":"CLAUDE_CLI","model":"m2","role":"역할 \"둘\"","allowedTools":["Edit","Bash(rm *)"],"selection":"FIXED","resources":["anthropic-key"],"timeLimitMinutes":5,"budgetUsd":1.5}"""
+        val changed = """{"executor":"CLAUDE_CLI","model":"m2","role":"역할 \"둘\"","allowedTools":["Edit","Bash(rm *)"],"timeLimitMinutes":5,"budgetUsd":1.5}"""
         assertEquals(2, put("backend", changed)["version"].asInt())
         assertEquals(2, put("backend", changed)["version"].asInt())
-        put("another", """{"model":"m1","resources":["claude-main"]}""")
+        put("another", """{"model":"m1"}""")
 
         val versions: JsonNode = json.readTree(get("/agents/backend").body())
         assertEquals(listOf(2, 1), versions.toList().map { it["version"].asInt() })
-        assertEquals("""m2 역할 "둘" ["Edit","Bash(rm *)"] ["anthropic-key"] 5 1.5""", with(versions[0]) {
-            "${this["model"].asString()} ${this["role"].asString()} ${this["allowedTools"]} ${this["resources"]} ${this["timeLimitMinutes"]} ${this["budgetUsd"].decimalValue().stripTrailingZeros()}"
+        assertEquals("""m2 역할 "둘" ["Edit","Bash(rm *)"] 5 1.5""", with(versions[0]) {
+            "${this["model"].asString()} ${this["role"].asString()} ${this["allowedTools"]} ${this["timeLimitMinutes"]} ${this["budgetUsd"].decimalValue().stripTrailingZeros()}"
         })
         assertEquals("m1", versions[1]["model"].asString())
         assertEquals(listOf("another 1", "backend 2"), json.readTree(get("/agents").body()).toList().map { "${it["name"].asString()} ${it["version"]}" })
@@ -85,7 +88,7 @@ class AgentApiTest(
     fun numbersConcurrentVersions() {
         put("other", CODER)
         listOf("backend" to "", "with-fallback" to ""","fallback":"other"""").forEach { (name, fallback) ->
-            val versions: List<Int> = together((1..10).map { """{"model":"m$it","resources":["claude-main"]$fallback}""" }) { put(name, it)["version"].asInt() }
+            val versions: List<Int> = together((1..10).map { """{"model":"m$it"$fallback}""" }) { put(name, it)["version"].asInt() }
             assertEquals((1..10).toList(), versions.sorted(), name)
         }
     }
@@ -97,7 +100,7 @@ class AgentApiTest(
             clean()
             listOf("a", "b").forEach { put(it, CODER) }
             val statuses: List<Int> = together(listOf("a" to "b", "b" to "a")) { (name, fallback) ->
-                send(name, """{"model":"m1","resources":["claude-main"],"fallback":"$fallback"}""").statusCode()
+                send(name, """{"model":"m1","fallback":"$fallback"}""").statusCode()
             }
             assertEquals(listOf(200, 422), statuses.sorted(), "round $round")
         }
@@ -109,7 +112,7 @@ class AgentApiTest(
         put("other", CODER)
         repeat(10) { round ->
             // 등록하지 않은 이름, 그리고 작업을 맡지 않는 실행기에 적은 이름
-            listOf("""{"model":"m1","resources":["claude-main"],"fallback":"none"}""", ANALYST.dropLast(1) + ""","fallback":"other"}""").forEach { body ->
+            listOf("""{"model":"m1","fallback":"none"}""", ANALYST.dropLast(1) + ""","fallback":"other"}""").forEach { body ->
                 val statuses: List<Int> = together((1..10).toList()) { send("a", body).statusCode() }
                 assertEquals(setOf(422), statuses.toSet(), "round $round, $body")
             }
@@ -133,31 +136,30 @@ class AgentApiTest(
     @DisplayName("쓸 수 없는 자원이나 올바르지 않은 값은 이유에 맞는 코드로 거절하고 저장하지 않는다")
     fun rejects() {
         listOf(
-            """{"model":"m","resources":["none"]}""" to "422 ADE-013",
-            """{"model":"m","resources":["openai-key"]}""" to "422 ADE-014",
-            """{"model":"m","resources":["anthropic-key"],"budgetUsd":84}""" to "422 ADE-015",
-            """{"model":"m","selection":"ORDERED","resources":["claude-main","openai-key"]}""" to "422 ADE-014",
-            """{"model":"m","selection":"ORDERED"}""" to "400 ADE-009",
-            """{"model":"m","selection":"AUTOMATIC","resources":["claude-main"]}""" to "400 ADE-009",
-            """{"resources":["claude-main"]}""" to "400 ADE-009",
-            """{"model":"--help","resources":["claude-main"]}""" to "400 ADE-009",
-            """{"model":"m"}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main","anthropic-key"]}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"allowedTools":[]}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"allowedTools":["--dangerously-skip-permissions"]}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"allowedTools":[null]}""" to "400 ADE-900",
-            """{"model":"m","resources":[null]}""" to "400 ADE-900",
-            """{"model":"m","resources":["claude-main"],"role":" "}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"timeLimitMinutes":0}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"timeLimitMinutes":9223372036854775807}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"budgetUsd":0}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"budgetUsd":0.001}""" to "400 ADE-009",
-            """{"model":"m","resources":["claude-main"],"executor":"none"}""" to "400 ADE-900",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":84}""" to "422 ADE-015",
+            """{}""" to "400 ADE-009",
+            """{"model":"--help"}""" to "400 ADE-009",
+            """{"model":" "}""" to "400 ADE-009",
+            """{"model":"m","allowedTools":[]}""" to "400 ADE-009",
+            """{"model":"m","allowedTools":["--dangerously-skip-permissions"]}""" to "400 ADE-009",
+            """{"model":"m","allowedTools":[null]}""" to "400 ADE-900",
+            """{"model":"m","role":" "}""" to "400 ADE-009",
+            """{"model":"m","timeLimitMinutes":0}""" to "400 ADE-009",
+            """{"model":"m","timeLimitMinutes":9223372036854775807}""" to "400 ADE-009",
+            """{"model":"m","budgetUsd":0}""" to "400 ADE-009",
+            """{"model":"m","budgetUsd":0.001}""" to "400 ADE-009",
+            """{"model":"m","executor":"none"}""" to "400 ADE-900",
+            // 전에는 자원을 골랐다. 고른 것과 다른 자원을 말없이 쓰지 않는다.
+            """{"model":"m","resources":["claude-main"]}""" to "400 ADE-900",
         ).forEach { (body, expected) ->
             val response: HttpResponse<String> = send("backend", body)
             assertEquals(expected, "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}", body)
         }
-        assertProblem(send("Backend", """{"model":"m","resources":["claude-main"]}"""), 400, "ADE-009")
+        assertProblem(send("Backend", """{"model":"m"}"""), 400, "ADE-009")
+        agentResources.without("claude-main", "anthropic-key") {
+            assertProblem(send("backend", """{"model":"m"}"""), 422, "ADE-013")
+            assertProblem(send("analyst", ANALYST), 422, "ADE-013")
+        }
         assertEquals("[]", get("/agents").body())
     }
 
@@ -169,24 +171,23 @@ class AgentApiTest(
                 """
                 {"name":"analyst","version":1,"executor":"SPRING_AI","model":"claude-opus-5-6","role":null,
                  "allowedTools":["list_files","read_file","search_text","read_issue"],
-                 "selection":"FIXED","resources":["anthropic-key"],"timeLimitMinutes":30,"budgetUsd":1,"fallback":null}
+                 "timeLimitMinutes":30,"budgetUsd":1,"fallback":null}
                 """,
             ),
             withoutTime(put("analyst", ANALYST)),
         )
-        val narrowed: JsonNode = put("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","selection":"AUTOMATIC","allowedTools":["read_file"]}""")
+        val narrowed: JsonNode = put("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","allowedTools":["read_file"]}""")
         assertEquals("2 [\"read_file\"]", "${narrowed["version"]} ${narrowed["allowedTools"]}")
     }
 
     @Test
-    @DisplayName("SPRING_AI는 읽기 도구, 가격이 있는 모델, API key만 받는다. 어기면 이유에 맞는 코드로 거절하고 저장하지 않는다")
+    @DisplayName("SPRING_AI는 읽기 도구, 가격이 있는 모델만 받는다. 어기면 이유에 맞는 코드로 거절하고 저장하지 않는다")
     fun rejectsAnalysisAgent() {
         listOf(
-            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":["read_file","Edit"]}""" to "422 ADE-016",
-            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":["read_file(*)"]}""" to "422 ADE-016",
-            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"allowedTools":[]}""" to "400 ADE-009",
-            """{"executor":"SPRING_AI","model":"no-price","resources":["anthropic-key"]}""" to "422 ADE-017",
-            """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["claude-main"]}""" to "422 ADE-014",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","allowedTools":["read_file","Edit"]}""" to "422 ADE-016",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","allowedTools":["read_file(*)"]}""" to "422 ADE-016",
+            """{"executor":"SPRING_AI","model":"claude-opus-5-6","allowedTools":[]}""" to "400 ADE-009",
+            """{"executor":"SPRING_AI","model":"no-price"}""" to "422 ADE-017",
         ).forEach { (body, expected) ->
             val response: HttpResponse<String> = send("analyst", body)
             assertEquals(expected, "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}", body)
@@ -195,10 +196,9 @@ class AgentApiTest(
     }
 
     @Test
-    @DisplayName("CODEX_CLI는 hook이 알아듣는 표기의 도구, 가격이 있는 모델, OpenAI의 API key만 받는다. 작업을 맡을 수 있다")
+    @DisplayName("CODEX_CLI는 hook이 알아듣는 표기의 도구, 가격이 있는 모델만 받는다. 작업을 맡을 수 있다")
     fun registersCodexAgent() {
-        fun body(tools: String, model: String = "gpt-6.2-sol", resource: String = "openai-key") =
-            """{"executor":"CODEX_CLI","model":"$model","resources":["$resource"],"allowedTools":[$tools]}"""
+        fun body(tools: String, model: String = "gpt-6.2-sol") = """{"executor":"CODEX_CLI","model":"$model","allowedTools":[$tools]}"""
         listOf(
             body("\"WebFetch\"") to "422 ADE-016",
             body("\"Edit(src/**)\"") to "422 ADE-016",
@@ -207,7 +207,6 @@ class AgentApiTest(
             body("\"Bash(*)\"") to "422 ADE-016",
             body("\"Bash(cat 'a b')\"") to "422 ADE-016",
             body("\"Edit\"", model = "no-price") to "422 ADE-017",
-            body("\"Edit\"", resource = "claude-main") to "422 ADE-014",
         ).forEach { (body, expected) ->
             val response: HttpResponse<String> = send("codex", body)
             assertEquals(expected, "${response.statusCode()} ${json.readTree(response.body())["code"].asString()}", body)
@@ -215,7 +214,7 @@ class AgentApiTest(
         assertEquals("[]", get("/agents").body())
 
         // 적지 않았을 때의 도구는 CLAUDE_CLI와 같다.
-        val defaults: JsonNode = put("codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"]}""")
+        val defaults: JsonNode = put("codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol"}""")
         assertEquals(DEFAULT_TOOLS, defaults["allowedTools"].toList().map { it.asString() })
         put("codex", body("\"Bash\",\"Bash(./gradlew -p auth test)\""))
 
@@ -226,7 +225,7 @@ class AgentApiTest(
     @Test
     @DisplayName("fallback에는 등록한, 작업을 맡는 다른 에이전트만 적는다. 돌고 도는 연결은 거절한다")
     fun registersFallback() {
-        fun coder(fallback: String) = """{"model":"m1","resources":["claude-main"],"fallback":"$fallback"}"""
+        fun coder(fallback: String) = """{"model":"m1","fallback":"$fallback"}"""
         put("analyst", ANALYST)
         put("c", CODER)
 
@@ -243,7 +242,7 @@ class AgentApiTest(
     @Test
     @DisplayName("코드를 고치는 에이전트는 읽기만 하는 에이전트에 이을 수 없다. 이은 뒤에 도구를 빼면 실행할 때 건너뛴다")
     fun rejectsReadOnlyFallback() {
-        fun body(tools: String, fallback: String? = null) = """{"model":"m1","resources":["claude-main"],"allowedTools":[$tools],"fallback":${fallback?.let { "\"$it\"" }}}"""
+        fun body(tools: String, fallback: String? = null) = """{"model":"m1","allowedTools":[$tools],"fallback":${fallback?.let { "\"$it\"" }}}"""
         put("reader", body("\"Read\",\"Bash(git diff *)\""))
         put("c", CODER)
         assertProblem(send("a", body("\"Edit\"", "reader")), 422, "ADE-030")
@@ -291,7 +290,7 @@ class AgentApiTest(
     fun findsAnalysisAgent() {
         put("backend", CODER)
         put("analyst", ANALYST)
-        put("analyst", """{"executor":"SPRING_AI","model":"claude-sonnet-5-6","resources":["anthropic-key"]}""")
+        put("analyst", """{"executor":"SPRING_AI","model":"claude-sonnet-5-6"}""")
 
         val agent: RegisteredAgent = agentReader.readForAnalysis("analyst")
         assertEquals("2 claude-sonnet-5-6", "${agent.version} ${agent.profile.model}")
@@ -326,8 +325,8 @@ class AgentApiTest(
     }
 
     companion object {
-        private const val CODER = """{"model":"m1","resources":["claude-main"]}"""
-        private const val ANALYST = """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}"""
+        private const val CODER = """{"model":"m1"}"""
+        private const val ANALYST = """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}"""
         private val DEFAULT_TOOLS: List<String> = listOf("Read", "Edit", "Write") +
             listOf("./gradlew", "git status", "git diff", "git log", "git show", "git ls-files", "git blame", "rm", "mv", "npm", "npx", "node", "pnpm", "yarn", "python", "python3", "pip", "pytest", "uv", "go", "mvn", "./mvnw").map { "Bash($it *)" }
     }

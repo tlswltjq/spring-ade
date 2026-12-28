@@ -60,7 +60,7 @@ class InquiryTest(
     @BeforeEach
     fun start() {
         clean()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
     }
 
     @AfterEach

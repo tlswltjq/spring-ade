@@ -36,7 +36,7 @@ class InquiryPageTest(
     @BeforeEach
     fun ask() {
         clean()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         jdbcClient.sql(
             "insert into task (id, repo, issue_number, scope, agent_name, base_branch, status, created_at, updated_at) " +
                 "values ('tsk_1', 'octo/sample', 7, '', 'kotlin-backend', 'develop', 'ASKED', utc_timestamp(6), utc_timestamp(6))",

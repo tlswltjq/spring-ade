@@ -77,7 +77,7 @@ class AskWhileWorkingTest(
         pullRequests.reset()
         comments.reset()
         workspaceManager.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         insertTask("tsk_1")
     }
 

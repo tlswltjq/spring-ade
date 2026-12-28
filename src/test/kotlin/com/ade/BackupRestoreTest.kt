@@ -46,8 +46,8 @@ class BackupRestoreTest(
             FakeAnthropic.message("tool_use", FakeAnthropic.toolUse("t1", "submit_plan", mapOf("summary" to "없다", "questions" to emptyList<Any>(), "proposals" to emptyList<Any>())))
         }
         start()
-        real.registerAgent("crash", """{"model":"some-model","resources":["crash"]}""")
-        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["crash"],"budgetUsd":1}""")
+        real.registerAgent("crash", """{"model":"some-model"}""")
+        real.registerAgent("analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}""")
         real.waitUntil(Duration.ofSeconds(10), "저장소를 보지 않았다") { real.rows("select repo from issue_watch").size == 1 }
 
         repeat(ROUNDS) { round ->

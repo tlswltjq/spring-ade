@@ -63,7 +63,7 @@ class EndToEndTest(
         gitHub.mergeableOf = { true }
         gitHub.datesPullRequestComments = false
         gitHub.ciOf = { "success" }
-        val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model","resources":["claude-main"]}""")
+        val agent: JsonNode = put("/agents/kotlin-backend", """{"model":"some-model"}""")
         assertEquals(1, agent["version"].asInt(), agent.toString())
     }
 
@@ -202,7 +202,7 @@ class EndToEndTest(
     @DisplayName("Codex 에이전트에 맡겨도 PR까지 열린다. 비용은 서버가 가격표로 계산해 남긴다")
     fun opensPullRequestWithCodex() {
         gitHub.issues[16] = "할 일\n\nfake-codex: success"
-        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"],"allowedTools":["Read","Edit"]}""")
+        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","allowedTools":["Read","Edit"]}""")
 
         val id: String = post("/tasks", """{"repo":"octo/sample","issue":16,"agent":"codex"}""")["id"].asString()
         val task: JsonNode = waitFor("/tasks/$id", ENDED)
@@ -218,8 +218,8 @@ class EndToEndTest(
     @DisplayName("Claude의 한도에 걸린 작업을 Codex 에이전트가 처음부터 이어 맡아 PR까지 연다")
     fun handsOverToCodex() {
         gitHub.issues[17] = "할 일\n\nfake-claude: limit\nfake-codex: success"
-        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","resources":["openai-key"],"allowedTools":["Read","Edit"]}""")
-        put("/agents/claude", """{"model":"some-model","resources":["claude-main"],"fallback":"codex"}""")
+        put("/agents/codex", """{"executor":"CODEX_CLI","model":"gpt-6.2-sol","allowedTools":["Read","Edit"]}""")
+        put("/agents/claude", """{"model":"some-model","fallback":"codex"}""")
 
         val id: String = post("/tasks", """{"repo":"octo/sample","issue":17,"agent":"claude"}""")["id"].asString()
         val task: JsonNode = waitFor("/tasks/$id", ENDED)
@@ -281,7 +281,7 @@ class EndToEndTest(
     @DisplayName("이슈를 분석해 받은 제안을 맡기면 PR까지 열린다. 버린 제안은 작업이 되지 않는다")
     fun opensPullRequestFromAnalysis() {
         gitHub.issues[15] = "나눌 일\n\nfake-claude: success"
-        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}""")
+        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}""")
         // README.md를 읽고 제안 둘을 낸다.
         anthropic.behavior = { request ->
             val first: Boolean = request["messages"].size() == 1
@@ -305,7 +305,7 @@ class EndToEndTest(
     @DisplayName("분석이 물은 것에 답하고 제안 셋을 맡기면, 답이 agent에 전해지고 앞의 PR이 병합될 때마다 차례로 시작한다")
     fun runsProposalsInOrder() {
         gitHub.issues[26] = "차례로 할 일\n\nfake-claude: prompt"
-        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","resources":["anthropic-key"],"budgetUsd":1}""")
+        put("/agents/analyst", """{"executor":"SPRING_AI","model":"claude-opus-5-6","budgetUsd":1}""")
         anthropic.behavior = { FakeAnthropic.message("tool_use", FakeAnthropic.toolUse("t1", "submit_plan", ORDERED_PLAN)) }
 
         val id: String = post("/analyses", """{"repo":"octo/sample","issue":26,"agent":"analyst"}""")["id"].asString()

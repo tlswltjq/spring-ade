@@ -202,19 +202,19 @@ class AccountCheckTest(
                 resource("subscription", ResourceType.CLAUDE_SUBSCRIPTION, "sk-ant-api03-a"),
                 resource("key", ResourceType.ANTHROPIC_API_KEY, "sk-ant-oat01-b"),
                 resource("openai", ResourceType.OPENAI_API_KEY, "sk-ant-oat01-c"),
-                AdeProperties.Resource("unknown", ResourceType.CLAUDE_SUBSCRIPTION, "abc", lastDay = LocalDate.parse("2027-01-08")),
+                AdeProperties.Resource("unknown", ResourceType.CLAUDE_SUBSCRIPTION, "abc", lastDay = LocalDate.parse("2099-01-08")),
             ),
         )
 
         assertEquals(listOf(Level.FAIL, Level.FAIL, Level.FAIL, Level.WARN, Level.WARN), found.map { it.level })
-        assertTrue(found.last().message.contains("last-day"))
+        assertEquals("unknown: last-day는 더는 보지 않습니다. 2099-01-08 뒤에도 씁니다.", found.last().message)
         assertEquals(emptyList<String>(), requests)
     }
 
     private fun resource(name: String, type: ResourceType, credential: String) = AdeProperties.Resource(name, type, credential, budgetUsd = BigDecimal.ONE)
 
     private fun resources(resources: List<AdeProperties.Resource>): List<Finding> =
-        ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), clock, openAiUrl = url).run()
+        ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), openAiUrl = url).run()
 
     private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", checks: List<AdeProperties.Check> = emptyList(), gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
         val properties = AdeProperties(

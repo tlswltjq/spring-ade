@@ -18,7 +18,7 @@
     <dl class="facts">
       <div><dt>실행기</dt><dd th:text="${page.executor}">Claude Code</dd></div>
       <div><dt>모델</dt><dd th:text="${page.model}">claude-opus-5-6</dd></div>
-      <div><dt>자원</dt><dd th:text="${page.resources}">claude-main</dd></div>
+      <div><dt>자원</dt><dd th:text="${page.resource} ?: '등록한 것이 없어 실행할 수 없습니다'">claude-main (Claude 구독)</dd></div>
       <div th:if="${page.fallback != null}"><dt>대체 에이전트</dt><dd><a id="fallback" th:href="${page.fallback.href}" th:text="${page.fallback.name}">spare</a></dd></div>
       <div><dt>상한</dt><dd th:text="${page.limits}">실행마다 30분, $5.00</dd></div>
       <div th:if="${page.role != null}"><dt>역할</dt><dd class="text" th:text="${page.role}">역할</dd></div>

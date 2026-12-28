@@ -101,7 +101,7 @@ class StartGoalOnCommentTest(
         fakes.reset()
         comments.reset()
         pullRequests.reset()
-        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it, resource = "claude-main")) }
+        listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
         registerAgent.execute(testAnalyst())
         project = testProjects.create(viewer)
         issues.issue = { issue(it) }

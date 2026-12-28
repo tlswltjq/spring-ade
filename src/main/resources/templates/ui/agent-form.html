@@ -35,20 +35,11 @@
     </div>
     <details id="more" th:open="${page.detailed}">
       <summary>고급 설정</summary>
-      <p class="hint" th:if="${page.editing == null}">그대로 두면 서버가 자원을 고르고 기본 상한과 도구를 씁니다.</p>
-      <div>
-        <label for="selection">자원 선택</label>
-        <select id="selection" name="selection"><option th:each="choice : ${page.selections}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">고정</option></select>
-      </div>
-      <div>
-        <label for="resources">자원</label>
-        <textarea id="resources" name="resources" rows="2" autocapitalize="none" spellcheck="false" aria-describedby="resources-hint" th:text="${page.form.resources}"></textarea>
-        <p id="resources-hint" class="hint">한 줄에 하나. 자동이면 비우고, 아니면 반드시 적습니다. <span th:if="${!page.resources.isEmpty()}" th:text="|등록한 자원: ${#strings.listJoin(page.resources, ', ')}|">등록한 자원: claude-main</span></p>
-      </div>
+      <p class="hint" th:if="${page.editing == null}">그대로 두면 기본 상한과 도구를 씁니다.</p>
       <div>
         <label for="fallback">대체 에이전트</label>
         <select id="fallback" name="fallback" aria-describedby="fallback-hint"><option th:each="choice : ${page.fallbacks}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">없음</option></select>
-        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. 이슈 분석에는 고를 수 없습니다.</p>
+        <p id="fallback-hint" class="hint">자원을 쓸 수 없을 때 이어 맡습니다. 괄호 안의 자원이 같으면 넘어가지 못하고 함께 기다립니다. 이슈 분석에는 고를 수 없습니다.</p>
       </div>
       <div class="pair">
         <div>

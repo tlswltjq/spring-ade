@@ -174,7 +174,7 @@ class AttemptResponse(
     val agentVersion: Int?,
     val model: String,
     val resource: String,
-    // 그 자원을 고른 이유.
+    // 앞의 에이전트 대신 이어 맡았으면 그 이유.
     val resourceReason: String?,
     val billing: String,
     val image: String?,

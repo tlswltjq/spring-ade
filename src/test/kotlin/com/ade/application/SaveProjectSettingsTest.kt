@@ -36,7 +36,7 @@ class SaveProjectSettingsTest(
     @Test
     @DisplayName("저장할 때마다 새 버전이 되고, 활성화한 설정은 그대로다. 고른 환경의 내용도 함께 남긴다")
     fun appendsRevision() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         registerAgent.execute(testAnalyst())
         val project: Project = createProject(ProjectState.READY)
 
@@ -70,7 +70,7 @@ class SaveProjectSettingsTest(
     @Test
     @DisplayName("없는 branch, 서버에 없는 환경, 맡을 수 없는 에이전트, 쓸 수 없는 검증은 저장하지 않는다")
     fun rejectsInvalid() {
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         val project: Project = createProject()
         fun check(command: String = "make", limit: Duration = Duration.ofMinutes(1), paths: List<String> = listOf(".")) = Check(paths, command, limit)
         val invalid: List<ProjectSettings> = listOf(
@@ -83,7 +83,7 @@ class SaveProjectSettingsTest(
 
         invalid.forEach { assertThrows(SettingsRejectedException::class.java, { save(project, it) }, it.baseBranch) }
         assertThrows(AgentNotRegisteredException::class.java) { save(project, settings(agent = "nobody")) }
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read")))
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read")))
         assertThrows(AgentNotSuitableException::class.java) { save(project, settings(agent = "reader")) }
         assertThrows(AgentNotSuitableException::class.java) { save(project, settings(analyst = "kotlin-backend")) }
         snapshots.onTake = { throw TaskPreparationException("branch가 없다") }

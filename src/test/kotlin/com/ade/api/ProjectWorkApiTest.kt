@@ -64,9 +64,9 @@ class ProjectWorkApiTest(
     fun reset() {
         clean()
         fake.reset()
-        registerAgent.execute(testAgent(resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "spare", resource = "claude-main"))
-        registerAgent.execute(testAgent(name = "reader", resource = "claude-main", allowedTools = listOf("Read", "Bash(git diff *)")))
+        registerAgent.execute(testAgent())
+        registerAgent.execute(testAgent(name = "spare"))
+        registerAgent.execute(testAgent(name = "reader", allowedTools = listOf("Read", "Bash(git diff *)")))
         registerAgent.execute(testAnalyst())
         viewer = projects.viewer()
         login.viewer = viewer

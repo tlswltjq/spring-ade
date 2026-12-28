@@ -95,7 +95,7 @@ class DatabaseCheck(
         val canRegister: Boolean = try {
             val resources: AgentResources = AdeConfiguration().agentResources(settings.properties)
             val prices: ModelPrices = AdeConfiguration().modelPrices(settings.properties)
-            choicesFor(name).any { agent -> (!agent.executor.pricedByServer || prices.find(agent.model) != null) && resources.all.any { it.type in agent.executor.resourceTypes && it.affords(agent) } }
+            choicesFor(name).any { agent -> (!agent.executor.pricedByServer || prices.find(agent.model) != null) && resources.find(agent.executor)?.affords(agent) == true }
         } catch (e: IllegalArgumentException) {
             // 이름이나 자원의 설정이 틀렸다.
             false

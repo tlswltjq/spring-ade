@@ -68,7 +68,7 @@ class NoChangeTest(
     @BeforeEach
     fun prepare() {
         clean()
-        registerAgent.execute(testAgent(resource = "claude-main"))
+        registerAgent.execute(testAgent())
         workspaceManager.changedFiles = emptyList()
         snapshots.files["auth/Login.kt"] = "class Login\nfun check() {}\n"
         snapshots.files["docs/guide.md"] = "글\n"

@@ -113,7 +113,7 @@ class GoalPlanTest(
         pullRequests.reset()
         ciRuns.reset()
         snapshots.reset()
-        registerAgent.execute(testAgent(resource = "claude-main", fallback = null))
+        registerAgent.execute(testAgent(fallback = null))
         workspaceManager.push = { error("나누는 작업은 push하지 않는다") }
         pullRequests.open = { error("나누는 작업은 PR을 열지 않는다") }
     }
@@ -493,7 +493,7 @@ class GoalPlanTest(
         val project: Project = testProjects.create(viewer)
         assertEquals("goal-planner", goalPlannerRegistrar.prepare(project))
         val planner: AgentProfile = agentReader.readVersions("goal-planner").single().profile
-        assertEquals("some-model null [claude-main]", "${planner.model} ${planner.fallback} ${planner.selection.resources}")
+        assertEquals("some-model null", "${planner.model} ${planner.fallback}")
         assertFalse(planner.allowedTools.any { it.startsWith("Edit") || it.startsWith("Write") })
 
         registerAgent.execute(planner.copy(model = "other-model"))

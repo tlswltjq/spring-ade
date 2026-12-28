@@ -26,7 +26,7 @@ fun main() {
         "DB" to { DatabaseCheck(settings).run() },
         "Docker" to { DockerCheck(settings).run() },
         "GitHub" to { GitHubCheck(settings, clock).run() },
-        "자원" to { ResourceCheck(settings, clock).run() },
+        "자원" to { ResourceCheck(settings).run() },
     )
     exitProcess(if (report(if (settings.isLoaded) sections else sections.take(1), settings.secrets, System.out)) 0 else 1)
 }

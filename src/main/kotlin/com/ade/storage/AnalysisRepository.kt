@@ -179,7 +179,7 @@ class AnalysisRepository(
             """,
         ).params(
             listOf(
-                assignment.agent.version, assignment.agent.profile.model, assignment.reservation.resource.name, assignment.reservation.reason.take(1000),
+                assignment.agent.version, assignment.agent.profile.model, assignment.reservation.resource.name, assignment.reservation.reason?.take(1000),
                 assignment.reservation.usd, startedAt.toDateTime(), id.value,
             ),
         ).update()

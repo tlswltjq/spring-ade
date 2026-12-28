@@ -93,16 +93,15 @@ enum class ErrorCode(
     // 다시 맡기려는 작업과 같은 범위에 새로 접수한 작업이 있다.
     ANOTHER_TASK_ACTIVE("ADE-007", HttpStatus.CONFLICT, "같은 범위의 다른 작업이 진행 중입니다."),
     TASK_NOT_CANCELABLE("ADE-008", HttpStatus.CONFLICT, "푸시를 시작했거나 이미 끝난 작업은 취소할 수 없습니다."),
-    // 에이전트의 값 가운데 모양이나 길이, 자원의 수가 올바르지 않은 것이 있다.
-    INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, timeLimitMinutes는 1440까지, budgetUsd는 1000까지 소수점 아래 두 자리로 적고, selection이 FIXED면 resources에 자원을 하나만 적어야 합니다."),
+    // 에이전트의 값 가운데 모양이나 길이가 올바르지 않은 것이 있다.
+    INVALID_AGENT_REQUEST("ADE-009", HttpStatus.BAD_REQUEST, "에이전트의 값이 올바르지 않습니다. 이름은 영문 소문자·숫자·-로 50자까지이고, model은 반드시 적고, timeLimitMinutes는 1440까지, budgetUsd는 1000까지 소수점 아래 두 자리로 적어야 합니다."),
     AGENT_NOT_FOUND("ADE-010", HttpStatus.NOT_FOUND, "에이전트가 없습니다."),
     // 작업에 적은 에이전트나 설정(ade.default-agent)의 기본 에이전트가 등록되어 있지 않다.
     AGENT_NOT_REGISTERED("ADE-011", HttpStatus.UNPROCESSABLE_CONTENT, "맡을 에이전트가 등록되어 있지 않습니다. agent를 적지 않았으면 기본 에이전트의 설정을 확인해 주세요."),
     // 같은 범위의 작업을 다른 에이전트가 맡고 있다.
     DIFFERENT_AGENT("ADE-012", HttpStatus.CONFLICT, "같은 범위의 작업을 다른 에이전트가 맡고 있습니다. 끝난 뒤 다시 맡기거나 scope를 나눠 주세요."),
-    // 설정(ade.resources)에 없는 자원을 적었다.
-    RESOURCE_NOT_REGISTERED("ADE-013", HttpStatus.UNPROCESSABLE_CONTENT, "등록하지 않은 자원이 있거나, 실행기에 맞는 자원이 하나도 없습니다."),
-    RESOURCE_NOT_SUPPORTED("ADE-014", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 종류의 자원이 있습니다."),
+    // 실행기가 쓸 자원이 설정(ade.resources)에 없다.
+    RESOURCE_NOT_REGISTERED("ADE-013", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 구독이나 API key가 없습니다. 설정(ade.resources)에 더해 주세요."),
     RESOURCE_BUDGET_TOO_SMALL("ADE-015", HttpStatus.UNPROCESSABLE_CONTENT, "자원의 예산이 한 번 실행할 때 예약하는 금액(budgetUsd의 1.2배)보다 작습니다."),
     TOOL_NOT_SUPPORTED("ADE-016", HttpStatus.UNPROCESSABLE_CONTENT, "실행기가 쓸 수 없는 도구가 있습니다. SPRING_AI의 allowedTools에는 ${AnalysisToolNames.ALL.joinToString()}만, CODEX_CLI에는 Read, Edit, Write, Bash와 Bash(명령 *)만 적을 수 있습니다. *는 끝에만 둡니다."),
     // SPRING_AI와 CODEX_CLI는 서버가 가격표로 비용을 계산한다.
@@ -291,7 +290,6 @@ enum class ErrorCode(
             is GoalNotRunnableException -> GOAL_NOT_RUNNABLE
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
-                AgentRejection.RESOURCE_NOT_SUPPORTED -> RESOURCE_NOT_SUPPORTED
                 AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> RESOURCE_BUDGET_TOO_SMALL
                 AgentRejection.TOOL_NOT_SUPPORTED -> TOOL_NOT_SUPPORTED
                 AgentRejection.MODEL_PRICE_NOT_REGISTERED -> MODEL_PRICE_NOT_REGISTERED

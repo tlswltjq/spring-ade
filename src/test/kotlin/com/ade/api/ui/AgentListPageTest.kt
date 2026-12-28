@@ -1,15 +1,13 @@
 package com.ade.api.ui
 
-import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentResource
+import com.ade.domain.AgentResources
 import com.ade.domain.DefaultAgents
 import com.ade.domain.RegisteredAgent
-import com.ade.domain.ResourceState
 import com.ade.domain.ResourceType
-import com.ade.domain.ResourceUsage
 import com.ade.testAgent
+import com.ade.testCodex
 import com.ade.testResource
-import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -43,19 +41,19 @@ class AgentListPageTest {
     }
 
     @Test
-    @DisplayName("새로 등록하는 화면은 지금 쓸 자원이 있는 실행기를 먼저 보이고 골라 둔다. 자원이 없거나 기간이 끝난 것도 남겨 표시한다")
+    @DisplayName("새로 등록하는 화면은 지금 쓸 자원이 있는 실행기를 먼저 보이고 골라 둔다. 자원이 없는 것도 남겨 표시한다")
     fun putsUsableExecutorsFirst() {
         fun form(vararg resources: AgentResource): AgentFormPage {
-            val states: List<ResourceState> = resources.map { ResourceState(it, ResourceUsage(0, BigDecimal.ZERO, BigDecimal.ZERO), emptyList()) }
-            val usable: Set<AgentExecutor> = AgentFormPage.usable(states, Times(Clock.systemUTC()))
-            return AgentFormPage.of(AgentForm.empty(usable), current = null, emptyList(), states, usable, unsent = false)
+            val all = AgentResources(resources.toList())
+            return AgentFormPage.of(AgentForm.empty(AgentFormPage.usable(all)), current = null, listOf("a", "b").map { RegisteredAgent(1, if (it == "a") testAgent(name = it) else testCodex(name = it), Instant.now()) }, all, unsent = false)
         }
-        val ended = AgentResource("old", ResourceType.ANTHROPIC_API_KEY, 1, expiresAt = Instant.EPOCH, budgetUsd = BigDecimal(10))
 
         fun describe(page: AgentFormPage): List<String> = page.executors.map { "${it.value}${if ("쓸 수 있는 자원 없음" in it.label) " 없음" else ""}${if (it.selected) " 선택" else ""}" }
-        assertEquals(listOf("CODEX_CLI 선택", "CLAUDE_CLI 없음", "SPRING_AI 없음"), describe(form(testResource(ResourceType.OPENAI_API_KEY), ended)))
+        assertEquals(listOf("CODEX_CLI 선택", "CLAUDE_CLI 없음", "SPRING_AI 없음"), describe(form(testResource(ResourceType.OPENAI_API_KEY))))
         assertEquals(listOf("CLAUDE_CLI 선택", "CODEX_CLI 없음", "SPRING_AI 없음"), describe(form(testResource())))
         assertEquals(listOf("CLAUDE_CLI 없음 선택", "CODEX_CLI 없음", "SPRING_AI 없음"), describe(form()))
+        // 이어 맡을 에이전트에는 쓰는 자원을 적는다. 같은 자원을 쓰는 것은 이어 맡지 못한다.
+        assertEquals(listOf("a (claude)", "b (자원 없음)"), form(testResource(name = "claude")).fallbacks.map { it.label }.drop(1))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.MySqlTestConfiguration
 import com.ade.domain.AutoMergeState
 import com.ade.domain.GoalObstacle
+import com.ade.domain.RegisteredAgent
 import javax.sql.DataSource
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
+import tools.jackson.databind.json.JsonMapper
 
 // 행이 있는 table에 다음 migration이 적용되는지 본다. DB를 비우고 다시 만들며, 끝나면 최신 상태로 돌려놓는다.
 @Tag("db")
@@ -438,6 +440,29 @@ class TaskMigrationTest(
                 0,
                 jdbcClient.sql("select count(*) from information_schema.columns where table_schema = database() and column_name in ('after_task_id', 'after_number') and table_name in ('task', 'goal_issue')").query(Int::class.java).single(),
             )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V56 전에 자원을 골라 등록한 에이전트는 V56 뒤에도 나머지 값이 그대로다")
+    fun dropsResourceSelectionInV56() {
+        flyway("latest").clean()
+        try {
+            flyway("55").migrate()
+            jdbcClient.sql("insert into agent (name, created_at) values ('mine', '2026-01-01'), ('other', '2026-01-01')").update()
+            jdbcClient.sql(
+                "insert into agent_version (agent_name, version, executor, model, role, allowed_tools, selection, resources, fallback, time_limit_seconds, budget_usd, created_at) values " +
+                    "('mine', 1, 'CLAUDE_CLI', 'm1', null, '[\"Edit\"]', 'FIXED', '[\"gone\"]', null, 60, 5, '2026-01-01'), " +
+                    "('mine', 2, 'CLAUDE_CLI', 'm1', '역할', '[\"Edit\"]', 'AUTOMATIC', '[]', 'other', 120, 2, '2026-01-02')",
+            ).update()
+
+            flyway("56").migrate()
+
+            val versions: List<RegisteredAgent> = AgentRepository(jdbcClient, JsonMapper()).findVersions("mine")
+            assertEquals(listOf("2 역할 [Edit] 120 2 other", "1 null [Edit] 60 5 null"), versions.map { with(it.profile) { "${it.version} $role $allowedTools ${timeLimit.toSeconds()} ${budgetUsd.toInt()} $fallback" } })
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

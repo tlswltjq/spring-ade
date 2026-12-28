@@ -49,7 +49,7 @@ class TaskAttemptRepository(
                 executor = agent.executor.name,
                 model = agent.model,
                 resourceName = resource.name,
-                resourceReason = assignment.reservation.reason.take(1000),
+                resourceReason = assignment.reservation.reason?.take(1000),
                 billing = resource.type.billing.name,
                 image = null,
                 cliVersion = null,

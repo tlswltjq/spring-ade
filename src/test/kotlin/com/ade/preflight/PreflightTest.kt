@@ -121,7 +121,7 @@ class PreflightTest(
             AdeProperties(listOf(repository, repository), listOf(resource, AdeProperties.Resource("second", ResourceType.CLAUDE_SUBSCRIPTION, "token")), defaultAgent = "agent", github = gitHub, workspace = workspace),
         )
 
-        assertEquals(listOf("FAIL ade.repositories에 같은 저장소가 두 번 있습니다.", "FAIL 같은 회사의 구독은 하나만 등록할 수 있습니다: claude-main, second"), found)
+        assertEquals(listOf("FAIL ade.repositories에 같은 저장소가 두 번 있습니다.", "FAIL 같은 type의 자원은 하나만 등록할 수 있습니다: claude-main, second"), found)
     }
 
     @Test
