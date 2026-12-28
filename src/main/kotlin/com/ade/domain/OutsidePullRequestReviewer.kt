@@ -142,6 +142,8 @@ class OutsidePullRequestReviewer(
             seen.size < MAX_REVIEWS -> start(candidate, fixes)
             else -> outsidePullRequestMerger.ask(candidate, "같은 코드를 ${seen.size}번 리뷰했는데 새 의견이 또 달렸습니다.", last)
         }
+        // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다. 등급을 매기기 전의 통과는 다시 리뷰한다.
+        val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.result == FixResult.APPROVED } else last)?.takeIf { it.result == FixResult.APPROVED && it.grade != null }
         return when {
             request != null -> start(candidate, fixes)
             answer?.text == VerdictWriter.MERGE -> proceed(answer.answeredAt, candidate.question)
@@ -151,13 +153,13 @@ class OutsidePullRequestReviewer(
                 if (projectRepository.findMembers(candidate.projectId).any { it.equals(answer.by, ignoreCase = true) }) restartBudget(candidate.task)
                 start(candidate, fixes)
             }
-            last == null -> start(candidate, fixes)
+            last == null || (last.result == FixResult.APPROVED && passed == null) -> start(candidate, fixes)
             // 알린 것이 아니어도 적는다. 그래야 PR이 그대로인 동안 댓글을 다시 읽지 않는다.
             last.result == null -> OutsideStep(AutoMergeStatus.HELD, "리뷰를 취소했습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", noticeOf(last))
-            mayRepeat(tried) -> if (last.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true) start(candidate, fixes) else OutsideStep(AutoMergeStatus.WAITING, "리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.")
+            mayRepeat(tried) -> if (last.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true) start(candidate, fixes, (last.cause as FixCause.MergeReview).deepFor) else OutsideStep(AutoMergeStatus.WAITING, "리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.")
             last.result == FixResult.RETURNED -> OutsideStep(AutoMergeStatus.RETURNED, "고칠 것이 있다고 판정했습니다. PR을 올린 쪽이 고쳐 push하면 다시 봅니다.", noticeOf(last), verdictWriter.returned(candidate, last))
+            passed != null -> approve(candidate, fixes, last, passed) { proceed(passed.createdAt, decision = null) }
             candidate.policy.outside == OutsideReview.REVIEW -> report(candidate, last)
-            last.result == FixResult.APPROVED -> approve(candidate, last) { proceed(last.createdAt, decision = null) }
             else -> outsidePullRequestMerger.ask(candidate, if (last.isReviewUnfinished) "리뷰를 끝내지 못했습니다." else "리뷰한 에이전트가 사람이 정해야 한다고 했습니다.", last)
         }
     }
@@ -178,18 +180,19 @@ class OutsidePullRequestReviewer(
 
     private fun restartBudget(task: Task) = transactionTemplate.executeWithoutResult { taskRepository.restartBudget(task.id) }
 
-    // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다.
-    private fun mayRepeat(tried: List<TaskFix>): Boolean = tried.count { it.isReviewUnfinished } == 1 && tried.last().isReviewRepeatable
+    // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰와 깊은 리뷰는 따로 센다.
+    private fun mayRepeat(tried: List<TaskFix>): Boolean = tried.count { it.isReviewUnfinished && it.isDeepReview == tried.last().isDeepReview } == 1 && tried.last().isReviewRepeatable
 
-    private fun start(candidate: MergeCandidate, fixes: List<TaskFix>): OutsideStep = with(candidate) {
+    // deepFor가 있으면 깊은 리뷰다.
+    private fun start(candidate: MergeCandidate, fixes: List<TaskFix>, deepFor: String? = null): OutsideStep = with(candidate) {
         val files: List<ChangedFile> = pullRequests.findFiles(repository, number)
         if (files.isEmpty()) return OutsideStep(AutoMergeStatus.RETURNED, "바뀐 파일이 없습니다.", "$change empty")
         if (AutoMergeRules.isTooLong(files)) return holdUnread(this, "${AutoMergeRules.TOO_LONG} 나누어 올리면 봅니다.")
         // 에이전트가 없거나 쓸 금액이 남지 않았다.
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return holdUnread(this, "${it.reason} ADE를 운영하는 사람이 PR에 `/ade`로 시작하는 댓글을 쓰면 다시 합니다.") }
         val reviewer: String = checkNotNull(policy.reviewer)
-        if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, task.baseBranch))) return OutsideStep(AutoMergeStatus.WAITING, "곧 리뷰를 시작합니다.")
-        OutsideStep(AutoMergeStatus.WAITING, "$reviewer 에이전트가 리뷰합니다.", forgetsQuestion = true)
+        if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, task.baseBranch, deepFor))) return OutsideStep(AutoMergeStatus.WAITING, "곧 리뷰를 시작합니다.")
+        OutsideStep(AutoMergeStatus.WAITING, if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$deepFor $reviewer 에이전트가 한 번 더 깊이 리뷰합니다.", forgetsQuestion = true)
     }
 
     // 리뷰를 시작하지 못했다.
@@ -202,29 +205,36 @@ class OutsidePullRequestReviewer(
         }
     }
 
-    // 판정만 하고 병합은 사람이 한다.
+    // 판정만 하기로 한 PR을 리뷰어가 통과시키지 않았다.
     private fun report(candidate: MergeCandidate, review: TaskFix): OutsideStep = when {
-        review.result == FixResult.APPROVED -> OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", noticeOf(review), verdictWriter.approved(candidate, review, findRuleProblem(candidate.policy, findFiles(candidate))))
         review.isReviewUnfinished -> OutsideStep(AutoMergeStatus.HELD, "리뷰를 끝내지 못했습니다.", noticeOf(review), verdictWriter.unfinished(review))
         else -> OutsideStep(AutoMergeStatus.HELD, "사람이 정해야 한다고 판정했습니다.", noticeOf(review), verdictWriter.held(candidate, review))
     }
 
-    // 리뷰어가 통과시켰다. 사람이 보기로 한 것이면 묻고, 아니면 판정을 알린 다음에 병합한다. 알린 뒤에 다른 사람이 멈추게 할 틈이 있다.
-    private fun approve(candidate: MergeCandidate, review: TaskFix, proceed: () -> OutsideStep?): OutsideStep? {
-        val files: List<ChangedFile> = findFiles(candidate)
-        val problem: String? = findRuleProblem(candidate.policy, files) ?: "CI가 돌지 않습니다.".takeIf { candidate.pullRequest.ciStatus == null }
-        val notice = "${noticeOf(review)} merge"
+    // 리뷰어가 통과시켰다. 사람이 정할 것이면 묻고, 크기 같은 규칙에만 걸렸으면 깊은 리뷰를 한 번 더 한다. 걸린 것이 없으면 판정을 알린 다음에 병합한다. 알린 뒤에 다른 사람이 멈추게 할 틈이 있다.
+    // passed는 통과시킨 리뷰고, last는 이 변경의 마지막 리뷰다. 깊은 리뷰를 끝내지 못했을 때만 다르다.
+    private fun approve(candidate: MergeCandidate, fixes: List<TaskFix>, last: TaskFix, passed: TaskFix, proceed: () -> OutsideStep?): OutsideStep? {
+        val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
+        val doubt: String? = autoMergeJudge.findDoubt(candidate, files)
+        // 깊은 리뷰로 풀리지 않는 것이 있으면 깊은 리뷰를 하지 않는다. 어떻게 답하든 사람에게 간다.
+        val forPerson: List<String> = listOfNotNull(AutoMergeRules(candidate.policy).findBlocker(files), autoMergeJudge.findGradeProblem(candidate.task, passed), "CI가 돌지 않습니다.".takeIf { candidate.pullRequest.ciStatus == null })
+        val needsDeep: Boolean = doubt != null && !passed.isDeepReview && forPerson.isEmpty()
+        val deepProblem: String? = when {
+            !needsDeep -> null
+            last.isReviewUnfinished -> "깊은 리뷰를 끝내지 못했습니다."
+            else -> autoMergeJudge.findReviewerProblem(candidate, fixes)?.let { "깊은 리뷰를 하지 못했습니다. ${it.reason}" }
+        }
+        if (needsDeep && deepProblem == null) return start(candidate, fixes, doubt)
+        val problems: List<String> = forPerson + listOfNotNull(deepProblem)
+        val problem: String? = if (problems.isEmpty()) null else (listOfNotNull(doubt) + problems).joinToString(" ")
+        val notice = "${noticeOf(last)} merge"
         return when {
-            problem != null -> outsidePullRequestMerger.ask(candidate, problem, review)
-            !isAnnounced(candidate, notice) -> OutsideStep(AutoMergeStatus.WAITING, AutoMergeState.MERGE_SOON, notice, verdictWriter.approvedToMerge(candidate, review, files), forgetsQuestion = true)
+            candidate.policy.outside == OutsideReview.REVIEW -> OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", noticeOf(last), verdictWriter.approved(candidate, passed, problem))
+            problem != null -> outsidePullRequestMerger.ask(candidate, problem, passed)
+            !isAnnounced(candidate, notice) -> OutsideStep(AutoMergeStatus.WAITING, AutoMergeState.MERGE_SOON, notice, verdictWriter.approvedToMerge(candidate, passed, files), forgetsQuestion = true)
             else -> proceed()
         }
     }
-
-    private fun findFiles(candidate: MergeCandidate): List<ChangedFile> = pullRequests.findFiles(candidate.repository, candidate.number)
-
-    // 자동 병합의 규칙으로는 사람이 볼 PR이면 그 까닭.
-    private fun findRuleProblem(policy: AutoMergePolicy, files: List<ChangedFile>): String? = AutoMergeRules(policy).findProblem(files)
 
     // 번호만으로는 모자란다. 백업에서 되살리면 번호가 되감겨, 다른 리뷰의 판정을 이미 단 것으로 본다.
     private fun noticeOf(review: TaskFix): String = "review ${review.number} ${review.createdAt}"

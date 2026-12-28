@@ -371,7 +371,7 @@ class NowDetail(
             // agent는 끝났고 서버가 검증하거나 푸시하고 있다.
             val finished: Boolean = detail.history.attempts.lastOrNull()?.isReusableFor(detail.history.task) == true
             val title: String = when (cause) {
-                is FixCause.MergeReview -> "병합하기 전에 리뷰하고 있습니다"
+                is FixCause.MergeReview -> if (detail.fix?.isDeepReview == true) "병합하기 전에 한 번 더 깊이 리뷰하고 있습니다" else "병합하기 전에 리뷰하고 있습니다"
                 is FixCause.CiFailure -> "PR의 CI 실패를 고치고 있습니다"
                 is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 하고 있습니다"
                 is FixCause.Findings -> "리뷰에서 지적받은 것을 고치고 있습니다"
@@ -749,7 +749,7 @@ private val FixCause.label: String
     get() = when (this) {
         is FixCause.CiFailure -> "CI 수정 ($jobs)"
         is FixCause.ReviewRequest -> "댓글 반영 ($author)"
-        is FixCause.MergeReview -> "병합 전 리뷰 ($reviewer)"
+        is FixCause.MergeReview -> if (deepFor == null) "병합 전 리뷰 ($reviewer)" else "깊은 리뷰 ($reviewer)"
         is FixCause.Findings -> "리뷰 지적 수정"
         is FixCause.Conflict -> "충돌 해결"
     }

@@ -63,7 +63,7 @@ class AutoMergePage(
                     policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. 다른 PR은 사람이 병합합니다."
                     else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
                 },
-                limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘거나, 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
+                limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
                 halted = policy.haltedReason,
                 counts = results.counts.share?.let { share ->
                     val after: String = with(results.counts) { " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다.".takeIf { mergedByServer > 0 }.orEmpty() }

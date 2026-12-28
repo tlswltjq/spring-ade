@@ -18,9 +18,9 @@ class MergeReviewRecorder(
     // agent가 파일을 바꿨어도 검증하거나 push하지 않고 버린다.
     fun record(task: Task) {
         val verdict: MergeVerdict = MergeVerdict.read(taskReader.readHistory(task.id).attempts.last().finalResponse)
-        log.info("병합 전 리뷰를 마쳤다: task={}, 답={}", task.id.value, verdict.result)
+        log.info("병합 전 리뷰를 마쳤다: task={}, 답={}, 등급={}", task.id.value, verdict.result, verdict.grade)
         // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
         val report: String = if (verdict.report.startsWith(FixResult.REVIEW_UNFINISHED)) "리뷰어의 답: ${verdict.report}" else verdict.report
-        workspaceCleaner.clean(fixFinisher.finish(task, verdict.result, report))
+        workspaceCleaner.clean(fixFinisher.finish(task, verdict.result, report, verdict.grade))
     }
 }

@@ -609,6 +609,19 @@ class GoalTasksTest(
     }
 
     @Test
+    @DisplayName("목표의 PR은 등급이 높아도 이미 시킨 일이라 다시 묻지 않고, 등급을 적어 병합한다")
+    fun mergesHighGradesOfGoal() {
+        goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        review("새 구조가 생긴다.", "GRADE: T4\nVERDICT: MERGE")
+        track()
+        assertEquals("MERGED", autoMerge(task).substringBefore(' '))
+        assertEquals(listOf("T4"), rows("select grade from task_fix"))
+    }
+
+    @Test
     @DisplayName("앞의 리뷰가 사람에게 넘긴 PR은, 충돌을 푼 뒤의 리뷰가 고칠 것만 있다고 해도 스스로 고치지 않고 넘긴다")
     fun leavesHeldAcrossConflicts() {
         goalWithIssues(1)
@@ -670,7 +683,7 @@ class GoalTasksTest(
 
         resolveConflict(1)
         track(2)
-        review("한 번만 뺀다.", MergeVerdict.APPROVED)
+        review("한 번만 뺀다.", "GRADE: T1\n${MergeVerdict.APPROVED}")
         assertTrue("# 앞의 리뷰가 넘긴 이유" in prompts.last() && "돈을 두 번 뺀다." in prompts.last(), prompts.last())
         track()
         assertEquals("MERGED", autoMerge(task).substringBefore(' '))
@@ -1104,7 +1117,7 @@ class GoalTasksTest(
             budgets += job.assignment.agent.profile.budgetUsd.stripTrailingZeros().toPlainString()
             onRun()
             val usage: AgentUsage? = cost?.let { AgentUsage(listOf(ModelUsage("some-model", 1, 1, 0, 0, BigDecimal(it))), complete = true) }
-            AgentResult(outcome, finalResponse = if ("VERDICT" in job.prompt) "무엇을 바꿨다.\nVERDICT: MERGE" else "고쳤다", failureReason = "실패했다".takeIf { outcome != AgentOutcome.SUCCEEDED }, usage = usage)
+            AgentResult(outcome, finalResponse = if ("VERDICT" in job.prompt) "무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE" else "고쳤다", failureReason = "실패했다".takeIf { outcome != AgentOutcome.SUCCEEDED }, usage = usage)
         }
     }
 

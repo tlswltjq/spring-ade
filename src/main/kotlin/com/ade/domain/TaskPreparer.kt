@@ -53,12 +53,14 @@ class TaskPreparer(
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
-        if (fix?.cause is FixCause.MergeReview) {
+        val reviewing: FixCause.MergeReview? = fix?.cause as? FixCause.MergeReview
+        if (reviewing != null) {
             val checks: ReviewChecks = if (isOutside) reviewVerifier.skipOutside(claimed) else reviewVerifier.verify(claimed, repository, fix)
             // 다른 기준 branch와 견준 지적은 지금의 것이 아니다. ADE가 연 PR은 모두 같다.
             val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number && (it.cause !is FixCause.MergeReview || it.cause.isAgainst(claimed.task)) }
             val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit, isOutside)
-            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
+            val deep: String = reviewing.deepFor?.let { mergeReviewPromptWriter.writeDeep(it, first = earlier.lastOrNull { review -> review.result == FixResult.APPROVED }) }.orEmpty()
+            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results$deep", claimed.cancel)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)

@@ -16,7 +16,12 @@ class TaskFix(
     val finishedAt: Instant?,
     // 병합 전 리뷰에서 agent가 쓴 글이나, 끝내지 못한 이유. 다른 고치기에는 없다.
     val report: String? = null,
+    // 병합 전 리뷰어가 매긴 등급. 적지 않았거나 등급을 매기기 전의 리뷰면 없다.
+    val grade: MergeGrade? = null,
 ) {
+    // 규칙에 걸려 한 번 더 하는 깊은 리뷰다.
+    val isDeepReview: Boolean get() = (cause as? FixCause.MergeReview)?.deepFor != null
+
     // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
     val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
 
@@ -74,6 +79,8 @@ sealed class FixCause(
         val reviewer: String,
         // 견준 기준 branch. 밖에서 연 PR에만 적는다. ADE가 연 PR의 기준 branch는 바뀌지 않는다.
         val baseBranch: String? = null,
+        // 첫 리뷰를 통과했지만 규칙에 걸려(AutoMergeRules.findDoubt) 더 깊이 보게 된 까닭. 첫 리뷰면 없다.
+        val deepFor: String? = null,
     ) : FixCause(FixKind.MERGE_REVIEW) {
         // 지금의 기준 branch와 견준 것인지.
         fun isAgainst(task: Task): Boolean = baseBranch == null || baseBranch == task.baseBranch

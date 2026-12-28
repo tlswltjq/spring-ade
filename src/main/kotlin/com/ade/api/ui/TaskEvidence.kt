@@ -155,7 +155,7 @@ class TaskEvidence(
             return EvidenceRow(
                 "review", "ADE의 리뷰", if (old == null) badge else if (cause.isAgainst(task)) Badge("지난 커밋", "warning") else Badge("지난 기준 브랜치", "warning"),
                 old ?: summary,
-                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", "그 뒤에 기준 브랜치를 합친 커밋은 GitHub CI로만 확인합니다.".takeIf { isBaseMerged && old == null && review.result in REVIEWED }, handed, next),
+                listOfNotNull("그때는 $summary".takeIf { old != null }, "리뷰${if (review.isReviewUnfinished) "할" else "한"} 에이전트: ${cause.reviewer}", review.grade?.let { "등급: ${it.description}" }, cause.deepFor?.let { "규칙에 걸려 한 번 더 한 깊은 리뷰입니다. ${it.replace("`", "")}" }, "그 뒤에 기준 브랜치를 합친 커밋은 GitHub CI로만 확인합니다.".takeIf { isBaseMerged && old == null && review.result in REVIEWED }, handed, next),
                 report = review.report?.let { RenderedText.of(it) }, at = times.moment(review.finishedAt ?: review.createdAt),
             )
         }

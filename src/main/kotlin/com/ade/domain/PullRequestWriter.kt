@@ -56,9 +56,16 @@ class PullRequestWriter {
         "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "스스로 고치지는 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
-    // isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
-    fun merged(reviewer: String, report: String?, isFixed: Boolean): String =
-        "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.${if (isFixed) " 앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." else ""}\n\n${quote(report)}"
+    // review는 통과시킨 마지막 리뷰다. isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
+    fun merged(review: TaskFix?, isFixed: Boolean): String {
+        val cause: FixCause.MergeReview? = review?.cause as? FixCause.MergeReview
+        return listOfNotNull(
+            "자동 병합의 규칙에 맞고, CI와 `${cause?.reviewer.orEmpty()}`의 리뷰를 통과해 병합했다.",
+            review?.grade?.let { "등급은 ${it.description}이다." },
+            cause?.deepFor?.let { "규칙에 걸린 것이 있어 깊은 리뷰를 한 번 더 했다. $it" },
+            "앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다.".takeIf { isFixed },
+        ).joinToString(" ") + "\n\n${quote(review?.report)}"
+    }
 
     // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
     // 밖에서 연 PR이면 issueTitle은 PR의 제목이다.

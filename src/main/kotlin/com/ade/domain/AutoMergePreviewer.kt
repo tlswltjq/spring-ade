@@ -144,18 +144,24 @@ class AutoMergePreviewer(
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = judge.findReview(candidate, fixes)
         judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
-        judge.findContentProblem(candidate, fixes)?.let { return outlookOf(it) }
+        val files: List<ChangedFile> = judge.findFiles(candidate)
+        judge.findContentProblem(candidate, fixes, files)?.let { return outlookOf(it) }
         if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("앞의 리뷰에서 지적받은 것을 고친 뒤에 다시 리뷰합니다.")
+        val doubt: String? = judge.findDoubt(candidate, files)
+        val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true)
+        judge.findReviewProblem(candidate, deepReview, fixes)?.let { return outlookOf(it) }
+        val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
         val base: BaseComparison = judge.compareToBase(candidate)
         // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다.
         if (base.behind == 0) judge.findBaseProblem(candidate, base)?.let { return outlookOf(it) }
-        if (base.behind > 0 || review == null) judge.findReviewerProblem(candidate, fixes)?.let { return outlookOf(it) }
+        if (base.behind > 0 || !isReviewed) judge.findReviewerProblem(candidate, fixes)?.let { return outlookOf(it) }
         return Outlook(
             MergeOutlook.CANDIDATE,
             when {
                 base.behind > 0 -> "기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다."
-                review == null -> "규칙에 맞습니다. 리뷰를 통과하면 병합합니다."
-                else -> "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
+                isReviewed -> "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
+                doubt != null -> "$doubt ${if (review == null) "리뷰와 깊은 리뷰를" else "깊은 리뷰를"} 통과하면 병합합니다."
+                else -> "규칙에 맞습니다. 리뷰를 통과하면 병합합니다."
             },
         )
     }

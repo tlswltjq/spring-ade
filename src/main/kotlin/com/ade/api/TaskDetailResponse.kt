@@ -132,6 +132,10 @@ class FixResponse(
     // 리뷰를 맡은 에이전트와 그 답. MERGE_REVIEW일 때만 있다. 답은 끝나야 있다.
     val reviewer: String?,
     val report: String?,
+    // 리뷰를 맡은 에이전트가 매긴 등급. T1, T2, T3, T4 가운데 하나다. 매기지 않았으면 null이다.
+    val grade: String?,
+    // 규칙에 걸려 한 번 더 한 깊은 리뷰면 걸린 까닭이다.
+    val deepFor: String?,
     val createdAt: Instant,
     // 아직 끝나지 않았거나 작업이 FAILED나 CANCELED로 끝났으면 null이다.
     val result: String?,
@@ -149,6 +153,8 @@ class FixResponse(
                 requestedBy = request?.author,
                 reviewer = (fix.cause as? FixCause.MergeReview)?.reviewer,
                 report = fix.report,
+                grade = fix.grade?.name,
+                deepFor = (fix.cause as? FixCause.MergeReview)?.deepFor,
                 createdAt = fix.createdAt,
                 result = fix.result?.name,
                 finishedAt = fix.finishedAt,

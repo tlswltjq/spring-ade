@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 규칙(AutoMergePolicy)에 맞는 PR을 병합까지 한 걸음씩 옮긴다. PullRequestTracker가 PR을 볼 때마다 부르고, 한 번에 한 걸음만 한다.
-// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
+// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> (크기 같은 규칙에 걸렸으면 깊은 리뷰) -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
 // 리뷰와 CI는 지금의 마지막 commit에서 통과한 것만 친다. 병합해도 되는지는 AutoMergeJudge가 보고, 합치기와 병합을 시키는 것은 MergeSender가 한다. 여기서는 차례를 정하고 리뷰와 고치기를 시킨다.
 @Component
 @ConditionalOnWorker
@@ -69,23 +69,29 @@ class AutoMerger(
         autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
-        autoMergeJudge.findContentProblem(candidate, fixes)?.let { return it }
+        val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
+        autoMergeJudge.findContentProblem(candidate, fixes, files)?.let { return it }
         // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
         if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
+        val doubt: String? = autoMergeJudge.findDoubt(candidate, files)
+        val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true)
+        autoMergeJudge.findReviewProblem(candidate, deepReview, fixes)?.let { return it }
+        val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
         val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
         // 시킨 병합이 끝나는 중일 수 있다. commit을 바꾸거나 새로 리뷰하지 않는다.
-        if ((base.behind > 0 || review == null) && mergeSender.isSent(candidate)) return null
+        if ((base.behind > 0 || !isReviewed) && mergeSender.isSent(candidate)) return null
         if (base.behind > 0) return mergeSender.updateBranch(candidate)
         autoMergeJudge.findBaseProblem(candidate, base)?.let { return it }
-        return if (review == null) startReview(candidate, fixes) else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, checkNotNull(candidate.policy.reviewer))) { it.enabled && it.version == candidate.policy.version }
+        return if (!isReviewed) startReview(candidate, fixes, deepFor = doubt.takeIf { review != null }) else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, checkNotNull(candidate.policy.reviewer))) { it.enabled && it.version == candidate.policy.version }
     }
 
-    private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>): MergeObstacle = with(candidate) {
+    // deepFor가 있으면 깊은 리뷰다.
+    private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>, deepFor: String?): MergeObstacle = with(candidate) {
         val reviewer: String = checkNotNull(policy.reviewer)
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return it }
         // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
-        if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
-        return MergeObstacle.Wait("$reviewer 에이전트가 리뷰합니다.", first = true)
+        if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, deepFor = deepFor))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
+        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$deepFor $reviewer 에이전트가 한 번 더 깊이 리뷰합니다.", first = true)
     }
 
     private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {
