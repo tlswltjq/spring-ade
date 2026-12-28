@@ -89,6 +89,12 @@ class PullRequestWriter {
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
     private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""
 
+    fun goalStarted(goal: Goal, mergesByServer: Boolean, diskShort: Boolean): String {
+        val merge: String = if (mergesByServer) "규칙에 맞는 PR은 ADE가 병합하고, 나머지는 사람에게 넘긴다" else "PR은 사람이 병합한다"
+        return "이 이슈를 목표로 맡았다. ${waiting(diskShort)}코드를 보고 이슈로 나누어 차례로 PR을 연다. $merge. 이슈 ${goal.limits.issues}개나 예상 비용 ${goal.limits.budgetUsd.stripTrailingZeros().toPlainString()}달러에 닿으면 묻는다.\n\n" +
+            "지금의 제목과 본문, 직접 쓴 댓글을 지시로 적어 두었다. 이 뒤에 본문을 고쳐도 하는 일은 바뀌지 않는다. 바꿀 것은 `/ade ` 뒤에 적고, 멈추려면 `/ade 중지`라고 쓴다. 다 하면 결과를 적고 이 이슈를 닫는다."
+    }
+
     fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
 
     // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.

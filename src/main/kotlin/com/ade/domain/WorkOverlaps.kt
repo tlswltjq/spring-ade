@@ -29,10 +29,13 @@ class WorkOverlaps(
     // 이 작업 말고 아직 끝나지 않은 일. 그 이슈에 댓글로 다시 시키면 이것 때문에 맡지 않는다.
     fun findOpen(task: Task): List<WorkOverlap> = findOthers(task).filter { it.kind != OverlapKind.MERGED }
 
+    // 그 이슈에 맡긴, 아직 끝나지 않은 일.
+    fun findOpen(repository: RepositoryRef, issueNumber: Int): List<WorkOverlap> = findAll(repository, listOf(issueNumber))[issueNumber].orEmpty().filter { it.kind.isBlocking && it.kind != OverlapKind.MERGED }
+
     // 이 분석의 제안을 맡길 때 함께 알 것. 이 분석의 제안으로 만든 작업은 알고 맡긴 것이라 뺀다.
     fun findOpen(record: AnalysisRecord): List<WorkOverlap> {
         val own: Set<String> = record.proposals.mapNotNull { it.decision?.taskId?.value }.toSet() + record.analysis.id.value
-        return with(record.analysis) { findAll(repository, listOf(issueNumber))[issueNumber] }.orEmpty().filter { it.kind.isBlocking && it.kind != OverlapKind.MERGED && it.id !in own }
+        return with(record.analysis) { findOpen(repository, issueNumber) }.filter { it.id !in own }
     }
 
     // 이 작업 말고 같은 일을 했거나 하는 것. 병합된 것도 있다.

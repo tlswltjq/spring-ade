@@ -32,6 +32,9 @@ class IssueReporter(
     // Goal의 이슈에 쓴 댓글이 시킨 것을 했거나 하지 못했다.
     fun goalCommanded(repository: RepositoryRef, comment: PostedComment, result: String) = append(repository, comment.issueNumber, "[댓글](${comment.remark.url}): $result")
 
+    // 이슈를 목표로 시작했다. mergesByServer면 그 PR을 서버가 스스로 병합한다.
+    fun goalStarted(repository: RepositoryRef, comment: PostedComment, goal: Goal, mergesByServer: Boolean) = append(repository, comment.issueNumber, pullRequestWriter.goalStarted(goal, mergesByServer, isDiskShort()))
+
     fun answerRefused(repository: RepositoryRef, comment: PostedComment, reason: String) = append(repository, comment.issueNumber, pullRequestWriter.answerRefused(comment.remark.url, reason))
 
     fun answerNeeded(repository: RepositoryRef, comment: PostedComment, open: List<Inquiry>) = append(repository, comment.issueNumber, pullRequestWriter.answerNeeded(comment, open))
