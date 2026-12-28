@@ -88,6 +88,10 @@ class ClaudeCliAgentRunner(
         "BASH_DEFAULT_TIMEOUT_MS" to minOf(COMMAND_LIMIT, agent.timeLimit).toMillis().toString(),
         // agent가 명령마다 더 길게 정할 수 있는 상한.
         "BASH_MAX_TIMEOUT_MS" to agent.timeLimit.toMillis().toString(),
+        // 입력을 기다리는 명령이 위의 상한까지 멈춰 있지 않게 한다. image에 파일이 없으면 bash가 지나친다.
+        "BASH_ENV" to "/opt/no-input.sh",
+        // 없으면 bash가 원격 접속으로 띄운 것으로 여겨(입력이 socket이고 SHLVL이 1) BASH_ENV를 읽지 않는다. 그 아래의 script만 읽어 pipe로 받은 입력을 잃는다.
+        "SHLVL" to "1",
     )
 
     // SIGINT를 받으면 claude가 그때까지의 사용량을 담은 result를 남기고 끝난다. SIGTERM이면 남기지 않는다.
