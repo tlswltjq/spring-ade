@@ -122,7 +122,18 @@ class HttpCiRunsTest {
             200 to """{"workflow_runs":[${run(1, conclusion = "failure", event = "push")}]}"""
         }
         assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readPushStatus(SAMPLE, "release/1&2", "c1"))
-        assertEquals("per_page=100&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+        assertEquals("per_page=100&page=1&head_sha=c1&event=push&branch=release%2F1%262", queries.single())
+    }
+
+    @Test
+    @DisplayName("한 commit의 실행이 한 쪽을 넘으면 다음 쪽까지 본다. 뒤에 건너뛴 것이 많아도 앞의 실패를 놓치지 않는다")
+    fun readsEveryRunOfCommit() {
+        val pages: List<List<String>> = listOf((2..101).map { run(1, number = it, conclusion = "skipped") }, listOf(run(1, number = 1, conclusion = "failure"), run(2, conclusion = "success")))
+        val api: GitHubApi = serve { address ->
+            val page: Int = checkNotNull(Regex("""[?&]page=(\d+)""").find("?${address.rawQuery}")?.groupValues?.get(1)?.toInt()) { address.rawQuery }
+            200 to """{"workflow_runs":[${pages[page - 1].joinToString()}]}"""
+        }
+        assertEquals(CiStatus.FAILED, HttpCiRuns(api, ResourceCredentials(emptyMap())).readStatus(SAMPLE, "c1"))
     }
 
     @Test
@@ -262,7 +273,7 @@ class HttpCiRunsTest {
         }
 
         assertEquals(listOf("release"), HttpCiRuns(api, ResourceCredentials(emptyMap())).findFailedPushJobs(SAMPLE, "main", "c1").map { it.name })
-        assertEquals("runs?per_page=100&head_sha=c1&event=push&branch=main", paths.first())
+        assertEquals("runs?per_page=100&page=1&head_sha=c1&event=push&branch=main", paths.first())
     }
 
     @Test

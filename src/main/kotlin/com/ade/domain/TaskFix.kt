@@ -27,9 +27,9 @@ class TaskFix(
     val isReviewCheckFailed: Boolean get() = result == FixResult.HELD && report?.startsWith("${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}") == true
 }
 
-// 마지막으로 고친 commit을 더한 뒤의 것. 서버가 기준 branch만 합쳐도 PR의 commit은 바뀌지만, 고친 것은 아니라 앞의 일을 이어서 본다.
+// 마지막으로 PR의 코드를 고친 뒤의 것. 서버가 기준 branch를 합치거나 충돌을 풀어도 PR의 commit은 바뀌지만, 고친 것은 아니라 앞의 일을 이어서 본다.
 // 사람이 더한 commit은 여기서 가리지 않는다. 그런 PR은 스스로 병합하지 않는다(AutoMergeJudge).
-fun List<TaskFix>.afterLastPush(): List<TaskFix> = takeLastWhile { it.result != FixResult.PUSHED }
+fun List<TaskFix>.afterLastChange(): List<TaskFix> = takeLastWhile { it.result != FixResult.PUSHED || it.cause is FixCause.Conflict }
 
 // 왜 고치는지.
 sealed class FixCause(

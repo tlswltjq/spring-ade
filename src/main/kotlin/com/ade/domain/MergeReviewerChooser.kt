@@ -18,12 +18,12 @@ class MergeReviewerChooser(
         return when {
             reviewer == author -> "코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다."
             agentReader.findForTask(reviewer) != null -> null
-            policy.reviewer == null -> readOnlyAgentRegistrar.findProblem(author)
+            policy.reviewer == null -> readOnlyAgentRegistrar.findProblem(REVIEWER, author)?.let { "$it 리뷰할 에이전트를 직접 골라도 됩니다." }
             else -> "검토자($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다."
         }
     }
 
-    // 고르지 않았고 아직 없으면 등록한다. 맡길 수 없으면 SettingsRejectedException이다.
+    // 고르지 않았고 아직 없으면 등록한다. 맡길 수 없으면 SettingsRejectedException, 등록이 거절되면 AgentRejectedException이다.
     fun choose(project: Project, policy: AutoMergePolicy): AutoMergePolicy {
         findProblem(project, policy)?.let { throw SettingsRejectedException(it) }
         return policy.copy(reviewer = policy.reviewer ?: readOnlyAgentRegistrar.prepare(REVIEWER, REVIEWER_ROLE, readOnlyAgentRegistrar.findAuthor(project)))

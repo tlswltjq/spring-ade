@@ -44,9 +44,8 @@ class TaskPreparer(
         val workspace: Workspace = workspaceManager.prepare(claimed.task, fix, keepChanges = history.isWorkspaceKeptBefore(claimed.attempt), allowMovedBase = history.hasAskedBefore(claimed.attempt))
         if (fix?.cause is FixCause.MergeReview) {
             val checks: ReviewChecks = reviewVerifier.verify(claimed, repository, fix)
-            // 서버가 기준 branch를 합쳐 commit이 바뀌었어도 고친 것은 아니라 알린다.
-            val failed: TaskFix? = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }.afterLastPush().lastOrNull { it.isReviewCheckFailed }
-            val results: String = listOfNotNull(mergeReviewPromptWriter.writeChecks(checks), failed?.let { mergeReviewPromptWriter.writeFailedChecks(it, fix.headCommit) }).joinToString("\n")
+            val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number }
+            val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit)
             return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results", claimed.cancel)
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.

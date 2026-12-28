@@ -45,9 +45,13 @@ class AutoMergeJudge(
     }
 
     // 그만뒀거나 취소한 것은 리뷰하지 않은 것이다. 규칙에서 리뷰할 에이전트를 바꾸면 다시 리뷰한다.
-    // 리뷰어의 답은 그 commit의 것만 친다. 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
-    private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> =
-        fixes.afterLastPush().filter { (it.headCommit == candidate.head || it.isReviewUnfinished) && it.result in REVIEWED && (it.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer }
+    // 리뷰어의 답은 그 commit의 것만 치고, 있으면 그것만 본다. 고친 뒤에 사람이 그 commit으로 되돌렸어도 다시 묻지 않는다.
+    // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
+    private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>): List<TaskFix> {
+        fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
+        val answered: TaskFix? = fixes.lastOrNull { isReview(it) && !it.isReviewUnfinished && it.headCommit == candidate.head }
+        return answered?.let { listOf(it) } ?: fixes.afterLastChange().filter { isReview(it) && it.isReviewUnfinished }
+    }
 
     // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
     private fun mayRepeat(reviews: List<TaskFix>): Boolean = reviews.count { it.isReviewUnfinished } == 1 && reviews.last().isReviewRepeatable
@@ -114,7 +118,7 @@ class AutoMergeJudge(
             CiStatus.RUNNING -> MergeObstacle.Wait("CI가 끝나기를 기다립니다.", wasFirst)
             // 고치기를 시작했거나 사람을 기다린다(CiFixStarter).
             CiStatus.FAILED -> MergeObstacle.Wait(CI_FAILED, first = false, needsPerson = true)
-            CiStatus.STOPPED -> MergeObstacle.Hold("CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 CI를 다시 돌리거나 승인해 통과하면 이어서 봅니다.")
+            CiStatus.STOPPED -> MergeObstacle.Hold("CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.")
             null -> if (isOlderThan(this, CI_START_LIMIT)) MergeObstacle.Hold("CI가 돌지 않습니다. GitHub Actions의 CI를 통과한 PR만 스스로 병합합니다.") else MergeObstacle.Wait("CI가 시작되기를 기다립니다.", wasFirst)
         }
     }
@@ -183,6 +187,9 @@ class MergeCandidate(
 
     // 지금의 마지막 commit을 처음 본 때. 처음 보는 commit이면 없다.
     val headSince: Instant? = last?.takeIf { it.headCommit == head }?.headSince
+
+    // 이 commit의 병합을 처음 시키고 아직 답을 받지 못한 때. 시키지 않았으면 없다.
+    val mergeSince: Instant? = last?.takeIf { it.headCommit == head && it.status == AutoMergeStatus.MERGING }?.updatedAt
 }
 
 // 지금 스스로 병합하지 않는 이유.

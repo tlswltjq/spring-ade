@@ -30,7 +30,7 @@ class HttpCiRuns(
 
     override fun hasReplacedRun(repository: RepositoryRef, commit: String): Boolean {
         // 같은 event로 다시 돌아 취소된 것도 GitHub에는 남는다. findRuns는 그것을 이미 뺐다.
-        val runs: List<RunJson> = readRuns(gitHubApi.open(repository), "head_sha=$commit")
+        val runs: List<RunJson> = readAllRuns(gitHubApi.open(repository), "head_sha=$commit")
         return runs.any { isReplaced(it, runs) }
     }
 
@@ -101,12 +101,27 @@ class HttpCiRuns(
     // 그 commit에서 같은 workflow가 여러 번 돌았으면 마지막 것만 본다. push와 pull_request로 따로 돈 것은 둘 다 본다.
     // 마지막 것이 건너뛰었으면 앞에서 정말 돈 것을 본다. 예: label을 붙여 다시 돌았지만 if로 걸렀다. 그것이 앞의 실패나 취소를 가리지 않는다.
     private fun findRuns(gitHub: RepositoryApi, commit: String, filter: String = "", vararg values: String): List<RunJson> =
-        readRuns(gitHub, "head_sha=$commit$filter", *values)
+        readAllRuns(gitHub, "head_sha=$commit$filter", *values)
             .groupBy { it.workflowId to it.event }.values.map { runs -> runs.filter { it.conclusion !in SKIPPED }.ifEmpty { runs }.maxBy { it.runNumber } }
 
-    private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> =
-        gitHub.get("/actions/runs?per_page=$PAGE_SIZE&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
-            .filter { it.headRepository?.fullName.equals(gitHub.name, ignoreCase = true) }
+    // 뒤에 건너뛴 것이 많이 쌓여도 앞의 실패를 놓치지 않게 끝까지 읽는다. GitHub는 조건을 붙이면 1,000개까지만 준다.
+    private fun readAllRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> {
+        val found: MutableList<RunJson> = mutableListOf()
+        for (page: Int in 1..MAX_RUN_PAGES) {
+            val runs: List<RunJson> = readPage(gitHub, page, filter, *values)
+            found += runs
+            if (runs.size < PAGE_SIZE) break
+        }
+        return found.filter { it.isFrom(gitHub) }
+    }
+
+    // 새 것부터 한 쪽만 읽는다.
+    private fun readRuns(gitHub: RepositoryApi, filter: String, vararg values: String): List<RunJson> = readPage(gitHub, page = 1, filter, *values).filter { it.isFrom(gitHub) }
+
+    private fun readPage(gitHub: RepositoryApi, page: Int, filter: String, vararg values: String): List<RunJson> =
+        gitHub.get("/actions/runs?per_page=$PAGE_SIZE&page=$page&$filter", object : ParameterizedTypeReference<RunsJson>() {}, *values).runs
+
+    private fun RunJson.isFrom(gitHub: RepositoryApi): Boolean = headRepository?.fullName.equals(gitHub.name, ignoreCase = true)
 
     // GitHub는 로그를 다른 서버에 두고 잠시 쓸 수 있는 주소를 준다. 그 서버에는 token을 보내지 않는다.
     private fun readLog(gitHub: RepositoryApi, jobId: Long): String? {
@@ -186,6 +201,7 @@ class HttpCiRuns(
         private const val ERROR = "##[error]"
 
         private const val PAGE_SIZE = 100
+        private const val MAX_RUN_PAGES = 10
         private const val PUSHED = "&event=push&branch={branch}"
 
         // agent의 prompt에 들어간다. 다 합쳐도 10만 자를 넘지 않는다.

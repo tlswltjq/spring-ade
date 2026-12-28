@@ -20,17 +20,21 @@ class ReadOnlyAgentRegistrar(
     fun findAuthor(project: Project): String? =
         project.activeRevisionId?.let { projectRepository.findRevision(it) }?.settings?.agent ?: agentReader.defaults.taskFor(project.repository.name)
 
-    // 이미 있으면 사람이 고쳤을 수 있어 그대로 쓴다. 본뜰 에이전트가 없으면 SettingsRejectedException이다.
+    // 이미 있으면 사람이 고쳤을 수 있어 그대로 쓴다. 본뜰 에이전트가 없거나 이름을 다른 에이전트가 쓰면 SettingsRejectedException, 그 자원으로 등록할 수 없으면 AgentRejectedException이다.
     fun prepare(name: String, role: String, author: String?): String {
         if (agentReader.findForTask(name) != null) return name
-        findProblem(author)?.let { throw SettingsRejectedException(it) }
+        findProblem(name, author)?.let { throw SettingsRejectedException(it) }
         val profile: AgentProfile = checkNotNull(findModel(author)).profile
         // 이어 맡을 에이전트를 두면 코드를 고칠 수 있는 것이 맡을 수 있다.
         return agentRegistrar.register(profile.copy(name = name, role = role, allowedTools = TOOLS, fallback = null)).profile.name
     }
 
     // 등록할 수 없는 이유. 등록할 수 있으면 null이다. 읽기만 한다.
-    fun findProblem(author: String?): String? = if (findModel(author) == null) "코드를 쓰는 에이전트를 먼저 등록합니다." else null
+    fun findProblem(name: String, author: String?): String? = when {
+        findModel(author) == null -> "코드를 쓰는 에이전트를 먼저 등록합니다."
+        agentReader.findForTask(name) == null && agentReader.readAll().any { it.profile.name == name } -> "분석용 에이전트가 $name 이름을 쓰고 있어, 같은 이름으로 새로 등록할 수 없습니다."
+        else -> null
+    }
 
     private fun findModel(author: String?): RegisteredAgent? = author?.let { agentReader.findForTask(it) }
 

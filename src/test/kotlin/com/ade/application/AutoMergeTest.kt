@@ -264,6 +264,31 @@ class AutoMergeTest(
         assertEquals(listOf("HELD", "HELD", "PUSHED", "HELD"), rows("select result from task_fix order by fix_number"))
     }
 
+    @Test
+    @DisplayName("고친 뒤에 사람이 앞의 commit으로 되돌리면, 그 commit에서 리뷰어가 넘긴 것이 그대로 남는다. 다시 묻지 않는다")
+    fun keepsVerdictOfEarlierCommit() {
+        answer("돈을 두 번 뺀다.\nVERDICT: HOLD")
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+        fixByRequest(1, version = 2)
+        // 고친 commit의 리뷰는 끝내지 못했다. 다시 할 수 있는 것이어도 앞의 답을 가리지 않는다.
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("${commit(1, 1)} HELD", "${commit(1, 1)} PUSHED", "${commit(1, 2)} HELD"), rows("select concat(head_commit, ' ', result) from task_fix order by fix_number"))
+
+        push(1, version = 1)
+        passReviewDelay()
+        answer("괜찮다.\nVERDICT: MERGE")
+        track(3)
+        if (status(task) == "QUEUED") runNextTask.execute()
+        track(2)
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(task))
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
     // 기다리는 5분 사이에 기준 branch가 바뀌면 서버가 합쳐 commit이 바뀐다. 거기서 처음부터 세면 언젠가 통과한 것만 보고 병합한다.
     @Test
     @DisplayName("리뷰를 다시 기다리는 사이에 서버가 기준 branch를 합쳐도 끝내지 못한 횟수를 이어 센다. 두 번이면 넘기고 더 합치지 않는다")
@@ -417,8 +442,8 @@ class AutoMergeTest(
         val task: TaskId = open(project, issue = 1)
         track(2)
         sendReplies.execute()
-        assertEquals("HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 CI를 다시 돌리거나 승인해 통과하면 이어서 봅니다.", autoMerge(task))
-        assertTrue("다시 돌리거나 승인해 통과하면" in comments.written.single(), comments.written.toString())
+        assertEquals("HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.", autoMerge(task))
+        assertTrue("그 실행을 다시 돌리거나(Re-run) 승인해 통과하면" in comments.written.single(), comments.written.toString())
         val other: TaskId = open(project, issue = 2)
         track()
 
@@ -798,6 +823,43 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("병합을 시키고 답을 받지 못한 PR은 다른 까닭으로 넘길 때도 처음 시킨 때부터 5분을 기다린다. 그사이 병합되면 서버가 한 것으로 적어 그 뒤의 CI를 본다")
+    fun waitsForSentMerge() {
+        val project: Project = turnOn()
+        fun openWithoutAnswer(issue: Int): TaskId = open(project, issue).also {
+            track()
+            runNextTask.execute()
+            pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+            track()
+            assertEquals("MERGING 병합하고 있습니다.", autoMerge(it))
+        }
+        fun pass(minutes: Int) = jdbcClient.sql("update auto_merge set updated_at = updated_at - interval $minutes minute").update()
+        // 바뀐 파일이 보호 경로가 됐다.
+        val protected: TaskId = openWithoutAnswer(1)
+        save(project, paths = listOf("**"))
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(protected))
+        heads[1] = "merged"
+        track()
+        assertEquals("MERGED WATCHING", "${autoMerge(protected).substringBefore(' ')} ${after(protected)}")
+        save(project)
+        ciRuns.status = { CiStatus.PASSED }
+        jdbcClient.sql("update auto_merge set after_status = 'PASSED'").update()
+
+        // 다시 시켰더니 거절했다. 앞의 것이 병합하는 중이어서일 수 있다. 다시 시킬 때마다 새로 기다리지는 않는다.
+        val refused: TaskId = openWithoutAnswer(2)
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(refused))
+        pass(minutes = 3)
+        track()
+        assertEquals("MERGING 병합하고 있습니다.", autoMerge(refused))
+        pass(minutes = 3)
+        track()
+        assertEquals("HELD GitHub가 병합을 거절했습니다(Pull Request is not mergeable).", autoMerge(refused))
+    }
+
+    @Test
     @DisplayName("GitHub가 거절하면 넘기고, 그사이 바뀌었다고 하면 다시 본다. 막힌 프로젝트의 PR은 병합하지 않는다")
     fun handlesRefusal() {
         val project: Project = turnOn()
@@ -1101,7 +1163,7 @@ class AutoMergeTest(
             checking to "UNKNOWN CI가 끝나기를 기다립니다.",
             candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.",
             behind to "CANDIDATE 기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다.",
-            broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 CI를 다시 돌리거나 승인해 통과하면 이어서 봅니다.",
+            broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.",
             draft to "HELD 초안(draft) PR입니다.",
             canceled to "HELD 작업을 취소해 사람이 볼 차례입니다.",
         )
