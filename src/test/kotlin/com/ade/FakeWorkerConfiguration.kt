@@ -396,6 +396,10 @@ class FakeCiRuns : CiRuns {
     @Volatile
     lateinit var failedJobs: List<FailedJob>
 
+    // 기준 branch의 실패한 job을 읽을 때 함께 할 일.
+    @Volatile
+    var onReadPushJobs: () -> Unit = {}
+
     // 실패한 job을 읽은 수.
     @Volatile
     var reads = 0
@@ -412,6 +416,7 @@ class FakeCiRuns : CiRuns {
         unrecovered.clear()
         failedJobs = listOf(FailedJob("build", "테스트", "LoginTest 실패"))
         reads = 0
+        onReadPushJobs = {}
     }
 
     override fun readStatus(repository: RepositoryRef, commit: String): CiStatus? = status(commit)
@@ -422,6 +427,8 @@ class FakeCiRuns : CiRuns {
     override fun findRecovered(repository: RepositoryRef, branch: String, commits: Set<String>): Set<String> = if (status(FakePullRequests.BASE) == CiStatus.PASSED) commits - unrecovered else emptySet()
 
     override fun findFailedJobs(repository: RepositoryRef, commit: String): List<FailedJob> = failedJobs.also { reads++ }
+
+    override fun findFailedPushJobs(repository: RepositoryRef, branch: String, commit: String): List<FailedJob> = findFailedJobs(repository, commit).also { onReadPushJobs() }
 }
 
 class FakeIssueReader : IssueReader {

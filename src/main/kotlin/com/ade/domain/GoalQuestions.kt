@@ -19,7 +19,7 @@ class GoalQuestions(
     }
 
     // 물은 차례대로다.
-    fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, chosenOf(it)) }
+    fun findAll(id: GoalId): List<GoalAnswer> = inquiryDesk.findAll(subject(id)).map { GoalAnswer(it.content.question, it.answer?.text, it.status == InquiryStatus.OPEN, it.answer?.answeredAt, chosenOf(it), it.content.reason) }
 
     // 화면과 API에 보여 줄 것까지 모두.
     fun findInquiries(id: GoalId): List<Inquiry> = inquiryDesk.findAll(subject(id))
@@ -53,6 +53,8 @@ class GoalAnswer(
     val answeredAt: Instant? = null,
     // 물을 때 낸 선택지 가운데 고른 것. 글로 똑같이 적은 것도 든다. 덧붙인 말은 들어 있지 않다. 무엇을 골랐는지는 answer가 아니라 이것으로 견준다.
     val chosen: String? = null,
+    // 추천한 이유.
+    val reason: String? = null,
 ) {
     // 고른 것에 조건을 덧붙였다.
     val hasAddition: Boolean get() = chosen != null && answer != chosen

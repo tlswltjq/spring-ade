@@ -80,7 +80,8 @@ class GoalAdvancer(
         if (step is GoalStep.Settle) return perform(goal, repository, step)
         val obstacle: GoalObstacle? = findStanding(goal, step)
         return when {
-            obstacle != null && asked?.isOpen == true -> false
+            // 까닭이 바뀔 때마다 다시 물으면 댓글이 되풀이해 달린다. 권하는 것이 달라졌을 때만 다시 묻는다(GoalObstacle.HALTED).
+            obstacle != null && asked?.isOpen == true -> obstacle == GoalObstacle.PERSON && step is GoalStep.Ask && step.ask != null && step.ask.reason != asked.reason && change(goal) { goalDesk.ask(it, step.ask) }
             obstacle != null && answer != null -> change(goal) { carryOn(it, obstacle, repository) }
             else -> change(goal) { goalDesk.resume(it) }
         }

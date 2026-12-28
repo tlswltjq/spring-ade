@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Component
 @ConditionalOnWorker
 class GoalStepChooser(
     private val goalRepository: GoalRepository,
+    private val autoMergeRepository: AutoMergeRepository,
     private val taskRepository: TaskRepository,
     private val goalProgressReader: GoalProgressReader,
     private val goalPlannerRegistrar: GoalPlannerRegistrar,
@@ -39,7 +41,7 @@ class GoalStepChooser(
             round == null || round.closedAt != null -> startRound(goal, project, round)
             round.outcome == null -> waitForPlan(goal, project, repository, rounds)
             round.outcome == GoalOutcome.QUESTION -> GoalStep.Ask(GoalObstacle.QUESTION, ask = null)
-            round.outcome == GoalOutcome.DONE -> confirmDone(repository, round)
+            round.outcome == GoalOutcome.DONE -> confirmDone(goal, repository, round)
             else -> workOn(goal, repository, rounds)
         }
     }
@@ -71,7 +73,7 @@ class GoalStepChooser(
     }
 
     // 요구 사항을 모두 채웠다는 것은 agent의 말이다. 본 commit의 CI가 통과했을 때만 끝낸다. CI가 없는 저장소면 말을 따른다.
-    private fun confirmDone(repository: TargetRepository, round: GoalRound): GoalStep {
+    private fun confirmDone(goal: Goal, repository: TargetRepository, round: GoalRound): GoalStep {
         val commit: String = round.baseCommit ?: return GoalObstacle.BASE_CI.ask("나누는 작업이 어느 커밋을 보았는지 알 수 없습니다.")
         val since: Instant = round.plannedAt ?: round.createdAt
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
@@ -85,7 +87,7 @@ class GoalStepChooser(
         return when (status) {
             CiStatus.PASSED -> GoalStep.Finish(isChecked = true)
             CiStatus.RUNNING -> if (isPast(CI_LIMIT)) GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 하루 넘게 끝나지 않았습니다.") else GoalStep.Wait
-            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 실패했습니다.")
+            CiStatus.FAILED -> GoalObstacle.BASE_CI.ask(listOfNotNull("커밋 ${commit.take(7)}의 CI가 실패했습니다.", autoMergeRepository.findPolicy(goal.projectId).haltedReason).joinToString("\n\n"))
             CiStatus.STOPPED -> GoalObstacle.BASE_CI.ask("커밋 ${commit.take(7)}의 CI가 취소됐거나 승인을 기다립니다.")
             null -> if (isPast(CI_START_LIMIT)) GoalStep.Finish(isChecked = false) else GoalStep.Wait
         }
@@ -118,7 +120,11 @@ class GoalStepChooser(
         }
         if (find(GoalIssueState.RUNNING).isNotEmpty()) return GoalStep.Wait
         val left: List<GoalIssueProgress> = (find(GoalIssueState.PERSON) + find(GoalIssueState.STOPPED)).sortedBy { it.issue.number }
-        if (left.isNotEmpty()) return GoalObstacle.PERSON.ask(left.joinToString("\n") { "- ${it.label}: ${it.reason ?: "앞의 이슈를 기다립니다."}" })
+        if (left.isNotEmpty()) {
+            // 취소하거나 닫은 것만 남았으면 자동 병합과 상관이 없다.
+            val isHalted: Boolean = find(GoalIssueState.PERSON).isNotEmpty() && autoMergeRepository.findPolicy(goal.projectId).haltedReason != null
+            return GoalObstacle.PERSON.ask(left.joinToString("\n") { "- ${it.label}: ${it.reason ?: "앞의 이슈를 기다립니다."}" }, reason = if (isHalted) GoalObstacle.HALTED else GoalObstacle.PERSON.reason)
+        }
         return closeRound(rounds, all)
     }
 
