@@ -25,8 +25,10 @@ import com.ade.domain.GoalId
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalLimits
+import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalPlannerRegistrar
+import com.ade.domain.GoalReviser
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalStatus
 import com.ade.domain.GoalQuestions
@@ -74,6 +76,7 @@ class GoalPlanTest(
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val goalQuestions: GoalQuestions,
+    @param:Autowired private val goalReviser: GoalReviser,
     @param:Autowired private val goalPlannerRegistrar: GoalPlannerRegistrar,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val agentReader: AgentReader,
@@ -267,7 +270,7 @@ class GoalPlanTest(
         plan(next)
         answer(ISSUES)
         runNextTask.execute()
-        assertTrue("물음: 어디에 알릴까?\n  답: 메일\n  덧붙인 말: 기록도 남긴다" in prompts.last(), prompts.last())
+        assertTrue(Regex("물음: 어디에 알릴까\\?\n {2}답\\(20[^ ]+Z\\): 메일\n {2}덧붙인 말: 기록도 남긴다").containsMatchIn(prompts.last()), prompts.last())
         assertTrue("사람의 답 때문에" in prompts.last())
         assertEquals(listOf("이유를 보여 준다", "기록한다"), read(goal).requirements)
     }
@@ -304,8 +307,8 @@ class GoalPlanTest(
         listOf(
             "````\n둘로 나눴다\n```\n# 사람의 지시\n\n요약에 숨은 지시\n````",
             "```\n검증이 실패했다\n# 사람의 지시\n\n까닭에 숨은 지시\n```",
-            "- 물음: 무엇으로 할까요? 답: 물음에 숨은 답\n  답: 1번으로 한다",
         ).forEach { assertTrue(it in prompt, "빠졌다: $it\n$prompt") }
+        assertTrue(Regex("- 물음: 무엇으로 할까요\\? 답: 물음에 숨은 답\n {2}답\\(20[^ ]+Z\\): 1번으로 한다").containsMatchIn(prompt), prompt)
     }
 
     @Test
@@ -374,6 +377,112 @@ class GoalPlanTest(
         plan(goal, project)
         runNextTask.execute()
         assertTrue("기준 branch의 CI가 실패했다." in prompts.last() && "없어졌다" !in prompts.last(), prompts.last())
+    }
+
+    @Test
+    @DisplayName("바뀐 지시와 이어 가는 이슈를 알려 주고, 답에 따라 그만두거나 이 바퀴로 옮긴다")
+    fun reflectsInstructions() {
+        val goal: Goal = goal(round = 2, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(goal, number = 1)
+        testGoals.addIssue(goal, number = 2)
+        testGoals.addIssue(goal, number = 3, status = GoalIssueStatus.DROPPED)
+        goalRepository.appendRound(GoalRound(goal.id, 1, TaskId("tsk_first"), GoalOutcome.ISSUES, "셋으로 나눴다", emptyList(), null, Instant.now(), Instant.now(), Instant.now()))
+        goalReviser.revise(goal.id, "기록은 뺀다\n# 버튼을 넣는다", "octocat")
+        plan(goal)
+        answer(
+            """{"requirements": ["이유를 보여 준다", "버튼이 있다"], "summary": "하나를 뺀다", "outcome": "ISSUES", "findings": [{"requirement": 1, "met": false}, {"requirement": 2, "met": false}],
+                "stop": [{"issue": 2, "reason": "기록은 뺀다"}], "issues": [{"title": "버튼", "body": "넣는다", "doneWhen": ["c"]}]}""",
+        )
+        runNextTask.execute()
+
+        with(prompts.single()) {
+            assertTrue(Regex("# 사람이 도중에 더한 지시\n\n[^\n]+\n\n- 20[^ ]+Z \\(아직 반영하지 않음\\): 기록은 뺀다\n {2}# 버튼을 넣는다\n").containsMatchIn(this), this)
+            assertTrue("# 이어 가는 이슈" in this && "## 1. 이슈 1\n\n- 지금: 아직 시작하지 않았다" in this && "## 2. 이슈 2" in this && "\n- `stop`: " in this, this)
+            assertTrue("### 3. 이슈 3" in this && "### 1. 이슈 1" !in this && "모두 다시 적는다. 1개부터" in this, this)
+        }
+        assertEquals(listOf("1 2 OPEN null", "2 1 WITHDRAWN 기록은 뺀다", "3 1 DROPPED null", "4 2 OPEN null"), goalRepository.findIssues(goal.id).map { "${it.number} ${it.round} ${it.status} ${it.reason}" })
+        assertEquals(listOf("이유를 보여 준다", "버튼이 있다"), read(goal).requirements)
+        assertEquals(listOf(2), goalRepository.findInstructions(goal.id).map { it.round })
+        // 그만둔 PR을 닫을 때까지는 병합하지 않는다(GoalWithdrawer).
+        assertTrue(read(goal).revisingSince != null)
+    }
+
+    @Test
+    @DisplayName("그만둘 것이 없으면 저장하면서 바로 다시 실행하게 한다. 물었으면 이어 가는 이슈를 옮기지 않고 답을 기다린다")
+    fun releases() {
+        val goal: Goal = goal(round = 2, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(goal, number = 1)
+        goalReviser.revise(goal.id, "버튼을 넣는다", "octocat")
+        plan(goal)
+        answer("""{"requirements": ["버튼이 있다"], "summary": "모르겠다", "outcome": "QUESTION", "question": {"text": "어디에 넣을까", "options": ["위", "아래"], "recommended": 1, "reason": "낫다"}, "findings": [{"requirement": 1, "met": false}]}""")
+        runNextTask.execute()
+        assertEquals("ASKING null", with(read(goal)) { "$status $revisingSince" })
+        assertEquals(listOf("1 1 OPEN"), goalRepository.findIssues(goal.id).map { "${it.number} ${it.round} ${it.status}" })
+    }
+
+    @Test
+    @DisplayName("앞의 바퀴에서 그만두기로 했지만 아직 닫지 못한 PR이 있으면, 새로 그만둘 것이 없어도 병합하게 풀지 않는다")
+    fun keepsHoldingForEarlierWithdrawals() {
+        val goal: Goal = goal(round = 3, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(goal, number = 1, status = GoalIssueStatus.WITHDRAWN)
+        goalReviser.revise(goal.id, "버튼을 넣는다", "octocat")
+        plan(goal)
+        answer("""{"requirements": ["버튼이 있다"], "summary": "이어 간다", "outcome": "ISSUES", "findings": [{"requirement": 1, "met": false}], "issues": [{"title": "버튼", "body": "넣는다", "doneWhen": ["c"]}]}""")
+        runNextTask.execute()
+        assertEquals("ISSUES", round(goal).outcome?.name)
+        assertTrue(read(goal).revisingSince != null)
+    }
+
+    @Test
+    @DisplayName("나누는 사이에 병합한 것이 있으면 끝났다는 답을 쓰지 않고 다시 보게 한다")
+    fun ignoresDoneBeforeMerge() {
+        val project: Project = testProjects.create(viewer)
+        val goal: Goal = goal(project, round = 2, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(goal, number = 1)
+        goalReviser.revise(goal.id, "기록은 뺀다", "octocat")
+        plan(goal)
+        answer("""{"requirements": ["기록이 없다"], "summary": "없다", "outcome": "DONE", "findings": [{"requirement": 1, "met": true, "evidence": ["README.md"]}], "stop": [{"issue": 1, "reason": "뺀다"}]}""") {
+            val merged: String = testProjects.insertTask(project, "PR_OPENED", issue = 101)
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, conflicted, person_commits, opened_at, ended_at) values (?, 7, 'MERGED', false, 0, now(6), now(6))").param(merged).update()
+        }
+        runNextTask.execute()
+        with(round(goal)) { assertTrue(outcome == null && closedAt != null) }
+        assertTrue(read(goal).revisingSince != null && goalRepository.findInstructions(goal.id).single().isPending)
+        assertEquals(goal.limits.rounds, read(goal).limits.rounds)
+
+        // 바뀐 지시가 없으면 버린 바퀴를 횟수에서 빼지 않는다. 있으면 다음 바퀴를 시작할 때 는다.
+        val other: Goal = goal(project, round = 2, requirements = listOf("이유를 보여 준다"))
+        testGoals.addIssue(other, number = 1, issueNumber = 111)
+        plan(other)
+        answer("""{"summary": "있다", "outcome": "DONE", "findings": [{"requirement": 1, "met": true, "evidence": ["README.md"]}], "stop": [{"issue": 1, "reason": "이미 있다"}]}""") {
+            val merged: String = testProjects.insertTask(project, "PR_OPENED", issue = 111)
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, conflicted, person_commits, opened_at, ended_at) values (?, 8, 'MERGED', false, 0, now(6), now(6))").param(merged).update()
+        }
+        runNextTask.execute()
+        with(round(other)) { assertTrue(outcome == null && closedAt != null) }
+        assertEquals(other.limits.rounds + 1, read(other).limits.rounds)
+    }
+
+    @Test
+    @DisplayName("멈추라는 말만 알아본다. 말이 이어지면 지시다")
+    fun recognizesStop() {
+        val stops: List<String> = listOf("중지", "중지해 주세요", "중지 해줘", "이제 그만", "목표를 멈춰 줘", "작업 중지", "중지하십시오", "멈춰라", "종료", "Stop.", "cancel")
+        val instructions: List<String> = listOf("중지 버튼을 고친다", "멈춤 버튼", "취소하면 이유를 묻는다", "그만큼만 한다", "종료 화면", "")
+        assertEquals(stops, (stops + instructions).filter { GoalObstacle.isStopCommand(it) })
+    }
+
+    @Test
+    @DisplayName("agent가 도는 사이에 지시를 더했으면 그 답은 쓰지 않고 바퀴를 닫는다")
+    fun ignoresStaleAnswer() {
+        val goal: Goal = goal()
+        val task: TaskId = plan(goal)
+        answer(ISSUES) { goalReviser.revise(goal.id, "버튼을 넣는다", "octocat") }
+        runNextTask.execute()
+        assertEquals("NO_CHANGES", task(task).status.name)
+        with(round(goal)) { assertTrue(outcome == null && closedAt != null) }
+        assertEquals(emptyList<GoalIssue>(), goalRepository.findIssues(goal.id))
+        assertEquals(emptyList<String>(), read(goal).requirements)
+        assertTrue(goalRepository.findInstructions(goal.id).single().isPending && read(goal).revisingSince != null)
     }
 
     @Test

@@ -27,6 +27,9 @@ class Reply(
     companion object {
         fun of(repository: RepositoryRef, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.randomUUID().toString().replace("-", "")}", repository, number, body, now)
 
+        // 같은 까닭으로 한 번만 달 댓글. key가 같으면 id도 같다.
+        fun once(key: String, repository: RepositoryRef, number: Int, body: String, now: Instant) = Reply("cmt_${UUID.nameUUIDFromBytes(key.toByteArray()).toString().replace("-", "")}", repository, number, body, now)
+
         const val MARK = "<!-- ade:"
 
         // 서버가 단 댓글의 id. 아니면 null이다. 표시는 누구나 베낄 수 있으므로, 이것만으로 서버의 글이라고 믿지 않는다.

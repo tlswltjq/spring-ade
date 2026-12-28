@@ -199,6 +199,13 @@ class FakePullRequests : PullRequests {
     @Volatile
     lateinit var merge: (Int) -> MergeResult
 
+    // 닫은 PR의 번호.
+    val closed: MutableList<Int> = CopyOnWriteArrayList()
+
+    // 닫지 못하게 할 PR의 번호.
+    @Volatile
+    var refusesClose: Set<Int> = emptySet()
+
     // 작업의 branch가 아닌, 서버가 만든 branch로 연 PR. branch마다 주소다.
     val opened: MutableMap<String, String> = ConcurrentHashMap()
 
@@ -224,6 +231,8 @@ class FakePullRequests : PullRequests {
         merge = { MergeResult.Merged(MERGE_COMMIT) }
         bodies.clear()
         opened.clear()
+        closed.clear()
+        refusesClose = emptySet()
         losesAnswer = false
     }
 
@@ -245,7 +254,13 @@ class FakePullRequests : PullRequests {
         return url
     }
 
-    override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot = read.invoke(number)
+    // 닫은 뒤에 읽으면 닫혀 있다.
+    override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot = read.invoke(number).let { if (number in closed && it.state == PullRequestState.OPEN) PullRequestSnapshot(PullRequestState.CLOSED, it.headCommit, it.openedAt, endedAt = it.updatedAt, updatedAt = it.updatedAt, baseBranch = it.baseBranch) else it }
+
+    override fun close(repository: RepositoryRef, number: Int) {
+        check(number !in refusesClose) { "GitHub가 거절했다" }
+        closed += number
+    }
 
     override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = personCommits
 

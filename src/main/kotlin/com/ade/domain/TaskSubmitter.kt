@@ -110,7 +110,7 @@ class TaskSubmitter(
 
     // 상한에 닿은 Goal이면 사람이 맡긴 것은 받아 두고 기다리게 한다. Goal이 맡기는 것은 받지 않는다.
     private fun requireOpen(id: GoalId, order: TaskOrder) {
-        val hold: GoalHold = goalGate.lockStop(id) ?: return
+        val hold: GoalHold = goalGate.lockStop(id, order.kind) ?: return
         if (order.goalId != null) throw GoalNotRunnableException()
         if (hold == GoalHold.ENDED) throw GoalEndedMeanwhileException()
     }
