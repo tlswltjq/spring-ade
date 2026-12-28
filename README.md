@@ -452,7 +452,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 - 등록한 뒤에 설정에서 자원을 빼면, 그 자원을 쓰는 에이전트의 작업은 `fallback`이 맡고, 없으면 `FAILED`로 끝난다. 설정이나 에이전트를 고치고 다시 맡긴다.
 - 코드를 고칠 도구가 하나도 없는 에이전트(예: `Read`와 `Bash(git diff *)`뿐)는 작업을 맡지 못한다. 기본 에이전트나, 코드를 고치는 에이전트의 `fallback`으로도 적을 수 없다. 병합 전 리뷰와 Goal을 나누는 일은 맡는다. 서버가 읽기만 한다고 아는 도구뿐일 때만 막는다. 맡긴 뒤에 도구를 빼면 `fallback`이 맡고, 없으면 까닭을 남기고 `FAILED`로 끝난다.
 - `allowedTools`에 없는 명령은 묻지 않고 거절하고 서버의 로그에 남긴다. 직접 적을 때 `Bash(rm *)`, `Bash(mv *)`를 빼면 파일을 지우거나 옮기지 못한다. `git log`처럼 읽기만 하는 git 명령도 적어야 한다. 허용하지 않은 명령이 하나라도 섞이면 `&&`나 `|`로 묶은 것이 모두 거절된다.
-- `CLAUDE_CLI`가 실행하는 명령 하나는 10분(`timeLimitMinutes`가 더 짧으면 그 시간)이 지나면 끊는다. agent는 명령마다 `timeLimitMinutes`까지 늘릴 수 있다.
+- `CLAUDE_CLI`가 실행하는 명령 하나는 10분(`timeLimitMinutes`가 더 짧으면 그 시간)이 지나면 끊는다. agent는 명령마다 `timeLimitMinutes`까지 늘릴 수 있다. 명령의 입력은 닫혀 있어, 입력을 기다리는 명령은 멈추지 않고 바로 끝난다.
 - 비용은 가격표로 계산한 추정이다. `CLAUDE_CLI`는 Claude Code가, 나머지는 서버가 `ade.model-prices`로 계산한다. 구독으로 실행하면 실제 청구액이 아니다.
 
 ### 기본 에이전트
