@@ -226,7 +226,13 @@ class RetryPreviewTest(
         assertEquals("\$2.50 (추정). 속한 목표에 남은 비용입니다.", shown(task).limit)
 
         move(goal, GoalStatus.LIMITED)
-        assertEquals(listOf("속한 목표가 상한에 닿아, 목표를 더 하기로 한 뒤에 실행합니다."), shown(task).holds)
+        val held: List<String> = listOf("속한 목표가 상한에 닿았거나 바뀐 지시에 맞추는 중이라, 목표를 이어 갈 때 실행합니다.")
+        assertEquals(held, shown(task).holds)
+
+        move(goal, GoalStatus.ACTIVE)
+        assertEquals(emptyList<String>(), shown(task).holds)
+        jdbcClient.sql("update goal set revising_since = utc_timestamp(6)").update()
+        assertEquals(held, shown(task).holds)
 
         move(goal, GoalStatus.STOPPED)
         val left: RetryPreview = preview(task)

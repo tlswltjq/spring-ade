@@ -75,10 +75,12 @@ class AutoMergeJudge(
         // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
         if (policy.goalOnly && task.goalId == null) return MergeObstacle.Hold(LEFT_GOAL)
         when (task.goalId?.let { goalGate.findStop(it) }) {
-            null -> null
+            // 서버가 닫은 뒤에 사람이 다시 열었다. 닫는 동안에는 REVISING이다.
+            null -> if (goalGate.isWithdrawn(task)) MergeObstacle.Hold("목표의 지시가 바뀌어 하지 않기로 한 일입니다. 필요하면 직접 병합합니다.") else null
             GoalHold.ENDED -> MergeObstacle.Hold("이 PR이 속한 목표가 끝났거나 멈췄습니다.")
             // 상한에 닿은 것은 계속하라고 하면 이어 간다. 자리는 내준다.
             GoalHold.LIMITED -> MergeObstacle.Wait(GOAL_LIMITED, first = false, needsPerson = true)
+            GoalHold.REVISING -> MergeObstacle.Wait("목표의 지시가 바뀌어, 이어 갈지 정하기를 기다립니다.", first = false)
         }
     }
 

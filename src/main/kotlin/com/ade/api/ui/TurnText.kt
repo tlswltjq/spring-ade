@@ -78,7 +78,7 @@ fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     Turn.QUEUE -> "순서가 되면 시작합니다"
     Turn.AFTER -> "앞 작업(${nameOf(summary)})이 끝나면 시작합니다"
     Turn.STUCK -> summary.blocker?.let { "${stopReasonOf(it)}. 그대로 두면 시작하지 않습니다." }
-    Turn.LIMIT -> "목표를 계속하기로 하면 이어서 합니다"
+    Turn.LIMIT -> "목표가 이어 가면 다시 합니다"
     Turn.PAUSED -> "프로젝트가 멈춰 있어 기다립니다"
     Turn.CHECK -> "CI가 끝나기를 기다립니다"
     Turn.MERGE -> "ADE가 병합합니다"

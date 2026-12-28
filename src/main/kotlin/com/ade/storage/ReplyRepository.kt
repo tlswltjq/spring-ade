@@ -18,6 +18,11 @@ class ReplyRepository(
         entityManager.flush()
     }
 
+    // 이미 적었으면 그대로 둔다(Reply.once).
+    fun appendIfAbsent(reply: Reply) {
+        if (!replyJpaRepository.existsById(reply.id)) append(reply)
+    }
+
     // GitHub의 그 이슈나 PR에서 읽은 글이 서버가 단 답인지. GitHub App으로 달면 글쓴이가 bot이라 저장소에 권한이 없는 사람의 글처럼 보인다.
     // 표시는 누구나 베낄 수 있어, 적어 둔 답과 자리와 글까지 같을 때만 true다.
     fun contains(repository: RepositoryRef, number: Int, body: String): Boolean {

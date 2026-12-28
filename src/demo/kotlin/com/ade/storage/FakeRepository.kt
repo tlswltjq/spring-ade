@@ -264,6 +264,7 @@ open class FakeRepository(
         exchange.requestURI.path.endsWith("/merge") -> merge(exchange)
         exchange.requestURI.path.endsWith("/update-branch") -> updateBranch(exchange)
         exchange.requestURI.path.endsWith("/reviews") || exchange.requestURI.path.endsWith("/comments") -> exchange.answer(200, emptyList<Any>())
+        exchange.requestMethod == "PATCH" -> close(exchange)
         exchange.requestURI.path.substringAfterLast('/').toIntOrNull() != null -> read(exchange)
         else -> {
             val query: Map<String, String> = queryOf(exchange)
@@ -293,6 +294,13 @@ open class FakeRepository(
                 exchange.answer(200, mapOf("sha" to commit, "merged" to true, "message" to "Pull Request successfully merged"))
             }
         }
+    }
+
+    // 병합하지 않고 닫는다. 이미 끝난 PR이면 그대로다.
+    private fun close(exchange: HttpExchange) {
+        check(json.readTree(exchange.requestBody)["state"].asString() == "closed")
+        changes.computeIfAbsent(exchange.requestURI.path.substringAfterLast('/').toInt()) { mapOf("closed_at" to "${Instant.now().truncatedTo(ChronoUnit.SECONDS)}") }
+        read(exchange)
     }
 
     private fun updateBranch(exchange: HttpExchange) {
