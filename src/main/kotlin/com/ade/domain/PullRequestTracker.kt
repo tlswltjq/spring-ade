@@ -39,10 +39,12 @@ class PullRequestTracker(
     // 이슈의 댓글을 보는 일(IssueRequestSubmitter)도 PR을 읽어 저장한다. 함께 하면 병합된 것을 두 번 세거나 옛 상태로 되돌리므로 PR 하나씩 차례로 한다.
     private val reading = ReentrantLock()
 
-    // 본 지 오래된 것부터 본다.
+    // 본 지 오래된 것부터 본다. ADE가 연 것이 먼저다. 밖에서 연 PR이 많아도 ADE의 고치기와 병합이 늦어지지 않는다.
     fun track() {
-        pullRequestRepository.findToTrack(BATCH).forEach { trackSafely(it) }
-        dropFixesOfEnded()
+        val own: List<PullRequest> = pullRequestRepository.findToTrack(BATCH)
+        own.forEach { trackSafely(it) }
+        pullRequestRepository.findOutsideToTrack(maxOf(BATCH - own.size, MIN_OUTSIDE)).forEach { trackSafely(it) }
+        dropNeedless()
     }
 
     // 그 작업의 PR이 어떻게 됐는지만 지금 읽어 저장한다. 고치기나 병합은 시작하지 않는다. GitHub에 닿지 않으면 GitHubUnavailableException이다.
@@ -82,6 +84,8 @@ class PullRequestTracker(
 
     // 밖에서 연 PR은 무엇이 실패했든 고치지 않는다. CI를 읽고 판정만 한다. 바뀐 것을 처음 본 때에는 위와 같은 까닭으로 다음에 한다.
     private fun trackOutside(task: Task, known: PullRequest, now: PullRequestSnapshot, ciStatus: CiStatus?) {
+        // 맡지 않기로 했으면 PR이 끝났는지만 본다. 위에서 이미 보았다.
+        if (!outsidePullRequestReviewer.isOn(task)) return
         val status: CiStatus? = readCi(task, now.headCommit, ciStatus)
         if (status == ciStatus && now.headCommit == known.headCommit) outsidePullRequestReviewer.advance(task.id, now)
     }
@@ -135,9 +139,9 @@ class PullRequestTracker(
         return status
     }
 
-    // 고치기를 기다리는 사이에 PR이 끝났다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
+    // 고치기를 기다리는 사이에 PR이 끝났거나, 밖에서 연 PR을 맡지 않기로 했다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
     // 끝난 것을 알아챈 때만이 아니라 늘 찾는다. 그때 실행 중이던 작업이 한도에 걸려 다시 기다릴 수 있다.
-    private fun dropFixesOfEnded() = pullRequestRepository.findEndedInQueue().forEach {
+    private fun dropNeedless() = pullRequestRepository.findNeedlessInQueue().forEach {
         try {
             workspaceCleaner.clean(fixFinisher.finish(taskReader.read(it), FixResult.DROPPED))
         } catch (e: IllegalTaskTransitionException) {
@@ -148,6 +152,9 @@ class PullRequestTracker(
     companion object {
         // 한 번에 읽는 수. 1분마다 읽으면 GitHub의 요청 한도(한 시간에 5,000번)를 넘지 않는다. PR마다 두세 번 부르고, 댓글이 바뀌었을 때만 세 번쯤 더 부른다.
         private const val BATCH = 20
+
+        // 밖에서 연 PR은 남는 자리에서 읽는다. 자리가 없어도 이만큼은 읽는다.
+        private const val MIN_OUTSIDE = 5
 
         // push한 commit이 GitHub의 PR에 보이기를 기다리는 시간. 대개 몇 초면 보인다.
         private val PUSH_LIMIT: Duration = Duration.ofMinutes(5)

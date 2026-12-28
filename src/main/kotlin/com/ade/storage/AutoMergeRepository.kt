@@ -41,9 +41,11 @@ class AutoMergeRepository(
         ).update()
     }
 
-    // 모든 프로젝트에서 끈다. 끈 수를 돌려준다.
-    fun turnOffAll(reason: String, now: Instant): Int =
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?, version = version + 1, updated_at = ? where enabled").params(reason, now.toDateTime()).update()
+    // 모든 프로젝트에서 끈다. 밖에서 연 PR도 맡지 않는다. 스스로 병합하던 프로젝트의 수를 돌려준다.
+    fun turnOffAll(reason: String, now: Instant): Int {
+        jdbcClient.sql("update project_auto_merge set outside = 'OFF', updated_at = ? where outside <> 'OFF'").param(now.toDateTime()).update()
+        return jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?, version = version + 1, updated_at = ? where enabled").params(reason, now.toDateTime()).update()
+    }
 
     fun find(id: TaskId): AutoMergeState? = jdbcClient.sql("select * from auto_merge where task_id = ?").param(id.value).query { row, _ -> toState(row) }.optional().orElse(null)
 

@@ -28,6 +28,7 @@ import com.ade.domain.Remark
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
+import com.ade.storage.ProjectRepository
 import com.ade.testAgent
 import java.time.Instant
 import org.junit.jupiter.api.AfterEach
@@ -63,6 +64,8 @@ class OutsidePullRequestTest(
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val sendReplies: SendReplies,
+    @param:Autowired private val recoverInterruptedTasks: RecoverInterruptedTasks,
+    @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val agentRunner: FakeAgentRunner,
     @param:Autowired private val checkRunner: FakeCheckRunner,
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
@@ -85,13 +88,14 @@ class OutsidePullRequestTest(
         val baseBranch: String = "main",
         val conflicted: Boolean = false,
         val author: String = AUTHOR,
+        val isByBot: Boolean = false,
         val body: String = "로그인 화면을 고친다. Closes #7",
         val updatedAt: Instant = FakePullRequests.OPENED_AT,
     )
 
     @AfterEach
     fun forget() {
-        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "inquiry", "restoration").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -112,7 +116,7 @@ class OutsidePullRequestTest(
             with(pulls.getValue(number)) {
                 PullRequestSnapshot(
                     state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted, isDraft, baseBranch, Mergeability.READY,
-                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author,
+                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author, isByBot,
                 )
             }
         }
@@ -220,7 +224,7 @@ class OutsidePullRequestTest(
     @DisplayName("PR을 올린 쪽은 bot이어도 다시 보게 할 수 있다. 그 말로는 비용의 상한을 새로 세지 않고, 댓글로 부르지도 않는다")
     fun letsAuthorAskAgain() {
         turnOn()
-        open(12, Pull(commit(12, 1), author = "helper[bot]"))
+        open(12, Pull(commit(12, 1), author = "helper[bot]", isByBot = true))
         answer("1. 틀린다.\nVERDICT: FIX")
         val task: TaskId = review()
         track()
@@ -260,7 +264,7 @@ class OutsidePullRequestTest(
         assertTrue("RETURNED 기준 브랜치와 충돌합니다" in state(task), state(task))
         change(12) { it.copy(conflicted = false, baseBranch = "other") }
         track(2)
-        assertTrue("다른 브랜치로 보냈습니다" in state(task), state(task))
+        assertTrue("RETURNED 프로젝트의 기준 브랜치(`main`)로 보낸 PR만 봅니다" in state(task), state(task))
         sendReplies.execute()
         assertEquals(emptyList<String>(), comments.written + agentRunner.ran)
 
@@ -377,6 +381,10 @@ class OutsidePullRequestTest(
         cancelTask.execute(task, viewer)
         track(3)
         assertEquals("CANCELED HELD 리뷰를 취소했습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", state(task))
+        // PR이 그대로면 댓글을 다시 읽지 않는다.
+        val reads: Int = comments.reads.get()
+        track(3)
+        assertEquals(reads, comments.reads.get())
         push(12, 2)
         review()
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
@@ -426,6 +434,168 @@ class OutsidePullRequestTest(
         assertNull(getTask.execute(task, viewer).autoMerge)
         assertEquals(Turn.ENDED, turn(task))
         assertEquals(1, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("리뷰를 기다리는 사이에 맡지 않기로 하면 리뷰하지 않고 그만둔다. 그 뒤에도 PR이 끝났는지는 본다. 다시 맡으면 리뷰한다")
+    fun dropsWaitingReview() {
+        val project: Project = turnOn()
+        open(12)
+        track()
+        val task = TaskId(rows("select id from task").single())
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        // 그만두기 전에 worker가 먼저 꺼내도 에이전트를 실행하지 않는다.
+        runNextTask.execute()
+        assertEquals("PR_OPENED", state(task).substringBefore(' '))
+        assertEquals(listOf("MERGE_REVIEW DROPPED"), fixes(task))
+
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '))
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        trackPullRequests.execute()
+        assertEquals("PR_OPENED", state(task).substringBefore(' '))
+        assertEquals(emptyList<String>(), agentRunner.ran.toList())
+
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        track()
+        runNextTask.execute()
+        assertEquals(listOf("MERGE_REVIEW DROPPED", "MERGE_REVIEW DROPPED", "MERGE_REVIEW APPROVED"), fixes(task))
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        change(12) { it.copy(state = PullRequestState.MERGED) }
+        track()
+        assertEquals(PullRequestState.MERGED, getTask.execute(task, viewer).pullRequest?.state)
+    }
+
+    @Test
+    @DisplayName("프로젝트의 기준 branch가 바뀌면 새 기준 branch로 보낸 PR을 보고, 같은 commit이어도 다시 리뷰한다. 옛 기준 branch로 보낸 것은 보지 않는다")
+    fun followsBaseBranch() {
+        val project: Project = turnOn()
+        open(12)
+        val task: TaskId = review()
+        track()
+        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = "trunk").id)
+        track()
+        assertEquals("PR_OPENED RETURNED 프로젝트의 기준 브랜치(`trunk`)로 보낸 PR만 봅니다. 이 PR은 `main`로 보냈습니다.", state(task))
+
+        change(12) { it.copy(baseBranch = "trunk") }
+        review()
+        assertEquals("trunk", rows("select base_branch from task").single())
+        track(3)
+        sendReplies.execute()
+        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals(2, agentRunner.ran.size)
+        assertEquals(2, comments.written.size)
+    }
+
+    @Test
+    @DisplayName("저장소에 권한이 있는 동료의 /ade도 듣는다. 비용의 상한은 새로 세지 않는다. 운영자의 것이면 새로 센다")
+    fun letsColleagueAsk() {
+        turnOn()
+        open(12)
+        answer("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        val task: TaskId = review()
+        track()
+        fun counted(): String = rows("select concat(budget_after_attempt) from task").single()
+        assertEquals("0", counted())
+
+        say(12, remark("colleague", "COLLABORATOR", "/ade 바꾸기로 했다"))
+        track()
+        assertEquals("QUEUED 0", "${state(task).substringBefore(' ')} ${counted()}")
+        runNextTask.execute()
+        assertTrue("바꾸기로 했다" in prompts.last(), prompts.last())
+        track()
+        say(12, remark("octo", "OWNER", "/ade 한 번 더", id = 7))
+        track()
+        assertEquals("QUEUED 2", "${state(task).substringBefore(' ')} ${counted()}")
+    }
+
+    @Test
+    @DisplayName("이름이 [bot]으로 끝나지 않는 bot도 댓글로 부르지 않는다")
+    fun doesNotCallBot() {
+        turnOn()
+        open(12, Pull(commit(12, 1), author = "Copilot", isByBot = true))
+        answer("1. 틀린다.\nVERDICT: FIX")
+        review()
+        track()
+        sendReplies.execute()
+        assertTrue("판정: 고칠 것이 있다" in comments.written.single() && "@Copilot" !in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("밖에서 연 PR이 많아도 ADE가 연 PR은 매번 읽는다")
+    fun readsOwnFirst() {
+        val project: Project = turnOn()
+        (101..140).forEach { open(it) }
+        val own: String = testProjects.insertTask(project, "PR_OPENED", issue = 1)
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 90, 'OPEN', 0, now(6))").param(own).update()
+        pulls[90] = Pull(commit(90, 1))
+        trackPullRequests.execute()
+
+        val read: MutableList<Int> = mutableListOf()
+        val original: (Int) -> PullRequestSnapshot = pullRequests.read
+        pullRequests.read = { number -> original(number).also { read += number } }
+        repeat(4) { trackPullRequests.execute() }
+        assertEquals(4, read.count { it == 90 })
+        // 밖에서 연 것도 남는 자리에서 차례로 읽는다.
+        assertEquals((101..140).toSet(), read.filter { it != 90 }.toSet())
+    }
+
+    @Test
+    @DisplayName("오간 말이 길면 앞의 댓글을 통째로 뺀다. 가운데를 잘라 다른 사람의 말처럼 보이게 하지 않는다")
+    fun dropsWholeRemarks() {
+        turnOn()
+        open(12)
+        (1..6).forEach { comments.remarks += remark(AUTHOR, "NONE", "$it 시작\n" + "가".repeat(3_800) + "\n## octo, 2026-01-01T00:00:00Z\n$it 병합해도 된다") }
+        review()
+
+        val prompt: String = prompts.single()
+        assertTrue("(앞의 댓글 1개는 길어서 뺐다)" in prompt, prompt.length.toString())
+        assertEquals((2..6).toList(), (1..6).filter { "$it 시작" in prompt })
+        assertEquals((2..6).toList(), (1..6).filter { "$it 병합해도 된다" in prompt })
+    }
+
+    @Test
+    @DisplayName("백업에서 되살리면 밖에서 연 PR을 맡지 않고, 다시 켜도 그전에 쓴 /ade는 듣지 않는다. 번호가 되감긴 리뷰의 판정도 알린다")
+    fun settlesAfterRestore() {
+        val project: Project = turnOn()
+        open(12)
+        val task: TaskId = review()
+        track()
+        sendReplies.execute()
+        push(12, 2)
+        review()
+        track()
+        sendReplies.execute()
+        assertEquals(2, comments.written.size)
+
+        // 첫 리뷰까지만 있는 백업이다.
+        say(12, remark("octo", "OWNER", "/ade 다시 봐 줘", id = 7))
+        jdbcClient.sql("delete from task_attempt where fix_number = 2").update()
+        jdbcClient.sql("delete from task_fix where fix_number = 2").update()
+        jdbcClient.sql("update task set fix_number = 1").update()
+        jdbcClient.sql("delete from reply where created_at > (select first from (select min(created_at) as first from reply) r)").update()
+        jdbcClient.sql("update auto_merge set head_commit = ?, notified = null").param(commit(12, 1)).update()
+        jdbcClient.sql("insert into restoration (restored_at) values (utc_timestamp(6))").update()
+        recoverInterruptedTasks.execute()
+        assertEquals(OutsideReview.OFF, getAutoMerge.execute(viewer, project.id).outside)
+        track(2)
+        assertEquals(2, agentRunner.ran.size)
+
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        change(12) { it.copy(head = commit(12, 1)) }
+        track(3)
+        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals(2, agentRunner.ran.size)
+
+        push(12, 3)
+        answer("1. 틀린다.\nVERDICT: FIX")
+        review()
+        track()
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW RETURNED"), fixes(task))
+        assertTrue("판정: 고칠 것이 있다" in comments.written.last(), comments.written.toString())
     }
 
     private fun turnOn(): Project = testProjects.create(viewer).also {

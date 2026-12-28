@@ -16,16 +16,23 @@ interface PullRequestJpaRepository : JpaRepository<PullRequestEntity, String> {
     @Query("select p.* from pull_request p where p.state = 'OPEN' or (p.state = 'CLOSED' and p.task_id in ($WAITED_IDS)) order by p.checked_at limit :limit", nativeQuery = true)
     fun findToTrack(limit: Int): List<PullRequestEntity>
 
-    // 위와 같되 일을 맡는 프로젝트의 것만이다. 멈추거나 막힌 프로젝트의 PR은 읽지 않는다.
+    // 위와 같되 일을 맡는 프로젝트의 것만이다. 멈추거나 막힌 프로젝트의 PR은 읽지 않는다. 밖에서 연 것은 빼고 따로 읽는다.
     @Query(
-        "select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and (p.state = 'OPEN' or " +
+        "select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and owner.kind <> 'REVIEW' and (p.state = 'OPEN' or " +
             "(p.state = 'CLOSED' and p.task_id in ($WAITED_IDS))) order by p.checked_at limit :limit",
         nativeQuery = true,
     )
     fun findOfReadyProjects(limit: Int): List<PullRequestEntity>
 
-    @Query("select p.taskId from PullRequestEntity p join TaskEntity t on t.taskId = p.taskId where t.status in ('QUEUED', 'ASKED') and t.fixNumber > 0 and p.state <> 'OPEN'")
-    fun findEndedInQueue(): List<String>
+    @Query("select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and owner.kind = 'REVIEW' and p.state = 'OPEN' order by p.checked_at limit :limit", nativeQuery = true)
+    fun findOutside(limit: Int): List<PullRequestEntity>
+
+    @Query(
+        "select p.task_id from pull_request p join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id " +
+            "where t.status in ('QUEUED', 'ASKED') and t.fix_number > 0 and (p.state <> 'OPEN' or (t.kind = 'REVIEW' and coalesce(rule.outside = 'OFF', true)))",
+        nativeQuery = true,
+    )
+    fun findNeedlessInQueue(): List<String>
 
     companion object {
         // 기다리는 작업이 기다리는 것.

@@ -36,10 +36,9 @@ class VerdictWriter(
     }
 
     // bot은 부르지 않는다. 부르면 답하느라 일을 새로 시작하는 bot이 있다.
-    private fun mention(candidate: MergeCandidate): String = pullRequestWriter.mention(listOfNotNull(candidate.now.author?.takeUnless { it.endsWith(BOT) }))
+    private fun mention(candidate: MergeCandidate): String = pullRequestWriter.mention(listOfNotNull(candidate.now.author?.takeUnless { candidate.now.isByBot }))
 
     companion object {
         private const val COMMIT_LENGTH = 7
-        private const val BOT = "[bot]"
     }
 }

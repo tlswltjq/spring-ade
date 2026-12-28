@@ -66,7 +66,9 @@ class HttpPullRequestsTest {
         assertEquals((2..101).toList(), found.map { it.number })
         assertEquals(listOf("fix/2 제목 2 false false", "fix/3 제목 3 true true", "fix/4 제목 4 true false"), found.take(3).map { "${it.headBranch} ${it.title} ${it.isFromSameRepository} ${it.isDraft}" })
         assertEquals("${FakeGitHub.PR_URL}/2 2026-01-01T00:00:00Z", "${found.first().url} ${found.first().openedAt}")
-        assertEquals("제목 2 본문 octo", pullRequests.read(SAMPLE, 2).let { "${it.title} ${it.body} ${it.author}" })
+        assertEquals("제목 2 본문 octo false", pullRequests.read(SAMPLE, 2).let { "${it.title} ${it.body} ${it.author} ${it.isByBot}" })
+        gitHub.bots += 3
+        assertEquals(true, pullRequests.read(SAMPLE, 3).isByBot)
         gitHub.failure = 404
         assertThrows(IllegalStateException::class.java) { pullRequests.findOpen(SAMPLE, base) }
     }

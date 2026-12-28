@@ -85,6 +85,7 @@ class HttpPullRequests(
             title = found.title.orEmpty(),
             body = found.body.orEmpty(),
             author = found.user?.login,
+            isByBot = found.user?.type == "Bot",
         )
     }
 
@@ -203,7 +204,7 @@ class HttpPullRequests(
 
     private class RepositoryJson(val id: Long)
 
-    private class UserJson(val login: String)
+    private class UserJson(val login: String, val type: String?)
 
     private class FileJson(
         val filename: String,

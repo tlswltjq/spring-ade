@@ -65,6 +65,8 @@ class PullRequestSnapshot(
     val body: String = "",
     // PR을 연 사람이나 bot의 이름. 지워진 계정이면 없다.
     val author: String? = null,
+    // 사람이 아니라 bot이 열었다. 이름만으로는 알 수 없다. "[bot]"으로 끝나지 않는 것도 있다(예: Copilot).
+    val isByBot: Boolean = false,
 )
 
 // GitHub에 열려 있는 PR의 목록에서 읽은 것.

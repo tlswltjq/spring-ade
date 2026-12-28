@@ -67,9 +67,10 @@ open class FakeRepository(
     // PR의 번호마다 바뀐 값. 없으면 열려 있다. 예: "merged_at" to "2026-01-01T00:00:00Z". 연 때(created_at)도 바꿀 수 있다.
     val changes: MutableMap<Int, Map<String, String>> = ConcurrentHashMap()
 
-    // fork에서 보낸 PR과 초안인 PR의 번호.
+    // fork에서 보낸 PR과 초안인 PR, bot이 연 PR의 번호.
     val forks: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     val drafts: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    val bots: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     // branch의 마지막 commit.
     @Volatile
@@ -373,7 +374,7 @@ open class FakeRepository(
         if (heads.put(number, head) != head) updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
         exchange.answer(
             200,
-            mapOf("html_url" to "$webUrl/$name/pull/$number", "title" to pullRequests[number - 1]["title"].asString(), "body" to pullRequests[number - 1]["body"]?.asString(), "user" to ownerJson(), "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
+            mapOf("html_url" to "$webUrl/$name/pull/$number", "title" to pullRequests[number - 1]["title"].asString(), "body" to pullRequests[number - 1]["body"]?.asString(), "user" to if (number in bots) mapOf("login" to "Copilot", "type" to "Bot") else ownerJson(), "head" to mapOf("sha" to head), "created_at" to (change["created_at"] ?: "2026-01-01T00:00:00Z"), "updated_at" to "${lastChange(number, change)}",
                 "merged_at" to change["merged_at"], "closed_at" to change["closed_at"], "mergeable" to if ("merged_at" in change) null else mergeableOf(branch),
                 "mergeable_state" to if ("merged_at" in change) "unknown" else mergeableStateOf(branch), "draft" to (number in drafts), "base" to mapOf("ref" to pullRequests[number - 1]["base"].asString()), "merge_commit_sha" to (mergeCommits[number] ?: MERGE_COMMIT)),
         )

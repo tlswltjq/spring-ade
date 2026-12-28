@@ -219,7 +219,7 @@ class NowDetail(
                 Turn.WORK -> NowDetail("PR을 리뷰하고 있습니다", "running", next = "끝나면 판정과 이유를 PR에 댓글로 답니다.").takeUnless { detail.history.task.cancelRequested }
                 Turn.CHECK -> NowDetail("PR을 리뷰할 때를 기다립니다", "running", reasons, "지금 할 일은 없습니다.")
                 Turn.AUTHOR -> NowDetail("PR을 올린 쪽을 기다립니다", "plain", reasons, "ADE는 이 PR의 코드를 고치지 않습니다. 지금 할 일은 없습니다.", pullRequest?.link)
-                Turn.HELD -> NowDetail("판정을 보고 병합할지 정해 주세요", "review", reasons, "다시 보게 하려면 PR에 /ade로 시작하는 댓글을 써 주세요.", pullRequest?.link)
+                Turn.HELD -> NowDetail("이 PR을 어떻게 할지 정해 주세요", "review", reasons, "다시 보게 하려면 PR에 /ade로 시작하는 댓글을 써 주세요.", pullRequest?.link)
                 Turn.ENDED -> NowDetail("이 프로젝트에서는 밖에서 연 PR을 맡지 않습니다", "plain", next = "맡기려면 프로젝트의 '자동 병합'에서 바꿔 주세요.").takeIf { detail.end == null }
                 else -> null
             }

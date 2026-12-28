@@ -17,6 +17,7 @@ class TaskSequencer(
         // GitHub는 이슈와 PR에 번호를 이어 매겨 겹치지 않는다.
         val found: List<Task> = taskRepository.findByPullRequest(repository.ref, number)?.let { listOf(it) } ?: taskRepository.findAll(repository.ref, number)
         val changes: List<Task> = found.filter { it.kind == TaskKind.CHANGE }
+        if (found.any { it.kind == TaskKind.REVIEW }) throw PriorTaskUnclearException(PriorTaskProblem.OUTSIDE, number)
         if (goalRepository.isGoal(repository.ref, number) || (changes.isEmpty() && found.isNotEmpty())) throw PriorTaskUnclearException(PriorTaskProblem.GOAL, number)
         // 기준 branch가 다르면 병합돼도 이 작업에 들어오지 않는다.
         val reachable: List<Task> = changes.filter { it.baseBranch == repository.baseBranch }.ifEmpty { throw PriorTaskUnclearException(PriorTaskProblem.NOT_FOUND, number) }

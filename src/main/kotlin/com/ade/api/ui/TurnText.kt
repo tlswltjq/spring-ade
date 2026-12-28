@@ -44,7 +44,7 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.CI -> "PR의 CI를 확인해 주세요"
     Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
     Turn.BROKEN -> "병합한 뒤 실패한 CI를 고쳐 주세요"
-    Turn.HELD -> if (summary.task.kind == TaskKind.REVIEW) "ADE의 판정을 보고 PR을 병합할지 정해 주세요" else "자동 병합이 넘긴 PR을 확인해 주세요"
+    Turn.HELD -> if (summary.task.kind == TaskKind.REVIEW) "밖에서 연 PR을 어떻게 할지 정해 주세요" else "자동 병합이 넘긴 PR을 확인해 주세요"
     Turn.UNREAD -> "GitHub에서 읽지 못한 PR을 확인해 주세요"
     else -> "PR을 검토하고 병합해 주세요"
 }

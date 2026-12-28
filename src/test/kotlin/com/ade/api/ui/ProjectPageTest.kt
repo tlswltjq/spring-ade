@@ -1189,7 +1189,7 @@ class ProjectPageTest(
         assertTrue("PR을 리뷰할 때를 기다립니다" in show().text, show().text)
         judge("HELD", "사람이 정해야 한다고 판정했습니다.")
         val held: Page = show()
-        assertTrue("내 차례" in held.text && "판정을 보고 병합할지 정해 주세요" in held.text && "밖에서 연 PR" in held.text && "없음. 이 PR을 리뷰만 합니다." in held.text, held.text)
+        assertTrue("내 차례" in held.text && "이 PR을 어떻게 할지 정해 주세요" in held.text && "밖에서 연 PR" in held.text && "없음. 이 PR을 리뷰만 합니다." in held.text, held.text)
         assertFalse("id=\"issue\"" in held.html || "ADE의 검증" in held.text || "에이전트의 보고" in held.text, held.text)
         val pulls: Page = client.get("/ui/projects/${project.id.value}/pulls")
         assertTrue("사람이 정해야 한다고 판정했습니다." in pulls.text, pulls.text)

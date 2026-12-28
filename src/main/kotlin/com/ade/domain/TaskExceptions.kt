@@ -44,6 +44,8 @@ enum class PriorTaskProblem {
     CIRCULAR,
     // 목표의 이슈다. 목표를 나눈 작업은 이슈를 나누면 끝나므로, 기다려도 목표가 끝나기를 기다리는 것이 아니다.
     GOAL,
+    // 밖에서 연 PR이다. ADE의 작업이 아니라 기다릴 수 없다.
+    OUTSIDE,
 }
 
 // 그 이름의 에이전트가 없다.

@@ -59,8 +59,11 @@ class PullRequestRepository(
         AdeMode.APP -> pullRequestJpaRepository.findOfReadyProjects(limit)
     }.map { it.toDomain() }
 
-    // 고치려고 기다리는데 PR은 이미 끝난 작업.
-    fun findEndedInQueue(): List<TaskId> = pullRequestJpaRepository.findEndedInQueue().map { TaskId(it) }
+    // 밖에서 연 PR(TaskKind.REVIEW) 가운데 열린 것. app에만 있고 findToTrack에는 들지 않는다. 읽은 지 오래된 것부터 limit개까지다.
+    fun findOutsideToTrack(limit: Int): List<PullRequest> = if (mode == AdeMode.LOCAL) emptyList() else pullRequestJpaRepository.findOutside(limit).map { it.toDomain() }
+
+    // 고치거나 리뷰하려고 기다리는데 이제 할 까닭이 없는 작업. PR이 이미 끝났거나, 밖에서 연 PR을 맡지 않기로 했다.
+    fun findNeedlessInQueue(): List<TaskId> = pullRequestJpaRepository.findNeedlessInQueue().map { TaskId(it) }
 
     // GitHub에서 읽으려 한 때를 적는다.
     fun markChecked(id: TaskId, checkedAt: Instant) {
