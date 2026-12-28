@@ -59,6 +59,7 @@ class GoalReader(
             questions = goalQuestions.findInquiries(goal.id),
             results = goalRepository.countResults(goal.id),
             willMerge = autoMergeReader.readPolicy(project).enabled,
+            instructions = goalRepository.findInstructions(goal.id),
         )
     }
 
@@ -104,6 +105,8 @@ class GoalView(
     val results: GoalResults,
     // 서버가 Goal의 PR을 스스로 병합하는지. 아니면 사람이 병합해야 나아간다.
     val willMerge: Boolean,
+    // 도중에 더한 지시. 더한 차례다.
+    val instructions: List<GoalInstruction>,
 ) {
     // 나누는 작업과, 이슈마다의 마지막 작업.
     val tasks: List<Task> get() = (rounds.map { it.plan } + issues.mapNotNull { it.task }).map { it.task }

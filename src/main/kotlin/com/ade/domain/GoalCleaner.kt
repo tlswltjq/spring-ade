@@ -39,8 +39,8 @@ class GoalCleaner(
     // 한 번 닿지 않았으면 나머지도 그럴 것이라 다음에 한다.
     private fun close(goal: Goal) {
         val done: Boolean = goalProgressReader.read(goal).filter { it.issue.status != GoalIssueStatus.OPEN && isOpen(it.issue.issue) }
-            // 사람이 병합할 수 있는 PR이 남아 있으면 그 이슈도 둔다.
-            .filter { it.pullRequest?.state != PullRequestState.OPEN }
+            // 사람이 병합할 수 있는 PR이 남아 있으면 그 이슈도 둔다. 하지 않기로 한 것은 그 이슈의 PR을 모두 닫을 때까지도 둔다. 이슈를 닫은 뒤에는 PR을 닫지 않는다(GoalIssue.isWithdrawing).
+            .filter { it.pullRequest?.state != PullRequestState.OPEN && (it.issue.status != GoalIssueStatus.WITHDRAWN || (it.task?.status?.isEnded != false && (goal.revisingSince == null || goal.status.isEnded))) }
             .all { goalPublisher.close(goal, it.issue) }
         if (done && goal.status.isEnded && isOpen(goal.issue)) goalPublisher.close(goal)
     }

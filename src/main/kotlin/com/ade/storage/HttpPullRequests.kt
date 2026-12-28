@@ -126,6 +126,13 @@ class HttpPullRequests(
             }
     }
 
+    override fun close(repository: RepositoryRef, number: Int) {
+        callGitHub {
+            gitHubApi.open(repository).rest.patch().uri("/pulls/$number").contentType(MediaType.APPLICATION_JSON).body(mapOf("state" to "closed"))
+                .exchange { _, response -> response.read(200, object : ParameterizedTypeReference<JsonNode>() {}) }
+        }
+    }
+
     // 다시 해도 같은 거절의 이유. 기다리면 풀리는 것이거나 거절이 아니면 예외다.
     private fun RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse.refusal(): String {
         val status: Int = statusCode.value()

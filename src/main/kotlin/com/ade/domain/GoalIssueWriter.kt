@@ -21,7 +21,7 @@ class GoalIssueWriter(
         "## 지시",
         closeFence(neutralize(goal.instruction)),
         "---",
-        "서버는 받은 지시를 따로 적어 둔다. 이 본문을 고쳐도 하는 일은 바뀌지 않는다. 물을 것이 있으면 여기에 댓글로 묻고, 답도 여기에서 받는다. 멈추는 것은 ADE의 화면에서 한다.",
+        "서버는 받은 지시를 따로 적어 둔다. 이 본문을 고쳐도 하는 일은 바뀌지 않는다. 물을 것이 있으면 여기에 댓글로 묻고, 답도 여기에서 받는다. 도중에 바꿀 것은 `/ade `로 시작하는 댓글로 적고, 멈추려면 `/ade 중지`라고 쓴다. 운영자의 댓글만 읽는다.",
     ).joinToString("\n\n")
 
     // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다.
@@ -52,6 +52,16 @@ class GoalIssueWriter(
             goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 채웠다고 본 요구 사항:\n\n") { "- ${inOneLine(it)}" },
         ).joinToString("\n\n")
     }
+
+    // 도중에 더한 지시를 받았다고 Goal의 이슈에 다는 댓글. 화면에서 더한 것도 여기에 남긴다.
+    fun revised(instruction: String, by: String): String =
+        "**지시를 더했다**(${codeOf(by)}). 코드를 다시 보고, 하던 것 가운데 이어 갈 것과 그만둘 것을 정한다. 그때까지 새로 시작하거나 병합하지 않는다.\n\n${closeFence(neutralize(instruction))}"
+
+    // 하지 않기로 한 이슈의 PR에 다는 댓글. reason은 나누는 agent가 적은 것이다.
+    fun withdrawn(issue: GoalIssue): String =
+        "목표의 지시가 바뀌어 이 일은 하지 않기로 했고, PR을 닫는다. branch는 지우지 않으니 필요하면 다시 연다.\n\n이유: ${inOneLine(issue.reason ?: "적지 않았다")}"
+
+    private fun codeOf(name: String): String = "`${name.replace("`", "")}`"
 
     // code의 표시를 떼면 "`<h1>`"이 태그가 되어 사라지거나 뒤의 글을 바꾼다. 모두 글자로 보이게 한다.
     private fun inOneLine(text: String): String = pullRequestWriter.inOneLine(text.visibleText()).replace("<", "&lt;").replace("~~~", "~$ZERO_WIDTH_SPACE~~")

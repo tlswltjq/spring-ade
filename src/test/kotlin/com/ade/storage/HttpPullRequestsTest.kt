@@ -110,6 +110,19 @@ class HttpPullRequestsTest {
     }
 
     @Test
+    @DisplayName("PR을 병합하지 않고 닫는다. 거절하면 닫은 것으로 보지 않는다")
+    fun closes() {
+        pullRequests.open(task("tsk_1"), "제목", "본문")
+        gitHub.failure = 403
+        assertThrows(IllegalStateException::class.java) { pullRequests.close(SAMPLE, 1) }
+        gitHub.failure = null
+        assertEquals("OPEN", pullRequests.read(SAMPLE, 1).state.name)
+        // 이미 닫은 것을 또 닫아도 된다.
+        repeat(2) { pullRequests.close(SAMPLE, 1) }
+        assertEquals("CLOSED", pullRequests.read(SAMPLE, 1).state.name)
+    }
+
+    @Test
     @DisplayName("서버의 commit과 기준 branch를 합친 commit을 빼고 센다. 100개가 넘으면 이어서 읽는다")
     fun countsPersonCommits() {
         assertEquals(0, pullRequests.countPersonCommits(SAMPLE, 1))
