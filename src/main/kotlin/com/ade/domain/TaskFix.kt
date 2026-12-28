@@ -25,8 +25,11 @@ class TaskFix(
     // 병합 전 리뷰를 끝내지 못했다. 리뷰어가 넘긴 것과 다르다. 검증을 통과하지 못했으면 리뷰어를 띄우지도 않는다.
     val isReviewUnfinished: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_UNFINISHED) == true
 
-    // 병합 전 리뷰를 끝낸 리뷰어가 사람에게 넘겼다.
-    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished
+    // 병합 전 리뷰를 끝내고 사람에게 넘겼다. 리뷰어가 넘긴 것과, 코드는 맞지만 등급이 높은 것이다.
+    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && (result == FixResult.ESCALATED || (result == FixResult.HELD && !isReviewUnfinished))
+
+    // 병합 전 리뷰어가 코드는 맞다고 했다. 등급이 높아 사람에게 넘긴 것도 든다. 등급을 매기기 전의 통과는 치지 않는다.
+    val isReviewPassed: Boolean get() = (result == FixResult.APPROVED || result == FixResult.ESCALATED) && grade != null
 
     // 끝내지 못했지만 다시 리뷰하면 될 수 있다(TaskMover). 리뷰어의 답은 다시 묻지 않는다. 표시가 없는 옛 기록은 까닭을 몰라 다시 하지 않는다.
     val isReviewRepeatable: Boolean get() = result == FixResult.HELD && report?.startsWith(FixResult.REVIEW_REPEATABLE) == true
@@ -113,6 +116,8 @@ enum class FixResult {
     DROPPED,
     // 병합 전 리뷰가 병합해도 된다고 보았다.
     APPROVED,
+    // 병합 전 리뷰가 코드는 맞다고 보았지만, 매긴 등급이 높아 사람에게 넘겼다(MergeGrade.needsPerson).
+    ESCALATED,
     // 병합 전 리뷰가 고치면 병합해도 된다고 보고 고칠 것을 적었다.
     RETURNED,
     // 병합 전 리뷰가 사람에게 넘겼거나, 끝나지 못했다. 끝나지 못한 것의 report는 REVIEW_UNFINISHED로 시작한다.

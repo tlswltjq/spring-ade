@@ -18,9 +18,25 @@ class MergeReviewRecorder(
     // agent가 파일을 바꿨어도 검증하거나 push하지 않고 버린다.
     fun record(task: Task) {
         val verdict: MergeVerdict = MergeVerdict.read(taskReader.readHistory(task.id).attempts.last().finalResponse)
-        log.info("병합 전 리뷰를 마쳤다: task={}, 답={}, 등급={}", task.id.value, verdict.result, verdict.grade)
-        // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
-        val report: String = if (verdict.report.startsWith(FixResult.REVIEW_UNFINISHED)) "리뷰어의 답: ${verdict.report}" else verdict.report
-        workspaceCleaner.clean(fixFinisher.finish(task, verdict.result, report, verdict.grade))
+        // 통과시켰지만 등급이 없으면 병합할지 사람이 정할지 알 수 없다. 다시 리뷰하면 적을 수 있다.
+        val isUngraded: Boolean = verdict.result == FixResult.APPROVED && verdict.grade == null
+        val result: FixResult = when {
+            isUngraded -> FixResult.HELD
+            // 넘긴 것으로 적어, 다시 리뷰해 낮은 등급이 나와도 앞에서 넘긴 것을 잊지 않게 한다. 목표의 PR은 사람이 목표로 시킨 것이라 등급만 적는다.
+            verdict.result == FixResult.APPROVED && verdict.grade?.needsPerson == true && task.goalId == null -> FixResult.ESCALATED
+            else -> verdict.result
+        }
+        log.info("병합 전 리뷰를 마쳤다: task={}, 답={}, 등급={}, 결과={}", task.id.value, verdict.result, verdict.grade, result)
+        val report: String = when {
+            isUngraded -> "${FixResult.REVIEW_REPEATABLE} $UNGRADED\n\n${verdict.report}"
+            // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
+            verdict.report.startsWith(FixResult.REVIEW_UNFINISHED) -> "리뷰어의 답: ${verdict.report}"
+            else -> verdict.report
+        }
+        workspaceCleaner.clean(fixFinisher.finish(task, result, report, verdict.grade))
+    }
+
+    companion object {
+        private const val UNGRADED = "리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다."
     }
 }

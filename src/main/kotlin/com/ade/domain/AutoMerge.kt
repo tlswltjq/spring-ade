@@ -224,7 +224,7 @@ enum class AutoMergeStatus {
 class MergeVerdict(
     // APPROVED나 RETURNED, HELD다.
     val result: FixResult,
-    // 마지막 줄 바로 앞에 적은 등급. APPROVED면 있다.
+    // 마지막 줄 바로 앞에 적은 등급. 적지 않았거나 알아볼 수 없으면 없다.
     val grade: MergeGrade?,
     // 답에서 판정과 등급을 뺀 것.
     val report: String,
@@ -235,25 +235,24 @@ class MergeVerdict(
         const val HELD = "VERDICT: HOLD"
         private val RESULTS: Map<String, FixResult> = mapOf(APPROVED to FixResult.APPROVED, RETURNED to FixResult.RETURNED, HELD to FixResult.HELD)
 
-        private val GRADES: Map<String, MergeGrade> = MergeGrade.entries.associateBy { gradeLine(it) }
-        private const val UNGRADED = "(병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않아 사람에게 넘긴다.)"
+        // 앞의 번호나 굵은 글씨, 뒤의 괄호("GRADE: T2 (작은 추가)")는 뜻이 달라지지 않아 받는다. 다른 말이 있으면 등급으로 읽지 않는다.
+        private val GRADE = Regex("""(?:[-*]\s+|\d+[.)]\s+)?[*_`]*GRADE:[*_`]*\s*[*_`]*(T[1-4])[*_`]*(?:\s*\([^()\d]*\))?[*_`]*\.?""")
 
         fun gradeLine(grade: MergeGrade): String = "GRADE: ${grade.name}"
 
-        // 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고친다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다. 등급을 적지 않은 통과도 넘긴 것이다.
+        // 마지막 줄이 정해 둔 글 그대로일 때만 병합하거나 고친다. 비슷하게 적었거나 뒤에 다른 말이 있으면 넘긴 것이다.
         fun read(response: String?): MergeVerdict {
-            val text: String = response.orEmpty().trimEnd()
-            val result: FixResult? = RESULTS[text.lines().last()]
-            val graded: String = if (result == null) text else withoutLastLine(text)
-            val grade: MergeGrade? = if (result == null) null else GRADES[graded.lines().last()]
-            val report: String = if (grade == null) graded else withoutLastLine(graded)
-            return when {
-                result == null || report.isBlank() -> MergeVerdict(FixResult.HELD, grade, report.ifBlank { "(리뷰한 글이 없다)" })
-                result == FixResult.APPROVED && grade == null -> MergeVerdict(FixResult.HELD, null, "$UNGRADED\n\n$report")
-                else -> MergeVerdict(result, grade, report)
-            }
+            val lines: List<String> = response.orEmpty().trimEnd().lines()
+            val result: FixResult = RESULTS[lines.last()] ?: return MergeVerdict(FixResult.HELD, grade = null, lines.joinToString("\n").ifBlank { EMPTY })
+            // 등급을 잇달아 여럿 적었으면 높은 쪽이다.
+            val graded: List<String> = lines.dropLast(1).takeLastWhile { it.isBlank() || findGrade(it) != null }
+            val report: String = lines.dropLast(1 + graded.size).joinToString("\n").trimEnd()
+            val grade: MergeGrade? = graded.mapNotNull { findGrade(it) }.maxOrNull()
+            return if (report.isBlank()) MergeVerdict(FixResult.HELD, grade, EMPTY) else MergeVerdict(result, grade, report)
         }
 
-        private fun withoutLastLine(text: String): String = text.dropLast(text.lines().last().length).trimEnd()
+        private fun findGrade(line: String): MergeGrade? = GRADE.matchEntire(line.trim())?.let { MergeGrade.valueOf(it.groupValues[1]) }
+
+        private const val EMPTY = "(리뷰한 글이 없다)"
     }
 }

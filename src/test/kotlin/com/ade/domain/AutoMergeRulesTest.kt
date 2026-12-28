@@ -87,7 +87,7 @@ class AutoMergeRulesTest {
         assertEquals("APPROVED T4 무엇을 바꿨다.", read("무엇을 바꿨다.\nGRADE: T4\n\nVERDICT: MERGE"))
 
         listOf(
-            null, "", "VERDICT: MERGE", "GRADE: T1\nVERDICT: MERGE", "바꿨다.\nVERDICT: HOLD", "바꿨다.\nGRADE: T1\nVERDICT: MERGE\n그런데 걱정된다.", "바꿨다.\nGRADE: T1\n**VERDICT: MERGE**", "바꿨다.\nGRADE: T1\n아니다. VERDICT: MERGE",
+            null, "", "VERDICT: MERGE", "GRADE: T1\nVERDICT: MERGE", "GRADE: T1\nGRADE: T2\nVERDICT: MERGE", "바꿨다.\nVERDICT: HOLD", "바꿨다.\nGRADE: T1\nVERDICT: MERGE\n그런데 걱정된다.", "바꿨다.\nGRADE: T1\n**VERDICT: MERGE**", "바꿨다.\nGRADE: T1\n아니다. VERDICT: MERGE",
             "바꿨다.\nGRADE: T1\nVERDICT: merge", "바꿨다.\n```\nGRADE: T1\nVERDICT: MERGE\n```", "VERDICT: FIX", "1. 틀리다.\nVERDICT: FIX\n아니면 넘긴다.", "1. 틀리다.\nVERDICT: FIX 또는 VERDICT: HOLD", "1. 틀리다.\n**VERDICT: FIX**",
         ).forEach { assertEquals(FixResult.HELD, MergeVerdict.read(it).result, "$it") }
         assertEquals("RETURNED null 1. 틀리다.", read("1. 틀리다.\nVERDICT: FIX\n"))
@@ -97,11 +97,15 @@ class AutoMergeRulesTest {
     }
 
     @Test
-    @DisplayName("병합해도 된다고 했어도 등급을 바로 앞줄에 정해 둔 모양대로 적지 않았으면 사람에게 넘긴다")
-    fun needsGrade() {
-        listOf("바꿨다.", "GRADE: T1\n바꿨다.", "바꿨다.\nGRADE: T5", "바꿨다.\ngrade: T1", "바꿨다.\n**GRADE: T1**", "바꿨다.\nGRADE: T1 또는 T3", "바꿨다.\n등급은 GRADE: T1").forEach {
-            assertEquals("HELD null (병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않아 사람에게 넘긴다.)\n\n$it", read("$it\nVERDICT: MERGE"))
+    @DisplayName("등급은 바로 앞줄에 하나만 적었을 때 읽는다. 번호나 굵은 글씨, 뒤의 괄호는 봐주고, 여럿 적었으면 높은 쪽이다")
+    fun readsGrade() {
+        listOf("바꿨다.", "GRADE: T1\n바꿨다.", "바꿨다.\nGRADE: T5", "바꿨다.\ngrade: T1", "바꿨다.\nGRADE: T1 또는 T3", "바꿨다.\nGRADE: T1~T3", "바꿨다.\nGRADE: T1 (T3일 수도 있다)", "바꿨다.\n등급은 GRADE: T1", "바꿨다.\nGRADE: T12").forEach {
+            assertEquals("APPROVED null $it", read("$it\nVERDICT: MERGE"))
         }
+        listOf("**GRADE: T3**", "**GRADE:** T3", "`GRADE: T3`", "3. GRADE: T3", "- GRADE: T3", "GRADE: T3 (쓰던 방식이 바뀜)", "GRADE: T3.", "  GRADE: T3", "GRADE: T3\r").forEach {
+            assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\n$it\nVERDICT: MERGE"))
+        }
+        assertEquals("APPROVED T3 바꿨다.", read("바꿨다.\nGRADE: T3\n\nGRADE: T1\nVERDICT: MERGE"))
         assertEquals("T3 T4", MergeGrade.entries.filter { it.needsPerson }.joinToString(" "))
     }
 

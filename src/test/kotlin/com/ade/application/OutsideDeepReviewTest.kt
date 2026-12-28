@@ -108,7 +108,7 @@ class OutsideDeepReviewTest(
         val task: TaskId = review()
         assertFalse("# 깊은 리뷰" in prompts.last(), prompts.last())
         track()
-        assertEquals("QUEUED WAITING $TOO_MANY $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다.", state(task))
+        assertEquals("QUEUED WAITING $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다. $TOO_MANY", state(task))
         answer("T1", "MERGE", "다시 보아도 맞다.")
         runNextTask.execute()
         assertTrue("# 깊은 리뷰" in prompts.last() && TOO_MANY in prompts.last() && "무엇을 바꿨다." in prompts.last(), prompts.last())
@@ -130,13 +130,13 @@ class OutsideDeepReviewTest(
         val task: TaskId = review()
         track(3)
         sendReplies.execute()
-        assertTrue(state(task).startsWith("PR_OPENED HELD $TOO_MANY 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다."), state(task))
+        assertTrue(state(task).startsWith("PR_OPENED HELD 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. $TOO_MANY"), state(task))
         assertEquals(1, agentRunner.ran.size)
         assertTrue(comments.written.single().let { "지금 코드로 병합할까요?" in it && "- 등급: T3(쓰던 방식이 바뀜)" in it && "기본값이 달라진다." in it }, comments.written.toString())
 
         answerInquiry.execute(getTask.execute(task, viewer).history.inquiries.single().id, InquiryChoice.Option(1), viewer)
         track(3)
-        assertEquals("[12 $HEAD] ${listOf("MERGE_REVIEW APPROVED")}", "${pullRequests.merged} ${fixes(task)}")
+        assertEquals("[12 $HEAD] ${listOf("MERGE_REVIEW ESCALATED")}", "${pullRequests.merged} ${fixes(task)}")
 
         merged = false
         clean()
@@ -144,7 +144,7 @@ class OutsideDeepReviewTest(
         pullRequests.files = { MANY_FILES.drop(1) + ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a") }
         val risky: TaskId = review()
         track(3)
-        assertTrue(state(risky).startsWith("PR_OPENED HELD $TOO_MANY 사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`"), state(risky))
+        assertTrue(state(risky).startsWith("PR_OPENED HELD 사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`"), state(risky))
         assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(risky))
     }
 
@@ -176,7 +176,7 @@ class OutsideDeepReviewTest(
         runNextTask.execute()
         assertTrue("# 깊은 리뷰" in prompts.last(), prompts.last())
         track(3)
-        assertTrue(state(unfinished).startsWith("PR_OPENED HELD $TOO_MANY 깊은 리뷰를 끝내지 못했습니다."), state(unfinished))
+        assertTrue(state(unfinished).startsWith("PR_OPENED HELD 깊은 리뷰를 끝내지 못했습니다."), state(unfinished))
         assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(unfinished))
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
@@ -201,7 +201,7 @@ class OutsideDeepReviewTest(
         review()
         track(3)
         sendReplies.execute()
-        assertTrue("병합하기 전에 직접 볼 것이 있다. $TOO_MANY 등급이 T4(새 개념)입니다." in comments.written.single(), comments.written.toString())
+        assertTrue("병합하기 전에 직접 볼 것이 있다. 등급이 T4(새 개념)입니다." in comments.written.single(), comments.written.toString())
         assertEquals(1, agentRunner.ran.size)
         assertEquals(emptyList<String>(), pullRequests.merged)
     }

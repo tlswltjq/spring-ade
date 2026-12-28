@@ -143,7 +143,7 @@ class OutsidePullRequestReviewer(
             else -> outsidePullRequestMerger.ask(candidate, "같은 코드를 ${seen.size}번 리뷰했는데 새 의견이 또 달렸습니다.", last)
         }
         // 이 변경을 통과시킨 리뷰. 깊은 리뷰를 끝내지 못했으면 그 앞의 첫 리뷰다. 등급을 매기기 전의 통과는 다시 리뷰한다.
-        val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.result == FixResult.APPROVED } else last)?.takeIf { it.result == FixResult.APPROVED && it.grade != null }
+        val passed: TaskFix? = (if (last?.isDeepReview == true && last.isReviewUnfinished) tried.lastOrNull { it.isReviewPassed } else last)?.takeIf { it.isReviewPassed }
         return when {
             request != null -> start(candidate, fixes)
             answer?.text == VerdictWriter.MERGE -> proceed(answer.answeredAt, candidate.question)
@@ -180,8 +180,8 @@ class OutsidePullRequestReviewer(
 
     private fun restartBudget(task: Task) = transactionTemplate.executeWithoutResult { taskRepository.restartBudget(task.id) }
 
-    // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰와 깊은 리뷰는 따로 센다.
-    private fun mayRepeat(tried: List<TaskFix>): Boolean = tried.count { it.isReviewUnfinished && it.isDeepReview == tried.last().isDeepReview } == 1 && tried.last().isReviewRepeatable
+    // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
+    private fun mayRepeat(tried: List<TaskFix>): Boolean = tried.count { it.isReviewUnfinished } == 1 && tried.last().isReviewRepeatable
 
     // deepFor가 있으면 깊은 리뷰다.
     private fun start(candidate: MergeCandidate, fixes: List<TaskFix>, deepFor: String? = null): OutsideStep = with(candidate) {
@@ -192,7 +192,7 @@ class OutsidePullRequestReviewer(
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return holdUnread(this, "${it.reason} ADE를 운영하는 사람이 PR에 `/ade`로 시작하는 댓글을 쓰면 다시 합니다.") }
         val reviewer: String = checkNotNull(policy.reviewer)
         if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, task.baseBranch, deepFor))) return OutsideStep(AutoMergeStatus.WAITING, "곧 리뷰를 시작합니다.")
-        OutsideStep(AutoMergeStatus.WAITING, if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$deepFor $reviewer 에이전트가 한 번 더 깊이 리뷰합니다.", forgetsQuestion = true)
+        OutsideStep(AutoMergeStatus.WAITING, if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 한 번 더 깊이 리뷰합니다. $deepFor", forgetsQuestion = true)
     }
 
     // 리뷰를 시작하지 못했다.
@@ -215,7 +215,7 @@ class OutsidePullRequestReviewer(
     // passed는 통과시킨 리뷰고, last는 이 변경의 마지막 리뷰다. 깊은 리뷰를 끝내지 못했을 때만 다르다.
     private fun approve(candidate: MergeCandidate, fixes: List<TaskFix>, last: TaskFix, passed: TaskFix, proceed: () -> OutsideStep?): OutsideStep? {
         val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
-        val doubt: String? = autoMergeJudge.findDoubt(candidate, files)
+        val doubt: String? = autoMergeJudge.findDoubt(candidate, fixes, files)
         // 깊은 리뷰로 풀리지 않는 것이 있으면 깊은 리뷰를 하지 않는다. 어떻게 답하든 사람에게 간다.
         val forPerson: List<String> = listOfNotNull(AutoMergeRules(candidate.policy).findBlocker(files), autoMergeJudge.findGradeProblem(candidate.task, passed), "CI가 돌지 않습니다.".takeIf { candidate.pullRequest.ciStatus == null })
         val needsDeep: Boolean = doubt != null && !passed.isDeepReview && forPerson.isEmpty()
@@ -226,7 +226,8 @@ class OutsidePullRequestReviewer(
         }
         if (needsDeep && deepProblem == null) return start(candidate, fixes, doubt)
         val problems: List<String> = forPerson + listOfNotNull(deepProblem)
-        val problem: String? = if (problems.isEmpty()) null else (listOfNotNull(doubt) + problems).joinToString(" ")
+        // 길면 뒤가 잘린다. 사람이 정할 것을 앞에 둔다.
+        val problem: String? = if (problems.isEmpty()) null else (problems + listOfNotNull(doubt)).joinToString(" ")
         val notice = "${noticeOf(last)} merge"
         return when {
             candidate.policy.outside == OutsideReview.REVIEW -> OutsideStep(AutoMergeStatus.HELD, "병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", noticeOf(last), verdictWriter.approved(candidate, passed, problem))

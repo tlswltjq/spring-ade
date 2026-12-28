@@ -73,7 +73,7 @@ class AutoMerger(
         autoMergeJudge.findContentProblem(candidate, fixes, files)?.let { return it }
         // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
         if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
-        val doubt: String? = autoMergeJudge.findDoubt(candidate, files)
+        val doubt: String? = autoMergeJudge.findDoubt(candidate, fixes, files)
         val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true)
         autoMergeJudge.findReviewProblem(candidate, deepReview, fixes)?.let { return it }
         val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
@@ -91,7 +91,7 @@ class AutoMerger(
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return it }
         // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
         if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, deepFor = deepFor))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
-        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$deepFor $reviewer 에이전트가 한 번 더 깊이 리뷰합니다.", first = true)
+        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 한 번 더 깊이 리뷰합니다. $deepFor", first = true)
     }
 
     private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {

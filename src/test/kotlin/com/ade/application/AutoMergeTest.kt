@@ -248,7 +248,7 @@ class AutoMergeTest(
         val task: TaskId = openLarge()
         assertFalse("# 깊은 리뷰" in prompts.last(), prompts.last())
         track()
-        assertEquals("QUEUED ACTIVE $TOO_MANY $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다.", "${status(task)} ${autoMerge(task)}")
+        assertEquals("QUEUED ACTIVE $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다. $TOO_MANY", "${status(task)} ${autoMerge(task)}")
         assertEquals(emptyList<String>(), pullRequests.merged)
 
         answer("다시 보아도 맞다.\nGRADE: T1\nVERDICT: MERGE")
@@ -342,7 +342,7 @@ class AutoMergeTest(
         sendReplies.execute()
         assertEquals("PR_OPENED HELD 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. 읽고 맞으면 직접 병합합니다.", "${status(task)} ${autoMerge(task)}")
         assertTrue(comments.written.single().let { "사람에게 넘긴다. 등급이 T3" in it && "기본값이 달라진다." in it }, comments.written.toString())
-        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(listOf("MERGE_REVIEW ESCALATED"), fixes(task))
 
         pullRequests.files = { MANY_FILES.take(1) }
         answer("새 구조가 생긴다.\nGRADE: T4\nVERDICT: MERGE")
@@ -355,14 +355,121 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("등급 없이 병합해도 된다고 하면 사람에게 넘긴다. 등급을 매기기 전에 통과한 리뷰는 다시 한다")
+    @DisplayName("등급이 높아 넘긴 PR은 사람이 묻거나, 규칙을 고치거나, 그 commit으로 되돌려도 다시 리뷰해 병합하지 않는다")
+    fun keepsHighGrade() {
+        val project: Project = turnOn()
+        val grade = "HELD 등급이 T3(쓰던 방식이 바뀜)입니다."
+        fun state(id: TaskId): String = autoMerge(id).substringBefore(" 이렇게")
+
+        // 깊은 리뷰가 매긴 것을, 크기의 규칙을 올려 잊지 않는다.
+        val large: TaskId = openLarge(project = project)
+        track()
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        runNextTask.execute()
+        track(2)
+        assertEquals(grade, state(large))
+        saveAutoMerge.execute(viewer, project.id, policy(maxFiles = 50, version = getAutoMerge.execute(viewer, project.id).version))
+        answer("맞다.\nGRADE: T1\nVERDICT: MERGE")
+        track(3)
+        assertEquals("PR_OPENED $grade", "${status(large)} ${state(large)}")
+
+        // 고친 뒤 앞의 commit으로 되돌렸다. 그사이 사람이 묻기만 해도 같다.
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        val reverted: TaskId = open(project, issue = 2)
+        track()
+        runNextTask.execute()
+        track(2)
+        fixByRequest(2, version = 2)
+        push(2, version = 1)
+        answer("맞다.\nGRADE: T1\nVERDICT: MERGE")
+        track(3)
+        assertEquals("PR_OPENED $grade", "${status(reverted)} ${state(reverted)}")
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("등급이 높아 넘긴 뒤 코드가 바뀌면 앞의 등급과 까닭을 새 리뷰어에게 알린다. 고칠 것과 함께 매긴 등급도 알린다")
+    fun tellsHighGrade() {
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        val project: Project = turnOn()
+        open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track(2)
+        fixByRequest(1, version = 2)
+        track(2)
+        runNextTask.execute()
+        assertTrue(prompts.last().substringAfter("# 앞의 리뷰가 매긴 높은 등급").let { "등급이 T3(쓰던 방식이 바뀜)이라고 해 사람에게 넘겼다." in it && "기본값이 달라진다." in it }, prompts.last())
+
+        comments.remarks.clear()
+        answer("1. 틀린다.\nGRADE: T4\nVERDICT: FIX")
+        open(project, issue = 2)
+        track()
+        runNextTask.execute()
+        track()
+        runNextTask.execute()
+        push(2)
+        track(2)
+        runNextTask.execute()
+        assertTrue("그때 매긴 등급은 T4(새 개념)이다." in prompts.last().substringAfter("# 앞의 리뷰가 지적한 것"), prompts.last())
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("깊은 리뷰를 시작한 뒤에 규칙을 고쳐 크기에 걸리지 않게 되어도 깊은 리뷰를 마쳐야 병합한다. 첫 리뷰와 깊은 리뷰에서 한 번씩 끝내지 못해도 두 번으로 센다")
+    fun finishesDeepReview() {
+        val project: Project = turnOn()
+        val failing: CheckResult = CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED")
+        val started: TaskId = openLarge(project = project)
+        track()
+        checkRunner.behavior = { failing }
+        runNextTask.execute()
+        saveAutoMerge.execute(viewer, project.id, policy(maxFiles = 50, version = getAutoMerge.execute(viewer, project.id).version))
+        track(2)
+        assertEquals("WAITING 깊은 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", autoMerge(started))
+        passReviewDelay()
+        track()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        runNextTask.execute()
+        track()
+        assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.merged)
+
+        val failed: TaskId = open(turnOn(), issue = 2)
+        checkRunner.behavior = { failing }
+        track()
+        runNextTask.execute()
+        track()
+        passReviewDelay()
+        checkRunner.behavior = { CheckResult(passed = true) }
+        track()
+        runNextTask.execute()
+        track()
+        assertEquals("ACTIVE $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다. $TOO_MANY", autoMerge(failed))
+        checkRunner.behavior = { failing }
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 깊은 리뷰를 끝내지 못했습니다.", autoMerge(failed))
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("등급 없이 병합해도 된다고 하면 한 번 더 리뷰한다. 또 그러면 사람에게 넘긴다. 등급을 매기기 전에 통과한 리뷰도 다시 한다")
     fun needsGrade() {
         answer("무엇을 바꿨다.\nVERDICT: MERGE")
         val ungraded: TaskId = open(turnOn(), issue = 1)
         track()
         runNextTask.execute()
         track(2)
-        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합해도 된다고 하지 않았습니다.", autoMerge(ungraded))
+        assertEquals("WAITING 병합 전 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", autoMerge(ungraded))
+        passReviewDelay()
+        track()
+        runNextTask.execute()
+        passReviewDelay()
+        track(3)
+        sendReplies.execute()
+        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(ungraded))
+        assertTrue("등급을 정해 둔 모양대로 적지 않았습니다." in comments.written.single(), comments.written.toString())
+        assertEquals(listOf("MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(ungraded))
 
         answer("무엇을 바꿨다.\nGRADE: T1\nVERDICT: MERGE")
         val old: TaskId = open(turnOn(), issue = 2)
@@ -394,11 +501,11 @@ class AutoMergeTest(
         val task: TaskId = openLarge(project = project)
         fun previewed(): String = turnOffAutoMerge.execute(viewer, project.id).let { preview(project).getValue(task) }.also { turnOn(project) }
 
-        assertEquals("CANDIDATE $TOO_MANY 깊은 리뷰를 통과하면 병합합니다.", previewed())
+        assertEquals("CANDIDATE $TOO_MANY 깊은 리뷰를 통과하고 등급이 T1이나 T2면 병합합니다.", previewed())
         jdbcClient.sql("update task_fix set grade = 'T3'").update()
         assertTrue(previewed().startsWith("HELD 등급이 T3"), previewed())
         jdbcClient.sql("update task_fix set grade = null").update()
-        assertEquals("CANDIDATE $TOO_MANY 리뷰와 깊은 리뷰를 통과하면 병합합니다.", previewed())
+        assertEquals("CANDIDATE $TOO_MANY 리뷰와 깊은 리뷰를 통과하고 등급이 T1이나 T2면 병합합니다.", previewed())
         jdbcClient.sql("update task_fix set grade = 'T1'").update()
         track()
         runNextTask.execute()
@@ -1855,7 +1962,7 @@ class AutoMergeTest(
         val expected: Map<TaskId, String> = mapOf(
             risky to "HELD 사람이 보기로 한 파일을 바꿨습니다: `db/V1__a.sql`",
             checking to "UNKNOWN CI가 끝나기를 기다립니다.",
-            candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.",
+            candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하고 등급이 T1이나 T2면 병합합니다.",
             behind to "CANDIDATE 기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다.",
             broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.",
             draft to "HELD 초안(draft) PR입니다.",
