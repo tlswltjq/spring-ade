@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 적어 둔 댓글(FixReporter, IssueReporter)을 GitHub의 이슈나 PR에 단다. 닿지 않으면 다음에 다시 한다.
+// 적어 둔 댓글(FixReporter, IssueReporter, GoalFinisher)을 GitHub의 이슈나 PR에 단다. 닿지 않으면 다음에 다시 한다.
 @Component
 @ConditionalOnWorker
 class ReplySender(
