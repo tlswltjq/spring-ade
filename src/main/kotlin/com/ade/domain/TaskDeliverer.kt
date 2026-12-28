@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate
 class TaskDeliverer(
     private val workspaceManager: WorkspaceManager,
     private val pullRequestWriter: PullRequestWriter,
+    private val issueTitles: IssueTitles,
     private val pullRequestOpener: PullRequestOpener,
     private val taskMover: TaskMover,
     private val attemptRejecter: AttemptRejecter,
@@ -46,7 +47,7 @@ class TaskDeliverer(
                 if (noChange != null) {
                     null
                 } else if (fix == null) {
-                    workspaceManager.push(task, pullRequestWriter.title(task))
+                    workspaceManager.push(task, pullRequestWriter.title(task, issueTitles.find(task)))
                 } else {
                     // 있으면 앞에서 push하고 답을 받지 못했거나 저장하지 못했다. 그사이 PR이 끝났어도 한 일이다.
                     workspaceManager.findPushed(task, fix) ?: pushFix(task, fix)

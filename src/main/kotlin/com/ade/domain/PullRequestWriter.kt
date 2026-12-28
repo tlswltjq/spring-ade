@@ -5,8 +5,17 @@ import org.springframework.stereotype.Component
 // PR의 제목과 본문을 쓴다. 본문은 저장된 시도에서 만들어, 서버를 다시 켠 뒤에도 같은 내용을 쓸 수 있다.
 @Component
 class PullRequestWriter {
-    // commit 메시지로도 쓴다.
-    fun title(task: Task): String = "이슈 #${task.issueNumber} 작업" + task.scope?.let { " ($it)" }.orEmpty()
+    // commit 메시지로도 쓴다. PR의 목록과 git log만 보고 무엇을 했는지 알 수 있게 이슈의 제목을 앞에 적는다. 예: 로그인 화면을 고친다 (이슈 #12)
+    // issueTitle은 아직 읽지 않았으면 없다.
+    fun title(task: Task, issueTitle: String?): String {
+        val scope: String = task.scope?.let { " $it" }.orEmpty()
+        // 빈칸을 먼저 합친다. 나중에 합치면 "[skip  ci]"가 그때 "[skip ci]"가 된다.
+        val line: String = issueTitle.orEmpty().replace(BLANKS, " ")
+        // commit 메시지에서는 code 안의 것도 사용자를 부른다.
+        val subject: String = MENTION.replace(removeClosingKeywords(allowCi(line)), "@$ZERO_WIDTH_SPACE").trim()
+        // 번호 앞에 "이슈"를 적는다. 제목이 "fix"로 끝나도 이슈를 닫는 말이 되지 않는다.
+        return if (subject.isEmpty()) "이슈 #${task.issueNumber}$scope 작업" else "${subject.shorten(MAX_TITLE_LENGTH)} (이슈 #${task.issueNumber}$scope)"
+    }
 
     // PR을 고친 commit의 메시지. 왜 이렇게 고쳤는지 PR에서 볼 수 있게 agent의 응답을 넣는다. merged는 기준 branch를 합친 commit인지다.
     fun fixMessage(history: TaskHistory, fix: TaskFix, merged: Boolean): String {
@@ -39,8 +48,8 @@ class PullRequestWriter {
     // 서버가 병합한 뒤 PR에 다는 댓글.
     fun merged(reviewer: String, report: String?): String = "자동 병합의 규칙에 맞고, CI와 `$reviewer`의 리뷰를 통과해 병합했다.\n\n${quote(report)}"
 
-    // 서버가 병합한 commit. agent가 쓴 글은 넣지 않는다.
-    fun mergeTitle(task: Task, number: Int): String = "${title(task)} (#$number)"
+    // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
+    fun mergeTitle(task: Task, issueTitle: String?, number: Int): String = "${title(task, issueTitle)} (#$number)"
 
     fun mergeMessage(task: Task, reviewer: String): String = "ADE가 규칙에 따라 병합했다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
 
@@ -49,9 +58,9 @@ class PullRequestWriter {
         "병합한 뒤($commit) 기준 브랜치의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
             (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
 
-    fun revertTitle(task: Task, number: Int): String = "되돌리기: ${mergeTitle(task, number)}"
+    fun revertTitle(task: Task, issueTitle: String?, number: Int): String = "되돌리기: ${mergeTitle(task, issueTitle, number)}"
 
-    fun revertMessage(task: Task, number: Int, commit: String): String = "${revertTitle(task, number)}\n\n$commit 을 되돌린다."
+    fun revertMessage(task: Task, issueTitle: String?, number: Int, commit: String): String = "${revertTitle(task, issueTitle, number)}\n\n$commit 을 되돌린다."
 
     fun revertBody(task: Task, number: Int, commit: String): String =
         "ADE가 #$number 을 스스로 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
@@ -279,8 +288,8 @@ class PullRequestWriter {
         val attempt: AttemptRecord = history.attempts.last()
         return buildString {
             append("이슈 #${task.issueNumber}")
-            if (task.scope != null) append("의 `${task.scope}` 범위")
-            appendLine("를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.\n")
+            append(if (task.scope == null) "의" else "의 `${task.scope}` 범위를 맡은")
+            appendLine(" 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.\n")
 
             appendLine("## 검증\n")
             if (attempt.checks.isEmpty()) {
@@ -357,6 +366,11 @@ class PullRequestWriter {
         // 서버가 본 것까지 더한 댓글. 앞에 붙는 표시(Reply)와 잘랐다는 말의 자리를 남긴다.
         private const val MAX_REPORT_LENGTH = 65_000
         private const val MAX_COMMIT_RESPONSE_LENGTH = 5_000
+
+        // GitHub의 목록에서 한 줄에 보일 만큼. PR의 제목은 256자까지다.
+        private const val MAX_TITLE_LENGTH = 100
+        // 특수한 빈칸과 제어 문자도 센다. git은 NUL이 든 메시지를 받지 않는다.
+        private val BLANKS = Regex("[\\s\\p{Z}\\p{Cc}]+")
 
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'

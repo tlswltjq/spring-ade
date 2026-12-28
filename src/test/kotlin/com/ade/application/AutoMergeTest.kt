@@ -164,6 +164,20 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("이슈의 제목을 알면 commit과 PR, 병합한 commit의 제목에 적는다")
+    fun writesIssueTitle() {
+        val project: Project = turnOn()
+        jdbcClient.sql("replace into issue_title (repo_key, issue_number, title, read_at) values (?, 1, '로그인 화면을 고친다', now(6))").param(project.ref.key).update()
+        open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+
+        assertEquals(listOf("로그인 화면을 고친다 (이슈 #1)"), workspaceManager.messages)
+        assertEquals(listOf("로그인 화면을 고친다 (이슈 #1)", "로그인 화면을 고친다 (이슈 #1) (#1)"), pullRequests.titles)
+    }
+
+    @Test
     @DisplayName("켜지 않았으면 아무것도 하지 않는다. 끄면 리뷰를 통과한 PR도 병합하지 않는다")
     fun doesNothingWhenOff() {
         val project: Project = testProjects.create(viewer)

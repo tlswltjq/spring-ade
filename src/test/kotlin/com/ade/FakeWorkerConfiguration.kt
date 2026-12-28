@@ -160,6 +160,9 @@ class FakePullRequests : PullRequests {
     // 연 PR의 본문.
     val bodies: MutableList<String> = CopyOnWriteArrayList()
 
+    // 연 PR과 병합한 commit의 제목.
+    val titles: MutableList<String> = CopyOnWriteArrayList()
+
     // 본문에 적힌 검증. "폴더: 명령"이다.
     val checks: List<String> get() = bodies.flatMap { CHECK.findAll(it).map { check -> "${check.groupValues[1]}: ${check.groupValues[2]}" } }
 
@@ -230,6 +233,7 @@ class FakePullRequests : PullRequests {
         merged.clear()
         merge = { MergeResult.Merged(MERGE_COMMIT) }
         bodies.clear()
+        titles.clear()
         opened.clear()
         closed.clear()
         refusesClose = emptySet()
@@ -240,6 +244,7 @@ class FakePullRequests : PullRequests {
 
     override fun open(task: Task, title: String, body: String): String {
         bodies += body
+        titles += title
         return open.invoke(task)
     }
 
@@ -277,6 +282,7 @@ class FakePullRequests : PullRequests {
 
     override fun merge(repository: RepositoryRef, number: Int, headCommit: String, method: MergeMethod, title: String, message: String): MergeResult {
         merged += "$number $headCommit"
+        titles += title
         return merge.invoke(number)
     }
 
@@ -474,6 +480,9 @@ class FakeWorkspaceManager : WorkspaceManager {
     // 작업 공간이 남아 있는 작업의 id.
     val remaining: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    // push한 commit의 메시지.
+    val messages: MutableList<String> = CopyOnWriteArrayList()
+
     // agent가 바꾼 파일.
     @Volatile
     var changedFiles: List<String> = emptyList()
@@ -523,6 +532,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         keptChanges.clear()
         movedBases.clear()
         changedFiles = listOf("auth/build.gradle.kts")
+        messages.clear()
         push = { true }
         isPushed = false
         conflict = null
@@ -531,7 +541,7 @@ class FakeWorkspaceManager : WorkspaceManager {
         onRemake = {}
     }
 
-    override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }
+    override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }?.also { messages += message }
 
     override fun findPushed(task: Task, fix: TaskFix): String? = PUSHED.takeIf { isPushed }
 
