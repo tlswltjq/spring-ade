@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAction
 import com.ade.domain.AgentUsage
 import com.ade.domain.ModelPrice
 import com.ade.domain.ModelUsage
@@ -24,6 +25,8 @@ class CodexSession(
     private val prompt: String,
     // 더 실행하면 안 되는 것을 처음 보았을 때 부른다. 부른 쪽이 멈춘다.
     private val onViolation: () -> Unit,
+    // agent가 도구를 쓸 때마다 부른다.
+    private val onAction: (AgentAction) -> Unit = {},
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
     private val writer = output.bufferedWriter()
@@ -110,7 +113,7 @@ class CodexSession(
                 // 예: ade/0.180.0 (Ubuntu 26.4.0; x86_64) ...
                 cliVersion = result.text("userAgent")?.substringAfter("/", "")?.substringBefore(" ")?.ifEmpty { null }
                 send(mapOf("method" to "initialized"))
-                request(START_THREAD, "thread/start", mapOf("cwd" to WORKSPACE, "model" to model, "ephemeral" to true))
+                request(START_THREAD, "thread/start", mapOf("cwd" to AGENT_WORKSPACE, "model" to model, "ephemeral" to true))
             }
             START_THREAD -> {
                 threadId = result.path("thread").text("id")
@@ -124,7 +127,10 @@ class CodexSession(
     private fun readNotification(method: String, params: JsonNode) {
         when (method) {
             "hook/completed" -> readHook(params.path("run"))
-            "item/started" -> readTool(params.path("item"))
+            "item/started" -> {
+                readTool(params.path("item"))
+                codexActionOf(params.path("item"))?.let(onAction)
+            }
             "item/completed" -> params.path("item").takeIf { it.text("type") == "agentMessage" }?.let { finalResponse = it.text("text") }
             "thread/tokenUsage/updated" -> {
                 tokens = params.path("tokenUsage").path("total")
@@ -229,7 +235,6 @@ class CodexSession(
     private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()
 
     companion object {
-        private const val WORKSPACE = "/workspace"
         private const val MAX_LOGGED_LENGTH = 300
         private const val METHOD_NOT_FOUND = -32601
 

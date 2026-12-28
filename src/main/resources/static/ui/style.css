@@ -610,6 +610,11 @@ summary.button::-webkit-details-marker { display: none; }
 .now pre { margin: 0 0 10px; max-height: 260px; background: var(--surface); }
 .now .preview { background: var(--surface); }
 .now ul { margin-bottom: 8px; }
+/* 명령은 길 수 있다. 이 칸 안에서 줄을 바꾼다. */
+.activity code { overflow-wrap: anywhere; }
+/* 표의 줄은 둘까지만 보인다. 명령을 한 줄로 줄여, 좁은 화면에서도 언제 한 일인지가 잘리지 않게 한다. */
+.line.activity { display: block; }
+.line.activity code { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .now .go { margin: 14px 0 0; }
 /* 질문은 이미 눈에 띄는 칸 안에 있어 칸을 또 그리지 않는다. */
 .now .box { padding: 0; background: none; border: 0; }

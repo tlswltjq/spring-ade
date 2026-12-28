@@ -111,4 +111,6 @@ class TaskDetail(
     val isPlanOver: Boolean = false,
     // 다시 맡기면 어떻게 되는지. 실패했거나 취소한 작업이 아니면 없다.
     val retry: RetryPreview? = null,
+    // 지금 도는 agent가 마지막으로 한 일. agent가 돌고 있지 않거나 아직 한 일이 없으면 없다.
+    val activity: AttemptActivity? = null,
 )
