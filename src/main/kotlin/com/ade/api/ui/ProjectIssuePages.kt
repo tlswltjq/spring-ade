@@ -34,7 +34,7 @@ class ProjectIssuesPage(
     val failure: String?,
     // 일을 맡을 수 없는 프로젝트면 없다.
     val form: IssueForm?,
-    // 등록하기로 했지만 아직 GitHub에 없는 이슈.
+    // 등록하기로 했지만 GitHub에 없는 이슈.
     val unfiled: List<UnfiledRow>,
     // 지금은 어느 이슈도 맡길 수 없으면 그 이유.
     val blocked: String?,
@@ -97,7 +97,7 @@ class IssueForm(
     val maxBody: Int get() = IssueDraft.MAX_BODY_LENGTH
 }
 
-// 등록하기로 했지만 아직 GitHub에 없는 이슈 하나.
+// 등록하기로 했지만 GitHub에 없는 이슈 하나.
 class UnfiledRow(
     val id: String,
     val title: String,
@@ -105,17 +105,22 @@ class UnfiledRow(
     val badge: Badge,
     // 왜 아직 없는지, 어떻게 되는지.
     val note: String,
+    // 같은 이슈가 있어 등록하지 않았으면 그것.
+    val duplicateOf: Int?,
     val created: Moment,
 ) {
     companion object {
         fun of(issue: FiledIssue, times: Times): UnfiledRow {
-            val isRefused: Boolean = issue.status == FiledIssueStatus.REFUSED
             val origin: String = when (issue.source) {
                 is IssueSource.Screen -> "이 화면에서 등록했습니다."
                 is IssueSource.Work -> "#${issue.source.number} 작업 중에 발견했습니다."
             }
-            val state: String = if (isRefused) "GitHub가 받지 않았습니다. ${issue.reason.orEmpty()} 확인한 뒤 위에서 다시 등록해 주세요." else "${issue.reason?.let { "$it " }.orEmpty()}ADE가 이어서 등록합니다."
-            return UnfiledRow(issue.id, issue.draft.title, issue.draft.text, if (isRefused) Badge("등록 실패", "critical") else Badge("등록 대기", "warning"), "$origin $state", times.moment(issue.createdAt))
+            val (badge: Badge, state: String) = when (issue.status) {
+                FiledIssueStatus.REFUSED -> Badge("등록 실패", "critical") to "GitHub가 받지 않았습니다. ${issue.reason.orEmpty()} 확인한 뒤 위에서 다시 등록해 주세요."
+                FiledIssueStatus.DUPLICATE -> Badge("이미 있음", "plain") to "그사이 제목이 같은 이슈가 생겨 등록하지 않았습니다. 다른 문제면 제목을 바꿔 다시 등록해 주세요."
+                else -> Badge("등록 대기", "warning") to "${issue.reason?.let { "$it " }.orEmpty()}ADE가 이어서 등록합니다."
+            }
+            return UnfiledRow(issue.id, issue.draft.title, issue.draft.text, badge, "$origin $state", issue.duplicateOf, times.moment(issue.createdAt))
         }
     }
 }

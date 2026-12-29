@@ -135,7 +135,7 @@ class ProjectWorkReader(
         private const val MAX_PRIORS = 100
         private const val MAX_UNFILED = 20
 
-        // 거절된 이슈는 이만큼 보여 준다. 그사이에 까닭을 고쳐 다시 등록할 수 있다.
+        // 등록하지 못한 이슈는 이만큼 보여 준다. 그사이에 까닭을 고쳐 다시 등록할 수 있다.
         private val REFUSED_SHOWN: Duration = Duration.ofDays(7)
     }
 }

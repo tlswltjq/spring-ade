@@ -14,10 +14,12 @@ class AgentFinding(
     companion object {
         const val FENCE = "ade-finding"
 
+        private const val EXAMPLE_TITLE = "무엇이 문제인지 한 문장"
+
         // agent에게 보여 줄 모양.
         val EXAMPLE: String = """
             ```$FENCE
-            {"title": "무엇이 문제인지 한 문장", "body": "어떤 상황에서 무엇이 잘못되는지와 어떻게 되어야 하는지", "evidence": ["src/auth/Login.kt:42 여기에서 본 것"]}
+            {"title": "$EXAMPLE_TITLE", "body": "어떤 상황에서 무엇이 잘못되는지와 어떻게 되어야 하는지", "evidence": ["src/auth/Login.kt:42 여기에서 본 것"]}
             ```
         """.trimIndent()
 
@@ -43,7 +45,8 @@ class AgentFinding(
         }
 
         private fun read(json: JsonNode): AgentFinding? {
-            val title: String = textOf(json.path("title")) ?: return null
+            // 보여 준 모양을 그대로 옮겨 적은 것은 문제가 아니다.
+            val title: String = textOf(json.path("title"))?.takeIf { it != EXAMPLE_TITLE } ?: return null
             val body: String = textOf(json.path("body")) ?: return null
             val evidence: JsonNode = json.path("evidence")
             val items: List<String> = (if (evidence.isArray) evidence.toList() else listOf(evidence)).mapNotNull { textOf(it) }

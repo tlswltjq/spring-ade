@@ -108,7 +108,9 @@ class IssueFiler(
 
     // 같은 이슈가 이미 있는지 본다. 사람이 쓴 이슈와는 제목으로만 비교한다.
     private fun compare(issue: FiledIssue, session: Session): Comparison {
-        session.openIssues.find { IssueDraft.keyOf(it.title) == issue.draft.titleKey }?.let { return Comparison(it.number) }
+        // GitHub에 올린 제목은 다듬은 것이라 적어 둔 제목과 다를 수 있다("fix #12"의 fix를 뺀다).
+        val keys: Set<String> = setOf(issue.draft.titleKey, IssueDraft.keyOf(filedIssueWriter.title(issue)))
+        session.openIssues.find { IssueDraft.keyOf(it.title) in keys }?.let { return Comparison(it.number) }
         val seen: MutableSet<String> = mutableSetOf()
         filedIssueRepository.findSameTitle(issue).forEach { other ->
             // 방금 만든 이슈는 목록에 늦게 나오고, 등록한 뒤에 사람이 제목을 바꿨을 수도 있어 하나씩 읽는다.
@@ -125,8 +127,7 @@ class IssueFiler(
         val pullRequest: Int? = (issue.source as? IssueSource.Work)?.let { pullRequestRepository.find(it.taskId)?.number }
         val title: String = filedIssueWriter.title(issue)
         val body: String = filedIssueWriter.body(issue, pullRequest)
-        val now: Instant = now()
-        reserve(issue.id, repository, seen, now) ?: return
+        val now: Instant = reserve(issue.id, repository, seen)?.issue?.requestedAt ?: return
         val number: Int = try {
             goalIssues.create(repository, title, body)
         } catch (e: IssueRefusedException) {
@@ -145,12 +146,13 @@ class IssueFiler(
 
     // 만들라고 할 것을 정하고 때를 적는다. 그사이 다른 곳에서 먼저 시작했거나, 저장소를 막았거나, 같은 제목의 것(seen은 이미 견준 것)을 등록했으면 null이다. 다음에 다시 견준다.
     // 같은 제목의 둘을 함께 만들지 않게 프로젝트마다 하나씩 정한다.
-    private fun reserve(id: String, repository: RepositoryRef, seen: Set<String>, now: Instant): FiledIssue? = transactionTemplate.execute<FiledIssue?> {
+    private fun reserve(id: String, repository: RepositoryRef, seen: Set<String>): FiledIssue? = transactionTemplate.execute<FiledIssue?> {
         projectGate.lockSubmissions(repository)
         if (!projectGate.lockWritable(repository)) return@execute null
         val issue: FiledIssue = filedIssueRepository.lock(id)?.takeIf { it.canCreate } ?: return@execute null
         if (filedIssueRepository.findSameTitle(issue).any { it.id !in seen && it.mayExist }) return@execute null
-        issue.copy(issue = issue.issue.copy(requestedAt = now)).also { filedIssueRepository.update(it) }
+        // 앞의 잠금을 기다린 뒤의 때다. 요청은 이 바로 뒤에 나간다.
+        issue.copy(issue = issue.issue.copy(requestedAt = now())).also { filedIssueRepository.update(it) }
     }
 
     private fun isTaken(projectId: ProjectId, number: Int): Boolean =
@@ -179,8 +181,8 @@ class IssueFiler(
     private class Comparison(val duplicateOf: Int?, val seen: Set<String> = emptySet())
 
     companion object {
-        // 요청 하나는 길어야 1분이다(GitHubRestClient).
-        private val LIST_LAG: Duration = Duration.ofMinutes(2)
+        // token을 받는 것과 이슈를 만드는 요청이 저마다 길어야 1분이고(GitHubRestClient), 만든 이슈는 목록에 늦게 나온다.
+        private val LIST_LAG: Duration = Duration.ofMinutes(5)
         private const val UNREADABLE = "GitHub에서 이슈를 읽을 수 없습니다. App이 이 저장소를 볼 수 있는지, 저장소가 이슈를 쓰는지 확인해 주세요."
     }
 }

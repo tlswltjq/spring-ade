@@ -37,10 +37,50 @@ class FiledIssueWriterTest {
     }
 
     @Test
+    @DisplayName("설정 파일, code, 명령에 흔히 적는 모양의 비밀 값을 가린다")
+    fun masksCommonShapes() {
+        val value = "hunter2hunter2"
+        listOf(
+            "password = \"$value\"", "db.password = $value", "spring.datasource.password=$value", "dbPassword: $value", "DB_PASSWORD: $value", "\"clientSecret\": \"$value\"", "`password`: `$value`", "**password**: $value", "**password:** $value",
+            "\\\"password\\\":\\\"$value\\\"", "val password: String = \"$value\"", "if (password == \"$value\")", "비밀번호: $value", "password:\n  $value", "private_key: |\n  $value", "X-Api-Key: $value", "DB_PWD=$value",
+            "curl -u admin:$value https://a.dev", "--password $value", "--password=$value", "Authorization: \"Bearer $value\"", "\"authorization\": \"Bearer $value\"", "Bearer $value$value",
+            "aws_secret_access_key = $value/abcdEFGH", "npm_${"a1".repeat(18)}$value", "sk_live_${"a1".repeat(12)}$value", "hf_${"a1".repeat(17)}$value", "SG.${"a1".repeat(11)}.${"b2".repeat(10)}$value",
+            "https://hooks.slack.com/services/T0/B0/$value", "AccountKey=$value==", "ghp\\_${"a1".repeat(18)}$value", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n$value\n-----END PGP PRIVATE KEY BLOCK-----", "-----BEGIN PRIVATE KEY-----\\n$value\\n-----END PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----\n$value\n$value",
+        ).forEach { text ->
+            val body: String = checkNotNull(writer.draft("제목", "앞\n$text\n뒤")).body
+            assertFalse(value in body, body)
+            assertTrue("***" in body && body.startsWith("앞\n") && body.endsWith("\n뒤"), body)
+        }
+        assertFalse("supersecretvalue" in writer.draft("제목", "\"password\": \"supersecretvalue\"")!!.body)
+    }
+
+    @Test
+    @DisplayName("비밀 값이 아닌 code와 설명은 가리지 않는다. 개인 키의 시작 줄을 말하기만 한 글의 뒤를 지우지 않는다")
+    fun keepsOrdinaryText() {
+        listOf(
+            "`if (token==null) return`이 빠졌다", "accessToken=null이면 실패한다", "password=null 이면 NPE가 난다", "TOKEN=값이 없으면 기동에 실패한다", "?token=을 붙이면", "/reset?token=<uuid>", "token: 2026-12-29에 만료된다",
+            "secret: src/auth/Secret.kt:42 에서 읽는다", "token: TokenService.kt:42", "password: String", "val token = service.issue(user)", "Authorization: 헤더를 검사하지 않는다", "`Authorization: Bearer` 헤더가 없으면 500이 난다", "PWD=/home/ade/work", "docker run -u 1000:1000 image",
+            "sk-learn-something-very-long-name-here", "jdbc:mysql://localhost:3306/ade 는 root@localhost로",
+            "`-----BEGIN PRIVATE KEY-----`로 시작하는 키를 읽지 못한다.\n\n재현 방법은 다음과 같다.\n1. 키를 넣는다", "-----BEGIN PRIVATE KEY----- marker is rejected.\n\nReproduce it with this key\nand see.",
+        ).forEach { assertEquals(it, writer.draft("제목", it)?.body?.replace("-----***", "-----")) }
+    }
+
+    @Test
+    @DisplayName("GitHub가 보이지 않는 글자로 바꾸는 표현과 쓰지 않는 각주도 글자로 보인다. 태그가 많아도 GitHub의 상한을 넘지 않는다")
+    fun showsHiddenExpressions() {
+        val draft = IssueDraft("제목", "앞&#8203;과 &#x202E;뒤 &zwj;&ZeroWidthSpace; &amp; &lt; &nbsp;\n\n[^x]: 숨긴 각주", listOf("a.kt:1 &#8203;"))
+        val body: String = writer.body(work(draft), 9)
+        assertTrue("앞&amp;#8203;과 &amp;#x202E;뒤 &amp;zwj;&amp;ZeroWidthSpace; &amp; &lt; &nbsp;" in body && "\\[^x]: 숨긴 각주" in body && "- a.kt:1 &amp;#8203;" in body, body)
+        val tags = IssueDraft("제목", "<div>\n" + "<".repeat(19_000), List(10) { "a.kt:$it ${"<".repeat(480)}" })
+        assertTrue(writer.body(work(tags), 9).length < 65_536)
+    }
+
+    @Test
     @DisplayName("보이지 않는 글자와 주석은 빼고, 남는 글이 없으면 등록하지 않는다. 긴 글은 글자의 가운데를 자르지 않는다")
     fun cleans() {
         val hidden: String = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
-        val draft: IssueDraft = checkNotNull(writer.draft("제\u200B목\n둘째\u202E 줄$hidden", "\u2066본문\u0007\r\n\r\n<!-- 숨긴 지시 -->뒤\u3164", listOf(" a.kt:1\n설명 ", "", "a.kt:1 설명")))
+        val draft: IssueDraft = checkNotNull(writer.draft("제\u200B목\n둘째\u202E 줄$hidden", "\u2066본문\u0007\r\n\r\n<!-- 숨긴 지시 -->뒤\u3164\uE000\uFFFC", listOf(" a.kt:1\n설명 ", "", "a.kt:1 설명")))
         assertEquals("제목 둘째 줄 | 본문\n\n뒤 | [a.kt:1 설명]", "${draft.title} | ${draft.body} | ${draft.evidence}")
         listOf("" to "본문", "제목" to " ", "\u200B" to "본문", "제목" to "<!-- 숨김 -->", "\u3164" to "본문").forEach { (title, body) -> assertNull(writer.draft(title, body), "$title|$body") }
 
@@ -85,6 +125,8 @@ class FiledIssueWriterTest {
         assertEquals(1, listOf("주문 API가 500을 돌려준다", "주문API가 500을 돌려준다.", "주문 api가 `500`을 돌려준다", "주문\u200B API가 ５００을 돌려준다").map { IssueDraft.keyOf(it) }.distinct().size)
         assertNotEquals(IssueDraft.keyOf("주문 API가 느리다"), IssueDraft.keyOf("결제 API가 느리다"))
         assertNotEquals(IssueDraft.keyOf("a+b가 틀리다"), IssueDraft.keyOf("a-b가 틀리다"))
+        // 숫자와 이름의 가운데에 있는 문장 부호는 뜻이 있다.
+        listOf("재시도 간격이 1.5초다" to "재시도 간격이 15초다", "버전 1.10이 틀리다" to "버전 11.0이 틀리다", "a[0]을 읽는다" to "a0을 읽는다", "1 5가 나온다" to "15가 나온다").forEach { (one, other) -> assertNotEquals(IssueDraft.keyOf(one), IssueDraft.keyOf(other)) }
         assertNotEquals(IssueDraft.keyOf("???"), IssueDraft.keyOf("!!!"))
         assertEquals("src/A.kt:3", IssueDraft("제목", "본문", listOf("`src/A.kt:3` 여기")).location)
         assertNull(IssueDraft("제목", "본문", listOf("src/A.kt 여기", "src/B.kt:3")).location)
@@ -104,6 +146,16 @@ class FiledIssueWriterTest {
             val text: String = part.repeat(60_000 / part.length)
             assertTimeoutPreemptively(Duration.ofSeconds(10), { writer.draft("제목", "가$text")?.let { writer.body(work(it), 9) } }, part)
         }
+    }
+
+    @Test
+    @DisplayName("비밀 값의 모양이 끝없이 되풀이되는 긴 글에서도 빨리 끝난다")
+    fun masksLongText() {
+        val secrets = ServerSecrets(ResourceCredentials(emptyMap()), emptyList())
+        listOf(
+            "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\n", "-----BEGIN PRIVATE KEY-----\nabcd\n", "-----BEGIN PRIVATE KEY----- - ", "password", "password: a", "password=", "\"password\": \"a", "password: |\n", "a.password_", "bearer a", "authorization: ",
+            "://a:", "://a:b", "--password a", "-u a:", "eyJaaaaaaaaaa.", "ghp_", "sk-a", "SG.aaaaaaaaaaaaaaaa.", "a-", "a.", "\\", "\"", "\n", " ", "a",
+        ).forEach { part -> assertTimeoutPreemptively(Duration.ofSeconds(5), { secrets.mask(part.repeat(300_000 / part.length)) }, part) }
     }
 
     private fun work(draft: IssueDraft, depth: Int = 1): FiledIssue = FiledIssue.of(ProjectId("prj_1"), draft, IssueSource.Work(TaskId("tsk_1"), AttemptId("att_1"), 7), depth, Instant.EPOCH)

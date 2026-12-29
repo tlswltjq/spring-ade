@@ -23,11 +23,12 @@ class FiledIssueWriter(
 
     // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다. pullRequest는 발견한 작업이 연 PR의 번호다. 아직 열지 않았으면 없다.
     fun body(issue: FiledIssue, pullRequest: Int?): String {
-        val text: String = goalIssueWriter.neutralize(issue.draft.body)
+        val text: String = goalIssueWriter.neutralize(issue.draft.body).showingInvisibleEntities()
+        // 사람이 쓴 글의 태그(예: 붙여 넣은 이미지)는 그대로 둔다.
+        val shown: String = cut(if (issue.origin == IssueOrigin.WORK) text.showingHiddenMarkup() else text, MAX_GITHUB_BODY_LENGTH)
         return listOfNotNull(
-            // 사람이 쓴 글의 태그(예: 붙여 넣은 이미지)는 그대로 둔다.
-            "${markOf(issue)}\n${goalIssueWriter.closeFence(if (issue.origin == IssueOrigin.WORK) text.showingHiddenMarkup() else text)}",
-            issue.draft.evidence.ifEmpty { null }?.joinToString("\n", prefix = "## 근거\n\n") { "- ${goalIssueWriter.inOneLine(it)}" },
+            "${markOf(issue)}\n${goalIssueWriter.closeFence(shown)}",
+            issue.draft.evidence.ifEmpty { null }?.joinToString("\n", prefix = "## 근거\n\n") { "- ${goalIssueWriter.inOneLine(it).showingInvisibleEntities()}" },
             "---",
             "${sourceOf(issue.source, pullRequest)} 작업 내용은 서버에 별도로 저장되므로 이 본문을 수정해도 ADE의 작업에 반영되지 않습니다. 변경하거나 추가할 내용은 댓글로 작성해 주세요. 운영자의 댓글만 처리합니다.",
         ).joinToString("\n\n")
@@ -59,6 +60,9 @@ class FiledIssueWriter(
 
         // GitHub는 제목을 256자까지 받는다. 이름을 부르지 않게 넣은 글자 때문에 길어질 수 있다.
         private const val MAX_GITHUB_TITLE_LENGTH = 256
+
+        // GitHub는 본문을 65536자까지 받는다. 태그를 글자로 바꾸면 길어진다. 근거와 안내를 적을 자리를 남긴다.
+        private const val MAX_GITHUB_BODY_LENGTH = 40_000
         private val BLANKS = Regex("\\s+")
     }
 }

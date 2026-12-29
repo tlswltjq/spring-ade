@@ -101,7 +101,9 @@ data class IssueDraft(
         const val MAX_EVIDENCE = 10
 
         private val LOCATION = Regex("""^`?([^\s`:]+:\d{1,9})""")
-        private val MEANINGLESS = Regex("""[\s`'"“”‘’.,:;!?()\[\]。…]+""")
+
+        // 뜻이 바뀌지 않는 빈칸과 문장 부호. 숫자나 영문 사이에 있으면 뜻이 있다(1.5초와 15초, a[0]과 a0).
+        private val MEANINGLESS = Regex("""\s+(?!\d)|(?<!\d)\s+|(?<![a-z0-9])[`'"“”‘’.,:;!?()\[\]。…]+|[`'"“”‘’.,:;!?()\[\]。…]+(?![a-z0-9`'"“”‘’.,:;!?()\[\]。…])""")
 
         // 띄어쓰기, 대소문자, 문장 부호만 다른 제목은 같은 제목으로 본다. 글자가 하나라도 다르면(예: 주문 API와 결제 API) 다른 제목이다.
         fun keyOf(title: String): String {

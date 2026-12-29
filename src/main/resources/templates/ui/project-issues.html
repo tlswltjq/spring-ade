@@ -25,12 +25,12 @@
     </form>
   </details>
   <section id="unfiled" th:unless="${page.unfiled.isEmpty()}">
-    <h2>등록 중인 이슈</h2>
+    <h2>아직 등록되지 않은 이슈</h2>
     <ul class="steps">
       <li th:each="issue : ${page.unfiled}">
         <div>
           <strong th:text="${issue.title}">제목</strong>
-          <span class="line"><span th:text="${issue.note}">이 화면에서 등록했습니다. ADE가 이어서 등록합니다.</span> <time th:title="${issue.created.full}" th:text="${issue.created.text}">방금</time></span>
+          <span class="line"><span th:text="${issue.note}">이 화면에서 등록했습니다. ADE가 이어서 등록합니다.</span> <a th:if="${issue.duplicateOf != null}" th:id="|${issue.id}-same|" th:href="@{/ui/projects/{id}/issues/{number}(id=${page.head.id},number=${issue.duplicateOf})}" th:text="|#${issue.duplicateOf} 보기|">#12 보기</a> <time th:title="${issue.created.full}" th:text="${issue.created.text}">방금</time></span>
           <details th:id="|${issue.id}-body|"><summary th:id="|${issue.id}-open|">내용</summary><pre class="prose" th:text="${issue.body}">내용</pre></details>
         </div>
         <span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">등록 대기</span>

@@ -1365,6 +1365,11 @@ class ProjectPageTest(
         assertTrue("회원 가입이 안 된다" in waiting.text && "등록 대기" in waiting.text && "ADE가 이어서 등록합니다." in waiting.text && "등록 실패" !in waiting.text, waiting.text)
         assertFalse("속사정" in waiting.html || "<i>" in waiting.html)
 
+        // 기다리던 사이에 같은 이슈가 생겼으면 그 이슈를 알려 준다.
+        jdbcClient.sql("update filed_issue set status = 'DUPLICATE', duplicate_of = 7, settled_at = created_at + interval 2 minute where status = 'PENDING'").update()
+        val late: Page = client.get(base)
+        assertTrue("회원 가입이 안 된다" in late.text && "그사이 제목이 같은 이슈가 생겨" in late.text && "#7 보기" in late.text, late.text)
+
         listOf("title" to " ", "body" to "", "title" to "가".repeat(201), "body" to "<!-- 숨김 -->", "key" to "").forEach { change ->
             val rejected: Page = click(client.get(base), "register-send", *arrayOf("title" to "제목", "body" to "본문").filter { it.first != change.first }.toTypedArray(), change)
             assertEquals(400, rejected.response.statusCode(), change.toString())

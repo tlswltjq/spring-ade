@@ -128,7 +128,7 @@ class IssueFilerTest(
     }
 
     @Test
-    @DisplayName("이슈를 만든 뒤 번호를 적기 전에 서버가 멈췄거나 답을 받지 못했으면, 2분을 기다려 찾은 뒤 그것을 쓴다")
+    @DisplayName("이슈를 만든 뒤 번호를 적기 전에 서버가 멈췄거나 답을 받지 못했으면, 5분을 기다려 찾은 뒤 그것을 쓴다")
     fun adoptsAfterCrash() {
         val issue: FiledIssue = append("하나")
         afterCreate = { throw Crash() }
@@ -137,7 +137,7 @@ class IssueFilerTest(
         assertNull(saved(issue).issue.number)
 
         filer.fileAll()
-        now = now.plusSeconds(119)
+        now = now.plusSeconds(299)
         filer.fileAll()
         assertEquals("PENDING null null", describe(issue))
         now = now.plusSeconds(1)
@@ -152,7 +152,7 @@ class IssueFilerTest(
         gitHub.afterCreateIssue = { false }
         assertEquals(FiledIssueStatus.PENDING, filer.file(second).status)
         gitHub.afterCreateIssue = { true }
-        now = now.plusSeconds(120)
+        now = now.plusSeconds(300)
         filer.fileAll()
         assertEquals("FILED 102 null", describe(second))
         assertEquals(setOf(101, 102), gitHub.issues.keys)
@@ -165,7 +165,7 @@ class IssueFilerTest(
         beforeCreate = { throw Crash() }
         assertInstanceOf(Crash::class.java, runCatching { filer.file(issue) }.exceptionOrNull())
         beforeCreate = {}
-        now = now.plusSeconds(120)
+        now = now.plusSeconds(300)
         gitHub.intercept = { exchange -> false.also { exchange.close() } }
         filer.fileAll()
         assertEquals("PENDING null null", describe(issue))
@@ -187,7 +187,7 @@ class IssueFilerTest(
         runCatching { filer.file(issue) }
         beforeCreate = {}
         listOf(60, 101).forEach { gitHub.issues[it] = "<!-- ade:${issue.id} -->\n베낀 글" }
-        now = now.plusSeconds(120)
+        now = now.plusSeconds(300)
         filer.fileAll()
         assertEquals("FILED 102 null", describe(issue))
     }
@@ -209,6 +209,15 @@ class IssueFilerTest(
         // 같은 이슈가 있어 등록하지 않은 것은 그 번호의 출처가 아니다.
         assertNull(filedIssues.find(project.ref, 1))
         assertEquals(first.id, filedIssues.find(project.ref, 102)?.id)
+    }
+
+    @Test
+    @DisplayName("GitHub에 올리며 다듬은 제목과도 견준다. 등록한 기록을 잃었어도 열린 이슈를 또 만들지 않는다")
+    fun comparesPublishedTitle() {
+        filer.file(append("Fix #12 회귀가 생겼다"))
+        assertEquals("#12 회귀가 생겼다", gitHub.titles[101])
+        jdbcClient.sql("delete from filed_issue").update()
+        assertEquals("DUPLICATE null 101", describe(filer.file(append("Fix #12 회귀가 생겼다"))))
     }
 
     @Test
@@ -248,9 +257,12 @@ class IssueFilerTest(
         val waiting: FiledIssue = append("둘", screen = true)
         assertEquals("PENDING null null", describe(filer.file(waiting)))
         gitHub.issueListLag = Duration.ZERO
-        now = now.plusSeconds(120)
+        now = now.plusSeconds(300)
         filer.fileAll()
         assertEquals(listOf("FILED 102 null", "DUPLICATE null 102"), listOf(unknown, waiting).map { describe(it) })
+        // 화면에서 적고 기다리던 것이 중복으로 끝났으면 이슈의 화면에서 알린다.
+        assertEquals(listOf(waiting.id), filedIssueRepository.findUnfiled(project.id, now.minusSeconds(60), 20).map { it.id })
+        assertEquals(emptyList<FiledIssue>(), filedIssueRepository.findUnfiled(project.id, now.plusSeconds(60), 20))
     }
 
     @Test
@@ -309,7 +321,7 @@ class IssueFilerTest(
 
         filer.fileAll()
         assertEquals(listOf("PENDING null null", "PENDING null null"), listOf(issue, fresh).map { describe(it) })
-        now = now.plusSeconds(121)
+        now = now.plusSeconds(301)
         filer.fileAll()
         assertEquals(listOf("FILED 101 null", "FILED 102 null"), listOf(issue, fresh).map { describe(it) })
     }

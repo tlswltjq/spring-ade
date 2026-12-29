@@ -118,11 +118,28 @@ class FindingTest(
         assertEquals(2, found(task).size)
 
         checkRunner.reset()
-        // 제목을 바꿔 적었어도 근거로 든 줄이 같으면 같은 문제다.
+        // 제목을 바꿔 적었어도 근거로 든 줄이 같으면 같은 문제로 보되, 제목은 응답에 남긴다.
         answer("다시 했다.\n${finding("하나!")}\n${finding("둘을 다르게 적었다", at = "src/B.kt:1")}\n${finding("셋", at = "src/C.kt:1")}\n${finding("넷", at = "src/D.kt:1")}\n끝")
         runNextTask.execute()
         assertEquals(listOf("하나", "둘", "셋"), filedIssueRepository.findAll(task).map { it.draft.title })
-        assertEquals("다시 했다.\n- 작업 하나에서 등록할 수 있는 3개를 넘어 이슈로 등록하지 않은 문제: 넷\n끝", getTask.execute(task, viewer).history.attempts.maxBy { it.number }.finalResponse)
+        assertEquals("다시 했다.\n- 작업 하나에서 등록할 수 있는 3개를 넘어 이슈로 등록하지 않은 문제: 넷\n- 앞에서 발견한 문제와 같은 곳이라 이슈로 등록하지 않은 문제: 둘을 다르게 적었다\n끝", getTask.execute(task, viewer).history.attempts.maxBy { it.number }.finalResponse)
+    }
+
+    @Test
+    @DisplayName("문제를 저장할 수 없어도 끝난 시도의 결과는 잃지 않는다. 다른 문제는 등록하고, 응답의 code block은 그대로 둔다")
+    fun keepsAttempt() {
+        jdbcClient.sql("alter table filed_issue add constraint ck_test check (title <> '저장할 수 없다')").update()
+        try {
+            answer("고쳤다.\n\n```\n한 줄\n\n\n\n두 줄\n```\n\n${finding("저장할 수 없다")}\n\n${finding("하나", at = "src/B.kt:1")}\n\n끝")
+            val task: TaskId = submit(7)
+            runNextTask.execute()
+            val detail: TaskDetail = getTask.execute(task, viewer)
+            assertEquals("PR_OPENED", detail.history.task.status.name)
+            assertEquals("고쳤다.\n\n```\n한 줄\n\n\n\n두 줄\n```\n\n- 저장하지 못해 이슈로 등록하지 않은 문제: 저장할 수 없다\n\n끝", detail.history.attempts.single().finalResponse)
+            assertEquals(listOf("하나"), detail.findings.map { it.draft.title })
+        } finally {
+            jdbcClient.sql("alter table filed_issue drop check ck_test").update()
+        }
     }
 
     @Test

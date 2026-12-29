@@ -11,7 +11,10 @@ class AgentFindingTest {
     @Test
     @DisplayName("보여 준 모양을 읽는다. 여럿이면 모두 읽고, 배열로 적거나 이름을 조금 다르게 적어도 읽는다")
     fun reads() {
-        assertEquals(listOf("무엇이 문제인지 한 문장 | 어떤 상황에서 무엇이 잘못되는지와 어떻게 되어야 하는지 | src/auth/Login.kt:42 여기에서 본 것"), read("보았다.\n\n${AgentFinding.EXAMPLE}"))
+        val example: String = AgentFinding.EXAMPLE
+        assertEquals(listOf("진짜 문제 | 어떤 상황에서 무엇이 잘못되는지와 어떻게 되어야 하는지 | src/auth/Login.kt:42 여기에서 본 것"), read("보았다.\n\n${example.replace("무엇이 문제인지 한 문장", "진짜 문제")}"))
+        // 채우지 않고 그대로 옮겨 적은 것은 문제가 아니다.
+        assertEquals(emptyList<String>(), read(example))
         assertEquals(listOf("가 | 나 | a.kt:1"), read("```ade-finding\n${json()}\n```"))
         assertEquals(listOf("하나 | 나 | a.kt:1", "둘 | 나 | a.kt:1"), read("```ade-finding\n${json("하나")}\n```\n글\n~~~ ADE_findings\n${json("둘")}\n~~~"))
         assertEquals(listOf("하나 | 나 | a.kt:1", "둘 | 나 | a.kt:1"), read("```json ade-finding\n[${json("하나")}, ${json("둘")}]\n```"))

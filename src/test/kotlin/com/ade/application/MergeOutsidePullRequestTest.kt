@@ -117,15 +117,19 @@ class MergeOutsidePullRequestTest(
     @DisplayName("리뷰어가 적은 PR과 관계없는 문제는 등록할 이슈로 적고, 판정과 댓글에는 넣지 않는다. 사람이 정해야 시작한다")
     fun recordsUnrelatedFinding() {
         turnOn()
-        review("살펴보았다.\n\n```ade-finding\n{\"title\": \"로그아웃이 세션을 지우지 않는다\", \"body\": \"본문\", \"evidence\": [\"src/Logout.kt:3 여기\"]}\n```\n\nGRADE: T2\nVERDICT: MERGE")
+        fun finding(title: String): String = "```ade-finding\n{\"title\": \"$title\", \"body\": \"본문\", \"evidence\": [\"src/Logout.kt:3 여기\"]}\n```"
+        // 판정 뒤에 많이 적어, 등록하지 못한 것의 제목이 남아도 판정을 읽는다.
+        review("살펴보았다.\n\n${finding("로그아웃이 세션을 지우지 않는다")}\n\nGRADE: T2\nVERDICT: MERGE\n\n${(1..3).joinToString("\n") { finding("다른 문제 $it") }}")
         val task: TaskId = open(12)
         track(3)
         assertTrue("# 이 PR과 관계없는 문제를 찾았을 때" in prompts.single() && prompts.single().indexOf("관계없는 문제를 찾았을 때") < prompts.single().indexOf("# PR #12"), prompts.single())
         sendReplies.execute()
         track()
         assertEquals("MERGED null", state(task))
-        assertFalse("로그아웃" in comments.written.single() || "ade-finding" in comments.written.single(), comments.written.single())
-        assertEquals("로그아웃이 세션을 지우지 않는다 WORK 2 12 PENDING", rows("select concat_ws(' ', title, origin, depth, source_number, status) from filed_issue").single())
+        val comment: String = comments.written.single()
+        assertFalse("로그아웃" in comment || "ade-finding" in comment, comment)
+        assertTrue("이슈로 등록하지 않은 문제: 다른 문제 3" in comment, comment)
+        assertEquals("로그아웃이 세션을 지우지 않는다 WORK 2 12 PENDING", rows("select concat_ws(' ', title, origin, depth, source_number, status) from filed_issue order by created_at").first())
     }
 
     @Test

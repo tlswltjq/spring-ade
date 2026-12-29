@@ -50,18 +50,32 @@ class FindingRecorder(
         // 적은 차례를 남긴다. DB는 백만분의 1초까지 적는다.
         val found: List<FiledIssue> = blocks.values.flatten().distinctBy { it.titleKey }.mapIndexed { index, draft -> FiledIssue.of(projectId, draft, source, depth, now.plusNanos(index * 1_000L)) }
             // 검증에 실패해 다시 한 시도는 앞의 시도가 적은 것을 또 적기 쉽다.
-            .filter { issue -> recorded.none { issue.isSameAs(it) } }
-        val accepted: List<FiledIssue> = found.take(countRemaining(recorded))
-        accepted.forEach { filedIssueRepository.append(it) }
-        log.info("작업 중에 발견한 문제를 적었다: task={}, attempt={}, 등록할 것={}, 넘친 것={}", task.id.value, claimed.attempt.id.value, accepted.size, found.size - accepted.size)
-        return withoutBlocks(lines, blocks, left = found.drop(accepted.size).map { it.draft })
+            .filter { issue -> recorded.none { it.draft.titleKey == issue.draft.titleKey } }
+        val (repeated: List<FiledIssue>, fresh: List<FiledIssue>) = found.partition { issue -> recorded.any { issue.isSameAs(it) } }
+        val accepted: List<FiledIssue> = fresh.take(countRemaining(recorded))
+        // 저장할 수 없는 문제 하나 때문에 끝난 시도의 결과를 잃지 않는다.
+        val lost: List<FiledIssue> = accepted.filterNot { filedIssueRepository.appendIfValid(it) }
+        val left: List<FiledIssue> = fresh.drop(accepted.size)
+        log.info("작업 중에 발견한 문제를 적었다: task={}, attempt={}, 등록할 것={}, 넘친 것={}, 앞의 것과 같은 곳={}", task.id.value, claimed.attempt.id.value, accepted.size - lost.size, left.size, repeated.size)
+        val notes: List<String> = left.map { "- 작업 하나에서 등록할 수 있는 ${MAX_PER_TASK}개를 넘어 이슈로 등록하지 않은 문제: ${it.draft.title}" } +
+            repeated.map { "- 앞에서 발견한 문제와 같은 곳이라 이슈로 등록하지 않은 문제: ${it.draft.title}" } +
+            lost.map { "- 저장하지 못해 이슈로 등록하지 않은 문제: ${it.draft.title}" }
+        return withoutBlocks(lines, blocks.keys, notes)
     }
 
-    // 사람이 읽을 글에 정한 모양의 글을 남기지 않는다. 다 등록하지 못한 것(left)은 제목이라도 남긴다.
-    private fun withoutBlocks(lines: List<String>, blocks: Map<IntRange, List<IssueDraft>>, left: List<IssueDraft>): String = lines.mapIndexedNotNull { index, line ->
-        val block: Map.Entry<IntRange, List<IssueDraft>> = blocks.entries.find { index in it.key } ?: return@mapIndexedNotNull line
-        if (index != block.key.first) null else block.value.filter { it in left }.ifEmpty { null }?.joinToString("\n") { "- 작업 하나에서 등록할 수 있는 ${MAX_PER_TASK}개를 넘어 이슈로 등록하지 않은 문제: ${it.title}" }
-    }.joinToString("\n").replace(Regex("\n{3,}+"), "\n\n").trim()
+    // 사람이 읽을 글에 정한 모양의 글을 남기지 않는다. 등록하지 못한 것(notes)은 제목이라도 남긴다. 리뷰의 판정은 마지막 두 줄에 있어야 하므로 그보다 앞에 적는다.
+    private fun withoutBlocks(lines: List<String>, blocks: Set<IntRange>, notes: List<String>): String {
+        val removed: Set<Int> = blocks.flatten().toSet()
+        val notesAt: Int = lines.indices.first { it in removed || VERDICT_LINE.containsMatchIn(lines[it]) }
+        val kept: MutableList<String> = mutableListOf()
+        lines.forEachIndexed { index, line ->
+            if (index == notesAt) kept += notes
+            // 뺀 자리의 앞뒤에 있던 빈 줄은 하나만 남긴다.
+            val isExtraBlank: Boolean = line.isBlank() && index - 1 in removed && kept.lastOrNull().isNullOrBlank()
+            if (index !in removed && !isExtraBlank) kept += line
+        }
+        return kept.joinToString("\n").trim()
+    }
 
     // 외부 PR을 올린 사람은 ADE에 일을 맡긴 것이 아니다. 거기서 발견한 것도 사람이 정해야 시작한다.
     private fun depthOf(task: Task, projectId: ProjectId): Int {
@@ -79,5 +93,6 @@ class FindingRecorder(
 
         // 목표를 나눈 이슈는 ADE가 만든 첫 단계다.
         private const val CREATED_DEPTH = 1
+        private val VERDICT_LINE = Regex("""^\W{0,10}(?:GRADE|VERDICT):""")
     }
 }

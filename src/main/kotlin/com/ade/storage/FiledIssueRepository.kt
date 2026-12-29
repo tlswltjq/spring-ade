@@ -11,7 +11,12 @@ import com.ade.domain.ProjectId
 import com.ade.domain.TaskId
 import com.ade.domain.UserId
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.time.Instant
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.databind.ObjectMapper
@@ -24,6 +29,8 @@ class FiledIssueRepository(
     private val jdbcClient: JdbcClient,
     private val objectMapper: ObjectMapper,
 ) {
+    private val log: Logger = LoggerFactory.getLogger(javaClass)
+
     fun append(issue: FiledIssue) {
         val screen: IssueSource.Screen? = issue.source as? IssueSource.Screen
         val work: IssueSource.Work? = issue.source as? IssueSource.Work
@@ -41,6 +48,16 @@ class FiledIssueRepository(
                 )
             },
         ).update()
+    }
+
+    // 값이 테이블의 규칙에 맞지 않아 저장할 수 없으면 false다. DB에 닿지 않은 것과 lock은 그대로 던져, 부르는 쪽이 기다렸다 다시 하게 한다.
+    fun appendIfValid(issue: FiledIssue): Boolean = try {
+        append(issue)
+        true
+    } catch (e: DataAccessException) {
+        if (e !is DataIntegrityViolationException && (e.cause as? SQLException)?.errorCode != CHECK_VIOLATED) throw e
+        log.error("이슈로 등록할 것을 저장하지 못했다: {}", issue.id, e)
+        false
     }
 
     // 등록이 어디까지 왔는지만 바뀐다. 글은 고치지 않는다.
@@ -68,10 +85,11 @@ class FiledIssueRepository(
     fun findPending(): List<FiledIssue> = jdbcClient.sql("select * from filed_issue where status = 'PENDING' order by created_at, id").query { row, _ -> toIssue(row) }.list()
 
     // 그 프로젝트에서 아직 등록하지 않은 것과, since 뒤에 거절된 것. 거절된 뒤에 제목이 같은 것을 새로 적었으면 뺀다. 새 것부터다.
+    // 화면에서 적고 기다리던 사이에 같은 이슈가 생겨 등록하지 않은 것도 알려야 한다. 바로 안 것은 적은 자리에서 이미 알렸으므로, 적은 지 1분이 지나 안 것만 넣는다.
     fun findUnfiled(projectId: ProjectId, since: Instant, limit: Int): List<FiledIssue> = jdbcClient.sql(
         """
         select * from filed_issue f where f.project_id = ?
-           and (f.status = 'PENDING' or (f.status = 'REFUSED' and f.settled_at > ?
+           and (f.status = 'PENDING' or ((f.status = 'REFUSED' or (f.status = 'DUPLICATE' and f.origin = 'SCREEN' and f.settled_at > f.created_at + interval 1 minute)) and f.settled_at > ?
                 and not exists (select 1 from filed_issue l where l.project_id = f.project_id and l.title_key = f.title_key and l.created_at > f.created_at)))
          order by f.created_at desc, f.id limit ?
         """,
@@ -109,5 +127,8 @@ class FiledIssueRepository(
     companion object {
         // column의 길이.
         private const val MAX_REASON_LENGTH = 500
+
+        // MySQL이 check 제약에 걸렸을 때의 번호. Spring은 이것을 DataIntegrityViolationException으로 바꾸지 않는다.
+        private const val CHECK_VIOLATED = 3819
     }
 }
