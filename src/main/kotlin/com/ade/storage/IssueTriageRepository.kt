@@ -59,14 +59,14 @@ class IssueTriageRepository(
 
     // 닫혀서 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다.
     // 저장소에 권한이 없는 사람도 자기 이슈는 닫았다가 다시 열 수 있다. 그때마다 모델을 호출하고 담당자를 부르지 않게, 그런 이슈는 startedBefore보다 먼저 분류한 것만 다시 한다. 답을 받고 아직 분류하지 않은 것은 바로 한다.
-    fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>, startedBefore: Instant) {
+    fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>, startedBefore: Instant, now: Instant) {
         if (numbers.isEmpty()) return
         jdbcClient.sql(
             """
-            update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null
+            update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null, revived_at = :now
              where project_id = :project and issue_number in (:numbers) and status = 'CLOSED' and (trusted or answered or started_at is null or started_at < :startedBefore)
             """,
-        ).param("project", projectId.value).param("numbers", numbers).param("startedBefore", startedBefore.toDateTime()).update()
+        ).param("project", projectId.value).param("numbers", numbers).param("startedBefore", startedBefore.toDateTime()).param("now", now.toDateTime()).update()
     }
 
     // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다(끄면 since가 null이다). 마지막으로 분류한 지 오래된 것부터라, 이슈가 많은 프로젝트가 다른 프로젝트를 막지 않는다.
@@ -210,6 +210,7 @@ class IssueTriageRepository(
             finishedAt = row.instant("finished_at"),
             model = row.getString("model"),
             estimatedCostUsd = row.getBigDecimal("estimated_cost_usd"),
+            revivedAt = row.instant("revived_at"),
         )
     }
 

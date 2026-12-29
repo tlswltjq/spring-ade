@@ -20,7 +20,7 @@ class SelfStartJudge(
     // grade는 이슈의 등급이다. 사람이 붙인 등급이 있으면 그것이다.
     fun mayStart(repository: RepositoryRef, issue: OpenIssue, grade: MergeGrade): Boolean {
         if (grade.needsPerson || issue.assignees.isNotEmpty() || !issue.author.trusted) return false
-        if (issueFlowRepository.findPolicy(checkNotNull(repository.projectId)).mode != IssueFlowMode.AUTO) return false
+        if (!isOn(repository)) return false
         val filed: FiledIssue? = filedIssues.find(repository, issue.number)
         // ADE가 만든 이슈의 작업에서 또 발견한 것은 사람이 정한다.
         if (filed?.mayStartAlone == false) return false
@@ -31,6 +31,8 @@ class SelfStartJudge(
         val origin: IssueSource.Work = filed?.source as? IssueSource.Work ?: return isWriter(repository, issue.author)
         return issueTracker.findAuthor(repository, origin.number)?.let { isWriter(repository, it) } == true
     }
+
+    fun isOn(repository: RepositoryRef): Boolean = issueFlowRepository.findPolicy(checkNotNull(repository.projectId)).mode == IssueFlowMode.AUTO
 
     // author_association이 COLLABORATOR여도 읽기 권한만 있을 수 있다. ADE가 등록한 이슈는 묻지 않는다.
     private fun isWriter(repository: RepositoryRef, author: IssueAuthor): Boolean = author.isServer || (author.trusted && issueTracker.canWrite(repository, author.login))

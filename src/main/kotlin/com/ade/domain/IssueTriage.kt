@@ -59,9 +59,15 @@ class IssueTriage(
     val finishedAt: Instant? = null,
     val model: String? = null,
     val estimatedCostUsd: BigDecimal? = null,
+    // 닫혀서 넘어갔다가 다시 열려 분류하기로 한 때.
+    val revivedAt: Instant? = null,
 ) {
     // 사람이 확인하거나 답해야 진행할 수 있다.
     val needsPerson: Boolean get() = status == TriageStatus.FAILED || result?.decision?.needsPerson == true
+
+    // 닫힌 사이에 이슈의 내용이 바뀌었을 수 있어, 그 전에 정한 완료 조건은 뺀다.
+    fun dropStaleCriteria(asked: List<Inquiry>): List<Inquiry> =
+        asked.filterNot { TriageCommentWriter.asksCriteria(it) && it.answer != null && revivedAt?.isAfter(it.answer.answeredAt) == true }
 
     companion object {
         const val TURNED_OFF = "이슈 자동 처리를 꺼서 분류하지 않았습니다."

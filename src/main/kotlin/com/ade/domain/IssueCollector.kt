@@ -59,7 +59,7 @@ class IssueCollector(
             val planned: Set<Int> = goalRepository.findCreated(projectId, numbers).keys
             val unplanned: List<OpenIssue> = opened.filter { it.number !in planned && isNew(it, since) }
             // 분류하기 전이나 답을 기다리는 사이에 닫혔다가 다시 열렸다.
-            issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number }, startedBefore = now.minus(REVIVE_OUTSIDE_AFTER))
+            issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number }, startedBefore = now.minus(REVIVE_OUTSIDE_AFTER), now)
             // ADE가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 그동안은 ADE의 이름으로 등록됐지만 번호를 모르는 이슈를 접수하지 않는다. 멈춘 목표의 이슈도 GoalCleaner가 찾을 때까지 기다린다.
             val isPublishing: Boolean = goalRepository.isPublishing(projectId, endedSince = now.minus(GoalCleaner.GIVE_UP_AFTER)) || filedIssueRepository.isPublishing(projectId)
             // 목록을 읽은 뒤에 번호를 저장했을 수 있어 다시 읽는다.

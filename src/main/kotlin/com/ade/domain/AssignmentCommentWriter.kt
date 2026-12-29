@@ -49,7 +49,7 @@ class AssignmentCommentWriter {
         private const val RELABEL = "`ade` 라벨을 뗐다가 다시 붙여 주세요."
 
         const val NOT_SMALL = "ADE가 라벨을 붙인 뒤에 이슈의 등급이 T1, T2가 아닌 것으로 바뀌어 자동으로 시작하지 않습니다. 이 이슈를 ADE에 맡기려면 $RELABEL"
-        const val NO_CRITERIA = "ADE가 라벨을 붙인 뒤에 이슈의 등급이 T2로 바뀌었지만 완료 조건이 없어 자동으로 시작하지 않습니다. 완료 조건을 이슈에 적은 뒤 $RELABEL"
+        const val NO_CRITERIA = "ADE가 라벨을 붙인 뒤에 이슈의 등급이 T2로 바뀌었지만 완료 조건이 없어 자동으로 시작하지 않습니다. 완료 조건을 댓글로 적은 뒤 $RELABEL"
         const val NOT_WORK = "`ade` 라벨을 붙인 뒤에 남긴 질문까지 반영해 분류한 결과가 '작업 필요'가 아닙니다. 그래도 이 이슈를 ADE에 맡기려면 $RELABEL"
         const val NOT_CLASSIFIED = "`ade` 라벨을 붙인 뒤에 남긴 질문의 답변을 반영해 분류하지 못했습니다. 이 이슈를 ADE에 맡기려면 $RELABEL"
         const val ALREADY_DONE = "ADE가 라벨을 붙인 뒤에 다른 방법으로 맡긴 작업이 이미 끝나 자동으로 시작하지 않습니다. 이 이슈를 다시 맡기려면 $RELABEL"

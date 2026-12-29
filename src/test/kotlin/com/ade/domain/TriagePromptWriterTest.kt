@@ -39,7 +39,7 @@ class TriagePromptWriterTest {
         val asked = Inquiry(
             id = InquiryId(1), subject = InquirySubject.Triage(TriageId.next()), attemptId = null, repository = RepositoryRef("octo/x"), issueNumber = 1,
             content = TriageCommentWriter().question(TriageResult(IssueLabel.ENHANCEMENT, MergeGrade.T2, TriageDecision.NEEDS_CRITERIA, "이유", lacksCriteria = true, criteria = listOf("버튼이 있다."))),
-            status = InquiryStatus.ANSWERED, answer = InquiryAnswer("초안을 완료 조건으로 승인하고 작업을 시작합니다.", 1, "octo", Instant.EPOCH), askedAt = Instant.EPOCH, closedAt = Instant.EPOCH,
+            status = InquiryStatus.ANSWERED, answer = InquiryAnswer("초안을 완료 조건으로 승인합니다.", 1, "octo", Instant.EPOCH), askedAt = Instant.EPOCH, closedAt = Instant.EPOCH,
         )
         assertTrue(TriageCommentWriter.isApproval(asked))
         val prompt: String = writer.write(material("의도", listOf(asked)))

@@ -39,10 +39,12 @@ class TriageCommentWriter {
 
     // 승인한 완료 조건을 다시 적는다. 초안은 질문에, 승인은 답에 따로 있어, 작업할 agent와 리뷰어가 무엇이 정해졌는지 한곳에서 볼 수 없다.
     private fun describeCriteria(result: TriageResult, asked: List<Inquiry>): String {
-        val approval: Inquiry? = asked.lastOrNull { isApproval(it) }
+        val decided: Inquiry? = asked.lastOrNull { isApproval(it) } ?: asked.lastOrNull { asksCriteria(it) && it.answer != null }
+        val draft: String? = decided?.content?.background?.substringAfter(DRAFT_TITLE, missingDelimiterValue = "")?.ifEmpty { null }
         return when {
-            approval != null -> "완료 조건(${approval.id.label}에서 승인):\n\n${checkNotNull(approval.content.background).substringAfter(DRAFT_TITLE)}\n\n답변에 덧붙인 말이 있으면 그 말을 우선합니다.\n\n"
-            result.lacksCriteria && result.criteria.isNotEmpty() -> "이슈에 사람이 쓰거나 승인한 완료 조건이 없어 초안을 작성했습니다. 아직 승인받지 않은 내용입니다. 확인한 뒤 완료 조건을 이슈에 적어 주세요.\n\n${draftOf(result)}\n\n"
+            decided != null && isApproval(decided) -> "완료 조건(${decided.id.label}에서 승인):\n\n$draft\n\n답변에 덧붙인 말이 있으면 그 말을 우선합니다.\n\n"
+            decided != null && !result.lacksCriteria -> "완료 조건은 ${decided.id.label}의 답변에서 정한 대로 합니다." + (draft?.let { " 질문할 때의 초안은 다음과 같습니다. 답변과 다르면 답변을 우선합니다.\n\n$it" } ?: "") + "\n\n"
+            result.lacksCriteria && result.criteria.isNotEmpty() -> "이슈에 사람이 쓰거나 승인한 완료 조건이 없어 초안을 작성했습니다. 아직 승인받지 않은 내용이므로, 맞지 않으면 완료 조건을 댓글로 적어 주세요.\n\n${draftOf(result)}\n\n"
             else -> ""
         }
     }
@@ -66,8 +68,8 @@ class TriageCommentWriter {
     private fun criteriaQuestion(result: TriageResult): InquiryContent {
         val draft: String? = draftOf(result)
         return InquiryContent.of(
-            question = if (draft == null) "이슈의 완료 조건을 알려 주세요." else "아래의 완료 조건으로 작업을 시작할까요?",
-            background = "판단 이유: ${result.reason}\n\n이슈에 사람이 쓰거나 승인한 완료 조건이 없어 작업을 시작하지 않았습니다." + (draft?.let { " 초안에서 바꿀 내용이 있으면 답변에 적어 주세요.\n\n$it" } ?: " 무엇이 되면 끝난 것인지 적어 주세요."),
+            question = if (draft == null) WRITE_CRITERIA else CONFIRM_CRITERIA,
+            background = "판단 이유: ${result.reason}\n\n이슈에 사람이 쓰거나 승인한 완료 조건이 없어 작업을 시작하지 않았습니다. 완료 조건을 정하면 시작합니다." + (draft?.let { " 초안에서 바꿀 내용이 있으면 답변에 적어 주세요.\n\n$it" } ?: " 무엇이 되면 끝난 것인지 적어 주세요."),
             options = if (draft == null) emptyList() else listOf(APPROVE_CRITERIA),
             recommended = if (draft == null) null else 1,
         )
@@ -98,12 +100,16 @@ class TriageCommentWriter {
         // 분류하지 못한 이슈를 다시 분류하라는 답. 이슈의 내용을 정한 것은 아니다.
         const val RETRY = "다시 분류합니다."
 
-        // 완료 조건의 초안을 승인하는 답.
-        private const val APPROVE_CRITERIA = "초안을 완료 조건으로 승인하고 작업을 시작합니다."
+        // 완료 조건을 묻는 말과, 초안을 승인하는 답.
+        private const val WRITE_CRITERIA = "이슈의 완료 조건을 알려 주세요."
+        private const val CONFIRM_CRITERIA = "아래의 완료 조건으로 작업할까요?"
+        private const val APPROVE_CRITERIA = "초안을 완료 조건으로 승인합니다."
         private const val DRAFT_TITLE = "\n\n완료 조건 초안:\n\n"
 
+        fun asksCriteria(asked: Inquiry): Boolean = asked.content.question == WRITE_CRITERIA || asked.content.question == CONFIRM_CRITERIA
+
         // 완료 조건의 초안을 승인했는지. 고칠 말을 덧붙였어도 승인이다.
-        fun isApproval(asked: Inquiry): Boolean = asked.answer?.option == 1 && asked.content.options.first() == APPROVE_CRITERIA
+        fun isApproval(asked: Inquiry): Boolean = asksCriteria(asked) && asked.answer?.option == 1
 
         private const val REGARDLESS = " 저장소에 쓰기 권한이 있는 사람이 `ade` 라벨을 붙였으면 이 판단과 상관없이 작업을 시작합니다."
 

@@ -11,8 +11,8 @@ import tools.jackson.databind.json.JsonMapper
 class TriageAnswerReader(
     private val jsonMapper: JsonMapper,
 ) {
-    // known은 모델에 보여 준 다른 이슈의 번호다. checksCriteria면 완료 조건이 있는지도 물었다.
-    fun read(response: String?, known: Set<Int>, checksCriteria: Boolean = false): TriageResult {
+    // known은 모델에 보여 준 다른 이슈의 번호다. hasIntent면 저장소의 INTENT.md도 보여 주고 완료 조건이 있는지 물었다.
+    fun read(response: String?, known: Set<Int>, hasIntent: Boolean = false): TriageResult {
         val json: JsonNode = jsonMapper.findLastObject(response.orEmpty()) ?: reject("응답에 JSON 객체가 없습니다.")
         val kind: IssueLabel = IssueLabel.KINDS.find { it.name == text(json, "kind") } ?: reject("kind의 값이 올바르지 않습니다.")
         val grade: MergeGrade = MergeGrade.entries.find { it.name == text(json, "grade") } ?: reject("grade의 값이 올바르지 않습니다.")
@@ -21,20 +21,18 @@ class TriageAnswerReader(
         if (reason.isEmpty()) reject("reason이 비어 있습니다.")
         val duplicateOf: Int? = if (decision == TriageDecision.DUPLICATE) json.get("duplicateOf")?.takeIf { it.isInt }?.intValue() ?: reject("중복된 이슈의 번호가 없습니다.") else null
         if (duplicateOf != null && duplicateOf !in known) reject("목록에 없는 이슈를 중복이라고 했습니다.")
-        val result = TriageResult(kind, grade, decision, reason, duplicateOf, if (decision.needsPerson) lines(json, "options", InquiryContent.MAX_OPTIONS) else emptyList())
-        return if (checksCriteria) readCriteria(json, result) else result
+        val options: List<String> = if (decision.needsPerson) lines(json, "options", InquiryContent.MAX_OPTIONS) else emptyList()
+        val result = TriageResult(kind, grade, decision, reason, duplicateOf, options)
+        return if (hasIntent) compareWithIntent(json, result) else result
     }
 
-    // 완료 조건이 있어야 시작하는 것은 T2뿐이다. 다른 등급은 답이 없어도 다시 묻지 않고, 없는 것으로 적어 둔다. 사람이 등급을 바꿀 수 있다.
-    private fun readCriteria(json: JsonNode, result: TriageResult): TriageResult {
-        val hasCriteria: Boolean? = json.get("hasCriteria")?.takeIf { it.isBoolean }?.booleanValue()
-        val criteria: List<String> = lines(json, "criteria", MAX_CRITERIA)
-        if (result.decision == TriageDecision.WORK && result.grade == MergeGrade.T2) {
-            if (hasCriteria == null) reject("hasCriteria의 값이 올바르지 않습니다.")
-            if (!hasCriteria && criteria.isEmpty()) reject("완료 조건의 초안이 없습니다.")
-        }
-        return result.copy(lacksCriteria = hasCriteria != true, criteria = criteria)
-    }
+    // 완료 조건이 있는지 알 수 없으면 없는 것으로 본다. 답을 버리고 다시 묻지는 않는다. 완료 조건이 없어도 되는 이슈까지 분류하지 못한다.
+    private fun compareWithIntent(json: JsonNode, result: TriageResult): TriageResult = result.copy(
+        // 추천이 없으면 서버가 "이슈의 내용에 맞는 방향"을 추천한다. INTENT.md와 어긋나서 물었을 때는 맞지 않는다.
+        options = if (result.decision == TriageDecision.NEEDS_DECISION) result.options.ifEmpty { listOf(KEEP_INTENT) } else result.options,
+        lacksCriteria = json.get("hasCriteria")?.takeIf { it.isBoolean }?.booleanValue() != true,
+        criteria = lines(json, "criteria", MAX_CRITERIA),
+    )
 
     // 읽을 수 없는 것은 빼고 나머지를 쓴다.
     private fun lines(json: JsonNode, name: String, limit: Int): List<String> = json.get(name)?.takeIf { it.isArray }?.toList().orEmpty()
@@ -62,6 +60,7 @@ class TriageAnswerReader(
         // 선택지와 완료 조건 하나의 길이.
         const val MAX_LINE_LENGTH = 200
         const val MAX_CRITERIA = 5
+        private const val KEEP_INTENT = "INTENT.md와 어긋나지 않는 방향을 ADE가 골라 진행합니다."
 
         // 선택지와 완료 조건은 목록으로 보여 준다. 모델이 붙인 번호와, 목록 안에서 제목이나 code block이 되는 표시를 뺀다.
         private val LIST_MARKS = Regex("^(?:(?:\\d{1,2}[.)]|[-+]|#{1,6})\\s+)+")

@@ -66,14 +66,14 @@ class IssueTriager(
         val issue: Issue = issueReader.find(triage.repository, triage.issueNumber) ?: return null
         return TriageMaterial(
             triage.repository.name, issue, issueTracker.findReadme(triage.repository), opened.filter { it.number != issue.number }.take(MAX_LISTED), issueTracker.findRecentlyClosed(triage.repository),
-            inquiryRepository.findAll(InquirySubject.Triage(triage.id)).filter { it.answer != null },
+            triage.dropStaleCriteria(inquiryRepository.findAll(InquirySubject.Triage(triage.id))).filter { it.answer != null },
             issueTracker.findIntent(triage.repository),
             isWrittenByAgent = filedIssues.find(triage.repository, triage.issueNumber)?.source is IssueSource.Work,
         )
     }
 
     private fun read(claimed: ClaimedTriage, result: AgentResult, material: TriageMaterial, spending: TriageSpending): TriageOutcome = try {
-        val answer: TriageResult = triageAnswerReader.read(result.finalResponse, material.known, checksCriteria = material.intent != null)
+        val answer: TriageResult = triageAnswerReader.read(result.finalResponse, material.known, hasIntent = material.intent != null)
         TriageOutcome.Classified(criteriaChecker.check(claimed.triage, material, answer), spending)
     } catch (e: MalformedTriageException) {
         // 이슈에 숨은 지시를 따랐을 수도 있다. 응답은 로그에만 남긴다.
