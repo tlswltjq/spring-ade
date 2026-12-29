@@ -30,6 +30,7 @@ class MergeSender(
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
     private val replyRepository: ReplyRepository,
+    private val inquiryDesk: InquiryDesk,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -80,8 +81,8 @@ class MergeSender(
                     // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있다.
                     val isOpened: Boolean = taskRepository.lock(task.id)?.status?.let { it == TaskStatus.PR_OPENED || (task.kind == TaskKind.REVIEW && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
                     val isReady: Boolean = isOpened && projectGate.lockReady(repository) && (task.goalId == null || goalGate.lockStop(task.goalId) == null)
-                    val ready: Boolean = isReady && isAllowed(autoMergeRepository.findPolicy(projectId))
-                    if (ready) save(this, AutoMergeStatus.MERGING, "병합하고 있습니다.")
+                    val ready: Boolean = isReady && isAllowed(autoMergeRepository.findPolicy(projectId)) && closeQuestion(this)
+                    if (ready) save(this, AutoMergeStatus.MERGING, "병합하고 있습니다.", inquiryId = question?.id?.takeUnless { question.isOpen })
                     ready
                 },
             )
@@ -96,6 +97,14 @@ class MergeSender(
                 is MergeResult.Refused -> MergeObstacle.Hold("GitHub가 병합을 거절했습니다(${result.reason}).")
             }
         }
+    }
+
+    // 묻지 않고 병합하는데 앞에서 물은 것이 열려 있으면 거둔다. 두면 병합한 뒤에 온 답을 받아 병합한 것처럼 보인다. 그사이 답을 받았으면 false다. 병합하지 않고 다음에 그 답을 본다.
+    private fun closeQuestion(candidate: MergeCandidate): Boolean {
+        val open: Inquiry = candidate.question?.takeIf { it.isOpen } ?: return true
+        if (!inquiryDesk.isStillOpen(open)) return false
+        inquiryDesk.withdraw(open.subject)
+        return true
     }
 
     // PR이 병합된 것은 다음에 PR을 읽을 때 저장한다(PullRequestTracker). 이 작업을 기다리던 작업은 그때 시작한다.

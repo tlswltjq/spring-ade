@@ -334,6 +334,43 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("규칙이 잠시 달라 물은 것을 두고 묻지 않고 병합하면 그 질문을 거둔다. 병합을 시키기 바로 전에 답했으면 병합하지 않고 그 답을 따른다")
+    fun closesUnneededQuestion() {
+        val project: Project = turnOn()
+        val task: TaskId = openWithUnneededQuestion(project)
+        trackPullRequests.execute()
+        assertEquals("MERGED null", state(task))
+        assertEquals("WITHDRAWN", rows("select status from inquiry").single())
+        assertNull(getTask.execute(task, viewer).autoMerge?.inquiryId)
+
+        clean()
+        val again: Project = turnOn()
+        val other: TaskId = openWithUnneededQuestion(again)
+        val asked: InquiryId = question()
+        pullRequests.behind = {
+            pullRequests.behind = { 0 }
+            answerInquiry.execute(asked, InquiryChoice.Option(2), viewer)
+            0
+        }
+        track(2)
+        assertTrue(state(other).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(other))
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+    }
+
+    // 병합해도 된다고 알린 뒤 규칙을 조여 물었다가 되돌린다. 다음에 볼 때 묻지 않고 병합한다.
+    private fun openWithUnneededQuestion(project: Project): TaskId {
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        val task: TaskId = open(12)
+        track(0)
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = policy.protectedPaths + "src"))
+        track(0)
+        assertEquals("HELD", state(task).substringBefore(' '), state(task))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = policy.protectedPaths))
+        assertEquals("OPEN", rows("select status from inquiry").single())
+        return task
+    }
+
+    @Test
     @DisplayName("병합한 뒤 기준 branch의 CI가 실패하면 되돌리는 PR을 열고, 밖에서 연 PR은 판정만 한다. 열린 질문도 거둔다. 다시 고르면 이어 간다")
     fun haltsAfterFailure() {
         val project: Project = turnOn()
