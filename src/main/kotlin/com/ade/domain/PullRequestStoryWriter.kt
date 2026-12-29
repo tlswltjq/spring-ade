@@ -29,30 +29,34 @@ class PullRequestStoryWriter(
         return PullRequestStory(text, hasIssue)
     }
 
-    // PR의 제목과 설명에 적힌 번호. issue가 null이면 저장소에서 찾지 못한 것이다.
-    private class Reference(val number: Int, val issue: Issue?) {
-        // 리뷰의 기준으로 삼을 이슈다. PR과, 권한이 없는 사람이 쓴 것은 아니다.
-        val isIssue: Boolean = issue != null && issue.author.trusted && !issue.isPullRequest
+    // PR의 제목과 설명에 적힌 번호. issue가 null이면 저장소에서 찾지 못한 것이다. declared는 PR이 그 이슈를 맡았다고 적었는지다(Closes, Part of, Refs).
+    private class Reference(val number: Int, val issue: Issue?, val declared: Boolean) {
+        // 리뷰의 기준으로 삼을 이슈다. PR과, 권한이 없는 사람이 쓴 것, 번호를 언급만 한 것은 아니다. 참고로 적은 이슈의 완료 조건을 이 PR에 요구하지 않게 한다.
+        val isIssue: Boolean = declared && issue != null && issue.author.trusted && !issue.isPullRequest
     }
 
-    // 이슈를 앞에 둔다. 다른 PR이나 없는 번호를 많이 적어도 이슈가 빠지지 않게, 이슈를 다 찾을 때까지 MAX_LOOKUPS개를 읽는다.
+    // 이슈를 앞에 둔다. 다른 PR이나 없는 번호를 많이 적어도 이슈가 빠지지 않게, 이슈를 다 찾을 때까지 MAX_LOOKUPS개를 읽는다. 언급만 한 번호는 맡았다고 적은 번호 뒤에 오고, 보여 줄 만큼만 읽는다.
     private fun findReferences(task: Task, pullRequest: PullRequestSnapshot, number: Int): List<Reference> {
         val found: MutableList<Reference> = mutableListOf()
-        for (candidate in findNumbers(task, pullRequest, number).take(MAX_LOOKUPS)) {
-            found += Reference(candidate, issueReader.find(task.repository, candidate))
+        for ((candidate: Int, declared: Boolean) in findNumbers(task, pullRequest, number).take(MAX_LOOKUPS)) {
+            if (!declared && found.count { !it.isIssue } >= MAX_ISSUES) break
+            found += Reference(candidate, issueReader.find(task.repository, candidate), declared)
             if (found.count { it.isIssue } == MAX_ISSUES) break
         }
         val (issues: List<Reference>, others: List<Reference>) = found.partition { it.isIssue }
         return issues + others.take(MAX_ISSUES)
     }
 
-    // 닫는다고 적은 것, 일부라고 적은 것, 나머지의 차례다. 이 저장소의 이름이나 주소와 함께 적은 것도 든다. 같은 번호를 쓰는 다른 저장소의 것(owner/name#12)은 들지 않는다.
-    private fun findNumbers(task: Task, pullRequest: PullRequestSnapshot, number: Int): List<Int> {
+    // 닫는다고 적은 것, 일부라고 적은 것, 나머지의 차례다. 앞의 둘만 PR이 맡았다고 적은 것이고(true), 나머지는 언급만 한 것이다. 둘 다로 적은 번호는 맡은 것이다.
+    // 이 저장소의 이름이나 주소와 함께 적은 것도 든다. 같은 번호를 쓰는 다른 저장소의 것(owner/name#12)은 들지 않는다.
+    private fun findNumbers(task: Task, pullRequest: PullRequestSnapshot, number: Int): List<Pair<Int, Boolean>> {
         val repo: String = Regex.escape(task.repo)
         val own = Regex("""(?<![\w./-])(?:https?://(?:www\.)?github\.com/$repo/(?:issues|pull)/|$repo#|GH-)(?=\d)""", RegexOption.IGNORE_CASE)
         // 제목과 설명을 따로 읽는다. 이어 붙여 읽으면, code block을 여는 표시로 시작하는 제목이 설명 전체를 code로 만들어 거기에 적은 이슈를 찾지 못한다.
         val text: String = listOf(pullRequest.title.onOneLine().trim(), pullRequest.body.visibleText()).joinToString("\n\n") { it.withoutCode() }.replace(own, "#")
-        return sequenceOf(CLOSING, PART, REFERENCE).flatMap { it.findAll(text) }.mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it != number }.distinct().toList()
+        return sequenceOf(CLOSING to true, PART to true, REFERENCE to false)
+            .flatMap { (pattern: Regex, declared: Boolean) -> pattern.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.map { it to declared } }
+            .filter { it.first != number }.distinctBy { it.first }.toList()
     }
 
     // 글을 감싼다. 그대로 두면 거기에 적은 제목이 서버가 쓴 절이나 표시처럼 보인다.
@@ -61,6 +65,7 @@ class PullRequestStoryWriter(
             issue == null -> "# 설명에 적힌 #$number\n\n저장소에서 찾지 못했다."
             !issue.author.trusted -> "# 설명에 적힌 #$number\n\n저장소에 권한이 없는 사람이 써서 넣지 않았다."
             issue.isPullRequest -> "# 설명에 적힌 #$number(다른 PR)\n\n이슈가 아니라 PR이다. 무엇을 하려는지 아는 데만 쓴다.\n\n${fenced(shorten(issue.trustedText().trim(), MAX_ISSUE_LENGTH))}"
+            !declared -> "# 설명에 언급된 이슈 #$number\n\n$MENTIONED\n\n${fenced(shorten(issue.trustedText().trim(), MAX_ISSUE_LENGTH))}"
             else -> "# 설명에 적힌 이슈 #$number\n\n${fenced(shorten(issue.trustedText().trim(), MAX_ISSUE_LENGTH))}"
         }
     }
@@ -95,6 +100,9 @@ class PullRequestStoryWriter(
         // 사람이 정할 것을 정할 수 있는 사람의 댓글에 붙이는 표시.
         const val DECISIVE = "결정 권한 있음"
 
+        // 번호를 언급만 한 이슈에 붙이는 말.
+        const val MENTIONED = "PR이 맡았다고 적은 이슈가 아니라 언급만 한 이슈다(`Closes #번호`, `Part of #번호`, `Refs #번호`로 적지 않았다). 무엇을 하려는지 아는 데만 쓴다. 여기에 적힌 것을 이 PR이 해야 한다고 보지 않고, 리뷰의 기준으로 삼지 않는다."
+
         private const val MAX_ISSUES = 3
         private const val MAX_LOOKUPS = 10
         private const val MAX_BODY_LENGTH = 20_000
@@ -103,10 +111,10 @@ class PullRequestStoryWriter(
         private const val MAX_REMARK_LENGTH = 4_000
 
         private val CLOSING = Regex("""\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d{1,9})\b""", RegexOption.IGNORE_CASE)
-        private val PART = Regex("""\bpart\s+of:?\s+#(\d{1,9})\b""", RegexOption.IGNORE_CASE)
+        private val PART = Regex("""\b(?:part\s+of|refs?):?\s+#(\d{1,9})\b""", RegexOption.IGNORE_CASE)
         private val REFERENCE = Regex("""(?<![\w/&])#(\d{1,9})\b""")
     }
 }
 
-// hasIssue는 PR의 제목이나 설명에 적힌 이슈가 text에 있는지다. 찾지 못했거나, 권한이 없는 사람이 썼거나, 이슈가 아니라 PR이면 없는 것이다.
+// hasIssue는 PR이 제목이나 설명에서 맡았다고 적은 이슈(Closes, Part of, Refs)가 text에 있는지다. 찾지 못했거나, 권한이 없는 사람이 썼거나, 이슈가 아니라 PR이거나, 번호를 언급만 했으면 없는 것이다.
 class PullRequestStory(val text: String, val hasIssue: Boolean)
