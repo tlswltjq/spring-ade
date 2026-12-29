@@ -475,6 +475,37 @@ class MergeOutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("변경이 달라져 처음부터 다시 리뷰하기 시작하는 사이에 승인하면, 그 승인으로 병합하지 않는다")
+    fun ignoresApprovalOfEarlierChange() {
+        val task: TaskId = openWithPendingQuestion()
+        val project: Project = checkNotNull(project)
+        val rules: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        val asked: InquiryId = question()
+        // 기준 브랜치를 합친 커밋이라 같은 변경으로 보았는데, 기준 브랜치가 바뀌어 더는 그렇지 않다.
+        saveAutoMerge.execute(viewer, project.id, rules.copy(protectedPaths = rules.protectedPaths + "src"))
+        baseMerges.merged += commit(12, 2)
+        push(12, 2)
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '), state(task))
+        baseMerges.merged.clear()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = rules.protectedPaths))
+        val files: (Int) -> List<ChangedFile> = pullRequests.files
+        pullRequests.files = { number ->
+            pullRequests.files = files
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            files(number)
+        }
+        trackPullRequests.execute()
+        assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = rules.protectedPaths + "src"))
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '), state(task))
+        assertEquals(0, pullRequests.merged.size)
+        assertEquals(listOf("ANSWERED", "OPEN"), rows("select status from inquiry order by id"))
+    }
+
+    @Test
     @DisplayName("승인 요청을 취소하는 순간에 외부 PR 처리 방식을 바꿔도 설정이 저장된다")
     fun savesPolicyWhileWithdrawing() {
         val task: TaskId = openWithPendingQuestion()
