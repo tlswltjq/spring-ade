@@ -21,7 +21,7 @@ val Turn.who: String?
             Mover.PERSON -> "내 차례"
             Mover.ADE -> "ADE 차례"
             Mover.AUTHOR -> "올린 쪽 차례"
-            Mover.PRIOR -> "앞 작업 차례"
+            Mover.PRIOR -> "선행 작업 차례"
             Mover.PROJECT -> "프로젝트 멈춤"
             Mover.NONE -> null
         }
@@ -42,9 +42,9 @@ fun askOf(summary: TaskSummary): String = when (summary.turn.turn) {
     Turn.AGENT -> if (summary.missingAgent?.isAnalyst == true) "기본 에이전트를 바꾸거나 작업을 취소해 주세요" else "맡을 에이전트를 등록하거나 작업을 취소해 주세요"
     Turn.CONFLICT -> "충돌을 어떻게 풀지 정해 주세요"
     Turn.CI -> "PR의 CI를 확인해 주세요"
-    Turn.BASE -> "기준 브랜치의 CI를 고쳐 주세요"
+    Turn.BASE -> "기준 브랜치의 CI 문제를 해결해 주세요"
     Turn.BROKEN -> "병합한 뒤 실패한 CI를 고쳐 주세요"
-    Turn.HELD -> if (summary.task.kind == TaskKind.REVIEW) "밖에서 연 PR을 어떻게 할지 정해 주세요" else "자동 병합이 넘긴 PR을 확인해 주세요"
+    Turn.HELD -> if (summary.task.kind == TaskKind.REVIEW) "외부 PR의 처리 방법을 결정해 주세요" else "자동 병합되지 않은 PR을 확인해 주세요"
     Turn.UNREAD -> "GitHub에서 읽지 못한 PR을 확인해 주세요"
     else -> "PR을 검토하고 병합해 주세요"
 }
@@ -80,14 +80,14 @@ fun blockingOf(count: Int): String? = if (count == 0) null else "이 작업 때�
 // 사람의 차례가 아닌 작업이 무엇을 기다리는지 한 줄로. 하고 있는 일이면 없다.
 fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     Turn.QUEUE -> "순서가 되면 시작합니다"
-    Turn.AFTER -> namesOf(summary).let { "앞 작업(${it.joinToString()})이 ${if (it.size > 1) "모두 " else ""}끝나면 시작합니다" }
+    Turn.AFTER -> namesOf(summary).let { "선행 작업(${it.joinToString()})이 ${if (it.size > 1) "모두 " else ""}끝나면 시작합니다" }
     Turn.STUCK -> summary.blockers.filter { it.isStopped }.ifEmpty { null }?.let { "${it.joinToString(". ") { blocker -> stopReasonOf(blocker) }}. 그대로 두면 시작하지 않습니다." }
     Turn.LIMIT -> "목표가 이어 가면 다시 합니다"
     Turn.PAUSED -> "프로젝트가 멈춰 있어 기다립니다"
     Turn.CHECK -> "CI가 끝나기를 기다립니다"
     Turn.MERGE -> "ADE가 병합합니다"
     Turn.AUTHOR -> "PR을 올린 쪽이 고치기를 기다립니다"
-    Turn.GOAL -> "목표가 다시 시키거나 화면에서 묻습니다"
+    Turn.GOAL -> "목표에서 다시 진행하거나 화면에서 확인을 요청합니다"
     else -> null
 }
 
@@ -129,7 +129,7 @@ fun badgeOf(turn: Turn): Badge? = when (turn) {
         Mover.PERSON -> Badge("내 차례", "warning")
         Mover.ADE -> Badge("ADE가 하고 있어 할 일이 없습니다", "running")
         Mover.AUTHOR -> Badge("PR을 올린 쪽을 기다리는 중", "plain")
-        Mover.PRIOR -> Badge("앞 작업을 기다리는 중", "plain")
+        Mover.PRIOR -> Badge("선행 작업을 기다리는 중", "plain")
         Mover.PROJECT -> Badge("프로젝트가 멈춰 있음", "plain")
         Mover.NONE -> null
     }

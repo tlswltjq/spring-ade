@@ -35,7 +35,7 @@ class OutsideDecisionTest(
         track()
         post("/ade ${question().label} 2 보안 검토가 끝날 때까지")
         track(2)
-        assertEquals("RETURNED ${me}가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 보고, 병합할지 또 묻습니다.", state(task))
+        assertEquals("RETURNED ${me}가 병합하지 않기로 결정했습니다. 새 커밋을 push하면 다시 리뷰하고 병합 여부를 새로 확인합니다.", state(task))
         pass()
         post("/ade 지적이 틀렸습니다", login = AUTHOR, association = "NONE", id = 50)
         post("/ade 다시 봐 주세요", login = "colleague", association = "COLLABORATOR", id = 99)
@@ -46,7 +46,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("보안 검토가 끝날 때까지" in prompts.last().substringBefore("# PR #12"), prompts.last())
         track(2)
-        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("이전에 ${viewer.login}가 병합하지 않기로 결정한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -64,7 +64,7 @@ class OutsideDecisionTest(
         runReview()
         assertTrue("병합하지 않는다" in prompts.last(), prompts.last())
         track(2)
-        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("이전에 ${viewer.login}가 병합하지 않기로 결정한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -85,13 +85,13 @@ class OutsideDecisionTest(
         }
         assertEquals("5 []", "${agentRunner.ran.size} ${pullRequests.merged}")
         assertEquals(asked, question())
-        assertEquals(1, comments.written.count { "답이 필요하다" in it })
+        assertEquals(1, comments.written.count { "답변이 필요합니다" in it })
         assertEquals("HELD", state(task).substringBefore(' '))
 
         // 마지막에 시킨 것은 다시 리뷰할 수 없어 아무도 읽지 않았다. 한 번만 더 묻는다.
         answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
         track(2)
-        assertTrue("새 의견이 또 달렸습니다" in state(task), state(task))
+        assertTrue("새로운 의견이 추가로 등록됐습니다" in state(task), state(task))
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
         assertEquals("MERGED null", state(task))
@@ -110,7 +110,7 @@ class OutsideDecisionTest(
         review("src/Name.kt:3 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
         runNextTask.execute()
         track(2)
-        assertEquals("RETURNED 고칠 것이 있다고 판정했습니다. PR을 올린 쪽이 고쳐 push하면 다시 봅니다.", state(task))
+        assertEquals("RETURNED 수정이 필요하다고 판정했습니다. PR 작성자가 수정한 커밋을 push하면 다시 리뷰합니다.", state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -224,7 +224,7 @@ class OutsideDecisionTest(
         track()
         ciRuns.status = { CiStatus.PASSED }
         track(2)
-        assertEquals("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다. 답은 하나만 받으므로 다시 묻습니다. ${me}가 앞에서 쓴 답(잠깐 멈춰 주세요. 배포 중입니다.)을 받지 못했습니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
+        assertEquals("HELD ${me}가 ${asked.label}에 기존 답변과 다른 답변을 작성했습니다. 답변은 하나만 반영하므로 다시 확인을 요청합니다. ${me}가 이전에 작성한 답변(잠깐 멈춰 주세요. 배포 중입니다.)은 반영되지 않았습니다. 최종 결정권자(`$me`)에게 PR에서 병합 승인을 요청했습니다.", state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         post("/ade ${question().label} 1")
         track(2)
@@ -245,16 +245,16 @@ class OutsideDecisionTest(
             track()
             return comments.written.last()
         }
-        assertTrue("질문의 답으로 받지 않았다. 여기에서 답을 기다리는 질문은 ${asked.label}이다." in replyTo("/ade 병합해 주세요"), comments.written.last())
-        assertTrue("그 번호의 질문이 여기에 없다. 여기에서 답을 기다리는 질문은 ${asked.label}이다." in replyTo("/ade Q99999 1"), comments.written.last())
-        assertTrue("이 저장소에 권한이 없어 답을 받지 않는다." in replyTo("/ade ${asked.label} 1", association = "CONTRIBUTOR"), comments.written.last())
+        assertTrue("질문에 대한 답변으로 처리하지 않았습니다. 현재 답변을 기다리는 질문은 ${asked.label}입니다." in replyTo("/ade 병합해 주세요"), comments.written.last())
+        assertTrue("해당 번호의 질문이 여기에 없습니다. 현재 답변을 기다리는 질문은 ${asked.label}입니다." in replyTo("/ade Q99999 1"), comments.written.last())
+        assertTrue("이 저장소에 권한이 없어 답변을 반영할 수 없습니다." in replyTo("/ade ${asked.label} 1", association = "CONTRIBUTOR"), comments.written.last())
         assertEquals("OPEN 1", "${rows("select status from inquiry").single()} ${agentRunner.ran.size}")
 
         // 거둔 질문에 답하면 지금의 질문을 알린다.
         push(12, 2)
         runReview()
         track()
-        assertTrue("더는 답이 필요 없다.\n\n여기에서 답을 기다리는 질문은 ${question().label}이다." in replyTo("/ade ${asked.label} 1"), comments.written.last())
+        assertTrue("답변하지 않으셔도 됩니다.\n\n현재 답변을 기다리는 질문은 ${question().label}입니다." in replyTo("/ade ${asked.label} 1"), comments.written.last())
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -271,7 +271,7 @@ class OutsideDecisionTest(
         val asked: InquiryId = question()
         answerInquiry.execute(asked, InquiryChoice.Option(1, "직접 다 읽어 봤습니다"), viewer)
         track(2)
-        assertTrue("${asked.label}의 답을 받았지만 다시 리뷰하지 못했습니다. 지금은 글로 답해도 이어 갈 수 없으니 1번이나 2번으로 답해 주세요." in state(taskOf(12)), state(taskOf(12)))
+        assertTrue("${asked.label}의 답변을 받았지만 다시 리뷰하지 못했습니다. 현재는 의견을 직접 작성해도 진행할 수 없으므로 1번이나 2번을 선택해 주세요." in state(taskOf(12)), state(taskOf(12)))
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
         assertEquals("MERGED null", state(taskOf(12)))
@@ -297,7 +297,7 @@ class OutsideDecisionTest(
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(2), viewer)
         track()
-        assertTrue(state(task).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다."), state(task))
+        assertTrue(state(task).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다."), state(task))
     }
 
     @Test
@@ -327,7 +327,7 @@ class OutsideDecisionTest(
         pullRequests.files = { listOf("services/payment/Pay.kt", "src/3.kt").map { ChangedFile(it, null, removed = false, lines = 1, patch = "+a") } }
         val task: TaskId = open(12)
         track()
-        assertTrue("사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt`" in comments.written.last(), comments.written.last())
+        assertTrue("보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`" in comments.written.last(), comments.written.last())
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 200))
         track(2)
         assertEquals(1, rows("select id from inquiry").size)
@@ -335,7 +335,7 @@ class OutsideDecisionTest(
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = listOf("src/3.kt")))
         track(2)
         assertEquals(listOf("WITHDRAWN", "OPEN"), rows("select status from inquiry order by id"))
-        assertTrue("사람이 보기로 한 파일을 바꿨습니다: `src/3.kt`" in comments.written.last(), comments.written.last())
+        assertTrue("보호 경로의 파일을 변경했습니다: `src/3.kt`" in comments.written.last(), comments.written.last())
         assertTrue("`src/3.kt`" in state(task), state(task))
     }
 

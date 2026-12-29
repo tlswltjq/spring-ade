@@ -120,7 +120,7 @@ class CompareConflictsTest(
         comparisons.commits = { asked++; throw GitHubUnavailableException("502") }
         compareConflicts.execute()
         assertEquals(1, asked)
-        assertEquals("GitHub에 닿지 않아 두 브랜치를 읽지 못했습니다. 1분마다 다시 봅니다.", find(1)?.failure)
+        assertEquals("GitHub에 연결하지 못해 두 브랜치를 읽지 못했습니다. 1분마다 다시 시도합니다.", find(1)?.failure)
 
         comparisons.reset()
         compareConflicts.execute()

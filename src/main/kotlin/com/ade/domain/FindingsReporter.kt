@@ -19,7 +19,7 @@ class FindingsReporter(
         val review: TaskFix? = taskFixReader.findAll(task.id).findOpenFindings()
         when {
             review == null || review.report != obstacle.detail -> append(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail))
-            isTold(review) -> replyRepository.append(Reply.of(task.repository, number, "${pullRequestWriter.mergeHeld(obstacle.reason, null)} 지적한 글은 앞의 댓글에 있다.", Instant.now(clock)))
+            isTold(review) -> replyRepository.append(Reply.of(task.repository, number, "${pullRequestWriter.mergeHeld(obstacle.reason, null)} 지적 내용은 이전 댓글에서 확인할 수 있습니다.", Instant.now(clock)))
             else -> replyRepository.append(create(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail), review))
         }
     }

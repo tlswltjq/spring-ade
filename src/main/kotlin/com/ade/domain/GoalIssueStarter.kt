@@ -33,7 +33,7 @@ class GoalIssueStarter(
         val instruction: String = instructionOf(issue, comment)
         if (instruction.isEmpty()) return EMPTY
         val excess: Int = instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH
-        if (excess > 0) return "제목과 본문, 직접 쓴 댓글을 더해 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. ${excess}자를 줄인 뒤에 `/ade 목표`라고 새로 쓴다."
+        if (excess > 0) return "제목과 본문, 직접 작성한 댓글을 합쳐 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 접수할 수 있습니다. ${excess}자를 줄인 뒤 `/ade 목표`라고 새로 작성해 주세요."
         goalStarter.start(viewer, project, repository, instruction, issueNumber = issue.number, before = { requireFree(repository.ref, issue.number) }, after = after)
         return null
     }
@@ -58,10 +58,10 @@ class GoalIssueStarter(
 
     companion object {
         private const val ZERO_WIDTH_SPACE = '\u200B'
-        private const val PART = "ADE가 목표를 나누어 만든 이슈라 따로 목표로 하지 않는다. 고칠 것이 있으면 이 이슈에 `/ade ` 뒤에 적어 작업으로 시키거나, 목표의 이슈에서 지시를 바꾼다."
-        private const val UNKNOWN_PERSON = "누구의 목표인지 알 수 없다. ADE의 화면에 한 번 로그인한 뒤에 새로 쓴다."
-        private const val EMPTY = "이슈가 비어 있어 무엇을 할지 알 수 없다. 이슈를 적고 `/ade 목표`라고 새로 쓴다."
-        private const val NOT_FOUND = "이슈를 읽지 못했다. 지웠거나 다른 저장소로 옮겼는지 확인한다."
-        private const val NOT_OWN = "목표는 사람이 다시 읽지 않고 병합까지 하므로, 운영자가 직접 쓴 이슈만 받는다. 내용을 확인하고 새 이슈로 적은 뒤에 거기에 `/ade 목표`라고 쓴다."
+        private const val PART = "ADE가 목표를 나누어 생성한 이슈이므로 별도의 목표로 시작할 수 없습니다. 수정할 내용이 있으면 이 이슈에 `/ade ` 뒤에 적어 작업으로 요청하거나, 목표 이슈에서 지시를 변경해 주세요."
+        private const val UNKNOWN_PERSON = "목표를 요청한 사용자를 확인할 수 없습니다. ADE 화면에 한 번 로그인한 뒤 새로 작성해 주세요."
+        private const val EMPTY = "이슈의 내용이 비어 있어 진행할 작업을 확인할 수 없습니다. 이슈 내용을 작성하고 `/ade 목표`라고 새로 작성해 주세요."
+        private const val NOT_FOUND = "이슈를 찾지 못했습니다. 삭제됐거나 다른 저장소로 이동했는지 확인해 주세요."
+        private const val NOT_OWN = "목표는 추가 확인 없이 병합까지 진행하므로 운영자가 직접 작성한 이슈만 접수합니다. 내용을 확인해 새 이슈로 작성한 뒤 그 이슈에 `/ade 목표`라고 작성해 주세요."
     }
 }

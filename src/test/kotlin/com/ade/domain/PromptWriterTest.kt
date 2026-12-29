@@ -188,7 +188,7 @@ class PromptWriterTest {
         // "아래의 일"이 배경인 이슈가 아니라 시킨 일이어야 한다.
         val fix = TaskFix(TaskId("tsk_1"), 1, "c1", FixCause.CiFailure("build", "로그"), Instant.EPOCH, result = null, finishedAt = null)
         val headings: List<String> = promptWriter.write(task(), fix, CheckFailure("실패")).lines().filter { it.startsWith("# ") }
-        assertEquals(listOf("# 스스로 정할 수 없을 때", "# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
+        assertEquals(listOf("# 글쓰기 기준", "# 스스로 정할 수 없을 때", "# 먼저 볼 것: 지난번에 통과하지 못한 검증", "# 할 일: 실패한 CI 고치기", "# 배경: 이 PR이 맡은 이슈 #12"), headings)
     }
 
     @Test

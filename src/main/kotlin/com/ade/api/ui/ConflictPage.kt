@@ -161,9 +161,9 @@ class ConflictPage(
         // 실제로 맡긴 기록만 말한다. 이슈를 맡은 첫 일은 충돌을 풀어 본 것이 아니다.
         private fun attemptOf(detail: ConflictDetail): String {
             val last: TaskFix? = detail.fixes.lastOrNull { it.cause is FixCause.Conflict || it.cause is FixCause.ReviewRequest }
-            val label: String = if (last?.cause is FixCause.Conflict) "충돌 풀기" else "댓글로 시킨 것"
+            val label: String = if (last?.cause is FixCause.Conflict) "충돌 해결" else "댓글로 요청한 작업"
             return when {
-                last == null && detail.task.goalId != null -> "아직 충돌을 풀어 보지 않았습니다. 목표의 PR이라 ADE가 스스로 풀기 시작합니다. 시작하지 않으면 아래에서 정해 주세요."
+                last == null && detail.task.goalId != null -> "아직 충돌 해결을 시도하지 않았습니다. 목표의 PR이라 ADE가 자동으로 해결을 시작합니다. 시작하지 않으면 아래에서 결정해 주세요."
                 last == null -> "아직 ADE에 해결을 맡기지 않았습니다."
                 last.number == detail.task.fixNumber && detail.task.status == TaskStatus.FAILED -> "ADE가 마지막으로 한 일(${label})이 실패했습니다: ${detail.task.failureReason.orEmpty().lineSequence().first()}"
                 last.number == detail.task.fixNumber && detail.task.status == TaskStatus.CANCELED -> "ADE가 마지막으로 한 일(${label})은 도중에 취소됐습니다."
@@ -202,7 +202,7 @@ class ConflictPage(
                     "ask", "ADE에 맡기기", recommended = false,
                     listOfNotNull(
                         "ADE가 양쪽을 합쳐 PR에 커밋을 더합니다. PR의 커밋이 바뀌고 모델을 쓰는 비용이 듭니다.",
-                        if (detail.hold == null) "초안을 복사해 지킬 것을 고친 뒤 PR에 댓글로 쓰면 시작합니다. 이 화면은 아무것도 보내지 않습니다." else "프로젝트가 일을 맡지 않는 동안에는 댓글을 써도 시작하지 않습니다.",
+                        if (detail.hold == null) "초안을 복사해 필요한 내용을 수정한 뒤 PR에 댓글로 작성하면 시작합니다. 이 화면에서는 댓글이 등록되지 않습니다." else "프로젝트가 일을 맡지 않는 동안에는 댓글을 써도 시작하지 않습니다.",
                     ),
                     draft = ConflictDraft.of(changes, base),
                 ),
@@ -223,7 +223,7 @@ class ConflictPage(
                 file.hidden != null || file.omittedRegions > 0 -> "PR의 변경"
                 lines > 0 && file.patch != null -> "충돌한 곳에서 PR에만 있는 줄 ${lines}개와 그 밖의 변경"
                 lines > 0 -> "PR에만 있는 줄 ${lines}개"
-                file.patch != null -> "충돌한 곳 밖에서 PR이 고친 것"
+                file.patch != null -> "충돌하지 않은 부분에서 PR이 변경한 내용"
                 file.renamedBy == ConflictSide.PULL_REQUEST || file.modeChanged -> null
                 else -> "PR이 지우거나 순서를 바꾼 줄"
             }.let { listOfNotNull(it, "바꾼 이름(전의 이름 ${file.previousPath})".takeIf { file.renamedBy == ConflictSide.PULL_REQUEST && file.kind != ConflictKind.DELETED_IN_BASE }, "실행 권한".takeIf { file.modeChanged }) }.joinToString()

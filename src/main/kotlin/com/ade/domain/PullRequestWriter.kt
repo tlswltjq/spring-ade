@@ -26,60 +26,60 @@ class PullRequestWriter {
     fun fixMessage(history: TaskHistory, fix: TaskFix, merged: Boolean): String {
         val response: String = quote(history.attempts.last().finalResponse)
         val subject: String = when (fix.cause) {
-            is FixCause.CiFailure -> "CI 실패를 고친다"
-            is FixCause.ReviewRequest -> "댓글로 시킨 것을 고친다"
+            is FixCause.CiFailure -> "CI 실패 수정"
+            is FixCause.ReviewRequest -> "댓글 요청 사항 반영"
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
-            is FixCause.Findings -> "리뷰에서 지적받은 것을 고친다"
-            is FixCause.Conflict -> "충돌을 푼다"
+            is FixCause.Findings -> "리뷰 지적 사항 수정"
+            is FixCause.Conflict -> "충돌 해결"
         }
-        val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch})를 합치고 " else ""
+        val merge: String = if (merged) "기준 브랜치(${history.task.baseBranch}) 병합 및 " else ""
         return "$merge$subject (이슈 #${history.task.issueNumber})\n\n" + response.take(MAX_COMMIT_RESPONSE_LENGTH).dropLastWhile { it.isHighSurrogate() }
     }
 
     // 고치기가 끝난 뒤 PR에 다는 댓글.
     fun fixReport(fix: TaskFix, result: FixResult, response: String?): String {
-        val changed: String = if (result == FixResult.PUSHED) "고쳐서 커밋을 하나 더했다" else "보았고, 파일은 고치지 않았다"
-        return "${describe(fix)} $changed.\n\n${quote(response)}"
+        val changed: String = if (result == FixResult.PUSHED) "${verbOf(fix)}하고 커밋을 추가했습니다." else "확인했습니다. 코드는 변경하지 않았습니다."
+        return "${describe(fix)} $changed\n\n${quote(response)}"
     }
 
     fun fixFailure(fix: TaskFix, reason: String?): String =
-        "${describe(fix)} 고치지 못했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다.\n\n${fenced(reason ?: "이유를 알 수 없다")}"
+        "${describe(fix)} ${verbOf(fix)}하지 못했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요.\n\n${fenced(reason ?: UNKNOWN)}"
 
-    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} 취소했다. PR은 그대로다. 다시 시키려면 `/ade`로 시작하는 댓글을 단다."
+    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
 
     // 서버가 병합하지 않고 사람에게 넘기는 댓글. detail은 리뷰한 agent가 쓴 글이다.
     fun mergeHeld(reason: String, detail: String?): String =
-        "이 PR은 스스로 병합하지 않고 사람에게 넘긴다. $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
+        "자동 병합하지 않았습니다. 직접 확인해 주세요.\n\n- 이유: $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
 
     // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
     fun openFindings(review: TaskFix, isFixed: Boolean): String =
-        "앞의 리뷰가 고칠 것을 적었다. ${if (isFixed) "그 뒤에 고친 커밋을 더했지만 다시 리뷰하지는 못했다." else "스스로 고치지는 않았다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
+        "이전 리뷰에서 수정이 필요한 사항이 발견됐습니다. ${if (isFixed) "수정한 커밋을 추가했지만 다시 리뷰하지는 못했습니다." else "ADE가 자동으로 수정하지는 않았습니다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
     // review는 통과시킨 마지막 리뷰다. isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
     fun merged(review: TaskFix?, isFixed: Boolean): String {
         val cause: FixCause.MergeReview? = review?.cause as? FixCause.MergeReview
         return listOfNotNull(
-            "자동 병합의 규칙에 맞고, CI와 `${cause?.reviewer.orEmpty()}`의 리뷰를 통과해 병합했다.",
-            review?.grade?.let { "등급은 ${it.description}이다." },
-            cause?.deepFor?.let { "규칙에 걸린 것이 있어 깊은 리뷰를 한 번 더 했다. $it" },
-            "앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다.".takeIf { isFixed },
+            "자동 병합했습니다. 자동 병합 규칙을 충족했고, CI와 `${cause?.reviewer.orEmpty()}`의 리뷰를 통과했습니다.",
+            review?.grade?.let { "변경 등급은 ${it.description}입니다." },
+            cause?.deepFor?.let { "자동 병합 규칙을 벗어난 항목이 있어 심층 리뷰를 추가로 진행했습니다. $it" },
+            "이전 리뷰의 지적 사항은 수정한 뒤 다시 리뷰했습니다.".takeIf { isFixed },
         ).joinToString(" ") + "\n\n${quote(review?.report)}"
     }
 
     // 서버가 병합한 commit. agent의 응답은 넣지 않는다.
     // 밖에서 연 PR이면 issueTitle은 PR의 제목이다.
     fun mergeTitle(task: Task, issueTitle: String?, number: Int): String =
-        if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "밖에서 연 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
+        if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "외부 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
 
-    fun mergeMessage(task: Task, reviewer: String): String = "ADE가 규칙에 따라 병합했다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
+    fun mergeMessage(task: Task, reviewer: String): String = "ADE가 자동 병합 규칙에 따라 병합했습니다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
 
     // 밖에서 연 PR을 병합한 commit. question은 최종 결정권자가 병합한다고 답한 질문이다. 묻지 않고 병합했으면 없다.
     fun outsideMergeMessage(task: Task, reviewer: String?, question: Inquiry?): String = listOfNotNull(
-        if (question == null) "ADE가 판정하고 규칙에 따라 병합했다.\n" else "ADE가 최종 결정권자의 답을 받아 병합했다.\n",
+        if (question == null) "ADE가 리뷰한 뒤 자동 병합 규칙에 따라 병합했습니다.\n" else "ADE가 최종 결정권자의 승인을 받아 병합했습니다.\n",
         "작업: ${task.id.value}",
         reviewer?.let { "리뷰: $it" },
-        question?.let { "결정: ${approverOf(it)} (${it.id.label})" },
+        question?.let { "병합 승인자: ${approverOf(it)} (${it.id.label})" },
     ).joinToString("\n")
 
     // 로그인이 없는 서버의 화면에서 답하면 누구인지 적히지 않는다.
@@ -87,121 +87,122 @@ class PullRequestWriter {
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
-        "병합한 뒤($commit) 기준 브랜치의 CI가 실패해 이 저장소의 자동 병합을 멈췄다. " +
-            (revertUrl?.let { "되돌리는 PR을 열었다. $it" } ?: "되돌리는 PR은 열지 않았다. ${failure.orEmpty()}")
+        "이 PR을 병합한 뒤($commit) 기준 브랜치의 CI가 실패해 이 저장소의 자동 병합을 중단했습니다. " +
+            (revertUrl?.let { "롤백 PR을 생성했습니다. $it" } ?: "롤백 PR은 생성하지 않았습니다. ${failure.orEmpty()}")
 
-    fun revertTitle(task: Task, issueTitle: String?, number: Int): String = "되돌리기: ${mergeTitle(task, issueTitle, number)}"
+    fun revertTitle(task: Task, issueTitle: String?, number: Int): String = "롤백: ${mergeTitle(task, issueTitle, number)}"
 
-    fun revertMessage(task: Task, issueTitle: String?, number: Int, commit: String): String = "${revertTitle(task, issueTitle, number)}\n\n$commit 을 되돌린다."
+    fun revertMessage(task: Task, issueTitle: String?, number: Int, commit: String): String = "${revertTitle(task, issueTitle, number)}\n\n$commit 커밋의 변경 사항을 되돌립니다."
 
     // approval은 최종 결정권자가 병합한다고 답한 질문이다. ADE가 스스로 정해 병합했으면 없다.
     fun revertBody(task: Task, number: Int, commit: String, approval: Inquiry?): String =
-        "ADE가 #$number PR을 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다." +
-            approval?.let { " 병합은 `${approverOf(it)}`의 답(${it.id.label})을 받아 했다." }.orEmpty() + "\n\n" +
-            "- 병합한 것 때문이면 이 PR을 병합한다. ADE가 스스로 병합하지는 않는다.\n" +
-            "- CI가 우연히 실패한 것이면 CI를 다시 돌리고 이 PR을 닫는다.\n" +
-            "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."
+        "PR #$number 병합 후 `${task.baseBranch}` 브랜치의 CI가 실패했습니다. 해당 PR의 변경 사항($commit)만 되돌립니다.\n\n" +
+            approval?.let { "- 병합 승인자: `${approverOf(it)}`\n- 승인 요청: ${it.id.label}\n\n" }.orEmpty() +
+            "### 확인이 필요한 사항\n\n" +
+            "- #$number 때문에 CI가 실패했다면 이 PR을 병합해 주세요. ADE는 롤백 PR을 자동 병합하지 않습니다.\n" +
+            "- 일시적인 실패라면 CI를 다시 실행하고 이 PR을 닫아 주세요.\n" +
+            "- 처리가 끝나면 ADE의 프로젝트 화면에서 자동 병합을 다시 켜 주세요."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
     fun taskAccepted(task: Task, priors: List<PriorTask>, followers: List<Task>, diskShort: Boolean): String {
         // 앞의 작업을 기다리는 동안에는 디스크가 모자란지 아직 상관없다.
-        val wait: String = priors.joinToString("") { waitingFor(it) } + (if (priors.count { !it.isDone } > 1) "이것이 모두 끝나야 시작한다. " else "") + waiting(diskShort && priors.all { it.isDone })
-        val moved: String = if (followers.isEmpty()) "" else "멈춘 앞의 작업을 기다리던 ${followers.map { "#${it.issueNumber}" }.distinct().joinToString(", ")}의 작업도 이제 이 작업을 기다린다. "
-        return "맡았다. $wait${moved}끝나면 여기에 답한다. (작업 `${task.id.value}`)"
+        val wait: String = priors.joinToString("") { waitingFor(it) } + (if (priors.count { !it.isDone } > 1) "모두 끝난 뒤에 시작합니다. " else "") + waiting(diskShort && priors.all { it.isDone })
+        val moved: String = if (followers.isEmpty()) "" else "중단된 이전 작업을 기다리던 ${followers.map { "#${it.issueNumber}" }.distinct().joinToString(", ")}의 작업은 이제 이 작업이 끝나면 시작합니다. "
+        return "작업을 접수했습니다. $wait${moved}완료되면 이 이슈에 결과를 남기겠습니다. (작업 `${task.id.value}`)"
     }
 
     private fun waitingFor(prior: PriorTask): String {
         val number = "#${prior.task.issueNumber}"
         val closed: Boolean = prior.pullRequestState == PullRequestState.CLOSED
         return when {
-            prior.isDone -> "먼저 끝나야 할 ${number}의 작업은 이미 끝났다. "
-            prior.isStopped -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다. 그런데 그 작업은 ${if (closed) "PR이 닫혀" else if (prior.task.isUndecided) "바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못해" else if (prior.task.status == TaskStatus.CANCELED) "취소되어" else "실패해"} 멈춰 있다. " + when {
+            prior.isDone -> "선행 작업인 ${number}의 작업은 이미 완료됐습니다. "
+            prior.isStopped -> "${number}의 PR이 병합되면 시작합니다. 현재 ${number}의 작업은 ${if (closed) "PR이 닫혀" else if (prior.task.isUndecided) "변경 없이 끝났지만 정말 변경할 내용이 없는지 확인되지 않아" else if (prior.task.status == TaskStatus.CANCELED) "취소되어" else "실패해"} 중단된 상태입니다. " + when {
                 prior.task.isUndecided -> "${continuing(prior.task)} "
-                prior.task.scope == null -> "${number}에 `/ade`로 시작하는 댓글을 새로 쓰면, 새로 맡은 작업을 대신 기다린다. "
-                closed -> "그 PR을 다시 열어 병합하면 시작한다. "
-                else -> "서버를 켠 컴퓨터의 화면 `/ui/tasks/${prior.task.id.value}`에서 다시 맡기면 이어진다. "
+                prior.task.scope == null -> "${number}에 `/ade`로 시작하는 댓글을 새로 작성하면, 새로 접수한 작업이 끝난 뒤에 시작합니다. "
+                closed -> "해당 PR을 다시 열어 병합하면 시작합니다. "
+                else -> "ADE 화면 `/ui/tasks/${prior.task.id.value}`에서 다시 시도하면 이어서 진행합니다. "
             }
-            else -> "${number}의 작업이 연 PR이 병합된 뒤에 시작한다.${prior.task.prUrl?.let { " $it" }.orEmpty()} "
+            else -> "${number}의 PR이 병합되면 시작합니다.${prior.task.prUrl?.let { " $it" }.orEmpty()} "
         }
     }
 
     // 바꿀 것이 없는지 확인하지 못한 작업의 뒤를 이어 가려면 할 일.
     private fun continuing(task: Task, isShared: Boolean = false): String =
-        "보고 끝난 것이 맞으면 ADE의 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 누른다." + if (task.scope == null) " 아니면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 써 다시 맡긴다." else ""
+        "완료된 것이 맞다면 ADE 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 눌러 주세요." + if (task.scope == null) " 작업이 더 필요하면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 작성해 주세요." else ""
 
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
-    private fun waiting(diskShort: Boolean): String = if (diskShort) "지금은 서버의 디스크가 모자라 시작하지 않고 기다린다. 자리가 나면 시작한다. " else ""
+    private fun waiting(diskShort: Boolean): String = if (diskShort) "현재 서버의 디스크 용량이 부족해 대기 중이며, 용량이 확보되면 시작합니다. " else ""
 
     fun goalStarted(goal: Goal, mergesByServer: Boolean, diskShort: Boolean): String {
-        val merge: String = if (mergesByServer) "규칙에 맞는 PR은 ADE가 병합하고, 나머지는 사람에게 넘긴다" else "PR은 사람이 병합한다"
-        return "이 이슈를 목표로 맡았다. ${waiting(diskShort)}코드를 보고 이슈로 나누어 차례로 PR을 연다. $merge. 이슈 ${goal.limits.issues}개나 예상 비용 ${goal.limits.budgetUsd.stripTrailingZeros().toPlainString()}달러에 닿으면 묻는다.\n\n" +
-            "지금의 제목과 본문, 직접 쓴 댓글을 지시로 적어 두었다. 이 뒤에 본문을 고쳐도 하는 일은 바뀌지 않는다. 바꿀 것은 `/ade ` 뒤에 적고, 멈추려면 `/ade 중지`라고 쓴다. 다 하면 결과를 적고 이 이슈를 닫는다."
+        val merge: String = if (mergesByServer) "자동 병합 규칙을 충족한 PR은 ADE가 병합하고, 나머지는 직접 확인을 요청합니다" else "PR은 직접 병합해야 합니다"
+        return "이 이슈를 목표로 접수했습니다. ${waiting(diskShort)}코드를 분석해 이슈로 나누고 순서대로 PR을 생성합니다. $merge. 이슈가 ${goal.limits.issues}개를 넘거나 예상 비용이 ${goal.limits.budgetUsd.stripTrailingZeros().toPlainString()}달러에 도달하면 계속 진행할지 확인을 요청합니다.\n\n" +
+            "현재 이슈의 제목과 본문, 직접 작성하신 댓글을 작업 지시로 저장했습니다. 이후에 본문을 수정해도 작업에는 반영되지 않습니다. 지시를 변경하려면 `/ade ` 뒤에 내용을 적은 댓글을 작성하고, 중단하려면 `/ade 중지`라고 작성해 주세요. 목표를 완료하면 결과를 남기고 이 이슈를 닫습니다."
     }
 
-    fun taskRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)로 시킨 것을 맡지 못했다. $reason"
+    fun taskRefused(commentUrl: String, reason: String): String = "${requestedBy(commentUrl)} 접수하지 못했습니다. $reason"
 
     // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.
     // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter).
     fun taskReport(task: Task, response: String?, isShared: Boolean): String = when (task.status) {
-        TaskStatus.PR_OPENED -> "PR을 열었다. ${task.prUrl}"
+        TaskStatus.PR_OPENED -> "PR을 생성했습니다. ${task.prUrl}"
         TaskStatus.NO_CHANGES -> noChangeReport(task, response, isShared)
-        TaskStatus.CANCELED -> "작업을 취소했다. ${askAgain(isShared)}"
-        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "끝내지 못했다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: "이유를 알 수 없다")}"
+        TaskStatus.CANCELED -> "작업을 취소했습니다. ${askAgain(isShared)}"
+        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "작업을 완료하지 못했습니다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: UNKNOWN)}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
     private fun askAgain(isShared: Boolean): String =
-        if (isShared) "이 이슈에 맡긴 다른 일이 남아 있어, 다시 시키려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 쓴다." else "다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."
+        if (isShared) "이 이슈에 진행 중인 다른 작업이 있습니다. 다시 요청하려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 작성해 주세요." else "다시 요청하려면 `/ade`로 시작하는 댓글을 새로 작성해 주세요."
 
     // 확인한 만큼만 말한다. agent의 말과 서버가 본 것을 가른다. agent의 글은 맨 뒤에 둔다.
     private fun noChangeReport(task: Task, response: String?, isShared: Boolean): String {
-        val noChange: NoChange = task.noChange ?: return "보았고, 바꿀 것이 없었다.\n\n${quote(response)}"
+        val noChange: NoChange = task.noChange ?: return "확인한 결과 변경할 내용이 없었습니다.\n\n${quote(response)}"
         val result: String = when (noChange.result) {
-            NoChangeResult.CONFIRMED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일이 있고, 거기에 맞는 검증을 서버가 실행해 통과했다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다."
-            NoChangeResult.UNCHECKED -> "에이전트는 이미 되어 있다고 보아 바꾸지 않았다. 근거로 든 파일은 있지만, 맞는 검증이 없어 서버가 확인하지는 못했다."
-            NoChangeResult.EXPLAINED -> "코드는 바꾸지 않고 글로만 답했다. 맞는지는 사람이 본다."
-            NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났는데, 정말 바꿀 것이 없는지 확인하지 못했다."
-            NoChangeResult.ACCEPTED -> "사람이 보고 끝난 것으로 했다."
+            NoChangeResult.CONFIRMED -> "요청한 내용이 이미 구현되어 있다고 판단해 코드를 변경하지 않았습니다. 에이전트가 근거로 제시한 파일이 실제로 있고, 해당 파일의 검증 명령도 통과했습니다. 이슈의 요구 사항을 모두 충족하는지는 서버가 확인하지 않았습니다."
+            NoChangeResult.UNCHECKED -> "요청한 내용이 이미 구현되어 있다고 판단해 코드를 변경하지 않았습니다. 에이전트가 근거로 제시한 파일은 있지만, 해당 파일에 맞는 검증 명령이 없어 동작을 확인하지는 못했습니다."
+            NoChangeResult.EXPLAINED -> "코드를 변경하지 않고 답변만 작성했습니다. 답변이 맞는지는 직접 확인해 주세요."
+            NoChangeResult.UNCONFIRMED -> "코드 변경 없이 작업이 끝났지만, 정말 변경할 내용이 없는지 확인하지 못했습니다."
+            NoChangeResult.ACCEPTED -> "담당자가 확인하고 완료로 처리했습니다."
         }
         val said: String? = AgentNoChange.remove(response)
         // 정한 모양 안에만 적었으면 위에서 함께 빠졌다.
         val reason: String? = noChange.reason?.takeUnless { it in said.orEmpty() }
         val report: String = listOfNotNull(
             result,
-            "이 작업을 기다리는 작업이 있으면 시작하지 않는다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
+            "이 작업이 끝나야 시작할 수 있는 후속 작업은 대기합니다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
             fenced(noChange.note),
-            noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 든 근거:\n\n") { "- ${inOneLine(it)}" },
-            reason?.let { "에이전트가 적은 이유: ${inOneLine(it)}" },
+            noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 제시한 근거:\n\n") { "- ${inOneLine(it)}" },
+            reason?.let { "에이전트가 설명한 이유: ${inOneLine(it)}" },
         ).joinToString("\n\n")
         return if (reason != null && said.isNullOrBlank()) report else "$report\n\n${quote(said, minOf(MAX_RESPONSE_LENGTH, MAX_REPORT_LENGTH - report.length))}"
     }
 
     fun analysisAccepted(submission: AnalysisSubmission, diskShort: Boolean): String {
         val id: String = submission.analysis.id.value
-        return if (submission.created) "이슈를 분석한다. ${waiting(diskShort)}끝나면 여기에 답한다. (분석 `$id`)"
-        else "이 이슈의 분석이 이미 진행 중이다. 끝나면 여기에 답한다. 그 분석이 시작된 뒤에 쓴 글은 읽지 않았을 수 있다. (분석 `$id`)"
+        return if (submission.created) "이슈 분석을 접수했습니다. ${waiting(diskShort)}완료되면 이 이슈에 결과를 남기겠습니다. (분석 `$id`)"
+        else "이 이슈는 이미 분석 중입니다. 완료되면 이 이슈에 결과를 남기겠습니다. 분석이 시작된 뒤에 작성한 내용은 반영되지 않을 수 있습니다. (분석 `$id`)"
     }
 
     fun analysisReport(record: AnalysisRecord): String = when (record.analysis.status) {
         AnalysisStatus.SUCCEEDED -> analysisResult(record)
-        AnalysisStatus.CANCELED -> "분석을 취소했다. $ANALYZE_AGAIN"
-        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> if (record.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade 분석`이라고") else "분석을 끝내지 못했다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: "이유를 알 수 없다")}"
+        AnalysisStatus.CANCELED -> "분석을 취소했습니다. $ANALYZE_AGAIN"
+        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> if (record.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade 분석`이라고") else "분석을 완료하지 못했습니다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: UNKNOWN)}"
         AnalysisStatus.QUEUED, AnalysisStatus.RUNNING -> error("끝나지 않은 분석입니다: ${record.analysis.id.value}")
     }
 
     // 백업한 뒤에 끝내고 이미 답했을 수 있다. 그 답을 뒤집는 말로 들리지 않게 한다.
     private fun forgotten(command: String): String =
-        "서버의 기록을 백업에서 되살려, 맡은 일이 어떻게 됐는지 알 수 없다. 위에 결과를 답한 것이 있으면 그대로 맞다. 없으면 $command 새로 쓴다."
+        "서버를 백업에서 복구해 이 작업의 결과를 확인할 수 없습니다. 위에 이미 결과를 남긴 댓글이 있다면 그 내용이 맞습니다. 없다면 $command 새로 작성해 주세요."
 
     // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
     // mentions는 GitHub가 알려 줄 사람의 이름이다.
     fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList()): String = buildString {
         val label: String = inquiry.id.label
         append(mention(mentions))
-        append("**$label. 답이 필요하다.** 답이 올 때까지 이 일만 멈추고, 다른 일은 계속한다.\n\n")
+        append("**$label. 답변이 필요합니다.** 답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다.\n\n")
         val recommended: Int = inquiry.content.recommended ?: 1
-        if (inquiry.content.options.isNotEmpty()) append("- 고르려면 `/ade $label $recommended`처럼 번호를 적은 댓글을 여기에 쓴다. 번호 뒤에 말을 더 적으면 고른 것이 아니라 그 글이 답이 된다. 고른 것에 조건을 덧붙이려면 ADE의 화면에서 답한다.\n")
-        append("- ${if (inquiry.content.options.isEmpty()) "답하려면" else "다르게 답하려면"} `/ade $label`에 이어서 하고 싶은 말을 적는다. 처음 온 답 하나만 받는다.${inquiry.decider?.let { " 여기에서는 `$it`의 답만 받는다." }.orEmpty()}\n- ADE의 화면에서도 답할 수 있다.\n\n")
+        if (inquiry.content.options.isNotEmpty()) append("- 선택지를 고르려면 여기에 `/ade $label $recommended`처럼 번호만 적은 댓글을 작성해 주세요. 번호 뒤에 다른 내용을 적으면 선택이 아니라 직접 작성한 답변으로 처리합니다. 선택지에 조건을 덧붙이려면 ADE 화면에서 답변해 주세요.\n")
+        append("- ${if (inquiry.content.options.isEmpty()) "답변하려면" else "다른 의견이 있으면"} `/ade $label` 뒤에 내용을 적어 주세요. 가장 먼저 받은 답변 하나만 반영합니다.${inquiry.decider?.let { " 여기에서는 `$it`의 답변만 받습니다." }.orEmpty()}\n- ADE 화면에서도 답변할 수 있습니다.\n\n")
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
@@ -214,14 +215,14 @@ class PullRequestWriter {
         append("### ${content.question}")
         content.background?.let { append("\n\n$it") }
         if (content.options.isNotEmpty()) append("\n\n" + content.options.mapIndexed { index, option -> "${index + 1}. $option${if (index + 1 == content.recommended) " (추천)" else ""}" }.joinToString("\n"))
-        content.reason?.let { append("\n\n${if (content.recommended != null) "추천하는 이유: " else ""}$it") }
+        content.reason?.let { append("\n\n${if (content.recommended != null) "추천 이유: " else ""}$it") }
     }
 
     // 어디에서 답했든 질문을 단 곳에 남긴다.
-    fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}의 답을 받았다. 이어서 한다.\n\n${answerOf(inquiry)}"
+    fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}에 대한 답변을 확인했습니다. 이어서 진행합니다.\n\n${answerOf(inquiry)}"
 
     fun inquiryWithdrawn(inquiry: Inquiry): String =
-        "${inquiry.id.label}에는 답하지 않아도 된다. " + if (inquiry.decider == null) "물은 일이 끝났거나 취소됐다." else "그사이 PR이나 맡은 일이 바뀌었다. 정할 것이 남아 있으면 새로 묻는다."
+        if (inquiry.decider == null) "${inquiry.id.label}에는 답변하지 않으셔도 됩니다. 질문했던 작업이 끝났거나 취소됐습니다." else "대기 중이던 승인 요청(${inquiry.id.label})을 취소했습니다. 요청한 뒤에 PR이나 작업의 상태가 바뀌었습니다. 결정이 필요한 사항이 남아 있으면 새로 요청합니다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -229,51 +230,51 @@ class PullRequestWriter {
     }
 
     // 답을 받지 않은 댓글에 단다. answers가 시킨 것에 답한 것으로 보지 않게 다르게 적는다.
-    fun answerRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)의 답을 받지 않았다. $reason"
+    fun answerRefused(commentUrl: String, reason: String): String = "[댓글]($commentUrl)의 답변을 반영하지 않았습니다. $reason"
 
     // 답을 받지 않은 이유. 받았으면 부르지 않는다.
     fun answerRefusal(remark: InquiryRemark): String = when (remark) {
         is InquiryRemark.Answer -> error("받을 수 있는 답입니다: ${remark.inquiry.id.label}")
         is InquiryRemark.Closed -> with(remark.inquiry) {
-            val refused: String = if (answer == null) "${id.label}에는 물은 일이 끝나거나 취소되어 더는 답이 필요 없다." else "${id.label}에는 먼저 온 답을 받았고, 답은 바꿀 수 없다. 받은 답은 이렇다.\n\n${answerOf(this)}"
+            val refused: String = if (answer == null) "${id.label}의 작업이 끝나거나 취소되어 답변하지 않으셔도 됩니다." else "${id.label}에는 이미 답변을 받았으며, 답변은 변경할 수 없습니다. 먼저 받은 답변은 다음과 같습니다.\n\n${answerOf(this)}"
             listOfNotNull(refused, openQuestions(remark.open)).joinToString("\n\n")
         }
         is InquiryRemark.Unusable -> with(remark.inquiry) {
             when (remark.problem) {
-                AnswerProblem.EMPTY -> "답이 비어 있다. ${howToAnswer(this)}"
-                AnswerProblem.NO_SUCH_OPTION -> "${id.label}의 선택지는 1번부터 ${content.options.size}번까지다. ${howToAnswer(this)}"
-                AnswerProblem.TOO_LONG -> "답은 ${InquiryAnswer.MAX_LENGTH}자까지다. 줄여서 새로 쓴다."
+                AnswerProblem.EMPTY -> "답변 내용이 비어 있습니다. ${howToAnswer(this)}"
+                AnswerProblem.NO_SUCH_OPTION -> "${id.label}의 선택지는 1번부터 ${content.options.size}번까지입니다. ${howToAnswer(this)}"
+                AnswerProblem.TOO_LONG -> "답변은 ${InquiryAnswer.MAX_LENGTH}자까지 작성할 수 있습니다. 내용을 줄여서 다시 작성해 주세요."
             }
         }
-        is InquiryRemark.NotHere -> listOfNotNull("그 번호의 질문이 여기에 없다.", openQuestions(remark.open)).joinToString(" ")
-        is InquiryRemark.Unclear -> listOfNotNull("어느 질문의 답인지 알 수 없다.", openQuestions(remark.open)).joinToString(" ")
+        is InquiryRemark.NotHere -> listOfNotNull("해당 번호의 질문이 여기에 없습니다.", openQuestions(remark.open)).joinToString(" ")
+        is InquiryRemark.Unclear -> listOfNotNull("어느 질문에 대한 답변인지 확인할 수 없습니다.", openQuestions(remark.open)).joinToString(" ")
     }
 
     // 답을 기다리는 곳에 답이 아닌 것을 시킨 댓글에 단다. PR에 시킨 것은 뒤에 하므로(ReviewFixStarter) answers가 답한 것으로 보지 않게 적는다.
     fun answerNeeded(comment: PostedComment, open: List<Inquiry>): String =
-        "[댓글](${comment.remark.url})은 질문의 답으로 받지 않았다. ${openQuestions(open)}\n\n" +
-            if (comment.isPullRequest) if (open.all { it.decider != null }) "다시 리뷰하게 하려면 그 말을 답으로 적는다." else "댓글로 시킨 것은 묻고 멈춘 일이 끝난 뒤에 따로 한다." else "댓글로 시킨 것은 맡지 않았다. 답하지 않고 새로 시키려면 ADE의 화면에서 멈춘 일을 취소한 뒤에 새로 쓴다."
+        "[댓글](${comment.remark.url})은 질문에 대한 답변으로 처리하지 않았습니다. ${openQuestions(open)}\n\n" +
+            if (comment.isPullRequest) if (open.all { it.decider != null }) "다시 리뷰를 요청하려면 그 내용을 답변으로 작성해 주세요." else "댓글로 요청한 작업은 답변을 기다리는 작업이 끝난 뒤에 진행합니다." else "댓글로 요청한 작업은 접수하지 않았습니다. 답변 없이 새로 요청하려면 ADE 화면에서 대기 중인 작업을 취소한 뒤 댓글을 다시 작성해 주세요."
 
     private fun openQuestions(open: List<Inquiry>): String? {
         val first: Inquiry = open.firstOrNull() ?: return null
-        return "여기에서 답을 기다리는 질문은 ${open.joinToString(", ") { it.id.label }}이다. ${howToAnswer(first)}"
+        return "현재 답변을 기다리는 질문은 ${open.joinToString(", ") { it.id.label }}입니다. ${howToAnswer(first)}"
     }
 
     private fun howToAnswer(inquiry: Inquiry): String {
         val label: String = inquiry.id.label
-        return if (inquiry.content.options.isEmpty()) "`/ade $label`에 이어서 답을 적어 새로 쓴다." else "`/ade $label ${inquiry.content.recommended ?: 1}`처럼 번호를 적거나 `/ade $label`에 이어서 하고 싶은 말을 적어 새로 쓴다."
+        return if (inquiry.content.options.isEmpty()) "`/ade $label` 뒤에 답변을 적은 댓글을 새로 작성해 주세요." else "`/ade $label ${inquiry.content.recommended ?: 1}`처럼 번호를 적거나 `/ade $label` 뒤에 내용을 적은 댓글을 새로 작성해 주세요."
     }
 
     // 화면은 서버를 켠 컴퓨터에서만 열린다. 밖에서도 결과를 볼 수 있게 모두 적는다.
     private fun analysisResult(record: AnalysisRecord): String = buildString {
-        val screen = "서버를 켠 컴퓨터의 화면 `/ui/analyses/${record.analysis.id.value}`"
+        val screen = "ADE 화면 `/ui/analyses/${record.analysis.id.value}`"
         appendLine(
             when {
                 record.proposals.isNotEmpty() && record.questions.isNotEmpty() ->
-                    "분석을 마쳤다. 제안이 ${record.proposals.size}개, 먼저 정할 것이 ${record.questions.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 답하고 골라 맡긴다."
-                record.proposals.isNotEmpty() -> "분석을 마쳤다. 제안이 ${record.proposals.size}개 있다. 아직 시작한 작업은 없다. ${screen}에서 골라 맡긴다."
-                record.questions.isNotEmpty() -> "분석을 마쳤다. 먼저 정할 것에 따라 작업이 달라져 아직 나누지 않았다. 이슈에 답을 쓰고 `/ade 분석`을 새로 쓰거나, ${screen}에서 답하고 이어서 분석한다."
-                else -> "분석을 마쳤다. 맡길 작업이 없다고 보았다."
+                    "분석을 완료했습니다. 작업 제안 ${record.proposals.size}개와 먼저 결정해야 할 사항 ${record.questions.size}개가 있습니다. 아직 시작한 작업은 없습니다. ${screen}에서 답변한 뒤 진행할 작업을 선택해 주세요."
+                record.proposals.isNotEmpty() -> "분석을 완료했습니다. 작업 제안이 ${record.proposals.size}개 있습니다. 아직 시작한 작업은 없습니다. ${screen}에서 진행할 작업을 선택해 주세요."
+                record.questions.isNotEmpty() -> "분석을 완료했습니다. 아래 사항이 어떻게 결정되는지에 따라 작업이 달라져 아직 작업으로 나누지 않았습니다. 이슈에 답변을 작성한 뒤 `/ade 분석`이라고 새로 작성하거나, ${screen}에서 답변하고 분석을 이어서 진행해 주세요."
+                else -> "분석을 완료했습니다. 진행할 작업이 없다고 판단했습니다."
             },
         )
         // 모델이 쓴 글은 하나로 이어 한 번에 다듬는다. 나눠서 하면 앞에서 닫지 않은 code block이 뒤의 글을 code로 만들거나, 뒤에서 닫힌다.
@@ -284,14 +285,14 @@ class PullRequestWriter {
         appendLine("${record.summary}\n")
         record.questions.forEach {
             val question: Question = it.question
-            appendLine("### 정할 것 ${it.number}\n\n${question.text}\n")
+            appendLine("### 결정이 필요한 사항 ${it.number}\n\n${question.text}\n")
             question.options.forEachIndexed { index, option -> appendLine("${index + 1}. $option${if (index + 1 == question.recommended) " (추천)" else ""}") }
-            appendLine("\n추천하는 이유: ${question.reason}\n")
+            appendLine("\n추천 이유: ${question.reason}\n")
         }
         record.proposals.forEach {
             val proposal: Proposal = it.proposal
-            appendLine("### 제안 ${it.number}: ${proposal.scope?.let { scope -> "`$scope`" } ?: "이슈 전체"}\n\n${proposal.instruction}\n\n이렇게 묶은 이유: ${proposal.reason}\n")
-            if (proposal.after != null) appendLine("먼저 병합할 제안: ${proposal.after}번\n")
+            appendLine("### 작업 제안 ${it.number}: ${proposal.scope?.let { scope -> "`$scope`" } ?: "이슈 전체"}\n\n${proposal.instruction}\n\n이 단위로 나눈 이유: ${proposal.reason}\n")
+            if (proposal.after != null) appendLine("선행 작업: 제안 ${proposal.after}번을 먼저 병합해야 합니다.\n")
         }
     }.trim()
 
@@ -299,11 +300,18 @@ class PullRequestWriter {
         is FixCause.CiFailure -> "CI 실패(${cause.jobs.replace("`", "")})를"
         is FixCause.ReviewRequest -> requestedBy(cause.url)
         is FixCause.MergeReview -> "병합 전 리뷰를"
-        is FixCause.Findings -> "병합 전 리뷰가 지적한 것을"
+        is FixCause.Findings -> "병합 전 리뷰의 지적 사항을"
         is FixCause.Conflict -> "기준 브랜치와의 충돌을"
     }
 
-    private fun requestedBy(url: String): String = "[댓글]($url)로 시킨 것을"
+    private fun verbOf(fix: TaskFix): String = when (fix.cause) {
+        is FixCause.CiFailure, is FixCause.Findings -> "수정"
+        is FixCause.ReviewRequest -> "처리"
+        is FixCause.MergeReview -> "진행"
+        is FixCause.Conflict -> "해결"
+    }
+
+    private fun requestedBy(url: String): String = "[댓글]($url)로 요청한 작업을"
 
     // 서버가 단 글이 그 댓글로 시킨 것을 어떻게 했는지 답한 것인지.
     // 저장소의 이름이 바뀐 뒤에도 알아보게 주소에서 이름을 빼고 견준다.
@@ -311,63 +319,62 @@ class PullRequestWriter {
 
     // answers가 답한 것으로 보지 않게 다르게 적는다.
     fun fixForgotten(urls: List<String>): String =
-        "서버의 기록을 백업에서 되살려, 그전에 시킨 아래의 것을 했는지 알 수 없다. 하지 않은 것이 있으면 `/ade`로 시작하는 댓글을 새로 쓴다.\n\n" + urls.joinToString("\n") { "- $it" }
+        "서버를 백업에서 복구해 아래 댓글로 요청한 작업이 처리됐는지 확인할 수 없습니다. 처리되지 않은 작업이 있으면 `/ade`로 시작하는 댓글을 새로 작성해 주세요.\n\n" + urls.joinToString("\n") { "- $it" }
 
     private fun reasonForNoChecks(verification: Verification?): String = when {
-        verification?.skip == CheckSkip.NONE_CONFIGURED -> "서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다."
-        verification?.skip == CheckSkip.NO_MATCH -> "서버가 실행한 검증이 없다. 바뀐 파일 ${verification.changedFiles}개에 맞는 검증 명령이 설정에 없다."
-        verification?.checks?.isNotEmpty() == true -> "서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다."
-        else -> "서버가 실행한 검증이 없다."
+        verification?.skip == CheckSkip.NONE_CONFIGURED -> "실행한 검증이 없습니다. 저장소 설정에 검증 명령이 등록되어 있지 않습니다."
+        verification?.skip == CheckSkip.NO_MATCH -> "실행한 검증이 없습니다. 변경된 파일 ${verification.changedFiles}개에 해당하는 검증 명령이 저장소 설정에 없습니다."
+        verification?.checks?.isNotEmpty() == true -> "실행한 검증이 없습니다. 검증을 실행할 폴더가 삭제됐습니다."
+        else -> "실행한 검증이 없습니다."
     }
 
     fun body(history: TaskHistory): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
         return buildString {
-            append("이슈 #${task.issueNumber}")
-            append(if (task.scope == null) "의" else "의 `${task.scope}` 범위를 맡은")
-            appendLine(" 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.\n")
+            appendLine("이슈 #${task.issueNumber}${task.scope?.let { "의 `$it` 범위" }.orEmpty()}에 대한 PR입니다. 이 PR을 병합해도 이슈는 자동으로 닫히지 않습니다.\n")
 
-            appendLine("## 검증\n")
+            appendLine("### 자동 검증\n")
             if (attempt.checks.isEmpty()) {
                 appendLine("${reasonForNoChecks(attempt.verification)}\n")
             } else {
-                appendLine("서버가 실행해 모두 통과했다.\n")
-                attempt.checks.forEach { appendLine("- `${it.directory}`에서 `${it.command}`") }
-                if (attempt.checks.all { CheckCommands.runsNoCode(it.command) }) appendLine("\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.")
+                appendLine("ADE 서버가 다음 명령을 실행했고 모두 통과했습니다.\n")
+                attempt.checks.forEach { appendLine("- `${it.directory}`: `${it.command}`") }
+                if (attempt.checks.all { CheckCommands.runsNoCode(it.command) }) appendLine("\n파일이 있는지만 확인하는 명령입니다. 코드를 실행해 검증하지는 않았습니다.")
                 appendLine()
             }
 
-            appendLine("## 실행\n")
-            appendLine("- 작업: `${task.id.value}`")
-            appendLine("- 에이전트: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
-            appendUsage(attempt.usage)
-            val repairs: Int = history.attempts.count { it.checkFailure != null }
-            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 이어서 고쳤다. 위의 토큰은 마지막 시도의 것이다")
-            appendLine()
-
             val decided: List<Inquiry> = history.inquiries.filter { it.answer != null }
             if (decided.isNotEmpty()) {
-                appendLine("## 사람이 정한 것\n")
+                appendLine("### 담당자가 결정한 사항\n")
                 decided.forEach { appendLine("- ${it.id.label}. ${inOneLine(it.content.question)} → **${inOneLine(checkNotNull(it.answer).text.replace("\n${AnswerText.ADDED}", ", ${AnswerText.ADDED}"))}**${it.answer.by?.let { by -> " (`$by`)" }.orEmpty()}") }
                 appendLine()
             }
 
+            // 리뷰할 때마다 볼 필요는 없어 접어 둔다. 접은 곳에 agent가 쓴 글은 넣지 않는다. 닫는 태그가 섞이면 뒤의 내용까지 가려진다.
+            appendLine("<details>\n<summary>실행 정보</summary>\n")
+            appendLine("- 작업: `${task.id.value}`")
+            appendLine("- 에이전트: ${attempt.agentName}${attempt.agentVersion?.let { " 버전 $it" }.orEmpty()} (`${attempt.model}`)")
+            appendUsage(attempt.usage)
+            val repairs: Int = history.attempts.count { it.checkFailure != null }
+            if (repairs > 0) appendLine("- 검증에 실패해 ${repairs}번 수정했습니다. 위 토큰은 마지막 시도의 사용량입니다.")
+            appendLine("\n</details>\n")
+
             // agent가 쓴 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 위의 내용이 깨지지 않는다.
-            appendLine("## 에이전트의 마지막 응답\n")
+            appendLine("---\n\n작업한 에이전트가 작성한 설명입니다.\n")
             append(quote(AgentNoChange.remove(attempt.finalResponse)))
         }
     }
 
     private fun StringBuilder.appendUsage(usage: AgentUsage?) {
         if (usage == null) {
-            appendLine("- 토큰: 읽지 못했다")
+            appendLine("- 토큰: 사용량을 확인하지 못했습니다.")
             return
         }
         usage.models.forEach {
             appendLine("- 토큰(`${it.model}`): 입력 ${it.inputTokens}, 출력 ${it.outputTokens}, 캐시 읽기 ${it.cacheReadTokens}, 캐시 쓰기 ${it.cacheWriteTokens}")
         }
-        if (!usage.complete) appendLine("- 일부 값이 빠져 실제 토큰은 더 많을 수 있다")
+        if (!usage.complete) appendLine("- 일부 사용량이 집계되지 않아 실제 토큰은 더 많을 수 있습니다.")
     }
 
     // 목록의 한 줄에 넣는다. 닫지 않은 표시가 그 뒤의 글을 깨뜨리지 않게 code와 강조의 표시를 뺀다. 끝난 Goal의 요구 사항(GoalIssueWriter)에도 쓴다.
@@ -382,7 +389,7 @@ class PullRequestWriter {
             else MENTION.replace(it.value, "@$ZERO_WIDTH_SPACE")
         }
         // 글자 하나(surrogate pair)의 가운데를 자르지 않는다. 반쪽이 남으면 GitHub가 요청을 거절한다.
-        return if (safe.length <= limit) safe else safe.take(limit).dropLastWhile { it.isHighSurrogate() } + "\n\n(길어서 뒤를 잘랐다)"
+        return if (safe.length <= limit) safe else safe.take(limit).dropLastWhile { it.isHighSurrogate() } + "\n\n(내용이 길어 이후는 생략했습니다)"
     }
 
     // commit 메시지에 있으면 GitHub가 CI를 돌리지 않는 표시를 풀어 둔다. PR 본문도 병합할 때 commit 메시지가 될 수 있다.
@@ -395,7 +402,8 @@ class PullRequestWriter {
     }
 
     companion object {
-        private const val ANALYZE_AGAIN = "다시 하려면 `/ade 분석`이라고 새로 쓴다."
+        private const val UNKNOWN = "원인을 확인하지 못했습니다."
+        private const val ANALYZE_AGAIN = "다시 요청하려면 `/ade 분석`이라고 새로 작성해 주세요."
 
         // PR 본문과 댓글은 65536자까지다.
         private const val MAX_RESPONSE_LENGTH = 50_000
@@ -415,8 +423,8 @@ class PullRequestWriter {
         // "@Service"처럼 쓴 글이 같은 이름의 GitHub 사용자에게 알림을 보내지 않게 끼워 넣는다.
         private const val ZERO_WIDTH_SPACE = '\u200B'
 
-        // 앞에서 맡지 못했거나 했다고 답한 댓글. requestedBy의 글과 같아야 한다.
-        private val REQUESTED_BY = Regex("""\[댓글]\(([^)\s]+)\)로 시킨 것을""")
+        // 앞에서 맡지 못했거나 했다고 답한 댓글. requestedBy의 글과 같아야 한다. 뒤의 것은 전에 쓰던 글이다. 이미 PR에 달린 답을 알아보지 못하면 같은 작업을 다시 한다.
+        private val REQUESTED_BY = Regex("""\[댓글]\(([^)\s]+)\)로 (?:요청한 작업을|시킨 것을)""")
 
         private val SKIP_CI = Regex("""\[(?:skip ci|ci skip|no ci|skip actions|actions skip)]|skip-checks:\s*true""", RegexOption.IGNORE_CASE)
 

@@ -277,6 +277,7 @@ class IssueAnalyzer(
                     "이 답은 작업에 저절로 붙지 않는다. 작업을 하는 agent가 알아야 하는 것은 제안마다 instruction에 적는다.",
             )
         }
+        append("\n\n" + WritingGuide.write("summary, questions, 제안의 instruction과 reason은 이슈의 댓글과 ADE 화면에 그대로 표시됩니다. 단, instruction은 작업할 agent도 읽으므로 고칠 파일과 클래스의 이름을 빼지 않습니다.").trimEnd())
     }
 
     // 정해 둔 이유로 멈춘다. 오류가 아니라서 로그에 stack trace를 남기지 않는다.

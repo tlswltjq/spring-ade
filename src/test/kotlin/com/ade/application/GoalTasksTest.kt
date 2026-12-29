@@ -409,7 +409,7 @@ class GoalTasksTest(
         saveAutoMerge.execute(viewer, project.id, policy().copy(goalOnly = true))
         runNextTask.execute()
         track()
-        assertTrue(autoMerge(other).startsWith("HELD 이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다."), autoMerge(other))
+        assertTrue(autoMerge(other).startsWith("HELD 이 프로젝트에서는 목표로 생성한 PR만 자동 병합합니다."), autoMerge(other))
         assertEquals(1, pullRequests.merged.size)
     }
 
@@ -444,7 +444,7 @@ class GoalTasksTest(
         pullRequests.merge = merge
         jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 6 minute where task_id = ?").param(stuck.value).update()
         track()
-        assertTrue(autoMerge(stuck).startsWith("HELD 이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다."), autoMerge(stuck))
+        assertTrue(autoMerge(stuck).startsWith("HELD 이 프로젝트에서는 목표로 생성한 PR만 자동 병합합니다."), autoMerge(stuck))
         val task: TaskId = open(1)
         track()
         runNextTask.execute()
@@ -492,8 +492,8 @@ class GoalTasksTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
         track(3)
         sendReplies.execute()
-        assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(task))
-        assertEquals(1, comments.written.count { "목표가 끝났거나 멈췄습니다" in it })
+        assertEquals("HELD 이 PR이 속한 목표가 완료되거나 중단됐습니다.", autoMerge(task))
+        assertEquals(1, comments.written.count { "목표가 완료되거나 중단됐습니다" in it })
         assertEquals(emptyList<String>(), pullRequests.merged)
 
         pullRequests.behind = { 0 }
@@ -512,7 +512,7 @@ class GoalTasksTest(
         val other: TaskId = open(50)
         track()
         assertEquals("QUEUED PR_OPENED", "${status(task)} ${status(other)}")
-        assertEquals("WAITING 앞의 PR이 병합되기를 기다립니다.", autoMerge(other))
+        assertEquals("WAITING 먼저 병합할 PR을 기다립니다.", autoMerge(other))
 
         move(goal, GoalStatus.LIMITED)
         track()
@@ -541,7 +541,7 @@ class GoalTasksTest(
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
         assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
         sendReplies.execute()
-        assertEquals(1, comments.written.count { "목표에서 빠졌습니다" in it })
+        assertEquals(1, comments.written.count { "목표에서 제외됐습니다" in it })
     }
 
     @Test
@@ -602,11 +602,11 @@ class GoalTasksTest(
         assertEquals("QUEUED", status(task))
         runNextTask.execute()
         track(2)
-        assertEquals("HELD 병합 전 리뷰를 끝내지 못했습니다.", autoMerge(task))
+        assertEquals("HELD 병합 전 리뷰를 완료하지 못했습니다.", autoMerge(task))
 
         resolveConflict(1)
         track(3)
-        assertEquals("PR_OPENED HELD 병합 전 리뷰를 끝내지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 완료하지 못했습니다.", "${status(task)} ${autoMerge(task)}")
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
@@ -640,7 +640,7 @@ class GoalTasksTest(
         jdbcClient.sql("update task_fix set kind = 'REVIEW', result = 'NO_CHANGES', request_url = 'https://github.com/octo/x/pull/1#issuecomment-1', request_author = 'octo', request_remarks = '[]', request_text = '왜?' where kind = 'CONFLICT'").update()
         track(3)
         assertEquals("PR_OPENED", status(task))
-        assertTrue("앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다." in autoMerge(task), autoMerge(task))
+        assertTrue("이전 리뷰에서 담당자 확인을 요청한 PR이라 자동으로 수정하지 않습니다." in autoMerge(task), autoMerge(task))
     }
 
     @Test
@@ -704,7 +704,7 @@ class GoalTasksTest(
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
         track(2)
         assertEquals("QUEUED PR_OPENED", tasks.joinToString(" ") { status(it) })
-        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(tasks[1]))
+        assertEquals("WAITING 선행 PR이 병합되면 충돌을 해결합니다.", autoMerge(tasks[1]))
         assertEquals(emptyList<String>(), fixes(tasks[1]))
         // 오래 기다려도 GitHub에서 읽지 못한 PR로 보지 않는다.
         jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 2 hour").update()
@@ -715,11 +715,11 @@ class GoalTasksTest(
         runNextTask.execute()
         track(2)
         assertEquals(listOf("1 ${commit(1)}"), pullRequests.merged)
-        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(tasks[1]))
+        assertEquals("WAITING 선행 PR이 병합되면 충돌을 해결합니다.", autoMerge(tasks[1]))
         calculating.clear()
 
         track()
-        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(tasks[1]))
+        assertEquals("ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", autoMerge(tasks[1]))
         assertEquals("QUEUED", status(tasks[1]))
         // 푸는 사이에 연 PR은 충돌하지 않아도 기다린다.
         val third: TaskId = submit(3)
@@ -752,7 +752,7 @@ class GoalTasksTest(
         conflicted += 1
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
         track()
-        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        assertEquals("ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", autoMerge(task))
         runNextTask.execute()
         assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
         sendReplies.execute()
@@ -773,10 +773,10 @@ class GoalTasksTest(
         pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
         trackPullRequests.execute()
         assertEquals(listOf("CONFLICT ${commit(1)} PUSHED"), fixes(task))
-        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", "${status(task)} ${autoMerge(task)}")
         // GitHub의 답이 늦어도 같다.
         track(2)
-        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(task))
+        assertEquals("ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", autoMerge(task))
         // 옛 commit의 실패한 CI를 고치지도 않는다.
         ciRuns.status = { CiStatus.FAILED }
         track(3)
@@ -802,7 +802,7 @@ class GoalTasksTest(
         pullRequests.read = { number -> snapshot(number).also { if (status(task) == "QUEUED") runNextTask.execute() } }
         trackPullRequests.execute()
         assertEquals(listOf("CONFLICT ${commit(1)} DROPPED"), fixes(task))
-        assertEquals("PR_OPENED ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", "${status(task)} ${autoMerge(task)}")
+        assertEquals("PR_OPENED ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", "${status(task)} ${autoMerge(task)}")
         sendReplies.execute()
         assertEquals(emptyList<String>(), comments.written.toList())
     }
@@ -851,13 +851,13 @@ class GoalTasksTest(
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
         track(2)
         val (resolving: List<TaskId>, waiting: List<TaskId>) = tasks.take(2).partition { status(it) == "QUEUED" }
-        assertEquals("ACTIVE 기준 브랜치와 충돌해 푸는 중입니다.", autoMerge(resolving.single()))
+        assertEquals("ACTIVE 기준 브랜치와의 충돌을 해결하고 있습니다.", autoMerge(resolving.single()))
         assertTrue(autoMerge(waiting.single()).startsWith("HELD CI가 취소됐거나"), autoMerge(waiting.single()))
-        assertEquals("HELD 이 PR이 속한 목표가 끝났거나 멈췄습니다.", autoMerge(tasks[2]))
+        assertEquals("HELD 이 PR이 속한 목표가 완료되거나 중단됐습니다.", autoMerge(tasks[2]))
         // 그사이 새 commit이 더해졌으면 앞의 commit을 보고 넘긴 까닭은 지운다.
         push(tasks.indexOf(waiting.single()) + 1)
         track()
-        assertEquals("WAITING 앞의 PR이 병합되면 충돌을 풉니다.", autoMerge(waiting.single()))
+        assertEquals("WAITING 선행 PR이 병합되면 충돌을 해결합니다.", autoMerge(waiting.single()))
     }
 
     @Test
@@ -884,7 +884,7 @@ class GoalTasksTest(
             runNextTask.execute()
         }
         assertEquals(listOf("2"), pullRequests.merged.map { it.substringBefore(' ') })
-        assertEquals("WAITING 이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다.", autoMerge(waiting))
+        assertEquals("WAITING 이 PR이 속한 목표의 남은 예산이 부족해 리뷰할 수 없습니다.", autoMerge(waiting))
     }
 
     @Test

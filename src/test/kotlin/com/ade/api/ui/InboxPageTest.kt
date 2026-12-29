@@ -117,18 +117,18 @@ class InboxPageTest(
         insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
         jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
         listOf(waiting to "WAITING", held to "HELD").forEach { (task, status) ->
-            jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), '바뀐 파일이 `10개`를 넘습니다.', 1, now(6))").params(task, status).update()
+            jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), '변경된 파일이 `10개`를 초과합니다.', 1, now(6))").params(task, status).update()
         }
         val page: Page = client.get("/ui/inbox")
         assertEquals(1, rows(page).size)
-        assertTrue("직접 봐 주세요: 바뀐 파일이 10개를 넘습니다." in page.line("#2 "), page.line("#2 "))
+        assertTrue("직접 확인해 주세요: 변경된 파일이 10개를 초과합니다." in page.line("#2 "), page.line("#2 "))
         assertEquals("https://github.com/${project.repository.name}/pull/1002", page.href("$held-pr"))
 
         // 서버가 끄면 모든 PR을 사람이 본다.
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val halted: Page = client.get("/ui/inbox")
         assertEquals(4, rows(halted).size)
-        assertFalse("직접 봐 주세요" in halted.text)
+        assertFalse("직접 확인해 주세요" in halted.text)
         assertTrue("PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다." in halted.text)
         val rules: String = halted.href("${project.id.value}-auto_merge_halted-auto-merge")
         assertEquals(rules, click(client.get(rules), "keep-off"))
@@ -273,8 +273,8 @@ class InboxPageTest(
         halt(1, "PR 8 때문에 멈췄습니다.", minutesAgo = 180)
         assertTrue("멈춘 지 3시간" in rows(client.get("/ui/inbox")).single())
         // 되돌리는 PR을 열면 이유의 뒤에 더한다.
-        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
-        assertTrue(rows(client.get("/ui/inbox")).single().let { "되돌리는 PR: #10" in it && "멈춘 지 3시간" in it })
+        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 롤백 PR: #10')").update()
+        assertTrue(rows(client.get("/ui/inbox")).single().let { "롤백 PR: #10" in it && "멈춘 지 3시간" in it })
         val rules = "/ui/projects/${project.id.value}/auto-merge"
         val old: Page = client.get(rules)
         halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)
@@ -331,7 +331,7 @@ class InboxPageTest(
         jdbcClient.sql("update task set no_change_result = 'EXPLAINED', no_change_note = '글로 답했다' where id = ?").param(prior).update()
         val page: Page = client.get("/ui/inbox")
         assertEquals(listOf("멈춘 일 1"), groups(page))
-        assertTrue("글로만 답했습니다." in page.line("#1 ") && "확인 필요" in page.line("#1 ") && "1개가 시작하지 못합니다" in page.line("#1 "), page.text)
+        assertTrue("답변만 작성했습니다." in page.line("#1 ") && "확인 필요" in page.line("#1 ") && "1개가 시작하지 못합니다" in page.line("#1 "), page.text)
         assertEquals("/ui/tasks/$prior", page.href("$prior-confirm").substringBefore('?'))
         assertFalse("$prior-retry" in page.html)
         assertTrue("바꿀 것이 없었는지 확인해 주세요" in client.get("/ui/projects").text)

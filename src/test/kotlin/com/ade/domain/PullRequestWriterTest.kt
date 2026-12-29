@@ -19,23 +19,28 @@ class PullRequestWriterTest {
 
         assertEquals(
             """
-            이슈 #12의 `auth` 범위를 맡은 작업이다. 이 PR을 병합해도 이슈는 닫히지 않는다.
+            이슈 #12의 `auth` 범위에 대한 PR입니다. 이 PR을 병합해도 이슈는 자동으로 닫히지 않습니다.
 
-            ## 검증
+            ### 자동 검증
 
-            서버가 실행해 모두 통과했다.
+            ADE 서버가 다음 명령을 실행했고 모두 통과했습니다.
 
-            - `auth`에서 `./gradlew unitTest`
+            - `auth`: `./gradlew unitTest`
 
-            ## 실행
+            <details>
+            <summary>실행 정보</summary>
 
             - 작업: `tsk_1`
             - 에이전트: backend 버전 2 (`big`)
             - 토큰(`big`): 입력 200, 출력 40, 캐시 읽기 60, 캐시 쓰기 14
             - 토큰(`small`): 입력 10, 출력 2, 캐시 읽기 0, 캐시 쓰기 0
-            - 일부 값이 빠져 실제 토큰은 더 많을 수 있다
+            - 일부 사용량이 집계되지 않아 실제 토큰은 더 많을 수 있습니다.
 
-            ## 에이전트의 마지막 응답
+            </details>
+
+            ---
+
+            작업한 에이전트가 작성한 설명입니다.
 
             고쳤다
             """.trimIndent(),
@@ -51,7 +56,7 @@ class PullRequestWriterTest {
         assertEquals(listOf("이슈 #12 작업", "이슈 #12 auth 작업"), listOf(writer.title(task(), null), writer.title(task(scope = "auth"), " ")))
         assertEquals("가".repeat(99) + "… (이슈 #12)", writer.title(task(), "가".repeat(99) + "😀".repeat(10)))
         assertEquals("로그인 화면을 고친다 (이슈 #12) (#34)", writer.mergeTitle(task(), "로그인 화면을 고친다", 34))
-        assertEquals("되돌리기: 로그인 화면을 고친다 (이슈 #12) (#34)", writer.revertTitle(task(), "로그인 화면을 고친다", 34))
+        assertEquals("롤백: 로그인 화면을 고친다 (이슈 #12) (#34)", writer.revertTitle(task(), "로그인 화면을 고친다", 34))
     }
 
     @Test
@@ -69,8 +74,8 @@ class PullRequestWriterTest {
     fun writesRepairs() {
         val attempts: List<AttemptRecord> = listOf("auth에서 실패", "auth에서 또 실패", null).flatMap { history(task(), "고쳤다", usage = null, checkFailure = it).attempts }
 
-        assertTrue("\n- 검증에 실패해 2번 이어서 고쳤다." in writer.body(TaskHistory(task(), attempts)))
-        assertFalse("이어서" in writer.body(history(task(), "고쳤다", usage = null)))
+        assertTrue("\n- 검증에 실패해 2번 수정했습니다." in writer.body(TaskHistory(task(), attempts)))
+        assertFalse("번 수정했습니다" in writer.body(history(task(), "고쳤다", usage = null)))
     }
 
     @Test
@@ -78,7 +83,7 @@ class PullRequestWriterTest {
     fun writesMissing() {
         val body: String = writer.body(history(task(), null, usage = null))
 
-        listOf("이슈 #12의 작업이다", "서버가 실행한 검증이 없다", "토큰: 읽지 못했다", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
+        listOf("이슈 #12에 대한 PR입니다", "실행한 검증이 없습니다", "토큰: 사용량을 확인하지 못했습니다.", "(없음)").forEach { assertTrue(it in body, "$it\n$body") }
     }
 
     @Test
@@ -89,21 +94,21 @@ class PullRequestWriterTest {
             writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = result?.let { NoChange(it, "서버가 본 것", evidence = listOf("a.kt:1 있다")) }), response, isShared)
 
         mapOf(
-            NoChangeResult.CONFIRMED to "서버가 실행해 통과했다",
-            NoChangeResult.UNCHECKED to "서버가 확인하지는 못했다",
-            NoChangeResult.EXPLAINED to "맞는지는 사람이 본다",
-            NoChangeResult.UNCONFIRMED to "정말 바꿀 것이 없는지 확인하지 못했다",
+            NoChangeResult.CONFIRMED to "해당 파일의 검증 명령도 통과했습니다",
+            NoChangeResult.UNCHECKED to "동작을 확인하지는 못했습니다",
+            NoChangeResult.EXPLAINED to "답변이 맞는지는 직접 확인해 주세요",
+            NoChangeResult.UNCONFIRMED to "정말 변경할 내용이 없는지 확인하지 못했습니다",
         ).forEach { (result, said) ->
             val report: String = report(result)
             assertTrue(said in report && "서버가 본 것" in report && "- a.kt:1 있다" in report && "이미 있다" in report, report)
             assertEquals(!result.opensFollowers, "완료로 처리" in report, report)
             assertFalse(AgentNoChange.FENCE in report, report)
         }
-        assertTrue("이슈가 시킨 것이 되어 있는지까지 확인한 것은 아니다" in report(NoChangeResult.CONFIRMED))
+        assertTrue("이슈의 요구 사항을 모두 충족하는지는 서버가 확인하지 않았습니다" in report(NoChangeResult.CONFIRMED))
         // 이 이슈에 다른 일이 남아 있으면 /ade만으로는 다시 맡지 않는다.
         assertTrue("#${task().issueNumber}에 `/ade`로 시작하는 댓글" in report(NoChangeResult.UNCONFIRMED))
         assertTrue("#${task().issueNumber}에 첫 줄이 `/ade 별도 작업`인 댓글" in report(NoChangeResult.UNCONFIRMED, isShared = true))
-        assertTrue(report(null).startsWith("보았고, 바꿀 것이 없었다."), report(null))
+        assertTrue(report(null).startsWith("확인한 결과 변경할 내용이 없었습니다."), report(null))
     }
 
     @Test
@@ -113,13 +118,13 @@ class PullRequestWriterTest {
             writer.taskReport(task().movedTo(TaskStatus.NO_CHANGES, null, null, Instant.EPOCH, noChange = NoChange(NoChangeResult.UNCHECKED, note, reason, evidence)), response, isShared = false)
 
         val only: String = report(AgentNoChange.EXAMPLE, "@octo가 `Login`에\n이미 넣었다. Fixes #12")
-        assertTrue(only.endsWith("\n\n에이전트가 적은 이유: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
-        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("에이전트가 적은 이유: 이미 있다\n\n보았다"))
-        assertFalse("까닭" in report("이미 있다\n\n${AgentNoChange.EXAMPLE}", "이미 있다"))
+        assertTrue(only.endsWith("\n\n에이전트가 설명한 이유: @\u200Bocto가 Login 에 이미 넣었다. #12"), only)
+        assertTrue(report("보았다\n\n${AgentNoChange.EXAMPLE}", "이미 있다").endsWith("에이전트가 설명한 이유: 이미 있다\n\n보았다"))
+        assertFalse("설명한 이유" in report("이미 있다\n\n${AgentNoChange.EXAMPLE}", "이미 있다"))
 
         val long: String = report("나".repeat(60_000), "@a ".repeat(1300) + "끝", "가".repeat(10_000), (1..10).map { "README.md:$it " + "@a ".repeat(160) })
         assertTrue(Reply.of(RepositoryRef("octo/sample"), 12, long, Instant.EPOCH).markedBody.length < 65_536)
-        listOf("가".repeat(10_000), "- README.md:10 ", " 끝\n\n나", "(길어서 뒤를 잘랐다)").forEach { assertTrue(it in long, it) }
+        listOf("가".repeat(10_000), "- README.md:10 ", " 끝\n\n나", "(내용이 길어 이후는 생략했습니다)").forEach { assertTrue(it in long, it) }
     }
 
     @Test
@@ -167,10 +172,10 @@ class PullRequestWriterTest {
     fun writesFixMessage() {
         fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null), fix(FixCause.CiFailure("build", "log")), merged = false)
 
-        assertEquals("CI 실패를 고친다 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
-        assertEquals("CI 실패를 고친다 (이슈 #12)\n\n(없음)", message(null))
+        assertEquals("CI 실패 수정 (이슈 #12)\n\nnull을 막았다. #12", message("null을 막았다. Fixes #12"))
+        assertEquals("CI 실패 수정 (이슈 #12)\n\n(없음)", message(null))
         // 이 표시가 commit 메시지에 있으면 GitHub가 CI를 돌리지 않는다.
-        assertEquals("CI 실패를 고친다 (이슈 #12)\n\n[\u200Bskip ci]를 뺐다. s\u200Bkip-checks: true", message("[skip ci]를 뺐다. skip-checks: true"))
+        assertEquals("CI 실패 수정 (이슈 #12)\n\n[\u200Bskip ci]를 뺐다. s\u200Bkip-checks: true", message("[skip ci]를 뺐다. skip-checks: true"))
         assertTrue(message("😀".repeat(30_000)).length < 6_000)
         assertTrue(isWellFormed(message("a" + "😀".repeat(30_000))))
     }
@@ -181,25 +186,25 @@ class PullRequestWriterTest {
         val ci: TaskFix = fix(FixCause.CiFailure("build, lint", "log"))
         val review: TaskFix = fix(FixCause.ReviewRequest("https://github.com/o/n/pull/1#issuecomment-1", "octo", listOf("url"), "/ade 고친다"))
 
-        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 고쳐서 커밋을 하나 더했다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
-        assertEquals("CI 실패(build, lint)를 보았고, 파일은 고치지 않았다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
+        assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 요청한 작업을 처리하고 커밋을 추가했습니다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
+        assertEquals("CI 실패(build, lint)를 확인했습니다. 코드는 변경하지 않았습니다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
-        assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 시킨 것을 취소했다."))
-        assertEquals("댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
-        assertEquals("기준 브랜치(main)를 합치고 댓글로 시킨 것을 고친다 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
+        assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 요청한 작업을 취소했습니다."))
+        assertEquals("댓글 요청 사항 반영 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
+        assertEquals("기준 브랜치(main) 병합 및 댓글 요청 사항 반영 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
 
     @Test
     @DisplayName("검증을 하나도 실행하지 않았으면 왜인지, 파일이 있는지만 봤으면 그렇다고 적는다")
     fun writesWhyNothingRan() {
         fun checksOf(skip: CheckSkip?, checks: List<CheckRecord> = emptyList(), passed: List<PassedCheck> = emptyList()): String =
-            writer.body(history(task(), "고쳤다", usage = null, passed, verification = Verification(Instant.EPOCH, 2, skip, checks))).substringAfter("## 검증\n\n").substringBefore("\n\n## 실행")
+            writer.body(history(task(), "고쳤다", usage = null, passed, verification = Verification(Instant.EPOCH, 2, skip, checks))).substringAfter("### 자동 검증\n\n").substringBefore("\n\n<details>")
 
-        assertEquals("서버가 실행한 검증이 없다. 저장소의 설정에 검증 명령이 없다.", checksOf(CheckSkip.NONE_CONFIGURED))
-        assertEquals("서버가 실행한 검증이 없다. 바뀐 파일 2개에 맞는 검증 명령이 설정에 없다.", checksOf(CheckSkip.NO_MATCH))
-        assertEquals("서버가 실행한 검증이 없다. 검증을 실행할 폴더가 지워졌다.", checksOf(null, listOf(CheckRecord("auth", "make", CheckOutcome.SKIPPED))))
+        assertEquals("실행한 검증이 없습니다. 저장소 설정에 검증 명령이 등록되어 있지 않습니다.", checksOf(CheckSkip.NONE_CONFIGURED))
+        assertEquals("실행한 검증이 없습니다. 변경된 파일 2개에 해당하는 검증 명령이 저장소 설정에 없습니다.", checksOf(CheckSkip.NO_MATCH))
+        assertEquals("실행한 검증이 없습니다. 검증을 실행할 폴더가 삭제됐습니다.", checksOf(null, listOf(CheckRecord("auth", "make", CheckOutcome.SKIPPED))))
         assertEquals(
-            "서버가 실행해 모두 통과했다.\n\n- `.`에서 `test -f README.md`\n\n파일이 있는지만 본 것이다. 코드를 실행해 보지는 않았다.",
+            "ADE 서버가 다음 명령을 실행했고 모두 통과했습니다.\n\n- `.`: `test -f README.md`\n\n파일이 있는지만 확인하는 명령입니다. 코드를 실행해 검증하지는 않았습니다.",
             checksOf(null, passed = listOf(PassedCheck(".", "test -f README.md"))),
         )
     }
@@ -207,7 +212,7 @@ class PullRequestWriterTest {
     private fun fix(cause: FixCause) = TaskFix(TaskId("tsk_1"), 1, "c1", cause, Instant.EPOCH, result = null, finishedAt = null)
 
     private fun quoted(response: String): String =
-        writer.body(history(task(), response, usage = null)).substringAfter("## 에이전트의 마지막 응답\n\n")
+        writer.body(history(task(), response, usage = null)).substringAfter("작업한 에이전트가 작성한 설명입니다.\n\n")
 
     private fun task(scope: String? = null) =
         Task(TaskId("tsk_1"), "octo/sample", 12, scope, null, "agent", "main", TaskStatus.PUSHED, false, null, null, Instant.EPOCH, Instant.EPOCH)

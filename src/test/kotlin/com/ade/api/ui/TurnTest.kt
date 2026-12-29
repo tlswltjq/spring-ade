@@ -149,7 +149,7 @@ class TurnTest(
         val confirmed: String = unchanged(project, "UNCHECKED")
         return listOf(
             case("질문", Turn.ANSWER, insert(project, "ASKED").also { question(project, it) }),
-            case("실패", Turn.RETRY, failed), case("실패한 앞의 작업을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = failed)),
+            case("실패", Turn.RETRY, failed), case("실패한 선행 작업을 기다린다", Turn.STUCK, insert(project, "QUEUED", after = failed)),
             case("고치다 실패했고 PR은 열려 있다", Turn.RETRY, insert(project, "FAILED").also { pullRequest(it, ci = "FAILED") }),
             case("고치다 실패했지만 PR이 병합됐다", Turn.ENDED, insert(project, "FAILED").also { pullRequest(it, state = "MERGED") }),
             case("물었지만 PR이 병합됐다", Turn.ENDED, insert(project, "ASKED").also { question(project, it) }.also { pullRequest(it, state = "MERGED") }),
@@ -205,12 +205,12 @@ class TurnTest(
         val asked: String = opened("HELD", of = merging)
         jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, question, options, status, asked_at, decider) values ('TASK', ?, 'octo/x', ?, '병합할까요?', '[]', 'OPEN', utc_timestamp(6), 'octo')").params(asked, merging.id.value).update()
         return listOf(
-            Case("병합할지 물었다", asked, Turn.ANSWER), Case("밖에서 연 PR을 곧 병합한다", opened("WAITING", of = merging, reason = AutoMergeState.MERGE_SOON), Turn.MERGE),
-            Case("밖에서 연 PR이 차례를 기다린다", opened("WAITING", of = merging, reason = AutoMergeState.MERGE_NEXT), Turn.MERGE), Case("밖에서 연 PR에 기준 branch를 합친다", opened("ACTIVE", ci = "RUNNING", of = merging), Turn.MERGE),
-            Case("밖에서 연 PR이 기준 branch를 기다린다", opened("ACTIVE", of = merging, reason = AutoMergeState.BASE_FAILED), Turn.BASE), Case("병합을 막았다고 알렸다", opened("HELD", of = merging), Turn.HELD),
-            Case("밖에서 연 PR을 막 붙였다", opened(null, ci = null), Turn.CHECK), Case("밖에서 연 PR의 CI가 돈다", opened("WAITING", ci = "RUNNING"), Turn.CHECK),
+            Case("병합할지 물었다", asked, Turn.ANSWER), Case("외부 PR을 곧 병합한다", opened("WAITING", of = merging, reason = AutoMergeState.MERGE_SOON), Turn.MERGE),
+            Case("외부 PR이 차례를 기다린다", opened("WAITING", of = merging, reason = AutoMergeState.MERGE_NEXT), Turn.MERGE), Case("외부 PR에 기준 branch를 합친다", opened("ACTIVE", ci = "RUNNING", of = merging), Turn.MERGE),
+            Case("외부 PR이 기준 branch를 기다린다", opened("ACTIVE", of = merging, reason = AutoMergeState.BASE_FAILED), Turn.BASE), Case("병합을 막았다고 알렸다", opened("HELD", of = merging), Turn.HELD),
+            Case("외부 PR을 막 붙였다", opened(null, ci = null), Turn.CHECK), Case("외부 PR의 CI가 돈다", opened("WAITING", ci = "RUNNING"), Turn.CHECK),
             Case("올린 쪽이 CI를 고친다", opened("RETURNED", ci = "FAILED"), Turn.AUTHOR), Case("올린 쪽이 충돌을 푼다", opened("RETURNED", conflicted = true), Turn.AUTHOR),
-            Case("판정했다", opened("HELD"), Turn.HELD), Case("리뷰를 취소했다", opened("HELD", task = "CANCELED"), Turn.HELD), Case("밖에서 연 PR을 읽지 못한다", opened("WAITING", minutesAgo = 90), Turn.UNREAD),
+            Case("판정했다", opened("HELD"), Turn.HELD), Case("리뷰를 취소했다", opened("HELD", task = "CANCELED"), Turn.HELD), Case("외부 PR을 읽지 못한다", opened("WAITING", minutesAgo = 90), Turn.UNREAD),
             Case("더는 맡지 않는다", opened("HELD", of = projectOf("OFF")), Turn.ENDED),
         )
     }
@@ -241,7 +241,7 @@ class TurnTest(
             Case("목표 밖의 작업을 취소해 목표의 작업이 멈췄다", canceled, Turn.BLOCKS), Case("취소한 것을 기다린다", add(active, "QUEUED", 20, after = canceled), Turn.STUCK),
             Case("목표가 뺀 이슈의 닫은 PR", left, Turn.BLOCKS), Case("뺀 이슈를 다시 맡긴 것이 닫은 PR을 기다린다", again, Turn.STUCK), Case("뺀 이슈를 거쳐 기다린다", add(active, "QUEUED", 25, after = again), Turn.STUCK),
             Case("목표의 작업이 확인되지 않았다", inside, Turn.ENDED), Case("목표가 다시 정한다", add(active, "QUEUED", 21, after = inside), Turn.GOAL),
-            Case("목표의 앞의 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
+            Case("목표의 선행 작업이 멈췄다", add(active, "QUEUED", 2, after = failed), Turn.GOAL),
             // 하나라도 목표가 풀지 못하는 것이면 사람이 풀어야 한다.
             Case("목표의 것과 목표 밖의 것이 함께 멈췄다", add(active, "QUEUED", 22, after = failed).also { jdbcClient.sql("insert into task_prior (task_id, prior_id) values (?, ?)").params(it, canceled).update() }, Turn.STUCK),
             Case("멈춘 프로젝트의 목표", add(paused, "FAILED", 1), Turn.PAUSED), Case("목표가 뺀 이슈", add(active, "FAILED", 3, issueStatus = GoalIssueStatus.DROPPED), Turn.ENDED),
@@ -361,7 +361,7 @@ class TurnTest(
         val detail: Page = client.get("/ui/tasks/$cause")
         assertTrue("이 작업 때문에 10개가 시작하지 못합니다." in detail.lines && "기다리는 작업 10개 취소" in detail.text, detail.text)
         val stuck: Page = client.get("/ui/tasks/${behind.first()}")
-        assertTrue("앞 작업을 기다리는 중" in stuck.text && stuck.href("stopped-by") == "/ui/tasks/$cause", stuck.text)
+        assertTrue("선행 작업을 기다리는 중" in stuck.text && stuck.href("stopped-by") == "/ui/tasks/$cause", stuck.text)
 
         login.viewer = projects.viewer()
         assertEquals(404, client.send(PageForm(detail, "cancel-blocked").request(port)).response.statusCode())
@@ -495,7 +495,7 @@ class TurnTest(
         jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(task).update()
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
         jdbcClient.sql("update auto_merge set status = 'HELD'").update()
-        assertEquals("밖에서 연 PR만 자동 병합 · PR 1건은 직접 확인", card())
+        assertEquals("외부 PR만 자동 병합 · PR 1건은 직접 확인", card())
     }
 
     @Test

@@ -91,7 +91,7 @@ class RetryDetail(
 
         private fun afterOf(prior: PriorTask): String {
             val label: String = PriorTaskLink.of(prior).label
-            return if (prior.isStopped) "앞의 작업($label)도 멈춰 있어, 그 작업을 이어 가기 전에는 시작하지 않습니다." else "앞의 작업($label)이 끝난 뒤에 시작합니다."
+            return if (prior.isStopped) "선행 작업($label)도 멈춰 있어, 그 작업을 이어 가기 전에는 시작하지 않습니다." else "선행 작업($label)이 끝난 뒤에 시작합니다."
         }
 
         private fun otherOf(other: WorkOverlap, task: Task, site: GitHubSite): OverlapRow {

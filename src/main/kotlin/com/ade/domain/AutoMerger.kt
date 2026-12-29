@@ -68,7 +68,7 @@ class AutoMerger(
         val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes)
         autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
-        if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("앞의 PR이 병합되기를 기다립니다.", first = false)
+        if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("먼저 병합할 PR을 기다립니다.", first = false)
         val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
         autoMergeJudge.findContentProblem(candidate, fixes, files)?.let { return it }
         // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
@@ -91,13 +91,13 @@ class AutoMerger(
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return it }
         // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
         if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, deepFor = deepFor))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
-        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 한 번 더 깊이 리뷰합니다. $deepFor", first = true)
+        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 심층 리뷰를 진행합니다. $deepFor", first = true)
     }
 
     private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {
         autoMergeJudge.findFixProblem(this)?.let { return it }
-        if (!fixStarter.start(task, head, FixCause.Findings(review.report.orEmpty()))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰에서 지적받은 것을 고칩니다.", first = false)
-        return MergeObstacle.Wait("리뷰에서 지적받은 것을 고칩니다.", first = true)
+        if (!fixStarter.start(task, head, FixCause.Findings(review.report.orEmpty()))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰 지적 사항을 수정합니다.", first = false)
+        return MergeObstacle.Wait("리뷰 지적 사항을 수정합니다.", first = true)
     }
 
     private fun hold(candidate: MergeCandidate, obstacle: MergeObstacle.Hold) = with(candidate) {

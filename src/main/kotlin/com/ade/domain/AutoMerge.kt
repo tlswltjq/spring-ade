@@ -72,7 +72,7 @@ class AutoMergeRules(
 
     // 걸린 것 모두. 먼저 알릴 것부터다. known은 이미 알린 것의 RuleProblem.keys다. 이름은 몇 개만 적으므로 처음 알리는 파일을 앞에 둔다.
     fun findProblems(files: List<ChangedFile>, known: Set<String> = emptySet()): List<RuleProblem> {
-        if (files.isEmpty()) return listOf(RuleProblem("바뀐 파일이 없습니다.", setOf("empty")))
+        if (files.isEmpty()) return listOf(RuleProblem("변경된 파일이 없습니다.", setOf("empty")))
         val odd: List<String> = files.map { it.path }.filter { ODD_NAME.containsMatchIn(it) }
         val lines: Int = files.sumOf { it.lines }
         val patterns: List<PathPattern> = (ALWAYS_PROTECTED + policy.protectedPaths).map { PathPattern(it) }
@@ -85,13 +85,13 @@ class AutoMergeRules(
         fun problemOf(rule: String, paths: List<String>, byDeepReview: Boolean = false, reason: (List<String>) -> String): RuleProblem? =
             if (paths.isEmpty()) null else RuleProblem(reason(paths.sortedBy { "$rule $it" in known }), paths.map { "$rule $it" }.toSet(), byDeepReview)
         return listOfNotNull(
-            problemOf("odd", odd) { "이름에 보이지 않는 글자가 든 파일이 있습니다." },
-            problemOf("protected", touched) { "사람이 보기로 한 파일을 바꿨습니다: ${name(it)}" },
-            if (files.size > policy.maxFiles) RuleProblem("바뀐 파일이 ${files.size}개라 정해 둔 ${policy.maxFiles}개를 넘습니다.", setOf("files"), byDeepReview = true) else null,
-            if (lines > policy.maxLines) RuleProblem("바뀐 줄이 ${lines}줄이라 정해 둔 ${policy.maxLines}줄을 넘습니다.", setOf("lines"), byDeepReview = true) else null,
-            problemOf("lost-test", lostTests, byDeepReview = true) { "테스트 파일을 지우거나 옮겼습니다: ${name(it)}" },
-            problemOf("submodule", submodules) { "submodule이 가리키는 커밋을 바꿨습니다." },
-            problemOf("unreadable", unreadable) { "바뀐 내용을 글로 볼 수 없는 파일이 있습니다: ${name(it)}" },
+            problemOf("odd", odd) { "이름에 보이지 않는 문자가 포함된 파일이 있습니다." },
+            problemOf("protected", touched) { "보호 경로의 파일을 변경했습니다: ${name(it)}" },
+            if (files.size > policy.maxFiles) RuleProblem("변경된 파일이 ${files.size}개로, 설정된 최대 ${policy.maxFiles}개를 초과합니다.", setOf("files"), byDeepReview = true) else null,
+            if (lines > policy.maxLines) RuleProblem("변경된 줄이 ${lines}줄로, 설정된 최대 ${policy.maxLines}줄을 초과합니다.", setOf("lines"), byDeepReview = true) else null,
+            problemOf("lost-test", lostTests, byDeepReview = true) { "테스트 파일을 삭제하거나 이동했습니다: ${name(it)}" },
+            problemOf("submodule", submodules) { "submodule이 가리키는 커밋을 변경했습니다." },
+            problemOf("unreadable", unreadable) { "변경 내용을 텍스트로 확인할 수 없는 파일이 있습니다: ${name(it)}" },
             if (isTooLong(files)) RuleProblem(TOO_LONG, setOf("long")) else null,
         )
     }
@@ -112,7 +112,7 @@ class AutoMergeRules(
 
         // 리뷰하는 agent의 prompt에 들어간다.
         private const val MAX_PATCH_LENGTH = 100_000
-        const val TOO_LONG = "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다."
+        const val TOO_LONG = "변경 내용이 너무 많아 리뷰할 수 없습니다."
 
         fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
     }
@@ -176,16 +176,16 @@ data class AutoMergeState(
 ) {
     companion object {
         // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.
-        const val BASE_FAILED = "기준 브랜치의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다."
+        const val BASE_FAILED = "기준 브랜치의 CI가 실패한 상태라 복구될 때까지 병합하지 않습니다."
 
-        const val CONFLICTED = "기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다."
+        const val CONFLICTED = "기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 작성하면 충돌을 해결하고 다시 확인합니다."
 
         // 사람이 할 것이 없다. 차례가 오면 서버가 푼다(ConflictFixStarter).
-        const val CONFLICT_WAITING = "앞의 PR이 병합되면 충돌을 풉니다."
+        const val CONFLICT_WAITING = "선행 PR이 병합되면 충돌을 해결합니다."
 
         // 밖에서 연 PR을 병합해도 된다고 정했다. 할 것은 ADE의 병합뿐이다(TurnSql).
-        const val MERGE_SOON = "병합해도 된다고 판정했습니다. 곧 병합합니다."
-        const val MERGE_NEXT = "병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다."
+        const val MERGE_SOON = "병합 가능하다고 판정했습니다. 곧 병합합니다."
+        const val MERGE_NEXT = "병합 가능합니다. 먼저 병합할 PR을 기다립니다."
 
         // 되돌리는 PR을 만들지 않은 이유지만 문제는 풀렸다.
         const val BASE_RECOVERED = "그사이 기준 브랜치의 CI가 다시 통과했습니다."
@@ -250,10 +250,10 @@ class MergeVerdict(
         const val HELD = "VERDICT: HOLD"
         private val RESULTS: Map<String, FixResult> = mapOf(APPROVED to FixResult.APPROVED, RETURNED to FixResult.RETURNED, HELD to FixResult.HELD)
 
-        // 앞의 번호나 굵은 글씨, 뒤의 괄호("GRADE: T2 (작은 추가)")는 뜻이 달라지지 않아 받는다. 다른 말이 있으면 등급으로 읽지 않는다.
+        // 앞의 번호나 굵은 글씨, 뒤의 괄호("GRADE: T2 (소규모 기능 추가)")는 뜻이 달라지지 않아 받는다. 다른 말이 있으면 등급으로 읽지 않는다.
         private val GRADE = Regex("""(?:[-*]\s+|\d+[.)]\s+)?[*_`]*GRADE:[*_`]*\s*[*_`]*(T[1-4])[*_`]*(?:\s*\([^()\d]*\))?[*_`]*\.?""")
 
-        // 정해 둔 모양이 아니어도 높은 등급을 적으려던 줄. 예: "GRADE: T3 - 쓰던 방식이 바뀜".
+        // 정해 둔 모양이 아니어도 높은 등급을 적으려던 줄. 예: "GRADE: T3 - 기존 사용 방식 변경".
         private val HIGH_GRADE = Regex("""(?<![a-z])grade(?![a-z]).*(?<![a-z\d])(T[34])(?!\d)""", RegexOption.IGNORE_CASE)
 
         fun gradeLine(grade: MergeGrade): String = "GRADE: ${grade.name}"
@@ -272,6 +272,6 @@ class MergeVerdict(
 
         private fun findGrade(line: String): MergeGrade? = GRADE.matchEntire(line.trim())?.let { MergeGrade.valueOf(it.groupValues[1]) }
 
-        private const val EMPTY = "(리뷰한 글이 없다)"
+        private const val EMPTY = "(리뷰 내용이 없습니다)"
     }
 }

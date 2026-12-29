@@ -97,8 +97,8 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 작업 실행 | 끝나고 1초 뒤. `ade.worker.concurrency`만큼 함께 돈다 |
 | 분석 실행 | 끝나고 1초 뒤. 하나만 돈다 |
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
-| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합, 밖에서 연 PR의 판정과 병합(`PullRequestTracker`) | 1분마다 |
-| 밖에서 연 PR을 찾아 작업을 붙이기(`OutsidePullRequestFinder`) | 1분마다. 맡기로 한 프로젝트만 |
+| 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, 자동 병합, 외부 PR의 판정과 병합(`PullRequestTracker`) | 1분마다 |
+| 외부 PR을 찾아 작업을 붙이기(`OutsidePullRequestFinder`) | 1분마다. 맡기로 한 프로젝트만 |
 | 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
@@ -160,8 +160,8 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 3 | 사람만 풀 수 있는 파일의 규칙(`AutoMergeRules.findBlocker`), 사람이 남긴 의견 | 넘긴다 |
 | 4 | 기준 branch보다 뒤처졌는지 | GitHub에 합치게 하고 새 commit의 CI를 기다린다. 10분이 지나도 합쳐지지 않으면 넘긴다 |
 | 5 | 기준 branch의 CI | 끝나거나 고쳐질 때까지 기다린다 |
-| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 고칠 것만 있으면(`RETURNED`) `FixCause.Findings`로 한 번 고친다. 고치면 commit이 바뀌므로 4보다 먼저 시작한다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 통과했어도 등급이 T3이나 T4면 넘긴다([아래](#등급과-깊은-리뷰)) |
-| 7 | 깊은 리뷰로 풀 수 있는 규칙(`AutoMergeRules.findDoubt`) | 깊은 리뷰를 6처럼 한 번 더 한다. 이미 한 결과는 4보다 먼저 본다 |
+| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 고칠 것만 있으면(`RETURNED`) `FixCause.Findings`로 한 번 고친다. 고치면 commit이 바뀌므로 4보다 먼저 시작한다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 통과했어도 등급이 T3이나 T4면 넘긴다([아래](#등급과-심층-리뷰)) |
+| 7 | 심층 리뷰로 풀 수 있는 규칙(`AutoMergeRules.findDoubt`) | 심층 리뷰를 6처럼 한 번 더 한다. 이미 한 결과는 4보다 먼저 본다 |
 | 8 | 병합 | GitHub가 거절하면 넘긴다. commit이 바뀌었으면 처음부터 다시 본다 |
 
 스스로 병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다. 사람이 병합한 PR은 [`BaseCiWatcher`](#병합한-뒤의-ci)가 보고, 적기만 한다.
@@ -170,12 +170,12 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | --- | --- | --- |
 | `WATCHING` | 병합했다 | 병합한 commit의 CI를 1분마다 읽는다 |
 | `PASSED` | CI가 통과했고 10분이 지났다 | 없다 |
-| `FAILED` | CI가 실패했다 | 한 트랜잭션에서 규칙을 끄고 이유를 적는다. 그다음 되돌리는 PR을 연다 |
+| `FAILED` | CI가 실패했다 | 한 트랜잭션에서 규칙을 끄고 이유를 적는다. 그다음 롤백 PR을 연다 |
 | `UNKNOWN` | CI가 30분 안에 시작하지 않았거나, 취소됐거나, 하루가 지나도 끝나지 않는다 | 없다 |
 
-- 되돌리는 PR을 열면 멈춘 이유에 그 번호를 더한다. 할 일과 자동 병합의 화면이 이 이유를 그대로 보여 준다. Goal이 이미 물어 둔 질문이면 새로 묻지 않고 화면의 배경과 추천만 고친다. GitHub의 댓글은 그대로다.
-- Goal은 병합된 이슈를 끝난 것으로 세고 다음 회차에서 코드를 다시 본다. 나누는 agent에게 되돌리는 PR과 CI가 실패한 까닭을 알려, 되돌린 일을 그대로 다시 내지 않게 한다(`GoalPlanPromptWriter`).
-- 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 되돌리는 PR의 주소나 만들지 못한 이유를 저장할 때까지 다시 한다. 하지 못했으면 10분 뒤로 미뤄(`next_check_at`) 다른 것을 막지 않고, 하루 동안 하지 못하면 그만둔다.
+- 롤백 PR을 열면 멈춘 이유에 그 번호를 더한다. 할 일과 자동 병합의 화면이 이 이유를 그대로 보여 준다. Goal이 이미 물어 둔 질문이면 새로 묻지 않고 화면의 배경과 추천만 고친다. GitHub의 댓글은 그대로다.
+- Goal은 병합된 이슈를 끝난 것으로 세고 다음 회차에서 코드를 다시 본다. 나누는 agent에게 롤백 PR과 CI가 실패한 까닭을 알려, 되돌린 일을 그대로 다시 내지 않게 한다(`GoalPlanPromptWriter`).
+- 멈추는 것이 되돌리는 것보다 먼저다. GitHub에 닿지 않아도 다음 것을 병합하지 않는다. 롤백 PR의 주소나 만들지 못한 이유를 저장할 때까지 다시 한다. 하지 못했으면 10분 뒤로 미뤄(`next_check_at`) 다른 것을 막지 않고, 하루 동안 하지 못하면 그만둔다.
 - 되돌리는 branch의 이름은 `ade/revert-<작업 id>`로 정해져 있다. PR을 연 뒤 저장하기 전에 멈췄으면 그 branch의 PR을 찾아 하나만 연다.
 - 되돌린 commit은 `GitRevertBranches`가 clone 안에서 `git merge-tree`로 만든다. 병합한 commit에서 그 첫 부모로 가는 변경을 지금의 기준 branch에 합친 것이라 `git revert`와 같다. 작업 공간이 필요 없고, 저장소의 코드나 hook을 실행하지 않는다.
 - 기준 branch의 CI가 도는 중이거나 실패해 있거나, 방금 병합한 것의 CI가 아직 시작하지 않았으면 다음 PR을 병합하지 않는다. 실패가 어느 PR의 것인지 가리기 위해서다. CI가 취소됐거나 10분보다 늦게 시작하면 가리지 못할 수 있다.
@@ -192,34 +192,34 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 - 끈 뒤에는 하나도 병합하지 않는다. 규칙을 저장하는 것과 "규칙을 다시 보고 병합을 시키는 것"이 `AutoMergeLock`을 나눠 쓴다. 프로젝트를 멈추거나 막는 것은 이것을 쓰지 않는다. 바로 앞에서 다시 보지만, 이미 GitHub에 시킨 병합 하나는 끝날 수 있다.
 - 병합을 시키기 전에 `MERGING`이라고 적는다. 답을 받지 못했거나 서버가 멈췄으면, 다음에 PR을 읽어 병합됐는지 보고 정한다. 그사이 규칙을 바꾸거나 목표를 멈추거나 GitHub가 거절하거나 다시 계산하느라 넘기거나 기다리게 되면, 처음 시킨 때부터 5분까지는 이 기록을 바꾸지 않고 기준 branch도 합치지 않는다. 바로 바꾸면 늦게 끝난 병합을 서버가 한 것으로 적지 못해 그 뒤의 CI를 보고 되돌리지 못하고, 그대로 두면 차례를 쥐어 다른 PR이 모두 기다린다. 30분 동안 답이 없으면 또 시키지 않고 넘긴다. 시킨 뒤에 넘기면 방금 시킨 것이 병합됐을 때 놓친다. 병합된 commit이 시킨 commit이 아니거나, 처음 시킨 지 한 시간이 지나 병합됐으면 사람이 병합한 것으로 본다(`AutoMerger.confirmMerged`).
 
-### 등급과 깊은 리뷰
+### 등급과 심층 리뷰
 
 병합 전 리뷰어는 판정과 함께 등급(`MergeGrade`)을 매긴다. 판정은 코드가 맞는지고, 등급은 그렇게 바꾸기로 하는 것을 누가 정할지다. 코드가 맞아도 T3과 T4는 사람이 정한다.
 
 | 등급 | 뜻 | 통과하면 |
 | --- | --- | --- |
-| T1 | 설계가 그대로인 수정. 문서와 테스트, 동작이 그대로인 정리도 든다 | 이어 간다 |
-| T2 | 작은 추가. 있던 동작은 그대로다 | 이어 간다 |
-| T3 | 쓰던 방식이 바뀐다 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
-| T4 | 새 개념이 생긴다 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
+| T1 | 설계 변경 없는 수정. 문서와 테스트, 동작이 그대로인 정리도 든다 | 이어 간다 |
+| T2 | 소규모 기능 추가. 있던 동작은 그대로다 | 이어 간다 |
+| T3 | 기존 사용 방식 변경 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
+| T4 | 새로운 개념 도입 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
 
-규칙에 걸린 PR은 까닭에 따라 둘로 나눈다. 두 까닭이 함께 있으면 깊은 리뷰 없이 바로 사람에게 간다.
+규칙에 걸린 PR은 까닭에 따라 둘로 나눈다. 두 까닭이 함께 있으면 심층 리뷰 없이 바로 사람에게 간다.
 
 | 까닭 | 어떻게 푸나 |
 | --- | --- |
-| 보호 경로, 글로 볼 수 없는 내용, submodule, 이름에 숨은 글자, 리뷰에 넘길 수 없게 긴 변경(`findBlocker`) | 사람만 푼다. 깊은 리뷰를 하지 않는다. 더 읽어도 알 수 없거나, 사람이 보기로 정한 것이다 |
-| 파일이나 줄의 수, 지우거나 옮긴 테스트(`findDoubt`) | 첫 리뷰를 통과한 뒤 깊은 리뷰까지 통과하면 병합한다 |
+| 보호 경로, 글로 볼 수 없는 내용, submodule, 이름에 숨은 글자, 리뷰에 넘길 수 없게 긴 변경(`findBlocker`) | 사람만 푼다. 심층 리뷰를 하지 않는다. 더 읽어도 알 수 없거나, 사람이 보기로 정한 것이다 |
+| 파일이나 줄의 수, 지우거나 옮긴 테스트(`findDoubt`) | 첫 리뷰를 통과한 뒤 심층 리뷰까지 통과하면 병합한다 |
 
 - 등급은 마지막 줄 바로 앞줄에 정해 둔 글(`GRADE: T1`)로 적은 것만 읽는다(`MergeVerdict`). 앞의 번호나 굵은 글씨, 뒤의 괄호는 봐주고, 여럿 적었으면 높은 쪽이다. 모양이 달라도 T3이나 T4라고 적었으면 그것으로 본다. 다시 물어 낮은 등급을 받지 않는다. 그래도 등급 없이 통과시켰으면 끝내지 못한 리뷰로 보고, 그 글을 다음 리뷰어에게 보이며 한 번 더 한다. `task_fix.grade`가 비어 있는 옛 통과도 치지 않고 다시 리뷰한다.
 - 코드는 통과했지만 등급이 높은 리뷰는 `ESCALATED`로 적는다. `APPROVED`로 두면 사람이 PR에 묻기만 해도 다시 리뷰해, 이번에 낮은 등급이 나오면 사람 없이 병합된다. 리뷰어가 넘긴 것(`HELD`)처럼 그 commit에서는 다시 묻지 않고(`TaskFix.isReviewHeld`), 코드가 바뀌면 앞의 등급과 까닭을 다음 리뷰어에게 알린다. 등급이 높다고 넘긴 것은 그 등급까지 알고 하는 사람의 답으로 풀린다.
 - 목표의 PR은 등급이 높아도 넘기지 않고 적기만 한다(`MergeReviewRecorder`). 사람이 목표로 시킨 일이라 다시 물으면 목표가 PR마다 멈춘다. 리뷰어가 넘긴 것(`HELD`)과 보호 경로는 목표의 PR이어도 그대로 넘긴다.
-- 깊은 리뷰도 `FixCause.MergeReview`다. 걸린 까닭(`deepFor`)이 있으면 깊은 리뷰고, 예약과 취소와 복구, 검증, 비용의 상한이 첫 리뷰와 같다. 같은 리뷰어를 새로 띄우고, 앞의 리뷰를 보이며 놓친 것을 찾게 한다(`MergeReviewPromptWriter.writeDeep`). 고칠 것이나 넘길 까닭이 나오면 첫 리뷰에서 나온 것과 똑같이 한다. 등급도 새로 매기고, 마지막에 통과시킨 리뷰의 것을 쓴다.
+- 심층 리뷰도 `FixCause.MergeReview`다. 걸린 까닭(`deepFor`)이 있으면 심층 리뷰고, 예약과 취소와 복구, 검증, 비용의 상한이 첫 리뷰와 같다. 같은 리뷰어를 새로 띄우고, 앞의 리뷰를 보이며 놓친 것을 찾게 한다(`MergeReviewPromptWriter.writeDeep`). 고칠 것이나 넘길 까닭이 나오면 첫 리뷰에서 나온 것과 똑같이 한다. 등급도 새로 매기고, 마지막에 통과시킨 리뷰의 것을 쓴다.
 - 통과는 같은 깊이의 것만 치고, 넘기거나 지적한 것은 어느 쪽의 것이든 친다. 끝내지 못했으면 그 깊이만 한 번 더 하지만, 횟수는 첫 리뷰와 이어 센다. 따로 세면 가끔 실패하는 PR이 두 번 실패하고도 병합된다. commit이 바뀌면 첫 리뷰부터 다시 한다.
-- 깊은 리뷰를 시작한 commit은 규칙을 고쳐 크기에 걸리지 않게 되어도 깊은 리뷰를 마쳐야 한다(`AutoMergeJudge.findDoubt`). 규칙을 올리면 깊은 리뷰에서 넘긴 것이 사라지는 것을 막는다.
-- 내용은 그대로 두고 이름만 바꾼 파일은 GitHub가 바뀐 내용을 주지 않아 글로 볼 수 없는 것에 든다. 테스트를 옮기기만 한 PR도 깊은 리뷰로 풀리지 않고 사람에게 간다.
+- 심층 리뷰를 시작한 commit은 규칙을 고쳐 크기에 걸리지 않게 되어도 심층 리뷰를 마쳐야 한다(`AutoMergeJudge.findDoubt`). 규칙을 올리면 심층 리뷰에서 넘긴 것이 사라지는 것을 막는다.
+- 내용은 그대로 두고 이름만 바꾼 파일은 GitHub가 바뀐 내용을 주지 않아 글로 볼 수 없는 것에 든다. 테스트를 옮기기만 한 PR도 심층 리뷰로 풀리지 않고 사람에게 간다.
 - 스스로 병합하는 기준을 정하는 파일(`*automerge*`, `*mergereview*`, `*mergegrade*`, `*verdict*`)과 agent가 나갈 수 있는 곳의 목록(`allowed-hosts*`)도 처음부터 보호 경로다. 이미 저장한 규칙에는 저절로 더해지지 않는다.
 
-### 밖에서 연 PR
+### 외부 PR
 
 ADE의 작업이 열지 않은 PR이다. PR마다 `TaskKind.REVIEW`인 작업을 하나 붙여, 예약과 취소와 복구, 비용의 상한, 화면을 다른 작업과 함께 쓴다. 맡을지는 `project_auto_merge.outside`에 있고 `enabled`와 따로다. 진행은 `auto_merge`에 적는다.
 
@@ -227,11 +227,11 @@ ADE의 작업이 열지 않은 PR이다. PR마다 `TaskKind.REVIEW`인 작업을
 flowchart LR
     find[OutsidePullRequestFinder가 작업을 붙인다] --> ci{마지막 commit의 CI}
     ci -->|통과, 30분 동안 없음| review[리뷰어가 읽기만 하고 등급을 매긴다]
-    review -->|크기 같은 규칙에만 걸렸다| deep[깊은 리뷰를 한 번 더 한다]
+    review -->|크기 같은 규칙에만 걸렸다| deep[심층 리뷰를 한 번 더 한다]
     deep --> comment
     ci -->|실패, 충돌, 초안| author[올린 쪽을 기다린다]
     review --> comment[판정과 이유를 댓글로 단다]
-    comment -->|고칠 것이 있다| author
+    comment -->|수정 필요| author
     comment -->|판정만| person[사람이 병합한다]
     comment -->|병합까지, 모두 통과| merge[차례가 되면 병합한다]
     review -->|병합까지, 사람이 정할 것이 있다| ask[최종 결정권자에게 PR에서 묻는다]
@@ -249,12 +249,12 @@ flowchart LR
 - branch의 이름을 서버가 정하지 않으므로 `refs/pull/<번호>/head`를 받아 리뷰한다. 작업 공간을 치울 때 받은 ref도 지운다.
 - `auto_merge.notified`에는 댓글로 알린 것을 적는다. 같은 commit에서 CI를 다시 돌리면 지워졌다가 돌아오므로, 댓글은 `Reply.once`로 한 번만 단다. 리뷰의 번호는 백업에서 되살리면 되감기므로 만든 때를 함께 적어 가린다.
 - 프로젝트의 기준 branch가 바뀌면 PR을 다음에 읽을 때 작업의 것(`task.base_branch`)도 바꾼다(`followBase`). 다른 작업의 기준 branch는 접수한 뒤 바뀌지 않는다. 리뷰마다 견준 기준 branch를 적어 두고(`task_fix.base_branch`), 지금의 것과 다른 리뷰의 판정은 쓰지 않는다. 되돌아와도 그전의 판정을 다시 쓰지 않는다. 작업의 것만 보면, 기준 branch를 바꾼 뒤의 리뷰를 그만뒀을 때 옛 판정이 새 기준 branch의 것으로 남는다.
-- `PullRequestTracker`는 ADE가 연 PR을 먼저 읽고 남는 자리에서 밖에서 연 PR을 읽는다. 밖에서 연 PR이 많아도 ADE의 고치기와 병합이 늦어지지 않는다.
+- `PullRequestTracker`는 ADE가 연 PR을 먼저 읽고 남는 자리에서 외부 PR을 읽는다. 외부 PR이 많아도 ADE의 고치기와 병합이 늦어지지 않는다.
 - PR을 올린 쪽의 `/ade`는 이름이 PR의 `user`와 같으면 듣는다. 저장소에 쓸 수 있어야 PR을 올릴 수 있지만, bot은 권한이 있어도 GitHub가 관계를 `NONE`으로 답한다. 운영자의 말(`RequestPolicy`)이 아니면 비용의 상한을 새로 세지 않는다. 서로 답하는 bot 둘이 끝없이 돈을 쓰는 것을 막는다. 운영자의 계정으로 일하는 AI는 운영자와 가릴 수 없어 막지 못한다.
 - 병합까지 맡았으면(`OutsideReview.MERGE`) 판정한 뒤의 일을 `OutsidePullRequestMerger`가 정한다. 병합하거나(`MergeSender`), 결정권자에게 묻는다. `AutoMerger`와 같은 차례와 잠금을 나눠 써서 한 프로젝트에서는 누가 연 PR이든 하나씩 병합한다. 병합한 뒤의 CI와 되돌리기도 `MergeWatcher`가 함께 본다. 실패하면 `outside`를 `REVIEW`로 내린다. 여럿이 차례를 기다리면 지금의 commit을 먼저 본 것부터 읽어, PR이 이어서 들어와도 먼저 온 것이 밀리지 않게 한다(`AutoMergeRepository.findOutsideLine`). 열린 PR이 한 번에 읽는 수(20개)보다 많으면 그 안에서만 그렇다.
 - 묻는 것은 `Inquiry`다. 답할 사람(`inquiry.decider`)을 적어 두고 GitHub에서는 그 사람의 답만 받는다(`IssueRequestSubmitter`). 답의 뜻은 `MergeDecision`이 읽는다. 물은 변경에서만 쓰도록 질문의 번호를 `auto_merge.inquiry_id`에 둔다.
 - 기준 branch를 합치기만 한 commit은 같은 변경으로 보고 리뷰와 답을 이어 쓴다. commit의 제목이나 만든 사람은 누구나 꾸밀 수 있어 믿지 않는다. clone에서 `git merge-tree`로 다시 합쳐 tree가 같은지 견준다(`GitBaseMerges`). 아무것도 바꾸지 않은 commit과, 부모와 tree가 그대로인 commit(`git commit --amend`)도 같은 변경이다. 빈 commit으로 다시 리뷰받아 사람이 정할 것을 비켜 가지 못하게 한다. 병합을 시키기 바로 전에도 한 번 더 견준다. 그사이 기준 branch를 되돌려 썼으면 합친 것이 더는 기준 branch의 코드가 아니다.
-- 등급과 깊은 리뷰는 ADE가 연 PR과 같다. 규칙에 맞는지는 `OutsidePullRequestReviewer.approve`가 `AutoMergeRules`와 `AutoMergeJudge`를 불러 본다. "판정만"이어도 깊은 리뷰까지 한 뒤 한 번만 알린다. 병합한다고 답한 변경은 등급과 크기까지 정한 것이라, 그 뒤에 새 의견이 달려 다시 리뷰해도 깊은 리뷰를 하거나 같은 등급으로 또 묻지 않는다. 같은 변경에서 같거나 높은 등급을 매긴 리뷰를 알린 질문이면 그 등급을 아는 것이다(`OutsideReviews.findSameGrade`). 그 뒤에 결정권자나 운영자가 다르게 답하거나 `/ade`로 다시 보게 했으면 앞의 답은 더 쓰지 않는다(`OutsideTalk.isApproval`). 물을 때 알린 것보다 높은 등급이 나오면 다시 묻는다. 고칠 것과 함께 높은 등급을 매긴 것도 넘긴 것으로 친다. 고칠 것을 적은 댓글은 올린 쪽에 한 말이라, 그 뒤에 운영자가 `/ade`로 시킨 것만으로는 그 등급을 정한 것이 아니다.
+- 등급과 심층 리뷰는 ADE가 연 PR과 같다. 규칙에 맞는지는 `OutsidePullRequestReviewer.approve`가 `AutoMergeRules`와 `AutoMergeJudge`를 불러 본다. "판정만"이어도 심층 리뷰까지 한 뒤 한 번만 알린다. 병합한다고 답한 변경은 등급과 크기까지 정한 것이라, 그 뒤에 새 의견이 달려 다시 리뷰해도 심층 리뷰를 하거나 같은 등급으로 또 묻지 않는다. 같은 변경에서 같거나 높은 등급을 매긴 리뷰를 알린 질문이면 그 등급을 아는 것이다(`OutsideReviews.findSameGrade`). 그 뒤에 결정권자나 운영자가 다르게 답하거나 `/ade`로 다시 보게 했으면 앞의 답은 더 쓰지 않는다(`OutsideTalk.isApproval`). 물을 때 알린 것보다 높은 등급이 나오면 다시 묻는다. 고칠 것과 함께 높은 등급을 매긴 것도 넘긴 것으로 친다. 고칠 것을 적은 댓글은 올린 쪽에 한 말이라, 그 뒤에 운영자가 `/ade`로 시킨 것만으로는 그 등급을 정한 것이 아니다.
 - 올린 쪽의 말만으로는 사람이 정할 것이 풀리지 않는다. 리뷰어가 넘기거나 높은 등급을 매긴 뒤에 올린 쪽이 `/ade`로 다시 시켜 통과했어도, 그 리뷰를 알린 질문에 답이 없고, 그 질문이 열려 있는 동안 운영자가 시킨 것도 없으면 묻는다(`OutsidePullRequestReviewer.findUndecidedHolds`). 다른 것을 물은 질문의 답이나, 질문을 거둔 뒤에 다른 판정을 두고 시킨 것은 치지 않는다. 병합하지 않는다는 답은 그 뒤에 누군가 병합한다고 답할 때까지 남는다. 새 commit을 push하면 앞에서 넘긴 까닭이 풀렸는지는 리뷰어가 정한다. 글로 답한 것은 그 뒤에 시작한 리뷰가 읽어야 쓴 것이다. 넘기기 전에 리뷰를 그만뒀으면 다시 시작하고, 리뷰할 수 없어 다시 물으면 읽지 못한 말을 질문에 적는다(`OutsideTalk.findWordsAfter`).
 - 질문마다 처음 온 답만 받으므로, 결정권자나 운영자가 쓰고도 받지 않은 답이 생긴다. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않은 것이다. 뜻이 "병합한다"가 아니면 거절로 보고(`OutsideTalk.refusals`), 쓴 사람이 스스로 다시 정하거나 누구든 그 말을 듣고 병합한다고 정할 때까지 하나하나 남긴다. PR에서 답한 사람은 그 앞의 댓글을 본 것이고, 화면에서 답한 사람은 질문에 적은 것만 들은 것이다. 그래서 물을 때 남은 거절을 모두 적고 `inquiry.told`에 남긴다. 알린 뒤에 고친 말은 다시 알린다. 결정권자를 바꿔도 앞 사람의 거절은 남는다. 거절을 듣고 글로 답한 것은 병합한다고 정한 것이 아니다. `/ade 2 까닭`은 시킨 것으로도 거절로도 읽는다. 리뷰어에게 넘기고, 통과해도 묻는다. 받은 답 뒤에 다른 답을 쓰면 다시 묻는다(`OutsideTalk.changed`). 다른 사람이 답의 모양으로 쓴 것은 새 의견으로 본다. 받은 답의 댓글은 주소(`inquiry.answer_url`)로 찾아, 고쳐서 뜻이 달라졌거나 지웠으면 다시 묻는다(`OutsideTalk.isAnswerEdited`).
 - 결정권자나 운영자가 답이 아니라 말로 쓴 것(`/ade` 없는 댓글, `/ade`로 시킨 것)도, 병합한다고 정한 사람이 듣지 못했으면 옮겨 적고 다시 묻는다(`OutsideTalk.findUnheard`). 전에는 리뷰어에게 넘겼는데, 리뷰어가 앞의 "병합한다"는 답을 따르느라 "병합하지 마세요"를 보고도 통과시켰다. 거절처럼 하나하나 남아, 그 말을 알린 질문에 누군가 1번으로 답하거나, 그 뒤에 PR에서 1번으로 답하거나, 쓴 사람이 다시 답해야 풀린다. 병합한다는 답이 없었으면 리뷰어가 읽은 것으로 충분하다. 다른 사람의 말은 리뷰어가 읽고, 통과하면 묻지 않는다.
@@ -321,7 +321,7 @@ flowchart LR
 - 기다리면 풀리는 실패인지는 `storage`가 가린다. GitHub API는 `GitHubRestClient.kt`, git은 `GitClones.isOutage`, DB는 `DatabaseOutages.kt`다. git은 오류의 문장으로 가리므로 git의 버전을 올리면 달라질 수 있다. 검증의 출력은 `domain`의 `CheckOutput`이 Gradle과 `mvnw`의 문구로, `PackageInstallOutput`이 npm, pnpm, yarn, corepack, pip, uv, go, Maven의 문구로 가린다. 없는 라이브러리(404)와 proxy가 막은 주소(403)는 기다리지 않는다. Gradle plugin 자체를 받지 못한 것은 없는 plugin을 적은 것과 문구가 같아 가리지 못하고, 검증 실패로 끝난다. 받은 plugin은 volume에 남으므로 처음 설치했을 때와 plugin의 버전을 바꿨을 때만 그렇다.
 - 그 밖의 단계를 저장하지 못하면 `RUNNING`으로 남고, `AbandonedTaskRecoverer`가 1분마다 찾아 검증부터 다시 하게 한다.
 - PR 열기, PR과 댓글 읽기, 답 달기는 기다리지 않는다. 1분마다 다시 돈다.
-- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 지시(Goal)와 밖에서 연 PR은 `GoalFaultTest`가 본다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
+- `FaultInjectionTest`가 진짜 서버에 장애를 겹쳐 일으켜 확인한다. 지시(Goal)와 외부 PR은 `GoalFaultTest`가 본다. 이 부분을 고치면 `./gradlew faultTest`를 돌린다.
 
 ### 취소하면
 
@@ -492,9 +492,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | PR의 상태는 작업의 상태와 따로 둔다. 1분마다 GitHub에 묻는다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88)) | 실행이 끝난 것과 PR이 병합된 것은 다른 일이다. 서버가 이 컴퓨터에서만 들어 webhook은 닿지 않는다 | `task.status`에 병합을 더하기, webhook |
 | 화면과 PR의 제목에 쓸 이슈의 제목은 따로 적어 둔다(`issue_title`) ([#204](https://github.com/tlswltjq/spring-ade/issues/204), [#308](https://github.com/tlswltjq/spring-ade/issues/308)) | 첫 화면은 5초마다 새로 고친다. 이슈의 화면을 열 때 읽은 것을 적고, 나머지만 worker가 읽는다 | 화면을 열 때마다 GitHub에서 읽기. 느리고 호출 한도를 쓴다. 작업에 두기. 이슈 하나에 작업이 여럿이면 제목이 서로 달라진다 |
 | CI 실패와 댓글로 시킨 것은 새 작업이 아니라 PR을 연 작업이 다시 한다 ([#88](https://github.com/tlswltjq/spring-ade/issues/88), [#93](https://github.com/tlswltjq/spring-ade/issues/93)) | 예약, 취소, 복구, 검증을 같은 코드가 맡고, 작업 하나에 PR 하나가 그대로다 | 고치는 일을 새 작업으로 만들기 |
-| 서버는 `main`이 아니라 최신 release로 올린다. release는 `main`의 CI가 통과한 뒤 별도의 workflow가 만든다 ([#321](https://github.com/tlswltjq/spring-ade/issues/321)) | 합친 뒤에 깨진 것이 서버에 올라가지 않고, 도는 버전에 이름이 생긴다. CI의 job으로 두면 release를 만들지 못한 것이 `main`의 CI 실패로 보여 ADE가 되돌리는 PR을 연다 | `main`을 그대로 받기. CI가 도는 동안의 것도 올라간다. 태그 하나를 옮기기. 무엇이 돌았는지 알 수 없다. 병합하면 서버에 저절로 올리기. 도는 작업이 끊길 때를 사람이 고르지 못한다 |
+| 서버는 `main`이 아니라 최신 release로 올린다. release는 `main`의 CI가 통과한 뒤 별도의 workflow가 만든다 ([#321](https://github.com/tlswltjq/spring-ade/issues/321)) | 합친 뒤에 깨진 것이 서버에 올라가지 않고, 도는 버전에 이름이 생긴다. CI의 job으로 두면 release를 만들지 못한 것이 `main`의 CI 실패로 보여 ADE가 롤백 PR을 연다 | `main`을 그대로 받기. CI가 도는 동안의 것도 올라간다. 태그 하나를 옮기기. 무엇이 돌았는지 알 수 없다. 병합하면 서버에 저절로 올리기. 도는 작업이 끊길 때를 사람이 고르지 못한다 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 켜고 기본은 꺼져 있다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
-| 밖에서 연 PR은 코드를 고치거나 서버에서 실행하지 않는다. 판정만 할지 병합까지 할지 저장소마다 고르고 기본은 꺼져 있다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323), [#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 누가 어떤 도구로 만들었든 같은 기준으로 본다. 올린 쪽이 일하고 있는 branch에 서버가 commit을 더하면 서로 덮어쓴다. 남의 코드를 실행하지 않으면 서버를 지킬 것이 줄어든다 | 서버의 검증을 같이 돌리기. 준비 명령과 cache를 남의 코드와 나눠 쓰게 된다. ADE가 스스로 고치기. 누가 고치는 중인지 알 수 없다 |
+| 외부 PR은 코드를 고치거나 서버에서 실행하지 않는다. 판정만 할지 병합까지 할지 저장소마다 고르고 기본은 꺼져 있다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323), [#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 누가 어떤 도구로 만들었든 같은 기준으로 본다. 올린 쪽이 일하고 있는 branch에 서버가 commit을 더하면 서로 덮어쓴다. 남의 코드를 실행하지 않으면 서버를 지킬 것이 줄어든다 | 서버의 검증을 같이 돌리기. 준비 명령과 cache를 남의 코드와 나눠 쓰게 된다. ADE가 스스로 고치기. 누가 고치는 중인지 알 수 없다 |
 | 병합 전 리뷰의 테스트는 서버가 실행하고 결과만 리뷰어에게 넘긴다 ([#274](https://github.com/tlswltjq/spring-ade/issues/274)) | PR의 코드가 자기를 병합할지 정하는 리뷰어를 바꾸지 못한다. 기준 branch를 합친 commit도 병합하기 전에 검증한다 | 리뷰어에게 테스트 명령을 허용하기. 필요한 테스트를 골라 돌릴 수 있지만, 리뷰가 문이 되지 못한다 |
 | 병합 전 리뷰가 고칠 것만 적었으면 코드를 쓴 agent가 한 번 고치고 다시 리뷰받는다 ([#304](https://github.com/tlswltjq/spring-ade/issues/304)) | 빠뜨린 테스트나 놓친 경우까지 사람이 읽고 다시 시키면 사람이 줄의 끝이 된다. 로그인이나 결제, 방향처럼 사람이 정할 것은 그대로 넘긴다 | 통과할 때까지 고치기. 리뷰어를 설득하는 셈이 되고 끝이 없다. 리뷰어가 스스로 고치기. 자기가 고친 것을 자기가 통과시킨다 |
 | 충돌한 PR은 사람이 `/ade`로 시키면 agent가 푼다. 기준 branch를 합친 merge commit 하나를 더한다 ([#171](https://github.com/tlswltjq/spring-ade/issues/171)) | 여러 작업을 함께 맡기면 같은 파일을 고친 PR이 충돌한다. merge commit은 PR의 commit을 고쳐 쓰지 않아, 사람이 더한 commit과 그 위의 댓글이 남는다 | rebase. 사람의 commit까지 다시 쓰고 force push해야 한다. 충돌하면 스스로 풀기. PR 하나를 병합할 때마다 남은 PR 수만큼 agent를 실행한다. Goal의 PR만 스스로 푼다. 시킬 사람을 기다리지 않아야 하고, 쓸 금액에 상한이 있다 |
@@ -590,11 +590,11 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
-| 밖에서 연 PR은 CI를 통과한 commit마다 한 번 리뷰한다. fork에서 보낸 것은 보지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 조금씩 자주 push해 리뷰의 비용이 많이 들거나, 공개 저장소에서 남의 기여를 받을 때 | 때는 `OutsidePullRequestReviewer.judge`, 고르는 것은 `OutsidePullRequestFinder.mayReview` | 낮다. fork는 누구나 비용을 쓰게 할 수 있어 막을 것을 먼저 정해야 한다 |
-| 밖에서 연 PR에서 사람이 정할 것은 최종 결정권자 한 사람이 정한다. 정하지 않으면 저장소의 주인이고, 한 번의 답으로 병합한다 ([#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 여럿이 승인해야 하거나, 폴더마다 정하는 사람이 다를 때 | 누구인지는 `DecisionMakers`, 언제 묻는지는 `OutsidePullRequestReviewer.judge`와 `approve` | 보통. 답할 사람을 여럿 두려면 `inquiry.decider`를 바꿔야 한다 |
+| 외부 PR은 CI를 통과한 commit마다 한 번 리뷰한다. fork에서 보낸 것은 보지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 조금씩 자주 push해 리뷰의 비용이 많이 들거나, 공개 저장소에서 남의 기여를 받을 때 | 때는 `OutsidePullRequestReviewer.judge`, 고르는 것은 `OutsidePullRequestFinder.mayReview` | 낮다. fork는 누구나 비용을 쓰게 할 수 있어 막을 것을 먼저 정해야 한다 |
+| 외부 PR에서 사람이 정할 것은 최종 결정권자 한 사람이 정한다. 정하지 않으면 저장소의 주인이고, 한 번의 답으로 병합한다 ([#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 여럿이 승인해야 하거나, 폴더마다 정하는 사람이 다를 때 | 누구인지는 `DecisionMakers`, 언제 묻는지는 `OutsidePullRequestReviewer.judge`와 `approve` | 보통. 답할 사람을 여럿 두려면 `inquiry.decider`를 바꿔야 한다 |
 | T3과 T4는 코드가 맞아도 사람이 정하고, 목표의 PR은 등급만 적고 병합한다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327)) | 사람에게 오는 PR이 대부분 그대로 병합되거나, 목표의 PR이 뜻과 다르게 바뀌어 들어갈 때 | 가르는 선은 `MergeGrade.needsPerson`, 목표의 예외는 `MergeReviewRecorder` | 낮다 |
-| 자동 병합은 파일 10개, 300줄까지이고, 넘으면 깊은 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
-| 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 되돌리는 PR을 연다. 되돌리는 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
+| 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
+| 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. push하기 전의 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |

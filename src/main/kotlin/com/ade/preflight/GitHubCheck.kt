@@ -200,7 +200,7 @@ class GitHubCheck(
         // 마지막으로 끝난 CI에서 실제로 돈 job 하나의 로그를 요청한다. 권한이 있으면 로그의 주소를 준다(302). 주소는 열지 않는다.
         // 없어도 작업은 PR까지 간다. CI 실패를 고치지 못할 뿐이라 FAIL로 보지 않는다.
         private fun ciLogs(): Finding? {
-            val denied: Finding = warn("${name}의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다.", "token에 Actions 읽기 권한을 줍니다.")
+            val denied: Finding = warn("${name}의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 자동으로 수정하지 못합니다.", "token에 Actions 읽기 권한을 줍니다.")
             val unknown: Finding = skipped("${name}에서 끝난 GitHub Actions를 찾지 못해 CI 로그를 읽을 수 있는지 확인하지 못했습니다.")
             val runs: Answer = get("/actions/runs?status=completed&per_page=1")
             if (runs.status == 403) return denied

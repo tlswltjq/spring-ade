@@ -1,8 +1,12 @@
 package com.ade.storage
 
 import com.ade.MySqlTestConfiguration
+import com.ade.domain.AutoMergeJudge
+import com.ade.domain.AutoMergeRules
 import com.ade.domain.AutoMergeState
+import com.ade.domain.FixResult
 import com.ade.domain.GoalObstacle
+import com.ade.domain.MergeGrade
 import com.ade.domain.RegisteredAgent
 import javax.sql.DataSource
 import org.flywaydb.core.Flyway
@@ -381,6 +385,68 @@ class TaskMigrationTest(
                     "리뷰: 기준 branch와 다릅니다|c1 리뷰: 기준 branch와 다릅니다|-",
                 ),
                 jdbcClient.sql("select concat_ws('|', ifnull(reason, '-'), ifnull(notified, '-'), ifnull(revert_failure, '-')) from auto_merge order by task_id").query(String::class.java).list(),
+            )
+        } finally {
+            flyway("latest").clean()
+            flyway("latest").migrate()
+        }
+    }
+
+    @Test
+    @DisplayName("V57은 코드가 비교하는 옛 글을 지금의 코드가 쓰는 글로 바꾼다. 한 이유에 이어진 글과 숫자도 바꾸고, 파일 이름과 모델이 쓴 글은 둔다")
+    fun rewordsReasonsFromBeforeV57() {
+        flyway("latest").clean()
+        try {
+            flyway("56").migrate()
+            jdbcClient.sql("alter table project_auto_merge drop foreign key fk_project_auto_merge_project").update()
+            jdbcClient.sql("alter table project_audit drop foreign key fk_project_audit_project").update()
+            val moved: Map<String, String> = mapOf(
+                "병합해도 된다고 판정했습니다. 곧 병합합니다." to AutoMergeState.MERGE_SOON,
+                "병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다." to AutoMergeState.MERGE_NEXT,
+                "기준 브랜치의 CI가 실패해 있어 고쳐질 때까지 병합하지 않습니다." to AutoMergeState.BASE_FAILED,
+                "기준 브랜치와 충돌합니다. PR에 `/ade`라고 댓글을 쓰면 풀고 다시 봅니다." to AutoMergeState.CONFLICTED,
+                "앞의 PR이 병합되면 충돌을 풉니다." to AutoMergeState.CONFLICT_WAITING,
+                "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다." to AutoMergeJudge.GOAL_LIMITED,
+                "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다." to AutoMergeJudge.GOAL_SPENT,
+                "바뀐 파일이 12개라 정해 둔 5개를 넘습니다. 바뀐 줄이 900줄이라 정해 둔 300줄을 넘습니다. 테스트 파일을 지우거나 옮겼습니다: `src/합쳤습니다.kt`" to
+                    "변경된 파일이 12개로, 설정된 최대 5개를 초과합니다. 변경된 줄이 900줄로, 설정된 최대 300줄을 초과합니다. 테스트 파일을 삭제하거나 이동했습니다: `src/합쳤습니다.kt`",
+                "등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. 읽고 맞으면 직접 병합합니다." to "등급이 ${MergeGrade.T3.description}입니다. 이 방향으로 변경할지는 담당자가 결정해야 합니다. 내용을 확인한 뒤 직접 병합해 주세요.",
+                "깊은 리뷰를 끝내지 못했습니다." to "심층 리뷰를 완료하지 못했습니다.",
+                "바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다. 나누어 올리면 봅니다." to "${AutoMergeRules.TOO_LONG} PR을 나눠서 올리면 리뷰합니다.",
+                "ADE를 운영하는 사람이 PR에 `/ade`로 시작하는 댓글을 쓰면 다시 합니다." to "ADE 운영자가 PR에 `/ade`로 시작하는 댓글을 작성하면 다시 진행합니다.",
+                "${"긴 이름 ".repeat(94)}: 사람이 커밋을 더했습니다." to "${"긴 이름 ".repeat(94)}: 사람이 직접 커밋을 추가했습니다.".take(500),
+            )
+            moved.keys.forEachIndexed { index, old ->
+                jdbcClient.sql("insert into task (id, repo, issue_number, base_branch, status, created_at, updated_at) values (?, 'octo/sample', ?, 'develop', 'PR_OPENED', '2026-01-01', '2026-01-02')").params(listOf("tsk_%02d".format(index), index + 1)).update()
+                jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, notified, policy_version, updated_at) values (?, 'HELD', 'c1', '2026-01-01', ?, ?, 1, '2026-01-01')").params(listOf("tsk_%02d".format(index), old, "c1 $old")).update()
+            }
+            val reports: Map<String, String> = mapOf(
+                "리뷰를 끝내지 못했다. 다시 하면 될 수 있다. 리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다.\n\n모델의 글: 리뷰를 끝내지 못했다." to "${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_UNGRADED}\n\n모델의 글: 리뷰를 끝내지 못했다.",
+                "리뷰를 끝내지 못했다. 다시 하면 될 수 있다. ${FixResult.REVIEW_CHECK_FAILED}" to "${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_CHECK_FAILED}",
+                "리뷰를 끝내지 못했다. 스스로 다시 하지 않는다. 사람이 멈췄다" to "${FixResult.REVIEW_NOT_REPEATED} 사람이 멈췄다",
+                "리뷰를 끝내지 못했다. 100%_" to "${FixResult.REVIEW_UNFINISHED} 100%_",
+                "모델의 글: 리뷰를 끝내지 못했다." to "모델의 글: 리뷰를 끝내지 못했다.",
+            )
+            reports.keys.forEachIndexed { index, old ->
+                jdbcClient.sql("insert into task_fix (task_id, fix_number, head_commit, kind, reviewer, result, report, created_at, finished_at) values ('tsk_00', ?, 'c1', 'MERGE_REVIEW', 'reviewer', 'HELD', ?, '2026-01-01', '2026-01-02')").params(listOf(index + 1, old)).update()
+            }
+            val halted = "PR #7 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다. 밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면 '밖에서 연 PR'에서 '판정하고 병합'을 고릅니다."
+            jdbcClient.sql("insert into project_auto_merge (project_id, enabled, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values ('prj_1', false, ?, 'reviewer', 'SQUASH', 5, 300, '', 1, '2026-01-01')").param("$halted 되돌리는 PR: #8").update()
+            jdbcClient.sql("insert into project_audit (project_id, action, detail, created_at) values ('prj_1', 'AUTO_MERGE_HALTED', ?, '2026-01-01')").param(halted).update()
+            // 답을 기다리는 승인 요청만 바꾼다. 다른 질문과 이미 받은 답은 그대로다.
+            val asked = "앞의 리뷰가 매긴 등급이 T3(쓰던 방식이 바뀜)입니다. CI가 돌지 않습니다. 앞에서 octo가 병합하지 않기로 한 PR입니다. 앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다."
+            for ((status: String, decider: String?) in listOf("OPEN" to "octo", "OPEN" to null, "WITHDRAWN" to "octo")) {
+                jdbcClient.sql("insert into inquiry (subject_kind, subject_id, decider, repo, question, background, options, status, asked_at, closed_at) values ('TASK', 'tsk_00', ?, 'octo/sample', '병합할까요?', ?, '[]', ?, '2026-01-01', if(? = 'OPEN', null, '2026-01-02'))").params(listOf(decider, asked, status, status)).update()
+            }
+
+            flyway("latest").migrate()
+
+            assertEquals(moved.values.map { "$it|c1 $it" }, jdbcClient.sql("select concat_ws('|', reason, notified) from auto_merge order by task_id").query(String::class.java).list())
+            assertEquals(listOf("이전 리뷰 결과입니다. 등급이 ${MergeGrade.T3.description}입니다. 실행된 CI가 없습니다. 이전에 octo가 병합하지 않기로 결정한 PR입니다. 이전에 최종 결정권자가 병합하지 않기로 결정한 PR입니다.", asked, asked), jdbcClient.sql("select background from inquiry order by id").query(String::class.java).list())
+            assertEquals(reports.values.toList(), jdbcClient.sql("select report from task_fix order by fix_number").query(String::class.java).list())
+            assertEquals(
+                "PR #7 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요. 외부 PR은 판정만 진행합니다. 다시 병합하게 하려면 '외부 PR'에서 '판정하고 병합'을 선택해 주세요. 롤백 PR: #8|1",
+                jdbcClient.sql("select concat_ws('|', rule.halted_reason, rule.halted_reason like concat(done.detail, '%')) from project_auto_merge rule join project_audit done on done.project_id = rule.project_id").query(String::class.java).single(),
             )
         } finally {
             flyway("latest").clean()

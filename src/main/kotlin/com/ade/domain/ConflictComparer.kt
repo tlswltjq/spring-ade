@@ -52,7 +52,7 @@ class ConflictComparer(
         } catch (e: GitHubUnavailableException) {
             unreachable += task.repository.key
             // 견준 것이 있으면 둔다. 언제 마지막으로 확인했는지는 화면에 나온다.
-            if (known == null) save(task, commits = null, changes = null, "GitHub에 닿지 않아 두 브랜치를 읽지 못했습니다. 1분마다 다시 봅니다.", failures = 0)
+            if (known == null) save(task, commits = null, changes = null, "GitHub에 연결하지 못해 두 브랜치를 읽지 못했습니다. 1분마다 다시 시도합니다.", failures = 0)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             log.warn("충돌한 PR을 비교하지 못했다: task={}, {}", task.id.value, e.toString())

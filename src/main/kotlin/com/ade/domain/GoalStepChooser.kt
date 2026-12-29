@@ -161,7 +161,7 @@ class GoalStepChooser(
             val plan: String? = if (round.outcome == null) taskRepository.find(round.taskId)?.failureReason else null
             listOfNotNull(plan?.let { "- 나누기: $it" }) + all.filter { it.issue.round == round.number && it.reason != null }.map { "- ${it.label}: ${it.reason}" }
         }
-        return GoalObstacle.STUCK.ask(failures.ifEmpty { listOf("맡은 작업마다 바꿀 것이 없다고 보았습니다.") }.joinToString("\n"))
+        return GoalObstacle.STUCK.ask(failures.ifEmpty { listOf("모든 작업에서 변경할 내용이 없다고 판단했습니다.") }.joinToString("\n"))
     }
 
     // 앞의 바퀴에서 나눈 것이 이 바퀴에 병합됐다. 나누는 사이에 병합되어 답을 버린 바퀴(GoalPlanRecorder)에는 이 바퀴의 이슈가 없다.
@@ -190,7 +190,7 @@ class GoalStepChooser(
     } catch (_: AgentNotRegisteredException) {
         GoalObstacle.AGENT.ask("맡을 에이전트가 등록되어 있지 않습니다. 에이전트의 화면과 프로젝트의 설정을 확인합니다.")
     } catch (_: AgentNotSuitableException) {
-        GoalObstacle.AGENT.ask("정해 둔 에이전트는 코드를 고치는 일을 맡지 않습니다. 프로젝트의 설정에서 다른 에이전트를 고르거나, 그 에이전트에 코드를 고칠 도구를 더합니다.")
+        GoalObstacle.AGENT.ask("설정된 에이전트는 코드를 수정하는 작업을 맡을 수 없습니다. 프로젝트 설정에서 다른 에이전트를 선택하거나, 해당 에이전트에 코드 수정 도구를 추가해 주세요.")
     } catch (e: SettingsRejectedException) {
         GoalObstacle.AGENT.ask("코드를 보고 나눌 에이전트를 만들 수 없습니다. ${e.reason}")
     } catch (e: AgentRejectedException) {

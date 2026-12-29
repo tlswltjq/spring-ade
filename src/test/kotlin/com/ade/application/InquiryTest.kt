@@ -73,13 +73,13 @@ class InquiryTest(
         assertEquals("ASKED", status())
         assertEquals(listOf(asked.id), getOpenInquiries.execute(viewer = null).map { it.id })
         val question: String = replies().single()
-        listOf("**${asked.id.label}. 답이 필요하다.**", "`/ade ${asked.id.label} 2`", "지난 토큰을 어떻게 할까?", "\n1. 모두 버린다\n2. 기한까지 둔다 (추천)", "추천하는 이유: 쓰던 사람이 끊기지 않는다")
+        listOf("**${asked.id.label}. 답변이 필요합니다.**", "`/ade ${asked.id.label} 2`", "지난 토큰을 어떻게 할까?", "\n1. 모두 버린다\n2. 기한까지 둔다 (추천)", "추천 이유: 쓰던 사람이 끊기지 않는다")
             .forEach { assertTrue(it in question, "$it 없음:\n$question") }
 
         val answered: Inquiry = answerInquiry.execute(asked.id, InquiryChoice.Option(2))
         assertEquals("기한까지 둔다 2 null QUEUED", "${answered.answer?.text} ${answered.answer?.option} ${answered.answer?.by} ${status()}")
         assertEquals(emptyList<Inquiry>(), getOpenInquiries.execute(viewer = null))
-        assertTrue("${asked.id.label}의 답을 받았다" in replies().last() && "2. 기한까지 둔다" in replies().last(), replies().last())
+        assertTrue("${asked.id.label}에 대한 답변을 확인했습니다" in replies().last() && "2. 기한까지 둔다" in replies().last(), replies().last())
 
         answerInquiry.execute(asked.id, InquiryChoice.Option(2))
         answerInquiry.execute(asked.id, InquiryChoice.Text(" 기한까지 둔다 "))

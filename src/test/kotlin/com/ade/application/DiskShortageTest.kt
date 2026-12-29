@@ -66,7 +66,7 @@ class DiskShortageTest(
 
         submitIssueRequests.execute()
         sendReplies.execute()
-        assertTrue("디스크가 모자라" in comments.written.single(), "${comments.written}")
+        assertTrue("디스크 용량이 부족해" in comments.written.single(), "${comments.written}")
         assertFalse(runNextTask.execute())
         assertEquals(0, runNextAnalysis.execute())
         val id = TaskId(checkNotNull(jdbcClient.sql("select id from task").query(String::class.java).single()))

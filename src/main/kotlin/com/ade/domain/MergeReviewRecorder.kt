@@ -30,7 +30,7 @@ class MergeReviewRecorder(
         val report: String = when {
             isUngraded -> "${FixResult.REVIEW_REPEATABLE} ${FixResult.REVIEW_UNGRADED}\n\n${verdict.report}"
             // 끝내지 못한 리뷰는 글의 처음으로 가린다(TaskFix.isReviewUnfinished). 리뷰어의 답을 그것으로 읽어 다시 묻지 않는다.
-            verdict.report.startsWith(FixResult.REVIEW_UNFINISHED) -> "리뷰어의 답: ${verdict.report}"
+            verdict.report.startsWith(FixResult.REVIEW_UNFINISHED) -> "리뷰어의 답변: ${verdict.report}"
             else -> verdict.report
         }
         workspaceCleaner.clean(fixFinisher.finish(task, result, report, verdict.grade))

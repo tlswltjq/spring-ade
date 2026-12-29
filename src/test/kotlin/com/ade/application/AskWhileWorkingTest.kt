@@ -98,7 +98,7 @@ class AskWhileWorkingTest(
         assertTrue("# 스스로 정할 수 없을 때" in prompts.last() && "앞으로 2번까지" in prompts.last() && "```ade-question" in prompts.last(), prompts.last())
         val asked: Inquiry = inquiries().single()
         assertEquals("지난 토큰을 어떻게 할까? 1 ${detail().history.attempts.single().id.value}", "${asked.content.question} ${asked.issueNumber} ${asked.attemptId?.value}")
-        assertEquals("true 사람에게 물었습니다(${asked.id.label}).", detail().history.attempts.single().let { "${it.rejected} ${it.failureReason}" })
+        assertEquals("true 답변을 요청했습니다(${asked.id.label}).", detail().history.attempts.single().let { "${it.rejected} ${it.failureReason}" })
         assertEquals(emptyList<String>(), pullRequests.bodies)
         assertEquals(setOf("tsk_1"), workspaceManager.remaining)
 
@@ -117,7 +117,7 @@ class AskWhileWorkingTest(
         assertEquals("PR_OPENED", status())
         listOf("# 사람이 정한 것", "답: 둔다\n덧붙인 말: 일주일만", "# 이어받을 일", "절반을 고쳤다.", "앞으로 1번까지").forEach { assertTrue(it in prompts.last(), "$it 없음:\n${prompts.last()}") }
         assertEquals("[tsk_1] [tsk_1]", "${workspaceManager.keptChanges} ${workspaceManager.movedBases}")
-        assertTrue("## 사람이 정한 것\n\n- ${asked.id.label}. 지난 토큰을 어떻게 할까? → **둔다, 덧붙인 말: 일주일만**\n" in pullRequests.bodies.last(), pullRequests.bodies.last())
+        assertTrue("### 담당자가 결정한 사항\n\n- ${asked.id.label}. 지난 토큰을 어떻게 할까? → **둔다, 덧붙인 말: 일주일만**\n" in pullRequests.bodies.last(), pullRequests.bodies.last())
     }
 
     @Test
@@ -164,7 +164,7 @@ class AskWhileWorkingTest(
 
         cancelTask.execute(TaskId("tsk_1"))
         assertEquals("CANCELED ${InquiryStatus.WITHDRAWN}", "${status()} ${inquiries().single().status}")
-        assertEquals(1, replies().count { it.startsWith("${asked.id.label}에는 답하지 않아도 된다.") })
+        assertEquals(1, replies().count { it.startsWith("${asked.id.label}에는 답변하지 않으셔도 됩니다.") })
         assertThrows(InquiryWithdrawnException::class.java) { answerInquiry.execute(asked.id, InquiryChoice.Option(1)) }
 
         retryTask.execute(TaskId("tsk_1"))

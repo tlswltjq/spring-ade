@@ -108,7 +108,7 @@ class NoChangeTest(
     fun tellsUnchecked() {
         val (first: TaskId, second: TaskId) = submitTwo()
         run(answer("ALREADY_DONE", "docs/guide.md:1 적혀 있다"))
-        assertEquals("NO_CHANGES UNCHECKED 근거로 든 파일에 맞는 검증이 프로젝트의 설정에 없습니다.", describe(task(first)))
+        assertEquals("NO_CHANGES UNCHECKED 근거로 제시한 파일에 맞는 검증 명령이 프로젝트 설정에 없습니다.", describe(task(first)))
         assertEquals(emptyList<String>(), checkRunner.ran)
         assertStarts(second)
 
@@ -123,17 +123,17 @@ class NoChangeTest(
     @DisplayName("까닭을 적지 않았거나, 확실하지 않거나, 근거가 저장소에 없으면 확인하지 못한 것이고 뒤의 작업을 시작하지 않는다")
     fun blocksUnconfirmed() {
         listOf(
-            "이미 되어 있다" to "정해진 모양으로 적지 않았거나",
-            "```ade-no-change\n{깨졌다\n```" to "정해진 모양으로 적지 않았거나",
-            "${answer("ALREADY_DONE", "auth/Login.kt")}\n\n${answer("UNSURE")}" to "서로 다르게 적었습니다",
+            "이미 되어 있다" to "정해진 형식으로 작성하지 않았거나",
+            "```ade-no-change\n{깨졌다\n```" to "정해진 형식으로 작성하지 않았거나",
+            "${answer("ALREADY_DONE", "auth/Login.kt")}\n\n${answer("UNSURE")}" to "서로 다르게 작성했습니다",
             answer("UNSURE", "auth/Login.kt") to "확실하지 않다",
-            answer("ALREADY_DONE") to "근거로 든 파일이 없습니다",
+            answer("ALREADY_DONE") to "근거로 제시한 파일이 없습니다",
             // 없는 파일, 밖을 가리키는 경로, 파일의 끝을 넘은 줄, 폴더. 지어낸 것이다.
             answer("ALREADY_DONE", "auth/None.kt:1 있다") to "저장소에 없습니다: auth/None.kt:1 있다",
             answer("ALREADY_DONE", "../auth/Login.kt", "/etc/passwd", "auth/../auth/Login.kt") to "저장소에 없습니다",
             answer("ALREADY_DONE", "auth/Login.kt:3 있다", "auth/Login.kt:0", "auth") to "저장소에 없습니다",
             // 있는 것도 있지만 지어낸 것이 섞였고, 맞는 검증이 없다.
-            answer("ALREADY_DONE", "docs/guide.md:1 적혀 있다", "docs/None.md:1 있다") to "뺐습니다: docs/None.md:1 있다",
+            answer("ALREADY_DONE", "docs/guide.md:1 적혀 있다", "docs/None.md:1 있다") to "저장소에 없는 근거는 제외했습니다: docs/None.md:1 있다",
         ).forEachIndexed { index, (response, note) ->
             val first: TaskId = submit(100 + index)
             val second: TaskId = submit(200 + index, after = first)
@@ -156,7 +156,7 @@ class NoChangeTest(
         val id: TaskId = submit(1)
         run(answer("ALREADY_DONE", "auth/None.kt", "auth/Login.kt:1"))
         assertEquals("CONFIRMED [auth/Login.kt:1]", task(id).noChange!!.let { "${it.result} ${it.evidence}" })
-        assertTrue("뺐습니다: auth/None.kt" in task(id).noChange!!.note)
+        assertTrue("제외했습니다: auth/None.kt" in task(id).noChange!!.note)
     }
 
     @Test
@@ -238,7 +238,7 @@ class NoChangeTest(
     fun acceptsExplained() {
         val (first: TaskId, second: TaskId) = submitTwo()
         run(answer("EXPLAINED", "docs/guide.md"))
-        assertEquals("NO_CHANGES EXPLAINED 답은 마지막 응답에 있습니다.", describe(task(first)))
+        assertEquals("NO_CHANGES EXPLAINED 답변은 마지막 응답에서 확인할 수 있습니다.", describe(task(first)))
         assertFalse(runNextTask.execute())
         jdbcClient.sql("update task set updated_at = updated_at - interval 1 hour, created_at = created_at - interval 1 hour").update()
         val endedAt: String = value("select updated_at from task where id = '${first.value}'")
@@ -246,7 +246,7 @@ class NoChangeTest(
         val accepted: Task = acceptNoChange.execute(first)
         val again: Task = acceptNoChange.execute(first)
 
-        assertEquals("NO_CHANGES ACCEPTED 답은 마지막 응답에 있습니다.", describe(accepted))
+        assertEquals("NO_CHANGES ACCEPTED 답변은 마지막 응답에서 확인할 수 있습니다.", describe(accepted))
         assertEquals(accepted.noChange!!.acceptedAt, again.noChange!!.acceptedAt)
         assertEquals(listOf("docs/guide.md"), again.noChange.evidence)
         assertEquals(endedAt, value("select updated_at from task where id = '${first.value}'"))

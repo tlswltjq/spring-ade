@@ -285,7 +285,7 @@ class AdvanceGoalsTest(
         assertEquals("ACTIVE 2", describe())
         assertEquals("CANCELED", statusOf(102))
         assertEquals(listOf("DROPPED", "DROPPED", "DONE"), issues().map { it.status.name })
-        assertTrue(checkNotNull(issues()[1].reason).startsWith("먼저 끝나야 할"))
+        assertTrue(checkNotNull(issues()[1].reason).startsWith("선행 "))
         assertNull(openQuestion())
     }
 
@@ -425,7 +425,7 @@ class AdvanceGoalsTest(
         plan(GoalOutcome.ISSUES, listOf(null, 1, null))
         stepUntilWaiting()
         openPullRequest(101, "OPEN")
-        hold(101, "사람이 보기로 한 파일을 바꿨습니다: `a.sql`")
+        hold(101, "보호 경로의 파일을 변경했습니다: `a.sql`")
         // 아직 서버가 하는 것이 있다.
         assertEquals(0, stepUntilWaiting())
         openPullRequest(103, "OPEN")
@@ -452,18 +452,18 @@ class AdvanceGoalsTest(
         plan(GoalOutcome.ISSUES, listOf(null))
         stepUntilWaiting()
         openPullRequest(101, "OPEN")
-        hold(101, "사람이 봐야 합니다.")
+        hold(101, "직접 확인해야 합니다.")
         assertEquals(1, stepUntilWaiting())
         assertEquals(GoalObstacle.PERSON.reason, asked().second)
-        val reason = "PR #9 병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
+        val reason = "PR #9 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요."
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?").param(reason).update()
         assertEquals(0, stepUntilWaiting())
         assertTrue(reason in asked().first, asked().first)
         assertEquals(GoalObstacle.HALTED, asked().second)
         assertEquals("null", rows("select coalesce(recommended, 'null') from inquiry where status = 'OPEN'").single())
-        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 되돌리는 PR: #10')").update()
+        jdbcClient.sql("update project_auto_merge set halted_reason = concat(halted_reason, ' 롤백 PR: #10')").update()
         assertEquals(0, stepUntilWaiting())
-        assertTrue("되돌리는 PR: #10" in asked().first, asked().first)
+        assertTrue("롤백 PR: #10" in asked().first, asked().first)
 
         jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null").update()
         assertEquals(0, stepUntilWaiting())
@@ -504,7 +504,7 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         assertEquals("ACTIVE 2", describe())
         assertEquals(
-            listOf("PR을 병합하지 않고 닫았습니다(#201).", "작업을 취소했습니다.", "PR #203: 초안(draft) PR입니다. PR이 아직 열려 있어 사람이 병합할 수 있습니다(#203). 같은 일을 다시 만들지 않습니다."),
+            listOf("PR을 병합하지 않고 닫았습니다(#201).", "작업을 취소했습니다.", "PR #203: 초안(draft) PR입니다. PR이 아직 열려 있어 직접 병합할 수 있습니다(#203). 같은 작업을 다시 만들지 않습니다."),
             issues().map { it.reason },
         )
         advanceGoals.execute()
@@ -526,8 +526,8 @@ class AdvanceGoalsTest(
         assertEquals("ACTIVE 2", describe())
         assertEquals("CANCELED", statusOf(102))
         assertEquals(listOf("DROPPED", "DROPPED"), issues().map { it.status.name })
-        assertEquals("바꾼 것 없이 끝났습니다. 바꿀 것이 없다는 것을 확인하지 못했습니다. 근거가 없습니다.\n에이전트가 적은 이유: 이미 있다", issues()[0].reason)
-        assertTrue(checkNotNull(issues()[1].reason).startsWith("먼저 끝나야 할"))
+        assertEquals("코드 변경 없이 끝났습니다. 정말 변경할 내용이 없는지 확인하지 못했습니다. 근거가 없습니다.\n에이전트가 설명한 이유: 이미 있다", issues()[0].reason)
+        assertTrue(checkNotNull(issues()[1].reason).startsWith("선행 "))
 
         plan(GoalOutcome.ISSUES, listOf(null, 1))
         stepUntilWaiting()
@@ -592,11 +592,11 @@ class AdvanceGoalsTest(
         jdbcClient.sql("delete from pull_request where task_id <> ?").param(first).update()
         jdbcClient.sql("delete from task where issue_number = 101 and id <> ?").param(first).update()
         listOf("WITHDRAWN", "DROPPED").forEach { status ->
-            jdbcClient.sql("update goal_issue set status = ?, reason = '사람이 봐야 합니다.' where number = 1").param(status).update()
+            jdbcClient.sql("update goal_issue set status = ?, reason = '직접 확인해야 합니다.' where number = 1").param(status).update()
             assertEquals("RUNNING null", progress(), status)
         }
         hold(101, "초안(draft) PR입니다.")
-        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #201: 초안(draft) PR입니다.", progress())
+        assertEquals("PERSON 선행 작업의 PR #201: 초안(draft) PR입니다.", progress())
     }
 
     @Test
@@ -610,7 +610,7 @@ class AdvanceGoalsTest(
         jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(outside, taskOf(101)).update()
         assertEquals("RUNNING null", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
         jdbcClient.sql("update project_auto_merge set goal_only = true").update()
-        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #107: 자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        assertEquals("PERSON 선행 작업의 PR #107: 자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
     }
@@ -630,9 +630,9 @@ class AdvanceGoalsTest(
         openPullRequest(101, "MERGED")
         assertEquals("RUNNING null", progress())
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'HELD', 'head', now(6), '초안(draft) PR입니다.', 1, now(6))").param(first).update()
-        assertEquals("PERSON 먼저 끝나야 할 작업의 PR #301: 초안(draft) PR입니다.", progress())
+        assertEquals("PERSON 선행 작업의 PR #301: 초안(draft) PR입니다.", progress())
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6) where task_id = ?").param(first).update()
-        assertEquals("PERSON 먼저 끝나야 할 이슈 #101의 작업이 멈춰 시작하지 못합니다.", progress())
+        assertEquals("PERSON 선행 이슈 #101의 작업이 중단되어 시작하지 못합니다.", progress())
         // 사람이 이 Goal 밖의 작업을 기다리게 했어도 같다.
         val outside: String = testProjects.insertTask(project, "QUEUED", issue = 7)
         jdbcClient.sql("update task_prior set prior_id = ? where task_id = ?").params(outside, taskOf(102)).update()
@@ -640,7 +640,7 @@ class AdvanceGoalsTest(
         jdbcClient.sql("update task set status = 'FAILED' where id = ?").param(outside).update()
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
-        assertTrue("먼저 끝나야 할 이슈 #7의 작업이 멈춰" in checkNotNull(rows("select background from inquiry order by id desc limit 1").single()))
+        assertTrue("선행 이슈 #7의 작업이 중단되어" in checkNotNull(rows("select background from inquiry order by id desc limit 1").single()))
     }
 
     @Test
@@ -655,7 +655,7 @@ class AdvanceGoalsTest(
         openPullRequest(101, "OPEN")
         assertEquals(listOf("RUNNING null", "RUNNING null"), goalProgressReader.read(read()).map { "${it.state} ${it.reason}" })
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'HELD', 'head', now(6), '초안(draft) PR입니다.', 1, now(6))").param(taskOf(101)).update()
-        assertEquals("PERSON 먼저 끝나야 할 이슈 #101에 사람이 할 일이 있습니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        assertEquals("PERSON 선행 이슈 #101에 직접 확인할 사항이 있습니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
     }
@@ -673,7 +673,7 @@ class AdvanceGoalsTest(
         jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(taskOf(102), again).update()
         assertEquals(listOf("RUNNING", "RUNNING"), goalProgressReader.read(read()).map { it.state.name })
         jdbcClient.sql("update pull_request set state = 'CLOSED', ended_at = now(6) where task_id = ?").param(first).update()
-        assertEquals(List(2) { "PERSON 먼저 끝나야 할 이슈 #101의 작업이 멈춰 시작하지 못합니다." }, goalProgressReader.read(read()).map { "${it.state} ${it.reason}" })
+        assertEquals(List(2) { "PERSON 선행 이슈 #101의 작업이 중단되어 시작하지 못합니다." }, goalProgressReader.read(read()).map { "${it.state} ${it.reason}" })
 
         // 이번에는 101 전체를 맡은 작업이 같은 이슈의 나눈 작업을 기다린다.
         val part: String = testProjects.insertTask(project, "FAILED", issue = 101)
@@ -847,14 +847,14 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         assertEquals("DONE 2", describe())
         val expected = """
-            100 @${viewer.login} **목표가 끝났다.**
+            100 @${viewer.login} **목표를 완료했습니다.**
 
-            - 병합한 PR: #201, #202 (ADE가 1개, 사람이 1개)
-            - 병합하지 않고 열려 있는 PR: #203
+            - 병합한 PR: #201, #202 (ADE가 1개, 직접 병합 1개)
+            - 아직 열려 있는 PR: #203
             - 걸린 시간: 3시간 20분
             - 예상 비용: 약 4.20달러 (추정)
 
-            에이전트가 모두 채웠다고 본 요구 사항:
+            에이전트가 모두 충족했다고 판단한 요구 사항:
 
             - @${'\u200B'}octo 에게 이유를 보여 준다
             - #1 다시 시도한다 &lt;!-- 숨김
@@ -881,7 +881,7 @@ class AdvanceGoalsTest(
         fakes.spentUsd = BigDecimal(10)
         finish()
         val text: String = endings().single()
-        assertTrue("- 병합하는 중인 PR: #201\n- 병합하지 않고 닫은 PR: #202\n" in text, text)
+        assertTrue("- 병합 중인 PR: #201\n- 병합하지 않고 닫은 PR: #202\n" in text, text)
         assertTrue("- 예상 비용: 최대 약 10.00달러 (추정)" in text, text)
         assertNull(read().note)
     }
@@ -895,7 +895,7 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         answer(GoalObstacle.FINISH)
         stepUntilWaiting()
-        assertEquals(listOf("100 @${viewer.login} **목표가 끝났다.** 기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다.\n\n- 걸린 시간: 1분 미만"), endings())
+        assertEquals(listOf("100 @${viewer.login} **목표를 완료했습니다.** 기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 담당자가 완료로 처리했습니다.\n\n- 걸린 시간: 1분 미만"), endings())
     }
 
     @Test
@@ -971,7 +971,7 @@ class AdvanceGoalsTest(
     private fun finish() = transactionTemplate.executeWithoutResult { goalFinisher.finish(checkNotNull(goalRepository.lock(goal.id)), remark = null) }
 
     // 끝났다고 알리는 댓글. 앞은 이슈의 번호다.
-    private fun endings(): List<String> = rows("select concat(issue_number, ' ', body) from reply where body like '%목표가 끝났다%'")
+    private fun endings(): List<String> = rows("select concat(issue_number, ' ', body) from reply where body like '%목표를 완료했습니다%'")
 
     private fun answer(text: String) = testGoals.answer(goal, text)
 

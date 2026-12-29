@@ -31,7 +31,7 @@ class AgentNoChange(
         // agent에게 보여 줄 모양.
         val EXAMPLE: String = """
             ```$FENCE
-            {"result": "ALREADY_DONE", "evidence": ["src/auth/Login.kt:42 무엇이 되어 있는지"], "reason": "왜 바꿀 것이 없는지"}
+            {"result": "ALREADY_DONE", "evidence": ["src/auth/Login.kt:42 이미 구현되어 있는 내용"], "reason": "변경할 내용이 없는 이유"}
             ```
         """.trimIndent()
 

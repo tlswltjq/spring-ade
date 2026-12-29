@@ -16,24 +16,24 @@ class AutoMergeRulesTest {
             arrayOf(changed("src/test/OtherTest.kt", previousPath = "src/test/NameTest.kt")),
         ).forEach { assertEquals("null null", "${blocker(*it)} ${doubt(*it)}") }
 
-        assertEquals("바뀐 파일이 없습니다.", blocker())
+        assertEquals("변경된 파일이 없습니다.", blocker())
         // 내용이 함께 바뀌었는지 알 수 없다.
-        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `libs/new.jar`", blocker(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
-        assertEquals("바뀐 내용을 글로 볼 수 없는 파일이 있습니다: `logo.png`", blocker(changed("logo.png", lines = 0, patch = null)))
-        assertEquals("submodule이 가리키는 커밋을 바꿨습니다.", blocker(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
-        assertEquals("바뀐 내용이 너무 길어 리뷰에 넘길 수 없습니다.", blocker(changed("a.kt", patch = "+" + "a".repeat(100_000))))
+        assertEquals("변경 내용을 텍스트로 확인할 수 없는 파일이 있습니다: `libs/new.jar`", blocker(changed("libs/new.jar", previousPath = "libs/old.jar", lines = 0, patch = null)))
+        assertEquals("변경 내용을 텍스트로 확인할 수 없는 파일이 있습니다: `logo.png`", blocker(changed("logo.png", lines = 0, patch = null)))
+        assertEquals("submodule이 가리키는 커밋을 변경했습니다.", blocker(changed("lib", patch = "@@ -1 +1 @@\n-Subproject commit 1\n+Subproject commit 2")))
+        assertEquals("변경 내용이 너무 많아 리뷰할 수 없습니다.", blocker(changed("a.kt", patch = "+" + "a".repeat(100_000))))
     }
 
     @Test
     @DisplayName("크거나 테스트를 지운 것은 사람이 아니라 깊은 리뷰로 푼다. 까닭이 여럿이면 모두 알린다")
     fun doubtsLarge() {
-        val lostTest = "테스트 파일을 지우거나 옮겼습니다: `src/test/NameTest.kt`"
+        val lostTest = "테스트 파일을 삭제하거나 이동했습니다: `src/test/NameTest.kt`"
         listOf(
-            "바뀐 파일이 11개라 정해 둔 10개를 넘습니다." to Array(11) { changed("src/Name$it.kt") },
-            "바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다." to arrayOf(changed("a.kt", lines = 300), changed("b.kt", lines = 1)),
+            "변경된 파일이 11개로, 설정된 최대 10개를 초과합니다." to Array(11) { changed("src/Name$it.kt") },
+            "변경된 줄이 301줄로, 설정된 최대 300줄을 초과합니다." to arrayOf(changed("a.kt", lines = 300), changed("b.kt", lines = 1)),
             lostTest to arrayOf(changed("src/test/NameTest.kt", removed = true)),
             lostTest to arrayOf(changed("docs/name.txt", previousPath = "src/test/NameTest.kt")),
-            "바뀐 줄이 301줄이라 정해 둔 300줄을 넘습니다. $lostTest" to arrayOf(changed("src/test/NameTest.kt", removed = true, lines = 301)),
+            "변경된 줄이 301줄로, 설정된 최대 300줄을 초과합니다. $lostTest" to arrayOf(changed("src/test/NameTest.kt", removed = true, lines = 301)),
         ).forEach { (expected: String, files: Array<ChangedFile>) -> assertEquals("null $expected", "${blocker(*files)} ${doubt(*files)}") }
     }
 
@@ -47,7 +47,7 @@ class AutoMergeRulesTest {
         assertEquals(setOf("files", "lost-test src/test/PayTest.kt", "protected $long") + (1..6).map { "protected payment/$it.kt" }, problems.flatMap { it.keys }.toSet())
         assertEquals(problems.filter { it.byDeepReview }.describe(), rules.findDoubt(files))
         assertEquals(problems.single { !it.byDeepReview }.reason, rules.findBlocker(files))
-        assertTrue("바뀐 파일이 8개라 정해 둔 5개를 넘습니다. 테스트 파일을 지우거나 옮겼습니다: `src/test/PayTest.kt`" in problems.describe(), problems.describe())
+        assertTrue("변경된 파일이 8개로, 설정된 최대 5개를 초과합니다. 테스트 파일을 삭제하거나 이동했습니다: `src/test/PayTest.kt`" in problems.describe(), problems.describe())
         assertTrue(checkNotNull(blocker(changed(long))).length < 300)
     }
 
@@ -59,17 +59,17 @@ class AutoMergeRulesTest {
             "build.gradle.kts", "auth/build.gradle", "gradle-plugins/src/main/kotlin/java-conventions.gradle.kts", "buildSrc/src/A.kt", ".mvn/wrapper/a.jar", "gradle/libs.versions.toml", "package-lock.json", "Dockerfile", "docker-compose.prod.yml", "src/main/resources/application-prod.yml", ".env.local",
             // 스스로 병합하는 기준.
             "domain/AutoMergeJudge.kt", "domain/MergeReviewPromptWriter.kt", "domain/MergeGrade.kt", "domain/VerdictWriter.kt", "docker/proxy/allowed-hosts.txt",
-        ).forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", blocker(changed(it))) }
-        assertEquals("사람이 보기로 한 파일을 바꿨습니다: `src/Plain.kt`", blocker(changed("src/Plain.kt", previousPath = "src/payment/Pay.kt", lines = 0, patch = null)))
-        assertTrue(checkNotNull(blocker(changed("db/migration/V1.sql", removed = true))).startsWith("사람이 보기로 한"))
+        ).forEach { assertEquals("보호 경로의 파일을 변경했습니다: `$it`", blocker(changed(it))) }
+        assertEquals("보호 경로의 파일을 변경했습니다: `src/Plain.kt`", blocker(changed("src/Plain.kt", previousPath = "src/payment/Pay.kt", lines = 0, patch = null)))
+        assertTrue(checkNotNull(blocker(changed("db/migration/V1.sql", removed = true))).startsWith("보호 경로의 파일"))
     }
 
     @Test
     @DisplayName("CI와 agent를 묶는 규칙은 설정에서 모두 지워도 사람에게 넘긴다")
     fun alwaysHoldsRules() {
         listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md", "AGENTS.override.md", "CLAUDE.local.md")
-            .forEach { assertEquals("사람이 보기로 한 파일을 바꿨습니다: `$it`", AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed(it)))) }
-        listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 글자가 든 파일이 있습니다.", blocker(changed(".github/workflows/a${it}.yml"))) }
+            .forEach { assertEquals("보호 경로의 파일을 변경했습니다: `$it`", AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed(it)))) }
+        listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 문자가 포함된 파일이 있습니다.", blocker(changed(".github/workflows/a${it}.yml"))) }
         assertNull(AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed("services/payment/Refund.kt"))))
     }
 

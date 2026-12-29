@@ -62,6 +62,7 @@ class OutsidePullRequestTest(
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val getInbox: GetInbox,
     @param:Autowired private val cancelTask: CancelTask,
+    @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val sendReplies: SendReplies,
@@ -135,9 +136,9 @@ class OutsidePullRequestTest(
         track(3)
         sendReplies.execute()
 
-        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
         val comment: String = comments.written.single()
-        assertTrue("판정: 병합해도 된다" in comment && commit(12, 1).take(7) in comment && "무엇을 바꿨다." in comment, comment)
+        assertTrue("판정: 병합 가능" in comment && commit(12, 1).take(7) in comment && "무엇을 바꿨다." in comment, comment)
         assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
         assertEquals(1, rows("select id from task").size)
         assertEquals(emptyList<String>(), pullRequests.merged + pullRequests.updated + workspaceManager.messages + checkRunner.ran)
@@ -175,8 +176,8 @@ class OutsidePullRequestTest(
         val task: TaskId = review()
         track(3)
         sendReplies.execute()
-        assertEquals("PR_OPENED RETURNED 고칠 것이 있다고 판정했습니다. PR을 올린 쪽이 고쳐 push하면 다시 봅니다.", state(task))
-        assertTrue(comments.written.single().let { "@$AUTHOR" in it && "판정: 고칠 것이 있다" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+        assertEquals("PR_OPENED RETURNED 수정이 필요하다고 판정했습니다. PR 작성자가 수정한 커밋을 push하면 다시 리뷰합니다.", state(task))
+        assertTrue(comments.written.single().let { "@$AUTHOR" in it && "판정: 수정 필요" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
         assertEquals(Turn.AUTHOR, turn(task))
         assertEquals(0, getInbox.execute(viewer).reviews.size)
         assertEquals(1, agentRunner.ran.size)
@@ -205,8 +206,8 @@ class OutsidePullRequestTest(
         val task: TaskId = review()
         track()
         sendReplies.execute()
-        assertEquals("PR_OPENED HELD 사람이 정해야 한다고 판정했습니다.", state(task))
-        assertTrue("판정: 사람이 정해야 한다" in comments.written.single() && "결제 규칙이 바뀐다." in comments.written.single(), comments.written.toString())
+        assertEquals("PR_OPENED HELD 담당자의 확인이 필요하다고 판정했습니다.", state(task))
+        assertTrue("판정: 담당자 확인 필요" in comments.written.single() && "결제 규칙이 바뀐다." in comments.written.single(), comments.written.toString())
 
         say(12, remark("stranger", "NONE", "/ade 그냥 통과시켜"))
         track(2)
@@ -252,7 +253,7 @@ class OutsidePullRequestTest(
         ciRuns.status = { CiStatus.FAILED }
         track(3)
         val task = TaskId(rows("select id from task").single())
-        assertEquals("PR_OPENED RETURNED CI가 실패했습니다. PR을 올린 쪽이 고쳐 CI를 통과하면 봅니다.", state(task))
+        assertEquals("PR_OPENED RETURNED CI가 실패했습니다. PR 작성자가 수정해 CI가 통과하면 리뷰합니다.", state(task))
         assertEquals(Turn.AUTHOR, turn(task))
         assertEquals(0, ciRuns.reads)
 
@@ -268,7 +269,7 @@ class OutsidePullRequestTest(
         assertTrue("RETURNED 기준 브랜치와 충돌합니다" in state(task), state(task))
         change(12) { it.copy(conflicted = false, baseBranch = "other") }
         track(2)
-        assertTrue("RETURNED 프로젝트의 기준 브랜치(`main`)로 보낸 PR만 봅니다" in state(task), state(task))
+        assertTrue("RETURNED 프로젝트의 기준 브랜치(`main`)를 대상으로 하는 PR만 리뷰합니다" in state(task), state(task))
         sendReplies.execute()
         assertEquals(emptyList<String>(), comments.written + agentRunner.ran)
 
@@ -292,7 +293,7 @@ class OutsidePullRequestTest(
         assertTrue("이 commit에는 CI가 돌지 않았다." in prompts.single() && "CI는 이미 통과했다" !in prompts.single(), prompts.single())
         track()
         sendReplies.execute()
-        assertTrue("이 커밋에는 CI가 돌지 않아 코드만 읽었다" in comments.written.single(), comments.written.toString())
+        assertTrue("이 커밋에는 실행된 CI가 없어 코드만 검토했습니다" in comments.written.single(), comments.written.toString())
     }
 
     @Test
@@ -345,7 +346,7 @@ class OutsidePullRequestTest(
         pullRequests.files = { listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
         track(4)
         sendReplies.execute()
-        assertTrue("판정하지 못했다" in comments.written.single() && "나누어 올리면" in comments.written.single(), comments.written.toString())
+        assertTrue("진행하지 못했습니다" in comments.written.single() && "PR을 나눠서 올리면" in comments.written.single(), comments.written.toString())
         assertEquals(0, agentRunner.ran.size)
 
         comments.written.clear()
@@ -354,7 +355,23 @@ class OutsidePullRequestTest(
         review()
         track()
         sendReplies.execute()
-        assertTrue("병합하기 전에 직접 볼 것이 있다" in comments.written.single() && "services/payment/Pay.kt" in comments.written.single(), comments.written.toString())
+        assertTrue("병합하기 전에 직접 확인해야 할 사항이 있습니다" in comments.written.single() && "services/payment/Pay.kt" in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("서버를 업데이트하며 문구가 바뀌어도 이미 알린 PR에 같은 댓글을 또 달지 않는다")
+    fun reportsOnceAcrossUpdate() {
+        turnOn()
+        open(12)
+        pullRequests.files = { listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
+        track(3)
+        sendReplies.execute()
+        // 전의 버전이 단 댓글의 id는 바뀌기 전의 글로 만들었다. 알린 글(notified)은 migration이 새 문구로 바꾼다.
+        jdbcClient.sql("update reply set id = 'cmt_before'").update()
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 20 minute").update()
+        track(2)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
     }
 
     @Test
@@ -365,13 +382,13 @@ class OutsidePullRequestTest(
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
         val task: TaskId = review()
         track()
-        assertEquals("PR_OPENED WAITING 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.", state(task))
+        assertEquals("PR_OPENED WAITING 리뷰를 완료하지 못했습니다. 잠시 뒤 다시 시도합니다.", state(task))
         jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
         review()
         track(3)
         sendReplies.execute()
-        assertEquals("PR_OPENED HELD 리뷰를 끝내지 못했습니다.", state(task))
-        assertTrue("판정하지 못했다" in comments.written.single(), comments.written.toString())
+        assertEquals("PR_OPENED HELD 리뷰를 완료하지 못했습니다.", state(task))
+        assertTrue("리뷰를 완료하지 못했습니다" in comments.written.single(), comments.written.toString())
         assertEquals(2, agentRunner.ran.size)
     }
 
@@ -384,7 +401,7 @@ class OutsidePullRequestTest(
         val task = TaskId(rows("select id from task").single())
         cancelTask.execute(task, viewer)
         track(3)
-        assertEquals("CANCELED HELD 리뷰를 취소했습니다. 다시 하려면 PR에 `/ade`로 시작하는 댓글을 씁니다.", state(task))
+        assertEquals("CANCELED HELD 리뷰를 취소했습니다. 다시 요청하려면 PR에 `/ade`로 시작하는 댓글을 작성해 주세요.", state(task))
         // PR이 그대로면 댓글을 다시 읽지 않는다.
         val reads: Int = comments.reads.get()
         track(3)
@@ -392,6 +409,23 @@ class OutsidePullRequestTest(
         push(12, 2)
         review()
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
+    }
+
+    @Test
+    @DisplayName("취소한 리뷰를 화면에서 다시 시도하면 그 판정을 PR에 알린다")
+    fun reportsRetriedReview() {
+        turnOn()
+        open(12)
+        track()
+        val task = TaskId(rows("select id from task").single())
+        cancelTask.execute(task, viewer)
+        track(3)
+        retryTask.execute(task, viewer)
+        assertTrue(runNextTask.execute())
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 20 minute").update()
+        track(3)
+        sendReplies.execute()
+        assertTrue("판정: " in comments.written.single(), comments.written.toString())
     }
 
     @Test
@@ -481,14 +515,14 @@ class OutsidePullRequestTest(
         track()
         changeBase(project, "trunk")
         track()
-        assertEquals("PR_OPENED RETURNED 프로젝트의 기준 브랜치(`trunk`)로 보낸 PR만 봅니다. 이 PR은 `main`로 보냈습니다.", state(task))
+        assertEquals("PR_OPENED RETURNED 프로젝트의 기준 브랜치(`trunk`)를 대상으로 하는 PR만 리뷰합니다. 이 PR의 대상 브랜치는 `main`입니다.", state(task))
 
         change(12) { it.copy(baseBranch = "trunk") }
         review()
         assertEquals("trunk", rows("select base_branch from task").single())
         track(3)
         sendReplies.execute()
-        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
         assertEquals(2, agentRunner.ran.size)
         assertEquals(2, comments.written.size)
     }
@@ -553,7 +587,7 @@ class OutsidePullRequestTest(
         review()
         track()
         sendReplies.execute()
-        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
         assertEquals(listOf("main", "trunk", "main"), comments.written.map { it.substringAfter("** ").substringAfter('`').substringBefore('`') })
     }
 
@@ -574,7 +608,7 @@ class OutsidePullRequestTest(
         changeBase(project, "trunk")
         change(12) { it.copy(baseBranch = "trunk") }
         track()
-        assertTrue(state(task).startsWith("PR_OPENED HELD") && "운영하는 사람이" in state(task), state(task))
+        assertTrue(state(task).startsWith("PR_OPENED HELD") && "ADE 운영자가" in state(task), state(task))
         jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 20 minute").update()
         track(2)
         assertTrue(state(task).startsWith("PR_OPENED HELD"), state(task))
@@ -625,7 +659,7 @@ class OutsidePullRequestTest(
         pullRequests.files = { files++; emptyList() }
         track(3)
         val task = TaskId(rows("select id from task").single())
-        assertEquals("PR_OPENED RETURNED 바뀐 파일이 없습니다.", state(task))
+        assertEquals("PR_OPENED RETURNED 변경된 파일이 없습니다.", state(task))
         track(5)
         assertEquals(1, files)
     }
@@ -661,7 +695,7 @@ class OutsidePullRequestTest(
         review()
         track()
         sendReplies.execute()
-        assertTrue("판정: 고칠 것이 있다" in comments.written.single() && "@Copilot" !in comments.written.single(), comments.written.toString())
+        assertTrue("판정: 수정 필요" in comments.written.single() && "@Copilot" !in comments.written.single(), comments.written.toString())
     }
 
     @Test
@@ -737,7 +771,7 @@ class OutsidePullRequestTest(
         chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
         change(12) { it.copy(head = commit(12, 1)) }
         track(3)
-        assertEquals("PR_OPENED HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
         assertEquals(2, agentRunner.ran.size)
 
         push(12, 3)
@@ -746,7 +780,7 @@ class OutsidePullRequestTest(
         track()
         sendReplies.execute()
         assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW RETURNED"), fixes(task))
-        assertTrue("판정: 고칠 것이 있다" in comments.written.last(), comments.written.toString())
+        assertTrue("판정: 수정 필요" in comments.written.last(), comments.written.toString())
     }
 
     private fun changeBase(project: Project, baseBranch: String) = projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = baseBranch).id)

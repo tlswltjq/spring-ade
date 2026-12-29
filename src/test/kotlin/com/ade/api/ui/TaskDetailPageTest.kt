@@ -178,7 +178,7 @@ class TaskDetailPageTest(
 
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         val blocked: Page = client.get("/ui/tasks/tsk_2")
-        assertEquals("앞의 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기 중", blocked.line("앞의 작업 #1"))
+        assertEquals("선행 작업 #1 의 PR이 병합되기를 기다립니다. 지금은 대기 중", blocked.line("선행 작업 #1"))
         assertEquals("/ui/tasks/tsk_1", blocked.href("prior-tsk_1"))
         assertFalse("멈춘 이유" in blocked.text)
 
@@ -187,7 +187,7 @@ class TaskDetailPageTest(
         insert("tsk_6", 6, "QUEUED", after = "tsk_5")
         val stopped: Page = client.get("/ui/tasks/tsk_6")
         assertEquals("/ui/tasks/tsk_5 /ui/tasks/tsk_4", "${stopped.href("prior-tsk_5")} ${stopped.href("stopped-by")}")
-        assertTrue("멈춘 이유: 앞의 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 이유"), stopped.text)
+        assertTrue("멈춘 이유: 선행 작업(#4)이 실패했습니다. 그대로 두면 시작하지 않습니다." in stopped.line("멈춘 이유"), stopped.text)
         assertTrue("그 작업을 다시 맡겨 끝나면 이어 갑니다." in stopped.text, stopped.text)
 
         // 앞의 작업이 여럿이면 저마다 보여 준다. 멈춘 것은 까닭으로만 말한다.
@@ -201,7 +201,7 @@ class TaskDetailPageTest(
         assertFalse("id=\"stop-tsk_4\"" in halted.html)
         insert("tsk_8", 8, "CANCELED")
         val both: Page = wait("tsk_8")
-        assertEquals(2, both.lines.count { "멈춘 이유: 앞의 작업(#" in it }, both.text)
+        assertEquals(2, both.lines.count { "멈춘 이유: 선행 작업(#" in it }, both.text)
         assertEquals("/ui/tasks/tsk_4 /ui/tasks/tsk_8", "${both.href("stop-tsk_4")} ${both.href("stop-tsk_8")}")
 
         // 구독은 한 번에 하나만 실행한다.
@@ -211,7 +211,7 @@ class TaskDetailPageTest(
 
         registerAgent.execute(testAgent(name = "other"))
         val running: Page = client.get("/ui/tasks/tsk_3")
-        assertEquals("에이전트가 이슈를 풀고 있습니다", running.line("에이전트가"))
+        assertEquals("에이전트가 이슈를 처리하고 있습니다", running.line("에이전트가"))
         assertFalse("기다립니다" in running.text || "claude-main: " in running.text, running.text)
     }
 
@@ -230,7 +230,7 @@ class TaskDetailPageTest(
 
         jdbcClient.sql("update pull_request set conflicted = true").update()
         assertEquals("PR의 충돌을 풀어야 합니다", pullRequest().line("PR의 충돌"))
-        assertTrue("PR에 /ade 댓글을 쓰면 ADE가 풉니다." in pullRequest().line("기준 브랜치와 충돌해"))
+        assertTrue("PR에 /ade 댓글을 작성하면 ADE가 해결합니다." in pullRequest().line("기준 브랜치와 충돌해"))
 
         jdbcClient.sql("update pull_request set conflicted = false, ci_status = 'FAILED'").update()
         assertEquals("PR의 CI가 실패했습니다", pullRequest().line("PR의 CI"))
@@ -257,17 +257,17 @@ class TaskDetailPageTest(
         insert("tsk_2", 2, "QUEUED", after = "tsk_1")
         insert("tsk_3", 3, "QUEUED", after = "tsk_2")
         val asked: Page = client.get("/ui/tasks/tsk_3")
-        assertEquals("앞의 작업(#1)이 답을 기다립니다 /ui/tasks/tsk_1", "${asked.line("앞의 작업(#1)")} ${asked.href("stopped-by")}")
-        assertTrue("PR이 병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다." in asked.text, asked.text)
-        assertTrue("PR이 병합되면 스스로 시작합니다." in client.get("/ui/tasks/tsk_2").text)
+        assertEquals("선행 작업(#1)이 답을 기다립니다 /ui/tasks/tsk_1", "${asked.line("선행 작업(#1)")} ${asked.href("stopped-by")}")
+        assertTrue("PR이 병합된 뒤 그 사이의 작업까지 차례로 병합되면 자동으로 시작합니다." in asked.text, asked.text)
+        assertTrue("PR이 병합되면 자동으로 시작합니다." in client.get("/ui/tasks/tsk_2").text)
 
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패' where id = 'tsk_1'").update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'FAILED', 0, utc_timestamp(6))").update()
-        assertEquals("앞의 작업(#1)의 PR을 끝내야 시작합니다", client.get("/ui/tasks/tsk_2").line("앞의 작업(#1)"))
+        assertEquals("선행 작업(#1)의 PR을 끝내야 시작합니다", client.get("/ui/tasks/tsk_2").line("선행 작업(#1)"))
 
         jdbcClient.sql("update task set status = 'RUNNING', failure_reason = null where id = 'tsk_1'").update()
         val running: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("앞 작업을 기다리는 중" in running.text && "id=\"stopped-by\"" !in running.html, running.text)
+        assertTrue("선행 작업을 기다리는 중" in running.text && "id=\"stopped-by\"" !in running.html, running.text)
     }
 
     @Test
@@ -435,8 +435,8 @@ class TaskDetailPageTest(
         jdbcClient.sql("update task set no_change_result = 'UNCONFIRMED', no_change_note = '<b>검증</b>이 실패했습니다.', no_change_reason = '<i>이미</i> 있다', no_change_evidence = 'a.kt:1 하나\nb.kt' where id = 'tsk_1'").update()
         val page: Page = client.get("/ui/tasks/tsk_1")
         assertTrue("변경 없음 확인 필요" in page.text && "내 차례" in page.lines, page.text)
-        assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다" in page.lines && "바꿀 것이 없어 PR 없이 끝났습니다" !in page.text, page.text)
-        listOf("바꿀 것이 없다는 것을 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
+        assertTrue("코드 변경 없이 끝났지만, 정말 변경할 내용이 없는지 확인하지 못했습니다" in page.lines && "변경할 내용이 없어 PR 없이 끝났습니다" !in page.text, page.text)
+        listOf("정말 변경할 내용이 없는지 확인하지 못했습니다.", "<b>검증</b>이 실패했습니다.", "<i>이미</i> 있다", "a.kt:1 하나", "b.kt").forEach { assertTrue(it in page.lines, "$it\n${page.text}") }
         assertFalse("<b>검증" in page.html || "<i>이미" in page.html)
         assertTrue("작업 1개가 이 작업을 기다리느라 시작하지 못하고 있습니다." in page.text, page.text)
         assertTrue("아니면 이슈에 /ade로 다시 맡겨 주세요." in page.text, page.text)
@@ -448,10 +448,10 @@ class TaskDetailPageTest(
         jdbcClient.sql("update task set scope = '' where id = 'tsk_1'").update()
 
         val waiting: Page = client.get("/ui/tasks/tsk_2")
-        assertTrue("앞의 작업(#1)이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다. 그대로 두면 시작하지 않습니다." in waiting.line("멈춘 이유"), waiting.text)
+        assertTrue("선행 작업(#1)이 코드 변경 없이 끝났지만, 정말 변경할 내용이 없는지 확인하지 못했습니다. 그대로 두면 시작하지 않습니다." in waiting.line("멈춘 이유"), waiting.text)
         assertTrue("\"완료로 처리\"를 누르거나, 그 이슈에 /ade로 다시 맡기면 이어 갑니다." in waiting.text, waiting.text)
         assertEquals("/ui/tasks/tsk_1", waiting.href("stopped-by"))
-        assertTrue("앞의 작업(#1)이 바꾼 것 없이" in client.get("/ui/tasks").text)
+        assertTrue("선행 작업(#1)이 코드 변경 없이" in client.get("/ui/tasks").text)
 
         repeat(2) { assertTrue(post("/ui/tasks/tsk_1/accept").endsWith("/ui/tasks/tsk_1")) }
         val accepted: Page = client.get("/ui/tasks/tsk_1")
