@@ -13,6 +13,7 @@ import org.commonmark.node.CustomNode
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
+import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.LinkReferenceDefinition
 import org.commonmark.node.Node
@@ -41,7 +42,7 @@ fun String.showingHiddenMarkup(): String {
     // 태그를 글자로 바꾸면 그 안에 있던 것이 새로 태그로 읽힐 수 있다.
     repeat(MAX_MARKUP_PASSES) {
         val document: Node = PARSER.parse(text)
-        val markup = HiddenMarkup(FootnoteLabels().also { document.accept(it) }.used)
+        val markup = HiddenMarkup(ShownFootnotes().also { document.accept(it) }.definitions())
         document.accept(markup)
         if (markup.positions.isEmpty()) return text
         text = markup.escape(text)
@@ -74,23 +75,37 @@ private class CodeSpans(length: Int) : AbstractVisitor() {
     private fun add(node: Node) = node.sourceSpans.forEach { positions.set(it.inputIndex, it.inputIndex + it.length) }
 }
 
-private class FootnoteLabels : AbstractVisitor() {
-    val used: MutableSet<String> = mutableSetOf()
+// 글에서 쓰는 각주를 찾는다. 이름이 같은 것이 여럿이면 처음 것만 보인다.
+private class ShownFootnotes : AbstractVisitor() {
+    private val definitions: MutableMap<String, FootnoteDefinition> = mutableMapOf()
+    private val used: MutableSet<String> = linkedSetOf()
 
-    // 쓰지 않는 각주의 안에서만 쓰는 것은 보이지 않는다.
+    // 각주의 안에서만 쓰는 각주는, 그 각주를 쓸 때만 보인다.
     override fun visit(customBlock: CustomBlock) {
-        if (customBlock !is FootnoteDefinition) visitChildren(customBlock)
+        if (customBlock is FootnoteDefinition) definitions.putIfAbsent(customBlock.label.lowercase(), customBlock) else visitChildren(customBlock)
     }
 
     override fun visit(customNode: CustomNode) {
         if (customNode is FootnoteReference) used += customNode.label.lowercase()
         visitChildren(customNode)
     }
+
+    // 그림의 대체 글은 보이지 않는다.
+    override fun visit(image: Image) = Unit
+
+    fun definitions(): Set<Node> {
+        val shown: MutableSet<Node> = mutableSetOf()
+        while (true) {
+            val next: List<FootnoteDefinition> = used.mapNotNull { definitions[it] }.filter { shown.add(it) }
+            if (next.isEmpty()) return shown
+            next.forEach { visitChildren(it) }
+        }
+    }
 }
 
 private class HiddenMarkup(
-    // 글에서 쓰는 각주의 이름.
-    private val footnotes: Set<String>,
+    // 글에서 쓰는 각주(ShownFootnotes).
+    private val footnotes: Set<Node>,
 ) : AbstractVisitor() {
     // 글자로 보이게 할 표시("<"와 "[")가 들어 있는 자리.
     val positions: MutableList<IntRange> = mutableListOf()
@@ -103,7 +118,7 @@ private class HiddenMarkup(
 
     // 쓰는 각주는 글의 맨 아래에 보인다. 각주의 안에도 태그가 있을 수 있어 여는 표시만 넣는다.
     override fun visit(customBlock: CustomBlock) {
-        if (customBlock is FootnoteDefinition && customBlock.label.lowercase() !in footnotes) customBlock.sourceSpans.firstOrNull()?.let { positions += it.inputIndex..it.inputIndex }
+        if (customBlock is FootnoteDefinition && customBlock !in footnotes) customBlock.sourceSpans.firstOrNull()?.let { positions += it.inputIndex..it.inputIndex }
         visitChildren(customBlock)
     }
 

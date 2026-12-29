@@ -102,13 +102,26 @@ data class IssueDraft(
 
         private val LOCATION = Regex("""^`?([^\s`:]+:\d{1,9})""")
 
-        // 뜻이 바뀌지 않는 빈칸과 문장 부호. 숫자 사이에 있는 것(1.5초와 15초)과 차례를 적은 것(a[0])은 뜻이 있다. 천 단위의 쉼표는 뜻이 없다.
-        private val MEANINGLESS = Regex("""\s+(?!\d)|(?<!\d)\s+|[`'"“”‘’;!?()。…]+|(?<=\d),(?=\d{3}(?!\d))|(?<!\d)[.,:]|[.,:](?!\d)|\[(?!\d{1,9}])|(?<!\[\d{1,9})]""")
+        private val PUNCTUATION = Regex("""[\s`'"“”‘’.,:;!?()\[\]。…]+""")
+        private val THOUSANDS = Regex("""(?<=\d),(?=\d{3}(?!\d))""")
+        private val INDEX = Regex("""\d{1,9}]""")
 
         // 띄어쓰기, 대소문자, 문장 부호만 다른 제목은 같은 제목으로 본다. 글자가 하나라도 다르면(예: 주문 API와 결제 API) 다른 제목이다.
         fun keyOf(title: String): String {
             val normalized: String = Normalizer.normalize(title.withoutInvisibleCharacters(), Normalizer.Form.NFKC).lowercase()
-            return normalized.replace(MEANINGLESS, "").ifEmpty { normalized.trim() }.take(MAX_TITLE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+            val text: String = normalized.replace(THOUSANDS, "")
+            return text.replace(PUNCTUATION) { meaningOf(it.value, text, it.range.first, it.range.last + 1) }.ifEmpty { normalized.trim() }.take(MAX_TITLE_LENGTH).dropLastWhile { it.isHighSurrogate() }
+        }
+
+        // 빈칸과 문장 부호 가운데 뜻이 있는 것만 남긴다. 숫자 사이에 있는 것(1.5초와 15초), 차례를 적은 것(a[0]), 반대를 뜻하는 것(!isActive)이다.
+        private fun meaningOf(punctuation: String, text: String, start: Int, end: Int): String {
+            val next: Char = text.getOrNull(end) ?: return ""
+            return when {
+                next.isDigit() && text.getOrNull(start - 1)?.isDigit() == true -> if (punctuation in setOf(".", ":", ",")) punctuation else " "
+                punctuation.endsWith("[") && INDEX.matchesAt(text, end) -> "["
+                punctuation.endsWith("!") && (next in 'a'..'z' || next == '=') -> "!"
+                else -> ""
+            }
         }
     }
 }

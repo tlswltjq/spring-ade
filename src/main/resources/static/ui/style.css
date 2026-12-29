@@ -471,6 +471,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--button); }
 .choices .check { display: flex; gap: 8px; align-items: baseline; margin: 0; padding: 3px 0; overflow-wrap: anywhere; }
 .choices .check:has(:disabled) { color: var(--muted); }
 .fields .hint + .box, .fields details details { margin: 12px 0 0; }
+#register .fields { margin-top: 10px; }
+#unfiled { margin-bottom: 20px; }
+#findings .steps { margin-top: 10px; }
 .fields .box > div { margin-bottom: 16px; }
 .fields .box > div:last-child { margin-bottom: 0; }
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
