@@ -1,5 +1,12 @@
 // 같은 form을 두 번 보내지 않는다. 두 번째 요청은 첫 번째가 바꾼 뒤에 닿아, 된 일을 안 됐다고 보여 준다.
 let sending = false;
+let waiting;
+const SENDING_LIMIT = 30000;
+function release() {
+  clearTimeout(waiting);
+  sending = false;
+  for (const button of document.querySelectorAll('[aria-busy]')) button.removeAttribute('aria-busy');
+}
 
 // 고치거나 고른 칸인지. refresh.js도 쓴다.
 const changed = field => {
@@ -29,6 +36,8 @@ document.addEventListener('submit', event => {
   }
   sending = true;
   event.submitter?.setAttribute('aria-busy', 'true');
+  // 사용자가 페이지 이동을 멈추면 화면이 그대로 남는다. 멈췄다고 알려 주는 event가 없어, 기다린 뒤 다시 누를 수 있게 한다.
+  waiting = setTimeout(release, SENDING_LIMIT);
 });
 // link를 누르거나 닫아도 적은 것이 사라진다. browser가 묻는다. 목록을 거르는 칸(GET)은 잃을 것이 없다.
 // form.method는 쓰지 않는다. 이름이 method인 칸이 있으면 그 칸이다.
@@ -37,8 +46,7 @@ addEventListener('beforeunload', event => {
 });
 // 뒤로 가기로 돌아온 화면에서는 다시 보낼 수 있다. browser가 적던 것을 되살렸을 수 있다.
 addEventListener('pageshow', () => {
-  sending = false;
-  for (const button of document.querySelectorAll('[aria-busy]')) button.removeAttribute('aria-busy');
+  release();
   for (const form of document.forms) show(form);
 });
 
