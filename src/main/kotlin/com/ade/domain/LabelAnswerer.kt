@@ -92,7 +92,8 @@ class LabelAnswerer(
             settled.isEmpty() -> emptyList()
             // 한 이슈의 일을 사람과 ADE가 나눠 맡지 않는다. 하나라도 넘기기로 했으면 거기에서 기다리던 것을 모두 넘긴다.
             promised.values.any { it == UnansweredRemoval.HAND_OVER } ->
-                if (issueHandover.handOver(repository, number, settled, removal.login)) emptyList()
+                // 질문을 본 뒤에 `ade` 라벨로 ADE에 맡긴 이슈면 사람에게 넘기지 않는다.
+                if (issueHandover.leaveToAde(repository, number, settled, removal.login) || issueHandover.handOver(repository, number, settled, removal.login)) emptyList()
                 else listOf("`${removal.login}` 계정을 담당자로 지정하지 못했습니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요.")
             else -> settled.mapNotNull { followRecommendation(repository, it, checkNotNull(it.content.recommended), removal) }
         }

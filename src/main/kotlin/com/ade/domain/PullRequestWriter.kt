@@ -241,6 +241,11 @@ class PullRequestWriter {
         if (isTriage) append("\n\nADE에 다시 맡기려면 담당자를 해제한 뒤 $LABEL_AGAIN")
     }
 
+    // 댓글 없이 라벨을 뗐지만, 질문을 본 뒤에 붙인 `ade` 라벨이 있어 사람에게 넘기지 않았다.
+    fun leftToAde(login: String, labeler: String, questions: List<Inquiry>): String =
+        "`$login`님이 댓글 없이 $NEEDS_HUMAN 라벨을 뗐습니다. 질문한 뒤에 `$labeler`님이 붙인 `ade` 라벨이 있어 담당자로 지정하지 않았습니다. " +
+            "질문(${questions.joinToString(", ") { it.id.label }})을 취소하고, 답변 없이 작업을 시작합니다."
+
     private fun commandsToAnswer(inquiry: Inquiry): String = buildString {
         val label: String = inquiry.id.label
         val recommended: Int = inquiry.content.recommended ?: 1
