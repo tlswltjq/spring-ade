@@ -1,5 +1,6 @@
 package com.ade.application
 
+import com.ade.FakePullRequests
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -7,6 +8,7 @@ import com.ade.domain.AutoMergePolicy
 import com.ade.domain.ChangedFile
 import com.ade.domain.CheckResult
 import com.ade.domain.CiStatus
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeOutlook
 import com.ade.domain.Mergeability
@@ -20,6 +22,7 @@ import com.ade.domain.ReviewState
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
+import com.ade.domain.Turn
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -33,6 +36,8 @@ class MergeByApprovalTest(
     @param:Autowired private val projectCatalog: ProjectCatalog,
     @param:Autowired private val taskSubmitter: TaskSubmitter,
     @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
+    @param:Autowired private val dismissTask: DismissTask,
+    @param:Autowired private val retryTask: RetryTask,
 ) : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("변경 등급이 높아 보류한 PR에 최종 결정권자가 Approve하면 한 번에 병합하고 병합 승인자로 적는다")
@@ -460,7 +465,284 @@ class MergeByApprovalTest(
         assertEquals("CANDIDATE 규칙에 맞습니다. 리뷰를 통과하면 병합합니다.", previewAutoMerge.execute(viewer, projectId()).single().let { "${it.outlook} ${it.reason}" })
     }
 
+    @Test
+    @DisplayName("Approve한 뒤 기준 branch를 합친 commit에서 리뷰어가 넘겼으면, 또 합쳐도 그 판정이 남는다. 알린 뒤에 다시 Approve해야 병합한다")
+    fun keepsVerdictAfterAnotherBaseUpdate() {
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
+        baseMerges.merged += listOf(commit(12, 2), commit(12, 3))
+        val task: TaskId = openOwn()
+        track(2)
+        submit(ReviewState.APPROVED)
+        push(12, 2)
+        answer("동시에 부르면 틀린다.\nVERDICT: HOLD")
+        track(2)
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD 리뷰한 에이전트"), state(task))
+        showReplies()
+
+        answer("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
+        push(12, 3)
+        track(3)
+        assertEquals("PR_OPENED []", "${rows("select status from task").single()} ${pullRequests.merged}")
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(listOf("12 ${commit(12, 3)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("심층 리뷰를 끝내지 못한 채 기준 branch를 합쳤으면, Approve했어도 심층 리뷰를 다시 한다")
+    fun repeatsDeepReviewAfterBaseUpdate() {
+        pullRequests.files = { listOf(ChangedFile("src/A.kt", null, removed = false, lines = 400, patch = "+a")) }
+        baseMerges.merged += commit(12, 2)
+        val task: TaskId = openOwn()
+        track(2)
+        runNextTask.execute()
+        track(2)
+        submit(ReviewState.APPROVED)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        runNextTask.execute()
+        push(12, 2)
+        track(3)
+        assertEquals("WAITING []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        track(2)
+        assertEquals("QUEUED", rows("select status from task").single())
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 심층 리뷰를 완료하지 못했습니다. []", "${state(task)} ${pullRequests.merged}")
+    }
+
+    @Test
+    @DisplayName("실패한 작업을 그만뒀으면 그전에 한 Approve로 병합하지 않는다. 그 뒤에 다시 Approve하면 병합한다")
+    fun forgetsApprovalBeforeDismissal() {
+        answer(T3)
+        val task: TaskId = openFailed()
+        ciRuns.status = { CiStatus.RUNNING }
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(Turn.CHECK, turn(task))
+        dismissTask.execute(task, viewer)
+        ciRuns.status = { CiStatus.PASSED }
+        track(3)
+        assertEquals("CANCELED []", "${rows("select status from task").single()} ${pullRequests.merged}")
+        assertTrue("이후 최종 결정권자가 새로 Approve하면" in state(task), state(task))
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("취소한 작업의 PR을 Approve해 리뷰하는 사이에 Approve를 취소했으면, 리뷰를 통과해도 자동 병합하지 않고 알린다")
+    fun holdsStoppedTask() {
+        val task: TaskId = openOwn()
+        track(2)
+        cancelTask.execute(task, viewer)
+        track(2)
+        val review: Remark = submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals("QUEUED", rows("select status from task").single())
+        dismiss(review)
+        runNextTask.execute()
+        track(3)
+        assertEquals("PR_OPENED []", "${rows("select status from task").single()} ${pullRequests.merged}")
+        assertTrue(state(task).startsWith("HELD 이전 작업이 실패했거나 취소된 PR") && "이전 작업이 실패했거나" in comments.written.last(), state(task))
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals("[12 ${commit(12, 1)}] 2", "${pullRequests.merged} ${agentRunner.ran.size}")
+    }
+
+    @Test
+    @DisplayName("실패한 작업의 PR을 Approve로 이어서 리뷰했는데 끝내지 못했으면, 병합하지 않고 알린다")
+    fun tellsUnfinishedReviewOfStoppedTask() {
+        val task: TaskId = openOwn()
+        track(2)
+        cancelTask.execute(task, viewer)
+        track(2)
+        submit(ReviewState.APPROVED)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1") }
+        repeat(2) {
+            track(2)
+            runNextTask.execute()
+            jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        }
+        track(2)
+        assertEquals("HELD 병합 전 리뷰를 완료하지 못했습니다. []", "${state(task)} ${pullRequests.merged}")
+        assertTrue("이 내용을 알리기 전에 남긴 것이라" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("/ade로 시작하는 Request changes도 취소하거나 Approve로 바꾸면 고치지 않는다. 앞에서 실패한 요청이 있어도 같다")
+    fun dropsWithdrawnOrder() {
+        answer(T3)
+        openFailed()
+        val ran: Int = agentRunner.ran.size
+        say("이름이 좀 길어 보여요")
+        val review: Remark = submit(ReviewState.CHANGES_REQUESTED, "/ade 이름을 줄여 줘")
+        track()
+        assertEquals("QUEUED", rows("select status from task").single())
+        dismiss(review)
+        track(3)
+        assertEquals("PR_OPENED", rows("select status from task").single())
+
+        submit(ReviewState.CHANGES_REQUESTED, "/ade 그래도 줄여 줘")
+        track()
+        assertEquals("QUEUED", rows("select status from task").single())
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals("[12 ${commit(12, 1)}] $ran", "${pullRequests.merged} ${agentRunner.ran.size}")
+    }
+
+    @Test
+    @DisplayName("실패한 작업의 PR을 Approve로 이어 가는 동안 화면은 ADE의 차례로 보인다. CI가 실패하면 고치지 않는다고 알린다")
+    fun showsTakenUp() {
+        answer(T3)
+        val task: TaskId = openFailed()
+        assertEquals(Turn.RETRY, turn(task))
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals("MERGE ACTIVE", "${turn(task)} ${state(task).substringBefore(' ')}")
+
+        ciRuns.status = { CiStatus.FAILED }
+        track(3)
+        assertTrue(state(task).startsWith("HELD CI가 실패했습니다. 마지막 작업이") && "/ade CI 실패를 수정해 줘" in comments.written.last(), "${state(task)} ${comments.written.last()}")
+        assertEquals(Turn.RETRY, turn(task))
+    }
+
+    @Test
+    @DisplayName("병합을 요청하고 답을 받지 못한 사이에 Approve를 취소해도, 그 병합이 끝나면 ADE가 병합한 것으로 적는다")
+    fun keepsSentMerge() {
+        answer(T3)
+        val task: TaskId = openFailed()
+        val review: Remark = submit(ReviewState.APPROVED)
+        pullRequests.merge = { throw GitHubUnavailableException("답을 받지 못했다") }
+        track(3)
+        assertEquals("MERGING", state(task).substringBefore(' '))
+        dismiss(review)
+        track()
+        assertEquals("MERGING", state(task).substringBefore(' '))
+        merged(12)
+        assertEquals("MERGED", state(task).substringBefore(' '))
+        assertTrue(comments.written.any { "확인하고 병합했습니다" in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("이전 버전이 Approve를 안내하지 않고 넘긴 PR이면, 다시 알리지 않고 화면에서도 댓글에 방법이 있다고 하지 않는다")
+    fun keepsOldNotice() {
+        answer(T3)
+        val task: TaskId = openHeld()
+        jdbcClient.sql("update auto_merge set notified = concat(head_commit, ' ', reason)").update()
+        val written: Int = comments.written.size
+        change(12) { it }
+        track(2)
+        assertEquals("$written false", "${comments.written.size} ${checkNotNull(getTask.execute(task, viewer).autoMerge).awaitsApproval}")
+    }
+
+    @Test
+    @DisplayName("리뷰를 기다리는 사이에도 CI의 결과를 읽는다. 실패했으면 다른 PR이 기다리지 않게 한다")
+    fun readsCiWhileQueued() {
+        openOwn()
+        track(2)
+        assertEquals("QUEUED PASSED", rows("select concat(t.status, ' ', p.ci_status) from task t join pull_request p on p.task_id = t.id").single())
+        ciRuns.status = { CiStatus.FAILED }
+        track(2)
+        assertEquals("QUEUED FAILED", rows("select concat(t.status, ' ', p.ci_status) from task t join pull_request p on p.task_id = t.id").single())
+    }
+
+    @Test
+    @DisplayName("실패한 작업의 PR에 이미 Approve했으면 미리보기도 병합할 것으로 보인다")
+    fun previewsFailedApproval() {
+        openOwn(enabled = false)
+        submit(ReviewState.CHANGES_REQUESTED, "이름을 줄여 주세요")
+        track()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, finalResponse = "못 했다") }
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 작업이 실패해 직접 확인해야 합니다. 이후 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.", previewAutoMerge.execute(viewer, projectId()).single().let { "${it.outlook} ${it.reason}" })
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(MergeOutlook.CANDIDATE, previewAutoMerge.execute(viewer, projectId()).single().outlook)
+    }
+
     // 작업을 맡겨 PR 12를 연다.
+    @Test
+    @DisplayName("Approve한 뒤 /ade로 더 시킨 일이 실패했으면, 그 일 없이 앞의 Approve로 병합하지 않는다. 다시 Approve하면 병합한다")
+    fun holdsFailedOrderAfterApproval() {
+        answer(T3)
+        val task: TaskId = openHeld()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        submit(ReviewState.APPROVED)
+        track(2)
+        post("/ade 금액이 음수일 때도 막아 줘")
+        track()
+        val reviewed: (AgentJob) -> AgentResult = agentRunner.behavior
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, finalResponse = "못 했다") }
+        runNextTask.execute()
+        agentRunner.behavior = reviewed
+        ciRuns.status = { CiStatus.PASSED }
+        track(3)
+        assertEquals("FAILED []", "${rows("select status from task").single()} ${pullRequests.merged}")
+        assertTrue(state(task).startsWith("HELD 사람이 남긴 의견이 있습니다") && "Approve 리뷰를" in comments.written.last(), "${state(task)} ${comments.written.last()}")
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("Approve를 보기 전에 작업을 그만뒀으면, 새로 Approve해야 한다고 화면에 적는다. 그만둔 것을 다시 맡겨 또 실패해도 앞의 Approve로 병합하지 않는다")
+    fun asksForNewApprovalAfterDismissal() {
+        answer(T3)
+        val task: TaskId = openFailed()
+        submit(ReviewState.APPROVED)
+        dismissTask.execute(task, viewer)
+        track(2)
+        assertTrue("이후 최종 결정권자가 새로 Approve하면" in state(task), state(task))
+        retryTask.execute(task, viewer)
+        val reviewed: (AgentJob) -> AgentResult = agentRunner.behavior
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, finalResponse = "못 했다") }
+        runNextTask.execute()
+        agentRunner.behavior = reviewed
+        track(3)
+        assertEquals("FAILED []", "${rows("select status from task").single()} ${pullRequests.merged}")
+    }
+
+    @Test
+    @DisplayName("자동 병합을 켜기 전에 그만둔 작업의 PR도, 그만두기 전의 Approve로 병합하지 않는다. 미리보기도 같다")
+    fun forgetsApprovalBeforeTurnedOn() {
+        val task: TaskId = openOwn(enabled = false)
+        post("/ade 이름을 줄여 주세요")
+        track()
+        val reviewed: (AgentJob) -> AgentResult = agentRunner.behavior
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, finalResponse = "못 했다") }
+        runNextTask.execute()
+        agentRunner.behavior = reviewed
+        submit(ReviewState.APPROVED)
+        dismissTask.execute(task, viewer)
+        assertEquals(MergeOutlook.HELD, previewAutoMerge.execute(viewer, projectId()).single().outlook)
+        saveAutoMerge.execute(viewer, projectId(), getAutoMerge.execute(viewer, projectId()).copy(enabled = true))
+        track(3)
+        assertEquals("[] CANCELED", "${pullRequests.merged} ${rows("select status from task").single()}")
+        assertTrue("이후 최종 결정권자가 새로 Approve하면" in state(task), state(task))
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals("QUEUED", rows("select status from task").single())
+    }
+
+    @Test
+    @DisplayName("Approve로 이어서 보던 실패한 작업의 PR을 한 시간 넘게 확인하지 못했으면 다시 할 일로 알린다")
+    fun returnsStuckPullRequest() {
+        answer(T3)
+        val task: TaskId = openFailed()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(Turn.MERGE, turn(task))
+        jdbcClient.sql("update task set updated_at = updated_at - interval 3 hour").update()
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 2 hour").update()
+        assertEquals(Turn.RETRY, turn(task))
+    }
+
     private fun openOwn(enabled: Boolean = true): TaskId {
         val project: Project = testProjects.create(viewer, name = "$me/sample")
         saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = enabled, reviewer = REVIEWER))
@@ -484,6 +766,18 @@ class MergeByApprovalTest(
         runNextTask.execute()
         track(2)
         assertEquals("HELD", state(it).substringBefore(' '))
+    }
+
+    // 넘긴 PR을 고치게 했다가 실패한다. 리뷰어의 답은 그대로다.
+    private fun openFailed(): TaskId = openHeld().also {
+        submit(ReviewState.CHANGES_REQUESTED, "이름을 줄여 주세요")
+        track()
+        val reviewed: (AgentJob) -> AgentResult = agentRunner.behavior
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, finalResponse = "못 했다") }
+        runNextTask.execute()
+        agentRunner.behavior = reviewed
+        track(2)
+        assertEquals("FAILED", rows("select status from task").single())
     }
 
     // 리뷰어는 review로 답하고, 고치는 에이전트는 고친다.

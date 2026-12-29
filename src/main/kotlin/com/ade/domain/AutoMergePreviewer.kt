@@ -86,10 +86,9 @@ class AutoMergePreviewer(
 
     // GitHub에 묻지 않아도 아는 것. 더 확인해야 하면 null이다.
     private fun findKnown(candidate: MergeCandidate): Outlook? = when (candidate.task.status) {
-        TaskStatus.FAILED -> Outlook(MergeOutlook.HELD, "작업이 실패해 직접 확인해야 합니다. 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.")
-        TaskStatus.CANCELED -> Outlook(MergeOutlook.HELD, "작업이 취소되어 직접 확인해야 합니다. 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.")
         TaskStatus.ASKED -> Outlook(MergeOutlook.UNKNOWN, "ADE가 물은 것에 답을 기다립니다. 답하면 이어서 한 뒤에 봅니다.")
-        TaskStatus.PR_OPENED -> findRecorded(candidate)
+        // 실패했거나 취소했어도 최종 결정권자가 이미 Approve했으면 병합한다. 그것은 GitHub에서만 안다.
+        TaskStatus.PR_OPENED, TaskStatus.FAILED, TaskStatus.CANCELED -> findRecorded(candidate)
         else -> Outlook(MergeOutlook.UNKNOWN, if (taskFixReader.findCurrent(candidate.task)?.cause is FixCause.MergeReview) "병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다." else "ADE가 이 PR을 고치고 있습니다. 끝난 뒤에 봅니다.")
     }
 
@@ -138,6 +137,8 @@ class AutoMergePreviewer(
         // 적어 둔 CI와 사람의 commit은 앞의 것에 대한 것이다. 1분 안에 새로 적는다(PullRequestTracker).
         if (now.state != PullRequestState.OPEN || now.headCommit != recorded.head || now.conflicted == true) return unknown("PR이 방금 바뀌었습니다. 1분쯤 뒤에 다시 봅니다.")
         val candidate: MergeCandidate = with(recorded) { MergeCandidate(task, projectId, pullRequest, now, policy, last, readApproval = mergeApprovalReader.getObject()::read) }
+        if (candidate.task.status != TaskStatus.PR_OPENED && !judge.isTakenUp(candidate))
+            return Outlook(MergeOutlook.HELD, "작업이 ${if (candidate.task.status == TaskStatus.FAILED) "실패해" else "취소되어"} 직접 확인해야 합니다. 이후 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.")
         judge.findProblem(candidate)?.let { problem ->
             // 켜지 않은 동안에는 이 commit을 언제부터 봤는지 적지 않아, CI가 없는 저장소인지 아직 시작하지 않은 것인지 가릴 수 없다.
             if (problem is MergeObstacle.Wait && candidate.pullRequest.ciStatus == null && candidate.last == null) return unknown("CI 기록이 없습니다. 자동 병합을 켠 뒤 30분 안에 CI가 실행되지 않으면 직접 확인해야 하는 PR로 분류합니다.")

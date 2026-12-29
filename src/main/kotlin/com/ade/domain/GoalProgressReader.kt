@@ -139,8 +139,8 @@ class GoalProgressReader(
         val since: Instant = (fixes.mapNotNull { it.finishedAt } + listOfNotNull(state?.headSince ?: task.updatedAt, movedAt)).max()
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         return when {
-            // 넘긴 뒤에 사람이 "/ade"로 시켜 고쳤으면 앞의 commit을 보고 적은 것이다. 새 commit을 보고 다시 적는다.
-            state?.status == AutoMergeStatus.HELD && pushedAt?.isAfter(state.updatedAt) != true -> state.reason ?: "직접 확인해야 합니다."
+            // 넘긴 뒤에 고쳤거나 리뷰했으면 그전에 적은 것이다. 자동 병합이 다시 보고 새로 적는다(AutoMerger).
+            state?.status == AutoMergeStatus.HELD && pushedAt?.isAfter(state.updatedAt) != true && !task.updatedAt.isAfter(state.updatedAt) -> state.reason ?: "직접 확인해야 합니다."
             // 자동 병합은 고칠 것이 아니라고 본 뒤에야 이렇게 적는다(PullRequestTracker). CI가 오래 돌다 막 실패했으면 아직 적지 않았다.
             pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMergeJudge.CI_FAILED) -> "CI가 실패했으며, 더 이상 자동으로 수정하지 않습니다."
             isPast(STALE) -> "오래 움직이지 않았습니다. ${state?.reason.orEmpty()}".trim()

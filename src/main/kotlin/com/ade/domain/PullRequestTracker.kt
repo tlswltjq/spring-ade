@@ -76,7 +76,7 @@ class PullRequestTracker(
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         if (task.kind == TaskKind.REVIEW) return trackOutside(task, known, now, ciStatus)
-        if (task.status == TaskStatus.QUEUED) return dropWithdrawn(task, now)
+        if (task.status == TaskStatus.QUEUED && dropWithdrawn(task, now)) return
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
         if (isBeforePush(task, now)) return
@@ -88,9 +88,11 @@ class PullRequestTracker(
         if (task.status in AutoMerger.RESTING && status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
     }
 
-    // 고치기를 기다리는 사이에, 그것을 시킨 리뷰를 취소하거나 Approve로 바꿨으면 고치지 않는다.
-    private fun dropWithdrawn(task: Task, now: PullRequestSnapshot) {
-        if (taskFixReader.findCurrent(task)?.let { reviewFixStarter.isWithdrawn(task, it, now) } == true) drop(task.id)
+    // 고치기를 기다리는 사이에, 그것을 시킨 리뷰를 취소하거나 Approve로 바꿨으면 고치지 않는다. 그만뒀으면 true다.
+    private fun dropWithdrawn(task: Task, now: PullRequestSnapshot): Boolean {
+        val isWithdrawn: Boolean = taskFixReader.findCurrent(task)?.let { reviewFixStarter.isWithdrawn(task, it, now) } == true
+        if (isWithdrawn) drop(task.id)
+        return isWithdrawn
     }
 
     // 밖에서 연 PR은 무엇이 실패했든 고치지 않는다. CI를 읽고 판정만 한다. 바뀐 것을 처음 본 때에는 위와 같은 까닭으로 다음에 한다.

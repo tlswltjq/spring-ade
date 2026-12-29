@@ -390,8 +390,10 @@ class NowDetail(
 
         private fun ofPullRequest(detail: TaskDetail, pullRequest: PullRequestDetail): NowDetail {
             val reasons: List<String> = listOfNotNull(pullRequest.conflict, pullRequest.autoMerge)
+            // 최종 결정권자가 Approve해, 취소한 뒤에도 자동 병합이 이어서 본다(TurnSql).
+            val isTakenUp: Boolean = detail.autoMerge?.let { it.status != AutoMergeStatus.HELD && it.updatedAt.isAfter(detail.history.task.updatedAt) } == true
             fun of(title: String, tone: String, next: String? = null): NowDetail =
-                if (detail.history.task.status != TaskStatus.CANCELED) NowDetail(title, tone, reasons, next, pullRequest.link)
+                if (detail.history.task.status != TaskStatus.CANCELED || isTakenUp) NowDetail(title, tone, reasons, next, pullRequest.link)
                 else NowDetail(
                     if (detail.fix?.cause is FixCause.MergeReview) "병합 전 리뷰를 취소했고 PR은 열려 있습니다" else "고치기를 취소했고 PR은 열려 있습니다", tone, listOf("$title.") + reasons,
                     "${retryOf(detail.hold)} PR을 직접 고치거나 병합해도 됩니다.", pullRequest.link,

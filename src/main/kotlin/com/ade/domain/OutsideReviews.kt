@@ -45,6 +45,9 @@ class OutsideReviews(
     // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
     val mayRepeat: Boolean = last?.isReviewRepeatable == true && tried.count { it.isReviewUnfinished } == 1
 
+    // 이 변경을 끝까지 리뷰한 것이 있는지.
+    val hasResult: Boolean = tried.any { isRead(it) }
+
     // 마지막 리뷰를 끝내지 못했거나 사람이 취소했다.
     val unfinished: TaskFix? = last?.takeIf { it.result == null || it.isReviewUnfinished }
 

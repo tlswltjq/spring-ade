@@ -67,9 +67,16 @@ class AutoMergeRepository(
         jdbcClient.sql("update auto_merge a join task t on t.id = a.task_id set a.notified = null where t.project_id = ? and t.kind = 'REVIEW' and a.status in ('HELD', 'RETURNED')").param(id.value).update()
     }
 
-    // 밖에서 연 PR이 병합하지 않고 닫혔다. 다시 열려도 닫았던 것을 잊지 않는다(AutoMergeState.closedAt).
+    // 밖에서 연 PR이 병합하지 않고 닫혔거나, ADE가 연 PR의 실패한 작업을 사람이 그만뒀다. 다시 열거나 이어서 해도 잊지 않는다(AutoMergeState.closedAt).
+    // 자동 병합이 아직 보지 않은 ADE의 PR이면 새로 적는다. 자동 병합을 나중에 켜도 그만두기 전의 Approve로 병합하지 않는다.
     fun markClosed(id: TaskId, now: Instant) {
-        jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update()
+        if (jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update() > 0) return
+        jdbcClient.sql(
+            """
+            insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at, closed_at)
+            select p.task_id, 'HELD', coalesce(p.head_commit, ''), ?, '작업을 그만뒀습니다.', 0, ?, ? from pull_request p join task t on t.id = p.task_id where p.task_id = ? and p.state = 'OPEN' and t.kind <> 'REVIEW'
+            """,
+        ).params(now.toDateTime(), now.toDateTime(), now.toDateTime(), id.value).update()
     }
 
     // closedAt은 바꾸지 않는다(markClosed).

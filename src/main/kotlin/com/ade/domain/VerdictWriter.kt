@@ -79,7 +79,7 @@ class VerdictWriter(
 
     // unused는 이 판정을 알리기 전에 최종 결정권자가 한 Approve다.
     fun returned(candidate: MergeCandidate, review: TaskFix, unused: Remark?): String = write(
-        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.policy.outside == OutsideReview.MERGE) " 최종 결정권자가 Approve로 리뷰하면 현재 코드를 그대로 병합합니다." else ""}",
+        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.policy.outside == OutsideReview.MERGE) " $OVERRIDE" else ""}",
         unused?.let { "${pullRequestWriter.mention(listOf(it.author.login))}[Approve](${it.url})는 이 판정을 알리기 전에 남긴 것이라 병합 승인으로 처리하지 않았습니다. 현재 코드를 그대로 병합하려면 판정을 확인한 뒤 다시 Approve해 주세요." },
         gradeOf(review),
         pullRequestWriter.quote(review.report),
@@ -118,6 +118,9 @@ class VerdictWriter(
         fun replyIdOf(task: Task, notice: String): String = Reply.idFor(replyKeyOf(task, notice))
 
         fun replyKeyOf(task: Task, notice: String): String = "verdict:${task.id.value}:$notice"
+
+        // 고칠 것이 있다는 판정을 보고도 병합하는 법. 이것을 적은 판정 뒤에 한 Approve는 놓치지 않는다(OutsidePullRequestReviewer.returnToAuthor).
+        const val OVERRIDE = "최종 결정권자가 Approve로 리뷰하면 현재 코드를 그대로 병합합니다."
 
         private const val FINAL = "현재는 다시 리뷰할 수 없습니다. 1번을 선택하면 이후에 달리는 다른 의견을 기다리지 않고 병합합니다."
         private const val WITHOUT_CI = "이 커밋에는 실행된 CI가 없습니다."

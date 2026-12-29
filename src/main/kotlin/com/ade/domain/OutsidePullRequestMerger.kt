@@ -44,8 +44,8 @@ class OutsidePullRequestMerger(
         val decider: String = deciderOf(this)
         val problems: List<RuleProblem> = outsideChanges.findRuleProblems(this)
         val reason: String? = listOfNotNull(asking.reason, asking.heldReason).joinToString(" ").ifEmpty { null }
-        val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 PR에서 병합 승인을 요청했습니다."
-        val unusedKey: String? = unused?.let { "unused ${it.key}" }
+        val status = "${(reason ?: problems.describe()).ifEmpty { note.orEmpty() }} 최종 결정권자(`$decider`)에게 PR에서 병합 승인을 요청했습니다.".trim()
+        val unusedKey: String? = unused?.let { OutsideAsking.unusedKeyOf(it) }
         val open: Inquiry? = question?.takeIf { it.isOpen && !asking.isNew && (unusedKey == null || unusedKey in it.told) && it.decider.equals(decider, ignoreCase = true) }
         val isAsked: Boolean = open != null && (last?.policyVersion == policy.version || (open.told.containsAll(problems.flatMap { it.keys }) && (asking.reason == null || open.content.background?.startsWith(asking.reason) == true)))
         val told: Set<String> = problems.flatMap { it.keys }.toSet() + asking.reviews.map { it.reviewKey } + asking.refusals.map { it.key } + asking.limitsOf(this) + listOfNotNull(unusedKey)
@@ -110,6 +110,9 @@ class OutsideAsking(
         // Inquiry.told에 규칙에 걸린 것(RuleProblem.keys), 보인 리뷰(TaskFix.reviewKey)와 함께 적는다.
         const val FINAL = "final"
         const val WITHOUT_CI = "without-ci"
+
+        // 병합 승인으로 받지 않는다고 알린 Approve.
+        fun unusedKeyOf(approval: Remark): String = "unused ${approval.key}"
     }
 }
 

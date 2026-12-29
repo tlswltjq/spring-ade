@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.InquiryRepository
 import java.time.Instant
 import org.springframework.stereotype.Component
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Component
 class OutsideTalkReader(
     private val pullRequestComments: PullRequestComments,
     private val inquiryRepository: InquiryRepository,
+    private val autoMergeRepository: AutoMergeRepository,
     private val requestPolicy: RequestPolicy,
     private val decisionMakers: DecisionMakers,
     private val reviewedChanges: ReviewedChanges,
@@ -20,13 +22,16 @@ class OutsideTalkReader(
     fun read(candidate: MergeCandidate): OutsideTalk = with(candidate) {
         val talk: PullRequestTalk = pullRequestComments.read(repository, number)
         val inquiries: List<Inquiry> = inquiryRepository.findAll(repository, number)
+        val policyChangedAt: Instant? = if (policy.outside == OutsideReview.MERGE) autoMergeRepository.findPolicyChangedAt(projectId) else null
         // 판정만 하면 결정권자를 부르지 않는다. 운영자의 말만 따른다.
         val decider: String? = if (policy.outside == OutsideReview.MERGE) decisionMakers.find(projectId, repository, policy) else null
         fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }
         // 그때 답할 사람이던 결정권자. 사람을 바꿔도 그가 하지 말라고 한 것은 새 사람이 들어야 한다. 바로 뒤에 그 사람에게 물었으면 그전에 결정권자가 된 것일 수 있다.
+        // 묻기 전에 결정권자를 바꿨으면 누구였는지 남지 않는다. 설정을 바꾸기 전에 권한이 있는 사람이 남긴 Request changes는, 그 사람의 마지막 결정이면 그때의 결정권자가 한 것으로 본다. 틀려도 지금의 결정권자에게 묻는 쪽이다(OutsidePullRequestReviewer.findRejection).
         fun wasDecider(remark: Remark): Boolean {
+            if (remark.verdict == ReviewState.CHANGES_REQUESTED && remark in talk.verdicts && remark.author.trusted && policyChangedAt?.isAfter(remark.writtenAt) == true) return true
             val (before: List<Inquiry>, after: List<Inquiry>) = inquiries.filter { it.decider != null }.partition { !it.askedAt.isAfter(remark.writtenAt) }
             return remark.author.trusted && listOf(before.lastOrNull(), after.firstOrNull()).any { it?.decider.equals(remark.author.login, ignoreCase = true) }
         }
@@ -167,6 +172,9 @@ class OutsideTalk(
 
     // 이미 답으로 받은 리뷰인지.
     fun isAnswer(review: Remark): Boolean = questions.any { review.isAt(it.answer?.url) }
+
+    // 받지 않는다고 물으며 알린 Approve인지.
+    fun isRefused(approval: Remark): Boolean = questions.any { OutsideAsking.unusedKeyOf(approval) in it.told }
 
     // 그때까지 물은 것. 거둔 것도 든다.
     fun findQuestionsUntil(time: Instant): List<Inquiry> = questions.filter { !it.askedAt.isAfter(time) }

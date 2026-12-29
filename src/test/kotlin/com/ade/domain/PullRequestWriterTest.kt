@@ -172,7 +172,7 @@ class PullRequestWriterTest {
     fun guidesApproval() {
         fun approval(isCurrent: Boolean) = MergeApproval(
             Remark("https://github.com/octo/sample/pull/7#pullrequestreview-1", IssueAuthor("boss", "OWNER"), "", Instant.EPOCH, review = SubmittedReview(ReviewState.APPROVED, "a".repeat(40))),
-            isCurrent, isRecorded = false, notices = emptyList(), findCommits = { emptySet() },
+            isCurrent, isRecorded = false, notices = emptyList(), compare = { true },
         )
         assertEquals(
             "현재 코드를 그대로 병합하려면 `boss`가 이 PR에 Approve 리뷰를 남겨 주세요. ADE가 이어서 병합합니다. 수정이 필요하면 Request changes 리뷰에 내용을 적어 주세요. ADE가 수정합니다.",

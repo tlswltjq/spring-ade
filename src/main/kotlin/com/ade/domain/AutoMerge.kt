@@ -171,7 +171,7 @@ data class AutoMergeState(
     val earlierHeads: List<String> = emptyList(),
     // 지금의 변경을 병합할지 물은 것. MERGED면 그 병합을 승인한 것이고, 자동 병합했으면 없다. ADE가 연 PR이면 최종 결정권자의 Approve를 적어 둔 것이다.
     val inquiryId: InquiryId? = null,
-    // 병합하지 않고 닫은 때. 다시 열어도 남는다. 밖에서 연 PR에만 있다.
+    // 병합하지 않고 닫은 때. 다시 열어도 남는다. ADE가 연 PR이면 실패한 작업을 사람이 그만둔 때다.
     val closedAt: Instant? = null,
 ) {
     // 넘기며, 최종 결정권자가 Approve하면 병합한다고 알렸는지. 충돌처럼 먼저 풀어야 하는 이유면 아니다. ADE가 연 PR에만 있다.

@@ -335,6 +335,216 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("승인으로 처리하지 않는다고 알린 Approve는 막던 이유가 사라져도 쓰지 않는다. 다시 Approve해야 병합한다")
+    fun keepsRefusal() {
+        turnOn()
+        review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        list(12)
+        track(2)
+        submit(ReviewState.APPROVED)
+        runNextTask.execute()
+        track(2)
+        assertTrue(comments.written.any { "병합 승인으로 처리하지 않았습니다" in it }, comments.written.toString())
+        review(T3)
+        say("/ade 지적이 틀렸습니다. 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        runReview()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        question()
+
+        push(12, 2)
+        ciRuns.status = { null }
+        track(2)
+        jdbcClient.sql("update auto_merge set head_since = head_since - interval 31 minute").update()
+        track()
+        submit(ReviewState.APPROVED)
+        runNextTask.execute()
+        track(2)
+        assertTrue("이 내용을 알리기 전에 남긴 것이라" in background(), background())
+        ciRuns.status = { CiStatus.PASSED }
+        change(12) { it }
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(listOf("12 ${commit(12, 2)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("병합까지 맡기기 전에 한 Approve로는 병합하지 않는다. 이유를 적어 묻고, 고칠 것이 있으면 올린 쪽을 기다린다")
+    fun ignoresApprovalBeforeTurnedOn() {
+        val project: Project = turnOn(OutsideReview.REVIEW)
+        review(T3)
+        open(12)
+        track(2)
+        submit(ReviewState.APPROVED)
+        track(2)
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("프로젝트의 병합 설정을 변경하기 전에 남긴 것이라" in background(), background())
+
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        push(12, 2)
+        runReview()
+        track(2)
+        submit(ReviewState.APPROVED)
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        track(3)
+        assertEquals("RETURNED [] 0", "${state(taskOf(12)).substringBefore(' ')} ${pullRequests.merged} ${rows("select id from inquiry where status = 'OPEN'").size}")
+    }
+
+    @Test
+    @DisplayName("ADE가 PR을 확인하기 전에 한 Approve도 받지 않는 이유를 알린다")
+    fun tellsApprovalBeforeAttached() {
+        turnOn()
+        review(T3)
+        list(12)
+        submit(ReviewState.APPROVED)
+        runReview()
+        track(2)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("ADE가 이 PR을 확인하기 전에 남긴 것이라" in background(), background())
+    }
+
+    @Test
+    @DisplayName("이전 commit에 한 Approve가 있어도, 고칠 것이 있는 새 commit마다 결정권자를 부르지 않는다")
+    fun doesNotCallForStaleApproval() {
+        turnOn()
+        review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        ciRuns.status = { CiStatus.RUNNING }
+        list(12)
+        track(2)
+        submit(ReviewState.APPROVED)
+        ciRuns.status = { CiStatus.PASSED }
+        for (version in 2..3) {
+            push(12, version)
+            runReview()
+            track(2)
+            jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 11 minute").update()
+            track(2)
+        }
+        assertEquals("2 0", "${comments.written.size} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("리뷰하는 동안 결정권자가 Request changes를 남겼으면, 끝나기 전에 결정권자를 바꿔도 자동 병합하지 않는다")
+    fun keepsRejectionWhileReviewing() {
+        val project: Project = turnOn()
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "boss")
+        list(12)
+        track(2)
+        submit(ReviewState.CHANGES_REQUESTED, login = "boss", association = "COLLABORATOR", id = 55)
+        track()
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
+        runNextTask.execute()
+        track(3)
+        assertEquals("HELD []", "${state(taskOf(12)).substringBefore(' ')} ${pullRequests.merged}")
+        assertTrue("boss가 변경을 요청했습니다" in background(), background())
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("협업자가 Request changes를 남겼다가 Approve로 바꿨으면, 그 뒤에 규칙을 저장해도 거절한 것으로 보지 않는다")
+    fun ignoresReconsideredRejection() {
+        val project: Project = turnOn()
+        ciRuns.status = { CiStatus.RUNNING }
+        list(12)
+        track(2)
+        submit(ReviewState.CHANGES_REQUESTED, "이름을 줄여 주세요", login = "colleague", association = "COLLABORATOR", id = 99)
+        submit(ReviewState.APPROVED, login = "colleague", association = "COLLABORATOR", id = 99)
+        saveRule(project)
+        ciRuns.status = { CiStatus.PASSED }
+        change(12) { it }
+        runReview()
+        track(3)
+        assertEquals("1 0", "${pullRequests.merged.size} ${rows("select id from inquiry").size}")
+    }
+
+    @Test
+    @DisplayName("승인을 받아 둔 PR에 협업자가 Request changes를 남긴 뒤 규칙을 저장하면, 말없이 멈추지 않고 결정권자에게 다시 묻는다")
+    fun asksAboutColleagueAfterSave() {
+        val project: Project = turnOn()
+        review(T3)
+        open(12)
+        track()
+        change(12) { it.copy(mergeability = Mergeability.BLOCKED) }
+        submit(ReviewState.APPROVED)
+        track(2)
+        submit(ReviewState.CHANGES_REQUESTED, login = "colleague", association = "COLLABORATOR", id = 99)
+        track()
+        saveRule(project)
+        change(12) { it.copy(mergeability = Mergeability.READY) }
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("colleague가 변경을 요청했습니다" in background(), background())
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("수정이 필요하다는 판정을 보고 Approve했는데 병합하기 전에 규칙을 바꿨으면, 말없이 멈추지 않고 이유를 적어 묻는다")
+    fun asksAboutOverrideAfterSave() {
+        val project: Project = turnOn()
+        review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        open(12)
+        track(2)
+        ciRuns.status = { CiStatus.RUNNING }
+        change(12) { it }
+        track()
+        submit(ReviewState.APPROVED)
+        track()
+        saveRule(project)
+        ciRuns.status = { CiStatus.PASSED }
+        change(12) { it }
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("프로젝트의 병합 설정을 변경하기 전에 남긴 것이라" in background(), background())
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("CI를 기다리는 동안 Request changes를 남겼다가 /ade로 다시 시키면, CI를 통과하는 대로 리뷰한다")
+    fun reviewsAfterReconsidering() {
+        turnOn()
+        ciRuns.status = { CiStatus.RUNNING }
+        list(12)
+        track(2)
+        submit(ReviewState.CHANGES_REQUESTED, "이름을 줄여 주세요")
+        track()
+        post("/ade 다시 보니 괜찮습니다. 리뷰해 주세요")
+        track()
+        ciRuns.status = { CiStatus.PASSED }
+        track(3)
+        assertEquals("QUEUED", rows("select status from task").single())
+    }
+
+    @Test
+    @DisplayName("다시 한 리뷰를 취소한 뒤에 물을 때, 앞의 리뷰 결과가 있으면 없다고 적지 않는다")
+    fun describesCanceledRereview() {
+        turnOn()
+        hold()
+        open(12)
+        track()
+        say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
+        track(2)
+        cancelTask.execute(taskOf(12), viewer)
+        track()
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertTrue("마지막 리뷰는 취소됐습니다" in background() && "리뷰 결과가 없습니다" !in background(), background())
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
+    }
+
+    @Test
     @DisplayName("최종 결정권자가 직접 연 PR에는 GitHub에서 Approve할 수 없다고 알리고 다른 방법을 적는다")
     fun guidesOwnAuthor() {
         turnOn()
@@ -349,5 +559,14 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
         val asked: String = comments.written.single { "답변이 필요합니다" in it }
         assertTrue("본인이 연 PR에는 GitHub에서 Approve나 Request changes를 남길 수 없습니다" in asked && "/ade ${question().label}" in asked, asked)
         assertFalse("이 PR에 Approve 리뷰를" in asked, asked)
+    }
+
+    private fun saveRule(project: Project) { saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 301)) }
+
+    // 열린 질문에 적은 까닭.
+    private fun background(): String = rows("select background from inquiry where id = ${question().value}").single()
+
+    companion object {
+        private const val T3 = "쓰던 방식을 바꾼다.\nGRADE: T3\nVERDICT: MERGE"
     }
 }

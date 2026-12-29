@@ -74,6 +74,8 @@ object TurnSql {
         // domain의 ProjectStanding.isReady와 같아야 한다.
         val ready: String = if (local) "true" else "coalesce(place.state = 'READY' and $ACCESSIBLE, false)"
         val writable: String = writable(local)
+        // 읽지 못하는 채로 오래됐거나 저장소의 권한을 잃었으면 다시 사람의 차례다.
+        val takenUp = "$ready and $TAKEN_UP and not $UNREAD"
         return listOf(
             "$frozen and $OVER" to Turn.ENDED,
             frozen to Turn.PAUSED,
@@ -82,6 +84,10 @@ object TurnSql {
             // 일을 맡지 않는 프로젝트면 목표도 멈춰 있다(GoalAdvancer).
             "$GOAL_FAILED and not $ready" to Turn.PAUSED,
             GOAL_FAILED to Turn.GOAL,
+            // 최종 결정권자가 Approve해, 실패했거나 취소한 작업의 PR을 자동 병합이 이어서 본다.
+            "$takenUp and p.ci_status = 'RUNNING'" to Turn.CHECK,
+            "$takenUp and coalesce(progress.reason = '${AutoMergeState.BASE_FAILED}', false)" to Turn.BASE,
+            takenUp to Turn.MERGE,
             // 고치다 실패했어도 PR이 이미 끝났거나, 실패한 뒤 같은 일을 다른 작업이 맡았으면 할 일이 없다. 목표의 작업은 목표가 끝난 뒤 PR이 남았을 때만 사람이 본다.
             "t.status = 'FAILED' and not $PR_OVER and (($PR_OPEN and (t.goal_id is null or coalesce(goal.status not in ($UNENDED), true))) or (p.task_id is null and t.goal_id is null and not exists ($REPLACING)))" to Turn.RETRY,
             "$BLOCKING > 0 and coalesce(p.state = 'CLOSED', t.status in ('FAILED', 'CANCELED'))" to Turn.BLOCKS,
@@ -171,6 +177,10 @@ object TurnSql {
     private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and (not rule.goal_only or t.goal_id is not null), false))"
 
     private const val HANDED = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and progress.status = 'HELD', false))"
+
+    // 실패했거나 취소한 뒤에 자동 병합이 다시 보고, 사람에게 넘기지 않은 PR(AutoMerger).
+    private const val TAKEN_UP =
+        "(t.kind <> 'REVIEW' and t.status in ('FAILED', 'CANCELED') and $PR_OPEN and coalesce(rule.enabled and progress.status in ('WAITING', 'ACTIVE', 'MERGING') and progress.updated_at > t.updated_at, false))"
 
     private const val UNREAD = "greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour"
 

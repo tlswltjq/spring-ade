@@ -117,6 +117,7 @@ class GoalTasksTest(
     @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val retryTask: RetryTask,
+    @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val archiveProject: ArchiveProject,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
@@ -608,6 +609,23 @@ class GoalTasksTest(
         track(3)
         assertEquals("PR_OPENED HELD 병합 전 리뷰를 완료하지 못했습니다.", "${status(task)} ${autoMerge(task)}")
         assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("취소한 리뷰를 다시 시도해 통과했으면, 자동 병합이 다시 보기 전에 목표가 보아도 멈춘 것으로 치지 않는다")
+    fun forgetsHoldAfterRetry() {
+        val goal: Goal = goalWithIssues(1)
+        assertTrue(goalAutoMerge.prepare(viewer, project))
+        val task: TaskId = open(1)
+        track()
+        cancelTask.execute(task, viewer)
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD 이 PR의 마지막 작업을 취소했습니다."), autoMerge(task))
+        retryTask.execute(task, viewer)
+        review("무엇을 바꿨다.", "GRADE: T2\nVERDICT: MERGE")
+        assertEquals("PR_OPENED RUNNING", "${status(task)} ${progress(goal)}")
+        track(2)
+        assertEquals("MERGED", autoMerge(task).substringBefore(' '))
     }
 
     @Test

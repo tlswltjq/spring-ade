@@ -57,7 +57,7 @@ class ReviewFixStarter(
         val all: List<Remark> = ((rejections - talk.remarks.toSet()) + talk.remarks).sortedBy { it.writtenAt }
         // 줄에만 댓글을 단, 시킬 수 없는 사람의 Request changes. 줄에 단 것을 넘기면 함께 끝난 것으로 적는다.
         val silent: List<Remark> = (talk.verdicts - talk.remarks.toSet() - rejections.toSet()).filter { it.verdict == ReviewState.CHANGES_REQUESTED && it.author.trusted }
-        val remarks = Requests(usable(withoutAnswers(task, number, all), fixes) { mayRequest(it) }, rejections.map { it.key }.toSet(), silent)
+        val remarks = Requests(usable(withoutAnswers(task, number, all), fixes) { mayRequest(it) }, rejections, silent)
         val ownReplies: Set<String> = remarks.all.filter { replyRepository.contains(task.repository, number, it.body) }.map { it.key }.toSet()
         val restoredAt: Instant? = restorationRepository.findLast()
         if (restoredAt != null && lastReadAt?.isAfter(restoredAt) != true) reportForgotten(task, number, remarks, fixes, restoredAt, readAt)
@@ -70,15 +70,15 @@ class ReviewFixStarter(
         return false
     }
 
-    // 차례를 기다리는 일(fix)을 Request changes로 시켰는데, 그사이 그 리뷰를 취소하거나 Approve로 바꿨는지. "/ade"로 시킨 것이 함께 있거나 다른 사람의 Request changes가 남아 있으면 그대로 한다.
+    // 차례를 기다리는 일(fix)을 Request changes로 시켰는데, 그사이 그 리뷰를 취소하거나 Approve로 바꿨는지. 댓글로 함께 시킨 것이 있거나 다른 사람의 Request changes가 남아 있으면 그대로 한다. 앞에서 이미 해 본 것은 배경으로 넘긴 것이라 치지 않는다.
     fun isWithdrawn(task: Task, fix: TaskFix, now: PullRequestSnapshot): Boolean {
         val cause: FixCause.ReviewRequest = fix.cause as? FixCause.ReviewRequest ?: return false
         if (now.updatedAt.isBefore(fix.createdAt.minus(OVERLAP))) return false
-        val asked: Set<String> = cause.remarks.map { Remark.keyOf(it) }.toSet()
+        val asked: Set<String> = cause.remarks.map { Remark.keyOf(it) }.toSet() - startedIn(taskFixRepository.findAll(task.id).filter { it.number < fix.number })
         val talk: PullRequestTalk = pullRequestComments.read(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number)
         if (talk.reviews.none { it.key == Remark.keyOf(cause.url) }) return false
         val isLeft: Boolean = talk.verdicts.any { it.key in asked && it.verdict == ReviewState.CHANGES_REQUESTED && requestPolicy.accepts(it.author) }
-        return !isLeft && talk.remarks.none { it.key in asked && it.isRequest && !it.isFromServer && it.review?.state != ReviewState.DISMISSED && requestPolicy.accepts(it.author) }
+        return !isLeft && talk.remarks.none { it.key in asked && it.isRequest && !it.isFromServer && it.review?.state !in REVOCABLE && requestPolicy.accepts(it.author) }
     }
 
     // 질문의 답은 이미 그 일을 이어 간 agent에 넘겼다. 다시 넘기지 않는다. 질문과 받은 답은 서버가 단 댓글에 남아 있다.
@@ -179,16 +179,23 @@ class ReviewFixStarter(
     }
 
     // PR에서 오간 말과, 그 가운데 시킨 것.
-    private class Requests(val all: List<Remark>, private val rejections: Set<String>, val silent: List<Remark>) {
-        fun isRequest(remark: Remark): Boolean = remark.isRequest || isRejection(remark)
+    private class Requests(val all: List<Remark>, rejections: List<Remark>, val silent: List<Remark>) {
+        private val rejected: Set<String> = rejections.map { it.key }.toSet()
+        private val rejecters: Set<String> = rejections.map { it.author.login.lowercase() }.toSet()
 
-        fun isRejection(remark: Remark): Boolean = remark.key in rejections
+        // "/ade"로 시작하는 Request changes도 취소하거나 Approve로 바꾸면 시킨 것이 아니다.
+        fun isRequest(remark: Remark): Boolean = isRejection(remark) || (remark.isRequest && (remark.review?.state !in REVOCABLE || (remark.review?.state == ReviewState.CHANGES_REQUESTED && remark.author.login.lowercase() in rejecters)))
+
+        fun isRejection(remark: Remark): Boolean = remark.key in rejected
     }
 
     companion object {
         private val OVERLAP: Duration = Duration.ofMinutes(1)
         private val READ_ANYWAY: Duration = Duration.ofMinutes(10)
         private const val MAX_DIFF_LINES = 20
+
+        // 나중에 물릴 수 있는 리뷰와, 물린 것. 여기에 쓴 "/ade"는 그 리뷰가 유효할 때만 시킨 것이다.
+        private val REVOCABLE: Set<ReviewState?> = setOf(ReviewState.CHANGES_REQUESTED, ReviewState.DISMISSED)
 
         // agent의 prompt에 들어간다.
         private const val MAX_EARLIER_LENGTH = 20_000

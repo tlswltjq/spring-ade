@@ -21,13 +21,12 @@ class MergeApprovalReader(
         fun isApproval(remark: Remark): Boolean = remark.verdict == ReviewState.APPROVED && remark.author.trusted && remark.author.login.equals(decider, ignoreCase = true)
         val review: Remark = talk.verdicts.find { isApproval(it) } ?: return null
         // Approve한 뒤에 기준 branch를 합친 commit에 다시 Approve했을 수 있다. 앞의 것도 유효하다.
-        val approvals: List<Remark> = talk.reviews.filter { isApproval(it) }
-        val recorded: Remark? = question?.answer?.url?.let { url -> approvals.find { it.isAt(url) } }
+        val recorded: Remark? = question?.answer?.url?.let { url -> talk.reviews.find { isApproval(it) && it.isAt(url) } }
         MergeApproval(
             review,
             isCurrent = reviewedChanges.isCurrent(this, review),
             isRecorded = recorded != null && reviewedChanges.isCurrent(this, recorded),
-            findCommits = { approvals.distinctBy { it.review?.commit }.filter { reviewedChanges.isCurrent(this, it) }.mapNotNull { it.review?.commit }.toSet() },
+            compare = { commit -> commit == head || reviewedChanges.isOnlyBase(task, number, from = commit, to = head) },
             notices = talk.remarks.filter { it.isFromServer && !it.writtenAt.isAfter(review.writtenAt) && replyRepository.contains(repository, number, it.body) },
         )
     }
@@ -42,10 +41,12 @@ class MergeApproval(
     val isRecorded: Boolean,
     // Approve하기 전에 서버가 PR에 단 댓글.
     private val notices: List<Remark>,
-    private val findCommits: () -> Set<String>,
+    private val compare: (String) -> Boolean,
 ) {
-    // 그 사람이 지금의 변경에 Approve한 commit. 기준 branch를 합칠 때마다 Approve했으면 여럿이다.
-    val commits: Set<String> by lazy { findCommits() }
+    private val compared: MutableMap<String, Boolean> = mutableMapOf()
+
+    // PR의 앞 commit이 지금과 같은 변경인지. Approve하면 그 뒤에 기준 branch를 합쳐도 다시 리뷰하지 않으므로, 앞의 commit에서 한 리뷰를 모두 이어서 본다.
+    fun isSameChange(commit: String): Boolean = compared.getOrPut(commit) { compare(commit) }
 
     // 그 이유로 병합하지 않은 것을 Approve가 푸는지.
     fun settles(hold: MergeObstacle.Hold): Boolean = when (hold.approval) {
