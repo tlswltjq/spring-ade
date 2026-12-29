@@ -146,7 +146,7 @@ class ActivityTrailTest {
             "export DB_PASSWORD='hunter2' && make" to "export DB_PASSWORD='***' && make",
             "mysql mysql://root:hunter2@db/x" to "mysql mysql://root:***@db/x",
             "echo eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_def" to "echo ***",
-            "echo '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n'" to "echo '-----BEGIN RSA PRIVATE KEY-----***",
+            "echo '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n'" to "echo '-----BEGIN RSA PRIVATE KEY-----*** '",
         ).forEach { (command, masked) -> assertEquals(masked, describe(command)) }
         listOf("API_KEY=\$KEY ./run", "grep -rn token= src", "curl http://localhost:8080/a@b", "./gradlew test --tests '*TokenTest'", "git show HEAD:src/a.kt")
             .forEach { assertEquals(it, describe(it)) }

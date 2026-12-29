@@ -21,7 +21,7 @@ class AppCommitAuthors(
     private val gitHubApi: GitHubApi,
 ) : CommitAuthors {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
-    private val slug: String = identity.slug
+    private val slug: String = identity.slug.orEmpty()
     private val login: String = "$slug[bot]"
 
     // https://docs.github.com/en/account-and-profile/reference/email-addresses-reference

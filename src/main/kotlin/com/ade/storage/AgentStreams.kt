@@ -45,14 +45,14 @@ class AgentStreams(
     }
 
     // 거절한 도구와 실패를 로그에 남긴다. 표준 오류의 마지막 몇 줄은 여기에만 남는다. 다 읽은 뒤에 부른다.
-    fun logProblems(job: AgentJob, result: AgentResult, exitCode: Int) {
+    fun logProblems(name: String, result: AgentResult, exitCode: Int) {
         if (result.deniedTools.isNotEmpty()) {
-            log.warn("허용하지 않은 도구를 거절했다: attempt={} {}", job.attempt.id.value, result.deniedTools)
+            log.warn("허용하지 않은 도구를 거절했다: {} {}", name, result.deniedTools)
         }
         if (result.outcome != AgentOutcome.SUCCEEDED) {
             log.warn(
-                "agent가 성공하지 못했다: attempt={} outcome={} exit={} {}\n{}",
-                job.attempt.id.value, result.outcome, exitCode, result.failureReason, errorLines.joinToString("\n"),
+                "agent가 성공하지 못했다: {} outcome={} exit={} {}\n{}",
+                name, result.outcome, exitCode, result.failureReason, errorLines.joinToString("\n"),
             )
         }
     }

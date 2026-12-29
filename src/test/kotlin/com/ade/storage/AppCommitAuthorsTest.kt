@@ -78,7 +78,7 @@ class AppCommitAuthorsTest(
         assertEquals(emptyList<String>(), gitHub.requests)
     }
 
-    private fun identity(slug: String) = GitHubAppIdentity(gitHub.appId, slug, readPrivateKey(gitHub.writePrivateKey(key)))
+    private fun identity(slug: String) = GitHubAppIdentity(gitHub.appId, readPrivateKey(gitHub.writePrivateKey(key)), slug)
 
     private fun answer(path: String, status: Int) {
         gitHub.intercept = { exchange -> (exchange.requestURI.path != path).also { if (!it) exchange.sendResponseHeaders(status, -1) } }

@@ -188,6 +188,15 @@ class GoalRepository(
         """,
     ).param("project", projectId.value).param("numbers", numbers).query { row, _ -> row.getInt("issue_number") to row.getBoolean("is_goal") }.list().toMap()
 
+    // GitHub에 이슈를 만들라고 했는데 아직 번호를 받지 못한 Goal이 있는지. 끝난 것은 endedSince 뒤에 끝난 것만 본다.
+    fun isPublishing(projectId: ProjectId, endedSince: Instant): Boolean = jdbcClient.sql(
+        """
+        select exists (select 1 from goal g where g.project_id = :project and (g.ended_at is null or g.ended_at >= :endedSince)
+                          and ((g.issue_number is null and g.issue_requested_at is not null)
+                               or exists (select 1 from goal_issue i where i.goal_id = g.id and i.issue_number is null and i.issue_requested_at is not null)))
+        """,
+    ).param("project", projectId.value).param("endedSince", endedSince.toDateTime()).query(Boolean::class.java).single()
+
     // Goal의 작업에서 센다. 사람이 나눈 이슈에 다시 맡긴 것도 든다.
     fun countResults(id: GoalId): GoalResults = jdbcClient.sql(
         """

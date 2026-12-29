@@ -5,6 +5,7 @@ import com.ade.FakeBaseMerges
 import com.ade.FakeCheckRunner
 import com.ade.FakeCiRuns
 import com.ade.FakeIssueReader
+import com.ade.FakeIssueTracker
 import com.ade.FakePullRequestComments
 import com.ade.FakePullRequests
 import com.ade.FakeRevertBranches
@@ -113,6 +114,9 @@ abstract class OutsidePullRequestAppTest {
     protected lateinit var comments: FakePullRequestComments
 
     @Autowired
+    protected lateinit var issueTracker: FakeIssueTracker
+
+    @Autowired
     protected lateinit var jdbcClient: JdbcClient
 
     protected val viewer: Viewer by lazy { testProjects.viewer() }
@@ -127,12 +131,12 @@ abstract class OutsidePullRequestAppTest {
 
     @AfterEach
     fun forget() {
-        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "inquiry", "filed_issue").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
     fun clean() {
-        listOf("auto_merge", "inquiry", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
+        listOf("auto_merge", "inquiry", "filed_issue", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
         agentRunner.reset()
@@ -144,6 +148,7 @@ abstract class OutsidePullRequestAppTest {
         baseMerges.fails = false
         ciRuns.reset()
         comments.reset()
+        issueTracker.clear()
         issues.issue = null
         registerAgent.execute(testAgent(name = "kotlin-backend"))
         registerAgent.execute(testAgent(name = REVIEWER, allowedTools = listOf("Read", "Bash(git diff *)")))

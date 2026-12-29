@@ -797,7 +797,6 @@ class GitWorkspaceManagerTest(
         assertEquals("저장소에서 PR #12의 커밋을 받지 못했습니다.", assertThrows(TaskPreparationException::class.java) { manager.prepare(task, fix) }.reason)
     }
 
-    // PR을 연 작업. file.txt를 고쳤다.
     @Test
     @DisplayName("App의 봇 계정으로 커밋한다. 봇 계정이 쓴 GitHub의 병합 커밋은 서버가 푸시한 것으로 보지 않고, 예전 작성자로 푸시한 것은 계속 알아본다")
     fun commitsAsBot() {
@@ -829,6 +828,7 @@ class GitWorkspaceManagerTest(
         assertEquals(pushed, manager.findPushed(task, fix))
     }
 
+    // PR을 연 작업. file.txt를 고쳤다.
     private fun openPullRequest(): Task {
         val task: Task = task("tsk_1")
         manager.prepare(task).directory.resolve("file.txt").writeText("PR")

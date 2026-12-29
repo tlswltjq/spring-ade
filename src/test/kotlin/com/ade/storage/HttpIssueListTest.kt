@@ -32,6 +32,10 @@ class HttpIssueListTest {
     private var created: Map<Int, Boolean> = emptyMap()
     private val goals: GoalRepository = mock(GoalRepository::class.java) { created }
 
+    // 화면이나 작업에서 등록한 이슈의 번호.
+    private var filed: Set<Int> = emptySet()
+    private val filedIssues: FiledIssueRepository = mock(FiledIssueRepository::class.java) { filed }
+
     private val list: IssueList = listOver(mapOf("gitHubApi" to testGitHubApi("http://127.0.0.1:${server.address.port}")))
 
     @BeforeEach
@@ -95,6 +99,29 @@ class HttpIssueListTest {
         assertEquals(List(3) { "false false false" }, describe(SAMPLE))
         responses["/repos/octo/sample/issues/2"] = 200 to issue(2)
         assertEquals(true, list.find(project, 2)?.isAssignable)
+
+        // 화면이나 작업에서 등록한 이슈도 맡길 수 있다.
+        filed = setOf(3)
+        assertEquals(listOf("true true false", "true false true", "true false true"), describe(project))
+        assertEquals(List(3) { "false false false" }, describe(SAMPLE))
+    }
+
+    @Test
+    @DisplayName("열린 이슈를 끝까지 읽는다. 하지 않기로 하고 닫은 것과 끝내고 닫은 것을 구분한다")
+    fun findsAllOpen() {
+        page(1, (1..100).map { issue(it, isPullRequest = it == 1) })
+        page(2, listOf(issue(101)))
+        assertEquals((2..101).toList(), list.findAllOpen(SAMPLE).map { it.number })
+        // 끝까지 읽지 못했으면 읽은 것만 돌려주지 않는다.
+        responses[url(2)] = 502 to "{}"
+        assertThrows(GitHubUnavailableException::class.java) { list.findAllOpen(SAMPLE) }
+
+        fun declined(state: String, reason: String): Boolean {
+            responses["/repos/octo/sample/issues/9"] = 200 to issue(9, state = state).replace("\"state\":", "\"state_reason\":$reason,\"state\":")
+            return list.find(SAMPLE, 9)!!.isDeclined
+        }
+        assertEquals(listOf(true, true), listOf("\"not_planned\"", "\"duplicate\"").map { declined("closed", it) })
+        assertEquals(listOf(false, false, false), listOf(declined("closed", "\"completed\""), declined("closed", "null"), declined("open", "\"reopened\"")))
     }
 
     @Test
@@ -114,7 +141,7 @@ class HttpIssueListTest {
         assertThrows(GitHubUnavailableException::class.java) { listOver(emptyMap()).findOpen(SAMPLE, 0) }
     }
 
-    private fun listOver(beans: Map<String, Any>): IssueList = HttpIssueList(StaticListableBeanFactory(beans).getBeanProvider(GitHubApi::class.java), goals)
+    private fun listOver(beans: Map<String, Any>): IssueList = HttpIssueList(StaticListableBeanFactory(beans).getBeanProvider(GitHubApi::class.java), goals, filedIssues)
 
     private fun page(number: Int, issues: List<String>) {
         responses[url(number)] = 200 to issues.joinToString(",", "[", "]")

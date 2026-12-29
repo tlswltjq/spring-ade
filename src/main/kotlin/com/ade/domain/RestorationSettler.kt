@@ -3,7 +3,9 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
+import com.ade.storage.IssueFlowRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -21,7 +23,9 @@ class RestorationSettler(
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
     private val autoMergeRepository: AutoMergeRepository,
+    private val issueFlowRepository: IssueFlowRepository,
     private val goalRepository: GoalRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     // local에는 없다.
     private val goalDesk: ObjectProvider<GoalDesk>,
     private val fixFinisher: FixFinisher,
@@ -49,8 +53,12 @@ class RestorationSettler(
             }
             // 백업한 뒤에 사람이 껐거나 좁혔을 수 있다. 다시 켜는 것은 사람이 한다.
             autoMergeRepository.turnOffAll("서버의 기록을 백업에서 되살려 껐습니다.", Instant.now(clock))
+            // 백업한 뒤에 분류한 이슈를 다시 분류해 댓글을 또 달지 않게 한다.
+            issueFlowRepository.turnOffAll(Instant.now(clock))
             inquiryDesk.withdrawMergeQuestions()
             goalDesk.ifAvailable { desk -> goalRepository.findUnended().forEach { askToContinue(desk, it.id) } }
+            // 백업한 뒤에 이미 등록했을 수 있다. GitHub에서 찾아 본 뒤에만 만든다(IssueFiler).
+            filedIssueRepository.doubtAll()
             restorationRepository.markSettled(Instant.now(clock))
         }
         return true

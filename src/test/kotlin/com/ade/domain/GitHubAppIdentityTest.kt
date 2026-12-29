@@ -59,7 +59,7 @@ class GitHubAppIdentityTest(
 
         assertTrue("ade.app.id" in problem(AdeProperties.App()))
         assertTrue("ade.app.private-key-path" in problem(AdeProperties.App(id = 1)))
-        assertEquals("GitHubAppIdentity(1)", GitHubAppIdentity(1, "ade", KeyPairGenerator.getInstance("RSA").generateKeyPair().private).toString())
+        assertEquals("GitHubAppIdentity(1)", GitHubAppIdentity(1, KeyPairGenerator.getInstance("RSA").generateKeyPair().private).toString())
     }
 
     private fun write(type: String, content: ByteArray): Path =
