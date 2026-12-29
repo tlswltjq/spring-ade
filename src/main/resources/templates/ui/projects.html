@@ -104,7 +104,7 @@
           <li th:if="${project.waitingCount > 0}" th:text="|대기 중 ${project.waitingCount}건|">대기 중 1건</li>
           <li th:if="${project.idle}">진행 중인 작업 없음</li>
         </ul>
-        <p class="foot"><span th:if="${project.last != null}">마지막 활동 <time th:title="${project.last.full}" th:text="${project.last.text}">5시간 전</time></span> <span th:if="${project.autoMerge != null}" th:text="${project.autoMerge}">자동 병합 꺼짐</span></p>
+        <p class="foot"><span th:if="${project.last != null}">마지막 활동 <time th:title="${project.last.full}" th:text="${project.last.text}">5시간 전</time></span> <span th:if="${project.autoMerge != null}" th:text="${project.autoMerge}">PR을 리뷰하지 않음</span></p>
       </div>
     </li>
   </th:block>

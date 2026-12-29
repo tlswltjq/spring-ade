@@ -43,6 +43,7 @@ import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.RevertPush
+import com.ade.domain.ReviewMode
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
@@ -84,7 +85,7 @@ class AutoMergeTest(
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val agentReader: AgentReader,
     @param:Autowired private val saveAutoMerge: SaveAutoMerge,
-    @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
+    @param:Autowired private val chooseReviewMode: ChooseReviewMode,
     @param:Autowired private val getAutoMerge: GetAutoMerge,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val cancelTask: CancelTask,
@@ -201,7 +202,7 @@ class AutoMergeTest(
         track()
         runNextTask.execute()
         assertEquals(listOf("APPROVED"), rows("select result from task_fix"))
-        assertFalse(turnOffAutoMerge.execute(viewer, project.id).enabled)
+        assertEquals(ReviewMode.OFF, chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).mode)
         track(3)
 
         assertEquals(emptyList<String>(), pullRequests.merged)
@@ -209,21 +210,94 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("규칙에 어긋난 PR은 AI를 쓰지 않고 이유를 한 번만 적어 사람에게 넘긴다. 규칙을 고치면 다시 본다")
+    @DisplayName("규칙에 어긋난 PR도 리뷰한 뒤 판정과 이유를 한 번만 적어 사람에게 넘긴다. 규칙을 고치면 다시 리뷰하지 않고 이어서 병합한다")
     fun holdsByRules() {
         val project: Project = turnOn()
         pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
         val task: TaskId = open(project, issue = 1)
+        track(2)
+        assertEquals("QUEUED WAITING $REVIEWER 에이전트가 리뷰합니다.", "${status(task)} ${autoMerge(task)}")
+        runNextTask.execute()
         track(4)
         sendReplies.execute()
 
         assertEquals("HELD 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`", autoMerge(task))
-        assertEquals(1, agentRunner.ran.size)
-        assertEquals(1, comments.written.count { "자동 병합하지 않았습니다. 직접 확인해 주세요" in it })
+        assertEquals(2, agentRunner.ran.size)
+        assertTrue(comments.written.single().let { "**판정: 병합 가능.**" in it && "보호 경로의 파일을 변경했습니다" in it && "무엇을 바꿨다." in it }, comments.written.toString())
+        assertEquals(emptyList<String>(), pullRequests.merged)
 
         save(project, paths = emptyList())
+        track(2)
+        assertEquals("MERGED", autoMerge(task).substringBefore(' '))
+        assertEquals(2, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("판정만 하는 프로젝트에서는 ADE가 연 PR도 리뷰해 판정과 이유를 댓글로 남긴다. 병합하거나 기준 branch를 합치지 않고, PR끼리 기다리지도 않는다. 병합까지 맡기면 다시 리뷰하지 않고 병합한다")
+    fun judgesWithoutMerging() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val first: TaskId = open(project, issue = 1)
+        val second: TaskId = open(project, issue = 2)
+        pullRequests.behind = { 2 }
         track()
-        assertEquals("QUEUED", status(task))
+        assertEquals("QUEUED QUEUED", "${status(first)} ${status(second)}")
+        repeat(2) { runNextTask.execute() }
+        track(3)
+        sendReplies.execute()
+        listOf(first, second).forEach {
+            assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", "${status(it)} ${autoMerge(it)}")
+            assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(it))
+        }
+        assertEquals("[] []", "${pullRequests.merged} ${pullRequests.updated}")
+        assertEquals(2, comments.written.count { "**판정: 병합 가능.**" in it && "T2" in it && "무엇을 바꿨다." in it }, comments.written.toString())
+        assertEquals(2, comments.written.size)
+
+        pullRequests.behind = { 0 }
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(3)
+        assertEquals(2, pullRequests.merged.size)
+        assertEquals(4, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("판정만 할 때도 고칠 것이 있으면 한 번 고치고 다시 리뷰한다. 또 남으면 사람에게 넘긴다")
+    fun fixesOnceWithoutMerging() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = openReturned(project = project)
+        track()
+        assertEquals("QUEUED WAITING 리뷰 지적 사항을 수정합니다.", "${status(task)} ${autoMerge(task)}")
+        runNextTask.execute()
+        push(1)
+        track(2)
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 수정이 필요하다고 판단했습니다. 지적 사항 수정을 이미 한 번 시도했습니다.", autoMerge(task))
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED", "MERGE_REVIEW RETURNED"), fixes(task))
+        assertTrue(comments.written.single().let { "**판정: 수정 필요.**" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("판정만 할 때도 크기를 넘은 PR은 깊은 리뷰까지 하고, 보호 경로와 높은 등급은 이유에 적는다")
+    fun explainsVerdictWithoutMerging() {
+        fun judge(vararg files: ChangedFile): TaskId {
+            clean()
+            opened.set(0)
+            pullRequests.files = { files.toList() }
+            return open(testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }, issue = 1).also { repeat(3) { track(); runNextTask.execute() }; track(2) }
+        }
+        val large: TaskId = judge(*MANY_FILES.toTypedArray())
+        assertEquals("HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", autoMerge(large))
+        assertEquals(listOf(null, TOO_MANY), getTask.execute(large, viewer).fixes.map { (it.cause as FixCause.MergeReview).deepFor })
+
+        val risky = ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")
+        assertEquals("HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다. 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`", autoMerge(judge(risky)))
+        assertEquals(1, rows("select fix_number from task_fix").size)
+
+        jdbcClient.sql("update task_fix set result = 'ESCALATED', grade = 'T3'").update()
+        changedAt[1] = Instant.now()
+        track()
+        assertTrue(rows("select reason from auto_merge").single().let { it.startsWith("등급이 T3") && "보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`" in it }, rows("select reason from auto_merge").toString())
     }
 
     @Test
@@ -237,7 +311,7 @@ class AutoMergeTest(
         sendReplies.execute()
 
         assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합 가능하다고 판정하지 않았습니다.", autoMerge(task))
-        assertTrue(comments.written.single { "자동 병합하지 않았습니다" in it }.contains("동시에 부르면 틀린다."))
+        assertTrue(comments.written.single().let { "**판정: 담당자 확인 필요.**" in it && "동시에 부르면 틀린다." in it }, comments.written.toString())
         assertEquals(2, agentRunner.ran.size)
 
         push(1)
@@ -566,13 +640,15 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("사람이 보기로 한 파일을 바꿨으면 크더라도 리뷰하지 않고 바로 넘긴다")
+    @DisplayName("사람이 보기로 한 파일을 바꿨으면 크더라도 깊은 리뷰는 하지 않고 넘긴다")
     fun holdsRiskyLarge() {
         pullRequests.files = { MANY_FILES + ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a") }
         val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        runNextTask.execute()
         track(3)
         assertEquals("PR_OPENED HELD 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`", "${status(task)} ${autoMerge(task)}")
-        assertEquals(emptyList<String>(), fixes(task))
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
     }
 
     @Test
@@ -580,7 +656,7 @@ class AutoMergeTest(
     fun previewsDeepReview() {
         val project: Project = turnOn()
         val task: TaskId = openLarge(project = project)
-        fun previewed(): String = turnOffAutoMerge.execute(viewer, project.id).let { preview(project).getValue(task) }.also { turnOn(project) }
+        fun previewed(): String = chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).let { preview(project).getValue(task) }.also { turnOn(project) }
 
         assertEquals("CANDIDATE $TOO_MANY 심층 리뷰를 통과하고 등급이 T1이나 T2면 병합합니다.", previewed())
         jdbcClient.sql("update task_fix set grade = 'T3'").update()
@@ -674,7 +750,7 @@ class AutoMergeTest(
         sendReplies.execute()
         assertEquals("PR_OPENED HELD 리뷰한 에이전트($REVIEWER)가 수정이 필요하다고 판단했습니다. 지적 사항 수정을 이미 한 번 시도했습니다.", "${status(refused)} ${autoMerge(refused)}")
         assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS NO_CHANGES"), fixes(refused))
-        assertTrue(comments.written.any { "고쳤다고 한다" in it } && comments.written.any { "자동 병합하지 않았습니다" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+        assertTrue(comments.written.any { "고쳤다고 한다" in it } && comments.written.any { "**판정: 수정 필요.**" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
 
         workspaceManager.reset()
         comments.written.clear()
@@ -698,20 +774,24 @@ class AutoMergeTest(
             change(task)
             changedAt[1] = Instant.now()
             track(3)
+            // 새 commit이면 다시 리뷰한다.
+            if (status(task) == "QUEUED") {
+                runNextTask.execute()
+                track(2)
+            }
             assertTrue(autoMerge(task).startsWith(expected), autoMerge(task))
-            assertEquals(listOf("MERGE_REVIEW RETURNED"), fixes(task))
+            assertEquals(setOf("MERGE_REVIEW RETURNED"), fixes(task).toSet())
             assertEquals("PR_OPENED", status(task))
         }
-        expect("HELD 사람이 남긴 의견이 있습니다") { comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now()) }
-        expect("HELD 보호 경로의 파일") { pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) } }
-        expect("HELD 사람이 직접 커밋을 추가했습니다") { pullRequests.personCommits = 1; push(1) }
+        expect("HELD 리뷰한 에이전트($REVIEWER)가 수정이 필요하다고 판단했습니다. 자동으로 수정하지 않습니다. 사람이 남긴 의견이 있습니다") { comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now()) }
+        expect("HELD 리뷰한 에이전트($REVIEWER)가 수정이 필요하다고 판단했습니다. 자동으로 수정하지 않습니다. 사람이 직접 커밋을 추가했습니다") { pullRequests.personCommits = 1; push(1) }
         expect("HELD 리뷰한 에이전트($REVIEWER)가 수정이 필요하다고 판단했습니다.") { spend(it) }
 
         clean()
         opened.set(0)
         val project: Project = turnOn()
         val off: TaskId = openReturned(project = project)
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         track(3)
         assertEquals("PR_OPENED", status(off))
         assertEquals("UNKNOWN 이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.", preview(project)[off])
@@ -763,8 +843,8 @@ class AutoMergeTest(
         comments.remarks += Remark("https://github.com/octo/x/pull/2#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "이건 두자", Instant.now())
         track(3)
         sendReplies.execute()
-        assertTrue(autoMerge(commented).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(commented))
-        assertTrue(comments.written.single().let { "1. 동시에 부르면 틀린다." in it && "자동으로 수정하지는 않았습니다" in it }, comments.written.toString())
+        assertTrue("수정이 필요하다고 판단했습니다. 자동으로 수정하지 않습니다. 사람이 남긴 의견이 있습니다" in autoMerge(commented), autoMerge(commented))
+        assertTrue(comments.written.single().let { "**판정: 수정 필요.**" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
 
         comments.reset()
         val spent: TaskId = openReturned(issue = 3)
@@ -816,7 +896,7 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("리뷰가 지적한 글은 PR에 한 번만 단다. 사람이 commit을 더하거나 질문해 다시 넘겨도 되풀이하지 않는다. 다른 것을 고치다 실패해도 알린다")
+    @DisplayName("리뷰가 지적한 글은 PR에 한 번만 단다. 사람이 질문해 다시 넘겨도 되풀이하지 않고, 새 commit을 다시 리뷰했을 때만 새로 단다. 다른 것을 고치다 실패해도 알린다")
     fun tellsFindingsOnce() {
         fun told(): Int = comments.written.sumOf { it.split("1. 동시에 부르면 틀린다.").size - 1 }
         val task: TaskId = openReturned()
@@ -830,11 +910,17 @@ class AutoMergeTest(
         // 사람이 부른 때부터 금액을 새로 세지만 스스로 고치지 않는다. "병합하지 말고 기다려 줘"일 수도 있다.
         track(3)
         assertTrue("리뷰 이후 댓글로 요청한 작업이 있어 자동으로 수정하지 않습니다." in autoMerge(task), autoMerge(task))
-        pullRequests.personCommits = 1
-        listOf(2, 3).forEach { push(1, it); track(3) }
         sendReplies.execute()
-        assertTrue(autoMerge(task).startsWith("HELD 사람이 직접 커밋을 추가했습니다"), autoMerge(task))
         assertEquals(1, told(), comments.written.toString())
+        // 사람이 고친 commit도 리뷰하고, 그 결과를 알린다.
+        pullRequests.personCommits = 1
+        push(1)
+        track()
+        runNextTask.execute()
+        track(3)
+        sendReplies.execute()
+        assertTrue("사람이 직접 커밋을 추가했습니다" in autoMerge(task), autoMerge(task))
+        assertEquals(2, told(), comments.written.toString())
 
         clean()
         opened.set(0)
@@ -1198,7 +1284,7 @@ class AutoMergeTest(
         runNextTask.execute()
         track()
         assertEquals(REVIEW_AGAIN, autoMerge(task))
-        assertEquals("UNKNOWN 병합 전 리뷰를 완료하지 못했습니다. 잠시 뒤 다시 리뷰합니다.", turnOffAutoMerge.execute(viewer, project.id).let { preview(project)[task] })
+        assertEquals("UNKNOWN 병합 전 리뷰를 완료하지 못했습니다. 잠시 뒤 다시 리뷰합니다.", chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).let { preview(project)[task] })
         turnOn(project)
 
         checkRunner.behavior = { CheckResult(passed = true) }
@@ -1570,6 +1656,11 @@ class AutoMergeTest(
             change()
             changedAt[1] = Instant.now()
             track(2)
+            // 사람이 병합할 PR도 리뷰한 뒤에 넘긴다.
+            if (status(task) == "QUEUED") {
+                runNextTask.execute()
+                track(2)
+            }
             assertTrue(autoMerge(task).startsWith(expected), "$expected: ${autoMerge(task)}")
             assertEquals("PR_OPENED", status(task))
             pullRequests.read = { snapshot(it) }
@@ -1606,7 +1697,8 @@ class AutoMergeTest(
             pullRequests.personCommits = 1
             push(1)
         }
-        assertEquals(1, agentRunner.ran.size)
+        // 구현 한 번과, commit마다 리뷰 한 번이다.
+        assertEquals(3, agentRunner.ran.size)
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
@@ -1623,13 +1715,13 @@ class AutoMergeTest(
         try {
             comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "/ade Q$id 1", Instant.now())
             track(2)
+            runNextTask.execute()
+            track()
             assertTrue(autoMerge(task).startsWith("HELD 사람이 남긴 의견이 있습니다"), autoMerge(task))
 
             comments.remarks[0] = Remark("https://github.com/octo/x/pull/1#issuecomment-1", IssueAuthor("octo", "OWNER", 7), "/ade Q$id 2", Instant.now())
             changedAt[1] = Instant.now()
             track(2)
-            runNextTask.execute()
-            track()
             assertEquals(listOf("1 ${commit(1, 1)}"), pullRequests.merged)
         } finally {
             jdbcClient.sql("delete from inquiry").update()
@@ -1761,7 +1853,7 @@ class AutoMergeTest(
     fun givesUpUnansweredMerge() {
         val project: Project = turnOn()
         val task: TaskId = openWithoutAnswer(project, 1)
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         pass(minutes = 1440)
         turnOn(project)
         track()
@@ -1856,7 +1948,7 @@ class AutoMergeTest(
     @DisplayName("규칙은 화면을 연 뒤에 바뀌지 않았을 때만 저장한다. 코드를 쓰는 에이전트는 리뷰를 맡지 못하고, 남의 프로젝트는 보이지 않는다")
     fun savesPolicy() {
         val project: Project = testProjects.create(viewer)
-        assertEquals("0 false", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled" })
+        assertEquals("0 OFF", with(getAutoMerge.execute(viewer, project.id)) { "$version $mode" })
         listOf(AUTHOR, "nobody").forEach { reviewer ->
             assertThrows(SettingsRejectedException::class.java, { saveAutoMerge.execute(viewer, project.id, policy(reviewer = reviewer)) }, "$reviewer")
         }
@@ -1864,14 +1956,14 @@ class AutoMergeTest(
 
         assertEquals(1, saveAutoMerge.execute(viewer, project.id, policy()).version)
         assertThrows(ProjectChangedException::class.java) { saveAutoMerge.execute(viewer, project.id, policy()) }
-        assertEquals(2, turnOffAutoMerge.execute(viewer, project.id).version)
-        assertEquals("2 false reviewer 10", with(getAutoMerge.execute(viewer, project.id)) { "$version $enabled ${this.reviewer} $maxFiles" })
-        assertEquals(listOf("AUTO_MERGE_ON", "AUTO_MERGE_OFF"), rows("select action from project_audit where project_id = '${project.id.value}' and action like 'AUTO%' order by id"))
+        assertEquals(2, chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).version)
+        assertEquals("2 OFF reviewer 10", with(getAutoMerge.execute(viewer, project.id)) { "$version $mode ${this.reviewer} $maxFiles" })
+        assertEquals(listOf("AUTO_MERGE_RULES", "REVIEW_MODE"), rows("select action from project_audit where project_id = '${project.id.value}' and action in ('AUTO_MERGE_RULES', 'REVIEW_MODE') order by id"))
 
         val stranger: Viewer = testProjects.viewer()
         assertThrows(ProjectNotFoundException::class.java) { getAutoMerge.execute(stranger, project.id) }
         assertThrows(ProjectNotFoundException::class.java) { saveAutoMerge.execute(stranger, project.id, policy()) }
-        assertThrows(ProjectNotFoundException::class.java) { turnOffAutoMerge.execute(stranger, project.id) }
+        assertThrows(ProjectNotFoundException::class.java) { chooseReviewMode.execute(stranger, project.id, ReviewMode.OFF) }
     }
 
     @Test
@@ -1899,7 +1991,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
         track(0)
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false PR #1 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요.", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("REVIEW PR #1 병합 후 기준 브랜치의 CI가 실패했습니다. 지금은 PR을 판정만 합니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요.", "${policy.mode} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
         assertEquals("FAILED null", baseCi(broken))
         assertEquals(1, pullRequests.opened.size)
@@ -1917,7 +2009,7 @@ class AutoMergeTest(
         assertEquals(pullRequests.opened[branch], getTask.execute(broken, viewer).autoMerge?.revertUrl)
         assertEquals(1, comments.written.count { "자동 병합을 중단했습니다" in it && pullRequests.opened.getValue(branch) in it })
         val number: String = pullRequests.opened.getValue(branch).substringAfterLast('/')
-        assertEquals("false ${policy.haltedReason} 롤백 PR: #$number", getAutoMerge.execute(viewer, project.id).let { "${it.enabled} ${it.haltedReason}" })
+        assertEquals("REVIEW ${policy.haltedReason} 롤백 PR: #$number", getAutoMerge.execute(viewer, project.id).let { "${it.mode} ${it.haltedReason}" })
         // 잇달아 병합한 것이 함께 실패했으면 PR을 모두 적는다.
         jdbcClient.sql("update auto_merge set revert_url = null, next_check_at = updated_at where task_id = ?").param(broken.value).update()
         jdbcClient.sql("update project_auto_merge set halted_reason = replace(halted_reason, '#$number', '#990')").update()
@@ -1928,7 +2020,7 @@ class AutoMergeTest(
         val results: AutoMergeResults = getAutoMergeResults.execute(viewer, project.id)
         assertEquals("1 1 1", with(results.counts) { "$merged $mergedByServer $failedAfter" })
         // 끄거나 규칙만 고치면 멈춘 이유가 남는다.
-        assertTrue(turnOffAutoMerge.execute(viewer, project.id).haltedReason != null)
+        assertTrue(chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).haltedReason != null)
         assertTrue("무엇을 바꿨다." in results.merged.single().report.orEmpty())
 
         ciRuns.status = { CiStatus.PASSED }
@@ -1958,10 +2050,10 @@ class AutoMergeTest(
             watching.start()
             // 규칙을 고치려고 기다릴 때까지.
             watching.join(1500)
-            jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null, max_files = 7 where project_id = ?").param(project.id.value).update()
+            jdbcClient.sql("update project_auto_merge set mode = 'MERGE', halted_reason = null, max_files = 7 where project_id = ?").param(project.id.value).update()
         }
         watching.join()
-        assertEquals("true null 7", getAutoMerge.execute(viewer, project.id).let { "${it.enabled} ${it.haltedReason} ${it.maxFiles}" })
+        assertEquals("MERGE null 7", getAutoMerge.execute(viewer, project.id).let { "${it.mode} ${it.haltedReason} ${it.maxFiles}" })
         assertEquals(1, pullRequests.opened.size)
     }
 
@@ -1970,7 +2062,7 @@ class AutoMergeTest(
     fun explainsFailedRevert() {
         val project: Project = turnOn()
         val task: TaskId = merge(project, issue = 1)
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         revertBranches.result = RevertPush.Failed("그 뒤에 병합한 것과 충돌합니다(`a.txt`).")
         ciRuns.status = { CiStatus.FAILED }
         track(3)
@@ -2012,7 +2104,7 @@ class AutoMergeTest(
         merged(second, minutesAgo = 31)
         track(0)
         assertEquals("UNKNOWN", after(second))
-        assertTrue(getAutoMerge.execute(viewer, project.id).enabled)
+        assertEquals(ReviewMode.MERGE, getAutoMerge.execute(viewer, project.id).mode)
         assertEquals("2 2 0 0 1", with(getAutoMergeResults.execute(viewer, project.id).counts) { "$merged $mergedByServer $passedAfter $failedAfter $unknownAfter" })
     }
 
@@ -2023,7 +2115,7 @@ class AutoMergeTest(
         val fixed: TaskId = merge(project, issue = 1)
         ciRuns.status = { if (it == FakePullRequests.MERGE_COMMIT) CiStatus.FAILED else CiStatus.PASSED }
         track()
-        assertFalse(getAutoMerge.execute(viewer, project.id).enabled)
+        assertEquals(ReviewMode.REVIEW, getAutoMerge.execute(viewer, project.id).mode)
         assertEquals("그사이 기준 브랜치의 CI가 다시 통과했습니다.", getTask.execute(fixed, viewer).autoMerge?.revertFailure)
         assertEquals("FAILED recovered", baseCi(fixed))
         assertEquals(emptyList<String>(), revertBranches.reverted)
@@ -2056,7 +2148,7 @@ class AutoMergeTest(
 
         assertEquals("FAILED null", baseCi(task))
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("true null", "${policy.enabled} ${policy.haltedReason}")
+        assertEquals("MERGE null", "${policy.mode} ${policy.haltedReason}")
         assertEquals("0 0", "${pullRequests.opened.size} ${revertBranches.reverted.size}")
         assertEquals(emptyList<String>(), rows("select id from reply where body like '%자동 병합을 중단했습니다%'"))
 
@@ -2094,7 +2186,7 @@ class AutoMergeTest(
         val before: List<String> = snapshotOfRecords()
 
         val expected: Map<TaskId, String> = mapOf(
-            risky to "HELD 보호 경로의 파일을 변경했습니다: `db/V1__a.sql`",
+            risky to "HELD 리뷰한 뒤 승인을 요청합니다. 보호 경로의 파일을 변경했습니다: `db/V1__a.sql`",
             checking to "UNKNOWN CI가 끝나기를 기다립니다.",
             candidate to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하고 등급이 T1이나 T2면 병합합니다.",
             behind to "CANDIDATE 기준 브랜치를 병합하고 CI를 다시 통과하면 리뷰합니다.",
@@ -2116,7 +2208,8 @@ class AutoMergeTest(
         assertEquals(emptyMap<TaskId, String>(), preview(project))
         pullRequests.read = { snapshot(it, isDraft = it == 6) }
         track()
-        listOf(risky, broken, draft).forEach { assertEquals(expected[it], autoMerge(it)) }
+        listOf(broken, draft).forEach { assertEquals(expected[it], autoMerge(it)) }
+        assertEquals("QUEUED", status(risky))
         // 후보 둘 가운데 하나를 먼저 한다.
         assertEquals(1, pullRequests.updated.size + listOf(candidate, behind).count { status(it) == "QUEUED" })
     }
@@ -2144,13 +2237,13 @@ class AutoMergeTest(
         val project: Project = turnOn()
         val task: TaskId = open(project, issue = 1)
         track()
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         assertEquals("UNKNOWN 병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다.", preview(project)[task])
         runNextTask.execute()
         assertEquals("CANDIDATE 리뷰까지 통과했습니다. 바로 병합할 수 있습니다.", preview(project)[task])
         assertEquals(emptyList<String>(), pullRequests.merged)
 
-        jdbcClient.sql("update project_auto_merge set enabled = true, goal_only = true where project_id = ?").param(project.id.value).update()
+        jdbcClient.sql("update project_auto_merge set mode = 'MERGE', goal_only = true where project_id = ?").param(project.id.value).update()
         assertEquals("CANDIDATE 리뷰까지 통과했습니다. 바로 병합할 수 있습니다.", preview(project)[task])
     }
 
@@ -2163,7 +2256,7 @@ class AutoMergeTest(
         answer("무엇을 바꿨다.\nVERDICT: HOLD")
         track()
         runNextTask.execute()
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         jdbcClient.sql("update project_auto_merge set reviewer = null where project_id = ?").param(project.id.value).update()
         assertEquals("HELD 리뷰한 에이전트(merge-reviewer)가 병합 가능하다고 판정하지 않았습니다.", preview(project)[task])
     }
@@ -2195,7 +2288,7 @@ class AutoMergeTest(
         assertEquals(30, reads.get())
         // 규칙을 바꾸면 처음부터 다시 본다.
         save(project)
-        turnOffAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
 
         // 답하지 않는 것이 있어도 나머지는 보여 준다. 읽은 지 가장 오래된 9번부터 읽는다.
         pullRequests.read = { number -> if (number == 9) Thread.sleep(60_000); snapshot(number) }
@@ -2296,12 +2389,12 @@ class AutoMergeTest(
 
     private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
 
-    private fun save(project: Project, reviewer: String = REVIEWER, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
-        saveAutoMerge.execute(viewer, project.id, policy(reviewer, paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
+    private fun save(project: Project, reviewer: String = REVIEWER, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, mode: ReviewMode = ReviewMode.MERGE) {
+        saveAutoMerge.execute(viewer, project.id, policy(reviewer, paths = paths, version = getAutoMerge.execute(viewer, project.id).version).copy(mode = mode))
     }
 
     private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0, scope: MergeScope = MergeScope.SMALL_CHANGES) =
-        AutoMergePolicy(enabled = true, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version, scope = scope)
+        AutoMergePolicy(ReviewMode.MERGE, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version, scope = scope)
 
     private fun submit(project: Project, issue: Int, after: TaskId? = null): TaskId =
         taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, AUTHOR, listOfNotNull(after))).task.id

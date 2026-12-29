@@ -82,42 +82,42 @@ class ProjectApiTest(
     }
 
     @Test
-    @DisplayName("자동 병합의 규칙을 읽고 저장하고 끈다. 그사이 바뀌었으면 409, 틀렸으면 422, 빠졌으면 400이다")
+    @DisplayName("PR을 어디까지 맡을지와 자동 병합의 규칙을 읽고 저장한다. 그사이 바뀌었으면 409, 틀렸으면 422, 빠졌으면 400이다")
     fun savesAutoMerge() {
         val url = "$BASE/${createProject().id.value}/auto-merge"
         val default: JsonNode = read(get(url))
-        assertEquals("0 false MERGE 10 300", listOf("version", "enabled", "mergeMethod", "maxFiles", "maxLines").joinToString(" ") { default[it].asString() })
+        assertEquals("0 OFF MERGE 10 300", listOf("version", "mode", "mergeMethod", "maxFiles", "maxLines").joinToString(" ") { default[it].asString() })
         fun put(changes: String): MockHttpServletResponse =
-            send(HttpMethod.PUT, url, """{"expectedVersion":0,"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"," "]$changes}""")
+            send(HttpMethod.PUT, url, """{"expectedVersion":0,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"," "]$changes}""")
 
-        assertEquals("422 ADE-060", answer(put(""","enabled":true,"reviewer":"nobody"""")))
+        assertEquals("422 ADE-060", answer(put(""","mode":"MERGE","reviewer":"nobody"""")))
         assertEquals("422 ADE-060", answer(put(""","mergeMethod":"REBASE"""")))
         assertEquals("400 ADE-066", answer(send(HttpMethod.PUT, url, "{}")))
-        assertEquals("""{"version":1,"enabled":false,"haltedReason":null,"goalOnly":false,"scope":"DOCUMENTS","reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"],"outside":"OFF","decisionMaker":null}""", put("").contentAsString)
+        assertEquals("""{"version":1,"mode":"OFF","haltedReason":null,"goalOnly":false,"scope":"DOCUMENTS","reviewer":null,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":["docs"],"decisionMaker":null}""", put("").contentAsString)
         assertEquals("409 ADE-056", answer(put("")))
         // 병합할 PR은 적었을 때만 바뀐다.
         listOf(""","goalOnly":true""" to true, "" to true, ""","goalOnly":false""" to false, "" to false).forEachIndexed { index, (changes, expected) ->
-            assertEquals(expected, read(send(HttpMethod.PUT, url, """{"expectedVersion":${index + 1},"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":[]$changes}"""))["goalOnly"].asBoolean())
+            assertEquals(expected, read(send(HttpMethod.PUT, url, """{"expectedVersion":${index + 1},"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":[]$changes}"""))["goalOnly"].asBoolean())
         }
         // 자동 병합 범위도 적었을 때만 바뀐다. 저장한 번호는 5번까지다.
-        fun scope(version: Int, changes: String): MockHttpServletResponse = send(HttpMethod.PUT, url, """{"expectedVersion":$version,"enabled":false,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":[]$changes}""")
+        fun scope(version: Int, changes: String): MockHttpServletResponse = send(HttpMethod.PUT, url, """{"expectedVersion":$version,"mergeMethod":"SQUASH","maxFiles":5,"maxLines":50,"protectedPaths":[]$changes}""")
         assertEquals("422 ADE-060", answer(scope(5, ""","scope":"ALL"""")))
         listOf(""","scope":"SMALL_CHANGES"""" to "SMALL_CHANGES", "" to "SMALL_CHANGES", ""","scope":"DOCUMENTS"""" to "DOCUMENTS").forEachIndexed { index, (changes, expected) -> assertEquals(expected, read(scope(5 + index, changes))["scope"].asString()) }
-        assertEquals("200 9", send(HttpMethod.POST, "$url/off", "").let { "${it.status} ${read(it)["version"].asInt()}" })
 
-        // 밖에서 연 PR을 맡을지는 따로 정하고, version은 그대로다. 리뷰할 에이전트가 비어 있으면 채운다.
-        fun outside(body: String): MockHttpServletResponse = send(HttpMethod.PUT, "$url/outside", body)
+        // 어디까지 맡을지만 바꿀 때는 지금의 version을 몰라도 된다. 리뷰할 에이전트가 비어 있으면 채운다. 규칙을 저장할 때 적지 않으면 그대로다.
+        fun choose(body: String): MockHttpServletResponse = send(HttpMethod.PUT, "$url/mode", body)
         registerAgent.execute(testAgent())
-        assertEquals("200 9 REVIEW merge-reviewer", outside("""{"outside":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["outside"].asString()} ${read(it)["reviewer"].asString()}" })
-        assertEquals("REVIEW", read(get(url))["outside"].asString())
+        assertEquals("200 9 REVIEW merge-reviewer", choose("""{"mode":"REVIEW"}""").let { "${it.status} ${read(it)["version"].asInt()} ${read(it)["mode"].asString()} ${read(it)["reviewer"].asString()}" })
+        assertEquals("REVIEW", read(scope(9, ""))["mode"].asString())
+        assertEquals("REVIEW", read(get(url))["mode"].asString())
         // 병합까지 맡기며 최종 결정권자를 정한다. 적지 않으면 그대로고, 비우면 기본이다.
-        assertEquals(listOf("MERGE lead", "MERGE lead", "MERGE null"), listOf(""","decisionMaker":"@lead"""", "", ""","decisionMaker":""""").map { read(outside("""{"outside":"MERGE"$it}""")).let { body -> "${body["outside"].asString()} ${body["decisionMaker"].let { name -> if (name.isNull) null else name.asString() }}" } })
-        listOf("{}", """{"outside":"ALL"}""", """{"outside":"MERGE","decisionMaker":"a b"}""").forEach { assertEquals("422 ADE-060", answer(outside(it))) }
+        assertEquals(listOf("MERGE lead", "MERGE lead", "MERGE null"), listOf(""","decisionMaker":"@lead"""", "", ""","decisionMaker":""""").map { read(choose("""{"mode":"MERGE"$it}""")).let { body -> "${body["mode"].asString()} ${body["decisionMaker"].let { name -> if (name.isNull) null else name.asString() }}" } })
+        listOf("{}", """{"mode":"ALL"}""", """{"mode":"MERGE","decisionMaker":"a b"}""").forEach { assertEquals("422 ADE-060", answer(choose(it))) }
 
         val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/auto-merge"
-        assertEquals("404 ADE-055", answer(send(HttpMethod.PUT, "$foreign/outside", """{"outside":"REVIEW"}""")))
+        assertEquals("404 ADE-055", answer(send(HttpMethod.PUT, "$foreign/mode", """{"mode":"REVIEW"}""")))
         assertEquals("""{"merged":0,"mergedByServer":0,"passedAfterMerge":0,"failedAfterMerge":0,"unknownAfterMerge":0,"held":[],"recent":[]}""", get("$url/results").contentAsString)
-        listOf(HttpMethod.GET to foreign, HttpMethod.GET to "$foreign/results", HttpMethod.POST to "$foreign/off").forEach { (method, path) -> assertEquals("404 ADE-055", answer(send(method, path, ""))) }
+        listOf(foreign, "$foreign/results").forEach { assertEquals("404 ADE-055", answer(get(it))) }
     }
 
     @Test

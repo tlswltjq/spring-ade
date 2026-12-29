@@ -34,7 +34,7 @@ class GoalReader(
         val policy: AutoMergePolicy = autoMergeReader.readPolicy(project)
         return GoalBoard(
             ongoing.map { toView(project, it) }, ended.take(MAX_ENDED).map { toView(project, it) }, limits,
-            merging = policy.scope.takeIf { policy.enabled }, isHalted = policy.haltedReason != null,
+            merging = policy.scope.takeIf { policy.mode == ReviewMode.MERGE }, isHalted = policy.haltedReason != null,
         )
     }
 
@@ -56,7 +56,7 @@ class GoalReader(
             spentUsd = goalSpending.spentUsd(goal.id),
             questions = goalQuestions.findInquiries(goal.id),
             results = goalRepository.countResults(goal.id),
-            willMerge = autoMergeReader.readPolicy(project).enabled,
+            willMerge = autoMergeReader.readPolicy(project).mode == ReviewMode.MERGE,
             instructions = goalRepository.findInstructions(goal.id),
         )
     }

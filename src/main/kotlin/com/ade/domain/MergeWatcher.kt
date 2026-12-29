@@ -94,11 +94,10 @@ class MergeWatcher(
                 projectRepository.lock(projectId)
                 val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
                 // 사람이 이미 껐으면 그대로 둔다.
-                val mergesOutside: Boolean = policy.outside == OutsideReview.MERGE
-                val reason: String = haltReason(number) + if (mergesOutside) OUTSIDE_HALTED else ""
-                if (policy.enabled || mergesOutside) {
-                    autoMergeRepository.savePolicy(projectId, policy.copy(enabled = false, version = policy.version + 1, haltedReason = reason, outside = if (mergesOutside) OutsideReview.REVIEW else policy.outside), now)
-                    if (mergesOutside) inquiryDesk.withdrawMergeQuestions(projectId)
+                if (policy.mode == ReviewMode.MERGE) {
+                    val reason: String = haltReason(number)
+                    autoMergeRepository.savePolicy(projectId, policy.copy(mode = ReviewMode.REVIEW, version = policy.version + 1, haltedReason = reason), now)
+                    inquiryDesk.withdrawMergeQuestions(projectId)
                     auditRepository.append("AUTO_MERGE_HALTED", reason, now, projectId = projectId)
                 }
                 save(state, AfterMerge.FAILED)
@@ -165,7 +164,7 @@ class MergeWatcher(
     // 화면은 멈춘 이유를 그대로 보여 준다. 무엇을 병합하면 되는지 바로 알게 한다. 그사이 사람이 다시 켰거나 다른 이유로 멈췄으면 그대로 둔다. 잇달아 병합한 것이 함께 실패하면 PR이 여럿이다.
     private fun addRevertToReason(projectId: ProjectId, url: String) {
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
-        val reason: String = policy.haltedReason?.takeIf { HALTED in it } ?: return
+        val reason: String = policy.haltedReason?.takeIf { BROKEN in it } ?: return
         val added: String = reason + (if (REVERTS in reason) ", " else REVERTS) + "#${url.substringAfterLast('/')}"
         if (added.length <= MAX_REASON_LENGTH) autoMergeRepository.savePolicy(projectId, policy.copy(haltedReason = added), Instant.now(clock))
     }
@@ -174,8 +173,8 @@ class MergeWatcher(
 
     companion object {
         private const val BATCH = 50
-        private const val HALTED = "병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요."
-        private const val OUTSIDE_HALTED = " 외부 PR은 판정만 진행합니다. 다시 병합하게 하려면 '외부 PR'에서 '판정하고 병합'을 선택해 주세요."
+        private const val BROKEN = "병합 후 기준 브랜치의 CI가 실패했습니다."
+        private const val HALTED = "$BROKEN 지금은 PR을 판정만 합니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요."
         private const val REVERTS = " 롤백 PR: "
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)

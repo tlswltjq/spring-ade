@@ -47,9 +47,19 @@ class PullRequestWriter {
 
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
 
-    // 서버가 병합하지 않고 사람에게 넘기는 댓글. detail은 리뷰한 agent가 쓴 글이다.
-    fun mergeHeld(reason: String, detail: String?): String =
-        "자동 병합하지 않았습니다. 직접 확인해 주세요.\n\n- 이유: $reason" + detail?.let { "\n\n${quote(it)}" }.orEmpty()
+    // ADE가 연 PR을 병합하지 않고 사람에게 넘기는 댓글. 리뷰했으면 판정을 맨 앞에, 리뷰한 글(report)을 맨 뒤에 적는다.
+    fun mergeHeld(reason: String, review: TaskFix?, report: String? = review?.report): String = listOfNotNull(
+        "${verdictOf(review)} 직접 확인해 주세요.",
+        listOfNotNull(review?.grade?.let { "변경 등급: ${it.description}" }, "이유: $reason").joinToString("\n") { "- $it" },
+        report?.let { quote(it) },
+    ).joinToString("\n\n")
+
+    private fun verdictOf(review: TaskFix?): String = when {
+        review == null || review.isReviewUnfinished -> "자동 병합하지 않았습니다."
+        review.isReviewPassed -> "**판정: 병합 가능.**"
+        review.result == FixResult.RETURNED -> "**판정: 수정 필요.**"
+        else -> "**판정: 담당자 확인 필요.**"
+    }
 
     // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
     fun openFindings(review: TaskFix, isFixed: Boolean): String =
@@ -101,7 +111,7 @@ class PullRequestWriter {
             "### 확인이 필요한 사항\n\n" +
             "- #$number 때문에 CI가 실패했다면 이 PR을 병합해 주세요. ADE는 롤백 PR을 자동 병합하지 않습니다.\n" +
             "- 일시적인 실패라면 CI를 다시 실행하고 이 PR을 닫아 주세요.\n" +
-            "- 처리가 끝나면 ADE의 프로젝트 화면에서 자동 병합을 다시 켜 주세요."
+            "- 처리가 끝나면 ADE의 프로젝트 화면에서 '판정하고 병합'을 다시 선택해 주세요."
 
     // 이슈의 댓글로 맡긴 일에 답하는 댓글.
     fun taskAccepted(task: Task, priors: List<PriorTask>, followers: List<Task>, diskShort: Boolean): String {

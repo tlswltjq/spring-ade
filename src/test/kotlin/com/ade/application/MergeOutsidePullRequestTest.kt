@@ -15,17 +15,22 @@ import com.ade.domain.InquiryWithdrawnException
 import com.ade.domain.MergeResult
 import com.ade.domain.MergeScope
 import com.ade.domain.OpenPullRequest
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.RetryingTransaction
+import com.ade.domain.ReviewMode
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.TaskRepository
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -36,11 +41,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.Instant
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
 
 // 밖에서 연 PR을 병합까지 맡았을 때. 판정만 하는 일은 OutsidePullRequestTest가, 최종 결정권자의 답은 OutsideDecisionTest가 본다.
 class MergeOutsidePullRequestTest(
@@ -280,7 +280,7 @@ class MergeOutsidePullRequestTest(
     @Test
     @DisplayName("판정만 하면 승인 없이 병합하는 PR이 없으므로, 범위를 벗어났다고 적지 않는다")
     fun keepsVerdictWithoutScope() {
-        val project: Project = turnOn(OutsideReview.REVIEW)
+        val project: Project = turnOn(ReviewMode.REVIEW)
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.DOCUMENTS))
         open(12)
         track(3)
@@ -614,14 +614,14 @@ class MergeOutsidePullRequestTest(
         retryingTransaction.execute {
             assertTrue(inquiryDesk.isStillOpen(asked))
             // 설정을 바꾸는 쪽이 프로젝트를 잠그고 이 승인 요청을 기다리게 한다.
-            choosing = choosing ?: CompletableFuture.runAsync { chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW) }
+            choosing = choosing ?: CompletableFuture.runAsync { chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW) }
             Thread.sleep(500)
             // MySQL은 바꾼 것이 적은 쪽을 중단한다.
             repeat(20) { projectAuditRepository.append("TEST", "test", Instant.now()) }
             inquiryDesk.withdraw(InquirySubject.OfTask(task))
         }
         checkNotNull(choosing).get(30, TimeUnit.SECONDS)
-        assertEquals(OutsideReview.REVIEW, getAutoMerge.execute(viewer, project.id).outside)
+        assertEquals(ReviewMode.REVIEW, getAutoMerge.execute(viewer, project.id).mode)
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
     }
 
@@ -672,8 +672,8 @@ class MergeOutsidePullRequestTest(
         merged(12)
 
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false REVIEW", "${policy.enabled} ${policy.outside}")
-        assertTrue("외부 PR은 판정만 진행합니다. 다시 병합하게 하려면" in policy.haltedReason.orEmpty(), policy.haltedReason)
+        assertEquals(ReviewMode.REVIEW, policy.mode)
+        assertTrue("지금은 PR을 판정만 합니다." in policy.haltedReason.orEmpty(), policy.haltedReason)
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
         assertFalse("병합 승인자" in pullRequests.bodies.single(), pullRequests.bodies.single())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
@@ -683,10 +683,36 @@ class MergeOutsidePullRequestTest(
         track()
         assertEquals("HELD 담당자의 확인이 필요하다고 판정했습니다.", state(other))
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
         assertNull(getAutoMerge.execute(viewer, project.id).haltedReason)
         track()
         assertEquals(listOf("WITHDRAWN", "OPEN"), rows("select status from inquiry order by id"))
+    }
+
+    @Test
+    @DisplayName("목표의 PR만 병합하도록 바꾸면 외부 PR은 판정만 한다. 병합할지 물은 것은 취소하고, 판정을 댓글로 단다. 모든 PR을 병합하도록 되돌리면 다시 묻는다")
+    fun judgesOnlyWithGoalOnly() {
+        val project: Project = turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track(3)
+        sendReplies.execute()
+        val asked: InquiryId = question()
+
+        fun chooseGoalOnly(goalOnly: Boolean) = saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(goalOnly = goalOnly))
+        chooseGoalOnly(true)
+        assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+        post("/ade ${asked.label} 1")
+        track(3)
+        sendReplies.execute()
+        assertEquals("HELD", state(task).substringBefore(' '))
+        assertTrue(comments.written.any { "판정: 담당자 확인 필요" in it }, comments.written.toString())
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+
+        chooseGoalOnly(false)
+        track(3)
+        assertEquals(listOf("WITHDRAWN", "OPEN"), rows("select status from inquiry order by id"))
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
     @Test
@@ -696,23 +722,23 @@ class MergeOutsidePullRequestTest(
         hold()
         val task: TaskId = open(12)
         track()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "@lead-dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "@lead-dev")
         track()
         assertEquals(listOf("$me WITHDRAWN", "lead-dev OPEN"), rows("select concat(decider, ' ', status) from inquiry order by id"))
         // 고르지 않고 저장하면 그대로다.
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         assertEquals("lead-dev", getAutoMerge.execute(viewer, project.id).decisionMaker)
         assertEquals(0, rows("select id from inquiry where status = 'OPEN'").size)
         track()
         assertEquals("HELD 담당자의 확인이 필요하다고 판정했습니다.", state(task))
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "")
         track()
         assertEquals("$me OPEN", rows("select concat(decider, ' ', status) from inquiry order by id desc limit 1").single())
         change(12) { it.copy(state = PullRequestState.CLOSED) }
         track()
         assertEquals(0, rows("select id from inquiry where status = 'OPEN'").size)
-        listOf("a b", "-x", "octo/team").forEach { assertThrows<SettingsRejectedException> { chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, it) } }
+        listOf("a b", "-x", "octo/team").forEach { assertThrows<SettingsRejectedException> { chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, it) } }
     }
 
     @Test
@@ -728,11 +754,11 @@ class MergeOutsidePullRequestTest(
     @Test
     @DisplayName("판정만 하던 PR도 병합까지 맡기면 바로 이어서 병합한다. 다시 리뷰하지 않는다")
     fun mergesAfterTurningOn() {
-        val project: Project = turnOn(OutsideReview.REVIEW)
+        val project: Project = turnOn(ReviewMode.REVIEW)
         val task: TaskId = open(12)
         track(3)
         assertEquals("HELD", state(task).substringBefore(' '))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
         track(2)
         assertEquals("MERGED null", state(task))
         assertEquals(1, agentRunner.ran.size)
@@ -744,7 +770,7 @@ class MergeOutsidePullRequestTest(
         val project: Project = turnOn()
         val task: TaskId = open(12)
         track(0)
-        pullRequests.behind = { chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW); 0 }
+        pullRequests.behind = { chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW); 0 }
         trackPullRequests.execute()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         track()
@@ -924,7 +950,7 @@ class MergeOutsidePullRequestTest(
         turnOn()
         open(12)
         pullRequests.merge = {
-            jdbcClient.sql("update project_auto_merge set outside = 'OFF'").update()
+            jdbcClient.sql("update project_auto_merge set mode = 'OFF'").update()
             MergeResult.Refused("At least 1 approving review is required")
         }
         track(2)

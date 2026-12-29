@@ -11,13 +11,13 @@ import com.ade.TestProjects
 import com.ade.domain.CiStatus
 import com.ade.domain.Goal
 import com.ade.domain.GoalAdvancer
+import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalEndedException
 import com.ade.domain.GoalGate
 import com.ade.domain.GoalHold
 import com.ade.domain.GoalInstructionLimitException
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
-import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalQuestions
@@ -96,7 +96,7 @@ class ReviseGoalTest(
         pullRequests.reset()
         listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
         project = testProjects.create(viewer)
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         goal = begin("로그인에 실패하면 이유를 보여 준다")
         stepUntilWaiting()
     }

@@ -25,8 +25,8 @@ import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.Reply
-import com.ade.domain.Task
 import com.ade.domain.TargetRepository
+import com.ade.domain.Task
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskSubmitter
@@ -110,7 +110,7 @@ class StartGoalOnCommentTest(
     @Test
     @DisplayName("그 이슈가 목표의 이슈가 된다. 지시는 지금의 제목과 본문, 직접 쓴 댓글, 덧붙인 말이고, 같은 댓글로 둘을 시작하지 않는다")
     fun starts() {
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         issues.issue = {
             issue(
                 it, title = "로그인 실패의 이유를 보여 준다", body = "틀린 비밀번호면 이유를 적는다.\n<!-- 보이지 않는 글 -->",

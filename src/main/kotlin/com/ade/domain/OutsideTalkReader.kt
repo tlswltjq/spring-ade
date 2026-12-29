@@ -20,7 +20,7 @@ class OutsideTalkReader(
         val posted: List<Remark> = pullRequestComments.findAll(repository, number)
         val inquiries: List<Inquiry> = inquiryRepository.findAll(repository, number)
         // 판정만 하면 결정권자를 부르지 않는다. 운영자의 말만 따른다.
-        val decider: String? = if (policy.outside == OutsideReview.MERGE) decisionMakers.find(projectId, repository, policy) else null
+        val decider: String? = if (mode == ReviewMode.MERGE) decisionMakers.find(projectId, repository, policy) else null
         fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }

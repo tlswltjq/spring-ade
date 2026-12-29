@@ -20,12 +20,12 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeScope
 import com.ade.domain.Mergeability
 import com.ade.domain.OpenPullRequest
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
@@ -56,9 +56,8 @@ import org.springframework.jdbc.core.simple.JdbcClient
 class OutsidePullRequestTest(
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val registerAgent: RegisterAgent,
-    @param:Autowired private val chooseOutsideReview: ChooseOutsideReview,
+    @param:Autowired private val chooseReviewMode: ChooseReviewMode,
     @param:Autowired private val saveAutoMerge: SaveAutoMerge,
-    @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
     @param:Autowired private val getAutoMerge: GetAutoMerge,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val getInbox: GetInbox,
@@ -305,7 +304,7 @@ class OutsidePullRequestTest(
         track(2)
         assertEquals(emptyList<String>(), rows("select id from task"))
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         pullRequests.listed = listOf(listed(13, isFromSameRepository = false), listed(14, isDraft = true), listed(15, headBranch = "ade/task-1"), listed(16, headBranch = "ade/revert-3"))
         track(2)
         assertEquals(emptyList<String>(), rows("select id from task"))
@@ -448,26 +447,24 @@ class OutsidePullRequestTest(
     }
 
     @Test
-    @DisplayName("맡지 않기로 하면 붙인 PR도 더 보지 않는다. 자동 병합을 끄고 켜는 것과는 따로다")
-    fun choosesSeparately() {
+    @DisplayName("처음 맡길 때 리뷰할 에이전트를 만들어 채운다. 맡지 않기로 하면 붙인 PR도 더 보지 않는다")
+    fun choosesMode() {
         val project: Project = testProjects.create(viewer)
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         val chosen = getAutoMerge.execute(viewer, project.id)
-        assertEquals("false 0 REVIEW", "${chosen.enabled} ${chosen.version} ${chosen.outside}")
+        assertEquals("1 REVIEW", "${chosen.version} ${chosen.mode}")
         assertNotNull(chosen.reviewer)
 
-        // 고르지 않은 에이전트로 되돌려도 밖에서 연 PR을 볼 에이전트는 남는다.
-        saveAutoMerge.execute(viewer, project.id, chosen.copy(enabled = true, reviewer = REVIEWER))
-        turnOffAutoMerge.execute(viewer, project.id)
-        val saved = saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(reviewer = null, outside = OutsideReview.OFF))
-        assertEquals(OutsideReview.REVIEW, saved.outside)
+        // 고르지 않은 에이전트로 되돌려도 PR을 볼 에이전트는 남는다.
+        val saved = saveAutoMerge.execute(viewer, project.id, chosen.copy(reviewer = null))
+        assertEquals("2 REVIEW", "${saved.version} ${saved.mode}")
         assertNotNull(saved.reviewer)
         assertThrows<ProjectChangedException> { saveAutoMerge.execute(viewer, project.id, chosen) }
 
         open(12)
         val task: TaskId = review()
         track()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         push(12, 2)
         track(3)
         assertNull(getTask.execute(task, viewer).autoMerge)
@@ -483,25 +480,25 @@ class OutsidePullRequestTest(
         track()
         val task = TaskId(rows("select id from task").single())
         assertEquals("QUEUED", state(task).substringBefore(' '))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         // 그만두기 전에 worker가 먼저 꺼내도 에이전트를 실행하지 않는다.
         runNextTask.execute()
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
         assertEquals(listOf("MERGE_REVIEW DROPPED"), fixes(task))
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         track()
         assertEquals("QUEUED", state(task).substringBefore(' '))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         trackPullRequests.execute()
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
         assertEquals(emptyList<String>(), agentRunner.ran.toList())
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         track()
         runNextTask.execute()
         assertEquals(listOf("MERGE_REVIEW DROPPED", "MERGE_REVIEW DROPPED", "MERGE_REVIEW APPROVED"), fixes(task))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         change(12) { it.copy(state = PullRequestState.MERGED) }
         track()
         assertEquals(PullRequestState.MERGED, getTask.execute(task, viewer).pullRequest?.state)
@@ -540,11 +537,11 @@ class OutsidePullRequestTest(
         pulls[12] = pulls.getValue(12).copy(baseBranch = "trunk")
         track()
         assertEquals("QUEUED", state(task).substringBefore(' '))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         track()
         assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW DROPPED"), fixes(task))
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         track()
         assertEquals("QUEUED", state(task).substringBefore(' '))
     }
@@ -765,11 +762,11 @@ class OutsidePullRequestTest(
         jdbcClient.sql("update auto_merge set head_commit = ?, notified = null").param(commit(12, 1)).update()
         jdbcClient.sql("insert into restoration (restored_at) values (utc_timestamp(6))").update()
         recoverInterruptedTasks.execute()
-        assertEquals(OutsideReview.OFF, getAutoMerge.execute(viewer, project.id).outside)
+        assertEquals(ReviewMode.OFF, getAutoMerge.execute(viewer, project.id).mode)
         track(2)
         assertEquals(2, agentRunner.ran.size)
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         change(12) { it.copy(head = commit(12, 1)) }
         track(3)
         assertEquals("PR_OPENED HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
@@ -788,7 +785,7 @@ class OutsidePullRequestTest(
 
     private fun turnOn(): Project = testProjects.create(viewer).also {
         saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER, scope = MergeScope.SMALL_CHANGES))
-        chooseOutsideReview.execute(viewer, it.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, it.id, ReviewMode.REVIEW)
     }
 
     private fun open(number: Int, pull: Pull = Pull(commit(number, 1))) {

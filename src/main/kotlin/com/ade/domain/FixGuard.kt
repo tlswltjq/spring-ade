@@ -14,7 +14,7 @@ class FixGuard(
 ) {
     // 끝났으면 FixDroppedException이다. 밖에서 연 PR이면 그사이 맡지 않기로 했을 때도 그렇다.
     fun requireOpen(task: Task) {
-        if (task.kind == TaskKind.REVIEW && task.projectId?.let { autoMergeRepository.findPolicy(it).outside } == OutsideReview.OFF) throw FixDroppedException("외부 PR을 맡지 않도록 설정이 변경되어 리뷰하지 않았습니다.")
+        if (task.kind == TaskKind.REVIEW && task.projectId?.let { autoMergeRepository.findPolicy(it).mode } == ReviewMode.OFF) throw FixDroppedException("PR을 리뷰하지 않도록 설정이 변경되어 리뷰하지 않았습니다.")
         val number: Int = checkNotNull(pullRequestReader.find(task.id)) { "PR이 없는 작업입니다: ${task.id.value}" }.number
         if (pullRequests.read(task.repository, number).state != PullRequestState.OPEN) throw FixDroppedException("PR이 이미 병합되거나 닫혀 수정하지 않았습니다.")
     }

@@ -183,7 +183,7 @@ class TaskEvidencePageTest(
 
         // 한 번 더 할 것이면 아직 넘긴 것이 아니다.
         jdbcClient.sql("update auto_merge set status = 'WAITING', reason = '잠시 뒤 한 번 더 리뷰합니다.'").update()
-        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 완료하지 못했습니다. 리뷰할 에이전트: reviewer 자동 병합: 잠시 뒤 한 번 더 리뷰합니다."), row("review"))
+        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 완료하지 못했습니다. 리뷰할 에이전트: reviewer 리뷰와 병합: 잠시 뒤 한 번 더 리뷰합니다."), row("review"))
         jdbcClient.sql("delete from auto_merge").update()
         assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 완료하지 못했습니다. 리뷰할 에이전트: reviewer 리뷰한 글"), row("review"))
     }
@@ -354,7 +354,7 @@ class TaskEvidencePageTest(
 
     private fun autoMerge(status: String, reason: String? = null, after: String? = null, revert: String? = null) {
         val project: Project = projects.create(projects.viewer(), name = "octo/sample-$status".lowercase())
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))").param(project.id.value).update()
         jdbcClient.sql("update task set project_id = ?").param(project.id.value).update()
         jdbcClient.sql(
             "insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at, merge_commit, after_status, revert_url) values ('tsk_1', :status, 'c1', utc_timestamp(6), :reason, 1, utc_timestamp(6), if(:after is null, null, 'm1'), :after, :revert)",
