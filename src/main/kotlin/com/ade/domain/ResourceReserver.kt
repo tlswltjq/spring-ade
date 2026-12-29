@@ -36,6 +36,21 @@ class ResourceReserver(
         }
         return null
     }
+
+    // 작업과 함께 실행할 짧은 일(이슈 분류)에 예약한다. 동시에 실행하는 수의 제한을 받지 않지만, 사용 한도와 예산은 똑같이 지킨다. 지금 쓸 수 없으면 그 이유를 돌려준다.
+    // 자원의 설정이 바뀌어 맞지 않으면 AgentRejectedException이다. 트랜잭션은 reserve와 같게 쓴다.
+    fun reserveAside(agent: RegisteredAgent): AsideReservation {
+        val resource: AgentResource = agentResources.findFor(agent.profile)
+        resourceRepository.lock(resource.name)
+        val obstacle: UnavailableResource? = resourceReader.read(resource).findObstacle(agent.profile, Instant.now(clock))?.takeUnless { it.reason == UnavailableReason.CONCURRENCY }
+        return if (obstacle != null) AsideReservation.Unavailable(obstacle) else AsideReservation.Reserved(AgentAssignment(agent, Reservation(resource, resource.reservationFor(agent.profile), reason = null)))
+    }
+}
+
+sealed interface AsideReservation {
+    class Reserved(val assignment: AgentAssignment) : AsideReservation
+
+    class Unavailable(val obstacle: UnavailableResource) : AsideReservation
 }
 
 class Reservation(

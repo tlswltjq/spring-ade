@@ -6,6 +6,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.AgentRuntime
+import com.ade.domain.AgentUsage
 import com.ade.domain.BaseComparison
 import com.ade.domain.BaseMerges
 import com.ade.domain.CancelSignal
@@ -26,6 +27,7 @@ import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
+import com.ade.domain.IssueClassifier
 import com.ade.domain.IssueComments
 import com.ade.domain.IssueReader
 import com.ade.domain.Limited
@@ -37,6 +39,7 @@ import com.ade.domain.Mergeability
 import com.ade.domain.ModelConversation
 import com.ade.domain.ModelConversations
 import com.ade.domain.ModelReply
+import com.ade.domain.ModelUsage
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.PostedComment
 import com.ade.domain.PullRequestComments
@@ -55,9 +58,11 @@ import com.ade.domain.Task
 import com.ade.domain.TaskFix
 import com.ade.domain.TaskId
 import com.ade.domain.ToolResult
+import com.ade.domain.TriageJob
 import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceManager
 import com.ade.domain.pathProblem
+import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -108,6 +113,10 @@ class FakeWorkerConfiguration {
     @Bean
     @Primary
     fun fakeIssueTracker(): FakeIssueTracker = FakeIssueTracker()
+
+    @Bean
+    @Primary
+    fun fakeIssueClassifier(): FakeIssueClassifier = FakeIssueClassifier()
 
     @Bean
     @Primary
@@ -162,6 +171,31 @@ class FakeAgentRunner : AgentRunner {
 
     override fun run(job: AgentJob): AgentResult {
         ran += job.attempt.taskId.value
+        return behavior(job)
+    }
+}
+
+class FakeIssueClassifier : IssueClassifier {
+    val jobs: MutableList<TriageJob> = CopyOnWriteArrayList()
+
+    @Volatile
+    lateinit var behavior: (TriageJob) -> AgentResult
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        jobs.clear()
+        answer("""{"kind": "BUG", "grade": "T1", "decision": "WORK", "reason": "저장 버튼을 누르면 오류가 납니다."}""")
+    }
+
+    fun answer(response: String) {
+        behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = response, usage = AgentUsage(listOf(ModelUsage("sonnet", 10, 20, 0, 0, BigDecimal("0.02"))), complete = true)) }
+    }
+
+    override fun classify(job: TriageJob): AgentResult {
+        jobs += job
         return behavior(job)
     }
 }

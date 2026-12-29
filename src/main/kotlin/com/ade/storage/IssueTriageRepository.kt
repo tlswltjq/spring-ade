@@ -1,20 +1,23 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAssignment
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueTriage
 import com.ade.domain.MergeGrade
+import com.ade.domain.OpenIssue
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.TriageDecision
 import com.ade.domain.TriageId
 import com.ade.domain.TriageResult
+import com.ade.domain.TriageSpending
 import com.ade.domain.TriageStatus
 import java.sql.ResultSet
 import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
-// Data Access 레이어. 이슈마다의 분류를 저장한다. table issue_triage를 읽는다.
+// Data Access 레이어. 이슈마다의 분류를 저장한다. table issue_triage를 읽고 쓴다.
 @Repository
 class IssueTriageRepository(
     private val jdbcClient: JdbcClient,
@@ -23,9 +26,112 @@ class IssueTriageRepository(
     fun findRecent(projectId: ProjectId, limit: Int): List<IssueTriage> =
         jdbcClient.sql("select * from issue_triage where project_id = ? order by issue_number desc limit ?").params(projectId.value, limit).query { row, _ -> toTriage(row) }.list()
 
-    // since부터 분류를 시작한 이슈의 수. 분류하는 중인 것과 실패한 것도 센다.
-    fun countStartedSince(projectId: ProjectId, since: Instant): Int =
-        jdbcClient.sql("select count(*) from issue_triage where project_id = ? and started_at >= ?").params(projectId.value, since.toDateTime()).query(Int::class.java).single()
+    // since부터 분류를 시작한 이슈의 수. 분류하는 중인 것과 실패한 것도 센다. onlyOutside면 저장소에 권한이 없는 사람이 등록한 것만 센다.
+    fun countStartedSince(projectId: ProjectId, since: Instant, onlyOutside: Boolean = false): Int =
+        jdbcClient.sql("select count(*) from issue_triage where project_id = ? and started_at >= ?${if (onlyOutside) " and not trusted" else ""}").params(projectId.value, since.toDateTime()).query(Int::class.java).single()
+
+    // 이미 접수한 이슈의 번호.
+    fun findKnown(projectId: ProjectId, numbers: Collection<Int>): Set<Int> =
+        if (numbers.isEmpty()) emptySet()
+        else jdbcClient.sql("select issue_number from issue_triage where project_id = :project and issue_number in (:numbers)").param("project", projectId.value).param("numbers", numbers).query { row, _ -> row.getInt(1) }.set()
+
+    // 이미 접수했으면 그대로 둔다.
+    fun appendIfAbsent(projectId: ProjectId, repository: String, issue: OpenIssue, now: Instant) {
+        jdbcClient.sql(
+            """
+            insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, attempts, created_at) values (?, ?, ?, ?, ?, ?, 'WAITING', 0, ?)
+            on duplicate key update id = issue_triage.id
+            """,
+        ).params(TriageId.next().value, projectId.value, repository, issue.number, issue.author.login.take(100), issue.author.trusted, now.toDateTime()).update()
+    }
+
+    // 이슈 자동 처리를 껐다. 아직 모델을 호출한 적이 없는 것만 지운다. 호출한 것에는 쓴 금액이 적혀 있다.
+    fun deleteUntried(projectId: ProjectId) {
+        jdbcClient.sql("delete from issue_triage where project_id = ? and status = 'WAITING' and charged_usd is null and attempts = 0").param(projectId.value).update()
+    }
+
+    // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다.
+    fun findDueProjects(now: Instant): List<ProjectId> = jdbcClient.sql(
+        """
+        select t.project_id from issue_triage t join project_issue_flow f on f.project_id = t.project_id
+         where t.status = 'WAITING' and (t.next_attempt_at is null or t.next_attempt_at <= ?) and f.mode <> 'OFF'
+         group by t.project_id order by min(t.created_at), t.project_id
+        """,
+    ).param(now.toDateTime()).query { row, _ -> ProjectId(row.getString(1)) }.list()
+
+    // 그 프로젝트에서 지금 분류할 수 있는 이슈. 이미 시작했던 것, 저장소에 권한이 있는 사람이 등록한 것, 먼저 등록한 것의 순서다.
+    // startedSince부터 시작했던 것은 하루 상한에 이미 들어 있어 늘 찾는다. 새로 시작하는 것은 상한이 남은 쪽만 찾는다.
+    fun findNext(projectId: ProjectId, now: Instant, startedSince: Instant, allowsTrusted: Boolean, allowsOutside: Boolean): IssueTriage? = jdbcClient.sql(
+        """
+        select * from issue_triage where project_id = :project and status = 'WAITING' and (next_attempt_at is null or next_attempt_at <= :now)
+           and (started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
+         order by coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
+        """,
+    ).param("project", projectId.value).param("now", now.toDateTime()).param("startedSince", startedSince.toDateTime()).param("allowsTrusted", allowsTrusted).param("allowsOutside", allowsOutside)
+        .query { row, _ -> toTriage(row) }.optional().orElse(null)
+
+    // 아직 기다리는 것이면 잠그고 true를 돌려준다.
+    fun lockWaiting(id: TriageId): Boolean = jdbcClient.sql("select id from issue_triage where id = ? and status = 'WAITING' for update").param(id.value).query(String::class.java).optional().isPresent
+
+    fun start(id: TriageId, assignment: AgentAssignment, now: Instant) {
+        jdbcClient.sql("update issue_triage set status = 'RUNNING', attempts = attempts + 1, next_attempt_at = null, model = ?, resource_name = ?, reserved_usd = ?, started_at = ?, finished_at = null where id = ?")
+            .params(listOf(assignment.agent.profile.model, assignment.reservation.resource.name, assignment.reservation.usd, now.toDateTime(), id.value)).update()
+    }
+
+    // 분류를 마쳤다. 쓴 비용은 앞의 실행에 더한다.
+    fun complete(id: TriageId, result: TriageResult, spending: TriageSpending, now: Instant) = end(
+        id, spending, now, "status = 'DONE', kind = :kind, grade = :grade, decision = :decision, reason = :reason, duplicate_of = :duplicateOf, failure_reason = null",
+        mapOf("kind" to result.kind.name, "grade" to result.grade.name, "decision" to result.decision.name, "reason" to result.reason, "duplicateOf" to result.duplicateOf),
+    )
+
+    // 분류하지 못했고 다시 하지 않는다.
+    fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', failure_reason = :reason", mapOf("reason" to reason))
+
+    // 분류할 필요가 없어졌다. 하루 상한에 넣지 않는다.
+    fun skip(id: TriageId, reason: String, now: Instant) =
+        end(id, TriageSpending.NONE, now, "status = 'SKIPPED', failure_reason = :reason, started_at = null", mapOf("reason" to reason))
+
+    // 나중에 다시 한다. counts가 false면 모델을 호출한 횟수에서 이번 것을 뺀다.
+    fun postpone(id: TriageId, reason: String, until: Instant, counts: Boolean, spending: TriageSpending, now: Instant) = end(
+        id, spending, now, "status = 'WAITING', failure_reason = :reason, next_attempt_at = :until, attempts = attempts - :uncounted",
+        mapOf("reason" to reason, "until" to until.toDateTime(), "uncounted" to if (counts) 0 else 1),
+    )
+
+    // 추정 비용과 예산에서 뺄 금액은 앞의 것에 더한다. 모르면 그대로 둔다.
+    private fun end(id: TriageId, spending: TriageSpending, now: Instant, change: String, values: Map<String, Any?>) {
+        jdbcClient.sql(
+            """
+            update issue_triage set $change, finished_at = :now, reserved_usd = null,
+                estimated_cost_usd = coalesce(estimated_cost_usd + :estimated, :estimated, estimated_cost_usd), charged_usd = coalesce(charged_usd + :charged, :charged, charged_usd)
+             where id = :id and status = 'RUNNING'
+            """,
+        ).params(values).param("now", now.toDateTime()).param("estimated", spending.estimatedUsd).param("charged", spending.chargedUsd).param("id", id.value).update()
+    }
+
+    // 자원을 지금 쓸 수 없다. 기다리는 것을 모두 그때까지 미룬다.
+    fun postponeAll(reason: String, until: Instant) {
+        jdbcClient.sql("update issue_triage set failure_reason = :reason, next_attempt_at = :until where status = 'WAITING' and (next_attempt_at is null or next_attempt_at < :until)")
+            .param("reason", reason).param("until", until.toDateTime()).update()
+    }
+
+    // 서버가 끝을 저장하지 못한 채 멈춘 것. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 센다. 한 thread만 분류하므로, 그 thread가 새로 시작하기 전에 부르면 RUNNING은 모두 끊긴 것이다.
+    // 분류하다가 서버가 죽는 이슈가 있어도 곧바로 되풀이하지 않게 until까지 기다린다.
+    fun releaseInterrupted(reason: String, until: Instant, now: Instant): Int =
+        jdbcClient.sql(
+            """
+            update issue_triage set status = 'WAITING', failure_reason = ?, next_attempt_at = ?, finished_at = ?, charged_usd = if(reserved_usd is null, charged_usd, coalesce(charged_usd, 0) + reserved_usd), reserved_usd = null
+             where status = 'RUNNING'
+            """,
+        ).params(reason, until.toDateTime(), now.toDateTime()).update()
+
+    // 분류는 끝났지만 아직 GitHub에 라벨을 붙이지 않은 것.
+    fun findUnlabeled(): List<IssueTriage> = jdbcClient.sql("select * from issue_triage where status in ('DONE', 'FAILED') and labeled_at is null order by finished_at limit 100").query { row, _ -> toTriage(row) }.list()
+
+    fun markLabeled(id: TriageId, now: Instant) {
+        jdbcClient.sql("update issue_triage set labeled_at = ? where id = ?").params(now.toDateTime(), id.value).update()
+    }
+
+    fun find(id: TriageId): IssueTriage? = jdbcClient.sql("select * from issue_triage where id = ?").param(id.value).query { row, _ -> toTriage(row) }.optional().orElse(null)
 
     private fun toTriage(row: ResultSet): IssueTriage {
         val status: TriageStatus = TriageStatus.valueOf(row.getString("status"))

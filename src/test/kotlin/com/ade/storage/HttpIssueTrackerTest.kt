@@ -111,6 +111,27 @@ class HttpIssueTrackerTest {
     }
 
     @Test
+    @DisplayName("이슈 하나를 읽는다. 닫혔거나 PR이거나 없으면 null이다")
+    fun findsOne() {
+        responses["GET /issues/1"] = 200 to issue(1, labels = """["bug"]""")
+        responses["GET /issues/2"] = 200 to issue(2, state = "closed")
+        responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
+        responses["GET /issues/4"] = 410 to "{}"
+
+        assertEquals(setOf("bug"), tracker.find(SAMPLE, 1)?.labels)
+        assertEquals(listOf(null, null, null, null), (2..5).map { tracker.find(SAMPLE, it) })
+    }
+
+    @Test
+    @DisplayName("README를 읽는다. 없으면 null이다")
+    fun findsReadme() {
+        assertNull(tracker.findReadme(SAMPLE))
+
+        responses["GET /readme"] = 200 to "# 샘플\n설명"
+        assertEquals("# 샘플\n설명", tracker.findReadme(SAMPLE))
+    }
+
+    @Test
     @DisplayName("저장소에 없는 라벨은 색과 설명을 정해 만든 뒤 붙인다. 한 번 확인한 라벨은 다시 확인하지 않는다")
     fun addsLabels() {
         responses["GET /labels/bug"] = 200 to "{}"
@@ -303,8 +324,9 @@ class HttpIssueTrackerTest {
         association: String = "OWNER",
         labels: String = "[]",
         assignees: String = "[]",
+        state: String = "open",
         extra: String = "",
-    ): String = """{"number":$number,"title":"제목 $number","user":$user,"author_association":"$association","labels":$labels,"assignees":$assignees,"created_at":"2026-12-24T00:00:00Z"$extra}"""
+    ): String = """{"number":$number,"title":"제목 $number","state":"$state","user":$user,"author_association":"$association","labels":$labels,"assignees":$assignees,"created_at":"2026-12-24T00:00:00Z"$extra}"""
 
     companion object {
         private const val APP_ID = 4242L

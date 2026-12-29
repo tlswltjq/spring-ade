@@ -25,6 +25,12 @@ interface AgentLauncher {
     fun startCheck(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>): RunningAgent = start(owner, workspace, runtime, command)
 }
 
+// 저장소도 받아 둔 라이브러리도 연결하지 않고 명령을 띄운다. 파일이 필요 없는 일(이슈 분류)에 쓴다.
+interface BareLauncher {
+    // 작업의 container와 수를 따로 세지 않아, 작업이 모두 돌고 있어도 띄울 수 있다. 예외를 던졌으면 명령을 띄우지 않은 것이다.
+    fun startBare(owner: ContainerOwner, image: String, command: List<String>, environment: Map<String, String>): RunningAgent
+}
+
 // 돌고 있는 명령 하나. 다 쓰면 닫는다. 닫으면 멈추지 않은 명령도 끝낸다.
 interface RunningAgent : AutoCloseable {
     // 실제로 띄운 image. 이름과 id다.

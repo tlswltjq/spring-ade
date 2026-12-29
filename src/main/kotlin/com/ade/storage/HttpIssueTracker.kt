@@ -14,8 +14,10 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.core.ParameterizedTypeReference
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
+import org.springframework.util.StreamUtils
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 
@@ -41,6 +43,27 @@ class HttpIssueTracker(
         } while (page.size == PAGE_SIZE && found.size < IssueTracker.MAX_ISSUES)
         // 읽는 사이에 새 이슈가 등록되면 앞에서 읽은 것이 다음 쪽에 또 나온다.
         toOpenIssues(repository, found.filter { it.pullRequest == null }.distinctBy { it.number })
+    }
+
+    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = call(repository) { rest ->
+        val issue: IssueJson? = rest.get().uri("/issues/$number").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
+                in MISSING -> null
+                else -> throw response.failure()
+            }
+        }
+        issue?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
+    }
+
+    override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->
+        rest.get().uri("/readme").header(HttpHeaders.ACCEPT, "application/vnd.github.raw+json").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> StreamUtils.copyToString(response.body, Charsets.UTF_8)
+                404 -> null
+                else -> throw response.failure()
+            }
+        }
     }
 
     override fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue> = call(repository) { rest ->
@@ -173,6 +196,7 @@ class HttpIssueTracker(
     private class IssueJson(
         val number: Int,
         val title: String,
+        val state: String,
         // 닫은 이유. 열린 이슈에는 없다.
         @param:JsonProperty("state_reason") val stateReason: String?,
         // 지워진 계정이면 없다.

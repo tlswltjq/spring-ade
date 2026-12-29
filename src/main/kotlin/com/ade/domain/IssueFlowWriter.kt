@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.storage.IssueFlowRepository
+import com.ade.storage.IssueTriageRepository
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
 import java.time.Clock
@@ -14,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnAppMode
 class IssueFlowWriter(
     private val issueFlowRepository: IssueFlowRepository,
+    private val issueTriageRepository: IssueTriageRepository,
     private val issueFlowReader: IssueFlowReader,
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
@@ -33,6 +35,8 @@ class IssueFlowWriter(
                 val now: Instant = Instant.now(clock)
                 val next = IssueFlowPolicy(mode, since = if (mode == IssueFlowMode.OFF) null else current.since ?: now)
                 issueFlowRepository.savePolicy(project.id, next, now)
+                // 다시 켜면 그 뒤에 등록한 이슈부터 분류한다. 기다리던 것이 남아 있으면 그때 함께 분류하게 된다.
+                if (mode == IssueFlowMode.OFF) issueTriageRepository.deleteUntried(project.id)
                 auditRepository.append("ISSUE_FLOW", "${current.mode} -> $mode", now, viewer.userId, project.id)
                 next
             },

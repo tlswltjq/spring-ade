@@ -24,7 +24,7 @@ create table issue_triage (
     author             varchar(100) not null,
     -- 저장소에 권한이 있는 사람이나 ADE가 등록했다. 외부인의 이슈가 많아도 먼저 분류한다.
     trusted            boolean      not null,
-    --   WAITING -> RUNNING -> DONE, FAILED. 나중에 다시 할 수 있으면 RUNNING -> WAITING
+    --   WAITING -> RUNNING -> DONE, FAILED, SKIPPED(분류하기 전에 닫힘). 나중에 다시 할 수 있으면 RUNNING -> WAITING
     status             varchar(20)  not null,
     -- 모델을 호출한 횟수. 사용 한도나 장애로 하지 못한 것은 세지 않는다.
     attempts           int          not null default 0,
@@ -54,12 +54,13 @@ create table issue_triage (
     constraint pk_issue_triage primary key (id),
     constraint uq_issue_triage_issue unique (project_id, issue_number),
     constraint fk_issue_triage_project foreign key (project_id) references project (id),
-    constraint ck_issue_triage_status check (status in ('WAITING', 'RUNNING', 'DONE', 'FAILED')),
+    constraint ck_issue_triage_status check (status in ('WAITING', 'RUNNING', 'DONE', 'FAILED', 'SKIPPED')),
     constraint ck_issue_triage_kind check (kind in ('BUG', 'ENHANCEMENT', 'DOCUMENTATION', 'QUESTION')),
     constraint ck_issue_triage_grade check (grade in ('T1', 'T2', 'T3', 'T4')),
     constraint ck_issue_triage_decision check (decision in ('WORK', 'DUPLICATE', 'ALREADY_DONE', 'OUT_OF_SCOPE', 'QUESTION', 'NEEDS_INFO', 'NEEDS_DECISION')),
     constraint ck_issue_triage_result check (status <> 'DONE' or (kind is not null and grade is not null and decision is not null and reason is not null)),
     key ix_issue_triage_queue (status, trusted, created_at),
     key ix_issue_triage_started (project_id, started_at),
-    key ix_issue_triage_resource (resource_name, status)
+    key ix_issue_triage_resource (resource_name, status),
+    key ix_issue_triage_charged (resource_name, charged_usd)
 ) engine = InnoDB default charset = utf8mb4 collate = utf8mb4_0900_bin;

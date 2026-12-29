@@ -8,8 +8,14 @@ interface IssueTracker {
     // 열린 이슈. 최근에 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
     fun findOpen(repository: RepositoryRef): List<OpenIssue>
 
+    // 닫혔거나 없거나 PR이면 null이다.
+    fun find(repository: RepositoryRef, number: Int): OpenIssue?
+
     // 최근에 닫힌 이슈. 최대 30개다. PR은 제외한다. 중복이거나 이미 끝난 요청인지 판단하는 데만 쓴다.
     fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue>
+
+    // 기본 브랜치의 README. 없으면 null이다.
+    fun findReadme(repository: RepositoryRef): String?
 
     // 이미 붙은 라벨은 그대로 둔다. 저장소에 없는 라벨은 설명과 색을 정해 먼저 만든다. 이슈가 없어졌으면 아무것도 하지 않는다.
     fun addLabels(repository: RepositoryRef, number: Int, labels: Set<IssueLabel>)

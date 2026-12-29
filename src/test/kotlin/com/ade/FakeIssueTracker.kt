@@ -17,6 +17,9 @@ class FakeIssueTracker : IssueTracker {
 
     val closed: MutableList<ClosedIssue> = CopyOnWriteArrayList()
 
+    @Volatile
+    var readme: String? = null
+
     // 지금 붙어 있는 라벨을 마지막으로 붙인 사람.
     val labelers: MutableMap<Pair<Int, IssueLabel>, Labeler> = ConcurrentHashMap()
 
@@ -40,6 +43,7 @@ class FakeIssueTracker : IssueTracker {
         writers.clear()
         blockers.clear()
         calls.clear()
+        readme = null
         failure = null
     }
 
@@ -53,6 +57,16 @@ class FakeIssueTracker : IssueTracker {
     override fun findOpen(repository: RepositoryRef): List<OpenIssue> {
         record("findOpen ${repository.name}")
         return open.values.sortedWith(compareByDescending<OpenIssue> { it.createdAt }.thenByDescending { it.number }).take(IssueTracker.MAX_ISSUES)
+    }
+
+    override fun find(repository: RepositoryRef, number: Int): OpenIssue? {
+        record("find ${repository.name} $number")
+        return open[number]
+    }
+
+    override fun findReadme(repository: RepositoryRef): String? {
+        record("findReadme ${repository.name}")
+        return readme
     }
 
     override fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue> {
