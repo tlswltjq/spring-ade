@@ -415,7 +415,8 @@ class OutsidePullRequestReviewer(
             projectRepository.lock(projectId)
             if (autoMergeRepository.findPolicy(projectId).outside != policy.outside) return@executeWithoutResult endMerging(this, step)
             // 보는 사이에 답을 받았다. 지금 적으면 그 답을 잃거나, 답보다 나중에 본 것이 되어 한동안 다시 읽지 않는다(isUnchanged). 적지 않고 다음에 그 답과 함께 본다.
-            if (question?.isOpen == true && step.status in SETTLED && !inquiryDesk.isStillOpen(question)) return@executeWithoutResult endMerging(this, step)
+            // 새 변경으로 보고 다시 시작할 때(startsOver)는 적는다. 앞의 변경에 한 응답이라 쓰지 않는다. 적지 않으면 그 승인으로 새 변경을 병합한다.
+            if (question?.isOpen == true && (step.status in SETTLED || (step.forgetsQuestion && !step.startsOver)) && !inquiryDesk.isStillOpen(question)) return@executeWithoutResult endMerging(this, step)
             // 올린 쪽이 고쳐야 하는 PR이면 지금의 코드를 병합할지 묻지 않는다. 이미 받은 답은 CI를 다시 돌려 통과했을 때 쓴다.
             val kept: Inquiry? = question?.takeUnless { policy.outside != OutsideReview.MERGE || step.forgetsQuestion || step.question != null || (it.isOpen && step.status == AutoMergeStatus.RETURNED) }
             if (kept == null && last?.inquiryId != null) withdrawQuestion(task.id)
