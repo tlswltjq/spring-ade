@@ -53,7 +53,8 @@ class InquiryPageTest(
         val page: Page = client.get("/ui/tasks/tsk_1")
         assertEquals("답변 필요", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" 취소"))
         assertTrue("Q$id. 지난 <b>토큰</b>을 어떻게 할까?" in page.text, page.text)
-        assertTrue("기한까지 둔다 (추천)" in page.text && "추천 이유: 끊기지 않는다" in page.text, page.text)
+        // 안내에서 "1번"처럼 말하므로 GitHub 댓글과 같은 번호를 표시한다.
+        assertTrue("1. 모두 버린다" in page.text && "2. 기한까지 둔다 (추천)" in page.text && "추천 이유: 끊기지 않는다" in page.text, page.text)
         assertFalse("<b>토큰" in page.html)
 
         assertEquals("302 /ui/tasks/tsk_1", send(PageForm(page, "inquiry-$id-send").request(port, "option" to "2")))
@@ -138,6 +139,16 @@ class InquiryPageTest(
         reject(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ui/inquiries/$id/answer?text=1")).POST(HttpRequest.BodyPublishers.noBody()), 409).apply { line("물은 일이 끝나거나") }.line("받지 않은 답: 1")
         client.get("/ui/inquiries/$id").line("일이 끝났거나 달라져")
         assertEquals("404 질문이 없습니다.", client.get("/ui/inquiries/99999999").let { "${it.response.statusCode()} ${it.line("질문이")}" })
+    }
+
+    @Test
+    @DisplayName("답하지 않고 끝난 질문도 선택지를 번호 목록으로 보여 준다")
+    fun numbersOptionsOfWithdrawn() {
+        jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()
+
+        val html: String = client.get("/ui/inquiries/$id").html
+        val list: String = checkNotNull(Regex("""<ol class="choices">(.*?)</ol>""", RegexOption.DOT_MATCHES_ALL).find(html), { html }).groupValues[1]
+        assertEquals(listOf("모두 버린다", "기한까지 둔다 (추천)"), Regex("<li>([^<]*)</li>").findAll(list).map { it.groupValues[1] }.toList())
     }
 
     @Test

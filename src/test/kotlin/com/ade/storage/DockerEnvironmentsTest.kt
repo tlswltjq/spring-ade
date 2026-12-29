@@ -104,14 +104,28 @@ class DockerEnvironmentsTest(
     }
 
     @Test
-    @DisplayName("한 줄로 다른 버전의 Java와 Maven을 설치한다. Maven은 proxy를 거쳐 받고, 받은 것만 다음 작업에 남긴다. 테스트용 DB를 띄우는 것은 그대로 돈다")
+    @DisplayName("들어 있는 환경으로 다른 버전의 Java와 Maven을 설치한다. archive.apache.org에 연결하지 못해도 설치한다. Maven은 proxy를 거쳐 받고, 받은 것만 다음 작업에 남긴다. 테스트용 DB를 띄우는 것은 그대로 돈다")
     fun runsOtherJava() {
-        val runtime = AgentRuntime("ade-agent", "mise use --global java@temurin-17 maven@3.9.11")
+        // archive.apache.org는 자주 느려지거나 연결이 끊겨, 거기서 받는 설치 명령은 CI에서 되풀이해 실패했다(#388). 아예 연결하지 못하게 해 두고 설치한다.
+        val blocked = AgentRuntime("ade-agent", "printf '%s archive.apache.org\\n' 127.0.0.1 ::1 >> /etc/hosts")
+        val runtime: AgentRuntime = BuiltInSetups.join(listOf(blocked) + listOf("java-17", "maven-3.9").map { checkNotNull(BuiltInSetups.on("ade-agent")[it]) })
         val version = "mvn -B -q org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=java.version -DforceStdout"
 
         val output: String = run(runtime, version)
         assertTrue(output.startsWith("17."), output)
         assertEquals("maven-help-plugin\nOK", run(runtime, "ls ~/.downloads/maven/repository/org/apache/maven/plugins | grep help; curl -s --retry 20 --retry-connrefused --retry-delay 1 localhost:2375/_ping"))
+    }
+
+    @Test
+    @DisplayName("들어 있는 Maven 환경은 받은 파일이 게시된 SHA-512 값과 다르면 설치하지 않는다")
+    fun checksMaven() {
+        // root로 설치하는 실행 파일이다. mise가 checksum_url을 읽지 않게 되면 여기서 드러난다. 다른 버전의 값과 견주게 해 본다.
+        val maven: String = checkNotNull(BuiltInSetups.on("ade-agent")["maven-3.9"]?.setup)
+        val mismatched: String = maven.substringBefore("checksum_url=") + "checksum_url=" + maven.substringAfter("checksum_url=").replace("{{ version }}", "3.9.10")
+        assertNotEquals(maven, mismatched)
+
+        val failure: SetupFailedException = assertThrows(SetupFailedException::class.java) { containers.prepare(AgentRuntime("ade-agent", mismatched), CancelSignal()) }
+        assertTrue("Checksum mismatch" in checkNotNull(failure.message), failure.message)
     }
 
     @Test

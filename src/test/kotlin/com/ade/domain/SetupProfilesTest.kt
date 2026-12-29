@@ -16,7 +16,12 @@ class SetupProfilesTest {
     fun finds() {
         assertEquals(ours, profiles.find("node-24"))
         assertEquals(AgentRuntime("image"), profiles.find(null))
-        assertEquals(AgentRuntime("image", "mise use --global java@temurin-17\nmise use --global maven@3.9.11"), profiles.find("java-17+maven-3.9"))
+        // Maven은 archive.apache.org가 아니라 Maven Central에서 받는다(#388).
+        val maven = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz"
+        assertEquals(
+            AgentRuntime("image", "mise use --global java@temurin-17\nmise use --global 'http:maven[url=$maven,checksum_url=$maven.sha512]@3.9.11'"),
+            profiles.find("java-17+maven-3.9"),
+        )
         val both: AgentRuntime? = profiles.find("java-17+go-1.25")
         assertEquals("mise use --global java@temurin-17\nmise use --global go@1.25", both?.setup)
         assertEquals(BuiltInSetups.DEFAULT_HOSTS + setOf("proxy.golang.org", "sum.golang.org"), both?.allowedHosts)
