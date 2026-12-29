@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.AgentAction
 import com.ade.domain.AgentInterruptedException
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
@@ -8,6 +9,7 @@ import com.ade.domain.AgentResource
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentRunner
 import com.ade.domain.BillingType
+import com.ade.domain.CancelSignal
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.rethrowIfInterrupted
 import java.time.Duration
@@ -29,21 +31,32 @@ class ClaudeCliAgentRunner(
 ) : AgentRunner {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    override fun run(job: AgentJob): AgentResult {
-        val agent: AgentProfile = job.assignment.agent.profile
-        val resource: AgentResource = job.assignment.reservation.resource
-        val credential: String = credentials.get(resource)
-        val sessionId: String = UUID.randomUUID().toString()
-        val output = ClaudeOutput(jsonMapper, job.onAction)
+    override fun run(job: AgentJob): AgentResult = run(
+        ClaudeCall(
+            name = "attempt=${job.attempt.id.value}",
+            agent = job.assignment.agent.profile,
+            resource = job.assignment.reservation.resource,
+            tools = job.assignment.agent.profile.allowedTools,
+            prompt = promptWithRole(job),
+            cancel = job.cancel,
+            onAction = job.onAction,
+        ),
+    ) { command, environment -> launcher.start(job, command, environment) }
 
-        val running: RunningAgent = launcher.start(job, command(agent, sessionId), environment(agent, resource, credential))
+    // start는 명령과 환경 변수를 받아 container를 띄운다.
+    fun run(call: ClaudeCall, start: (List<String>, Map<String, String>) -> RunningAgent): AgentResult {
+        val credential: String = credentials.get(call.resource)
+        val sessionId: String = UUID.randomUUID().toString()
+        val output = ClaudeOutput(jsonMapper, call.onAction)
+
+        val running: RunningAgent = start(command(call, sessionId), environment(call, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credentials, output::accept)
         // 시간 안에 스스로 끝났는지. 서버가 멈추면서 끊었으면 null이다.
         val finished: Boolean? = running.use {
-            streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(promptWithRole(job)) } }
+            streams.start("claude-prompt") { process.outputStream.bufferedWriter().use { it.write(call.prompt) } }
             try {
-                val exited: Boolean = running.waitFor(agent.timeLimit, job.cancel)
+                val exited: Boolean = running.waitFor(call.agent.timeLimit, call.cancel)
                 // 닫으면 아직 읽지 않은 출력이 사라진다. 스스로 끝났으면 마지막 줄(result)까지 읽고 닫는다.
                 if (exited || stop(running)) {
                     streams.join(grace)
@@ -61,21 +74,28 @@ class ClaudeCliAgentRunner(
             val end: Pair<AgentOutcome, String?> = if (output.result?.isError == false) AgentOutcome.SUCCEEDED to null else AgentOutcome.INTERRUPTED to AgentResult.SERVER_STOPPED
             throw AgentInterruptedException(toResult(output, end, sessionId, running.image))
         }
-        return toResult(output, judge(job, output.result, finished), sessionId, running.image).also { streams.logProblems(job, it, process.exitValue()) }
+        return toResult(output, judge(call, output.result, finished), sessionId, running.image).also { streams.logProblems(call.name, it, process.exitValue()) }
     }
 
-    private fun command(agent: AgentProfile, sessionId: String): List<String> = buildList {
+    private fun command(call: ClaudeCall, sessionId: String): List<String> = buildList {
         addAll(listOf("claude", "-p", "--output-format", "stream-json", "--verbose"))
         // 대상 저장소에 든 hook, 환경 변수, MCP 서버를 쓰지 않는다. 빼면 묻지 않고 적용된다.
         addAll(listOf("--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"))
         // 쓸 수 있는 도구와, 그 가운데 묻지 않고 쓰는 것. "Bash(./gradlew *)"의 도구 이름은 Bash다.
-        addAll(listOf("--tools", agent.allowedTools.map { it.substringBefore("(") }.distinct().joinToString(",")))
-        add("--allowedTools")
-        addAll(agent.allowedTools)
+        // 빈 값이면 도구를 하나도 쓸 수 없다.
+        addAll(listOf("--tools", call.tools.map { it.substringBefore("(") }.distinct().joinToString(",")))
+        if (call.tools.isNotEmpty()) {
+            add("--allowedTools")
+            addAll(call.tools)
+        }
         // 답할 사람이 없다. 허용하지 않은 것은 바로 거절한다.
         addAll(listOf("--permission-prompts", "none"))
-        addAll(listOf("--model", agent.model, "--max-budget-usd", agent.budgetUsd.toPlainString(), "--session-id", sessionId))
+        addAll(listOf("--model", call.agent.model, "--max-budget-usd", call.agent.budgetUsd.toPlainString(), "--session-id", sessionId))
     }
+
+    private fun environment(call: ClaudeCall, credential: String): Map<String, String> = environment(call.agent, call.resource, credential) +
+        // 도구가 없어도 글에 있는 "@경로"의 파일은 CLI가 읽어 붙인다. 도구 없이 실행할 때는 파일을 하나도 읽지 않게 한다.
+        if (call.tools.isEmpty()) mapOf("CLAUDE_CODE_DISABLE_ATTACHMENTS" to "1") else emptyMap()
 
     private fun environment(agent: AgentProfile, resource: AgentResource, credential: String): Map<String, String> = mapOf(
         when (resource.type.billing) {
@@ -113,12 +133,12 @@ class ClaudeCliAgentRunner(
     }
 
     // 어떻게 끝났는지와 그 이유.
-    private fun judge(job: AgentJob, result: ClaudeResult?, finished: Boolean): Pair<AgentOutcome, String?> {
-        val agent: AgentProfile = job.assignment.agent.profile
+    private fun judge(call: ClaudeCall, result: ClaudeResult?, finished: Boolean): Pair<AgentOutcome, String?> {
+        val agent: AgentProfile = call.agent
         return when {
             // 멈추라는 신호를 보내는 사이에 일을 마쳤으면 성공이다.
             result != null && !result.isError -> AgentOutcome.SUCCEEDED to null
-            !finished && job.cancel.isReceived -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
+            !finished && call.cancel.isReceived -> AgentOutcome.CANCELED to "사람이 취소해 멈췄습니다."
             !finished -> AgentOutcome.TIMED_OUT to "제한 시간(${agent.timeLimit.toSeconds()}초)을 넘겨 멈췄습니다."
             result == null -> AgentOutcome.FAILED to "에이전트가 결과를 남기지 않고 끝났습니다."
             result.limitExceeded -> AgentOutcome.LIMIT_EXCEEDED to "사용 한도에 걸렸습니다: ${result.text}"
@@ -149,3 +169,17 @@ class ClaudeCliAgentRunner(
         private val COMMAND_LIMIT: Duration = Duration.ofMinutes(10)
     }
 }
+
+// Claude Code를 한 번 실행하는 데 필요한 것.
+class ClaudeCall(
+    // 로그에 남길 이름.
+    val name: String,
+    // 모델과 시간, 금액의 상한을 여기서 읽는다.
+    val agent: AgentProfile,
+    val resource: AgentResource,
+    // 비어 있으면 도구를 하나도 주지 않는다.
+    val tools: List<String>,
+    val prompt: String,
+    val cancel: CancelSignal,
+    val onAction: (AgentAction) -> Unit = {},
+)

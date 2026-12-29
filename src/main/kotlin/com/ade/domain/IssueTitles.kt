@@ -19,6 +19,9 @@ class IssueTitles(
         group.mapNotNull { task -> titles[task.issueNumber]?.let { task.id to it } }
     }.toMap()
 
+    // 작업을 맡기지 않은 이슈까지, 번호마다의 제목. 아직 모르는 것은 나오지 않는다.
+    fun findAll(repository: RepositoryRef, numbers: Collection<Int>): Map<Int, String> = issueTitleRepository.findAll(repository, numbers)
+
     // GitHub에서 읽은 김에 적어 둔다. 바뀐 것만 적는다.
     fun remember(repository: RepositoryRef, issues: List<ListedIssue>) = remember(repository, issues.associate { it.number to it.title })
 

@@ -46,6 +46,9 @@ class IssueAuthor(
     // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람과 서버의 글만 agent에 넘긴다.
     val trusted: Boolean = isServer || association in TRUSTED
 
+    // App이 등록했다. GitHub에서 사람은 이런 이름을 쓸 수 없다.
+    val isBot: Boolean = isServer || login.endsWith("[bot]")
+
     companion object {
         private val TRUSTED: Set<String> = setOf("OWNER", "MEMBER", "COLLABORATOR")
     }

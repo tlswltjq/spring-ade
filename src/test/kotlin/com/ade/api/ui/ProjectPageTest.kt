@@ -1014,10 +1014,10 @@ class ProjectPageTest(
         val foreign: Project = projects.create(projects.viewer(), name = "secret/vault")
         projects.insertTask(foreign, "QUEUED")
         fake.issues.issues["secret/vault"] = listOf(testIssue(1, "비밀"))
-        val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/auto-merge", "/settings", "/settings?suggest=true")
+        val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/triage", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
-            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/paths" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW",
+            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/paths" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW", "/triage" to "mode=TRIAGE",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {

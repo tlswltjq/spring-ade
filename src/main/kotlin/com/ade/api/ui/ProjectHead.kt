@@ -48,6 +48,7 @@ enum class ProjectSection(val label: String, val path: String) {
     ISSUES("이슈", "/issues"),
     TASKS("작업", "/tasks"),
     PULL_REQUESTS("PR", "/pulls"),
+    TRIAGE("이슈 자동 처리", "/triage"),
     AUTO_MERGE("자동 병합", "/auto-merge"),
     SETTINGS("설정", "/settings"),
 }

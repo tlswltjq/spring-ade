@@ -33,6 +33,7 @@ import com.ade.domain.SetupProfiles
 import com.ade.domain.StarterAgents
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
+import com.ade.domain.TriageLimits
 import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
@@ -99,12 +100,12 @@ class AdeConfiguration {
     fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)
 
     // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 충돌한 PR을 견주는 것과 이슈의 댓글을 읽는 것과 이슈의 제목을 읽는 것과 답을 다는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
-    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것과 프로젝트의 설정을 확인하는 것과 이슈를 등록하는 것이 더 있다.
+    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것과 프로젝트의 설정을 확인하는 것과 이슈를 등록하는 것과 새 이슈를 접수하는 것과 이슈를 분류하는 것이 더 있다.
     @Bean
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        val others: Int = if (properties.mode == AdeMode.APP) 14 else 9
+        val others: Int = if (properties.mode == AdeMode.APP) 16 else 9
         return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + others }
     }
 
@@ -137,6 +138,9 @@ class AdeConfiguration {
 
     @Bean
     fun goalLimits(properties: AdeProperties): GoalLimits = GoalLimits(properties.goal.maxRounds, properties.goal.maxIssues, properties.goal.budgetUsd)
+
+    @Bean
+    fun triageLimits(properties: AdeProperties): TriageLimits = TriageLimits(properties.triage.perDay)
 
     @Bean
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)
@@ -177,6 +181,7 @@ class AdeConfiguration {
     fun gitHubAppIdentity(properties: AdeProperties): GitHubAppIdentity = GitHubAppIdentity(
         id = requireNotNull(properties.app.id) { "ade.app.id에 GitHub App의 숫자 id를 적어야 합니다." }.also { require(it > 0) { "ade.app.id는 0보다 커야 합니다." } },
         privateKey = readPrivateKey(requireNotNull(properties.app.privateKeyPath) { "ade.app.private-key-path에 GitHub App의 private key 파일을 적어야 합니다." }),
+        slug = properties.app.slug?.ifBlank { null },
     )
 
     @Bean

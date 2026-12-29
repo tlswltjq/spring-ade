@@ -16,6 +16,8 @@ class GitHubAppIdentity(
     val id: Long,
     // App으로서 부르는 요청에 서명한다. memory에만 둔다.
     val privateKey: PrivateKey,
+    // App의 주소에 나오는 이름. App이 한 일은 "<slug>[bot]"이 한 것으로 나온다.
+    val slug: String? = null,
 ) {
     override fun toString(): String = "GitHubAppIdentity($id)"
 }
