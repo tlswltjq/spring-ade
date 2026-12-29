@@ -23,8 +23,11 @@ class ServerSecrets(
             .replace(KEY_PIECE) { piece -> if (isKeyPiece(piece.value)) "***" else piece.value }
     }
 
-    // 파일의 경로와 commit 번호는 key가 아니다.
-    private fun isKeyPiece(piece: String): Boolean = piece.any { it.isDigit() } && !piece.all { it.isDigit() || it in 'a'..'f' } && piece.count { it == '/' } < 5
+    // 파일의 경로와 commit 번호는 key가 아니다. key에는 /와 숫자가 고루 있고, 경로에는 /가 많고 숫자가 드물다.
+    private fun isKeyPiece(piece: String): Boolean {
+        val digits: Int = piece.count { it.isDigit() }
+        return digits > 0 && !piece.all { it.isDigit() || it in 'a'..'f' } && (digits >= 4 || piece.count { it == '/' } < 5)
+    }
 
     companion object {
         // 비밀 값에 흔히 붙이는 이름의 끝. 앞에 다른 말이 붙어도 된다(DB_PASSWORD, dbPassword, spring.datasource.password). PWD=/home/ade는 지금의 폴더다.
@@ -34,13 +37,14 @@ class ServerSecrets(
         private const val QUOTES = """["'`*\\]{0,4}"""
 
         // 값이 아니라 code나 설명인 것. 비교(==), 변수(${'$'}TOKEN), 이미 가린 것, 자리만 적은 것(<token>, {token}), 빈 값과 암호 방식의 이름이다. 이름으로 시작하는 값(HS512:9f8a...)은 값이다.
-        private const val NOT_VALUE = """(?![=${'$'}*]|<[^\s<>]{1,60}>|\{\{|(?:\{[^\s{}]{0,60}}|null|nil|none|undefined|true|false|(?:SHA|AES|RSA|MD|HS|RS|ES)-?\d{1,4}(?:-(?:GCM|CBC|CTR|ECB))?)(?![!-~&&[^"'`,;)\]}<\\|.]]|\.[!-~])|classpath:|-----BEGIN )"""
+        private const val NOT_VALUE = """(?![=${'$'}*]|<[^\s<>]{1,60}>|\{\{|(?:\{[^\s{}]{0,60}}|null|nil|none|undefined|true|false|(?:SHA|AES|RSA|MD|HS|RS|ES)-?\d{1,4}(?:-(?:GCM|CBC|CTR|ECB))?)(?![!-~&&[^"'`,;)\]}<\\|.&?]]|\.[!-~])|classpath:|-----BEGIN )"""
 
         // 묶지 않은 값에서 뺄 것. 날짜와 파일의 줄(src/A.kt:3)이다.
         private const val NOT_PLAIN_VALUE = """(?!\d{4}-\d\d-\d\d(?:T[\d:.]{4,20}(?:Z|[+-][\d:]{4,5})?)?(?![A-Za-z0-9_-])|[A-Za-z0-9_./-]{1,200}\.[A-Za-z]{1,5}:\d{1,6}(?![A-Za-z0-9]))"""
 
-        // 묶지 않은 값. 보통 문장과 닮아("token: 만료됨") 숫자가 든 것만 가린다.
-        private const val PLAIN_VALUE = """(?=[A-Za-z0-9+/_.~!@#%^&=${'$'}*?-]{0,200}\d)[A-Za-z0-9+/_.~!@#%^&=${'$'}*?-]{6,}"""
+        // 묶지 않은 값. 보통 문장과 닮아("token: 만료됨") 숫자가 든 것만 가린다. 앞의 것은 조각을 :나 |로 이은 것이다(123456789:AAHd..., 12|Zk3Q...). 시각(10:30:15)이나 표의 칸과 구분하려고 마지막 조각이 긴 것만 본다.
+        private const val VALUE_CHARACTER = """[A-Za-z0-9+/_.~!@#%^&=${'$'}*?-]"""
+        private const val PLAIN_VALUE = """(?:(?:$VALUE_CHARACTER{1,40}[:|](?!//)){1,3}(?=$VALUE_CHARACTER{0,200}\d|$VALUE_CHARACTER{24})$VALUE_CHARACTER{8,}|(?=$VALUE_CHARACTER{0,200}\d)$VALUE_CHARACTER{6,})"""
 
         private const val PRIVATE_KEY = """PRIVATE KEY(?: BLOCK)?-----"""
 
@@ -76,11 +80,11 @@ class ServerSecrets(
             """($NAME$QUOTES[ \t]{0,5}(?::=|=)[ \t]{0,5}(?!["'`\\]{0,2}\*{3})$QUOTES)$NOT_VALUE$NOT_PLAIN_VALUE(?![A-Za-z_][A-Za-z0-9_.]{0,60}\()$PLAIN_VALUE""",
             """($NAME$QUOTES[ \t]{0,5}[:：][ \t]{0,5}(?!["'`\\]{0,2}\*{3})$QUOTES[ \t]{0,3})$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
             // 값을 다음 줄에 적은 것. 들여 썼거나, 그 줄에 값만 있을 때다. 다음 줄이 다른 설정이면(DB_HOST: ...) 값이 아니다.
-            """($NAME$QUOTES[ \t]{0,5}[:：]$QUOTES[ \t]{0,3}(?:[|>][-+]?)?[ \t]{0,3}\n{1,2}(?:[ \t]{1,20}|(?=[!-~]{6,500}[ \t]{0,9}(?:\n|\z)))["'`]{0,3})(?![A-Za-z0-9_.-]{1,60}(?:[ \t]{0,3}:|[ \t]{1,3}=|=(?![=\s"'`,)]|\z))|- )$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
+            """($NAME$QUOTES[ \t]{0,5}[:：]$QUOTES[ \t]{0,3}(?:[|>][-+]?)?[ \t]{0,3}\n{1,2}(?:[ \t]{1,20}|(?=[!-~]{6,500}[ \t]{0,9}(?:\n|\z)))["'`]{0,3})(?![A-Za-z0-9_.-]{1,60}(?:[ \t]{0,3}:(?![A-Za-z0-9_-]{24})|[ \t]{1,3}=|=(?![=\s"'`,)]|\z))|- )$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
             // 명령의 인자(--password ..., curl -u user:...).
             """((?<![A-Za-z0-9-])--?[a-z-]{0,30}(?:token|secret|password|passwd|api-key)[ \t]{1,3}["']?)(?![-${'$'}*<])(?=[!-~]{0,200}\d)[!-~&&[^"'`]]{6,}""",
-            """(\bcurl [^\n]{0,200}?(?:\\\n[^\n]{0,200}?){0,10}?(?<![A-Za-z0-9-])(?:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<])[^\s"'`]+""",
-            """((?<![A-Za-z0-9-])(?:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<]|\d{1,20}(?![A-Za-z0-9]))(?=[^\s"'`]{0,200}\d)[^\s"'`]{6,}""",
+            """(\bcurl (?:(?!curl )(?:[^\n]|(?<=\\)\n)){0,500}?(?<![A-Za-z0-9-])(?:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<])[^\s"'`]+""",
+            """((?<![A-Za-z0-9-])(?-i:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<]|//|\d{1,20}(?![A-Za-z0-9]))(?=[^\s"'`]{0,200}\d)[^\s"'`]{6,}""",
             // 주소에 적은 비밀번호(mysql://user:...@host).
             """(://[^\s/:@]{0,100}:)(?![${'$'}*])[^\s/@]+(?=@)""",
             // JWT. 다른 글자의 뒤에 붙은 것은 길이를 막아, 되풀이되는 글에서도 빨리 끝난다.
