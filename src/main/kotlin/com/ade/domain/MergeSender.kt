@@ -114,15 +114,15 @@ class MergeSender(
             }
             autoMergeRepository.save(state.copy(status = AutoMergeStatus.MERGED, reason = null, mergeCommit = mergeCommit, updatedAt = now, after = AfterMerge.WATCHING.takeIf { mergeCommit != null }, inquiryId = approval?.id))
             // 밖에서 연 PR에는 왜 병합하는지 판정할 때 이미 적었다. 병합한 것은 GitHub가 PR에 보여 준다.
-            if (task.kind != TaskKind.REVIEW) replyRepository.append(Reply.of(task.repository, number, describe(task), now))
+            if (task.kind != TaskKind.REVIEW) replyRepository.append(Reply.of(task.repository, number, describe(task, approval), now))
         }
     }
 
-    private fun describe(task: Task): String {
+    private fun describe(task: Task, approval: Inquiry?): String {
         val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
         val isFixed: Boolean = fixes.any { it.cause is FixCause.Findings && it.result == FixResult.PUSHED }
         val review: TaskFix? = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result == FixResult.APPROVED }
-        return pullRequestWriter.merged(review, isFixed)
+        return pullRequestWriter.merged(review, isFixed, approval)
     }
 
     // 지금 다시 시키는 병합을 처음 시킨 때. 그사이 규칙을 저장했거나, 서버가 멈춰 있었거나, 충돌을 푸느라 오래 시키지 않았으면 새로 시키는 것이라 없다.

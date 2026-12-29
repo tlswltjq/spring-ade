@@ -25,6 +25,8 @@ import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.RemarkedLine
+import com.ade.domain.ReviewState
+import com.ade.domain.SubmittedReview
 import com.ade.domain.TaskDetail
 import com.ade.domain.TaskId
 import com.ade.domain.TaskNotRetryableException
@@ -425,6 +427,70 @@ class FixPullRequestTest(
     }
 
     @Test
+    @DisplayName("Request changes로 리뷰하면 /ade 없이 고친다. 글 없이 줄에만 댓글을 달아도 된다. 같은 리뷰를 다시 하지 않는다")
+    fun fixesRequestedChanges() {
+        ciRuns.status = { CiStatus.PASSED }
+        val review: SubmittedReview = submit(ReviewState.CHANGES_REQUESTED, "", minute = 3)
+        write("이름이 길다", minute = 3, line = RemarkedLine("auth/Login.kt", 12, "+val veryLongName = 1"), review = review)
+        track()
+        assertEquals("QUEUED 1", state())
+        var prompt = ""
+        agentRunner.behavior = {
+            prompt = it.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "이름을 줄였다")
+        }
+        runNextTask.execute()
+        track()
+
+        listOf("### Request changes 리뷰: octo", "(글 없이 줄에만 댓글을 달았다)", "이름이 길다", "\"Request changes 리뷰\"라고 적힌 것이 시킨 것이다").forEach { assertTrue(it in prompt, prompt) }
+        assertTrue("[리뷰](https://github.com/octo/sample/pull/7#pullrequestreview-3)로 요청한 작업을 처리하고 커밋을 추가했습니다" in comments.written.single(), comments.written.toString())
+        head = "c2"
+        touch()
+        track()
+        assertEquals("PR_OPENED 1 1", "${state()} ${comments.written.size}")
+
+        // 다시 리뷰하면 새로 시킨 것이다.
+        submit(ReviewState.CHANGES_REQUESTED, "아직 길다", minute = 9)
+        track()
+        assertEquals("QUEUED 2", state())
+    }
+
+    @Test
+    @DisplayName("Approve, Comment, 취소한 리뷰, 나중에 Approve로 바꾼 리뷰, 권한이 없는 사람의 Request changes에는 고치지 않는다")
+    fun ignoresOtherReviews() {
+        ciRuns.status = { CiStatus.PASSED }
+        submit(ReviewState.APPROVED, "좋아요", minute = 1)
+        submit(ReviewState.COMMENTED, "이름이 길어요", minute = 2)
+        submit(ReviewState.DISMISSED, "지워 주세요", minute = 3)
+        submit(ReviewState.CHANGES_REQUESTED, "지워 주세요", minute = 4, login = "stranger", association = "NONE")
+        submit(ReviewState.CHANGES_REQUESTED, "고쳐 주세요", minute = 5, login = "mate")
+        submit(ReviewState.APPROVED, "", minute = 6, login = "mate")
+        track()
+        assertEquals("PR_OPENED 0", state())
+
+        // 취소한 리뷰의 글은 다른 것을 시켜도 넘기지 않는다.
+        write("/ade 제목을 고친다", minute = 7)
+        touch()
+        track()
+        var prompt = ""
+        agentRunner.behavior = {
+            prompt = it.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "고쳤다")
+        }
+        runNextTask.execute()
+        assertTrue("제목을 고친다" in prompt && "이름이 길어요" in prompt && "지워 주세요" !in prompt, prompt)
+    }
+
+    @Test
+    @DisplayName("글도 줄에 단 댓글도 없는 Request changes만으로는 무엇을 고칠지 몰라 시작하지 않는다")
+    fun ignoresEmptyRequest() {
+        ciRuns.status = { CiStatus.PASSED }
+        submit(ReviewState.CHANGES_REQUESTED, "", minute = 3)
+        track()
+        assertEquals("PR_OPENED 0", state())
+    }
+
+    @Test
     @DisplayName("권한이 없는 사람이 시킨 것, 시키지 않은 댓글, 서버가 단 댓글, 아무 말이 없는 /ade에는 움직이지 않는다")
     fun ignoresOtherRemarks() {
         ciRuns.status = { CiStatus.PASSED }
@@ -702,9 +768,14 @@ class FixPullRequestTest(
         sendReplies.execute()
     }
 
-    private fun write(body: String, minute: Long, association: String = "OWNER", line: RemarkedLine? = null) {
-        comments.remarks += Remark("url-$minute", IssueAuthor("octo", association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), line)
+    private fun write(body: String, minute: Long, association: String = "OWNER", line: RemarkedLine? = null, review: SubmittedReview? = null) {
+        comments.remarks += Remark("url-$minute", IssueAuthor("octo", association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), line, review)
         comments.remarks.sortBy { it.writtenAt }
+    }
+
+    private fun submit(state: ReviewState, body: String, minute: Long, login: String = "octo", association: String = "OWNER"): SubmittedReview = SubmittedReview(state, head).also {
+        comments.remarks += Remark("https://github.com/octo/sample/pull/7#pullrequestreview-$minute", IssueAuthor(login, association), body, FakePullRequests.OPENED_AT.plusSeconds(minute * 60), review = it)
+        touch()
     }
 
     private fun writeNow(body: String) {

@@ -40,6 +40,7 @@ import com.ade.domain.ModelReply
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.PostedComment
 import com.ade.domain.PullRequestComments
+import com.ade.domain.PullRequestTalk
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.PullRequests
@@ -363,7 +364,8 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         onRead = {}
     }
 
-    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = remarks.toList().also {
+    // GitHub처럼 글 없이 제출한 리뷰는 글에 넣지 않는다.
+    override fun read(repository: RepositoryRef, number: Int): PullRequestTalk = remarks.sortedBy { it.writtenAt }.let { all -> PullRequestTalk(all.filter { it.review == null || it.body.isNotBlank() }, all.filter { it.verdict != null }) }.also {
         reads.incrementAndGet()
         onRead()
     }

@@ -46,6 +46,8 @@ class InquiryDraft(
     val attemptId: AttemptId? = null,
     val decider: String? = null,
     val told: Set<String> = emptySet(),
+    // 답하는 법 가운데 가장 먼저 알릴 것. 댓글에만 적고 저장하지 않는다.
+    val guide: String? = null,
 )
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
@@ -88,9 +90,12 @@ class InquiryAnswer(
     // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
     val by: String?,
     val answeredAt: Instant,
-    // 답한 댓글의 주소. 화면에서 답했으면 없다.
+    // 답한 댓글이나 리뷰의 주소. 화면에서 답했으면 없다.
     val url: String? = null,
 ) {
+    // 댓글이 아니라 GitHub의 리뷰로 답했다.
+    val isReview: Boolean get() = url != null && PullRequestWriter.REVIEW in url
+
     companion object {
         const val MAX_LENGTH = 2000
     }

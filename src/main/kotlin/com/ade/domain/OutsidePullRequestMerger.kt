@@ -49,9 +49,15 @@ class OutsidePullRequestMerger(
         val told: Set<String> = problems.flatMap { it.keys }.toSet() + (asking.held + asking.shown).map { it.reviewKey } + asking.refusals.map { it.key } + listOfNotNull(FINAL.takeIf { asking.isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
         OutsideStep(
             AutoMergeStatus.HELD, status, "question $change",
-            question = if (isAsked) null else InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, reason, asking.shown, problems, asking.isFinal), decider = decider, told = told),
+            question = if (isAsked) null else InquiryDraft(
+                InquirySubject.OfTask(task.id), repository, number, verdictWriter.question(this, listOfNotNull(reason, asking.note).joinToString(" ").ifEmpty { null }, asking.shown, problems, asking.isFinal),
+                decider = decider, told = told, guide = pullRequestWriter.reviewGuide(decider, now.author),
+            ),
         )
     }
+
+    // PR만 보아서는 알기 어려운 것을 모두 알렸는지. CI가 없는 것과, 다시 리뷰할 수 없는 것이다. told는 앞에서 물으며 알린 것이다.
+    fun isTold(candidate: MergeCandidate, asking: OutsideAsking, told: Set<String>): Boolean = (!asking.isFinal || FINAL in told) && (candidate.pullRequest.ciStatus != null || WITHOUT_CI in told)
 
     // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
     fun findNews(candidate: MergeCandidate, decision: Inquiry): String? {
@@ -87,6 +93,8 @@ class OutsideAsking(
     val isNew: Boolean,
     // 다시 리뷰할 수 없다.
     val isFinal: Boolean,
+    // 묻는 이유는 아니지만 함께 알릴 것.
+    val note: String? = null,
 )
 
 // 밖에서 연 PR을 보고 정한 한 걸음.
@@ -104,6 +112,17 @@ class OutsideStep(
     val forgetsQuestion: Boolean = false,
     // 지금의 commit을 새 변경으로 본다. 앞의 commit에서 한 리뷰와 받은 답을 더는 쓰지 않는다.
     val startsOver: Boolean = false,
+    // GitHub의 리뷰로 받은 답. question이 있으면 그것을, 없으면 앞에서 물어 기다리던 것을 두고 답한 것이다.
+    val answer: ReviewAnswer? = null,
 ) {
+    fun answering(answer: ReviewAnswer) = OutsideStep(status, reason, notice, comment, question, forgetsQuestion, startsOver, answer)
+
     fun startingOver() = OutsideStep(status, reason, notice, comment, question, forgetsQuestion = true, startsOver = true)
+}
+
+// 최종 결정권자가 Approve나 Request changes로 리뷰해 병합할지 정한 것.
+class ReviewAnswer(decision: MergeDecision, review: Remark) {
+    val choice = InquiryChoice.Option(if (decision == MergeDecision.MERGE) 1 else 2)
+    val by: String = review.author.login
+    val url: String = review.url
 }

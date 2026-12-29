@@ -38,10 +38,22 @@ class VerdictWriter(
             (listOf(known) + written.zip(titles) { review, title -> "$title\n\n${shorten(review.report.orEmpty(), room.coerceAtLeast(REPORT_MARGIN))}" }).joinToString("\n\n"),
             listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
             // CI가 없으면 합쳐 보아도 확인할 것이 없어 바로 병합한다.
-            reason = "1번을 선택하면 병합합니다. ${if (candidate.pullRequest.ciStatus == null) "" else "기준 브랜치에 새 커밋이 있으면 먼저 반영하고 CI를 다시 확인합니다. "}2번을 선택하면 새 커밋이 올라올 때까지 기다립니다. " +
-                "의견을 직접 작성하면 그 내용을 리뷰어에게 전달해 다시 리뷰하고, 결정이 필요한 사항이 남아 있으면 다시 요청합니다. 답변한 뒤 새 커밋이 올라오면 1번과 2번 답변은 적용하지 않고 다시 리뷰합니다.",
+            reason = "1번을 선택하거나 Approve로 리뷰하면 병합합니다. ${if (candidate.pullRequest.ciStatus == null) "" else "기준 브랜치에 새 커밋이 있으면 먼저 반영하고 CI를 다시 확인합니다. "}2번을 선택하거나 Request changes로 리뷰하면 새 커밋이 올라올 때까지 기다립니다. " +
+                "의견을 직접 작성하면 그 내용을 리뷰어에게 전달해 다시 리뷰하고, 결정이 필요한 사항이 남아 있으면 다시 요청합니다. 답변한 뒤 새 커밋으로 내용이 달라지면 그 답변은 적용하지 않고 다시 리뷰합니다.",
         )
     }
+
+    // ADE가 연 PR을 최종 결정권자의 Approve로 병합하며 적어 둘 것. PR에는 달지 않고 화면에 보인다. review는 이 commit을 리뷰한 것이다.
+    fun approval(candidate: MergeCandidate, review: TaskFix?): InquiryContent = InquiryContent.of(
+        "PR #${candidate.number}의 현재 코드를 병합할까요?",
+        listOfNotNull(
+            candidate.last?.takeIf { it.status == AutoMergeStatus.HELD }?.let { "자동 병합하지 않은 이유: ${it.reason}" },
+            "커밋 ${candidate.head.take(COMMIT_LENGTH)}에 남긴 Approve입니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
+            review?.report?.let { write(gradeOf(review), "에이전트의 리뷰:", shorten(it, MAX_REPORTS_LENGTH)) },
+        ).joinToString("\n\n"),
+        listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
+        reason = "GitHub에서 Approve로 리뷰하면 병합 승인으로 처리합니다.",
+    )
 
     // 정한 대로 병합하지 못하고 있다.
     fun blocked(decider: String, reason: String): String = "${pullRequestWriter.mention(listOf(decider))}**병합할 수 있지만 아직 완료하지 못했습니다.** $reason 문제가 해결되면 이어서 병합합니다."
@@ -55,7 +67,7 @@ class VerdictWriter(
     )
 
     fun returned(candidate: MergeCandidate, review: TaskFix): String = write(
-        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.",
+        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.policy.outside == OutsideReview.MERGE) " 최종 결정권자가 Approve로 리뷰하면 현재 코드를 그대로 병합합니다." else ""}",
         gradeOf(review),
         pullRequestWriter.quote(review.report),
     )

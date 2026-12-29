@@ -14,9 +14,9 @@ class DecisionWriter(
     private val pullRequestRepository: PullRequestRepository,
     private val taskFixReader: TaskFixReader,
 ) {
-    // inquiries는 이 작업에서 물은 것이다. 정한 것이 없으면 null이다.
+    // inquiries는 이 작업에서 물은 것이다. 정한 것이 없으면 null이다. Approve를 적어 둔 것(Inquiry.decider)은 그 변경만 승인한 것이라, 바뀐 코드를 보는 agent에 넘기지 않는다.
     fun write(task: Task, inquiries: List<Inquiry>): String? {
-        val decisions: List<Decision> = (inquiries.mapNotNull { describe(it) } + findRemarks(task)).sortedBy { it.at }
+        val decisions: List<Decision> = (inquiries.filter { it.decider == null }.mapNotNull { describe(it) } + findRemarks(task)).sortedBy { it.at }
         if (decisions.isEmpty()) return null
         return buildString {
             appendLine("# 사람이 정한 것\n")
@@ -33,7 +33,7 @@ class DecisionWriter(
         val answered: List<Inquiry> = inquiries.filter { it.decider != null && it.answer != null }
         if (answered.isEmpty()) return null
         // 서버는 댓글을 쓰고 1분쯤 뒤에 읽는다. 그사이에 쓴 말이 답보다 먼저 쓴 것으로 보이지 않게, 댓글을 쓴 때를 적는다.
-        val posted: List<Remark> = if (answered.any { it.answer?.url != null }) findPosted(task) else emptyList()
+        val posted: List<Remark> = if (answered.any { it.answer?.url != null }) read(task).let { it.remarks + it.reviews } else emptyList()
         val decisions: List<Decision> = answered.mapNotNull { inquiry -> describe(inquiry, posted.find { it.isAt(inquiry.answer?.url) }?.writtenAt) }.sortedBy { it.at }
         return buildString {
             appendLine("# 최종 결정권자가 정한 것\n")
@@ -54,12 +54,13 @@ class DecisionWriter(
         val handled: Map<String, FixResult> = taskFixReader.findAll(task.id).filter { it.result == FixResult.PUSHED || it.result == FixResult.NO_CHANGES }
             .flatMap { fix -> (fix.cause as? FixCause.ReviewRequest)?.remarks.orEmpty().map { Remark.keyOf(it) to checkNotNull(fix.result) } }.toMap()
         if (handled.isEmpty()) return emptyList()
-        return findPosted(task)
-            .filter { it.author.trusted && !it.isFromServer && it.key in handled && it.text.isNotEmpty() }
+        // 취소한 리뷰는 넘기지 않았다(ReviewFixStarter).
+        return read(task).remarks
+            .filter { it.review?.state != ReviewState.DISMISSED && it.author.trusted && !it.isFromServer && it.key in handled && it.text.isNotEmpty() }
             .map { describe(it, handled.getValue(it.key)) }
     }
 
-    private fun findPosted(task: Task): List<Remark> = pullRequestComments.findAll(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number)
+    private fun read(task: Task): PullRequestTalk = pullRequestComments.read(task.repository, checkNotNull(pullRequestRepository.find(task.id)).number)
 
     private fun describe(remark: Remark, result: FixResult): Decision {
         val place: String = remark.line?.let { " (`${it.path}`${it.number?.let { number -> " ${number}번째 줄" }.orEmpty()}에 단 댓글)" }.orEmpty()

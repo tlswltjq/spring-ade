@@ -39,8 +39,18 @@ class InquiryDesk(
         // 답할 사람이 정해져 있으면 그 사람만 부른다.
         val called: List<String> = draft.decider?.let { listOf(it) } ?: draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
         // 댓글을 적은 때를 물은 때와 같게 둔다. 열린 질문의 댓글인지 이것으로 안다(ReplyRepository.findUnsent).
-        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, called), inquiry.askedAt)
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, called, draft.guide), inquiry.askedAt)
         return inquiry
+    }
+
+    // 묻기 전에 PR의 리뷰로 이미 정했다. 물을 것과 답을 함께 적고, isTold면 묻는 댓글 대신 무엇을 승인으로 처리했는지만 알린다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun record(draft: InquiryDraft, answer: ReviewAnswer, isTold: Boolean = true): Inquiry {
+        val inquiry: Inquiry = inquiryRepository.append(draft, Instant.now(clock))
+        inquiryRepository.answer(inquiry.id, toAnswer(inquiry, answer.choice, answer.by, answer.url))
+        val answered: Inquiry = read(inquiry.id)
+        if (isTold) reply(answered, pullRequestWriter.approvalRecorded(answered), inquiry.askedAt)
+        return answered
     }
 
     // 작업이 물은 것이고 남은 질문이 없으면 그 작업을 다시 기다리게 한다. 지시(GOAL)가 물은 것이면 답만 적는다. 이어 가는 것은 물은 쪽이 한다.

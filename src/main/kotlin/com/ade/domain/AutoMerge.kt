@@ -169,7 +169,7 @@ data class AutoMergeState(
     val revertFailure: String? = null,
     // headCommit이 기준 branch를 합치기만 한 것이면 그전의 commit들. 먼저 본 것부터다. 밖에서 연 PR에만 있다.
     val earlierHeads: List<String> = emptyList(),
-    // 지금의 변경을 병합할지 물은 것. MERGED면 그 병합을 승인한 것이고, 자동 병합했으면 없다. 밖에서 연 PR에만 있다.
+    // 지금의 변경을 병합할지 물은 것. MERGED면 그 병합을 승인한 것이고, 자동 병합했으면 없다. ADE가 연 PR이면 최종 결정권자의 Approve를 적어 둔 것이다.
     val inquiryId: InquiryId? = null,
     // 병합하지 않고 닫은 때. 다시 열어도 남는다. 밖에서 연 PR에만 있다.
     val closedAt: Instant? = null,

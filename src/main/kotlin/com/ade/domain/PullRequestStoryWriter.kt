@@ -51,7 +51,12 @@ class PullRequestStoryWriter(
     }
 
     private fun describe(remark: Remark): String {
-        val place: String = remark.line?.let { " (`${it.path}`${it.number?.let { number -> " ${number}번째 줄" }.orEmpty()}에 단 댓글)" }.orEmpty()
+        val place: String = remark.line?.let { " (`${it.path}`${it.number?.let { number -> " ${number}번째 줄" }.orEmpty()}에 단 댓글)" } ?: when (remark.verdict) {
+            ReviewState.APPROVED -> " (Approve로 리뷰하며 쓴 글)"
+            ReviewState.CHANGES_REQUESTED -> " (Request changes로 리뷰하며 쓴 글)"
+            ReviewState.DISMISSED -> " (취소된 리뷰의 글)"
+            ReviewState.COMMENTED, null -> ""
+        }
         return "## ${remark.author.login}, ${remark.writtenAt}$place\n\n${fenced(shorten(remark.body.visibleText().trim(), MAX_REMARK_LENGTH))}"
     }
 

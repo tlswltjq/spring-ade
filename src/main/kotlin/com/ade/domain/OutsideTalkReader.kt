@@ -5,7 +5,7 @@ import com.ade.storage.InquiryRepository
 import java.time.Instant
 import org.springframework.stereotype.Component
 
-// 밖에서 연 PR에서 오간 말을 GitHub에서 읽고, 누가 정할 수 있는 사람인지 가린다.
+// 밖에서 연 PR에서 오간 말과 리뷰를 GitHub에서 읽고, 누가 정할 수 있는 사람인지 가린다.
 @Component
 @ConditionalOnWorker
 class OutsideTalkReader(
@@ -17,7 +17,7 @@ class OutsideTalkReader(
     // 저장소에 권한이 있는 사람과 PR을 올린 쪽의 것만 본다. 올린 쪽은 저장소에 쓸 수 있는 bot일 수도 있어 이름으로 가린다.
     // 질문은 댓글을 읽은 뒤에 읽는다(InquiryRemark).
     fun read(candidate: MergeCandidate): OutsideTalk = with(candidate) {
-        val posted: List<Remark> = pullRequestComments.findAll(repository, number)
+        val talk: PullRequestTalk = pullRequestComments.read(repository, number)
         val inquiries: List<Inquiry> = inquiryRepository.findAll(repository, number)
         // 판정만 하면 결정권자를 부르지 않는다. 운영자의 말만 따른다.
         val decider: String? = if (policy.outside == OutsideReview.MERGE) decisionMakers.find(projectId, repository, policy) else null
@@ -31,32 +31,46 @@ class OutsideTalkReader(
         }
         // 물은 적이 있는 PR에 "/ade 2 까닭"이라고 쓴 것은 답을 기다리는 질문이 없어도 거절일 수 있다. 시킨 것으로도 읽어 리뷰어에게 넘긴다.
         fun mayRefuse(sent: SentAnswer): Boolean = sent.remark.isRequest && sent.decision == MergeDecision.DECLINE && inquiries.any { it.decider != null && !it.askedAt.isAfter(sent.remark.writtenAt) }
-        val all: List<SentAnswer> = posted.map { SentAnswer(it, InquiryRemark.of(it, inquiries)) }
+        // Approve나 Request changes로 리뷰한 것은 글이 없어도 답이다. 정할 수 없는 사람의 것은 글만 의견으로 본다.
+        // 취소한 리뷰는 그 사람의 마지막 것이면 답을 거둔 것이다. PR을 올린 쪽도 남의 리뷰를 취소할 수 있어, 없던 것으로 치지 않고 묻는다.
+        fun isVerdict(review: Remark): Boolean = (mayDecide(review.author) || wasDecider(review)) && (review.verdict != ReviewState.DISMISSED || (policy.outside == OutsideReview.MERGE && review in talk.verdicts))
+        val verdicts: List<Remark> = talk.reviews.filter { isVerdict(it) }
+        val all: List<SentAnswer> = ((talk.remarks - verdicts.toSet()).map { SentAnswer(it, InquiryRemark.of(it, inquiries)) } + verdicts.map { SentAnswer(it, answer = null) }).sortedBy { it.remark.writtenAt }
         val heard: List<SentAnswer> = all.filter { !it.remark.isFromServer && (it.remark.author.trusted || it.remark.author.login == now.author) }
-        val (answers: List<SentAnswer>, remarks: List<SentAnswer>) = heard.partition { it.answer != null || isUnnumbered(it.remark) }
+        val (answers: List<SentAnswer>, remarks: List<SentAnswer>) = heard.partition { it.answer != null || it.remark in verdicts || isUnnumbered(it.remark) }
         OutsideTalk(
             remarks.map { it.remark }, answers, heard.filter { (it in answers || mayRefuse(it)) && (mayDecide(it.remark.author) || wasDecider(it.remark)) },
-            remarks.filter { (mayDecide(it.remark.author) || wasDecider(it.remark)) && it.decision != MergeDecision.MERGE && it.isWritten },
+            remarks.filter { (mayDecide(it.remark.author) || wasDecider(it.remark)) && it.decision != MergeDecision.MERGE && it.isWritten && !it.isInVerdict },
             heard.map { it.remark }.filter { mayDecide(it.author) }.toSet(), inquiries.filter { it.decider != null }, question, all,
+            approval = heard.find { it.remark in talk.verdicts && it.remark.verdict == ReviewState.APPROVED && it.remark.author.trusted && it.remark.author.login.equals(decider, ignoreCase = true) },
         )
     }
 }
 
-// 댓글 하나와, 그것을 질문의 답으로 읽은 것. 어느 질문의 답인지 적지 않았으면 answer가 없다.
+// 댓글이나 리뷰 하나와, 그것을 질문의 답으로 읽은 것. 어느 질문의 답인지 적지 않았거나 리뷰면 answer가 없다.
 class SentAnswer(val remark: Remark, val answer: InquiryRemark?) {
-    val decision: MergeDecision = MergeDecision.of(InquiryRemark.textOf(remark))
+    // 리뷰는 함께 적은 글보다 Approve와 Request changes가 먼저다.
+    val decision: MergeDecision = when (remark.verdict) {
+        ReviewState.APPROVED -> MergeDecision.MERGE
+        ReviewState.CHANGES_REQUESTED -> MergeDecision.DECLINE
+        ReviewState.DISMISSED -> MergeDecision.REVIEW
+        ReviewState.COMMENTED, null -> MergeDecision.of(InquiryRemark.textOf(remark))
+    }
 
     // 질문의 번호만 있고 답이 없다. 서버가 알렸다.
-    val isBlank: Boolean = InquiryRemark.textOf(remark).isBlank()
+    val isBlank: Boolean = remark.verdict == null && InquiryRemark.textOf(remark).isBlank()
+
+    // Approve나 Request changes로 리뷰하며 줄에 단 댓글. 그 리뷰와 함께 정한 것이라 따로 묻지 않는다.
+    val isInVerdict: Boolean = remark.line != null && (remark.review?.state == ReviewState.APPROVED || remark.review?.state == ReviewState.CHANGES_REQUESTED)
 
     // AI가 붙이는 서명 말고도 쓴 것이 있다.
     val isWritten: Boolean = InquiryRemark.withoutSignature(InquiryRemark.textOf(remark)).isNotBlank()
 
     // 묻는 글에 이 말을 함께 알렸는지 가리는 값(Inquiry.told). 알린 뒤에 고쳤으면 다시 알려야 한다.
-    val key: String = "answer ${remark.key} ${InquiryRemark.textOf(remark).hashCode()}"
+    val key: String = "answer ${remark.key} ${remark.verdict ?: InquiryRemark.textOf(remark).hashCode()}"
 
     // 받은 답을 쓴 댓글이면, 지금도 그 답으로 읽히는지. 번호 없이 쓴 것은 그 뒤에 물은 질문의 답으로 읽힐 수도 있어(InquiryRemark) 뜻만 견준다.
-    fun stillSays(accepted: InquiryAnswer): Boolean = remark.isRequest && decision == MergeDecision.of(accepted)
+    fun stillSays(accepted: InquiryAnswer): Boolean = (remark.isRequest || remark.verdict != null) && decision == MergeDecision.of(accepted)
 }
 
 class OutsideTalk(
@@ -74,8 +88,10 @@ class OutsideTalk(
     private val questions: List<Inquiry>,
     // 지금의 변경을 두고 물은 것.
     question: Inquiry?,
-    // PR에 있는 댓글 모두.
+    // PR에 있는 댓글과 정할 수 있는 사람의 리뷰 모두.
     private val posted: List<SentAnswer>,
+    // 최종 결정권자의 지금 유효한 Approve. 앞의 변경에 한 것일 수도 있다.
+    val approval: SentAnswer?,
 ) {
     // 이 PR에서 마지막으로 받은 답.
     private val answered: Inquiry? = questions.filter { it.answer != null }.maxByOrNull { checkNotNull(it.answer).answeredAt }
@@ -93,7 +109,10 @@ class OutsideTalk(
     // ADE는 질문마다 처음 온 답만 받는다. 거둔 질문에 답했거나, 마음이 바뀌었거나, 번호를 틀렸거나 적지 않으면 받지 못한다. 그렇다고 지나치면 안 된다.
     val refusals: List<SentAnswer> = statements.filterNot { it.isBlank || it.decision == MergeDecision.MERGE || isAccepted(it) || isResolved(it) }
 
-    // 번호로 답한 댓글을 나중에 고치거나 지웠다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
+    // 답으로 받은 리뷰를 취소했다(Dismiss).
+    val isReviewDismissed: Boolean = source?.remark?.verdict == ReviewState.DISMISSED
+
+    // 번호로 답한 댓글을 나중에 고치거나 지웠거나, 답으로 받은 리뷰를 취소했다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
     val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.stillSays(it) != true } == true
 
     // 정할 수 있는 사람이 답이 아니라 말로 쓴 것 가운데, 병합한다고 정한 사람이 듣지 못한 것. "/ade" 없이 멈추라고 쓴 것일 수 있다. 정말 그런 뜻인지는 서버도 리뷰어도 확실히 가릴 수 없어 다시 묻는다.
@@ -133,6 +152,15 @@ class OutsideTalk(
 
     // 운영자나 최종 결정권자가 그 뒤에 답하거나 시켰는지.
     fun isDecidedAfter(time: Instant): Boolean = questions.any { it.answer?.answeredAt?.isAfter(time) == true } || findDecisiveRequests(time).isNotEmpty()
+
+    // 그 뒤에 누가 답했거나 시켰는지. 서버가 답을 읽은 때가 아니라 쓴 때와 견준다.
+    fun isSettledAfter(time: Instant): Boolean = questions.any { question -> question.answer?.let { findWrittenAt(it) }?.isAfter(time) == true } || findDecisiveRequests(time).isNotEmpty()
+
+    // 이미 답으로 받은 리뷰인지.
+    fun isAnswer(review: Remark): Boolean = questions.any { review.isAt(it.answer?.url) }
+
+    // 그때까지 물은 것. 거둔 것도 든다.
+    fun findQuestionsUntil(time: Instant): List<Inquiry> = questions.filter { !it.askedAt.isAfter(time) }
 
     // 그 리뷰를 알리며 물은 것. 거둔 것도 든다.
     fun findQuestionsOn(review: TaskFix): List<Inquiry> = questions.filter { review.reviewKey in it.told }

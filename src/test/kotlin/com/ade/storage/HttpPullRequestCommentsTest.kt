@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.PullRequestTalk
 import com.ade.domain.Remark
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
@@ -62,6 +63,28 @@ class HttpPullRequestCommentsTest {
         )
         assertEquals("ghost false null", found[3].author.let { "${it.login} ${it.trusted} ${it.id}" })
         assertEquals(7, found.first { it.url == "r1" }.author.id)
+    }
+
+    @Test
+    @DisplayName("리뷰의 결정과 리뷰한 commit을 읽는다. 글 없이 한 결정도 읽고, 사람마다 마지막 결정만 유효하다")
+    fun readsReviews() {
+        fun review(id: Int, login: String, state: String, body: String = "", commit: String? = "c$id"): String =
+            """{"id":$id,"html_url":"r$id","body":"$body","user":{"login":"$login","id":7},"author_association":"OWNER","submitted_at":"2026-01-01T00:0$id:00Z","state":"$state","commit_id":${commit?.let { "\"$it\"" }}}"""
+        answers["/repos/octo/sample/pulls/3/reviews"] = listOf(
+            review(1, "octo", "CHANGES_REQUESTED", body = "이름을 줄여 줘"),
+            review(2, "Octo", "APPROVED"),
+            review(3, "octo", "COMMENTED", body = "고마워요"),
+            review(4, "mate", "DISMISSED", commit = null),
+            review(5, "octo", "PENDING"),
+        )
+        answers["/repos/octo/sample/pulls/3/comments"] = listOf(line("l1", review = 1, number = 12))
+
+        val talk: PullRequestTalk = comments.read(SAMPLE, 3)
+
+        assertEquals(listOf("r1 CHANGES_REQUESTED c1", "r2 APPROVED c2", "r4 DISMISSED null"), talk.reviews.map { "${it.url} ${it.verdict} ${it.review?.commit}" })
+        assertEquals(listOf("r2", "r4"), talk.verdicts.map { it.url })
+        // 줄에 단 댓글은 어느 리뷰의 것인지 알지만 그 자체가 결정은 아니다.
+        assertEquals(listOf("r1 CHANGES_REQUESTED CHANGES_REQUESTED", "l1 CHANGES_REQUESTED null", "r3 COMMENTED null"), talk.remarks.map { "${it.url} ${it.review?.state} ${it.verdict}" })
     }
 
     @Test

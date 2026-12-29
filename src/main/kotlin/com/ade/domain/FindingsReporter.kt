@@ -14,13 +14,13 @@ class FindingsReporter(
     private val pullRequestWriter: PullRequestWriter,
     private val clock: Clock,
 ) {
-    // 스스로 병합하지 않고 넘기는 댓글.
-    fun hold(task: Task, number: Int, obstacle: MergeObstacle.Hold) {
+    // 스스로 병합하지 않고 넘기는 댓글. guide는 PR에서 정하는 법이다.
+    fun hold(task: Task, number: Int, obstacle: MergeObstacle.Hold, guide: String?) {
         val review: TaskFix? = taskFixReader.findAll(task.id).findOpenFindings()
         when {
-            review == null || review.report != obstacle.detail -> append(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail))
-            isTold(review) -> replyRepository.append(Reply.of(task.repository, number, "${pullRequestWriter.mergeHeld(obstacle.reason, null)} 지적 내용은 이전 댓글에서 확인할 수 있습니다.", Instant.now(clock)))
-            else -> replyRepository.append(create(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail), review))
+            review == null || review.report != obstacle.detail -> append(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail, guide))
+            isTold(review) -> replyRepository.append(Reply.of(task.repository, number, pullRequestWriter.mergeHeld("${obstacle.reason} 지적 내용은 이전 댓글에서 확인할 수 있습니다.", detail = null, guide), Instant.now(clock)))
+            else -> replyRepository.append(create(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.detail, guide), review))
         }
     }
 

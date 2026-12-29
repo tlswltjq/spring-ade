@@ -56,7 +56,7 @@ class TaskInquirer(
     // attempt가 시작할 때 agent에 알려 줄 것.
     fun consult(history: TaskHistory, attempt: TaskAttempt): Consultation {
         val current: Set<AttemptId> = history.attempts.filter { it.fixNumber == attempt.fixNumber }.map { it.id }.toSet()
-        val (answered: List<Inquiry>, answeredBefore: List<Inquiry>) = history.inquiries.filter { it.answer != null }.partition { it.attemptId in current }
+        val (answered: List<Inquiry>, answeredBefore: List<Inquiry>) = history.inquiries.filter { it.answer != null && it.decider == null }.partition { it.attemptId in current }
         val last: AttemptRecord? = history.findAskedBefore(attempt)
         val question: AgentQuestion? = AgentQuestion.read(last?.finalResponse, jsonMapper)
         return Consultation(
