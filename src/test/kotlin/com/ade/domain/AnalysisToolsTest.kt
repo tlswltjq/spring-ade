@@ -22,7 +22,7 @@ class AnalysisToolsTest {
     private val tools = AnalysisTools(
         snapshots,
         object : IssueReader {
-            override fun find(repository: RepositoryRef, number: Int): Issue? {
+            override fun find(repository: RepositoryRef, number: Int, task: TaskId?): Issue? {
                 assertEquals("octo/sample", repository.name)
                 return findIssue(number)
             }

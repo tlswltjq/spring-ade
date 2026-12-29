@@ -45,7 +45,7 @@ class VisibleTextTest {
     @Test
     @DisplayName("GitHub가 받는 가장 긴 글도 금방 읽는다")
     fun readsLongText() {
-        listOf("a <!--", "<b>", "<!-- a -->", ">", "- ", "`", "*a ", "[", "<!--\n\n").forEach { part ->
+        listOf("a <!--", "<b>", "<!-- a -->", ">", "- ", "`", "*a ", "[", "<!--\n\n", "<p a=", "<p a=\"\n", "[a](b \"c\")", "![", "[a]: b\n", "[^a]: b\n\n").forEach { part ->
             val text: String = part.repeat(65_536 / part.length)
             assertTimeoutPreemptively(Duration.ofSeconds(10), { text.visibleText() }, part)
         }

@@ -81,6 +81,10 @@ class FiledIssueRepository(
         jdbcClient.sql("select issue_number from filed_issue where project_id = :project and issue_number in (:numbers)").param("project", projectId.value).param("numbers", numbers)
             .query { row, _ -> row.getInt("issue_number") }.set()
 
+    // GitHub에 만들라고 했는데 아직 번호를 받지 못한 이슈가 있는지.
+    fun isPublishing(projectId: ProjectId): Boolean =
+        jdbcClient.sql("select exists (select 1 from filed_issue where project_id = ? and status = 'PENDING' and issue_requested_at is not null)").param(projectId.value).query(Boolean::class.java).single()
+
     // 아직 등록하지 않은 것. 오래된 것부터다.
     fun findPending(): List<FiledIssue> = jdbcClient.sql("select * from filed_issue where status = 'PENDING' order by created_at, id").query { row, _ -> toIssue(row) }.list()
 

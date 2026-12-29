@@ -1,15 +1,16 @@
 package com.ade.storage
 
-import com.ade.domain.findEvidence
 import com.ade.domain.AnalysisTools
 import com.ade.domain.Issue
 import com.ade.domain.IssueReader
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RepositorySnapshot
 import com.ade.domain.TargetRepository
+import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.ToolCall
 import com.ade.domain.WorkspaceRoot
+import com.ade.domain.findEvidence
 import com.ade.testRuntime
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,7 +41,7 @@ class GitRepositorySnapshotsTest(
     private val tools = AnalysisTools(
         snapshots,
         object : IssueReader {
-            override fun find(repository: RepositoryRef, number: Int): Issue? = null
+            override fun find(repository: RepositoryRef, number: Int, task: TaskId?): Issue? = null
         },
         json,
     )

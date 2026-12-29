@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.IssueRequestRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
@@ -8,10 +9,11 @@ import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 
-// 이슈의 댓글로 맡긴 일을 맡았는지, 어떻게 끝났는지 이슈에 달 댓글을 적어 둔다. 맡거나 끝내는 트랜잭션 안에서 부른다. 다는 것은 ReplySender가 한다.
+// 이슈의 댓글이나 라벨로 맡긴 일을 맡았는지, 어떻게 끝났는지 이슈에 달 댓글을 적어 둔다. 맡거나 끝내는 트랜잭션 안에서 부른다. 다는 것은 ReplySender가 한다.
 @Component
 class IssueReporter(
     private val issueRequestRepository: IssueRequestRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
     private val priorTaskReader: PriorTaskReader,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val workOverlaps: WorkOverlaps,
@@ -41,9 +43,10 @@ class IssueReporter(
 
     // API로 맡긴 작업이면 하지 않는다.
     fun ended(task: Task) {
-        if (!issueRequestRepository.exists(task.id)) return
+        val isAssigned: Boolean = issueAssignmentRepository.exists(task.id)
+        if (!isAssigned && !issueRequestRepository.exists(task.id)) return
         val response: String? = taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse
-        append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, response, isShared = workOverlaps.findOpen(task).isNotEmpty()))
+        append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, response, isShared = workOverlaps.findOpen(task).isNotEmpty(), isAssigned))
     }
 
     // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.
