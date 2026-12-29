@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
 import com.ade.storage.BaseCiRepository
+import com.ade.storage.InquiryRepository
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.PullRequestRepository
@@ -32,6 +33,7 @@ class MergeWatcher(
     private val pullRequestWriter: PullRequestWriter,
     private val issueTitles: IssueTitles,
     private val replyRepository: ReplyRepository,
+    private val inquiryRepository: InquiryRepository,
     private val projectGate: ProjectGate,
     private val inquiryDesk: InquiryDesk,
     private val transactionTemplate: TransactionTemplate,
@@ -108,12 +110,16 @@ class MergeWatcher(
     private fun openRevert(task: Task, state: AutoMergeState) {
         if (!projectGate.isWritable(task.repository)) return
         val commit: String = checkNotNull(state.mergeCommit)
-        val revert: Revert = revert(task, commit, branch = "ade/revert-${task.id.value}")
+        val revert: Revert = revert(task, commit, branch = "ade/revert-${task.id.value}", approval = findApproval(state))
         finishRevert(task, commit, revert.url, revert.failure)
     }
 
+    // 사람이 병합한다고 답해 병합했으면 그 질문.
+    private fun findApproval(state: AutoMergeState): Inquiry? =
+        state.inquiryId?.let { inquiryRepository.find(it) }?.takeIf { it.answer?.let(MergeDecision::of) == MergeDecision.MERGE }
+
     // 다시 하면 될 수 있는 실패는 예외로 둔다. 나머지는 이유를 돌려준다. push할 때마다 CI가 돌 수 있어 되풀이하지 않는다.
-    private fun revert(task: Task, commit: String, branch: String): Revert {
+    private fun revert(task: Task, commit: String, branch: String, approval: Inquiry?): Revert {
         // 연 뒤 저장하기 전에 서버가 멈췄으면 이미 있다.
         pullRequests.find(task.repository, branch)?.let { return Revert(url = it) }
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
@@ -121,7 +127,7 @@ class MergeWatcher(
         return try {
             if (isRecovered(task, commit)) return Revert(failure = AutoMergeState.BASE_RECOVERED)
             when (val pushed: RevertPush = revertBranches.push(task.repository, task.baseBranch, commit, branch, pullRequestWriter.revertMessage(task, issueTitle, number, commit))) {
-                RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, issueTitle, number), pullRequestWriter.revertBody(task, number, commit)))
+                RevertPush.Pushed -> Revert(url = pullRequests.open(task.repository, branch, task.baseBranch, pullRequestWriter.revertTitle(task, issueTitle, number), pullRequestWriter.revertBody(task, number, commit, approval)))
                 is RevertPush.Failed -> Revert(failure = pushed.reason)
             }
         } catch (e: GitHubUnavailableException) {

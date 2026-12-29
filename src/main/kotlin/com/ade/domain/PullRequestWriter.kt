@@ -79,8 +79,11 @@ class PullRequestWriter {
         if (question == null) "ADE가 판정하고 규칙에 따라 병합했다.\n" else "ADE가 최종 결정권자의 답을 받아 병합했다.\n",
         "작업: ${task.id.value}",
         reviewer?.let { "리뷰: $it" },
-        question?.let { "결정: ${it.answer?.by ?: it.decider} (${it.id.label})" },
+        question?.let { "결정: ${approverOf(it)} (${it.id.label})" },
     ).joinToString("\n")
+
+    // 로그인이 없는 서버의 화면에서 답하면 누구인지 적히지 않는다.
+    private fun approverOf(question: Inquiry): String? = question.answer?.by ?: question.decider
 
     // 스스로 병합한 뒤 기준 branch의 CI가 실패했을 때 그 PR에 다는 댓글.
     fun mergeFailed(commit: String, revertUrl: String?, failure: String?): String =
@@ -91,8 +94,10 @@ class PullRequestWriter {
 
     fun revertMessage(task: Task, issueTitle: String?, number: Int, commit: String): String = "${revertTitle(task, issueTitle, number)}\n\n$commit 을 되돌린다."
 
-    fun revertBody(task: Task, number: Int, commit: String): String =
-        "ADE가 #$number PR을 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다.\n\n" +
+    // approval은 최종 결정권자가 병합한다고 답한 질문이다. ADE가 스스로 정해 병합했으면 없다.
+    fun revertBody(task: Task, number: Int, commit: String, approval: Inquiry?): String =
+        "ADE가 #$number PR을 병합한 뒤 `${task.baseBranch}`의 CI가 실패했다. 이 PR은 그 병합($commit)이 바꾼 것만 되돌린다." +
+            approval?.let { " 병합은 `${approverOf(it)}`의 답(${it.id.label})을 받아 했다." }.orEmpty() + "\n\n" +
             "- 병합한 것 때문이면 이 PR을 병합한다. ADE가 스스로 병합하지는 않는다.\n" +
             "- CI가 우연히 실패한 것이면 CI를 다시 돌리고 이 PR을 닫는다.\n" +
             "- 어느 쪽이든 끝나면 ADE의 프로젝트에서 자동 병합을 다시 켠다."

@@ -26,7 +26,7 @@ class OutsidePullRequestMerger(
             // CI가 없으면 합쳐도 새로 알 수 있는 것이 없다. 충돌하지 않는 것은 GitHub가 보았다.
             if (base.behind > 0 && pullRequest.ciStatus != null) return@run mergeSender.updateBranch(this)
             autoMergeJudge.findBaseProblem(this, base)
-                ?: mergeSender.merge(this, pullRequestWriter.outsideMergeMessage(task, (review?.cause as? FixCause.MergeReview)?.reviewer, decision)) { it.outside == OutsideReview.MERGE && it.version == policy.version }
+                ?: mergeSender.merge(this, pullRequestWriter.outsideMergeMessage(task, (review?.cause as? FixCause.MergeReview)?.reviewer, decision), decision) { it.outside == OutsideReview.MERGE && it.version == policy.version }
         }
         when (obstacle) {
             null -> null
