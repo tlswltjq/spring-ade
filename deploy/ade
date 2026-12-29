@@ -75,7 +75,7 @@ ask_runtime() {
         *node*) test='npm ci && npm test' default='registry.npmjs.org' ;;
         *python*) test='pip install -r requirements.txt && python -m pytest' default='pypi.org files.pythonhosted.org' ;;
         *" go@"*) test='go test ./...' default='proxy.golang.org sum.golang.org' ;;
-        *maven@*) test='mvn -B test' ;;
+        *maven*) test='mvn -B test' ;;
         *java@*) ;;
         *) test= ;;
     esac
