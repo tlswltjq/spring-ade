@@ -204,7 +204,7 @@ class IssueFlowPageTest(
         assertTrue("작업을 시작하지 않았습니다. <b>octo</b>에게 쓰기 권한이 없습니다." in page.lines, page.text)
         assertEquals("/ui/tasks/tsk_first", page.href("issue-3-task"))
         assertTrue("분류 안 함" in page.text.substringAfter("\n#3 "), page.text)
-        assertEquals(listOf("3-task", "7-task", "8-refusal"), Regex("id=\"issue-(\\d+-(?:task|refusal))\"").findAll(page.html).map { it.groupValues[1] }.sorted().toList())
+        assertEquals(listOf("3-task", "7-task", "8-refusal", "8-task"), Regex("id=\"issue-(\\d+-(?:task|refusal))\"").findAll(page.html).map { it.groupValues[1] }.sorted().toList())
         assertFalse("<b>octo" in page.html, page.html)
         assertTrue("켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요." in page.text, page.text)
     }

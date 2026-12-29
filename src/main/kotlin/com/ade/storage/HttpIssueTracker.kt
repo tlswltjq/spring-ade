@@ -59,6 +59,8 @@ class HttpIssueTracker(
                 else -> throw response.failure()
             }
         }
+        // 저장소의 이름이 바뀌었거나 볼 권한을 잃어도 같은 응답이 온다. 이슈가 없는 것으로 보면 안 된다.
+        if (issue == null) rest.checkRepository()
         issue?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
     }
 
@@ -210,11 +212,15 @@ class HttpIssueTracker(
 
     private fun RestClient.readEvents(number: Int, page: Int): EventPage = get().uri("/issues/$number/events?per_page=$PAGE_SIZE&page=$page").exchange { _, response ->
         when (response.statusCode.value()) {
-            200 -> EventPage(checkNotNull(response.bodyTo(EVENTS)) { "응답이 비어 있다" }, last = response.headers.getFirst(HttpHeaders.LINK)?.let { LAST_PAGE.find(it) }?.groupValues?.get(1)?.toInt() ?: page)
+            200 -> EventPage(checkNotNull(response.bodyTo(EVENTS)) { "응답이 비어 있다" }, last = response.headers.getFirst(HttpHeaders.LINK)?.let { lastPageOf(it) } ?: page)
             in MISSING -> EventPage(emptyList(), last = page)
             else -> throw response.failure()
         }
     }
+
+    // 마지막 쪽에 있으면 null이다. 뒤의 쪽이 더 있는데 어디까지인지 모르면, 옛 기록을 마지막 것으로 보지 않게 그만둔다.
+    private fun lastPageOf(link: String): Int? =
+        LAST_PAGE.find(link)?.groupValues?.get(1)?.toInt() ?: null.also { check("rel=\"next\"" !in link) { "이벤트의 마지막 쪽을 알 수 없다: $link" } }
 
     // 이슈에 딸린 목록을 MAX_READS쪽까지 읽는다. 이슈가 없으면 null이다.
     private fun <T : Any> RestClient.readAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T>? {

@@ -11,6 +11,7 @@ import com.ade.domain.RepositoryRef
 import com.ade.domain.RequestPolicy
 import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.TriageResult
 import com.ade.domain.title
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
@@ -57,9 +58,15 @@ class HttpIssueReader(
             body = created?.body ?: approved?.body ?: issue.body.orEmpty(),
             author = author,
             // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
-            comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null) else emptyList(),
+            comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null).filter { approved == null || mayFollow(it, writer) } else emptyList(),
             isCreatedByServer = created != null,
         )
+    }
+
+    // 승인한 글로 하는 작업에는, 승인한 뒤에 작성자가 바꿀 수 있는 글을 넣지 않는다. 작성자의 댓글과, 이슈를 읽고 모델이 이유를 적은 분류 결과다.
+    private fun mayFollow(comment: IssueComment, writer: IssueAuthor): Boolean = when {
+        comment.author.isServer -> !TriageResult.isReportedIn(comment.body)
+        else -> comment.author.login != writer.login
     }
 
     // 서버가 만들었다고 적어 둔 번호면 그때 적어 둔 글. 프로젝트가 아니면(ade.mode=local) Goal이 없다.

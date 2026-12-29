@@ -11,7 +11,7 @@ interface IssueTracker {
     // 그 라벨이 붙은 열린 이슈. 먼저 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
     fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue>
 
-    // 닫혔거나 없거나 PR이면 null이다.
+    // 닫혔거나 없거나 PR이면 null이다. 저장소를 볼 수 없으면 예외다.
     fun find(repository: RepositoryRef, number: Int): OpenIssue?
 
     // 최근에 닫힌 이슈. 최대 30개다. PR은 제외한다. 중복이거나 이미 끝난 요청인지 판단하는 데만 쓴다.

@@ -8,12 +8,12 @@ import org.springframework.stereotype.Component
 @ConditionalOnAppMode
 class TriageCommentWriter {
     fun classified(result: TriageResult): String = buildString {
-        appendLine("### 분류 결과: ${result.decision.label}\n")
+        appendLine("${TriageResult.REPORT_TITLE} ${result.decision.label}\n")
         // 줄의 첫머리에 두지 않는다. 제목이나 목록처럼 보이는 글로 시작할 수 있다.
         appendLine("판단 이유: ${result.reason}\n")
         appendLine("- 종류: `${result.kind.text}`")
         appendLine("- 등급: ${result.grade.description}\n")
-        appendLine(nextStep(result))
+        appendLine(nextStep(result) + if (result.decision == TriageDecision.WORK) "" else " 저장소에 쓰기 권한이 있는 사람이 `ade` 라벨을 붙였으면 이 판단과 상관없이 작업을 시작합니다.")
         append("\n$FOOTER")
     }
 

@@ -27,11 +27,12 @@ class IssueFlowReader(
         val numbers: List<Int> = (triages.keys + assignedNumbers).sortedDescending().take(IssueFlow.MAX_RECENT)
         val titles: Map<Int, String> = issueTitles.findAll(project.ref, numbers)
         val assignments: Map<Int, IssueAssignment> = issueAssignmentRepository.findLatest(project.id, numbers)
+        val tasks: Map<Int, TaskId> = issueAssignmentRepository.findLatestTasks(project.id, numbers)
         return IssueFlow(
             project = project,
             policy = issueFlowRepository.findPolicy(project.id),
             obstacle = triageAgentChooser.findObstacle(project),
-            recent = numbers.map { TriagedIssue(it, triages[it], titles[it], assignments[it]) },
+            recent = numbers.map { TriagedIssue(it, triages[it], titles[it], assignments[it], tasks[it]) },
             startedLastDay = issueTriageRepository.countStartedSince(project.id, Instant.now(clock).minus(DAY)),
             perDay = triageLimits.perDay,
         )

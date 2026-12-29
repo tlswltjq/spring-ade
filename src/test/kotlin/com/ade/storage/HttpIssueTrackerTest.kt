@@ -118,15 +118,20 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("이슈 하나를 읽는다. 닫혔거나 PR이거나 없으면 null이다")
+    @DisplayName("이슈 하나를 읽는다. 닫혔거나 PR이거나 없으면 null이다. 저장소의 이름이 바뀌었거나 볼 권한을 잃었으면 null이 아니라 예외다")
     fun findsOne() {
         responses["GET /issues/1"] = 200 to issue(1, labels = """["bug"]""")
         responses["GET /issues/2"] = 200 to issue(2, state = "closed")
         responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
         responses["GET /issues/4"] = 410 to "{}"
+        responses["GET"] = 200 to "{}"
 
         assertEquals(setOf("bug"), tracker.find(SAMPLE, 1)?.labels)
         assertEquals(listOf(null, null, null, null), (2..5).map { tracker.find(SAMPLE, it) })
+        listOf(301, 404).forEach { status ->
+            responses["GET"] = status to "{}"
+            assertThrows(RuntimeException::class.java) { tracker.find(SAMPLE, 5) }
+        }
     }
 
     @Test
@@ -258,6 +263,9 @@ class HttpIssueTrackerTest {
         assertEquals(listOf(eventPage(1), eventPage(30)), requests.toList())
         assertTrue(tracker.wasRemoved(SAMPLE, 3, IssueLabel.ADE))
         assertFalse(tracker.wasRemoved(SAMPLE, 3, IssueLabel.BUG))
+
+        links[eventPage(1)] = lastPage(30).substringBefore(", ")
+        assertThrows(IllegalStateException::class.java) { tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE) }
     }
 
     @Test

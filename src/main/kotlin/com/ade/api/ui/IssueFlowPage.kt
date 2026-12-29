@@ -114,9 +114,9 @@ class TriageRow(
     val needsPerson: Boolean,
     // 중복이면 먼저 등록된 이슈.
     val duplicate: IssueLink?,
-    // `ade` 라벨로 시작한 작업의 화면. 시작하지 않았으면 없다.
+    // `ade` 라벨로 마지막에 시작한 작업의 화면. 시작한 적이 없으면 없다.
     val task: String?,
-    // `ade` 라벨을 붙였지만 작업을 시작하지 않은 이유.
+    // 마지막에 붙인 `ade` 라벨로 작업을 시작하지 않은 이유.
     val refusal: String?,
     // 추정 비용. 아직 모르면 없다.
     val cost: String?,
@@ -131,7 +131,7 @@ class TriageRow(
             return TriageRow(
                 issue.number, linkTo(issue.number).href, issue.title, triage?.let { Badge(it.status.label, it.status.tone) } ?: Badge("분류 안 함", "plain"), triage?.let { noteOf(it, times) },
                 result?.kind?.name(), result?.grade?.name, result?.decision?.label, result?.decision?.needsPerson ?: false, result?.duplicateOf?.let { linkTo(it) },
-                issue.assignment?.taskId?.let { "/ui/tasks/${it.value}" }, issue.assignment?.refusal,
+                issue.task?.let { "/ui/tasks/${it.value}" }, issue.assignment?.refusal,
                 triage?.estimatedCostUsd?.let { usd(it) }, times.moment(checkNotNull(triage?.let { it.finishedAt ?: it.startedAt ?: it.createdAt } ?: issue.assignment?.createdAt)),
             )
         }

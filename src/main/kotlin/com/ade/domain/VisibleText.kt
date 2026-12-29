@@ -15,7 +15,7 @@ import org.commonmark.parser.Parser
 // 숨길 수 있는 곳을 모두 찾지는 못한다. 링크의 주소, HTML의 속성, <?나 <!로 시작하는 다른 표시에 적은 글과, 표에서 칸을 넘는 ` 사이의 주석은 남는다.
 fun String.visibleText(): String {
     val comments = HiddenComments(this)
-    PARSER.parse(this).accept(comments)
+    MARKDOWN.parse(this).accept(comments)
     return comments.removed().withoutTagCharacters()
 }
 
@@ -70,7 +70,7 @@ private class HiddenComments(
     }
 }
 
-private val PARSER: Parser = Parser.builder()
+internal val MARKDOWN: Parser = Parser.builder()
     // 각주 안의 주석은 이것이 있어야 HTML로 읽힌다.
     // 표의 확장은 쓰지 않는다. \|가 있으면 자리를 틀리게 알려 주고, 짧은 글로도 memory를 다 쓰게 만들 수 있다.
     .extensions(listOf(FootnotesExtension.create()))

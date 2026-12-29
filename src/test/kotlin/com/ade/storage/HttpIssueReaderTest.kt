@@ -12,12 +12,17 @@ import com.ade.domain.GoalLimits
 import com.ade.domain.GoalStatus
 import com.ade.domain.Issue
 import com.ade.domain.IssueAssignment
+import com.ade.domain.IssueLabel
 import com.ade.domain.IssuePublication
+import com.ade.domain.MergeGrade
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RequestPolicy
 import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.TriageCommentWriter
+import com.ade.domain.TriageDecision
+import com.ade.domain.TriageResult
 import com.ade.domain.UserId
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
@@ -175,7 +180,10 @@ class HttpIssueReaderTest {
         }
         val task = TaskId("tsk_approved")
         approved[task] = ApprovedText("승인한 제목", "승인한 본문")
-        responses["$COMMENTS&page=1"] = 200 to "[${comment("외부인의 말", "\"NONE\"")},${comment("구성원의 말", "\"MEMBER\"")}]"
+        // 작성자의 댓글과, 이슈를 읽고 모델이 쓴 분류 결과는 승인한 뒤에 작성자가 바꿀 수 있다.
+        val own: String = comment("작성자의 말", "\"COLLABORATOR\"").replace("\"user\":null", """"user":{"login":"someone","id":2}""")
+        reply = TriageCommentWriter().classified(TriageResult(IssueLabel.BUG, MergeGrade.T1, TriageDecision.WORK, "고친 글을 읽고 쓴 이유", duplicateOf = null)).let { "표시\n$it" }
+        responses["$COMMENTS&page=1"] = 200 to "[${comment("외부인의 말", "\"NONE\"")},${comment("구성원의 말", "\"MEMBER\"")},$own,${comment(checkNotNull(reply).replace("\n", "\\n"), "\"NONE\"")}]"
         respond("NONE")
         listOf(null, TaskId("tsk_other")).forEach { assertFalse(reader.find(SAMPLE, 12, it)!!.author.trusted) }
 
@@ -185,7 +193,7 @@ class HttpIssueReaderTest {
             val issue: Issue = reader.find(SAMPLE, 12, task)!!
             assertEquals("승인한 제목 승인한 본문 someone 2 true false", with(issue) { "$title $body ${author.login} ${author.id} ${author.trusted} $isCreatedByServer" })
             val text: String = issue.trustedText()
-            assertTrue("승인한 본문" in text && "구성원의 말" in text && "외부인의 말" !in text && "고친" !in text, text)
+            assertTrue("승인한 본문" in text && "구성원의 말" in text && listOf("외부인의 말", "작성자의 말", "고친").none { it in text }, text)
             // 목표의 지시로는 쓸 수 없다. 운영자가 등록한 이슈가 아니다.
             assertFalse(RequestPolicy(AdeMode.APP, operatorId = 7).accepts(issue.author))
         }
