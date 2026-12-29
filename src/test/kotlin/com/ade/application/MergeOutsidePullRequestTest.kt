@@ -304,6 +304,36 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     }
 
     @Test
+    @DisplayName("병합한다는 답을 받아 병합한 것을 되돌리는 PR에는 누가 어느 질문에 답했는지 적는다. 조건을 붙인 답을 리뷰어에게 넘겨 병합한 것에는 적지 않는다")
+    fun namesApprover() {
+        turnOn()
+        hold()
+        open(12)
+        track()
+        val asked: InquiryId = question()
+        post("/ade ${asked.label} 1")
+        track(2)
+        failBase()
+        merged(12)
+        val approved: String = pullRequests.bodies.single()
+        assertTrue("#12 PR을 병합한 뒤" in approved && "병합은 `$me`의 답(${asked.label})을 받아 했다." in approved && "@" !in approved, approved)
+
+        clean()
+        turnOn()
+        hold()
+        open(12)
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(1, "단, 환불 규칙이 그대로일 때만이다"), viewer)
+        pass()
+        runReview()
+        track(2)
+        failBase()
+        merged(12)
+        val reviewed: String = pullRequests.bodies.single()
+        assertTrue("#12 PR을 병합한 뒤" in reviewed && "의 답(" !in reviewed, reviewed)
+    }
+
+    @Test
     @DisplayName("병합한 뒤 기준 branch의 CI가 실패하면 되돌리는 PR을 열고, 밖에서 연 PR은 판정만 한다. 열린 질문도 거둔다. 다시 고르면 이어 간다")
     fun haltsAfterFailure() {
         val project: Project = turnOn()
@@ -313,13 +343,14 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         val other: TaskId = open(13)
         track()
         assertEquals(Turn.ANSWER, turn(other))
-        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
+        failBase()
         merged(12)
 
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertEquals("false REVIEW", "${policy.enabled} ${policy.outside}")
         assertTrue("밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면" in policy.haltedReason.orEmpty(), policy.haltedReason)
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
+        assertFalse("의 답(" in pullRequests.bodies.single(), pullRequests.bodies.single())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
         // 올린 쪽은 ADE의 화면을 보지 못한다. 그 PR에 알린다.
@@ -573,7 +604,7 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         }
         track(2)
         assertEquals(listOf("WAITING"), rows("select status from auto_merge"))
-        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
+        failBase()
         merged(12)
         assertEquals(emptyList<String>(), revertBranches.reverted.toList())
     }
@@ -638,6 +669,11 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         track()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         assertEquals("RETURNED 프로젝트의 기준 브랜치(`main`)로 보낸 PR만 봅니다. 이 PR은 `release`로 보냈습니다.", state(task))
+    }
+
+    // 병합한 commit과 기준 branch의 CI가 실패하게 한다. 병합하기 전에 부르면 고쳐질 때까지 기다린다.
+    private fun failBase() {
+        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
     }
 
     private fun PullRequestSnapshot.on(branch: String) = PullRequestSnapshot(state, headCommit, openedAt, endedAt, updatedAt, conflicted, isDraft, branch, mergeability, mergeCommit, title, body, author)
