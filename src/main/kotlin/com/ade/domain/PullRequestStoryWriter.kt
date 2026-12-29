@@ -48,12 +48,15 @@ class PullRequestStoryWriter(
     }
 
     // 닫는다고 적은 것, 일부라고 적은 것, 나머지의 차례다. 앞의 둘만 PR이 맡았다고 적은 것이고(true), 나머지는 언급만 한 것이다. 둘 다로 적은 번호는 맡은 것이다.
+    // 맡았다고 적은 것은 화면에서 `Closes #12`처럼 낱말 바로 뒤에 번호가 보이는 것이다. 빈 줄이나 code를 사이에 둔 것은 아니다.
     // 이 저장소의 이름이나 주소와 함께 적은 것도 든다. 같은 번호를 쓰는 다른 저장소의 것(owner/name#12)은 들지 않는다.
     private fun findNumbers(task: Task, pullRequest: PullRequestSnapshot, number: Int): List<Pair<Int, Boolean>> {
         val repo: String = Regex.escape(task.repo)
         val own = Regex("""(?<![\w./-])(?:https?://(?:www\.)?github\.com/$repo/(?:issues|pull)/|$repo#|GH-)(?=\d)""", RegexOption.IGNORE_CASE)
         // 제목과 설명을 따로 읽는다. 이어 붙여 읽으면, code block을 여는 표시로 시작하는 제목이 설명 전체를 code로 만들어 거기에 적은 이슈를 찾지 못한다.
-        val text: String = listOf(pullRequest.title.onOneLine().trim(), pullRequest.body.visibleText()).joinToString("\n\n") { it.withoutCode() }.replace(own, "#")
+        // 빈 줄로 이어, 제목의 끝과 설명의 첫머리가 한 문단으로 읽히지 않게 한다. 보이지 않는 글자는 빼서 화면에 보이는 대로 읽는다.
+        val text: String = listOf(pullRequest.title.onOneLine().trim(), pullRequest.body.visibleText().withoutInvisibleCharacters())
+            .joinToString("\n\n") { it.withoutCode(CODE) }.replace(own, "#")
         return sequenceOf(CLOSING to true, PART to true, REFERENCE to false)
             .flatMap { (pattern: Regex, declared: Boolean) -> pattern.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.map { it to declared } }
             .filter { it.first != number }.distinctBy { it.first }.toList()
@@ -110,9 +113,18 @@ class PullRequestStoryWriter(
         private const val MAX_TALK_LENGTH = 20_000
         private const val MAX_REMARK_LENGTH = 4_000
 
-        private val CLOSING = Regex("""\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d{1,9})\b""", RegexOption.IGNORE_CASE)
-        private val PART = Regex("""\b(?:part\s+of|refs?):?\s+#(\d{1,9})\b""", RegexOption.IGNORE_CASE)
-        private val REFERENCE = Regex("""(?<![\w/&])#(\d{1,9})\b""")
+        // code가 있던 자리를 채우는 글자. 빈칸으로 채우면 "fix `typo` #12"의 fix와 번호가 이어져 보인다.
+        private const val CODE = '`'
+
+        // 낱말과 번호의 사이. 빈칸이나 쌍점이 있어야 한다. 강조 표시(*, _, ~)와 링크를 여는 표시([, <)는 있어도 되고, 줄은 한 번까지 바꿀 수 있다. 빈 줄을 넘으면 다른 문단이다.
+        private const val GAP = """(?=[*_~]*[:\h\n])[*_~:\h]*(?:\n\h*)?[\[<]?[*_~]*"""
+
+        // `_Closes #12_`처럼 밑줄로 강조한 것도 찾는다. \b는 밑줄을 글자로 세어 이것을 놓친다. `x_refs #12`나 `#12_x`처럼 이름의 일부인 것은 찾지 않는다.
+        private const val START = """(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)"""
+        private const val NUMBER = """#(\d{1,9})(?![A-Za-z0-9]|_+[A-Za-z0-9])"""
+        private val CLOSING = Regex("""$START(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)$GAP$NUMBER""", RegexOption.IGNORE_CASE)
+        private val PART = Regex("""$START(?:part(?:\h+|\h*\n\h*)of|refs?)$GAP$NUMBER""", RegexOption.IGNORE_CASE)
+        private val REFERENCE = Regex("""(?<![A-Za-z0-9/&])$NUMBER""")
     }
 }
 

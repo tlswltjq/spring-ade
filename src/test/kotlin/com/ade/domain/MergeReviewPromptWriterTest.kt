@@ -81,16 +81,26 @@ class MergeReviewPromptWriterTest {
             assertFalse(asksByIssue(outside(it)), it)
         }
         // 번호를 언급만 한 이슈는 무엇을 하려는지 아는 데만 쓴다. 기준으로 삼지 않는다.
-        listOf("참고: #7", "#7을 참고했다", "#7", "octo/sample#7 관련", "[이슈](https://github.com/Octo/sample/issues/7#issuecomment-81)", "Closes #404. #7도 본다", "prefs #7", "Depart of #7").forEach {
+        // 낱말 바로 뒤에 번호가 보이는 것만 맡았다고 적은 것이다. 빈 줄, code, 지운 주석을 사이에 둔 것은 언급이다.
+        val apart: List<String> = listOf("오타 fix\n\n#7 참고", "오타 fix\n\n<!-- 관련 이슈 -->\n#7 참고", "fix `typo` #7 참고", "오타 fix\n\n```\ncode\n```\n\n#7 참고", "- 오타 fix\n* #7 참고", "_#7_", "x_refs #7")
+        (listOf("참고: #7", "#7을 참고했다", "#7", "octo/sample#7 관련", "[이슈](https://github.com/Octo/sample/issues/7#issuecomment-81)", "Closes #404. #7도 본다", "prefs #7", "Depart of #7") + apart).forEach {
             val prompt: String = outside(it)
             assertFalse(asksByIssue(prompt), it)
             assertTrue("# 설명에 언급된 이슈 #7\n\n${PullRequestStoryWriter.MENTIONED}\n\n```\n제목: 제목" in prompt && "# 설명에 적힌 이슈 #7" !in prompt, it)
-            assertTrue("- PR의 설명에 적은 것을 다 하지 않았거나, 적지 않은 것을 바꿨다." in prompt && "PR의 설명과 이슈에" !in prompt && "PR의 설명이나 이슈에" !in prompt, it)
+            assertTrue("- PR의 설명에 적은 것을 다 하지 않았거나, 적지 않은 것을 바꿨다." in prompt && "PR의 설명과 이슈" !in prompt && "PR의 설명이나 이슈에" !in prompt, it)
+            assertTrue("- 어떻게 해야 맞는지 PR의 설명만으로 정할 수 없다." in prompt && "예: PR의 설명에는 로그인 시도를" in prompt && "예: 이슈에는" !in prompt, it)
+        }
+        // 제목의 끝과 설명의 첫머리는 이어 읽지 않는다.
+        listOf("Typo fix", "Fix `Login.kt`", "Update refs").forEach { title ->
+            assertTrue(outside("#7 참고", title = title).let { prompt -> !asksByIssue(prompt) && "# 설명에 언급된 이슈 #7" in prompt }, title)
         }
         assertTrue("이슈가 아니라 PR이다." in outside("#9에 이어서 한다").substringAfter("# 설명에 적힌 #9(다른 PR)"))
         listOf(
             "Closes #7", "Closes GH-7", "Closes http://github.com/octo/sample/issues/7", "#9에 이어서 한다. Part of #7", "Closes octo/sample#7", "Closes https://github.com/octo/sample/issues/7",
             "fixes: #7", "Resolved #7", "Refs #7", "ref: #7", "Refs https://github.com/Octo/sample/issues/7#issuecomment-81", "#7을 참고했다. Part of #7",
+            // 화면에 `Closes #7`로 보이는 것: 강조, 링크, 보이지 않는 글자, 다른 빈칸, 한 번의 줄바꿈.
+            "_Closes #7_", "__Refs__ #7", "**Closes** #7", "Closes **#7**", "*Part of* #7", "Closes [#7](https://github.com/octo/sample/issues/7)", "Closes <https://github.com/octo/sample/issues/7>",
+            "Closes\u00A0#7", "Closes\u3000#7", "Closes\u200B #7", "Clo\u200Bses #7", "Clo\u00ADses #7", "Closes \u2060#7", "Closes:#7", "Closes : #7", "Closes\n#7", "Part\u00A0of #7", "Part\nof #7",
         ).forEach {
             assertTrue(outside(it).let { prompt -> asksByIssue(prompt) && "# 설명에 적힌 이슈 #7" in prompt && "설명에 언급된 이슈" !in prompt }, it)
         }

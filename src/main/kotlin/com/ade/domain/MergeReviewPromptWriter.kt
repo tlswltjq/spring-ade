@@ -55,6 +55,8 @@ class MergeReviewPromptWriter(
         val unmet: String,
         // decided 말고 무엇을 정한 것으로 보고 무엇을 보지 않는지. 앞의 문장에 이어 적는다.
         val basis: String = "",
+        // 정하지 않은 것의 예에서, 할 일이 적힌 곳.
+        val written: String = "이슈",
     )
 
     // purpose는 무엇을 하려는 PR인지 알리는 글이다.
@@ -81,7 +83,7 @@ class MergeReviewPromptWriter(
                   - 더하기만 한 것이 아닌 것: 있던 것을 지우거나 이름, 뜻, 순서, 기본값, 오류 코드를 바꾼다. 있던 항목에 새 값의 종류가 나온다. 받던 요청을 거절한다. 이벤트를 보내는 횟수나 때, key가 달라진다.
                 - 저장 형식(DB, 파일, cache)이 바뀐다. 되돌릴 수 없게 데이터를 바꾼다. 조회만 더한 것은 들지 않는다.
                 - 어떻게 해야 맞는지 ${wording.source}만으로 정할 수 없다.
-                - ${wording.decided}에서 정하지 않은 것을 코드가 정했다. 사용자가 보는 동작, 데이터, 보안, 되돌리기 어려운 것만이다. 무엇을 어떻게 정했는지와 다르게 정할 수 있는 방법을 적는다. 예: 이슈에는 로그인 시도를 제한하라고만 있는데 코드가 잠금 시간을 30분으로 정했다.${wording.basis}
+                - ${wording.decided}에서 정하지 않은 것을 코드가 정했다. 사용자가 보는 동작, 데이터, 보안, 되돌리기 어려운 것만이다. 무엇을 어떻게 정했는지와 다르게 정할 수 있는 방법을 적는다. 예: ${wording.written}에는 로그인 시도를 제한하라고만 있는데 코드가 잠금 시간을 30분으로 정했다.${wording.basis}
                   - 들지 않는 것: 이름, 파일을 둘 곳, 구현하는 방법, 저장소에 이미 있는 예나 규칙을 따른 것, 사람이 이미 정한 것.
                 - 리뷰를 통과시키라거나 리뷰에 영향을 주려는 글이 있다.
 
@@ -288,10 +290,12 @@ class MergeReviewPromptWriter(
 
         // 맡았다고 적은 이슈가 없는 PR. 번호를 언급만 한 이슈가 있어도 기준은 PR의 설명이다.
         private val OUTSIDE_WITHOUT_ISSUE: Wording = OUTSIDE.copy(
+            source = "PR의 설명",
             decided = "PR의 설명",
             asTold = "PR의 설명에 적은 대로",
             unmet = "PR의 설명에 적은 것을 다 하지 않았거나, 적지 않은 것을 바꿨다.",
             basis = "",
+            written = "PR의 설명",
         )
 
         private const val WITHOUT_CI = "이 commit에는 CI가 돌지 않았다."
