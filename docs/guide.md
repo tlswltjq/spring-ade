@@ -725,8 +725,16 @@ ade:
 | Python(pip, uv) | `mise use --global python@3.14 uv` | `pypi.org`, `files.pythonhosted.org` |
 | Go | `mise use --global go@1.25` | `proxy.golang.org`, `sum.golang.org` |
 | Java의 다른 버전 | `mise use --global java@temurin-25` | 적지 않는다 |
-| Maven(`mvnw`가 없는 저장소) | `mise use --global maven@3.9.11` | 적지 않는다 |
+| Maven(`mvnw`가 없는 저장소) | 표 아래의 명령 | 적지 않는다 |
 | Ubuntu의 package | `apt-get update && apt-get install -y ffmpeg` | |
+
+Maven은 다음 명령으로 설치합니다. 다른 버전을 쓰려면 끝의 `3.9.11`만 바꿉니다. 기본 제공 환경 `maven-3.9`도 이 명령을 씁니다.
+
+```
+mise use --global 'http:maven[url=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz,checksum_url=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz.sha512]@3.9.11'
+```
+
+`mise use --global maven@3.9.11`은 Maven을 `archive.apache.org`에서 받습니다. 이 서버는 응답이 느려지거나 연결이 끊기는 일이 잦아 설치가 실패할 수 있습니다. 위 명령은 Maven이 라이브러리를 받는 Maven Central에서 같은 파일을 받고, 함께 올라와 있는 SHA-512 값으로 받은 파일을 확인합니다.
 
 - [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node, Python, Go 1.25, Java 17과 25다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
 - **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다. token이나 비밀번호는 적지 않는다. 설치한 것에 남으면 agent가 읽을 수 있다.
@@ -746,7 +754,7 @@ ade:
         image: our-ade-agent
   ```
 
-  자주 쓰는 환경은 적지 않아도 있다. `node-24`, `python-3.14`, `go-1.25`, `java-17`, `java-25`, `gradle-java-17`, `gradle-java-25`, `maven-3.9`다. 설치하는 명령은 위의 표와 같다. 연결할 주소에는 위의 표의 것과 함께 Gradle과 Maven의 저장소, `github.com`도 있다. 저장소가 둘 이상을 쓰면 `java-17+node-24`처럼 이어 적은 이름을 서버가 제안한다. 같은 이름을 `setup-profiles`에 적으면 그것을 쓴다.
+  자주 쓰는 환경은 적지 않아도 있다. `node-24`, `python-3.14`, `go-1.25`, `java-17`, `java-25`, `gradle-java-17`, `gradle-java-25`, `maven-3.9`다. 설치하는 명령은 위의 표와 같다. 연결할 주소에는 위의 표의 것과 함께 Gradle과 Maven의 저장소, `github.com`도 있다. 저장소가 둘 이상을 쓰면 `java-17+node-24`처럼 이어 적은 이름을 서버가 제안한다. 같은 이름을 `setup-profiles`에 적으면 그것을 쓴다. 서버를 업데이트해 이 환경의 명령이 바뀌어도 프로젝트의 설정에는 저장할 때의 명령이 남습니다. 새 명령으로 설치하려면 프로젝트의 설정을 다시 저장합니다.
 
   등록한 설정이 도는지 확인하는 container는 작업의 것과 따로 하나 더 뜬다. memory가 `ade.container.memory`만큼 더 든다.
 - 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.
