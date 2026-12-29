@@ -2,12 +2,10 @@ package com.ade.domain
 
 import com.ade.storage.ProjectAuditRepository
 import com.ade.storage.ProjectRepository
-import com.ade.storage.isDeadlock
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.springframework.stereotype.Component
-import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 
 // 프로젝트의 상태를 바꾼다. 상태는 여기서만 바꾼다. 바꾼 사람과 이유를 함께 적는다.
@@ -19,6 +17,7 @@ class ProjectMover(
     private val inquiryDesk: InquiryDesk,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
+    private val retryingTransaction: RetryingTransaction,
 ) {
     fun startVerifying(id: ProjectId) = move(id, ProjectState.VERIFYING, "VERIFY", detail = "첫 설정을 확인한다", by = null)
 
@@ -82,20 +81,8 @@ class ProjectMover(
     }
 
     // 작업을 꺼내거나 끝내는 쪽은 작업을 잠근 뒤 프로젝트를, 댓글을 접수하는 쪽은 프로젝트를 잠근 뒤 작업을 본다. 둘 사이에 이것이 끼면 셋이 서로를 기다린다.
-    // 그러면 MySQL이 바꾼 것이 가장 적은 이것을 끊는다. 아무것도 바뀌지 않았으므로 처음부터 다시 한다. 부르는 쪽이 연 트랜잭션이면 그 쪽의 것까지 되돌려져 다시 할 수 없다.
-    private fun <T> change(work: () -> T): T {
-        repeat(DEADLOCK_RETRIES) {
-            try {
-                return runInTransaction(work)
-            } catch (e: RuntimeException) {
-                if (TransactionSynchronizationManager.isActualTransactionActive() || !isDeadlock(e)) throw e
-            }
-        }
-        return runInTransaction(work)
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> runInTransaction(work: () -> T): T = transactionTemplate.execute { work() } as T
+    // 그러면 MySQL이 바꾼 것이 가장 적은 이것을 중단하므로 다시 실행한다.
+    private fun <T> change(work: () -> T): T = retryingTransaction.execute(work)
 
     private fun lock(id: ProjectId, expectedVersion: Int? = null): Project {
         val project: Project = projectRepository.lock(id) ?: throw ProjectNotFoundException()
@@ -108,9 +95,5 @@ class ProjectMover(
         if (!now.canMoveTo(next)) throw ProjectStateException(now)
         projectRepository.move(id, next, blockedReason)
         auditRepository.append(action, detail, Instant.now(clock), by, id)
-    }
-
-    companion object {
-        private const val DEADLOCK_RETRIES = 5
     }
 }

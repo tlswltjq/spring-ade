@@ -518,7 +518,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 프로젝트, Goal, 자원 순이고 자원끼리는 이름 순이다.** Goal을 잠근 채 작업을 잠그지 않는다. 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
-- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있어, `ProjectMover`가 끊기면 다시 한다.
+- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있다. 외부 PR 처리 방식을 바꾸는 쪽(`AutoMergeWriter.chooseOutside`)은 프로젝트를 잠근 뒤 승인 요청을 취소하므로, 승인 요청을 잠근 채 댓글을 저장하는 쪽(응답, 병합 완료)과 순서가 반대다. 이런 deadlock은 순서로 막지 않고 `RetryingTransaction`이 처음부터 다시 실행한다. `ProjectMover`, `AutoMergeWriter.chooseOutside`, `InquiryDesk.answer`가 쓴다. ADE가 1분마다 하는 일은 다음 차례에 다시 한다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.

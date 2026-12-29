@@ -6,18 +6,24 @@ import com.ade.domain.AutoMergeState
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.Inquiry
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryDesk
 import com.ade.domain.InquiryId
+import com.ade.domain.InquirySubject
+import com.ade.domain.InquiryWithdrawnException
 import com.ade.domain.MergeResult
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
+import com.ade.domain.RetryingTransaction
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
+import com.ade.storage.ProjectAuditRepository
+import com.ade.storage.ProjectRepository
 import com.ade.storage.TaskRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -29,8 +35,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 // 밖에서 연 PR을 병합까지 맡았을 때. 판정만 하는 일은 OutsidePullRequestTest가, 최종 결정권자의 답은 OutsideDecisionTest가 본다.
@@ -38,7 +46,12 @@ class MergeOutsidePullRequestTest(
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val inquiryDesk: InquiryDesk,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
+    @param:Autowired private val retryingTransaction: RetryingTransaction,
+    @param:Autowired private val projectRepository: ProjectRepository,
+    @param:Autowired private val projectAuditRepository: ProjectAuditRepository,
 ) : OutsidePullRequestAppTest() {
+    private var project: Project? = null
+
     @Test
     @DisplayName("통과하면 무엇을 통과했는지 먼저 댓글로 달고, 그다음에 병합한다. 아무도 부르지 않는다. 병합한 뒤의 CI를 본다")
     fun mergesApproved() {
@@ -433,9 +446,108 @@ class MergeOutsidePullRequestTest(
         assertNull(getTask.execute(task, viewer).autoMerge?.inquiryId)
     }
 
+    @Test
+    @DisplayName("PR에 새 커밋이 있거나 기준 브랜치를 합치느라 병합이 미뤄지는 사이에 병합을 거부해도, 승인을 다시 요청하지 않고 거부를 따른다")
+    fun followsDeclineWhileDelayed() {
+        val moved: TaskId = openWithPendingQuestion()
+        val asked: InquiryId = question()
+        pullRequests.merge = {
+            answerInquiry.execute(asked, InquiryChoice.Option(2), viewer)
+            MergeResult.Moved
+        }
+        track(2)
+        assertTrue(state(moved).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(moved))
+        assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
+        assertEquals(1, pullRequests.merged.size)
+
+        clean()
+        val behind: TaskId = openWithPendingQuestion()
+        val other: InquiryId = question()
+        pullRequests.behind = {
+            pullRequests.behind = { 0 }
+            answerInquiry.execute(other, InquiryChoice.Option(2), viewer)
+            1
+        }
+        track(2)
+        assertTrue(state(behind).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(behind))
+        assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
+        assertEquals(0, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("변경이 달라져 처음부터 다시 리뷰하기 시작하는 사이에 승인하면, 그 승인으로 병합하지 않는다")
+    fun ignoresApprovalOfEarlierChange() {
+        val task: TaskId = openWithPendingQuestion()
+        val project: Project = checkNotNull(project)
+        val rules: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        val asked: InquiryId = question()
+        // 기준 브랜치를 합친 커밋이라 같은 변경으로 보았는데, 기준 브랜치가 바뀌어 더는 그렇지 않다.
+        saveAutoMerge.execute(viewer, project.id, rules.copy(protectedPaths = rules.protectedPaths + "src"))
+        baseMerges.merged += commit(12, 2)
+        push(12, 2)
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '), state(task))
+        baseMerges.merged.clear()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = rules.protectedPaths))
+        val files: (Int) -> List<ChangedFile> = pullRequests.files
+        pullRequests.files = { number ->
+            pullRequests.files = files
+            answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+            files(number)
+        }
+        trackPullRequests.execute()
+        assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(protectedPaths = rules.protectedPaths + "src"))
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD", state(task).substringBefore(' '), state(task))
+        assertEquals(0, pullRequests.merged.size)
+        assertEquals(listOf("ANSWERED", "OPEN"), rows("select status from inquiry order by id"))
+    }
+
+    @Test
+    @DisplayName("승인 요청을 취소하는 순간에 외부 PR 처리 방식을 바꿔도 설정이 저장된다")
+    fun savesPolicyWhileWithdrawing() {
+        val task: TaskId = openWithPendingQuestion()
+        val project: Project = checkNotNull(project)
+        val asked: Inquiry = inquiryDesk.read(question())
+        var choosing: CompletableFuture<*>? = null
+        retryingTransaction.execute {
+            assertTrue(inquiryDesk.isStillOpen(asked))
+            // 설정을 바꾸는 쪽이 프로젝트를 잠그고 이 승인 요청을 기다리게 한다.
+            choosing = choosing ?: CompletableFuture.runAsync { chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW) }
+            Thread.sleep(500)
+            // MySQL은 바꾼 것이 적은 쪽을 중단한다.
+            repeat(20) { projectAuditRepository.append("TEST", "test", Instant.now()) }
+            inquiryDesk.withdraw(InquirySubject.OfTask(task))
+        }
+        checkNotNull(choosing).get(30, TimeUnit.SECONDS)
+        assertEquals(OutsideReview.REVIEW, getAutoMerge.execute(viewer, project.id).outside)
+        assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+    }
+
+    @Test
+    @DisplayName("외부 PR 처리 방식을 바꾸는 순간에 응답하면, 먼저 저장된 쪽을 따르고 응답이 필요 없어졌다고 알린다")
+    fun answersWhileSavingPolicy() {
+        openWithPendingQuestion()
+        val project: Project = checkNotNull(project)
+        val asked: InquiryId = question()
+        var answering: CompletableFuture<*>? = null
+        retryingTransaction.execute {
+            projectRepository.lock(project.id)
+            answering = answering ?: CompletableFuture.runAsync { answerInquiry.execute(asked, InquiryChoice.Option(1), viewer) }
+            Thread.sleep(500)
+            repeat(20) { projectAuditRepository.append("TEST", "test", Instant.now()) }
+            inquiryDesk.withdrawMergeQuestions(project.id)
+        }
+        val failure: ExecutionException = assertThrows<ExecutionException> { checkNotNull(answering).get(30, TimeUnit.SECONDS) }
+        assertTrue(failure.cause is InquiryWithdrawnException, "$failure")
+        assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+    }
+
     // 병합해도 된다고 알린 뒤 승인 조건을 강화해 승인을 요청하고, 조건을 되돌린다. 다음에 볼 때 자동 병합한다.
     private fun openWithPendingQuestion(): TaskId {
-        val project: Project = turnOn()
+        val project: Project = turnOn().also { this.project = it }
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         val task: TaskId = open(12)
         track(0)

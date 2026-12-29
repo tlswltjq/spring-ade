@@ -362,7 +362,7 @@ class FixPullRequestTest(
         cancelTask.execute(TaskId("tsk_1"))
         track()
         assertEquals("CANCELED 1", state())
-        assertTrue(comments.written.single().let { "[댓글](url-1)로 요청한 작업을 처리하던 중 취소했습니다" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { "[댓글](url-1)로 요청한 작업을 취소했습니다" in it }, comments.written.toString())
 
         write("/ade 다시 해 줘", minute = 2)
         touch()
@@ -373,7 +373,7 @@ class FixPullRequestTest(
         fix()
         track()
         assertEquals("CANCELED 2", state())
-        assertTrue("[댓글](url-2)로 요청한 작업을 처리하던 중 취소했습니다" in comments.written.last(), comments.written.toString())
+        assertTrue("[댓글](url-2)로 요청한 작업을 취소했습니다" in comments.written.last(), comments.written.toString())
         assertEquals(2, comments.written.size)
     }
 

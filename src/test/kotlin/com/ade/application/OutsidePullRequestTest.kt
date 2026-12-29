@@ -62,6 +62,7 @@ class OutsidePullRequestTest(
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val getInbox: GetInbox,
     @param:Autowired private val cancelTask: CancelTask,
+    @param:Autowired private val retryTask: RetryTask,
     @param:Autowired private val runNextTask: RunNextTask,
     @param:Autowired private val trackPullRequests: TrackPullRequests,
     @param:Autowired private val sendReplies: SendReplies,
@@ -408,6 +409,23 @@ class OutsidePullRequestTest(
         push(12, 2)
         review()
         assertEquals("PR_OPENED", state(task).substringBefore(' '))
+    }
+
+    @Test
+    @DisplayName("취소한 리뷰를 화면에서 다시 시도하면 그 판정을 PR에 알린다")
+    fun reportsRetriedReview() {
+        turnOn()
+        open(12)
+        track()
+        val task = TaskId(rows("select id from task").single())
+        cancelTask.execute(task, viewer)
+        track(3)
+        retryTask.execute(task, viewer)
+        assertTrue(runNextTask.execute())
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 20 minute").update()
+        track(3)
+        sendReplies.execute()
+        assertTrue("판정: " in comments.written.single(), comments.written.toString())
     }
 
     @Test
