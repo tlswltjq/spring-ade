@@ -1,0 +1,99 @@
+package com.ade.domain
+
+import java.math.BigDecimal
+import java.time.Instant
+import java.util.UUID
+
+// 프로젝트의 이슈를 어디까지 자동으로 처리할지.
+enum class IssueFlowMode(val label: String) {
+    // 이슈를 읽지 않는다.
+    OFF("사용 안 함"),
+
+    // 새 이슈를 분류한다. 저장소에 쓸 수 있는 사람이 `ade` 라벨을 붙인 이슈만 작업한다.
+    TRIAGE("분류만"),
+
+    // 새 이슈를 분류하고, 저장소에 쓸 수 있는 사람이 등록한 작은 이슈(T1, T2)는 바로 작업한다.
+    AUTO("작은 이슈는 자동"),
+}
+
+// 프로젝트마다 하나. 저장한 적이 없으면 OFF다.
+data class IssueFlowPolicy(
+    val mode: IssueFlowMode,
+    // 이때부터 등록한 이슈만 분류한다. OFF면 null이다. GitHub의 시각이다.
+    val since: Instant? = null,
+) {
+    companion object {
+        val OFF = IssueFlowPolicy(IssueFlowMode.OFF)
+    }
+}
+
+@JvmInline
+value class TriageId(val value: String) {
+    companion object {
+        fun next() = TriageId("tri_${UUID.randomUUID().toString().replace("-", "")}")
+    }
+}
+
+// 이슈 하나의 분류. 이슈마다 하나다.
+class IssueTriage(
+    val id: TriageId,
+    val repository: RepositoryRef,
+    val issueNumber: Int,
+    // 이슈를 등록한 사람의 GitHub 이름.
+    val author: String,
+    // 저장소에 권한이 있는 사람이나 ADE가 등록했다. 먼저 분류한다.
+    val isTrusted: Boolean,
+    val status: TriageStatus,
+    // 지금까지 모델을 호출한 횟수.
+    val attempts: Int,
+    // 이때까지 기다렸다가 다시 한다. WAITING에만 있을 수 있다.
+    val nextAttemptAt: Instant?,
+    // DONE에만 있다.
+    val result: TriageResult?,
+    // FAILED면 분류하지 못한 이유, 다시 기다리는 WAITING이면 직전에 하지 못한 이유다.
+    val failureReason: String?,
+    // GitHub에 라벨을 붙인 때. DONE이나 FAILED인데 null이면 아직 붙이지 않았다.
+    val labeledAt: Instant?,
+    val createdAt: Instant,
+    val startedAt: Instant? = null,
+    val finishedAt: Instant? = null,
+    val model: String? = null,
+    val estimatedCostUsd: BigDecimal? = null,
+)
+
+enum class TriageStatus(val label: String) {
+    WAITING("대기 중"),
+    RUNNING("분류 중"),
+    DONE("분류 완료"),
+    FAILED("분류 실패"),
+}
+
+class TriageResult(
+    val kind: IssueLabel,
+    val grade: MergeGrade,
+    val decision: TriageDecision,
+    // 이슈의 댓글과 화면에 보여 줄 이유. 멘션과 링크는 뺀 글이다.
+    val reason: String,
+    // 중복이면 그 이슈의 번호.
+    val duplicateOf: Int? = null,
+) {
+    init {
+        require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
+        require((duplicateOf != null) == (decision == TriageDecision.DUPLICATE)) { "중복일 때만 이슈 번호가 있다" }
+    }
+}
+
+// 분류의 결론. 작업할 필요가 없다고 봐도 ADE가 이슈를 닫지는 않는다.
+enum class TriageDecision(val label: String) {
+    WORK("작업 필요"),
+    DUPLICATE("중복된 이슈"),
+    ALREADY_DONE("이미 처리됨"),
+    OUT_OF_SCOPE("프로젝트의 범위 밖"),
+    QUESTION("작업이 아닌 질문"),
+    NEEDS_INFO("정보 부족"),
+    NEEDS_DECISION("사람의 결정 필요"),
+    ;
+
+    // 사람이 답하기 전에는 진행할 수 없다.
+    val needsPerson: Boolean get() = this == NEEDS_INFO || this == NEEDS_DECISION
+}

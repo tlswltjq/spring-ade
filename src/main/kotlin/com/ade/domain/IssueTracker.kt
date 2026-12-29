@@ -1,0 +1,89 @@
+package com.ade.domain
+
+import java.time.Instant
+
+// 이슈를 접수하고 할당하는 데 필요한 것을 읽고, 라벨을 붙이고 뗀다. 구현은 storage에 둔다(HttpIssueTracker).
+// GitHub에 연결하지 못하면 GitHubUnavailableException, 권한이나 저장소의 설정을 고쳐야 하면 IllegalStateException이다.
+interface IssueTracker {
+    // 열린 이슈. 최근에 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
+    fun findOpen(repository: RepositoryRef): List<OpenIssue>
+
+    // 최근에 닫힌 이슈. 최대 30개다. PR은 제외한다. 중복이거나 이미 끝난 요청인지 판단하는 데만 쓴다.
+    fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue>
+
+    // 이미 붙은 라벨은 그대로 둔다. 저장소에 없는 라벨은 설명과 색을 정해 먼저 만든다. 이슈가 없어졌으면 아무것도 하지 않는다.
+    fun addLabels(repository: RepositoryRef, number: Int, labels: Set<IssueLabel>)
+
+    // 붙어 있지 않거나 이슈가 없어졌으면 아무것도 하지 않는다.
+    fun removeLabel(repository: RepositoryRef, number: Int, label: IssueLabel)
+
+    // 그 라벨을 마지막으로 붙인 사람. 지금 붙어 있지 않거나 기록을 찾지 못하면 null이다.
+    fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler?
+
+    // 저장소에 쓸 수 있는 사람인지(GitHub의 write, maintain, admin). 공개 저장소에는 누구나 read 권한이 있다.
+    fun canWrite(repository: RepositoryRef, login: String): Boolean
+
+    // 이 이슈보다 먼저 끝나야 하는 이슈(GitHub의 blocked by) 가운데 아직 열려 있는 것의 번호.
+    fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int>
+
+    companion object {
+        const val MAX_ISSUES = 500
+    }
+}
+
+class OpenIssue(
+    val number: Int,
+    val title: String,
+    val author: IssueAuthor,
+    // 라벨의 이름. ADE가 쓰지 않는 라벨도 들어 있다.
+    val labels: Set<String>,
+    // 담당자의 GitHub 이름.
+    val assignees: List<String>,
+    val createdAt: Instant,
+    // 등록한 사람이 GitHub App이면 그 App의 id. 사람이면 null이다.
+    val appId: Long? = null,
+) {
+    fun has(label: IssueLabel): Boolean = labels.any { label.matches(it) }
+}
+
+class ClosedIssue(
+    val number: Int,
+    val title: String,
+    // 완료가 아니라 하지 않기로 하고 닫았다(not planned, duplicate).
+    val isDropped: Boolean,
+)
+
+class Labeler(
+    val login: String,
+    // ADE의 GitHub App이 붙였다.
+    val isServer: Boolean,
+    val at: Instant,
+)
+
+// ADE가 이슈에 붙이는 라벨 전부. 이 밖의 라벨은 붙이거나 떼지 않는다.
+enum class IssueLabel(
+    // GitHub는 라벨의 대소문자를 구분하지 않는다.
+    val text: String,
+    val description: String,
+    // GitHub 라벨의 색. "#"은 적지 않는다.
+    val color: String,
+) {
+    BUG("bug", "의도와 다르게 동작하는 문제", "d73a4a"),
+    ENHANCEMENT("enhancement", "새 기능이나 개선", "a2eeef"),
+    DOCUMENTATION("documentation", "문서 작업", "0075ca"),
+    QUESTION("question", "질문이나 문의", "d876e3"),
+    T1("tier:T1", "설계 변경 없는 수정", "c2e0c6"),
+    T2("tier:T2", "소규모 기능 추가", "bfd4f2"),
+    T3("tier:T3", "기존 사용 방식 변경", "fef2c0"),
+    T4("tier:T4", "새로운 개념 도입", "f9d0c4"),
+    ADE("ade", "ADE가 맡아 처리하는 이슈", "5319e7"),
+    NEEDS_HUMAN("needs-human", "사람의 확인이나 결정이 필요한 이슈", "fbca04"),
+    ;
+
+    fun matches(name: String): Boolean = name.equals(text, ignoreCase = true)
+
+    companion object {
+        val KINDS: Set<IssueLabel> = setOf(BUG, ENHANCEMENT, DOCUMENTATION, QUESTION)
+        val GRADES: Map<MergeGrade, IssueLabel> = mapOf(MergeGrade.T1 to T1, MergeGrade.T2 to T2, MergeGrade.T3 to T3, MergeGrade.T4 to T4)
+    }
+}
