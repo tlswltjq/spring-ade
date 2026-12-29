@@ -250,6 +250,9 @@ open class FakeRepository(
     // 저장소의 소유자가 라벨을 붙인다.
     fun label(number: Int, name: String) = changeLabel(number, name, isAdded = true, isByBot = false)
 
+    // 저장소의 소유자가 라벨을 뗀다.
+    fun unlabel(number: Int, name: String) = changeLabel(number, name, isAdded = false, isByBot = false)
+
     // 이미 붙어 있거나 붙어 있지 않으면 기록하지 않는다. GitHub도 그렇다.
     private fun changeLabel(number: Int, name: String, isAdded: Boolean, isByBot: Boolean) {
         labels.compute(number) { _, before ->

@@ -103,6 +103,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 새 이슈를 분류할 것으로 접수하고 붙이지 못한 라벨 붙이기(`IssueCollector`, `TriageLabeler`). `ade.mode=app`에만, `TriageScheduler`에 있다 | 1분마다 |
 | `ade` 라벨이 붙은 이슈의 작업 시작과 취소(`IssueAssigner`). 위와 같다 | 1분마다. 접수한 바로 뒤 |
+| `needs-human` 라벨을 붙이고 떼기, 라벨을 뗀 것을 답으로 받기(`NeedsHumanKeeper`). 위와 같다 | 1분마다. 다른 일과 따로 돈다 |
 | 접수한 이슈 분류(`TriageNextIssue`). 위와 같다 | 끝나고 1초 뒤. 하나만 돈다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -295,6 +296,17 @@ flowchart LR
 - `AutoMerger`는 받은 답을 남은 의견으로 세지 않는다. 받지 않은 다른 답은 의견이라 사람에게 넘긴다.
 - 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거두고(`WITHDRAWN`), 질문을 단 곳에 답하지 않아도 된다고 남긴다(`InquiryWithdrawer`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
 
+### needs-human 라벨
+
+`NeedsHumanKeeper`가 1분마다 프로젝트마다 사람을 기다리는 이슈와 PR(`PersonWait`)을 DB에서 다시 계산해 라벨을 맞춘다. 기다리는 것은 GitHub에 단 열린 질문과 자동 병합이 `HELD`로 넘긴 PR이다. 답하거나 취소하는 쪽은 라벨을 신경 쓰지 않아도 된다. 질문이 닫히면 다음 차례에 라벨이 떨어진다.
+
+- 라벨을 붙인 것은 `needs_human_label`에 적는다. 여기에 없는 라벨은 사람이 붙인 것이라 떼지 않고 답으로도 읽지 않는다.
+- 라벨이 없으면 누가 뗐는지 이슈의 이벤트에서 읽는다. 사람이 뗐으면 `LabelAnswerer`가 댓글을 읽어 답을 정하고(`WrittenAnswer`) `InquiryDesk.answer`로 보낸다. 이미 받은 답이 있으면 그것을 따른다.
+- 질문한 때와 댓글을 쓴 때, 라벨을 뗀 때는 모두 GitHub의 시각으로 비교한다. 질문한 때는 질문 댓글의 `created_at`이다. 라벨을 뗀 뒤에 달린 질문은 그 사람이 보지 못한 것이므로 라벨을 다시 붙인다.
+- 이슈를 닫으면서 라벨을 뗀 것은 답으로 보지 않는다. 그래서 답을 읽기 전에 열려 있는지부터 확인한다.
+- `HELD`인 PR과 외부 PR의 승인 요청에서 라벨을 뗀 것은 병합하라는 뜻으로 보지 않는다. 같은 commit에는 다시 붙이지 않는다.
+- 라벨을 떼는 다른 자동화와 끝없이 주고받지 않게, 같은 질문에는 3번까지만 다시 붙인다(`reattached`).
+
 ### 서버가 멈추면
 
 어디까지 했는지는 memory가 아니라 DB와 작업 공간에 있다. 그래서 강제로 꺼도 이어 간다.
@@ -430,8 +442,9 @@ flowchart TD
 3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
 4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
 5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 하루 동안 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
+6. 결론이 "정보 부족"이나 "사람의 결정 필요"이거나 분류에 실패했으면, 5번에서 댓글 대신 질문(`InquirySubject.Triage`)을 저장한다. 이때는 종류와 등급 라벨을 붙이지 않는다. 답을 받으면 `InquiryDesk`가 같은 행을 `WAITING`으로 되돌리고, `TriagePromptWriter`가 그동안의 질문과 답을 넣어 다시 분류한다. 모델이 선택지를 적지 않아도 추천할 선택지 하나는 서버가 넣는다. 없으면 라벨만 떼어 진행하는 방법을 쓸 수 없다.
 
-서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 멈춘 것도 시도한 횟수에 넣는다. 세 번째 시도였으면 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버린다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
+서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 멈춘 것도 시도한 횟수에 넣는다. 세 번째 시도였으면 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버리고 분류 질문은 취소한다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
 
 ## `ade` 라벨로 맡긴 이슈
 
@@ -548,7 +561,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 프로젝트, Goal, 자원 순이고 자원끼리는 이름 순이다.** Goal을 잠근 채 작업을 잠그지 않는다. 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
-- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있다. 외부 PR 처리 방식을 바꾸는 쪽(`AutoMergeWriter.chooseOutside`)은 프로젝트를 잠근 뒤 승인 요청을 취소하므로, 승인 요청을 잠근 채 댓글을 저장하는 쪽(응답, 병합 완료)과 순서가 반대다. 이런 deadlock은 순서로 막지 않고 `RetryingTransaction`이 처음부터 다시 실행한다. `ProjectMover`, `AutoMergeWriter.chooseOutside`, `InquiryDesk.answer`가 쓴다. ADE가 1분마다 하는 일은 다음 차례에 다시 한다.
+- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있다. 이슈를 분류하다가 한 질문은 작업 대신 `issue_triage`의 행을 먼저 잠근다. 외부 PR 처리 방식을 바꾸는 쪽(`AutoMergeWriter.chooseOutside`)은 프로젝트를 잠근 뒤 승인 요청을 취소하므로, 승인 요청을 잠근 채 댓글을 저장하는 쪽(응답, 병합 완료)과 순서가 반대다. 이런 deadlock은 순서로 막지 않고 `RetryingTransaction`이 처음부터 다시 실행한다. `ProjectMover`, `AutoMergeWriter.chooseOutside`, `InquiryDesk.answer`가 쓴다. ADE가 1분마다 하는 일은 다음 차례에 다시 한다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.
@@ -627,6 +640,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 이슈 자동 분류는 프로젝트마다 24시간에 30개까지, 이슈 하나에 추정 0.50달러까지다. 외부인의 이슈는 그 절반까지만 쓴다. 중복이거나 필요 없는 이슈로 판단해도 닫지 않는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 이슈가 많이 등록되어 분류가 밀리거나, 분류 결과를 믿을 만해 이슈까지 닫게 하고 싶을 때 | 하루 상한은 설정 `ade.triage.per-day`, 나머지는 `TriageClaimer`, `TriageLimits`, `TriageLabeler` | 작음 |
+| `needs-human` 라벨을 떼면 질문한 뒤에 쓴 댓글을 답으로 읽고, 댓글이 없으면 2분 뒤에 추천한 선택지로 진행한다 ([#362](https://github.com/tlswltjq/spring-ade/issues/362)) | 라벨을 실수로 떼어 원하지 않는 방향으로 진행하는 일이 생길 때 | 기다리는 시간과 답할 수 있는 사람은 `LabelAnswerer`, 댓글을 읽는 규칙은 `WrittenAnswer` | 작음 |
 | 사람에게 묻지 않고 시작하는 것은 쓰기 권한이 있는 사람이 등록한 T1, T2 이슈까지다. 나머지는 사람이 `ade` 라벨을 붙여야 시작한다. 시작을 기다리는 작업은 프로젝트마다 하나다 ([#358](https://github.com/tlswltjq/spring-ade/issues/358)) | 분류와 PR의 품질을 믿을 만해 큰 이슈까지 맡기고 싶을 때 | `TriageLabeler`의 `mayStartAlone`과 `AssignmentStarter` | 작음 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. push하기 전의 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
