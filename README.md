@@ -18,6 +18,7 @@ Kotlin, Spring Boot, MySQL로 만들었다. 지금까지는 가짜 agent와 가�
 | 어떻게 만들었고 왜 그렇게 했는지 | [구조](docs/architecture.md) |
 | 내 저장소에 실제로 쓰기 | [처음 켜는 순서](docs/running.md) |
 | 설정과 동작 | 아래의 [실행](#실행)부터 |
+| 이슈를 등록하거나 PR 열기 | [기여 안내](CONTRIBUTING.md) |
 
 ## 체험하기
 
