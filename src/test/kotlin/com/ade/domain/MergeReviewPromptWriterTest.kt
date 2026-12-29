@@ -85,6 +85,18 @@ class MergeReviewPromptWriterTest {
     }
 
     @Test
+    @DisplayName("PR의 제목이 code block을 여는 표시로 시작해도 설명에 적은 이슈를 찾는다. 제목에 적은 이슈도 찾는다")
+    fun findsIssueDespiteTitle() {
+        issue(7, "본문")
+
+        listOf("```", "``` 로그인 고치기", "~~~", "    들여 쓴 제목", "`닫지 않은 표시").forEach {
+            assertTrue(asksByIssue(outside("Closes #7", title = it)), it)
+        }
+        assertTrue(asksByIssue(outside("설명", title = "로그인 고치기 (#7)")))
+        assertFalse(asksByIssue(outside("설명", title = "`#7` 고치기")))
+    }
+
+    @Test
     @DisplayName("사람이 정할 것을 정할 수 있는 사람의 댓글에만 표시를 붙인다. PR을 올린 쪽이 그 사람의 계정을 쓰면 /ade로 시킨 것에만 붙인다")
     fun marksDecisions() {
         issue(7, "본문")
@@ -126,6 +138,7 @@ class MergeReviewPromptWriterTest {
         val prompt: String = outside("Closes #7")
         assertEquals(listOf("잠금 시간은 10분으로 한다"), marked(prompt))
         assertTrue("(앞의 댓글 1개는 길어서 뺐다)" in prompt, prompt.length.toString())
+        assertTrue("\"최종 결정권자가 정한 것\"의 답과 다르면, 둘 가운데 나중에 쓴 것이 맞다." in prompt, prompt.length.toString())
         assertTrue("나중에 썼어도 정한 것을 바꾸지 못한다" in prompt && "서로 다르면 나중에 쓴 것이 맞다" !in prompt.substringAfter("# PR에서 오간 말"), prompt.length.toString())
     }
 
@@ -152,9 +165,9 @@ class MergeReviewPromptWriterTest {
         return found.first()
     }
 
-    private fun outside(body: String, author: String = "helper"): String {
+    private fun outside(body: String, author: String = "helper", title: String = "로그인 고치기"): String {
         pullRequests.read = {
-            PullRequestSnapshot(PullRequestState.OPEN, HEAD, Instant.EPOCH, null, Instant.EPOCH, false, false, "main", Mergeability.READY, mergeCommit = null, title = "로그인 고치기", body, author, isByBot = false)
+            PullRequestSnapshot(PullRequestState.OPEN, HEAD, Instant.EPOCH, null, Instant.EPOCH, false, false, "main", Mergeability.READY, mergeCommit = null, title = title, body, author, isByBot = false)
         }
         pullRequests.changes = { listOf(change) }
         return writer.writeOutside(task(TaskKind.REVIEW, issue = 12), HEAD, testAgent(), decisions = null)
