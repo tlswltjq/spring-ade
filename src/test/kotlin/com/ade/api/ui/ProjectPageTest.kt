@@ -15,6 +15,7 @@ import com.ade.domain.GitHubInstallation
 import com.ade.domain.GitHubRepository
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InstallationStatus
+import com.ade.domain.IssueRefusedException
 import com.ade.domain.Project
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectId
@@ -82,7 +83,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "filed_issue", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -1301,14 +1302,121 @@ class ProjectPageTest(
         assertTrue("맡을 수 있는 에이전트가 없습니다." in page.text)
         assertFalse("id=\"submit-" in page.html)
 
-        mapOf(GitHubUnavailableException("비밀") to "GitHub에 닿지 않거나", IllegalStateException("비밀") to "이슈를 읽을 수 없습니다").forEach { (failure, message) ->
+        mapOf(GitHubUnavailableException("속사정") to "GitHub에 닿지 않거나", IllegalStateException("속사정") to "이슈를 읽을 수 없습니다").forEach { (failure, message) ->
             fake.issues.failure = failure
             listOf(base, "$base/1").map { client.get(it) }.forEach {
                 assertEquals(200, it.response.statusCode())
                 assertTrue(message in it.text, it.text)
-                assertFalse("비밀" in it.html)
+                assertFalse("속사정" in it.html)
             }
         }
+    }
+
+    @Test
+    @DisplayName("이슈의 목록에서 이슈를 등록하고 그 이슈의 화면으로 간다. 같은 화면에서 두 번 보내도 하나고, 비밀 값은 가린다")
+    fun registersIssue() {
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        val page: Page = client.get(base)
+        assertFalse("<details id=\"register\" open" in page.html || "공개 저장소라" in page.text || "id=\"unfiled\"" in page.html)
+
+        val sent: Array<Pair<String, String>> = arrayOf("title" to " 주문이 <b>두 번</b> 접수된다 ", "body" to "첫 줄\r\npassword=hunter2 뒤")
+        repeat(2) { assertEquals("$base/501", click(page, "register-send", *sent).location()) }
+        val body: String = fake.createdIssues.created.values.single()
+        assertTrue("\n첫 줄\npassword=*** 뒤\n" in body && "ADE 화면에서 등록한 이슈입니다(`${viewer.login}`)." in body, body)
+        assertTrue("주문이 <b>두 번</b> 접수된다" in client.get("$base/501").text)
+        assertEquals("FILED SCREEN 0 ${viewer.userId.value}", jdbcClient.sql("select concat_ws(' ', status, origin, depth, created_by) from filed_issue").query(String::class.java).single())
+
+        // 같은 화면에서 내용을 바꿔 보내면 적은 것을 다시 보여 주고, 한 번 더 누르면 등록한다.
+        val changed: Page = click(page, "register-send", "title" to "둘", "body" to "다른 글")
+        assertEquals(409, changed.response.statusCode())
+        assertTrue("이미 다른 내용으로 등록했습니다." in changed.text, changed.text)
+        assertEquals("$base/502", click(changed, "register-send").location())
+
+        jdbcClient.sql("update github_repository set is_private = false where id = ?").param(project.repository.id).update()
+        assertTrue("공개 저장소라 누구나 볼 수 있습니다." in client.get(base).text)
+    }
+
+    @Test
+    @DisplayName("등록하지 못하면 이유와 함께 적은 것을 그대로 보여 준다. GitHub에 닿지 않으면 목록에서 기다리는 것을 보여 준다")
+    fun explainsUnregistered() {
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        fake.issues.issues[project.repository.name] = listOf(testIssue(7, "로그인이 안 된다."))
+        val page: Page = client.get(base)
+
+        val duplicate: Page = click(page, "register-send", "title" to "로그인이 안 된다", "body" to "<i>본문</i>")
+        assertEquals(409, duplicate.response.statusCode())
+        assertTrue("제목이 같은 열린 이슈가 있어 등록하지 않았습니다." in duplicate.text, duplicate.text)
+        assertEquals("$base/7", duplicate.href("error-link"))
+        assertEquals("로그인이 안 된다|<i>본문</i>", PageForm(duplicate, "register-send").fields.let { "${it["title"]}|${it["body"]}" })
+        assertFalse("<i>" in duplicate.html)
+
+        fake.createdIssues.failure = IssueRefusedException("저장소가 이슈를 쓰지 않습니다.")
+        val refused: Page = click(duplicate, "register-send", "title" to "회원 가입이 안 된다")
+        assertEquals(409, refused.response.statusCode())
+        assertTrue("저장소가 이슈를 쓰지 않습니다." in refused.text && "id=\"unfiled\"" !in refused.html, refused.text)
+        assertTrue("등록 실패" in client.get(base).text)
+
+        // 고친 뒤 다시 등록했으면 거절된 것은 보여 주지 않는다.
+        fake.createdIssues.failure = GitHubUnavailableException("속사정")
+        assertEquals(base, click(refused, "register-send").location())
+        val waiting: Page = client.get(base)
+        assertTrue("회원 가입이 안 된다" in waiting.text && "등록 대기" in waiting.text && "ADE가 이어서 등록합니다." in waiting.text && "등록 실패" !in waiting.text, waiting.text)
+        assertFalse("속사정" in waiting.html || "<i>" in waiting.html)
+
+        // 기다리던 사이에 같은 이슈가 생겼으면 그 이슈를 알려 준다.
+        jdbcClient.sql("update filed_issue set status = 'DUPLICATE', duplicate_of = 7, reason = '그사이 제목이 같은 이슈가 생겨 등록하지 않았습니다.', settled_at = created_at + interval 1 second where status = 'PENDING'").update()
+        val late: Page = client.get(base)
+        assertTrue("회원 가입이 안 된다" in late.text && "그사이 제목이 같은 이슈가 생겨" in late.text && "#7 보기" in late.text, late.text)
+
+        listOf("title" to " ", "body" to "", "title" to "가".repeat(201), "body" to "<!-- 숨김 -->", "key" to "").forEach { change ->
+            val rejected: Page = click(client.get(base), "register-send", *arrayOf("title" to "제목", "body" to "본문").filter { it.first != change.first }.toTypedArray(), change)
+            assertEquals(400, rejected.response.statusCode(), change.toString())
+            assertTrue("role=\"alert\"" in rejected.html, change.toString())
+        }
+        assertEquals(3, jdbcClient.sql("select count(*) from filed_issue").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("일을 맡지 않는 프로젝트와 다른 사람의 프로젝트에는 등록하지 않는다")
+    fun rejectsRegistration() {
+        val project: Project = projects.create(viewer)
+        val base = "/ui/projects/${project.id.value}/issues"
+        val page: Page = client.get(base)
+        jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
+        assertFalse("id=\"register\"" in client.get(base).html)
+        val paused: Page = click(page, "register-send", "title" to "제목", "body" to "본문")
+        assertEquals(409, paused.response.statusCode())
+        assertEquals("제목", PageForm(paused, "register-send").fields["title"])
+
+        val foreign: Project = projects.create(projects.viewer())
+        assertEquals(404, post("/ui/projects/${foreign.id.value}/issues", "key=k&title=a&body=b").response.statusCode())
+        assertEquals(0, jdbcClient.sql("select count(*) from filed_issue").query(Int::class.java).single())
+    }
+
+    @Test
+    @DisplayName("작업의 화면에 발견한 문제와 등록한 이슈를 보여 준다")
+    fun showsFindings() {
+        val project: Project = projects.create(viewer)
+        val task: String = projects.insertTask(project, "FAILED", issue = 7)
+        assertFalse("작업 중 발견한 문제" in client.get("/ui/tasks/$task").text)
+        listOf("PENDING" to null, "FILED" to 501, "DUPLICATE" to 7, "REFUSED" to null).forEachIndexed { index, (status, number) ->
+            jdbcClient.sql(
+                """
+                insert into filed_issue (id, project_id, origin, depth, title, title_key, body, evidence, task_id, attempt_id, source_number, issue_number, duplicate_of, issue_refusals, status, reason, created_at, settled_at)
+                values (?, ?, 'WORK', 1, ?, ?, '본문', '["a.kt:1"]', ?, 'att_1', 7, ?, ?, 0, ?, ?, now(6) + interval ? second, if(? = 'PENDING', null, now(6)))
+                """,
+            ).params(listOf("fil_$index", project.id.value, "<b>문제</b> $index", "문제$index", task, number.takeIf { status == "FILED" }, number.takeIf { status == "DUPLICATE" }, status, if (status == "REFUSED") "거절했다." else null, index, status)).update()
+        }
+        val page: Page = client.get("/ui/tasks/$task")
+        assertTrue("작업 중 발견한 문제" in page.text && "<b>" !in page.html, page.text)
+        assertEquals(listOf("등록 대기", "이슈로 등록함", "이미 있음", "등록 실패"), (0..3).map { index -> listOf("등록 대기", "이슈로 등록함", "이미 있음", "등록 실패").single { it in page.text.substringAfter("<b>문제</b> $index").substringBefore("<b>문제</b>").substringBefore("지시") } })
+        assertEquals("https://github.com/${project.repository.name}/issues/501", page.href("fil_1"))
+        assertTrue("거절했다." in page.text)
+        // 이슈의 목록에는 아직 등록하지 못한 것만 있다.
+        val issues: String = client.get("/ui/projects/${project.id.value}/issues").text
+        assertTrue("#7 작업 중에 발견했습니다." in issues && "<b>문제</b> 0" in issues && "<b>문제</b> 3" in issues && "<b>문제</b> 1" !in issues, issues)
     }
 
     @Test

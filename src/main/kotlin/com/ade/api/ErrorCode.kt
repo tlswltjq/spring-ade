@@ -34,6 +34,7 @@ import com.ade.domain.InstallationNotFoundException
 import com.ade.domain.InstructionTooLongException
 import com.ade.domain.InvalidWebhookException
 import com.ade.domain.InvalidGoalException
+import com.ade.domain.InvalidIssueDraftException
 import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.LoginExpiredException
 import com.ade.domain.LoginRefusedException
@@ -200,6 +201,7 @@ enum class ErrorCode(
     GOAL_ENDED("ADE-082", HttpStatus.CONFLICT, "이미 끝난 목표입니다."),
     INVALID_GOAL("ADE-083", HttpStatus.BAD_REQUEST, "instruction을 4000자까지 적어야 합니다."),
     GOAL_INSTRUCTION_LIMIT("ADE-093", HttpStatus.CONFLICT, "지시를 더할 수 있는 횟수를 모두 썼습니다. 목표를 멈추고 새로 시작해 주세요."),
+    INVALID_ISSUE_DRAFT("ADE-094", HttpStatus.BAD_REQUEST, "이슈의 제목은 200자까지, 내용은 20,000자까지 적어 주세요. 비워 둘 수 없습니다."),
     GOAL_NOT_RUNNABLE("ADE-084", HttpStatus.CONFLICT, "멈췄거나 상한에 닿은 목표의 작업은 시작할 수 없습니다."),
     GOAL_ISSUE("ADE-085", HttpStatus.UNPROCESSABLE_CONTENT, "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 작업이나 분석으로 따로 맡길 수 없습니다. 나눈 이슈에 맡겨 주세요."),
 
@@ -288,6 +290,7 @@ enum class ErrorCode(
             is GoalInstructionLimitException -> GOAL_INSTRUCTION_LIMIT
             is InvalidGoalException -> INVALID_GOAL
             is GoalNotRunnableException -> GOAL_NOT_RUNNABLE
+            is InvalidIssueDraftException -> INVALID_ISSUE_DRAFT
             is AgentRejectedException -> when (e.rejection) {
                 AgentRejection.RESOURCE_NOT_REGISTERED -> RESOURCE_NOT_REGISTERED
                 AgentRejection.RESOURCE_BUDGET_TOO_SMALL -> RESOURCE_BUDGET_TOO_SMALL

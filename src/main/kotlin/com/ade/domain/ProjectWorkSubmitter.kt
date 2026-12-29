@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.storage.AnalysisRepository
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.ProjectWorkRepository
 import com.ade.storage.SubmissionKeyRepository
@@ -25,6 +26,8 @@ class ProjectWorkSubmitter(
     private val analysisSubmitter: AnalysisSubmitter,
     private val goalStarter: GoalStarter,
     private val goalRepository: GoalRepository,
+    private val issueRegistrar: IssueRegistrar,
+    private val filedIssueRepository: FiledIssueRepository,
     private val taskRepository: TaskRepository,
     private val analysisRepository: AnalysisRepository,
     private val submissionKeyRepository: SubmissionKeyRepository,
@@ -67,6 +70,14 @@ class ProjectWorkSubmitter(
         payload = listOf(instruction),
         load = { GoalSubmission(checkNotNull(goalRepository.find(GoalId(it))), created = false) },
         submit = { record -> GoalSubmission(goalStarter.start(viewer, project, findReady(project), instruction, after = { record(it.id.value) }), created = true) },
+    )
+
+    // 적어 두기만 한다. GitHub에 만드는 것은 IssueFiler가 한다.
+    fun submitIssue(viewer: Viewer, project: Project, key: SubmissionKey, title: String, body: String): IssueFiling = once(
+        project, SubmissionAction.ISSUE, key,
+        payload = listOf(title, body),
+        load = { IssueFiling(checkNotNull(filedIssueRepository.find(it)), created = false) },
+        submit = { record -> IssueFiling(issueRegistrar.register(viewer, project, title, body, after = { record(it.id) }), created = true) },
     )
 
     private fun findReady(project: Project): TargetRepository {
@@ -133,7 +144,7 @@ value class SubmissionKey(val value: String) {
     }
 }
 
-enum class SubmissionAction { TASK, ANALYSIS, GOAL }
+enum class SubmissionAction { TASK, ANALYSIS, GOAL, ISSUE }
 
 // 전에 접수한 요청.
 class SubmittedRequest(
