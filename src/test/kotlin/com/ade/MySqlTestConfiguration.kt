@@ -16,7 +16,7 @@ class MySqlTestConfiguration {
     fun mysql(): MySQLContainer = MySQLContainer("mysql:8.4")
 }
 
-// 테스트에서 DB를 바로 읽고 고친다. container 안의 mysql 명령은 ADE의 검증 container에서 쓸 수 없다(README의 "테스트용 DB").
+// 테스트에서 DB를 바로 읽고 고친다. container 안의 mysql 명령은 ADE의 검증 container에서 쓸 수 없다(docs/guide.md의 "테스트용 DB").
 fun MySQLContainer.openClient(): JdbcClient = JdbcClient.create(DriverManagerDataSource(jdbcUrl, username, password))
 
 // 모든 table의 모든 값. 남기면 안 되는 것이 DB에 있는지 볼 때 쓴다. binary 칸도 보려고 byte를 글자 하나로 읽는다.

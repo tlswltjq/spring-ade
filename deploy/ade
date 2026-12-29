@@ -61,7 +61,7 @@ ask_secret() {
     done
 }
 
-# 저장소가 쓰는 언어. 설정에 넣을 줄을 runtime에, 어울리는 검증 명령을 test에 넣는다. 어느 줄에 무엇을 적는지는 README의 "실행 환경"에 있다.
+# 저장소가 쓰는 언어. 설정에 넣을 줄을 runtime에, 어울리는 검증 명령을 test에 넣는다. 어느 줄에 무엇을 적는지는 docs/guide.md의 "실행 환경"에 있다.
 ask_runtime() {
     local install hosts default=
     test='./gradlew test' runtime=
@@ -142,7 +142,7 @@ write_config() {
     # 쓰는 동안에도 다른 사용자가 읽지 못한다.
     install -m 600 -o ade -g ade /dev/null "$CONFIG.new"
     cat > "$CONFIG.new" <<EOF
-# sudo ade setup이 만들었다. 설정마다의 뜻은 README에 있다. 고친 뒤에 sudo ade check, sudo ade restart를 한다.
+# sudo ade setup이 만들었다. 설정마다의 뜻은 docs/guide.md에 있다. 고친 뒤에 sudo ade check, sudo ade restart를 한다.
 spring:
   datasource:
     url: jdbc:mysql://127.0.0.1:3307/ade

@@ -67,7 +67,7 @@ class AutoMergeRulesTest {
     @Test
     @DisplayName("CI와 agent를 묶는 규칙은 설정에서 모두 지워도 사람에게 넘긴다")
     fun alwaysHoldsRules() {
-        listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md", "AGENTS.override.md", "CLAUDE.local.md")
+        listOf(".github/workflows/ci.yml", ".github/CODEOWNERS", "AGENTS.md", "auth/CLAUDE.md", ".claude/settings.json", ".gitmodules", "agents.md", "AGENTS.override.md", "CLAUDE.local.md", "INTENT.md", "CONTRIBUTING.md", "docs/contributing.md")
             .forEach { assertEquals("보호 경로의 파일을 변경했습니다: `$it`", AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed(it)))) }
         listOf("\n", "\r", "\u0085", "\u2028", "\u202e").forEach { assertEquals("이름에 보이지 않는 문자가 포함된 파일이 있습니다.", blocker(changed(".github/workflows/a${it}.yml"))) }
         assertNull(AutoMergeRules(policy(emptyList())).findBlocker(listOf(changed("services/payment/Refund.kt"))))

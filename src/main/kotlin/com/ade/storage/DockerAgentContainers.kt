@@ -41,7 +41,7 @@ class DockerAgentContainers(
     override fun verifyEnvironment() {
         val problems: List<String> = environmentProblems()
         check(problems.isEmpty()) {
-            "agent를 실행할 환경이 없습니다. README의 \"agent를 실행할 환경\"을 따라 준비해 주세요.\n" + problems.joinToString("\n") { "- $it" }
+            "agent를 실행할 환경이 없습니다. docs/guide.md의 \"agent를 실행할 환경\"을 따라 준비해 주세요.\n" + problems.joinToString("\n") { "- $it" }
         }
     }
 

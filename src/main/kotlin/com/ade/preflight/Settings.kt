@@ -45,7 +45,7 @@ class Settings(
                 Settings(environment, Binder.get(environment).bindOrCreate("ade", AdeProperties::class.java))
             } catch (e: BindException) {
                 // 원인의 설명에는 적은 값이 들어 있다. 자리를 잘못 적은 token일 수 있어 설정의 이름만 보여 준다.
-                Settings(environment, AdeProperties(), fail("설정 ${e.name}을 읽지 못했습니다. 빠졌거나 모양이 맞지 않습니다.", "README와 ade-local.example.yml에서 그 설정을 찾아 맞춥니다."))
+                Settings(environment, AdeProperties(), fail("설정 ${e.name}을 읽지 못했습니다. 빠졌거나 모양이 맞지 않습니다.", "docs/guide.md와 ade-local.example.yml에서 그 설정을 찾아 맞춥니다."))
             } catch (e: IllegalArgumentException) {
                 // 설명에 적은 값이 들어 있다.
                 Settings(StandardEnvironment(), AdeProperties(), fail("설정에 적은 \${...}를 풀지 못했습니다.", "가리키는 이름이 있는지, 자기 자신을 가리키지 않는지 확인합니다."), isLoaded = false)
