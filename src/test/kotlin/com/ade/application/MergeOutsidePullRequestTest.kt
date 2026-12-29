@@ -456,7 +456,7 @@ class MergeOutsidePullRequestTest(
             MergeResult.Moved
         }
         track(2)
-        assertTrue(state(moved).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(moved))
+        assertTrue(state(moved).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(moved))
         assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
         assertEquals(1, pullRequests.merged.size)
 
@@ -469,7 +469,7 @@ class MergeOutsidePullRequestTest(
             1
         }
         track(2)
-        assertTrue(state(behind).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(behind))
+        assertTrue(state(behind).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(behind))
         assertEquals(listOf("ANSWERED"), rows("select status from inquiry"))
         assertEquals(0, pullRequests.merged.size)
     }
