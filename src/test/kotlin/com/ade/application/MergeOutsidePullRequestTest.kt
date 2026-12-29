@@ -7,6 +7,7 @@ import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryChoice
+import com.ade.domain.InquiryDesk
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeResult
 import com.ade.domain.OpenPullRequest
@@ -17,6 +18,7 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
+import com.ade.storage.TaskRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -25,9 +27,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.transaction.support.TransactionTemplate
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 // 밖에서 연 PR을 병합까지 맡았을 때. 판정만 하는 일은 OutsidePullRequestTest가, 최종 결정권자의 답은 OutsideDecisionTest가 본다.
-class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
+class MergeOutsidePullRequestTest(
+    @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val inquiryDesk: InquiryDesk,
+    @param:Autowired private val transactionTemplate: TransactionTemplate,
+) : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("통과하면 무엇을 통과했는지 먼저 댓글로 달고, 그다음에 병합한다. 아무도 부르지 않는다. 병합한 뒤의 CI를 본다")
     fun mergesApproved() {
@@ -378,6 +389,48 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
         track(2)
         assertTrue(state(during).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(during))
         assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("자동 병합의 응답을 잃은 뒤 사용자가 승인하면 그 승인으로 병합을 다시 요청한다. 그 응답까지 잃어도 승인자를 기록한다")
+    fun recordsApprovalAfterLostMerge() {
+        val task: TaskId = openWithPendingQuestion()
+        val asked: InquiryId = question()
+        pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+        trackPullRequests.execute()
+        answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 6 minute").update()
+        trackPullRequests.execute()
+        assertEquals(2, pullRequests.merged.size)
+        merged(12)
+        assertEquals("MERGED null", state(task))
+        assertEquals(asked, getTask.execute(task, viewer).autoMerge?.inquiryId)
+    }
+
+    @Test
+    @DisplayName("병합 완료를 저장하는 순간에 사용자가 응답해도 deadlock이 생기지 않는다")
+    fun savesMergeWhileAnswering() {
+        val task: TaskId = openWithPendingQuestion()
+        val asked: InquiryId = question()
+        val isLocked = CountDownLatch(1)
+        var answering: CompletableFuture<Void>? = null
+        pullRequests.merge = {
+            answering = CompletableFuture.runAsync {
+                transactionTemplate.executeWithoutResult {
+                    // 응답하는 쪽이 작업만 잠근 사이에 병합 완료를 저장하게 한다.
+                    taskRepository.lock(task)
+                    isLocked.countDown()
+                    Thread.sleep(500)
+                    inquiryDesk.answer(asked, InquiryChoice.Option(1), me)
+                }
+            }
+            assertTrue(isLocked.await(10, TimeUnit.SECONDS))
+            MergeResult.Merged(FakePullRequests.MERGE_COMMIT)
+        }
+        trackPullRequests.execute()
+        checkNotNull(answering).get(30, TimeUnit.SECONDS)
+        assertEquals("MERGED null", state(task))
+        assertNull(getTask.execute(task, viewer).autoMerge?.inquiryId)
     }
 
     // 병합해도 된다고 알린 뒤 승인 조건을 강화해 승인을 요청하고, 조건을 되돌린다. 다음에 볼 때 자동 병합한다.

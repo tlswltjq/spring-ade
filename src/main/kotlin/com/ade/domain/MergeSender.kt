@@ -42,7 +42,7 @@ class MergeSender(
         val state: AutoMergeState = autoMergeRepository.find(id)?.takeIf { it.status == AutoMergeStatus.MERGING && it.headCommit == now.headCommit } ?: return
         if (now.endedAt?.isAfter(state.updatedAt.plus(MERGE_FORGOTTEN)) == true) return
         // 병합을 요청한 뒤에 온 승인은 이 병합의 근거가 아니다.
-        val approval: Inquiry? = state.inquiryId?.let { inquiryDesk.read(it) }?.takeIf { it.answer?.answeredAt?.isBefore(state.updatedAt) == true }
+        val approval: Inquiry? = state.inquiryId?.let { inquiryDesk.read(it) }?.takeIf { it.answer?.let { answer -> answer.answeredAt.isBefore(state.updatedAt) && MergeDecision.of(answer) == MergeDecision.MERGE } == true }
         finish(taskReader.read(id), checkNotNull(pullRequestRepository.find(id)).number, state, now.mergeCommit, approval)
     }
 
@@ -107,8 +107,11 @@ class MergeSender(
     private fun finish(task: Task, number: Int, state: AutoMergeState, mergeCommit: String?, approval: Inquiry?) {
         val now: Instant = Instant.now(clock)
         transactionTemplate.executeWithoutResult {
-            // 병합이 끝나 대기 중인 승인 요청은 취소한다. 그전에 온 응답이어도 이 병합의 근거가 아니면 적지 않는다.
-            if (task.kind == TaskKind.REVIEW) inquiryDesk.withdraw(InquirySubject.OfTask(task.id))
+            // 병합이 끝나 대기 중인 승인 요청은 취소한다. 그전에 온 응답이어도 이 병합의 근거가 아니면 적지 않는다. 화면에서 응답할 때(InquiryDesk.answer)처럼 작업을 먼저 잠근다.
+            if (task.kind == TaskKind.REVIEW) {
+                taskRepository.lock(task.id)
+                inquiryDesk.withdraw(InquirySubject.OfTask(task.id))
+            }
             autoMergeRepository.save(state.copy(status = AutoMergeStatus.MERGED, reason = null, mergeCommit = mergeCommit, updatedAt = now, after = AfterMerge.WATCHING.takeIf { mergeCommit != null }, inquiryId = approval?.id))
             // 밖에서 연 PR에는 왜 병합하는지 판정할 때 이미 적었다. 병합한 것은 GitHub가 PR에 보여 준다.
             if (task.kind != TaskKind.REVIEW) replyRepository.append(Reply.of(task.repository, number, describe(task), now))
@@ -130,8 +133,8 @@ class MergeSender(
 
     fun save(candidate: MergeCandidate, status: AutoMergeStatus, reason: String, notified: String? = candidate.last?.notified, inquiryId: InquiryId? = candidate.question?.id) = with(candidate) {
         val now: Instant = Instant.now(clock)
-        // 병합은 답을 받을 때까지 다시 시킨다. 처음 시킨 때를 지켜야 넘기기를 기다리는 것이 끝난다.
-        val updatedAt: Instant = sentSince(this).takeIf { status == AutoMergeStatus.MERGING } ?: now
+        // 병합은 답을 받을 때까지 다시 시킨다. 처음 시킨 때를 지켜야 넘기기를 기다리는 것이 끝난다. 그사이 사용자가 승인했으면 그 승인으로 새로 시키는 것이다.
+        val updatedAt: Instant = sentSince(this)?.takeIf { status == AutoMergeStatus.MERGING && question?.answer?.answeredAt?.isAfter(it) != true } ?: now
         autoMergeRepository.save(
             AutoMergeState(task.id, status, head, headSince ?: now, reason.cutTo(MAX_REASON_LENGTH), notified, policy.version, mergeCommit = null, updatedAt, earlierHeads = earlierHeads, inquiryId = inquiryId),
         )
