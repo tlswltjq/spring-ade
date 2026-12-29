@@ -12,7 +12,7 @@ class AgentNoChangeTest {
     @Test
     @DisplayName("보여 준 모양을 읽는다. 이름이나 자리를 조금 다르게 적어도 읽고, 여럿이면 마지막 것이다")
     fun readsClaim() {
-        assertEquals("ALREADY_DONE [src/auth/Login.kt:42 무엇이 되어 있는지] 왜 바꿀 것이 없는지", read("보았다.\n\n${AgentNoChange.EXAMPLE}"))
+        assertEquals("ALREADY_DONE [src/auth/Login.kt:42 이미 구현되어 있는 내용] 변경할 내용이 없는 이유", read("보았다.\n\n${AgentNoChange.EXAMPLE}"))
         listOf(
             "```ade-no-change\n$JSON\n```", "~~~ ADE_no_changes\n$JSON\n~~~", "```json ade-no-change\n$JSON\n```", "````ade-no-change\n$JSON\n````", "- ```ade-no-change\n  $JSON\n  ```",
             "1. 답\n   1. ```ade-no-change\n      $JSON\n      ```", "```ade-no-change $JSON```", "```ade-no-change\r\n$JSON\r\n```\r\n끝", "```ade-no-change\n$JSON", "```ade-no-change\n$JSON\n이어서 {설명}", "```ade-no-change\n$JSON\n\n```kotlin\n}\n```",

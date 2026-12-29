@@ -39,33 +39,33 @@ class AutoMergeJudge(
     // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면 null이다.
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
         review == null -> null
-        review.isReviewPassed -> findGradeProblem(candidate.task, review)?.let { MergeObstacle.Hold("$it 읽고 맞으면 직접 병합합니다.", review.report) }
+        review.isReviewPassed -> findGradeProblem(candidate.task, review)?.let { MergeObstacle.Hold("$it 내용을 확인한 뒤 직접 병합해 주세요.", review.report) }
         review.result == FixResult.RETURNED ->
-            findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 고칠 것이 있다고 했습니다. $it", review.report) }
+            findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 수정이 필요하다고 판단했습니다. $it", review.report) }
         // 기다리는 동안 자리는 다른 PR에 내준다.
-        mayRepeat(findReviews(candidate, fixes, review.isDeepReview)) -> MergeObstacle.Wait("${nameOf(review)}를 끝내지 못했습니다. 잠시 뒤 한 번 더 리뷰합니다.", first = false)
-        review.isReviewUnfinished -> MergeObstacle.Hold("${nameOf(review)}를 끝내지 못했습니다.", review.report)
-        else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합해도 된다고 하지 않았습니다.", review.report)
+        mayRepeat(findReviews(candidate, fixes, review.isDeepReview)) -> MergeObstacle.Wait("${nameOf(review)}를 완료하지 못했습니다. 잠시 뒤 다시 리뷰합니다.", first = false)
+        review.isReviewUnfinished -> MergeObstacle.Hold("${nameOf(review)}를 완료하지 못했습니다.", review.report)
+        else -> MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 병합 가능하다고 판정하지 않았습니다.", review.report)
     }
 
-    private fun nameOf(review: TaskFix): String = if (review.isDeepReview) "깊은 리뷰" else "병합 전 리뷰"
+    private fun nameOf(review: TaskFix): String = if (review.isDeepReview) "심층 리뷰" else "병합 전 리뷰"
 
     // 코드가 맞아도 그렇게 바꾸기로 하는 것은 사람이 정할 등급이면 그 까닭. 목표의 PR은 사람이 목표로 시킨 것이라 다시 묻지 않는다(MergeReviewRecorder). 그 뒤에 목표에서 빠졌으면 묻는다.
-    fun findGradeProblem(task: Task, review: TaskFix): String? = review.grade?.takeIf { it.needsPerson && (review.result == FixResult.ESCALATED || task.goalId == null) }?.let { "등급이 ${it.description}입니다. 이렇게 바꿀지는 사람이 정합니다." }
+    fun findGradeProblem(task: Task, review: TaskFix): String? = review.grade?.takeIf { it.needsPerson && (review.result == FixResult.ESCALATED || task.goalId == null) }?.let { "등급이 ${it.description}입니다. 이 방향으로 변경할지는 담당자가 결정해야 합니다." }
 
     // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
     // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켜 고쳤으면 그 뒤의 리뷰부터 다시 한 번이다.
     private fun findUnfixable(review: TaskFix, fixes: List<TaskFix>): String? {
         val recent: List<TaskFix> = fixes.afterRequestedChange()
         return when {
-            recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적한 것을 한 번 고치게 한 뒤입니다."
-            fixPolicy.maxFixes == 0 -> "스스로 고치지 않게 정해 두었습니다(max-fixes)."
+            recent.any { it.cause is FixCause.Findings && it.result != FixResult.DROPPED } -> "지적 사항 수정을 이미 한 번 시도했습니다."
+            fixPolicy.maxFixes == 0 -> "자동으로 수정하지 않도록 설정되어 있습니다(max-fixes)."
             // 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"처럼 멈추라는 말일 수 있다.
-            fixes.any { it.number > review.number && it.isRequested } -> "그 뒤에 사람이 시킨 것이 있어 스스로 고치지 않습니다. 고치게 하려면 PR에 `/ade 지적한 것을 고쳐 줘`라고 씁니다."
+            fixes.any { it.number > review.number && it.isRequested } -> "리뷰 이후 댓글로 요청한 작업이 있어 자동으로 수정하지 않습니다. 수정을 맡기려면 PR에 `/ade 지적 사항을 수정해 줘`라고 댓글을 작성해 주세요."
             // 충돌을 풀어 다시 리뷰했어도, 사람이 정할 것이 있다고 한 PR을 사람 없이 병합하지 않는다.
-            recent.any { it.isReviewHeld } -> "앞의 리뷰가 사람에게 넘긴 PR이라 스스로 고치지 않습니다."
+            recent.any { it.isReviewHeld } -> "이전 리뷰에서 담당자 확인을 요청한 PR이라 자동으로 수정하지 않습니다."
             // 고치기 시작해도 작업이 실패로 끝난다.
-            else -> budgetOf(review.taskId).takeIf { budget -> budget.isSpent }?.let { "${it.description} 스스로 고치지 않습니다." }
+            else -> budgetOf(review.taskId).takeIf { budget -> budget.isSpent }?.let { "${it.description} 자동으로 수정하지 않습니다." }
         }
     }
 
@@ -104,7 +104,7 @@ class AutoMergeJudge(
         AutoMergeRules(policy).findBlocker(files)?.let { return MergeObstacle.Hold(it) }
         findRemark(this, fixes)?.let { return it }
         // 사람이 충돌을 풀어 합친 commit에는 손으로 고친 것이 들어 있을 수 있다.
-        return if (pullRequests.countPersonMerges(repository, number) > 0) MergeObstacle.Hold("사람이 기준 브랜치를 합쳤습니다.") else null
+        return if (pullRequests.countPersonMerges(repository, number) > 0) MergeObstacle.Hold("사람이 기준 브랜치를 PR에 직접 병합했습니다.") else null
     }
 
     fun compareToBase(candidate: MergeCandidate): BaseComparison = with(candidate) { pullRequests.compareToBase(repository, task.baseBranch, head) }
@@ -123,7 +123,7 @@ class AutoMergeJudge(
             if (agentReader.findForTask(reviewer) == null) return MergeObstacle.Hold("리뷰할 에이전트($reviewer)가 등록되어 있지 않습니다.")
             val reviews: Set<Int> = fixes.filter { it.cause is FixCause.MergeReview }.map { it.number }.toSet()
             // 작업을 맡길 때 다른 에이전트를 골랐거나, 이어 맡은(fallback) 에이전트일 수 있다.
-            if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return MergeObstacle.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 썼습니다.")
+            if (taskReader.readHistory(task.id).attempts.any { it.fixNumber !in reviews && it.agentName == reviewer }) return MergeObstacle.Hold("리뷰할 에이전트($reviewer)가 이 PR의 코드를 작성했습니다.")
         }
         findFixProblem(this)?.let { return it }
         val budget: TaskBudget = budgetOf(task.id)
@@ -135,8 +135,8 @@ class AutoMergeJudge(
         if (policy.goalOnly && task.goalId == null) return MergeObstacle.Hold(LEFT_GOAL)
         when (task.goalId?.let { goalGate.findStop(it) }) {
             // 서버가 닫은 뒤에 사람이 다시 열었다. 닫는 동안에는 REVISING이다.
-            null -> if (goalGate.isWithdrawn(task)) MergeObstacle.Hold("목표의 지시가 바뀌어 하지 않기로 한 일입니다. 필요하면 직접 병합합니다.") else null
-            GoalHold.ENDED -> MergeObstacle.Hold("이 PR이 속한 목표가 끝났거나 멈췄습니다.")
+            null -> if (goalGate.isWithdrawn(task)) MergeObstacle.Hold("목표의 지시가 변경되어 진행하지 않기로 한 작업입니다. 필요하면 직접 병합해 주세요.") else null
+            GoalHold.ENDED -> MergeObstacle.Hold("이 PR이 속한 목표가 완료되거나 중단됐습니다.")
             // 상한에 닿은 것은 계속하라고 하면 이어 간다. 자리는 내준다.
             GoalHold.LIMITED -> MergeObstacle.Wait(GOAL_LIMITED, first = false, needsPerson = true)
             GoalHold.REVISING -> MergeObstacle.Wait("목표의 지시가 바뀌어, 이어 갈지 정하기를 기다립니다.", first = false)
@@ -147,7 +147,7 @@ class AutoMergeJudge(
         when {
             now.isDraft -> MergeObstacle.Hold("초안(draft) PR입니다.")
             now.baseBranch != task.baseBranch -> MergeObstacle.Hold("PR의 기준 브랜치가 작업을 맡길 때와 다릅니다.")
-            pullRequest.personCommits > 0 -> MergeObstacle.Hold("사람이 커밋을 더했습니다.")
+            pullRequest.personCommits > 0 -> MergeObstacle.Hold("사람이 직접 커밋을 추가했습니다.")
             pullRequest.conflicted -> MergeObstacle.Hold(AutoMergeState.CONFLICTED)
             else -> null
         }
@@ -163,14 +163,14 @@ class AutoMergeJudge(
             // 고치기를 시작했거나 사람을 기다린다(CiFixStarter).
             CiStatus.FAILED -> MergeObstacle.Wait(CI_FAILED, first = false, needsPerson = true)
             CiStatus.STOPPED -> MergeObstacle.Hold("CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.")
-            null -> if (isOlderThan(this, CI_START_LIMIT)) MergeObstacle.Hold("CI가 돌지 않습니다. GitHub Actions의 CI를 통과한 PR만 스스로 병합합니다.") else MergeObstacle.Wait("CI가 시작되기를 기다립니다.", wasFirst)
+            null -> if (isOlderThan(this, CI_START_LIMIT)) MergeObstacle.Hold("실행된 CI가 없습니다. GitHub Actions의 CI를 통과한 PR만 자동 병합합니다.") else MergeObstacle.Wait("CI가 시작되기를 기다립니다.", wasFirst)
         }
     }
 
     // GitHub가 병합할 수 있다고 하지 않는 까닭.
     fun findGitHubProblem(candidate: MergeCandidate): MergeObstacle? = when (candidate.now.mergeability) {
-        Mergeability.BLOCKED -> waitOrHold(candidate) { "저장소의 보호 규칙이 병합을 막고 있습니다. 필요한 승인이나 검사를 GitHub에서 확인합니다." }
-        Mergeability.UNSTABLE -> waitOrHold(candidate) { if (ciRuns.hasReplacedRun(candidate.repository, candidate.head)) CANCELED_RUN_LEFT else "GitHub Actions 말고도 통과하지 못한 검사가 있습니다." }
+        Mergeability.BLOCKED -> waitOrHold(candidate) { "저장소의 보호 규칙이 병합을 막고 있습니다. 필요한 승인이나 검사를 GitHub에서 확인해 주세요." }
+        Mergeability.UNSTABLE -> waitOrHold(candidate) { if (ciRuns.hasReplacedRun(candidate.repository, candidate.head)) CANCELED_RUN_LEFT else "GitHub Actions 외에 통과하지 못한 검사가 있습니다." }
         Mergeability.UNKNOWN -> MergeObstacle.Wait("병합할 수 있는지 GitHub가 계산하고 있습니다.", first = false)
         Mergeability.READY -> null
     }
@@ -194,14 +194,14 @@ class AutoMergeJudge(
 
     companion object {
         // Goal이 이 이유를 보고 다음에 할 것을 고른다(GoalProgressReader).
-        const val GOAL_LIMITED = "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다."
-        const val GOAL_SPENT = "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다."
+        const val GOAL_LIMITED = "이 PR이 속한 목표가 상한에 도달해 계속 진행할지 답변을 기다립니다."
+        const val GOAL_SPENT = "이 PR이 속한 목표의 남은 예산이 부족해 리뷰할 수 없습니다."
         const val CI_FAILED = "CI가 실패했습니다."
-        private const val LEFT_GOAL = "이 프로젝트에서는 목표로 연 PR만 스스로 병합합니다. 이 PR은 목표의 것이 아니거나, 끝난 목표의 작업을 다시 맡겨 목표에서 빠졌습니다."
+        private const val LEFT_GOAL = "이 프로젝트에서는 목표로 생성한 PR만 자동 병합합니다. 이 PR은 목표에 속하지 않거나, 완료된 목표의 작업을 다시 실행해 목표에서 제외됐습니다."
 
         // 그 실행을 다시 돌려 통과하면 풀린다. 다른 검사 때문일 수도 있지만 App의 권한으로는 가릴 수 없다.
-        private const val CANCELED_RUN_LEFT = "취소된 앞의 CI 실행이 남아 GitHub가 통과로 보지 않습니다. GitHub에서 그 실행을 다시 돌려 통과하면 이어서 봅니다. " +
-            "되풀이되면 workflow의 concurrency를 push와 pull_request가 서로 취소하지 않게 고칩니다. 그래도 그대로면 GitHub Actions 말고 통과하지 못한 검사가 있는지 봅니다."
+        private const val CANCELED_RUN_LEFT = "취소된 이전 CI 실행이 남아 있어 GitHub가 통과로 처리하지 않습니다. GitHub에서 해당 CI를 다시 실행해 통과하면 이어서 진행합니다. " +
+            "문제가 반복되면 push와 pull_request가 서로 취소하지 않도록 workflow의 concurrency 설정을 수정해 주세요. 그래도 해결되지 않으면 GitHub Actions 외에 통과하지 못한 검사가 있는지 확인해 주세요."
         private val REVIEWED: Set<FixResult> = setOf(FixResult.APPROVED, FixResult.ESCALATED, FixResult.RETURNED, FixResult.HELD)
 
         // 끝내지 못한 리뷰를 다시 하기까지 기다리는 시간. 잠깐 닿지 않던 것이 풀리기를 기다린다.

@@ -8,7 +8,7 @@
   <div class="list-head"><h2>자동 병합</h2> <span id="state" class="badge" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">켜짐</span></div>
   <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR #3 병합 뒤 기준 브랜치의 CI가 실패했습니다.</span></p>
   <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
-  <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>
+  <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘으면 심층 리뷰를 추가로 진행합니다. 보호 경로의 파일을 변경하면 직접 확인을 요청합니다.</p>
   <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">에이전트 추가</a></p>
   <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">끄기</button></form>
   <div class="actions row" th:unless="${page.enabled}">
@@ -20,25 +20,25 @@
     <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">끈 채로 두기</button></form>
   </div>
   <section id="outside">
-    <h2>밖에서 연 PR</h2>
-    <p id="outside-status" th:text="${page.outsideStatus}">맡지 않습니다. 사람이나 다른 AI가 연 PR은 읽지 않습니다.</p>
+    <h2>외부 PR</h2>
+    <p id="outside-status" th:text="${page.outsideStatus}">맡지 않습니다. 사람이나 다른 AI가 생성한 PR은 확인하지 않습니다.</p>
     <form method="post" class="fields" th:action="@{/ui/projects/{id}/auto-merge/outside(id=${page.head.id})}">
       <div class="short">
         <label for="outside-choice">맡을 일</label>
         <select id="outside-choice" name="outside" aria-describedby="outside-hint"><option th:each="choice : ${page.outsideChoices}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">판정만</option></select>
-        <p id="outside-hint" class="hint">프로젝트의 기준 브랜치로 보낸 PR을 커밋마다 CI가 통과한 뒤 리뷰합니다. 기준은 아래의 규칙과 같습니다. 이미 열려 있는 PR도 봅니다. 초안과 fork에서 보낸 PR은 보지 않습니다. 코드를 고치거나 이 서버에서 실행하지 않습니다. 리뷰할 때마다 에이전트의 비용이 듭니다.</p>
+        <p id="outside-hint" class="hint">프로젝트의 기준 브랜치를 대상으로 하는 PR을 CI가 통과한 커밋마다 리뷰합니다. 아래 자동 병합 규칙을 똑같이 적용하며, 이미 열려 있는 PR도 포함합니다. 초안 PR과 fork에서 생성한 PR은 제외합니다. PR의 코드를 수정하거나 이 서버에서 실행하지 않습니다. 리뷰할 때마다 에이전트 비용이 발생합니다.</p>
       </div>
       <div class="short">
         <label for="decision-maker">최종 결정권자의 GitHub 이름</label>
         <input id="decision-maker" name="decisionMaker" maxlength="40" autocapitalize="none" autocomplete="off" spellcheck="false" th:value="${page.decisionMaker}" th:placeholder="${page.defaultDecisionMaker}" aria-describedby="decision-maker-hint">
-        <p id="decision-maker-hint" class="hint">'판정하고 병합'에서 사람이 정할 것이 있으면 PR에서 이 사람을 부릅니다. GitHub에서는 이 사람의 답만 받습니다. 저장소에 권한이 있는 사람이어야 합니다. 비워 두면 <span th:text="${page.defaultDecisionMaker}">tlswltjq</span>입니다.</p>
+        <p id="decision-maker-hint" class="hint">'판정하고 병합'을 선택하면 결정이 필요한 사항이 있을 때 PR에서 이 사용자에게 알립니다. GitHub에서는 이 사용자의 답변만 받습니다. 저장소에 권한이 있는 사람이어야 합니다. 비워 두면 <span th:text="${page.defaultDecisionMaker}">tlswltjq</span>입니다.</p>
       </div>
       <div class="actions"><button id="outside-save">저장</button></div>
     </form>
   </section>
   <section id="missing-paths" th:if="${page.missingPaths != null}">
     <h2>규칙에 없는 보호 경로</h2>
-    <p>기본값에는 있지만 이 프로젝트의 규칙에는 없습니다. 이런 파일만 바꾼 PR은 사람에게 넘기지 않고 병합할 수 있습니다. 일부러 뺀 것이면 그대로 둡니다.</p>
+    <p>기본값에는 있지만 이 프로젝트의 규칙에는 없습니다. 이런 파일만 변경한 PR은 직접 확인하지 않아도 자동 병합될 수 있습니다. 의도적으로 제외했다면 그대로 두셔도 됩니다.</p>
     <p class="code" id="missing-paths-list" th:text="${page.missingPaths}">Makefile, *.sh</p>
     <form method="post" th:action="@{/ui/projects/{id}/auto-merge/paths(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">
@@ -63,11 +63,11 @@
     </table>
   </section>
 
-  <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">살펴본 PR 가운데 10개가 병합됐고, 그 가운데 7개(70%)는 ADE가 스스로 병합했습니다.</p>
+  <p id="counts" th:if="${page.counts != null}" th:text="${page.counts}">자동 병합 여부를 확인한 ADE의 PR 중 10개가 병합됐고, 그중 7개(70%)는 ADE가 자동 병합했습니다.</p>
 
   <section id="held" th:unless="${page.held.isEmpty()}">
     <h2>직접 검토할 PR</h2>
-    <p class="muted">ADE가 병합하지 않고 넘긴 PR입니다.</p>
+    <p class="muted">ADE가 자동 병합하지 않아 직접 확인해야 하는 PR입니다.</p>
     <table class="tasks">
       <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">마지막 커밋</th></tr></thead>
       <tbody>
@@ -75,7 +75,7 @@
           <td class="what">
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
-            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a></span>
+            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">롤백 PR</a></span>
             <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">검토</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
           </td>
           <td class="agent"><a th:id="${row.taskId}" th:href="@{/ui/tasks/{id}(id=${row.taskId})}" th:text="${row.issue}">#12</a></td>
@@ -87,7 +87,7 @@
 
   <section id="merged" th:unless="${page.merged.isEmpty()}">
     <h2>ADE가 병합한 PR</h2>
-    <p class="muted">ADE가 스스로 병합했거나, 최종 결정권자의 답을 받아 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 펼쳐 볼 수 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
+    <p class="muted">ADE가 자동 병합했거나, 최종 결정권자의 승인을 받아 병합한 PR입니다. 자동 리뷰의 기록은 PR마다 펼쳐 볼 수 있습니다. 새 것부터 30개까지 보여 줍니다.</p>
     <table class="tasks">
       <thead><tr><th scope="col">PR</th><th scope="col">작업</th><th scope="col">병합 시각</th></tr></thead>
       <tbody>
@@ -95,7 +95,7 @@
           <td class="what">
             <a class="issue" th:id="|${row.taskId}-pr|" th:href="${row.href}" target="_blank" rel="noreferrer" th:text="|PR #${row.number}|">PR #1</a>
             <span class="line" th:text="${row.note}">바뀐 줄이 300줄을 넘습니다.</span>
-            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">되돌리는 PR</a></span>
+            <span class="line" th:if="${row.revertHref != null}"><a th:id="|${row.taskId}-revert|" th:href="${row.revertHref}" target="_blank" rel="noreferrer">롤백 PR</a></span>
             <details th:if="${row.report != null}" th:id="|${row.taskId}-review|"><summary th:id="|${row.taskId}-review-summary|">검토</summary><th:block th:replace="~{ui/markdown :: text(${row.report}, |${row.taskId}-report|, false)}"></th:block></details>
             <span class="line" th:if="${row.report == null}">자동 리뷰 기록이 없습니다.</span>
           </td>
@@ -109,14 +109,14 @@
   <section>
     <h2>작동 방식</h2>
     <ol class="choices">
-      <li>CI를 통과한 PR의 바뀐 파일을 규칙과 견줍니다. 보호 경로를 바꿨거나 바뀐 내용을 글로 볼 수 없으면 이유를 PR에 적고 사람에게 넘깁니다.</li>
-      <li>기준 브랜치가 앞서 나갔으면 합치고 CI를 다시 기다립니다.</li>
-      <li>코드를 쓰지 않은 에이전트가 새로 리뷰하고 등급을 매깁니다. 걱정되는 것이 있으면 사람에게 넘깁니다. 검증이나 리뷰를 끝내지 못했으면 5분 뒤 한 번 더 합니다.</li>
-      <li>등급이 T1(설계가 그대로인 수정)이나 T2(작은 추가)면 이어 갑니다. T3(쓰던 방식이 바뀜)과 T4(새 개념)는 사람에게 넘깁니다. 목표로 연 PR은 이미 시킨 일이라 등급만 적고 이어 갑니다.</li>
-      <li>정해 둔 크기를 넘었거나 테스트 파일을 지웠으면 한 번 더 깊이 리뷰합니다. 이 리뷰도 통과해야 병합합니다.</li>
+      <li>CI를 통과한 PR의 변경 파일이 규칙을 충족하는지 확인합니다. 보호 경로를 변경했거나 변경 내용을 텍스트로 확인할 수 없으면 PR에 이유를 남기고 직접 확인을 요청합니다.</li>
+      <li>기준 브랜치에 새 커밋이 있으면 PR에 병합하고 CI 결과를 다시 기다립니다.</li>
+      <li>코드를 작성하지 않은 에이전트가 리뷰하고 변경 등급을 매깁니다. 담당자의 판단이 필요한 사항이 있으면 직접 확인을 요청합니다. 검증이나 리뷰를 완료하지 못하면 5분 뒤 다시 시도합니다.</li>
+      <li>변경 등급이 T1(설계 변경 없는 수정)이나 T2(소규모 기능 추가)면 계속 진행합니다. T3(기존 사용 방식 변경)과 T4(새로운 개념 도입)는 직접 확인을 요청합니다. 목표로 생성한 PR은 이미 요청하신 작업이므로 등급만 표시하고 계속 진행합니다.</li>
+      <li>설정된 크기를 넘었거나 테스트 파일을 삭제했으면 심층 리뷰를 추가로 진행합니다. 이 리뷰도 통과해야 병합합니다.</li>
       <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
-    <p class="muted">ADE가 연 PR에 사람이 커밋을 더했거나 의견을 남기면 스스로 병합하지 않습니다. 밖에서 연 PR은 리뷰를 먼저 하고, 사람이 정할 것은 최종 결정권자에게 묻습니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
+    <p class="muted">ADE가 생성한 PR에 사람이 커밋을 추가하거나 의견을 남기면 자동 병합하지 않습니다. 외부 PR은 리뷰를 먼저 진행하고, 결정이 필요한 사항은 최종 결정권자에게 확인을 요청합니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
   </section>
 
   <details id="rules" th:open="${page.unsaved}">
@@ -127,7 +127,7 @@
       <div class="short">
         <label for="goalOnly">병합할 PR</label>
         <select id="goalOnly" name="goalOnly" aria-describedby="target-hint"><option th:each="choice : ${page.targets}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">모든 PR</option></select>
-        <p id="target-hint" class="hint">'목표로 연 PR만'이면 이슈를 직접 맡겨 연 PR은 사람이 병합합니다.</p>
+        <p id="target-hint" class="hint">'목표로 생성한 PR만'을 선택하면 이슈를 직접 맡겨 생성한 PR은 직접 병합해야 합니다.</p>
       </div>
       <div class="short">
         <label for="reviewer">검토자</label>
@@ -137,7 +137,7 @@
       <div class="short">
         <label for="maxFiles">최대 변경 파일 수</label>
         <input id="maxFiles" name="maxFiles" type="number" min="1" max="100" required aria-describedby="files-hint" th:value="${page.form.maxFiles}">
-        <p id="files-hint" class="hint">파일이나 줄이 이보다 많으면 깊은 리뷰를 한 번 더 합니다.</p>
+        <p id="files-hint" class="hint">변경된 파일이나 줄이 이보다 많으면 심층 리뷰를 추가로 진행합니다.</p>
       </div>
       <div class="short">
         <label for="maxLines">최대 변경 줄 수</label>
@@ -148,7 +148,7 @@
         <label for="protectedPaths">보호 경로</label>
         <textarea id="protectedPaths" name="protectedPaths" class="code" rows="12" autocapitalize="none" spellcheck="false" aria-describedby="paths-hint" th:text="${page.form.protectedPaths}"></textarea>
         <p id="paths-hint" class="hint">한 줄에 하나. 이름만 적으면 어느 폴더에 있든 맞고, 폴더면 그 아래가 모두 맞습니다. *는 아무 글자입니다. 예: *payment*, services/order</p>
-        <p class="hint" id="always" th:text="|이것은 적지 않아도 늘 사람에게 넘깁니다: ${page.alwaysProtected}|">이것은 적지 않아도 늘 사람에게 넘깁니다: .github</p>
+        <p class="hint" id="always" th:text="|다음 경로는 입력하지 않아도 항상 직접 확인을 요청합니다: ${page.alwaysProtected}|">다음 경로는 입력하지 않아도 항상 직접 확인을 요청합니다: .github</p>
       </div>
       <div class="short">
         <label for="method">병합 방식</label>

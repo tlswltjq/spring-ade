@@ -61,7 +61,7 @@ class MergeWatcher(
         when {
             since.isAfter(now.minus(RETRY_LIMIT)) -> {}
             state.after == AfterMerge.WATCHING -> transactionTemplate.executeWithoutResult { save(state, AfterMerge.UNKNOWN) }
-            else -> finishRevert(task, checkNotNull(state.mergeCommit), url = null, "하루 동안 GitHub에 닿지 않았습니다.")
+            else -> finishRevert(task, checkNotNull(state.mergeCommit), url = null, "하루 동안 GitHub에 연결하지 못했습니다.")
         }
     }
 
@@ -141,7 +141,7 @@ class MergeWatcher(
         } catch (e: IllegalStateException) {
             // 예: App에 권한이 없다.
             log.warn("되돌리는 PR을 열지 못했다: task={}", task.id.value, e)
-            Revert(failure = "ADE가 되돌리는 PR을 열다가 실패했습니다. 이유는 서버의 로그에 있습니다.")
+            Revert(failure = "오류가 발생해 롤백 PR을 생성하지 못했습니다. 자세한 원인은 서버 로그에서 확인할 수 있습니다.")
         }
     }
 
@@ -174,9 +174,9 @@ class MergeWatcher(
 
     companion object {
         private const val BATCH = 50
-        private const val HALTED = "병합 뒤 기준 브랜치의 CI가 실패했습니다. 고치거나 되돌린 뒤 다시 켭니다."
-        private const val OUTSIDE_HALTED = " 밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면 '밖에서 연 PR'에서 '판정하고 병합'을 고릅니다."
-        private const val REVERTS = " 되돌리는 PR: "
+        private const val HALTED = "병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요."
+        private const val OUTSIDE_HALTED = " 외부 PR은 판정만 진행합니다. 다시 병합하게 하려면 '외부 PR'에서 '판정하고 병합'을 선택해 주세요."
+        private const val REVERTS = " 롤백 PR: "
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)
         private const val MAX_REASON_LENGTH = 500

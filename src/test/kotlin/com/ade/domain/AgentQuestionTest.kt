@@ -108,7 +108,7 @@ class AgentQuestionTest {
         )
         broken.forEach { text ->
             val content: InquiryContent = read(block(text)).content
-            assertTrue("정해진 모양이 아니라" in content.question, content.question)
+            assertTrue("정해진 형식과 달라" in content.question, content.question)
             assertEquals("$text []", "${content.background} ${content.options}")
         }
         listOf("```ade-question 지난 토큰을 버릴까?\n```", "질문: ```ade-question\n지난 토큰을 버릴까?\n```", "```ade-question 지난 토큰을 버릴까?\n```\n끝").forEach {

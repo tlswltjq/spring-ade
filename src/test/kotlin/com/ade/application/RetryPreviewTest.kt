@@ -196,7 +196,7 @@ class RetryPreviewTest(
         val task: TaskId = submit(2, after = prior)
         cancelTask.execute(task, viewer)
         assertEquals(prior, preview(task).after.single().task.id)
-        assertEquals(listOf("앞의 작업(#1)이 끝난 뒤에 시작합니다."), shown(task).holds)
+        assertEquals(listOf("선행 작업(#1)이 끝난 뒤에 시작합니다."), shown(task).holds)
         cancelTask.execute(prior, viewer)
         assertEquals(emptyList<Any>(), preview(prior).after)
 
@@ -329,7 +329,7 @@ class RetryPreviewTest(
         val prior: TaskId = submit(1)
         val task: TaskId = submit(2, after = prior)
         listOf(task, prior).forEach { cancelTask.execute(it, viewer) }
-        assertEquals(listOf("앞의 작업(#1)도 멈춰 있어, 그 작업을 이어 가기 전에는 시작하지 않습니다."), shown(task).holds)
+        assertEquals(listOf("선행 작업(#1)도 멈춰 있어, 그 작업을 이어 가기 전에는 시작하지 않습니다."), shown(task).holds)
 
         val replacing: TaskId = submit(1)
         val waiting: TaskId = submit(3, after = replacing)

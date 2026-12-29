@@ -68,7 +68,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
             lead("/ade ${asked.label} 1")
             settle()
             val asking: String = rows("select background from inquiry order by id").last()
-            assertTrue("앞에서 second-op가 병합하지 않기로 한 PR입니다." in asking, "$body: $asking")
+            assertTrue("이전에 second-op가 병합하지 않기로 결정한 PR입니다." in asking, "$body: $asking")
         }
     }
 
@@ -116,7 +116,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
         lead("/ade 2 환불이 두 번 나갑니다")
         settle()
         assertTrue("환불이 두 번 나갑니다" in prompts.last(), prompts.last())
-        assertTrue(isAsking() && "lead-dev가 앞에서 쓴 답(2 환불이 두 번 나갑니다)을 받지 못했습니다." in comments.written.last(), comments.written.last())
+        assertTrue(isAsking() && "lead-dev가 이전에 작성한 답변(2 환불이 두 번 나갑니다)은 반영되지 않았습니다." in comments.written.last(), comments.written.last())
         answer(1)
         assertEquals(1, pullRequests.merged.size)
     }
@@ -133,7 +133,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
             jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
         }
         settle()
-        assertTrue("글로 한 답(환불이 두 번 나갑니다)은 아직 리뷰어가 읽지 않았습니다." in comments.written.last(), comments.written.last())
+        assertTrue("직접 작성한 답변(환불이 두 번 나갑니다)은 아직 리뷰에 반영되지 않았습니다." in comments.written.last(), comments.written.last())
         clean()
         forget()
         start()
@@ -144,7 +144,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
         push(12, 2)
         settle()
         assertTrue(isAsking())
-        assertFalse("아직 리뷰어가 읽지 않았습니다" in comments.written.last(), comments.written.last())
+        assertFalse("아직 리뷰에 반영되지 않았습니다" in comments.written.last(), comments.written.last())
     }
 
     @Test
@@ -199,7 +199,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
         hold()
         push(12, 2)
         settle()
-        assertTrue("앞에서 lead-dev가 병합하지 않기로 한 PR입니다." in comments.written.last(), comments.written.last())
+        assertTrue("이전에 lead-dev가 병합하지 않기로 결정한 PR입니다." in comments.written.last(), comments.written.last())
         lead("/ade ${first.label} 2")
         track()
         answer(1)
@@ -294,7 +294,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("받은 거절은 그 뒤에 다른 말을 쓰거나 글로 답해도 남는다. 병합한다는 답이 없으면 묻는다")
     fun tellsAcceptedRefusal() {
-        val declined = "앞에서 lead-dev가 병합하지 않기로 한 PR입니다."
+        val declined = "이전에 lead-dev가 병합하지 않기로 결정한 PR입니다."
         start()
         val first: InquiryId = question()
         lead("/ade ${first.label} 2")

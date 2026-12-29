@@ -375,10 +375,10 @@ class FaultInjectionTest(
         for (attempt: Attempt in attempts) {
             assertEquals(attempt.answered, attempt.told) { "$attempt: agent가 받은 답의 수가 다르다" }
             // 묻지 않은 것은 질문이 없고, 물은 것은 질문이 하나 있거나, 횟수를 다 썼거나, 묻기 전에 취소했다.
-            val refused: Boolean = attempt.reason.startsWith("사람에게 물을 수 있는 횟수")
+            val refused: Boolean = attempt.reason.startsWith("확인을 요청할 수 있는 횟수")
             when {
                 !attempt.asks -> assertEquals(0, attempt.inquiries, "$attempt")
-                attempt.inquiries == 1 -> assertTrue(attempt.isRejected && attempt.reason.startsWith("사람에게 물었습니다(Q"), "$attempt")
+                attempt.inquiries == 1 -> assertTrue(attempt.isRejected && attempt.reason.startsWith("답변을 요청했습니다(Q"), "$attempt")
                 refused -> assertTrue(attempt.isRejected && attempt.inquiries == 0, "$attempt")
                 else -> assertTrue(attempt.inquiries == 0 && attempt.isCanceled) { "$attempt: 물은 것을 잃었다" }
             }
@@ -392,9 +392,9 @@ class FaultInjectionTest(
 
         val posted: List<String> = gitHub.comments.values.flatten().filter { it.startsWith("<!-- ade:") }
         for ((id: String, status: String, answer: String) in real.rows("select concat_ws('|', id, status, ifnull(answer, '-')) from inquiry")) {
-            assertEquals(1, posted.count { "**Q$id. 답이 필요하다.**" in it }, "Q$id 질문")
-            assertEquals(if (status == "ANSWERED") 1 else 0, posted.count { "\nQ${id}의 답을 받았다." in it }, "Q$id 답")
-            assertEquals(if (status == "WITHDRAWN") 1 else 0, posted.count { "\nQ${id}에는 답하지 않아도 된다." in it }, "Q$id 거둠")
+            assertEquals(1, posted.count { "**Q$id. 답변이 필요합니다.**" in it }, "Q$id 질문")
+            assertEquals(if (status == "ANSWERED") 1 else 0, posted.count { "\nQ${id}에 대한 답변을 확인했습니다." in it }, "Q$id 답")
+            assertEquals(if (status == "WITHDRAWN") 1 else 0, posted.count { "\nQ${id}에는 답변하지 않으셔도 됩니다." in it }, "Q$id 거둠")
             if (status == "ANSWERED") assertTrue(answer in answers[id.toLong()].orEmpty()) { "Q$id: 보낸 답 ${answers[id.toLong()]}, 받은 답 $answer" }
         }
     }
@@ -434,7 +434,7 @@ class FaultInjectionTest(
 
         // asks-sometimes가 묻는 것의 선택지.
         private val OPTIONS: Map<String, String> = mapOf("1" to "왼쪽", "2" to "오른쪽")
-        private val AGENT_FAILURES: List<String> = listOf("사람에게 물을 수 있는 횟수(3번)를 다 썼는데", "에이전트가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
+        private val AGENT_FAILURES: List<String> = listOf("확인을 요청할 수 있는 횟수(3번)를 모두 사용했지만", "에이전트가 결과를 남기지 않고 끝났습니다.", "무언가 잘못됐다", "검증에 실패했습니다.")
 
         // t가 기다리는 작업과 그 PR. 서버의 TaskSql과 따로 적어, 거기가 틀려도 찾는다.
         private const val PRIOR = "left join task_prior link on link.task_id = t.id left join task prior on prior.id = link.prior_id left join pull_request pr on pr.task_id = link.prior_id"

@@ -14,7 +14,7 @@
       <td class="what">
         <a class="issue cover" th:id="|${row.taskId}-pr|" th:href="${row.pullRequest.link.href}" target="_blank" rel="noreferrer"><span class="number" th:text="|PR #${row.pullRequest.link.number}|">PR #1</span><th:block th:if="${row.title != null}"> <span class="name" th:text="${row.title}">로그인 고치기</span></th:block></a>
         <span class="line" th:text="${row.pullRequest.summary}">2일 전에 열었습니다.</span>
-        <span class="line" th:id="|${row.taskId}-auto-merge|" th:if="${row.pullRequest.autoMerge != null}" th:text="${row.pullRequest.autoMerge}">직접 봐 주세요: 바뀐 줄이 많습니다.</span>
+        <span class="line" th:id="|${row.taskId}-auto-merge|" th:if="${row.pullRequest.autoMerge != null}" th:text="${row.pullRequest.autoMerge}">직접 확인해 주세요: 바뀐 줄이 많습니다.</span>
       </td>
       <td class="state"><span class="badge" th:classappend="|tone-${row.pullRequest.badge.tone}|" th:text="${row.pullRequest.badge.label}">열림</span></td>
       <td class="pr" th:classappend="${row.pullRequest.link.ci == null and row.pullRequest.link.conflict == null and row.pullRequest.link.base == null} ? 'none'">

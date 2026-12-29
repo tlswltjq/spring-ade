@@ -29,16 +29,16 @@ class NoChangeExaminer(
             return null
         }
         val said: AgentNoChange = AgentNoChange.read(attempt.finalResponse, jsonMapper)
-            ?: return NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 왜 바꿀 것이 없는지 정해진 모양으로 적지 않았거나, 서로 다르게 적었습니다. 마지막 응답을 읽어 봐야 합니다.")
+            ?: return NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 변경할 내용이 없는 이유를 정해진 형식으로 작성하지 않았거나 서로 다르게 작성했습니다. 마지막 응답을 직접 확인해 주세요.")
         return when (said.claim) {
-            AgentNoChange.Claim.EXPLAINED -> NoChangeCase.settled(NoChangeResult.EXPLAINED, "답은 마지막 응답에 있습니다.", said.reason, findReal(task, said.evidence).map { it.first })
-            AgentNoChange.Claim.UNSURE -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트도 확실하지 않다고 했습니다.", said.reason, findReal(task, said.evidence).map { it.first })
+            AgentNoChange.Claim.EXPLAINED -> NoChangeCase.settled(NoChangeResult.EXPLAINED, "답변은 마지막 응답에서 확인할 수 있습니다.", said.reason, findReal(task, said.evidence).map { it.first })
+            AgentNoChange.Claim.UNSURE -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트도 확실하지 않다고 답했습니다.", said.reason, findReal(task, said.evidence).map { it.first })
             AgentNoChange.Claim.ALREADY_DONE -> {
                 val real: List<Pair<String, String>> = findReal(task, said.evidence)
                 val fake: List<String> = said.evidence - real.map { it.first }.toSet()
                 when {
-                    said.evidence.isEmpty() -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 이미 되어 있다고 했지만 근거로 든 파일이 없습니다.", said.reason)
-                    real.isEmpty() -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 근거로 든 것이 저장소에 없습니다: ${fake.joinToString("; ")}", said.reason)
+                    said.evidence.isEmpty() -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 이미 구현되어 있다고 판단했지만 근거로 제시한 파일이 없습니다.", said.reason)
+                    real.isEmpty() -> NoChangeCase.settled(NoChangeResult.UNCONFIRMED, "에이전트가 근거로 제시한 파일이 저장소에 없습니다: ${fake.joinToString("; ")}", said.reason)
                     else -> NoChangeCase(settled = null, files = real.map { it.second }.distinct(), real.map { it.first }, said.reason, fake)
                 }
             }
@@ -69,16 +69,16 @@ class NoChangeCase(
 ) {
     // failure는 통과하지 못한 검증이다. 검증이 실패한 것은 작업의 실패가 아니다. 바꾼 것이 없으므로 agent에게 고치라고 하지도 않는다.
     fun conclude(passed: List<CheckRecord>, failure: String?): NoChange = settled ?: when {
-        failure != null -> of(NoChangeResult.UNCONFIRMED, "에이전트는 이미 되어 있다고 했지만, 근거로 든 파일의 검증이 실패했습니다. $failure")
+        failure != null -> of(NoChangeResult.UNCONFIRMED, "에이전트가 이미 구현되어 있다고 판단했지만, 근거로 제시한 파일의 검증이 실패했습니다. $failure")
         passed.any { !CheckCommands.runsNoCode(it.command) } -> of(NoChangeResult.CONFIRMED, "통과한 검증: ${passed.joinToString("; ") { "${it.directory}에서 ${it.command}" }}")
         // 하나라도 지어냈으면 나머지 말도 그대로 믿지 않는다.
-        fake.isNotEmpty() -> of(NoChangeResult.UNCONFIRMED, "에이전트가 근거로 든 것 가운데 저장소에 없는 것이 있고, 코드를 실행해 통과한 검증도 없습니다.")
-        passed.isEmpty() -> of(NoChangeResult.UNCHECKED, "근거로 든 파일에 맞는 검증이 프로젝트의 설정에 없습니다.")
-        else -> of(NoChangeResult.UNCHECKED, "근거로 든 파일에 맞는 검증은 파일이 있는지만 봅니다. 코드를 실행해 보지는 않았습니다.")
+        fake.isNotEmpty() -> of(NoChangeResult.UNCONFIRMED, "에이전트가 근거로 제시한 파일 중 저장소에 없는 것이 있고, 코드를 실행해 통과한 검증도 없습니다.")
+        passed.isEmpty() -> of(NoChangeResult.UNCHECKED, "근거로 제시한 파일에 맞는 검증 명령이 프로젝트 설정에 없습니다.")
+        else -> of(NoChangeResult.UNCHECKED, "근거로 제시한 파일의 검증 명령은 파일이 있는지만 확인합니다. 코드를 실행해 검증하지는 않았습니다.")
     }
 
     private fun of(result: NoChangeResult, note: String): NoChange =
-        NoChange(result, (if (fake.isEmpty()) note else "$note\n저장소에 없는 근거는 뺐습니다: ${fake.joinToString("; ")}").take(MAX_NOTE_LENGTH).dropLastWhile { it.isHighSurrogate() }, reason, evidence)
+        NoChange(result, (if (fake.isEmpty()) note else "$note\n저장소에 없는 근거는 제외했습니다: ${fake.joinToString("; ")}").take(MAX_NOTE_LENGTH).dropLastWhile { it.isHighSurrogate() }, reason, evidence)
 
     companion object {
         // column에 넣을 수 있는 만큼보다 작다. 검증이 아주 많은 저장소일 수 있다.

@@ -312,7 +312,7 @@ class FakePullRequests : PullRequests {
         val BASE: String = "b".repeat(40)
         val MERGE_COMMIT: String = "e".repeat(40)
         val OPENED_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val CHECK = Regex("- `(.+)`에서 `(.+)`")
+        private val CHECK = Regex("- `(.+)`: `(.+)`")
     }
 }
 

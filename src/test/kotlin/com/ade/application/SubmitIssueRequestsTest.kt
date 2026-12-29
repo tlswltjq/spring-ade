@@ -86,7 +86,7 @@ class SubmitIssueRequestsTest(
         repeat(2) { sendReplies.execute() }
 
         assertEquals(2, comments.written.size, comments.written.toString())
-        assertTrue("맡았다" in comments.written[0], comments.written[0])
+        assertTrue("작업을 접수했습니다" in comments.written[0], comments.written[0])
         assertTrue(FakePullRequests.PR_URL in comments.written[1], comments.written[1])
     }
 
@@ -139,7 +139,7 @@ class SubmitIssueRequestsTest(
 
         assertEquals(listOf("1|-|가|kotlin-backend|QUEUED"), tasks())
         assertEquals(3, comments.written.size)
-        listOf("다른 지시로 맡은 작업이 진행 중", "맡았다", "4000자까지").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
+        listOf("다른 지시로 접수한 작업이 진행 중", "작업을 접수했습니다", "4000자까지").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
     }
 
     @Test
@@ -159,8 +159,8 @@ class SubmitIssueRequestsTest(
 
         assertEquals(listOf("PR_OPENED", "QUEUED"), rows("select status from task order by created_at"))
         assertEquals(4, comments.written.size, comments.written.toString())
-        assertTrue("고치는 중이다" in comments.written[2], comments.written[2])
-        assertTrue("맡았다" in comments.written[3], comments.written[3])
+        assertTrue("수정하고 있습니다" in comments.written[2], comments.written[2])
+        assertTrue("작업을 접수했습니다" in comments.written[3], comments.written[3])
     }
 
     @Test
@@ -173,13 +173,13 @@ class SubmitIssueRequestsTest(
         post(1, "/ade 문구도 바꾼다", minute = 2)
         repeat(2) { submitIssueRequests.execute() }
         assertEquals(listOf("1 PR_OPENED"), statuses())
-        val refusal: String = replies("맡지 못했다").single()
+        val refusal: String = replies("접수하지 못했습니다").single()
         listOf("열린 PR #$number", "PR에 `/ade`로 시작하는 댓글", "`/ade 별도 작업`").forEach { assertTrue(it in refusal, refusal) }
 
         post(1, "/ade 별도 작업\r\n문구도 바꾼다", minute = 3)
         submitIssueRequests.execute()
         assertEquals("문구도 바꾼다", rows("select instruction from task where status = 'QUEUED'").single())
-        assertEquals(2, replies("맡았다").size)
+        assertEquals(2, replies("작업을 접수했습니다").size)
     }
 
     @Test
@@ -192,7 +192,7 @@ class SubmitIssueRequestsTest(
         pullRequests.read = { throw GitHubUnavailableException("test") }
         listOf(1, 2).forEach { post(it, "/ade 남은 것도 한다", minute = 2) }
         submitIssueRequests.execute()
-        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+        assertEquals(emptyList<String>(), replies("접수하지 못했습니다"))
 
         pullRequests.read = {
             val state: PullRequestState = if (it == 1) PullRequestState.MERGED else PullRequestState.CLOSED
@@ -201,7 +201,7 @@ class SubmitIssueRequestsTest(
         repeat(2) { submitIssueRequests.execute() }
         assertEquals(listOf("1 PR_OPENED", "1 QUEUED", "2 PR_OPENED", "2 QUEUED"), statuses())
         assertEquals(listOf("CLOSED", "MERGED"), rows("select state from pull_request order by state"))
-        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+        assertEquals(emptyList<String>(), replies("접수하지 못했습니다"))
     }
 
     @Test
@@ -212,8 +212,8 @@ class SubmitIssueRequestsTest(
         post(2, "/ade", minute = 1)
         submitIssueRequests.execute()
         rows("select id from task where scope = ''").forEach { cancelTask.execute(TaskId(it)) }
-        val canceled: List<String> = rows("select concat(issue_number, ' ', body) from reply order by issue_number").filter { "취소했다" in it }
-        assertTrue("첫 줄에 `/ade 별도 작업`만 적은 댓글" in canceled[0] && canceled[1].endsWith("다시 시키려면 `/ade`로 시작하는 댓글을 새로 쓴다."), canceled.toString())
+        val canceled: List<String> = rows("select concat(issue_number, ' ', body) from reply order by issue_number").filter { "취소했습니다" in it }
+        assertTrue("첫 줄에 `/ade 별도 작업`만 적은 댓글" in canceled[0] && canceled[1].endsWith("다시 요청하려면 `/ade`로 시작하는 댓글을 새로 작성해 주세요."), canceled.toString())
 
         post(1, "/ade 별도 작업", minute = 2)
         submitIssueRequests.execute()
@@ -230,17 +230,17 @@ class SubmitIssueRequestsTest(
         post(1, "/ade 하나 더", minute = 2)
         submitIssueRequests.execute()
         assertEquals(listOf("1 PR_OPENED", "1 QUEUED"), statuses())
-        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+        assertEquals(emptyList<String>(), replies("접수하지 못했습니다"))
 
         val scoped: TaskId = submitTask.execute("octo/sample", 2, "auth", null, null, emptyList()).task.id
         analysis("ana_running", issue = 3, status = "RUNNING")
         analysis("ana_open", issue = 4, status = "SUCCEEDED", proposal = "auth")
         listOf(2, 3, 4).forEach { post(it, "/ade", minute = 3) }
         submitIssueRequests.execute()
-        val refusals: List<String> = replies("맡지 못했다")
+        val refusals: List<String> = replies("접수하지 못했습니다")
         assertEquals(3, refusals.size, refusals.toString())
         listOf(scoped.value, "ana_running", "ana_open").forEachIndexed { index, id -> assertTrue(id in refusals[index], refusals[index]) }
-        assertTrue("모두 맡기거나 버리면" in refusals[2], refusals[2])
+        assertTrue("모두 수락하거나 제외하면" in refusals[2], refusals[2])
         assertEquals(listOf("1 PR_OPENED", "1 QUEUED", "2 QUEUED"), statuses())
 
         // 겹치는 그 작업 뒤에 시작하라고 시켰으면 이미 알고 시킨 것이다.
@@ -288,7 +288,7 @@ class SubmitIssueRequestsTest(
 
         sendReplies.execute()
         assertEquals(5, comments.written.size, comments.written.toString())
-        listOf("맡았다", "모델이 없다", "이미 되어 있다", "맡았다", "취소했다").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
+        listOf("작업을 접수했습니다", "모델이 없다", "이미 되어 있다", "작업을 접수했습니다", "취소했습니다").forEachIndexed { index, text -> assertTrue(text in comments.written[index], comments.written[index]) }
     }
 
     @Test
@@ -311,11 +311,11 @@ class SubmitIssueRequestsTest(
 
         assertEquals(listOf("12 PR_OPENED", "13 PR_OPENED", "14 PR_OPENED", "15 PR_OPENED"), statuses())
         assertEquals(listOf("13 12", "14 12", "15 12"), priors())
-        val replies: List<String> = replies("맡았다")
+        val replies: List<String> = replies("작업을 접수했습니다")
         assertTrue("먼저" !in replies[0] && "병합된 뒤에" !in replies[0], replies[0])
-        assertTrue("#12의 작업이 연 PR이 병합된 뒤에 시작한다. 끝나면" in replies[1], replies[1])
-        assertTrue("#12의 작업이 연 PR이 병합된 뒤에 시작한다. ${FakePullRequests.PR_URL} 끝나면" in replies[2], replies[2])
-        assertTrue("#12의 작업은 이미 끝났다" in replies[3], replies[3])
+        assertTrue("#12의 PR이 병합되면 시작합니다. 완료되면" in replies[1], replies[1])
+        assertTrue("#12의 PR이 병합되면 시작합니다. ${FakePullRequests.PR_URL} 완료되면" in replies[2], replies[2])
+        assertTrue("선행 작업인 #12의 작업은 이미 완료됐습니다." in replies[3], replies[3])
     }
 
     @Test
@@ -331,16 +331,16 @@ class SubmitIssueRequestsTest(
         jdbcClient.sql("update task set status = 'NO_CHANGES' where scope = 'a'").update()
         post(4, "/ade #2 뒤에", minute = 4)
         submitIssueRequests.execute()
-        val refusals: List<String> = replies("맡지 못했다")
+        val refusals: List<String> = replies("접수하지 못했습니다")
         assertEquals(3, refusals.size, refusals.toString())
-        listOf("찾지 못했다", "이 이슈를 맡은 작업이라", "다른 순서로 맡은").forEachIndexed { index, text -> assertTrue(text in refusals[index], refusals[index]) }
+        listOf("찾지 못했습니다", "이 이슈의 작업이라", "다른 순서로 접수한").forEachIndexed { index, text -> assertTrue(text in refusals[index], refusals[index]) }
         // b만 남아 하나로 정해졌다.
         assertEquals(listOf("3 2"), priors())
 
         jdbcClient.sql("update task set status = 'QUEUED' where scope = 'a'").update()
         post(5, "/ade #2 뒤에", minute = 5)
         submitIssueRequests.execute()
-        assertEquals(1, replies("PR의 번호를 적어").size)
+        assertEquals(1, replies("PR 번호를 적어").size)
         assertEquals(listOf("3 2"), priors())
     }
 
@@ -356,18 +356,18 @@ class SubmitIssueRequestsTest(
         post(3, "/ade #1 뒤에", minute = 3)
         submitIssueRequests.execute()
         assertEquals(listOf("1 FAILED", "2 QUEUED", "3 QUEUED"), statuses())
-        assertTrue("실패해 멈춰 있다" in replies("맡았다").last(), replies("맡았다").last())
+        assertTrue("실패해 중단된 상태입니다" in replies("작업을 접수했습니다").last(), replies("작업을 접수했습니다").last())
 
         // 2가 1을 기다리고 있어 서로를 기다리게 된다.
         post(1, "/ade #2 뒤에", minute = 4)
         submitIssueRequests.execute()
-        assertEquals(1, replies("서로를 기다리게 된다").size)
+        assertEquals(1, replies("서로를 기다리게 됩니다").size)
         assertEquals(listOf("1 FAILED", "2 QUEUED", "3 QUEUED"), statuses())
 
         agentRunner.reset()
         post(1, "/ade", minute = 5)
         submitIssueRequests.execute()
-        assertTrue("#2, #3의 작업도 이제 이 작업을 기다린다" in replies("맡았다").last(), replies("맡았다").last())
+        assertTrue("#2, #3의 작업은 이제 이 작업이 끝나면 시작합니다" in replies("작업을 접수했습니다").last(), replies("작업을 접수했습니다").last())
         repeat(3) { runNextTask.execute() }
         assertEquals(listOf("1 FAILED", "1 PR_OPENED", "2 QUEUED", "3 QUEUED"), statuses())
         merge(1)
@@ -409,7 +409,7 @@ class SubmitIssueRequestsTest(
         assertEquals(emptyList<String>(), tasks())
         submitIssueRequests.execute()
         assertEquals(listOf("2 1"), priors())
-        assertEquals(emptyList<String>(), replies("맡지 못했다"))
+        assertEquals(emptyList<String>(), replies("접수하지 못했습니다"))
     }
 
     @Test
@@ -421,7 +421,7 @@ class SubmitIssueRequestsTest(
         jdbcClient.sql("update task set status = 'NO_CHANGES' where scope <> ''").update()
         post(2, "/ade #1 뒤에", minute = 1)
         submitIssueRequests.execute()
-        assertTrue("이미 끝났다" in replies("맡았다").single(), replies("맡았다").single())
+        assertTrue("이미 완료됐습니다" in replies("작업을 접수했습니다").single(), replies("작업을 접수했습니다").single())
 
         jdbcClient.sql("update task set status = 'FAILED' where scope = 'a'").update()
         post(3, "/ade #1 뒤에", minute = 2)
@@ -449,7 +449,7 @@ class SubmitIssueRequestsTest(
         submitIssueRequests.execute()
         val second: String = rows("select id from task where issue_number = 1 and status = 'QUEUED'").single()
         assertEquals(second, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
-        assertTrue("이제 이 작업을 기다린다" !in replies("맡았다").single())
+        assertTrue("이제 이 작업이 끝나면 시작합니다" !in replies("작업을 접수했습니다").single())
         retryTask.execute(waiting)
         // 처음에 적은 순서로 다시 요청해도 같은 작업이다.
         assertEquals("false ${waiting.value}", submitTask.execute("octo/sample", 2, null, null, null, listOf(first)).let { "${it.created} ${it.task.id.value}" })
@@ -489,8 +489,8 @@ class SubmitIssueRequestsTest(
         post(3, "/ade #1, #2 뒤에", minute = 3)
         submitIssueRequests.execute()
         assertEquals(listOf("2 1", "3 1", "3 2"), priors())
-        val accepted: String = replies("이것이 모두 끝나야 시작한다.").single()
-        assertTrue("#1의 작업이 연 PR이 병합된 뒤에 시작한다." in accepted && "#2의 작업이 연 PR이 병합된 뒤에 시작한다." in accepted, accepted)
+        val accepted: String = replies("모두 끝난 뒤에 시작합니다.").single()
+        assertTrue("#1의 PR이 병합되면 시작합니다." in accepted && "#2의 PR이 병합되면 시작합니다." in accepted, accepted)
     }
 
     // minute은 서버가 처음 본 뒤로 지난 시간이다.
@@ -510,7 +510,7 @@ class SubmitIssueRequestsTest(
         submitIssueRequests.execute()
         assertEquals(first, rows("select link.prior_id from task_prior link join task t on t.id = link.task_id where issue_number = 2").single())
         assertFalse(runNextTask.execute())
-        assertTrue("바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못해 멈춰 있다. 보고 끝난 것이 맞으면" in replies("맡았다").last(), replies("맡았다").last())
+        assertTrue("변경 없이 끝났지만 정말 변경할 내용이 없는지 확인되지 않아 중단된 상태입니다. 완료된 것이 맞다면" in replies("작업을 접수했습니다").last(), replies("작업을 접수했습니다").last())
 
         post(1, "/ade", minute = 3)
         submitIssueRequests.execute()
@@ -521,8 +521,8 @@ class SubmitIssueRequestsTest(
         assertEquals("2", rows("select t.issue_number from task_attempt a join task t on t.id = a.task_id order by a.started_at desc limit 1").single())
 
         val unconfirmed: String = replies("바꿀 것이 없어 보인다").single()
-        assertTrue("정말 바꿀 것이 없는지 확인하지 못했다." in unconfirmed && "`/ui/tasks/$first`에서 \"완료로 처리\"" in unconfirmed, unconfirmed)
-        val unchecked: String = replies("이미 되어 있다고 보아").first()
+        assertTrue("정말 변경할 내용이 없는지 확인하지 못했습니다." in unconfirmed && "`/ui/tasks/$first`에서 \"완료로 처리\"" in unconfirmed, unconfirmed)
+        val unchecked: String = replies("이미 구현되어 있다고 판단해").first()
         assertTrue("- README.md:1 @\u200Bocto 이미 있다" in unchecked && "ade-no-change" !in unchecked && "완료로 처리" !in unchecked, unchecked)
     }
 

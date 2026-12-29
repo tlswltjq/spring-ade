@@ -47,7 +47,7 @@
         <th:block th:if="${question.answer == null and analysis.answerable}">
           <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.number}|" th:name="|option-${question.number}|" th:value="${option.number}" th:checked="${option.selected}" th:attr="data-answer=${option.text}"> <span th:text="${option.label}">이것 (추천)</span></label>
           <label class="option"><input type="radio" th:id="|question-${question.number}-${question.other.value}|" th:name="|option-${question.number}|" th:value="${question.other.value}" th:checked="${question.other.selected}"> <span th:text="${question.other.label}">다른 답</span></label>
-          <p class="line" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
+          <p class="line" th:text="|추천 이유: ${question.reason}|">추천 이유</p>
           <label class="written" th:for="|question-${question.number}-text|">덧붙일 조건이나 다른 답</label>
           <input type="text" autocomplete="off" th:id="|question-${question.number}-text|" th:name="|text-${question.number}|" th:value="${question.typed}" th:attr="aria-describedby=|question-${question.number}-text-hint question-${question.number}-text-count|, data-choice=|option-${question.number}|, data-limit=${question.maxLength}, data-added=${question.added}">
           <p class="hint" th:id="|question-${question.number}-text-hint|">선택지를 골랐으면 여기에 적은 것이 그 답에 조건으로 덧붙습니다. '다른 답'을 골랐거나 고르지 않았으면 적은 것이 그대로 답입니다.</p>
@@ -56,7 +56,7 @@
           <output class="preview" aria-live="polite" data-title="저장할 답" th:id="|question-${question.number}-text-preview|"></output>
         </th:block>
         <ul th:if="${question.answer == null and !analysis.answerable}" class="choices"><li th:each="option : ${question.options}" th:text="${option.label}">이것 (추천)</li></ul>
-        <p class="line" th:unless="${question.answer == null and analysis.answerable}" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
+        <p class="line" th:unless="${question.answer == null and analysis.answerable}" th:text="|추천 이유: ${question.reason}|">추천 이유</p>
       </fieldset>
       <div class="actions" th:if="${analysis.answerable and analysis.undecided}"><button id="answer" class="primary">답변 저장</button></div>
       <div class="actions" th:if="${analysis.answering?.button != null}"><button id="continue" class="primary" th:text="${analysis.answering.button}">답하고 분석</button></div>

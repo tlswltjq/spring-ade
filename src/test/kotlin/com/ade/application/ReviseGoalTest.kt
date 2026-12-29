@@ -114,7 +114,7 @@ class ReviseGoalTest(
         assertEquals(emptyList<Int>(), ready())
         assertEquals(GoalHold.REVISING, goalGate.findStop(goal.id))
         assertEquals(listOf("기록은 남기지 않는다 ${viewer.login} null"), instructions())
-        assertEquals(listOf("100 받음"), rows("select concat(issue_number, if(body like '%지시를 더했다**(`${viewer.login}`)%기록은 남기지 않는다', ' 받음', body)) from reply"))
+        assertEquals(listOf("100 받음"), rows("select concat(issue_number, if(body like '%지시를 추가했습니다**(`${viewer.login}`)%기록은 남기지 않는다', ' 받음', body)) from reply"))
 
         assertEquals(2, stepUntilWaiting())
         assertEquals("ACTIVE 2", describe())
@@ -151,7 +151,7 @@ class ReviseGoalTest(
         advanceGoals.execute()
         assertEquals(listOf(201, 202), pullRequests.closed)
         assertNull(goalGate.findStop(goal.id))
-        assertEquals(listOf("201", "202"), rows("select issue_number from reply where body like '%하지 않기로 했고, PR을 닫는다%이유: 지시와 어긋난다' order by issue_number"))
+        assertEquals(listOf("201", "202"), rows("select issue_number from reply where body like '%이 작업을 중단하고 PR을 닫습니다%이유: 지시와 어긋난다' order by issue_number"))
         assertEquals(listOf("1 1 WITHDRAWN", "2 1 WITHDRAWN", "3 2 OPEN"), states())
         assertEquals(listOf(101, 102), fakes.closed)
         assertEquals(listOf(103), ready())
@@ -214,7 +214,7 @@ class ReviseGoalTest(
         advanceGoals.execute()
         assertEquals(listOf(201, 202, 301), pullRequests.closed.sorted())
         assertNull(goalGate.findStop(goal.id))
-        assertEquals(listOf("201", "202", "301"), rows("select issue_number from reply where body like '%PR을 닫는다%' order by issue_number"))
+        assertEquals(listOf("201", "202", "301"), rows("select issue_number from reply where body like '%PR을 닫습니다%' order by issue_number"))
         // 사람이 다시 열어도 서버가 병합하지는 않는다.
         assertTrue(goalGate.isWithdrawn(taskReader.read(TaskId(another))))
     }

@@ -39,19 +39,19 @@ class GoalCommander(
 
     // 부르는 쪽의 트랜잭션 안에서 부른다. 받았으면 그 답까지 적는다. 받지 못했으면 이유를 돌려준다.
     fun revise(goal: Goal, instruction: String, by: String): String? = when {
-        instruction.isBlank() -> "더할 지시가 없다. `/ade ` 뒤에 바꿀 것을 적거나, 멈추려면 `/ade 중지`라고 쓴다."
-        instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH -> "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 줄여서 새로 쓴다."
+        instruction.isBlank() -> "추가할 지시가 비어 있습니다. `/ade ` 뒤에 변경할 내용을 적거나, 중단하려면 `/ade 중지`라고 작성해 주세요."
+        instruction.length > TaskOrder.MAX_INSTRUCTION_LENGTH -> "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 작성할 수 있습니다. 내용을 줄여 새로 작성해 주세요."
         else -> when (goalReviser.revise(goal.id, instruction, by)) {
             null -> null
             RevisionRefusal.ENDED -> ENDED
-            RevisionRefusal.TOO_MANY -> "지시를 ${GoalReviser.MAX_INSTRUCTIONS}번 더해 더는 받지 않는다. 이 목표를 멈추고, 모두 모아 새로 시작한다."
+            RevisionRefusal.TOO_MANY -> "지시는 ${GoalReviser.MAX_INSTRUCTIONS}번까지만 추가할 수 있습니다. 이 목표를 중단하고, 전체 지시를 모아 새 목표로 시작해 주세요."
         }
     }
 
     companion object {
         // "---"나 "--"만 있는 줄부터.
         private val SIGNATURE = Regex("""\n---?[ \t]*\r?(?=\n|$)""")
-        private const val ENDED = "이미 끝났거나 멈춘 목표다. 더 할 것이 있으면 새 이슈에 적고 거기에 `/ade 목표`라고 쓰거나, ADE의 화면에서 새로 시작한다."
-        private const val ENDED_ADOPTED = "이미 끝났거나 멈춘 목표다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
+        private const val ENDED = "이미 완료되거나 중단된 목표입니다. 추가로 진행할 내용이 있으면 새 이슈를 작성해 `/ade 목표`라고 작성하거나, ADE 화면에서 새로 시작해 주세요."
+        private const val ENDED_ADOPTED = "이미 완료되거나 중단된 목표입니다. 다시 시작하려면 이슈를 수정하고 `/ade 목표`라고 새로 작성해 주세요."
     }
 }

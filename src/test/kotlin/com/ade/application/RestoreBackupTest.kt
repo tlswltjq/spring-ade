@@ -191,7 +191,7 @@ class RestoreBackupTest(
         sendReplies.execute()
 
         assertEquals(2, comments.written.size)
-        assertTrue(comments.written.all { "위에 결과를 답한 것이 있으면 그대로 맞다" in it && "끝내지 못했다" !in it }, "${comments.written}")
+        assertTrue(comments.written.all { "위에 이미 결과를 남긴 댓글이 있다면 그 내용이 맞습니다" in it && "작업을 완료하지 못했습니다" !in it }, "${comments.written}")
     }
 
     @Test
@@ -244,7 +244,7 @@ class RestoreBackupTest(
         }
 
         assertEquals(listOf("3"), jdbcClient.sql("select issue_number from task").query(String::class.java).list())
-        assertEquals(listOf(true, true, false), comments.written.map { "알 수 없다" in it }, "${comments.written}")
+        assertEquals(listOf(true, true, false), comments.written.map { "확인할 수 없습니다" in it }, "${comments.written}")
     }
 
     @Test
@@ -254,7 +254,7 @@ class RestoreBackupTest(
         runNextTask.execute()
         pullRequests.read = { PullRequestSnapshot(PullRequestState.OPEN, "c1", FakePullRequests.OPENED_AT, endedAt = null, updatedAt = Instant.now()) }
         write("answered", "/ade 이름을 줄인다", -50)
-        write("answer", "<!-- ade:cmt_1 -->\n[댓글](answered)로 시킨 것을 고쳐서 commit을 하나 더했다.", -40)
+        write("answer", "<!-- ade:cmt_1 -->\n[댓글](answered)로 요청한 작업을 고쳐서 commit을 하나 더했다.", -40)
         write("asked", "/ade 테스트를 더한다", -30)
         // 백업에는 이것을 고치려고 기다리는 것으로 있다.
         trackPullRequests.execute()

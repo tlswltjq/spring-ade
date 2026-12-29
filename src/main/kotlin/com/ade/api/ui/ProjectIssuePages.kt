@@ -240,7 +240,7 @@ class ProjectIssuePage(
                 if (summary.task.status == TaskStatus.FAILED || summary.task.status == TaskStatus.CANCELED) "PR 열림" else summary.stage.label,
                 "충돌".takeIf { opened?.conflicted == true },
                 "CI 실패".takeIf { opened?.ciStatus == CiStatus.FAILED },
-                "앞의 작업이 멈춤".takeIf { summary.blockers.any { it.isStopped } },
+                "선행 작업이 멈춤".takeIf { summary.blockers.any { it.isStopped } },
                 "범위가 달라야 함".takeIf { summary.task.issueNumber == issueNumber },
             ).joinToString()
         }
@@ -324,7 +324,7 @@ class OverlapRow(
             fun ofPullRequest(note: String) = OverlapRow(id, listOfNotNull("PR #$pullRequestNumber", scopes.single()).joinToString(" "), site.pullRequest(repo, checkNotNull(pullRequestNumber)), isExternal = true, note)
             fun ofAnalysis(note: String) = OverlapRow(id, "분석", "/ui/analyses/$id", isExternal = false, note)
             when (kind) {
-                OverlapKind.PULL_REQUEST -> ofPullRequest("열려 있습니다. 고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 씁니다.")
+                OverlapKind.PULL_REQUEST -> ofPullRequest("열려 있습니다. 수정할 내용이 있으면 PR에 /ade로 시작하는 댓글을 작성해 주세요.")
                 OverlapKind.MERGED -> ofPullRequest("병합됐습니다.")
                 OverlapKind.TASK -> OverlapRow(id, listOfNotNull("작업", scopes.single()).joinToString(" "), "/ui/tasks/$id", isExternal = false, if (takesWholeIssue) "이슈 전체를 맡아 아직 끝나지 않았습니다." else "아직 끝나지 않았습니다. 함께 맡기려면 범위를 다르게 적습니다.")
                 OverlapKind.ANALYSIS -> ofAnalysis("분석하고 있습니다. 끝나면 제안을 골라 맡길 수 있습니다.")

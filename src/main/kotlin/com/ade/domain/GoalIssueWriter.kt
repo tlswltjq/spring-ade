@@ -17,11 +17,11 @@ class GoalIssueWriter(
     fun title(issue: GoalIssue): String = cut(neutralize(issue.title.replace(BLANKS, " ")), MAX_TITLE_LENGTH)
 
     fun body(goal: Goal): String = listOf(
-        "${markOf(goal)}\nADE가 이 지시를 이슈로 나누고, 이슈마다 PR을 열어 끝낸다. 나눈 이슈는 이 이슈를 가리키므로 만들 때마다 아래에 보인다.",
+        "${markOf(goal)}\nADE가 이 지시를 여러 이슈로 나누고, 이슈마다 PR을 생성해 진행합니다. 생성한 이슈에는 이 이슈의 번호가 적혀 있어, 이슈가 생성될 때마다 아래에 표시됩니다.",
         "## 지시",
         closeFence(neutralize(goal.instruction)),
         "---",
-        "서버는 받은 지시를 따로 적어 둔다. 이 본문을 고쳐도 하는 일은 바뀌지 않는다. 물을 것이 있으면 여기에 댓글로 묻고, 답도 여기에서 받는다. 도중에 바꿀 것은 `/ade `로 시작하는 댓글로 적고, 멈추려면 `/ade 중지`라고 쓴다. 운영자의 댓글만 읽는다.",
+        "지시는 서버에 별도로 저장되므로 이 본문을 수정해도 작업에 반영되지 않습니다. 결정이 필요한 사항은 이 이슈에 댓글로 질문하며, 답변도 여기에서 받습니다. 지시를 변경하려면 `/ade `로 시작하는 댓글을 작성하고, 중단하려면 `/ade 중지`라고 작성해 주세요. 운영자의 댓글만 처리합니다.",
     ).joinToString("\n\n")
 
     // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다.
@@ -29,7 +29,7 @@ class GoalIssueWriter(
         "${markOf(issue)}\n${closeFence(neutralize(issue.body))}",
         "목표: #$goalNumber",
         "---",
-        "ADE가 만든 이슈다. 작업에는 서버에 적어 둔 글을 쓰므로 이 본문을 고쳐도 반영되지 않는다. 바꾸거나 더할 것은 댓글로 적는다. 운영자의 댓글만 읽는다.",
+        "ADE가 생성한 이슈입니다. 작업 내용은 서버에 별도로 저장되므로 이 본문을 수정해도 반영되지 않습니다. 변경하거나 추가할 내용은 댓글로 작성해 주세요. 운영자의 댓글만 처리합니다.",
     ).joinToString("\n\n")
 
     // 끝난 Goal의 이슈에 다는 댓글. isRunning이면 아직 도는 작업이 있어 비용은 쓸 수 있는 만큼 센 것이다. remark는 확인하지 못한 것처럼 사람이 알아야 할 말이고, mentions는 GitHub가 알려 줄 사람의 이름이다. 없는 것은 적지 않는다.
@@ -37,29 +37,29 @@ class GoalIssueWriter(
     fun finished(goal: Goal, pullRequests: List<GoalPullRequest>, spentUsd: BigDecimal, isRunning: Boolean, remark: String?, mentions: List<String>): String {
         val (byServer: List<GoalPullRequest>, byPerson: List<GoalPullRequest>) = pullRequests.filter { it.isMerged }.partition { it.isMergedByServer }
         val merged: List<GoalPullRequest> = byServer + byPerson
-        val whoMerged: String = listOfNotNull("ADE가 ${byServer.size}개".takeIf { byServer.isNotEmpty() }, "사람이 ${byPerson.size}개".takeIf { byPerson.isNotEmpty() }).joinToString(", ")
+        val whoMerged: String = listOfNotNull("ADE가 ${byServer.size}개".takeIf { byServer.isNotEmpty() }, "직접 병합 ${byPerson.size}개".takeIf { byPerson.isNotEmpty() }).joinToString(", ")
         val cost: BigDecimal = spentUsd.setScale(2, RoundingMode.HALF_UP)
         return listOfNotNull(
-            "${pullRequestWriter.mention(mentions)}**목표가 끝났다.**${remark?.let { " $it" }.orEmpty()}",
+            "${pullRequestWriter.mention(mentions)}**목표를 완료했습니다.**${remark?.let { " $it" }.orEmpty()}",
             listOfNotNull(
                 "- 병합한 PR: ${numbersOf(merged)} ($whoMerged)".takeIf { merged.isNotEmpty() },
-                pullRequests.filter { it.isMerging }.ifEmpty { null }?.let { "- 병합하는 중인 PR: ${numbersOf(it)}" },
-                pullRequests.filter { it.isOpen }.ifEmpty { null }?.let { "- 병합하지 않고 열려 있는 PR: ${numbersOf(it)}" },
+                pullRequests.filter { it.isMerging }.ifEmpty { null }?.let { "- 병합 중인 PR: ${numbersOf(it)}" },
+                pullRequests.filter { it.isOpen }.ifEmpty { null }?.let { "- 아직 열려 있는 PR: ${numbersOf(it)}" },
                 pullRequests.filter { it.isClosed }.ifEmpty { null }?.let { "- 병합하지 않고 닫은 PR: ${numbersOf(it)}" },
                 goal.endedAt?.let { "- 걸린 시간: ${describe(Duration.between(goal.createdAt, it))}" },
                 "- 예상 비용: ${if (isRunning) "최대 " else ""}약 ${cost}달러 (추정)".takeIf { cost.signum() > 0 },
             ).joinToString("\n"),
-            goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 채웠다고 본 요구 사항:\n\n") { "- ${inOneLine(it)}" },
+            goal.requirements.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 모두 충족했다고 판단한 요구 사항:\n\n") { "- ${inOneLine(it)}" },
         ).joinToString("\n\n")
     }
 
     // 도중에 더한 지시를 받았다고 Goal의 이슈에 다는 댓글. 화면에서 더한 것도 여기에 남긴다.
     fun revised(instruction: String, by: String): String =
-        "**지시를 더했다**(${codeOf(by)}). 코드를 다시 보고, 하던 것 가운데 이어 갈 것과 그만둘 것을 정한다. 그때까지 새로 시작하거나 병합하지 않는다.\n\n${closeFence(neutralize(instruction))}"
+        "**새로운 지시를 추가했습니다**(${codeOf(by)}). 코드를 다시 확인해 진행 중인 작업을 계속할지 결정합니다. 그때까지 새 작업을 시작하거나 PR을 병합하지 않습니다.\n\n${closeFence(neutralize(instruction))}"
 
     // 하지 않기로 한 이슈의 PR에 다는 댓글. reason은 나누는 agent가 적은 것이다.
     fun withdrawn(issue: GoalIssue): String =
-        "목표의 지시가 바뀌어 이 일은 하지 않기로 했고, PR을 닫는다. branch는 지우지 않으니 필요하면 다시 연다.\n\n이유: ${inOneLine(issue.reason ?: "적지 않았다")}"
+        "목표의 지시가 변경되어 이 작업을 중단하고 PR을 닫습니다. 브랜치는 삭제하지 않으므로 필요하면 PR을 다시 열 수 있습니다.\n\n이유: ${inOneLine(issue.reason ?: "기록된 이유가 없습니다.")}"
 
     private fun codeOf(name: String): String = "`${name.replace("`", "")}`"
 

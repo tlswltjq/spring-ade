@@ -115,7 +115,7 @@ class TaskListPageTest(
         val page: Page = client.get("/ui/tasks")
         fun row(issue: Int): String = row(page, issue)
         assertEquals("#1 <i>첫</i> 이슈 octo/sample 검토 중 내 차례 PR #101 CI 실패 기본 에이전트 방금", row(1))
-        assertEquals("#2 앞 작업(#1)이 끝나면 시작합니다 octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(2))
+        assertEquals("#2 선행 작업(#1)이 끝나면 시작합니다 octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(2))
         // 끝난 PR의 CI는 더 볼 것이 없다.
         assertEquals("#3 octo/sample 병합됨 PR #103 기본 에이전트 방금", row(3))
         assertEquals("#4 순서가 되면 시작합니다 octo/sample 대기 중 ADE 차례 기본 에이전트 방금", row(4))
@@ -167,11 +167,11 @@ class TaskListPageTest(
         fun row(issue: Int): String = row(page, issue)
         assertEquals("#1 octo/sample 검토 중 내 차례 PR #101 CI 통과 충돌 기본 에이전트 방금", row(1))
         assertEquals("#2 이 작업 때문에 2개가 시작하지 못합니다 octo/sample 닫힘 내 차례 PR #102 기본 에이전트 방금", row(2))
-        assertEquals("#3 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(3))
-        assertEquals("#4 앞의 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(4))
-        assertEquals("#6 앞의 작업(#5)이 실패했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(6))
-        assertEquals("#8 앞의 작업(#7)을 취소했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(8))
-        assertEquals("#10 앞 작업(#9)이 끝나면 시작합니다 octo/sample 대기 중 앞 작업 차례 기본 에이전트 방금", row(10))
+        assertEquals("#3 선행 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(3))
+        assertEquals("#4 선행 작업(#2)의 PR이 닫혔습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(4))
+        assertEquals("#6 선행 작업(#5)이 실패했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(6))
+        assertEquals("#8 선행 작업(#7)을 취소했습니다. 그대로 두면 시작하지 않습니다. octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(8))
+        assertEquals("#10 선행 작업(#9)이 끝나면 시작합니다 octo/sample 대기 중 선행 작업 차례 기본 에이전트 방금", row(10))
     }
 
     @Test

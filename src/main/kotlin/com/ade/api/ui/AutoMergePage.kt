@@ -64,17 +64,17 @@ class AutoMergePage(
                 enabled = policy.enabled,
                 badge = if (policy.haltedReason != null) Badge("멈춤", "critical") else if (policy.enabled) Badge("켜짐", "good") else Badge("꺼짐", "plain"),
                 status = when {
-                    !policy.enabled -> "꺼져 있습니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 연 PR은 사람이 병합합니다. 밖에서 연 PR은 아래에서 따로 정합니다." else "모든 PR을 사람이 병합합니다."}${if (policy.goalOnly) " 켜면 목표로 연 PR만 스스로 병합합니다." else ""}"
-                    policy.goalOnly -> "켜져 있습니다. 목표로 연 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 연 다른 PR은 사람이 병합합니다. 밖에서 연 PR은 아래에서 따로 정합니다." else "다른 PR은 사람이 병합합니다."}"
-                    else -> "켜져 있습니다. 규칙에 맞는 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 스스로 병합합니다."
+                    !policy.enabled -> "꺼져 있습니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 생성한 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." else "모든 PR을 직접 병합합니다."}${if (policy.goalOnly) " 켜면 목표로 생성한 PR만 자동 병합합니다." else ""}"
+                    policy.goalOnly -> "켜져 있습니다. 목표로 생성한 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 자동 병합합니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 생성한 다른 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." else "다른 PR은 직접 병합합니다."}"
+                    else -> "켜져 있습니다. 규칙을 충족한 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 자동 병합합니다."
                 },
-                limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.",
+                limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘으면 심층 리뷰를 추가로 진행합니다. 보호 경로의 파일을 변경하면 직접 확인을 요청합니다.",
                 halted = policy.haltedReason,
                 counts = describe(results.counts),
                 outsideStatus = when (policy.outside) {
-                    OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 연 PR은 읽지 않습니다."
-                    OutsideReview.REVIEW -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 병합은 사람이 합니다."
-                    OutsideReview.MERGE -> "사람이나 다른 AI가 연 PR을 ${policy.reviewer} 에이전트가 리뷰해, 판정과 이유를 PR에 댓글로 답니다. 기준을 통과하면 ADE가 병합하고, 사람이 정할 것은 최종 결정권자(${policy.decisionMaker ?: defaultDecisionMaker})에게 PR에서 묻습니다."
+                    OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 생성한 PR은 확인하지 않습니다."
+                    OutsideReview.REVIEW -> "사람이나 다른 AI가 생성한 PR을 ${policy.reviewer} 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다. 병합은 직접 진행해야 합니다."
+                    OutsideReview.MERGE -> "사람이나 다른 AI가 생성한 PR을 ${policy.reviewer} 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다. 기준을 충족하면 ADE가 병합하고, 결정이 필요한 사항은 최종 결정권자(${policy.decisionMaker ?: defaultDecisionMaker})에게 PR에서 확인을 요청합니다."
                 },
                 outsideChoices = OutsideReview.entries.map { Choice(it.name, labelOf(it), it == policy.outside) },
                 decisionMaker = policy.decisionMaker.orEmpty(),
@@ -88,7 +88,7 @@ class AutoMergePage(
                 version = policy.version,
                 form = shown,
                 unsaved = form != null,
-                targets = listOf(true to "목표로 연 PR만", false to "모든 PR").map { (goalOnly, label) -> Choice("$goalOnly", label, goalOnly == (shown.goalOnly ?: policy.goalOnly)) },
+                targets = listOf(true to "목표로 생성한 PR만", false to "모든 PR").map { (goalOnly, label) -> Choice("$goalOnly", label, goalOnly == (shown.goalOnly ?: policy.goalOnly)) },
                 reviewers = listOf(Choice("", "자동", shown.reviewer.isEmpty())) + (reviewers + shown.reviewer).filter { it.isNotEmpty() }.distinct().map { Choice(it, it, it == shown.reviewer) },
                 methods = MergeMethod.entries.map { Choice(it.name, labelOf(it), it.name == shown.method) },
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
@@ -99,8 +99,8 @@ class AutoMergePage(
         private fun describe(counts: AutoMergeCounts): String? = with(counts) {
             val after: String = if (mergedByServer == 0) "" else " 병합한 뒤의 CI는 통과 ${passedAfter}개, 실패 ${failedAfter}개, 알 수 없음 ${unknownAfter}개입니다."
             listOfNotNull(
-                share?.let { "살펴본 ADE의 PR 가운데 ${merged}개가 병합됐고, 그 가운데 ${mergedByServer}개($it%)는 ADE가 스스로 병합했습니다.$after" },
-                "밖에서 연 PR은 ADE가 ${outside}개를 병합했습니다.".takeIf { outside > 0 },
+                share?.let { "자동 병합 여부를 확인한 ADE의 PR 중 ${merged}개가 병합됐고, 그중 ${mergedByServer}개($it%)는 ADE가 자동 병합했습니다.$after" },
+                "외부 PR은 ADE가 ${outside}개를 병합했습니다.".takeIf { outside > 0 },
             ).joinToString(" ").ifEmpty { null }
         }
 
@@ -163,7 +163,7 @@ private val MergeOutlook.label: String
         MergeOutlook.UNKNOWN -> "확인 전"
     }
 
-private fun issueOf(task: Task): String = if (task.kind == TaskKind.REVIEW) "밖에서 연 PR" else "#${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}"
+private fun issueOf(task: Task): String = if (task.kind == TaskKind.REVIEW) "외부 PR" else "#${task.issueNumber}${task.scope?.let { " ($it)" }.orEmpty()}"
 
 // 스스로 병합했거나 사람에게 넘긴 PR 하나.
 class AutoMergeRow(
@@ -189,7 +189,7 @@ class AutoMergeRow(
                     AfterMerge.WATCHING -> "병합한 뒤의 CI를 보고 있습니다."
                     AfterMerge.PASSED -> "병합한 뒤의 CI도 통과했습니다."
                     AfterMerge.UNKNOWN -> "병합한 뒤의 CI는 없거나 취소되어 알 수 없습니다."
-                    AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
+                    AfterMerge.FAILED -> "병합한 뒤 CI가 실패했습니다. ${state.revertFailure?.let { "롤백 PR은 생성하지 않았습니다. ${it.replace("`", "")}" }.orEmpty()}".trim()
                 },
                 state.revertUrl, report?.let { RenderedText.of(it) },
             )

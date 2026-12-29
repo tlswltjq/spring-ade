@@ -60,7 +60,7 @@ class GoalProgressReader(
             when {
                 state == null || state == GoalIssueState.DONE || state in SETTLED_UNDONE -> findHalt(front, movedAt)
                 // 바로 앞의 이슈면 그것을 기다린다고만 적는다(assess). 사이에 Goal 밖의 작업이 있으면 무엇 때문인지 여기서 적는다.
-                state == GoalIssueState.PERSON && front.task.id !in task.after -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}에 사람이 할 일이 있습니다."
+                state == GoalIssueState.PERSON && front.task.id !in task.after -> "선행 이슈 #${front.task.issueNumber}에 직접 확인할 사항이 있습니다."
                 else -> null
             }
         }
@@ -69,9 +69,9 @@ class GoalProgressReader(
     private fun findHalt(front: PriorTask, movedAt: Instant?): String? {
         val pullRequest: PullRequest? = pullRequestRepository.find(front.task.id)
         return when {
-            front.isStopped -> "먼저 끝나야 할 이슈 #${front.task.issueNumber}의 작업이 멈춰 시작하지 못합니다."
+            front.isStopped -> "선행 이슈 #${front.task.issueNumber}의 작업이 중단되어 시작하지 못합니다."
             pullRequest == null || !front.task.status.isEnded -> null
-            else -> findProblem(front.task, pullRequest, autoMergeRepository.find(front.task.id), movedAt)?.let { "먼저 끝나야 할 작업의 PR #${pullRequest.number}: $it" }
+            else -> findProblem(front.task, pullRequest, autoMergeRepository.find(front.task.id), movedAt)?.let { "선행 작업의 PR #${pullRequest.number}: $it" }
         }
     }
 
@@ -123,7 +123,7 @@ class GoalProgressReader(
     }
 
     private fun describe(noChange: NoChange): String =
-        listOfNotNull("바꾼 것 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "에이전트가 적은 이유: $it" }).joinToString("\n")
+        listOfNotNull("코드 변경 없이 끝났습니다. ${NoChange.describe(noChange.result)} ${noChange.note}", noChange.reason?.let { "에이전트가 설명한 이유: $it" }).joinToString("\n")
 
     // 열린 PR이 저절로 병합되지 않을 까닭. 서버가 더 할 것이 있으면 null이다.
     private fun findProblem(task: Task, pullRequest: PullRequest, state: AutoMergeState?, movedAt: Instant?): String? {
@@ -140,9 +140,9 @@ class GoalProgressReader(
         fun isPast(limit: Duration): Boolean = since.isBefore(Instant.now(clock).minus(limit))
         return when {
             // 넘긴 뒤에 사람이 "/ade"로 시켜 고쳤으면 앞의 commit을 보고 적은 것이다. 새 commit을 보고 다시 적는다.
-            state?.status == AutoMergeStatus.HELD && pushedAt?.isAfter(state.updatedAt) != true -> state.reason ?: "사람이 봐야 합니다."
+            state?.status == AutoMergeStatus.HELD && pushedAt?.isAfter(state.updatedAt) != true -> state.reason ?: "직접 확인해야 합니다."
             // 자동 병합은 고칠 것이 아니라고 본 뒤에야 이렇게 적는다(PullRequestTracker). CI가 오래 돌다 막 실패했으면 아직 적지 않았다.
-            pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMergeJudge.CI_FAILED) -> "CI가 실패했고, 스스로 더 고치지 않습니다."
+            pullRequest.ciStatus == CiStatus.FAILED && isPast(CI_FIX_LIMIT) && (state == null || state.reason == AutoMergeJudge.CI_FAILED) -> "CI가 실패했으며, 더 이상 자동으로 수정하지 않습니다."
             isPast(STALE) -> "오래 움직이지 않았습니다. ${state?.reason.orEmpty()}".trim()
             else -> null
         }
@@ -157,7 +157,7 @@ class GoalProgressReader(
 
         // 이 뒤의 이슈는 시작하지 못한다.
         private val SETTLED_UNDONE: Set<GoalIssueState> = setOf(GoalIssueState.FAILED, GoalIssueState.STOPPED, GoalIssueState.BLOCKED, GoalIssueState.WITHDRAWN)
-        private const val BLOCKED = "먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다."
+        private const val BLOCKED = "선행 이슈가 완료되지 않아 시작하지 않았습니다."
         const val MAX_RETRIES = 1
         private val CI_FIX_LIMIT: Duration = Duration.ofMinutes(10)
 

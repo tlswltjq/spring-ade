@@ -91,7 +91,7 @@ class AnswerOnCommentTest(
         assertEquals("ANSWERED 기한까지 둔다 2 octo", inquiry(asked))
         assertEquals(listOf("7 QUEUED"), tasks())
         assertEquals(1, replies().size)
-        assertTrue("${asked.label}의 답을 받았다" in replies().single(), replies().single())
+        assertTrue("${asked.label}에 대한 답변을 확인했습니다" in replies().single(), replies().single())
         assertEquals(1, handled())
     }
 
@@ -131,7 +131,7 @@ class AnswerOnCommentTest(
 
         assertEquals("ANSWERED 기한까지 둔다 2 octo", inquiry(asked))
         assertEquals(2, replies().size, replies().toString())
-        assertTrue("[댓글](url-1)의 답을 받지 않았다" in replies()[1] && "2. 기한까지 둔다" in replies()[1], replies()[1])
+        assertTrue("[댓글](url-1)의 답변을 반영하지 않았습니다" in replies()[1] && "2. 기한까지 둔다" in replies()[1], replies()[1])
         assertEquals("7 QUEUED 3", "${tasks().single()} ${handled()}")
     }
 
@@ -148,7 +148,7 @@ class AnswerOnCommentTest(
         assertEquals("ANSWERED @everyone Fixes #3 null null", inquiry(asked))
         assertEquals(listOf("7 PR_OPENED"), tasks())
         assertEquals(3, replies().size)
-        replies().drop(1).forEach { assertTrue("먼저 온 답을 받았고" in it && "@everyone" !in it && "Fixes #3" !in it, it) }
+        replies().drop(1).forEach { assertTrue("에는 이미 답변을 받았으며" in it && "@everyone" !in it && "Fixes #3" !in it, it) }
     }
 
     @Test
@@ -162,7 +162,7 @@ class AnswerOnCommentTest(
 
         assertEquals("WITHDRAWN null null null", inquiry(asked))
         assertEquals(listOf("7 CANCELED"), tasks())
-        assertEquals(2, replies().count { "더는 답이 필요 없다" in it }, replies().toString())
+        assertEquals(2, replies().count { "작업이 끝나거나 취소되어 답변하지 않으셔도 됩니다" in it }, replies().toString())
     }
 
     @Test
@@ -176,8 +176,8 @@ class AnswerOnCommentTest(
         post(7, "/ade Q${elsewhere.value + 1000} 1")
         submitIssueRequests.execute()
 
-        val refusals: List<String> = replies().map { it.substringAfter("받지 않았다. ") }
-        listOf("선택지는 1번부터 2번까지다", "2000자까지다", "그 번호의 질문이 여기에 없다", "그 번호의 질문이 여기에 없다").forEachIndexed { index, text -> assertTrue(text in refusals[index], refusals[index]) }
+        val refusals: List<String> = replies().map { it.substringAfter("반영하지 않았습니다. ") }
+        listOf("선택지는 1번부터 2번까지입니다", "2000자까지 작성할 수 있습니다", "해당 번호의 질문이 여기에 없습니다", "해당 번호의 질문이 여기에 없습니다").forEachIndexed { index, text -> assertTrue(text in refusals[index], refusals[index]) }
         assertEquals(refusals[2], refusals[3])
         assertTrue(elsewhere.label !in refusals[2] && "숨긴" !in refusals[2], refusals[2])
         assertEquals("OPEN null null null OPEN null null null", "${inquiry(asked)} ${inquiry(elsewhere)}")
@@ -191,7 +191,7 @@ class AnswerOnCommentTest(
         val second: InquiryId = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(draft(InquirySubject.OfTask(TaskId("tsk_7")), 7)) }).also { forgetQuestions() }.id
         post(7, "/ade 1")
         submitIssueRequests.execute()
-        assertTrue("어느 질문의 답인지 알 수 없다" in replies().single() && "${first.label}, ${second.label}" in replies().single(), replies().single())
+        assertTrue("어느 질문에 대한 답변인지 확인할 수 없습니다" in replies().single() && "${first.label}, ${second.label}" in replies().single(), replies().single())
 
         post(7, "/ade ${first.label} 1")
         post(7, "/ade 2")
@@ -214,8 +214,8 @@ class AnswerOnCommentTest(
         assertEquals(listOf("7 ASKED", "9 QUEUED", "10 QUEUED"), tasks())
         assertEquals(listOf("2", "Q3 보고서를 고친다"), rows("select instruction from task where instruction is not null order by issue_number"))
         assertEquals("OPEN null null null", inquiry(asked))
-        assertEquals(2, replies().count { "`/ade ${asked.label} 2`처럼" in it && "맡지 않았다" in it }, replies().toString())
-        assertEquals(1, replies().count { "이 이슈를 맡은 작업이라" in it }, replies().toString())
+        assertEquals(2, replies().count { "`/ade ${asked.label} 2`처럼" in it && "접수하지 않았습니다" in it }, replies().toString())
+        assertEquals(1, replies().count { "이 이슈의 작업이라" in it }, replies().toString())
     }
 
     @Test
@@ -267,7 +267,7 @@ class AnswerOnCommentTest(
         val asked: InquiryId = askInFix(request = "url-0")
         post(4, "/ade 이름도 줄인다", isPullRequest = true)
         repeat(2) { submitIssueRequests.execute() }
-        assertTrue("[댓글](url-1)은" in replies().single() && "`/ade ${asked.label} 2`처럼" in replies().single() && "끝난 뒤에 따로 한다" in replies().single(), replies().toString())
+        assertTrue("[댓글](url-1)은" in replies().single() && "`/ade ${asked.label} 2`처럼" in replies().single() && "끝난 뒤에 진행합니다" in replies().single(), replies().toString())
 
         jdbcClient.sql("update task set status = 'PR_OPENED'").update()
         jdbcClient.sql("update task_fix set result = 'PUSHED', finished_at = now(6)").update()
@@ -288,7 +288,7 @@ class AnswerOnCommentTest(
         }
 
         assertEquals("OPEN null null null", inquiry(asked))
-        assertTrue("이미 받은 답인지 알 수 없다" in replies().single(), replies().toString())
+        assertTrue("이미 반영한 답변인지 확인할 수 없습니다" in replies().single(), replies().toString())
     }
 
     @Test

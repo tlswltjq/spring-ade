@@ -21,11 +21,11 @@ class NoChange(
 
         // 화면과 GitHub의 댓글, Goal이 같은 말을 쓴다.
         fun describe(result: NoChangeResult): String = when (result) {
-            NoChangeResult.CONFIRMED -> "에이전트는 이미 되어 있다고 했습니다. 근거로 든 파일이 있고, 거기에 맞는 검증이 통과했습니다. 이슈가 시킨 것이 되어 있는지까지 확인한 것은 아닙니다."
-            NoChangeResult.UNCHECKED -> "에이전트는 이미 되어 있다고 했습니다. 근거로 든 파일은 있지만 맞는 검증이 없어 서버가 확인하지 못했습니다."
-            NoChangeResult.EXPLAINED -> "에이전트가 코드를 바꾸지 않고 글로만 답했습니다. 맞는지는 서버가 확인할 수 없습니다."
-            NoChangeResult.UNCONFIRMED -> "바꿀 것이 없다는 것을 확인하지 못했습니다."
-            NoChangeResult.ACCEPTED -> "사람이 보고 끝난 것으로 했습니다."
+            NoChangeResult.CONFIRMED -> "에이전트가 이미 구현되어 있다고 판단했습니다. 근거로 제시한 파일이 있고 해당 파일의 검증 명령도 통과했습니다. 이슈의 요구 사항을 모두 충족하는지는 확인하지 않았습니다."
+            NoChangeResult.UNCHECKED -> "에이전트가 이미 구현되어 있다고 판단했습니다. 근거로 제시한 파일은 있지만 해당 파일에 맞는 검증 명령이 없어 동작을 확인하지 못했습니다."
+            NoChangeResult.EXPLAINED -> "에이전트가 코드를 변경하지 않고 답변만 작성했습니다. 답변이 맞는지는 서버가 확인할 수 없습니다."
+            NoChangeResult.UNCONFIRMED -> "정말 변경할 내용이 없는지 확인하지 못했습니다."
+            NoChangeResult.ACCEPTED -> "담당자가 확인하고 완료로 처리했습니다."
         }
     }
 }

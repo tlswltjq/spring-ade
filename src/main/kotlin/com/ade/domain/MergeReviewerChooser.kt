@@ -16,7 +16,7 @@ class MergeReviewerChooser(
         val author: String? = readOnlyAgentRegistrar.findAuthor(project)
         val reviewer: String = policy.reviewer ?: REVIEWER
         return when {
-            reviewer == author -> "코드를 쓰는 에이전트($author)와 다른 에이전트를 고릅니다. 같은 에이전트는 자기가 쓴 것을 리뷰하지 않습니다."
+            reviewer == author -> "코드를 쓰는 에이전트($author)와 다른 에이전트를 선택해 주세요. 자신이 작성한 코드는 리뷰할 수 없습니다."
             agentReader.findForTask(reviewer) != null -> null
             policy.reviewer == null -> readOnlyAgentRegistrar.findProblem(REVIEWER, author)?.let { "$it 리뷰할 에이전트를 직접 골라도 됩니다." }
             else -> "검토자($reviewer)가 등록되어 있지 않거나 작업을 맡지 않는 에이전트입니다."

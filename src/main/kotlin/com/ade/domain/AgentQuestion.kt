@@ -16,11 +16,11 @@ class AgentQuestion(
         // agent에게 보여 줄 모양.
         val EXAMPLE: String = """
             ```$FENCE
-            {"question": "무엇을 정해야 하는지 한 문장", "background": "무엇을 보았고 왜 스스로 정할 수 없는지", "options": ["고를 수 있는 것", "다른 것"], "recommended": 1, "reason": "추천하는 이유와, 다른 것을 고르면 달라지는 것"}
+            {"question": "담당자가 결정할 내용을 한 문장으로 적습니다", "background": "현재 상황과 직접 결정할 수 없는 이유를 적습니다", "options": ["첫 번째 선택지", "두 번째 선택지"], "recommended": 1, "reason": "추천하는 이유와 다른 선택지를 골랐을 때 달라지는 점을 적습니다"}
             ```
         """.trimIndent()
 
-        private const val UNREADABLE = "에이전트가 물었지만 정해진 모양이 아니라 그대로 옮긴다. 아래의 글을 읽고 답한다."
+        private const val UNREADABLE = "에이전트의 질문이 정해진 형식과 달라 원문을 그대로 표시합니다. 아래 내용을 읽고 답변해 주세요."
 
         // 묻는 표시. 이름을 조금 다르게 적어도 찾는다. 되짚지 않게 한다(+). 없으면 `가 길게 이어진 응답에서 끝나지 않는다.
         private val TAG = Regex("""(?<![`~])(?:`{3,}+|~{3,}+)[ \t]{0,9}+(?:[a-z]{1,10}+[ \t]{1,9}+)?ade[-_ ]questions?+(?![\w-])""", RegexOption.IGNORE_CASE)

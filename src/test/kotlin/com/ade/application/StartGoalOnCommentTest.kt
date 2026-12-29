@@ -126,7 +126,7 @@ class StartGoalOnCommentTest(
         assertEquals("로그인 실패의 이유를 보여 준다\n\n틀린 비밀번호면 이유를 적는다.\n\n기록은 남기지 않는다\n\n테스트도 더한다", goal.instruction)
         assertEquals("30 true ${viewer.userId.value}", "${goal.issue.number} ${goal.isIssueAdopted} ${goal.createdBy.value}")
         val reply: String = replies(30).single()
-        assertTrue("이 이슈를 목표로 맡았다" in reply && "규칙에 맞는 PR은 ADE가 병합하고" in reply && "20개나 예상 비용 30달러" in reply, reply)
+        assertTrue("이 이슈를 목표로 접수했습니다" in reply && "자동 병합 규칙을 충족한 PR은 ADE가 병합하고" in reply && "20개를 넘거나 예상 비용이 30달러" in reply, reply)
 
         // 이슈를 새로 만들지 않고 바로 나눈다.
         advanceGoals.execute()
@@ -159,7 +159,7 @@ class StartGoalOnCommentTest(
         post(30, "/ade 화면은 그대로 둔다", id = 3)
         submitIssueRequests.execute()
         assertEquals(listOf("화면은 그대로 둔다"), rows("select text from goal_instruction"))
-        assertEquals(1, replies(30).count { "이미 하고 있는 목표다" in it })
+        assertEquals(1, replies(30).count { "이미 진행 중인 목표입니다" in it })
     }
 
     @Test
@@ -180,8 +180,8 @@ class StartGoalOnCommentTest(
         assertEquals("STOPPED", goalRepository.find(first.id)?.status?.name)
         assertEquals(emptyList<Int>(), fakes.closed)
         assertEquals(emptyList<String>(), goalRepository.findToClean(Instant.EPOCH).map { it.id.value })
-        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it && "지시로 받지 않았다" !in it })
-        assertEquals(1, replies(30).count { "이미 끝났거나 멈춘 목표다. 다시 하려면" in it })
+        assertEquals(1, replies(30).count { "이 이슈는 닫지 않습니다" in it && "지시로 처리하지 않았습니다" !in it })
+        assertEquals(1, replies(30).count { "이미 완료되거나 중단된 목표입니다. 다시 시작하려면" in it })
         assertEquals(emptyList<String>(), rows("select id from task"))
         assertNull(goalRepository.findByIssue(project.id, 30))
         assertEquals(emptyMap<Int, Boolean>(), goalRepository.findCreated(project.id, listOf(30)))
@@ -208,7 +208,7 @@ class StartGoalOnCommentTest(
         submitIssueRequests.execute()
 
         assertEquals("STOPPED", goalRepository.find(goal.id)?.status?.name)
-        assertEquals(1, replies(30).count { "이 이슈는 닫지 않는다" in it && "다음 줄에 적은 것은 지시로 받지 않았다" in it })
+        assertEquals(1, replies(30).count { "이 이슈는 닫지 않습니다" in it && "아래에 적은 내용은 새로운 지시로 처리하지 않았습니다" in it })
     }
 
     @Test
@@ -237,7 +237,7 @@ class StartGoalOnCommentTest(
         submitIssueRequests.execute()
 
         assertEquals(listOf(32), goals().map { it.issue.number })
-        assertTrue("끝나지 않은 작업 `${task.id.value}`" in replies(30).single(), "${replies(30)}")
+        assertTrue("완료되지 않은 작업 `${task.id.value}`" in replies(30).single(), "${replies(30)}")
         assertTrue("열린 PR #131" in replies(31).single(), "${replies(31)}")
         assertEquals(3, rows("select comment_url from issue_request").size)
     }
@@ -259,7 +259,7 @@ class StartGoalOnCommentTest(
         repeat(2) { submitIssueRequests.execute() }
 
         assertEquals(listOf(100), goals().map { it.issue.number })
-        val expected: Map<Int, String> = mapOf(30 to "운영자가 직접 쓴 이슈만", 31 to "7자를 줄인 뒤에", 32 to "이슈를 읽지 못했다", 100 to "이미 하고 있는 목표다", 101 to "나누어 만든 이슈")
+        val expected: Map<Int, String> = mapOf(30 to "운영자가 직접 작성한 이슈만", 31 to "7자를 줄인 뒤 ", 32 to "이슈를 찾지 못했습니다", 100 to "이미 진행 중인 목표입니다", 101 to "나누어 생성한 이슈")
         expected.forEach { (number, text) -> assertTrue(text in replies(number).single(), "$number: ${replies(number)}") }
     }
 
@@ -274,8 +274,8 @@ class StartGoalOnCommentTest(
         listOf(12, 13, 14).forEach { post(30 + it, "/ade #$it 뒤에") }
         submitIssueRequests.execute()
 
-        assertTrue("#14은 ADE가 연 PR이 아니라 기다리게 할 수 없다" in replies(44).single(), "${replies(44)}")
-        listOf(12, 13).forEach { assertTrue("#${it}의 목표는 기다리게 할 수 없다" in replies(30 + it).single(), "${replies(30 + it)}") }
+        assertTrue("ADE가 생성하지 않은 PR(#14)은 선행 작업으로 지정할 수 없습니다" in replies(44).single(), "${replies(44)}")
+        listOf(12, 13).forEach { assertTrue("#${it}의 목표는 선행 작업으로 지정할 수 없습니다" in replies(30 + it).single(), "${replies(30 + it)}") }
         assertEquals(emptyList<String>(), rows("select id from task where issue_number > 30"))
     }
 
@@ -301,7 +301,7 @@ class StartGoalOnCommentTest(
         val starting: CompletableFuture<*> = meanwhile { run -> taskSubmitter.submit(order, after = { run { submitIssueRequests.execute() } }) }
         starting.join()
         assertEquals("0 1", "${goals().size} ${rows("select id from task").size}")
-        assertTrue("끝나지 않은 작업" in replies(30).single(), "${replies(30)}")
+        assertTrue("완료되지 않은 작업" in replies(30).single(), "${replies(30)}")
 
         val old: Task = submit(31)
         jdbcClient.sql("update task set status = 'CANCELED' where id = ?").param(old.id.value).update()
@@ -357,10 +357,10 @@ class StartGoalOnCommentTest(
         goalCleaner.cleanAll()
 
         assertEquals(emptyList<Int>(), fakes.closed)
-        assertEquals(1, replies(32).count { "열린 PR #132. 그만두려면 PR은 GitHub에서 닫는다." in it }, "${replies(32)}")
+        assertEquals(1, replies(32).count { "열린 PR #132. 중단하려면 PR은 GitHub에서 닫아 주세요." in it }, "${replies(32)}")
         val task: String = rows("select id from task where kind = 'CHANGE' and issue_number = 30").single()
-        assertEquals(1, replies(30).count { "따로 맡긴 일은 멈추지 않았다: 끝나지 않은 작업 `$task`. 그만두려면 작업과 분석은 ADE의 화면에서 취소한다." in it }, "${replies(30)}")
-        assertEquals(1, replies(31).count { "이 이슈는 닫지 않는다" in it })
+        assertEquals(1, replies(30).count { "별도로 맡긴 작업은 계속 진행 중입니다: 완료되지 않은 작업 `$task`. 중단하려면 작업과 분석은 ADE 화면에서 취소해 주세요." in it }, "${replies(30)}")
+        assertEquals(1, replies(31).count { "이 이슈는 닫지 않습니다" in it })
     }
 
     @Test
@@ -379,7 +379,7 @@ class StartGoalOnCommentTest(
         val goal: Goal = goals().single()
         assertEquals("<\u200B!-- TODO 주석을 모두 지운다\n\n본문\n\n고치기 전에 쓴 글", goal.instruction)
         assertEquals("<\u200B!-- TODO 주석을 모두 지운다", goal.title)
-        assertTrue("이슈가 비어 있어" in replies(31).single(), "${replies(31)}")
+        assertTrue("이슈의 내용이 비어 있어" in replies(31).single(), "${replies(31)}")
     }
 
     // work가 자기 트랜잭션 안에서 run을 부르면, 다른 thread에서 시작하게 하고 잠금을 기다리는 것까지 본 뒤에 work를 끝낸다.
