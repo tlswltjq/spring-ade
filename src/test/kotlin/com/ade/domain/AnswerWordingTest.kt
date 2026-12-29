@@ -258,6 +258,15 @@ class AnswerWordingTest {
             "1^죄송하지만 테스트도 추가 부탁드립니다|option 1 + 죄송하지만 테스트도 추가 부탁드립니다",
             "결제 확인 후 메일로 알려 주세요|text 결제 확인 후 메일로 알려 주세요",
             "1^다만 1번에서 결제 화면은 빼 주세요|refused",
+            "1^2번 조건은 빼 주세요|option 1 + 2번 조건은 빼 주세요",
+            "1^1번 조건은 빼 주세요|option 1 + 1번 조건은 빼 주세요",
+            "2^1번 조건은 빼 주세요|option 2 + 1번 조건은 빼 주세요",
+            "1^조건 2는 빼 주세요|option 1 + 조건 2는 빼 주세요",
+            "1^조건 2번은 빼 주세요|option 1 + 조건 2번은 빼 주세요",
+            "1^2번 항목은 문구만 고쳐 주세요|option 1 + 2번 항목은 문구만 고쳐 주세요",
+            "1^2번 조건으로 바꿔 주세요|refused",
+            "1^조건 2로 해 주세요|refused",
+            "1^1번 조건은 빼고 2번으로 해 주세요|refused",
         ],
     )
     fun keepsConditions(comments: String, expected: String) = assertEquals(expected, read(choosing, listOf(choosing), comments).let { if (it.startsWith("refused")) "refused" else it })
