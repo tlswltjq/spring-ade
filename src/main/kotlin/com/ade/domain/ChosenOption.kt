@@ -46,9 +46,11 @@ object ChosenOption {
 
     private fun squeeze(text: String): String = text.filterNot { it.isWhitespace() || it == '.' }
 
-    private fun findNumbers(sentence: String, count: Int): List<Int> =
-        listOf(MENTION, SWITCH).flatMap { pattern -> pattern.findAll(sentence).mapNotNull { it.groupValues[1].toIntOrNull() } } +
-            ORDINAL.findAll(sentence).map { ORDINALS.indexOf(it.groupValues[1]) + 1 } + listOfNotNull(count.takeIf { LAST.containsMatchIn(sentence) })
+    // "2번 조건은 빼 주세요"의 번호는 질문에 보여 준 목록의 항목을 가리킨다. 선택지의 번호로 세지 않는다.
+    private fun findNumbers(sentence: String, count: Int): List<Int> = sentence.replace(LISTED, " ").let { said ->
+        listOf(MENTION, SWITCH).flatMap { pattern -> pattern.findAll(said).mapNotNull { it.groupValues[1].toIntOrNull() } } +
+            ORDINAL.findAll(said).map { ORDINALS.indexOf(it.groupValues[1]) + 1 } + listOfNotNull(count.takeIf { LAST.containsMatchIn(said) })
+    }
 
     // 선택지의 길이(300자)에 번호와 추천 표시를 더한 것보다 길다.
     private const val MAX_LENGTH = 330
@@ -70,6 +72,8 @@ object ChosenOption {
 
     // "2로 할게요", "2가 낫겠네요", "2요", "1 말고 2", "2안으로", "2번째로". 단위가 붙은 "2개"와 "2 페이지"는 선택지가 아니다.
     private val SWITCH = Regex("""(?<![0-9A-Za-z.:/#\-])([0-9]{1,4})(?:\s*(?:으?로|이|가|은|는|을|를|요|이요|안(?:으로|이|은|을|도)?|번째 ?(?:로|가|를|는|선택지|방안|안|것|거|걸)\S*)(?=[\s,)]|$)|[\s),~]*$)""")
+    // 조건, 항목, 기준에 붙인 번호. "2번 조건으로 바꿔 주세요"와 "조건 2로 해 주세요"는 그것을 고른다는 뜻일 수 있어 뺀다.
+    private val LISTED = Regex("""(?<![0-9])[0-9]{1,4} ?번 ?(?:조건|항목|기준)(?!으로)|(?:조건|항목|기준) ?[0-9]{1,4}(?![0-9])(?: ?번)?(?! ?으?로(?=[\s,)]|$))""")
     private val LAST = Regex("""마지막 ?(?:번호|선택지|방안|옵션|안|것|거|걸)(?:으?로|이|을|를)?(?=\s|$)""")
     private val ORDINALS: List<String> = listOf("첫", "두", "세", "네")
     private val ORDINAL = Regex("""(첫|두|세|네) ?번째(?: ?(?:선택지|방안|옵션|안|것|거|걸)|로|가|를|는)""")
