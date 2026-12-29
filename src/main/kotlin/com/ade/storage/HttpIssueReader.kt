@@ -29,6 +29,7 @@ class HttpIssueReader(
     private val replyRepository: ReplyRepository,
     private val goalRepository: GoalRepository,
     private val issueAssignmentRepository: IssueAssignmentRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     private val requestPolicy: RequestPolicy,
 ) : IssueReader {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -69,9 +70,12 @@ class HttpIssueReader(
         else -> comment.author.login != writer.login
     }
 
-    // 서버가 만들었다고 적어 둔 번호면 그때 적어 둔 글. 프로젝트가 아니면(ade.mode=local) Goal이 없다.
+    // 서버가 만들었다고 적어 둔 번호면 그때 적어 둔 글. 프로젝트가 아니면(ade.mode=local) 하나도 없다.
     private fun findCreated(repository: RepositoryRef, number: Int): CreatedIssue? = repository.projectId?.let { project ->
-        goalRepository.findIssue(project, number)?.let { CreatedIssue(it.title, it.body) } ?: goalRepository.findByIssue(project, number)?.let { CreatedIssue(it.title, it.instruction) }
+        goalRepository.findIssue(project, number)?.let { CreatedIssue(it.title, it.body) }
+            ?: goalRepository.findByIssue(project, number)?.let { CreatedIssue(it.title, it.instruction) }
+            // 화면이나 작업에서 등록한 이슈.
+            ?: filedIssueRepository.findByNumber(project, number)?.let { CreatedIssue(it.draft.title, it.draft.text) }
     }
 
     private fun comments(rest: RestClient, repository: RepositoryRef, number: Int, isCreated: Boolean): List<IssueComment> {

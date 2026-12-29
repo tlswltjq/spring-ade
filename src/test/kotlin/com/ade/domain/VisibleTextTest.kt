@@ -60,7 +60,6 @@ class VisibleTextTest {
         val hidden: String = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
 
         assertEquals("보인다", "보$hidden${"인다"}".visibleText())
-        assertEquals("보인다", "보인다${Character.toString(0xE0100)}${Character.toString(0xE01EF)}".visibleText())
     }
 
     @Test

@@ -3,6 +3,8 @@ package com.ade.storage
 import com.ade.domain.AdeMode
 import com.ade.domain.ApprovedText
 import com.ade.domain.AssignmentId
+import com.ade.domain.AttemptId
+import com.ade.domain.FiledIssue
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Goal
 import com.ade.domain.GoalId
@@ -12,8 +14,10 @@ import com.ade.domain.GoalLimits
 import com.ade.domain.GoalStatus
 import com.ade.domain.Issue
 import com.ade.domain.IssueAssignment
+import com.ade.domain.IssueDraft
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssuePublication
+import com.ade.domain.IssueSource
 import com.ade.domain.MergeGrade
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
@@ -73,7 +77,9 @@ class HttpIssueReaderTest {
         // Mockito에는 value class의 안쪽 값이 온다.
         approved[TaskId(call.arguments.single() as String)]?.let { IssueAssignment(AssignmentId.next(), SAMPLE, 12, Instant.EPOCH, "octo", null, it, null, null, createdAt = Instant.EPOCH) }
     }
-    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies, goals, assignments, RequestPolicy(AdeMode.APP, operatorId = 7))
+    private var filed: FiledIssue? = null
+    private val filedIssues: FiledIssueRepository = mock(FiledIssueRepository::class.java) { filed }
+    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies, goals, assignments, filedIssues, RequestPolicy(AdeMode.APP, operatorId = 7))
 
     @BeforeEach
     fun start() {
@@ -167,6 +173,13 @@ class HttpIssueReaderTest {
 
         created = mapOf("findByIssue" to GOAL)
         assertEquals("지시의 첫 줄 지시의 첫 줄\n둘째 줄", reader.find(project, 12)!!.let { "${it.title} ${it.body}" })
+        // 화면이나 작업에서 등록한 이슈도 같다. 근거까지 넣는다.
+        created = emptyMap()
+        filed = FiledIssue.of(ProjectId("prj_1"), IssueDraft("발견한 제목", "발견한 본문", listOf("src/A.kt:3 여기")), IssueSource.Work(TaskId("tsk_1"), AttemptId("att_1"), 7), depth = 1, Instant.EPOCH)
+        assertFalse(reader.find(SAMPLE, 12)!!.author.trusted)
+        val found: Issue = reader.find(project, 12)!!
+        assertEquals("발견한 제목 발견한 본문\n\n## 근거\n\n- src/A.kt:3 여기 true true", "${found.title} ${found.body} ${found.author.trusted} ${found.isCreatedByServer}")
+        assertEquals(listOf("운영자", "답"), found.comments.map { it.body })
         // 지운 이슈는 적어 둔 것이 있어도 없다.
         responses.remove("/repos/octo/sample/issues/12")
         assertNull(reader.find(project, 12))

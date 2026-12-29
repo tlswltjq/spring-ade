@@ -7,13 +7,17 @@ import com.ade.ProjectAppTest
 import com.ade.TestGoals
 import com.ade.domain.ApprovedText
 import com.ade.domain.AssignmentStarter
+import com.ade.domain.AttemptId
+import com.ade.domain.FiledIssue
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Goal
 import com.ade.domain.GoalStatus
 import com.ade.domain.IssueAssignment
 import com.ade.domain.IssueAuthor
+import com.ade.domain.IssueDraft
 import com.ade.domain.IssueFlowMode
 import com.ade.domain.IssueLabel
+import com.ade.domain.IssueSource
 import com.ade.domain.IssueText
 import com.ade.domain.MergeGrade
 import com.ade.domain.OpenIssue
@@ -24,6 +28,7 @@ import com.ade.domain.PullRequestState
 import com.ade.domain.Task
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.TaskRepository
 import com.ade.testAgent
@@ -60,6 +65,7 @@ class StartAssignedIssuesTest(
     @param:Autowired private val taskRepository: TaskRepository,
     @param:Autowired private val assignmentStarter: AssignmentStarter,
     @param:Autowired private val goals: TestGoals,
+    @param:Autowired private val filedIssueRepository: FiledIssueRepository,
 ) : ProjectAppTest() {
     private lateinit var project: Project
 
@@ -75,7 +81,7 @@ class StartAssignedIssuesTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "reply", "restored_task", "restoration", "auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent")
+        listOf("filed_issue", "issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "reply", "restored_task", "restoration", "auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent")
             .forEach { jdbcClient.sql("delete from $it").update() }
         classifier.reset()
         pullRequests.reset()
@@ -412,6 +418,30 @@ class StartAssignedIssuesTest(
 
         assertEquals(emptyList<Int>(), issueTracker.open.values.filter { it.has(IssueLabel.ADE) }.map { it.number })
         assertEquals(listOf(TaskStatus.CANCELED), tasks().map { it.status })
+    }
+
+    @Test
+    @DisplayName("ADE가 등록한 작은 이슈도 분류해 바로 시작한다. ADE가 만든 이슈에서 또 발견한 것은 사람이 라벨을 붙일 때까지 기다린다. 번호를 저장하기 전에는 접수하지 않는다")
+    fun startsFiledIssues() {
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
+        val sources: List<Pair<IssueSource, Int>> = listOf(IssueSource.Screen(viewer.userId, viewer.login) to 0, IssueSource.Work(TaskId.next(), AttemptId("att_1"), number = 9) to 2)
+        val filed: List<FiledIssue> = sources.mapIndexed { index, (source, depth) -> FiledIssue.of(project.id, IssueDraft("등록한 이슈 $index", "본문"), source, depth, NOW).let { it.copy(issue = it.issue.copy(requestedAt = NOW)) } }
+        filed.forEach { filedIssueRepository.append(it) }
+        listOf(1, 2).forEach { open(it, createdAt = Instant.now(), author = IssueAuthor("ade[bot]", "NONE")) }
+        repeat(2) { wholePass() }
+        assertEquals(emptyList<Int>(), jdbcClient.sql("select issue_number from issue_triage").query(Int::class.java).list())
+
+        filed.forEachIndexed { index, issue -> filedIssueRepository.update(issue.filedAs(index + 1, NOW)) }
+        listOf(1, 2).forEach { open(it, createdAt = Instant.now(), author = IssueAuthor("ade[bot]", "NONE", isServer = true)) }
+        repeat(3) { wholePass() }
+        assertEquals(listOf(1), issueTracker.open.values.filter { it.has(IssueLabel.ADE) }.map { it.number })
+        assertEquals(listOf(1), tasks().map { it.issueNumber })
+        assertNull(latest(1).approved)
+
+        jdbcClient.sql("update task set status = 'NO_CHANGES'").update()
+        label(2)
+        repeat(2) { wholePass() }
+        assertEquals(setOf(1, 2), tasks().map { it.issueNumber }.toSet())
     }
 
     @Test
