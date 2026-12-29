@@ -5,7 +5,7 @@ body:
     attributes:
       value: |
         등록하기 전에 같은 내용의 이슈가 있는지 검색해 주세요.
-        보안 취약점은 여기에 적지 말고 [기여 안내](https://github.com/tlswltjq/spring-ade/blob/main/CONTRIBUTING.md#이슈-등록)의 방법으로 신고해 주세요.
+        공개 저장소이므로 토큰, 서버 주소, 아직 고치지 않은 보안 취약점의 내용은 적지 말아 주세요.
   - type: textarea
     id: actual
     attributes:
