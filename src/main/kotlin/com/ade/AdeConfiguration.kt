@@ -33,6 +33,7 @@ import com.ade.domain.SetupProfiles
 import com.ade.domain.StarterAgents
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
+import com.ade.domain.TriageLimits
 import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
@@ -138,6 +139,9 @@ class AdeConfiguration {
 
     @Bean
     fun goalLimits(properties: AdeProperties): GoalLimits = GoalLimits(properties.goal.maxRounds, properties.goal.maxIssues, properties.goal.budgetUsd)
+
+    @Bean
+    fun triageLimits(properties: AdeProperties): TriageLimits = TriageLimits(properties.triage.perDay)
 
     @Bean
     fun anthropicConnection(properties: AdeProperties): AnthropicConnection = AnthropicConnection(properties.anthropic.apiUrl)

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page(|${page.head.name} 이슈 자동 처리|, true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.IssueFlowPage"*/-->
+<main>
+  <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
+  <div class="list-head"><h2>이슈 자동 처리</h2> <span id="state" class="badge" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">분류만</span></div>
+  <p id="status" th:text="${page.status}">2026-12-29 10:00:00 이후에 등록된 이슈를 분류합니다. 그 전에 등록된 이슈는 분류하지 않습니다.</p>
+  <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle.text}">이슈를 분류하려면 코드를 작성하는 에이전트를 먼저 등록해야 합니다.</span> <a id="obstacle-link" th:href="${page.obstacle.link.href}" th:text="${page.obstacle.link.label}">에이전트 추가</a></p>
+  <!--/* 거절되어 다시 보여 준 것이면(data-unsent) 이유를 읽는 동안 화면을 새로 고치지 않는다. */-->
+  <form method="post" class="after" th:attr="data-unsent=${error != null} ? 'true'" th:action="@{/ui/projects/{id}/triage(id=${page.head.id})}">
+    <fieldset class="box">
+      <legend>새 이슈 처리 방식</legend>
+      <label class="option" th:each="choice : ${page.choices}" th:classappend="${choice.isDisabled} ? 'muted'"><input type="radio" name="mode" th:id="|mode-${choice.value}|" th:value="${choice.value}" th:checked="${choice.isSelected}" th:disabled="${choice.isDisabled}"> <span><strong th:text="${choice.label}">분류만</strong> <span class="badge small tone-plain" th:if="${choice.isPreparing}">준비 중</span><br><span class="hint" th:text="${choice.description}">새 이슈를 분류합니다.</span></span></label>
+      <p class="hint" id="limit" th:text="${page.limit}">켠 뒤에 등록된 이슈만 24시간에 30개까지 분류합니다. 분류할 때마다 에이전트 비용이 발생합니다.</p>
+      <div class="actions" th:if="${page.savable}"><button id="save" class="primary">저장</button></div>
+    </fieldset>
+  </form>
+
+  <section id="triages">
+    <div class="list-head"><h2>이슈 분류 현황</h2> <span id="usage" class="count" th:text="${page.usage}">최근 24시간 3/30개</span></div>
+    <p id="waiting" th:if="${page.waiting != null}" th:text="${page.waiting}">24시간 상한에 도달했습니다. 대기 중인 이슈는 여유가 생기면 이어서 분류합니다.</p>
+    <p class="empty" id="empty" th:if="${page.rows.isEmpty()}" th:text="${page.empty}">아직 분류한 이슈가 없습니다.</p>
+    <th:block th:unless="${page.rows.isEmpty()}">
+      <p class="muted" id="guide" th:text="${page.guide}">최근에 등록된 이슈부터 50개까지 표시합니다.</p>
+      <table class="tasks">
+        <thead><tr><th scope="col">이슈</th><th scope="col">상태</th><th scope="col">종류</th><th scope="col">등급</th><th scope="col">결론</th><th scope="col">추정 비용</th><th scope="col">업데이트</th></tr></thead>
+        <tbody>
+        <tr th:each="row : ${page.rows}">
+          <td class="what">
+            <a class="issue" th:id="|issue-${row.number}|" th:href="${row.href}" target="_blank" rel="noreferrer"><span class="number" th:text="|#${row.number}|">#12</span><th:block th:if="${row.title != null}"> <span class="name" th:text="${row.title}">로그인 고치기</span></th:block></a>
+            <!--/* 외부인의 이슈를 읽고 모델이 쓴 글이다. 글로만 보여 준다. */-->
+            <p class="hint" th:if="${row.note != null}" th:id="|issue-${row.number}-note|" th:text="${row.note}">로그인 화면의 오류를 고치면 됩니다.</p>
+          </td>
+          <td class="state"><span class="badge" th:classappend="|tone-${row.badge.tone}|" th:text="${row.badge.label}">분류 완료</span></td>
+          <td class="state" th:classappend="${row.kind == null} ? 'none'" th:text="${row.kind}">버그</td>
+          <td class="state" th:classappend="${row.grade == null} ? 'none'" th:text="${row.grade}">T1</td>
+          <td class="state" th:classappend="${row.decision == null} ? 'none'"><span th:classappend="${row.needsPerson} ? 'who mine'" th:text="${row.decision}">작업 필요</span> <a th:if="${row.duplicate != null}" th:id="|issue-${row.number}-duplicate|" th:href="${row.duplicate.href}" target="_blank" rel="noreferrer" th:text="|#${row.duplicate.number}|">#3</a></td>
+          <td class="agent" th:classappend="${row.cost == null} ? 'none'"><th:block th:if="${row.cost != null}"><span class="when-stacked">추정 </span><span th:text="${row.cost}">$0.02</span></th:block></td>
+          <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
+        </tr>
+        </tbody>
+      </table>
+    </th:block>
+  </section>
+</main>
+</body>
+</html>
