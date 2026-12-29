@@ -456,11 +456,11 @@ class TaskMigrationTest(
     }
 
     @Test
-    @DisplayName("V62는 따로 정하던 자동 병합과 외부 PR의 설정을 하나로 합친다. 둘이 다르던 프로젝트는 판정만 해, 승인 없이 병합하는 PR이 늘지 않는다")
+    @DisplayName("V63은 따로 정하던 자동 병합과 외부 PR의 설정을 하나로 합친다. 둘이 다르던 프로젝트는 판정만 해, 승인 없이 병합하는 PR이 늘지 않는다")
     fun unifiesReviewMode() {
         flyway("latest").clean()
         try {
-            flyway("61").migrate()
+            flyway("62").migrate()
             jdbcClient.sql("alter table project_auto_merge drop foreign key fk_project_auto_merge_project").update()
             // 자동 병합, 목표의 PR만, 외부 PR의 순서다.
             val modes: Map<String, String> = mapOf(
