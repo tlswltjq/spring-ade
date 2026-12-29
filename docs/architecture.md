@@ -1,6 +1,6 @@
 # 구조
 
-코드를 읽거나 고치기 전에 보는 문서다. 쓰는 방법과 설정값은 [README](../README.md)에, 처음 켜는 순서는 [running.md](running.md)에 있다. 결정의 자세한 이유는 링크한 이슈에 있다.
+코드를 읽거나 고치기 전에 보는 문서다. 쓰는 방법과 설정값은 [사용 설명서](guide.md)에, 처음 켜는 순서는 [running.md](running.md)에 있다. 결정의 자세한 이유는 링크한 이슈에 있다.
 
 - [한눈에](#한눈에)
 - [작업 하나가 PR이 되기까지](#작업-하나가-pr이-되기까지)
@@ -363,7 +363,7 @@ flowchart LR
 
 ## 지시 하나를 끝까지 하기
 
-사람이 프로젝트에 적은 지시 하나가 Goal이다. Goal은 나누는 작업, 고치는 작업, 자동 병합을 이어 붙일 뿐이고, 저마다의 일은 앞에 적은 길로 한다. 쓰는 법은 [README](../README.md#지시-하나로-끝까지-맡기기)에 있다.
+사람이 프로젝트에 적은 지시 하나가 Goal이다. Goal은 나누는 작업, 고치는 작업, 자동 병합을 이어 붙일 뿐이고, 저마다의 일은 앞에 적은 길로 한다. 쓰는 법은 [사용 설명서](guide.md#지시-하나로-끝까지-맡기기)에 있다.
 
 ```mermaid
 flowchart TD
@@ -524,7 +524,7 @@ stateDiagram-v2
 
 위에서 아래로만, 건너뛰지 않고 참조한다. `api`는 `application`만 부른다. 값과 예외(`Task`, `AgentProfile` 등)는 `domain`에 있고 어디서나 쓴다. `LayerRulesTest`가 어긴 것을 찾는다. 설정은 `AdeProperties`가 읽고, `AdeConfiguration`이 `domain`의 값으로 바꾼다.
 
-저장소의 나머지는 이렇다. `src/demo`는 체험과 테스트가 함께 쓰는 가짜 GitHub, `demo`는 [체험](../README.md#체험하기)의 구성과 가짜 agent, `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
+저장소의 나머지는 이렇다. `src/demo`는 체험과 테스트가 함께 쓰는 가짜 GitHub, `demo`는 [체험](guide.md#체험하기)의 구성과 가짜 agent, `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
 
 ### 로그인이 있는 서버
 
@@ -618,11 +618,11 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 설정 파일의 것은 `LocalProjectCatalog`와 `FixedCredentialProvider`, app의 것은 `DatabaseProjectCatalog`와 `AppCredentialProvider`다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
 | GitHub App이 받을 권한 | `GitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
 | 프로젝트가 고를 수 있는 실행 환경 | `ade-local.yml`의 `ade.setup-profiles`. 적지 않아도 있는 것은 `BuiltInSetups` | 고친 뒤 서버를 다시 켜고, 프로젝트의 설정을 다시 저장해 확인해야 적용된다 |
-| 서버가 스스로 등록하는 기본 에이전트의 모델과 상한 | `StarterAgents` | 이미 등록한 서버에는 적용되지 않는다. README의 "기본 에이전트"도 고친다 |
+| 서버가 스스로 등록하는 기본 에이전트의 모델과 상한 | `StarterAgents` | 이미 등록한 서버에는 적용되지 않는다. 사용 설명서의 "기본 에이전트"도 고친다 |
 | 등록할 때 제안하는 설정 | `SettingsSuggester` | `SaveProjectSettingsTest`. 저장소의 파일은 읽기만 한다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
-| 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
+| 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 사용 설명서의 "평가"대로 앞뒤를 비교한다 |
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 작업이 누구 차례인지, 무엇을 할 일로 세는지 | `Turn`에 값을, `TurnSql.rulesOf`에 조건을 더한다. 끝난 작업에도 있을 수 있는 것이면 `TurnSql`의 `LIVE`에서도 찾는다. 글은 `TurnText`와 `NowDetail` | `TurnTest`. 메뉴, 첫 화면, 할 일, 작업 하나가 모두 이것을 읽는다. 화면마다 따로 정하지 않는다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |

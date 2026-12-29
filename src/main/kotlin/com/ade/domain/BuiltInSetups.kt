@@ -1,7 +1,7 @@
 package com.ade.domain
 
 // 서버에 들어 있는 실행 환경. 자주 쓰는 언어는 서버의 설정(ade.setup-profiles)에 적지 않아도 쓸 수 있다. 버전을 바꾸려면 설정에 같은 이름으로 적는다.
-// 명령은 ADE에서 돌려 본 것만 둔다(DockerEnvironmentsTest, README의 "실행 환경").
+// 명령은 ADE에서 돌려 본 것만 둔다(DockerEnvironmentsTest, docs/guide.md의 "실행 환경").
 object BuiltInSetups {
     // 고른 환경에 주소를 적으면 기본 목록은 쓰지 않는다. Java와 다른 언어를 함께 쓰는 저장소도 되게 docker/proxy/allowed-hosts.txt의 것을 함께 연다.
     val DEFAULT_HOSTS: Set<String> = setOf(

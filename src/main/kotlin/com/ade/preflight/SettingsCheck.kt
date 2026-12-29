@@ -48,7 +48,7 @@ class SettingsCheck(
             when {
                 problem != null -> fail(problem, fix)
                 !NAME.matches(repository.name) -> fail("저장소의 이름이 owner/name 모양이 아닙니다: ${repository.name}", fix)
-                repository.checks.isEmpty() -> warn("${repository.name}에 checks가 없습니다. 검증 없이 PR을 엽니다.", "README의 \"검증\"을 보고 그 저장소의 테스트 명령을 적습니다.")
+                repository.checks.isEmpty() -> warn("${repository.name}에 checks가 없습니다. 검증 없이 PR을 엽니다.", "docs/guide.md의 \"검증\"을 보고 그 저장소의 테스트 명령을 적습니다.")
                 else -> null
             }
         }

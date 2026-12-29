@@ -32,7 +32,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
-// RunMetrics를 Micrometer로 남긴다. GET /actuator/prometheus로 읽는다. 이름과 뜻은 README의 "지표"에 있다.
+// RunMetrics를 Micrometer로 남긴다. GET /actuator/prometheus로 읽는다. 이름과 뜻은 docs/guide.md의 "지표"에 있다.
 // label에는 가짓수가 정해진 값만 쓴다. 작업의 id나 이슈 번호를 쓰면 지표가 끝없이 늘어난다.
 @Component
 class MicrometerRunMetrics(

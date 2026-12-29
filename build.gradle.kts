@@ -158,7 +158,7 @@ tasks.register<Test>("unitTest") {
     }
 }
 
-// agent의 container를 실제로 띄우는 테스트. docker/compose.yml의 image와 proxy를 먼저 준비한다(README).
+// agent의 container를 실제로 띄우는 테스트. docker/compose.yml의 image와 proxy를 먼저 준비한다(docs/guide.md).
 tasks.register<Test>("containerTest") {
     description = "agent의 container를 띄우는 테스트만 실행한다."
     group = "verification"
