@@ -336,7 +336,7 @@ flowchart LR
 | `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 5분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
 | `InstallationTokens` | 받은 token을 저장소마다 하나씩 memory에 둔다. GitHub가 준 끝나는 때(`expires_at`)의 10분 전부터 새로 받는다. 함께 물어도 한 번만 받는다 |
 | `AppCredentialProvider` | `GitHubCredentialProvider`의 구현. 프로젝트의 지금 이름과 token을 준다. 막힌 프로젝트, 볼 수 없는 저장소, 다른 workspace의 설치, 프로젝트가 아닌 저장소에는 주지 않는다 |
-| `AppCommitAuthors` | 커밋 작성자를 App의 봇 계정(`<봇 ID>+<slug>[bot]@users.noreply.github.com`)으로 정한다. GitHub에서 한 번 조회해 memory에 둔다 |
+| `AppCommitAuthors` | 커밋 작성자를 App의 봇 계정(`<봇 ID>+<slug>[bot]@users.noreply.github.com`)으로 정한다. 봇 ID는 GitHub에서 조회해 memory에 둔다 |
 | `InstallationSynchronizer` | 설치와 저장소의 table을 GitHub의 지금 상태에 맞춘다. 켤 때와 5분마다, webhook을 받았을 때, 사람이 누를 때 같은 코드가 한다 |
 | `InstallationBlocker` | 권한을 잃은 것을 적고 그 프로젝트를 막는다(`ProjectBlocker`) |
 | `WebhookReceiver`, `DeliveryHandler` | `POST /webhooks/github`의 서명을 보고 적어 둔다(`github_delivery`). 나중에 그 설치를 맞춘다 |
@@ -345,8 +345,8 @@ flowchart LR
 - 저장소가 다른 설치로 옮겨졌거나, 목록에서 빠졌거나, 설치가 멈추거나 지워지면 프로젝트를 `BLOCKED`로 만든다. 권한을 되찾아도 저절로 풀지 않는다. 기록은 지우지 않는다.
 - GitHub에서 끝까지 읽지 못했으면 아무것도 바꾸지 않는다. 설치가 없다는 답은 목록에서 한 번 더 확인하고, 저장소의 수가 GitHub가 말한 수와 다르면 읽는 사이에 바뀐 것으로 보고 다음에 다시 읽는다.
 - webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다. 서명은 본문만 지키므로, 전에 받은 것을 이름만 바꿔 다시 보내면 또 받는다. 그래도 막히기만 하고, GitHub에 다시 묻기 때문에 권한이 늘지 않는다.
-- ADE의 커밋과 사람의 커밋은 이메일로 구분한다. 봇 계정의 이메일과, 전에 쓰던 `ade@localhost`를 모두 ADE의 것으로 본다. GitHub가 PR에 기준 브랜치를 합친 커밋도 작성자는 봇이다. 푸시한 커밋을 찾을 때는(`GitWorkspaceManager.findPushed`) 작성자가 아니라 committer를 본다.
-- 봇 계정을 조회할 때 GitHub에 연결할 수 없으면 푸시 장애와 똑같이 기다렸다가 다시 시도한다. 봇 계정이 없다는 응답이면 `ade@localhost`로 커밋하고 경고를 남긴다.
+- ADE의 커밋과 사람의 커밋은 이메일로 구분한다. 봇 계정의 이메일과, 전에 쓰던 `ade@localhost`를 모두 ADE의 것으로 본다. 봇 계정인지는 설정의 `ade.app.slug`로 판단하고 GitHub를 호출하지 않는다. GitHub가 PR에 기준 브랜치를 합친 커밋도 작성자는 봇이다. 그래서 푸시한 커밋을 찾을 때는(`GitWorkspaceManager.findPushed`) committer가 GitHub인 것을 뺀다.
+- 봇 계정을 조회하지 못했거나 `ade.app.slug`가 App의 실제 이름과 다르면 `ade@localhost`로 커밋하고 경고를 남긴다. 작성자 표시 때문에 완성된 작업의 푸시를 미루거나 실패로 처리하지 않는다. 다음 커밋에서 다시 조회한다.
 - 테스트는 `FakeGitHubApp`(`src/demo`)을 쓴다. 저장소 여럿, 설치, token의 범위와 기한, 로그인, webhook을 흉내 낸다. `AppModeTest`를 상속하면 이것에 연결한 서버에서 돈다.
 
 ## 프로젝트로 등록한 저장소

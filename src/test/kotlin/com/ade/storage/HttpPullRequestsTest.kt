@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test
 
 class HttpPullRequestsTest {
     private val gitHub = FakeGitHub()
-    private val pullRequests = HttpPullRequests(testGitHubApi(gitHub.url, FakeGitHub.TOKEN)) { BOT }
+    private val pullRequests = HttpPullRequests(testGitHubApi(gitHub.url, FakeGitHub.TOKEN), BotAuthors())
 
     @AfterEach
     fun stop() = gitHub.close()

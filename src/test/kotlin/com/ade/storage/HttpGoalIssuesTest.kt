@@ -172,7 +172,7 @@ class HttpGoalIssuesTest {
     }
 
     private fun issuesOver(api: GitHubApi?): GoalIssues =
-        HttpGoalIssues(StaticListableBeanFactory(if (api == null) emptyMap() else mapOf("gitHubApi" to api)).getBeanProvider(GitHubApi::class.java), GitHubAppIdentity(APP_ID, mock(PrivateKey::class.java)))
+        HttpGoalIssues(StaticListableBeanFactory(if (api == null) emptyMap() else mapOf("gitHubApi" to api)).getBeanProvider(GitHubApi::class.java), GitHubAppIdentity(APP_ID, "ade", mock(PrivateKey::class.java)))
 
     companion object {
         private const val APP_ID = 4242L

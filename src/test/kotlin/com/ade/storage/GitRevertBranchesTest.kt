@@ -19,7 +19,7 @@ class GitRevertBranchesTest(
 ) {
     private val git = CommandLine("git", Duration.ofMinutes(1))
     private val origin: Path = temp.resolve("remote/octo/sample.git")
-    private val branches = GitRevertBranches(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade")))) { BOT }
+    private val branches = GitRevertBranches(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade"))), BotAuthors())
 
     @BeforeEach
     fun createOrigin() {

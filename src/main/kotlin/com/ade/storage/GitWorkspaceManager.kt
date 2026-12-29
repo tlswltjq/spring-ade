@@ -343,11 +343,9 @@ class GitWorkspaceManager(
             return@locking null
         }
         // 기준 branch와 합친 것이면 부모가 둘이고, 고치려던 commit이 첫째다.
-        val next: List<String> = git.run(clones.path(task.repository), "log", "--format=%H %P %ce", "${fix.headCommit}..$head").lines().filter { it.split(' ').getOrNull(1) == fix.headCommit }
-        if (next.isEmpty()) return@locking null
-        // GitHub가 PR에 기준 branch를 합친 커밋도 작성자(author)는 App의 봇이다. 커밋한 쪽(committer)은 GitHub라 그것으로 구분한다.
-        val emails: Set<String> = commitAuthors.findEmails(task.repository)
-        next.find { it.substringAfterLast(' ') in emails }?.substringBefore(' ')
+        // GitHub가 PR에 기준 branch를 합친 커밋도 작성자(author)는 App의 봇이다. 커밋한 쪽(committer)이 GitHub인 것으로 구분한다.
+        git.run(clones.path(task.repository), "log", "--format=%H %P %ce %ae", "${fix.headCommit}..$head").lines().map { it.split(' ') }
+            .find { it.getOrNull(1) == fix.headCommit && commitAuthors.isOurs(it.last()) && it[it.size - 2] != GITHUB_EMAIL }?.first()
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.
@@ -463,6 +461,9 @@ class GitWorkspaceManager(
                 "reference does not exist|incorrect old value provided|internal server error",
             RegexOption.IGNORE_CASE,
         )
+
+        // GitHub의 화면이나 API로 만든 커밋의 committer.
+        private const val GITHUB_EMAIL = "noreply@github.com"
 
         // 푸시하지 않고 이 컴퓨터에서만 쓰는 커밋의 작성자.
         private val LOCAL_AUTHOR: Array<String> = CommitAuthor.UNLINKED.toGitOptions()

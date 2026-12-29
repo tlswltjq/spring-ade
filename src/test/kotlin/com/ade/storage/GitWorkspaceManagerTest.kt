@@ -50,13 +50,12 @@ class GitWorkspaceManagerTest(
     private val git = CommandLine("git", Duration.ofMinutes(1))
     private val origin: Path = temp.resolve("remote/octo/sample.git")
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
-    // 서버가 커밋할 때 쓰는 작성자.
-    private var author: CommitAuthor = BOT
+    private val authors = BotAuthors()
 
     private val manager = GitWorkspaceManager(
         testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade"))),
         ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")),
-        { author },
+        authors,
         WorkspaceRoot(temp.resolve("ade")),
     )
 
@@ -808,10 +807,10 @@ class GitWorkspaceManagerTest(
         fun reset() = git.run(origin, "update-ref", "refs/heads/${task.branchName}", fix.headCommit)
         // 서버를 업데이트하기 전에 푸시했다.
         manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
-        author = CommitAuthor.UNLINKED
+        authors.author = CommitAuthor.UNLINKED
         val old: String = checkNotNull(manager.push(task, "고친다", fix))
-        author = BOT
-        assertEquals("ade@localhost", git.run(origin, "log", "-1", "--format=%ce", task.branchName).trim())
+        authors.author = BOT
+        assertEquals("ade@localhost", git.run(origin, "log", "-1", "--format=%ae", task.branchName).trim())
         assertEquals(old, manager.findPushed(task, fix))
 
         // GitHub가 PR에 기준 branch를 합쳤다(update-branch). 작성자는 봇이고, 커밋한 쪽은 GitHub다.

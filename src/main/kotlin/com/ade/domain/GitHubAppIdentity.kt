@@ -14,6 +14,8 @@ import java.util.Base64
 // 이 서버가 쓰는 GitHub App. 설정 ade.app에서 만든다(AdeConfiguration).
 class GitHubAppIdentity(
     val id: Long,
+    // App의 주소(github.com/apps/<slug>)에 나오는 이름. 봇 계정의 이름은 "<slug>[bot]"이다.
+    val slug: String,
     // App으로서 부르는 요청에 서명한다. memory에만 둔다.
     val privateKey: PrivateKey,
 ) {

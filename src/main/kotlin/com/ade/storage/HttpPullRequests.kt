@@ -3,7 +3,6 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.BaseComparison
 import com.ade.domain.ChangedFile
-import com.ade.domain.CommitAuthor
 import com.ade.domain.CommitAuthors
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeMethod
@@ -92,14 +91,11 @@ class HttpPullRequests(
         )
     }
 
-    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int {
-        val ours: Set<String> = commitAuthors.findEmails(repository)
-        return findCommits(repository, number).count { it.parents.size < 2 && it.commit.author?.email !in ours }
-    }
+    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = findCommits(repository, number).count { it.parents.size < 2 && !commitAuthors.isOurs(it.commit.author?.email) }
 
     // App이 시켜 GitHub가 합친 commit의 글쓴이는 App의 bot이다. 사람이 GitHub의 화면에서 충돌을 풀어도 committer는 GitHub라 글쓴이로 가린다.
     override fun countPersonMerges(repository: RepositoryRef, number: Int): Int =
-        findCommits(repository, number).count { it.parents.size >= 2 && it.commit.author?.email.orEmpty().let { email -> email != CommitAuthor.UNLINKED.email && !email.endsWith(BOT_EMAIL) } }
+        findCommits(repository, number).count { it.parents.size >= 2 && it.commit.author?.email.let { email -> !commitAuthors.isOurs(email) && !email.orEmpty().endsWith(BOT_EMAIL) } }
 
     // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
     private fun findCommits(repository: RepositoryRef, number: Int): List<CommitJson> {

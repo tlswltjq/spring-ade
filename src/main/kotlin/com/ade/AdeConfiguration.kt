@@ -8,7 +8,6 @@ import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.BuiltInSetups
 import com.ade.domain.Check
-import com.ade.domain.CommitAuthor
 import com.ade.domain.CommitAuthors
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
@@ -35,6 +34,7 @@ import com.ade.domain.SetupProfiles
 import com.ade.domain.StarterAgents
 import com.ade.domain.TargetRepository
 import com.ade.domain.TaskBudgetPolicy
+import com.ade.domain.UnlinkedCommitAuthors
 import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
@@ -178,12 +178,14 @@ class AdeConfiguration {
     // App이 있으면 AppCommitAuthors다.
     @Bean
     @ConditionalOnLocalMode
-    fun commitAuthors(): CommitAuthors = CommitAuthors { CommitAuthor.UNLINKED }
+    fun commitAuthors(): CommitAuthors = UnlinkedCommitAuthors()
 
     @Bean
     @ConditionalOnAppMode
     fun gitHubAppIdentity(properties: AdeProperties): GitHubAppIdentity = GitHubAppIdentity(
         id = requireNotNull(properties.app.id) { "ade.app.id에 GitHub App의 숫자 id를 적어야 합니다." }.also { require(it > 0) { "ade.app.id는 0보다 커야 합니다." } },
+        // 빠졌거나 틀렸으면 LoginConfiguration이 알린다.
+        slug = properties.app.slug.orEmpty(),
         privateKey = readPrivateKey(requireNotNull(properties.app.privateKeyPath) { "ade.app.private-key-path에 GitHub App의 private key 파일을 적어야 합니다." }),
     )
 
