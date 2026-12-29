@@ -12,7 +12,7 @@ enum class IssueFlowMode(val label: String) {
     // 새 이슈를 분류한다. 저장소에 쓸 수 있는 사람이 `ade` 라벨을 붙인 이슈만 작업한다.
     TRIAGE("분류만"),
 
-    // 새 이슈를 분류하고, 저장소에 쓸 수 있는 사람이 등록한 작은 이슈(T1, T2)는 바로 작업한다.
+    // 새 이슈를 분류하고, 저장소에 쓸 수 있는 사람이나 ADE가 등록한 작은 이슈(T1, T2)는 바로 작업한다.
     AUTO("작은 이슈는 자동"),
 }
 
@@ -93,6 +93,13 @@ class TriageResult(
     init {
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
         require((duplicateOf != null) == (decision == TriageDecision.DUPLICATE)) { "중복일 때만 이슈 번호가 있다" }
+    }
+
+    companion object {
+        const val REPORT_TITLE = "### 분류 결과:"
+
+        // 분류한 결과를 알리는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
+        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply
     }
 }
 

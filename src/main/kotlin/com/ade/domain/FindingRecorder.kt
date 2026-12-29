@@ -4,6 +4,7 @@ import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
 import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
+import com.ade.storage.IssueAssignmentRepository
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -18,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper
 class FindingRecorder(
     private val filedIssueRepository: FiledIssueRepository,
     private val goalRepository: GoalRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
     private val filedIssueWriter: FiledIssueWriter,
     private val jsonMapper: JsonMapper,
 ) {
@@ -78,12 +80,13 @@ class FindingRecorder(
         return kept.joinToString("\n").trim()
     }
 
-    // 외부 PR을 올린 사람은 ADE에 일을 맡긴 것이 아니다. 거기서 발견한 것도 사람이 정해야 시작한다.
+    // 외부 PR을 올린 사람은 ADE에 일을 맡긴 것이 아니다. 외부인의 이슈는 사람이 그 이슈만 승인했다. 거기서 발견한 것도 사람이 정해야 시작한다.
     private fun depthOf(task: Task, projectId: ProjectId): Int {
         val parent: FiledIssue? = filedIssueRepository.findByNumber(projectId, task.issueNumber)
         return when {
             parent != null -> parent.depth + 1
             task.kind == TaskKind.REVIEW || task.goalId != null || goalRepository.findIssue(projectId, task.issueNumber) != null -> CREATED_DEPTH + 1
+            issueAssignmentRepository.findByTask(task.id)?.approved != null -> CREATED_DEPTH + 1
             else -> 1
         }
     }

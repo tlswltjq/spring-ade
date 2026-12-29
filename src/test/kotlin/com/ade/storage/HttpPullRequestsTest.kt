@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.ChangedFile
+import com.ade.domain.CommitAuthor
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
@@ -21,7 +22,7 @@ import org.junit.jupiter.api.Test
 
 class HttpPullRequestsTest {
     private val gitHub = FakeGitHub()
-    private val pullRequests = HttpPullRequests(testGitHubApi(gitHub.url, FakeGitHub.TOKEN))
+    private val pullRequests = HttpPullRequests(testGitHubApi(gitHub.url, FakeGitHub.TOKEN), BotAuthors())
 
     @AfterEach
     fun stop() = gitHub.close()
@@ -150,11 +151,15 @@ class HttpPullRequestsTest {
     fun countsPersonCommits() {
         assertEquals(0, pullRequests.countPersonCommits(SAMPLE, 1))
 
-        gitHub.commits = listOf(SERVER_EMAIL to 1, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
+        gitHub.commits = listOf(CommitAuthor.UNLINKED.email to 1, BOT.email to 1, BOT.email to 2, "octo@example.com" to 2) + List(120) { "octo@example.com" to 1 }
         assertEquals(120, pullRequests.countPersonCommits(SAMPLE, 1))
 
+        // 다른 봇의 커밋은 서버의 것이 아니다.
+        gitHub.commits = listOf(BOT.email to 1, "8+other[bot]@users.noreply.github.com" to 1)
+        assertEquals(1, pullRequests.countPersonCommits(SAMPLE, 1))
+
         // 합친 commit은 서버와, 서버가 시킨 GitHub의 것만 뺀다.
-        gitHub.commits = listOf(SERVER_EMAIL to 2, "1+ade[bot]@users.noreply.github.com" to 2, "octo@example.com" to 2, "octo@example.com" to 1)
+        gitHub.commits = listOf(CommitAuthor.UNLINKED.email to 2, "1+ade[bot]@users.noreply.github.com" to 2, "octo@example.com" to 2, "octo@example.com" to 1)
         assertEquals(1, pullRequests.countPersonMerges(SAMPLE, 1))
     }
 

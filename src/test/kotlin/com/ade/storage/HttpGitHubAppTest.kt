@@ -32,7 +32,7 @@ class HttpGitHubAppTest(
     @TempDir temp: Path,
 ) {
     private val gitHub = FakeGitHubApp(temp.resolve("repositories").createDirectory())
-    private val identity = GitHubAppIdentity(gitHub.appId, readPrivateKey(gitHub.writePrivateKey(temp.resolve("key.pem"))))
+    private val identity = GitHubAppIdentity(gitHub.appId, readPrivateKey(gitHub.writePrivateKey(temp.resolve("key.pem"))), gitHub.slug)
     private val endpoint = GitHubEndpoint(gitHub.url, gitHub.url)
     private val app = HttpGitHubApp(endpoint, identity, Clock.systemUTC())
     private val users = HttpUserGitHub(endpoint)
@@ -130,7 +130,7 @@ class HttpGitHubAppTest(
         gitHub.uninstall(installation)
         lost()
         // 다른 App의 key다. 저장소의 권한과는 상관없다.
-        val stranger = HttpGitHubApp(endpoint, GitHubAppIdentity(gitHub.appId, KeyPairGenerator.getInstance("RSA").generateKeyPair().private), Clock.systemUTC())
+        val stranger = HttpGitHubApp(endpoint, GitHubAppIdentity(gitHub.appId, KeyPairGenerator.getInstance("RSA").generateKeyPair().private, gitHub.slug), Clock.systemUTC())
         assertThrows(GitHubUnavailableException::class.java) { stranger.issue(installation, repository) }
         assertThrows(IllegalStateException::class.java) { stranger.findInstallation(installation) }
     }

@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.IssueTitleRepository
 import java.time.Clock
 import java.time.Instant
@@ -9,15 +10,19 @@ import org.springframework.stereotype.Component
 @Component
 class IssueTitles(
     private val issueTitleRepository: IssueTitleRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
     private val clock: Clock,
 ) {
     fun find(task: Task): String? = findAll(listOf(task))[task.id]
 
-    // 아직 모르는 것은 나오지 않는다.
-    fun findAll(tasks: Collection<Task>): Map<TaskId, String> = tasks.groupBy { it.repository.key }.values.flatMap { group ->
-        val titles: Map<Int, String> = issueTitleRepository.findAll(group.first().repository, group.map { it.issueNumber }.toSet())
-        group.mapNotNull { task -> titles[task.issueNumber]?.let { task.id to it } }
-    }.toMap()
+    // 아직 모르는 것은 나오지 않는다. `ade` 라벨로 승인받은 제목이 있으면 그것이다. 승인한 뒤에 바꾼 제목이 commit과 PR에 들어가지 않게 한다.
+    fun findAll(tasks: Collection<Task>): Map<TaskId, String> {
+        val approved: Map<TaskId, String> = issueAssignmentRepository.findApprovedTitles(tasks.map { it.id })
+        return approved.mapValues { shorten(it.value) }.filterValues { it.isNotEmpty() } + tasks.filter { it.id !in approved }.groupBy { it.repository.key }.values.flatMap { group ->
+            val titles: Map<Int, String> = issueTitleRepository.findAll(group.first().repository, group.map { it.issueNumber }.toSet())
+            group.mapNotNull { task -> titles[task.issueNumber]?.let { task.id to it } }
+        }
+    }
 
     // 작업을 맡기지 않은 이슈까지, 번호마다의 제목. 아직 모르는 것은 나오지 않는다.
     fun findAll(repository: RepositoryRef, numbers: Collection<Int>): Map<Int, String> = issueTitleRepository.findAll(repository, numbers)

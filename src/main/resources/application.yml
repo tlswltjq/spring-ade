@@ -49,7 +49,7 @@ management:
   endpoints:
     web:
       exposure:
-        # 기동 확인용 health와 지표(README의 "지표")만 연다.
+        # 기동 확인용 health와 지표(docs/guide.md의 "지표")만 연다.
         include: health,prometheus
 
 ade:

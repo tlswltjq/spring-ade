@@ -15,12 +15,13 @@ class PromptWriter(
     // decisions는 병합 전 리뷰의 지적을 고칠 때만 있다. 사람이 정한 것이다(DecisionWriter).
     // findings는 관계없는 문제를 이슈로 등록하게 하는 글이다(FindingPromptWriter). 등록할 수 없으면 없고, 마지막 응답에 적게 한다.
     fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation(), decisions: String? = null, findings: String? = null): String {
-        val issue: Issue = issueReader.find(task.repository, task.issueNumber)
+        val issue: Issue = issueReader.find(task.repository, task.issueNumber, task.id)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         }
-        val references: List<Issue> = referencedNumbers(task.repo, issue)
+        // 승인받은 외부인의 글이면 가리키는 이슈를 넣지 않는다. 승인한 뒤에 작성자가 그 이슈를 고치거나 댓글을 달 수 있다.
+        val references: List<Issue> = if (issue.author.isApproved) emptyList() else referencedNumbers(task.repo, issue)
             .mapNotNull { issueReader.find(task.repository, it) }
             // 서버가 만든 이슈의 일은 사람이 읽지 않고 병합한다. 저장소의 다른 구성원이 쓰거나 고칠 수 있는 이슈의 글은 넣지 않는다.
             .filter { if (issue.isCreatedByServer) it.isCreatedByServer else it.author.trusted }

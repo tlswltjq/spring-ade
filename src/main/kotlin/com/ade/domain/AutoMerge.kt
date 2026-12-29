@@ -101,8 +101,8 @@ class AutoMergeRules(
     private fun name(paths: List<String>): String = paths.joinToString(limit = MAX_NAMES) { path -> "`${path.replace("`", "").let { if (it.length <= MAX_PATH_LENGTH) it else it.cutTo(MAX_PATH_LENGTH) + "…" }}`" }
 
     companion object {
-        // agent를 묶는 규칙과 CI, git의 설정. 설정으로 뺄 수 없다.
-        val ALWAYS_PROTECTED: List<String> = listOf(".github", ".claude", ".codex", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "CODEOWNERS", ".gitattributes", ".gitmodules", ".mcp.json")
+        // agent를 묶는 규칙, 의도와 병합의 기준을 적은 문서, CI, git의 설정. 설정으로 뺄 수 없다.
+        val ALWAYS_PROTECTED: List<String> = listOf(".github", ".claude", ".codex", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "INTENT.md", "CONTRIBUTING.md", "CODEOWNERS", ".gitattributes", ".gitmodules", ".mcp.json")
 
         // 줄바꿈 같은 글자. 화면에서 다른 이름으로 보이게 한다.
         private val ODD_NAME = Regex("""[\p{Cntrl}\p{Cf}\u0085\u2028\u2029]""")

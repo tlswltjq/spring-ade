@@ -4,6 +4,7 @@ import com.ade.api.ui.Page
 import com.ade.api.ui.PageForm
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeGitHubApp
+import com.ade.storage.FakeRepository
 import java.net.CookieManager
 import java.net.CookiePolicy
 import java.net.ServerSocket
@@ -95,6 +96,9 @@ class AppEndToEndTest(
 
         val branches: List<String> = repository.pullRequests.map { it["head"].asString() }
         branches.forEach { assertEquals("fake-claude.txt", git.run(folder, "diff", "--name-only", "main", it).trim()) }
+        // 커밋이 App의 봇 계정으로 표시된다.
+        val bot = "${gitHub.slug}[bot]"
+        branches.forEach { assertEquals("$bot ${FakeRepository.BOT_ID}+$bot@users.noreply.github.com", git.run(folder, "log", "-1", "--format=%an %ae", it).trim()) }
         assertEquals("main", git.run(gitHub.folderOf("octo/not-chosen"), "for-each-ref", "--format=%(refname:short)", "refs/heads").trim())
 
         // 사람이 병합한 것도 스스로 알아챈다.

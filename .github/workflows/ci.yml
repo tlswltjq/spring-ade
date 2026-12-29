@@ -43,7 +43,7 @@ jobs:
         run: ./gradlew test -PtestPart=core --no-daemon
 
   demo:
-    # README의 "체험하기"를 그대로 따라 켜고, 안내한 것이 모두 되는지 본다.
+    # docs/guide.md의 "체험하기"를 그대로 따라 켜고, 안내한 것이 모두 되는지 본다.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

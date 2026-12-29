@@ -30,7 +30,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionOperations
 
-// README "코드 규칙"의 레이어 참조 규칙을 검사한다.
+// docs/guide.md "코드 규칙"의 레이어 참조 규칙을 검사한다.
 // 레이어는 이렇게 가린다.
 //   Presentation = api 패키지
 //   Business     = application 패키지 (@Service, 기능 하나에 클래스 하나)

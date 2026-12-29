@@ -16,6 +16,7 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReader
 import com.ade.domain.AgentResult
+import com.ade.domain.AssignmentId
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeResults
 import com.ade.domain.AutoMergeState
@@ -26,7 +27,9 @@ import com.ade.domain.CiStatus
 import com.ade.domain.FixCause
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryChoice
+import com.ade.domain.IssueAssignment
 import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeGrade
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
 import com.ade.domain.Mergeability
@@ -44,6 +47,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.testAgent
 import com.ade.testCodex
 import java.time.Instant
@@ -99,6 +103,7 @@ class AutoMergeTest(
     @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
     @param:Autowired private val pauseProject: PauseProject,
     @param:Autowired private val comments: FakePullRequestComments,
+    @param:Autowired private val issueAssignmentRepository: IssueAssignmentRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) {
@@ -113,7 +118,7 @@ class AutoMergeTest(
     // 같은 DB를 쓰는 다른 테스트가 작업을 지울 수 있게 한다.
     @AfterEach
     fun forget() {
-        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "inquiry", "issue_assignment").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -354,6 +359,39 @@ class AutoMergeTest(
         assertEquals("HELD 등급이 T4(새로운 개념 도입)입니다.", autoMerge(second).substringBefore(" 이 방향으로"))
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
+
+    @Test
+    @DisplayName("사람이 이슈의 등급을 보고 라벨로 맡겼으면 그 등급까지는 다시 묻지 않고 병합한다. 리뷰에서 더 높은 등급이 나왔거나 승인한 등급이 없으면 묻는다")
+    fun followsApprovedGrade() {
+        val project: Project = turnOn()
+        fun review(issue: Int, grade: String, approved: MergeGrade?, labeledBy: String? = "octo"): String {
+            answer("기본값이 달라진다.\nGRADE: $grade\nVERDICT: MERGE")
+            val task: TaskId = submit(project, issue).also { assign(project, issue, it, approved, labeledBy) }
+            repeat(2) {
+                runNextTask.execute()
+                track()
+            }
+            return "${autoMerge(task).substringBefore(" 이 방향으로")} ${fixes(task)}"
+        }
+
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT} [MERGE_REVIEW APPROVED]", review(1, "T3", approved = MergeGrade.T3))
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT} [MERGE_REVIEW APPROVED]", review(2, "T3", approved = MergeGrade.T4))
+        val t3 = "HELD 등급이 T3(기존 사용 방식 변경)입니다. [MERGE_REVIEW ESCALATED]"
+        assertEquals("HELD 등급이 T4(새로운 개념 도입)입니다. [MERGE_REVIEW ESCALATED]", review(3, "T4", approved = MergeGrade.T3))
+        assertEquals(t3, review(4, "T3", approved = null))
+        // ADE가 스스로 붙인 라벨은 사람이 승인한 것이 아니다.
+        assertEquals(t3, review(5, "T3", approved = MergeGrade.T3, labeledBy = null))
+        // 등급 말고 다른 규칙은 그대로 본다.
+        pullRequests.files = { listOf(ChangedFile(".github/workflows/ci.yml", null, removed = false, lines = 1, patch = "+a")) }
+        assertTrue(review(6, "T3", approved = MergeGrade.T3).let { it.startsWith("HELD ") && "등급" !in it }, autoMergeReasons())
+        assertEquals(2, pullRequests.merged.size)
+    }
+
+    private fun autoMergeReasons(): String = rows("select reason from auto_merge").toString()
+
+    // `ade` 라벨로 시작한 작업으로 만든다.
+    private fun assign(project: Project, issue: Int, task: TaskId, grade: MergeGrade?, labeledBy: String?) =
+        issueAssignmentRepository.append(IssueAssignment(AssignmentId.next(), project.ref, issue, Instant.now(), labeledBy, grade, approved = null, task, refusal = null, Instant.now()))
 
     @Test
     @DisplayName("등급이 높아 넘긴 PR은 그 commit으로 되돌리거나 규칙을 고쳐도 다시 리뷰해 병합하지 않는다")

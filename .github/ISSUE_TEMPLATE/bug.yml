@@ -1,0 +1,47 @@
+name: 버그 신고
+description: 기대한 것과 다르게 동작하는 문제를 신고합니다.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        등록하기 전에 같은 내용의 이슈가 있는지 검색해 주세요.
+        공개 저장소이므로 토큰, 서버 주소, 아직 고치지 않은 보안 취약점의 내용은 적지 말아 주세요.
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제 동작
+      description: 어떤 문제가 발생했나요? 화면에 나온 메시지가 있으면 그대로 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 동작
+      description: 어떻게 동작해야 한다고 생각했나요?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 재현 방법
+      description: 문제가 발생하기까지의 순서를 적어 주세요. 항상 발생하지 않으면 얼마나 자주 발생하는지도 적어 주세요.
+      placeholder: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 버전
+      description: 사용 중인 release나 커밋을 적어 주세요. 서버에 설치했으면 `sudo ade status`, 소스에서 실행했으면 `git rev-parse --short HEAD`로 확인할 수 있습니다.
+      placeholder: v0.1.13
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 로그
+      description: 관련된 로그가 있으면 붙여 넣어 주세요. 토큰과 개인정보는 지워 주세요.
+      render: text

@@ -35,14 +35,18 @@ class IssueTriageRepository(
         if (numbers.isEmpty()) emptySet()
         else jdbcClient.sql("select issue_number from issue_triage where project_id = :project and issue_number in (:numbers)").param("project", projectId.value).param("numbers", numbers).query { row, _ -> row.getInt(1) }.set()
 
+    // 분류를 마치고 라벨까지 붙였거나, 분류하지 않기로 했는지.
+    fun isSettled(projectId: ProjectId, number: Int): Boolean =
+        jdbcClient.sql("select exists (select 1 from issue_triage where project_id = ? and issue_number = ? and (labeled_at is not null or status = 'SKIPPED'))").params(projectId.value, number).query(Boolean::class.java).single()
+
     // 이미 접수했으면 그대로 둔다.
-    fun appendIfAbsent(projectId: ProjectId, repository: String, issue: OpenIssue, now: Instant) {
+    fun appendIfAbsent(projectId: ProjectId, repository: String, issue: OpenIssue, trusted: Boolean, now: Instant) {
         jdbcClient.sql(
             """
             insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, attempts, created_at) values (?, ?, ?, ?, ?, ?, 'WAITING', 0, ?)
             on duplicate key update id = issue_triage.id
             """,
-        ).params(TriageId.next().value, projectId.value, repository, issue.number, issue.author.login.take(100), issue.author.trusted, now.toDateTime()).update()
+        ).params(TriageId.next().value, projectId.value, repository, issue.number, issue.author.login.take(100), trusted, now.toDateTime()).update()
     }
 
     // before보다 먼저 접수해 기다리는 것을 분류하지 않기로 한다. 모델을 호출한 적이 없으면 지우고, 있으면 쓴 금액이 적혀 있어 남긴다.
