@@ -298,6 +298,7 @@ class FakeGitHubApp(
             path == "/login/oauth/authorize" -> authorize(exchange)
             path == "/login/oauth/access_token" -> accessToken(exchange)
             parts[0] == "apps" && path.endsWith("/installations/new") -> install(exchange)
+            path == "/graphql" -> graphQl(exchange)
             parts[0] == "logs" -> repositories.getValue(parts[1].toLong()).answerLog(exchange)
             parts[0] == "repos" && parts.size >= 3 -> repository(exchange, "${parts[1]}/${parts[2]}", path)
             parts.size >= 3 && parts[1].endsWith(".git") -> git(exchange, "${parts[0]}/${parts[1].removeSuffix(".git")}", path)
@@ -364,7 +365,7 @@ class FakeGitHubApp(
         val moved: Long? = oldNames[name]
         val target: Repository = found ?: moved?.let { repositories[it] } ?: throw Refused(404, "Not Found")
         val permission: String = when {
-            rest.startsWith("/issues") -> "issues"
+            rest.startsWith("/issues") || rest.startsWith("/labels") -> "issues"
             rest.startsWith("/pulls") -> "pull_requests"
             rest.startsWith("/actions") -> "actions"
             else -> "metadata"
@@ -372,6 +373,14 @@ class FakeGitHubApp(
         checkAccess(exchange, target, permission, if (exchange.requestMethod == "GET") "read" else "write")
         if (found == null) return exchange.redirect(301, "$url/repositories/$moved$rest")
         target.answer(exchange, rest)
+    }
+
+    // 이슈의 본문만 읽는다. 어떤 값을 달라고 했는지는 보지 않는다.
+    private fun graphQl(exchange: HttpExchange) {
+        val variables: JsonNode = json.readTree(exchange.requestBody)["variables"]
+        val target: Repository = repositories.values.firstOrNull { it.name == "${variables["owner"].asString()}/${variables["name"].asString()}" } ?: throw Refused(404, "Not Found")
+        checkAccess(exchange, target, "issues", "read")
+        target.answerText(exchange, variables["number"].asInt())
     }
 
     private fun git(exchange: HttpExchange, name: String, path: String) {

@@ -4,9 +4,11 @@ import com.ade.domain.AgentContainers
 import com.ade.domain.AgentRuntime
 import com.ade.domain.CancelSignal
 import com.ade.storage.AgentLauncher
+import com.ade.storage.BareLauncher
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeAnthropic
 import com.ade.storage.FakeGitHub
+import com.ade.storage.LocalBareLauncher
 import com.ade.storage.LocalLauncher
 import java.net.URI
 import java.net.http.HttpClient
@@ -372,6 +374,10 @@ class EndToEndTest(
         @Bean
         @Primary
         fun localLauncher(): AgentLauncher = LocalLauncher()
+
+        @Bean
+        @Primary
+        fun localBareLauncher(): BareLauncher = LocalBareLauncher()
 
         @Bean
         @Primary

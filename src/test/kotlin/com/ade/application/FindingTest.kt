@@ -12,9 +12,12 @@ import com.ade.TestLogin
 import com.ade.TestProjects
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.ApprovedText
+import com.ade.domain.AssignmentId
 import com.ade.domain.CheckResult
 import com.ade.domain.FiledIssue
 import com.ade.domain.Goal
+import com.ade.domain.IssueAssignment
 import com.ade.domain.MergeVerdict
 import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
@@ -24,8 +27,10 @@ import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
 import com.ade.storage.FiledIssueRepository
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.testAgent
 import com.ade.testIssue
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -61,6 +66,7 @@ class FindingTest(
     @param:Autowired private val workspaceManager: FakeWorkspaceManager,
     @param:Autowired private val pullRequests: FakePullRequests,
     @param:Autowired private val issueList: FakeIssueList,
+    @param:Autowired private val issueAssignmentRepository: IssueAssignmentRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
     @TestConfiguration
@@ -89,7 +95,7 @@ class FindingTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("filed_issue", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
+        listOf("issue_assignment", "filed_issue", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
     }
 
@@ -184,7 +190,12 @@ class FindingTest(
         val fromGoal: TaskId = submit(51)
         assertTrue(runNextTask.execute())
 
-        assertEquals(listOf("1 true", "2 false"), listOf(fromScreen, fromGoal).map { depth(it) })
+        // 사람이 승인한 외부인의 이슈.
+        val fromOutsider: TaskId = submit(60)
+        issueAssignmentRepository.append(IssueAssignment(AssignmentId.next(), project.ref, 60, Instant.EPOCH, "octo", null, ApprovedText("제목", "본문"), fromOutsider, null, Instant.EPOCH))
+        assertTrue(runNextTask.execute())
+
+        assertEquals(listOf("1 true", "2 false", "2 false"), listOf(fromScreen, fromGoal, fromOutsider).map { depth(it) })
     }
 
     @Test

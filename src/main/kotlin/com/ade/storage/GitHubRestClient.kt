@@ -37,14 +37,14 @@ class GitHubApi(
     // 저장소의 이름은 바뀔 수 있어 부를 일이 있을 때마다 새로 받는다.
     fun open(repository: RepositoryRef): RepositoryApi {
         val name: String = credentials.access(repository).name
-        return RepositoryApi(name, connect(repository, "/repos/$name"))
+        return RepositoryApi(name, rest = client(repository, "${endpoint.apiUrl}/repos/$name"), graphQl = client(repository, "${endpoint.apiUrl}/graphql"))
     }
 
     // 계정처럼 저장소에 속하지 않는 정보를 그 저장소의 token으로 읽는다. 경로는 API 주소 뒤부터 적는다. 예: "/users/octo"
-    fun openSite(repository: RepositoryRef): RestClient = connect(repository, path = "")
+    fun openSite(repository: RepositoryRef): RestClient = client(repository, endpoint.apiUrl)
 
-    private fun connect(repository: RepositoryRef, path: String): RestClient = RestClient.builder()
-        .baseUrl("${endpoint.apiUrl}$path")
+    private fun client(repository: RepositoryRef, url: String): RestClient = RestClient.builder()
+        .baseUrl(url)
         .requestFactory(requestFactory)
         .requestInterceptor(Authorization(repository))
         .defaultHeader(HttpHeaders.ACCEPT, "application/vnd.github+json")
@@ -72,6 +72,8 @@ class RepositoryApi(
     // 지금의 "owner/name".
     val name: String,
     val rest: RestClient,
+    // REST로 읽을 수 없는 것만 여기로 읽는다. 주소는 하나다.
+    val graphQl: RestClient,
 )
 
 // GitHub를 부르는 일 하나. 답을 받지 못했으면 GitHubUnavailableException이다.

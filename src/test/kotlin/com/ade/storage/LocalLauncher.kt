@@ -4,6 +4,8 @@ import com.ade.domain.AgentRuntime
 import com.ade.domain.ContainerOwner
 import com.ade.domain.Workspace
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -41,5 +43,15 @@ class LocalLauncher : AgentLauncher {
     companion object {
         private val SCRIPTS: Map<String, File> = listOf("claude", "codex")
             .associateWith { File(checkNotNull(LocalLauncher::class.java.getResource("/fake-$it/$it")).toURI()) }
+    }
+}
+
+// 저장소가 필요 없는 명령을 빈 폴더에서 바로 실행한다.
+class LocalBareLauncher : BareLauncher {
+    private val launcher = LocalLauncher()
+
+    override fun startBare(owner: ContainerOwner, image: String, command: List<String>, environment: Map<String, String>): RunningAgent {
+        val directory: Path = Files.createTempDirectory("ade-bare")
+        return launcher.start(owner, Workspace(directory, branch = "", gitDirectory = directory), AgentRuntime(image), command, environment)
     }
 }

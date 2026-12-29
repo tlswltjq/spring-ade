@@ -2,7 +2,9 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
+import com.ade.storage.TaskRepository
 import java.time.Clock
 import java.time.Instant
 import org.slf4j.Logger
@@ -16,6 +18,10 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnWorker
 class TriageLabeler(
     private val issueTriageRepository: IssueTriageRepository,
+    private val issueFlowRepository: IssueFlowRepository,
+    private val taskRepository: TaskRepository,
+    private val workOverlaps: WorkOverlaps,
+    private val filedIssues: FiledIssues,
     private val issueTracker: IssueTracker,
     private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
@@ -55,5 +61,25 @@ class TriageLabeler(
             if (IssueLabel.GRADES.values.none { issue.has(it) }) add(IssueLabel.GRADES.getValue(result.grade))
         }
         if (triage.needsPerson) add(IssueLabel.NEEDS_HUMAN)
+        if (mayStartAlone(triage, issue)) add(IssueLabel.ADE)
     }
+
+    // 사람에게 묻지 않고 작업을 시작해도 되는 이슈. 저장소에 쓸 수 있는 사람이나 ADE가 등록한 작은 이슈(T1, T2)만이다.
+    private fun mayStartAlone(triage: IssueTriage, issue: OpenIssue): Boolean {
+        val result: TriageResult = triage.result?.takeIf { it.decision == TriageDecision.WORK } ?: return false
+        if ((issue.grade ?: result.grade).needsPerson || issue.assignees.isNotEmpty() || !issue.author.trusted) return false
+        if (issueFlowRepository.findPolicy(checkNotNull(triage.repository.projectId)).mode != IssueFlowMode.AUTO) return false
+        val filed: FiledIssue? = filedIssues.find(triage.repository, issue.number)
+        // ADE가 만든 이슈의 작업에서 또 발견한 것은 사람이 정한다.
+        if (filed?.mayStartAlone == false) return false
+        // 분류하는 사이에 사람이 이미 맡겼거나 `ade` 라벨을 붙였다가 뗐으면 사람이 정한 대로 둔다.
+        if (issue.has(IssueLabel.ADE) || taskRepository.findAll(triage.repository, issue.number).isNotEmpty() || workOverlaps.findOpen(triage.repository, issue.number).isNotEmpty()) return false
+        if (issueTracker.wasRemoved(triage.repository, issue.number, IssueLabel.ADE)) return false
+        // 작업 중에 발견했으면 그 작업의 이슈를 쓴 사람을 본다. 쓰기 권한이 없는 사람의 글이 새 작업으로 이어지지 않게 한다.
+        val origin: IssueSource.Work = filed?.source as? IssueSource.Work ?: return isWriter(triage.repository, issue.author)
+        return issueTracker.findAuthor(triage.repository, origin.number)?.let { isWriter(triage.repository, it) } == true
+    }
+
+    // author_association이 COLLABORATOR여도 읽기 권한만 있을 수 있다. ADE가 등록한 이슈는 묻지 않는다.
+    private fun isWriter(repository: RepositoryRef, author: IssueAuthor): Boolean = author.isServer || (author.trusted && issueTracker.canWrite(repository, author.login))
 }

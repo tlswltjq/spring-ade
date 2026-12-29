@@ -131,7 +131,10 @@ class ProjectApiTest(
         val on: JsonNode = read(put("""{"mode":"TRIAGE"}"""))
         assertEquals("TRIAGE false", "${on["mode"].asString()} ${on["since"].isNull}")
         assertEquals(on, read(get(url)))
-        listOf("{}", """{"mode":"ALL"}""", """{"mode":"AUTO"}""").forEach { assertEquals("422 ADE-060", answer(put(it)), it) }
+        val auto: JsonNode = read(put("""{"mode":"AUTO"}"""))
+        assertEquals("AUTO ${on["since"].asString()}", "${auto["mode"].asString()} ${auto["since"].asString()}")
+        assertEquals(on, read(put("""{"mode":"TRIAGE"}""")))
+        listOf("{}", """{"mode":"ALL"}""").forEach { assertEquals("422 ADE-060", answer(put(it)), it) }
         assertEquals(on, read(get(url)))
         assertEquals("""{"mode":"OFF","since":null}""", put("""{"mode":"OFF"}""").contentAsString)
 

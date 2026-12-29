@@ -127,8 +127,8 @@ class PullRequestWriter {
     }
 
     // 바꿀 것이 없는지 확인하지 못한 작업의 뒤를 이어 가려면 할 일.
-    private fun continuing(task: Task, isShared: Boolean = false): String =
-        "완료된 것이 맞다면 ADE 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 눌러 주세요." + if (task.scope == null) " 작업이 더 필요하면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 작성해 주세요." else ""
+    private fun continuing(task: Task, isShared: Boolean = false, isAssigned: Boolean = false): String =
+        "완료된 것이 맞다면 ADE 화면 `/ui/tasks/${task.id.value}`에서 \"완료로 처리\"를 눌러 주세요." + if (isAssigned) " 작업이 더 필요하면 $LABEL_AGAIN" else if (task.scope == null) " 작업이 더 필요하면 #${task.issueNumber}에 ${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 작성해 주세요." else ""
 
     // 이슈만 보는 사람은 왜 시작하지 않는지 알 수 없다.
     private fun waiting(diskShort: Boolean): String = if (diskShort) "현재 서버의 디스크 용량이 부족해 대기 중이며, 용량이 확보되면 시작합니다. " else ""
@@ -142,20 +142,21 @@ class PullRequestWriter {
     fun taskRefused(commentUrl: String, reason: String): String = "${requestedBy(commentUrl)} 접수하지 못했습니다. $reason"
 
     // response는 agent의 마지막 응답이다. 바꿀 것이 없었으면 왜 그런지가 거기에 있다.
-    // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter).
-    fun taskReport(task: Task, response: String?, isShared: Boolean): String = when (task.status) {
+    // isShared면 이 이슈에 다른 일도 있어, `/ade`만으로는 다시 맡지 않는다(IssueRequestSubmitter). isAssigned면 댓글이 아니라 `ade` 라벨로 맡긴 작업이다.
+    fun taskReport(task: Task, response: String?, isShared: Boolean, isAssigned: Boolean = false): String = when (task.status) {
         TaskStatus.PR_OPENED -> "PR을 생성했습니다. ${task.prUrl}"
-        TaskStatus.NO_CHANGES -> noChangeReport(task, response, isShared)
-        TaskStatus.CANCELED -> "작업을 취소했습니다. ${askAgain(isShared)}"
-        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isShared) "첫 줄이 `/ade 별도 작업`인 댓글을" else "`/ade`로 시작하는 댓글을") else "작업을 완료하지 못했습니다. ${askAgain(isShared)}\n\n${fenced(task.failureReason ?: UNKNOWN)}"
+        TaskStatus.NO_CHANGES -> noChangeReport(task, response, isShared, isAssigned)
+        TaskStatus.CANCELED -> "작업을 취소했습니다. ${askAgain(isShared, isAssigned)}"
+        TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isAssigned) LABEL_AGAIN else "${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 작성해 주세요.") else "작업을 완료하지 못했습니다. ${askAgain(isShared, isAssigned)}\n\n${fenced(task.failureReason ?: UNKNOWN)}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
     }
 
-    private fun askAgain(isShared: Boolean): String =
-        if (isShared) "이 이슈에 진행 중인 다른 작업이 있습니다. 다시 요청하려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 작성해 주세요." else "다시 요청하려면 `/ade`로 시작하는 댓글을 새로 작성해 주세요."
+    private fun askAgain(isShared: Boolean, isAssigned: Boolean): String =
+        if (isAssigned) "${if (isShared) "이 이슈에 진행 중인 다른 작업이 있습니다. 다시 요청하려면 그 작업이 끝난 뒤" else "다시 요청하려면"} $LABEL_AGAIN"
+        else if (isShared) "이 이슈에 진행 중인 다른 작업이 있습니다. 다시 요청하려면 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 작성해 주세요." else "다시 요청하려면 `/ade`로 시작하는 댓글을 새로 작성해 주세요."
 
     // 확인한 만큼만 말한다. agent의 말과 서버가 본 것을 가른다. agent의 글은 맨 뒤에 둔다.
-    private fun noChangeReport(task: Task, response: String?, isShared: Boolean): String {
+    private fun noChangeReport(task: Task, response: String?, isShared: Boolean, isAssigned: Boolean): String {
         val noChange: NoChange = task.noChange ?: return "확인한 결과 변경할 내용이 없었습니다.\n\n${quote(response)}"
         val result: String = when (noChange.result) {
             NoChangeResult.CONFIRMED -> "요청한 내용이 이미 구현되어 있다고 판단해 코드를 변경하지 않았습니다. 에이전트가 근거로 제시한 파일이 실제로 있고, 해당 파일의 검증 명령도 통과했습니다. 이슈의 요구 사항을 모두 충족하는지는 서버가 확인하지 않았습니다."
@@ -169,7 +170,7 @@ class PullRequestWriter {
         val reason: String? = noChange.reason?.takeUnless { it in said.orEmpty() }
         val report: String = listOfNotNull(
             result,
-            "이 작업이 끝나야 시작할 수 있는 후속 작업은 대기합니다. ${continuing(task, isShared)}".takeIf { task.isUndecided },
+            "이 작업이 끝나야 시작할 수 있는 후속 작업은 대기합니다. ${continuing(task, isShared, isAssigned)}".takeIf { task.isUndecided },
             fenced(noChange.note),
             noChange.evidence.ifEmpty { null }?.joinToString("\n", prefix = "에이전트가 제시한 근거:\n\n") { "- ${inOneLine(it)}" },
             reason?.let { "에이전트가 설명한 이유: ${inOneLine(it)}" },
@@ -186,13 +187,13 @@ class PullRequestWriter {
     fun analysisReport(record: AnalysisRecord): String = when (record.analysis.status) {
         AnalysisStatus.SUCCEEDED -> analysisResult(record)
         AnalysisStatus.CANCELED -> "분석을 취소했습니다. $ANALYZE_AGAIN"
-        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> if (record.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade 분석`이라고") else "분석을 완료하지 못했습니다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: UNKNOWN)}"
+        AnalysisStatus.FAILED, AnalysisStatus.INTERRUPTED -> if (record.failureReason == RestorationSettler.UNKNOWN) forgotten("`/ade 분석`이라고 새로 작성해 주세요.") else "분석을 완료하지 못했습니다. $ANALYZE_AGAIN\n\n${fenced(record.failureReason ?: UNKNOWN)}"
         AnalysisStatus.QUEUED, AnalysisStatus.RUNNING -> error("끝나지 않은 분석입니다: ${record.analysis.id.value}")
     }
 
     // 백업한 뒤에 끝내고 이미 답했을 수 있다. 그 답을 뒤집는 말로 들리지 않게 한다.
-    private fun forgotten(command: String): String =
-        "서버를 백업에서 복구해 이 작업의 결과를 확인할 수 없습니다. 위에 이미 결과를 남긴 댓글이 있다면 그 내용이 맞습니다. 없다면 $command 새로 작성해 주세요."
+    private fun forgotten(again: String): String =
+        "서버를 백업에서 복구해 이 작업의 결과를 확인할 수 없습니다. 위에 이미 결과를 남긴 댓글이 있다면 그 내용이 맞습니다. 없다면 $again"
 
     // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
     // mentions는 GitHub가 알려 줄 사람의 이름이다.
@@ -328,11 +329,12 @@ class PullRequestWriter {
         else -> "실행한 검증이 없습니다."
     }
 
-    fun body(history: TaskHistory): String {
+    // closesIssue면 이 PR을 병합할 때 GitHub가 이슈를 닫게 한다.
+    fun body(history: TaskHistory, closesIssue: Boolean = false): String {
         val task: Task = history.task
         val attempt: AttemptRecord = history.attempts.last()
         return buildString {
-            appendLine("이슈 #${task.issueNumber}${task.scope?.let { "의 `$it` 범위" }.orEmpty()}에 대한 PR입니다. 이 PR을 병합해도 이슈는 자동으로 닫히지 않습니다.\n")
+            appendLine("이슈 #${task.issueNumber}${task.scope?.let { "의 `$it` 범위" }.orEmpty()}에 대한 PR입니다. ${if (closesIssue) "이 PR을 병합하면 이슈도 닫힙니다.\n\nCloses #${task.issueNumber}" else "이 PR을 병합해도 이슈는 자동으로 닫히지 않습니다."}\n")
 
             appendLine("### 자동 검증\n")
             if (attempt.checks.isEmpty()) {
@@ -403,6 +405,7 @@ class PullRequestWriter {
 
     companion object {
         private const val UNKNOWN = "원인을 확인하지 못했습니다."
+        private const val LABEL_AGAIN = "이슈에 `ade` 라벨을 다시 붙여 주세요. 이미 붙어 있으면 뗐다가 다시 붙이면 됩니다. 이슈가 열려 있고 담당자가 없어야 하며, ADE의 '이슈 자동 처리'가 켜져 있어야 합니다."
         private const val ANALYZE_AGAIN = "다시 요청하려면 `/ade 분석`이라고 새로 작성해 주세요."
 
         // PR 본문과 댓글은 65536자까지다.

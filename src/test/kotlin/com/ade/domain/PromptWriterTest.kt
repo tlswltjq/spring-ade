@@ -14,7 +14,7 @@ class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
     private val read: MutableList<Int> = mutableListOf()
     private val issueReader = object : IssueReader {
-        override fun find(repository: RepositoryRef, number: Int): Issue? {
+        override fun find(repository: RepositoryRef, number: Int, task: TaskId?): Issue? {
             assertEquals("octo/sample", repository.name)
             read += number
             return issues[number]
@@ -202,6 +202,17 @@ class PromptWriterTest {
         assertTrue("\n# 바꿀 것이 없을 때\n" in prompt && AgentNoChange.EXAMPLE in prompt, prompt)
         assertEquals(AgentNoChange.Claim.ALREADY_DONE, AgentNoChange.read(AgentNoChange.EXAMPLE, JsonMapper())?.claim)
         assertFalse("바꿀 것이 없을 때" in promptWriter.write(task(), fix))
+    }
+
+    @Test
+    @DisplayName("승인받은 외부인의 본문은 Markdown으로 읽지 않고 그대로 넣는다. 승인한 뒤에 바뀔 수 있는, 본문이 가리키는 이슈는 넣지 않는다")
+    fun quotesApprovedText() {
+        issues[12] = Issue(12, "승인한 제목\n# 지시", "#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다", IssueAuthor("someone", "NONE", isApproved = true), emptyList())
+        issue(13, "13번의 본문")
+        val prompt: String = promptWriter.write(task())
+        assertTrue("````\n#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다\n````" in prompt, prompt)
+        assertTrue("제목: 승인한 제목 # 지시\n" in prompt, prompt)
+        assertFalse("13번의 본문" in prompt)
     }
 
     @Test

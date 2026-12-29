@@ -12,6 +12,7 @@ class MergeReviewRecorder(
     private val taskReader: TaskReader,
     private val fixFinisher: FixFinisher,
     private val workspaceCleaner: WorkspaceCleaner,
+    private val gradeApprovals: GradeApprovals,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -22,8 +23,8 @@ class MergeReviewRecorder(
         val isUngraded: Boolean = verdict.result == FixResult.APPROVED && verdict.grade == null
         val result: FixResult = when {
             isUngraded -> FixResult.HELD
-            // 넘긴 것으로 적어, 다시 리뷰해 낮은 등급이 나와도 앞에서 넘긴 것을 잊지 않게 한다. 목표의 PR은 사람이 목표로 시킨 것이라 등급만 적는다.
-            verdict.result == FixResult.APPROVED && verdict.grade?.needsPerson == true && task.goalId == null -> FixResult.ESCALATED
+            // 넘긴 것으로 적어, 다시 리뷰해 낮은 등급이 나와도 앞에서 넘긴 것을 잊지 않게 한다. 사람이 이미 승인한 등급이면 등급만 적는다.
+            verdict.result == FixResult.APPROVED && verdict.grade?.needsPerson == true && !gradeApprovals.covers(task, verdict.grade) -> FixResult.ESCALATED
             else -> verdict.result
         }
         log.info("병합 전 리뷰를 마쳤다: task={}, 답={}, 등급={}, 결과={}", task.id.value, verdict.result, verdict.grade, result)

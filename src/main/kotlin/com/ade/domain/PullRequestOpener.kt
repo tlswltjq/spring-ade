@@ -1,6 +1,8 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnWorker
+import com.ade.storage.IssueAssignmentRepository
+import com.ade.storage.ProjectRepository
 import com.ade.storage.TaskRepository
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -20,6 +22,8 @@ class PullRequestOpener(
     private val workspaceCleaner: WorkspaceCleaner,
     private val cancelSignals: CancelSignals,
     private val projectGate: ProjectGate,
+    private val projectRepository: ProjectRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -53,10 +57,16 @@ class PullRequestOpener(
     private fun findOrOpen(task: Task): String {
         pullRequests.find(task)?.let { return it }
         try {
-            return pullRequests.open(task, pullRequestWriter.title(task, issueTitles.find(task)), pullRequestWriter.body(taskReader.readHistory(task.id)))
+            return pullRequests.open(task, pullRequestWriter.title(task, issueTitles.find(task)), pullRequestWriter.body(taskReader.readHistory(task.id), closesIssue(task)))
         } catch (e: PullRequestRejectedException) {
             // 응답을 받지 못한 앞의 요청이 방금 처리됐을 수 있다. GitHub는 같은 branch의 열린 PR을 둘 만들지 않는다.
             return pullRequests.find(task) ?: throw e
         }
+    }
+
+    // `ade` 라벨로 시작한 작업은 이슈 전체를 맡는다. GitHub는 기본 브랜치에 병합할 때만 이슈를 닫는다.
+    private fun closesIssue(task: Task): Boolean {
+        val projectId: ProjectId = task.projectId ?: return false
+        return task.scope == null && issueAssignmentRepository.findByTask(task.id) != null && projectRepository.find(projectId)?.repository?.defaultBranch == task.baseBranch
     }
 }

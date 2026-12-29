@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.ApprovedText
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
@@ -8,7 +9,9 @@ import com.ade.domain.IssueComment
 import com.ade.domain.IssueReader
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RequestPolicy
+import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.TriageResult
 import com.ade.domain.title
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
@@ -25,13 +28,14 @@ class HttpIssueReader(
     private val gitHub: GitHubApi,
     private val replyRepository: ReplyRepository,
     private val goalRepository: GoalRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
     private val filedIssueRepository: FiledIssueRepository,
     private val requestPolicy: RequestPolicy,
 ) : IssueReader {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    override fun find(repository: RepositoryRef, number: Int): Issue? = try {
-        callGitHub { read(gitHub.open(repository).rest, repository, number) }
+    override fun find(repository: RepositoryRef, number: Int, task: TaskId?): Issue? = try {
+        callGitHub { read(gitHub.open(repository).rest, repository, number, task) }
     } catch (e: GitHubUnavailableException) {
         throw e
     } catch (e: RuntimeException) {
@@ -41,20 +45,29 @@ class HttpIssueReader(
         throw TaskPreparationException("GitHub에서 이슈를 읽지 못했습니다. 토큰의 권한을 확인해 주세요.")
     }
 
-    private fun read(rest: RestClient, repository: RepositoryRef, number: Int): Issue? {
+    private fun read(rest: RestClient, repository: RepositoryRef, number: Int, task: TaskId?): Issue? {
         val issue: IssueJson = rest.get("/issues/$number", object : ParameterizedTypeReference<IssueJson>() {})
             ?: return null
         val created: CreatedIssue? = findCreated(repository, number)
-        val author: IssueAuthor = author(issue.user, issue.authorAssociation, isServer = created != null)
+        val writer: IssueAuthor = author(issue.user, issue.authorAssociation, isServer = created != null)
+        // 승인한 뒤에 고쳤어도 승인할 때의 글로 작업한다.
+        val approved: ApprovedText? = task?.let { issueAssignmentRepository.findByTask(it) }?.approved
+        val author: IssueAuthor = if (approved == null) writer else IssueAuthor(writer.login, writer.association, writer.id, isApproved = true)
         return Issue(
             number = number,
-            title = created?.title ?: issue.title,
-            body = created?.body ?: issue.body.orEmpty(),
+            title = created?.title ?: approved?.title ?: issue.title,
+            body = created?.body ?: approved?.body ?: issue.body.orEmpty(),
             author = author,
             // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
-            comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null) else emptyList(),
+            comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null).filter { approved == null || mayFollow(it, writer) } else emptyList(),
             isCreatedByServer = created != null,
         )
+    }
+
+    // 승인한 글로 하는 작업에는, 승인한 뒤에 작성자가 바꿀 수 있는 글을 넣지 않는다. 작성자의 댓글과, 이슈를 읽고 모델이 이유를 적은 분류 결과다.
+    private fun mayFollow(comment: IssueComment, writer: IssueAuthor): Boolean = when {
+        comment.author.isServer -> !TriageResult.isReportedIn(comment.body)
+        else -> comment.author.login != writer.login
     }
 
     // 서버가 만들었다고 적어 둔 번호면 그때 적어 둔 글. 프로젝트가 아니면(ade.mode=local) 하나도 없다.
