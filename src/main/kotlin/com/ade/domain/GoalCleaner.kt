@@ -49,6 +49,6 @@ class GoalCleaner(
     private fun isOpen(issue: IssuePublication): Boolean = (issue.number != null || issue.requestedAt != null) && issue.closedAt == null
 
     companion object {
-        private val GIVE_UP_AFTER: Duration = Duration.ofDays(1)
+        val GIVE_UP_AFTER: Duration = Duration.ofDays(1)
     }
 }
