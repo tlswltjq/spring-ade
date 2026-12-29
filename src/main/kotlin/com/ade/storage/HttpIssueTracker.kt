@@ -1,0 +1,250 @@
+package com.ade.storage
+
+import com.ade.ConditionalOnWorker
+import com.ade.domain.ClosedIssue
+import com.ade.domain.GitHubAppIdentity
+import com.ade.domain.IssueAuthor
+import com.ade.domain.IssueLabel
+import com.ade.domain.IssueTracker
+import com.ade.domain.Labeler
+import com.ade.domain.OpenIssue
+import com.ade.domain.RepositoryRef
+import com.fasterxml.jackson.annotation.JsonProperty
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.core.ParameterizedTypeReference
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.stereotype.Component
+import org.springframework.util.StreamUtils
+import org.springframework.web.client.RestClient
+import tools.jackson.databind.JsonNode
+
+// GitHub REST API로 이슈를 읽고 라벨을 붙이고 뗀다.
+@Component
+@ConditionalOnWorker
+class HttpIssueTracker(
+    private val gitHub: GitHubApi,
+    private val goalRepository: GoalRepository,
+    // ade.mode=app에만 있다.
+    private val identity: ObjectProvider<GitHubAppIdentity>,
+) : IssueTracker {
+    // 저장소에 있다고 확인한 라벨. 라벨을 붙일 때마다 확인하지 않으려고 기억한다.
+    private val knownLabels: MutableSet<Pair<String, IssueLabel>> = ConcurrentHashMap.newKeySet()
+
+    override fun findOpen(repository: RepositoryRef): List<OpenIssue> = call(repository) { rest ->
+        val found: MutableList<IssueJson> = mutableListOf()
+        var number = 1
+        do {
+            val page: List<IssueJson> = rest.getPage("/issues?state=open&sort=created&direction=desc&", number, ISSUES)
+            found += page
+            number++
+        } while (page.size == PAGE_SIZE && found.size < IssueTracker.MAX_ISSUES)
+        // 읽는 사이에 새 이슈가 등록되면 앞에서 읽은 것이 다음 쪽에 또 나온다.
+        toOpenIssues(repository, found.filter { it.pullRequest == null }.distinctBy { it.number })
+    }
+
+    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = call(repository) { rest ->
+        val issue: IssueJson? = rest.get().uri("/issues/$number").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
+                in MISSING -> null
+                else -> throw response.failure()
+            }
+        }
+        issue?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
+    }
+
+    override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->
+        rest.get().uri("/readme").header(HttpHeaders.ACCEPT, "application/vnd.github.raw+json").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> StreamUtils.copyToString(response.body, Charsets.UTF_8)
+                404 -> null
+                else -> throw response.failure()
+            }
+        }
+    }
+
+    override fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue> = call(repository) { rest ->
+        rest.getPage("/issues?state=closed&sort=updated&direction=desc&", 1, ISSUES)
+            .filter { it.pullRequest == null }
+            .take(MAX_CLOSED)
+            .map { ClosedIssue(it.number, it.title, isDropped = it.stateReason in DROPPED) }
+    }
+
+    // 저장소에 없는 라벨을 이슈에 붙이면 GitHub가 설명 없는 회색 라벨을 만든다. 그래서 먼저 만들어 둔다.
+    override fun addLabels(repository: RepositoryRef, number: Int, labels: Set<IssueLabel>) {
+        if (labels.isEmpty()) return
+        call(repository) { rest ->
+            labels.forEach { label ->
+                val key: Pair<String, IssueLabel> = repository.key to label
+                if (key !in knownLabels) {
+                    rest.createLabelIfMissing(label)
+                    knownLabels += key
+                }
+            }
+            val isMissing: Boolean = rest.post().uri("/issues/$number/labels").contentType(MediaType.APPLICATION_JSON).body(mapOf("labels" to labels.map { it.text })).exchange { _, response ->
+                val status: Int = response.statusCode.value()
+                if (status != 200 && status !in MISSING) throw response.failure()
+                status != 200
+            }
+            // 이슈가 없을 때와 저장소를 볼 수 없을 때의 상태 코드가 같다.
+            if (isMissing) rest.checkRepository()
+        }
+    }
+
+    override fun removeLabel(repository: RepositoryRef, number: Int, label: IssueLabel) = call(repository) { rest ->
+        rest.delete().uri("/issues/$number/labels/{name}", label.text).exchange { _, response ->
+            val status: Int = response.statusCode.value()
+            if (status != 200 && status !in MISSING) throw response.failure()
+        }
+    }
+
+    override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? = call(repository) { rest ->
+        // 오래된 것부터 온다. 끝까지 읽지 못했으면 마지막에 누가 붙였는지 알 수 없다.
+        val events: List<EventJson> = rest.readAll("/issues/$number/events", EVENTS)?.takeIf { it.size < MAX_READS * PAGE_SIZE }.orEmpty()
+        val last: EventJson? = events.lastOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
+        last?.actor?.takeIf { last.event == "labeled" }?.let { Labeler(it.login, isServer = isServer(it, last.app), last.createdAt) }
+    }
+
+    override fun canWrite(repository: RepositoryRef, login: String): Boolean = call(repository) { rest ->
+        rest.get().uri("/collaborators/{login}/permission", login).exchange { _, response ->
+            when (response.statusCode.value()) {
+                // maintain은 write, triage는 read로 온다.
+                200 -> response.bodyTo(PermissionJson::class.java)?.permission in WRITERS
+                404 -> false
+                else -> throw response.failure()
+            }
+        }
+    }
+
+    // 다른 저장소의 이슈가 막고 있을 수도 있다. 그 번호도 함께 돌려준다.
+    override fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int> = call(repository) { rest ->
+        rest.readAll("/issues/$number/dependencies/blocked_by", BLOCKERS).orEmpty().filter { it.state == "open" }.map { it.number }
+    }
+
+    // ADE가 만든 이슈의 작성자는 저장소에 권한이 없는 bot으로 나온다. ADE가 만들었다고 기록해 둔 번호로 구분한다.
+    private fun toOpenIssues(repository: RepositoryRef, issues: List<IssueJson>): List<OpenIssue> {
+        val created: Set<Int> = repository.projectId?.let { project -> goalRepository.findCreated(project, issues.map { it.number }).keys }.orEmpty()
+        return issues.map {
+            OpenIssue(
+                it.number,
+                it.title,
+                IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation, it.user?.id, isServer = it.number in created),
+                it.labels.map(::labelName).filter(String::isNotEmpty).toSet(),
+                it.assignees.orEmpty().map { user -> user.login },
+                it.createdAt,
+                // 사람이 App(예: Claude)을 통해 등록한 이슈에도 App이 적혀 온다. 작성자가 bot일 때만 App이 등록한 것이다.
+                appId = if (it.user?.isBot == true) it.app?.id else null,
+            )
+        }
+    }
+
+    private fun labelName(label: JsonNode): String = if (label.isString) label.asString() else label.path("name").asString("")
+
+    // 어느 App이 했는지 알려 주지 않으면 이름으로 판단한다. 확실하지 않으면 ADE가 아닌 것으로 본다.
+    private fun isServer(actor: UserJson, app: AppJson?): Boolean {
+        val own: GitHubAppIdentity = identity.ifAvailable ?: return false
+        if (!actor.isBot) return false
+        return if (app != null) app.id == own.id else own.slug != null && actor.login.equals("${own.slug}[bot]", ignoreCase = true)
+    }
+
+    private fun RestClient.createLabelIfMissing(label: IssueLabel) {
+        val exists: Boolean = get().uri("/labels/{name}", label.text).exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> true
+                404 -> false
+                else -> throw response.failure()
+            }
+        }
+        if (exists) return
+        val body: Map<String, String> = mapOf("name" to label.text, "color" to label.color, "description" to label.description)
+        post().uri("/labels").contentType(MediaType.APPLICATION_JSON).body(body).exchange { _, response ->
+            if (response.statusCode.value() != 201) {
+                val failure: RuntimeException = response.failure()
+                // 확인한 뒤에 다른 곳에서 먼저 만들었다.
+                if (response.statusCode.value() != 422 || "already_exists" !in failure.message.orEmpty()) throw failure
+            }
+        }
+    }
+
+    private fun RestClient.checkRepository() = get().uri("").exchange { _, response ->
+        if (response.statusCode.value() != 200) throw response.failure()
+    }
+
+    // 이슈에 딸린 목록을 MAX_READS쪽까지 읽는다. 이슈가 없으면 null이다.
+    private fun <T : Any> RestClient.readAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T>? {
+        val found: MutableList<T> = mutableListOf()
+        var number = 1
+        do {
+            val page: List<T> = get().uri("$path?per_page=$PAGE_SIZE&page=$number").exchange { _, response ->
+                when (response.statusCode.value()) {
+                    200 -> checkNotNull(response.bodyTo(type)) { "응답이 비어 있다" }
+                    in MISSING -> null
+                    else -> throw response.failure()
+                }
+            } ?: return null
+            found += page
+            number++
+        } while (page.size == PAGE_SIZE && number <= MAX_READS)
+        return found
+    }
+
+    private fun <T> call(repository: RepositoryRef, action: (RestClient) -> T): T = callGitHub { action(gitHub.open(repository).rest) }
+
+    private class IssueJson(
+        val number: Int,
+        val title: String,
+        val state: String,
+        // 닫은 이유. 열린 이슈에는 없다.
+        @param:JsonProperty("state_reason") val stateReason: String?,
+        // 지워진 계정이면 없다.
+        val user: UserJson?,
+        @param:JsonProperty("author_association") val authorAssociation: String,
+        // 이름만 오거나 객체로 온다.
+        val labels: List<JsonNode>,
+        val assignees: List<UserJson>?,
+        @param:JsonProperty("created_at") val createdAt: Instant,
+        // PR에만 있다.
+        @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
+        @param:JsonProperty("performed_via_github_app") val app: AppJson?,
+    )
+
+    private class UserJson(val login: String, val id: Long?, val type: String?) {
+        val isBot: Boolean get() = type == "Bot"
+    }
+
+    private class AppJson(val id: Long)
+
+    private class EventJson(
+        val event: String,
+        // 지워진 계정이면 없다.
+        val actor: UserJson?,
+        val label: LabelJson?,
+        @param:JsonProperty("created_at") val createdAt: Instant,
+        @param:JsonProperty("performed_via_github_app") val app: AppJson?,
+    )
+
+    private class LabelJson(val name: String?)
+
+    private class PermissionJson(val permission: String?)
+
+    private class BlockerJson(val number: Int, val state: String)
+
+    companion object {
+        private const val MAX_CLOSED = 30
+
+        // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.
+        private const val MAX_READS = 10
+
+        // 이슈를 지웠거나 다른 저장소로 옮겼다. 붙어 있지 않은 라벨을 떼도 404다.
+        private val MISSING: Set<Int> = setOf(301, 404, 410)
+        private val DROPPED: Set<String> = setOf("not_planned", "duplicate")
+        private val WRITERS: Set<String> = setOf("admin", "write")
+
+        private val ISSUES = object : ParameterizedTypeReference<List<IssueJson>>() {}
+        private val EVENTS = object : ParameterizedTypeReference<List<EventJson>>() {}
+        private val BLOCKERS = object : ParameterizedTypeReference<List<BlockerJson>>() {}
+    }
+}

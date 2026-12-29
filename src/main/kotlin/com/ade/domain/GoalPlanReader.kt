@@ -2,11 +2,8 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
-import java.io.CharArrayReader
 import java.time.Instant
 import org.springframework.stereotype.Component
-import tools.jackson.core.JacksonException
-import tools.jackson.core.JsonParser
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -20,7 +17,7 @@ class GoalPlanReader(
     private val jsonMapper: JsonMapper,
 ) {
     fun read(response: String?, terms: GoalPlanTerms, snapshot: RepositorySnapshot): GoalPlan {
-        val json: JsonNode = findAnswer(response.orEmpty()) ?: reject("마지막 응답에 JSON 객체가 없습니다.")
+        val json: JsonNode = jsonMapper.findLastObject(response.orEmpty()) ?: reject("마지막 응답에 JSON 객체가 없습니다.")
         val outcome: GoalOutcome = GoalOutcome.entries.find { it.name == json.get("outcome")?.takeIf { value -> value.isString }?.stringValue() }
             ?: reject("outcome이 ${GoalOutcome.entries.joinToString()} 가운데 하나가 아닙니다.")
         val requirements: List<String> = readRequirements(json, terms)
@@ -44,27 +41,6 @@ class GoalPlanReader(
             }
             GoalOutcome.QUESTION -> GoalPlan.Ask(requirements, summary, findings, stops, readQuestion(question ?: reject("outcome이 QUESTION인데 question이 없습니다.")))
         }
-    }
-
-    // 앞뒤에 다른 글이나 code block의 표시가 있어도 되도록, 온전한 객체 가운데 마지막 것을 찾는다. 안에 든 객체는 따로 세지 않는다. "{}"는 코드를 옮긴 글로 본다.
-    private fun findAnswer(response: String): JsonNode? {
-        val characters: CharArray = response.toCharArray()
-        var found: JsonNode? = null
-        var start: Int = response.indexOf('{')
-        while (start >= 0) {
-            val end: Int? = try {
-                // 객체가 끝나는 곳까지만 읽는다. 뒤에 무엇이 있는지는 상관없다.
-                jsonMapper.createParser(CharArrayReader(characters, start, characters.size - start)).use { parser: JsonParser ->
-                    val json: JsonNode = parser.readValueAsTree()
-                    if (!json.isEmpty) found = json
-                    start + parser.currentLocation().charOffset.toInt()
-                }
-            } catch (_: JacksonException) {
-                null
-            }
-            start = response.indexOf('{', end ?: (start + 1))
-        }
-        return found
     }
 
     // 정해 둔 것이 있으면 그대로 따른다. 바꿀 수 있게 하면 채우지 못한 것을 빼고 끝났다고 할 수 있다.

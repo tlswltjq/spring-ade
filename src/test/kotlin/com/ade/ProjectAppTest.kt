@@ -48,6 +48,9 @@ abstract class ProjectAppTest {
     protected lateinit var comments: FakePullRequestComments
 
     @Autowired
+    protected lateinit var issueTracker: FakeIssueTracker
+
+    @Autowired
     protected lateinit var snapshots: FakeRepositorySnapshots
 
     @Autowired
@@ -75,6 +78,7 @@ abstract class ProjectAppTest {
         workspaces.reset()
         checkRunner.reset()
         comments.reset()
+        issueTracker.clear()
         snapshots.reset()
         agentContainers.onPrepare = {}
         // 앞의 테스트가 남긴 확인이 먼저 돌지 않게 한다.

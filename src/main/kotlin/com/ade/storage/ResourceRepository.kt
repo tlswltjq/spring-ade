@@ -8,7 +8,7 @@ import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 
-// Data Access 레이어. 자원의 이름은 table resource에 있고, 쓴 양은 시도(task_attempt)와 분석(analysis)에서 계산한다.
+// Data Access 레이어. 자원의 이름은 table resource에 있고, 쓴 양은 시도(task_attempt)와 분석(analysis), 이슈 분류(issue_triage)에서 계산한다.
 @Repository
 class ResourceRepository(
     private val jdbcClient: JdbcClient,
@@ -28,6 +28,7 @@ class ResourceRepository(
 
     // 끝난 시도는 계속 쌓이므로 실행 중인 것과 쓴 금액이 있는 것만 읽는다. 구독으로 실행한 시도에는 쓴 금액이 없다.
     // index를 MySQL이 고르게 두면 ix_task_attempt_resource를 골라 그 자원의 시도를 모두 읽을 때가 있다(끝난 시도 20,000개에서 확인).
+    // 이슈 분류는 짧은 글 한 번이라 작업과 함께 실행한다. 동시에 실행하는 수에는 넣지 않고 금액만 센다.
     fun readUsage(name: String): ResourceUsage = jdbcClient.sql(
         """
         select sum(running) as running, coalesce(sum(reserved_usd), 0) as reserved_usd, coalesce(sum(charged_usd), 0) as charged_usd
@@ -37,7 +38,11 @@ class ResourceRepository(
                 union all
                 select count(*), sum(reserved_usd), null from analysis where resource_name = :name and status = 'RUNNING'
                 union all
-                select 0, null, sum(charged_usd) from analysis force index (ix_analysis_charged) where resource_name = :name and charged_usd is not null) used
+                select 0, null, sum(charged_usd) from analysis force index (ix_analysis_charged) where resource_name = :name and charged_usd is not null
+                union all
+                select 0, sum(reserved_usd), null from issue_triage where resource_name = :name and status = 'RUNNING'
+                union all
+                select 0, null, sum(charged_usd) from issue_triage force index (ix_issue_triage_charged) where resource_name = :name and charged_usd is not null) used
         """,
     ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
 

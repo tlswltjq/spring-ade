@@ -29,6 +29,7 @@ class AdeProperties(
     val analysis: Analysis = Analysis(),
     // 프로젝트에 지시 하나를 적어 시작하는 Goal의 상한.
     val goal: Goal = Goal(),
+    val triage: Triage = Triage(),
     val anthropic: Anthropic = Anthropic(),
     // 모델의 이름과 가격. API는 금액을 알려 주지 않아 여기의 값으로 계산한다.
     val modelPrices: Map<String, Price> = emptyMap(),
@@ -162,6 +163,12 @@ class AdeProperties(
         val maxIssues: Int = 20,
         // 추정 비용. 나누는 것, 고치는 것, 리뷰를 모두 더한다. 이미 실행 중인 것 때문에 조금 넘을 수 있다.
         val budgetUsd: BigDecimal = BigDecimal(30),
+    )
+
+    // 이슈 자동 처리(새 이슈의 분류)의 상한.
+    class Triage(
+        // 프로젝트 하나에서 24시간 동안 분류하는 이슈의 수. 넘으면 나머지는 기다린다. 1 이상이어야 한다.
+        val perDay: Int = 30,
     )
 
     class Anthropic(
