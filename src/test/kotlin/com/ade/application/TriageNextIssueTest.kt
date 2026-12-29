@@ -246,6 +246,24 @@ class TriageNextIssueTest(
     }
 
     @Test
+    @DisplayName("분류하는 중에 껐다가 바로 켜도, 그 분류가 실패하면 이어서 하지 않는다")
+    fun forgetsRunningWhenTurnedOffAndOn() {
+        open(1, createdAt = Instant.now().minusSeconds(30))
+        collectNewIssues.execute()
+        classifier.behavior = {
+            chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.OFF)
+            chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.TRIAGE)
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "모르겠습니다")
+        }
+        triageNextIssue.execute()
+        makeDue()
+
+        assertFalse(triageNextIssue.execute())
+        collectNewIssues.execute()
+        assertEquals(TriageStatus.SKIPPED, triageOf(1).status)
+    }
+
+    @Test
     @DisplayName("설정에서 자원을 빼면 이유를 알려 주고, 분류는 기다린다")
     fun waitsForResource() {
         open(1)
@@ -260,24 +278,23 @@ class TriageNextIssueTest(
     }
 
     @Test
-    @DisplayName("목표가 만들고 있어 아직 번호를 모르는 이슈는 분류하지 않는다. 사람이 등록한 것은 그대로 한다")
+    @DisplayName("목표가 만들고 있어 아직 번호를 모르는 이슈는 분류하지 않는다. 그사이 목표를 멈춰도 같다. 사람이나 다른 App이 등록한 것은 그대로 한다")
     fun waitsForGoal() {
-        val now: Timestamp = Timestamp.from(Instant.now())
-        jdbcClient.sql(
-            """
-            insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, requirements, created_at, updated_at, issue_requested_at)
-            values (?, ?, '지시', 'main', 'ACTIVE', 0, 5, 20, 30, ?, '[]', ?, ?, ?)
-            """,
-        ).params("gol_" + "0".repeat(32), project.id.value, viewer.userId.value, now, now, now).update()
+        appendGoal(status = "ACTIVE")
         open(1, author = IssueAuthor("ade[bot]", "NONE"))
         open(2)
+        issueTracker.add(OpenIssue(3, "의존성", IssueAuthor("dependabot[bot]", "NONE"), emptySet(), assignees = emptyList(), Instant.now(), appId = 29110))
 
         collectNewIssues.execute()
-        assertEquals(listOf(2), collected())
+        assertEquals(listOf(3, 2), collected())
+
+        jdbcClient.sql("update goal set status = 'STOPPED', ended_at = utc_timestamp(6)").update()
+        collectNewIssues.execute()
+        assertEquals(listOf(3, 2), collected())
 
         jdbcClient.sql("update goal set issue_number = 1").update()
         collectNewIssues.execute()
-        assertEquals(listOf(2), collected())
+        assertEquals(listOf(3, 2), collected())
     }
 
     @Test
@@ -364,7 +381,8 @@ class TriageNextIssueTest(
 
         pass()
 
-        assertEquals(TriageStatus.SKIPPED, triageOf(1).status)
+        assertEquals(TriageStatus.CLOSED, triageOf(1).status)
+        assertEquals(0, triageOf(1).attempts)
         assertEquals(0, classifier.jobs.size)
         assertEquals(emptyList<String>(), comments.written.toList())
         assertEquals(0, issueTriageRepository.countStartedSince(project.id, Instant.EPOCH))
@@ -373,6 +391,36 @@ class TriageNextIssueTest(
         open(1, createdAt = Instant.now().minusSeconds(10))
         pass()
         assertEquals(TriageStatus.DONE, triageOf(1).status)
+    }
+
+    @Test
+    @DisplayName("한 번 분류를 시도한 이슈는 닫아도 하루 상한에 넣는다")
+    fun countsClosedAfterTrying() {
+        classifier.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "모르겠습니다") }
+        repeat(limits.outsidePerDay + 5) { index ->
+            open(index + 1, author = OUTSIDER)
+            pass()
+            issueTracker.open.clear()
+            makeDue()
+            pass()
+        }
+        assertEquals(limits.outsidePerDay, classifier.jobs.size)
+    }
+
+    @Test
+    @DisplayName("닫혔다가 다시 열려 목표의 이슈가 된 것은 분류하지 않는다")
+    fun leavesReopenedGoal() {
+        open(1)
+        collectNewIssues.execute()
+        issueTracker.open.clear()
+        triageNextIssue.execute()
+        appendGoal(status = "ACTIVE", issueNumber = 1)
+        open(1)
+
+        pass()
+
+        assertEquals(TriageStatus.CLOSED, triageOf(1).status)
+        assertEquals(0, classifier.jobs.size)
     }
 
     @Test
@@ -474,6 +522,17 @@ class TriageNextIssueTest(
     private fun open(
         number: Int, title: String = "이슈 $number", author: IssueAuthor = IssueAuthor("octo", "OWNER"), labels: Set<String> = emptySet(), createdAt: Instant = Instant.now(),
     ) = issueTracker.add(OpenIssue(number, title, author, labels, assignees = emptyList(), createdAt))
+
+    // GitHub에 이슈를 만들라고 한 목표. issueNumber가 null이면 아직 답을 받지 못했다.
+    private fun appendGoal(status: String, issueNumber: Int? = null) {
+        val now: Timestamp = Timestamp.from(Instant.now())
+        jdbcClient.sql(
+            """
+            insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, requirements, created_at, updated_at, issue_requested_at, issue_number)
+            values (?, ?, '지시', 'main', ?, 0, 5, 20, 30, ?, '[]', ?, ?, ?, ?)
+            """,
+        ).params(listOf("gol_" + "0".repeat(32), project.id.value, status, viewer.userId.value, now, now, now, issueNumber)).update()
+    }
 
     // 1분마다 하는 일을 한 번씩 한다.
     private fun pass() {

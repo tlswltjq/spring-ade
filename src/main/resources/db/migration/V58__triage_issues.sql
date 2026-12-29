@@ -24,7 +24,7 @@ create table issue_triage (
     author             varchar(100) not null,
     -- 저장소에 권한이 있는 사람이나 ADE가 등록했다. 외부인의 이슈가 많아도 먼저 분류한다.
     trusted            boolean      not null,
-    --   WAITING -> RUNNING -> DONE, FAILED, SKIPPED(분류하기 전에 닫힘). 나중에 다시 할 수 있으면 RUNNING -> WAITING
+    --   WAITING -> RUNNING -> DONE, FAILED, CLOSED(분류하기 전에 닫힘), SKIPPED(기다리는 사이에 설정을 끔). 나중에 다시 할 수 있으면 RUNNING -> WAITING
     status             varchar(20)  not null,
     -- 모델을 호출한 횟수. 사용 한도나 장애로 하지 못한 것은 세지 않는다.
     attempts           int          not null default 0,
@@ -54,7 +54,7 @@ create table issue_triage (
     constraint pk_issue_triage primary key (id),
     constraint uq_issue_triage_issue unique (project_id, issue_number),
     constraint fk_issue_triage_project foreign key (project_id) references project (id),
-    constraint ck_issue_triage_status check (status in ('WAITING', 'RUNNING', 'DONE', 'FAILED', 'SKIPPED')),
+    constraint ck_issue_triage_status check (status in ('WAITING', 'RUNNING', 'DONE', 'FAILED', 'CLOSED', 'SKIPPED')),
     constraint ck_issue_triage_kind check (kind in ('BUG', 'ENHANCEMENT', 'DOCUMENTATION', 'QUESTION')),
     constraint ck_issue_triage_grade check (grade in ('T1', 'T2', 'T3', 'T4')),
     constraint ck_issue_triage_decision check (decision in ('WORK', 'DUPLICATE', 'ALREADY_DONE', 'OUT_OF_SCOPE', 'QUESTION', 'NEEDS_INFO', 'NEEDS_DECISION')),

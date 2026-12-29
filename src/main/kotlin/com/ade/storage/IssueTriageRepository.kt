@@ -45,24 +45,26 @@ class IssueTriageRepository(
         ).params(TriageId.next().value, projectId.value, repository, issue.number, issue.author.login.take(100), issue.author.trusted, now.toDateTime()).update()
     }
 
-    // 기다리는 것을 분류하지 않기로 한다. 모델을 호출한 적이 없으면 지우고, 있으면 쓴 금액이 적혀 있어 남긴다.
-    fun dropWaiting(projectId: ProjectId, reason: String) {
-        jdbcClient.sql("delete from issue_triage where project_id = ? and status = 'WAITING' and charged_usd is null and estimated_cost_usd is null and attempts = 0").param(projectId.value).update()
-        jdbcClient.sql("update issue_triage set status = 'SKIPPED', failure_reason = ?, next_attempt_at = null where project_id = ? and status = 'WAITING'").params(reason, projectId.value).update()
+    // before보다 먼저 접수해 기다리는 것을 분류하지 않기로 한다. 모델을 호출한 적이 없으면 지우고, 있으면 쓴 금액이 적혀 있어 남긴다.
+    fun dropWaiting(projectId: ProjectId, reason: String, before: Instant) {
+        jdbcClient.sql("delete from issue_triage where project_id = ? and status = 'WAITING' and created_at < ? and charged_usd is null and estimated_cost_usd is null and attempts = 0")
+            .params(projectId.value, before.toDateTime()).update()
+        jdbcClient.sql("update issue_triage set status = 'SKIPPED', failure_reason = ?, next_attempt_at = null where project_id = ? and status = 'WAITING' and created_at < ?")
+            .params(reason, projectId.value, before.toDateTime()).update()
     }
 
-    // 분류하기 전에 닫혀 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다. 닫힌 것만 started_at이 없다(skip).
+    // 분류하기 전에 닫혀 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다.
     fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>) {
         if (numbers.isEmpty()) return
-        jdbcClient.sql("update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null where project_id = :project and issue_number in (:numbers) and status = 'SKIPPED' and started_at is null")
+        jdbcClient.sql("update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null where project_id = :project and issue_number in (:numbers) and status = 'CLOSED'")
             .param("project", projectId.value).param("numbers", numbers).update()
     }
 
-    // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다. 마지막으로 분류한 지 오래된 것부터라, 이슈가 많은 프로젝트가 다른 프로젝트를 막지 않는다.
+    // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다(끄면 since가 null이다). 마지막으로 분류한 지 오래된 것부터라, 이슈가 많은 프로젝트가 다른 프로젝트를 막지 않는다.
     fun findDueProjects(now: Instant): List<ProjectId> = jdbcClient.sql(
         """
         select t.project_id from issue_triage t join project_issue_flow f on f.project_id = t.project_id
-         where t.status = 'WAITING' and (t.next_attempt_at is null or t.next_attempt_at <= ?) and f.mode <> 'OFF'
+         where t.status = 'WAITING' and (t.next_attempt_at is null or t.next_attempt_at <= ?) and t.created_at >= f.since
          group by t.project_id order by (select max(x.started_at) from issue_triage x where x.project_id = t.project_id), min(t.created_at), t.project_id
         """,
     ).param(now.toDateTime()).query { row, _ -> ProjectId(row.getString(1)) }.list()
@@ -72,6 +74,7 @@ class IssueTriageRepository(
     fun findNext(projectId: ProjectId, now: Instant, startedSince: Instant, allowsTrusted: Boolean, allowsOutside: Boolean): IssueTriage? = jdbcClient.sql(
         """
         select * from issue_triage where project_id = :project and status = 'WAITING' and (next_attempt_at is null or next_attempt_at <= :now)
+           and created_at >= (select f.since from project_issue_flow f where f.project_id = :project)
            and (started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
          order by coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
         """,
@@ -95,9 +98,10 @@ class IssueTriageRepository(
     // 분류하지 못했고 다시 하지 않는다.
     fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', failure_reason = :reason", mapOf("reason" to shorten(reason)))
 
-    // 분류할 필요가 없어졌다. 하루 상한에 넣지 않는다.
-    fun skip(id: TriageId, reason: String, now: Instant) =
-        end(id, TriageSpending.NONE, now, "status = 'SKIPPED', failure_reason = :reason, started_at = null", mapOf("reason" to reason))
+    // 모델을 호출하기 전에 이슈가 닫혔다. 호출한 횟수에서 이번 것을 뺀다. 앞에서도 호출한 적이 없으면 하루 상한에도 넣지 않는다.
+    fun close(id: TriageId, reason: String, now: Instant) = end(
+        id, TriageSpending.NONE, now, "status = 'CLOSED', failure_reason = :reason, started_at = if(attempts = 1 and charged_usd is null, null, started_at), attempts = attempts - 1", mapOf("reason" to reason),
+    )
 
     // 나중에 다시 한다. counts가 false면 모델을 호출한 횟수에서 이번 것을 뺀다.
     fun postpone(id: TriageId, reason: String, until: Instant, counts: Boolean, spending: TriageSpending, now: Instant) = end(

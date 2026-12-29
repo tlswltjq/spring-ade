@@ -25,6 +25,7 @@ class IssueCollector(
     private val issueTracker: IssueTracker,
     private val issueTitles: IssueTitles,
     private val projectGate: ProjectGate,
+    private val identity: GitHubAppIdentity,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -50,19 +51,25 @@ class IssueCollector(
             val since: Instant? = if (projectGate.lockReady(repository)) issueFlowRepository.findPolicy(projectId).since else null
             val now: Instant = Instant.now(clock)
             if (since == null) return@execute emptyList()
-            // 분류하기 전에 닫혔다가 다시 열렸다.
-            issueTriageRepository.reviveClosed(projectId, opened.filter { it.number in known && isNew(it, since) }.map { it.number })
+            // 분류하는 사이에 껐다가 다시 켰으면, 그 분류가 실패해 다시 기다리는 것이 있을 수 있다.
+            issueTriageRepository.dropWaiting(projectId, IssueTriage.TURNED_OFF, before = since)
             // 목표와 목표에서 나눈 이슈는 이미 할 일이 정해져 있다.
             val planned: Set<Int> = goalRepository.findCreated(projectId, numbers).keys
-            // 목표가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 bot이 등록한 것은 접수하지 않는다.
-            val isGoalPublishing: Boolean = goalRepository.isPublishing(projectId)
-            val due: List<OpenIssue> = opened.filter { it.number !in known && it.number !in planned && isNew(it, since) && !(isGoalPublishing && it.author.isBot) }
+            val unplanned: List<OpenIssue> = opened.filter { it.number !in planned && isNew(it, since) }
+            // 분류하기 전에 닫혔다가 다시 열렸다.
+            issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number })
+            // 목표가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 ADE가 등록한 것은 접수하지 않는다. 멈춘 목표의 이슈도 GoalCleaner가 찾을 때까지 기다린다.
+            val isGoalPublishing: Boolean = goalRepository.isPublishing(projectId, endedSince = now.minus(GoalCleaner.GIVE_UP_AFTER))
+            val due: List<OpenIssue> = unplanned.filter { it.number !in known && !(isGoalPublishing && isServer(it)) }
             // 먼저 등록한 것부터 접수한다.
             due.sortedBy { it.number }.forEach { issueTriageRepository.appendIfAbsent(projectId, repository.name, it, now) }
             due.map { it.number }
         }.orEmpty()
         if (collected.isNotEmpty()) log.info("새 이슈를 접수했다: repo={}, issues={}", repository.name, collected)
     }
+
+    // 어느 App이 등록했는지 GitHub가 알려 주지 않은 것도 ADE의 것일 수 있다.
+    private fun isServer(issue: OpenIssue): Boolean = issue.author.isBot && (issue.appId == null || issue.appId == identity.id)
 
     private fun isNew(issue: OpenIssue, since: Instant): Boolean = !issue.createdAt.isBefore(since.minus(CLOCK_SKEW))
 

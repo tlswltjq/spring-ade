@@ -50,7 +50,7 @@ class IssueTriage(
     val nextAttemptAt: Instant?,
     // DONE에만 있다.
     val result: TriageResult?,
-    // FAILED와 SKIPPED면 분류하지 못한 이유, 다시 기다리는 WAITING이면 직전에 하지 못한 이유다.
+    // FAILED, CLOSED, SKIPPED면 분류하지 못한 이유, 다시 기다리는 WAITING이면 직전에 하지 못한 이유다.
     val failureReason: String?,
     // GitHub에 라벨을 붙인 때. DONE이나 FAILED인데 null이면 아직 붙이지 않았다.
     val labeledAt: Instant?,
@@ -62,6 +62,10 @@ class IssueTriage(
 ) {
     // 사람이 확인하거나 답해야 진행할 수 있다.
     val needsPerson: Boolean get() = status == TriageStatus.FAILED || result?.decision?.needsPerson == true
+
+    companion object {
+        const val TURNED_OFF = "이슈 자동 처리를 꺼서 분류하지 않았습니다."
+    }
 }
 
 enum class TriageStatus(val label: String) {
@@ -70,7 +74,10 @@ enum class TriageStatus(val label: String) {
     DONE("분류 완료"),
     FAILED("분류 실패"),
 
-    // 분류하기 전에 닫혔다.
+    // 분류하기 전에 닫혔다. 다시 열면 분류한다.
+    CLOSED("분류 안 함"),
+
+    // 기다리는 사이에 이슈 자동 처리를 껐다.
     SKIPPED("분류 안 함"),
 }
 

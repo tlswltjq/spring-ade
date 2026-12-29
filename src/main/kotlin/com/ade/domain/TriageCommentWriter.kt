@@ -19,7 +19,7 @@ class TriageCommentWriter {
 
     // 이유는 ADE의 화면에만 보여 준다. 모델의 API가 보낸 오류에는 공개하면 안 되는 값이 있을 수 있다.
     fun failed(): String =
-        "### 이슈를 분류하지 못했습니다\n\n여러 번 시도했지만 분류하지 못했습니다. 자세한 이유는 ADE의 '이슈 자동 처리' 화면에 있습니다. 더는 자동으로 분류하지 않으니 종류와 등급 라벨을 직접 붙여 주세요."
+        "### 이슈를 분류하지 못했습니다\n\n자세한 이유는 ADE의 '이슈 자동 처리' 화면에 있습니다. 더는 자동으로 분류하지 않으니 종류와 등급 라벨을 직접 붙여 주세요."
 
     private fun nextStep(result: TriageResult): String = when (result.decision) {
         TriageDecision.WORK -> "코드나 문서를 변경해야 하는 이슈로 판단했습니다."

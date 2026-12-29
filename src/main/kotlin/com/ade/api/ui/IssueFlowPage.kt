@@ -136,7 +136,7 @@ class TriageRow(
         private fun noteOf(triage: IssueTriage, times: Times): String? = with(triage) {
             when (status) {
                 TriageStatus.DONE -> result?.reason
-                TriageStatus.FAILED, TriageStatus.SKIPPED -> failureReason
+                TriageStatus.FAILED, TriageStatus.CLOSED, TriageStatus.SKIPPED -> failureReason
                 TriageStatus.WAITING -> failureReason?.let { "${nextAttemptAt?.let { at -> "${times.moment(at).adverb} 다시 시도합니다." } ?: "다시 시도합니다."} 직전에 실패한 이유: $it" }
                 TriageStatus.RUNNING -> null
             }
@@ -144,7 +144,7 @@ class TriageRow(
 
         private val TriageStatus.tone: String
             get() = when (this) {
-                TriageStatus.WAITING, TriageStatus.SKIPPED -> "plain"
+                TriageStatus.WAITING, TriageStatus.CLOSED, TriageStatus.SKIPPED -> "plain"
                 TriageStatus.RUNNING -> "running"
                 TriageStatus.DONE -> "good"
                 TriageStatus.FAILED -> "critical"

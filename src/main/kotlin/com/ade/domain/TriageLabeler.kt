@@ -33,7 +33,7 @@ class TriageLabeler(
 
     private fun label(triage: IssueTriage) {
         try {
-            // 막힌 프로젝트면 권한을 되찾을 때까지 둔다.
+            // 막힌 프로젝트면 권한을 되찾을 때까지 두되, 하루가 지나면 그만둔다(labelPending).
             if (!projectGate.isWritable(triage.repository)) return
             // 그사이 닫혔으면 붙이지 않는다.
             issueTracker.find(triage.repository, triage.issueNumber)?.let { issue ->

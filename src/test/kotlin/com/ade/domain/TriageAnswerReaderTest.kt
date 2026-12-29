@@ -63,14 +63,14 @@ class TriageAnswerReaderTest {
         strings = [
             "&#64;octocat", "&commat;octocat", "&#x40;org/team", "&#@64;octocat", "＠octocat",
             "https:@//evil.example/x", "ww@w.evil.example/x", "_https://evil.example/x", "1https://evil.example/x", "ht@tps://evil.example/x", "htt\\u200bps://evil.example/x", "mail@to:a",
-            "torvalds/linux#1",
+            "torvalds/linux#1", "C#12", "\\ud83d",
         ],
     )
-    @DisplayName("글자를 끼우거나 바꿔 적은 멘션과 링크도 뺀다. 다른 저장소의 이슈로 이어지지 않게 한다")
+    @DisplayName("글자를 끼우거나 바꿔 적은 멘션과 링크도 뺀다. 다른 저장소의 이슈로도, 이 저장소의 엉뚱한 이슈로도 이어지지 않게 한다")
     fun cleansDisguised(text: String) {
         val reason: String = reader.read(answer(reason = "확인 $text 부탁"), emptySet()).reason
 
-        assertFalse(Regex("[@＠]|&#?\\w+;|://|www\\.|mailto:|\\w#\\d").containsMatchIn(reason), reason)
+        assertFalse(Regex("[@＠]|&#?\\w+;|://|www\\.|mailto:|#\\d|\\p{Cs}").containsMatchIn(reason), reason)
         assertTrue(reason.startsWith("확인 ") && reason.endsWith(" 부탁"), reason)
     }
 

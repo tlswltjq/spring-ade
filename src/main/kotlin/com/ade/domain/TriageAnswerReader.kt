@@ -31,9 +31,9 @@ class TriageAnswerReader(
     private fun clean(reason: String): String = reason.take(MAX_REASON_LENGTH * 4).visibleText()
         .replace(REMOVED, "")
         .replace(CONTROLS, " ")
-        .replace(ENTITY, "& ")
+        .replace(ENTITY, "& $1 ")
         .replace(LINK, "(링크 생략)")
-        .replace(OTHER_REPOSITORY, " #")
+        .replace(OTHER_REPOSITORY, "# ")
         .replace(MARKUP, " ")
         .replace(SPACES, " ")
         .trim()
@@ -44,15 +44,15 @@ class TriageAnswerReader(
     companion object {
         const val MAX_REASON_LENGTH = 500
 
-        // 멘션의 표시와, 화면에 보이지 않아 글자 사이에 끼울 수 있는 글자.
-        private val REMOVED = Regex("[@＠\\p{Cf}\\p{Co}]")
+        // 멘션의 표시, 화면에 보이지 않아 글자 사이에 끼울 수 있는 글자, 반쪽만 남은 이모지.
+        private val REMOVED = Regex("[@＠\\p{Cf}\\p{Co}\\p{Cs}]")
         private val CONTROLS = Regex("\\p{Cc}")
 
-        // HTML entity. GitHub는 &#64;를 @로 보여 준다.
-        private val ENTITY = Regex("&(?=#?\\w+;)")
+        // HTML entity. GitHub는 &#64;를 @로 보여 준다. &만 띄우면 이 저장소의 이슈 #64로 연결된다.
+        private val ENTITY = Regex("&(#?)(?=\\w+;)")
         private val LINK = Regex("""(?i)[a-z0-9+.-]*://\S*|www\.\S*|mailto:\S*""")
 
-        // 다른 저장소의 이슈를 적으면 GitHub가 그 이슈에도 알린다.
+        // 다른 저장소의 이슈를 적으면 GitHub가 그 이슈에도 알린다. 앞을 띄우면 이 저장소의 이슈로 연결되므로 뒤를 띄운다.
         private val OTHER_REPOSITORY = Regex("(?<=[\\w.-])#(?=\\d)")
 
         // Markdown과 HTML의 표시. 이유는 글로만 보여 준다. 밑줄과 `는 코드의 이름에 쓰여 남긴다.

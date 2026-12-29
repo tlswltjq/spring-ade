@@ -39,7 +39,7 @@ class TriageFinisher(
                 issueTriageRepository.fail(id, outcome.reason, outcome.spending, now)
                 comment(claimed.triage, triageCommentWriter.failed(), now)
             }
-            is TriageOutcome.Dropped -> issueTriageRepository.skip(id, outcome.reason, now)
+            is TriageOutcome.Dropped -> issueTriageRepository.close(id, outcome.reason, now)
             is TriageOutcome.Retry -> issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = true, outcome.spending, now)
             is TriageOutcome.Postponed -> {
                 issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = false, outcome.spending, now)
@@ -53,14 +53,14 @@ class TriageFinisher(
         replyRepository.appendIfAbsent(Reply.once("triage:${triage.id.value}", triage.repository, triage.issueNumber, body, now))
 
     // 서버가 끝을 저장하지 못한 채 멈춘 것을 다시 기다리게 한다. 새로 시작하기 전에, 분류하는 thread만 부른다.
-    // 여러 번 되풀이한 것은 분류할 때마다 같은 문제가 생기는 이슈로 보고 사람에게 알린다.
+    // 멈춘 것도 한 번 시도한 것으로 센다. 분류할 때마다 서버를 멈추게 하는 이슈일 수 있어, 정한 횟수에 닿으면 사람에게 알린다.
     fun releaseInterrupted() = transactionTemplate.executeWithoutResult {
         val now: Instant = Instant.now(clock)
         issueTriageRepository.findRunning().forEach { triage ->
             if (triage.attempts < IssueTriager.MAX_ATTEMPTS) {
                 issueTriageRepository.release(triage.id, "분류하는 중에 서버가 멈췄습니다. 다시 분류합니다.", now.plus(RETRY_WAIT), now)
             } else {
-                issueTriageRepository.giveUp(triage.id, "분류하는 중에 서버가 여러 번 멈췄습니다.", now)
+                issueTriageRepository.giveUp(triage.id, "${IssueTriager.MAX_ATTEMPTS}번 시도했지만 끝내지 못했습니다. 마지막에는 분류하는 중에 서버가 멈췄습니다.", now)
                 comment(triage, triageCommentWriter.failed(), now)
             }
         }
