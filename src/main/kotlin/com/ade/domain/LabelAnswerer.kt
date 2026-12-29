@@ -44,25 +44,29 @@ class LabelAnswerer(
         val refusals: MutableList<String> = forbidden.map { "`${removal.login}` 계정은 ${it.id.label}에 답변할 수 없습니다. ${if (isOfGoal(it)) "목표의 질문에는 ADE의 운영자만 답변할 수 있습니다." else "이 저장소의 쓰기 권한이 필요합니다."}" }.toMutableList()
         // 댓글을 읽은 뒤에 찾는다. 먼저 찾으면 그사이에 끝난 질문의 답을 이 질문의 답으로 읽을 수 있다.
         val former: List<Inquiry> = inquiryRepository.findAll(repository, number).filter { !it.isOpen }
-        val readings: Map<Inquiry, WrittenAnswer> = allowed.associateWith { question ->
-            val written: List<WrittenComment> = comments.filter { asked.getValue(question.id).isBefore(it) && writers.mayAnswer(question, it.remark.author.login, it.remark.author.id) }
-            val fresh: List<WrittenComment> = written.filter { readUntil == null || it.changedAt.isAfter(readUntil) }
-            if (fresh.isEmpty() && written.isNotEmpty()) WrittenAnswer.Unusable("${question.id.label}에 새로 작성한 댓글이 없습니다. 이전 댓글은 답변으로 처리하지 못했으므로 답변 전체를 댓글로 새로 작성해 주세요.")
-            else WrittenAnswer.of(question, allowed, fresh.map { it.remark }, decider = removal.login, former)
+        // 고친 댓글은 고친 때에 쓴 것으로 본다.
+        val written: Map<Inquiry, List<WrittenComment>> = allowed.associateWith { question ->
+            comments.filter { asked.getValue(question.id).isBefore(it) && writers.mayAnswer(question, it.remark.author.login, it.remark.author.id) }.sortedBy { it.changedAt }
         }
-        val isSilent: Boolean = readings.isNotEmpty() && readings.values.all { it is WrittenAnswer.None }
+        val readings: Map<Inquiry, WrittenAnswer> = written.mapValues { (question, all) ->
+            val (stale: List<WrittenComment>, fresh: List<WrittenComment>) = all.partition { readUntil != null && !it.changedAt.isAfter(readUntil) }
+            val reading: WrittenAnswer = WrittenAnswer.of(question, allowed, fresh.ifEmpty { stale }.map { it.remark }, decider = removal.login, former)
+            if (fresh.isEmpty() && reading !is WrittenAnswer.None) WrittenAnswer.Unusable("${question.id.label}에 새로 작성한 댓글이 없습니다. 라벨을 다시 붙이기 전에 쓴 댓글은 다시 읽지 않으므로 답변 전체를 댓글로 새로 작성해 주세요.") else reading
+        }
+        // 새로 쓴 댓글이 하나라도 있으면 답을 적으려던 것이다. 다른 질문에만 답했으면, 남은 질문이 있다고 먼저 알린다.
+        val isSilent: Boolean = readings.isNotEmpty() && readings.values.all { it is WrittenAnswer.None } && written.values.flatten().none { readUntil == null || it.changedAt.isAfter(readUntil) }
         // 라벨부터 떼고 댓글을 쓰는 사람도 있다.
         if (isSilent && Instant.now(clock).isBefore(removal.at.plus(GRACE))) return LabelAnswer.Pending
         readings.forEach { (question, reading) ->
             val refusal: String? = when (reading) {
-                is WrittenAnswer.Given -> submit(repository, question, reading.choice, reading.by, reading.url)
+                is WrittenAnswer.Given -> submit(repository, question, reading.choice, reading.by, reading.url, note = "${question.id.label}에 대한 답변을 확인했습니다. ${WrittenAnswer.SKIPPED} 답변에 포함하지 않았습니다.".takeIf { reading.skips })
                 is WrittenAnswer.Unusable -> reading.reason
                 WrittenAnswer.None -> if (isSilent) followRecommendation(repository, question, removal) else "${question.id.label}에는 아직 답변이 없습니다."
             }
             refusal?.let { refusals += it }
         }
         if (refusals.isEmpty()) return LabelAnswer.Accepted
-        return LabelAnswer.Refused(refusals.joinToString("\n\n"), readUntil = if (readings.values.any { it is WrittenAnswer.Unusable }) comments.maxOfOrNull { it.changedAt } else readUntil)
+        return LabelAnswer.Refused(refusals.joinToString("\n\n"), readUntil = (written.values.flatten().map { it.changedAt } + listOfNotNull(readUntil)).maxOrNull())
     }
 
     // 서버가 단 것은 뺀다. 질문의 댓글은 어디에 있는지 알아야 해서 남긴다. PR이면 review를 제출하며 쓴 글과 줄에 단 댓글도 읽는다.
@@ -137,9 +141,9 @@ class LabelAnswerer(
 
     // 질문한 때. earlier는 질문의 댓글과 그보다 앞에 있는 댓글이다.
     private class Asked(private val id: InquiryId, val at: Instant, private val earlier: Set<String>) {
-        // 질문보다 먼저 쓴 댓글이라도, 질문의 번호를 적었으면 나중에 고쳐 답한 것이다.
+        // 질문보다 먼저 쓴 댓글이라도, 질문한 뒤에 고쳐 질문의 번호를 적었으면 답한 것이다.
         fun isBefore(comment: WrittenComment): Boolean = !comment.isOfServer &&
-            ((!comment.remark.writtenAt.isBefore(at) && comment.remark.key !in earlier) || comment.remark.text.lineSequence().any { InquiryRemark.splitLabel(it)?.first == id.value })
+            ((!comment.remark.writtenAt.isBefore(at) && comment.remark.key !in earlier) || (!comment.changedAt.isBefore(at) && comment.remark.text.lineSequence().any { InquiryRemark.splitLabel(it)?.first == id.value }))
     }
 
     companion object {
