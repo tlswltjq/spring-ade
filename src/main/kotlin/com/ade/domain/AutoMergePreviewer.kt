@@ -144,14 +144,15 @@ class AutoMergePreviewer(
         }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val files: List<ChangedFile> by lazy { judge.findFiles(candidate) }
-        val review: TaskFix? = judge.findReview(candidate, fixes) { files }
+        val manual: MergeObstacle? by lazy { judge.findManual(candidate, fixes) { files } }
+        val review: TaskFix? = judge.findReview(candidate, fixes) { manual }
         judge.findReviewProblem(candidate, review, fixes) { files }?.let { return outlookOf(it) }
-        val manual: MergeObstacle? = judge.findManual(candidate, fixes) { files }
-        if (manual is MergeObstacle.Wait) return outlookOf(manual)
+        manual?.let { if (it is MergeObstacle.Wait) return outlookOf(it) }
+        if (review == null) AutoMergeRules(candidate.policy).findUnreadable(files)?.let { return Outlook(MergeOutlook.HELD, it) }
         manual?.reason?.let { return Outlook(MergeOutlook.HELD, if (review == null) "리뷰한 뒤 승인을 요청합니다. $it" else it) }
         if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.")
         val doubt: String? = judge.findDoubt(candidate, fixes, files)
-        val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true) { files }
+        val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true) { manual }
         judge.findReviewProblem(candidate, deepReview, fixes) { files }?.let { return outlookOf(it) }
         val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
         val base: BaseComparison = judge.compareToBase(candidate)

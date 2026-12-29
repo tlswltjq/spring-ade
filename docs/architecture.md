@@ -159,11 +159,13 @@ PR을 어디까지 맡을지는 `ReviewMode` 하나(`project_auto_merge.mode`)�
 
 | `ReviewMode` | ADE가 연 PR | 외부 PR |
 | --- | --- | --- |
-| `OFF`(기본값) | 리뷰하지 않는다 | 작업을 붙이지 않는다 |
+| `OFF`(기본값) | 리뷰하지 않는다. 대기 중이던 리뷰와 지적 고치기는 취소한다(`PullRequestTracker.dropNeedless`, 이미 시작했으면 `FixGuard`) | 작업을 붙이지 않는다. 대기 중이던 리뷰는 같이 취소한다 |
 | `REVIEW` | 리뷰하고, 지적한 것을 한 번 고치고, 판정과 함께 사람에게 넘긴다 | 리뷰하고 판정을 댓글로 단다 |
 | `MERGE` | 규칙과 범위에 맞으면 병합하고, 아니면 사람에게 넘긴다 | 맞으면 병합하고, 아니면 최종 결정권자에게 묻는다 |
 
-사람이 병합할 PR도 리뷰를 마친 뒤에 넘긴다. 판정만 하는 프로젝트의 PR, 보호 경로의 파일을 바꾼 PR, 사람이 손댄 PR, CI가 없거나 GitHub가 병합을 막는 PR이다(`AutoMergeJudge.findManual`). 병합할 PR이 아니므로 차례를 기다리거나 기준 branch를 합치지 않는다. 그래서 여러 PR을 함께 리뷰할 수 있고, 합치느라 CI와 리뷰를 되풀이하지 않는다.
+사람이 병합할 PR도 리뷰를 마친 뒤에 넘긴다. 판정만 하는 프로젝트의 PR, 보호 경로의 파일을 바꾼 PR, 사람이 손댄 PR, CI가 없거나 GitHub가 병합을 막는 PR이다(`AutoMergeJudge.findManual`). 병합할 PR이 아니므로 차례를 기다리거나 기준 branch를 합치지 않는다. 그래서 여러 PR을 함께 리뷰할 수 있고, 합치느라 CI와 리뷰를 되풀이하지 않는다. 리뷰하고 넘긴 PR은 충돌을 풀 때도 차례를 차지하지 않는다(`ConflictFixStarter`). 통과한 뒤에 `/ade`로 물으면 스스로 병합할 PR만 그 말을 보고 다시 리뷰한다. 사람이 병합할 PR은 다시 리뷰해도 결과가 같다.
+
+설정 화면은 자기가 본 `version`(`seen`)을 함께 보낸다. 그사이 바뀌었으면 지금보다 더 맡기는 저장은 거절하고, 덜 맡기는 저장은 받는다(`AutoMergeWriter.chooseMode`). 서버가 멈춘 병합을 옛 화면이 다시 켜지 않고, 멈추는 것은 언제나 되게 하려는 것이다.
 
 병합해도 되는지는 `AutoMergeJudge`가 읽기만 하며 본다. "판정하고 병합"으로 바꾸기 전의 미리보기(`AutoMergePreviewer`)도 이것을 같은 차례로 부르고, 합치거나 리뷰하거나 병합할 자리에서 멈춘다. 병합을 막는 조건은 `AutoMergeJudge`에만 더한다. 그래야 미리 본 것과 바꾼 뒤가 어긋나지 않는다. 미리보기는 아래의 3을 보지 않는다. 차례를 기다리는 것일 뿐이다. 한 번에 10개까지, 읽은 지 오래된 것부터 GitHub에서 읽는다. 결과는 memory에 두고, 이번에 읽지 못한 PR에만 5분까지 쓴다.
 
@@ -171,7 +173,7 @@ PR을 어디까지 맡을지는 `ReviewMode` 하나(`project_auto_merge.mode`)�
 | --- | --- | --- |
 | 1 | 초안, 기준 branch, 충돌, CI, 목표의 상태(`findUnready`) | 리뷰하지 않고 넘기거나 기다린다 |
 | 2 | 사람이 병합할 PR인지(`findManual`). 판정만 하는 PR, CI가 없는 PR, 저장소의 보호 규칙, 사람만 풀 수 있는 파일의 규칙(`AutoMergeRules.findBlocker`), 사람의 commit과 의견, 자동 병합 범위를 벗어난 파일 | 3, 4, 5, 8을 하지 않는다. 6과 7의 리뷰를 마치면 판정과 이유를 적어 넘긴다 |
-| 3 | 이 프로젝트에서 먼저 병합하려는 PR(`ACTIVE`)이 있는지 | 기다린다 |
+| 3 | 이 프로젝트에서 먼저 병합하려는 PR(`ACTIVE`)이 있는지 | 기다린다. 기다리는 동안 PR과 규칙이 그대로면 2의 파일과 댓글을 다시 읽지 않는다 |
 | 4 | 기준 branch보다 뒤처졌는지 | GitHub에 합치게 하고 새 commit의 CI를 기다린다. 10분이 지나도 합쳐지지 않으면 넘긴다 |
 | 5 | 기준 branch의 CI | 끝나거나 고쳐질 때까지 기다린다 |
 | 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 고칠 것만 있으면(`RETURNED`) `FixCause.Findings`로 한 번 고친다. 고치면 commit이 바뀌므로 4보다 먼저 시작한다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 통과했어도 등급이 T3이나 T4거나 자동 병합 범위를 벗어났으면 넘긴다([아래](#등급과-심층-리뷰)) |
@@ -197,7 +199,7 @@ PR을 어디까지 맡을지는 `ReviewMode` 하나(`project_auto_merge.mode`)�
 
 - 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 다섯이다. agent를 띄우기 전에 검증하고(아래), 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
 - 리뷰어에게는 테스트를 실행할 권한을 주지 않는다. PR의 코드가 리뷰어와 같은 container에서 같은 사용자로 돌면, 리뷰어의 process나 읽을 파일을 바꿔 답을 지어낼 수 있다. 대신 `ReviewVerifier`가 리뷰할 commit을 검증 container에서 실행해 출력까지 prompt에 넣고, 작업 공간을 새로 만든 뒤 리뷰어를 띄운다. 바뀐 파일만 치우면 git이 알려 주지 않는 것(폴더 안의 `.git` 등)이 남아, 거기 적힌 명령이 리뷰어의 container에서 돌 수 있다. 실패하면 리뷰어를 띄우지 않는다. push하기 전에 통과한 것도 다시 한다. push한 commit에는 그 검증이 바꾼 파일까지 들어 있다. 검증하는 동안 리뷰어가 쓸 자원의 자리는 쥐고 있다.
-- 끝내지 못한 리뷰(`TaskFix.isReviewUnfinished`)는 한 번만 더 한다(`AutoMergeJudge.findReview`). 마지막으로 PR의 코드를 고친 뒤(`afterLastChange`)의 것을 리뷰어마다 센다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 새로 세면 거듭 실패하던 PR이 한 번 통과했을 때 병합된다. 같은 까닭으로 사이에 통과한 리뷰가 있어도 새로 세지 않는다. 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있다. 기다리는 동안 차례는 다른 PR에 내준다. 금액의 상한, 설정, 막힌 프로젝트, 거듭 끊긴 실행이면 다시 하지 않는다. 이것은 `TaskMover`가 정해 `report`의 처음에 적는다. 다시 할 수 있다는 표시(`FixResult.REVIEW_REPEATABLE`)가 있는 것만 다시 하므로, 표시가 없는 옛 기록은 사람에게 넘긴 채로 둔다. 앞의 리뷰가 검증에서 실패했으면 이번에 통과했어도 그 기록을 리뷰어에게 넘긴다. PR이 가끔 실패하는 코드를 만들었을 수 있다. 리뷰어가 넘기거나 지적한 것은 그 commit의 것이면 언제 것이든 그대로 친다. 고친 뒤에 사람이 앞의 commit으로 되돌려도 다시 묻지 않는다. 통과시킨 것은 그 뒤에 코드를 고치거나, 다른 리뷰가 넘기거나 지적하거나, 사람이 댓글로 시킨 적이 없을 때만 친다. commit이 바뀌거나 사람이 리뷰할 에이전트를 바꾸면 새로 리뷰하되, 앞에서 넘긴 이유와 실패한 검증을 그 뒤에 무엇이 바뀌었는지와 함께 리뷰어에게 넘긴다(`MergeReviewPromptWriter.writeEarlier`). `/ade`로 시켜 고친 뒤에도 넘긴다. 충돌만 풀게 했을 수 있다.
+- 끝내지 못한 리뷰(`TaskFix.isReviewUnfinished`)는 한 번만 더 한다(`AutoMergeJudge.findReview`). 마지막으로 PR의 코드를 고친 뒤(`afterLastChange`)의 것을 리뷰어마다 센다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 새로 세면 거듭 실패하던 PR이 한 번 통과했을 때 병합된다. 같은 까닭으로 사이에 통과한 리뷰가 있어도 새로 세지 않는다. 사람이 commit을 더한 PR은 사람이 병합하므로 commit마다 센다. 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있다. 기다리는 동안 차례는 다른 PR에 내준다. 금액의 상한, 설정, 막힌 프로젝트, 거듭 끊긴 실행이면 다시 하지 않는다. 이것은 `TaskMover`가 정해 `report`의 처음에 적는다. 다시 할 수 있다는 표시(`FixResult.REVIEW_REPEATABLE`)가 있는 것만 다시 하므로, 표시가 없는 옛 기록은 사람에게 넘긴 채로 둔다. 앞의 리뷰가 검증에서 실패했으면 이번에 통과했어도 그 기록을 리뷰어에게 넘긴다. PR이 가끔 실패하는 코드를 만들었을 수 있다. 리뷰어가 넘기거나 지적한 것은 그 commit의 것이면 언제 것이든 그대로 친다. 고친 뒤에 사람이 앞의 commit으로 되돌려도 다시 묻지 않는다. 통과시킨 것은 그 뒤에 코드를 고치거나, 다른 리뷰가 넘기거나 지적하거나, 사람이 댓글로 시킨 적이 없을 때만 친다. commit이 바뀌거나 사람이 리뷰할 에이전트를 바꾸면 새로 리뷰하되, 앞에서 넘긴 이유와 실패한 검증을 그 뒤에 무엇이 바뀌었는지와 함께 리뷰어에게 넘긴다(`MergeReviewPromptWriter.writeEarlier`). `/ade`로 시켜 고친 뒤에도 넘긴다. 충돌만 풀게 했을 수 있다.
 - PR의 CI는 그 commit에서 workflow와 event마다 마지막 실행을 본다(`CiRuns.readStatus`). 마지막 것이 건너뛰었으면 앞에서 정말 돈 것을 본다. 실행이 100개를 넘으면 다음 쪽까지 읽는다. push와 pull_request에 모두 도는 workflow가 앞의 실행을 취소하게 해 두었으면(`concurrency`), 같은 workflow의 뒤의 실행이 취소된 것을 대신한다. 이 둘이 아닌 event(손으로 돌린 것 등)는 대신하지 않는다. 뒤의 것도 취소됐거나 건너뛰었으면 넘긴다. 대신한 취소가 남아 있으면 GitHub가 `mergeable_state`를 `unstable`로 답할 수 있다. 이것을 통과로 보지는 않고, 30분 뒤에 할 일과 함께 넘긴다(`CiRuns.hasReplacedRun`). ADE는 CI를 다시 돌리지 않는다. App에 Actions를 쓸 권한이 없다. 사람이 GitHub에서 다시 돌려 통과하면 10분 안에 이어서 본다.
 - 리뷰어가 쓸 도구는 `ReadOnlyAgentRegistrar.TOOLS`다. Claude Code는 읽기만 하는 git 명령을 스스로 허용하지만 container에서는 `.git`이 작업 공간 밖을 가리켜 그러지 않으므로, 쓸 것을 모두 적는다. 더하면 서버를 켤 때 이미 만든 에이전트에도 준다(`addMissingTools`). 사람이 도구를 고친 것은 빼고 준다.
 - 통과한 것은 답의 마지막 줄이 정해 둔 글 그대로일 때뿐이다(`MergeVerdict`). 리뷰와 CI는 지금의 마지막 commit에서 한 것만 친다. 병합을 시킬 때도 그 commit을 함께 보내, 그사이 바뀌었으면 GitHub가 거절한다.

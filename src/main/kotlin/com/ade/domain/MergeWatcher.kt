@@ -174,7 +174,7 @@ class MergeWatcher(
     companion object {
         private const val BATCH = 50
         private const val BROKEN = "병합 후 기준 브랜치의 CI가 실패했습니다."
-        private const val HALTED = "$BROKEN 지금은 PR을 판정만 합니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요."
+        private const val HALTED = "$BROKEN 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요."
         private const val REVERTS = " 롤백 PR: "
         private val RETRY_DELAY: Duration = Duration.ofMinutes(10)
         private val RETRY_LIMIT: Duration = Duration.ofDays(1)

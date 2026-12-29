@@ -14,13 +14,13 @@ class FindingsReporter(
     private val pullRequestWriter: PullRequestWriter,
     private val clock: Clock,
 ) {
-    // 스스로 병합하지 않고 넘기는 댓글.
-    fun hold(task: Task, number: Int, obstacle: MergeObstacle.Hold) {
+    // 스스로 병합하지 않고 넘기는 댓글. mode는 이 PR을 어디까지 맡는지다.
+    fun hold(task: Task, number: Int, obstacle: MergeObstacle.Hold, mode: ReviewMode) {
         val findings: TaskFix? = taskFixReader.findAll(task.id).findOpenFindings()
         when {
-            findings == null || findings.number != obstacle.review?.number -> append(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.review))
-            isTold(findings) -> replyRepository.append(Reply.of(task.repository, number, "${pullRequestWriter.mergeHeld(obstacle.reason, findings, report = null)} 지적 내용은 이전 댓글에서 확인할 수 있습니다.", Instant.now(clock)))
-            else -> replyRepository.append(create(task, number, pullRequestWriter.mergeHeld(obstacle.reason, findings), findings))
+            findings == null || findings.number != obstacle.review?.number -> append(task, number, pullRequestWriter.mergeHeld(obstacle.reason, obstacle.review, mode))
+            isTold(findings) -> replyRepository.append(Reply.of(task.repository, number, "${pullRequestWriter.mergeHeld(obstacle.reason, findings, mode, report = null)} 지적 내용은 이전 댓글에서 확인할 수 있습니다.", Instant.now(clock)))
+            else -> replyRepository.append(create(task, number, pullRequestWriter.mergeHeld(obstacle.reason, findings, mode), findings))
         }
     }
 

@@ -34,6 +34,7 @@ class AutoMergeWriter(
     // PR을 어디까지 맡을지 정한다. 화면을 연 뒤에 규칙이 바뀌었어도 저장하고, 나머지 규칙은 그대로 둔다. 맡기로 했는데 리뷰할 에이전트가 없으면 만들어 채운다.
     // decisionMaker는 최종 결정권자의 GitHub 이름이다. null이면 그대로 두고, 비어 있으면 기본(DecisionMakers)으로 되돌린다. 저장소에 권한이 있는 사람인지는 답할 때 본다.
     // seen은 그 화면의 version이다. 서버가 멈춘 이유를 보고 정했으면 그 이유를 지운다. 그사이 바뀌었으면 새로 멈춘 이유일 수 있어 남긴다. 병합까지 다시 맡겼으면 지운다.
+    // 그사이 바뀌었으면 지금보다 더 맡기지는 않고 ProjectChangedException이다. 결정권자만 고치려던 오래된 화면이, 서버가 멈췄거나 다른 사람이 끈 것을 되돌리지 않게 한다. 덜 맡기는 것은 언제나 저장한다.
     fun chooseMode(viewer: Viewer, project: Project, mode: ReviewMode, decisionMaker: String? = null, seen: Int? = null): AutoMergePolicy {
         val named: String? = decisionMaker?.trim()?.removePrefix("@")
         if (!named.isNullOrEmpty() && !GITHUB_LOGIN.matches(named)) reject("최종 결정권자에는 GitHub 이름 하나를 적습니다.")
@@ -41,6 +42,7 @@ class AutoMergeWriter(
         // 맡는 범위가 그대로면 에이전트를 다시 고르지 않는다. 에이전트를 모두 지운 뒤에도 멈춘 이유를 지우거나 결정권자를 바꿀 수 있어야 한다.
         val reviewer: String? = if (mode == ReviewMode.OFF || mode == known.mode) known.reviewer else mergeReviewerChooser.choose(project, known).reviewer
         return save(viewer, project, "REVIEW_MODE") { current ->
+            if (seen != null && seen != current.version && mode > current.mode) throw ProjectChangedException()
             current.copy(
                 mode = mode, reviewer = current.reviewer ?: reviewer, decisionMaker = if (named == null) current.decisionMaker else named.ifEmpty { null },
                 haltedReason = current.haltedReason.takeUnless { mode == ReviewMode.MERGE || current.version == seen },
@@ -55,7 +57,8 @@ class AutoMergeWriter(
             val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
             val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
             val next: AutoMergePolicy = change(current)
-            if (next.mode != ReviewMode.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
+            // 멈춘 이유를 지우는 것처럼 맡기는 범위가 그대로인 것은 보관한 뒤에도 저장한다.
+            if (next.mode > current.mode && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
             val saved: AutoMergePolicy = next.copy(version = current.version + 1)
             val now: Instant = Instant.now(clock)
             autoMergeRepository.savePolicy(project.id, saved, now)

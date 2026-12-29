@@ -673,7 +673,7 @@ class MergeOutsidePullRequestTest(
 
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertEquals(ReviewMode.REVIEW, policy.mode)
-        assertTrue("지금은 PR을 판정만 합니다." in policy.haltedReason.orEmpty(), policy.haltedReason)
+        assertTrue("'판정하고 병합'을 다시 선택해 주세요." in policy.haltedReason.orEmpty(), policy.haltedReason)
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
         assertFalse("병합 승인자" in pullRequests.bodies.single(), pullRequests.bodies.single())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
@@ -1020,6 +1020,40 @@ class MergeOutsidePullRequestTest(
         track()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         assertEquals("RETURNED 프로젝트의 기준 브랜치(`main`)를 대상으로 하는 PR만 리뷰합니다. 이 PR의 대상 브랜치는 `release`입니다.", state(task))
+    }
+
+    @Test
+    @DisplayName("병합 승인을 받은 뒤 판정만 하도록 바꿨다가 다시 자동 병합을 켜도 이전 승인으로 병합하지 않는다")
+    fun ignoresApprovalBeforeModeChange() {
+        hold()
+        val project: Project = turnOn()
+        val task: TaskId = open(12)
+        track()
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        // 답을 보고 병합하기 전에 사람이 병합을 멈췄다.
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(2)
+        assertEquals(emptyList<String>(), pullRequests.merged, "멈추기 전에 받은 승인으로 병합했다")
+    }
+
+    @Test
+    @DisplayName("리뷰를 껐다 켜도 외부 PR에 같은 판정을 다시 댓글로 달거나 다시 리뷰하지 않는다")
+    fun doesNotRepeatVerdictAfterModeChange() {
+        val project: Project = turnOn(ReviewMode.REVIEW)
+        open(12)
+        track(2)
+        val before: Int = comments.written.size
+        repeat(3) {
+            listOf(ReviewMode.OFF, ReviewMode.REVIEW).forEach { mode ->
+                chooseReviewMode.execute(viewer, project.id, mode)
+                track(2)
+            }
+        }
+        assertEquals(before, comments.written.size)
+        assertEquals(1, agentRunner.ran.size)
     }
 
     // 병합한 commit과 기준 branch의 CI가 실패하게 한다. 병합하기 전에 부르면 고쳐질 때까지 기다린다.

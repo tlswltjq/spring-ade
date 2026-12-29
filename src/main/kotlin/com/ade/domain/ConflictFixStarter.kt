@@ -43,13 +43,15 @@ class ConflictFixStarter(
         }
         // 기준 branch가 막 바뀌어 GitHub가 다시 계산하고 있다. 사람에게 넘기지 않고 다음에 본다.
         if (now.conflicted == null) return true
-        // 병합할 PR끼리만 차례를 지킨다.
-        if (mode == ReviewMode.MERGE && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
+        // 병합할 PR끼리만 차례를 지킨다. 리뷰하고도 사람에게 넘긴 PR은 충돌을 풀어도 사람이 병합한다. CI가 멈춰 리뷰하지 못하고 넘긴 것은 새 commit에서 병합할 수 있다.
+        val held: AutoMergeState? = autoMergeRepository.find(task.id)?.takeIf { it.status == AutoMergeStatus.HELD && it.reason != AutoMergeState.CONFLICTED }
+        val takesTurn: Boolean = mode == ReviewMode.MERGE && (held == null || fixes.none { it.cause is FixCause.MergeReview && it.result != FixResult.DROPPED && it.headCommit == held.headCommit })
+        if (takesTurn && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
             save(task, now, policy, AutoMergeStatus.WAITING, AutoMergeState.CONFLICT_WAITING)
             return true
         }
         val started: Boolean = fixStarter.start(task, now.headCommit, FixCause.Conflict)
-        if (started && mode != ReviewMode.OFF) save(task, now, policy, if (mode == ReviewMode.MERGE) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, "기준 브랜치와의 충돌을 해결하고 있습니다.")
+        if (started && mode != ReviewMode.OFF) save(task, now, policy, if (takesTurn) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, "기준 브랜치와의 충돌을 해결하고 있습니다.")
         return started
     }
 

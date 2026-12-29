@@ -760,7 +760,7 @@ class FixDetail(
                 FixResult.ESCALATED -> "통과, 변경 등급이 높아 확인 필요"
                 FixResult.RETURNED -> "수정 필요"
                 FixResult.HELD -> "확인 필요"
-                FixResult.DROPPED -> "중단됨: PR이 종료되거나 새 커밋이 추가됐거나, ${if (task.kind == TaskKind.REVIEW) "PR을 리뷰하지 않도록 설정이 변경됐거나, " else ""}백업에서 복구됨"
+                FixResult.DROPPED -> "중단됨: PR이 종료되거나 새 커밋이 추가됐거나, ${if (fix.cause is FixCause.MergeReview || fix.cause is FixCause.Findings) "PR을 리뷰하지 않도록 설정이 변경됐거나, " else ""}백업에서 복구됨"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "미완료"

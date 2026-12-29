@@ -1023,6 +1023,327 @@ class AutoMergeTest(
         assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
+    @Test
+    @DisplayName("서버가 자동 병합을 멈춘 사실을 모르는 오래된 화면에서 결정권자만 바꿔 저장해도 병합을 다시 켜지 않는다")
+    fun keepsHaltedFromStaleScreen() {
+        val project: Project = turnOn()
+        merge(project, issue = 1)
+        // 화면을 열어 둔다. 이때는 MERGE다.
+        val screen: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertEquals(ReviewMode.MERGE, screen.mode)
+        ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
+        track(0)
+        assertEquals(ReviewMode.REVIEW, getAutoMerge.execute(viewer, project.id).mode)
+        // 화면의 form은 mode와 decisionMaker, seen을 함께 보낸다. 사람은 결정권자만 고쳤다.
+        assertThrows(ProjectChangedException::class.java) { chooseReviewMode.execute(viewer, project.id, screen.mode, decisionMaker = "lead", seen = screen.version) }
+        val now: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        assertTrue(now.mode != ReviewMode.MERGE && now.haltedReason != null, "멈춘 자동 병합이 다시 켜졌다: ${now.mode} ${now.haltedReason}")
+    }
+
+    @Test
+    @DisplayName("다른 사람이 리뷰를 끈 뒤 오래된 화면에서 결정권자만 바꿔 저장해도 다시 켜지 않는다")
+    fun keepsOffFromStaleScreen() {
+        val project: Project = turnOn()
+        val screen: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        assertThrows(ProjectChangedException::class.java) { chooseReviewMode.execute(viewer, project.id, screen.mode, decisionMaker = "lead", seen = screen.version) }
+        assertEquals(ReviewMode.OFF, getAutoMerge.execute(viewer, project.id).mode)
+    }
+
+    @Test
+    @DisplayName("CI가 없어 사람이 병합할 PR은 댓글로 질문해도 다시 리뷰하지 않는다")
+    fun doesNotReviewAgainWithoutCi() {
+        ciRuns.status = { null }
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
+        track()
+        runNextTask.execute()
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD 실행된 CI가 없습니다"), autoMerge(task))
+        repeat(3) { round ->
+            ask("왜 이렇게 했나요? $round")
+            track(2)
+            if (status(task) == "QUEUED") runNextTask.execute()
+            track(2)
+        }
+        assertEquals(1, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+    }
+
+    @Test
+    @DisplayName("저장소의 보호 규칙 때문에 사람이 병합할 PR은 댓글로 질문해도 다시 리뷰하지 않는다")
+    fun doesNotReviewAgainWhenBlocked() {
+        pullRequests.read = { snapshot(it, mergeability = Mergeability.BLOCKED) }
+        val task: TaskId = open(turnOn(), issue = 1)
+        track()
+        jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
+        track()
+        runNextTask.execute()
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD 저장소의 보호 규칙"), autoMerge(task))
+        repeat(3) { round ->
+            ask("왜 이렇게 했나요? $round")
+            track(2)
+            if (status(task) == "QUEUED") runNextTask.execute()
+            track(2)
+        }
+        assertEquals(1, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+    }
+
+    @Test
+    @DisplayName("판정만 하는 PR은 리뷰를 한 번 완료하지 못했다가 통과했어도 댓글로 질문할 때마다 다시 리뷰하지 않는다")
+    fun doesNotReviewAgainAfterUnfinished() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        runNextTask.execute()
+        passReviewDelay()
+        answer("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
+        track()
+        runNextTask.execute()
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD 병합 가능하다고 판정했습니다."), autoMerge(task))
+        repeat(3) { round ->
+            ask("왜 이렇게 했나요? $round")
+            passReviewDelay()
+            track(2)
+            if (status(task) == "QUEUED") runNextTask.execute()
+            track(2)
+        }
+        assertEquals(2, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+    }
+
+    @Test
+    @DisplayName("판정만 하는 PR은 댓글이 달리거나 설정을 여러 번 바꿔도 같은 커밋을 한 번만 리뷰하고 판정도 한 번만 알린다")
+    fun judgesOnce() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track(2)
+        repeat(4) {
+            save(project, mode = ReviewMode.REVIEW)
+            comments.remarks += Remark("https://github.com/octo/x/pull/1#issuecomment-${500 + it}", IssueAuthor("octo", "OWNER", 7), "의견 $it", Instant.now())
+            changedAt[1] = Instant.now()
+            track(2)
+        }
+        listOf(ReviewMode.OFF, ReviewMode.REVIEW, ReviewMode.OFF, ReviewMode.REVIEW).forEach { chooseReviewMode.execute(viewer, project.id, it); track(2) }
+        sendReplies.execute()
+        assertEquals(2, agentRunner.ran.size)
+        assertEquals(1, comments.written.size, comments.written.toString())
+        assertTrue(autoMerge(task).startsWith("HELD 병합 가능하다고"), autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("리뷰를 두 번 완료하지 못한 PR에도 사람이 커밋을 추가하면 새 커밋을 리뷰한다")
+    fun reviewsPersonCommitAfterUnfinished() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = open(project, issue = 1)
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+        track()
+        runNextTask.execute()
+        passReviewDelay()
+        track()
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 병합 전 리뷰를 완료하지 못했습니다.", autoMerge(task))
+
+        // 사람이 테스트를 고쳐 push했다. CI도 통과했다.
+        checkRunner.behavior = { CheckResult(passed = true) }
+        pullRequests.personCommits = 1
+        push(1)
+        jdbcClient.sql("update task_fix set finished_at = finished_at - interval 1 day").update()
+        track(3)
+        sendReplies.execute()
+        assertEquals("QUEUED", status(task), "사람이 고친 commit을 리뷰하지 않는다: ${autoMerge(task)}\n${comments.written}")
+    }
+
+    @Test
+    @DisplayName("리뷰 설정을 바꿔도 이미 알린 판정을 다시 댓글로 달지 않는다")
+    fun doesNotRepeatVerdictAfterModeChange() {
+        val project: Project = turnOn()
+        pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track(2)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+        listOf(ReviewMode.REVIEW, ReviewMode.MERGE, ReviewMode.REVIEW, ReviewMode.MERGE).forEach {
+            chooseReviewMode.execute(viewer, project.id, it)
+            track(2)
+            sendReplies.execute()
+        }
+        assertEquals(1, comments.written.size, "같은 commit의 같은 판정을 되풀이해 알린다")
+    }
+
+    @Test
+    @DisplayName("판정만 할 때도 실행된 CI가 없으면 판정과 함께 알린다")
+    fun tellsMissingCiWhenJudging() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        ciRuns.status = { null }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        jdbcClient.sql("update auto_merge set head_since = '2026-01-01'").update()
+        track()
+        runNextTask.execute()
+        track(2)
+        sendReplies.execute()
+        assertTrue("CI" in comments.written.last().substringBefore("무엇을 바꿨다."), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("'리뷰하지 않음'으로 바꾸면 ADE가 연 PR의 대기 중인 리뷰를 취소한다")
+    fun dropsQueuedReviewWhenOff() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        assertEquals("QUEUED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        runNextTask.execute()
+        assertEquals(1, agentRunner.ran.size, "끈 뒤에 리뷰어를 실행했다: ${fixes(task)}")
+    }
+
+    @Test
+    @DisplayName("'리뷰하지 않음'으로 바꾸면 대기 중인 지적 사항 수정을 취소한다")
+    fun dropsQueuedFindingsWhenOff() {
+        val project: Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+        val task: TaskId = openReturned(project = project)
+        track()
+        assertEquals("QUEUED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        runNextTask.execute()
+        push(1)
+        track(3)
+        sendReplies.execute()
+        assertEquals(2, agentRunner.ran.size, "끈 뒤에 코드를 고쳤다: ${fixes(task)}")
+    }
+
+    @Test
+    @DisplayName("병합 차례인 PR에 사람이 커밋을 추가하면 다른 PR에 차례를 넘긴다")
+    fun releasesTurnAfterPersonCommit() {
+        val project: Project = turnOn()
+        // 첫째가 차례를 쥐고 기준 branch의 CI를 기다린다.
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val first: TaskId = open(project, issue = 1)
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치의 CI가 끝나기를 기다립니다.", autoMerge(first))
+        // 사람이 commit을 더해 CI가 다시 돈다. 기준 branch의 CI는 끝났다.
+        pullRequests.personCommits = 1
+        push(1)
+        ciRuns.status = { if (it == commit(1, 2)) CiStatus.RUNNING else CiStatus.PASSED }
+        track(2)
+        pullRequests.personCommits = 0
+        val second: TaskId = open(project, issue = 2)
+        track(3)
+        assertEquals(listOf("1", "0"), rows("select concat(person_commits) from pull_request order by pr_number"))
+        assertTrue(!autoMerge(first).startsWith("ACTIVE") && "먼저 병합할 PR" !in autoMerge(second), "${autoMerge(first)} / ${autoMerge(second)}")
+    }
+
+    @Test
+    @DisplayName("GitHub에 병합을 요청하고 응답을 기다리는 PR은 설정을 바꿔도 다시 리뷰하지 않는다")
+    fun doesNotReviewWhileMerging() {
+        registerAgent.execute(testAgent(name = "reviewer-2", allowedTools = listOf("Read", "Bash(git diff *)")))
+        val project: Project = turnOn()
+        val task: TaskId = openWithoutAnswer(project, issue = 1)
+        save(project, reviewer = "reviewer-2", mode = ReviewMode.REVIEW)
+        track(1)
+        assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("병합을 요청하기 직전에 리뷰 설정을 바꾸면 병합하지 않는다")
+    fun stopsMergeAfterModeChange() {
+        listOf<(Project) -> Unit>(
+            { chooseReviewMode.execute(viewer, it.id, ReviewMode.REVIEW) },
+            { chooseReviewMode.execute(viewer, it.id, ReviewMode.OFF) },
+            { saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(goalOnly = true)) },
+            { chooseReviewMode.execute(viewer, it.id, ReviewMode.MERGE) },
+        ).forEach { change ->
+            clean()
+            opened.set(0)
+            val project: Project = turnOn()
+            val task: TaskId = open(project, issue = 1)
+            track()
+            runNextTask.execute()
+            var isChanged = false
+            pullRequests.behind = { if (!isChanged) { isChanged = true; change(project) }; 0 }
+            track(0)
+            assertTrue(isChanged)
+            assertEquals(emptyList<String>(), pullRequests.merged.toList())
+            assertEquals("PR_OPENED", status(task))
+        }
+    }
+
+    @Test
+    @DisplayName("너무 길어 리뷰할 수 없는 PR은 리뷰한다고 미리 알리지 않는다")
+    fun previewsUnreadable() {
+        val project: Project = createWide()
+        pullRequests.files = { listOf(ChangedFile("src/Big.kt", null, removed = false, lines = 9_000, patch = "+x\n".repeat(60_000))) }
+        val task: TaskId = open(project, issue = 1)
+        track()
+        val shown: String = preview(project).getValue(task)
+        assertFalse("리뷰한 뒤" in shown && "리뷰할 수 없습니다" in shown, shown)
+    }
+
+    @Test
+    @DisplayName("병합 차례를 기다리는 PR은 바뀐 것이 없으면 파일과 댓글을 다시 읽지 않는다")
+    fun readsLessWhileWaiting() {
+        val project: Project = turnOn()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        open(project, issue = 1)
+        track(2)
+        val waiting: List<TaskId> = (2..4).map { open(project, issue = it) }
+        track(2)
+        assertTrue(waiting.all { "먼저 병합할 PR" in autoMerge(it) }, waiting.map { autoMerge(it) }.toString())
+        val before: Int = comments.reads.get()
+        var files = 0
+        val read = pullRequests.files
+        pullRequests.files = { files++; read(it) }
+        track(0)
+        // 차례인 PR 하나만 읽는다.
+        assertEquals(1, files)
+        assertTrue(comments.reads.get() - before <= 1)
+    }
+
+    @Test
+    @DisplayName("병합 차례인 채로 리뷰를 껐다가 다시 켜도 다른 PR을 막지 않는다")
+    fun doesNotBlockAfterOff() {
+        val project: Project = turnOn()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val first: TaskId = open(project, issue = 1)
+        track(2)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        val second: TaskId = open(project, issue = 2)
+        track(2)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        repeat(2) { runNextTask.execute() }
+        track(2)
+        assertEquals("HELD HELD", listOf(first, second).joinToString(" ") { autoMerge(it).substringBefore(' ') })
+        ciRuns.status = { CiStatus.PASSED }
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(3)
+        assertEquals(2, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("병합 응답을 받지 못한 뒤 판정만 하도록 바꾸면 병합을 다시 요청하지 않고 판정을 알린다")
+    fun doesNotRepeatMergeAfterModeChange() {
+        val project: Project = turnOn()
+        val task: TaskId = openWithoutAnswer(project, issue = 1)
+        val sent: Int = pullRequests.merged.size
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(3)
+        pass(minutes = 10)
+        track(3)
+        assertEquals(sent, pullRequests.merged.size)
+        assertTrue(autoMerge(task).startsWith("HELD"), autoMerge(task))
+    }
+
     // 답만 하고 바꾸지 않는다.
     private fun ask(text: String) {
         request(text)
@@ -1991,7 +2312,7 @@ class AutoMergeTest(
         ciRuns.status = { if (it in setOf(FakePullRequests.MERGE_COMMIT, FakePullRequests.BASE)) CiStatus.FAILED else CiStatus.PASSED }
         track(0)
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
-        assertEquals("REVIEW PR #1 병합 후 기준 브랜치의 CI가 실패했습니다. 지금은 PR을 판정만 합니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요.", "${policy.mode} ${policy.haltedReason}")
+        assertEquals("REVIEW PR #1 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요.", "${policy.mode} ${policy.haltedReason}")
         assertEquals("FAILED", after(broken))
         assertEquals("FAILED null", baseCi(broken))
         assertEquals(1, pullRequests.opened.size)
@@ -2239,7 +2560,9 @@ class AutoMergeTest(
         track()
         chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         assertEquals("UNKNOWN 병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다.", preview(project)[task])
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
         runNextTask.execute()
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
         assertEquals("CANDIDATE 리뷰까지 통과했습니다. 바로 병합할 수 있습니다.", preview(project)[task])
         assertEquals(emptyList<String>(), pullRequests.merged)
 

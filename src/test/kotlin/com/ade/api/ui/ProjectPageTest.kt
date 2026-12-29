@@ -1017,7 +1017,7 @@ class ProjectPageTest(
         val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/triage", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
-            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/paths" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW", "/triage" to "mode=TRIAGE",
+            "/auto-merge" to "version=0&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/mode" to "mode=REVIEW", "/auto-merge/paths" to "version=0", "/triage" to "mode=TRIAGE",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {
@@ -1189,6 +1189,26 @@ class ProjectPageTest(
         assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"mode-save\"" in off.html)
         assertFalse("직접 확인해 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 자동 병합했습니다." in client.get("/ui/tasks/$merged").text)
+    }
+
+    @Test
+    @DisplayName("리뷰 설정 화면을 열어 둔 사이에 서버가 자동 병합을 멈추거나 다른 사람이 리뷰를 끄면, 그 화면에서 저장해도 다시 켜지 않는다")
+    fun keepsModeFromStaleForm() {
+        registerAgent.execute(testAgent())
+        val project: Project = projects.create(viewer)
+        val url = "/ui/projects/${project.id.value}/auto-merge"
+        fun mode(): String = jdbcClient.sql("select concat(mode, ' ', ifnull(halted_reason, '-')) from project_auto_merge where project_id = ?").param(project.id.value).query(String::class.java).single()
+        click(client.get(url), "mode-save", "mode" to "MERGE")
+
+        val merging: Page = client.get(url)
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', version = version + 1, halted_reason = 'PR #8' where project_id = ?").param(project.id.value).update()
+        click(merging, "mode-save", "decisionMaker" to "lead")
+        assertEquals("REVIEW PR #8", mode())
+
+        val halted: Page = client.get(url)
+        click(client.get(url), "mode-save", "mode" to "OFF")
+        click(halted, "keep-halted")
+        assertTrue(mode().startsWith("OFF"), mode())
     }
 
     @Test

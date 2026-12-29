@@ -22,6 +22,7 @@ import com.ade.domain.AttemptRecord
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
 import com.ade.domain.CheckResult
+import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.GitHubUnavailableException
@@ -1007,6 +1008,42 @@ class GoalTasksTest(
         assertNull(retryTask.execute(task, viewer).goalId)
         assertTrue(runNextTask.execute())
         assertEquals("PR_OPENED", status(task))
+    }
+
+    @Test
+    @DisplayName("보호 경로를 바꿔 사람이 병합할 목표의 PR은 충돌을 해결하는 동안 병합 차례를 차지하지 않는다")
+    fun manualConflictDoesNotTakeTurn() {
+        (1..2).forEach { goalWithIssues(it) }
+        turnOn()
+        pullRequests.files = { listOf(ChangedFile(if (it == 1) "services/payment/Pay.kt" else "src/Name.kt", null, removed = false, lines = 2, patch = "+a")) }
+        val manual: TaskId = open(1)
+        track(2)
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`", autoMerge(manual))
+        // 자동 병합할 PR은 리뷰까지 마치고 기준 branch의 CI만 기다린다.
+        val auto: TaskId = open(2)
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED }
+        conflicted += 1
+        push(1)
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        jdbcClient.sql("update pull_request set checked_at = now(6) where pr_number = 2").update()
+        track(0)
+        track(3)
+        assertFalse(autoMerge(manual).startsWith("ACTIVE"), "${autoMerge(manual)} / ${autoMerge(auto)}")
+    }
+
+    @Test
+    @DisplayName("목표의 PR만 자동 병합할 때, 판정만 하는 다른 PR은 목표의 PR을 막지 않는다")
+    fun judgedDoesNotBlockGoal() {
+        goalWithIssues(1)
+        turnOn()
+        val other: TaskId = open(50)
+        val mine: TaskId = open(1)
+        repeat(4) { track(2); runNextTask.execute(); runNextTask.execute() }
+        track(2)
+        assertEquals(1, pullRequests.merged.size)
+        assertTrue(autoMerge(other).startsWith("HELD"), autoMerge(other))
     }
 
     // 목표의 PR만 병합하게 켠다. 테스트의 PR은 코드를 바꾼다.

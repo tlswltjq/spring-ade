@@ -121,6 +121,20 @@ class ProjectApiTest(
     }
 
     @Test
+    @DisplayName("보관한 프로젝트는 결정권자를 바꾸거나 PR 리뷰를 끌 수 있고, 지금보다 더 맡길 수는 없다")
+    fun choosesModeOfArchived() {
+        val project: Project = createProject(ProjectState.READY)
+        val url = "$BASE/${project.id.value}/auto-merge/mode"
+        registerAgent.execute(testAgent())
+        assertEquals(200, send(HttpMethod.PUT, url, """{"mode":"REVIEW"}""").status)
+        jdbcClient.sql("update project set state = 'ARCHIVED' where id = ?").param(project.id.value).update()
+        assertEquals(
+            listOf(200, 409, 200, 409),
+            listOf("""{"mode":"REVIEW","decisionMaker":"lead"}""", """{"mode":"MERGE"}""", """{"mode":"OFF"}""", """{"mode":"REVIEW"}""").map { send(HttpMethod.PUT, url, it).status },
+        )
+    }
+
+    @Test
     @DisplayName("이슈 자동 처리 설정을 읽고 저장한다. 켤 수 없거나 틀렸으면 422이고 이유를 알려 준다")
     fun savesIssueFlow() {
         val project: Project = createProject(ProjectState.READY)

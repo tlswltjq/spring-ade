@@ -446,7 +446,7 @@ class TaskMigrationTest(
             assertEquals(listOf("이전 리뷰 결과입니다. 등급이 ${MergeGrade.T3.description}입니다. 실행된 CI가 없습니다. 이전에 octo가 병합하지 않기로 결정한 PR입니다. 이전에 최종 결정권자가 병합하지 않기로 결정한 PR입니다.", asked, asked), jdbcClient.sql("select background from inquiry order by id").query(String::class.java).list())
             assertEquals(reports.values.toList(), jdbcClient.sql("select report from task_fix order by fix_number").query(String::class.java).list())
             assertEquals(
-                "PR #7 병합 후 기준 브랜치의 CI가 실패했습니다. 지금은 PR을 판정만 합니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요. 롤백 PR: #8|1",
+                "PR #7 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 '판정하고 병합'을 다시 선택해 주세요. 롤백 PR: #8|1",
                 jdbcClient.sql("select concat_ws('|', rule.halted_reason, rule.halted_reason like concat(done.detail, '%')) from project_auto_merge rule join project_audit done on done.project_id = rule.project_id").query(String::class.java).single(),
             )
         } finally {
@@ -474,11 +474,16 @@ class TaskMigrationTest(
                         "values ('prj_$index', $enabled, $goalOnly, '$outside', ${if (old.startsWith("false") && outside == "OFF") "null" else "'reviewer'"}, 'SQUASH', 10, 100, '', 3, '2026-01-01')",
                 ).update()
             }
+            // 규칙을 저장한 적이 없는(version 0) 프로젝트는 적힌 보호 경로가 아니라 지금의 기본값을 쓴다. 올린 뒤에도 그렇다.
+            jdbcClient.sql(
+                "insert into project_auto_merge (project_id, enabled, outside, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) " +
+                    "values ('prj_9', false, 'REVIEW', 'reviewer', 'SQUASH', 10, 100, 'old', 0, '2026-01-01')",
+            ).update()
 
             flyway("latest").migrate()
 
-            assertEquals(modes.values.toList(), jdbcClient.sql("select mode from project_auto_merge order by project_id").query(String::class.java).list())
-            assertEquals(modes.keys.map { "${if (it.split(' ')[1] == "true") 1 else 0} 4" }, jdbcClient.sql("select concat_ws(' ', goal_only, version) from project_auto_merge order by project_id").query(String::class.java).list())
+            assertEquals(modes.values + "REVIEW", jdbcClient.sql("select mode from project_auto_merge order by project_id").query(String::class.java).list())
+            assertEquals(modes.keys.map { "${if (it.split(' ')[1] == "true") 1 else 0} 4" } + "0 0", jdbcClient.sql("select concat_ws(' ', goal_only, version) from project_auto_merge order by project_id").query(String::class.java).list())
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

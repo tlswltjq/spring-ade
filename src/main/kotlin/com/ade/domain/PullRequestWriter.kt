@@ -48,14 +48,14 @@ class PullRequestWriter {
     fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
 
     // ADE가 연 PR을 병합하지 않고 사람에게 넘기는 댓글. 리뷰했으면 판정을 맨 앞에, 리뷰한 글(report)을 맨 뒤에 적는다.
-    fun mergeHeld(reason: String, review: TaskFix?, report: String? = review?.report): String = listOfNotNull(
-        "${verdictOf(review)} 직접 확인해 주세요.",
+    fun mergeHeld(reason: String, review: TaskFix?, mode: ReviewMode, report: String? = review?.report): String = listOfNotNull(
+        "${verdictOf(review, mode)} 직접 확인해 주세요.",
         listOfNotNull(review?.grade?.let { "변경 등급: ${it.description}" }, "이유: $reason").joinToString("\n") { "- $it" },
         report?.let { quote(it) },
     ).joinToString("\n\n")
 
-    private fun verdictOf(review: TaskFix?): String = when {
-        review == null || review.isReviewUnfinished -> "자동 병합하지 않았습니다."
+    private fun verdictOf(review: TaskFix?, mode: ReviewMode): String = when {
+        review == null || review.isReviewUnfinished -> if (mode == ReviewMode.MERGE) "자동 병합하지 않았습니다." else "판정하지 못했습니다."
         review.isReviewPassed -> "**판정: 병합 가능.**"
         review.result == FixResult.RETURNED -> "**판정: 수정 필요.**"
         else -> "**판정: 담당자 확인 필요.**"
