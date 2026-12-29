@@ -1,7 +1,6 @@
 package com.ade
 
 import com.ade.domain.Goal
-import com.ade.domain.GoalAutoMerge
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalPlannerRegistrar
 import com.ade.domain.GoalPublisher
@@ -65,10 +64,6 @@ class FakeGoalConfiguration(
             else -> spentUsd >= call.getArgument<Goal>(0).limits.budgetUsd
         }
     }
-
-    @Bean
-    @Primary
-    fun fakeGoalAutoMerge(): GoalAutoMerge = mock(GoalAutoMerge::class.java) { true }
 
     private fun publish(goal: Goal, issue: GoalIssue?): Publication {
         refusal?.let { return it }

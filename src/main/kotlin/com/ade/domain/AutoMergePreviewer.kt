@@ -146,6 +146,8 @@ class AutoMergePreviewer(
         judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
         val files: List<ChangedFile> = judge.findFiles(candidate)
         judge.findContentProblem(candidate, fixes, files)?.let { return outlookOf(it) }
+        // 리뷰를 통과했으면 위에서 보았다.
+        AutoMergeRules(candidate.policy).findOutOfScope(files)?.let { return Outlook(MergeOutlook.HELD, "리뷰한 뒤 승인을 요청합니다. ${it.reason}") }
         if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.")
         val doubt: String? = judge.findDoubt(candidate, fixes, files)
         val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true)
@@ -155,8 +157,7 @@ class AutoMergePreviewer(
         // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다.
         if (base.behind == 0) judge.findBaseProblem(candidate, base)?.let { return outlookOf(it) }
         if (base.behind > 0 || !isReviewed) judge.findReviewerProblem(candidate, fixes)?.let { return outlookOf(it) }
-        // 목표의 PR은 등급이 높아도 병합한다.
-        val passing: String = if (candidate.task.goalId == null) "통과하고 등급이 T1이나 T2면" else "통과하면"
+        val passing: String = if (candidate.policy.scope == MergeScope.DOCUMENTS) "통과하고 등급이 T1이면" else "통과하고 등급이 T1이나 T2면"
         return Outlook(
             MergeOutlook.CANDIDATE,
             when {

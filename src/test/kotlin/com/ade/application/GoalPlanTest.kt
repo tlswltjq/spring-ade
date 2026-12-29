@@ -312,6 +312,19 @@ class GoalPlanTest(
     }
 
     @Test
+    @DisplayName("이슈를 나누는 agent에게 어떤 PR을 서버가 병합하고 어떤 PR을 사람이 병합하는지 알린다")
+    fun tellsWhoMerges() {
+        listOf("DOCUMENTS" to "문서만 바꾼 PR은 서버가 리뷰하고 병합한다. 나머지는 서버가 리뷰한 뒤 사람이 읽고 병합한다.", "SMALL_CHANGES" to "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면").forEach { (scope, expected) ->
+            val project: Project = testProjects.create(viewer)
+            jdbcClient.sql("insert into project_auto_merge (project_id, enabled, scope, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, ?, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").params(project.id.value, scope).update()
+            plan(goal(project), project)
+            answer(ISSUES)
+            runNextTask.execute()
+            assertTrue(expected in prompts.last(), prompts.last())
+        }
+    }
+
+    @Test
     @DisplayName("prompt에는 지시와 요구 사항, 지난 결과, 남은 양, 자동 병합의 규칙, 다른 Goal의 이슈를 넣는다. GitHub의 이슈는 읽지 않는다")
     fun writesPrompt() {
         val project: Project = testProjects.create(viewer)

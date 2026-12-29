@@ -102,14 +102,12 @@ class StartAssignedIssuesTest(
         val assignment: IssueAssignment = latest(1)
         assertEquals(listOf(WRITER, MergeGrade.T3, task.id), listOf(assignment.labeledBy, assignment.grade, assignment.taskId))
         assertNull(assignment.approved)
-        assertTrue(assignment.approves(MergeGrade.T3))
-        assertFalse(assignment.approves(MergeGrade.T4))
         val comment: String = comments.written.single()
         assertTrue("### ADE가 작업을 시작합니다" in comment && "`$WRITER`님이 `ade` 라벨을 붙여" in comment && task.id.value in comment, comment)
     }
 
     @Test
-    @DisplayName("`ade` 라벨을 붙인 뒤에 등급이 T3, T4로 정해졌으면 그 등급까지 승인한 것으로 보지 않는다")
+    @DisplayName("`ade` 라벨을 붙인 뒤에 등급이 T3, T4로 정해졌으면 라벨을 붙인 사람이 본 등급으로 적지 않는다")
     fun ignoresUnseenGrade() {
         open(1)
         label(1)
@@ -119,7 +117,6 @@ class StartAssignedIssuesTest(
 
         assertNotNull(latest(1).taskId)
         assertNull(latest(1).grade)
-        assertFalse(latest(1).approves(MergeGrade.T4))
     }
 
     @Test
@@ -393,7 +390,6 @@ class StartAssignedIssuesTest(
         assertEquals(listOf(2), tasks().map { it.issueNumber })
         val assignment: IssueAssignment = latest(2)
         assertNull(assignment.labeledBy)
-        assertFalse(assignment.approves(MergeGrade.T1))
         assertTrue(comments.written.any { "작은 이슈(T1)로 분류되어 자동으로 시작합니다" in it })
 
         // 사람이 라벨을 떼면 멈추고, 다시 붙이지 않는다.
@@ -560,19 +556,17 @@ class StartAssignedIssuesTest(
     }
 
     @Test
-    @DisplayName("실패한 작업의 라벨을 뗀 뒤 곧바로 사람이 다시 시도해도 취소하지 않는다. 라벨로 승인한 등급은 쓰지 않는다")
+    @DisplayName("실패한 작업의 라벨을 뗀 뒤 곧바로 사람이 다시 시도해도 취소하지 않는다")
     fun releasesRetriedTask() {
         open(1)
-        issueTracker.label(1, IssueLabel.GRADES.getValue(MergeGrade.T4), WRITER, NOW)
         label(1)
         pass()
-        assertTrue(latest(1).approves(MergeGrade.T4))
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '실패'").update()
         unlabel(1)
         retryTask.execute(tasks().single().id, viewer)
         repeat(2) { pass() }
         assertEquals(TaskStatus.QUEUED, tasks().single().status)
-        assertFalse(latest(1).approves(MergeGrade.T4))
+        assertTrue(latest(1).isReleased)
     }
 
     @Test

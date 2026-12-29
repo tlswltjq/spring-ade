@@ -25,7 +25,6 @@ class AutoMergeJudge(
     private val agentReader: AgentReader,
     private val goalGate: GoalGate,
     private val fixPolicy: FixPolicy,
-    private val gradeApprovals: GradeApprovals,
     private val clock: Clock,
 ) {
     // 이미 읽은 것만으로 본다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
@@ -40,7 +39,7 @@ class AutoMergeJudge(
     // review는 findReview가 준 것이다. 고칠 것이 있어도 서버가 고치게 할 수 있으면 null이다.
     fun findReviewProblem(candidate: MergeCandidate, review: TaskFix?, fixes: List<TaskFix>): MergeObstacle? = when {
         review == null -> null
-        review.isReviewPassed -> findGradeProblem(candidate.task, review)?.let { MergeObstacle.Hold("$it 내용을 확인한 뒤 직접 병합해 주세요.", review.report) }
+        review.isReviewPassed -> (findGradeProblem(review) ?: findScopeProblem(candidate, review))?.let { MergeObstacle.Hold("$it 내용을 확인한 뒤 직접 병합해 주세요.", review.report) }
         review.result == FixResult.RETURNED ->
             findUnfixable(review, fixes)?.let { MergeObstacle.Hold("리뷰한 에이전트(${candidate.policy.reviewer})가 수정이 필요하다고 판단했습니다. $it", review.report) }
         // 기다리는 동안 자리는 다른 PR에 내준다.
@@ -51,8 +50,13 @@ class AutoMergeJudge(
 
     private fun nameOf(review: TaskFix): String = if (review.isDeepReview) "심층 리뷰" else "병합 전 리뷰"
 
-    // 코드가 맞아도 그렇게 바꾸기로 하는 것은 사람이 정할 등급이면 그 까닭. 사람이 이미 승인한 등급이면 다시 묻지 않는다(MergeReviewRecorder). 그 뒤에 목표에서 빠졌으면 묻는다.
-    fun findGradeProblem(task: Task, review: TaskFix): String? = review.grade?.takeIf { it.needsPerson && (review.result == FixResult.ESCALATED || !gradeApprovals.covers(task, it)) }?.let { "등급이 ${it.description}입니다. 이 방향으로 변경할지는 담당자가 결정해야 합니다." }
+    // 코드가 맞아도 그렇게 바꾸기로 하는 것은 사람이 정할 등급이면 그 까닭. 목표나 `ade` 라벨로 맡긴 것은 시작을 승인한 것이고, 병합은 따로 승인한다.
+    fun findGradeProblem(review: TaskFix): String? = review.grade?.takeIf { it.needsPerson }?.let { "등급이 ${it.description}입니다. 이 방향으로 변경할지는 담당자가 결정해야 합니다." }
+
+    // 통과한 PR이 사람의 승인 없이 병합할 범위(AutoMergePolicy.scope)를 벗어난 까닭.
+    private fun findScopeProblem(candidate: MergeCandidate, review: TaskFix): String? = with(AutoMergeRules(candidate.policy)) {
+        if (candidate.policy.scope == MergeScope.SMALL_CHANGES) null else findOutOfScope(review.grade) ?: findOutOfScope(findFiles(candidate))?.reason
+    }
 
     // 리뷰어가 적은 것을 서버가 고치게 하지 않는 이유. 고쳐도 되면 null이다.
     // 한 번만 한다. 되풀이하면 통과할 때까지 고치는 셈이 된다. 사람이 새로 시켜 고쳤으면 그 뒤의 리뷰부터 다시 한 번이다.

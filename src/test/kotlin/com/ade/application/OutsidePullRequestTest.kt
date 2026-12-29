@@ -17,6 +17,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeScope
 import com.ade.domain.Mergeability
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.OutsideReview
@@ -786,7 +787,7 @@ class OutsidePullRequestTest(
     private fun changeBase(project: Project, baseBranch: String) = projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, baseBranch = baseBranch).id)
 
     private fun turnOn(): Project = testProjects.create(viewer).also {
-        saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER))
+        saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER, scope = MergeScope.SMALL_CHANGES))
         chooseOutsideReview.execute(viewer, it.id, OutsideReview.REVIEW)
     }
 

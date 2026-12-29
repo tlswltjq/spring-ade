@@ -47,12 +47,12 @@ class AutoMergePageController(
     // 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
     @PostMapping("/ui/projects/{id}/auto-merge")
     fun save(
-        viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam enabled: Boolean, @RequestParam goalOnly: Boolean?, @RequestParam reviewer: String, @RequestParam method: String,
+        viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam enabled: Boolean, @RequestParam goalOnly: Boolean?, @RequestParam scope: String?, @RequestParam reviewer: String, @RequestParam method: String,
         @RequestParam maxFiles: String, @RequestParam maxLines: String, @RequestParam protectedPaths: String, response: HttpServletResponse, model: Model,
     ): String {
-        val form = AutoMergeForm(enabled, goalOnly, reviewer, method, maxFiles, maxLines, protectedPaths)
+        val form = AutoMergeForm(enabled, goalOnly, scope, reviewer, method, maxFiles, maxLines, protectedPaths)
         return try {
-            saveAutoMerge.execute(viewer, ProjectId(id), form.toPolicy(version), keepsGoalOnly = goalOnly == null)
+            saveAutoMerge.execute(viewer, ProjectId(id), form.toPolicy(version), keepsGoalOnly = goalOnly == null, keepsScope = scope == null)
             DONE
         } catch (e: RuntimeException) {
             response.status = ProjectRejection.codeOf(e).status.value()

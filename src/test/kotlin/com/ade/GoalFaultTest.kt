@@ -207,6 +207,10 @@ class GoalFaultTest(
             repository to home.substringAfterLast('/')
         }
         registered.forEach { (_, project) -> real.waitUntil(Duration.ofMinutes(2), "시작하지 못했다: $project") { real.rows("select state from project where id = '$project'").single().single() == "READY" } }
+        registered.forEach { (_, project) ->
+            press(open("/ui/projects/$project/auto-merge"), "on")
+            send(PageForm(open("/ui/projects/$project/auto-merge"), "save").request(port, "scope" to "SMALL_CHANGES"))
+        }
         println("저장소 ${registered.size}개를 등록했다")
         return registered
     }

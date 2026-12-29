@@ -29,10 +29,7 @@ class IssueAssignment(
     val createdAt: Instant,
     // 라벨을 떼어 취소했거나 사람이 화면에서 다시 시도한 작업이다. 이제 라벨과 상관없이 진행한다.
     val isReleased: Boolean = false,
-) {
-    // 이 등급의 변경까지는 사람이 이슈에서 이미 승인했다. PR에서 다시 묻지 않는다.
-    fun approves(changed: MergeGrade): Boolean = labeledBy != null && !isReleased && grade != null && changed <= grade
-}
+)
 
 // 쓰기 권한이 없는 사람의 이슈를 승인할 때의 제목과 본문. 승인한 뒤에 고친 글이 에이전트에 넘어가지 않게 한다.
 class ApprovedText(val title: String, val body: String) {

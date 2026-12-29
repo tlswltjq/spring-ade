@@ -299,7 +299,7 @@ class OutsidePullRequestReviewer(
         val graded: TaskFix? = findHighest(held)
         listOfNotNull(
             handed?.let { if (it.number == reviews.last?.number) "리뷰에서 담당자의 결정이 필요한 사항이 발견됐습니다." else "이전 리뷰에서 담당자의 결정이 필요하다고 한 사항이 아직 결정되지 않았습니다." },
-            graded?.let { "${if (it.number == reviews.last?.number) "" else "이전 리뷰 결과입니다. "}${autoMergeJudge.findGradeProblem(candidate.task, it)}" },
+            graded?.let { "${if (it.number == reviews.last?.number) "" else "이전 리뷰 결과입니다. "}${autoMergeJudge.findGradeProblem(it)}" },
             reviews.findings?.let { "마지막으로 완료한 리뷰에서 수정이 필요한 사항이 발견됐습니다." },
         ).joinToString(" ").ifEmpty { null }
     }
@@ -320,8 +320,10 @@ class OutsidePullRequestReviewer(
         if (decision != null) return if (undecided == null && held.isEmpty()) proceed(this, maxOf(passed.createdAt, findHeardUntil(this)), decision) else ask(this, undecided, passed)
         val files: List<ChangedFile> = outsideChanges.read(candidate)
         val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate, files)
+        // 파일은 범위 안이어도 등급이 벗어났다. 판정만 하면 승인 없이 병합하는 PR이 없어 보지 않는다.
+        val outOfScope: String? = if (candidate.policy.outside == OutsideReview.MERGE) AutoMergeRules(candidate.policy).findOutOfScope(passed.grade) else null
         // 깊은 리뷰로 풀리지 않는 것이 있으면 깊은 리뷰를 하지 않는다. 그 결과가 어떻든 사람에게 간다.
-        val isForPerson: Boolean = undecided != null || held.isNotEmpty() || passed.isReviewHeld || candidate.pullRequest.ciStatus == null || problems.any { !it.byDeepReview }
+        val isForPerson: Boolean = undecided != null || held.isNotEmpty() || passed.isReviewHeld || candidate.pullRequest.ciStatus == null || outOfScope != null || problems.any { !it.byDeepReview }
         val doubt: String? = if (isForPerson || passed.isDeepReview) null else autoMergeJudge.findDoubt(candidate, reviews.fixes, files)
         val unreadable: String? = if (doubt == null || last.isReviewUnfinished) null else autoMergeJudge.findReviewerProblem(candidate, reviews.fixes)?.reason
         // 물은 뒤에 저절로 풀려 보여도 부른 사람의 답을 기다린다. 규칙을 바꿨으면 다시 본다.
@@ -330,6 +332,7 @@ class OutsidePullRequestReviewer(
         val reason: String? = listOfNotNull(
             undecided, "실행된 CI가 없습니다.".takeIf { candidate.pullRequest.ciStatus == null },
             if (last.isReviewUnfinished) "심층 리뷰를 완료하지 못했습니다." else unreadable?.let { "심층 리뷰를 진행하지 못했습니다. $it" }, doubt,
+            outOfScope.takeIf { problems.none { it.keys == AutoMergeRules.SCOPE } },
         ).joinToString(" ").ifEmpty { null }
         // 깊은 리뷰가 등급을 빠뜨린 것이면 거기에 적은 것도 사람이 보아야 한다.
         val shown: TaskFix = reviews.unsolved.lastOrNull() ?: passed
