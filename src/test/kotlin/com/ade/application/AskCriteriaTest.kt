@@ -471,6 +471,18 @@ class AskCriteriaTest(
     }
 
     @Test
+    @DisplayName("번호 다음 줄에 초안의 몇 번째 조건을 뺄지 적은 답도 받는다")
+    fun approvalWithNumberedObjection() {
+        open(1)
+        classifier.answer(LACKING)
+        repeat(2) { pass() }
+        reply(1, "1\n2번 조건은 빼 주세요.", minutes = 8)
+        repeat(4) { pass() }
+        assertEquals(1, tasksOf(1), comments.written.joinToString("\n---\n"))
+        assertTrue(comments.written.any { "에서 승인):" in it && "답변에 덧붙인 말이 있으면 그 말을 우선합니다." in it })
+    }
+
+    @Test
     @DisplayName("GitHub 장애로 확인하지 못했어도 외부인의 이슈에는 완료 조건을 묻지 않는다")
     fun outageForOutsider() {
         open(1, author = IssueAuthor("stranger", "NONE"))
