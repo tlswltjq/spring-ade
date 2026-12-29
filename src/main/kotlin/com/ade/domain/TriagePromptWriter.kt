@@ -68,12 +68,13 @@ class TriagePromptWriter {
 
     // 이슈의 댓글에도 있을 수 있지만 외부인의 이슈는 댓글을 읽지 않는다.
     private fun StringBuilder.appendAnswers(answered: List<Inquiry>) {
-        if (answered.isEmpty()) return
+        val decided: List<Inquiry> = answered.filter { checkNotNull(it.answer).text != TriageCommentWriter.RETRY }
+        if (decided.isEmpty()) return
         appendLine(
             "\n# 담당자가 정한 것\n\n앞에서 이 이슈를 분류하며 담당자에게 물어 받은 답입니다. 이슈의 내용과 다르면 답을 따릅니다. 답에서 정한 것은 다시 묻지 않습니다. " +
                 "답까지 이슈의 내용으로 보고 다시 판단합니다. 지금 내용만으로 진행하라는 답이면 `NEEDS_INFO`와 `NEEDS_DECISION`을 고르지 않습니다. 답이 앞 질문의 일부만 정했고, 나머지를 모르면 작업할 수 없을 때만 다시 묻습니다.\n",
         )
-        answered.takeLast(MAX_ANSWERS).forEach { appendLine(fenced("질문: ${it.content.question}\n${it.content.background.orEmpty()}\n\n답: ${checkNotNull(it.answer).text}".withoutTagCharacters())) }
+        decided.takeLast(MAX_ANSWERS).forEach { appendLine(fenced("${it.content.describe()}\n\n답: ${checkNotNull(it.answer).text}".withoutTagCharacters())) }
     }
 
     private fun titles(lines: List<String>): String = if (lines.isEmpty()) "(없음)" else fenced(lines.joinToString("\n") { it.withoutTagCharacters().replace(LINE_BREAKS, " ").take(MAX_TITLE_LENGTH) })
@@ -82,7 +83,7 @@ class TriagePromptWriter {
         private const val MAX_README_LENGTH = 8_000
         private const val MAX_ISSUE_LENGTH = 20_000
         private const val MAX_TITLE_LENGTH = 200
-        private const val MAX_ANSWERS = 5
+        private const val MAX_ANSWERS = 10
         private val LINE_BREAKS = Regex("\\s+")
     }
 }

@@ -208,10 +208,17 @@ class PullRequestWriter {
     }
 
     private fun waysToAnswer(inquiry: Inquiry): String = with(inquiry.content) {
-        val example: String = if (options.isEmpty()) "답변을 댓글로 작성해 주세요." else "답변을 댓글로 작성해 주세요. 선택지를 고르려면 번호만 적으면 됩니다. (예: `${recommended ?: 1}`)"
-        "1. $example\n2. 댓글을 작성한 뒤 $NEEDS_HUMAN 라벨을 떼 주세요. 라벨을 떼면 댓글을 읽고 이어서 진행합니다.\n\n" +
-            "${recommended?.let { "댓글 없이 라벨만 떼면 추천한 ${it}번으로 진행합니다." } ?: "추천 선택지가 없는 질문이라, 댓글 없이 라벨만 떼면 라벨을 다시 붙입니다."} ADE 화면에서도 답변할 수 있습니다.\n\n"
+        val label: String = inquiry.id.label
+        val choosing: String = if (options.isEmpty()) "" else " 선택지를 고르려면 번호를 적고, 조건이 있으면 다음 줄에 적어 주세요. (예: `${recommended ?: 1}`)"
+        "1. 답변을 댓글로 작성해 주세요.$choosing 답변을 기다리는 질문이 여러 개면 `$label ${if (options.isEmpty()) "답변 내용" else "${recommended ?: 1}"}`처럼 질문의 번호를 앞에 적어 주세요.\n" +
+            "2. 댓글을 작성한 뒤 $NEEDS_HUMAN 라벨을 떼 주세요. 라벨을 떼면 댓글을 읽고 이어서 진행합니다.\n\n" +
+            "${recommended?.let { recommendation(it) } ?: "추천 선택지가 없는 질문이라, 댓글 없이 라벨만 떼면 라벨을 다시 붙입니다."} ADE 화면에서도 답변할 수 있습니다.\n\n"
     }
+
+    // 질문의 댓글에서, 라벨만 떼면 이 번호로 진행한다고 알렸는지.
+    fun tellsRecommendation(body: String, number: Int): Boolean = recommendation(number) in body
+
+    private fun recommendation(number: Int): String = "댓글 없이 라벨만 떼면 추천한 ${number}번으로 진행합니다."
 
     private fun commandsToAnswer(inquiry: Inquiry): String = buildString {
         val label: String = inquiry.id.label

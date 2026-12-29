@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.GoalRepository
 import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
 import com.ade.storage.ProjectRepository
@@ -19,9 +20,11 @@ import org.springframework.transaction.support.TransactionTemplate
 class TriageFinisher(
     private val issueTriageRepository: IssueTriageRepository,
     private val issueFlowRepository: IssueFlowRepository,
+    private val goalRepository: GoalRepository,
     private val projectRepository: ProjectRepository,
     private val replyRepository: ReplyRepository,
     private val inquiryDesk: InquiryDesk,
+    private val workOverlaps: WorkOverlaps,
     private val triageCommentWriter: TriageCommentWriter,
     private val outageWaiter: OutageWaiter,
     private val transactionTemplate: TransactionTemplate,
@@ -37,13 +40,13 @@ class TriageFinisher(
         val id: TriageId = claimed.triage.id
         when (outcome) {
             is TriageOutcome.Classified -> {
-                val asks: Boolean = outcome.result.decision.needsPerson && lockAnswerable(claimed.triage)
+                val obstacle: AskingObstacle? = if (outcome.result.decision.needsPerson) lockAsking(claimed.triage) else null
                 issueTriageRepository.complete(id, outcome.result, outcome.spending, now)
-                if (asks) ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage))
-                else comment(claimed.triage, triageCommentWriter.classified(outcome.result), now)
+                if (outcome.result.decision.needsPerson && obstacle == null) ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage))
+                else comment(claimed.triage, triageCommentWriter.classified(outcome.result, obstacle), now)
             }
             is TriageOutcome.Failed -> {
-                val asks: Boolean = lockAnswerable(claimed.triage)
+                val asks: Boolean = lockAsking(claimed.triage) == null
                 issueTriageRepository.fail(id, outcome.reason, outcome.spending, now)
                 reportFailure(claimed.triage, asks, now)
             }
@@ -56,11 +59,15 @@ class TriageFinisher(
         }
     }
 
-    // 답하면 다시 분류할 수 있는지. 분류하는 사이에 이슈 자동 처리를 껐거나, 껐다가 다시 켰으면 아니다. 끄는 쪽(IssueFlowWriter)과 같은 순서로 프로젝트부터 잠근다.
-    private fun lockAnswerable(triage: IssueTriage): Boolean {
+    // 사람에게 물을 수 없는 이유. 물어도 되면 null이다. 작업을 접수하는 쪽(TaskSubmitter)과 설정을 끄는 쪽(IssueFlowWriter)은 물은 것을 거둔다. 둘 다 프로젝트를 잠그므로, 먼저 잠가 그쪽이 끝난 뒤에 본다.
+    private fun lockAsking(triage: IssueTriage): AskingObstacle? {
         val projectId: ProjectId = checkNotNull(triage.repository.projectId)
         projectRepository.lock(projectId)
-        return issueFlowRepository.findPolicy(projectId).since?.isAfter(triage.createdAt) == false
+        // 분류하는 사이에 껐다가 다시 켰어도 다시 분류하지 않는다.
+        if (issueFlowRepository.findPolicy(projectId).since?.isAfter(triage.createdAt) != false) return AskingObstacle.TURNED_OFF
+        val isStarted: Boolean = goalRepository.findByIssue(projectId, triage.issueNumber)?.status?.isEnded == false ||
+            workOverlaps.findOpen(triage.repository, triage.issueNumber).any { it.kind == OverlapKind.TASK || it.kind == OverlapKind.PULL_REQUEST }
+        return if (isStarted) AskingObstacle.STARTED else null
     }
 
     private fun reportFailure(triage: IssueTriage, asks: Boolean, now: Instant) =
@@ -82,7 +89,7 @@ class TriageFinisher(
             if (triage.attempts < IssueTriager.MAX_ATTEMPTS) {
                 issueTriageRepository.release(triage.id, "분류하는 중에 서버가 멈췄습니다. 다시 분류합니다.", now.plus(RETRY_WAIT), now)
             } else {
-                val asks: Boolean = lockAnswerable(triage)
+                val asks: Boolean = lockAsking(triage) == null
                 issueTriageRepository.giveUp(triage.id, "${IssueTriager.MAX_ATTEMPTS}번 시도했지만 끝내지 못했습니다. 마지막에는 분류하는 중에 서버가 멈췄습니다.", now)
                 reportFailure(triage, asks, now)
             }
@@ -92,4 +99,13 @@ class TriageFinisher(
     companion object {
         private val RETRY_WAIT: Duration = Duration.ofMinutes(1)
     }
+}
+
+// 분류하고도 사람에게 묻지 않는 이유.
+enum class AskingObstacle {
+    // 이슈 자동 처리가 꺼져 있어 답해도 다시 분류하지 않는다.
+    TURNED_OFF,
+
+    // 분류하는 사이에 이미 작업이나 목표를 시작했다.
+    STARTED,
 }

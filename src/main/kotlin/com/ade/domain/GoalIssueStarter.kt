@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
 import com.ade.storage.GoalRepository
+import com.ade.storage.InquiryRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ViewerRepository
 import java.time.Clock
@@ -20,6 +21,7 @@ class GoalIssueStarter(
     private val viewerRepository: ViewerRepository,
     private val projectRepository: ProjectRepository,
     private val goalRepository: GoalRepository,
+    private val inquiryRepository: InquiryRepository,
     private val goalStarter: GoalStarter,
     private val projectGate: ProjectGate,
     private val workOverlaps: WorkOverlaps,
@@ -34,7 +36,7 @@ class GoalIssueStarter(
         val viewer: Viewer = comment.remark.author.id?.let { viewerRepository.find(it) }?.takeIf { it.workspaceId == project.workspaceId } ?: return UNKNOWN_PERSON
         val issue: Issue = issueReader.find(repository.ref, comment.issueNumber) ?: return NOT_FOUND
         if (!requestPolicy.accepts(issue.author)) return NOT_OWN
-        val instruction: String = instructionOf(issue, comment)
+        val instruction: String = instructionOf(repository.ref, issue, comment)
         if (instruction.isEmpty()) return EMPTY
         val excess: Int = instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH
         if (excess > 0) return "제목과 본문, 직접 작성한 댓글을 합쳐 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 접수할 수 있습니다. ${excess}자를 줄인 뒤 `/ade 목표`라고 새로 작성해 주세요."
@@ -54,9 +56,12 @@ class GoalIssueStarter(
 
     // 첫 줄이 이슈의 제목이라 Goal의 이름이 된다. 제목은 Markdown이 아니라 주석처럼 생긴 것도 화면에 보인다. 뒤에서 주석으로 읽지 않게 끊어 둔다.
     // 서버에 시킨 말과 서버의 답은 지시가 아니다. 남이 쓴 댓글도 넣지 않는다. 앞의 댓글을 고쳐 시켰으면 고친 때까지 쓴 것을 넣는다.
-    private fun instructionOf(issue: Issue, comment: PostedComment): String {
+    private fun instructionOf(repository: RepositoryRef, issue: Issue, comment: PostedComment): String {
+        // 이슈를 분류하며 물어 받은 답. 댓글에는 "2"라고만 적혀 있을 수 있다.
+        val decided: List<String> = inquiryRepository.findAll(repository, issue.number).filter { it.subject is InquirySubject.Triage }
+            .mapNotNull { asked -> asked.answer?.text?.takeIf { it != TriageCommentWriter.RETRY }?.let { "${asked.content.describe()}\n답: $it" } }
         val earlier: List<String> = issue.comments.filter { requestPolicy.accepts(it.author) && !it.createdAt.isAfter(comment.updatedAt) && !Remark.isRequest(it.body) && Reply.MARK !in it.body }.map { it.body }
-        val texts: List<String> = listOf(issue.body) + earlier.map { QuotedMail.remove(it) } + comment.remark.goalAddition
+        val texts: List<String> = listOf(issue.body) + earlier.map { QuotedMail.remove(it) } + decided + comment.remark.goalAddition
         return (listOf(issue.title.withoutTagCharacters().replace("<!--", "<$ZERO_WIDTH_SPACE!--")) + texts.map { it.visibleText() })
             .map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
     }

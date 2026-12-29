@@ -15,6 +15,12 @@ import com.ade.domain.GoalCleaner
 import com.ade.domain.GoalFinisher
 import com.ade.domain.GoalIssueException
 import com.ade.domain.GoalIssueStarter
+import com.ade.domain.Inquiry
+import com.ade.domain.InquiryChoice
+import com.ade.domain.InquiryContent
+import com.ade.domain.InquiryDesk
+import com.ade.domain.InquiryDraft
+import com.ade.domain.InquirySubject
 import com.ade.domain.Issue
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueComment
@@ -25,11 +31,12 @@ import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
 import com.ade.domain.Reply
-import com.ade.domain.Task
 import com.ade.domain.TargetRepository
+import com.ade.domain.Task
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskPreparationException
 import com.ade.domain.TaskSubmitter
+import com.ade.domain.TriageId
 import com.ade.domain.Viewer
 import com.ade.domain.title
 import com.ade.storage.GoalRepository
@@ -73,6 +80,7 @@ class StartGoalOnCommentTest(
     @param:Autowired private val goalIssueStarter: GoalIssueStarter,
     @param:Autowired private val goalCleaner: GoalCleaner,
     @param:Autowired private val goalFinisher: GoalFinisher,
+    @param:Autowired private val inquiryDesk: InquiryDesk,
     @param:Autowired private val goalRepository: GoalRepository,
     @param:Autowired private val projectCatalog: ProjectCatalog,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
@@ -85,7 +93,7 @@ class StartGoalOnCommentTest(
     @AfterEach
     fun clean() {
         testGoals.clean()
-        listOf("auto_merge", "project_auto_merge", "issue_request", "reply", "pull_request", "task_fix", "task_attempt", "task_prior", "task", "analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "project_auto_merge", "issue_request", "issue_triage", "reply", "pull_request", "task_fix", "task_attempt", "task_prior", "task", "analysis_question", "analysis_proposal", "analysis").forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
         issues.issue = null
         setGitHubId(viewer.gitHubUserId)
@@ -132,6 +140,21 @@ class StartGoalOnCommentTest(
         advanceGoals.execute()
         assertEquals(emptyList<String>(), fakes.published)
         assertEquals(listOf("PLAN 30"), rows("select concat(kind, ' ', issue_number) from task"))
+    }
+
+    @Test
+    @DisplayName("이슈를 분류하며 물어 받은 답도 지시에 넣는다. 댓글에 번호만 적어 답했어도 무엇을 정했는지 들어간다")
+    fun carriesTriageAnswer() {
+        val triage: TriageId = TriageId.next()
+        jdbcClient.sql("insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, attempts, created_at, started_at, kind, grade, decision, reason, finished_at) values (?, ?, 'octo/x', 30, 'octo', true, 'DONE', 1, utc_timestamp(6), utc_timestamp(6), 'BUG', 'T1', 'NEEDS_DECISION', '이유', utc_timestamp(6))")
+            .params(triage.value, project.id.value).update()
+        val content: InquiryContent = InquiryContent.of("어떤 방향으로 진행할지 정해 주세요.", options = listOf("로그인 화면만 고칩니다.", "모든 화면을 고칩니다."), recommended = 1)
+        val question: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Triage(triage), project.ref, 30, content)) })
+        inquiryDesk.answer(question.id, InquiryChoice.Option(2), "octo")
+        issues.issue = { issue(it, comments = listOf(comment("2", minute = 1))) }
+        begin(30)
+
+        assertEquals("제목 30\n\n본문\n\n2\n\n질문: 어떤 방향으로 진행할지 정해 주세요.\n선택지:\n1. 로그인 화면만 고칩니다.\n2. 모든 화면을 고칩니다.\n답: 모든 화면을 고칩니다.", goals().single().instruction)
     }
 
     @Test

@@ -57,11 +57,16 @@ class IssueTriageRepository(
             .params(reason, projectId.value, before.toDateTime()).update()
     }
 
-    // 분류하기 전에 닫혀 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다.
-    fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>) {
+    // 닫혀서 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다.
+    // 저장소에 권한이 없는 사람도 자기 이슈는 닫았다가 다시 열 수 있다. 그때마다 모델을 호출하고 담당자를 부르지 않게, 그런 이슈는 startedBefore보다 먼저 분류한 것만 다시 한다.
+    fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>, startedBefore: Instant) {
         if (numbers.isEmpty()) return
-        jdbcClient.sql("update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null where project_id = :project and issue_number in (:numbers) and status = 'CLOSED'")
-            .param("project", projectId.value).param("numbers", numbers).update()
+        jdbcClient.sql(
+            """
+            update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null
+             where project_id = :project and issue_number in (:numbers) and status = 'CLOSED' and (trusted or started_at is null or started_at < :startedBefore)
+            """,
+        ).param("project", projectId.value).param("numbers", numbers).param("startedBefore", startedBefore.toDateTime()).update()
     }
 
     // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다(끄면 since가 null이다). 마지막으로 분류한 지 오래된 것부터라, 이슈가 많은 프로젝트가 다른 프로젝트를 막지 않는다.
@@ -73,14 +78,14 @@ class IssueTriageRepository(
         """,
     ).param(now.toDateTime()).query { row, _ -> ProjectId(row.getString(1)) }.list()
 
-    // 그 프로젝트에서 지금 분류할 수 있는 이슈. 이미 시작했던 것, 저장소에 권한이 있는 사람이 등록한 것, 먼저 등록한 것의 순서다.
-    // startedSince부터 시작했던 것은 하루 상한에 이미 들어 있어 늘 찾는다. 새로 시작하는 것은 상한이 남은 쪽만 찾는다.
+    // 그 프로젝트에서 지금 분류할 수 있는 이슈. 사람이 질문에 답한 것, 이미 시작했던 것, 저장소에 권한이 있는 사람이 등록한 것, 먼저 등록한 것의 순서다.
+    // 답한 것은 상한이 찼어도 찾는다. 답을 반영해 다시 분류한다고 이미 알렸다. startedSince부터 시작했던 것은 하루 상한에 이미 들어 있어 늘 찾는다. 새로 시작하는 것은 상한이 남은 쪽만 찾는다.
     fun findNext(projectId: ProjectId, now: Instant, startedSince: Instant, allowsTrusted: Boolean, allowsOutside: Boolean): IssueTriage? = jdbcClient.sql(
         """
         select * from issue_triage where project_id = :project and status = 'WAITING' and (next_attempt_at is null or next_attempt_at <= :now)
            and created_at >= (select f.since from project_issue_flow f where f.project_id = :project)
-           and (started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
-         order by coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
+           and ($IS_ANSWERED or started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
+         order by $IS_ANSWERED desc, coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
         """,
     ).param("project", projectId.value).param("now", now.toDateTime()).param("startedSince", startedSince.toDateTime()).param("allowsTrusted", allowsTrusted).param("allowsOutside", allowsOutside)
         .query { row, _ -> toTriage(row) }.optional().orElse(null)
@@ -172,8 +177,9 @@ class IssueTriageRepository(
         """,
     ).param(since.toDateTime()).query { row, _ -> toTriage(row) }.list()
 
-    fun markLabeled(id: TriageId, now: Instant) {
-        jdbcClient.sql("update issue_triage set labeled_at = ? where id = ?").params(now.toDateTime(), id.value).update()
+    // triage를 읽은 뒤에 사람이 답해 다시 분류하기로 했으면 그대로 둔다. 새 결과의 라벨을 붙여야 한다.
+    fun markLabeled(triage: IssueTriage, now: Instant) {
+        jdbcClient.sql("update issue_triage set labeled_at = ? where id = ? and status in ('DONE', 'FAILED') and finished_at <=> ?").params(listOf(now.toDateTime(), triage.id.value, triage.finishedAt?.toDateTime())).update()
     }
 
     fun findByIssue(projectId: ProjectId, number: Int): IssueTriage? =
@@ -217,5 +223,9 @@ class IssueTriageRepository(
     companion object {
         // failure_reason의 길이.
         private const val MAX_REASON_LENGTH = 1000
+
+        // 마지막으로 분류한 뒤에 사람이 답했다.
+        private const val IS_ANSWERED =
+            "exists (select 1 from inquiry q where q.subject_kind = 'TRIAGE' and q.subject_id = issue_triage.id and q.status = 'ANSWERED' and (issue_triage.started_at is null or q.closed_at >= issue_triage.started_at))"
     }
 }

@@ -46,6 +46,9 @@ class AssignmentStarter(
     // 먼저 끝나야 할 이슈가 있어, 이때까지 다시 묻지 않는 것.
     private val blockedUntil: MutableMap<Pair<ProjectId, Int>, Instant> = ConcurrentHashMap()
 
+    // 라벨을 붙인 뒤에 물은 이슈를 다시 분류하는 것을 기다리기 시작한 때.
+    private val triagingSince: MutableMap<Pair<ProjectId, Int>, Instant> = ConcurrentHashMap()
+
     fun start(repository: TargetRepository, projectId: ProjectId, issue: OpenIssue, label: AdeLabel) {
         val active: Task? = taskRepository.findActive(repository.ref, issue.number, scope = null)
         // 라벨을 뗐다가 다시 붙였는데 앞의 작업이 아직 멈추는 중이면 기다린다. 멈추는 작업을 이어받으면 시작하지 않은 것이 된다.
@@ -56,7 +59,14 @@ class AssignmentStarter(
             return
         }
         if (isInActiveGoal(projectId, issue.number)) return refuse(repository.ref, issue, label, AssignmentCommentWriter.GOAL_PART)
-        if (isBeingTriaged(projectId, issue) || isAwaitingAnswer(projectId, issue.number, label)) return
+        if (isBeingTriaged(projectId, issue)) return
+        // 라벨을 붙인 뒤에 분류하다가 사람에게 물은 것.
+        val asked: Inquiry? = issueTriageRepository.findByIssue(projectId, issue.number)?.let { inquiryRepository.findAll(InquirySubject.Triage(it.id)).lastOrNull() }?.takeIf { isAskedAfter(it, label) }
+        if (asked != null && isAwaitingAnswer(projectId, issue.number, asked)) return
+        // 라벨을 붙인 사람은 이 결과를 보지 못했다. 진행하지 말라고 답했을 수도 있다.
+        if (asked?.answer != null && active == null && issueTriageRepository.findByIssue(projectId, issue.number)?.result?.decision.let { it != null && it != TriageDecision.WORK }) {
+            return refuse(repository.ref, issue, label, AssignmentCommentWriter.NOT_WORK)
+        }
         // 시작하기를 기다리는 작업이 이미 있으면 다음에 한다. 이 이슈에서 진행 중인 작업이면 새로 만들지 않으므로 그대로 이어받는다.
         if (active == null && issueAssignmentRepository.hasQueued(projectId)) return
         if (isBlocked(repository.ref, projectId, issue.number)) return
@@ -91,14 +101,18 @@ class AssignmentStarter(
     private fun isBeingTriaged(projectId: ProjectId, issue: OpenIssue): Boolean =
         issue.createdAt.isAfter(Instant.now(clock).minus(TRIAGE_WAIT)) && !issueTriageRepository.isSettled(projectId, issue.number)
 
-    // 라벨을 붙인 뒤에 분류하다가 사람에게 물었으면 답을 받아 다시 분류할 때까지 기다린다. 질문이 달린 뒤에 라벨을 붙였으면 답하지 않고 맡긴 것이다.
-    private fun isAwaitingAnswer(projectId: ProjectId, number: Int, label: AdeLabel): Boolean {
-        val triage: IssueTriage = issueTriageRepository.findByIssue(projectId, number) ?: return false
-        val asked: Inquiry = inquiryRepository.findAll(InquirySubject.Triage(triage.id)).lastOrNull()?.takeIf { it.askedAt.isAfter(label.at) } ?: return false
-        if (asked.isOpen) return true
-        // 다시 분류하는 것이 오래 걸리면 그대로 시작한다.
-        val answeredAt: Instant = asked.answer?.answeredAt ?: return false
-        return answeredAt.isAfter(Instant.now(clock).minus(TRIAGE_WAIT)) && !issueTriageRepository.isSettled(projectId, number)
+    // 질문이 이슈에 달린 뒤에 라벨을 붙였으면, 질문을 보고도 답하지 않고 맡긴 것이다. 아직 달지 않은 질문은 볼 수 없다.
+    private fun isAskedAfter(asked: Inquiry, label: AdeLabel): Boolean = replyRepository.findSentAt(asked)?.isBefore(label.at) != true
+
+    // 답을 받아 다시 분류할 때까지 기다린다. 닫았다가 다시 연 이슈도 다시 분류한다. 그것이 오래 걸리면 그대로 시작한다.
+    private fun isAwaitingAnswer(projectId: ProjectId, number: Int, asked: Inquiry): Boolean {
+        val key: Pair<ProjectId, Int> = projectId to number
+        if (asked.isOpen || issueTriageRepository.isSettled(projectId, number)) {
+            triagingSince -= key
+            return asked.isOpen
+        }
+        val now: Instant = Instant.now(clock)
+        return triagingSince.getOrPut(key) { now }.isAfter(now.minus(TRIAGE_WAIT))
     }
 
     // 막던 이슈가 닫혀도 이 이슈는 바뀌지 않는다. 그래서 가끔 다시 묻는다.

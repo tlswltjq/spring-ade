@@ -15,6 +15,12 @@ create table needs_human_label (
     reattached   int          not null default 0,
     -- 라벨을 떼어도 답으로 볼 수 없는 것이라 그대로 두기로 했다. 기다리는 것이 달라지면 다시 붙인다.
     dismissed    boolean      not null default false,
+    -- 사람이 먼저 붙여 둔 라벨이다. 기다릴 것이 없어져도 떼지 않는다.
+    by_person    boolean      not null default false,
+    -- 이때까지 쓴 댓글은 답으로 받지 않고 새로 작성해 달라고 했다. 다시 읽지 않는다.
+    read_until   datetime(6)  null,
+    -- 이슈나 PR이 닫혀 있는 것을 마지막으로 확인한 때. 열려 있으면 없다.
+    closed_at    datetime(6)  null,
     updated_at   datetime(6)  not null,
     constraint pk_needs_human_label primary key (project_id, issue_number),
     constraint fk_needs_human_label_project foreign key (project_id) references project (id)

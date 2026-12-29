@@ -120,9 +120,9 @@ class FakeIssueTracker : IssueTracker {
         detach(number, label, LabelChange(isAttached = false, SERVER, userId = null, isServer = true, isBot = true, Instant.now()))
     }
 
-    override fun isOpen(repository: RepositoryRef, number: Int): Boolean {
-        record("isOpen ${repository.name} $number")
-        return number in open || number in pullRequests
+    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? {
+        record("findLabels ${repository.name} $number")
+        return open[number]?.labels ?: pullRequests[number]?.map { it.text }?.toSet()
     }
 
     override fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int> {

@@ -65,6 +65,11 @@ class InquiryContent private constructor(
     val recommended: Int?,
     val reason: String?,
 ) {
+    // 답과 함께 agent나 모델에 줄 글. "2번과 비슷하게 합니다"처럼 답해도 알 수 있게 선택지를 모두 적는다.
+    fun describe(): String = listOfNotNull(
+        "질문: $question", background, options.mapIndexed { index, option -> "${index + 1}. $option" }.ifEmpty { null }?.joinToString("\n", prefix = "선택지:\n"),
+    ).joinToString("\n")
+
     companion object {
         const val MAX_OPTIONS = 4
         private const val MAX_QUESTION_LENGTH = 1000

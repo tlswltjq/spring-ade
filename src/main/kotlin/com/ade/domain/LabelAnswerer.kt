@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.InquiryRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskRepository
 import java.time.Clock
@@ -12,33 +13,42 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 사람이 needs-human 라벨을 떼면, 질문한 뒤에 쓴 댓글을 답으로 받는다. 댓글이 없으면 추천한 선택지로 답한 것으로 본다.
+// 답할 수 있는 사람이 무엇이든 썼으면 추천을 따르지 않는다. 답으로 읽지 못하면 이유를 알리고 다시 묻는다.
 @Component
 @ConditionalOnAppMode
 @ConditionalOnWorker
 class LabelAnswerer(
     private val issueComments: IssueComments,
+    private val pullRequestComments: PullRequestComments,
     private val issueTracker: IssueTracker,
     private val inquiryDesk: InquiryDesk,
+    private val inquiryRepository: InquiryRepository,
     private val replyRepository: ReplyRepository,
     private val taskRepository: TaskRepository,
+    private val pullRequestWriter: PullRequestWriter,
     private val requestPolicy: RequestPolicy,
     private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
-    // questions는 그 이슈나 PR에서 답을 기다리는 질문이다.
-    fun answer(repository: RepositoryRef, number: Int, questions: List<Inquiry>, removal: LabelChange): LabelAnswer {
-        val comments: List<PostedComment> = issueComments.findOn(repository, number)
-        val askedAt: Map<InquiryId, Instant> = questions.associate { it.id to findAskedAt(it, comments) }
-        // 라벨을 뗀 뒤에 물은 것은 그 사람이 보지 못했다.
-        val seen: List<Inquiry> = questions.filter { !askedAt.getValue(it.id).isAfter(removal.at) }
+    // questions는 그 이슈나 PR에서 답을 기다리는 질문이다. readUntil까지 쓴 댓글은 읽었지만 답으로 받지 않은 것이다.
+    fun answer(repository: RepositoryRef, number: Int, questions: List<Inquiry>, removal: LabelChange, readUntil: Instant?): LabelAnswer {
+        val comments: List<WrittenComment> = readComments(repository, number)
+        val asked: Map<InquiryId, Asked> = questions.associate { it.id to findAsked(it, comments) }
+        // 라벨을 뗀 뒤에 물은 것은 그 사람이 보지 못했다. 같은 초에 물은 것도 마찬가지다.
+        val seen: List<Inquiry> = questions.filter { asked.getValue(it.id).at.isBefore(removal.at) }
         if (seen.isEmpty()) return LabelAnswer.Unrelated
         if (removal.isBot) return LabelAnswer.Refused("`${removal.login}`이 라벨을 뗐습니다. 사람이 뗀 라벨만 답변으로 처리합니다.")
         val writers = Writers(repository)
         val (allowed: List<Inquiry>, forbidden: List<Inquiry>) = seen.partition { writers.mayAnswer(it, removal.login, removal.userId) }
         val refusals: MutableList<String> = forbidden.map { "`${removal.login}` 계정은 ${it.id.label}에 답변할 수 없습니다. ${if (isOfGoal(it)) "목표의 질문에는 ADE의 운영자만 답변할 수 있습니다." else "이 저장소의 쓰기 권한이 필요합니다."}" }.toMutableList()
+        // 댓글을 읽은 뒤에 찾는다. 먼저 찾으면 그사이에 끝난 질문의 답을 이 질문의 답으로 읽을 수 있다.
+        val former: List<Inquiry> = inquiryRepository.findAll(repository, number).filter { !it.isOpen }
         val readings: Map<Inquiry, WrittenAnswer> = allowed.associateWith { question ->
-            WrittenAnswer.of(question, allowed, comments.map { it.remark }.filter { !it.isFromServer && !it.writtenAt.isBefore(askedAt.getValue(question.id)) && it.author.trusted && writers.mayAnswer(question, it.author.login, it.author.id) })
+            val written: List<WrittenComment> = comments.filter { asked.getValue(question.id).isBefore(it) && writers.mayAnswer(question, it.remark.author.login, it.remark.author.id) }
+            val fresh: List<WrittenComment> = written.filter { readUntil == null || it.changedAt.isAfter(readUntil) }
+            if (fresh.isEmpty() && written.isNotEmpty()) WrittenAnswer.Unusable("${question.id.label}에 새로 작성한 댓글이 없습니다. 이전 댓글은 답변으로 처리하지 못했으므로 답변 전체를 댓글로 새로 작성해 주세요.")
+            else WrittenAnswer.of(question, allowed, fresh.map { it.remark }, decider = removal.login, former)
         }
         val isSilent: Boolean = readings.isNotEmpty() && readings.values.all { it is WrittenAnswer.None }
         // 라벨부터 떼고 댓글을 쓰는 사람도 있다.
@@ -51,12 +61,26 @@ class LabelAnswerer(
             }
             refusal?.let { refusals += it }
         }
-        return if (refusals.isEmpty()) LabelAnswer.Accepted else LabelAnswer.Refused(refusals.joinToString("\n\n"))
+        if (refusals.isEmpty()) return LabelAnswer.Accepted
+        return LabelAnswer.Refused(refusals.joinToString("\n\n"), readUntil = if (readings.values.any { it is WrittenAnswer.Unusable }) comments.maxOfOrNull { it.changedAt } else readUntil)
+    }
+
+    // 서버가 단 것은 뺀다. 질문의 댓글은 어디에 있는지 알아야 해서 남긴다. PR이면 review를 제출하며 쓴 글과 줄에 단 댓글도 읽는다.
+    private fun readComments(repository: RepositoryRef, number: Int): List<WrittenComment> {
+        val posted: List<PostedComment> = issueComments.findOn(repository, number)
+        val known: Set<String> = posted.map { it.remark.key }.toSet()
+        val reviews: List<Remark> = if (posted.any { it.isPullRequest }) pullRequestComments.findAll(repository, number).filter { it.key !in known } else emptyList()
+        return (posted.map { WrittenComment(it.remark, it.updatedAt) } + reviews.map { WrittenComment(it, it.writtenAt) })
+            .sortedBy { it.remark.writtenAt }.filter { !it.isOfServer || it.questionId != null }
     }
 
     private fun followRecommendation(repository: RepositoryRef, question: Inquiry, removal: LabelChange): String? {
-        val recommended: Int = question.content.recommended ?: return "${question.id.label}에는 추천 선택지가 없어 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요."
-        return submit(repository, question, InquiryChoice.Option(recommended), removal.login, url = null, note = "`${removal.login}`님이 댓글 없이 `${IssueLabel.NEEDS_HUMAN.text}` 라벨을 떼어, ${question.id.label}의 추천 선택지를 답변으로 처리했습니다.")
+        val recommended: Int? = question.content.recommended?.takeIf { number -> replyRepository.findQuestion(question)?.let { pullRequestWriter.tellsRecommendation(it.body, number) } == true }
+        // 물은 뒤에 추천이 생기거나 바뀌었으면, 라벨을 뗀 사람은 그 추천을 보지 못했다.
+        recommended ?: return "${question.id.label}에는 댓글로 안내한 추천 선택지가 없어 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요."
+        // 댓글 대신 이슈의 본문에 부족한 내용을 적었을 수 있다.
+        val addition: String? = EDITED.takeIf { question.subject is InquirySubject.Triage && question.content.options[recommended - 1] != TriageCommentWriter.RETRY }
+        return submit(repository, question, InquiryChoice.Option(recommended, addition), removal.login, url = null, note = "`${removal.login}`님이 댓글 없이 `${IssueLabel.NEEDS_HUMAN.text}` 라벨을 떼어, ${question.id.label}의 추천 선택지를 답변으로 처리했습니다.")
     }
 
     // 받지 못했으면 그 이유를 돌려준다. 그사이 화면에서 답했거나 답이 필요 없어졌으면 더 할 것이 없다.
@@ -76,10 +100,13 @@ class LabelAnswerer(
     }
 
     // GitHub의 시각으로 견준다. 질문의 댓글을 지웠으면 서버가 단 때를 쓴다. GitHub의 시각은 초 단위다.
-    private fun findAskedAt(question: Inquiry, comments: List<PostedComment>): Instant {
+    private fun findAsked(question: Inquiry, comments: List<WrittenComment>): Asked {
         val reply: Reply? = replyRepository.findQuestion(question)
-        val posted: Instant? = reply?.let { comments.find { comment -> Reply.idOf(comment.remark.body) == it.id }?.remark?.writtenAt }
-        return posted ?: (reply?.sentAt ?: question.askedAt).truncatedTo(ChronoUnit.SECONDS)
+        val index: Int = if (reply == null) -1 else comments.indexOfFirst { it.questionId == reply.id }
+        val at: Instant = if (index >= 0) comments[index].remark.writtenAt else (reply?.sentAt ?: question.askedAt).truncatedTo(ChronoUnit.SECONDS)
+        // 같은 초에 쓴 것은 시각으로 앞뒤를 알 수 없어 목록의 순서로 본다.
+        val earlier: Set<String> = if (index >= 0) comments.take(index + 1).map { it.remark.key }.toSet() else emptySet()
+        return Asked(question.id, at, earlier)
     }
 
     // 목표의 일은 사람이 읽지 않고 병합할 수 있어, 저장소의 다른 구성원이 방향을 바꾸지 못하게 한다.
@@ -97,8 +124,28 @@ class LabelAnswerer(
             if (isOfGoal(question)) requestPolicy.isOperator(userId) else known.getOrPut(login) { issueTracker.canWrite(repository, login) }
     }
 
+    private class WrittenComment(val remark: Remark, updatedAt: Instant) {
+        // 마지막으로 쓰거나 고친 때. DB에 저장한 때와 견주므로 그만큼만 둔다.
+        val changedAt: Instant = maxOf(remark.writtenAt, updatedAt).truncatedTo(ChronoUnit.MICROS)
+
+        // 맨 앞에 서버의 표시가 있으면 그 댓글의 id. 표시는 누구나 베낄 수 있다.
+        val questionId: String? = Reply.idOf(remark.body)
+
+        // email로 답하면 서버의 댓글이 표시까지 인용되어 뒤에 붙는다. 그것은 사람이 쓴 글이다.
+        val isOfServer: Boolean = questionId != null || (remark.isFromServer && remark.author.isBot)
+    }
+
+    // 질문한 때. earlier는 질문의 댓글과 그보다 앞에 있는 댓글이다.
+    private class Asked(private val id: InquiryId, val at: Instant, private val earlier: Set<String>) {
+        // 질문보다 먼저 쓴 댓글이라도, 질문의 번호를 적었으면 나중에 고쳐 답한 것이다.
+        fun isBefore(comment: WrittenComment): Boolean = !comment.isOfServer &&
+            ((!comment.remark.writtenAt.isBefore(at) && comment.remark.key !in earlier) || comment.remark.text.lineSequence().any { InquiryRemark.splitLabel(it)?.first == id.value })
+    }
+
     companion object {
         private val GRACE: Duration = Duration.ofMinutes(2)
+
+        private const val EDITED = "질문한 뒤 이슈에 추가한 내용이 있으면 그 내용을 우선합니다."
     }
 }
 
@@ -113,6 +160,6 @@ sealed interface LabelAnswer {
     // 그 사람이 본 질문에 모두 답했다.
     data object Accepted : LabelAnswer
 
-    // 답하지 못한 질문이 남았다.
-    class Refused(val reason: String) : LabelAnswer
+    // 답하지 못한 질문이 남았다. readUntil까지 쓴 댓글은 다시 읽지 않는다.
+    class Refused(val reason: String, val readUntil: Instant? = null) : LabelAnswer
 }

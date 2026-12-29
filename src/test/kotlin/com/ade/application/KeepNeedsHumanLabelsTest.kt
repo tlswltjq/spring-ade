@@ -148,7 +148,7 @@ class KeepNeedsHumanLabelsTest(
         age(1, remove = true)
         pass()
 
-        assertEquals("로그인 화면으로 보고 진행합니다.", questionsOf(1).single().answer?.text)
+        assertEquals("로그인 화면으로 보고 진행합니다.\n덧붙인 말: 질문한 뒤 이슈에 추가한 내용이 있으면 그 내용을 우선합니다.", questionsOf(1).single().answer?.text)
     }
 
     @Test
@@ -334,7 +334,7 @@ class KeepNeedsHumanLabelsTest(
 
         age(1, remove = true)
         pass()
-        assertTrue("${question.id.label}에는 추천 선택지가 없어 답변이 필요합니다." in comments.written.last(), comments.written.last())
+        assertTrue("${question.id.label}에는 댓글로 안내한 추천 선택지가 없어 답변이 필요합니다." in comments.written.last(), comments.written.last())
         assertEquals(setOf("needs-human"), labelsOf(1))
 
         say(1, "2")

@@ -56,8 +56,8 @@ class IssueCollector(
             // 목표와 목표에서 나눈 이슈는 이미 할 일이 정해져 있다.
             val planned: Set<Int> = goalRepository.findCreated(projectId, numbers).keys
             val unplanned: List<OpenIssue> = opened.filter { it.number !in planned && isNew(it, since) }
-            // 분류하기 전에 닫혔다가 다시 열렸다.
-            issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number })
+            // 분류하기 전이나 답을 기다리는 사이에 닫혔다가 다시 열렸다.
+            issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number }, startedBefore = now.minus(REVIVE_OUTSIDE_AFTER))
             // 목표가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 ADE가 등록한 것은 접수하지 않는다. 멈춘 목표의 이슈도 GoalCleaner가 찾을 때까지 기다린다.
             val isGoalPublishing: Boolean = goalRepository.isPublishing(projectId, endedSince = now.minus(GoalCleaner.GIVE_UP_AFTER))
             val due: List<OpenIssue> = unplanned.filter { it.number !in known && !(isGoalPublishing && isServer(it)) }
@@ -76,5 +76,8 @@ class IssueCollector(
     companion object {
         // 설정을 켠 시각은 이 서버의 시계고 이슈를 등록한 시각은 GitHub의 시계다. 켠 직후의 이슈를 놓치지 않을 만큼 앞의 것도 접수한다.
         private val CLOCK_SKEW: Duration = Duration.ofMinutes(1)
+
+        // 외부인의 이슈는 하루에 정한 수까지만 분류한다(TriageLimits). 다시 연 것도 그 안에 들게 한다.
+        private val REVIVE_OUTSIDE_AFTER: Duration = Duration.ofDays(1)
     }
 }

@@ -40,12 +40,13 @@ class TriageLabeler(
         try {
             // 막힌 프로젝트면 권한을 되찾을 때까지 두되, 하루가 지나면 그만둔다(labelPending).
             if (!projectGate.isWritable(triage.repository)) return
+            // 사람의 답을 기다리는 이슈에는 붙일 것이 없다. 답에 따라 달라질 수 있어 다시 분류한 뒤에 붙인다. needs-human은 NeedsHumanKeeper가 붙인다.
             // 그사이 닫혔으면 붙이지 않는다.
-            issueTracker.find(triage.repository, triage.issueNumber)?.let { issue ->
+            if (!triage.needsPerson) issueTracker.find(triage.repository, triage.issueNumber)?.let { issue ->
                 val labels: Set<IssueLabel> = labelsFor(triage, issue)
                 if (labels.isNotEmpty()) issueTracker.addLabels(triage.repository, triage.issueNumber, labels)
             }
-            transactionTemplate.executeWithoutResult { issueTriageRepository.markLabeled(triage.id, Instant.now(clock)) }
+            transactionTemplate.executeWithoutResult { issueTriageRepository.markLabeled(triage, Instant.now(clock)) }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
@@ -54,8 +55,7 @@ class TriageLabeler(
     }
 
     // 사람이 이미 정한 종류와 등급은 그대로 둔다.
-    // 사람의 답을 기다리는 이슈에는 붙이지 않는다. 답에 따라 달라질 수 있어 다시 분류한 뒤에 붙인다. needs-human은 NeedsHumanKeeper가 붙인다.
-    private fun labelsFor(triage: IssueTriage, issue: OpenIssue): Set<IssueLabel> = if (triage.needsPerson) emptySet() else buildSet {
+    private fun labelsFor(triage: IssueTriage, issue: OpenIssue): Set<IssueLabel> = buildSet {
         triage.result?.let { result ->
             if (IssueLabel.KINDS.none { issue.has(it) }) add(result.kind)
             if (IssueLabel.GRADES.values.none { issue.has(it) }) add(IssueLabel.GRADES.getValue(result.grade))

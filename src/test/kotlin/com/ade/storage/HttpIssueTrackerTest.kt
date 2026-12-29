@@ -130,14 +130,14 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("이슈나 PR이 열려 있는지 읽는다. 없으면 열려 있지 않은 것이다")
-    fun tellsOpen() {
-        responses["GET /issues/1"] = 200 to issue(1)
-        responses["GET /issues/2"] = 200 to issue(2, state = "closed")
+    @DisplayName("열린 이슈나 PR의 라벨을 읽는다. 닫혔거나 없으면 null이다")
+    fun findsLabels() {
+        responses["GET /issues/1"] = 200 to issue(1, labels = """["bug"]""")
+        responses["GET /issues/2"] = 200 to issue(2, state = "closed", labels = """["bug"]""")
         responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
         responses["GET /issues/4"] = 410 to "{}"
 
-        assertEquals(listOf(true, false, true, false, false), (1..5).map { tracker.isOpen(SAMPLE, it) })
+        assertEquals(listOf(setOf("bug"), null, emptySet(), null, null), (1..5).map { tracker.findLabels(SAMPLE, it) })
     }
 
     @Test
@@ -341,7 +341,7 @@ class HttpIssueTrackerTest {
             { tracker.canWrite(SAMPLE, "octo") },
             { tracker.findOpenBlockers(SAMPLE, 3) },
             { tracker.findText(SAMPLE, 3) },
-            { tracker.isOpen(SAMPLE, 3) },
+            { tracker.findLabels(SAMPLE, 3) },
             { tracker.findLabeled(SAMPLE, IssueLabel.ADE) },
             { tracker.findLabelChange(SAMPLE, 3, IssueLabel.ADE) },
         )

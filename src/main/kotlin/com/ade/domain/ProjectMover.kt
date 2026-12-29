@@ -51,6 +51,7 @@ class ProjectMover(
         lock(id, expectedVersion)
         if (projectRepository.countActive(id) > 0) throw ProjectBusyException()
         inquiryDesk.withdrawMergeQuestions(id)
+        inquiryDesk.withdrawTriageQuestions(id)
         move(id, ProjectState.ARCHIVED, "ARCHIVE", detail = "보관했다", by)
     }
 

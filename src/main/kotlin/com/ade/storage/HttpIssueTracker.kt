@@ -56,7 +56,9 @@ class HttpIssueTracker(
         rest.readIssue(number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
     }
 
-    override fun isOpen(repository: RepositoryRef, number: Int): Boolean = call(repository) { rest -> rest.readIssue(number)?.state == "open" }
+    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? = call(repository) { rest ->
+        rest.readIssue(number)?.takeIf { it.state == "open" }?.labels?.map { labelName(it) }?.toSet()
+    }
 
     // PR도 이슈로 읽힌다. 없으면 null이다.
     private fun RestClient.readIssue(number: Int): IssueJson? = get().uri("/issues/$number").exchange { _, response ->
