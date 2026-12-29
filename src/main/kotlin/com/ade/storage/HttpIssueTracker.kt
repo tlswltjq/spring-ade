@@ -53,17 +53,15 @@ class HttpIssueTracker(
         toOpenIssues(repository, found.filter { it.pullRequest == null }.distinctBy { it.number })
     }
 
-    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = call(repository) { rest ->
-        rest.readIssue(number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
-    }
+    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = readIssue(repository, number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
 
-    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? = call(repository) { rest ->
-        rest.readIssue(number)?.takeIf { it.state == "open" }?.labels?.map { labelName(it) }?.toSet()
-    }
+    override fun findAuthor(repository: RepositoryRef, number: Int): IssueAuthor? = readIssue(repository, number)?.takeIf { it.pullRequest == null }?.let { toOpenIssues(repository, listOf(it)).single().author }
+
+    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? = readIssue(repository, number)?.takeIf { it.state == "open" }?.labels?.map { labelName(it) }?.toSet()
 
     // PR도 이슈로 읽힌다. 없으면 null이다.
-    private fun RestClient.readIssue(number: Int): IssueJson? {
-        val issue: IssueJson? = get().uri("/issues/$number").exchange { _, response ->
+    private fun readIssue(repository: RepositoryRef, number: Int): IssueJson? = call(repository) { rest ->
+        val issue: IssueJson? = rest.get().uri("/issues/$number").exchange { _, response ->
             when (response.statusCode.value()) {
                 200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
                 in MISSING -> null
@@ -71,8 +69,8 @@ class HttpIssueTracker(
             }
         }
         // 저장소의 이름이 바뀌었거나 볼 권한을 잃어도 같은 응답이 온다. 이슈가 없는 것으로 보면 안 된다.
-        if (issue == null) checkRepository()
-        return issue
+        if (issue == null) rest.checkRepository()
+        issue
     }
 
     override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->

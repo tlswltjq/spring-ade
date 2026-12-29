@@ -2,6 +2,7 @@ package com.ade
 
 import com.ade.domain.ClosedIssue
 import com.ade.domain.GitHubUnavailableException
+import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueText
 import com.ade.domain.IssueTracker
@@ -19,6 +20,9 @@ class FakeIssueTracker : IssueTracker {
     val open: MutableMap<Int, OpenIssue> = ConcurrentHashMap()
 
     val closed: MutableList<ClosedIssue> = CopyOnWriteArrayList()
+
+    // 닫힌 이슈를 등록한 사람.
+    val closedAuthors: MutableMap<Int, IssueAuthor> = ConcurrentHashMap()
 
     @Volatile
     var readme: String? = null
@@ -60,6 +64,7 @@ class FakeIssueTracker : IssueTracker {
     fun clear() {
         open.clear()
         closed.clear()
+        closedAuthors.clear()
         labelers.clear()
         pullRequests.clear()
         changes.clear()
@@ -98,6 +103,11 @@ class FakeIssueTracker : IssueTracker {
     override fun find(repository: RepositoryRef, number: Int): OpenIssue? {
         record("find ${repository.name} $number")
         return open[number]
+    }
+
+    override fun findAuthor(repository: RepositoryRef, number: Int): IssueAuthor? {
+        record("findAuthor ${repository.name} $number")
+        return open[number]?.author ?: closedAuthors[number]
     }
 
     override fun findReadme(repository: RepositoryRef): String? {

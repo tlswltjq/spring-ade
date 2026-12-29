@@ -445,6 +445,48 @@ class StartAssignedIssuesTest(
     }
 
     @Test
+    @DisplayName("작업 중에 발견해 등록한 이슈는, 그 작업의 이슈를 쓴 사람에게 쓰기 권한이 있을 때만 바로 시작한다")
+    fun startsFindingsOfWriters() {
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
+        issueTracker.closedAuthors += mapOf(21 to IssueAuthor(WRITER, "OWNER"), 22 to IssueAuthor("reader", "COLLABORATOR"))
+        // 24번은 이슈를 지워 누가 썼는지 알 수 없다.
+        val sources: Map<Int, IssueSource> = listOf(21, 22, 24).associateWith { IssueSource.Work(TaskId.next(), AttemptId("att_$it"), number = it) }
+        sources.forEach { (number, source) -> file(number - 20, source, depth = 1) }
+        repeat(5) { wholePass() }
+        assertEquals(listOf(1), issueTracker.open.values.filter { it.has(IssueLabel.ADE) }.map { it.number })
+        assertEquals(listOf(1), tasks().map { it.issueNumber })
+    }
+
+    @Test
+    @DisplayName("ADE가 다른 이슈를 만들고 있어도 번호를 아는 이슈는 접수한다. 이슈 목록을 읽은 직후에 번호를 저장했어도 ADE가 등록한 이슈로 본다")
+    fun collectsKnownIssues() {
+        val stuck: FiledIssue = FiledIssue.of(project.id, IssueDraft("만들고 있는 이슈", "본문"), IssueSource.Screen(viewer.userId, viewer.login), 0, NOW)
+        filedIssueRepository.append(stuck.copy(issue = stuck.issue.copy(requestedAt = NOW)))
+        file(1, IssueSource.Screen(viewer.userId, viewer.login), depth = 0)
+        // 목록을 읽을 때는 번호를 몰라 외부의 bot으로 보였다.
+        open(1, createdAt = Instant.now(), author = IssueAuthor("ade[bot]", "NONE"))
+        open(2, createdAt = Instant.now(), author = IssueAuthor("ade[bot]", "NONE"))
+        collectNewIssues.execute()
+        assertEquals(listOf(1 to true), jdbcClient.sql("select issue_number, trusted from issue_triage").query { row, _ -> row.getInt(1) to row.getBoolean(2) }.list())
+    }
+
+    @Test
+    @DisplayName("ADE가 라벨을 붙이고 차례를 기다리는 사이에 사람이 맡겨 이미 끝난 이슈는 다시 시작하지 않고 알린다. 사람이 라벨을 다시 붙이면 시작한다")
+    fun skipsFinishedIssues() {
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
+        open(1, labels = setOf("tier:T1"))
+        issueTracker.addLabels(project.ref, 1, setOf(IssueLabel.ADE))
+        testProjects.insertTask(project, "NO_CHANGES")
+        repeat(2) { pass() }
+        assertEquals(1, tasks().size)
+        assertEquals(1, comments.written.count { "다른 방법으로 맡긴 작업이 이미 끝나" in it }, comments.written.toString())
+
+        relabel(1, at = NOW.plusSeconds(60))
+        pass()
+        assertEquals(2, tasks().size)
+    }
+
+    @Test
     @DisplayName("ADE가 라벨을 붙인 뒤에 등급이 바뀌었으면 시작하지 않고 알린다. '분류만'으로 바꿨으면 기다린다")
     fun rechecksOwnLabel() {
         chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
@@ -682,6 +724,14 @@ class StartAssignedIssuesTest(
 
     private fun open(number: Int, author: IssueAuthor = IssueAuthor(WRITER, "OWNER"), labels: Set<String> = emptySet(), assignees: List<String> = emptyList(), createdAt: Instant = OLD) =
         issueTracker.add(OpenIssue(number, "이슈 $number", author, labels, assignees, createdAt))
+
+    // ADE가 GitHub에 등록해 번호까지 저장한 이슈.
+    private fun file(number: Int, source: IssueSource, depth: Int) {
+        val issue: FiledIssue = FiledIssue.of(project.id, IssueDraft("등록한 이슈 $number", "본문"), source, depth, NOW)
+        filedIssueRepository.append(issue)
+        filedIssueRepository.update(issue.filedAs(number, NOW))
+        open(number, createdAt = Instant.now(), author = IssueAuthor("ade[bot]", "NONE", isServer = true))
+    }
 
     private fun label(number: Int, by: String = WRITER, at: Instant = NOW) = issueTracker.label(number, IssueLabel.ADE, by, at)
 

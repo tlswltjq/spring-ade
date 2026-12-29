@@ -77,6 +77,8 @@ class AssignmentStarter(
         // ADE가 스스로 라벨을 붙인 뒤에 사람이 등급을 바꿨거나, 작성자가 권한을 잃었을 수 있다.
         if (label.by == null && now.grade?.needsPerson != false) return refuse(repository.ref, now, label, AssignmentCommentWriter.NOT_SMALL)
         if (label.by == null && !isByWriter) return refuse(repository.ref, now, label, AssignmentCommentWriter.AUTHOR_NOT_WRITER)
+        // 차례를 기다리는 사이에 사람이 직접 맡겨 이미 끝났을 수 있다.
+        if (label.by == null && active == null && taskRepository.findAll(repository.ref, issue.number).isNotEmpty()) return refuse(repository.ref, now, label, AssignmentCommentWriter.ALREADY_DONE)
         // 차례를 기다리는 사이에 권한을 잃었을 수 있다.
         if (label.by != null && !issueTracker.canWrite(repository.ref, label.by)) return refuse(repository.ref, now, label, assignmentCommentWriter.notWriter(label.by))
         val approved: ApprovedText? = if (isByWriter) null else {
