@@ -1,6 +1,6 @@
 # 처음 켜는 순서
 
-내 컴퓨터에서 서버를 켜고, 내 구독으로 첫 작업을 맡겨 PR을 받기까지의 순서다. 설정마다의 뜻은 [README](../README.md)에 있다.
+내 컴퓨터에서 서버를 켜고, 내 구독으로 첫 작업을 맡겨 PR을 받기까지의 순서다. 설정마다의 뜻은 [사용 설명서](guide.md)에 있다.
 
 필요한 것은 Claude의 유료 구독이나 API key(Anthropic 또는 OpenAI), 작업을 맡길 GitHub 저장소, memory 16GB 정도의 컴퓨터다. 디스크는 10GB 이상 비워 둔다.
 
@@ -64,7 +64,7 @@ docker run --rm -it ade-agent claude setup-token
 
 구독 대신 API key를 쓰려면 예시에서 막아 둔 `anthropic-api-key`를 풀고 `claude-subscription`을 지운다. key는 [Claude Console](https://platform.claude.com/settings/keys)에서 만든다. 쓴 만큼 돈이 나간다. `budget-usd`는 이 자원에 쓸 수 있는 돈이고, 에이전트의 `budgetUsd`(한 번 실행에 쓸 돈, 기본 5)의 1.2배보다 작으면 에이전트를 등록할 수 없다. 작게 시작하려면 `budget-usd`를 3으로 적고, 5번에서 `"budgetUsd": 1`을 함께 보낸다.
 
-Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-keys)를 `type: openai-api-key`로 적는다. 자원의 모양은 [자원](../README.md#자원)에 있다. ChatGPT 구독으로는 실행하지 않는다.
+Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-keys)를 `type: openai-api-key`로 적는다. 자원의 모양은 [자원](guide.md#자원)에 있다. ChatGPT 구독으로는 실행하지 않는다.
 
 **GitHub**
 
@@ -76,7 +76,7 @@ Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-key
 - Repository permissions: Actions는 Read-only, Issues와 Contents와 Pull requests는 Read and write
 - 저절로 붙는 Metadata 말고는 다른 권한을 주지 않는다
 
-나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. Java 21이 아닌 것을 쓰면 `setup`과 `allowed-hosts`도 적는다([실행 환경](../README.md#실행-환경)). DB가 필요한 테스트는 Testcontainers로 `mysql:8.4`를 띄우는 것만 `checks`에서 돈다([검증](../README.md#검증)).
+나온 token을 `ade.github.token`에, 저장소의 이름을 `ade.repositories`의 `name`에 적는다. `base-branch`와 `checks`는 그 저장소에 맞게 고친다. Java 21이 아닌 것을 쓰면 `setup`과 `allowed-hosts`도 적는다([실행 환경](guide.md#실행-환경)). DB가 필요한 테스트는 Testcontainers로 `mysql:8.4`를 띄우는 것만 `checks`에서 돈다([검증](guide.md#검증)).
 
 ## 4. 점검한다
 
@@ -111,7 +111,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 }'
 ```
 
-구독이나 API key는 `ade-local.yml`에 적은 것을 서버가 [실행기에 맞게](../README.md#자원) 쓴다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](../README.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](../README.md#분석)과 그 [평가](../README.md#평가)는 Anthropic의 API key가 있어야 한다.
+구독이나 API key는 `ade-local.yml`에 적은 것을 서버가 [실행기에 맞게](guide.md#자원) 쓴다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](guide.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](guide.md#분석)과 그 [평가](guide.md#평가)는 Anthropic의 API key가 있어야 한다.
 
 ## 6. 첫 작업을 맡긴다
 
@@ -123,7 +123,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"repo":"owner/name","issue":12}'
 ```
 
-이슈에 `/ade`라고 댓글을 써도 된다([이슈에 댓글로 맡기기](../README.md#이슈에-댓글로-맡기기)).
+이슈에 `/ade`라고 댓글을 써도 된다([이슈에 댓글로 맡기기](guide.md#이슈에-댓글로-맡기기)).
 
 응답에 `tsk_`로 시작하는 `id`가 있다. 아래의 `tsk_...`에 그 값을 넣어 상태를 본다.
 
@@ -131,8 +131,8 @@ curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"repo
 curl localhost:8080/tasks/tsk_...
 ```
 
-- `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`이고, 서버가 무엇을 확인했는지 `noChange`에 있다([바꿀 것이 없었으면](../README.md#바꿀-것이-없었으면)).
-- PR의 CI(GitHub Actions)가 실패하면 서버가 같은 PR에서 두 번까지 고친다. 바꾸고 싶은 것이 있으면 PR에 `/ade 이름을 줄여 줘`처럼 댓글로 시킨다. 그동안 작업은 다시 `QUEUED`, `RUNNING`이 된다([PR을 연 뒤에 고치기](../README.md#pr을-연-뒤에-고치기)).
+- `QUEUED`, `RUNNING`, `PUSHED`를 거쳐 `PR_OPENED`가 되면 `prUrl`에 PR의 주소가 있다. 바꿀 것이 없었으면 `NO_CHANGES`이고, 서버가 무엇을 확인했는지 `noChange`에 있다([바꿀 것이 없었으면](guide.md#바꿀-것이-없었으면)).
+- PR의 CI(GitHub Actions)가 실패하면 서버가 같은 PR에서 두 번까지 고친다. 바꾸고 싶은 것이 있으면 PR에 `/ade 이름을 줄여 줘`처럼 댓글로 시킨다. 그동안 작업은 다시 `QUEUED`, `RUNNING`이 된다([PR을 연 뒤에 고치기](guide.md#pr을-연-뒤에-고치기)).
 - `QUEUED`에서 멈춰 있으면 `waiting`에 이유가 있다. `after`에 작업이 있으면 그 작업들의 PR을 모두 병합해야 시작한다.
 - `FAILED`면 `failureReason`을 보고 고친 뒤 `curl -X POST localhost:8080/tasks/tsk_.../retry`로 다시 맡긴다. agent가 쓰지 못한 명령은 서버의 로그에 남는다.
 - 멈추려면 `curl -X POST localhost:8080/tasks/tsk_.../cancel`이다.
@@ -185,7 +185,7 @@ rm -rf ~/.ade ade-local.yml
 3. App의 화면에서 App ID와 Client ID를 보고, client secret을 만들고, private key를 만들어 받는다. App의 주소(`github.com/apps/<slug>`)에 나오는 이름과 내 숫자 id(`gh api user --jq .id`)도 본다. private key 파일은 서버에 두고 서버를 실행하는 사용자만 읽게 한다(`chmod 600`).
 4. `ade-local.yml`에 `mode: app`과 `app`의 `base-url`, `id`, `slug`, `client-id`, `client-secret`, `private-key-path`, `operator-id`를 적는다. `repositories`와 `github.token`은 지운다. `./gradlew preflight`가 빠진 것과 모자란 권한을 알려 준다. 빠졌거나 틀린 채로 켜면 서버가 뜨지 않는다.
 5. 서버를 켜고 1번의 주소를 열어 로그인한다. 로그인은 서버의 memory에만 있어, 서버를 다시 켜면 다시 로그인한다.
-6. 화면에서 차례로 한다. 에이전트는 서버가 켜지면서 [등록해 둔다](../README.md#기본-에이전트). **프로젝트**의 "저장소 가져오기"에서 App을 설치하고 저장소 하나를 고른다. 서버가 저장소를 읽어 채운 설정을 보고 "시작"을 누른다. 검증이 한 번 통과하면 저절로 일을 맡을 수 있게 된다. 그다음 **이슈**에서 "작업 시작"을 누른다. 처음에는 작은 이슈 하나로 해 본다.
+6. 화면에서 차례로 한다. 에이전트는 서버가 켜지면서 [등록해 둔다](guide.md#기본-에이전트). **프로젝트**의 "저장소 가져오기"에서 App을 설치하고 저장소 하나를 고른다. 서버가 저장소를 읽어 채운 설정을 보고 "시작"을 누른다. 검증이 한 번 통과하면 저절로 일을 맡을 수 있게 된다. 그다음 **이슈**에서 "작업 시작"을 누른다. 처음에는 작은 이슈 하나로 해 본다.
 
 이 컴퓨터에서만 써 보려면 `base-url`을 `http://localhost:8080`으로 적고 그 주소로 연다. `127.0.0.1`로는 열리지 않는다. `curl`로 부르는 API와 `sudo ade ui`도 로그인하지 않아 되지 않는다.
 
@@ -228,7 +228,7 @@ sudo ade setup
 
 `sudo ade update`는 새 버전을 다 만들 때까지 전의 서버를 켜 둔다. 바꿔 끼우기 직전에 기록을 백업하고, 켜진 적이 있는 전의 버전을 `/home/ade/previous`에 하나 남긴다. 새 버전이 켜지지 않거나 문제가 있으면 `sudo ade rollback`으로 돌아간다. 저절로 돌아가지는 않는다.
 
-- 새 버전이 DB의 모양을 바꾸지 않았으면 기록은 그대로다. 바꿨으면 기록도 올리기 전의 것으로 되돌린다. 어느 쪽인지 먼저 보여 주고 묻는다. 되돌린 기록은 [백업에서 되살린](../README.md#백업에서-되살리면) 것과 같다.
+- 새 버전이 DB의 모양을 바꾸지 않았으면 기록은 그대로다. 바꿨으면 기록도 올리기 전의 것으로 되돌린다. 어느 쪽인지 먼저 보여 주고 묻는다. 되돌린 기록은 [백업에서 되살린](guide.md#백업에서-되살리면) 것과 같다.
 - 고친 버전이 나오면 다시 `sudo ade update`를 한다.
 - 저장소에 `setup`, `allowed-hosts`, `default-agent`를 적었으면, 그것을 모르는 버전으로 돌아갔을 때 서버가 모르는 설정이라며 켜지지 않는다. `sudo ade edit`로 그 값들을 지우고 `sudo ade start`를 한다. 그 버전은 Java 21만 있으므로 다른 언어의 저장소는 다시 올릴 때까지 뺀다.
 - `rollback`이 있는 버전으로 처음 올릴 때는 돌아갈 버전이 없다. 그다음부터 된다.
@@ -249,7 +249,7 @@ sudo ade setup
 작업의 기록(DB)을 한 시간마다 `/home/ade/backups`에 백업한다. 마지막 24개와, 그보다 오래된 것은 하루에 하나씩 14일 치를 남기고 지운다. 마지막으로 백업한 때와 실패는 `sudo ade status`에 나온다.
 
 - `sudo ade restore`는 마지막 백업으로, `sudo ade restore /home/ade/backups/ade-20261226T080000Z.sql.gz`는 그 백업으로 되돌린다. 이름의 시각은 UTC다. 지금의 기록을 먼저 백업하고 그 파일의 이름을 보여 준다. 잘못 되돌렸으면 그 파일로 다시 되돌린다.
-- 되돌린 서버는 백업한 뒤에 이미 한 일을 다시 하지 않는다. 무엇이 달라지는지는 [백업에서 되살리면](../README.md#백업에서-되살리면)에 있다.
+- 되돌린 서버는 백업한 뒤에 이미 한 일을 다시 하지 않는다. 무엇이 달라지는지는 [백업에서 되살리면](guide.md#백업에서-되살리면)에 있다.
 - token을 적은 `ade-local.yml`은 백업에 넣지 않는다. 기록에 지금 쓰는 token이 섞여 있으면 백업하지 않고 실패한다. 이슈의 글과 agent의 응답, 검증의 출력은 백업에 있다. 비공개 저장소면 백업도 남에게 보이지 않게 둔다.
 - 백업은 같은 디스크에 있다. 서버나 디스크를 잃으면 함께 사라진다. 가끔 내 컴퓨터로 옮겨 둔다: `ssh ubuntu@<주소> "sudo sh -c 'cat \$(ls /home/ade/backups/*.sql.gz | tail -n 1)'" > ade.sql.gz`
 

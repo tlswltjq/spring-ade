@@ -1,6 +1,6 @@
 # 구조
 
-코드를 읽거나 고치기 전에 보는 문서다. 쓰는 방법과 설정값은 [README](../README.md)에, 처음 켜는 순서는 [running.md](running.md)에 있다. 결정의 자세한 이유는 링크한 이슈에 있다.
+코드를 읽거나 고치기 전에 보는 문서다. 쓰는 방법과 설정값은 [사용 설명서](guide.md)에, 처음 켜는 순서는 [running.md](running.md)에 있다. 결정의 자세한 이유는 링크한 이슈에 있다.
 
 - [한눈에](#한눈에)
 - [작업 하나가 PR이 되기까지](#작업-하나가-pr이-되기까지)
@@ -357,6 +357,7 @@ flowchart LR
 | `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 5분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
 | `InstallationTokens` | 받은 token을 저장소마다 하나씩 memory에 둔다. GitHub가 준 끝나는 때(`expires_at`)의 10분 전부터 새로 받는다. 함께 물어도 한 번만 받는다 |
 | `AppCredentialProvider` | `GitHubCredentialProvider`의 구현. 프로젝트의 지금 이름과 token을 준다. 막힌 프로젝트, 볼 수 없는 저장소, 다른 workspace의 설치, 프로젝트가 아닌 저장소에는 주지 않는다 |
+| `AppCommitAuthors` | 커밋 작성자를 App의 봇 계정(`<봇 ID>+<slug>[bot]@users.noreply.github.com`)으로 정한다. 봇 ID는 GitHub에서 조회해 memory에 둔다 |
 | `InstallationSynchronizer` | 설치와 저장소의 table을 GitHub의 지금 상태에 맞춘다. 켤 때와 5분마다, webhook을 받았을 때, 사람이 누를 때 같은 코드가 한다 |
 | `InstallationBlocker` | 권한을 잃은 것을 적고 그 프로젝트를 막는다(`ProjectBlocker`) |
 | `WebhookReceiver`, `DeliveryHandler` | `POST /webhooks/github`의 서명을 보고 적어 둔다(`github_delivery`). 나중에 그 설치를 맞춘다 |
@@ -365,6 +366,8 @@ flowchart LR
 - 저장소가 다른 설치로 옮겨졌거나, 목록에서 빠졌거나, 설치가 멈추거나 지워지면 프로젝트를 `BLOCKED`로 만든다. 권한을 되찾아도 저절로 풀지 않는다. 기록은 지우지 않는다.
 - GitHub에서 끝까지 읽지 못했으면 아무것도 바꾸지 않는다. 설치가 없다는 답은 목록에서 한 번 더 확인하고, 저장소의 수가 GitHub가 말한 수와 다르면 읽는 사이에 바뀐 것으로 보고 다음에 다시 읽는다.
 - webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다. 서명은 본문만 지키므로, 전에 받은 것을 이름만 바꿔 다시 보내면 또 받는다. 그래도 막히기만 하고, GitHub에 다시 묻기 때문에 권한이 늘지 않는다.
+- ADE의 커밋과 사람의 커밋은 이메일로 구분한다. 봇 계정의 이메일과, 전에 쓰던 `ade@localhost`를 모두 ADE의 것으로 본다. 봇 계정인지는 설정의 `ade.app.slug`로 판단하고 GitHub를 호출하지 않는다. GitHub가 PR에 기준 브랜치를 합친 커밋도 작성자는 봇이다. 그래서 푸시한 커밋을 찾을 때는(`GitWorkspaceManager.findPushed`) committer가 GitHub인 것을 뺀다.
+- 봇 계정을 조회하지 못했거나 `ade.app.slug`가 App의 실제 이름과 다르면 `ade@localhost`로 커밋하고 경고를 남긴다. 작성자 표시 때문에 완성된 작업의 푸시를 미루거나 실패로 처리하지 않는다. 다음 커밋에서 다시 조회한다.
 - 테스트는 `FakeGitHubApp`(`src/demo`)을 쓴다. 저장소 여럿, 설치, token의 범위와 기한, 로그인, webhook을 흉내 낸다. `AppModeTest`를 상속하면 이것에 연결한 서버에서 돈다.
 
 ## 프로젝트로 등록한 저장소
@@ -380,7 +383,7 @@ flowchart LR
 
 ## 지시 하나를 끝까지 하기
 
-사람이 프로젝트에 적은 지시 하나가 Goal이다. Goal은 나누는 작업, 고치는 작업, 자동 병합을 이어 붙일 뿐이고, 저마다의 일은 앞에 적은 길로 한다. 쓰는 법은 [README](../README.md#지시-하나로-끝까지-맡기기)에 있다.
+사람이 프로젝트에 적은 지시 하나가 Goal이다. Goal은 나누는 작업, 고치는 작업, 자동 병합을 이어 붙일 뿐이고, 저마다의 일은 앞에 적은 길로 한다. 쓰는 법은 [사용 설명서](guide.md#지시-하나로-끝까지-맡기기)에 있다.
 
 ```mermaid
 flowchart TD
@@ -543,7 +546,7 @@ stateDiagram-v2
 
 위에서 아래로만, 건너뛰지 않고 참조한다. `api`는 `application`만 부른다. 값과 예외(`Task`, `AgentProfile` 등)는 `domain`에 있고 어디서나 쓴다. `LayerRulesTest`가 어긴 것을 찾는다. 설정은 `AdeProperties`가 읽고, `AdeConfiguration`이 `domain`의 값으로 바꾼다.
 
-저장소의 나머지는 이렇다. `src/demo`는 체험과 테스트가 함께 쓰는 가짜 GitHub, `demo`는 [체험](../README.md#체험하기)의 구성과 가짜 agent, `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
+저장소의 나머지는 이렇다. `src/demo`는 체험과 테스트가 함께 쓰는 가짜 GitHub, `demo`는 [체험](guide.md#체험하기)의 구성과 가짜 agent, `docker/agent`는 agent의 image, `docker/proxy`는 밖으로 나가도 되는 주소, `src/main/resources/db/migration`은 table이다.
 
 ### 로그인이 있는 서버
 
@@ -637,11 +640,11 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 저장소를 등록하는 방법, GitHub의 token | `ProjectCatalog`, `GitHubCredentialProvider`의 구현. 설정 파일의 것은 `LocalProjectCatalog`와 `FixedCredentialProvider`, app의 것은 `DatabaseProjectCatalog`와 `AppCredentialProvider`다([#181](https://github.com/tlswltjq/spring-ade/issues/181)) | 새 일을 맡는 저장소와, 이미 접수한 일이 따를 설정은 다를 수 있어 따로 묻는다 |
 | GitHub App이 받을 권한 | `GitHubApp.PERMISSIONS`와 GitHub의 App 설정 | 둘이 같아야 한다. 여기에만 더하면 GitHub가 token을 주지 않는다(422). 설치한 계정마다 새 권한을 승인해야 한다 |
 | 프로젝트가 고를 수 있는 실행 환경 | `ade-local.yml`의 `ade.setup-profiles`. 적지 않아도 있는 것은 `BuiltInSetups` | 고친 뒤 서버를 다시 켜고, 프로젝트의 설정을 다시 저장해 확인해야 적용된다 |
-| 서버가 스스로 등록하는 기본 에이전트의 모델과 상한 | `StarterAgents` | 이미 등록한 서버에는 적용되지 않는다. README의 "기본 에이전트"도 고친다 |
+| 서버가 스스로 등록하는 기본 에이전트의 모델과 상한 | `StarterAgents` | 이미 등록한 서버에는 적용되지 않는다. 사용 설명서의 "기본 에이전트"도 고친다 |
 | 등록할 때 제안하는 설정 | `SettingsSuggester` | `SaveProjectSettingsTest`. 저장소의 파일은 읽기만 한다 |
 | 아무것도 적지 않은 저장소가 연결할 수 있는 주소 | `docker/proxy/allowed-hosts.txt` | `docker compose -f docker/compose.yml restart proxy`를 해야 적용된다. `docker logs ade-proxy`에서 `TCP_DENIED`와 `terminate`가 막은 것이다 |
 | 새 실행기 | `AgentExecutor`에 값을 더하고 `AgentRunner`를 구현해 `CliAgentRunner`에 넣는다 | `docker/agent/Dockerfile`에 CLI를, `allowed-hosts.txt`와 `model-hosts.txt`에 API의 주소를 더한다. 도구의 표기는 `AgentExecutor.supports`, 구독이나 key의 종류는 `ResourceType`, 켜기 전의 점검은 `preflight`의 `ContainerProbe.kt`에 있는 `AgentCli`다. `CodexCliAgentRunner`와 그 테스트가 본보기다 |
-| 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 README의 "평가"대로 앞뒤를 비교한다 |
+| 분석이 쓰는 말과 도구 | `IssueAnalyzer`, `AnalysisTools` | 도구를 더하면 `AnalysisToolNames`에도 넣고 에이전트를 다시 등록한다. 등록할 때의 도구 목록이 저장되어 있다. 고친 뒤 사용 설명서의 "평가"대로 앞뒤를 비교한다 |
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 작업이 누구 차례인지, 무엇을 할 일로 세는지 | `Turn`에 값을, `TurnSql.rulesOf`에 조건을 더한다. 끝난 작업에도 있을 수 있는 것이면 `TurnSql`의 `LIVE`에서도 찾는다. 글은 `TurnText`와 `NowDetail` | `TurnTest`. 메뉴, 첫 화면, 할 일, 작업 하나가 모두 이것을 읽는다. 화면마다 따로 정하지 않는다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
@@ -770,7 +773,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 제안이 있으면 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
 | 제안 없이 질문만 낸 분석은 다음 일이 시작될 때까지 할 일이다. 화면에서 답하고 이어서 분석하거나 그만둔다 ([#243](https://github.com/tlswltjq/spring-ade/issues/243)) | 답만 적고 다시 분석하지 않으면 아무것도 이어지지 않는다 | `ProjectSql.UNDECIDED`, `AnalysisContinuer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
-| `ade` 라벨로 맡긴 이슈가 아니면 PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
+| `ade` 라벨로 맡긴 이슈가 아니면 PR을 병합해도 이슈는 닫히지 않는다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter` |
+| 커밋 작성자는 GitHub App의 봇 계정이다. App이 없는 서버(`ade.mode=local`)는 `spring-ade`다 ([#352](https://github.com/tlswltjq/spring-ade/issues/352)) | ADE가 작성한 커밋을 GitHub에서 구분할 수 있다. 토큰 방식에는 연결할 봇 계정이 없다 | `AppCommitAuthors`, `AdeConfiguration` |
 | 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |
 
 ## 아직 모르는 것

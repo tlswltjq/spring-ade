@@ -3,6 +3,7 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.BaseComparison
 import com.ade.domain.ChangedFile
+import com.ade.domain.CommitAuthors
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
@@ -27,6 +28,7 @@ import tools.jackson.databind.JsonNode
 @ConditionalOnWorker
 class HttpPullRequests(
     private val gitHubApi: GitHubApi,
+    private val commitAuthors: CommitAuthors,
 ) : PullRequests {
 
     override fun find(task: Task): String? = find(task.repository, task.branchName)
@@ -89,11 +91,11 @@ class HttpPullRequests(
         )
     }
 
-    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = findCommits(repository, number).count { it.parents.size < 2 && it.commit.author?.email != SERVER_EMAIL }
+    override fun countPersonCommits(repository: RepositoryRef, number: Int): Int = findCommits(repository, number).count { it.parents.size < 2 && !commitAuthors.isOurs(it.commit.author?.email) }
 
     // App이 시켜 GitHub가 합친 commit의 글쓴이는 App의 bot이다. 사람이 GitHub의 화면에서 충돌을 풀어도 committer는 GitHub라 글쓴이로 가린다.
     override fun countPersonMerges(repository: RepositoryRef, number: Int): Int =
-        findCommits(repository, number).count { it.parents.size >= 2 && it.commit.author?.email.orEmpty().let { email -> email != SERVER_EMAIL && !email.endsWith(BOT_EMAIL) } }
+        findCommits(repository, number).count { it.parents.size >= 2 && it.commit.author?.email.let { email -> !commitAuthors.isOurs(email) && !email.orEmpty().endsWith(BOT_EMAIL) } }
 
     // GitHub는 PR 하나에 commit을 250개까지만 보여 준다.
     private fun findCommits(repository: RepositoryRef, number: Int): List<CommitJson> {
@@ -238,7 +240,7 @@ class HttpPullRequests(
 
     companion object {
         private const val PAGE_SIZE = 100
-        private const val BOT_EMAIL = "[bot]@users.noreply.github.com"
+        private const val BOT_EMAIL = "[bot]${AppCommitAuthors.NO_REPLY_HOST}"
         private val REFUSALS: Set<Int> = setOf(403, 404, 405, 409, 422)
         private val MESSAGE = Regex(""""message"\s*:\s*"([^"]+)"""")
     }

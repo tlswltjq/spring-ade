@@ -118,6 +118,6 @@ class DatabaseCheck(
     }
 
     companion object {
-        private const val REGISTER = "서버를 켠 뒤 README의 \"에이전트\"를 따라 등록합니다."
+        private const val REGISTER = "서버를 켠 뒤 docs/guide.md의 \"에이전트\"를 따라 등록합니다."
     }
 }

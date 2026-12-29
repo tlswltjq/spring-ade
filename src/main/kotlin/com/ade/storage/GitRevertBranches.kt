@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.ConditionalOnWorker
+import com.ade.domain.CommitAuthors
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RevertBranches
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component
 @ConditionalOnWorker
 class GitRevertBranches(
     private val clones: GitClones,
+    private val commitAuthors: CommitAuthors,
 ) : RevertBranches {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
@@ -47,7 +49,7 @@ class GitRevertBranches(
         if (merged.exitCode != 0) return@locking RevertPush.Failed("그 뒤에 병합한 것과 충돌합니다${lines.drop(1).ifEmpty { null }?.joinToString(prefix = "(", postfix = ")", limit = MAX_NAMES) { "`$it`" }.orEmpty()}.")
         val tree: String = lines.first()
         if (tree == clones.git.run(clone, "rev-parse", "$base^{tree}").trim()) return@locking RevertPush.Failed("이미 되돌려져 있습니다.")
-        val commit: String = clones.git.run(clone, *AUTHOR, "commit-tree", tree, "-p", base, input = message).trim()
+        val commit: String = clones.git.run(clone, *commitAuthors.find(repository).toGitOptions(), "commit-tree", tree, "-p", base, input = message).trim()
         try {
             clones.runRemote(repository, "push", "--quiet", "--no-verify", "--recurse-submodules=no", "origin", "+$commit:refs/heads/$branch")
         } catch (e: IllegalStateException) {
@@ -60,8 +62,6 @@ class GitRevertBranches(
     }
 
     companion object {
-        private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=$SERVER_EMAIL")
-
         // git merge-tree가 충돌했을 때의 exit code.
         private const val CONFLICTED = 1
         private const val MAX_OUTPUT_BYTES = 1_000_000

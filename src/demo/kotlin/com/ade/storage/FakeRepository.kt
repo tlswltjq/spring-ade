@@ -560,7 +560,8 @@ open class FakeRepository(
     private fun HttpExchange.answer(status: Int, body: Any) = answerJson(json, status, body)
 
     companion object {
-        private const val BOT_ID = 900_000_001L
+        // App의 봇 계정의 숫자 id.
+        const val BOT_ID = 900_000_001L
         private const val OUTSIDER_ID = 900_000_002L
         private val CLOSES = Regex("(?im)^closes #(\\d+)$")
 

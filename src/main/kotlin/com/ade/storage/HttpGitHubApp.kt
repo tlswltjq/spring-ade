@@ -31,6 +31,13 @@ class HttpGitHubApp(
 ) : GitHubApp, InstallationTokenIssuer {
     private val rest: RestClient = appRestClient(endpoint)
 
+    override fun readSlug(): String = callGitHub {
+        rest.get().uri("/app").headers { it.setBearerAuth(createProof()) }.exchange { _, response ->
+            if (response.statusCode.value() != 200) throw response.failure()
+            response.json().path("slug").asString("").also { check(it.isNotEmpty()) { "GitHub가 App의 이름을 알려 주지 않았다" } }
+        }
+    }
+
     override fun findInstallations(): List<GitHubInstallation> = callGitHub {
         rest.getPages("/app/installations", createProof(), name = null).flatMap { it.values() }.map(::toInstallation)
     }
