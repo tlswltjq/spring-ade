@@ -14,7 +14,7 @@ class PromptWriterTest {
     private val issues: MutableMap<Int, Issue> = mutableMapOf()
     private val read: MutableList<Int> = mutableListOf()
     private val issueReader = object : IssueReader {
-        override fun find(repository: RepositoryRef, number: Int): Issue? {
+        override fun find(repository: RepositoryRef, number: Int, task: TaskId?): Issue? {
             assertEquals("octo/sample", repository.name)
             read += number
             return issues[number]

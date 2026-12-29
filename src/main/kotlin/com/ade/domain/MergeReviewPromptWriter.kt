@@ -15,7 +15,7 @@ class MergeReviewPromptWriter(
 ) {
     // decisions는 사람이 정한 것이다(DecisionWriter).
     fun write(task: Task, reviewer: AgentProfile, decisions: String?): String {
-        val issue: Issue = issueReader.find(task.repository, task.issueNumber) ?: throw TaskPreparationException("이슈를 찾지 못했습니다.")
+        val issue: Issue = issueReader.find(task.repository, task.issueNumber, task.id) ?: throw TaskPreparationException("이슈를 찾지 못했습니다.")
         if (!issue.author.trusted) throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         val purpose: String = buildString {
             if (task.scope != null) appendLine("# 범위\n\n이 PR은 이슈 가운데 `${task.scope}` 범위만 맡았다.\n")
