@@ -6,6 +6,7 @@ import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueTracker
+import com.ade.domain.LabelChange
 import com.ade.domain.Labeler
 import com.ade.domain.OpenIssue
 import com.ade.domain.RepositoryRef
@@ -101,12 +102,32 @@ class HttpIssueTracker(
         }
     }
 
+    override fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int> = call(repository) { rest ->
+        val found: MutableSet<Int> = mutableSetOf()
+        var number = 1
+        do {
+            val page: List<IssueJson> = rest.getPage("/issues?labels=${label.text}&state=open&", number, ISSUES)
+            found += page.map { it.number }
+            number++
+        } while (page.size == PAGE_SIZE && number <= MAX_READS)
+        found
+    }
+
+    override fun findLabelChange(repository: RepositoryRef, number: Int, label: IssueLabel): LabelChange? = call(repository) { rest ->
+        rest.findLastChange(number, label)?.let {
+            LabelChange(it.event == "labeled", it.actor?.login ?: "ghost", it.actor?.id, isServer = it.actor != null && isServer(it.actor, it.app), isBot = it.actor?.isBot == true, it.createdAt)
+        }
+    }
+
     override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? = call(repository) { rest ->
-        // 오래된 것부터 온다. 끝까지 읽지 못했으면 마지막에 누가 붙였는지 알 수 없다.
-        val events: List<EventJson> = rest.readAll("/issues/$number/events", EVENTS)?.takeIf { it.size < MAX_READS * PAGE_SIZE }.orEmpty()
-        val last: EventJson? = events.lastOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
+        val last: EventJson? = rest.findLastChange(number, label)
         last?.actor?.takeIf { last.event == "labeled" }?.let { Labeler(it.login, isServer = isServer(it, last.app), last.createdAt) }
     }
+
+    // 오래된 것부터 온다. 끝까지 읽지 못했으면 마지막에 누가 했는지 알 수 없다.
+    private fun RestClient.findLastChange(number: Int, label: IssueLabel): EventJson? =
+        readAll("/issues/$number/events", EVENTS)?.takeIf { it.size < MAX_READS * PAGE_SIZE }.orEmpty()
+            .lastOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
 
     override fun canWrite(repository: RepositoryRef, login: String): Boolean = call(repository) { rest ->
         rest.get().uri("/collaborators/{login}/permission", login).exchange { _, response ->
