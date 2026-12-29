@@ -12,8 +12,9 @@ import java.time.temporal.ChronoUnit
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 사람이 needs-human 라벨을 떼면, 질문한 뒤에 쓴 댓글을 답으로 받는다. 댓글이 없으면 추천한 선택지로 답한 것으로 본다.
-// 답할 수 있는 사람이 무엇이든 썼으면 추천을 따르지 않는다. 답으로 읽지 못하면 이유를 알리고 다시 묻는다.
+// 사람이 needs-human 라벨을 떼면, 질문한 뒤에 쓴 댓글을 답으로 받는다. 답으로 읽지 못하면 이유를 알리고 다시 묻는다.
+// 댓글이 없으면 그 사람이 직접 맡겠다는 뜻으로 보고 담당자로 지정해 넘긴다(IssueHandover). 작은 수정(T1)의 질문만 추천한 선택지로 답한 것으로 본다.
+// 어느 쪽으로 할지는 질문의 댓글에 알린 대로다. 답할 수 있는 사람이 무엇이든 썼으면 댓글이 없는 것으로 보지 않는다.
 @Component
 @ConditionalOnAppMode
 @ConditionalOnWorker
@@ -27,6 +28,7 @@ class LabelAnswerer(
     private val taskRepository: TaskRepository,
     private val pullRequestWriter: PullRequestWriter,
     private val requestPolicy: RequestPolicy,
+    private val issueHandover: IssueHandover,
     private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
@@ -57,11 +59,12 @@ class LabelAnswerer(
         val isSilent: Boolean = readings.isNotEmpty() && readings.values.all { it is WrittenAnswer.None } && written.values.flatten().none { readUntil == null || it.changedAt.isAfter(readUntil) }
         // 라벨부터 떼고 댓글을 쓰는 사람도 있다.
         if (isSilent && Instant.now(clock).isBefore(removal.at.plus(GRACE))) return LabelAnswer.Pending
-        readings.forEach { (question, reading) ->
+        if (isSilent) refusals += settleUnanswered(repository, number, readings.keys.toList(), removal)
+        else readings.forEach { (question, reading) ->
             val refusal: String? = when (reading) {
                 is WrittenAnswer.Given -> submit(repository, question, reading.choice, reading.by, reading.url, note = reading.omission?.let { "${question.id.label}에 대한 답변을 확인했습니다. $it" })
                 is WrittenAnswer.Unusable -> reading.reason
-                WrittenAnswer.None -> if (isSilent) followRecommendation(repository, question, removal) else "${question.id.label}에는 아직 답변이 없습니다."
+                WrittenAnswer.None -> "${question.id.label}에는 아직 답변이 없습니다."
             }
             refusal?.let { refusals += it }
         }
@@ -78,10 +81,35 @@ class LabelAnswerer(
             .sortedBy { it.remark.writtenAt }.filter { !it.isOfServer || it.questionId != null }
     }
 
-    private fun followRecommendation(repository: RepositoryRef, question: Inquiry, removal: LabelChange): String? {
-        val recommended: Int? = question.content.recommended?.takeIf { number -> replyRepository.findQuestion(question)?.let { pullRequestWriter.tellsRecommendation(it.body, number) } == true }
-        // 물은 뒤에 추천이 생기거나 바뀌었으면, 라벨을 뗀 사람은 그 추천을 보지 못했다.
-        recommended ?: return "${question.id.label}에는 댓글로 안내한 추천 선택지가 없어 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요."
+    // 답변 없이 라벨만 뗐다. 질문의 댓글에 알린 대로 한다. 하지 못한 것은 그 이유를 돌려준다.
+    private fun settleUnanswered(repository: RepositoryRef, number: Int, questions: List<Inquiry>, removal: LabelChange): List<String> {
+        val promised: Map<Inquiry, UnansweredRemoval> = questions.associateWith { promiseOf(it) }
+        val refusals: List<String> = promised.filterValues { it == UnansweredRemoval.ASK_AGAIN }.keys.map {
+            "${if (it.subject is InquirySubject.Goal) "목표의 질문(${it.id.label})" else it.id.label}에는 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요."
+        }
+        val settled: List<Inquiry> = promised.filterValues { it != UnansweredRemoval.ASK_AGAIN }.keys.toList()
+        return refusals + when {
+            settled.isEmpty() -> emptyList()
+            // 한 이슈의 일을 사람과 ADE가 나눠 맡지 않는다. 하나라도 넘기기로 했으면 거기에서 기다리던 것을 모두 넘긴다.
+            promised.values.any { it == UnansweredRemoval.HAND_OVER } ->
+                if (issueHandover.handOver(repository, number, settled, removal.login)) emptyList()
+                else listOf("`${removal.login}` 계정을 담당자로 지정하지 못했습니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요.")
+            else -> settled.mapNotNull { followRecommendation(repository, it, checkNotNull(it.content.recommended), removal) }
+        }
+    }
+
+    // 질문의 댓글에 무엇을 한다고 알렸는지. 물은 뒤에 추천이 생기거나 바뀌었으면, 라벨을 뗀 사람은 그 추천을 보지 못했다. 알린 것이 없으면 답변을 받는다.
+    private fun promiseOf(question: Inquiry): UnansweredRemoval {
+        val body: String = replyRepository.findQuestion(question)?.body ?: return UnansweredRemoval.ASK_AGAIN
+        return when {
+            question.subject is InquirySubject.Goal -> UnansweredRemoval.ASK_AGAIN
+            question.content.recommended?.let { pullRequestWriter.tellsRecommendation(body, it) } == true -> UnansweredRemoval.FOLLOW_RECOMMENDATION
+            pullRequestWriter.tellsHandover(body) -> UnansweredRemoval.HAND_OVER
+            else -> UnansweredRemoval.ASK_AGAIN
+        }
+    }
+
+    private fun followRecommendation(repository: RepositoryRef, question: Inquiry, recommended: Int, removal: LabelChange): String? {
         // 댓글 대신 이슈의 본문에 부족한 내용을 적었을 수 있다.
         val addition: String? = EDITED.takeIf { question.subject is InquirySubject.Triage && question.content.options[recommended - 1] != TriageCommentWriter.RETRY }
         return submit(repository, question, InquiryChoice.Option(recommended, addition), removal.login, url = null, note = "`${removal.login}`님이 댓글 없이 `${IssueLabel.NEEDS_HUMAN.text}` 라벨을 떼어, ${question.id.label}의 추천 선택지를 답변으로 처리했습니다.")

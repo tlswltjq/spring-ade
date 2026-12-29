@@ -45,6 +45,12 @@ class FakeIssueTracker : IssueTracker {
     // 저장소에 쓸 수 있는 사람의 GitHub 이름.
     val writers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    // 담당자로 지정한 PR의 번호와 담당자. 이슈의 담당자는 open에 있다.
+    val assigned: MutableMap<Int, List<String>> = ConcurrentHashMap()
+
+    // 저장소에 쓸 수 있어도 담당자로 지정되지 않는 사람.
+    val unassignable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     // 이슈마다 먼저 끝나야 하는 열린 이슈의 번호.
     val blockers: MutableMap<Int, List<Int>> = ConcurrentHashMap()
 
@@ -73,6 +79,8 @@ class FakeIssueTracker : IssueTracker {
         changes.clear()
         removals.clear()
         writers.clear()
+        assigned.clear()
+        unassignable.clear()
         blockers.clear()
         texts.clear()
         calls.clear()
@@ -167,6 +175,17 @@ class FakeIssueTracker : IssueTracker {
     override fun canWrite(repository: RepositoryRef, login: String): Boolean {
         record("canWrite ${repository.name} $login")
         return login in writers
+    }
+
+    // GitHub처럼 저장소에 쓸 수 없는 계정은 담당자가 되지 못한다.
+    override fun assign(repository: RepositoryRef, number: Int, login: String): Boolean {
+        record("assign ${repository.name} $number $login")
+        if (login !in writers || login in unassignable) return false
+        val issue: OpenIssue? = open[number]
+        if (issue == null && number !in pullRequests) return false
+        if (issue != null) open[number] = with(issue) { OpenIssue(number, title, author, labels, (assignees + login).distinct(), createdAt, appId, updatedAt = updatedAt.plusSeconds(1)) }
+        else assigned[number] = (assigned[number].orEmpty() + login).distinct()
+        return true
     }
 
     override fun findText(repository: RepositoryRef, number: Int): IssueText? {

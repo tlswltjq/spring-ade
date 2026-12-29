@@ -15,6 +15,7 @@ import com.ade.domain.InquirySubject
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
 import com.ade.domain.LabelChange
+import com.ade.domain.MergeGrade
 import com.ade.domain.OpenIssue
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
@@ -466,7 +467,7 @@ class AnswerByLabelFlowTest(
 
     private fun ask(subject: InquirySubject, number: Int, recommended: Int?): Inquiry {
         val content: InquiryContent = InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), recommended)
-        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content)) }).also { keep() }
+        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content, grade = MergeGrade.T1)) }).also { keep() }
     }
 
     private fun open(number: Int) = issueTracker.add(OpenIssue(number, "이슈 $number", IssueAuthor("octo", "OWNER"), emptySet(), assignees = emptyList(), Instant.now()))

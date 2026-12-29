@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.InquiryRepository
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.TaskAttemptRepository
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -17,6 +18,7 @@ class TaskInquirer(
     private val taskFixReader: TaskFixReader,
     private val pullRequestReader: PullRequestReader,
     private val inquiryRepository: InquiryRepository,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
     private val inquiryDesk: InquiryDesk,
     private val taskAttemptRepository: TaskAttemptRepository,
     private val taskMover: TaskMover,
@@ -35,7 +37,8 @@ class TaskInquirer(
         val fix: TaskFix? = taskFixReader.findCurrent(task)
         // PR을 고치다 물은 것은 시킨 사람이 보고 있는 PR에서 묻는다.
         val number: Int = if (fix == null) task.issueNumber else checkNotNull(pullRequestReader.find(task.id)).number
-        val draft = InquiryDraft(InquirySubject.OfTask(task.id), task.repository, number, question.content, attempt.id)
+        // `ade` 라벨로 맡긴 이슈면 그때 본 등급을 쓴다. 다른 방법으로 맡긴 작업의 등급은 모른다.
+        val draft = InquiryDraft(InquirySubject.OfTask(task.id), task.repository, number, question.content, attempt.id, grade = issueAssignmentRepository.findByTask(task.id)?.grade)
         transactionTemplate.executeWithoutResult {
             if (inquiryRepository.countAsked(task.id) >= policy.maxQuestions) {
                 val reason = "확인을 요청할 수 있는 횟수(${policy.maxQuestions}번)를 모두 사용했지만 결정이 필요한 사항이 남아 있습니다. 이슈에 답변을 작성하고 작업을 다시 맡겨 주세요. 남은 질문: ${question.content.question}"

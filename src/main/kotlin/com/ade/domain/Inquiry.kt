@@ -51,7 +51,30 @@ class InquiryDraft(
     val told: Set<String> = emptySet(),
     // 질문의 댓글에만 덧붙일 글. 화면에는 보여 주지 않는다.
     val note: String? = null,
+    // 질문한 이슈의 등급. 모르면 null이다. 답변 없이 needs-human 라벨만 뗐을 때 할 일을 정한다(UnansweredRemoval).
+    val grade: MergeGrade? = null,
 )
+
+// 답변 댓글 없이 needs-human 라벨만 뗐을 때 할 일. 질문의 댓글에 알린 대로 한다(PullRequestWriter.inquiryAsked, LabelAnswerer).
+enum class UnansweredRemoval {
+    // 설계를 바꾸지 않는 작은 수정(T1)이다. 추천한 선택지로 진행한다. 고친 것은 PR로 올라와 검사를 거친다.
+    FOLLOW_RECOMMENDATION,
+
+    // 라벨을 뗀 사람이 그 일을 맡겠다는 뜻으로 본다. 그 사람을 담당자로 지정하고 ADE는 질문과 작업을 취소한다(IssueHandover).
+    HAND_OVER,
+
+    // 목표의 질문은 담당자에게 넘길 일이 아니다. 답변을 받을 때까지 라벨을 다시 붙인다.
+    ASK_AGAIN,
+    ;
+
+    companion object {
+        fun of(draft: InquiryDraft): UnansweredRemoval = when {
+            draft.subject is InquirySubject.Goal -> ASK_AGAIN
+            draft.grade == MergeGrade.T1 && draft.content.recommended != null -> FOLLOW_RECOMMENDATION
+            else -> HAND_OVER
+        }
+    }
+}
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
 class InquiryContent private constructor(

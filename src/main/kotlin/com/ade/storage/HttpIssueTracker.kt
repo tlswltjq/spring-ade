@@ -171,6 +171,20 @@ class HttpIssueTracker(
         }
     }
 
+    // 담당자가 될 수 없는 계정은 GitHub가 오류 없이 뺀다. 응답의 담당자 목록에 있는지로 확인한다.
+    override fun assign(repository: RepositoryRef, number: Int, login: String): Boolean = call(repository) { rest ->
+        val assigned: Boolean? = rest.post().uri("/issues/$number/assignees").contentType(MediaType.APPLICATION_JSON).body(mapOf("assignees" to listOf(login))).exchange { _, response ->
+            when (response.statusCode.value()) {
+                201 -> response.bodyTo(AssignedJson::class.java)?.assignees.orEmpty().any { it.login.equals(login, ignoreCase = true) }
+                in MISSING -> null
+                else -> throw response.failure()
+            }
+        }
+        // 이슈가 없을 때와 저장소를 볼 수 없을 때의 상태 코드가 같다.
+        if (assigned == null) rest.checkRepository()
+        assigned == true
+    }
+
     // 다른 저장소의 이슈가 막고 있을 수도 있다. 그 번호도 함께 돌려준다.
     override fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int> = call(repository) { rest ->
         rest.readAll("/issues/$number/dependencies/blocked_by", BLOCKERS).orEmpty().filter { it.state == "open" }.map { it.number }
@@ -303,6 +317,8 @@ class HttpIssueTracker(
         @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
         @param:JsonProperty("performed_via_github_app") val app: AppJson?,
     )
+
+    private class AssignedJson(val assignees: List<UserJson>?)
 
     private class UserJson(val login: String, val id: Long?, val type: String?) {
         val isBot: Boolean get() = type == "Bot"

@@ -297,7 +297,8 @@ class AskAndAssignTest(
     @DisplayName("댓글 없이 needs-human을 떼어 추천을 고른 뒤 `ade`를 붙여도, 고른 것을 잃지 않는다")
     fun keepsRecommendationWhenHandedOver() {
         open(1)
-        classifier.answer(NEEDS_INFO)
+        // 작은 수정(T1)으로 분류한 이슈만 라벨만 떼어도 추천대로 진행한다.
+        classifier.answer(NEEDS_INFO.replace("\"T2\"", "\"T1\""))
         pass()
         issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(1))
         // 댓글을 쓰고 있을 수 있어 2분을 기다린다.

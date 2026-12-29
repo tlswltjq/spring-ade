@@ -45,7 +45,7 @@ class TriageFinisher(
                 issueTriageRepository.complete(id, outcome.result, outcome.spending, now)
                 when {
                     !outcome.result.decision.needsPerson -> comment(claimed.triage, triageCommentWriter.classified(outcome.result, claimed.triage.dropStaleCriteria(inquiryDesk.findAll(InquirySubject.Triage(id))), obstacle), now)
-                    obstacle == null -> ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage))
+                    obstacle == null -> ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage), outcome.result.grade)
                     // 되살려 활성화하면 다시 분류해 묻는다.
                     obstacle == AskingObstacle.ARCHIVED -> issueTriageRepository.closeAsked(id, IssueTriage.ARCHIVED, now)
                     else -> comment(claimed.triage, triageCommentWriter.notAsked(outcome.result, obstacle), now)
@@ -81,8 +81,9 @@ class TriageFinisher(
     private fun reportFailure(triage: IssueTriage, asks: Boolean, now: Instant) =
         if (asks) ask(triage, triageCommentWriter.failedQuestion(), note = null) else comment(triage, triageCommentWriter.failed(), now)
 
-    private fun ask(triage: IssueTriage, content: InquiryContent, note: String?) {
-        inquiryDesk.ask(InquiryDraft(InquirySubject.Triage(triage.id), triage.repository, triage.issueNumber, content, note = note))
+    // grade는 질문의 댓글에 적은 등급이다. 분류하지 못해 묻는 것이면 없다.
+    private fun ask(triage: IssueTriage, content: InquiryContent, note: String?, grade: MergeGrade? = null) {
+        inquiryDesk.ask(InquiryDraft(InquirySubject.Triage(triage.id), triage.repository, triage.issueNumber, content, note = note, grade = grade))
     }
 
     // 이슈마다 하나만 단다.

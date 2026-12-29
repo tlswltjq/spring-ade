@@ -50,6 +50,9 @@ interface IssueTracker {
     // 저장소에 쓸 수 있는 사람인지(GitHub의 write, maintain, admin). 공개 저장소에는 누구나 read 권한이 있다.
     fun canWrite(repository: RepositoryRef, login: String): Boolean
 
+    // 이슈나 PR의 담당자로 지정한다. 이미 있는 담당자는 그대로 둔다. 지정됐으면 true다. 담당자가 될 수 없는 계정이거나 이슈가 없어졌으면 false다.
+    fun assign(repository: RepositoryRef, number: Int, login: String): Boolean
+
     // 이 이슈보다 먼저 끝나야 하는 이슈(GitHub의 blocked by) 가운데 아직 열려 있는 것의 번호.
     fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int>
 
