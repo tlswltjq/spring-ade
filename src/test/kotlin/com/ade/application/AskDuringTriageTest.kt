@@ -424,7 +424,7 @@ class AskDuringTriageTest(
             open(old)
             classifier.answer(NEEDS_INFO)
             collectNewIssues.execute()
-            do Thread.yield() while (triageNextIssue.execute())
+            while (triageNextIssue.execute()) {}
             val question: Inquiry = questionsOf(old).single { it.isOpen }
             val subject = question.subject as InquirySubject.Triage
             open(new)
