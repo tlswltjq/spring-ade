@@ -117,6 +117,29 @@ class ProjectApiTest(
     }
 
     @Test
+    @DisplayName("이슈 자동 처리 설정을 읽고 저장한다. 켤 수 없거나 틀렸으면 422이고 이유를 알려 준다")
+    fun savesIssueFlow() {
+        val project: Project = createProject(ProjectState.READY)
+        val url = "$BASE/${project.id.value}/issue-flow"
+        fun put(body: String): MockHttpServletResponse = send(HttpMethod.PUT, url, body)
+        assertEquals("""{"mode":"OFF","since":null}""", get(url).contentAsString)
+        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, agent = "nobody").id)
+        assertTrue("에이전트(nobody)를 먼저 등록해야 합니다." in read(put("""{"mode":"TRIAGE"}"""))["detail"].asString())
+
+        registerAgent.execute(testAgent())
+        projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, agent = "kotlin-backend").id)
+        val on: JsonNode = read(put("""{"mode":"TRIAGE"}"""))
+        assertEquals("TRIAGE false", "${on["mode"].asString()} ${on["since"].isNull}")
+        assertEquals(on, read(get(url)))
+        listOf("{}", """{"mode":"ALL"}""", """{"mode":"AUTO"}""").forEach { assertEquals("422 ADE-060", answer(put(it)), it) }
+        assertEquals(on, read(get(url)))
+        assertEquals("""{"mode":"OFF","since":null}""", put("""{"mode":"OFF"}""").contentAsString)
+
+        val foreign = "$BASE/${createProject(ProjectState.READY, testProjects.viewer()).id.value}/issue-flow"
+        assertEquals(listOf("404 ADE-055", "404 ADE-055"), listOf(get(foreign), send(HttpMethod.PUT, foreign, """{"mode":"TRIAGE"}""")).map { answer(it) })
+    }
+
+    @Test
     @DisplayName("통과하면 시작하라고 확인을 맡기면 활성화를 따로 부르지 않아도 된다")
     fun activatesAfterVerification() {
         val project = "/${createProject().id.value}"
