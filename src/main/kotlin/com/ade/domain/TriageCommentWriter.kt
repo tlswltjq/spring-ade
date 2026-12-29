@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component
 // 분류한 결과를 알리는 이슈 댓글과, 사람에게 물을 글을 쓴다.
 @Component
 @ConditionalOnAppMode
-class TriageCommentWriter {
+class TriageCommentWriter(private val pullRequestWriter: PullRequestWriter = PullRequestWriter()) {
     // asked는 앞에서 이 이슈를 분류하며 사람에게 물은 것이고, obstacle은 분류하는 사이에 달라진 것이다.
     fun classified(result: TriageResult, asked: List<Inquiry> = emptyList(), obstacle: AskingObstacle? = null): String = report(
         result,
@@ -43,7 +43,9 @@ class TriageCommentWriter {
         val draft: String? = decided?.content?.background?.substringAfter(DRAFT_TITLE, missingDelimiterValue = "")?.ifEmpty { null }
         return when {
             decided != null && isApproval(decided) -> "완료 조건(${decided.id.label}에서 승인):\n\n$draft\n\n답변에 덧붙인 말이 있으면 그 말을 우선합니다.\n\n"
-            decided != null && !result.lacksCriteria -> "완료 조건은 ${decided.id.label}의 답변에서 정한 대로 합니다." + (draft?.let { " 질문할 때의 초안은 다음과 같습니다. 답변과 다르면 답변을 우선합니다.\n\n$it" } ?: "") + "\n\n"
+            // 글로 쓴 답이 초안을 받아들인 것인지 고친 것인지는 서버가 알 수 없다. 둘 다 적는다.
+            decided != null && !result.lacksCriteria -> "완료 조건은 ${decided.id.label}의 답변에서 정했습니다." + (draft?.let { " 답변이 질문할 때의 초안과 다르면 답변을 따릅니다." } ?: "") +
+                "\n\n답변:\n\n${pullRequestWriter.quote(checkNotNull(decided.answer).text).lines().joinToString("\n") { "> $it" }}\n\n" + (draft?.let { "질문할 때의 초안:\n\n$it\n\n" } ?: "")
             result.lacksCriteria && result.criteria.isNotEmpty() -> "이슈에 사람이 쓰거나 승인한 완료 조건이 없어 초안을 작성했습니다. 아직 승인받지 않은 내용이므로, 맞지 않으면 완료 조건을 댓글로 적어 주세요.\n\n${draftOf(result)}\n\n"
             else -> ""
         }

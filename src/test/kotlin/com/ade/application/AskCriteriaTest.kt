@@ -498,6 +498,189 @@ class AskCriteriaTest(
         assertFalse("needs-human" in labelsOf(1))
     }
 
+    @Test
+    @DisplayName("ADE가 등록한 이슈에서 방향을 묻는 질문이나 '다시 분류합니다'에 답한 것은 완료 조건의 승인이 아니다")
+    fun agentFiledOtherAnswersAreNotApproval() {
+        var isBroken = true
+        classifier.behavior = { job ->
+            FakeIssueClassifier().apply {
+                answer(
+                    when {
+                        "분류할 이슈 #2" in job.prompt && isBroken -> "분류할 수 없습니다."
+                        "분류할 이슈 #2" in job.prompt || "# 담당자가 정한 것" in job.prompt -> HAVING
+                        else -> DECIDING
+                    },
+                )
+            }.behavior(job)
+        }
+        fileByAgent(1)
+        repeat(3) { pass() }
+        answerInquiry.execute(questionsOf(1).single().id, InquiryChoice.Option(1), viewer)
+        repeat(4) { pass() }
+        assertEquals(0, tasksOf(1), dump(1))
+        assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(1).result?.decision, dump(1))
+        assertEquals(listOf(InquiryStatus.ANSWERED, InquiryStatus.OPEN), questionsOf(1).map { it.status })
+
+        fileByAgent(2)
+        repeat(IssueTriager.MAX_ATTEMPTS + 2) {
+            pass()
+            jdbcClient.sql("update issue_triage set next_attempt_at = null where status = 'WAITING'").update()
+        }
+        assertEquals(TriageStatus.FAILED, triageOf(2).status, dump(2))
+        isBroken = false
+        answerInquiry.execute(questionsOf(2).single().id, InquiryChoice.Option(1), viewer)
+        repeat(4) { pass() }
+        assertEquals(0, tasksOf(2), dump(2))
+        assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(2).result?.decision, dump(2))
+    }
+
+    @Test
+    @DisplayName("ADE가 등록한 이슈에서 쓰기 권한이 없는 사람이 needs-human 라벨을 떼어도 승인되지 않는다")
+    fun agentFiledNonWriterRemovesLabel() {
+        fileByAgent(1)
+        classifier.answer(HAVING)
+        repeat(3) { pass() }
+        assertTrue("needs-human" in labelsOf(1), dump(1))
+        jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, "stranger", at = Instant.now().minusSeconds(150))
+        repeat(4) { pass() }
+        assertEquals(0, tasksOf(1), dump(1))
+        assertEquals(listOf(InquiryStatus.OPEN), questionsOf(1).map { it.status }, dump(1))
+        assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(1).result?.decision)
+    }
+
+    @Test
+    @DisplayName("ADE가 등록한 이슈에서 승인한 뒤 닫았다가 다시 열면 앞의 승인을 쓰지 않고 다시 묻는다")
+    fun agentFiledRevivalDropsApproval() {
+        fileByAgent(1)
+        classifier.answer(HAVING)
+        repeat(3) { pass() }
+        answerInquiry.execute(questionsOf(1).single().id, InquiryChoice.Option(1), viewer)
+        val issue: OpenIssue = checkNotNull(issueTracker.open.remove(1))
+        triageNextIssue.execute()
+        assertEquals(TriageStatus.CLOSED, triageOf(1).status)
+        issueTracker.add(OpenIssue(1, "전혀 다른 기능", issue.author, emptySet(), emptyList(), issue.createdAt))
+        repeat(4) { pass() }
+        assertEquals(0, tasksOf(1), dump(1))
+        assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(1).result?.decision, dump(1))
+        assertEquals(InquiryStatus.OPEN, questionsOf(1).last().status, dump(1))
+    }
+
+    @Test
+    @DisplayName("다시 연 뒤에 새로 받은 승인은 쓰고, 결과 댓글에는 새 초안만 적는다")
+    fun freshApprovalAfterRevival() {
+        open(1)
+        classifier.answer(LACKING)
+        repeat(2) { pass() }
+        answerInquiry.execute(questionsOf(1).single().id, InquiryChoice.Option(1), viewer)
+        val issue: OpenIssue = checkNotNull(issueTracker.open.remove(1))
+        triageNextIssue.execute()
+        assertEquals(TriageStatus.CLOSED, triageOf(1).status)
+        issueTracker.add(OpenIssue(1, "전혀 다른 기능", issue.author, emptySet(), emptyList(), issue.createdAt))
+        classifier.answer(LACKING.replace("검색어를 지우는 버튼이 있다.", "주문을 엑셀로 내려받는다.").replace("버튼을 누르면 목록이 처음으로 돌아온다.", "파일 이름에 날짜가 있다."))
+        repeat(3) { pass() }
+        assertEquals(listOf(InquiryStatus.ANSWERED, InquiryStatus.OPEN), questionsOf(1).map { it.status }, dump(1))
+        answerInquiry.execute(questionsOf(1).last().id, InquiryChoice.Option(1), viewer)
+        repeat(4) { pass() }
+        assertEquals(1, tasksOf(1), dump(1))
+        val report: String = comments.written.single { "### 분류 결과: 작업 필요" in it }
+        assertTrue("완료 조건(${questionsOf(1).last().id.label}에서 승인):\n\n- 주문을 엑셀로 내려받는다.\n- 파일 이름에 날짜가 있다." in report, report)
+        assertFalse("검색어를 지우는 버튼이 있다." in report, report)
+    }
+
+    @Test
+    @DisplayName("완료 조건이 없다고 분류한 T2는, 라벨을 붙이기 전에 '분류만'을 '바로 시작'으로 바꾸거나 담당자를 빼거나 등급을 T3에서 T2로 낮춰도 스스로 시작하지 않는다")
+    fun doesNotSelfStartAfterChanges() {
+        classifier.behavior = { job -> FakeIssueClassifier().apply { answer(if ("분류할 이슈 #3" in job.prompt) LACKING.replace("T2", "T3") else LACKING) }.behavior(job) }
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.TRIAGE)
+        open(1)
+        collectNewIssues.execute()
+        triageNextIssue.execute()
+        jdbcClient.sql("update issue_triage set labeled_at = null where issue_number = 1").update()
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
+        repeat(3) { pass() }
+
+        open(2, assignees = listOf(WRITER))
+        collectNewIssues.execute()
+        triageNextIssue.execute()
+        jdbcClient.sql("update issue_triage set labeled_at = null where issue_number = 2").update()
+        issueTracker.open[2] = issueTracker.open.getValue(2).let { OpenIssue(2, it.title, it.author, it.labels, emptyList(), it.createdAt) }
+        repeat(3) { pass() }
+
+        open(3)
+        collectNewIssues.execute()
+        triageNextIssue.execute()
+        assertTrue("tier:T3" in labelsOf(3), labelsOf(3).toString())
+        jdbcClient.sql("update issue_triage set labeled_at = null where issue_number = 3").update()
+        issueTracker.open[3] = issueTracker.open.getValue(3).let { OpenIssue(3, it.title, it.author, setOf("enhancement", "tier:T2"), emptyList(), it.createdAt) }
+        repeat(3) { pass() }
+
+        assertEquals(listOf(0, 0, 0), (1..3).map { tasksOf(it) }, (1..3).joinToString("\n") { dump(it) })
+        assertEquals(emptyList<Int>(), (1..3).filter { "ade" in labelsOf(it) }, (1..3).joinToString("\n") { dump(it) })
+    }
+
+    @Test
+    @DisplayName("INTENT.md가 없는 저장소에서는 ADE가 등록한 이슈도 묻지 않고 시작하고, 방향을 물을 때의 기본 선택지도 전과 같다")
+    fun noIntentRegression() {
+        issueTracker.intent = null
+        fileByAgent(1)
+        classifier.behavior = { job ->
+            FakeIssueClassifier().apply {
+                answer(if ("분류할 이슈 #1" in job.prompt) HAVING else """{"kind": "ENHANCEMENT", "grade": "T2", "decision": "NEEDS_DECISION", "reason": "두 방향이 있습니다."}""")
+            }.behavior(job)
+        }
+        repeat(3) { pass() }
+        assertEquals(1, tasksOf(1), dump(1))
+        assertEquals(emptyList<Inquiry>(), questionsOf(1))
+
+        open(2)
+        repeat(3) { pass() }
+        assertEquals(listOf("이슈의 내용에 가장 맞는 방향을 ADE가 골라 진행합니다."), questionsOf(2).single().content.options)
+        assertFalse(classifier.jobs.any { "INTENT.md" in it.prompt || "hasCriteria" in it.prompt || "criteria" in it.prompt || "ADE가 작업하다가 등록했습니다" in it.prompt })
+        assertFalse(comments.written.any { "완료 조건" in it }, comments.written.joinToString("\n---\n"))
+        assertFalse(triageOf(1).result!!.lacksCriteria)
+    }
+
+    @Test
+    @DisplayName("초안이 틀렸다며 다른 완료 조건을 글로 답하면, 결과 댓글에 답변을 함께 적고 답변을 따른다고 알린다")
+    fun restatesAnswer() {
+        open(1)
+        classifier.behavior = { job -> FakeIssueClassifier().apply { answer(if ("# 담당자가 정한 것" in job.prompt) HAVING else LACKING) }.behavior(job) }
+        repeat(2) { pass() }
+        reply(1, "초안은 모두 틀렸습니다. 주문 목록을 엑셀로 내려받을 수 있으면 됩니다.", minutes = 8)
+        repeat(4) { pass() }
+        assertEquals(1, tasksOf(1), dump(1))
+        val report: String = comments.written.single { "### 분류 결과: 작업 필요" in it }
+        assertTrue("답변이 질문할 때의 초안과 다르면 답변을 따릅니다." in report && "> 초안은 모두 틀렸습니다. 주문 목록을 엑셀로 내려받을 수 있으면 됩니다." in report, report)
+    }
+
+    @Test
+    @DisplayName("승인한 뒤 닫고, 본문에 완료 조건을 적어 다시 열면 묻지 않고 시작한다. 결과 댓글에 앞의 초안을 승인한 것으로 적지 않는다")
+    fun revivedWithCriteriaInBody() {
+        open(1)
+        classifier.answer(LACKING)
+        repeat(2) { pass() }
+        answerInquiry.execute(questionsOf(1).single().id, InquiryChoice.Option(1), viewer)
+        val issue: OpenIssue = checkNotNull(issueTracker.open.remove(1))
+        triageNextIssue.execute()
+        assertEquals(TriageStatus.CLOSED, triageOf(1).status)
+        issueTracker.add(OpenIssue(1, "전혀 다른 기능", issue.author, emptySet(), emptyList(), issue.createdAt))
+        classifier.answer(HAVING)
+        repeat(4) { pass() }
+        assertEquals(1, tasksOf(1), dump(1))
+        val report: String = comments.written.single { "### 분류 결과: 작업 필요" in it }
+        assertFalse("에서 승인" in report || "검색어를 지우는 버튼이 있다." in report || "답변에서 정한 대로" in report, report)
+        assertFalse("# 담당자가 정한 것" in classifier.jobs.last().prompt, classifier.jobs.last().prompt)
+    }
+
+    private fun fileByAgent(number: Int) {
+        issueTracker.closedAuthors += 21 to IssueAuthor(WRITER, "OWNER")
+        file(number, IssueSource.Work(TaskId.next(), AttemptId("att_21"), number = 21), depth = 1)
+    }
+
+    private fun dump(number: Int): String = "이슈 #$number: 작업 ${tasksOf(number)}개, 라벨 ${labelsOf(number)}, 분류 ${triageOf(number).status} ${triageOf(number).result?.decision} lacks=${triageOf(number).result?.lacksCriteria}\n" +
+        "질문: " + questionsOf(number).map { "${it.id.label} ${it.status} '${it.content.question}' options=${it.content.options} answer=${it.answer?.text}" } + "\n" + comments.written.joinToString("\n---\n") + "\n"
+
     private fun open(number: Int, labels: Set<String> = emptySet(), assignees: List<String> = emptyList(), author: IssueAuthor = IssueAuthor(WRITER, "OWNER")) =
         issueTracker.add(OpenIssue(number, "이슈 $number", author, labels, assignees, Instant.now()))
 

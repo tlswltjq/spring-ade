@@ -84,7 +84,7 @@ class TriagePromptWriter {
         `hasCriteria`: 이슈에 완료 조건이 있는지. `true`나 `false`로 적습니다.
         - 이슈 전체를 읽고 판단합니다. 어떻게 동작하면 끝난 것인지 확인할 수 있게 적혀 있으면, 어느 항목에 있든 `true`입니다. `완료 조건` 항목이 없거나 비어 있어도(`_No response_`) 해결 방법이나 기대한 동작에 그 내용이 있으면 `true`입니다.
         - 원하는 것이나 겪은 문제만 있고 어떤 결과가 나와야 하는지 읽는 사람이 짐작해야 하면 `false`입니다.
-        - ADE가 댓글로 적은 초안은 담당자가 승인했을 때만 완료 조건입니다.${if (material.isWrittenByAgent) "\n        - 이 이슈는 ADE가 작업하다가 등록했습니다. 이슈에 적힌 완료 조건도 초안이므로, 담당자가 승인하거나 답으로 정하지 않았으면 `false`로 적고 `criteria`에 옮겨 적습니다." else ""}
+        - ADE가 댓글로 적은 초안은 담당자가 승인했을 때만 완료 조건입니다.${if (isUnapproved(material)) "\n        - 이 이슈는 ADE가 작업하다가 등록했습니다. 이슈에 적힌 완료 조건도 담당자가 승인하기 전에는 초안이므로 `false`로 적고 `criteria`에 옮겨 적습니다." else ""}
 
         `criteria`: `hasCriteria`가 `false`일 때 담당자에게 보여 줄 완료 조건의 초안. 1~${TriageAnswerReader.MAX_CRITERIA}개를 적습니다. 이슈에 적힌 내용에서 확인할 수 있는 결과만 한 문장씩, 각각 ${TriageAnswerReader.MAX_LINE_LENGTH}자 이내로 적습니다. 이슈에 없는 기능이나 구현 방법을 더하지 않습니다.
 
@@ -92,6 +92,9 @@ class TriagePromptWriter {
     )
 
     private fun shorten(intent: String): String = if (intent.length <= MAX_INTENT_LENGTH) intent else intent.take(MAX_INTENT_LENGTH).dropLastWhile { it.isHighSurrogate() } + "\n(길어서 뒤는 뺐습니다)"
+
+    // ADE가 등록한 이슈에 완료 조건을 물어 답을 받았으면 그 답으로 판단하게 한다. 답을 받고도 초안이라고 하면 질문이 끝나지 않는다.
+    private fun isUnapproved(material: TriageMaterial): Boolean = material.isWrittenByAgent && material.answered.none { TriageCommentWriter.asksCriteria(it) }
 
     // 이슈의 댓글에도 있을 수 있지만 외부인의 이슈는 댓글을 읽지 않는다.
     private fun StringBuilder.appendAnswers(material: TriageMaterial) {
@@ -113,7 +116,8 @@ class TriagePromptWriter {
         private const val MAX_TITLE_LENGTH = 200
         private const val MAX_ANSWERS = 10
         private const val ANSWERED_INTENT = "\n- `INTENT.md`와 어긋나도 진행하라는 답이면 답을 따릅니다. 진행하지 않는다는 답이면 `OUT_OF_SCOPE`를 고릅니다.\n" +
-            "- 완료 조건의 초안을 승인했거나 답에 완료 조건을 적었으면 `hasCriteria`는 `true`입니다. 이슈나 답에서 할 일이 달라지지 않았으면 `decision`은 `WORK`, `grade`는 `T2`입니다.\n"
+            "- 완료 조건의 초안을 승인했거나 답에 완료 조건을 적었으면 `hasCriteria`는 `true`입니다. 이슈나 답에서 할 일이 달라지지 않았으면 `decision`은 `WORK`, `grade`는 `T2`입니다.\n" +
+            "- 완료 조건을 묻는 질문에 보류하거나 아직 시작하지 말라고 답했으면 `WORK`를 고르지 않습니다. 나중에 정하겠다는 답이면 `NEEDS_DECISION`, 진행하지 않는다는 답이면 `OUT_OF_SCOPE`를 고릅니다.\n"
         private val LINE_BREAKS = Regex("\\s+")
     }
 }
