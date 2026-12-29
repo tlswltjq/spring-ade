@@ -40,6 +40,9 @@ class GitHubApi(
         return RepositoryApi(name, rest = client(repository, "${endpoint.apiUrl}/repos/$name"), graphQl = client(repository, "${endpoint.apiUrl}/graphql"))
     }
 
+    // 계정처럼 저장소에 속하지 않는 정보를 그 저장소의 token으로 읽는다. 경로는 API 주소 뒤부터 적는다. 예: "/users/octo"
+    fun openSite(repository: RepositoryRef): RestClient = client(repository, endpoint.apiUrl)
+
     private fun client(repository: RepositoryRef, url: String): RestClient = RestClient.builder()
         .baseUrl(url)
         .requestFactory(requestFactory)

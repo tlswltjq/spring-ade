@@ -52,7 +52,7 @@ class GitHubCredentialsTest(
     private val endpoint = GitHubEndpoint("http://127.0.0.1:${api.address.port}", gitServer.url)
     private val gitHubApi = GitHubApi(endpoint, credentials)
     private val clones = GitClones(endpoint, credentials, WorkspaceRoot(temp.resolve("ade")))
-    private val workspaces = GitWorkspaceManager(clones, ResourceCredentials(emptyMap()), WorkspaceRoot(temp.resolve("ade")))
+    private val workspaces = GitWorkspaceManager(clones, ResourceCredentials(emptyMap()), UNLINKED_AUTHORS, WorkspaceRoot(temp.resolve("ade")))
     private val git = CommandLine("git", Duration.ofMinutes(1))
 
     init {
@@ -76,7 +76,7 @@ class GitHubCredentialsTest(
         }
 
         listOf(FIRST, SECOND).forEach { repository ->
-            HttpPullRequests(gitHubApi).read(repository, 1)
+            HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).read(repository, 1)
             val task: Task = task("tsk_${repository.name.substringAfter('/')}", repository)
             val workspace: Workspace = workspaces.prepare(task)
             workspace.directory.resolve("file.txt").writeText("${repository.name}을 고친다")
@@ -99,10 +99,10 @@ class GitHubCredentialsTest(
         register(SECOND, "token-second")
         accepted[FIRST.name] = "another"
 
-        assertThrows(IllegalStateException::class.java) { HttpPullRequests(gitHubApi).read(FIRST, 1) }
+        assertThrows(IllegalStateException::class.java) { HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).read(FIRST, 1) }
         assertThrows(TaskPreparationException::class.java) { workspaces.prepare(task("tsk_1", FIRST)) }
 
-        assertEquals(PullRequestState.OPEN, HttpPullRequests(gitHubApi).read(SECOND, 1).state)
+        assertEquals(PullRequestState.OPEN, HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).read(SECOND, 1).state)
         assertTrue(workspaces.prepare(task("tsk_2", SECOND)).directory.resolve("file.txt").exists())
     }
 
@@ -111,19 +111,19 @@ class GitHubCredentialsTest(
     fun replacesRejected() {
         register(FIRST, "old", "new")
         accepted[FIRST.name] = "new"
-        assertEquals(PullRequestState.OPEN, HttpPullRequests(gitHubApi).read(FIRST, 1).state)
+        assertEquals(PullRequestState.OPEN, HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).read(FIRST, 1).state)
         assertEquals(listOf("GET octo/first 401", "GET octo/first 200"), requests)
 
         requests.clear()
         register(FIRST, "old", "new")
-        assertThrows(ResourceAccessException::class.java) { HttpPullRequests(gitHubApi).open(task("tsk_1", FIRST), "제목", "본문") }
+        assertThrows(ResourceAccessException::class.java) { HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).open(task("tsk_1", FIRST), "제목", "본문") }
         assertEquals(listOf("POST octo/first 401"), requests)
         assertEquals("new", credentials.access(FIRST).token)
 
         // 새 token도 거절당하면 그만둔다.
         requests.clear()
         register(FIRST, "old", "older", "oldest")
-        assertThrows(IllegalStateException::class.java) { HttpPullRequests(gitHubApi).read(FIRST, 1) }
+        assertThrows(IllegalStateException::class.java) { HttpPullRequests(gitHubApi, UNLINKED_AUTHORS).read(FIRST, 1) }
         assertEquals(listOf("GET octo/first 401", "GET octo/first 401"), requests)
     }
 
