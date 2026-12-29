@@ -37,6 +37,9 @@ class IssueFlowObstacle(
 
         // Claude Code로 실행하는 에이전트가 아니다.
         NOT_CLAUDE_CODE,
+
+        // 그 에이전트가 쓸 구독이나 API key가 서버의 설정에 없거나 예산이 부족하다.
+        NO_RESOURCE,
     }
 
     // 화면과 API의 응답에 그대로 보여 준다.
@@ -44,5 +47,6 @@ class IssueFlowObstacle(
         get() = when (kind) {
             Kind.NO_AGENT -> "이슈를 분류하려면 코드를 작성하는 에이전트${agent?.let { "($it)" }.orEmpty()}를 먼저 등록해야 합니다."
             Kind.NOT_CLAUDE_CODE -> "이슈 분류는 Claude Code로 실행합니다. 이 프로젝트의 작업 에이전트($agent)는 Claude Code를 사용하지 않으므로, 프로젝트 설정에서 Claude Code 에이전트를 선택해 주세요."
+            Kind.NO_RESOURCE -> "서버의 설정(ade.resources)에 Claude 구독이나 API key가 없거나 예산이 부족해 이슈를 분류할 수 없습니다."
         }
 }

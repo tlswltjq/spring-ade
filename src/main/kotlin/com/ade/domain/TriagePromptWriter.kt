@@ -7,7 +7,10 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class TriagePromptWriter {
-    fun write(material: TriageMaterial): String = buildString {
+    // Claude Code는 글에 있는 "@경로"의 파일을 읽어 붙인다. 남이 쓴 글로 파일을 읽게 할 수 없도록 모양이 비슷한 다른 글자로 바꾼다.
+    fun write(material: TriageMaterial): String = compose(material).replace('@', '＠')
+
+    private fun compose(material: TriageMaterial): String = buildString {
         appendLine(
             """
             GitHub 저장소 ${material.repository}에 새로 등록된 이슈 하나를 분류합니다. 사용할 수 있는 도구는 없습니다. 아래의 내용만 읽고 판단합니다.

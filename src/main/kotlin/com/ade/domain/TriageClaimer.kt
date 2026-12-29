@@ -4,7 +4,6 @@ import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
 import com.ade.storage.IssueTriageRepository
 import com.ade.storage.ProjectRepository
-import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -21,8 +20,7 @@ class TriageClaimer(
     private val issueTriageRepository: IssueTriageRepository,
     private val projectRepository: ProjectRepository,
     private val projectCatalog: ProjectCatalog,
-    private val readOnlyAgentRegistrar: ReadOnlyAgentRegistrar,
-    private val agentReader: AgentReader,
+    private val triageAgentChooser: TriageAgentChooser,
     private val resourceReserver: ResourceReserver,
     private val projectGate: ProjectGate,
     private val triageLimits: TriageLimits,
@@ -40,7 +38,7 @@ class TriageClaimer(
         val repositories: Map<ProjectId?, TargetRepository> = projectCatalog.findReady().associateBy { it.projectId }
         for (projectId: ProjectId in due) {
             val repository: TargetRepository = repositories[projectId] ?: continue
-            val agent: RegisteredAgent = findAgent(projectId) ?: continue
+            val agent: RegisteredAgent = projectRepository.find(projectId)?.let { triageAgentChooser.find(it) } ?: continue
             val triage: IssueTriage = findNext(projectId, now) ?: continue
             transactionTemplate.execute { tryClaim(triage, repository, agent, now) }?.let { return it }
         }
@@ -56,8 +54,8 @@ class TriageClaimer(
     }
 
     private fun tryClaim(triage: IssueTriage, repository: TargetRepository, agent: RegisteredAgent, now: Instant): ClaimedTriage? {
-        // 목록을 읽은 뒤에 프로젝트가 멈추거나 막혔으면 기다리게 둔다.
-        if (!issueTriageRepository.lockWaiting(triage.id) || !projectGate.lockReady(triage.repository)) return null
+        // 목록을 읽은 뒤에 프로젝트가 멈추거나 막혔으면 기다리게 둔다. 설정을 저장하는 쪽(IssueFlowWriter)과 같은 순서로 프로젝트부터 잠근다.
+        if (!projectGate.lockReady(triage.repository) || !issueTriageRepository.lockWaiting(triage.id)) return null
         return when (val reserved: AsideReservation = resourceReserver.reserveAside(agent)) {
             is AsideReservation.Unavailable -> {
                 // 에이전트와 자원은 모든 프로젝트가 함께 쓴다. 초기화될 때를 알면 그때까지 다시 묻지 않는다.
@@ -71,18 +69,8 @@ class TriageClaimer(
         }
     }
 
-    // 코드를 쓰는 에이전트의 모델로 분류한다. 짧은 글을 한 번 읽고 답하는 일이라 시간과 금액의 상한은 작게 둔다.
-    private fun findAgent(projectId: ProjectId): RegisteredAgent? {
-        val project: Project = projectRepository.find(projectId) ?: return null
-        val author: RegisteredAgent = readOnlyAgentRegistrar.findAuthor(project)?.let { agentReader.findForTask(it) } ?: return null
-        if (author.profile.executor != AgentExecutor.CLAUDE_CLI) return null
-        return RegisteredAgent(author.version, author.profile.copy(role = null, timeLimit = TIME_LIMIT, budgetUsd = BUDGET, fallback = null), author.registeredAt)
-    }
-
     companion object {
         private val DAY: Duration = Duration.ofDays(1)
-        private val TIME_LIMIT: Duration = Duration.ofMinutes(5)
-        private val BUDGET = BigDecimal("0.50")
         private val RETRY: Duration = Duration.ofMinutes(5)
 
         // 한도가 풀릴 때를 잘못 읽었을 수 있어 가끔 다시 확인한다.

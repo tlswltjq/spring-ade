@@ -27,25 +27,36 @@ class TriageAnswerReader(
     private fun text(json: JsonNode, name: String): String? = json.get(name)?.takeIf { it.isString }?.stringValue()
 
     // 이슈는 누구나 쓸 수 있고 모델은 그 글을 옮길 수 있다. 공개 댓글로 다른 사람을 부르거나, 링크와 이미지를 보여 주거나, 다른 글처럼 보이지 않게 한다.
-    private fun clean(reason: String): String = reason.visibleText()
+    // 글자를 없애기만 하는 것을 먼저 하고, 그 뒤로는 빈칸으로 바꾼다. 뒤에서 글자를 없애면 앞뒤가 이어져 새 링크가 생길 수 있다.
+    private fun clean(reason: String): String = reason.take(MAX_REASON_LENGTH * 4).visibleText()
+        .replace(REMOVED, "")
         .replace(CONTROLS, " ")
+        .replace(ENTITY, "& ")
         .replace(LINK, "(링크 생략)")
+        .replace(OTHER_REPOSITORY, " #")
         .replace(MARKUP, " ")
-        .replace("@", "")
         .replace(SPACES, " ")
         .trim()
-        .let { if (it.length <= MAX_REASON_LENGTH) it else it.take(MAX_REASON_LENGTH).trimEnd() + "…" }
+        .let { if (it.length <= MAX_REASON_LENGTH) it else it.take(MAX_REASON_LENGTH).dropLastWhile { last -> last.isHighSurrogate() }.trimEnd() + "…" }
 
     private fun reject(reason: String): Nothing = throw MalformedTriageException(reason)
 
     companion object {
         const val MAX_REASON_LENGTH = 500
 
-        private val CONTROLS = Regex("[\\p{Cc}\\p{Cf}\\p{Co}]")
-        private val LINK = Regex("""(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)\S*""")
+        // 멘션의 표시와, 화면에 보이지 않아 글자 사이에 끼울 수 있는 글자.
+        private val REMOVED = Regex("[@＠\\p{Cf}\\p{Co}]")
+        private val CONTROLS = Regex("\\p{Cc}")
+
+        // HTML entity. GitHub는 &#64;를 @로 보여 준다.
+        private val ENTITY = Regex("&(?=#?\\w+;)")
+        private val LINK = Regex("""(?i)[a-z0-9+.-]*://\S*|www\.\S*|mailto:\S*""")
+
+        // 다른 저장소의 이슈를 적으면 GitHub가 그 이슈에도 알린다.
+        private val OTHER_REPOSITORY = Regex("(?<=[\\w.-])#(?=\\d)")
 
         // Markdown과 HTML의 표시. 이유는 글로만 보여 준다. 밑줄과 `는 코드의 이름에 쓰여 남긴다.
-        private val MARKUP = Regex("""[\[\]<>*|~\\]|^(?:(?:#{1,6}|[>+-])\s+)+""")
+        private val MARKUP = Regex("""[\[\]<>*|~\\]""")
         private val SPACES = Regex("\\s+")
     }
 }

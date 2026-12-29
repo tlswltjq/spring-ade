@@ -25,4 +25,9 @@ class IssueFlowRepository(
             """,
         ).params(listOf(id.value, policy.mode.name, policy.since?.toDateTime(), now.toDateTime())).update()
     }
+
+    // 모든 프로젝트에서 끈다.
+    fun turnOffAll(now: Instant) {
+        jdbcClient.sql("update project_issue_flow set mode = 'OFF', since = null, updated_at = ? where mode <> 'OFF'").param(now.toDateTime()).update()
+    }
 }

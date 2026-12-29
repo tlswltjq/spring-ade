@@ -77,6 +77,7 @@ class IssueFlowPage(
                 when (obstacle.kind) {
                     IssueFlowObstacle.Kind.NO_AGENT -> StepLink("에이전트 추가", "/ui/agents/new")
                     IssueFlowObstacle.Kind.NOT_CLAUDE_CODE -> StepLink("설정 보기", "/ui/projects/${project.id.value}/settings")
+                    IssueFlowObstacle.Kind.NO_RESOURCE -> StepLink("에이전트와 자원 보기", "/ui/agents")
                 },
             )
         }

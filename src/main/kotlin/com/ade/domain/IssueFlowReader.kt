@@ -15,8 +15,7 @@ class IssueFlowReader(
     private val issueFlowRepository: IssueFlowRepository,
     private val issueTriageRepository: IssueTriageRepository,
     private val issueTitles: IssueTitles,
-    private val readOnlyAgentRegistrar: ReadOnlyAgentRegistrar,
-    private val agentReader: AgentReader,
+    private val triageAgentChooser: TriageAgentChooser,
     private val triageLimits: TriageLimits,
     private val clock: Clock,
 ) {
@@ -26,19 +25,12 @@ class IssueFlowReader(
         return IssueFlow(
             project = project,
             policy = issueFlowRepository.findPolicy(project.id),
-            obstacle = findObstacle(project),
+            obstacle = triageAgentChooser.findObstacle(project),
             isAutoReady = IssueFlowWriter.AUTO_READY,
             recent = recent.map { TriagedIssue(it, titles[it.issueNumber]) },
             startedLastDay = issueTriageRepository.countStartedSince(project.id, Instant.now(clock).minus(DAY)),
             perDay = triageLimits.perDay,
         )
-    }
-
-    // 이 프로젝트의 이슈를 분류할 수 없는 이유. 분류할 수 있으면 null이다. 설정을 저장할 때(IssueFlowWriter)도 같은 기준으로 확인한다.
-    fun findObstacle(project: Project): IssueFlowObstacle? {
-        val name: String? = readOnlyAgentRegistrar.findAuthor(project)
-        val author: RegisteredAgent = name?.let { agentReader.findForTask(it) } ?: return IssueFlowObstacle(IssueFlowObstacle.Kind.NO_AGENT, name)
-        return if (author.profile.executor == AgentExecutor.CLAUDE_CLI) null else IssueFlowObstacle(IssueFlowObstacle.Kind.NOT_CLAUDE_CODE, name)
     }
 
     companion object {

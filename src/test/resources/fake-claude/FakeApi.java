@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 // prompt에 "fake-api: run <명령>"이 있으면 Bash 도구로 그 명령을 시키고, 도구의 결과를 받으면 그대로 마지막 응답으로 돌려준다.
 // 명령의 줄바꿈은 ⏎로 적는다.
 // "fake-api: run-background <명령>"이면 background로 시킨다.
+// prompt에 "fake-api: passwd"가 있으면 container의 /etc/passwd가 함께 왔는지 답한다. CLI가 "@경로"의 파일을 스스로 붙이는지 볼 때 쓴다.
 // prompt에 "fake-api: limit"이 있으면 사용 한도에 걸렸다고 답한다.
 public class FakeApi {
     static final long RESETS = Instant.now().getEpochSecond() + 7200;
@@ -56,7 +57,7 @@ public class FakeApi {
             : "{\"type\":\"text\",\"text\":\"\"}";
         String delta = useTool
             ? "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"" + command.replace("⏎", "\\\\n") + "\\\"" + background + "}\"}"
-            : "{\"type\":\"text_delta\",\"text\":\"" + (toolResult == null ? "done" : toolResult) + "\"}";
+            : "{\"type\":\"text_delta\",\"text\":\"" + (toolResult != null ? toolResult : !request.contains("fake-api: passwd") ? "done" : request.contains("root:x:0:0") ? "read" : "not read") + "\"}";
         send(exchange, 200, "text/event-stream",
             event("message_start", "\"message\":{\"id\":\"msg_" + (useTool ? 1 : 2) + "\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + model
                 + "\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}")

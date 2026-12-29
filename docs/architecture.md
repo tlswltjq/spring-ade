@@ -426,11 +426,11 @@ flowchart TD
 
 1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다.
 2. `TriageClaimer`가 하나를 골라 `RUNNING`으로 바꾸고 자원을 예약한다. 저장소에 권한이 있는 사람의 이슈가 먼저다. 구독의 동시 실행 수는 차지하지 않지만 사용 한도와 예산은 지킨다(`ResourceReserver.reserveAside`).
-3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다.
-4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다.
-5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
+3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
+4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
+5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 하루 동안 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
 
-서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다.
+서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 세 번째로 멈춘 이슈는 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버린다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
 
 ## 프로젝트의 등록과 확인
 

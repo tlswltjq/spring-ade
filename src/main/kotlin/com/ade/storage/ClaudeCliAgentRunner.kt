@@ -49,7 +49,7 @@ class ClaudeCliAgentRunner(
         val sessionId: String = UUID.randomUUID().toString()
         val output = ClaudeOutput(jsonMapper, call.onAction)
 
-        val running: RunningAgent = start(command(call, sessionId), environment(call.agent, call.resource, credential))
+        val running: RunningAgent = start(command(call, sessionId), environment(call, credential))
         val process: Process = running.process
         val streams = AgentStreams(process, credentials, output::accept)
         // 시간 안에 스스로 끝났는지. 서버가 멈추면서 끊었으면 null이다.
@@ -92,6 +92,10 @@ class ClaudeCliAgentRunner(
         addAll(listOf("--permission-prompts", "none"))
         addAll(listOf("--model", call.agent.model, "--max-budget-usd", call.agent.budgetUsd.toPlainString(), "--session-id", sessionId))
     }
+
+    private fun environment(call: ClaudeCall, credential: String): Map<String, String> = environment(call.agent, call.resource, credential) +
+        // 도구가 없어도 글에 있는 "@경로"의 파일은 CLI가 읽어 붙인다. 도구 없이 실행할 때는 파일을 하나도 읽지 않게 한다.
+        if (call.tools.isEmpty()) mapOf("CLAUDE_CODE_DISABLE_ATTACHMENTS" to "1") else emptyMap()
 
     private fun environment(agent: AgentProfile, resource: AgentResource, credential: String): Map<String, String> = mapOf(
         when (resource.type.billing) {

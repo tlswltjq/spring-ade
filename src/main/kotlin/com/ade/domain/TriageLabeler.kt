@@ -23,7 +23,8 @@ class TriageLabeler(
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    fun labelPending() = issueTriageRepository.findUnlabeled().forEach { label(it) }
+    // 하루가 지나도 붙이지 못했으면 그만둔다(예: GitHub에서 저장소를 보관했다). 댓글도 그렇다(ReplySender).
+    fun labelPending() = issueTriageRepository.findUnlabeled(since = Instant.now(clock).minus(Reply.GIVE_UP_AFTER)).forEach { label(it) }
 
     // 하지 못했으면 다음에 다시 한다(labelPending).
     fun label(id: TriageId) {

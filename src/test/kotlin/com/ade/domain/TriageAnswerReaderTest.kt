@@ -3,6 +3,7 @@ package com.ade.domain
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -57,10 +58,34 @@ class TriageAnswerReaderTest {
         assertEquals(true, "`save_all()`" in result.reason, result.reason)
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "&#64;octocat", "&commat;octocat", "&#x40;org/team", "&#@64;octocat", "＠octocat",
+            "https:@//evil.example/x", "ww@w.evil.example/x", "_https://evil.example/x", "1https://evil.example/x", "ht@tps://evil.example/x", "htt\\u200bps://evil.example/x", "mail@to:a",
+            "torvalds/linux#1",
+        ],
+    )
+    @DisplayName("글자를 끼우거나 바꿔 적은 멘션과 링크도 뺀다. 다른 저장소의 이슈로 이어지지 않게 한다")
+    fun cleansDisguised(text: String) {
+        val reason: String = reader.read(answer(reason = "확인 $text 부탁"), emptySet()).reason
+
+        assertFalse(Regex("[@＠]|&#?\\w+;|://|www\\.|mailto:|\\w#\\d").containsMatchIn(reason), reason)
+        assertTrue(reason.startsWith("확인 ") && reason.endsWith(" 부탁"), reason)
+    }
+
     @Test
-    @DisplayName("긴 이유는 자른다")
+    @DisplayName("이 저장소의 이슈 번호와 보통의 &는 그대로 둔다")
+    fun keepsPlainText() {
+        val reason = "#12의 뒤에 R&D 화면에서 a && b를 확인합니다."
+        assertEquals(reason, reader.read(answer(reason = reason), emptySet()).reason)
+    }
+
+    @Test
+    @DisplayName("긴 이유는 자른다. 이모지의 가운데를 자르지 않는다")
     fun shortens() {
         assertEquals(TriageAnswerReader.MAX_REASON_LENGTH + 1, reader.read(answer(reason = "가".repeat(3000)), emptySet()).reason.length)
+        assertEquals("가".repeat(499) + "…", reader.read(answer(reason = "가".repeat(499) + "😀".repeat(20)), emptySet()).reason)
     }
 
     private fun answer(decision: String = "WORK", duplicateOf: String = "null", reason: String = "저장하면 오류가 납니다."): String =

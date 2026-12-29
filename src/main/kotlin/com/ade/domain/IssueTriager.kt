@@ -43,13 +43,15 @@ class IssueTriager(
             rethrowIfInterrupted(e)
             // 예외 메시지에는 경로 같은 값이 섞일 수 있어 로그에만 남긴다. 얼마나 썼는지 모르므로 예약한 만큼 쓴 것으로 센다.
             log.error("이슈를 분류하지 못했다: triage={}", claimed.triage.id.value, e)
-            return retryOrFail(claimed, "이슈를 분류하는 중에 오류가 났습니다.", TriageSpending(null, claimed.assignment.reservation.charge(usage = null, started = true)))
+            return retryOrFail(claimed, "이슈를 분류하는 중에 오류가 났습니다.", OUTAGE_WAITS, TriageSpending(null, claimed.assignment.reservation.charge(usage = null, started = true)))
         }
         val spending = TriageSpending.of(claimed.assignment.reservation, result)
         return when (result.outcome) {
             AgentOutcome.SUCCEEDED -> read(claimed, result, material, spending)
             AgentOutcome.LIMIT_EXCEEDED -> TriageOutcome.Postponed("구독이나 API의 사용 한도에 도달했습니다.", untilReset(result), spending, isLimit = true)
-            else -> retryOrFail(claimed, result.failureReason ?: "이슈를 분류하는 중에 오류가 났습니다.", spending)
+            // 다시 해도 같은 글을 읽는다.
+            AgentOutcome.BUDGET_EXCEEDED -> TriageOutcome.Failed(result.failureReason ?: "비용 상한을 넘겼습니다.", spending)
+            else -> retryOrFail(claimed, result.failureReason ?: "이슈를 분류하는 중에 오류가 났습니다.", OUTAGE_WAITS, spending)
         }
     }
 
@@ -66,12 +68,12 @@ class IssueTriager(
     } catch (e: MalformedTriageException) {
         // 이슈에 숨은 지시를 따랐을 수도 있다. 응답은 로그에만 남긴다.
         log.warn("분류한 답을 읽지 못했다: triage={}, {}, response={}", claimed.triage.id.value, e.reason, result.finalResponse.orEmpty().take(1000))
-        retryOrFail(claimed, "AI의 답을 읽을 수 없습니다. ${e.reason}", spending)
+        retryOrFail(claimed, "AI의 답을 읽을 수 없습니다. ${e.reason}", ANSWER_WAITS, spending)
     }
 
-    private fun retryOrFail(claimed: ClaimedTriage, reason: String, spending: TriageSpending): TriageOutcome =
+    private fun retryOrFail(claimed: ClaimedTriage, reason: String, waits: List<Duration>, spending: TriageSpending): TriageOutcome =
         if (claimed.attempt >= MAX_ATTEMPTS) TriageOutcome.Failed(reason, spending)
-        else TriageOutcome.Retry(reason, Instant.now(clock).plus(RETRY_WAIT), spending)
+        else TriageOutcome.Retry(reason, Instant.now(clock).plus(waits[claimed.attempt - 1]), spending)
 
     private fun untilReset(result: AgentResult): Instant {
         val now: Instant = Instant.now(clock)
@@ -85,7 +87,10 @@ class IssueTriager(
 
         // 중복을 찾을 때 보여 줄 열린 이슈의 수. 최근에 등록한 것부터다.
         private const val MAX_LISTED = 200
-        private val RETRY_WAIT: Duration = Duration.ofMinutes(1)
+
+        // 다시 하기 전에 기다리는 시간. 답의 형식만 틀렸으면 곧바로 다시 묻고, 모델의 오류면 장애가 끝날 만큼 기다린다.
+        private val ANSWER_WAITS: List<Duration> = listOf(Duration.ofMinutes(1), Duration.ofMinutes(1))
+        private val OUTAGE_WAITS: List<Duration> = listOf(Duration.ofMinutes(5), Duration.ofHours(1))
         private val OUTAGE_WAIT: Duration = Duration.ofMinutes(5)
         private val LIMIT_WAIT: Duration = Duration.ofHours(1)
     }

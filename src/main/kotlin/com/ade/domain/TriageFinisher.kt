@@ -8,6 +8,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 // 분류의 끝을 저장한다. 이슈에 달 댓글도 같은 트랜잭션에 적어, 라벨이나 댓글이 빠지거나 두 번 달리지 않게 한다.
 @Component
@@ -18,6 +19,7 @@ class TriageFinisher(
     private val replyRepository: ReplyRepository,
     private val triageCommentWriter: TriageCommentWriter,
     private val outageWaiter: OutageWaiter,
+    private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     // DB에 잠시 연결하지 못하면 기다렸다가 저장한다. 쓴 비용을 잃지 않게 한다.
@@ -35,7 +37,7 @@ class TriageFinisher(
             }
             is TriageOutcome.Failed -> {
                 issueTriageRepository.fail(id, outcome.reason, outcome.spending, now)
-                comment(claimed.triage, triageCommentWriter.failed(outcome.reason), now)
+                comment(claimed.triage, triageCommentWriter.failed(), now)
             }
             is TriageOutcome.Dropped -> issueTriageRepository.skip(id, outcome.reason, now)
             is TriageOutcome.Retry -> issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = true, outcome.spending, now)
@@ -51,9 +53,17 @@ class TriageFinisher(
         replyRepository.appendIfAbsent(Reply.once("triage:${triage.id.value}", triage.repository, triage.issueNumber, body, now))
 
     // 서버가 끝을 저장하지 못한 채 멈춘 것을 다시 기다리게 한다. 새로 시작하기 전에, 분류하는 thread만 부른다.
-    fun releaseInterrupted(): Int {
+    // 여러 번 되풀이한 것은 분류할 때마다 같은 문제가 생기는 이슈로 보고 사람에게 알린다.
+    fun releaseInterrupted() = transactionTemplate.executeWithoutResult {
         val now: Instant = Instant.now(clock)
-        return issueTriageRepository.releaseInterrupted("분류하는 중에 서버가 멈췄습니다. 다시 분류합니다.", now.plus(RETRY_WAIT), now)
+        issueTriageRepository.findRunning().forEach { triage ->
+            if (triage.attempts < IssueTriager.MAX_ATTEMPTS) {
+                issueTriageRepository.release(triage.id, "분류하는 중에 서버가 멈췄습니다. 다시 분류합니다.", now.plus(RETRY_WAIT), now)
+            } else {
+                issueTriageRepository.giveUp(triage.id, "분류하는 중에 서버가 여러 번 멈췄습니다.", now)
+                comment(triage, triageCommentWriter.failed(), now)
+            }
+        }
     }
 
     companion object {

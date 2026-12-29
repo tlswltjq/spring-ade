@@ -45,21 +45,26 @@ class IssueCollector(
         issueTitles.remember(repository, opened.associate { it.number to it.title })
         val numbers: List<Int> = opened.map { it.number }
         val known: Set<Int> = issueTriageRepository.findKnown(projectId, numbers)
-        // 목표와 목표에서 나눈 이슈는 이미 할 일이 정해져 있다.
-        val planned: Set<Int> = goalRepository.findCreated(projectId, numbers).keys
-        val fresh: List<OpenIssue> = opened.filter { it.number !in known && it.number !in planned }
-        if (fresh.isEmpty()) return
         val collected: List<Int> = transactionTemplate.execute {
             // GitHub를 읽는 사이에 프로젝트를 멈추거나 설정을 껐을 수 있다. 설정을 저장하는 쪽도 프로젝트를 잠근다.
             val since: Instant? = if (projectGate.lockReady(repository)) issueFlowRepository.findPolicy(projectId).since else null
             val now: Instant = Instant.now(clock)
-            val due: List<OpenIssue> = if (since == null) emptyList() else fresh.filter { !it.createdAt.isBefore(since.minus(CLOCK_SKEW)) }
+            if (since == null) return@execute emptyList()
+            // 분류하기 전에 닫혔다가 다시 열렸다.
+            issueTriageRepository.reviveClosed(projectId, opened.filter { it.number in known && isNew(it, since) }.map { it.number })
+            // 목표와 목표에서 나눈 이슈는 이미 할 일이 정해져 있다.
+            val planned: Set<Int> = goalRepository.findCreated(projectId, numbers).keys
+            // 목표가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 bot이 등록한 것은 접수하지 않는다.
+            val isGoalPublishing: Boolean = goalRepository.isPublishing(projectId)
+            val due: List<OpenIssue> = opened.filter { it.number !in known && it.number !in planned && isNew(it, since) && !(isGoalPublishing && it.author.isBot) }
             // 먼저 등록한 것부터 접수한다.
             due.sortedBy { it.number }.forEach { issueTriageRepository.appendIfAbsent(projectId, repository.name, it, now) }
             due.map { it.number }
         }.orEmpty()
         if (collected.isNotEmpty()) log.info("새 이슈를 접수했다: repo={}, issues={}", repository.name, collected)
     }
+
+    private fun isNew(issue: OpenIssue, since: Instant): Boolean = !issue.createdAt.isBefore(since.minus(CLOCK_SKEW))
 
     companion object {
         // 설정을 켠 시각은 이 서버의 시계고 이슈를 등록한 시각은 GitHub의 시계다. 켠 직후의 이슈를 놓치지 않을 만큼 앞의 것도 접수한다.

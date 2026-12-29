@@ -45,17 +45,25 @@ class IssueTriageRepository(
         ).params(TriageId.next().value, projectId.value, repository, issue.number, issue.author.login.take(100), issue.author.trusted, now.toDateTime()).update()
     }
 
-    // 이슈 자동 처리를 껐다. 아직 모델을 호출한 적이 없는 것만 지운다. 호출한 것에는 쓴 금액이 적혀 있다.
-    fun deleteUntried(projectId: ProjectId) {
-        jdbcClient.sql("delete from issue_triage where project_id = ? and status = 'WAITING' and charged_usd is null and attempts = 0").param(projectId.value).update()
+    // 기다리는 것을 분류하지 않기로 한다. 모델을 호출한 적이 없으면 지우고, 있으면 쓴 금액이 적혀 있어 남긴다.
+    fun dropWaiting(projectId: ProjectId, reason: String) {
+        jdbcClient.sql("delete from issue_triage where project_id = ? and status = 'WAITING' and charged_usd is null and estimated_cost_usd is null and attempts = 0").param(projectId.value).update()
+        jdbcClient.sql("update issue_triage set status = 'SKIPPED', failure_reason = ?, next_attempt_at = null where project_id = ? and status = 'WAITING'").params(reason, projectId.value).update()
     }
 
-    // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다.
+    // 분류하기 전에 닫혀 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다. 닫힌 것만 started_at이 없다(skip).
+    fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>) {
+        if (numbers.isEmpty()) return
+        jdbcClient.sql("update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null where project_id = :project and issue_number in (:numbers) and status = 'SKIPPED' and started_at is null")
+            .param("project", projectId.value).param("numbers", numbers).update()
+    }
+
+    // 지금 분류할 이슈가 있는 프로젝트. 이슈 자동 처리를 켠 것만 찾는다. 마지막으로 분류한 지 오래된 것부터라, 이슈가 많은 프로젝트가 다른 프로젝트를 막지 않는다.
     fun findDueProjects(now: Instant): List<ProjectId> = jdbcClient.sql(
         """
         select t.project_id from issue_triage t join project_issue_flow f on f.project_id = t.project_id
          where t.status = 'WAITING' and (t.next_attempt_at is null or t.next_attempt_at <= ?) and f.mode <> 'OFF'
-         group by t.project_id order by min(t.created_at), t.project_id
+         group by t.project_id order by (select max(x.started_at) from issue_triage x where x.project_id = t.project_id), min(t.created_at), t.project_id
         """,
     ).param(now.toDateTime()).query { row, _ -> ProjectId(row.getString(1)) }.list()
 
@@ -85,7 +93,7 @@ class IssueTriageRepository(
     )
 
     // 분류하지 못했고 다시 하지 않는다.
-    fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', failure_reason = :reason", mapOf("reason" to reason))
+    fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', failure_reason = :reason", mapOf("reason" to shorten(reason)))
 
     // 분류할 필요가 없어졌다. 하루 상한에 넣지 않는다.
     fun skip(id: TriageId, reason: String, now: Instant) =
@@ -94,7 +102,7 @@ class IssueTriageRepository(
     // 나중에 다시 한다. counts가 false면 모델을 호출한 횟수에서 이번 것을 뺀다.
     fun postpone(id: TriageId, reason: String, until: Instant, counts: Boolean, spending: TriageSpending, now: Instant) = end(
         id, spending, now, "status = 'WAITING', failure_reason = :reason, next_attempt_at = :until, attempts = attempts - :uncounted",
-        mapOf("reason" to reason, "until" to until.toDateTime(), "uncounted" to if (counts) 0 else 1),
+        mapOf("reason" to shorten(reason), "until" to until.toDateTime(), "uncounted" to if (counts) 0 else 1),
     )
 
     // 추정 비용과 예산에서 뺄 금액은 앞의 것에 더한다. 모르면 그대로 둔다.
@@ -114,24 +122,41 @@ class IssueTriageRepository(
             .param("reason", reason).param("until", until.toDateTime()).update()
     }
 
-    // 서버가 끝을 저장하지 못한 채 멈춘 것. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 센다. 한 thread만 분류하므로, 그 thread가 새로 시작하기 전에 부르면 RUNNING은 모두 끊긴 것이다.
-    // 분류하다가 서버가 죽는 이슈가 있어도 곧바로 되풀이하지 않게 until까지 기다린다.
-    fun releaseInterrupted(reason: String, until: Instant, now: Instant): Int =
+    // 서버가 끝을 저장하지 못한 채 멈춘 것. 한 thread만 분류하므로, 그 thread가 새로 시작하기 전에 부르면 RUNNING은 모두 끊긴 것이다.
+    fun findRunning(): List<IssueTriage> = jdbcClient.sql("select * from issue_triage where status = 'RUNNING'").query { row, _ -> toTriage(row) }.list()
+
+    // 끊긴 것을 until부터 다시 한다. 쓴 양을 모르므로 예약한 금액을 모두 쓴 것으로 센다.
+    fun release(id: TriageId, reason: String, until: Instant, now: Instant) = endInterrupted(id, "WAITING", reason, until, now)
+
+    // 여러 번 끊겨 다시 하지 않는다. 금액은 위와 같이 센다.
+    fun giveUp(id: TriageId, reason: String, now: Instant) = endInterrupted(id, "FAILED", reason, until = null, now)
+
+    private fun endInterrupted(id: TriageId, status: String, reason: String, until: Instant?, now: Instant) {
         jdbcClient.sql(
             """
-            update issue_triage set status = 'WAITING', failure_reason = ?, next_attempt_at = ?, finished_at = ?, charged_usd = if(reserved_usd is null, charged_usd, coalesce(charged_usd, 0) + reserved_usd), reserved_usd = null
-             where status = 'RUNNING'
+            update issue_triage set status = ?, failure_reason = ?, next_attempt_at = ?, finished_at = ?, charged_usd = if(reserved_usd is null, charged_usd, coalesce(charged_usd, 0) + reserved_usd), reserved_usd = null
+             where id = ? and status = 'RUNNING'
             """,
-        ).params(reason, until.toDateTime(), now.toDateTime()).update()
+        ).params(listOf(status, reason, until?.toDateTime(), now.toDateTime(), id.value)).update()
+    }
 
-    // 분류는 끝났지만 아직 GitHub에 라벨을 붙이지 않은 것.
-    fun findUnlabeled(): List<IssueTriage> = jdbcClient.sql("select * from issue_triage where status in ('DONE', 'FAILED') and labeled_at is null order by finished_at limit 100").query { row, _ -> toTriage(row) }.list()
+    // 분류는 끝났지만 아직 GitHub에 라벨을 붙이지 않은 것. since 뒤에 끝난 것만, 라벨을 붙일 수 있는 프로젝트에서만 찾는다.
+    fun findUnlabeled(since: Instant): List<IssueTriage> = jdbcClient.sql(
+        """
+        select t.* from issue_triage t join project p on p.id = t.project_id
+         where t.status in ('DONE', 'FAILED') and t.labeled_at is null and t.finished_at >= ? and p.state not in ('BLOCKED', 'ARCHIVED')
+         order by t.finished_at limit 100
+        """,
+    ).param(since.toDateTime()).query { row, _ -> toTriage(row) }.list()
 
     fun markLabeled(id: TriageId, now: Instant) {
         jdbcClient.sql("update issue_triage set labeled_at = ? where id = ?").params(now.toDateTime(), id.value).update()
     }
 
     fun find(id: TriageId): IssueTriage? = jdbcClient.sql("select * from issue_triage where id = ?").param(id.value).query { row, _ -> toTriage(row) }.optional().orElse(null)
+
+    // 모델의 API가 보낸 오류는 길 수 있다. 저장하지 못하면 분류하는 중으로 남아 끝없이 되풀이한다.
+    private fun shorten(reason: String): String = reason.take(MAX_REASON_LENGTH).dropLastWhile { it.isHighSurrogate() }
 
     private fun toTriage(row: ResultSet): IssueTriage {
         val status: TriageStatus = TriageStatus.valueOf(row.getString("status"))
@@ -162,4 +187,9 @@ class IssueTriageRepository(
         reason = row.getString("reason"),
         duplicateOf = row.getInt("duplicate_of").takeUnless { row.wasNull() },
     )
+
+    companion object {
+        // failure_reason의 길이.
+        private const val MAX_REASON_LENGTH = 1000
+    }
 }
