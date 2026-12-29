@@ -42,9 +42,10 @@ class ServerSecrets(
         // 묶지 않은 값에서 뺄 것. 날짜와 파일의 줄(src/A.kt:3)이다.
         private const val NOT_PLAIN_VALUE = """(?!\d{4}-\d\d-\d\d(?:T[\d:.]{4,20}(?:Z|[+-][\d:]{4,5})?)?(?![A-Za-z0-9_-])|[A-Za-z0-9_./-]{1,200}\.[A-Za-z]{1,5}:\d{1,6}(?![A-Za-z0-9]))"""
 
-        // 묶지 않은 값. 보통 문장과 닮아("token: 만료됨") 숫자가 든 것만 가린다. 앞의 것은 조각을 :나 |로 이은 것이다(123456789:AAHd..., 12|Zk3Q...). 시각(10:30:15)이나 표의 칸과 구분하려고 마지막 조각이 긴 것만 본다.
+        // 묶지 않은 값. 보통 문장과 닮아("token: 만료됨") 숫자가 든 것만 가린다. 첫 모양은 조각을 이은 것이다(admin:pass123, 123456789:AAHd..., 12|Zk3Q...). 시각(10:30:15)이나 port(localhost:8080)와 구분하려고 마지막 조각에 영문자도 있는지 본다.
         private const val VALUE_CHARACTER = """[A-Za-z0-9+/_.~!@#%^&=${'$'}*?-]"""
-        private const val PLAIN_VALUE = """(?:(?:$VALUE_CHARACTER{1,40}[:|](?!//)){1,3}(?=$VALUE_CHARACTER{0,200}\d|$VALUE_CHARACTER{24})$VALUE_CHARACTER{8,}|(?=$VALUE_CHARACTER{0,200}\d)$VALUE_CHARACTER{6,})"""
+        private const val JOINED_VALUE = """(?:(?:$VALUE_CHARACTER{1,60}:(?!//)){1,8}|\d{1,12}\|)(?:(?=$VALUE_CHARACTER{0,200}\d)(?=$VALUE_CHARACTER{0,200}[A-Za-z])|(?=[A-Za-z0-9+/_=]{24}))$VALUE_CHARACTER{5,}"""
+        private const val PLAIN_VALUE = """(?:$JOINED_VALUE|(?=$VALUE_CHARACTER{0,200}\d)$VALUE_CHARACTER{6,}(?::$VALUE_CHARACTER{1,200}){0,8})"""
 
         private const val PRIVATE_KEY = """PRIVATE KEY(?: BLOCK)?-----"""
 
@@ -80,10 +81,10 @@ class ServerSecrets(
             """($NAME$QUOTES[ \t]{0,5}(?::=|=)[ \t]{0,5}(?!["'`\\]{0,2}\*{3})$QUOTES)$NOT_VALUE$NOT_PLAIN_VALUE(?![A-Za-z_][A-Za-z0-9_.]{0,60}\()$PLAIN_VALUE""",
             """($NAME$QUOTES[ \t]{0,5}[:：][ \t]{0,5}(?!["'`\\]{0,2}\*{3})$QUOTES[ \t]{0,3})$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
             // 값을 다음 줄에 적은 것. 들여 썼거나, 그 줄에 값만 있을 때다. 다음 줄이 다른 설정이면(DB_HOST: ...) 값이 아니다.
-            """($NAME$QUOTES[ \t]{0,5}[:：]$QUOTES[ \t]{0,3}(?:[|>][-+]?)?[ \t]{0,3}\n{1,2}(?:[ \t]{1,20}|(?=[!-~]{6,500}[ \t]{0,9}(?:\n|\z)))["'`]{0,3})(?![A-Za-z0-9_.-]{1,60}(?:[ \t]{0,3}:(?![A-Za-z0-9_-]{24})|[ \t]{1,3}=|=(?![=\s"'`,)]|\z))|- )$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
+            """($NAME$QUOTES[ \t]{0,5}[:：]$QUOTES[ \t]{0,3}(?:[|>][-+]?)?[ \t]{0,3}\n{1,2}(?:[ \t]{1,20}|(?=[!-~]{6,500}[ \t]{0,9}(?:\n|\z)))["'`]{0,3})(?!(?!\d{1,12}:[!-~])[A-Za-z0-9_.-]{1,60}(?:[ \t]{0,3}:|[ \t]{1,3}=|=(?![=\s"'`,)]|\z))|- )$NOT_VALUE$NOT_PLAIN_VALUE$PLAIN_VALUE""",
             // 명령의 인자(--password ..., curl -u user:...).
             """((?<![A-Za-z0-9-])--?[a-z-]{0,30}(?:token|secret|password|passwd|api-key)[ \t]{1,3}["']?)(?![-${'$'}*<])(?=[!-~]{0,200}\d)[!-~&&[^"'`]]{6,}""",
-            """(\bcurl (?:(?!curl )(?:[^\n]|(?<=\\)\n)){0,500}?(?<![A-Za-z0-9-])(?:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<])[^\s"'`]+""",
+            """(\bcurl (?:(?!\bcurl )(?:[^\n]|(?<=\\)\n)){0,500}?(?<![A-Za-z0-9-])(?:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<])[^\s"'`]+""",
             """((?<![A-Za-z0-9-])(?-i:-u|--user)[ =]{1,3}["']?[A-Za-z0-9_.@-]{1,60}:)(?![${'$'}*<]|//|\d{1,20}(?![A-Za-z0-9]))(?=[^\s"'`]{0,200}\d)[^\s"'`]{6,}""",
             // 주소에 적은 비밀번호(mysql://user:...@host).
             """(://[^\s/:@]{0,100}:)(?![${'$'}*])[^\s/@]+(?=@)""",
