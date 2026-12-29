@@ -64,6 +64,14 @@ case "${scenario:-success}" in
         echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex_other","primary":{"usedPercent":5,"windowDurationMins":60,"resetsAt":1900000300},"secondary":{"usedPercent":1}}}}'
         tokens 100 30 7 1; message "마쳤다"; end completed
         ;;
+    # 범위를 벗어났거나 모양이 다른 값.
+    quota-odd)
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":123456789,"windowDurationMins":300,"resetsAt":99999999999999},"secondary":{"usedPercent":-5,"windowDurationMins":10080,"resetsAt":-1}}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex_'"$(printf 'x%.0s' $(seq 80))"'","primary":{"usedPercent":"many","windowDurationMins":1e30,"resetsAt":"soon"},"secondary":[1,2]}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":"none"}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":7,"primary":{"usedPercent":33.3333333333,"windowDurationMins":15}}}}'
+        tokens 100 30 7 1; message "마쳤다"; end completed
+        ;;
     quota-limit)
         echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1900000000},"secondary":null}}}'
         fail "You have hit your usage limit" '"usageLimitExceeded"'

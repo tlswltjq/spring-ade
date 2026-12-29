@@ -15,10 +15,14 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
+@ExtendWith(OutputCaptureExtension::class)
 class CodexLoginsTest(
     @param:TempDir private val directory: Path,
 ) {
@@ -88,6 +92,20 @@ class CodexLoginsTest(
             val failure = assertThrows(CodexLoginException::class.java) { logins().prepare(resource, timeLimit) }
             assertEquals("ChatGPT 로그인이 만료됐고 갱신하지 못했습니다. ${CodexLogins.LOGIN_AGAIN}", failure.message)
         }
+    }
+
+    @Test
+    @DisplayName("갱신하지 못한 이유를 로그에 남길 때 token은 가린다")
+    fun masksTokensInLog(output: CapturedOutput) {
+        val access: String = testCodexToken(now.plus(Duration.ofMinutes(10)), "left")
+        val other: String = testCodexToken(now.plus(Duration.ofDays(1)), "other")
+        writeTestCodexLogin(directory, access)
+        onRefresh = { throw IllegalStateException("Codex가 갱신하지 못했다: rejected $access and $other") }
+
+        logins().prepare(resource, timeLimit)
+
+        val line: String = output.out.lines().single { "Codex의 로그인을 갱신하지 못했다" in it }
+        assertTrue(line.endsWith("rejected ${access.substringBefore('.')}.*** and ***"), line)
     }
 
     @Test

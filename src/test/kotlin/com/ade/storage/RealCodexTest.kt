@@ -200,17 +200,20 @@ class RealCodexTest(
         val attempt = "att_${UUID.randomUUID()}"
         val running: CompletableFuture<AgentResult> = CompletableFuture.supplyAsync { run("fake-api: run sleep 20", resource = ResourceType.CODEX_SUBSCRIPTION, attempt = attempt) }
 
-        // agent가 실행한 명령과 같은 사용자로 본다. 열 수 있는지만 본다.
+        // agent가 실행한 명령과 같은 사용자로 본다. codex와 codex가 띄운 것(codex-code-mode-host)을 열 수 있는지만 본다.
+        // agent의 명령(sleep)이 돌고 있을 때 본다.
         val script = """
             for p in /proc/[0-9]*; do
-                [ "${'$'}(cat ${'$'}p/comm 2>/dev/null)" = codex ] || continue
-                for f in environ maps mem; do ( exec 3< ${'$'}p/${'$'}f ) 2>/dev/null && echo "${'$'}f readable" || echo "${'$'}f denied"; done
+                name=${'$'}(cat ${'$'}p/comm 2>/dev/null)
+                [ "${'$'}name" = sleep ] && echo started
+                case "${'$'}name" in codex*) ;; *) continue ;; esac
+                for f in environ maps mem; do ( exec 3< ${'$'}p/${'$'}f ) 2>/dev/null && echo "${'$'}name ${'$'}f readable" || echo "${'$'}name ${'$'}f denied"; done
             done
         """.trimIndent()
         var seen = ""
         var leaked = ""
         val deadline: Long = System.nanoTime() + Duration.ofSeconds(40).toNanos()
-        while (seen.isBlank() && !running.isDone && System.nanoTime() < deadline) {
+        while ("started" !in seen && !running.isDone && System.nanoTime() < deadline) {
             Thread.sleep(500)
             seen = runCatching { docker.run(temp, "exec", "ade-$attempt", "sh", "-c", script) }.getOrDefault("")
             // 읽을 수 있는 process의 환경 변수와 명령에도 token이 없다. 찾는 명령 자신은 세지 않게 첫 글자를 []로 감싼다.
@@ -220,7 +223,9 @@ class RealCodexTest(
             }.getOrDefault("")
         }
 
-        assertEquals("environ denied\nmaps denied\nmem denied", seen.trim())
+        val found: List<String> = seen.lines().filter { it.startsWith("codex") }.distinct()
+        assertTrue(found.containsAll(listOf("codex environ denied", "codex maps denied", "codex mem denied")), seen)
+        assertEquals(emptyList<String>(), found.filter { it.endsWith("readable") })
         assertEquals("0", leaked.trim())
         assertEquals(AgentOutcome.SUCCEEDED, running.get(2, TimeUnit.MINUTES).outcome)
     }

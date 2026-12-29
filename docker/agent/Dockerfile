@@ -31,7 +31,8 @@ RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex \
     # 실행만 되고 읽을 수 없게 둔다. 그러면 kernel이 이 process의 memory와 환경 변수(/proc/<pid>/mem, environ)를 같은 사용자의 다른 process에 열어 주지 않는다.
     # ChatGPT 구독으로 실행할 때 접근 token은 codex의 memory에만 있다(CodexCliAgentRunner). agent가 실행한 명령이 그것을 읽지 못하게 한다.
     # 소유자(root)의 읽기 권한도 뺀다. container가 root로 돌아도 권한(capability)을 모두 뺐으므로 읽지 못한다.
-    && chmod 0111 /opt/codex/bin/codex \
+    # codex가 띄우는 codex-code-mode-host도 같게 둔다. 지금은 token을 넘겨받지 않지만, 넘겨받게 바뀌어도 읽히지 않게 한다.
+    && chmod 0111 /opt/codex/bin/* \
     && javac -encoding UTF-8 -d /etc/codex/hooks /tmp/codex-hooks/AllowTools.java \
     && rm -r /tmp/codex-hooks
 COPY --from=mysql /opt/mysql /opt/mysql

@@ -8,6 +8,7 @@ import com.ade.domain.QuotaUsage
 import java.io.IOException
 import java.io.OutputStream
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -175,7 +176,7 @@ class CodexSession(
             val value: JsonNode = limits.path(name).takeIf { it.isObject } ?: continue
             val minutes: Long? = value.path("windowDurationMins").takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
             val window: String = ((WINDOWS[minutes] ?: minutes?.let { "${it}_minutes" } ?: name) + limit).take(MAX_WINDOW_LENGTH)
-            val utilization: BigDecimal? = value.path("usedPercent").takeIf { it.isNumber }?.decimalValue()?.movePointLeft(2)
+            val utilization: BigDecimal? = utilizationOf(value.path("usedPercent"))
             val previous: QuotaUsage? = quotaByWindow[window]
             quotaByWindow[window] = QuotaUsage(
                 window = window,
@@ -185,6 +186,12 @@ class CodexSession(
                 resetsAt = value.path("resetsAt").takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()?.takeIf { it in 1..MAX_EPOCH_SECOND }?.let { Instant.ofEpochSecond(it) } ?: previous?.resetsAt,
             )
         }
+    }
+
+    // 퍼센트를 0과 1 사이의 사용률로 바꾼다. 범위를 벗어났거나 자리가 많은 값은 DB에 적지 못하므로 맞춘다.
+    private fun utilizationOf(percent: JsonNode): BigDecimal? {
+        val value: BigDecimal = percent.takeIf { it.isNumber }?.decimalValue()?.movePointLeft(2) ?: return null
+        return value.coerceIn(BigDecimal.ZERO, BigDecimal.ONE).setScale(value.scale().coerceIn(2, UTILIZATION_SCALE), RoundingMode.HALF_UP)
     }
 
     // hook의 id는 "pre-tool-use:<순서>:<폴더>:<도구 호출의 id>"다.
@@ -307,6 +314,9 @@ class CodexSession(
 
         // DB의 column 길이.
         private const val MAX_WINDOW_LENGTH = 50
+
+        // DB의 column이 담는 소수 자리.
+        private const val UTILIZATION_SCALE = 6
 
         // 9999년. 이보다 큰 값은 초가 아니다.
         private const val MAX_EPOCH_SECOND = 253_402_300_799L

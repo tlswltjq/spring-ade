@@ -78,7 +78,7 @@ class CodexLogins(
             refresher.refresh(directory)
         } catch (e: IllegalStateException) {
             // 접근 token이 아직 남아 있으면 그것으로 실행한다. 다음에 다시 갱신한다.
-            log.warn("Codex의 로그인을 갱신하지 못했다: resource={}, {}", resource.name, e.message)
+            log.warn("Codex의 로그인을 갱신하지 못했다: resource={}, {}", resource.name, withoutSecrets(e.message.orEmpty()))
         }
         val refreshed: CodexLogin = read(directory)
         // 만료를 읽을 수 없는 token은 갱신됐는지 알 수 없다. 그대로 쓰고, 거절되면 실행이 실패로 끝난다.
@@ -107,6 +107,9 @@ class CodexLogins(
         return login
     }
 
+    // 로그에 적을 글. Codex가 돌려준 오류에 token이 섞였을 수 있다. 아는 token과 JWT처럼 생긴 것을 가린다.
+    private fun withoutSecrets(text: String): String = secrets.fold(text) { masked, secret -> masked.replace(secret, "***") }.replace(JWT, "***")
+
     private fun remember(login: CodexLogin) {
         val found: List<String> = login.secrets.filter { it !in secrets }
         if (found.isNotEmpty()) synchronized(this) { secrets = (secrets + found).distinct() }
@@ -123,6 +126,9 @@ class CodexLogins(
 
         // 갱신한 뒤에도 이만큼 남지 않았으면 시작하지 않는다.
         private val MIN_LEFT: Duration = Duration.ofMinutes(2)
+
+        // 점으로 나뉜 세 부분의 JWT.
+        private val JWT = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
     }
 }
 

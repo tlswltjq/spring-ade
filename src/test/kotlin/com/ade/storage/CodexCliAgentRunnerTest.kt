@@ -153,6 +153,14 @@ class CodexCliAgentRunnerTest(
         assertEquals(listOf("five_hour 1.00~1.00 1900000000"), quotas(limited))
 
         assertEquals(emptyList<String>(), quotas(run("quota")))
+
+        // 범위를 벗어난 값은 DB에 적을 수 있는 범위로 맞추고, 읽을 수 없는 값은 모르는 것으로 둔다. 실행은 그대로 끝난다.
+        val odd: AgentResult = run("quota-odd", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(AgentOutcome.SUCCEEDED, odd.outcome, odd.failureReason)
+        assertEquals(
+            listOf("five_hour 1.00~1.00 null", "seven_day 0.00~0.00 null", "primary_codex_${"x".repeat(36)} null~null null", "15_minutes 0.333333~0.333333 null"),
+            quotas(odd),
+        )
     }
 
     @Test
