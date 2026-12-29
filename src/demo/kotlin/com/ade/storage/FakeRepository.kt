@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.visibleText
 import com.sun.net.httpserver.HttpExchange
 import java.net.URLDecoder
 import java.time.Duration
@@ -276,7 +277,7 @@ open class FakeRepository(
         val answer: Map<String, Any?> = if (body == null) {
             mapOf("data" to mapOf("repository" to mapOf("issue" to null)), "errors" to listOf(mapOf("type" to "NOT_FOUND", "message" to "Could not resolve to an Issue with the number of $number.")))
         } else {
-            val issue: Map<String, Any?> = mapOf("title" to (titles[number] ?: "제목"), "body" to body, "lastEditedAt" to issueEditedAt[number]?.toString(), "renames" to mapOf("nodes" to emptyList<Any>()))
+            val issue: Map<String, Any?> = mapOf("title" to (titles[number] ?: "제목"), "bodyText" to body.visibleText(), "lastEditedAt" to issueEditedAt[number]?.toString(), "renames" to mapOf("nodes" to emptyList<Any>()))
             mapOf("data" to mapOf("repository" to mapOf("issue" to issue)))
         }
         afterReadText()

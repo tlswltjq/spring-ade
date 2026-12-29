@@ -200,7 +200,7 @@ class PullRequestWriter {
     fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList(), note: String? = null): String = buildString {
         val label: String = inquiry.id.label
         append(mention(mentions))
-        append("**$label. 답변이 필요합니다.** ${if (inquiry.subject is InquirySubject.Triage) "답변을 받으면 이슈를 다시 분류합니다. 그때까지 이 이슈의 작업은 시작하지 않고, 다른 이슈는 계속 진행합니다." else "답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다."}\n\n")
+        append("**$label. 답변이 필요합니다.** ${if (inquiry.subject is InquirySubject.Triage) "${TriageResult.QUESTION_NOTICE} 그때까지 이 이슈의 작업은 시작하지 않고, 다른 이슈는 계속 진행합니다." else "답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다."}\n\n")
         append(if (inquiry.isAnsweredByLabel) waysToAnswer(inquiry) else commandsToAnswer(inquiry))
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))

@@ -7,16 +7,16 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class TriageCommentWriter {
-    // obstacle은 사람이 답해야 하는데도 묻지 않는 이유다.
-    fun classified(result: TriageResult, obstacle: AskingObstacle? = null): String = buildString {
-        appendLine("### 분류 결과: ${result.decision.label}\n")
+    // obstacle은 사람이 답해야 하는데도 묻지 않는 이유다. isAnswered는 앞에서 물은 것의 답을 반영해 다시 분류했는지다.
+    fun classified(result: TriageResult, isAnswered: Boolean = false, obstacle: AskingObstacle? = null): String = buildString {
+        appendLine("${TriageResult.REPORT_TITLE} ${result.decision.label}\n")
         // 줄의 첫머리에 두지 않는다. 제목이나 목록처럼 보이는 글로 시작할 수 있다.
         appendLine("판단 이유: ${result.reason}\n")
         appendLine("- 종류: `${result.kind.text}`")
         appendLine("- 등급: ${result.grade.description}\n")
         appendLine(
             when (obstacle) {
-                null -> nextStep(result)
+                null -> nextStep(result) + if (result.decision == TriageDecision.WORK) "" else if (isAnswered) RELABEL else REGARDLESS
                 AskingObstacle.TURNED_OFF -> "작업하기 전에 위의 내용을 정해야 합니다. 이슈 자동 처리가 꺼져 있어 답변을 받지 않습니다."
                 AskingObstacle.STARTED -> "이 이슈의 작업을 이미 시작해 답변을 기다리지 않습니다. 전달할 내용이 있으면 작업 결과를 확인할 때 반영해 주세요."
             },
@@ -60,6 +60,11 @@ class TriageCommentWriter {
     companion object {
         // 분류하지 못한 이슈를 다시 분류하라는 답. 이슈의 내용을 정한 것은 아니다.
         const val RETRY = "다시 분류합니다."
+
+        private const val REGARDLESS = " 저장소에 쓰기 권한이 있는 사람이 `ade` 라벨을 붙였으면 이 판단과 상관없이 작업을 시작합니다."
+
+        // 답하기 전에 붙인 라벨로는 시작하지 않는다(AssignmentStarter).
+        private const val RELABEL = " 그래도 ADE에 맡기려면 `ade` 라벨을 새로 붙여 주세요."
 
         private const val FOOTER = "<sub>AI가 이슈의 내용만 읽고 판단한 결과입니다. 이미 붙어 있던 종류와 등급 라벨은 변경하지 않습니다. 결과가 맞지 않으면 라벨을 직접 바꿔 주세요.</sub>"
     }

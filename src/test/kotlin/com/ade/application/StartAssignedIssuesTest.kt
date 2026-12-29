@@ -237,13 +237,31 @@ class StartAssignedIssuesTest(
 
         val task: Task = tasks().single()
         assertEquals(TaskStatus.QUEUED to FakeIssueTracker.BODY, task.status to issueAssignmentRepository.findByTask(task.id)?.approved?.body)
-        assertTrue("이전에 승인한 제목과 본문으로 이미 진행 중" in comments.written.last(), comments.written.last())
+        assertTrue("작업을 취소했다는 댓글이 달린 뒤에 다시 붙여 주세요" in comments.written.last(), comments.written.last())
         assertEquals(2, comments.written.size)
 
-        // 라벨을 떼면 새로 붙인 라벨과 상관없이 그 작업을 취소한다.
+        // 안내대로 라벨을 떼면 취소한다.
         unlabel(1)
         pass()
         assertEquals(TaskStatus.CANCELED, tasks().single().status)
+
+        // 화면에서 다시 시도한 작업은 라벨을 떼도 취소하지 않으므로 다르게 안내한다.
+        retryTask.execute(tasks().single().id, viewer)
+        label(1, at = NOW.plusSeconds(20))
+        pass()
+        assertTrue("ADE 화면에서 작업을 취소하거나" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("승인한 글로 진행하는 사이에 작성자에게 쓰기 권한이 생겨도 승인한 글을 계속 쓴다")
+    fun keepsApprovalOfNewWriter() {
+        open(1, author = IssueAuthor("reader", "COLLABORATOR"))
+        label(1)
+        pass()
+        issueTracker.writers += "reader"
+        relabel(1, NOW.plusSeconds(10))
+        pass()
+        assertEquals(tasks().single().id to FakeIssueTracker.BODY, latest(1).taskId to latest(1).approved?.body)
     }
 
     @Test
@@ -413,6 +431,13 @@ class StartAssignedIssuesTest(
         repeat(2) { pass() }
         assertEquals(listOf(1), tasks().map { it.issueNumber })
         assertEquals(1, comments.written.count { "등급이 T1, T2가 아닌 것으로 바뀌어" in it })
+
+        // 작성자가 쓰기 권한을 잃었다.
+        open(3, author = IssueAuthor("reader", "COLLABORATOR"), labels = setOf("tier:T1"))
+        issueTracker.addLabels(project.ref, 3, setOf(IssueLabel.ADE))
+        repeat(2) { pass() }
+        assertEquals(listOf(1), tasks().map { it.issueNumber })
+        assertTrue("이슈를 등록한 분의 쓰기 권한이 없어져" in comments.written.last(), comments.written.last())
     }
 
     @Test
@@ -549,6 +574,12 @@ class StartAssignedIssuesTest(
         issueTracker.broken.clear()
         pass()
         assertEquals(setOf(project.id, broken.id), tasks().map { it.projectId }.toSet())
+
+        // 취소도 따로 한다.
+        issueTracker.broken += broken.repository.name
+        unlabel(1)
+        pass()
+        assertEquals(mapOf(project.id to TaskStatus.CANCELED, broken.id to TaskStatus.QUEUED), tasks().associate { it.projectId to it.status })
     }
 
     @Test

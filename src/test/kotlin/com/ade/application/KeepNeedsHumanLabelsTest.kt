@@ -29,6 +29,7 @@ import com.ade.domain.RepositoryRef
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStatus
 import com.ade.domain.TriageJob
+import com.ade.domain.TriageResult
 import com.ade.domain.TriageStatus
 import com.ade.storage.InquiryRepository
 import com.ade.storage.IssueTriageRepository
@@ -97,6 +98,8 @@ class KeepNeedsHumanLabelsTest(
         val asked: String = comments.written.single()
         assertTrue(listOf("부족한 내용을 알려 주세요.", "판단 이유: 어느 화면인지 알 수 없습니다.", "1. 로그인 화면으로 보고 진행합니다. (추천)", "2. 모든 화면을 고칩니다.", "`needs-human` 라벨을 떼 주세요", "댓글 없이 라벨만 떼면 추천한 1번으로", "분류 결과: 정보 부족").all { it in asked }, asked)
         assertFalse("/ade" in asked || "이슈 본문에 추가" in asked, asked)
+        // 외부인의 이슈를 승인한 글로 작업할 때, 모델이 이슈를 읽고 쓴 질문은 빼고 담당자의 답은 넣는다(HttpIssueReader).
+        assertTrue(TriageResult.isReportedIn(asked))
         assertEquals(setOf("needs-human"), labelsOf(1))
         assertEquals(TriageStatus.DONE, triageOf(1).status)
 
@@ -108,6 +111,7 @@ class KeepNeedsHumanLabelsTest(
 
         val answered: Inquiry = questionsOf(1).single()
         assertEquals(listOf(InquiryStatus.ANSWERED, 2, WRITER), listOf(answered.status, answered.answer?.option, answered.answer?.by))
+        assertFalse(TriageResult.isReportedIn(comments.written[1]))
         assertTrue(comments.written[1].let { "답변을 반영해 이슈를 다시 분류합니다." in it && "모든 화면을 고칩니다." in it && "모바일은 빼 주세요" in it }, comments.written[1])
         pass()
 

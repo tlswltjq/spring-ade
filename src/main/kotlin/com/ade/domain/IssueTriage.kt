@@ -96,6 +96,16 @@ class TriageResult(
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
         require((duplicateOf != null) == (decision == TriageDecision.DUPLICATE)) { "중복일 때만 이슈 번호가 있다" }
     }
+
+    companion object {
+        const val REPORT_TITLE = "### 분류 결과:"
+
+        // 분류하다가 담당자에게 묻는 댓글에 적는 말.
+        const val QUESTION_NOTICE = "답변을 받으면 이슈를 다시 분류합니다."
+
+        // 분류한 결과를 알리거나 분류하다가 묻는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
+        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply || QUESTION_NOTICE in reply
+    }
 }
 
 // 분류의 결론. 작업할 필요가 없다고 봐도 ADE가 이슈를 닫지는 않는다.

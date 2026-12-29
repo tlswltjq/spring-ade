@@ -43,7 +43,7 @@ class TriageFinisher(
                 val obstacle: AskingObstacle? = if (outcome.result.decision.needsPerson) lockAsking(claimed.triage) else null
                 issueTriageRepository.complete(id, outcome.result, outcome.spending, now)
                 if (outcome.result.decision.needsPerson && obstacle == null) ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage))
-                else comment(claimed.triage, triageCommentWriter.classified(outcome.result, obstacle), now)
+                else comment(claimed.triage, triageCommentWriter.classified(outcome.result, isAnswered = inquiryDesk.findAll(InquirySubject.Triage(id)).any { it.answer != null }, obstacle), now)
             }
             is TriageOutcome.Failed -> {
                 val asks: Boolean = lockAsking(claimed.triage) == null

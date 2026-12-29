@@ -118,15 +118,20 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("이슈 하나를 읽는다. 닫혔거나 PR이거나 없으면 null이다")
+    @DisplayName("이슈 하나를 읽는다. 닫혔거나 PR이거나 없으면 null이다. 저장소의 이름이 바뀌었거나 볼 권한을 잃었으면 null이 아니라 예외다")
     fun findsOne() {
         responses["GET /issues/1"] = 200 to issue(1, labels = """["bug"]""")
         responses["GET /issues/2"] = 200 to issue(2, state = "closed")
         responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
         responses["GET /issues/4"] = 410 to "{}"
+        responses["GET"] = 200 to "{}"
 
         assertEquals(setOf("bug"), tracker.find(SAMPLE, 1)?.labels)
         assertEquals(listOf(null, null, null, null), (2..5).map { tracker.find(SAMPLE, it) })
+        listOf(301, 404).forEach { status ->
+            responses["GET"] = status to "{}"
+            assertThrows(RuntimeException::class.java) { tracker.find(SAMPLE, 5) }
+        }
     }
 
     @Test
@@ -297,6 +302,9 @@ class HttpIssueTrackerTest {
         assertEquals(listOf(eventPage(1), eventPage(30)), requests.toList())
         assertTrue(tracker.wasRemoved(SAMPLE, 3, IssueLabel.ADE))
         assertFalse(tracker.wasRemoved(SAMPLE, 3, IssueLabel.BUG))
+
+        links[eventPage(1)] = lastPage(30).substringBefore(", ")
+        assertThrows(IllegalStateException::class.java) { tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE) }
     }
 
     @Test
@@ -362,7 +370,7 @@ class HttpIssueTrackerTest {
     @DisplayName("이슈의 제목과 본문을 고친 때와 함께 읽는다. 본문을 고친 때와 제목을 바꾼 때 가운데 나중 것이고, 고치지 않았으면 없다")
     fun findsText() {
         fun describe(edited: String, renamed: String): String {
-            responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","body":"본문","lastEditedAt":$edited,"renames":{"nodes":[$renamed]}}}}}"""
+            responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"본문","lastEditedAt":$edited,"renames":{"nodes":[$renamed]}}}}}"""
             return checkNotNull(tracker.findText(SAMPLE, 7)).let { "${it.title} ${it.body} ${it.editedAt}" }
         }
 
@@ -372,6 +380,14 @@ class HttpIssueTrackerTest {
         assertEquals("제목 본문 2026-12-24T02:00:00Z", describe("\"2026-12-24T01:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
         assertEquals("제목 본문 2026-12-24T03:00:00Z", describe("\"2026-12-24T03:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
         assertTrue(bodies.all { """"variables":{"owner":"octo","name":"sample","number":7}""" in it && "RENAMED_TITLE_EVENT" in it }, bodies.toString())
+    }
+
+    @Test
+    @DisplayName("본문은 원문이 아니라 GitHub가 화면에 보이는 글만 뽑은 것(bodyText)을 읽는다. 표에서 생긴 빈 줄은 줄이고 들여쓰기는 그대로 둔다")
+    fun readsShownText() {
+        responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"표\n\n\n  \n\n칸\n\n    if (a < b)\n        c()","lastEditedAt":null,"renames":{"nodes":[]}}}}}"""
+        assertEquals("표\n\n칸\n\n    if (a < b)\n        c()", tracker.findText(SAMPLE, 7)?.body)
+        assertTrue("bodyText" in bodies.single() && "body\\n" !in bodies.single(), bodies.single())
     }
 
     @Test
@@ -390,6 +406,13 @@ class HttpIssueTrackerTest {
             answer(data, type)
             assertTrue("거절한 이유" in assertThrows(IllegalStateException::class.java) { tracker.findText(SAMPLE, 7) }.message.orEmpty())
         }
+    }
+
+    @Test
+    @DisplayName("빈 줄이 아주 많이 이어지는 본문도 읽는다")
+    fun readsManyBlankLines() {
+        responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"앞${"\\n \\n".repeat(20_000)}뒤","lastEditedAt":null,"renames":{"nodes":[]}}}}}"""
+        assertEquals("앞\n\n뒤", tracker.findText(SAMPLE, 7)?.body)
     }
 
     private fun trackerOf(identity: GitHubAppIdentity?): IssueTracker = HttpIssueTracker(

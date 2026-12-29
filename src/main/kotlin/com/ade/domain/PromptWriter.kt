@@ -19,7 +19,8 @@ class PromptWriter(
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         }
-        val references: List<Issue> = referencedNumbers(task.repo, issue)
+        // 승인받은 외부인의 글이면 가리키는 이슈를 넣지 않는다. 승인한 뒤에 작성자가 그 이슈를 고치거나 댓글을 달 수 있다.
+        val references: List<Issue> = if (issue.author.isApproved) emptyList() else referencedNumbers(task.repo, issue)
             .mapNotNull { issueReader.find(task.repository, it) }
             // 서버가 만든 이슈의 일은 사람이 읽지 않고 병합한다. 저장소의 다른 구성원이 쓰거나 고칠 수 있는 이슈의 글은 넣지 않는다.
             .filter { if (issue.isCreatedByServer) it.isCreatedByServer else it.author.trusted }

@@ -40,6 +40,11 @@ class IssueAssignmentRepository(
         """,
     ).param("project", projectId.value).param("numbers", numbers).query { row, _ -> toAssignment(row) }.list().associateBy { it.issueNumber }
 
+    // 이슈마다 라벨로 마지막에 시작한 작업. 그 뒤에 붙인 라벨을 거절했어도 나온다.
+    fun findLatestTasks(projectId: ProjectId, numbers: Collection<Int>): Map<Int, TaskId> = if (numbers.isEmpty()) emptyMap() else jdbcClient.sql(
+        "select issue_number, task_id from issue_assignment where project_id = :project and issue_number in (:numbers) and task_id is not null order by labeled_at",
+    ).param("project", projectId.value).param("numbers", numbers).query { row, _ -> row.getInt("issue_number") to TaskId(row.getString("task_id")) }.list().toMap()
+
     // `ade` 라벨로 맡긴 이슈의 번호. 최근에 등록한 이슈부터.
     fun findRecentNumbers(projectId: ProjectId, limit: Int): List<Int> =
         jdbcClient.sql("select distinct issue_number from issue_assignment where project_id = ? order by issue_number desc limit ?").params(projectId.value, limit).query { row, _ -> row.getInt(1) }.list()

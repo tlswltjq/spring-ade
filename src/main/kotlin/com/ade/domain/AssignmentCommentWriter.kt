@@ -55,7 +55,13 @@ class AssignmentCommentWriter {
         const val GOAL_PART = "진행 중인 목표에서 나눈 이슈입니다. 순서가 되면 목표가 작업을 시작하므로 따로 시작하지 않습니다."
         const val FIXING = "이 이슈에서 연 PR을 수정하고 있습니다. PR을 병합하거나 닫은 뒤 $RELABEL"
         const val ANOTHER_ACTIVE = "이 이슈에서 다른 지시로 접수한 작업이 진행 중입니다. 완료하거나 취소한 뒤 $RELABEL"
-        const val TEXT_CHANGED = "이 이슈의 작업이 이전에 승인한 제목과 본문으로 이미 진행 중이고, 그 작업은 계속합니다. 수정한 내용으로 다시 작업하려면 `ade` 라벨을 떼고, 작업을 취소했다는 댓글이 달린 뒤에 다시 붙여 주세요."
+        const val AUTHOR_NOT_WRITER = "ADE가 라벨을 붙인 뒤에 이슈를 등록한 분의 쓰기 권한이 없어져 자동으로 시작하지 않습니다. 이 이슈를 ADE에 맡기려면 내용을 확인한 뒤 $RELABEL"
+
+        private const val CONTINUES = "이 이슈의 작업이 이미 진행 중이라, 지금의 제목과 본문으로 새로 시작하지 않고 그 작업을 계속합니다."
+        const val TEXT_CHANGED = "$CONTINUES 지금 내용으로 다시 작업하려면 `ade` 라벨을 떼고, 작업을 취소했다는 댓글이 달린 뒤에 다시 붙여 주세요."
+
+        // 라벨로 시작한 작업이 아니거나 사람이 다시 시도해, 라벨을 떼도 취소하지 않는 작업이다.
+        const val TEXT_CHANGED_UNHELD = "$CONTINUES 지금 내용으로 다시 작업하려면 ADE 화면에서 작업을 취소하거나 작업이 끝나기를 기다린 뒤 $RELABEL"
         const val NO_AGENT = "작업을 실행할 에이전트가 ADE에 등록되어 있지 않습니다. 에이전트를 등록한 뒤 $RELABEL"
         const val UNFIT_AGENT = "작업 에이전트가 코드를 수정할 수 없습니다. ADE 화면에서 에이전트의 역할과 도구를 확인한 뒤 $RELABEL"
     }

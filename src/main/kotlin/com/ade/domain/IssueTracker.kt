@@ -11,7 +11,7 @@ interface IssueTracker {
     // 그 라벨이 붙은 열린 이슈. 먼저 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
     fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue>
 
-    // 닫혔거나 없거나 PR이면 null이다.
+    // 닫혔거나 없거나 PR이면 null이다. 저장소를 볼 수 없으면 예외다.
     fun find(repository: RepositoryRef, number: Int): OpenIssue?
 
     // 최근에 닫힌 이슈. 최대 30개다. PR은 제외한다. 중복이거나 이미 끝난 요청인지 판단하는 데만 쓴다.
@@ -80,6 +80,7 @@ class OpenIssue(
 
 class IssueText(
     val title: String,
+    // Markdown이 아니라 GitHub가 화면에 보이는 글만 뽑은 것이다. 주석처럼 보이지 않는 글과 링크의 주소가 없고, 표나 목록의 모양도 없다.
     val body: String,
     // 제목이나 본문을 마지막으로 고친 때. 등록한 뒤에 고치지 않았으면 null이다.
     val editedAt: Instant?,

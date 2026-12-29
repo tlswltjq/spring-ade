@@ -25,6 +25,8 @@ class TriagedIssue(
     val title: String?,
     // `ade` 라벨로 마지막에 맡긴 결과. 맡긴 적이 없으면 null이다.
     val assignment: IssueAssignment?,
+    // `ade` 라벨로 마지막에 시작한 작업. 그 뒤에 붙인 라벨은 거절했을 수 있다.
+    val task: TaskId?,
     // 분류하다가 물어 답을 기다리는 질문. 없으면 null이다.
     val question: InquiryId? = null,
 )

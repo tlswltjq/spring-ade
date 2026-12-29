@@ -19,7 +19,7 @@ fun String.visibleText(): String {
     return comments.removed().withoutTagCharacters()
 }
 
-// 글자마다 화면에 보이지 않는 짝이 있어, 보이지 않는 문장을 적는 데 쓰인다(U+E0000~U+E007F).
+// 글자마다 화면에 보이지 않는 짝이 있어, 보이지 않는 문장을 적는 데 쓰인다(U+E0000~U+E007F의 태그 글자, U+E0100부터의 이형 글자 선택자).
 fun String.withoutTagCharacters(): String = replace(TAG_CHARACTERS, "")
 
 // 주석인지 code나 글자인지는 Markdown을 해석해야 안다. HTML로 읽힌 곳에서만 주석을 찾는다.
@@ -77,4 +77,4 @@ private val PARSER: Parser = Parser.builder()
     .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
     .build()
 
-private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E007F}]")
+private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E0FFF}]")

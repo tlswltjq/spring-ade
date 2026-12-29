@@ -61,12 +61,17 @@ class HttpIssueTracker(
     }
 
     // PR도 이슈로 읽힌다. 없으면 null이다.
-    private fun RestClient.readIssue(number: Int): IssueJson? = get().uri("/issues/$number").exchange { _, response ->
-        when (response.statusCode.value()) {
-            200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
-            in MISSING -> null
-            else -> throw response.failure()
+    private fun RestClient.readIssue(number: Int): IssueJson? {
+        val issue: IssueJson? = get().uri("/issues/$number").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
+                in MISSING -> null
+                else -> throw response.failure()
+            }
         }
+        // 저장소의 이름이 바뀌었거나 볼 권한을 잃어도 같은 응답이 온다. 이슈가 없는 것으로 보면 안 된다.
+        if (issue == null) checkRepository()
+        return issue
     }
 
     override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->
@@ -170,7 +175,7 @@ class HttpIssueTracker(
         val issue: TextJson.IssueJson? = answer.data?.repository?.issue
         val errors: List<TextJson.ErrorJson> = answer.errors.orEmpty()
         when {
-            issue != null -> IssueText(issue.title, issue.body, editedAt = (issue.renames.nodes.map { it.createdAt } + listOfNotNull(issue.lastEditedAt)).maxOrNull())
+            issue != null -> IssueText(issue.title, issue.bodyText.replace(BLANK_LINES, "\n\n"), editedAt = (issue.renames.nodes.map { it.createdAt } + listOfNotNull(issue.lastEditedAt)).maxOrNull())
             // GraphQL은 실패해도 상태 코드가 200이다.
             errors.any { it.type == "RATE_LIMITED" } -> throw GitHubUnavailableException(errors.first().message)
             answer.data?.repository != null && errors.all { it.type == "NOT_FOUND" } -> null
@@ -237,11 +242,15 @@ class HttpIssueTracker(
 
     private fun RestClient.readEvents(number: Int, page: Int): EventPage = get().uri("/issues/$number/events?per_page=$PAGE_SIZE&page=$page").exchange { _, response ->
         when (response.statusCode.value()) {
-            200 -> EventPage(checkNotNull(response.bodyTo(EVENTS)) { "응답이 비어 있다" }, last = response.headers.getFirst(HttpHeaders.LINK)?.let { LAST_PAGE.find(it) }?.groupValues?.get(1)?.toInt() ?: page)
+            200 -> EventPage(checkNotNull(response.bodyTo(EVENTS)) { "응답이 비어 있다" }, last = response.headers.getFirst(HttpHeaders.LINK)?.let { lastPageOf(it) } ?: page)
             in MISSING -> EventPage(emptyList(), last = page)
             else -> throw response.failure()
         }
     }
+
+    // 마지막 쪽에 있으면 null이다. 뒤의 쪽이 더 있는데 어디까지인지 모르면, 옛 기록을 마지막 것으로 보지 않게 그만둔다.
+    private fun lastPageOf(link: String): Int? =
+        LAST_PAGE.find(link)?.groupValues?.get(1)?.toInt() ?: null.also { check("rel=\"next\"" !in link) { "이벤트의 마지막 쪽을 알 수 없다: $link" } }
 
     // 이슈에 딸린 목록을 MAX_READS쪽까지 읽는다. 이슈가 없으면 null이다.
     private fun <T : Any> RestClient.readAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T>? {
@@ -309,7 +318,7 @@ class HttpIssueTracker(
 
         class RepositoryJson(val issue: IssueJson?)
 
-        class IssueJson(val title: String, val body: String, val lastEditedAt: Instant?, val renames: RenamesJson)
+        class IssueJson(val title: String, val bodyText: String, val lastEditedAt: Instant?, val renames: RenamesJson)
 
         class RenamesJson(val nodes: List<RenameJson>)
 
@@ -326,6 +335,9 @@ class HttpIssueTracker(
         // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.
         private const val MAX_READS = 10
 
+        // 표의 칸 사이에는 빈 줄이 여럿 들어 있다. 빈 줄이 수천 개 이어져도 stack이 넘치지 않게 되돌아가지 않는 반복(+)을 쓴다.
+        private val BLANK_LINES = Regex("""\n(?:[ \t]*+\n){2,}+""")
+
         // 쪽이 더 있을 때만 온다. 예: <https://api.github.com/...?per_page=100&page=3>; rel="last"
         private val LAST_PAGE = Regex("""[?&]page=(\d+)[^>]*>; rel="last"""")
 
@@ -339,7 +351,7 @@ class HttpIssueTracker(
               repository(owner: ${'$'}owner, name: ${'$'}name) {
                 issue(number: ${'$'}number) {
                   title
-                  body
+                  bodyText
                   lastEditedAt
                   renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
                 }

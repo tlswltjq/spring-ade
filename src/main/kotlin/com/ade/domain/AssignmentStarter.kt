@@ -73,10 +73,13 @@ class AssignmentStarter(
         // 목록을 읽은 뒤에 라벨이나 담당자가 바뀌었을 수 있다.
         val now: OpenIssue = issueTracker.find(repository.ref, issue.number)?.takeIf { it.isForAde } ?: return
         if (now.updatedAt != issue.updatedAt && adeLabelReader.read(repository.ref, projectId, now)?.at != label.at) return
-        if (label.by == null && !mayStartAlone(now)) return refuse(repository.ref, now, label, AssignmentCommentWriter.NOT_SMALL)
+        val isByWriter: Boolean = isWriter(repository.ref, now.author)
+        // ADE가 스스로 라벨을 붙인 뒤에 사람이 등급을 바꿨거나, 작성자가 권한을 잃었을 수 있다.
+        if (label.by == null && now.grade?.needsPerson != false) return refuse(repository.ref, now, label, AssignmentCommentWriter.NOT_SMALL)
+        if (label.by == null && !isByWriter) return refuse(repository.ref, now, label, AssignmentCommentWriter.AUTHOR_NOT_WRITER)
         // 차례를 기다리는 사이에 권한을 잃었을 수 있다.
         if (label.by != null && !issueTracker.canWrite(repository.ref, label.by)) return refuse(repository.ref, now, label, assignmentCommentWriter.notWriter(label.by))
-        val approved: ApprovedText? = if (isWriter(repository.ref, now.author)) null else {
+        val approved: ApprovedText? = if (isByWriter) null else {
             val text: IssueText = issueTracker.findText(repository.ref, issue.number) ?: return
             // GitHub의 시각은 초 단위다. 같은 초에 고쳤으면 라벨을 붙인 사람이 보았는지 알 수 없다.
             if (text.editedAt?.isBefore(label.at) == false) return refuse(repository.ref, now, label, AssignmentCommentWriter.EDITED)
@@ -119,17 +122,15 @@ class AssignmentStarter(
     private fun isBlocked(repository: RepositoryRef, projectId: ProjectId, number: Int): Boolean {
         val key: Pair<ProjectId, Int> = projectId to number
         val now: Instant = Instant.now(clock)
-        if (blockedUntil[key]?.isAfter(now) == true) return true
+        blockedUntil.values.removeIf { !it.isAfter(now) }
+        if (key in blockedUntil) return true
         val isBlocked: Boolean = issueTracker.findOpenBlockers(repository, number).isNotEmpty()
-        if (isBlocked) blockedUntil[key] = now.plus(BLOCKED_WAIT) else blockedUntil -= key
+        if (isBlocked) blockedUntil[key] = now.plus(BLOCKED_WAIT)
         return isBlocked
     }
 
     // GitHub가 조직 구성원이나 협업자라고 해도 읽기 권한만 있을 수 있다. 그런 사람은 라벨을 붙인 뒤에 글을 고쳐 다른 일을 시킬 수 있다.
     private fun isWriter(repository: RepositoryRef, author: IssueAuthor): Boolean = author.isServer || (author.trusted && issueTracker.canWrite(repository, author.login))
-
-    // ADE가 스스로 붙인 라벨이면 작은 이슈일 때만 시작한다. 그 뒤에 사람이 등급을 바꿨을 수 있다.
-    private fun mayStartAlone(issue: OpenIssue): Boolean = issue.author.trusted && issue.grade?.needsPerson == false
 
     // 시작하지 못했으면 이유를 돌려준다. 그사이 설정이나 프로젝트가 바뀌었으면 아무것도 하지 않는다. rechecked는 열린 PR을 GitHub에서 다시 읽은 뒤라는 뜻이다.
     private fun submit(repository: TargetRepository, projectId: ProjectId, issue: OpenIssue, label: AdeLabel, grade: MergeGrade?, approved: ApprovedText?, rechecked: Boolean = false): String? {
@@ -147,11 +148,13 @@ class AssignmentStarter(
                     // 이미 연 PR을 고치는 일이라 이 이슈의 작업을 새로 시작한 것이 아니다.
                     if (task.fixNumber > 0) throw FixInProgressException()
                     if (task.cancelRequested) throw NotNowException()
-                    // 진행 중인 작업은 앞에서 승인한 글을 이미 읽었다.
-                    if (!isNew && approved != null && issueAssignmentRepository.findByTask(task.id)?.approved?.isSame(approved) != true) throw TextChangedException()
+                    val earlier: IssueAssignment? = if (isNew) null else issueAssignmentRepository.findByTask(task.id)
+                    // 진행 중인 작업은 앞에서 읽은 글로 이어 한다.
+                    if (!isNew && approved != null && earlier?.approved?.isSame(approved) != true) throw TextChangedException(isHeld = earlier?.isReleased == false)
+                    val text: ApprovedText? = approved ?: earlier?.approved
                     val now: Instant = Instant.now(clock)
-                    issueAssignmentRepository.append(assignmentOf(repository.ref, issue, label, now, grade, approved, taskId = task.id))
-                    replyRepository.append(Reply.of(repository.ref, issue.number, assignmentCommentWriter.started(task, label, issue.grade, isApproved = approved != null, isNew), now))
+                    issueAssignmentRepository.append(assignmentOf(repository.ref, issue, label, now, grade, text, taskId = task.id))
+                    replyRepository.append(Reply.of(repository.ref, issue.number, assignmentCommentWriter.started(task, label, issue.grade, isApproved = text != null, isNew), now))
                 },
             )
             log.info("`ade` 라벨이 붙은 이슈의 작업을 시작했다: repo={}, issue={}", repository.name, issue.number)
@@ -172,8 +175,8 @@ class AssignmentStarter(
             return AssignmentCommentWriter.GOAL
         } catch (_: FixInProgressException) {
             return AssignmentCommentWriter.FIXING
-        } catch (_: TextChangedException) {
-            return AssignmentCommentWriter.TEXT_CHANGED
+        } catch (e: TextChangedException) {
+            return if (e.isHeld) AssignmentCommentWriter.TEXT_CHANGED else AssignmentCommentWriter.TEXT_CHANGED_UNHELD
         } catch (_: DifferentInstructionException) {
             return AssignmentCommentWriter.ANOTHER_ACTIVE
         } catch (_: DifferentAgentException) {
@@ -218,7 +221,8 @@ class AssignmentStarter(
     // 지금은 시작하지 않는다. 이슈에 알릴 것은 없다.
     private class NotNowException : RuntimeException()
 
-    private class TextChangedException : RuntimeException()
+    // isHeld면 라벨을 떼어 그 작업을 취소할 수 있다.
+    private class TextChangedException(val isHeld: Boolean) : RuntimeException()
 
     companion object {
         private val TRIAGE_WAIT: Duration = Duration.ofMinutes(10)

@@ -3,6 +3,7 @@
 !gradlew
 !build.gradle.kts
 !settings.gradle.kts
+!gradle.properties
 !gradle
 !src
 !demo
