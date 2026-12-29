@@ -101,6 +101,8 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 외부 PR을 찾아 작업을 붙이기(`OutsidePullRequestFinder`) | 1분마다. 맡기로 한 프로젝트만 |
 | 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
+| 새 이슈를 분류할 것으로 접수하고 붙이지 못한 라벨 붙이기(`IssueCollector`, `TriageLabeler`). `ade.mode=app`에만, `TriageScheduler`에 있다 | 1분마다 |
+| 접수한 이슈 분류(`TriageNextIssue`). 위와 같다 | 끝나고 1초 뒤. 하나만 돈다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
 | 맡은 worker가 없는데 `RUNNING`으로 남은 작업 정리 | 1분마다 |
@@ -418,6 +420,18 @@ flowchart TD
 
 사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, 할 일 화면, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
 
+## 새 이슈 분류
+
+이슈 자동 처리를 켠 프로젝트(`project_issue_flow`)에서 새 이슈를 모델로 분류하고, 결과를 라벨과 댓글로 남긴다. 분류 한 건은 `issue_triage`의 행 하나이고, 작업(`task`)과는 별개다.
+
+1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다.
+2. `TriageClaimer`가 하나를 골라 `RUNNING`으로 바꾸고 자원을 예약한다. 저장소에 권한이 있는 사람의 이슈가 먼저다. 구독의 동시 실행 수는 차지하지 않지만 사용 한도와 예산은 지킨다(`ResourceReserver.reserveAside`).
+3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다.
+4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다.
+5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
+
+서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다.
+
 ## 프로젝트의 등록과 확인
 
 `ade.mode=app`이면 저장소를 설정 파일이 아니라 화면이나 API(`/api/v1/projects`)로 등록한다([#186](https://github.com/tlswltjq/spring-ade/issues/186)). 등록하고 활성화하는 데 서버를 다시 켜지 않는다.
@@ -506,6 +520,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 폴더 사이의 관계는 검증의 설정(`depends-on`)에 사람이 적는다 ([#163](https://github.com/tlswltjq/spring-ade/issues/163)) | 언어와 상관없이 되고, agent가 고칠 수 없다. 공통 library를 고치면 그것을 쓰는 서비스까지 PR 전에 검증한다 | Gradle의 `includeBuild`를 읽어 찾기. Gradle에만 되고, agent가 관계를 지우면 검증이 빠진다. 늘 모든 폴더를 검증하기. 폴더 하나만 고친 작업도 몇 배 오래 걸린다 |
 | DB 테스트는 container 안에서 `mysqld`를 process로 띄워 돌린다. Testcontainers에는 Docker처럼 답하는 작은 서버를 보여 준다 ([#134](https://github.com/tlswltjq/spring-ade/issues/134)) | 대상 저장소의 테스트를 고치지 않고, container에 권한을 하나도 더하지 않는다 | 이 컴퓨터의 Docker socket, Docker-in-Docker. agent가 쓴 코드에 root를 주게 된다 |
 | CLI를 직접 실행한다. ACP를 쓰지 않는다 ([#1](https://github.com/tlswltjq/spring-ade/issues/1)) | 한 번 맡기고 결과를 받는 일에는 실행 중의 대화가 필요 없다 | ACP |
+| 이슈 분류는 도구와 작업 공간이 없는 Claude Code로 실행하고, 답은 정해진 형식만 받는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 누구나 쓸 수 있는 글을 읽는다. 글에 숨은 지시를 따르더라도 할 수 있는 일이 없어야 한다. 구독으로 실행하므로 API key가 필요 없다 | 이슈 분석처럼 API를 직접 부르기, 읽기 도구 주기 |
+| 이슈 분류는 `task`가 아니라 별도의 table과 thread로 실행한다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 작업 목록과 PR 화면에 섞이지 않는다. 작업이 길어져도 새 이슈의 분류가 밀리지 않는다 | `TaskKind`에 종류 추가 |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
 | 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
 | 밖에서 여는 주소는 `ade.app.base-url`만 믿는다. redirect는 경로로만 보낸다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | 서버는 `127.0.0.1`에서 듣고 HTTPS는 앞의 proxy가 맡는다. 요청에 적혀 온 주소를 믿으면 로그인의 콜백을 남의 주소로 보내게 할 수 있다 | `X-Forwarded-*`를 믿을 proxy의 목록. 잘못 적으면 주소를 속일 수 있다 |
@@ -596,6 +612,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | T3과 T4는 코드가 맞아도 사람이 정하고, 목표의 PR은 등급만 적고 병합한다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327)) | 사람에게 오는 PR이 대부분 그대로 병합되거나, 목표의 PR이 뜻과 다르게 바뀌어 들어갈 때 | 가르는 선은 `MergeGrade.needsPerson`, 목표의 예외는 `MergeReviewRecorder` | 낮다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
+| 이슈 자동 분류는 프로젝트마다 24시간에 30개까지, 이슈 하나에 추정 0.50달러까지다. 외부인의 이슈는 그 절반까지만 쓴다. 중복이거나 필요 없는 이슈로 판단해도 닫지 않는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 이슈가 많이 등록되어 분류가 밀리거나, 분류 결과를 믿을 만해 이슈까지 닫게 하고 싶을 때 | 하루 상한은 설정 `ade.triage.per-day`, 나머지는 `TriageClaimer`, `TriageLimits`, `TriageLabeler` | 작음 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. push하기 전의 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |
