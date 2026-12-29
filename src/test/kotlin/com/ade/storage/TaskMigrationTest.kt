@@ -434,7 +434,7 @@ class TaskMigrationTest(
             jdbcClient.sql("insert into project_auto_merge (project_id, enabled, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values ('prj_1', false, ?, 'reviewer', 'SQUASH', 5, 300, '', 1, '2026-01-01')").param("$halted 되돌리는 PR: #8").update()
             jdbcClient.sql("insert into project_audit (project_id, action, detail, created_at) values ('prj_1', 'AUTO_MERGE_HALTED', ?, '2026-01-01')").param(halted).update()
             // 답을 기다리는 승인 요청만 바꾼다. 다른 질문과 이미 받은 답은 그대로다.
-            val asked = "앞의 리뷰가 매긴 등급이 T3(쓰던 방식이 바뀜)입니다. CI가 돌지 않습니다."
+            val asked = "앞의 리뷰가 매긴 등급이 T3(쓰던 방식이 바뀜)입니다. CI가 돌지 않습니다. 앞에서 octo가 병합하지 않기로 한 PR입니다. 앞에서 최종 결정권자가 병합하지 않기로 한 PR입니다."
             for ((status: String, decider: String?) in listOf("OPEN" to "octo", "OPEN" to null, "WITHDRAWN" to "octo")) {
                 jdbcClient.sql("insert into inquiry (subject_kind, subject_id, decider, repo, question, background, options, status, asked_at, closed_at) values ('TASK', 'tsk_00', ?, 'octo/sample', '병합할까요?', ?, '[]', ?, '2026-01-01', if(? = 'OPEN', null, '2026-01-02'))").params(listOf(decider, asked, status, status)).update()
             }
@@ -442,7 +442,7 @@ class TaskMigrationTest(
             flyway("latest").migrate()
 
             assertEquals(moved.values.map { "$it|c1 $it" }, jdbcClient.sql("select concat_ws('|', reason, notified) from auto_merge order by task_id").query(String::class.java).list())
-            assertEquals(listOf("이전 리뷰 결과입니다. 등급이 ${MergeGrade.T3.description}입니다. 실행된 CI가 없습니다.", asked, asked), jdbcClient.sql("select background from inquiry order by id").query(String::class.java).list())
+            assertEquals(listOf("이전 리뷰 결과입니다. 등급이 ${MergeGrade.T3.description}입니다. 실행된 CI가 없습니다. 이전에 octo가 병합하지 않기로 결정한 PR입니다. 이전에 최종 결정권자가 병합하지 않기로 결정한 PR입니다.", asked, asked), jdbcClient.sql("select background from inquiry order by id").query(String::class.java).list())
             assertEquals(reports.values.toList(), jdbcClient.sql("select report from task_fix order by fix_number").query(String::class.java).list())
             assertEquals(
                 "PR #7 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요. 외부 PR은 판정만 진행합니다. 다시 병합하게 하려면 '외부 PR'에서 '판정하고 병합'을 선택해 주세요. 롤백 PR: #8|1",

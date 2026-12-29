@@ -45,7 +45,7 @@ class PullRequestWriter {
     fun fixFailure(fix: TaskFix, reason: String?): String =
         "${describe(fix)} ${verbOf(fix)}하지 못했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요.\n\n${fenced(reason ?: UNKNOWN)}"
 
-    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${verbOf(fix)}하던 중 취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
+    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
 
     // 서버가 병합하지 않고 사람에게 넘기는 댓글. detail은 리뷰한 agent가 쓴 글이다.
     fun mergeHeld(reason: String, detail: String?): String =

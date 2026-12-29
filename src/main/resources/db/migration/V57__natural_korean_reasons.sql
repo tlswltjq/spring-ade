@@ -109,7 +109,7 @@ update inquiry i join (
     )
     select id, background, row_number() over (partition by id order by done desc) as latest from step
 ) changed on changed.id = i.id and changed.latest = 1
-   set i.background = changed.background;
+   set i.background = regexp_replace(changed.background, '앞에서 ((최종 결정권자|[^ ]+)가 병합하지 않기로 )한 PR입니다[.]', '이전에 $1결정한 PR입니다.');
 
 drop temporary table reworded;
 

@@ -421,10 +421,13 @@ class OutsidePullRequestReviewer(
             if (kept == null && last?.inquiryId != null) withdrawQuestion(task.id)
             val current: Inquiry? = step.question?.let { inquiryDesk.ask(it) } ?: kept
             mergeSender.save(if (step.startsOver) asNewChange() else this, step.status, step.reason, step.notice, current?.id)
-            // 이미 알린 것이면 다시 달지 않는다. 댓글의 id는 알린 글로 만들어, 서버를 업데이트하며 문구가 바뀌면 댓글을 찾지 못한다.
-            if (step.comment != null && step.notice != null && step.notice != last?.notified) replyRepository.appendIfAbsent(Reply.once(keyOf(this, step.notice), repository, number, step.comment, Instant.now(clock)))
+            if (step.comment != null && step.notice != null && !isToldInWords(this, step)) replyRepository.appendIfAbsent(Reply.once(keyOf(this, step.notice), repository, number, step.comment, Instant.now(clock)))
         }
     }
+
+    // 이유를 글로 적은 알림(notice)을 이미 했다. 댓글의 id도 그 글로 만들어, 서버를 업데이트하며 문구가 바뀌면 전에 단 댓글을 찾지 못한다.
+    // 리뷰의 번호로 적은 알림은 댓글 없이도 적힌다. 취소한 리뷰를 다시 시도하면 번호가 같아, 여기에서 막으면 판정 댓글이 빠진다.
+    private fun isToldInWords(candidate: MergeCandidate, step: OutsideStep): Boolean = step.notice != null && step.reason in step.notice && step.notice == candidate.last?.notified
 
     // 시킨 병합을 GitHub가 하지 않았다. 병합하는 중으로 남으면 다른 PR이 기다리고, 나중에 사람이 병합한 것을 서버가 한 것으로 적는다.
     private fun endMerging(candidate: MergeCandidate, step: OutsideStep) {

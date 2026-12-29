@@ -189,7 +189,7 @@ class PullRequestWriterTest {
         assertEquals("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 요청한 작업을 처리하고 커밋을 추가했습니다.\n\n@\u200Bocto #12", writer.fixReport(review, FixResult.PUSHED, "@octo Fixes #12"))
         assertEquals("CI 실패(build, lint)를 확인했습니다. 코드는 변경하지 않았습니다.\n\n(없음)", writer.fixReport(ci, FixResult.NO_CHANGES, null))
         assertTrue(writer.fixFailure(ci, "exit 1\n```").endsWith("\n\n````\nexit 1\n```\n````"))
-        assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 요청한 작업을 처리하던 중 취소했습니다."))
+        assertTrue(writer.fixCancellation(review).startsWith("[댓글](https://github.com/o/n/pull/1#issuecomment-1)로 요청한 작업을 취소했습니다."))
         assertEquals("댓글 요청 사항 반영 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = false))
         assertEquals("기준 브랜치(main) 병합 및 댓글 요청 사항 반영 (이슈 #12)\n\n바꿨다", writer.fixMessage(history(task(), "바꿨다", usage = null), review, merged = true))
     }
