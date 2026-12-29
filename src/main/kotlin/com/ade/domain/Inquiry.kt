@@ -25,6 +25,9 @@ class Inquiry(
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
 
+    // 댓글을 쓰고 needs-human 라벨을 떼어 답하는 질문(NeedsHumanKeeper). 라벨은 ade.mode=app에서만 붙인다. PR을 병합할지는 라벨로 정하지 않는다.
+    val isAnsweredByLabel: Boolean get() = repository.projectId != null && decider == null
+
     fun isOpenAt(time: Instant): Boolean = !askedAt.isAfter(time) && (closedAt == null || closedAt.isAfter(time))
 
     // GitHub의 이름은 대소문자를 가리지 않는다.
@@ -46,6 +49,8 @@ class InquiryDraft(
     val attemptId: AttemptId? = null,
     val decider: String? = null,
     val told: Set<String> = emptySet(),
+    // 질문의 댓글에만 덧붙일 글. 화면에는 보여 주지 않는다.
+    val note: String? = null,
 )
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
@@ -116,11 +121,18 @@ sealed class InquirySubject {
     data class Goal(override val id: String) : InquirySubject() {
         override val kind: InquirySubjectKind get() = InquirySubjectKind.GOAL
     }
+
+    // 이슈의 분류. 답하면 답을 넣어 다시 분류한다.
+    data class Triage(val triageId: TriageId) : InquirySubject() {
+        override val kind: InquirySubjectKind get() = InquirySubjectKind.TRIAGE
+        override val id: String get() = triageId.value
+    }
 }
 
 enum class InquirySubjectKind {
     TASK,
     GOAL,
+    TRIAGE,
 }
 
 enum class InquiryStatus {

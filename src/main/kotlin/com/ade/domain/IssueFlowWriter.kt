@@ -18,6 +18,7 @@ class IssueFlowWriter(
     private val triageAgentChooser: TriageAgentChooser,
     private val projectRepository: ProjectRepository,
     private val auditRepository: ProjectAuditRepository,
+    private val inquiryDesk: InquiryDesk,
     private val clock: Clock,
     private val retryingTransaction: RetryingTransaction,
 ) {
@@ -32,8 +33,11 @@ class IssueFlowWriter(
             val now: Instant = Instant.now(clock)
             val next = IssueFlowPolicy(mode, since = if (mode == IssueFlowMode.OFF) null else current.since ?: now)
             issueFlowRepository.savePolicy(project.id, next, now)
-            // 끄면 기다리던 이슈는 분류하지 않는다. 끌 때 분류하던 것이 그 뒤에 다시 기다리게 됐을 수 있어 켤 때도 정리한다.
-            if (mode == IssueFlowMode.OFF || current.mode == IssueFlowMode.OFF) issueTriageRepository.dropWaiting(project.id, IssueTriage.TURNED_OFF, before = now)
+            // 끄면 기다리던 이슈는 분류하지 않고, 물은 것도 거둔다. 끌 때 분류하던 것이 그 뒤에 다시 기다리게 됐을 수 있어 켤 때도 정리한다.
+            if (mode == IssueFlowMode.OFF || current.mode == IssueFlowMode.OFF) {
+                issueTriageRepository.dropWaiting(project.id, IssueTriage.TURNED_OFF, before = now)
+                inquiryDesk.withdrawTriageQuestions(project.id)
+            }
             auditRepository.append("ISSUE_FLOW", "${current.mode} -> $mode", now, viewer.userId, project.id)
             next
         }

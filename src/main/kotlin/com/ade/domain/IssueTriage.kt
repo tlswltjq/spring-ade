@@ -89,6 +89,8 @@ class TriageResult(
     val reason: String,
     // 중복이면 그 이슈의 번호.
     val duplicateOf: Int? = null,
+    // 사람이 답해야 할 때 고를 것. 첫 번째가 추천이다. 질문(Inquiry)에만 저장하므로, 저장한 분류를 읽으면 비어 있다.
+    val options: List<String> = emptyList(),
 ) {
     init {
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }

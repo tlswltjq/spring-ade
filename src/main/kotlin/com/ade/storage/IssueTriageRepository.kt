@@ -88,6 +88,21 @@ class IssueTriageRepository(
     // 아직 기다리는 것이면 잠그고 true를 돌려준다.
     fun lockWaiting(id: TriageId): Boolean = jdbcClient.sql("select id from issue_triage where id = ? and status = 'WAITING' for update").param(id.value).query(String::class.java).optional().isPresent
 
+    // 다른 트랜잭션이 끝나기를 기다려 잠근다.
+    fun lock(id: TriageId) {
+        jdbcClient.sql("select id from issue_triage where id = ? for update").param(id.value).query(String::class.java).optional()
+    }
+
+    // 사람이 답했다. 끝난 분류를 처음부터 다시 한다. 쓴 비용은 남긴다. 그사이 닫혔거나 이미 다시 기다리면 그대로 둔다.
+    fun reopen(id: TriageId) {
+        jdbcClient.sql("update issue_triage set status = 'WAITING', attempts = 0, next_attempt_at = null, failure_reason = null, labeled_at = null, finished_at = null where id = ? and status in ('DONE', 'FAILED')").param(id.value).update()
+    }
+
+    // 답을 기다리는 사이에 이슈가 닫혔다. 다시 열면 처음부터 분류한다(reviveClosed).
+    fun closeAsked(id: TriageId, reason: String, now: Instant) {
+        jdbcClient.sql("update issue_triage set status = 'CLOSED', attempts = 0, failure_reason = ?, labeled_at = null, finished_at = ? where id = ? and status in ('DONE', 'FAILED')").params(reason, now.toDateTime(), id.value).update()
+    }
+
     fun start(id: TriageId, assignment: AgentAssignment, now: Instant) {
         jdbcClient.sql("update issue_triage set status = 'RUNNING', attempts = attempts + 1, next_attempt_at = null, model = ?, resource_name = ?, reserved_usd = ?, started_at = ?, finished_at = null where id = ?")
             .params(listOf(assignment.agent.profile.model, assignment.reservation.resource.name, assignment.reservation.usd, now.toDateTime(), id.value)).update()
@@ -160,6 +175,9 @@ class IssueTriageRepository(
     fun markLabeled(id: TriageId, now: Instant) {
         jdbcClient.sql("update issue_triage set labeled_at = ? where id = ?").params(now.toDateTime(), id.value).update()
     }
+
+    fun findByIssue(projectId: ProjectId, number: Int): IssueTriage? =
+        jdbcClient.sql("select * from issue_triage where project_id = ? and issue_number = ?").params(projectId.value, number).query { row, _ -> toTriage(row) }.optional().orElse(null)
 
     fun find(id: TriageId): IssueTriage? = jdbcClient.sql("select * from issue_triage where id = ?").param(id.value).query { row, _ -> toTriage(row) }.optional().orElse(null)
 

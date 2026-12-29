@@ -56,7 +56,7 @@ class LabelAnswerer(
 
     private fun followRecommendation(repository: RepositoryRef, question: Inquiry, removal: LabelChange): String? {
         val recommended: Int = question.content.recommended ?: return "${question.id.label}에는 추천 선택지가 없어 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요."
-        return submit(repository, question, InquiryChoice.Option(recommended), removal.login, url = null, note = "답변 댓글 없이 라벨을 떼어 추천한 선택지로 진행합니다.")
+        return submit(repository, question, InquiryChoice.Option(recommended), removal.login, url = null, note = "`${removal.login}`님이 댓글 없이 `${IssueLabel.NEEDS_HUMAN.text}` 라벨을 떼어, ${question.id.label}의 추천 선택지를 답변으로 처리했습니다.")
     }
 
     // 받지 못했으면 그 이유를 돌려준다. 그사이 화면에서 답했거나 답이 필요 없어졌으면 더 할 것이 없다.

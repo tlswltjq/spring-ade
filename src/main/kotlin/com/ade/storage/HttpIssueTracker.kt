@@ -53,14 +53,18 @@ class HttpIssueTracker(
     }
 
     override fun find(repository: RepositoryRef, number: Int): OpenIssue? = call(repository) { rest ->
-        val issue: IssueJson? = rest.get().uri("/issues/$number").exchange { _, response ->
-            when (response.statusCode.value()) {
-                200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
-                in MISSING -> null
-                else -> throw response.failure()
-            }
+        rest.readIssue(number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
+    }
+
+    override fun isOpen(repository: RepositoryRef, number: Int): Boolean = call(repository) { rest -> rest.readIssue(number)?.state == "open" }
+
+    // PR도 이슈로 읽힌다. 없으면 null이다.
+    private fun RestClient.readIssue(number: Int): IssueJson? = get().uri("/issues/$number").exchange { _, response ->
+        when (response.statusCode.value()) {
+            200 -> checkNotNull(response.bodyTo(IssueJson::class.java)) { "응답이 비어 있다" }
+            in MISSING -> null
+            else -> throw response.failure()
         }
-        issue?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
     }
 
     override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->
@@ -113,7 +117,7 @@ class HttpIssueTracker(
         var number = 1
         do {
             val page: List<IssueJson> = rest.getPage("/issues?state=open&labels={label}&", number, ISSUES, label.text)
-            found += page.map { it.number }
+            found += page.filter { issue -> issue.labels.any { label.matches(labelName(it)) } }.map { it.number }
             number++
         } while (page.size == PAGE_SIZE && number <= MAX_READS)
         found

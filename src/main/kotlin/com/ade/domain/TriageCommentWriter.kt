@@ -3,7 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnAppMode
 import org.springframework.stereotype.Component
 
-// 분류한 결과를 알리는 이슈 댓글을 쓴다.
+// 분류한 결과를 알리는 이슈 댓글과, 사람에게 물을 글을 쓴다.
 @Component
 @ConditionalOnAppMode
 class TriageCommentWriter {
@@ -21,12 +21,34 @@ class TriageCommentWriter {
     fun failed(): String =
         "### 이슈를 분류하지 못했습니다\n\n자세한 이유는 ADE의 '이슈 자동 처리' 화면에 있습니다. 더는 자동으로 분류하지 않으니 종류와 등급 라벨을 직접 붙여 주세요."
 
+    // 사람이 답해야 할 때 물을 것.
+    fun question(result: TriageResult): InquiryContent = InquiryContent.of(
+        question = if (result.decision == TriageDecision.NEEDS_INFO) "부족한 내용을 알려 주세요." else "어떤 방향으로 진행할지 정해 주세요.",
+        background = "판단 이유: ${result.reason}",
+        options = result.options.ifEmpty { listOf(if (result.decision == TriageDecision.NEEDS_INFO) "현재 이슈의 내용만으로 판단해 진행합니다." else "이슈의 내용에 가장 맞는 방향을 ADE가 골라 진행합니다.") },
+        recommended = 1,
+    )
+
+    // 질문의 댓글에 덧붙일 글.
+    fun note(result: TriageResult, triage: IssueTriage): String = buildString {
+        append("분류 결과: ${result.decision.label} (종류 `${result.kind.text}`, 등급 ${result.grade.name}). 종류와 등급은 답변을 반영해 다시 분류한 뒤에 라벨로 붙입니다.")
+        if (!triage.isTrusted) append("\n\n이슈를 등록한 분은 부족한 내용을 이슈 본문에 추가해 주세요. 저장소에 쓰기 권한이 없는 분의 댓글은 답변으로 처리하지 않습니다.")
+    }
+
+    // 분류하지 못한 이유는 failed와 같이 화면에만 보여 준다.
+    fun failedQuestion(): InquiryContent = InquiryContent.of(
+        question = "이슈를 분류하지 못했습니다. 다시 분류할까요?",
+        background = "자세한 이유는 ADE의 '이슈 자동 처리' 화면에 있습니다. 분류하지 않고 바로 맡기려면 `ade` 라벨을 붙여 주세요.",
+        options = listOf("다시 분류합니다."),
+        recommended = 1,
+    )
+
     private fun nextStep(result: TriageResult): String = when (result.decision) {
         TriageDecision.WORK -> "`ade` 라벨이 붙어 있으면 ADE가 작업을 시작하고, 없으면 저장소에 쓰기 권한이 있는 사람이 라벨을 붙일 때까지 기다립니다."
         TriageDecision.DUPLICATE -> "#${result.duplicateOf} 이슈와 같은 내용으로 판단했습니다. ADE는 이슈를 닫지 않습니다. 확인한 뒤 직접 닫아 주세요."
         TriageDecision.ALREADY_DONE, TriageDecision.OUT_OF_SCOPE, TriageDecision.QUESTION -> "ADE가 스스로 작업을 시작하거나 이슈를 닫지는 않습니다. 확인한 뒤 직접 닫거나 답변해 주세요."
-        TriageDecision.NEEDS_INFO -> "작업하기에는 내용이 부족하다고 판단했습니다. 위의 내용을 댓글로 알려 주세요."
-        TriageDecision.NEEDS_DECISION -> "작업하기 전에 방향을 정해야 하는 이슈로 판단했습니다. 프로젝트 담당자의 결정이 필요합니다."
+        // 분류하는 사이에 이슈 자동 처리를 껐다. 켜져 있으면 묻는다(question).
+        TriageDecision.NEEDS_INFO, TriageDecision.NEEDS_DECISION -> "작업하기 전에 위의 내용을 정해야 합니다. 이슈 자동 처리가 꺼져 있어 답변을 받지 않습니다."
     }
 
     companion object {

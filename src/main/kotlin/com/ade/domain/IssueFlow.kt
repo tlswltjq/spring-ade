@@ -25,6 +25,8 @@ class TriagedIssue(
     val title: String?,
     // `ade` 라벨로 마지막에 맡긴 결과. 맡긴 적이 없으면 null이다.
     val assignment: IssueAssignment?,
+    // 분류하다가 물어 답을 기다리는 질문. 없으면 null이다.
+    val question: InquiryId? = null,
 )
 
 // 이슈를 분류할 수 없는 이유. 분류는 코드를 작성하는 에이전트의 모델과 자원으로 실행한다.

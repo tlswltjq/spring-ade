@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
 import com.ade.storage.GoalRepository
+import com.ade.storage.InquiryRepository
 import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
@@ -25,6 +26,7 @@ class AssignmentStarter(
     private val issueAssignmentRepository: IssueAssignmentRepository,
     private val issueFlowRepository: IssueFlowRepository,
     private val issueTriageRepository: IssueTriageRepository,
+    private val inquiryRepository: InquiryRepository,
     private val goalRepository: GoalRepository,
     private val taskRepository: TaskRepository,
     private val replyRepository: ReplyRepository,
@@ -54,7 +56,7 @@ class AssignmentStarter(
             return
         }
         if (isInActiveGoal(projectId, issue.number)) return refuse(repository.ref, issue, label, AssignmentCommentWriter.GOAL_PART)
-        if (isBeingTriaged(projectId, issue)) return
+        if (isBeingTriaged(projectId, issue) || isAwaitingAnswer(projectId, issue.number, label)) return
         // 시작하기를 기다리는 작업이 이미 있으면 다음에 한다. 이 이슈에서 진행 중인 작업이면 새로 만들지 않으므로 그대로 이어받는다.
         if (active == null && issueAssignmentRepository.hasQueued(projectId)) return
         if (isBlocked(repository.ref, projectId, issue.number)) return
@@ -88,6 +90,16 @@ class AssignmentStarter(
     // 방금 등록한 이슈면 분류가 끝나 등급이 붙기를 기다린다. 분류가 오래 걸리면 그대로 시작한다.
     private fun isBeingTriaged(projectId: ProjectId, issue: OpenIssue): Boolean =
         issue.createdAt.isAfter(Instant.now(clock).minus(TRIAGE_WAIT)) && !issueTriageRepository.isSettled(projectId, issue.number)
+
+    // 라벨을 붙인 뒤에 분류하다가 사람에게 물었으면 답을 받아 다시 분류할 때까지 기다린다. 질문이 달린 뒤에 라벨을 붙였으면 답하지 않고 맡긴 것이다.
+    private fun isAwaitingAnswer(projectId: ProjectId, number: Int, label: AdeLabel): Boolean {
+        val triage: IssueTriage = issueTriageRepository.findByIssue(projectId, number) ?: return false
+        val asked: Inquiry = inquiryRepository.findAll(InquirySubject.Triage(triage.id)).lastOrNull()?.takeIf { it.askedAt.isAfter(label.at) } ?: return false
+        if (asked.isOpen) return true
+        // 다시 분류하는 것이 오래 걸리면 그대로 시작한다.
+        val answeredAt: Instant = asked.answer?.answeredAt ?: return false
+        return answeredAt.isAfter(Instant.now(clock).minus(TRIAGE_WAIT)) && !issueTriageRepository.isSettled(projectId, number)
+    }
 
     // 막던 이슈가 닫혀도 이 이슈는 바뀌지 않는다. 그래서 가끔 다시 묻는다.
     private fun isBlocked(repository: RepositoryRef, projectId: ProjectId, number: Int): Boolean {

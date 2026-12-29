@@ -54,6 +54,8 @@ class RestorationSettler(
             // 백업한 뒤에 분류한 이슈를 다시 분류해 댓글을 또 달지 않게 한다.
             issueFlowRepository.turnOffAll(Instant.now(clock))
             inquiryDesk.withdrawMergeQuestions()
+            // 이슈 자동 처리를 껐으므로 답해도 다시 분류하지 않는다.
+            inquiryDesk.withdrawTriageQuestions()
             goalDesk.ifAvailable { desk -> goalRepository.findUnended().forEach { askToContinue(desk, it.id) } }
             restorationRepository.markSettled(Instant.now(clock))
         }

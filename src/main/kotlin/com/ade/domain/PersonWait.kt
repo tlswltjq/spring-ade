@@ -14,6 +14,9 @@ class PersonWait(
     // 댓글을 쓰고 라벨을 떼면 답으로 받는 질문. PR을 병합할지는 라벨로 정하지 않는다.
     val answerable: List<Inquiry> = questions.filter { it.isAnsweredByLabel }
 
+    // 답을 기다리는 이슈의 분류.
+    val triages: List<InquirySubject.Triage> = questions.map { it.subject }.filterIsInstance<InquirySubject.Triage>().distinct()
+
     companion object {
         private const val MAX_CAUSE_LENGTH = 500
     }

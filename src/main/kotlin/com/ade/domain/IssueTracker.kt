@@ -26,6 +26,9 @@ interface IssueTracker {
     // 붙어 있지 않거나 이슈가 없어졌으면 아무것도 하지 않는다.
     fun removeLabel(repository: RepositoryRef, number: Int, label: IssueLabel)
 
+    // 이슈나 PR이 열려 있는지. 없어졌으면 false다.
+    fun isOpen(repository: RepositoryRef, number: Int): Boolean
+
     // 그 라벨이 붙어 있는 열린 이슈와 PR의 번호.
     fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int>
 

@@ -412,6 +412,11 @@ class FakePullRequestComments : PullRequestComments, IssueComments {
         return posted.filter { !it.updatedAt.isBefore(since) }.sortedBy { it.updatedAt }
     }
 
+    override fun findOn(repository: RepositoryRef, number: Int): List<PostedComment> {
+        check(repository.name !in broken) { "읽지 못했다" }
+        return posted.filter { it.issueNumber == number }.sortedBy { it.remark.writtenAt }
+    }
+
     override fun currentTime(repository: RepositoryRef): Instant {
         onCurrentTime()
         return CURRENT_TIME

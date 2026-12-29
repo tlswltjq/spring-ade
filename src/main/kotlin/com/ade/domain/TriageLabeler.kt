@@ -54,12 +54,12 @@ class TriageLabeler(
     }
 
     // 사람이 이미 정한 종류와 등급은 그대로 둔다.
-    private fun labelsFor(triage: IssueTriage, issue: OpenIssue): Set<IssueLabel> = buildSet {
+    // 사람의 답을 기다리는 이슈에는 붙이지 않는다. 답에 따라 달라질 수 있어 다시 분류한 뒤에 붙인다. needs-human은 NeedsHumanKeeper가 붙인다.
+    private fun labelsFor(triage: IssueTriage, issue: OpenIssue): Set<IssueLabel> = if (triage.needsPerson) emptySet() else buildSet {
         triage.result?.let { result ->
             if (IssueLabel.KINDS.none { issue.has(it) }) add(result.kind)
             if (IssueLabel.GRADES.values.none { issue.has(it) }) add(IssueLabel.GRADES.getValue(result.grade))
         }
-        if (triage.needsPerson) add(IssueLabel.NEEDS_HUMAN)
         if (mayStartAlone(triage, issue)) add(IssueLabel.ADE)
     }
 

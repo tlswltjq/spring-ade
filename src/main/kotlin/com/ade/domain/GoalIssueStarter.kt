@@ -5,6 +5,8 @@ import com.ade.ConditionalOnWorker
 import com.ade.storage.GoalRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ViewerRepository
+import java.time.Clock
+import java.time.Instant
 import org.springframework.stereotype.Component
 
 // 사람이 쓴 이슈에 "/ade 목표"라고 댓글을 쓰면 그 이슈를 Goal의 이슈로 삼아 시작한다.
@@ -21,6 +23,8 @@ class GoalIssueStarter(
     private val goalStarter: GoalStarter,
     private val projectGate: ProjectGate,
     private val workOverlaps: WorkOverlaps,
+    private val inquiryWithdrawer: InquiryWithdrawer,
+    private val clock: Clock,
 ) {
     // 시작하지 못했으면 그 이유를 돌려준다. 그 이슈에 이미 맡긴 일이 있으면 WorkOverlapException, 그사이 다른 Goal이 시작했으면 GoalIssueException이다.
     // after는 Goal의 저장과 한 트랜잭션에서 한다. 이슈를 읽지 못했거나 그사이 프로젝트가 멈췄으면 예외가 나고, 부르는 쪽이 나중에 다시 한다.
@@ -45,6 +49,7 @@ class GoalIssueStarter(
         if (goalRepository.isGoal(repository, issueNumber)) throw GoalIssueException()
         val open: List<WorkOverlap> = workOverlaps.findOpen(repository, issueNumber)
         if (open.isNotEmpty()) throw WorkOverlapException(open)
+        inquiryWithdrawer.withdrawTriage(repository, issueNumber, Instant.now(clock))
     }
 
     // 첫 줄이 이슈의 제목이라 Goal의 이름이 된다. 제목은 Markdown이 아니라 주석처럼 생긴 것도 화면에 보인다. 뒤에서 주석으로 읽지 않게 끊어 둔다.

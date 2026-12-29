@@ -130,6 +130,45 @@ class HttpIssueTrackerTest {
     }
 
     @Test
+    @DisplayName("이슈나 PR이 열려 있는지 읽는다. 없으면 열려 있지 않은 것이다")
+    fun tellsOpen() {
+        responses["GET /issues/1"] = 200 to issue(1)
+        responses["GET /issues/2"] = 200 to issue(2, state = "closed")
+        responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
+        responses["GET /issues/4"] = 410 to "{}"
+
+        assertEquals(listOf(true, false, true, false, false), (1..5).map { tracker.isOpen(SAMPLE, it) })
+    }
+
+    @Test
+    @DisplayName("라벨이 붙은 열린 이슈와 PR의 번호를 모두 읽는다. 라벨로 거르지 않은 응답을 받아도 라벨이 있는 것만 고른다")
+    fun findsLabeled() {
+        fun page(number: Int): String = "GET /issues?state=open&labels=needs-human&per_page=100&page=$number"
+        val label = """["bug",{"name":"Needs-Human"}]"""
+        responses[page(1)] = 200 to (1..100).joinToString(",", "[", "]") { issue(it, labels = if (it == 50) """["bug"]""" else label, extra = if (it == 3) ""","pull_request":{"url":"x"}""" else "") }
+        responses[page(2)] = 200 to "[${issue(101, labels = label)},${issue(102)}]"
+
+        assertEquals((1..101).toSet() - 50, tracker.findLabeled(SAMPLE, IssueLabel.NEEDS_HUMAN))
+    }
+
+    @Test
+    @DisplayName("라벨을 마지막으로 붙이거나 뗀 계정을 id, bot인지, ADE의 App인지와 함께 읽는다")
+    fun findsLabelChange() {
+        fun describe(vararg events: String): String? {
+            responses[eventPage(1)] = 200 to events.joinToString(",", "[", "]")
+            return tracker.findLabelChange(SAMPLE, 3, IssueLabel.ADE)?.let { "${it.isAttached} ${it.login} ${it.userId} ${it.isServer} ${it.isBot} ${it.at}" }
+        }
+        val person = """{"login":"octo","id":1,"type":"User"}"""
+        val attached: String = event("labeled", """{"login":"ade[bot]","id":9,"type":"Bot"}""", app = """{"id":$APP_ID}""")
+
+        assertEquals("true ade[bot] 9 true true 2026-12-24T00:00:00Z", describe(attached))
+        assertEquals("false octo 1 false false 2026-12-25T00:00:00Z", describe(attached, event("unlabeled", person, at = "2026-12-25T00:00:00Z"), event("unlabeled", person, label = "bug")))
+        assertEquals("false stale[bot] 8 false true 2026-12-24T00:00:00Z", describe(attached, event("unlabeled", """{"login":"stale[bot]","id":8,"type":"Bot"}""")))
+        assertEquals("false ghost null false false 2026-12-24T00:00:00Z", describe(attached, event("unlabeled", "null")))
+        assertNull(describe(event("closed", person, label = null)))
+    }
+
+    @Test
     @DisplayName("README를 읽는다. 없으면 null이다")
     fun findsReadme() {
         assertNull(tracker.findReadme(SAMPLE))
@@ -302,10 +341,14 @@ class HttpIssueTrackerTest {
             { tracker.canWrite(SAMPLE, "octo") },
             { tracker.findOpenBlockers(SAMPLE, 3) },
             { tracker.findText(SAMPLE, 3) },
+            { tracker.isOpen(SAMPLE, 3) },
+            { tracker.findLabeled(SAMPLE, IssueLabel.ADE) },
+            { tracker.findLabelChange(SAMPLE, 3, IssueLabel.ADE) },
         )
         val paths: List<String> = listOf(
             openPage(1), "GET /issues?state=closed&sort=updated&direction=desc&per_page=100&page=1", "GET /labels/ade", "DELETE /issues/3/labels/ade", eventPage(1), eventPage(1), "GET /issues?state=open&labels=ade&sort=created&direction=asc&per_page=100&page=1", "GET /collaborators/octo/permission",
             "GET /issues/3/dependencies/blocked_by?per_page=100&page=1", "POST /graphql",
+            "GET /issues/3", "GET /issues?state=open&labels=ade&per_page=100&page=1", eventPage(1),
         )
         paths.forEach { responses[it] = 502 to "{}" }
         calls.forEach { assertThrows(GitHubUnavailableException::class.java) { it() } }

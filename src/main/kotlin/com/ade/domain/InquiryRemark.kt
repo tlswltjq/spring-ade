@@ -53,6 +53,14 @@ sealed class InquiryRemark {
         // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
         fun textOf(remark: Remark): String = read(remark).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
 
+        // "/ade" 없이 쓴 댓글에서도 앞의 "Q12"와 나머지 글을 나눈다. 번호를 적지 않았으면 null이다(WrittenAnswer).
+        fun statementOf(remark: Remark): Pair<Long?, String> {
+            val text: String = read(remark)
+            val named: MatchResult = NAMED.find(text) ?: return null to text
+            // 너무 큰 번호는 없는 질문이다.
+            return (named.groupValues[1].toLongOrNull() ?: Long.MAX_VALUE) to textAfter(named, text)
+        }
+
         // Claude Code가 붙인 서명을 뗀 것. 다른 글에 옮겨 적을 때 쓴다. 다른 줄은 서명처럼 보여도 하려던 말일 수 있어 둔다.
         fun withoutSignature(text: String): String = cutSignature(text) { GENERATED.matches(it) }
 

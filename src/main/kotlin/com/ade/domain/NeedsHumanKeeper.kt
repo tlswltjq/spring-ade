@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
 import com.ade.storage.InquiryRepository
+import com.ade.storage.IssueTriageRepository
 import com.ade.storage.NeedsHumanRepository
 import com.ade.storage.ReplyRepository
 import java.time.Clock
@@ -21,7 +22,9 @@ class NeedsHumanKeeper(
     private val projectCatalog: ProjectCatalog,
     private val needsHumanRepository: NeedsHumanRepository,
     private val inquiryRepository: InquiryRepository,
+    private val issueTriageRepository: IssueTriageRepository,
     private val replyRepository: ReplyRepository,
+    private val inquiryDesk: InquiryDesk,
     private val issueTracker: IssueTracker,
     private val labelAnswerer: LabelAnswerer,
     private val projectGate: ProjectGate,
@@ -69,8 +72,11 @@ class NeedsHumanKeeper(
             if (!isSame) save(projectId, NeedsHumanLabel(wait.number, wait.cause))
             return
         }
+        if (isSame && label.isDismissed && wait.triages.isEmpty()) return
+        // 닫으면서 라벨을 뗐어도 답한 것이 아니다. 작업이 물은 것은 그대로 두어, 다시 열거나 화면에서 답할 수 있게 한다.
+        if (!issueTracker.isOpen(repository, wait.number)) return wait.triages.forEach { closeTriage(it) }
         if (isSame && label.isDismissed) return
-        // 마지막에 붙인 것으로 나오면 이슈를 닫았거나 GitHub의 목록이 늦은 것이다.
+        // 마지막에 붙인 것으로 나오면 GitHub의 목록이 늦은 것이다.
         val removal: LabelChange = issueTracker.findLabelChange(repository, wait.number, IssueLabel.NEEDS_HUMAN)?.takeIf { !it.isAttached } ?: return
         when {
             // 서버가 떼고 저장하지 못한 채 멈췄다.
@@ -86,6 +92,12 @@ class NeedsHumanKeeper(
                 is LabelAnswer.Refused -> reattach(repository, projectId, wait, label, removal, result.reason)
             }
         }
+    }
+
+    // 닫은 이슈는 답을 받아도 분류하지 않는다. 다시 열면 처음부터 분류한다(IssueCollector). 답을 받는 쪽(InquiryDesk)과 같은 순서로 잠근다.
+    private fun closeTriage(subject: InquirySubject.Triage) = transactionTemplate.executeWithoutResult {
+        issueTriageRepository.closeAsked(subject.triageId, "답변을 기다리는 사이에 닫힌 이슈입니다.", Instant.now(clock))
+        inquiryDesk.withdraw(subject)
     }
 
     // notice는 다시 붙인 이유로 달 댓글이다. 라벨을 떼는 자동화와 끝없이 주고받지 않게 횟수를 센다.
