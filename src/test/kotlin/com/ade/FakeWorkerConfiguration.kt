@@ -107,6 +107,10 @@ class FakeWorkerConfiguration {
 
     @Bean
     @Primary
+    fun fakeIssueTracker(): FakeIssueTracker = FakeIssueTracker()
+
+    @Bean
+    @Primary
     fun fakeWorkspaceManager(): FakeWorkspaceManager = FakeWorkspaceManager()
 
     @Bean
