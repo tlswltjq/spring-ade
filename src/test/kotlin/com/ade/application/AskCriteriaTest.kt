@@ -77,7 +77,7 @@ class AskCriteriaTest(
     }
 
     @Test
-    @DisplayName("완료 조건이 없는 T2는 초안을 보여 주고 묻는다. 라벨을 떼어 승인하면 모델이 다시 없다고 해도 시작하고, 승인한 조건을 이슈에 남긴다")
+    @DisplayName("완료 조건이 없는 T2는 초안을 보여 주고 묻는다. 1번으로 답해 승인하면 모델이 다시 없다고 해도 시작하고, 승인한 조건을 이슈에 남긴다")
     fun startsAfterApproval() {
         open(1)
         classifier.answer(LACKING)
@@ -87,11 +87,10 @@ class AskCriteriaTest(
         assertEquals(0, tasksOf(1))
         assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(1).result?.decision)
         val asked: String = comments.written.single()
-        assertTrue(listOf("완료 조건 초안:", "- 검색어를 지우는 버튼이 있다.", "- 버튼을 누르면 목록이 처음으로 돌아온다.", "추천한 1번으로 진행합니다", "완료 조건 확인 필요").all { it in asked }, asked)
+        assertTrue(listOf("완료 조건 초안:", "- 검색어를 지우는 버튼이 있다.", "- 버튼을 누르면 목록이 처음으로 돌아온다.", "댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고", "완료 조건 확인 필요").all { it in asked }, asked)
+        assertFalse("추천한 1번으로 진행합니다" in asked, asked)
 
-        // 라벨만 떼면 댓글을 쓰는 중일 수 있어 2분을 기다린다.
-        jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
-        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().minusSeconds(150))
+        reply(1, "1", minutes = 5)
         repeat(4) { pass() }
 
         assertEquals(setOf("enhancement", "tier:T2", "ade"), labelsOf(1), comments.written.joinToString("\n---\n"))
@@ -100,6 +99,31 @@ class AskCriteriaTest(
         val report: String = comments.written.single { "### 분류 결과: 작업 필요" in it }
         assertTrue("완료 조건(${questionsOf(1).single().id.label}에서 승인):\n\n- 검색어를 지우는 버튼이 있다.\n- 버튼을 누르면 목록이 처음으로 돌아온다.\n\n답변에 덧붙인 말" in report, report)
         assertFalse(triageOf(1).result!!.lacksCriteria)
+    }
+
+    @Test
+    @DisplayName("댓글 없이 needs-human 라벨만 떼면 초안을 승인한 것이 아니다. 라벨을 뗀 사람을 담당자로 지정하고 시작하지 않는다. 모델이 T1이라고 했어도 사람이 T2로 붙인 이슈면 같다")
+    fun handsOverWhenOnlyLabelIsRemoved() {
+        open(1)
+        open(2, labels = setOf("tier:T2"))
+        classifier.behavior = { job -> FakeIssueClassifier().apply { answer(if ("분류할 이슈 #2" in job.prompt) LACKING.replace("\"T2\"", "\"T1\"") else LACKING) }.behavior(job) }
+        repeat(4) { pass() }
+        assertEquals(listOf(TriageDecision.NEEDS_CRITERIA, TriageDecision.NEEDS_CRITERIA), listOf(1, 2).map { triageOf(it).result?.decision }, dump(1) + dump(2))
+        assertTrue(comments.written.filter { "완료 조건 초안:" in it }.let { asked -> asked.size == 2 && asked.all { "라벨을 뗀 분을 담당자로 지정하고" in it && "등급 T2" in it && "추천한 1번으로 진행합니다" !in it } }, comments.written.joinToString("\n---\n"))
+
+        // 라벨만 떼면 댓글을 쓰는 중일 수 있어 2분을 기다린다.
+        jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
+        listOf(1, 2).forEach { issueTracker.unlabel(it, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().minusSeconds(150)) }
+        repeat(4) { pass() }
+
+        listOf(1, 2).forEach { number ->
+            assertEquals(0, tasksOf(number), dump(number))
+            assertEquals(listOf(WRITER), issueTracker.open.getValue(number).assignees, dump(number))
+            assertEquals(listOf(InquiryStatus.WITHDRAWN), questionsOf(number).map { it.status }, dump(number))
+            assertFalse("ade" in labelsOf(number) || "needs-human" in labelsOf(number), dump(number))
+        }
+        assertEquals(2, comments.written.count { "님을 담당자로 지정했습니다" in it }, comments.written.joinToString("\n---\n"))
+        assertTrue(comments.written.none { "에서 승인)" in it }, comments.written.joinToString("\n---\n"))
     }
 
     @Test
@@ -214,7 +238,7 @@ class AskCriteriaTest(
     }
 
     @Test
-    @DisplayName("사람이 붙인 등급을 따른다. 모델이 초안을 쓰지 않았으면 라벨만 떼어 승인할 수 없다")
+    @DisplayName("사람이 붙인 등급을 따른다. 모델이 초안을 쓰지 않았으면 완료 조건을 적어 달라고 묻고, 사람이 붙인 등급을 질문에 적는다")
     fun followsGradeByPerson() {
         open(1, labels = setOf("tier:T2"))
         open(2, labels = setOf("tier:T1"))
@@ -223,7 +247,7 @@ class AskCriteriaTest(
 
         assertEquals(TriageDecision.NEEDS_CRITERIA, triageOf(1).result?.decision)
         assertEquals(1, tasksOf(2))
-        assertTrue(comments.written.any { "이슈의 완료 조건을 알려 주세요." in it && "추천 선택지가 없는 질문" in it }, comments.written.joinToString("\n---\n"))
+        assertTrue(comments.written.any { "이슈의 완료 조건을 알려 주세요." in it && "라벨을 뗀 분을 담당자로 지정하고" in it && "등급 T2" in it }, comments.written.joinToString("\n---\n"))
     }
 
     @Test
@@ -308,14 +332,13 @@ class AskCriteriaTest(
     }
 
     @Test
-    @DisplayName("ADE가 등록한 이슈는 모델이 초안을 적지 않아도 라벨을 떼어 승인할 수 있다")
+    @DisplayName("ADE가 등록한 이슈는 모델이 초안을 적지 않아도 1번으로 답해 승인할 수 있다")
     fun agentFiledWithoutDraft() {
         issueTracker.closedAuthors += 21 to IssueAuthor(WRITER, "OWNER")
         classifier.answer(HAVING)
         file(1, IssueSource.Work(TaskId.next(), AttemptId("att_21"), number = 21), depth = 1)
         repeat(3) { pass() }
-        jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
-        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().minusSeconds(150))
+        reply(1, "1", minutes = 5)
         repeat(4) { pass() }
         assertEquals(1, tasksOf(1), comments.written.joinToString("\n---\n"))
     }

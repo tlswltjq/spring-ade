@@ -33,7 +33,8 @@ class CriteriaChecker(
                 grade != MergeGrade.T2 -> lacking.copy(criteria = emptyList())
                 // 사람이 라벨을 붙여야 시작하는 이슈는 그 사람이 확인한다. 초안만 보여 준다.
                 !selfStartJudge.mayStart(triage.repository, issue, grade) -> lacking
-                else -> asking
+                // 사람이 붙인 등급으로 묻는다. 모델이 T1이라고 했어도 T2의 질문이라, 댓글 없이 라벨만 떼면 추천대로 진행하지 않고 그 사람에게 넘긴다(UnansweredRemoval).
+                else -> asking.copy(grade = grade)
             }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)

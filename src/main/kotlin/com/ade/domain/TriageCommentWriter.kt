@@ -66,7 +66,7 @@ class TriageCommentWriter(private val pullRequestWriter: PullRequestWriter = Pul
         recommended = 1,
     )
 
-    // 초안이 없으면 추천할 것도 없어, 라벨만 떼어 승인할 수 없다.
+    // 초안이 있으면 1번으로 답해 승인한다. 댓글 없이 라벨만 떼는 것은 승인이 아니다. T2의 질문이라 라벨을 뗀 사람에게 넘긴다(UnansweredRemoval).
     private fun criteriaQuestion(result: TriageResult): InquiryContent {
         val draft: String? = draftOf(result)
         return InquiryContent.of(
