@@ -21,6 +21,7 @@ class InquiryDesk(
     private val inquiryWithdrawer: InquiryWithdrawer,
     private val projectRepository: ProjectRepository,
     private val clock: Clock,
+    private val retryingTransaction: RetryingTransaction,
 ) {
     fun read(id: InquiryId): Inquiry = inquiryRepository.find(id) ?: throw InquiryNotFoundException()
 
@@ -45,8 +46,10 @@ class InquiryDesk(
     // 작업이 물은 것이고 남은 질문이 없으면 그 작업을 다시 기다리게 한다. 지시(GOAL)가 물은 것이면 답만 적는다. 이어 가는 것은 물은 쪽이 한다.
     // 같은 답을 다시 보내면 그대로 두고, 이미 다르게 답했으면 InquiryAlreadyAnsweredException, 답이 필요 없어졌으면 InquiryWithdrawnException이다.
     // url은 답한 댓글의 주소다.
-    @Transactional
-    fun answer(id: InquiryId, choice: InquiryChoice, by: String?, url: String? = null): Inquiry {
+    // 프로젝트를 먼저 잠그고 승인 요청을 취소하는 쪽(withdrawMergeQuestions)과는 deadlock이 생길 수 있어 다시 실행한다.
+    fun answer(id: InquiryId, choice: InquiryChoice, by: String?, url: String? = null): Inquiry = retryingTransaction.execute { save(id, choice, by, url) }
+
+    private fun save(id: InquiryId, choice: InquiryChoice, by: String?, url: String?): Inquiry {
         // 작업을 먼저 잠근다. 작업을 취소하는 쪽(TaskMover)도 작업, 질문의 차례로 잠근다. 다르면 서로를 기다린다.
         // 바뀌는 값은 모두 잠그고 읽는다. MySQL은 그냥 읽으면 트랜잭션을 시작한 때의 값을 보여 준다.
         val task: Task? = inquiryRepository.findSubject(id)?.let { it as? InquirySubject.OfTask }?.let { taskRepository.lock(it.taskId) }
