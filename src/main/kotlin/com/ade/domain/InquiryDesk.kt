@@ -98,7 +98,16 @@ class InquiryDesk(
 
     // 이슈를 분류하다가 물은 것을 모두 거둔다. 이슈 자동 처리를 껐을 때 부른다. id가 없으면 모든 프로젝트의 것이다.
     @Transactional
-    fun withdrawTriageQuestions(id: ProjectId? = null) = inquiryRepository.findOpenTriages(id).map { it.subject }.distinct().forEach { withdraw(it) }
+    fun withdrawTriageQuestions(id: ProjectId? = null) = findOpenTriages(id).forEach { withdraw(it) }
+
+    // 프로젝트를 보관했다. 되살려 활성화하면 처음부터 다시 분류한다(IssueCollector). 답을 받는 쪽(answer)과 같은 차례로 잠근다.
+    @Transactional
+    fun closeTriageQuestions(id: ProjectId) = findOpenTriages(id).forEach {
+        issueTriageRepository.closeAsked(it.triageId, IssueTriage.ARCHIVED, Instant.now(clock))
+        withdraw(it)
+    }
+
+    private fun findOpenTriages(id: ProjectId?): List<InquirySubject.Triage> = inquiryRepository.findOpenTriages(id).map { it.subject }.filterIsInstance<InquirySubject.Triage>().distinct()
 
     private fun toAnswer(inquiry: Inquiry, choice: InquiryChoice, by: String?, url: String?): InquiryAnswer {
         val text: String = inquiry.textOf(choice) ?: throw InquiryOptionNotFoundException()

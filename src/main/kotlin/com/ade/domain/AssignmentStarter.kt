@@ -30,6 +30,7 @@ class AssignmentStarter(
     private val goalRepository: GoalRepository,
     private val taskRepository: TaskRepository,
     private val replyRepository: ReplyRepository,
+    private val unreadAnswers: UnreadAnswers,
     private val issueTracker: IssueTracker,
     private val adeLabelReader: AdeLabelReader,
     private val agentReader: AgentReader,
@@ -46,9 +47,6 @@ class AssignmentStarter(
     // 먼저 끝나야 할 이슈가 있어, 이때까지 다시 묻지 않는 것.
     private val blockedUntil: MutableMap<Pair<ProjectId, Int>, Instant> = ConcurrentHashMap()
 
-    // 라벨을 붙인 뒤에 물은 이슈를 다시 분류하는 것을 기다리기 시작한 때.
-    private val triagingSince: MutableMap<Pair<ProjectId, Int>, Instant> = ConcurrentHashMap()
-
     fun start(repository: TargetRepository, projectId: ProjectId, issue: OpenIssue, label: AdeLabel) {
         val active: Task? = taskRepository.findActive(repository.ref, issue.number, scope = null)
         // 라벨을 뗐다가 다시 붙였는데 앞의 작업이 아직 멈추는 중이면 기다린다. 멈추는 작업을 이어받으면 시작하지 않은 것이 된다.
@@ -60,18 +58,20 @@ class AssignmentStarter(
         }
         if (isInActiveGoal(projectId, issue.number)) return refuse(repository.ref, issue, label, AssignmentCommentWriter.GOAL_PART)
         if (isBeingTriaged(projectId, issue)) return
-        // 라벨을 붙인 뒤에 분류하다가 사람에게 물은 것.
-        val asked: Inquiry? = issueTriageRepository.findByIssue(projectId, issue.number)?.let { inquiryRepository.findAll(InquirySubject.Triage(it.id)).lastOrNull() }?.takeIf { isAskedAfter(it, label) }
-        if (asked != null && isAwaitingAnswer(projectId, issue.number, asked)) return
-        // 라벨을 붙인 사람은 이 결과를 보지 못했다. 진행하지 말라고 답했을 수도 있다.
-        if (asked?.answer != null && active == null && issueTriageRepository.findByIssue(projectId, issue.number)?.result?.decision.let { it != null && it != TriageDecision.WORK }) {
-            return refuse(repository.ref, issue, label, AssignmentCommentWriter.NOT_WORK)
+        // 라벨을 붙인 뒤에 묻거나 답했으면, 라벨을 붙인 사람은 그것을 보지 못했다. 답을 반영해 다시 분류한 결과가 '작업 필요'일 때만 시작한다.
+        if (active == null) when (findLaterDecision(projectId, issue.number, label)) {
+            LaterDecision.NONE, LaterDecision.WORK -> {}
+            LaterDecision.AWAITED -> return
+            LaterDecision.NOT_WORK -> return refuse(repository.ref, issue, label, AssignmentCommentWriter.NOT_WORK)
+            LaterDecision.ABANDONED -> return refuse(repository.ref, issue, label, AssignmentCommentWriter.NOT_CLASSIFIED)
         }
         // 시작하기를 기다리는 작업이 이미 있으면 다음에 한다. 이 이슈에서 진행 중인 작업이면 새로 만들지 않으므로 그대로 이어받는다.
         if (active == null && issueAssignmentRepository.hasQueued(projectId)) return
         if (isBlocked(repository.ref, projectId, issue.number)) return
         // 목록을 읽은 뒤에 라벨이나 담당자가 바뀌었을 수 있다.
         val now: OpenIssue = issueTracker.find(repository.ref, issue.number)?.takeIf { it.isForAde } ?: return
+        // 답하고 바로 `ade` 라벨을 붙였다. 지금 시작하면 질문을 거둬 답을 잃는다.
+        if (unreadAnswers.isLeft(repository.ref, issue.number, now.labels)) return
         if (now.updatedAt != issue.updatedAt && adeLabelReader.read(repository.ref, projectId, now)?.at != label.at) return
         val isByWriter: Boolean = isWriter(repository.ref, now.author)
         // ADE가 스스로 라벨을 붙인 뒤에 사람이 등급을 바꿨거나, 작성자가 권한을 잃었을 수 있다.
@@ -104,18 +104,28 @@ class AssignmentStarter(
     private fun isBeingTriaged(projectId: ProjectId, issue: OpenIssue): Boolean =
         issue.createdAt.isAfter(Instant.now(clock).minus(TRIAGE_WAIT)) && !issueTriageRepository.isSettled(projectId, issue.number)
 
-    // 질문이 이슈에 달린 뒤에 라벨을 붙였으면, 질문을 보고도 답하지 않고 맡긴 것이다. 아직 달지 않은 질문은 볼 수 없다.
-    private fun isAskedAfter(asked: Inquiry, label: AdeLabel): Boolean = replyRepository.findSentAt(asked)?.isBefore(label.at) != true
-
-    // 답을 받아 다시 분류할 때까지 기다린다. 닫았다가 다시 연 이슈도 다시 분류한다. 그것이 오래 걸리면 그대로 시작한다.
-    private fun isAwaitingAnswer(projectId: ProjectId, number: Int, asked: Inquiry): Boolean {
-        val key: Pair<ProjectId, Int> = projectId to number
-        if (asked.isOpen || issueTriageRepository.isSettled(projectId, number)) {
-            triagingSince -= key
-            return asked.isOpen
+    // 라벨을 붙인 뒤에 분류하다가 물은 것이 있으면, 그것이 어떻게 됐는지.
+    private fun findLaterDecision(projectId: ProjectId, number: Int, label: AdeLabel): LaterDecision {
+        // 결과를 먼저 읽는다. 결과와 질문은 함께 저장하므로(TriageFinisher), 뒤에 읽으면 그 결과로 물은 것이 보인다.
+        val triage: IssueTriage = issueTriageRepository.findByIssue(projectId, number) ?: return LaterDecision.NONE
+        val questions: List<Inquiry> = inquiryRepository.findAll(InquirySubject.Triage(triage.id))
+        if (questions.none { isDecidedAfter(it, label) }) return LaterDecision.NONE
+        // 설정을 껐다가 다시 켰으면 앞에서 접수한 이슈는 다시 분류하지 않는다.
+        val isDropped: Boolean = issueFlowRepository.findPolicy(projectId).since?.isAfter(triage.createdAt) == true
+        val isLabeled: Boolean = triage.labeledAt != null || triage.finishedAt?.isBefore(Instant.now(clock).minus(TRIAGE_WAIT)) == true
+        return when {
+            questions.any { it.isOpen } -> LaterDecision.AWAITED
+            triage.result?.decision == TriageDecision.WORK -> if (isLabeled) LaterDecision.WORK else LaterDecision.AWAITED
+            triage.result != null -> LaterDecision.NOT_WORK
+            isDropped || triage.status == TriageStatus.SKIPPED || triage.status == TriageStatus.FAILED -> LaterDecision.ABANDONED
+            else -> LaterDecision.AWAITED
         }
-        val now: Instant = Instant.now(clock)
-        return triagingSince.getOrPut(key) { now }.isAfter(now.minus(TRIAGE_WAIT))
+    }
+
+    // 질문이 이슈에 달린 뒤에 라벨을 붙였으면, 질문을 보고도 답하지 않고 맡긴 것이다. 아직 달지 않은 질문은 볼 수 없다.
+    private fun isDecidedAfter(asked: Inquiry, label: AdeLabel): Boolean {
+        val seenAt: Instant? = replyRepository.findSentAt(asked) ?: asked.closedAt
+        return seenAt?.isBefore(label.at) != true || asked.answer?.answeredAt?.isBefore(label.at) == false
     }
 
     // 막던 이슈가 닫혀도 이 이슈는 바뀌지 않는다. 그래서 가끔 다시 묻는다.
@@ -217,6 +227,18 @@ class AssignmentStarter(
     private fun assignmentOf(
         repository: RepositoryRef, issue: OpenIssue, label: AdeLabel, now: Instant, grade: MergeGrade? = null, approved: ApprovedText? = null, taskId: TaskId? = null, refusal: String? = null,
     ) = IssueAssignment(AssignmentId.next(), repository, issue.number, label.at, label.by, grade, approved, taskId, refusal, now)
+
+    private enum class LaterDecision {
+        NONE,
+
+        // 답이나, 답을 반영한 분류를 기다린다.
+        AWAITED,
+        WORK,
+        NOT_WORK,
+
+        // 다시 분류하지 않는다.
+        ABANDONED,
+    }
 
     // 지금은 시작하지 않는다. 이슈에 알릴 것은 없다.
     private class NotNowException : RuntimeException()

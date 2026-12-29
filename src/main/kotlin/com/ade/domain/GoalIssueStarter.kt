@@ -26,6 +26,8 @@ class GoalIssueStarter(
     private val projectGate: ProjectGate,
     private val workOverlaps: WorkOverlaps,
     private val inquiryWithdrawer: InquiryWithdrawer,
+    private val issueTracker: IssueTracker,
+    private val unreadAnswers: UnreadAnswers,
     private val clock: Clock,
 ) {
     // 시작하지 못했으면 그 이유를 돌려준다. 그 이슈에 이미 맡긴 일이 있으면 WorkOverlapException, 그사이 다른 Goal이 시작했으면 GoalIssueException이다.
@@ -36,10 +38,13 @@ class GoalIssueStarter(
         val viewer: Viewer = comment.remark.author.id?.let { viewerRepository.find(it) }?.takeIf { it.workspaceId == project.workspaceId } ?: return UNKNOWN_PERSON
         val issue: Issue = issueReader.find(repository.ref, comment.issueNumber) ?: return NOT_FOUND
         if (!requestPolicy.accepts(issue.author)) return NOT_OWN
-        val instruction: String = instructionOf(repository.ref, issue, comment)
+        // 분류하며 물은 것에 답하고 바로 목표를 시작했다. 답을 읽은 뒤에 다시 한다.
+        check(!unreadAnswers.isLeft(repository.ref, issue.number, issueTracker.findLabels(repository.ref, issue.number).orEmpty())) { "아직 읽지 않은 답이 있습니다: #${issue.number}" }
+        // 물은 글이 길어 넘치면 답만 넣는다. 사람이 줄일 수 있는 글이 아니다.
+        val instruction: String = instructionOf(repository.ref, issue, comment).takeIf { it.length <= TaskOrder.MAX_INSTRUCTION_LENGTH } ?: instructionOf(repository.ref, issue, comment, isBrief = true)
         if (instruction.isEmpty()) return EMPTY
         val excess: Int = instruction.length - TaskOrder.MAX_INSTRUCTION_LENGTH
-        if (excess > 0) return "제목과 본문, 직접 작성한 댓글을 합쳐 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 접수할 수 있습니다. ${excess}자를 줄인 뒤 `/ade 목표`라고 새로 작성해 주세요."
+        if (excess > 0) return "제목과 본문, 직접 작성한 댓글, 이 이슈의 질문에 답한 내용을 모두 합해 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 접수할 수 있습니다. ${excess}자를 줄인 뒤 `/ade 목표`라고 새로 작성해 주세요."
         goalStarter.start(viewer, project, repository, instruction, issueNumber = issue.number, before = { requireFree(repository.ref, issue.number) }, after = after)
         return null
     }
@@ -56,10 +61,10 @@ class GoalIssueStarter(
 
     // 첫 줄이 이슈의 제목이라 Goal의 이름이 된다. 제목은 Markdown이 아니라 주석처럼 생긴 것도 화면에 보인다. 뒤에서 주석으로 읽지 않게 끊어 둔다.
     // 서버에 시킨 말과 서버의 답은 지시가 아니다. 남이 쓴 댓글도 넣지 않는다. 앞의 댓글을 고쳐 시켰으면 고친 때까지 쓴 것을 넣는다.
-    private fun instructionOf(repository: RepositoryRef, issue: Issue, comment: PostedComment): String {
+    private fun instructionOf(repository: RepositoryRef, issue: Issue, comment: PostedComment, isBrief: Boolean = false): String {
         // 이슈를 분류하며 물어 받은 답. 댓글에는 "2"라고만 적혀 있을 수 있다.
         val decided: List<String> = inquiryRepository.findAll(repository, issue.number).filter { it.subject is InquirySubject.Triage }
-            .mapNotNull { asked -> asked.answer?.text?.takeIf { it != TriageCommentWriter.RETRY }?.let { "${asked.content.describe()}\n답: $it" } }
+            .mapNotNull { asked -> asked.answer?.text?.takeIf { it != TriageCommentWriter.RETRY }?.let { "${if (isBrief) "질문: ${asked.content.question}" else asked.content.describe()}\n답: $it" } }
         val earlier: List<String> = issue.comments.filter { requestPolicy.accepts(it.author) && !it.createdAt.isAfter(comment.updatedAt) && !Remark.isRequest(it.body) && Reply.MARK !in it.body }.map { it.body }
         val texts: List<String> = listOf(issue.body) + earlier.map { QuotedMail.remove(it) } + decided + comment.remark.goalAddition
         return (listOf(issue.title.withoutTagCharacters().replace("<!--", "<$ZERO_WIDTH_SPACE!--")) + texts.map { it.visibleText() })

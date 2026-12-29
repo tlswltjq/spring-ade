@@ -54,6 +54,10 @@ class NeedsHumanRepository(
                 )
             }.list()
 
+    // 라벨이 붙어 있어야 하는지. 떼어져 있으면 사람이 답한 것일 수 있다.
+    fun isExpected(projectId: ProjectId, number: Int): Boolean =
+        jdbcClient.sql("select exists (select 1 from needs_human_label where project_id = ? and issue_number = ? and not dismissed)").params(projectId.value, number).query(Boolean::class.java).single()
+
     fun save(projectId: ProjectId, label: NeedsHumanLabel, now: Instant) {
         jdbcClient.sql(
             """

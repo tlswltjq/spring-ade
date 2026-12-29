@@ -58,13 +58,13 @@ class IssueTriageRepository(
     }
 
     // 닫혀서 넘어갔던 이슈 가운데 numbers에 있는 것을 다시 기다리게 한다.
-    // 저장소에 권한이 없는 사람도 자기 이슈는 닫았다가 다시 열 수 있다. 그때마다 모델을 호출하고 담당자를 부르지 않게, 그런 이슈는 startedBefore보다 먼저 분류한 것만 다시 한다.
+    // 저장소에 권한이 없는 사람도 자기 이슈는 닫았다가 다시 열 수 있다. 그때마다 모델을 호출하고 담당자를 부르지 않게, 그런 이슈는 startedBefore보다 먼저 분류한 것만 다시 한다. 답을 받고 아직 분류하지 않은 것은 바로 한다.
     fun reviveClosed(projectId: ProjectId, numbers: Collection<Int>, startedBefore: Instant) {
         if (numbers.isEmpty()) return
         jdbcClient.sql(
             """
             update issue_triage set status = 'WAITING', failure_reason = null, finished_at = null
-             where project_id = :project and issue_number in (:numbers) and status = 'CLOSED' and (trusted or started_at is null or started_at < :startedBefore)
+             where project_id = :project and issue_number in (:numbers) and status = 'CLOSED' and (trusted or answered or started_at is null or started_at < :startedBefore)
             """,
         ).param("project", projectId.value).param("numbers", numbers).param("startedBefore", startedBefore.toDateTime()).update()
     }
@@ -84,8 +84,8 @@ class IssueTriageRepository(
         """
         select * from issue_triage where project_id = :project and status = 'WAITING' and (next_attempt_at is null or next_attempt_at <= :now)
            and created_at >= (select f.since from project_issue_flow f where f.project_id = :project)
-           and ($IS_ANSWERED or started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
-         order by $IS_ANSWERED desc, coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
+           and (answered or started_at >= :startedSince or (trusted and :allowsTrusted) or (not trusted and :allowsOutside))
+         order by answered desc, coalesce(started_at >= :startedSince, false) desc, trusted desc, issue_number limit 1
         """,
     ).param("project", projectId.value).param("now", now.toDateTime()).param("startedSince", startedSince.toDateTime()).param("allowsTrusted", allowsTrusted).param("allowsOutside", allowsOutside)
         .query { row, _ -> toTriage(row) }.optional().orElse(null)
@@ -100,6 +100,7 @@ class IssueTriageRepository(
 
     // 사람이 답했다. 끝난 분류를 처음부터 다시 한다. 쓴 비용은 남긴다. 그사이 닫혔거나 이미 다시 기다리면 그대로 둔다.
     fun reopen(id: TriageId) {
+        jdbcClient.sql("update issue_triage set answered = true where id = ?").param(id.value).update()
         jdbcClient.sql("update issue_triage set status = 'WAITING', attempts = 0, next_attempt_at = null, failure_reason = null, labeled_at = null, finished_at = null where id = ? and status in ('DONE', 'FAILED')").param(id.value).update()
     }
 
@@ -115,12 +116,12 @@ class IssueTriageRepository(
 
     // 분류를 마쳤다. 쓴 비용은 앞의 실행에 더한다.
     fun complete(id: TriageId, result: TriageResult, spending: TriageSpending, now: Instant) = end(
-        id, spending, now, "status = 'DONE', kind = :kind, grade = :grade, decision = :decision, reason = :reason, duplicate_of = :duplicateOf, failure_reason = null",
+        id, spending, now, "status = 'DONE', answered = false, kind = :kind, grade = :grade, decision = :decision, reason = :reason, duplicate_of = :duplicateOf, failure_reason = null",
         mapOf("kind" to result.kind.name, "grade" to result.grade.name, "decision" to result.decision.name, "reason" to result.reason, "duplicateOf" to result.duplicateOf),
     )
 
     // 분류하지 못했고 다시 하지 않는다.
-    fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', failure_reason = :reason", mapOf("reason" to shorten(reason)))
+    fun fail(id: TriageId, reason: String, spending: TriageSpending, now: Instant) = end(id, spending, now, "status = 'FAILED', answered = false, failure_reason = :reason", mapOf("reason" to shorten(reason)))
 
     // 모델을 호출하기 전에 이슈가 닫혔다. 호출한 횟수에서 이번 것을 뺀다. 앞에서도 호출한 적이 없으면 하루 상한에도 넣지 않는다.
     fun close(id: TriageId, reason: String, now: Instant) = end(
@@ -162,10 +163,10 @@ class IssueTriageRepository(
     private fun endInterrupted(id: TriageId, status: String, reason: String, until: Instant?, now: Instant) {
         jdbcClient.sql(
             """
-            update issue_triage set status = ?, failure_reason = ?, next_attempt_at = ?, finished_at = ?, charged_usd = if(reserved_usd is null, charged_usd, coalesce(charged_usd, 0) + reserved_usd), reserved_usd = null
+            update issue_triage set answered = answered and ? = 'WAITING', status = ?, failure_reason = ?, next_attempt_at = ?, finished_at = ?, charged_usd = if(reserved_usd is null, charged_usd, coalesce(charged_usd, 0) + reserved_usd), reserved_usd = null
              where id = ? and status = 'RUNNING'
             """,
-        ).params(listOf(status, reason, until?.toDateTime(), now.toDateTime(), id.value)).update()
+        ).params(listOf(status, status, reason, until?.toDateTime(), now.toDateTime(), id.value)).update()
     }
 
     // 분류는 끝났지만 아직 GitHub에 라벨을 붙이지 않은 것. since 뒤에 끝난 것만, 라벨을 붙일 수 있는 프로젝트에서만 찾는다.
@@ -223,9 +224,5 @@ class IssueTriageRepository(
     companion object {
         // failure_reason의 길이.
         private const val MAX_REASON_LENGTH = 1000
-
-        // 마지막으로 분류한 뒤에 사람이 답했다.
-        private const val IS_ANSWERED =
-            "exists (select 1 from inquiry q where q.subject_kind = 'TRIAGE' and q.subject_id = issue_triage.id and q.status = 'ANSWERED' and (issue_triage.started_at is null or q.closed_at >= issue_triage.started_at))"
     }
 }

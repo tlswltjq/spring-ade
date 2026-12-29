@@ -22,6 +22,7 @@ class TaskRetrier(
     private val goalRepository: GoalRepository,
     private val goalGate: GoalGate,
     private val issueAssignmentRepository: IssueAssignmentRepository,
+    private val inquiryWithdrawer: InquiryWithdrawer,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -57,6 +58,7 @@ class TaskRetrier(
             taskRepository.restartBudget(task.id)
             // 라벨을 떼어 취소한 작업일 수 있다. 다시 시도한 것을 라벨이 없다고 또 취소하지 않는다.
             if (leavesGoal) issueAssignmentRepository.release(task.id, Instant.now(clock))
+            if (task.kind == TaskKind.CHANGE) inquiryWithdrawer.withdrawTriage(task.repository, task.issueNumber, Instant.now(clock))
             repository.revisionId?.let { taskRepository.pinRevision(task.id, it) }
             // 새로 맡긴 작업도 멈춰 이 작업으로 돌아왔을 수 있다. 그 작업을 기다리던 것들이 이 작업을 기다리게 한다.
             taskSequencer.follow(retried)

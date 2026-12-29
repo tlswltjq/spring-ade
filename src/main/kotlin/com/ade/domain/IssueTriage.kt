@@ -65,6 +65,7 @@ class IssueTriage(
 
     companion object {
         const val TURNED_OFF = "이슈 자동 처리를 꺼서 분류하지 않았습니다."
+        const val ARCHIVED = "답변을 기다리는 사이에 프로젝트를 보관했습니다."
     }
 }
 

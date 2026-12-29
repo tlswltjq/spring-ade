@@ -25,3 +25,6 @@ create table needs_human_label (
     constraint pk_needs_human_label primary key (project_id, issue_number),
     constraint fk_needs_human_label_project foreign key (project_id) references project (id)
 ) engine = InnoDB default charset = utf8mb4 collate = utf8mb4_0900_bin;
+
+-- 사람이 질문에 답했지만 아직 그 답을 반영해 분류하지 못한 것. 하루 상한과 상관없이 먼저 분류한다.
+alter table issue_triage add column answered boolean not null default false;
