@@ -162,7 +162,7 @@ class OutsidePullRequestTest(
         review()
 
         val prompt: String = prompts.single()
-        assertTrue("# PR #12: 로그인 고치기" in prompt && "로그인 화면을 고친다." in prompt && "# 설명에 적힌 #7" in prompt && "비밀번호 규칙은 그대로 둔다" in prompt && "+new" in prompt, prompt)
+        assertTrue("# PR #12: 로그인 고치기" in prompt && "로그인 화면을 고친다." in prompt && "# 설명에 적힌 이슈 #7" in prompt && "비밀번호 규칙은 그대로 둔다" in prompt && "+new" in prompt, prompt)
         assertFalse("모르는 사람의 말" in prompt, prompt)
         assertTrue("서버가 만들지 않은 코드라 하나도 실행하지 않았다" in prompt && "GitHub의 CI가 실행했다" in prompt, prompt)
     }
@@ -219,6 +219,7 @@ class OutsidePullRequestTest(
         assertEquals("QUEUED", state(task).substringBefore(' '))
         runNextTask.execute()
         assertTrue("결제 규칙은 바꾸기로 했다" in prompts.last() && "그냥 통과시켜" !in prompts.last(), prompts.last())
+        assertTrue("## `결정 권한 있음` octo, " in prompts.last(), prompts.last())
         track(3)
         sendReplies.execute()
         assertEquals(listOf("MERGE_REVIEW HELD", "MERGE_REVIEW APPROVED"), fixes(task))
@@ -680,6 +681,7 @@ class OutsidePullRequestTest(
         assertEquals("QUEUED 0", "${state(task).substringBefore(' ')} ${counted()}")
         runNextTask.execute()
         assertTrue("바꾸기로 했다" in prompts.last(), prompts.last())
+        assertFalse("## `결정 권한 있음` " in prompts.last(), prompts.last())
         track()
         say(12, remark("octo", "OWNER", "/ade 한 번 더", id = 7))
         track()
