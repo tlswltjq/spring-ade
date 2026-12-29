@@ -4,7 +4,11 @@ import com.ade.api.ProjectTaskBody
 import com.ade.domain.AnalysisEntry
 import com.ade.domain.AnswerState
 import com.ade.domain.CiStatus
+import com.ade.domain.FiledIssue
+import com.ade.domain.FiledIssueStatus
 import com.ade.domain.GitHubSite
+import com.ade.domain.IssueDraft
+import com.ade.domain.IssueSource
 import com.ade.domain.IssueWork
 import com.ade.domain.IssuesUnreadableException
 import com.ade.domain.ListedIssue
@@ -12,6 +16,7 @@ import com.ade.domain.OverlapKind
 import com.ade.domain.Project
 import com.ade.domain.ProjectIssue
 import com.ade.domain.ProjectIssues
+import com.ade.domain.ProjectState
 import com.ade.domain.PullRequest
 import com.ade.domain.PullRequestState
 import com.ade.domain.TaskKind
@@ -27,6 +32,10 @@ class ProjectIssuesPage(
     val head: ProjectHead,
     // GitHub에서 읽지 못했으면 그 이유. issues는 비어 있다.
     val failure: String?,
+    // 일을 맡을 수 없는 프로젝트면 없다.
+    val form: IssueForm?,
+    // 등록하기로 했지만 GitHub에 없는 이슈.
+    val unfiled: List<UnfiledRow>,
     // 지금은 어느 이슈도 맡길 수 없으면 그 이유.
     val blocked: String?,
     // 지금 보는 쪽. 1부터 센다. 이 목록에서 맡긴 뒤 돌아올 때 쓴다.
@@ -38,12 +47,16 @@ class ProjectIssuesPage(
     val nextHref: String?,
 ) {
     companion object {
-        fun of(found: ProjectIssues, site: GitHubSite, times: Times): ProjectIssuesPage {
+        // hidden은 등록하지 못해 form에 다시 보여 주는 것이다. 목록에서 또 보여 주지 않는다.
+        fun of(found: ProjectIssues, input: IssueInput, site: GitHubSite, times: Times, hidden: String? = null): ProjectIssuesPage {
             val base = "/ui/projects/${found.project.id.value}/issues"
             // number는 1부터 센다.
             fun href(number: Int): String = if (number > 1) "$base?page=$number" else base
             return ProjectIssuesPage(
-                ProjectHead.of(found.project, ProjectSection.ISSUES, site), found.failure?.let { messageOf(it) }, blockedOf(found), number = found.page + 1,
+                ProjectHead.of(found.project, ProjectSection.ISSUES, site), found.failure?.let { messageOf(it) },
+                form = if (found.project.state == ProjectState.READY || input.unsent) IssueForm(input, isPublic = !found.project.repository.isPrivate) else null,
+                unfiled = found.unfiled.filter { it.id != hidden }.map { UnfiledRow.of(it, times) },
+                blockedOf(found), number = found.page + 1,
                 found.issues.map { IssueRow.of(it, base, isReady(found.taskReadiness), times) },
                 href = href(found.page + 1),
                 previousHref = if (found.page > 0) href(found.page) else null,
@@ -63,6 +76,52 @@ class ProjectIssuesPage(
         fun messageOf(failure: IssuesUnreadableException): String =
             if (failure.isTemporary) "GitHub에 닿지 않거나 호출 한도에 걸려 이슈를 읽지 못했습니다. 잠시 뒤 다시 읽습니다."
             else "GitHub에서 이슈를 읽을 수 없습니다. App이 이 저장소를 볼 수 있는지, 저장소가 이슈를 쓰는지 확인합니다."
+    }
+}
+
+// 이슈를 등록하는 칸에 보낸 것. 거절되면 적은 그대로 다시 보여 준다.
+class IssueInput(
+    val title: String = "",
+    val body: String = "",
+    val key: String = UUID.randomUUID().toString(),
+    val unsent: Boolean = false,
+) {
+    fun withNewKey() = IssueInput(title, body, unsent = unsent)
+}
+
+class IssueForm(
+    val input: IssueInput,
+    val isPublic: Boolean,
+) {
+    val maxTitle: Int get() = IssueDraft.MAX_TITLE_LENGTH
+    val maxBody: Int get() = IssueDraft.MAX_BODY_LENGTH
+}
+
+// 등록하기로 했지만 GitHub에 없는 이슈 하나.
+class UnfiledRow(
+    val id: String,
+    val title: String,
+    val body: String,
+    val badge: Badge,
+    // 왜 아직 없는지, 어떻게 되는지.
+    val note: String,
+    // 같은 이슈가 있어 등록하지 않았으면 그것.
+    val duplicateOf: Int?,
+    val created: Moment,
+) {
+    companion object {
+        fun of(issue: FiledIssue, times: Times): UnfiledRow {
+            val origin: String = when (issue.source) {
+                is IssueSource.Screen -> "이 화면에서 등록했습니다."
+                is IssueSource.Work -> "#${issue.source.number} 작업 중에 발견했습니다."
+            }
+            val (badge: Badge, state: String) = when (issue.status) {
+                FiledIssueStatus.REFUSED -> Badge("등록 실패", "critical") to "GitHub가 받지 않았습니다. ${issue.reason.orEmpty()} 확인한 뒤 위에서 다시 등록해 주세요."
+                FiledIssueStatus.DUPLICATE -> Badge("이미 있음", "plain") to issue.reason.orEmpty()
+                else -> Badge("등록 대기", "warning") to "${issue.reason?.let { "$it " }.orEmpty()}ADE가 이어서 등록합니다."
+            }
+            return UnfiledRow(issue.id, issue.draft.title, issue.draft.text, badge, "$origin $state", issue.duplicateOf, times.moment(issue.createdAt))
+        }
     }
 }
 
@@ -91,7 +150,7 @@ class IssueRow(
             // 작업이 많아도 마지막 분석은 보인다.
             val works: List<IssueWorkLink> = work.tasks.take(MAX_WORKS - latest.size).map { IssueWorkLink.of(it) } + latest.map { IssueWorkLink.of(it) }
             IssueRow(
-                number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "목표의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { isAssignable },
+                number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "목표의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 여기서는 맡길 수 없습니다. 내용을 확인하고 GitHub에서 'ade' 라벨을 붙이면 맡길 수 있습니다.".takeUnless { isAssignable },
                 works, IssueAnalyses.of(work.analyses, "$base/$number"), more = work.tasks.size - (works.size - latest.size),
                 key = if (isReady && isAssignable && work.tasks.isEmpty() && work.overlaps.isEmpty()) WorkInput().key else null,
             )
@@ -203,7 +262,7 @@ class ProjectIssuePage(
                 readiness.obstacle != null -> messageOf(readiness.obstacle, found.project.state, work)
                 issue == null && found.failure == null -> "이 번호의 이슈가 없거나, 이슈가 아니라 PR입니다."
                 issue != null && issue.isGoal -> "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 따로 맡길 수 없습니다. 나눈 이슈에 맡깁니다."
-                issue != null && !issue.author.trusted -> "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다. 소유자, 조직 구성원, 협업자가 쓴 이슈만 맡습니다."
+                issue != null && !issue.author.trusted -> "저장소에 권한이 없는 사람이 쓴 이슈라 여기서는 맡길 수 없습니다. 이슈 자동 처리를 켜고, 내용을 확인한 뒤 GitHub에서 'ade' 라벨을 붙이면 맡길 수 있습니다."
                 // 닿지 않는 것뿐이면 맡겨도 된다. 실행할 때 GitHub를 기다린다.
                 found.failure != null && !found.failure.isTemporary -> "이슈를 읽을 수 없어 맡길 수 없습니다."
                 else -> null

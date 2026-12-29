@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import com.ade.domain.visibleText
 import com.sun.net.httpserver.HttpExchange
 import java.net.URLDecoder
 import java.time.Duration
@@ -32,6 +33,25 @@ open class FakeRepository(
 
     // 이슈 번호와 본문. 글쓴이는 저장소의 소유자다.
     val issues: MutableMap<Int, String> = ConcurrentHashMap()
+
+    // 저장소에 권한이 없는 사람이 등록한 이슈의 번호와 그 사람의 이름.
+    val outsiders: MutableMap<Int, String> = ConcurrentHashMap()
+
+    // 이슈마다 먼저 끝나야 하는 이슈의 번호(blocked by).
+    val blockers: MutableMap<Int, List<Int>> = ConcurrentHashMap()
+
+    // GraphQL로 이슈의 본문을 읽은 뒤, 답하기 전에 할 일. 예: 그사이 본문을 고친다.
+    @Volatile
+    var afterReadText: () -> Unit = {}
+
+    // 이슈에 붙은 라벨의 이름, 라벨을 붙이고 뗀 기록(GitHub의 답 그대로다), 마지막으로 바뀐 때, 본문을 고친 때.
+    private val labels: MutableMap<Int, Set<String>> = ConcurrentHashMap()
+    private val labelEvents: MutableMap<Int, List<Map<String, Any?>>> = ConcurrentHashMap()
+    private val issueUpdatedAt: MutableMap<Int, Instant> = ConcurrentHashMap()
+    private val issueEditedAt: MutableMap<Int, Instant> = ConcurrentHashMap()
+
+    // 저장소에 있는 라벨.
+    private val knownLabels: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // 이슈 번호와 제목. 없으면 "제목"이다.
     val titles: MutableMap<Int, String> = ConcurrentHashMap()
@@ -192,6 +212,8 @@ open class FakeRepository(
             path.startsWith("/pulls") -> pulls(exchange)
             path.startsWith("/compare/") -> compare(exchange, path.substringAfter("..."))
             path.startsWith("/actions/") -> actions(exchange, path.removePrefix("/actions/"))
+            path.startsWith("/labels") -> repositoryLabel(exchange, path.removePrefix("/labels").removePrefix("/"))
+            path.startsWith("/collaborators/") -> exchange.answer(200, mapOf("permission" to if (path.split('/')[2] == owner) "admin" else if (isPrivate) "none" else "read"))
             else -> exchange.answer(404, mapOf("message" to "Not Found"))
         }
     }
@@ -209,6 +231,63 @@ open class FakeRepository(
         exchange.responseHeaders.add("Content-Type", "text/plain")
         exchange.sendResponseHeaders(if (exchange.requestURI.rawQuery == "signature=a%2Fb") 200 else 403, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
+    }
+
+    // 사람이 이슈를 등록한다. outsider가 없으면 저장소의 소유자가 등록한 것이다.
+    fun register(number: Int, title: String, body: String, outsider: String? = null) {
+        titles[number] = title
+        outsider?.let { outsiders[number] = it }
+        issues[number] = body
+    }
+
+    // 이슈의 본문을 고친다.
+    fun edit(number: Int, body: String) {
+        issues[number] = body
+        issueEditedAt[number] = touch(number)
+    }
+
+    fun labelsOf(number: Int): Set<String> = labels[number].orEmpty()
+
+    // 저장소의 소유자가 라벨을 붙인다.
+    fun label(number: Int, name: String) = changeLabel(number, name, isAdded = true, isByBot = false)
+
+    // 이미 붙어 있거나 붙어 있지 않으면 기록하지 않는다. GitHub도 그렇다.
+    private fun changeLabel(number: Int, name: String, isAdded: Boolean, isByBot: Boolean) {
+        labels.compute(number) { _, before ->
+            if ((name in before.orEmpty()) != isAdded) {
+                val event: Map<String, Any?> = mapOf(
+                    "event" to if (isAdded) "labeled" else "unlabeled", "actor" to if (isByBot) botJson() else ownerJson(), "label" to mapOf("name" to name), "created_at" to "${touch(number)}",
+                    "performed_via_github_app" to appId.takeIf { isByBot }?.let { mapOf("id" to it) },
+                )
+                labelEvents.compute(number) { _, events -> events.orEmpty() + event }
+            }
+            if (isAdded) before.orEmpty() + name else before.orEmpty() - name
+        }
+    }
+
+    // 이슈에 변화가 있었다. GitHub의 시각은 초 단위다.
+    private fun touch(number: Int): Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS).also { issueUpdatedAt[number] = it }
+
+    // GraphQL로 읽는 이슈의 제목과 본문, 고친 때.
+    fun answerText(exchange: HttpExchange, number: Int) {
+        val body: String? = issues[number]
+        val answer: Map<String, Any?> = if (body == null) {
+            mapOf("data" to mapOf("repository" to mapOf("issue" to null)), "errors" to listOf(mapOf("type" to "NOT_FOUND", "message" to "Could not resolve to an Issue with the number of $number.")))
+        } else {
+            val issue: Map<String, Any?> = mapOf("title" to (titles[number] ?: "제목"), "bodyText" to body.visibleText(), "lastEditedAt" to issueEditedAt[number]?.toString(), "renames" to mapOf("nodes" to emptyList<Any>()))
+            mapOf("data" to mapOf("repository" to mapOf("issue" to issue)))
+        }
+        afterReadText()
+        exchange.answer(200, answer)
+    }
+
+    // 저장소의 라벨을 찾거나 만든다.
+    private fun repositoryLabel(exchange: HttpExchange, name: String) = when {
+        exchange.requestMethod != "POST" -> if (name in knownLabels) exchange.answer(200, mapOf("name" to name)) else exchange.answer(404, mapOf("message" to "Not Found"))
+        else -> json.readTree(exchange.requestBody)["name"].asString().let {
+            knownLabels += it
+            exchange.answer(201, mapOf("name" to it))
+        }
     }
 
     // PR과 겹치지 않게 큰 번호부터 준다.
@@ -230,12 +309,12 @@ open class FakeRepository(
     private fun listIssues(exchange: HttpExchange) {
         val query: Map<String, String> = queryOf(exchange)
         val visibleBefore: Instant = Instant.now().minus(issueListLag)
-        val shown: List<Int> = issues.keys.sortedDescending().filter { (query["state"] == "all" || it !in closedIssues) && (it !in createdIssues || !createdAt.getValue(it).isAfter(visibleBefore)) }
+        val shown: List<Int> = issues.keys.sortedDescending().filter { (query["state"] == "all" || (it in closedIssues) == (query["state"] == "closed")) && (it !in createdIssues || !createdAt.getValue(it).isAfter(visibleBefore)) }
         val since: Instant = query["since"]?.let { Instant.parse(it) } ?: Instant.MIN
         val found: List<Map<String, Any?>> = shown.map(::describeIssue) +
-            pullRequests.indices.filter { "closed_at" !in changes[it + 1].orEmpty() }.map { index ->
+            pullRequests.indices.filter { query["state"] != "closed" && "closed_at" !in changes[it + 1].orEmpty() }.map { index ->
                 mapOf("number" to index + 1, "title" to pullRequests[index]["title"].asString(""), "state" to "open", "html_url" to "$webUrl/$name/pull/${index + 1}", "pull_request" to emptyMap<String, Any>(),
-                    "user" to ownerJson(), "author_association" to "OWNER", "created_at" to "2026-01-01T00:00:00Z", "updated_at" to "2026-01-01T00:00:00Z")
+                    "user" to ownerJson(), "author_association" to "OWNER", "labels" to emptyList<Any>(), "assignees" to emptyList<Any>(), "created_at" to "2026-01-01T00:00:00Z", "updated_at" to "2026-01-01T00:00:00Z")
             }
         val sorted: List<Map<String, Any?>> = found.filter { !Instant.parse(it.getValue("updated_at").toString()).isBefore(since) }.let { if (query["direction"] == "asc") it.sortedBy { issue -> issue.getValue("created_at").toString() } else it }
         val size: Int = query["per_page"]?.toInt() ?: 30
@@ -245,9 +324,10 @@ open class FakeRepository(
     private fun describeIssue(number: Int): Map<String, Any?> {
         val time: String = "${createdAt.computeIfAbsent(number) { Instant.now() }.truncatedTo(ChronoUnit.SECONDS)}"
         val isBot: Boolean = bot != null && number in createdIssues
-        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
-            "user" to if (isBot) botJson() else ownerJson(), "author_association" to if (isBot) "NONE" else "OWNER", "performed_via_github_app" to appId.takeIf { isBot }?.let { mapOf("id" to it) },
-            "labels" to emptyList<Any>(), "created_at" to time, "updated_at" to time)
+        val outsider: String? = outsiders[number]
+        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "state_reason" to if (number !in closedIssues) null else if (number in notPlannedIssues) "not_planned" else "completed", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
+            "user" to if (isBot) botJson() else if (outsider != null) mapOf("login" to outsider, "id" to OUTSIDER_ID, "type" to "User") else ownerJson(), "author_association" to if (isBot || outsider != null) "NONE" else "OWNER", "performed_via_github_app" to appId.takeIf { isBot }?.let { mapOf("id" to it) },
+            "labels" to labelsOf(number).map { mapOf("name" to it) }, "assignees" to emptyList<Any>(), "created_at" to time, "updated_at" to (issueUpdatedAt[number]?.toString() ?: time))
     }
 
     private fun issue(exchange: HttpExchange, path: String) {
@@ -256,11 +336,24 @@ open class FakeRepository(
         when {
             path.endsWith("/comments") -> comments(exchange, number)
             number !in issues -> exchange.answer(404, mapOf("message" to "Not Found"))
+            path.endsWith("/events") -> exchange.answer(200, if (queryOf(exchange)["page"] == "1") labelEvents[number].orEmpty() else emptyList())
+            path.endsWith("/dependencies/blocked_by") -> exchange.answer(200, blockers[number].orEmpty().map { mapOf("number" to it, "state" to if (it in closedIssues) "closed" else "open") })
+            path.endsWith("/labels") -> {
+                json.readTree(exchange.requestBody)["labels"].values().forEach { changeLabel(number, it.asString(), isAdded = true, isByBot = bot != null) }
+                exchange.answer(200, labelsOf(number).map { mapOf("name" to it) })
+            }
+            "/labels/" in path -> {
+                val label: String = path.substringAfter("/labels/")
+                val isAttached: Boolean = label in labelsOf(number)
+                changeLabel(number, label, isAdded = false, isByBot = bot != null)
+                exchange.answer(if (isAttached) 200 else 404, labelsOf(number).map { mapOf("name" to it) })
+            }
             exchange.requestMethod == "PATCH" -> {
                 issueFailure?.let { return exchange.answer(it, mapOf("message" to "거절")) }
                 val asked: JsonNode = json.readTree(exchange.requestBody)
                 if (asked["state"].asString() == "closed") closedIssues += number else closedIssues -= number
                 if (asked.path("state_reason").asString("") == "not_planned") notPlannedIssues += number else notPlannedIssues -= number
+                touch(number)
                 exchange.answer(200, describeIssue(number))
             }
             else -> exchange.answer(200, describeIssue(number))
@@ -321,6 +414,13 @@ open class FakeRepository(
                 val commit: String = onMerge(branch, request["commit_title"]?.asString().orEmpty())
                 mergeCommits[number] = commit
                 changes[number] = mapOf("merged_at" to now, "closed_at" to now)
+                // GitHub는 기본 branch에 병합할 때만 PR의 본문에 적힌 이슈를 닫는다.
+                if (pullRequests[number - 1]["base"].asString() == "main") {
+                    CLOSES.findAll(pullRequests[number - 1].path("body").asString("")).map { it.groupValues[1].toInt() }.filter { it in issues }.forEach {
+                        closedIssues += it
+                        touch(it)
+                    }
+                }
                 exchange.answer(200, mapOf("sha" to commit, "merged" to true, "message" to "Pull Request successfully merged"))
             }
         }
@@ -397,6 +497,7 @@ open class FakeRepository(
             before.orEmpty() + body
         }
         updatedAt[number] = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        if (number in issues) touch(number)
     }
 
     // 이슈와 PR의 댓글 모두. 쓴 뒤에 고치지 않은 것으로 본다.
@@ -457,6 +558,8 @@ open class FakeRepository(
 
     companion object {
         private const val BOT_ID = 900_000_001L
+        private const val OUTSIDER_ID = 900_000_002L
+        private val CLOSES = Regex("(?im)^closes #(\\d+)$")
 
         // API로 만든 이슈의 첫 번호.
         const val FIRST_CREATED = 101

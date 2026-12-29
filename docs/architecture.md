@@ -102,6 +102,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 새 이슈를 분류할 것으로 접수하고 붙이지 못한 라벨 붙이기(`IssueCollector`, `TriageLabeler`). `ade.mode=app`에만, `TriageScheduler`에 있다 | 1분마다 |
+| `ade` 라벨이 붙은 이슈의 작업 시작과 취소(`IssueAssigner`). 위와 같다 | 1분마다. 접수한 바로 뒤 |
 | 접수한 이슈 분류(`TriageNextIssue`). 위와 같다 | 끝나고 1초 뒤. 하나만 돈다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -109,6 +110,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
 | GitHub App의 설치와 저장소를 GitHub에 맞추기(`InstallationSynchronizer`). `ade.mode=app`에만, `InstallationScheduler`에 있다 | 켤 때와 5분마다 |
 | 받아 둔 webhook 처리(`DeliveryHandler`). 위와 같다 | 3초마다 |
+| 화면에서 적었거나 작업 중에 발견한 문제를 GitHub 이슈로 등록(`IssueFiler`). `ade.mode=app`에만, `IssueFilingScheduler`에 있다 | 1분마다 |
 | 프로젝트의 설정 확인(`RunNextVerification`). `ade.mode=app`에서만 돈다 | 끝나고 1초 뒤. 작업과 따로 하나만 돈다 |
 
 ### 이슈에 댓글로 맡길 때
@@ -202,8 +204,8 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | --- | --- | --- |
 | T1 | 설계 변경 없는 수정. 문서와 테스트, 동작이 그대로인 정리도 든다 | 이어 간다 |
 | T2 | 소규모 기능 추가. 있던 동작은 그대로다 | 이어 간다 |
-| T3 | 기존 사용 방식 변경 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
-| T4 | 새로운 개념 도입 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
+| T3 | 기존 사용 방식 변경 | 사람에게 넘기거나 최종 결정권자에게 묻는다. `ade` 라벨로 승인했으면 이어 간다 |
+| T4 | 새로운 개념 도입 | T3과 같다 |
 
 규칙에 걸린 PR은 까닭에 따라 둘로 나눈다. 두 까닭이 함께 있으면 심층 리뷰 없이 바로 사람에게 간다.
 
@@ -407,6 +409,35 @@ flowchart TD
 - **끝났다는 답은 본 코드 뒤에 병합한 것이 없을 때만 받는다.** 나누는 사이에 병합한 것이 있으면 바퀴를 닫고 다시 본다.
 - **`DONE`으로 끝내는 것은 `GoalFinisher`만 한다.** 끝내는 트랜잭션에서 결과의 댓글(`reply`)도 적으므로 둘 가운데 하나만 남지 않고, 이미 끝난 Goal은 다시 끝낼 수 없어 두 번 알리지 않는다. 질문과 달리 답을 기다리는 일이 없어, 다른 댓글처럼 하루 동안 달지 못하면 그만둔다.
 
+## 이슈 등록하기
+
+ADE가 GitHub에 등록하는 이슈는 셋이다. 목표를 나눈 이슈는 앞 절의 `goal_issue`이고, 사람이 화면에서 적은 것과 에이전트가 작업 중에 발견한 것은 `filed_issue`(`FiledIssue`)다. `ade.mode=app`에만 있다([#360](https://github.com/tlswltjq/spring-ade/issues/360)).
+
+```mermaid
+flowchart LR
+    screen[프로젝트의 이슈 화면] -->|IssueRegistrar| row[(filed_issue)]
+    agent[작업과 리뷰의 응답] -->|FindingRecorder| row
+    row -->|IssueFiler| same{같은 이슈가 있나}
+    same -->|예| dup([등록하지 않는다])
+    same -->|아니오| issue([GitHub 이슈])
+```
+
+| 하는 일 | 곳 |
+| --- | --- |
+| 에이전트에게 적는 방법과 이미 있는 이슈의 제목을 알려 준다 | `FindingPromptWriter`. 작업, 고치기, 병합 전 리뷰의 프롬프트에 들어간다 |
+| 응답에서 정한 모양(`ade-finding`)을 읽는다 | `AgentFinding`. 모양을 찾는 것은 `AgentNoChange`와 같은 `AgentBlocks` |
+| 등록할 것으로 적고 응답에서 뺀다. 작업 하나에서 3개까지다 | `FindingRecorder` |
+| 보이지 않는 글자와 비밀 값을 빼고, 이슈의 제목과 본문을 쓴다 | `FiledIssueWriter` |
+| 같은 이슈가 있는지 보고 GitHub에 만든다 | `IssueFiler`, `HttpGoalIssues` |
+| 이슈의 출처와 단계를 읽는다 | `FiledIssues.find` |
+
+- **시도를 저장하는 트랜잭션에서 함께 적는다.** 도중에 서버가 멈춰도 발견한 문제를 잃거나 두 번 적지 않는다. 응답에서 바로 빼므로 PR의 본문과 댓글, 리뷰의 판정을 읽는 코드는 이 모양을 몰라도 된다.
+- **만들기 전에 적는 것은 목표의 이슈와 같다.** `issue_requested_at`만 있고 번호가 없으면 5분을 기다려 본문의 표시로 찾고, 없을 때만 다시 만든다. 백업에서 되살렸으면 아직 만들지 않은 것도 모두 이렇게 찾는다(`doubtAll`).
+- **같은 이슈인지는 제목으로만 본다.** 띄어쓰기, 대소문자와 뜻이 없는 문장 부호를 빼고 견준다(`IssueDraft.titleKey`). 비슷한 제목까지 같다고 보면 다른 문제를 버릴 수 있다. 말만 다른 것은 프롬프트에 넣은 이슈 목록을 보고 에이전트가 적지 않게 한다. 한 작업의 다른 시도가 같은 줄을 근거로 든 것도 같은 문제로 보되, 제목이 다르면 응답에 제목을 남긴다.
+- **에이전트가 발견한 것은 ADE가 등록했다가 사람이 하지 않기로 하고 닫은 이슈(not planned)와도 견준다.** 닫은 것을 되풀이해 등록하지 않는다. 사람이 쓰고 닫은 이슈까지 찾지는 않는다. 끝내고 닫은 이슈와 제목이 같으면 다시 생긴 문제로 보고 등록한다.
+- **단계는 이슈가 이슈를 낳는 일을 끊으려고 적는다.** 화면에서 등록하면 0, 사람이 쓴 이슈의 작업에서 발견하면 1, ADE가 만든 이슈, 외부 PR, 승인받은 외부인의 이슈에서 발견하면 그보다 하나 크다. 2부터는 사람이 정해야 시작한다(`FiledIssue.mayStartAlone`).
+- **등록한 이슈의 글은 DB의 것을 쓴다.** 목표의 이슈처럼 `HttpIssueReader`가 GitHub의 본문 대신 적어 둔 글을 에이전트에게 넘긴다. 저장소의 다른 구성원이 고친 본문은 따르지 않는다.
+
 ## 이슈 분석
 
 `RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
@@ -424,13 +455,26 @@ flowchart TD
 
 이슈 자동 처리를 켠 프로젝트(`project_issue_flow`)에서 새 이슈를 모델로 분류하고, 결과를 라벨과 댓글로 남긴다. 분류 한 건은 `issue_triage`의 행 하나이고, 작업(`task`)과는 별개다.
 
-1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다.
+1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다. 화면이나 작업에서 등록한 이슈(`filed_issue`)는 넣는다. ADE가 GitHub에 만들고 있어 아직 번호를 모르는 이슈가 있으면, 그 번호를 알 때까지 ADE의 이름으로 등록됐지만 번호를 모르는 것은 넣지 않는다.
 2. `TriageClaimer`가 하나를 골라 `RUNNING`으로 바꾸고 자원을 예약한다. 저장소에 권한이 있는 사람의 이슈가 먼저다. 구독의 동시 실행 수는 차지하지 않지만 사용 한도와 예산은 지킨다(`ResourceReserver.reserveAside`).
 3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
 4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
 5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 하루 동안 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
 
 서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 멈춘 것도 시도한 횟수에 넣는다. 세 번째 시도였으면 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버린다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
+
+## `ade` 라벨로 맡긴 이슈
+
+이슈 자동 처리를 켠 프로젝트에서 `ade` 라벨이 붙은 이슈의 작업을 시작한다. 라벨을 한 번 붙인 것이 `issue_assignment`의 행 하나이고, 그 행에 시작한 작업이나 시작하지 않은 이유가 있다. 라벨을 붙인 때(GitHub의 시각)가 유일 제약에 들어 있어, 서버가 다시 켜져도 같은 라벨로 두 번 시작하지 않는다.
+
+1. 1분마다 `AssignmentStopper`가 라벨로 시작해 아직 PR을 열지 않은 작업의 이슈를 하나씩 읽어, 라벨이 없어졌으면 취소한다. 설정을 끄거나 프로젝트를 멈춰도 한다. 그다음 `IssueAssigner`가 라벨이 붙은 열린 이슈의 목록을 읽는다. 이슈 하나를 처리하지 못해도 나머지는 이어서 한다(`forEachIssue`).
+2. `AdeLabelReader`가 라벨을 누가 언제 붙였는지 이슈의 이벤트에서 읽고, 사람이면 쓰기 권한을 확인한다. 이슈의 `updated_at`이 그대로면 앞에서 읽은 것을 쓴다. 설정을 켜기 전에 붙인 라벨은 보지 않는다.
+3. `AssignmentStarter`가 나머지 조건(분류 중, 먼저 끝나야 할 이슈, 겹치는 작업과 PR)을 확인하고 `TaskSubmitter`로 접수한다. 작업, `issue_assignment`의 행, 시작 댓글을 한 트랜잭션에 저장한다.
+4. 작성자에게 쓰기 권한이 없으면 라벨을 붙인 뒤에 수정했는지 확인하고, 그때의 제목과 본문을 작업과 함께 저장한다. 그 뒤로 `HttpIssueReader`는 그 작업에 GitHub의 글 대신 저장한 글을 돌려주고, `IssueTitles`는 커밋과 PR에 저장한 제목을 쓴다. 본문은 GitHub가 화면에 보이는 글만 뽑은 `bodyText`이다. 원문에서 숨은 글을 직접 찾아 빼면 GitHub와 다르게 해석하는 곳마다 빠져나간다. 작성자의 댓글, 분류 결과 댓글, 본문이 가리키는 이슈는 승인한 뒤에 작성자가 바꿀 수 있어 넣지 않는다. REST API는 본문을 언제 고쳤는지 알려 주지 않아 이것만 GraphQL로 읽는다.
+5. `TriageLabeler`는 설정이 `AUTO`이면 분류가 끝난 작은 이슈에 `ade` 라벨을 붙인다. 작업은 위와 같은 길로 시작한다. 이미 맡긴 작업이 있거나 라벨을 뗀 기록이 있으면 붙이지 않는다. ADE가 등록한 이슈도 분류해서 시작하되, 두 단계 이상 떨어진 것(`FiledIssue.mayStartAlone`)과, 쓰기 권한이 없는 사람의 이슈를 처리하다 발견한 것은 사람이 붙인다. 화면에서 직접 맡긴 작업에는 라벨로 승인한 글이 없어, 발견한 작업의 이슈를 누가 썼는지 다시 확인한다.
+6. 사람이 화면에서 다시 시도한 작업은 라벨에서 푼다(`released_at`). 그 뒤로는 라벨을 떼도 취소하지 않고, 라벨로 승인한 등급도 쓰지 않는다.
+
+`GradeApprovals`는 라벨을 붙인 사람이 본 등급까지를 승인한 것으로 보고, 병합 전 리뷰의 등급이 그 이하이면 사람에게 다시 묻지 않게 한다.
 
 ## 프로젝트의 등록과 확인
 
@@ -582,8 +626,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 화면의 글과 모양 | `api/ui`의 class, `templates/ui`, `static/ui/style.css` | 화면에 HTML을 그대로 넣는 `th:utext`는 쓰지 않는다. agent의 글이 실행된다. 화면에 바로 적은 `style`과 `script`는 보안 header의 정책(`writeSecurityHeaders`)이 막는다. 설치한 서버에서는 글자 browser(`sudo ade ui`)로 보므로, 버튼은 form 안에 두고 JavaScript가 없어도 되게 한다 |
 | 작업이 누구 차례인지, 무엇을 할 일로 세는지 | `Turn`에 값을, `TurnSql.rulesOf`에 조건을 더한다. 끝난 작업에도 있을 수 있는 것이면 `TurnSql`의 `LIVE`에서도 찾는다. 글은 `TurnText`와 `NowDetail` | `TurnTest`. 메뉴, 첫 화면, 할 일, 작업 하나가 모두 이것을 읽는다. 화면마다 따로 정하지 않는다 |
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
-| 이슈 자동 처리의 설정과 화면 | 설정을 저장하는 조건은 `IssueFlowWriter`, 켤 수 없는 이유와 화면에 필요한 값은 `IssueFlowReader`, 문구는 `IssueFlowPage`와 `templates/ui/project-triage.html`. 저장은 `IssueFlowRepository`(설정)와 `IssueTriageRepository`(이슈마다의 분류) | `IssueFlowPageTest`, `ProjectApiTest`. 24시간에 분류하는 이슈의 수는 `ade.triage.per-day`(`TriageLimits`)다. '작은 이슈는 자동'은 `IssueFlowWriter.AUTO_READY`를 `true`로 바꾸면 화면과 API에서 고를 수 있다. 분류한 이유는 외부인의 이슈를 읽고 모델이 쓴 글이라 `th:text`로만 보여 준다 |
+| 이슈 자동 처리의 설정과 화면 | 설정을 저장하는 조건은 `IssueFlowWriter`, 켤 수 없는 이유와 화면에 필요한 값은 `IssueFlowReader`, 문구는 `IssueFlowPage`와 `templates/ui/project-triage.html`. 저장은 `IssueFlowRepository`(설정), `IssueTriageRepository`(이슈마다의 분류), `IssueAssignmentRepository`(라벨로 맡긴 이슈) | `IssueFlowPageTest`, `ProjectApiTest`. 24시간에 분류하는 이슈의 수는 `ade.triage.per-day`(`TriageLimits`)다. 분류한 이유는 외부인의 이슈를 읽고 모델이 쓴 글이라 `th:text`로만 보여 준다 |
 | 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 작업이나 분석을 맡길 수 있는지는 `WorkReadinessReader`가 판단하고 그 이유와 갈 곳은 `ProjectHead.kt`의 `messageOf`와 `linkOf`를 모든 화면이 함께 쓴다. 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
+| 작업 중에 발견한 문제를 적는 기준과 개수 | `FindingPromptWriter`, 개수는 `FindingRecorder.MAX_PER_TASK` | `FindingTest`. 같은 이슈를 가리는 기준은 `IssueDraft.keyOf`와 `IssueFiler.compare`(`IssueFilerTest`) |
 | 지시를 나누는 방법, 물어볼 때 | `GoalPlanPromptWriter`, `GoalStepChooser`. 상한의 기본값은 `AdeProperties.Goal` | `AdvanceGoalsTest`, `GoalPlanReaderTest`, `GoalEndToEndTest`. 답의 모양을 바꾸면 `GoalPlanReader`도 고친다. 새로 묻는 까닭은 `GoalObstacle`에 더하고, 계속하라는 답을 받았을 때 막던 것을 치우는 일을 `GoalAdvancer.carryOn`에 넣는다. 빠뜨리면 같은 것을 다시 묻는다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ErrorCode.of`에 이어 준다. 잊으면 500이 된다. 화면도 여기의 문구를 쓴다 |
 
@@ -604,15 +649,17 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. PR을 열고 CI를 통과할 때까지 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다. 병합 전 리뷰와 그 지적을 고치는 것, 충돌을 푸는 것은 따로다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
 | 지시를 바꾸면 하던 이슈를 모두 멈추지 않고, 이어 갈지 그만둘지 나누는 agent가 정한다. 그만둔 PR은 서버가 닫고, 병합한 것은 되돌리지 않는다. 20번까지 바꾼다 ([#289](https://github.com/tlswltjq/spring-ade/issues/289)) | 맞는 일까지 그만두거나, 어긋난 일을 이어 갈 때 | 하는 말은 `GoalPlanPromptWriter.stops`, 횟수는 `GoalReviser` | 낮다 |
+| 작업 중에 발견한, 맡은 일과 관계없는 문제는 고치지 않고 GitHub 이슈로 등록한다. 작업 하나에서 3개까지이고, 제목이 같은 열린 이슈가 있으면 등록하지 않는다 ([#360](https://github.com/tlswltjq/spring-ade/issues/360)) | 등록된 이슈의 대부분을 그냥 닫거나, 제목만 다른 이슈가 자주 겹칠 때 | 기준은 `FindingPromptWriter`, 개수는 `FindingRecorder` | 낮다 |
 | 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
 | 외부 PR은 CI를 통과한 commit마다 한 번 리뷰한다. fork에서 보낸 것은 보지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 조금씩 자주 push해 리뷰의 비용이 많이 들거나, 공개 저장소에서 남의 기여를 받을 때 | 때는 `OutsidePullRequestReviewer.judge`, 고르는 것은 `OutsidePullRequestFinder.mayReview` | 낮다. fork는 누구나 비용을 쓰게 할 수 있어 막을 것을 먼저 정해야 한다 |
 | 외부 PR에서 사람이 정할 것은 최종 결정권자 한 사람이 정한다. 정하지 않으면 저장소의 주인이고, 한 번의 답으로 병합한다 ([#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 여럿이 승인해야 하거나, 폴더마다 정하는 사람이 다를 때 | 누구인지는 `DecisionMakers`, 언제 묻는지는 `OutsidePullRequestReviewer.judge`와 `approve` | 보통. 답할 사람을 여럿 두려면 `inquiry.decider`를 바꿔야 한다 |
-| T3과 T4는 코드가 맞아도 사람이 정하고, 목표의 PR은 등급만 적고 병합한다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327)) | 사람에게 오는 PR이 대부분 그대로 병합되거나, 목표의 PR이 뜻과 다르게 바뀌어 들어갈 때 | 가르는 선은 `MergeGrade.needsPerson`, 목표의 예외는 `MergeReviewRecorder` | 낮다 |
+| T3과 T4는 코드가 맞아도 사람이 정하고, 목표의 PR과 `ade` 라벨로 그 등급까지 승인한 이슈의 PR은 등급만 적고 병합한다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327)) | 사람에게 오는 PR이 대부분 그대로 병합되거나, 목표의 PR이 뜻과 다르게 바뀌어 들어갈 때 | 가르는 선은 `MergeGrade.needsPerson`, 예외는 `MergeReviewRecorder`와 `GradeApprovals` | 낮다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 이슈 자동 분류는 프로젝트마다 24시간에 30개까지, 이슈 하나에 추정 0.50달러까지다. 외부인의 이슈는 그 절반까지만 쓴다. 중복이거나 필요 없는 이슈로 판단해도 닫지 않는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 이슈가 많이 등록되어 분류가 밀리거나, 분류 결과를 믿을 만해 이슈까지 닫게 하고 싶을 때 | 하루 상한은 설정 `ade.triage.per-day`, 나머지는 `TriageClaimer`, `TriageLimits`, `TriageLabeler` | 작음 |
+| 사람에게 묻지 않고 시작하는 것은 쓰기 권한이 있는 사람이 등록한 T1, T2 이슈까지다. 나머지는 사람이 `ade` 라벨을 붙여야 시작한다. 시작을 기다리는 작업은 프로젝트마다 하나다 ([#358](https://github.com/tlswltjq/spring-ade/issues/358)) | 분류와 PR의 품질을 믿을 만해 큰 이슈까지 맡기고 싶을 때 | `TriageLabeler`의 `mayStartAlone`과 `AssignmentStarter` | 작음 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. push하기 전의 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
 | 디스크에 5GB보다 적게 남으면 새 작업과 분석을 시작하지 않는다. 실행하던 것은 끝까지 한다 ([#145](https://github.com/tlswltjq/spring-ade/issues/145)) | 저장소가 커서 작업 하나가 5GB보다 많이 쓸 때 | 크기는 `ade.worker.min-free-disk`. 보는 곳은 `DiskGuard`를 부르는 `TaskClaimer`와 `AnalysisClaimer` | 설정 |
@@ -703,7 +750,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 제안이 있으면 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
 | 제안 없이 질문만 낸 분석은 다음 일이 시작될 때까지 할 일이다. 화면에서 답하고 이어서 분석하거나 그만둔다 ([#243](https://github.com/tlswltjq/spring-ade/issues/243)) | 답만 적고 다시 분석하지 않으면 아무것도 이어지지 않는다 | `ProjectSql.UNDECIDED`, `AnalysisContinuer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
-| PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
+| `ade` 라벨로 맡긴 이슈가 아니면 PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
 | 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |
 
 ## 아직 모르는 것

@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.ProjectRepository
 import java.time.Clock
@@ -20,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnAppMode
 class GoalPublisher(
     private val goalRepository: GoalRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     private val projectRepository: ProjectRepository,
     private val goalIssues: GoalIssues,
     private val goalIssueWriter: GoalIssueWriter,
@@ -122,7 +124,8 @@ class GoalPublisher(
 
     private fun markOf(slot: Slot): String = if (slot.issue == null) goalIssueWriter.markOf(slot.goal) else goalIssueWriter.markOf(slot.issue)
 
-    private fun isTaken(projectId: ProjectId, number: Int): Boolean = goalRepository.findByIssue(projectId, number) != null || goalRepository.findIssue(projectId, number) != null
+    private fun isTaken(projectId: ProjectId, number: Int): Boolean =
+        goalRepository.findByIssue(projectId, number) != null || goalRepository.findIssue(projectId, number) != null || filedIssueRepository.findByNumber(projectId, number) != null
 
     // 막혔거나 보관한 프로젝트면 null이다. 권한을 되찾을 때까지 둔다.
     private fun findWritable(slot: Slot): RepositoryRef? = projectRepository.find(slot.goal.projectId)?.ref?.takeIf { projectGate.isWritable(it) }

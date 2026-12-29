@@ -7,15 +7,20 @@ import com.ade.application.GetProjectIssue
 import com.ade.application.GetProjectIssues
 import com.ade.application.GetProjectPullRequests
 import com.ade.application.GetProjectTasks
+import com.ade.application.RegisterIssue
 import com.ade.application.SubmitProjectAnalysis
 import com.ade.application.SubmitProjectTask
+import com.ade.domain.FiledIssue
+import com.ade.domain.FiledIssueStatus
 import com.ade.domain.GitHubSite
+import com.ade.domain.InvalidIssueDraftException
 import com.ade.domain.ProjectId
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Clock
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
 import org.springframework.web.bind.annotation.GetMapping
@@ -33,13 +38,45 @@ class ProjectWorkPageController(
     private val getProjectPullRequests: GetProjectPullRequests,
     private val submitProjectTask: SubmitProjectTask,
     private val submitProjectAnalysis: SubmitProjectAnalysis,
+    private val registerIssue: RegisterIssue,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
     // page는 1부터 센다. 아래도 같다. 작업과 PR의 목록은 없는 쪽이면 첫 쪽을 보여 준다.
     @GetMapping("/ui/projects/{id}/issues")
     fun issues(viewer: Viewer, @PathVariable id: String, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
-        model.addAttribute("page", ProjectIssuesPage.of(getProjectIssues.execute(viewer, ProjectId(id), maxOf(page, 1) - 1), gitHubSite, Times(clock)))
+        model.addAttribute("page", ProjectIssuesPage.of(getProjectIssues.execute(viewer, ProjectId(id), maxOf(page, 1) - 1), IssueInput(), gitHubSite, Times(clock)))
+        return "ui/project-issues"
+    }
+
+    // 등록하면 그 이슈의 화면으로 가서 바로 맡길 수 있게 한다. GitHub에 닿지 않아 아직 등록하지 못했으면 목록에서 기다리는 것을 보여 준다. key는 작업을 맡길 때와 같다.
+    @PostMapping("/ui/projects/{id}/issues")
+    fun registerIssue(viewer: Viewer, @PathVariable id: String, @RequestParam(defaultValue = "") key: String, @RequestParam(defaultValue = "") title: String, @RequestParam(defaultValue = "") body: String, response: HttpServletResponse, model: Model): String {
+        val input = IssueInput(title, body, key, unsent = true)
+        val issue: FiledIssue = try {
+            registerIssue.execute(viewer, ProjectId(id), ProjectWorkController.readKey(key), title.trim(), fromTextarea(body) ?: throw InvalidIssueDraftException())
+        } catch (e: RuntimeException) {
+            val errorCode: ErrorCode = ProjectRejection.codeOf(e)
+            response.status = errorCode.status.value()
+            val isReused: Boolean = errorCode == ErrorCode.SUBMISSION_KEY_REUSED
+            model.addAttribute("error", if (isReused) "이 화면에서 이미 다른 내용으로 등록했습니다. 목록에서 그 이슈를 확인하고, 새로 등록하려면 '등록'을 한 번 더 눌러 주세요." else ProjectRejection.messageOf(e))
+            return showRejected(viewer, id, if (isReused || errorCode == ErrorCode.SUBMISSION_KEY_REQUIRED) input.withNewKey() else input, rejected = null, model)
+        }
+        return when (issue.status) {
+            FiledIssueStatus.FILED -> "redirect:/ui/projects/{id}/issues/${issue.number}"
+            FiledIssueStatus.PENDING -> "redirect:/ui/projects/{id}/issues"
+            // 적은 것을 잃지 않게 다시 보여 준다. 고쳐서 새로 보낼 것이라 key도 새로 만든다.
+            FiledIssueStatus.DUPLICATE, FiledIssueStatus.REFUSED -> {
+                response.status = HttpStatus.CONFLICT.value()
+                model.addAttribute("error", if (issue.status == FiledIssueStatus.REFUSED) issue.reason else "제목이 같은 열린 이슈가 있어 등록하지 않았습니다. 다른 문제면 제목을 바꿔 다시 등록해 주세요.")
+                issue.duplicateOf?.let { model.addAttribute("errorLink", StepLink("#$it 보기", "/ui/projects/$id/issues/$it")) }
+                showRejected(viewer, id, input.withNewKey(), rejected = issue.id, model)
+            }
+        }
+    }
+
+    private fun showRejected(viewer: Viewer, id: String, input: IssueInput, rejected: String?, model: Model): String {
+        model.addAttribute("page", ProjectIssuesPage.of(getProjectIssues.execute(viewer, ProjectId(id), page = 0), input, gitHubSite, Times(clock), hidden = rejected))
         return "ui/project-issues"
     }
 

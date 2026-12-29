@@ -1,6 +1,10 @@
 package com.ade.storage
 
 import com.ade.domain.AdeMode
+import com.ade.domain.ApprovedText
+import com.ade.domain.AssignmentId
+import com.ade.domain.AttemptId
+import com.ade.domain.FiledIssue
 import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.Goal
 import com.ade.domain.GoalId
@@ -9,11 +13,20 @@ import com.ade.domain.GoalIssueStatus
 import com.ade.domain.GoalLimits
 import com.ade.domain.GoalStatus
 import com.ade.domain.Issue
+import com.ade.domain.IssueAssignment
+import com.ade.domain.IssueDraft
+import com.ade.domain.IssueLabel
 import com.ade.domain.IssuePublication
+import com.ade.domain.IssueSource
+import com.ade.domain.MergeGrade
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.RequestPolicy
+import com.ade.domain.TaskId
 import com.ade.domain.TaskPreparationException
+import com.ade.domain.TriageCommentWriter
+import com.ade.domain.TriageDecision
+import com.ade.domain.TriageResult
 import com.ade.domain.UserId
 import com.ade.domain.rethrowIfInterrupted
 import com.sun.net.httpserver.HttpServer
@@ -57,7 +70,16 @@ class HttpIssueReaderTest {
     // 서버가 만든 이슈. 부르는 함수의 이름마다 돌려줄 것이다.
     private var created: Map<String, Any> = emptyMap()
     private val goals: GoalRepository = mock(GoalRepository::class.java) { call -> created[call.method.name.substringBefore('-')] }
-    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies, goals, RequestPolicy(AdeMode.APP, operatorId = 7))
+
+    // 작업마다 `ade` 라벨로 승인받은 제목과 본문.
+    private val approved: MutableMap<TaskId, ApprovedText> = mutableMapOf()
+    private val assignments: IssueAssignmentRepository = mock(IssueAssignmentRepository::class.java) { call ->
+        // Mockito에는 value class의 안쪽 값이 온다.
+        approved[TaskId(call.arguments.single() as String)]?.let { IssueAssignment(AssignmentId.next(), SAMPLE, 12, Instant.EPOCH, "octo", null, it, null, null, createdAt = Instant.EPOCH) }
+    }
+    private var filed: FiledIssue? = null
+    private val filedIssues: FiledIssueRepository = mock(FiledIssueRepository::class.java) { filed }
+    private val reader = HttpIssueReader(testGitHubApi("http://127.0.0.1:${server.address.port}", token = "secret"), replies, goals, assignments, filedIssues, RequestPolicy(AdeMode.APP, operatorId = 7))
 
     @BeforeEach
     fun start() {
@@ -151,9 +173,44 @@ class HttpIssueReaderTest {
 
         created = mapOf("findByIssue" to GOAL)
         assertEquals("지시의 첫 줄 지시의 첫 줄\n둘째 줄", reader.find(project, 12)!!.let { "${it.title} ${it.body}" })
+        // 화면이나 작업에서 등록한 이슈도 같다. 근거까지 넣는다.
+        created = emptyMap()
+        filed = FiledIssue.of(ProjectId("prj_1"), IssueDraft("발견한 제목", "발견한 본문", listOf("src/A.kt:3 여기")), IssueSource.Work(TaskId("tsk_1"), AttemptId("att_1"), 7), depth = 1, Instant.EPOCH)
+        assertFalse(reader.find(SAMPLE, 12)!!.author.trusted)
+        val found: Issue = reader.find(project, 12)!!
+        assertEquals("발견한 제목 발견한 본문\n\n## 근거\n\n- src/A.kt:3 여기 true true", "${found.title} ${found.body} ${found.author.trusted} ${found.isCreatedByServer}")
+        assertEquals(listOf("운영자", "답"), found.comments.map { it.body })
         // 지운 이슈는 적어 둔 것이 있어도 없다.
         responses.remove("/repos/octo/sample/issues/12")
         assertNull(reader.find(project, 12))
+    }
+
+    @Test
+    @DisplayName("`ade` 라벨로 승인받은 작업이면 승인할 때의 제목과 본문을 쓰고, 권한이 있는 사람의 댓글만 넣는다. 다른 작업이 읽을 때는 쓰지 않는다")
+    fun readsApprovedIssue() {
+        fun respond(association: String) {
+            responses["/repos/octo/sample/issues/12"] = 200 to """{"number":12,"title":"고친 제목","body":"고친 본문","user":{"login":"someone","id":2},"author_association":"$association"}"""
+        }
+        val task = TaskId("tsk_approved")
+        approved[task] = ApprovedText("승인한 제목", "승인한 본문")
+        // 작성자의 댓글과, 이슈를 읽고 모델이 쓴 분류 결과는 승인한 뒤에 작성자가 바꿀 수 있다.
+        val own: String = comment("작성자의 말", "\"COLLABORATOR\"").replace("\"user\":null", """"user":{"login":"someone","id":2}""")
+        reply = TriageCommentWriter().classified(TriageResult(IssueLabel.BUG, MergeGrade.T1, TriageDecision.WORK, "고친 글을 읽고 쓴 이유", duplicateOf = null)).let { "표시\n$it" }
+        responses["$COMMENTS&page=1"] = 200 to "[${comment("외부인의 말", "\"NONE\"")},${comment("구성원의 말", "\"MEMBER\"")},$own,${comment(checkNotNull(reply).replace("\n", "\\n"), "\"NONE\"")}]"
+        respond("NONE")
+        listOf(null, TaskId("tsk_other")).forEach { assertFalse(reader.find(SAMPLE, 12, it)!!.author.trusted) }
+
+        // 읽기 권한만 있는 협업자의 이슈도 승인할 때의 글을 쓴다.
+        listOf("NONE", "COLLABORATOR").forEach { association ->
+            respond(association)
+            val issue: Issue = reader.find(SAMPLE, 12, task)!!
+            assertEquals("승인한 제목 승인한 본문 someone 2 true false", with(issue) { "$title $body ${author.login} ${author.id} ${author.trusted} $isCreatedByServer" })
+            val text: String = issue.trustedText()
+            assertTrue("승인한 본문" in text && "구성원의 말" in text && listOf("외부인의 말", "작성자의 말", "고친").none { it in text }, text)
+            // 목표의 지시로는 쓸 수 없다. 운영자가 등록한 이슈가 아니다.
+            assertFalse(RequestPolicy(AdeMode.APP, operatorId = 7).accepts(issue.author))
+        }
+        assertEquals("고친 제목 고친 본문", reader.find(SAMPLE, 12)!!.let { "${it.title} ${it.body}" })
     }
 
     @Test

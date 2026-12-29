@@ -13,13 +13,15 @@ class PromptWriter(
     // fix가 있으면 이슈의 일이 아니라 이미 연 PR을 고치는 일을 시킨다. 이슈는 배경으로 넣는다.
     // checkFailure가 있으면 앞의 시도가 고친 것을 이어받아 실패한 검증을 고치게 한다.
     // decisions는 병합 전 리뷰의 지적을 고칠 때만 있다. 사람이 정한 것이다(DecisionWriter).
-    fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation(), decisions: String? = null): String {
-        val issue: Issue = issueReader.find(task.repository, task.issueNumber)
+    // findings는 관계없는 문제를 이슈로 등록하게 하는 글이다(FindingPromptWriter). 등록할 수 없으면 없고, 마지막 응답에 적게 한다.
+    fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation(), decisions: String? = null, findings: String? = null): String {
+        val issue: Issue = issueReader.find(task.repository, task.issueNumber, task.id)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         }
-        val references: List<Issue> = referencedNumbers(task.repo, issue)
+        // 승인받은 외부인의 글이면 가리키는 이슈를 넣지 않는다. 승인한 뒤에 작성자가 그 이슈를 고치거나 댓글을 달 수 있다.
+        val references: List<Issue> = if (issue.author.isApproved) emptyList() else referencedNumbers(task.repo, issue)
             .mapNotNull { issueReader.find(task.repository, it) }
             // 서버가 만든 이슈의 일은 사람이 읽지 않고 병합한다. 저장소의 다른 구성원이 쓰거나 고칠 수 있는 이슈의 글은 넣지 않는다.
             .filter { if (issue.isCreatedByServer) it.isCreatedByServer else it.author.trusted }
@@ -28,7 +30,8 @@ class PromptWriter(
             appendLine(rules(task, hasNoChange = fix == null))
             appendLine(if (fix == null) WritingGuide.write("마지막 응답은 PR 본문에, 담당자에게 묻는 글은 이슈나 PR의 댓글에 들어갑니다. $REPOSITORY_FIRST") + "\n${WritingGuide.PULL_REQUEST_FORMAT}\n" else WritingGuide.write("마지막 응답은 PR의 댓글과 commit 메시지에, 담당자에게 묻는 글은 PR의 댓글에 들어갑니다. $REPOSITORY_FIRST"))
             if (fix == null) appendNoChange()
-            appendAsking(consultation)
+            appendAsking(consultation, findings != null)
+            if (findings != null) appendLine(findings)
             appendAnswers(consultation, decisions)
             // "아래의 일"은 이어서 나오는 CI 고치기나 댓글로 시킨 것, 이슈의 일이다.
             if (checkFailure != null) appendCheckFailure(checkFailure)
@@ -134,7 +137,7 @@ class PromptWriter(
         appendLine("${AgentNoChange.EXAMPLE}\n")
     }
 
-    private fun StringBuilder.appendAsking(consultation: Consultation) {
+    private fun StringBuilder.appendAsking(consultation: Consultation, filesFindings: Boolean) {
         if (consultation.remaining == 0) {
             appendLine(
                 """
@@ -156,7 +159,7 @@ class PromptWriter(
             2. 고르는 것에 따라 다음 가운데 하나가 달라진다: 사용자가 보는 동작이나 업무 규칙, 되돌리기 어려운 것(데이터를 지우거나 바꾸는 migration, 이미 밖에서 쓰는 API의 모양), 보안이나 돈이나 개인 정보. 또는 이슈의 말이 코드와 맞지 않거나 스스로 어긋나거나, 맡은 범위를 크게 넘어야만 끝낼 수 있거나, 사람만 아는 값이나 사람이 해야 하는 일이 필요하다.
 
             - 이름, 파일을 둘 곳, 구현하는 방법, 테스트를 쓰는 방식, 저장소에 이미 예가 있는 것은 묻지 않는다. 스스로 정하고 마지막 응답에 적는다. 이대로 해도 되는지 확인받으려고 묻지도 않는다.
-            - 하던 중에 이 일과 상관없는 문제를 찾았으면 묻거나 고치지 않고 마지막 응답에 적는다.
+            - 하던 중에 이 일과 상관없는 문제를 찾았으면 묻거나 고치지 않고 ${if (filesFindings) "아래의 \"이 일과 관계없는 문제를 찾았을 때\"에 있는 대로" else "마지막 응답에"} 적는다.
             - 묻기 전에 답과 상관없이 할 수 있는 것은 해 둔다. 고친 것은 남아 있고, 답이 오면 다른 agent가 이어서 한다. 기억은 이어지지 않으므로 어디까지 했고 무엇이 남았는지 마지막 응답에 적는다.
             - 물으려면 마지막 응답의 맨 끝에 아래의 모양을 한 번만 쓰고 끝낸다. 그러면 서버가 push하지 않고 사람에게 묻는다. 한 번에 하나만, 답이 나머지를 가장 많이 정하는 것부터 묻는다. 앞으로 ${consultation.remaining}번까지 물을 수 있다.
             - 묻는 글만 읽고도 고를 수 있게, 위의 "글쓰기 기준"에 맞춰 쓴다. 지금 어떤 상황이고 선택에 따라 무엇이 달라지는지 적는다. 선택지는 ${InquiryContent.MAX_OPTIONS}개까지다. 고를 것이 정해져 있지 않으면 `options`를 비운다. 묻지 않을 때는 이 모양을 쓰지 않는다.

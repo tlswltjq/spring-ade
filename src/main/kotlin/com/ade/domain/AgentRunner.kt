@@ -43,6 +43,8 @@ class AgentResult(
     // false면 agent가 일을 시작하지 않아 token을 쓰지 않은 것이 확실하다.
     val agentStarted: Boolean = true,
 ) {
+    fun withResponse(finalResponse: String?) = AgentResult(outcome, finalResponse, failureReason, sessionId, cliVersion, image, deniedTools, usage, quotas, agentStarted)
+
     companion object {
         const val SERVER_STOPPED = "실행 중에 서버가 멈췄습니다."
     }

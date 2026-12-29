@@ -87,6 +87,34 @@ class PullRequestWriterTest {
     }
 
     @Test
+    @DisplayName("이슈 전체를 맡은 라벨 작업의 PR에만 이슈를 닫는 말을 넣는다. 에이전트가 쓴 글의 것은 그대로 지운다")
+    fun closesIssue() {
+        val history: TaskHistory = history(task(), "고쳤다. Fixes #13", usage = null)
+        val closing: String = writer.body(history, closesIssue = true)
+        assertTrue(closing.startsWith("이슈 #12에 대한 PR입니다. 이 PR을 병합하면 이슈도 닫힙니다.\n\nCloses #12\n\n### 자동 검증"), closing)
+        assertTrue("고쳤다. #13" in closing, closing)
+        val open: String = writer.body(history)
+        assertTrue(open.startsWith("이슈 #12에 대한 PR입니다. 이 PR을 병합해도 이슈는 자동으로 닫히지 않습니다.\n\n### 자동 검증") && "Closes" !in open, open)
+    }
+
+    @Test
+    @DisplayName("라벨로 맡긴 작업이면 다시 요청하는 방법으로 댓글 대신 라벨을 안내한다")
+    fun guidesToLabelAgain() {
+        fun report(status: TaskStatus, isShared: Boolean = false, reason: String? = null, noChange: NoChange? = null): String =
+            writer.taskReport(task().movedTo(status, reason, null, Instant.EPOCH, noChange = noChange), "답", isShared, isAssigned = true)
+
+        val again = "이슈에 `ade` 라벨을 다시 붙여 주세요. 이미 붙어 있으면 뗐다가 다시 붙이면 됩니다. 이슈가 열려 있고 담당자가 없어야 하며, ADE의 '이슈 자동 처리'가 켜져 있어야 합니다."
+        assertEquals("작업을 취소했습니다. 다시 요청하려면 $again", report(TaskStatus.CANCELED))
+        assertTrue(report(TaskStatus.FAILED, reason = "이유").startsWith("작업을 완료하지 못했습니다. 다시 요청하려면 $again\n\n"))
+        val reports: List<String> = listOf(
+            report(TaskStatus.CANCELED, isShared = true), report(TaskStatus.FAILED, reason = RestorationSettler.UNKNOWN),
+            report(TaskStatus.NO_CHANGES, noChange = NoChange(NoChangeResult.UNCONFIRMED, "서버가 본 것")),
+        )
+        reports.forEach { assertTrue(again in it && "/ade" !in it, it) }
+        assertTrue("그 작업이 끝난 뒤" in reports.first(), reports.first())
+    }
+
+    @Test
     @DisplayName("바꿀 것이 없었으면 확인한 만큼만 말하고, 확인하지 못했으면 이어 가는 법을 적는다. 전에 끝난 것은 전처럼 답한다")
     fun reportsNoChange() {
         val response = "이미 있다\n\n${AgentNoChange.EXAMPLE}"
