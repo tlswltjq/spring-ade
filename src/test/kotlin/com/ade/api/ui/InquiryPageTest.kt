@@ -142,6 +142,16 @@ class InquiryPageTest(
     }
 
     @Test
+    @DisplayName("답하지 않고 끝난 질문도 선택지를 번호 목록으로 보여 준다")
+    fun numbersOptionsOfWithdrawn() {
+        jdbcClient.sql("update inquiry set status = 'WITHDRAWN', closed_at = asked_at where id = $id").update()
+
+        val html: String = client.get("/ui/inquiries/$id").html
+        val list: String = checkNotNull(Regex("""<ol class="choices">(.*?)</ol>""", RegexOption.DOT_MATCHES_ALL).find(html), { html }).groupValues[1]
+        assertEquals(listOf("모두 버린다", "기한까지 둔다 (추천)"), Regex("<li>([^<]*)</li>").findAll(list).map { it.groupValues[1] }.toList())
+    }
+
+    @Test
     @DisplayName("목록에서 연 작업에서 답하면 돌아갈 목록을 지킨다. 거절된 화면에서도 그 작업으로 돌아갈 수 있다")
     fun keepsListWhileAnswering() {
         val task = "/ui/tasks/tsk_1?back=%2Fui%2Ftasks%3Fstage%3DQUESTION%23tsk_1"
