@@ -1,7 +1,10 @@
 package com.ade.domain
 
 import com.ade.storage.GoalRepository
+import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.TaskRepository
+import java.time.Clock
+import java.time.Instant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -18,13 +21,15 @@ class TaskRetrier(
     private val taskRepository: TaskRepository,
     private val goalRepository: GoalRepository,
     private val goalGate: GoalGate,
+    private val issueAssignmentRepository: IssueAssignmentRepository,
+    private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
     // 접수를 기다린 뒤에는 그것이 저장한 것이 보여야 한다(TaskSubmitter와 같다).
     private val transactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 
     // 동시에 여러 번 와도 하나만 옮긴다. TaskMover가 DB의 상태를 보고 옮긴다.
-    // leavesGoal은 사람이 다시 맡겼다는 뜻이다. Goal이 끝났거나 멈췄으면 거기서 빼, 따로 맡긴 작업으로 한다. 서버가 다시 시키는 것이면 받지 않는다.
+    // leavesGoal은 사람이 다시 맡겼다는 뜻이다. `ade` 라벨로 시작한 작업이면 라벨에서 푼다. Goal이 끝났거나 멈췄으면 거기서 빼, 따로 맡긴 작업으로 한다. 서버가 다시 시키는 것이면 받지 않는다.
     fun retry(id: TaskId, leavesGoal: Boolean = false): Task {
         // 트랜잭션 밖에서 읽는다. 안에서 먼저 읽으면, 잠금을 기다린 뒤에 다시 읽어도 JPA가 기다리기 전의 것을 돌려준다.
         val repository: RepositoryRef = taskReader.read(id).repository
@@ -50,6 +55,8 @@ class TaskRetrier(
             // 사람이 다시 시켰으므로 쓴 금액을 새로 센다.
             val retried: Task = taskMover.move(task, TaskStatus.QUEUED)
             taskRepository.restartBudget(task.id)
+            // 라벨을 떼어 취소한 작업일 수 있다. 다시 시도한 것을 라벨이 없다고 또 취소하지 않는다.
+            if (leavesGoal) issueAssignmentRepository.release(task.id, Instant.now(clock))
             repository.revisionId?.let { taskRepository.pinRevision(task.id, it) }
             // 새로 맡긴 작업도 멈춰 이 작업으로 돌아왔을 수 있다. 그 작업을 기다리던 것들이 이 작업을 기다리게 한다.
             taskSequencer.follow(retried)

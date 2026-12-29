@@ -6,9 +6,7 @@ class IssueFlow(
     val policy: IssueFlowPolicy,
     // 지금 분류할 수 없는 이유. 분류할 수 있으면 null이다.
     val obstacle: IssueFlowObstacle?,
-    // 작은 이슈의 작업을 바로 시작하는 설정(AUTO)을 선택할 수 있는지.
-    val isAutoReady: Boolean,
-    // 최근에 등록한 이슈부터 MAX_RECENT개까지.
+    // 분류했거나 `ade` 라벨로 맡긴 이슈. 최근에 등록한 이슈부터 MAX_RECENT개까지.
     val recent: List<TriagedIssue>,
     // 최근 24시간에 분류를 시작한 이슈의 수와 그 상한.
     val startedLastDay: Int,
@@ -20,9 +18,13 @@ class IssueFlow(
 }
 
 class TriagedIssue(
-    val triage: IssueTriage,
+    val number: Int,
+    // 분류한 적이 없으면 null이다. 설정을 켜기 전에 등록한 이슈도 `ade` 라벨로 맡길 수 있다.
+    val triage: IssueTriage?,
     // 아직 읽지 않았으면 null이다.
     val title: String?,
+    // `ade` 라벨로 마지막에 맡긴 결과. 맡긴 적이 없으면 null이다.
+    val assignment: IssueAssignment?,
 )
 
 // 이슈를 분류할 수 없는 이유. 분류는 코드를 작성하는 에이전트의 모델과 자원으로 실행한다.

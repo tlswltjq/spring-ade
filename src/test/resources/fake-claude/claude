@@ -3,7 +3,7 @@
 # 무엇을 할지는 prompt에 "fake-claude: <이름>"으로 적는다. 없으면 success다.
 set -u
 
-allowed="" model="" session="" print=false format=""
+allowed="" tools="?" model="" session="" print=false format=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -p) print=true; shift ;;
@@ -11,12 +11,13 @@ while [ $# -gt 0 ]; do
         --model) model="$2"; shift 2 ;;
         --session-id) session="$2"; shift 2 ;;
         --allowedTools) shift; while [ $# -gt 0 ] && [[ "$1" != --* ]]; do allowed+="$1;"; shift; done ;;
-        --setting-sources|--tools|--permission-prompts|--max-budget-usd) shift 2 ;;
+        --tools) tools="$2"; shift 2 ;;
+        --setting-sources|--permission-prompts|--max-budget-usd) shift 2 ;;
         --verbose|--strict-mcp-config|--disable-slash-commands) shift ;;
         *) echo "error: unknown option '$1'" >&2; exit 1 ;;
     esac
 done
-[ "$print" = true ] && [ "$format" = stream-json ] && [ -n "$model" ] && [ -n "$session" ] && [ -n "$allowed" ] \
+[ "$print" = true ] && [ "$format" = stream-json ] && [ -n "$model" ] && [ -n "$session" ] && { [ -n "$allowed" ] || [ -z "$tools" ]; } \
     || { echo "error: missing option" >&2; exit 1; }
 
 prompt="$(cat)"
@@ -38,6 +39,13 @@ if [ -n "${FAKE_CLAUDE_SCRIPT:-}" ]; then . "$FAKE_CLAUDE_SCRIPT"; exit; fi
 
 # 글을 응답으로 낸다.
 answer() { local text="${1//\\/\\\\}"; text="${text//\"/\\\"}"; begin; result success false ",\"result\":\"${text//$'\n'/\\n}\""; }
+
+# 새 이슈의 분류면 모두 작은 버그라고 한다. 도구를 받지 않아야 한다.
+if grep -q '새로 등록된 이슈 하나를 분류합니다' <<<"$prompt"; then
+    [ -z "$tools$allowed" ] || { echo "분류하는데 도구를 받았다: $tools $allowed" >&2; exit 1; }
+    answer '{"kind": "BUG", "grade": "T1", "decision": "WORK", "duplicateOf": null, "reason": "의도와 다르게 동작한다"}'
+    exit
+fi
 
 # 병합 전 리뷰면 무엇을 고치는 이슈든 병합해도 된다고 한다. returned가 틀리게 고친 것이 PR에 있으면 고치라고 돌려보낸다. 고치는 도구를 받지 않아야 한다.
 if grep -q 'VERDICT: MERGE' <<<"$prompt"; then

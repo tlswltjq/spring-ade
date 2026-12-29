@@ -44,7 +44,7 @@ class IssueFlowPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("issue_triage", "project_issue_flow", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -122,15 +122,15 @@ class IssueFlowPageTest(
     }
 
     @Test
-    @DisplayName("작은 이슈의 작업을 바로 시작하는 설정은 준비 중이라 고를 수 없다. 보관한 프로젝트는 켤 수 없고, 모르는 값은 받지 않는다")
+    @DisplayName("작은 이슈의 작업을 바로 시작하는 설정을 고를 수 있다. 보관한 프로젝트는 켤 수 없고, 모르는 값은 받지 않는다")
     fun rejectsUnavailableModes() {
         registerAgent.execute(testAgent())
         val project: Project = projects.create(viewer)
         val page: Page = client.get(urlOf(project))
-        assertEquals(listOf("AUTO"), disabled(page))
-        assertTrue("작은 이슈는 자동 준비 중" in page.text, page.text)
-        val rejected: Page = post(urlOf(project), "mode=AUTO")
-        assertEquals("422 true", "${rejected.response.statusCode()} ${"'작은 이슈는 자동'은 아직 준비 중이라 선택할 수 없습니다." in rejected.text}")
+        assertEquals(emptyList<String>(), disabled(page))
+        choose(page, "AUTO")
+        assertEquals("AUTO", mode(client.get(urlOf(project))))
+        choose(client.get(urlOf(project)), "OFF")
         assertEquals(listOf(400, 400), listOf("mode=ALL", "").map { post(urlOf(project), it).response.statusCode() })
 
         val archived: Project = projects.create(viewer, ProjectState.ARCHIVED)
@@ -181,6 +181,38 @@ class IssueFlowPageTest(
         assertTrue("24시간 상한에 도달했습니다. 대기 중인 이슈는 여유가 생기면 이어서 분류합니다." in client.get(urlOf(project)).lines)
         (200..230).forEach { insertTriage(project, it, "WAITING", "") }
         assertEquals(50, Regex("id=\"issue-\\d+\"").findAll(client.get(urlOf(project)).html).count())
+    }
+
+    @Test
+    @DisplayName("분류한 이슈마다 `ade` 라벨로 마지막에 맡긴 결과를 보여 준다. 시작했으면 작업의 링크, 시작하지 않았으면 그 이유다")
+    fun showsAssignments() {
+        registerAgent.execute(testAgent())
+        val project: Project = projects.create(viewer, name = "octo/shop")
+        val done = "kind = 'BUG', grade = 'T1', decision = 'WORK', reason = '고칩니다.', finished_at = utc_timestamp(6)"
+        listOf(7, 8, 9).forEach { insertTriage(project, it, "DONE", done) }
+        insertAssignment(project, 7, minutesAgo = 5, taskId = "tsk_old")
+        insertAssignment(project, 7, minutesAgo = 1, taskId = "tsk_new")
+        insertAssignment(project, 8, minutesAgo = 5, taskId = "tsk_other")
+        insertAssignment(project, 8, minutesAgo = 1, refusal = "<b>octo</b>에게 쓰기 권한이 없습니다.")
+        insertAssignment(projects.create(viewer), 9, minutesAgo = 1, taskId = "tsk_elsewhere")
+        // 설정을 켜기 전에 등록해 분류하지 않은 이슈.
+        insertAssignment(project, 3, minutesAgo = 2, taskId = "tsk_first")
+
+        val page: Page = client.get(urlOf(project))
+
+        assertEquals("/ui/tasks/tsk_new", page.href("issue-7-task"))
+        assertTrue("작업을 시작하지 않았습니다. <b>octo</b>에게 쓰기 권한이 없습니다." in page.lines, page.text)
+        assertEquals("/ui/tasks/tsk_first", page.href("issue-3-task"))
+        assertTrue("분류 안 함" in page.text.substringAfter("\n#3 "), page.text)
+        assertEquals(listOf("3-task", "7-task", "8-refusal"), Regex("id=\"issue-(\\d+-(?:task|refusal))\"").findAll(page.html).map { it.groupValues[1] }.sorted().toList())
+        assertFalse("<b>octo" in page.html, page.html)
+        assertTrue("켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요." in page.text, page.text)
+    }
+
+    private fun insertAssignment(project: Project, number: Int, minutesAgo: Int, taskId: String? = null, refusal: String? = null) {
+        jdbcClient.sql(
+            "insert into issue_assignment (id, project_id, repo, issue_number, labeled_at, task_id, refusal, created_at) values (concat('asg_', replace(uuid(), '-', '')), ?, ?, ?, utc_timestamp(6) - interval $minutesAgo minute, ?, ?, utc_timestamp(6))",
+        ).params(listOf(project.id.value, project.repository.name, number, taskId, refusal)).update()
     }
 
     private fun insertTriage(project: Project, number: Int, status: String, columns: String) {

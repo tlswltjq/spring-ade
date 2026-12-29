@@ -8,6 +8,9 @@ interface IssueTracker {
     // 열린 이슈. 최근에 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
     fun findOpen(repository: RepositoryRef): List<OpenIssue>
 
+    // 그 라벨이 붙은 열린 이슈. 먼저 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
+    fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue>
+
     // 닫혔거나 없거나 PR이면 null이다.
     fun find(repository: RepositoryRef, number: Int): OpenIssue?
 
@@ -26,17 +29,23 @@ interface IssueTracker {
     // 그 라벨이 붙어 있는 열린 이슈와 PR의 번호.
     fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int>
 
-    // 그 라벨을 마지막으로 붙이거나 뗀 기록. PR도 된다. 이슈가 없거나 기록이 없거나 너무 많아 찾지 못하면 null이다.
+    // 그 라벨을 마지막으로 붙이거나 뗀 기록. PR도 된다. 이슈가 없거나 기록을 찾지 못하면 null이다.
     fun findLabelChange(repository: RepositoryRef, number: Int, label: IssueLabel): LabelChange?
 
-    // 그 라벨을 마지막으로 붙인 사람. 지금 붙어 있지 않거나 기록을 찾지 못하면 null이다.
+    // 그 라벨을 마지막으로 붙인 사람. 지워진 계정이면 이름이 ghost다. 지금 붙어 있지 않거나 기록을 찾지 못하면 null이다.
     fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler?
+
+    // 그 라벨을 뗀 적이 있는지. 사람이 뗀 라벨을 다시 붙이지 않는 데 쓴다.
+    fun wasRemoved(repository: RepositoryRef, number: Int, label: IssueLabel): Boolean
 
     // 저장소에 쓸 수 있는 사람인지(GitHub의 write, maintain, admin). 공개 저장소에는 누구나 read 권한이 있다.
     fun canWrite(repository: RepositoryRef, login: String): Boolean
 
     // 이 이슈보다 먼저 끝나야 하는 이슈(GitHub의 blocked by) 가운데 아직 열려 있는 것의 번호.
     fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int>
+
+    // 이슈의 지금 제목과 본문, 그리고 마지막으로 고친 때. 이슈가 없어졌으면 null이다.
+    fun findText(repository: RepositoryRef, number: Int): IssueText?
 
     companion object {
         const val MAX_ISSUES = 500
@@ -54,9 +63,24 @@ class OpenIssue(
     val createdAt: Instant,
     // 등록한 사람이 GitHub App이면 그 App의 id. 사람이면 null이다.
     val appId: Long? = null,
+    // 댓글이나 라벨을 포함해 이슈에 마지막으로 변화가 있었던 때.
+    val updatedAt: Instant = createdAt,
 ) {
+    // ADE가 맡을 이슈. 담당자가 있으면 `ade` 라벨이 있어도 사람이 처리한다.
+    val isForAde: Boolean get() = has(IssueLabel.ADE) && assignees.isEmpty()
+
+    // 라벨에 적힌 등급. 여러 개 붙어 있으면 가장 높은 것이다.
+    val grade: MergeGrade? get() = IssueLabel.GRADES.filterValues { has(it) }.keys.maxOrNull()
+
     fun has(label: IssueLabel): Boolean = labels.any { label.matches(it) }
 }
+
+class IssueText(
+    val title: String,
+    val body: String,
+    // 제목이나 본문을 마지막으로 고친 때. 등록한 뒤에 고치지 않았으면 null이다.
+    val editedAt: Instant?,
+)
 
 class ClosedIssue(
     val number: Int,

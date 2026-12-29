@@ -1,7 +1,9 @@
 package com.ade
 
 import com.ade.domain.ClosedIssue
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueLabel
+import com.ade.domain.IssueText
 import com.ade.domain.IssueTracker
 import com.ade.domain.Labeler
 import com.ade.domain.OpenIssue
@@ -23,11 +25,17 @@ class FakeIssueTracker : IssueTracker {
     // 지금 붙어 있는 라벨을 마지막으로 붙인 사람.
     val labelers: MutableMap<Pair<Int, IssueLabel>, Labeler> = ConcurrentHashMap()
 
+    // 라벨을 뗀 기록.
+    val removals: MutableSet<Pair<Int, IssueLabel>> = ConcurrentHashMap.newKeySet()
+
     // 저장소에 쓸 수 있는 사람의 GitHub 이름.
     val writers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // 이슈마다 먼저 끝나야 하는 열린 이슈의 번호.
     val blockers: MutableMap<Int, List<Int>> = ConcurrentHashMap()
+
+    // 이슈의 제목과 본문. 정하지 않으면 등록한 뒤에 고치지 않은 것이다.
+    val texts: MutableMap<Int, IssueText> = ConcurrentHashMap()
 
     // 호출한 순서대로 남긴 기록. 예: "addLabels octo/sample 3 [bug, tier:T1]"
     val calls: MutableList<String> = CopyOnWriteArrayList()
@@ -36,15 +44,25 @@ class FakeIssueTracker : IssueTracker {
     @Volatile
     var failure: RuntimeException? = null
 
+    // 이 저장소("owner/name")의 호출만 실패한다.
+    val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    // 이 이슈를 묻는 호출만 실패한다.
+    val brokenIssues: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
     fun clear() {
         open.clear()
         closed.clear()
         labelers.clear()
+        removals.clear()
         writers.clear()
         blockers.clear()
+        texts.clear()
         calls.clear()
         readme = null
         failure = null
+        broken.clear()
+        brokenIssues.clear()
     }
 
     fun add(issue: OpenIssue) {
@@ -57,6 +75,11 @@ class FakeIssueTracker : IssueTracker {
     override fun findOpen(repository: RepositoryRef): List<OpenIssue> {
         record("findOpen ${repository.name}")
         return open.values.sortedWith(compareByDescending<OpenIssue> { it.createdAt }.thenByDescending { it.number }).take(IssueTracker.MAX_ISSUES)
+    }
+
+    override fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue> {
+        record("findOpen ${repository.name} ${label.text}")
+        return open.values.filter { it.has(label) }.sortedWith(compareBy({ it.createdAt }, { it.number })).take(IssueTracker.MAX_ISSUES)
     }
 
     override fun find(repository: RepositoryRef, number: Int): OpenIssue? {
@@ -76,7 +99,7 @@ class FakeIssueTracker : IssueTracker {
 
     override fun addLabels(repository: RepositoryRef, number: Int, labels: Set<IssueLabel>) {
         record("addLabels ${repository.name} $number ${labels.map { it.text }}")
-        labels.forEach { attach(number, it, Labeler(SERVER, isServer = true, LABELED_AT)) }
+        labels.forEach { attach(number, it, Labeler(SERVER, isServer = true, Instant.now())) }
     }
 
     override fun removeLabel(repository: RepositoryRef, number: Int, label: IssueLabel) {
@@ -84,6 +107,7 @@ class FakeIssueTracker : IssueTracker {
         val issue: OpenIssue = open[number] ?: return
         open[number] = issue.withLabels(issue.labels.filterNot { label.matches(it) }.toSet())
         labelers -= number to label
+        if (issue.has(label)) removals += number to label
     }
 
     override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? {
@@ -91,9 +115,19 @@ class FakeIssueTracker : IssueTracker {
         return labelers[number to label]
     }
 
+    override fun wasRemoved(repository: RepositoryRef, number: Int, label: IssueLabel): Boolean {
+        record("wasRemoved ${repository.name} $number ${label.text}")
+        return number to label in removals
+    }
+
     override fun canWrite(repository: RepositoryRef, login: String): Boolean {
         record("canWrite ${repository.name} $login")
         return login in writers
+    }
+
+    override fun findText(repository: RepositoryRef, number: Int): IssueText? {
+        record("findText ${repository.name} $number")
+        return texts[number] ?: open[number]?.let { IssueText(it.title, BODY, editedAt = null) }
     }
 
     override fun findOpenBlockers(repository: RepositoryRef, number: Int): List<Int> {
@@ -104,6 +138,8 @@ class FakeIssueTracker : IssueTracker {
     private fun record(call: String) {
         calls += call
         failure?.let { throw it }
+        val words: List<String> = call.split(' ')
+        if (words[1] in broken || words.getOrNull(2)?.toIntOrNull()?.let { it in brokenIssues } == true) throw GitHubUnavailableException("끊김")
     }
 
     // GitHub처럼 이미 붙은 라벨을 다시 붙이면 붙인 사람이 바뀌지 않는다.
@@ -114,10 +150,11 @@ class FakeIssueTracker : IssueTracker {
         labelers[number to label] = labeler
     }
 
-    private fun OpenIssue.withLabels(labels: Set<String>) = OpenIssue(number, title, author, labels, assignees, createdAt, appId)
+    private fun OpenIssue.withLabels(labels: Set<String>) = OpenIssue(number, title, author, labels, assignees, createdAt, appId, updatedAt = updatedAt.plusSeconds(1))
 
     companion object {
         const val SERVER = "ade[bot]"
+        const val BODY = "이슈의 본문"
         val LABELED_AT: Instant = Instant.parse("2026-01-02T03:04:05Z")
     }
 }

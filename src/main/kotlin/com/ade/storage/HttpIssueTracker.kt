@@ -3,8 +3,10 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ClosedIssue
 import com.ade.domain.GitHubAppIdentity
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
+import com.ade.domain.IssueText
 import com.ade.domain.IssueTracker
 import com.ade.domain.LabelChange
 import com.ade.domain.Labeler
@@ -34,11 +36,15 @@ class HttpIssueTracker(
     // 저장소에 있다고 확인한 라벨. 라벨을 붙일 때마다 확인하지 않으려고 기억한다.
     private val knownLabels: MutableSet<Pair<String, IssueLabel>> = ConcurrentHashMap.newKeySet()
 
-    override fun findOpen(repository: RepositoryRef): List<OpenIssue> = call(repository) { rest ->
+    override fun findOpen(repository: RepositoryRef): List<OpenIssue> = readOpen(repository, "/issues?state=open&sort=created&direction=desc&")
+
+    override fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue> = readOpen(repository, "/issues?state=open&labels={label}&sort=created&direction=asc&", label.text)
+
+    private fun readOpen(repository: RepositoryRef, path: String, vararg variables: Any): List<OpenIssue> = call(repository) { rest ->
         val found: MutableList<IssueJson> = mutableListOf()
         var number = 1
         do {
-            val page: List<IssueJson> = rest.getPage("/issues?state=open&sort=created&direction=desc&", number, ISSUES)
+            val page: List<IssueJson> = rest.getPage(path, number, ISSUES, *variables)
             found += page
             number++
         } while (page.size == PAGE_SIZE && found.size < IssueTracker.MAX_ISSUES)
@@ -106,7 +112,7 @@ class HttpIssueTracker(
         val found: MutableSet<Int> = mutableSetOf()
         var number = 1
         do {
-            val page: List<IssueJson> = rest.getPage("/issues?labels=${label.text}&state=open&", number, ISSUES)
+            val page: List<IssueJson> = rest.getPage("/issues?state=open&labels={label}&", number, ISSUES, label.text)
             found += page.map { it.number }
             number++
         } while (page.size == PAGE_SIZE && number <= MAX_READS)
@@ -121,13 +127,15 @@ class HttpIssueTracker(
 
     override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? = call(repository) { rest ->
         val last: EventJson? = rest.findLastChange(number, label)
-        last?.actor?.takeIf { last.event == "labeled" }?.let { Labeler(it.login, isServer = isServer(it, last.app), last.createdAt) }
+        last?.takeIf { it.event == "labeled" }?.let { Labeler(it.actor?.login ?: "ghost", isServer = it.actor != null && isServer(it.actor, it.app), it.createdAt) }
     }
 
-    // 오래된 것부터 온다. 끝까지 읽지 못했으면 마지막에 누가 했는지 알 수 없다.
+    override fun wasRemoved(repository: RepositoryRef, number: Int, label: IssueLabel): Boolean = call(repository) { rest ->
+        rest.readNewestEvents(number).any { it.event == "unlabeled" && label.matches(it.label?.name.orEmpty()) }
+    }
+
     private fun RestClient.findLastChange(number: Int, label: IssueLabel): EventJson? =
-        readAll("/issues/$number/events", EVENTS)?.takeIf { it.size < MAX_READS * PAGE_SIZE }.orEmpty()
-            .lastOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
+        readNewestEvents(number).firstOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
 
     override fun canWrite(repository: RepositoryRef, login: String): Boolean = call(repository) { rest ->
         rest.get().uri("/collaborators/{login}/permission", login).exchange { _, response ->
@@ -145,6 +153,25 @@ class HttpIssueTracker(
         rest.readAll("/issues/$number/dependencies/blocked_by", BLOCKERS).orEmpty().filter { it.state == "open" }.map { it.number }
     }
 
+    // REST API는 제목이나 본문을 언제 고쳤는지 알려 주지 않는다. 본문을 고친 때와 제목을 바꾼 때를 따로 읽어 나중 것을 돌려준다.
+    override fun findText(repository: RepositoryRef, number: Int): IssueText? = callGitHub {
+        val api: RepositoryApi = gitHub.open(repository)
+        val variables: Map<String, Any> = mapOf("owner" to api.name.substringBefore('/'), "name" to api.name.substringAfter('/'), "number" to number)
+        val answer: TextJson = api.graphQl.post().contentType(MediaType.APPLICATION_JSON).body(mapOf("query" to TEXT_QUERY, "variables" to variables)).exchange { _, response ->
+            if (response.statusCode.value() != 200) throw response.failure()
+            checkNotNull(response.bodyTo(TextJson::class.java)) { "응답이 비어 있다" }
+        }
+        val issue: TextJson.IssueJson? = answer.data?.repository?.issue
+        val errors: List<TextJson.ErrorJson> = answer.errors.orEmpty()
+        when {
+            issue != null -> IssueText(issue.title, issue.body, editedAt = (issue.renames.nodes.map { it.createdAt } + listOfNotNull(issue.lastEditedAt)).maxOrNull())
+            // GraphQL은 실패해도 상태 코드가 200이다.
+            errors.any { it.type == "RATE_LIMITED" } -> throw GitHubUnavailableException(errors.first().message)
+            answer.data?.repository != null && errors.all { it.type == "NOT_FOUND" } -> null
+            else -> error("GitHub가 이슈의 내용을 돌려주지 않았다: ${errors.joinToString { it.message }.take(500)}")
+        }
+    }
+
     // ADE가 만든 이슈의 작성자는 저장소에 권한이 없는 bot으로 나온다. ADE가 만들었다고 기록해 둔 번호로 구분한다.
     private fun toOpenIssues(repository: RepositoryRef, issues: List<IssueJson>): List<OpenIssue> {
         val created: Set<Int> = repository.projectId?.let { project -> goalRepository.findCreated(project, issues.map { it.number }).keys }.orEmpty()
@@ -158,6 +185,7 @@ class HttpIssueTracker(
                 it.createdAt,
                 // 사람이 App(예: Claude)을 통해 등록한 이슈에도 App이 적혀 온다. 작성자가 bot일 때만 App이 등록한 것이다.
                 appId = if (it.user?.isBot == true) it.app?.id else null,
+                updatedAt = it.updatedAt,
             )
         }
     }
@@ -194,6 +222,21 @@ class HttpIssueTracker(
         if (response.statusCode.value() != 200) throw response.failure()
     }
 
+    // 이슈의 이벤트를 나중 것부터 MAX_READS쪽까지 읽는다. GitHub는 오래된 것부터 주므로 마지막 쪽부터 읽는다. 이벤트가 아주 많아도 마지막에 붙인 라벨을 찾는다.
+    private fun RestClient.readNewestEvents(number: Int): Sequence<EventJson> = sequence {
+        val first: EventPage = readEvents(number, 1)
+        (first.last downTo maxOf(2, first.last - MAX_READS + 1)).forEach { yieldAll(readEvents(number, it).events.asReversed()) }
+        if (first.last <= MAX_READS) yieldAll(first.events.asReversed())
+    }
+
+    private fun RestClient.readEvents(number: Int, page: Int): EventPage = get().uri("/issues/$number/events?per_page=$PAGE_SIZE&page=$page").exchange { _, response ->
+        when (response.statusCode.value()) {
+            200 -> EventPage(checkNotNull(response.bodyTo(EVENTS)) { "응답이 비어 있다" }, last = response.headers.getFirst(HttpHeaders.LINK)?.let { LAST_PAGE.find(it) }?.groupValues?.get(1)?.toInt() ?: page)
+            in MISSING -> EventPage(emptyList(), last = page)
+            else -> throw response.failure()
+        }
+    }
+
     // 이슈에 딸린 목록을 MAX_READS쪽까지 읽는다. 이슈가 없으면 null이다.
     private fun <T : Any> RestClient.readAll(path: String, type: ParameterizedTypeReference<List<T>>): List<T>? {
         val found: MutableList<T> = mutableListOf()
@@ -227,6 +270,7 @@ class HttpIssueTracker(
         val labels: List<JsonNode>,
         val assignees: List<UserJson>?,
         @param:JsonProperty("created_at") val createdAt: Instant,
+        @param:JsonProperty("updated_at") val updatedAt: Instant,
         // PR에만 있다.
         @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
         @param:JsonProperty("performed_via_github_app") val app: AppJson?,
@@ -237,6 +281,9 @@ class HttpIssueTracker(
     }
 
     private class AppJson(val id: Long)
+
+    // last는 마지막 쪽의 번호다.
+    private class EventPage(val events: List<EventJson>, val last: Int)
 
     private class EventJson(
         val event: String,
@@ -251,6 +298,20 @@ class HttpIssueTracker(
 
     private class PermissionJson(val permission: String?)
 
+    private class TextJson(val data: DataJson?, val errors: List<ErrorJson>?) {
+        class DataJson(val repository: RepositoryJson?)
+
+        class RepositoryJson(val issue: IssueJson?)
+
+        class IssueJson(val title: String, val body: String, val lastEditedAt: Instant?, val renames: RenamesJson)
+
+        class RenamesJson(val nodes: List<RenameJson>)
+
+        class RenameJson(val createdAt: Instant)
+
+        class ErrorJson(val type: String?, val message: String)
+    }
+
     private class BlockerJson(val number: Int, val state: String)
 
     companion object {
@@ -259,10 +320,26 @@ class HttpIssueTracker(
         // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.
         private const val MAX_READS = 10
 
+        // 쪽이 더 있을 때만 온다. 예: <https://api.github.com/...?per_page=100&page=3>; rel="last"
+        private val LAST_PAGE = Regex("""[?&]page=(\d+)[^>]*>; rel="last"""")
+
         // 이슈를 지웠거나 다른 저장소로 옮겼다. 붙어 있지 않은 라벨을 떼도 404다.
         private val MISSING: Set<Int> = setOf(301, 404, 410)
         private val DROPPED: Set<String> = setOf("not_planned", "duplicate")
         private val WRITERS: Set<String> = setOf("admin", "write")
+
+        private val TEXT_QUERY: String = """
+            query(${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!) {
+              repository(owner: ${'$'}owner, name: ${'$'}name) {
+                issue(number: ${'$'}number) {
+                  title
+                  body
+                  lastEditedAt
+                  renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
+                }
+              }
+            }
+        """.trimIndent()
 
         private val ISSUES = object : ParameterizedTypeReference<List<IssueJson>>() {}
         private val EVENTS = object : ParameterizedTypeReference<List<EventJson>>() {}

@@ -30,6 +30,9 @@ class HttpIssueTrackerTest {
     // "GET /issues/1"처럼 저장소의 주소를 뺀 요청마다 상태 코드와 본문. 정하지 않은 요청에는 404로 답한다.
     private val responses: MutableMap<String, Pair<Int, String>> = mutableMapOf()
     private val requests: MutableList<String> = CopyOnWriteArrayList()
+
+    // 요청마다 돌려줄 Link header.
+    private val links: MutableMap<String, String> = mutableMapOf()
     private val bodies: MutableList<String> = CopyOnWriteArrayList()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -46,6 +49,7 @@ class HttpIssueTrackerTest {
             exchange.requestBody.readAllBytes().decodeToString().takeIf { it.isNotEmpty() }?.let { bodies += it }
             val (status: Int, body: String) = responses[request] ?: (404 to """{"message":"Not Found"}""")
             exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            links[request]?.let { exchange.responseHeaders.add("Link", it) }
             exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
@@ -66,7 +70,7 @@ class HttpIssueTrackerTest {
 
         assertEquals((101..199 step 2).reversed() + listOf(7, 6), found.map { it.number })
         val issue: OpenIssue = found.single { it.number == 7 }
-        assertEquals("제목 7 octo 1 true [bug, Tier:T1] [kim] 2026-12-24T00:00:00Z", with(issue) { "$title ${author.login} ${author.id} ${author.trusted} $labels $assignees $createdAt" })
+        assertEquals("제목 7 octo 1 true [bug, Tier:T1] [kim] 2026-12-24T00:00:00Z 2026-12-25T00:00:00Z", with(issue) { "$title ${author.login} ${author.id} ${author.trusted} $labels $assignees $createdAt $updatedAt" })
         assertTrue(issue.has(IssueLabel.T1))
         assertEquals("ghost null false [] []", with(found.last()) { "${author.login} ${author.id} ${author.trusted} $labels $assignees" })
     }
@@ -78,6 +82,9 @@ class HttpIssueTrackerTest {
 
         assertEquals(500, tracker.findOpen(SAMPLE).size)
         assertEquals((1..5).map(::openPage), requests)
+
+        responses["GET /issues?state=open&labels=ade&sort=created&direction=asc&per_page=100&page=1"] = 200 to "[${issue(1)},${issue(2, extra = ""","pull_request":{"url":"x"}""")},${issue(3)}]"
+        assertEquals(listOf(1, 3), tracker.findOpen(SAMPLE, IssueLabel.ADE).map { it.number })
     }
 
     @Test
@@ -197,17 +204,19 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("라벨을 마지막으로 붙인 사람을 찾는다. 이미 뗐거나 기록이 없으면 null이다")
+    @DisplayName("라벨을 마지막으로 붙인 사람을 찾는다. 이미 뗐거나 기록이 없으면 null이고, 지워진 계정이면 ghost다")
     fun findsLabeler() {
         val person = """{"login":"octo","id":1,"type":"User"}"""
         // 앞의 100개에는 다른 이벤트와, 먼저 붙였다 뗀 기록이 있다.
         responses[eventPage(1)] = 200 to (List(98) { event("closed", person, label = null) } + event("labeled", """{"login":"kim"}""") + event("unlabeled", person)).joinToString(",", "[", "]")
         responses[eventPage(2)] = 200 to "[${event("labeled", person, label = "ADE", at = "2026-12-25T00:00:00Z")},${event("unlabeled", person, label = "bug")}]"
+        links[eventPage(1)] = lastPage(2)
         assertEquals("octo false 2026-12-25T00:00:00Z", describeLabeler())
+        links.clear()
 
         assertNull(findLabeler(event("labeled", person), event("unlabeled", person)))
         assertNull(findLabeler(event("labeled", person, label = "bug")))
-        assertNull(findLabeler(event("labeled", person), event("labeled", "null")))
+        assertEquals("ghost" to false, findLabeler(event("labeled", person), event("labeled", "null"))?.let { it.login to it.isServer })
         listOf(301, 404, 410).forEach { status ->
             responses[eventPage(1)] = status to "{}"
             assertNull(tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE))
@@ -235,15 +244,20 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("이벤트가 너무 많아 끝까지 읽지 못하면 라벨을 붙인 사람을 모르는 것으로 한다")
-    fun stopsReadingEvents() {
-        val page: String = List(100) { event("labeled", """{"login":"octo"}""") }.joinToString(",", "[", "]")
-        (1..11).forEach { responses[eventPage(it)] = 200 to page }
+    @DisplayName("이벤트가 많으면 마지막 쪽부터 읽어 나중에 붙인 라벨을 찾는다. 열 쪽을 읽어도 없으면 모르는 것으로 한다")
+    fun readsNewestEvents() {
+        val page: String = List(100) { event("closed", """{"login":"octo"}""", label = null) }.joinToString(",", "[", "]")
+        (1..30).forEach { responses[eventPage(it)] = 200 to page }
+        links[eventPage(1)] = lastPage(30)
         assertNull(tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE))
-        assertEquals(10, requests.size)
+        assertEquals(listOf(1) + (21..30).reversed(), requests.map { it.substringAfterLast("=").toInt() })
 
-        responses[eventPage(10)] = 200 to "[]"
+        responses[eventPage(30)] = 200 to "[${event("unlabeled", """{"login":"octo"}""")},${event("labeled", """{"login":"octo"}""")}]"
+        requests.clear()
         assertEquals("octo", tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE)?.login)
+        assertEquals(listOf(eventPage(1), eventPage(30)), requests.toList())
+        assertTrue(tracker.wasRemoved(SAMPLE, 3, IssueLabel.ADE))
+        assertFalse(tracker.wasRemoved(SAMPLE, 3, IssueLabel.BUG))
     }
 
     @Test
@@ -283,12 +297,15 @@ class HttpIssueTrackerTest {
             { tracker.addLabels(SAMPLE, 3, setOf(IssueLabel.ADE)) },
             { tracker.removeLabel(SAMPLE, 3, IssueLabel.ADE) },
             { tracker.findLabeler(SAMPLE, 3, IssueLabel.ADE) },
+            { tracker.wasRemoved(SAMPLE, 3, IssueLabel.ADE) },
+            { tracker.findOpen(SAMPLE, IssueLabel.ADE) },
             { tracker.canWrite(SAMPLE, "octo") },
             { tracker.findOpenBlockers(SAMPLE, 3) },
+            { tracker.findText(SAMPLE, 3) },
         )
         val paths: List<String> = listOf(
-            openPage(1), "GET /issues?state=closed&sort=updated&direction=desc&per_page=100&page=1", "GET /labels/ade", "DELETE /issues/3/labels/ade", eventPage(1), "GET /collaborators/octo/permission",
-            "GET /issues/3/dependencies/blocked_by?per_page=100&page=1",
+            openPage(1), "GET /issues?state=closed&sort=updated&direction=desc&per_page=100&page=1", "GET /labels/ade", "DELETE /issues/3/labels/ade", eventPage(1), eventPage(1), "GET /issues?state=open&labels=ade&sort=created&direction=asc&per_page=100&page=1", "GET /collaborators/octo/permission",
+            "GET /issues/3/dependencies/blocked_by?per_page=100&page=1", "POST /graphql",
         )
         paths.forEach { responses[it] = 502 to "{}" }
         calls.forEach { assertThrows(GitHubUnavailableException::class.java) { it() } }
@@ -296,6 +313,40 @@ class HttpIssueTrackerTest {
         calls.forEach { assertThrows(IllegalStateException::class.java) { it() } }
         server.stop(0)
         calls.forEach { assertThrows(GitHubUnavailableException::class.java) { it() } }
+    }
+
+    @Test
+    @DisplayName("이슈의 제목과 본문을 고친 때와 함께 읽는다. 본문을 고친 때와 제목을 바꾼 때 가운데 나중 것이고, 고치지 않았으면 없다")
+    fun findsText() {
+        fun describe(edited: String, renamed: String): String {
+            responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","body":"본문","lastEditedAt":$edited,"renames":{"nodes":[$renamed]}}}}}"""
+            return checkNotNull(tracker.findText(SAMPLE, 7)).let { "${it.title} ${it.body} ${it.editedAt}" }
+        }
+
+        assertEquals("제목 본문 null", describe("null", ""))
+        assertEquals("제목 본문 2026-12-24T01:00:00Z", describe("\"2026-12-24T01:00:00Z\"", ""))
+        assertEquals("제목 본문 2026-12-24T02:00:00Z", describe("null", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
+        assertEquals("제목 본문 2026-12-24T02:00:00Z", describe("\"2026-12-24T01:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
+        assertEquals("제목 본문 2026-12-24T03:00:00Z", describe("\"2026-12-24T03:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
+        assertTrue(bodies.all { """"variables":{"owner":"octo","name":"sample","number":7}""" in it && "RENAMED_TITLE_EVENT" in it }, bodies.toString())
+    }
+
+    @Test
+    @DisplayName("이슈가 없으면 본문도 없다. GraphQL은 실패해도 상태 코드가 200이라, 호출 한도와 권한 오류를 본문으로 구분한다")
+    fun distinguishesTextFailures() {
+        fun answer(data: String, type: String) {
+            responses["POST /graphql"] = 200 to """{"data":$data,"errors":[{"type":"$type","path":["repository"],"message":"거절한 이유"}]}"""
+        }
+
+        answer("""{"repository":{"issue":null}}""", "NOT_FOUND")
+        assertNull(tracker.findText(SAMPLE, 7))
+        answer("null", "RATE_LIMITED")
+        assertThrows(GitHubUnavailableException::class.java) { tracker.findText(SAMPLE, 7) }
+        // 저장소를 볼 수 없는 것은 이슈가 없는 것이 아니다.
+        listOf("""{"repository":null}""" to "NOT_FOUND", """{"repository":{"issue":null}}""" to "FORBIDDEN").forEach { (data, type) ->
+            answer(data, type)
+            assertTrue("거절한 이유" in assertThrows(IllegalStateException::class.java) { tracker.findText(SAMPLE, 7) }.message.orEmpty())
+        }
     }
 
     private fun trackerOf(identity: GitHubAppIdentity?): IssueTracker = HttpIssueTracker(
@@ -313,6 +364,8 @@ class HttpIssueTrackerTest {
 
     private fun openPage(page: Int): String = "GET /issues?state=open&sort=created&direction=desc&per_page=100&page=$page"
 
+    private fun lastPage(page: Int): String = """<https://api.github.com/repositories/1/issues/3/events?per_page=100&page=2>; rel="next", <https://api.github.com/repositories/1/issues/3/events?per_page=100&page=$page>; rel="last""""
+
     private fun eventPage(page: Int): String = "GET /issues/3/events?per_page=100&page=$page"
 
     private fun event(event: String, actor: String, label: String? = "ade", app: String = "null", at: String = "2026-12-24T00:00:00Z"): String =
@@ -326,7 +379,7 @@ class HttpIssueTrackerTest {
         assignees: String = "[]",
         state: String = "open",
         extra: String = "",
-    ): String = """{"number":$number,"title":"제목 $number","state":"$state","user":$user,"author_association":"$association","labels":$labels,"assignees":$assignees,"created_at":"2026-12-24T00:00:00Z"$extra}"""
+    ): String = """{"number":$number,"title":"제목 $number","state":"$state","user":$user,"author_association":"$association","labels":$labels,"assignees":$assignees,"created_at":"2026-12-24T00:00:00Z","updated_at":"2026-12-25T00:00:00Z"$extra}"""
 
     companion object {
         private const val APP_ID = 4242L

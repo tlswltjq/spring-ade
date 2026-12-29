@@ -14,7 +14,7 @@ class PromptWriter(
     // checkFailure가 있으면 앞의 시도가 고친 것을 이어받아 실패한 검증을 고치게 한다.
     // decisions는 병합 전 리뷰의 지적을 고칠 때만 있다. 사람이 정한 것이다(DecisionWriter).
     fun write(task: Task, fix: TaskFix? = null, checkFailure: CheckFailure? = null, consultation: Consultation = Consultation(), decisions: String? = null): String {
-        val issue: Issue = issueReader.find(task.repository, task.issueNumber)
+        val issue: Issue = issueReader.find(task.repository, task.issueNumber, task.id)
             ?: throw TaskPreparationException("이슈를 찾지 못했습니다. 이슈 번호와 GitHub 토큰의 권한을 확인해 주세요.")
         if (!issue.author.trusted) {
             throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")

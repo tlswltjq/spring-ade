@@ -41,10 +41,9 @@ class IssueFlowPage(
             val current: IssueFlowMode = flow.policy.mode
             val obstacle: IssueFlowNotice? = obstacleOf(flow.project, flow.obstacle)
             val choices: List<IssueFlowChoice> = IssueFlowMode.entries.map { mode ->
-                val isPreparing: Boolean = mode == IssueFlowMode.AUTO && !flow.isAutoReady
                 // 고른 채로 막으면 browser가 값을 보내지 않는다. 고른 것은 그대로 두고, 저장할 때 서버가 이유를 알려 준다.
                 val isSelected: Boolean = mode == (chosen ?: current)
-                IssueFlowChoice(mode.name, mode.label, describe(mode), isSelected, isDisabled = !isSelected && mode != IssueFlowMode.OFF && (isPreparing || obstacle != null), isPreparing)
+                IssueFlowChoice(mode.name, mode.label, describe(mode), isSelected, isDisabled = !isSelected && mode != IssueFlowMode.OFF && obstacle != null)
             }
             return IssueFlowPage(
                 head = ProjectHead.of(flow.project, ProjectSection.TRIAGE, site),
@@ -56,7 +55,7 @@ class IssueFlowPage(
                 limit = "켠 뒤에 등록된 이슈만 24시간에 ${flow.perDay}개까지 분류합니다. 분류할 때마다 에이전트 비용이 발생합니다.",
                 usage = "최근 24시간 ${flow.startedLastDay}/${flow.perDay}개",
                 waiting = if (current != IssueFlowMode.OFF && flow.startedLastDay >= flow.perDay) "24시간 상한에 도달했습니다. 대기 중인 이슈는 여유가 생기면 이어서 분류합니다." else null,
-                guide = "최근에 등록된 이슈부터 ${IssueFlow.MAX_RECENT}개까지 표시합니다. 등급은 예상되는 변경의 크기입니다: ${MergeGrade.entries.joinToString(", ") { "${it.name}(${it.label})" }}.",
+                guide = "분류했거나 'ade' 라벨로 맡긴 이슈를 최근에 등록된 것부터 ${IssueFlow.MAX_RECENT}개까지 표시합니다. 등급은 예상되는 변경의 크기입니다: ${MergeGrade.entries.joinToString(", ") { "${it.name}(${it.label})" }}.",
                 empty = if (current == IssueFlowMode.OFF) "아직 분류한 이슈가 없습니다. 위에서 '${IssueFlowMode.TRIAGE.label}'을 선택하고 저장하면 그 뒤에 등록된 이슈부터 분류합니다."
                 else "아직 분류한 이슈가 없습니다. 1분마다 새 이슈를 확인하고, 분류를 시작하면 여기에 표시합니다.",
                 rows = flow.recent.map { TriageRow.of(it, flow.project, site, times) },
@@ -65,8 +64,8 @@ class IssueFlowPage(
 
         private fun describe(mode: IssueFlowMode): String = when (mode) {
             IssueFlowMode.OFF -> "새 이슈를 확인하지 않습니다. 작업할 이슈는 직접 맡깁니다."
-            IssueFlowMode.TRIAGE -> "AI가 새 이슈의 종류, 등급, 결론을 정하고 GitHub 이슈에 라벨과 이유를 남깁니다. 작업은 시작하지 않습니다."
-            IssueFlowMode.AUTO -> "새 이슈를 분류한 뒤, 저장소에 쓰기 권한이 있는 사람이 등록한 작은 이슈(T1, T2)는 ADE가 바로 작업을 시작합니다."
+            IssueFlowMode.TRIAGE -> "AI가 새 이슈의 종류, 등급, 결론을 정하고 GitHub 이슈에 라벨과 이유를 남깁니다. 작업은 이슈에 'ade' 라벨을 붙이면 시작합니다."
+            IssueFlowMode.AUTO -> "새 이슈를 분류한 뒤, 저장소에 쓰기 권한이 있는 사람이 등록한 작은 이슈(T1, T2)는 ADE가 바로 작업을 시작합니다. 나머지 이슈는 'ade' 라벨을 붙이면 시작합니다. 켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요."
         }
 
         private fun obstacleOf(project: Project, obstacle: IssueFlowObstacle?): IssueFlowNotice? = when {
@@ -91,8 +90,6 @@ class IssueFlowChoice(
     val description: String,
     val isSelected: Boolean,
     val isDisabled: Boolean,
-    // 아직 만들지 않은 기능이라 고를 수 없다.
-    val isPreparing: Boolean,
 )
 
 class IssueFlowNotice(
@@ -100,7 +97,7 @@ class IssueFlowNotice(
     val link: StepLink,
 )
 
-// 분류한 이슈 하나.
+// 분류했거나 `ade` 라벨로 맡긴 이슈 하나.
 class TriageRow(
     val number: Int,
     val href: String,
@@ -117,19 +114,25 @@ class TriageRow(
     val needsPerson: Boolean,
     // 중복이면 먼저 등록된 이슈.
     val duplicate: IssueLink?,
+    // `ade` 라벨로 시작한 작업의 화면. 시작하지 않았으면 없다.
+    val task: String?,
+    // `ade` 라벨을 붙였지만 작업을 시작하지 않은 이유.
+    val refusal: String?,
     // 추정 비용. 아직 모르면 없다.
     val cost: String?,
     val at: Moment,
 ) {
     companion object {
-        fun of(issue: TriagedIssue, project: Project, site: GitHubSite, times: Times): TriageRow = with(issue.triage) {
+        fun of(issue: TriagedIssue, project: Project, site: GitHubSite, times: Times): TriageRow {
             // 저장소의 이름은 분류한 뒤에 바뀌었을 수 있어 지금의 이름을 쓴다.
             fun linkTo(number: Int) = IssueLink(number, site.issue(project.repository.name, number))
-            val result: TriageResult? = result
-            TriageRow(
-                issueNumber, linkTo(issueNumber).href, issue.title, Badge(status.label, status.tone), noteOf(this, times),
+            val triage: IssueTriage? = issue.triage
+            val result: TriageResult? = triage?.result
+            return TriageRow(
+                issue.number, linkTo(issue.number).href, issue.title, triage?.let { Badge(it.status.label, it.status.tone) } ?: Badge("분류 안 함", "plain"), triage?.let { noteOf(it, times) },
                 result?.kind?.name(), result?.grade?.name, result?.decision?.label, result?.decision?.needsPerson ?: false, result?.duplicateOf?.let { linkTo(it) },
-                estimatedCostUsd?.let { usd(it) }, times.moment(finishedAt ?: startedAt ?: createdAt),
+                issue.assignment?.taskId?.let { "/ui/tasks/${it.value}" }, issue.assignment?.refusal,
+                triage?.estimatedCostUsd?.let { usd(it) }, times.moment(checkNotNull(triage?.let { it.finishedAt ?: it.startedAt ?: it.createdAt } ?: issue.assignment?.createdAt)),
             )
         }
 

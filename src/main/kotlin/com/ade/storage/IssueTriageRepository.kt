@@ -35,6 +35,10 @@ class IssueTriageRepository(
         if (numbers.isEmpty()) emptySet()
         else jdbcClient.sql("select issue_number from issue_triage where project_id = :project and issue_number in (:numbers)").param("project", projectId.value).param("numbers", numbers).query { row, _ -> row.getInt(1) }.set()
 
+    // 분류를 마치고 라벨까지 붙였거나, 분류하지 않기로 했는지.
+    fun isSettled(projectId: ProjectId, number: Int): Boolean =
+        jdbcClient.sql("select exists (select 1 from issue_triage where project_id = ? and issue_number = ? and (labeled_at is not null or status = 'SKIPPED'))").params(projectId.value, number).query(Boolean::class.java).single()
+
     // 이미 접수했으면 그대로 둔다.
     fun appendIfAbsent(projectId: ProjectId, repository: String, issue: OpenIssue, now: Instant) {
         jdbcClient.sql(

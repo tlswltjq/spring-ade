@@ -91,7 +91,7 @@ class IssueRow(
             // 작업이 많아도 마지막 분석은 보인다.
             val works: List<IssueWorkLink> = work.tasks.take(MAX_WORKS - latest.size).map { IssueWorkLink.of(it) } + latest.map { IssueWorkLink.of(it) }
             IssueRow(
-                number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "목표의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다.".takeUnless { isAssignable },
+                number, title, "$base/$number", author.login, times.moment(updatedAt), if (isGoal) "목표의 이슈입니다. 나눈 이슈에 맡깁니다." else "저장소에 권한이 없는 사람이 쓴 이슈라 여기서는 맡길 수 없습니다. 내용을 확인하고 GitHub에서 'ade' 라벨을 붙이면 맡길 수 있습니다.".takeUnless { isAssignable },
                 works, IssueAnalyses.of(work.analyses, "$base/$number"), more = work.tasks.size - (works.size - latest.size),
                 key = if (isReady && isAssignable && work.tasks.isEmpty() && work.overlaps.isEmpty()) WorkInput().key else null,
             )
@@ -203,7 +203,7 @@ class ProjectIssuePage(
                 readiness.obstacle != null -> messageOf(readiness.obstacle, found.project.state, work)
                 issue == null && found.failure == null -> "이 번호의 이슈가 없거나, 이슈가 아니라 PR입니다."
                 issue != null && issue.isGoal -> "ADE가 여러 이슈로 나누어 하는 목표의 이슈라 따로 맡길 수 없습니다. 나눈 이슈에 맡깁니다."
-                issue != null && !issue.author.trusted -> "저장소에 권한이 없는 사람이 쓴 이슈라 맡을 수 없습니다. 소유자, 조직 구성원, 협업자가 쓴 이슈만 맡습니다."
+                issue != null && !issue.author.trusted -> "저장소에 권한이 없는 사람이 쓴 이슈라 여기서는 맡길 수 없습니다. 이슈 자동 처리를 켜고, 내용을 확인한 뒤 GitHub에서 'ade' 라벨을 붙이면 맡길 수 있습니다."
                 // 닿지 않는 것뿐이면 맡겨도 된다. 실행할 때 GitHub를 기다린다.
                 found.failure != null && !found.failure.isTemporary -> "이슈를 읽을 수 없어 맡길 수 없습니다."
                 else -> null
