@@ -30,6 +30,7 @@ import tools.jackson.databind.JsonNode
 class HttpIssueTracker(
     private val gitHub: GitHubApi,
     private val goalRepository: GoalRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     // ade.mode=app에만 있다.
     private val identity: ObjectProvider<GitHubAppIdentity>,
 ) : IssueTracker {
@@ -185,7 +186,8 @@ class HttpIssueTracker(
 
     // ADE가 만든 이슈의 작성자는 저장소에 권한이 없는 bot으로 나온다. ADE가 만들었다고 기록해 둔 번호로 구분한다.
     private fun toOpenIssues(repository: RepositoryRef, issues: List<IssueJson>): List<OpenIssue> {
-        val created: Set<Int> = repository.projectId?.let { project -> goalRepository.findCreated(project, issues.map { it.number }).keys }.orEmpty()
+        val numbers: List<Int> = issues.map { it.number }
+        val created: Set<Int> = repository.projectId?.let { project -> goalRepository.findCreated(project, numbers).keys + filedIssueRepository.findNumbers(project, numbers) }.orEmpty()
         return issues.map {
             OpenIssue(
                 it.number,

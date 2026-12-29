@@ -131,12 +131,12 @@ abstract class OutsidePullRequestAppTest {
 
     @AfterEach
     fun forget() {
-        listOf("auto_merge", "inquiry").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("auto_merge", "inquiry", "filed_issue").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
     fun clean() {
-        listOf("auto_merge", "inquiry", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
+        listOf("auto_merge", "inquiry", "filed_issue", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
         agentRunner.reset()

@@ -111,6 +111,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 기다리는 수와 자원의 상태를 지표로 내보내기 | 15초마다 |
 | GitHub App의 설치와 저장소를 GitHub에 맞추기(`InstallationSynchronizer`). `ade.mode=app`에만, `InstallationScheduler`에 있다 | 켤 때와 5분마다 |
 | 받아 둔 webhook 처리(`DeliveryHandler`). 위와 같다 | 3초마다 |
+| 화면에서 적었거나 작업 중에 발견한 문제를 GitHub 이슈로 등록(`IssueFiler`). `ade.mode=app`에만, `IssueFilingScheduler`에 있다 | 1분마다 |
 | 프로젝트의 설정 확인(`RunNextVerification`). `ade.mode=app`에서만 돈다 | 끝나고 1초 뒤. 작업과 따로 하나만 돈다 |
 
 ### 이슈에 댓글로 맡길 때
@@ -420,6 +421,35 @@ flowchart TD
 - **끝났다는 답은 본 코드 뒤에 병합한 것이 없을 때만 받는다.** 나누는 사이에 병합한 것이 있으면 바퀴를 닫고 다시 본다.
 - **`DONE`으로 끝내는 것은 `GoalFinisher`만 한다.** 끝내는 트랜잭션에서 결과의 댓글(`reply`)도 적으므로 둘 가운데 하나만 남지 않고, 이미 끝난 Goal은 다시 끝낼 수 없어 두 번 알리지 않는다. 질문과 달리 답을 기다리는 일이 없어, 다른 댓글처럼 하루 동안 달지 못하면 그만둔다.
 
+## 이슈 등록하기
+
+ADE가 GitHub에 등록하는 이슈는 셋이다. 목표를 나눈 이슈는 앞 절의 `goal_issue`이고, 사람이 화면에서 적은 것과 에이전트가 작업 중에 발견한 것은 `filed_issue`(`FiledIssue`)다. `ade.mode=app`에만 있다([#360](https://github.com/tlswltjq/spring-ade/issues/360)).
+
+```mermaid
+flowchart LR
+    screen[프로젝트의 이슈 화면] -->|IssueRegistrar| row[(filed_issue)]
+    agent[작업과 리뷰의 응답] -->|FindingRecorder| row
+    row -->|IssueFiler| same{같은 이슈가 있나}
+    same -->|예| dup([등록하지 않는다])
+    same -->|아니오| issue([GitHub 이슈])
+```
+
+| 하는 일 | 곳 |
+| --- | --- |
+| 에이전트에게 적는 방법과 이미 있는 이슈의 제목을 알려 준다 | `FindingPromptWriter`. 작업, 고치기, 병합 전 리뷰의 프롬프트에 들어간다 |
+| 응답에서 정한 모양(`ade-finding`)을 읽는다 | `AgentFinding`. 모양을 찾는 것은 `AgentNoChange`와 같은 `AgentBlocks` |
+| 등록할 것으로 적고 응답에서 뺀다. 작업 하나에서 3개까지다 | `FindingRecorder` |
+| 보이지 않는 글자와 비밀 값을 빼고, 이슈의 제목과 본문을 쓴다 | `FiledIssueWriter` |
+| 같은 이슈가 있는지 보고 GitHub에 만든다 | `IssueFiler`, `HttpGoalIssues` |
+| 이슈의 출처와 단계를 읽는다 | `FiledIssues.find` |
+
+- **시도를 저장하는 트랜잭션에서 함께 적는다.** 도중에 서버가 멈춰도 발견한 문제를 잃거나 두 번 적지 않는다. 응답에서 바로 빼므로 PR의 본문과 댓글, 리뷰의 판정을 읽는 코드는 이 모양을 몰라도 된다.
+- **만들기 전에 적는 것은 목표의 이슈와 같다.** `issue_requested_at`만 있고 번호가 없으면 5분을 기다려 본문의 표시로 찾고, 없을 때만 다시 만든다. 백업에서 되살렸으면 아직 만들지 않은 것도 모두 이렇게 찾는다(`doubtAll`).
+- **같은 이슈인지는 제목으로만 본다.** 띄어쓰기, 대소문자와 뜻이 없는 문장 부호를 빼고 견준다(`IssueDraft.titleKey`). 비슷한 제목까지 같다고 보면 다른 문제를 버릴 수 있다. 말만 다른 것은 프롬프트에 넣은 이슈 목록을 보고 에이전트가 적지 않게 한다. 한 작업의 다른 시도가 같은 줄을 근거로 든 것도 같은 문제로 보되, 제목이 다르면 응답에 제목을 남긴다.
+- **에이전트가 발견한 것은 ADE가 등록했다가 사람이 하지 않기로 하고 닫은 이슈(not planned)와도 견준다.** 닫은 것을 되풀이해 등록하지 않는다. 사람이 쓰고 닫은 이슈까지 찾지는 않는다. 끝내고 닫은 이슈와 제목이 같으면 다시 생긴 문제로 보고 등록한다.
+- **단계는 이슈가 이슈를 낳는 일을 끊으려고 적는다.** 화면에서 등록하면 0, 사람이 쓴 이슈의 작업에서 발견하면 1, ADE가 만든 이슈, 외부 PR, 승인받은 외부인의 이슈에서 발견하면 그보다 하나 크다. 2부터는 사람이 정해야 시작한다(`FiledIssue.mayStartAlone`).
+- **등록한 이슈의 글은 DB의 것을 쓴다.** 목표의 이슈처럼 `HttpIssueReader`가 GitHub의 본문 대신 적어 둔 글을 에이전트에게 넘긴다. 저장소의 다른 구성원이 고친 본문은 따르지 않는다.
+
 ## 이슈 분석
 
 `RunNextAnalysis`가 부른다. agent container를 쓰지 않고 서버 안에서 모델을 부른다.
@@ -437,7 +467,7 @@ flowchart TD
 
 이슈 자동 처리를 켠 프로젝트(`project_issue_flow`)에서 새 이슈를 모델로 분류하고, 결과를 라벨과 댓글로 남긴다. 분류 한 건은 `issue_triage`의 행 하나이고, 작업(`task`)과는 별개다.
 
-1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다.
+1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다. 화면이나 작업에서 등록한 이슈(`filed_issue`)는 넣는다. ADE가 GitHub에 만들고 있어 아직 번호를 모르는 이슈가 있으면, 번호를 알 때까지 ADE의 이름으로 등록된 것은 넣지 않는다.
 2. `TriageClaimer`가 하나를 골라 `RUNNING`으로 바꾸고 자원을 예약한다. 저장소에 권한이 있는 사람의 이슈가 먼저다. 구독의 동시 실행 수는 차지하지 않지만 사용 한도와 예산은 지킨다(`ResourceReserver.reserveAside`).
 3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
 4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
@@ -454,7 +484,7 @@ flowchart TD
 2. `AdeLabelReader`가 라벨을 누가 언제 붙였는지 이슈의 이벤트에서 읽고, 사람이면 쓰기 권한을 확인한다. 이슈의 `updated_at`이 그대로면 앞에서 읽은 것을 쓴다. 설정을 켜기 전에 붙인 라벨은 보지 않는다.
 3. `AssignmentStarter`가 나머지 조건(분류 중, 먼저 끝나야 할 이슈, 겹치는 작업과 PR)을 확인하고 `TaskSubmitter`로 접수한다. 작업, `issue_assignment`의 행, 시작 댓글을 한 트랜잭션에 저장한다.
 4. 작성자에게 쓰기 권한이 없으면 라벨을 붙인 뒤에 수정했는지 확인하고, 그때의 제목과 본문을 작업과 함께 저장한다. 그 뒤로 `HttpIssueReader`는 그 작업에 GitHub의 글 대신 저장한 글을 돌려주고, `IssueTitles`는 커밋과 PR에 저장한 제목을 쓴다. 본문은 GitHub가 화면에 보이는 글만 뽑은 `bodyText`이다. 원문에서 숨은 글을 직접 찾아 빼면 GitHub와 다르게 해석하는 곳마다 빠져나간다. 작성자의 댓글, 분류 결과 댓글, 본문이 가리키는 이슈는 승인한 뒤에 작성자가 바꿀 수 있어 넣지 않는다. REST API는 본문을 언제 고쳤는지 알려 주지 않아 이것만 GraphQL로 읽는다.
-5. `TriageLabeler`는 설정이 `AUTO`이면 분류가 끝난 작은 이슈에 `ade` 라벨을 붙인다. 작업은 위와 같은 길로 시작한다. 이미 맡긴 작업이 있거나 라벨을 뗀 기록이 있으면 붙이지 않는다.
+5. `TriageLabeler`는 설정이 `AUTO`이면 분류가 끝난 작은 이슈에 `ade` 라벨을 붙인다. 작업은 위와 같은 길로 시작한다. 이미 맡긴 작업이 있거나 라벨을 뗀 기록이 있으면 붙이지 않는다. ADE가 등록한 이슈도 분류해서 시작하되, 두 단계 이상 떨어진 것(`FiledIssue.mayStartAlone`)은 사람이 붙인다.
 6. 사람이 화면에서 다시 시도한 작업은 라벨에서 푼다(`released_at`). 그 뒤로는 라벨을 떼도 취소하지 않고, 라벨로 승인한 등급도 쓰지 않는다.
 
 `GradeApprovals`는 라벨을 붙인 사람이 본 등급까지를 승인한 것으로 보고, 병합 전 리뷰의 등급이 그 이하이면 사람에게 다시 묻지 않게 한다.
@@ -611,6 +641,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동 병합의 규칙 | 저장소의 것은 화면. 처음에 채워 둘 값은 `AutoMergePolicy.DEFAULT`, 뺄 수 없는 것은 `AutoMergeRules`, 리뷰에 하는 말은 `MergeReviewPromptWriter` | `AutoMergeRulesTest`, `AutoMergeTest`. 병합하는 조건을 줄이면 사람이 읽지 않은 코드가 늘어난다 |
 | 이슈 자동 처리의 설정과 화면 | 설정을 저장하는 조건은 `IssueFlowWriter`, 켤 수 없는 이유와 화면에 필요한 값은 `IssueFlowReader`, 문구는 `IssueFlowPage`와 `templates/ui/project-triage.html`. 저장은 `IssueFlowRepository`(설정), `IssueTriageRepository`(이슈마다의 분류), `IssueAssignmentRepository`(라벨로 맡긴 이슈) | `IssueFlowPageTest`, `ProjectApiTest`. 24시간에 분류하는 이슈의 수는 `ade.triage.per-day`(`TriageLimits`)다. 분류한 이유는 외부인의 이슈를 읽고 모델이 쓴 글이라 `th:text`로만 보여 준다 |
 | 프로젝트의 화면 | `api/ui`의 `Project`로 시작하는 class, `templates/ui/project*.html` | 다음에 할 일의 문구는 `ProjectOverviewPage`, 작업이나 분석을 맡길 수 있는지는 `WorkReadinessReader`가 판단하고 그 이유와 갈 곳은 `ProjectHead.kt`의 `messageOf`와 `linkOf`를 모든 화면이 함께 쓴다. 거절된 이유를 화면의 말로 바꾸는 것은 `ProjectRejection`이다. 작업과 분석의 표는 `tasks.html`, `analyses.html`의 것을 함께 쓴다 |
+| 작업 중에 발견한 문제를 적는 기준과 개수 | `FindingPromptWriter`, 개수는 `FindingRecorder.MAX_PER_TASK` | `FindingTest`. 같은 이슈를 가리는 기준은 `IssueDraft.keyOf`와 `IssueFiler.compare`(`IssueFilerTest`) |
 | 지시를 나누는 방법, 물어볼 때 | `GoalPlanPromptWriter`, `GoalStepChooser`. 상한의 기본값은 `AdeProperties.Goal` | `AdvanceGoalsTest`, `GoalPlanReaderTest`, `GoalEndToEndTest`. 답의 모양을 바꾸면 `GoalPlanReader`도 고친다. 새로 묻는 까닭은 `GoalObstacle`에 더하고, 계속하라는 답을 받았을 때 막던 것을 치우는 일을 `GoalAdvancer.carryOn`에 넣는다. 빠뜨리면 같은 것을 다시 묻는다 |
 | 새 API | `api`의 controller와 `application`의 class 하나 | 새 예외는 `ErrorCode`에 더하고 `ErrorCode.of`에 이어 준다. 잊으면 500이 된다. 화면도 여기의 문구를 쓴다 |
 
@@ -631,6 +662,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | PR을 열기 전의 검증이 실패하면 2번까지 스스로 이어서 고친다. CI 실패를 고친 횟수와 따로 센다. PR을 열고 CI를 통과할 때까지 agent를 가장 많으면 다섯 번(처음, 검증 두 번, CI 두 번) 실행한다. 병합 전 리뷰와 그 지적을 고치는 것, 충돌을 푸는 것은 따로다 ([#167](https://github.com/tlswltjq/spring-ade/issues/167)) | token을 많이 쓰거나, 두 번으로 모자랄 때 | 횟수는 `ade.worker.max-fixes`. CI와 다른 횟수로 하려면 `FixPolicy`에 값을 더한다. 세는 곳은 `FailedCheckRecorder` | 낮다 |
 | 지시 하나는 다섯 바퀴, 이슈 20개, 추정 30달러까지다. 닿으면 묻고, 더 하라면 같은 만큼 는다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 자주 묻거나, 묻기 전에 너무 많이 쓸 때 | `ade.goal`의 `max-rounds`, `max-issues`, `budget-usd` | 없다 |
 | 지시를 바꾸면 하던 이슈를 모두 멈추지 않고, 이어 갈지 그만둘지 나누는 agent가 정한다. 그만둔 PR은 서버가 닫고, 병합한 것은 되돌리지 않는다. 20번까지 바꾼다 ([#289](https://github.com/tlswltjq/spring-ade/issues/289)) | 맞는 일까지 그만두거나, 어긋난 일을 이어 갈 때 | 하는 말은 `GoalPlanPromptWriter.stops`, 횟수는 `GoalReviser` | 낮다 |
+| 작업 중에 발견한, 맡은 일과 관계없는 문제는 고치지 않고 GitHub 이슈로 등록한다. 작업 하나에서 3개까지이고, 제목이 같은 열린 이슈가 있으면 등록하지 않는다 ([#360](https://github.com/tlswltjq/spring-ade/issues/360)) | 등록된 이슈의 대부분을 그냥 닫거나, 제목만 다른 이슈가 자주 겹칠 때 | 기준은 `FindingPromptWriter`, 개수는 `FindingRecorder` | 낮다 |
 | 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
 | 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |

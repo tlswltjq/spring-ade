@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
@@ -22,6 +23,7 @@ class IssueCollector(
     private val issueFlowRepository: IssueFlowRepository,
     private val issueTriageRepository: IssueTriageRepository,
     private val goalRepository: GoalRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     private val issueTracker: IssueTracker,
     private val issueTitles: IssueTitles,
     private val projectGate: ProjectGate,
@@ -58,9 +60,9 @@ class IssueCollector(
             val unplanned: List<OpenIssue> = opened.filter { it.number !in planned && isNew(it, since) }
             // 분류하기 전이나 답을 기다리는 사이에 닫혔다가 다시 열렸다.
             issueTriageRepository.reviveClosed(projectId, unplanned.filter { it.number in known }.map { it.number }, startedBefore = now.minus(REVIVE_OUTSIDE_AFTER))
-            // 목표가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 ADE가 등록한 것은 접수하지 않는다. 멈춘 목표의 이슈도 GoalCleaner가 찾을 때까지 기다린다.
-            val isGoalPublishing: Boolean = goalRepository.isPublishing(projectId, endedSince = now.minus(GoalCleaner.GIVE_UP_AFTER))
-            val due: List<OpenIssue> = unplanned.filter { it.number !in known && !(isGoalPublishing && isServer(it)) }
+            // ADE가 만들고 있는 이슈는 번호를 저장하기 전에 목록에 먼저 보일 수 있다. 번호를 알 때까지 ADE가 등록한 것은 접수하지 않는다. 멈춘 목표의 이슈도 GoalCleaner가 찾을 때까지 기다린다.
+            val isPublishing: Boolean = goalRepository.isPublishing(projectId, endedSince = now.minus(GoalCleaner.GIVE_UP_AFTER)) || filedIssueRepository.isPublishing(projectId)
+            val due: List<OpenIssue> = unplanned.filter { it.number !in known && !(isPublishing && isServer(it)) }
             // 먼저 등록한 것부터 접수한다.
             due.sortedBy { it.number }.forEach { issueTriageRepository.appendIfAbsent(projectId, repository.name, it, now) }
             due.map { it.number }

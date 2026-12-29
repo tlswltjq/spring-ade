@@ -21,6 +21,7 @@ class TriageLabeler(
     private val issueFlowRepository: IssueFlowRepository,
     private val taskRepository: TaskRepository,
     private val workOverlaps: WorkOverlaps,
+    private val filedIssues: FiledIssues,
     private val issueTracker: IssueTracker,
     private val projectGate: ProjectGate,
     private val transactionTemplate: TransactionTemplate,
@@ -63,11 +64,13 @@ class TriageLabeler(
         if (mayStartAlone(triage, issue)) add(IssueLabel.ADE)
     }
 
-    // 사람에게 묻지 않고 작업을 시작해도 되는 이슈. 저장소에 쓸 수 있는 사람이 등록한 작은 이슈(T1, T2)만이다.
+    // 사람에게 묻지 않고 작업을 시작해도 되는 이슈. 저장소에 쓸 수 있는 사람이나 ADE가 등록한 작은 이슈(T1, T2)만이다.
     private fun mayStartAlone(triage: IssueTriage, issue: OpenIssue): Boolean {
         val result: TriageResult = triage.result?.takeIf { it.decision == TriageDecision.WORK } ?: return false
         if ((issue.grade ?: result.grade).needsPerson || issue.assignees.isNotEmpty() || !issue.author.trusted) return false
         if (issueFlowRepository.findPolicy(checkNotNull(triage.repository.projectId)).mode != IssueFlowMode.AUTO) return false
+        // ADE가 만든 이슈의 작업에서 또 발견한 것은 사람이 정한다.
+        if (filedIssues.find(triage.repository, issue.number)?.mayStartAlone == false) return false
         // 분류하는 사이에 사람이 이미 맡겼거나 `ade` 라벨을 붙였다가 뗐으면 사람이 정한 대로 둔다.
         if (issue.has(IssueLabel.ADE) || taskRepository.findAll(triage.repository, issue.number).isNotEmpty() || workOverlaps.findOpen(triage.repository, issue.number).isNotEmpty()) return false
         if (issueTracker.wasRemoved(triage.repository, issue.number, IssueLabel.ADE)) return false

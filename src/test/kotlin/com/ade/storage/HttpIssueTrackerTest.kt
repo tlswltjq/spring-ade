@@ -38,7 +38,9 @@ class HttpIssueTrackerTest {
 
     // ADE가 만든 이슈의 번호. 프로젝트의 저장소에서만 조회한다.
     private var created: Map<Int, Boolean> = emptyMap()
+    private var filed: Set<Int> = emptySet()
     private val goals: GoalRepository = mock(GoalRepository::class.java) { created }
+    private val filedIssues: FiledIssueRepository = mock(FiledIssueRepository::class.java) { filed }
     private val tracker: IssueTracker = trackerOf(GitHubAppIdentity(APP_ID, mock(PrivateKey::class.java), slug = "ade"))
 
     @BeforeEach
@@ -90,7 +92,8 @@ class HttpIssueTrackerTest {
     @Test
     @DisplayName("ADE가 만든 이슈는 신뢰한다. 사람이 App을 통해 등록한 이슈는 App이 등록한 것으로 보지 않는다")
     fun tellsAuthors() {
-        created = mapOf(1 to true, 2 to false)
+        created = mapOf(1 to true)
+        filed = setOf(2)
         val app = ""","performed_via_github_app":{"id":$APP_ID,"slug":"ade"}"""
         val bot = """{"login":"ade[bot]","id":9,"type":"Bot"}"""
         responses[openPage(1)] = 200 to "[${listOf(1, 2, 3).joinToString(",") { issue(it, user = bot, association = "NONE", extra = app) }},${issue(4, extra = app)},${issue(5)}]"
@@ -141,6 +144,7 @@ class HttpIssueTrackerTest {
         responses["GET /issues/2"] = 200 to issue(2, state = "closed", labels = """["bug"]""")
         responses["GET /issues/3"] = 200 to issue(3, extra = ""","pull_request":{"url":"x"}""")
         responses["GET /issues/4"] = 410 to "{}"
+        responses["GET"] = 200 to "{}"
 
         assertEquals(listOf(setOf("bug"), null, emptySet(), null, null), (1..5).map { tracker.findLabels(SAMPLE, it) })
     }
@@ -418,6 +422,7 @@ class HttpIssueTrackerTest {
     private fun trackerOf(identity: GitHubAppIdentity?): IssueTracker = HttpIssueTracker(
         testGitHubApi("http://127.0.0.1:${server.address.port}"),
         goals,
+        filedIssues,
         StaticListableBeanFactory(if (identity == null) emptyMap() else mapOf("identity" to identity)).getBeanProvider(GitHubAppIdentity::class.java),
     )
 

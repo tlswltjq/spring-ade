@@ -4,6 +4,7 @@ import com.ade.MySqlTestConfiguration
 import com.ade.TestGoals
 import com.ade.TestProjects
 import com.ade.storage.FakeGitHub
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GitHubApi
 import com.ade.storage.GoalRepository
 import com.ade.storage.HttpGoalIssues
@@ -42,6 +43,7 @@ class GoalPublisherTest(
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val testGoals: TestGoals,
     @param:Autowired private val goalRepository: GoalRepository,
+    @param:Autowired private val filedIssueRepository: FiledIssueRepository,
     @param:Autowired private val projectRepository: ProjectRepository,
     @param:Autowired private val projectGate: ProjectGate,
     @param:Autowired private val goalIssueWriter: GoalIssueWriter,
@@ -71,7 +73,7 @@ class GoalPublisherTest(
         override fun getZone(): ZoneOffset = ZoneOffset.UTC
         override fun withZone(zone: ZoneId): Clock = this
     }
-    private val publisher = GoalPublisher(goalRepository, projectRepository, goalIssues, goalIssueWriter, projectGate, clock, transactionManager)
+    private val publisher = GoalPublisher(goalRepository, filedIssueRepository, projectRepository, goalIssues, goalIssueWriter, projectGate, clock, transactionManager)
 
     @BeforeEach
     fun start() {

@@ -13,8 +13,8 @@ class MergeReviewPromptWriter(
     private val pullRequestRepository: PullRequestRepository,
     private val pullRequestStoryWriter: PullRequestStoryWriter,
 ) {
-    // decisions는 사람이 정한 것이다(DecisionWriter).
-    fun write(task: Task, reviewer: AgentProfile, decisions: String?): String {
+    // decisions는 사람이 정한 것이다(DecisionWriter). findings는 PR과 관계없는 문제를 이슈로 등록하게 하는 글이다(FindingPromptWriter). 등록할 수 없으면 없다.
+    fun write(task: Task, reviewer: AgentProfile, decisions: String?, findings: String? = null): String {
         val issue: Issue = issueReader.find(task.repository, task.issueNumber, task.id) ?: throw TaskPreparationException("이슈를 찾지 못했습니다.")
         if (!issue.author.trusted) throw TaskPreparationException("이슈를 쓴 사람이 저장소의 소유자, 조직 구성원, 협업자가 아닙니다.")
         val purpose: String = buildString {
@@ -25,14 +25,14 @@ class MergeReviewPromptWriter(
             appendLine(issue.trustedText())
         }
         val number: Int = checkNotNull(pullRequestRepository.find(task.id)).number
-        return write(task, number, reviewer, OWN, purpose, pullRequests.findFiles(task.repository, number))
+        return write(task, number, reviewer, OWN, findings, purpose, pullRequests.findFiles(task.repository, number))
     }
 
     // 밖에서 연 PR(TaskKind.REVIEW). 맡은 이슈가 없어, 올린 쪽이 적은 것을 보고 무엇을 하려는 PR인지 알게 한다. decisions는 최종 결정권자가 글로 답한 것이다(DecisionWriter).
     // headCommit은 리뷰할 commit이다. PR의 commit이 그사이 바뀌었을 수 있어 그 commit에서 바뀐 것을 읽는다.
-    fun writeOutside(task: Task, headCommit: String, reviewer: AgentProfile, decisions: String?): String {
+    fun writeOutside(task: Task, headCommit: String, reviewer: AgentProfile, decisions: String?, findings: String? = null): String {
         val pullRequest: PullRequest = checkNotNull(pullRequestRepository.find(task.id))
-        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number), pullRequests.findChanges(task.repository, task.baseBranch, headCommit))
+        return write(task, pullRequest.number, reviewer, if (pullRequest.ciStatus == null) OUTSIDE_WITHOUT_CI else OUTSIDE, findings, decisions?.let { "$it\n" }.orEmpty() + pullRequestStoryWriter.write(task, pullRequest.number), pullRequests.findChanges(task.repository, task.baseBranch, headCommit))
     }
 
     // 누가 연 PR인지에 따라 달라지는 말. 모두 한 줄이다.
@@ -51,7 +51,7 @@ class MergeReviewPromptWriter(
     )
 
     // purpose는 무엇을 하려는 PR인지 알리는 글이다.
-    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, purpose: String, files: List<ChangedFile>): String {
+    private fun write(task: Task, number: Int, reviewer: AgentProfile, wording: Wording, findings: String?, purpose: String, files: List<ChangedFile>): String {
         return buildString {
             appendLine(
                 """
@@ -100,6 +100,7 @@ class MergeReviewPromptWriter(
                 """.trimIndent(),
             )
             appendLine(WritingGuide.write("마지막 응답의 1과 2는 PR의 댓글과 ADE 화면에 그대로 표시됩니다. 등급과 판정을 적는 마지막 두 줄에는 이 기준을 적용하지 않고 위에 정한 모양 그대로 적습니다."))
+            if (findings != null) appendLine(findings)
             append(purpose)
             appendLine("# 바뀐 내용\n")
             files.forEach { appendLine("${describe(it)}\n\n${fenced(it.patch ?: "(바뀐 내용을 글로 볼 수 없다. 사람에게 넘긴다)")}\n") }

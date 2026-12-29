@@ -328,7 +328,7 @@ open class FakeRepository(
         val time: String = "${createdAt.computeIfAbsent(number) { Instant.now() }.truncatedTo(ChronoUnit.SECONDS)}"
         val isBot: Boolean = bot != null && number in createdIssues
         val outsider: String? = outsiders[number]
-        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
+        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "state_reason" to if (number !in closedIssues) null else if (number in notPlannedIssues) "not_planned" else "completed", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
             "user" to if (isBot) botJson() else if (outsider != null) mapOf("login" to outsider, "id" to OUTSIDER_ID, "type" to "User") else ownerJson(), "author_association" to if (isBot || outsider != null) "NONE" else "OWNER", "performed_via_github_app" to appId.takeIf { isBot }?.let { mapOf("id" to it) },
             "labels" to labelsOf(number).map { mapOf("name" to it) }, "assignees" to emptyList<Any>(), "created_at" to time, "updated_at" to (issueUpdatedAt[number]?.toString() ?: time))
     }

@@ -117,4 +117,6 @@ class TaskDetail(
     val activity: AttemptActivity? = null,
     // 서버가 지금 실행하는 검증. 검증하고 있지 않으면 없다.
     val check: CheckProgress? = null,
+    // 이 작업에서 발견해 이슈로 등록하는 문제. 발견한 차례다.
+    val findings: List<FiledIssue> = emptyList(),
 )

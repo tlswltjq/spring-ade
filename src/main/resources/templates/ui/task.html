@@ -93,6 +93,17 @@
 
       <th:block th:replace="~{ui/evidence :: section(${task})}"></th:block>
 
+      <section id="findings" th:unless="${task.findings.isEmpty()}">
+        <h2>작업 중 발견한 문제</h2>
+        <p class="hint">이 작업과 관계없어 고치지 않고 GitHub 이슈로 등록하는 문제입니다.</p>
+        <ul class="steps">
+          <li th:each="finding : ${task.findings}">
+            <div><strong><a th:if="${finding.href != null}" th:id="${finding.id}" th:href="${finding.href}" target="_blank" rel="noreferrer" th:text="|#${finding.number} ${finding.title}|">#12 제목</a><th:block th:if="${finding.href == null}" th:text="${finding.title}">제목</th:block></strong><span class="line" th:if="${finding.note != null}" th:text="${finding.note}">이유</span></div>
+            <span class="badge" th:classappend="|tone-${finding.badge.tone}|" th:text="${finding.badge.label}">이슈로 등록함</span>
+          </li>
+        </ul>
+      </section>
+
       <section th:if="${task.instruction != null}">
         <h2>지시</h2>
         <pre id="instruction" class="prose" th:text="${task.instruction}">지시</pre>
