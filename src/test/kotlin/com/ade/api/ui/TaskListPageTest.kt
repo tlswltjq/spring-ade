@@ -122,7 +122,7 @@ class TaskListPageTest(
         assertEquals("#5 auth 첫 줄 검증 실패: <b>auth</b> octo/sample 실패 내 차례 kotlin-backend 방금", row(5))
         assertFalse("<b>" in page.html)
         // 직접 처리할 작업은 다른 작업과 다르게 강조한다.
-        assertEquals(listOf("ADE 차례", "내 차례", "ADE 차례", "앞 작업 차례", "내 차례"), Regex("<span class=\"who( mine)?\">([^<]*)</span>").findAll(page.html).map { it.groupValues[2] }.toList())
+        assertEquals(listOf("ADE 차례", "내 차례", "ADE 차례", "선행 작업 차례", "내 차례"), Regex("<span class=\"who( mine)?\">([^<]*)</span>").findAll(page.html).map { it.groupValues[2] }.toList())
         assertEquals(setOf("내 차례"), Regex("<span class=\"who mine\">([^<]*)</span>").findAll(page.html).map { it.groupValues[1] }.toSet())
         assertEquals("#6 PR 후속 작업 octo/sample 실행 중 ADE 차례 PR #106 기본 에이전트 방금", row(6))
     }
