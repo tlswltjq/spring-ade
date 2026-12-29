@@ -362,6 +362,9 @@ class HttpIssueTrackerTest {
             responses[request] = status to "{}"
             assertFalse(tracker.assign(SAMPLE, 3, "octo"))
         }
+        // 담당자를 더 지정할 수 없는 이슈다.
+        responses[request] = 422 to "{}"
+        assertFalse(tracker.assign(SAMPLE, 3, "octo"))
         responses[request] = 403 to "{}"
         assertThrows(IllegalStateException::class.java) { tracker.assign(SAMPLE, 3, "octo") }
     }

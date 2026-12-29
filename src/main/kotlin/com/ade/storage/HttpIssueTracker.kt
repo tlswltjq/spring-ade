@@ -176,6 +176,8 @@ class HttpIssueTracker(
         val assigned: Boolean? = rest.post().uri("/issues/$number/assignees").contentType(MediaType.APPLICATION_JSON).body(mapOf("assignees" to listOf(login))).exchange { _, response ->
             when (response.statusCode.value()) {
                 201 -> response.bodyTo(AssignedJson::class.java)?.assignees.orEmpty().any { it.login.equals(login, ignoreCase = true) }
+                // 담당자를 더 지정할 수 없는 이슈다. 다시 해도 같으므로 지정하지 못했다고 알린다.
+                422 -> false
                 in MISSING -> null
                 else -> throw response.failure()
             }
