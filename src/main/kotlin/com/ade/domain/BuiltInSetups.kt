@@ -18,8 +18,15 @@ object BuiltInSetups {
         // Gradle은 JDK 21로 돌고 toolchain만 그 버전을 쓴다. Gradle 8은 Java 25에서 돌지 못한다. 폴더마다 Java의 버전이 달라도 된다.
         "gradle-java-17" to AgentRuntime(image, toolchain(17)),
         "gradle-java-25" to AgentRuntime(image, toolchain(25)),
-        "maven-3.9" to AgentRuntime(image, "mise use --global maven@3.9.11"),
+        "maven-3.9" to AgentRuntime(image, maven("3.9.11")),
     )
+
+    // mise의 maven@버전은 archive.apache.org에서 받는다. 이 서버는 자주 느려지거나 연결이 끊겨 설치가 실패한다(#388).
+    // Maven이 라이브러리를 받는 Maven Central에 같은 파일이 있어 거기서 받는다. 새로 연결하는 서버가 없다.
+    private fun maven(version: String): String = "mise use --global 'http:maven[url=$MAVEN_URL,checksum_url=$MAVEN_URL.sha512]@$version'"
+
+    // {{ version }}은 mise가 설치할 버전으로 바꾼다.
+    private const val MAVEN_URL = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz"
 
     private fun toolchain(version: Int): String = "mise install java@temurin-$version\nmkdir -p /usr/lib/jvm\nln -s \"$(mise where java@temurin-$version)\" /usr/lib/jvm/$version"
 
