@@ -80,8 +80,8 @@ class MergeSender(
             // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
             val merging: Boolean = checkNotNull(
                 transactionTemplate.execute {
-                    // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있다.
-                    val isOpened: Boolean = taskRepository.lock(task.id)?.status?.let { it == TaskStatus.PR_OPENED || (task.kind == TaskKind.REVIEW && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
+                    // 고치거나 리뷰하지 못했거나 취소한 뒤에도 사람이 지금의 코드를 병합하라고 할 수 있다. 밖에서 연 PR은 다시 시켜 통과했을 수도 있다.
+                    val isOpened: Boolean = taskRepository.lock(task.id)?.status?.let { it == TaskStatus.PR_OPENED || ((task.kind == TaskKind.REVIEW || approval != null) && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
                     val isReady: Boolean = isOpened && projectGate.lockReady(repository) && (task.goalId == null || goalGate.lockStop(task.goalId) == null)
                     // 승인 요청이 대기 중인 채로 자동 병합할 때, 그사이 응답이 왔으면 병합하지 않고 다음에 그 응답을 먼저 처리한다.
                     val isUnanswered: Boolean = question?.isOpen != true || inquiryDesk.isStillOpen(question)
@@ -128,8 +128,8 @@ class MergeSender(
     // 지금 다시 시키는 병합을 처음 시킨 때. 그사이 규칙을 저장했거나, 서버가 멈춰 있었거나, 충돌을 푸느라 오래 시키지 않았으면 새로 시키는 것이라 없다.
     private fun sentSince(candidate: MergeCandidate): Instant? = with(candidate) { mergeSince?.takeIf { last?.policyVersion == policy.version && it.isAfter(Instant.now(clock).minus(MERGE_FORGOTTEN)) } }
 
-    // 넘긴 것을 PR에 알렸는지 가리는 값.
-    fun noticeOf(candidate: MergeCandidate, obstacle: MergeObstacle.Hold): String = "${candidate.head} ${obstacle.reason}".cutTo(MAX_NOTICE_LENGTH)
+    // Approve로 풀 수 없는 것을 넘기며 PR에 알렸는지 가리는 값.
+    fun noticeOf(candidate: MergeCandidate, obstacle: MergeObstacle.Hold): String = AutoMergeState.noticeOf(candidate.head, approver = null, unused = null, obstacle.reason)
 
     fun save(candidate: MergeCandidate, status: AutoMergeStatus, reason: String, notified: String? = candidate.last?.notified, inquiryId: InquiryId? = candidate.question?.id) = with(candidate) {
         val now: Instant = Instant.now(clock)
@@ -158,6 +158,5 @@ class MergeSender(
         private const val CONFLICT = "merge conflict"
 
         private const val MAX_REASON_LENGTH = 500
-        private const val MAX_NOTICE_LENGTH = 600
     }
 }

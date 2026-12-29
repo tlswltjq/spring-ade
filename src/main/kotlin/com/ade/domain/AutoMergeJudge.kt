@@ -28,7 +28,7 @@ class AutoMergeJudge(
     private val fixPolicy: FixPolicy,
     private val clock: Clock,
 ) {
-    // 이미 읽은 것만으로 본다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
+    // 이미 읽은 것만으로 본다. 최종 결정권자의 Approve로 풀리는 이유면 그것이 있는지 GitHub에서 읽는다. 다른 검사가 막아 사람에게 넘길 때만 까닭을 찾으려고 GitHub를 한 번 더 부른다.
     fun findProblem(candidate: MergeCandidate): MergeObstacle? = findGoalProblem(candidate) ?: findPullRequestProblem(candidate) ?: waitForCi(candidate) ?: findGitHubProblem(candidate)
 
     // 지금 commit에서 볼 마지막 리뷰. 끝내지 못한 것을 다시 할 때가 됐으면 null이다. isDeep이면 깊은 리뷰만, 아니면 첫 리뷰만 찾는다. 넘기거나 지적한 것은 어느 쪽이든 찾는다.
@@ -89,12 +89,20 @@ class AutoMergeJudge(
     // 통과시킨 것은 그 뒤에 코드를 고치거나 다른 리뷰가 넘기거나 지적한 적이 없을 때만 친다. 되돌린 commit이면 고친 까닭이 그대로 남아 있다. 사람이 시킨 것이 있어도 다시 리뷰한다. 바꾼 것 없이 끝났어도 "병합하지 말고 기다려 줘"일 수 있어, 그 말을 리뷰어에게 보인다.
     // 등급을 매기기 전의 통과도 다시 리뷰한다.
     // 끝내지 못한 것은 서버가 기준 branch를 합쳐 commit이 바뀌어도, 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다. 새로 세면 가끔 실패하는 PR이 언젠가 한 번 통과해 병합된다.
+    // 사람이 commit을 더했으면 그 commit의 것만 센다. 이어 세면 새 코드를 한 번도 리뷰하지 않고, 앞의 commit에서 끝내지 못했다고 알린 것만으로 Approve를 받는다.
     private fun findReviews(candidate: MergeCandidate, fixes: List<TaskFix>, isDeep: Boolean): List<TaskFix> {
         fun isReview(fix: TaskFix): Boolean = fix.result in REVIEWED && (fix.cause as? FixCause.MergeReview)?.reviewer == candidate.policy.reviewer
         val recent: List<TaskFix> = fixes.afterLastChange()
-        val held: TaskFix? = fixes.lastOrNull { isReview(it) && (it.isReviewHeld || it.result == FixResult.RETURNED) && it.headCommit == candidate.head }
-        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.isDeepReview == isDeep && it.result == FixResult.APPROVED && it.grade != null && it.headCommit == candidate.head }
-        return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished }
+        val heads: Set<String> = findReviewedHeads(candidate, fixes)
+        val held: TaskFix? = fixes.lastOrNull { isReview(it) && (it.isReviewHeld || it.result == FixResult.RETURNED) && it.headCommit in heads }
+        val answered: TaskFix? = held ?: recent.takeLastWhile { !it.isReviewHeld && it.result != FixResult.RETURNED && !it.isRequested }.lastOrNull { isReview(it) && it.isDeepReview == isDeep && it.result == FixResult.APPROVED && it.grade != null && it.headCommit in heads }
+        return answered?.let { listOf(it) } ?: recent.filter { isReview(it) && it.isReviewUnfinished && (candidate.pullRequest.personCommits == 0 || it.headCommit in heads) }
+    }
+
+    // 지금의 변경을 리뷰한 commit. 최종 결정권자가 Approve한 뒤에 기준 branch를 합치기만 했으면 Approve한 commit의 리뷰도 쓴다. 지금 commit의 리뷰가 있으면 GitHub에 묻지 않는다.
+    private fun findReviewedHeads(candidate: MergeCandidate, fixes: List<TaskFix>): Set<String> {
+        val reviewed: Set<String> = fixes.filter { it.cause is FixCause.MergeReview && it.result in REVIEWED }.map { it.headCommit }.toSet()
+        return if (reviewed.isEmpty() || candidate.head in reviewed) setOf(candidate.head) else setOf(candidate.head) + candidate.approval?.commits.orEmpty()
     }
 
     // 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있어 한 번만 더 한다. 리뷰어가 넘긴 것은 다시 묻지 않는다.
@@ -103,12 +111,12 @@ class AutoMergeJudge(
     fun findFiles(candidate: MergeCandidate): List<ChangedFile> = pullRequests.findFiles(candidate.repository, candidate.number)
 
     // 규칙에 걸렸지만 첫 리뷰 뒤의 깊은 리뷰까지 통과하면 되는 까닭. files는 findFiles가 준 것이다.
-    // 최종 결정권자가 Approve했으면 깊은 리뷰를 하지 않는다. 깊은 리뷰는 사람에게 보내기 전에 하는 것이다.
-    // 이 commit에서 깊은 리뷰를 이미 시작했으면, 그사이 규칙을 고쳐 걸리지 않게 됐어도 끝까지 한다. 끝내지 못했거나 넘긴 것을 잊고 첫 리뷰만으로 병합하지 않는다.
-    fun findDoubt(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): String? = (
-        AutoMergeRules(candidate.policy).findDoubt(files)
-            ?: fixes.lastOrNull { it.isDeepReview && (it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads) && it.result != FixResult.DROPPED }?.let { it.cause as FixCause.MergeReview }?.takeIf { it.isAgainst(candidate.task) }?.deepFor
-        )?.takeIf { candidate.approval == null }
+    // 최종 결정권자가 Approve했으면 깊은 리뷰를 새로 시작하지 않는다. 깊은 리뷰는 사람에게 보내기 전에 하는 것이다.
+    // 이 commit에서 깊은 리뷰를 이미 시작했으면, 그사이 규칙을 고쳐 걸리지 않게 됐거나 Approve했어도 끝까지 한다. 끝내지 못했거나 넘긴 것을 잊고 첫 리뷰만으로 병합하지 않는다.
+    fun findDoubt(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): String? {
+        val started: String? = fixes.lastOrNull { it.isDeepReview && (it.headCommit == candidate.head || it.headCommit in candidate.earlierHeads) && it.result != FixResult.DROPPED }?.let { it.cause as FixCause.MergeReview }?.takeIf { it.isAgainst(candidate.task) }?.deepFor
+        return (AutoMergeRules(candidate.policy).findDoubt(files) ?: started)?.takeIf { started != null || candidate.approval == null }
+    }
 
     // 바뀐 파일(findFiles)과, GitHub에서 읽은 사람이 남긴 것을 본다.
     fun findContentProblem(candidate: MergeCandidate, fixes: List<TaskFix>, files: List<ChangedFile>): MergeObstacle? = with(candidate) {
@@ -140,6 +148,9 @@ class AutoMergeJudge(
         val budget: TaskBudget = budgetOf(task.id)
         return if (budget.isSpent) MergeObstacle.Hold("${budget.description} 리뷰를 시작하지 않습니다.", approval = ApprovalScope.AFTER_NOTICE) else null
     }
+
+    // 리뷰할 수 없다고 알렸고, 최종 결정권자가 그것을 보고도 Approve했는지.
+    fun isUnreviewedAccepted(candidate: MergeCandidate, fixes: List<TaskFix>): Boolean = findReviewerProblem(candidate, fixes)?.let { candidate.isSettled(it) } == true
 
     private fun findGoalProblem(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
         // Goal이 끝난 뒤 다시 맡겨 거기서 빠진 작업(TaskRetrier)이거나, 모든 PR을 병합하던 것을 사람이 바꿨다. 그대로 두면 병합할 자리를 쥐고 있어 다음 Goal의 PR이 모두 기다린다.
@@ -262,14 +273,20 @@ class MergeCandidate(
     // 이 commit의 병합을 처음 시키고 아직 답을 받지 못한 때. 시키지 않았으면 없다.
     val mergeSince: Instant? = last?.takeIf { it.headCommit == head && it.status == AutoMergeStatus.MERGING }?.updatedAt
 
-    // 최종 결정권자가 지금의 변경에 남긴 Approve. 처음 물을 때 GitHub에서 읽는다. ADE가 연 PR에만 있다.
-    val approval: MergeApproval? by lazy { readApproval(this) }
+    // 처음 물을 때 GitHub에서 읽는다.
+    private val foundApproval: MergeApproval? by lazy { readApproval(this) }
+
+    // 최종 결정권자가 지금의 변경에 남긴 Approve. ADE가 연 PR에만 있다.
+    val approval: MergeApproval? get() = foundApproval?.takeIf { it.isCurrent }
 
     // 최종 결정권자의 Approve로 풀린 이유인지. Approve로 풀 수 없는 것이면 GitHub에 묻지 않는다.
     fun isSettled(obstacle: MergeObstacle): Boolean = obstacle is MergeObstacle.Hold && obstacle.approval != ApprovalScope.NONE && approval?.settles(obstacle) == true
 
+    // Approve했지만 이 이유는 풀지 못한 것. 앞의 변경에 했거나, 이 이유를 알리기 전에 했다.
+    fun findUnusedApproval(obstacle: MergeObstacle.Hold): MergeApproval? = if (obstacle.approval == ApprovalScope.NONE || isSettled(obstacle)) null else foundApproval
+
     // 적어 둔 승인이 없는 것으로 본다.
-    fun withoutQuestion() = MergeCandidate(task, projectId, pullRequest, now, policy, last, earlierHeads, question = null, readApproval)
+    fun withoutQuestion() = MergeCandidate(task, projectId, pullRequest, now, policy, last, earlierHeads, question = null) { foundApproval }
 
     // 지금과 같은 변경을 보고 제출한 리뷰인지.
     fun isSameChange(review: Remark): Boolean = review.review?.commit?.let { it == head || it in earlierHeads } == true

@@ -25,6 +25,9 @@ class Inquiry(
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
 
+    // 받은 답을 부르는 이름. GitHub의 리뷰로 답한 사람은 질문의 번호를 보지 못했을 수 있다.
+    val answerName: String get() = if (answer?.isReview == true) "${answer.by}의 리뷰" else "${id.label}의 답변"
+
     fun isOpenAt(time: Instant): Boolean = !askedAt.isAfter(time) && (closedAt == null || closedAt.isAfter(time))
 
     // GitHub의 이름은 대소문자를 가리지 않는다.

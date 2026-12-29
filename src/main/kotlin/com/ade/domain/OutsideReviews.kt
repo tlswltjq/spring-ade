@@ -18,6 +18,7 @@ class OutsideReviews(
 
     val last: TaskFix? = tried.lastOrNull()
     val lastSeenAt: Instant? = seen.lastOrNull()?.createdAt
+    val firstSeenAt: Instant? = seen.firstOrNull()?.createdAt
 
     // 리뷰어가 끝까지 읽은 마지막 리뷰. 다른 변경을 읽은 것도 든다.
     val lastRead: TaskFix? = all.lastOrNull { isRead(it) }
@@ -43,6 +44,9 @@ class OutsideReviews(
 
     // agent가 답하지 않은 것처럼 commit의 잘못이 아닐 수 있는 것만 한 번 더 한다. 첫 리뷰에서 깊은 리뷰로 넘어가도 이어 센다.
     val mayRepeat: Boolean = last?.isReviewRepeatable == true && tried.count { it.isReviewUnfinished } == 1
+
+    // 마지막 리뷰를 끝내지 못했거나 사람이 취소했다.
+    val unfinished: TaskFix? = last?.takeIf { it.result == null || it.isReviewUnfinished }
 
     // 정할 수 있는 사람이 시킨 것이 아니면 더는 스스로 리뷰하지 않고 묻는다. 댓글에 저절로 답하는 agent와 끝없이 주고받지 않게 한다.
     val isExhausted: Boolean = seen.size >= MAX_REVIEWS

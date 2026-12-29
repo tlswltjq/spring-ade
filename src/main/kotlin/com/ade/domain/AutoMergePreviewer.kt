@@ -33,6 +33,7 @@ class AutoMergePreviewer(
     // worker를 끈 서버에는 없다.
     private val autoMergeJudge: ObjectProvider<AutoMergeJudge>,
     private val pullRequests: ObjectProvider<PullRequests>,
+    private val mergeApprovalReader: ObjectProvider<MergeApprovalReader>,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -85,8 +86,8 @@ class AutoMergePreviewer(
 
     // GitHub에 묻지 않아도 아는 것. 더 확인해야 하면 null이다.
     private fun findKnown(candidate: MergeCandidate): Outlook? = when (candidate.task.status) {
-        TaskStatus.FAILED -> Outlook(MergeOutlook.HELD, "작업이 실패해 직접 확인해야 합니다.")
-        TaskStatus.CANCELED -> Outlook(MergeOutlook.HELD, "작업이 취소되어 직접 확인해야 합니다.")
+        TaskStatus.FAILED -> Outlook(MergeOutlook.HELD, "작업이 실패해 직접 확인해야 합니다. 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.")
+        TaskStatus.CANCELED -> Outlook(MergeOutlook.HELD, "작업이 취소되어 직접 확인해야 합니다. 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.")
         TaskStatus.ASKED -> Outlook(MergeOutlook.UNKNOWN, "ADE가 물은 것에 답을 기다립니다. 답하면 이어서 한 뒤에 봅니다.")
         TaskStatus.PR_OPENED -> findRecorded(candidate)
         else -> Outlook(MergeOutlook.UNKNOWN, if (taskFixReader.findCurrent(candidate.task)?.cause is FixCause.MergeReview) "병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다." else "ADE가 이 PR을 고치고 있습니다. 끝난 뒤에 봅니다.")
@@ -101,7 +102,8 @@ class AutoMergePreviewer(
             projectGate.findHold(candidate.repository) != null -> unknown("프로젝트가 일을 맡고 있지 않아 확인하지 않았습니다. 다시 시작한 뒤에 봅니다.")
             candidate.pullRequest.headCommit == null -> unknown("연 지 얼마 되지 않아 아직 읽지 않았습니다.")
             // 기다리면 풀리는 것은 여기서 끝내지 않는다. 초안이거나 기준 branch가 바뀐 PR이면 기다려도 병합하지 않는데, 그것은 GitHub에서만 안다.
-            else -> judge.findProblem(candidate)?.let { outlookOf(it) }?.takeIf { it.kind == MergeOutlook.HELD }
+            // Approve로 풀리는 것도 여기서 끝내지 않는다. 이미 Approve했는지는 GitHub에서만 안다.
+            else -> judge.findProblem(candidate)?.takeIf { it !is MergeObstacle.Hold || it.approval == ApprovalScope.NONE }?.let { outlookOf(it) }?.takeIf { it.kind == MergeOutlook.HELD }
         }
     }
 
@@ -135,7 +137,7 @@ class AutoMergePreviewer(
         val now: PullRequestSnapshot = pullRequests.getObject().read(recorded.repository, recorded.number)
         // 적어 둔 CI와 사람의 commit은 앞의 것에 대한 것이다. 1분 안에 새로 적는다(PullRequestTracker).
         if (now.state != PullRequestState.OPEN || now.headCommit != recorded.head || now.conflicted == true) return unknown("PR이 방금 바뀌었습니다. 1분쯤 뒤에 다시 봅니다.")
-        val candidate: MergeCandidate = with(recorded) { MergeCandidate(task, projectId, pullRequest, now, policy, last) }
+        val candidate: MergeCandidate = with(recorded) { MergeCandidate(task, projectId, pullRequest, now, policy, last, readApproval = mergeApprovalReader.getObject()::read) }
         judge.findProblem(candidate)?.let { problem ->
             // 켜지 않은 동안에는 이 commit을 언제부터 봤는지 적지 않아, CI가 없는 저장소인지 아직 시작하지 않은 것인지 가릴 수 없다.
             if (problem is MergeObstacle.Wait && candidate.pullRequest.ciStatus == null && candidate.last == null) return unknown("CI 기록이 없습니다. 자동 병합을 켠 뒤 30분 안에 CI가 실행되지 않으면 직접 확인해야 하는 PR로 분류합니다.")
@@ -146,22 +148,23 @@ class AutoMergePreviewer(
         judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
         val files: List<ChangedFile> = judge.findFiles(candidate)
         judge.findContentProblem(candidate, fixes, files)?.let { return outlookOf(it) }
-        if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.")
+        if (review?.result == FixResult.RETURNED && !judge.isFindingAccepted(candidate, review, fixes)) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.")
         val doubt: String? = judge.findDoubt(candidate, fixes, files)
         val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true)
         judge.findReviewProblem(candidate, deepReview, fixes)?.let { return outlookOf(it) }
-        val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
+        val isApproved: Boolean = candidate.approval != null
+        val isReviewed: Boolean = if (review == null) judge.isUnreviewedAccepted(candidate, fixes) else doubt == null || deepReview != null
         val base: BaseComparison = judge.compareToBase(candidate)
-        // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다.
+        // 합치면 commit이 바뀌어 앞의 리뷰는 쓸모없다. 최종 결정권자가 Approve했으면 합친 뒤에 다시 리뷰하지 않는다.
         if (base.behind == 0) judge.findBaseProblem(candidate, base)?.let { return outlookOf(it) }
-        if (base.behind > 0 || !isReviewed) judge.findReviewerProblem(candidate, fixes)?.let { return outlookOf(it) }
-        // 목표의 PR은 등급이 높아도 병합한다.
-        val passing: String = if (candidate.task.goalId == null) "통과하고 등급이 T1이나 T2면" else "통과하면"
+        if (!isReviewed || (base.behind > 0 && !isApproved)) judge.findReviewerProblem(candidate, fixes)?.let { return outlookOf(it) }
+        // 목표의 PR이나 최종 결정권자가 Approve한 PR은 등급이 높아도 병합한다.
+        val passing: String = if (candidate.task.goalId == null && !isApproved) "통과하고 등급이 T1이나 T2면" else "통과하면"
         return Outlook(
             MergeOutlook.CANDIDATE,
             when {
-                base.behind > 0 -> "기준 브랜치를 병합하고 CI를 다시 통과하면 리뷰합니다."
-                isReviewed -> "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
+                base.behind > 0 -> "기준 브랜치를 병합하고 CI를 다시 통과하면 ${if (isApproved && isReviewed) "병합" else "리뷰"}합니다."
+                isReviewed -> if (isApproved) "최종 결정권자가 Approve했습니다. 바로 병합할 수 있습니다." else "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
                 doubt != null -> "$doubt ${if (review == null) "리뷰와 심층 리뷰를" else "심층 리뷰를"} $passing 병합합니다."
                 else -> "규칙에 맞습니다. 리뷰를 $passing 병합합니다."
             },
@@ -176,7 +179,7 @@ class AutoMergePreviewer(
     private fun unknown(reason: String) = Outlook(MergeOutlook.UNKNOWN, reason)
 
     companion object {
-        // PR 하나에 GitHub를 여덟 번쯤 부른다. 한 시간에 부를 수 있는 수는 PR을 따라가고 병합하는 데에도 쓴다.
+        // PR 하나에 GitHub를 열 번쯤 부른다. 한 시간에 부를 수 있는 수는 PR을 따라가고 병합하는 데에도 쓴다.
         private const val MAX_READS = 10
         private const val READERS = 4
         private const val LIMIT_SECONDS = 5L

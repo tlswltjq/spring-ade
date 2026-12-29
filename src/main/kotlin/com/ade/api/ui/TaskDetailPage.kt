@@ -402,12 +402,12 @@ class NowDetail(
                     if (detail.pullRequest?.ciStatus == CiStatus.STOPPED) of("PR의 CI가 멈췄습니다", "warning", "취소됐거나 승인을 기다리는 검사가 있습니다. PR에서 확인해 주세요.")
                     else of("PR의 CI가 실패했습니다", "critical", "ADE가 자동으로 수정을 시작하지 않으면 직접 수정하거나, PR에 /ade 댓글을 작성해 맡겨 주세요.")
                 Turn.BASE -> of("기준 브랜치의 CI 문제를 해결해 주세요", "warning", "해결되면 ADE가 자동 병합합니다. 기다리지 않으려면 PR을 직접 병합해 주세요.")
-                Turn.HELD -> of("PR을 검토하고 병합해 주세요", "review", "GitHub의 Approve나 Request changes 리뷰로도 정할 수 있습니다. 방법은 ADE가 PR에 남긴 댓글에 있습니다.")
+                Turn.HELD -> of("PR을 검토하고 병합해 주세요", "review", "GitHub의 Approve나 Request changes 리뷰로도 정할 수 있습니다. 방법은 ADE가 PR에 남긴 댓글에 있습니다.".takeIf { detail.autoMerge?.awaitsApproval == true })
                 Turn.UNREAD -> of("PR을 검토하고 병합해 주세요", "review")
                 Turn.CHECK -> of("PR의 CI가 끝나기를 기다립니다", "running", if (detail.autoMerge == null || detail.autoMerge.status == AutoMergeStatus.HELD) "통과하면 검토할 차례입니다. 먼저 봐도 됩니다." else "통과하면 ADE가 이어서 봅니다.")
                 Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
                 Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표가 이어 가면 다시 합니다.", pullRequest.link)
-                else -> of("PR을 검토하고 병합해 주세요", "review", "수정할 내용이 있으면 PR에 Request changes 리뷰를 남겨 주세요. ADE가 수정합니다.")
+                else -> of("PR을 검토하고 병합해 주세요", "review", "수정할 내용이 있으면 PR에 Request changes 리뷰나 /ade로 시작하는 댓글을 남겨 주세요. ADE가 수정합니다.")
             }
         }
 

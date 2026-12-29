@@ -52,9 +52,21 @@ class PullRequestWriter {
         "자동 병합하지 않았습니다. 직접 확인해 주세요.\n\n- 이유: $reason" + guide?.let { "\n- $it" }.orEmpty() + detail?.let { "\n\n${quote(it)}" }.orEmpty()
 
     // ADE가 연 PR을 넘기며, GitHub의 리뷰로 정하는 법을 알린다. 본인이 연 PR은 GitHub가 본인의 Approve를 막는다. 설정 파일에 적은 token으로 PR을 열면 그렇다.
-    fun approvalGuide(decider: String, author: String?): String =
-        if (decider.equals(author, ignoreCase = true)) "현재 코드를 그대로 병합하려면 직접 병합해 주세요. 본인이 연 PR에는 GitHub에서 Approve를 남길 수 없습니다. 수정이 필요하면 `/ade`로 시작하는 댓글에 내용을 적어 주세요."
-        else "현재 코드를 그대로 병합하려면 `$decider`가 이 PR에 Approve 리뷰를 남겨 주세요. ADE가 이어서 병합합니다. 수정이 필요하면 Request changes 리뷰에 내용을 적어 주세요. ADE가 수정합니다."
+    // mayRequest는 decider가 ADE에 일을 시킬 수 있는지다. unused는 이미 했지만 이 이유를 풀지 못한 Approve다.
+    fun approvalGuide(decider: String, author: String?, mayRequest: Boolean, unused: MergeApproval? = null): String {
+        val isOwn: Boolean = decider.equals(author, ignoreCase = true)
+        val merging: String = if (isOwn) "현재 코드를 그대로 병합하려면 직접 병합해 주세요. 본인이 연 PR에는 GitHub에서 Approve를 남길 수 없습니다." else "현재 코드를 그대로 병합하려면 `$decider`가 이 PR에 Approve 리뷰를 남겨 주세요. ADE가 이어서 병합합니다."
+        val fixing: String = when {
+            !mayRequest -> "수정이 필요하면 ADE의 운영자가 `/ade`로 시작하는 댓글에 내용을 적어 주세요. ADE가 수정합니다."
+            isOwn -> "수정이 필요하면 `/ade`로 시작하는 댓글에 내용을 적어 주세요."
+            else -> "수정이 필요하면 Request changes 리뷰에 내용을 적어 주세요. ADE가 수정합니다."
+        }
+        return listOfNotNull(unused?.let { describeUnused(it) }, "$merging $fixing").joinToString("\n- ")
+    }
+
+    private fun describeUnused(approval: MergeApproval): String = "${approval.review.author.login}의 [Approve](${approval.review.url})는 " +
+        if (approval.isCurrent) "이 내용을 알리기 전에 남긴 것이라 승인으로 처리하지 않았습니다. 내용을 확인한 뒤 다시 결정해 주세요."
+        else "이전 커밋${approval.review.review?.commit?.let { "(${it.take(COMMIT_LENGTH)})" }.orEmpty()}에 남긴 것이라 현재 코드의 승인으로 처리하지 않았습니다."
 
     // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
     fun openFindings(review: TaskFix, isFixed: Boolean): String =
@@ -79,8 +91,8 @@ class PullRequestWriter {
     fun mergeTitle(task: Task, issueTitle: String?, number: Int): String =
         if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "외부 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
 
-    // approval은 최종 결정권자가 Approve한 것을 적어 둔 질문이다. 규칙에 따라 스스로 병합했으면 없다.
-    fun mergeMessage(task: Task, reviewer: String, approval: Inquiry? = null): String =
+    // approval은 최종 결정권자가 Approve한 것을 적어 둔 질문이다. 규칙에 따라 스스로 병합했으면 없다. 리뷰하지 못한 채 Approve로 병합하면 reviewer가 없다.
+    fun mergeMessage(task: Task, reviewer: String?, approval: Inquiry? = null): String =
         if (approval == null) "ADE가 자동 병합 규칙에 따라 병합했습니다.\n\n작업: ${task.id.value}\n리뷰: $reviewer" else outsideMergeMessage(task, reviewer, approval)
 
     // 밖에서 연 PR을 병합한 commit. question은 최종 결정권자가 병합한다고 답한 질문이다. 묻지 않고 병합했으면 없다.
@@ -424,6 +436,7 @@ class PullRequestWriter {
     }
 
     companion object {
+        private const val COMMIT_LENGTH = 7
         private const val UNKNOWN = "원인을 확인하지 못했습니다."
         private const val ANALYZE_AGAIN = "다시 요청하려면 `/ade 분석`이라고 새로 작성해 주세요."
 

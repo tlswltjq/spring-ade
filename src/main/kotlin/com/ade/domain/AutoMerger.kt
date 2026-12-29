@@ -41,15 +41,26 @@ class AutoMerger(
         val task: Task = taskReader.read(id)
         val projectId: ProjectId = task.projectId ?: return
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
-        // 고치거나 리뷰하는 중이면 끝난 뒤에 본다. 실패했거나 취소한 작업은 사람의 차례다.
-        if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
+        // 고치거나 리뷰하는 중이면 끝난 뒤에 본다.
+        if (!policy.enabled || task.status !in RESTING) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
         // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다. 이미 병합하려던 것이면 아래에서 사람에게 넘긴다.
         if (policy.goalOnly && task.goalId == null && last?.status !in TRYING) return
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
-        if (last != null && isUnchanged(last, now, policy)) return
-        val candidate = MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(id)), now, policy, last, question = last?.inquiryId?.let { inquiryDesk.read(it) }, readApproval = mergeApprovalReader::read)
+        if (last != null && isUnchanged(last, task, now, policy)) return
+        try {
+            advance(task, projectId, policy, last, now)
+        } catch (e: CommitUnreadableException) {
+            // Approve한 변경인지 알 수 없다. 다르다고 보면 받은 승인을 버린다. 앞에서 본 것을 그대로 두고 다음에 다시 받는다. 자리는 다른 PR에 내준다.
+            log.warn("Approve한 커밋을 받지 못했다. 나중에 다시 한다: task={}, {}", id.value, e.cause.toString())
+            last?.takeIf { it.reason != AutoMergeState.UNREADABLE && it.status != AutoMergeStatus.MERGING }?.let { autoMergeRepository.save(it.copy(status = AutoMergeStatus.WAITING, reason = AutoMergeState.UNREADABLE, updatedAt = Instant.now(clock))) }
+        }
+    }
+
+    private fun advance(task: Task, projectId: ProjectId, policy: AutoMergePolicy, last: AutoMergeState?, now: PullRequestSnapshot) {
+        val candidate: MergeCandidate = withValidApproval(MergeCandidate(task, projectId, checkNotNull(pullRequestRepository.find(task.id)), now, policy, last, question = last?.inquiryId?.let { inquiryDesk.read(it) }, readApproval = mergeApprovalReader::read))
+        if (task.status != TaskStatus.PR_OPENED && !isTakenUp(candidate)) return leave(candidate)
         when (val obstacle: MergeObstacle? = advance(candidate)) {
             is MergeObstacle.Hold -> if (!mergeSender.isSent(candidate)) hold(candidate, obstacle)
             is MergeObstacle.Wait -> if (!mergeSender.isSent(candidate)) transactionTemplate.executeWithoutResult {
@@ -61,16 +72,28 @@ class AutoMerger(
         }
     }
 
-    // 넘긴 PR은 무언가 바뀌었을 때만 다시 본다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
-    private fun isUnchanged(last: AutoMergeState, now: PullRequestSnapshot, policy: AutoMergePolicy): Boolean =
+    // 적어 둔 Approve를 취소했거나, 그 뒤에 변경이 달라졌거나, 결정권자가 바뀌었으면 승인 없이 처음부터 본다. 저장할 때도 지운다. 남겨 두면 그사이 리뷰어가 적은 문제를 지나쳐 앞의 Approve로 병합할 수 있다.
+    // 다른 까닭으로 막혀 있으면 GitHub에 묻지 않는다.
+    private fun withValidApproval(candidate: MergeCandidate): MergeCandidate =
+        if (candidate.question == null || autoMergeJudge.findProblem(candidate) != null || candidate.approval?.isRecorded == true) candidate else candidate.withoutQuestion()
+
+    // 실패했거나 취소한 작업은 사람의 차례다. 최종 결정권자가 지금의 코드에 Approve했으면 이어서 본다. 사람이 취소한 것은 그 뒤에 Approve했을 때만이다.
+    private fun isTakenUp(candidate: MergeCandidate): Boolean = with(candidate) { approval?.let { task.status == TaskStatus.FAILED || it.review.writtenAt.isAfter(task.updatedAt) } == true }
+
+    // 실패하거나 취소한 것은 이미 알렸다(FixReporter). 상태만 적어, PR이 그대로면 GitHub에 다시 묻지 않는다. 그 뒤에 넘기며 적은 이유가 있으면 그대로 둔다.
+    private fun leave(candidate: MergeCandidate) = with(candidate) {
+        val kept: String? = last?.takeIf { it.status == AutoMergeStatus.HELD && it.updatedAt.isAfter(task.updatedAt) }?.reason
+        transactionTemplate.executeWithoutResult { mergeSender.save(this, AutoMergeStatus.HELD, kept ?: if (task.status == TaskStatus.FAILED) FAILED else CANCELED, inquiryId = null) }
+    }
+
+    // 넘긴 PR은 무언가 바뀌었을 때만 다시 본다. 그 뒤에 고치거나 리뷰했으면 PR이 그대로여도 본다. PR의 updated_at이 바뀌지 않는 것도 있어 가끔은 그냥 본다.
+    private fun isUnchanged(last: AutoMergeState, task: Task, now: PullRequestSnapshot, policy: AutoMergePolicy): Boolean =
         last.status == AutoMergeStatus.HELD && last.headCommit == now.headCommit && last.policyVersion == policy.version &&
-            !now.updatedAt.isAfter(last.updatedAt) && last.updatedAt.isAfter(Instant.now(clock).minus(LOOK_ANYWAY))
+            !now.updatedAt.isAfter(last.updatedAt) && !task.updatedAt.isAfter(last.updatedAt) && last.updatedAt.isAfter(Instant.now(clock).minus(LOOK_ANYWAY))
 
     // 한 걸음을 뗀다. 상태를 이미 저장했거나 바꿀 것이 없으면 null이다. 값싼 것부터 본다. GitHub를 더 부르거나 AI를 쓰는 것은 뒤에 둔다.
     private fun advance(candidate: MergeCandidate): MergeObstacle? {
         autoMergeJudge.findProblem(candidate)?.let { return it }
-        // 적어 둔 Approve를 취소했거나 그 뒤에 변경이 달라졌으면, 승인 없이 처음부터 본다.
-        if (candidate.question != null && candidate.approval?.record == null) return advance(candidate.withoutQuestion())
         val isApproved: Boolean = candidate.question != null
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
         val review: TaskFix? = if (isApproved) null else autoMergeJudge.findReview(candidate, fixes)
@@ -84,24 +107,25 @@ class AutoMerger(
         val doubt: String? = if (isApproved) null else autoMergeJudge.findDoubt(candidate, fixes, files)
         val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true)
         autoMergeJudge.findReviewProblem(candidate, deepReview, fixes)?.let { return it }
-        val isReviewed: Boolean = isApproved || (if (review == null) isUnreviewedAccepted(candidate, fixes) else doubt == null || deepReview != null)
+        val isReviewed: Boolean = isApproved || (if (review == null) autoMergeJudge.isUnreviewedAccepted(candidate, fixes) else doubt == null || deepReview != null)
         val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
         // 시킨 병합이 끝나는 중일 수 있다. commit을 바꾸거나 새로 리뷰하지 않는다.
         if ((base.behind > 0 || !isReviewed) && mergeSender.isSent(candidate)) return null
         // 모두 보았다. 기준 branch를 합치기 전에 적어야 합친 뒤에 다시 리뷰하지 않는다.
-        if (isReviewed && !isApproved && !mergeSender.isSent(candidate)) candidate.approval?.let { return accept(candidate, it, review) }
+        if (isReviewed && !isApproved && !mergeSender.isSent(candidate)) candidate.approval?.let { return accept(candidate, it, deepReview ?: review) }
         if (base.behind > 0) return mergeSender.updateBranch(candidate)
         autoMergeJudge.findBaseProblem(candidate, base)?.let { return it }
-        return if (!isReviewed) startReview(candidate, fixes, deepFor = doubt.takeIf { review != null }) else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, checkNotNull(candidate.policy.reviewer), candidate.question), candidate.question) { it.enabled && it.version == candidate.policy.version }
+        return if (!isReviewed) startReview(candidate, fixes, deepFor = doubt.takeIf { review != null }) else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, findReviewer(candidate, fixes), candidate.question), candidate.question) { it.enabled && it.version == candidate.policy.version }
     }
 
-    // 리뷰할 수 없다고 알렸고, 최종 결정권자가 그것을 보고도 Approve했는지.
-    private fun isUnreviewedAccepted(candidate: MergeCandidate, fixes: List<TaskFix>): Boolean = autoMergeJudge.findReviewerProblem(candidate, fixes)?.let { candidate.isSettled(it) } == true
+    // 병합 commit에 적을, 이 변경을 리뷰한 에이전트. 리뷰하지 못한 채 Approve로 병합하면 없다.
+    private fun findReviewer(candidate: MergeCandidate, fixes: List<TaskFix>): String? =
+        if (candidate.question == null) candidate.policy.reviewer else fixes.find { it.reviewKey in candidate.question.told }?.let { (it.cause as FixCause.MergeReview).reviewer }
 
     // 최종 결정권자의 Approve로 병합하기로 했다. 누가 승인했는지 남긴다. 병합하면 그 댓글에 적으므로 여기서는 알리지 않는다.
     private fun accept(candidate: MergeCandidate, approval: MergeApproval, review: TaskFix?): MergeObstacle? = with(candidate) {
         val answer = ReviewAnswer(MergeDecision.MERGE, approval.review)
-        val question = InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.approval(this, review), decider = answer.by)
+        val question = InquiryDraft(InquirySubject.OfTask(task.id), repository, number, verdictWriter.approval(this, approval.review, review), decider = answer.by, told = setOfNotNull(review?.takeUnless { it.isReviewUnfinished }?.reviewKey))
         transactionTemplate.executeWithoutResult {
             val record: Inquiry = inquiryDesk.record(question, answer, isTold = false)
             mergeSender.save(this, AutoMergeStatus.ACTIVE, "${answer.by}의 Approve를 확인했습니다. 곧 병합합니다.", inquiryId = record.id)
@@ -126,15 +150,21 @@ class AutoMerger(
     }
 
     private fun hold(candidate: MergeCandidate, obstacle: MergeObstacle.Hold) = with(candidate) {
-        val notice: String = mergeSender.noticeOf(this, obstacle)
+        val decider: String? = if (obstacle.approval == ApprovalScope.NONE) null else decisionMakers.find(projectId, repository, policy)
+        val unused: MergeApproval? = findUnusedApproval(obstacle)
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
-            mergeSender.save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice) findingsReporter.hold(task, number, obstacle, guide = if (obstacle.approval == ApprovalScope.NONE) null else pullRequestWriter.approvalGuide(decisionMakers.find(projectId, repository, policy), now.author))
+            mergeSender.save(this, AutoMergeStatus.HELD, obstacle.reason, AutoMergeState.noticeOf(head, decider, unused?.review, obstacle.reason))
+            if (!AutoMergeState.isTold(last?.notified, head, decider, unused?.review, obstacle.reason)) findingsReporter.hold(task, number, obstacle, guide = decider?.let { pullRequestWriter.approvalGuide(it, now.author, decisionMakers.isMember(projectId, it), unused) })
         }
     }
 
     companion object {
+        // PR을 볼 수 있는 상태. 나머지는 ADE가 고치거나 리뷰하고 있다.
+        val RESTING: Set<TaskStatus> = setOf(TaskStatus.PR_OPENED, TaskStatus.FAILED, TaskStatus.CANCELED)
+
+        private const val FAILED = "이 PR의 마지막 작업이 실패했습니다. 최종 결정권자가 Approve하면 현재 코드로 병합을 이어서 진행합니다."
+        private const val CANCELED = "이 PR의 마지막 작업을 취소했습니다. 최종 결정권자가 Approve하면 현재 코드로 병합을 이어서 진행합니다."
         private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING, AutoMergeStatus.MERGING)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
     }

@@ -5,6 +5,7 @@ import com.ade.domain.CiStatus
 import com.ade.domain.InquiryId
 import com.ade.domain.Mergeability
 import com.ade.domain.OutsideReview
+import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
@@ -146,16 +147,105 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
         track(3)
         val task: TaskId = taskOf(12)
         assertTrue(state(task).startsWith("RETURNED ${me}가 변경을 요청했습니다(Request changes)."), state(task))
-        assertEquals(emptyList<String>(), rows("select id from inquiry"))
+        assertEquals("ANSWERED 2 $me", rows("select concat(status, ' ', answered_option, ' ', answered_by) from inquiry").single())
+        assertTrue(comments.written.none { "답변이 필요합니다" in it }, comments.written.toString())
 
         push(12, 2)
         runReview()
         track(2)
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
-        assertTrue("이름을 줄여 주세요" in rows("select background from inquiry where id = ${question().value}").single(), rows("select background from inquiry").toString())
+        assertTrue("병합하지 않기로" in rows("select background from inquiry where id = ${question().value}").single(), rows("select background from inquiry").toString())
         submit(ReviewState.APPROVED)
         track(2)
         assertEquals(listOf("12 ${commit(12, 2)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("묻기 전에 남긴 Request changes는 최종 결정권자를 바꿔도 남는다. 새 결정권자가 정할 때까지 자동 병합하지 않는다")
+    fun keepsRejectionAfterDeciderChanged() {
+        val project: Project = turnOn()
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        list(12)
+        track(2)
+        submit(ReviewState.CHANGES_REQUESTED, "이 방식은 안 됩니다", login = "lead-dev", association = "COLLABORATOR", id = 55)
+        track(2)
+        if (rows("select id from task where status = 'QUEUED'").isNotEmpty()) runNextTask.execute()
+        track(2)
+        assertTrue(state(taskOf(12)).startsWith("RETURNED lead-dev가 변경을 요청했습니다"), state(taskOf(12)))
+        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
+        track(3)
+        if (rows("select id from task where status = 'QUEUED'").isNotEmpty()) runNextTask.execute()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+    }
+
+    @Test
+    @DisplayName("묻기 전에 Approve한 뒤 멈추라고 했으면 병합하지 않고 묻는다")
+    fun readsWordsAfterEarlyApproval() {
+        turnOn()
+        review("쓰던 방식을 바꾼다.\nGRADE: T3\nVERDICT: MERGE")
+        list(12)
+        track(2)
+        submit(ReviewState.APPROVED)
+        post("잠깐, 아직 병합하지 마세요. 확인할 것이 남았어요")
+        runReview()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        question()
+
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("승인으로 받지 않은 Approve는 이유를 적어 알린다. 이전 commit에 했거나, 리뷰어가 고칠 것을 알리기 전에 했을 때다. 같은 것을 되풀이해 알리지 않는다")
+    fun tellsUnusedApproval() {
+        turnOn()
+        hold()
+        open(12)
+        track()
+        push(12, 2)
+        runReview()
+        track(2)
+        val asked: InquiryId = question()
+        submit(ReviewState.APPROVED, commit = commit(12, 1))
+        track(3)
+        assertTrue(question() != asked, rows("select concat(id, ' ', status) from inquiry").toString())
+        assertTrue("이전 커밋(${commit(12, 1).take(7)})에 남긴 것이라" in comments.written.last(), comments.written.last())
+        val written: Int = comments.written.size
+        repeat(3) {
+            change(12) { it }
+            track(1)
+        }
+        assertEquals("$written []", "${comments.written.size} ${pullRequests.merged}")
+
+        review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
+        push(12, 3)
+        track(2)
+        submit(ReviewState.APPROVED)
+        runNextTask.execute()
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("@$me" in comments.written.last() && "비밀번호를 로그에 남긴다" in comments.written.last(), comments.written.last())
+    }
+
+    @Test
+    @DisplayName("리뷰를 취소한 PR에 Approve하면 리뷰 결과가 없다고 알리고 묻는다. 그것을 보고 다시 Approve하면 병합한다")
+    fun asksAfterCanceledReview() {
+        turnOn()
+        list(12)
+        track(2)
+        cancelTask.execute(taskOf(12), viewer)
+        track(2)
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue("리뷰를 취소해" in rows("select background from inquiry where id = ${question().value}").single(), rows("select background from inquiry").toString())
+
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals("[12 ${commit(12, 1)}] 0", "${pullRequests.merged} ${agentRunner.ran.size}")
     }
 
     @Test

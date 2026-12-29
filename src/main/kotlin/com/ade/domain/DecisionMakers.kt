@@ -18,4 +18,7 @@ class DecisionMakers(
         val members: List<String> = projectRepository.findMembers(id)
         return members.find { it.equals(owner, ignoreCase = true) } ?: members.firstOrNull() ?: owner
     }
+
+    // 이 프로젝트를 쓰는 사람인지. 아니면 PR에서 일을 시킬 수 없다(RequestPolicy). 규칙에 다른 사람을 정해 두었으면 그럴 수 있다.
+    fun isMember(id: ProjectId, login: String): Boolean = projectRepository.findMembers(id).any { it.equals(login, ignoreCase = true) }
 }

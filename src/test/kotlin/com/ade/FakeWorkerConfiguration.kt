@@ -443,11 +443,25 @@ class FakeBaseMerges : BaseMerges {
     // 기준 branch를 합치기만 한 commit.
     val merged: MutableSet<String> = CopyOnWriteArraySet()
 
+    // from에 기준 branch를 합치기만 하면 to인지. 바꾸지 않으면 어디서부터든 merged에 있는 commit이면 그렇다.
+    @Volatile
+    lateinit var isSameChange: (from: String, to: String) -> Boolean
+
     // clone을 읽지 못한다.
     @Volatile
     var fails = false
 
-    override fun isOnlyBase(task: Task, number: Int, from: String, to: String): Boolean = if (fails) error("git merge-tree: exit 1") else to in merged
+    init {
+        reset()
+    }
+
+    fun reset() {
+        merged.clear()
+        isSameChange = { _, to -> to in merged }
+        fails = false
+    }
+
+    override fun isOnlyBase(task: Task, number: Int, from: String, to: String): Boolean = if (fails) error("git merge-tree: exit 1") else isSameChange(from, to)
 }
 
 class FakeCiRuns : CiRuns {

@@ -13,6 +13,7 @@ class OutsideTalkReader(
     private val inquiryRepository: InquiryRepository,
     private val requestPolicy: RequestPolicy,
     private val decisionMakers: DecisionMakers,
+    private val reviewedChanges: ReviewedChanges,
 ) {
     // 저장소에 권한이 있는 사람과 PR을 올린 쪽의 것만 본다. 올린 쪽은 저장소에 쓸 수 있는 bot일 수도 있어 이름으로 가린다.
     // 질문은 댓글을 읽은 뒤에 읽는다(InquiryRemark).
@@ -38,11 +39,12 @@ class OutsideTalkReader(
         val all: List<SentAnswer> = ((talk.remarks - verdicts.toSet()).map { SentAnswer(it, InquiryRemark.of(it, inquiries)) } + verdicts.map { SentAnswer(it, answer = null) }).sortedBy { it.remark.writtenAt }
         val heard: List<SentAnswer> = all.filter { !it.remark.isFromServer && (it.remark.author.trusted || it.remark.author.login == now.author) }
         val (answers: List<SentAnswer>, remarks: List<SentAnswer>) = heard.partition { it.answer != null || it.remark in verdicts || isUnnumbered(it.remark) }
+        val approval: SentAnswer? = heard.find { it.remark in talk.verdicts && it.remark.verdict == ReviewState.APPROVED && it.remark.author.trusted && it.remark.author.login.equals(decider, ignoreCase = true) }
         OutsideTalk(
             remarks.map { it.remark }, answers, heard.filter { (it in answers || mayRefuse(it)) && (mayDecide(it.remark.author) || wasDecider(it.remark)) },
             remarks.filter { (mayDecide(it.remark.author) || wasDecider(it.remark)) && it.decision != MergeDecision.MERGE && it.isWritten && !it.isInVerdict },
             heard.map { it.remark }.filter { mayDecide(it.author) }.toSet(), inquiries.filter { it.decider != null }, question, all,
-            approval = heard.find { it.remark in talk.verdicts && it.remark.verdict == ReviewState.APPROVED && it.remark.author.trusted && it.remark.author.login.equals(decider, ignoreCase = true) },
+            approval, isApprovalCurrent = approval != null && reviewedChanges.isCurrent(this, approval.remark), candidate,
         )
     }
 }
@@ -92,6 +94,9 @@ class OutsideTalk(
     private val posted: List<SentAnswer>,
     // 최종 결정권자의 지금 유효한 Approve. 앞의 변경에 한 것일 수도 있다.
     val approval: SentAnswer?,
+    // 그 Approve가 지금의 변경을 보고 한 것인지.
+    val isApprovalCurrent: Boolean,
+    private val candidate: MergeCandidate,
 ) {
     // 이 PR에서 마지막으로 받은 답.
     private val answered: Inquiry? = questions.filter { it.answer != null }.maxByOrNull { checkNotNull(it.answer).answeredAt }
@@ -112,14 +117,18 @@ class OutsideTalk(
     // 답으로 받은 리뷰를 취소했다(Dismiss).
     val isReviewDismissed: Boolean = source?.remark?.verdict == ReviewState.DISMISSED
 
+    // 답을 GitHub의 리뷰로 받았다.
+    val isAnsweredByReview: Boolean = answered?.answer?.isReview == true
+
     // 번호로 답한 댓글을 나중에 고치거나 지웠거나, 답으로 받은 리뷰를 취소했다. 고쳐도 쓴 때는 그대로라 새로 쓴 것으로는 보이지 않는다. 글로 답한 것은 다듬었을 수 있어, 병합하지 않는다는 말로 바꿨을 때만 친다.
     val isAnswerEdited: Boolean = answered?.answer?.takeIf { it.url != null }?.let { if (MergeDecision.of(it) == MergeDecision.REVIEW) source?.decision == MergeDecision.DECLINE else source?.stillSays(it) != true } == true
 
     // 정할 수 있는 사람이 답이 아니라 말로 쓴 것 가운데, 병합한다고 정한 사람이 듣지 못한 것. "/ade" 없이 멈추라고 쓴 것일 수 있다. 정말 그런 뜻인지는 서버도 리뷰어도 확실히 가릴 수 없어 다시 묻는다.
     // 그 답 앞의 리뷰가 읽은 말은 뺀다. 그 뒤의 리뷰는 읽었어도 병합한다는 답을 따르느라 지나쳤을 수 있다. readings는 리뷰가 댓글을 읽은 때다.
+    // 아직 답으로 받지 않은 Approve도 병합한다고 정한 것이다. 그 뒤에 쓴 말은 리뷰어가 읽었어도 묻는다.
     fun findUnheard(readings: List<Instant>): List<SentAnswer> {
-        val readAt: Instant = questions.filter { question -> question.answer?.let { MergeDecision.of(it) } == MergeDecision.MERGE }.minOfOrNull { question -> readings.lastOrNull { !it.isAfter(question.askedAt) } ?: Instant.MIN } ?: return emptyList()
-        return findOpenWords(readAt)
+        val readAt: Instant? = questions.filter { question -> question.answer?.let { MergeDecision.of(it) } == MergeDecision.MERGE }.minOfOrNull { question -> readings.lastOrNull { !it.isAfter(question.askedAt) } ?: Instant.MIN }
+        return listOfNotNull(readAt, approval?.remark?.writtenAt).minOrNull()?.let { findOpenWords(it) }.orEmpty()
     }
 
     // 물을 때 함께 알릴 것. 병합한다고 답한 적이 없어도, 마지막 리뷰 뒤에 써서 리뷰어가 읽지 않은 말은 질문만 보고 답하는 사람이 모른다.
@@ -198,10 +207,12 @@ class OutsideTalk(
     }
 
     // 쓴 사람이 그 뒤에 다시 정했거나(거절한 뒤에 글로 답한 것은 물린 것이 아니다), 누구든 그 말을 듣고 병합한다고 정했다. PR에서 답한 사람은 그 앞에 달린 댓글을 본 것이다. 화면에서 답한 사람은 질문에 적은 것만 들었다.
+    // 앞의 변경에 한 Approve는 지금의 변경에 한 말을 풀지 않는다. push한 것을 모르고 열어 둔 화면에서 한 것일 수 있다.
     private fun isResolved(sent: SentAnswer): Boolean {
         fun isByAuthor(login: String?): Boolean = sent.remark.author.login.equals(login, ignoreCase = true)
         fun isLater(time: Instant): Boolean = time.isAfter(sent.remark.writtenAt)
-        return statements.any { it.decision == MergeDecision.MERGE && isByAuthor(it.remark.author.login) && isLater(it.remark.writtenAt) } || questions.any { question ->
+        fun mayAnswer(remark: Remark): Boolean = remark.verdict == null || candidate.isSameChange(remark) || !isOnCurrentChange(sent.remark)
+        return statements.any { it.decision == MergeDecision.MERGE && isByAuthor(it.remark.author.login) && isLater(it.remark.writtenAt) && mayAnswer(it.remark) } || questions.any { question ->
             val answer: InquiryAnswer = question.answer ?: return@any false
             // 답을 고쳐 뜻이 달라졌으면 그 답으로 풀린 것도 되돌아온다.
             if (findSource(answer)?.stillSays(answer) == false) return@any false
@@ -210,6 +221,9 @@ class OutsideTalk(
             (isAfter && isByAuthor(answer.by) && (MergeDecision.of(answer) != MergeDecision.REVIEW || sent.decision != MergeDecision.DECLINE)) || (MergeDecision.of(answer) == MergeDecision.MERGE && (sent.key in question.told || (isAfter && answer.url != null)))
         }
     }
+
+    // 리뷰가 아니면 어느 commit을 보고 쓴 것인지 모른다. 지금의 commit을 처음 본 뒤에 썼으면 그것을 보고 쓴 것으로 친다.
+    private fun isOnCurrentChange(remark: Remark): Boolean = if (remark.verdict != null) candidate.isSameChange(remark) else candidate.headSince?.isAfter(remark.writtenAt) == false
 
     private fun isDifferent(sent: SentAnswer): Boolean {
         val answer: InquiryAnswer = answered?.answer ?: return false

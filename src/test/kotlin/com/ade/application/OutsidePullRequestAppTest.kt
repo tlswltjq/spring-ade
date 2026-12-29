@@ -142,8 +142,7 @@ abstract class OutsidePullRequestAppTest {
         workspaceManager.reset()
         pullRequests.reset()
         revertBranches.reset()
-        baseMerges.merged.clear()
-        baseMerges.fails = false
+        baseMerges.reset()
         ciRuns.reset()
         comments.reset()
         issues.issue = null

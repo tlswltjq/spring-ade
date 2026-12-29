@@ -168,6 +168,31 @@ class PullRequestWriterTest {
     }
 
     @Test
+    @DisplayName("PR을 넘기며 최종 결정권자가 할 수 있는 것만 안내한다. 이미 한 Approve를 받지 않았으면 이유를 적는다")
+    fun guidesApproval() {
+        fun approval(isCurrent: Boolean) = MergeApproval(
+            Remark("https://github.com/octo/sample/pull/7#pullrequestreview-1", IssueAuthor("boss", "OWNER"), "", Instant.EPOCH, review = SubmittedReview(ReviewState.APPROVED, "a".repeat(40))),
+            isCurrent, isRecorded = false, notices = emptyList(), findCommits = { emptySet() },
+        )
+        assertEquals(
+            "현재 코드를 그대로 병합하려면 `boss`가 이 PR에 Approve 리뷰를 남겨 주세요. ADE가 이어서 병합합니다. 수정이 필요하면 Request changes 리뷰에 내용을 적어 주세요. ADE가 수정합니다.",
+            writer.approvalGuide("boss", author = "ade[bot]", mayRequest = true),
+        )
+        assertTrue("ADE의 운영자가 `/ade`로" in writer.approvalGuide("boss", author = "ade[bot]", mayRequest = false))
+        assertTrue(writer.approvalGuide("Boss", author = "boss", mayRequest = true).let { "직접 병합해 주세요" in it && "`/ade`로" in it && "Request changes" !in it })
+        assertTrue(writer.approvalGuide("boss", null, true, approval(isCurrent = true)).startsWith("boss의 [Approve](https://github.com/octo/sample/pull/7#pullrequestreview-1)는 이 내용을 알리기 전에"))
+        assertTrue("이전 커밋(aaaaaaa)에 남긴 것이라" in writer.approvalGuide("boss", null, true, approval(isCurrent = false)))
+    }
+
+    @Test
+    @DisplayName("리뷰하지 못한 채 Approve로 병합한 commit에는 리뷰한 에이전트를 적지 않는다")
+    fun writesMergeMessage() {
+        val approval = Inquiry(InquiryId(3), InquirySubject.OfTask(TaskId("tsk_1")), attemptId = null, RepositoryRef("octo/sample"), 7, InquiryContent.of("병합할까요?"), InquiryStatus.ANSWERED, answer = null, askedAt = Instant.EPOCH, decider = "boss")
+        assertEquals("ADE가 최종 결정권자의 승인을 받아 병합했습니다.\n\n작업: tsk_1\n병합 승인자: boss (Q3)", writer.mergeMessage(task(), reviewer = null, approval))
+        assertTrue("리뷰: reviewer" in writer.mergeMessage(task(), "reviewer", approval))
+    }
+
+    @Test
     @DisplayName("고친 commit의 메시지에 agent의 응답을 넣되, 병합할 때 이슈를 닫는 단어는 지운다")
     fun writesFixMessage() {
         fun message(response: String?): String = writer.fixMessage(history(task(), response, usage = null), fix(FixCause.CiFailure("build", "log")), merged = false)
