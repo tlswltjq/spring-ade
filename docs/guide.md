@@ -714,8 +714,16 @@ ade:
 | Python(pip, uv) | `mise use --global python@3.14 uv` | `pypi.org`, `files.pythonhosted.org` |
 | Go | `mise use --global go@1.25` | `proxy.golang.org`, `sum.golang.org` |
 | Java의 다른 버전 | `mise use --global java@temurin-25` | 적지 않는다 |
-| Maven(`mvnw`가 없는 저장소) | `mise use --global maven@3.9.11` | 적지 않는다 |
+| Maven(`mvnw`가 없는 저장소) | 표 아래의 명령 | 적지 않는다 |
 | Ubuntu의 package | `apt-get update && apt-get install -y ffmpeg` | |
+
+Maven은 다음 명령으로 설치합니다. 다른 버전을 쓰려면 끝의 `3.9.11`만 바꿉니다. 기본 제공 환경 `maven-3.9`도 이 명령을 씁니다.
+
+```
+mise use --global 'http:maven[url=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz,checksum_url=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz.sha512]@3.9.11'
+```
+
+`mise use --global maven@3.9.11`은 Maven을 `archive.apache.org`에서 받습니다. 이 서버는 응답이 느려지거나 연결이 끊기는 일이 잦아 설치가 실패할 수 있습니다. 위 명령은 Maven이 라이브러리를 받는 Maven Central에서 같은 파일을 받고, 함께 올라와 있는 SHA-512 값으로 받은 파일을 확인합니다.
 
 - [mise](https://mise.jdx.dev)는 언어와 도구를 버전대로 설치하는 프로그램이다. `setup`에서 바로 쓸 수 있고, [여기 있는 것](https://mise.jdx.dev/registry.html)을 같은 방법으로 설치한다. ADE에서 돌려 본 것은 Node, Python, Go 1.25, Java 17과 25다. mise를 쓰지 않아도 된다. root로 실행하는 bash라 `apt-get`, `curl`, `npm install --global`이 모두 된다. 여러 줄로 적으면 실패한 줄에서 멈춘다.
 - **agent가 도는 container에서 설치하지 않는 까닭**: 거기에는 root 권한이 없고 허용한 주소에만 연결된다. 그것을 풀면 격리가 없어진다. agent가 바꿔 둔 도구를 다음 작업과 검증이 쓰게 되는 것도 막는다. 그래서 `setup`은 따로 띄운 container에서 agent보다 먼저 돌고, 거기에는 대상 저장소의 코드와 token이 없다. 밖으로 나가는 길은 막지 않는다. 믿는 명령만 적는다. token이나 비밀번호는 적지 않는다. 설치한 것에 남으면 agent가 읽을 수 있다.
