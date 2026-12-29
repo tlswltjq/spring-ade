@@ -116,8 +116,8 @@ class IssueTriageRepository(
 
     // 분류를 마쳤다. 쓴 비용은 앞의 실행에 더한다.
     fun complete(id: TriageId, result: TriageResult, spending: TriageSpending, now: Instant) = end(
-        id, spending, now, "status = 'DONE', answered = false, kind = :kind, grade = :grade, decision = :decision, reason = :reason, duplicate_of = :duplicateOf, failure_reason = null",
-        mapOf("kind" to result.kind.name, "grade" to result.grade.name, "decision" to result.decision.name, "reason" to result.reason, "duplicateOf" to result.duplicateOf),
+        id, spending, now, "status = 'DONE', answered = false, kind = :kind, grade = :grade, decision = :decision, reason = :reason, duplicate_of = :duplicateOf, lacks_criteria = :lacksCriteria, failure_reason = null",
+        mapOf("kind" to result.kind.name, "grade" to result.grade.name, "decision" to result.decision.name, "reason" to result.reason, "duplicateOf" to result.duplicateOf, "lacksCriteria" to result.lacksCriteria),
     )
 
     // 분류하지 못했고 다시 하지 않는다.
@@ -219,6 +219,7 @@ class IssueTriageRepository(
         decision = TriageDecision.valueOf(row.getString("decision")),
         reason = row.getString("reason"),
         duplicateOf = row.getInt("duplicate_of").takeUnless { row.wasNull() },
+        lacksCriteria = row.getBoolean("lacks_criteria"),
     )
 
     companion object {

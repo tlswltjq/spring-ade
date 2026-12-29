@@ -83,6 +83,19 @@ class HttpIssueTracker(
         }
     }
 
+    override fun findIntent(repository: RepositoryRef): String? = call(repository) { rest ->
+        val intent: String? = rest.get().uri("/contents/INTENT.md").header(HttpHeaders.ACCEPT, "application/vnd.github.raw+json").exchange { _, response ->
+            when (response.statusCode.value()) {
+                200 -> StreamUtils.copyToString(response.body, Charsets.UTF_8)
+                404 -> null
+                else -> throw response.failure()
+            }
+        }
+        // 파일이 없을 때와 저장소를 볼 수 없을 때의 상태 코드가 같다. 없는 것으로 보면 완료 조건을 확인하지 않고 시작한다.
+        if (intent == null) rest.checkRepository()
+        intent?.ifBlank { null }
+    }
+
     override fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue> = call(repository) { rest ->
         rest.getPage("/issues?state=closed&sort=updated&direction=desc&", 1, ISSUES)
             .filter { it.pullRequest == null }

@@ -44,7 +44,7 @@ class TriageFinisher(
                 val obstacle: AskingObstacle? = lockAsking(claimed.triage)
                 issueTriageRepository.complete(id, outcome.result, outcome.spending, now)
                 when {
-                    !outcome.result.decision.needsPerson -> comment(claimed.triage, triageCommentWriter.classified(outcome.result, wasAsked = inquiryDesk.findAll(InquirySubject.Triage(id)).isNotEmpty(), obstacle), now)
+                    !outcome.result.decision.needsPerson -> comment(claimed.triage, triageCommentWriter.classified(outcome.result, inquiryDesk.findAll(InquirySubject.Triage(id)), obstacle), now)
                     obstacle == null -> ask(claimed.triage, triageCommentWriter.question(outcome.result), triageCommentWriter.note(outcome.result, claimed.triage))
                     // 되살려 활성화하면 다시 분류해 묻는다.
                     obstacle == AskingObstacle.ARCHIVED -> issueTriageRepository.closeAsked(id, IssueTriage.ARCHIVED, now)

@@ -82,7 +82,7 @@ enum class TriageStatus(val label: String) {
     SKIPPED("분류 안 함"),
 }
 
-class TriageResult(
+data class TriageResult(
     val kind: IssueLabel,
     val grade: MergeGrade,
     val decision: TriageDecision,
@@ -92,6 +92,10 @@ class TriageResult(
     val duplicateOf: Int? = null,
     // 사람이 답해야 할 때 고를 것. 첫 번째가 추천이다. 질문(Inquiry)에만 저장하므로, 저장한 분류를 읽으면 비어 있다.
     val options: List<String> = emptyList(),
+    // 이슈에 사람이 쓰거나 승인한 완료 조건이 없는지. INTENT.md가 있는 저장소에서만 확인한다(CriteriaChecker).
+    val lacksCriteria: Boolean = false,
+    // 완료 조건이 없을 때 모델이 쓴 초안. 선택지처럼 저장하지 않는다.
+    val criteria: List<String> = emptyList(),
 ) {
     init {
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
@@ -118,8 +122,11 @@ enum class TriageDecision(val label: String) {
     QUESTION("작업이 아닌 질문"),
     NEEDS_INFO("정보 부족"),
     NEEDS_DECISION("사람의 결정 필요"),
+
+    // 할 일은 분명하지만 완료 조건이 없는 T2 이슈다. 모델이 고르지 않고 CriteriaChecker가 정한다.
+    NEEDS_CRITERIA("완료 조건 확인 필요"),
     ;
 
     // 사람이 답하기 전에는 진행할 수 없다.
-    val needsPerson: Boolean get() = this == NEEDS_INFO || this == NEEDS_DECISION
+    val needsPerson: Boolean get() = this == NEEDS_INFO || this == NEEDS_DECISION || this == NEEDS_CRITERIA
 }

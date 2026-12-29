@@ -21,6 +21,8 @@ class IssueTriager(
     private val issueClassifier: IssueClassifier,
     private val triagePromptWriter: TriagePromptWriter,
     private val triageAnswerReader: TriageAnswerReader,
+    private val criteriaChecker: CriteriaChecker,
+    private val filedIssues: FiledIssues,
     private val inquiryRepository: InquiryRepository,
     private val clock: Clock,
 ) {
@@ -65,11 +67,14 @@ class IssueTriager(
         return TriageMaterial(
             triage.repository.name, issue, issueTracker.findReadme(triage.repository), opened.filter { it.number != issue.number }.take(MAX_LISTED), issueTracker.findRecentlyClosed(triage.repository),
             inquiryRepository.findAll(InquirySubject.Triage(triage.id)).filter { it.answer != null },
+            issueTracker.findIntent(triage.repository),
+            isWrittenByAgent = filedIssues.find(triage.repository, triage.issueNumber)?.source is IssueSource.Work,
         )
     }
 
     private fun read(claimed: ClaimedTriage, result: AgentResult, material: TriageMaterial, spending: TriageSpending): TriageOutcome = try {
-        TriageOutcome.Classified(triageAnswerReader.read(result.finalResponse, material.known), spending)
+        val answer: TriageResult = triageAnswerReader.read(result.finalResponse, material.known, checksCriteria = material.intent != null)
+        TriageOutcome.Classified(criteriaChecker.check(claimed.triage, material, answer), spending)
     } catch (e: MalformedTriageException) {
         // 이슈에 숨은 지시를 따랐을 수도 있다. 응답은 로그에만 남긴다.
         log.warn("분류한 답을 읽지 못했다: triage={}, {}, response={}", claimed.triage.id.value, e.reason, result.finalResponse.orEmpty().take(1000))
