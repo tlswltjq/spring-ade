@@ -22,6 +22,7 @@ class AutoMergeWriter(
     private val inquiryDesk: InquiryDesk,
     private val clock: Clock,
     private val transactionTemplate: TransactionTemplate,
+    private val retryingTransaction: RetryingTransaction,
 ) {
     // policy의 version은 화면을 열 때의 것이다. 그사이 바뀌었으면 ProjectChangedException이다. 켜면서 리뷰할 에이전트를 고르지 않았으면 만들어 채운다.
     // keepsGoalOnly면 policy의 goalOnly를 보지 않고 지금의 값을 지킨다. policy의 outside는 보지 않는다. 따로 정한다(chooseOutside).
@@ -62,25 +63,24 @@ class AutoMergeWriter(
         val known: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
         val reviewer: String? = if (outside == OutsideReview.OFF) known.reviewer else mergeReviewerChooser.choose(project, known).reviewer
         return autoMergeLock.locking {
-            checkNotNull(
-                transactionTemplate.execute {
-                    val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
-                    if (outside != OutsideReview.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
-                    val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-                    // 서버가 멈춘 뒤에 사람이 병합까지 다시 맡겼으면 그 이유를 본 것이다.
-                    val saved: AutoMergePolicy = current.copy(
-                        outside = outside, reviewer = current.reviewer ?: reviewer, decisionMaker = if (named == null) current.decisionMaker else named.ifEmpty { null },
-                        haltedReason = current.haltedReason.takeUnless { outside == OutsideReview.MERGE },
-                    )
-                    val now: Instant = Instant.now(clock)
-                    autoMergeRepository.savePolicy(project.id, saved, now)
-                    // 사람을 바꿨으면 옛 사람이 답하기 전에 거둔다. 다음에 PR을 볼 때 새 사람에게 묻는다.
-                    if (outside != OutsideReview.MERGE || saved.decisionMaker != current.decisionMaker) inquiryDesk.withdrawMergeQuestions(project.id)
-                    autoMergeRepository.forgetNotifiedOutside(project.id)
-                    auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}, 최종 결정권자 ${saved.decisionMaker ?: "기본"}", now, viewer.userId, project.id)
-                    saved
-                },
-            )
+            // 승인 요청을 취소하거나 응답을 저장하는 쪽은 승인 요청을 먼저 잠그고 프로젝트를 기다린다. 순서가 반대라 deadlock이 생길 수 있다.
+            retryingTransaction.execute {
+                val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
+                if (outside != OutsideReview.OFF && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
+                val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
+                // 서버가 멈춘 뒤에 사람이 병합까지 다시 맡겼으면 그 이유를 본 것이다.
+                val saved: AutoMergePolicy = current.copy(
+                    outside = outside, reviewer = current.reviewer ?: reviewer, decisionMaker = if (named == null) current.decisionMaker else named.ifEmpty { null },
+                    haltedReason = current.haltedReason.takeUnless { outside == OutsideReview.MERGE },
+                )
+                val now: Instant = Instant.now(clock)
+                autoMergeRepository.savePolicy(project.id, saved, now)
+                // 사람을 바꿨으면 옛 사람이 답하기 전에 거둔다. 다음에 PR을 볼 때 새 사람에게 묻는다.
+                if (outside != OutsideReview.MERGE || saved.decisionMaker != current.decisionMaker) inquiryDesk.withdrawMergeQuestions(project.id)
+                autoMergeRepository.forgetNotifiedOutside(project.id)
+                auditRepository.append("OUTSIDE_PULL_REQUESTS", "$outside, 리뷰 ${saved.reviewer}, 최종 결정권자 ${saved.decisionMaker ?: "기본"}", now, viewer.userId, project.id)
+                saved
+            }
         }
     }
 
