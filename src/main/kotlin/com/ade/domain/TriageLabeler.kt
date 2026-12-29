@@ -69,12 +69,17 @@ class TriageLabeler(
         val result: TriageResult = triage.result?.takeIf { it.decision == TriageDecision.WORK } ?: return false
         if ((issue.grade ?: result.grade).needsPerson || issue.assignees.isNotEmpty() || !issue.author.trusted) return false
         if (issueFlowRepository.findPolicy(checkNotNull(triage.repository.projectId)).mode != IssueFlowMode.AUTO) return false
+        val filed: FiledIssue? = filedIssues.find(triage.repository, issue.number)
         // ADE가 만든 이슈의 작업에서 또 발견한 것은 사람이 정한다.
-        if (filedIssues.find(triage.repository, issue.number)?.mayStartAlone == false) return false
+        if (filed?.mayStartAlone == false) return false
         // 분류하는 사이에 사람이 이미 맡겼거나 `ade` 라벨을 붙였다가 뗐으면 사람이 정한 대로 둔다.
         if (issue.has(IssueLabel.ADE) || taskRepository.findAll(triage.repository, issue.number).isNotEmpty() || workOverlaps.findOpen(triage.repository, issue.number).isNotEmpty()) return false
         if (issueTracker.wasRemoved(triage.repository, issue.number, IssueLabel.ADE)) return false
-        // author_association이 COLLABORATOR여도 읽기 권한만 있을 수 있다. ADE가 등록한 이슈는 묻지 않는다.
-        return issue.author.isServer || issueTracker.canWrite(triage.repository, issue.author.login)
+        // 작업 중에 발견했으면 그 작업의 이슈를 쓴 사람을 본다. 쓰기 권한이 없는 사람의 글이 새 작업으로 이어지지 않게 한다.
+        val origin: IssueSource.Work = filed?.source as? IssueSource.Work ?: return isWriter(triage.repository, issue.author)
+        return issueTracker.findAuthor(triage.repository, origin.number)?.let { isWriter(triage.repository, it) } == true
     }
+
+    // author_association이 COLLABORATOR여도 읽기 권한만 있을 수 있다. ADE가 등록한 이슈는 묻지 않는다.
+    private fun isWriter(repository: RepositoryRef, author: IssueAuthor): Boolean = author.isServer || (author.trusted && issueTracker.canWrite(repository, author.login))
 }

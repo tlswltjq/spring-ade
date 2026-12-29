@@ -14,6 +14,9 @@ interface IssueTracker {
     // 닫혔거나 없거나 PR이면 null이다. 저장소를 볼 수 없으면 예외다.
     fun find(repository: RepositoryRef, number: Int): OpenIssue?
 
+    // 이슈를 등록한 사람. 닫힌 이슈도 읽는다. 이슈가 없거나 PR이면 null이다.
+    fun findAuthor(repository: RepositoryRef, number: Int): IssueAuthor?
+
     // 최근에 닫힌 이슈. 최대 30개다. PR은 제외한다. 중복이거나 이미 끝난 요청인지 판단하는 데만 쓴다.
     fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue>
 
