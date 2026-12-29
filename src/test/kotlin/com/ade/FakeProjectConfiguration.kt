@@ -71,6 +71,8 @@ class FakeInstalledGitHub : GitHubApp, UserGitHub {
         repositories.removeIf { it.repository.id == repositoryId }
     }
 
+    override fun readSlug(): String = "ade"
+
     override fun findInstallations(): List<GitHubInstallation> = installations.toList().also { onAsk() }
 
     override fun findInstallation(id: Long): GitHubInstallation? = findInstallations().find { it.id == id }

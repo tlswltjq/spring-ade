@@ -2,6 +2,8 @@ package com.ade.storage
 
 import com.ade.AppModeTest
 import com.ade.domain.FixedCredentialProvider
+import com.ade.domain.GitHubApp
+import com.ade.domain.GitHubAppIdentity
 import com.ade.domain.GitHubCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.GitHubRepository
@@ -41,13 +43,17 @@ class AppCredentialsTest(
     @param:Autowired private val credentials: GitHubCredentialProvider,
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val endpoint: GitHubEndpoint,
+    @param:Autowired private val identity: GitHubAppIdentity,
+    @param:Autowired private val gitHubApp: GitHubApp,
     @param:TempDir private val temp: Path,
 ) : AppModeTest() {
     private val git = CommandLine("git", Duration.ofMinutes(1))
 
     private val root = WorkspaceRoot(temp.resolve("ade"))
-    private val pullRequests = HttpPullRequests(GitHubApi(endpoint, credentials))
-    private val workspaces = GitWorkspaceManager(GitClones(endpoint, credentials, root), ResourceCredentials(emptyMap()), root)
+    private val gitHubApi = GitHubApi(endpoint, credentials)
+    private val authors = AppCommitAuthors(identity, gitHubApp, gitHubApi)
+    private val pullRequests = HttpPullRequests(gitHubApi, authors)
+    private val workspaces = GitWorkspaceManager(GitClones(endpoint, credentials, root), ResourceCredentials(emptyMap()), authors, root)
 
     private val viewer: Viewer by lazy { testProjects.viewer().also { install(it) } }
 
