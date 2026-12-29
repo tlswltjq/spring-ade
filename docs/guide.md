@@ -743,7 +743,7 @@ mise use --global 'http:maven[url=https://repo.maven.apache.org/maven2/org/apach
         image: our-ade-agent
   ```
 
-  자주 쓰는 환경은 적지 않아도 있다. `node-24`, `python-3.14`, `go-1.25`, `java-17`, `java-25`, `gradle-java-17`, `gradle-java-25`, `maven-3.9`다. 설치하는 명령은 위의 표와 같다. 연결할 주소에는 위의 표의 것과 함께 Gradle과 Maven의 저장소, `github.com`도 있다. 저장소가 둘 이상을 쓰면 `java-17+node-24`처럼 이어 적은 이름을 서버가 제안한다. 같은 이름을 `setup-profiles`에 적으면 그것을 쓴다.
+  자주 쓰는 환경은 적지 않아도 있다. `node-24`, `python-3.14`, `go-1.25`, `java-17`, `java-25`, `gradle-java-17`, `gradle-java-25`, `maven-3.9`다. 설치하는 명령은 위의 표와 같다. 연결할 주소에는 위의 표의 것과 함께 Gradle과 Maven의 저장소, `github.com`도 있다. 저장소가 둘 이상을 쓰면 `java-17+node-24`처럼 이어 적은 이름을 서버가 제안한다. 같은 이름을 `setup-profiles`에 적으면 그것을 쓴다. 서버를 업데이트해 이 환경의 명령이 바뀌어도 프로젝트의 설정에는 저장할 때의 명령이 남습니다. 새 명령으로 설치하려면 프로젝트의 설정을 다시 저장합니다.
 
   등록한 설정이 도는지 확인하는 container는 작업의 것과 따로 하나 더 뜬다. memory가 `ade.container.memory`만큼 더 든다.
 - 언어가 다른 저장소를 함께 맡기면 역할과 도구를 맞춘 에이전트를 저마다 등록하고, 저장소의 `default-agent`에 적는다. 기본 `allowedTools`에는 Gradle, Maven, Node, Python, Go의 명령이 있다. 다른 것을 설치했거나 `allowedTools`를 직접 적으면 `Bash(cargo *)`처럼 그 저장소의 명령을 넣는다. 없으면 agent가 테스트를 돌려 보지 못하고 서버의 검증이 처음 확인한다.

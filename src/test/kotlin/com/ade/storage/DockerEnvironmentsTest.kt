@@ -117,6 +117,18 @@ class DockerEnvironmentsTest(
     }
 
     @Test
+    @DisplayName("들어 있는 Maven 환경은 받은 파일이 게시된 SHA-512 값과 다르면 설치하지 않는다")
+    fun checksMaven() {
+        // root로 설치하는 실행 파일이다. mise가 checksum_url을 읽지 않게 되면 여기서 드러난다. 다른 버전의 값과 견주게 해 본다.
+        val maven: String = checkNotNull(BuiltInSetups.on("ade-agent")["maven-3.9"]?.setup)
+        val mismatched: String = maven.substringBefore("checksum_url=") + "checksum_url=" + maven.substringAfter("checksum_url=").replace("{{ version }}", "3.9.10")
+        assertNotEquals(maven, mismatched)
+
+        val failure: SetupFailedException = assertThrows(SetupFailedException::class.java) { containers.prepare(AgentRuntime("ade-agent", mismatched), CancelSignal()) }
+        assertTrue("Checksum mismatch" in checkNotNull(failure.message), failure.message)
+    }
+
+    @Test
     @DisplayName("Gradle이 toolchain을 찾는 자리에 Java 25를 두고, 명령은 그대로 JDK 21로 돈다")
     fun addsToolchain() {
         val output: String = run(checkNotNull(BuiltInSetups.on("ade-agent")["gradle-java-25"]), "java -version 2>&1; /usr/lib/jvm/25/bin/java -version 2>&1")
