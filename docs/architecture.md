@@ -336,6 +336,7 @@ flowchart LR
 | `HttpGitHubApp` | App으로서 GitHub를 부른다. private key로 서명한 5분짜리 증명(JWT)을 요청마다 만든다. 저장소 하나와 필요한 권한만 든 token을 받는다 |
 | `InstallationTokens` | 받은 token을 저장소마다 하나씩 memory에 둔다. GitHub가 준 끝나는 때(`expires_at`)의 10분 전부터 새로 받는다. 함께 물어도 한 번만 받는다 |
 | `AppCredentialProvider` | `GitHubCredentialProvider`의 구현. 프로젝트의 지금 이름과 token을 준다. 막힌 프로젝트, 볼 수 없는 저장소, 다른 workspace의 설치, 프로젝트가 아닌 저장소에는 주지 않는다 |
+| `AppCommitAuthors` | 커밋 작성자를 App의 봇 계정(`<봇 ID>+<slug>[bot]@users.noreply.github.com`)으로 정한다. GitHub에서 한 번 조회해 memory에 둔다 |
 | `InstallationSynchronizer` | 설치와 저장소의 table을 GitHub의 지금 상태에 맞춘다. 켤 때와 5분마다, webhook을 받았을 때, 사람이 누를 때 같은 코드가 한다 |
 | `InstallationBlocker` | 권한을 잃은 것을 적고 그 프로젝트를 막는다(`ProjectBlocker`) |
 | `WebhookReceiver`, `DeliveryHandler` | `POST /webhooks/github`의 서명을 보고 적어 둔다(`github_delivery`). 나중에 그 설치를 맞춘다 |
@@ -344,6 +345,8 @@ flowchart LR
 - 저장소가 다른 설치로 옮겨졌거나, 목록에서 빠졌거나, 설치가 멈추거나 지워지면 프로젝트를 `BLOCKED`로 만든다. 권한을 되찾아도 저절로 풀지 않는다. 기록은 지우지 않는다.
 - GitHub에서 끝까지 읽지 못했으면 아무것도 바꾸지 않는다. 설치가 없다는 답은 목록에서 한 번 더 확인하고, 저장소의 수가 GitHub가 말한 수와 다르면 읽는 사이에 바뀐 것으로 보고 다음에 다시 읽는다.
 - webhook의 내용으로는 막기만 한다. 나머지는 GitHub에 다시 물어 맞추므로, 두 번 오거나 순서가 바뀌거나 빠져도 결과가 같다. 하지 못하면 간격을 늘려 다시 하고, 8번 실패하면 5분마다 맞추는 것에 맡긴다. secret(`ade.app.webhook-secret`)이 없으면 404로 답한다. 서명은 본문만 지키므로, 전에 받은 것을 이름만 바꿔 다시 보내면 또 받는다. 그래도 막히기만 하고, GitHub에 다시 묻기 때문에 권한이 늘지 않는다.
+- ADE의 커밋과 사람의 커밋은 이메일로 구분한다. 봇 계정의 이메일과, 전에 쓰던 `ade@localhost`를 모두 ADE의 것으로 본다. GitHub가 PR에 기준 브랜치를 합친 커밋도 작성자는 봇이다. 푸시한 커밋을 찾을 때는(`GitWorkspaceManager.findPushed`) 작성자가 아니라 committer를 본다.
+- 봇 계정을 조회할 때 GitHub에 연결할 수 없으면 푸시 장애와 똑같이 기다렸다가 다시 시도한다. 봇 계정이 없다는 응답이면 `ade@localhost`로 커밋하고 경고를 남긴다.
 - 테스트는 `FakeGitHubApp`(`src/demo`)을 쓴다. 저장소 여럿, 설치, token의 범위와 기한, 로그인, webhook을 흉내 낸다. `AppModeTest`를 상속하면 이것에 연결한 서버에서 돈다.
 
 ## 프로젝트로 등록한 저장소
@@ -685,7 +688,8 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 제안이 있으면 질문의 답은 지시에 붙이고, 답을 넣어 다시 분석하지 않는다. 한 번 답하면 바꿀 수 없다 ([#96](https://github.com/tlswltjq/spring-ade/issues/96)) | 다시 분석하면 비용이 두 배이고 제안이 통째로 바뀐다. 답이 바뀌면 이미 맡긴 작업과 어긋난다 | `ProposalDecider`, `QuestionAnswerer` |
 | 제안 없이 질문만 낸 분석은 다음 일이 시작될 때까지 할 일이다. 화면에서 답하고 이어서 분석하거나 그만둔다 ([#243](https://github.com/tlswltjq/spring-ade/issues/243)) | 답만 적고 다시 분석하지 않으면 아무것도 이어지지 않는다 | `ProjectSql.UNDECIDED`, `AnalysisContinuer` |
 | 제안은 한 번 정하면 바꿀 수 없다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 고른 수와 버린 수로 분석을 평가한다 | `ProposalDecider` |
-| PR을 병합해도 이슈는 닫히지 않는다. commit의 글쓴이는 `spring-ade`다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter`, `GitWorkspaceManager` |
+| PR을 병합해도 이슈는 닫히지 않는다 | 작업이 이슈의 일부만 했을 수 있다 | `PullRequestWriter` |
+| 커밋 작성자는 GitHub App의 봇 계정이다. App이 없는 서버(`ade.mode=local`)는 `spring-ade`다 ([#352](https://github.com/tlswltjq/spring-ade/issues/352)) | ADE가 작성한 커밋을 GitHub에서 구분할 수 있다. 토큰 방식에는 연결할 봇 계정이 없다 | `AppCommitAuthors`, `AdeConfiguration` |
 | 성능의 기준은 끝난 시도 20,000개와 기다리는 작업 1,000개에서 p95 100ms다 ([#62](https://github.com/tlswltjq/spring-ade/issues/62)) | 하루 50개씩 1년 남짓의 양이다. 기다리는 작업이 5,000개면 넘는다 | `TaskClaimer` |
 
 ## 아직 모르는 것

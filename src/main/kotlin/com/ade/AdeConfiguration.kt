@@ -8,6 +8,8 @@ import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.BuiltInSetups
 import com.ade.domain.Check
+import com.ade.domain.CommitAuthor
+import com.ade.domain.CommitAuthors
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
 import com.ade.domain.DiskPolicy
@@ -172,6 +174,11 @@ class AdeConfiguration {
     @ConditionalOnWorker
     fun gitHubCredentials(properties: AdeProperties): GitHubCredentialProvider =
         FixedCredentialProvider(requireNotNull(properties.github.token?.ifBlank { null }) { "ade.github.token을 적어야 합니다. $WITHOUT_WORKER" })
+
+    // App이 있으면 AppCommitAuthors다.
+    @Bean
+    @ConditionalOnLocalMode
+    fun commitAuthors(): CommitAuthors = CommitAuthors { CommitAuthor.UNLINKED }
 
     @Bean
     @ConditionalOnAppMode

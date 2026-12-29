@@ -31,6 +31,9 @@ class GitHubRepository(
 
 // App으로서 부르는 GitHub API. 호출은 storage의 구현이 한다. GitHub에 닿지 않으면 GitHubUnavailableException이다.
 interface GitHubApp {
+    // App의 지금 이름. App의 주소(github.com/apps/<slug>)와 봇 계정의 이름(<slug>[bot])에 쓰인다.
+    fun readSlug(): String
+
     // 지금 있는 설치 모두. 멈춘 것도 든다.
     fun findInstallations(): List<GitHubInstallation>
 

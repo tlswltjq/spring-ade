@@ -293,6 +293,7 @@ class FakeGitHubApp(
             path == "/installation/repositories" -> installationRepositories(exchange)
             path == "/user" -> userOf(exchange).let { exchange.answer(200, mapOf("id" to it.id, "login" to it.login, "type" to "User")) }
             path == "/user/installations" -> userInstallations(exchange)
+            parts[0] == "users" && parts.size == 2 -> account(exchange, parts[1])
             path.startsWith("/user/installations/") && path.endsWith("/repositories") -> userRepositories(exchange, parts[2].toLong())
             path == "/login/oauth/authorize" -> authorize(exchange)
             path == "/login/oauth/access_token" -> accessToken(exchange)
@@ -310,6 +311,13 @@ class FakeGitHubApp(
         if (parts.size == 2) return exchange.answerPage(installations.values.sortedBy { it.id }.map(::toJson)) { it }
         val installation: Installation = installations[parts[2].toLong()] ?: throw Refused(404, "Not Found")
         if (parts.size == 3) exchange.answer(200, toJson(installation)) else issue(exchange, installation)
+    }
+
+    // 누구나 볼 수 있는 계정의 정보. token을 넣었으면 쓸 수 있는 것이어야 한다.
+    private fun account(exchange: HttpExchange, login: String) {
+        if (exchange.requestHeaders.getFirst("Authorization") != null) grantOf(exchange)
+        val id: Long = if (login == "$slug[bot]") FakeRepository.BOT_ID else users.values.find { it.login == login }?.id ?: throw Refused(404, "Not Found")
+        exchange.answer(200, mapOf("id" to id, "login" to login, "type" to if (id == FakeRepository.BOT_ID) "Bot" else "User"))
     }
 
     private fun issue(exchange: HttpExchange, installation: Installation) {

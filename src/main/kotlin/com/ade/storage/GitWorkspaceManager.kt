@@ -2,6 +2,8 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.CommitAuthor
+import com.ade.domain.CommitAuthors
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
@@ -27,8 +29,8 @@ import org.springframework.stereotype.Component
 import org.springframework.util.FileSystemUtils
 import org.springframework.util.unit.DataSize
 
-// 서버가 만든 commit의 글쓴이. PR에서 사람이 더한 commit과 구분하는 데도 쓴다(HttpPullRequests).
-const val SERVER_EMAIL = "ade@localhost"
+// git 명령 앞에 붙이는 option. 작성자(author)와 커밋한 쪽(committer)이 모두 이것이 된다. 이 컴퓨터의 git 설정에 있는 이름과 email은 쓰지 않는다.
+fun CommitAuthor.toGitOptions(): Array<String> = arrayOf("-c", "user.name=$name", "-c", "user.email=$email")
 
 // 저장소의 clone(GitClones)에서 작업마다 worktree를 만든다.
 //   <root>/tasks/<작업 id>        작업의 worktree
@@ -38,6 +40,7 @@ const val SERVER_EMAIL = "ade@localhost"
 class GitWorkspaceManager(
     private val clones: GitClones,
     private val credentials: ResourceCredentials,
+    private val commitAuthors: CommitAuthors,
     workspaceRoot: WorkspaceRoot,
 ) : WorkspaceManager {
     private val git: CommandLine = clones.git
@@ -84,7 +87,7 @@ class GitWorkspaceManager(
     private fun merge(task: Task, base: String, head: String): Boolean {
         val loggedInGit: CommandLine = clones.loggedInGit(task.repository)
         val merged: CommandOutput = loggedInGit.runBounded(
-            worktreePath(task), *inWorktree(task), *AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
+            worktreePath(task), *inWorktree(task), *LOCAL_AUTHOR, "-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false", "-c", "core.quotePath=false", "merge", "--no-commit", "--no-ff", head,
             maxBytes = MAX_CHANGE_BYTES, successCodes = setOf(0, 1),
         )
         val unmerged: List<IndexEntry> = readIndex(task, "--unmerged")
@@ -94,7 +97,7 @@ class GitWorkspaceManager(
         }
         gitInWorktree(task, "add", "--all")
         val conflicts: String = (merged.text.lines().filter { it.startsWith("CONFLICT") } + describeUnmarked(unmerged, readIndex(task))).joinToString("\n")
-        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", gitInWorktree(task, "write-tree").trim(), "-p", base, "-p", head, input = conflicts).trim()
+        val commit: String = gitInWorktree(task, *LOCAL_AUTHOR, "commit-tree", gitInWorktree(task, "write-tree").trim(), "-p", base, "-p", head, input = conflicts).trim()
         gitInWorktree(task, "update-ref", mergeRef(task), commit)
         // index는 합친 그대로 둔다. PR에 있는 파일이면 .gitignore가 빼는 것도 잃지 않는다.
         gitInWorktree(task, "merge", "--quit")
@@ -306,7 +309,7 @@ class GitWorkspaceManager(
         val tree: String = gitInWorktree(task, "write-tree").trim()
         // PR에서 보면 자기 branch에 기준 branch를 합친 것이다. 첫 부모가 PR의 commit이다.
         val parents: List<String> = merge?.let { listOf(it.head, it.base) } ?: listOf("HEAD")
-        val commit: String = gitInWorktree(task, *AUTHOR, "commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), input = message).trim()
+        val commit: String = gitInWorktree(task, *commitAuthors.find(task.repository).toGitOptions(), "commit-tree", tree, *parents.flatMap { listOf("-p", it) }.toTypedArray(), input = message).trim()
         val branch = "refs/heads/${task.branchName}"
         // PR을 열기 전에는 이 branch를 서버만 쓴다. push한 뒤 저장하기 전에 서버가 멈췄으면 앞의 commit이 있으므로 덮어쓴다("+").
         // PR을 연 뒤에는 사람도 commit을 더한다. 원격의 branch가 고치려던 commit 그대로일 때만 바꾼다.
@@ -340,7 +343,11 @@ class GitWorkspaceManager(
             return@locking null
         }
         // 기준 branch와 합친 것이면 부모가 둘이고, 고치려던 commit이 첫째다.
-        git.run(clones.path(task.repository), "log", "--format=%H %P %ae", "${fix.headCommit}..$head").lines().find { it.split(' ').getOrNull(1) == fix.headCommit && it.endsWith(" $SERVER_EMAIL") }?.substringBefore(' ')
+        val next: List<String> = git.run(clones.path(task.repository), "log", "--format=%H %P %ce", "${fix.headCommit}..$head").lines().filter { it.split(' ').getOrNull(1) == fix.headCommit }
+        if (next.isEmpty()) return@locking null
+        // GitHub가 PR에 기준 branch를 합친 커밋도 작성자(author)는 App의 봇이다. 커밋한 쪽(committer)은 GitHub라 그것으로 구분한다.
+        val emails: Set<String> = commitAuthors.findEmails(task.repository)
+        next.find { it.substringAfterLast(' ') in emails }?.substringBefore(' ')
     }
 
     // link면 가리키는 파일이 아니라 link의 크기다.
@@ -457,7 +464,7 @@ class GitWorkspaceManager(
             RegexOption.IGNORE_CASE,
         )
 
-        // 이 컴퓨터의 git 설정에 있는 이름과 email을 쓰지 않는다.
-        private val AUTHOR: Array<String> = arrayOf("-c", "user.name=spring-ade", "-c", "user.email=$SERVER_EMAIL")
+        // 푸시하지 않고 이 컴퓨터에서만 쓰는 커밋의 작성자.
+        private val LOCAL_AUTHOR: Array<String> = CommitAuthor.UNLINKED.toGitOptions()
     }
 }

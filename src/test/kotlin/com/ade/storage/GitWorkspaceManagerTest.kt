@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.CommitAuthor
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
 import com.ade.domain.GitHubUnavailableException
@@ -49,9 +50,13 @@ class GitWorkspaceManagerTest(
     private val git = CommandLine("git", Duration.ofMinutes(1))
     private val origin: Path = temp.resolve("remote/octo/sample.git")
     private val clone: Path = temp.resolve("ade/repos/octo/sample")
+    // 서버가 커밋할 때 쓰는 작성자.
+    private var author: CommitAuthor = BOT
+
     private val manager = GitWorkspaceManager(
         testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade"))),
         ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")),
+        { author },
         WorkspaceRoot(temp.resolve("ade")),
     )
 
@@ -371,7 +376,7 @@ class GitWorkspaceManagerTest(
 
         assertNotNull(manager.push(task, "이슈 #1 작업"))
 
-        assertEquals("이슈 #1 작업|spring-ade|spring-ade", git.run(origin, "log", "-1", "--format=%s|%an|%cn", task.branchName).trim())
+        assertEquals("이슈 #1 작업|${BOT.name}|${BOT.name}", git.run(origin, "log", "-1", "--format=%s|%an|%cn", task.branchName).trim())
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "${task.branchName}^"))
         assertEquals(
             setOf(".githooks/post-index-change", ":(top)*", "src/new file.txt"),
@@ -794,6 +799,37 @@ class GitWorkspaceManagerTest(
     }
 
     // PR을 연 작업. file.txt를 고쳤다.
+    @Test
+    @DisplayName("App의 봇 계정으로 커밋한다. 봇 계정이 쓴 GitHub의 병합 커밋은 서버가 푸시한 것으로 보지 않고, 예전 작성자로 푸시한 것은 계속 알아본다")
+    fun commitsAsBot() {
+        val task: Task = openPullRequest()
+        assertEquals("${BOT.name} ${BOT.email} ${BOT.name} ${BOT.email}", git.run(origin, "log", "-1", "--format=%an %ae %cn %ce", task.branchName).trim())
+        val fix: TaskFix = fixOf(task)
+        fun reset() = git.run(origin, "update-ref", "refs/heads/${task.branchName}", fix.headCommit)
+        // 서버를 업데이트하기 전에 푸시했다.
+        manager.prepare(task, fix).directory.resolve("file.txt").writeText("고쳤다")
+        author = CommitAuthor.UNLINKED
+        val old: String = checkNotNull(manager.push(task, "고친다", fix))
+        author = BOT
+        assertEquals("ade@localhost", git.run(origin, "log", "-1", "--format=%ce", task.branchName).trim())
+        assertEquals(old, manager.findPushed(task, fix))
+
+        // GitHub가 PR에 기준 branch를 합쳤다(update-branch). 작성자는 봇이고, 커밋한 쪽은 GitHub다.
+        reset()
+        commitTo("develop", "base.txt", "앞서갔다")
+        git.run(origin, "checkout", "--quiet", task.branchName)
+        git.run(origin, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "merge", "--quiet", "--no-ff", "--no-commit", "develop")
+        git.run(origin, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "commit", "--quiet", "--author=${BOT.name} <${BOT.email}>", "-m", "Merge branch 'develop'")
+        git.run(origin, "checkout", "--quiet", "develop")
+        assertNull(manager.findPushed(task, fix))
+        assertThrows(FixDroppedException::class.java) { manager.push(task, "고친다", fix) }
+
+        reset()
+        val pushed: String = checkNotNull(manager.push(task, "고친다", fix))
+        assertEquals(BOT.email, git.run(origin, "log", "-1", "--format=%ae", task.branchName).trim())
+        assertEquals(pushed, manager.findPushed(task, fix))
+    }
+
     private fun openPullRequest(): Task {
         val task: Task = task("tsk_1")
         manager.prepare(task).directory.resolve("file.txt").writeText("PR")
@@ -862,7 +898,7 @@ class GitWorkspaceManagerTest(
             git.run(clone, "config", "remote.origin.url", "$gitUrl/octo/sample.git")
             git.run(clone, "config", "credential.helper", "!touch $marker; echo username=other; echo password=other; :")
             assertThrows(TaskPreparationException::class.java) {
-                GitWorkspaceManager(testClones(gitUrl, root, token = "github-token"), ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")), root).prepare(task("tsk_2"))
+                GitWorkspaceManager(testClones(gitUrl, root, token = "github-token"), ResourceCredentials(mapOf("a" to "other-secret", "b" to "agent-secret")), UNLINKED_AUTHORS, root).prepare(task("tsk_2"))
             }
         } finally {
             server.stop(0)
@@ -1046,7 +1082,7 @@ class GitWorkspaceManagerTest(
         val task: Task = task("tsk_1")
         manager.prepare(task).directory.resolve("new.txt").writeText("new")
         val root = WorkspaceRoot(temp.resolve("ade"))
-        val outside = GitWorkspaceManager(testClones("http://127.0.0.1:${server.address.port}", root), ResourceCredentials(emptyMap()), root)
+        val outside = GitWorkspaceManager(testClones("http://127.0.0.1:${server.address.port}", root), ResourceCredentials(emptyMap()), UNLINKED_AUTHORS, root)
 
         try {
             // 0은 답하지 않고 끊는다.

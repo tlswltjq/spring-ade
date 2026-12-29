@@ -19,7 +19,7 @@ class GitRevertBranchesTest(
 ) {
     private val git = CommandLine("git", Duration.ofMinutes(1))
     private val origin: Path = temp.resolve("remote/octo/sample.git")
-    private val branches = GitRevertBranches(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade"))))
+    private val branches = GitRevertBranches(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), WorkspaceRoot(temp.resolve("ade")))) { BOT }
 
     @BeforeEach
     fun createOrigin() {
@@ -45,7 +45,7 @@ class GitRevertBranchesTest(
         assertEquals(listOf("A\tlater.txt", "M\tb.txt"), changes(merge, "ade/revert-1").filter { "가" !in it && "added" !in it })
         assertEquals("old\n b3\n", "${show("ade/revert-1", "가 나.txt")} ${show("ade/revert-1", "b.txt")}")
         assertEquals(last, run("rev-parse", "ade/revert-1^").trim())
-        assertEquals("되돌리기 ade@localhost", run("log", "-1", "--format=%s %ae", "ade/revert-1").trim())
+        assertEquals("되돌리기 ${BOT.name} ${BOT.email}", run("log", "-1", "--format=%s %an %ae", "ade/revert-1").trim())
 
         assertEquals(RevertPush.Pushed, push(squash, "ade/revert-2"))
         assertEquals(listOf("M\tb.txt"), changes(last, "ade/revert-2"))

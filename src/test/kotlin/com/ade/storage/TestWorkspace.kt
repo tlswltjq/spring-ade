@@ -1,5 +1,7 @@
 package com.ade.storage
 
+import com.ade.domain.CommitAuthor
+import com.ade.domain.CommitAuthors
 import com.ade.domain.FixedCredentialProvider
 import com.ade.domain.GitHubEndpoint
 import com.ade.domain.RepositoryRef
@@ -20,6 +22,12 @@ val SAMPLE = RepositoryRef("octo/sample")
 // REST API만 쓰는 테스트의 GitHub.
 fun testGitHubApi(url: String, token: String = "token"): GitHubApi = GitHubApi(GitHubEndpoint(url, gitUrl = ""), FixedCredentialProvider(token))
 
+// GitHub App이 없는 서버의 커밋 작성자.
+val UNLINKED_AUTHORS = CommitAuthors { CommitAuthor.UNLINKED }
+
+// GitHub App의 봇 계정.
+val BOT = CommitAuthor("ade[bot]", "7+ade[bot]@users.noreply.github.com")
+
 // git만 쓰는 테스트의 clone.
 fun testClones(gitUrl: String, root: WorkspaceRoot, token: String = "unused"): GitClones = GitClones(GitHubEndpoint(apiUrl = "", gitUrl), FixedCredentialProvider(token), root)
 
@@ -37,7 +45,7 @@ fun createTestWorkspace(temp: Path, files: Map<String, String>): Workspace {
         listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"),
     ).forEach { git.run(origin, *it.toTypedArray()) }
     val root = WorkspaceRoot(temp.resolve("ade"))
-    return GitWorkspaceManager(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), root), ResourceCredentials(emptyMap()), root).prepare(
+    return GitWorkspaceManager(testClones(temp.resolve("remote").toUri().toString().trimEnd('/'), root), ResourceCredentials(emptyMap()), UNLINKED_AUTHORS, root).prepare(
         Task(TaskId("tsk_1"), "octo/sample", 1, null, null, "agent", "main", TaskStatus.RUNNING, false, null, null, Instant.EPOCH, Instant.EPOCH),
     )
 }
