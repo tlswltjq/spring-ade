@@ -5,6 +5,7 @@ import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
+import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeResult
@@ -304,7 +305,7 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     }
 
     @Test
-    @DisplayName("병합한다는 답을 받아 병합한 것을 되돌리는 PR에는 누가 어느 질문에 답했는지 적는다. 조건을 붙인 답을 리뷰어에게 넘겨 병합한 것에는 적지 않는다")
+    @DisplayName("사용자가 승인한 병합의 롤백 PR에는 승인자와 승인 요청 번호를 표시한다. 조건을 붙인 답변을 다시 리뷰해 병합했으면 표시하지 않는다")
     fun namesApprover() {
         turnOn()
         hold()
@@ -334,18 +335,29 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
     }
 
     @Test
-    @DisplayName("규칙이 잠시 달라 물은 것을 두고 묻지 않고 병합하면 그 질문을 거둔다. 병합을 시키기 바로 전에 답했으면 병합하지 않고 그 답을 따른다")
-    fun closesUnneededQuestion() {
-        val project: Project = turnOn()
-        val task: TaskId = openWithUnneededQuestion(project)
+    @DisplayName("승인 요청이 대기 중인 PR을 자동 병합하면 승인 요청을 취소하고 승인자를 기록하지 않는다. 병합을 요청한 뒤에 온 승인도 기록하지 않는다")
+    fun mergesWithPendingQuestion() {
+        val merged: TaskId = openWithPendingQuestion()
         trackPullRequests.execute()
-        assertEquals("MERGED null", state(task))
+        assertEquals("MERGED null", state(merged))
         assertEquals("WITHDRAWN", rows("select status from inquiry").single())
-        assertNull(getTask.execute(task, viewer).autoMerge?.inquiryId)
+        assertNull(getTask.execute(merged, viewer).autoMerge?.inquiryId)
 
         clean()
-        val again: Project = turnOn()
-        val other: TaskId = openWithUnneededQuestion(again)
+        val lost: TaskId = openWithPendingQuestion()
+        pullRequests.merge = { throw GitHubUnavailableException("끊겼다") }
+        trackPullRequests.execute()
+        assertEquals("MERGING 병합하고 있습니다.", state(lost))
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        merged(12)
+        assertEquals("MERGED null", state(lost))
+        assertNull(getTask.execute(lost, viewer).autoMerge?.inquiryId)
+    }
+
+    @Test
+    @DisplayName("자동 병합을 요청하기 직전이나 GitHub가 병합을 거절하는 사이에 병합을 거부하면, 다시 병합하지 않고 거부를 따른다")
+    fun followsDeclineWhileMerging() {
+        val before: TaskId = openWithPendingQuestion()
         val asked: InquiryId = question()
         pullRequests.behind = {
             pullRequests.behind = { 0 }
@@ -353,12 +365,24 @@ class MergeOutsidePullRequestTest : OutsidePullRequestAppTest() {
             0
         }
         track(2)
-        assertTrue(state(other).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(other))
-        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue(state(before).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(before))
+        assertEquals(0, pullRequests.merged.size)
+
+        clean()
+        val during: TaskId = openWithPendingQuestion()
+        val other: InquiryId = question()
+        pullRequests.merge = {
+            answerInquiry.execute(other, InquiryChoice.Option(2), viewer)
+            MergeResult.Refused("Base branch was modified")
+        }
+        track(2)
+        assertTrue(state(during).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(during))
+        assertEquals(1, pullRequests.merged.size)
     }
 
-    // 병합해도 된다고 알린 뒤 규칙을 조여 물었다가 되돌린다. 다음에 볼 때 묻지 않고 병합한다.
-    private fun openWithUnneededQuestion(project: Project): TaskId {
+    // 병합해도 된다고 알린 뒤 승인 조건을 강화해 승인을 요청하고, 조건을 되돌린다. 다음에 볼 때 자동 병합한다.
+    private fun openWithPendingQuestion(): TaskId {
+        val project: Project = turnOn()
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         val task: TaskId = open(12)
         track(0)
