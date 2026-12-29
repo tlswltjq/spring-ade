@@ -6,6 +6,7 @@ import org.commonmark.ext.footnotes.FootnotesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
+import org.commonmark.node.LinkReferenceDefinition
 import org.commonmark.node.Node
 import org.commonmark.node.SourceSpan
 import org.commonmark.parser.IncludeSourceSpans
@@ -21,6 +22,48 @@ fun String.visibleText(): String {
 
 // 글자마다 화면에 보이지 않는 짝이 있어, 보이지 않는 문장을 적는 데 쓰인다(U+E0000~U+E007F).
 fun String.withoutTagCharacters(): String = replace(TAG_CHARACTERS, "")
+
+// 화면에 보이지 않거나 글의 방향을 바꾸는 글자를 모두 뺀다. 이어진 emoji는 나뉘어 보일 수 있다. 줄바꿈과 tab은 남긴다.
+fun String.withoutInvisibleCharacters(): String = replace("\r\n", "\n").replace(LINE_BREAKS, "\n").replace(INVISIBLE_CHARACTERS, "")
+
+// 그대로 두면 GitHub가 화면에서 지우는 것을 글자로 보이게 한다. HTML 태그("List<String>"의 <String>도 태그로 읽힌다)와 그 속성, 쓰지 않는 링크의 정의가 그렇다. code 안의 것은 원래 보이므로 그대로 둔다.
+fun String.showingHiddenMarkup(): String {
+    var text: String = this
+    // 태그를 글자로 바꾸면 그 안에 있던 것이 새로 태그로 읽힐 수 있다.
+    repeat(MAX_MARKUP_PASSES) {
+        val markup = HiddenMarkup()
+        PARSER.parse(text).accept(markup)
+        if (markup.positions.isEmpty()) return text
+        text = markup.escape(text)
+    }
+    return text.replace("<", "&lt;")
+}
+
+private class HiddenMarkup : AbstractVisitor() {
+    // 글자로 보이게 할 표시("<"와 "[")가 들어 있는 자리.
+    val positions: MutableList<IntRange> = mutableListOf()
+
+    override fun visit(htmlBlock: HtmlBlock) = add(htmlBlock)
+
+    override fun visit(htmlInline: HtmlInline) = add(htmlInline)
+
+    override fun visit(linkReferenceDefinition: LinkReferenceDefinition) = add(linkReferenceDefinition)
+
+    private fun add(node: Node) {
+        node.sourceSpans.mapTo(positions) { it.inputIndex until it.inputIndex + it.length }
+    }
+
+    fun escape(text: String): String = buildString {
+        var position = 0
+        positions.sortedBy { it.first }.forEach { range ->
+            if (range.first < position) return@forEach
+            append(text, position, range.first)
+            append(text.substring(range).replace("<", "&lt;").replace("[", "\\["))
+            position = range.last + 1
+        }
+        append(text, position, text.length)
+    }
+}
 
 // 주석인지 code나 글자인지는 Markdown을 해석해야 안다. HTML로 읽힌 곳에서만 주석을 찾는다.
 private class HiddenComments(
@@ -76,5 +119,13 @@ private val PARSER: Parser = Parser.builder()
     .extensions(listOf(FootnotesExtension.create()))
     .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
     .build()
+
+// 줄을 바꾸는 다른 글자들. 화면에서는 보이지 않는다.
+private val LINE_BREAKS = Regex("[\\r\\x{85}\\x{2028}\\x{2029}]")
+
+// 제어 문자(Cc), 서식 문자(Cf. 폭이 없는 글자, 글의 방향, tag), 폭이 없거나 빈칸으로 보이는 한글 채움 문자, 앞 글자의 모양을 고르는 문자(variation selector), 점이 없는 점자다.
+private val INVISIBLE_CHARACTERS = Regex("[\\p{Cc}\\p{Cf}\\x{034F}\\x{115F}\\x{1160}\\x{17B4}\\x{17B5}\\x{180B}-\\x{180F}\\x{2800}\\x{3164}\\x{FFA0}\\x{FE00}-\\x{FE0F}\\x{E0000}-\\x{E0FFF}&&[^\\n\\t]]")
+
+private const val MAX_MARKUP_PASSES = 5
 
 private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E007F}]")

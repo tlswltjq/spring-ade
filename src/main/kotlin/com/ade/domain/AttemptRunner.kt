@@ -8,6 +8,7 @@ import java.time.Duration
 import java.time.Instant
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -29,6 +30,8 @@ class AttemptRunner(
     private val runMetrics: RunMetrics,
     private val activityRecorder: ActivityRecorder,
     private val outageWaiter: OutageWaiter,
+    // ade.mode=app에만 있다.
+    private val findingRecorder: ObjectProvider<FindingRecorder>,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -56,7 +59,7 @@ class AttemptRunner(
         val finishedAt: Instant = Instant.now(clock)
         // agent의 결과는 아직 memory에만 있다. DB에 닿을 때까지 기다린다.
         outageWaiter.save(isSaved = { taskAttemptRepository.isEnded(claimed.attempt.id) }) {
-            taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), finishedAt)
+            finish(claimed, assignment, result, finishedAt)
             val took: Duration = Duration.between(claimed.attempt.startedAt, finishedAt)
             runMetrics.finished(FinishedRun(RunKind.TASK, assignment.reservation.resource, result.outcome, took, result.usage))
             // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
@@ -78,11 +81,17 @@ class AttemptRunner(
         return result
     }
 
+    // 응답에 맡은 일과 관계없는 문제가 있으면 등록할 이슈로 함께 적고, 응답에서는 뺀다.
+    private fun finish(claimed: ClaimedTask, assignment: AgentAssignment, result: AgentResult, finishedAt: Instant) {
+        val response: String? = if (result.outcome == AgentOutcome.SUCCEEDED) findingRecorder.ifAvailable?.record(claimed, result.finalResponse, finishedAt) ?: result.finalResponse else result.finalResponse
+        taskAttemptRepository.finish(claimed.attempt.id, result.withResponse(response), assignment.reservation.charge(result), finishedAt)
+    }
+
     // 시도만 끝낸다. 작업은 RUNNING으로 두어 다시 켤 때 이어 간다(InterruptedTaskRecoverer). 서버가 멈추는 중이라 저장은 한 번만 해 본다. 하지 못하면 쓴 양을 모르는 시도로 남는다.
     private fun saveInterrupted(claimed: ClaimedTask, assignment: AgentAssignment, result: AgentResult) {
         try {
             transactionTemplate.executeWithoutResult {
-                taskAttemptRepository.finish(claimed.attempt.id, result, assignment.reservation.charge(result), Instant.now(clock))
+                finish(claimed, assignment, result, Instant.now(clock))
             }
         } catch (e: Exception) {
             log.warn("끊긴 실행이 쓴 양을 저장하지 못했다: attempt={}, {}", claimed.attempt.id.value, e.toString())

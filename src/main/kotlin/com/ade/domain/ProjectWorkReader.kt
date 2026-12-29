@@ -2,8 +2,11 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ProjectWorkRepository
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import org.springframework.stereotype.Component
 
@@ -23,6 +26,8 @@ class ProjectWorkReader(
     private val projectSetupReader: ProjectSetupReader,
     private val workOverlaps: WorkOverlaps,
     private val recheckReader: RecheckReader,
+    private val filedIssueRepository: FiledIssueRepository,
+    private val clock: Clock,
 ) {
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
@@ -76,7 +81,7 @@ class ProjectWorkReader(
         val tasks: Map<Int, List<TaskSummary>> = tasksOf(project, numbers).groupBy { it.task.issueNumber }
         val analyses: Map<Int, List<AnalysisEntry>> = projectWorkRepository.findAnalyses(project.id, numbers).groupBy { it.analysis.issueNumber }
         val overlaps: Map<Int, List<WorkOverlap>> = workOverlaps.findAll(project.ref, numbers)
-        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty(), overlaps[it.number].orEmpty()) }, workReadinessReader.read(project, AgentWork.TASK), page, found?.hasNext ?: false, failure)
+        return ProjectIssues(project, issues.map { IssueWork(it, tasks[it.number].orEmpty(), analyses[it.number].orEmpty(), overlaps[it.number].orEmpty()) }, workReadinessReader.read(project, AgentWork.TASK), page, found?.hasNext ?: false, failure, filedIssueRepository.findUnfiled(project.id, Instant.now(clock).minus(REFUSED_SHOWN), MAX_UNFILED))
     }
 
     // GitHub를 부른다. 트랜잭션 안에서 부르지 않는다.
@@ -128,5 +133,9 @@ class ProjectWorkReader(
         private const val RECENT = 5
         private val START_ORDER: List<ProjectState> = listOf(ProjectState.READY, ProjectState.DRAFT, ProjectState.VERIFYING, ProjectState.PAUSED)
         private const val MAX_PRIORS = 100
+        private const val MAX_UNFILED = 20
+
+        // 거절된 이슈는 이만큼 보여 준다. 그사이에 까닭을 고쳐 다시 등록할 수 있다.
+        private val REFUSED_SHOWN: Duration = Duration.ofDays(7)
     }
 }

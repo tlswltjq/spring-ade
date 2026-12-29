@@ -3,6 +3,7 @@ package com.ade.domain
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AnalysisRepository
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.FiledIssueRepository
 import com.ade.storage.GoalRepository
 import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskRepository
@@ -22,6 +23,7 @@ class RestorationSettler(
     private val analysisRepository: AnalysisRepository,
     private val autoMergeRepository: AutoMergeRepository,
     private val goalRepository: GoalRepository,
+    private val filedIssueRepository: FiledIssueRepository,
     // local에는 없다.
     private val goalDesk: ObjectProvider<GoalDesk>,
     private val fixFinisher: FixFinisher,
@@ -51,6 +53,8 @@ class RestorationSettler(
             autoMergeRepository.turnOffAll("서버의 기록을 백업에서 되살려 껐습니다.", Instant.now(clock))
             inquiryDesk.withdrawMergeQuestions()
             goalDesk.ifAvailable { desk -> goalRepository.findUnended().forEach { askToContinue(desk, it.id) } }
+            // 백업한 뒤에 이미 등록했을 수 있다. GitHub에서 찾아 본 뒤에만 만든다(IssueFiler).
+            filedIssueRepository.doubtAll()
             restorationRepository.markSettled(Instant.now(clock))
         }
         return true

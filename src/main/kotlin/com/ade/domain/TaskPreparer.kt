@@ -20,8 +20,9 @@ class TaskPreparer(
     private val fixGuard: FixGuard,
     private val pullRequests: PullRequests,
     private val agentContainers: AgentContainers,
-    // ade.mode=app에만 있다.
+    // 아래의 둘은 ade.mode=app에만 있다.
     private val goalPlanPromptWriter: ObjectProvider<GoalPlanPromptWriter>,
+    private val findingPromptWriter: ObjectProvider<FindingPromptWriter>,
 ) {
     fun prepare(claimed: ClaimedTask, assignment: AgentAssignment): AgentJob {
         // 접수한 뒤에 서버를 다시 켜면 설정이 바뀌었을 수 있다.
@@ -41,14 +42,15 @@ class TaskPreparer(
         }
         val history: TaskHistory = taskReader.readHistory(claimed.task.id)
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
+        val findings: String? = if (isPlan) null else findingPromptWriter.ifAvailable?.write(claimed.task, isReview = fix?.cause is FixCause.MergeReview)
         val prompt: String = when {
             isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
-            isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, checkNotNull(fix).headCommit, assignment.agent.profile, decisionWriter.writeOutside(claimed.task, history.inquiries))
-            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries))
+            isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, checkNotNull(fix).headCommit, assignment.agent.profile, decisionWriter.writeOutside(claimed.task, history.inquiries), findings)
+            fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries), findings)
             else -> {
                 val consultation: Consultation = taskInquirer.consult(history, claimed.attempt)
                 val decisions: String? = if (fix?.cause is FixCause.Findings) decisionWriter.write(claimed.task, consultation.answeredBefore) else null
-                promptWriter.write(claimed.task, fix, checkFailure, consultation, decisions)
+                promptWriter.write(claimed.task, fix, checkFailure, consultation, decisions, findings)
             }
         }
         agentContainers.prepare(repository.runtime, claimed.cancel)

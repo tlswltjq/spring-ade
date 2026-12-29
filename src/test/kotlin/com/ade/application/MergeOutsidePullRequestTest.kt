@@ -114,6 +114,21 @@ class MergeOutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("리뷰어가 적은 PR과 관계없는 문제는 등록할 이슈로 적고, 판정과 댓글에는 넣지 않는다. 사람이 정해야 시작한다")
+    fun recordsUnrelatedFinding() {
+        turnOn()
+        review("살펴보았다.\n\n```ade-finding\n{\"title\": \"로그아웃이 세션을 지우지 않는다\", \"body\": \"본문\", \"evidence\": [\"src/Logout.kt:3 여기\"]}\n```\n\nGRADE: T2\nVERDICT: MERGE")
+        val task: TaskId = open(12)
+        track(3)
+        assertTrue("# 이 PR과 관계없는 문제를 찾았을 때" in prompts.single() && prompts.single().indexOf("관계없는 문제를 찾았을 때") < prompts.single().indexOf("# PR #12"), prompts.single())
+        sendReplies.execute()
+        track()
+        assertEquals("MERGED null", state(task))
+        assertFalse("로그아웃" in comments.written.single() || "ade-finding" in comments.written.single(), comments.written.single())
+        assertEquals("로그아웃이 세션을 지우지 않는다 WORK 2 12 PENDING", rows("select concat_ws(' ', title, origin, depth, source_number, status) from filed_issue").single())
+    }
+
+    @Test
     @DisplayName("병합하지 않는다고 답하면 새 commit을 기다린다. 앞의 답은 새 commit에 쓰지 않는다")
     fun respectsDecline() {
         turnOn()

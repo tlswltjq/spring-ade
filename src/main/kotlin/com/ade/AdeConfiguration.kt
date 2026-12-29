@@ -99,12 +99,12 @@ class AdeConfiguration {
     fun diskPolicy(properties: AdeProperties): DiskPolicy = DiskPolicy(properties.worker.minFreeDisk)
 
     // 작업을 실행하는 thread 말고도, 분석과 남은 PR을 여는 것과 연 PR을 따라가는 것과 충돌한 PR을 견주는 것과 이슈의 댓글을 읽는 것과 이슈의 제목을 읽는 것과 답을 다는 것과 버려진 작업을 정리하는 것과 지표를 내보내는 것이 하나씩 쓴다.
-    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것과 프로젝트의 설정을 확인하는 것이 더 있다.
+    // ade.mode=app이면 설치를 맞추는 것과 받아 둔 webhook을 처리하는 것과 프로젝트의 설정을 확인하는 것과 이슈를 등록하는 것이 더 있다.
     @Bean
     @ConditionalOnWorker
     fun schedulerThreads(properties: AdeProperties): ThreadPoolTaskSchedulerCustomizer {
         require(properties.worker.concurrency > 0) { "ade.worker.concurrency는 0보다 커야 합니다." }
-        val others: Int = if (properties.mode == AdeMode.APP) 13 else 9
+        val others: Int = if (properties.mode == AdeMode.APP) 14 else 9
         return ThreadPoolTaskSchedulerCustomizer { it.poolSize = properties.worker.concurrency + others }
     }
 
@@ -123,9 +123,8 @@ class AdeConfiguration {
     fun resourceCredentials(properties: AdeProperties): ResourceCredentials =
         ResourceCredentials(properties.resources.associate { it.name to it.credential })
 
-    // 화면에 보여 줄 글에서 가릴 것. App이 받는 token은 바뀌므로 모양으로 찾는다.
+    // 화면에 보여 주거나 GitHub 이슈로 등록할 글에서 가릴 것. App이 받는 token은 바뀌므로 모양으로 찾는다.
     @Bean
-    @ConditionalOnWorker
     fun serverSecrets(properties: AdeProperties, credentials: ResourceCredentials): ServerSecrets =
         ServerSecrets(credentials, listOfNotNull(properties.github.token, properties.app.clientSecret, properties.app.webhookSecret).filter { it.isNotBlank() })
 

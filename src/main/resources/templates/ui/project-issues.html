@@ -6,8 +6,39 @@
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <div class="list-head"><h2>열린 이슈</h2> <a id="reload" th:href="${page.href}">새로 고침</a></div>
+  <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span><th:block th:if="${errorLink != null}"> <a id="error-link" th:href="${errorLink.href}" th:text="${errorLink.label}">#12 보기</a></th:block></p>
+  <!--/* key가 같으면 두 번 눌러도 한 번만 등록한다. */-->
+  <details id="register" th:if="${page.form != null}" th:open="${page.form.input.unsent}">
+    <summary id="register-open" class="button">이슈 등록</summary>
+    <form method="post" class="fields box" data-permanent th:attr="data-unsent=${page.form.input.unsent} ? 'true'" th:action="@{/ui/projects/{id}/issues(id=${page.head.id})}">
+      <input type="hidden" name="key" th:value="${page.form.input.key}">
+      <div>
+        <label for="issue-title">제목</label>
+        <input id="issue-title" name="title" type="text" required autocomplete="off" th:attr="maxlength=${page.form.maxTitle}" th:value="${page.form.input.title}" placeholder="예: 주문을 취소해도 재고가 늘지 않습니다">
+      </div>
+      <div>
+        <label for="issue-body">내용</label>
+        <textarea id="issue-body" name="body" rows="8" required th:attr="maxlength=${page.form.maxBody}" aria-describedby="register-notes" placeholder="어떤 상황에서 무엇이 잘못되는지, 어떻게 되어야 하는지 적습니다." th:text="${page.form.input.body}"></textarea>
+        <p id="register-notes" class="hint">GitHub에 이슈로 등록합니다. 비밀번호나 토큰처럼 보이는 값은 가립니다.<strong th:if="${page.form.isPublic}"> 공개 저장소라 누구나 볼 수 있습니다.</strong></p>
+      </div>
+      <div class="actions"><button id="register-send" class="primary">등록</button></div>
+    </form>
+  </details>
+  <section id="unfiled" th:unless="${page.unfiled.isEmpty()}">
+    <h2>등록 중인 이슈</h2>
+    <ul class="steps">
+      <li th:each="issue : ${page.unfiled}">
+        <div>
+          <strong th:text="${issue.title}">제목</strong>
+          <span class="line"><span th:text="${issue.note}">이 화면에서 등록했습니다. ADE가 이어서 등록합니다.</span> <time th:title="${issue.created.full}" th:text="${issue.created.text}">방금</time></span>
+          <details th:id="|${issue.id}-body|"><summary th:id="|${issue.id}-open|">내용</summary><pre class="prose" th:text="${issue.body}">내용</pre></details>
+        </div>
+        <span class="badge" th:classappend="|tone-${issue.badge.tone}|" th:text="${issue.badge.label}">등록 대기</span>
+      </li>
+    </ul>
+  </section>
   <p class="alert" role="alert" th:if="${page.failure != null}" th:text="${page.failure}">GitHub에 닿지 않습니다.</p>
-  <p class="empty" th:if="${page.failure == null and page.issues.isEmpty()}">열린 이슈가 없습니다. GitHub에 이슈를 쓰면 여기에서 맡길 수 있습니다.</p>
+  <p class="empty" th:if="${page.failure == null and page.issues.isEmpty()}">열린 이슈가 없습니다. 여기에서 등록하거나 GitHub에 이슈를 쓰면 맡길 수 있습니다.</p>
   <p id="blocked" th:if="${page.blocked != null}" th:text="${page.blocked}">맡길 수 없는 이유</p>
   <table class="tasks" th:unless="${page.issues.isEmpty()}">
     <thead><tr><th scope="col">이슈</th><th scope="col">작업</th><th scope="col">작성자</th><th scope="col">업데이트</th></tr></thead>
