@@ -50,7 +50,7 @@ class CodexCliAgentRunner(
         }
         streams.join()
 
-        return toResult(job, session, finished, running.image).also { streams.logProblems(job, it, running.process.exitValue()) }
+        return toResult(job, session, finished, running.image).also { streams.logProblems("attempt=${job.attempt.id.value}", it, running.process.exitValue()) }
     }
 
     private fun environment(agent: AgentProfile, credential: String): Map<String, String> = mapOf(

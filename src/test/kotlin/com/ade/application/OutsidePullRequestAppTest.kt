@@ -5,6 +5,7 @@ import com.ade.FakeBaseMerges
 import com.ade.FakeCheckRunner
 import com.ade.FakeCiRuns
 import com.ade.FakeIssueReader
+import com.ade.FakeIssueTracker
 import com.ade.FakePullRequestComments
 import com.ade.FakePullRequests
 import com.ade.FakeRevertBranches
@@ -115,6 +116,9 @@ abstract class OutsidePullRequestAppTest {
     protected lateinit var comments: FakePullRequestComments
 
     @Autowired
+    protected lateinit var issueTracker: FakeIssueTracker
+
+    @Autowired
     protected lateinit var jdbcClient: JdbcClient
 
     protected val viewer: Viewer by lazy { testProjects.viewer() }
@@ -145,6 +149,7 @@ abstract class OutsidePullRequestAppTest {
         baseMerges.reset()
         ciRuns.reset()
         comments.reset()
+        issueTracker.clear()
         issues.issue = null
         registerAgent.execute(testAgent(name = "kotlin-backend"))
         registerAgent.execute(testAgent(name = REVIEWER, allowedTools = listOf("Read", "Bash(git diff *)")))
