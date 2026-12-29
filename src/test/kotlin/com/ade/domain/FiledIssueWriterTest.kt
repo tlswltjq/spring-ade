@@ -42,11 +42,16 @@ class FiledIssueWriterTest {
         val value = "hunter2hunter2"
         listOf(
             "password = \"$value\"", "db.password = $value", "spring.datasource.password=$value", "dbPassword: $value", "DB_PASSWORD: $value", "\"clientSecret\": \"$value\"", "`password`: `$value`", "**password**: $value", "**password:** $value",
-            "\\\"password\\\":\\\"$value\\\"", "val password: String = \"$value\"", "if (password == \"$value\")", "비밀번호: $value", "password:\n  $value", "private_key: |\n  $value", "X-Api-Key: $value", "DB_PWD=$value",
+            "\\\"password\\\":\\\"$value\\\"", "val password: String = \"$value\"", "if (password == \"$value\")", "비밀번호: $value", "password:\n  $value", "password:\n  $value 이다", "password:\n  $value==", "\"authorization\": \"$value\"", "**Authorization:** $value", "'password' => '$value'", "private_key: |\n  $value", "X-Api-Key: $value", "DB_PWD=$value",
             "curl -u admin:$value https://a.dev", "--password $value", "--password=$value", "Authorization: \"Bearer $value\"", "\"authorization\": \"Bearer $value\"", "Bearer $value$value",
             "aws_secret_access_key = $value/abcdEFGH", "npm_${"a1".repeat(18)}$value", "sk_live_${"a1".repeat(12)}$value", "hf_${"a1".repeat(17)}$value", "SG.${"a1".repeat(11)}.${"b2".repeat(10)}$value",
             "https://hooks.slack.com/services/T0/B0/$value", "AccountKey=$value==", "ghp\\_${"a1".repeat(18)}$value", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n$value\n-----END PGP PRIVATE KEY BLOCK-----", "-----BEGIN PRIVATE KEY-----\\n$value\\n-----END PRIVATE KEY-----",
             "-----BEGIN PRIVATE KEY-----\n$value\n$value",
+            // 이름이나 따옴표를 붙여 적은 개인 키. 시작이 먼저 가려져도 나머지가 남지 않는다.
+            "\"private_key\": \"-----BEGIN PRIVATE KEY-----\\n$value\\n-----END PRIVATE KEY-----\\n\"", "SSH_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\n$value\n(중략)\n$value\n-----END PRIVATE KEY-----", "secret: `-----BEGIN PRIVATE KEY-----\n$value\n-----END PRIVATE KEY-----`",
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n${value.repeat(4)}", "key.pem:1:-----BEGIN PRIVATE KEY-----\nkey.pem:2:${value.repeat(4)}",
+            "spring.security.oauth2.client.registration.my-authorization-server.client-secret=$value", "spring.security.oauth2.client.registration.my-authorization-server.client-secret: $value", "비밀번호:\n$value", "PASSWORD=($value", "PASSWORD={noop}$value", "PASSWORD=<$value",
+            "PASSWORD=true-$value", "PASSWORD=/tmp/$value", "secret: 2026-12-29-$value", "password: correcthorse$$value", "Authorization: Bearer     $value", "비밀번호: $value(시험 서버)", "\"password\": \"a\\\\$value\"",
         ).forEach { text ->
             val body: String = checkNotNull(writer.draft("제목", "앞\n$text\n뒤")).body
             assertFalse(value in body, body)
@@ -61,9 +66,20 @@ class FiledIssueWriterTest {
         listOf(
             "`if (token==null) return`이 빠졌다", "accessToken=null이면 실패한다", "password=null 이면 NPE가 난다", "TOKEN=값이 없으면 기동에 실패한다", "?token=을 붙이면", "/reset?token=<uuid>", "token: 2026-12-29에 만료된다",
             "secret: src/auth/Secret.kt:42 에서 읽는다", "token: TokenService.kt:42", "password: String", "val token = service.issue(user)", "Authorization: 헤더를 검사하지 않는다", "`Authorization: Bearer` 헤더가 없으면 500이 난다", "PWD=/home/ade/work", "docker run -u 1000:1000 image",
-            "sk-learn-something-very-long-name-here", "jdbc:mysql://localhost:3306/ade 는 root@localhost로",
+            "sk-learn-something-very-long-name-here", "allowedHeaders(\"Authorization\", \"Content-Type\")", "if (authorization == null) return", "authorization = request.getHeader(X)", "'authorization': self.headers.get('Authorization')", "Authentication, Authorization, Roles를 나눈다",
+            "token = sha256(input)", "암호 = SHA-256으로 만든다", "\"INVALID_PASSWORD\": \"Password is wrong\"", "git push -u origin:feature", "chown --user www-data:www-data", "token: {token}", "password: {{ secret1 }}", "privateKey = \"classpath:keys/private1.pem\"", "jdbc:mysql://localhost:3306/ade 는 root@localhost로",
             "`-----BEGIN PRIVATE KEY-----`로 시작하는 키를 읽지 못한다.\n\n재현 방법은 다음과 같다.\n1. 키를 넣는다", "-----BEGIN PRIVATE KEY----- marker is rejected.\n\nReproduce it with this key\nand see.",
         ).forEach { assertEquals(it, writer.draft("제목", it)?.body?.replace("-----***", "-----")) }
+    }
+
+    @Test
+    @DisplayName("비밀 값의 다음 줄과 다음 단어는 가리지 않는다")
+    fun keepsNextLines() {
+        listOf(
+            "DB_PASSWORD=hunter2\nserver.port=8080\n10.0.0.100" to "DB_PASSWORD=***\nserver.port=8080\n10.0.0.100", "DB_PASSWORD=\nDB_HOST=10.0.0.1" to "DB_PASSWORD=\nDB_HOST=10.0.0.1", "DB_PASSWORD:\nDB_HOST: 10.0.0.1" to "DB_PASSWORD:\nDB_HOST: 10.0.0.1",
+            "TOKEN=abc12345 python3 manage.py migrate" to "TOKEN=*** python3 manage.py migrate", "password: hunter2\n10.0.0.100" to "password: ***\n10.0.0.100", "암호:\n1. 화면을 연다" to "암호:\n1. 화면을 연다",
+            "-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----\nserver.port=8080" to "-----BEGIN PRIVATE KEY-----***\nserver.port=8080",
+        ).forEach { (text, masked) -> assertEquals(masked, writer.draft("제목", text)?.body) }
     }
 
     @Test
@@ -72,8 +88,14 @@ class FiledIssueWriterTest {
         val draft = IssueDraft("제목", "앞&#8203;과 &#x202E;뒤 &zwj;&ZeroWidthSpace; &amp; &lt; &nbsp;\n\n[^x]: 숨긴 각주", listOf("a.kt:1 &#8203;"))
         val body: String = writer.body(work(draft), 9)
         assertTrue("앞&amp;#8203;과 &amp;#x202E;뒤 &amp;zwj;&amp;ZeroWidthSpace; &amp; &lt; &nbsp;" in body && "\\[^x]: 숨긴 각주" in body && "- a.kt:1 &amp;#8203;" in body, body)
+        // code 안의 것과 쓰는 각주는 원래 보인다.
+        val shown = "`&#8203;` \\&#8203; 쓴다[^1]\n\n```html\na&shy;b\n```\n\n[^1]: 쓰는 각주"
+        assertTrue(shown in writer.body(work(IssueDraft("제목", shown)), 9), writer.body(work(IssueDraft("제목", shown)), 9))
         val tags = IssueDraft("제목", "<div>\n" + "<".repeat(19_000), List(10) { "a.kt:$it ${"<".repeat(480)}" })
         assertTrue(writer.body(work(tags), 9).length < 65_536)
+        // 잘라도 code를 닫은 자리가 사라져 사용자를 부르지 않는다.
+        val calls = IssueDraft("제목", "<".repeat(9_000) + " `" + "@octocat <".repeat(1_000) + "`")
+        assertFalse(Regex("(?<!`)@octocat").containsMatchIn(writer.body(work(calls), 9).substringAfter("&lt; ").substringBefore("\n\n---").replace(Regex("`[^`]*`"), "")))
     }
 
     @Test
@@ -125,8 +147,9 @@ class FiledIssueWriterTest {
         assertEquals(1, listOf("주문 API가 500을 돌려준다", "주문API가 500을 돌려준다.", "주문 api가 `500`을 돌려준다", "주문\u200B API가 ５００을 돌려준다").map { IssueDraft.keyOf(it) }.distinct().size)
         assertNotEquals(IssueDraft.keyOf("주문 API가 느리다"), IssueDraft.keyOf("결제 API가 느리다"))
         assertNotEquals(IssueDraft.keyOf("a+b가 틀리다"), IssueDraft.keyOf("a-b가 틀리다"))
+        listOf("Login(v2)가 틀리다" to "Login (v2)가 틀리다", "error:timeout" to "error: timeout", "null,undefined" to "null, undefined", "[iOS]login" to "[iOS] login", "1,000건을 읽는다" to "1000건을 읽는다", "a.b" to "a. b").forEach { (one, other) -> assertEquals(IssueDraft.keyOf(one), IssueDraft.keyOf(other)) }
         // 숫자와 이름의 가운데에 있는 문장 부호는 뜻이 있다.
-        listOf("재시도 간격이 1.5초다" to "재시도 간격이 15초다", "버전 1.10이 틀리다" to "버전 11.0이 틀리다", "a[0]을 읽는다" to "a0을 읽는다", "1 5가 나온다" to "15가 나온다").forEach { (one, other) -> assertNotEquals(IssueDraft.keyOf(one), IssueDraft.keyOf(other)) }
+        listOf("재시도 간격이 1.5초다" to "재시도 간격이 15초다", "버전 1.10이 틀리다" to "버전 11.0이 틀리다", "a[0]을 읽는다" to "a0을 읽는다", "1 5가 나온다" to "15가 나온다", "1,5를 읽는다" to "15를 읽는다").forEach { (one, other) -> assertNotEquals(IssueDraft.keyOf(one), IssueDraft.keyOf(other)) }
         assertNotEquals(IssueDraft.keyOf("???"), IssueDraft.keyOf("!!!"))
         assertEquals("src/A.kt:3", IssueDraft("제목", "본문", listOf("`src/A.kt:3` 여기")).location)
         assertNull(IssueDraft("제목", "본문", listOf("src/A.kt 여기", "src/B.kt:3")).location)
@@ -154,7 +177,7 @@ class FiledIssueWriterTest {
         val secrets = ServerSecrets(ResourceCredentials(emptyMap()), emptyList())
         listOf(
             "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\n", "-----BEGIN PRIVATE KEY-----\nabcd\n", "-----BEGIN PRIVATE KEY----- - ", "password", "password: a", "password=", "\"password\": \"a", "password: |\n", "a.password_", "bearer a", "authorization: ",
-            "://a:", "://a:b", "--password a", "-u a:", "eyJaaaaaaaaaa.", "ghp_", "sk-a", "SG.aaaaaaaaaaaaaaaa.", "a-", "a.", "\\", "\"", "\n", " ", "a",
+            "://a:", "://a:b", "-eyJ", "eyJaaaaaaaaaaa", "curl ", "curl -u a", "password:\n", "password: a.", "\"password\": \"a\\", "--password a", "-u a:", "eyJaaaaaaaaaa.", "ghp_", "sk-a", "SG.aaaaaaaaaaaaaaaa.", "a-", "a.", "\\", "\"", "\n", " ", "a",
         ).forEach { part -> assertTimeoutPreemptively(Duration.ofSeconds(5), { secrets.mask(part.repeat(300_000 / part.length)) }, part) }
     }
 

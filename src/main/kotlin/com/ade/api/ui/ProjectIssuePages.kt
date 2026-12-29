@@ -117,7 +117,7 @@ class UnfiledRow(
             }
             val (badge: Badge, state: String) = when (issue.status) {
                 FiledIssueStatus.REFUSED -> Badge("등록 실패", "critical") to "GitHub가 받지 않았습니다. ${issue.reason.orEmpty()} 확인한 뒤 위에서 다시 등록해 주세요."
-                FiledIssueStatus.DUPLICATE -> Badge("이미 있음", "plain") to "그사이 제목이 같은 이슈가 생겨 등록하지 않았습니다. 다른 문제면 제목을 바꿔 다시 등록해 주세요."
+                FiledIssueStatus.DUPLICATE -> Badge("이미 있음", "plain") to issue.reason.orEmpty()
                 else -> Badge("등록 대기", "warning") to "${issue.reason?.let { "$it " }.orEmpty()}ADE가 이어서 등록합니다."
             }
             return UnfiledRow(issue.id, issue.draft.title, issue.draft.text, badge, "$origin $state", issue.duplicateOf, times.moment(issue.createdAt))

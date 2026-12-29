@@ -85,11 +85,11 @@ class FiledIssueRepository(
     fun findPending(): List<FiledIssue> = jdbcClient.sql("select * from filed_issue where status = 'PENDING' order by created_at, id").query { row, _ -> toIssue(row) }.list()
 
     // 그 프로젝트에서 아직 등록하지 않은 것과, since 뒤에 거절된 것. 거절된 뒤에 제목이 같은 것을 새로 적었으면 뺀다. 새 것부터다.
-    // 화면에서 적고 기다리던 사이에 같은 이슈가 생겨 등록하지 않은 것도 알려야 한다. 바로 안 것은 적은 자리에서 이미 알렸으므로, 적은 지 1분이 지나 안 것만 넣는다.
+    // 화면에서 적고 기다리던 사이에 같은 이슈가 생겨 등록하지 않은 것도 알려야 한다. 바로 안 것은 적은 자리에서 이미 알렸다. 뒤늦게 안 것에만 이유가 있다.
     fun findUnfiled(projectId: ProjectId, since: Instant, limit: Int): List<FiledIssue> = jdbcClient.sql(
         """
         select * from filed_issue f where f.project_id = ?
-           and (f.status = 'PENDING' or ((f.status = 'REFUSED' or (f.status = 'DUPLICATE' and f.origin = 'SCREEN' and f.settled_at > f.created_at + interval 1 minute)) and f.settled_at > ?
+           and (f.status = 'PENDING' or ((f.status = 'REFUSED' or (f.status = 'DUPLICATE' and f.origin = 'SCREEN' and f.reason is not null)) and f.settled_at > ?
                 and not exists (select 1 from filed_issue l where l.project_id = f.project_id and l.title_key = f.title_key and l.created_at > f.created_at)))
          order by f.created_at desc, f.id limit ?
         """,

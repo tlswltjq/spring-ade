@@ -45,7 +45,7 @@ class IssueFiler(
         // GitHub에 닿지 않으면 나머지도 되지 않는다.
         issues.all {
             try {
-                file(it.id, session)
+                file(it.id, session, isLate = true)
             } catch (e: Exception) {
                 rethrowIfInterrupted(e)
                 // 하나가 잘못돼도 다른 것은 등록한다.
@@ -57,21 +57,21 @@ class IssueFiler(
 
     // 바로 등록해 보고 지금의 값을 돌려준다. 하지 못했으면 PENDING이고, 서버가 이어서 한다.
     fun file(issue: FiledIssue): FiledIssue {
-        open(issue)?.let { file(issue.id, it) }
+        open(issue)?.let { file(issue.id, it, isLate = false) }
         return checkNotNull(filedIssueRepository.find(issue.id))
     }
 
     // 막혔거나 보관한 프로젝트면 null이다. 권한을 되찾을 때까지 둔다.
     private fun open(issue: FiledIssue): Session? = projectRepository.find(issue.projectId)?.ref?.takeIf { projectGate.isWritable(it) }?.let { Session(it) }
 
-    // GitHub에 닿지 않았으면 false다.
-    private fun file(id: String, session: Session): Boolean {
+    // GitHub에 닿지 않았으면 false다. isLate면 적은 사람이 이미 "이어서 등록한다"는 답을 받았다.
+    private fun file(id: String, session: Session, isLate: Boolean): Boolean {
         try {
             if (!settle(id, session.repository)) return true
             val issue: FiledIssue = filedIssueRepository.find(id)?.takeIf { it.status == FiledIssueStatus.PENDING } ?: return true
             val comparison: Comparison = compare(issue, session)
             if (comparison.duplicateOf == null) create(issue, session.repository, comparison.seen)
-            else change(id) { if (it.canCreate) it.duplicateOf(comparison.duplicateOf, now()) else null }?.let { log.info("같은 이슈가 있어 등록하지 않았다: repo={}, {}, 있던 이슈=#{}", session.repository.name, id, comparison.duplicateOf) }
+            else change(id) { if (it.canCreate) it.duplicateOf(comparison.duplicateOf, now(), LATE_DUPLICATE.takeIf { _ -> isLate && it.origin == IssueOrigin.SCREEN }) else null }?.let { log.info("같은 이슈가 있어 등록하지 않았다: repo={}, {}, 있던 이슈=#{}", session.repository.name, id, comparison.duplicateOf) }
         } catch (e: GitHubUnavailableException) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
@@ -183,6 +183,7 @@ class IssueFiler(
     companion object {
         // token을 받는 것과 이슈를 만드는 요청이 저마다 길어야 1분이고(GitHubRestClient), 만든 이슈는 목록에 늦게 나온다.
         private val LIST_LAG: Duration = Duration.ofMinutes(5)
+        private const val LATE_DUPLICATE = "그사이 제목이 같은 이슈가 생겨 등록하지 않았습니다. 다른 문제면 제목을 바꿔 다시 등록해 주세요."
         private const val UNREADABLE = "GitHub에서 이슈를 읽을 수 없습니다. App이 이 저장소를 볼 수 있는지, 저장소가 이슈를 쓰는지 확인해 주세요."
     }
 }

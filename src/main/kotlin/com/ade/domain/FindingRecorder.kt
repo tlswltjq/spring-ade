@@ -66,7 +66,8 @@ class FindingRecorder(
     // 사람이 읽을 글에 정한 모양의 글을 남기지 않는다. 등록하지 못한 것(notes)은 제목이라도 남긴다. 리뷰의 판정은 마지막 두 줄에 있어야 하므로 그보다 앞에 적는다.
     private fun withoutBlocks(lines: List<String>, blocks: Set<IntRange>, notes: List<String>): String {
         val removed: Set<Int> = blocks.flatten().toSet()
-        val notesAt: Int = lines.indices.first { it in removed || VERDICT_LINE.containsMatchIn(lines[it]) }
+        val verdict: Int = lines.indices.filter { it !in removed }.takeLastWhile { lines[it].isBlank() || MergeVerdict.isVerdictLine(lines[it]) }.firstOrNull { lines[it].isNotBlank() } ?: lines.size
+        val notesAt: Int = minOf(removed.min(), verdict)
         val kept: MutableList<String> = mutableListOf()
         lines.forEachIndexed { index, line ->
             if (index == notesAt) kept += notes
@@ -93,6 +94,5 @@ class FindingRecorder(
 
         // 목표를 나눈 이슈는 ADE가 만든 첫 단계다.
         private const val CREATED_DEPTH = 1
-        private val VERDICT_LINE = Regex("""^\W{0,10}(?:GRADE|VERDICT):""")
     }
 }

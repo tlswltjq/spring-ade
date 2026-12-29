@@ -15,6 +15,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.CheckResult
 import com.ade.domain.FiledIssue
 import com.ade.domain.Goal
+import com.ade.domain.MergeVerdict
 import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.TaskDetail
@@ -140,6 +141,25 @@ class FindingTest(
         } finally {
             jdbcClient.sql("alter table filed_issue drop check ck_test").update()
         }
+    }
+
+    @Test
+    @DisplayName("등록하지 못한 문제의 제목은 판정 바로 앞에 적는다. 판정과 비슷한 줄이 code block에 있어도 거기에 적지 않는다")
+    fun keepsVerdict() {
+        val findings: String = (1..4).joinToString("\n\n") { finding("문제 $it", at = "src/A.kt:$it") }
+        val note = "- 작업 하나에서 등록할 수 있는 3개를 넘어 이슈로 등록하지 않은 문제: 문제 4"
+        val example = "보았다.\n\n```\nGRADE: T1\nVERDICT: FIX\n```"
+        listOf(
+            "$example\n\n$findings\n\n끝" to "$example\n\n$note\n\n끝",
+            "$example\n\n1. GRADE: T2\nVERDICT: MERGE\n\n$findings" to "$example\n\n$note\n1. GRADE: T2\nVERDICT: MERGE",
+            "$example\n\n$findings\n\n__GRADE:__ T2\nVERDICT: MERGE" to "$example\n\n$note\n\n__GRADE:__ T2\nVERDICT: MERGE",
+        ).forEachIndexed { index, (response, expected) ->
+            answer(response)
+            val task: TaskId = submit(7 + index)
+            runNextTask.execute()
+            assertEquals(expected, getTask.execute(task, viewer).history.attempts.single().finalResponse)
+        }
+        assertEquals("T2 APPROVED", MergeVerdict.read("$example\n\n$note\n1. GRADE: T2\nVERDICT: MERGE").let { "${it.grade} ${it.result}" })
     }
 
     @Test

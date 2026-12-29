@@ -17,7 +17,7 @@ data class FiledIssue(
     val status: FiledIssueStatus,
     // DUPLICATE면 이미 있던 이슈의 번호.
     val duplicateOf: Int?,
-    // 마지막으로 등록하지 못한 이유. 등록했으면 없다.
+    // 마지막으로 등록하지 못한 이유. 등록했으면 없다. DUPLICATE면 등록을 기다리다 뒤늦게 안 것에만 있다. 적은 사람에게 아직 알리지 않은 것이다.
     val reason: String?,
     val createdAt: Instant,
     // PENDING이 아니게 된 때.
@@ -40,7 +40,7 @@ data class FiledIssue(
 
     fun filedAs(number: Int, now: Instant): FiledIssue = copy(issue = issue.copy(number = number), status = FiledIssueStatus.FILED, reason = null, settledAt = now)
 
-    fun duplicateOf(number: Int, now: Instant): FiledIssue = copy(status = FiledIssueStatus.DUPLICATE, duplicateOf = number, reason = null, settledAt = now)
+    fun duplicateOf(number: Int, now: Instant, reason: String? = null): FiledIssue = copy(status = FiledIssueStatus.DUPLICATE, duplicateOf = number, reason = reason, settledAt = now)
 
     // GitHub가 거절했다. 화면에서 등록한 것은 사람이 바로 고쳐 다시 등록할 수 있어 되풀이하지 않는다.
     fun refusedFor(reason: String, now: Instant): FiledIssue {
@@ -102,8 +102,8 @@ data class IssueDraft(
 
         private val LOCATION = Regex("""^`?([^\s`:]+:\d{1,9})""")
 
-        // 뜻이 바뀌지 않는 빈칸과 문장 부호. 숫자나 영문 사이에 있으면 뜻이 있다(1.5초와 15초, a[0]과 a0).
-        private val MEANINGLESS = Regex("""\s+(?!\d)|(?<!\d)\s+|(?<![a-z0-9])[`'"“”‘’.,:;!?()\[\]。…]+|[`'"“”‘’.,:;!?()\[\]。…]+(?![a-z0-9`'"“”‘’.,:;!?()\[\]。…])""")
+        // 뜻이 바뀌지 않는 빈칸과 문장 부호. 숫자 사이에 있는 것(1.5초와 15초)과 차례를 적은 것(a[0])은 뜻이 있다. 천 단위의 쉼표는 뜻이 없다.
+        private val MEANINGLESS = Regex("""\s+(?!\d)|(?<!\d)\s+|[`'"“”‘’;!?()。…]+|(?<=\d),(?=\d{3}(?!\d))|(?<!\d)[.,:]|[.,:](?!\d)|\[(?!\d{1,9}])|(?<!\[\d{1,9})]""")
 
         // 띄어쓰기, 대소문자, 문장 부호만 다른 제목은 같은 제목으로 본다. 글자가 하나라도 다르면(예: 주문 API와 결제 API) 다른 제목이다.
         fun keyOf(title: String): String {

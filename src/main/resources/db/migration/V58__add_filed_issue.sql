@@ -29,7 +29,7 @@ create table filed_issue (
     status              varchar(20)   not null,
     -- DUPLICATE면 이미 있던 이슈의 번호.
     duplicate_of        int,
-    -- 마지막으로 등록하지 못한 이유. 등록했으면 없다.
+    -- 마지막으로 등록하지 못한 이유. 등록했으면 없다. DUPLICATE면 등록을 기다리다 뒤늦게 안 것에만 있다.
     reason              varchar(500),
     created_at          datetime(6)   not null,
     -- PENDING이 아니게 된 때.

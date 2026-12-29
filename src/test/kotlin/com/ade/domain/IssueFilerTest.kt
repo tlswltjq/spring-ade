@@ -262,6 +262,9 @@ class IssueFilerTest(
         assertEquals(listOf("FILED 102 null", "DUPLICATE null 102"), listOf(unknown, waiting).map { describe(it) })
         // 화면에서 적고 기다리던 것이 중복으로 끝났으면 이슈의 화면에서 알린다.
         assertEquals(listOf(waiting.id), filedIssueRepository.findUnfiled(project.id, now.minusSeconds(60), 20).map { it.id })
+        // 적은 자리에서 바로 알린 것은 넣지 않는다.
+        assertEquals("DUPLICATE null 102", describe(filer.file(append("둘", screen = true))))
+        assertEquals(emptyList<FiledIssue>(), filedIssueRepository.findUnfiled(project.id, now.minusSeconds(60), 20))
         assertEquals(emptyList<FiledIssue>(), filedIssueRepository.findUnfiled(project.id, now.plusSeconds(60), 20))
     }
 

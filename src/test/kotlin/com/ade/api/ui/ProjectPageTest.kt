@@ -1366,7 +1366,7 @@ class ProjectPageTest(
         assertFalse("속사정" in waiting.html || "<i>" in waiting.html)
 
         // 기다리던 사이에 같은 이슈가 생겼으면 그 이슈를 알려 준다.
-        jdbcClient.sql("update filed_issue set status = 'DUPLICATE', duplicate_of = 7, settled_at = created_at + interval 2 minute where status = 'PENDING'").update()
+        jdbcClient.sql("update filed_issue set status = 'DUPLICATE', duplicate_of = 7, reason = '그사이 제목이 같은 이슈가 생겨 등록하지 않았습니다.', settled_at = created_at + interval 1 second where status = 'PENDING'").update()
         val late: Page = client.get(base)
         assertTrue("회원 가입이 안 된다" in late.text && "그사이 제목이 같은 이슈가 생겨" in late.text && "#7 보기" in late.text, late.text)
 

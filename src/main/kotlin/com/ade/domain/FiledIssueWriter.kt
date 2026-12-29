@@ -23,15 +23,20 @@ class FiledIssueWriter(
 
     // 표시를 맨 앞에 둔다. "/ade"로 시작하는 글도 되지 않는다. pullRequest는 발견한 작업이 연 PR의 번호다. 아직 열지 않았으면 없다.
     fun body(issue: FiledIssue, pullRequest: Int?): String {
-        val text: String = goalIssueWriter.neutralize(issue.draft.body).showingInvisibleEntities()
-        // 사람이 쓴 글의 태그(예: 붙여 넣은 이미지)는 그대로 둔다.
-        val shown: String = cut(if (issue.origin == IssueOrigin.WORK) text.showingHiddenMarkup() else text, MAX_GITHUB_BODY_LENGTH)
+        // 태그를 글자로 바꾸면 GitHub의 상한을 넘을 수 있다. 바꾼 뒤에 자르면 code의 끝이 잘려 나가므로, 원래의 글을 줄여 다시 바꾼다.
+        val shown: String = generateSequence(IssueDraft.MAX_BODY_LENGTH) { it / 2 }.map { show(cut(issue.draft.body, it), issue.origin) }.first { it.length <= MAX_GITHUB_BODY_LENGTH }
         return listOfNotNull(
             "${markOf(issue)}\n${goalIssueWriter.closeFence(shown)}",
             issue.draft.evidence.ifEmpty { null }?.joinToString("\n", prefix = "## 근거\n\n") { "- ${goalIssueWriter.inOneLine(it).showingInvisibleEntities()}" },
             "---",
             "${sourceOf(issue.source, pullRequest)} 작업 내용은 서버에 별도로 저장되므로 이 본문을 수정해도 ADE의 작업에 반영되지 않습니다. 변경하거나 추가할 내용은 댓글로 작성해 주세요. 운영자의 댓글만 처리합니다.",
         ).joinToString("\n\n")
+    }
+
+    private fun show(text: String, origin: IssueOrigin): String {
+        val neutral: String = goalIssueWriter.neutralize(text).showingInvisibleEntities()
+        // 사람이 쓴 글의 태그(예: 붙여 넣은 이미지)는 그대로 둔다.
+        return if (origin == IssueOrigin.WORK) neutral.showingHiddenMarkup() else neutral
     }
 
     // 화면에 보이지 않는다. 이미 만들었는지 이것으로 찾는다.
