@@ -30,7 +30,7 @@ class AgentContainerTest(
         val port: Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
         val files: Path = Files.createDirectories(temp.resolve("ade-att_1"))
         val docker = CommandLine("docker", Duration.ofSeconds(20), mapOf("DOCKER_HOST" to "tcp://127.0.0.1:$port", "DOCKER_CONFIG" to temp.toString()))
-        val container = AgentContainer("ade-att_1", "image", ProcessBuilder("true").start(), docker, files, onRemoved = { requests += "volume 반납" })
+        val container = AgentContainer("ade-att_1", "image", ProcessBuilder("true").start(), docker, files, startupFiles = emptyList(), onRemoved = { requests += "volume 반납" })
 
         // 지우기 시작한 뒤에 Docker가 돌아온다.
         val server: CompletableFuture<HttpServer> = CompletableFuture.supplyAsync({ fakeDocker(port, requests) }, CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS))

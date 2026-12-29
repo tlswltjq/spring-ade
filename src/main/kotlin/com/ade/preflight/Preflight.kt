@@ -26,7 +26,7 @@ fun main() {
         "DB" to { DatabaseCheck(settings).run() },
         "Docker" to { DockerCheck(settings).run() },
         "GitHub" to { GitHubCheck(settings, clock).run() },
-        "자원" to { ResourceCheck(settings).run() },
+        "자원" to { ResourceCheck(settings, clock).run() },
     )
     exitProcess(if (report(if (settings.isLoaded) sections else sections.take(1), settings.secrets, System.out)) 0 else 1)
 }
@@ -55,4 +55,4 @@ fun report(sections: List<Pair<String, () -> List<Finding>>>, secrets: Collectio
 }
 
 // 등록한 token과 key 전부.
-val AdeProperties.secrets: List<String> get() = (resources.map { it.credential } + listOfNotNull(github.token, app.clientSecret, app.webhookSecret)).filter { it.isNotBlank() }
+val AdeProperties.secrets: List<String> get() = (resources.mapNotNull { it.credential } + listOfNotNull(github.token, app.clientSecret, app.webhookSecret)).filter { it.isNotBlank() }

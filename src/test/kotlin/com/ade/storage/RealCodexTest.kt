@@ -23,8 +23,12 @@ import com.ade.testResource
 import java.io.File
 import java.math.BigDecimal
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import org.junit.jupiter.api.AfterEach
@@ -52,6 +56,16 @@ class RealCodexTest(
         WorkspaceRoot(temp.resolve("ade")),
     )
     private lateinit var workspace: Workspace
+
+    // 서버에서 로그인한 폴더. ChatGPT 구독으로 실행하는 테스트가 auth.json을 쓴다.
+    private val loginDirectory: Path = temp.resolve("codex-login")
+
+    // 갱신은 서버가 하듯이 따로 띄운 container에서 한다. 갱신하는 주소만 가짜 API로 바꾼다.
+    private val logins = CodexLogins(
+        mapOf("resource" to loginDirectory),
+        DockerCodexLoginRefresher("ade-agent", network = "ade-agent", environment = mapOf("CODEX_REFRESH_TOKEN_URL_OVERRIDE" to "http://$name:8000/oauth/token")),
+        Clock.systemUTC(),
+    )
 
     @BeforeEach
     fun startApi() {
@@ -154,12 +168,106 @@ class RealCodexTest(
         listOf(limited, unauthorized).forEach { assertTrue(it.usage!!.complete && it.usage.models.sumOf { model -> model.inputTokens } == 0L) }
     }
 
+    @Test
+    @DisplayName("ChatGPT 구독이면 접근 token으로 부르고 구독의 한도를 읽는다. agent가 실행한 명령에는 로그인 파일도 token도 없다")
+    fun runsOnSubscription() {
+        val access: String = testCodexToken(Instant.now().plus(Duration.ofDays(5)), "good")
+        writeTestCodexLogin(loginDirectory, access, refreshToken = "good-refresh-token")
+
+        val result: AgentResult = run("fake-api: run cat /home/agent/.codex/auth.json ; printenv | sort", resource = ResourceType.CODEX_SUBSCRIPTION)
+
+        // 가짜 API는 접근 token과 계정의 id가 맞아야 답한다.
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        val response: String = result.finalResponse!!
+        assertTrue("No such file or directory" in response && "CODEX_HOME=/home/agent/.codex" in response, response)
+        // token이 섞였으면 가려져서 ***가 보인다.
+        assertFalse("***" in response || "CODEX_API_KEY" in response || "refresh" in response, response)
+        assertEquals(
+            listOf("five_hour 0.43 1900000000", "seven_day 0.95 1900500000"),
+            result.quotas.map { "${it.window} ${it.lastUtilization?.toPlainString()} ${it.resetsAt?.epochSecond}" },
+        )
+        assertEquals(126, result.usage!!.models.single().inputTokens)
+        // 갱신할 때가 아니면 로그인 폴더를 건드리지 않는다.
+        assertTrue("good-refresh-token" in loginDirectory.resolve("auth.json").readText())
+        assertFalse("refresh " in docker.run(temp, "logs", name))
+    }
+
+    @Test
+    @DisplayName("ChatGPT 구독으로 도는 codex의 memory와 환경 변수는 같은 container의 다른 process가 읽지 못한다")
+    fun hidesCodexMemory() {
+        val access: String = testCodexToken(Instant.now().plus(Duration.ofDays(5)), "good")
+        writeTestCodexLogin(loginDirectory, access)
+        val attempt = "att_${UUID.randomUUID()}"
+        val running: CompletableFuture<AgentResult> = CompletableFuture.supplyAsync { run("fake-api: run sleep 20", resource = ResourceType.CODEX_SUBSCRIPTION, attempt = attempt) }
+
+        // agent가 실행한 명령과 같은 사용자로 본다. 열 수 있는지만 본다.
+        val script = """
+            for p in /proc/[0-9]*; do
+                [ "${'$'}(cat ${'$'}p/comm 2>/dev/null)" = codex ] || continue
+                for f in environ maps mem; do ( exec 3< ${'$'}p/${'$'}f ) 2>/dev/null && echo "${'$'}f readable" || echo "${'$'}f denied"; done
+            done
+        """.trimIndent()
+        var seen = ""
+        var leaked = ""
+        val deadline: Long = System.nanoTime() + Duration.ofSeconds(40).toNanos()
+        while (seen.isBlank() && !running.isDone && System.nanoTime() < deadline) {
+            Thread.sleep(500)
+            seen = runCatching { docker.run(temp, "exec", "ade-$attempt", "sh", "-c", script) }.getOrDefault("")
+            // 읽을 수 있는 process의 환경 변수와 명령에도 token이 없다. 찾는 명령 자신은 세지 않게 첫 글자를 []로 감싼다.
+            val payload: String = access.split('.')[1]
+            leaked = runCatching {
+                docker.run(temp, "exec", "ade-$attempt", "sh", "-c", "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | grep -a -c '[${payload.take(1)}]${payload.drop(1)}'; true")
+            }.getOrDefault("")
+        }
+
+        assertEquals("environ denied\nmaps denied\nmem denied", seen.trim())
+        assertEquals("0", leaked.trim())
+        assertEquals(AgentOutcome.SUCCEEDED, running.get(2, TimeUnit.MINUTES).outcome)
+    }
+
+    @Test
+    @DisplayName("접근 token이 만료됐으면 서버가 따로 띄운 codex로 갱신한 뒤에 실행한다. 갱신하지 못하면 agent를 띄우지 않는다")
+    fun refreshesLoginBeforeRunning() {
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().minus(Duration.ofMinutes(5)), "revoked"), refreshToken = "good-refresh-token")
+
+        val result: AgentResult = run("fake-api: run cat a.txt", resource = ResourceType.CODEX_SUBSCRIPTION)
+
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        // codex가 새 token을 로그인 폴더에 남겼다. 다음 실행은 이것을 쓴다.
+        val saved: String = loginDirectory.resolve("auth.json").readText()
+        assertTrue("rotated-refresh-token" in saved && "good-refresh-token" !in saved, "갱신한 로그인이 남지 않았다")
+        assertTrue("refresh good-refresh-token" in docker.run(temp, "logs", name))
+
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().minus(Duration.ofMinutes(5)), "revoked"), refreshToken = "revoked-refresh-token")
+        val failed: AgentResult = run("fake-api: run cat a.txt", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals("FAILED ChatGPT 로그인이 만료됐고 갱신하지 못했습니다. ${CodexLogins.LOGIN_AGAIN}", "${failed.outcome} ${failed.failureReason}")
+        assertFalse(failed.agentStarted)
+    }
+
+    @Test
+    @DisplayName("구독의 한도에 걸리면 한도로, 로그인이 거절되면 다시 로그인하라는 실패로 구분한다")
+    fun reportsSubscriptionRejection() {
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().plus(Duration.ofDays(5)), "good"))
+        val limited: AgentResult = run("fake-api: limit", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(AgentOutcome.LIMIT_EXCEEDED, limited.outcome, limited.failureReason)
+        assertEquals(listOf("five_hour", "seven_day"), limited.quotas.map { it.window })
+
+        // 만료되지 않았지만 받지 않는 token이다. agent의 container에서는 갱신할 수 없다.
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().plus(Duration.ofDays(5)), "revoked"))
+        val rejected: AgentResult = run("fake-api: run cat a.txt", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(AgentOutcome.FAILED, rejected.outcome)
+        assertTrue(rejected.failureReason!!.startsWith("ChatGPT 로그인이 거절됐습니다. ${CodexLogins.LOGIN_AGAIN}"), rejected.failureReason)
+        assertFalse("refresh " in docker.run(temp, "logs", name))
+    }
+
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
     private val launcher = object : AgentLauncher {
-        override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+        override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>, startupFiles: StartupFiles?): RunningAgent =
             containers.start(
-                owner, workspace, runtime, command + listOf("-c", "model_providers.ade.base_url=\"http://$name:8000/v1\""),
+                owner, workspace, runtime,
+                command + listOf("model_providers.ade.base_url=\"http://$name:8000/v1\"", "model_providers.chatgpt.base_url=\"http://$name:8000/chatgpt\"", "chatgpt_base_url=\"http://$name:8000/backend-api/\"").flatMap { listOf("-c", it) },
                 environment + mapOf("NO_PROXY" to name, "no_proxy" to name),
+                startupFiles,
             )
     }
 
@@ -168,12 +276,12 @@ class RealCodexTest(
         allowedTools: List<String> = listOf("Read", "Edit", "Bash(printenv)", "Bash(sleep *)"),
         timeLimit: Duration = Duration.ofMinutes(1),
         budgetUsd: BigDecimal = BigDecimal(5),
+        resource: ResourceType = ResourceType.OPENAI_API_KEY,
+        attempt: String = "att_${UUID.randomUUID()}",
     ): AgentResult {
         val agent = testAgent(MODEL, role = "Kotlin 개발자", allowedTools = allowedTools, timeLimit = timeLimit, budgetUsd = budgetUsd, executor = AgentExecutor.CODEX_CLI)
-        val job = AgentJob(
-            testAttempt("att_${UUID.randomUUID()}"), testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)), workspace, testRuntime(), prompt, CancelSignal(),
-        )
-        return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-key")), PRICES, JsonMapper.builder().build()).run(job)
+        val job = AgentJob(testAttempt(attempt), testAssignment(agent, testResource(resource)), workspace, testRuntime(), prompt, CancelSignal())
+        return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to "test-key"), logins), PRICES, JsonMapper.builder().build(), logins).run(job)
     }
 
     companion object {

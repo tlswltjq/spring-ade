@@ -7,6 +7,7 @@ import com.ade.UnitlessSetting
 import com.ade.UnitlessSettings
 import com.ade.UnknownSettings
 import com.ade.domain.AdeMode
+import com.ade.domain.ResourceCredentials
 import com.ade.domain.isReadableByOthers
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -60,7 +61,7 @@ class SettingsCheck(
         if (properties.resources.isEmpty()) return listOf(fail("agent를 실행할 구독이나 API key가 없습니다.", fix))
         val each: List<Finding> = properties.resources.flatMap { resource ->
             val alone = AdeProperties(resources = listOf(resource))
-            listOfNotNull(problemOf { agentResources(alone) }, problemOf { resourceCredentials(alone) })
+            listOfNotNull(problemOf { agentResources(alone) }, problemOf { ResourceCredentials(configuredCredentials(alone)) }, problemOf { codexLoginSettings(alone) })
         }.map { fail(it, fix) }
         return each + together(each, problemOf { agentResources(properties) }, fix)
     }

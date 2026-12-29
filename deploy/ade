@@ -9,6 +9,8 @@ URL=http://localhost:8080
 AGENT=kotlin-backend
 MODEL="claude-sonnet-5-6"
 BACKUPS=$HOME_DIR/backups
+# ChatGPT 구독으로 Codex를 쓸 때의 로그인. Codex CLI가 auth.json을 여기에 쓰고 고친다. 설정과 DB, 백업에는 들어가지 않는다.
+CODEX_LOGIN=$HOME_DIR/codex-login
 # 되살리는 백업의 경로. 되살리다 멈추면 남는다. 그동안 DB에는 기록이 일부만 있어 서버를 켜거나 백업하지 않는다(ade.service도 이것을 본다).
 RESTORING=$BACKUPS/restoring
 # 새 버전으로 올리기 전의 것. install.sh가 server.jar와 commit을 두고, 여기의 swap이 그때의 기록과 DB의 버전(migrations)을 더한다.
@@ -27,6 +29,7 @@ sudo ade status    버전, 서버와 자원의 상태
 sudo ade ui        현황 화면을 이 창에서 연다. 화살표와 Enter로 움직이고 q로 나온다
 sudo ade logs      서버의 로그. Ctrl+C로 나온다
 sudo ade edit      설정(ade-local.yml)을 고친다. 고친 뒤에 restart를 한다
+sudo ade codex-login  ChatGPT 구독으로 Codex를 쓰려고 로그인한다. 로그인이 만료됐을 때도 다시 한다
 sudo ade restart   서버를 다시 켠다. start와 stop도 있다
 sudo ade update    최신 release로 올린다
 sudo ade rollback  새 버전에 문제가 있을 때, 올리기 전의 버전으로 돌아간다
@@ -548,8 +551,33 @@ status() {
     fi
 }
 
+# 서버를 실행하는 사용자(ade)로, 저장소도 작업도 없는 container에서 Codex CLI의 로그인을 실행한다. token은 화면에 나오지 않고 로그인 폴더의 파일에만 남는다.
+codex_login() {
+    install -d -m 700 -o ade -g ade "$CODEX_LOGIN"
+    echo "ChatGPT에 로그인합니다. 아래에 나오는 주소를 browser에서 열고, 함께 나오는 코드를 넣은 뒤 ChatGPT 계정으로 로그인합니다."
+    echo "코드는 한 번만 쓰이고 몇 분 뒤에 만료됩니다. 다른 사람에게 알려 주지 않습니다."
+    docker run --rm -it --user "$(id -u ade):$(id -g ade)" --cap-drop ALL --security-opt no-new-privileges \
+        --mount "type=bind,src=$CODEX_LOGIN,dst=/home/agent/.codex" --entrypoint codex ade-agent login --device-auth \
+        || fail "로그인하지 못했습니다. ChatGPT의 보안 설정에서 기기 코드 로그인을 허용했는지 확인하고 다시 실행합니다."
+    [[ -s $CODEX_LOGIN/auth.json ]] || fail "로그인 파일이 생기지 않았습니다. docker compose -f docker/compose.yml build agent로 image를 다시 만든 뒤 다시 실행합니다."
+    chmod 600 "$CODEX_LOGIN/auth.json"
+    if grep -q 'codex-subscription' "$CONFIG" 2> /dev/null; then
+        echo "로그인했습니다. 서버는 다음 실행부터 이 로그인을 씁니다. 다시 켜지 않아도 됩니다."
+    else
+        cat <<EOF
+로그인했습니다. sudo ade edit로 ade.resources에 아래를 더하고 sudo ade restart를 합니다.
+
+    - name: chatgpt
+      type: codex-subscription
+      login-directory: $CODEX_LOGIN
+
+쓰는 모델의 가격도 ade.model-prices에 있어야 합니다. 구독에서는 실제로 청구되지 않고, 실행 한 번의 상한을 지키는 데만 씁니다.
+EOF
+    fi
+}
+
 case ${1:-} in
-    setup | check | status | ui | logs | edit | start | stop | restart | update | swap | rollback | backup | restore) ;;
+    setup | check | status | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
     *) usage; exit 0 ;;
 esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
@@ -564,6 +592,7 @@ case $1 in
     ui) as_ade w3m "$URL/ui/tasks" ;;
     logs) journalctl -u ade -n 100 -f ;;
     edit) as_ade nano ade-local.yml ;;
+    codex-login) codex_login ;;
     start) start start ;;
     restart) confirm_interrupt; start restart ;;
     stop) confirm_interrupt; systemctl stop ade ;;

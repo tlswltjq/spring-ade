@@ -27,7 +27,9 @@ class SetupProfilesTest {
     @Test
     @DisplayName("들어 있는 환경이 여는 기본 주소는 모델 API를 뺀 proxy의 기본 목록과 같다")
     fun sharesDefaultHosts() {
-        val file: List<String> = Files.readAllLines(Path.of("docker/proxy/allowed-hosts.txt")).filter { it.isNotBlank() && !it.startsWith("#") }
-        assertEquals(file.toSet() - setOf("api.anthropic.com", "api.openai.com"), BuiltInSetups.DEFAULT_HOSTS)
+        fun hosts(file: String): Set<String> = Files.readAllLines(Path.of("docker/proxy/$file")).filter { it.isNotBlank() && !it.startsWith("#") }.toSet()
+        val models: Set<String> = hosts("model-hosts.txt")
+        assertEquals(setOf("api.anthropic.com", "api.openai.com", "chatgpt.com"), models)
+        assertEquals(hosts("allowed-hosts.txt") - models, BuiltInSetups.DEFAULT_HOSTS)
     }
 }

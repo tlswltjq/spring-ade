@@ -46,6 +46,10 @@ ade:
 #      credential:
 #      # 이 key로 쓸 수 있는 추정 비용의 합(달러).
 #      budget-usd: 10
+#    - name: chatgpt
+#      type: codex-subscription
+#      # ChatGPT 구독으로 Codex를 쓸 때 서버에서 로그인한 폴더(docs/guide.md의 "ChatGPT 구독으로 Codex 실행하기"). credential은 적지 않는다.
+#      login-directory: /home/ade/codex-login
 
   # 에이전트를 적지 않은 작업을 맡을 에이전트. 서버를 켠 뒤 이 이름으로 등록한다(docs/running.md). ade.mode=app이면 없을 때 서버가 등록한다.
   default-agent: kotlin-backend

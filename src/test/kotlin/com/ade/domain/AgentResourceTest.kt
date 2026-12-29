@@ -30,7 +30,7 @@ class AgentResourceTest {
     }
 
     @Test
-    @DisplayName("실행기마다 쓰는 자원이 정해져 있다. Claude Code는 구독이 있으면 구독을, 없으면 Anthropic의 API key를 쓴다. 나머지는 API key만 쓴다")
+    @DisplayName("실행기마다 쓰는 자원이 정해져 있다. Claude Code와 Codex는 구독이 있으면 구독을, 없으면 API key를 쓴다. 나머지는 API key만 쓴다")
     fun findsByExecutor() {
         fun find(vararg types: ResourceType): String {
             val resources = AgentResources(types.map { testResource(it, it.name) })
@@ -47,6 +47,9 @@ class AgentResourceTest {
         assertEquals("ANTHROPIC_API_KEY, RESOURCE_NOT_REGISTERED, ANTHROPIC_API_KEY", find(ResourceType.ANTHROPIC_API_KEY))
         assertEquals("CLAUDE_SUBSCRIPTION, RESOURCE_NOT_REGISTERED, RESOURCE_NOT_REGISTERED", find(ResourceType.CLAUDE_SUBSCRIPTION))
         assertEquals("RESOURCE_NOT_REGISTERED, OPENAI_API_KEY, RESOURCE_NOT_REGISTERED", find(ResourceType.OPENAI_API_KEY))
+        // Codex도 ChatGPT 구독이 있으면 구독만 쓴다. 구독이 한도에 걸려도 API key로 바꾸지 않는다. 구독으로 하던 일에 말없이 돈이 들지 않게 한다.
+        assertEquals("RESOURCE_NOT_REGISTERED, CODEX_SUBSCRIPTION, RESOURCE_NOT_REGISTERED", find(ResourceType.OPENAI_API_KEY, ResourceType.CODEX_SUBSCRIPTION))
+        assertEquals("RESOURCE_NOT_REGISTERED, CODEX_SUBSCRIPTION, RESOURCE_NOT_REGISTERED", find(ResourceType.CODEX_SUBSCRIPTION))
     }
 
     @Test

@@ -86,7 +86,7 @@ stateDiagram-v2
 
 앞의 작업은 여럿일 수 있고(`task_prior`), 모두 끝나야 꺼낸다. 하나라도 멈추면 그것이 풀릴 때까지 시작하지 않는다. 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
-agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
+agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다. ChatGPT 구독으로 실행할 때는 `CodexLogins`가 서버의 로그인 폴더를 읽고, 만료가 가까우면 갱신한 뒤 agent에 넣을 사본을 만든다.
 
 agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에 넘긴다. 모르는 모양은 넘어간다. `ActivityTrail`은 시도마다 thread 하나를 두고, 새로 한 일이 있을 때만 3초에 한 번 `attempt_activity`에 마지막 것을 적는다. 출력을 읽는 thread는 DB를 기다리지 않고, 적지 못해도 실행은 그대로 한다. 외래 키가 없는 것은 일부러다. 있으면 적을 때마다 `task_attempt`의 행을 잠가 시도를 끝내는 트랜잭션과 서로 기다린다. 그래서 늦게 적힐 수 있고, 읽을 때 `RUNNING`인 시도의 것만 본다.
 
@@ -570,6 +570,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 이슈 분류는 도구와 작업 공간이 없는 Claude Code로 실행하고, 답은 정해진 형식만 받는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 누구나 쓸 수 있는 글을 읽는다. 글에 숨은 지시를 따르더라도 할 수 있는 일이 없어야 한다. 구독으로 실행하므로 API key가 필요 없다 | 이슈 분석처럼 API를 직접 부르기, 읽기 도구 주기 |
 | 이슈 분류는 `task`가 아니라 별도의 table과 thread로 실행한다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 작업 목록과 PR 화면에 섞이지 않는다. 작업이 길어져도 새 이슈의 분류가 밀리지 않는다 | `TaskKind`에 종류 추가 |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
+| ChatGPT 구독의 로그인은 서버의 폴더에만 두고, agent의 container에는 갱신 token을 뺀 사본만 넣는다. 사본은 Codex가 읽은 뒤 모델을 부르기 전에 서버가 지운다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | agent는 누가 쓴 글이든 읽고 명령을 실행한다. 갱신 token을 읽으면 구독을 계속 쓸 수 있다. 접근 token만 있으면 새더라도 만료까지만 쓴다 | 로그인 폴더를 그대로 mount하기. 환경 변수로 넘기기. Codex는 구독의 token을 환경 변수로 받지 않고, 받더라도 agent가 읽는다 |
+| 로그인의 갱신은 agent와 별도로 띄운 container에서 Codex가 한다. 서버는 OpenAI의 로그인 서버를 직접 부르지 않고, agent의 proxy에는 그 주소를 열지 않는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 갱신하는 방법은 Codex의 것이고 바뀔 수 있다. 본인이 로그인한 Codex가 하는 일의 범위에 머문다 | 서버가 갱신을 직접 구현하기. agent의 container에서 갱신하게 두기 |
+| Codex 실행 파일은 실행만 되고 읽을 수 없게 둔다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 읽을 수 없는 파일로 뜬 process는 kernel이 memory와 환경 변수(`/proc/<pid>/mem`, `environ`)를 같은 사용자에게도 열어 주지 않는다. 접근 token은 Codex의 memory에만 남는다 | Codex를 다른 사용자로 띄우기. container에 권한을 더해야 한다 |
 | 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
 | 밖에서 여는 주소는 `ade.app.base-url`만 믿는다. redirect는 경로로만 보낸다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | 서버는 `127.0.0.1`에서 듣고 HTTPS는 앞의 proxy가 맡는다. 요청에 적혀 온 주소를 믿으면 로그인의 콜백을 남의 주소로 보내게 할 수 있다 | `X-Forwarded-*`를 믿을 proxy의 목록. 잘못 적으면 주소를 속일 수 있다 |
 | 사용자의 GitHub token은 session(memory)에만 둔다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | DB에 두면 암호화할 key도 관리해야 한다. 서버를 다시 켜면 다시 로그인하면 된다 | DB에 암호화해 두기 |
@@ -590,6 +593,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - **`Exception`을 잡으면 먼저 `rethrowIfInterrupted`를 부른다.** 서버가 멈추는 중이라는 뜻일 수 있다. 실패로 저장하면 다시 켰을 때 이어 가지 않는다.
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
 - **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
+- **ChatGPT 로그인 폴더는 agent의 container에 mount하지 않는다.** agent에 넘기는 것은 `CodexLogin.forAgent`가 만든 사본뿐이고, `CodexSession`이 `turn/start`를 보내기 전에 지운다. 로그인 폴더를 여는 container는 갱신(`DockerCodexLoginRefresher`)과 로그인(`ade codex-login`)뿐이고, 둘 다 저장소의 글과 작업 공간을 받지 않는다. `docker/agent/Dockerfile`에서 Codex 실행 파일의 권한(`0111`)을 바꾸거나 `docker/proxy`에 `auth.openai.com`을 더하면 이 보호가 사라진다.
 - **GitHub에 연결할 때는 저장소(`RepositoryRef`)를 대고 token을 받는다.** REST는 `GitHubApi.open`, git은 `GitClones.runRemote`가 부를 때마다 `GitHubCredentialProvider`에 묻는다. token이나 저장소의 이름을 들고 있으면, 바뀐 뒤에 옛것을 쓰거나 다른 저장소의 것을 쓴다.
 - **권한을 잃은 프로젝트는 `ProjectBlocker`로 막는다.** 저장소를 다른 설치의 것으로 적기 전에 막아야 한다. 적은 뒤에는 옮겨진 것을 알 수 없다.
 - **화면과 API의 새 기능은 먼저 `RecordAccess`나 `ProjectAccess`에 묻는다.** 묻지 않으면 남의 작업이 보인다. `Viewer?`가 null인 것은 `local`뿐이고, `app`에서 null이면 거절된다.
@@ -732,7 +736,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | `ade.mode=app`이면 기본 에이전트가 없을 때 서버가 등록한다. 이미 있으면 고치지 않는다 ([#197](https://github.com/tlswltjq/spring-ade/issues/197)) | 처음 쓰는 사람이 모델과 상한을 정하지 않아도 첫 작업을 맡길 수 있다 | `DefaultAgentRegistrar`, `StarterAgents` |
-| Codex를 넣었고, OpenAI API key로만 쓴다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. OpenAI가 자동화에는 API key를 권하고, 공개 저장소에서 ChatGPT 로그인을 쓰지 말라고 한다 | `ResourceType`, `CodexCliAgentRunner` |
+| Codex를 넣었다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. ChatGPT 구독으로 실행하는 것과 공개 저장소에도 쓰는 것은 사용자가 정했다([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | `ResourceType`, `CodexCliAgentRunner` |
+| ChatGPT 구독이 있으면 Codex는 구독만 쓴다. 한도에 걸려도 OpenAI API key로 넘어가지 않는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | Claude Code와 같게 했다. 구독으로 하던 일에 시키지 않은 돈이 나가지 않는다 | `AgentExecutor`, `AgentResources` |
+| ChatGPT 구독으로 실행할 때도 추정 비용으로 상한을 적용하고, 한도는 Codex가 알려 주는 사용률로 읽는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 구독의 한도를 한 작업이 다 쓰지 않게 한다. 사용률을 알아야 걸리기 전에 멈추고 초기화까지 기다린다 | `CodexCliAgentRunner`, `CodexSession.readQuotas` |
 | 자원은 `type`마다 하나다. 구독은 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36), [#334](https://github.com/tlswltjq/spring-ade/issues/334)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
 | 코드를 고칠 도구가 없는 에이전트는 구현을 맡지 못한다. 용도를 적는 칸을 두지 않고 허용한 도구로 정한다. 모르는 도구가 있으면 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 고를 것이 늘지 않고, 적은 용도와 실제 도구가 어긋나지 않는다. 잘못 막으면 맡긴 일이 멈춘다 | `AgentProfile.takes`, `AgentReader.findAllFor` |
 | `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 기다리지 않으려고 적는 것이다 | `ResourceReserver` |
@@ -765,4 +771,5 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - Actions의 로그를 내려받는 주소(302)를 서버가 그대로 따라갈 수 있는지(`HttpCiRuns`). GitHub의 문서대로 만들었다
 - 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
+- ChatGPT 구독으로 Codex를 실행할 때 실제 서버가 어떻게 답하는지. 가짜 로그인과 가짜 API로만 확인했다. 모델을 부르는 주소(`docker/agent/codex/config.toml`의 `chatgpt`)가 받아들여지는지, 접근 token이 얼마 만에 만료되는지, 한도와 로그인 거절이 어떤 모양으로 오는지를 실제 계정으로 처음 실행할 때 본다
 - Windows와 macOS의 Docker Desktop에서 network 격리가 Linux와 같은지. 켜기 전에 `./gradlew preflight`로 확인한다

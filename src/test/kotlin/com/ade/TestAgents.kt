@@ -5,6 +5,7 @@ import com.ade.domain.AgentExecutor
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentResource
 import com.ade.domain.AgentResources
+import com.ade.domain.BillingType
 import com.ade.domain.AnalysisToolNames
 import com.ade.domain.AttemptId
 import com.ade.domain.RegisteredAgent
@@ -39,7 +40,7 @@ fun testAnalyst(name: String = "analyst", budgetUsd: BigDecimal = BigDecimal(1))
 )
 
 fun testResource(type: ResourceType = ResourceType.CLAUDE_SUBSCRIPTION, name: String = "resource") =
-    AgentResource(name, type, concurrency = 1, budgetUsd = if (type == ResourceType.CLAUDE_SUBSCRIPTION) null else BigDecimal(100))
+    AgentResource(name, type, concurrency = 1, budgetUsd = if (type.billing == BillingType.SUBSCRIPTION) null else BigDecimal(100))
 
 fun testAttempt(id: String = "att_1", taskId: String = "tsk_1") = TaskAttempt(AttemptId(id), TaskId(taskId), 1, Instant.EPOCH)
 
