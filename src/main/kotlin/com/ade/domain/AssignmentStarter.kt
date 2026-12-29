@@ -65,8 +65,6 @@ class AssignmentStarter(
         // ADE가 스스로 라벨을 붙인 뒤에 사람이 등급을 바꿨거나, 작성자가 권한을 잃었을 수 있다.
         if (label.by == null && now.grade?.needsPerson != false) return refuse(repository.ref, now, label, AssignmentCommentWriter.NOT_SMALL)
         if (label.by == null && !isByWriter) return refuse(repository.ref, now, label, AssignmentCommentWriter.AUTHOR_NOT_WRITER)
-        // 차례를 기다리는 사이에 사람이 직접 맡겨 이미 끝났을 수 있다.
-        if (label.by == null && active == null && taskRepository.findAll(repository.ref, issue.number).isNotEmpty()) return refuse(repository.ref, now, label, AssignmentCommentWriter.ALREADY_DONE)
         // 차례를 기다리는 사이에 권한을 잃었을 수 있다.
         if (label.by != null && !issueTracker.canWrite(repository.ref, label.by)) return refuse(repository.ref, now, label, assignmentCommentWriter.notWriter(label.by))
         val approved: ApprovedText? = if (isByWriter) null else {
@@ -118,6 +116,8 @@ class AssignmentStarter(
                 before = { requireOn(projectId, label) },
                 onCreated = {
                     workOverlaps.requireNoneOpen(it)
+                    // ADE가 라벨을 붙인 뒤 차례를 기다리는 사이에 사람이 맡겨 이미 끝났을 수 있다.
+                    if (label.by == null && taskRepository.findAll(it.repository, it.issueNumber).any { other -> other.id != it.id }) throw AlreadyDoneException()
                     isNew = true
                 },
                 after = { task ->
@@ -149,6 +149,8 @@ class AssignmentStarter(
             return submit(repository, projectId, issue, label, grade, approved, rechecked = true)
         } catch (_: GoalIssueException) {
             return AssignmentCommentWriter.GOAL
+        } catch (_: AlreadyDoneException) {
+            return AssignmentCommentWriter.ALREADY_DONE
         } catch (_: FixInProgressException) {
             return AssignmentCommentWriter.FIXING
         } catch (e: TextChangedException) {
@@ -196,6 +198,8 @@ class AssignmentStarter(
 
     // 지금은 시작하지 않는다. 이슈에 알릴 것은 없다.
     private class NotNowException : RuntimeException()
+
+    private class AlreadyDoneException : RuntimeException()
 
     // isHeld면 라벨을 떼어 그 작업을 취소할 수 있다.
     private class TextChangedException(val isHeld: Boolean) : RuntimeException()

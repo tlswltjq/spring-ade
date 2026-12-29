@@ -487,6 +487,27 @@ class StartAssignedIssuesTest(
     }
 
     @Test
+    @DisplayName("ADE가 붙인 라벨이라도 아직 끝나지 않은 일이 있으면 무엇이 남았는지 알린다. 이미 끝났다고 하지 않는다")
+    fun tellsUnfinishedWork() {
+        chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
+        val opened: String = testProjects.insertTask(project, "PR_OPENED", issue = 1)
+        jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 7, 'OPEN', 0, now(6))").param(opened).update()
+        jdbcClient.sql("update task set scope = '일부' where id = ?").param(testProjects.insertTask(project, "RUNNING", issue = 2)).update()
+        testProjects.insertTask(project, "NO_CHANGES", issue = 3)
+        goals.create(viewer, project, issueNumber = 3)
+        (1..3).forEach {
+            open(it, labels = setOf("tier:T1"))
+            issueTracker.addLabels(project.ref, it, setOf(IssueLabel.ADE))
+        }
+
+        repeat(4) { pass() }
+
+        assertEquals(3, tasks().size)
+        listOf("열린 PR #7", "완료되지 않은 작업", "여러 이슈로 나누어 진행 중인 목표입니다").forEach { text -> assertEquals(1, comments.written.count { text in it }, comments.written.toString()) }
+        assertEquals(0, comments.written.count { "이미 끝나" in it })
+    }
+
+    @Test
     @DisplayName("ADE가 라벨을 붙인 뒤에 등급이 바뀌었으면 시작하지 않고 알린다. '분류만'으로 바꿨으면 기다린다")
     fun rechecksOwnLabel() {
         chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.AUTO)
