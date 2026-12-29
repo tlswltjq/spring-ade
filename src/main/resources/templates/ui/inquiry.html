@@ -13,8 +13,9 @@
       <th:block th:if="${inquiry.open}">
         <label class="option" th:each="option : ${inquiry.options}"><input type="radio" name="option" th:id="|inquiry-${inquiry.id}-${option.number}|" th:value="${option.number}" th:checked="${option.selected}" th:attr="data-answer=${option.text}"> <span th:text="${option.label}">이것 (추천)</span></label>
         <label class="option" th:unless="${inquiry.options.isEmpty()}"><input type="radio" name="option" value="other" th:id="|inquiry-${inquiry.id}-other|" th:checked="${inquiry.otherSelected}"> <span>다른 답</span></label>
+        <p class="line" th:if="${inquiry.reason != null}" th:text="${inquiry.reason}">추천하는 이유</p>
         <label class="written" th:for="|inquiry-${inquiry.id}-text|" th:text="${inquiry.options.isEmpty() ? '답' : '덧붙일 조건이나 다른 답'}">덧붙일 조건이나 다른 답</label>
-        <textarea name="text" rows="3" autocomplete="off" data-choice="option" th:id="|inquiry-${inquiry.id}-text|" th:attr="aria-describedby=|inquiry-${inquiry.id}-text-hint inquiry-${inquiry.id}-text-count|, data-limit=${inquiry.maxLength}, data-added=${inquiry.added}" th:text="${inquiry.typed}"></textarea>
+        <textarea name="text" rows="3" autocomplete="off" data-choice="option" data-needed="true" th:id="|inquiry-${inquiry.id}-text|" th:attr="aria-describedby=|inquiry-${inquiry.id}-text-hint inquiry-${inquiry.id}-text-count|, data-limit=${inquiry.maxLength}, data-added=${inquiry.added}" th:text="${inquiry.typed}"></textarea>
         <p class="hint" th:id="|inquiry-${inquiry.id}-text-hint|" th:unless="${inquiry.options.isEmpty()}">선택지를 골랐으면 여기에 적은 것이 그 답에 조건으로 덧붙습니다. ‘다른 답’을 골랐거나 고르지 않았으면 적은 것이 그대로 답입니다.<span th:if="${inquiry.hasEnding}" th:text="| 멈추거나 끝내는 선택지에 덧붙인 조건은 따르지 않습니다.|"> 멈추거나 끝내는 선택지에 덧붙인 조건은 따르지 않습니다.</span></p>
         <!--/* 아래 둘은 적는 동안 form.js가 채운다. */-->
         <output class="hint" aria-live="polite" th:id="|inquiry-${inquiry.id}-text-count|"></output>
@@ -25,8 +26,8 @@
         <p th:if="${inquiry.answer != null}"><strong class="answer" th:text="|답: ${inquiry.answer}|">답: 이것</strong> <span class="muted" th:text="${inquiry.answered}">octocat, 방금</span></p>
         <p class="muted" th:if="${inquiry.answer == null}">일이 끝났거나 달라져 답하지 않아도 됩니다.</p>
         <p class="muted answer" th:if="${inquiry.refused != null}" th:id="|inquiry-${inquiry.id}-refused|" th:text="|받지 않은 답: ${inquiry.refused}|">받지 않은 답: 저것</p>
+        <p class="line" th:if="${inquiry.reason != null}" th:text="${inquiry.reason}">추천하는 이유</p>
       </th:block>
-      <p class="line" th:if="${inquiry.reason != null}" th:text="${inquiry.reason}">추천하는 이유</p>
       <div class="actions" th:if="${inquiry.open}"><button class="primary" th:id="|inquiry-${inquiry.id}-send|">답변 보내기</button> <span class="hint">한번 보내면 바꿀 수 없습니다. 모든 질문에 답하면 멈춘 일을 이어서 합니다.</span></div>
     </fieldset>
   </form>

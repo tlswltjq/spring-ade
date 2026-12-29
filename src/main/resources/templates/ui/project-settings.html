@@ -18,7 +18,7 @@
         <pre id="verification-reason" th:if="${page.plan.result.reason != null}" th:text="${page.plan.result.reason}">이유</pre>
       </th:block>
       <th:block th:if="${page.plan.activeNumber != null}">
-        <h4 th:text="|v${page.plan.activeNumber}에서 바뀐 것|">v1에서 바뀐 것</h4>
+        <h3 th:text="|v${page.plan.activeNumber}에서 바뀐 것|">v1에서 바뀐 것</h3>
         <p id="no-changes" th:if="${page.plan.changes.isEmpty()}" th:text="|v${page.plan.activeNumber}에서 달라진 것이 없습니다.|">v1에서 달라진 것이 없습니다.</p>
         <table class="diff" id="changes" th:unless="${page.plan.changes.isEmpty()}">
           <thead><tr><th scope="col">설정</th><th scope="col" th:text="|지금 (v${page.plan.activeNumber})|">지금 (v1)</th><th scope="col" th:text="|새 설정 (v${page.plan.number})|">새 설정 (v2)</th></tr></thead>
@@ -35,14 +35,14 @@
       <!--/* 실행하기 전에는 무엇을 실행하고 어디에 연결하는지 펴서 보여 준다. */-->
       <details id="plan" class="after" th:open="${page.plan.startLabel != null and page.plan.activateLabel == null}">
         <summary id="plan-summary">실행할 명령과 환경</summary>
-        <h4>명령</h4>
+        <h3>명령</h3>
         <p class="muted" th:text="|${page.plan.baseBranch}의 최신 코드를 격리한 컨테이너에 꺼내 아래의 명령을 실행합니다. 저장소에 쓰거나 PR과 댓글을 만들지 않습니다.|">main의 최신 코드를 격리한 컨테이너에 꺼내 아래의 명령을 실행합니다.</p>
         <ul class="commands">
           <li th:each="command : ${page.plan.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">저장소 전체, 15분</span></li>
           <li class="muted" th:if="${page.plan.commands.isEmpty()}">검증 명령이 없습니다. 환경만 준비해 보고, PR은 검증하지 않고 엽니다.</li>
         </ul>
         <th:block th:if="${page.plan.runtime.setup != null}">
-          <h4>설치 스크립트</h4>
+          <h3>설치 스크립트</h3>
           <pre id="setup" th:text="${page.plan.runtime.setup}">mise install</pre>
         </th:block>
         <dl class="facts">
@@ -66,13 +66,13 @@
     <p class="empty" id="locked" th:if="${page.locked != null}" th:text="${page.locked}">고칠 수 없습니다.</p>
     <div class="box" id="proposal" th:if="${page.proposal != null}">
       <p th:text="|${page.proposal.baseBranch}에서 작업을 시작하고 거기로 PR을 보냅니다.|">main에서 작업을 시작하고 거기로 PR을 보냅니다.</p>
-      <h4>검증</h4>
+      <h3>검증</h3>
       <ul class="commands">
         <li th:each="command : ${page.proposal.commands}"><code th:text="${command.command}">./gradlew test</code> <span class="muted" th:text="|${command.place}, ${command.timeLimit}|">저장소 전체, 15분</span></li>
         <li class="muted" th:if="${page.proposal.commands.isEmpty()}">없음</li>
       </ul>
       <th:block th:if="${page.proposal.runtime.setup != null}">
-        <h4>설치 스크립트</h4>
+        <h3>설치 스크립트</h3>
         <pre th:text="${page.proposal.runtime.setup}">mise install</pre>
       </th:block>
       <dl class="facts"><div><dt>허용 주소</dt><dd th:text="${page.proposal.runtime.hosts}">registry.npmjs.org</dd></div></dl>

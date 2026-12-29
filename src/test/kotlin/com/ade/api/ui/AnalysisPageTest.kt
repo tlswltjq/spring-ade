@@ -425,7 +425,7 @@ class AnalysisPageTest(
         val again: Page = client.send(PageForm(old, "proposal-2-discard").request(port))
         assertEquals("409 그사이 다른 제안을 정해, 제외하면 달라지는 순서가 바뀌었습니다. 아직 제외하지 않았습니다. 다시 확인해 주세요.", "${again.response.statusCode()} ${alert(again)}")
         assertEquals(listOf("제안 3은 기다릴 것이 없어져, 맡기면 바로 시작합니다."), effect(again, 2))
-        assertTrue(Regex("<details id=\"proposal-2-discard-check\" open").containsMatchIn(again.html))
+        assertTrue(Regex("<details class=\"confirm\" id=\"proposal-2-discard-check\" open").containsMatchIn(again.html))
         assertFalse("refresh.js" in again.html)
         assertEquals(409, send("proposals/2/discard").response.statusCode())
         assertEquals(400, send("proposals/2/discard", "followers" to "x").response.statusCode())

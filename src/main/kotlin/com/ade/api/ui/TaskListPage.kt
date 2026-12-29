@@ -1,6 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.domain.GitHubSite
+import com.ade.domain.Mover
 import com.ade.domain.TaskBoard
 import com.ade.domain.TaskFilter
 import com.ade.domain.TaskKind
@@ -103,6 +104,8 @@ class TaskRow(
     val badge: Badge,
     // 누구 차례인지. 끝난 작업이면 없다.
     val who: String?,
+    // 사람이 해야 나아가는지. 목록에서 눈에 띄게 한다.
+    val isMine: Boolean,
     // 상태에 덧붙일 말. 예: 취소 중. 기다리는 작업이면 그 이유다.
     val note: String?,
     val pullRequest: PullRequestLink?,
@@ -121,6 +124,7 @@ class TaskRow(
                 agent = agentName ?: if (kind == TaskKind.REVIEW) "리뷰만" else "기본 에이전트",
                 badge = Badge.of(this, summary.pullRequest?.state),
                 who = summary.turn.turn.who,
+                isMine = summary.turn.turn.mover == Mover.PERSON,
                 note = noteOf(summary),
                 pullRequest = summary.pullRequest?.let { PullRequestLink.of(it, repo, site) },
                 updated = times.moment(updatedAt),

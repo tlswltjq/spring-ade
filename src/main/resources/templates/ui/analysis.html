@@ -47,6 +47,7 @@
         <th:block th:if="${question.answer == null and analysis.answerable}">
           <label class="option" th:each="option : ${question.options}"><input type="radio" th:id="|question-${question.number}-${option.number}|" th:name="|option-${question.number}|" th:value="${option.number}" th:checked="${option.selected}" th:attr="data-answer=${option.text}"> <span th:text="${option.label}">이것 (추천)</span></label>
           <label class="option"><input type="radio" th:id="|question-${question.number}-${question.other.value}|" th:name="|option-${question.number}|" th:value="${question.other.value}" th:checked="${question.other.selected}"> <span th:text="${question.other.label}">다른 답</span></label>
+          <p class="line" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
           <label class="written" th:for="|question-${question.number}-text|">덧붙일 조건이나 다른 답</label>
           <input type="text" autocomplete="off" th:id="|question-${question.number}-text|" th:name="|text-${question.number}|" th:value="${question.typed}" th:attr="aria-describedby=|question-${question.number}-text-hint question-${question.number}-text-count|, data-choice=|option-${question.number}|, data-limit=${question.maxLength}, data-added=${question.added}">
           <p class="hint" th:id="|question-${question.number}-text-hint|">선택지를 골랐으면 여기에 적은 것이 그 답에 조건으로 덧붙습니다. '다른 답'을 골랐거나 고르지 않았으면 적은 것이 그대로 답입니다.</p>
@@ -55,7 +56,7 @@
           <output class="preview" aria-live="polite" data-title="저장할 답" th:id="|question-${question.number}-text-preview|"></output>
         </th:block>
         <ul th:if="${question.answer == null and !analysis.answerable}" class="choices"><li th:each="option : ${question.options}" th:text="${option.label}">이것 (추천)</li></ul>
-        <p class="line" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
+        <p class="line" th:unless="${question.answer == null and analysis.answerable}" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
       </fieldset>
       <div class="actions" th:if="${analysis.answerable and analysis.undecided}"><button id="answer" class="primary">답변 저장</button></div>
       <div class="actions" th:if="${analysis.answering?.button != null}"><button id="continue" class="primary" th:text="${analysis.answering.button}">답하고 분석</button></div>
@@ -121,14 +122,14 @@
             <div class="actions"><button class="primary" th:id="|proposal-${proposal.number}-accept|" data-edited="수정해서 수락" th:attr="aria-describedby=|proposal-${proposal.number}-title|" th:text="${proposal.edited} ? '수정해서 수락' : '수락'">수락</button></div>
           </form>
           <form method="post" th:if="${proposal.discard == null}" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}"><button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">제외</button></form>
-          <details th:if="${proposal.discard != null}" th:id="|proposal-${proposal.number}-discard-check|" th:open="${proposal.discard.open}">
-            <summary th:id="|proposal-${proposal.number}-discard-summary|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">제외</summary>
-            <form method="post" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}">
+          <details class="confirm" th:if="${proposal.discard != null}" th:id="|proposal-${proposal.number}-discard-check|" th:open="${proposal.discard.open}">
+            <summary class="button" th:id="|proposal-${proposal.number}-discard-summary|" th:attr="aria-describedby=|proposal-${proposal.number}-title|">제외</summary>
+            <form method="post" class="box" th:action="@{/ui/analyses/{id}/proposals/{number}/discard(id=${analysis.id},number=${proposal.number})}">
               <!--/* 보여 준 순서를 함께 보낸다. 그사이 달라졌으면 서버가 버리지 않고 다시 보여 준다. */-->
               <input type="hidden" name="followers" th:value="${proposal.discard.followers}"><input type="hidden" name="next" th:value="${proposal.discard.next}">
               <ul class="choices" th:id="|proposal-${proposal.number}-discard-effect|"><li th:each="line : ${proposal.discard.lines}" th:text="${line}">제안 3은 제안 1의 PR을 기다립니다.</li></ul>
               <p>제외해도 저절로 시작하는 작업은 없습니다. 제외한 제안은 되돌릴 수 없습니다.</p>
-              <button th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title proposal-${proposal.number}-discard-effect|">제외</button>
+              <button class="danger" th:id="|proposal-${proposal.number}-discard|" th:attr="aria-describedby=|proposal-${proposal.number}-title proposal-${proposal.number}-discard-effect|">제외</button>
             </form>
           </details>
         </div>

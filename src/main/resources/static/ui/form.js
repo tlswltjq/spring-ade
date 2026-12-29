@@ -28,6 +28,7 @@ document.addEventListener('submit', event => {
     return;
   }
   sending = true;
+  event.submitter?.setAttribute('aria-busy', 'true');
 });
 // link를 누르거나 닫아도 적은 것이 사라진다. browser가 묻는다. 목록을 거르는 칸(GET)은 잃을 것이 없다.
 // form.method는 쓰지 않는다. 이름이 method인 칸이 있으면 그 칸이다.
@@ -37,12 +38,26 @@ addEventListener('beforeunload', event => {
 // 뒤로 가기로 돌아온 화면에서는 다시 보낼 수 있다. browser가 적던 것을 되살렸을 수 있다.
 addEventListener('pageshow', () => {
   sending = false;
+  for (const button of document.querySelectorAll('[aria-busy]')) button.removeAttribute('aria-busy');
   for (const form of document.forms) show(form);
 });
 
 // 되돌릴 수 없는 form은 Enter로 보내지 않는다. 버튼을 눌러야 한다.
 document.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing && event.target.matches('form[data-permanent] input')) event.preventDefault();
+});
+
+// 되돌릴 수 없는 일을 확인하는 칸(details.confirm)은 바깥을 누르거나 Esc를 눌러도 닫힌다.
+document.addEventListener('click', event => {
+  for (const it of document.querySelectorAll('details.confirm[open]')) if (!it.contains(event.target)) it.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  for (const it of document.querySelectorAll('details.confirm[open]')) {
+    // 닫으면 안에 있던 초점이 사라진다. 연 버튼으로 돌려놓는다.
+    if (it.contains(document.activeElement)) it.querySelector('summary').focus();
+    it.open = false;
+  }
 });
 
 // 고친 것이 있으면 버튼에 그렇게 적는다. 고치는 칸을 접어도 고친 것은 그대로 보내진다.
@@ -74,7 +89,9 @@ function count(form) {
   const touched = 'unsent' in form.dataset || hasChanged(form);
   for (const field of form.querySelectorAll('[data-limit]')) {
     const { written, sent, excess } = 'choice' in field.dataset ? answerOf(field) : instructionOf(field);
-    field.setCustomValidity(excess > 0 ? `${excess}자를 줄여야 보낼 수 있습니다.` : '');
+    // 꼭 답해야 하는 칸(data-needed)인데 고른 것도 적은 것도 없으면, 서버에 보내기 전에 서버와 같은 말로 알린다.
+    const empty = 'needed' in field.dataset && !sent;
+    field.setCustomValidity(excess > 0 ? `${excess}자를 줄여야 보낼 수 있습니다.` : empty ? '답을 고르거나 적어 주세요.' : '');
     const room = excess === 0 ? '더 적을 수 없습니다.' : `${-excess}자 더 적을 수 있습니다.`;
     write(`${field.id}-count`, touched && excess > 0 ? field.validationMessage : touched && written && excess <= 0 ? room : '');
     write(`${field.id}-preview`, touched ? sent : '');

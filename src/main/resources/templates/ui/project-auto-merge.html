@@ -5,7 +5,7 @@
 <main>
   <th:block th:replace="~{ui/project-head :: head(${page.head})}"></th:block>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
-  <h2>자동 병합</h2>
+  <div class="list-head"><h2>자동 병합</h2> <span id="state" class="badge" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">켜짐</span></div>
   <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR #3 병합 뒤 기준 브랜치의 CI가 실패했습니다.</span></p>
   <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
   <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘으면 깊은 리뷰를 한 번 더 합니다. 정해 둔 위험한 파일을 바꾸면 사람에게 넘깁니다.</p>

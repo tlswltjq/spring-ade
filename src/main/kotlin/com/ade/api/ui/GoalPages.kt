@@ -99,11 +99,18 @@ class GoalRow(
     companion object {
         fun of(view: GoalView, times: Times) = GoalRow(GoalLink.of(view.goal), progressOf(view), usd(view.spentUsd), waitsForAnswer = view.question != null, times.moment(view.goal.createdAt))
 
-        // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다. 하지 않기로 한 것도 세지 않는다.
         fun progressOf(view: GoalView): String {
-            val counted: List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED && it.progress.state != GoalIssueState.WITHDRAWN }
-            return if (counted.isEmpty()) (if (view.goal.status.isEnded) "이슈 없음" else "계획 중") else "이슈 ${counted.size}개 중 ${counted.count { it.progress.state == GoalIssueState.DONE }}개 완료"
+            val counted: List<GoalIssueView> = countedOf(view)
+            return if (counted.isEmpty()) (if (view.goal.status.isEnded) "이슈 없음" else "계획 중") else "이슈 ${counted.size}개 중 ${doneOf(counted)}개 완료"
         }
+
+        // 진행 막대의 길이. 아직 나눈 이슈가 없으면 없다.
+        fun percentOf(view: GoalView): Int? = countedOf(view).ifEmpty { null }?.let { doneOf(it) * 100 / it.size }
+
+        // 하지 못해 다음 차례에 다시 나눈 이슈는 세지 않는다. 같은 일을 두 번 세게 된다. 하지 않기로 한 것도 세지 않는다.
+        private fun countedOf(view: GoalView): List<GoalIssueView> = view.issues.filter { it.progress.issue.status != GoalIssueStatus.DROPPED && it.progress.state != GoalIssueState.WITHDRAWN }
+
+        private fun doneOf(issues: List<GoalIssueView>): Int = issues.count { it.progress.state == GoalIssueState.DONE }
     }
 }
 
@@ -129,6 +136,7 @@ class GoalPage(
     // 사람이 병합해야 나아가면 자동 병합의 화면.
     val autoMergeHref: String?,
     val progress: String,
+    val percent: Int?,
     val round: String,
     val cost: String,
     val issueNumber: Int?,
@@ -164,6 +172,7 @@ class GoalPage(
                 activity = view.rounds.lastOrNull()?.let { detail.activities[it.plan.task.id] }?.let { ActivityLine.of(it, times) },
                 autoMergeHref = "/ui/projects/${projectId.value}/auto-merge".takeIf { !status.isEnded && !view.willMerge && detail.hold == null },
                 progress = GoalRow.progressOf(view),
+                percent = GoalRow.percentOf(view),
                 round = if (round == 0) "시작 전" else "${round}차 / 최대 ${limits.rounds}차",
                 cost = "${usd(view.spentUsd)} / 최대 ${usd(limits.budgetUsd)}",
                 issueNumber = issue.number,

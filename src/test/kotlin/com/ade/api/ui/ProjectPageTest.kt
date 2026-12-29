@@ -1088,6 +1088,7 @@ class ProjectPageTest(
         val page: Page = client.get(url)
         assertEquals(url, click(page, "on").location())
         val on: Page = client.get(url)
+        assertTrue("꺼짐" in page.lines && "켜짐" in on.lines, on.text)
         assertTrue("켜져 있습니다. 규칙에 맞는 PR은 merge-reviewer 에이전트가" in on.text && "파일 10개나 300줄" in on.text, on.text)
         assertEquals(409, click(page, "on").response.statusCode())
 
@@ -1149,6 +1150,7 @@ class ProjectPageTest(
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
         jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val results: Page = client.get(url)
+        assertTrue(Regex("id=\"state\" class=\"badge tone-critical\">멈춤<").containsMatchIn(results.html), results.html)
         listOf("자동 병합을 멈췄습니다. PR #8 병합 뒤", "살펴본 ADE의 PR 가운데 1개가 병합됐고, 그 가운데 1개(100%)는 ADE가 스스로 병합했습니다. 병합한 뒤의 CI는 통과 0개, 실패 1개, 알 수 없음 0개입니다.", "직접 검토할 PR", "사람이 보기로 한 파일을 바꿨습니다: <i>.sql", "병합한 뒤 CI가 실패했습니다.")
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))

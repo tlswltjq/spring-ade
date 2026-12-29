@@ -222,6 +222,8 @@ class TaskDetailPageTest(
         val failed: Page = client.get("/ui/tasks/tsk_1")
         assertEquals(listOf("작업이 실패했습니다", "검증 실패"), failed.lines.dropWhile { it != "작업이 실패했습니다" }.take(2))
         assertTrue("'그만두기'를 눌러" in failed.line("'다시 시도'를 누르면"))
+        // 안내한 버튼은 그 안내와 같은 칸에 있다.
+        assertTrue(failed.html.substringAfter("<section class=\"now").substringBefore("</section>").let { "id=\"retry\"" in it && "id=\"dismiss\"" in it }, failed.html)
 
         insert("tsk_2", 2, "PR_OPENED")
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, ci_status, person_commits, opened_at) values ('tsk_2', 7, 'OPEN', 'PASSED', 0, utc_timestamp(6))").update()
