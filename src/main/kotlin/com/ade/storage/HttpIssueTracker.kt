@@ -305,8 +305,8 @@ class HttpIssueTracker(
         // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.
         private const val MAX_READS = 10
 
-        // 표의 칸 사이에는 빈 줄이 여럿 들어 있다.
-        private val BLANK_LINES = Regex("""\n(?:[ \t]*\n){2,}""")
+        // 표의 칸 사이에는 빈 줄이 여럿 들어 있다. 빈 줄이 수천 개 이어져도 stack이 넘치지 않게 되돌아가지 않는 반복(+)을 쓴다.
+        private val BLANK_LINES = Regex("""\n(?:[ \t]*+\n){2,}+""")
 
         // 쪽이 더 있을 때만 온다. 예: <https://api.github.com/...?per_page=100&page=3>; rel="last"
         private val LAST_PAGE = Regex("""[?&]page=(\d+)[^>]*>; rel="last"""")

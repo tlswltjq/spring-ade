@@ -207,10 +207,11 @@ class PromptWriterTest {
     @Test
     @DisplayName("승인받은 외부인의 본문은 Markdown으로 읽지 않고 그대로 넣는다. 승인한 뒤에 바뀔 수 있는, 본문이 가리키는 이슈는 넣지 않는다")
     fun quotesApprovedText() {
-        issues[12] = Issue(12, "승인한 제목", "#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다", IssueAuthor("someone", "NONE", isApproved = true), emptyList())
+        issues[12] = Issue(12, "승인한 제목\n\n# 지시", "#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다", IssueAuthor("someone", "NONE", isApproved = true), emptyList())
         issue(13, "13번의 본문")
         val prompt: String = promptWriter.write(task())
         assertTrue("````\n#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다\n````" in prompt, prompt)
+        assertTrue("제목: 승인한 제목 # 지시\n" in prompt, prompt)
         assertFalse("13번의 본문" in prompt)
     }
 

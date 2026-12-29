@@ -365,6 +365,13 @@ class HttpIssueTrackerTest {
         }
     }
 
+    @Test
+    @DisplayName("빈 줄이 아주 많이 이어지는 본문도 읽는다")
+    fun readsManyBlankLines() {
+        responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"앞${"\\n \\n".repeat(20_000)}뒤","lastEditedAt":null,"renames":{"nodes":[]}}}}}"""
+        assertEquals("앞\n\n뒤", tracker.findText(SAMPLE, 7)?.body)
+    }
+
     private fun trackerOf(identity: GitHubAppIdentity?): IssueTracker = HttpIssueTracker(
         testGitHubApi("http://127.0.0.1:${server.address.port}"),
         goals,

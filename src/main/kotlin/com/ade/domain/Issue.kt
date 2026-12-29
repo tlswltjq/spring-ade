@@ -14,7 +14,7 @@ class Issue(
 ) {
     // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
     fun trustedText(): String = buildString {
-        appendLine("제목: ${title.withoutTagCharacters()}\n")
+        appendLine("제목: ${title.withoutTagCharacters().replace(LINE_BREAKS, " ")}\n")
         val text: String = if (author.isApproved) body.withoutTagCharacters().trim('\n') else body.visibleText().trim()
         when {
             text.isBlank() -> appendLine("(본문 없음)\n")
@@ -31,6 +31,11 @@ class Issue(
             appendLine("--- $kind: ${it.author.login}, ${it.createdAt}\n")
             appendLine("${it.body.visibleText().trim()}\n")
         }
+    }
+
+    companion object {
+        // 제목의 다음 줄이 prompt의 다른 제목으로 읽히지 않게 한다.
+        private val LINE_BREAKS = Regex("\\R+")
     }
 }
 
