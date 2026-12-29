@@ -1090,7 +1090,7 @@ class ProjectPageTest(
         assertEquals(url, click(page, "on").location())
         val on: Page = client.get(url)
         assertTrue("꺼짐" in page.lines && "켜짐" in on.lines, on.text)
-        assertTrue("켜져 있습니다. ADE가 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 리뷰 결과와 함께 확인을 요청합니다." in on.text && "파일 10개나 300줄" in on.text, on.text)
+        assertTrue("켜져 있습니다. ADE가 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다." in on.text && "파일 10개나 300줄" in on.text, on.text)
         assertEquals(409, click(page, "on").response.statusCode())
 
         val form = PageForm(on, "save")
@@ -1119,7 +1119,7 @@ class ProjectPageTest(
         assertEquals("false", target(saved))
         assertEquals(url, click(saved, "save", "goalOnly" to "true").location())
         val goalOnly: Page = client.get(url)
-        assertTrue("켜져 있습니다. 목표로 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 리뷰 결과와 함께 확인을 요청합니다. 다른 PR은 직접 병합합니다." in goalOnly.text, goalOnly.text)
+        assertTrue("켜져 있습니다. 목표로 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다. 다른 PR은 직접 병합합니다." in goalOnly.text, goalOnly.text)
         assertEquals("true", target(goalOnly))
         jdbcClient.sql("update project_auto_merge set outside = 'MERGE'").update()
         assertTrue("ADE가 생성한 다른 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." in client.get(url).text, client.get(url).text)
@@ -1268,14 +1268,14 @@ class ProjectPageTest(
 
         assertTrue("기준 브랜치의 CI 문제를 해결해 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
         jdbcClient.sql("update auto_merge set reason = '앞의 PR을 기다립니다.'").update()
-        assertTrue("ADE가 병합할 PR입니다" in show(opened).text)
+        assertTrue("ADE가 병합 여부를 확인하고 있는 PR입니다" in show(opened).text)
         jdbcClient.sql("update auto_merge set updated_at = utc_timestamp(6) - interval 2 hour").update()
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 2 hour where id = ?").param(opened).update()
         assertTrue("한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다." in show(opened).text, show(opened).text)
 
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertTrue("프로젝트를 멈춰 두어 '다시 시도'를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
-        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
+        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합 여부를 확인하고 있는 PR입니다" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
         assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
 

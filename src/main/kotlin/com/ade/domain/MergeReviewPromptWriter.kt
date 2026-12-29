@@ -55,7 +55,7 @@ class MergeReviewPromptWriter(
         return buildString {
             appendLine(
                 """
-                GitHub 저장소 ${task.repo}의 PR 하나를 리뷰한다. ${wording.origin} 병합해도 된다고 하면 서버가 사람을 거치지 않고 `${task.baseBranch}`에 병합한다.
+                GitHub 저장소 ${task.repo}의 PR 하나를 리뷰한다. ${wording.origin} 병합해도 된다고 하면 서버가 사람을 거치지 않고 `${task.baseBranch}`에 병합할 수 있다.
                 지금 폴더에는 그 PR의 마지막 commit이 있다. 바뀐 내용은 아래에 모두 있고, `git diff ${WorkspaceManager.PULL_REQUEST_BASE} HEAD`로도 볼 수 있다.
 
                 - 파일을 고치지 않는다. 고쳐도 버린다. GitHub에는 접근할 수 없다. ${wording.ci}
@@ -151,8 +151,8 @@ class MergeReviewPromptWriter(
     fun writeEarlier(fixes: List<TaskFix>, headCommit: String, outside: Boolean = false): String {
         fun changeAfter(review: TaskFix): Change = changeAfter(review, fixes, headCommit, outside)
         val failed: TaskFix? = fixes.lastOrNull { it.isReviewCheckFailed }
-        val held: TaskFix? = fixes.lastOrNull { it.isReviewHeld && it.result != FixResult.ESCALATED }
-        val escalated: TaskFix? = fixes.lastOrNull { it.result == FixResult.ESCALATED }
+        val held: TaskFix? = fixes.lastOrNull { it.isReviewHeld && !it.isReviewEscalated }
+        val escalated: TaskFix? = fixes.lastOrNull { it.isReviewEscalated }
         val returned: List<TaskFix> = fixes.filter { it.result == FixResult.RETURNED }.takeLast(MAX_RETURNED)
         return listOfNotNull(
             failed?.let { writeFailedChecks(it, changeAfter(it)) },

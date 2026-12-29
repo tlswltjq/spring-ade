@@ -137,7 +137,7 @@ class AutoMergeRulesTest {
         listOf("README.md", "docs/a.MD", "docs/a.markdown", "docs/a.adoc", "a.asciidoc", "docs/deep/a.rst", "docs/source/a.md", "srcs/a.md").forEach { assertFalse(outOfScope(it), it) }
         listOf(
             "app/A.kt", "docs/a.txt", "requirements.txt", "docs/a.mdx", "docs/a.png", "Makefile", "md", ".md/a.kt", "docs/a.md.sh", "docs/a.md ",
-            "src/main/resources/help.md", "app/SRC/a.md", "app/resources/prompt.md", ".cursor/rules/a.md", "docs/.vitepress/a.md",
+            "src/main/resources/help.md", "app/SRC/a.md", "app/resources/prompt.md", "prompts/review.md", "app/Templates/mail.md", "agents/reviewer.md", "skills/a/b.md", "commands/deploy.md", ".cursor/rules/a.md", "docs/.vitepress/a.md",
         ).forEach { assertTrue(outOfScope(it), it) }
         assertTrue(outOfScope("docs/a.md", previous = "app/A.kt"))
         assertTrue(outOfScope("app/A.kt", previous = "docs/a.md"))

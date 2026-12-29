@@ -407,7 +407,7 @@ class NowDetail(
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "목표를 이슈로 나누고 있습니다" else if (finished) "에이전트가 끝나 결과를 확인하고 있습니다" else "에이전트가 이슈를 처리하고 있습니다"
             }
             val next: String = when (cause) {
-                is FixCause.MergeReview -> "문제가 없${if (detail.history.task.goalId == null) "고 등급이 T1이나 T2면" else "으면"} ADE가 병합합니다. 수정할 사항이 있으면 한 번 자동으로 수정하고, 그래도 남아 있으면 여기에서 알려 드립니다."
+                is FixCause.MergeReview -> "문제가 없고 자동 병합 범위에 들면 ADE가 병합하고, 아니면 승인을 요청합니다. 수정할 사항이 있으면 한 번 자동으로 수정하고, 그래도 남아 있으면 여기에서 알려 드립니다."
                 is FixCause.Findings -> "끝나면 PR에 커밋을 더하고, CI와 리뷰를 다시 합니다."
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "끝나면 나눈 이슈마다 작업을 시작합니다." else "끝나면 PR을 엽니다."
                 else -> "끝나면 PR에 커밋을 더합니다."
@@ -431,7 +431,7 @@ class NowDetail(
                 Turn.BASE -> of("기준 브랜치의 CI 문제를 해결해 주세요", "warning", "해결되면 ADE가 이어서 진행합니다. 기다리지 않으려면 PR을 직접 병합해 주세요.")
                 Turn.HELD, Turn.UNREAD -> of("PR을 검토하고 병합해 주세요", "review")
                 Turn.CHECK -> of("PR의 CI가 끝나기를 기다립니다", "running", if (detail.autoMerge == null || detail.autoMerge.status == AutoMergeStatus.HELD) "통과하면 검토할 차례입니다. 먼저 봐도 됩니다." else "통과하면 ADE가 이어서 봅니다.")
-                Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
+                Turn.MERGE -> NowDetail("ADE가 병합 여부를 확인하고 있는 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
                 Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표가 이어 가면 다시 합니다.", pullRequest.link)
                 else -> of("PR을 검토하고 병합해 주세요", "review", "수정할 내용이 있으면 PR에 /ade로 시작하는 댓글을 작성해 맡겨 주세요.")
             }

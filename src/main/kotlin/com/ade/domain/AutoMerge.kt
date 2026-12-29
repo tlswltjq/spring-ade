@@ -118,7 +118,7 @@ class AutoMergeRules(
     fun findOutOfScope(grade: MergeGrade?): String? =
         if (policy.scope == MergeScope.DOCUMENTS && grade == MergeGrade.T2) "등급이 ${grade.description}입니다. $ONLY_DOCUMENTS" else null
 
-    // 확실하지 않으면 문서가 아닌 것으로 본다. 프로그램이 읽는 글일 수 있는 폴더, 도구의 설정을 두는 폴더(".cursor"), ".txt"처럼 설정에도 쓰는 이름(requirements.txt, CMakeLists.txt)은 뺀다.
+    // 확실하지 않으면 문서가 아닌 것으로 본다. 프로그램이나 에이전트가 읽는 글일 수 있는 폴더, 도구의 설정을 두는 폴더(".cursor"), ".txt"처럼 설정에도 쓰는 이름(requirements.txt, CMakeLists.txt)은 뺀다.
     private fun isDocument(path: String): Boolean = DOCUMENT.containsMatchIn(path) && path.split('/').dropLast(1).none { it.lowercase() in PROGRAM_FOLDERS || it.startsWith('.') }
 
     private fun isTest(path: String): Boolean = path.contains("test", ignoreCase = true) || path.contains("spec", ignoreCase = true)
@@ -133,7 +133,7 @@ class AutoMergeRules(
         private val ODD_NAME = Regex("""[\p{Cntrl}\p{Cf}\u0085\u2028\u2029]""")
         private const val SUBMODULE = "Subproject commit "
         private val DOCUMENT = Regex("""\.(?:md|markdown|adoc|asciidoc|rst)$""", RegexOption.IGNORE_CASE)
-        private val PROGRAM_FOLDERS: Set<String> = setOf("src", "resources")
+        private val PROGRAM_FOLDERS: Set<String> = setOf("src", "resources", "templates", "prompts", "agents", "skills", "commands")
         // findOutOfScope가 준 RuleProblem의 keys.
         val SCOPE: Set<String> = setOf("scope")
         private const val ONLY_DOCUMENTS = "자동 병합 범위가 '문서만'이라서 승인이 필요합니다."

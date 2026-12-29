@@ -28,8 +28,11 @@ class TaskFix(
     // 리뷰를 가리는 값. 번호만으로는 모자란다. 백업에서 되살리면 번호가 되감겨, 다른 리뷰의 판정을 이미 알린 것으로 본다.
     val reviewKey: String get() = "review $number $createdAt"
 
+    // 병합 전 리뷰어가 코드는 맞다고 했지만 등급이 높아 사람에게 넘겼다. 이슈에서 승인한 등급이면 묻지 않던 때의 리뷰는 APPROVED로 남아 있다.
+    val isReviewEscalated: Boolean get() = cause is FixCause.MergeReview && (result == FixResult.ESCALATED || (result == FixResult.APPROVED && grade?.needsPerson == true))
+
     // 병합 전 리뷰를 끝내고 사람에게 넘겼다. 리뷰어가 넘긴 것과, 코드는 맞지만 등급이 높은 것이다.
-    val isReviewHeld: Boolean get() = cause is FixCause.MergeReview && (result == FixResult.ESCALATED || (result == FixResult.HELD && !isReviewUnfinished))
+    val isReviewHeld: Boolean get() = isReviewEscalated || (cause is FixCause.MergeReview && result == FixResult.HELD && !isReviewUnfinished)
 
     // 병합 전 리뷰어가 코드는 맞다고 했다. 등급이 높아 사람에게 넘긴 것도 든다. 등급을 매기기 전의 통과는 치지 않는다.
     val isReviewPassed: Boolean get() = (result == FixResult.APPROVED || result == FixResult.ESCALATED) && grade != null

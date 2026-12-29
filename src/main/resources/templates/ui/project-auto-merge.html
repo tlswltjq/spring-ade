@@ -38,7 +38,7 @@
   </section>
   <section id="missing-paths" th:if="${page.missingPaths != null}">
     <h2>규칙에 없는 보호 경로</h2>
-    <p>기본값에는 있지만 이 프로젝트의 규칙에는 없습니다. 이런 파일만 변경한 PR은 직접 확인하지 않아도 자동 병합될 수 있습니다. 의도적으로 제외했다면 그대로 두셔도 됩니다.</p>
+    <p>기본값에는 있지만 이 프로젝트의 규칙에는 없습니다. 이런 파일을 변경한 PR도 자동 병합 범위에 들면 직접 확인하지 않고 병합될 수 있습니다. 의도적으로 제외했다면 그대로 두셔도 됩니다.</p>
     <p class="code" id="missing-paths-list" th:text="${page.missingPaths}">Makefile, *.sh</p>
     <form method="post" th:action="@{/ui/projects/{id}/auto-merge/paths(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">

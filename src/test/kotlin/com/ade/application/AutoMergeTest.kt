@@ -894,6 +894,59 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("범위를 벗어나 넘긴 PR에 댓글로 물어도 다시 리뷰하지 않는다. 다시 리뷰해도 사람이 승인할 PR이다")
+    fun keepsReviewOutOfScope() {
+        val project: Project = testProjects.create(viewer).also { saveAutoMerge.execute(viewer, it.id, policy(scope = MergeScope.DOCUMENTS)) }
+        answer("이름만 바꿨다.\nGRADE: T1\nVERDICT: MERGE")
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+        assertTrue(autoMerge(task).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(task))
+        ask("왜 이렇게 했나요?")
+        track(2)
+        runNextTask.execute()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES"), fixes(task))
+        assertTrue(autoMerge(task).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(task))
+
+        // 범위를 넓히면 그 말을 보이며 다시 리뷰한 뒤에 병합한다.
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.SMALL_CHANGES))
+        track(2)
+        runNextTask.execute()
+        track()
+        assertTrue("왜 이렇게 했나요?" in prompts.last(), prompts.last())
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("이슈에서 승인한 등급이라 통과로 적던 때의 리뷰도 등급이 높으면 넘긴 것으로 본다. 그 뒤에 댓글로 물어도 다시 리뷰해 낮은 등급으로 병합하지 않는다")
+    fun holdsHighGradesOfOldReviews() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        track()
+        runNextTask.execute()
+        jdbcClient.sql("update task_fix set result = 'APPROVED' where task_id = ?").param(task.value).update()
+        ask("왜 이렇게 했나요?")
+        answer("기능을 더했다.\nGRADE: T2\nVERDICT: MERGE")
+        track(2)
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES"), fixes(task))
+        assertEquals("HELD 등급이 T3(기존 사용 방식 변경)입니다.", autoMerge(task).substringBefore(" 이 방향으로"))
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    // 답만 하고 바꾸지 않는다.
+    private fun ask(text: String) {
+        request(text)
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        track()
+        runNextTask.execute()
+    }
+
+    @Test
     @DisplayName("고칠 것이 있다고 한 commit으로 사람이 되돌리면 다시 리뷰하지 않고 넘긴다. 앞에서 통과한 commit이어도 그 뒤에 지적받았으면 앞의 답으로 병합하지 않는다")
     fun keepsFindingsOfRevertedCommit() {
         val task: TaskId = openReturned()

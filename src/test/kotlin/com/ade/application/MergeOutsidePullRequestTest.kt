@@ -251,7 +251,7 @@ class MergeOutsidePullRequestTest(
     }
 
     @Test
-    @DisplayName("범위를 벗어나 물은 뒤에 범위를 넓히면 질문을 취소하고 병합한다. 다시 좁히면 앞의 답으로 새로 걸린 것을 병합하지 않는다")
+    @DisplayName("범위를 벗어나 물은 뒤에 범위를 넓히면 질문을 취소하고 병합한다. 범위를 다시 좁혀도, 병합한다고 받은 답이 있으면 다시 묻지 않는다")
     fun followsScopeChange() {
         val project: Project = turnOn()
         fun choose(scope: MergeScope) = saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = scope))
@@ -265,7 +265,7 @@ class MergeOutsidePullRequestTest(
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
         merged(12)
 
-        // 등급이 높다는 것만 듣고 병합한다고 답했다. 병합하기 전에 범위를 좁혔다.
+        // 등급이 높다는 것만 듣고 병합한다고 답했다. 그사이 범위를 좁혔어도, 벗어난 PR에 필요한 승인을 이미 받은 것이다.
         review("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
         val later: TaskId = open(13)
         track(3)
@@ -273,9 +273,8 @@ class MergeOutsidePullRequestTest(
         choose(MergeScope.DOCUMENTS)
         answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
         track(3)
-        assertEquals("HELD", state(later).substringBefore(' '), state(later))
-        assertTrue("문서가 아닌 파일을 변경했습니다" in comments.written.last(), comments.written.last())
-        assertEquals(1, pullRequests.merged.size)
+        assertEquals("MERGED", state(later).substringBefore(' '), state(later))
+        assertEquals(2, pullRequests.merged.size)
     }
 
     @Test

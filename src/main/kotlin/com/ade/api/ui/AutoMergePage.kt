@@ -101,8 +101,8 @@ class AutoMergePage(
         }
 
         private fun describe(scope: MergeScope): String = when (scope) {
-            MergeScope.DOCUMENTS -> "문서만 변경한 T1 PR은 자동 병합하고, 나머지는 리뷰 결과와 함께 확인을 요청합니다."
-            MergeScope.SMALL_CHANGES -> "규칙을 충족한 T1, T2 PR은 자동 병합하고, 나머지는 리뷰 결과와 함께 확인을 요청합니다."
+            MergeScope.DOCUMENTS -> "문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다."
+            MergeScope.SMALL_CHANGES -> "규칙을 충족한 T1, T2 PR은 자동 병합하고, 나머지는 승인을 요청합니다."
         }
 
         private fun describe(counts: AutoMergeCounts): String? = with(counts) {

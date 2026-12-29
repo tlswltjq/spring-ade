@@ -53,10 +53,10 @@ class OutsidePullRequestMerger(
         )
     }
 
-    // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
+    // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다. 자동 병합 범위를 벗어난 것은 들지 않는다. 승인이 필요하다는 뜻이고, 그 승인을 받았다.
     fun findNews(candidate: MergeCandidate, decision: Inquiry): String? {
         if (candidate.pullRequest.ciStatus == null && WITHOUT_CI !in decision.told) return "${decision.id.label}의 답변 이후 올라온 커밋에는 실행된 CI가 없습니다."
-        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { decision.told.containsAll(it.keys) }
+        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { it.keys == AutoMergeRules.SCOPE || decision.told.containsAll(it.keys) }
         return if (problems.isEmpty()) null else "${decision.id.label}의 답변 이후 자동 병합 규칙을 벗어난 항목이 새로 확인됐습니다. ${problems.describe()}"
     }
 
