@@ -585,7 +585,7 @@ summary.button::-webkit-details-marker { display: none; }
   .account { margin: 0 0 0 auto; padding: 0; border: 0; }
 }
 /* 휴대폰의 폭에서도 다섯 가지가 다 보이게 한다. 넘치면 마지막 것이 가려져 있는 줄 모른다. */
-@media (max-width: 420px) { .menu .icon { display: none; } }
+@media (max-width: 460px) { .menu .icon { display: none; } }
 @media (max-width: 360px) { .menu a { padding-inline: 7px; } }
 
 /* 표를 놓을 자리가 좁으면 한 줄을 묶음 하나로 쌓는다. 왼쪽 메뉴가 있어 화면이 아니라 main의 폭으로 정한다. */
@@ -597,14 +597,20 @@ summary.button::-webkit-details-marker { display: none; }
   .tasks > tbody > tr > td { padding: 0; border: 0; }
   .tasks .none { display: none; }
   .tasks { overflow: hidden; }
-  /* 어디를 눌러도 열린다. 다른 link와 버튼은 그 위에 둔다. */
-  .tasks > tbody > tr { position: relative; }
-  .tasks .what { position: static; width: 100%; }
-  .tasks td:not(.what) :is(a, button) { position: relative; z-index: 1; }
+  .tasks .what { width: 100%; }
   .tasks .pr { min-width: 0; }
   .tasks .when { margin-left: auto; }
   .tasks .act { width: 100%; }
   .when-stacked { display: inline; }
+}
+
+/* 손가락으로 누르는 기기에서는 줄의 어디를 눌러도 열린다. 다른 link와 버튼은 그 위에 둔다. mouse로는 시각의 설명을 보고 글을 끌어서 고를 수 있어야 해 이름이 있는 칸만 누른다. */
+@media (hover: none) {
+  @container (max-width: 880px) {
+    .tasks > tbody > tr { position: relative; }
+    .tasks .what, .tasks .what :is(.line, .scope) { position: static; }
+    .tasks td :is(a:not(.cover), button) { position: relative; z-index: 1; }
+  }
 }
 
 @media (max-width: 720px) {
@@ -612,7 +618,7 @@ summary.button::-webkit-details-marker { display: none; }
   h1 { font-size: 22px; }
   button, .button { padding: 9px 14px; }
   /* 16px보다 작으면 iPhone이 칸을 누를 때 화면을 키운다. */
-  input:not([type="checkbox"], [type="radio"]), select, textarea, .search select { font-size: 16px; }
+  input:not([type="checkbox"], [type="radio"]), .fields input:not([type="checkbox"], [type="radio"]), select, .search select, textarea, .fields .code { font-size: 16px; }
   summary, .written details > summary, .crumb a { padding-block: 8px; }
   .search select { flex: 1; min-width: 0; }
   .search input[type="search"] { flex: 1 1 12em; }

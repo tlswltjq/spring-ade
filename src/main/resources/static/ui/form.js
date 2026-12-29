@@ -16,7 +16,7 @@ const hasChanged = element => [...element.querySelectorAll('input, textarea, opt
 
 document.addEventListener('submit', event => {
   // 고치지 않고 누른 것도 센다. 5초마다 바꾼 화면의 칸에는 앞에서 센 것이 남아 있지 않다.
-  count(event.target);
+  count(event.target, true);
   if (!event.target.reportValidity()) {
     event.preventDefault();
     return;
@@ -48,8 +48,17 @@ document.addEventListener('keydown', event => {
 });
 
 // 되돌릴 수 없는 일을 확인하는 칸(details.confirm)은 바깥을 누르거나 Esc를 눌러도 닫힌다.
+// 서버가 다시 확인하라고 펼쳐 보낸 것은 읽기 전에 닫히지 않게, 사람이 펼친 것만 바깥을 눌러 닫는다. 화면을 새로 고쳐도 알 수 있게 id로 기억한다.
+const opened = new Set();
 document.addEventListener('click', event => {
-  for (const it of document.querySelectorAll('details.confirm[open]')) if (!it.contains(event.target)) it.open = false;
+  const summary = event.target.closest('details.confirm > summary');
+  if (summary) opened.add(summary.parentElement.id);
+});
+// 안의 글을 끌어서 고르다가 바깥에서 손을 떼면 닫지 않는다. 휴대폰에서 화면을 넘기는 것은 pointerup이 오지 않는다.
+let pressed;
+document.addEventListener('pointerdown', event => { pressed = event.target; });
+document.addEventListener('pointerup', () => {
+  for (const it of document.querySelectorAll('details.confirm[open]')) if (opened.has(it.id) && !it.contains(pressed)) it.open = false;
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing) return;
@@ -84,14 +93,14 @@ function limitPriors(form) {
 // 길이에 상한이 있는 칸(data-limit)에는, 적는 동안 전해질 글(<칸의 id>-preview)과 남은 글자 수(<칸의 id>-count)를 보여 준다.
 // 서버가 합치고 세는 것(AnswerText, AnalysisRecord)과 같아야 한다. 받을지는 서버가 정하므로 이것이 없어도 된다.
 // 붙여 넣은 글이 말없이 잘리지 않게 maxlength는 쓰지 않는다. 넘치면 보내지 않고 얼마나 줄일지 알린다.
-function count(form) {
+function count(form, sends = false) {
   // 손대지 않은 칸은 서버가 보낸 그대로 둔다. 그래야 refresh.js가 화면이 달라졌다고 보지 않는다.
   const touched = 'unsent' in form.dataset || hasChanged(form);
   for (const field of form.querySelectorAll('[data-limit]')) {
     const { written, sent, excess } = 'choice' in field.dataset ? answerOf(field) : instructionOf(field);
-    // 꼭 답해야 하는 칸(data-needed)인데 고른 것도 적은 것도 없으면, 서버에 보내기 전에 서버와 같은 말로 알린다.
-    const empty = 'needed' in field.dataset && !sent;
-    field.setCustomValidity(excess > 0 ? `${excess}자를 줄여야 보낼 수 있습니다.` : empty ? '답을 고르거나 적어 주세요.' : '');
+    // 꼭 답해야 하는 칸(data-needed)인데 답이 없으면, 보내려고 할 때 서버(InquiryCard)와 같은 말로 알린다.
+    const missing = !sends || !('needed' in field.dataset) || sent ? '' : field.form.querySelector(`input[name="${field.dataset.choice}"]:checked`) ? '다른 답을 고르고 답을 적지 않았습니다.' : '답을 고르거나 적어 주세요.';
+    field.setCustomValidity(excess > 0 ? `${excess}자를 줄여야 보낼 수 있습니다.` : missing);
     const room = excess === 0 ? '더 적을 수 없습니다.' : `${-excess}자 더 적을 수 있습니다.`;
     write(`${field.id}-count`, touched && excess > 0 ? field.validationMessage : touched && written && excess <= 0 ? room : '');
     write(`${field.id}-preview`, touched ? sent : '');
