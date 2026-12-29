@@ -18,6 +18,7 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueFlowMode
 import com.ade.domain.IssueLabel
 import com.ade.domain.LabelChange
+import com.ade.domain.MergeGrade
 import com.ade.domain.OpenIssue
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
@@ -344,7 +345,7 @@ class AnswerByLabelTest(
         val first: Inquiry = askTask(1)
         jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
         issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = second)
-        val draft = InquiryDraft(InquirySubject.OfTask(insertTask()), project.ref, 1, InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), 1))
+        val draft = InquiryDraft(InquirySubject.OfTask(insertTask()), project.ref, 1, InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), 1), grade = MergeGrade.T1)
         val next: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(draft) })
         sendReplies.execute()
         // 라벨을 뗀 뒤 0.5초 만에 새 질문이 달렸다. GitHub는 초까지만 알려 준다.
@@ -442,7 +443,7 @@ class AnswerByLabelTest(
         val first: Inquiry = askTask(1)
         issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().minusSeconds(150))
         jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
-        val draft = InquiryDraft(InquirySubject.OfTask(insertTask()), project.ref, 1, InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), 1))
+        val draft = InquiryDraft(InquirySubject.OfTask(insertTask()), project.ref, 1, InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), 1), grade = MergeGrade.T1)
         val second: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(draft) })
         repeat(2) { keep() }
         assertEquals("1 이것", describe(find(first)))
@@ -539,9 +540,10 @@ class AnswerByLabelTest(
     // 한 이슈의 작업을 범위로 나눠 맡긴 것. 질문의 이슈 번호는 따로 정하므로 작업의 번호는 겹치지 않게만 한다.
     private fun insertTask(): TaskId = TaskId(testProjects.insertTask(project, "ASKED", issue = ++inserted))
 
+    // 추천대로 진행하는지 보는 테스트가 많아, 작은 수정(T1)의 질문으로 묻는다.
     private fun ask(subject: InquirySubject, number: Int, recommended: Int?): Inquiry {
         val content: InquiryContent = InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), recommended)
-        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content)) }).also { keep() }
+        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content, grade = MergeGrade.T1)) }).also { keep() }
     }
 
     private fun open(number: Int) = issueTracker.add(OpenIssue(number, "이슈 $number", IssueAuthor("octo", "OWNER"), emptySet(), assignees = emptyList(), Instant.now()))

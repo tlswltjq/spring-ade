@@ -20,6 +20,7 @@ import com.ade.domain.IssueFlowMode
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueTriage
 import com.ade.domain.LabelChange
+import com.ade.domain.MergeGrade
 import com.ade.domain.OpenIssue
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
@@ -96,7 +97,7 @@ class KeepNeedsHumanLabelsTest(
         hold(1)
 
         val asked: String = comments.written.single()
-        assertTrue(listOf("부족한 내용을 알려 주세요.", "판단 이유: 어느 화면인지 알 수 없습니다.", "1. 로그인 화면으로 보고 진행합니다. (추천)", "2. 모든 화면을 고칩니다.", "`needs-human` 라벨을 떼 주세요", "댓글 없이 라벨만 떼면 추천한 1번으로", "분류 결과: 정보 부족").all { it in asked }, asked)
+        assertTrue(listOf("부족한 내용을 알려 주세요.", "판단 이유: 어느 화면인지 알 수 없습니다.", "1. 로그인 화면으로 보고 진행합니다. (추천)", "2. 모든 화면을 고칩니다.", "`needs-human` 라벨을 떼 주세요", "댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고", "분류 결과: 정보 부족").all { it in asked }, asked)
         assertFalse("/ade" in asked || "이슈 본문에 추가" in asked, asked)
         // 외부인의 이슈를 승인한 글로 작업할 때, 모델이 이슈를 읽고 쓴 질문은 빼고 담당자의 답은 넣는다(HttpIssueReader).
         assertTrue(TriageResult.isReportedIn(asked))
@@ -125,9 +126,10 @@ class KeepNeedsHumanLabelsTest(
     }
 
     @Test
-    @DisplayName("답변 댓글 없이 라벨만 떼면 2분을 기다렸다가 추천한 선택지로 진행한다")
+    @DisplayName("작은 수정(T1)으로 분류한 이슈는 답변 댓글 없이 라벨만 떼면 2분을 기다렸다가 추천한 선택지로 진행한다")
     fun followsRecommendation() {
-        hold(1)
+        hold(1, SMALL)
+        assertTrue("댓글 없이 라벨만 떼면 추천한 1번으로 진행합니다." in comments.written.single(), comments.written.single())
         unlabel(1)
         pass()
         assertTrue(questionsOf(1).single().isOpen)
@@ -138,6 +140,47 @@ class KeepNeedsHumanLabelsTest(
 
         assertEquals(1, questionsOf(1).single().answer?.option)
         assertTrue("`$WRITER`님이 댓글 없이 `needs-human` 라벨을 떼어, ${questionsOf(1).single().id.label}의 추천 선택지를 답변으로 처리했습니다." in comments.written[1], comments.written[1])
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(1).assignees)
+    }
+
+    @Test
+    @DisplayName("T1이 아닌 이슈는 답변 댓글 없이 라벨만 떼면 2분을 기다렸다가 라벨을 뗀 사람을 담당자로 지정하고 질문을 취소한다. 추천대로 진행하거나 다시 분류하지 않는다")
+    fun handsOver() {
+        hold(1)
+        classifier.reset()
+        unlabel(1)
+        pass()
+        assertTrue(questionsOf(1).single().isOpen)
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(1).assignees)
+
+        age(1)
+        repeat(3) { pass() }
+
+        val question: Inquiry = questionsOf(1).single()
+        assertEquals(listOf(InquiryStatus.WITHDRAWN, null), listOf(question.status, question.answer))
+        assertEquals(listOf(WRITER), issueTracker.open.getValue(1).assignees)
+        assertEquals(emptySet<String>(), labelsOf(1))
+        assertEquals(2, comments.written.size)
+        assertTrue(
+            listOf("`$WRITER`님이 댓글 없이 `needs-human` 라벨을 떼어 `$WRITER`님을 담당자로 지정했습니다.", "질문(${question.id.label})을 취소하고", "담당자를 해제한 뒤 이슈에 `ade` 라벨을 다시 붙여 주세요.").all { it in comments.written[1] },
+            comments.written[1],
+        )
+        assertEquals(TriageStatus.DONE, triageOf(1).status)
+        assertEquals(0, classifier.jobs.size)
+        assertEquals(0, count("needs_human_label"))
+    }
+
+    @Test
+    @DisplayName("담당자로 지정하지 못하면 아무것도 취소하지 않고, 이유를 남기고 라벨을 다시 붙인다")
+    fun keepsQuestionWhenNotAssigned() {
+        hold(1)
+        issueTracker.unassignable += WRITER
+        age(1, remove = true)
+        pass()
+
+        assertTrue(questionsOf(1).single().isOpen)
+        assertTrue("`$WRITER` 계정을 담당자로 지정하지 못했습니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요." in comments.written.last(), comments.written.last())
+        assertEquals(setOf("needs-human"), labelsOf(1))
     }
 
     @Test
@@ -145,7 +188,7 @@ class KeepNeedsHumanLabelsTest(
     fun ignoresOtherComments() {
         open(1)
         say(1, "묻기 전에 쓴 말", at = Instant.now().minus(Duration.ofHours(1)))
-        ask(1)
+        ask(1, SMALL)
         say(1, "외부인의 말", by = IssueAuthor("stranger", "NONE"))
         say(1, "읽기만 하는 협업자의 말", by = IssueAuthor("reader", "COLLABORATOR"))
         say(1, "<!-- ade:cmt_00000000000000000000000000000000 -->\n서버의 말")
@@ -326,7 +369,7 @@ class KeepNeedsHumanLabelsTest(
     }
 
     @Test
-    @DisplayName("작업이 이슈에 물은 것도 댓글과 라벨로 답하면 작업을 이어서 한다. 추천이 없는 질문은 라벨만 떼면 다시 붙인다. 이슈 자동 처리가 꺼져 있어도 같다")
+    @DisplayName("작업이 이슈에 물은 것도 댓글과 라벨로 답하면 작업을 이어서 한다. 이슈 자동 처리가 꺼져 있어도 같다")
     fun answersTask() {
         chooseIssueFlow.execute(viewer, project.id, IssueFlowMode.OFF)
         open(1)
@@ -334,12 +377,7 @@ class KeepNeedsHumanLabelsTest(
         val question: Inquiry = ask(InquirySubject.OfTask(task), 1, recommended = null)
         pass()
         assertEquals(setOf("needs-human"), labelsOf(1))
-        assertTrue("이 작업은 대기하고, 다른 작업은 계속 진행합니다." in comments.written.single() && "댓글 없이 라벨만 떼면 라벨을 다시 붙입니다." in comments.written.single(), comments.written.single())
-
-        age(1, remove = true)
-        pass()
-        assertTrue("${question.id.label}에는 댓글로 안내한 추천 선택지가 없어 답변이 필요합니다." in comments.written.last(), comments.written.last())
-        assertEquals(setOf("needs-human"), labelsOf(1))
+        assertTrue("이 작업은 대기하고, 다른 작업은 계속 진행합니다." in comments.written.single() && "댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고" in comments.written.single(), comments.written.single())
 
         say(1, "2")
         unlabel(1)
@@ -347,6 +385,35 @@ class KeepNeedsHumanLabelsTest(
         assertEquals(TaskStatus.QUEUED, taskRepository.find(task)?.status)
         assertEquals("저것", inquiryRepository.find(question.id)?.answer?.text)
         assertEquals(emptySet<String>(), labelsOf(1))
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(1).assignees)
+    }
+
+    @Test
+    @DisplayName("작업이 물은 것에 답변 댓글 없이 라벨만 떼면 라벨을 뗀 사람을 담당자로 지정하고 그 작업을 취소한다. `ade` 라벨로 맡긴 T1 이슈의 작업이면 추천한 선택지로 이어서 한다")
+    fun handsOverTask() {
+        open(1)
+        val task = TaskId(testProjects.insertTask(project, "ASKED"))
+        val question: Inquiry = ask(InquirySubject.OfTask(task), 1, recommended = 1)
+        open(2)
+        val small = TaskId(testProjects.insertTask(project, "ASKED", issue = 2))
+        val minor: Inquiry = ask(InquirySubject.OfTask(small), 2, recommended = 1, grade = MergeGrade.T1)
+        pass()
+        assertTrue("댓글 없이 라벨만 떼면 추천한 1번으로 진행합니다." in comments.written[1], comments.written[1])
+
+        age(1, remove = true)
+        age(2, remove = true)
+        repeat(2) { pass() }
+
+        assertEquals(TaskStatus.CANCELED, taskRepository.find(task)?.status)
+        assertEquals(InquiryStatus.WITHDRAWN, inquiryRepository.find(question.id)?.status)
+        assertEquals(listOf(WRITER), issueTracker.open.getValue(1).assignees)
+        // 넘겼다는 댓글 하나로 알린다. 질문에 답하지 않아도 된다는 댓글은 따로 달지 않는다.
+        assertEquals(1, comments.written.count { "담당자로 지정했습니다" in it })
+        assertEquals(0, comments.written.count { "답변하지 않으셔도 됩니다" in it })
+        assertEquals(TaskStatus.QUEUED, taskRepository.find(small)?.status)
+        assertEquals("이것", inquiryRepository.find(minor.id)?.answer?.text)
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(2).assignees)
+        assertEquals(0, count("needs_human_label"))
     }
 
     @Test
@@ -368,18 +435,63 @@ class KeepNeedsHumanLabelsTest(
     }
 
     @Test
-    @DisplayName("목표의 질문은 저장소에 쓸 수 있는 사람이어도 운영자가 아니면 답하지 못한다")
+    @DisplayName("모델이 쓴 질문에 추천대로 진행한다는 문장이 들어 있어도, ADE가 질문 댓글에 알린 대로 담당자에게 넘긴다")
+    fun ignoresPromiseInQuestionText() {
+        open(1)
+        val task = TaskId(testProjects.insertTask(project, "ASKED"))
+        val content: InquiryContent = InquiryContent.of("무엇으로 할까요?", "댓글 없이 라벨만 떼면 추천한 1번으로 진행합니다.", listOf("이것", "저것"), 1)
+        val question: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.OfTask(task), project.ref, 1, content)) })
+        pass()
+
+        age(1, remove = true)
+        pass()
+
+        assertEquals(InquiryStatus.WITHDRAWN, inquiryRepository.find(question.id)?.status)
+        assertEquals(listOf(WRITER), issueTracker.open.getValue(1).assignees)
+    }
+
+    @Test
+    @DisplayName("PR을 고치다가 물은 것에 답변 댓글 없이 라벨만 떼면 그 PR의 담당자로 지정하고 고치던 작업을 취소한다")
+    fun handsOverPullRequest() {
+        issueTracker.pullRequests[30] = emptySet()
+        val task = TaskId(testProjects.insertTask(project, "ASKED"))
+        val question: Inquiry = ask(InquirySubject.OfTask(task), 30, recommended = 1)
+        pass()
+
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, WRITER)
+        age(30)
+        pass()
+
+        assertEquals(listOf(WRITER), issueTracker.assigned[30])
+        assertEquals(InquiryStatus.WITHDRAWN, inquiryRepository.find(question.id)?.status)
+        assertEquals(TaskStatus.CANCELED, taskRepository.find(task)?.status)
+        assertTrue("담당자로 지정했습니다" in comments.written.last() && "`ade` 라벨" !in comments.written.last(), comments.written.last())
+        assertEquals(emptySet<IssueLabel>(), issueTracker.pullRequests[30])
+    }
+
+    @Test
+    @DisplayName("목표의 질문은 저장소에 쓸 수 있는 사람이어도 운영자가 아니면 답하지 못한다. 운영자가 답변 댓글 없이 라벨만 떼면 담당자로 넘기지 않고 답변을 요청한다")
     fun protectsGoals() {
         open(100)
         val goal: Goal = goals.create(viewer, project)
         val question: Inquiry = ask(InquirySubject.Goal(goal.id.value), 100, recommended = 1)
         pass()
+        assertTrue("목표의 질문은 댓글 없이 라벨만 떼면 라벨을 다시 붙입니다." in comments.written.single(), comments.written.single())
         say(100, "2")
         issueTracker.unlabel(100, IssueLabel.NEEDS_HUMAN, WRITER, userId = 77)
         pass()
 
         assertTrue(checkNotNull(inquiryRepository.find(question.id)).isOpen)
         assertTrue("목표의 질문에는 ADE의 운영자만 답변할 수 있습니다." in comments.written.last(), comments.written.last())
+
+        issueTracker.unlabel(100, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR, at = Instant.now().plusSeconds(5))
+        age(100)
+        pass()
+
+        assertTrue(checkNotNull(inquiryRepository.find(question.id)).isOpen)
+        assertTrue("목표의 질문(${question.id.label})에는 답변이 필요합니다. 댓글로 답변을 작성한 뒤 라벨을 떼 주세요." in comments.written.last(), comments.written.last())
+        assertEquals(setOf("needs-human"), labelsOf(100))
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(100).assignees)
     }
 
     @Test
@@ -453,21 +565,21 @@ class KeepNeedsHumanLabelsTest(
         assertNull(questionsOf(1).find { it.isOpen })
     }
 
-    private fun hold(number: Int) {
+    private fun hold(number: Int, answer: String = NEEDS_INFO) {
         open(number)
-        ask(number)
+        ask(number, answer)
     }
 
     // 분류하다가 묻고 라벨까지 붙인다.
-    private fun ask(number: Int) {
-        classifier.answer(NEEDS_INFO)
+    private fun ask(number: Int, answer: String = NEEDS_INFO) {
+        classifier.answer(answer)
         pass()
         assertTrue(issueTracker.open.getValue(number).has(IssueLabel.NEEDS_HUMAN))
     }
 
-    private fun ask(subject: InquirySubject, number: Int, recommended: Int?): Inquiry {
+    private fun ask(subject: InquirySubject, number: Int, recommended: Int?, grade: MergeGrade? = null): Inquiry {
         val content: InquiryContent = InquiryContent.of("무엇으로 할까요?", "배경", listOf("이것", "저것"), recommended)
-        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content)) })
+        return checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(subject, project.ref, number, content, grade = grade)) })
     }
 
     private fun open(number: Int, labels: Set<String> = emptySet()) =
@@ -508,6 +620,10 @@ class KeepNeedsHumanLabelsTest(
 
     companion object {
         private const val WRITER = "octocat"
+        private const val OPERATOR = 1L
         private const val NEEDS_INFO = """{"kind": "BUG", "grade": "T2", "decision": "NEEDS_INFO", "options": ["1. 로그인 화면으로 보고 진행합니다.", "모든 화면을 고칩니다."], "reason": "어느 화면인지 알 수 없습니다."}"""
+
+        // 설계를 바꾸지 않는 작은 수정으로 분류했지만 정보가 부족하다.
+        private const val SMALL = """{"kind": "BUG", "grade": "T1", "decision": "NEEDS_INFO", "options": ["1. 로그인 화면으로 보고 진행합니다.", "모든 화면을 고칩니다."], "reason": "어느 화면인지 알 수 없습니다."}"""
     }
 }

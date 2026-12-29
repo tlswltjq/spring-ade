@@ -399,7 +399,8 @@ class AskDuringTriageTest(
         val outsider = IssueAuthor("stranger", "NONE")
         issueReader.issue = { Issue(it, "버튼이 안 눌린다", "저장 버튼", outsider, comments = emptyList()) }
         issueTracker.add(OpenIssue(1, "버튼이 안 눌린다", outsider, emptySet(), assignees = emptyList(), Instant.now()))
-        classifier.answer(NEEDS_INFO)
+        // 작은 수정(T1)으로 분류한 이슈만 라벨만 떼어도 추천대로 진행한다.
+        classifier.answer(NEEDS_INFO.replace("\"T2\"", "\"T1\""))
         pass()
         assertTrue("부족한 내용을 이슈 본문에 추가해 주세요." in comments.written.single())
         // 등록한 사람이 본문에 답을 적고, 담당자가 확인한 뒤 라벨을 뗐다.

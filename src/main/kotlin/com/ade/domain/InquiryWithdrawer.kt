@@ -14,10 +14,11 @@ class InquiryWithdrawer(
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
 ) {
-    fun withdraw(subject: InquirySubject, now: Instant) {
+    // 부르는 쪽이 이유를 따로 알리면 notifies를 끈다.
+    fun withdraw(subject: InquirySubject, now: Instant, notifies: Boolean = true) {
         val open: List<InquiryId> = inquiryRepository.lockOpen(subject)
         inquiryRepository.withdraw(open, now)
-        open.mapNotNull { inquiryRepository.find(it) }.forEach { inquiry ->
+        if (notifies) open.mapNotNull { inquiryRepository.find(it) }.forEach { inquiry ->
             if (inquiry.issueNumber != null) replyRepository.append(Reply.of(inquiry.repository, inquiry.issueNumber, pullRequestWriter.inquiryWithdrawn(inquiry), now))
         }
     }

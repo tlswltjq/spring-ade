@@ -328,6 +328,28 @@ class HttpIssueTrackerTest {
     }
 
     @Test
+    @DisplayName("이슈의 담당자로 지정한다. GitHub가 오류 없이 뺀 계정이거나 이슈가 없어졌으면 false고, 권한이 없으면 예외다")
+    fun assigns() {
+        val request = "POST /issues/3/assignees"
+        responses[request] = 201 to """{"assignees":[{"login":"Octo","id":7,"type":"User"}]}"""
+        assertTrue(tracker.assign(SAMPLE, 3, "octo"))
+        assertEquals(request, requests.last())
+
+        responses[request] = 201 to """{"assignees":[{"login":"other","id":8,"type":"User"}]}"""
+        assertFalse(tracker.assign(SAMPLE, 3, "octo"))
+        responses[request] = 201 to """{"assignees":[]}"""
+        assertFalse(tracker.assign(SAMPLE, 3, "octo"))
+
+        responses["GET"] = 200 to "{}"
+        listOf(301, 404, 410).forEach { status ->
+            responses[request] = status to "{}"
+            assertFalse(tracker.assign(SAMPLE, 3, "octo"))
+        }
+        responses[request] = 403 to "{}"
+        assertThrows(IllegalStateException::class.java) { tracker.assign(SAMPLE, 3, "octo") }
+    }
+
+    @Test
     @DisplayName("먼저 끝나야 하는 이슈 가운데 열려 있는 것만 찾는다. 이슈가 없으면 비어 있다")
     fun findsBlockers() {
         val request = "GET /issues/3/dependencies/blocked_by?per_page=100&page=1"

@@ -41,7 +41,7 @@ class InquiryDesk(
         // 답할 사람이 정해져 있으면 그 사람만 부른다.
         val called: List<String> = draft.decider?.let { listOf(it) } ?: draft.repository.projectId?.let { projectRepository.findMembers(it) }.orEmpty()
         // 댓글을 적은 때를 물은 때와 같게 둔다. 열린 질문의 댓글인지 이것으로 안다(ReplyRepository.findUnsent).
-        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, called, draft.note), inquiry.askedAt)
+        reply(inquiry, pullRequestWriter.inquiryAsked(inquiry, called, draft.note, UnansweredRemoval.of(draft)), inquiry.askedAt)
         return inquiry
     }
 

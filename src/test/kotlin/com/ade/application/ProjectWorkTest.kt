@@ -259,6 +259,27 @@ class ProjectWorkTest(
     }
 
     @Test
+    @DisplayName("agent가 물을 때, `ade` 라벨로 맡긴 T1 이슈의 작업이면 라벨만 떼어도 추천대로 진행한다고 알린다. 등급이 다르거나 다른 방법으로 맡긴 작업이면 라벨을 뗀 사람을 담당자로 지정한다고 알린다")
+    fun tellsWhatLabelRemovalDoes() {
+        val project: Project = testProjects.create(viewer)
+        agentRunner.behavior = { AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "```ade-question\n{\"question\": \"무엇으로 할까?\", \"options\": [\"이것\", \"저것\"], \"recommended\": 2, \"reason\": \"까닭\"}\n```") }
+        fun ask(issue: Int, grade: String?): String {
+            val task: Task = submit(project, issue)
+            if (grade != null) {
+                jdbcClient.sql("insert into issue_assignment (id, project_id, repo, issue_number, labeled_at, grade, task_id, created_at) values (concat('asg_', replace(uuid(), '-', '')), ?, ?, ?, utc_timestamp(6), ?, ?, utc_timestamp(6))")
+                    .params(project.id.value, project.repository.name, issue, grade, task.id.value).update()
+            }
+            runNextTask.execute()
+            assertEquals("ASKED", status(task.id))
+            return rows("select body from reply where issue_number = $issue and body like '%답변이 필요합니다%'").single()
+        }
+
+        assertTrue("댓글 없이 라벨만 떼면 추천한 2번으로 진행합니다." in ask(1, "T1"))
+        listOf(ask(2, "T2"), ask(3, null)).forEach { assertTrue("댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고" in it && "추천한 2번으로 진행합니다" !in it, it) }
+        jdbcClient.sql("delete from issue_assignment").update()
+    }
+
+    @Test
     @DisplayName("일을 맡는 프로젝트의 작업과 분석만 꺼낸다. 멈추거나 막히거나 옮기지 않은 것은 기다리고, 왜 기다리는지 보여 준다")
     fun claimsOnlyReady() {
         val states: Map<ProjectState, ProjectHold> = mapOf(
