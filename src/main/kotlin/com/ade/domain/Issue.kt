@@ -15,7 +15,13 @@ class Issue(
     // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
     fun trustedText(): String = buildString {
         appendLine("제목: ${title.withoutTagCharacters()}\n")
-        appendLine("${body.visibleText().trim().ifEmpty { "(본문 없음)" }}\n")
+        val text: String = if (author.isApproved) body.withoutTagCharacters().trim('\n') else body.visibleText().trim()
+        when {
+            text.isBlank() -> appendLine("(본문 없음)\n")
+            // Markdown이 아니어서 그대로 보여 준다(IssueText).
+            author.isApproved -> appendLine("본문(표와 링크 같은 서식은 빠져 있다):\n\n${fenced(text)}\n")
+            else -> appendLine("$text\n")
+        }
         comments.filter { it.author.trusted }.forEach {
             val kind: String = when {
                 Reply.MARK in it.body -> "서버가 단 답"
@@ -43,7 +49,7 @@ class IssueAuthor(
     // 서버가 단 답이거나 서버가 만든 이슈다. GitHub App으로 쓰면 글쓴이가 bot이라 관계로는 알 수 없다.
     val isServer: Boolean = false,
     // 저장소에 쓸 수 있는 사람이 `ade` 라벨로 승인한 글이다. 제목과 본문은 승인할 때의 것이다.
-    isApproved: Boolean = false,
+    val isApproved: Boolean = false,
 ) {
     // 공개 저장소에는 누구나 글을 쓸 수 있다. 저장소에 권한이 있는 사람과 서버의 글, 그런 사람이 승인한 이슈만 agent에 넘긴다.
     val trusted: Boolean = isServer || isApproved || association in TRUSTED

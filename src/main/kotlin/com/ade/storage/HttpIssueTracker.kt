@@ -145,7 +145,7 @@ class HttpIssueTracker(
         val issue: TextJson.IssueJson? = answer.data?.repository?.issue
         val errors: List<TextJson.ErrorJson> = answer.errors.orEmpty()
         when {
-            issue != null -> IssueText(issue.title, issue.body, editedAt = (issue.renames.nodes.map { it.createdAt } + listOfNotNull(issue.lastEditedAt)).maxOrNull())
+            issue != null -> IssueText(issue.title, issue.bodyText.replace(BLANK_LINES, "\n\n"), editedAt = (issue.renames.nodes.map { it.createdAt } + listOfNotNull(issue.lastEditedAt)).maxOrNull())
             // GraphQL은 실패해도 상태 코드가 200이다.
             errors.any { it.type == "RATE_LIMITED" } -> throw GitHubUnavailableException(errors.first().message)
             answer.data?.repository != null && errors.all { it.type == "NOT_FOUND" } -> null
@@ -288,7 +288,7 @@ class HttpIssueTracker(
 
         class RepositoryJson(val issue: IssueJson?)
 
-        class IssueJson(val title: String, val body: String, val lastEditedAt: Instant?, val renames: RenamesJson)
+        class IssueJson(val title: String, val bodyText: String, val lastEditedAt: Instant?, val renames: RenamesJson)
 
         class RenamesJson(val nodes: List<RenameJson>)
 
@@ -305,6 +305,9 @@ class HttpIssueTracker(
         // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.
         private const val MAX_READS = 10
 
+        // 표의 칸 사이에는 빈 줄이 여럿 들어 있다.
+        private val BLANK_LINES = Regex("""\n(?:[ \t]*\n){2,}""")
+
         // 쪽이 더 있을 때만 온다. 예: <https://api.github.com/...?per_page=100&page=3>; rel="last"
         private val LAST_PAGE = Regex("""[?&]page=(\d+)[^>]*>; rel="last"""")
 
@@ -318,7 +321,7 @@ class HttpIssueTracker(
               repository(owner: ${'$'}owner, name: ${'$'}name) {
                 issue(number: ${'$'}number) {
                   title
-                  body
+                  bodyText
                   lastEditedAt
                   renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
                 }

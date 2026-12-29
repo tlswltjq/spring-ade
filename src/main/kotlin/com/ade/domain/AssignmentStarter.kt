@@ -71,8 +71,7 @@ class AssignmentStarter(
             val text: IssueText = issueTracker.findText(repository.ref, issue.number) ?: return
             // GitHub의 시각은 초 단위다. 같은 초에 고쳤으면 라벨을 붙인 사람이 보았는지 알 수 없다.
             if (text.editedAt?.isBefore(label.at) == false) return refuse(repository.ref, now, label, AssignmentCommentWriter.EDITED)
-            // 라벨을 붙인 사람이 볼 수 없던 글은 승인한 것이 아니다.
-            ApprovedText(text.title, text.body.withoutHiddenMarkup())
+            ApprovedText(text.title, text.body)
         }
         submit(repository, projectId, now, label, findSeenGrade(repository.ref, now, label), approved)?.let { refuse(repository.ref, now, label, it) }
     }

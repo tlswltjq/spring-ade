@@ -265,16 +265,6 @@ class StartAssignedIssuesTest(
     }
 
     @Test
-    @DisplayName("승인한 본문에서 라벨을 붙인 사람이 볼 수 없던 글은 뺀다")
-    fun dropsHiddenText() {
-        open(1, author = OUTSIDER)
-        label(1)
-        issueTracker.texts[1] = IssueText("제목", "보이는 본문\n\n[//]: # (숨긴 지시)", editedAt = null)
-        pass()
-        assertEquals("보이는 본문", latest(1).approved?.body?.trim())
-    }
-
-    @Test
     @DisplayName("차례를 기다리는 사이에 라벨을 붙인 사람이 쓰기 권한을 잃었으면 시작하지 않는다")
     fun rechecksPermission() {
         issueTracker.writers += "leaver"

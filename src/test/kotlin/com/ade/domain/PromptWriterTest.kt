@@ -205,6 +205,16 @@ class PromptWriterTest {
     }
 
     @Test
+    @DisplayName("승인받은 외부인의 본문은 Markdown으로 읽지 않고 그대로 넣는다. 승인한 뒤에 바뀔 수 있는, 본문이 가리키는 이슈는 넣지 않는다")
+    fun quotesApprovedText() {
+        issues[12] = Issue(12, "승인한 제목", "#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다", IssueAuthor("someone", "NONE", isApproved = true), emptyList())
+        issue(13, "13번의 본문")
+        val prompt: String = promptWriter.write(task())
+        assertTrue("````\n#13 참고\n\n    <!-- 설정 예시\n    ```\n보인다\n````" in prompt, prompt)
+        assertFalse("13번의 본문" in prompt)
+    }
+
+    @Test
     @DisplayName("서버가 만든 이슈의 본문이 가리키는 것은 서버가 만든 것만 넣는다. 저장소의 다른 구성원이 쓴 글로 일을 시키지 못한다")
     fun skipsPeopleReferencesOfCreatedIssue() {
         fun created(number: Int, body: String) = Issue(number, "제목 $number", body, IssueAuthor("ade[bot]", "NONE", isServer = true), emptyList(), isCreatedByServer = true)

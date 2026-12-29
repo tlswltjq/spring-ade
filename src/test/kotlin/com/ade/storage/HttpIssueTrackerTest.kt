@@ -327,7 +327,7 @@ class HttpIssueTrackerTest {
     @DisplayName("이슈의 제목과 본문을 고친 때와 함께 읽는다. 본문을 고친 때와 제목을 바꾼 때 가운데 나중 것이고, 고치지 않았으면 없다")
     fun findsText() {
         fun describe(edited: String, renamed: String): String {
-            responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","body":"본문","lastEditedAt":$edited,"renames":{"nodes":[$renamed]}}}}}"""
+            responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"본문","lastEditedAt":$edited,"renames":{"nodes":[$renamed]}}}}}"""
             return checkNotNull(tracker.findText(SAMPLE, 7)).let { "${it.title} ${it.body} ${it.editedAt}" }
         }
 
@@ -337,6 +337,14 @@ class HttpIssueTrackerTest {
         assertEquals("제목 본문 2026-12-24T02:00:00Z", describe("\"2026-12-24T01:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
         assertEquals("제목 본문 2026-12-24T03:00:00Z", describe("\"2026-12-24T03:00:00Z\"", """{"createdAt":"2026-12-24T02:00:00Z"}"""))
         assertTrue(bodies.all { """"variables":{"owner":"octo","name":"sample","number":7}""" in it && "RENAMED_TITLE_EVENT" in it }, bodies.toString())
+    }
+
+    @Test
+    @DisplayName("본문은 원문이 아니라 GitHub가 화면에 보이는 글만 뽑은 것(bodyText)을 읽는다. 표에서 생긴 빈 줄은 줄이고 들여쓰기는 그대로 둔다")
+    fun readsShownText() {
+        responses["POST /graphql"] = 200 to """{"data":{"repository":{"issue":{"title":"제목","bodyText":"표\n\n\n  \n\n칸\n\n    if (a < b)\n        c()","lastEditedAt":null,"renames":{"nodes":[]}}}}}"""
+        assertEquals("표\n\n칸\n\n    if (a < b)\n        c()", tracker.findText(SAMPLE, 7)?.body)
+        assertTrue("bodyText" in bodies.single() && "body\\n" !in bodies.single(), bodies.single())
     }
 
     @Test

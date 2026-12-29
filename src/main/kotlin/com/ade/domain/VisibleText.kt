@@ -15,11 +15,11 @@ import org.commonmark.parser.Parser
 // 숨길 수 있는 곳을 모두 찾지는 못한다. 링크의 주소, HTML의 속성, <?나 <!로 시작하는 다른 표시에 적은 글과, 표에서 칸을 넘는 ` 사이의 주석은 남는다.
 fun String.visibleText(): String {
     val comments = HiddenComments(this)
-    MARKDOWN.parse(this).accept(comments)
+    PARSER.parse(this).accept(comments)
     return comments.removed().withoutTagCharacters()
 }
 
-// 글자마다 화면에 보이지 않는 짝이 있어, 보이지 않는 문장을 적는 데 쓰인다(U+E0000~U+E007F).
+// 글자마다 화면에 보이지 않는 짝이 있어, 보이지 않는 문장을 적는 데 쓰인다(U+E0000~U+E007F의 태그 글자, U+E0100부터의 이형 글자 선택자).
 fun String.withoutTagCharacters(): String = replace(TAG_CHARACTERS, "")
 
 // 주석인지 code나 글자인지는 Markdown을 해석해야 안다. HTML로 읽힌 곳에서만 주석을 찾는다.
@@ -70,11 +70,11 @@ private class HiddenComments(
     }
 }
 
-internal val MARKDOWN: Parser = Parser.builder()
+private val PARSER: Parser = Parser.builder()
     // 각주 안의 주석은 이것이 있어야 HTML로 읽힌다.
     // 표의 확장은 쓰지 않는다. \|가 있으면 자리를 틀리게 알려 주고, 짧은 글로도 memory를 다 쓰게 만들 수 있다.
     .extensions(listOf(FootnotesExtension.create()))
     .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
     .build()
 
-private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E007F}]")
+private val TAG_CHARACTERS = Regex("[\\x{E0000}-\\x{E0FFF}]")

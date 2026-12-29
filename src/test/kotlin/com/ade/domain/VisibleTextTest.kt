@@ -43,40 +43,11 @@ class VisibleTextTest {
     }
 
     @Test
-    @DisplayName("승인받을 외부인의 글에서는 화면에 보이지 않는 것을 더 뺀다. 보이는 것은 그대로 둔다")
-    fun removesHiddenMarkup() {
-        fun check(expected: String, source: String) = assertEquals(expected, source.withoutHiddenMarkup(), source)
-
-        check("보인다\n\n\n\n뒤", "보인다\n\n[//]: # (숨긴 지시)\n\n뒤")
-        check("보인다\n\n", "보인다\n\n[a]: https://a.example\n  \"숨긴\n지시\"")
-        check("- \n\n뒤", "- [a]: /b '숨긴 지시'\n\n뒤")
-        check("글[^1]\n\n[^1]: 보인다\n\n\n", "글[^1]\n\n[^1]: 보인다\n\n[^9]: 숨긴 지시 [^8]\n[^8]: 숨긴 지시 [^9]")
-        check("[로그](https://a.example)와 [표](/b)\n\n", "[로그](https://a.example \"숨긴 지시\")와 [표][t]\n\n[t]: /b (숨긴 지시)")
-        check("앞  뒤", "앞 [](https://a.example/숨긴-지시) 뒤")
-        check("앞  뒤", "앞 ![숨긴 지시](https://a.example/1.png \"숨긴 지시\") 뒤")
-        check("앞  뒤", "앞 [![숨긴 지시](https://a.example/1.png)](https://a.example) 뒤")
-        check("앞 굵게 뒤", "앞 <b title=\"숨긴 지시\">굵게</b> 뒤")
-        check("\n로그\n보인다\n\n\n뒤", "<details title='숨긴 > 지시'>\n<summary>로그</summary>\n보인다\n</details>\n\n뒤")
-        check("```kotlin\nval a = \"<b title='code'>\"\n```\n뒤", "```kotlin 숨긴 지시\nval a = \"<b title='code'>\"\n```\n뒤")
-
-        listOf("목록\n\n- `List<String>`과 a < b\n- https://a.example/b?c=d\n- <https://a.example>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", "> 인용 *강조* [링크](https://a.example)", "    <b title='들여 쓴 code'>").forEach { check(it, it) }
-    }
-
-    @Test
-    @DisplayName("닫지 않은 태그 뒤는 어디까지 숨었는지 알 수 없어 모두 뺀다")
-    fun removesAfterOpenTag() {
-        listOf("<div 숨긴 지시", "<div title=\"\n\n숨긴 지시\n\n<p \">", "<p \" x=\" > 숨긴 지시 \" >", "<p = \" x=\" > 숨긴 지시 \" >", "</p title=\"> 숨긴 지시\">").forEach {
-            assertEquals("보인다\n\n", "보인다\n\n$it".withoutHiddenMarkup(), it)
-        }
-        assertEquals("\n보인다", "<?xml version=\"1.0\"?>\n보인다".withoutHiddenMarkup())
-    }
-
-    @Test
     @DisplayName("GitHub가 받는 가장 긴 글도 금방 읽는다")
     fun readsLongText() {
         listOf("a <!--", "<b>", "<!-- a -->", ">", "- ", "`", "*a ", "[", "<!--\n\n", "<p a=", "<p a=\"\n", "[a](b \"c\")", "![", "[a]: b\n", "[^a]: b\n\n").forEach { part ->
             val text: String = part.repeat(65_536 / part.length)
-            assertTimeoutPreemptively(Duration.ofSeconds(10), { text.withoutHiddenMarkup() }, part)
+            assertTimeoutPreemptively(Duration.ofSeconds(10), { text.visibleText() }, part)
         }
         // 넓은 표에 짧은 줄이 이어지면 빈칸을 채우느라 커질 수 있다.
         val table: String = "|a".repeat(900) + "|\n" + "|-".repeat(900) + "|\n" + "a|\n".repeat(20_000)
@@ -89,6 +60,7 @@ class VisibleTextTest {
         val hidden: String = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
 
         assertEquals("보인다", "보$hidden${"인다"}".visibleText())
+        assertEquals("보인다", "보인다${Character.toString(0xE0100)}${Character.toString(0xE01EF)}".visibleText())
     }
 
     @Test
