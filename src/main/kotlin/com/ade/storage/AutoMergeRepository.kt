@@ -45,7 +45,10 @@ class AutoMergeRepository(
 
     // 모든 프로젝트에서 PR을 리뷰하지 않는다. 자동 병합하던 프로젝트의 수를 돌려준다. reason은 그 프로젝트와 이미 병합을 멈춘 프로젝트에만 적는다.
     fun turnOffAll(reason: String, now: Instant): Int {
-        jdbcClient.sql("update project_auto_merge set mode = 'OFF', halted_reason = if(halted_reason is null, null, ?), version = version + 1, updated_at = ? where mode = 'REVIEW'").params(reason, now.toDateTime()).update()
+        // version이 0이면 적힌 보호 경로 대신 지금의 기본값을 쓴다(toPolicy). 번호를 올리기 전에 그것을 적는다.
+        jdbcClient.sql(
+            "update project_auto_merge set mode = 'OFF', halted_reason = if(halted_reason is null, null, ?), protected_paths = if(version = 0, ?, protected_paths), version = version + 1, updated_at = ? where mode = 'REVIEW'",
+        ).params(reason, AutoMergePolicy.DEFAULT.protectedPaths.joinToString("\n"), now.toDateTime()).update()
         return jdbcClient.sql("update project_auto_merge set mode = 'OFF', halted_reason = ?, version = version + 1, updated_at = ? where mode = 'MERGE'").params(reason, now.toDateTime()).update()
     }
 

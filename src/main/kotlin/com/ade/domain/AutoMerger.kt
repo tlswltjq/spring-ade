@@ -116,21 +116,22 @@ class AutoMerger(
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             mergeSender.save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice && !isVerdictTold(this, obstacle)) findingsReporter.hold(task, number, obstacle, mode)
+            if (last?.notified != notice && !isVerdictTold(this, obstacle.review)) findingsReporter.hold(task, number, obstacle, mode)
         }
     }
 
-    // 같은 commit의 판정을 이미 알렸고 그 뒤에 설정만 바뀌었다. 이유의 글이 달라졌어도 사람이 할 일은 그대로다. 설정을 바꿀 때마다 열린 PR 모두에 리뷰한 글을 다시 달지 않는다. 지금의 이유는 화면에 있다.
-    private fun isVerdictTold(candidate: MergeCandidate, obstacle: MergeObstacle.Hold): Boolean = with(candidate) {
-        last?.status == AutoMergeStatus.HELD && last.headCommit == head && last.policyVersion != policy.version && last.notified?.startsWith(head) == true && obstacle.review?.isReviewPassed == true
-    }
+    // 병합 가능하다는 판정을 이미 알렸고 그 뒤에 설정만 바뀌었다. 이유의 글이 달라졌어도 사람이 할 일은 그대로다. 설정을 바꿀 때마다 열린 PR 모두에 리뷰한 글을 다시 달지 않는다. 지금의 이유는 화면에 있다.
+    private fun isVerdictTold(candidate: MergeCandidate, review: TaskFix?): Boolean =
+        candidate.last?.policyVersion != candidate.policy.version && review?.isReviewPassed == true && findingsReporter.isVerdictTold(review)
 
+    // PR을 읽은 뒤 저장하기 전에 바뀐 것은 그다음에 본다(OVERLAP).
     private fun isStillWaiting(candidate: MergeCandidate): Boolean = with(candidate) {
-        last?.status == AutoMergeStatus.WAITING && last.reason == NEXT && last.headCommit == head && last.policyVersion == policy.version && !now.updatedAt.isAfter(last.updatedAt)
+        last?.status == AutoMergeStatus.WAITING && last.reason == NEXT && last.headCommit == head && last.policyVersion == policy.version && !now.updatedAt.isAfter(last.updatedAt.minus(OVERLAP))
     }
 
     companion object {
         private const val NEXT = "먼저 병합할 PR을 기다립니다."
+        private val OVERLAP: Duration = Duration.ofMinutes(1)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
     }
 }

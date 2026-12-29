@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskFixRepository
 import java.time.Clock
 import java.time.Instant
@@ -15,6 +16,8 @@ import org.springframework.stereotype.Component
 class ConflictFixStarter(
     private val taskFixRepository: TaskFixRepository,
     private val autoMergeRepository: AutoMergeRepository,
+    private val pullRequestRepository: PullRequestRepository,
+    private val findingsReporter: FindingsReporter,
     private val projectCatalog: ProjectCatalog,
     private val fixStarter: FixStarter,
     private val goalGate: GoalGate,
@@ -43,9 +46,8 @@ class ConflictFixStarter(
         }
         // 기준 branch가 막 바뀌어 GitHub가 다시 계산하고 있다. 사람에게 넘기지 않고 다음에 본다.
         if (now.conflicted == null) return true
-        // 병합할 PR끼리만 차례를 지킨다. 리뷰하고도 사람에게 넘긴 PR은 충돌을 풀어도 사람이 병합한다. CI가 멈춰 리뷰하지 못하고 넘긴 것은 새 commit에서 병합할 수 있다.
-        val held: AutoMergeState? = autoMergeRepository.find(task.id)?.takeIf { it.status == AutoMergeStatus.HELD && it.reason != AutoMergeState.CONFLICTED }
-        val takesTurn: Boolean = mode == ReviewMode.MERGE && (held == null || fixes.none { it.cause is FixCause.MergeReview && it.result != FixResult.DROPPED && it.headCommit == held.headCommit })
+        // 병합할 PR끼리만 차례를 지킨다.
+        val takesTurn: Boolean = mode == ReviewMode.MERGE && !isForPerson(task, fixes)
         if (takesTurn && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
             save(task, now, policy, AutoMergeStatus.WAITING, AutoMergeState.CONFLICT_WAITING)
             return true
@@ -53,6 +55,15 @@ class ConflictFixStarter(
         val started: Boolean = fixStarter.start(task, now.headCommit, FixCause.Conflict)
         if (started && mode != ReviewMode.OFF) save(task, now, policy, if (takesTurn) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, "기준 브랜치와의 충돌을 해결하고 있습니다.")
         return started
+    }
+
+    // 충돌을 풀어도 사람이 병합할 PR인지. 사람이 commit을 더했거나, 리뷰의 판정까지 알리며 사람에게 넘긴 것이다.
+    // CI가 멈췄거나 GitHub가 병합을 거절해 넘긴 것은 새 commit에서 병합할 수 있어 들지 않는다.
+    private fun isForPerson(task: Task, fixes: List<TaskFix>): Boolean {
+        if ((pullRequestRepository.find(task.id)?.personCommits ?: 0) > 0) return true
+        val held: AutoMergeState = autoMergeRepository.find(task.id)?.takeIf { it.status == AutoMergeStatus.HELD && it.reason != AutoMergeState.CONFLICTED } ?: return false
+        val review: TaskFix = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result != FixResult.DROPPED && it.headCommit == held.headCommit } ?: return false
+        return !review.isReviewPassed || findingsReporter.isVerdictTold(review)
     }
 
     private fun save(task: Task, now: PullRequestSnapshot, policy: AutoMergePolicy, status: AutoMergeStatus, reason: String) {

@@ -39,6 +39,7 @@ import com.ade.domain.ProjectBlocker
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.ProjectChangedException
 import com.ade.domain.ProjectNotFoundException
+import com.ade.domain.ProjectStateException
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
@@ -49,6 +50,7 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskOrder
 import com.ade.domain.TaskSubmitter
 import com.ade.domain.Viewer
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.IssueAssignmentRepository
 import com.ade.testAgent
 import com.ade.testCodex
@@ -87,6 +89,7 @@ class AutoMergeTest(
     @param:Autowired private val saveAutoMerge: SaveAutoMerge,
     @param:Autowired private val chooseReviewMode: ChooseReviewMode,
     @param:Autowired private val getAutoMerge: GetAutoMerge,
+    @param:Autowired private val autoMergeRepository: AutoMergeRepository,
     @param:Autowired private val getTask: GetTask,
     @param:Autowired private val cancelTask: CancelTask,
     @param:Autowired private val retryTask: RetryTask,
@@ -1342,6 +1345,358 @@ class AutoMergeTest(
         track(3)
         assertEquals(sent, pullRequests.merged.size)
         assertTrue(autoMerge(task).startsWith("HELD"), autoMerge(task))
+    }
+
+    private fun judging(): Project = testProjects.create(viewer).also { save(it, mode = ReviewMode.REVIEW) }
+
+    private fun remark(text: String, number: Int = 1) {
+        comments.remarks += Remark("https://github.com/octo/x/pull/$number#issuecomment-${900 + comments.remarks.size}", IssueAuthor("octo", "OWNER", 7), text, Instant.now())
+        changedAt[number] = Instant.now()
+    }
+
+    private fun failChecks() {
+        checkRunner.behavior = { CheckResult(passed = false, reason = "exit 1", output = "LoginTest FAILED") }
+    }
+
+    private fun passChecks() {
+        checkRunner.behavior = { CheckResult(passed = true) }
+    }
+
+    // 리뷰를 두 번 모두 끝내지 못하게 한다.
+    private fun failReviews(task: TaskId) {
+        failChecks()
+        repeat(2) {
+            track(2)
+            assertEquals("QUEUED", status(task), autoMerge(task))
+            runNextTask.execute()
+            passReviewDelay()
+        }
+        track(2)
+        assertEquals("HELD 병합 전 리뷰를 완료하지 못했습니다.", autoMerge(task))
+    }
+
+    // 통과한 뒤에 질문을 받아 같은 commit을 다시 리뷰했는데, 이번에는 검증이 두 번 모두 실패했다.
+    private fun failAfterPass(project: Project): TaskId {
+        val task: TaskId = open(project, issue = 1)
+        track()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        runNextTask.execute()
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치의 CI가 끝나기를 기다립니다.", autoMerge(task))
+        ask("왜 이렇게 했나요?")
+        ciRuns.status = { CiStatus.PASSED }
+        failReviews(task)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES", "MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(task))
+        sendReplies.execute()
+        return task
+    }
+
+    @Test
+    @DisplayName("같은 commit의 마지막 리뷰가 두 번 실패했으면, 그 앞의 통과를 꺼내 병합 가능하다고 알리지 않는다(사람이 의견을 남겼다)")
+    fun doesNotTellStalePassAfterComment() {
+        val task: TaskId = failAfterPass(turnOn())
+        val before: Int = comments.written.size
+        remark("확인해 보겠습니다.")
+        track(2)
+        sendReplies.execute()
+        val told: String = comments.written.drop(before).joinToString("\n---\n")
+        assertFalse("판정: 병합 가능" in told, "${autoMerge(task)}\n$told")
+    }
+
+    @Test
+    @DisplayName("같은 commit의 마지막 리뷰가 두 번 실패했으면, '판정만'으로 바꿔도 병합 가능하다고 판정하지 않는다")
+    fun doesNotTellStalePassAfterModeChange() {
+        val project: Project = turnOn()
+        val task: TaskId = failAfterPass(project)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        assertFalse("병합 가능하다고 판정" in autoMerge(task), autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("앞의 통과로는 병합하지 않는다. 의견을 지워 사람이 병합할 까닭이 없어져도 마찬가지다")
+    fun doesNotMergeWithStalePass() {
+        val task: TaskId = failAfterPass(turnOn())
+        remark("확인해 보겠습니다.")
+        track(2)
+        comments.remarks.removeLast()
+        changedAt[1] = Instant.now()
+        passChecks()
+        track(4)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 완료하지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+    }
+
+    @Test
+    @DisplayName("리뷰하는 사이에 초안으로 바뀌어 초안이라고만 알렸으면, 그사이 규칙을 저장했어도 초안을 푼 뒤 판정을 알린다")
+    fun tellsVerdictAfterDraft() {
+        val project: Project = judging()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        pullRequests.read = { snapshot(it, isDraft = true) }
+        runNextTask.execute()
+        track(2)
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD 초안"), autoMerge(task))
+        save(project, mode = ReviewMode.REVIEW)
+        pullRequests.read = { snapshot(it) }
+        changedAt[1] = Instant.now()
+        track(2)
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD 병합 가능하다고 판정했습니다."), autoMerge(task))
+        assertTrue(comments.written.any { "판정: 병합 가능" in it }, "판정을 알린 적이 없다: ${comments.written}")
+    }
+
+    @Test
+    @DisplayName("GitHub가 병합을 거절했다고만 알렸으면, '판정만'으로 바꾼 뒤 판정과 리뷰한 글을 알린다")
+    fun tellsVerdictAfterRefusal() {
+        val project: Project = turnOn()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        pullRequests.merge = { MergeResult.Refused("Merge commits are not allowed on this repository.") }
+        track(2)
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD GitHub가 병합을 거절했습니다"), autoMerge(task))
+        assertFalse(comments.written.any { "판정: 병합 가능" in it })
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        sendReplies.execute()
+        assertTrue(autoMerge(task).startsWith("HELD 병합 가능하다고 판정했습니다."), autoMerge(task))
+        assertTrue(comments.written.any { "판정: 병합 가능" in it }, "판정을 알린 적이 없다: ${comments.written}")
+    }
+
+    // 첫째가 차례를 쥔 채 CI를 기다리고, 둘째가 차례를 기다린다.
+    private fun waitBehind(project: Project): Pair<TaskId, TaskId> {
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val first: TaskId = open(project, issue = 1)
+        track(2)
+        push(1)
+        ciRuns.status = { if (it == commit(1, 2)) CiStatus.RUNNING else CiStatus.PASSED }
+        val second: TaskId = open(project, issue = 2)
+        track(3)
+        assertEquals("ACTIVE CI가 끝나기를 기다립니다. / WAITING 먼저 병합할 PR을 기다립니다.", "${autoMerge(first)} / ${autoMerge(second)}")
+        return first to second
+    }
+
+    @Test
+    @DisplayName("차례를 기다리는 PR을 읽고 저장하는 사이에 사람이 의견을 남겨도 놓치지 않는다. 사람이 병합할 PR이 됐으므로 차례를 기다리지 않고 리뷰해 넘긴다")
+    fun noticesCommentWrittenWhileSaving() {
+        val (_, second: TaskId) = waitBehind(turnOn())
+        var isCommented = false
+        pullRequests.read = { number -> snapshot(number).also { if (number == 2 && !isCommented) { isCommented = true; remark("이 PR은 병합하지 마세요.", number = 2) } } }
+        track(0)
+        assertTrue(isCommented)
+        track(4)
+        assertEquals("QUEUED", status(second), "사람의 의견을 알아채지 못했다: ${autoMerge(second)}")
+        runNextTask.execute()
+        track(1)
+        assertTrue(autoMerge(second).startsWith("HELD 사람이 남긴 의견"), autoMerge(second))
+    }
+
+    @Test
+    @DisplayName("차례를 기다리는 PR이 초안이 되거나 충돌하거나 새 commit이 오면 바로 알아채고, 앞의 PR이 닫히면 차례를 얻는다")
+    fun noticesChangesWhileWaiting() {
+        val (first: TaskId, second: TaskId) = waitBehind(turnOn())
+        pullRequests.read = { snapshot(it, isDraft = it == 2) }
+        track(0)
+        assertTrue(autoMerge(second).startsWith("HELD 초안"), autoMerge(second))
+        pullRequests.read = { snapshot(it, conflicted = it == 2) }
+        changedAt[2] = Instant.now()
+        track(1)
+        assertTrue(autoMerge(second).startsWith("HELD ${AutoMergeState.CONFLICTED}"), autoMerge(second))
+        pullRequests.read = { snapshot(it) }
+        changedAt[2] = Instant.now()
+        track(2)
+        assertEquals("WAITING 먼저 병합할 PR을 기다립니다.", autoMerge(second))
+        pullRequests.read = { number -> snapshot(number).let { if (number == 1) PullRequestSnapshot(PullRequestState.CLOSED, it.headCommit, it.openedAt, Instant.now(), it.updatedAt, baseBranch = "main") else it } }
+        track(2)
+        assertEquals("QUEUED", status(second), "${autoMerge(first)} / ${autoMerge(second)}")
+        runNextTask.execute()
+        track(1)
+        assertEquals(listOf("2 ${commit(2, 1)}"), pullRequests.merged.toList())
+    }
+
+    @Test
+    @DisplayName("차례인 PR에 사람이 커밋을 추가했고 저장소의 보호 규칙이 막고 있어도, 다른 PR에 차례를 넘긴다")
+    fun releasesTurnWhenBlockedAfterPersonCommit() {
+        val project: Project = turnOn()
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val first: TaskId = open(project, issue = 1)
+        track(2)
+        assertTrue(autoMerge(first).startsWith("ACTIVE"), autoMerge(first))
+        // 사람이 push해 앞의 승인이 취소됐다.
+        pullRequests.personCommits = 1
+        push(1)
+        pullRequests.read = { snapshot(it, mergeability = if (it == 1) Mergeability.BLOCKED else Mergeability.READY) }
+        ciRuns.status = { CiStatus.PASSED }
+        track(2)
+        pullRequests.personCommits = 0
+        val second: TaskId = open(project, issue = 2)
+        track(3)
+        assertEquals(listOf("1", "0"), rows("select concat(person_commits) from pull_request order by pr_number"))
+        assertTrue(!autoMerge(first).startsWith("ACTIVE") && "먼저 병합할 PR" !in autoMerge(second), "${autoMerge(first)} / ${autoMerge(second)}")
+    }
+
+    @Test
+    @DisplayName("가끔 실패하는 PR은 사람의 commit에서 통과했어도, 그 commit을 빼면 앞에서 실패한 것을 이어 세어 병합하지 않는다")
+    fun keepsCountAfterForcePush() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        failReviews(task)
+        passChecks()
+        pullRequests.personCommits = 1
+        push(1)
+        track(3)
+        assertEquals("QUEUED", status(task), autoMerge(task))
+        runNextTask.execute()
+        track(2)
+        assertTrue(autoMerge(task).startsWith("HELD 사람이 직접 커밋을"), autoMerge(task))
+        // 사람이 자기 commit을 빼고 앞의 commit으로 되돌렸다.
+        pullRequests.personCommits = 0
+        push(1, version = 1)
+        track(4)
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 완료하지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+        // 서버의 commit을 amend해 작성자가 그대로다.
+        push(1, version = 3)
+        track(4)
+        assertEquals("PR_OPENED HELD 병합 전 리뷰를 완료하지 못했습니다.", "${status(task)} ${autoMerge(task)}")
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals(3, fixes(task).count { it.startsWith("MERGE_REVIEW") })
+    }
+
+    @Test
+    @DisplayName("사람이 commit을 더한 PR의 리뷰가 늘 실패해도 commit마다 두 번까지만 한다. 댓글로 물어도 늘지 않는다")
+    fun limitsReviewsOfPersonCommit() {
+        val task: TaskId = open(judging(), issue = 1)
+        failChecks()
+        pullRequests.personCommits = 1
+        fun spin() = repeat(5) {
+            track(2)
+            if (status(task) == "QUEUED") runNextTask.execute()
+            passReviewDelay()
+        }
+        push(1)
+        spin()
+        assertEquals(2, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+        ask("왜 이런가요?")
+        spin()
+        assertEquals(2, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+        push(1, version = 3)
+        spin()
+        assertEquals(4, fixes(task).count { it.startsWith("MERGE_REVIEW") }, fixes(task).toString())
+    }
+
+    @Test
+    @DisplayName("판정만 할 때 '병합하지 말라'고 시킨 PR은, 병합까지 맡겨도 앞의 통과로 병합하지 않고 그 말을 리뷰어에게 보인다")
+    fun reviewsAgainBeforeMergingAfterRequest() {
+        val project: Project = judging()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track(2)
+        ask("이 PR은 병합하지 말고 기다려 주세요")
+        track(2)
+        assertEquals("PR_OPENED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(2)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals("QUEUED", status(task), autoMerge(task))
+        answer("사람이 기다리라고 했다.\nVERDICT: HOLD")
+        runNextTask.execute()
+        track(3)
+        assertTrue("병합하지 말고 기다려" in prompts.last(), prompts.last())
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        // 넘긴 뒤에 다시 판정만 하게 해도 앞의 통과를 꺼내지 않는다.
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        assertEquals("HELD 리뷰한 에이전트(reviewer)가 병합 가능하다고 판정하지 않았습니다.", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("대기 중인 리뷰를 취소한 뒤 다시 켜면 한 번만 리뷰하고 한 번만 알린다. 취소하기 전에 다시 켜도 같다")
+    fun resumesReviewOnce() {
+        val project: Project = judging()
+        val task: TaskId = open(project, issue = 1)
+        track()
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        assertEquals("PR_OPENED [MERGE_REVIEW DROPPED]", "${status(task)} ${fixes(task)}")
+        assertFalse(runNextTask.execute())
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        assertEquals("QUEUED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(2)
+        repeat(3) { runNextTask.execute(); track(2) }
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW DROPPED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("지적 사항을 고치다 사람에게 물은 채로 끄면 질문을 거두고, 다시 켜면 한 번만 고치고 병합한다")
+    fun resumesAskedFindings() {
+        val project: Project = turnOn()
+        val task: TaskId = openReturned(project = project)
+        answer("1. 0을 돌려주면 안 된다.\nVERDICT: FIX", fix = "```ade-question\n{\"question\": \"0을 돌려줄까\", \"background\": \"내가 보기에는 맞다\"}\n```")
+        track()
+        runNextTask.execute()
+        assertEquals("ASKED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        assertEquals("PR_OPENED [MERGE_REVIEW RETURNED, FINDINGS DROPPED]", "${status(task)} ${fixes(task)}")
+        assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+        answer("고쳐졌다.\nGRADE: T2\nVERDICT: MERGE")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(2)
+        runNextTask.execute()
+        push(1)
+        track(3)
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS DROPPED", "FINDINGS PUSHED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(1, pullRequests.merged.size, autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("리뷰를 취소한 PR을 사람이 병합하면 기다리던 작업을 시작한다")
+    fun startsNextAfterDrop() {
+        val project: Project = turnOn()
+        val first: TaskId = submit(project, issue = 1)
+        val next: TaskId = submit(project, issue = 2, after = first)
+        runNextTask.execute()
+        track()
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        assertFalse(runNextTask.execute())
+        heads[1] = "merged"
+        changedAt[1] = Instant.now()
+        track(1)
+        assertTrue(runNextTask.execute())
+        assertEquals("PR_OPENED PR_OPENED", "${status(first)} ${status(next)}")
+    }
+
+    @Test
+    @DisplayName("규칙을 저장한 적이 없는(version 0) 프로젝트는 백업에서 되살려 끈 뒤에도 옛 보호 경로가 아니라 지금의 기본값을 쓴다")
+    fun keepsDefaultPathsAfterRestore() {
+        val project: Project = testProjects.create(viewer)
+        jdbcClient.sql(
+            "insert into project_auto_merge (project_id, mode, goal_only, scope, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) " +
+                "values (?, 'REVIEW', false, 'DOCUMENTS', 'reviewer', 'MERGE', 10, 300, 'old', 0, '2026-01-01')",
+        ).param(project.id.value).update()
+        assertEquals(AutoMergePolicy.DEFAULT.protectedPaths, getAutoMerge.execute(viewer, project.id).protectedPaths)
+        autoMergeRepository.turnOffAll("되살려 껐습니다.", Instant.now())
+        assertEquals(AutoMergePolicy.DEFAULT.protectedPaths, getAutoMerge.execute(viewer, project.id).protectedPaths)
+    }
+
+    @Test
+    @DisplayName("보관한 프로젝트에서는 자동 병합 범위를 넓혀 더 맡길 수도 없다")
+    fun doesNotWidenArchived() {
+        val project: Project = turnOn()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.DOCUMENTS, goalOnly = true))
+        jdbcClient.sql("update project set state = 'ARCHIVED' where id = ?").param(project.id.value).update()
+        assertThrows(ProjectStateException::class.java) { saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.SMALL_CHANGES, goalOnly = false)) }
     }
 
     // 답만 하고 바꾸지 않는다.

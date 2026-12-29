@@ -58,7 +58,8 @@ class AutoMergeWriter(
             val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
             val next: AutoMergePolicy = change(current)
             // 멈춘 이유를 지우는 것처럼 맡기는 범위가 그대로인 것은 보관한 뒤에도 저장한다.
-            if (next.mode > current.mode && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
+            val isWider: Boolean = next.mode > current.mode || next.modeOutsideGoal > current.modeOutsideGoal || next.scope > current.scope
+            if (isWider && state == ProjectState.ARCHIVED) throw ProjectStateException(state)
             val saved: AutoMergePolicy = next.copy(version = current.version + 1)
             val now: Instant = Instant.now(clock)
             autoMergeRepository.savePolicy(project.id, saved, now)

@@ -1046,6 +1046,67 @@ class GoalTasksTest(
         assertTrue(autoMerge(other).startsWith("HELD"), autoMerge(other))
     }
 
+    @Test
+    @DisplayName("목표의 PR을 리뷰하려다 껐으면 사람을 기다리고, 다시 켜면 한 번만 리뷰하고 병합한다")
+    fun resumesGoalReview() {
+        val goal: Goal = goalWithIssues(1)
+        turnOn()
+        val task: TaskId = open(1)
+        track()
+        assertEquals("QUEUED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        assertEquals("PR_OPENED PERSON", "${status(task)} ${progress(goal)}")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(2)
+        assertEquals("QUEUED RUNNING", "${status(task)} ${progress(goal)}")
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("DROPPED", "APPROVED"), fixes(task).map { it.substringAfterLast(' ') })
+        assertEquals("1 DONE", "${pullRequests.merged.size} ${progress(goal)}")
+    }
+
+    @Test
+    @DisplayName("리뷰를 통과했지만 GitHub가 병합을 거절해 넘긴 목표의 PR이 충돌하면, 먼저 병합할 PR을 기다린 뒤 푼다")
+    fun waitsForTurnAfterRefusal() {
+        goalWithIssues(1)
+        goalWithIssues(2)
+        turnOn()
+        val refused: TaskId = open(1)
+        track(2)
+        runNextTask.execute()
+        val merge = pullRequests.merge
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertTrue(autoMerge(refused).startsWith("HELD GitHub가 병합을 거절했습니다"), autoMerge(refused))
+        pullRequests.merge = merge
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val holder: TaskId = open(2)
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치의 CI가 끝나기를 기다립니다.", autoMerge(holder))
+        conflicted += 1
+        changedAt[1] = Instant.now()
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals(listOf("MERGE_REVIEW ${commit(1)} APPROVED"), fixes(refused), "차례가 아닌데 충돌을 풀기 시작했다: ${autoMerge(refused)}")
+    }
+
+    @Test
+    @DisplayName("사람이 커밋을 추가해 사람이 병합할 목표의 PR은 충돌을 해결하는 동안 병합 차례를 차지하지 않는다")
+    fun personCommitConflictDoesNotTakeTurn() {
+        goalWithIssues(1)
+        goalWithIssues(2)
+        turnOn()
+        val touched: TaskId = open(1)
+        pullRequests.personCommits = 1
+        push(1)
+        conflicted += 1
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals("QUEUED", status(touched))
+        assertFalse(autoMerge(touched).startsWith("ACTIVE"), autoMerge(touched))
+    }
+
     // 목표의 PR만 병합하게 켠다. 테스트의 PR은 코드를 바꾼다.
     private fun turnOn(): AutoMergePolicy = saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE, goalOnly = true, scope = MergeScope.SMALL_CHANGES))
 

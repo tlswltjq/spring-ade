@@ -46,8 +46,12 @@ class AutoMergeJudge(
     // manual은 findManual이다. 필요할 때만 부른다.
     fun findReview(candidate: MergeCandidate, fixes: List<TaskFix>, isDeep: Boolean = false, manual: () -> MergeObstacle?): TaskFix? {
         val reviews: List<TaskFix> = findReviews(candidate, fixes, isDeep)
-        // 다시 리뷰해 통과해도 사람이 병합할 PR이면, 통과한 뒤에 댓글로 물을 때마다 다시 리뷰하지 않는다.
-        if (reviews.all { it.isReviewUnfinished }) findPassed(candidate, fixes, isDeep)?.takeIf { findGradeOutOfScope(candidate, it) != null || manual() is MergeObstacle.Hold }?.let { return it }
+        // 다시 리뷰해 통과해도 사람이 병합할 PR이면, 통과한 뒤에 댓글로 물을 때마다 다시 리뷰하지 않는다. 그 뒤에 끝내지 못한 리뷰가 있으면 통과한 것으로 알리지 않는다.
+        if (reviews.all { it.isReviewUnfinished }) {
+            findPassed(candidate, fixes, isDeep)
+                ?.takeIf { passed -> reviews.none { it.number > passed.number && it.isDeepReview == isDeep } && (findGradeOutOfScope(candidate, passed) != null || manual() is MergeObstacle.Hold) }
+                ?.let { return it }
+        }
         return reviews.lastOrNull()?.takeUnless { mayRepeat(reviews) && it.finishedAt?.isBefore(Instant.now(clock).minus(REVIEW_AGAIN_DELAY)) == true }
     }
 
@@ -183,8 +187,8 @@ class AutoMergeJudge(
 
     // CI를 통과했으면 null이다. CI가 없는 저장소의 PR도 리뷰는 한다.
     private fun waitForCi(candidate: MergeCandidate): MergeObstacle? = with(candidate) {
-        // 기준 branch를 합치고 CI를 기다리는 사이에 다른 PR이 먼저 병합되지 않게 자리를 지킨다. 그사이 사람이 병합할 PR이 됐으면 내준다.
-        val wasFirst: Boolean = last?.status == AutoMergeStatus.ACTIVE && mode == ReviewMode.MERGE && pullRequest.personCommits == 0
+        // 기준 branch를 합치고 CI를 기다리는 사이에 다른 PR이 먼저 병합되지 않게 자리를 지킨다.
+        val wasFirst: Boolean = isFirst
         when (pullRequest.ciStatus) {
             CiStatus.PASSED -> null
             CiStatus.RUNNING -> MergeObstacle.Wait("CI가 끝나기를 기다립니다.", wasFirst)
@@ -205,7 +209,7 @@ class AutoMergeJudge(
 
     // 다른 검사가 아직 돌고 있을 수 있다. 기다려도 그대로면 넘긴다.
     private fun waitOrHold(candidate: MergeCandidate, findProblem: () -> String): MergeObstacle =
-        if (isOlderThan(candidate, CI_START_LIMIT)) MergeObstacle.Hold(findProblem()) else MergeObstacle.Wait("다른 검사가 끝나기를 기다립니다.", candidate.last?.status == AutoMergeStatus.ACTIVE)
+        if (isOlderThan(candidate, CI_START_LIMIT)) MergeObstacle.Hold(findProblem()) else MergeObstacle.Wait("다른 검사가 끝나기를 기다립니다.", candidate.isFirst)
 
     private fun isOlderThan(candidate: MergeCandidate, limit: Duration): Boolean = candidate.headSince?.isBefore(Instant.now(clock).minus(limit)) == true
 
@@ -275,6 +279,9 @@ class MergeCandidate(
 
     // 이 commit의 병합을 처음 시키고 아직 답을 받지 못한 때. 시키지 않았으면 없다.
     val mergeSince: Instant? = last?.takeIf { it.headCommit == head && it.status == AutoMergeStatus.MERGING }?.updatedAt
+
+    // 이 프로젝트에서 먼저 병합하려던 PR인지. 그사이 사람이 병합할 PR이 됐으면 차례를 내준다.
+    val isFirst: Boolean = last?.status == AutoMergeStatus.ACTIVE && mode == ReviewMode.MERGE && pullRequest.personCommits == 0
 
     // 지금의 commit만으로 처음부터 본다.
     fun asNewChange() = MergeCandidate(task, projectId, pullRequest, now, policy, last)
