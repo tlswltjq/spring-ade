@@ -59,7 +59,7 @@ class LabelAnswerer(
         if (isSilent && Instant.now(clock).isBefore(removal.at.plus(GRACE))) return LabelAnswer.Pending
         readings.forEach { (question, reading) ->
             val refusal: String? = when (reading) {
-                is WrittenAnswer.Given -> submit(repository, question, reading.choice, reading.by, reading.url, note = "${question.id.label}에 대한 답변을 확인했습니다. ${WrittenAnswer.SKIPPED} 답변에 포함하지 않았습니다.".takeIf { reading.skips })
+                is WrittenAnswer.Given -> submit(repository, question, reading.choice, reading.by, reading.url, note = reading.omission?.let { "${question.id.label}에 대한 답변을 확인했습니다. $it" })
                 is WrittenAnswer.Unusable -> reading.reason
                 WrittenAnswer.None -> if (isSilent) followRecommendation(repository, question, removal) else "${question.id.label}에는 아직 답변이 없습니다."
             }

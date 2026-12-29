@@ -39,8 +39,12 @@ class AnswerStatement(part: AnswerPart, question: Inquiry) {
     // 답을 나중에 하겠다는 말뿐인지.
     val isDeferral: Boolean get() = !isDecision && words.orEmpty().let { it.length <= MAX_DEFERRAL && DEFERRAL.containsMatchIn(it) }
 
-    // 목표를 멈추라는 말이 있는지.
-    val mentionsStop: Boolean get() = stopWord != null || words?.let { STOPPING.containsMatchIn(it) } == true
+    // 목표를 멈추라는 뜻일 수 있는 말. 넓게 찾는다. 다시 묻는 것은 댓글 하나로 끝나지만, 놓치면 멈추라는 목표를 계속한다.
+    val stopPhrase: String? get() = stopWord ?: words?.let { STOPPING.find(it)?.value?.trim() }
+    val mentionsStop: Boolean get() = stopPhrase != null
+
+    // 번호만 썼는데 순서인지 선택지의 글인지 알 수 없는지.
+    val isAmbiguous: Boolean get() = !isDecision && words?.let { ChosenOption.isAmbiguous(it, options) } == true
     private val isStop: Boolean get() = stopWord != null || (number != null && options.getOrNull(number - 1) == GoalObstacle.STOP)
 
     fun isBy(login: String): Boolean = by.equals(login, ignoreCase = true)
@@ -61,7 +65,8 @@ class AnswerStatement(part: AnswerPart, question: Inquiry) {
     }
 
     private fun numberOf(text: String, question: Inquiry): Int? {
-        val said: String = text.replaceFirst(LABEL, "")
+        // 다른 질문의 번호는 떼지 않는다. 그 질문에 고른 것을 이 질문의 답으로 읽게 된다.
+        val said: String = text.removePrefix(NAME.find(text)?.takeIf { it.groupValues[1] == "${question.id.value}" }?.value.orEmpty()).replaceFirst(LABEL, "")
         // 목표를 계속할지 서버가 물은 것에 멈추라고만 썼다.
         val stop: Int = if (needsNumber(question) && GoalObstacle.isStopCommand(said)) options.indexOf(GoalObstacle.STOP) + 1 else 0
         return ChosenOption.find(said, options) ?: stop.takeIf { it > 0 }
@@ -79,13 +84,24 @@ class AnswerStatement(part: AnswerPart, question: Inquiry) {
         fun needsNumber(question: Inquiry): Boolean = question.subject is InquirySubject.Goal && GoalObstacle.isAskedByServer(question.content.question)
 
         private const val MAX_DEFERRAL = 100
-        private val DEFERRAL = Regex("""(?:나중에|추후|이따|내일|다음에|조금 뒤|잠시 뒤|잠시 후|생각해 보고|검토해 보고|확인해 보고|논의해 보고)[^\n]{0,30}(?:답|말씀|정하|정할|결정|알려|회신)""")
+        private val DEFERRAL = Regex(
+            """(?:나중에|추후|이따|내일|모레|다음에|다음 ?주|조금 ?뒤|잠시 ?뒤|잠시 ?후|(?:생각|검토|확인|논의|고민|상의|협의|이야기|얘기)(?:해 ?보고|하고|해서|한 ?뒤|한 ?다음| ?후)에?)[^\n]{0,30}(?:답|말씀|정하|정할|결정|알려(?! ?(?:주세요|주십|줘|야))|회신|댓글|남기|남길)""" +
+                """|(?:확인|검토|논의|고민|생각|상의|협의|파악)(?:하는|해 ?보는)? ?중(?:입니다|이에요|이요|[\s.!~]*$)""",
+        )
 
-        // "Q12는 2번", "Q12의 답은 2번", "Q12 : 2"의 앞부분.
-        private val LABEL = Regex("""^(?:[Qq][0-9]+)?\s*(?:의 답변?)?(?:은|는|:)?\s*""")
+        private val NAME = Regex("""^[Qq]([0-9]{1,19})(?![0-9])""")
+
+        // "Q12는 2번", "Q12의 답은 2번", "Q12 : 2"에서 질문의 번호를 떼고 남은 앞부분.
+        private val LABEL = Regex("""^\s*(?:의 답변?)?(?:은|는|:)?\s*""")
         private val RULE = Regex("""\s*-{3,}\s*""")
-        private val SIGNATURE = Regex("""작성|대신|드림|올림|보냄|서명|\bby\b|\bvia\b|written|generated|sent|signed|\bAI\b|\bbot\b|봇|Claude|Codex|Copilot|assistant""", RegexOption.IGNORE_CASE)
-        private val STOPPING = Regex("""멈[추춰춥출춘춤]|그만|\bstop\b|\bcancel\b|(?:계속|진행) ?하지 ?[마말않]|(?:중단|중지|정지|종료|취소)(?: ?(?:해 ?[주줘]|해요|해라|하자|하세요|하십|하겠|합니다|합시다|할게|부탁|바랍|요\b)|[\s.!~]*$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+        private val SIGNATURE = Regex("""작성(?:했|한|함|됨|됐|됩|자)|대신 ?(?:작성|답|남|썼|올)|드림|올림|보냄|서명|\bby\b|\bvia\b|written|generated|sent|signed|\bbot\b|Claude|Codex|Copilot|assistant""", RegexOption.IGNORE_CASE)
+
+        // "취소 버튼"처럼 무엇의 이름으로 쓴 것은 넣지 않는다.
+        private val STOPPING = Regex(
+            """멈[추춰춥출춘춤]\S*|그만\S*|포기\S*|보류\S*|철회\S*|여기까지\S*|끝[내낼냅낸]\S*|(?:여기서|이대로|이만)[^\n]{0,10}마무리\S*|이만[\s.!~]*$|\bstop\b|\bcancel\b|(?:더|이상|계속|진행|아직|이제|굳이)\S* ?(?:안 ?하|안 ?해|하지 ?[마말않]|필요 ?없)\S*|필요 ?없\S*|""" +
+                """(?:중단|중지|정지|종료|취소)(?: ?(?:[하해했할합시요이로]|부탁|바랍)\S*|(?=[\s.!~]*$))|아닙니다|아니[요오에]\S*|잠[깐시]만|됐습니다|됐어요""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+        )
         private val CARRYING_ON = Regex("""계속|진행|이어서""")
     }
 }

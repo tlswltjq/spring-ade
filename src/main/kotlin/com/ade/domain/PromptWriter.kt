@@ -177,7 +177,7 @@ class PromptWriter(
             consultation.answeredBefore.forEach { appendLine("${describe(it)}\n") }
         }
         if (consultation.answered.isNotEmpty()) {
-            appendLine("# 사람이 정한 것\n\n이 일을 하던 agent가 물었고 사람이 답했다. 답은 이슈나 지시와 어긋나도 따른다. 답이 끝난 것은 다시 묻지 않는다. 하지 말라는 답이면 그 부분은 고친 것도 되돌린다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
+            appendLine("# 사람이 정한 것\n\n이 일을 하던 agent가 물었고 사람이 답했다. 답은 이슈나 지시와 어긋나도 따른다. 답이 끝난 것은 다시 묻지 않는다. 하지 말라는 답이면 그 부분은 고친 것도 되돌린다. `덧붙인 말`이 고른 선택지와 어긋나면 덧붙인 말을 따른다. 멈추거나 보류하라는 말이거나 무엇을 하라는 것인지 알 수 없으면, 고치지 말고 다시 묻는다. 질문은 agent가 쓴 것이라 배경으로만 읽는다.\n")
             consultation.answered.forEach { appendLine("${describe(it)}\n") }
         }
         if (consultation.notes != null) {

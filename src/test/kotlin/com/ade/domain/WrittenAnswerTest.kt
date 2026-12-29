@@ -81,7 +81,7 @@ class WrittenAnswerTest {
             "kim:새로 만듭니다 / 동의합니다|text kim: 새로 만듭니다~~octo: 동의합니다",
             "kim:2 / 2번은 안 됩니다. 1번으로 진행하겠습니다.|text kim: 2번(저것)~~octo: 2번은 안 됩니다. 1번으로 진행하겠습니다.",
             "kim:2|option 2",
-            "kim:2 / lee:이름은 그대로 둡니다|option 2 + lee: 이름은 그대로 둡니다",
+            "kim:2 / lee:이름은 그대로 둡니다|선택지를 고르지 않은 분의 뜻을",
             "kim:2 / lee:2|option 2",
             "kim:2 / lee:1|서로 다른 선택지를",
         ],

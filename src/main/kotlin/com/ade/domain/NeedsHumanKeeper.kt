@@ -132,7 +132,7 @@ class NeedsHumanKeeper(
                 // 다른 것을 또 기다리면 다음 차례에 새로 붙인다.
                 else transactionTemplate.executeWithoutResult { needsHumanRepository.delete(projectId, wait.number) }
             LabelAnswer.Unrelated -> attach(repository, projectId, label)
-            is LabelAnswer.Refused -> reattach(repository, projectId, label.copy(readUntil = result.readUntil), removal, result.reason)
+            is LabelAnswer.Refused -> reattach(repository, projectId, label.copy(readUntil = result.readUntil ?: label.readUntil), removal, result.reason)
         }
     }
 

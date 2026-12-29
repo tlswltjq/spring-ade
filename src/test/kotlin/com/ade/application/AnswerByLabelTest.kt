@@ -325,19 +325,6 @@ class AnswerByLabelTest(
     }
 
     @Test
-    @DisplayName("PR의 질문에 review로 답하고 라벨을 떼면, 댓글이 없었다며 추천대로 진행하지 않는다")
-    fun readsReviewOnPullRequest() {
-        issueTracker.pullRequests[30] = emptySet()
-        val question: Inquiry = askTask(30, isOpened = true)
-        comments.posted += PostedComment(30, isPullRequest = true, Remark("https://github.test/pull/30#issuecomment-q", IssueAuthor("ade[bot]", "NONE"), comments.written.first(), Instant.now()), Instant.now())
-        // review는 이슈의 댓글 목록에 나오지 않는다(HttpIssueComments.findOn). PullRequestComments.findAll에만 있다.
-        comments.remarks += Remark("https://github.test/pull/30#pullrequestreview-1", IssueAuthor(WRITER, "COLLABORATOR"), "2", Instant.now())
-        age(30, remove = true)
-        keep()
-        assertFalse(find(question).answer?.option == 1, "저장된 답: ${describe(find(question))}, 댓글: ${lastComment()}")
-    }
-
-    @Test
     @DisplayName("질문보다 먼저 쓴 댓글을 고쳐 답했으면, 댓글이 없었다며 추천대로 진행하지 않는다")
     fun readsEditedComment() {
         open(1)

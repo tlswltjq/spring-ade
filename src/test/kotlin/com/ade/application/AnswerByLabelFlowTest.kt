@@ -131,6 +131,125 @@ class AnswerByLabelFlowTest(
     }
 
     // GitHub에서 읽은 질문의 댓글. PR인지는 이것으로 안다.
+    // ---- 두 번째 재검증에서 나온 것
+
+    @Test
+    @DisplayName("안내대로 답변 전체를 새로 썼을 때, 이미 받은 질문에 적은 번호를 남은 질문의 선택지로 저장하지 않는다")
+    fun doesNotReuseNumberOfAnsweredQuestion() {
+        val first: Inquiry = askTask(1)
+        val second: Inquiry = askTask(1)
+        say(1, "${first.id.label} 2\n${second.id.label} 7")
+        unlabel(1)
+        keep()
+        assertEquals("2 저것", describe(find(first)))
+        assertTrue(find(second).isOpen && "답변 전체를 댓글로 새로 작성해 주세요" in lastComment(), lastComment())
+        say(1, "${first.id.label} 2\n${second.id.label} 제3의 방식으로 새로 만듭니다", at = Instant.now().plusSeconds(2))
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(3))
+        keep()
+        assertFalse(find(second).answer?.option == 2, "둘째 질문에 저장된 답: ${describe(find(second))}")
+    }
+
+    @Test
+    @DisplayName("동료가 화면에서 이미 답한 질문에 문장으로 답했으면, 새로 달린 다른 질문의 답으로 저장하지 않는다")
+    fun doesNotAnswerOtherQuestion() {
+        val first: Inquiry = askTask(1)
+        val second: Inquiry = askTask(1)
+        answerInquiry.execute(first.id, InquiryChoice.Option(1), viewer)
+        keep()
+        say(1, "${first.id.label}은 2번으로 해 주세요", at = Instant.now().plusSeconds(2))
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(3))
+        keep()
+        assertTrue(find(second).isOpen, "둘째 질문에 저장된 답: ${describe(find(second))}")
+    }
+
+    @Test
+    @DisplayName("거절한 댓글은, 그 뒤에 bot이 라벨을 한 번 떼었어도 다시 읽지 않는다")
+    fun remembersRefusedCommentAfterBot() {
+        val first: Inquiry = askTask(1)
+        val second: Inquiry = askTask(1)
+        say(1, "2")
+        unlabel(1)
+        keep()
+        assertTrue(find(first).isOpen && find(second).isOpen)
+        issueTracker.changes[1 to IssueLabel.NEEDS_HUMAN] = LabelChange(isAttached = false, "stale[bot]", null, isServer = false, isBot = true, Instant.now().plusSeconds(1))
+        issueTracker.open[1] = issueTracker.open.getValue(1).let { OpenIssue(it.number, it.title, it.author, emptySet(), it.assignees, it.createdAt) }
+        keep()
+        assertTrue("사람이 뗀 라벨만" in lastComment(), lastComment())
+        answerInquiry.execute(first.id, InquiryChoice.Option(1), viewer)
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(2))
+        keep()
+        assertTrue(find(second).isOpen, "둘째 질문에 저장된 답: ${describe(find(second))}, ${lastComment()}")
+    }
+
+    @ParameterizedTest
+    @DisplayName("서버가 목표를 계속할지 물었을 때 1번을 고른 뒤 흔한 말로 멈추라고 했으면, 목표를 계속하지 않는다")
+    @ValueSource(strings = ["1 / 중단이요", "1 / 중단시켜 주세요", "1 / 더 하지 마세요", "1 / 여기까지만 할게요", "1 / 아닙니다. 여기서 끝내 주세요", "1 / 일단 멈춤", "1 / 이제 멈추겠습니다"])
+    fun stopsInPlainWordsAfterCarryOn(texts: String) {
+        val goal: Goal = askGoalByServer()
+        answerGoal(goal, inquiryDesk.findAll(InquirySubject.Goal(goal.id.value)).single(), texts)
+    }
+
+    @ParameterizedTest
+    @DisplayName("나누는 agent가 물었을 때 흔한 말로 멈추라고 했으면, 목표를 계속하지 않는다")
+    @ValueSource(strings = ["중단이요", "중단하는 게 좋겠습니다", "중단시켜 주세요", "중단했으면 합니다", "중단하기로 했습니다", "취소하기로 했습니다", "여기까지만 하고 끝내 주세요", "여기서 끝내 주세요", "더 이상 하지 마세요", "이 목표는 포기하겠습니다"])
+    fun stopsInPlainWordsOnAgentQuestion(texts: String) {
+        open(100)
+        val goal: Goal = goals.create(viewer, project)
+        answerGoal(goal, ask(InquirySubject.Goal(goal.id.value), 100, recommended = 1), texts)
+    }
+
+    @Test
+    @DisplayName("거절된 뒤 앞의 댓글을 고쳐 답하면 받는다")
+    fun readsEditAfterRefusal() {
+        val question: Inquiry = askTask(1)
+        say(1, "7")
+        unlabel(1)
+        keep()
+        assertTrue(find(question).isOpen)
+        val first: PostedComment = comments.posted.last { it.remark.text == "7" }
+        comments.posted -= first
+        comments.posted += PostedComment(1, isPullRequest = false, Remark(first.remark.url, first.remark.author, "2", first.remark.writtenAt), updatedAt = Instant.now().plusSeconds(2))
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(3))
+        keep()
+        assertEquals("2 저것", describe(find(question)), lastComment())
+    }
+
+    @Test
+    @DisplayName("거절된 두 질문의 댓글을 고쳐 답하면, 끝난 질문의 답을 섞지 않는다")
+    fun readsEditOfSeveral() {
+        val first: Inquiry = askTask(1)
+        val second: Inquiry = askTask(1)
+        say(1, "${first.id.label} 2\n${second.id.label} 7")
+        unlabel(1)
+        keep()
+        val old: PostedComment = comments.posted.last { "7" in it.remark.text }
+        comments.posted -= old
+        comments.posted += PostedComment(1, isPullRequest = false, Remark(old.remark.url, old.remark.author, "${first.id.label} 2\n${second.id.label} 제3의 방식으로 새로 만듭니다", old.remark.writtenAt), updatedAt = Instant.now().plusSeconds(2))
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(3))
+        keep()
+        assertEquals("null 제3의 방식으로 새로 만듭니다", describe(find(second)), lastComment())
+    }
+
+    @Test
+    @DisplayName("이슈를 닫았다 연 뒤에 답해도 받는다. 닫으면서 뗀 것은 답이 아니다")
+    fun survivesCloseAndReopen() {
+        val question: Inquiry = askTask(1)
+        say(1, "2")
+        unlabel(1)
+        val closed: OpenIssue = checkNotNull(issueTracker.open.remove(1))
+        keep()
+        assertTrue(find(question).isOpen)
+        issueTracker.add(closed)
+        jdbcClient.sql("update needs_human_label set closed_at = closed_at - interval 6 minute").update()
+        issueTracker.changes[1 to IssueLabel.NEEDS_HUMAN] = with(issueTracker.changes.getValue(1 to IssueLabel.NEEDS_HUMAN)) { LabelChange(isAttached, login, userId, isServer, isBot, Instant.now().minusSeconds(600)) }
+        keep()
+        assertTrue(find(question).isOpen, describe(find(question)))
+        say(1, "1", at = Instant.now().plusSeconds(1))
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().plusSeconds(2))
+        keep()
+        assertEquals("1 이것", describe(find(question)), lastComment())
+    }
+
     private fun postQuestionOnPullRequest() {
         val at: Instant = Instant.now().minusSeconds(600)
         comments.posted += PostedComment(30, isPullRequest = true, Remark("https://github.test/pull/30#issuecomment-q", IssueAuthor("ade[bot]", "NONE"), comments.written.first(), at), at)
