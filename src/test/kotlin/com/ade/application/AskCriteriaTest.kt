@@ -208,6 +208,28 @@ class AskCriteriaTest(
     }
 
     @Test
+    @DisplayName("초안을 본 뒤 `ade` 라벨을 붙이고 댓글 없이 needs-human 라벨도 뗐으면, 담당자로 지정하지 않고 질문을 취소한 뒤 시작한다")
+    fun startsWhenLabeledThenOnlyLabelIsRemoved() {
+        classifier.answer(LACKING)
+        open(1)
+        repeat(2) { pass() }
+        assertTrue("needs-human" in labelsOf(1), dump(1))
+
+        // 라벨만 떼면 2분을 기다린다. 이슈 자동 처리를 켜기 전에 붙인 `ade` 라벨은 보지 않으므로 그 시각은 옮기지 않는다.
+        jdbcClient.sql("update reply set sent_at = sent_at - interval 10 minute").update()
+        issueTracker.label(1, IssueLabel.ADE, WRITER, Instant.now())
+        issueTracker.unlabel(1, IssueLabel.NEEDS_HUMAN, WRITER, at = Instant.now().minusSeconds(150))
+        repeat(4) { pass() }
+
+        assertEquals(1, tasksOf(1), dump(1))
+        assertEquals(emptyList<String>(), issueTracker.open.getValue(1).assignees, dump(1))
+        assertEquals(listOf(InquiryStatus.WITHDRAWN), questionsOf(1).map { it.status }, dump(1))
+        assertFalse("needs-human" in labelsOf(1), dump(1))
+        assertEquals(1, comments.written.count { "`ade` 라벨이 있어 담당자로 지정하지 않았습니다" in it }, comments.written.joinToString("\n---\n"))
+        assertTrue(comments.written.none { "님을 담당자로 지정했습니다" in it || "에서 승인)" in it }, comments.written.joinToString("\n---\n"))
+    }
+
+    @Test
     @DisplayName("사람이 `ade` 라벨을 붙인 이슈는 막지 않는다. 분류하기 전, 질문하기 직전, 질문을 본 뒤에 붙여도 같다")
     fun startsLabeledByPerson() {
         classifier.answer(LACKING)
