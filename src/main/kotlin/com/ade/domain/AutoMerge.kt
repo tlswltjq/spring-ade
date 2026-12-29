@@ -288,6 +288,9 @@ class MergeVerdict(
             return if (report.isBlank()) MergeVerdict(FixResult.HELD, grade, EMPTY) else MergeVerdict(result, grade, report)
         }
 
+        // 판정이나 등급을 적은 줄. 읽는 것은 답의 맨 뒤에 이어진 것뿐이다.
+        fun isVerdictLine(line: String): Boolean = line.trimEnd() in RESULTS || findGrade(line) != null
+
         private fun findGrade(line: String): MergeGrade? = GRADE.matchEntire(line.trim())?.let { MergeGrade.valueOf(it.groupValues[1]) }
 
         private const val EMPTY = "(리뷰 내용이 없습니다)"

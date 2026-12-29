@@ -9,6 +9,9 @@ interface IssueList {
     // 열린 이슈의 한 쪽. 새로 쓴 것부터다. page는 0부터 센다.
     fun findOpen(repository: RepositoryRef, page: Int): IssuePage
 
+    // 열린 이슈를 새로 쓴 것부터 이어서 모두 읽는다. 아주 많으면 앞의 것만이다.
+    fun findAllOpen(repository: RepositoryRef): List<ListedIssue>
+
     // 닫힌 이슈도 찾는다. 없거나 PR이면 null이다.
     fun find(repository: RepositoryRef, number: Int): ListedIssue?
 }
@@ -32,6 +35,8 @@ class ListedIssue(
     val updatedAt: Instant,
     // Goal 자신의 이슈다. 나누는 것은 서버가 하므로 작업이나 분석을 맡지 않는다(GoalIssueException).
     val isGoal: Boolean = false,
+    // 하지 않기로 하고 닫았다(not planned나 duplicate). 끝내고 닫은 것이면 아니다.
+    val isDeclined: Boolean = false,
 ) {
     val isAssignable: Boolean get() = author.trusted && !isGoal
 }

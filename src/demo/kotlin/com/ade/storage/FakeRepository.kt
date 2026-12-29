@@ -245,7 +245,7 @@ open class FakeRepository(
     private fun describeIssue(number: Int): Map<String, Any?> {
         val time: String = "${createdAt.computeIfAbsent(number) { Instant.now() }.truncatedTo(ChronoUnit.SECONDS)}"
         val isBot: Boolean = bot != null && number in createdIssues
-        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
+        return mapOf("number" to number, "title" to (titles[number] ?: "제목"), "body" to issues.getValue(number), "state" to if (number in closedIssues) "closed" else "open", "state_reason" to if (number !in closedIssues) null else if (number in notPlannedIssues) "not_planned" else "completed", "html_url" to "$webUrl/$name/issues/$number", "comments" to comments[number].orEmpty().size,
             "user" to if (isBot) botJson() else ownerJson(), "author_association" to if (isBot) "NONE" else "OWNER", "performed_via_github_app" to appId.takeIf { isBot }?.let { mapOf("id" to it) },
             "labels" to emptyList<Any>(), "created_at" to time, "updated_at" to time)
     }

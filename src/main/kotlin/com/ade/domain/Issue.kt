@@ -9,7 +9,7 @@ class Issue(
     val body: String,
     val author: IssueAuthor,
     val comments: List<IssueComment>,
-    // 서버가 Goal을 위해 만든 이슈다. 제목과 본문은 GitHub가 아니라 서버에 적어 둔 것이다.
+    // 서버가 만든 이슈다(Goal과 그것을 나눈 것, 등록한 FiledIssue). 제목과 본문은 GitHub가 아니라 서버에 적어 둔 것이다.
     val isCreatedByServer: Boolean = false,
 ) {
     // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
@@ -58,6 +58,6 @@ class IssueAuthor(
 interface IssueReader {
     // 이슈가 없거나 읽을 권한이 없으면 null이다. GitHub에 닿지 않는 것처럼 확인하지 못했으면 TaskPreparationException이다.
     // 댓글은 쓴 차례대로다. 이슈를 쓴 사람이 저장소에 권한이 없으면 댓글은 읽지 않는다.
-    // 서버가 만든 이슈(Goal)면 제목과 본문은 서버에 적어 둔 것이고, 댓글은 시킬 수 있는 사람(RequestPolicy)과 서버의 것만 있다. 사람이 읽지 않고 병합하는 일이라, 저장소의 다른 구성원이 고쳐 다른 일을 시키지 못하게 한다.
+    // 서버가 만든 이슈(isCreatedByServer)면 제목과 본문은 서버에 적어 둔 것이고, 댓글은 시킬 수 있는 사람(RequestPolicy)과 서버의 것만 있다. 사람이 읽지 않고 병합하는 일이라, 저장소의 다른 구성원이 고쳐 다른 일을 시키지 못하게 한다.
     fun find(repository: RepositoryRef, number: Int): Issue?
 }

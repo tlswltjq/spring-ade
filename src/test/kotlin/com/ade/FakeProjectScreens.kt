@@ -17,6 +17,7 @@ import com.ade.application.SuggestProjectSettings
 import com.ade.domain.AgentRuntime
 import com.ade.domain.Check
 import com.ade.domain.GitHubInstallation
+import com.ade.domain.GoalIssues
 import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueList
 import com.ade.domain.IssuePage
@@ -39,6 +40,7 @@ import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.mockito.Mockito
 import org.springframework.boot.test.context.TestConfiguration
@@ -94,6 +96,7 @@ class FakeProjectScreens(
     var onRecheck: () -> RecheckId = { RecheckId(0, 0, 0) }
 
     val issues = FakeIssueList()
+    val createdIssues = FakeGoalIssues(issues)
 
     fun reset() {
         calls.clear()
@@ -109,11 +112,16 @@ class FakeProjectScreens(
         saved = null
         onRecheck = { RecheckId(0, 0, 0) }
         issues.reset()
+        createdIssues.reset()
     }
 
     @Bean
     @Primary
     fun fakeIssueList(): IssueList = issues
+
+    @Bean
+    @Primary
+    fun fakeGoalIssues(): GoalIssues = createdIssues
 
     @Bean
     @Primary
@@ -228,10 +236,48 @@ class FakeIssueList : IssueList {
         return IssuePage(open.drop(page * IssuePage.SIZE).take(IssuePage.SIZE), open.size > (page + 1) * IssuePage.SIZE)
     }
 
+    override fun findAllOpen(repository: RepositoryRef): List<ListedIssue> {
+        failure?.let { throw it }
+        return issues[repository.name].orEmpty().filter { it.isOpen }
+    }
+
     override fun find(repository: RepositoryRef, number: Int): ListedIssue? {
         asked += number
         failure?.let { throw it }
         return issues[repository.name].orEmpty().find { it.number == number }
+    }
+}
+
+// 만든 이슈는 이슈의 목록에 더한다.
+class FakeGoalIssues(
+    private val list: FakeIssueList,
+) : GoalIssues {
+    // 만든 이슈의 번호와 본문.
+    val created: MutableMap<Int, String> = ConcurrentHashMap()
+
+    // 있으면 만들지 않고 던진다.
+    @Volatile
+    var failure: RuntimeException? = null
+
+    fun reset() {
+        created.clear()
+        failure = null
+    }
+
+    override fun create(repository: RepositoryRef, title: String, body: String): Int {
+        failure?.let { throw it }
+        val number: Int = FIRST + created.size
+        created[number] = body
+        list.issues[repository.name] = list.issues[repository.name].orEmpty() + testIssue(number, title)
+        return number
+    }
+
+    override fun findByMark(repository: RepositoryRef, mark: String, since: Instant): Int? = created.entries.find { it.value.startsWith(mark) }?.key
+
+    override fun close(repository: RepositoryRef, number: Int, done: Boolean) = error("화면은 이슈를 닫지 않는다")
+
+    companion object {
+        private const val FIRST = 501
     }
 }
 

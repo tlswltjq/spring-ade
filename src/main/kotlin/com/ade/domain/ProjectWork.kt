@@ -138,6 +138,8 @@ class ProjectIssues(
     val hasNext: Boolean,
     // GitHub에서 읽지 못했으면 있고 issues는 비어 있다.
     val failure: IssuesUnreadableException?,
+    // 등록하기로 했지만 아직 GitHub에 없는 이슈와, 얼마 전에 GitHub가 거절한 이슈. 새 것부터다.
+    val unfiled: List<FiledIssue>,
 )
 
 // 이슈 하나와, 거기서 일을 맡기는 데 필요한 것.

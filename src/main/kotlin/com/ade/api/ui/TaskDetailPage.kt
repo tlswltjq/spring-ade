@@ -8,6 +8,8 @@ import com.ade.domain.AutoMergeStatus
 import com.ade.domain.BaseCi
 import com.ade.domain.CiStatus
 import com.ade.domain.DiskShortage
+import com.ade.domain.FiledIssue
+import com.ade.domain.FiledIssueStatus
 import com.ade.domain.FixCause
 import com.ade.domain.FixResult
 import com.ade.domain.GitHubSite
@@ -97,6 +99,8 @@ class TaskDetailPage(
     val fixes: List<FixDetail>,
     // 새 것부터다.
     val attempts: List<AttemptDetail>,
+    // 이 작업에서 발견해 이슈로 등록하는 문제.
+    val findings: List<FindingRow>,
 ) {
     // 앞의 작업이 멈춘 그 작업이면 stops에서 한 번만 말한다.
     val shownPriors: List<PriorTaskLink> get() = waitsFor.filter { prior -> stops.none { it.id == prior.id } }
@@ -157,7 +161,31 @@ class TaskDetailPage(
                 attempts = detail.history.attempts.reversed().mapIndexed { index, attempt ->
                     AttemptDetail.of(attempt, detail.fixes.find { it.number == attempt.fixNumber }, this, asked = detail.history.inquiries.any { it.attemptId == attempt.id }, latest = index == 0, times)
                 },
+                findings = detail.findings.map { FindingRow.of(it, repo, site) },
             )
+        }
+    }
+}
+
+// 작업에서 발견한 문제 하나.
+class FindingRow(
+    val id: String,
+    val title: String,
+    val badge: Badge,
+    // 등록한 이슈나 이미 있던 이슈. 아직 없으면 없다.
+    val number: Int?,
+    val href: String?,
+    val note: String?,
+) {
+    companion object {
+        fun of(issue: FiledIssue, repo: String, site: GitHubSite): FindingRow {
+            val (badge: Badge, note: String?) = when (issue.status) {
+                FiledIssueStatus.PENDING -> Badge("등록 대기", "warning") to issue.reason
+                FiledIssueStatus.FILED -> Badge("이슈로 등록함", "good") to null
+                FiledIssueStatus.DUPLICATE -> Badge("이미 있음", "plain") to "같은 이슈가 있어 새로 등록하지 않았습니다."
+                FiledIssueStatus.REFUSED -> Badge("등록 실패", "critical") to issue.reason
+            }
+            return FindingRow(issue.id, issue.draft.title, badge, issue.number, issue.number?.let { site.issue(repo, it) }, note)
         }
     }
 }

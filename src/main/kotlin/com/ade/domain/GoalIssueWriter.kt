@@ -64,7 +64,8 @@ class GoalIssueWriter(
     private fun codeOf(name: String): String = "`${name.replace("`", "")}`"
 
     // code의 표시를 떼면 "`<h1>`"이 태그가 되어 사라지거나 뒤의 글을 바꾼다. 모두 글자로 보이게 한다.
-    private fun inOneLine(text: String): String = pullRequestWriter.inOneLine(text.visibleText()).replace("<", "&lt;").replace("~~~", "~$ZERO_WIDTH_SPACE~~")
+    // 등록한 이슈(FiledIssueWriter)에도 쓴다. 아래의 둘도 같다.
+    fun inOneLine(text: String): String = pullRequestWriter.inOneLine(text.visibleText()).replace("<", "&lt;").replace("~~~", "~$ZERO_WIDTH_SPACE~~")
 
     private fun numbersOf(pullRequests: List<GoalPullRequest>): String = pullRequests.map { it.number }.sorted().joinToString(", ") { "#$it" }
 
@@ -81,10 +82,10 @@ class GoalIssueWriter(
     private fun markOf(id: String): String = "${Reply.MARK}$id -->"
 
     // 보이지 않는 글은 agent에도 넘기지 않으므로(Issue.trustedText) 뺀다. 빼고 나서 이어져 새로 생긴 주석은 글자로 보이게 한다. 닫지 않은 주석은 뒤의 글을 모두 숨긴다.
-    private fun neutralize(text: String): String = pullRequestWriter.quote(text.visibleText().trim()).replace("<!--", "<$ZERO_WIDTH_SPACE!--")
+    fun neutralize(text: String): String = pullRequestWriter.quote(text.visibleText().trim()).replace("<!--", "<$ZERO_WIDTH_SPACE!--")
 
     // 닫지 않은 code block을 닫는다. 그대로 두면 뒤에 적은 Goal의 번호까지 code가 되어 이어지지 않는다.
-    private fun closeFence(text: String): String {
+    fun closeFence(text: String): String {
         var open: String? = null
         text.lineSequence().mapNotNull { FENCE.find(it) }.forEach {
             val (fence: String, rest: String) = it.destructured
