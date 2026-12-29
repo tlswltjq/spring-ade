@@ -178,6 +178,7 @@ class GoalPageTest(
         page.line("회차 2차 / 최대 5차")
         page.line("코드를 읽고 할 일을 나누고 있습니다.")
         assertTrue(page.lines.containsAll(listOf("이슈 4개 중 1개 완료", "$3.20 / 최대 $30.00").map { value -> page.lines.first { value in it } }), page.text)
+        assertTrue("<rect class=\"fill\" width=\"25\" height=\"1\"" in page.html, page.html)
         val rows: List<String> = page.lines.subList(page.lines.indexOf("이슈 상태 PR GitHub") + 1, page.lines.indexOf("완료 조건"))
         assertEquals(
             listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 선행 이슈가 완료되지 않아 시작하지 않았습니다. 막힘"), rows,

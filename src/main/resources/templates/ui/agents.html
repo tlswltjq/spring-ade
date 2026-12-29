@@ -6,7 +6,8 @@
   <div class="title"><h1>에이전트</h1> <div class="actions"><a id="new-agent" class="button primary" href="/ui/agents/new"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 에이전트 추가</a></div></div>
   <p class="alert" th:each="warning : ${page.warnings}" th:text="${warning}">기본 에이전트가 없습니다.</p>
 
-  <section aria-label="에이전트">
+  <section aria-labelledby="list">
+    <h2 id="list" class="hidden">에이전트 목록</h2>
     <p class="empty" th:if="${page.agents.isEmpty()}">등록한 에이전트가 없습니다. 하나 이상 추가해야 작업을 맡길 수 있습니다.</p>
     <ul class="cards" th:unless="${page.agents.isEmpty()}">
       <li th:each="agent : ${page.agents}">

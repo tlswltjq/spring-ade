@@ -44,10 +44,13 @@ function tellPaused(reason, next) {
 
 async function refresh() {
   // 앞의 것이 아직 오지 않았거나 보이지 않으면 쉰다. 적는 중에도 메뉴의 수는 바꾼다.
-  if (running || document.hidden) return;
+  // form을 보내고 다음 화면을 기다리는 동안(sending은 form.js에 있다)에도 쉰다. 바꾸면 누른 버튼이 다시 누를 수 있는 것처럼 보인다.
+  if (running || sending || document.hidden) return;
   running = true;
   try {
     const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT) });
+    const html = await response.text();
+    if (sending) return;
     // 로그인이 끝나 로그인하는 화면으로 옮겨졌다.
     if (response.redirected) {
       if (busy()) tell('로그인이 끝났습니다. 적던 것은 복사해 두고 다시 로그인해 주세요.');
@@ -55,7 +58,7 @@ async function refresh() {
       return;
     }
     if (!response.ok) throw new Error(response.status);
-    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const page = new DOMParser().parseFromString(html, 'text/html');
     const next = page.querySelector('main');
     const count = document.getElementById('inbox-count');
     if (count) count.textContent = page.getElementById('inbox-count')?.textContent ?? '';

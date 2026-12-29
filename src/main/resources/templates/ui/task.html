@@ -10,8 +10,6 @@
     <span class="muted" th:if="${task.canceling}">취소 중</span>
     <div class="actions">
       <form method="post" th:if="${task.cancelable}" th:action="@{/ui/tasks/{id}/cancel(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel">취소</button></form>
-      <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="dismiss">그만두기</button></form>
-      <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="retry" class="primary">다시 시도</button></form>
     </div>
   </div>
 
@@ -41,7 +39,11 @@
           <a id="review" class="button" th:classappend="${task.compareHref == null} ? 'primary'" th:if="${task.now.review != null}" th:href="${task.now.review.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.now.review.number} 검토|">PR #1 검토</a>
         </div>
         <p class="go" th:if="${task.now.reassign != null}"><a id="reassign" class="button" th:href="${task.now.reassign}">새로 맡기기</a></p>
-        <form method="post" class="go" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
+        <div class="go actions" th:if="${task.retryable or task.dismissible or task.cancelBlocked != null}">
+          <form method="post" th:if="${task.retryable}" th:action="@{/ui/tasks/{id}/retry(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="retry" class="primary">다시 시도</button></form>
+          <form method="post" th:if="${task.dismissible}" th:action="@{/ui/tasks/{id}/dismiss(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="dismiss">그만두기</button></form>
+          <form method="post" th:if="${task.cancelBlocked != null}" th:action="@{/ui/tasks/{id}/cancel-blocked(id=${task.id})}"><input type="hidden" name="back" th:value="${task.href}"><button id="cancel-blocked" th:text="${task.cancelBlocked}">기다리는 작업 2개 취소</button></form>
+        </div>
       </section>
 
       <th:block th:if="${task.noChange != null}"><th:block th:replace="~{ui/no-change :: panel(${task.noChange})}"></th:block></th:block>

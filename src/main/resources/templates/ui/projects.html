@@ -5,7 +5,7 @@
 <main>
   <div class="title">
     <h1>프로젝트</h1>
-    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a id="import" class="button primary" href="/ui/projects/import"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 저장소 가져오기</a></div>
+    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a id="import" class="button" href="/ui/projects/import"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 저장소 가져오기</a></div>
   </div>
 
   <section class="empty" th:if="${page.projects.isEmpty() and page.archived.isEmpty()}">
@@ -54,7 +54,7 @@
         <tr th:each="row : ${ongoing.tasks}" th:with="task=${row.task}">
           <td th:replace="~{ui/tasks :: what(${task})}"></td>
           <td class="project"><a class="mark" th:id="|${task.id}-project|" th:classappend="|hue-${row.project.hue}|" th:href="${row.project.href}" th:title="${row.project.fullName}" th:text="${row.project.name}">name</a></td>
-          <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">실행 중</span> <span class="who" th:if="${task.who != null}" th:text="${task.who}">ADE 차례</span></td>
+          <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">실행 중</span> <span class="who" th:if="${task.who != null}" th:classappend="${task.isMine} ? 'mine'" th:text="${task.who}">ADE 차례</span></td>
           <td th:replace="~{ui/tasks :: pr(${task})}"></td>
           <td class="when"><span class="when-stacked">작업 업데이트</span> <time th:title="${task.updated.full}" th:text="${task.updated.text}">방금</time></td>
         </tr>

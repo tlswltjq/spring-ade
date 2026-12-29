@@ -55,7 +55,7 @@
           <span class="line note" th:if="${task.note != null}" th:text="${task.note}">취소 중</span>
         </td>
         <td class="project" th:if="${page.repo == null}" th:with="mark=${task.projectId != null ? marks[task.projectId] : null}"><a class="mark" th:if="${mark != null}" th:id="|${task.id}-project|" th:classappend="|hue-${mark.hue}|" th:href="${mark.href}" th:title="${mark.fullName}" th:text="${mark.name}">name</a><span th:if="${mark == null}" th:text="${task.repo}">owner/name</span></td>
-        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기 중</span> <span class="who" th:if="${task.who != null}" th:text="${task.who}">내 차례</span></td>
+        <td class="state"><span class="badge" th:classappend="|tone-${task.badge.tone}|" th:text="${task.badge.label}">대기 중</span> <span class="who" th:if="${task.who != null}" th:classappend="${task.isMine} ? 'mine'" th:text="${task.who}">내 차례</span></td>
         <td class="pr" th:fragment="pr(task)" th:classappend="${task.pullRequest == null} ? 'none'">
           <th:block th:if="${task.pullRequest != null}">
             <a th:id="|${task.id}-pr|" th:href="${task.pullRequest.href}" target="_blank" rel="noreferrer" th:text="|PR #${task.pullRequest.number}|">PR #1</a>
